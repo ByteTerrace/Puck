@@ -347,11 +347,16 @@ public sealed partial class Checker {
 
     /// <summary>Takes the active <c>else</c> where a fact does not hold; false where there is none to take.</summary>
     bool Otherwise(Fact fact, Func<int, Expr?> of) {
-        if (failing is null || where == Where.Shader || Sides(fact, of, true) is not var (a, plus, b)) return false;
+        if (failing is null || where == Where.Shader || Asked(fact, of) is not { } holds) return false;
         asked = true;
-        Fail(plus.IsZero && a.Type.Bare == b.Type.Bare ? new Comparison(Cmp.Le, a, b) : Over(a, plus, b));
+        Fail(holds);
         Learned(fact, of);
         return true;
+    }
+
+    /// <summary>Asks a fact while the program runs, or null where it cannot be asked.</summary>
+    Comparison? Asked(Fact fact, Func<int, Expr?> of) {
+        return Sides(fact, of, true) is not var (a, plus, b) ? null : plus.IsZero && a.Type.Bare == b.Type.Bare ? new Comparison(Cmp.Le, a, b) : Over(a, plus, b);
 
         static Comparison Over(Expr a, BigInteger plus, Expr b) {
             var more = plus.IsZero ? a : Exactly(Arith.Add, a, Constant(Ty.I128, plus));

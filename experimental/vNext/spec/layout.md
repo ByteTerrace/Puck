@@ -181,7 +181,9 @@ instances, state fields and members by key or `was`.
 - A [script](lang.md#scripts) is a field of `due: u64` and an enum `at` of `none`, `start` and one variant for each `wait`, named
   `<text>_<nth>_of_<count>`. Its variants need no successor. A script goes on where its key is still there and holds no new local.
   Else it stops, which a `gone` op with `kept` 0 reports in `puckc run`, and other plans refuse with `LAY07`. The field `_clock` of a
-  module whose passes show `left` comes and goes.
+  module whose passes show `left` comes and goes. So does `_due: [u64; n]`, the last field of a module whose populations have scripts
+  in their members: for each 64 places of each such population, in the order of the fields, a tick before which none of these scripts
+  goes on. No migration copies it. It begins as 0, at which the next tick looks at all of them and says it anew.
 - Direct upgrades must agree with every intermediate edit. Reject
   these changes with `LAY08`.
   - A variant loses its payload without changing key or without a bare alias.

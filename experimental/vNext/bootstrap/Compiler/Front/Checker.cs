@@ -1996,6 +1996,12 @@ public sealed partial class Checker {
             foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Skips).Where(p => p.Nodes.Count > 0)) {
                 Stored(p.Nodes[^1], field: true);  // Says what is wrong with a type, which working out the scripts leaves out.
             }
+            if (s.Syntax.Child(SyntaxKind.Fact) is not null && s.Parameters.All(p => !p.Type.IsBroken)) {
+                var head = new FunctionSymbol(s.Name, s.Syntax);
+                head.Parameters.AddRange(s.Parameters.Select(p => new Variable(p.Name, p.Type, VariableKind.Parameter, p.At)));
+                FactsOf(head);
+                s.Facts = head.Facts;
+            }
             if (s.Of is { } of) {
                 Shared(s, of);
                 continue;

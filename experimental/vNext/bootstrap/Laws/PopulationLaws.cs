@@ -252,6 +252,14 @@ static class PopulationLaws {
         ("T036", "fn each(of: cells, do: fn(id: cells.Id)) { for (id, c) in of { do(id = id) } } fn f(own: &State) { each(of = own.cells, do = (id) { own.cells.remove(id) }) }"),
         ("T048", "fn f(of: &[Cell; ..=70]) { }"), ("T048", "struct Box { cells: [Cell; ..=4] }"), ("T048", "tick { let c = cells[first] }"),
         ("T011", "tick { cells = [] }"),
+        // Scripts of members: a reference ends where its member may go, and is there again after a `wait`.
+        ("E014", "script s(c: &Cell) { cells.remove(first) c.mark = 1 }"), ("E014", "script s(id: cells.Id, c: &Cell) { wait 1 if c.mark == 1 { cells.remove(id) } c.mark = 2 }"),
+        ("E014", "fn cut(own: &State) { own.cells.clear() } script s(c: &Cell) { cut(own = &state) c.mark = 1 }"),
+        ("E014", "script s(c: &Cell) { while true { cells.remove(first) if first == none { wait 1 } c.mark = 1 wait 1 } }"),
+        ("E016", "script s(c: &Cell) { c.s() }"), ("E016", "script s(c: &Cell) { wait 1 c.s.stop() }"),
+        ("T026", "struct Egg { n: u32 = 0 } script s(id: cells.Id, e: &Egg) { e.n = 1 }"), ("T026", "struct Egg { n: u32 = 0 } script s(e: &Egg) { e.n = 1 }"),
+        ("T048", "script s(c: &Cell) { cells[first].mark = 1 }"), ("T048", "script s(c: &Cell) { wait 1 } tick { cells[first].mark = if cells[first].s.running then 1 else 0 }"),
+        ("R020", "script s(c: &Cell, a: u32, b: u32) where a < b { c.mark = b - a } tick { cells[first].s(a = 1, b = 1) }"),
     ];
 
     internal static Source Standard(string name, Func<string, string>? edit = null) {

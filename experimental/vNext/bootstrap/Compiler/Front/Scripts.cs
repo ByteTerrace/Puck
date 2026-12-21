@@ -33,6 +33,8 @@ public sealed class ScriptSymbol(string name, Syntax syntax) {
     public Ty.Record? Type { get; set; }
     public Ty.Enum Places => (Ty.Enum)Type!.Members[1].Type;
     public List<(string Name, Ty Type, Span At)> Parameters { get; } = [];
+    /// <summary>What its <c>where</c> says of the parameters. A start proves it. It is asked again when the script begins, since an edit can come between.</summary>
+    public Seq<Fact> Facts { get; set; } = Seq<Fact>.Empty;
     /// <summary>
     /// For <c>script ride(car: &amp;Car, ...)</c>, the struct of which each has a script of its own, held as a member of the script's name, and what the
     /// script calls it. Null for a script of the module.

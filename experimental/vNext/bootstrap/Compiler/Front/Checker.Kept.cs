@@ -321,6 +321,9 @@ public sealed partial class Checker {
                 if (!Spell(to.Append(' '), p)) return false;
             }
         }
+        if (scripts.TryGetValue(n, out var script)) {
+            to.Append("script ").Append(script.Of).Append(' ').Append(string.Join(" and ", script.Facts)).Append('\n');
+        }
         if (constants.ContainsKey(n)) {
             if (tableTypes.TryGetValue(n, out var element)) {
                 if (miscounted.Contains(n) || !Spell(to.Append("table "), element)) return false;

@@ -186,6 +186,7 @@ public static partial class FrontLaws {
         ("R021", View, "BODY", "struct Bounds { least: fixed64x2 greatest: fixed64x2 } where all(least <= greatest)\nfn f(b: &Bounds, to: fixed64) { if to <= b.greatest.y { b.least.x = to } }"),
         ("E015", Waiting, "own.knock(at = 1)", "wait 1"), ("E015", Waiting, "  // more", "  wait until shut > 1"), ("E015", Waiting, "let far: u32 = stock", "let far: u32 = stock - 1 else { wait 1 return }"),
         ("E015", Waiting, "  shut = sat(shut + far)\n", "  each(do = (i) { shut = i wait 1 })\n  shut = sat(shut + far)\n"),
+        ("R020", Waiting, "script knock(at: u32 in 0..4)", "script knock(at: u32 in 0..4) where at > 1"), ("T047", Waiting, "script knock(at: u32 in 0..4)", "script knock(at: u32 in 0..4) where at > 5"),
         ("E016", Waiting, "  shut = sat", "  knock.stop()\n  shut = sat"), ("E016", Waiting, "  shut = sat", "  close(own = &state)\n  shut = sat"),
         ("R009", Waiting, "while true { wait 1 if", "while true { if shut == 3 { continue } wait 1 if"), ("R009", Waiting, "while true { wait 1 if", "while shut < 9 { if shut == 3 { wait 1 } if"),
         ("T022", Waiting, "  // more", "  let r = knock(at = 1)\n  shut = r"), ("N010", Waiting, "knock.left == 0", "knock.lefts == 0"), ("N011", Waiting, "  // more", "  knock.due = 3"),

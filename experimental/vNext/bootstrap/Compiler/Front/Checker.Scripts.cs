@@ -56,6 +56,10 @@ public sealed partial class Checker {
             flow.Assign(v);
             given.Add(v);
         }
+        // A start has proved the facts. Only an edit since then can have changed what they say, and such a script does not begin.
+        Expr? Given(int i) => ReadPlace(Whole(given[i]));
+        var asks = script.Facts.Select(f => (Statement)new Branch(Asked(f, Given)!, Seq<Statement>.Empty, new Statement[] { Rests(script), new Leave(null) })).ToArray();
+        foreach (var f in script.Facts) Learned(f, Given);
         var body = Statements(block, Ty.None).ToList();
         if (!flow.Dead) {
             body.Add(Rests(script));
@@ -63,7 +67,7 @@ public sealed partial class Checker {
         given.ForEach(Retire);
         whose.ForEach(Retire);
         hoisted.UnionWith(given);
-        var begun = Taking(script, script.Places.Values[1], given.Where(v => Keeps(v.Type)).Select(v => (v, v.Name))).Concat(Marks(script)).Append(Going).ToArray();
+        var begun = Taking(script, script.Places.Values[1], given.Where(v => Keeps(v.Type)).Select(v => (v, v.Name))).Concat(Marks(script)).Concat(asks).Append(Going).ToArray();
         Statement[] whole = [.. hoisted.Select(v => new Declare(v)), .. found, new Store(Whole(place), Tag(script)), new Branch(Stands(1, 1), begun, Seq<Statement>.Empty), .. body];
         return whole;
     }
@@ -768,7 +772,7 @@ public sealed partial class Checker {
         }
         var types = stops ? [] : script.Parameters.Select(p => p.Type).ToArray();
         var names = new Seq<string>(stops ? [] : script.Parameters.Select(p => p.Name));
-        if (!Counted(call, call.Nodes[0].Text, types.Length, types, names: names) || !ByName(call, call.Nodes[0].Text, names) || types.Any(t => !Keeps(t)) || Arguments(call, types) is not { } args) {
+        if (!Counted(call, call.Nodes[0].Text, types.Length, types, names: names) || !ByName(call, call.Nodes[0].Text, names) || types.Any(t => !Keeps(t)) || Arguments(call, types) is not { } args || !stops && !Satisfies(call, script.Name, script.Facts, args)) {
             return null;
         }
         current.Starts.Add((script.Name, call.Span));

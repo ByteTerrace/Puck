@@ -118,7 +118,7 @@ Use `puckc ask Chance` for signatures and summaries in file order. A lowercase q
 | A callback, a closure in a variable, `return` from a block | A parameter `do: fn(i: u32)` takes a block, `do = (i) { ... }`, or a function's name. It exists while compiling: call it or hand it on (`T045`). The block's last expression is its value, and nothing leaves it early (`T044`). |
 | `fn first<T>(items)`, an interface for `T`, a copy for each struct | `fn first(of: [T], that: fn(it: T) -> bool) -> T? where T in any`. The rule is a block of the caller (`T049`). See `Lists`, `Queues`, `Sorts.order`. |
 | `match` with `else` or on `T?`, recursion | Cover every variant with no `else` (`A010`, `A012`). Unwrap `T?` with `else`/`if let` (`T032`). No recursion (`E004`). |
-| Counting a timer down, flags for what comes next | Write a `script` with `wait 2 seconds` or `wait until c` (`experimental/vNext/spec/lang.md` §Scripts). A local read after a `wait` declares its type (`A013`), and nothing checked of the state before it still holds. |
+| Counting a timer down, flags for what comes next | Write a `script` with `wait 2 seconds` or `wait until c` (`experimental/vNext/spec/lang.md` §Scripts). One for each struct or member of a population: `script graze(id: flock.Id, sheep: &Sheep)`, started with `flock[id].graze()`. A local read after a `wait` declares its type (`A013`), and nothing checked of the state before it still holds. |
 
 Full table and active checker gaps (including what `raw`/`from_raw` *do* now support): [references/habits.md](references/habits.md).
 
