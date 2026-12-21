@@ -2,25 +2,25 @@
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, at relative source offsets.
-world tide, code ba11cd1ea7515aa7dae84d7fe3c5fdfe63f60d22d8c237463b608145507f0fc3
+world tide, code 86cf8c811106a536ca3b2a75abcac4c0b4bcbf63edadcfd41fe32eb241d0c394
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 by NodeHost, running the native node, 600 ticks
 Boots.entries 0.01 a tick, 3 calls (boot[88])
-Boots.follow 5.02 a tick, 3009 calls (boot[92])
+Boots.follow 5.01 a tick, 3008 calls (boot[92])
   0 × 1932
 Boots.good 0.00 a tick, 1 calls (boot[0], boot[4], boot[8], boot[88], boot[92])
   ask 0: 3 / 3
   ask 40: 0 / 4
   ask 211: 0 / 1
-  ask 386: 5 / 5
-  ask 461: 0 / 3
-  ask 570: 0 / 2
-  ask 705: 0 / 1
-  ask 825: 0 / 1
-  ask 874: 0 / 0
-  loop 386: 1 / 1
-  loop 825: 0 / 0
+  ask 376: 5 / 5
+  ask 451: 0 / 3
+  ask 555: 0 / 2
+  ask 685: 0 / 1
+  ask 805: 0 / 1
+  ask 854: 0 / 0
+  loop 376: 1 / 1
+  loop 805: 0 / 0
 Boots.record 0.00 a tick, 1 calls (boot[92])
 Boots.switches 0.01 a tick, 3 calls (boot[4], boot[88])
 Boots.switches_of 0.00 a tick, 2 calls (boot[4], boot[88], entry[272], entry[276])
@@ -125,7 +125,7 @@ Presents.open 1.00 a tick, 600 calls (count, region[0])
   0, 905 ~ 11
   0, 948 ~ 11
   ask 0: 0 / 600
-  ask 369: 600 / 600
+  ask 364: 600 / 600
   loop 92: 600 / 600
 Presents.publish 1.00 a tick, 600 calls (count, t, flags, region[0], schema[0], schema[16])
   0, 214, 1, 852, (2151000421 1583466934 1494925666 986879719), (726641417 3200902948 1891954017 1478981776) × 1

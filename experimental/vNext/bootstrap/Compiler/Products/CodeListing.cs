@@ -11,7 +11,7 @@ namespace Puck.Compiler;
 /// </remarks>
 public static class CodeListing {
     /// <summary>Assumed iteration count for loops whose trip count is statically unknown.</summary>
-    const ulong Taken = 100;
+    const ulong Taken = Cost.Few;
 
     /// <param name="upper">
     /// True to compile standalone for <see cref="Tier.Upper"/> with standard callees inlined and estimate on <see cref="Zen4.Core"/>; false to compile for <see cref="Tier.Low"/> and estimate on <see cref="Zen2.Core"/>.

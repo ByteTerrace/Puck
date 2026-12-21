@@ -538,7 +538,7 @@ public sealed partial class Emitter {
             } else if (o is { Code: Code.JumpUnless } && o.Kind != Kind.Float32 && Next(i) is var j && f.Operations[j] is { Code: Code.Jump } other && To(other) is var there && (Follows(j, To(o)) || a.Bound(labels[there]))
                 && !Skipped(i, j)) {
                 // Branch directly to `there` when true. Keep a second jump if the false target does not follow.
-                a.Jump(Compared(now = o), labels[there], o.Guessed, 1 - o.Taken);
+                a.Jump(Tested(now = o), labels[there], o.Guessed, 1 - o.Taken);
                 if (!Follows(j, To(o))) {
                     a.Jump(labels[To(o)]);
                 }
@@ -1203,7 +1203,8 @@ public sealed partial class Emitter {
 
     void One(Operation o) {
         now = o;
-        stands = o.Code == Code.Select ? stands : null;
+        // A label no jump goes to is passed only from above, with the flags as they were.
+        stands = o.Code is Code.Select or Code.JumpUnless || o.Code == Code.Label && !targets.Contains(o.Number) ? stands : null;
         switch (o.Code) {
             case Code.Label:
                 if (o.Loops) {
@@ -2603,7 +2604,7 @@ public sealed partial class Emitter {
     void JumpUnless(Operation o) {
         var label = labels[To(o)];
         if (o.Kind != Kind.Float32) {
-            a.Jump(Not(Compared(o)), label, o.Guessed, o.Taken);
+            a.Jump(Not(Tested(o)), label, o.Guessed, o.Taken);
             return;
         }
         var c = FloatCompared(o);
@@ -2620,16 +2621,26 @@ public sealed partial class Emitter {
         }
     }
 
-    /// <summary>Last emitted <see cref="Code.Select"/> and its condition code, allowing adjacent selects to reuse flags.</summary>
+    /// <summary>The last select or jump emitted and its condition code, if the flags of its comparison still stand.</summary>
     (Operation By, Cc Flags)? stands;
+
+    /// <summary>
+    /// The condition code of a select's or jump's comparison, read from the flags where those of the same operands still stand: <c>a != b</c>
+    /// and then <c>a &lt; b</c> compare once. A pair's flags answer only the relation they were made for.
+    /// </summary>
+    Cc Tested(Operation o) {
+        var at = Selector.Wide(o.Compares) ? 4 : 2;  // Skip compared operands; memory-base operands follow the pair.
+        var c = stands is var (by, flags) && by.Compares == o.Compares && by.Tests == o.Tests && by.Uses.AsSpan(0, at).SequenceEqual(o.Uses.AsSpan(0, at)) && (by.Cmp == o.Cmp || at == 2)
+            ? by.Cmp == o.Cmp ? flags : Condition(o.Cmp, Selector.Signed(o.Compares)) : Compared(o);
+        stands = o.Uses.Take(at).Any(u => u.IsMemory || u.IsRegister && o.Defines.Contains(u.Register)) ? null : (o, c);
+        return c;
+    }
 
     /// <summary>Emits a flag-driven conditional move (<c>cmov</c>); staging moves preserve flags for reuse across adjacent selects.</summary>
     void Select(Operation o) {
         var at = Selector.Wide(o.Compares) ? 4 : 2;  // Skip compared operands; memory-base operands follow the pair.
         var (then, otherwise) = (o.Uses[at], o.Uses[at + 1]);
-        // Reuse flags from an immediately preceding select with the same comparison.
-        var c = stands is var (by, flags) && by.Cmp == o.Cmp && by.Compares == o.Compares && by.Tests == o.Tests && by.Uses.AsSpan(0, at).SequenceEqual(o.Uses.AsSpan(0, at)) ? flags : Compared(o);
-        stands = o.Uses.Take(at).Any(u => u.IsMemory || u.IsRegister && o.Defines.Contains(u.Register)) ? null : (o, c);
+        var c = Tested(o);
         if (o.Kind == Kind.Float32) {
             ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(otherwise)), (Spot.Of(R10), SpotOf(then))]);
             a.Select(c, Rax, R10);

@@ -89,6 +89,8 @@ The source limit is 1,048,576 UTF-16 units. A compile reports at most
   compare structurally. Hoist work across a guard only if its proofs
   still hold. Before selecting a shared continuation for the second
   branch, clear the first branch’s deferred values and addresses.
+  A path goes past the tests it [answers](X64/Shortcuts.cs), but never
+  past a loop’s head: a loop entered further in would have two.
 - **Comparisons.** Reverse the branch on the original result. Opposite
   ordered relations are both false for NaN.
 - **Constants.** Restrict [constant folding](Lower/WorkedOut.cs) to

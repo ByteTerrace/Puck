@@ -267,9 +267,9 @@ public static class Prices {
             var once = Run(longest, null);
             if (once is { IsUnknown: false, IsTurned: false }) return new(once.Time, 0);
             if (once.IsUnknown) {
-                var (hundred, two) = Both(() => Run(longest, 100).Time, () => Run(longest, 200).Time);
-                var each = (two - hundred) / 100;
-                return new(Math.Max(0, hundred - 100 * each), each);
+                var (hundred, two) = Both(() => Run(longest, Cost.Few).Time, () => Run(longest, Cost.Many).Time);
+                var each = (two - hundred) / (Cost.Many - Cost.Few);
+                return new(Math.Max(0, hundred - Cost.Few * each), each);
             }
             // Data-dependent loop without recorded counts: report time per iteration.
             var (ten, twenty) = Both(() => Run(longest, null, 10).Time, () => Run(longest, null, 20).Time);

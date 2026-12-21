@@ -39,12 +39,14 @@ public sealed class Known {
     const long Stack = 1 + Rsp, Words = 1L << 40;
     readonly Past[] registers;
     ImmutableDictionary<long, Past> words;
+    /// <summary>The most that an unknown value can be, as the comparisons on the way here have it, by its ID.</summary>
+    ImmutableDictionary<long, long> limits;
     /// <summary>Shared fresh-ID counter across forked states so merged paths never collide on symbolic identities.</summary>
     readonly long[] names;
     public Compared? Flags { get; private set; }
 
-    public Known() => (registers, words, names) = ([.. Enumerable.Range(1, 16).Select(r => new Past(r, 0))], ImmutableDictionary<long, Past>.Empty, [17]);
-    Known(Known o) => (registers, words, names, Flags) = ([.. o.registers], o.words, o.names, o.Flags);
+    public Known() => (registers, words, limits, names) = ([.. Enumerable.Range(1, 16).Select(r => new Past(r, 0))], ImmutableDictionary<long, Past>.Empty, ImmutableDictionary<long, long>.Empty, [17]);
+    Known(Known o) => (registers, words, limits, names, Flags) = ([.. o.registers], o.words, o.limits, o.names, o.Flags);
     public Known Copy() => new(this);
     public Past this[int register] => registers[register];
     Past Nobody() => new(names[0]++, 0);
@@ -57,7 +59,25 @@ public sealed class Known {
         if (words != o.words) {
             words = words.RemoveRange(words.Where(w => !o.words.TryGetValue(w.Key, out var other) || other != w.Value).Select(w => w.Key).ToList());
         }
+        if (limits != o.limits) {
+            limits = limits.Where(l => o.limits.ContainsKey(l.Key)).ToImmutableDictionary(l => l.Key, l => Math.Max(l.Value, o.limits[l.Key]));
+        }
         Flags = Flags == o.Flags ? Flags : null;
+    }
+
+    /// <summary>The most that the value <paramref name="of"/> can be, or <see langword="null"/> if no comparison on the way here says.</summary>
+    public long? Limit(long of) => limits.TryGetValue(of, out var most) ? most : null;
+
+    /// <summary>Takes from the pending comparison what the conditional jump <paramref name="opcode"/> says of an unknown value, taken or not.</summary>
+    public void Learn(int opcode, bool taken) {
+        if (Flags is not { } f || f.Left.IsNumber == f.Right.IsNumber) return;
+        var (holds, number, value) = (taken ^ (opcode & 1) != 0, f.Left.IsNumber ? f.Left.By : f.Right.By, f.Left.IsNumber ? f.Right : f.Left);
+        long? most = ((Cc)(opcode & 14), holds, f.Left.IsNumber) switch {
+            (Cc.Equal, true, _) or (Cc.BelowEqual, true, false) or (Cc.Below, false, true) => number,
+            (Cc.Below, true, false) or (Cc.BelowEqual, false, true) => number - 1,
+            _ => null,
+        };
+        if (most - value.By is >= 0 and var limit && !(Limit(value.Of) <= limit)) limits = limits.SetItem(value.Of, limit);
     }
 
     /// <summary>Applies the caller-visible clobbers and return-address pop of an opaque function call.</summary>
@@ -68,10 +88,10 @@ public sealed class Known {
         (registers[Rsp], Flags) = (registers[Rsp] with { By = registers[Rsp].By + 8 }, null);
     }
 
-    /// <summary>Returns the six integer argument registers (<c>rdi</c>, <c>rsi</c>, <c>rdx</c>, <c>rcx</c>, <c>r8</c>, <c>r9</c>) as known constants or unknown markers.</summary>
+    /// <summary>Returns the six integer argument registers (<c>rdi</c>, <c>rsi</c>, <c>rdx</c>, <c>rcx</c>, <c>r8</c>, <c>r9</c>) as known constants, limits or unknown markers.</summary>
     public (Past, Past, Past, Past, Past, Past) Arguments {
         get {
-            Past Of(Gpr r) => registers[(int)r] is { IsNumber: true } n ? n : new(-1, 0);
+            Past Of(Gpr r) => registers[(int)r] is { IsNumber: true } n ? n : Limit(registers[(int)r].Of) is { } most ? new(-2, registers[(int)r].By + most) : new(-1, 0);
             return (Of(Gpr.Rdi), Of(Gpr.Rsi), Of(Gpr.Rdx), Of(Gpr.Rcx), Of(Gpr.R8), Of(Gpr.R9));
         }
     }
