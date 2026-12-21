@@ -24,7 +24,7 @@ public sealed class Pieces {
     readonly Lock gate = new();
     /// <summary>Functions lowered, inlined and emitted afresh, and taken as kept, since the session began.</summary>
     public int Lowered, Inlined, Emitted, KeptLowered, KeptInlined, KeptEmitted;
-    /// <summary>For laws only: lowering's key holds the function's own tokens and nothing of the module around it.</summary>
+    /// <summary>For laws only: lowering's key holds the function's own tokens, and neither its relied record nor the module around it.</summary>
     public static bool Alone { get; set; }
     /// <summary>For laws only: a kept inlining is taken without asking whether each callee is called as often as it was.</summary>
     public static bool Unsited { get; set; }
@@ -80,26 +80,36 @@ public sealed class Pieces {
     }
 
     /// <summary>
-    /// Lowering's key of each function of a checked module: its own tokens and place, and the module as checked around it:
-    /// each declaration's sentence (with the effect its body gives it), every item without its body, the values of constants
-    /// and tables, the layouts, the answers of imported modules and the module's numbers. A callee's body reaches a caller's
-    /// lowering only through these: the checker runs calls only for constants, and a call lowers to the callee's name.
+    /// Lowering's key of each function of a checked module: its own tokens and place, its relied record (the sentences of the
+    /// functions it calls, local or imported, each with the effect its body gives it, and the imported bodies it reaches), and
+    /// what the module declares around its functions: every item that is no function, the values of constants and tables,
+    /// the layouts, the answers of imported modules other than function sentences and bodies, and the module's numbers.
     /// </summary>
-    internal static Func<FunctionSymbol, string, Digest> LowerKeys(ModuleSymbol m, Seq<Seq<UInt128>> numbers) {
-        var around = new StringBuilder("puck.lower.v1\n").Append(m.Name).Append('\n').Append(m.Source.Path).Append('\n');
+    /// <remarks>
+    /// A function's checked body reads another function only through that function's sentence when it calls it: the checker
+    /// runs calls only for module constants, whose values the key holds, and a call lowers to the callee's name. So an edit
+    /// of a sentence re-lowers the functions that call it, and an edit of a body re-lowers that function alone.
+    /// </remarks>
+    internal static Func<FunctionSymbol, string, Digest> LowerKeys(ModuleSymbol m, Seq<Seq<UInt128>> numbers, IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>> relied) {
+        var around = new StringBuilder("puck.lower.v2\n").Append(m.Name).Append('\n').Append(m.Source.Path).Append('\n');
         around.Append(string.Join(' ', numbers.Select(n => string.Join(',', n)))).Append('\n');
-        FunctionSymbol[] all = [.. m.Functions, .. new[] { m.Tick, m.Begin, m.Migrate, m.Entry }.OfType<FunctionSymbol>()];
-        foreach (var g in all) around.Append(g.Name).Append(' ').Append(Relied.Sentence(m, g)).Append('\n');
-        foreach (var item in m.Syntax.Nodes) {
-            var body = item.Kind is SyntaxKind.Function or SyntaxKind.Tick or SyntaxKind.Begin or SyntaxKind.Migrate or SyntaxKind.Entry or SyntaxKind.Pass ? item.Child(SyntaxKind.Block) : null;
-            around.Append(body is { } b ? Builder.Tokens(item).Replace(Builder.Tokens(b), "{}", StringComparison.Ordinal) : Builder.Tokens(item)).Append('\n');
+        foreach (var item in m.Syntax.Nodes.Where(i => i.Kind is not (SyntaxKind.Function or SyntaxKind.Tick or SyntaxKind.Begin or SyntaxKind.Migrate or SyntaxKind.Entry or SyntaxKind.Pass))) {
+            around.Append(Builder.Tokens(item)).Append('\n');
         }
         foreach (var (name, c) in m.Constants) around.Append(name).Append(' ').Append(string.Join(',', c.Values)).Append('\n');
         foreach (var t in m.Tables) around.Append(t.Name).Append(' ').Append(t.Element).Append(' ').Append(string.Join(',', t.Values)).Append('\n');
         around.Append(m.State?.Hash).Append(' ').Append(m.Previous?.Hash).Append('\n');
-        foreach (var (q, a) in m.Asked) around.Append(q).Append(' ').Append(a).Append('\n');
-        var context = Alone ? default : Bodies.Hash(around.ToString());
-        return (f, kind) => Bodies.Hash($"{context} {kind} {f.Name} {f.Chosen} {f.Inbound} {f.Syntax.Span.Start}\n{Builder.Tokens(f.Syntax)}");
+        var called = relied.Values.SelectMany(r => r.Select(q => q.Question)).ToHashSet(StringComparer.Ordinal);
+        foreach (var (q, a) in m.Asked.Where(q => !called.Contains(q.Question))) around.Append(q).Append(' ').Append(a).Append('\n');
+        var context = Bodies.Hash(around.ToString());
+        return (f, kind) => {
+            var text = new StringBuilder();
+            if (!Alone) {
+                text.Append(context).Append(' ').Append(Relied.Sentence(m, f)).Append('\n');
+                foreach (var (q, a) in relied.GetValueOrDefault(f.Name) ?? []) text.Append(q).Append(' ').Append(a).Append('\n');
+            }
+            return Bodies.Hash(text.Append($"{kind} {f.Name} {f.Chosen} {f.Inbound} {f.Syntax.Span.Start}\n{Builder.Tokens(f.Syntax)}").ToString());
+        };
     }
 
     /// <summary>The marks of a function's instructions in walk order: kept code maps its statements through them.</summary>
