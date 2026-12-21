@@ -175,7 +175,11 @@ internal static partial class Why {
             }
             var name = InArena(address) ? Name(world, address - CallRecords.Begins, type.Lanes == 1) + " " : "";
             var label = $"{At(s)}  {name}= {Show(type, value)} (was {Show(type, old)}, tick {tick}{Turn})";
-            var node = new Cause(label, [.. new[] { frame.Of(s.Stored), guard, frame.Of(s.Address) }.OfType<Cause>()]) {
+            // In a reduction the carried value includes the preceding turn's guard. Show
+            // the current one first so grouping keeps the test of the displayed increment.
+            var stored = frame.Of(s.Stored);
+            Cause?[] links = group is null ? [stored, guard, frame.Of(s.Address)] : [guard, stored, frame.Of(s.Address)];
+            var node = new Cause(label, [.. links.OfType<Cause>()]) {
                 Group = group, Where = At(s),
             };
             for (int k = 0; k < type.Kind.Size * type.Lanes; k++) Writes[address + k] = node;

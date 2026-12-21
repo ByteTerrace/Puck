@@ -54,7 +54,7 @@ public static class WhyLaws {
             """;
         var game = World(source);
         Includes(Ask(game, "Moths.safe", 2), "Moths.safe = 68 (was 67, tick 2, iteration 67)", "was 256",
-            "68 writes", "false 188 times", "0 >= 6 was false, iteration 68", "glow[1].heat", "case.puck:10");
+            "68 writes", "false 188 times", "12 >= 6 was true, iteration 67", "0 >= 6 was false, iteration 68", "glow[1].heat", "case.puck:10");
         var reversed = World(source.Replace(">= 6 { safe", "< 6 { outage = true } else { safe", StringComparison.Ordinal));
         Includes(Ask(reversed, "Moths.safe", 2), "68 writes", "true 188 times", "0 < 6 was true, iteration 68", "glow[1].heat");
         Includes(Ask(game, "Moths.glow[1].heat", 2), "was 11", "iteration 1", "case.puck:10", "outage = true");
