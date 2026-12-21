@@ -1035,6 +1035,38 @@ public static partial class Explain {
               }
             }
             """),
+        new("R020", "A call must satisfy what the function's `where` asks, and a `return` what it says of `result`.",
+            """
+            module Purse
+            fn left(bag: u32, taken: u32) -> u32 where taken <= bag { return bag - taken }
+            fn after(bag: u32, asked: u32) -> u32 { return left(bag = bag, taken = asked) }
+            """,
+            """
+            module Purse
+            fn left(bag: u32, taken: u32) -> u32 where taken <= bag { return bag - taken }
+            fn after(bag: u32, asked: u32) -> u32 {
+              if asked <= bag { return left(bag = bag, taken = asked) }
+              return 0
+            }
+            """),
+        new("R021", "What a struct's `where` says holds in every value of it: prove it where one is made and at each write to a member.",
+            """
+            module Spans
+            struct Span { low: i32 = 0 high: i32 = 0 } where low <= high
+            fn moved(s: Span, by: i32 in 1..=9) -> Span {
+              var made = s
+              made.low = sat(made.low + by)
+              made.high = sat(made.high + by)
+              return made
+            }
+            """,
+            """
+            module Spans
+            struct Span { low: i32 = 0 high: i32 = 0 } where low <= high
+            fn moved(s: Span, by: i32 in 1..=9) -> Span {
+              return Span(low = s.low, high = sat(s.high + by))
+            }
+            """),
         new("S001", "The parser expected one token and found another.",
             """
             module Lift
@@ -1588,6 +1620,15 @@ public static partial class Explain {
             """
             module Meet
             export fn met(a: fixed64x2, b: fixed64x2) -> bool { return a == b }
+            """),
+        new("T047", "A `where` that says facts compares sums of names and numbers; `where T in ...` limits a type.",
+            """
+            module Fields
+            fn row(wide: u32, tall: u32, y: u32) -> u32 where wide * tall < 4096 { return y }
+            """,
+            """
+            module Fields
+            fn row(wide: u32, tall: u32, y: u32) -> u32 where y < tall { return y }
             """),
         new("T048", "A population `[T; ..=N]` is a field of `state`, and a member is reached by its name, which may lead to nobody.",
             """

@@ -159,7 +159,7 @@ sealed partial class Checker {
 public static class Plants {
     public const string DrawnAsWritten = "drawn as written", RedrawAsCase = "redraw as a case", Blended = "blended";
     /// <summary>Range-checker fault selectors: unscaled step range, off-by-one <c>&lt;</c> guard, rounded-down upper bound, omitted last Bernstein coefficient, omitted final loop iteration, and a write by index that reaches only the near end of the index's range.</summary>
-    public const string InSteps = "in steps", GuardShort = "guard short", RoundedDown = "rounded down", CoefficientShort = "coefficient short", TurnShort = "turn short", WriteShort = "write short", HoleNamed = "a hole named";
+    public const string InSteps = "in steps", GuardShort = "guard short", FactShort = "fact short", RelationShort = "relation short", BreakUnseen = "break unseen", SelfUnseen = "self unseen", MemberShort = "member short", RoundedDown = "rounded down", CoefficientShort = "coefficient short", TurnShort = "turn short", WriteShort = "write short", HoleNamed = "a hole named";
     /// <summary>Machine code of trials that subtracts where the function adds (front/examples).</summary>
     public const string OtherCode = "other code";
     /// <summary>A pass that asks for the target and does not note it, so that both targets get the code of one (x86/ends).</summary>

@@ -82,7 +82,7 @@ Composition also requires state layouts and pass metadata.
 
 [Each function's record](../bootstrap/Compiler/Products/Relied.cs) lists what its code takes from other functions,
 sorted by question. `Module.name` answers with a callee's **sentence**: an imported declaration's interface entry, or
-a local one in the same encoding (types with ranges, result bound, effect). `Module.name()` answers with an imported
+a local one in the same encoding (types with ranges, facts, effect). `Module.name()` answers with an imported
 body as in step 4. After the dependencies above, the build key appends one pair per function, tick, `begin`, `migrate`,
 entry and shader stage, in that order:
 
@@ -101,7 +101,7 @@ How one function's facts reach another's code, and what keys them:
 | Path | Keyed by |
 |---|---|
 | Same-module callees: sentences, [compile-time runs](../bootstrap/Compiler/Front/Checker.Calls.cs), [folded calls](../bootstrap/Compiler/Lower/WorkedOut.cs), [inlining](../bootstrap/Compiler/Lower/Inliner.cs) | `source_hash` and the records |
-| Imported declarations: ranges, result bounds, effects | [checker queries](../bootstrap/Compiler/Front/Doors.cs) and the records |
+| Imported declarations: ranges, facts, effects | [checker queries](../bootstrap/Compiler/Front/Doors.cs) and the records |
 | Imported constants, tables and types | checker queries, once per image: the records hold no constant |
 | Imported bodies copied, folded or run while checking | `Module.name()` (function hashes include callees) and the records |
 | [`prove` facts](pir.md#33-proved-facts) in the caller's PIR | the function hash of that PIR, in the [machine key](../bootstrap/Compiler/Products/Build.cs) |

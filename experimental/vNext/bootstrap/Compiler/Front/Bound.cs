@@ -243,8 +243,14 @@ public static class ExampleReport {
     public const int Let = 64, MostLets = 7, Size = Lets + Let * MostLets;
 }
 
-/// <summary>Proves <c>result + More &lt;= limit</c>, where the limit is the indexed parameter or its view length. <c>More</c> is 1 for an exclusive end and 0 for inclusive.</summary>
-public readonly record struct ResultEnd(byte Parameter, bool Length, byte More);
+/// <summary>A name in a <see cref="Fact"/>: parameter <paramref name="Of"/>, or the result as −1, and which of its leaves, such as the length of a view.</summary>
+public readonly record struct FactName(int Of, int Leaf, long Times);
+
+/// <summary>What a function says of its parameters and its result beside each other: the names, each times a number, and <paramref name="Plus"/> add up to at most 0.</summary>
+/// <param name="Said">The comparison as it is written, for messages.</param>
+public sealed record Fact(Seq<FactName> Names, System.Numerics.BigInteger Plus, string Said) {
+    public bool OfResult => Names.Any(n => n.Of < 0);
+}
 
 public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>Suffix appended to a function's <c>float32</c> overload compiled for shaders (<c>spec/lang.md §4</c>).</summary>
@@ -259,8 +265,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public int? Asker { get; set; }
     /// <summary>Suffixes of the entry that runs an askable function on a question, and of the function that asks.</summary>
     public const string Asked = Made + "asked", Ask = Made + "ask";
-    /// <summary>Proved symbolic upper bound relative to a parameter, if declared.</summary>
-    public ResultEnd? End { get; set; }
+    /// <summary>What it says of its parameters and its result, from its <c>where</c> and from a result that ends at a name.</summary>
+    public Seq<Fact> Facts { get; set; } = Seq<Fact>.Empty;
     /// <summary>Parameter names in declaration order for named calls, or null for <c>positional</c> functions.</summary>
     public Seq<string>? Names => Syntax.Positional ? (Seq<string>?)null : Parameters.Select(p => p.Name).ToArray();
     public bool Exported { get; init; }

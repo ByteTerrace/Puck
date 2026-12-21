@@ -15,6 +15,9 @@ sealed partial class Flow {
     /// <summary>Variables with weakened facts because an earlier error prevented complete checking.</summary>
     public HashSet<Variable> InDoubt { get; } = [];
 
+    /// <summary>Relations that a loop is tried with. Where two paths meet, one that follows on both is kept, though neither may say it in one word.</summary>
+    public IReadOnlyList<(Term A, BigInteger More, Term B)> Asked { get; set; } = [];
+
     public Flow Clone() {
         var f = new Flow { Dead = Dead };
         f.InDoubt.UnionWith(InDoubt);
@@ -26,7 +29,7 @@ sealed partial class Flow {
         }
         f.assigned.UnionWith(assigned);
         (f.places, f.sums) = (new(places), new(sums));
-        (f.Gains, f.Changed) = (Gains, Changed);
+        (f.Gains, f.Changed, f.Asked) = (Gains, Changed, Asked);
         return f;
     }
 
@@ -83,14 +86,17 @@ sealed partial class Flow {
                 f.ranges.Add(k, v.Join(w));
             }
         }
-        foreach (var (k, v) in a.facts) {
-            if (b.facts.TryGetValue(k, out var w)) {
-                f.facts.Add(k, BigInteger.Min(v, w));
+        // What one path says in a word may follow on the other by way of a third name.
+        foreach (var (one, other) in new[] { (a, b), (b, a) }) {
+            foreach (var (k, v) in one.facts) {
+                if (!f.facts.ContainsKey(k) && (other.facts.TryGetValue(k, out var w) || other.Follows(k.A, k.B, out w))) f.facts.Add(k, BigInteger.Min(v, w));
             }
         }
+        f.Asked = a.Asked;
+        foreach (var (x, more, y) in a.Asked.Where(r => a.Proves(r.A, r.More, r.B) && b.Proves(r.A, r.More, r.B))) f.Learn(x, more, y);
         f.assigned.UnionWith(a.assigned.Intersect(b.assigned));
         (f.Gains, f.Changed) = (Either(a.Gains, b.Gains), a.Changed);
-        f.sums = a.sums.Where(s => b.sums.ContainsKey(s.Key)).ToDictionary(s => s.Key, s => s.Value.Join(b.sums[s.Key]));
+        f.sums = a.sums.Where(s => b.sums.ContainsKey(s.Key)).ToDictionary(s => s.Key, s => BigInteger.Max(s.Value, b.sums[s.Key]));
         f.places = new(a.places.Where(p => b.places.TryGetValue(p.Key, out var other) && other == p.Value));
         return f;
     }
@@ -1140,6 +1146,7 @@ public sealed partial class Checker {
             if (r.Find(name) >= 0) {
                 Noted(span, r, name, Uses.Reads);
             }
+            if (r.Facts.Count > 0 && r.Find(name) is >= 0 and var told && from is Read or MemoryRead { Viewed: true }) return Told(r, told, i => MemberOf(from, r, i));
             if (from is MemoryRead place) {
                 if (!placements.TryGetValue(r, out var members)) {
                     var (_, _, offsets) = Measure.Struct((StructType)r.InMemory(), LayoutRule.State);
@@ -1187,6 +1194,13 @@ public sealed partial class Checker {
             }, Stand(all, "0"));
         }
         return Bad("N010", span, new($"Type `{from.Type}` has no member `{name}`") { Owner = $"{from.Type}" }, Stand(all, Text(new Span(all.Start, span.Start - 1))));
+    }
+
+    /// <summary>A member of a struct that is read from a name or from memory, without what the struct says of it.</summary>
+    Expr MemberOf(Expr from, Ty.Record r, int i) {
+        var type = r.Members[i].Type;
+        return from is MemoryRead place ? Through(type, Past(place.At, Measure.Struct((StructType)r.InMemory(), LayoutRule.State).Offsets[i]), place.Only)
+            : Part(from, type, r.Members.Take(i).Sum(m => m.Type.Leaves.Count()), type.Leaves.Count(), -1);
     }
 
     Expr Part(Expr from, Ty type, int leaf, int count, int lane) {
@@ -2408,9 +2422,13 @@ public sealed partial class Checker {
         var exact = Range.Arith(op, a.Range, b.Range);
         if (op == Arith.Mul && exact.Low < 0 && a == b && Steady(a)) exact = exact with { Low = 0 };
         // `low + (high - low) / k` (k >= 1) with `low <= high` stays within `[low, high]` (for example, binary-search midpoints).
-        if (op == Arith.Add && FactsPlant.Value != 3 && (Midway(a, b) ?? Midway(b, a)) is { } between) exact = exact.Meet(between);
+        if (op is Arith.Add or Arith.Div or Arith.Shr && !type.Type.IsVector && FactsPlant.Value != 3 && Middle(new Operate(type, op, Mode.Proved, a, b) { Range = exact }) is var (from, to, less)) {
+            exact = exact.Meet(new(from.Range.Low, to.Range.High - less));
+        }
         if (op == Arith.Sub) exact = exact.Meet(Apart(a, b));
-        if (flow.KnowsSums && op is Arith.Add or Arith.Sub or Arith.Mul && !type.Type.IsVector && Terms(new Operate(type, op, Mode.Proved, a, b)) is ({ Length: > 1 } names, var plus) && flow.Sum(names) is { } said) {
+        if (op is Arith.Add or Arith.Sub or Arith.Mul && !type.Type.IsVector && Terms(new Operate(type, op, Mode.Proved, a, b)) is ({ Length: > 0 } names, var plus) && Sum.Of(names) is var sum
+            && (flow.KnowsSums || sum.Names.Count < names.Length)) {
+            var said = flow.Total(sum);
             exact = exact.Meet(new(said.Low + plus, said.High + plus));
         }
         if (op == Arith.Sub && !t.IsSigned && !type.Type.IsVector) {
@@ -2714,15 +2732,25 @@ public sealed partial class Checker {
         Apply u => Steady(u.A),
         _ => false,
     };
-    /// <summary>Returns <c>[low, high]</c> for <c>low + (high - low) / k</c> or <c>low + (high - low) &gt;&gt; s</c> when <c>low &lt;= high</c> is proved; otherwise null.</summary>
-    Range? Midway(Expr low, Expr part) {
-        var spread = Unled(part) switch {
-            Operate { Op: Arith.Div, B: var k } d when Unled(k) is Literal { Range.Low.Sign: > 0 } => d.A,
-            Operate { Op: Arith.Shr, B: var k } d when Unled(k) is Literal { Range.Low.Sign: >= 0 } => d.A,
+    /// <summary>
+    /// The ends that a middle lies between: <c>low + (high - low) / k</c>, <c>low + (high - low) &gt;&gt; s</c> or, of numbers that are not negative,
+    /// <c>(low + high) / 2</c>, where <c>low &lt;= high</c> is proved. It is below the upper end where <c>low &lt; high</c> and the way is parted at all.
+    /// </summary>
+    (Expr Low, Expr High, int Less)? Middle(Expr e) {
+        while (Unled(e) is Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type: Ty.Plain { IsWhole: true } } c && c.A.Range.Within(Range.Of(c.Type.Pir!))) e = c.A;
+        static (Expr Of, bool Parts)? Part(Expr e) => Unled(e) switch {
+            Operate { Op: Arith.Div, B: var k } d when Unled(k) is Literal { Range.Low: { Sign: > 0 } by } => (d.A, by > 1),
+            Operate { Op: Arith.Shr, B: var k } d when Unled(k) is Literal { Range.Low: { Sign: >= 0 } by } => (d.A, by > 0),
             _ => null,
         };
-        return spread is not null && Unled(spread) is Operate { Op: Arith.Sub, A: var high, B: var from } && Unled(from) == Unled(low) && Steady(Unled(low))
-            && Steady(Unled(high)) && Proves(low, 0, high) ? new(low.Range.Low, high.Range.High) : null;
+        (Expr, Expr, int)? Between(Expr low, Expr high, bool parts) => Steady(Unled(low)) && Steady(Unled(high)) && Proves(low, 0, high) ? (low, high, parts && Proves(low, 1, high) ? 1 : 0) : null;
+        if (Part(e) is ({ Range.Low.Sign: >= 0 } whole, true) && Unled(whole) is Operate { Op: Arith.Add, Mode: Mode.Proved, A: { Range.Low.Sign: >= 0 } a, B: { Range.Low.Sign: >= 0 } b }
+            && (Unled(e) is Operate { Op: Arith.Div, B: var by } ? Unled(by).Range.Low == 2 : Unled(((Operate)Unled(e)).B).Range.Low == 1)) {
+            return Between(a, b, true) ?? Between(b, a, true);
+        }
+        if (Unled(e) is not Operate { Op: Arith.Add, Mode: Mode.Proved } sum) return null;
+        (Expr, Expr, int)? One(Expr low, Expr part) => Part(part) is var (spread, parts) && Unled(spread) is Operate { Op: Arith.Sub, A: var high, B: var from } && Unled(from) == Unled(low) ? Between(low, high, parts) : null;
+        return One(sum.A, sum.B) ?? One(sum.B, sum.A);
     }
 
     /// <summary>Fault-injection selector for range-narrowing tests (<c>front/ranges</c>); 0 disables injection.</summary>
@@ -2824,8 +2852,9 @@ public sealed partial class Checker {
     void Refine(Expr e, Range r, int depth = 0) {
         // A sum is known by its names, so that the same sum is known again, whatever constant is added to it.
         if (Unled(e) is Operate && Terms(e) is ({ Length: > 1 } names, var added)) {
-            var said = r.Meet(e.Range);
-            if (!said.IsEmpty) flow.Know(names, new(said.Low - added, said.High - added));
+            var sum = Sum.Of(names);
+            if (r.High < e.Range.High) flow.Know(sum, r.High - added);
+            if (r.Low > e.Range.Low) flow.Know(-sum, added - r.Low);
         }
         if (Named(e) is { } p) {
             flow.Know(p, flow.Of(p).Meet(r));

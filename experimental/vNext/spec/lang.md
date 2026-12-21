@@ -288,6 +288,39 @@ Ticks, migrations and passes reserve them.
 - Functions use `return`. A call may end a statement block. Shader stages
   end with their value. Recursion is forbidden.
 
+### Facts
+
+A `where` after a function's header says how its parameters and its `result`
+stand beside each other.
+
+```puck
+fn left(bag: u32, taken: u32) -> u32 where taken <= bag { return bag - taken }
+fn part(v: [u8], start: u64, count: u64) -> [u8] where start + count <= length(v) {
+  return v[start..start + count]
+}
+fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
+```
+
+- Each call has to prove what is said of the parameters, from ranges and from
+  what was asked before (`R020`), or it takes its `else`. In the body it is known,
+  as behind an `if`. Shaders can prove a fact, and have no such `else`.
+- What is said of `result` is proved at each `return` and known after the call.
+  For `T?` it speaks of the value that is there. `-> u32 in 0..n` is the short
+  way to say `result < n`.
+- A fact compares sums and differences of whole numbers up to 64 bits, times
+  constants, and the lengths of views, with `<`, `<=`, `==`, `>=` or `>`. Join
+  several with `and` (`T047`).
+- A struct says facts of its own members in a `where` after its `}`, as in
+  `struct Span { low: i32 = 0 high: i32 = 0 } where low <= high`. They hold in
+  every value of it: proved where one is made and at each write to a member
+  that they name, known wherever such a member is read (`R021`). The start
+  values have to satisfy them. To change two members, write the struct whole:
+  `s = Span(low = a, high = b)`. Such a struct cannot stand in `state` or an
+  `input` yet.
+- Facts belong to the signature: other modules see them. A function that is
+  called from outside, by a question or by foreign code, cannot have them.
+- `where T in ...` limits a type and comes first, in a `where` of its own.
+
 ### Functions for several types
 
 A `where` clause selects the group of types to check at the definition.
@@ -922,8 +955,16 @@ lanes before comparing them.
   `bag + taken <= 4`, also through `let space = 4 - bag` and `taken <= space`.
 - `a + b` is at least `a` plus the lower limit of `b`. For nonnegative
   `b`, the slice `v[a..a + b]` has length `b`.
+- Relations add up, over sums of any number of names: `a + b <= n` and `n <= m`
+  give `a + b <= m`. They outlive a name in the middle that is written.
+- A relation between names that a loop writes holds in each turn and after the
+  loop if it holds before it and one turn leaves it standing, also where the
+  turn ends in `break` or `continue`.
+- For `low <= high`, `low + (high - low) / 2` lies between the two, and below
+  `high` if `low < high`. So does `(low + high) / 2` of nonnegative numbers.
 - For nonnegative `a` and `b`, `a / b`, `a % b`, `a >> n`, `a & b` and
-  `a - b` are at most `a`. Also `a % b < b` and `(a & b) <= b`.
+  `a - b` are at most `a`. For positive `a`, `a / 2` is less.
+  Also `a % b < b` and `(a & b) <= b`.
   `max(a, b)` keeps any common upper bound. If `a` is below 2ⁿ,
   `(a * b) >> n` is at most `b`, strictly less for positive `b`.
 - Inside `for k in 0..n / 64`, `k * 64 + 64 <= n` holds. This works
