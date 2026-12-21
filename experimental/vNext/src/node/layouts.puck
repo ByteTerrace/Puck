@@ -40,7 +40,7 @@ export enum Kind: u32 {
 }
 
 // Scalar byte size (equal to alignment); 0 for composite types and floats (disallowed in state).
-const widths: [u8; 26] = [0, 1, 1, 1, 2, 2, 4, 4, 8, 8, 8, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 16, 0, 8]
+const widths: [u8] = [0, 1, 1, 1, 2, 2, 4, 4, 8, 8, 8, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 16, 0, 8]
 const deepest: u32 = 16
 
 /// Returns the upper-bound memory size (in bytes) required to open a layout descriptor of `length` bytes, a multiple of

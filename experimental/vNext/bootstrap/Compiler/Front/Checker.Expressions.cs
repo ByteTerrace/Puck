@@ -354,8 +354,8 @@ public sealed partial class Checker {
 
     /// <summary>Returns <c>i32</c> for untyped integer expressions, or reports T039 for untyped decimals and vectors.</summary>
     Ty Alone(params Syntax[] terms) {
-        // `greatest(u32) - 1` alone is a `u32`.
-        Ty.Plain? Ended(Syntax s) => EndOf(s) ?? s.Nodes.Select(Ended).FirstOrDefault(t => t is not null);
+        // `greatest(u32) - 1` alone is a `u32`, and the length of a table a `u64` as any other length.
+        Ty? Ended(Syntax s) => EndOf(s) ?? (IsTableLength(s) ? Ty.U64 : null) ?? s.Nodes.Select(Ended).FirstOrDefault(t => t is not null);
         return terms.Max(Numbers) == Bare.Whole ? terms.Select(Ended).FirstOrDefault(t => t is not null) ?? Ty.I32 : Unsettled(terms);
     }
 
@@ -602,13 +602,17 @@ public sealed partial class Checker {
     Ty.Plain? EndOf(Syntax s) => s.Kind == SyntaxKind.Invoke && s.Nodes.Count > 0 && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "greatest" or "least" } name && !functions.ContainsKey(name.Text) && !constants.ContainsKey(name.Text)
         && ArgumentsOf(s) is [{ Name: null, Value: var of }] && NumberNamed(of) is { Type: { IsInt: true, IsVector: false } } type ? type : null;
 
+    /// <summary>Whether <paramref name="s"/> is <c>length</c> of a constant table: a number that is known here.</summary>
+    bool IsTableLength(Syntax s) => IsLength(s) && !functions.ContainsKey("length") && ArgumentsOf(s) is [{ Value: var table }]
+        && (table.Kind == SyntaxKind.Name && !locals.ContainsKey(table.Text) && constants.TryGetValue(table.Text, out var own) && !Untyped(own) || Others(table) is not null);
+
     Bare Numbers(Syntax s) => s.Kind switch {
         SyntaxKind.Number when s.Letter is not null => Bare.Whole,
         SyntaxKind.Number => Lexer.DigitsOf(s.Text) < s.Text.Length ? Bare.Typed : s.Text.Contains('.') ? Bare.Fraction : Bare.Whole,
         SyntaxKind.Name or SyntaxKind.Select => Known(s) is { } k ? k.Whole ? Bare.Whole : Bare.Fraction : Bare.Typed,
         SyntaxKind.Dotted => Bare.Whole,
         SyntaxKind.Invoke when s.Nodes.Count > 0 && (s.Nodes[0].Kind == SyntaxKind.Dotted || s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "bits" }) => Bare.Whole,
-        SyntaxKind.Invoke when EndOf(s) is not null => Bare.Whole,
+        SyntaxKind.Invoke when EndOf(s) is not null || IsTableLength(s) => Bare.Whole,
         SyntaxKind.Group when s.Nodes.Count > 1 => s.Nodes.Max(Numbers) == Bare.Typed ? Bare.Typed : Bare.Fraction,
         SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary when s.Nodes.Count > 0 && !s.Has("not") => s.Nodes.Max(Numbers),
         SyntaxKind.Conditional when s.Nodes.Count == 3 => s.Nodes.Skip(1).Max(Numbers),

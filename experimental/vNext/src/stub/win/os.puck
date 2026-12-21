@@ -755,7 +755,7 @@ export fn own_path(to: &[u8; 1024]) -> [u8]? {
 foreign win64 { fn win_verify_trust(window: ptr, action: ptr, data: ptr) -> u32 }
 
 // WINTRUST_ACTION_GENERIC_VERIFY_V2 policy GUID for embedded Authenticode signatures.
-const generic_verify: [u8; 16] = [107, 197, 170, 0, 68, 205, 208, 17, 140, 194, 0, 192, 79, 194, 149, 238]
+const generic_verify: [u8] = [107, 197, 170, 0, 68, 205, 208, 17, 140, 194, 0, 192, 79, 194, 149, 238]
 
 // Checks Authenticode signature offline (no UI, no revocation checks). Returns 0 if trusted, 0x800B0100 if unsigned.
 fn signature_of(path: ptr) -> u32 {
@@ -948,7 +948,7 @@ fn quit_and_wait() {
   if load(u32, ended) == 0 { let _ = WaitOnAddress(at = ended, compare = compare, size = 4, milliseconds = 10000) }
 }
 
-const session_class: [u16; 10] = ['P', 'u', 'c', 'k', ' ', 'q', 'u', 'i', 't', '\0']
+const session_class: [u16] = ['P', 'u', 'c', 'k', ' ', 'q', 'u', 'i', 't', '\0']
 struct WindowClass {
   style: u32 procedure: ptr extra: [i32; 2] instance: ptr icon: ptr cursor: ptr background: ptr menu: ptr name: ptr
 }

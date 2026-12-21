@@ -87,6 +87,8 @@ public sealed partial class Checker {
                     Arith.Shl or Arith.Shr or Arith.Min or Arith.Max or Arith.Rotl or Arith.Rotr => null,
                 };
             }
+            case SyntaxKind.Invoke when IsTableLength(s):
+                return Call(s, null) is Literal { Range.Low: var rows } ? Of(rows, 1, true) : null;
             case SyntaxKind.Invoke when EndOf(s) is not null:
                 return Call(s, null) is Literal { Range.Low: var end } ? Of(end, 1, true) : null;
             case SyntaxKind.Invoke when s.Nodes.Count > 0 && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "bits" }:

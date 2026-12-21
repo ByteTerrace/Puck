@@ -62,7 +62,7 @@ fn ready_stub(root: ptr, server: ptr, r: &Records.Record, name: [u8; 32]) -> boo
 }
 
 // Appends a NUL-terminated argument; callers size the buffer for 512-byte roots and 1,023-byte arguments.
-const zero: [u8; 1] = [0]
+const zero: [u8] = [0]
 fn put_argument(w: &Texts.Writer, text: ptr) {
   Texts.put(w = &w, text = Bytes.given(p = text))
   Texts.put(w = &w, text = zero)

@@ -1041,7 +1041,7 @@ public sealed partial class Checker {
         }
         foreach (var (name, s) in constants.Where(c => c.Value.Exported && (c.Value.Nodes.Count > 1 || Untyped(c.Value)))) {
             var table = tables.GetValueOrDefault(name);
-            var type = Untyped(s) ? Constant(name, s.Span).Type : Type(s.Nodes[0]);
+            var type = Untyped(s) ? Constant(name, s.Span).Type : Declared(s);
             Rests(type, s.Nodes[0].Span, $"constant `{name}`");
             var values = table?.Values;
             if (wide.TryGetValue(name, out var rows)) {
@@ -1560,20 +1560,7 @@ public sealed partial class Checker {
             if (element.IsUnknown || count is null) {
                 return Ty.Unknown;
             }
-            if (element is Ty.Table row) {
-                var rows = new Ty.Table(row, (int)Math.Min(count.Value, 1 << 24));
-                if (rows.Flat.Levels.Aggregate(BigInteger.One, (a, b) => a * b) <= 1 << 24) return rows;
-                Error("T011", s.Span, new($"Table `{rows}` has more than {1 << 24} elements"), Stand(s.Span, $"[{row}; 1]"));
-                return Ty.Unknown;
-            }
-            if (element.InPlace || element.Leaves.ToList() is var leaves && (leaves.Count == 0 || leaves.Any(l => l.Kind == Kind.Ptr))) {
-                Error("T011", s.Nodes[0].Span, new($"Table element type cannot be `{element}`") {
-                    Note = "Tables hold integers, fixed-point numbers, `bool`, enum values, vectors, and structs of those without pointers.",
-                    Help = "Use a supported table element type.",
-                }, Stand(s.Nodes[0].Span, "u32"));
-                return Ty.Unknown;
-            }
-            return new Ty.Table(element, (int)Math.Min(count.Value, 1 << 24));
+            return TableOf(s, element, count.Value);
         }
         if (s.Kind != SyntaxKind.NamedType || s.Token(TokenKind.Name) is not { } n) {
             return Ty.Unknown;
@@ -1672,6 +1659,43 @@ public sealed partial class Checker {
 
     static readonly Expr UnknownValue = new Literal(Ty.Unknown, Seq<UInt128>.Empty);
 
+    /// <summary>The table of <paramref name="count"/> elements that <paramref name="s"/> writes, or <see cref="Ty.Unknown"/> where a table cannot hold them.</summary>
+    Ty TableOf(Syntax s, Ty element, long count) {
+        if (element is Ty.Table row) {
+            var rows = new Ty.Table(row, (int)Math.Min(count, 1 << 24));
+            if (rows.Flat.Levels.Aggregate(BigInteger.One, (a, b) => a * b) <= 1 << 24) return rows;
+            Error("T011", s.Span, new($"Table `{rows}` has more than {1 << 24} elements"), Stand(s.Span, $"[{row}; 1]"));
+            return Ty.Unknown;
+        }
+        if (element.InPlace || element.Leaves.ToList() is var leaves && (leaves.Count == 0 || leaves.Any(l => l.Kind == Kind.Ptr))) {
+            Error("T011", s.Nodes[0].Span, new($"Table element type cannot be `{element}`") {
+                Note = "Tables hold integers, fixed-point numbers, `bool`, enum values, vectors, and structs of those without pointers.",
+                Help = "Use a supported table element type.",
+            }, Stand(s.Nodes[0].Span, "u32"));
+            return Ty.Unknown;
+        }
+        return new Ty.Table(element, (int)Math.Min(count, 1 << 24));
+    }
+
+    /// <summary>The type that a constant declares. <c>[T]</c> leaves the count to the list that fills the table.</summary>
+    Ty Declared(Syntax constant) {
+        if (constant.Nodes is not [{ Kind: SyntaxKind.ViewType, Nodes: [var of] } written, var filled, ..] || CountOf(filled) is not { } count) return Type(constant.Nodes[0]);
+        if (count == 0) {
+            Error("T016", filled.Span, new("A table needs at least one element") { Help = "Add an element, or give the count, as in `[u32; 4]`, and fill it with a `for`." }, Stand(filled.Span, Type(of) is { IsUnknown: false } one ? $"[{Zero(one)}]" : "[0]"));
+            return Ty.Unknown;
+        }
+        return Type(of) is { IsUnknown: false } element ? TableOf(written, element, (long)BigInteger.Min(count, 1L << 40)) : Ty.Unknown;
+    }
+
+    /// <summary>How many elements a list, a list made with <c>for</c> or a text has, or null for anything else.</summary>
+    BigInteger? CountOf(Syntax filled) {
+        if (filled.Kind == SyntaxKind.Text) return System.Text.Encoding.UTF8.GetByteCount(filled.Tree.TokenAt(filled.First).Value ?? "");
+        if (filled.Kind != SyntaxKind.List) return null;
+        if (filled.Nodes is not [{ Kind: SyntaxKind.For, Nodes: [var from, var to, ..] } each]) return filled.Nodes.Count;
+        return ConstantExpression(from, Ty.U32, "a table's first number") is Literal { Type.IsUnknown: false } first && ConstantExpression(to, Ty.U32, "a table's last number") is Literal { Type.IsUnknown: false } last
+            ? BigInteger.Max(0, last.Range.Low - first.Range.Low + (each.Token(TokenKind.Inclusive) is null ? 0 : 1)) : null;
+    }
+
     Expr Constant(string name, Span use) {
         if (constantValues.TryGetValue(name, out var known)) {
             if (known is null) {
@@ -1690,7 +1714,7 @@ public sealed partial class Checker {
         if (s.Nodes.Count < 2) {
             return (constantValues[name] = UnknownValue)!;
         }
-        var type = Type(s.Nodes[0]);
+        var type = Declared(s);
         if (type is Ty.Table t) {
             TableValues(name, t, s.Nodes[1]);
             return (constantValues[name] = UnknownValue)!;

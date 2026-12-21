@@ -625,7 +625,7 @@ export const stress: [Point; 256] = [for i in 0..256 { knot(i = i) }]
 export const stress_placed: [Placed; 256] = [for i in 0..256 { placed_knot(i = i) }]
 
 /// Single occupied cell covering all 256 entries of `stress_placed`.
-export const stress_cells: [Cell; 1] = [Cell(key = (0, 0, 0), start = 0, count = 256)]
+export const stress_cells: [Cell] = [Cell(key = (0, 0, 0), start = 0, count = 256)]
 
 fn placed_knot(i: u32 in 0..256) -> Placed {
   let k = knot(i = i)

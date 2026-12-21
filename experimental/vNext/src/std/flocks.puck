@@ -774,7 +774,7 @@ usual huddle(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
 }
 
 // 16 nearest nonzero offsets on a 1 m grid in the xz plane.
-const knots: [fixed64x3; 16] = [
+const knots: [fixed64x3] = [
   (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (1, 0, 1), (1, 0, -1), (-1, 0, 1), (-1, 0, -1), (2, 0, 0), (-2, 0, 0),
   (0, 0, 2), (0, 0, -2), (2, 0, 1), (-2, 0, -1), (1, 0, 2), (-1, 0, -2)
 ]

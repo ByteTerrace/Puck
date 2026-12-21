@@ -151,7 +151,7 @@ example {
 }
 
 // The pieces of a sealed input, for the usual block after `put`.
-const sealed: [u64; 9] = [8, 1, 0, 2, 2, 2, 2, 2, 2]
+const sealed: [u64] = [8, 1, 0, 2, 2, 2, 2, 2, 2]
 
 /// Appends all of `text` to `w`, or sets `w.full` and writes nothing if it does not fit. The overlap rule of
 /// `Views.copy` applies.
@@ -238,7 +238,7 @@ example {
 }
 
 // Powers of 10 for up to 5 fractional digits of a fixed64.
-const tens: [u64; 6] = [1, 10, 100, 1000, 10000, 100000]
+const tens: [u64] = [1, 10, 100, 1000, 10000, 100000]
 
 // The fraction `value / 10^count`.
 struct Decimal {

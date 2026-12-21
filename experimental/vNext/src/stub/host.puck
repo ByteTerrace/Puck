@@ -17,7 +17,7 @@ import Terminal
 import Texts
 
 // SHA-256(tag("puck.host.v1") || table text), spec/abi.md §5.
-const interface: [u8; 32] = [
+const interface: [u8] = [
   187, 127, 192, 3, 11, 67, 104, 154, 183, 34, 115, 13, 13, 234, 55, 175, 52, 206, 153, 222, 67, 195, 181, 31, 206, 30,
   11, 30, 9, 198, 224, 192
 ]

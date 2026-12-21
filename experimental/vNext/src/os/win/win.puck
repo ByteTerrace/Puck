@@ -78,7 +78,7 @@ struct Class {
 struct Posted { window: ptr message: u32 wide: u64 long: u64 time: u32 x: i32 y: i32 }
 const style: u32 = 0x00CF0000                  // WS_OVERLAPPEDWINDOW
 const default_place: i32 = -2147483648         // CW_USEDEFAULT
-const mouse_flags: [u64; 5] = [0x1, 0x2, 0x10, 0x20, 0x40]         // MK_LBUTTON to MK_XBUTTON2: the buttons a mouse's message says are held
+const mouse_flags: [u64] = [0x1, 0x2, 0x10, 0x20, 0x40]         // MK_LBUTTON to MK_XBUTTON2: the buttons a mouse's message says are held
 const own_data: i32 = -21                      // GWLP_USERDATA
 const own_class: i32 = -32                     // GCW_ATOM
 const per_monitor: u64 = 0xFFFFFFFFFFFFFFFC    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
@@ -113,7 +113,7 @@ struct Callbacks {
   windows: u32           // active window count for this class
   atom: u16
 }
-const name: [u16; 5] = ['P', 'u', 'c', 'k', '\0']
+const name: [u16] = ['P', 'u', 'c', 'k', '\0']
 
 // Per-window state stored in the caller's 4,096-byte buffer.
 struct Block {
@@ -533,7 +533,7 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
 }
 
 // Maps XInput button bits to Linux input-event-codes.h numbers so both platforms emit matching codes.
-const pad_buttons: [u16; 16] = [544, 545, 546, 547, 315, 314, 317, 318, 310, 311, 0, 0, 304, 305, 307, 308]
+const pad_buttons: [u16] = [544, 545, 546, 547, 315, 314, 317, 318, 310, 311, 0, 0, 304, 305, 307, 308]
 
 // Emits changed gamepad axes, triggers, and buttons. Inverts Y axes (XInput is positive-up; Linux/node is positive-down).
 fn changes(s: &Block, device: u32, slot: &Slot, now: &Pad) {
