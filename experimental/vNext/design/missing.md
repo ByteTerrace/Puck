@@ -25,8 +25,8 @@
 
 ## Writing a library
 
-- `const file_a = set_of(that = (column, _) { column == 0 })` cannot hand over a behaviour (`T046`).
-- `previous_prime(n = 3) == 2` cannot compare an optional with a value (`T032`).
+- A constant cannot hand a table or a block to a function of another module.
+- `max(a * b * a, c) else { ... }` over `u128` refuses a product past 256 bits that `a * b * a else { ... }` takes (`R001`).
 - `any`, `all`, `sum`, `min` and `max` cannot take a view, so each needs a loop.
 - The `else` of `Span(low = a, high = b)` lacks the fact `b < a`.
 - Writing `w.to[w.used] = b` through a byte view loses the bound for `w.used += 1`, even for a `u32` counter.

@@ -454,7 +454,26 @@ public sealed partial class Checker {
         : doors.Keeps(home) ? $"`{home}` keeps its code behind its interface" : null;
 
     /// <summary>Evaluates a local function call inside a constant expression.</summary>
-    Expr Known(Syntax s, FunctionSymbol f, Seq<Expr> args) => Known(s, f.Name, f.Result, args, () => {
+    /// <remarks>A call that hands over a view of a table or a block runs in a function of its own that makes it, since such an argument is no number.</remarks>
+    Expr Known(Syntax s, FunctionSymbol f, Seq<Expr> args) {
+        static bool Shows(Expr a) => a is Build { Type: Ty.View, Parts: [SymbolAddress, ..] and ([_] or [_, Literal]) };
+        if (!args.Any(a => a is Handed || Shows(a))) return Known(s, f, args, null);
+        // The numbers stay arguments, so that the answers of one place, as in a table's `for`, are told apart by them.
+        var made = new FunctionSymbol($"{f.Name}{FunctionSymbol.Made}given{s.Span.Start}", module.Syntax) { Effect = Effect.Sim, Result = f.Result };
+        var numbers = args.Where(a => a is not Handed && !Shows(a)).ToArray();
+        Expr Passed(Expr a, int i) {
+            if (a is Handed || Shows(a)) return a;
+            var type = i < f.Parameters.Count ? f.Parameters[i].Type : a.Type;
+            var p = new Variable($"given{made.Parameters.Count}", type, VariableKind.Parameter, s.Span, made.Parameters.Count);
+            made.Parameters.Add(p);
+            return new Read(Whole(p)) { Range = type.Domain };
+        }
+        made.Body = [new Leave(new Invoke(new Callee.Local(f), args.Select(Passed).ToArray()))];
+        made.Calls.Add((f, s.Span));
+        return Known(s, made, numbers, f);
+    }
+
+    Expr Known(Syntax s, FunctionSymbol f, Seq<Expr> args, FunctionSymbol? callee) => Known(s, f.Name, f.Result, args, () => {
         // Resolve constants before checking bodies so no constant evaluation has to wait on a body being checked.
         var (all, named) = (new List<FunctionSymbol>(), new HashSet<string>(StringComparer.Ordinal));
         void Reach(FunctionSymbol g) {
@@ -475,7 +494,7 @@ public sealed partial class Checker {
         static IEnumerable<string> Names(Syntax n) => n.Kind == SyntaxKind.Name ? [n.Text] : n.Nodes.SelectMany(Names);
         var outside = (wrapping, counting);
         (wrapping, counting) = (false, null);
-        Reach(f);
+        Reach(callee ?? f);
         for (var i = 0; i < all.Count; i++) {
             Function(all[i]);
             all.AddRange(all[i].Calls.Select(c => c.Callee).Distinct().Where(c => c.Of is not null && !all.Contains(c)).ToList());
@@ -484,6 +503,7 @@ public sealed partial class Checker {
         if (Refused) {
             return (null, null);
         }
+        if (callee is not null) all.Add(f);  // Made here, with a body that is checked already.
         if (!Recursion(all, false)) {
             return (null, null);  // Reported once all bodies are checked.
         }
