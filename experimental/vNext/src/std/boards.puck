@@ -74,34 +74,33 @@ example {
 const inner = side - 2
 const patterns = 1 << inner
 
-// Returns the attacks along rank 1 of a piece at column `i / patterns`, where `i % patterns` says which inner squares are
-// occupied.
-fn rank_attack(i: u32 in 0..side * patterns) -> u8 {
-  let column = i / patterns
-  let occupied = (i % patterns) << 1
-  return (ray(square = column, occupied = occupied, dx = 1, dy = 0)
-      | ray(square = column, occupied = occupied, dx = -1, dy = 0))
+// Returns the attacks along rank 1 of a piece in `column`. The bits of `pattern` say which inner squares are occupied.
+fn rank_attack(column: u32 in 0..side, pattern: u32 in 0..patterns) -> u8 {
+  return (ray(square = column, occupied = pattern << 1, dx = 1, dy = 0)
+      | ray(square = column, occupied = pattern << 1, dx = -1, dy = 0))
       & rank_1
 }
 
-// The same along file a, for a piece at row `i / patterns`.
-fn file_attack(i: u32 in 0..side * patterns) -> u64 {
-  let square = side * (i / patterns)
-  let occupied = deposit(u64(i % patterns), file_a_inner)
-  return ray(square = square, occupied = occupied, dx = 0, dy = 1)
-      | ray(square = square, occupied = occupied, dx = 0, dy = -1)
+// The same along file a, for a piece in `row`.
+fn file_attack(row: u32 in 0..side, pattern: u32 in 0..patterns) -> u64 {
+  let occupied = deposit(u64(pattern), file_a_inner)
+  return ray(square = side * row, occupied = occupied, dx = 0, dy = 1)
+      | ray(square = side * row, occupied = occupied, dx = 0, dy = -1)
 }
 
-const rank_attacks: [u8; side * patterns] = [for i in 0..side * patterns { rank_attack(i = i) }]
-const file_attacks: [u64; side * patterns] = [for i in 0..side * patterns { file_attack(i = i) }]
+const rank_attacks: [[u8; patterns]; side] = [
+  for column in 0..side { [for pattern in 0..patterns { rank_attack(column = column, pattern = pattern) }] }
+]
+const file_attacks: [[u64; patterns]; side] = [
+  for row in 0..side { [for pattern in 0..patterns { file_attack(row = row, pattern = pattern) }] }
+]
 
 /// Returns the squares that a rook on `square` attacks.
 export fn rook_attacks(square: u32 in 0..squares, occupied: u64) -> u64 {
   let (row, column) = (u64(square / side), square % side)
   let in_rank = (occupied >> (side * row + 1)) & (patterns - 1)
   let in_file = extract(occupied >> column, file_a_inner) & (patterns - 1)
-  return (u64(rank_attacks[column * patterns + in_rank]) << (side * row))
-      | (file_attacks[row * patterns + in_file] << column)
+  return (u64(rank_attacks[column][in_rank]) << (side * row)) | (file_attacks[row][in_file] << column)
 }
 
 every(square: u32 in 0..squares, occupied: u64) {
@@ -126,7 +125,7 @@ const antidiagonals: [u64; squares] = [for i in 0..squares { antidiagonal(square
 // row by `file_a` copies it into every row, and `line` keeps the squares of the diagonal.
 fn diagonal_attack(column: u64 in 0..side, occupied: u64, line: u64) -> u64 {
   let row = wrap((occupied & line) * file_a) >> (squares - side)
-  return (rank_attacks[column * patterns + ((row >> 1) & (patterns - 1))] * file_a) & line
+  return (rank_attacks[column][(row >> 1) & (patterns - 1)] * file_a) & line
 }
 
 /// Returns the squares that a bishop on `square` attacks.
