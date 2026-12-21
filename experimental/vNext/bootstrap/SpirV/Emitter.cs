@@ -117,9 +117,13 @@ sealed class Emitter {
             pushVar = asm.Variable(asm.TypePointer(PushConstant, pushStruct), PushConstant);
         }
         var blocks = cfg.ReversePostorder().ToList();
+        uint array = 0;
         uint Buffer(uint binding, bool writable) {
-            var array = asm.TypeRuntimeArray(Type(PType.U32));
-            asm.Decorate(array, ArrayStride, 4);
+            // Each binding has its own block. Both blocks use the same array type.
+            if (array == 0) {
+                array = asm.TypeRuntimeArray(Type(PType.U32));
+                asm.Decorate(array, ArrayStride, 4);
+            }
             var block = asm.TypeStruct(array);
             asm.Decorate(block, BlockDecoration);
             if (!writable) asm.MemberDecorate(block, 0, NonWritable);

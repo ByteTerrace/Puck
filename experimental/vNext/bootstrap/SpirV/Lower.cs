@@ -12,8 +12,8 @@ public sealed record EntryInterface(Stage Stage, IReadOnlyList<(Binding Binding,
 /// </summary>
 /// <remarks>
 /// Regions become basic blocks, parameters become phi nodes, <c>if</c> becomes a selection construct, and <c>loop</c>
-/// checks the iteration limit capped at 2^32 - 1 and any <c>while</c> condition in its continue block. Rejects saturating integer arithmetic
-/// and <c>float16</c> with <c>PIR11</c>.
+/// checks the iteration limit capped at 2^32 - 1 and any <c>while</c> condition in its continue block. Compute entries
+/// guard the entire body before writing the result.
 /// </remarks>
 sealed partial class Lowering {
     readonly Cfg cfg = new();
@@ -386,7 +386,7 @@ sealed partial class Lowering {
                 var max = cfg.Constant(c.A.Type, [.. Enumerable.Repeat((ulong)int.MaxValue, t.Lanes)]);
                 return Emit(t, Ops.Bitcast, Ext(c.A.Type, Glsl450.UMin, a, max));
             }
-            // Fixed-point rounding and raw bits are CPU-only, and other pairs of kinds have no GPU form.
+            // Wide conversions, including fixed-point rounding and raw bits, use Change.
             case ConvertOp.Round or ConvertOp.Floor or ConvertOp.Raw or ConvertOp.Convert or ConvertOp.Wrap or ConvertOp.Narrow:
             default:
                 throw new Refusal("PIR11", $"Function `{where}`: conversion `{c.Op.ToString().ToLowerInvariant()}` from `{c.A.Type}` to `{c.Result.Type}` has no GPU lowering");
