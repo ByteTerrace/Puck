@@ -50,6 +50,42 @@ Run from `experimental/vNext`.
   One multiplication gathers those six bits in order with no two partial products meeting (multiplier bits 15, 22, 29, 36, 43 and 50); a
   fourth lowering form for constant masks, chosen where such a multiplier exists, would make it three operations.
 
+## Eight pieces a round, on the i5-8400
+
+Move generation looks up each of a side's sliders on its own, so their loads may overlap where the probe above waits for each one. The
+`8` forms of the probe draw one occupancy and eight squares a round and look up all eight; the filled forms fill all eight at once. Rounds
+still wait for each other.
+
+| ns a round (eight pieces) | low end | upper end |
+|---|---:|---:|
+| rooks8_extracted | 137.27 | 17.95 |
+| rooks8_kindergarten | 24.45 | 13.42 |
+| rooks8_filled | 6.04 | 6.03 |
+| bishops8_extracted | 78.19 | 7.74 |
+| bishops8_kindergarten | 21.75 | 21.92 |
+| bishops8_filled | 6.33 | 6.27 |
+
+- Overlapped, the rook's table costs 2.2 ns a piece at the upper end against 8.75 for one waited for: the misses overlap. Kindergarten
+  still wins the rook here (1.7 a piece), since Coffee Lake's L2 cannot hold the table and each miss goes to L3.
+- The bishop's `pext` holds its lead (1.0 a piece against 2.7).
+- The filled forms give the squares that any of the eight attacks, not each piece's own, so they suit a side's attacked squares (check,
+  safety), not a move list; for that use they take 6 ns for all eight, the least of all.
+
+## On the Steam Machine (Zen 4, 1 MB of L2)
+
+`32dfed51c6`, the upper end, ns a round, one lookup waited for:
+
+| form | rook | bishop |
+|---|---:|---:|
+| kindergarten | 3.40 | 5.96 |
+| extracted (`pext`) | 6.94 to 7.69 | 3.78 |
+| filled | 6.76 | 6.51 |
+
+The verdict is the i5-8400's, kindergarten for the rook (2×) and `pext` for the bishop (1.6×), but the cause differs. The rook's 800 KB
+table fits the 1 MB L2, but misses L1 every round and hits L2, about 14 cycles on the chain, and 0.33 L1 TLB misses a round come from its
+200 pages of 4 KB. On 2 MB pages `pext` took the rook from 37.1 to 30.8 cycles, still behind kindergarten's 21.4. The probe waits for each
+lookup, so latency decides; the eight-piece probe above asks whether overlapped lookups turn the rook to `pext` on Zen 4.
+
 ## The magic form
 
 Magic multiplication needs a table in the order its multiplication hashes occupancies to. A comprehension fills a table one index at a
