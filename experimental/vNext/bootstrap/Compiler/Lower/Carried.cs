@@ -16,18 +16,20 @@ public sealed class Carried {
     int copies;
 
     public static Function Run(Function f) => Rewrite.All(f.Body).Any(i => i is Loop l && l.Body.Params.Any(p => Whole(p.Type)))
-        ? f with { Body = new Carried().Of(f.Body, new(StringComparer.Ordinal)) } : f;
+        ? f with { Body = new Carried().Of(f.Body, new(StringComparer.Ordinal), new(StringComparer.Ordinal)) } : f;
 
     /// <summary>Whether a value of type <paramref name="t"/> can be carried as its lanes: a vector of whole numbers.</summary>
     static bool Whole(PType t) => t.IsVector && t.IsInt;
 
-    /// <summary>Rewrites <paramref name="r"/>, innermost loops first. <paramref name="lanes"/> holds the scalar lanes of vectors made in scope.</summary>
-    Region Of(Region r, Dictionary<string, Value[]> lanes) {
+    /// <summary>
+    /// Rewrites <paramref name="r"/>, innermost loops first. <paramref name="lanes"/> holds the scalar lanes of vectors made in scope,
+    /// and <paramref name="now"/> the lanes that stand for extracts dropped in scope, which regions inside read too.
+    /// </summary>
+    Region Of(Region r, Dictionary<string, Value[]> lanes, Dictionary<string, Value> now) {
         var made = new List<Instr>();
-        var now = new Dictionary<string, Value>(StringComparer.Ordinal);
         Value Use(Value v) => now.GetValueOrDefault(v.Name, v);
         foreach (var i in r.Body) {
-            var next = Rewrite.Map(i, Use, v => v, inner => Of(inner, new(lanes, StringComparer.Ordinal)));
+            var next = Rewrite.Map(i, Use, v => v, inner => Of(inner, new(lanes, StringComparer.Ordinal), new(now, StringComparer.Ordinal)));
             switch (next) {
                 case Construct c when c.Parts.All(p => !p.Type.IsVector) && c.Parts.Count == c.Result.Type.Lanes:
                     lanes[c.Result.Name] = [.. c.Parts];
