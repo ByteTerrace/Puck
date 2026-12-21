@@ -6392,14 +6392,11 @@ skills Claude Code and Antigravity read: a junction on Windows, made through the
 file system's own reparse-point call rather than a shell, and a directory
 symbolic link elsewhere. Only the link is ignored; the `.agents/` JSON
 configurations remain tracked. It also sets the repository's local
-`core.hooksPath` to `.githooks`, so the tracked hooks run: they refuse a direct
-push to `main`, a force push and `Co-Authored-By` trailers. Git keeps the setting
-in the repository's configuration, which every worktree shares, and each worktree
-resolves the relative path against itself. The commit hook uses native
-`node.exe` on PATH on Windows and `/bin/sh` with `grep` on Linux. Git refuses
-every commit while that hook cannot start, so setup runs it once and says what
-it needs. The push hook checks the messages of the commits the remote does not
-have yet, which covers a commit made with `--no-verify`.
+`core.hooksPath` to `.githooks`, so the tracked push hook runs: it refuses a
+direct push to `main`, a force push and a `Co-Authored-By` trailer in any commit
+the remote does not have yet. There is no commit hook, so a commit needs nothing
+installed. Git keeps the setting in the repository's configuration, which every
+worktree shares, and each worktree resolves the relative path against itself.
 
 It also [enrolls](world-folder-trust.md#enrolled-checkouts) the repository for
 your user account, so any Puck engine you run may build the Rust guests of its
@@ -6408,10 +6405,9 @@ checkout trusts that checkout without this. `--withdraw` takes the enrolment bac
 and does nothing else.
 
 Repeated runs leave a correct link and setting alone. `--check` inspects all three
-and runs the commit hook, without writing. An ordinary file or directory at `.agents/skills`, a link aimed
+without writing. An ordinary file or directory at `.agents/skills`, a link aimed
 elsewhere, a local `core.hooksPath` naming another directory, or a checkout with
-no `.claude/skills` or `.githooks` is refused without replacement. A commit hook
-that cannot run is refused too. The verb never
+no `.claude/skills` or `.githooks` is refused without replacement. The verb never
 edits home configuration, global git configuration or hook trust. Exit 0 means
 all are set up, exit 1 means `--check` found one missing or wrong, and exit 2
 means setting up was refused or git could not be asked.
