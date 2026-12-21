@@ -142,8 +142,21 @@ It starts as `none`. `begin` puts it on the hook.
 - In `aboard(n)`, `n` is the saved number. `==` asks whether the
   same boat is asking again.
 
-Below `take`, add a test. `stack(State)` gives it fresh state with the
-key on the hook. Boat 1 can ask twice. Boat 2 must go without.
+Below `take`, write down what it promises. `stack(State)` gives fresh
+state with the key on the hook. Whichever boat asks first gets the key, and
+the second gets it only if it is the same boat.
+
+```puck
+every(first: u8, second: u8) {
+  let own = stack(State)
+  take(own = &own, boat = first)
+  take(own = &own, boat = second) == (first == second)
+}
+```
+
+Each line that is true or false must be true. `every` tries many boats, here
+all 65,536 pairs. An `example` tells one story: boat 1 can ask twice, and
+boat 2 must go without. Arguments are named, in the order that `take` lists them.
 
 ```puck
 example {
@@ -155,7 +168,8 @@ example {
 ```
 
 In `ferry.puck`, add `input keys: Keys` below `input helm: Pads.Stick`.
-This **owner input** names the module instance that owns the key.
+This **owner input** names the module instance that owns the key. It
+brings in the module `Keys` too, without an `import`.
 Inside `state`, add `driving: bool = false` to remember the answer,
 a `bool` (true or false). Replace the tick with
 
@@ -305,7 +319,7 @@ so starting twice this way grows the same grass.
 Put this **struct** above `state`. It keeps one rabbit’s bed and meal count together.
 
 ```puck
-struct Rabbit { bed: u32 in 0..count  meals: u32 }
+struct Rabbit { bed: u8 in 0..count  meals: u32 }
 ```
 
 Add `rabbits: [Rabbit; 3]` inside `state` and this function above `tick`.
@@ -323,6 +337,11 @@ fn graze(rabbit: &Rabbit, grass: &[u8 in 0..=10; count], draw: u32) {
 `&` lets `graze` change the caller’s rabbit and grass. Only `begin` and
 `tick` can draw, so the tick passes a draw for the next bed. `sat` stops
 `meals` at the largest `u32`, where `wrap` would start again at zero.
+`clamp` stops at the range that you declared.
+
+`Chance.below` returns a `u32`, and `bed` is a `u8`. That is fine, since the
+result is below 96: a whole number of any type goes into any place that it
+is proved to fit.
 
 End the tick with a second loop.
 
@@ -343,7 +362,7 @@ pass fur: graphics(screen) {
 ```
 
 The meadow keeps its grass through each save. All three rabbits start in bed zero.
-Try `puckc ask chance` to see what else a draw can do.
+Try `puckc ask Chance` to see what else a draw can do.
 
 ## A map
 
@@ -373,10 +392,10 @@ const ways: [i32x2; 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)]
 
 state {
   light: [[u8; wide]; tall]
-  next: [[u8; wide]; tall]
 }
 
 tick {
+  let next = stack([[u8; wide]; tall])
   light[5][3] = 15
   for y in 0..tall {
     for x in 0..wide {
@@ -411,11 +430,16 @@ world cave {
 
 A cell at the edge has no neighbour beyond it. `else 0` gives the value for
 a place outside the map, on any of its four sides. To skip such a place
-instead, end the line with `else { continue }`. An index may add `i32`
-steps such as -1 to a `u32`, and one below zero lies outside too.
+instead, end the line with `else { continue }`.
+An index below zero lies outside too.
 
 `next` keeps the new light apart while the old is still being read, and
-`light = next` copies the whole map at the end of the tick.
+`light = next` copies the whole map at the end of the tick. `stack` makes room
+for it that lasts one tick.
+
+`most` changes as the loop goes, so it is a `var`, where a `let` keeps its
+value. `if c then a else b` picks one of two values. `'#'` is the byte that
+the drawing has for a wall.
 
 Redraw `rock` while the cave runs. If a row is too short or too long, the
 message points at the place. To let the player dig, keep the rock in the

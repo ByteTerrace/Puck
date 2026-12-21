@@ -138,7 +138,7 @@ public sealed partial class Checker {
                 case KeptBody.Deed.Tabled x: Lay(x.Name, x.Element, x.From); break;
                 case KeptBody.Deed.Imported x: Use(Own(x.Symbol)); break;
                 case KeptBody.Deed.Versioned x: Checked(generics[x.Generic]); Version(generics[x.Generic], x.Choice); break;
-                case KeptBody.Deed.Questioned x: Asking(doors.To(x.Home)!.Asks(x.Function)!); break;
+                case KeptBody.Deed.Questioned x: Asking(x.Home.Length == 0 ? Line(functions[x.Function]) : doors.To(x.Home)!.Asks(x.Function)!); break;
                 case KeptBody.Deed.Begun x: Begun(x.Of, StartOf(x.Of)!.Value, x.Begins); break;
                 case KeptBody.Deed.Drew x: drawnBy.TryAdd(module.Sources.First(s => s.Name == x.Source), (x.Counted, Moved(x.At))); break;
                 case KeptBody.Deed.Copied { Copy: var c }: {

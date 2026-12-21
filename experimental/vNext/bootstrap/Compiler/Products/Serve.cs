@@ -157,7 +157,7 @@ public static class Files {
 }
 
 /// <summary>Coalesces file changes and recomposes in one session. Compile errors prevent publication, but documentation and example diagnostics do not.</summary>
-public sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> log, Shelf? shelf = null, Session? active = null, Func<Compiled, bool>? publish = null) {
+sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> log, Shelf? shelf = null, Session? active = null, Runs? runs = null, Func<Compiled, bool>? publish = null) {
     readonly Session session = active ?? Files.Resume(output, shelf);
     readonly Trials trials = new();
     // A wake-up always scans all inputs. Only one more scan can be pending.
@@ -265,6 +265,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
                 return new Trials().Try(new Session().Compile(inputs, true)).Count;
             });
         }
+        if (runs?.Settle(session) == false) log("The node has not answered whether it runs your last edit, so this one is composed for the plans that it ran before.");
         var result = session.Compile(inputs, true, stages);
         foreach (var d in session.Unsaid(result).Concat(result.Words).Concat(result.Diagnostics)) log(d.ToString());
         if (!result.Succeeded) {
@@ -279,8 +280,8 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
                 return 0;
             });
         }
-        foreach (var w in result.Worlds) {
-            session.Accept(w);
+        if (runs is null) {
+            foreach (var w in result.Worlds) session.Accept(w);
         }
         var total = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         var elapsed = DateTime.UtcNow - saved;

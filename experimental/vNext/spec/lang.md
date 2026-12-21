@@ -270,8 +270,8 @@ Ticks, migrations and passes reserve them.
   Every path must assign before reading. `let (s, c) = pair` evaluates once
   and binds lanes or members in order. Use `_` to skip one.
   Discard an unwanted result with `let _ = f()`.
-- An untyped `let` without `else` of `+`, `-`, `*` and unary `-` over names
-  and literals, all of one integer type T, whose value may leave T, stands
+- An untyped `let` without `else` of `+`, `-`, `*` and unary `-` over names,
+  their lanes, members and elements, and literals, all of one integer type T, whose value may leave T, stands
   for its expression. It works out the value once, where it is made, and each
   read gives what the expression gives written there: exact where exact
   width holds, wrapped to T where `wrap` is active, and otherwise required
@@ -369,8 +369,8 @@ numbers and over lanes alike. Any other operator needs operands that fit their
 types. Shaders have no exact width.
 
 A place that says its type is a result, an argument, a member, the target of an
-assignment, a typed `let` or `var`, a lane of a typed vector, or an end of a
-loop whose counter says its type. A single integer of any integer type goes in if it is proved to fit, so
+assignment, a typed `let`, `var` or `const`, an element of a constant, a lane
+of a typed vector, or an end of a loop whose counter says its type. A single integer of any integer type goes in if it is proved to fit, so
 only the result has to: with `heat: u8`, `heat = max(heat - 180, 0)` stands as
 written. What is not proved takes the `else` or is refused (`R001`), and never
 changes its value. A call's result has the type that it declares, and an
@@ -425,9 +425,10 @@ For vectors the same three built-ins read all the lanes.
 
 - `sum(v)` adds the lanes. Inside a fixed-point formula, `sum` stays exact,
   so `sum(a * b)` rounds once, as `a.x * b.x + a.y * b.y` does.
-- `all(a <= b)` holds if the comparison holds in every lane, `any(a <= b)`
-  if it holds in at least one. A single number stands for each lane, as in
-  `any(v != 0)`. A comparison of vectors is allowed only here.
+- `a == b` holds if every lane is equal, and `a != b` if any lane differs.
+  Two structs compare so by their members. A single number stands for each lane, as in `v != 0`. The other comparisons
+  can be meant in two ways and say which: `all(a <= b)` holds if the
+  comparison holds in every lane, `any(a <= b)` if it holds in at least one.
 
 A constant table takes the same lists: `[[u8; wide]; tall]` is a list of rows,
 `[u8; 4]` may be `"WASD"`, and `[for y in 0..3 { [for x in 0..5 { y * x }] }]`
@@ -637,12 +638,25 @@ tick {
 }
 ```
 
-The input is an optional value of the exported type, so that type is a number,
-vector, `bool`, enum or a struct of them without an array. It is `none` until the
+The input is an optional value of the exported type: a number, vector, `bool`,
+enum, a struct of them, or an array. It is `none` until the
 other world has run and its export has arrived. Then it holds that world's state
 after its last completed tick, never one of the same instant, and keeps it if the
 other world stops. A slower world gives the same value several times, and a faster
 one skips some.
+
+```puck
+input heights: [fixed64; 4]?                // port heights from boats.heights
+tick {
+  let boats = heights else { return }
+  for i in 0..4 { highest = max(highest, boats[i]) }
+}
+```
+
+An array is read where it lies, so `boats` is a read-only view of four elements. Both
+worlds declare the length, which bounds what crosses in a tick. The reading world keeps
+a second of its input, so a long array counts in its `cpu` [budget](budget.md). An array
+inside a struct cannot be exported. Make it a state field of its own.
 
 **Ask.** `export cast = Tide.cast` lets other worlds ask for a function that takes
 `&State` first and an `asker`. The world that exports it decides. It runs the function
@@ -693,6 +707,20 @@ holds a `Card?`, which is `none` if the table keeps the card:
 A world has one open question for each function. To try both sides in an
 [`example`](#documentation), take `let net = stack(Tide.cast)` and pass `net = &net`.
 See [what crosses between worlds](input.md#5-ports).
+
+**Hand over.** A module asks a second world of its own kind by naming its own function:
+`input beyond: enter`. In the [meadow](../worlds/meadow/meadow.puck) a sheep that walks
+off one strip goes on in the next.
+
+```puck
+if let taken = beyond.answer { if taken { flock[leaving] = none } }
+if at_the_edge and beyond.ask(sheep = sheep) { leaving = i }
+```
+
+Pass the thing as a parameter, let it stand still while `waits`, and drop it only when the
+answer says that it was taken. From the decision until the answer both worlds hold it, for a
+tick or two. After that exactly one does, also across saves, crashes and edits. What is still
+missing for this is listed [with the format](input.md#handing-a-thing-over).
 
 **Edits.** `puckc run` plays the worlds of its paths [together](../bootstrap/Compiler/README.md#playing-worlds)
 and takes edits while they run. Change an export and the worlds that use it in the same save. If one of them does
@@ -870,10 +898,14 @@ modules in the same sources. They exclude host, foreign code, cells,
 interface bindings and optional CPU instructions.
 
 `every` accepts numbers, vectors, booleans, enums, structs, optional
-values of these types and views of numbers. It draws 400 repeatable cases, for a
-single number after its edges, and then tries all inputs if there are at most 400
-or if they take at most [2³⁰ interpreter steps](../bootstrap/Compiler/Products/Trials.cs),
-reckoned from the first four cases. A million inputs of a small function fit.
+values of these types and read-only views of them. It draws 400 repeatable cases,
+for a single number after its edges, and then tries all inputs if there are at
+most 400 or if they take at most
+[2³⁰ interpreter steps](../bootstrap/Compiler/Products/Trials.cs), reckoned from
+the first four cases. A million inputs of a small function fit. Each variant of
+an enum comes equally often, with a payload drawn like any other value. A view
+gets up to three elements, a number of them that the code names or one more or
+less, up to 39, or as many as the view before.
 
 Both blocks run as machine code, in a process of their own. What fails there runs
 again in the interpreter, which explains it. The same source is tried on the same

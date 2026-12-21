@@ -130,7 +130,7 @@ public sealed partial class Checker {
     /// <summary>Returns a candidate owner module for an unqualified input type not defined locally or by the language.</summary>
     static (string Name, Span Span)? OwnerOf(Syntax module, Syntax input) =>
         input.Nodes.Count > 0 && input.Nodes[0] is { Kind: SyntaxKind.NamedType } t && t.Token(TokenKind.Dot) is null && t.Text is var name && !Language.Contains(name)
-            && !module.Nodes.Any(n => n.Kind is SyntaxKind.Struct or SyntaxKind.Enum && n.Declared is { } own && n.TextOf(own) == name) ? (name, t.Span) : null;
+            && !module.Nodes.Any(n => n.Kind is SyntaxKind.Struct or SyntaxKind.Enum or SyntaxKind.Function && n.Declared is { } own && n.TextOf(own) == name) ? (name, t.Span) : null;
 
     public static string? NameOf(Syntax s, int nth) => s.Token(TokenKind.Name, nth) is { } t ? s.TextOf(t) : null;
 
@@ -416,6 +416,9 @@ public sealed partial class Checker {
         foreach (var i in items) {
             Declaration(i);
         }
+        foreach (var (i, type) in askingOwn) {
+            module.Inputs[i] = new Variable(module.Inputs[i].Name, AsksFor(type) ?? Ty.Unknown, VariableKind.Input, module.Inputs[i].Span, i);
+        }
         foreach (var name in module.Declarations.Keys) {
             if (LanesOfStruct(name, module.Declarations[name]) is { } laned) {
                 foreach (var k in laned.Counts) {
@@ -507,6 +510,9 @@ public sealed partial class Checker {
         }
     }
 
+    /// <summary>Inputs that ask for a function of this module, by index, with their types.</summary>
+    readonly List<(int Input, Syntax Type)> askingOwn = [];
+
     void Declaration(Syntax s) {
         Token? Name(int nth) => s.Token(TokenKind.Name, nth);
         switch (s.Kind) {
@@ -526,13 +532,19 @@ public sealed partial class Checker {
                 }
                 module.Imports.Add(s.TextOf(n));
                 break;
+            case SyntaxKind.Input when Name(1) is { } n && AsksOwn(module.Syntax, s.Nodes.FirstOrDefault()):
+                if (Declare(s.TextOf(n), "an input", n.Span)) {
+                    askingOwn.Add((module.Inputs.Count, s.Nodes[0]));  // Its function may stand further down.
+                    module.Inputs.Add(new Variable(s.TextOf(n), Ty.Unknown, VariableKind.Input, n.Span, module.Inputs.Count));
+                }
+                break;
             case SyntaxKind.Input when Name(1) is { } n: {
                 var asked = OwnerOf(module.Syntax, s);
                 if (asked is { } owner && !declared.ContainsKey(owner.Name)) {
                     declared.Add(owner.Name, ("an import", owner.Span));
                     module.Imports.Add(owner.Name);
                 }
-                var type = asked is not null ? Asked(s.Nodes[0]) : AsksFor(s.Nodes.FirstOrDefault()) is { } line ? line : s.Nodes.Count > 0 ? Stored(s.Nodes[0]) : Ty.Unknown;
+                var type = asked is not null ? Asked(s.Nodes[0]) : AsksFor(s.Nodes.FirstOrDefault()) is { } line ? line : s.Nodes.Count > 0 ? Shown(s.Nodes[0]) ?? Stored(s.Nodes[0]) : Ty.Unknown;
                 if (type is Ty.Plain { IsUnknown: false } or Ty.Enum { Holds: false, Optional: false }) {
                     if (Declare(s.TextOf(n), "an input", n.Span)) {
                         if (given is { } all) {
@@ -551,7 +563,10 @@ public sealed partial class Checker {
                 }
                 if (type is Ty.Owner) {
                 } else if (!type.IsUnknown && !type.IsSeat && !type.IsPort && type is not Ty.Record { Asks: true }) {
-                    Error("T009", s.Nodes[0].Span, new($"Invalid input type `{type}`") {
+                    Error("T009", s.Nodes[0].Span, type is Ty.Array ? new($"Invalid input type `{type}`") {
+                        Note = "A port has no value until the other world's export arrives, and a seat supplies an array of optional structs.",
+                        Help = $"Declare `{type}?` to read an array of another world.",
+                    } : new($"Invalid input type `{type}`") {
                         Note = "Use a number, vector, `bool`, payload-free enum, owner module, zero-initialized seat struct, array of optional structs or, for a port, an optional value or a function of another world.",
                         Help = "Change the input type to a supported input type.",
                     }, Stand(s.Span, ""));
@@ -1411,6 +1426,11 @@ public sealed partial class Checker {
         return p with { Limits = limits };
     }
 
+    /// <summary>Resolves the type <c>[T; n]?</c> of an input that reads an array of another world, or returns null for any other type.</summary>
+    Ty? Shown(Syntax s) => s is { Kind: SyntaxKind.MaybeType, Nodes: [{ Kind: SyntaxKind.ArrayType } many, ..] } ? Stored(many) switch {
+        Ty.Array { IsBroken: false } array => Ty.Enum.Perhaps(array), var broken => broken.IsUnknown ? broken : null,
+    } : null;
+
     Ty Typed(Syntax s) {
         if (s.Kind == SyntaxKind.RangedType && s.Nodes is [var baseType, ..]) {
             return Ranged(s, Type(baseType));
@@ -1578,7 +1598,7 @@ public sealed partial class Checker {
 
     /// <summary>Evaluates an expression whose value must be known at compile time, such as a constant or default.</summary>
     Expr ConstantExpression(Syntax s, Ty type, string what) {
-        var value = InConstant(() => Coerce(Bind(Reduced(s), type), type, s.Span));
+        var value = InConstant(() => Fit(Reduced(s), type));
         if (value.Type.IsUnknown || IsConstant(value)) {
             return value;
         }

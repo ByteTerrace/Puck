@@ -9,23 +9,47 @@ static class Edges {
     /// <summary>Seeded cases per test whose inputs are drawn. One number adds these to its known values.</summary>
     const int Cases = 400;
     /// <summary>Exclusive upper bound on generated view lengths, in elements.</summary>
-    const int Longest = 40;
+    public const int Longest = 40;
 
-    /// <summary>Input slot descriptor for one scalar or view element type, with domain bounds and boundary constants.</summary>
-    public sealed record Part(PType Type, Range Domain, bool Many, IReadOnlyList<BigInteger> Known) {
+    /// <summary>One part of an input: a number, or the elements of a view.</summary>
+    public abstract record Part;
+    /// <summary>A number of <paramref name="Type"/> in <paramref name="Domain"/>, with the values that are tried more often than others.</summary>
+    public sealed record Number(PType Type, Range Domain, IReadOnlyList<BigInteger> Known) : Part {
         /// <summary>Gets whether sampling is restricted strictly to <see cref="Known"/> (such as enum variants).</summary>
         public bool Closed { get; init; }
+        /// <summary>Whether other numbers are there or not by this one, as the variant of an enum with payloads.</summary>
+        public bool Chooses { get; init; }
         /// <summary>How many values there are, and the one at a place among them.</summary>
         public BigInteger Size => Closed ? Known.Count : Domain.High - Domain.Low + 1;
         public BigInteger At(BigInteger place) => Closed ? Known[(int)place] : Domain.Low + place;
     }
+    /// <summary>Any number of elements, each made of the numbers in <paramref name="Of"/>, one element's after the other's.</summary>
+    public sealed record Elements(IReadOnlyList<Number> Of) : Part;
 
+    /// <summary>The most bytes of the elements of a view, and of what a reference points at.</summary>
+    const int Most = 16 << 10;
+
+    /// <summary>Whether values of a type can be drawn: numbers, `bool`, enums, what is made of them, and views for reading.</summary>
     public static bool Makes(Ty t) => t switch {
-        Ty.Plain { Type: var p } => p.IsInt || p.IsFixed || p.Kind is Kind.Bool or Kind.Snorm16,
-        Ty.Enum e => !e.Holds,
+        Ty.View v => !v.Writes && Lies(v.Element) && (v.Count ?? Longest) * (long)v.Stride <= Most,
         Ty.Record { InPlace: false } r => r.Members.All(m => Makes(m.Type)),
         Ty.Maybe m => m.Of is not Ty.View && Makes(m.Of),
-        Ty.View { Writes: false, Count: null, Element: Ty.Plain { Type: { IsVector: false } e } } => e.IsInt || e.IsFixed,
+        _ => !t.InPlace && Lies(t),
+    };
+
+    /// <summary>Whether `puckc plant` can also give a function what it writes: references and views, which no block takes.</summary>
+    public static bool Draws(Ty t) => t switch {
+        Ty.Ref r => Lies(r.Target) && Measure.Of(r.Target.InMemory(), LayoutRule.State).Size <= Most,
+        Ty.View v => Makes(v with { Writes = false }),
+        _ => Makes(t),
+    };
+
+    /// <summary>Whether a value can be drawn where it lies in state.</summary>
+    static bool Lies(Ty t) => t switch {
+        Ty.Plain { Type: var p } => p.IsInt || p.IsFixed || p.Kind is Kind.Bool or Kind.Snorm16,
+        Ty.Record r => r.Members.All(m => Lies(m.Type)),
+        Ty.Array a => Lies(a.Element),
+        Ty.Enum e => e.Values.All(v => v.Of is null || Lies(v.Of)),
         _ => false,
     };
 
@@ -38,34 +62,30 @@ static class Edges {
             : [0, 1, -1, one, -one, 2 * one, 3 * one, one / 2, one / 4, low, low + 1, high, high - 1];
     }
 
-    /// <summary>Flattens parameter types into scalar and view <see cref="Part"/> descriptors enriched with constants from the code.</summary>
+    /// <summary>What an input for these types is made of, part by part as the items of <see cref="Arguments"/>, with <paramref name="numbers"/> of the code among the known values.</summary>
     public static List<Part> Parts(IEnumerable<Ty> types, IReadOnlyList<BigInteger> numbers) {
-        var parts = new List<Part>();
-        void Add(Ty t, IEnumerable<BigInteger> names) {
-            switch (t) {
-                case Ty.Record r: foreach (var m in r.Members) Add(m.Type, []); break;
-                case Ty.Maybe m: Add(m.Of, []); Add(Ty.Bool, []); break;
-                case Ty.Enum { Set: false } e: parts.Add(new(e.Whole, e.Numbers, false, e.Values.Select(v => v.Number).ToArray()) { Closed = true }); break;
-                case Ty.Enum e: Add(e.Number, e.Values.Select(v => v.Number)); break;
-                case Ty.View v: parts.Add(new(v.Element.Pir!, v.Element.Domain, true, Within(v.Element.Domain, numbers.SelectMany(n => new[] { n - 1, n, n + 1 })))); break;
-                default:
-                    var lane = t.Pir!.Element;
-                    var known = Within(t.Domain, names.Concat(Of(lane, t.Domain)).Concat(numbers.SelectMany(n => new[] { n, n - 1, n + 1 })));
-                    parts.AddRange(Enumerable.Repeat(new Part(lane, t.Domain, false, known), t.Pir.Lanes));
-                    break;
-            }
+        var near = numbers.SelectMany(n => new[] { n, n - 1, n + 1 }).ToList();
+        // The lanes of a vector and the elements of an array are alike.
+        var known = new Dictionary<(Ty, bool), Number>();
+        Number Of(Arguments.Spot s, bool element) {
+            if (known.TryGetValue((s.Of, element), out var made)) return made;
+            IEnumerable<BigInteger> usual = element ? [] : Edges.Of(s.Lane, s.Of.Domain);
+            return known[(s.Of, element)] = s.Of switch {
+                Ty.Enum { Set: false } e => new(e.Whole, e.Numbers, e.Values.Select(v => v.Number).ToArray()) { Closed = true, Chooses = e.Holds },
+                Ty.Enum e => new(e.Whole, e.Domain, Within(e.Domain, e.Values.Select(v => v.Number).Concat(usual).Concat(near))),
+                _ => new(s.Lane, s.Of.Domain, Within(s.Of.Domain, usual.Concat(near))),
+            };
         }
-        foreach (var t in types) Add(t, []);
-        return parts;
+        return [.. new Arguments(types).Items.Select(i => i is Arguments.Many m ? new Elements([.. m.Element.Select(s => Of(s, m.Element.Count == 1))]) : (Part)Of((Arguments.Spot)i, false))];
     }
 
     static List<BigInteger> Within(Range domain, IEnumerable<BigInteger> all) => [.. all.Where(n => n >= domain.Low && n <= domain.High).Distinct()];
 
     /// <summary>How many inputs are drawn where not all are tried.</summary>
-    public static int Drawn(List<Part> parts) => parts is [{ Many: false } only] ? only.Known.Count + Cases : Cases;
+    public static int Drawn(IReadOnlyList<Part> parts) => parts is [Number only] ? only.Known.Count + Cases : Cases;
 
-    /// <summary>How many inputs there are: the product of the ranges, or null where a view may have any length.</summary>
-    public static BigInteger? All(List<Part> parts) => parts.Any(p => p.Many) ? null : parts.Aggregate(BigInteger.One, (n, p) => n * p.Size);
+    /// <summary>How many inputs there are: the product of the ranges, or null where a view may have any length or an enum holds payloads.</summary>
+    public static BigInteger? All(IReadOnlyList<Part> parts) => parts.All(p => p is Number { Chooses: false }) ? parts.Aggregate(BigInteger.One, (n, p) => n * ((Number)p).Size) : null;
 
     /// <summary>The first drawn cases that tell what one costs, and the most interpreter steps that all inputs of a block may take by that. Machine code takes well under a second for them.</summary>
     public const int Few = 4;
@@ -78,30 +98,32 @@ static class Edges {
     public static bool Whole(BigInteger? all, Func<long> steps) => all <= Cases || all <= MostSteps && all * steps() <= MostSteps * Few;
 
     /// <summary>The input at a place among all of them, the last number turning fastest.</summary>
-    public static BigInteger[][] Nth(List<Part> parts, BigInteger place) {
+    public static BigInteger[][] Nth(IReadOnlyList<Part> parts, BigInteger place) {
         var input = new BigInteger[parts.Count][];
         for (var k = parts.Count - 1; k >= 0; k--) {
-            place = BigInteger.DivRem(place, parts[k].Size, out var digit);
-            input[k] = [parts[k].At(digit)];
+            var part = (Number)parts[k];
+            place = BigInteger.DivRem(place, part.Size, out var digit);
+            input[k] = [part.At(digit)];
         }
         return input;
     }
 
     /// <summary>Generates case <paramref name="nth"/> deterministically. A lone scalar starts with known values. Other draws may cluster within one step of earlier values.</summary>
-    public static BigInteger[][] Input(List<Part> parts, int nth) {
-        if (parts is [{ Many: false } only] && nth < only.Known.Count) {
+    public static BigInteger[][] Input(IReadOnlyList<Part> parts, int nth) {
+        if (parts is [Number only] && nth < only.Known.Count) {
             return [[only.Known[nth]]];
         }
         var random = Pcg32.Seed((ulong)nth, 1);
         int Next(int below) => (int)(random.Next() % (uint)below);
         var near = new List<BigInteger>();
-        return [.. parts.Select(p => p.Many ? Elements(p) : [Number(p)])];
+        var last = 0;
+        return [.. parts.Select(p => p is Number n ? [One(n)] : Many(((Elements)p).Of))];
 
-        BigInteger Number(Part p) {
+        BigInteger One(Number p) {
             if (p.Closed) {
                 return p.Known[Next(p.Known.Count)];
             }
-            var one = One(p.Type);
+            var one = Edges.One(p.Type);
             var n = Next(6) switch {
                 0 => p.Known[Next(p.Known.Count)],
                 1 when near.Count > 0 => near[Next(near.Count)] + Next(3) - 1,
@@ -116,22 +138,24 @@ static class Edges {
             return n;
         }
 
-        // Choose zero or a known length below Longest. With probability 1/2, restrict draws to at most three adjacent gaps in the sorted values.
-        BigInteger[] Elements(Part p) {
-            var lengths = p.Known.Where(n => n >= 0 && n < Longest).Append(0).Order().ToList();
-            var length = (int)lengths[Next(lengths.Count)];
+        // Up to three elements or a known number of them below Longest, and half the time as many as the view before, since many functions ask for two of one length.
+        BigInteger[] Many(IReadOnlyList<Number> of) {
+            var lengths = of.SelectMany(p => p.Known).Where(n => n >= 0 && n < Longest).Concat([0, 1, 2, 3]).Distinct().Order().ToList();
+            last = last > 0 && Next(2) == 0 ? last : (int)lengths[Next(lengths.Count)];
+            if (of is not [var p]) return [.. Enumerable.Range(0, last).SelectMany(_ => of.Select(One))];
+            // With probability 1/2, draws are restricted to at most three adjacent gaps in the sorted values.
             var known = p.Known.Order().ToList();
             if (known.Count == 0) known = [p.Domain.Low, p.Domain.High];
             var plain = Next(2) == 0;
             var from = Next(known.Count);
             var to = plain ? Math.Min(known.Count - 1, from + 1 + Next(3)) : Next(known.Count);
             var (low, high) = (BigInteger.Min(known[from], known[to]), BigInteger.Max(known[from], known[to]));
-            return [.. Enumerable.Range(0, length).Select(_ => !plain && Next(8) == 0 ? known[Next(known.Count)] : low + ((BigInteger)random.Next() << 32 | random.Next()) % (high - low + 1))];
+            return [.. Enumerable.Range(0, last).Select(_ => !plain && Next(8) == 0 ? known[Next(known.Count)] : low + ((BigInteger)random.Next() << 32 | random.Next()) % (high - low + 1))];
         }
     }
 
     /// <summary>Shrinks a failing input toward zero, unit values, known constants, and shorter views while preserving failure.</summary>
-    public static BigInteger[][] Smaller(List<Part> parts, BigInteger[][] now, Func<BigInteger[][], bool> fails) {
+    public static BigInteger[][] Smaller(IReadOnlyList<Part> parts, BigInteger[][] now, Func<BigInteger[][], bool> fails) {
         bool Less(int at, BigInteger[] with) {
             BigInteger[][] next = [.. now[..at], with, .. now[(at + 1)..]];
             if (!fails(next)) return false;
@@ -139,33 +163,121 @@ static class Edges {
             return true;
         }
         for (var again = true; again;) {
-            again = false;
+            // Views of one length together first, since many functions ask for that.
+            var views = Enumerable.Range(0, parts.Count).Where(k => parts[k] is Elements).ToList();
+            again = views.GroupBy(Length).Select(g => g.ToArray()).Where(g => g.Length > 1).ToList().Any(Cut);
             for (var k = 0; k < parts.Count; k++) {
-                if (parts[k].Many) {
-                    again |= Enumerable.Range(0, now[k].Length).Any(cut => Less(k, [.. now[k][..cut], .. now[k][(cut + 1)..]]));
+                if (parts[k] is Number one) {
+                    again |= Values(one, now[k][0]).Any(m => Less(k, [m]));
                     continue;
                 }
-                var (n, one, range) = (now[k][0], One(parts[k].Type), parts[k].Domain);
-                again |= new[] { 0, one, -one, n / one * one, n / 2 }.Concat(parts[k].Known.OrderBy(BigInteger.Abs)).Any(m => BigInteger.Abs(m) < BigInteger.Abs(n) && m >= range.Low && m <= range.High && (!parts[k].Closed || parts[k].Known.Contains(m)) && Less(k, [m]));
+                again |= Cut([k]);
+                // Text stays readable.
+                if (((Elements)parts[k]).Of is [{ Type.Kind: Kind.U8 }]) continue;
+                var of = ((Elements)parts[k]).Of;
+                for (var n = 0; n < now[k].Length; n++) {
+                    again |= Values(of[n % of.Count], now[k][n]).Any(m => Less(k, [.. now[k][..n], m, .. now[k][(n + 1)..]]));
+                }
             }
         }
         return now;
+
+        int Length(int view) => now[view].Length / ((Elements)parts[view]).Of.Count;
+
+        // Takes the same elements out of each of these views: half of them at a time, then a quarter, and at last one.
+        bool Cut(int[] views) {
+            var any = false;
+            for (var size = Math.Max(1, Length(views[0]) / 2); size > 0; size /= 2) {
+                for (var at = 0; at + size <= Length(views[0]);) {
+                    BigInteger[][] next = [.. now.Select((v, k) => views.Contains(k) && ((Elements)parts[k]).Of.Count is var each ? [.. v[..(at * each)], .. v[((at + size) * each)..]] : v)];
+                    if (fails(next)) (now, any) = (next, true);
+                    else at += size;
+                }
+            }
+            return any;
+        }
+
+        // Values nearer to zero, the simplest first.
+        static IEnumerable<BigInteger> Values(Number of, BigInteger n) {
+            var one = One(of.Type);
+            return n.IsZero ? [] : new[] { 0, one, -one, n / one * one, n / 2 }.Concat(of.Known.OrderBy(BigInteger.Abs))
+                .Where(m => BigInteger.Abs(m) < BigInteger.Abs(n) && m >= of.Domain.Low && m <= of.Domain.High && (!of.Closed || of.Known.Contains(m)));
+        }
     }
 
     /// <summary>Formats inputs for diagnostics. Byte views may contain display-only <c>\xNN</c> escapes.</summary>
     public static string Said(IEnumerable<Variable> of, BigInteger[][] input, Kind? chosen = null) {
-        var at = 0;
-        string One(PType t) => Literals.Print(t, Literals.Bits(t, input[at++][0]));
-        string Value(Ty t) => t switch {
-            Ty.Record r => $"{r}({string.Join(", ", r.Members.Select(m => $"{m.Name} = {Value(m.Type)}"))})",
-            Ty.Maybe m when Value(m.Of) is var value => input[at++][0].IsZero ? "none" : value,
-            Ty.Enum e => e.Spelled(input[at++][0]),
-            Ty.View { Element.Pir.Kind: Kind.U8 } => $"\"{string.Concat(input[at++].Select(b => b >= 32 && b < 127 && b != '"' && b != '\\' ? $"{(char)(int)b}" : $"\\x{(int)b:X2}"))}\"",
-            Ty.View v when input[at++] is var all => $"[{string.Join(", ", all.Select(n => Literals.Print(v.Element.Pir!, Literals.Bits(v.Element.Pir!, n))))}]",
-            _ when t.Pir is { IsVector: true } v => $"({string.Join(", ", Enumerable.Range(0, v.Lanes).Select(_ => One(v.Element)))})",
-            _ => One(t.Pir!),
+        var parts = new Queue<BigInteger[]>(input);
+        BigInteger Next() => parts.Dequeue()[0];
+        return string.Join(", ", of.Select(v => {
+            var said = Whole(v.Type);
+            return $"{v.Name} = {(v.Type.Scalar is { } t && t.Kind == chosen ? $"{t}({said})" : said)}";
+        }));
+
+        // A view of any length is a part of its own: an argument, or a member of a struct that is one.
+        string Whole(Ty t) => t switch {
+            Ty.Maybe m when Whole(m.Of) is var value => Next().IsZero ? "none" : value,
+            Ty.Record r => $"{r}({string.Join(", ", r.Members.Select(m => $"{m.Name} = {Whole(m.Type)}"))})",
+            Ty.View { Count: null, Element.Pir.Kind: Kind.U8 } => $"\"{string.Concat(parts.Dequeue().Select(b => b >= 32 && b < 127 && b != '"' && b != '\\' ? $"{(char)(int)b}" : $"\\x{(int)b:X2}"))}\"",
+            Ty.View { Count: null } v when new Queue<BigInteger>(parts.Dequeue()) is var all => List(v.Element, all.Count / Arguments.Count(v.Element), all.Dequeue),
+            _ => Said(t, Next),
         };
-        return string.Join(", ", of.Select(v => $"{v.Name} = {(v.Type.Scalar is { } t && t.Kind == chosen ? $"{t}({Value(v.Type)})" : Value(v.Type))}"));
+    }
+
+    /// <summary>A value as the language writes it, from its numbers one after the other.</summary>
+    public static string Said(Ty t, Func<BigInteger> next) {
+        switch (t) {
+            case Ty.Record r: return $"{r}({string.Join(", ", r.Members.Select(m => $"{m.Name} = {Said(m.Type, next)}"))})";
+            case Ty.Ref r: return Said(r.Target, next);
+            case Ty.Array a: return List(a.Element, a.Count, next);
+            case Ty.View { Count: { } n } v: return List(v.Element, (int)n, next);
+            case Ty.Maybe m: {
+                var value = Said(m.Of, next);
+                return next().IsZero ? "none" : value;
+            }
+            case Ty.Enum e: {
+                var number = next();
+                var said = e.Optional ? "none" : e.Holds ? $"{e}{e.Spelled(number)}" : e.Spelled(number);
+                foreach (var v in e.Values.Where(v => v.Of is not null)) {
+                    var value = Said(v.Of!, next);
+                    if (v.Number == number) said = e.Optional ? value : $"{said}({value})";
+                }
+                return said;
+            }
+            default: {
+                var lanes = Enumerable.Range(0, t.Pir!.Lanes).Select(_ => Literals.Print(t.Pir.Element, Literals.Bits(t.Pir.Element, next()))).ToList();
+                return t.Pir.IsVector ? $"({string.Join(", ", lanes)})" : lanes[0];
+            }
+        }
+    }
+
+    /// <summary>The place in a value of its number <paramref name="k"/>, as the language writes it, and that number's type.</summary>
+    public static (string Place, Ty Of) Place(Ty t, int k) {
+        switch (t) {
+            case Ty.Ref r: return Place(r.Target, k);
+            case Ty.View { Count: { } n } v: return Place(new Ty.Array(v.Element, (int)n), k);
+            case Ty.Array a when Arguments.Count(a.Element) is var each && Place(a.Element, k % each) is var (within, of): return ($"[{k / each}]{within}", of);
+            case Ty.Maybe m: return k < Arguments.Count(m.Of) ? Place(m.Of, k) : ("", Ty.Bool);
+            case Ty.Enum e when k == 0: return ("", e.Holds ? e.Bared : e);
+            case Ty.Record or Ty.Enum: {
+                var parts = t is Ty.Record r ? r.Members.Select(m => (m.Name, m.Type)) : ((Ty.Enum)t).Values.Where(v => v.Of is not null).Select(v => (v.Name, Type: v.Of!));
+                if (t is Ty.Enum) k--;
+                foreach (var (name, type) in parts) {
+                    var count = Arguments.Count(type);
+                    if (k < count) return Place(type, k) is var (within, of) ? ($".{name}{within}", of) : default;
+                    k -= count;
+                }
+                throw new ArgumentOutOfRangeException(nameof(k));
+            }
+            default: return t.Pir!.IsVector ? ($".{"xyzw"[k]}", new Ty.Plain(t.Pir.Element)) : ("", t);
+        }
+    }
+
+    static string List(Ty element, int count, Func<BigInteger> next) {
+        var all = Enumerable.Range(0, count).Select(_ => Said(element, next)).ToList();
+        // Most of a long array is often its last value over and over.
+        var same = all.AsEnumerable().Reverse().TakeWhile(v => v == all[^1]).Count();
+        return same > 3 ? $"[{string.Concat(all.SkipLast(same).Select(v => $"{v}, "))}{same} times {all[^1]}]" : $"[{string.Join(", ", all)}]";
     }
 }
 
@@ -251,19 +363,24 @@ public sealed class Trials {
         return [.. wrong.All.OrderBy(d => d.Source.Path, StringComparer.Ordinal).ThenBy(d => d.Span.Start)];
     }
 
-    /// <summary>A block of <paramref name="code"/> with its inputs: at least <paramref name="drawn"/> drawn ones, and all where they are few enough.</summary>
-    internal static MachineTrials.Block Block(Module code, string name, IReadOnlyList<Ty> takes, int drawn = 0) {
-        var numbers = code.Functions.SelectMany(g => Rewrite.All(g.Body)).OfType<Const>().Where(k => k.Result.Type is { IsFloat: false, Kind: not (Kind.Bool or Kind.Ptr) })
-            .SelectMany(k => k.Lanes.Select(l => Literals.Value(k.Result.Type.Element, l))).Distinct().Order().ToList();
-        var parts = Edges.Parts(takes, numbers);
+    /// <summary>A block of <paramref name="code"/> with its inputs: at least <paramref name="drawn"/> drawn ones, and all where they are few enough and <paramref name="all"/> allows it.</summary>
+    internal static MachineTrials.Block Block(Module code, string name, IReadOnlyList<Ty> takes, int drawn = 0, bool all = true) {
+        var parts = Parts(code, takes);
         if (parts.Count == 0) return new(name, takes, parts, null, false, 1, _ => []);
-        var all = Edges.All(parts);
-        var whole = Edges.Whole(all, () => {
-            var one = new Runner(code, name, takes, parts);
+        var of = Edges.All(parts);
+        var whole = all && Edges.Whole(of, () => {
+            var one = new Runner(code, name, takes);
             for (var n = 0; n < Edges.Few; n++) one.Fails(Edges.Input(parts, n));
             return one.Spent;
         });
-        return new(name, takes, parts, all, whole, Math.Max(drawn, Edges.Drawn(parts)), n => Edges.Input(parts, n));
+        return new(name, takes, parts, of, whole, Math.Max(drawn, Edges.Drawn(parts)), n => Edges.Input(parts, n));
+    }
+
+    /// <summary>What an input for these types is made of, with the constants of the code among the known values.</summary>
+    internal static List<Edges.Part> Parts(Module code, IEnumerable<Ty> takes) {
+        var numbers = code.Functions.SelectMany(g => Rewrite.All(g.Body)).OfType<Const>().Where(k => k.Result.Type is { IsFloat: false, Kind: not (Kind.Bool or Kind.Ptr) })
+            .SelectMany(k => k.Lanes.Select(l => Literals.Value(k.Result.Type.Element, l))).Distinct().Order().ToList();
+        return Edges.Parts(takes, numbers);
     }
 
     /// <summary>
@@ -292,9 +409,9 @@ public sealed class Trials {
     const string Differs = "the machine code fails this test and the interpreter does not, a fault of puckc";
     /// <summary>What the interpreter says of an input that fails as machine code, made smaller.</summary>
     static Found Explained(Module code, MachineTrials.Block b, BigInteger[][] input) {
-        var one = new Runner(code, b.Name, b.Takes, b.Parts);
+        var one = new Runner(code, b.Name, b.Takes);
         return one.Fails(input) is null ? new(input, 0, Differs, new byte[ExampleReport.Size])
-            : one.Fails(Edges.Smaller(b.Parts, input, now => one.Fails(now) is not null))!;
+            : one.Fails(one.Smaller(b.Parts, input, now => one.Fails(now) is not null))!;
     }
 
     /// <summary>What the interpreter says of a block that ended its process, at the drawn case <paramref name="at"/> or, if that is -1, among all inputs.</summary>
@@ -309,13 +426,13 @@ public sealed class Trials {
     static Tested Interpreted(Module code, MachineTrials.Block b) {
         var count = b.Whole ? (int)b.All! : b.Drawn;
         BigInteger[][] Input(int n) => b.Whole ? Edges.Nth(b.Parts, n) : b.Input(n);
-        var found = Parallel.For(0, count, () => new Runner(code, b.Name, b.Takes, b.Parts), (n, state, runner) => {
+        var found = Parallel.For(0, count, () => new Runner(code, b.Name, b.Takes), (n, state, runner) => {
             if (runner.Fails(Input(n)) is not null) state.Break();
             return runner;
         }, _ => { });
         if (found.LowestBreakIteration is not { } first) return new(null, count, b.All);
-        var one = new Runner(code, b.Name, b.Takes, b.Parts);
-        return new(one.Fails(Edges.Smaller(b.Parts, Input((int)first), now => one.Fails(now) is not null)), count, b.All);
+        var one = new Runner(code, b.Name, b.Takes);
+        return new(one.Fails(one.Smaller(b.Parts, Input((int)first), now => one.Fails(now) is not null)), count, b.All);
     }
 
     static void Tell(Diagnostics wrong, FunctionSymbol f, Found found) {
@@ -347,10 +464,9 @@ public sealed class Trials {
 
     /// <summary>Per-thread interpreter runner for a single example or property function.</summary>
     internal sealed class Runner {
-        const int Base = 4096, Room = 1024;
+        const int Base = 4096;
         readonly string name;
-        readonly IReadOnlyList<Ty> takes;
-        readonly List<Edges.Part> parts;
+        readonly Arguments arguments;
         readonly Interpreter interpreter;
         /// <summary>Interpreter steps that this runner took so far.</summary>
         public long Spent { get; private set; }
@@ -360,9 +476,9 @@ public sealed class Trials {
         public bool Exceeded => interpreter.Steps < 0;
 
         /// <param name="calling">Told of each call that the code makes, with its arguments.</param>
-        public Runner(Module code, string name, IReadOnlyList<Ty> takes, List<Edges.Part> parts, Action<string, BigInteger[][]>? calling = null) {
-            (this.name, this.takes, this.parts) = (name, takes, parts);
-            interpreter = new Interpreter(code, new byte[ExampleReport.Size + Room * parts.Count(p => p.Many)]) { MemoryBase = Base, Calling = calling };
+        public Runner(Module code, string name, IReadOnlyList<Ty> takes, Action<string, BigInteger[][]>? calling = null) {
+            (this.name, arguments) = (name, new Arguments(takes));
+            interpreter = new Interpreter(code, new byte[arguments.Size]) { MemoryBase = Base, Calling = calling };
         }
 
         /// <summary>Returns how the block fails on an input, or null if it holds.</summary>
@@ -375,37 +491,37 @@ public sealed class Trials {
                 stops = e.Message;
                 line = BitConverter.ToInt32(interpreter.Memory, ExampleReport.Line);
             }
-            Spent += Most - interpreter.Steps;
             return line == 0 && stops is null ? null : new Found(input, line, stops, (byte[])interpreter.Memory.Clone());
         }
 
         /// <summary>Clears memory and calls a function of the code on an input, with the address of a report where it takes one.</summary>
         public BigInteger[][] Call(string function, BigInteger[][] input, bool reports) {
             Array.Clear(interpreter.Memory);
-            var (args, at) = (new List<BigInteger[]>(), ExampleReport.Size);
-            for (var k = 0; k < parts.Count; k++) {
-                if (!parts[k].Many) {
-                    args.Add(input[k]);
-                    continue;
-                }
-                var size = parts[k].Type.Width / 8;
-                for (var n = 0; n < input[k].Length; n++) {
-                    var bits = Literals.Bits(parts[k].Type, input[k][n]);
-                    for (var b = 0; b < size; b++) interpreter.Memory[at + n * size + b] = (byte)(bits >> (8 * b));
-                }
-                args.AddRange([[Base + at], [input[k].Length]]);
-                at += Room;
-            }
+            arguments.Write(input, interpreter.Memory);
+            var args = Registers();
             interpreter.Steps = Most;
-            return interpreter.Call(function, reports ? [.. Lanes(args), [Base]] : [.. Lanes(args)]);
+            try {
+                return interpreter.Call(function, reports ? [.. args, [Base]] : args);
+            } finally {
+                Spent += Most - Math.Max(0, interpreter.Steps);
+            }
         }
 
-        /// <summary>Reassembles vector lanes from flattened scalar entries.</summary>
-        IEnumerable<BigInteger[]> Lanes(List<BigInteger[]> each) {
-            var at = 0;
-            foreach (var leaf in takes.SelectMany(t => t.Leaves)) {
-                yield return leaf.IsVector ? [.. each[at..(at += leaf.Lanes)].Select(l => l[0])] : each[at++];
-            }
+        BigInteger[][] Registers() => [.. arguments.Leaves.Select(l => l.Points ? [Base + l.At] : interpreter.Peek(l.Type, (ulong)(Base + l.At)))];
+
+        /// <summary>The input as the last call left it: what it wrote through references and views is new.</summary>
+        public BigInteger[][] Left() => arguments.Read(Registers(), Peek)!;
+
+        /// <summary>The steps after which an input is made no smaller: a test that runs long would take minutes to its smallest.</summary>
+        const long SmallerSteps = 5_000_000;
+
+        /// <summary>A smaller input for which <paramref name="fails"/>, which asks this runner, still holds.</summary>
+        public BigInteger[][] Smaller(IReadOnlyList<Edges.Part> parts, BigInteger[][] input, Func<BigInteger[][], bool> fails) {
+            var until = Spent + SmallerSteps;
+            return Edges.Smaller(parts, input, now => Spent < until && fails(now));
         }
+
+        /// <summary>One number in the memory of the code that runs.</summary>
+        public BigInteger Peek(PType t, int at) => interpreter.Peek(t, (ulong)at)[0];
     }
 }

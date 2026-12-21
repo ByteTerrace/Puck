@@ -25,15 +25,12 @@ sealed unsafe class MachineTrials {
     static readonly TimeSpan Silence = TimeSpan.FromSeconds(10);
     /// <summary>How often the parent looks at that time while it hears nothing.</summary>
     static readonly TimeSpan Look = TimeSpan.FromMilliseconds(250);
-    /// <summary>Room for each view's elements, and the stack of each thread that runs blocks: they may hold buffers of 1 MiB each.</summary>
-    public const int Room = 1024;
+    /// <summary>The stack of each thread that runs blocks: they may hold buffers of 1 MiB each.</summary>
     const int Stack = 256 << 20;
-    /// <summary>The bytes that each number of a block's arguments may take, and their alignment: the longest vector.</summary>
-    const int Slot = 64;
     const int Page = 4096;
 
     /// <summary>One block: its function in the code, the types that function takes before the address of its report, their numbers, how many inputs there are where that is a number and whether all are tried, and the drawn cases.</summary>
-    public sealed record Block(string Name, IReadOnlyList<Ty> Takes, List<Edges.Part> Parts, BigInteger? All, bool Whole, int Drawn, Func<int, BigInteger[][]> Input);
+    public sealed record Block(string Name, IReadOnlyList<Ty> Takes, IReadOnlyList<Edges.Part> Parts, BigInteger? All, bool Whole, int Drawn, Func<int, BigInteger[][]> Input);
 
     /// <summary><c>NotRun</c>: no process ran it. <c>Stopped</c>: it ended its process. <c>Endless</c>: it did not end.</summary>
     public enum Ending : byte { NotRun, Held, Failed, Stopped, Endless }
@@ -203,12 +200,12 @@ sealed unsafe class MachineTrials {
 
         public Image(Module module, List<(Block Of, int Number)> blocks) {
             var platform = OperatingSystem.IsWindows() ? Convention.Win64 : Convention.SysV;
-            var frames = blocks.Select(b => new Frame(b.Of)).ToList();
+            var frames = blocks.Select(b => new Arguments(b.Of.Takes)).ToList();
             // A build folds calls of constants (WorkedOut), and so does this. An example is nothing but such calls, so its own body stays.
             var own = blocks.Select(b => b.Of.Name).Where(n => n.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal);
             var written = module.Functions.Where(f => own.Contains(f.Name)).ToDictionary(f => f.Name, StringComparer.Ordinal);
             var folded = WorkedOut.In(module);
-            folded = folded with { Functions = folded.Functions.Select(f => written.GetValueOrDefault(f.Name) ?? f).Concat(blocks.Zip(frames, (b, f) => f.Enters(Entry(b.Of), platform))).ToArray() };
+            folded = folded with { Functions = folded.Functions.Select(f => written.GetValueOrDefault(f.Name) ?? f).Concat(blocks.Zip(frames, (b, f) => f.Enters(Entry(b.Of), b.Of.Name, platform))).ToArray() };
             if (Plants.Has(Plants.OtherCode)) {
                 folded = folded with { Functions = folded.Functions.Select(f => f.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal) ? f : f with { Body = f.Body with { Body = f.Body.Body.Select(i => i is Binary { Op: Arith.Add } b ? b with { Op = Arith.Sub } : i).ToArray() } }).ToArray() };
             }
@@ -228,11 +225,16 @@ sealed unsafe class MachineTrials {
                 to.Write(code.Function(Thunks.Inbound(Entry(b)).Name).Offset);
                 to.Write(frame.Size);
                 to.Write(b.Drawn);
-                for (var n = 0; n < b.Drawn; n++) to.Write(frame.Laid(b.Input(n)));
-                var parts = b.Whole ? b.Parts : [];
+                var bytes = new byte[frame.Size];
+                for (var n = 0; n < b.Drawn; n++) {
+                    Array.Clear(bytes);
+                    frame.Write(b.Input(n), bytes);
+                    to.Write(bytes, ExampleReport.Size, frame.Size - ExampleReport.Size);
+                }
+                var parts = b.Whole ? b.Parts.Cast<Edges.Number>().ToList() : [];
                 to.Write(parts.Count);
-                foreach (var (part, at) in parts.Zip(frame.At)) {
-                    to.Write(at);
+                foreach (var (part, item) in parts.Zip(frame.Items)) {
+                    to.Write(item.At);
                     to.Write(part.Type.Kind.Size);
                     to.Write((int)part.Size);
                     to.Write(part.Closed);
@@ -243,65 +245,6 @@ sealed unsafe class MachineTrials {
             }
         }
         static byte[] Sixteen(BigInteger v) => BitConverter.GetBytes((UInt128)(v & UInt128.MaxValue));
-    }
-
-    /// <summary>Where a block's arguments lie: after the report, a slot for each scalar, vector, address or length, and then each view's elements.</summary>
-    sealed class Frame {
-        readonly Block of;
-        readonly PType[] leaves;
-        /// <summary>The offset of each part: of the number itself, or of the first of a view's elements.</summary>
-        public List<int> At { get; } = [];
-        readonly List<(int At, int Room)> views = [];
-        public int Size { get; }
-
-        static int Leaf(int n) => (ExampleReport.Size + Slot - 1) / Slot * Slot + n * Slot;
-
-        public Frame(Block of) {
-            this.of = of;
-            leaves = [.. of.Takes.SelectMany(t => t.Leaves)];
-            var rooms = Leaf(leaves.Length);
-            for (var i = 0; i < leaves.Length; i++) {
-                if (leaves[i].Kind == Kind.Ptr) {
-                    // A view: its address, which the entry makes, and its length in the next slot.
-                    views.Add((Leaf(++i), rooms));
-                    At.Add(rooms);
-                    rooms += Room;
-                } else {
-                    for (var k = 0; k < leaves[i].Lanes; k++) At.Add(Leaf(i) + k * leaves[i].Kind.Size);
-                }
-            }
-            Size = rooms;
-        }
-
-        /// <summary>The frame's bytes past the report for one case.</summary>
-        public byte[] Laid(BigInteger[][] input) {
-            var bytes = new byte[Size - ExampleReport.Size];
-            var view = 0;
-            void Put(int at, BigInteger v, int size) {
-                for (var b = 0; b < size; b++) bytes[at - ExampleReport.Size + b] = (byte)(v >> (8 * b) & 255);
-            }
-            for (var k = 0; k < of.Parts.Count; k++) {
-                var size = of.Parts[k].Type.Kind.Size;
-                for (var n = 0; n < input[k].Length; n++) Put(At[k] + n * size, input[k][n], size);
-                if (of.Parts[k].Many) Put(views[view++].At, input[k].Length, 8);
-            }
-            return bytes;
-        }
-
-        /// <summary>A function from the frame's address to the block's answer: 0, or the line that does not hold.</summary>
-        public Function Enters(string name, Convention platform) {
-            var (frame, body, args) = (new Value("frame", PType.Ptr), new List<Instr>(), new List<Value>());
-            var rooms = views.ToDictionary(v => v.At, v => v.Room);
-            for (var i = 0; i < leaves.Length; i++) {
-                var v = new Value($"a{i}", leaves[i]);
-                body.Add(leaves[i].Kind == Kind.Ptr ? new Offset(v, frame, rooms[Leaf(i + 1)]) : new Load(v, frame, Leaf(i)));
-                args.Add(v);
-            }
-            var line = new Value("line", PType.U32);
-            body.Add(new Call(new[] { line }, of.Name, args.Append(frame).ToArray()));
-            body.Add(new Return(new[] { line }));
-            return new Function(name, new Pir.Binding?[1], new[] { PType.U32 }, new Pir.Binding?[1], Effect.Node, Stage.None, null, new Region(new[] { frame }, body.ToArray()), Seq<int>.Empty) { Inbound = platform };
-        }
     }
 
     // ---- the child
@@ -437,7 +380,7 @@ sealed unsafe class MachineTrials {
         }
 
         var threads = Enumerable.Range(0, Math.Min(Environment.ProcessorCount, Math.Max(1, blocks.Length * 4))).Select(_ => new Thread(() => {
-            var frame = (nint)NativeMemory.AlignedAlloc((nuint)most, Slot);
+            var frame = (nint)NativeMemory.AlignedAlloc((nuint)most, Arguments.Slot);
             foreach (var job in jobs.GetConsumingEnumerable()) {
                 job(frame);
                 if (Interlocked.Decrement(ref open) == 0) jobs.CompleteAdding();

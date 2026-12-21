@@ -61,10 +61,21 @@ public sealed partial class Checker {
         if (wrong.Count > 0) f.Asker = null;
     }
 
-    /// <summary>Returns the record of an input or a <c>stack</c> buffer whose type names an askable function, such as <c>Tide.cast</c>, or null.</summary>
-    Ty.Record? AsksFor(Syntax? s) {
-        if (s is not { Kind: SyntaxKind.NamedType or SyntaxKind.Select } named || named.Token(TokenKind.Dot) is null) {
+    /// <summary>Returns whether an input's type names a function of its own module.</summary>
+    static bool AsksOwn(Syntax of, Syntax? s) => s is { Kind: SyntaxKind.NamedType or SyntaxKind.Name } named && named.Token(TokenKind.Dot) is null
+        && of.All(SyntaxKind.Function).Any(f => f.Declared is { } n && f.TextOf(n) == named.Text);
+
+    /// <summary>Returns the record of an input or a <c>stack</c> buffer whose type names an askable function, such as <c>Tide.cast</c>, or null. A function of this module is named without it.</summary>
+    Ty? AsksFor(Syntax? s) {
+        if (s is not { Kind: SyntaxKind.NamedType or SyntaxKind.Select or SyntaxKind.Name } named) {
             return null;
+        }
+        if (named.Token(TokenKind.Dot) is null) {
+            if (!functions.TryGetValue(named.Text, out var own) || own.Syntax.Span.Length == 0) {
+                return null;
+            }
+            Noted(named.Span, "", own.Name, null, Uses.Types);
+            return own.Asker is null ? NotAsked(named, named.Text, own.Name) : Line(own);
         }
         var from = named.Kind == SyntaxKind.Select ? named.Nodes is [{ Kind: SyntaxKind.Name } left] ? left.Text : null : named.TextOf(named.Token(TokenKind.Name)!.Value);
         if (named.Token(TokenKind.Name, named.Kind == SyntaxKind.Select ? 0 : 1) is not { } member || from is null || !IsImport(from) || doors.To(from) is not { } door || door.Asks(named.TextOf(member)) is not { } line) {
@@ -74,15 +85,26 @@ public sealed partial class Checker {
         return line;
     }
 
+    /// <summary>The record of an ask for an askable function of this module, which a world of the same kind decides.</summary>
+    static Ty.Record Line(FunctionSymbol own) => ModuleInterface.Asks(own.Name, [.. own.Parameters.Select(p => (p.Name, p.Type))], own.Asker!.Value, own.Result, "");
+
+    Ty NotAsked(Syntax s, string said, string name) {
+        Error("T036", s.Span, new($"Other worlds cannot ask for `{said}`") {
+            Note = "An input asks for a function that has a parameter for the number of the asking world.",
+            Help = $"Give `{name}` one after `&State`, such as `world: asker in 0..8`.",
+        }, Stand(s.Span, "u32"));
+        return Ty.Unknown;
+    }
+
     /// <summary>Reports a function used as a type where no input asks for it, or returns null if <paramref name="name"/> is no function.</summary>
     Ty? NotAType(Doors.Door face, Syntax s, string name) {
         if (face.Function(name) is not { } f) {
             return null;
         }
-        Error("T036", s.Span, f.Asker is null ? new($"Other worlds cannot ask for `{face.Module}.{name}`") {
-            Note = "An input asks for a function that has a parameter for the number of the asking world.",
-            Help = $"Give `{name}` one after `&State`, such as `world: asker in 0..8`.",
-        } : new($"`{face.Module}.{name}` is a function, which only an input can have as its type") {
+        if (f.Asker is null) {
+            return NotAsked(s, $"{face.Module}.{name}", name);
+        }
+        Error("T036", s.Span, new($"`{face.Module}.{name}` is a function, which only an input can have as its type") {
             Note = "An input that asks has the members `answer`, `waits` and `question`.",
             Help = $"Declare `input name: {face.Module}.{name}` without `?`.",
         }, Stand(s.Span, "u32"));
