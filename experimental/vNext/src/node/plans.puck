@@ -40,7 +40,12 @@ export struct Plan {
   spare: ptr spare_bytes: u64    // Remaining bump-allocated index storage.
 }
 /// Code image entry and its import binding slot list.
-export struct Code { image: u32 slots: u32 slot_count: u32 sealed: u32 }
+export struct Code {
+  image: u32
+  upper: u32           /// image for processors with instruction set 2, or `none` where `image` serves them too
+  slots: u32 slot_count: u32
+  sealed: u32
+}
 /// Arena block for either the world header ("_world") or a module instance. The input list stores arena byte offsets.
 export struct Block {
   key: u32 aliases: u32 layout: u32
@@ -241,9 +246,16 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   let codes = claim(&[Code], code_room, code_count) else { return .room }
   p.codes = codes
   for i in 0..length(codes) {
-    // One image per instruction set, sorted; only x86-64 (1) is supported.
-    if Reader.entries(r = &r) != 1 or Reader.word(r = &r) != 1 { return .code }
+    // An image for instruction set 1, which every processor can run, and one for set 2 where its code differs.
+    let images = Reader.entries(r = &r)
+    if images != 1 and images != 2 { return .code }
+    if Reader.word(r = &r) != 1 { return .code }
     codes[i].image = passed(p = &p, r = &r, count = 32)
+    codes[i].upper = none
+    if images == 2 {
+      if Reader.word(r = &r) != 2 { return .code }
+      codes[i].upper = passed(p = &p, r = &r, count = 32)
+    }
     codes[i].slot_count = Reader.entries(r = &r)
     codes[i].slots = passed(p = &p, r = &r, count = u64(codes[i].slot_count) * 8)
   }

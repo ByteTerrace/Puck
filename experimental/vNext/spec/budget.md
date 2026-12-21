@@ -88,8 +88,9 @@ the upper target (Zen 4) and estimates timing on Zen 4.
 For the usual one, `puckc prices` plays each world in the interpreter, alone and
 without input, for 600 ticks from genesis, and prices each block's tick with the
 branches, turns, quotients and cleared bytes of that play, as a `usual` block's
-copy with those of its cases. A branch inside a path that is not the usual one
-counts there at its more frequent way only. A world that cannot be played alone
+copy with those of its cases. A branch that only a less usual path meets counts
+by the product of the two shares. A path taken less than once in 64 runs is left
+out, and one that is cheaper than the usual path takes nothing off. A world that cannot be played alone
 has no line, and the board says why.
 
 **Call records.** Each world’s calls to standard functions are recorded in
@@ -124,12 +125,9 @@ made without Zen 2 features. For each `usual` block, it replays recorded calls
 through the block’s copy and requires branch shares within 0.2 and estimated
 times within 25%. A block whose leading comment contains
 `Gallery model, not recorded` models calls from an unported world (naming the
-source file and line it rests on) and is skipped by `usual/records`. The law also
-replays every recorded function from its record and reports any function whose
-replay departs from the run: a branch or loop taken in one and never in the other
-(when unreached in the run, or reached at least 20 times in the run), a branch
-share more than 0.2 apart, or mean loop iterations differing by more than 25% and
-at least 1 iteration. Refresh all records with:
+source file and line it rests on) and is skipped by `usual/records`. This
+replay is the only one: it asks whether a block describes the calls that the
+worlds make. Refresh all records with:
 
 ```text
 dotnet run --project bootstrap/Laws -c Release --no-build -- --record
@@ -140,13 +138,15 @@ from the old engine's gallery and names the file and line it rests on. No record
 bears on it, so it is held by reading, not by a run.
 
 For each exported CPU function and called generic version that a record invokes,
-`puckc prices` adds a `... by the worlds` line using the recorded calls through
-the standalone function. When every call site in the recorded build passes a
-constant for an argument, the line also reports the estimated time with those
-constants compiled in, weighted by call counts. If a function's replay departs
-from the run, the line is withdrawn and the board says why; it keeps the line
-[prices.txt](prices.txt) has, since the replay cannot price it now. Recording
-again brings it back.
+`puckc prices` adds a `... by the worlds` line. It runs no call again. A record
+counts, in the function's own body, how often each branch held, how many turns
+each loop took and how many bits each quotient had, and the line is the price of
+the code with those counts, in the function and in every standard function that
+it calls. The node records no quotients, so a division that only it ran keeps the
+usual width. A condition of several parts is counted as a whole, and its first
+part gets the whole share. When every call site in the recorded build passes a
+constant for an argument, the line also reports the time with those constants
+compiled in, weighted by call counts.
 
 `puckc prices` compares usual times with [prices.txt](prices.txt) and
 lists changes to the longest alone separately. Only the landing updates

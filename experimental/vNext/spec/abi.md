@@ -9,6 +9,12 @@ Calls across modules or from the stub or node into a module use the Puck ABI. IS
 They check basic and extended CPUID maxima, cumulative v2 and v3 features, `PCLMULQDQ`, `OSXSAVE` with `AVX` and
 `XGETBV(0)` bits 1 and 2 ([CPU checks](../src/std/cpu.puck)). On failure they name the first missing feature and exit 1.
 
+**ISA 2** is ISA 1 with x86-64-v4 (AVX-512 `F`, `BW`, `CD`, `DQ` and `VL`) and `IFMA`, `VBMI`, `VBMI2`, `GFNI` and `VPCLMULQDQ`,
+on a system that saves the opmask and `zmm` registers (`XGETBV(0)` bits 1, 2, 5, 6 and 7). Code for ISA 2 may use exactly these. No
+processor with all of them is known to run `pdep` or `pext` in microcode, so none is told to skip ISA 2. The ABI is the same at both.
+The stub [asks the processor](../src/std/cpu.puck) once, before it maps the node, and maps from each entry the image for ISA 2 where
+there is one and the processor can run it. `puck run --end low` holds it to ISA 1. Nothing raises it. The selector and stub are ISA 1 themselves.
+
 | Rule | Puck ABI |
 |---|---|
 | Integer and pointer arguments | `rdi rsi rdx rcx r8 r9` in order |
@@ -168,7 +174,7 @@ Hash all 31 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 | 20 | `stage_stub(stub)` | `fn(ptr)->u32` | Takes a trial stub digest and returns 1 (failure). |
 | 21 | `spawn(product, arguments, length)` | `fn(ptr,ptr,u64)->u32` | Takes a product digest, NUL-separated UTF-8 arguments and byte count. Returns handle ID 0 (failure). |
 | 22 | `install(manifest, sequence)` | `fn(ptr,u64)->u32` | Takes a manifest digest and sequence. Returns 1 (failure). The stub updates the record before `run`. |
-| 23 | `cpu()` | `fn()->u64` | Bit 0 reports SHA extensions. Bit 1 (AVX-512F) stays clear until OS support is checked. |
+| 23 | `cpu()` | `fn()->u64` | Bit 0 reports SHA extensions. Bits 32–39 hold the instruction set whose images the stub maps (§1), which the node logs. |
 | 24 | `ready()` | `fn()->()` | Report health once under `release.md` §4's lost-save rule. Only a trial starts promotion on a separate thread. |
 | 25 | `quit()` | `fn()->ptr` | stub quit cell: `u32` at 0 becomes 1 on termination (`SIGTERM`/`SIGINT`/`SIGHUP` on Linux; console `Ctrl+C`/close/logoff/shutdown, the end of the session or `Local\puck-quit-<pid>` on Windows); optional `u32*` at 8 is incremented and woken |
 | 26 | `checkpoint(world, from, to)` | `fn(ptr,ptr,ptr)->u32` | WorldId, resumed-from checkpoint (zero = genesis), new checkpoint → updates the world's three names in the install record (`spec/release.md` §4): 0 ok, 1 write failed, 2 no such world, 3 non-continuing (`REL34`). Both checkpoint and snapshot must be in the store by `store` |

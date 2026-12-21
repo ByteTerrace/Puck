@@ -39,6 +39,7 @@ export struct Image {
   extent: u32          /// total mapped size in bytes (page-aligned)
   unwind_at: u32
   unwind: u32          /// count of 12-byte unwind rows
+  isa: u32             /// instruction set that the code uses: 1 or 2 (`spec/abi.md` §1)
   raw: bool            /// true if the image is a raw module (disallowed in worlds)
 }
 
@@ -78,10 +79,8 @@ export fn read(file: [u8], image: &Image) -> Refusal {
   let magic = load(u64, file) else { return .short }
   if magic != 0x024D4B504B435550 { return .magic }
   let head = file[0..96] else { return .short }
-  if load(u32, head[8..]) != 96
-      or load(u32, head[12..]) > 1
-      or load(u32, head[16..]) != 1
-      or load(u32, head[20..]) != 4096 {
+  let isa = load(u32, head[16..])
+  if load(u32, head[8..]) != 96 or load(u32, head[12..]) > 1 or isa == 0 or isa > 2 or load(u32, head[20..]) != 4096 {
     return .header
   }
   if load(u64, head[88..]) != 0 { return .padding }
@@ -93,6 +92,7 @@ export fn read(file: [u8], image: &Image) -> Refusal {
   if load(u32, head[60..]) != constants_at or load(u32, head[68..]) != slots_at { return .layout }
   let extent = wrap(slots_at + pages(n = slots * 8))
   if extent >= 2147479552 { return .extent }
+  image.isa = isa
   image.raw = load(u32, head[12..]) == 1
   image.interface = head[24..56]
   image.slots = slots

@@ -45,6 +45,8 @@ public sealed record Pkm(
     uint UnwindRva,
     uint UnwindCount) {
     public bool Raw { get; init; }
+    /// <summary>The instruction set that the code uses (<see cref="Formats.Isa"/>).</summary>
+    public uint Isa { get; init; } = Formats.Isa.Low;
     public const int HeaderSize = 96;
     public const int Page = 4096;
     public const int ImportSize = 80;
@@ -57,7 +59,7 @@ public sealed record Pkm(
     public ulong Extent => BindingRva + Pages(8UL * (uint)Imports.Count);
 
     public byte[] Encode() {
-        var w = new ByteWriter().Bytes(Magic).U32(HeaderSize).U32(Raw ? 1 : 0).U32(1).U32(Page)
+        var w = new ByteWriter().Bytes(Magic).U32(HeaderSize).U32(Raw ? 1 : 0).U32(Isa).U32(Page)
             .D(Interface)
             .U32(Text.Length).U32(ConstRva).U32(Const.Length).U32(BindingRva)
             .U32(Imports.Count).U32(Exports.Count).U32(UnwindRva).U32(UnwindCount).Zeros(8);
@@ -77,7 +79,8 @@ public sealed record Pkm(
         Header(r.U32("header size"), HeaderSize, "header size");
         var flags = r.U32("flags");
         Require.That(flags <= 1, "PKM03", $"Header flags value is {flags}; expected 0 or 1. Rebuild the image with the current compiler.");
-        Header(r.U32("isa"), 1, "isa");
+        var isa = r.U32("isa");
+        Require.That(isa is Formats.Isa.Low or Formats.Isa.Upper, "PKM03", $"Header isa is {isa}; expected {Formats.Isa.Low} or {Formats.Isa.Upper}. Rebuild the image with the current compiler.");
         Header(r.U32("page"), Page, "page");
         var iface = r.D("interface hash");
         var textSize = r.U32("text size");
@@ -138,7 +141,7 @@ public sealed record Pkm(
         if (r.Remaining > 0) {
             throw new Refusal("PKM11", $"Unexpected trailing data in image: {r.Remaining} {(r.Remaining == 1 ? "byte follows" : "bytes follow")} the const section. Remove the trailing {(r.Remaining == 1 ? "byte" : "bytes")}.");
         }
-        var pkm = new Pkm(iface, text, cnst, imports.ToArray(), exports.ToArray(), unwindRva, unwindCount) { Raw = flags == 1 };
+        var pkm = new Pkm(iface, text, cnst, imports.ToArray(), exports.ToArray(), unwindRva, unwindCount) { Raw = flags == 1, Isa = isa };
         pkm.CheckUnwind();
         return pkm;
     }
@@ -173,10 +176,17 @@ public sealed record Pkm(
 
 /// <summary>Validates each code entry's binding slots against its image imports and target exports during sealing.</summary>
 public static class Binding {
+    /// <summary>Checks the images that a processor of either kind maps. Each map takes one image of an entry, and all share the entry's slots.</summary>
     public static void Check(Plan plan, Func<Digest, Pkm> images) {
+        Check(plan, images, Isa.Low);
+        if (plan.Code.Any(c => c.Images.Count > 1)) Check(plan, images, Isa.Upper);
+    }
+
+    static void Check(Plan plan, Func<Digest, Pkm> images, uint isa) {
         for (var e = 0; e < plan.Code.Count; e++) {
             var entry = plan.Code[e];
-            var image = images(entry.Image);
+            var image = images(entry.For(isa));
+            Require.That(entry.Images.Any(i => i.Isa == image.Isa && i.Image == entry.For(isa)), "PKM21", $"Code entry {e} lists its image for ISA {isa} under another one; the image is made for ISA {image.Isa}. Compose the plan again.");
             Require.That(plan.Kind != PlanKind.World || !image.Raw, "PKM24", $"World code entry {e} uses a `raw module`. Use a module without `raw`.");
             Require.That(entry.Slots.Count == image.Imports.Count, "PKM21", $"Code entry {e} has {entry.Slots.Count} binding {(entry.Slots.Count == 1 ? "slot" : "slots")}, but its image declares {image.Imports.Count} {(image.Imports.Count == 1 ? "import" : "imports")}. Compose the plan again.");
             for (var s = 0; s < entry.Slots.Count; s++) {
@@ -195,7 +205,7 @@ public static class Binding {
                     continue;
                 }
                 Require.That(slot.Target < plan.Code.Count && slot.Ordinal == import.Ordinal, "PKM21", $"Code entry {e} slot {s} targets entry {slot.Target} ordinal {slot.Ordinal}; expected valid entry (< {plan.Code.Count}) and ordinal {import.Ordinal}. Compose the plan again.");
-                var target = images(plan.Code[(int)slot.Target].Image);
+                var target = images(plan.Code[(int)slot.Target].For(isa));
                 Require.That(target.Interface == import.Interface, "PKM22", $"Code entry {e} slot {s} imports interface {import.Interface}, but target entry {slot.Target} provides {target.Interface}. Compose the plan again against the locked interface.");
                 Require.That(slot.Ordinal < target.Exports.Count, "PKM21", $"Code entry {e} slot {s} targets export ordinal {slot.Ordinal}, out of range for entry {slot.Target} ({target.Exports.Count} {(target.Exports.Count == 1 ? "export" : "exports")}). Compose the plan again.");
                 var export = target.Exports[(int)slot.Ordinal];

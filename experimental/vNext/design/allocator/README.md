@@ -28,16 +28,18 @@ forms. Each form declares what it takes (`Demand`), and the laws check that the 
   - Each scratch register such a form names maps to its next declared temp (`Emitter.Fresh`). Naming more than it declared throws, so
     the laws catch a short declaration.
   - A register a value lives in goes through `Emitter.Through`, never through `Fresh`.
-  - A comparison or test of a value against an immediate leaves the value where it lives at the low end (`Operation.Folds`): a spilled
+  - A comparison or test of a value against an immediate leaves the value where it lives (`Operation.Folds`): a spilled
     one is compared in its slot (`cmp [slot],imm`, `test [slot],imm`), not reloaded first. Never a vector, which `ptest` reads only in a
-    register. The upper end (Zen 4) renames only a `mov` reload and pays a folded load about 6 cycles, so it reloads.
+    register. Zen 4 renames only a `mov` reload and pays a folded load about 6 cycles. The upper target folds all the same: by the
+    estimate, reloading there makes the tick of Night Shift 33.97 µs for 33.81 and of the pinball table 0.48 for 0.47. A measurement on the
+    Steam Machine can change that.
   - The k-word chains: `Carry`, `MultiplyWide` and `Accumulate` write their words in place in the registers they are given.
   - `Load`, `Store`, `Update` and `Address`; integer `Unary` (neg, abs, not, bswap, popcnt, lzcnt, tzcnt); a two-word add or subtract
     that wraps (`Emitter.Summing`); a two-word value narrowed to one (`Emitter.Narrowing`); a select of integers by a one-word
     comparison (`Emitter.Choosing`); a carry-less product, a deposit or extract, and a CRC-32C step;
     every vector form (`Emitter.Vectoring`).
-- **Hints.** A carry step's word shares its input's register. A commutative operation's result is hinted to its second input too, at the
-  low end only (`Operation.Folds`): there it reads a spilled first input in its slot, where Zen 4 pays the folded load.
+- **Hints.** A carry step's word shares its input's register. A commutative operation's result is hinted to its second input too, where the
+  operation folds (`Operation.Folds`): it reads a spilled first input in its slot.
 - **Formulas make first the operand that needs more registers** (Sethi and Ullman's label; a tie keeps the written order), only where
   every leaf is eager.
 

@@ -18,7 +18,7 @@ off  size  field
 0    8     magic 50 55 43 4B 50 4B 4D 02 ("PUCKPKM", version 2)
 8    4     header size = 96
 12   4     flags = 1 for a raw module, 0 otherwise
-16   4     isa = 1 (spec/abi.md §1)
+16   4     isa: 1 or 2 (spec/abi.md §1)
 20   4     page = 4096
 24   32    binding interface hash (plan.md §1)
 56   4     text size, bytes (text is at RVA 0)
@@ -69,7 +69,8 @@ slots and cells even when another names the same image. The same code can thus c
 ## 5. The two-phase map (`host.map`)
 
 `host.map` opens and verifies the plan by digest. If mapping lacks a verified image, the stub tries to fetch the images and retries mapping once.
-1. **Check:** read the plan and each entry's ISA-matching image. Refuse a raw image in a world (`PKM24`). Verify one slot per import in order (`0xFFFFFFFF`/0
+1. **Check:** read the plan and from each entry the image for this processor ([choice](abi.md#1-the-puck-abi)). Refuse one made
+   for another instruction set than the plan says (`PKM03`) and a raw image in a world (`PKM24`). Verify one slot per import in order (`0xFFFFFFFF`/0
    for kind 2, `0xFFFFFFFE`/0 for kind 3, `0xFFFFFFFD`/0 for kind 4, valid code entry and matching ordinal for kind 1; else `PKM21`).
 2. **Assign bases:** allocate page-aligned `extent` bytes per entry from the image pool, commit RW, and copy text and
    const.

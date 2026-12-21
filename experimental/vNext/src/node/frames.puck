@@ -389,7 +389,7 @@ fn report_longest(w: &Texts.Writer, longest: u64, r: &Pacer.Record, next: &Pacer
   part(w = &w, name = " wait ", ns = r.wait)
   part(w = &w, name = " release ", ns = r.release)
   part(w = &w, name = " handover ", ns = r.handover)
-  let parts = r.gate + u64(r.slot) + r.acquire + r.record + r.submit + r.present + r.wait + r.release + r.handover
+  let parts = r.gate + r.slot + r.acquire + r.record + r.submit + r.present + r.wait + r.release + r.handover
   Texts.put(w = &w, text = " us, then ")
   Texts.put_number(w = &w, value = next.between / 1000)
   Texts.put(w = &w, text = " waiting for ")

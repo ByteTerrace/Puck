@@ -5,6 +5,7 @@ raw module Map
 import Os
 import Bytes
 import Cas
+import Cpu
 import Pkm
 import Plan
 import Pool
@@ -65,7 +66,7 @@ fn check(root: ptr, plan: &Plan.Plan, entries: &[Entry]) -> Refusal {
   for i in 0..length(entries) bound 4096 {
     let e = &entries[i]
     let next = stack(Plan.Code)
-    if not Plan.next_code(r = &r, code = &next) { return .slot }
+    if not Plan.next_code(r = &r, isa = Cpu.isa(), code = &next) { return .slot }
     e.slots = next.slots
     let name = next.image[0..32] else { return .header }
     let opened = stack(Texts.Cursor)
@@ -75,6 +76,8 @@ fn check(root: ptr, plan: &Plan.Plan, entries: &[Entry]) -> Refusal {
     e.file = opened.rest
     let refused = Pkm.read(file = e.file, image = &e.image)
     if refused != .none { return Refusal(u32(refused)) }
+    // Code for ISA 2 under another number would run on a processor without it.
+    if e.image.isa != next.isa { return .header }
     if e.image.raw and not plan.node { return .raw }
     if not paired(e = &e, codes = length(entries)) { return .slot }
   }

@@ -21,7 +21,7 @@ public sealed class Pieces {
     readonly Dictionary<string, OfModule> bodies = new(StringComparer.Ordinal);
     int round;
     readonly Dictionary<(string Module, Digest Text), Inlining> inlined = [];
-    readonly Dictionary<Digest, (FunctionCode Code, int[] Marks)> emitted = [];
+    readonly Dictionary<Digest, (Tiered<FunctionCode> Code, int[] Marks)> emitted = [];
     readonly Dictionary<Digest, ulong> prices = [];
     readonly Lock gate = new();
     /// <summary>Counts of bodies checked, inlined, and emitted fresh vs. reused from cache since session creation.</summary>
@@ -125,14 +125,16 @@ public sealed class Pieces {
     /// <summary>Returns instruction marks in walk order for remapping statement offsets on cache hits.</summary>
     static int[] Marks(Function f) => [.. Rewrite.All(f.Body).Select(i => i.Mark.At)];
 
-    /// <summary>Emits <paramref name="f"/>, or returns cached machine code when emission inputs are unchanged.</summary>
-    internal FunctionCode Emit(Module module, Function f, bool executable, Convention target, Tier tier, Func<FunctionCode> make) {
-        var key = EmitKey(module, f, executable, target, tier);
+    /// <summary>Emits <paramref name="f"/> for an image at both targets, or returns cached machine code when emission inputs are unchanged.</summary>
+    internal Tiered<FunctionCode> Emit(Module module, Function f, Convention platform, Func<Tiered<FunctionCode>> make) {
+        var key = EmitKey(module, f, platform);
         var marks = Marks(f);
         lock (gate) {
             if (emitted.TryGetValue(key, out var hit)) {
                 KeptEmitted++;
-                return hit.Marks.SequenceEqual(marks) ? hit.Code : Moved(hit.Code, hit.Marks, marks);
+                if (hit.Marks.SequenceEqual(marks)) return hit.Code;
+                var low = Moved(hit.Code.Low, hit.Marks, marks);
+                return new(low, hit.Code.Alike ? low : Moved(hit.Code.Upper, hit.Marks, marks));
             }
         }
         var made = make();
@@ -164,11 +166,11 @@ public sealed class Pieces {
     }
 
     /// <summary>
-    /// Hashes instruction-selection and emission inputs: the function's PIR, target settings, referenced externals, table elements and values (value numbering folds constant lookups), cells, and callee conventions and effects (value numbering merges pure calls).
+    /// Hashes instruction-selection and emission inputs: the function's PIR, the platform's calling convention, referenced externals, table elements and values (value numbering folds constant lookups), cells, and callee conventions and effects (value numbering merges pure calls).
     /// </summary>
-    static Digest EmitKey(Module module, Function f, bool executable, Convention target, Tier tier) {
+    static Digest EmitKey(Module module, Function f, Convention platform) {
         var bare = new Module("", Seq<PushBlock>.Empty, Seq<Function>.Empty);
-        var text = new StringBuilder("puck.emit.v2\n").Append(executable).Append(' ').Append(target).Append(' ').Append(tier).Append('\n')
+        var text = new StringBuilder("puck.emit.v3\n").Append(platform).Append('\n')
             .Append(Bodies.Own.Of(f).Text).Append('\n');
         foreach (var name in Bodies.Own.Of(f).Uses) {
             text.Append(name).Append(' ');

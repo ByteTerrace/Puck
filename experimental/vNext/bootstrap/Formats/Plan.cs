@@ -6,9 +6,12 @@ public enum PlanKind : uint { World = 1, Node = 2 }
 /// <summary>Identifies the target OS for a node plan. World plans use <see cref="Any"/> (0).</summary>
 public enum PlanOs : uint { Any = 0, Windows = 1, Linux = 2 }
 
-/// <summary>Defines instruction-set identifiers for PKM code images (<c>1</c> is x86-64-v3 with the Puck ABI).</summary>
+/// <summary>The instruction sets that a PKM code image can be made for (<c>spec/abi.md</c> §1). Both use the Puck ABI.</summary>
 public static class Isa {
-    public const uint X64 = 1;
+    /// <summary>x86-64-v3, which every processor that Puck runs on has.</summary>
+    public const uint Low = 1;
+    /// <summary>ISA 1 with AVX-512 and the instructions beside it.</summary>
+    public const uint Upper = 2;
 }
 
 public sealed record CodeSlot(uint Target, uint Ordinal) {
@@ -24,10 +27,15 @@ public sealed record CodeSlot(uint Target, uint Ordinal) {
     public bool Binds => Target < Split;
 }
 
-/// <summary>Maps one code entry to its ISA-sorted images and shared binding slots.</summary>
+/// <summary>Maps one code entry to its images, sorted by instruction set, and the binding slots that they share.</summary>
+/// <remarks>The image for <see cref="Isa.Low"/> is always there. One for <see cref="Isa.Upper"/> stands beside it only where its code differs.</remarks>
 public sealed record CodeEntry(Seq<IsaImage> Images, Seq<CodeSlot> Slots) {
-    public CodeEntry(Digest x64, Seq<CodeSlot> slots) : this(new[] { new IsaImage(Isa.X64, x64) }, slots) { }
-    public Digest Image => Images.First(i => i.Isa == Isa.X64).Image;
+    public CodeEntry(Digest low, Seq<CodeSlot> slots) : this(new[] { new IsaImage(Isa.Low, low) }, slots) { }
+    public CodeEntry(Digest low, Digest upper, Seq<CodeSlot> slots) : this(low == upper ? new[] { new IsaImage(Isa.Low, low) } : new[] { new IsaImage(Isa.Low, low), new IsaImage(Isa.Upper, upper) }, slots) { }
+    /// <summary>The image that every processor can run.</summary>
+    public Digest Image => For(Isa.Low);
+    /// <summary>The image that a processor with <paramref name="isa"/> runs.</summary>
+    public Digest For(uint isa) => Images.Last(i => i.Isa <= isa).Image;
 }
 
 public sealed record IsaImage(uint Isa, Digest Image);
@@ -424,8 +432,8 @@ public sealed record Plan(
         }
         for (var i = 0; i < Code.Count; i++) {
             var isas = Code[i].Images.Select(x => x.Isa).ToList();
-            Require.That(isas.Count >= 1 && isas.Zip(isas.Skip(1)).All(p => p.First < p.Second) && isas.All(x => x == Isa.X64), "PLN06",
-                $"Code entry {i} lists ISAs [{string.Join(", ", isas)}]; expected exactly one image for ISA `{Isa.X64}` (x86-64-v3). Compose the plan again.");
+            Require.That(isas is [Isa.Low] or [Isa.Low, Isa.Upper], "PLN06",
+                $"Code entry {i} lists ISAs [{string.Join(", ", isas)}]; expected [{Isa.Low}] or [{Isa.Low}, {Isa.Upper}]. Compose the plan again.");
             for (var s = 0; s < Code[i].Slots.Count; s++) {
                 var t = Code[i].Slots[s].Target;
                 Require.That(!Code[i].Slots[s].Binds || (t < Code.Count && t != i), "PLN06", $"Code entry {i} slot {s} targets invalid entry {t} (out of range or self-reference). Compose the plan again.");

@@ -158,7 +158,9 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
                     if (place.ContainsKey(stem + ".sorted") && at <= bytes.Length) Fill(bytes, start, length * width, (int)Given(stem + ".width")[0], (int)Given(stem + ".span")[0], Given(stem + ".sorted")[0] == 1, values);
                 } else {
                     var through = shape.Where(x => x.Param == i && x.Through is not null).ToList();
-                    var start = Take(through.Select(x => (long)x.Through!.Value + x.Type.Kind.Size * x.Type.Lanes).DefaultIfEmpty(16).Max());
+                    // Nothing says how much lies at a bare address but a `count` beside it, in bytes.
+                    var counted = through.Count == 0 && place.TryGetValue("count", out var said) ? (long)BigInteger.Min(given[said][0], memory.Length + 1) : 0;
+                    var start = Take(Math.Max(counted, through.Select(x => (long)x.Through!.Value + x.Type.Kind.Size * x.Type.Lanes).DefaultIfEmpty(16).Max()));
                     args[i] = [4096 + start];
                     foreach (var x in through) {
                         if (start + x.Through!.Value + 8 > bytes.Length) break;
@@ -184,33 +186,30 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             if (i is If { Answers: not Answers.Mostly }) questions.Add((part / whole * scale, p / w));
             if (i is Loop) loops.Add((part / whole, p / w));
         }
-            var mine = Rewrite.All(fn.Body).ToHashSet(ReferenceEqualityComparer.Instance);
-        var seen = again.Seen.Where(s => mine.Contains(s.Key)).ToList();
-        return new(questions, loops, Costed(again.Shared(copy, 1), call, modules, core, tier).Time(call, false), calls, replayed, written, null) {
-            Asks = seen.Where(s => s.Key is If { Answers: not Answers.Mostly }).GroupBy(s => s.Key.Mark.At - CallRecords.Base(fn)).ToDictionary(g => g.Key, g => (g.Sum(x => x.Value.Part), g.Sum(x => x.Value.Whole))),
-            Turned = seen.Where(s => s.Key is Loop).GroupBy(s => s.Key.Mark.At - CallRecords.Base(fn)).ToDictionary(g => g.Key, g => (g.Sum(x => x.Value.Part), g.Sum(x => x.Value.Whole))),
-        };
+        return new(questions, loops, Costed(again.Shared(copy, 1), call, modules, core, tier).Time(call, false), calls, replayed, written, null);
     }
 
-    /// <summary>Timing estimates from recorded world calls: standalone, and optionally with arguments listed in <paramref name="Names"/> compiled in.</summary>
-    /// <param name="Written">Weighted usual time in picoseconds with caller-constant arguments compiled in, or null if none apply.</param>
-    /// <param name="Names">Parameter names compiled in from the record's <c>written</c> list.</param>
-    public sealed record ByWorlds(Replay Alone, ulong? Written, IReadOnlyList<string> Names);
+    /// <summary>What a call of a function takes as the worlds call it: alone, and with the arguments of <paramref name="Names"/> compiled in.</summary>
+    /// <param name="Alone">The usual time in picoseconds.</param>
+    /// <param name="Written">The usual time in picoseconds with the arguments compiled in that every recorded call site writes out, or null if there are none.</param>
+    /// <param name="Names">Those arguments, by the record's <c>written</c> list.</param>
+    public sealed record ByWorlds(ulong Alone, ulong? Written, IReadOnlyList<string> Names);
 
     /// <summary>
-    /// Estimates <paramref name="function"/> of <paramref name="module"/> using recorded calls. Parameters listed in <paramref name="written"/> (constant at every recorded call site) are also estimated via a wrapper that compiles each observed value tuple into the call.
+    /// Times <paramref name="function"/> of <paramref name="module"/> by what the records counted while the worlds ran: how often each of its branches held,
+    /// how many turns each of its loops took and how wide its quotients were, and the same in the standard functions that it calls. No call is run again.
     /// </summary>
-    public static ByWorlds Worlds(ModuleProduct module, string function, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<string> names,
-        IReadOnlyList<(string Values, ulong Count)> tuples, IReadOnlyList<string> written, X64.Core core, X64.Tier tier) {
-        var linked = Bodies.Linked(module.Pir!, [function], n => modules.GetValueOrDefault(n)?.Pir);
-        var alone = Replayed(Inliner.Run(WorkedOut.In(linked), [function]), function, modules, names, tuples, core, tier);
+    public static ByWorlds Worlds(ModuleProduct module, string function, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyDictionary<string, CallRecords.Pool> pooled, X64.Core core, X64.Tier tier) {
+        var linked = Counted(Bodies.Linked(module.Pir!, [function], n => modules.GetValueOrDefault(n)?.Pir), module.Name, pooled);
+        ulong Timed(Module m, string call) => Costed(Inliner.Run(WorkedOut.In(m), [call]), call, modules, core, tier).Time(call, false);
+        var alone = Timed(linked, function);
+        var pool = pooled[$"{module.Name}.{function}"];
         var f = linked.Functions.First(x => x.Name == function);
-        var shape = CallRecords.Shape(linked, f).Where(i => i.Kept && i.Through is null && !i.Name.EndsWith(".length", StringComparison.Ordinal)).ToList();
-        var place = names.Select((n, k) => (n, k)).ToDictionary(x => x.n, x => x.k, StringComparer.Ordinal);
-        var split = tuples.Select(t => (Values: t.Values.Length == 0 ? [] : t.Values.Split(", "), t.Count, t.Values)).ToList();
-        var given = shape.Where(i => place.ContainsKey(i.Name) && written.Contains(i.Name)).ToList();
-        if (given.Count == 0 || alone.Why is not null) return new(alone, null, []);
+        var place = pool.Names.Select((n, k) => (n, k)).ToDictionary(x => x.n, x => x.k, StringComparer.Ordinal);
+        var given = CallRecords.Shape(linked, f).Where(i => i.Kept && i.Through is null && !i.Name.EndsWith(".length", StringComparison.Ordinal) && place.ContainsKey(i.Name) && pool.Written.Contains(i.Name)).ToList();
+        if (given.Count == 0) return new(alone, null, []);
         var (sum, weight) = (0.0, 0.0);
+        var split = pool.Tuples.Select(t => (Values: t.Values.Split(", "), t.Count));
         foreach (var group in split.GroupBy(t => string.Join(", ", given.Select(i => t.Values[place[i.Name]])))) {
             var values = group.First().Values;
             var kept = f.Params.Where((p, k) => given.All(i => i.Param != k)).ToArray();
@@ -227,14 +226,54 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             body.Add(new Return(results));
             const string With = "record'with";
             var with = f with { Name = With, ParamBindings = kept.Select(_ => (Puck.Pir.Binding?)null).ToArray(), Body = new Region(kept, body.ToArray()) };
-            var made = Inliner.Run(WorkedOut.In(linked with { Functions = linked.Functions.Append(with).ToArray() }), [With]);
-            var priced = Replayed(made, With, modules, names, group.Select(t => (Values: string.Join(", ", t.Values), t.Count)), core, tier);
-            if (priced.Why is not null) return new(alone, null, []);
             var calls = group.Aggregate(0UL, (x, t) => x + t.Count);
-            (sum, weight) = (sum + priced.Usual * (double)calls, weight + calls);
+            (sum, weight) = (sum + Timed(linked with { Functions = linked.Functions.Append(with).ToArray() }, With) * (double)calls, weight + calls);
         }
         return new(alone, (ulong)(sum / weight), [.. given.Select(i => i.Name)]);
     }
+
+    /// <summary>
+    /// <paramref name="linked"/> with the counts of the records on the branches and loops of each function that has them; a name without a module is one of <paramref name="root"/>.
+    /// A record counts a condition of several parts as a whole: its first part gets the whole share, so that the jumps together go as often as the condition holds.
+    /// </summary>
+    static Module Counted(Module linked, string root, IReadOnlyDictionary<string, CallRecords.Pool> pooled) => linked with {
+        Functions = linked.Functions.Select(f => {
+            var name = f.Name.Contains('.') ? f.Name : $"{root}.{f.Name}";
+            // A helper of a module that the worlds call, without a record of its own, is one that they never came to. A function that no recording build keeps
+            // as a call (<see cref="CallRecords.Recording.Keepable"/>) says nothing by that.
+            if (!pooled.TryGetValue(name, out var pool)) {
+                return !CallRecords.Recording.Keepable(f) ? f : f with { Body = Mapped(f.Body, i => i is Loop l ? l with { Usual = 0 } : i) };
+            }
+            var places = CallRecords.Places(f).ToList();
+            var many = places.ToLookup(p => (p.What, p.At));
+            var had = new Dictionary<Instr, CallRecords.Count>(ReferenceEqualityComparer.Instance);
+            foreach (var (i, what, at, nth) in places) {
+                if (pool.Counts.TryGetValue((what, at), out var each)) had[i] = each.Length == many[(what, at)].Count() ? each[nth] : CallRecords.Count.Sum(each);
+            }
+            var made = Rewrite.All(f.Body).Where(i => i is Compare or Unary or Binary).ToDictionary(i => i.Defines.First().Name, StringComparer.Ordinal);
+            var parts = new Dictionary<Instr, double>(ReferenceEqualityComparer.Instance);
+            void Part(Value condition, double holds) {
+                switch (made.GetValueOrDefault(condition.Name)) {
+                    case Compare c: parts.TryAdd(c, holds); break;
+                    case Unary n: Part(n.A, 1 - holds); break;
+                    case Binary { Op: Arith.And or Arith.Or } b:
+                        Part(b.A, holds);
+                        Part(b.B, b.Op == Arith.And ? 1 : 0);
+                        break;
+                }
+            }
+            foreach (var (i, asked) in had) {
+                if (i is If x && asked.Whole > 0 && made.GetValueOrDefault(x.Cond.Name) is not Compare) Part(x.Cond, asked.Mean);
+            }
+            return f with { Body = Mapped(f.Body, i => i switch {
+                If x when had.TryGetValue(x, out var asked) && asked.Whole > 0 => x with { Holds = asked.Mean },
+                Loop l when had.TryGetValue(l, out var turned) => l with { Usual = turned.Mean },
+                Binary b when had.TryGetValue(b, out var divided) && divided.Whole > 0 => b with { Bits = (int)Math.Round(divided.Mean) },
+                Compare c when parts.TryGetValue(c, out var holds) => c with { Holds = holds },
+                _ => i,
+            }) };
+        }).ToArray(),
+    };
 
     /// <summary>Accumulates weighted branch true/evaluated counts, loop iteration counts, and division quotient bit widths across replayed calls.</summary>
     sealed class Measure {
@@ -361,50 +400,18 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
     /// <param name="Replayed">Number of recorded calls replayed (tuples whose views exceed interpreter memory are skipped).</param>
     /// <param name="Written">Record argument names compiled into the block's call copy and therefore omitted from replay inputs.</param>
     public sealed record Replay(IReadOnlyList<(double Block, double Calls)> Questions, IReadOnlyList<(double Block, double Calls)> Loops, ulong Usual, ulong Calls,
-        ulong Replayed, IReadOnlyList<string> Written, string? Why) {
-        /// <summary>Weighted true and evaluated counts per branch condition in the callee, keyed by relative source offset.</summary>
-        public IReadOnlyDictionary<int, (double Held, double Asked)> Asks { get; init; } = new Dictionary<int, (double, double)>();
-        /// <summary>Weighted total iteration and entry counts per loop in the callee, keyed by relative source offset.</summary>
-        public IReadOnlyDictionary<int, (double Turns, double Runs)> Turned { get; init; } = new Dictionary<int, (double, double)>();
-    }
-
-    /// <summary>
-    /// Reports where replaying recorded calls diverges from the recorded run (compiled with <see cref="CallRecords.Compiled"/>).
-    /// </summary>
-    /// <remarks>
-    /// Flags branches evaluated in only one run, branches (with ≥20 recorded evaluations) whose true ratio differs by &gt;0.2, loops entered in only one run, and loops (with ≥20 entries) whose average iterations differ by &gt;max(1, 25%). Returns an empty list when replay agrees.
-    /// </remarks>
-    public static IReadOnlyList<string> Departures(ModuleProduct module, string function, IReadOnlyDictionary<string, ModuleProduct> modules, CallRecords.Pool pool, ISet<string> standard, X64.Core core, X64.Tier tier) {
-        var linked = Bodies.Linked(module.Pir!, [function], n => modules.GetValueOrDefault(n)?.Pir);
-        var replay = Replayed(CallRecords.Compiled(linked, [function], standard), function, modules, pool.Names, pool.Tuples, core, tier);
-        if (replay.Why is { } why) return [$"replay skipped: {why}"];
-        var said = new List<string>();
-        var calls = Math.Max(replay.Replayed, 1);
-        foreach (var (at, (held, asked)) in pool.Asks) {
-            var (h, a) = replay.Asks.GetValueOrDefault(at);
-            if (asked == 0 && a > 0) said.Add($"branch at offset {at} never evaluated in run, {a / calls:0.00}/call in replay");
-            else if (asked >= 20 && a == 0) said.Add($"branch at offset {at} evaluated {asked} times in run, never in replay");
-            else if (asked >= 20 && Math.Abs((double)held / asked - h / a) > 0.2) said.Add($"branch at offset {at} true in {(double)held / asked:0.00} of run vs. {h / a:0.00} of replay");
-        }
-        foreach (var (at, (turns, runs)) in pool.Loops) {
-            var (t, r) = replay.Turned.GetValueOrDefault(at);
-            if (runs == 0 && r > 0) said.Add($"loop at offset {at} never ran in run, ran in replay");
-            else if (runs >= 20 && r == 0) said.Add($"loop at offset {at} ran {runs} times in run, never in replay");
-            else if (runs >= 20 && Math.Abs((double)turns / runs - t / r) > Math.Max(1, (double)turns / runs / 4)) said.Add($"loop at offset {at} averaged {(double)turns / runs:0.0} iterations in run vs. {t / r:0.0} in replay");
-        }
-        return said;
-    }
+        ulong Replayed, IReadOnlyList<string> Written, string? Why);
 
     /// <summary>Rebuilds <paramref name="m"/> applying <paramref name="f"/> to each instruction before recursing into its child regions.</summary>
-    static Module Mapped(Module m, Func<Instr, Instr> f) {
-        Region In(Region r) => r with { Body = r.Body.Select(One).ToArray() };
-        Instr One(Instr i) => f(i) switch {
-            If x => x with { Then = In(x.Then), Else = x.Else is { } e ? In(e) : null },
-            Loop l => l with { Body = In(l.Body) },
+    static Module Mapped(Module m, Func<Instr, Instr> f) => m with { Functions = m.Functions.Select(x => x with { Body = Mapped(x.Body, f) }).ToArray() };
+
+    static Region Mapped(Region r, Func<Instr, Instr> f) => r with {
+        Body = r.Body.Select(i => f(i) switch {
+            If x => x with { Then = Mapped(x.Then, f), Else = x.Else is { } e ? Mapped(e, f) : null },
+            Loop l => l with { Body = Mapped(l.Body, f) },
             var other => other,
-        };
-        return m with { Functions = m.Functions.Select(x => x with { Body = In(x.Body) }).ToArray() };
-    }
+        }).ToArray(),
+    };
 
     /// <summary>Returns whether the call copy returns an optional value (trailing presence flag).</summary>
     static bool Returns(Module copy, string call) => copy.Functions.First(f => f.Name == call).Results.Count > 1;

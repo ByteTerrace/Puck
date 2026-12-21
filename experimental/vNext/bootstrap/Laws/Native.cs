@@ -57,7 +57,7 @@ public sealed unsafe partial class Native : IDisposable {
 
     // Compiles and maps a module, generating inbound thunks for the functions listed in called.
     // split is the address of a function that runs the ranges of a loop (Abi.Split); without it, one range runs all steps.
-    public static Native Load(Module module, string[] called, IReadOnlyDictionary<string, nint>? imports = null, Tier tier = Tier.Low, nint split = 0) {
+    public static Native Load(Module module, string[] called, IReadOnlyDictionary<string, nint>? imports = null, Tier? tier = null, nint split = 0) {
         var entered = module with { Functions = module.Functions.Select(f => called.Contains(f.Name) ? f with { Inbound = Platform } : f).ToArray() };
         return new Native(Takes(module), Linker.Compile(entered, called.Select(c => Thunks.Inbound(c).Name), true, tier: tier), imports ?? new Dictionary<string, nint>(), split);
     }

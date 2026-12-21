@@ -84,154 +84,202 @@ public static class Linker {
     }
 
     /// <summary>
-    /// Compiles and links the transitive closure of <paramref name="roots"/> into machine code.
+    /// Compiles and links the transitive closure of <paramref name="roots"/> into machine code for one target.
     /// </summary>
     /// <remarks>
     /// Executables link all Puck callees directly (<see cref="Merge"/>); PKM images call external modules through binding slots.
     /// </remarks>
     /// <param name="platform">Target platform ABI for executable <c>c</c> calls (defaults to the host OS).</param>
-    /// <param name="tier">Target processor tier.</param>
-    /// <param name="stages">Optional timer recording code emission under <c>emit</c>.</param>
-    /// <param name="pieces">Optional build cache reusing emitted code when its inputs are unchanged.</param>
-    public static MachineCode Compile(Module module, IEnumerable<string> roots, bool executable, Convention? platform = null, Tier tier = Tier.Low, Stages? stages = null, Pieces? pieces = null) {
-        stages ??= new Stages();
-        var target = platform ?? (OperatingSystem.IsWindows() ? Convention.Win64 : Convention.SysV);
-        var functions = module.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu).ToDictionary(f => f.Name, StringComparer.Ordinal);
-        var imports = module.Externals.Where(e => !executable || e.Convention != Convention.Puck).ToList();
-        var made = new Dictionary<string, FunctionCode>(StringComparer.Ordinal);
-        var platforms = new List<Signature>();
-        var order = new List<string>();
-        var waiting = new Queue<string>(roots);
-        // What the roots reach is made side by side, as no function needs another's code. A test that watches the emitter is told of one after the other.
-        var ahead = Emitter.Watch.Value is null ? stages.Run("emit", () => Ahead([.. Bodies.Reached(waiting, functions)], Make)) : [];
-        while (waiting.TryDequeue(out var name)) {
-            if (made.ContainsKey(name)) {
-                continue;
-            }
-            var code = ahead.TryGetValue(name, out var one) ? one() : stages.Run("emit", () => Make(name));
-            made.Add(name, code);
-            order.Add(name);
-            // Enqueue every function referenced by a direct call or address fixup.
-            foreach (var called in code.Fixups.Where(x => x.Target.Kind == SymbolKind.Function)) {
-                waiting.Enqueue(called.Target.Name);
-            }
-            // Platform slot signatures require both SysV and Win64 outbound thunks.
-            foreach (var slot in code.Fixups.Where(x => x.Target.Kind == SymbolKind.Import && x.Target.Name.StartsWith("c ", StringComparison.Ordinal))) {
-                var c = Signature.Parse(slot.Target.Name);
-                if (!platforms.Contains(c)) {
-                    platforms.Add(c);
-                    waiting.Enqueue(Thunks.Outbound(c.On(Convention.SysV)).Name);
-                    waiting.Enqueue(Thunks.Outbound(c.On(Convention.Win64)).Name);
-                }
-            }
+    /// <param name="tier">The target, or null for <see cref="Tier.Low"/>.</param>
+    public static MachineCode Compile(Module module, IEnumerable<string> roots, bool executable, Convention? platform = null, Tier? tier = null) {
+        var target = platform ?? Host;
+        var making = new Making(module, executable, target, f => new(Emitter.Emit(Selector.Select(module, f, executable, target, tier))), new Stages());
+        return making.Link([.. roots], code => code.Low);
+    }
+
+    /// <summary>
+    /// Compiles and links the transitive closure of <paramref name="roots"/> once for each target. Where no function asked for its
+    /// target, both are the same object. Imports and platform slots stand in one order at both, because a plan binds them once (<c>spec/plan.md</c> §2).
+    /// </summary>
+    /// <param name="executable">Whether the code is for this process, as in <see cref="Compile"/>, and not for an image.</param>
+    /// <param name="stages">Timer that counts emission under <c>emit</c>.</param>
+    /// <param name="pieces">Build cache for images that reuses emitted code whose inputs are unchanged.</param>
+    public static Tiered<MachineCode> Both(Module module, IReadOnlyList<string> roots, Stages stages, Pieces? pieces = null, bool executable = false) {
+        var target = Host;
+        var making = new Making(module, executable, target, f => pieces is null ? Ends(module, f, executable, target) : pieces.Emit(module, f, target, () => Ends(module, f, executable, target)), stages);
+        var low = making.Link(roots, code => code.Low);
+        return making.Alike ? new(low) : new(low, making.Link(roots, code => code.Upper, low.Platforms));
+    }
+
+    /// <summary>Makes a function for each target, side by side, or once where nothing was asked of the target.</summary>
+    static Tiered<FunctionCode> Ends(Module module, Function f, bool executable, Convention platform) {
+        var tier = new Asking(Tier.Low);
+        var passed = Selector.Passed(module, f, tier);
+        FunctionCode Low() => Emitter.Emit(Selector.Chosen(module, passed, executable, platform));
+        FunctionCode Upper() => Emitter.Emit(Selector.Select(module, f, executable, platform, Tier.Upper));
+        if (!tier.Asked) return new(Low());
+        if (Emitter.Watch.Value is not null) return new(Low(), Upper());
+        var upper = Task.Run(Upper);
+        return new(Low(), upper.GetAwaiter().GetResult());
+    }
+
+    static Convention Host => OperatingSystem.IsWindows() ? Convention.Win64 : Convention.SysV;
+
+    /// <summary>The functions of one module as code, each made once, and what links them.</summary>
+    sealed class Making(Module module, bool executable, Convention target, Func<Function, Tiered<FunctionCode>> emit, Stages stages) {
+        readonly Dictionary<string, Function> functions = module.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu).ToDictionary(f => f.Name, StringComparer.Ordinal);
+        readonly List<External> imports = module.Externals.Where(e => !executable || e.Convention != Convention.Puck).ToList();
+        readonly Dictionary<string, Tiered<FunctionCode>> all = new(StringComparer.Ordinal);
+        Dictionary<string, Func<Tiered<FunctionCode>>>? ahead;
+
+        /// <summary>Whether every function made so far is the same at both targets.</summary>
+        public bool Alike => all.Values.All(f => f.Alike);
+
+        Tiered<FunctionCode> Of(string name) {
+            if (all.TryGetValue(name, out var known)) return known;
+            return all[name] = ahead!.TryGetValue(name, out var one) ? one() : stages.Run("emit", () => Make(name));
         }
 
-        FunctionCode Make(string name) {
+        Tiered<FunctionCode> Make(string name) {
             if (name.StartsWith("out ", StringComparison.Ordinal)) {
-                return Thunks.MakeOutbound(Signature.Parse(name[4..]));
+                return new(Thunks.MakeOutbound(Signature.Parse(name[4..])));
             }
             if (name.StartsWith("in ", StringComparison.Ordinal)) {
                 var g = functions[name[3..]];
                 if (g.Params.Any(p => p.Type.IsVector) || g.Results.Any(r => r.IsVector))
                     throw new Refusal("ABI03", "Foreign callers must pass and return vectors by pointer");
-                return Thunks.MakeInbound(name[3..], g.Inbound, SignatureOf(g).Args, SignatureOf(g).Result);
+                return new(Thunks.MakeInbound(name[3..], g.Inbound, SignatureOf(g).Args, SignatureOf(g).Result));
             }
             if (Routines.Make(name, target) is { } routine) {
-                return routine;
+                return new(routine);
             }
             if (name == Thunks.ProcessStart) {
                 var exit = imports.First(i => i.Symbol is "ExitProcess" or "exit");
-                return Thunks.MakeStart(exit.Convention == Convention.Win64, exit.Name);
+                return new(Thunks.MakeStart(exit.Convention == Convention.Win64, exit.Name));
             }
             if (!functions.TryGetValue(name, out var f)) {
                 throw new Refusal("PIR09", module.Externals.FirstOrDefault(e => e.Name == name) is { } missing
                     ? $"Function `@{missing.Symbol}` is imported from unlinked module `{missing.Library}`; include its source" : $"No linked module defines `@{name}`; include the module that exports it");
             }
-            return pieces is null ? Emitter.Emit(Selector.Select(module, f, executable, target, tier))
-                : pieces.Emit(module, f, executable, target, tier, () => Emitter.Emit(Selector.Select(module, f, executable, target, tier)));
+            return emit(f);
         }
 
-        var text = new List<byte>();
-        var placed = new List<PlacedFunction>();
-        var fixups = new List<Fixup>();
-        var offsets = new Dictionary<string, int>(StringComparer.Ordinal);
-        var stacks = new Dictionary<string, (ulong Own, Dictionary<External, ulong> Outside)>(StringComparer.Ordinal);
-        foreach (var name in order) {
-            var code = made[name];
-            while (text.Count % code.Line != 0) {
-                text.Add(0xCC);
-            }
-            offsets.Add(name, text.Count);
-            fixups.AddRange(code.Fixups.Select(x => x with { At = x.At + text.Count, Next = x.Next + text.Count }));
-            placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name).Own, code.Epilogues) { Outside = StackOf(name).Outside, Loops = code.Loops, Hints = code.Hints, Lines = code.Lines });
-            text.AddRange(code.Code);
-        }
-        // Intra-section function relocations are final once placed because sender and target move together.
-        var bytes = text.ToArray();
-        foreach (var x in fixups.Where(x => x.Target.Kind == SymbolKind.Function)) {
-            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(x.At), offsets[x.Target.Name] - x.Next);
-        }
-        var tables = new List<byte>();
-        var tableOffsets = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var t in module.Tables) {
-            while (tables.Count % 16 != 0) {
-                tables.Add(0);
-            }
-            tableOffsets.Add(t.Name, tables.Count);
-            foreach (var v in t.Values) {
-                tables.AddRange(BitConverter.GetBytes(v).AsSpan(0, t.Element.Kind.Size));
-            }
-        }
-        // Vector constants follow, one copy each regardless of caller count, aligned to their size so no load splits a cache line.
-        foreach (var (name, lanes) in order.SelectMany(n => made[n].Constants).OrderBy(c => c.Key, StringComparer.Ordinal)) {
-            if (tableOffsets.ContainsKey(name)) {
-                continue;
-            }
-            while (tables.Count % lanes.Length != 0) {
-                tables.Add(0);
-            }
-            tableOffsets.Add(name, tables.Count);
-            tables.AddRange(lanes);
-        }
-        return new MachineCode(bytes, [.. tables], placed, [.. fixups.Where(x => x.Target.Kind != SymbolKind.Function)], tableOffsets, imports, module.Cells, platforms);
-
-        (ulong Own, Dictionary<External, ulong> Outside) StackOf(string name) {
-            if (stacks.TryGetValue(name, out var known)) {
-                return known;
-            }
-            var code = made[name];
-            var (frame, deepest, outside) = ((ulong)code.FrameBytes, 0UL, new Dictionary<External, ulong>());
-            var split = code.Fixups.Select(x => Selector.SplitBody(x.Target)).OfType<string>().Select(b => (b, SplitStack));
-            foreach (var (callee, above) in code.Callees.Where(made.ContainsKey).Select(c => (c, 0UL)).Concat(split)) {
-                var (own, theirs) = StackOf(callee);
-                deepest = Math.Max(deepest, above + own);
-                foreach (var (e, before) in theirs) {
-                    outside[e] = Math.Max(outside.GetValueOrDefault(e), frame + above + before);
+        /// <summary>Places what the roots reach, with the code that <paramref name="end"/> takes of each function.</summary>
+        /// <param name="slots">Platform slots that come first, so that the code of another target finds them in the same order.</param>
+        public MachineCode Link(IReadOnlyList<string> roots, Func<Tiered<FunctionCode>, FunctionCode> end, IReadOnlyList<Signature>? slots = null) {
+            var made = new Dictionary<string, FunctionCode>(StringComparer.Ordinal);
+            var platforms = new List<Signature>();
+            var order = new List<string>();
+            var waiting = new Queue<string>(roots);
+            // What the roots reach is made side by side, as no function needs another's code. A test that watches the emitter is told of one after the other.
+            ahead ??= Emitter.Watch.Value is null ? stages.Run("emit", () => Ahead([.. Bodies.Reached(waiting, functions)], Make)) : [];
+            foreach (var c in slots ?? []) Slot(c);
+            while (waiting.TryDequeue(out var name)) {
+                if (made.ContainsKey(name)) {
+                    continue;
+                }
+                var code = end(Of(name));
+                made.Add(name, code);
+                order.Add(name);
+                // Enqueue every function referenced by a direct call or address fixup.
+                foreach (var called in code.Fixups.Where(x => x.Target.Kind == SymbolKind.Function)) {
+                    waiting.Enqueue(called.Target.Name);
+                }
+                foreach (var slot in code.Fixups.Where(x => x.Target.Kind == SymbolKind.Import && x.Target.Name.StartsWith("c ", StringComparison.Ordinal))) {
+                    Slot(Signature.Parse(slot.Target.Name));
                 }
             }
-            if (functions.TryGetValue(name, out var f)) {
-                foreach (var i in Rewrite.All(f.Body)) {
-                    if (i is Call c && module.Externals.FirstOrDefault(e => e.Name == c.Callee) is { Convention: Convention.Puck } import) {
-                        outside[import] = Math.Max(outside.GetValueOrDefault(import), frame);
-                    } else if (i is CallPointer || i is Call d && module.Externals.Any(e => e.Name == d.Callee)) {
-                        deepest = Math.Max(deepest, ForeignStack);
+
+            // Platform slot signatures require both SysV and Win64 outbound thunks.
+            void Slot(Signature c) {
+                if (platforms.Contains(c)) return;
+                platforms.Add(c);
+                waiting.Enqueue(Thunks.Outbound(c.On(Convention.SysV)).Name);
+                waiting.Enqueue(Thunks.Outbound(c.On(Convention.Win64)).Name);
+            }
+
+            var text = new List<byte>();
+            var placed = new List<PlacedFunction>();
+            var fixups = new List<Fixup>();
+            var offsets = new Dictionary<string, int>(StringComparer.Ordinal);
+            var stacks = new Dictionary<string, (ulong Own, Dictionary<External, ulong> Outside)>(StringComparer.Ordinal);
+            foreach (var name in order) {
+                var code = made[name];
+                while (text.Count % code.Line != 0) {
+                    text.Add(0xCC);
+                }
+                offsets.Add(name, text.Count);
+                fixups.AddRange(code.Fixups.Select(x => x with { At = x.At + text.Count, Next = x.Next + text.Count }));
+                placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name).Own, code.Epilogues) { Outside = StackOf(name).Outside, Loops = code.Loops, Hints = code.Hints, Lines = code.Lines });
+                text.AddRange(code.Code);
+            }
+            // Intra-section function relocations are final once placed because sender and target move together.
+            var bytes = text.ToArray();
+            foreach (var x in fixups.Where(x => x.Target.Kind == SymbolKind.Function)) {
+                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(x.At), offsets[x.Target.Name] - x.Next);
+            }
+            var tables = new List<byte>();
+            var tableOffsets = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var t in module.Tables) {
+                while (tables.Count % 16 != 0) {
+                    tables.Add(0);
+                }
+                tableOffsets.Add(t.Name, tables.Count);
+                foreach (var v in t.Values) {
+                    tables.AddRange(BitConverter.GetBytes(v).AsSpan(0, t.Element.Kind.Size));
+                }
+            }
+            // Vector constants follow, one copy each regardless of caller count, aligned to their size so no load splits a cache line.
+            foreach (var (name, lanes) in order.SelectMany(n => made[n].Constants).OrderBy(c => c.Key, StringComparer.Ordinal)) {
+                if (tableOffsets.ContainsKey(name)) {
+                    continue;
+                }
+                while (tables.Count % lanes.Length != 0) {
+                    tables.Add(0);
+                }
+                tableOffsets.Add(name, tables.Count);
+                tables.AddRange(lanes);
+            }
+            return new MachineCode(bytes, [.. tables], placed, [.. fixups.Where(x => x.Target.Kind != SymbolKind.Function)], tableOffsets, imports, module.Cells, platforms);
+
+            (ulong Own, Dictionary<External, ulong> Outside) StackOf(string name) {
+                if (stacks.TryGetValue(name, out var known)) {
+                    return known;
+                }
+                var code = made[name];
+                var (frame, deepest, outside) = ((ulong)code.FrameBytes, 0UL, new Dictionary<External, ulong>());
+                var split = code.Fixups.Select(x => Selector.SplitBody(x.Target)).OfType<string>().Select(b => (b, SplitStack));
+                foreach (var (callee, above) in code.Callees.Where(made.ContainsKey).Select(c => (c, 0UL)).Concat(split)) {
+                    var (own, theirs) = StackOf(callee);
+                    deepest = Math.Max(deepest, above + own);
+                    foreach (var (e, before) in theirs) {
+                        outside[e] = Math.Max(outside.GetValueOrDefault(e), frame + above + before);
                     }
                 }
+                if (functions.TryGetValue(name, out var f)) {
+                    foreach (var i in Rewrite.All(f.Body)) {
+                        if (i is Call c && module.Externals.FirstOrDefault(e => e.Name == c.Callee) is { Convention: Convention.Puck } import) {
+                            outside[import] = Math.Max(outside.GetValueOrDefault(import), frame);
+                        } else if (i is CallPointer || i is Call d && module.Externals.Any(e => e.Name == d.Callee)) {
+                            deepest = Math.Max(deepest, ForeignStack);
+                        }
+                    }
+                }
+                return stacks[name] = (frame + deepest, outside);
             }
-            return stacks[name] = (frame + deepest, outside);
         }
     }
 
     /// <summary>Makes the code of each name on several threads. Asking for one that failed throws what it threw; one that nobody asks for fails silently.</summary>
-    static Dictionary<string, Func<FunctionCode>> Ahead(string[] names, Func<string, FunctionCode> make) {
-        var made = new Func<FunctionCode>[names.Length];
+    static Dictionary<string, Func<T>> Ahead<T>(string[] names, Func<string, T> make) {
+        var made = new Func<T>[names.Length];
         Parallel.For(0, names.Length, i => {
             try {
                 var code = make(names[i]);
                 made[i] = () => code;
             } catch (Exception e) {
                 var wrong = ExceptionDispatchInfo.Capture(e);
-                made[i] = () => { wrong.Throw(); return null!; };
+                made[i] = () => { wrong.Throw(); return default!; };
             }
         });
         return names.Zip(made).ToDictionary(StringComparer.Ordinal);

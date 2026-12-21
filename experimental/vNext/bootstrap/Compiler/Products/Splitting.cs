@@ -68,8 +68,9 @@ public static class Splitting {
     }
 
     static ulong Time(Module cpu, string steps, Stages stages, Pieces? pieces) {
-        var code = Linker.Compile(cpu, [steps], false, stages: stages, pieces: pieces);
+        // Both images split the same loops, so that they have the same functions: the end that every processor has decides.
+        var code = Linker.Both(cpu, [steps], stages, pieces).Low;
         ulong Priced() => new Cost(code, Zen2.Core).Time(steps, false);
-        return pieces is null ? Priced() : pieces.Price(Digest.Of(Records.Of(code)), Priced);
+        return pieces is null ? Priced() : pieces.Price(Digest.Of(Records.Of(new Tiered<MachineCode>(code))), Priced);
     }
 }
