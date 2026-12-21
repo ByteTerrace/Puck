@@ -22,20 +22,23 @@ public sealed class Versions {
     /// <summary>The names by which functions call what they are given.</summary>
     readonly HashSet<string> names;
     readonly List<Function> made = [];
+    readonly Action<Function, Function?>? origin;
     readonly Dictionary<string, bool> open = new(StringComparer.Ordinal);
 
-    Versions(Module m) {
+    Versions(Module m, Action<Function, Function?>? origin) {
+        this.origin = origin;
         functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         names = [.. m.Functions.SelectMany(f => f.Takes).OfType<Behaviour>().Select(t => t.Name)];
     }
 
     /// <summary>Returns <paramref name="m"/> with a version for each call that hands something over. Calls of functions that are not in it stay.</summary>
-    public static Module Made(Module m) {
+    /// <param name="origin">Receives each version and its original function, or null for an adapter with no source body.</param>
+    public static Module Made(Module m, Action<Function, Function?>? origin = null) {
         m = Closed.Made(m);
         if (!m.Functions.Any(f => f.IsOpen)) {
             return m;
         }
-        var b = new Versions(m);
+        var b = new Versions(m, origin);
         var own = m.Functions.Where(f => f.IsOpen || !b.Open(f)).Select(f => f.IsOpen ? Hollow(f) : b.In(f, f.Name, Given.Nothing)).ToList();
         return m with { Functions = [.. own, .. b.made] };
     }
@@ -57,10 +60,11 @@ public sealed class Versions {
     bool Asks(Call c) => names.Contains(c.Callee) || c.With.SelectMany(w => w.Symbols).Any(w => names.Contains(w) || functions.TryGetValue(w, out var g) && Open(g));
 
     /// <summary>Makes the function <paramref name="name"/> once, and returns its name.</summary>
-    string Once(string name, Func<Function> make) {
+    string Once(string name, Function? original, Func<Function> make) {
         if (!functions.ContainsKey(name)) {
             functions.Add(name, null!);  // Recursion is refused before (E004), and a version of itself would be one.
             made.Add(functions[name] = make());
+            origin?.Invoke(functions[name], original);
         }
         return name;
     }
@@ -91,7 +95,7 @@ public sealed class Versions {
     /// <summary>Returns a function that stands for <paramref name="target"/> among given functions with more values: it hands back unchanged what is not the target's.</summary>
     string Beside(string target, Behaviour stands, Seq<PType> before, Seq<PType> carried, Seq<PType> beside, Seq<PType> shared) {
         var name = $"{target}'beside.{string.Join('.', before.Prepend<object>(before.Count).Concat(beside))}";
-        return before.Count + beside.Count == 0 ? target : Once(name, () => {
+        return before.Count + beside.Count == 0 ? target : Once(name, null, () => {
             var n = 0;
             Value[] Many(Seq<PType> types) => [.. types.Select(t => new Value($"v{n++}", t))];
             var (own, others, mine, read, seen) = (Many(stands.Params), Many(before), Many(carried), Many(beside), Many(shared));
@@ -142,11 +146,11 @@ public sealed class Versions {
                         Seq<PType> Types(IEnumerable<Value> values) => [.. values.Select(v => v.Type)];
                         string Filled(string w, Behaviour takes) => !asks ? w
                             : given.Into.TryGetValue(w, out var target) ? all.Beside(target, takes, Types(c.Carried), given.Carried, Types(c.Shared), given.Shared)
-                            : all.Once($"{w}'{given.Name}", () => all.In(all.functions[w], $"{w}'{given.Name}", given, (takes.Params.Count, c.Carried.Count)));
+                            : all.Once($"{w}'{given.Name}", all.functions[w], () => all.In(all.functions[w], $"{w}'{given.Name}", given, (takes.Params.Count, c.Carried.Count)));
                         var with = c.With.Zip(callee.Takes).ToDictionary(p => p.Second.Name, p => (p.First, p.Second) is (Filler.Function w, Behaviour takes) ? Filled(w.Name, takes)
                             : throw new InvalidOperationException($"No version for `{p.Second.GetType().Name}`"), StringComparer.Ordinal);
                         var inner = new Given(with, Types(c.Carried.Concat(more)), Types(c.Shared.Concat(seen)));
-                        var version = all.Once($"{c.Callee}'{inner.Name}", () => all.In(callee, $"{c.Callee}'{inner.Name}", inner));
+                        var version = all.Once($"{c.Callee}'{inner.Name}", callee, () => all.In(callee, $"{c.Callee}'{inner.Name}", inner));
                         list.Add(new Call([.. c.Results, .. next], version, [.. c.Args, .. c.Carried, .. more, .. c.Shared, .. seen]) { Mark = c.Mark });
                         now = asks ? next : now;
                         break;
