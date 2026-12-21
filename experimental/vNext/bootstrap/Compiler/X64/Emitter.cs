@@ -718,7 +718,7 @@ public sealed partial class Emitter {
         // Copies, calls, returns and parameters stage through what the allocator left free (Allocator.Result.Free), the forms below through
         // their temps (Fresh); the rest still use Scratch.
         return o.Code is Code.Label or Code.Jump or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call or Code.Carry or Code.MultiplyWide
-            or Code.Accumulate or Code.Load or Code.Store or Code.Update or Code.Address || Plain(o) || Compares(o) || Counted(o) ? d : d with { Clobbered = d.Clobbered | Scratch };
+            or Code.Accumulate or Code.Load or Code.Store or Code.Update or Code.Address || Plain(o) || Compares(o) || Counted(o) || Summed(o) ? d : d with { Clobbered = d.Clobbered | Scratch };
     }
 
     /// <summary>Integer comparisons and branches on them that <see cref="Compared"/> emits with temps (<see cref="Comparison"/>).</summary>
@@ -834,6 +834,21 @@ public sealed partial class Emitter {
     }
 
     /// <summary>An operand that is no value and that an instruction cannot take as it is: a constant wider than 32 bits, or an address.</summary>
+    /// <summary>A two-word add or subtract that wraps, which <see cref="WideArith"/> writes in place with temps (<see cref="Summing"/>).</summary>
+    static bool Summed(Operation o) => o is { Code: Code.Arith, Arith: Arith.Add or Arith.Sub } && Selector.Wide(o.Kind) && o.Mode != Mode.Sat;
+
+    /// <summary>
+    /// What a two-word add or subtract takes: both words in registers, written in place, the low word first; a temp for a word of the second
+    /// operand that is no value where only a register will do. The low word is written before the high words and the second operand's low
+    /// word are read, and the high word before the second operand's high word, so none of those shares the word written before it.
+    /// </summary>
+    static Demand Summing(Operation o) {
+        var yl = o.Number < 0 ? Operand.Const(~o.Uses[2].Constant) : o.Uses[2];
+        ulong Reads(int k) => o.Uses[k] is { IsMemory: true } m ? 1UL << k | 1UL << m.From | (m.Index is { } i ? 1UL << i : 0) : 1UL << k;
+        return new(Temps: AddressTemps(o) + (Staged(yl) || Staged(o.Uses[3]) ? 1 : 0), Late: [Reads(1) | Reads(2) | Reads(3), Reads(3)],
+            Inputs: Addressed(o), Outputs: 3UL);
+    }
+
     static bool Staged(Operand u) => u.IsConstant ? !Small(u.Constant) : !u.IsRegister && !u.IsMemory;
 
     /// <summary>The integer unary operations <see cref="Unary"/> emits with temps (<see cref="Unaried"/>).</summary>
@@ -911,6 +926,9 @@ public sealed partial class Emitter {
         }
         if (Counted(o)) {
             return Unaried(o);
+        }
+        if (Summed(o)) {
+            return Summing(o);
         }
         switch (o.Code) {
             case Code.Load or Code.Address: return new(Temps: AddressTemps(o), Inputs: Addressed(o), Outputs: 1UL);

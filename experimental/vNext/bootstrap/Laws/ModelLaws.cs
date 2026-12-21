@@ -64,8 +64,31 @@ public static class ModelLaws {
                     && (sized.Latency, sized.Holds) == three, $"{core.Name}: {name} uses {t.Uses}, takes {t.Latency}, holds {t.Holds}, counts {t.Counts}; with 3 set bits {sized.Latency}, {sized.Holds}");
             }
         }
+        // 0F 38 F6 is three instructions: adcx (66) adds with CF alone, adox (F3) with OF alone, and only its VEX form (F2) is mulx. An adcx
+        // chain beside an adox chain runs a pair a cycle, as two carries that do not wait for each other.
+        foreach (var core in new[] { Zen2.Core, Zen4.Core }) {
+            byte[] adcx = [0x66, 0x48, 0x0F, 0x38, 0xF6, 0xC1], adox = [0xF3, 0x48, 0x0F, 0x38, 0xF6, 0xD6], mulx = [0xC4, 0xE2, 0xA3, 0xF6, 0xC1];
+            var (c, o, m) = (core.Of(Read(adcx)), core.Of(Read(adox)), core.Of(Read(mulx)));
+            Check(c.Latency == 1 && c.Uses.HasFlag(Uses.CarryIn | Uses.CarryOut | Uses.RegIn | Uses.RmIn | Uses.RegOut) && (c.Uses & (Uses.FlagsIn | Uses.FlagsOut | Uses.DxIn)) == 0,
+                $"{core.Name}: adcx rax, rcx is not an add of a cycle with CF alone ({c.Latency}, {c.Uses})");
+            Check(o.Latency == 1 && o.Uses.HasFlag(Uses.FlagsIn | Uses.FlagsOut | Uses.RegIn | Uses.RmIn | Uses.RegOut) && (o.Uses & (Uses.CarryIn | Uses.CarryOut | Uses.DxIn)) == 0,
+                $"{core.Name}: adox rdx, rsi is not an add of a cycle with OF alone ({o.Latency}, {o.Uses})");
+            Check(m.Uses.HasFlag(Uses.DxIn | Uses.FirstOut | Uses.Later), $"{core.Name}: mulx rax, r11, rcx is not a product of rdx ({m.Uses})");
+            ulong Run(int pairs) {
+                var pipeline = new Pipeline(core, 0);
+                for (var k = 0; k < pairs; k++) {
+                    foreach (var bytes in new[] { adcx, adox }) {
+                        var i = Instruction.Read(bytes, 0);
+                        pipeline.Run(i, core.Of(i));
+                    }
+                }
+                return pipeline.Cycles;
+            }
+            var pair = (Run(48) - Run(16)) / 32.0;
+            Check(pair <= 1.05, $"{core.Name}: an adcx chain beside an adox chain takes {pair:0.00} cycles a pair, as if one carry waited for the other");
+        }
         Assert.True(wrong.Count == 0, $"{wrong.Count} misreadings:\n{string.Join("\n", wrong)}");
-        Console.WriteLine("x86/model: VEX sources, zero idioms and sha256rnds2's xmm0 on each core, what each core fuses with a jump, pdep and pext, movsxd's 4-byte load and 32-bit writes and compares read right");
+        Console.WriteLine("x86/model: VEX sources, zero idioms and sha256rnds2's xmm0 on each core, what each core fuses with a jump, pdep and pext, adcx, adox and mulx, movsxd's 4-byte load and 32-bit writes and compares read right");
     }
 
     // x86/products: a whole product (mulx, mul) beside other work, as the Steam Machine runs it (design/zen4/zen4.txt). Each group runs

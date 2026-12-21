@@ -383,13 +383,8 @@ public sealed partial class Emitter {
             case Arith.Add or Arith.Sub: {
                 var add = o.Arith == Arith.Add;
                 var (yl, yh) = (o.Uses[2], o.Uses[3]);
-                var (low, high) = (Rax, Rdx);
-                if (o.Mode != Mode.Sat) {
-                    // Reuse destination registers when they do not hold a still-unread source word.
-                    var (d, e) = (Target(o.Defines[0], Rax), Target(o.Defines[1], Rdx));
-                    low = In(xh, d) || In(yh, d) || (In(yl, d) && !Is(xl, d)) ? Rax : d;
-                    high = In(yh, e) && !Is(xh, e) ? Rdx : e;
-                }
+                // Wrapping, both words go in place (Emitter.Summing keeps the words read later apart from them); saturating, through rdx:rax.
+                var (low, high) = o.Mode != Mode.Sat ? (Word(o.Defines[0]), Word(o.Defines[1])) : (Rax, Rdx);
                 Into(low, xl);
                 if (o.Number != 0) {
                     // Joins.Round: x + bias + (1 - bit) = x - ~bias - bit.

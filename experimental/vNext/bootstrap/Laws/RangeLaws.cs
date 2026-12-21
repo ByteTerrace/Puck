@@ -626,7 +626,41 @@ public static class RangeLaws {
         return true;
     }
 
+    /// <summary>
+    /// Facts the friction notes asked for (design/primitives, design/weave), each with a twin that stays refused, by the plant that takes the
+    /// fact back: 1, two equal operands that give one value are a square; 2, a counted loop's body knows its end is past its start; 3, a point
+    /// `low + (high - low) / k` where low <= high lies between them.
+    /// </summary>
+    static readonly (int Plant, string Text, bool Accepted)[] Facts = [
+        (1, "fn f(a: i64) -> u128 { return u128(i128(a) * i128(a)) }", true),
+        (1, "struct S { by: i64 in -1000..=1000 }\nfn f(a: S) -> u128 { return u128(i128(a.by) * i128(a.by)) }", true),
+        (1, "fn f(a: i32, b: i32) -> u128 { return u128((i128(a) + i128(b)) * (i128(a) + i128(b))) }", true),
+        (1, "fn f(a: i64, b: i64) -> u128 { return u128(i128(a) * i128(b)) }", false),
+        (2, "fn f(n: u64, seed: u64) -> u64 { var s: u64 = 0 for i in 0..n bound 100 { s = wrap(s + (i + seed % 48) % n) } return s }", true),
+        (2, "fn f(n: u64) -> u64 { var s: u64 = 0 for i in 3..n bound 100 { s = wrap(s + 100 / (n - 3)) } return s }", true),
+        (2, "struct P { x: u64 }\nfn f(points: &[P], seed: u64) -> u64 { var s: u64 = 0 for i in 0..length(points) { s = wrap(s + (i + seed) % length(points)) } return s }", true),
+        (2, "fn f(m: u64) -> u64 { var n = m var s: u64 = 0 for i in 0..n bound 100 { n = 0 s = wrap(s + 7 % n) } return s }", false),
+        (2, "fn f(n: u64) -> u64 { var s: u64 = 0 for i in 0..n bound 100 { s += 1 } return 7 % n }", false),
+        (3, "fn f(a: u64, b: u64) -> u64 { var low = a var high = b while low < high bound 64 { let mid = low + (high - low) / 2 high = mid } return low }", true),
+        (3, "fn f(a: u64, b: u64) -> u64 { if a > b { return 0 } return a + ((b - a) >> 1) }", true),
+        (3, "fn f(a: u64, b: u64) -> u64 { if a > b { return 0 } return (b - a) / 3 + a }", true),
+        (3, "fn f(a: u64, b: u64) -> u64 { return a + (b - a) / 2 }", false),
+        (3, "fn f(a: u64, b: u64, c: u64) -> u64 { if a > b { return 0 } return c + (b - a) / 2 }", false),
+    ];
+
+    static void FactsHold() {
+        foreach (var plant in Facts.Select(f => f.Plant).Prepend(0).Distinct()) {
+            var told = Facts.Select(f => (f, new Session { FactsPlant = plant }.Compile([new Source("facts.puck", $"module Facts\n{f.Text}\n")], false))).ToList();
+            if (plant == 0) {
+                foreach (var (f, made) in told) Assert.True(made.Succeeded == f.Accepted, $"expected {(f.Accepted ? "accepted" : "refused")}:\n{f.Text}\n{string.Join('\n', made.All.Take(2))}");
+            } else {
+                Assert.True(told.Any(t => t.f.Plant == plant && t.f.Accepted && !t.Item2.Succeeded), $"with plant {plant} every fact it takes back is still accepted");
+            }
+        }
+    }
+
     public static void Promises() {
+        FactsHold();
         Check(1, 12);
         // Check node, host stub and world source sets with 1 and 128 pieces.
         Source[][] all = [

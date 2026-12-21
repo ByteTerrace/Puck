@@ -252,8 +252,12 @@ public static class Listing {
         2 F5 F2 1 1 0 *|pdep|r8, v8, m8
         2 F5 F3 0 1 0 *|pext|r4, v4, m4
         2 F5 F3 1 1 0 *|pext|r8, v8, m8
+        2 F6 66 1 0 0 *|adcx|r8, m8
+        2 F6 66 1 0 1 *|adcx|r8, qword m
         2 F6 F2 1 1 0 *|mulx|r8, v8, m8
         2 F6 F2 1 1 1 *|mulx|r8, v8, qword m
+        2 F6 F3 1 0 0 *|adox|r8, m8
+        2 F6 F3 1 0 1 *|adox|r8, qword m
         2 F7 66 0 1 0 *|shlx|r4, m4, v4
         2 F7 66 1 1 0 *|shlx|r8, m8, v8
         2 F7 F2 0 1 0 *|shrx|r4, m4, v4
