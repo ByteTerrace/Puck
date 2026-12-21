@@ -7,21 +7,21 @@ export struct Water {
   flow: fixed64        /// change of the level in a tick
 }
 
-const crews = 4
+const rods = 160      // people who can fish here
 
 export state {
   water: Water = Water(level = 1, flow = 0)
-  fish: u32 = 200
-  landed: [u32; crews] = 0       // fish that each crew has taken
+  fish: u32 = 2000
+  landed: [u32; rods] = 0        // fish that each of them has taken
 }
 
 const pull: fixed64 = 0.001
 
-/// Takes fish for a crew and returns how many: as many as its net holds and the sea still has.
-export fn cast(own: &State, crew: asker in 0..crews, size: u32 in 1..=20) -> u32 in 0..=20 {
+/// Takes fish for one rod and returns how many: as many as it can hold and the sea still has.
+export fn cast(own: &State, rod: asker in 0..rods, size: u32 in 1..=20) -> u32 in 0..=20 {
   let caught = min(size, own.fish)
   own.fish = own.fish - caught
-  own.landed[crew] = sat(own.landed[crew] + caught)
+  own.landed[rod] = sat(own.landed[rod] + caught)
   return caught
 }
 
@@ -32,8 +32,8 @@ tick {
 
 example {
   let own = stack(State)
-  cast(own = &own, crew = 1, size = 20) == 20
-  own.fish == 180
+  cast(own = &own, rod = 1, size = 20) == 20
+  own.fish == 1980
   own.landed[1] == 20
 }
 
@@ -44,5 +44,5 @@ world tide {
   Gulls(heights = heights)
   export water = Tide.water
   export cast = Tide.cast
-  budget { cpu 64 KiB, gpu 1 MiB }
+  budget { cpu 1 MiB, gpu 1 MiB }
 }
