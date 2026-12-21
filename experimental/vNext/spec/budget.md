@@ -16,7 +16,7 @@ a price takes longer than the rest of an edit, so only `puckc compose` and `puck
 u64  cpu declared        u64  cpu need          (§3)
 u64  gpu declared        u64  gpu need          (§4)
 u64  frame ops           CPU frame-program recording operations
-u64  stack bytes         deepest proved entry-point stack (sizes worker stacks)
+u64  stack bytes         deepest proved entry-point stack (sizes worker stacks; a world's is at most 768 KiB, BUD07)
 u64  bake declared
 u32  n, targets[n]       {str profile, u64 tick ns, u64 frame ns}, sorted by profile
 u32  max worlds          node plans: world limit; world plans: 0
@@ -56,6 +56,10 @@ from each slot of the first group. The law `prices/measured` holds the model to
 the cycles [best.txt](best.txt) measured on the Deck and the Steam Machine, each
 function priced on its probe's source and cases ([best.puck](best.puck)), as compiled now: the
 Steam Machine's with every jump guessed right, as it learned its cases by heart.
+
+A loop that runs on [several cores](plan.md#loops-on-several-cores) counts as if one core ran all of its steps, as a plan has to be admitted on a machine that
+has no other core to give. For a second line of such a world the board shares its loops among four cores, of which three begin 10 µs late, as a
+helper sleeps between two ticks and takes that long to wake.
 
 **Usual blocks.** Each [`usual` block](lang.md#what-a-function-usually-gets) is
 timed alone on its own line beside the function’s lines, using the specialized
