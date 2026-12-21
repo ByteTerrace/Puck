@@ -186,7 +186,15 @@ public sealed partial class Lowering {
         var results = f.Result.Leaves.ToArray();
         b.Run(f.Body);
         var holds = f.Parameters.SelectMany(p => p.Type.Leaves.Select((t, i) => i == 0 && t == PType.Ptr ? Held(p.Type) : 0)).ToArray();
-        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f), Holds = holds.Any(h => h > 0) ? holds : Seq<int>.Empty };
+        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f), Holds = holds.Any(h => h > 0) ? holds : Seq<int>.Empty, Behind = f.Any is null ? [] : Behind(f) };
+    }
+
+    /// <summary>What lies behind each parameter that is an address of something with a type left open, for <see cref="Function.Holds"/> of a version.</summary>
+    static Seq<Shape?> Behind(FunctionSymbol f) {
+        var all = f.Parameters.SelectMany(p => p.Type.Leaves.Select((_, i) => i > 0 ? null : p.Type switch {
+            Ty.Ref { Target: { IsOpen: true } of } => of.Shape, Ty.View { Count: { } n, Element: { IsOpen: true } of } => new Shape.Many(of.Shape, (int)n), _ => null,
+        })).ToArray();
+        return all.Any(s => s is not null) ? all : [];
     }
 
     /// <summary>The bytes behind a pointer of type <paramref name="t"/>, or 0 where the type does not say.</summary>

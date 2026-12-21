@@ -40,6 +40,7 @@ public sealed partial class Checker {
 
     /// <summary>The statements of a script's function: find the place, take the parameters, run on to the next <c>wait</c>.</summary>
     Seq<Statement> Scripted(ScriptSymbol script, Syntax block) {
+        foreach (var p in script.Parameters.Where(p => HoldsFacts(p.Type))) NotKept(p.Type, p.At, Stand(script.Syntax.Child(SyntaxKind.Parameters)!.Value.Span, "()"));
         foreach (var p in script.Parameters.Where(p => !p.Type.IsBroken && !p.Type.IsKept)) {
             Error("T011", p.At, new($"Script `{script.Name}` cannot keep `{p.Name}`, which is `{p.Type}`") {
                 Note = "A script holds its parameters in state until it begins.",
@@ -190,7 +191,7 @@ public sealed partial class Checker {
             if (local is null || local.Type.IsUnknown) {
                 continue;
             }
-            if (l.Type.IsUnknown || !l.Type.IsKept) {
+            if (l.Type.IsUnknown || !l.Type.IsKept || HoldsFacts(l.Type)) {
                 Unkept(local, l, s);
             }
             kept.Add((local, l.Member, flow.Assigned(local)));
@@ -318,6 +319,13 @@ public sealed partial class Checker {
             return;
         }
         var line = source.Position(wait.Span.Start).Line;
+        if (HoldsFacts(local.Type)) {
+            Error("A013", l.Declared, new($"`{l.Name}` cannot be kept over the `wait` on line {line}") {
+                Note = $"While a script waits, its locals are part of the saved state, and `{local.Type}` says facts of its members that nothing would prove there yet.",
+                Help = "Keep its members in typed locals of their own, and make the struct again after the `wait`.",
+            }, Stand(wait.Span, ""));
+            return;
+        }
         if (!local.Type.IsKept) {
             Error("A013", l.Declared, new($"`{l.Name}` cannot be kept over the `wait` on line {line}") {
                 Note = $"It is `{local.Type}`, which refers to storage that other code can change while the script waits.",

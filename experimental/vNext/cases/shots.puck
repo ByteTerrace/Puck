@@ -1,0 +1,77 @@
+/// Four who fight with shots. A shot knows who fired it: a hit counts for that one, for nobody if the shooter has
+/// fallen since, and never for who came after.
+module Shots
+import Vectors
+
+/// One who fights.
+export struct Fighter {
+  at: fixed64x2 in -32..=32            /// where
+  health: u32 in 0..=100 = 100         /// falls at zero
+  hits: u32 = 0                        /// how often its shots hit
+  ready: u32 in 0..=20 = 0             /// ticks until the next shot
+}
+
+/// One shot.
+export struct Shot {
+  at: fixed64x2 in -40..=40            /// where
+  by: fixed64x2 in -1..=1              /// how far in a tick
+  owner: fighters.Id                   /// who fired it
+  life: u32 in 1..=60                  /// ticks that are left
+}
+
+state {
+  fighters: [Fighter; ..=4]
+  shots: [Shot; ..=64]
+  lost: u32 = 0          // hits of those who had fallen
+}
+
+/// Fires, if there is a direction, and the last shot was long enough ago.
+export fn fire(own: &State, who: fighters.Id, towards: fixed64x2 in -32..=32) -> bool {
+  let f = &own.fighters[who] else { return false }
+  if f.ready > 0 { return false }
+  let way = Vectors.unit(v = towards) else { return false }
+  f.ready = 20
+  return own.shots.add(Shot(at = f.at, by = clamp(way * 0.5), owner = who, life = 60)) != none
+}
+
+fn cull(of: &shots, spent: fn(s: Shot) -> bool) { for (id, s) in of { if spent(s = s) { of.remove(id) } } }
+
+// Whom a shot at `at` hits, but not its owner.
+fn struck(of: fighters, at: fixed64x2 in -40..=40, owner: fighters.Id) -> fighters.Id? {
+  for (id, f) in of { if id != owner and Vectors.within(a = f.at, b = at, r = 0.5) { return id } }
+  return none
+}
+
+tick {
+  for f in &fighters { f.ready = max(f.ready - 1, 0) }
+  for (id, s) in &shots {
+    s.at = clamp(s.at + s.by)
+    if let who = struck(of = fighters, at = s.at, owner = s.owner) {
+      if let f = &fighters[who] { f.health = max(f.health - 20, 0) }
+      if let mine = &fighters[s.owner] { mine.hits = wrap(mine.hits + 1) } else { lost = wrap(lost + 1) }
+      s.life = 1
+    }
+  }
+  cull(of = &shots, spent = (s) { s.life == 1 })
+  for s in &shots { s.life = max(s.life - 1, 1) }
+  // Whoever falls does so after all shots of the tick have hit.
+  for (id, f) in fighters { if f.health == 0 { fighters.remove(id) } }
+}
+
+example {
+  let own = stack(State)
+  let a = own.fighters.add(Fighter(at = (0, 0))) else { return false }
+  let b = own.fighters.add(Fighter(at = (5, 0))) else { return false }
+  fire(own = &own, who = a, towards = (1, 0))
+  not fire(own = &own, who = a, towards = (1, 0))
+  own.fighters.remove(a)
+  let c = own.fighters.add(Fighter(at = (0, 10))) else { return false }      // In the place of the first.
+  c.place == a.place
+  for i in 0..20 { tick(own = &own) }
+  own.lost == 1
+  own.shots.count == 0
+  let late = own.fighters[c] else { return false }
+  late.hits == 0
+  let hurt = own.fighters[b] else { return false }
+  hurt.health == 80
+}

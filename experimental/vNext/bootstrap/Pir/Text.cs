@@ -111,6 +111,9 @@ public static class Printer {
             if (f.Holds.Count > 0 && f.Holds[i] > 0) {
                 sb.Append(' ').Append(f.Holds[i]);
             }
+            if (f.Behind.Count > 0 && f.Behind[i] is { } behind) {
+                sb.Append(" of ").Append(behind);
+            }
             if (f.ParamBindings[i] is { } b) {
                 sb.Append(' ').Append(b);
             }
@@ -186,6 +189,9 @@ public static class Printer {
                 break;
             case BlendLanes c:
                 sb.Append(c.Result).Append(" = lanes.blend ").Append(c.Mask).Append(", ").Append(c.A).Append(", ").Append(c.B);
+                break;
+            case Disjoint d:
+                sb.Append(d.Result).Append(" = disjoint ").Append(d.A).Append(", ").Append(d.SizeA).Append(", ").Append(d.B).Append(", ").Append(d.SizeB);
                 break;
             case Checksum c:
                 sb.Append(c.Result).Append(" = crc32 ").Append(c.State).Append(", ").Append(c.Word);

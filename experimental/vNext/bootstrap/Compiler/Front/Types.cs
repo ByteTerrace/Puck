@@ -86,7 +86,7 @@ public abstract record Ty {
     public sealed record View(Ty Element, bool Writes, uint? Count = null) : Ty {
         /// <summary>Maximum view size in bytes. Length fits the <c>2^32 - 1</c> iteration limit for <c>length(view)</c>, and adding two lengths fits <c>u64</c>.</summary>
         public const long Most = uint.MaxValue;
-        public override string ToString() => $"{(Writes ? "&" : "")}[{Element}{(Count is { } n ? $"; {n}" : "")}]";
+        public override string ToString() => $"{(Writes ? "&" : "")}{(Element is Population p ? p.Field : $"[{Element}{(Count is { } n ? $"; {n}" : "")}]")}";
         public int Stride => Formats.Measure.Of(Element.InMemory(), LayoutRule.State) is var (size, align) ? Math.Max(1, Formats.Measure.Round(size, align)) : 1;
         /// <summary>Gets the valid element-length range for this view.</summary>
         public Range Lengths => Count is { } n ? Range.Exactly(n) : new(0, Most / Stride);
@@ -218,18 +218,25 @@ public abstract record Ty {
 
     /// <summary>Returns facts about values of the types <paramref name="of"/> and a result with <paramref name="with"/> for the type left open: what they name may be another of the numbers that hold a value.</summary>
     internal static Seq<Fact> Closed(Seq<Fact> facts, IReadOnlyList<Ty> of, Ty result, Ty with) {
-        return facts.Select(f => f with { Names = f.Names.Select(n => n with { Leaf = Leaf(n.Of < 0 ? result : of[n.Of], n.Leaf) }).ToArray() }).ToArray();
+        return facts.Select(f => f with { Names = f.Names.Select(n => n with { Leaf = LeafIn(n.Of < 0 ? result : of[n.Of], with, n.Leaf) }).ToArray() }).ToArray();
+    }
 
-        int Leaf(Ty type, int leaf) {
-            if (!type.IsOpen || type is View or Ref) return leaf;
-            if (type is Maybe m) return Leaf(m.Of, leaf);
-            var before = 0;
-            foreach (var member in type is Record r ? r.Members : Seq<Member>.Empty) {
-                var many = member.Type.Leaves.Count();
-                if (leaf < many) return before + Leaf(member.Type, leaf);
-                (leaf, before) = (leaf - many, before + member.Type.Closed(with).Leaves.Count());
+    /// <summary>Which of the values that hold a <paramref name="type"/> value number <paramref name="leaf"/> is once <paramref name="with"/> stands for the type left open.</summary>
+    internal static int LeafIn(Ty type, Ty with, int leaf) {
+        switch (type) {
+            case { IsOpen: false } or View or Ref: return leaf;
+            case Open: return leaf == 0 ? 0 : with.Leaves.Count() + leaf - 1;
+            case Maybe m: return LeafIn(m.Of, with, leaf);
+            case Record r: {
+                var before = 0;
+                foreach (var member in r.Members) {
+                    var many = member.Type.Leaves.Count();
+                    if (leaf < many) return before + LeafIn(member.Type, with, leaf);
+                    (leaf, before) = (leaf - many, before + member.Type.Closed(with).Leaves.Count());
+                }
+                return before + leaf;
             }
-            return before + leaf;
+            default: throw new InvalidOperationException($"No values hold `{type}`");
         }
     }
 
@@ -363,13 +370,16 @@ public abstract record Ty {
     };
 
     /// <summary>Reconstructs a predecessor field type (<c>old.field</c>) from its layout descriptor.</summary>
-    public static Ty FromLayout(LType t) => t switch {
+    /// <param name="field">The field that has the type, after which the names of a population's members are called.</param>
+    public static Ty FromLayout(LType t, string field = "") => t switch {
         ArrayType a => new Array(FromLayout(a.Element), a.Count),
         ScalarType s => new Plain(PType.Of(s.Kind), s.Limits),
         VecType v => new Plain(PType.Vec(v.Element, v.Count), v.Limits),
         EnumType { Optional: true } e => Enum.Perhaps(FromLayout(e.Values[1].Of!)),
         EnumType e => new Enum("old", PType.Of(e.Whole), e.Set, Named(e.Values), Named(e.Retired), null) { Numbered = !e.Holds },
-        StructType st => new Record("old", st.Fields.Select(f => (f.Key, FromLayout(f.Type))).ToArray()),
+        StructType st => new Record("old", st.Fields.Select(f => (f.Key, FromLayout(f.Type, f.Key))).ToArray()),
+        PoolType p => new Population(field, FromLayout(p.Element), p.Capacity),
+        HandleType h => Population.Id(h.Pool, h.Capacity),
         _ => Unknown,
     };
 

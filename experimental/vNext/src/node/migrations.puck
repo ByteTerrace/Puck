@@ -263,12 +263,10 @@ fn widen(to: &[u8], from: [u8], op: &Programs.Op) {
 fn shrunk(env: &Env, op: &Programs.Op, slot: u32) {
   let w = stack(Texts.Writer)
   w.to = claim(&[u8], env.reason, reason_most)
-  Texts.put(w = &w, text = "the pool at ")
-  Texts.put_number(w = &w, value = op.from)
-  Texts.put(w = &w, text = " would shrink to ")
+  Texts.put(w = &w, text = op.path)
+  Texts.put(w = &w, text = " has room for ")
   Texts.put_number(w = &w, value = op.limit)
-  Texts.put(w = &w, text = " but slot ")
+  Texts.put(w = &w, text = " now, and a member lives at place ")
   Texts.put_number(w = &w, value = slot)
-  Texts.put(w = &w, text = " is live")
-  env.length = wrap(w.used)
+  env.length = wrap(u32(w.used))
 }

@@ -1125,7 +1125,7 @@ public sealed partial class Checker {
         leftOpen = f.Any is { } any ? (any, new Ty.Open(any)) : f.Test is null ? null : leftOpen;
         foreach (var p in f.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) {
             if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
-                var type = Asker(f, p) ?? Behaving(p.Nodes[^1], f) ?? Viewed(p.Nodes[^1], true) ?? (p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : p.Nodes[^1] is { Kind: SyntaxKind.NamedType } m && !module.Declarations.ContainsKey(m.Text) && module.Imports.Contains(m.Text) ? Asked(m) : Type(p.Nodes[^1]));
+                var type = Asker(f, p) ?? Behaving(p.Nodes[^1], f) ?? Crowded(p.Nodes[^1]) ?? Viewed(p.Nodes[^1], true) ?? (p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : p.Nodes[^1] is { Kind: SyntaxKind.NamedType } m && !module.Declarations.ContainsKey(m.Text) && module.Imports.Contains(m.Text) ? Asked(m) : Type(p.Nodes[^1]));
                 if (type is Ty.Table) {
                     Error("T011", p.Nodes[^1].Span, new("Cannot pass a table as a parameter") {
                         Help = "Pass a single element, or read the table directly inside the function.",
@@ -1383,12 +1383,7 @@ public sealed partial class Checker {
             }, Stand(s.Span, "u64"));
             return Ty.Unknown;
         }
-        if (IsPopulation(s)) {
-            Error("T048", s.Span, new("A population can only be a field of `state`") {
-                Help = "Use `[T; N]` for an array, or move the population into `state`.",
-            }, Stand(s.Span, "u32"));
-            return Ty.Unknown;
-        }
+        if (Elsewhere(s)) return Ty.Unknown;
         var element = Stored(s.Nodes[0], field: true);
         var count = Whole(s.Nodes[1], "an array's length");
         if (element.IsUnknown || element.IsBroken || count is null) {
@@ -1548,6 +1543,7 @@ public sealed partial class Checker {
             return Ty.Unknown;
         }
         if (s.Kind == SyntaxKind.ArrayType && s.Nodes.Count == 2) {
+            if (Elsewhere(s)) return Ty.Unknown;
             var element = Type(s.Nodes[0]);
             var count = Whole(s.Nodes[1], "a table's length");
             if (element.IsUnknown || count is null) {
@@ -2065,7 +2061,7 @@ public sealed partial class Checker {
             }, value is { } wrong ? Stand(wrong.Span, Listing(outside)) : StandAt(typeNode.Span.End, $" = {Listing(outside)}"));
         }
         if (value is not { } v) {
-            if (!type.IsUnknown && !type.InPlace && !type.Begins) {
+            if (!type.IsBroken && !type.InPlace && !type.Begins) {
                 Error("A003", n.Span, new($"State field `{name}` requires a default value") {
                     Note = "New worlds and newly added fields start from this value.",
                     Help = $"Add a default value after the type, such as `= {Zero(type)}`.",

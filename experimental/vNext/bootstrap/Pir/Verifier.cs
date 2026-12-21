@@ -168,6 +168,7 @@ public static class Verifier {
         }
 
         void Header() {
+            Require.That(f.Holds.Count == 0 || f.Holds.Count == f.Params.Count && f.Holds.Zip(f.Params).All(h => h.First == 0 || h.First > 0 && h.Second.Type == PType.Ptr), "PIR10", $"Function `@{f.Name}`: the bytes behind its parameters do not match them. Give a number of bytes only to a `ptr`.");
             Require.That(f.ParamBindings.Count == f.Params.Count && f.ResultBindings.Count == f.Results.Count, "PIR10", $"Function `@{f.Name}`: binding count must match parameter and result counts");
             foreach (var t in f.Params.Select(p => p.Type).Concat(f.Results)) {
                 TypeAllowed(t, "a parameter or result");
@@ -503,6 +504,9 @@ public static class Verifier {
                     break;
                 case BlendLanes b:
                     Is(b.Uses.Append(b.Result).All(v => v.Type == PType.Vec(Kind.U8, 32)), $"expects three `u8x32` and gives one, found `({b.Mask.Type}, {b.A.Type}, {b.B.Type}) -> {b.Result.Type}`");
+                    break;
+                case Disjoint d:
+                    Is(d.A.Type == PType.Ptr && d.B.Type == PType.Ptr && d.SizeA.Type == PType.Of(Kind.U64) && d.SizeB.Type == d.SizeA.Type && d.Result.Type == PType.Bool, $"expects `(ptr, u64, ptr, u64) -> bool`, found `({d.A.Type}, {d.SizeA.Type}, {d.B.Type}, {d.SizeB.Type}) -> {d.Result.Type}`");
                     break;
                 case Checksum c:
                     Is(c.State.Type == PType.Of(Kind.U32) && c.Word.Type == PType.Of(Kind.U64) && c.Result.Type == c.State.Type, $"expects `(u32, u64) -> u32`, found `({c.State.Type}, {c.Word.Type}) -> {c.Result.Type}`");

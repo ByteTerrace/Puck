@@ -203,6 +203,9 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case BlendLanes b:
                 Set(b.Result, [.. V(b.Mask).Zip(V(b.A), V(b.B)).Select(x => x.First == 255 ? x.Second : x.First.IsZero ? x.Third : throw new Refusal("PIR07", "A lane of a mask has some bits set and some not"))]);
                 break;
+            case Disjoint d:
+                Set(d.Result, [V(d.A)[0] + V(d.SizeA)[0] <= V(d.B)[0] || V(d.B)[0] + V(d.SizeB)[0] <= V(d.A)[0] ? 1 : 0]);
+                break;
             case Checksum c:
                 Set(c.Result, [Int.Crc32(V(c.State)[0], V(c.Word)[0])]);
                 break;

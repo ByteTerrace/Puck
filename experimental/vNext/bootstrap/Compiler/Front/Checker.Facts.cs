@@ -143,12 +143,12 @@ public sealed partial class Checker {
     static bool HoldsFacts(Ty t) => t switch {
         Ty.Record r => r.Facts.Count > 0 || r.Members.Any(m => HoldsFacts(m.Type)), Ty.Array a => HoldsFacts(a.Element), Ty.Population p => HoldsFacts(p.Element), Ty.Maybe m => HoldsFacts(m.Of),
         Ty.Enum e => e.Values.Any(v => v.Of is { } of && HoldsFacts(of)),
-        Ty.Plain or Ty.Special or Ty.Exact or Ty.Table or Ty.Ref or Ty.Owner or Ty.View => false, _ => throw new UnreachableException($"nothing says whether `{t}` holds facts"),
+        Ty.Plain or Ty.Special or Ty.Exact or Ty.Table or Ty.Ref or Ty.Owner or Ty.View or Ty.Behaviour or Ty.Open => false, _ => throw new UnreachableException($"nothing says whether `{t}` holds facts"),
     };
 
     /// <summary>Refuses to keep a struct that says facts where a save, a migration or another world could bring a value that nothing has proved.</summary>
-    Ty NotKept(Ty type, Span at) {
-        Error("T047", at, new($"`{type}` says facts of its members, and cannot stand in `state` or an `input` yet") { Help = "Keep the members apart there, and make the struct where it is used." }, Stand(at, "u32"));
+    Ty NotKept(Ty type, Span at, Edit? fix = null) {
+        Error("T047", at, new($"`{type}` says facts of its members, and cannot stand in `state`, an `input` or a script's parameter yet") { Help = "Keep the members apart there, and make the struct where it is used." }, fix ?? Stand(at, "u32"));
         return Ty.Unknown;
     }
 
@@ -212,6 +212,7 @@ public sealed partial class Checker {
             Read or MemoryRead when e.Type.Pir is { IsFixed: true } own && own == of && TermOf(e) is not null => new Cast(Ty.I64, ConvertOp.Raw, e) { Range = e.Range },
             Cast { Op: ConvertOp.Convert, A: { Type.Pir: { IsInt: true, IsVector: false } } n } when n.Range.Through(x => x * scale).Within(Range.Of(of)) => Exactly(Arith.Mul, n, Constant(Ty.I128, scale)),
             Cast { Op: ConvertOp.Raw, A: { Type: Ty.Plain { IsWhole: true, Type.IsVector: false } } n } when n.Range.Low > long.MinValue => n,
+            Limit l when l.Type.Pir == of && Steps(l.X, of, stored) is { } x && Steps(l.Low, of, stored) is { } low && Steps(l.High, of, stored) is { } high => new Limit(Ty.I128, In(x, Ty.I128), In(low, Ty.I128), In(high, Ty.I128)) { Range = l.Range },
             Operate { Op: Arith.Min or Arith.Max } o when o.Type.Pir == of && Steps(o.A, of, stored) is { } a && Steps(o.B, of, stored) is { } b => Exactly(o.Op, a, b),
             Operate { Op: Arith.Add or Arith.Sub } o when o.Type.Pir == of && Steps(o.A, of, false) is { } a && Steps(o.B, of, false) is { } b => Summed(o.Op, a, b),
             _ => null,

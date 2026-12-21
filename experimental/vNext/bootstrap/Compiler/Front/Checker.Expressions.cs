@@ -190,11 +190,14 @@ public sealed partial class Checker {
         return e.Type.IsUnknown ? e : IsConstant(e) && !showing ? Worded(kept, kept.Worded(kept.Some, Constants(e, of))) : new Filled(kept, kept.Some, e);
     }
 
-    /// <summary>Returns whether a call that may give `none` gives a value, or a member of a population lives. Null for anything else.</summary>
+    /// <summary>Returns whether a call that may give `none` gives a value, a member of a population lives, or a name is somebody's. Null for anything else.</summary>
     Expr? Arrived(Syntax s) {
         while (s.Kind == SyntaxKind.Group && s.Nodes.Count == 1) s = s.Nodes[0];
         if (s.Kind == SyntaxKind.Element && s.Nodes.Count == 2 && PopulationAt(s.Nodes[0]) is not null) {
             return BindPlace(s.Nodes[0], null) is MemoryRead { Type: Ty.Population p } at && Fit(s.Nodes[1], p.Name) is { Type.IsUnknown: false } id ? Lives(s, at, p, id) : UnknownValue;
+        }
+        if (s.Kind is SyntaxKind.Name or SyntaxKind.Select or SyntaxKind.Element && Quiet().BindPlace(s, null).Type is Ty.Record { Names: not null }) {
+            return Once(BindPlace(s, null), name => new Comparison(Cmp.Ne, Part(name, Ty.U32, 1, 1, -1), Constant(Ty.U32, 0)));
         }
         if (s.Kind != SyntaxKind.Invoke || Quiet().BindPlace(s, null).Type is not Ty.Maybe || BindPlace(s, null) is not { Type: Ty.Maybe maybe } answer) {
             return null;
@@ -314,6 +317,7 @@ public sealed partial class Checker {
             case SyntaxKind.List: return want is { IsUnknown: true } ? UnknownValue : want is null ? Bad("T011", s.Span, new("Cannot infer an array type for this list") {
                     Help = "For a table, declare `const table: [u32; 2] = [1, 2]`. For a vector, use parentheses.",
                 }, Stand(s.Span, "0"))
+                : want is Ty.Population ? Bad("T011", s.Span, new("A population is not written as a list") { Help = "Use `clear()` to remove all members, and `add(...)` for each new one." }, Stand(s.Span, "0"))
                 : Bad("T011", s.Span, new($"Expected `{want}`, but found an array literal") {
                     Help = want.Pir is { IsVector: true } ? "Use parentheses `(...)` for a vector." : null,
                 }, Stand(s.Span, want.Pir is { IsVector: true } ? $"({s.Text[1..^1]})" : Zero(want)));
@@ -844,6 +848,9 @@ public sealed partial class Checker {
         if (name == "none" && want is { IsUnknown: true }) {
             return UnknownValue;  // Target type error already reported.
         }
+        if (name == "none" && want is Ty.Record { Names: not null }) {
+            return Nobody(want);
+        }
         if (name == "none") {
             if (want is { IsBroken: true } || current.Result.IsBroken) {
                 return UnknownValue;  // Enclosing type error may have been an optional.
@@ -885,9 +892,13 @@ public sealed partial class Checker {
         if (shownAs.TryGetValue(v, out var place)) {
             return ShownAt(span, span, place);
         }
-        if (v.Kind == VariableKind.State && v.Type.InPlace && (where == Where.Tick || writing == span)) {
+        if (v.Type is Ty.View { Element: Ty.Population crowd, Writes: var writes }) {
+            return Through(crowd, Part(ReadPlace(Whole(v)), Ty.Ptr, 0, 1, -1), !writes);
+        }
+        // In `migrate` a population has the members that were carried over already, and gives names only by itself.
+        if (v.Kind == VariableKind.State && v.Type.InPlace && (where == Where.Tick || writing == span || where == Where.Migrate && v.Type is Ty.Population)) {
             Noted(span, "", "state", v.Name, Uses.Reads);
-            return Through(v.Type, new StateAddress(v), writing != span);
+            return Through(v.Type, new StateAddress(v), writing != span && where != Where.Migrate);
         }
         if (v.Kind is VariableKind.State or VariableKind.Input && where != Where.Tick || v.Kind == VariableKind.Number && where is not (Where.Tick or Where.Shader)) {
             return OutOfReach(v, span);
@@ -1125,7 +1136,7 @@ public sealed partial class Checker {
             }, near is null ? Stand(new Span(span.Start - 4, span.End), "0") : Stand(span, near));
         }
         Noted(span, "", "state", name, Uses.Reads);
-        var v = new Variable(name, Ty.FromLayout(fields[i].Type), VariableKind.Old, span, i);
+        var v = new Variable(name, Ty.FromLayout(fields[i].Type, name), VariableKind.Old, span, i);
         if (v.Type.InPlace) {
             return Through(v.Type, new StateAddress(v), true);
         }
@@ -1483,8 +1494,12 @@ public sealed partial class Checker {
         }
         if (op.Kind == TokenKind.Ampersand) {
             // Bind once because an index expression may contain calls already run by an `else`.
-            var held = where == Where.Tick && RootOf(inner) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field ? field : null;
+            var held = where is (Where.Tick or Where.Migrate) && RootOf(inner) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field ? field : null;
             var passed = inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text) && held is not { Type.InPlace: true }) ? Unwrapped(() => BindPlace(inner, null, writable: true)) : PlaceOf(inner);
+            if (passed is MemoryRead { Type: Ty.Population } crowd) {
+                Turned(inner, Uses.Addresses);
+                return !crowd.Only ? OneOf(crowd) : Bad("N011", s.Span, new($"Cannot change `{inner.Text}`, which is only read here") { Help = "Give the parameter the type `&" + ((Ty.Population)crowd.Type).Field + "`." }, Stand(s.Span, inner.Text));
+            }
             if (passed is not null && See(passed) is { } seen) {
                 Turned(inner, Uses.Addresses);
                 return seen.Type.Writes ? passed.Type is Ty.View ? passed : View(seen.Type, After(seen.First, seen.At), seen.Length) : Bad("N011", s.Span, new($"Cannot take writable reference to read-only view `{seen.Type}`") {

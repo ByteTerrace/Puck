@@ -68,7 +68,7 @@ static class MemberLaws {
             X64Forms.Ran(seed, 1, w => !words.Contains(w), Ran);
             var unrun = Enum.GetValues<Mode>().Where(m => !modes.ContainsKey(m)).ToList();
             Assert.True(unrun.Count == 0, $"no form of mode {string.Join(", ", unrun)} ran through the interpreter and native code");
-            var untyped = Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Float16) && !kinds.ContainsKey(k)).ToList();
+            var untyped = Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Float16 or Kind.Open) && !kinds.ContainsKey(k)).ToList();
             Assert.True(untyped.Count == 0, $"no form over {string.Join(", ", untyped)} ran through the interpreter and native code");
             var rng = new Random(seed);
             foreach (var op in Enum.GetValues<Arith>()) {
