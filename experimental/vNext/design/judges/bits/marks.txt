@@ -1,0 +1,96 @@
+# Marks that `bits marks` wrote: each function proved, bound to its bytes and to what the proof relied on.
+# `bits marks check` drops any whose binding changed. Each takes on trust:
+#   model: each instruction does what Machine.cs says; compared with processors (cpu/), not proved
+#   tool: the decision diagrams, the decoder, the exact numbers and the meaning of PIR (Bdd.cs, Machine.cs, Whole.cs, Meaning.cs) have no proof
+#   lowering: the frozen PIR says what the source means: the checker and lowering are trusted
+#   abi: callers pass arguments filled to 64 bits as spec/abi.md says, within the declared ranges
+#   features: the processor has x86-64-v3 with BMI1, BMI2, LZCNT and POPCNT; DF is clear and MXCSR is Puck's
+#   loaded: the bytes run as linked: code, tables and the stack stay as loaded, relocations land as listed
+#   lengths: lengths below 2^32
+#   places: from and a lie at one place above their low 12 bits, and b far from a
+#   copy: copy's to lies at or below from, or apart from it, within a signed 40-bit displacement
+#   induction: the induction that joins checks (a), (b) and (c) is on paper, not checked
+mark b960d2c3638539eb9030a02ed8da6d3e17017369d5831efb2d4539f8ab4d44e6 Bits.above scalar
+  bytes ec4a8b775e8482c087c54ec4da8547a6d9d7d39fe2cb2bdada26780b77d50ff4
+  entry 448 of 655
+  relocations none
+  constants none
+  callees none
+  pir 44b1156b08a8a63f4e43285a3b9d45f17736abd1117e3e18245957938c1fa36d
+  relied 947ec124191722a5fa4e1a8773efba6728870e85edff2295af1e1801d917bffa
+  abi puck 287bcc5dd123bb136cb3da86aeffe99863033b7362d73ab75b731c711b4e409b ranges type,type
+  features x86-64-v3 bmi1 bmi2 lzcnt popcnt
+  compiler ae85f6b73b681a2107ab59e7280d2abb7eb3c06e56beee970f76e987e37261d5
+  checker 03ba8dd4504e09397df3c273e1fa011864577bd0e6f730b0dcb548ce7b0de155
+  model c4a3bb2f067f67beba374edc345dbc9ad5c7ce83a2a4ba046284a60e93c7d022
+  trusts model tool lowering abi features loaded
+mark 062370cfb6859f6aa9c896897fa7dc85ea1278dc9b3d92d491ef5f2edb9f5f93 Pilot.add_wrap scalar
+  bytes e6a05a7f812c3e85f0d96e426a8f4902c2d47c8c4bc26f606537d7e23602815f
+  entry 0 of 35
+  relocations none
+  constants none
+  callees none
+  pir d302d47e5e406b9302ef3d3b31af8b0d7fcce996be268d73479ef078ac9d71b0
+  relied 947ec124191722a5fa4e1a8773efba6728870e85edff2295af1e1801d917bffa
+  abi puck 72b21b0d7c341235fc0fc58133f04429d8beeabd3dbc6beeeb8bb727aa03d60d ranges type,type
+  features x86-64-v3 bmi1 bmi2 lzcnt popcnt
+  compiler ae85f6b73b681a2107ab59e7280d2abb7eb3c06e56beee970f76e987e37261d5
+  checker 03ba8dd4504e09397df3c273e1fa011864577bd0e6f730b0dcb548ce7b0de155
+  model c4a3bb2f067f67beba374edc345dbc9ad5c7ce83a2a4ba046284a60e93c7d022
+  trusts model tool lowering abi features loaded
+mark 42baa5b510dc1b405eb9e83d5ad346db38f50f257fdc089ad0a74df275d3983a Pilot.shift scalar
+  bytes cdc5d633c38d894918b1f76d471938259c4cfc84399ef982de76a4479f3ac5b8
+  entry 16 of 35
+  relocations none
+  constants none
+  callees none
+  pir 445fd96cfb3dc614ed0124104e3f73324d41710659ad7fca771f8642f310cb7f
+  relied 947ec124191722a5fa4e1a8773efba6728870e85edff2295af1e1801d917bffa
+  abi puck 72b21b0d7c341235fc0fc58133f04429d8beeabd3dbc6beeeb8bb727aa03d60d ranges type,type
+  features x86-64-v3 bmi1 bmi2 lzcnt popcnt
+  compiler ae85f6b73b681a2107ab59e7280d2abb7eb3c06e56beee970f76e987e37261d5
+  checker 03ba8dd4504e09397df3c273e1fa011864577bd0e6f730b0dcb548ce7b0de155
+  model c4a3bb2f067f67beba374edc345dbc9ad5c7ce83a2a4ba046284a60e93c7d022
+  trusts model tool lowering abi features loaded
+mark 8d7bc2971e05ad9c9aea72014ef3ab4e619290896e1020da07968a917ee089d0 Presents.half scalar
+  bytes 823a854aba92cb96037fbe2c92dc8c8fefcaeface99a714b7897a59276698a65
+  entry 0 of 862
+  relocations none
+  constants none
+  callees none
+  pir 24672d37ee94868c6e3b21f974d5cb1785eaec1f0740d3f73925057ac83c7131
+  relied a1fcea1fd520a58da32d334303326bbb70962bbb12aac5ed7a45fa807043b07a
+  abi puck 2a3b5865c347dfe8c55121829def9ba2379e684368449ed3cd69b5e96d00035b ranges type
+  features x86-64-v3 bmi1 bmi2 lzcnt popcnt
+  compiler ae85f6b73b681a2107ab59e7280d2abb7eb3c06e56beee970f76e987e37261d5
+  checker 03ba8dd4504e09397df3c273e1fa011864577bd0e6f730b0dcb548ce7b0de155
+  model c4a3bb2f067f67beba374edc345dbc9ad5c7ce83a2a4ba046284a60e93c7d022
+  trusts model tool lowering abi features loaded
+mark 33b36fcfa66ab6ca526424b7ef257a08cc16e0ed36fc46f715b97e3ad04968d5 Presents.room scalar
+  bytes 57b7b46ce8c3a35463329ce606b797e3ceef15041ee6f3a400e5aaa73cbd150c
+  entry 16 of 862
+  relocations none
+  constants none
+  callees none
+  pir eedb692ec661e879acd7b4b50ac2af854b16c6c294bfbd7703b0e79a914c5acd
+  relied da296f124efddeaa077249f6d9022b5d23fd257dd8db7ee660d7ac5fe9f4e456
+  abi puck 2a3b5865c347dfe8c55121829def9ba2379e684368449ed3cd69b5e96d00035b ranges type
+  features x86-64-v3 bmi1 bmi2 lzcnt popcnt
+  compiler ae85f6b73b681a2107ab59e7280d2abb7eb3c06e56beee970f76e987e37261d5
+  checker 03ba8dd4504e09397df3c273e1fa011864577bd0e6f730b0dcb548ce7b0de155
+  model c4a3bb2f067f67beba374edc345dbc9ad5c7ce83a2a4ba046284a60e93c7d022
+  trusts model tool lowering abi features loaded
+mark 3e950bb4b2f12ea65dd76c7d2dbd5544262e19f5b2ff264e766d6885729acb4b Zorder.level2 scalar
+  bytes ed47f85fa380362f6bb43ab0caee40beaf4a0f8f9f6365a17879533d5d40475e
+  entry 1312 of 2703
+  relocations none
+  constants none
+  callees none
+  pir 36e08fdfbca78f78f53adffd05307cb405a2162234ee9fe680417819d0fbd12f
+  relied 947ec124191722a5fa4e1a8773efba6728870e85edff2295af1e1801d917bffa
+  abi puck a95301dd6a0d7ed07eaaf9a0ad98d45b1a23700e7af426320014d89e453f54fc ranges type,type
+  features x86-64-v3 bmi1 bmi2 lzcnt popcnt
+  compiler ae85f6b73b681a2107ab59e7280d2abb7eb3c06e56beee970f76e987e37261d5
+  checker 03ba8dd4504e09397df3c273e1fa011864577bd0e6f730b0dcb548ce7b0de155
+  model c4a3bb2f067f67beba374edc345dbc9ad5c7ce83a2a4ba046284a60e93c7d022
+  trusts model tool lowering abi features loaded

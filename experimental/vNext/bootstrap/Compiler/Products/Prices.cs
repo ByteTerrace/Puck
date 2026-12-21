@@ -95,7 +95,10 @@ public static class Prices {
         return [];
     }
 
-    /// <summary>Prices every line of the board on <paramref name="core"/>: the worlds' ticks, and each standard function alone, by its `usual` blocks and by the worlds' calls.</summary>
+    /// <summary>
+    /// Prices every line of the board on <paramref name="core"/>: the worlds' ticks, and each standard function alone, by its `usual` blocks and by
+    /// the worlds' calls, all compiled for the low end.
+    /// </summary>
     static Measured Measure(string home, X64.Core core) {
         var (session, now) = (new Session(), new SortedDictionary<string, Price>(StringComparer.Ordinal));
         // What the cases of each `usual` block did, beside its price.
@@ -113,12 +116,10 @@ public static class Prices {
             foreach (var m in made.Modules.Values) {
                 // Each `usual` block is priced alone, as the copy that a caller gets, on its own line beside the function's: a block describes some
                 // calls, and the versions or calls it does not describe keep their price.
-                var blocks = Usuals.Price(made.Modules, m, core);
+                var blocks = Usuals.Price(made.Modules, m, core, X64.Tier.Low);
                 foreach (var b in blocks) {
-                    if (b.Refused is { } why) {
-                        refused.Add("X010", b.Block.Syntax.Tree.Source, b.Block.Syntax.Span, new($"`usual` block of `{b.Function}` is refused because {why}") {
-                            Help = "Draw from narrower ranges, so that fewer cases are returned from.",
-                        });
+                    if (b.Refusal is { } no) {
+                        refused.AddRange([no]);
                         continue;
                     }
                     var line = $"{m.Name}.{b.Function} usual{(b.Name is null ? "" : " " + b.Name)}";
@@ -135,11 +136,11 @@ public static class Prices {
                 void Worlds(string line, string function, Time longest) {
                     if (!pooled.TryGetValue($"{m.Name}.{function}", out var calls) || calls.Tuples.Count == 0) return;
                     var standard = made.Modules.Values.Where(x => x.Symbol?.Source.Standard == true).Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
-                    if (Usuals.Departures(m, function, made.Modules, calls, standard, core) is { Count: > 0 } departed) {
+                    if (Usuals.Departures(m, function, made.Modules, calls, standard, core, X64.Tier.Low) is { Count: > 0 } departed) {
                         withdrawn.Add((line + " by the worlds", departed));
                         return;
                     }
-                    var by = Usuals.Worlds(m, function, made.Modules, calls.Names, calls.Tuples, calls.Written, core);
+                    var by = Usuals.Worlds(m, function, made.Modules, calls.Names, calls.Tuples, calls.Written, core, X64.Tier.Low);
                     var said = new List<string> { string.Create(CultureInfo.InvariantCulture, $"{(double)calls.Calls / calls.Ticks:0.00} a tick") };
                     if (by.Alone.Why is { } why) said.Add("not run again: " + why);
                     else if (by.Written is { } written) said.Add(string.Create(CultureInfo.InvariantCulture, $"{Nanoseconds(written):0.0} with {string.Join(", ", by.Names.Select(n => $"`{n}`"))} written in"));

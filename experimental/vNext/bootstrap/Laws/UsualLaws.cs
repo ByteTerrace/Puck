@@ -32,7 +32,7 @@ public static class UsualLaws {
     static Dictionary<string, Usuals.Priced> Priced() {
         var made = new Session().Compile([new Source("U.puck", Text)], true);
         Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics));
-        return Usuals.Price(made.Modules, made.Modules["U"], Compiler.X64.Zen2.Core).ToDictionary(p => p.Name is null ? p.Function : $"{p.Function} {p.Name}");
+        return Usuals.Price(made.Modules, made.Modules["U"], Compiler.X64.Zen2.Core, Compiler.X64.Tier.Low).ToDictionary(p => p.Name is null ? p.Function : $"{p.Function} {p.Name}");
     }
 
     static string Wrong() {

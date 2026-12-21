@@ -10,7 +10,7 @@ namespace Puck.Compiler;
 /// <remarks>
 /// Extrapolates loop times and simulates known calls. Longest joins both arms of unresolved branches and uses full quotient widths.
 /// Usual avoids an arm marked by <see cref="Hints.Seldom"/> when the other is unmarked (e.g. a sum rarely needs a second word)
-/// and uses <see cref="Hints.Quotients"/> widths.
+/// and uses <see cref="Hints.Widths"/>: the usual quotient of a division and set bits of a deposit's mask.
 /// Usual takes a loop that only the data ends (<see cref="Turns"/>) for as many turns as it is told, and charges one wrong guess where it ends.
 /// Against the Steam Deck clock (fresh inputs each pass), 195 of 228 functions/formulas match usual within 10% and 211 within 15%, <c>gcd</c> and <c>lcm</c> at the
 /// turns of the Deck's cases. <c>Zorder.next2</c>, <c>before3</c> and <c>Chance.between</c> mispredict less than average.
@@ -43,7 +43,7 @@ public sealed class Cost(MachineCode code, Core core) {
     sealed record Spent(Spent? Before, int Line, ulong Cycles, Spent? Since = null, ulong Again = 0);
 
     readonly Dictionary<int, Graph> graphs = [];
-    readonly Dictionary<(int, bool, bool, int, (Past, Past, Past, Past, Past, Past)), ulong> known = [];
+    readonly Dictionary<(int, int, bool, bool, int, (Past, Past, Past, Past, Past, Past)), ulong> known = [];
     /// <summary>A jump with a share from a `usual` block's cases that this run sends the less usual way, or -1.</summary>
     int flipped = -1;
     readonly Dictionary<int, Fixup> slots = code.Fixups.Where(f => f.Target.Kind == SymbolKind.Import).ToDictionary(f => f.Next);
@@ -69,9 +69,32 @@ public sealed class Cost(MachineCode code, Core core) {
     /// <remarks>Repeated identical inputs are learned; the core's share is of fresh ones (<see cref="Core.Miss"/>).</remarks>
     uint Wrong => (uint)Core.Miss.Wrong;
 
+    /// <summary>The slot of the first dispatch group that the run being made begins at (<see cref="Pipeline"/>).</summary>
+    int slot;
+
     /// <summary>Returns estimated picoseconds at the core's clock, or <c>ulong.MaxValue</c> on conversion overflow.</summary>
-    /// <remarks>Adds <see cref="Wrong"/>% of any extra cycles with all guesses wrong. Both that share and the clock's ratio truncate.</remarks>
+    /// <remarks>
+    /// A core begins code at any slot of a dispatch group, as the code before it leaves the group, and the start can cascade through a unit that
+    /// many instructions share: Zen 2's one multiplier priced <c>Rotations.turn</c> 78 cycles from one slot and 84 from another. So the price is
+    /// the mean over every slot, each run whole. Adds <see cref="Wrong"/>% of any extra cycles with all guesses wrong. That share, the clock's
+    /// ratio and the mean truncate.
+    /// </remarks>
     public ulong Time(string function, bool longest) {
+        var sum = UInt128.Zero;
+        try {
+            for (slot = 0; slot < Core.Dispatch; slot++) {
+                var once = Once(function, longest);
+                if (once == ulong.MaxValue) return ulong.MaxValue;
+                sum += once;
+            }
+        } finally {
+            slot = 0;
+        }
+        return (ulong)(sum / (uint)Core.Dispatch);
+    }
+
+    /// <summary>The picoseconds of one run from <see cref="slot"/>.</summary>
+    ulong Once(string function, bool longest) {
         var (right, wrong) = (Run(function, longest, false).At.Cycles, Run(function, longest, true).At.Cycles);
         var usual = wrong <= right ? right : Pipeline.Saturated(right, (ulong)((UInt128)(wrong - right) * Wrong / 100));
         if (longest) return Core.Picoseconds(usual);
@@ -87,9 +110,10 @@ public sealed class Cost(MachineCode code, Core core) {
     }
     PlacedFunction Function(string name) => code.Function(name);
 
-    Way Run(string function, bool longest, bool fooled) => Run(GraphOf(Function(function).Offset), new(new(Core) { Fooled = fooled }, null, longest), null);
+    Way Run(string function, bool longest, bool fooled) => Run(GraphOf(Function(function).Offset), new(new(Core, slot) { Fooled = fooled }, null, longest), null);
 
-    /// <summary>Returns usual estimated cycles by UTF-16 source offset (0 before the first mark), charging calls to their callers.</summary>
+    /// <summary>Returns usual estimated cycles by UTF-16 source offset (0 before the first mark), charging calls to their callers: the mean over
+    /// every slot of the first dispatch group, as <see cref="Time"/> takes.</summary>
     public Dictionary<int, double> Lines(string function) {
         var lines = new Dictionary<int, double>();
         void Sum(Spent? s, Spent? until, double times) {
@@ -101,8 +125,14 @@ public sealed class Cost(MachineCode code, Core core) {
                 }
             }
         }
-        Sum(Run(function, false, false).Spent, null, 1 - Wrong / 100.0);
-        Sum(Run(function, false, true).Spent, null, Wrong / 100.0);
+        try {
+            for (slot = 0; slot < Core.Dispatch; slot++) {
+                Sum(Run(function, false, false).Spent, null, (1 - Wrong / 100.0) / Core.Dispatch);
+                Sum(Run(function, false, true).Spent, null, Wrong / 100.0 / Core.Dispatch);
+            }
+        } finally {
+            slot = 0;
+        }
         return lines;
     }
 
@@ -115,13 +145,13 @@ public sealed class Cost(MachineCode code, Core core) {
         }
         var starts = steps.Where(s => s.IsJump).SelectMany(s => new[] { s.Target, s.Next }).Append(offset).ToHashSet();
         var blocks = new Dictionary<int, Block>();
-        var quotients = f.Hints.Quotients.ToDictionary(q => offset + q.At, q => q.Bits);
+        var widths = f.Hints.Widths.ToDictionary(q => offset + q.At, q => q.Bits);
         for (var i = 0; i < steps.Count;) {
             var from = i;
             while (++i < steps.Count && !starts.Contains(steps[i].At) && !(steps[i - 1].IsReturn || steps[i - 1].IsFault)) { }
             var last = steps[i - 1];
             var forms = Core.Of([.. steps[from..i]]);
-            var usual = forms.Select((form, k) => quotients.TryGetValue(steps[from + k].At, out var bits) ? Core.Divided(form, bits) : form).ToArray();
+            var usual = forms.Select((form, k) => widths.TryGetValue(steps[from + k].At, out var bits) ? Core.Sized(steps[from + k], form, bits) : form).ToArray();
             blocks.Add(steps[from].At, new([.. steps[from..i]], forms, usual, last.IsJump ? last.Target : Returned,
                 last.IsReturn || last.IsFault || last.IsJump && !last.IsConditional || i == steps.Count ? Returned : last.Next));
         }
@@ -367,7 +397,7 @@ public sealed class Cost(MachineCode code, Core core) {
     }
 
     Way Into(int offset, Way way, int line) {
-        var key = (offset, way.Longest, way.At.Fooled, flipped, way.At.Known.Arguments);
+        var key = (offset, way.At.Slot, way.Longest, way.At.Fooled, flipped, way.At.Known.Arguments);
         if (known.TryGetValue(key, out var time)) {
             way.At.Wait(time);
             return way;

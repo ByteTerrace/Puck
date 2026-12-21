@@ -10,52 +10,106 @@ namespace Puck.Compiler;
 /// Repeated reads share a variable. Polynomial values are convex combinations of Bernstein coefficients, as are
 /// the coefficients on any smaller box. Their bounds therefore cannot widen and are exact for multilinear polynomials
 /// on the box (extrema occur at corners). Exact steps need no rounding error term.
+/// <para>
+/// A <c>min</c> or <c>max</c> that the ranges fold (<see cref="Formula.Folded"/>) is bounded both ways: as a variable, as it is where the
+/// ranges do not fold it, and expanded. Each choice gives a polynomial of a shape fixed by the formula, whose bound cannot widen over a smaller
+/// box, and narrower ranges fold more, so they meet the bounds of more choices. The meet over every choice therefore cannot widen either.
+/// Folding one changed the shape: expanded, <c>-min(1, v*v)</c> became <c>-v*v</c>, whose Bernstein bound on a box is above zero.
+/// </para>
 /// </remarks>
-sealed class Polynomial {
+sealed class Polynomial(IReadOnlySet<Formula> open) {
     const int MostNames = 16, MostDegree = 15, MostCoefficients = 1024;
+    /// <summary>The leading min and max sites that may be expanded; one past these is bounded as a variable only, folded or not.</summary>
+    const int MostSites = 4;
 
-    readonly record struct Name(Formula Of, Range Range);
+    readonly record struct Name(Formula Of, Range Range, bool Folded);
     readonly List<Name> names = [];
     // Monomial coefficients keyed by packed 4-bit exponents (one nibble per variable).
     Dictionary<ulong, BigInteger> terms = [];
 
     /// <summary>Returns Bernstein bounds in exact steps, or null for no repeated variable, an empty range or an expansion beyond limits.</summary>
     public static Range? Bound(Formula f, int pieces) {
-        var p = new Polynomial();
-        if (p.Expand(f) is not { } terms || !p.repeated) {
+        // Sites are counted by the formula as written, so that the same sites lead whether or not the ranges fold them.
+        var sites = new List<(Formula At, bool Folded)>();
+        Sites(f, sites);
+        var folded = sites.Take(MostSites).Where(s => s.Folded).Select(s => s.At).ToArray();
+        Range? bound = null;
+        for (var choice = 0; choice < 1 << folded.Length; choice++) {
+            var open = new HashSet<Formula>(folded.Where((_, i) => (choice >> i & 1) != 0), ReferenceEqualityComparer.Instance);
+            if (new Polynomial(open).Bounded(f, pieces) is { } some) {
+                bound = bound is { } all ? all.Meet(some) : some;
+            }
+        }
+        return bound;
+    }
+
+    /// <summary>Lists the min and max sites that expansion reaches, in order: each folded formula, and each unfolded min or max with a number.</summary>
+    static void Sites(Formula f, List<(Formula At, bool Folded)> sites) {
+        if (f.Folded is { } written) {
+            sites.Add((f, true));
+            Sites(Operand(written), sites);
+            return;
+        }
+        switch (f.Op) {
+            case Form.Neg:
+                Sites(f.A, sites);
+                break;
+            case Form.Add or Form.Sub or Form.Product:
+                Sites(f.A, sites);
+                Sites(f.B, sites);
+                break;
+            case Form.Min or Form.Max when f.A.Constant || f.B.Constant:
+                sites.Add((f, false));
+                Sites(Operand(f), sites);
+                break;
+        }
+    }
+
+    /// <summary>The part of a min or max with a number that is not the number.</summary>
+    static Formula Operand(Formula written) => written.A.Constant ? written.B : written.A;
+
+    Range? Bounded(Formula f, int pieces) {
+        if (Expand(f) is not { } terms || !repeated) {
             return null;
         }
-        p.terms = terms;
-        var degrees = Enumerable.Range(0, p.names.Count).Select(i => terms.Keys.Select(k => Power(k, i)).DefaultIfEmpty().Max()).ToArray();
-        if (degrees.Aggregate(1L, (n, d) => Math.Min(n * (d + 1), MostCoefficients + 1)) > MostCoefficients || p.names.Any(n => n.Range.IsEmpty)) {
+        this.terms = terms;
+        var degrees = Enumerable.Range(0, names.Count).Select(i => terms.Keys.Select(k => Power(k, i)).DefaultIfEmpty().Max()).ToArray();
+        if (degrees.Aggregate(1L, (n, d) => Math.Min(n * (d + 1), MostCoefficients + 1)) > MostCoefficients || names.Any(n => n.Range.IsEmpty)) {
             return null;
         }
-        var ranges = p.names.Select(n => n.Range).ToArray();
+        var ranges = names.Select(n => n.Range).ToArray();
         if (ranges.Length != 1) {
-            return p.Over(degrees, ranges);
+            return Over(degrees, ranges);
         }
         // For a single variable, subdivide over Formula.Tight's grid to tighten the Bernstein envelope cheaply.
         var grid = Formula.Grid.Over(ranges[0], pieces);
-        return Enumerable.Range(0, grid.Count).Select(i => p.Over(degrees, [grid.At(i).Meet(ranges[0])])).Aggregate((a, b) => a.Join(b));
+        return Enumerable.Range(0, grid.Count).Select(i => Over(degrees, [grid.At(i).Meet(ranges[0])])).Aggregate((a, b) => a.Join(b));
     }
 
     static int Power(ulong term, int name) => (int)(term >> (4 * name)) & 15;
 
     bool repeated;
 
-    /// <summary>Returns the index for <paramref name="of"/> or null past the variable limit. Non-polynomial parts count as variables.</summary>
-    int? Find(Formula of) {
-        var at = names.FindIndex(n => n.Of.Unit == of.Unit && (Formula.Reads(of) is { } one && Formula.Reads(n.Of) is { } other ? one == other : n.Of.SameValue(of)));
+    /// <summary>
+    /// Returns the index for <paramref name="of"/> or null past the variable limit. Non-polynomial parts count as variables, and so does a folded
+    /// min or max left unexpanded: one of its own, shared with the same min or max elsewhere, as an unfolded one is.
+    /// </summary>
+    int? Find(Formula of, bool folded = false) {
+        var at = names.FindIndex(n => n.Folded == folded && n.Of.Unit == of.Unit && (folded ? n.Of.Folded!.SameValue(of.Folded!)
+            : Formula.Reads(of) is { } one && Formula.Reads(n.Of) is { } other ? one == other : n.Of.SameValue(of)));
         if (at >= 0) {
             repeated = true;
             names[at] = names[at] with { Range = names[at].Range.Join(of.Bounds) };
             return at;
         }
-        names.Add(new(of, of.Bounds));
+        names.Add(new(of, of.Bounds, folded));
         return names.Count <= MostNames ? names.Count - 1 : null;
     }
 
     Dictionary<ulong, BigInteger>? Expand(Formula f) {
+        if (f.Folded is { } written) {
+            return open.Contains(f) ? Expand(Operand(written)) : Find(f, true) is { } site ? new() { [1UL << (4 * site)] = 1 } : null;
+        }
         switch (f.Op) {
             case Form.Number:
                 return new() { [0] = f.Bounds.Low };
