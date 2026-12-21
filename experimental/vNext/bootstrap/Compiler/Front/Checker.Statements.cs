@@ -694,10 +694,23 @@ public sealed partial class Checker {
     Statement? Local(Syntax s, List<Variable> mine) {
         var typed = ResultNode(s);
         var type = typed is { } t ? Type(t) : null;
+        Syntax? valueNode = s.Nodes.Where(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block).Select(x => (Syntax?)x).LastOrDefault();
         if (type is Ty.Table) {
-            Error("T011", typed!.Value.Span, new("Cannot bind a table as a local variable") {
-                Help = "For a constant table use module-level `const`. For a view use `[T]`.",
-            }, Stand(typed!.Value.Span, "u32"));
+            var table = typed!.Value;
+            var message = new Message("Cannot bind a table as a local variable") {
+                Note = "A table is a module constant.",
+                Help = "Use `const` at module level for a table or `let` with `stack` for a local buffer.",
+            };
+            if (valueNode is { Kind: SyntaxKind.Invoke } call && call.Nodes[0].Text == "stack" && ArgumentsOf(call) is [{ Value.Kind: SyntaxKind.ArrayType } arg]
+                && s.Token(TokenKind.Name, 1) is { } local && s.Child(SyntaxKind.Bindings) is null) {
+                var head = new Span(s.Span.Start, table.Span.End);
+                var trust = table.Text == arg.Value.Text && !source.Slice(head).Contains("//") ? Trust.Fix : Trust.Suggestion;
+                message = message with {
+                    Untried = ("`stack` returns a writable view.", "Use `let` and omit the type before `=`. You can still assign to the elements.",
+                        [new Edit(head, $"let {s.TextOf(local)}", trust)]),
+                };
+            }
+            Error("T011", table.Span, message, Stand(table.Span, "u32"));
             type = Ty.Unknown;
         } else if (type is { InPlace: true }) {
             Error("T011", typed!.Value.Span, new($"`{type}` cannot be bound by value") {
@@ -706,7 +719,6 @@ public sealed partial class Checker {
             }, Stand(typed!.Value.Span, "u32"));
             type = Ty.Unknown;
         }
-        Syntax? valueNode = s.Nodes.Where(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block).Select(x => (Syntax?)x).LastOrDefault();
         Expr? value = null;
         // An untyped `let` with `else` whose arithmetic expression may overflow its type must declare the guarded type;
         // without `else` it would become a deferred binding, so adding `else` must not silently change its semantics.
