@@ -381,8 +381,9 @@ public sealed partial class Checker {
                 e = Within(e, new(1 - most, most - 1));
             }
             if (Remainderless(e, beside.Element, at) is { } lost) return lost;
-            // Before a guard narrows it, a >32-bit local may span its full type and exceed formula precision.
-            if (e.Type.Pir!.Width > 32 && e is not Literal) return AsNumber(e, beside.Element, at);
+            // Before a guard narrows it, a >32-bit local may span its full type and exceed formula precision. One whose range is known to
+            // fit 32 bits lifts as an `i32` does (Gemini: `unit64 * i64` beside `unit64 * i32`).
+            if (e.Type.Pir!.Width > 32 && e is not Literal && !e.Range.Within(new(int.MinValue, int.MaxValue))) return AsNumber(e, beside.Element, at);
             var t = beside.Kind == Kind.Unit64 && want?.Pir?.Kind == Kind.Fixed64 ? PType.Fixed64 : beside.Element;
             var type = new Ty.Plain(t with { Lanes = e.Type.Pir!.Lanes });
             var plan = Formula.Whole(e);

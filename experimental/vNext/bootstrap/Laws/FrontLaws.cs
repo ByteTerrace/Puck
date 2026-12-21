@@ -392,7 +392,8 @@ public static partial class FrontLaws {
             Assert.True(says is null ? late.Count == 0 : late is [{ Code: "R013" } only] && only.Problem.Contains(says), $"unexpected R013 result for {work.Length}-char body in mixed:\n{string.Join('\n', late)}");
         }
         // What the help before an `else` writes as code compiles in place of the part.
-        const string Inside = "raw module Inside\nexport fn f(a: i32, b: i32, c: i32) -> i32 { let t: i32 = max(a * b, c) + c else { return 0 } return t }\n";
+        // A function's argument needs a value that fits, so the product inside is refused, while `max(a * b, c)` would carry it exactly.
+        const string Inside = "raw module Inside\nfn half(v: i32) -> i32 { return v / 2 }\nexport fn f(a: i32, b: i32, c: i32) -> i32 { let t: i32 = half(v = a * b) + c else { return 0 } return t }\n";
         var before = Compile(Inside);
         Assert.True(before.All is [{ Code: "R001" } refused] && refused.Message.Help!.Contains("else", StringComparison.Ordinal), $"a part that leaves its type before an `else` must be refused with R001: {string.Join('\n', before.All)}");
         // Every piece of code in it, which leaves out words such as `else`.
@@ -401,8 +402,8 @@ public static partial class FrontLaws {
         foreach (var way in offered) {
             // A `let` of its own stands before, with an `else` that returns, and its name takes the part's place.
             var after = Compile(way.StartsWith("let ", StringComparison.Ordinal) && System.Text.RegularExpressions.Regex.Match(way, @"^let (\w+)") is { Success: true } named
-                ? Inside.Replace("{ let t", $"{{ {way.Replace("{ ... }", "{ return 7 }", StringComparison.Ordinal)} let t", StringComparison.Ordinal).Replace("max(a * b, c)", $"max({named.Groups[1].Value}, c)", StringComparison.Ordinal)
-                : Inside.Replace("max(a * b, c)", $"max({way}, c)", StringComparison.Ordinal));
+                ? Inside.Replace("{ let t", $"{{ {way.Replace("{ ... }", "{ return 7 }", StringComparison.Ordinal)} let t", StringComparison.Ordinal).Replace("half(v = a * b)", $"half(v = {named.Groups[1].Value})", StringComparison.Ordinal)
+                : Inside.Replace("half(v = a * b)", $"half(v = {way})", StringComparison.Ordinal));
             Assert.True(after.All is [], $"the help offers `{way}`, which is refused: {string.Join('\n', after.All)}");
         }
         Console.WriteLine($"front/refused: {Cases.Length} cases");
