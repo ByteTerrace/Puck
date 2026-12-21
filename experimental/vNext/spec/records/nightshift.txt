@@ -2,7 +2,7 @@
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, at relative source offsets.
-world nightshift, code b62afbb327f37cdf4b5e63f12e53e8d105f5b714e4012f80af6e8bbbfbb89567
+world nightshift, code e7f518a5f1b8cd5830cdf4aafee03b1a5057b5d6bedbbe4747c05211f1a242a3
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Bits.bit_length'u128 0.00 a tick, 1 calls (x)

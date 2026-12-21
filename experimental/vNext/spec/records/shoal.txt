@@ -2,7 +2,7 @@
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, at relative source offsets.
-world shoal, code 733926691e499cb2a492b580ab1870f18c20a83206127fd0cb6c50c4896a5a0f
+world shoal, code 0916b5f9976b1672571a23e19cac2ed63229dd851dc1f1b3c8a22ee7b2fa431b
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 by NodeHost, running the native node, 600 ticks
@@ -755,14 +755,14 @@ Views.long_copy 5.01 a tick, 3008 calls (to.length, from.length, n)
 Wholes.align_down'u64 5.03 a tick, 3016 calls (x, to) written to
   519, 8 × 1801
   1151, 64 × 1201
-  2125776130272, 4096 × 2
   2647, 8 × 2
+  2781208744160, 4096 × 2
   487, 8 × 2
-  2125776093184, 4096 × 1
-  2125776135571, 16 × 1
-  2125859258368, 4096 × 1
-  2125859265792, 4096 × 1
-  2125926367232, 4096 × 1
+  2781208707072, 4096 × 1
+  2781208749459, 16 × 1
+  2781292265472, 4096 × 1
+  2781292272896, 4096 × 1
+  2781359374336, 4096 × 1
   37088, 4096 × 1
   41183, 4096 × 1
   8255, 4096 × 1
@@ -772,13 +772,13 @@ Wholes.align_up'u64 0.21 a tick, 127 calls (x, to) written to
   144, 8 × 2
   16, 8 × 2
   48, 8 × 2
-  2125776130272, 4096 × 1
-  2125776132436, 4096 × 1
-  2125776135572, 4096 × 1
-  2125859265792, 4096 × 1
-  2125859268892, 4096 × 1
-  2125926375424, 4096 × 1
   216, 8 × 1
+  2781208744160, 4096 × 1
+  2781208746324, 4096 × 1
+  2781208749460, 4096 × 1
+  2781292272896, 4096 × 1
+  2781292275996, 4096 × 1
+  2781359382528, 4096 × 1
   320, 8 × 1
   37088, 64 × 1
   39252, 4096 × 1
