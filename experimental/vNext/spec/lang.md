@@ -341,11 +341,13 @@ number is that number. A function's argument, of a generic one too, is a place:
 it must fit its parameter, or take the `else`, and the call's result has the
 type it declares. Any other operator or call needs operands that fit their types. Shaders have no exact width.
 
-- `sat` holds the result of the one operation or `sum` directly inside it at
-  the ends of its type. The operands of that operation must fit.
-- `wrap` keeps the low bits of every `+`, `-`, `*` and `sum` inside it, also
-  through the other operators and `if`, but not through `abs`, `min`, `max`,
-  `clamp`, conversions or calls.
+- `sat` holds the result of the one operation directly inside it at the ends
+  of its type: `+`, `-`, `*`, `sum`, unary `-`, `abs`, a conversion such as
+  `i8(x)`, `round` or `floor`. The operands of that operation must fit.
+- `wrap` keeps the low bits of every `+`, `-`, `*`, `sum` and conversion inside
+  it, also through the other operators and `if`, but not through `abs`, `min`,
+  `max`, `clamp` or calls. Directly inside it, unary `-`, `abs`, `round` and
+  `floor` wrap too.
 
 `for i in a..b` counts upward in the endpoints’ type unless the counter
 declares one. Bare integer endpoints give `u32`, or `i32` if either is

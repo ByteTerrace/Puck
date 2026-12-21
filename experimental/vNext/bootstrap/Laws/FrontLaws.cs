@@ -160,6 +160,10 @@ public static partial class FrontLaws {
         ("T041", View, "BODY", "fn f(a: T) -> T where T in whole { return a }\nexport fn g(x: fixed64) -> u32 { let y = f(a = x) return 1 }"),
         // An integer beside lanes of `fixed64` counts wholes: `all(v <= n)` with `n <= 10` proves no more than `v <= 10` (Gemini, 18:15).
         ("R015", View, "BODY", "export fn bad(v: fixed64x2 in 0..=100, n: i32 in 0..=10) -> fixed64x2 in 0..=1 { if all(v <= n) { return v } return (0, 0) }"),
+        // `wrap` stops at `abs`, `min`, `max`, `clamp` and calls; `sat` holds one operation, whose operands must fit; a formula holds nine digits.
+        ("R001", View, "BODY", "export fn g(x: i8) -> i8 { return wrap(abs(x * x)) }"),
+        ("R001", View, "BODY", "export fn g(x: i8) -> i8 { return sat(x * x + 1) }"),
+        ("R016", View, "BODY", "export fn g(q: fixed64) -> bool { return q < 0.1234567891 }"),
         // A single number is one lane: a call never fills the lanes of a point with it, whether `N` is open or not. `fixed64x3(r)` does, and only from one number.
         ("T041", View, "BODY", "fn within(a: TxN, b: TxN, r: T) -> bool where T in fraction, N in 2..=4 { return sum((a - b) * (a - b)) <= r * r }\nexport fn g(p: fixed64x3, r: fixed64 in 0..=1) -> bool { return within(a = p, b = r, r = r) }"),
         ("T001", View, "BODY", "fn within3(a: fixed64x3, b: fixed64x3, r: fixed64) -> bool { return a.x - b.x <= r }\nexport fn g(p: fixed64x3, r: fixed64) -> bool { return within3(a = p, b = r, r = r) }"),
