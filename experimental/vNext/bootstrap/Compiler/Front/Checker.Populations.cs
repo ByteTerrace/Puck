@@ -13,26 +13,45 @@ public sealed partial class Checker {
     /// <summary>Whether a type is written as a population's: <c>[T; ..=N]</c>, or with the end that would leave N out.</summary>
     static bool IsPopulation(Syntax type) => type.Kind == SyntaxKind.ArrayType && (type.Token(TokenKind.Inclusive) ?? type.Token(TokenKind.Range)) is not null;
 
-    /// <summary>The state fields of a module that are written as populations.</summary>
-    static IEnumerable<Syntax> PopulationsOf(Syntax module) => module.All(SyntaxKind.State).SelectMany(s => s.All(SyntaxKind.Field)).Where(f => f.Nodes is [var type, ..] && IsPopulation(type));
+    /// <summary>What a module writes as populations: each with its name, `flock` for a field of `state` and `Camp.army` for a member of a struct.</summary>
+    static IEnumerable<(string Name, Syntax Field)> PopulationsOf(Syntax module) => module.All(SyntaxKind.State).SelectMany(s => s.All(SyntaxKind.Field).Select(f => (NameOf(f, 0) ?? "", f)))
+        .Concat(module.All(SyntaxKind.Struct).SelectMany(s => s.All(SyntaxKind.Member).Select(m => ($"{(s.Declared is { } n ? s.TextOf(n) : "")}.{NameOf(m, 0)}", m)))).Where(x => x.Item2.Nodes is [var type, ..] && IsPopulation(type));
 
-    static Syntax? PopulationIn(Syntax module, string field) => PopulationsOf(module).Select(f => (Syntax?)f).FirstOrDefault(f => f!.Value.Token(TokenKind.Name) is { } n && f.Value.TextOf(n) == field);
+    static Syntax? PopulationIn(Syntax module, string name) => PopulationsOf(module).Where(x => x.Name == name).Select(x => (Syntax?)x.Field).FirstOrDefault();
 
-    /// <summary>The type of a field of `state`, which alone can be a population.</summary>
-    Ty InState(Syntax field) => IsPopulation(field.Nodes[0]) ? Populated(field.Nodes[0], NameOf(field, 0) ?? "") : Stored(field.Nodes[0], field: true);
+    /// <summary>The type of a field of `state`, or of a member of the struct <paramref name="of"/>.</summary>
+    Ty InState(Syntax field, string of = "") => !IsPopulation(field.Nodes[0]) ? Stored(field.Nodes[0], field: true) : Populated(field.Nodes[0], of == "" ? NameOf(field, 0) ?? "" : $"{of}.{NameOf(field, 0)}");
+
+    /// <summary>The type of the names of the members of <paramref name="population"/>, which this module writes as `flock.Id` or `Camp.army.Id`, or null if it has none that is called so.</summary>
+    /// <param name="at">Where it is written.</param>
+    Ty? NamesOf(string population, int at) {
+        if (PopulationIn(module.Syntax, population) is not { } field) return null;
+        PopulationNoted("", population, at);
+        return MostOf(field.Nodes[0], Quiet()) is { } count ? Ty.Population.Id(population, count) : Ty.Unknown;
+    }
+
+    /// <summary>Notes a population that is written as <paramref name="population"/> at <paramref name="at"/>: the struct, if it lies in one, and the field.</summary>
+    void PopulationNoted(string home, string population, int at) {
+        var (of, key) = (population[..Math.Max(population.IndexOf('.'), 0)], Ty.Population.Key(population));
+        if (of.Length > 0) Noted(new(at, at + of.Length), home, of, null, Uses.Types);
+        Noted(new(at + population.Length - key.Length, at + population.Length), home, of.Length > 0 ? of : home.Length > 0 ? "State" : "state", key, Uses.Types);
+    }
 
     /// <summary>
-    /// The type of a parameter `of: flock` or `of: &amp;flock`, which stands for the population that the state field holds, or null for any other type. It is a view
+    /// The type of a parameter `of: flock` or `of: &amp;flock`, which stands for the population that the state field holds, or `of: &amp;Camp.army`, for one in a struct. Null for any other type. It is a view
     /// of one population: only the address is passed.
     /// </summary>
     Ty? Crowded(Syntax s) {
         var name = s is { Kind: SyntaxKind.ReferenceType, Nodes: [var inner, ..] } ? inner : s;
-        if (name is not { Kind: SyntaxKind.NamedType, Nodes.Count: 0 } || name.Token(TokenKind.Dot) is not null || PopulationIn(module.Syntax, name.Text) is not { } field) {
+        if (name is not { Kind: SyntaxKind.NamedType, Nodes.Count: 0 } || PopulationIn(module.Syntax, name.Text) is not { } field || NamesOf(name.Text, name.Span.Start) is null) {
             return null;
         }
-        Noted(name.Span, "", "state", name.Text, Uses.Types);
-        return Quiet().InState(field) is Ty.Population p ? Ty.View.Of(p, s.Kind == SyntaxKind.ReferenceType) : Ty.Unknown;
+        var of = name.Text.Contains('.') ? name.Text[..name.Text.IndexOf('.')] : "";
+        return Quiet().InState(field, of) is Ty.Population p ? Ty.View.Of(p, s.Kind == SyntaxKind.ReferenceType) : Ty.Unknown;
     }
+
+    /// <summary>The type that would let <paramref name="s"/> be written, where it is reached by a name that only reads, or null.</summary>
+    string? ReadBy(Syntax s) => RootOf(s) is { Kind: SyntaxKind.Name } root && locals.TryGetValue(root.Text, out var v) && v.Type is Ty.View { One: true, Writes: false } one ? $"{Ty.View.Of(one.Element, true)}" : null;
 
     /// <summary>A name for a thing in its place, as an argument: a population, or a struct with arrays. One that lies in a member ends with it.</summary>
     Expr OneOf(MemoryRead place, bool writes, Span span = default) {
@@ -46,13 +65,13 @@ public sealed partial class Checker {
     /// <summary>Refuses a population where only an array can stand.</summary>
     bool Elsewhere(Syntax s) {
         if (!IsPopulation(s)) return false;
-        Error("T048", s.Span, new("A population can only be a field of `state`") {
+        Error("T048", s.Span, new("A population can only be a field of `state` or a member of a struct in it") {
             Help = "Use `[T; N]` for an array. A function gets the population `flock` as `of: flock`, or as `of: &flock` to change it.",
         }, Stand(s.Span, "u32"));
         return true;
     }
 
-    /// <summary>Resolves the type of the state field <paramref name="name"/>, which is written as a population's.</summary>
+    /// <summary>Resolves the type of the state field or member <paramref name="name"/>, which is written as a population's.</summary>
     Ty Populated(Syntax s, string name) {
         if (s.Token(TokenKind.Range) is { } open) {
             Error("T048", s.Span, new("The number of members of a population is its largest") {
@@ -77,7 +96,6 @@ public sealed partial class Checker {
             }, Stand(s.Nodes[0].Span, "u32"));
             return Ty.Unknown;
         }
-        if (!module.Imports.Contains(PlacesIn)) module.Imports.Add(PlacesIn);
         return new Ty.Population(name, element, most);
     }
 
@@ -111,14 +129,15 @@ public sealed partial class Checker {
     /// <summary>The population that an expression names, bound without a trace, or null.</summary>
     Ty.Population? PopulationAt(Syntax s) => s.Kind is SyntaxKind.Name or SyntaxKind.Select && Quiet().BindPlace(s, null).Type is Ty.Population p ? p : null;
 
-    /// <summary>Calls a function of <see cref="PlacesIn"/>.</summary>
-    Invoke Placing(string function, Syntax s, params Expr[] args) {
+    /// <summary>Calls a function of <see cref="PlacesIn"/> for the population at <paramref name="at"/>. Beside that it writes at most room that is new.</summary>
+    Invoke Placing(string function, Syntax s, MemoryRead at, params Expr[] args) {
+        if (!module.Imports.Contains(PlacesIn)) module.Imports.Add(PlacesIn);
         var export = doors.To(PlacesIn)!.Function(function)!;
         var symbol = new ExternalSymbol($"{PlacesIn}.{export.Name}", Convention.Puck, PlacesIn, export.Name, null, export.Parameters, export.Result, false, export.Effect, default) { OutsideGpu = export.OutsideGpu };
         Use(symbol);
         current.OutsideCalls.Add((symbol, s.Span));
         current.Effect |= export.Effect;
-        return Told(new Invoke(new Callee.Outside(symbol), args), s);
+        return Told(new Invoke(new Callee.Outside(symbol), args), s, at);
     }
 
     // ---- what is done with it
@@ -129,7 +148,7 @@ public sealed partial class Checker {
     /// <summary>The member of a population that a name names, as a place. It may be gone, so this takes the enclosing `else` where it is.</summary>
     Expr MemberOf(Syntax s, MemoryRead at, Ty.Population p) {
         asked = true;
-        var id = NameOfMember(s.Nodes[1], p);
+        var id = Fit(s.Nodes[1], p.Name);
         if (id.Type.IsUnknown) {
             return UnknownValue;
         }
@@ -146,23 +165,29 @@ public sealed partial class Checker {
         return Through(p.Element, MemberAt(at, p, Part(name, p.Name.Members[0].Type, 0, 1, -1)), at.Only) is MemoryRead member ? member with { Of = p } : UnknownValue;
     }
 
-    /// <summary>A name to look a member up by. In `migrate`, one from before is as good, also if the population was called otherwise or had less room.</summary>
-    Expr NameOfMember(Syntax s, Ty.Population p) {
-        if (where == Where.Migrate && Quietly(s, null).Type is Ty.Record { Names: var (field, count) } from && from != p.Name && count <= p.Count
-            && (field == p.Field || PopulationIn(module.Syntax, p.Field) is { } now && EarlierNames(now).Contains(field))) {
-            return new Retyped(p.Name, Bind(s, null));
-        }
-        return Fit(s, p.Name);
-    }
+    /// <summary>
+    /// Whether <c>migrate</c> takes a name from before as one of now: the population was called the same, or is declared <c>from</c> it, and has no less
+    /// room. The number in the name says whose it is.
+    /// </summary>
+    bool IsCarried(Ty from, Ty to) => where == Where.Migrate && from is Ty.Record { Names: var (was, count) } && to is Ty.Record { Names: var (now, most) } && count <= most
+        && Ty.Population.Key(was) is var key && (key == Ty.Population.Key(now) || PopulationIn(module.Syntax, now) is { } field && EarlierNames(field).Contains(key));
+
+    /// <summary>Whether <c>migrate</c> takes the bytes of a value from before for one of now: all is the same, but for names that go on.</summary>
+    bool IsMoved(Ty from, Ty to) => where == Where.Migrate && (Same(from, to) || IsCarried(from, to) || (from, to) switch {
+        (Ty.Record { Names: null } a, Ty.Record { Names: null } b) => a.Members.Count == b.Members.Count && a.Members.Zip(b.Members).All(m => m.First.Name == m.Second.Name && IsMoved(m.First.Type, m.Second.Type)),
+        (Ty.Array a, Ty.Array b) => a.Count == b.Count && IsMoved(a.Element, b.Element),
+        (Ty.Enum { Optional: true } a, Ty.Enum { Optional: true } b) => IsMoved(a.Some.Of!, b.Some.Of!),
+        _ => false,
+    });
 
     /// <summary>Whether the member lives that <paramref name="id"/> names.</summary>
-    Expr Lives(Syntax s, MemoryRead at, Ty.Population p, Expr id) => Once(id, name => new Logic(true, new Comparison(Cmp.Eq, Part(name, Ty.U32, NumberAt, 1, -1), NumberOf(at, p)), Placing("lives", s, Occupancy(at, p, false), Generation(at, p, false), Part(name, p.Name.Members[0].Type, 0, 1, -1), Part(name, Ty.U32, AgesAt, 1, -1))));
+    Expr Lives(Syntax s, MemoryRead at, Ty.Population p, Expr id) => Once(id, name => new Logic(true, new Comparison(Cmp.Eq, Part(name, Ty.U32, NumberAt, 1, -1), NumberOf(at, p)), Placing("lives", s, at, Occupancy(at, p, false), Generation(at, p, false), Part(name, p.Name.Members[0].Type, 0, 1, -1), Part(name, Ty.U32, AgesAt, 1, -1))));
 
     /// <summary>Whether a call adds a member. As a line of an example it says that there was room.</summary>
     bool Adds(Syntax s) => s.Kind == SyntaxKind.Invoke && s.Nodes[0] is { Kind: SyntaxKind.Select } to && to.Token(TokenKind.Name) is { } name && to.TextOf(name) == "add" && PopulationAt(to.Nodes[0]) is not null;
 
     /// <summary>`flock.count`, or what the name of a population does not have.</summary>
-    Expr CountOf(MemoryRead at, Ty.Population p, string name, Span span, Span all) => name == "count" ? Placing("count", current.Syntax, Occupancy(at, p, false)) with { Range = new(0, p.Count) }
+    Expr CountOf(MemoryRead at, Ty.Population p, string name, Span span, Span all) => name == "count" ? Placing("count", current.Syntax, at, Occupancy(at, p, false)) with { Range = new(0, p.Count) }
         : Bad("N010", span, new($"A population has no `{name}`") {
             Name = name, Note = "It has `add(...)`, `remove(...)`, `clear()`, `count` and the type `Id`.",
         }, Stand(all, "0"));
@@ -176,7 +201,9 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         if (at.Only) {
-            return Bad("N011", s.Span, new($"Cannot change `{callee.Nodes[0].Text}` here, because it is only read") { Help = "Change it in the module whose state holds it." }, Stand(s.Span, ""));
+            return Bad("N011", s.Span, new($"Cannot change `{callee.Nodes[0].Text}` here, because it is only read") {
+                Help = ReadBy(callee) is { } writer ? $"Give the parameter the type `{writer}`, or go over the members with `&`." : "Change it in the module whose state holds it.",
+            }, Stand(s.Span, ""));
         }
         if (!Counted(s, callee.Text, name == "clear" ? 0 : 1) || !ByName(s, callee.Text, null)) {
             return UnknownValue;
@@ -200,7 +227,22 @@ public sealed partial class Checker {
     /// <summary>Removes all members. The number and the generations stay.</summary>
     Invoke Emptied(Syntax s, MemoryRead at, Ty.Population p) {
         var stride = new Ty.View(p.Element, false).Stride;
-        return Placing("clear", s, Occupancy(at, p, true), View(new Ty.View(Byte, true), Past(at.At, OffsetIn(p, MembersAt)), Constant(Ty.U64, (long)p.Count * stride)), Constant(Ty.U64, stride));
+        return Placing("clear", s, at, Occupancy(at, p, true), View(new Ty.View(Byte, true), Past(at.At, OffsetIn(p, MembersAt)), Constant(Ty.U64, (long)p.Count * stride)), Constant(Ty.U64, stride));
+    }
+
+    /// <summary>Clears a place of <paramref name="type"/>. A population in it loses its members and keeps its number and its generations, so that a name from before leads to nobody.</summary>
+    IEnumerable<Statement> Blank(Syntax s, Expr at, Ty type) {
+        if (!type.IsPeopled) return Zeroed(at, Bytes(type));
+        if (type is Ty.Population p) return [new Do(Emptied(s, new MemoryRead(p, at) { Viewed = true }, p)) { Overwrites = p }];
+        if (type is Ty.Array array) return Turned(at, array.Flat.Element, array.Flat.Count, to => Blank(s, to, array.Flat.Element));
+        var r = (Ty.Record)type;
+        var (code, from, offsets) = (new List<Statement>(), 0L, Measure.Struct((StructType)r.InMemory(), LayoutRule.State).Offsets);
+        foreach (var (m, begins) in r.Members.Zip(offsets).Where(x => x.First.Type.IsPeopled)) {
+            code.AddRange(Zeroed(Past(at, from), begins - from));
+            code.AddRange(Blank(s, Past(at, begins), m.Type));
+            from = begins + Bytes(m.Type);
+        }
+        return [.. code, .. Zeroed(Past(at, from), Bytes(r) - from)];
     }
 
     /// <summary>Adds a member that holds arrays: made in its place from its start value and what the line gives, or copied from another place.</summary>
@@ -223,7 +265,7 @@ public sealed partial class Checker {
 
     Expr Added(Syntax s, MemoryRead at, Ty.Population p, List<Statement> first, Writes writes) {
         adds.Add(p);
-        var (take, taken) = Keep(Placing("take", s, Occupancy(at, p, true), Generation(at, p, true)));
+        var (take, taken) = Keep(Placing("take", s, at, Occupancy(at, p, true), Generation(at, p, true)));
         var (there, answer) = Answer(taken, (Ty.Maybe)taken.Type);
         var place = new Cast(p.Name.Members[0].Type, ConvertOp.Wrap, answer) { Range = new(0, p.Count - 1) };  // `take` promises a place of `generation`.
         var (none, generation) = Keep(Constant(Ty.U32, 0));
@@ -232,7 +274,7 @@ public sealed partial class Checker {
             .. first, take, none,
             new Branch(there, new Statement[] { new Store(generation.Place, GenerationOf(at, p, place)), store }.Concat(writes(to)).ToArray(), Seq<Statement>.Empty),
         ];
-        flow.Wrote();
+        flow.Wrote(SpotOf(at.At), p);
         flow.Know(generation.Place, Range.Of(PType.U32));
         return new Sequence(steps, new Build(new Ty.Maybe(p.Name), new Expr[] { place, generation, NumberOf(at, p), there }));
     }
@@ -242,7 +284,7 @@ public sealed partial class Checker {
         var place = Part(id, p.Name.Members[0].Type, 0, 1, -1);
         var stride = new Ty.View(p.Element, false).Stride;
         var (ask, there) = Keep(Lives(s, at, p, id));
-        var leave = Placing("leave", s, Occupancy(at, p, true), place, View(new Ty.View(Byte, true), MemberAt(at, p, place), Constant(Ty.U64, stride)));
+        var leave = Placing("leave", s, at, Occupancy(at, p, true), place, View(new Ty.View(Byte, true), MemberAt(at, p, place), Constant(Ty.U64, stride)));
         ends = true;
         return new Sequence(new Statement[] { first, ask, new Branch(there, new Statement[] { new Do(leave) { Overwrites = p } }, Seq<Statement>.Empty) }, there);
     }
@@ -343,7 +385,7 @@ public sealed partial class Checker {
                 var (from_, to_) = (Keep(new Advance(Part(all, Ty.Ptr, 0, 1, -1), second, ((Ty.View)from.Type).Stride)), Keep(MemberAt(crowd, p, second)));
                 steps.AddRange([
                     room, count, new Store(Whole(made), new Build(view, new Expr[] { at })),
-                    Each(first, new Do(Placing("take", f.Syntax, Occupancy(crowd, p, true), Generation(crowd, p, true)))),
+                    Each(first, new Do(Placing("take", f.Syntax, crowd, Occupancy(crowd, p, true), Generation(crowd, p, true)))),
                     Each(second, [from_.Store, to_.Store, .. Moved(to_.Name, from_.Name, Bytes(p.Element))]),
                 ]);
                 continue;
@@ -354,9 +396,9 @@ public sealed partial class Checker {
             var stride = new Ty.View(p.Element, false).Stride;
             steps.AddRange([
                 room, count, new Store(Whole(made), new Build(view, new Expr[] { at })),
-                Each(first, new Do(Placing("take", f.Syntax, Occupancy(crowd, p, true), Generation(crowd, p, true)))),
+                Each(first, new Do(Placing("take", f.Syntax, crowd, Occupancy(crowd, p, true), Generation(crowd, p, true)))),
                 Each(second, item, new Branch(there, new Statement[] { new MemoryWrite(p.Element, MemberAt(crowd, p, second), member) }, new Statement[] {
-                    new Do(Placing("leave", f.Syntax, Occupancy(crowd, p, true), second, View(new Ty.View(Byte, true), MemberAt(crowd, p, second), Constant(Ty.U64, stride)))),
+                    new Do(Placing("leave", f.Syntax, crowd, Occupancy(crowd, p, true), second, View(new Ty.View(Byte, true), MemberAt(crowd, p, second), Constant(Ty.U64, stride)))),
                 })),
             ]);
         }
@@ -376,7 +418,7 @@ public sealed partial class Checker {
 
     /// <summary>The populations that an argument of this type gives access to.</summary>
     static IEnumerable<Ty.Population> PopulationsIn(Ty type) => type switch {
-        Ty.Ref r => PopulationsIn(r.Target), Ty.View v => PopulationsIn(v.Element), Ty.Record r => r.Members.SelectMany(m => PopulationsIn(m.Type)), Ty.Population p => [p], _ => [],
+        Ty.Ref r => PopulationsIn(r.Target), Ty.View v => PopulationsIn(v.Element), Ty.Record r => r.Members.SelectMany(m => PopulationsIn(m.Type)), Ty.Array a => PopulationsIn(a.Element), Ty.Population p => [p], _ => [],
     };
 
     /// <summary>
@@ -472,9 +514,9 @@ public sealed partial class Checker {
             const int name = 8;
             var (many, names) = (Local("many", Ty.U32, new(0, p.Count)), Local("names", Ty.Ptr));
             var wide = new Cast(Ty.U64, ConvertOp.Convert, many) { Range = many.Range };
-            first.Add(new Store(many.Place, Placing("count", s, Occupancy(at, p, false))));
+            first.Add(new Store(many.Place, Placing("count", s, at, Occupancy(at, p, false))));
             first.Add(new Store(names.Place, new Buffer(p.Count * name, Op(Ty.U64, Arith.Mul, wide, Constant(Ty.U64, name), new(0, p.Count * name)))));
-            first.Add(new Do(Placing("names", s, View(new Ty.View(Ty.U32, true), names, Op(Ty.U64, Arith.Mul, wide, Constant(Ty.U64, 2), new(0, 2 * p.Count))), Occupancy(at, p, false), Generation(at, p, false))));
+            first.Add(new Do(Placing("names", s, at, View(new Ty.View(Ty.U32, true), names, Op(Ty.U64, Arith.Mul, wide, Constant(Ty.U64, 2), new(0, 2 * p.Count))), Occupancy(at, p, false), Generation(at, p, false))));
             last = many;
             turn.Add(new Store(place.Place, new MemoryRead(Ty.U32, new Advance(names, counter, name)) { Viewed = true }));
             turn.Add(new Store(age.Place, new MemoryRead(Ty.U32, new Advance(Past(names, 4), counter, name)) { Viewed = true }));
@@ -498,7 +540,7 @@ public sealed partial class Checker {
         if (!adding) turn.Add(new Store(age.Place, GenerationOf(at, p, place)));
         if (removing) {
             // Another population may have been copied over this one.
-            turn.Add(new Branch(new Logic(true, new Comparison(Cmp.Eq, number, NumberOf(at, p)), Placing("lives", s, Occupancy(at, p, false), Generation(at, p, false), place, age)), Seq<Statement>.Empty, new Statement[] { new Continue() }));
+            turn.Add(new Branch(new Logic(true, new Comparison(Cmp.Eq, number, NumberOf(at, p)), Placing("lives", s, at, Occupancy(at, p, false), Generation(at, p, false), place, age)), Seq<Statement>.Empty, new Statement[] { new Continue() }));
         }
         turn.Add(new Store(Whole(id), new Build(id.Type, new Expr[] { place, age, number })));
         turn.Add(new Store(Whole(member), member.Type != p.Element ? new HeldPlace(member.Type, MemberAt(at, p, place), p, over.Text, over.Span) : new MemoryRead(p.Element, MemberAt(at, p, place)) { Viewed = true }));

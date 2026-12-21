@@ -563,10 +563,11 @@ public sealed partial class Checker {
     };
 
     /// <summary>Forgets tracked memory on writable calls. An owner alone cannot change this module’s state. Records the call span.</summary>
-    Invoke Told(Invoke call, Syntax s) {
+    /// <param name="within">The place that the call writes nothing outside of, if that is known.</param>
+    Invoke Told(Invoke call, Syntax s, MemoryRead? within = null) {
         stirred.AddRange(call.Args.Select(a => a.Type switch { Ty.Ref r => (Ty)r.Target, Ty.View { Writes: true, Element: Ty.Population p } => p, Ty.Owner o => o, _ => Ty.None }));
         if (call.Args.Any(a => a.Type is Ty.Ref || Writable(a.Type))) {
-            flow.Wrote();
+            flow.Wrote(within is null ? null : SpotOf(within.At), within?.Type);
         } else if (call.Args.Any(a => a.Type is Ty.Owner)) {
             flow.End(p => p.Root.Kind != VariableKind.State && !(p.Root.Type is Ty.Ref { Target: var target } && target == OwnState()));
         }

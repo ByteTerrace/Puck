@@ -131,9 +131,8 @@ public sealed partial class Checker {
         if (s.Kind == SyntaxKind.Name && Plains.TryGetValue(s.Text, out var plain)) {
             return plain;
         }
-        if (s is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Name } home] } && s.Token(TokenKind.Name) is { } id && s.TextOf(id) == MemberName && PopulationIn(module.Syntax, home.Text) is { } field) {
-            Noted(home.Span, "", "state", home.Text, Uses.Types);
-            return MostOf(field.Nodes[0], Quiet()) is { } count ? Ty.Population.Id(home.Text, count) : Ty.Unknown;
+        if (s is { Kind: SyntaxKind.Select, Nodes: [var home] } && s.Token(TokenKind.Name) is { } id && s.TextOf(id) == MemberName && NamesOf(home.Text, home.Span.Start) is { } names) {
+            return names;
         }
         if ((s.Kind == SyntaxKind.Invoke ? GivenStruct(s) : TypeNamed(s)) is { } type) {
             return type is Ty.Record { Of: Ty.Open } && s.Kind == SyntaxKind.Select ? Ungiven(s) : type;

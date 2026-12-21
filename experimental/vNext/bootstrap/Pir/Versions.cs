@@ -48,7 +48,7 @@ public sealed class Versions {
     /// <summary>Returns an empty function in the place of <paramref name="f"/>, for one that has no machine code of its own but a place among the exports.</summary>
     public static Function Hollow(Function f) => f with {
         ParamBindings = Seq<Binding?>.Empty, Results = Seq<PType>.Empty, ResultBindings = Seq<Binding?>.Empty, Effect = Effect.Present,
-        Body = new Region(Seq<Value>.Empty, new Instr[] { new Return(Seq<Value>.Empty) }), Takes = [],
+        Body = new Region(Seq<Value>.Empty, new Instr[] { new Return(Seq<Value>.Empty) }), Takes = [], Holds = [], Behind = [],
     };
 
     /// <summary>Whether <paramref name="f"/> calls or hands on what the function around it is given.</summary>

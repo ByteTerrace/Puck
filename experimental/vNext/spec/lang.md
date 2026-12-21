@@ -786,8 +786,13 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
   `add(other)` copies one that lies elsewhere. It is not a value then: `for u in units` and `if let u = units[id]` name it where
   it lies, to read, and with `&` to write. So it ends with a removal like any reference,
   and with a call through the input of the module that has it.
-- A population has at most 131,072 members, and no views or populations in them. It cannot yet be a local
-  or a part of a struct.
+- A population has at most 131,072 members, and no views or populations in them.
+- A struct can have one: `struct Camp { gold: u32 = 40 army: [Unit; ..=100] }` and `camps: [Camp; 8]` give each camp an
+  army of its own, so all units of camp 3 are `for unit in camps[3].army`, whatever the other camps have. The type of a
+  name is `Camp.army.Id`, or `Kinds.Camp.army.Id` from another module, and a name of one camp leads to nobody in another.
+  A function takes the whole struct, `to: &Camp`, or the population alone, `of: &Camp.army`. `camps[3] = Camp()` removes
+  all of its members. Such a struct lies only in the state. It is not copied whole, since the names of its members are of
+  that one alone (`T048`).
 - A function takes the population itself, by the name of its field: `fn nearest(of: flock) -> flock.Id?` to read, and
   `fn cull(of: &flock)` to change it, called with `of = flock` and `of = &flock`. A member at hand stays at hand beside a
   function that only reads. A block handed to a function neither adds to a population that the call passes nor removes from
@@ -798,7 +803,8 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 
 An edit can rename the field with `from`, give more room and change the element. Less room is refused while a member
 lives beyond it. In `migrate` a population holds the members that were carried over, and `add`, `remove` and `&flock[id]`
-work as in a tick: `for i in 0..8 { if let s = old.flock[i] { flock.add(s) } }` makes one of an array.
+work as in a tick: `for i in 0..8 { if let s = old.flock[i] { flock.add(s) } }` makes one of an array. There a population moves whole, and
+its names go on: `camp.army = old.army` and `leader = old.leader` put a field into a struct.
 
 ```puck
 state { flock: [Sheep; ..=200] leader: flock.Id }

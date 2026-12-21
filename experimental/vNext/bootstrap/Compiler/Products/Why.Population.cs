@@ -31,7 +31,7 @@ internal static partial class Why {
         if (pair.Length == 1 && !int.TryParse(index, out _) && index.Length != 0) {
             var layout = world.Layout(block.Layout);
             var field = layout.Root.Fields.FirstOrDefault(f => f.Name == index);
-            if (field?.Type is HandleType h && h.Pool == prefix[(prefix.IndexOf('.') + 1)..])
+            if (field?.Type is HandleType h && h.Pool == prefix[(prefix.LastIndexOf('.') + 1)..])
                 return new(pool, offset, 0, Handle: (int)block.Offset + layout.Locate(field.Key).Offset);
         }
         if (!int.TryParse(pair[0], out var place) || (uint)place >= pool.Capacity)

@@ -54,9 +54,11 @@ retiring the slot at `0xFFFFFFFF`.
 
 A live handle `(i, g, n)` names the occupied slot `i` of generation `g ≠ 0`
 in the pool of number `n`. `(0, 0, 0)` is null. A pool gets its number when it begins: the first four bytes of
-`SHA-256("puck.population.v1" ‖ 0 ‖ str instance ‖ str field ‖ u64 tick)`, with the oldest key of its module instance and
-the tick whose plan brought it, 0 at genesis. A migration carries the number over with the pool. So instances of one
-module tell their members apart, and one that was taken out and comes back is another. In examples the number is 0. The pool can be one of another
+`SHA-256("puck.population.v1" ‖ 0 ‖ str instance ‖ way ‖ u64 tick)`, with the oldest key of its module instance and
+the tick whose plan brought it, 0 at genesis. `way` leads from the state to the pool: `str key` for a member and
+`u32 index` for an element, so `camps[3].army` has another number than `camps[4].army`. A migration carries the number over with the pool. So instances of one
+module tell their members apart, and one that was taken out and comes back is another. In examples the pools of a state
+are numbered from 0 on. The pool can be one of another
 block of the same world. Worlds exchange no handles: [a name](lang.md#populations) means nothing in another world.
 
 Growth zero-extends the pool. [Migration](plan.md#6-migration-programs)
