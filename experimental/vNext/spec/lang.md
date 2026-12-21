@@ -664,7 +664,20 @@ is a view of a row where the elements are single values.
 
 A constant table may leave its count to its list, and other constants can take
 it from there: `const rails: [Rail] = [...]`, then `const arms = length(rails)`.
-Such a length reads like the number written out.
+Such a length reads like the number written out. A table that is not exported may
+leave out its type too, which its first element then says: `const all = [3, 5, 9]` is
+an `[i32; 3]`.
+
+A constant holds text, alone or as a member: `const greeting = "hello"`, and
+`struct Keyword { text: [u8] role: Role }` with `const keywords = [Keyword(text = "let", role = .local), ...]`.
+The texts of a table lie once in the module, each row holding where its own begins and how long it is, so that
+`keywords[i].text` is a view and nothing has an address before the program runs. A table of numbers is read as a view
+of them, as in `w == greeting`.
+
+Two views of the same element type are equal if they have as many elements and the same bytes: `keywords[i].text == w`.
+Their elements may not have gaps, floating-point numbers or views, as for whole arrays (`T011`). A loop over a table
+that leaves at the first row whose text is one that it was given starts at that row, found by its first eight bytes and
+its length, so that it costs as much for 70 rows as for one.
 
 Constants can call local simulation functions and imports whose
 [bodies travel](plan.md#1-products-and-their-keys). Each call allows
