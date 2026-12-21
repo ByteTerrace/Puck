@@ -31,7 +31,10 @@ Node plans set `cpu`, `gpu`, `bake`, needs and `targets` to zero. An entry’s
 **Tick time.** The plan uses the [longest estimate](../bootstrap/Compiler/Products/Cost.cs),
 including rare paths and full-width quotients. The usual estimate skips
 rare paths and uses typical quotient widths. Both follow plan bindings
-and the caller’s view length or iteration limit. A data-ended loop, such as
+and the caller’s view length or iteration limit. An unknown count is at most
+what the comparisons on the way to its loop leave it: after `n <= 8`, a loop to
+`n` turns at most 8 times. A loop that carries its exit test once for each way
+around is ended by those copies together. A data-ended loop, such as
 Stein’s loop in `Wholes.gcd`, has no iteration count without cases. The usual
 estimate charges one misprediction at its exit, and `puckc prices` prints the
 time per iteration (`a turn`) beside the call time. Foreign and indirect calls

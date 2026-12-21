@@ -223,12 +223,12 @@ usual(n: u64 in 64..=64) {
 }
 
 // Index of the first of the sorted `cells`, from `from` on, that does not precede `key`. Strides double and then halve,
-// so a cell near `from` is found in a few.
+// so a cell near `from` is found in a few. A view of cells holds fewer than 2^27, at 32 bytes or more each.
 fn reach(cells: [Cell], from: u64, key: i64x3) -> u64? {
   var low = from
   var high = from
   var stride: u64 = 1
-  while high < length(cells) bound 65 else { return none } {
+  while high < length(cells) bound 28 else { return none } {
     let c = cells[high] else { return none }
     if not before(a = c.key, b = key) { break }
     low = high + 1
@@ -236,7 +236,7 @@ fn reach(cells: [Cell], from: u64, key: i64x3) -> u64? {
     stride = sat(stride * 2)
   }
   high = min(high, length(cells))
-  while low < high bound 64 else { return none } {
+  while low < high bound 27 else { return none } {
     let middle = low + (high - low) / 2
     let c = cells[middle] else { return none }
     if before(a = c.key, b = key) { low = middle + 1 } else { high = middle }
@@ -269,7 +269,8 @@ fn retain(kept: &[Near], written: u32, c: Near) -> u32 {
     at = room - 1
   }
   // Shift farther entries right to open the insertion slot.
-  while at > 0 bound 4294967295 else { return written } {
+  for _ in 0..room bound 268435455 else { return written } {
+    if at == 0 { break }
     let p = kept[at - 1] else { return written }
     if p.squared < c.squared or (p.squared == c.squared and p.index < c.index) { break }
     kept[at] = p else { return written }
@@ -355,36 +356,39 @@ export fn query(
   let about = gather(cells = cells, center = center, near = near) else { return none }
   let seen = about.seen
   let available = about.available
-  var examined: u32 = 0
-  var written: u32 = 0
   if seen == 0 or length(found) == 0 {
-    return Work(lookups = about.lookups, examined = examined, available = available, written = written)
+    return Work(lookups = about.lookups, examined = 0, available = available, written = 0)
   }
-  var cursor = u32(ordinal % u64(seen))
+  var cursor: u32 in 0..27 = u32(ordinal % u64(seen))
   let r = u64(raw(radius))
   let turned = ordinal / u64(seen)
   for k in 0..seen { begins[k] = u32(turned % u64(max(near[k].count, 1))) }
-  // Each pass over the occupied cells inspects at least one point, so the loop finishes within 27 iterations per point.
-  while examined < budget and examined < available bound 4294967295 else { return none } {
-    let c = near[cursor] else { return none }
-    let done = taken[cursor] else { return none }
-    if done < c.count {
-      let begin = begins[cursor] else { return none }
-      // From `begin` on, and around past the cell's last.
-      let past = c.count - done
-      let offset = if begin < past then u64(begin) + u64(done) else u64(begin - past)
-      taken[cursor] = done + 1 else { return none }
-      let p = placed[u64(c.start) + offset] else { return none }
-      examined += 1
-      if p.index != excluded {
-        if let squared = within(a = origin, b = p.position, r = r) {
-          written = retain(kept = found, written = written, c = Near(index = p.index, squared = squared))
-        }
+  var written: u32 = 0
+  for looked in 0..budget bound 4294967295 else { return none } {
+    if looked == available { break }
+    var c = near[cursor]
+    var done = taken[cursor]
+    // On to the next cell that has points left: there is one while fewer than `available` are looked at.
+    for _ in 0..27 {
+      if done < c.count { break }
+      cursor = if cursor + 1 >= seen then 0 else cursor + 1
+      c = near[cursor]
+      done = taken[cursor]
+    }
+    let begin = begins[cursor]
+    // From `begin` on, and around past the cell's last.
+    let past = c.count - done else { return none }
+    let offset = if begin < past then u64(begin) + u64(done) else u64(begin - past)
+    taken[cursor] = done + 1 else { return none }
+    cursor = if cursor + 1 >= seen then 0 else cursor + 1
+    let p = placed[u64(c.start) + offset] else { return none }
+    if p.index != excluded {
+      if let squared = within(a = origin, b = p.position, r = r) {
+        written = retain(kept = found, written = written, c = Near(index = p.index, squared = squared))
       }
     }
-    cursor = if cursor + 1 == seen then 0 else cursor + 1
   }
-  return Work(lookups = about.lookups, examined = examined, available = available, written = written)
+  return Work(lookups = about.lookups, examined = min(budget, available), available = available, written = written)
 }
 
 every(

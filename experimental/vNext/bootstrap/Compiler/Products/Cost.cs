@@ -286,10 +286,13 @@ public sealed class Cost(MachineCode code, Core core) {
                 (jumps, falls, dropped) = (!Leaves(block.Jumps), !Leaves(block.Falls), true);
             }
             if (falls) {
-                Go(block.Falls, jumps ? here.Copy() : here);
+                var on = jumps ? here.Copy() : here;
+                if (last.IsConditional) on.At.Known.Learn(last.Opcode, false);
+                Go(block.Falls, on);
             }
             if (jumps) {
                 if (last.IsConditional) {
+                    here.At.Known.Learn(last.Opcode, true);
                     here.At.Taken();
                 }
                 Go(block.Jumps, here);
@@ -352,9 +355,8 @@ public sealed class Cost(MachineCode code, Core core) {
                 foreach (var w in left.Values) w.At.Missed();
             }
             if (turn == 2) {
-                var solved = tests.Where(t => Always(g, loop, t.Block)).Select(t => Pipeline.Saturated(2, Until(t, names, back.At.Known))).DefaultIfEmpty(ulong.MaxValue).Min();
-                turns = Math.Min(turns, solved);
-                var ended = !tests.Any(t => !t.Faults && (Counts(t, names, back.At.Known) || Always(g, loop, t.Block) && Until(t, names, back.At.Known) != ulong.MaxValue));
+                turns = Math.Min(turns, Pipeline.Saturated(2, Solved(g, loop, tests, names, back.At.Known)));
+                var ended = !tests.Any(t => !t.Faults && (Counts(t, names, back.At.Known) || Always(g, loop, [t.Block]) && Until(t, names, back.At.Known) != ulong.MaxValue));
                 if (!way.Longest && loop.Usual is { } counted) {
                     // Use the `usual` block's measured iteration count; data-dependent exits still pay a misprediction.
                     (turns, data) = (Math.Clamp((ulong)Math.Round(counted), 1, turns), ended);
@@ -396,9 +398,20 @@ public sealed class Cost(MachineCode code, Core core) {
         }
     }
 
-    /// <summary>True if <paramref name="block"/> dominates every latch of <paramref name="loop"/>.</summary>
-    static bool Always(Graph g, Loop loop, int block) {
-        var (seen, waiting) = (new HashSet<int> { block }, new Stack<int>([loop.Head]));
+    /// <summary>Iterations after the second until the exit tests end the loop, or <c>ulong.MaxValue</c> if they need not.</summary>
+    /// <remarks>A loop may carry its test once for each way around, so that no copy lies on every way: the soonest ending tests that every way meets one of end it
+    /// together, by the last of them.</remarks>
+    static ulong Solved(Graph g, Loop loop, List<Test> tests, Dictionary<long, (long Cell, Past First)> names, Known after) {
+        var met = new HashSet<int>();
+        foreach (var (block, until) in tests.Select(t => (t.Block, Until: Until(t, names, after))).Where(t => t.Until != ulong.MaxValue).OrderBy(t => t.Until)) {
+            if (met.Add(block) && Always(g, loop, met)) return until;
+        }
+        return ulong.MaxValue;
+    }
+
+    /// <summary>True if every way around <paramref name="loop"/> passes one of <paramref name="blocks"/>.</summary>
+    static bool Always(Graph g, Loop loop, HashSet<int> blocks) {
+        var (seen, waiting) = (new HashSet<int>(blocks), new Stack<int>([loop.Head]));
         while (waiting.TryPop(out var at)) {
             if (!loop.Blocks.Contains(at) || !seen.Add(at)) {
                 continue;
@@ -423,10 +436,17 @@ public sealed class Cost(MachineCode code, Core core) {
         // Map each operand to (value at iteration 2, step per iteration; 0 if invariant).
         (Past First, long Step)? Side(Past p) => !names.TryGetValue(p.Of, out var n) ? (p, 0)
             : after.Cell(n.Cell) is { } next && next.Of == p.Of ? (n.First with { By = n.First.By + p.By }, next.By) : null;
-        if (Side(test.Compared.Left) is not var (left, up) || Side(test.Compared.Right) is not var (right, down) || left.Of != right.Of) {
+        if (Side(test.Compared.Left) is not var (left, up) || Side(test.Compared.Right) is not var (right, down)) {
             return ulong.MaxValue;
         }
-        var (apart, step) = (left.By - right.By, up - down);
+        var step = up - down;
+        // A side known only by its limit is as far from the other as it can be: at the limit if the sides close in on each other from there, else at zero.
+        if (left.Of != right.Of) {
+            if (right.IsNumber && after.Limit(left.Of) is { } most) left = left.By + (step < 0 ? most : 0);
+            else if (left.IsNumber && after.Limit(right.Of) is { } other) right = right.By + (step > 0 ? other : 0);
+            else return ulong.MaxValue;
+        }
+        var apart = left.By - right.By;
         bool Ends(long turn) => (test.Compared with { Left = new(1, apart + turn * step), Right = new(1, 0) }).Holds(test.Opcode) == test.Leaves;
         if (Ends(0)) {
             return 0;
