@@ -281,12 +281,12 @@ static class WitnessLaws {
             // What is left of a number once a name is taken from it, and names held against it: `taken <= 9 - v` bounds `v + taken`.
             var full = rng.Next(-5, 30);
             string Left() => Any($"{full} - a", $"{full} - b", $"{full} - v", "room");
-            string Held() => $"{Any("a", "b", "v", "z")} {Any("<", "<=", ">", ">=", "==")} {Left()}";
+            string Held() => $"{Any("a", "b", "v", "z", "copy")} {Any("<", "<=", ">", ">=", "==")} {Any(Left(), $"{rng.Next(-20, 20)}")}";
             string Room() => $"{Any("v + z", "z + v", "a + z", "b + z", "a + b", "v + a", "b + v", $"{full} - v - z", $"{full} - (room - z)", $"{full} - a - b", "room - z")}{Any("", " + 1")}";
             string[] rests = [$"m % {wide}", "x", $"i64(m % {wide})"];
             string Asked() => rng.Next(3) == 0 ? Held() : rng.Next(2) == 0 ? $"{Any(sums)}{Any("", " + 1", " - 2")} {Any("<", "<=", ">", ">=", "==", "!=")} {rng.Next(-30, 60)}" : $"{Any(rests)} {Any("<", "<=", ">", ">=", "==", "!=")} {rng.Next(0, wide + 1)}";
-            var lines = new List<string> { "var v = c", $"let room = {full} - v", "let z = min(room, a)", $"let x = m % {wide}", $"let y = m / {wide}" };
-            string Reads(int k) => $"let s{k} = {Any(sums)}{Any("", " + 1", " - 3")} let r{k} = {Room()} let q{k} = {Room()} let m{k} = m let y{k} = y * {wide} + x let t{k} = table[{Any(Any(sums), "m", "m + 1", $"y * {wide} + x - 1")}] else {rng.Next(0, 9)} let d{k} = m - {rng.Next(1, 40)} else {rng.Next(0, 9)}";
+            var lines = new List<string> { "var v = c", $"let copy = v {Any("", "v = a ", "v = b ")}", $"let room = {full} - v", "let z = min(room, a)", $"let x = m % {wide}", $"let y = m / {wide}" };
+            string Reads(int k) => $"let s{k} = {Any(sums)}{Any("", " + 1", " - 3")} let r{k} = {Room()} let q{k} = {Room()} let w{k} = v + {rng.Next(3)} let m{k} = m let y{k} = y * {wide} + x let t{k} = table[{Any(Any(sums), "m", "m + 1", $"y * {wide} + x - 1")}] else {rng.Next(0, 9)} let d{k} = m - {rng.Next(1, 40)} else {rng.Next(0, 9)}";
             lines.Add($"if {Asked()}{Any("", $" and {Asked()}", $" or {Asked()}")} {{ {Reads(0)} {Any("", "v = a ", "v = b ")}{Reads(1)} }} {Any("", $"else {{ {Reads(2)} }}")}");
             lines.Add(Any("", $"if {Asked()} {{ return }}"));
             lines.Add(Reads(3));
