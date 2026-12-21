@@ -136,9 +136,12 @@ public sealed partial class Checker {
     /// <summary>The relations that a loop is tried with, and how deep the loop lies: each end of a turn takes out those that no longer hold.</summary>
     (List<(Term A, BigInteger More, Term B)> All, int Depth)? standing;
 
+    /// <summary>Where the assignments start that a trial of relations carried out.</summary>
+    readonly HashSet<int> carried = [];
+
     /// <summary>Takes out what no longer stands where a turn ends or the loop is left.</summary>
     void Stands() {
-        if (standing is var (all, depth) && loops == depth && !flow.Dead) all.RemoveAll(r => !flow.Proves(r.A, r.More, r.B));
+        if (standing is var (all, depth) && loops == depth && !flow.Dead) all.RemoveAll(r => !flow.Proves(r.A, r.More - (Plants.Has(Plants.RelationShort) ? 1 : 0), r.B));
     }
 
     /// <summary>The relations that a turn of the loop leaves standing, tried again without the others until none falls. What the names can be at all says some of them.</summary>
@@ -157,6 +160,12 @@ public sealed partial class Checker {
             trial.standing = (relations, loops + 1);
             trial.flow.Asked = relations;
             trial.Loop(body, result, [], 0);
+            // What was refused on trial was not carried out there, and says nothing of what it writes.
+            void Untried(Syntax s) {
+                if (s.Kind == SyntaxKind.Assign && s.Nodes.Count > 0 && !trial.carried.Contains(s.Span.Start) && Find(RootOf(s.Nodes[0]).Text) is { } v) relations.RemoveAll(r => r.A.Root == v || r.B.Root == v);
+                foreach (var n in s.Nodes) Untried(n);
+            }
+            Untried(body);
             if (relations.Count == before) break;
         }
         relations.ForEach(r => flow.Learn(r.A, r.More, r.B));

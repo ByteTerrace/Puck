@@ -81,6 +81,29 @@ static class ExtractionLaws {
 
     /// <summary>Programs with fixed expected outputs for <c>n = 0..=9</c>, or <see langword="null"/> if expected to fail checking.</summary>
     static readonly (string Text, Func<long, long>? Value)[] Fixed = [
+        // Facts: proved at the call, known in the body, proved at `return`, known after the call.
+        ("fn left(bag: u32, taken: u32) -> u32 where taken <= bag { return bag - taken } fn f(n: u32 in 0..=9) -> u32 { return left(bag = 9, taken = n) }", n => 9 - n),
+        ("fn left(bag: u32, taken: u32) -> u32 where taken <= bag and result + taken == bag { return bag - taken } fn f(n: u32 in 0..=9) -> u32 { return left(bag = n, taken = n) + left(bag = n + 1, taken = n) }", n => 1),
+        ("fn left(bag: u32, taken: u32) -> u32 where taken <= bag { return bag - taken } fn f(n: u32 in 0..=9) -> u32 { return left(bag = 8, taken = n) }", null),
+        ("fn left(bag: u32, taken: u32) -> u32 where taken < bag { return bag - taken - 1 } fn f(n: u32 in 0..=9) -> u32 { return left(bag = 9, taken = n) }", null),
+        ("fn left(bag: u32, taken: u32) -> u32 where taken < bag { return bag - taken - 1 } fn f(n: u32 in 0..=9) -> u32 { let a = left(bag = 5, taken = n) else { return 77 } return a }", n => n < 5 ? 4 - n : 77),
+        ("fn left(bag: u32, taken: u32) -> u32 where taken < bag { return bag - taken - 2 } fn f(n: u32 in 0..=9) -> u32 { return n }", null),
+        ("fn inner(v: [u8], start: u64, count: u64) -> u64 where start + count <= length(v) { return length(v[start..start + count]) } fn f(n: u32 in 0..=9) -> u64 { let v = stack([u8; 9]) return inner(v = v, start = n, count = 9 - n) }", n => 9 - n),
+        ("fn inner(v: [u8], start: u64, count: u64) -> u64 where start + count <= length(v) { return length(v[start..start + count]) } fn f(n: u32 in 0..=9) -> u64 { let v = stack([u8; 9]) return inner(v = v, start = n, count = 10 - n) }", null),
+        ("fn three(x: i32, y: i32, z: i32) -> i32 where x - y == 3 and z == y + 4 { return z - x } fn f(n: u32 in 0..=9) -> i32 { let k: i32 = n return three(x = k + 3, y = k, z = k + 4) }", n => 1),
+        ("fn some(n: u32) -> u32 where result < n { return clamp(n / 2) } fn f(n: u32 in 0..=9) -> u32 { return some(n = n) }", null),
+        ("fn some(n: u32 in 1..) -> u32 where result < n { return n / 2 } fn f(n: u32 in 0..=9) -> u32 { let at = some(n = n + 1) return n - at }", n => n - (n + 1) / 2),
+        ("fn some(n: u32) -> u32 where result < n + 1 { return n } fn f(n: u32 in 0..=9) -> u32 { return n - some(n = n) }", n => 0),
+        ("fn some(n: u32) -> u32 where result < n + 1 { return n + 1 } fn f(n: u32 in 0..=9) -> u32 { return n }", null),
+        ("fn at(v: [u8], n: u8) -> u64? where result < length(v) { for i in 0..length(v) bound 99 { if v[i] == n { return i } } return none } fn f(n: u32 in 0..=9) -> u8 { let v = stack([u8; 5]) for i in 0..5 { v[i] = i + 3 } let k = at(v = v[0..5], n = u8(n)) else { return 0 } return v[k] }", n => n is >= 3 and <= 7 ? n : 0),
+        ("fn no(n: u32 in 0..=3) where n > 5 { } fn f(n: u32 in 0..=9) -> u32 { return n }", null),
+        // Relations that one turn of a loop leaves standing hold in every turn, and after it; a middle lies below its upper end.
+        ("fn first(keys: [u8], key: u8) -> u64 where result <= length(keys) { var low: u64 = 0 var high = length(keys) while low < high bound 64 { let middle = low + (high - low) / 2 if keys[middle] < key { low = middle + 1 } else { high = middle } } return low } fn f(n: u32 in 0..=9) -> u64 { let v = stack([u8; 7]) for i in 0..7 { v[i] = i + 1 } return first(keys = v, key = u8(n)) }", n => n == 0 ? 0 : Math.Min(n - 1, 7)),
+        ("fn f(n: u32 in 0..=9) -> u32 { var low: u32 = 0 var high = n while low < high bound 64 { let middle = (low + high) / 2 if middle < 4 { low = middle + 1 } else { high = middle } } return high - low + low }", n => Math.Min(n, 4)),
+        ("fn f(n: u32 in 0..=9) -> u32 { var a: u32 = 0 var b = n for i in 0..3 { if b > 0 { b -= 1 } a += 1 } return b - a }", null),
+        ("fn f(n: u32 in 0..=9) -> u32 { var a = n var b = n for i in 0..3 { a = b b = b + 1 } return b - a }", n => 1),
+        ("fn f(n: u32 in 0..=9) -> u32 { var a = n var b = n while a < 20 bound 30 { b += 2 a += 1 if b > 15 { break } } return b - a }", n => { long a = n, b = n; while (a < 20) { b += 2; a++; if (b > 15) break; } return b - a; }),
+        ("fn f(n: u32 in 0..=9) -> u32 { var a = n var b = n while a < 20 bound 30 { a += 1 if b > 15 { break } b += 2 } return b - a }", null),
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 return wrap(if d < 0 then 1u32 else 2u32) }", n => n < 9 ? 1 : 2),
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 return wrap(d / 2) }", n => (long)((uint)(n - 9) / 2)),
         ("fn f(n: u32 in 0..=9) -> bool { let d = n - 9 let q = d return q < 0 }", n => n < 9 ? 1 : 0),

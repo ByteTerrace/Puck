@@ -644,7 +644,7 @@ public sealed partial class Checker {
                     return null;
                 }
                 turn = Flow.Either(turn, flow.Gains);
-                Stands();
+                if (s.Kind == SyntaxKind.Continue || !Plants.Has(Plants.BreakUnseen)) Stands();
                 flow.Dead = true;
                 return s.Kind == SyntaxKind.Break ? new Break() : new Continue();
             case SyntaxKind.Call: return CallStatement(s);
@@ -852,6 +852,10 @@ public sealed partial class Checker {
         if (p is { Leaf: 0, Lane: < 0, Count: 1, Root: { Mutable: false, Kind: VariableKind.Local } } && value.Type.Scalar is { IsInt: true, IsVector: false }) {
             derived[p.Root] = value;
         }
+        if (Linear(value) is var (itself, by) && itself.Root == p.Root && TermOf(new Read(p)) == itself) {
+            flow.Move(p, itself, by, value.Range);
+            return;
+        }
         flow.Become(p, value.Range);
         Learn(new Read(p), 0, value);
         Learn(value, 0, new Read(p));
@@ -910,6 +914,7 @@ public sealed partial class Checker {
         var outer = (compound, reached, summing);
         (compound, summing) = (s.Compound is null ? null : s, false);
         var made = Assigned(s);
+        if (standing is not null && made is not null) carried.Add(s.Span.Start);
         (compound, reached, summing) = outer;
         return made;
     }
@@ -1578,10 +1583,10 @@ public sealed partial class Checker {
             flow.Learn(new Term(counter, -block), block * (1 - extra), new Term(stop, -block));
         }
         var turns = BigInteger.Clamp(trips, 0, bound);
-        Still(body, result, relations);
-        relations.ForEach(r => before.Learn(r.A, r.More, r.B));
         var gained = Gains(body, result, all);
         Reach(flow, all, gained, BigInteger.Max(0, turns - 1));
+        Still(body, result, relations);
+        relations.ForEach(r => before.Learn(r.A, r.More, r.B));
         // An integer accumulator gaining at most 1 per iteration keeps its offset relative to the loop counter.
         var paced = all.Where(a => a.Of.Type.Pir is { IsInt: true, IsVector: false } && gained.TryGetValue(KeyOf(a.Of), out var gain) && gain.High <= 1 && !a.Start.IsEmpty).ToList();
         paced.ForEach(a => flow.Learn(new Term(a.Of.Root, a.Of.Leaf), first.Range.Low - a.Start.High, new Term(counter, 0)));
@@ -1609,7 +1614,6 @@ public sealed partial class Checker {
         var all = Accumulators(body, s.Nodes[0]);
         var relations = Relations(body, s.Nodes[0]);
         Havoc(body);
-        Still(body, result, relations, s.Nodes[0]);
         var bound = 0L;
         if (s.Nodes[1].Text == "unbounded") {
             const string why = "it can wait indefinitely in an unbounded loop";
@@ -1626,6 +1630,7 @@ public sealed partial class Checker {
         }
         var gained = bound == 0 ? [] : Gains(body, result, all, s.Nodes[0]);
         Reach(flow, all, gained, bound);
+        Still(body, result, relations, s.Nodes[0]);
         var condition = Fit(s.Nodes[0], Ty.Bool);
         Doubt(s.Nodes[0]);
         var before = flow;

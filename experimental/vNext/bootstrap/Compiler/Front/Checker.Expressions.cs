@@ -2385,8 +2385,9 @@ public sealed partial class Checker {
             exact = exact.Meet(new(from.Range.Low, to.Range.High - less));
         }
         if (op == Arith.Sub) exact = exact.Meet(Apart(a, b));
-        if (flow.KnowsSums && op is Arith.Add or Arith.Sub or Arith.Mul && !type.Type.IsVector && Terms(new Operate(type, op, Mode.Proved, a, b)) is ({ Length: > 0 } names, var plus)) {
-            var said = flow.Total(Sum.Of(names));
+        if (op is Arith.Add or Arith.Sub or Arith.Mul && !type.Type.IsVector && Terms(new Operate(type, op, Mode.Proved, a, b)) is ({ Length: > 0 } names, var plus) && Sum.Of(names) is var sum
+            && (flow.KnowsSums || sum.Names.Count < names.Length)) {
+            var said = flow.Total(sum);
             exact = exact.Meet(new(said.Low + plus, said.High + plus));
         }
         if (op == Arith.Sub && !t.IsSigned && !type.Type.IsVector) {
@@ -2693,6 +2694,7 @@ public sealed partial class Checker {
     /// <c>(low + high) / 2</c>, where <c>low &lt;= high</c> is proved. It is below the upper end where <c>low &lt; high</c> and the way is parted at all.
     /// </summary>
     (Expr Low, Expr High, int Less)? Middle(Expr e) {
+        while (Unled(e) is Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type: Ty.Plain { IsWhole: true } } c && c.A.Range.Within(Range.Of(c.Type.Pir!))) e = c.A;
         static (Expr Of, bool Parts)? Part(Expr e) => Unled(e) switch {
             Operate { Op: Arith.Div, B: var k } d when Unled(k) is Literal { Range.Low: { Sign: > 0 } by } => (d.A, by > 1),
             Operate { Op: Arith.Shr, B: var k } d when Unled(k) is Literal { Range.Low: { Sign: >= 0 } by } => (d.A, by > 0),

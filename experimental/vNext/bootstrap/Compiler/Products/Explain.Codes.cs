@@ -1035,6 +1035,20 @@ public static partial class Explain {
               }
             }
             """),
+        new("R020", "A call must satisfy what the function's `where` asks, and a `return` what it says of `result`.",
+            """
+            module Purse
+            fn left(bag: u32, taken: u32) -> u32 where taken <= bag { return bag - taken }
+            fn after(bag: u32, asked: u32) -> u32 { return left(bag = bag, taken = asked) }
+            """,
+            """
+            module Purse
+            fn left(bag: u32, taken: u32) -> u32 where taken <= bag { return bag - taken }
+            fn after(bag: u32, asked: u32) -> u32 {
+              if asked <= bag { return left(bag = bag, taken = asked) }
+              return 0
+            }
+            """),
         new("S001", "The parser expected one token and found another.",
             """
             module Lift
@@ -1588,6 +1602,15 @@ public static partial class Explain {
             """
             module Meet
             export fn met(a: fixed64x2, b: fixed64x2) -> bool { return a == b }
+            """),
+        new("T047", "A `where` that says facts compares sums of names and numbers; `where T in ...` limits a type.",
+            """
+            module Fields
+            fn row(wide: u32, tall: u32, y: u32) -> u32 where wide * tall < 4096 { return y }
+            """,
+            """
+            module Fields
+            fn row(wide: u32, tall: u32, y: u32) -> u32 where y < tall { return y }
             """),
         new("W001", "A world or node states its tick rate with `rate`.",
             """

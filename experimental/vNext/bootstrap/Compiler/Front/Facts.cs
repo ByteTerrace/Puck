@@ -88,10 +88,17 @@ sealed partial class Flow {
             most = known ? BigInteger.Min(most, -apart) : Range.Any.Low;
         }
         if (steps == 0) return most;
-        foreach (var (known, at) in sums.Concat(facts.Where(f => f.Key.A.Root is not null && f.Key.B.Root is not null).Select(f => new KeyValuePair<Sum, BigInteger>(Sum.Of(f.Key.A) - Sum.Of(f.Key.B), -f.Value)))) {
-            if (!known.Names.Any(n => of.Names.TryGetValue(n.Key, out var times) && times == n.Value)) continue;
+        void Beside(Sum known, BigInteger at, int left) {
+            if (!known.Names.Any(n => of.Names.TryGetValue(n.Key, out var times) && times == n.Value)) return;
             var rest = of - known;
-            if (rest.Names.Count <= of.Names.Count) most = BigInteger.Min(most, at + Most(rest, steps - 1));
+            if (rest.Names.Count <= left) most = BigInteger.Min(most, at + Most(rest, steps - 1));
+        }
+        foreach (var (known, at) in sums) Beside(known, at, of.Names.Count);
+        // Between two names the pairs have said all above. Of a longer sum, a pair may put one name in the place of another once, and later only take one away.
+        if (of.Names.Count > 2) {
+            foreach (var (pair, at) in facts) {
+                if (pair.A.Root is not null && pair.B.Root is not null) Beside(Sum.Of(pair.A) - Sum.Of(pair.B), -at, steps == MostSteps ? of.Names.Count : of.Names.Count - 1);
+            }
         }
         return most;
     }
@@ -153,6 +160,14 @@ sealed partial class Flow {
         foreach (var under in gone.Where(f => f.Key.A.Root is not null && !Is(f.Key.A))) {
             foreach (var over in gone.Where(f => f.Key.A == under.Key.B && f.Key.B.Root is not null && !Is(f.Key.B))) Learn(under.Key.A, under.Value + over.Value, over.Key.B);
         }
+    }
+
+    /// <summary>A number is added to a name: what is known of it beside others moves along, as `a + 1 &lt;= b` of `a &lt;= b` after `b += 1`.</summary>
+    public void Move(Place p, Term name, BigInteger by, Range now) {
+        var (pairs, whole) = (facts.Where(f => f.Key.A == name || f.Key.B == name).ToList(), sums.Where(s => s.Key.Names.ContainsKey(name)).ToList());
+        Become(p, now);
+        foreach (var (k, more) in pairs) Learn(k.A, more + (k.B == name ? by : -by), k.B);
+        foreach (var (k, most) in whole) Know(k, most + k.Names[name] * by);
     }
 
     /// <summary>

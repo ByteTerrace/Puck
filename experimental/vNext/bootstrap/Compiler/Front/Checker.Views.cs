@@ -301,8 +301,8 @@ public sealed partial class Checker {
         var (a, b) = (o.A.Range, o.B.Range);
         return o.Op switch {
             Arith.Min => [.. all, .. Over(o.A), .. Over(o.B)],
-            Arith.Div when a.Low >= 0 && b.Low >= 1 => [.. all, .. Over(o.A)],
-            Arith.Shr when a.Low >= 0 => [.. all, .. Over(o.A), .. Scaled(o)],
+            Arith.Div when a.Low >= 0 && b.Low >= 1 => [.. all, .. Less(o.A, a.Low >= 1 && b.Low >= 2 ? 1 : 0)],  // A part of 1 or more is less than the whole.
+            Arith.Shr when a.Low >= 0 => [.. all, .. Less(o.A, a.Low >= 1 && b.Low >= 1 ? 1 : 0), .. Scaled(o)],
             Arith.Rem when b.Low >= 1 => [.. all, .. Less(o.B, 1), .. a.Low >= 0 ? Over(o.A) : []],
             Arith.And => [.. all, .. a.Low >= 0 ? Over(o.A) : [], .. b.Low >= 0 ? Over(o.B) : []],
             Arith.Sub when o.Mode == Mode.Proved && b.Low >= 0 => [.. all, .. Less(o.A, b.Low)],
@@ -339,7 +339,9 @@ public sealed partial class Checker {
         if (Middle(a) is var (_, high, less) && Proves(high, k - less, b) || Middle(b) is var (low, _, _) && Proves(a, k, low)) {
             return true;
         }
-        if (flow.KnowsSums && Terms(a) is var (few, plus) && Terms(b) is var (more, added) && flow.Total(Sum.Of([.. few, .. more.Select(n => (n.Of, -n.Times))])).High + plus + k <= added) {
+        // Names that stand on both sides fall out, as in `bag - taken + taken <= bag`.
+        if (Terms(a) is var (few, plus) && Terms(b) is var (more, added) && Sum.Of([.. few, .. more.Select(n => (n.Of, -n.Times))]) is var sum
+            && (flow.KnowsSums || sum.Names.Count < few.Length + more.Length) && flow.Total(sum).High + plus + k <= added) {
             return true;
         }
         return Under(b).Any(u => (Linear(u.At) ?? (default, u.At.Range.Low)) is var (y, q)

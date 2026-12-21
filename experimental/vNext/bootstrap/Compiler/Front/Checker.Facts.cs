@@ -61,7 +61,7 @@ public sealed partial class Checker {
         int IndexOf(Variable v) => Enumerable.Range(0, names.Count).First(i => names[i] == v);
     }
 
-    void NoFact(Syntax s, Message said) => Error("T046", s.Span, said, Stand(s.Span, "true"));
+    void NoFact(Syntax s, Message said) => Error("T047", s.Span, said, Stand(s.Span, "true"));
 
     /// <summary>Reads what a function says of its parameters and its result.</summary>
     void FactsOf(FunctionSymbol f) {
@@ -69,11 +69,11 @@ public sealed partial class Checker {
         if (clauses.Count == 0) return;
         var result = f.Result == Ty.None ? null : new Variable(ResultName, f.Result is Ty.Maybe m ? m.Of : f.Result, VariableKind.Local, f.Syntax.Span);
         if (f.Parameters.FirstOrDefault(p => p.Name == ResultName) is { } taken && result is not null) {
-            Error("T046", taken.Span, new($"A parameter cannot be named `{ResultName}` beside a `where` that says facts") { Note = $"There `{ResultName}` is what the function returns." }, Stand(taken.Span, "given"));
+            Error("T047", taken.Span, new($"A parameter cannot be named `{ResultName}` beside a `where` that says facts") { Note = $"There `{ResultName}` is what the function returns." }, Stand(taken.Span, "given"));
             return;
         }
         if (f.Asker is not null || f.Inbound != Convention.Puck) {
-            Error("T046", clauses[0].Span, new($"{FunctionSymbol.Said(f.Name)} is called from outside, where nothing can prove a fact") { Help = "Check its arguments in the body." }, Stand(clauses[0].Span, ""));
+            Error("T047", clauses[0].Span, new($"{FunctionSymbol.Said(f.Name)} is called from outside, where nothing can prove a fact") { Help = "Check its arguments in the body." }, Stand(clauses[0].Span, ""));
             return;
         }
         var facts = Declared(clauses, f.Parameters, result);
@@ -84,7 +84,7 @@ public sealed partial class Checker {
         var never = f.Parameters.Any(p => Enumerable.Range(0, p.Type.Leaves.Count()).Any(leaf => PlaceIn(p.Type, leaf) is Ty.Plain { IsWhole: true, Type.IsVector: false } t && flow.Of(new Place(p, leaf, 1, -1, t)).IsEmpty));
         flow = outer;
         if (never) {
-            Error("T046", clauses[0].Span, new($"No arguments of {FunctionSymbol.Said(f.Name)} satisfy its `where`") { Help = "Compare it with the ranges of the parameters." }, Stand(clauses[0].Span, ""));
+            Error("T047", clauses[0].Span, new($"No arguments of {FunctionSymbol.Said(f.Name)} satisfy its `where`") { Help = "Compare it with the ranges of the parameters." }, Stand(clauses[0].Span, ""));
             return;
         }
         f.Facts = f.Facts.Concat(facts).ToArray();
