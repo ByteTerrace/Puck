@@ -218,18 +218,25 @@ public abstract record Ty {
 
     /// <summary>Returns facts about values of the types <paramref name="of"/> and a result with <paramref name="with"/> for the type left open: what they name may be another of the numbers that hold a value.</summary>
     internal static Seq<Fact> Closed(Seq<Fact> facts, IReadOnlyList<Ty> of, Ty result, Ty with) {
-        return facts.Select(f => f with { Names = f.Names.Select(n => n with { Leaf = Leaf(n.Of < 0 ? result : of[n.Of], n.Leaf) }).ToArray() }).ToArray();
+        return facts.Select(f => f with { Names = f.Names.Select(n => n with { Leaf = LeafIn(n.Of < 0 ? result : of[n.Of], with, n.Leaf) }).ToArray() }).ToArray();
+    }
 
-        int Leaf(Ty type, int leaf) {
-            if (!type.IsOpen || type is View or Ref) return leaf;
-            if (type is Maybe m) return Leaf(m.Of, leaf);
-            var before = 0;
-            foreach (var member in type is Record r ? r.Members : Seq<Member>.Empty) {
-                var many = member.Type.Leaves.Count();
-                if (leaf < many) return before + Leaf(member.Type, leaf);
-                (leaf, before) = (leaf - many, before + member.Type.Closed(with).Leaves.Count());
+    /// <summary>Which of the values that hold a <paramref name="type"/> value number <paramref name="leaf"/> is once <paramref name="with"/> stands for the type left open.</summary>
+    internal static int LeafIn(Ty type, Ty with, int leaf) {
+        switch (type) {
+            case { IsOpen: false } or View or Ref: return leaf;
+            case Open: return leaf == 0 ? 0 : with.Leaves.Count() + leaf - 1;
+            case Maybe m: return LeafIn(m.Of, with, leaf);
+            case Record r: {
+                var before = 0;
+                foreach (var member in r.Members) {
+                    var many = member.Type.Leaves.Count();
+                    if (leaf < many) return before + LeafIn(member.Type, with, leaf);
+                    (leaf, before) = (leaf - many, before + member.Type.Closed(with).Leaves.Count());
+                }
+                return before + leaf;
             }
-            return before + leaf;
+            default: throw new InvalidOperationException($"No values hold `{type}`");
         }
     }
 
