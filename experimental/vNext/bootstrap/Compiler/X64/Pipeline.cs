@@ -212,7 +212,8 @@ public sealed class Pipeline {
     }
 
     void Start(int counts) {
-        // An instruction's operations all go in one cycle, so one of two does not straddle: 2 xchg with 3 movs take the Deck 1.25 cycles, not 1.2.
+        // An instruction's operations all go in one cycle. That is inferred, not measured by itself: 2 xchg with 3 movs take the Deck 1.25 cycles,
+        // where either limit alone allows 1.2.
         var (one, width) = (Math.Min(counts, 1), Core.Operations);
         if (started + one > Core.Dispatch || filled + counts > width) {
             Next(now + (counts > width ? counts / width : 1), 0);
