@@ -70,6 +70,10 @@ and a loop that no case reached turns once.
 kept a call, so that each function it reaches runs as its own body, for the low
 end on Zen 2 or with `--upper` the upper end on Zen 4: the gap is what weaving
 the functions together gives.
+`puckc ask Module.function --code` prints a standard function's machine code for
+the baseline target (Zen 2) with per-instruction latency, µops, per-statement
+usual cycles, and recorded world call rates; `--upper` compiles standalone for
+the upper target (Zen 4) and estimates timing on Zen 4.
 
 **Call records.** Each world’s calls to standard functions are recorded in
 `spec/records/<world>.txt`, in parts that state how they were made. The

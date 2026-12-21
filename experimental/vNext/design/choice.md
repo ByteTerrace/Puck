@@ -1,5 +1,7 @@
 # Agreement between worlds
 
+**This page ends when** replicas and crossings are specified in [`spec/input.md`](../spec/input.md) and implemented in `src/node/`.
+
 The local node has no replicas or crossings. These decisions govern
 agreement between machines.
 
