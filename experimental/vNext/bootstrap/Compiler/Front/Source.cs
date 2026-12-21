@@ -36,6 +36,7 @@ public sealed class Source : IEquatable<Source> {
     public string Path { get; }
     /// <summary>Gets whether this file is a standard-library module under <c>src/std</c>.</summary>
     public bool Standard { get; init; }
+    internal Source WithText(string text) => text == Text ? this : new Source(Path, text) { Standard = Standard };
     public string Text { get; }
     public string Slice(Span s) => Text[s.Start..s.End];
 

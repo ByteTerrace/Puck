@@ -245,7 +245,7 @@ public sealed class Session(Shelf? shelf = null) {
 
             // What the edits may claim: a new syntax error leaves a placeholder, any other new message a suggestion. So does `refused` if it stays.
             Trust Left(Source source, List<Diagnostic> fixes, Diagnostic? refused = null) {
-                var now = new Source(source.Path, Diagnostics.Apply(source, fixes.Select(d => d with { Fix = [.. d.Fix.Select(e => e with { Trust = Trust.Fix })] }), false));
+                var now = source.WithText(Diagnostics.Apply(source, fixes.Select(d => d with { Fix = [.. d.Fix.Select(e => e with { Trust = Trust.Fix })] }), false));
                 var (d, beside, unused) = (new Diagnostics(), new Diagnostics(), new Stages());
                 var tree = Parser.Parse(now, d);
                 if (New(d)) {

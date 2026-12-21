@@ -312,7 +312,7 @@ public static class Program {
         }
         // Re-check until fixed point or round limit because one fix can expose another.
         for (var round = 0; round < 20 && result.Said.Count > 0; round++) {
-            var next = sources.Select(s => new Source(s.Path, Diagnostics.Apply(s, result.Said, false))).ToList();
+            var next = sources.Select(s => s.WithText(Diagnostics.Apply(s, result.Said, false))).ToList();
             if (next.Zip(sources).All(p => p.First.Text == p.Second.Text)) {
                 break;
             }
