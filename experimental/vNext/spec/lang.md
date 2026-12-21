@@ -201,8 +201,17 @@ facts survive. An empty range makes a path unreachable and proves everything the
 - Comparing `a - b` or `abs(a - b)` for two names bounds both `a - b`
   and `b - a`. The bound holds for vectors once proved for each lane.
 
+- A comparison of a sum of names, each times a constant, holds for the same
+  sum in the same order wherever it stands, with any constant added.
+  `y * 16 + x + 1 < 256` proves `v[y * 16 + x + 1]`, until a name changes.
+- For `n` never negative and a constant `k`, a comparison of `n % k` also
+  bounds `n`: with `i in 0..256`, `i % 16 < 15` gives `i <= 254`.
+- What is learned of a `let` that cannot change is learned of the names it
+  was made from, if they cannot change either.
+
 **Writes.** Assignment cancels prior facts about a name. Repeated reads
-of a number in memory written the same way (`own.coins`, `v[i]`) count
+of a number in memory written the same way (`own.coins`, `v[i]`,
+`v[y * 16 + x]`) count
 as one name until a store to that place or through another reference or
 view, a call with a writable argument, or a change to `i`. Writing another
 member preserves the facts. Raw modules know nothing about repeated reads
@@ -525,7 +534,8 @@ with a body. Match scalar arguments and results exactly. See [ABI §2](abi.md).
 ## 6. Arrays and references
 
 State arrays `[T; N]` can nest and hold structs. Arrays and structs
-containing them stay in place.
+containing them stay in place. A map is an array of rows, `[[u8; wide]; tall]`,
+read as `map[y][x]`. See [a map](author.md#a-map).
 
 - Use member defaults, otherwise zero. Ranges excluding zero need a
   valid default. Constructors may omit defaulted members. State may
@@ -705,8 +715,10 @@ Lanes of a vector still require proof, except inside `sum`.
   The default is `none`. Assign a value or `none` and test with `== none`.
 - `if let x = v[i]` binds only on success and permits an `else` block.
   Stored optional values and calls returning them work likewise.
-  In a binding, assignment or return, `find(k = a) else find(k = b) else 0`
-  tries each alternative only if the preceding one gave no value.
+- In a binding, assignment or return, `a else b` gives `b` where a check of
+  `a` fails that a block would guard: `map[y][x - 1] else 0`,
+  `coins - price else 0`, `find(k = a) else find(k = b) else 0`. Each is
+  worked out only if the one before it gave no value.
 
 ### Proofs and lifetimes
 

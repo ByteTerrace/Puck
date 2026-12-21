@@ -86,6 +86,10 @@ static class ExtractionLaws {
         ("fn f(n: u32 in 0..=9, w: u64) -> u64 { let e = n + w return wrap(e) }", null),
         ("fn f(n: u32 in 0..=9) -> bool { var m = n let d = m - 9 m = 0 return d < 0 }", n => n < 9 ? 1 : 0),
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 else { return 7 } return wrap(d) }", null),
+        // A value after `else`: outside a table on either side, a difference below zero, and one after another.
+        ("const t: [u8; 4] = [5, 6, 7, 8] fn f(n: u32 in 0..=9) -> u32 { let v = t[n - 3] else 90 return u32(v) }", n => n is >= 3 and < 7 ? n + 2 : 90),
+        ("fn f(n: u32 in 0..=9) -> u32 { return n - 4 else 90 }", n => n >= 4 ? n - 4 : 90),
+        ("const t: [u8; 4] = [5, 6, 7, 8] fn f(n: u32 in 0..=9) -> u32 { let v = t[n] else t[n - 5] else 90 return u32(v) }", n => n < 4 ? n + 5 : n is >= 5 and < 9 ? n : 90),
         // A constant part that overflows the operand type (`32 - 72` in `u32`) is exact in the whole, which is proved to fit.
         ("fn f(n: u32 in 0..=9) -> u32 { let split = (n + 17) * (n - (32 - 72)) let t: u32 = split return t }", n => (n + 17) * (n + 40)),
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - (30 - 32) - 4 let t: u32 = d else { return 7 } return t }", n => n < 2 ? 7 : n - 2),

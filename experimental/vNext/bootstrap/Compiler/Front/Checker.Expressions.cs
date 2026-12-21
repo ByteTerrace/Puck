@@ -25,7 +25,7 @@ sealed partial class Flow {
             f.facts.Add(k, v);
         }
         f.assigned.UnionWith(assigned);
-        f.places = new(places);
+        (f.places, f.sums) = (new(places), new(sums));
         (f.Gains, f.Changed) = (Gains, Changed);
         return f;
     }
@@ -90,6 +90,7 @@ sealed partial class Flow {
         }
         f.assigned.UnionWith(a.assigned.Intersect(b.assigned));
         (f.Gains, f.Changed) = (Either(a.Gains, b.Gains), a.Changed);
+        f.sums = a.sums.Where(s => b.sums.ContainsKey(s.Key)).ToDictionary(s => s.Key, s => s.Value.Join(b.sums[s.Key]));
         f.places = new(a.places.Where(p => b.places.TryGetValue(p.Key, out var other) && other == p.Value));
         return f;
     }
@@ -1239,6 +1240,9 @@ public sealed partial class Checker {
             return Bad("T001", s.Nodes[1].Span, new($"Index expects an integer, but found `{at.Type}`"), at.Type is Ty.Enum e ? Convert(s.Nodes[1].Span, e, e.Number, s.Nodes[1].Text) : Stand(s.Nodes[1].Span, "0"));
         }
         var last = count - 1;
+        if (failing is not null && !at.Range.Meet(new(0, last)).IsEmpty) {
+            return Within(at, new Range(0, last));
+        }
         if (!at.Range.Within(new Range(0, last))) {
             var text = s.Nodes[1].Text;
             return Bad("R005", s.Nodes[1].Span, at.Range.Low > last || at.Range.High < 0
@@ -2260,6 +2264,9 @@ public sealed partial class Checker {
         // A point between two, `low + (high - low) / k` for a whole k >= 1 where low <= high, lies between them, as a binary search's midpoint does.
         if (op == Arith.Add && FactsPlant.Value != 3 && (Midway(a, b) ?? Midway(b, a)) is { } between) exact = exact.Meet(between);
         if (op == Arith.Sub) exact = exact.Meet(Apart(a, b));
+        if (flow.KnowsSums && op is Arith.Add or Arith.Sub or Arith.Mul && !type.Type.IsVector && Terms(new Operate(type, op, Mode.Proved, a, b)) is ({ Length: > 1 } names, var plus) && flow.Sum(names) is { } said) {
+            exact = exact.Meet(new(said.Low + plus, said.High + plus));
+        }
         if (op == Arith.Sub && !t.IsSigned && !type.Type.IsVector) {
             if (exact is { Low.Sign: < 0, High.Sign: >= 0 } && Proves(b, 0, a)) exact = exact with { Low = 0 };
             if (exact is { Low.Sign: 0, High.Sign: > 0 } && Proves(b, 1, a)) exact = exact with { Low = 1 };
@@ -2409,6 +2416,10 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         var (l, r) = (s.Nodes[0], s.Nodes[1]);
+        // A call or a stored value gives `none` by itself; an index or arithmetic has checks that fail, as before a block.
+        if (where != Where.Shader && Alternatives(s) is var all && all.SkipLast(1).Any(a => a.Kind is SyntaxKind.Binary or SyntaxKind.Unary || a.Holds(SyntaxKind.Element))) {
+            return Rather(s, all, 0, want);
+        }
         var first = Opened(BindPlace(l, want));
         if (first is Sampled { Place: { Type: Ty.Enum { Optional: true } optional } at } asked) {
             var inside = ShownAt(l.Span, l.Span, Inside(at, optional.Some));
@@ -2441,6 +2452,78 @@ public sealed partial class Checker {
         var chosen = new Choose(maybe.Of, there, value, other);
         return After(store, maybe.Of.Pir is null ? chosen : chosen with { Range = value.Range.Join(other.Range) });
     }
+
+    /// <summary>
+    /// Checks <c>a else b</c> where <c>a</c> has checks that may fail, such as the end of an array: they are the checks that a block after <c>else</c> would
+    /// guard, and where one fails the value is <c>b</c>. Of <c>a else b else c</c> each is tried where those before it failed.
+    /// </summary>
+    Expr Rather(Syntax s, List<Syntax> all, int at, Ty? want) {
+        var l = all[at];
+        var missing = new Break();
+        bool Misses(Statement x) => x is Branch { Else: [var only] } && ReferenceEquals(only, missing);
+        var (outer, saved) = ((ahead, failing, fallback, whole, asked), flow);
+        flow = saved.Clone();
+        (ahead, failing, fallback, whole) = ([], new Statement[] { missing }, null, l);
+        var value = Bind(l, want);
+        var steps = ahead;
+        (ahead, failing, fallback, whole, asked) = outer;
+        flow = saved.Past(flow);
+        if (value.Type.IsUnknown) {
+            return value;
+        }
+        if (!steps.Any(Misses)) {
+            return Bad("T032", s.Span, new($"{Quoted(l.Text, "The value")} before `else` has no check that can fail") {
+                Help = "Remove the `else` and what follows it.",
+            }, Replace(new Span(l.Span.Start, s.Span.End), l.Text));
+        }
+        if (value.Type.InPlace) {
+            return Bad("T011", l.Span, new($"`{value.Type}` cannot be copied by value") {
+                Note = "An array must stay in place.", Help = "Access the members or elements directly.",
+            }, Stand(s.Span, "0"));
+        }
+        flow = saved.Clone();
+        var other = Behind(() => Coerce(at + 2 < all.Count ? Rather(s, all, at + 1, value.Type) : Bind(all[^1], value.Type), value.Type, all[at + 1].Span));
+        flow = saved.Past(flow);
+        if (other.Type.IsUnknown) {
+            return UnknownValue;
+        }
+        var both = value.Type.Pir is null ? default : value.Range.Join(other.Range);
+        // What can be worked out at any time is there first, and the value takes its place; anything else runs only where a check fails.
+        var kept = Changing("kept", value.Type);
+        var there = other.Eager ? null : Changing("there", Ty.Bool);
+        var statements = new List<Statement> { there is null ? new Store(Whole(kept), other) : new Declare(kept) };
+        if (there is not null) statements.Add(new Store(Whole(there), Constant(Ty.Bool, 0)));
+        statements.AddRange(Guarded(0));
+        if (value.Type.Pir is { IsFloat: false }) flow.Become(Whole(kept), both);
+        var taken = ReadPlace(Whole(kept));
+        var made = there is null ? taken : new Choose(value.Type, ReadPlace(Whole(there)), taken, other);
+        return new Sequence(statements.ToArray(), value.Type.Pir is null ? made : made with { Range = both }) { Range = value.Type.Pir is null ? made.Range : both };
+
+        // A local that is written twice, so that nothing takes it for what it was first (`derived`).
+        Variable Changing(string name, Ty type) {
+            var v = new Variable(name, type, VariableKind.Local, l.Span) { Mutable = true };
+            flow.Assign(v);
+            return v;
+        }
+
+        // Each check guards the steps after it, and the last of them the value.
+        List<Statement> Guarded(int from) {
+            var list = new List<Statement>();
+            for (var i = from; i < steps.Count; i++) {
+                if (Misses(steps[i])) {
+                    list.Add((Branch)steps[i] with { Then = Guarded(i + 1).ToArray(), Else = Seq<Statement>.Empty });
+                    return list;
+                }
+                list.Add(steps[i]);
+            }
+            list.Add(new Store(Whole(kept), value));
+            if (there is not null) list.Add(new Store(Whole(there), Constant(Ty.Bool, 1)));
+            return list;
+        }
+    }
+
+    /// <summary>The parts of <c>a else b else c</c>, in order and without parentheses around them.</summary>
+    static List<Syntax> Alternatives(Syntax s) => Ungroup(s.Nodes[0]) is var first && first.Kind == s.Kind && first.Nodes.Count == 2 ? [.. Alternatives(first), Ungroup(s.Nodes[1])] : [first, Ungroup(s.Nodes[1])];
 
     // ---- Flow narrowing
 
@@ -2545,9 +2628,41 @@ public sealed partial class Checker {
     /// <summary>Returns the place whose facts are tracked for a local variable or a memory read, or null if there is none.</summary>
     internal static Place? Named(Expr e) => Unled(e) is Read { Place: var p } ? p : Unled(e) is MemoryRead { Holds: { } held } ? Whole(held) : null;
 
-    void Refine(Expr e, Range r) {
+    /// <summary>How far back through `let`s made from `let`s a fact is followed.</summary>
+    const int MostDerived = 6;
+
+    /// <summary>Whether an expression reads only names that cannot change, so that it gives now what it gave where it was made.</summary>
+    static bool Lasting(Expr e) => e switch {
+        Literal => true,
+        Read { Place.Root: { Mutable: false, Kind: VariableKind.Local or VariableKind.Parameter } } => true,
+        Cast c => Lasting(c.A),
+        Operate o => Lasting(o.A) && Lasting(o.B),
+        _ => false,
+    };
+
+    /// <summary>The numbers of <paramref name="all"/>, none negative, that leave a remainder in <paramref name="rest"/> when divided by <paramref name="per"/>: from the least to the greatest.</summary>
+    static Range Remainders(Range all, BigInteger per, Range rest) {
+        var (low, high) = (all.Low / per * per, all.High / per * per);
+        var (least, most) = (all.Low - low, all.High - high);
+        return new(least < rest.Low ? low + rest.Low : least > rest.High ? low + per + rest.Low : all.Low,
+            most > rest.High ? high + rest.High : most < rest.Low ? high - per + rest.High : all.High);
+    }
+
+    void Refine(Expr e, Range r, int depth = 0) {
+        // A sum is known by its names, so that the same sum is known again, whatever constant is added to it.
+        if (Unled(e) is Operate && Terms(e) is ({ Length: > 1 } names, var added)) {
+            var said = r.Meet(e.Range);
+            if (!said.IsEmpty) flow.Know(names, new(said.Low - added, said.High - added));
+        }
         if (Named(e) is { } p) {
             flow.Know(p, flow.Of(p).Meet(r));
+            // What is learned of a `let` that cannot change is learned of what it was made from, where that cannot have changed either.
+            if (p is { Leaf: 0, Lane: < 0, Count: 1 } && derived.TryGetValue(p.Root, out var made) && depth < MostDerived && Lasting(made)) {
+                Refine(made, r, depth + 1);
+            }
+        } else if (Unled(e) is Operate { Op: Arith.Rem, Mode: Mode.Proved, A: var whole, B: var by0 } && Unled(by0) is Literal { Range.Low: { Sign: > 0 } per } && whole.Range.Low.Sign >= 0
+            && r.Meet(new(0, per - 1)) is { IsEmpty: false } rest) {
+            Refine(whole, Remainders(whole.Range, per, rest), depth);
         } else if (e is Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, A: var inner } && inner.Type.Scalar is { IsInt: true } && e.Type.Scalar is { IsInt: true } && inner.Range.Within(Range.Of(e.Type.Scalar))) {
             Refine(inner, r);
         } else if (e is Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Proved, Op: Arith.Add or Arith.Sub, B: Literal { Range.Low: var by } } o && !r.IsEmpty) {
@@ -2572,8 +2687,13 @@ public sealed partial class Checker {
     }
 
     void Exclude(Expr e, Range r) {
-        if (r.Low == 0 && r.High == 0 && Unled(e) is Operate { Op: Arith.Rem, Mode: Mode.Proved, B: var d } && FactsPlant.Value != 5) {
+        if (r.Low == 0 && r.High == 0 && Unled(e) is Operate { Op: Arith.Rem, Mode: Mode.Proved, B: var d } && Unled(d) is not Literal && FactsPlant.Value != 5) {
             Nonzero(d);
+            return;
+        }
+        if (r.Low == r.High && Unled(e) is Operate { Op: Arith.Rem, Mode: Mode.Proved } rest && !rest.Range.IsEmpty) {
+            if (r.Low == rest.Range.High) Refine(e, new(rest.Range.Low, r.Low - 1));
+            else if (r.Low == rest.Range.Low) Refine(e, new(r.Low + 1, rest.Range.High));
             return;
         }
         if (r.Low != r.High || Named(e) is not { } p) {
@@ -2582,6 +2702,7 @@ public sealed partial class Checker {
         var known = flow.Of(p);
         flow.Know(p, r.Low == 0 ? known.Without0() : known.Low == known.High && known.Low == r.Low ? Range.Nothing
             : known.Low == r.Low ? known with { Low = known.Low + 1 } : known.High == r.Low ? known with { High = known.High - 1 } : known);
+        Refine(e, flow.Of(p));  // Also what the name was made from.
     }
 
     // ---- Type coercion
