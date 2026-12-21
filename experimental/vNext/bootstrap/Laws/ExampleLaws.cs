@@ -219,6 +219,9 @@ public static class ExampleLaws {
         foreach (var line in new[] { first, edited, again }) Assert.True(line.StartsWith("All checks passed.") && !line.Contains('\n'), $"Expected one success line, got `{line}`.");
         Assert.True(edited.Contains("1 example") && again.Contains("cached"), $"Expected the changed example to run once.\n{edited}\n{again}");
         Assert.Equal("", Check("--json"), "A successful JSON check must print no diagnostics.");
+        File.WriteAllText(file, source + "every(x: u8) { same(x = x) == x }\nevery(x: u8 in 1..=4) { same(x = x) > 0 }\n");
+        var mixed = Check();
+        Assert.True(mixed.Contains("1 example") && mixed.Contains("2 `every` tests") && !mixed.Contains("(every 2)"), $"Summarize repeated tests under the declared name.\n{mixed}");
         File.WriteAllText(file, $"module {module}\nimport Chance\nfn f() {{}}\nexample {{ Chance.below(10, 5) == 0 }}\n");
         var fixedCall = Check("--fix");
         Assert.True(fixedCall.EndsWith("All checks passed. Ran 1 example."), $"`--fix` must skip imported modules’ tests.\n{fixedCall}");
