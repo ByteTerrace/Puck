@@ -201,6 +201,7 @@ enum Expected: u8 {
   p_pass = 83
   p_plan = 84
   p_operator = 85
+  k_from = 86
 }
 
 /// Links a compound assignment node to its synthesized binary node.
@@ -223,6 +224,8 @@ export struct ParseResult {
   doubled: u32
   lost: u32
   diags: u32
+  meant: u32
+  muddled: u32
   overflow: bool
 }
 
@@ -241,6 +244,7 @@ export struct Parser {
   diags: &[Words.Diag]
   meant_pos: &[u32]
   meant_kw: &[u8]
+  muddled: &[Span]
   at: u32
   pending_count: u32
   node_count: u32
@@ -261,6 +265,7 @@ export struct Parser {
   wrong_count: u32
   unclear_count: u32
   meant_count: u32
+  muddled_count: u32
   scripted: bool
   overflow: bool
 }
@@ -277,6 +282,7 @@ export const max_depth: u32 = 200
 const max_unclear: u32 = 64
 const max_wrong: u32 = 200
 const max_meant: u32 = 64
+const max_muddled: u32 = 64
 
 /// Returns the binary operator precedence for `kind` and `word`, or `0` if not a binary operator.
 export fn precedence(kind: Words.TokenKind, word: [u8]) -> u32 in 0..=tightest {
@@ -290,74 +296,129 @@ export fn precedence(kind: Words.TokenKind, word: [u8]) -> u32 in 0..=tightest {
   return if kind == .Star or kind == .Slash or kind == .Percent then tightest else 0
 }
 
-// ---- packed keyword table & nearest-keyword recovery
+// ---- keywords and nearest-keyword recovery
 
-const kw_count: u8 = 68
-const fl_res: u16 = 1
-const fl_item: u16 = 2
-const fl_top: u16 = 4
-const fl_world: u16 = 8
-const fl_node: u16 = 16
-const fl_exp: u16 = 32
-const fl_beside: u16 = 64
-const fl_usual: u16 = 128
-const fl_brace_item: u16 = 256
-const fl_expr_kw: u16 = 512
-const fl_block_item: u16 = 1024
-const fl_pass_kw: u16 = 2048
-const fl_plan_kw: u16 = 4096
-const fl_stop_given: u16 = 8192
-
-positional fn kw_pool() -> [u8] {
-  return "letvarifthenelseforinwhileboundunboundedreturnbreakcontinuetruefalsenullnotandoroldmatchmoduleinterfaceworldnoderawimportinputstaterandomconststructenumflagsbegintickmigratefnpositionalexportforeigncellentrypassexamplepropertyworkloadrateseatportbudgetosworldsretiringvertexfragmentdrawunsignedsignedwideunitbenchbenchmarkusualtypicalprofilescriptkernel"
+// What a keyword is to the parser: where it may stand, and among which words a misspelt one is looked for.
+flags Role: u32 {
+  none = 0
+  reserved = 0x1
+  item = 0x2
+  top = 0x4
+  world_item = 0x8
+  node_item = 0x10
+  exported = 0x20
+  beside = 0x40
+  workload = 0x80
+  brace_item = 0x100
+  value = 0x200
+  block_item = 0x400
+  pass_item = 0x800
+  plan_item = 0x1000
+  stops = 0x2000
+  raw_top = 0x4000
+  foreign_item = 0x8000
+  joins = 0x10000
+  checks = 0x20000
+  binds = 0x40000
+  loops = 0x80000
+  returns = 0x100000
+  branches = 0x200000
+  matches = 0x400000
 }
-const kw_off: [u16; 69] = [
-  0, 3, 6, 8, 12, 16, 19, 21, 26, 31, 40, 46, 51, 59, 63, 68, 72, 75, 78, 80, 83, 88, 94, 103, 108, 112, 115, 121, 126,
-  131, 137, 142, 148, 152, 157, 162, 166, 173, 175, 185, 191, 198, 202, 207, 211, 218, 226, 234, 238, 242, 246, 252,
-  254, 260, 268, 274, 282, 286, 294, 300, 304, 308, 313, 322, 327, 334, 341, 347, 353
-]
-const kw_flags: [u16; 69] = [
-  0, fl_res, fl_res, fl_res | fl_expr_kw, fl_res, fl_res, fl_res, fl_res, fl_res, fl_res, fl_res,
-  fl_res | fl_stop_given, fl_res | fl_stop_given, fl_res | fl_stop_given, fl_res | fl_expr_kw, fl_res | fl_expr_kw,
-  fl_res | fl_expr_kw, fl_res | fl_expr_kw, fl_res, fl_res, fl_res | fl_expr_kw, fl_res, fl_top, fl_top, fl_top, fl_top,
-  0, fl_item, fl_item, fl_item | fl_exp | fl_brace_item, fl_item, fl_item | fl_exp, fl_item | fl_exp, fl_item | fl_exp,
-  fl_item | fl_exp, fl_item | fl_brace_item | fl_block_item, fl_item | fl_brace_item | fl_block_item,
-  fl_item | fl_brace_item | fl_block_item, fl_item | fl_exp, fl_item | fl_exp, fl_item | fl_world | fl_plan_kw, fl_item,
-  fl_item, fl_item | fl_node, fl_item, fl_item | fl_brace_item | fl_block_item, fl_item | fl_block_item,
-  fl_item | fl_block_item, fl_world | fl_node, fl_world | fl_plan_kw, fl_world | fl_plan_kw, fl_world | fl_node,
-  fl_node, fl_node, fl_node, fl_pass_kw, fl_pass_kw, fl_pass_kw, fl_beside, fl_beside, fl_beside, fl_beside, fl_usual,
-  fl_usual, fl_usual, fl_usual, fl_usual, fl_item, fl_pass_kw
-]
 
-const kw_tops: [u8; 4] = [22, 23, 24, 25]
-const kw_tops_raw: [u8; 5] = [22, 23, 24, 25, 26]
-const kw_exp: [u8; 7] = [31, 32, 33, 34, 29, 38, 39]
-const kw_foreign: [u8; 2] = [38, 39]
-const kw_pass: [u8; 4] = [55, 56, 57, 68]
-const kw_world: [u8; 5] = [48, 49, 50, 40, 51]
-const kw_node: [u8; 6] = [52, 48, 53, 54, 43, 51]
-const kw_and_or: [u8; 2] = [18, 19]
-const kw_every_only: [u8; 1] = [46]
-const kw_stmt_end: [u8; 3] = [11, 12, 13]
-const kw_stmt_lv: [u8; 2] = [1, 2]
-const kw_stmt_for: [u8; 4] = [6, 11, 3, 8]
-const kw_stmt_plain: [u8; 4] = [11, 3, 8, 21]
-const kw_stmt_ret: [u8; 1] = [11]
-const kw_stmt_paren: [u8; 6] = [1, 2, 11, 3, 8, 21]
+struct Keyword { text: [u8] role: Role }
+
+// The keywords. The number of a keyword is its place here and 1.
+const keywords = [
+  Keyword(text = "let", role = .reserved | .binds),
+  Keyword(text = "var", role = .reserved | .binds),
+  Keyword(text = "if", role = .reserved | .value | .branches),
+  Keyword(text = "then", role = .reserved),
+  Keyword(text = "else", role = .reserved),
+  Keyword(text = "for", role = .reserved | .loops),
+  Keyword(text = "in", role = .reserved),
+  Keyword(text = "while", role = .reserved | .branches),
+  Keyword(text = "bound", role = .reserved),
+  Keyword(text = "unbounded", role = .reserved),
+  Keyword(text = "return", role = .reserved | .stops | .returns),
+  Keyword(text = "break", role = .reserved | .stops),
+  Keyword(text = "continue", role = .reserved | .stops),
+  Keyword(text = "true", role = .reserved | .value),
+  Keyword(text = "false", role = .reserved | .value),
+  Keyword(text = "null", role = .reserved | .value),
+  Keyword(text = "not", role = .reserved | .value),
+  Keyword(text = "and", role = .reserved | .joins),
+  Keyword(text = "or", role = .reserved | .joins),
+  Keyword(text = "old", role = .reserved | .value),
+  Keyword(text = "match", role = .reserved | .matches),
+  Keyword(text = "module", role = .top),
+  Keyword(text = "interface", role = .top),
+  Keyword(text = "world", role = .top),
+  Keyword(text = "node", role = .top),
+  Keyword(text = "raw", role = .raw_top),
+  Keyword(text = "import", role = .item),
+  Keyword(text = "input", role = .item),
+  Keyword(text = "state", role = .item | .exported | .brace_item),
+  Keyword(text = "random", role = .item),
+  Keyword(text = "const", role = .item | .exported),
+  Keyword(text = "struct", role = .item | .exported),
+  Keyword(text = "enum", role = .item | .exported),
+  Keyword(text = "flags", role = .item | .exported),
+  Keyword(text = "begin", role = .item | .brace_item | .block_item),
+  Keyword(text = "tick", role = .item | .brace_item | .block_item),
+  Keyword(text = "migrate", role = .item | .brace_item | .block_item),
+  Keyword(text = "fn", role = .item | .exported | .foreign_item),
+  Keyword(text = "positional", role = .item | .exported | .foreign_item),
+  Keyword(text = "export", role = .item | .world_item | .plan_item),
+  Keyword(text = "foreign", role = .item),
+  Keyword(text = "cell", role = .item),
+  Keyword(text = "entry", role = .item | .node_item),
+  Keyword(text = "pass", role = .item),
+  Keyword(text = "example", role = .item | .brace_item | .block_item),
+  Keyword(text = "property", role = .item | .block_item | .checks),
+  Keyword(text = "workload", role = .item | .block_item),
+  Keyword(text = "rate", role = .world_item | .node_item),
+  Keyword(text = "seat", role = .world_item | .plan_item),
+  Keyword(text = "port", role = .world_item | .plan_item),
+  Keyword(text = "budget", role = .world_item | .node_item),
+  Keyword(text = "os", role = .node_item),
+  Keyword(text = "worlds", role = .node_item),
+  Keyword(text = "retiring", role = .node_item),
+  Keyword(text = "vertex", role = .pass_item),
+  Keyword(text = "fragment", role = .pass_item),
+  Keyword(text = "draw", role = .pass_item),
+  Keyword(text = "unsigned", role = .beside),
+  Keyword(text = "signed", role = .beside),
+  Keyword(text = "wide", role = .beside),
+  Keyword(text = "unit", role = .beside),
+  Keyword(text = "bench", role = .workload),
+  Keyword(text = "benchmark", role = .workload),
+  Keyword(text = "usual", role = .workload),
+  Keyword(text = "typical", role = .workload),
+  Keyword(text = "profile", role = .workload),
+  Keyword(text = "script", role = .item),
+  Keyword(text = "kernel", role = .pass_item)
+]
+const kw_count: u8 = length(keywords)
 
 positional fn eq(a: [u8], b: [u8]) -> bool { return Views.equal(a = a, b = b) }
+/// The spelling of the keyword with the number `id`, from 1 to `keyword_count`, or no text for another number.
+export fn keyword(id: u8) -> [u8] { return kw_text(id) }
+
+/// How many keywords there are.
+export const keyword_count: u8 = kw_count
 positional fn kw_text(id: u8) -> [u8] {
   if id == 0 or id > kw_count { return "" }
-  return kw_pool()[kw_off[id - 1]..kw_off[id]] else ""
+  return keywords[id - 1].text
 }
 positional fn kw_id(w: [u8]) -> u8 {
   if length(w) == 0 or length(w) > 12 { return 0 }
-  for i: u8 in 1..=kw_count bound 68 { if eq(w, kw_text(i)) { return i } }
+  for i: u8 in 0..kw_count { if keywords[i].text == w { return i + 1 } }
   return 0
 }
-positional fn kw_has(w: [u8], flag: u16) -> bool {
+positional fn kw_has(w: [u8], role: Role) -> bool {
   let id = kw_id(w)
-  return id > 0 and id <= kw_count and (kw_flags[id] & flag) != 0
+  return id > 0 and id <= kw_count and keywords[id - 1].role & role != .none
 }
 
 positional fn common_prefix(a: [u8], b: [u8]) -> u32 {
@@ -400,21 +461,16 @@ positional fn damerau_dist(a: [u8], b: [u8]) -> u32 {
   return u32(dp[la * 25 + lb])
 }
 
-positional fn nearest_match(word: [u8], cands: [u8], flag_mask: u16, skip_id: u8) -> u8 {
+positional fn nearest_match(word: [u8], role: Role, skip_id: u8) -> u8 {
   let lw: u32 = u32(length(word)) else { return 0 }
   if lw == 0 or lw > 24 { return 0 }
-  let limit_n: u32 = if flag_mask != 0 then u32(kw_count) else u32(length(cands))
   var bid: u8 = 0
   var bd: u32 = 255
   var bpre: u32 = 0
-  for i in 0..limit_n bound 68 {
-    var cid: u8 = u8(i + 1)
-    if flag_mask == 0 {
-      cid = cands[i] else { break }
-    }
-    if cid == 0 or cid > kw_count or cid == skip_id { continue }
-    if flag_mask != 0 and (kw_flags[cid] & flag_mask) == 0 { continue }
-    let cw = kw_text(cid)
+  for i: u8 in 0..kw_count {
+    let cid = i + 1
+    if cid == skip_id or keywords[i].role & role == .none { continue }
+    let cw = keywords[i].text
     let lc: u32 = u32(length(cw)) else { continue }
     let d = damerau_dist(word, cw)
     if d > max(1, max(lw, lc) / 3) { continue }
@@ -429,7 +485,7 @@ positional fn nearest_match(word: [u8], cands: [u8], flag_mask: u16, skip_id: u8
   return bid
 }
 
-positional fn nearest_in(word: [u8], cands: [u8]) -> u8 { return nearest_match(word, cands, 0, 0) }
+positional fn nearest_in(word: [u8], role: Role) -> u8 { return nearest_match(word, role, 0) }
 
 // ---- small primitives on &Parser
 
@@ -473,11 +529,23 @@ positional fn mk_res(p: &Parser, ov: bool) -> ParseResult {
     doubled = p.doubled_count,
     lost = p.lost_count,
     diags = p.diag_count,
+    meant = p.meant_count,
+    muddled = p.muddled_count,
     overflow = ov,
   )
 }
 positional fn fail_res() -> ParseResult {
-  return ParseResult(nodes = 0, children = 0, compounds = 0, doubled = 0, lost = 0, diags = 0, overflow = true)
+  return ParseResult(
+    nodes = 0,
+    children = 0,
+    compounds = 0,
+    doubled = 0,
+    lost = 0,
+    diags = 0,
+    meant = 0,
+    muddled = 0,
+    overflow = true,
+  )
 }
 
 positional fn tok(p: &Parser, i: u32) -> Words.Token {
@@ -525,7 +593,7 @@ positional fn cw(p: &Parser) -> [u8] {
 positional fn is_w(p: &Parser, i: u32, w: [u8]) -> bool { return eq(word(&p, i), w) }
 positional fn is_at(p: &Parser, w: [u8]) -> bool { return eq(cw(&p), w) }
 positional fn is_raw_start(p: &Parser) -> bool { return is_at(&p, "raw") and is_w(&p, wrap(p.at + 1), "module") }
-positional fn is_top_start(p: &Parser) -> bool { return is_raw_start(&p) or kw_has(cw(&p), fl_top) }
+positional fn is_top_start(p: &Parser) -> bool { return is_raw_start(&p) or kw_has(cw(&p), .top) }
 positional fn after_prev(p: &Parser) -> u32 { return if p.at == 0 then 0 else span_end(tok(&p, p.at - 1)) }
 positional fn nl(p: &Parser, i: u32) -> bool {
   let t = tok(&p, i)
@@ -550,7 +618,7 @@ positional fn col(p: &Parser, i: u32) -> i32 {
 positional fn begins_item(p: &Parser, i: u32) -> bool {
   if i + 1 >= length(p.tokens) or tkind(&p, i) != .Name or not nl(&p, i) or col(&p, i) != 0 { return false }
   let w = slice(&p, i)
-  if not kw_has(w, fl_item | fl_top) and not eq(w, "raw") { return false }
+  if not kw_has(w, .item | .top) and not eq(w, "raw") { return false }
   let k1 = tkind(&p, i + 1)
   return k1 == .Name or k1 == .OpenBrace or ((eq(w, "property") or eq(w, "entry")) and k1 == .OpenParen)
 }
@@ -558,10 +626,10 @@ positional fn starts_item(p: &Parser) -> bool {
   if begins_item(&p, p.at) { return true }
   if cur_k(&p) != .Name { return false }
   let w = cw(&p)
-  if not kw_has(w, fl_item) and not is_top_start(&p) { return false }
+  if not kw_has(w, .item) and not is_top_start(&p) { return false }
   let k1 = peek(&p, 1)
   if k1 == .Name and not eq(w, "example") and not eq(w, "property") and not eq(w, "workload") { return true }
-  return k1 == .OpenBrace and kw_has(w, fl_brace_item)
+  return k1 == .OpenBrace and kw_has(w, .brace_item)
 }
 positional fn outdented(p: &Parser) -> bool {
   if p.skew <= 0 or not nl(&p, p.at) { return false }
@@ -613,7 +681,7 @@ positional fn starts_expr(p: &Parser) -> bool {
   let k = cur_k(&p)
   if k == .Name {
     let w = cw(&p)
-    return (not kw_has(w, fl_res) and not begins_item(&p, p.at)) or kw_has(w, fl_expr_kw)
+    return (not kw_has(w, .reserved) and not begins_item(&p, p.at)) or kw_has(w, .value)
   }
   if k == .Dot { return peek(&p, 1) == .Name }
   return k == .Number
@@ -736,10 +804,6 @@ positional fn tell(p: &Parser, code: Words.DiagCode, start: u32, end: u32) { tel
 positional fn tell_of(p: &Parser, code: Words.DiagCode, what: u8, start: u32, end: u32, a: u32, b: u32) {
   if p.lost_from < 0 { diag_of(&p, code, what, start, end, a, b) }
 }
-positional fn tell_cur(p: &Parser, code: Words.DiagCode) {
-  let t = tok(&p, p.at)
-  tell(&p, code, t.start, span_end(t))
-}
 positional fn report_cur(p: &Parser, code: Words.DiagCode) {
   let t = tok(&p, p.at)
   report(&p, code, t.start, span_end(t))
@@ -749,7 +813,9 @@ positional fn report_pair(p: &Parser, code: Words.DiagCode, i: u32, is_tell: boo
   let t1 = tok(&p, wrap(i + 1))
   if is_tell { tell(&p, code, t0.start, span_end(t1)) } else { report(&p, code, t0.start, span_end(t1)) }
 }
-positional fn report(p: &Parser, code: Words.DiagCode, start: u32, end: u32) { report_of(&p, code, 0, start, end, 0, 0) }
+positional fn report(p: &Parser, code: Words.DiagCode, start: u32, end: u32) {
+  report_of(&p, code, 0, start, end, 0, 0)
+}
 positional fn report_of(p: &Parser, code: Words.DiagCode, what: u8, start: u32, end: u32, a: u32, b: u32) {
   if p.lost_from >= 0 {
     p.hushed = sat(p.hushed + 1)
@@ -914,8 +980,8 @@ positional fn slip_near(p: &Parser, near: u8, wanted: Expected) -> bool {
   }
   return true
 }
-positional fn slip(p: &Parser, cands: [u8], wanted: Expected) -> bool {
-  return cur_k(&p) == .Name and slip_near(&p, nearest_in(cw(&p), cands), wanted)
+positional fn slip(p: &Parser, role: Role, wanted: Expected) -> bool {
+  return cur_k(&p) == .Name and slip_near(&p, nearest_in(cw(&p), role), wanted)
 }
 positional fn is_alone(p: &Parser, idx: u32) -> bool {
   let tokens = p.tokens
@@ -933,36 +999,40 @@ positional fn is_alone(p: &Parser, idx: u32) -> bool {
 positional fn misspelt(p: &Parser) {
   if cur_k(&p) != .Name { return }
   let w = cw(&p)
-  if kw_has(w, fl_res) { return }
+  if kw_has(w, .reserved) { return }
   let k1 = peek(&p, 1)
   if k1 == .CloseBrace or k1 == .End or nl(&p, wrap(p.at + 1)) {
-    if nearest_in(w, kw_stmt_end) != 0 and is_alone(&p, p.at) { let _ = slip(&p, kw_stmt_end, .s_statement) }
+    if nearest_in(w, .stops) != 0 and is_alone(&p, p.at) { let _ = slip(&p, .stops, .s_statement) }
     return
   }
   if k1 == .Name and precedence(kind = .Name, word = slice(&p, wrap(p.at + 1))) > 0 { return }
   let apart = tok(&p, wrap(p.at + 1)).trivia > 0
   let k2 = peek(&p, 2)
   if k1 == .Name and not again(&p, wrap(p.at + 1)) {
-    let _ = if k2 == .Assign or k2 == .Colon then slip(&p, kw_stmt_lv, .s_statement)
-        else if k2 == .Name and is_w(&p, wrap(p.at + 2), "in") then slip(&p, kw_stmt_for, .s_statement)
-        else slip(&p, kw_stmt_plain, .s_statement)
+    let _ = if k2 == .Assign or k2 == .Colon then slip(&p, .binds, .s_statement)
+        else if k2 == .Name and is_w(&p, wrap(p.at + 2), "in")
+        then slip(&p, .loops | .returns | .branches, .s_statement)
+        else slip(&p, .returns | .branches | .matches, .s_statement)
   } else if k1 == .Number or k1 == .String {
-    let _ = slip(&p, kw_stmt_ret, .s_statement)
-  } else if apart and k1 == .OpenParen and nearest_in(w, kw_stmt_paren) != 0 and is_alone(&p, p.at) {
-    let _ = slip(&p, kw_stmt_paren, .s_statement)
+    let _ = slip(&p, .returns, .s_statement)
+  } else if apart
+      and k1 == .OpenParen
+      and nearest_in(w, .binds | .returns | .branches | .matches) != 0
+      and is_alone(&p, p.at) {
+    let _ = slip(&p, .binds | .returns | .branches | .matches, .s_statement)
   } else if apart
       and (k1 == .Dot
           or k1 == .OpenBracket
           or ((k1 == .Minus or k1 == .Tilde or k1 == .Ampersand) and tok(&p, wrap(p.at + 2)).trivia == 0))
-      and nearest_in(w, kw_stmt_ret) != 0
+      and nearest_in(w, .returns) != 0
       and is_alone(&p, p.at) {
-    let _ = slip(&p, kw_stmt_ret, .s_statement)
+    let _ = slip(&p, .returns, .s_statement)
   }
 }
 positional fn once(p: &Parser) {
   if cur_k(&p) != .Name or not again(&p, wrap(p.at + 1)) { return }
   let k2 = peek(&p, 2)
-  if kw_has(cw(&p), fl_res)
+  if kw_has(cw(&p), .reserved)
       or (k2 != .End
           and not nl(&p, wrap(p.at + 2))
           and (k2 == .Name or k2 == .OpenBrace or k2 == .OpenParen or k2 == .Number)) {
@@ -1020,6 +1090,7 @@ positional fn accept(p: &Parser, want: Words.TokenKind) -> bool {
   take(&p)
   return true
 }
+// Takes the keyword `w`, which stands in the table of keywords.
 positional fn kw(p: &Parser, w: [u8]) { if is_at(&p, w) { take(&p) } else { missing(&p, 5, u32(kw_id(w))) } }
 
 // Takes the name of what `named` says, which both of its messages name.
@@ -1029,7 +1100,7 @@ positional fn one_name(p: &Parser, named: Expected) {
     wants(&p, named)
     return
   }
-  if kw_has(cw(&p), fl_res) {
+  if kw_has(cw(&p), .reserved) {
     let t = tok(&p, p.at)
     report_of(&p, .S003, 0, t.start, span_end(t), u32(named), 0)
   }
@@ -1101,9 +1172,9 @@ positional fn twice(p: &Parser) {
 }
 positional fn is_stop(p: &Parser, stop_mode: u8, is_node: bool) -> bool {
   let w = cw(&p)
-  if stop_mode <= 1 { return is_top_start(&p) or kw_has(w, fl_item) }
-  if stop_mode == 2 { return kw_has(w, fl_pass_kw) or starts_item(&p) }
-  return kw_has(w, if is_node then fl_node else fl_world) or is_top_start(&p) or starts_instance(&p)
+  if stop_mode <= 1 { return is_top_start(&p) or kw_has(w, .item) }
+  if stop_mode == 2 { return kw_has(w, .pass_item) or starts_item(&p) }
+  return kw_has(w, if is_node then .node_item else .world_item) or is_top_start(&p) or starts_instance(&p)
 }
 positional fn skip(p: &Parser, stop_mode: u8, is_node: bool) {
   let m = p.pending_count
@@ -1125,7 +1196,15 @@ positional fn skip(p: &Parser, stop_mode: u8, is_node: bool) {
     p.lost_unit = p.at
     p.hushed = 0
     p.lost_from = to_i32(first.start)
-    diag_of(&p, .S004, 2, first.start, wrap(first.start + first.length), if is_node then 4 else u32(stop_mode), after_prev(&p))
+    diag_of(
+      &p,
+      .S004,
+      2,
+      first.start,
+      wrap(first.start + first.length),
+      if is_node then 4 else u32(stop_mode),
+      after_prev(&p),
+    )
   }
   close(&p, m, .Error)
 }
@@ -1191,7 +1270,17 @@ positional fn climb(p: &Parser, least: u32 in 1..=tightest + 1) -> u32 depth tig
   while true bound Views.most {
     misspelt_operator(&p)
     if is_compound_op(&p, p.at) or is_step_op(&p, p.at) {
-      if began != tok(&p, p.unit).start { report_of(&p, .S001, if is_step_op(&p, p.at) then 3 else 4, tok(&p, p.at).start, span_end(tok(&p, wrap(p.at + 1))), began, 0) }
+      if began != tok(&p, p.unit).start {
+        report_of(
+          &p,
+          .S001,
+          if is_step_op(&p, p.at) then 3 else 4,
+          tok(&p, p.at).start,
+          span_end(tok(&p, wrap(p.at + 1))),
+          began,
+          0,
+        )
+      }
       return top
     }
     let k = cur_k(&p)
@@ -1225,13 +1314,13 @@ positional fn climb(p: &Parser, least: u32 in 1..=tightest + 1) -> u32 depth tig
 positional fn misspelt_operator(p: &Parser) {
   if cur_k(&p) != .Name { return }
   let word = cw(&p)
-  if kw_has(word, fl_res) or (nl(&p, p.at) and col(&p, p.at) <= p.column) or nl(&p, wrap(p.at + 1)) { return }
+  if kw_has(word, .reserved) or (nl(&p, p.at) and col(&p, p.at) <= p.column) or nl(&p, wrap(p.at + 1)) { return }
   let next = peek(&p, 1)
   if (next == .Name or next == .Number or next == .OpenParen)
       and tok(&p, wrap(p.at + 1)).trivia > 0
-      and nearest_in(word, kw_and_or) != 0
+      and nearest_in(word, .joins) != 0
       and is_alone(&p, p.at) {
-    let _ = slip(&p, kw_and_or, .p_operator)
+    let _ = slip(&p, .joins, .p_operator)
   }
 }
 
@@ -1268,7 +1357,7 @@ positional fn postfix(p: &Parser) {
     callable = true
     close(&p, mark, .Dotted)
   } else if k == .Name and starts_expr(&p) and not is_at(&p, "if") {
-    beside = kw_has(cw(&p), fl_beside)
+    beside = kw_has(cw(&p), .beside)
     take(&p)
     close(&p, mark, .Name)
   } else if k == .OpenParen {
@@ -1407,7 +1496,7 @@ positional fn nested_type(p: &Parser, counts: bool) depth max_depth bound Views.
     if accept(&p, .Arrow) { type_of(&p, false) }
     close(&p, mark, .BehaviourType)
     return
-  } else if cur_k(&p) != .Name or kw_has(cw(&p), fl_res) {
+  } else if cur_k(&p) != .Name or kw_has(cw(&p), .reserved) {
     wants(&p, .e_type)
     close(&p, mark, .Missing)
   } else {
@@ -1422,7 +1511,7 @@ positional fn nested_type(p: &Parser, counts: bool) depth max_depth bound Views.
 }
 
 positional fn named_type(p: &Parser) {
-  let beside = kw_has(cw(&p), fl_beside)
+  let beside = kw_has(cw(&p), .beside)
   take(&p)
   if beside and accept(&p, .OpenParen) {
     type_of(&p, false)
@@ -1576,6 +1665,7 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
       grouped(&p, value, wrap(began + 1))
     }
     close(&p, mark, .Return)
+    if cur_k(&p) != .CloseBrace and cur_k(&p) != .End and not nl(&p, p.at) { muddle(&p, began) }
   } else if eq(w, "discard") and peek(&p, 1) != .OpenParen {
     take(&p)
     close(&p, mark, .Discard)
@@ -1585,12 +1675,57 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
     take(&p)
     close(&p, mark, if eq(w, "break") then .Break else .Continue)
   } else if starts_expr(&p) {
+    let twice = again(&p, p.at) and cur_k(&p) == .Name
     expression(&p)
     grouped(&p, mark, began)
     end_statement(&p, mark)
+    // A name written twice, or more on the line after a value that is no call: one mistake, told once.
+    if twice or (valued(&p) and not (nl(&p, p.at) or cur_k(&p) == .CloseBrace or cur_k(&p) == .End)) {
+      muddle(&p, began)
+    }
   } else {
     stray_for(&p, .s_statement)
   }
+  if again(&p, p.at) and cur_k(&p) == .Name { muddle(&p, began) }
+}
+
+// Whether the statement that was closed last is an expression that is not a call.
+positional fn valued(p: &Parser) -> bool {
+  if p.pending_count == 0 { return false }
+  let pending = p.pending
+  let nodes = p.nodes
+  let children = p.children
+  let c = pending[p.pending_count - 1] else { return false }
+  if c >= 0 { return false }
+  let n = nodes[to_u32(~c)] else { return false }
+  if n.kind != .Call { return false }
+  let of = children[n.children] else { return false }
+  if of >= 0 { return false }
+  let inner = nodes[to_u32(~of)] else { return false }
+  return inner.kind != .Invoke
+}
+
+// Marks the lines of the statement that began at token `began`: of the mistakes in them only the first is told.
+positional fn muddle(p: &Parser, began: u32) {
+  let n: u32 = u32(length(p.tokens)) else { return }
+  var from = began
+  while from > 0 and not nl(&p, from) bound Views.most { from = from - 1 }
+  var to = p.at
+  while to + 1 < n and not nl(&p, wrap(to + 1)) bound Views.most { to = wrap(to + 1) }
+  let start = tok(&p, from).start
+  let end = span_end(tok(&p, to))
+  let muddled = p.muddled
+  for i in 0..p.muddled_count {
+    let m = muddled[i] else { break }
+    if m.start == start and m.end == end { return }
+  }
+  let slot = &muddled[p.muddled_count] else {
+    p.overflow = true
+    return
+  }
+  slot.start = start
+  slot.end = end
+  p.muddled_count = wrap(p.muddled_count + 1)
 }
 
 positional fn while_statement(p: &Parser, mark: u32) {
@@ -1689,7 +1824,7 @@ positional fn given(p: &Parser) {
   expression(&p)
   if is_at(&p, "else") and again(&p, wrap(p.at + 1)) { drop_tok(&p, false) }
   while is_at(&p, "else") and peek(&p, 1) != .OpenBrace bound Views.most {
-    if peek(&p, 1) == .Name and kw_has(word(&p, wrap(p.at + 1)), fl_stop_given) { break }
+    if peek(&p, 1) == .Name and kw_has(word(&p, wrap(p.at + 1)), .stops) { break }
     take(&p)
     expression(&p)
     close(&p, mark, .Instead)
@@ -1884,7 +2019,7 @@ positional fn arms(p: &Parser) {
       take(&p)
       block(&p)
       close(&p, one, .Otherwise)
-    } else if cur_k(&p) == .Name and not kw_has(cw(&p), fl_res) {
+    } else if cur_k(&p) == .Name and not kw_has(cw(&p), .reserved) {
       name_list(&p, .l_variant, false, false)
       if cur_k(&p) == .OpenParen {
         let payload = p.pending_count
@@ -2057,7 +2192,7 @@ positional fn p_foreign(p: &Parser) {
   while cur_k(&p) != .End and (cur_k(&p) != .CloseBrace or (p.lost_from >= 0 and col(&p, p.at) > 0)) bound Views.most {
     if not is_at(&p, "fn") and not is_at(&p, "positional") {
       if starts_item(&p) { break }
-      if peek(&p, 1) == .Name and slip(&p, kw_foreign, .s_foreign) { continue }
+      if peek(&p, 1) == .Name and slip(&p, .foreign_item, .s_foreign) { continue }
       stray_for(&p, .s_foreign)
       continue
     }
@@ -2098,8 +2233,8 @@ positional fn p_pass(p: &Parser) {
     once(&p)
     var w = cw(&p)
     let k1 = peek(&p, 1)
-    if not kw_has(w, fl_pass_kw) and (k1 == .OpenParen or k1 == .Arrow or k1 == .Number) {
-      let _ = slip(&p, kw_pass, .p_pass)
+    if not kw_has(w, .pass_item) and (k1 == .OpenParen or k1 == .Arrow or k1 == .Number) {
+      let _ = slip(&p, .pass_item, .p_pass)
       w = cw(&p)
     }
     if eq(w, "kernel") {
@@ -2194,11 +2329,11 @@ positional fn p_plan(p: &Parser, is_node: bool) {
     once(&p)
     var w = cw(&p)
     let k1 = peek(&p, 1)
-    if not kw_has(w, if is_node then fl_node else fl_world)
+    if not kw_has(w, if is_node then .node_item else .world_item)
         and not starts_instance(&p)
         and not nl(&p, wrap(p.at + 1))
         and (k1 == .Name or k1 == .Number or k1 == .OpenBrace) {
-      let _ = slip(&p, if is_node then kw_node else kw_world, .p_plan)
+      let _ = slip(&p, if is_node then .node_item else .world_item, .p_plan)
       w = cw(&p)
     }
     let pm = p.pending_count
@@ -2214,12 +2349,12 @@ positional fn p_plan(p: &Parser, is_node: bool) {
       take(&p)
       p_inst(&p)
       close(&p, pm, .NodeEntry)
-    } else if not is_node and kw_has(w, fl_plan_kw) {
+    } else if not is_node and kw_has(w, .plan_item) {
       take(&p)
       name(&p, if eq(w, "seat") then .n_seat else if eq(w, "port") then .n_port else .n_export)
       p_untyped(&p, if eq(w, "seat") then 0 else if eq(w, "port") then 1 else 2)
       if eq(w, "port") {
-        kw(&p, "from")
+        if is_at(&p, "from") { take(&p) } else { wants(&p, .k_from) }
         name(&p, .n_sending_world)
         need(&p, .Dot)
         name(&p, .n_its_export)
@@ -2244,8 +2379,8 @@ positional fn p_plan(p: &Parser, is_node: bool) {
 positional fn p_exp(p: &Parser, m: u32) {
   if is_at(&p, "export") {
     take(&p)
-    if peek(&p, 1) == .Name and not nl(&p, wrap(p.at + 1)) and not kw_has(cw(&p), fl_exp) and not again(&p, p.at) {
-      let _ = slip(&p, kw_exp, .p_exportable)
+    if peek(&p, 1) == .Name and not nl(&p, wrap(p.at + 1)) and not kw_has(cw(&p), .exported) and not again(&p, p.at) {
+      let _ = slip(&p, .exported, .p_exportable)
     }
   }
   let w = cw(&p)
@@ -2279,7 +2414,7 @@ positional fn p_items(p: &Parser) {
   while cur_k(&p) != .End and not is_top_start(&p) bound Views.most {
     let cw = cw(&p)
     let k1 = peek(&p, 1)
-    if kw_has(cw, fl_usual)
+    if kw_has(cw, .workload)
         and nl(&p, p.at)
         and col(&p, p.at) == 0
         and (k1 == .OpenParen or (k1 == .Name and peek(&p, 2) == .OpenParen)) {
@@ -2288,19 +2423,19 @@ positional fn p_items(p: &Parser) {
       set_meant(&p, t.start, 47)
     }
     let cw2 = cw(&p)
-    if not kw_has(cw2, fl_item)
+    if not kw_has(cw2, .item)
         and nl(&p, p.at)
         and col(&p, p.at) == 0
         and not nl(&p, wrap(p.at + 1))
-        and (k1 == .Name or k1 == .OpenBrace or (k1 == .OpenParen and nearest_in(cw2, kw_every_only) != 0)) {
-      let skip_id: u8 = if kw_has(slice(&p, wrap(p.at + 1)), fl_exp) then 27 else 40
-      let _ = slip_near(&p, nearest_match(cw2, kw_tops, fl_item | fl_top, skip_id), .p_item)
+        and (k1 == .Name or k1 == .OpenBrace or (k1 == .OpenParen and nearest_in(cw2, .checks) != 0)) {
+      let skip_id: u8 = if kw_has(slice(&p, wrap(p.at + 1)), .exported) then kw_id("import") else kw_id("export")
+      let _ = slip_near(&p, nearest_match(cw2, .item | .top, skip_id), .p_item)
       if is_top_start(&p) { break }
     }
     once(&p)
     let m = p.pending_count
     let w = cw(&p)
-    if kw_has(w, fl_item) { enter_item(&p) }
+    if kw_has(w, .item) { enter_item(&p) }
     if eq(w, "import") or eq(w, "cell") or eq(w, "random") {
       take(&p)
       name(&p, if eq(w, "import") then .n_import else if eq(w, "cell") then .n_cell else .n_random)
@@ -2318,9 +2453,9 @@ positional fn p_items(p: &Parser) {
       close(&p, m, .Input)
     } else if eq(w, "state") {
       p_fields(&p, m, true)
-    } else if kw_has(w, fl_exp) or eq(w, "export") {
+    } else if kw_has(w, .exported) or eq(w, "export") {
       p_exp(&p, m)
-    } else if kw_has(w, fl_block_item) {
+    } else if kw_has(w, .block_item) {
       take(&p)
       if eq(w, "workload") and cur_k(&p) == .Name { name(&p, .n_workload) }
       if eq(w, "property") or eq(w, "workload") { p_params(&p) }
@@ -2419,8 +2554,8 @@ export fn parse_with(p: &Parser, lex_diags: [Words.Diag]) -> ParseResult {
   }
   while cur_k(&p) != .End bound Views.most {
     resume(&p, 0)
-    if not is_top_start(&p) and not kw_has(cw(&p), fl_item) and peek(&p, 1) == .Name and not nl(&p, wrap(p.at + 1)) {
-      let _ = slip(&p, if is_w(&p, wrap(p.at + 1), "module") then kw_tops_raw else kw_tops, .p_top)
+    if not is_top_start(&p) and not kw_has(cw(&p), .item) and peek(&p, 1) == .Name and not nl(&p, wrap(p.at + 1)) {
+      let _ = slip(&p, if is_w(&p, wrap(p.at + 1), "module") then .top | .raw_top else .top, .p_top)
     }
     once(&p)
     if is_at(&p, "module") or is_raw_start(&p) {
@@ -2429,7 +2564,7 @@ export fn parse_with(p: &Parser, lex_diags: [Words.Diag]) -> ParseResult {
       p_plan(&p, is_at(&p, "node"))
     } else if is_at(&p, "interface") {
       p_iface(&p)
-    } else if kw_has(cw(&p), fl_item) {
+    } else if kw_has(cw(&p), .item) {
       report_of(&p, .S004, 1, tok(&p, p.at).start, span_end(tok(&p, p.at)), 0, 0)
       let em = p.pending_count
       p_items(&p)
@@ -2479,10 +2614,47 @@ export fn parse(
   lost: &[Span],
   diags: &[Words.Diag],
 ) -> ParseResult {
-  let wrong = stack([u32; max_wrong])
-  let unclear = stack([Span; max_unclear])
   let meant_pos = stack([u32; max_meant])
   let meant_kw = stack([u8; max_meant])
+  let muddled = stack([Span; max_muddled])
+  return parse_whole(
+    source = source,
+    tokens = tokens,
+    lex_diags = lex_diags,
+    nodes = nodes,
+    children = children,
+    pending = pending,
+    compounds = compounds,
+    doubled = doubled,
+    lost = lost,
+    diags = diags,
+    meant_pos = meant_pos,
+    meant_kw = meant_kw,
+    muddled = muddled,
+  )
+}
+
+/// Parses as `parse` does and also gives what the checker reads beside the tree: for each misspelt keyword the byte
+/// where its token starts (`meant_pos`) and the number of the keyword that was meant (`meant_kw`, whose spelling
+/// `keyword` gives), `max_meant` of them at most, and the spans of `muddled` lines, in which only the first mistake is
+/// told.
+export fn parse_whole(
+  source: [u8],
+  tokens: [Words.Token],
+  lex_diags: [Words.Diag],
+  nodes: &[Node],
+  children: &[i32],
+  pending: &[i32],
+  compounds: &[Compound],
+  doubled: &[u32],
+  lost: &[Span],
+  diags: &[Words.Diag],
+  meant_pos: &[u32],
+  meant_kw: &[u8],
+  muddled: &[Span],
+) -> ParseResult {
+  let wrong = stack([u32; max_wrong])
+  let unclear = stack([Span; max_unclear])
   let p = stack(Parser)
   p.source = source
   p.tokens = tokens
@@ -2497,6 +2669,7 @@ export fn parse(
   p.diags = diags
   p.meant_pos = meant_pos
   p.meant_kw = meant_kw
+  p.muddled = muddled
   p.lost_from = -1
   p.expr_start = -1
   p.view_arg = -1

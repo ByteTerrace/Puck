@@ -92,6 +92,7 @@ static partial class Told {
         ("`vertex`, `fragment`, `kernel` or `draw`", "", false),  // p_pass
         ("a declaration or instance", "", false),  // p_plan
         ("an operator", "", false),  // p_operator
+        ("'from'", "from", false),  // k_from
     ];
 
     static readonly string[] Keywords = ["", "let", "var", "if", "then", "else", "for", "in", "while", "bound", "unbounded", "return", "break", "continue", "true", "false", "null", "not", "and", "or", "old", "match", "module", "interface", "world", "node", "raw", "import", "input", "state", "random", "const", "struct", "enum", "flags", "begin", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example", "property", "workload", "rate", "seat", "port", "budget", "os", "worlds", "retiring", "vertex", "fragment", "draw", "unsigned", "signed", "wide", "unit", "bench", "benchmark", "usual", "typical", "profile", "script", "kernel"];

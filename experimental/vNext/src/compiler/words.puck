@@ -81,6 +81,21 @@ export struct Diag {
   b: u32
 }
 
+// Which message of a code `what` means, where a code has several. The words are in `Told` of the compiler.
+// L002: the suffix of a number is no type, or a character literal has a suffix.
+const l002_letter: u8 = 1
+// L003: a string, a character literal (`a` is the offset where its first character ends, for the closing quote),
+// or the delimiters of a multiline string.
+const l003_letter: u8 = 1
+const l003_lines: u8 = 2
+// L004: an escape that does not exist, or a Unicode escape that is not a scalar value. `a` is the quote of the literal.
+const l004_unknown: u8 = 0
+const l004_unicode: u8 = 1
+// L006: `a` is the number of spaces before the closing delimiter.
+// L010: a character literal with nothing in it, or with more than one character.
+const l010_empty: u8 = 0
+const l010_several: u8 = 1
+
 /// Flat token with UTF-8 byte offsets and an optional decoded value span inside the caller's decoded-value buffer.
 export struct Token {
   kind: TokenKind
@@ -464,7 +479,16 @@ fn scan_lines(source: [u8], st: &State, values: &[u8], diags: &[Diag], val_start
             let step = max(ch.length, 1)
             let u: u32 = if ch.length == 4 then 2 else 1
             if not saw_bad and byte_at(bytes = source, i = pos) != ' ' {
-              add_diag(st = &st, diags = diags, code = .L006, start = pos, end = min(wrap(pos + step), part_end))
+              add_diag_of(
+                st = &st,
+                diags = diags,
+                code = .L006,
+                what = 0,
+                start = pos,
+                end = min(wrap(pos + step), part_end),
+                a = margin,
+                b = 0,
+              )
               saw_bad = true
             }
             pos = min(wrap(pos + step), part_end)
@@ -487,7 +511,7 @@ fn scan_lines(source: [u8], st: &State, values: &[u8], diags: &[Diag], val_start
     }
   }
   let open_at = st.at - 3 else 0
-  add_diag(st = &st, diags = diags, code = .L003, start = open_at, end = st.at)
+  add_diag_of(st = &st, diags = diags, code = .L003, what = l003_lines, start = open_at, end = st.at, a = 0, b = 0)
   return QuoteOut(value_start = val_start, value_length = 0)
 }
 
@@ -535,7 +559,16 @@ fn scan_letter_tail(
     }
     let val_len = val_end - val_start else 0
     if scalars != 1 {
-      add_diag(st = &st, diags = diags, code = .L010, start = start, end = closed_end)
+      add_diag_of(
+        st = &st,
+        diags = diags,
+        code = .L010,
+        what = if scalars == 0 then l010_empty else l010_several,
+        start = start,
+        end = closed_end,
+        a = 0,
+        b = 0,
+      )
     } else if val_len != 1 or byte_at(bytes = values, i = val_start) > 127 {
       add_diag(st = &st, diags = diags, code = .L009, start = start, end = closed_end)
     }
@@ -544,7 +577,7 @@ fn scan_letter_tail(
     st.at = wrap(st.at + 1)
   }
   if st.at > closed_end and before == st.diags {
-    add_diag(st = &st, diags = diags, code = .L002, start = start, end = st.at)
+    add_diag_of(st = &st, diags = diags, code = .L002, what = l002_letter, start = start, end = st.at, a = 0, b = 0)
   }
   let val_len = val_end - val_start else 0
   if before == st.diags and val_len == 1 {
@@ -603,7 +636,16 @@ fn scan_quoted(source: [u8], st: &State, values: &[u8], diags: &[Diag], start: u
       let step = max(ch.length, 1)
       let end_at: u32 = min(wrap(esc_at + step), n)
       st.at = end_at
-      add_diag(st = &st, diags = diags, code = .L004, start = slash, end = end_at)
+      add_diag_of(
+        st = &st,
+        diags = diags,
+        code = .L004,
+        what = l004_unknown,
+        start = slash,
+        end = end_at,
+        a = u32(quote),
+        b = 0,
+      )
       for p in esc_at..end_at bound 4 {
         push_byte(st = &st, values = values, b = byte_at(bytes = source, i = p))
       }
@@ -642,7 +684,16 @@ fn scan_quoted(source: [u8], st: &State, values: &[u8], diags: &[Diag], start: u
       if esc != quote and (esc == '"' or esc == '\'') {
         add_diag(st = &st, diags = diags, code = .L008, start = slash, end = st.at)
       } else if esc != quote and esc != 'n' and esc != 'r' and esc != 't' and esc != '0' and esc != '\\' {
-        add_diag(st = &st, diags = diags, code = .L004, start = slash, end = st.at)
+        add_diag_of(
+          st = &st,
+          diags = diags,
+          code = .L004,
+          what = if esc == 'u' then l004_unicode else l004_unknown,
+          start = slash,
+          end = st.at,
+          a = u32(quote),
+          b = 0,
+        )
       }
       let out_byte: u8 = if esc == 'n' then '\n'
           else if esc == 'r' then '\r'
@@ -652,7 +703,6 @@ fn scan_quoted(source: [u8], st: &State, values: &[u8], diags: &[Diag], start: u
       push_byte(st = &st, values = values, b = out_byte)
     }
   }
-  let _ = close
   if st.at < n and byte_at(bytes = source, i = st.at) == quote {
     st.at = wrap(st.at + 1)
     if letter {
@@ -668,7 +718,16 @@ fn scan_quoted(source: [u8], st: &State, values: &[u8], diags: &[Diag], start: u
     }
   } else if letter {
     st.diags = before
-    add_diag(st = &st, diags = diags, code = .L003, start = start, end = st.at)
+    add_diag_of(
+      st = &st,
+      diags = diags,
+      code = .L003,
+      what = l003_letter,
+      start = start,
+      end = st.at,
+      a = if has_close then close else st.at,
+      b = 0,
+    )
     st.values = val_start
     return QuoteOut(value_start = val_start, value_length = 0)
   } else {
