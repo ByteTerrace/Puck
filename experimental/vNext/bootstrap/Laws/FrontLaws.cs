@@ -363,14 +363,13 @@ public static partial class FrontLaws {
     }
 
     public static void Refused() {
-        var afterUsual = new Source("late.puck", "module Test\nfn f(x: u8) -> u8 { return x }\nusual(x: u8) { f(x = x) }\nexample { true }\n");
-        var order = new Session().Check([afterUsual]);
-        Assert.True(order.All is [{ Code: "X001", Message.Help: { } move }] && move.Contains("`usual`"), $"A test after `usual` needs a placement error.\n{string.Join('\n', order.All)}");
         const string table = "module Game\nfn fill() { var a: [[u8; 2]; 2] = stack([[u8; 2]; 2]) a[0][0] = 1 }\n";
         var local = Compile(table);
         Assert.True(local.All is [{ Code: "T011", Trust: Trust.Fix or Trust.Suggestion }], string.Join('\n', local.All));
         var edited = Diagnostics.Apply(local.All[0].Source, local.All);
         Assert.True(edited.Contains("let a = stack([[u8; 2]; 2])") && Compile(edited).All.Count == 0, $"The suggested buffer must check.\n{edited}");
+        var order = Compile("module Test\nfn f(x: u8) -> u8 { return x }\nusual(x: u8) { f(x = x) }\nexample { true }\n");
+        Assert.True(order.All is [{ Code: "X001", Message.Help: { } move }] && move.Contains("`usual`"), $"A test after `usual` needs a placement error.\n{string.Join('\n', order.All)}");
         var sampled = Lift.Replace("state {", "struct Dot { pos: fixed64x2 mark: u8 }\nstate { dots: [Dot; 3]", StringComparison.Ordinal)
             .Replace("(corner(i) + (shown(offset), shown(height))", "let mark = shown(dots[i].mark)\n    (corner(i) + shown(dots[i].pos)", StringComparison.Ordinal);
         var read = Compile(sampled);

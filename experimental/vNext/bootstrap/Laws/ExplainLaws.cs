@@ -21,6 +21,8 @@ public static class ExplainLaws {
         Assert.True(codes.Distinct().Count() == codes.Count, $"duplicate diagnostic code entries: {string.Join(", ", codes.GroupBy(c => c).Where(g => g.Count() > 1).Select(g => g.Key))}");
         Assert.True(codes.SequenceEqual(codes.Order(StringComparer.Ordinal)), "entries must be sorted by diagnostic code");
         var wrong = new List<string>();
+        var redundant = Explain.Run("game.puck", "module Keys\nexport state { held: bool = false }\nmodule Game\nimport Keys\ninput keys: Keys\n", []);
+        if (redundant.Said is not [{ Code: "N002" }] || !redundant.ToString().Contains("remove `import Keys`")) wrong.Add($"Missing deletion preview.\n{redundant}");
         foreach (var (code, cases) in new[] {
             ("N002", new[] { "state", "input", "import" }),
             ("T011", new[] { "struct", "let a = stack(", "var a:" }),
