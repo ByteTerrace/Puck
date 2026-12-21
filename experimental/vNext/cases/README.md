@@ -9,6 +9,7 @@ and what the language refused on the way stands below with its smallest form.
 | `lift.puck` | two lifts, a queue of calls, riders who may leave | two populations that name each other, behaviour, facts |
 | `shots.puck` | shots that know who fired them | names of the fallen, behaviour |
 | `camps.puck` | camps with queues, units and a map, put back in one line | structs open in a type, start values in place |
+| `rounds.puck` | a fight in rounds, started over whole by one of its own scripts | `state = State()`, scripts that stop themselves so, names that lead to nobody |
 
 ## Refused, though right
 

@@ -86,7 +86,7 @@ public sealed partial class Checker {
                 var at = Spot(s.Nodes[0]);
                 (at is not null && Steps(s) is not null && at.Value.Type is Ty.Plain { Pir: { IsFloat: false } and ({ IsInt: true } or { IsFixed: true }) } ? found : others).Add(at ?? Whole(v));
             }
-            given |= IsOwnState(s);
+            given |= IsOwnState(s) || StartsFields(s);
             foreach (var n in s.Nodes) {
                 Look(n);
             }
