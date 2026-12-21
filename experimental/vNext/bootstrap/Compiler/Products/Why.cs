@@ -10,19 +10,52 @@ internal static partial class Why {
         var root = Files.Root(files);
         var made = new Session().Compile([.. files.Select(file => Files.Read(root, file))], true);
         if (!made.Succeeded) throw new IOException(string.Join('\n', made.Diagnostics));
-        if (made.Worlds.Count != 1) throw new IOException("Give the sources of one world.");
         return made;
     }
 
-    internal static void Say(string path, string field, ulong tick, string dice, bool deeper, string? against, Action<string> say) {
+    static WorldProduct Choose(Compiled made, string? family) {
+        if (family == null && made.Worlds.Count == 1) return made.Worlds.Single();
+        return made.Worlds.FirstOrDefault(w => w.World == family) ?? throw new IOException(
+            made.Worlds.Count == 0 ? "No world found. Give a source directory with a world." :
+            $"Choose a world with --world. The sources declare {string.Join(", ", made.Worlds.Select(w => w.World))}.");
+    }
+
+    static Checkpoint? Save(Compiled made, WorldProduct world, string output, ulong tick, out string root) {
+        root = Path.Combine(output, "run", string.Join('+', made.Worlds.Select(w => w.World).Order(StringComparer.Ordinal)));
+        if (!InstallRecord.Files(root).Any(File.Exists)) return null;
+        var record = InstallRecord.Of(root);
+        var last = LocalPlayer.Last(root, record, world.World);
+        if (last is null) return null;
+        if (last.Tick > tick) throw new IOException($"The save is at tick {last.Tick}. Give --dice {last.Of.Nonce} or a recording to start earlier.");
+        if (last.Plan != world.Plan.Hash)
+            throw new IOException($"The save at tick {last.Tick} belongs to another plan. Give the sources at that save. A migration needs its plans and switch tick.");
+        if (last.Of != record.Worlds.Single(w => w.Of.Family == world.World).Of)
+            throw new IOException("The checkpoint belongs to another world. Restore the save or use --dice.");
+        return last;
+    }
+
+    internal static void Say(string path, string field, ulong tick, string? dice, bool deeper, string? against, Action<string> say,
+        string? tape, string? family, string output) {
         var made = Compile(path);
-        var world = made.Worlds.Single();
+        var recording = tape is null ? null : Recording.Decode(File.ReadAllBytes(tape));
+        var world = Choose(made, family ?? recording?.Of.Family);
         var place = Find(world, field);
-        var history = new History(made, world, LocalPlayer.IdentityOf(world.World, dice), tick);
+        if (recording != null && dice != null) throw new IOException("The recording supplies the world identity. Omit --dice.");
+        string root = "";
+        var saved = dice == null && recording == null ? Save(made, world, output, tick, out root) : null;
+        if (saved != null && against != null)
+            throw new IOException($"A comparison needs both histories. Give --dice {saved.Of.Nonce} to compare from the start.");
+        var identity = saved?.Of ?? recording?.Of ?? LocalPlayer.IdentityOf(world.World, dice ?? "0");
+        dice ??= identity.Nonce.TrimEnd('0').PadLeft(1, '0');
+        if (saved == null && recording == null && (world.Plan.Ports.Count + world.Plan.Asks.Count + world.Plan.Answers.Count > 0))
+            say($"Playing {world.World} without other worlds. Give --recording for delivered samples, questions and answers.");
+        var history = new History(made, world, identity, tick, recording);
+        if (saved != null) history.Restore(saved, root);
         void Answer(History replay, Location location, ulong when) {
             var (time, offset) = location.Writer(replay.Last);
             var value = location.Read(replay.Memory);
-            say($"{field} = {value} after tick {when} ({(time == 0 ? "never written" : $"last written at tick {time}")})");
+            var origin = time > 0 ? $"last written at tick {time}" : saved != null ? $"already in the save at tick {saved.Tick}" : "never written";
+            say($"{field} = {value} after tick {when} ({origin})");
             if (time != 0) replay.Explain(time, offset, deeper, say);
         }
         if (against is null) {
@@ -33,11 +66,12 @@ internal static partial class Why {
 
         bool seed = against.Length is > 0 and <= 32 && against.All(char.IsAsciiHexDigit);
         var edited = seed ? made : Compile(against);
-        var other = edited.Worlds.Single();
+        var other = Choose(edited, world.World);
         if (world.World != other.World) throw new IOException($"Compare two versions of `{world.World}`. The second world is `{other.World}`.");
         var target = Find(other, field);
         if (target.Type != place.Type) throw new IOException($"The type of `{field}` changed. Select a field with the same type in both worlds.");
-        var second = new History(edited, other, LocalPlayer.IdentityOf(other.World, seed ? against.ToLowerInvariant() : dice), tick);
+        if (seed && recording != null) throw new IOException("A recording fixes the dice. Give edited sources to --against.");
+        var second = new History(edited, other, seed ? LocalPlayer.IdentityOf(other.World, against.ToLowerInvariant()) : identity, tick, recording);
 
         // A difference can disappear again. Stop at the first unequal pair, even if the final values match.
         for (ulong t = 0; ; t++) {
@@ -160,13 +194,15 @@ internal static partial class Why {
 
     // Keep only the last writer of each byte during play. A sparse set of restart points also keeps
     // those times, so that an equal assignment and a skipped assignment are distinguishable on replay.
-    sealed class History {
+    sealed partial class History {
         const long CheckpointBytes = 32L << 20;
         readonly record struct Point(ulong Tick, byte[] Bytes, ulong[] Times);
         readonly List<Point> points = [];
         readonly ulong interval;
         readonly Compiled made;
         readonly WorldProduct world;
+        readonly Recording? recording;
+        ulong startTick;
         readonly CallRecords.Playback play;
         readonly Dictionary<Interpreter, Module> linked = [];
         ulong now;
@@ -174,8 +210,15 @@ internal static partial class Why {
         public byte[] Memory => play.Memory;
         public ulong[] Last { get; }
 
-        public History(Compiled made, WorldProduct world, Identity identity, ulong until) {
+        public History(Compiled made, WorldProduct world, Identity identity, ulong until, Recording? recording) {
             (this.made, this.world) = (made, world);
+            this.recording = recording;
+            if (recording != null) {
+                if (recording.Of.Family != world.World) throw new IOException($"The recording is for {recording.Of.Family}. Select that world.");
+                if ((ulong)recording.Inputs.Count < until)
+                    throw new IOException($"The recording ends at tick {recording.Inputs.Count}. Choose an earlier tick.");
+                foreach (var input in recording.Inputs.Take((int)until)) input.Check(world.Plan, world.Layout);
+            }
             Last = new ulong[world.Plan.ArenaSize];
             var capacity = Math.Max(1, CheckpointBytes / Math.Max(1, Last.LongLength * (1 + sizeof(ulong))));
             interval = 1 + (until - 1) / (ulong)capacity;
@@ -190,7 +233,16 @@ internal static partial class Why {
                 var interpreter = new Interpreter(code, memory) { MemoryBase = CallRecords.Begins, Writing = Written };
                 linked.Add(interpreter, code);
                 return interpreter;
-            });
+            }, decisions: recording is not null);
+        }
+
+        public void Restore(Checkpoint saved, string root) {
+            var arena = PlaySnapshot.Arena(saved, LocalPlayer.Save(root, saved.Snapshot));
+            Arena.CheckRestore(world.Plan, world.Layout, arena);
+            if (StateHash.Compute(saved.Of.World, saved.Tick, world.Plan.SimPlan, arena) != saved.State)
+                throw new IOException("The saved state does not match its checkpoint. Restore the save or use --dice.");
+            arena.CopyTo(Memory);
+            now = startTick = saved.Tick;
         }
 
         void Written(int address, int size) {
@@ -200,7 +252,7 @@ internal static partial class Why {
 
         public void PlayTo(ulong tick) {
             while (now < tick) {
-                if (now % interval == 0) points.Add(new(now, Memory[..Last.Length], (ulong[])Last.Clone()));
+                if ((now - startTick) % interval == 0) points.Add(new(now, Memory[..Last.Length], (ulong[])Last.Clone()));
                 Advance();
             }
         }
@@ -214,7 +266,9 @@ internal static partial class Why {
                     Written(CallRecords.Begins + (int)copy.To, (int)copy.Length);
                 }
             }
-            play.Advance(now, slice is null ? null : Enter);
+            var input = recording?.Inputs[(int)now - 1];
+            if (input != null || world.Plan.Seats.Count > 0 || world.Plan.Asks.Count > 0) Input(input ?? TickInput.Empty(now));
+            play.Advance(now, slice is null ? null : Enter, input?.Questions.Count > 0 ? Decide : null);
         }
 
         void Enter(CallRecords.Step step, string name) {
@@ -228,7 +282,7 @@ internal static partial class Why {
             start.Times.CopyTo(Last, 0);
             now = start.Tick;
             while (now + 1 < tick) Advance();
-            slice = new Slice(made, world, Last, tick);
+            slice = new Slice(made, world, Last, tick, startTick);
             Advance();
             foreach (var run in linked.Keys) run.Observe = null;
             var result = slice;

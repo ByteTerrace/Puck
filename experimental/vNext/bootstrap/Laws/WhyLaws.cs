@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Puck.Formats;
 
 namespace Puck.Laws;
 
@@ -117,6 +118,53 @@ public static class WhyLaws {
         }
         Includes(Ask(Setup(true), "Eclipse.totals[0].scoops", 14, "--dice", "1", "--against", Setup(false)),
             "first difference at tick 14", "scoops = 1", "scoops = 0", "scoops +=", "sunk = true");
+    }
+
+    public static void Crossing() {
+        var meadow = Path.Combine(Paths.Root, "worlds", "meadow");
+        var folder = Scratch.Fresh("why");
+        var tape = Path.Combine(folder, "west.inputs");
+        // The fast sheep reach distance 4 on tick 134. The other strip takes number 4.
+        var inputs = Enumerable.Range(1, 136).Select(i => TickInput.Empty((ulong)i)).ToArray();
+        var west = new Identity(default, default, "west", new string('1', 32));
+        var east = west with { Family = "east" };
+        inputs[0] = inputs[0] with { Routes = new[] { new Route(0, east.World) } };
+        inputs[^1] = inputs[^1] with { Replies = new[] { new Reply(0, 3, 134, [1, 1]) } };
+        File.WriteAllBytes(tape, new Recording(west, inputs).Encode());
+        Includes(Ask(meadow, "Meadow.gone", 135, "--recording", tape), "Meadow.gone = 0");
+        Includes(Ask(meadow, "Meadow.gone", 136, "--recording", tape, "--deeper"),
+            "Meadow.gone = 1", "answer from east.enter", "asked at tick 134", "received at tick 136");
+    }
+
+    public static void Save() {
+        var game = World("""
+            module Door
+            state { age: u32 = 0 price: u32 = 7 }
+            tick { age = sat(age + 1) }
+            world hall {
+              rate 30
+              Door()
+              budget { cpu 64 KiB, gpu 1 MiB }
+            }
+            """);
+        var product = new Compiler.Session().Compile([Compiler.Files.Read(game, Path.Combine(game, "case.puck"))], true).Worlds.Single();
+        var plan = product.Plan;
+        var identity = new Identity(default, default, "hall", new string('1', 32));
+        var bytes = Arena.Genesis(plan, product.Layout);
+        bytes[plan.Blocks.Single(b => b.Key == "Door").Offset] = 9;
+        var store = Path.Combine(game, "run", "hall");
+        var saves = Directory.CreateDirectory(Path.Combine(store, "saves")).FullName;
+        Digest SaveBytes(byte[] content) {
+            var digest = Digest.Of(content);
+            File.WriteAllBytes(Path.Combine(saves, digest.ToString()), content);
+            return digest;
+        }
+        var snapshot = SaveBytes(PlaySnapshot.Encode(identity.World, 9, bytes));
+        var state = StateHash.Compute(identity.World, 9, plan.SimPlan, bytes);
+        var head = SaveBytes(new Checkpoint(identity, 0, 9, default, plan.Hash, state, snapshot).Encode());
+        new InstallRecord { Worlds = new[] { new InstallRecord.World(identity, head) } }.Write(store);
+        Includes(Ask(game, "Door.price", 10, "--out", game), "already in the save at tick 9");
+        Includes(Ask(game, "Door.age", 10, "--out", game), "Door.age = 10", "was 9 in the save at tick 9");
     }
 
     public static void Scalar() {

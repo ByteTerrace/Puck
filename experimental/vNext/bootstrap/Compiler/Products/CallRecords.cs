@@ -631,20 +631,23 @@ public static class CallRecords {
     internal sealed record Step(Block Block, Interpreter Run, int Self, int Env, bool Begins, bool Ticks);
 
     internal static Playback Wire(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, Digest id,
-        Func<Block, ModuleProduct, IReadOnlyList<string>, byte[], Interpreter> run) {
+        Func<Block, ModuleProduct, IReadOnlyList<string>, byte[], Interpreter> run, bool decisions = false) {
         var plan = world.Plan;
+        var answers = decisions ? plan.Answers.ToLookup(a => plan.Blocks[(int)a.Block].Key) : null;
         var arena = Arena.Genesis(plan, d => world.Layouts[d]);
         // A module that only begins, such as one that draws a map, runs too.
         var code = plan.Blocks.Where(b => b.Code != Block.None)
             .Select(b => (Block: b, Made: world.Made.GetValueOrDefault(b.Key) ?? modules.Values.First(m => m.Image == plan.Code[(int)b.Code].Images[0].Image)))
-            .Where(c => c.Block.Tick != Block.None || c.Made.Begin != Block.None).ToList();
+            .Where(c => c.Block.Tick != Block.None || c.Made.Begin != Block.None || answers?.Contains(c.Block.Key) == true).ToList();
         var envs = (arena.Length + 7) / 8 * 8;
-        var memory = new byte[envs + code.Sum(c => 40 + 8 * c.Block.Inputs.Count)];
+        var room = decisions ? plan.Answers.Select(a => world.Layout(a.Question).Size).DefaultIfEmpty().Max() : 0;
+        var memory = new byte[envs + code.Sum(c => 40 + 8 * c.Block.Inputs.Count) + room];
         arena.CopyTo(memory, 0);
         var steps = new List<Step>();
         var at = envs;
         foreach (var (b, m) in code) {
             var roots = m.Pir!.Functions.Where(f => f.Name is "tick" or "begin").Select(f => f.Name).ToList();
+            if (answers is not null) roots.AddRange(answers[b.Key].Select(a => m.Roots[(int)a.Ordinal]));
             var (d0, d1, d2) = Philox.Instance(id.Bytes, b.Was.Count > 0 ? b.Was[0] : b.Key);
             BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 16), d0);
             BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 20), d1);
@@ -664,7 +667,7 @@ public static class CallRecords {
 
     internal sealed class Playback(Plan plan, byte[] memory, List<Step> steps) {
         internal byte[] Memory => memory;
-        internal void Advance(ulong t, Action<Step, string>? entering = null) {
+        internal void Advance(ulong t, Action<Step, string>? entering = null, Action<IReadOnlyList<Step>>? decide = null) {
             foreach (var s in steps) BinaryPrimitives.WriteUInt64LittleEndian(memory.AsSpan(s.Env - Begins), t);
             if (t == 1) {
                 foreach (var s in steps.Where(s => s.Begins)) {
@@ -673,6 +676,7 @@ public static class CallRecords {
                     s.Run.Call("begin", [[s.Self], [s.Env]]);
                 }
             }
+            decide?.Invoke(steps);
             foreach (var s in steps.Where(s => s.Ticks)) {
                 entering?.Invoke(s, "tick");
                 s.Run.Steps = 1_000_000_000;

@@ -51,13 +51,13 @@ public static partial class LocalPlayer {
         foreach (var file in InstallRecord.Files(root)) Files.Whole(file, bytes);
     }
 
-    static byte[] Save(string root, Digest name) {
+    internal static byte[] Save(string root, Digest name) {
         var bytes = File.ReadAllBytes(Path.Combine(root, "saves", name.ToString()));
         Require.That(Digest.Of(bytes) == name, "REL17", $"Damaged save file `{name}`; restore from backup or restart with `--fresh`");
         return bytes;
     }
 
-    static Checkpoint? Last(string root, InstallRecord record, string family) {
+    internal static Checkpoint? Last(string root, InstallRecord record, string family) {
         var row = record.Worlds.SingleOrDefault(w => w.Of.Family == family);
         if (row == null || row.Newer == default) return null;
         // Prefer the newer checkpoint. With a fallback, check its snapshot digest too. Leave both pointers for the node.

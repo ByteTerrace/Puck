@@ -31,11 +31,24 @@ takes no edits.
 
 Run `puckc why worlds/nightshift Keeper.heat --tick 2 --dice 1234` to see the last
 assignment, its conditions and the values they used. The tick is absolute, starting
-at 1. Use `--deeper` for more of the chain. This plays from the start with vacant
-seats and no other worlds. The default dice are `0`. No save is written.
+at 1. An assignment counts even when it writes the same value. An unexecuted
+assignment does not count. Use `--deeper` for more of the chain.
 
-The interpreter replays the source assignment even when it wrote the same
-value. A field that still holds its starting value can therefore have a writer.
+- Ask about a scalar, a vector or one lane, or a member of an array element such as
+  `Eclipse.totals[0].scoops`. Loop iterations start at zero. When one statement
+  writes the same place repeatedly, the answer gives the count and shows an example.
+- Give `--against` a second dice value or a directory of edited sources. Comparison
+  begins at the initial state and stops at the first tick when the selected values
+  differ, even if they agree again later. Prefix a directory named in hex with `./`.
+- Use `--dice` to start fresh. Without it the command reads the last local save under
+  `--out` (default `out`), or starts with dice `0` if there is none. It leaves the
+  save alone. A value already present in a save can only be traced back to the save.
+  Replaying an edit across a migration needs the old sources and the switch tick.
+- `--recording file` plays [recorded inputs](../../spec/input.md) with their own
+  identity. Otherwise seats are vacant and other worlds send nothing. Use `--world`
+  to select a world if several share the directory. For a reply you see the other
+  world's export, the question tick and the local delivery tick. The recording
+  does not contain the tick of the remote decision.
 
 ## Changing several files
 

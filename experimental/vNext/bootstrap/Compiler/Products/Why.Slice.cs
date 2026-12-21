@@ -36,7 +36,7 @@ internal static partial class Why {
         public readonly Dictionary<Pir.Store, Dictionary<int, Series>> Writes = new(ReferenceEqualityComparer.Instance);
     }
 
-    sealed class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick) {
+    sealed class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick) {
         sealed class Frame(Source source, string name) {
             public Source Source { get; } = source;
             public string Function { get; } = name;
@@ -115,7 +115,8 @@ internal static partial class Why {
             if (Writes.TryGetValue(at, out var write)) return Join(write, from);
             if (!InArena(at)) return from;
             var prior = last[offset];
-            return new Cause($"{Name(world, offset)} was {Show(type, value)}" + (prior == 0 ? " at the start" : $" from tick {prior}"),
+            var when = prior != 0 ? $" from tick {prior}" : startTick != 0 ? $" in the save at tick {startTick}" : " at the start";
+            return new Cause($"{Name(world, offset)} was {Show(type, value)}" + when,
                 from is null ? [] : [from]) { Earlier = prior > 0 && prior < tick ? (prior, offset) : null };
         }
 
