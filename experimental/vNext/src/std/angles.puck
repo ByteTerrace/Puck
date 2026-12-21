@@ -26,7 +26,7 @@ fn arctan_of_one_over(n: i128 in 2..=239) -> i128 {
   var power = fine / n
   var sum: i128 = 0
   for k in 0..40 {
-    let term = power / (2 * i128(k) + 1)
+    let term = power / (2 * k + 1)
     sum = wrap(if k % 2 == 0 then sum + term else sum - term)
     power /= (n * n)
   }
@@ -73,7 +73,7 @@ fn arc_angle(k: i128 in 0..=64) -> i64 {
   var power = t
   var sum: i128 = base
   for i in 0..20 {
-    let term = power / (2 * i128(i) + 1)
+    let term = power / (2 * i + 1)
     sum = wrap(if i % 2 == 0 then sum + term else sum - term)
     power = times(a = times(a = power, b = t), b = t)
   }
@@ -187,7 +187,7 @@ fn octant(y: u64, x: u64) -> unit64 {
   let top = wrap(i64((wide << 6) - near * long))
   let bottom = ((long >> 8) << 6) + near * (wide >> 8)
   // t has 68 fractional bits; square has 72.
-  let t = wrap(u64((u128(u64(if top < 0 then -top else top)) << 60) / u128(max(bottom, 1))))
+  let t = wrap(u64((u128(u64(if top < 0 then -top else top)) << 60) / max(bottom, 1)))
   let square = upper(a = t, b = t)
   let bend = upper(a = square, b = wrap(slope_fifth - upper(a = square, b = slope_seventh))) >> 9
   let less = upper(a = t, b = upper(a = square, b = slope_third - bend)) >> 9

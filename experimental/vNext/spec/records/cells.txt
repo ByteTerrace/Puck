@@ -309,7 +309,7 @@ Zorder.pair 512.00 a tick, 307200 calls (x)
   59 ~ 4363
 by NodeHost, running the native node, 600 ticks
 Boots.entries 0.01 a tick, 3 calls (boot[88])
-Boots.follow 5.01 a tick, 3006 calls (boot[92])
+Boots.follow 5.01 a tick, 3008 calls (boot[92])
   0 × 2812
 Boots.good 0.00 a tick, 1 calls (boot[0], boot[4], boot[8], boot[88], boot[92])
   ask 0: 3 / 3
@@ -337,10 +337,10 @@ Bytes.equal 0.00 a tick, 1 calls (count) written count
   loop 80: 4 / 1
   loop 186: 0 / 0
 Bytes.fill 0.05 a tick, 32 calls (value, count) written value
-  ask 107: 17 / 64
-  ask 172: 2 / 64
-  loop 107: 19997 / 17
-  loop 172: 8 / 2
+  ask 102: 17 / 64
+  ask 167: 2 / 64
+  loop 102: 19997 / 17
+  loop 167: 8 / 2
 Cpu.features 7.05 a tick, 4230 calls ()
    × 3941
 Identities.begin_checkpoint 0.00 a tick, 1 calls ()
@@ -878,11 +878,11 @@ Views.before 0.01 a tick, 5 calls (a.length, b.length)
   ask 268: 0 / 0
   ask 398: 0 / 0
   ask 501: 3 / 5
-  ask 653: 3 / 3
-  ask 733: 2 / 4
-  ask 761: 2 / 2
+  ask 643: 3 / 3
+  ask 723: 2 / 4
+  ask 751: 2 / 2
   loop 268: 0 / 0
-  loop 733: 2 / 2
+  loop 723: 2 / 2
 Views.blank 7.00 a tick, 4197 calls (of.length)
   32 × 564
   ask 0: 17527 / 18647

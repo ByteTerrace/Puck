@@ -704,6 +704,12 @@ public sealed partial class Checker {
 
     Expr Quietly(Syntax s, Ty? want) => Quiet().Bind(s, want);
 
+    /// <summary>
+    /// True while the arguments of a generic call say their types. Operands of two whole types say none, so that the version is chosen by the others:
+    /// a sum meets in the wider type only where nothing hangs on it.
+    /// </summary>
+    bool choosing;
+
     /// <summary>True when running inside a side-effect-free speculative checker.</summary>
     bool quietly;
 
@@ -711,7 +717,7 @@ public sealed partial class Checker {
     Checker Quiet(Diagnostics? to = null) {
         var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), doors, module.Previous, null, broken) {
             where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen,
-            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, ownState = ownState, tried = showing || tried,
+            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, ownState = ownState, tried = showing || tried, choosing = choosing,
         };
         // Share signature so decimal inference knows whether `float32` is in scope, but use a fresh function object to isolate calls and effects.
         quiet.current.Result = current.Result;
@@ -2277,6 +2283,15 @@ public sealed partial class Checker {
                 return Widened(op, a, b, all) ?? TooWide(a, b, Range.Arith(op, a.Range, b.Range), all);
             }
             (a, b) = (In(a, both), In(b, both));
+        } else if (!choosing && a.Type is Ty.Plain { IsWhole: true, Type: { IsVector: false } x } && b.Type is Ty.Plain { IsWhole: true, Type: { IsVector: false } y } && x != y) {
+            // A shift's count may be of any whole type. Of two others the one that holds every value of the other is the type of both.
+            if (op is Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr) {
+                if (b.Range.Within(Range.Of(x))) b = In(b, a.Type.Bare);
+            } else if (Range.Of(y).Within(Range.Of(x))) {
+                b = In(b, a.Type.Bare);
+            } else if (Range.Of(x).Within(Range.Of(y))) {
+                a = In(a, b.Type.Bare);
+            }
         }
         if (op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div) {
             (a, b) = Numbered(a, b, left, right, want, asItIs);

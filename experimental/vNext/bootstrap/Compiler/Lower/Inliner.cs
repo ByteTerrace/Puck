@@ -31,6 +31,9 @@ public sealed class Inliner {
     readonly Dictionary<string, int> sites = new(StringComparer.Ordinal);
     readonly HashSet<string> kept;
     readonly Dictionary<string, (Function Function, int Size, bool Leaf)> made = new(StringComparer.Ordinal);
+    /// <summary>What <see cref="sites"/> held before each change, and the functions in the order they were made, so that a replay that fails can be taken back.</summary>
+    readonly List<(string Callee, int Was)> trail = [];
+    readonly List<string> order = [];
 
     readonly string module;
     Func<string, bool>? keep;
@@ -42,12 +45,11 @@ public sealed class Inliner {
         module = m.Name;
         functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         kept = [.. roots];
-        foreach (var i in m.Functions.SelectMany(f => Rewrite.All(f.Body))) {
-            if (i is Call c) {
-                sites[c.Callee] = sites.GetValueOrDefault(c.Callee) + 1;
-            } else if (i is AddressOf a) {
-                kept.Add(a.Symbol);
+        foreach (var (calls, addressed) in m.Functions.Select(f => Bodies.Own.Of(f).Sites)) {
+            foreach (var (callee, count) in calls) {
+                sites[callee] = sites.GetValueOrDefault(callee) + count;
             }
+            kept.UnionWith(addressed);
         }
     }
 
@@ -108,6 +110,7 @@ public sealed class Inliner {
         var key = pieces is null ? default : Pieces.InlineKey(module, functions[name]);
         if (pieces?.Inline(key) is { } kept && kept.KeptSelf == this.kept.Contains(name) && Again(kept)) {
             (made[name], digests[name]) = (kept.Result, kept.Digest);
+            order.Add(name);
             pieces.Inline(key, kept, fresh: false);
             return kept.Result;
         }
@@ -116,6 +119,7 @@ public sealed class Inliner {
         var whole = Unroll.Run(run).Body;
         var leaf = !Rewrite.All(whole).Any(i => i is Loop or Call or CallPointer);
         made.Add(name, f = (run, Size(leaf ? whole : run.Body), leaf));
+        order.Add(name);
         if (pieces is not null) {
             var digest = digests[name] = Bodies.Own.Of(run).Text;
             pieces.Inline(key, new(f, digest, this.kept.Contains(name), body.Asked!), fresh: true);
@@ -128,15 +132,14 @@ public sealed class Inliner {
     /// If any decision differs, restores the previous counts and removes newly built entries, returning <see langword="false"/>.
     /// </summary>
     bool Again(Pieces.Inlining kept) {
-        var (counts, before) = (new Dictionary<string, int>(sites, StringComparer.Ordinal), made.Keys.ToHashSet(StringComparer.Ordinal));
+        var (changes, before) = (trail.Count, order.Count);
         foreach (var a in kept.Asked) {
             var callee = Make(a.Callee);
             if (digests[a.Callee] != a.Made || a.Counted && !Pieces.Unsited && (sites.GetValueOrDefault(a.Callee) != a.Sites || this.kept.Contains(a.Callee) != a.Kept)) {
-                sites.Clear();
-                foreach (var (n, c) in counts) sites[n] = c;
-                foreach (var n in made.Keys.Where(n => !before.Contains(n)).ToList()) {
-                    made.Remove(n);
-                    digests.Remove(n);
+                for (; trail.Count > changes; trail.RemoveAt(trail.Count - 1)) sites[trail[^1].Callee] = trail[^1].Was;
+                for (; order.Count > before; order.RemoveAt(order.Count - 1)) {
+                    made.Remove(order[^1]);
+                    digests.Remove(order[^1]);
                 }
                 return false;
             }
@@ -149,11 +152,17 @@ public sealed class Inliner {
 
     /// <summary>Updates call-site counts after inlining <paramref name="callee"/>: removes one site and, if the callee remains emitted, adds its inner call sites.</summary>
     void Replaced(string callee, Function body) {
-        sites[callee]--;
+        Add(callee, -1);
         if (sites[callee] > 0 || kept.Contains(callee)) {
-            foreach (var inner in Rewrite.All(body.Body).OfType<Call>()) {
-                sites[inner.Callee]++;
+            foreach (var (inner, count) in Bodies.Own.Of(body).Sites.Calls) {
+                Add(inner, count);
             }
+        }
+
+        void Add(string name, int count) {
+            var was = sites[name];
+            trail.Add((name, was));
+            sites[name] = was + count;
         }
     }
 

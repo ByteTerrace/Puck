@@ -159,11 +159,13 @@ static class Records {
         if (!holds(asked) || !holds(calls)) {
             return null;
         }
-        var p = new ModuleProduct(r.Text(), ModuleInterface.Decode(r.Part()), r.D("image"), LayoutDescriptor.Decode(r.Part()), r.U32("tick"), 0, Seq<PassProduct>.Empty, Seq<string>.Empty) {
+        var (name, face, image) = (r.Text(), ModuleInterface.Decode(r.Part()), r.D("image"));
+        var p = new ModuleProduct(name, face, LayoutDescriptor.Decode(r.Part()), r.U32("tick"), 0, Seq<string>.Empty) {
+            Image = image,
             Asked = asked, Calls = calls, Migrate = r.U32("migrate"), Begin = r.U32("begin"),
             Passes = r.Each(static (ref ByteReader r) => {
-                var (name, clears, clear) = (r.Text(), r.U8("clear color flag") != 0, r.Each(static (ref ByteReader r) => r.F32("colour")));
-                return new PassProduct(name, clears ? clear : null, r.U8("depth") != 0, (Blend)r.U32("blend"),
+                var (pass, clears, clear) = (r.Text(), r.U8("clear color flag") != 0, r.Each(static (ref ByteReader r) => r.F32("colour")));
+                return new PassProduct(pass, clears ? clear : null, r.U8("depth") != 0, (Blend)r.U32("blend"),
                     r.Each(static (ref ByteReader r) => (r.I32("input"), r.I32("field"), r.I32("offset"), r.I32("size"))), r.I32("size"), r.U32("vertices"), r.U32("instances"), r.D("vertex"), r.D("fragment"));
             }),
             Imports = r.Each(static (ref ByteReader r) => r.Text()), BuildKey = r.D("build key"), MachineKey = r.D("machine key"), Roots = r.Each(static (ref ByteReader r) => r.Text()),
@@ -174,7 +176,7 @@ static class Records {
             Relied = r.Each(static (ref ByteReader r) => (r.Text(), (IReadOnlyList<(string, Digest)>)r.Questions())).ToDictionary(StringComparer.Ordinal),
         };
         var pir = r.Part().ToArray();
-        return p with { LatePir = () => Pir.Parser.Parse(Encoding.UTF8.GetString(pir)), LateCode = p.Image.IsZero ? null : () => Pkm.Decode(p.Bytes[p.Image]) };
+        return p with { LatePir = Builder.Once(() => Pir.Parser.Parse(Encoding.UTF8.GetString(pir))), LateCode = p.Image.IsZero ? null : Builder.Once(() => Pkm.Decode(p.Bytes[p.Image])) };
     }
 
     /// <summary>Serializes assembled <see cref="MachineCode"/> without source-line mappings (used only by <c>ask</c>).</summary>

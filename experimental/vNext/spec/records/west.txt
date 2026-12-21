@@ -35,10 +35,10 @@ Bytes.equal 0.00 a tick, 1 calls (count) written count
   loop 80: 4 / 1
   loop 186: 0 / 0
 Bytes.fill 0.05 a tick, 32 calls (value, count) written value
-  ask 107: 21 / 64
-  ask 172: 4 / 64
-  loop 107: 11586 / 21
-  loop 172: 16 / 4
+  ask 102: 21 / 64
+  ask 167: 4 / 64
+  loop 102: 11586 / 21
+  loop 167: 16 / 4
 Cpu.features 7.05 a tick, 4228 calls ()
    × 2730
 Identities.begin_checkpoint 0.00 a tick, 1 calls ()
@@ -579,11 +579,11 @@ Views.before 0.01 a tick, 5 calls (a.length, b.length)
   ask 268: 0 / 0
   ask 398: 0 / 0
   ask 501: 3 / 5
-  ask 653: 3 / 3
-  ask 733: 2 / 4
-  ask 761: 2 / 2
+  ask 643: 3 / 3
+  ask 723: 2 / 4
+  ask 751: 2 / 2
   loop 268: 0 / 0
-  loop 733: 2 / 2
+  loop 723: 2 / 2
 Views.blank 1.29 a tick, 775 calls (of.length)
   32 × 392
   ask 0: 1361 / 1991
