@@ -2,7 +2,7 @@
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, at relative source offsets.
-world nightshift, code e77eb2d4432a5cd53ed46377053c47e89633af8e7553e4c79611d5407e927978
+world nightshift, code 50becf1860414b22d4184cf7c6ebe46c6e6ea2c2ca923e750d6cadb4642fd472
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Bits.bit_length'u128 0.00 a tick, 1 calls (x)
@@ -3751,7 +3751,7 @@ Sha256.update 8.16 a tick, 4896 calls (data.length, h[0], h[4], h[8], h[12], h[1
   ask 0: 2439 / 4896
   ask 129: 6107 / 9178
   ask 216: 2457 / 4282
-Texts.put 8.04 a tick, 4824 calls (text.length, w[0].length, w[16])
+Texts.put 8.05 a tick, 4827 calls (text.length, w[0].length, w[16])
   0, 87, 9 × 485
   1, 87, 8 × 485
   2, 87, 11 × 485
@@ -3768,18 +3768,18 @@ Texts.put 8.04 a tick, 4824 calls (text.length, w[0].length, w[16])
   3, 256, 87 × 1
   6, 1024, 0 × 1
   90, 1024, 27 × 1
-  ask 0: 9648 / 9648
-  ask 78: 4824 / 4824
-  ask 142: 0 / 4824
-Texts.put_hex 0.01 a tick, 7 calls (bytes.length, w[0].length, w[16])
+  ask 0: 9654 / 9654
+  ask 78: 4827 / 4827
+  ask 142: 0 / 4827
+Texts.put_hex 0.01 a tick, 8 calls (bytes.length, w[0].length, w[16])
   32, 256, 11 × 1
   4, 1024, 17 × 1
-  ask 0: 21 / 21
-  ask 117: 7 / 7
-  ask 181: 7 / 7
-  ask 260: 343 / 343
-  ask 369: 168 / 168
-  loop 260: 168 / 7
+  ask 0: 24 / 24
+  ask 117: 8 / 8
+  ask 181: 8 / 8
+  ask 260: 352 / 352
+  ask 369: 172 / 172
+  loop 260: 172 / 8
 Texts.put_low 7.00 a tick, 4200 calls (value, count, w[0].length, w[16]) written count
   0, 1, 87, 8 × 485
   0, 2, 87, 11 × 485
@@ -3886,7 +3886,7 @@ Views.clear 1.00 a tick, 601 calls (of.length)
   ask 154: 0 / 0
   ask 331: 0 / 0
   loop 154: 0 / 0
-Views.copy 49.28 a tick, 29566 calls (to.length, from.length)
+Views.copy 49.28 a tick, 29569 calls (to.length, from.length)
   64, 14 × 972
   10147, 777 × 971
   10148, 1 × 971
@@ -3920,7 +3920,7 @@ Views.copy 49.28 a tick, 29566 calls (to.length, from.length)
   78, 2 × 485
   79, 1 × 485
   87, 8 ~ 493
-  ask 154: 28352 / 111619
+  ask 154: 28355 / 111631
 Views.equal 2.17 a tick, 1300 calls (a.length, b.length)
   32, 32 × 970
   ask 0: 2533 / 3833
