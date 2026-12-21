@@ -440,7 +440,7 @@ positional fn nl(p: &Parser, i: u32) -> bool {
   let t = tok(&p, i)
   let from = t.start - t.trivia else 0
   let trivia = p.source[from..t.start] else ""
-  for k in 0..length(trivia) bound Views.most { if trivia[k] == '\n' { return true } }
+  for k in 0..length(trivia) { if trivia[k] == '\n' { return true } }
   return false
 }
 positional fn col(p: &Parser, i: u32) -> i32 {
@@ -751,7 +751,7 @@ positional fn close(p: &Parser, mark: u32, kind: SyntaxKind) {
   var end: u32 = 0
   let count = p.pending_count - mark
   let cstart = p.child_count
-  for i in 0..count bound Views.most {
+  for i in 0..count {
     let c = pending[mark + i] else {
       p.overflow = true
       break
@@ -821,7 +821,7 @@ positional fn is_alone(p: &Parser, idx: u32) -> bool {
   let tokens = p.tokens
   let target = tok(&p, idx)
   let name = p.source[target.start..wrap(target.start + target.length)] else { return false }
-  for i in 0..length(tokens) bound Views.most {
+  for i in 0..length(tokens) {
     let t = tokens[i] else { break }
     if t.kind == .Name and t.start != target.start and t.length == target.length {
       let other = p.source[t.start..wrap(t.start + t.length)] else { continue }
@@ -1303,9 +1303,13 @@ positional fn named_type(p: &Parser) {
     if cur_k(&p) == .Name and length(word) >= 2 and word[0] == 'x' and touches(&p) { take(&p) }
     return
   }
+  // `Pond.fish.Id`, and `Kinds.Camp.army.Id` for one in a struct.
   if accept(&p, .Dot) {
     name(&p)
-    if accept(&p, .Dot) { name(&p) }
+    if accept(&p, .Dot) {
+      name(&p)
+      if accept(&p, .Dot) { name(&p) }
+    }
   }
   if cur_k(&p) == .OpenParen and touches(&p) {
     take(&p)
@@ -2279,7 +2283,7 @@ export fn parse_with(p: &Parser, lex_diags: [Words.Diag]) -> ParseResult {
   let children = p.children
   let nodes = p.nodes
   let cstart = p.child_count
-  for i in 0..p.pending_count bound Views.most {
+  for i in 0..p.pending_count {
     let c = pending[i] else {
       p.overflow = true
       break
@@ -2422,7 +2426,7 @@ positional fn d2(src: [u8], c0: Words.DiagCode, s0: u32, c1: Words.DiagCode, s1:
 }
 
 positional fn has_kind(nodes: [Node], count: u32, kind: SyntaxKind) -> bool {
-  for i in 0..count bound Views.most {
+  for i in 0..count {
     let n = nodes[i] else { return false }
     if n.kind == kind { return true }
   }
@@ -2461,7 +2465,7 @@ example {
 }
 
 positional fn has_left_nested_binary(nodes: [Node], children: [i32], count: u32) -> bool {
-  for i in 0..count bound Views.most {
+  for i in 0..count {
     let n = nodes[i] else { return false }
     let lc = children[n.children] else { continue }
     if n.kind == .Binary and n.count == 3 and lc < 0 {
