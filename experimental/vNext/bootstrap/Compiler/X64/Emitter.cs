@@ -489,6 +489,11 @@ public sealed partial class Emitter {
             var o = f.Operations[i];
             lines.Add((a.Position, o.At));
             var (start, was) = (a.Position, doing = i);
+            var reloads = homes.Reloads.GetValueOrDefault(i);
+            if (reloads is not null) {
+                ParallelMove.Emit(a, reloads.Where(r => r.Before).Select(r => (Given(r), Kept(r.Value))));
+                moved = reloads.ToDictionary(r => r.Value, r => r.Register);
+            }
             if (o.Code == Code.Jump) {
                 if (!Follows(i, To(o))) {
                     a.Jump(labels[To(o)]);
@@ -507,6 +512,10 @@ public sealed partial class Emitter {
                 One(o);
                 // One may leave now at an operation of its own making, which the allocator never saw.
                 Mark(o, true);
+            }
+            if (reloads is not null) {
+                moved = null;
+                ParallelMove.Emit(a, reloads.Where(r => r.After).Select(r => (Kept(r.Value), Given(r))));
             }
             spans.Add((was, start, a.Position));
         }
@@ -619,11 +628,12 @@ public sealed partial class Emitter {
 
     /// <summary>Defers emission of a cold fragment until after the main function body.</summary>
     void Later(Action code) {
-        var (o, i) = (now, doing);
+        var (o, i, m) = (now, doing, moved);
         cold.Add(() => {
-            (now, doing) = (o, i);
+            (now, doing, moved) = (o, i, m);
             var start = a.Position;
             code();
+            moved = null;
             spans.Add((i, start, a.Position));
         });
     }
@@ -635,7 +645,8 @@ public sealed partial class Emitter {
     public static Demand Demands(Operation o) {
         var d = Declared(o);
         return Asked.Value?.Invoke(o) is { } more && more != Demand.None
-            ? new(d.Read | more.Read, d.Written | more.Written, d.Clobbered | more.Clobbered, d.Temps + more.Temps, d.VectorTemps + more.VectorTemps, d.Late ?? more.Late)
+            ? new(d.Read | more.Read, d.Written | more.Written, d.Clobbered | more.Clobbered, d.Temps + more.Temps, d.VectorTemps + more.VectorTemps, d.Late ?? more.Late,
+                d.Inputs | more.Inputs, d.Outputs | more.Outputs)
             : d;
     }
 
@@ -704,14 +715,21 @@ public sealed partial class Emitter {
 
     // Frame bounds check already guarantees saved registers and spill slots fit signed 32-bit displacements.
     Mem Slot(int n) => new(Gpr.Rbp, checked(-8 * (homes.Saved.Length + 1 + n)));
-    Home HomeOf(Operand o) => homes.Homes[o.Register];
-    /// <summary>Returns the <see cref="Spot"/> for a non-memory operand (memory operands must be loaded via <see cref="Into"/>).</summary>
-    Spot SpotOf(Operand o) => o.IsRegister ? SpotOf(o.Register) : o.IsConstant ? Spot.Const(o.Constant)
-        : o.IsMemory ? throw new InvalidOperationException($"{now.Code} takes no operand from memory; load it first") : Spot.Where(AddressOf(o));
-    Spot SpotOf(int register) {
+    Home HomeOf(Operand o) => Home(o.Register);
+    /// <summary>A value's home during the operation being emitted: the register the allocator loaded it into, if it is spilled there.</summary>
+    Home Home(int register) => moved is not null && moved.TryGetValue(register, out var r) ? new(true, r) : homes.Homes[register];
+    /// <summary>Spilled values the operation being emitted has in registers (<see cref="Allocator.Result.Reloads"/>), by value.</summary>
+    Dictionary<int, int>? moved;
+    Spot Given(Allocator.Reload r) => f.IsFloat[r.Value] ? Spot.Of((Xmm)r.Register) : Spot.Of((Gpr)r.Register);
+    /// <summary>Where a value lives between operations: its register or its slot.</summary>
+    Spot Kept(int register) {
         var h = homes.Homes[register];
         return !h.InRegister ? f.Slots[register] switch { 1 => Spot.At(Slot(h.Number)), 2 => Spot.AllOf(Slot(h.Number)), _ => Spot.WholeOf(Slot(h.Number)) } : f.IsFloat[register] ? Spot.Of((Xmm)h.Number) : Spot.Of((Gpr)h.Number);
     }
+    /// <summary>Returns the <see cref="Spot"/> for a non-memory operand (memory operands must be loaded via <see cref="Into"/>).</summary>
+    Spot SpotOf(Operand o) => o.IsRegister ? SpotOf(o.Register) : o.IsConstant ? Spot.Const(o.Constant)
+        : o.IsMemory ? throw new InvalidOperationException($"{now.Code} takes no operand from memory; load it first") : Spot.Where(AddressOf(o));
+    Spot SpotOf(int register) => moved is not null && moved.TryGetValue(register, out var r) ? f.IsFloat[register] ? Spot.Of((Xmm)r) : Spot.Of((Gpr)r) : Kept(register);
 
     bool Held(Operand o) => o.IsRegister && HomeOf(o).InRegister;
     bool Is(Operand o, Gpr r) => Held(o) && (Gpr)HomeOf(o).Number == r;
@@ -757,8 +775,8 @@ public sealed partial class Emitter {
     }
 
     /// <summary>Returns the physical destination register for <paramref name="define"/>, or <paramref name="scratch"/> if spilled.</summary>
-    Gpr Target(int define, Gpr scratch) => homes.Homes[define].InRegister ? (Gpr)homes.Homes[define].Number : scratch;
-    Xmm Target(int define, Xmm scratch) => homes.Homes[define].InRegister ? (Xmm)homes.Homes[define].Number : scratch;
+    Gpr Target(int define, Gpr scratch) => Home(define).InRegister ? (Gpr)Home(define).Number : scratch;
+    Xmm Target(int define, Xmm scratch) => Home(define).InRegister ? (Xmm)Home(define).Number : scratch;
     void Write(int define, Gpr from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);
     void Write(int define, Xmm from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);
 

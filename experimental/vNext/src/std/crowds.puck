@@ -1,0 +1,685 @@
+/// The broad phase over bounding balls: which balls of a crowd may touch, and which may meet a box. The balls are
+/// sorted along x by their least x, then slot, and sorted again into a grid over y and z whose cells are at least twice
+/// the largest radius wide. Two balls whose boxes meet have centres in the same or neighbouring cells, so a ball looks
+/// only at the later balls of its own cell and the eight around it, in sweep order, until their least x passes its
+/// greatest. Every answer is a function of the balls alone.
+///
+/// The caller keeps the image in three views that `build` writes: the balls' keys in sweep order, and the cells and
+/// members of the grid. Keeping the keys from the last tick and building again sorts keys that are nearly sorted
+/// already.
+module Crowds
+import Boxes
+import Chance
+import Sorts
+
+// Centres and radii lie within 2^20 m, so a ball's least x lies within 2^37 raw steps of zero.
+const reach = 1048576
+const reach_raw = 68719476736  // 2^36
+const most_balls: u64 = 16777216
+const slot_mask: u64 = 16777215
+// A cell is at least 2^-10 m wide, so its coordinates lie within 2^30 of zero and pack exactly into one key. Any width
+// at least twice the largest radius finds every pair; a wider one only looks at more balls.
+const finest = 64
+const bias = 2147483648  // 2^31
+
+/// A ball of the crowd. Its slot is its place among the balls.
+export struct Ball {
+  /// The centre.
+  center: fixed64x3 in -reach..=reach
+  /// The radius.
+  radius: fixed64 in 0..=reach
+  /// Whether it moves: two balls that both rest are never a pair.
+  active: bool
+}
+
+/// The grid of a built image.
+export struct Grid {
+  /// The width of a cell in raw steps: the least width asked for, twice the largest radius, or 2^-10 m, whichever is
+  /// greatest.
+  width: i64 in finest..=1 << 37
+  /// The largest radius in raw steps.
+  most: i64 in 0..=reach_raw
+  /// How many balls the image holds.
+  count: u64 in 0..=most_balls
+}
+
+/// Two balls whose boxes meet, by slot, `first` before `second` in sweep order.
+export struct Pair { first: u32 second: u32 }
+
+/// What a search for pairs found: `count` pairs written; `limited` where a ball's budget ran out with another candidate
+/// in reach; `full` where the view for pairs ran out, so that pairs from there on are missing.
+export struct Found { count: u64 limited: bool full: bool }
+
+// A ball's least x moved up by 2^37 raw steps, so that it is at least zero, and below 2^38.
+fn least_x(b: Ball) -> u64 in 0..1 << 38 { return u64(raw(b.center.x) - raw(b.radius) + (1 << 37)) }
+
+// A cell coordinate: the lane's floor over the width.
+fn cell(at: fixed64 in -reach..=reach, width: i64 in finest..=1 << 37) -> i64 in -(1 << 30) - 1..=1 << 30 {
+  let a = raw(at)
+  let q = a / width
+  return if a % width < 0 then q - 1 else q
+}
+
+every(at: fixed64 in -reach..=reach, width: i64 in finest..=1 << 37) {
+  let c = i128(cell(at = at, width = width))
+  c * width <= raw(at) and raw(at) < (c + 1) * width
+}
+
+// A cell's key: its y coordinate above its z, each moved up by 2^31 to be at least zero.
+fn cell_key(y: i64 in -(1 << 30) - 2..=(1 << 30) + 1, z: i64 in -(1 << 30) - 2..=(1 << 30) + 1) -> u64 in 0..=(3 << 62)
+    + (1 << 33) {
+  return (u64(y + bias) << 32) + u64(z + bias)
+}
+
+// A ball's box.
+fn bounds(b: Ball) -> Boxes.Box(3) { return Boxes.around(center = b.center, half = fixed64x3(b.radius)) }
+
+// The three searches below look only before `to`, which is never past the image, and every caller has checked each
+// view holds the image, so their `else` is never taken.
+// The first place from `from` before `to` whose key is `key` or more, or `to`, in sorted `keys`.
+fn first(keys: [u64], from: u64 in 0..=most_balls, to: u64 in 0..=most_balls, key: u64) -> u64 in 0..=most_balls {
+  var low: u64 in 0..=most_balls = from
+  var high: u64 in 0..=most_balls = to
+  while low < high bound 64 {
+    let middle = (low + high) / 2
+    let here = keys[middle] else { return to }
+    if here < key { low = middle + 1 } else { high = middle }
+  }
+  return low
+}
+
+// The first place from `from` before `to` whose member is later than `after`, or `to`; members rise there.
+fn later(members: [u32], from: u64 in 0..=most_balls, to: u64 in 0..=most_balls, after: u64) -> u64 in 0..=most_balls {
+  var low: u64 in 0..=most_balls = from
+  var high: u64 in 0..=most_balls = to
+  while low < high bound 64 {
+    let middle = (low + high) / 2
+    let here = members[middle] else { return to }
+    if u64(here) <= after { low = middle + 1 } else { high = middle }
+  }
+  return low
+}
+
+// The first place from `from` before `to` whose ball's least x is `lowest` or more; least x rises there.
+fn first_x(
+  sweep: [u64],
+  members: [u32],
+  from: u64 in 0..=most_balls,
+  to: u64 in 0..=most_balls,
+  lowest: i128,
+) -> u64 in 0..=most_balls {
+  var low: u64 in 0..=most_balls = from
+  var high: u64 in 0..=most_balls = to
+  while low < high bound 64 {
+    let middle = (low + high) / 2
+    let ordinal = members[middle] else { return to }
+    let key = sweep[ordinal] else { return to }
+    if i128(key >> 24) < lowest { low = middle + 1 } else { high = middle }
+  }
+  return low
+}
+
+/// Builds the image of `balls` into `sweep`, `cells` and `members`, and returns its grid. Cells are at least `least`
+/// wide. Building `again` takes the balls in the order `sweep` holds from the last image, which costs about half as
+/// much where they have moved little; otherwise in slot order. `room` and `room_ids` are room for sorting, needed above
+/// 24 balls. Returns `none` where a view is shorter than `balls`, there are more than 2^24 balls, or building `again`,
+/// `sweep` does not hold each slot once; the views then hold nothing of use.
+export fn build(
+  balls: [Ball],
+  least: fixed64 in 0..=reach,
+  again: bool,
+  sweep: &[u64],
+  cells: &[u64],
+  members: &[u32],
+  room: &[u64],
+  room_ids: &[u32],
+) -> Grid? {
+  let n = length(balls)
+  if n > most_balls or length(sweep) < n or length(cells) < n or length(members) < n { return none }
+  var most: i64 in 0..=reach_raw = 0
+  for i in 0..n bound most_balls {
+    let b = balls[i] else { return none }
+    most = max(most, raw(b.radius))
+  }
+  let width = max(max(i64(finest), raw(least)), 2 * most)
+  // A key is the ball's least x above its slot, so keys are distinct and their order is the sweep's.
+  for k in 0..n bound most_balls {
+    let held = sweep[k] else { return none }
+    let slot = if again then held & slot_mask else k
+    let b = balls[slot] else { return none }
+    sweep[k] = (least_x(b = b) << 24) | slot else { return none }
+  }
+  let keys = sweep[0..n] else { return none }
+  if not Sorts.by_key(keys = keys, ids = members[0..n], room = room, room_ids = room_ids) { return none }
+  // A slot held twice gives the same key twice, side by side once sorted; with none twice, each is held once.
+  for k in 1..n bound most_balls {
+    if keys[k] == keys[k - 1] { return none }
+  }
+  for k in 0..n bound most_balls {
+    let key = keys[k] else { return none }
+    let b = balls[key & slot_mask] else { return none }
+    cells[k] = cell_key(y = cell(at = b.center.y, width = width), z = cell(at = b.center.z, width = width)) else {
+      return none
+    }
+    members[k] = u32(k) else { return none }
+  }
+  if not Sorts.by_key(keys = cells[0..n], ids = members[0..n], room = room, room_ids = room_ids) { return none }
+  return Grid(width = width, most = most, count = n)
+}
+
+// Gallery model, not recorded: a body and the colliders near it, up to 32 (worlds/standard/collision-policy.puck:7),
+// within 4 m and up to 0.7 m round (worlds/gallery/building/layout.puck:644), built again from the last tick's order.
+usual(seed: u32) {
+  let balls = stack([Ball; 40])
+  drawn(seed = seed, count = 32, spread = 4, size = 0.7, balls = balls)
+  let sweep = stack([u64; 40])
+  let cells = stack([u64; 40])
+  let members = stack([u32; 40])
+  let room = stack([u64; 40])
+  let room_ids = stack([u32; 40])
+  let _ = build(
+    balls = balls[0..32],
+    least = 0,
+    again = false,
+    sweep = sweep,
+    cells = cells,
+    members = members,
+    room = room,
+    room_ids = room_ids,
+  ) else { return }
+  build(
+    balls = balls[0..32],
+    least = 0,
+    again = true,
+    sweep = sweep,
+    cells = cells,
+    members = members,
+    room = room,
+    room_ids = room_ids,
+  )
+}
+/// Writes to `out` the pairs of balls whose boxes meet, faces included, unless both rest: for each ball in sweep order,
+/// the later balls in sweep order, up to `budget` of them. A budget is spent only on pairs whose boxes meet. Returns
+/// `none` where a view is shorter than the image.
+export fn pairs(
+  balls: [Ball],
+  grid: Grid,
+  sweep: [u64],
+  cells: [u64],
+  members: [u32],
+  budget: u32,
+  out: &[Pair],
+) -> Found? {
+  let n = grid.count
+  if length(balls) < n or length(sweep) < n or length(cells) < n or length(members) < n { return none }
+  let at = stack([u64; 9])
+  let end = stack([u64; 9])
+  var count: u64 = 0
+  var limited = false
+  for i in 0..n bound most_balls {
+    let key = sweep[i] else { return none }
+    let slot = key & slot_mask
+    let b = balls[slot] else { return none }
+    let box = bounds(b = b)
+    let greatest = least_x(b = b) + u64(2 * raw(b.radius))
+    let y = cell(at = b.center.y, width = grid.width)
+    let z = cell(at = b.center.z, width = grid.width)
+    // The later balls of the nine cells about this one, each cell's in sweep order.
+    var c: u64 = 0
+    for dy: i64 in -1..=1 {
+      for dz: i64 in -1..=1 {
+        let near = cell_key(y = y + dy, z = z + dz)
+        let low = first(keys = cells, from = 0, to = n, key = near)
+        let high = first(keys = cells, from = low, to = n, key = near + 1)
+        at[c] = later(members = members, from = low, to = high, after = i) else { return none }
+        end[c] = high else { return none }
+        c += 1
+      }
+    }
+    var spent: u32 = 0
+    for _ in 0..n + 1 bound most_balls + 1 {
+      // The earliest of the nine in sweep order.
+      var pick: u64 = 9
+      var next: u64 = n
+      for k: u64 in 0..9 {
+        if at[k] < end[k] {
+          let m = members[at[k]] else { return none }
+          if u64(m) < next {
+            next = u64(m)
+            pick = k
+          }
+        }
+      }
+      if pick == 9 { break }
+      let other_key = sweep[next] else { return none }
+      if other_key >> 24 > greatest { break }
+      at[pick] = at[pick] + 1 else { return none }
+      let other = balls[other_key & slot_mask] else { return none }
+      if not b.active and not other.active { continue }
+      if not Boxes.overlap(a = box, b = bounds(b = other)) { continue }
+      if spent >= budget {
+        limited = true
+        break
+      }
+      spent += 1
+      out[count] = Pair(first = u32(slot), second = u32(other_key & slot_mask)) else {
+        return Found(count = count, limited = limited, full = true)
+      }
+      count += 1
+    }
+  }
+  return Found(count = count, limited = limited, full = false)
+}
+
+// Gallery model, not recorded: the pairs among a body and the colliders near it, up to 32, with that budget
+// (worlds/standard/collision-policy.puck:7), within 4 m and up to 0.7 m round (worlds/gallery/building/layout.puck:644).
+usual(seed: u32) {
+  let balls = stack([Ball; 40])
+  drawn(seed = seed, count = 32, spread = 4, size = 0.7, balls = balls)
+  let sweep = stack([u64; 40])
+  let cells = stack([u64; 40])
+  let members = stack([u32; 40])
+  let room = stack([u64; 40])
+  let room_ids = stack([u32; 40])
+  let out = stack([Pair; 1024])
+  let grid = build(
+    balls = balls[0..32],
+    least = 0,
+    again = false,
+    sweep = sweep,
+    cells = cells,
+    members = members,
+    room = room,
+    room_ids = room_ids,
+  ) else { return }
+  pairs(balls = balls[0..32], grid = grid, sweep = sweep, cells = cells, members = members, budget = 32, out = out)
+}
+/// Writes to `out` the slots of the balls whose boxes meet `box`, faces included: cells in order of y and then z, each
+/// cell's balls in sweep order. Returns how many, or `none` where `out` or another view is too short.
+export fn query(
+  balls: [Ball],
+  grid: Grid,
+  sweep: [u64],
+  cells: [u64],
+  members: [u32],
+  box: Boxes.Box(3),
+  out: &[u32],
+) -> u64? {
+  let n = grid.count
+  if length(balls) < n or length(sweep) < n or length(cells) < n or length(members) < n { return none }
+  if Boxes.is_empty(of = box) { return 0 }
+  // A ball that meets the box has its centre within the largest radius of it, and every centre lies within reach.
+  let most = from_raw(grid.most)
+  let low_y = cell(at = clamp(box.least.y - most, -reach, reach), width = grid.width)
+  let high_y = cell(at = clamp(box.greatest.y + most, -reach, reach), width = grid.width)
+  let low_z = cell(at = clamp(box.least.z - most, -reach, reach), width = grid.width)
+  let high_z = cell(at = clamp(box.greatest.z + most, -reach, reach), width = grid.width)
+  var count: u64 = 0
+  // More cells than balls: the balls are fewer to walk, in the grid's order, which is the same.
+  if (i128(high_y) - low_y + 1) * (i128(high_z) - low_z + 1) > i128(n) {
+    for p in 0..n bound most_balls {
+      let ordinal = members[p] else { return none }
+      let key = sweep[ordinal] else { return none }
+      let b = balls[key & slot_mask] else { return none }
+      if Boxes.overlap(a = box, b = bounds(b = b)) {
+        out[count] = u32(key & slot_mask) else { return none }
+        count += 1
+      }
+    }
+    return count
+  }
+  // In a cell, a ball whose least x lies more than two of the largest radii before the box ends before it.
+  let lowest = i128(raw(box.least.x)) + (1 << 37) - 2 * i128(grid.most)
+  let highest = i128(raw(box.greatest.x)) + (1 << 37)
+  for y in low_y..high_y + 1 bound most_balls {
+    for z in low_z..high_z + 1 bound most_balls {
+      let near = cell_key(y = y, z = z)
+      let low = first(keys = cells, from = 0, to = n, key = near)
+      let high = first(keys = cells, from = low, to = n, key = near + 1)
+      for p in first_x(
+        sweep = sweep,
+        members = members,
+        from = low,
+        to = high,
+        lowest = lowest,
+      )..high bound most_balls {
+        let ordinal = members[p] else { return none }
+        let key = sweep[ordinal] else { return none }
+        if i128(key >> 24) > highest { break }
+        let b = balls[key & slot_mask] else { return none }
+        if Boxes.overlap(a = box, b = bounds(b = b)) {
+          out[count] = u32(key & slot_mask) else { return none }
+          count += 1
+        }
+      }
+    }
+  }
+  return count
+}
+
+every(
+  seed: u32,
+  count: u32 in 0..=40,
+  spread: fixed64 in 0.25..=16,
+  size: fixed64 in 0..=2,
+  least: fixed64 in 0..=4,
+  budget: u32 in 0..=8,
+  generous: bool,
+  look: fixed64x3 in -16..=16,
+  wide: fixed64x3 in 0..=8,
+) {
+  agrees(
+    seed = seed,
+    count = count,
+    spread = spread,
+    size = size,
+    least = least,
+    budget = if generous then 64 else budget,
+    look = look,
+    wide = wide,
+  )
+}
+
+example {
+  let balls = stack([Ball; 4])
+  balls[0] = Ball(center = (0, 0, 0), radius = 1, active = true)
+  balls[1] = Ball(center = (1.5, 0, 0), radius = 1, active = false)
+  balls[2] = Ball(center = (3, 0, 0), radius = 1, active = false)
+  balls[3] = Ball(center = (0, 1.75, 0), radius = 1, active = true)
+  let sweep = stack([u64; 4])
+  let cells = stack([u64; 4])
+  let members = stack([u32; 4])
+  let room = stack([u64; 4])
+  let room_ids = stack([u32; 4])
+  let out = stack([Pair; 8])
+  let grid = build(
+    balls = balls,
+    least = 0,
+    again = false,
+    sweep = sweep,
+    cells = cells,
+    members = members,
+    room = room,
+    room_ids = room_ids,
+  ) else { return }
+  // Cells as wide as two radii; in sweep order 0 and 3 share a least x, so the slot decides.
+  grid.width == 131072 and grid.most == 65536 and grid.count == 4
+  (sweep[0] & slot_mask) == 0 and (sweep[1] & slot_mask) == 3 and (sweep[2] & slot_mask) == 1
+  // 0 meets 3 and 1; 3 meets 1; 1 and 2 both rest; 0 and 2 only touch at x = 1 and 2, which is a gap.
+  let all = pairs(
+    balls = balls,
+    grid = grid,
+    sweep = sweep,
+    cells = cells,
+    members = members,
+    budget = 8,
+    out = out,
+  ) else {
+    return
+  }
+  all.count == 3 and not all.limited and not all.full
+  out[0].first == 0 and out[0].second == 3 and out[1].first == 0 and out[1].second == 1
+  out[2].first == 3 and out[2].second == 1
+  // A budget of one: each ball takes its first only, and says so.
+  let one = pairs(
+    balls = balls,
+    grid = grid,
+    sweep = sweep,
+    cells = cells,
+    members = members,
+    budget = 1,
+    out = out,
+  ) else {
+    return
+  }
+  one.count == 2 and one.limited and out[1].first == 3
+  // Too little room for the pairs.
+  let short = pairs(
+    balls = balls,
+    grid = grid,
+    sweep = sweep,
+    cells = cells,
+    members = members,
+    budget = 8,
+    out = out[0..1],
+  ) else {
+    return
+  }
+  short.full and short.count == 1
+  // A box to x = 2 meets 1, and 2 by the face at its least x; they share a cell, and come in sweep order.
+  let met = stack([u32; 4])
+  let n = query(
+    balls = balls,
+    grid = grid,
+    sweep = sweep,
+    cells = cells,
+    members = members,
+    box = Boxes.around(center = (1.75, 0, 0), half = (0.25, 0.25, 0.25)),
+    out = met,
+  ) else { return }
+  n == 2 and met[0] == 1 and met[1] == 2
+  // Two balls whose boxes touch by a face at x = 1 are a pair.
+  let touching = stack([Ball; 2])
+  touching[0] = Ball(center = (0, 0, 0), radius = 1, active = true)
+  touching[1] = Ball(center = (2, 0.5, 0), radius = 1, active = true)
+  let touch_sweep = stack([u64; 2])
+  let touch_cells = stack([u64; 2])
+  let touch_members = stack([u32; 2])
+  let touch_room = stack([u64; 2])
+  let touch_room_ids = stack([u32; 2])
+  let touch_out = stack([Pair; 2])
+  let touch_grid = build(
+    balls = touching,
+    least = 0,
+    again = false,
+    sweep = touch_sweep,
+    cells = touch_cells,
+    members = touch_members,
+    room = touch_room,
+    room_ids = touch_room_ids,
+  ) else { return }
+  let touch_found = pairs(
+    balls = touching,
+    grid = touch_grid,
+    sweep = touch_sweep,
+    cells = touch_cells,
+    members = touch_members,
+    budget = 1,
+    out = touch_out,
+  ) else {
+    return
+  }
+  touch_found.count == 1 and touch_out[0].first == 0 and touch_out[0].second == 1
+  // Built again from an order that holds a slot twice: refused.
+  sweep[1] = sweep[0]
+  let _ = build(
+    balls = balls,
+    least = 0,
+    again = true,
+    sweep = sweep,
+    cells = cells,
+    members = members,
+    room = room,
+    room_ids = room_ids,
+  ) else { return true }
+  false
+}
+
+// One lane of a centre within `spread` of 0, from a draw.
+fn spot(draw: u32, spread: fixed64 in 0.25..=16) -> fixed64 in -16..=16 {
+  return from_raw(((i64(draw) - (1 << 31)) * raw(spread)) >> 31)
+}
+
+// A crowd of `count` balls drawn from `seed`: centres within `spread` of the origin, radii below `size`, and one ball
+// in four at rest.
+fn drawn(seed: u32, count: u32 in 0..=40, spread: fixed64 in 0.25..=16, size: fixed64 in 0..=2, balls: &[Ball; 40]) {
+  for i in 0..count {
+    let h = Chance.hash3(seed = seed, x = i32x4(i32(i)), y = (0, 1, 2, 3), z = i32x4(0))
+    balls[i] = Ball(
+      center = (
+        spot(draw = h.x, spread = spread),
+        spot(draw = h.y, spread = spread),
+        spot(draw = h.z, spread = spread)
+      ),
+      radius = from_raw((i64(h.w >> 2) * raw(size)) >> 30),
+      active = (h.w & 3) != 0,
+    )
+  }
+}
+
+// Whether the sweep keys `a` and then `b` are in the sweep's order.
+fn before(a: u64, b: u64) -> bool { return a < b }
+
+// Builds a crowd and checks the sweep, the grid, every pair, a query and building again against working each out one
+// ball or one pair at a time.
+fn agrees(
+  seed: u32,
+  count: u32 in 0..=40,
+  spread: fixed64 in 0.25..=16,
+  size: fixed64 in 0..=2,
+  least: fixed64 in 0..=4,
+  budget: u32 in 0..=64,
+  look: fixed64x3 in -16..=16,
+  wide: fixed64x3 in 0..=8,
+) -> bool {
+  let balls = stack([Ball; 40])
+  drawn(seed = seed, count = count, spread = spread, size = size, balls = balls)
+  let n = u64(count)
+  let crowd = balls[0..n]
+  let sweep = stack([u64; 40])
+  let cells = stack([u64; 40])
+  let members = stack([u32; 40])
+  let room = stack([u64; 40])
+  let room_ids = stack([u32; 40])
+  let grid = build(
+    balls = crowd,
+    least = least,
+    again = false,
+    sweep = sweep,
+    cells = cells,
+    members = members,
+    room = room,
+    room_ids = room_ids,
+  ) else { return false }
+  if grid.count != n or grid.width < raw(least) or grid.width < 2 * grid.most { return false }
+  // The sweep: each slot once, by least x and then slot.
+  let seen = stack([u32; 40])
+  for o in 0..n {
+    let slot = sweep[o] & slot_mask
+    let b = crowd[slot] else { return false }
+    if sweep[o] != (least_x(b = b) << 24) | slot or seen[slot] != 0 { return false }
+    seen[slot] = 1
+    if o > 0 and not before(a = sweep[o - 1], b = sweep[o]) { return false }
+  }
+  // The grid: each ordinal under its ball's cell, by cell and then sweep order.
+  for p in 0..n {
+    let m = members[p]
+    let key = sweep[m] else { return false }
+    let b = crowd[key & slot_mask] else { return false }
+    if cells[p] != cell_key(
+          y = cell(at = b.center.y, width = grid.width),
+          z = cell(at = b.center.z, width = grid.width),
+        ) {
+      return false
+    }
+    if p > 0 and (cells[p - 1] > cells[p] or (cells[p - 1] == cells[p] and members[p - 1] >= m)) { return false }
+  }
+  // Every pair, as the sweep finds it one ball at a time; and with budget to spare, as many as all the meeting pairs.
+  let out = stack([Pair; 1024])
+  let found = pairs(
+    balls = crowd,
+    grid = grid,
+    sweep = sweep,
+    cells = cells,
+    members = members,
+    budget = budget,
+    out = out,
+  ) else {
+    return false
+  }
+  if found.full { return false }
+  var w: u64 = 0
+  var limited = false
+  for o in 0..n {
+    let s = sweep[o] & slot_mask
+    let a = crowd[s] else { return false }
+    var spent: u32 = 0
+    for q in o + 1..n {
+      let t = sweep[q] & slot_mask
+      let b = crowd[t] else { return false }
+      if (a.active or b.active) and Boxes.overlap(a = bounds(b = a), b = bounds(b = b)) {
+        if spent >= budget {
+          limited = true
+          break
+        }
+        spent += 1
+        let got = out[w] else { return false }
+        if u64(got.first) != s or u64(got.second) != t { return false }
+        w += 1
+      }
+    }
+  }
+  if w != found.count or limited != found.limited { return false }
+  var meeting: u64 = 0
+  for s in 0..n {
+    for t in s + 1..n {
+      let a = crowd[s] else { return false }
+      let b = crowd[t] else { return false }
+      if (a.active or b.active) and Boxes.overlap(a = bounds(b = a), b = bounds(b = b)) { meeting += 1 }
+    }
+  }
+  if budget >= 40 and found.count != meeting { return false }
+  // A query: the balls whose boxes meet it, in the grid's order, by cells or by walking all.
+  let met = stack([u32; 40])
+  let box = Boxes.around(center = look, half = wide)
+  let got = query(
+    balls = crowd,
+    grid = grid,
+    sweep = sweep,
+    cells = cells,
+    members = members,
+    box = box,
+    out = met,
+  ) else {
+    return false
+  }
+  var r: u64 = 0
+  for p in 0..n {
+    let key = sweep[members[p]] else { return false }
+    let b = crowd[key & slot_mask] else { return false }
+    if Boxes.overlap(a = box, b = bounds(b = b)) {
+      if met[r] != u32(key & slot_mask) { return false }
+      r += 1
+    }
+  }
+  if r != got { return false }
+  // Built again from the sweep reversed, the image is the same.
+  let kept = stack([u64; 40])
+  let kept_cells = stack([u64; 40])
+  let kept_members = stack([u32; 40])
+  for k in 0..n {
+    kept[k] = sweep[k]
+    kept_cells[k] = cells[k]
+    kept_members[k] = members[k]
+  }
+  for k in 0..n / 2 {
+    let low = sweep[k]
+    sweep[k] = sweep[n - 1 - k] else { return false }
+    sweep[n - 1 - k] = low else { return false }
+  }
+  let again = build(
+    balls = crowd,
+    least = least,
+    again = true,
+    sweep = sweep,
+    cells = cells,
+    members = members,
+    room = room,
+    room_ids = room_ids,
+  ) else { return false }
+  if again.width != grid.width or again.count != n { return false }
+  for k in 0..n {
+    if sweep[k] != kept[k] or cells[k] != kept_cells[k] or members[k] != kept_members[k] { return false }
+  }
+  return true
+}
