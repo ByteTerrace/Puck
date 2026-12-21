@@ -11,7 +11,7 @@ namespace Puck.Compiler;
 
 /// <summary>
 /// Tries `every` and `example` blocks as the machine code that ships, in a process of its own: a fault there, or a loop without an end, ends
-/// that process and not puckc or the world it runs. The process starts once and takes one batch after the other until puckc ends.
+/// that process and not puckc or the world it runs. A process takes one batch after the other until puckc ends, and batches side by side each have one.
 /// </summary>
 /// <remarks>
 /// The parent compiles and writes the code, each block's drawn cases as the memory they lie in and its ranges where they have a product. The
@@ -42,19 +42,20 @@ sealed unsafe class MachineTrials {
     /// <summary>Whether this processor runs the code (<c>spec/abi.md</c> §1).</summary>
     public static bool Runs => Avx2.IsSupported && Bmi2.X64.IsSupported && Fma.IsSupported && Lzcnt.X64.IsSupported;
 
-    static readonly Lock one = new();
-    static MachineTrials? shared;
-    /// <summary>The one child of this process, started at the first call and again after it ended.</summary>
-    public static MachineTrials Shared {
-        get {
-            lock (one) return shared is { child.HasExited: false } ? shared : shared = new();
+    /// <summary>The children that have no batch, some of them still starting.</summary>
+    static readonly ConcurrentBag<Task<MachineTrials>> idle = [];
+    static void Start() => idle.Add(Task.Run(() => new MachineTrials()));
+    static MachineTrials Take() {
+        while (idle.TryTake(out var one)) {
+            if (one.Result is { child.HasExited: false } ready) return ready;
         }
+        return new();
     }
 
     /// <summary>Starts the child, and has the back end make a function, beside other work: both take their time once, and trials will come.</summary>
     public static void Expect() {
         if (!Runs) return;
-        Task.Run(() => Shared);
+        Start();
         Task.Run(() => {
             var (x, y, sum, held) = (new Value("x", PType.U32), new Value("y", PType.U32), new Value("sum", PType.U32), new Value("held", PType.Bool));
             Instr[] body = [new Binary(sum, Arith.Add, Mode.Wrap, x, y), new Compare(held, Cmp.Lt, sum, y), new Return(new[] { held })];
@@ -94,8 +95,6 @@ sealed unsafe class MachineTrials {
     /// <summary>Bytes of what the child says: the kind (1 started, 2 ended, 3 done, 4 at a drawn case), the block, and how it ended.</summary>
     const int Record = 1 + 4 + 1 + 1 + 8 + 8;
 
-    static readonly Lock running = new();
-
     /// <summary>Tries the blocks of each module. One that no process ran stays <see cref="Ending.NotRun"/>, for the interpreter.</summary>
     /// <param name="silence">The processor time after which a block does not end, if not <see cref="Silence"/>.</param>
     /// <param name="any">Whether one block that ends the process or does not end is enough to know: all that ran beside it are then said to end like it, and the rest does not run.</param>
@@ -103,32 +102,32 @@ sealed unsafe class MachineTrials {
         var ended = new Outcome[blocks.Count];
         if (!Runs || blocks.Count == 0) return ended;
         // The process starts while the code is made.
-        Task.Run(() => Shared);
+        if (idle.IsEmpty) Start();
         var images = blocks.Select((b, i) => (b.Code, b.Block, i)).GroupBy(b => b.Code, ReferenceEqualityComparer.Instance).AsParallel().Select(g => new Image(g.First().Code, [.. g.Select(b => (b.Block, b.i))])).ToList();
         var waiting = new Queue<HashSet<int>>([[.. Enumerable.Range(0, blocks.Count)]]);
-        // One batch at a time, so that a child that is ended has no other work.
-        lock (running) {
-            while (waiting.TryDequeue(out var left)) {
-                var trials = Shared;
-                var (finished, started, at, how) = trials.Once(images, left, ended, silence ?? Silence);
-                if (finished.Count == left.Count) continue;
-                trials.child.Kill();
-                trials.child.WaitForExit();
-                started.ExceptWith(finished);
-                // Without a suspect the process itself does not run here. A suspect alone is the one that ended it, and of several each is tried alone.
-                if (started.Count == 0) break;
-                if (any) {
-                    foreach (var suspect in started) ended[suspect] = new(how, false, 0, -1);
-                    break;
-                }
-                left.ExceptWith(started);
-                var alone = started.Count == 1 && left.Count == 0;
-                left.ExceptWith(finished);
-                if (left.Count > 0) waiting.Enqueue(left);
-                foreach (var suspect in started) {
-                    if (!alone) waiting.Enqueue([suspect]);
-                    else ended[suspect] = new(how, false, 0, at);
-                }
+        while (waiting.TryDequeue(out var left)) {
+            var trials = Take();
+            var (finished, started, at, how) = trials.Once(images, left, ended, silence ?? Silence);
+            if (finished.Count == left.Count) {
+                idle.Add(Task.FromResult(trials));
+                continue;
+            }
+            trials.child.Kill();
+            trials.child.WaitForExit();
+            started.ExceptWith(finished);
+            // Without a suspect the process itself does not run here. A suspect alone is the one that ended it, and of several each is tried alone.
+            if (started.Count == 0) break;
+            if (any) {
+                foreach (var suspect in started) ended[suspect] = new(how, false, 0, -1);
+                break;
+            }
+            left.ExceptWith(started);
+            var alone = started.Count == 1 && left.Count == 0;
+            left.ExceptWith(finished);
+            if (left.Count > 0) waiting.Enqueue(left);
+            foreach (var suspect in started) {
+                if (!alone) waiting.Enqueue([suspect]);
+                else ended[suspect] = new(how, false, 0, at);
             }
         }
         return ended;
@@ -137,57 +136,55 @@ sealed unsafe class MachineTrials {
     /// <summary>Has the child try the blocks in <paramref name="left"/>, and returns those it finished and those it started, and if it did not finish all, how it ended. Of a block that is tried alone it says each drawn case before.</summary>
     (HashSet<int> Finished, HashSet<int> Started, long At, Ending How) Once(List<Image> images, HashSet<int> left, Outcome[] ended, TimeSpan silence) {
         var (finished, started, at, how) = (new HashSet<int>(), new HashSet<int>(), -1L, Ending.Stopped);
-        lock (this) {
-            try {
-                using var request = new MemoryStream();
-                var to = new BinaryWriter(request);
-                to.Write(images.Count);
-                foreach (var image in images) {
-                    to.Write(image.Executable);
-                    to.Write(image.Bytes.Length);
-                    to.Write(image.Bytes);
-                }
-                to.Write(left.Count);
-                foreach (var (image, n) in images.Select((x, n) => (x, n))) {
-                    foreach (var b in image.Blocks.Where(b => left.Contains(b.Number))) {
-                        to.Write(b.Number);
-                        to.Write(n);
-                        to.Write(b.Written);
-                    }
-                }
-                var into = child.StandardInput.BaseStream;
-                into.Write(BitConverter.GetBytes((int)request.Length));
-                request.WriteTo(into);
-                into.Flush();
-                var quiet = TimeSpan.Zero;
-                TimeSpan Spent() {
-                    child.Refresh();
-                    return child.TotalProcessorTime;
-                }
-                while (true) {
-                    if (!said.TryTake(out var record, Look)) {
-                        if (said.IsCompleted) break;
-                        var spent = Spent();
-                        if (quiet == TimeSpan.Zero) quiet = spent;
-                        if (spent - quiet < silence) continue;
-                        how = Ending.Endless;
-                        break;
-                    }
-                    var block = BitConverter.ToInt32(record, 1);
-                    if (record[0] != 4) quiet = TimeSpan.Zero;
-                    switch (record[0]) {
-                        case 1: started.Add(block); break;
-                        case 4: at = BitConverter.ToInt64(record, 15); break;
-                        case 2:
-                            finished.Add(block);
-                            ended[block] = new((Ending)record[5], record[6] != 0, BitConverter.ToInt64(record, 7), BitConverter.ToInt64(record, 15));
-                            break;
-                        default: return (finished, started, at, how);
-                    }
-                }
-            } catch (Exception e) when (e is IOException or InvalidOperationException) {
-                // The child ended while it was written to or looked at.
+        try {
+            using var request = new MemoryStream();
+            var to = new BinaryWriter(request);
+            to.Write(images.Count);
+            foreach (var image in images) {
+                to.Write(image.Executable);
+                to.Write(image.Bytes.Length);
+                to.Write(image.Bytes);
             }
+            to.Write(left.Count);
+            foreach (var (image, n) in images.Select((x, n) => (x, n))) {
+                foreach (var b in image.Blocks.Where(b => left.Contains(b.Number))) {
+                    to.Write(b.Number);
+                    to.Write(n);
+                    to.Write(b.Written);
+                }
+            }
+            var into = child.StandardInput.BaseStream;
+            into.Write(BitConverter.GetBytes((int)request.Length));
+            request.WriteTo(into);
+            into.Flush();
+            var quiet = TimeSpan.Zero;
+            TimeSpan Spent() {
+                child.Refresh();
+                return child.TotalProcessorTime;
+            }
+            while (true) {
+                if (!said.TryTake(out var record, Look)) {
+                    if (said.IsCompleted) break;
+                    var spent = Spent();
+                    if (quiet == TimeSpan.Zero) quiet = spent;
+                    if (spent - quiet < silence) continue;
+                    how = Ending.Endless;
+                    break;
+                }
+                var block = BitConverter.ToInt32(record, 1);
+                if (record[0] != 4) quiet = TimeSpan.Zero;
+                switch (record[0]) {
+                    case 1: started.Add(block); break;
+                    case 4: at = BitConverter.ToInt64(record, 15); break;
+                    case 2:
+                        finished.Add(block);
+                        ended[block] = new((Ending)record[5], record[6] != 0, BitConverter.ToInt64(record, 7), BitConverter.ToInt64(record, 15));
+                        break;
+                    default: return (finished, started, at, how);
+                }
+            }
+        } catch (Exception e) when (e is IOException or InvalidOperationException) {
+            // The child ended while it was written to or looked at.
         }
         return (finished, started, at, how);
     }
