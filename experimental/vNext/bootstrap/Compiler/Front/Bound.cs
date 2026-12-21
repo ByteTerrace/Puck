@@ -46,8 +46,11 @@ public abstract record Expr(Ty Type) {
     public virtual bool Eager => true;
 }
 
-/// <summary>A constant value stored as one <see cref="UInt128"/> bit pattern per lane.</summary>
-public sealed record Literal(Ty Type, Seq<UInt128> Lanes) : Expr(Type);
+/// <summary>A constant value stored as one <see cref="UInt128"/> bit pattern per lane, or as the <see cref="Literals.Words"/> of a long number.</summary>
+public sealed record Literal(Ty Type, Seq<UInt128> Lanes) : Expr(Type) {
+    /// <summary>The number of each lane.</summary>
+    public IEnumerable<BigInteger> Numbers => Literals.Numbers(Type.Held!, Lanes);
+}
 public sealed record Read(Place Place) : Expr(Place.Type) {
     /// <summary>Source span of the identifier for reference tracking.</summary>
     public Span? At { get; init; }

@@ -16,13 +16,17 @@ public sealed record PType(Kind Kind, int Lanes = 1) {
     public int At { get; init; }
     public static readonly PType Bool = new(Kind.Bool), I32 = new(Kind.I32), U32 = new(Kind.U32), Float32 = new(Kind.Float32), Ptr = new(Kind.Ptr), Fixed64 = new(Kind.Fixed64);
 
+    /// <summary>The 64-bit words of a <see cref="IsWide"/> number.</summary>
+    public const int WideWords = 4;
+    /// <summary>Gets whether this is an integer of 256 bits. The source has such numbers; PIR has their words, and no value of this type.</summary>
+    public bool IsWide => Kind.IsWide;
     public bool IsFloat => Kind.IsFloat;
     public bool IsFixed => Kind.IsFixed;
     public bool IsInt => Kind.IsInt;
     public bool IsSigned => Kind.IsSigned;
     public bool IsNumeric => IsFloat || IsFixed || IsInt || Kind == Kind.Snorm16;
     /// <summary>True for shader values, including the two-word scalar used by exact formulas.</summary>
-    public bool OnGpu => Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.I64 or Kind.U64 or Kind.Fixed64 or Kind.Unit64 || Width == 128 && IsInt && !IsVector;
+    public bool OnGpu => Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.I64 or Kind.U64 or Kind.Fixed64 or Kind.Unit64 || Width == 128 && !IsVector && IsInt;
     /// <summary>Gets the width of one scalar lane, in bits.</summary>
     public int Width => Kind.Size * 8;
 

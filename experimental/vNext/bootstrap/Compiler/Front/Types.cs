@@ -8,7 +8,7 @@ namespace Puck.Compiler;
 public abstract record Ty {
     public static readonly Ty Bool = new Plain(PType.Bool), Fixed64 = new Plain(PType.Fixed64), Unit64 = new Plain(PType.Of(Kind.Unit64)), Fixed32 = new Plain(PType.Of(Kind.Fixed32)),
         Float32 = new Plain(PType.Float32), Ptr = new Plain(PType.Ptr), U32 = new Plain(PType.U32), I32 = new Plain(PType.I32),
-        I64 = new Plain(PType.Of(Kind.I64)), U64 = new Plain(PType.Of(Kind.U64)), I128 = new Plain(PType.Of(Kind.I128)), U128 = new Plain(PType.Of(Kind.U128)), Vec2 = new Plain(PType.Vec(Kind.Fixed64, 2)), Words = new Plain(PType.Vec(Kind.U32, 4));
+        I64 = new Plain(PType.Of(Kind.I64)), U64 = new Plain(PType.Of(Kind.U64)), I128 = new Plain(PType.Of(Kind.I128)), U128 = new Plain(PType.Of(Kind.U128)), I256 = new Plain(PType.Of(Kind.I256)), U256 = new Plain(PType.Of(Kind.U256)), Vec2 = new Plain(PType.Vec(Kind.Fixed64, 2)), Words = new Plain(PType.Vec(Kind.U32, 4));
     /// <summary>Unit type returned by functions without a return value.</summary>
     public static readonly Ty None = new Special("nothing");
     /// <summary>Sentinel for an already-reported or unresolved type; compatible with any type to avoid cascading errors.</summary>
@@ -365,6 +365,7 @@ public abstract record Ty {
 
     /// <summary>Gets the ordered scalar and vector leaves that compose this type in PIR.</summary>
     public IEnumerable<PType> Leaves => this switch {
+        Plain { Type.IsWide: true } => Enumerable.Repeat(PType.Of(Kind.U64), PType.WideWords),
         Plain p => [p.Type],
         Enum e => e.Holds ? e.WordTypes : [e.Whole],
         Record r => r.Members.SelectMany(m => m.Type.Leaves),
@@ -471,8 +472,8 @@ public abstract record Ty {
 /// </remarks>
 public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZero = false) {
     public static Range Exactly(BigInteger v) => new(v, v, v != 0);
-    /// <summary>Fallback interval from -2^256 to 2^256, wide enough for a product of two <c>u128</c> values.</summary>
-    public static readonly Range Any = new(-(BigInteger.One << 256), BigInteger.One << 256);
+    /// <summary>Fallback interval from -2^512 to 2^512, wide enough for a product of two <c>u256</c> values.</summary>
+    public static readonly Range Any = new(-(BigInteger.One << 512), BigInteger.One << 512);
 
     /// <summary>Returns the scalar range for <paramref name="t"/>, or <see cref="Any"/> for a float.</summary>
     public static Range Of(PType t) => t.Kind switch {
@@ -480,7 +481,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         Kind.Fixed64 or Kind.Fixed32 or Kind.Unit64 => new(Formats.Fixed.Least(t.Kind), Formats.Fixed.Max(t.Kind)),
         Kind.Snorm16 => new(short.MinValue, short.MaxValue),
         Kind.Ptr => new(0, ulong.MaxValue),
-        Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
+        Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 or Kind.U256 or Kind.I256 => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
         Kind.Float16 or Kind.Float32 or Kind.Open => Any,
     };
 

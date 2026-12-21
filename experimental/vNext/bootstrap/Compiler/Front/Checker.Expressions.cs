@@ -41,7 +41,7 @@ sealed partial class Flow {
         : default;
 
     public void Know(Place p, Range r) {
-        if (p.Lane < 0 && p.Count == 1 && p.Type.Pir is not null) {
+        if (p.Lane < 0 && (p.Count == 1 || p.Type.Pir is { IsWide: true }) && p.Type.Pir is not null) {
             ranges[(p.Root, p.Leaf)] = r;
         }
     }
@@ -451,7 +451,8 @@ public sealed partial class Checker {
         }
         if (hex) {
             var digits = new string([.. text.Skip(2).TakeWhile(char.IsAsciiHexDigit)]);
-            text = UInt128.TryParse(digits, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var h) ? h.ToString(CultureInfo.InvariantCulture) : new string('9', 40);
+            // A leading zero keeps the number positive.
+            text = BigInteger.Parse("0" + digits, NumberStyles.HexNumber, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
         }
         if (negative) {
             text = "-" + text;
@@ -508,7 +509,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Creates a scalar constant literal from a raw integer, fixed-point raw value, or boolean (0 or 1).</summary>
-    static Literal Constant(Ty type, BigInteger value) => new(type, new[] { Literals.Bits(type.Scalar!, value) }) { Range = Range.Exactly(value) };
+    static Literal Constant(Ty type, BigInteger value) => new(type, Literals.Words(type.Scalar!, value)) { Range = Range.Exactly(value) };
 
     /// <summary>Interns a UTF-8 string literal in a content-addressed module table (empty strings yield null pointer).</summary>
     Expr Text(string text) {
@@ -2105,11 +2106,12 @@ public sealed partial class Checker {
         }, Stand(s.Span, $"wrap({v.Name})"));
     }
 
-    /// <summary>Tries 64 bits then 128, preferring the requested signedness at each width. Returns null if none fits.</summary>
-    static Ty? Wider(bool signed, params ReadOnlySpan<Range> all) {
+    /// <summary>Tries 64 bits then 128, preferring the requested signedness at each width, and 256 where <paramref name="most"/> has them. Returns null if none fits.</summary>
+    static Ty? Wider(bool signed, PType most, params ReadOnlySpan<Range> all) {
         var whole = all[0];
         foreach (var r in all) whole = whole.Join(r);
-        return (signed ? new[] { Ty.I64, Ty.U64, Ty.I128, Ty.U128 } : [Ty.U64, Ty.I64, Ty.U128, Ty.I128]).FirstOrDefault(t => whole.Within(Range.Of(t.Pir!)));
+        return (signed ? new[] { Ty.I64, Ty.U64, Ty.I128, Ty.U128, Ty.I256, Ty.U256 } : [Ty.U64, Ty.I64, Ty.U128, Ty.I128, Ty.U256, Ty.I256])
+            .FirstOrDefault(t => (most.IsWide || !t.Pir!.IsWide) && whole.Within(Range.Of(t.Pir!)));
     }
 
     /// <summary>Returns a common integer type holding both operands' ranges, or null if none fits.</summary>
@@ -2237,7 +2239,7 @@ public sealed partial class Checker {
             if (a.Exact is not null || b.Exact is not null) return new Comparison(cmp, a, b);
         }
         if (!showing && a is Literal x && b is Literal y && !t.IsFloat) {
-            return CompareNumbers(Literals.Value(t, x.Lanes[0]), Literals.Value(t, y.Lanes[0]));
+            return CompareNumbers(x.Numbers.First(), y.Numbers.First());
         }
         return new Comparison(cmp, a, b);
 
@@ -2579,8 +2581,9 @@ public sealed partial class Checker {
         if (a is Literal x && b is Literal y) {
             var it = Range.IntOf(t);
             var form = mode switch { Mode.Proved => "", Mode.Wrap => ".wrap", Mode.Sat => ".sat" };
+            var (ps, qs) = (x.Numbers.ToList(), y.Numbers.ToList());
             var values = Enumerable.Range(0, type.Type.Lanes).Select(i => {
-                var (p, q) = (Literals.Value(t, x.Lanes[x.Lanes.Count == 1 ? 0 : i]), Literals.Value(t, y.Lanes[y.Lanes.Count == 1 ? 0 : i]));
+                var (p, q) = (ps[ps.Count == 1 ? 0 : i], qs[qs.Count == 1 ? 0 : i]);
                 return op switch {
                     Arith.Add => Int.Arith(it, "add" + form, p, q), Arith.Sub => Int.Arith(it, "sub" + form, p, q), Arith.Mul => Int.Arith(it, "mul" + form, p, q),
                     Arith.Div => Int.Div(it, p, q), Arith.Rem => Int.Rem(it, p, q), Arith.And => p & q, Arith.Or => p | q, Arith.Xor => p ^ q,

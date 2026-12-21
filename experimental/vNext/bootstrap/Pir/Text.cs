@@ -24,12 +24,29 @@ public static class Literals {
         if (t.Kind == Kind.Bool) {
             return bits & 1;
         }
+        if (t.IsWide) throw OfWords(t);
         BigInteger low = bits & (UInt128.MaxValue >> (128 - t.Width));
         return (t.IsSigned || t.IsFixed || t.Kind == Kind.Snorm16) && !(low >> (t.Width - 1)).IsZero ? low - (BigInteger.One << t.Width) : low;
     }
 
-    /// <summary>Encodes <paramref name="value"/> as two's-complement bits masked to the width of <paramref name="t"/>.</summary>
-    public static UInt128 Bits(PType t, BigInteger value) => (UInt128)(value & ((BigInteger.One << t.Width) - 1));
+    /// <summary>Encodes <paramref name="value"/> as two's-complement bits masked to the width of <paramref name="t"/>, which has at most 128 bits.</summary>
+    public static UInt128 Bits(PType t, BigInteger value) => t.IsWide ? throw OfWords(t) : (UInt128)(value & ((BigInteger.One << t.Width) - 1));
+
+    static ArgumentException OfWords(PType t) => new($"`{t}` is held in {PType.WideWords} words, so take `{nameof(Words)}` and `{nameof(Number)}`");
+
+    /// <summary>Encodes a number as the lanes of a literal: one, or the 64-bit words of a <see cref="PType.IsWide"/> type, the lowest first.</summary>
+    public static UInt128[] Words(PType t, BigInteger value) => !t.IsWide ? [Bits(t, value)]
+        : [.. Enumerable.Range(0, PType.WideWords).Select(i => (UInt128)(ulong)((value >> (64 * i)) & ulong.MaxValue))];
+
+    /// <summary>Returns the number whose <see cref="Words"/> are <paramref name="lanes"/>.</summary>
+    public static BigInteger Number(PType t, IReadOnlyList<UInt128> lanes) {
+        if (!t.IsWide) return Value(t, lanes[0]);
+        var number = lanes.Select((word, i) => (BigInteger)word << (64 * i)).Aggregate(BigInteger.Add);
+        return t.IsSigned && !(number >> (t.Width - 1)).IsZero ? number - (BigInteger.One << t.Width) : number;
+    }
+
+    /// <summary>Returns the number of each lane of a literal, which is one for a <see cref="PType.IsWide"/> type.</summary>
+    public static IEnumerable<BigInteger> Numbers(PType t, IReadOnlyList<UInt128> lanes) => t.IsWide ? [Number(t, lanes)] : lanes.Select(l => Value(t.Element, l));
 
     static string Float(float f) => float.IsPositiveInfinity(f) ? "inf" : float.IsNegativeInfinity(f) ? "-inf"
         : f.ToString("R", CultureInfo.InvariantCulture).Replace("E", "e", StringComparison.Ordinal);
