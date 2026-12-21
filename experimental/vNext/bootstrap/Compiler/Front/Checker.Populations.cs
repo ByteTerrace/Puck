@@ -54,8 +54,8 @@ public sealed partial class Checker {
         return new Ty.Population(name, element, (int)most);
     }
 
-    /// <summary>The largest population: a loop over it turns once for each place, and that is a loop's limit without `bound`.</summary>
-    const int MostMembers = 1 << 20;
+    /// <summary>The largest population: the names of all its members fill the largest buffer, 1 MiB.</summary>
+    const int MostMembers = 1 << 17;
 
     // ---- where its parts lie
 
@@ -130,6 +130,7 @@ public sealed partial class Checker {
     }
 
     Expr Added(Syntax s, MemoryRead at, Ty.Population p, Statement first, Read member) {
+        adds.Add(p);
         var (take, taken) = Keep(Placing("take", s, Occupancy(at, p, true), Generation(at, p, true)));
         var (there, place) = Answer(taken, (Ty.Maybe)taken.Type);
         var (none, generation) = Keep(Constant(Ty.U32, 0));
@@ -143,11 +144,146 @@ public sealed partial class Checker {
     }
 
     Expr Removed(Syntax s, MemoryRead at, Ty.Population p, Statement first, Read id) {
+        removes.Add(p);
         var (place, of) = (Part(id, Ty.U32, 0, 1, -1), Part(id, Ty.U32, 1, 1, -1));
         var stride = new Ty.View(p.Element, false).Stride;
         var (ask, there) = Keep(Placing("lives", s, Occupancy(at, p, false), Generation(at, p, false), place, of));
         var leave = Placing("leave", s, Occupancy(at, p, true), place, View(new Ty.View(Byte, true), MemberAt(at, p, place), Constant(Ty.U64, stride)));
         ends = true;
         return new Sequence(new Statement[] { first, ask, new Branch(there, new Statement[] { new Do(leave) { Overwrites = p } }, Seq<Statement>.Empty) }, there);
+    }
+
+    // ---- going over all of them
+
+    /// <summary>Which populations the statements checked so far add to and remove from, and what the calls among them can change by a reference.</summary>
+    readonly List<Ty> adds = [], removes = [], stirred = [];
+
+    /// <summary>
+    /// Checks `for moth in flock` and `for (id, moth) in &amp;flock`: each member that lives when the loop begins, in the order of their places. One that
+    /// is removed meanwhile is not visited any more, and one that is added never is, whatever place it gets.
+    /// </summary>
+    Statement? Each(Syntax s, Syntax over, Syntax body, Ty result) {
+        var writes = over is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand, Nodes.Count: 1 };
+        var home = writes ? over.Nodes[0] : over;
+        var pair = s.Token(TokenKind.OpenParen) is { } open && open.Start < over.Span.Start;
+        var names = new[] { s.Token(TokenKind.Name, 1), pair ? s.Token(TokenKind.Name, 2) : null };
+        var (idName, memberName) = pair ? (names[0], names[1]) : (null, names[0]);
+        if (memberName is not { } m) {
+            return null;
+        }
+        var bound = home.Kind is SyntaxKind.Name or SyntaxKind.Select ? BindPlace(home, null, writable: writes) : Bind(home, null);
+        Statement? Refused() {
+            // Still check the body, with members of no known type, so that other errors are told.
+            Havoc(body);
+            Variable[] unknown = [.. new[] { idName, memberName }.OfType<Token>().Select(n => new Variable(s.TextOf(n), Ty.Unknown, VariableKind.Local, n.Span))];
+            var saved = flow;
+            flow = saved.Clone();
+            foreach (var v in unknown) {
+                Introduce(v);
+                flow.Assign(v);
+                flow.InDoubt.Add(v);
+            }
+            Loop(body, result, [], 0);
+            flow = saved;
+            foreach (var v in unknown) Retire(v);
+            return null;
+        }
+        if (bound is not MemoryRead { Type: Ty.Population p } at) {
+            if (!bound.Type.IsUnknown) {
+                Error("T048", over.Span, new($"Cannot go over `{home.Text}`, which has type `{bound.Type}`") {
+                    Note = "A loop goes over the numbers of a range, such as `0..8`, or over the members of a population.",
+                    Help = bound.Type.Scalar is { IsInt: true } ? $"Write `0..{home.Text}`." : bound.Type is Ty.Array or Ty.View ? $"Write `0..length({home.Text})`, and read `{home.Text}[{s.TextOf(m)}]`." : null,
+                }, Stand(over.Span, "0..1"));
+            }
+            return Refused();
+        }
+        if (writes && at.Only) {
+            Error("N011", over.Span, new($"Cannot change the members of `{home.Text}` here, because it is only read") { Help = "Leave the `&` out." }, Replace(over.Span, home.Text));
+            return Refused();
+        }
+        if (writes && p.Element is not Ty.Record) {
+            Error("T048", over.Span, new($"A member of `{home.Text}` is `{p.Element}`, which has no parts to change") {
+                Help = $"Go over `{home.Text}` without `&`, and assign `{home.Text}[id]`.",
+            }, Replace(over.Span, home.Text));
+            return Refused();
+        }
+        if (writes) Turned(home, Uses.Writes);
+
+        var all = Accumulators(body);
+        Havoc(body);
+        var (adding, removing, calling) = (adds.Count, removes.Count, stirred.Count);
+        var id = new Variable(idName is { } i ? s.TextOf(i) : "member", Ty.Population.Id(p.Field), VariableKind.Local, idName?.Span ?? default);
+        var member = new Variable(s.TextOf(m), writes ? new Ty.Ref((Ty.Record)p.Element) : p.Element, VariableKind.Local, m.Span);
+        if (idName is not null) Introduce(id);
+        Introduce(member);
+        var before = flow;
+        flow = before.Clone();
+        flow.Assign(id);
+        flow.Assign(member);
+        var gained = Gains(body, result, all);
+        Reach(flow, all, gained, p.Count - 1);
+        var statements = Loop(body, result, all, p.Count);
+        flow = before;
+        Reached(body, all, p.Count);
+        Retire(member);
+        if (idName is not null) Retire(id);
+
+        bool Among(List<Ty> list, int from) => list.Skip(from).Any(t => HeldPlaces.May(t, p));
+        var called = Among(stirred, calling);
+        return Turns(s, over, at, p, id, member, writes, called || Among(adds, adding), called || Among(removes, removing), statements);
+    }
+
+    /// <summary>
+    /// The loop itself. Where nothing is added meanwhile, a turn takes the next bit of the places that are taken. Else the names of all are written down
+    /// first, since what is added may stand before or behind the one at hand. Both cost what the living cost, beside a look at a word for each 64 places.
+    /// </summary>
+    Statement Turns(Syntax s, Syntax over, MemoryRead at, Ty.Population p, Variable id, Variable member, bool writes, bool adding, bool removing, Seq<Statement> body) {
+        Read Local(string name, Ty type, Range? of = null) => new(Whole(new Variable(name, type, VariableKind.Local, s.Span))) { Range = of ?? Range.Of(type.Pir!) };
+        static Expr Op(Ty type, Arith op, Expr a, Expr b, Range of) => new Operate(type, op, Mode.Proved, a, b) { Range = of };
+        var u64 = Range.Of(PType.Of(Kind.U64));
+        var (first, turn) = (new List<Statement>(), new List<Statement>());
+        var (place, age, counter) = (Local("place", Ty.U32, new(0, p.Count - 1)), Local("age", Ty.U32), Local("turn", Ty.U32, new(0, p.Count - 1)));
+        Expr last = Constant(Ty.U32, p.Count);
+        if (adding) {
+            const int name = 8;
+            var (many, names) = (Local("many", Ty.U32, new(0, p.Count)), Local("names", Ty.Ptr));
+            var wide = new Cast(Ty.U64, ConvertOp.Convert, many) { Range = many.Range };
+            first.Add(new Store(many.Place, Placing("count", s, Occupancy(at, p, false))));
+            first.Add(new Store(names.Place, new Buffer(p.Count * name, Op(Ty.U64, Arith.Mul, wide, Constant(Ty.U64, name), new(0, p.Count * name)))));
+            first.Add(new Do(Placing("names", s, View(new Ty.View(Ty.U32, true), names, Op(Ty.U64, Arith.Mul, wide, Constant(Ty.U64, 2), new(0, 2 * p.Count))), Occupancy(at, p, false), Generation(at, p, false))));
+            last = many;
+            turn.Add(new Store(place.Place, new MemoryRead(Ty.U32, new Advance(names, counter, name)) { Viewed = true }));
+            turn.Add(new Store(age.Place, new MemoryRead(Ty.U32, new Advance(Past(names, 4), counter, name)) { Viewed = true }));
+        } else {
+            Expr Word(Expr which) => new MemoryRead(Ty.U64, new Advance(at.At, which, 8)) { Viewed = true, Range = u64 };
+            var (left, word, several) = (Local("left", Ty.U64), Local("word", Ty.U32, new(0, p.Rows - 1)), p.Rows > 1);
+            first.Add(new Store(left.Place, Word(Constant(Ty.U32, 0))));
+            if (several) {
+                first.Add(new Store(word.Place, Constant(Ty.U32, 0)));
+                // The next word with a place that is taken, if there is one.
+                turn.Add(new Repeat(new Logic(true, new Comparison(Cmp.Eq, left, Constant(Ty.U64, 0)), new Comparison(Cmp.Lt, word, Constant(Ty.U32, p.Rows - 1))), p.Rows, new Statement[] {
+                    new Store(word.Place, Op(Ty.U32, Arith.Add, word with { Range = new(0, p.Rows - 2) }, Constant(Ty.U32, 1), new(1, p.Rows - 1))),
+                    new Store(left.Place, Word(word)),
+                }));
+            }
+            turn.Add(new Branch(new Comparison(Cmp.Eq, left, Constant(Ty.U64, 0)), new Statement[] { new Break() }, Seq<Statement>.Empty));
+            var bit = new Cast(Ty.U32, ConvertOp.Wrap, new Apply(Ty.U64, UnaryOp.Tzcnt, left) { Range = new(0, 63) }) { Range = new(0, 63) };
+            turn.Add(new Store(place.Place, several ? Op(Ty.U32, Arith.Add, Op(Ty.U32, Arith.Mul, word, Constant(Ty.U32, 64), new(0, 64 * (p.Rows - 1))), bit, new(0, (64 * p.Rows) - 1)) : bit));
+            turn.Add(new Store(left.Place, Op(Ty.U64, Arith.And, left, new Operate(Ty.U64, Arith.Sub, Mode.Wrap, left, Constant(Ty.U64, 1)) { Range = u64 }, u64)));
+        }
+        // No save is trusted with a bit past the last place.
+        if (adding || p.Count % 64 != 0) {
+            turn.Add(new Branch(new Comparison(Cmp.Ge, place with { Range = Range.Of(PType.U32) }, Constant(Ty.U32, p.Count)), new Statement[] { new Break() }, Seq<Statement>.Empty));
+        }
+        if (!adding) turn.Add(new Store(age.Place, GenerationOf(at, p, place)));
+        if (removing) {
+            turn.Add(new Branch(Placing("lives", s, Occupancy(at, p, false), Generation(at, p, false), place, age), Seq<Statement>.Empty, new Statement[] { new Continue() }));
+        }
+        turn.Add(new Store(Whole(id), new Build(id.Type, new Expr[] { place, age })));
+        turn.Add(new Store(Whole(member), writes ? new HeldPlace((Ty.Ref)member.Type, MemberAt(at, p, place), p, over.Text, over.Span) : new MemoryRead(p.Element, MemberAt(at, p, place)) { Viewed = true }));
+        ends |= writes;
+        turn.AddRange(body);
+        this.before = first;
+        return new Count(counter.Place.Root, Constant(Ty.U32, 0), last, p.Count, turn.ToArray());
     }
 }

@@ -43,6 +43,22 @@ export fn leave(occupancy: &[u64], place: u32, bytes: &[u8]) {
   Views.clear(of = bytes)
 }
 
+/// Writes down the name of each member, its place and then its generation, for a loop that adds others while it goes. `to`
+/// has room for two numbers a member.
+export fn names(to: &[u32], occupancy: [u64], generation: [u32]) {
+  var at: u64 = 0
+  for word in 0..length(occupancy) bound 67108864 {
+    var taken = occupancy[word]
+    while taken != 0 bound 64 {
+      let place = u32(wrap(word * 64 + tzcnt(taken)))
+      to[at] = place else { return }
+      to[at + 1] = generation[place] else { return }
+      at += 2
+      taken = taken & (taken - 1)
+    }
+  }
+}
+
 /// Returns how many places are taken.
 export fn count(occupancy: [u64]) -> u32 {
   var all: u32 = 0

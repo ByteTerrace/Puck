@@ -1377,12 +1377,21 @@ public sealed class Parser {
 
     void Counted() {
         Take();
-        DeclaredName("the loop's counter", "i");
-        if (Accept(TokenKind.Colon)) {
+        // `(id, moth)` names a member of a population and the member.
+        var pair = Accept(TokenKind.OpenParen);
+        DeclaredName(pair ? "the member's name" : "the loop's counter", pair ? "id" : "i");
+        if (pair) {
+            Expect(TokenKind.Comma, ",");
+            DeclaredName("the member", "member");
+            Expect(TokenKind.CloseParen, ")");
+        } else if (Accept(TokenKind.Colon)) {
             Type(counter: true);
         }
         Keyword("in");
+        var all = Kind == TokenKind.Ampersand;
         Expression();
+        // A loop over the members of a population has no end to say. Whether this is one, the checker knows.
+        if ((pair || all || Kind == TokenKind.OpenBrace) && Kind is not (TokenKind.Range or TokenKind.Inclusive)) return;
         if (!Accept(TokenKind.Inclusive)) Expect(TokenKind.Range, "..");
         Expression();
     }

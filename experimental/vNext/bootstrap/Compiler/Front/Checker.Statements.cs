@@ -1460,6 +1460,9 @@ public sealed partial class Checker {
         if (s.Token(TokenKind.Name, 1) is not { } n || s.Nodes.Count == 0 || s.Nodes[^1] is not { Kind: SyntaxKind.Block } body) {
             return null;
         }
+        if (s.Nodes is [_, _] && s.Nodes[0].Kind != SyntaxKind.Block) {
+            return Each(s, s.Nodes[0], body, result);
+        }
         var nth = ++current.Loops;
         var typed = ResultNode(s);
         var parts = s.Nodes.Where(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block).ToList();
