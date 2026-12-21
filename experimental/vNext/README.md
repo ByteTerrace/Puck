@@ -13,7 +13,7 @@ Landing messages give the reasons for changes under RIGHT (correctness), SIMPLE 
 
 ## Build and laws
 
-Run from `experimental/vNext` so the replay laws can open `src/std/pads.puck`.
+The commands run from `experimental/vNext`. The laws find the tree from their own binary, so any directory works.
 The standalone build uses the pinned SDK, this tree and no NuGet packages.
 
 ```text

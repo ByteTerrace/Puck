@@ -173,7 +173,7 @@ public static unsafe partial class NodeLaws {
 // Each slice edit compiles in a fresh Session seeded with the previous world.
 public static class Slices {
     /// <summary>Source module defining the input struct used by <c>worlds/slice</c>.</summary>
-    public static Source Pads { get; } = Files.Read(Paths.Root, Path.Combine("src", "std", "pads.puck"));
+    public static Source Pads { get; } = Files.Read(Paths.Root, Path.Combine(Paths.Root, "src", "std", "pads.puck"));
     public static string Text { get; } = File.ReadAllText(Path.Combine(Paths.Root, "worlds", "slice", "slice.puck")).ReplaceLineEndings("\n");
 
     public static Compiled First { get; } = Compile(Text);

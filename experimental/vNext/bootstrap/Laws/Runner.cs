@@ -105,6 +105,17 @@ public static class Runner {
         }
     }
 
+    // A type initializer, an aggregate or a reflected call hides what threw inside it; say each message down to the first cause and where it threw.
+    static string Cause(Exception e) {
+        var said = new List<string> { e.Message };
+        while (e is TypeInitializationException or AggregateException or System.Reflection.TargetInvocationException && e.InnerException is { } inner) {
+            e = inner;
+            said.Add($"{e.GetType().Name}: {e.Message}");
+        }
+        if (said.Count > 1 && e.StackTrace?.Split('\n').FirstOrDefault()?.Trim() is { Length: > 0 } where) said.Add(where);
+        return string.Join(" <- ", said);
+    }
+
     static async Task<int> Run(string[] args) {
         var all = All().ToArray();
         var required = new List<string>();
@@ -156,7 +167,7 @@ public static class Runner {
                 Console.WriteLine($"{Line()}: {e.Message}");
                 Interlocked.Increment(ref absent);
             } catch (Exception e) {
-                var why = e is TimeoutException ? $"time limit of {law.Within} s exceeded" : e.Message;
+                var why = e is TimeoutException ? $"time limit of {law.Within} s exceeded" : Cause(e);
                 Console.WriteLine($"FAIL {Line()}: {why.ReplaceLineEndings(" | ")}");
                 Interlocked.Increment(ref failed);
             }
