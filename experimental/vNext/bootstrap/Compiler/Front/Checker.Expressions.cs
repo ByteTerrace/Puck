@@ -124,6 +124,9 @@ public sealed partial class Checker {
         return e;
     }
 
+    /// <summary>Whether <paramref name="s"/> is a call whose result may be missing, as `T?` says.</summary>
+    bool Answered(Syntax s) => s.Kind == SyntaxKind.Invoke && Quiet().BindPlace(s, null).Type is Ty.Maybe;
+
     /// <summary>Turns a bound value or place into the value that an operand takes: opened if it is a stored optional, and settled in source order.</summary>
     Expr Finished(Expr e, Syntax s) {
         if (ScriptSymbol.Is(e.Type)) {
@@ -1828,6 +1831,17 @@ public sealed partial class Checker {
                         Help = "Unwrap it with `if let` and compare its elements, or compare it with `none`.",
                     }, Stand(s.Span, "false"))
                     : BindPlace(other, null) is MemoryRead there ? cmp == Cmp.Ne ? Present(there) : new Apply(Ty.Bool, UnaryOp.Not, Present(there)) : UnknownValue;
+            }
+            // An optional result beside a value is equal to it where it is there and equal: `previous_prime(n = 3) == 2`.
+            if (where != Where.Shader && cmp is Cmp.Eq or Cmp.Ne && !IsNone(l) && !IsNone(r) && (Answered(l) ? l : Answered(r) ? r : (Syntax?)null) is { } maybe) {
+                var other = maybe == l ? r : l;
+                var (store, name) = Keep(BindPlace(maybe, null));
+                var of = (Ty.Maybe)name.Type;
+                var (there, value) = Answer(name, of);
+                var said = maybe == l ? Compared(Cmp.Eq, value, Bind(other, of.Of), l, r, s) : Compared(Cmp.Eq, Bind(other, of.Of), value, l, r, s);
+                if (said.Type.IsUnknown) return said;
+                Expr equal = Plants.Has(Plants.NoneEqual) ? new Logic(false, new Apply(Ty.Bool, UnaryOp.Not, there), said) : new Logic(true, there, said);
+                return After(store, cmp == Cmp.Eq ? equal : new Apply(Ty.Bool, UnaryOp.Not, equal));
             }
             // Compare optional values, including comparisons against `none`, directly.
             if (where != Where.Shader) {

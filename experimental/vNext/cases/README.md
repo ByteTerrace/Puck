@@ -46,4 +46,5 @@ fn left(bag: u32, taken: u32) -> u32 {
 | `four.puck` | four in a row against an opponent that looks four moves ahead | functions that call themselves, `property` against a plain search |
 | `moved.puck` | a write whose right side changes the index that it goes to | behaviour, facts about places |
 | `words.puck` | the words of a language and what each is, looked up in a table | texts in a table, the lookup of a text |
+| `given.puck` | constants worked out from a table and a block, and a missing answer beside a value | constants, behaviour, optional values |
 | `midpoint.puck` | the middle of two indices of a view, `(from + to) / 2` | ranges of a sum |

@@ -209,6 +209,7 @@ static class WitnessLaws {
             Assert.True(refused.Count > 0, $"{which}: the checker refuses more than a line of it: {made.Diagnostics[0]}\n{string.Join('\n', lines)}");
             foreach (var l in refused) lines[l] = "";
         }
+        Assert.True(lines.Length == 1 || lines.Skip(1).Any(l => l != ""), $"{which}: the checker refuses every drawn line, so nothing is asked: {made.Diagnostics.FirstOrDefault()}");
         var tally = new Tally();
         foreach (var module in made.Modules.Values.Select(m => m.Symbol!)) {
             foreach (var (f, n) in module.Functions.Select((f, n) => (f, n))) {

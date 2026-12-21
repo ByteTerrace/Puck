@@ -179,13 +179,15 @@ static class LongLaws {
         Assert.Equal($"fn({words},u64,{words})->{words}", made.Modules["Far"].Interface.Exports.Single(e => e.Name == "less").Signature.Text, $"the registers of `{t.Name}`");
     }
 
-    /// <summary>A carry that is lost between the second word and the third shows, whichever way the numbers are drawn.</summary>
+    /// <summary>A carry that is lost between the second word and the third shows, whichever way the numbers are drawn, and so does a product that skips a word that is not zero.</summary>
     static void Planted(int seed) {
-        Plants.Now = Plants.CarryLost;
-        try {
-            Assert.True(Wrong(Kind.U256, seed, out _) is not null, $"seed {seed}: nobody notices that a carry is lost between the second word and the third");
-        } finally {
-            Plants.Now = null;
+        foreach (var (plant, what) in new[] { (Plants.CarryLost, "a carry is lost between the second word and the third"), (Plants.WordSkipped, "a product leaves out the top word of a factor times the lowest of the other") }) {
+            Plants.Now = plant;
+            try {
+                Assert.True(Wrong(Kind.U256, seed, out _) is not null, $"seed {seed}: nobody notices that {what}");
+            } finally {
+                Plants.Now = null;
+            }
         }
     }
 

@@ -84,6 +84,8 @@ public static class Program {
                                                   Link one entry module and its imports. Output defaults to the module
                                                   name (.exe on Windows). Only Windows accepts --subsystem (default
                                                   console) and the optional product identity flags.
+        puckc numbers [<path>...] [--most n]      Count the whole numbers that sources write by what they are worth, with each spelling:
+                                                  `64`, `0x40` and `1 << 6` are one number written three ways. Without a path, the checkout's src and worlds.
         puckc seed                                Write src/compiler/seed/front.pir: the lexer, parser and formatter of src/compiler as this
                                                   compiler makes them. puckc reads sources with the seed that it was built with, so build it again after.
         A path is a .puck file or directory. The default output directory is out. Standard imports load automatically.
@@ -136,6 +138,7 @@ public static class Program {
         var runs = Times.Runs;
         var each = false;
         var say = false;
+        var most = 24;
         var (fresh, frames, headless, dice, listing, upper, weave, low) = (false, false, false, (string?)null, false, false, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
@@ -190,6 +193,7 @@ public static class Program {
                 case "--keep" when args[0] is "prices" or "times": fix = true; break;
                 case "--weave" when args[0] == "prices": weave = true; break;
                 case "--runs" when args[0] == "times" && i + 1 < args.Length: runs = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
+                case "--most" when args[0] == "numbers" && i + 1 < args.Length && int.TryParse(args[i + 1], out var rows) && rows > 0: most = rows; i++; break;
                 case "--json" when args[0] == "check": json = true; break;
                 case "--each" when args[0] == "check": each = true; break;
                 case "--say" when args[0] == "check": say = true; break;
@@ -242,6 +246,32 @@ public static class Program {
         }
         if (args is ["prices", ..] && weave) {
             return Programs.Home() is { } at ? Report(Prices.Weave(at, paths, upper, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
+        }
+        if (args is ["numbers", ..]) {
+            var given = paths.Count > 0 ? paths : Programs.Home() is { } tree ? [Path.Combine(tree, "src"), Path.Combine(tree, "worlds")] : [];
+            if (given.Count == 0) {
+                Console.Error.WriteLine("puckc: numbers needs a path outside the checkout.");
+                return 2;
+            }
+            var files = Files.Given(given);
+            var counted = Front.Count([.. files.Select(f => Files.Read(Files.Root(files), f))], out var unread);
+            static string Worth(ulong v) => v < 1_000_000_000_000 ? v.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) : $"0x{v:X}";
+            static string Ways(Front.Number n) => string.Join(", ", n.Ways.Take(4).Select(w => $"{w.Spelling} ({w.Count:N0})")) + (n.Ways.Count > 4 ? $", and {n.Ways.Count - 4} more" : "");
+            Console.WriteLine($"{counted.Written:N0} whole numbers in {files.Count - unread:N0} files are {counted.Rows.Count:N0} values; {counted.Rows.Count(r => r.Count == 1):N0} of them are written once.");
+            Console.WriteLine($"Not counted: {counted.Fractions:N0} numbers with a fraction, {counted.Wide:N0} past 64 bits{(unread > 0 ? $", and {unread} files with a mistake" : "")}.");
+            string Share(int k) => $"{100.0 * counted.Shapes[k] / Math.Max(1, counted.Written):F1} %";
+            Console.WriteLine($"By shape: {Share(0)} are 0, {Share(1)} are 1, {Share(2)} another single bit, {Share(3)} every bit below one, {Share(4)} none of these.");
+            void Table(string title, IEnumerable<Front.Number> rows) {
+                Console.WriteLine();
+                Console.WriteLine(title);
+                Console.WriteLine($"{"value",18} {"written",9} {"share",7}  spellings");
+                foreach (var n in rows.Take(most)) {
+                    Console.WriteLine($"{Worth(n.Value),18} {n.Count,9:N0} {100.0 * n.Count / Math.Max(1, counted.Written),6:F1}%  {Ways(n)}");
+                }
+            }
+            Table("The values that are written most:", counted.Rows);
+            Table("The values with more than one spelling:", counted.Rows.Where(r => r.Ways.Count > 1));
+            return 0;
         }
         if (args is ["times", ..] && paths.Count == 0) {
             return Programs.Home() is { } at ? Times.Say(at, fix, runs, Console.WriteLine) == 0 ? 0 : 1 : throw new IOException("puckc times must be run inside a Puck vNext checkout");
