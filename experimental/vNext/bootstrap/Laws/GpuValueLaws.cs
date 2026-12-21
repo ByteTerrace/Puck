@@ -60,6 +60,11 @@ public static class GpuValueLaws {
                 for (var w = 0; w < words.Length; w++) {
                     words[w] = w > 0 && rng.Next(4) == 0 ? words[rng.Next(w)] + (uint)(rng.Next(6) == 0 ? 1 : 0) : GpuPrograms.Word(rng);  // bias toward equal and adjacent operands
                 }
+                if (i % Programs == 0 && i / Programs < 4) {
+                    // Half steps on either side of zero with both parities.
+                    var raw = new long[] { 1, -1, 3, -3 }[i / Programs];
+                    (words[0], words[1], words[4], words[5]) = ((uint)raw, (uint)(raw >> 32), 32768u, 0u);
+                }
                 Buffer.BlockCopy(words, 0, Instances, (i * GpuLaws.Stride) + 16, 48);
             }
         }
@@ -119,7 +124,7 @@ public static class GpuValueLaws {
     }
 
     static Trial Make(int seed, int batch) =>
-        new([.. Enumerable.Range(batch * Programs, Programs).Select(n => (n, GpuPrograms.Program(seed, n)))], (seed * 7919) + batch, batch % 4 == 3);
+        new([.. Enumerable.Range(batch * Programs, Programs).Select(n => (n, n % Programs < 4 ? GpuPrograms.Wide(n) : GpuPrograms.Program(seed, n)))], (seed * 7919) + batch, batch % 4 == 3);
 
     // Tracks fraction of known lanes and float32 interval width distribution.
     sealed class Reach {
