@@ -17,7 +17,7 @@ every(a: T in 0.., b: T in 1..) {
 /// Returns `a / b` rounded down toward negative infinity (including for negative `a`, where `/` truncates toward zero).
 export fn floor_divide(a: T, b: T in 1..) -> T where T in whole {
   let q = a / b
-  return if a % b < 0 then wrap(q - 1) else q
+  return if a % b < 0 then q - 1 else q
 }
 
 example { floor_divide(a = -7i32, b = 2) == -4 }

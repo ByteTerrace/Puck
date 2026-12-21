@@ -120,6 +120,7 @@ public sealed class Meaning(Bdd b, Func<string, string, (Function F, string Modu
                     default: throw new Unknown($"{x.Op} of {from} to {to}");
                 }
             }
+            case Deposit d: return [(d.Result.Name, Scatter(Get(v, d.Bits), Get(v, d.Mask), d.Extracts), T(d.Result))];
             case Call c: {
                 var (f, there) = callee(here, c.Callee) ?? throw new Unknown($"a call of @{c.Callee}, whose PIR is not at hand");
                 var was = here; here = there;
@@ -127,6 +128,30 @@ public sealed class Meaning(Bdd b, Func<string, string, (Function F, string Modu
             }
             default: throw new Unknown($"{i.GetType().Name} is not modelled");
         }
+    }
+
+    /// A plant in the meaning: each set bit of the mask takes the source bit one place too high.
+    public static bool Shifted = Environment.GetEnvironmentVariable("MEANING_SHIFTED") is not null;
+    // `bits.deposit` and `bits.extract` (spec/pir.md §3): the low bits of `a` placed at the set bits of `m`, or the bits of
+    // `a` under `m` gathered low, lowest first. Each result bit is built as a walk down the mask that carries c, how many
+    // of its bits so far are set: for a deposit, bit i is m[i] and a[c] once the walk reaches i; for an extract, bit k is
+    // a[j] at the first set bit j where c is k. Machine.cs counts in a binary number instead.
+    public int[] Scatter(int[] a, int[] m, bool extracts) {
+        var w = a.Length; var r = new int[w];
+        for (var t = 0; t < w; t++) {
+            // at[c]: what the walk gives from the place it has reached, with c set bits behind it.
+            var at = new int[w + 1];
+            if (!extracts) {
+                for (var c = 0; c <= t; c++) at[c] = a[Shifted ? Math.Min(c + 1, w - 1) : c];
+                for (var j = t - 1; j >= 0; j--) for (var c = 0; c <= j; c++) at[c] = b.Pick(m[j], at[c + 1], at[c]);
+                r[t] = b.And(m[t], at[0]);
+            } else {
+                Array.Fill(at, Bdd.False);
+                for (var j = w - 1; j >= 0; j--) for (var c = 0; c <= Math.Min(j, t); c++) at[c] = b.Pick(m[j], c == t ? a[j] : at[c + 1], at[c]);
+                r[t] = at[0];
+            }
+        }
+        return r;
     }
 
     int[] Arith(Binary x, Dictionary<string, (int[] Bits, PType Type)> v, int path) {

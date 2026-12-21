@@ -180,13 +180,25 @@ public sealed record Store(Place Place, Expr Value) : Statement;
 public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> Else) : Statement {
     /// <summary>Whether the program's own data decides this branch, so that the processor may mispredict it. A failed check or a missing value is predicted correctly.</summary>
     public bool Guessed { get; init; }
-    /// <summary>Returns whether a condition is hard to predict: an ordering or a test of single bits. Equality of two numbers is rare and counts as predictable.</summary>
-    public static bool ByData(Expr condition) => condition switch {
+    /// <summary>
+    /// Returns whether a condition is hard to predict: an ordering or a test of single bits. Equality of two numbers is rare and counts as
+    /// predictable, and so does a comparison of loop counters (<paramref name="turning"/>) and constants, whose pattern a predictor learns.
+    /// </summary>
+    public static bool ByData(Expr condition, Func<Variable, bool>? turning = null) => condition switch {
+        Comparison c when turning is not null && Steady(c.A, turning) && Steady(c.B, turning) => false,
         Comparison { Op: Cmp.Eq or Cmp.Ne } c => c.A is Operate { Op: Arith.And or Arith.Rem } || c.B is Operate { Op: Arith.And or Arith.Rem },
-        Logic l => ByData(l.A) || ByData(l.B),
-        Lanewise l => ByData(l.Each),
-        Apply { Op: UnaryOp.Not } n => ByData(n.A),
+        Logic l => ByData(l.A, turning) || ByData(l.B, turning),
+        Lanewise l => ByData(l.Each, turning),
+        Apply { Op: UnaryOp.Not } n => ByData(n.A, turning),
         _ => true,
+    };
+
+    /// <summary>Whether <paramref name="e"/> is a constant, a loop counter, or a sum or difference of these.</summary>
+    static bool Steady(Expr e, Func<Variable, bool> turning) => e.Range.Low == e.Range.High || e switch {
+        Read { Place.Root: var v } => turning(v),
+        Cast { Op: ConvertOp.Convert } c => Steady(c.A, turning),
+        Operate { Op: Arith.Add or Arith.Sub } o => Steady(o.A, turning) && Steady(o.B, turning),
+        _ => false,
     };
 }
 /// <summary>Counts from <c>First</c> to <c>Last</c> (exclusive unless <c>Inclusive</c>). The iteration limit is proved or checked before entry.</summary>

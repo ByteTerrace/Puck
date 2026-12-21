@@ -46,7 +46,7 @@ Run from `experimental/vNext`.
 - At the low end the extracted forms take the loop, and lose to every other form, as the Deck's numbers say they must.
 - At the upper end the rook's table of 800 KB does not fit the L2 of 256 KB: a drawn square and occupancy miss it, and kindergarten wins.
   The bishop's 45 KB fits, and `pext` wins. Zen 4's 1 MB of L2 holds the rook's table (below).
-- Kindergarten's rook at the low end was 56 instructions while the file's `extract` under a constant mask took halving steps. One
+- Kindergarten's rook at the low end was 49 instructions (56 at first) while the file's `extract` under a constant mask took halving steps. One
   multiplication gathers those six bits in order with no two partial products meeting (multiplier bits 15, 22, 29, 36, 43 and 50), and
   with that form (desktop-2060-extract) it is 29 instructions, 4.9 ns in the model: on the i5-8400 4.03 ns a round (was 4.88), eight
   pieces 14.74 (was 24.45). The upper end keeps `pext`.

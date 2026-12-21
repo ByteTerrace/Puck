@@ -8,19 +8,28 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>Records per-stage elapsed times for a compile in first-run order.</summary>
+/// <remarks>A stage's time is its own: a stage run inside another is taken out of the outer one, so the stages add up to the time spent in them.</remarks>
 public sealed class Stages(CancellationToken stop = default) {
     readonly OrderedDictionary<string, TimeSpan> times = new(StringComparer.Ordinal);
+    readonly ThreadLocal<Stack<TimeSpan>> inner = new(() => new());
     public IEnumerable<(string Name, TimeSpan Time)> All => times.Select(t => (t.Key, t.Value));
 
     public T Run<T>(string stage, Func<T> work) {
         stop.ThrowIfCancellationRequested();
         var start = Stopwatch.GetTimestamp();
+        var nested = inner.Value!;
+        nested.Push(TimeSpan.Zero);
         try {
             return work();
         } finally {
-            Add(stage, Stopwatch.GetElapsedTime(start));
+            var whole = Stopwatch.GetElapsedTime(start);
+            var within = nested.Pop();
+            Add(stage, whole - within);
+            if (nested.Count > 0) nested.Push(nested.Pop() + whole);
         }
     }
+
+    public void Run(string stage, Action work) => Run(stage, () => { work(); return 0; });
 
     public void Add(string stage, TimeSpan time) => times[stage] = times.GetValueOrDefault(stage) + time;
 
@@ -145,9 +154,9 @@ public static class Builder {
         return told.Append('\n').ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
-    public static ModuleProduct Build(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyDictionary<string, ModuleProduct> below, ModuleProduct? before, Shelf? shelf = null, Seq<Seq<UInt128>>? given = null) {
-        var pir = given is null && before?.Was(symbol) == true ? before.Pir! : stages.Run("lower", () => Lowering.Lower(symbol, given));
+    public static ModuleProduct Build(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyDictionary<string, ModuleProduct> below, ModuleProduct? before, Shelf? shelf = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null) {
         var relied = Compiler.Relied.Of(symbol, imports, below);
+        var pir = given is null && before?.Was(symbol) == true ? before.Pir! : Lowering.Lower(symbol, given, stages, pieces, relied);
         Compiler.Relied.Refuse(pir, symbol.Name, relied);
         var bodies = stages.Run("hash", () => Bodies.Of(pir, e => BodyOf(e, below)));
         var travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below));
@@ -166,7 +175,7 @@ public static class Builder {
         var alone = stages.Run("hash", () => Bodies.Of(hollow, e => Travels(e, below) ? BodyOf(e, below) : null));
         var machineKey = Bodies.Hash(string.Join('\n', roots.Select(r => $"{r} {alone[r]}")));
         MachineCode Compiled() {
-            var made = Coded(hollow, roots, below, stages);
+            var made = Coded(hollow, roots, below, stages, pieces);
             shelf?.Keep("machine", machineKey, () => Records.Of(made));
             return made;
         }
@@ -179,7 +188,7 @@ public static class Builder {
             if (!shaders.TryGetValue(bodies[stage], out var made)) {
                 made = before?.Shaders.GetValueOrDefault(bodies[stage]) ?? shelf?.Take("shader", bodies[stage]);
                 if (made is null) {
-                    made = stages.Run("spir-v", () => SpirV.Backend.Compile(Bodies.Linked(pir, [stage], name => below.GetValueOrDefault(name)?.Pir, true), stage));
+                    made = stages.Run("emit", () => SpirV.Backend.Compile(Bodies.Linked(pir, [stage], name => below.GetValueOrDefault(name)?.Pir, true), stage));
                     shelf?.Keep("shader", bodies[stage], () => made);
                 }
                 shaders.Add(bodies[stage], made);
@@ -187,7 +196,7 @@ public static class Builder {
             return made;
         }
         var stagesOf = symbol.Passes.Select(p => (Vertex: Shader(p.Vertex!.Name), Fragment: Shader(p.Fragment!.Name))).ToArray();
-        return stages.Run("image", () => {
+        return stages.Run("link", () => {
             var bytes = new Dictionary<Digest, byte[]>();
             Digest Add(byte[] b) {
                 var d = Digest.Of(b);
@@ -217,17 +226,19 @@ public static class Builder {
     // Keep export ordinal slots stable while stubbing GPU-only helpers out of CPU images.
     static Module Hollowed(Module pir) => pir with { Functions = pir.Functions.Select(f => f.Effect == Effect.Gpu && f.Stage == Stage.None ? Hollow(f) : f).ToArray() };
 
-    static MachineCode Coded(Module hollow, IReadOnlyList<string> roots, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages) {
-        var cpu = stages.Run("inline", () => Inliner.Run(WorkedOut.In(Bodies.Linked(hollow, roots, name => below.GetValueOrDefault(name) is { Travels: true } p ? p.Pir : null)), roots));
+    static MachineCode Coded(Module hollow, IReadOnlyList<string> roots, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages, Pieces? pieces) {
+        var linked = stages.Run("optimize", () => Bodies.Linked(hollow, roots, name => below.GetValueOrDefault(name) is { Travels: true } p ? p.Pir : null));
+        var folded = stages.Run("optimize", () => WorkedOut.In(linked));
+        var cpu = stages.Run("optimize", () => Inliner.Run(folded, roots, pieces: pieces));
         Inliner.Refuse(cpu);
         // A recording build notes each call of the recorded functions, which the inliner kept as calls, after every check and pass has run.
         if (CallRecords.Recorded is { } recording) cpu = recording.Insert(cpu);
-        return stages.Run("x86-64", () => Linker.Compile(cpu, roots, false));
+        return stages.Run("link", () => Linker.Compile(cpu, roots, false, stages: stages, pieces: pieces));
     }
 
     /// <summary>Reattaches lazy machine-code loading or recompilation to a product loaded from the shelf.</summary>
-    internal static ModuleProduct Coded(ModuleProduct p, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages, Shelf shelf) =>
-        p with { LateMachine = () => shelf.Take("machine", p.MachineKey) is { } kept ? Records.Machine(kept) : Coded(Hollowed(p.Pir!), p.Roots, below, stages) };
+    internal static ModuleProduct Coded(ModuleProduct p, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages, Shelf shelf, Pieces? pieces = null) =>
+        p with { LateMachine = () => shelf.Take("machine", p.MachineKey) is { } kept ? Records.Machine(kept) : Coded(Hollowed(p.Pir!), p.Roots, below, stages, pieces) };
 
     static bool Travels(External e, IReadOnlyDictionary<string, ModuleProduct> below) => e.Convention == Convention.Puck && below.GetValueOrDefault(e.Library) is { Travels: true };
     /// <summary>Returns the callee body digest if available, or null for an unknown library or symbol.</summary>
