@@ -2562,6 +2562,23 @@ fn build_root(
     } else if f.kind == bf_choice {
       if f.phase == 0 {
         f.out_start = etop
+        f.before_open = ptop
+        f.phase = 1
+        frames[top] = f
+        sp = build_part(
+          source = source,
+          tokens = tokens,
+          ends = ends,
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          comments = comments,
+          stack_bf = frames,
+          sp = sp,
+          p = part_at(pool = parts_pool, i = wrap(f.pstart + 2)),
+          want_above = true,
+        )
+      } else if f.phase == 10 {
         f.phase = 1
         frames[top] = f
         sp = build_part(
@@ -2708,7 +2725,7 @@ fn build_root(
         )
       } else if f.phase == 5 {
         etop = push_u32(buf = emit_pool, count = etop, v = last_doc, st = &st)
-        f.phase = 0
+        f.phase = 10
         frames[top] = f
       } else {
         etop = push_u32(buf = emit_pool, count = etop, v = last_doc, st = &st)
@@ -2722,6 +2739,7 @@ fn build_root(
           count = ec,
         )
         etop = f.out_start
+        ptop = f.before_open
         sp = top
       }
     } else if f.kind == bf_instead {
@@ -3166,4 +3184,13 @@ example {
   let r = format_once(source = src, out = out)
   let got = out[0..r.written] else { return }
   not r.overflow and Views.equal(a = got, b = want)
+}
+
+example {
+  // Chained `else if` value expressions indent every branch by 4 beyond the statement indent.
+  let src = "module M\nfn literal(digits: u64, count: u32) -> fixed64 {\n  let d = fixed64(digits)\n  return if count == 0 then d\n      else if count == 1 then d / 10\n      else if count == 2 then d / 100\n      else if count == 3 then d / 1000\n      else if count == 4 then d / 10000\n      else d / 100000\n}\n"
+  let out = stack([u8; 512])
+  let r = format_once(source = src, out = out)
+  let got = out[0..r.written] else { return }
+  not r.overflow and Views.equal(a = got, b = src)
 }
