@@ -7,7 +7,8 @@ namespace Puck.Laws;
 // Checks `ParallelMove` against a simultaneous-move reference model reading all sources before any writes.
 // Emits random moves between general registers, vector registers, 8/16/32-byte stack slots, constants, and
 // addresses inside a load/store harness and compares resulting state natively. Uses `Spare.Kept`, random spares,
-// or no spares (plus one reserve frame slot); 1 in 40 sets fills every register with slot-to-slot copies alongside.
+// or no spares (plus one reserve frame slot); 1 in 40 sets writes every register, and 1 in 40 reads every register of a class,
+// each beside slot-to-slot copies.
 // Runs on a monitored background thread to catch non-termination. `Failing` lists any expected failures in `Sets`.
 public static unsafe class X64Moves {
     /// <summary>Named reference sets currently expected to fail in <c>ParallelMove</c>.</summary>
@@ -49,7 +50,9 @@ public static unsafe class X64Moves {
                 for (var c = 0; c < cases; c++) {
                     var wide = c % 2 == 1;
                     watch.Begin($"case {c} of seed {seed}");
-                    if (c % 40 == 39) {
+                    if (c % 40 == 19) {
+                        Check(Unstored(rng), false, watch.Case, new Spare([], [], [], [], Reserve), own: false);
+                    } else if (c % 40 == 39) {
                         Check(Crowded(rng), false, watch.Case, new Spare([], [], [], [], Reserve), own: false);
                     } else {
                         Check(Drawn(rng, wide), wide, watch.Case, Spared(rng), own: false);
@@ -132,6 +135,17 @@ public static unsafe class X64Moves {
         foreach (var x in Vectors) moves.Add(new(Spot.Of(x), Spot.AllOf(Slot(10 + rng.Next(4))), Way.Pair));
         foreach (var k in new[] { 8, 9 }.Take(rng.Next(1, 3))) moves.Add(new(Spot.At(Slot(k)), Spot.At(Slot(rng.Next(8))), Way.Word));
         foreach (var k in new[] { 14, 15 }.Take(rng.Next(1, 3))) moves.Add(new(Spot.AllOf(Slot(k)), Spot.AllOf(Slot(10 + rng.Next(4))), Way.Pair));
+        return [.. moves.OrderBy(_ => rng.Next())];
+    }
+
+    // Every register of a class a source still to be stored, and a copy from slot to slot that has to come before one of the stores: a call with
+    // more arguments than registers, whose own values take every register (`every` of Flocks.evaluate). No register is free or dead for the copy.
+    static Move[] Unstored(Random rng) {
+        int[] slots = [.. Enumerable.Range(0, Slots).OrderBy(_ => rng.Next())];
+        List<Move> moves = rng.Next(2) == 0
+            ? [.. Pool.Select((r, k) => new Move(Spot.At(Slot(slots[k])), Spot.Of(r), Way.Word)), new(Spot.At(Slot(slots[^1])), Spot.At(Slot(slots[rng.Next(Pool.Length)])), Way.Word)]
+            : [.. Vectors.SkipLast(2).Select((x, k) => new Move(Spot.AllOf(Slot(slots[k])), Spot.Of(x), Way.Pair)), new(Spot.Of(Gpr.Rax), Spot.Of(Vectors[^1]), Way.Float), new(Spot.Of(Gpr.Rbx), Spot.Of(Vectors[^2]), Way.Float),
+                .. slots[^2..].Select(k => new Move(Spot.AllOf(Slot(k)), Spot.AllOf(Slot(slots[rng.Next(Vectors.Length - 2)])), Way.Pair))];
         return [.. moves.OrderBy(_ => rng.Next())];
     }
 
