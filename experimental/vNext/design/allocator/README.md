@@ -89,7 +89,8 @@ In the slower rows:
    beside them adds 0.4 to 0.8. Zen 2 may want its own entry for them.
 6. **Probes the price model asks of the Deck:**
    - P2: Rotations.join then Rotations.turn back to back on independent inputs, as Places.join calls them. The model overlaps the two calls
-     by about 13 cycles, the Deck by about 1.
+     by about 13 cycles, the Deck by about 1. No buffer of the core explains it: with 112 or 160 in the reorder buffer, 60 to 140 renames
+     or queues 8 to 14 deep, Places.join comes to at most 156 of the Deck's 162, and what brings it there prices other functions dearer.
    - P3, if P2 leaves Rotations.join short: its two halves, the Hamilton product and the normalization (rotations.puck lines 55 and 56).
 7. **The calling convention on both ends, after the allocator.** Stage 1: i32x4 and i64x4 held whole, the u64x4 forcing rule and R013
    dropped, vzeroupper moved to the thunks, PUCKIFC 14. Then stage 2.
