@@ -1,6 +1,9 @@
 /// A shift lasts at most ten minutes at thirty ticks per second.
 module Shift
 
+/// A surge strikes every thirty seconds.
+export const interval = 30 * 30
+
 /// The outcome stays visible for three seconds between shifts.
 export enum Phase {
   working
@@ -34,7 +37,8 @@ export fn finish(own: &State, success: bool) {
   own.rounds = sat(own.rounds + 1)
   if success {
     own.wins = sat(own.wins + 1)
-    if let time = own.best { own.best = min(time, own.age) } else { own.best = own.age }
+    let best = own.best else own.age
+    own.best = min(best, own.age)
   } else {
     own.losses = sat(own.losses + 1)
   }
