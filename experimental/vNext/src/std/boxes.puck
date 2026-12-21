@@ -219,7 +219,7 @@ every(
   let of = Box(least = min(a, b), greatest = max(a, b))
   let n = nearest(of = of, point = point)
   holds(of = of, point = n)
-  holds(of = of, point = point) == all(n == point)
+  holds(of = of, point = point) == (n == point)
   // No point of the box is nearer, lane by lane.
   let o = max(of.least, min(other, of.greatest))
   all(abs(o - point) >= abs(n - point))
@@ -227,8 +227,8 @@ every(
 
 example {
   let b = around(center = (0, 0, 0), half = (1, 2, 3))
-  all(nearest(of = b, point = (5, -1, -9)) == (1, -1, -3))
-  all(nearest(of = b, point = (0.5, 0, 0)) == (0.5, 0, 0))
+  nearest(of = b, point = (5, -1, -9)) == (1, -1, -3)
+  nearest(of = b, point = (0.5, 0, 0)) == (0.5, 0, 0)
 }
 
 /// Shortest exit from a point inside a solid: `depth` is the distance to travel along the outward unit vector `normal`,
@@ -264,7 +264,7 @@ every(
   holds(of = of, point = at)
   // Unit axis-aligned outward normal; moving `at` by `depth` along it lands on that face.
   e.depth >= 0
-  sum(abs(e.normal)) == 1 and all(abs(e.normal) * abs(e.normal) == abs(e.normal))
+  sum(abs(e.normal)) == 1 and abs(e.normal) * abs(e.normal) == abs(e.normal)
   let out = at + e.normal * e.depth
   holds(of = of, point = out)
   sum(e.normal * out) == sum(max(e.normal, 0) * of.greatest) + sum(min(e.normal, 0) * of.least)
@@ -283,14 +283,14 @@ example {
   let b = around(center = (0, 0, 0), half = (1, 2, 3))
   // Nearest the top; at the center, +x wins ties; on a face, depth is 0.
   let t = inside(of = b, point = (0.25, 1.5, 0)) else { return }
-  t.depth == 0.5 and all(t.normal == (0, 1, 0))
+  t.depth == 0.5 and t.normal == (0, 1, 0)
   let c = inside(of = around(center = (0, 0, 0), half = (1, 1, 1)), point = (0, 0, 0)) else { return }
-  c.depth == 1 and all(c.normal == (1, 0, 0))
+  c.depth == 1 and c.normal == (1, 0, 0)
   let f = inside(of = b, point = (0, 0, -3)) else { return }
-  f.depth == 0 and all(f.normal == (0, 0, -1))
+  f.depth == 0 and f.normal == (0, 0, -1)
   // Tie between top (+y) and far side (+z): y wins.
   let y = inside(of = around(center = (0, 0, 0), half = (2, 1, 1)), point = (0, 0, 0)) else { return }
-  y.depth == 1 and all(y.normal == (0, 1, 0))
+  y.depth == 1 and y.normal == (0, 1, 0)
   // Outside returns none; continuing past the `else` fails the example.
   let _ = inside(of = b, point = (0, 0, 3.5)) else { return true }
   false

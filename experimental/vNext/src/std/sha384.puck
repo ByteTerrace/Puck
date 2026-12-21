@@ -100,7 +100,7 @@ export fn update(h: &Hash, data: [u8]) {
     let room = h.held[used..]
     Views.copy(to = room, from = rest)
     if length(rest) < length(room) {
-      h.used = used + u32(length(rest))
+      h.used = used + length(rest)
       return
     }
     let _ = compress(words = h.words, data = h.held)
@@ -108,7 +108,7 @@ export fn update(h: &Hash, data: [u8]) {
   }
   let over = compress(words = h.words, data = rest)
   Views.copy(to = h.held, from = over)
-  h.used = u32(length(over))
+  h.used = length(over)
 }
 
 /// Writes the 48-byte digest of `h` to `out`. Call `begin` before reusing `h`.

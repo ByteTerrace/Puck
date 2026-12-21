@@ -11,6 +11,9 @@
         <ServerGarbageCollection>true</ServerGarbageCollection>
         <!-- Counting how each method runs, to compile it better later, costs every start a tenth and has gained a resident one nothing. -->
         <TieredPGO>false</TieredPGO>
+        <!-- A method is optimized when it is first compiled. The other way, each runs unoptimized until the runtime has counted its calls, and a
+             resident compiler took some thirty builds to get past that. -->
+        <TieredCompilationQuickJit>false</TieredCompilationQuickJit>
     </PropertyGroup>
 
     <ItemGroup>

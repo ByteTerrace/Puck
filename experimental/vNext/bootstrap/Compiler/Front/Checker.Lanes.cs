@@ -106,7 +106,7 @@ public sealed partial class Checker {
         // Keep bare numbers exact and widen lanes to match, as in scalar comparisons.
         var (a, b) = Unwrapped(() => {
             lanesLater = where != Where.Shader;
-            return Pair(l, r, null, null, where != Where.Shader);
+            return Pair(AsItIs(l), AsItIs(r), null, null, where != Where.Shader);
         });
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;

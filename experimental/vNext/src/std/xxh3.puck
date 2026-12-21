@@ -125,7 +125,7 @@ fn tiny(data: [u8], out: &[u8; 16]) {
         | (u32(data[min(count >> 1, count - 1)]) << 24)
     put(
       out = out,
-      low = avalanche_64(value = u64(load(u32, secret) ^ load(u32, secret[4..]) ^ all)),
+      low = avalanche_64(value = load(u32, secret) ^ load(u32, secret[4..]) ^ all),
       high = avalanche_64(value = u64(load(u32, secret[8..]) ^ load(u32, secret[12..]) ^ rotl(bswap(all), 13))),
     )
   } else {
@@ -178,14 +178,14 @@ fn middle(data: [u8], out: &[u8; 16]) {
   if count < 129 { return }
   var sums: u64x2 = (wrap(count * prime64_1), 0)
   for i in 0..4 {
-    let at = u64(i) * 32
+    let at = i * 32
     sums = mix(sums = sums, a = data[at..at + 16], b = data[at + 16..at + 32], under = secret[at..at + 32])
   }
   sums = (avalanche(value = sums.x), avalanche(value = sums.y))
   var rest = data[128..]
   for i in 0..3 {
     if length(rest) < 32 { break }
-    let at = u64(i) * 32 + 3
+    let at = i * 32 + 3
     sums = mix(sums = sums, a = rest[0..16], b = rest[16..32], under = secret[at..at + 32])
     rest = rest[32..]
   }

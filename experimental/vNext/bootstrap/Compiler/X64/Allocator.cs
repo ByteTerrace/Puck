@@ -458,64 +458,12 @@ public static class Allocator {
         var ops = f.Operations;
         var count = f.IsFloat.Count;
         var intervals = Enumerable.Range(0, count).Select(i => new Interval(i)).ToArray();
-        // Partition operations into basic blocks starting at labels or after terminators.
-        var starts = new List<int> { 0 };
-        for (var i = 0; i < ops.Count; i++) {
-            if (i > 0 && (ops[i].Code == Code.Label || ops[i - 1].Code is Code.Jump or Code.JumpUnless or Code.Turn or Code.Return or Code.Fault) && starts[^1] != i) {
-                starts.Add(i);
-            }
-        }
-        var blocks = starts.Count;
-        int End(int b) => b + 1 < blocks ? starts[b + 1] : ops.Count;
-        var labels = new Dictionary<int, int>();
-        for (var b = 0; b < blocks; b++) {
-            if (starts[b] < ops.Count && ops[starts[b]].Code == Code.Label) {
-                labels[ops[starts[b]].Number] = b;
-            }
-        }
-        IEnumerable<int> Next(int b) {
-            var last = ops[End(b) - 1];
-            if (last.Code is Code.Jump or Code.JumpUnless or Code.Turn) {
-                yield return labels[last.Number];
-            }
-            if (last.Code is not (Code.Jump or Code.Return or Code.Fault) && b + 1 < blocks) {
-                yield return b + 1;
-            }
-        }
-        // Backward iterative liveness dataflow (Aho et al. §9.2.5) over 64-bit word bitsets.
-        var words = (count + 63) / 64;
-        var (gen, kill) = (Sets(blocks, words), Sets(blocks, words));
-        var (liveIn, liveOut) = (Sets(blocks, words), Sets(blocks, words));
-        for (var b = 0; b < blocks; b++) {
-            for (var i = End(b) - 1; i >= starts[b]; i--) {
-                foreach (var d in ops[i].Defines) {
-                    kill[b][d / 64] |= 1UL << d % 64;
-                    gen[b][d / 64] &= ~(1UL << d % 64);
-                }
-                foreach (var u in ops[i].Uses.Where(u => u.IsRegister)) {
-                    gen[b][u.Register / 64] |= 1UL << u.Register % 64;
-                }
-            }
-        }
-        for (var changed = true; changed;) {
-            changed = false;
-            for (var b = blocks - 1; b >= 0; b--) {
-                foreach (var n in Next(b)) {
-                    for (var w = 0; w < words; w++) {
-                        liveOut[b][w] |= liveIn[n][w];
-                    }
-                }
-                for (var w = 0; w < words; w++) {
-                    var into = gen[b][w] | (liveOut[b][w] & ~kill[b][w]);
-                    changed |= into != liveIn[b][w];
-                    liveIn[b][w] = into;
-                }
-            }
-        }
+        var live = Liveness.Of(f);
+        var blocks = live.Starts.Length;
         // Approximate loop nesting via back edges; weight uses by 8^depth (clamped at 8^6).
         var depth = new int[blocks];
         for (var b = 0; b < blocks; b++) {
-            foreach (var n in Next(b).Where(n => n <= b)) {
+            foreach (var n in live.Next(b).Where(n => n <= b)) {
                 for (var k = n; k <= b; k++) {
                     depth[k]++;
                 }
@@ -524,13 +472,13 @@ public static class Allocator {
         var moves = new List<(int, int, double)>();
         for (var b = blocks - 1; b >= 0; b--) {
             var weight = Math.Pow(8, Math.Min(depth[b], 6));
-            var (from, to) = (2 * starts[b], 2 * End(b));
-            for (var w = 0; w < words; w++) {
-                for (var left = liveOut[b][w]; left != 0; left &= left - 1) {
+            var (from, to) = (2 * live.Starts[b], 2 * live.End(b));
+            for (var w = 0; w < live.Out[b].Length; w++) {
+                for (var left = live.Out[b][w]; left != 0; left &= left - 1) {
                     intervals[64 * w + System.Numerics.BitOperations.TrailingZeroCount(left)].Open(from, to);
                 }
             }
-            for (var i = End(b) - 1; i >= starts[b]; i--) {
+            for (var i = live.End(b) - 1; i >= live.Starts[b]; i--) {
                 foreach (var d in ops[i].Defines) {
                     intervals[d].Begin(2 * i + 1);
                     intervals[d].Uses += weight;
@@ -582,8 +530,6 @@ public static class Allocator {
             }
         }
     }
-
-    static ulong[][] Sets(int blocks, int words) => [.. Enumerable.Range(0, blocks).Select(_ => new ulong[words])];
 
     static void Hint(Operation op, Interval[] intervals) {
         switch (op.Code) {

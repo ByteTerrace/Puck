@@ -26,7 +26,9 @@ internal sealed class KeptBody {
     /// <summary>For a generic function, the choices whose signature and whose body are right, instead of a body.</summary>
     internal (IReadOnlyList<Choice> Heads, IReadOnlyList<Choice> Fit)? Choices { get; init; }
 
-    (Seq<Seq<UInt128>> Numbers, Function Function)? lowered;
+    sealed record Made(Seq<Seq<UInt128>> Numbers, Function Function);
+    // One reference, since the blocks of a build are tried on another thread than the next build is made on.
+    Made? lowered;
 
     /// <summary>Returns the PIR of this body for the given module numbers, lowering it once.</summary>
     internal Function Lowered(Seq<Seq<UInt128>> numbers, Func<Function> lower) {
@@ -34,7 +36,7 @@ internal sealed class KeptBody {
             return known.Function;
         }
         var made = lower();
-        lowered = (numbers, made);
+        lowered = new(numbers, made);
         return made;
     }
 
@@ -278,8 +280,8 @@ public sealed partial class Checker {
             key.Append(module.State?.Hash).Append(' ').Append(module.Begin is null).Append(module.Tick is null).Append('\n');
         }
         if (kind == "example" && names.Contains("every")) {
-            var beside = name[..^FunctionSymbol.Example.Length];
-            foreach (var e in everies.TryGetValue(beside, out var all) ? all.Values : functions.TryGetValue(beside + FunctionSymbol.Every, out var one) ? [one] : Enumerable.Empty<FunctionSymbol>()) {
+            foreach (var e in versions is { } all ? all.Values : preceding is { } one ? [one] : Enumerable.Empty<FunctionSymbol>()) {
+                key.Append(e.Name).Append(' ');
                 if (!Signed(key, e)) return null;
             }
         }

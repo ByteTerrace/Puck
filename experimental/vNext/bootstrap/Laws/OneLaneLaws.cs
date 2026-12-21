@@ -141,7 +141,7 @@ static class OneLaneLaws {
         Try("let x: E = .a(S(v)) match x { a(p) { return p } else { return v } }", before: "enum E { a(i32) b }");
         Try("let x: E = .a(S(v)) match x { a(p) { return p } b { return v } }", before: "enum E { a(i32) b }", expect: "");
         Try("g(x = S(v)) return v", before: "fn g(x: i32) { }");
-        Try("return S(v)", after: "usual(v: i32 in 0..8) { f(v = S(v)) }\nevery(v: TxN) {\n  f(v = v) == S(v)\n}", expect: "");
+        Try("return S(v)", after: "every(v: TxN) {\n  f(v = v) == S(v)\n}\nusual(v: i32 in 0..8) { f(v = S(v)) }", expect: "");
         // The interpreter runs the function called by the shader. Compare the shader itself in PIR.
         Try("return S(v)", "float32", "float32", after: """
             pass p: graphics(screen) {

@@ -4,8 +4,8 @@ namespace Puck.Laws;
 
 /// <summary>
 /// Checks incremental per-function caching across single-function edits (spec/plan.md §1, "Pieces of a function").
-/// Every resulting message, and every image byte for byte, must match a clean build, and 3 injected cache-key faults
-/// must each fail without affecting a concurrent build.
+/// Every resulting message, and every image byte for byte, must match a clean build, and each injected cache-key fault
+/// must fail without affecting a concurrent build.
 /// </summary>
 public static class PiecesLaws {
     const string Grows = """
@@ -39,6 +39,16 @@ public static class PiecesLaws {
 
         """;
 
+    const string Tells = """
+        /// Names a function of `Grows` in a comment alone: `Grows.two`.
+        module Tells
+        import Grows
+
+        /// Calls `Grows.one`.
+        export fn told(x: u64) -> u64 { return Grows.one(x = x) }
+
+        """;
+
     /// <summary>Sequential single-file edits applied on top of the previous step.</summary>
     static readonly (string What, string File, string Was, string Now)[] Steps = [
         ("one std function's body", "segments.puck", "return a.p * b.q > b.p * a.q", "return a.p * b.q >= b.p * a.q"),
@@ -57,6 +67,8 @@ public static class PiecesLaws {
         ("and gives it back", "grows.puck", "const s: u32 = 1\nfn base()", "fn base()"),
         ("what an `every` block calls asks the processor!", "grows.puck", "{ return x + 5 }", "{ return x + 5 + (cpuid(leaf = 0, subleaf = 0).x & 0) }"),
         ("and no more", "grows.puck", "{ return x + 5 + (cpuid(leaf = 0, subleaf = 0).x & 0) }", "{ return x + 5 }"),
+        ("a function that a comment of another module names gets another name", "grows.puck", "export fn two(", "export fn deux("),
+        ("and its name again", "grows.puck", "export fn deux(", "export fn two("),
         ("the second call goes again", "grows.puck", "export fn two(x: u64) -> u64 { return wrap(mid(x = x, n = 3) + x) }", "export fn two(x: u64) -> u64 { return x }"),
     ];
 
@@ -68,6 +80,7 @@ public static class PiecesLaws {
             ("the inliner takes a kept body without asking how often each callee is called", on => Pieces.Unsited = on),
             ("the emitter's key forgets a table's values", on => Pieces.Tableless = on),
             ("the key of a checked body holds its text and not what the names in it mean", on => Pieces.Alone = on),
+            ("what is said of comments stays, whatever the imported modules offer", on => Pieces.Faceless = on),
         ];
         // Limit fault-injection runs to affected modules so concurrent sessions stay within the shared test heap limit.
         var reached = Reached(MappedModules.Sources("src/std"), "Segments", "Sweeps", "Primes", "Sha256");
@@ -100,10 +113,15 @@ public static class PiecesLaws {
     }
 
     static (string? Why, Pieces Kept) Run(IEnumerable<Source> std) {
-        Source[] sources = [.. std, new("grows.puck", Grows)];
+        Source[] sources = [.. std, new("grows.puck", Grows), new("tells.puck", Tells)];
         string? differs = null;
         var session = new Session { Rechecks = (kept, said, afresh) => differs ??= afresh() is var (all, told) ? Differ(kept, said, all, told) : null };
+        // As `serve` does: another session makes the pieces of the first build, and this one takes them over.
+        var first = new Session();
+        first.Compile(sources, false);
+        session.Adopt(first);
         session.Compile(sources, false);
+        if (differs is not null) return ($"the first build from adopted pieces: {differs}", session.FunctionPieces);
         foreach (var (what, file, was, now) in Steps) {
             var found = sources.Count(s => Path.GetFileName(s.Path) == file && s.Text.Contains(was, StringComparison.Ordinal));
             Assert.Equal(1, found, $"{what}: expected exactly 1 source containing `{was}`");

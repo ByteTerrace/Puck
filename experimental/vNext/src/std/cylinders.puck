@@ -21,7 +21,7 @@ export fn onto(a: i64 in -most..=most, b: i64 in -most..=most, r: i64 in 0..=mos
   // Therefore rounding to nearest always yields (m + 1) / 2.
   let m = min(isqrt(goal / square), 2 * wr)
   let k = (m + 1) / 2
-  return if a < 0 then -i64(k) else i64(k)
+  return if a < 0 then -k else k
 }
 
 /// Returns the point in the cylinder nearest `point`, rounding each lane once from the exact value. Points inside the
@@ -43,26 +43,26 @@ every(radius: fixed64 in 0..=reach, half: fixed64 in 0..=reach, point: fixed64x3
   let n = nearest(radius = radius, half = half, point = point)
   n.y == clamp(point.y, -half, half)
   // Each lane matches the exact value rounded once, verified by `rounded`.
-  let a = i128(raw(point.x))
-  let b = i128(raw(point.z))
-  let r = i128(raw(radius))
+  let a = raw(point.x)
+  let b = raw(point.z)
+  let r = raw(radius)
   let square = a * a + b * b
   let within = square <= r * r
-  within or rounded(k = i128(raw(n.x)), a = a, square = square, r = r)
-  within or rounded(k = i128(raw(n.z)), a = b, square = square, r = r)
+  within or rounded(k = raw(n.x), a = a, square = square, r = r)
+  within or rounded(k = raw(n.z), a = b, square = square, r = r)
   not within or (n.x == point.x and n.z == point.z)
   // Result is equivariant under negation and quarter-turns around the y axis.
-  all(nearest(radius = radius, half = half, point = -point) == -n)
-  all(nearest(radius = radius, half = half, point = (-point.z, point.y, point.x)) == (-n.z, n.y, n.x))
+  nearest(radius = radius, half = half, point = -point) == -n
+  nearest(radius = radius, half = half, point = (-point.z, point.y, point.x)) == (-n.z, n.y, n.x)
 }
 
 example {
   // Beside the wall, above the top cap, and inside.
-  all(nearest(radius = 1, half = 2, point = (3, 0, 0)) == (1, 0, 0))
-  all(nearest(radius = 1, half = 2, point = (0, 5, -4)) == (0, 2, -1))
-  all(nearest(radius = 1, half = 2, point = (0.5, -1, 0.5)) == (0.5, -1, 0.5))
+  nearest(radius = 1, half = 2, point = (3, 0, 0)) == (1, 0, 0)
+  nearest(radius = 1, half = 2, point = (0, 5, -4)) == (0, 2, -1)
+  nearest(radius = 1, half = 2, point = (0.5, -1, 0.5)) == (0.5, -1, 0.5)
   // On the 3-4-5 diagonal: radius 5 is exact; radius 1 yields (0.6, 0.8) rounded once.
-  all(nearest(radius = 5, half = 1, point = (6, 3, 8)) == (3, 1, 4))
+  nearest(radius = 5, half = 1, point = (6, 3, 8)) == (3, 1, 4)
   let c = nearest(radius = 1, half = 1, point = (3, 0, 4))
   raw(c.x) == 39322 and raw(c.z) == 52429
   // Just outside the unit circle along the diagonal: projects to (46341, 0, 46341) in raw steps.
@@ -111,7 +111,7 @@ every(radius: fixed64 in 0..=4, half: fixed64 in 0..=4, point: fixed64x3 in -5..
   // Returns none exactly when the point is outside. Inside the cylinder, nearest returns the point itself.
   let e = inside(radius = radius, half = half, point = point) else { return square > r * r or gap < 0 }
   square <= r * r and gap >= 0
-  all(nearest(radius = radius, half = half, point = point) == point)
+  nearest(radius = radius, half = half, point = point) == point
   e.depth >= 0
   e.depth <= max(radius, half) and all(abs(e.normal) <= 1)
   let d = clamp(i128(raw(e.depth)), 0, 1 << 18)
@@ -128,26 +128,26 @@ every(radius: fixed64 in 0..=4, half: fixed64 in 0..=4, point: fixed64x3 in -5..
       or ((ahead == 0 or (ahead - 1) * (ahead - 1) <= 4 * square) and 4 * square <= (ahead + 1) * (ahead + 1))
   e.normal.y != 0
       or square == 0
-      or rounded(k = clamp(i128(raw(e.normal.x)), -65536, 65536), a = a, square = square, r = 65536)
+      or rounded(k = clamp(raw(e.normal.x), -65536, 65536), a = a, square = square, r = 65536)
   e.normal.y != 0
       or square == 0
-      or rounded(k = clamp(i128(raw(e.normal.z)), -65536, 65536), a = b, square = square, r = 65536)
+      or rounded(k = clamp(raw(e.normal.z), -65536, 65536), a = b, square = square, r = 65536)
   // Quarter-turn equivariance around the y axis, except on the axis where the wall exit is fixed to +x.
   let t = inside(radius = radius, half = half, point = (-point.z, point.y, point.x)) else { return false }
   t.depth == e.depth
-  square == 0 or all(t.normal == (-e.normal.z, e.normal.y, e.normal.x))
+  square == 0 or t.normal == (-e.normal.z, e.normal.y, e.normal.x)
 }
 
 example {
   // Top cap exit; 3-4-5 wall exit; thin-cylinder axis exit (+x); center tie favoring the upper cap.
   let t = inside(radius = 2, half = 1, point = (0.5, 0.75, 0)) else { return }
-  t.depth == 0.25 and all(t.normal == (0, 1, 0))
+  t.depth == 0.25 and t.normal == (0, 1, 0)
   let w = inside(radius = 1, half = 2, point = (0.3, 0, -0.4)) else { return }
   raw(w.depth) == 32768 and raw(w.normal.x) == 39322 and raw(w.normal.z) == -52428 and w.normal.y == 0
   let a = inside(radius = 0.5, half = 2, point = (0, 1, 0)) else { return }
-  a.depth == 0.5 and all(a.normal == (1, 0, 0))
+  a.depth == 0.5 and a.normal == (1, 0, 0)
   let m = inside(radius = 1, half = 1, point = (0, 0, 0)) else { return }
-  m.depth == 1 and all(m.normal == (0, 1, 0))
+  m.depth == 1 and m.normal == (0, 1, 0)
   // Outside returns none; continuing past the `else` fails the example.
   let _ = inside(radius = 1, half = 1, point = (1, 0, 0.5)) else { return true }
   false

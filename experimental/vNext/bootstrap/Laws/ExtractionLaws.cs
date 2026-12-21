@@ -128,6 +128,9 @@ static class ExtractionLaws {
         ("const t: [u8; 4] = [5, 6, 7, 8] fn f(n: u32 in 0..=9) -> i32 { let v: i32x2 = ((t[n] else 0), n) return v.x * v.y }", n => n < 4 ? (n + 5) * n : 0),
         // A parameter of one type whose lanes alone are open is a typed place.
         ("fn same(x: i32xN) -> i32xN where N in 1..=4 { return x } fn f(n: u32 in 0..=9) -> i32 { return same(x = n) }", n => n),
+        // `abs` over lanes is exact where it is compared or added, the least number of the type included.
+        ("fn f(n: u32 in 0..=9) -> bool { let a: i32x2 = (if n == 3 then -2147483648 else -5, 4) let b: i32x2 = (n, n) return all(abs(a) + a >= b - 2) and sum(abs(a)) > 2147483650 }", n => 0),
+        ("fn f(n: u32 in 0..=9) -> bool { let a: i32x2 = (if n == 3 then -2147483648 else -5, 4) return sum(abs(a)) > 2147483650 and any(abs(a) > 2147483647) }", n => n == 3 ? 1 : 0),
         // Two structs are equal if every member is, whatever kind of member differs, in a local and behind a reference.
         ("enum At { floor shelf(u8 in 0..=9) } struct Tile { kind: u8 at: i32x2 on: bool } struct Deep { tile: Tile place: At n: i64 } fn f(n: u32 in 0..=9) -> u32 { let a = Deep(tile = Tile(kind = 1, at = (2, 3), on = true), place = .shelf(4), n = 5) let b = Deep(tile = Tile(kind = if n == 1 then 0 else 1, at = (if n == 2 then 0 else 2, if n == 3 then 0 else 3), on = n != 4), place = if n == 5 then .floor else if n == 6 then .shelf(5) else .shelf(4), n = if n == 7 then 0 else 5) let d = stack(Deep) d = b if (a == b) == (a != b) or (a == b) != (d == a) { return 9 } return if a == b then 1 else 0 }", n => n is >= 1 and <= 7 ? 0 : 1),
         // A `let` over lanes, members and elements stands for its expression as one over names does, and keeps what it was when they change.
@@ -173,7 +176,7 @@ static class ExtractionLaws {
                 Assert.True(native.Call("f", [n]) == value(n), $"seed {seed}: at n = {n} it gives {native.Call("f", [n])}, the rule {value(n)}:\n{text}");
             }
         }
-        var (splits, same, refused, grown, whole, parted) = (0, 0, 0, 0, 0, 0);
+        var (splits, same, refused, grown, whole, parted, worst) = (0, 0, 0, 0, 0, 0, 0);
         // The twins with cases over n's whole range.
         var twins = Twins.Select((t, i) => (Text: string.Format(TwinHeader, i, t.Type, t.Body.Replace(";", " ")), Cases: (Func<int, long[]>)(run => [run % 10, rng.NextInt64(0, 1L << 32), rng.NextInt64() ^ ((long)rng.Next(2) << 63), rng.Next(-9, 10), rng.NextInt64(-2L << 16, (2L << 16) + 1)]))).ToList();
         Judge(twins, TwinHelpers, "twins");
@@ -182,7 +185,8 @@ static class ExtractionLaws {
             var made = Enumerable.Range(0, 20).Select(maker.Function).ToList();
             Judge([.. made.Select((f, i) => (System.Text.RegularExpressions.Regex.Replace(f.Text, @"^export fn f\d+\(", $"fn f{i}("), (Func<int, long[]>)(run => [.. f.Ends.Select(e => (long)Any(rng, e, run))])))], "", "width");
         }
-        Assert.True(parted <= whole + Math.Max(whole * Dearer, Few), $"seed {seed}: functions with a part moved into a `let` take {parted} instructions and stack accesses in total, and {whole} without");
+        // The dearest one is left out: alone it may be longer (`Dearer`), and among the few functions of a short run it would decide by itself.
+        Assert.True(parted - worst <= whole * (1 + Dearer), $"seed {seed}: functions with a part moved into a `let` take {parted} instructions and stack accesses in total, and {whole} without");
         Assert.True(modules < 10 || splits > modules * 10 && same > modules, $"seed {seed}: {splits} splits and {same} matched; too few to verify");
         Console.WriteLine($"front/formulas: {splits} subexpressions moved into `let` ({same} matched, {refused} refused); {parted} instructions in total against {whole} without, at most {grown} more in one");
 
@@ -235,6 +239,7 @@ static class ExtractionLaws {
                     var (a, b) = (Size(code, $"g{of}"), Size(code, $"g{i}"));
                     // A stack access counts as an instruction more than it is.
                     (whole, parted, grown) = (whole + a.Count + a.Spills, parted + b.Count + b.Spills, Math.Max(grown, b.Count - a.Count));
+                    worst = Math.Max(worst, b.Count + b.Spills - a.Count - a.Spills);
                 }
                 var function = functions[all.Take(of + 1).Count(f => f.Of < 0) - 1];
                 var runs = cases.TryGetValue(of, out var known) ? known : cases[of] = [.. Enumerable.Range(0, Runs).Select(function.Cases)];
@@ -251,9 +256,6 @@ static class ExtractionLaws {
     /// it stands, before a branch that may not need it, and lives in a register until it is read, as a typed `let` does. Where registers run out it
     /// goes to the stack.</summary>
     const double Dearer = 0.02;
-
-    /// <summary>How many more a short run may take, in all: one function alone can take nine more, and a short run has some 500 in all.</summary>
-    const int Few = 20;
 
     /// <summary>Checks whether <paramref name="moved"/> is an arithmetic expression (<c>+ - *</c> and parentheses over names and numbers, no calls).</summary>
     static bool Ring(string moved) => System.Text.RegularExpressions.Regex.IsMatch(moved, @"^[\sA-Za-z0-9_()+\-*]+$")

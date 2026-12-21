@@ -4,6 +4,11 @@ Separate complete programs with `--and`. Without paths, queries and refactorings
 [these programs](Products/Ask.cs) and each world.
 See [diagnostics](../../spec/lang.md#diagnostics) for applying fixes.
 
+`puckc ask Chance` lists the module’s exports in file order with each
+signature and the first sentence of its documentation. `puckc ask chance`
+points to the module alongside matching names. `puckc explain T011` lists
+examples by case. Use `puckc explain T011.stack` for the local buffer edit.
+
 ## Playing worlds
 
 For [live edits and headless play](../../spec/author.md#change-speed-during-a-crossing),
@@ -84,6 +89,8 @@ The source limit is 1,048,576 UTF-16 units. A compile reports at most
   compare structurally. Hoist work across a guard only if its proofs
   still hold. Before selecting a shared continuation for the second
   branch, clear the first branch’s deferred values and addresses.
+  A path goes past the tests it [answers](X64/Shortcuts.cs), but never
+  past a loop’s head: a loop entered further in would have two.
 - **Comparisons.** Reverse the branch on the original result. Opposite
   ordered relations are both false for NaN.
 - **Constants.** Restrict [constant folding](Lower/WorkedOut.cs) to

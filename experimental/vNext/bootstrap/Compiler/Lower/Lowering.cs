@@ -715,7 +715,7 @@ public sealed partial class Lowering {
                         if (o.Op is Arith.Div or Arith.Rem or Arith.Shl or Arith.Shr) {
                             b = Proved(b, o.B, true);
                         }
-                        if (o.Op is Arith.Div or Arith.Rem && t.IsSigned && (o.B.Range.Low <= -1 && o.B.Range.High >= -1 || o.Op == Arith.Rem && o.A.Range.Low >= 0)) {
+                        if (o.Op is Arith.Div or Arith.Rem && t.IsSigned && (o.B.Range.Low <= -1 && o.B.Range.High >= -1 || o.A.Range.Low >= 0)) {
                             a = Proved(a, o.A, true);
                         }
                         // Only the joint proof bounds this fixed64 difference. Subtract raw bits with wrap and prove the result.

@@ -26,13 +26,15 @@ public sealed class Pieces {
     /// <summary>Counts of bodies checked, inlined, and emitted fresh vs. reused from cache since session creation.</summary>
     public int Checks, Inlined, Emitted, KeptChecked, KeptInlined, KeptEmitted;
     // Fault-injection flags stay scoped to the current async context so parallel tests cannot interfere.
-    static readonly AsyncLocal<bool> alone = new(), unsited = new(), tableless = new();
+    static readonly AsyncLocal<bool> alone = new(), unsited = new(), tableless = new(), faceless = new();
     /// <summary>Test-only fault injection: keys a checked body by its own text, omitting what the names in it mean.</summary>
     public static bool Alone { get => alone.Value; set => alone.Value = value; }
     /// <summary>Test-only fault injection: reuses cached inlining without verifying callee site counts.</summary>
     public static bool Unsited { get => unsited.Value; set => unsited.Value = value; }
     /// <summary>Test-only fault injection: omits table values from the emitter cache key.</summary>
     public static bool Tableless { get => tableless.Value; set => tableless.Value = value; }
+    /// <summary>Test-only fault injection: keeps what is said of comments whatever the imported modules offer.</summary>
+    public static bool Faceless { get => faceless.Value; set => faceless.Value = value; }
 
     /// <summary>
     /// Call-site record checked by the inliner: callee digest, call-site count and whether it stayed emitted (<see cref="Counted"/> when consulted), and whether the call was inlined.
@@ -42,8 +44,7 @@ public sealed class Pieces {
     public sealed record Inlining((Function Function, int Size, bool Leaf) Result, Digest Digest, bool KeptSelf, IReadOnlyList<Asked> Asked);
 
     /// <summary>Returns the inliner cache key for a function (module name and own PIR); callees are revalidated on hit (<see cref="Asked"/>).</summary>
-    internal static Digest InlineKey(string module, Function f) => Bodies.Hash($"puck.inline.v1\n{module}\n{Printer.Print(new Module("", Seq<PushBlock>.Empty, new[] { f }))}");
-    internal static Digest Of(Function f) => Bodies.Hash(Printer.Print(new Module("", Seq<PushBlock>.Empty, new[] { f })));
+    internal static Digest InlineKey(string module, Function f) => Bodies.Hash($"puck.inline.v2\n{module}\n{Bodies.Own.Of(f).Text}");
 
     internal Inlining? Inline(Digest key) {
         lock (gate) {
@@ -86,6 +87,18 @@ public sealed class Pieces {
             if (!bodies.TryGetValue(module, out var of)) bodies.Add(module, of = new());
             (of.Kept[key], of.Last) = ((body, round), round);
             Checks++;
+        }
+    }
+
+    /// <summary>Adds the pieces of <paramref name="other"/>, which nothing uses any more, as if this build had made them.</summary>
+    internal void Adopt(Pieces other) {
+        lock (gate) {
+            foreach (var (module, of) in other.bodies) {
+                if (!bodies.TryGetValue(module, out var here)) bodies.Add(module, here = new());
+                foreach (var (key, (body, _)) in of.Kept) here.Kept.TryAdd(key, (body, round));
+            }
+            foreach (var (key, one) in other.inlined) inlined.TryAdd(key, one);
+            foreach (var (key, one) in other.emitted) emitted.TryAdd(key, one);
         }
     }
 
@@ -140,9 +153,9 @@ public sealed class Pieces {
     /// </summary>
     static Digest EmitKey(Module module, Function f, bool executable, Convention target, Tier tier) {
         var bare = new Module("", Seq<PushBlock>.Empty, Seq<Function>.Empty);
-        var text = new StringBuilder("puck.emit.v1\n").Append(executable).Append(' ').Append(target).Append(' ').Append(tier).Append('\n')
-            .Append(Printer.Print(bare with { Functions = new[] { f } }));
-        foreach (var name in Rewrite.All(f.Body).Select(i => i switch { Call c => c.Callee, Lookup l => l.Table, AddressOf a => a.Symbol, _ => null }).OfType<string>().Distinct()) {
+        var text = new StringBuilder("puck.emit.v2\n").Append(executable).Append(' ').Append(target).Append(' ').Append(tier).Append('\n')
+            .Append(Bodies.Own.Of(f).Text).Append('\n');
+        foreach (var name in Bodies.Own.Of(f).Uses) {
             text.Append(name).Append(' ');
             if (module.Externals.FirstOrDefault(e => e.Name == name) is { } e) text.Append(Printer.Print(bare with { Externals = new[] { e } }));
             else if (module.Tables.FirstOrDefault(t => t.Name == name) is { } t) text.Append($"table {t.Element} {(Tableless ? t.Values.Count : string.Join(',', t.Values))}");

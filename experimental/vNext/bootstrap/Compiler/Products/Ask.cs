@@ -98,9 +98,9 @@ public sealed partial class ReferencePages {
             var longest = At(true);
             if (!cost.IsUnknown) return (cost, Told(usual, longest));
         }
-        (cost, var more) = (Priced(page, name, 100), Priced(page, name, 200));
-        ulong Each(bool longest) => (Time(more, name, longest) - At(longest)) / 100;
-        ulong Call(bool longest) => At(longest) - Math.Min(100 * Each(longest), At(longest));
+        (cost, var more) = (Priced(page, name, Cost.Few), Priced(page, name, Cost.Many));
+        ulong Each(bool longest) => (Time(more, name, longest) - At(longest)) / (Cost.Many - Cost.Few);
+        ulong Call(bool longest) => At(longest) - Math.Min(Cost.Few * Each(longest), At(longest));
         return (cost, Each(true) > 0 ? $"{Told(Call(false), Call(true))}, plus {Told(Each(false), Each(true))} per element" : Told(At(false), At(true)));
     }
 
@@ -163,11 +163,25 @@ public sealed partial class ReferencePages {
     public static IReadOnlyList<Diagnostic> Ask(IReadOnlyList<IReadOnlyList<string>> programs, string asked, Action<string> say) {
         var made = new ReferencePages();
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) return wrong;
-        var (all, path) = (made.Names().Concat(made.pages.Values.SelectMany(p => p.Syntax.Nodes.Where(n => n.Kind is SyntaxKind.Begin or SyntaxKind.Tick).Select(t => new Named(p, [p.Name, t.Kind == SyntaxKind.Tick ? "tick" : "begin"], t)))).ToList(), asked.Split('.'));
+        var path = asked.Split('.');
+        var all = made.Names().ToList();
+        foreach (var page in made.pages.Values) {
+            foreach (var item in page.Syntax.Nodes) {
+                if (item.Kind is SyntaxKind.Begin or SyntaxKind.Tick or SyntaxKind.State or SyntaxKind.Migrate or SyntaxKind.Entry) {
+                    var name = item.Kind == SyntaxKind.State && path[^1] == "State" ? "State" : item.Kind.ToString().ToLowerInvariant();
+                    all.Add(new Named(page, [page.Name, name], item));
+                }
+            }
+        }
         // List exported standard-library symbols before node, launcher, and world declarations.
         static bool IsStandard(Named n) => n.Page.Syntax.Tree.Source.Standard && (n.Path.Length != 2 || n.Item.Exported);
         var found = all.Where(n => n.Ends(path)).OrderBy(n => !IsStandard(n)).ToList();
         var told = path.Length == 1 ? Described(path[0]) : [];
+        if (path.Length == 1 && asked == asked.ToLowerInvariant()) {
+            foreach (var module in made.pages.Values.Select(p => p.Name).Distinct().Where(m => m != asked && m.Equals(asked, StringComparison.OrdinalIgnoreCase))) {
+                told.Add($"`{module}` is a module. Run `puckc ask {module}` to list its exports.");
+            }
+        }
         if (path.Length == 1 && !found.Any(IsStandard)) {
             var word = new System.Text.RegularExpressions.Regex($@"\b{System.Text.RegularExpressions.Regex.Escape(path[0])}s?\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             told.AddRange(all.Where(n => IsStandard(n) && (n.Path.Length == 1 || n.Path.Length == 2 && n.Item.Exported) && word.IsMatch(Words.Said(n.Item).Split(". ")[0]))
@@ -183,11 +197,19 @@ public sealed partial class ReferencePages {
             var n = forms.First();
             var head = n.Item.Child(SyntaxKind.Block) is { } body ? n.Item.Tree.Source.Slice(new Span(n.Item.Span.Start, body.Span.Start)) : n.Path.Length == 1 ? $"module {n.Text}" : n.Item.Text;
             say($"{Where(n.Page, n.Item.Span.Start)}  {n.Text}");
-            if (found.Count > 12) continue;
+            if (found.Count > 12 && n.Path.Length != 1) continue;
             // References are grouped by name across shader overloads.
             foreach (var form in forms.Skip(1)) say($"  {Where(form.Page, form.Item.Span.Start)}  shader overload: {Words.Said(form.Item)}");
             say($"  {head.TrimEnd().ReplaceLineEndings("\n  ")}");
             if (Words.Said(n.Item) is { Length: > 0 } words) say($"  {words.ReplaceLineEndings("\n  ")}");
+            if (n.Path.Length == 1) {
+                var exports = Words.Seen(n.Item).ToList();
+                if (exports.Count == 0) say("  This module has no exports.");
+                foreach (var item in exports) {
+                    say($"  {Signature(n.Page, item).ReplaceLineEndings("\n  ")}");
+                    if (First(Words.Said(item)) is { Length: > 0 } summary) say($"    {summary}");
+                }
+            }
             var name = n.Path.Length > 1 ? n.Path[1] : null;
             if (n.Path.Length == 2 && n.Item.Child(SyntaxKind.Where) is not null && n.Page.Symbol is { } several) {
                 var versions = made.Versions(name!, several).Where(v => v.Called).ToList();

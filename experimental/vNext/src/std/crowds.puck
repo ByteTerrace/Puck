@@ -48,7 +48,7 @@ export struct Pair { first: u32 second: u32 }
 export struct Found { count: u64 limited: bool full: bool }
 
 // Shifts minimum x by +2^37 raw steps into the unsigned range 0..2^38.
-fn least_x(b: Ball) -> u64 in 0..1 << 38 { return u64(raw(b.center.x) - raw(b.radius) + (1 << 37)) }
+fn least_x(b: Ball) -> u64 in 0..1 << 38 { return raw(b.center.x) - raw(b.radius) + (1 << 37) }
 
 // Floor division of `at` by cell `width` in raw steps.
 fn cell(at: fixed64 in -reach..=reach, width: i64 in finest..=1 << 37) -> i64 in -(1 << 30) - 1..=1 << 30 {
@@ -58,14 +58,14 @@ fn cell(at: fixed64 in -reach..=reach, width: i64 in finest..=1 << 37) -> i64 in
 }
 
 every(at: fixed64 in -reach..=reach, width: i64 in finest..=1 << 37) {
-  let c = i128(cell(at = at, width = width))
+  let c = cell(at = at, width = width)
   c * width <= raw(at) and raw(at) < (c + 1) * width
 }
 
 // Packs biased (y, z) cell coordinates into a single u64 key for lexicographic sorting.
 fn cell_key(y: i64 in -(1 << 30) - 2..=(1 << 30) + 1, z: i64 in -(1 << 30) - 2..=(1 << 30) + 1) -> u64 in 0..=(3 << 62)
     + (1 << 33) {
-  return (u64(y + bias) << 32) + u64(z + bias)
+  return (u64(y + bias) << 32) + (z + bias)
 }
 
 every(
@@ -100,7 +100,7 @@ fn later(members: [u32], from: u64 in 0..=most_balls, to: u64 in 0..=most_balls,
   while low < high bound 64 {
     let middle = (low + high) / 2
     let here = members[middle] else { return to }
-    if u64(here) <= after { low = middle + 1 } else { high = middle }
+    if here <= after { low = middle + 1 } else { high = middle }
   }
   return low
 }
@@ -119,7 +119,7 @@ fn first_x(
     let middle = (low + high) / 2
     let ordinal = members[middle] else { return to }
     let key = sweep[ordinal] else { return to }
-    if i128(key >> 24) < lowest { low = middle + 1 } else { high = middle }
+    if (key >> 24) < lowest { low = middle + 1 } else { high = middle }
   }
   return low
 }
@@ -145,30 +145,28 @@ export fn build(
   if n > most_balls or length(sweep) < n or length(cells) < n or length(members) < n { return none }
   var most: i64 in 0..=reach_raw = 0
   for i in 0..n bound most_balls {
-    let b = balls[i] else { return none }
+    let b = balls[i]
     most = max(most, raw(b.radius))
   }
-  let width = max(max(i64(finest), raw(least)), 2 * most)
+  let width = max(max(finest, raw(least)), 2 * most)
   // Pack minimum x in the high bits and slot index in the low 24 bits so keys are unique and sort in sweep order.
   for k in 0..n bound most_balls {
-    let held = sweep[k] else { return none }
+    let held = sweep[k]
     let slot = if again then held & slot_mask else k
     let b = balls[slot] else { return none }
-    sweep[k] = (least_x(b = b) << 24) | slot else { return none }
+    sweep[k] = (least_x(b = b) << 24) | slot
   }
-  let keys = sweep[0..n] else { return none }
+  let keys = sweep[0..n]
   if not Sorts.by_key(keys = keys, ids = members[0..n], room = room, room_ids = room_ids) { return none }
   // Duplicate slots produce adjacent equal keys after sorting; rejecting duplicates guarantees every slot appears once.
   for k in 1..n bound most_balls {
     if keys[k] == keys[k - 1] { return none }
   }
   for k in 0..n bound most_balls {
-    let key = keys[k] else { return none }
+    let key = keys[k]
     let b = balls[key & slot_mask] else { return none }
-    cells[k] = cell_key(y = cell(at = b.center.y, width = width), z = cell(at = b.center.z, width = width)) else {
-      return none
-    }
-    members[k] = u32(k) else { return none }
+    cells[k] = cell_key(y = cell(at = b.center.y, width = width), z = cell(at = b.center.z, width = width))
+    members[k] = k
   }
   if not Sorts.by_key(keys = cells[0..n], ids = members[0..n], room = room, room_ids = room_ids) { return none }
   return Grid(width = width, most = most, count = n)
@@ -227,7 +225,7 @@ export fn pairs(
   var count: u64 = 0
   var limited = false
   for i in 0..n bound most_balls {
-    let key = sweep[i] else { return none }
+    let key = sweep[i]
     let slot = key & slot_mask
     let b = balls[slot] else { return none }
     let box = bounds(b = b)
@@ -241,8 +239,8 @@ export fn pairs(
         let near = cell_key(y = y + dy, z = z + dz)
         let low = first(keys = cells, from = 0, to = n, key = near)
         let high = first(keys = cells, from = low, to = n, key = near + 1)
-        at[c] = later(members = members, from = low, to = high, after = i) else { return none }
-        end[c] = high else { return none }
+        at[c] = later(members = members, from = low, to = high, after = i)
+        end[c] = high
         c += 1
       }
     }
@@ -254,8 +252,8 @@ export fn pairs(
       for k: u64 in 0..9 {
         if at[k] < end[k] {
           let m = members[at[k]] else { return none }
-          if u64(m) < next {
-            next = u64(m)
+          if m < next {
+            next = m
             pick = k
           }
         }
@@ -272,7 +270,7 @@ export fn pairs(
         break
       }
       spent += 1
-      out[count] = Pair(first = u32(slot), second = u32(other_key & slot_mask)) else {
+      out[count] = Pair(first = slot, second = other_key & slot_mask) else {
         return Found(count = count, limited = limited, full = true)
       }
       count += 1
@@ -327,13 +325,13 @@ export fn query(
   let high_z = cell(at = clamp(box.greatest.z + most, -reach, reach), width = grid.width)
   var count: u64 = 0
   // When the query spans more cells than spheres, scanning members directly preserves the same output order in fewer steps.
-  if (i128(high_y) - low_y + 1) * (i128(high_z) - low_z + 1) > i128(n) {
+  if (i128(high_y) - low_y + 1) * (high_z - low_z + 1) > n {
     for p in 0..n bound most_balls {
-      let ordinal = members[p] else { return none }
+      let ordinal = members[p]
       let key = sweep[ordinal] else { return none }
       let b = balls[key & slot_mask] else { return none }
       if Boxes.overlap(a = box, b = bounds(b = b)) {
-        out[count] = u32(key & slot_mask) else { return none }
+        out[count] = key & slot_mask else { return none }
         count += 1
       }
     }
@@ -356,10 +354,10 @@ export fn query(
       )..high bound most_balls {
         let ordinal = members[p] else { return none }
         let key = sweep[ordinal] else { return none }
-        if i128(key >> 24) > highest { break }
+        if (key >> 24) > highest { break }
         let b = balls[key & slot_mask] else { return none }
         if Boxes.overlap(a = box, b = bounds(b = b)) {
-          out[count] = u32(key & slot_mask) else { return none }
+          out[count] = key & slot_mask else { return none }
           count += 1
         }
       }
@@ -552,7 +550,7 @@ fn agrees(
 ) -> bool {
   let balls = stack([Ball; 40])
   drawn(seed = seed, count = count, spread = spread, size = size, balls = balls)
-  let n = u64(count)
+  let n = count
   let crowd = balls[0..n]
   let sweep = stack([u64; 40])
   let cells = stack([u64; 40])
@@ -624,7 +622,7 @@ fn agrees(
         }
         spent += 1
         let got = out[w] else { return false }
-        if u64(got.first) != s or u64(got.second) != t { return false }
+        if got.first != s or got.second != t { return false }
         w += 1
       }
     }
@@ -633,8 +631,8 @@ fn agrees(
   var meeting: u64 = 0
   for s in 0..n {
     for t in s + 1..n {
-      let a = crowd[s] else { return false }
-      let b = crowd[t] else { return false }
+      let a = crowd[s]
+      let b = crowd[t]
       if (a.active or b.active) and Boxes.overlap(a = bounds(b = a), b = bounds(b = b)) { meeting += 1 }
     }
   }
@@ -658,7 +656,7 @@ fn agrees(
     let key = sweep[members[p]] else { return false }
     let b = crowd[key & slot_mask] else { return false }
     if Boxes.overlap(a = box, b = bounds(b = b)) {
-      if met[r] != u32(key & slot_mask) { return false }
+      if met[r] != (key & slot_mask) { return false }
       r += 1
     }
   }
@@ -686,8 +684,8 @@ fn agrees(
   }
   for k in 0..n / 2 {
     let low = sweep[k]
-    sweep[k] = sweep[n - 1 - k] else { return false }
-    sweep[n - 1 - k] = low else { return false }
+    sweep[k] = sweep[n - 1 - k]
+    sweep[n - 1 - k] = low
   }
   let again = build(
     balls = crowd,

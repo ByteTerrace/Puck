@@ -18,10 +18,10 @@ export struct Slot {
 }
 
 /// Returns the offset in bytes from pre-tick to post-tick data, rounding `count` up to a multiple of 8.
-export fn half(count: u32) -> u64 in 0..=4294967302 { return Wholes.align_down(x = u64(count) + 7, to = 8) }
+export fn half(count: u32) -> u64 in 0..=4294967302 { return Wholes.align_down(x = count + 7, to = 8) }
 
 fn stride(count: u32) -> u64 in 0..=12884901888 {
-  return Wholes.align_down(x = size(Slot) + half(count = count) + u64(count) + 63, to = 64)
+  return Wholes.align_down(x = size(Slot) + half(count = count) + count + 63, to = 64)
 }
 
 /// Returns the region size in bytes for three slots with `count` bytes per half, including headers and padding.
@@ -50,7 +50,7 @@ export fn after(slot: ptr, count: u32) -> &[u8] {
 export fn open(region: ptr, count: u32) -> ptr {
   let newest = Region(region).latest & 3
   for k in 1..3 {
-    let slot = at(region = region, i = (newest + u64(k)) % 3, count = count)
+    let slot = at(region = region, i = (newest + k) % 3, count = count)
     // The exchange and pin increment share one order: either open sees the pin or hold misses the old publication.
     let was = exchange(u64, address(Slot(slot).publication), 0)
     if load(u32, address(Slot(slot).pins)) == 0 { return slot }

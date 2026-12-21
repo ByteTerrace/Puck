@@ -224,7 +224,7 @@ public static partial class LocalPlayer {
         var trials = new Trials();
         var failed = initial.Words.Count == 0 ? trials.Try(initial) : [];
         foreach (var d in failed) Console.Error.WriteLine(d);
-        if (trials.Tried > 0) Console.WriteLine($"ran {trials.Tried} {(trials.Tried == 1 ? "example" : "examples")}, {(failed.Count == 0 ? "none" : failed.Count)} failed{(trials.Said() is { } said ? $", {said}" : "")}");
+        if (trials.Tried > 0) Console.WriteLine($"ran {trials.Tried} {(trials.Tried == 1 ? "test" : "tests")}, {(failed.Count == 0 ? "none" : failed.Count)} failed{(trials.Said() is { } said ? $", {said}" : "")}");
         return failed.Count == 0 ? 0 : 1;
     }
 
