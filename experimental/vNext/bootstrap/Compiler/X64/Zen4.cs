@@ -139,10 +139,14 @@ public static class Zen4 {
         (1, 0xD4 or 0xFA or 0xFE or 0x76 or 0x74 or 0xFC or 0xF8 or 0xDC or 0xD8 or 0xDA or 0xDE) => new(1, Float, Packs),
         // uops.info: pmuludq on FP0 or FP3, one each half cycle.
         (1, 0xF4) => new(3, F03, Packs),
+        // Taken over from Zen 2, where they are measured.
+        (1, 0xF6) => new(3, F03, Packs),
+        (1, 0xD7) => new(5, F12, Into | Uses.RmVector),
+        (2, 0x41) => new(3, F03, Into | Uses.Vectors, 2),
         (1, 0x62 or 0x6C or 0xC6) => new(1, F12, Packs),
         (1, 0x70) => new(1, F12, Into | Uses.Vectors),
         // uops.info: shifts by a constant on FP1 or FP2.
-        (1, 0x72 or 0x73) => new(1, F12, Uses.RmIn | (i.First > 0 ? Uses.FirstOut : Uses.RmOut) | Uses.Vectors),
+        (1, 0x71 or 0x72 or 0x73) => new(1, F12, Uses.RmIn | (i.First > 0 ? Uses.FirstOut : Uses.RmOut) | Uses.Vectors),
         (2, 0xF0 or 0xF1) when i.Prefix == 0xF2 => new(3, One, Both),
         (2, 0xF0) => new(1, Alu, Into),
         (2, 0xF1) => new(1, Alu, Uses.RegIn | Uses.RmOut),

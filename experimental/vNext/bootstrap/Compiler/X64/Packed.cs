@@ -9,6 +9,8 @@ public enum PackedOp : byte {
     Constant, Add, Sub, Mul, And, Or, Xor, Min, Max,
     /// <summary>Of <c>u8x32</c> alone: sum and difference held to 0..=255, lanes that are the same, and lanes chosen by a mask.</summary>
     AddHeld, SubHeld, Matches, Blend,
+    /// <summary>One value of all lanes of a <c>u8x32</c> (<see cref="Pir.Gather"/>). The sums are a <c>u64x4</c>, the others a scalar.</summary>
+    Sums, Bits, Least,
     /// <summary>Any bitwise function of three vectors, whose table is <see cref="Operation.Number"/> (<see cref="Pir.Ternary"/>). ISA 2 only.</summary>
     Table,
     ShiftLeft, ShiftRight, Not, SwapBytes, Load, Store,
@@ -271,6 +273,12 @@ public sealed partial class Selector {
             case BlendLanes b:
                 Give(b.Result, Pack(Kind.U8, PackedOp.Blend, 0, One(b.Mask), One(b.A), One(b.B)));
                 return true;
+            case GatherLanes g: {
+                var d = g.How == Gather.Sum ? made.NewPacked(Kind.U64) : made.New(g.Result.Type.Kind);
+                Add(new Operation(Code.Packed, [d], [One(g.A)]) { PackedOp = g.How switch { Gather.Sum => PackedOp.Sums, Gather.Bits => PackedOp.Bits, _ => PackedOp.Least }, Kind = Kind.U8 });
+                Give(g.Result, Operand.Reg(d));
+                return true;
+            }
             case Binary b when Packed(b.Result.Type): {
                 var (shift, kind) = (b.Op is Arith.Shl or Arith.Shr, b.Result.Type.Kind);
                 if (IsHalves(b)) {
@@ -401,6 +409,21 @@ public sealed partial class Emitter {
                 }
                 return;
             }
+            case PackedOp.Bits:
+                a.TopBits(Word(o.Defines[0]), Vector(u[0]));
+                return;
+            case PackedOp.Least: {
+                // The lesser of the two halves, then of each two neighbours, and `vphminposuw` takes the least of the eight that are left.
+                var (d, x, half, next) = (Word(o.Defines[0]), Vector(u[0]), Fresh(X14), Fresh(X15));
+                a.UpperHalf(half, x);
+                a.LeastBytes(half, half, x);
+                a.NextBytes(next, half);
+                a.LeastBytes(half, half, next);
+                a.LeastPair(half, half);
+                a.Move(d, half);
+                a.Extend(d, d, 1, signed: false);
+                return;
+            }
         }
         var to = Vector(o.Defines[0]);
         switch (o.PackedOp) {
@@ -437,13 +460,19 @@ public sealed partial class Emitter {
             case PackedOp.Max when o.Kind == Kind.U8: Whole(0xDE); break;
             case PackedOp.Matches: Whole(0x74); break;
             case PackedOp.Blend: a.Blend(to, Vector(u[0]), Vector(u[1]), Vector(u[2])); break;
+            case PackedOp.Sums: {
+                var zero = Fresh(X15);
+                a.Whole(0xEF, zero, zero, zero);
+                a.Whole(0xF6, to, Vector(u[0]), zero);
+                break;
+            }
             case PackedOp.And: Whole(0xDB); break;
             case PackedOp.Or: Whole(0xEB); break;
             case PackedOp.Xor: Whole(0xEF); break;
             // `vpmuludq` multiplies the low halves: selection packs a product of words only where both are proved below 2^32 (IsHalves).
             case PackedOp.Mul: Whole(0xF4); break;
             case PackedOp.Constant or PackedOp.Sub or PackedOp.Min or PackedOp.Max or PackedOp.SwapBytes or PackedOp.Insert or PackedOp.Align or PackedOp.Halves
-                or PackedOp.Select or PackedOp.Rnds2 or PackedOp.Msg1 or PackedOp.Msg2 or PackedOp.CpuId or PackedOp.CpuLane or PackedOp.Store or PackedOp.Lane:
+                or PackedOp.Select or PackedOp.Rnds2 or PackedOp.Msg1 or PackedOp.Msg2 or PackedOp.CpuId or PackedOp.CpuLane or PackedOp.Store or PackedOp.Lane or PackedOp.Bits or PackedOp.Least:
                 throw new UnreachableException($"`{o.PackedOp}` has no `u64x4` form here");
             default:
                 throw new UnreachableException($"`{o.PackedOp}` names no packed operation");
@@ -532,7 +561,8 @@ public sealed partial class Emitter {
                 or PackedOp.ShiftRight or PackedOp.Not or PackedOp.SwapBytes or PackedOp.Insert or PackedOp.Msg1 or PackedOp.Msg2 or PackedOp.Align or PackedOp.Halves:
                 InPlace(o, to);
                 break;
-            case PackedOp.Store or PackedOp.Lane or PackedOp.CpuLane or PackedOp.AddHeld or PackedOp.SubHeld or PackedOp.Matches or PackedOp.Blend:
+            case PackedOp.Store or PackedOp.Lane or PackedOp.CpuLane or PackedOp.AddHeld or PackedOp.SubHeld or PackedOp.Matches or PackedOp.Blend
+                or PackedOp.Sums or PackedOp.Bits or PackedOp.Least:
                 throw new UnreachableException($"`{o.PackedOp}` is no form of `u32x4`, or is emitted above");
             default:
                 throw new UnreachableException($"`{o.PackedOp}` names no packed operation");
