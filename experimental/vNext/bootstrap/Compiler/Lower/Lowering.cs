@@ -35,9 +35,10 @@ public sealed partial class Lowering {
     /// <summary>Lowers, optimizes, and verifies <paramref name="module"/> to PIR (CPU and shader stages).</summary>
     /// <param name="given">World-supplied module numbers, or null for defaults.</param>
     /// <param name="stages">Times lowering as <c>lower</c> and the optimizer as <c>optimize</c>, if given.</param>
-    public static Module Lower(ModuleSymbol module, Seq<Seq<UInt128>>? given = null, Stages? stages = null) {
+    /// <param name="pieces">Takes each function's kept PIR where its key (<see cref="Pieces.LowerKeys"/>) is kept there, and keeps what it lowers.</param>
+    public static Module Lower(ModuleSymbol module, Seq<Seq<UInt128>>? given = null, Stages? stages = null, Pieces? pieces = null) {
         stages ??= new Stages();
-        var made = stages.Run("lower", () => new Lowering(module, given).Module());
+        var made = stages.Run("lower", () => new Lowering(module, given) { pieces = pieces }.Module());
         made = stages.Run("optimize", () => Optimizer.Run(made));
         stages.Run("lower", () => Verifier.Verify(made));
         return made;
@@ -52,19 +53,23 @@ public sealed partial class Lowering {
     External[] Externals() => [.. module.Externals.Select(e => new External(e.Name, e.Convention, e.Library ?? "", e.Symbol, e.Version,
         e.Parameters.SelectMany(p => p.Leaves).ToArray(), e.Result.Leaves.ToArray(), e.Variadic, e.Effect))];
 
+    Pieces? pieces;
+
     Module Module() {
         var all = new List<Function>();
+        var keys = pieces is null ? null : Pieces.LowerKeys(module, numbers);
+        Function Kept(FunctionSymbol f, string kind, Func<FunctionSymbol, Function> lower) => keys is null ? lower(f) : pieces!.Lower(keys(f, kind), () => lower(f));
         foreach (var simulated in new[] { module.Tick, module.Begin }.OfType<FunctionSymbol>()) {
-            all.Add(Simulation(simulated));
+            all.Add(Kept(simulated, "simulation", Simulation));
         }
         foreach (var f in module.Functions) {
-            all.Add(Plain(f));
+            all.Add(Kept(f, "plain", Plain));
         }
         if (module.Migrate is { } migrate) {
             all.Add(Migration(migrate));
         }
         if (module.Entry is { } entry) {
-            all.Add(Plain(entry));
+            all.Add(Kept(entry, "plain", Plain));
         }
         var pushes = new List<PushBlock>();
         foreach (var pass in module.Passes) {

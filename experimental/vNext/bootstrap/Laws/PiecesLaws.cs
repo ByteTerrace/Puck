@@ -5,7 +5,8 @@ namespace Puck.Laws;
 /// <summary>
 /// Edits one function at a time in a session that keeps each function's pieces, and requires every image to be byte for
 /// byte what a build from nothing makes (spec/plan.md §1, "Pieces of a function"). A kept inlining taken without asking
-/// how often each callee is called, and an emitter's key without a table's values, must each fail it.
+/// how often each callee is called, an emitter's key without a table's values, and a lowering key without the module
+/// around the function must each fail it.
 /// </summary>
 public static class PiecesLaws {
     const string Grows = """
@@ -30,6 +31,12 @@ public static class PiecesLaws {
         /// Saturates only where `small` may give more than 25.
         export fn lean(x: u32 in 0..10) -> u32 { return sat(small(x = x) + 4294967270) }
 
+        /// A number the checker may work out where it is called.
+        fn base() -> u32 in 0..=100 { return 7 }
+
+        /// Twice `base`.
+        export fn uses() -> u32 { return base() * 2 }
+
         """;
 
     /// <summary>Each edit, in the file it is made in, from the sources the step before left.</summary>
@@ -39,16 +46,18 @@ public static class PiecesLaws {
         ("`small` says less of its result and keeps its body", "grows.puck", "-> u32 in 0..20 {", "-> u32 in 0..30 {"),
         ("text moves above every function of a std module", "segments.puck", "fn past(", "\n\nfn past("),
         ("a std function the checker runs to fill Sha256's tables", "primes.puck", "if rank == 0 { return 2 }", "if rank == 0 { return 3 }"),
+        ("the body of a function called with nothing unknown", "grows.puck", "fn base() -> u32 in 0..=100 { return 7 }", "fn base() -> u32 in 0..=100 { return 8 }"),
         ("the second call goes again", "grows.puck", "export fn two(x: u64) -> u64 { return wrap(mid(x = x, n = 3) + x) }", "export fn two(x: u64) -> u64 { return x }"),
     ];
 
     public static void Kept() {
-        var (why, reused) = Run();
+        var (why, kept) = Run();
         Assert.Equal(null, why, "the law as it is");
-        Assert.True(reused > 0, "no function was taken as kept: the pieces are not used");
+        Assert.True(kept.KeptLowered > 0 && kept.KeptInlined > 0 && kept.KeptEmitted > 0, $"a kind of piece was never taken as kept: lowered {kept.KeptLowered}, inlined {kept.KeptInlined}, emitted {kept.KeptEmitted}");
         (string Plant, Action<bool> Set)[] plants = [
             ("the inliner takes a kept body without asking how often each callee is called", on => Pieces.Unsited = on),
             ("the emitter's key forgets a table's values", on => Pieces.Tableless = on),
+            ("lowering's key holds a function's tokens and nothing of its module", on => Pieces.Alone = on),
         ];
         foreach (var (plant, set) in plants) {
             set(true);
@@ -60,29 +69,26 @@ public static class PiecesLaws {
                 set(false);
             }
         }
-        Console.WriteLine($"build/one-function: {Steps.Length} edits in one session make the images a build from nothing makes, {reused} functions taken as kept; {plants.Length} plants each fail it");
+        Console.WriteLine($"build/one-function: {Steps.Length} edits in one session make the images a build from nothing makes, taking kept {kept.KeptLowered} lowered, {kept.KeptInlined} inlined and {kept.KeptEmitted} emitted functions and making {kept.Lowered}, {kept.Inlined} and {kept.Emitted} afresh; {plants.Length} plants each fail it");
     }
 
-    static (string? Why, int Reused) Run() {
+    static (string? Why, Pieces Kept) Run() {
         Source[] sources = [.. MappedModules.Sources("src/std"), new("grows.puck", Grows)];
         var session = new Session();
-        if (Built(session, sources, "as it is") is var (_, first) && first is not null) return (first, 0);
-        var reused = 0;
+        if (Built(session, sources, "as it is") is var (_, first) && first is not null) return (first, session.FunctionPieces);
         foreach (var (what, file, was, now) in Steps) {
             var found = sources.Count(s => Path.GetFileName(s.Path) == file && s.Text.Contains(was, StringComparison.Ordinal));
             Assert.Equal(1, found, $"{what}: sources that hold `{was}`");
             sources = [.. sources.Select(s => Path.GetFileName(s.Path) == file ? new Source(s.Path, s.Text.Replace(was, now, StringComparison.Ordinal)) : s)];
-            var before = session.FunctionPieces.KeptEmitted;
             var (again, why) = Built(session, sources, what);
             var (fresh, whyFresh) = Built(new Session(), sources, what);
-            if (again is null || fresh is null) return (why ?? whyFresh, reused);
-            reused += session.FunctionPieces.KeptEmitted - before;
+            if (again is null || fresh is null) return (why ?? whyFresh, session.FunctionPieces);
             foreach (var (name, p) in fresh) {
-                if (!again.TryGetValue(name, out var q)) return ($"{what}: `{name}` is missing", reused);
-                if (p.Image != q.Image || !p.Machine!.Text.AsSpan().SequenceEqual(q.Machine!.Text)) return ($"{what}: `{name}` is not what a build from nothing makes", reused);
+                if (!again.TryGetValue(name, out var q)) return ($"{what}: `{name}` is missing", session.FunctionPieces);
+                if (p.Image != q.Image || !p.Machine!.Text.AsSpan().SequenceEqual(q.Machine!.Text)) return ($"{what}: `{name}` is not what a build from nothing makes", session.FunctionPieces);
             }
         }
-        return (null, reused);
+        return (null, session.FunctionPieces);
     }
 
     static (IReadOnlyDictionary<string, ModuleProduct>? Made, string? Why) Built(Session session, Source[] sources, string what) {

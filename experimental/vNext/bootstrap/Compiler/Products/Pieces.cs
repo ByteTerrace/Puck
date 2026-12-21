@@ -18,11 +18,14 @@ namespace Puck.Compiler;
 public sealed class Pieces {
     /// <summary>Entries kept of each kind before all of that kind are dropped.</summary>
     public const int Most = 1 << 15;
+    readonly Dictionary<Digest, Function> lowered = [];
     readonly Dictionary<Digest, Inlining> inlined = [];
     readonly Dictionary<Digest, (FunctionCode Code, int[] Marks)> emitted = [];
     readonly Lock gate = new();
-    /// <summary>Functions inlined and emitted afresh, and taken as kept, since the session began.</summary>
-    public int Inlined, Emitted, KeptInlined, KeptEmitted;
+    /// <summary>Functions lowered, inlined and emitted afresh, and taken as kept, since the session began.</summary>
+    public int Lowered, Inlined, Emitted, KeptLowered, KeptInlined, KeptEmitted;
+    /// <summary>For laws only: lowering's key holds the function's own tokens and nothing of the module around it.</summary>
+    public static bool Alone { get; set; }
     /// <summary>For laws only: a kept inlining is taken without asking whether each callee is called as often as it was.</summary>
     public static bool Unsited { get; set; }
     /// <summary>For laws only: the emitter's key forgets a table's values.</summary>
@@ -57,6 +60,46 @@ public sealed class Pieces {
                 KeptInlined++;
             }
         }
+    }
+
+    /// <summary>Lowers <paramref name="f"/>, or takes the PIR kept under <paramref name="key"/>.</summary>
+    internal Function Lower(Digest key, Func<Function> make) {
+        lock (gate) {
+            if (lowered.TryGetValue(key, out var hit)) {
+                KeptLowered++;
+                return hit;
+            }
+        }
+        var made = make();
+        lock (gate) {
+            if (lowered.Count >= Most) lowered.Clear();
+            lowered[key] = made;
+            Lowered++;
+        }
+        return made;
+    }
+
+    /// <summary>
+    /// Lowering's key of each function of a checked module: its own tokens and place, and the module as checked around it:
+    /// each declaration's sentence (with the effect its body gives it), every item without its body, the values of constants
+    /// and tables, the layouts, the answers of imported modules and the module's numbers. A callee's body reaches a caller's
+    /// lowering only through these: the checker runs calls only for constants, and a call lowers to the callee's name.
+    /// </summary>
+    internal static Func<FunctionSymbol, string, Digest> LowerKeys(ModuleSymbol m, Seq<Seq<UInt128>> numbers) {
+        var around = new StringBuilder("puck.lower.v1\n").Append(m.Name).Append('\n').Append(m.Source.Path).Append('\n');
+        around.Append(string.Join(' ', numbers.Select(n => string.Join(',', n)))).Append('\n');
+        FunctionSymbol[] all = [.. m.Functions, .. new[] { m.Tick, m.Begin, m.Migrate, m.Entry }.OfType<FunctionSymbol>()];
+        foreach (var g in all) around.Append(g.Name).Append(' ').Append(Relied.Sentence(m, g)).Append('\n');
+        foreach (var item in m.Syntax.Nodes) {
+            var body = item.Kind is SyntaxKind.Function or SyntaxKind.Tick or SyntaxKind.Begin or SyntaxKind.Migrate or SyntaxKind.Entry or SyntaxKind.Pass ? item.Child(SyntaxKind.Block) : null;
+            around.Append(body is { } b ? Builder.Tokens(item).Replace(Builder.Tokens(b), "{}", StringComparison.Ordinal) : Builder.Tokens(item)).Append('\n');
+        }
+        foreach (var (name, c) in m.Constants) around.Append(name).Append(' ').Append(string.Join(',', c.Values)).Append('\n');
+        foreach (var t in m.Tables) around.Append(t.Name).Append(' ').Append(t.Element).Append(' ').Append(string.Join(',', t.Values)).Append('\n');
+        around.Append(m.State?.Hash).Append(' ').Append(m.Previous?.Hash).Append('\n');
+        foreach (var (q, a) in m.Asked) around.Append(q).Append(' ').Append(a).Append('\n');
+        var context = Alone ? default : Bodies.Hash(around.ToString());
+        return (f, kind) => Bodies.Hash($"{context} {kind} {f.Name} {f.Chosen} {f.Inbound} {f.Syntax.Span.Start}\n{Builder.Tokens(f.Syntax)}");
     }
 
     /// <summary>The marks of a function's instructions in walk order: kept code maps its statements through them.</summary>
