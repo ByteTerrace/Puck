@@ -1151,7 +1151,7 @@ public sealed partial class Checker {
     /// <summary>Checks an assignment to memory through a view, reference, or pointer-backed struct.</summary>
     Statement? Remember(MemoryRead place, Syntax left, Syntax right) {
         if (place.Only) {
-            var one = RootOf(left) is { Kind: SyntaxKind.Name } root && locals.TryGetValue(root.Text, out var v) && v.Type is Ty.View { One: true } o ? $"{Ty.View.Of(o.Element, true)}" : null;
+            var one = ReadBy(left);
             Error("N011", left.Span, new(one is null ? $"Cannot assign to `{left.Text}` through a read-only view" : $"Cannot assign to `{left.Text}`, which is only read here") {
                 Help = one is null ? "Use a writable view (`&[T]`) if you intend to modify this value." : $"Give the parameter the type `{one}`, or go over the members with `&`.",
             }, Stand(new Span(left.Span.Start, right.Span.End), ""));

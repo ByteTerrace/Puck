@@ -1087,7 +1087,8 @@ public sealed class Parser {
             } else {
                 if (Accept(TokenKind.Dot)) {
                     DeclaredName("the module's type", "Type");
-                    if (Accept(TokenKind.Dot)) DeclaredName("the type of a member's name", "Id");  // `Pond.fish.Id`
+                    // `Pond.fish.Id`, and `Kinds.Camp.army.Id` for one in a struct.
+                    for (var more = 0; more < 2 && Accept(TokenKind.Dot); more++) DeclaredName("the type of a member's name", "Id");
                 }
                 Laned();
             }

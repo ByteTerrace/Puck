@@ -903,7 +903,7 @@ public sealed partial class Checker {
             return Through(one, new Retyped(Ty.Ptr, new Read(Whole(v)) { At = span }), !writes);
         }
         // In `migrate` a population has the members that were carried over already, and gives names only by itself.
-        if (v.Kind == VariableKind.State && v.Type.InPlace && (where == Where.Tick || writing == span || where == Where.Migrate && v.Type is Ty.Population)) {
+        if (v.Kind == VariableKind.State && v.Type.InPlace && (where == Where.Tick || writing == span || where == Where.Migrate && v.Type.IsPeopled)) {
             Noted(span, "", "state", v.Name, Uses.Reads);
             return Through(v.Type, new StateAddress(v), writing != span && where != Where.Migrate);
         }
@@ -3247,6 +3247,7 @@ public sealed partial class Checker {
         if (e.Type.IsUnknown || want.IsUnknown) {
             return UnknownValue;
         }
+        if (e.Type != want && IsCarried(e.Type, want)) return new Retyped(want, e);
         if (want.Pir is { } to) e = AsNumber(e, to, span);
         if (e.Type.IsUnknown) return e;
         if (want is Ty.Plain { Limits: { } b } p && e.Type.Pir == p.Type) {

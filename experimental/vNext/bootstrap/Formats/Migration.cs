@@ -190,17 +190,16 @@ public static class Arena {
     }
 
     /// <summary>
-    /// Gives each pool of a default arena the number that its members' names carry, made from the oldest key of the instance, the pool's field and the tick at which the pool begins. A pool that
+    /// Gives each pool of a default arena the number that its members' names carry, made from the oldest key of the instance, the way to the pool and the tick at which the pool begins. A pool that
     /// a migration carries over keeps the number that it had.
     /// </summary>
     static void Number(Plan plan, Func<Digest, LayoutDescriptor> layouts, byte[] arena, ulong tick) {
         foreach (var b in plan.Blocks) {
             var d = layouts(b.Layout);
-            var offsets = Measure.Struct(d.Root, d.Rule).Offsets;
-            foreach (var (f, i) in d.Root.Fields.Select((f, i) => (f, i))) {
-                if (f.Type is not PoolType pool) continue;
-                var made = Hash.Tagged("puck.population.v1", new ByteWriter().Str(b.Was.Count > 0 ? b.Was[0] : b.Key).Str(f.Key).U64(tick).ToArray());
-                made.Bytes[..4].CopyTo(arena.AsSpan((int)b.Offset + offsets[i] + Measure.Number(pool, d.Rule)));
+            foreach (var (pool, at, way) in Measure.Pools(d.Root, d.Rule)) {
+                var from = new ByteWriter().Str(b.Was.Count > 0 ? b.Was[0] : b.Key);
+                foreach (var step in way) _ = step is string key ? from.Str(key) : from.U32((uint)step);
+                Hash.Tagged("puck.population.v1", from.U64(tick).ToArray()).Bytes[..4].CopyTo(arena.AsSpan((int)b.Offset + at + Measure.Number(pool, d.Rule)));
             }
         }
     }
@@ -545,7 +544,8 @@ public static class Derive {
                 case (EnumType { Set: false } oe, EnumType { Set: false } ne) when oe.Optional == ne.Optional:
                     Names(oe, oAt, ne, nAt, path, dropped);
                     return;
-                case (ArrayType oa, ArrayType na) when na.Count >= oa.Count && oa.Count > 1 && oa.Element != na.Element && !repeating && Changes(oa.Element, na.Element): {
+                case (ArrayType oa, ArrayType na) when na.Count >= oa.Count && oa.Count > 1 && oa.Element != na.Element && !repeating && Changes(oa.Element, na.Element)
+                    && Peopled(oa.Element).SequenceEqual(Peopled(na.Element)): {
                     var ((os, oal), (ns, nal)) = (Measure.Of(oa.Element, rule), Measure.Of(na.Element, rule));
                     var start = ops.Count;
                     ops.Add(null!);
@@ -582,7 +582,7 @@ public static class Derive {
                     Struct(ost, oAt, nst, nAt, path, dropped);
                     Mended(ost, nst, nAt, path);
                     return;
-                case (HandleType oh, HandleType nh) when oh.Pool == nh.Pool || Pools.Any(r => r.Fields.Any(f => f.Key == nh.Pool && f.Was.Contains(oh.Pool))):
+                case (HandleType oh, HandleType nh) when oh.Pool == nh.Pool || Pools.Any(r => Renamed(r, nh.Pool, oh.Pool)):
                     ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)Measure.Of(n, rule).Size));
                     Beyond |= nh.Capacity < oh.Capacity;
                     return;
@@ -621,6 +621,14 @@ public static class Derive {
             var whole = $"{instance}/{path}";
             throw new Refusal("LAY08", $"Field `{whole}` changed from `{o}` to `{n}`, which cannot be migrated automatically. Keep the type or add a `migrate` block.") { Path = whole };
         }
+
+        /// <summary>The pools in an element. One that changes is repeated over its slots, so the elements around it are written out one by one.</summary>
+        IEnumerable<PoolType> Peopled(LType t) => Measure.Pools(t, rule).Select(p => p.Pool);
+
+        /// <summary>Whether a pool anywhere in <paramref name="t"/> has the key <paramref name="now"/> and had <paramref name="was"/>.</summary>
+        static bool Renamed(LType t, string now, string was) => t switch {
+            StructType st => st.Fields.Any(f => f.Type is PoolType && f.Key == now && f.Was.Contains(was) || Renamed(f.Type, now, was)), ArrayType a => Renamed(a.Element, now, was), _ => false,
+        };
 
         /// <summary>The start values of the container that is migrated, as the new plan has them, and where they lie in the new arena.</summary>
         public (Seq<byte> Bytes, int At) Fresh { get; set; } = (Seq<byte>.Empty, 0);
