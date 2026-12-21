@@ -8,13 +8,18 @@
 ///     tick { die = Chance.below(draw = next(luck), n = 6) + 1 }
 module Chance
 
-// Philox4x32-10 from "Parallel Random Numbers: As Easy as 1, 2, 3" (Salmon, Moraes, Dror and Shaw, SC11). The four
-// constants are part of the algorithm: another value would give other random numbers. They are written as in the
-// authors' `philox.h`, so that they can be compared.
+// Philox4x32-10 from "Parallel Random Numbers: As Easy as 1, 2, 3" (Salmon, Moraes, Dror and Shaw, SC11).
+
+// The authors selected the multipliers so that changing one input bit changes each output bit about half the time. No
+// formula gives them.
 const multiplier_x: u64 = 0xD2511F53
 const multiplier_z: u64 = 0xCD9E8D57
-const golden_ratio: u32 = 0x9E3779B9     // 2^32 times the fraction of the golden ratio. Added to `key.x` each round.
-const root_of_three: u32 = 0xBB67AE85    // 2^32 times the fraction of the square root of 3. Added to `key.y` each round.
+
+// The key changes by a different irrational number in each lane every round. Each constant is the fractional part of its
+// number, as a `u32` fraction of 2^32.
+const one: u128 = 1 << 32
+const golden_ratio: u32 = (isqrt(5 * one * one) - one) / 2
+const root_of_three: u32 = isqrt(3 * one * one) - one
 
 /// Returns the four words of Philox4x32-10 for `counter` under `key`. A random draw takes one word from a Philox4x32-10
 /// block (`spec/arithmetic.md` §4).
@@ -30,10 +35,10 @@ export fn philox(counter: u32x4, key: u32x2) -> u32x4 {
   return c
 }
 
-// The two irrational numbers, worked out.
+// As in the authors' `philox.h`.
 example {
-  golden_ratio == (isqrt(5u128 << 64) - (1 << 32)) / 2
-  root_of_three == isqrt(3u128 << 64) - (1 << 32)
+  golden_ratio == 0x9E3779B9
+  root_of_three == 0xBB67AE85
 }
 
 // Random123's known answers (tests/kat_vectors), the zero counter first.
