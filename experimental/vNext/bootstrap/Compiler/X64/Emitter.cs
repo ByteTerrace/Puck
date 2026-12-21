@@ -703,7 +703,8 @@ public sealed partial class Emitter {
         var d = Formed(o);
         // Copies, calls, returns and parameters stage through what the allocator left free (Allocator.Result.Free), the forms below through
         // their temps (Fresh); the rest still use Scratch.
-        return o.Code is Code.Label or Code.Jump or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call || Plain(o) || Compares(o) ? d : d with { Clobbered = d.Clobbered | Scratch };
+        return o.Code is Code.Label or Code.Jump or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call or Code.Carry or Code.MultiplyWide
+            or Code.Accumulate || Plain(o) || Compares(o) ? d : d with { Clobbered = d.Clobbered | Scratch };
     }
 
     /// <summary>Integer comparisons and branches on them that <see cref="Compared"/> emits with temps (<see cref="Comparison"/>).</summary>
@@ -818,12 +819,61 @@ public sealed partial class Emitter {
         return new(Temps: temps, Late: late != 0 ? [late] : null, Inputs: inputs, Outputs: 1);
     }
 
+    /// <summary>An operand that is no value and that an instruction cannot take as it is: a constant wider than 32 bits, or an address.</summary>
+    static bool Staged(Operand u) => u.IsConstant ? !Small(u.Constant) : !u.IsRegister && !u.IsMemory;
+
+    /// <summary>
+    /// What <see cref="Carry"/> takes: its word, and its carry out where it has one, in registers; a carry in that is a value in a register;
+    /// a temp for a second operand it cannot take as it is; and for a subtract, the second operand apart from the word, which is written first.
+    /// An add needs no such rule: it swaps its operands when the second shares the word's register.
+    /// </summary>
+    static Demand Carrying(Operation o) {
+        var (y, c) = (o.Uses[1], o.Uses[2]);
+        var tests = !o.ByFlag && !c.IsConstant;
+        var inputs = Addressed(o) | (tests && c.IsRegister ? 4UL : 0);
+        // An add may swap its operands, so either may be the one With stages.
+        var temps = AddressTemps(o) + (Staged(y) || o.Arith == Arith.Add && Staged(o.Uses[0]) ? 1 : 0) + (tests && !c.IsRegister ? 1 : 0);
+        var late = o.Arith == Arith.Sub ? 2UL | (y.IsMemory ? 1UL << y.From | (y.Index is { } i ? 1UL << i : 0) : 0) : 0;
+        return new(Temps: temps, Late: late != 0 ? [late] : null, Inputs: inputs, Outputs: o.Defines.Length == 1 ? 1UL : 3UL);
+    }
+
+    /// <summary>
+    /// What <see cref="MultiplyWide(Operation)"/> takes: unsigned, rdx for the first factor and both words in registers, as mulx writes them;
+    /// signed, rdx:rax, which imul writes before the words are copied out. A temp for a factor that is a constant or an address.
+    /// </summary>
+    static Demand Multiplying(Operation o) {
+        var (x, y) = (o.Uses[0], o.Uses[1]);
+        if (Selector.Signed(o.Kind)) {
+            return new(Clobbered: Demand.Of(Gpr.Rax, Gpr.Rdx), Temps: AddressTemps(o) + (x != y && !y.IsRegister && !y.IsMemory ? 1 : 0), Inputs: Addressed(o));
+        }
+        if (y.IsConstant) {
+            (x, y) = (y, x);
+        }
+        return new(Clobbered: Demand.Bit(Gpr.Rdx), Temps: AddressTemps(o) + (!y.IsRegister && !y.IsMemory ? 1 : 0), Inputs: Addressed(o), Outputs: 3UL);
+    }
+
+    /// <summary>
+    /// What <see cref="Accumulate(Operation)"/> takes: rdx:rax for the product, both words in registers, a temp for a factor or addend it
+    /// cannot take as it is, and the addend's high word apart from the low word, which a subtract writes before it reads the high word.
+    /// </summary>
+    static Demand Accumulating(Operation o) {
+        var (x, y, f) = (o.Uses[0], o.Uses[1], o.Uses[3]);
+        var temps = AddressTemps(o) + (!f.IsRegister && !f.IsMemory || Staged(x) || Staged(y) ? 1 : 0);
+        var late = 2UL | (y.IsMemory ? 1UL << y.From | (y.Index is { } i ? 1UL << i : 0) : 0);
+        return new(Clobbered: Demand.Of(Gpr.Rax, Gpr.Rdx), Temps: temps, Late: [late, 0], Inputs: Addressed(o), Outputs: 3UL);
+    }
+
     static Demand Formed(Operation o) {
         if (Plain(o)) {
             return Arithmetic(o);
         }
         if (Compares(o)) {
             return Comparison(o);
+        }
+        switch (o.Code) {
+            case Code.Carry: return Carrying(o);
+            case Code.MultiplyWide: return Multiplying(o);
+            case Code.Accumulate: return Accumulating(o);
         }
         var rdx = TakesRdx(o) ? Demand.Bit(Gpr.Rdx) : 0;
         return o.Code switch {
@@ -953,6 +1003,9 @@ public sealed partial class Emitter {
     readonly Dictionary<int, List<(int Register, bool Vector)>> freshened = [];
 
     /// <summary>Returns the physical destination register for <paramref name="define"/>, or <paramref name="scratch"/> if spilled.</summary>
+    /// <summary>The register a definition the form takes only in a register (<see cref="Demand.Outputs"/>) has: its own, or the one it is stored from.</summary>
+    Gpr Word(int define) => Home(define) is { InRegister: true } h ? (Gpr)h.Number
+        : throw new InvalidOperationException($"{f.Name} op {doing} ({now.Code}): v{define} has no register, though its form takes it only in one");
     Gpr Target(int define, Gpr scratch) => Home(define).InRegister ? (Gpr)Home(define).Number : Fresh(scratch);
     Xmm Target(int define, Xmm scratch) => Home(define).InRegister ? (Xmm)Home(define).Number : Fresh(scratch);
     void Write(int define, Gpr from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);

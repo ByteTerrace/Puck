@@ -249,23 +249,19 @@ public sealed partial class Emitter {
             }
             carried = true;
         }
-        var d = Target(o.Defines[0], Rax);
-        if (In(y, d) && !Is(x, d)) {
-            if (add) {
-                (x, y) = (y, x);
-            } else {
-                d = Rax;
-            }
+        // Carrying keeps a subtract's second operand apart from the word; an add takes its operands the other way round.
+        var d = Word(o.Defines[0]);
+        if (add && In(y, d) && !Is(x, d)) {
+            (x, y) = (y, x);
         }
         Into(d, x);
         With(add ? carried ? Alu.Adc : Alu.Add : carried ? Alu.Sbb : Alu.Sub, d, y);
         if (o.Defines.Length == 1) {
-            Write(o.Defines[0], d);
             return;
         }
-        a.SetByte(Cc.Below, R10);
-        a.Extend(R10, R10, 1, false);
-        WritePair(o, d, R10);
+        var e = Word(o.Defines[1]);
+        a.SetByte(Cc.Below, e);
+        a.Extend(e, e, 1, false);
     }
 
     /// <summary>Emits signed <c>rdx:rax = rax × y</c>.</summary>
@@ -283,7 +279,8 @@ public sealed partial class Emitter {
         var (x, y, add) = (o.Uses[0], o.Uses[1], o.Arith == Arith.Add);
         Into(Rax, o.Uses[2]);
         MultiplyRax(o.Uses[3]);
-        var (lo, hi) = (Target(o.Defines[0], R10), Target(o.Defines[1], R11));
+        // Accumulating gives both words registers, and keeps the high addend apart from the low word.
+        var (lo, hi) = (Word(o.Defines[0]), Word(o.Defines[1]));
         if (add && !(Is(x, lo) && Is(y, hi))) {
             // Unless both outputs already hold the addend, add it to rdx:rax to avoid copying it first.
             With(Alu.Add, Rax, x);
@@ -291,12 +288,10 @@ public sealed partial class Emitter {
             WritePair(o, Rax, Rdx);
             return;
         }
-        if (Is(y, lo)) lo = R10;
         Into(lo, x);
         a.Arith(add ? Alu.Add : Alu.Sub, lo, Rax);
         Into(hi, y);
         a.Arith(add ? Alu.Adc : Alu.Sbb, hi, Rdx);
-        WritePair(o, lo, hi);
     }
 
     void MultiplyWide(Operation o) {
@@ -312,7 +307,7 @@ public sealed partial class Emitter {
             (x, y) = (y, x);
         }
         Into(Rdx, x);
-        var (low, high) = (Target(o.Defines[0], Rax), Target(o.Defines[1], R10));
+        var (low, high) = (Word(o.Defines[0]), Word(o.Defines[1]));
         if (y.IsMemory) {
             a.MultiplyWide(high, low, At(y));
         } else if (y.IsRegister && !Held(y)) {
@@ -320,7 +315,6 @@ public sealed partial class Emitter {
         } else {
             a.MultiplyWide(high, low, Read(y, R11));
         }
-        WritePair(o, low, high);
     }
 
     /// <summary>Emits carryless 64×64-bit multiplication via <c>pclmulqdq</c> in scratch XMM registers.</summary>
