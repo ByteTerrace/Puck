@@ -478,6 +478,7 @@ public sealed partial class Checker {
     /// <summary>Interns a UTF-8 string literal in a content-addressed module table (empty strings yield null pointer).</summary>
     Expr Text(string text) {
         if (text.Length == 0) { return Constant(Ty.Ptr, 0); }
+        Did(new KeptBody.Deed.Interned(text));
         if (!strings.TryGetValue(text, out var name)) {
             var bytes = System.Text.Encoding.UTF8.GetBytes(text);
             name = $"{FunctionSymbol.Made}text{Digest.Of(bytes).ToString()[..16]}";
@@ -709,7 +710,7 @@ public sealed partial class Checker {
         // Share signature so decimal inference knows whether `float32` is in scope, but use a fresh function object to isolate calls and effects.
         quiet.current.Result = current.Result;
         quiet.current.Parameters.AddRange(current.Parameters);
-        (quiet.module.Answers, quiet.answered) = (module.Answers, answered);
+        (quiet.module.Answers, quiet.answered, quiet.recorder) = (module.Answers, answered, recorder);
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
         foreach (var (k, v) in beside) { quiet.beside[k] = v; }
         foreach (var (k, v) in types) { quiet.types[k] = v; }

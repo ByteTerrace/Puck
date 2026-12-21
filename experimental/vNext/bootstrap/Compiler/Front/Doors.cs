@@ -42,7 +42,28 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
     public static (string Question, Digest Answer)[] Calls(ModuleSymbol of, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct> below) =>
         [.. of.Externals.Where(e => e.Convention == Convention.Puck).Select(e => ($"{e.Library}.{e.Symbol}{Body}", Called(e.Library!, e.Symbol, imports, below))).Where(q => !Relied.Unkeyed.Contains(q.Item1))];
 
-    void Ask(string module, string name) => asked.TryAdd((module, name), Answer(module, name, imports, modules, below));
+    void Ask(string module, string name) {
+        asked.TryAdd((module, name), Answer(module, name, imports, modules, below));
+        followed.TryPeek(out var following);
+        following?.TryAdd((module, name), asked[(module, name)]);
+    }
+
+    /// <summary>The queries made since each unfinished <see cref="Follow"/>, innermost last.</summary>
+    readonly Stack<OrderedDictionary<(string Module, string Name), Digest>> followed = [];
+    /// <summary>Starts a record of the queries that follow, also of those made before.</summary>
+    internal void Follow() => followed.Push([]);
+    /// <summary>Ends the last record and returns it. An enclosing record takes the queries over.</summary>
+    internal IReadOnlyList<(string Module, string Name, Digest Answer)> Followed() {
+        var made = followed.Pop();
+        if (followed.TryPeek(out var outer)) {
+            foreach (var (q, a) in made) outer.TryAdd(q, a);
+        }
+        return [.. made.Select(q => (q.Key.Module, q.Key.Name, q.Value))];
+    }
+    /// <summary>Returns whether a query of an earlier check still has the same answer.</summary>
+    internal bool Stands((string Module, string Name, Digest Answer) q) => Answer(q.Module, q.Name, imports, modules, below) == q.Answer;
+    /// <summary>Makes a query of an earlier check again.</summary>
+    internal void Again(string module, string name) => Ask(module, name);
 
     /// <summary>Returns a <see cref="Door"/> to imported module <paramref name="module"/>, or null if no interface is available.</summary>
     public Door? To(string module) {

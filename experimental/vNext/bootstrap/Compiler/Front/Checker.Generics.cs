@@ -39,6 +39,8 @@ public sealed class GenericSymbol(string name, Syntax syntax) {
     /// <summary>Choices whose body checked cleanly (recursive self-calls assume validity).</summary>
     internal HashSet<Choice> Fit { get; set; } = [];
     internal IReadOnlyList<Diagnostic> Problems { get; set; } = [];
+    /// <summary>True once every version has been checked, so that <see cref="Fit"/> and <see cref="Problems"/> are final.</summary>
+    internal bool Judged { get; set; }
     public string NameOf(Choice k) => $"{Name}{FunctionSymbol.Made}{k.Name}";
 }
 
@@ -301,6 +303,11 @@ public sealed partial class Checker {
             return;
         }
         g.Heads = [];
+        Choices(g, () => Judge(g));
+        g.Judged = true;
+    }
+
+    void Judge(GenericSymbol g) {
         var forms = new List<(GenericForm Form, List<(Choice Choice, Checker By, FunctionSymbol Version)> All)>();
         foreach (var form in g.Forms) {
             var all = new List<(Choice Choice, Checker By, FunctionSymbol Version)>();
@@ -314,16 +321,16 @@ public sealed partial class Checker {
                 var f = by.Version(g, k);
                 all.Add((k, by, f));
                 if (f.Parameters.All(p => !p.Type.IsUnknown) && !f.Result.IsUnknown && (f.Result as Ty.Maybe)?.Of.IsUnknown != true) {
-                    g.Heads[k] = ([.. f.Parameters.Select(p => p.Type)], f.Result);
+                    g.Heads![k] = ([.. f.Parameters.Select(p => p.Type)], f.Result);
                 }
             }
             forms.Add((form, all));
         }
-        g.Fit = [.. g.Heads.Keys];
+        g.Fit = [.. g.Heads!.Keys];
         var (problems, fits) = (new List<Diagnostic>(), new HashSet<Choice>());
         foreach (var (form, all) in forms) {
             problems.AddRange(Together(form.Syntax, form, all, f => {
-                if (g.Heads.ContainsKey(f.Choice)) {
+                if (g.Heads!.ContainsKey(f.Choice)) {
                     f.By.Function(f.Version);
                 }
             }, out var fit));
@@ -356,6 +363,7 @@ public sealed partial class Checker {
     Checker Apart(Diagnostics to) {
         var apart = Quiet(to);
         (apart.where, apart.flow, apart.wrapping, apart.tried, apart.chosen, apart.ahead, apart.failing) = (Where.Constant, new Flow(), false, false, null, null, null);
+        (apart.pieces, apart.meanings, apart.recorder) = (pieces, meanings, null);
         foreach (var name in locals.Keys) {
             apart.locals.Remove(name);
             apart.declared.Remove(name);
@@ -436,6 +444,7 @@ public sealed partial class Checker {
 
     /// <summary>Returns the specialization for <paramref name="k"/> with its header parsed, queuing its body to be checked later.</summary>
     FunctionSymbol Version(GenericSymbol g, Choice k) {
+        Did(new KeptBody.Deed.Versioned(g.Name, k));
         if (functions.TryGetValue(g.NameOf(k), out var made)) {
             return made;
         }

@@ -436,6 +436,8 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
     // ---- statements
 
     public BigInteger[][] Call(ModuleSymbol module, FunctionSymbol f, BigInteger[][][] args) {
+        // A reused body names the parameters and fields of the check that made it.
+        if (f.Kept is { } kept) (module, f) = (kept.Module, kept.Symbol);
         var outer = at;
         var frame = at = new Frame(module, f);
         try {
