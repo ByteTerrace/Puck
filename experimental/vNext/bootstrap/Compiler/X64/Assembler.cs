@@ -294,6 +294,8 @@ public sealed class Assembler {
 
     /// <summary>Atomically exchanges <paramref name="r"/> with memory at <paramref name="m"/> (<c>xchg</c> implicitly locks memory).</summary>
     public void Exchange(Mem m, Gpr r, int size) => Op(0, size == 8, 0, 0x87, (int)r, m);
+    /// <summary>Swaps two general registers: <c>xchg</c> with no memory operand, so it does not lock.</summary>
+    public void Exchange(Gpr x, Gpr y) => Op(0, true, 0, 0x87, (int)x, y);
     /// <summary>Atomically adds <paramref name="r"/> to memory at <paramref name="m"/> and returns the previous memory value in <paramref name="r"/> (<c>lock xadd</c>).</summary>
     public void LockedAdd(Mem m, Gpr r, int size) => Op(0xF0, size == 8, 1, 0xC1, (int)r, m);
     /// <summary>Atomically replaces memory with <paramref name="r"/> on equality with the accumulator. The old value ends in <c>eax</c> or <c>rax</c> (<c>lock cmpxchg</c>).</summary>
