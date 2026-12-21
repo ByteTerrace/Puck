@@ -171,6 +171,10 @@ sealed class HeldPlaces {
             });
             again = outer;
         }
+        if (call.Callee is Callee.Given || call.Args.Any(a => a is Handed { On: not null })) {
+            // What this function was given is a block of its caller, which may write whatever a parameter here refers to. It removes no member of a population that it handed over (T036).
+            ended?.UnionWith(holds.Where(h => h.Value.Any(p => p.Of is Ty.Enum)).Select(h => h.Key));
+        }
         if (call.Writes is { } own) {
             Written(own);
         }

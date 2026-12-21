@@ -212,7 +212,12 @@ public static class Listing {
         1 70 66 0 2 0 *|vpshufd|ry, my, i
         1 73 66 0 2 0 2|vpsrlq|vy, my, i
         1 73 66 0 2 0 6|vpsllq|vy, my, i
+        1 71 66 0 1 0 2|vpsrlw|vx, mx, i
         1 74 66 0 2 0 *|vpcmpeqb|ry, vy, my
+        1 D7 66 0 2 0 *|vpmovmskb|r4, my
+        1 DA 66 0 1 0 *|vpminub|rx, vx, mx
+        1 F6 66 0 2 0 *|vpsadbw|ry, vy, my
+        2 41 66 0 1 0 *|vphminposuw|rx, mx
         1 76 66 0 0 0 *|pcmpeqd|rx, mx
         1 76 66 0 2 0 *|vpcmpeqd|ry, vy, my
         1 77 00 0 0 0 *|vzeroupper|

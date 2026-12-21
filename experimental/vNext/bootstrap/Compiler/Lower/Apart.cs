@@ -661,14 +661,20 @@ sealed class Steps {
     /// <summary>The number of the last step, worked out before the loop: each of <c>Others</c> times its factor, and <c>Plus</c>. Below zero it is the first step.</summary>
     /// <param name="Low">It is never below this.</param>
     /// <param name="High">It is never above this.</param>
-    public sealed record Final(IReadOnlyList<(Value Of, long By)> Others, long Plus, BigInteger Low, BigInteger High);
+    /// <param name="Counting">The comparisons that hold at every step but the last, by name.</param>
+    public sealed record Final(IReadOnlyList<(Value Of, long By)> Others, long Plus, BigInteger Low, BigInteger High, IReadOnlySet<string> Counting);
 
-    /// <summary>The number of the last step, if the loop ends by a count, or by its bound alone. A loop that its bound stops first has its last step there.</summary>
+    /// <summary>
+    /// The number of the last step, if the loop ends by a count, or by its bound alone. A loop that its bound stops first has its last step there, and one that a step
+    /// may leave ends there if none does.
+    /// </summary>
     public Final? Last() {
         var l = loop!;
-        if (Last(l).While is not { } w || made.GetValueOrDefault(w.Name) is Const { Lanes: [var always] } && always == 1) return l.Bound is 0 or > uint.MaxValue ? null : new([], l.Bound - 1, l.Bound - 1, l.Bound - 1);
-        if (Asked(w) is not var (past, op)) return null;
-        if (past.Base is not null || !BigInteger.Abs(past.Terms.GetValueOrDefault(Turn).By).IsOne) return null;
+        var counting = new HashSet<string>(StringComparer.Ordinal);
+        if (Last(l).While is not { } w || Asked(w, counting) is not var (past, op)) {
+            // A condition that says nothing of a count is a step's own. The loop promises that it is over by its bound only if a count ends it.
+            return l.Bound is 0 or > uint.MaxValue || l.Ends || counting.Count > 0 ? null : new([], l.Bound - 1, l.Bound - 1, l.Bound - 1, counting);
+        }
         if (past.Terms[Turn].By.Sign < 0) (past, op) = (new Line(null, Line.None, 0).Add(past, -1), op switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => op });
         // Step k goes on while k + rest is below zero, or up to it.
         if (op is not (Cmp.Lt or Cmp.Le or Cmp.Ne)) return null;
@@ -676,20 +682,31 @@ sealed class Steps {
         var last = new Line(null, Line.None, op == Cmp.Le ? 1 : 0).Add(rest, -1);
         if (Parts(last) is not { } others || Small(last.Plus) is not { } plus) return null;
         var ends = Reach(last);
-        if (last.Terms.Count > 0) return new(others, plus, ends.Low, ends.High);
+        if (last.Terms.Count > 0) return new(others, plus, ends.Low, ends.High, counting);
         var stops = BigInteger.Max(0, last.Plus);
         if (l.Bound != 0) stops = BigInteger.Min(stops, l.Bound - 1);
-        return new([], (long)stops, stops, stops);
+        return new([], (long)stops, stops, stops, counting);
     }
 
-    /// <summary>What <paramref name="condition"/> holds against zero. A <c>continue</c> asks the same on each way through a step.</summary>
-    (Line Past, Cmp Op)? Asked(Value condition) {
+    /// <summary>
+    /// What <paramref name="condition"/> holds against zero as it counts the steps. A <c>continue</c> asks the same on each way through a step, and one that leaves asks nothing.
+    /// The comparisons that count go into <paramref name="counting"/>.
+    /// </summary>
+    (Line Past, Cmp Op)? Asked(Value condition, HashSet<string> counting) {
         switch (made.GetValueOrDefault(condition.Name)) {
-            case Compare { A.Type: { IsInt: true, Lanes: 1 } } c: return (Whole(c.A).Add(Whole(c.B), -1), c.Op);
+            case Compare { A.Type: { IsInt: true, Lanes: 1 } } c when Whole(c.A).Add(Whole(c.B), -1) is { Base: null } past && BigInteger.Abs(past.Terms.GetValueOrDefault(Turn).By).IsOne:
+                counting.Add(condition.Name);
+                return (past, c.Op);
+            case Binary { Op: Arith.And } b: {
+                var (a, c) = (Asked(b.A, counting), Asked(b.B, counting));
+                return a is null ? c : c is null ? a : null;
+            }
             case If { Else: { } other } x: {
                 var at = x.Results.ToList().IndexOf(condition);
-                return Asked(((Yield)x.Then.Body[^1]).Values[at]) is var (a, one) && Asked(((Yield)other.Body[^1]).Values[at]) is var (b, two) && one == two
-                    && a.Base is null && b.Base is null && a.Add(b, -1) is { Terms.Count: 0, Plus.IsZero: true } ? (a, one) : null;
+                var (a, b) = (((Yield)x.Then.Body[^1]).Values[at], ((Yield)other.Body[^1]).Values[at]);
+                if (One(a) is { IsZero: true }) return Asked(b, counting);
+                if (One(b) is { IsZero: true }) return Asked(a, counting);
+                return Asked(a, counting) is var (one, how) && Asked(b, counting) is var (two, too) && how == too && one.Add(two, -1) is { Terms.Count: 0, Plus.IsZero: true } ? (one, how) : null;
             }
             default: return null;
         }

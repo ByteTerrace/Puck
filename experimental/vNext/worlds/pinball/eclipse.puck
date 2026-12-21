@@ -249,7 +249,10 @@ tick {
     let ball = collect(own = &state, ball = rolled, gold = gold)
     if rolled.sunk {
       balls.remove(id)       // What leaves the scoop is another ball to the eye: no pass draws a way between.
-      balls.add(Marble(ball = ball, gold = gold))
+      // The scoop never throws twice alike, or who plays like a clock would keep the ball for ever.
+      var thrown = ball
+      thrown.v.x = clamp(ball.v.x + Chance.below(draw = next(plunge), n = 9) * 0.01 - 0.04)
+      balls.add(Marble(ball = thrown, gold = gold))
     } else if ball.p.y >= 25 {
       balls.remove(id)
     } else {

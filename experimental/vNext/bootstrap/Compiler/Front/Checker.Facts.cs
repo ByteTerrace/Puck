@@ -158,9 +158,9 @@ public sealed partial class Checker {
         Ty.Plain or Ty.Special or Ty.Exact or Ty.Table or Ty.Ref or Ty.Owner or Ty.View or Ty.Behaviour or Ty.Open => false, _ => throw new UnreachableException($"nothing says whether `{t}` holds facts"),
     };
 
-    /// <summary>Refuses to keep a struct that says facts where a save, a migration or another world could bring a value that nothing has proved.</summary>
-    Ty NotKept(Ty type, Span at, Edit? fix = null) {
-        Error("T047", at, new($"`{type}` says facts of its members, and cannot stand in `state`, an `input` or a script's parameter yet") { Help = "Keep the members apart there, and make the struct where it is used." }, fix ?? Stand(at, "u32"));
+    /// <summary>Refuses a struct that says facts as an input: what a seat or another world sends has been proved by nothing here.</summary>
+    Ty NotKept(Ty type, Span at) {
+        Error("T047", at, new($"`{type}` says facts of its members, and cannot stand in an `input` yet") { Note = "Nothing here proves what a seat or another world sends.", Help = "Take the members apart, and make the struct in the `tick`." }, Stand(at, "u32"));
         return Ty.Unknown;
     }
 

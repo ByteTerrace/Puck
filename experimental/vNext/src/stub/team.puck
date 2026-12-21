@@ -23,7 +23,8 @@ const split_signature: [u8; 32] = [
   56, 207, 16, 71, 36, 6
 ]
 
-// What happened first, by step: `2 * step` for a step that left the loop, `2 * step + 1` for a range from `step` that faulted.
+// What happened first, by step: `32 * step` for a step that left the loop, `32 * step + 16 + place` for a range from `step`
+// that faulted at `place`. That place runs no other range of the loop, so its text is the one of this fault.
 const nothing: u64 = 0xFFFFFFFFFFFFFFFF
 
 // Each cell is a cache line of its own, so that a claim does not slow a reader of the rest.
@@ -34,7 +35,6 @@ cell round
 cell next                                   // u64: the first step that nobody has claimed
 cell inside                                 // u32: helpers that may be reading the loop or running steps
 cell first                                  // u64: what happened first
-cell begun                                  // u32 for each place: the first step of its range that faulted
 
 foreign puck { fn steps(context: ptr, from: u32, to: u32, place: u32) -> u32 }
 
@@ -98,17 +98,10 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
     if turns < 1000 { rest() } else { Os.sleep_ms(milliseconds = 0) }
   }
   let event = load(u64, address(first))
-  var fault = null
-  if event != nothing and event & 1 == 1 {
-    for place in 0..places {
-      if u64(load(u32, address(begun) + place * 4)) == event / 2 and Faults.text(place = place) != null {
-        fault = Faults.text(place = place)
-      }
-    }
-  }
+  let fault = if event != nothing and event & 16 != 0 then Faults.text(place = event & 15) else null
   exchange(u32, address(l.taken), 0)
   if fault != null { Os.fault(text = fault) }
-  return if event == nothing then to else u32(min(event / 2, to))
+  return if event == nothing then to else u32(min(event / 32, to))
 }
 
 // Claims ranges and runs them until none is left or something happened. Ranges are claimed in order, so every range that is
@@ -127,11 +120,10 @@ fn work(place: u32 in 0..places, thread: u64) {
       from = wrap(u32(from)),
       to = wrap(u32(to)),
     ) else {
-      store(u32, address(begun) + place * 4, wrap(u32(from)))
-      happened(event = wrap(from * 2 + 1))
+      happened(event = wrap(from * 32 + 16 + place))
       return
     }
-    if left < to { happened(event = wrap(u64(left) * 2)) }
+    if left < to { happened(event = wrap(u64(left) * 32)) }
   }
 }
 

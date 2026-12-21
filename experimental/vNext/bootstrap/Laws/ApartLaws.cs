@@ -227,14 +227,22 @@ static class ApartLaws {
     }
 
     /// <summary>A loop over the views <c>a</c> and <c>b</c> and one buffer, in PIR, with indices of any kind.</summary>
-    internal static string Drawn(Random rng) {
+    /// <param name="guarded">Adds a count that indexes, and lies in the memory only because the step at its limit leaves the loop.</param>
+    internal static string Drawn(Random rng, bool guarded = false) {
         var (text, names) = (new StringBuilder(), 0);
         var turns = rng.Next(1, 12);
         var carries = rng.Next(3);
         text.Append("module X\n\nfn @f(%a: ptr, %b: ptr) -> (u32) effect sim {\n  %s = stack 512\n  %zero = const u32 0\n");
         var values = new List<string> { "%zero" };
-        text.Append($"  {(carries == 0 ? "" : string.Join(", ", Enumerable.Range(0, carries).Select(k => $"%r{k}")) + " = ")}loop %k bound {turns}{(carries == 0 ? "" : $" carry({string.Join(", ", Enumerable.Range(0, carries).Select(k => $"%c{k}: u32 = %zero"))}) -> ({string.Join(", ", Enumerable.Repeat("u32", carries))})")} {{\n");
+        string[] carried = [.. Enumerable.Range(0, carries).Select(k => $"{k}"), .. guarded ? ["g"] : Array.Empty<string>()];
+        text.Append($"  {(carried.Length == 0 ? "" : string.Join(", ", carried.Select(k => $"%r{k}")) + " = ")}loop %k bound {turns}{(carried.Length == 0 ? "" : $" carry({string.Join(", ", carried.Select(k => $"%c{k}: u32 = %zero"))}) -> ({string.Join(", ", carried.Select(_ => "u32"))})")} {{\n");
         values = ["%k", .. Enumerable.Range(0, carries).Where(_ => rng.Next(4) == 0).Select(k => $"%c{k}")];
+        // One more than the most that this count may be lies past the end of the memory.
+        var most = rng.Next(1, 5);
+        if (guarded) {
+            text.Append($"    %gm = const u32 {((Room - 1024) / 4 + most) / (most + 1)}\n    %gx = mul %cg, %gm\n    %gu = convert u64, %gx\n    %ga = index %a, %gu, 4\n    %gl = load u32, %ga + 0\n");
+            values.Add("%gl");
+        }
         Body("    ", 0, ["%k"]);
         var (ends, stays) = (new List<string>(), "");
         for (var k = 0; k < carries; k++) {
@@ -253,10 +261,16 @@ static class ApartLaws {
             text.Append($"    %h = const u32 {rng.Next(5, 90)}\n    %d = lt {values[rng.Next(values.Count)]}, %h\n");
             stays = " while %d";
         }
+        if (guarded) {
+            text.Append($"    %gh = const u32 {most}\n    %go = const u32 1\n    %gs = lt %cg, %gh\n    %eg = add %cg, %go\n");
+            ends.Add("%eg");
+            if (stays != "") text.Append("    %gd = and %gs, %d\n");
+            stays = stays == "" ? " while %gs" : " while %gd";
+        }
         text.Append($"    next{(ends.Count == 0 ? "" : " " + string.Join(", ", ends))}{stays}\n  }}\n");
         text.Append($"  %o = load u32, %s + {4 * rng.Next(8)}\n");
         var last = "%o";
-        for (var k = 0; k < carries; k++) {
+        foreach (var k in carried) {
             text.Append($"  %t{k} = add.wrap {last}, %r{k}\n");
             last = $"%t{k}";
         }

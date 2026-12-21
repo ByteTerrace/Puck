@@ -147,6 +147,24 @@ public sealed record BlendLanes(Value Result, Value Mask, Value A, Value B) : In
     public override IEnumerable<Value> Uses => [Mask, A, B];
 }
 
+/// <summary>What <see cref="GatherLanes"/> makes of all lanes of a <c>u8x32</c>.</summary>
+public enum Gather {
+    /// <summary>The sums of each eight lanes in turn, a <c>u64x4</c>.</summary>
+    Sum,
+    /// <summary>The top bit of each lane, the first lane's lowest, a <c>u32</c>.</summary>
+    Bits,
+    /// <summary>The least lane, a <c>u8</c>.</summary>
+    Least,
+}
+
+/// <summary>One value of all lanes of a <c>u8x32</c>.</summary>
+public sealed record GatherLanes(Value Result, Gather How, Value A) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [A];
+    /// <summary>Gets the type of the result of <paramref name="how"/>.</summary>
+    public static PType Of(Gather how) => how switch { Gather.Sum => PType.Vec(Kind.U64, 4), Gather.Bits => PType.Of(Kind.U32), Gather.Least => PType.Of(Kind.U8), _ => throw new ArgumentOutOfRangeException(nameof(how)) };
+}
+
 /// <summary>
 /// Whether the <see cref="SizeA"/> bytes from <see cref="A"/> on and the <see cref="SizeB"/> bytes from <see cref="B"/> on have none in common. Only the compiler asks this,
 /// to choose between two bodies that leave the same results, so that no result depends on where memory lies.

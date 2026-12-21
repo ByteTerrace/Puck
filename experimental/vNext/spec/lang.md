@@ -347,8 +347,12 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
   that they name, or to one lane of it, known wherever such a member is read
   (`R021`). The start values have to satisfy them, also in `stack`, where a
   member without one begins with zero. To change two members, write the struct
-  whole: `s = Span(low = a, high = b)`. Such a struct cannot stand in `state`,
-  an `input` or a script's parameter yet, nor be kept over a `wait` (`A013`).
+  whole: `s = Span(low = a, high = b)`. Such a struct cannot stand in an `input`
+  or a question yet.
+- In `state` an edit can make a struct say more than it did. `puckc run` then
+  gives each one that breaks it its start values back, for all members that its
+  facts name, and says how many. A plan for players is refused until a
+  `migrate` block makes them (`LAY08`).
 - Facts belong to the signature: other modules see them. A function that is
   called from outside, by a question or by foreign code, cannot have them.
 - `where T in ...` limits a type and comes first, in a `where` of its own.
@@ -1191,7 +1195,8 @@ Views cannot occur in state, inputs, constants, cells or foreign calls.
 `if let b = &brick[i]` and `match &key[k].at` bind a struct payload in place
 inside an array or behind a reference. The reference expires on any
 possible write to the enclosing enum or optional value, even at another
-index. This includes passing writable storage containing that type.
+index. This includes passing writable storage containing that type, and
+running or passing on behaviour that this function was given (`E014`).
 A call cannot take both that storage and the reference. An assignment
 through the reference must keep it valid until the store.
 

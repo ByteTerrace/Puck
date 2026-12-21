@@ -26,10 +26,8 @@ no arguments satisfy; what `result` may say for an optional result.
 
 What stands is in [`spec/lang.md`](../../spec/lang.md#facts). Missing, with the smallest example of each:
 
-- **Facts in `state` and `input`** (`T047` today): `state { s: Span }`. The design: a struct that says facts gets a record of its own in the layout (its facts by member, lane, factor and constant). A
-  migration that carried such a struct over checks it at the end (one new op, `mend`): if a fact does not hold, *all* members that its facts name take their start values, since mending one fact can break the next; the
-  node notes the path and the count, as `hold` does. A restore checks them too. It changes `Layout.cs`, `Migration.cs`, `StateHash.cs`, and `layouts`, `programs` and `migrations` in `src/node`. Then such a struct may cross in a question
-  as well, if the answering world checks what comes in.
+- **Facts in an `input` or a question** (`T047`): `input aim: Span`. State has them. What a seat or another world sends needs a check where it arrives, and a word for what is done with one that breaks them.
+- **A member that got wider** counts as a new fact in a plan for players: `low: i16` to `low: i32` under `low <= high` is refused with `LAY08`, though every number is kept.
 - **A write through a view forgets the struct that holds it:** `w.to[w.used] = b  w.used += 1` is refused, since the byte could be `w.used` itself. `let at = w.used  w.used += 1  w.to[at] = b` is proved. Views of one element type cannot
   reach numbers of another, which nothing says yet.
 - **What an `else` knows:** `let s = Span(low = a, high = b) else { return Span(low = b, high = a) }`. In the `else`, `b < a` is not known. An `if` says it.

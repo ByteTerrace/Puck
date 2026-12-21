@@ -505,6 +505,9 @@ public static class Verifier {
                 case BlendLanes b:
                     Is(b.Uses.Append(b.Result).All(v => v.Type == PType.Vec(Kind.U8, 32)), $"expects three `u8x32` and gives one, found `({b.Mask.Type}, {b.A.Type}, {b.B.Type}) -> {b.Result.Type}`");
                     break;
+                case GatherLanes g:
+                    Is(g.A.Type == PType.Vec(Kind.U8, 32) && g.Result.Type == GatherLanes.Of(g.How), $"expects a `u8x32` and gives `{GatherLanes.Of(g.How)}`, found `({g.A.Type}) -> {g.Result.Type}`");
+                    break;
                 case Disjoint d:
                     Is(d.A.Type == PType.Ptr && d.B.Type == PType.Ptr && d.SizeA.Type == PType.Of(Kind.U64) && d.SizeB.Type == d.SizeA.Type && d.Result.Type == PType.Bool, $"expects `(ptr, u64, ptr, u64) -> bool`, found `({d.A.Type}, {d.SizeA.Type}, {d.B.Type}, {d.SizeB.Type}) -> {d.Result.Type}`");
                     break;
