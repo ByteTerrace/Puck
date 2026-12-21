@@ -317,6 +317,14 @@ public static class GpuPrograms {
             33 => "%zero = const unit64 0\n  %one = const unit64 1\n  %inside = clamp %fx, %zero, %one\n  %nonnegative = prove %inside, 0, 1\n  %p = sqrt %nonnegative",
             _ => $"%p = {op} %fx, %fy",
         };
+        // Cross the signed boundary in both directions, including after a wide sum.
+        var projected = (number % 128) switch {
+            64 => "%base = convert i128, %x\n  %extra = convert i128, %sy\n  %total = add %base, %extra\n  %q = narrow u64, %total",
+            65 => "%positive = narrow u128, %sx\n  %q = wrap u64, %positive",
+            66 => "%whole = round i128, %fx\n  %q = wrap u64, %whole",
+            67 => "%whole = floor i128, %fx\n  %q = wrap u64, %whole",
+            _ => $"%q = {op}.sat %x, %y",
+        };
         return $$"""
             fn @p{{number}}({{Parameters}}) -> {{Results}} effect gpu {
               %s = const u64 32
@@ -342,7 +350,7 @@ public static class GpuPrograms {
               %upper = shr %bits, %s
               %p0 = wrap u32, %bits
               %p1 = wrap u32, %upper
-              %q = {{op}}.sat %x, %y
+              {{projected}}
               %qh = shr %q, %s
               %q0 = wrap u32, %q
               %q1 = wrap u32, %qh
