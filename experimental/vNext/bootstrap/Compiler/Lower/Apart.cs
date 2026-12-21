@@ -608,6 +608,95 @@ sealed class Steps {
         return summaries[name] = new(reads, writes, elsewhere, own.Kept().Any(k => k is null || f.Params.Any(p => p.Name == k)), stops);
     }
 
+    // ---- what lanes ask
+
+    /// <summary>Where step <c>k</c> reaches: <c>Base + Step * k + From</c>, and each of <c>Others</c> times its factor. No step changes these.</summary>
+    public sealed record Start(Value Base, Seq<(Value Of, long By)> Others, long Step, long From);
+
+    /// <summary>Where the load or store <paramref name="i"/> reaches, or null if it is not known as such a sum.</summary>
+    public Start? Row(Instr i) {
+        var accesses = new List<Access>();
+        _ = Touched(i, accesses);
+        if (accesses is not [{ Near: { Base: { } b } near } a] || Small(near.Plus + a.Bytes.Low) is not { } from || Small(near.Terms.GetValueOrDefault(Turn).By) is not { } step) return null;
+        var others = new List<(Value, long)>();
+        foreach (var (name, t) in near.Terms.OrderBy(t => t.Key, StringComparer.Ordinal)) {
+            if (name == Turn) continue;
+            var of = name.StartsWith(Turn, StringComparison.Ordinal) ? handed[name[1..]].Of is { Index: true } l ? l.Body.Params[0] : null
+                : made.TryGetValue(name, out var maker) ? maker.Defines.First(r => r.Name == name) : function.Params.FirstOrDefault(p => p.Name == name);
+            if (!t.Outside || of is null || of.Type.IsSigned || Small(t.By) is not { } by) return null;
+            others.Add((of, by));
+        }
+        return new(b, others.ToArray(), step, from);
+
+        static long? Small(BigInteger v) => BigInteger.Abs(v) <= int.MaxValue ? (long)v : null;
+    }
+
+    /// <summary>Whether <paramref name="condition"/> holds at each of the first <paramref name="turns"/> steps, or null where it asks for more than the number of the step.</summary>
+    public bool[]? Along(Value condition, int turns) {
+        if (made.GetValueOrDefault(condition.Name) is not Compare { A.Type: { IsInt: true, Lanes: 1 } } c || Whole(c.A).Add(Whole(c.B), -1) is not { } past || past.Terms.Keys.Any(t => t != Turn)) return null;
+        var by = past.Terms.GetValueOrDefault(Turn).By;
+        return [.. Enumerable.Range(0, turns).Select(k => (past.Plus + by * k).Sign is var s && c.Op switch { Cmp.Eq => s == 0, Cmp.Ne => s != 0, Cmp.Lt => s < 0, Cmp.Le => s <= 0, Cmp.Gt => s > 0, _ => s >= 0 })];
+    }
+
+    /// <summary>
+    /// Whether the bytes of <paramref name="load"/> at the steps from <paramref name="first"/> up to and without <paramref name="past"/> can be read even where no step
+    /// reads them. It trusts nothing that is proved inside the loop, only the numbers of the steps and what a <c>stack</c> or a parameter holds.
+    /// </summary>
+    /// <param name="under">Conditions that hold there.</param>
+    public bool Readable(Load load, long first, long past, IReadOnlyList<(Value Condition, bool Holds)> under) {
+        if (Address(load.Address, false) is not { Base: { } b } at || !at.Terms.Keys.All(t => t.StartsWith(Turn, StringComparison.Ordinal))) return false;
+        var holds = made.GetValueOrDefault(b.Name) switch {
+            Stack { Used: null } s => s.Bytes,
+            null when function.Params.ToList().FindIndex(p => p.Name == b.Name) is >= 0 and var k && k < function.Holds.Count => function.Holds[k],
+            _ => 0,
+        };
+        Ends Of(string term) {
+            if (term == Turn) return new(first, past - 1);
+            var l = handed[term[1..]].Of;
+            var ends = new Ends(0, Turns(l) - 1);
+            foreach (var (condition, held) in under) {
+                if (made.GetValueOrDefault(condition.Name) is not Compare { A.Type: { IsInt: true, Lanes: 1 } } c || !Sure(c.A) || !Sure(c.B)) continue;
+                var gap = Whole(c.A).Add(Whole(c.B), -1);
+                if (gap.Terms.Count != 1 || !gap.Terms.TryGetValue(term, out var t) || !BigInteger.Abs(t.By).IsOne) continue;
+                // term * by + plus is held against zero.
+                var (op, edge) = (held ? c.Op : c.Op.Inverse, -gap.Plus * t.By);
+                if (t.By.Sign < 0) op = op switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => op };
+                ends = op switch {
+                    Cmp.Lt => ends with { High = BigInteger.Min(ends.High, edge - 1) }, Cmp.Le => ends with { High = BigInteger.Min(ends.High, edge) },
+                    Cmp.Gt => ends with { Low = BigInteger.Max(ends.Low, edge + 1) }, Cmp.Ge => ends with { Low = BigInteger.Max(ends.Low, edge) },
+                    _ => ends,
+                };
+            }
+            return ends;
+        }
+        var reach = at.Terms.Select(t => Of(t.Key) * t.Value.By).Aggregate(new Ends(at.Plus, at.Plus), (a, x) => a + x);
+        return reach.Low + load.Offset >= 0 && reach.High + load.Offset + Size(load.Result.Type) <= holds;
+    }
+
+    /// <summary>Whether <paramref name="v"/> is worked out without overflow from numbers of steps and constants, whether or not a step gets there.</summary>
+    bool Sure(Value v) => made.GetValueOrDefault(v.Name) switch {
+        Const { Result.Type.Lanes: 1 } => true,
+        Prove p => Sure(p.A),
+        Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type.IsInt: true } c => Sure(c.A) && Loosely(c.A).Within(Fits(v.Type)),
+        Binary { Op: Arith.Add or Arith.Sub } b => Sure(b.A) && Sure(b.B) && Loosely(v).Within(Fits(v.Type)),
+        null => handed.TryGetValue(v.Name, out var at) && at.Of.Index && at.At == 0,
+        _ => false,
+    };
+
+    /// <summary>The range of a <see cref="Sure"/> value by the numbers of the steps alone.</summary>
+    Ends Loosely(Value v) => made.GetValueOrDefault(v.Name) switch {
+        Const c => new(Literals.Value(c.Result.Type, c.Lanes[0]), Literals.Value(c.Result.Type, c.Lanes[0])),
+        Prove p => Loosely(p.A),
+        Conversion c => Loosely(c.A),
+        Binary b => Loosely(b.A) + Loosely(b.B) * (b.Op == Arith.Add ? 1 : -1),
+        _ => new(0, Turns(handed[v.Name].Of) - 1),
+    };
+
+    /// <summary>The instruction in this function that makes <paramref name="v"/>, or null for one that a loop hands to a step or a caller gives.</summary>
+    public Instr? Maker(Value v) => made.GetValueOrDefault(v.Name);
+    /// <summary>Whether <paramref name="v"/> is made in the loop that is asked about, or handed to its steps.</summary>
+    public bool Inside(Value v) => inside.Contains(v.Name);
+
     // ---- whether two steps meet
 
     enum Relation { Apart, Asked, Meets }

@@ -134,7 +134,7 @@ public sealed partial class Lowering {
         foreach (var field in module.Fields.Where(x => b.Writes(f.Body, x.Variable))) {
             b.StoreAll(layout!, field.Variable.Index, b.Get(field.Variable), self);
         }
-        return b.Finish(f.Name, Seq<PType>.Empty, Effect.Sim, []);
+        return b.Finish(f.Name, Seq<PType>.Empty, Effect.Sim, []) with { Holds = layout is null ? Seq<int>.Empty : new[] { Formats.Measure.Of(layout.Root, layout.Rule).Size, 0 } };
     }
 
     /// <summary>Lowers <c>migrate(old, new, env) -&gt; u32</c> to update the initialized <c>new</c> block and return 0 to accept.</summary>
@@ -164,8 +164,16 @@ public sealed partial class Lowering {
         }
         var results = f.Result.Leaves.ToArray();
         b.Run(f.Body);
-        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound };
+        var holds = f.Parameters.SelectMany(p => p.Type.Leaves.Select((t, i) => i == 0 && t == PType.Ptr ? Held(p.Type) : 0)).ToArray();
+        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Holds = holds.Any(h => h > 0) ? holds : Seq<int>.Empty };
     }
+
+    /// <summary>The bytes behind a pointer of type <paramref name="t"/>, or 0 where the type does not say.</summary>
+    static int Held(Ty t) => t switch {
+        Ty.Ref r => Formats.Measure.Of(r.Target.InMemory(), LayoutRule.State).Size,
+        Ty.View { Count: { } n } v when n * (long)v.Stride <= int.MaxValue => (int)n * v.Stride,
+        _ => 0,
+    };
 
     PassSymbol? drawn;
 
