@@ -1,5 +1,5 @@
-/// Stable ascending sort for `u64` keys with parallel `u32` payload indices: insertion sort for nearly sorted input,
-/// rank sort for few keys, LSD radix sort for the rest.
+/// Stable sorts: `by_key` in ascending order of `u64` keys with parallel `u32` payload indices (insertion sort for
+/// nearly sorted input, rank sort for few keys, LSD radix sort for the rest), and `order` by a rule of the caller.
 module Sorts
 
 // Use rank sort with stack scratch buffers up to this many keys when insertion sort does not finish.
@@ -244,4 +244,121 @@ example {
   over_and_over(values = 8, count = 40)
   over_and_over(values = 8, count = 80)
   over_and_over(values = 1, count = 80)
+}
+
+/// The most that `order` sorts.
+export const most_ordered = 4096
+
+// Runs of this length are sorted by insertion and then merged.
+const run: u64 = 8
+
+// Merges each two runs of `width` side by side in `from` into one of twice that in `to`.
+fn merged(from: [u32], to: &[u32], width: u64 in 1..=4096, before: fn(a: u32, b: u32) -> bool) {
+  let n = length(from)
+  var left: u64 = 0
+  var right: u64 = 0
+  var ends: u64 = 0
+  var last: u64 = 0
+  for i in 0..n bound most_ordered {
+    if i >= last {
+      left = i
+      ends = min(i + width, n)
+      right = ends
+      last = min(i + 2 * width, n)
+    }
+    // From the right run where the left one is used up, or where its next goes first.
+    var second = left >= ends
+    if not second and right < last {
+      let a = from[right] else { return }
+      let b = from[left] else { return }
+      second = before(a = a, b = b)
+    }
+    if second {
+      to[i] = from[right] else { return }
+      right = wrap(right + 1)
+    } else {
+      to[i] = from[left] else { return }
+      left = wrap(left + 1)
+    }
+  }
+}
+
+/// Puts `ids` in the order of a rule: `before` says whether `a` has to come before `b`. Those of which neither comes
+/// before the other stay as they came. The block reads what the numbers stand for, so nothing needs a key of its own.
+/// Returns `false` and changes nothing if there are more than `most_ordered`. For whole numbers that are at hand,
+/// `by_key` is faster.
+export fn order(ids: &[u32], before: fn(a: u32, b: u32) -> bool) -> bool {
+  let n = length(ids)
+  if n > most_ordered { return false }
+  for i in 1..n {
+    // Behind this one its run is in order already.
+    var free = i
+    let held = ids[i]
+    while free % run != 0 bound 8 {
+      let left = ids[free - 1] else { break }
+      if not before(a = held, b = left) { break }
+      ids[free] = left else { break }
+      free -= 1
+    }
+    ids[free] = held else { return false }
+  }
+  if n <= run { return true }
+  let room = stack([u32; n])
+  var away = false
+  for doubled in 0..9 {
+    let width = run << doubled
+    if width >= n { break }
+    if away {
+      merged(from = room, to = ids, width = width, before = before)
+    } else {
+      merged(from = ids, to = room, width = width, before = before)
+    }
+    away = not away
+  }
+  if away { for i in 0..n { ids[i] = room[i] } }
+  return true
+}
+
+// Every number stays, the values ascend, and equal ones keep their order.
+every(keys: [u8], places: u8 in 0..8) {
+  let n = min(length(keys), 64)
+  let ids = stack([u32; 64])
+  let seen = stack([u32; 64])
+  for i in 0..n { ids[i] = i }
+  order(ids = ids[0..n], before = (a, b) {
+    let x = keys[a] else 0
+    let y = keys[b] else 0
+    x >> places < y >> places
+  })
+  for i in 0..n {
+    let id = ids[i]
+    seen[id & 63] = wrap(seen[id & 63] + 1)
+    id < n
+  }
+  for i in 0..n { seen[i] == 1 }
+  for i in 1..n {
+    let x = keys[ids[i - 1]] else { return false }
+    let y = keys[ids[i]] else { return false }
+    x >> places < y >> places or (x >> places == y >> places and ids[i - 1] < ids[i])
+  }
+}
+
+example {
+  let many = stack([u32; 4097])
+  not order(ids = many, before = (a, b) { a < b })
+  // Falling numbers: each run and each merge has all its work to do.
+  for i in 0..4096 { many[i] = 4096 - i }
+  order(ids = many[0..4096], before = (a, b) { a < b })
+  for i in 0..4096 { many[i] == i + 1 }
+}
+
+// A hand or a list of units on a screen, by a number that each has.
+usual(seed: u32) {
+  let ranks = stack([u32; 32])
+  let ids = stack([u32; 32])
+  for i in 0..32 {
+    ranks[i] = wrap((seed ^ i) * 2654435761) >> 24
+    ids[i] = i
+  }
+  order(ids = ids, before = (a, b) { ranks[a & 31] < ranks[b & 31] })
 }
