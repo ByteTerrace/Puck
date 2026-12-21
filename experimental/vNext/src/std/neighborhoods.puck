@@ -244,13 +244,16 @@ fn reach(cells: [Cell], from: u64, key: i64x3) -> u64? {
   return low
 }
 
+// How far apart `a` and `b` are in raw steps, up to 2^64 - 1.
+fn apart(a: fixed64, b: fixed64) -> u64 { return wrap(u64(max(raw(a), raw(b)) - min(raw(a), raw(b)))) }
+
 // Returns exact squared distance between `a` and `b` in raw steps, or `none` if it exceeds raw radius `r`.
 fn within(a: fixed64x3, b: fixed64x3, r: u64 in 0..=1 << 31) -> u64? {
-  let x = abs(i128(raw(a.x)) - i128(raw(b.x)))
-  let y = abs(i128(raw(a.y)) - i128(raw(b.y)))
-  let z = abs(i128(raw(a.z)) - i128(raw(b.z)))
+  let x = apart(a = a.x, b = b.x)
+  let y = apart(a = a.y, b = b.y)
+  let z = apart(a = a.z, b = b.z)
   if x > r or y > r or z > r { return none }
-  let squared = u64(x * x + y * y + z * z)
+  let squared = x * x + y * y + z * z
   if squared > r * r { return none }
   return squared
 }
@@ -295,12 +298,13 @@ fn gather(cells: [Cell], center: i64x3, near: &[Cell; 27]) -> Gathered? {
   var at: u64 = 0
   let low = sat(center.z - 1)
   let high = sat(center.z + 1)
+  let deep: u32 = if low == center.z or high == center.z then 2 else 3
   for x in -1..=1 {
     for y in -1..=1 {
       // Skip neighbor cells that would overflow or underflow i64 cell coordinates.
       if (x < 0 and center.x == -9223372036854775808) or (x > 0 and center.x == 9223372036854775807) { continue }
       if (y < 0 and center.y == -9223372036854775808) or (y > 0 and center.y == 9223372036854775807) { continue }
-      lookups += if low == center.z or high == center.z then 2 else 3
+      lookups += deep
       // Cells are ordered by x, y, then z: the three of one x and y lie side by side, and the next three after them.
       let key: i64x3 = (wrap(center.x + i64(x)), wrap(center.y + i64(y)), low)
       at = reach(cells = cells, from = at, key = key) else { return none }
@@ -347,6 +351,7 @@ export fn query(
   let center = cell(at = origin, width = width)
   let near = stack([Cell; 27])
   let taken = stack([u32; 27])
+  let begins = stack([u32; 27])
   let about = gather(cells = cells, center = center, near = near) else { return none }
   let seen = about.seen
   let available = about.available
@@ -358,15 +363,18 @@ export fn query(
   var cursor = u32(ordinal % u64(seen))
   let r = u64(raw(radius))
   let turned = ordinal / u64(seen)
+  for k in 0..seen { begins[k] = u32(turned % u64(max(near[k].count, 1))) }
   // Each pass over the occupied cells inspects at least one point, so the loop finishes within 27 iterations per point.
   while examined < budget and examined < available bound 4294967295 else { return none } {
     let c = near[cursor] else { return none }
     let done = taken[cursor] else { return none }
     if done < c.count {
-      let begin = u32(turned % u64(c.count))
-      let offset = u32((u64(begin) + u64(done)) % u64(c.count))
+      let begin = begins[cursor] else { return none }
+      // From `begin` on, and around past the cell's last.
+      let past = c.count - done
+      let offset = if begin < past then u64(begin) + u64(done) else u64(begin - past)
       taken[cursor] = done + 1 else { return none }
-      let p = placed[u64(c.start) + u64(offset)] else { return none }
+      let p = placed[u64(c.start) + offset] else { return none }
       examined += 1
       if p.index != excluded {
         if let squared = within(a = origin, b = p.position, r = r) {
