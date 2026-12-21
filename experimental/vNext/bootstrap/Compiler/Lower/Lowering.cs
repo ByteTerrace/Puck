@@ -885,7 +885,7 @@ public sealed partial class Lowering {
                     return Packed(f);
                 case Taken t:
                     return Unpacked(t);
-                case Build b when b.Type is Ty.Record or Ty.View or Ty.Maybe or Ty.Enum:
+                case Build b when b.Type is Ty.Record or Ty.View or Ty.Maybe or Ty.Enum || IsWide(b):
                     return [.. b.Parts.SelectMany(Eval)];
                 case Build b: {
                     var lanes = b.Parts.Select(One).ToList().SelectMany(v => v.Type.IsVector ? Enumerable.Range(0, v.Type.Lanes).Select(i => Lane(v, i)) : [v]).ToArray();
@@ -929,7 +929,7 @@ public sealed partial class Lowering {
                 case Retyped r:
                     return Eval(r.A);
                 case Limbs l:
-                    return Resize(Numerators(FormulaOf(l.Of))[0], MostBits).Words;
+                    return Resize(Numerators(FormulaOf(l.Of))[0], Formula.SumBits).Words;
                 case HeldPlace h:
                     return Eval(h.Address);
                 case AtomicUpdate x: {

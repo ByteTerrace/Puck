@@ -722,6 +722,8 @@ public sealed partial class Checker {
                 },
                 lanes < goal ? StandAt(s.Span.End - (s.Text.EndsWith(')') ? 1 : 0), string.Concat(Enumerable.Repeat(s.Nodes.Count == 0 ? "0, " : ", 0", goal - lanes)).TrimEnd(' ', ',')) : Stand(s.Span, Zero(new Ty.Plain(PType.Vec(element.Type.Kind, goal)))));
         }
+        // There are no vectors of long numbers. A tuple of them is a struct, so that `let (a, b) = (x, y)` takes it apart as any other.
+        if (element.Type.IsWide) return new Build(new Ty.Record($"({string.Join(", ", parts.Select(_ => element))})", [.. parts.Select((_, i) => ("xyzw"[i..(i + 1)], (Ty)element))]), parts.ToArray());
         var vector = Vector(new Ty.Plain(PType.Vec(element.Type.Kind, lanes)), parts);
         if (!element.Type.IsFixed) return vector;
         if (parts.FirstOrDefault(p => p.LongNumber is not null) is { } longPart) return vector with { LongNumber = longPart.LongNumber };
@@ -886,6 +888,9 @@ public sealed partial class Checker {
     Variable? Find(string name) => locals.TryGetValue(name, out var v) ? v
         : module.Fields.FirstOrDefault(f => f.Variable.Name == name)?.Variable ?? module.Inputs.FirstOrDefault(i => i.Name == name)
             ?? (constants.ContainsKey(name) ? null : module.Numbers.FirstOrDefault(n => n.Variable.Name == name).Variable);
+
+    /// <summary>Whether a place is one number that a variable holds alone.</summary>
+    static bool IsWhole(Place p) => p is { Leaf: 0, Lane: < 0 } && (p.Count == 1 || p.Type.Pir is { IsWide: true } && p.Root.Type is Ty.Plain);
 
     static Place Whole(Variable v) => new(v, 0, v.Type.Leaves.Count(), -1, v.Type);
 
@@ -2149,7 +2154,7 @@ public sealed partial class Checker {
             // Beyond 128 bits, or when no single 128-bit type holds both operands, compare as exact integer formulas.
             var (p, q) = (Formula.Of(a), Formula.Of(b));
             var step = p.With(q);
-            if (!Formula.Comparable(p.At(1)) || !Formula.Comparable(q.At(1))) {
+            if (!p.IsComparable || !q.IsComparable) {
                 return Bad("R001", s.Span, new($"Cannot compare values whose combined range exceeds {Formula.MostBits} bits") {
                     Help = "Narrow the operands or split the comparison into smaller steps.",
                 }, Stand(s.Span, "false"));
@@ -2860,7 +2865,7 @@ public sealed partial class Checker {
     /// </summary>
     Range Rederived(Place p, int depth = 0) {
         var known = flow.Of(p);
-        return depth < 6 && FactsPlant.Value != 4 && p is { Leaf: 0, Lane: < 0, Count: 1 } && derived.TryGetValue(p.Root, out var made) ? known.Meet(Again(made, depth + 1)) : known;
+        return depth < 6 && FactsPlant.Value != 4 && IsWhole(p) && derived.TryGetValue(p.Root, out var made) ? known.Meet(Again(made, depth + 1)) : known;
     }
 
     Range Again(Expr e, int depth) => e.Type.Scalar is not { IsInt: true, IsVector: false } ? e.Range : e.Range.Meet(Unled(e) switch {
@@ -2956,7 +2961,7 @@ public sealed partial class Checker {
             flow.Know(p, flow.Of(p).Meet(r));
             // What is learned of a `let` that cannot change is learned of what it was made from, where that cannot have changed either or has not:
             // a store to the number that it was read from ends what is known of the two.
-            if (p is { Leaf: 0, Lane: < 0, Count: 1 } && derived.TryGetValue(p.Root, out var made) && depth < MostDerived
+            if (IsWhole(p) && derived.TryGetValue(p.Root, out var made) && depth < MostDerived
                 && (Lasting(made) || TermOf(made) is { } from && flow.Apart(new(p.Root, 0), from) is { Low.IsZero: true, High.IsZero: true })) {
                 Refine(made, r, depth + 1);
             }

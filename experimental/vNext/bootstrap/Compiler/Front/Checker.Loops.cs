@@ -110,7 +110,7 @@ public sealed partial class Checker {
         var written = new HashSet<Term>();
         var beside = new List<Term>();
         void Written(Syntax s) {
-            if (s.Kind == SyntaxKind.Assign && s.Nodes.Count > 0 && Spot(s.Nodes[0]) is { Count: 1, Lane: < 0, Root.Kind: VariableKind.Local, Type: Ty.Plain { IsWhole: true, Type.IsVector: false } } p) written.Add(new(p.Root, p.Leaf));
+            if (s.Kind == SyntaxKind.Assign && s.Nodes.Count > 0 && Spot(s.Nodes[0]) is { Lane: < 0, Root.Kind: VariableKind.Local, Type: Ty.Plain { IsWhole: true, Type.IsVector: false } } p) written.Add(new(p.Root, p.Leaf));
             foreach (var n in s.Nodes) Written(n);
         }
         void Read(Syntax s) {

@@ -354,7 +354,7 @@ public abstract record Ty {
     public static readonly Record AddCarry = new("AddCarry", [("sum", U64), ("carry", Bool)]);
     public static readonly Record SubBorrow = new("SubBorrow", [("difference", U64), ("borrow", Bool)]);
     /// <summary>Internal record holding limbs of an integer formula wider than 128 bits, low word first.</summary>
-    internal static readonly Record Limbs = new("Limbs", [.. Enumerable.Range(0, Formula.MostBits / 64).Select(i => ($"word{i}", (Ty)U64))]);
+    internal static readonly Record Limbs = new("Limbs", [.. Enumerable.Range(0, Formula.SumBits / 64).Select(i => ($"word{i}", (Ty)U64))]);
 
     /// <summary>Gets the PIR type for primitives, vectors, and addresses, or null for enums and aggregates.</summary>
     public PType? Pir => this is Plain p ? p.Type : this == Host || this is Ref or Owner ? PType.Ptr : null;
