@@ -796,6 +796,9 @@ public sealed partial class Checker {
 
     /// <summary>Updates the flow range and difference constraints of <paramref name="p"/> to equal <paramref name="value"/>.</summary>
     void Become(Place p, Expr value) {
+        if (p is { Leaf: 0, Lane: < 0, Count: 1, Root: { Mutable: false, Kind: VariableKind.Local } } && value.Type.Scalar is { IsInt: true, IsVector: false }) {
+            derived[p.Root] = value;
+        }
         flow.Become(p, value.Range);
         Learn(new Read(p), 0, value);
         Learn(value, 0, new Read(p));

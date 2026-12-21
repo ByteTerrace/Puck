@@ -387,14 +387,16 @@ Where it stopped, and what is next:
 
 Each line names the code that showed it.
 
-- For signed division, the checker does not track that a nonzero remainder forces `d >= 2` (so `|n / d| < |n|`). Moving a quotient by one toward the nearest integer therefore needs `wrap` or a
-  narrower range on `n`: `return if a < 0 then wrap(q - 1) else wrap(q + 1)` in `Wholes.nearest_divide`.
+- A remainder other than zero gives a divisor at least 2 in size, and a `let` that cannot change is known again from its
+  inputs where they are known better, so `Wholes.floor_divide` moves its quotient by one without `wrap`. In
+  `Wholes.nearest_divide` the remainder is known nonzero only through `r >= b - r`, a fact of two terms the checker does
+  not keep, so `return if a < 0 then wrap(q - 1) else wrap(q + 1)` keeps its wraps.
 - A fixed-point formula cannot divide exactly by a variable, for the divisor rounds first. Every exact solve drops to raw
   `i128`: `from_raw(sat(i64(Wholes.nearest_divide(a = i128(a.from) * d + i128(a.by) * n, b = d))))`. The `sat` never
   clamps, but nothing proves it.
 - Packing members into a vector to unpack them joins their ranges across lanes: after `let (p, q) = (at.p, at.q)`,
   `q` was `0..=2^37` though `Share.q` is `1..=2^37`.
-- Facts implied by an earlier value do not carry across lines. `det > 0` is known where `s_top` is not 0, but the
+- Facts that tie two values do not carry across lines. `det > 0` is known where `s_top` is not 0, but the
   return needs `max(det, 1)`. `if nx { px += 1 }`, where `nx` holds only below 2, needs `min(px + 1, 2)`.
 - An `every` cannot narrow its types, and an exact-width sentence over `i128` does not fit: `(a - q * b) * 2 <= b` is
   refused for `T = i128`. The sentence of `nearest_divide` goes through `floor_modulo` instead.
@@ -452,3 +454,11 @@ Each line names the code that showed it.
   `Core.box(...)`. `Supports.support` was refused for `.box(half) {` in its arms.
 - A shift by an amount found from the value's own size is not bounded by it. `Contacts.scaled` shifts each lane so the
   greatest comes to 29 bits, then needs a ranged binding a lane to say the lanes fit: `let x: i128 in -edge..=edge`.
+
+Open in this list:
+
+- A private function's name taking the name of a local, and decimals past 9 places refused in comparisons but taken as
+  arguments, are rules of the language. They wait for a note with both, its prior art and its cases, and its judges.
+- Of the wraps, sats and `max(..., 1)` divisors that check without their guard, 87 are gone from std, each leaving every
+  image the same. 47 more across `src` check without theirs but change some image, so each is read before it goes.
+- Two-term facts, as `r >= b - r` and `det > 0` above, are not kept.

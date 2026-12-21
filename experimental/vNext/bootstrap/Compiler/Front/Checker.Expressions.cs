@@ -691,6 +691,7 @@ public sealed partial class Checker {
         quiet.read.UnionWith(reading);
         quiet.reading.UnionWith(reading);
         foreach (var (k, v) in stands) { quiet.stands[k] = v; }
+        foreach (var (k, v) in derived) { quiet.derived[k] = v; }
         foreach (var (k, v) in constants) { quiet.constants[k] = v; }
         foreach (var (k, v) in constantValues) { quiet.constantValues[k] = v; }
         foreach (var (k, v) in tables) { quiet.tables[k] = v; }
@@ -851,7 +852,7 @@ public sealed partial class Checker {
     static Expr Past(Expr at, long bytes) => bytes == 0 ? at : new Advance(at, Constant(Ty.U64, bytes));
 
     Expr ReadPlace(Place p) {
-        var range = flow.Of(p);
+        var range = Rederived(p);
         var read = new Read(p);
         return p.Type.Pir is null ? read : read with { Range = range };
     }
@@ -2434,6 +2435,26 @@ public sealed partial class Checker {
     /// <summary>For the law's test of itself: a fact of the friction notes taken back, by number (front/ranges); 0 for none.</summary>
     internal static readonly AsyncLocal<int> FactsPlant = new();
 
+    /// <summary>The value each `let` of a whole number that cannot change was made from, so a read knows it as well as its inputs are known there.</summary>
+    readonly Dictionary<Variable, Expr> derived = [];
+
+    /// <summary>
+    /// What is known of a place: its facts, and for a `let` that cannot change, the range of the value it was made from, worked out again
+    /// from what is known of its inputs now. After `a % b < 0` gives `b >= 2`, a `let q = a / b` made before is known as `a / b` with
+    /// `b >= 2`, as it would be written there. Each range only ever meets another, so it never widens.
+    /// </summary>
+    Range Rederived(Place p, int depth = 0) {
+        var known = flow.Of(p);
+        return depth < 6 && FactsPlant.Value != 4 && p is { Leaf: 0, Lane: < 0, Count: 1 } && derived.TryGetValue(p.Root, out var made) ? known.Meet(Again(made, depth + 1)) : known;
+    }
+
+    Range Again(Expr e, int depth) => e.Type.Scalar is not { IsInt: true, IsVector: false } ? e.Range : e.Range.Meet(Unled(e) switch {
+        Read { Place: var p } when p.Root is { Mutable: false, Kind: VariableKind.Local or VariableKind.Parameter } => Rederived(p, depth),
+        Cast { Op: ConvertOp.Convert, A: var a } when a.Type.Scalar is { IsInt: true, IsVector: false } => Again(a, depth),
+        Operate { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem } o => Range.Arith(o.Op, Again(o.A, depth), Again(o.B, depth)),
+        _ => e.Range,
+    });
+
     /// <summary>Narrows tracked value ranges and difference constraints from a boolean condition.</summary>
     void Narrow(Expr condition, bool truth) {
         switch (condition) {
@@ -2495,6 +2516,11 @@ public sealed partial class Checker {
             Refine(inner, r);
         } else if (e is Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Proved, Op: Arith.Add or Arith.Sub, B: Literal { Range.Low: var by } } o && !r.IsEmpty) {
             Refine(o.A, o.Op == Arith.Add ? new(r.Low - by, r.High - by) : new(r.Low + by, r.High + by));
+        } else if (Unled(e) is Operate { Op: Arith.Rem, Mode: Mode.Proved, A: var n, B: var d } && FactsPlant.Value != 5 && !r.IsEmpty && (r.Low.Sign > 0 || r.High.Sign < 0)) {
+            // A remainder other than zero is less in size than its divisor, so the divisor is at least 2 in size, and it has the dividend's sign.
+            Nonzero(d);
+            if (r.High.Sign < 0) Refine(n, new(Range.Any.Low, -1));
+            if (r.Low.Sign > 0) Refine(n, new(1, Range.Any.High));
         } else if (e is Apply { Op: UnaryOp.Abs, A: var of } && r.High.Sign >= 0) {
             Refine(of, new(-r.High, r.High));
         } else if (e is Operate { Op: Arith.Sub, Mode: Mode.Proved, A: var a, B: var b } && !r.IsEmpty && (Linear(a) ?? (TermOf(a) is { } i ? (i, 0) : null)) is var (x, plus) && (Linear(b) ?? (TermOf(b) is { } j ? (j, 0) : null)) is var (y, more)) {
@@ -2503,7 +2529,17 @@ public sealed partial class Checker {
         }
     }
 
+    /// <summary>Learns that a divisor leaves a remainder other than zero: it is at least 2 in size.</summary>
+    void Nonzero(Expr d) {
+        if (d.Range.Low.Sign >= 0) Refine(d, new(2, Range.Any.High));
+        else if (d.Range.High.Sign <= 0) Refine(d, new(Range.Any.Low, -2));
+    }
+
     void Exclude(Expr e, Range r) {
+        if (r.Low == 0 && r.High == 0 && Unled(e) is Operate { Op: Arith.Rem, Mode: Mode.Proved, B: var d } && FactsPlant.Value != 5) {
+            Nonzero(d);
+            return;
+        }
         if (r.Low != r.High || Named(e) is not { } p) {
             return;
         }
