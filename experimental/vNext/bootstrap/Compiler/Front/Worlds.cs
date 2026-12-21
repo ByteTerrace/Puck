@@ -334,7 +334,7 @@ public sealed partial class WorldChecker {
             if (!sources.Contains(value.Text)) {
                 var near = Nearest.To(value.Text, sources) ?? sources.FirstOrDefault();
                 if (near is null) {
-                    Error("W003", value.Span, new($"Unknown seat or port `{value.Text}` in this world") { Help = "Declare a `seat` or `port` with this name before binding it." }, Stand(Span.At(i.Span.Start), $"seat {(Parser.Reserved.Contains(value.Text) || value.Kind != SyntaxKind.Name ? "pad" : value.Text)}\n  "));
+                    Error("W003", value.Span, new($"Unknown seat or port `{value.Text}` in this world") { Help = "Declare a `seat` or `port` with this name before binding it." }, Stand(Span.At(i.Span.Start), $"seat {(Tokens.Reserved.Contains(value.Text) || value.Kind != SyntaxKind.Name ? "pad" : value.Text)}\n  "));
                 } else {
                     Error("W003", value.Span, new($"Unknown seat or port `{value.Text}` in this world") { Help = $"Did you mean `{near}`?" }, Replace(value.Span, near));
                 }

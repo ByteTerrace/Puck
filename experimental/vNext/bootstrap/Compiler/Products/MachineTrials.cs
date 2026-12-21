@@ -199,8 +199,8 @@ sealed unsafe class MachineTrials {
                     default: return (finished, started, at, how);
                 }
             }
-        } catch (Exception e) when (e is IOException or InvalidOperationException) {
-            // The child ended while it was written to or looked at.
+        } catch (Exception e) when (e is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) {
+            // The child ended while it was written to or looked at. Linux says Win32Exception until .NET has heard of the end.
         }
         return (finished, started, at, how);
     }
