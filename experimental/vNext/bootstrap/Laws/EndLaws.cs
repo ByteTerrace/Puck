@@ -72,7 +72,8 @@ public static unsafe class EndLaws {
         Plants.Now = Plants.Unasked;
         string? forgot;
         try {
-            forgot = Apart(Compiled().Modules["Forms"]);
+            var made = Compiled().Modules;
+            forgot = Apart(made["Forms"], made);
         } finally {
             Plants.Now = null;
         }
@@ -134,17 +135,22 @@ public static unsafe class EndLaws {
         var session = new Session();
         var worlds = Directory.GetDirectories(Path.Combine(Paths.Root, "worlds")).SelectMany(d => session.Compile(MappedModules.Sources(Path.Combine("worlds", Path.GetFileName(d))), false).Modules.Values).ToList();
         var modules = MappedModules.Node.Value.Modules.Values.Concat(worlds).Append(Compiled().Modules["Forms"]).DistinctBy(m => m.Image).ToList();
-        var wrong = modules.AsParallel().Select(Apart).OfType<string>().ToList();
+        // The build cache keeps PIR as text, so what the text loses is lost in the next process.
+        var lost = modules.FirstOrDefault(m => Printer.Print(m.Pir!) is var text && Printer.Print(Pir.Parser.Parse(text)) != text);
+        Assert.True(lost is null, $"the PIR of `{lost?.Name}` reads back from its text as another one");
+        var named = modules.GroupBy(m => m.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var wrong = modules.AsParallel().Select(m => Apart(m, named)).OfType<string>().ToList();
         Assert.True(wrong.Count == 0, string.Join('\n', wrong.Take(5)));
         var two = modules.Where(m => m.UpperImage != m.Image).Select(m => m.Name).Order(StringComparer.Ordinal).ToList();
-        Assert.True(two.Contains("Drift") && two.Contains("Forms") && !two.Contains("Scheduler"), $"modules with an image of their own for ISA 2: {string.Join(", ", two)}");
+        Assert.True(two.Contains("Drift") && two.Contains("Forms") && !two.Contains("Vectors"), $"modules with an image of their own for ISA 2: {string.Join(", ", two)}");
         Console.WriteLine($"x86/ends: {modules.Count} modules hold what a build for each target alone makes; {string.Join(", ", two)} have two images");
     }
 
-    static string? Apart(ModuleProduct m) {
-        var pir = m.Pir!;
-        string[] roots = [.. pir.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu).Select(f => f.Name)];
+    static string? Apart(ModuleProduct m, IReadOnlyDictionary<string, ModuleProduct> all) {
+        // What takes behaviour has no code of its own, and a version of it is made where the bodies are linked.
+        string[] roots = [.. m.Pir!.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu && !f.IsOpen && m.Roots.Contains(f.Name)).Select(f => f.Name)];
         if (roots.Length == 0) return null;
+        var pir = Bodies.Linked(m.Pir, roots, n => all.GetValueOrDefault(n) is { Travels: true } p ? p.Pir : null);
         var both = Linker.Both(pir, roots, new Stages());
         foreach (var (tier, code) in new[] { (Tier.Low, both.Low), (Tier.Upper, both.Upper) }) {
             var alone = Linker.Compile(pir, roots, false, tier: tier);

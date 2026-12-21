@@ -218,7 +218,7 @@ mapped binding is unmapped.
 
 ## 8. A loop on several cores
 
-An image whose code has a [`split`](pir.md#38-steps-on-several-cores) asks for the stub's function in a PKM kind-4 slot
+An image whose code has a [`split`](pir.md#39-steps-on-several-cores) asks for the stub's function in a PKM kind-4 slot
 ([image §2](image.md#2-layout-of-the-file)): `fn(ptr,u32,u32,u32,ptr)->u32` takes the context, the first step, the step after the last, the steps in a range
 and the function that runs a range. It returns the first step that left the loop, or the step after the last. The function of a range
 is `fn(ptr,u32,u32,u32)->u32` and takes the context, its first step, the step after its last and its place, 0 to 15.

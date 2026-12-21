@@ -192,6 +192,17 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case Deposit d:
                 Set(d.Result, [d.Extracts ? Int.Extract(d.Result.Type.Kind, V(d.Bits)[0], V(d.Mask)[0]) : Int.Deposit(d.Result.Type.Kind, V(d.Bits)[0], V(d.Mask)[0])]);
                 break;
+            case Ternary t: {
+                var (a, b, c) = (V(t.A), V(t.B), V(t.C));
+                Set(t.Result, [.. Enumerable.Range(0, t.Result.Type.Lanes).Select(k => Int.Ternary(t.Result.Type.Kind, t.Table, a[a.Length == 1 ? 0 : k], b[b.Length == 1 ? 0 : k], c[c.Length == 1 ? 0 : k]))]);
+                break;
+            }
+            case MatchLanes m:
+                Set(m.Result, [.. V(m.A).Zip(V(m.B), (a, b) => a == b ? 255 : BigInteger.Zero)]);
+                break;
+            case BlendLanes b:
+                Set(b.Result, [.. V(b.Mask).Zip(V(b.A), V(b.B)).Select(x => x.First == 255 ? x.Second : x.First.IsZero ? x.Third : throw new Refusal("PIR07", "A lane of a mask has some bits set and some not"))]);
+                break;
             case Checksum c:
                 Set(c.Result, [Int.Crc32(V(c.State)[0], V(c.Word)[0])]);
                 break;

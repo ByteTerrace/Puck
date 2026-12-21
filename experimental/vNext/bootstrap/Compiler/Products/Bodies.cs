@@ -91,7 +91,7 @@ public static class Bodies {
     }
 
     /// <summary>Links items reachable from <paramref name="roots"/> together with imported modules returned by <paramref name="find"/>; includes shader stages when <paramref name="stages"/> is true.</summary>
-    public static Module Linked(Module m, IReadOnlyList<string> roots, Func<string, Module?> find, bool stages = false) {
+    public static Module Linked(Module m, IReadOnlyList<string> roots, Func<string, Module?> find, bool stages = false, Action<Function, Function?>? origin = null) {
         m = Ordered(m, roots);
         var others = new Dictionary<string, Module>(StringComparer.Ordinal);
         void Include(Module caller) {
@@ -104,6 +104,6 @@ public static class Bodies {
         }
         Include(m);
         var whole = others.Count == 0 ? m : X64.Linker.Merge([m, .. others.Values], stages);
-        return Versions.Made(whole) is var made && (made != whole || others.Count > 0) ? Ordered(made, roots) : m;
+        return Versions.Made(whole, origin) is var made && (made != whole || others.Count > 0) ? Ordered(made, roots) : m;
     }
 }

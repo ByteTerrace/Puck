@@ -3,12 +3,17 @@ using Puck.Formats;
 
 namespace Puck.Pir;
 
-/// <summary>Represents a PIR scalar or vector (2–4 lanes) type. <c>ptr</c> is a CPU address valid only in simulation, present, and node code.</summary>
+/// <summary>Represents a PIR scalar or vector (2–4 lanes, or the 32 of <c>u8x32</c>, which only a pass of the back end makes) type. <c>ptr</c> is a CPU address valid only in simulation, present, and node code.</summary>
 public sealed record PType(Kind Kind, int Lanes = 1) {
     public bool IsVector => Lanes > 1;
     public PType Element => this with { Lanes = 1 };
     public static PType Of(Kind k) => new(k);
     public static PType Vec(Kind k, int n) => new(k, n);
+    /// <summary>The type that a function leaves open as the <paramref name="at"/>-th <see cref="AnyType"/> among its <see cref="Function.Takes"/>.</summary>
+    public static PType Open(int at) => new(Kind.Open) { At = at };
+    public bool IsOpen => Kind == Kind.Open;
+    /// <summary>Gets which type of the function an open one is, else 0.</summary>
+    public int At { get; init; }
     public static readonly PType Bool = new(Kind.Bool), I32 = new(Kind.I32), U32 = new(Kind.U32), Float32 = new(Kind.Float32), Ptr = new(Kind.Ptr), Fixed64 = new(Kind.Fixed64);
 
     public bool IsFloat => Kind.IsFloat;
@@ -21,7 +26,7 @@ public sealed record PType(Kind Kind, int Lanes = 1) {
     /// <summary>Gets the width of one scalar lane, in bits.</summary>
     public int Width => Kind.Size * 8;
 
-    public override string ToString() => Lanes == 1 ? Kind.Name : $"{Kind.Name}x{Lanes}";
+    public override string ToString() => IsOpen ? $"{Kind.Name}{At}" : Lanes == 1 ? Kind.Name : $"{Kind.Name}x{Lanes}";
 }
 
 /// <summary>Represents an SSA value identified by name (without <c>%</c>) and type.</summary>
@@ -108,6 +113,38 @@ public sealed record MultiplyWide(Value Result, Value A, Value B, bool Carryless
 public sealed record Deposit(Value Result, Value Bits, Value Mask, bool Extracts = false) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [Bits, Mask];
+}
+
+/// <summary>
+/// Any bitwise function of three vectors, given by its table: a result bit is bit <c>4a + 2b + c</c> of <see cref="Table"/> for the bits <c>a</c>,
+/// <c>b</c> and <c>c</c> at its place (x86 <c>vpternlog</c>). An operand that is a scalar stands for all lanes.
+/// </summary>
+/// <remarks>Only the back end makes one, in code for ISA 2, so no text of a module holds it.</remarks>
+public sealed record Ternary(Value Result, byte Table, Value A, Value B, Value C) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [A, B, C];
+
+    /// <summary>The table of the same function with its first operand and its second or third exchanged.</summary>
+    public static byte Exchanged(byte table, bool third) {
+        var other = 0;
+        for (var i = 0; i < 8; i++) {
+            var to = third ? i & 2 | (i & 1) << 2 | i >> 2 : i & 1 | (i & 2) << 1 | (i & 4) >> 1;
+            other |= (table >> i & 1) << to;
+        }
+        return (byte)other;
+    }
+}
+
+/// <summary>Whether two <c>u8x32</c> are the same, lane by lane: every bit of the lane set, or none.</summary>
+public sealed record MatchLanes(Value Result, Value A, Value B) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [A, B];
+}
+
+/// <summary>Takes each lane of <c>A</c> where every bit of the mask's lane is set, and of <c>B</c> where none is.</summary>
+public sealed record BlendLanes(Value Result, Value Mask, Value A, Value B) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [Mask, A, B];
 }
 
 /// <summary>Updates CRC-32C state <see cref="State"/> (<c>u32</c>) with 8 little-endian bytes from <see cref="Word"/> (<c>u64</c>).</summary>
@@ -208,11 +245,15 @@ public sealed record Insert(Value Result, Value Vector, int Lane, Value Part) : 
 
 /// <summary>Loads a little-endian value from CPU memory at <c>Address + Offset</c>.</summary>
 public sealed record Load(Value Result, Value Address, int Offset) : Instr {
+    /// <summary>Gets what comes on top of the offset once the types left open are known.</summary>
+    public Seq<Distance> Past { get; init; } = [];
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [Address];
 }
 
 public sealed record Store(Value Stored, Value Address, int Offset) : Instr {
+    /// <summary>Gets what comes on top of the offset once the types left open are known.</summary>
+    public Seq<Distance> Past { get; init; } = [];
     public override IEnumerable<Value> Uses => [Stored, Address];
 }
 
@@ -253,6 +294,8 @@ public sealed record Xcr0(Value Result) : Instr {
 
 /// <summary>Adds constant byte offset <see cref="Bytes"/> to <see cref="Address"/>.</summary>
 public sealed record Offset(Value Result, Value Address, int Bytes) : Instr {
+    /// <summary>Gets what comes on top of the bytes once the types left open are known.</summary>
+    public Seq<Distance> Past { get; init; } = [];
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [Address];
 }
@@ -290,6 +333,8 @@ public abstract record Opening(string Name) {
 }
 /// <summary>A function that the body calls.</summary>
 public sealed record Behaviour(string Name, Seq<PType> Params, Seq<PType> Results) : Opening(Name);
+/// <summary>A type whose values the body only moves and compares, as <see cref="PType.Open"/> with its place among these.</summary>
+public sealed record AnyType(string Name) : Opening(Name);
 
 /// <summary>What a call hands over for one <see cref="Opening"/> of its callee.</summary>
 public abstract record Filler {
@@ -301,6 +346,14 @@ public abstract record Filler {
     public sealed record Function(string Name) : Filler {
         public override IEnumerable<string> Symbols => [Name];
         public override Filler Renamed(Func<string, string> name) => new Function(name(Name));
+        public override string ToString() => $"call @{Name}";
+    }
+
+    /// <summary>A type for an <see cref="AnyType"/>, which can hold types that the caller leaves open itself.</summary>
+    public sealed record Type(Shape Shape) : Filler {
+        public override IEnumerable<string> Symbols => [];
+        public override Filler Renamed(Func<string, string> name) => this;
+        public override string ToString() => $"type {Shape}";
     }
 }
 
@@ -403,6 +456,8 @@ public sealed record Stack(Value Result, int Bytes, Value? Used = null) : Instr 
 
 /// <summary>Computes <c>Address + Count * Stride</c> modulo <c>2^64</c>.</summary>
 public sealed record Indexed(Value Result, Value Address, Value Count, int Stride) : Instr {
+    /// <summary>Gets the element whose size the stride will be once the types left open are known, or <see langword="null"/>.</summary>
+    public Shape? Of { get; init; }
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [Address, Count];
 }
@@ -435,8 +490,12 @@ public sealed record Function(
     public Seq<Opening> Takes { get; init; } = [];
     /// <summary>Gets whether this function leaves anything open, of whatever kind.</summary>
     public bool IsOpen => Takes.Count > 0;
+    /// <summary>Gets how many types it leaves open.</summary>
+    public int Types => Takes.Count(t => t is AnyType);
     /// <summary>Gets the blocks written in this function, until they stand beside it in their module.</summary>
     public Seq<Function> Blocks { get; init; } = Seq<Function>.Empty;
+    /// <summary>Gets the bytes that can be read through each parameter for the whole call, 0 where it is no pointer or nothing says how many. Empty is 0 for each.</summary>
+    public Seq<int> Holds { get; init; } = Seq<int>.Empty;
 }
 
 /// <summary>Defines a read-only table of bit patterns, one per element, placed in the image's <c>const</c> section.</summary>

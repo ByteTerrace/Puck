@@ -145,7 +145,7 @@ Modules are checked and lowered in the order of their imports. The machine code,
 
 **Both targets.** Every build, a save's too, makes each module for ISA 1 and for ISA 2 ([targets](abi.md#1-the-puck-abi)).
 Checking, lowering and inlining are done once. The passes over a function's PIR then [ask the target](../bootstrap/Compiler/X64/Tier.cs)
-where it matters: whether `pdep` and `pext` pay, and how many bytes a vector may have. A function that did not ask is made once and serves both. One that asked is made for both side by side.
+where it matters: whether `pdep` and `pext` pay, whether one instruction does [three inputs of vector logic](pir.md#35-integers-of-128-bits-and-longer-ones), and how many bytes a vector may have. A function that did not ask is made once and serves both. One that asked is made for both side by side.
 Where the two images have the same bytes, the plan lists only the one for ISA 1. So a plan, its hash and every hash made from it say
 nothing about the machine that composed it, and a save goes on at any machine. The [launcher chooses](abi.md#1-the-puck-abi) for each
 processor, and nothing in state, input or a recording says what it chose. Reference data for prices and call records is that of ISA 1.
@@ -267,14 +267,14 @@ Use the running plan’s schedule for each tick, including replay.
 4. In schedule order call `begin(self, env)` for the module instances named by §6
    at tick 1 or on a successful switch. Decide the questions of the input. Then call
    each available `tick(self, env)` in schedule order. The schedule follows world
-   declaration order.
+   declaration order. A `tick` goes on with the module's [scripts](lang.md#scripts) that are due after its block.
 5. [Number](input.md#asking-for-a-function) the new questions. Hash the arena and extend the chain with the plan that ran and the sealed input.
 6. Publish the current present half with the previous half (`layout.md` §10).
 
 ### Loops on several cores
 
 One thread runs the schedule. Within a `tick`, a loop whose steps are free of each other runs in ranges on several cores
-([PIR §3.8](pir.md#38-steps-on-several-cores), [ABI §8](abi.md#8-a-loop-on-several-cores)). An author writes nothing for it. The state after the tick is the same
+([PIR §3.9](pir.md#39-steps-on-several-cores), [ABI §8](abi.md#8-a-loop-on-several-cores)). An author writes nothing for it. The state after the tick is the same
 bit for bit, whatever the number of cores.
 
 - **Free** means that a step reads what was there before the loop or what it wrote itself, and never what another step wrote. A value that goes from step to step
@@ -313,7 +313,7 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 10 `put` | `u32 to, u32 length, bytes` | writes the bytes into the new arena |
 | 11 `repeat` | `u32 count, u32 from_stride, u32 to_stride, u32 ops, u32 living` | runs the next `ops` ops `count` times, each a stride further in both arenas. Unless `living` is `0xFFFFFFFF`, it is where the old arena has the occupancy of a pool, and only live slots take part. None of them is a `repeat`, and no `unless` skips past its end |
 | 12 `hold` | `u32 to, u32 count, u8 size, u8 flags (1 signed, 2 integer), u8 kind, u8 0, bytes[size] low, bytes[size] high, str path, str range` | clamps `count` new values to `low..=high` |
-| 13 `gone` | `u32 from, u32 count, u32 kept, str path, u32 length, bytes` | counts discarded elements differing from their initial `bytes`, without writing |
+| 13 `gone` | `u32 from, u32 count, u32 kept, str path, u32 length, bytes` | counts discarded elements differing from their initial `bytes`, without writing. `kept` is 0 for a script that stops |
 
 Opcode 6 is unused. Only `puckc run` emits `hold` and `gone`. After a switch, log each path
 with clamped values or discarded nondefault elements. `puck-channel release`

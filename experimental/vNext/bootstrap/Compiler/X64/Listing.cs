@@ -5,9 +5,9 @@ namespace Puck.Compiler.X64;
 /// <summary>
 /// Prints an emitted instruction in Intel syntax, with the names and operand order that llvm-objdump uses. The forms are those of
 /// <see cref="Families"/> and of the table below, as <see cref="Instruction.Read"/> decodes them: each line is map, opcode, prefix, REX.W or
-/// VEX.W, VEX (0 none, 1 a 128-bit or scalar form, 2 a 256-bit one), memory, the ModR/M reg field where it names the operation (`*` where it
+/// VEX.W, VEX (0 none, 1 a 128-bit or scalar form, 2 a 256-bit one, and 3, 4 and 5 for EVEX with 128, 256 and 512 bits), memory, the ModR/M reg field where it names the operation (`*` where it
 /// names a register), the mnemonic, and the operands. An operand is `r`, `m` or `v` (the reg, r/m and VEX.vvvv fields) with its width (1, 2, 4
-/// or 8 bytes, `x` an xmm and `y` a ymm register), a memory operand with its size, `i` the immediate, `t` a jump or call target, or `=` and a
+/// or 8 bytes, `x` an xmm, `y` a ymm and `z` a zmm register), a memory operand with its size, `i` the immediate, `u` one byte of it without a sign, `t` a jump or call target, or `=` and a
 /// register the form always uses.
 /// </summary>
 /// <remarks>
@@ -112,7 +112,7 @@ public static class Listing {
     }
 
     static Form? Find(Instruction i) {
-        var length = !i.Vex ? 0 : i.Size == 32 ? 2 : 1;
+        var length = i.Evex ? i.Size switch { 16 => 3, 32 => 4, _ => 5 } : !i.Vex ? 0 : i.Size == 32 ? 2 : 1;
         return Forms.TryGetValue((i.Map, i.Opcode, i.Prefix, i.Wide, length, i.Memory, i.Reg & 7), out var f) || Forms.TryGetValue((i.Map, i.Opcode, i.Prefix, i.Wide, length, i.Memory, -1), out f) ? f : null;
     }
 
@@ -125,6 +125,7 @@ public static class Listing {
     static string Register(int n, char width) => width switch {
         'x' => $"xmm{n}",
         'y' => $"ymm{n}",
+        'z' => $"zmm{n}",
         _ when n >= 8 => $"r{n}{width switch { '1' => "b", '2' => "w", '4' => "d", _ => "" }}",
         '1' => Bytes[n],
         '2' => Halves[n],
@@ -150,6 +151,7 @@ public static class Listing {
         string Operand(string s) {
             if (s.StartsWith('=')) return s[1..];
             if (s == "i") return Number(i.Immediate, i.Size);
+            if (s == "u") return $"{(byte)i.Immediate}";
             if (s == "t") return named?.Invoke(i) ?? Offset(i.Target - origin);
             if (s == "m" || s.EndsWith(" m", StringComparison.Ordinal)) {
                 var size = s.Length > 1 ? s[..^2] + " ptr " : "";
@@ -210,6 +212,7 @@ public static class Listing {
         1 70 66 0 2 0 *|vpshufd|ry, my, i
         1 73 66 0 2 0 2|vpsrlq|vy, my, i
         1 73 66 0 2 0 6|vpsllq|vy, my, i
+        1 74 66 0 2 0 *|vpcmpeqb|ry, vy, my
         1 76 66 0 0 0 *|pcmpeqd|rx, mx
         1 77 00 0 0 0 *|vzeroupper|
         1 7E 66 0 0 0 *|movd|m4, rx
@@ -224,6 +227,10 @@ public static class Listing {
         1 C6 00 0 0 0 *|shufps|rx, mx, i
         1 C6 00 0 1 0 *|vshufps|rx, vx, mx, i
         1 D4 66 0 2 0 *|vpaddq|ry, vy, my
+        1 D8 66 0 2 0 *|vpsubusb|ry, vy, my
+        1 DA 66 0 2 0 *|vpminub|ry, vy, my
+        1 DC 66 0 2 0 *|vpaddusb|ry, vy, my
+        1 DE 66 0 2 0 *|vpmaxub|ry, vy, my
         1 DB 66 0 0 0 *|pand|rx, mx
         1 DB 66 0 2 0 *|vpand|ry, vy, my
         1 EB 66 0 0 0 *|por|rx, mx
@@ -231,6 +238,8 @@ public static class Listing {
         1 EF 66 0 0 0 *|pxor|rx, mx
         1 EF 66 0 2 0 *|vpxor|ry, vy, my
         1 F4 66 0 2 0 *|vpmuludq|ry, vy, my
+        1 F8 66 0 2 0 *|vpsubb|ry, vy, my
+        1 FC 66 0 2 0 *|vpaddb|ry, vy, my
         1 FA 66 0 0 0 *|psubd|rx, mx
         1 FE 66 0 0 0 *|paddd|rx, mx
         2 00 66 0 0 0 *|pshufb|rx, mx
@@ -239,6 +248,7 @@ public static class Listing {
         2 3F 66 0 0 0 *|pmaxud|rx, mx
         2 40 66 0 0 0 *|pmulld|rx, mx
         2 59 66 0 2 0 *|vpbroadcastq|ry, mx
+        2 78 66 0 2 0 *|vpbroadcastb|ry, mx
         2 CB 00 0 0 0 *|sha256rnds2|rx, mx, =xmm0
         2 CC 00 0 0 0 *|sha256msg1|rx, mx
         2 CD 00 0 0 0 *|sha256msg2|rx, mx
@@ -272,8 +282,24 @@ public static class Listing {
         3 22 66 0 1 0 *|vpinsrd|rx, vx, m4, i
         3 22 66 1 0 0 *|pinsrq|rx, m8, i
         3 22 66 1 1 0 *|vpinsrq|rx, vx, m8, i
+        1 6F 66 1 5 0 *|vmovdqa64|rz, mz
+        1 6F F3 1 5 1 *|vmovdqu64|rz, zmmword m
+        1 7F F3 1 5 1 *|vmovdqu64|zmmword m, rz
+        3 25 66 0 3 0 *|vpternlogd|rx, vx, mx, u
+        3 25 66 0 3 1 *|vpternlogd|rx, vx, xmmword m, u
+        3 25 66 0 4 0 *|vpternlogd|ry, vy, my, u
+        3 25 66 0 4 1 *|vpternlogd|ry, vy, ymmword m, u
+        3 25 66 0 5 0 *|vpternlogd|rz, vz, mz, u
+        3 25 66 0 5 1 *|vpternlogd|rz, vz, zmmword m, u
+        3 25 66 1 3 0 *|vpternlogq|rx, vx, mx, u
+        3 25 66 1 3 1 *|vpternlogq|rx, vx, xmmword m, u
+        3 25 66 1 4 0 *|vpternlogq|ry, vy, my, u
+        3 25 66 1 4 1 *|vpternlogq|ry, vy, ymmword m, u
+        3 25 66 1 5 0 *|vpternlogq|rz, vz, mz, u
+        3 25 66 1 5 1 *|vpternlogq|rz, vz, zmmword m, u
         3 38 66 0 2 0 *|vinserti128|ry, vy, mx, i
         3 39 66 0 2 0 *|vextracti128|mx, ry, i
+        3 4C 66 0 2 0 *|vpblendvb|ry, vy, my, i
         3 44 66 0 0 0 *|pclmulqdq|rx, mx, i
         3 F0 F2 0 1 0 *|rorx|r4, m4, i
         3 F0 F2 1 1 0 *|rorx|r8, m8, i

@@ -33,6 +33,7 @@ to select laws or groups, and `--require gpu/` to require a device.
 | What an `every` or `example` would miss | `puckc plant <path>`, which is no law |
 | Checker diagnostics and fixes | `front/refused` and `front/explained` |
 | A rule that gives or narrows a range | `front/ranges-hold` and `front/ranges-plants` |
+| Functions and structs that leave a type open (`where T in any`) | `front/any-type` and `front/any-type-plants` |
 | Copying saves and recovering a damaged record | `stub/copies-record` and `stub/record-every-byte` |
 | Build keys and what each function [relies on](spec/plan.md#what-a-function-relies-on) | `build/relied` and `build/callee-edits` |
 | What a session keeps of each [function](spec/plan.md#pieces-of-a-function) between builds | `build/one-function` and `front/one-declaration` |

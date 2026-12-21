@@ -139,3 +139,5 @@ And `front/one-declaration`: an edit of the callee's body renews the caller's ma
 I would decide: no `return`, `break` or `continue` out of a block (a library that can stop takes `-> bool`); a block's last value is its result; no views or references among a behaviour's parameters at first, so that none escapes the callee's `stack`; naming a function as the argument counts as a call of it, so that E004 still finds recursion.
 
 **From part 3:** how `Interface.cs` writes a parameter that is not a value.
+
+**This page ends** when its part is built; what is true then stands in `spec/`.

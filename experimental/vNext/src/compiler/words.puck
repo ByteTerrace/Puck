@@ -432,7 +432,7 @@ fn scan_lines(source: [u8], st: &State, values: &[u8], diags: &[Diag], val_start
         at = wrap(at + 1)
       }
       if starts_quotes(source = source, at = at) {
-        let margin = at - line else 0
+        let margin = at - line
         var from = first
         while from <= line bound Views.most {
           let nl = find_newline(source = source, from = from)

@@ -10,6 +10,7 @@ public static class Literals {
     public static string Print(PType t, UInt128 bits) => t.Kind switch {
         Kind.Bool => bits != 0 ? "true" : "false",
         Kind.Ptr => "null",
+        Kind.Open => "0",  // The only value of a type left open that can be written.
         Kind.Unit64 or Kind.Fixed64 => Formats.Fixed.Shortest(t.Kind, (long)bits),
         Kind.Fixed32 => Formats.Fixed.Shortest(Kind.Fixed32, (int)bits),
         Kind.Float32 => Float(BitConverter.Int32BitsToSingle((int)bits)),
@@ -39,6 +40,8 @@ public static class Literals {
         switch (t.Kind) {
             case Kind.Bool:
                 return text == "true" ? UInt128.One : text == "false" ? UInt128.Zero : null;
+            case Kind.Open:
+                return text == "0" ? UInt128.Zero : null;
             case Kind.Ptr:
                 return text == "null" ? UInt128.Zero : null;  // Only pointer literal permitted in PIR text.
             case Kind.Unit64 or Kind.Fixed64 or Kind.Fixed32:
@@ -105,6 +108,9 @@ public static class Printer {
                 sb.Append(", ");
             }
             sb.Append(f.Params[i]).Append(": ").Append(f.Params[i].Type);
+            if (f.Holds.Count > 0 && f.Holds[i] > 0) {
+                sb.Append(' ').Append(f.Holds[i]);
+            }
             if (f.ParamBindings[i] is { } b) {
                 sb.Append(' ').Append(b);
             }
@@ -135,6 +141,7 @@ public static class Printer {
         for (var i = 0; i < f.Takes.Count; i++) {
             sb.Append(i == 0 ? " takes " : ", ").Append(f.Takes[i] switch {
                 Behaviour b => $"call @{b.Name}({string.Join(", ", b.Params)}) -> ({string.Join(", ", b.Results)})",
+                AnyType t => $"type @{t.Name}",
                 var other => throw new InvalidOperationException($"No text for `{other.GetType().Name}`"),
             });
         }
@@ -150,6 +157,7 @@ public static class Printer {
     }
 
     static string Names(IEnumerable<Value> vs) => string.Join(", ", vs);
+    static string Past(Seq<Distance> steps) => string.Concat(steps.Select(s => $" past {s}"));
     static string Lower(Enum e) => e.ToString().ToLowerInvariant();
 
     static void Instr(StringBuilder sb, Instr instr, int depth) {
@@ -169,6 +177,15 @@ public static class Printer {
                 break;
             case Deposit d:
                 sb.Append(d.Result).Append(d.Extracts ? " = bits.extract " : " = bits.deposit ").Append(d.Bits).Append(", ").Append(d.Mask);
+                break;
+            case Ternary t:
+                sb.Append(t.Result).Append(" = bits.table ").Append(t.Table).Append(", ").Append(t.A).Append(", ").Append(t.B).Append(", ").Append(t.C);
+                break;
+            case MatchLanes c:
+                sb.Append(c.Result).Append(" = lanes.eq ").Append(c.A).Append(", ").Append(c.B);
+                break;
+            case BlendLanes c:
+                sb.Append(c.Result).Append(" = lanes.blend ").Append(c.Mask).Append(", ").Append(c.A).Append(", ").Append(c.B);
                 break;
             case Checksum c:
                 sb.Append(c.Result).Append(" = crc32 ").Append(c.State).Append(", ").Append(c.Word);
@@ -217,17 +234,17 @@ public static class Printer {
                 sb.Append(x.Result).Append(" = insert ").Append(x.Vector).Append(", ").Append(x.Lane).Append(", ").Append(x.Part);
                 break;
             case Load l:
-                sb.Append(l.Result).Append(" = load ").Append(l.Result.Type).Append(", ").Append(l.Address).Append(" + ").Append(l.Offset);
+                sb.Append(l.Result).Append(" = load ").Append(l.Result.Type).Append(", ").Append(l.Address).Append(" + ").Append(l.Offset).Append(Past(l.Past));
                 break;
             case Store s:
-                sb.Append("store ").Append(s.Stored).Append(", ").Append(s.Address).Append(" + ").Append(s.Offset);
+                sb.Append("store ").Append(s.Stored).Append(", ").Append(s.Address).Append(" + ").Append(s.Offset).Append(Past(s.Past));
                 break;
             case Atomic a:
                 sb.Append(a.Result).Append(" = atomic.").Append(Atomic.Name(a.Op)).Append(' ').Append(a.Result.Type).Append(", ").Append(a.Address).Append(" + ").Append(a.Offset)
                     .Append(a.Expected is { } expected ? $", {expected}" : "").Append(", ").Append(a.Operand);
                 break;
             case Offset o:
-                sb.Append(o.Result).Append(" = offset ").Append(o.Address).Append(" + ").Append(o.Bytes);
+                sb.Append(o.Result).Append(" = offset ").Append(o.Address).Append(" + ").Append(o.Bytes).Append(Past(o.Past));
                 break;
             case PushLoad p:
                 sb.Append(p.Result).Append(" = push ").Append(p.Block).Append('.').Append(p.Member).Append(" : ").Append(p.Result.Type);
@@ -249,7 +266,7 @@ public static class Printer {
                 if (s.Used is { } used) sb.Append(", ").Append(used);
                 break;
             case Indexed x:
-                sb.Append(x.Result).Append(" = index ").Append(x.Address).Append(", ").Append(x.Count).Append(", ").Append(x.Stride);
+                sb.Append(x.Result).Append(" = index ").Append(x.Address).Append(", ").Append(x.Count).Append(", ").Append(x.Of is { } of ? $"of {of}" : $"{x.Stride}");
                 break;
             case CallPointer c:
                 if (c.Results.Count > 0) {
@@ -266,7 +283,7 @@ public static class Printer {
                 }
                 sb.Append("call @").Append(c.Callee).Append('(').Append(Names(c.Args)).Append(')');
                 if (c.Hands) {
-                    sb.Append(" with ").AppendJoin(", ", c.With.Select(w => w is Filler.Function f ? $"call @{f.Name}" : throw new InvalidOperationException($"No text for `{w.GetType().Name}`"))).Append(" carried(").Append(Names(c.Carried)).Append(") shared(").Append(Names(c.Shared)).Append(')');
+                    sb.Append(" with ").AppendJoin(", ", c.With).Append(" carried(").Append(Names(c.Carried)).Append(") shared(").Append(Names(c.Shared)).Append(')');
                 }
                 if (c.Results.Count > 0) {
                     sb.Append(" -> (").Append(string.Join(", ", c.Results.Select(r => r.Type))).Append(')');
