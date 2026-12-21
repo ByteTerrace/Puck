@@ -22,6 +22,8 @@ or no case has been written for it yet.
 
 ## No case yet
 
+- In a function over `where T in any` that returns `T?`, `return room[0] else none` is refused (`N001`). Bind it with `let` first.
+- `(at + 1) & mask` over `u64` adds with a carry into a second word, since `&` is exact. Write `wrap(at + 1) & mask`.
 - `c = Camp()` limits each member’s initial list to 256 elements.
 - A population in a struct with a type left open.
 - A table of texts that a module exports says its type: `export const keywords: [Keyword] = [...]`.
@@ -75,6 +77,7 @@ These need a plan before the edit, or a release, which a check of one program ha
 - On the baseline target `a & ~b` on `u64x4` takes three instructions.
 - On the upper target `(a & b) ^ c[0]` loads `c[0]` separately from `vpternlogq`.
 - `x ^ u64x4(18446744073709551615)` loads a constant from memory on both targets.
+- `(at + 1) & mask` over `u64` adds with a carry into a second word, since `&` is exact. Write `wrap(at + 1) & mask`.
 - Squaring `u128(abs(x))` still uses a wide product even for `x: i64 in -1000..1000`.
 - Editing one function of a module works out its large constant tables again: what the checker works out is kept in memory,
   not in the build cache.
