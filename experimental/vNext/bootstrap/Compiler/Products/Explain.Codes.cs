@@ -973,16 +973,16 @@ public static partial class Explain {
             module Slots
             fn slot(x: u32 in 0..8) -> u32 in 0..8 { return x }
             """),
-        new("R016", "An exact fixed-point formula needs more than 192 bits, or a decimal has more than nine digits after the point.",
+        new("R016", "An exact fixed-point formula needs more than 256 bits, or a decimal has more than nine digits after the point.",
             """
             module Power
-            fn fourth(x: fixed64) -> fixed64 { return x * x * x * x }
+            fn fifth(x: fixed64) -> fixed64 { return x * x * x * x * x }
             """,
             """
             module Power
-            fn fourth(x: fixed64) -> fixed64 {
+            fn fifth(x: fixed64) -> fixed64 {
               let square: fixed64 = x * x
-              return square * square
+              return square * square * x
             }
             """),
         new("R017", "Exact `==` or `!=` with a rounded fixed-point value may compare values between raw steps; round the formula once with a typed `let`.",

@@ -25,14 +25,14 @@ public static class Runner {
         new("abi/results", AbiResults.Results, seed => AbiResults.Run(seed, 30, 10)),
         new("x86/unbounded", UnboundedLaws.Kept),
         new("x86/faults", X64Faults.Faults),
-        new("x86/pure", PureLaws.Emission),
+        new("x86/pure", PureLaws.Emission, Within: 180),  // emits and prices every std function twice; pricing every dispatch slot made it 15 s alone, past 60 s beside the fast set in landings (12-20)
         new("x86/lengths", DecodeLaws.Lengths),
         new("x86/printed", PrintLaws.Printed, Within: 180),  // drives the assembler through every family member: 18 to 48 s in landings (12-20)
         new("x86/model", ModelLaws.Model),
         new("x86/products", ModelLaws.Products),
         new("x86/deposits", DepositLaws.Deposits, DepositLaws.Sample),
         new("x86/carries", CarryLaws.Chains),
-        new("x86/cores", CoreLaws.Rows),
+        new("x86/cores", CoreLaws.Rows, Within: 180),  // prices every row on both cores at every dispatch slot: 10 s alone, past 60 s beside the fast set in landings (12-20)
         new("build/callee-edits", EditLaws.Callees, Within: 180),
         new("build/relied", ReliedLaws.Kept),
         new("x86/programs", X64Programs.Programs, seed => X64Programs.Differ(40, seed), Within: 180),
