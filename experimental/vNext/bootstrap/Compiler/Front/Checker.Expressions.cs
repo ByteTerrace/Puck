@@ -3065,7 +3065,8 @@ public sealed partial class Checker {
             return e with { Range = p.Domain };
         }
         if (e is ShownStruct { Place: var seen }) {
-            return Same(seen.Type, want) && Fits(want) ? Whole(span, seen)
+            return seen.Home is not null ? Bad("T048", span, new("This member may be gone") { Help = "Unwrap it with `if let`, or add an `else` branch that exits." }, Stand(span, Zero(want)))
+                : Same(seen.Type, want) && Fits(want) ? Whole(span, seen)
                 : Bad("E007", span, new($"Cannot use `shown` struct `{seen.Type}` as a value here") {
                     Help = "Access its individual members instead.",
                 }, Stand(span, Zero(want)));

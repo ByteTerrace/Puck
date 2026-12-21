@@ -109,6 +109,9 @@ public sealed partial class Checker {
     /// <summary>Whether the member lives that <paramref name="id"/> names.</summary>
     Expr Lives(Syntax s, MemoryRead at, Ty.Population p, Expr id) => Once(id, name => Placing("lives", s, Occupancy(at, p, false), Generation(at, p, false), Part(name, p.Name.Members[0].Type, 0, 1, -1), Part(name, Ty.U32, 1, 1, -1)));
 
+    /// <summary>Whether a call adds a member. As a line of an example it says that there was room.</summary>
+    bool Adds(Syntax s) => s.Kind == SyntaxKind.Invoke && s.Nodes[0] is { Kind: SyntaxKind.Select } to && to.Token(TokenKind.Name) is { } name && to.TextOf(name) == "add" && PopulationAt(to.Nodes[0]) is not null;
+
     /// <summary>`flock.count`, or what the name of a population does not have.</summary>
     Expr CountOf(MemoryRead at, Ty.Population p, string name, Span span, Span all) => name == "count" ? Placing("count", current.Syntax, Occupancy(at, p, false)) with { Range = new(0, p.Count) }
         : Bad("N010", span, new($"A population has no `{name}`") {
@@ -134,7 +137,7 @@ public sealed partial class Checker {
             ends = true;
             var stride = new Ty.View(p.Element, false).Stride;
             var clear = Placing("clear", s, Occupancy(at, p, true), View(new Ty.View(Byte, true), Past(at.At, OffsetIn(p, 2)), Constant(Ty.U64, (long)p.Count * stride)), Constant(Ty.U64, stride));
-            return new Sequence(new Statement[] { new Do(clear) { Overwrites = p } }, Constant(Ty.U32, 0));
+            return new Sequence(new Statement[] { new Do(clear) { Overwrites = p } }, new Build(Ty.None, Seq<Expr>.Empty));
         }
         var given = Unwrapped(() => Fit(ArgumentsOf(s)[0].Value, name == "add" ? p.Element : p.Name));
         if (given.Type.IsUnknown) {
@@ -167,6 +170,32 @@ public sealed partial class Checker {
         var leave = Placing("leave", s, Occupancy(at, p, true), place, View(new Ty.View(Byte, true), MemberAt(at, p, place), Constant(Ty.U64, stride)));
         ends = true;
         return new Sequence(new Statement[] { first, ask, new Branch(there, new Statement[] { new Do(leave) { Overwrites = p } }, Seq<Statement>.Empty) }, there);
+    }
+
+    /// <summary>
+    /// A member of a population that a pass shows, after asking whether it lives. What moves is drawn between two ticks only if it was the same member in both.
+    /// </summary>
+    ShownPlace Met(ShownPlace place, Span span) {
+        const int shift = 5, low = 31;  // The bits are read as words of 32.
+        var (home, p) = (place.Home!, (Ty.Population)place.Home!.Type);
+        var index = place.Indices[^1].Index;
+        index = index.Type == Ty.U32 ? index : index is Literal known ? Constant(Ty.U32, known.Range.Low) : new Cast(Ty.U32, ConvertOp.Wrap, index) { Range = index.Range };
+        Sampled Word(int offset, Expr at, Moment when) {
+            var read = new Sampled(home.Field, home.Offset + offset, place.Indices.SkipLast(1).Append((at, 4)).ToArray(), PType.U32, Ty.U32, span) { Range = Range.Of(PType.U32), At = when };
+            drawn?.Samples.Add(read);
+            return read;
+        }
+        static Expr Of(Arith op, Expr a, long b, Range of) => new Operate(Ty.U32, op, Mode.Proved, a, Constant(Ty.U32, b)) { Range = of };
+        var taken = Word(0, Of(Arith.Shr, index, shift, new(0, p.Count >> shift)), place.At == Moment.Between ? Moment.Now : place.At);
+        var bit = new Operate(Ty.U32, Arith.Shr, Mode.Proved, taken, Of(Arith.And, index, low, new(0, low))) { Range = taken.Range };
+        Fail(new Comparison(Cmp.Ne, Of(Arith.And, bit, 1, new(0, 1)), Constant(Ty.U32, 0)));
+        if (place.At != Moment.Between) {
+            return place with { Home = null };
+        }
+        var ages = (int)OffsetIn(p, 1);
+        var (store, stayed) = Keep(new Comparison(Cmp.Eq, Word(ages, index, Moment.Now), Word(ages, index, Moment.Before)));
+        ahead!.Add(store);
+        return place with { Home = null, Stayed = stayed };
     }
 
     // ---- going over all of them

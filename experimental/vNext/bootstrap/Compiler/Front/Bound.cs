@@ -154,9 +154,13 @@ public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int
     public UInt128[][]? Rows { get; init; }
     /// <summary>World-supplied constant parameter, if applicable.</summary>
     public Variable? Number { get; init; }
+    /// <summary>The population that this is a member of, as long as nothing has asked whether it lives. Its place is the last index.</summary>
+    public ShownPlace? Home { get; init; }
+    /// <summary>Whether a member of a population is the one that stood here a tick before. Else nothing lies between the two ticks.</summary>
+    public Expr? Stayed { get; init; }
 }
 /// <summary>Placeholder for a sampled struct whose members are read individually when accessed.</summary>
-public sealed record ShownStruct(ShownPlace Place) : Expr(new Ty.Record(((Ty.Record)Place.Type).Name, [], ((Ty.Record)Place.Type).Home)) { public override bool Eager => false; }
+public sealed record ShownStruct(ShownPlace Place) : Expr(Place.Type is Ty.Record r ? new Ty.Record(r.Name, [], r.Home) : new Ty.Record($"{Place.Type}", [], "")) { public override bool Eager => false; }
 /// <summary>Shader floating-point intrinsic identified by its source name.</summary>
 public sealed record Shading(Ty Type, string Name, Seq<Expr> Args) : Expr(Type) { public override bool Eager => Args.All(a => a.Eager); }
 public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result) {

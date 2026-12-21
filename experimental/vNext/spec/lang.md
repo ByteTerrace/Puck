@@ -599,7 +599,7 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 | Form | Meaning |
 |---|---|
 | `flock.Id` | the type of a member's name: an ordinary value for fields, parameters, structs and answers within the module |
-| `flock.add(Sheep(mark = 1))` | `flock.Id?`, or `none` if there is no room |
+| `flock.add(Sheep(mark = 1))` | `flock.Id?`, or `none` if there is no room. A line of its own drops the answer, and in an `example` it says that there was room |
 | `flock.remove(id)` | whether it was there |
 | `flock.clear()` | removes all |
 | `flock.count` | how many there are |
@@ -610,6 +610,8 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 - A name is of one member for good. When that member is removed, the name leads to nobody, also when another takes its
   place. A name begins as nobody's, and it can be compared, stored and saved. `id.place` is below the
   size of the population, so that an array beside it needs no `else`: `beyond[id.place]`.
+- In a pass `if let sheep = shown(flock[n])` gives the member at place `n`, if one is there. What moves is drawn between two
+  ticks only while it is the same member.
 - A member is added at the lowest free place, and a loop goes in the order of places. It visits the members that lived
   when it began and still do when their turn comes. What the body adds is not visited.
 - A loop costs what the living cost, and a look at one word for each 64 places. A loop that adds members notes their names first.

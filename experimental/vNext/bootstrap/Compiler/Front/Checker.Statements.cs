@@ -556,7 +556,7 @@ public sealed partial class Checker {
         if (said.Kind == SyntaxKind.Invoke && (said.Nodes[0].Text is "store" or "tick" or "begin" || Quietly(said, null).Type == Ty.None)) {
             return CallStatement(s);
         }
-        var holds = Fit(said, Ty.Bool);
+        var holds = Adds(said) ? Arrived(said) ?? UnknownValue : Fit(said, Ty.Bool);
         Narrow(holds, true);
         // Payload enums have no single scalar representation to print in the failure report.
         if (holds is Comparison { Op: Cmp.Eq, A: { Exact: null, Type: not Ty.Enum { Holds: true } }, B.Exact: null } eq) {
@@ -834,6 +834,16 @@ public sealed partial class Checker {
         }
         var steps = new List<Statement>();
         place = Steady(place, ahead ?? steps);
+        if (place.Home is not null) {
+            asked = true;
+            if (failing is null || ahead is null) {
+                Error("T048", value.Span, new($"`{value.Text}` may be gone") {
+                    Help = "Use `if let`, or add an `else` branch that exits.",
+                }, StandAt(value.Span.End, $" else {{ return {Zero(current.Result)} }}"));
+                return null;
+            }
+            place = Met(place, value.Span);
+        }
         if (place.Type is Ty.Enum { Optional: true } perhaps) {
             asked = true;
             if (failing is null) {
