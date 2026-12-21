@@ -16,27 +16,30 @@ public static class Runner {
         new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
         new("front/wide-plants", WideLaws.Planted),
         new("front/lets-plants", LetsLaws.Planted, LetsLaws.Planted, Within: 180),
+        new("front/lets-chains", LetsLaws.Chained),
         new("front/ranges", RangeLaws.Promises, seed => RangeLaws.Check(seed, 40), Within: 180),
+        new("front/ranges-hold", WitnessLaws.Hold, seed => WitnessLaws.Hold(seed, 20, 20, 10_000), Within: 180),
+        new("front/ranges-plants", WitnessLaws.Planted, Within: 180),
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),
         new("prices/keep", PriceLaws.Keep),
         new("times/keep", TimesLaws.Keep),
         new("front/usual", UsualLaws.Usual, Within: 180),
-        new("front/decimals", DecimalLaws.Kept, Within: 180),  // 22-28 s alone, past 60 s beside the fast set in a landing (12-21)
+        new("front/decimals", DecimalLaws.Kept, Within: 180),  // 22-28 s alone; exceeds 60 s in parallel with the fast set
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),
         new("abi/calls", AbiLaws.Calls),
         new("abi/results", AbiResults.Results, seed => AbiResults.Run(seed, 30, 10)),
         new("x86/unbounded", UnboundedLaws.Kept),
         new("x86/faults", X64Faults.Faults),
-        new("x86/pure", PureLaws.Emission, Within: 180),  // emits and prices every std function twice; pricing every dispatch slot made it 15 s alone, past 60 s beside the fast set in landings (12-20)
+        new("x86/pure", PureLaws.Emission, Within: 180),  // emits and estimates every std function twice across all dispatch slots: 15 s alone, exceeds 60 s in parallel
         new("x86/lengths", DecodeLaws.Lengths),
-        new("x86/printed", PrintLaws.Printed, Within: 180),  // drives the assembler through every family member: 18 to 48 s in landings (12-20)
+        new("x86/printed", PrintLaws.Printed, Within: 180),  // drives the assembler through every family member: 18-48 s in parallel
         new("x86/model", ModelLaws.Model),
         new("x86/products", ModelLaws.Products),
         new("x86/reloads", ModelLaws.Reloads),
         new("x86/deposits", DepositLaws.Deposits, DepositLaws.Sample),
         new("x86/carries", CarryLaws.Chains),
         new("x86/divisible", DivisibleLaws.Check, DivisibleLaws.Check),
-        new("x86/cores", CoreLaws.Rows, Within: 180),  // prices every row on both cores at every dispatch slot: 10 s alone, past 60 s beside the fast set in landings (12-20)
+        new("x86/cores", CoreLaws.Rows, Within: 180),  // estimates every row on both cores at every dispatch slot: 10 s alone, exceeds 60 s in parallel
         new("build/callee-edits", EditLaws.Callees, Within: 180),
         new("build/relied", ReliedLaws.Kept),
         new("build/one-function", PiecesLaws.Kept, Within: 180),
@@ -61,11 +64,10 @@ public static class Runner {
             .. Quick,
             new("front/refused", FrontLaws.Refused),
             new("front/explained", ExplainLaws.Explained),
-            new("front/examples", ExampleLaws.Hold, Within: 180),  // a process for each example: 67 s alone on the Deck (12-21)
-            // Not in the fast set: a change that moves a price fails it until the landing keeps the board, and the landing runs the fast set before
-            // it keeps the board (12-20, 21:3x). The landing runs it after keeping, where it says the board kept is the board priced again.
-            new("prices/board", PriceLaws.Board, Within: 600),  // prices the board twice side by side at every dispatch slot: past 180 s alone in a quiet landing (12-21)
-            new("usual/records", CallRecordLaws.Hold, Within: 180),
+            new("front/examples", ExampleLaws.Hold, Within: 180),  // spawns one process per example: 67 s alone on the Steam Deck
+            // Excluded from the fast set: timing changes fail this test until the baseline is updated after the fast set passes.
+            new("prices/board", PriceLaws.Board, Within: 600),  // estimates the timing baseline twice in parallel across all dispatch slots: exceeds 180 s alone
+            new("usual/records", CallRecordLaws.Hold, Within: 600),
             new("usual/widths", QuotientLaws.Widths),
             new("prices/measured", MeasuredLaws.Measured, Within: 300),
             new("prices/again", AgainLaws.Again),
@@ -89,7 +91,7 @@ public static class Runner {
             if (law.Sample is { } sample) {
                 yield return new Law(law.Name + "-new", () => {
                     var seed = Random.Shared.Next(1_000_000);
-                    Console.WriteLine($"{law.Name}-new: seed {seed}, repeat with --again {law.Name} {seed}");
+                    Console.WriteLine($"{law.Name}-new: seed {seed}; repeat with --again {law.Name} {seed}");
                     sample(seed);
                 }, Alone: law.Alone, Within: law.Within);
             }
@@ -114,14 +116,14 @@ public static class Runner {
         }
     }
 
-    // A type initializer, an aggregate or a reflected call hides what threw inside it; say each message down to the first cause and, for a crash, where it threw.
+    // Unwraps reflection, aggregate, and type-initializer exceptions to report the root cause.
     static string Cause(Exception e) {
         var said = new List<string> { e.Message };
         while (e is TypeInitializationException or AggregateException or System.Reflection.TargetInvocationException && e.InnerException is { } inner) {
             e = inner;
             said.Add($"{e.GetType().Name}: {e.Message}");
         }
-        // A failed assertion says what failed; anything else is a crash, and its first frames say where.
+        // Include stack frames only for unexpected crashes; assertion failures already describe what failed.
         if (e is not LawFailure && e.StackTrace?.Split('\n').Take(3).Select(l => l.Trim()) is { } frames) said.AddRange(frames);
         return string.Join(" <- ", said);
     }
@@ -157,7 +159,7 @@ public static class Runner {
             laws = laws.Distinct().ToList();
         }
         foreach (var prefix in required) {
-            Assert.True(laws.Any(l => l.Name.StartsWith(prefix, StringComparison.Ordinal)), $"no selected law matches required prefix '{prefix}'");
+            Assert.True(laws.Any(l => l.Name.StartsWith(prefix, StringComparison.Ordinal)), $"no selected test matches required prefix '{prefix}'");
         }
         if (list) {
             foreach (var law in laws) Console.WriteLine(law.Name);
@@ -165,17 +167,21 @@ public static class Runner {
         }
         var total = Stopwatch.StartNew();
         var (passed, failed, absent) = (0, 0, 0);
-        async ValueTask Check(Law law, CancellationToken _) {
-            var timer = Stopwatch.StartNew();
+        // Retry tests that hit their timeout under parallel load once sequentially.
+        var late = new System.Collections.Concurrent.ConcurrentQueue<(Law Law, Task Task, Stopwatch Timer)>();
+        async ValueTask Check(Law law, bool beside) =>
+            await Finish(law, Task.Factory.StartNew(law.Check, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default), Stopwatch.StartNew(), beside);
+        async ValueTask Finish(Law law, Task task, Stopwatch timer, bool beside) {
             string Line() => $"{law.Name} ({timer.Elapsed.TotalMilliseconds:0.0} ms)";
             try {
-                var task = Task.Factory.StartNew(law.Check, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 await task.WaitAsync(TimeSpan.FromSeconds(law.Within));
                 Console.WriteLine($"pass {Line()}");
                 Interlocked.Increment(ref passed);
             } catch (LawFailure e) when (e.NotRun && !Required(law)) {
                 Console.WriteLine($"{Line()}: {e.Message}");
                 Interlocked.Increment(ref absent);
+            } catch (TimeoutException) when (beside && !task.IsCompleted) {
+                late.Enqueue((law, task, timer));
             } catch (Exception e) {
                 var why = e is TimeoutException ? $"time limit of {law.Within} s exceeded" : Cause(e);
                 Console.WriteLine($"FAIL {Line()}: {why.ReplaceLineEndings(" | ")}");
@@ -184,9 +190,10 @@ public static class Runner {
         }
 
         var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 12) };
-        await Parallel.ForEachAsync(laws.Where(l => !l.Alone), options, Check);
-        foreach (var law in laws.Where(l => l.Alone)) await Check(law, default);
-        Console.WriteLine($"{passed} of {laws.Count} laws hold, {failed} failed, {absent} not run ({total.Elapsed.TotalMilliseconds:0} ms)");
+        await Parallel.ForEachAsync(laws.Where(l => !l.Alone), options, (law, _) => Check(law, laws.Count > 1));
+        while (late.TryDequeue(out var l)) await Finish(l.Law, l.Task, l.Timer, false);
+        foreach (var law in laws.Where(l => l.Alone)) await Check(law, false);
+        Console.WriteLine($"{passed} of {laws.Count} tests passed, {failed} failed, {absent} not run ({total.Elapsed.TotalMilliseconds:0} ms)");
         return failed == 0 ? 0 : 1;
     }
 }

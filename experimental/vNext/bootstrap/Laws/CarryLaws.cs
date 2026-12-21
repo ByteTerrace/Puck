@@ -3,9 +3,8 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-// x86/carries: a carry chain's words keep their registers. Four u64 words added with add.carry, and subtracted with sub.borrow,
-// each input used once, compile with no register-to-register move between the chain's first link and its last: each word is
-// worked out in place, in the register its input held (Allocator.Hint).
+// Checks that 4-word `u64` carry chains (`add.carry` and `sub.borrow` with single-use inputs) emit no
+// register-to-register moves between the first and last chain instructions (`Allocator.Hint`).
 public static class CarryLaws {
     public static void Chains() {
         var said = new List<string>();
@@ -23,11 +22,11 @@ public static class CarryLaws {
             bool Is(Instruction i, byte opcode) => i.Map == 0 && (i.Opcode == opcode || i.Opcode == opcode + 2);
             var from = all.FindIndex(i => Is(i, first));
             var to = all.FindLastIndex(i => Is(i, last));
-            Assert.True(from >= 0 && to > from && all.Count(i => Is(i, last)) == 3, $"x86/carries: four words {name} did not compile to one {(first == 0x01 ? "add" : "sub")} and three {(first == 0x01 ? "adc" : "sbb")}");
+            Assert.True(from >= 0 && to > from && all.Count(i => Is(i, last)) == 3, $"4 {name} words did not compile to 1 {(first == 0x01 ? "add" : "sub")} and 3 {(first == 0x01 ? "adc" : "sbb")} instructions");
             var moves = all[from..to].Count(i => i.Map == 0 && i.Opcode is 0x89 or 0x8B && !i.Memory);
-            Assert.True(moves == 0, $"x86/carries: four words {name} move a register {moves} times between the chain's links");
+            Assert.True(moves == 0, $"4 {name} words emitted {moves} register moves between chain instructions");
             said.Add(name);
         }
-        Console.WriteLine($"x86/carries: four u64 words {string.Join(" and ", said)} in a carry chain keep their registers, with no move between the links");
+        Console.WriteLine($"x86/carries: 4-word `u64` carry chains ({string.Join(" and ", said)}) emit no inter-link moves");
     }
 }

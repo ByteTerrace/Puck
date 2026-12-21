@@ -214,9 +214,11 @@ block (`PLN07`, `PLN08`).
 
 Seats and complete [port states](input.md#5-ports) including padding must
 fit `_world`. Seat lengths fit `u16`. Exports fit the arena. Sampled ports
-have capacity one and read the aligned record matching their descriptor.
-Event ports require positive capacity (`PLN16`). Reads and writes point
-to inbound and outbound headers respectively.
+have capacity one and a descriptor of the exported type `T`, not of `T?`.
+A number, vector or enum stands in a struct whose only member is `value`.
+Event ports require positive capacity (`PLN16`). A read of a sampled port
+points to its optional record, of an event port to its header. Writes point
+to outbound headers.
 
 ## 4. One tick, in order
 

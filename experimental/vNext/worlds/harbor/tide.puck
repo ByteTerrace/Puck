@@ -1,0 +1,26 @@
+/// Water that rises and falls. It knows nothing of the boats that read it.
+module Tide
+
+/// The water as other worlds see it.
+export struct Water {
+  level: fixed64       /// height above the middle of the tide
+  flow: fixed64        /// change of the level in a tick
+}
+
+export state {
+  water: Water = Water(level = 1, flow = 0)
+}
+
+const pull: fixed64 = 0.001
+
+tick {
+  water.flow -= water.level * pull
+  water.level += water.flow
+}
+
+world tide {
+  rate 30
+  Tide()
+  export water = Tide.water
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

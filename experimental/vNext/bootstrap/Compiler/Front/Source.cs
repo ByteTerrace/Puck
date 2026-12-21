@@ -87,7 +87,7 @@ public sealed record Message(string Problem) {
     /// <summary>In a generic function, names the type parameter and failing types; when <c>All</c> is true, the message uses the first type.</summary>
     public (string Parameter, IReadOnlyList<string> Types, bool All)? For { get; init; }
 
-    /// <summary>A further note, a help and their edits, for the session to try. It shows them only if the edited source passes there.</summary>
+    /// <summary>Gets an unverified note, help, and edit set that the session displays only if the edited source passes checking.</summary>
     internal (string Note, string Help, IReadOnlyList<Edit> Edits)? Untried { get; init; }
 
     public static implicit operator Message(string problem) => new(problem);
@@ -189,25 +189,11 @@ public sealed class Diagnostics {
     public bool Any => all.Count > 0;
     public bool Full => all.Count == Most;
 
-    /// <summary>Collects rewrites for <c>puckc convert</c>; null during normal compiles, which reject deprecated forms.</summary>
-    internal Dictionary<(Source Source, Span Of, string Code), Edit[]>? Rewritten { get; init; }
+    internal void Fix(string code, Source source, Span span, Message message, params Edit[] fix) =>
+        Add(code, source, span, message, [.. fix.Select(e => e with { Trust = Trust.Fix })]);
 
-    /// <summary>Reports a deprecated form with a meaning-preserving replacement, or records it during <c>puckc convert</c>.</summary>
-    internal void Rewrite(string code, Source source, Span span, Message message, params Edit[] fix) {
-        if (Rewritten is null) {
-            Add(code, source, span, message, [.. fix.Select(e => e with { Trust = Trust.Fix })]);
-        } else {
-            Rewritten[(source, span, code)] = fix;
-        }
-    }
-
-    /// <summary>Records a non-blocking informational diagnostic with a meaning-preserving replacement.</summary>
-    internal void Remark(string code, Source source, Span span, Message message, params Edit[] fix) {
-        Rewrite(code, source, span, message, fix);
-        if (Rewritten is null && all.Count > 0 && all[^1] is { } last && last.Code == code && last.Span == span) {
-            all[^1] = last with { Remark = true };
-        }
-    }
+    internal void Remark(string code, Source source, Span span, Message message, params Edit[] fix) =>
+        AddRange([new Diagnostic(code, source, span, message, fix) { Remark = true }]);
 
     /// <summary>Rewrites the messages reported since <paramref name="from"/>.</summary>
     internal void Amend(int from, Func<Message, Message> with) {
@@ -261,7 +247,7 @@ public sealed class Diagnostics {
 public static class Nearest {
     /// <summary>Maps familiar type names to preferred suggestions when the candidate exists.</summary>
     static readonly Dictionary<string, string> Habits = new(StringComparer.Ordinal) {
-        ["int"] = "i32", ["uint"] = "u32", ["byte"] = "u8", ["float"] = "fixed64", ["fixed"] = "fixed64", ["f32"] = "float32", ["wide"] = "fixed64", ["narrow"] = "fixed32",
+        ["int"] = "i32", ["uint"] = "u32", ["byte"] = "u8", ["float"] = "fixed64", ["fixed"] = "fixed64", ["f32"] = "float32",
         ["vec2"] = "fixed64x2", ["vec3"] = "fixed64x3", ["vec4"] = "fixed64x4", ["f32x2"] = "float32x2", ["f32x3"] = "float32x3", ["f32x4"] = "float32x4",
     };
 

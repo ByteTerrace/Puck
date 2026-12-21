@@ -17,9 +17,9 @@ public sealed class Refusal(string code, string message) : Exception($"{code}: {
     public string? Path { get; init; }
     /// <summary>Gets the missing key at <see cref="Path"/>, or <see langword="null"/>.</summary>
     public string? Key { get; init; }
-    /// <summary>The byte offset of an invalid value and the reason, for callers that report it in their own message.</summary>
+    /// <summary>Gets the byte offset of an invalid value and the reason, for callers that report it in their own message.</summary>
     public (int Offset, string Reason)? At { get; init; }
-    /// <summary>The HTTP methods that the requested path accepts, if the request used another one.</summary>
+    /// <summary>Gets the HTTP methods that the requested path accepts, if the request used another one.</summary>
     public Seq<string>? Allowed { get; init; }
 }
 
@@ -44,7 +44,7 @@ public readonly struct Digest : IEquatable<Digest>, IComparable<Digest> {
     /// <summary>Parses 64 lowercase hex digits into a <see cref="Digest"/>, throwing <see cref="Refusal"/> with <paramref name="code"/> otherwise.</summary>
     public static Digest Parse(string hex, string code, string what) {
         if (hex.Length != 2 * Size || !Hex.IsLower(hex)) {
-            throw new Refusal(code, $"Expected 64 lowercase hex digits for {what}, found '{Clip(hex)}'. Provide a lowercase SHA-256 digest (0-9, a-f).");
+            throw new Refusal(code, $"Expected 64 lowercase hex digits for {what}, found `{Clip(hex)}`. Provide a lowercase SHA-256 digest (`0-9`, `a-f`).");
         }
         return new Digest(Convert.FromHexString(hex));
     }
@@ -190,7 +190,7 @@ public ref struct ByteReader(ReadOnlySpan<byte> data, string truncatedCode, stri
         try {
             return new UTF8Encoding(false, true).GetString(b);
         } catch (DecoderFallbackException) {
-            throw new Refusal(code, $"Field {what} is not valid UTF-8. Encode it as UTF-8.");
+            throw new Refusal(code, $"Field `{what}` is not valid UTF-8. Encode it as UTF-8.");
         }
     }
 
@@ -198,7 +198,7 @@ public ref struct ByteReader(ReadOnlySpan<byte> data, string truncatedCode, stri
     public void Zeros(int n, string what, string code) {
         var s = Take(n, what);
         if (s.IndexOfAnyExcept((byte)0) >= 0) {
-            throw new Refusal(code, $"Reserved or padding field {what} at byte {Position - n} contains non-zero bytes. Set all {n} {(n == 1 ? "byte" : "bytes")} to zero.");
+            throw new Refusal(code, $"Reserved or padding field `{what}` at byte {Position - n} contains nonzero bytes. Set all {n} {(n == 1 ? "byte" : "bytes")} to zero.");
         }
     }
 

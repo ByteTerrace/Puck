@@ -23,7 +23,7 @@ const finer: fixed64 = 65536  // 2^16
 const cut: i128 = Angles.pi_bits - 46
 const radians: i64 = i64((2 * Angles.pi + (1 << (cut - 1))) >> cut)
 
-// High 64 bits of a * b: multiplying 2^-m and 2^-n scales gives 2^-(m + n - 64).
+// High 64 bits of a * b: multiplying 2^-m and 2^-n scales yields 2^-(m + n - 64).
 fn upper(a: u64, b: u64) -> u64 { return u64(mul_wide(a, b) >> 64) }
 // Returns 1 / n! scaled by 2^64.
 fn part(n: u32 in 2..=17) -> u64 {
@@ -114,13 +114,12 @@ fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1
   )
 }
 
-/// Returns the spring's position and motion after one tick of tracking `target`. Keep the result. At `hz` ticks per
-/// second, controls can change every tick. `speed` sets frequency in Hz, with a minimum of 0.01 and a step capped just
-/// below 2 radians. `eager` responds to target changes. `0` starts gently, `1` starts faster and negative values can
-/// pull back.
+/// Returns the updated spring after one tick of tracking `target` at `hz` ticks per second. Pass the returned state to
+/// the next tick; parameters may change each tick. `speed` sets natural frequency in Hz (minimum 0.01, step capped just
+/// below 2 radians). `eager` scales response to target changes (`0` starts from rest, `1` leads, negative pulls back).
 ///
-/// For a step from rest with `eager = 0`, ideal overshoot at `bounce` 0, 0.5 and 0.9 is about 0, 1/6 and 3/4. With no
-/// bounce or speed limiting, about 1/70 of the gap remains after `1 / speed` seconds.
+/// For a step from rest with `eager` = 0, ideal overshoot at `bounce` 0, 0.5, and 0.9 is about 0, 1/6, and 3/4. With no
+/// bounce or step cap, about 1/70 of the gap remains after `1 / speed` seconds.
 export fn follow(
   s: Spring(N),
   target: fixed64xN,

@@ -249,7 +249,7 @@ public sealed partial class Values {
         }
     }
 
-    // ---- what a whole number lies in
+    // ---- integer ranges
 
     static readonly Dictionary<Kind, Range> Fulls = Enum.GetValues<Kind>().Where(k => Word(PType.Of(k))).ToDictionary(k => k, k => Range.Of(PType.Of(k)));
     static Range Full(PType t) => Fulls[t.Kind];
@@ -641,7 +641,7 @@ public sealed partial class Values {
 
     // ---- loops
 
-    /// <summary>Reuses or creates a carried pointer for an invariant base and constant-step counter, or returns null if the start, step or pointer count prevents it.</summary>
+    /// <summary>Reuses or creates a carried pointer for an invariant base and constant-step counter, or returns <see langword="null"/> if the start, step, or pointer count prevents it.</summary>
     Value? Moving(Value from, Value count, ulong scale) {
         var level = Level(count);
         if (level == 0 || Level(from) >= level || walks[level - 1] is not { } walk || !walk.Counters.TryGetValue(count.Name, out var counter)) {
@@ -700,7 +700,7 @@ public sealed partial class Values {
         facts.RemoveRange(known, facts.Count - known);
         if (l.Ends && l.Bound != 0 && ((Next)body.Body[^1]) is { While: { } goes } last && Always(goes, body)) {
             // Loop is proved to terminate but its guard is always true: enclosing branch facts are contradictory (dead path).
-            // An unbounded loop carries `ends` without that proof (every node loop must), so its guard may stay true for ever.
+            // An unbounded loop carries `ends` without that proof (every node loop must), so its guard may stay true forever.
             body = body with { Body = More(body.Body.Take(body.Body.Count - 1), [last with { While = Literal(PType.Bool, 0, blocks.Count - 1) }]) };
         }
         walks.RemoveAt(walks.Count - 1);

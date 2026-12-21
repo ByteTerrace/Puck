@@ -32,8 +32,8 @@ public sealed partial class Lowering {
             var k0 = Op(Arith.Xor, d0, Constant(u32, e0));
             var k1 = Op(Arith.Xor, d1, Constant(u32, e1));
             var c3 = Op(Arith.Xor, d2, Constant(u32, e2));
-            // Where the index reads as whole multiples of 4 plus a constant, the block and the word follow from that reading, so that
-            // `draw(sea, 4 * i + k)` for k in 0..4 gives one block value whose words are picked by constants.
+            // When the index is a constant plus multiples of 4, derive block and word directly so
+            // `draw(sea, 4 * i + k)` for k in 0..4 shares one block value with constant word selection.
             var (block, word) = Quarters(draw.Index, j.Type) is var (whole, at) ? (whole, at) : (Op(Arith.Shr, j, Constant(j.Type, 2)), (int?)null);
             Value c0, c1, c2;
             if (draw.Source.Timeless) {
@@ -65,10 +65,10 @@ public sealed partial class Lowering {
         }
 
         /// <summary>
-        /// Reads <paramref name="index"/> as <c>c + Σ 4 aₓ x</c> over whole variables of its own type and returns its block,
-        /// <c>⌊c / 4⌋ + Σ aₓ x</c> modulo the type's width, and its word, <c>c &amp; 3</c>; null for another form.
+        /// Parses <paramref name="index"/> as <c>c + Σ 4 aₓ x</c> over integer variables of its own type and returns its block
+        /// (<c>⌊c / 4⌋ + Σ aₓ x</c> modulo the type width) and word (<c>c &amp; 3</c>), or <see langword="null"/> for another form.
         /// </summary>
-        /// <remarks>The checker proved the index fits its type, so the block it gives is exact (spec/arithmetic.md §4).</remarks>
+        /// <remarks>Because the checker proved the index fits its type, the computed block is exact (<c>spec/arithmetic.md</c> §4).</remarks>
         (Value Block, int Word)? Quarters(Expr index, PType type) {
             if (Reading(index, index.Type, 0) is not var (constant, terms) || terms.Any(t => !(t.Step % 4).IsZero)) {
                 return null;
@@ -84,7 +84,7 @@ public sealed partial class Lowering {
             return (block, (int)(constant & 3));
         }
 
-        /// <summary>Reads <paramref name="e"/> as a whole constant plus whole multiples of reads of whole variables of type <paramref name="type"/>.</summary>
+        /// <summary>Parses <paramref name="e"/> as an integer constant plus integer multiples of reads of variables of type <paramref name="type"/>.</summary>
         static (BigInteger Constant, List<(Expr Atom, BigInteger Step)> Terms)? Reading(Expr e, Ty type, int depth) {
             if (depth > 64 || e.Type.Scalar is not { IsInt: true }) {
                 return null;

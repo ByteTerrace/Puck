@@ -1,5 +1,7 @@
 # Puck vNext
 
+Puck vNext is a greenfield, pre-release language and engine. Language rules and file formats can change. Update sources and rebuild products together.
+
 [Make a world](spec/author.md) · [Language reference](spec/lang.md) · [Engine contracts](spec/README.md)
 
 The [selector](src/selector/selector.puck) starts the [stub](src/stub/README.md).
@@ -29,6 +31,7 @@ to select laws or groups, and `--require gpu/` to require a device.
 | Change | What to run |
 |---|---|
 | Checker diagnostics and fixes | `front/refused` and `front/explained` |
+| A rule that gives or narrows a range | `front/ranges-hold` and `front/ranges-plants` |
 | Copying saves and recovering a damaged record | `stub/copies-record` and `stub/record-every-byte` |
 | Build keys and what each function [relies on](spec/plan.md#what-a-function-relies-on) | `build/relied` and `build/callee-edits` |
 | What a session keeps of each [function](spec/plan.md#pieces-of-a-function) between builds | `build/one-function` and `front/one-declaration` |

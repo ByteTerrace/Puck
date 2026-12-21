@@ -6,17 +6,15 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// What a session keeps of each function between builds (<c>spec/plan.md §1</c>, "Pieces of a function"): its checked body with
-/// the PIR lowered from it, its body after inlining and its machine code, each under a key over everything that pass reads, so
-/// an edit remakes only the functions that it can reach and the rest of the module is put together from what was kept.
+/// Caches per-function artifacts across builds in one session (<c>spec/plan.md §1</c>, "Pieces of a function"): checked body with
+/// the PIR lowered from it, post-inlining body, and emitted machine code, keyed by everything each pass reads so edits rebuild only affected functions.
 /// </summary>
 /// <remarks>
-/// Keys are content digests, as in a red-green query engine with early cutoff: a function whose inputs come out the same
-/// after an edit is reused even where its module was rebuilt. Source positions are kept out of the keys, so text that moves
-/// does not remake code; the statement map of kept code (<see cref="FunctionCode.Lines"/>) is carried to the new positions.
+/// Content digests enable early cutoff: functions whose inputs produce identical outputs are reused even when their module rebuilds.
+/// Source positions are excluded from keys; cached code remaps <see cref="FunctionCode.Lines"/> to updated offsets.
 /// </remarks>
 public sealed class Pieces {
-    /// <summary>Entries kept of each kind before all of that kind are dropped.</summary>
+    /// <summary>Maximum cached entries per kind before clearing that cache.</summary>
     public const int Most = 1 << 15;
     /// <summary>Builds of a module after which a checked body that none of them took is dropped: enough to undo and redo a few edits.</summary>
     public const int Rounds = 8;
@@ -25,27 +23,25 @@ public sealed class Pieces {
     readonly Dictionary<Digest, Inlining> inlined = [];
     readonly Dictionary<Digest, (FunctionCode Code, int[] Marks)> emitted = [];
     readonly Lock gate = new();
-    /// <summary>Bodies checked, inlined and emitted afresh, and taken as kept, since the session began.</summary>
+    /// <summary>Counts of bodies checked, inlined, and emitted fresh vs. reused from cache since session creation.</summary>
     public int Checks, Inlined, Emitted, KeptChecked, KeptInlined, KeptEmitted;
-    // A law's plant reaches only the compiles of its own flow, never a law beside it.
+    // Fault-injection flags stay scoped to the current async context so parallel tests cannot interfere.
     static readonly AsyncLocal<bool> alone = new(), unsited = new(), tableless = new();
-    /// <summary>For laws only: the key of a checked body holds its text, and not what the names in it mean.</summary>
+    /// <summary>Test-only fault injection: keys a checked body by its own text, omitting what the names in it mean.</summary>
     public static bool Alone { get => alone.Value; set => alone.Value = value; }
-    /// <summary>For laws only: a kept inlining is taken without asking whether each callee is called as often as it was.</summary>
+    /// <summary>Test-only fault injection: reuses cached inlining without verifying callee site counts.</summary>
     public static bool Unsited { get => unsited.Value; set => unsited.Value = value; }
-    /// <summary>For laws only: the emitter's key forgets a table's values.</summary>
+    /// <summary>Test-only fault injection: omits table values from the emitter cache key.</summary>
     public static bool Tableless { get => tableless.Value; set => tableless.Value = value; }
 
     /// <summary>
-    /// One question the inliner asked of a call while making a function: the digest of the callee as it was made, how often
-    /// the module called it then and whether it stays emitted (<see cref="Counted"/> where the answer read them), and whether
-    /// the call was replaced by its body.
+    /// Call-site record checked by the inliner: callee digest, call-site count and whether it stayed emitted (<see cref="Counted"/> when consulted), and whether the call was inlined.
     /// </summary>
     public readonly record struct Asked(string Callee, Digest Made, int Sites, bool Kept, bool Counted, bool Inlined);
-    /// <summary>A function as the inliner made it, its digest, whether it stayed emitted itself, and the questions it asked, in order.</summary>
+    /// <summary>Inlined function result, its digest, whether it stayed emitted itself, and its ordered call-site records.</summary>
     public sealed record Inlining((Function Function, int Size, bool Leaf) Result, Digest Digest, bool KeptSelf, IReadOnlyList<Asked> Asked);
 
-    /// <summary>The inliner's key of a function: its module and its own PIR. Its callees are asked again when it is taken (<see cref="Asked"/>).</summary>
+    /// <summary>Returns the inliner cache key for a function (module name and own PIR); callees are revalidated on hit (<see cref="Asked"/>).</summary>
     internal static Digest InlineKey(string module, Function f) => Bodies.Hash($"puck.inline.v1\n{module}\n{Printer.Print(new Module("", Seq<PushBlock>.Empty, new[] { f }))}");
     internal static Digest Of(Function f) => Bodies.Hash(Printer.Print(new Module("", Seq<PushBlock>.Empty, new[] { f })));
 
@@ -110,10 +106,10 @@ public sealed class Pieces {
         }
     }
 
-    /// <summary>The marks of a function's instructions in walk order: kept code maps its statements through them.</summary>
+    /// <summary>Returns instruction marks in walk order for remapping statement offsets on cache hits.</summary>
     static int[] Marks(Function f) => [.. Rewrite.All(f.Body).Select(i => i.Mark.At)];
 
-    /// <summary>Emits <paramref name="f"/>, or takes its kept code when nothing that emission reads has changed.</summary>
+    /// <summary>Emits <paramref name="f"/>, or returns cached machine code when emission inputs are unchanged.</summary>
     internal FunctionCode Emit(Module module, Function f, bool executable, Convention target, Tier tier, Func<FunctionCode> make) {
         var key = EmitKey(module, f, executable, target, tier);
         var marks = Marks(f);
@@ -132,7 +128,7 @@ public sealed class Pieces {
         return made;
     }
 
-    /// <summary>Kept code whose source moved: each statement start goes where the same instruction's mark went.</summary>
+    /// <summary>Remaps cached statement offsets when source positions shifted between identical instruction sequences.</summary>
     static FunctionCode Moved(FunctionCode code, int[] was, int[] now) {
         var map = new Dictionary<int, int>();
         foreach (var (a, b) in was.Zip(now)) map.TryAdd(a, b);
@@ -140,9 +136,7 @@ public sealed class Pieces {
     }
 
     /// <summary>
-    /// What instruction selection and emission read: the function's PIR, the target, and of each symbol it names, an
-    /// external's declaration, a table's element and values (value numbering folds a lookup at a known place), a cell, or a
-    /// function's inbound convention and effect (value numbering joins calls of a pure one).
+    /// Hashes instruction-selection and emission inputs: the function's PIR, target settings, referenced externals, table elements and values (value numbering folds constant lookups), cells, and callee conventions and effects (value numbering merges pure calls).
     /// </summary>
     static Digest EmitKey(Module module, Function f, bool executable, Convention target, Tier tier) {
         var bare = new Module("", Seq<PushBlock>.Empty, Seq<Function>.Empty);

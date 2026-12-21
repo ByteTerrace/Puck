@@ -3,7 +3,7 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
-/// <summary>Declarations and resolved names shared by queries, edits and the reference.</summary>
+/// <summary>Collects declarations and resolved references shared by queries, refactorings, and reference page generation.</summary>
 public sealed partial class ReferencePages {
     /// <summary>A module or interface collected from one or more programs.</summary>
     sealed partial class Page(string file, Syntax syntax) {

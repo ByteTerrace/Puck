@@ -135,7 +135,6 @@ public sealed class Formatter {
     /// <summary>Returns the spacing document between adjacent parts, or null when they are joined without a space.</summary>
     Doc? Gap(SyntaxKind within, Part a, Part b) =>
         within == SyntaxKind.RangedType && Kind(a.Last) == TokenKind.Name && a.Node is null ? Space :
-        Kind(a.Last) == TokenKind.Greater && Kind(b.First) == TokenKind.Greater ? Space :  // Keep nested `>>` distinct from shift operator.
         Kind(b.First) is TokenKind.Comma or TokenKind.Colon or TokenKind.Semicolon or TokenKind.Question or TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.Range or TokenKind.Inclusive
         || a.Node is null && Kind(a.First) is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.Dot or TokenKind.Range or TokenKind.Inclusive
         || Kind(b.First) == TokenKind.Dot && b.Node is null  // Keep member access dot tight (`.shelf` is a separate node).
@@ -143,7 +142,7 @@ public sealed class Formatter {
         || within is SyntaxKind.EnumValue or SyntaxKind.Lineage or SyntaxKind.Arm && Kind(b.First) == TokenKind.OpenParen
         || within == SyntaxKind.Assign && Kind(b.First) == TokenKind.Assign && a.Node is null  // Keep `+=` tight.
         || within is SyntaxKind.ReferenceType or SyntaxKind.Element or SyntaxKind.Part || within == SyntaxKind.Unary && Kind(a.First) != TokenKind.Name
-        || within == SyntaxKind.NamedType && Kind(a.First) != TokenKind.Comma ? null : Space;
+        || within == SyntaxKind.NamedType ? null : Space;
 
     /// <summary>Concatenates <paramref name="parts"/> with spacing determined by <see cref="Gap"/>.</summary>
     Doc Words(SyntaxKind within, IReadOnlyList<Part> parts) {
@@ -185,7 +184,7 @@ public sealed class Formatter {
         }
         if (parts.FindIndex(p => p.Node is null && Kind(p.First) == TokenKind.OpenBrace) is >= 0 and var open) {
             var before = opened;
-            // A struct with lanes ends in its clause, as in `struct Box { ... } where N in 2..=3`.
+            // A lane-parameterized struct ends with its `where` clause (such as `struct Box { ... } where N in 2..=3`).
             var after = parts.FindLastIndex(p => p.Node is { Kind: SyntaxKind.Where });
             var ends = after > open ? after : parts.Count;
             var body = Body(s.Kind, parts[open..ends]);

@@ -9,7 +9,7 @@ namespace Puck.Vulkan;
 /// Generates Puck <c>raw module Vk</c> bindings from a Vulkan <see cref="Registry"/> and an explicit allowlist (<c>engine.txt</c>).
 /// </summary>
 /// <remarks>
-/// Strips Vk/vk/VK_ prefixes. For structs with a prescribed leading sType, start* zeroes the struct then sets sType.
+/// Strips <c>Vk</c>, <c>vk</c>, and <c>VK_</c> prefixes. For structs with a prescribed leading <c>sType</c>, <c>start*</c> zeroes the struct and sets <c>sType</c>.
 /// </remarks>
 public sealed class Bindings {
     readonly Registry registry;
@@ -86,7 +86,7 @@ public sealed class Bindings {
     static string Bare(string type) => Vendors.FirstOrDefault(v => type.EndsWith(v, StringComparison.Ordinal)) is { } vendor ? type[..^vendor.Length] : type;
 
     /// <summary>
-    /// Drops the type prefix, _BIT and matching vendor suffix. Keeps the last prefix word before a leading digit (type_2d).
+    /// Drops the type prefix, <c>_BIT</c>, and matching vendor suffix. Keeps the last prefix word before a leading digit (for example <c>type_2d</c>).
     /// </summary>
     static string ValueName(string group, string value) {
         var (prefix, name) = (Prefix(group), value);

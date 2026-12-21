@@ -35,7 +35,7 @@ public sealed class Tree(Source source, Token[] tokens) {
     internal readonly List<Span> Muddled = [];
     /// <summary>Token indices skipped by <see cref="Syntax.Token"/> and <see cref="Syntax.Operator"/> but retained in the source.</summary>
     internal readonly HashSet<int> Doubled = [];
-    /// <summary>What each compound assignment (<c>x += e</c>) assigns, keyed by its node: <c>x + e</c>, whose left operand is the target's own node.</summary>
+    /// <summary>Synthesized binary expression (<c>x + e</c>) for each compound assignment (<c>x += e</c>), keyed by assignment node ID.</summary>
     internal readonly Dictionary<int, int> Compounds = [];
     public IReadOnlyList<Token> Tokens => tokens;
     internal Token TokenAt(int i) => tokens[i];
@@ -80,7 +80,7 @@ public readonly record struct Syntax(Tree Tree, int Id) {
     internal string? Letter => Kind == SyntaxKind.Number ? Tree.TokenAt(First).Value : null;
     internal bool TakesSuffix => Kind == SyntaxKind.Number && Letter is null;
 
-    /// <summary>Gets the direct child nodes in source order. A compound assignment has the nodes of its long form: for <c>x += e</c>, <c>x</c> and <c>x + e</c>.</summary>
+    /// <summary>Gets direct child nodes in source order, replacing the right-hand side of a compound assignment (<c>x += e</c>) with its synthesized binary node (<c>x + e</c>).</summary>
     public List<Syntax> Nodes {
         get {
             var list = new List<Syntax>();

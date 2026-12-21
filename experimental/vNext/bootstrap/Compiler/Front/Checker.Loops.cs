@@ -4,14 +4,14 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
-// An accumulator is a number that a loop body changes only by adding to it and taking from it. After k turns it
-// lies within k times the most that one turn can add, so a loop with a known limit gives it a range.
+// Tracks accumulators (variables modified only by addition and subtraction inside a loop) so a bounded loop
+// narrows each accumulator by its per-iteration delta times the iteration count.
 sealed partial class Flow {
-    /// <summary>What each accumulator has gained since the top of the body in a trial; one that is missing has gained nothing.</summary>
+    /// <summary>Accumulated delta per variable since loop-body entry during a trial pass (absent means zero).</summary>
     public IReadOnlyDictionary<Variable, Range> Gains { get; set; } = None;
     public static readonly IReadOnlyDictionary<Variable, Range> None = new Dictionary<Variable, Range>();
 
-    /// <summary>In a trial, every variable that the current loop body changes in another way than by a step that the trial follows.</summary>
+    /// <summary>During a trial pass, variables modified inside the loop body in ways not modeled as accumulator steps.</summary>
     public HashSet<Variable>? Changed { get; set; }
 
     static Range Gained(IReadOnlyDictionary<Variable, Range> gains, Variable v) => gains.TryGetValue(v, out var gain) ? gain : Range.Exactly(0);
@@ -19,24 +19,24 @@ sealed partial class Flow {
     public void Gain(Variable v, Range step) =>
         Gains = new Dictionary<Variable, Range>(Gains) { [v] = Range.Arith(Arith.Add, Gained(Gains, v), step) };
 
-    /// <summary>Returns the gains on two paths that meet.</summary>
+    /// <summary>Joins accumulator deltas at a control-flow merge point.</summary>
     public static IReadOnlyDictionary<Variable, Range> Either(IReadOnlyDictionary<Variable, Range> a, IReadOnlyDictionary<Variable, Range> b) =>
         a.Count + b.Count == 0 ? a : a.Keys.Union(b.Keys).ToDictionary(v => v, v => Gained(a, v).Join(Gained(b, v)));
 }
 
 public sealed partial class Checker {
-    /// <summary>The accumulators that a trial follows; null outside one.</summary>
+    /// <summary>Accumulators tracked during the active trial pass, or null outside a trial.</summary>
     HashSet<Variable>? following;
-    /// <summary>In a trial, the gains of the current loop's turns that have ended so far.</summary>
+    /// <summary>Joined per-iteration deltas observed across completed paths in the active loop trial.</summary>
     IReadOnlyDictionary<Variable, Range> turn = Flow.None;
-    /// <summary>The innermost loop: where its body starts, its accumulators, and the most turns it can take, or zero if that is not known.</summary>
+    /// <summary>Enclosing loop body offset, tracked accumulators with entry ranges, and iteration limit (0 if unknown).</summary>
     (int Body, IEnumerable<(Variable Of, Range Start)> All, BigInteger Turns) around = (0, [], 0);
-    /// <summary>The assignments that a trial has come to.</summary>
+    /// <summary>Assignment start offsets reached during the active trial pass.</summary>
     readonly HashSet<int> visited = [];
-    /// <summary>What one turn adds to each accumulator, by name, for the loop bodies tried since the outermost loop began.</summary>
+    /// <summary>Cached per-iteration delta per accumulator name, keyed by specialization and loop body offset.</summary>
     Dictionary<(Chosen? For, int Body), Dictionary<string, Range>> gains = [];
 
-    /// <summary>Returns the terms that <c>n = n + a - b</c> adds to <c>n</c> and takes from it, or null for a statement of another form.</summary>
+    /// <summary>Extracts additive and subtractive terms from <c>n = n + a - b</c>, or returns null for other assignments.</summary>
     static List<(Syntax Term, bool Less)>? Steps(Syntax s) {
         if (s.Kind != SyntaxKind.Assign || s.Nodes.Count != 2 || s.Nodes[0].Kind != SyntaxKind.Name) {
             return null;
@@ -57,8 +57,8 @@ public sealed partial class Checker {
     }
 
     /// <summary>
-    /// Returns the accumulators of a loop and the range of each before it. A variable is none if the text assigns it in another form or, for a state field, gives
-    /// <c>&amp;state</c> to a call anywhere. The trial strikes off whatever else changes: it can stop at an error before it comes to a call, and the text cannot name every way.
+    /// Returns candidate loop accumulators and their pre-loop ranges. Excludes variables assigned in non-step forms
+    /// and state fields when <c>&amp;state</c> is passed to a call; the trial removes any other mutated variable.
     /// </summary>
     List<(Variable Of, Range Start)> Accumulators(Syntax body, Syntax? condition = null) {
         var (found, others, given) = (new HashSet<Variable>(), new HashSet<Variable>(), false);
@@ -78,7 +78,7 @@ public sealed partial class Checker {
         return [.. found.Where(v => !others.Contains(v) && !(given && v.Kind == VariableKind.State)).Select(v => (v, flow.Of(Whole(v))))];
     }
 
-    /// <summary>Returns the range of what <paramref name="term"/> can add to <paramref name="to"/>, in whole steps of its type. Rounding a sum can move it to the next step either way.</summary>
+    /// <summary>Returns the range that <paramref name="term"/> can add to <paramref name="to"/> in steps of <paramref name="to"/>'s type.</summary>
     Range Added(Syntax term, Variable to) {
         var e = Bind(term, to.Type);
         if (e.Type.Pir is not { } of || of.IsFloat || !(of.IsInt || of.IsFixed && to.Type.Pir!.IsFixed)) {
@@ -88,11 +88,10 @@ public sealed partial class Checker {
             return e.Range.IsEmpty ? Range.Exactly(0) : e.Range;
         }
         var exact = of.IsInt ? Formula.Whole(e) : Formula.Of(e);
-        var step = exact.To(Fixed.Scale(to.Type.Pir.Kind));
-        return new(step.Floor(exact.Bounds.Low), -step.Floor(-exact.Bounds.High));
+        return exact.At(Fixed.Scale(to.Type.Pir.Kind));
     }
 
-    /// <summary>In a trial, records what an assignment adds to an accumulator and returns true.</summary>
+    /// <summary>Records an accumulator step during a trial pass and returns whether <paramref name="s"/> was handled.</summary>
     bool Follows(Syntax s) {
         if (following is null) {
             return false;
@@ -109,7 +108,7 @@ public sealed partial class Checker {
         return true;
     }
 
-    /// <summary>Returns what one turn of a loop adds to its accumulators. The first call goes through the body in a copy of this checker, which knows nothing of them.</summary>
+    /// <summary>Computes per-iteration accumulator deltas using a quiet copy of this checker without prior accumulator bounds.</summary>
     Dictionary<string, Range> Gains(Syntax body, Ty result, List<(Variable Of, Range Start)> all, Syntax? condition = null) {
         if (following is not null) {
             return [];
@@ -128,7 +127,7 @@ public sealed partial class Checker {
             foreach (var v in trial.flow.Changed) {
                 gains[(chosen, body.Span.Start)].Remove(v.Name);
             }
-            // What the trial has not come to, after an error that only a trial finds, could have added anything.
+            // Discard cached deltas if an error prevented the trial from visiting every assignment in the body.
             if (!Met(body)) {
                 gains.Clear();
             }
@@ -137,7 +136,7 @@ public sealed partial class Checker {
         return gains.GetValueOrDefault((chosen, body.Span.Start)) ?? [];
     }
 
-    /// <summary>Adds to the refusals of an assignment since <paramref name="said"/> how far the loop around it can take <paramref name="v"/>.</summary>
+    /// <summary>Appends loop-pace context to diagnostics emitted since <paramref name="said"/> for accumulator <paramref name="v"/>.</summary>
     void Paced(Variable v, int said) {
         if (diagnostics.All.Count == said || !around.All.Any(a => a.Of == v)) {
             return;
@@ -151,7 +150,7 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>Gives each accumulator the range that it can have reached after at most <paramref name="turns"/> turns.</summary>
+    /// <summary>Updates each accumulator's range to account for at most <paramref name="turns"/> loop iterations.</summary>
     static void Reach(Flow at, List<(Variable Of, Range Start)> all, Dictionary<string, Range> gains, BigInteger turns) {
         foreach (var (v, start) in all) {
             if (gains.TryGetValue(v.Name, out var gain) && !start.IsEmpty) {
@@ -160,17 +159,17 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>After a loop, gives its accumulators their range, and adds what it can have added to what the trial around it follows.</summary>
+    /// <summary>Applies post-loop accumulator ranges and propagates their total delta into any enclosing trial.</summary>
     void Reached(Syntax body, List<(Variable Of, Range Start)> all, BigInteger turns) {
         var gained = gains.GetValueOrDefault((chosen, body.Span.Start)) ?? [];
-        Reach(flow, all, gained, turns);
+        Reach(flow, all, gained, Plants.Has(Plants.TurnShort) ? BigInteger.Max(0, turns - 1) : turns);
         foreach (var (v, _) in all.Where(a => following?.Contains(a.Of) == true)) {
             var gain = gained.GetValueOrDefault(v.Name, Range.Exactly(0));
             flow.Gain(v, new(turns * BigInteger.Min(0, gain.Low), turns * BigInteger.Max(0, gain.High)));
         }
     }
 
-    /// <summary>After a loop with no known number of turns, lets it have added anything to what the trial around it follows.</summary>
+    /// <summary>Invalidates accumulator deltas for a loop with an unknown iteration count inside an enclosing trial.</summary>
     void Unfollowed(Syntax body, List<(Variable Of, Range Start)> all) {
         if (following is not null) {
             gains.Remove((chosen, body.Span.Start));

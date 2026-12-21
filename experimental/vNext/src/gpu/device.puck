@@ -1,5 +1,6 @@
-/// Creates the Vulkan 1.3 instance, window surface, logical device, and swapchain depth/view resources. Initialized
-/// once before helper threads start; only a lost surface is recreated later by the swapchain worker.
+/// Creates the Vulkan 1.3 instance, window surface, logical device, image views, and depth attachments. The instance
+/// and device are created once before helper threads start; the swapchain worker recreates lost surfaces and allocates
+/// swapchain views and depth images.
 raw module Device
 import Bytes
 import Os
@@ -41,8 +42,9 @@ export fn observed(d: &Block, result: Vk.Result) -> Vk.Result {
 // Extension list buffer filled by Vulkan enumeration calls.
 struct Extensions { count: u32 of: [Vk.ExtensionProperties; most_extensions] }
 
-/// Opens Vulkan 1.3 on platform window `os`. Returns `Opened.no_device` if no Vulkan 1.3 device can present, or
-/// `Opened.no_objects` if opening it fails.
+/// Opens Vulkan 1.3 on platform window `os` and populates `d`. Returns `Opened.ready` on success, or the first stage
+/// that failed (`Opened.no_loader`, `Opened.no_instance`, `Opened.no_surface`, `Opened.no_device`, or
+/// `Opened.no_objects`).
 export fn open(host: Host, d: &Block, os: &[u8; 4096]) -> Opened {
   d.instance.getInstanceProcAddr = Os.vulkan(host = host)
   if d.instance.getInstanceProcAddr == null { return .no_loader }
@@ -70,7 +72,9 @@ export fn open(host: Host, d: &Block, os: &[u8; 4096]) -> Opened {
   return .ready
 }
 
-/// Creates a fresh Vulkan surface for the existing window (at open or after surface loss).
+/// Creates a Vulkan surface for `d`'s window and stores it in `d.surface`. If `d.vk.handle` is already open, verifies
+/// compatibility with the queue family, color format, and present-wait extensions, destroying the surface and returning
+/// `false` if incompatible.
 export fn new_surface(host: Host, d: &Block) -> bool {
   d.surface = 0
   let i = &d.instance
@@ -119,7 +123,7 @@ export fn close(d: &Block) {
 /// Returns `true` if `result` is success; otherwise zeroes the handle at `out` (Vulkan leaves it undefined).
 export fn created(result: Vk.Result, out: ptr) -> bool {
   if result == .success { return true }
-  store(u64, out, 0)                 // a non-dispatchable handle of any type
+  store(u64, out, 0)                 // Non-dispatchable Vulkan handles are 64 bits.
   return false
 }
 
@@ -145,12 +149,11 @@ fn has(e: &Extensions, name: ptr) -> bool {
   return false
 }
 
-// ---- the instance
+// Instance creation.
 
 struct InstanceCall { info: Vk.InstanceCreateInfo app: Vk.ApplicationInfo names: [ptr; 3] }
 
-// An instance of Vulkan 1.3 with the surface's extensions, and those the optional ones of the device rest on where
-// they are there.
+// Creates a Vulkan 1.3 instance with the surface extensions and VK_KHR_get_surface_capabilities2 when available.
 fn make_instance(d: &Block, e: &Extensions, a: &InstanceCall) -> bool {
   e.count = most_extensions
   if i32(Vk.enumerateInstanceExtensionProperties(
@@ -165,7 +168,7 @@ fn make_instance(d: &Block, e: &Extensions, a: &InstanceCall) -> bool {
   a.names[1] = Os.surface_extension()
   Vk.startInstanceCreateInfo(s = &a.info)
   a.info.enabledExtensionCount = 2
-  // what asks a surface for presents that can be waited for
+  // Required to query surface support for present_id2 and present_wait2.
   d.waits = has(e = &e, name = Vk.KHR_get_surface_capabilities2())
   if d.waits {
     a.names[2] = Vk.KHR_get_surface_capabilities2()
@@ -178,7 +181,7 @@ fn make_instance(d: &Block, e: &Extensions, a: &InstanceCall) -> bool {
   return Vk.createInstance(i = &d.instance, pCreateInfo = &a.info, pInstance = address(d.instance.handle)) == .success
 }
 
-// ---- the device
+// Device selection and creation.
 
 struct Candidates {
   count: u32
@@ -189,7 +192,7 @@ struct Candidates {
   properties: Vk.PhysicalDeviceProperties
 }
 
-// Selects the first Vulkan 1.3 device with a graphics+present queue of highest type rank (discrete > integrated > virtual).
+// Selects the first Vulkan 1.3 device with a graphics+present queue of highest rank (discrete > integrated > virtual > other).
 fn choose(host: Host, d: &Block, a: &Candidates) -> bool {
   a.count = 8
   if i32(Vk.enumeratePhysicalDevices(
@@ -249,7 +252,7 @@ fn presenting(d: &Block, a: &Candidates, physical: ptr) -> u32? {
   return none
 }
 
-// How good a kind of device is for a game, 1 at least.
+// Priority rank for device selection (higher is preferred; minimum 1).
 fn rank(of: Vk.PhysicalDeviceType) -> u32 {
   match of {
     discrete_gpu { return 4 }
@@ -265,7 +268,7 @@ example {
   rank(of = .other) > 0
 }
 
-// What the surface can do with each optional extension, one question.
+// Scratch structures for querying optional surface capabilities in one call.
 struct SurfaceCall {
   info: Vk.PhysicalDeviceSurfaceInfo2KHR
   capabilities: Vk.SurfaceCapabilities2KHR
@@ -273,7 +276,7 @@ struct SurfaceCall {
   wait: Vk.SurfaceCapabilitiesPresentWait2KHR
 }
 
-// The features that the device has, and the surface where it matters.
+// Records optional device extensions supported by the chosen device (and surface, for present waits).
 fn find_features(d: &Block, e: &Extensions) {
   d.waits = d.waits
       and has(e = &e, name = Vk.KHR_present_id2())
@@ -282,7 +285,7 @@ fn find_features(d: &Block, e: &Extensions) {
   d.statistics = has(e = &e, name = Vk.KHR_pipeline_executable_properties())
 }
 
-// Whether the surface reports both present_id2 and present_wait2.
+// Returns true if the surface reports support for both present_id2 and present_wait2.
 fn surface_waits(d: &Block, a: &SurfaceCall) -> bool {
   Vk.startPhysicalDeviceSurfaceInfo2KHR(s = &a.info)
   a.info.surface = d.surface
@@ -348,7 +351,7 @@ fn enable(a: &DeviceCall, extension: ptr) {
   a.info.enabledExtensionCount = wrap(a.info.enabledExtensionCount + 1)
 }
 
-// Enables each optional feature and its extensions, its structure after the others.
+// Enables detected optional extensions and appends their feature structs to the pNext chain.
 fn add_features(d: &Block, a: &DeviceCall, after: ptr) {
   var tail = after
   if d.waits {
@@ -368,7 +371,7 @@ fn add_features(d: &Block, a: &DeviceCall, after: ptr) {
   }
 }
 
-// ---- the surface's format and image views
+// Surface formats and image views.
 
 struct Formats { presents: u32 count: u32 of: [Vk.SurfaceFormatKHR; 64] }
 
@@ -398,7 +401,7 @@ fn choose_format(d: &Block, a: &Formats) -> bool {
   return d.format != .undefined
 }
 
-// A format where the surface has it, else another.
+// Returns wanted if the surface supports it with SRGB_NONLINEAR, otherwise returns other.
 fn first_of(a: &Formats, wanted: Vk.Format, other: Vk.Format) -> Vk.Format {
   for i in 0..min(a.count, 64) bound 64 {
     if a.of[i].format == i32(wanted) and a.of[i].colorSpace == i32(Vk.ColorSpaceKHR.srgb_nonlinear) { return wanted }
@@ -406,7 +409,8 @@ fn first_of(a: &Formats, wanted: Vk.Format, other: Vk.Format) -> Vk.Format {
   return other
 }
 
-/// Creates a 2D color image view covering all of `image` in `Block.format`.
+/// Creates a 2D color image view covering all of `image` in `Block.format`. Zeroes the handle at `out` and returns
+/// `false` on failure.
 export fn make_view(d: &Block, image: u64, out: ptr) -> bool {
   return view_of(
     d = &d,
@@ -442,7 +446,8 @@ export const depth_format: Vk.Format = .d32_sfloat
 /// Depth image, backing memory, and view (`image == 0` when unallocated).
 export struct Depth { image: u64 memory: u64 view: u64 }
 
-/// Allocates a `width` x `height` depth image in `out`. Cleans up and returns `false` on failure.
+/// Allocates a `width` by `height` depth image, backing memory, and view in `out`. Cleans up and returns `false` on
+/// failure.
 export fn make_depth(d: &Block, width: u32, height: u32, out: &Depth) -> bool {
   if depth_parts(d = &d, width = width, height = height, out = &out) { return true }
   free_depth(d = &d, depth = &out)
@@ -497,7 +502,8 @@ export fn free_depth(d: &Block, depth: &Depth) {
   depth.memory = 0
 }
 
-/// Allocates dedicated device memory matching `wants` (preferring types without `rather_not`).
+/// Allocates device memory for `needs` with all flags in `wants`, preferring types without `rather_not`. Zeroes the
+/// handle at `out` and returns `false` on failure.
 export fn allocate(
   d: &Block,
   needs: &Vk.MemoryRequirements,

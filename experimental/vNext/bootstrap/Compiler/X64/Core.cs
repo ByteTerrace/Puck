@@ -14,68 +14,70 @@ public enum Uses {
 
 /// <summary>
 /// A core's row for one instruction: latency in cycles, the units that may run it (a mask over the core's own units), operand uses, cycles it
-/// holds its unit and dispatch slots.
+/// holds its unit and operations to dispatch (0 for a jump fused with what is before it).
 /// </summary>
 public readonly record struct Timing(int Latency, int Places, Uses Uses, int Holds = 1, int Counts = 1);
 
-/// <summary>A core's row for <paramref name="i"/>; throws if the core has none.</summary>
+/// <summary>Returns a core's timing entry for <paramref name="i"/>; throws if the core has none.</summary>
 public delegate Timing Row(in Instruction i);
 
 /// <summary>
-/// One processor core as the price model runs code on it (<see cref="Pipeline"/>): how many instructions it starts a cycle and keeps in flight,
-/// the queues before its ALUs, what a load, a forwarded store, a division and a wrong guess cost, its clock, and each instruction's row.
-/// Each core is a value: <see cref="Zen2.Core"/> is the low end and <see cref="Zen4.Core"/> the upper.
+/// Describes a processor core for the timing model (<see cref="Pipeline"/>): dispatch widths, in-flight capacities,
+/// ALU queues, load/forwarding/division/misprediction costs, clock ratio, and per-instruction timing entries.
+/// <see cref="Zen2.Core"/> is the baseline target and <see cref="Zen4.Core"/> is the upper target.
 /// </summary>
 public sealed class Core {
-    /// <summary>The core and the machine its numbers were measured on, as a reader is told.</summary>
+    /// <summary>Gets the core and machine description used for display.</summary>
     public required string Name { get; init; }
-    /// <summary>Picoseconds that a number of cycles take, as a ratio: (2000, 7) is 3.5 GHz.</summary>
+    /// <summary>Gets the picoseconds per cycle count as a ratio (for example <c>(2000, 7)</c> is 3.5 GHz).</summary>
     public required (ulong Picoseconds, ulong Cycles) Clock { get; init; }
-    /// <summary>Instructions dispatched a cycle.</summary>
+    /// <summary>Gets instructions dispatched per cycle; a fused compare and jump counts as one.</summary>
     public required int Dispatch { get; init; }
-    /// <summary>Instructions between dispatch and retirement (the reorder buffer).</summary>
+    /// <summary>Gets operations (<see cref="Timing.Counts"/>) dispatched per cycle; a two-op instruction can fill slots left by fewer instructions.</summary>
+    public required int Operations { get; init; }
+    /// <summary>Gets instructions held between dispatch and retirement (the reorder buffer).</summary>
     public required int Reorder { get; init; }
-    /// <summary>Register writes between dispatch and retirement: the free registers to rename into.</summary>
+    /// <summary>Gets register writes held between dispatch and retirement (physical rename registers).</summary>
     public required int Renames { get; init; }
-    /// <summary>ALU scheduler queues, one before each ALU, and the entries of each. The ALUs are the lowest bits of a row's units.</summary>
+    /// <summary>Gets the number of ALU scheduler queues (one per ALU). ALUs occupy the lowest bits of a row's unit mask.</summary>
     public required int Queues { get; init; }
     public required int Depth { get; init; }
-    /// <summary>The units that load and the units that store, as masks over a row's units.</summary>
+    /// <summary>Gets the unit masks for loads and stores.</summary>
     public required int Loads { get; init; }
     public required int Stores { get; init; }
-    /// <summary>The units on which a compare fused with its conditional jump runs.</summary>
+    /// <summary>Gets the unit mask on which a fused compare and conditional jump runs.</summary>
     public required int Jumps { get; init; }
-    /// <summary>Stores in flight that a later load is checked against (the store queue).</summary>
+    /// <summary>Gets the number of in-flight stores checked against later loads (the store queue).</summary>
     public required int Kept { get; init; }
-    /// <summary>Cycles from a load's address to its value from L1: a general register through base and displacement, through a scaled index, and a vector.</summary>
+    /// <summary>Gets L1 load latencies in cycles: base+displacement GPR load, scaled-index GPR load, and vector load.</summary>
     public required (int Plain, int Scaled, int Vector) Load { get; init; }
-    /// <summary>What a load costs that meets a store in flight.</summary>
+    /// <summary>Gets store-to-load forwarding costs.</summary>
     public required Forwarding Forward { get; init; }
-    /// <summary>A division's latency is <c>Least</c> plus one cycle every <c>Bits</c> bits of quotient; it holds its unit <c>Held</c> cycles longer (shorter, if negative).</summary>
+    /// <summary>Gets division timing: <c>Least</c> cycles plus one cycle per <c>Bits</c> quotient bits, holding the unit <c>Held</c> extra cycles (or fewer when negative).</summary>
     public required (int Least, int Bits, int Held) Divide { get; init; }
-    /// <summary>Where the high half of a widening product (<see cref="Uses.Later"/>) takes its second unit when the low half is done, and for how many cycles.</summary>
+    /// <summary>Gets where and how long the high half of a widening product (<see cref="Uses.Later"/>) occupies a second unit after the low half completes.</summary>
     public required (int Places, int Holds) High { get; init; }
     /// <summary>
-    /// A <c>pdep</c> or <c>pext</c> takes <c>Least</c> cycles and <c>Each</c> more a set bit of its mask, and holds its unit <c>Held</c> cycles
-    /// longer (shorter, if negative).
+    /// Gets <c>pdep</c>/<c>pext</c> timing: <c>Least</c> cycles plus <c>Each</c> cycle per set mask bit, holding the unit <c>Held</c> extra cycles
+    /// (or fewer when negative).
     /// </summary>
     public required (int Least, int Each, int Held) Scatter { get; init; }
     /// <summary>
-    /// A wrong guess: dispatch stalls until <c>Again</c> cycles after the jump resolves, which charges <c>Penalty</c> cycles in all, and the
-    /// share in percent of unresolved data jumps that fresh inputs make it guess wrong.
+    /// Gets branch misprediction timing: dispatch stalls for <c>Again</c> cycles after resolution (<c>Penalty</c> cycles total),
+    /// and <c>Wrong</c> is the percentage of unresolved data branches mispredicted on unseen inputs.
     /// </summary>
     public required (int Again, int Penalty, int Wrong) Miss { get; init; }
-    /// <summary>Each instruction's row before the rule for VEX first sources.</summary>
+    /// <summary>Gets each instruction's timing entry before applying VEX first-source rules.</summary>
     public required Row Rows { get; init; }
-    /// <summary>True for an instruction that the core fuses with a conditional jump just after it.</summary>
+    /// <summary>Gets the predicate identifying instructions fused with an immediately following conditional jump.</summary>
     public required Func<Instruction, bool> Fuses { get; init; }
 
     /// <summary>
-    /// This core guessing every jump right: a machine that met the same cases over and over until it learned them by heart, as the Steam
-    /// Machine's column of spec/best.txt did. Every member is required, so one added later must be copied here.
+    /// Returns a copy of this core assuming zero branch mispredictions (matching the repeated-input column of <c>spec/best.txt</c>).
+    /// Every member is required, so new properties must be copied here.
     /// </summary>
     public Core Learned() => new() {
-        Name = Name + ", its cases learned", Clock = Clock, Dispatch = Dispatch, Reorder = Reorder, Renames = Renames, Queues = Queues, Depth = Depth,
+        Name = Name + ", its cases learned", Clock = Clock, Dispatch = Dispatch, Operations = Operations, Reorder = Reorder, Renames = Renames, Queues = Queues, Depth = Depth,
         Loads = Loads, Stores = Stores, Jumps = Jumps, Kept = Kept, Load = Load, Forward = Forward, Divide = Divide, High = High, Scatter = Scatter,
         Miss = (0, 0, 0), Rows = Rows, Fuses = Fuses,
     };
@@ -110,16 +112,13 @@ public sealed class Core {
     /// <summary>A <c>pdep</c> or <c>pext</c> row for a mask of <paramref name="ones"/> set bits.</summary>
     public Timing Deposited(in Timing f, int ones) => f with { Latency = Scatter.Least + Scatter.Each * ones, Holds = Scatter.Least + Scatter.Each * ones + Scatter.Held };
 
-    /// <summary>
-    /// The row of <paramref name="i"/> for the usual bits that set its time (<see cref="Hints.Widths"/>): a deposit's or extract's set mask bits,
-    /// or a division's quotient bits.
-    /// </summary>
+    /// <summary>Returns the timing entry for <paramref name="i"/> using the average bit count (<see cref="Hints.Widths"/>): set mask bits for <c>pdep</c>/<c>pext</c>, or quotient bits for division.</summary>
     public Timing Sized(in Instruction i, in Timing f, int bits) => i is { Map: 2, Opcode: 0xF5 } ? Deposited(f, bits) : Divided(f, bits);
 
-    /// <summary>Picoseconds that <paramref name="cycles"/> take, truncated, or <c>ulong.MaxValue</c> where the product would not fit.</summary>
+    /// <summary>Returns truncated picoseconds for <paramref name="cycles"/>, or <see cref="ulong.MaxValue"/> on overflow.</summary>
     public ulong Picoseconds(ulong cycles) => cycles > ulong.MaxValue / Clock.Picoseconds ? ulong.MaxValue : cycles * Clock.Picoseconds / Clock.Cycles;
 
-    /// <summary>Cycles a nanosecond.</summary>
+    /// <summary>Gets clock frequency in cycles per nanosecond (GHz).</summary>
     public double Gigahertz => Clock.Cycles * 1000.0 / Clock.Picoseconds;
 }
 

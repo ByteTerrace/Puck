@@ -9,7 +9,7 @@ namespace Puck.Compiler;
 /// </summary>
 /// <remarks>
 /// Each fact encodes <c>low + gap &lt;= high</c> over mathematical integers (Bodik, Gupta, and Sarkar,
-/// <i>ABCD: Eliminating Array Bounds Checks on Demand</i>, PLDI 2000). Only non-wrapping sums give affine equalities. A wrapped sum may still give a one-sided bound.
+/// <i>ABCD: Eliminating Array Bounds Checks on Demand</i>, PLDI 2000). Only non-wrapping sums establish affine equalities. A wrapped sum may still establish a one-sided bound.
 /// </remarks>
 public sealed partial class Values {
     /// <summary>An affine term representing <c>Of + Plus</c>, or a constant when <see cref="Of"/> is empty.</summary>

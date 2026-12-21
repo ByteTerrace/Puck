@@ -1,12 +1,12 @@
-/// Reads bytes and writes text, decimal numbers and hexadecimal digits into a buffer.
+/// Reads bytes, decimal integers, and `fixed64` decimals; writes bytes, decimals, and lowercase hex into a buffer.
 module Texts
 import Views
 
 /// Read cursor holding remaining unread bytes.
 export struct Cursor { rest: [u8] }
 
-/// Writes into `to`, starting with `used` at zero. Each append writes all its bytes at `to[used..]` and advances
-/// `used`, or, where they do not all fit (as with `used > length(to)`), writes nothing, leaves `used` and sets `full`.
+/// Buffer writer starting with `used` at `0`. Each append writes all bytes at `to[used..]` and advances `used`. If the
+/// bytes do not fit (including `used > length(to)`), it writes nothing, leaves `used` unchanged, and sets `full`.
 export struct Writer {
   to: &[u8]
   used: u64
@@ -25,7 +25,7 @@ export fn until(r: &Cursor, stop: u8) -> [u8]? {
   return none
 }
 
-// Each length up to 19 with each place that the byte can have, past the end too.
+// Checks every length 0..19 with every stop position 0..19, including positions at or past the end.
 every(which: u32 in 0..400) {
   let n = which % 20
   let place = which / 20
@@ -53,7 +53,7 @@ every(n: u32 in 0..=20) {
   for count in 0..=20 {
     let r = stack(Cursor)
     r.rest = text[0..n]
-    // A start that is not there in its last byte leaves the place as it was.
+    // A prefix mismatch in the last byte leaves the cursor unchanged.
     count == 20 or not follows(r = &r, start = start[0..count + 1])
     length(r.rest) == n
     follows(r = &r, start = start[0..count]) == (count <= n)
@@ -71,7 +71,7 @@ export fn take(r: &Cursor, count: u64) -> [u8]? {
   return part
 }
 
-// Each length up to 19 with each count up to 19.
+// Checks every length 0..19 with every count 0..19.
 every(which: u32 in 0..400) {
   let n = which % 20
   let count = which / 20
@@ -124,7 +124,7 @@ every(n: u64, digit: u8 in 0..10, text: [u8]) {
   let wrote = written(w = &w) else { return false }
   let back = number(text = wrote) else { return false }
   back == n
-  // One digit more is read where the number fits, and never after a leading zero.
+  // One extra digit parses only when it fits in u64 and does not follow a leading zero.
   let one = stack([u8; 1])
   one[0] = '0' + digit
   put(w = &w, text = one)
@@ -145,7 +145,7 @@ example {
 }
 
 // The pieces of a sealed input, for the usual block after `put`.
-const sealed: [u64; 6] = [8, 1, 0, 2, 2, 6]
+const sealed: [u64; 7] = [8, 1, 0, 2, 2, 2, 4]
 
 /// Appends all of `text` to `w`, or sets `w.full` and writes nothing if it does not fit. The overlap rule of
 /// `Views.copy` applies.
@@ -180,10 +180,10 @@ every(n: u32 in 0..=20) {
   }
 }
 
-// Each tick a world writes its sealed input with `put_low`: the tick (8 bytes), whether it switches plans (1), the plan
-// (none), and counts of 2, 2 and 6 bytes (src/node/inputs.puck, devices.puck). The frame report's words, every 300
-// frames, are under 2 % of the calls.
-usual(which: u32 in 0..6) {
+// Each tick writes a sealed input via `put_low`: tick (8 bytes), plan-switch flag (1), empty plan (0), counts of routes,
+// seat commands and samples (2 each), and counts of events and acknowledgements (4) (src/node/inputs.puck). Frame-report text (every 300 frames in
+// src/node/frames.puck) is under 2% of calls.
+usual(which: u32 in 0..7) {
   let room = stack([u8; 64])
   let text = stack([u8; 8])
   let w = stack(Writer)
@@ -231,7 +231,7 @@ example {
   Views.equal(a = text, b = "12345")
 }
 
-// Powers of ten for the fractional digits of a `fixed64`.
+// Powers of 10 for up to 5 fractional digits of a fixed64.
 const tens: [u64; 6] = [1, 10, 100, 1000, 10000, 100000]
 
 // The fraction `value / 10^count`.
@@ -240,7 +240,7 @@ struct Decimal {
   count: u32 in 0..=5
 }
 
-// `digits / 10^count` read as a literal is: rounded once to the nearest step.
+// Computes `digits / 10^count` rounded once to the nearest `fixed64` step, matching literal rounding.
 fn literal(digits: u64 in 0..=100000, count: u32 in 0..=5) -> fixed64 {
   let d = fixed64(digits)
   return if count == 0 then d
@@ -251,9 +251,8 @@ fn literal(digits: u64 in 0..=100000, count: u32 in 0..=5) -> fixed64 {
       else d / 100000
 }
 
-// Whether the decimal `shortest` gives for `part` reads back as `part / 2^16` by the language's own rounding of exact
-// decimals, is the nearest of its length with ties to even and ends in no zero, while no decimal one digit shorter reads
-// back as it, neither the one below nor the one above.
+// Checks that `shortest` returns the nearest decimal of its length (ties to even, no trailing zero) that rounds
+// back to `part / 2^16`, and that neither adjacent decimal one digit shorter rounds back to `part / 2^16`.
 fn fewest(part: u64 in 0..65536) -> bool {
   let d = shortest(part = part)
   let exact = from_raw(i64(part))
@@ -271,11 +270,10 @@ fn fewest(part: u64 in 0..65536) -> bool {
       and raw(literal(digits = below + 1, count = d.count - 1)) != i64(part)
 }
 
-// Returns the fewest fractional digits, and of those the nearest with ties to even, whose decimal reads back as
-// `part / 2^16`. A decimal reads as the nearest step, and none of at most 16 digits lies halfway between two steps (a
-// halfway point is an odd multiple of 2^-17, which needs 17 digits), so reading back is within half a step, never on it.
-// Five digits always do, since 10^-5 is less than a step, 2^-16. With fewer, a value halfway between two decimals of that
-// length is at least 5 * 10^-5 from each, more than half a step, so neither reads back and the tie can break either way.
+// Returns the fewest fractional digits (nearest, ties to even) whose decimal rounds back to `part / 2^16`.
+// No decimal of at most 16 digits lies halfway between two steps (an odd multiple of 2^-17 needs 17 digits), so reading
+// back is strictly within half a step. Five digits always suffice because 10^-5 < 2^-16. With fewer than five digits,
+// a midpoint between adjacent decimals is at least 5 * 10^-5 from each (more than half a step), so neither rounds back.
 fn shortest(part: u64 in 0..65536) -> Decimal {
   for count in 0..5 {
     let scaled = part * tens[count]
@@ -290,14 +288,14 @@ fn shortest(part: u64 in 0..65536) -> Decimal {
   return Decimal(value = if rest > 32768 or (rest == 32768 and down % 2 == 1) then down + 1 else down, count = 5)
 }
 
-// Every fraction, 8192 to a case.
+// Checks all 65,536 fractions in 8 batches of 8,192.
 every(block: u32 in 0..8) {
   for i in 0..8192 { fewest(part = u64(block) * 8192 + u64(i)) }
 }
 
-/// Appends the shortest decimal that reads back as `value`: `-` if it is negative, its whole part and, unless it is
-/// whole, a point and the fewest fractional digits (at most 5) whose decimal rounds to `value` as a literal does; of
-/// those, the nearest, ties to even. Sets `w.full` without writing if it does not fit.
+/// Appends the shortest decimal that rounds back to `value` as a literal does, with `-` for negative values and at most
+/// 5 fractional digits (omitting the point when whole; nearest value, ties to even). Sets `w.full` and writes nothing
+/// if it does not fit.
 export fn put_fixed(w: &Writer, value: fixed64) {
   let r = raw(value)
   let size = u64(abs(r))
@@ -324,7 +322,6 @@ export fn put_fixed(w: &Writer, value: fixed64) {
   put(w = &w, text = text[start..])
 }
 
-// Whether `value` prints as `text`.
 fn prints(value: fixed64, text: [u8]) -> bool {
   let w = stack(Writer)
   w.to = stack([u8; 24])
@@ -333,8 +330,7 @@ fn prints(value: fixed64, text: [u8]) -> bool {
   return Views.equal(a = wrote, b = text)
 }
 
-// Whether the text of `value` reads back as `value`, with the digits `shortest` gives for its fraction after a point,
-// and no point when it is whole.
+// Checks that `put_fixed` round-trips through `fixed` using `shortest`'s fractional digits (no point when whole).
 fn reads_back(value: fixed64) -> bool {
   let w = stack(Writer)
   w.to = stack([u8; 24])
@@ -370,15 +366,15 @@ example {
   prints(value = from_raw(-1), text = "-0.00002")
   prints(value = from_raw(65535), text = "0.99998")
   prints(value = from_raw(21845), text = "0.33333")
-  // 0.015625 lies halfway between 0.01562 and 0.01563, which both read back: the even one.
+  // 0.015625 lies halfway between 0.01562 and 0.01563 (both round back), so ties pick the even digit.
   prints(value = from_raw(1024), text = "0.01562")
   prints(value = from_raw(3072), text = "0.04688")
   prints(value = from_raw(9223372036854775807), text = "140737488355327.99998")
   prints(value = from_raw(-9223372036854775807), text = "-140737488355327.99998")
 }
 
-/// Reads `text` as a decimal, an optional `-`, 1 to 15 digits and optionally a point and 1 to 9 more, rounded to the
-/// nearest `fixed64` as a literal is. Returns `none` for other text or a value outside `fixed64`.
+/// Parses `text` as an optional `-`, 1 to 15 whole digits, and an optional `.` with 1 to 9 fractional digits, rounded
+/// to the nearest `fixed64`. Returns `none` for invalid syntax or a value outside `fixed64`.
 export fn fixed(text: [u8]) -> fixed64? {
   if length(text) > 26 { return none }
   let negative = length(text) > 0 and text[0] == '-'
@@ -415,13 +411,12 @@ export fn fixed(text: [u8]) -> fixed64? {
   return from_raw(if negative then -r else r)
 }
 
-// Whether `text` is not read as a `fixed64`.
 fn unread(text: [u8]) -> bool {
   let read = fixed(text = text) else { return true }
   return false
 }
 
-// Five fractional digits beside a whole part, of either sign, read as the language reads the same decimal.
+// Checks that 5 fractional digits with either sign match the language's literal rounding.
 every(whole: u32 in 0..=1000000, digits: u32 in 0..100000, negative: bool) {
   let w = stack(Writer)
   w.to = stack([u8; 24])
@@ -497,7 +492,7 @@ every(b: u8) {
     let digit = (bytes[i / 2] >> (if i % 2 == 0 then 4 else 0)) & 15
     text[i] == (if digit < 10 then '0' + digit else 'a' + (digit - 10))
   }
-  // Pairs that do not all fit leave the buffer and `used` as they were, wherever the writer stands.
+  // When all hex pairs do not fit, the buffer and `used` remain unchanged for every starting offset.
   for used in 0..=6 {
     for n in 0..=2 {
       let room = stack([u8; 6])

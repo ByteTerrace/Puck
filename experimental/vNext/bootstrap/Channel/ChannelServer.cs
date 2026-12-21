@@ -15,7 +15,7 @@ namespace Puck.Channel;
 /// Supports objects (<c>GET</c> with byte ranges, <c>HEAD</c>, re-hashed <c>PUT</c>), channel heads (long-polling via
 /// <c>If-None-Match</c>/<c>Prefer: wait</c>, RFC 9110 §13 and RFC 7240 §4.3; CAS via <c>If-Match</c>, RFC 9110 §13.1.1),
 /// immutable build associations, and reports. Checks the successor, products and signature under <paramref name="root"/>. Nodes still verify releases.
-/// The store atomically installs records in heads/&lt;channel&gt;, builds/&lt;key&gt; and reports/&lt;channel&gt;/&lt;n&gt;.
+/// The store atomically installs records in <c>heads/&lt;channel&gt;</c>, <c>builds/&lt;key&gt;</c>, and <c>reports/&lt;channel&gt;/&lt;n&gt;</c>.
 /// </remarks>
 public sealed partial class ChannelServer(Store store, string root, Func<ulong> now, long maxObject = 1L << 32) : IAsyncDisposable {
     /// <summary>Gets the maximum text payload size in bytes accepted for manifests, build associations, and reports.</summary>

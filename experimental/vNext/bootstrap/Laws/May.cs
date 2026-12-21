@@ -16,9 +16,9 @@ namespace Puck.Laws;
 /// <item><c>+</c>, <c>-</c>, <c>*</c>, and integer-to-float conversion are correctly rounded in a device-chosen mode
 /// (exact if representable, otherwise either adjacent <c>float32</c>);</item>
 /// <item><c>/</c> uses 2.5 ULP for divisor magnitudes in <c>[2^-126, 2^126]</c>, widening and rounding outwards. Outside that range the result is unknown.</item>
-/// <item>Square root expands each endpoint by two float steps, with a lower bound of zero. A negative input bound gives unknown.</item>
+/// <item>Square root expands each endpoint by two float steps, with a lower bound of zero. A negative input bound returns unknown.</item>
 /// <item>Negation, absolute value, min, max and comparisons use exact endpoint comparisons.</item>
-/// <item>subnormals may flush to zero as inputs or outputs;</item>
+/// <item>Subnormals may flush to zero as inputs or outputs;</item>
 /// <item>without <c>SignedZeroInfNanPreserve</c> (not required by target 1), infinities, NaNs, and zero signs are unconstrained.</item>
 /// </list>
 /// Bounds apply per operation. Without <c>NoContraction</c>, reassociation can invalidate a bound
@@ -59,8 +59,6 @@ public readonly record struct May(bool Known, bool Real, BigInteger Whole, float
     static long Place(float f) => BitConverter.SingleToInt32Bits(f) is var b && b < 0 ? -(long)(b & int.MaxValue) : b;
 
     public override string ToString() => !Known ? "anything" : !Real ? Whole.ToString() : Low == High ? $"{Low:R}" : $"{Low:R} to {High:R}";
-
-    // ---- the operations
 
     // Returns the float32 pair bracketing (value + rest).
     static (float Down, float Up) Around(double value, double rest) {
@@ -115,7 +113,7 @@ public readonly record struct May(bool Known, bool Real, BigInteger Whole, float
 
     // Integer converted to float32, rounded down or up (32-bit integers are exact in double).
     public static May Real32(BigInteger n) {
-        var (down, up) = Around((double)n, 0);  // 32 bits are exact in a double
+        var (down, up) = Around((double)n, 0);
         return Between(down, up);
     }
     // Three-valued boolean AND/OR: a known false (AND) or true (OR) dominates an unknown operand.

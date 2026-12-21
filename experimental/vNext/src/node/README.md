@@ -10,14 +10,22 @@ before reporting readiness. An empty boot or recording cannot pass a trial.
 For [replays](../../spec/release.md#installed-worlds-and-replays), compare
 the logged chain and state hash after each tick, including refused switches.
 
-For [local play](../../bootstrap/Compiler/README.md#playing-one-world)
-the worker reads the plan hash from `w/<world>` in the store and calls
+For [local play](../../bootstrap/Compiler/README.md#playing-worlds)
+the worker reads each world's plan hash from `w/<world>` in the store and calls
 `offer` when it changes. Publish objects before replacing this file.
 On resume, settle the initial offer before the first tick.
-A fixed tick count starts at the resumed tick and ends with the normal
-shutdown checkpoint.
+A fixed tick count is of the fastest world. It starts at the resumed tick and ends
+with the normal shutdown checkpoint.
 The worker prepares each scheduled switch like a channel offer, holding the offer slot
 until the last request is admitted or refused. Prepare tick one during startup.
+
+## Instants
+
+The worlds of a boot start at one instant, once each has its first plan or has failed.
+`turn` then runs the due ticks of all worlds in the order of their times. At one
+instant it calls `seal_next` for every due world before it calls `advance` for any,
+because [ports](../../spec/input.md#5-ports) read the other worlds' arenas while sealing.
+A world with a sealed input depends on no other world until its tick has run.
 
 ## World and candidate states
 
@@ -25,7 +33,7 @@ until the last request is admitted or refused. Prepare tick one during startup.
 |---|---|---|
 | 1 preparing | `run`, from the boot record | the worker makes the first plan and sets tick 0, or empties the place |
 | 2 active | the tick thread, when that plan is ready | it ticks when due |
-| 3 dormant | the tick thread: its recording is played, or its seats' commands do not fit its plan | its state stays |
+| 3 dormant | the tick thread: its recording is played, or its input does not fit its plan | its state stays |
 
 When a world goes dormant the worker refuses pending switches and releases their memory. The last running plan and
 its last published scene stay in place. See [switch reports](../../spec/input.md#6-prepare-switch-and-report).
@@ -69,7 +77,7 @@ even if no further frame will run. See [frame slots](../../spec/layout.md#10-pre
 
 ## Quit and resume
 
-Check quit and stop before each due tick, including in a late batch. Follow the
+Check quit and stop before each instant, including in a late batch. Follow the
 [ABI wake order](../../spec/abi.md) even when no tick is due.
 After the worker and platform return, checkpoint each world that ticked.
 Log `world <family> <id>: checkpoint <hash> after tick <t>`.

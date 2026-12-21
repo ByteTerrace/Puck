@@ -13,7 +13,7 @@ export struct Layout {
   types: &[Type]       /// constituent types in topological order (children before parents)
   root: u32            /// index of the root struct type in `types` (always the last entry)
   text: [u8]           /// backing descriptor bytes referenced by all offsets
-  neutral: bool        // True when all-zero bytes form a valid value (no excluded zero ranges).
+  neutral: bool        // True when no bounded numeric range excludes zero.
   image: [u8]          // Non-zero default-image runs encoded as (offset, length[, count, stride], bytes).
   runs: u32
 }

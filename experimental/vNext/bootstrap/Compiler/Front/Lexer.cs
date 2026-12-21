@@ -25,7 +25,7 @@ public static class Lexer {
             if (char.IsSurrogatePair(s, at)) {
                 at++;
             } else if (char.IsSurrogate(s[at])) {
-                diagnostics.Add("L007", source, new Span(at, at + 1), new("Lone UTF-16 surrogate cannot be encoded in UTF-8"));
+                diagnostics.Add("L007", source, new Span(at, at + 1), new("Lone UTF-16 surrogate cannot be encoded in UTF-8") { Help = "Remove the invalid surrogate or replace it with a valid UTF-8 character." });
             } else if (s[at] is '\u061C' or '\u200E' or '\u200F' or >= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069') {
                 diagnostics.Add("L005", source, new Span(at, at + 1), new($"Unescaped bidirectional control character `U+{(int)s[at]:X4}`") { Help = $"Write `\\u{{{(int)s[at]:X}}}` inside a string literal instead." });
             }
@@ -73,8 +73,8 @@ public static class Lexer {
             if (c != '\\' || i == s.Length || s[i] is '\n' or '\r') {
                 if (letter && (c < ' ' || c == 127)) {
                     var escape = $"\\u{{{(int)c:X}}}";
-                    diagnostics.Add("L011", source, new Span(i - 1, i), new("A control character in a letter needs an escape") {
-                        Help = $"Write `{escape}`.",
+                    diagnostics.Add("L011", source, new Span(i - 1, i), new("Control character in character literal must be escaped") {
+                        Help = $"Write `{escape}` instead.",
                     }, new Edit(new Span(i - 1, i), escape, Trust.Fix));
                 }
                 text.Append(c);
@@ -97,7 +97,7 @@ public static class Lexer {
                 }, new Edit(new Span(slash, slash + 1), "", Trust.Fix));
             } else if (c != quote && c is not ('n' or 'r' or 't' or '0' or '\\')) {
                 diagnostics.Add("L004", source, new Span(slash, i), c == 'u' ? new("Invalid Unicode escape sequence") { Help = "Write a hexadecimal Unicode scalar value, such as `\\u{1B}`." }
-                    : new($"Unknown escape sequence `\\{c}`") { Note = $"Valid escapes are `\\n`, `\\r`, `\\t`, `\\0`, `\\{quote}`, `\\\\`, and `\\u{{...}}`." }, new Edit(Span.At(slash), "\\", Trust.Placeholder));
+                    : new($"Unknown escape sequence `\\{c}`") { Note = $"Valid escapes are `\\n`, `\\r`, `\\t`, `\\0`, `\\{quote}`, `\\\\`, and `\\u{{...}}`.", Help = "Use a valid escape sequence or double the backslash (`\\\\`) for a literal backslash." }, new Edit(Span.At(slash), "\\", Trust.Placeholder));
             }
             text.Append(c switch { 'n' => '\n', 'r' => '\r', 't' => '\t', '0' => '\0', _ => c });
         }
@@ -107,8 +107,8 @@ public static class Lexer {
         } else if (letter) {
             foreach (var d in diagnostics.All.Skip(before).ToArray()) diagnostics.Retract(d.Code, source, d.Span);
             if (close < 0) close = i;
-            diagnostics.Add("L003", source, new Span(start, i), new("Missing closing quote on a letter") {
-                Help = "Close the letter with `'` on the same line.",
+            diagnostics.Add("L003", source, new Span(start, i), new("Unterminated character literal") {
+                Help = "Close the character literal with `'` on the same line.",
             }, new Edit(Span.At(close), close == start + 2 && s[start + 1] == '\\' ? "\\'" : "'"));
             return "";
         } else {
@@ -122,20 +122,20 @@ public static class Lexer {
         return text.ToString();
     }
 
-    // Number tokens keep their spelling in the source and carry a letter's decimal value separately.
+    // Number tokens keep their source spelling and carry a character literal's decimal code point separately.
     static string Letter(Source source, int start, ref int i, string text, Diagnostics diagnostics, int before) {
         var span = new Span(start, i);
         var s = source.Text;
         if (before == diagnostics.All.Count && (text.Length != 1 || text[0] > 127)) {
             var asText = "\"" + s[(start + 1)..(i - 1)].Replace("\\'", "'").Replace("\"", "\\\"") + "\"";
             if (text.Length != 1 && !(text.Length == 2 && char.IsSurrogatePair(text, 0))) {
-                diagnostics.Add("L010", source, span, new(text.Length == 0 ? "Empty letter" : "More than one character in a letter") {
-                    Help = "Write one ASCII character, or use double quotes for text.",
+                diagnostics.Add("L010", source, span, new(text.Length == 0 ? "Empty character literal" : "Character literal contains more than one character") {
+                    Help = "Write a single ASCII character, or use double quotes for a string.",
                 }, new Edit(span, asText));
             } else {
-                diagnostics.Add("L009", source, span, new("Letter outside ASCII") {
-                    Note = "Text stores this character as more than one UTF-8 byte.",
-                    Help = $"Compare a byte slice with the text, as in `Views.equal(a = bytes, b = {asText})`.",
+                diagnostics.Add("L009", source, span, new("Character literal is outside ASCII") {
+                    Note = "Non-ASCII characters take multiple UTF-8 bytes and cannot fit in a character literal.",
+                    Help = $"Use a string literal and compare bytes, such as `Views.equal(a = bytes, b = {asText})`.",
                 }, new Edit(span, asText, Trust.Placeholder));
             }
         }
@@ -144,8 +144,8 @@ public static class Lexer {
         if (i > end && before == diagnostics.All.Count) {
             var type = Suffixes.Contains(s[end..i]) ? s[end..i] : "u8";
             var typed = $"{type}({source.Slice(span)})";
-            diagnostics.Add("L002", source, new Span(start, i), new("A letter cannot take a type suffix") {
-                Help = $"Use a conversion, as in `{typed}`.",
+            diagnostics.Add("L002", source, new Span(start, i), new("Character literal cannot have a type suffix") {
+                Help = $"Convert it explicitly, such as `{typed}`.",
             }, new Edit(new Span(start, i), typed));
         }
         return before == diagnostics.All.Count && text.Length == 1 ? ((int)text[0]).ToString(CultureInfo.InvariantCulture) : "";

@@ -1,11 +1,11 @@
 namespace Puck.Compiler.X64;
 
-/// <summary>The low end: the Steam Deck's AMD Zen 2 core at 3.5 GHz, its widths and buffers, and each instruction's row.</summary>
+/// <summary>Baseline target: the Steam Deck's AMD Zen 2 core at 3.5 GHz, its pipeline widths and buffers, and instruction timings.</summary>
 /// <remarks>
 /// Latencies and ports from uops.info (Abel and Reineke, <i>Characterizing Latency, Throughput, and Port Usage of Instructions
-/// on Intel Microarchitectures</i>, 2019, Zen 2 rows read 2026-12-19).
+/// on Intel Microarchitectures</i>, 2019, Zen 2 rows).
 /// Pipeline widths from AMD's <i>Software Optimization Guide for AMD Family 17h Models 30h and Greater Processors</i> (56305)
-/// and Agner Fog's <i>The microarchitecture of Intel, AMD and VIA CPUs</i>. Deck cycle counts take precedence for common instructions.
+/// and Agner Fog's <i>The microarchitecture of Intel, AMD and VIA CPUs</i>. Steam Deck cycle counts take precedence for common instructions.
 /// </remarks>
 public static class Zen2 {
     const int Alu = 0xF, Jumps = 0x9, One = 2, Two = 4, Loads = 0x30, Stores = 0x40, F0 = 0x80, F1 = 0x100, F2 = 0x200, F3 = 0x400, Roots = 0x800, Quotients = 0x1000, F01 = F0 | F1, F12 = F1 | F2, F23 = F2 | F3, F013 = F01 | F3, Float = F01 | F23;
@@ -15,7 +15,10 @@ public static class Zen2 {
     public static readonly Core Core = new() {
         Name = "Zen 2, the Steam Deck",
         Clock = (2000, 7),
+        // Steam Deck measurements: 6 movs or 6 nops take 1.20 cycles, 4 movs with a fused cmp and je 1.00; 1 xchg with
+        // 4 movs, 2 with 2 and 3 alone, 6 operations each, 1.00.
         Dispatch = 5,
+        Operations = 6,
         Reorder = 224,
         Renames = 108,
         Queues = 4,
@@ -26,26 +29,26 @@ public static class Zen2 {
         Kept = 48,
         Load = (4, 5, 7),
         // A load that covers part of a store waits 20 cycles after both. A covering store with the same address registers and displacement
-        // gives its data at once to a scalar load, a mov or one folded into another op alike, while at most 6 other stores came after it: the
-        // Deck (processor 3, steam-one against its tip) reloaded for nothing up to 6 stores back, and paid 6.6 to 7 cycles from 7 to 10,
+        // forwards its data immediately to a scalar load, a mov or one folded into another op alike, while at most 6 other stores came after it: on
+        // Steam Deck it reloaded with no penalty up to 6 stores back, and paid 6.6 to 7 cycles from 7 to 10,
         // whatever else ran between (64 leas cost 0), for mov, a folded and or adc, mul [m] and mulx [m], through rbp or rsp. Otherwise the load
         // takes the store's data 7 cycles later (8 for vectors).
         Forward = new(Split: 20, Mov: (7, 7), Folded: (7, 7), Plain: 7, Vector: 8),
-        // 12 cycles plus one a pair of quotient bits, whatever the sign, operand width or divisor: Deck measurements for 0–62 bits gave 12–43.
+        // 12 cycles plus one a pair of quotient bits, whatever the sign, operand width or divisor: Steam Deck measurements for 0–62 bits yielded 12–43.
         Divide = (12, 2, 2),
         // The high half of mul and mulx takes any ALU for a cycle.
         High = (Alu, 1),
-        // pdep and pext: on the Deck, about 3 ns and 1.1 ns a set bit of the mask (19 cycles at 2 bits, 208 at 48; design/deposit), holding
+        // pdep and pext: on Steam Deck, about 3 ns and 1.1 ns per set bit of the mask (19 cycles at 2 bits, 208 at 48), holding
         // the unit a cycle past the result. uops.info's 18 cycles holds only for few bits.
         Scatter = (11, 4, 1),
-        // Dispatch waits 20 cycles after a wrong jump resolves, which reproduces the 23 cycles a wrong guess cost in all over 9 std probes on the
-        // Deck. Fresh inputs made it guess wrong at 8.7 of 29 data jumps over 15 std functions (the median of 7 passes): about 30%.
+        // Dispatch waits 20 cycles after a mispredicted branch resolves, which reproduces the 23 cycles a branch misprediction cost in all over 9 std probes on
+        // Steam Deck. Fresh inputs mispredicted 8.7 of 29 data jumps over 15 std functions (the median of 7 passes): about 30%.
         Miss = (20, 23, 30),
         Rows = Rows,
         Fuses = Fuses,
     };
 
-    /// <summary>Each instruction's row on Zen 2; throws if the opcode has none.</summary>
+    /// <summary>Returns the Zen 2 timing row for <paramref name="i"/>; throws if the opcode has no entry.</summary>
     static Timing Rows(in Instruction i) => (i.Map, i.Opcode) switch {
         (0, 0x33) when !i.Memory && i.Reg == i.Rm => new(1, Alu, Uses.RegOut | Set),
         (0, < 0x40) => Whole(i.Opcode >> 3, (i.Opcode & 2) != 0 ? Both : Uses.RegIn | Uses.RmIn | Uses.RmOut),
@@ -55,7 +58,7 @@ public static class Zen2 {
         (0, 0x63) or (1, 0xBE or 0xBF) => new(1, Alu, Into),
         (0, 0x69 or 0x6B) => new(3, One, Into | Set),
         (0, 0x84 or 0x85) => new(1, Alu, Uses.RegIn | Uses.RmIn | Set),
-        // xchg of two registers is renamed: two in a chain with an add take the add's one cycle on the Deck (deck-clock, xchg.py); the
+        // xchg of two registers is renamed: two in a chain with an add take the add's one cycle on Steam Deck; the
         // memory form locks.
         (0, 0x87) when !i.Memory => new(0, 0, Uses.RegIn | Uses.RegOut | Uses.RmIn | Uses.RmOut, 1, 2),
         (0, 0x87) => new(17, Stores, Uses.RegIn | Uses.RegOut | Uses.RmIn | Uses.RmOut, 17),
@@ -141,7 +144,7 @@ public static class Zen2 {
         (3, 0x00) => new(6, F12, Into | Uses.Vectors, 2, 2),
         (3, 0x0F) => new(1, F12, Packs),
         (3, 0x16) => new(4, F2, Uses.RegIn | Uses.RmOut | Uses.RegVector, 2, 2),
-        // pinsrd: 4 from the general register (3 the move, 1 the insert), as the Deck measured in chains (deck-clock d748610689); uops.info gives only "at most 6".
+        // pinsrd: 4 cycles from the general register (3 for the move, 1 for the insert), as measured in chains on Steam Deck; uops.info lists only "at most 6".
         (3, 0x22) => new(4, F12, Both | Uses.RegVector, 2, 2),
         (3, 0x38) => new(1, F2, Packs),
         (3, 0x39) => new(3, F2, Uses.RegIn | Uses.RmOut | Uses.Vectors),

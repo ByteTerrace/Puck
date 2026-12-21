@@ -5,13 +5,13 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Random draws (spec/lang.md, "Random draws"): <c>next</c> and <c>draw</c>, the count each run of <c>begin</c> or <c>tick</c>
-/// keeps for <c>next</c>, and the refusal of two <c>draw</c>s that can take one index (<c>R019</c>).
+/// Random draws (spec/lang.md §4): <c>next</c> and <c>draw</c>, the per-run draw count for <c>next</c>,
+/// and detection of <c>draw</c> calls that can reuse an index (<c>R019</c>).
 /// </summary>
 public sealed partial class Checker {
-    /// <summary>The count of each source this run of <c>begin</c> or <c>tick</c> draws from by <c>next</c>.</summary>
+    /// <summary>Per-source draw counter for the current <c>begin</c> or <c>tick</c> run.</summary>
     readonly Dictionary<SourceSymbol, Variable> counts = [];
-    /// <summary>How the module draws from each source, by <c>next</c> or by <c>draw</c>, and where it first does.</summary>
+    /// <summary>Records whether each source uses <c>next</c> or <c>draw</c>, and the span of its first draw.</summary>
     readonly Dictionary<SourceSymbol, (bool Counted, Span At)> drawnBy = [];
 
     /// <summary>Declares a random source: <c>random sea</c>, <c>random land timeless</c> or <c>random spray from foam</c>.</summary>
@@ -30,29 +30,29 @@ public sealed partial class Checker {
         var counted = name == "next";
         if (where != Where.Tick) {
             return Bad("E005", s.Span, new($"Cannot call `{name}` outside `begin` or `tick`") {
-                Note = "Only `begin` and `tick` draw. Functions take drawn words as arguments.",
-                Help = "Draw in `begin` or `tick` and pass the word, as `Chance.below(draw = next(sea), n = 6)` does.",
+                Note = "Only `begin` and `tick` can draw from random sources. Functions receive drawn words as arguments.",
+                Help = "Draw in `begin` or `tick` and pass the result, such as `Chance.below(draw = next(sea), n = 6)`.",
             }, Stand(s.Span, "0"));
         }
         if (first.Kind != SyntaxKind.Name || module.Sources.FirstOrDefault(x => x.Name == first.Text) is not { } source) {
             var near = first.Kind == SyntaxKind.Name ? Nearest.To(first.Text, module.Sources.Select(x => x.Name)) : null;
             return Nothing(first) && near is null && module.Sources.Count > 0 ? UnknownValue
-                : Bad("T001", first.Span, new($"`{name}` expects a random source of this module") {
-                    Note = module.Sources.Count == 0 ? "This module declares no random source." : $"Its sources are {string.Join(", ", module.Sources.Select(x => $"`{x.Name}`"))}.",
-                    Help = near is not null ? $"Did you mean `{near}`?" : module.Sources.Count == 0 ? $"Declare one beside `state`, as `random {(first.Kind == SyntaxKind.Name ? first.Text : "sea")}`." : null,
+                : Bad("T001", first.Span, new($"`{name}` requires a random source declared in this module") {
+                    Note = module.Sources.Count == 0 ? "This module declares no random source." : $"Declared random sources: {string.Join(", ", module.Sources.Select(x => $"`{x.Name}`"))}.",
+                    Help = near is not null ? $"Did you mean `{near}`?" : module.Sources.Count == 0 ? $"Declare one beside `state`, as `random {(first.Kind == SyntaxKind.Name ? first.Text : "sea")}`." : "Pass one of this module's declared random sources.",
                 }, near is not null ? Replace(first.Span, near) : Stand(s.Span, "0"));
         }
         if (counted && source.Timeless) {
-            return Bad("T042", s.Span, new($"`next` cannot draw from timeless source `{source.Name}`") {
-                Note = "A timeless source gives the same words in every tick, so counted draws would repeat.",
-                Help = $"Draw by index, as `draw({source.Name}, j)`.",
+            return Bad("T042", s.Span, new($"`next` cannot draw from timeless random source `{source.Name}`") {
+                Note = "A timeless source ignores the tick number, so sequential `next` draws would repeat every tick.",
+                Help = $"Use an explicit index with `draw({source.Name}, index)` instead.",
             }, Stand(s.Span, $"draw({source.Name}, 0)"));
         }
         if (drawnBy.TryGetValue(source, out var by) && by.Counted != counted) {
-            return Bad("T042", s.Span, new($"Source `{source.Name}` is drawn both by `next` and by `draw`") {
-                Note = "A counted draw and an indexed draw of one source can take the same index.",
-                Places = [(by.At, $"drawn by `{(by.Counted ? "next" : "draw")}` here")],
-                Help = "Declare another source for one of the two forms.",
+            return Bad("T042", s.Span, new($"Random source `{source.Name}` mixes `next` and `draw`") {
+                Note = "A sequential `next` draw and an indexed `draw` on the same source can collide on the same index.",
+                Places = [(by.At, $"first drawn with `{(by.Counted ? "next" : "draw")}` here")],
+                Help = "Use only `next` or only `draw` on this source, or declare a second random source.",
             }, Stand(s.Span, "0"));
         }
         if (drawnBy.TryAdd(source, (counted, s.Span))) {
@@ -62,7 +62,7 @@ public sealed partial class Checker {
             if (!counts.TryGetValue(source, out var count)) {
                 counts[source] = count = new Variable($"{source.Name}{FunctionSymbol.Made}count", Ty.U32, VariableKind.Local, source.Span) { Mutable = true };
             }
-            // Take the count, fault before it would wrap, then step it (spec/arithmetic.md §4).
+            // Read the counter, fault before it would wrap, then increment it (spec/arithmetic.md §4).
             var (kept, at) = Keep(new Read(Whole(count)));
             var past = new Branch(new Comparison(Cmp.Eq, at, Constant(Ty.U32, uint.MaxValue)),
                 new Statement[] { new Fault(Text(Nameless.Value ? "a draw\0" : $"{module.Name}.{current.Name} draws {source.Name}\0")) }, Seq<Statement>.Empty);
@@ -74,7 +74,7 @@ public sealed partial class Checker {
         return j.Type.IsUnknown ? UnknownValue : new Draw(source, j, s.Span);
     }
 
-    /// <summary>Starts each count of <paramref name="f"/> at zero and refuses <c>draw</c>s that can share an index.</summary>
+    /// <summary>Initializes each draw counter of <paramref name="f"/> to zero and rejects <c>draw</c> calls that can share an index.</summary>
     void Drawn(FunctionSymbol f) {
         if (counts.Count > 0) {
             f.Body = counts.Values.Select(c => (Statement)new Store(Whole(c), Constant(Ty.U32, 0))).Concat(f.Body).ToArray();
@@ -90,9 +90,9 @@ public sealed partial class Checker {
             for (var i = 0; i < all.Count; i++) {
                 if (Again(all[i]) is { } turn && told.Add(all[i].Draw)) {
                     var said = Text(all[i].Draw.Span);
-                    diagnostics.Add("R019", source, all[i].Draw.Span, new($"`{said}` takes one index in more than one turn of {turn}") {
-                        Note = "Two draws at one index give the same word.",
-                        Help = "Add the loop's counter to the index, as `draw(sea, i)`, or draw once before the loop.",
+                    diagnostics.Add("R019", source, all[i].Draw.Span, new($"`{said}` reuses the same index across iterations of {turn}") {
+                        Note = "Drawing the same index twice returns the same random word.",
+                        Help = "Include the loop counter in the index, such as `draw(sea, i)`, or move the draw before the loop.",
                     }, Stand(all[i].Draw.Span, "0"));
                     continue;
                 }
@@ -101,10 +101,10 @@ public sealed partial class Checker {
                         continue;
                     }
                     var (one, other) = (Text(all[k].Draw.Span), Text(all[i].Draw.Span));
-                    diagnostics.Add("R019", source, all[i].Draw.Span, new($"`{other}` can take index {met.Index}, as `{one}` does") {
-                        Note = $"{Said(one, met.A)} and {Said(other, met.B)} both take index {met.Index}. Two draws at one index give the same word.",
-                        Places = [(all[k].Draw.Span, "this draw takes it too")],
-                        Help = "Give each draw indices of its own, as `draw(sea, 2 * i)` and `draw(sea, 2 * i + 1)`.",
+                    diagnostics.Add("R019", source, all[i].Draw.Span, new($"`{other}` can collide with `{one}` at index `{met.Index}`") {
+                        Note = $"{Said(one, met.A)} and {Said(other, met.B)} both evaluate to index `{met.Index}`, which returns the same random word.",
+                        Places = [(all[k].Draw.Span, "earlier draw can use the same index")],
+                        Help = "Assign disjoint index expressions to each draw, such as `draw(sea, 2 * i)` and `draw(sea, 2 * i + 1)`.",
                     }, Stand(all[i].Draw.Span, "0"));
                     break;
                 }
@@ -115,16 +115,16 @@ public sealed partial class Checker {
             at.Count == 0 ? $"`{draw}`" : $"`{draw}` at {string.Join(", ", at.Select(x => $"`{x.Key.Name} = {x.Value}`"))}";
     }
 
-    /// <summary>One turn around a loop: its <c>for</c> counter and range, or a <c>while</c> loop with no counter.</summary>
+    /// <summary>Represents one enclosing loop: its <c>for</c> counter and bounds, or a <c>while</c> loop with a null counter.</summary>
     sealed record Turn(Variable? Counter, BigInteger Low, BigInteger High);
 
-    /// <summary>An index read as <c>Constant + Σ Terms[v] × v</c> over loop counters.</summary>
+    /// <summary>Represents an index expression as <c>Constant + Σ Terms[v] × v</c> over enclosing loop counters.</summary>
     sealed record Affine(BigInteger Constant, IReadOnlyDictionary<Variable, BigInteger> Terms);
 
-    /// <summary>A <c>draw</c> of a source drawn by index, its index as a form (or null when unread), and the loops around it, outermost first.</summary>
+    /// <summary>Represents an indexed <c>draw</c> call, its affine index form (or null if unsupported), and enclosing loops outermost first.</summary>
     sealed record Site(Draw Draw, Affine? Index, IReadOnlyList<Turn> Loops);
 
-    /// <summary>Finds locals stored once, whose reads stand for the value stored.</summary>
+    /// <summary>Collects single-assignment locals so reads can substitute their stored expression.</summary>
     static void Lets(IEnumerable<Statement> list, Dictionary<Variable, Expr?> lets) {
         foreach (var s in list) {
             if (s is Store { Place: { Leaf: 0, Lane: -1 } place } store && place.Root.Kind == VariableKind.Local && !place.Root.Mutable && place.Count == place.Root.Type.Leaves.Count()) {
@@ -144,7 +144,7 @@ public sealed partial class Checker {
 
     static IEnumerable<Statement> Inside(Statement s) => s switch { Branch b => b.Then.Concat(b.Else), Count c => c.Body, Repeat r => r.Body, _ => [] };
 
-    /// <summary>Visits the statement lists that expressions inside <paramref name="e"/> run first.</summary>
+    /// <summary>Visits statement lists embedded inside expressions within <paramref name="e"/>.</summary>
     static void Firsts(Expr e, Action<Seq<Statement>> visit) {
         if (e is Sequence q) {
             visit(q.First);
@@ -189,7 +189,7 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>Reads <paramref name="e"/> as a whole constant plus whole multiples of the counters of <paramref name="loops"/>, or returns null.</summary>
+    /// <summary>Parses <paramref name="e"/> as a constant plus integer multiples of enclosing loop counters, or returns null.</summary>
     static Affine? Indexed(Expr e, IReadOnlyList<Turn> loops, IReadOnlyDictionary<Variable, Expr?> lets, int depth) {
         if (depth > 64 || e.Type.Scalar is not { IsInt: true }) {
             return null;
@@ -229,11 +229,11 @@ public sealed partial class Checker {
         }
 
         static Affine Scaled(Affine a, BigInteger by) => new(a.Constant * by, a.Terms.Where(x => x.Value * by != 0).ToDictionary(x => x.Key, x => x.Value * by));
-        // A wrapping operation reads as exact only where its range says nothing wraps.
+        // A wrapping operation is treated as exact only when its inferred range proves no wrap occurs.
         static bool Fits(Operate o) => o.Type.Scalar is { } k && o.Range.Low >= Range.Of(k).Low && o.Range.High <= Range.Of(k).High && o.Range != Range.Of(k);
     }
 
-    /// <summary>Returns the loop in whose turns <paramref name="site"/> repeats its index, or null.</summary>
+    /// <summary>Returns the loop description across whose iterations <paramref name="site"/> repeats an index, or null.</summary>
     static string? Again(Site site) {
         if (site.Index is not { } form) {
             return null;
@@ -246,7 +246,7 @@ public sealed partial class Checker {
                 return $"the loop over `{turn.Counter.Name}`";
             }
         }
-        // Every loop turns the index; two turns still meet where the counters trade off against each other.
+        // Even when every counter appears, distinct iterations can collide when counter terms cancel out.
         var terms = form.Terms.Select(x => (Step: x.Value, Turn: site.Loops.First(t => t.Counter == x.Key))).OrderBy(x => BigInteger.Abs(x.Step)).ToList();
         var reach = BigInteger.Zero;
         foreach (var (step, turn) in terms) {
@@ -257,7 +257,7 @@ public sealed partial class Checker {
         }
         return null;
 
-        // Searches small loops for two turns at one index; a larger nest stays unproved and is accepted.
+        // Enumerate small loop nests for colliding indices; larger nests are left unproved and accepted.
         static bool Spread(List<(BigInteger Step, Turn Turn)> terms) {
             var count = terms.Aggregate(BigInteger.One, (n, x) => n * (x.Turn.High - x.Turn.Low + 1));
             if (count > 1 << 16) {
@@ -273,7 +273,7 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>Every point of the box the turns span, in order.</summary>
+    /// <summary>Enumerates every integer point in the box spanned by <paramref name="turns"/>.</summary>
     static IEnumerable<BigInteger[]> Points(IReadOnlyList<Turn> turns) {
         var at = turns.Select(t => t.Low).ToArray();
         while (true) {
@@ -290,7 +290,7 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>Finds counters at which two draws take one index, or null when none exist or none are found.</summary>
+    /// <summary>Finds counter values where two draws collide on the same index, or returns null.</summary>
     static (BigInteger Index, IReadOnlyDictionary<Variable, BigInteger> A, IReadOnlyDictionary<Variable, BigInteger> B)? Meet(Site a, Site b) {
         if (a.Index is not { } x || b.Index is not { } y) {
             return null;
@@ -324,7 +324,7 @@ public sealed partial class Checker {
         return Lines(x, a.Loops, y, b.Loops);
     }
 
-    /// <summary>Lists the values a small form takes with one point of counters for each, or null for a form over more than 2^16 points.</summary>
+    /// <summary>Maps values of a small affine form to a witnessing counter point, or returns null above 2^16 points.</summary>
     static Dictionary<BigInteger, IReadOnlyDictionary<Variable, BigInteger>>? Values(Affine form, IReadOnlyList<Turn> loops) {
         var turns = form.Terms.Keys.Select(v => loops.First(t => t.Counter == v)).ToList();
         if (turns.Aggregate(BigInteger.One, (n, t) => n * (t.High - t.Low + 1)) > 1 << 16 || turns.Any(t => t.High < t.Low)) {
@@ -338,7 +338,7 @@ public sealed partial class Checker {
         return all;
     }
 
-    /// <summary>For a form over one counter, returns the counter at which it takes a given value, or null.</summary>
+    /// <summary>Returns a lookup from index value to counter value for a single-counter affine form, or null.</summary>
     static Func<BigInteger, IReadOnlyDictionary<Variable, BigInteger>?>? One(Affine form, IReadOnlyList<Turn> loops) {
         if (form.Terms.Count != 1) {
             return null;
@@ -356,7 +356,7 @@ public sealed partial class Checker {
         }
         var ((u, a), (w, b)) = (x.Terms.First(), y.Terms.First());
         var (s, t) = (xs.First(l => l.Counter == u), ys.First(l => l.Counter == w));
-        // a i - b k = c with i in s and k in t.
+        // Solve a * i - b * k = c with i in s and k in t.
         var c = y.Constant - x.Constant;
         var (g, p, _) = Euclid(a, -b);
         if (g.IsZero || !(c % g).IsZero) {
@@ -372,7 +372,7 @@ public sealed partial class Checker {
         var (i, k) = (i0 + di * from, k0 + dk * from);
         return (x.Constant + a * i, new Dictionary<Variable, BigInteger> { [u] = i }, new Dictionary<Variable, BigInteger> { [w] = k });
 
-        // The n with lo <= z0 + dz n <= hi.
+        // Bounds on n such that lo <= z0 + dz * n <= hi.
         static (BigInteger From, BigInteger To) Of(BigInteger lo, BigInteger hi, BigInteger z0, BigInteger dz) {
             var (one, two) = (Ceiling(lo - z0, dz), Floor(hi - z0, dz));
             return dz.Sign > 0 ? (one, two) : (Ceiling(hi - z0, dz), Floor(lo - z0, dz));

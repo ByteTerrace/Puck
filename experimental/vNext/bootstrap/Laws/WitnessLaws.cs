@@ -1,0 +1,312 @@
+using System.Numerics;
+using Puck.Compiler;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// front/ranges-hold: whatever range the checker gives an expression, its value lies inside it. <see cref="RangeWitness"/> runs the checked code
+/// and compares each value with its claim, so a range that is too narrow fails at any input past it, whatever the program's result.
+/// </summary>
+/// <remarks>
+/// Programs: the generators of front/formulas (also past 192 bits), front/wide-integers and front/ranges, loops that count, and every function, example,
+/// `every` and `usual` of the node and std. Arguments lie mostly at the ends of the parameters' ranges, where bounds are met, and near the function's own numbers.
+/// </remarks>
+static class WitnessLaws {
+    /// <summary>What was run: calls, values held to a claim, functions, and functions of std that the witness does not run.</summary>
+    sealed class Tally {
+        public long Calls, Held, Functions;
+        public readonly List<string> Left = [];
+        public void Leave(ModuleSymbol module, FunctionSymbol f, string why) {
+            if (module.Source.Standard) Left.Add($"{module.Name}.{f.Name} ({why})");
+        }
+        public void Add(Tally o) {
+            (Calls, Held, Functions) = (Calls + o.Calls, Held + o.Held, Functions + o.Functions);
+            Left.AddRange(o.Left);
+        }
+    }
+
+    // ---- arguments
+
+    /// <summary>The whole numbers written in <paramref name="f"/>, in raw steps for a fixed-point one.</summary>
+    static BigInteger[] Written(FunctionSymbol f) {
+        var found = new HashSet<BigInteger>();
+        void In(Expr e) {
+            if (e is Literal && e.Type.Held is { IsFloat: false }) found.UnionWith([e.Range.Low, e.Range.High]);
+            foreach (var part in Escapes.Children(e)) In(part);
+            if (e is Sequence q) Over(q.First);
+        }
+        void Over(IEnumerable<Compiler.Statement> list) {
+            foreach (var s in list) {
+                switch (s) {
+                    case Compiler.Store x: In(x.Value); break;
+                    case Branch x: In(x.Condition); Over(x.Then); Over(x.Else); break;
+                    case Count x: In(x.First); In(x.Last); Over(x.Body); break;
+                    case Repeat x: In(x.Condition); Over(x.Body); break;
+                    case Leave { Value: { } value }: In(value); break;
+                    case Do x: In(x.Call); break;
+                    case MemoryWrite x: In(x.Value); break;
+                }
+            }
+        }
+        Over(f.Body);
+        return [.. found];
+    }
+
+    /// <summary>Whether arguments of this type can be drawn: numbers and whatever is made of them, in memory too. No floating point, and no plain address.</summary>
+    static bool Drawable(Ty t) => t switch {
+        Ty.Plain { Type: var p } => p.IsInt || p.IsFixed || p.Kind == Kind.Bool,
+        Ty.Enum e => e.Values.All(v => v.Of is null || Drawable(v.Of)), Ty.Record r => r.Members.All(m => Drawable(m.Type)), Ty.Maybe m => Drawable(m.Of),
+        Ty.Array a => Drawable(a.Element), Ty.View v => Drawable(v.Element), Ty.Ref r => Drawable(r.Target),
+        _ => false,
+    };
+
+    sealed class Drawer(Random rng, BigInteger[] written, RangeWitness witness) {
+        readonly List<BigInteger> before = [];
+        /// <summary>Where this call's numbers lie: all at the low ends, all at the high ends, each at either, or mixed.</summary>
+        public int Stance { get; init; }
+        const int Longest = 12;
+
+        BigInteger Number(Compiler.Range of, BigInteger one) {
+            var (low, high) = (of.Low, of.High);
+            BigInteger v = Stance switch {
+                0 => low, 1 => high, 2 => rng.Next(2) == 0 ? low : high,
+                _ => rng.Next(8) switch {
+                    0 or 1 => rng.Next(2) == 0 ? low + rng.Next(3) : high - rng.Next(3),
+                    2 when written.Length > 0 => written[rng.Next(written.Length)] + rng.Next(-1, 2),
+                    3 when before.Count > 0 => before[rng.Next(before.Count)] + rng.Next(-1, 2),
+                    4 => rng.Next(-3, 4) * one + rng.Next(-1, 2),
+                    5 => low + (high - low) * rng.Next() / int.MaxValue,
+                    _ => (((BigInteger)rng.NextInt64() << 64) + rng.NextInt64() >> rng.Next(1, 127)) * (rng.Next(2) == 0 ? 1 : -1),
+                },
+            };
+            v = BigInteger.Min(BigInteger.Max(v, low), high);
+            before.Add(v);
+            return v;
+        }
+
+        public IEnumerable<BigInteger[]> Leaves(Ty t) => t switch {
+            Ty.Plain p => [[.. Enumerable.Range(0, p.Type.Lanes).Select(_ => Number(p.Domain, p.Type.IsFixed ? FormulaJudge.Steps(p.Type.Kind).N : 1))]],
+            Ty.Enum { Holds: true } e => Words(e),
+            Ty.Enum { Set: false } e => [[e.Values[rng.Next(e.Values.Count)].Number]],
+            Ty.Enum e => [[Number(Compiler.Range.Of(e.Whole), 1)]],
+            Ty.Record r => r.Members.SelectMany(m => Leaves(m.Type)),
+            Ty.Maybe { Of: Ty.View } m => rng.Next(4) == 0 ? [[0], [ulong.MaxValue]] : Leaves(m.Of),
+            Ty.Maybe m => [.. Leaves(m.Of), [rng.Next(2)]],
+            Ty.View { Count: { } n } v => [[Memory(v.Element, (int)n)]],
+            Ty.View v => rng.Next(Longest + 1) is var n ? [[Memory(v.Element, n)], [n]] : [],
+            Ty.Ref r => [[Memory(r.Target, 1)]],
+            _ => throw new RangeWitness.Uncovered($"an argument of type `{t}`"),
+        };
+
+        static int Stride(Ty t) => Measure.Of(t.InMemory(), LayoutRule.State) is var (size, align) ? Math.Max(1, Measure.Round(size, align)) : 1;
+
+        /// <summary>The address of <paramref name="count"/> drawn values one after the other.</summary>
+        BigInteger Memory(Ty t, int count) {
+            var bytes = new byte[Math.Max(1, Stride(t) * count)];
+            for (var i = 0; i < count; i++) Fill(bytes, i * Stride(t), t);
+            return witness.Place(bytes);
+        }
+
+        void Fill(byte[] bytes, int at, Ty t) {
+            switch (t) {
+                case Ty.Record r: {
+                    var (_, _, offsets) = Measure.Struct((StructType)r.InMemory(), LayoutRule.State);
+                    foreach (var (m, i) in r.Members.Select((m, i) => (m, i))) Fill(bytes, at + offsets[i], m.Type);
+                    break;
+                }
+                case Ty.Array a:
+                    for (var i = 0; i < a.Count; i++) Fill(bytes, at + i * Stride(a.Element), a.Element);
+                    break;
+                case Ty.Enum { Holds: true } e: {
+                    var v = e.Values[rng.Next(e.Values.Count)];
+                    bytes[at] = (byte)v.Number;
+                    if (v.Of is { } of) Fill(bytes, at + e.Placed.Room, of);
+                    break;
+                }
+                default:
+                    foreach (var lanes in Leaves(t)) {
+                        var size = t is Ty.Plain p ? p.Type.Kind.Size : t is Ty.Enum e ? e.Whole.Kind.Size : 8;
+                        foreach (var v in lanes) {
+                            for (var k = 0; k < size; k++) bytes[at + k] = (byte)(v >> (8 * k) & 255);
+                            at += size;
+                        }
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>An enum with payloads as the words that hold it.</summary>
+        IEnumerable<BigInteger[]> Words(Ty.Enum e) {
+            var bytes = new byte[e.Placed.Size];
+            Fill(bytes, 0, e);
+            return e.WordTypes.Select((t, i) => new[] { new BigInteger(bytes.AsSpan(8 * i, t.Width / 8), true) }).ToList();
+        }
+    }
+
+    // ---- running
+
+    /// <summary>Calls <paramref name="f"/> <paramref name="runs"/> times, each to at most <paramref name="most"/> expressions, and holds what it computes to its claims. <paramref name="which"/> names the program in a failure.</summary>
+    static void Ask(Tally tally, Func<string, ModuleSymbol?> modules, ModuleSymbol module, FunctionSymbol f, int runs, int most, int seed, string which, Func<string> text) {
+        // The last parameter of an example, an `every` or a `usual` is the address of its report.
+        var made = new[] { FunctionSymbol.Example, FunctionSymbol.Every, FunctionSymbol.Usual }.Any(k => f.Name.LastIndexOf(FunctionSymbol.Made, StringComparison.Ordinal) is >= 0 and var last && f.Name.AsSpan(last).StartsWith(k));
+        var takes = made ? f.Parameters.SkipLast(1).ToList() : f.Parameters;
+        if (takes.FirstOrDefault(p => !Drawable(p.Type)) is { } odd) {
+            tally.Leave(module, f, $"an argument of type `{odd.Type}`");
+            return;
+        }
+        var written = Written(f);
+        var rng = new Random(seed);
+        var witness = new RangeWitness(modules);
+        for (var run = 0; run < (takes.Count == 0 ? 1 : runs); run++) {
+            witness.Clear();
+            witness.Steps = most;
+            var args = new List<BigInteger[]>();
+            try {
+                var drawer = new Drawer(rng, written, witness) { Stance = run < 2 ? run : rng.Next(4) + 2 };
+                BigInteger[][][] all = [.. takes.Select(p => drawer.Leaves(p.Type).ToArray())];
+                args.AddRange(all.SelectMany(a => a));
+                if (made) all = [.. all, [[witness.Place(new byte[ExampleReport.Size])]]];
+                witness.Call(module, f, all);
+            } catch (RangeWitness.Stopped) {
+            } catch (RangeWitness.Uncovered e) {
+                tally.Leave(module, f, e.Message);
+                tally.Held += witness.Held;
+                return;
+            } catch (RangeWitness.Underclaim e) {
+                throw new RangeWitness.Underclaim($"{which}, `{f.Name}`({string.Join(", ", args.Select(a => string.Join(" ", a)))}): {e.Message}\n{text()}");
+            }
+            tally.Calls++;
+        }
+        tally.Held += witness.Held;
+        tally.Functions++;
+    }
+
+    /// <summary>Checks generated lines, leaves out each that the checker refuses, and asks every function that is left.</summary>
+    static Tally Asked(string[] lines, int runs, int seed, string which) {
+        Compiled made;
+        while (true) {
+            made = new Session().Check([new Source("held.puck", string.Join('\n', lines))]);
+            if (made.Succeeded) break;
+            var refused = made.Diagnostics.Select(d => d.Source.Position(d.Span.Start).Line - 1).Where(l => l > 0 && l < lines.Length && lines[l] != "").Distinct().ToList();
+            Assert.True(refused.Count > 0, $"{which}: the checker refuses more than a line of it: {made.Diagnostics[0]}\n{string.Join('\n', lines)}");
+            foreach (var l in refused) lines[l] = "";
+        }
+        var tally = new Tally();
+        foreach (var module in made.Modules.Values.Select(m => m.Symbol!)) {
+            foreach (var (f, n) in module.Functions.Select((f, n) => (f, n))) {
+                Ask(tally, name => made.Modules.GetValueOrDefault(name)?.Symbol, module, f, runs, Generated, seed * 31 + n, which, () => lines.Length == 1 ? lines[0] : lines[made.Modules.Values.First().Source!.Position(f.Syntax.Span.Start).Line - 1]);
+            }
+        }
+        return tally;
+    }
+
+    /// <summary>The most expressions that a call of a generated function runs: a loop turns until then.</summary>
+    const int Generated = 5_000;
+
+    /// <summary>The generated modules by kind: their lines from a seed, and how often each function is asked.</summary>
+    static readonly (string Name, Func<Random, string[]> Lines, int Runs)[] Drawn = [
+        ("formulas", rng => FormulaLaws.Lines(rng, 0), 12),
+        ("formulas past 192 bits", rng => FormulaLaws.Lines(rng, 192), 8),
+        ("wide integers", WideLaws.Lines, 24),
+        ("guards and loops", rng => RangeLaws.Lines(rng, false), 40),
+        ("ranged formulas", rng => RangeLaws.Lines(rng, true), 40),
+        ("counting loops", Counting, 24),
+    ];
+
+    static Tally Standard(int seed, int runs, int most) {
+        // The laws compile the node once for all of them, and std with it.
+        var made = MappedModules.Node.Value;
+        Assert.True(made.Succeeded, $"the node is refused: {string.Join('\n', made.Diagnostics.Take(3))}");
+        ModuleSymbol? Home(string name) => made.Modules.GetValueOrDefault(name)?.Symbol;
+        var all = made.Modules.Values.SelectMany(m => new[] { m.Symbol!, m.Examples }.OfType<ModuleSymbol>().SelectMany(s => s.Functions.Select(f => (Module: s, Of: f))))
+            .DistinctBy(x => (x.Module.Name, x.Of.Name)).Select((x, n) => (x.Module, x.Of, Seed: seed * 31 + n)).ToList();
+        var tally = new Tally();
+        Each(all.Count, n => {
+            var (own, x) = (new Tally(), all[n]);
+            Ask(own, Home, x.Module, x.Of, runs, most, x.Seed, $"seed {seed}, node and std", () => x.Module.Name);
+            lock (tally) tally.Add(own);
+        });
+        return tally;
+    }
+
+    /// <summary>Runs <paramref name="one"/> for each number below <paramref name="count"/>, side by side; the first claim that does not hold ends it.</summary>
+    static void Each(int count, Action<int> one) {
+        try {
+            Parallel.For(0, count, one);
+        } catch (AggregateException e) when (e.InnerExceptions.OfType<RangeWitness.Underclaim>().FirstOrDefault() is { } first) {
+            throw first;
+        }
+    }
+
+    /// <summary>
+    /// Loops that only count: names that gain or lose a term each turn, over `for` and `while`, nested and left early, in whole numbers and in
+    /// fixed64 formulas that round each turn. Each total is read in the loop and after it, where the checker bounds it by turns times the term.
+    /// </summary>
+    static string[] Counting(Random rng) {
+        T Any<T>(params T[] of) => of[rng.Next(of.Length)];
+        string Function(int n) {
+            var whole = rng.Next(2) == 0;
+            var (type, term) = whole ? ("i64", "i32") : ("fixed64", "fixed64");
+            string Limits() => rng.Next(-20, 5) is var low ? $"{term} in {low}..={low + rng.Next(1, 30)}" : "";
+            string Term() => whole ? Any("i64(a)", "i64(b)", "i64(a) * i64(b)", "1", "3", "i64(max(a, b))") : Any("a", "b", "a * b", "a * 0.3", "b / 3", "a * a", "0.1");
+            string Step(string of) => $"{of} {Any("+=", "+=", "-=")} {Term()} ";
+            string Body(string of, string leave) => $"let l{of} = {of} {(rng.Next(3) == 0 ? $"if a {Any("<", ">")} b {{ {Step(of)}}} " : "")}{Step(of)}{(rng.Next(4) == 0 ? leave : "")}";
+            string Loop(string of, int depth) => (rng.Next(3), Any("n", "m", $"{rng.Next(1, 9)}")) switch {
+                (0, var end) => $"var k{depth}: u32 = 0 while k{depth} < {end} bound {rng.Next(8, 20)} {{ k{depth} += 1 {Body(of, "if a == b { break } ")}}} ",
+                (1, var end) when depth < 2 => $"for i{depth} in 0..{end} {{ {Loop(of, depth + 1)}{Step(of)}}} ",
+                (_, var end) => $"for i{depth} in {rng.Next(2)}..{end} {{ {Body(of, "if a > b { continue } ")}}} ",
+            };
+            return $"fn c{n}(a: {Limits()}, b: {Limits()}, n: u32 in 0..=8, m: u32 in 1..=5) {{ var s: {type} = {rng.Next(-3, 4)} {Loop("s", 0)}let e = s }}";
+        }
+        return ["module Counting", .. Enumerable.Range(0, 40).Select(Function)];
+    }
+
+    static Tally Round(int kind, int seed, int round) =>
+        Asked(Drawn[kind].Lines(new Random((seed * 1009 + round) * Drawn.Length + kind)), Drawn[kind].Runs, seed + round, $"seed {seed}, {Drawn[kind].Name} {round}");
+
+    /// <summary>
+    /// front/ranges-plants: each planted range that claims too little is shown by the kind of program that reaches it, from a fixed seed.
+    /// </summary>
+    public static void Planted() {
+        const int seed = 1, rounds = 6;
+        foreach (var (plant, name) in new[] {
+            (Plants.InSteps, "wide integers"), (Plants.GuardShort, "guards and loops"), (Plants.RoundedDown, "formulas"), (Plants.CoefficientShort, "ranged formulas"), (Plants.TurnShort, "counting loops"),
+        }) {
+            Plants.Now = plant;
+            try {
+                var shown = false;
+                try {
+                    Each(rounds, round => Round(Array.FindIndex(Drawn, d => d.Name == name), seed, round));
+                } catch (RangeWitness.Underclaim) {
+                    shown = true;
+                }
+                Assert.True(shown, $"with a range {plant} every value of the {name} is still inside its range");
+            } finally {
+                Plants.Now = null;
+            }
+        }
+        Console.WriteLine("front/ranges-plants: five ranges that claim too little are each shown by a value outside");
+    }
+
+    public static void Hold() => Hold(Random.Shared.Next(1_000_000), 2, 6, 2_000);
+
+    public static void Hold(int seed, int rounds, int runs, int most) {
+        var said = new List<string>();
+        void Say(string name, Tally t) {
+            Assert.True(t.Functions > 3 * t.Left.Count, $"seed {seed}, {name}: only {t.Functions} functions ran, and {t.Left.Count} did not: {string.Join(", ", t.Left.Take(20))}");
+            said.Add($"{name}: {t.Functions} functions, {t.Calls} calls, {t.Held} values{(t.Left.Count == 0 ? "" : $" ({t.Left.Count} of std not run)")}");
+        }
+        foreach (var (kind, k) in Drawn.Select((d, k) => (d, k))) {
+            var tally = new Tally();
+            Each(rounds, round => {
+                var own = Round(k, seed, round);
+                lock (tally) tally.Add(own);
+            });
+            Say(kind.Name, tally);
+        }
+        Say("node and std", Standard(seed, runs, most));
+        Console.WriteLine($"front/ranges-hold: seed {seed}; {string.Join("; ", said)}");
+    }
+}

@@ -216,7 +216,7 @@ public sealed partial class Checker {
     /// meaning yet, or a mistake lies in the text.
     /// </summary>
     Digest? Key(string kind, string name, Chosen? chosen, IReadOnlyList<Syntax> text) {
-        if (pieces is null || diagnostics.Rewritten is not null || tree.Meant.Count > 0 || text.Any(s => Lost(s.Span) || untold.Any(u => s.Span.Start <= u.End && u.Start <= s.Span.End))) {
+        if (pieces is null || tree.Meant.Count > 0 || text.Any(s => Lost(s.Span) || untold.Any(u => s.Span.Start <= u.End && u.Start <= s.Span.End))) {
             return null;
         }
         var simulates = kind is "tick" or "begin";

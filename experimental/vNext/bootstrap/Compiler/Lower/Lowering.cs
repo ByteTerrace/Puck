@@ -21,7 +21,7 @@ public sealed partial class Lowering {
     /// <summary>Maps the extra <see cref="Prove"/> observations in <see cref="Believed"/> to expressions. Null in ordinary lowering.</summary>
     Dictionary<Prove, Expr>? beliefs;
 
-    /// <summary>Lowers without optimization so interpreter laws can check inferred integer and fixed-point ranges (spec/pir.md §3.3).</summary>
+    /// <summary>Lowers without optimization so interpreter tests can check inferred integer and fixed-point ranges (<c>spec/pir.md</c> §3.3).</summary>
     /// <remarks>Keeps unused values and disables speculation because a range can depend on its guard. Skips literals and contradictory constants.</remarks>
     public static (Module Module, IReadOnlyDictionary<Prove, Expr> Beliefs) Believed(ModuleSymbol module) {
         var l = new Lowering(module) { beliefs = new(ReferenceEqualityComparer.Instance) };
@@ -34,7 +34,7 @@ public sealed partial class Lowering {
     public static bool Watched { get; set; }
 
     /// <summary>Lowers, optimizes, and verifies <paramref name="module"/> to PIR (CPU and shader stages).</summary>
-    /// <param name="given">World-supplied module numbers, or null for defaults.</param>
+    /// <param name="given">World-supplied module numbers, or <see langword="null"/> for defaults.</param>
     /// <param name="stages">Times lowering as <c>lower</c> and the optimizer as <c>optimize</c>, if given.</param>
     public static Module Lower(ModuleSymbol module, Seq<Seq<UInt128>>? given = null, Stages? stages = null) {
         stages ??= new Stages();
@@ -128,7 +128,7 @@ public sealed partial class Lowering {
         }
         foreach (var input in module.Inputs) {
             var at = b.Emit(v => new Load(v, env, 40 + 8 * input.Index), input.Name, PType.Ptr);
-            b.Set(input, input.Type is Ty.Owner or { InPlace: true } ? [at] : b.LoadAll(new LayoutDescriptor(LayoutRule.State, (StructType)input.Type.ToLayout()), -1, input.Type, at));
+            b.Set(input, input.Type is Ty.Owner or { InPlace: true } ? [at] : b.LoadAll(input.Type.InputLayout, input.Type is Ty.Record ? -1 : 0, input.Type, at));
         }
         b.Run(f.Body);
         foreach (var field in module.Fields.Where(x => b.Writes(f.Body, x.Variable))) {
@@ -211,7 +211,7 @@ public sealed partial class Lowering {
 
         public Value? Old { get; set; }
         public Value? State { get; set; }
-        /// <summary>The tick and the instance's draw words that random draws read, loaded from the TickEnv at entry, or null where nothing draws.</summary>
+        /// <summary>Tick and instance draw words read by random draws, loaded from <c>TickEnv</c> at entry, or <see langword="null"/> when nothing draws.</summary>
         public (Value Tick, Value D0, Value D1, Value D2)? Drawing { get; set; }
 
         public Body(Lowering owner, FunctionSymbol function) {
@@ -349,7 +349,7 @@ public sealed partial class Lowering {
             Do x => [x.Call], MemoryWrite x => [x.At, x.Value], _ => [],
         };
         static bool GivesState(Expr e) => e is OwnState || Escapes.Children(e).Any(GivesState) || e is Sequence q && q.First.Any(Gives);
-        /// <summary>The statements that expressions inside <paramref name="e"/> run first, such as the count a <c>next</c> steps.</summary>
+        /// <summary>Returns statements executed before expressions inside <paramref name="e"/>, such as the step of a <c>next</c>.</summary>
         static IEnumerable<Statement> Firsts(Expr e) => (e is Sequence q ? q.First : Enumerable.Empty<Statement>()).Concat(Escapes.Children(e).SelectMany(Firsts));
         static bool Gives(Statement s) => Expressions(s).Any(GivesState) || Inside(s).Any(Gives);
 
@@ -391,7 +391,7 @@ public sealed partial class Lowering {
 
         public void Run(Seq<Statement> list) => Run(list, 0);
 
-        /// <summary>Folds conditional returns followed by a final return into nested <c>Choose</c> expressions, or returns null.</summary>
+        /// <summary>Folds conditional returns followed by a final return into nested <c>Choose</c> expressions, or returns <see langword="null"/>.</summary>
         /// <remarks>
         /// <c>Run</c> selects eagerly for integer or fixed-point PIR results with two <c>Early</c> arms.
         /// Boolean and optional results keep branches for callers that exit early.
@@ -620,7 +620,7 @@ public sealed partial class Lowering {
 
         public Value One(Expr e) => Eval(e)[0];
 
-        /// <summary>True if <paramref name="e"/> may speculate before its guard (off during <c>Believed</c>).</summary>
+        /// <summary>Gets whether <paramref name="e"/> may be evaluated speculatively before its guard (disabled during <c>Believed</c>).</summary>
         bool Early(Expr e) => owner.beliefs is null && Ready(e);
 
         /// <summary>Accepts eager expressions. Recurses through proved integer add/sub/min/max, integer convert/wrap, comparisons and choices.</summary>
@@ -633,7 +633,7 @@ public sealed partial class Lowering {
             _ => false,
         };
 
-        /// <summary>True during speculation without guard facts. Widen formula reads, wrap proved integer add/sub and omit optional proofs.</summary>
+        /// <summary>True during speculation without guard facts: widens formula reads, wraps proved integer add/sub, and omits optional proofs.</summary>
         bool sooner;
 
         /// <summary>Formula for <paramref name="e"/>; widens reads to full domains when <c>sooner</c> is true.</summary>
@@ -841,6 +841,8 @@ public sealed partial class Lowering {
                 }
                 case Retyped r:
                     return Eval(r.A);
+                case Limbs l:
+                    return Resize(Numerators(FormulaOf(l.Of))[0], MostBits).Words;
                 case HeldPlace h:
                     return Eval(h.Address);
                 case AtomicUpdate x: {
@@ -1142,7 +1144,7 @@ public sealed partial class Lowering {
             return [.. words.Select((w, i) => w ?? Constant(types[i], 0))];
         }
 
-        /// <summary>Unpacks an enum tag (when <c>Name</c> is null) or payload from words.</summary>
+        /// <summary>Unpacks an enum tag (when <see cref="Taken.Name"/> is <see langword="null"/>) or payload from words.</summary>
         Value[] Unpacked(Taken t) {
             var (e, words) = ((Ty.Enum)t.From.Type, Eval(t.From));
             if (t.Name?.Of is not { } of) {

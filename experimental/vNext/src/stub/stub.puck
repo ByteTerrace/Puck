@@ -1,9 +1,11 @@
 /// Launcher executable (`spec/executables.md`, `spec/release.md` §4 and §5) invoked by the selector. Reads the install
 /// record, fetches updates, maps the node plan (`Map`), builds the host table and boot record, and invokes `run` with
-/// the host table, arena, and boot record. Return value `1` hot-swaps to the next node plan; `2` exits so the selector
-/// restarts into a staged launcher. Raw module because it enters mapped code and builds raw ABI structures.
+/// the host table, arena, and boot record. When `run` returns `1`, the launcher hot-swaps to the next node plan; the
+/// launcher itself exits with `2` so the selector restarts into a staged launcher. This module is raw because it enters
+/// mapped code and builds raw ABI structures.
 ///
-///     puck run <store> [<server>] [--record] [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
+///     puck run <store> [<server>] [--record] [--follow] [--ticks <n>]
+///       [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 ///
 /// Launches installed worlds using the record's server unless overridden. --play replays a family from a recording with
 /// optional scheduled switches and checkpoint resume. The selector adds --selected (launcher digest) and --trial for
@@ -218,7 +220,7 @@ fn launch(root: ptr, asked: &Asked) -> u32 {
   return run_node(l = &l, plays = &asked.plays)
 }
 
-// Advances trial attempts from the selector's 1 to 2, so a trial that never got this far is told from one that did.
+// Advances trial attempts from the selector's 1 to 2, distinguishing a trial that reached launch from one that did not.
 // If the record cannot be written, attempts stays 1 and the trial may run once more.
 fn began(root: ptr, selected: [u8; 32]) {
   let r = stack(Records.Record)
@@ -247,7 +249,7 @@ fn prepare(l: &Launch, asked: &Asked, r: &Records.Record, text: [u8]) -> Exit {
   }
   l.worlds = played
   let plays = &asked.plays[0..played]
-  // Ensure every world family in the release is persisted in the install record before starting.
+  // Persist every non-replayed world family in the release in the install record before starting.
   l.reason = if asked.trial then 2 else 1
   for attempt in 0..64 {
     let had = r.count
@@ -350,8 +352,8 @@ fn sort(rows: &[Boots.Entry; 48], count: u32) {
   }
 }
 
-// Builds the read-only boot record (`spec/abi.md` §1): header, world entries, and scheduled switches. Returns null on
-// OOM.
+// Builds the read-only boot record (`spec/abi.md` §1): header, world entries, and scheduled switches. Returns null if
+// reserving or protecting memory fails.
 fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
   let count = min(l.worlds, 48)
   var switches: u32 = 0

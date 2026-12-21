@@ -8,7 +8,7 @@ namespace Puck.Laws;
 /// <summary>Runs a module in the interpreter after each pass of the back end and compares results and memory with those of the module itself.</summary>
 /// <remarks>
 /// The interpreter refuses a <see cref="Mode.Proved"/> operation whose exact result does not fit and a <c>prove</c> that does not hold, so a
-/// pass that claims more than its input did is found here even where the machine code still gives the right result.
+/// pass that claims more than its input did is found here even where the machine code still returns the right result.
 /// </remarks>
 public sealed class Passes {
     readonly List<(string Name, Module Made)> stages = [];

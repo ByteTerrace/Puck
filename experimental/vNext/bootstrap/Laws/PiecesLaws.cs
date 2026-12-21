@@ -3,10 +3,9 @@ using Puck.Compiler;
 namespace Puck.Laws;
 
 /// <summary>
-/// Edits one function at a time in a session that keeps each function's pieces, and requires every message, and byte for byte
-/// every image, to be what a build from nothing makes (spec/plan.md §1, "Pieces of a function"). A kept inlining taken without
-/// asking how often each callee is called, an emitter's key without a table's values, and the key of a checked body without what
-/// its names mean must each fail it, and none may reach a flow compiling the same edits beside it.
+/// Checks incremental per-function caching across single-function edits (spec/plan.md §1, "Pieces of a function").
+/// Every resulting message, and every image byte for byte, must match a clean build, and 3 injected cache-key faults
+/// must each fail without affecting a concurrent build.
 /// </summary>
 public static class PiecesLaws {
     const string Grows = """
@@ -40,7 +39,7 @@ public static class PiecesLaws {
 
         """;
 
-    /// <summary>Each edit, in the file it is made in, from the sources the step before left.</summary>
+    /// <summary>Sequential single-file edits applied on top of the previous step.</summary>
     static readonly (string What, string File, string Was, string Now)[] Steps = [
         ("one std function's body", "segments.puck", "return a.p * b.q > b.p * a.q", "return a.p * b.q >= b.p * a.q"),
         ("a second call of `mid`, in another function", "grows.puck", "export fn two(x: u64) -> u64 { return x }", "export fn two(x: u64) -> u64 { return wrap(mid(x = x, n = 3) + x) }"),
@@ -54,8 +53,8 @@ public static class PiecesLaws {
         ("a second mistake, before the first!", "grows.puck", "export fn two(x: u64) -> u64 { return", "export fn two(x: u64) -> u64 { return nothing +"),
         ("the second mistake goes, and the first stays!", "grows.puck", "return nothing +", "return"),
         ("`small` says enough again", "grows.puck", "-> u32 in 0..30 {", "-> u32 in 0..20 {"),
-        ("a function takes the name of a local elsewhere!", "grows.puck", "fn base()", "fn s() -> u32 { return 1 }\nfn base()"),
-        ("and gives it back", "grows.puck", "fn s() -> u32 { return 1 }\nfn base()", "fn base()"),
+        ("a constant takes the name of a local elsewhere!", "grows.puck", "fn base()", "const s: u32 = 1\nfn base()"),
+        ("and gives it back", "grows.puck", "const s: u32 = 1\nfn base()", "fn base()"),
         ("what an `every` block calls asks the processor!", "grows.puck", "{ return x + 5 }", "{ return x + 5 + (cpuid(leaf = 0, subleaf = 0).x & 0) }"),
         ("and no more", "grows.puck", "{ return x + 5 + (cpuid(leaf = 0, subleaf = 0).x & 0) }", "{ return x + 5 }"),
         ("the second call goes again", "grows.puck", "export fn two(x: u64) -> u64 { return wrap(mid(x = x, n = 3) + x) }", "export fn two(x: u64) -> u64 { return x }"),
@@ -63,14 +62,14 @@ public static class PiecesLaws {
 
     public static void Kept() {
         var (why, kept) = Run(MappedModules.Sources("src/std"));
-        Assert.Equal(null, why, "the law as it is");
-        Assert.True(kept.KeptChecked > 0 && kept.KeptInlined > 0 && kept.KeptEmitted > 0, $"a kind of piece was never taken as kept: checked {kept.KeptChecked}, inlined {kept.KeptInlined}, emitted {kept.KeptEmitted}");
+        Assert.Equal(null, why, "baseline run");
+        Assert.True(kept.KeptChecked > 0 && kept.KeptInlined > 0 && kept.KeptEmitted > 0, $"expected cache hits for all stages (checked {kept.KeptChecked}, inlined {kept.KeptInlined}, emitted {kept.KeptEmitted})");
         (string Plant, Action<bool> Set)[] plants = [
             ("the inliner takes a kept body without asking how often each callee is called", on => Pieces.Unsited = on),
             ("the emitter's key forgets a table's values", on => Pieces.Tableless = on),
             ("the key of a checked body holds its text and not what the names in it mean", on => Pieces.Alone = on),
         ];
-        // A planted run needs only the modules the edits reach. Sessions over all of std side by side pass the heap that every law shares.
+        // Limit fault-injection runs to affected modules so concurrent sessions stay within the shared test heap limit.
         var reached = Reached(MappedModules.Sources("src/std"), "Segments", "Sweeps", "Primes", "Sha256");
         // A flow started before the plants compiles the same edits beside them and must see none.
         var beside = Task.Run(() => Run(reached).Why);
@@ -78,14 +77,14 @@ public static class PiecesLaws {
             set(true);
             try {
                 var (planted, _) = Run(reached);
-                Assert.True(planted is not null, $"{plant}: the law passes");
+                Assert.True(planted is not null, $"{plant}: test passed unexpectedly");
                 Console.WriteLine($"  {plant}: {planted}");
             } finally {
                 set(false);
             }
         }
-        Assert.Equal(null, beside.Result, "a flow beside the plants");
-        Console.WriteLine($"build/one-function: {Steps.Length} edits in one session make the images a build from nothing makes, taking kept {kept.KeptChecked} checked, {kept.KeptInlined} inlined and {kept.KeptEmitted} emitted bodies and making {kept.Checks}, {kept.Inlined} and {kept.Emitted} afresh; {plants.Length} plants each fail it");
+        Assert.Equal(null, beside.Result, "concurrent build observed an injected fault");
+        Console.WriteLine($"build/one-function: {Steps.Length} incremental edits matched clean builds (reused {kept.KeptChecked} checked, {kept.KeptInlined} inlined, {kept.KeptEmitted} emitted; rebuilt {kept.Checks}, {kept.Inlined}, {kept.Emitted}); {plants.Length} injected faults caught");
     }
 
     /// <summary>The named modules of <paramref name="all"/> and every module they import.</summary>
@@ -107,7 +106,7 @@ public static class PiecesLaws {
         session.Compile(sources, false);
         foreach (var (what, file, was, now) in Steps) {
             var found = sources.Count(s => Path.GetFileName(s.Path) == file && s.Text.Contains(was, StringComparison.Ordinal));
-            Assert.Equal(1, found, $"{what}: sources that hold `{was}`");
+            Assert.Equal(1, found, $"{what}: expected exactly 1 source containing `{was}`");
             sources = [.. sources.Select(s => Path.GetFileName(s.Path) == file ? new Source(s.Path, s.Text.Replace(was, now, StringComparison.Ordinal)) : s)];
             var (again, fresh) = (session.Compile(sources, false), new Session().Compile(sources, false));
             if (differs is not null) return ($"{what}: {differs}", session.FunctionPieces);

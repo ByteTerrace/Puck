@@ -34,6 +34,7 @@ sealed class Escapes {
 
     Escapes(Action<object, string> refuse) => this.refuse = refuse;
 
+    /// <summary>Checks that no view referencing a local stack buffer escapes <paramref name="f"/>.</summary>
     /// <param name="refuse">Callback invoked with the offending statement or call node and reason when a local buffer view escapes.</param>
     public static void Check(FunctionSymbol f, Action<object, string> refuse) {
         var e = new Escapes(refuse);
@@ -90,7 +91,7 @@ sealed class Escapes {
                 Calls(w.At);
                 Calls(w.Value);
                 if (w.Type.HoldsView) {
-                    Put(Points(w.Value), Points(w.At), w, "this keeps a view of a buffer that ends with the function, in a place that does not");
+                    Put(Points(w.Value), Points(w.At), w, "Stores a view of a local stack buffer into storage that outlives this function");
                 }
                 break;
         }
@@ -120,7 +121,7 @@ sealed class Escapes {
             return;
         }
         foreach (var a in call.Args.Where(a => a.Type is Ty.Ref { Target.HoldsView: true } or Ty.View { Writes: true, Element.HoldsView: true })) {
-            Put(Given(call, OnlyWrites(a.Type is Ty.Ref r ? r.Target : ((Ty.View)a.Type).Element)), Points(a), call, "this call may keep a view of a buffer of this function in a place that outlives it; give it a place of the function's own, or the buffer by itself");
+            Put(Given(call, OnlyWrites(a.Type is Ty.Ref r ? r.Target : ((Ty.View)a.Type).Element)), Points(a), call, "Call may store a view of a local stack buffer into storage that outlives this function");
         }
     }
 
@@ -200,7 +201,7 @@ sealed class Escapes {
 
     internal static IEnumerable<Expr> Children(Expr e) => e switch {
         Operate x => [x.A, x.B], Apply x => [x.A], Comparison x => [x.A, x.B], Logic x => [x.A, x.B], Lanewise x => [x.Each], Choose x => [x.Condition, x.A, x.B], Limit x => [x.X, x.Low, x.High],
-        Cast x => [x.A], Build x => x.Parts, Pick x => [x.From], TableRead x => [x.At], MemoryRead x => [x.At], Sequence x => [x.Then], Vouched x => [x.At], Retyped x => [x.A], HeldPlace x => [x.Address], Filled { Holds: { } held } => [held], Taken x => [x.From],
+        Cast x => [x.A], Build x => x.Parts, Pick x => [x.From], TableRead x => [x.At], MemoryRead x => [x.At], Sequence x => [x.Then], Vouched x => [x.At], Retyped x => [x.A], Limbs x => [x.Of], HeldPlace x => [x.Address], Filled { Holds: { } held } => [held], Taken x => [x.From],
         AtomicUpdate x => x.Expected is null ? [x.At, x.Operand] : [x.At, x.Expected, x.Operand], Advance x => [x.From, x.By], WideProduct x => [x.A, x.B], ShaStep x => x.Words,
         ChecksumStep x => [x.State, x.Word], DepositStep x => [x.Bits, x.Mask], Draw x => [x.Index],
         ProcessorQuery x => [x.Leaf, x.Subleaf], CarryStep x => [x.A, x.B, x.In], Corner x => [x.At], Shading x => x.Args, Invoke x => x.Args, _ => [],

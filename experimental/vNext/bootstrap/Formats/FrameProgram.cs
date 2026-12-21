@@ -34,7 +34,7 @@ public sealed record FrameProgram(Seq<float> Clear, Seq<FramePass> Passes) {
     /// <summary>Decodes and validates a frame program; when <paramref name="presentSize"/> is given, validates pass <c>Shown</c> offsets against it.</summary>
     public static FrameProgram Decode(ReadOnlySpan<byte> bytes, uint? presentSize = null) {
         var r = new ByteReader(bytes, "FRM04", "frame program");
-        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "FRM05", "Frame program header magic is not PUCKFRM version 4. Compose the plan again.");
+        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "FRM05", "Frame program header magic is not `PUCKFRM` version 4. Compose the plan again.");
         r.Position = 8;
         var codeTarget = r.U32("gpu code target");
         Require.That(codeTarget == TargetProgram.SpirV, "FRM06", $"Unsupported GPU code target {codeTarget}; version 4 expects target {TargetProgram.SpirV} (SPIR-V 1.6 for Vulkan 1.3). Compose the plan again.");

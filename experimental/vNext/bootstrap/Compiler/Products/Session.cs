@@ -27,27 +27,23 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
     internal Pir.Module Linked(Pir.Module pir, IReadOnlyList<string> roots) => Bodies.Linked(pir, roots, name => Modules.GetValueOrDefault(name)?.Pir);
 }
 
-/// <summary>Incremental compilation session shared by the CLI, <c>serve</c>, and laws.</summary>
-/// <remarks>Caches module products by text key, revalidating cross-module queries and transitive callee hashes, and tracks running plans for migration. When given a <paramref name="shelf"/>, reuses and persists artifacts across processes.</remarks>
+/// <summary>Incremental compilation session shared by the CLI, <c>serve</c>, and tests.</summary>
+/// <remarks>Caches module products by text key, revalidating cross-module queries and transitive callee hashes, and tracks running plans for migration. When given a <paramref name="shelf"/> build cache, reuses and persists artifacts across processes.</remarks>
 public sealed class Session(Shelf? shelf = null) {
-    /// <summary>Each function's checked body, its body after inlining and its machine code, kept between this session's builds (<see cref="Compiler.Pieces"/>).</summary>
+    /// <summary>Caches each function's checked body, post-inlining body, and machine code across builds in this session (<see cref="Compiler.Pieces"/>).</summary>
     public Pieces FunctionPieces { get; } = new();
-    /// <summary>Optional subdivision count for range proofs (used by laws; 1 also leaves out the polynomial rule of <c>spec/lang.md §4</c>).</summary>
+    /// <summary>Optional subdivision count for range proofs (used by tests; 1 also disables the polynomial rule of <c>spec/lang.md §4</c>).</summary>
     public int? Pieces { get; init; }
 
-    /// <summary>For laws: checks under the narrower rule on exact width of before, in which <c>min</c>, <c>max</c>, <c>clamp</c>, <c>abs</c> and <c>if</c> do not carry.</summary>
-    public bool Older { get; init; }
-    /// <summary>For laws: today's rule, before an untyped `let` could stand for its expression (design/lets.md).</summary>
-    public bool Unstood { get; init; }
-    /// <summary>For the law's test of itself: a mistake planted in standing lets, by number (design/lets.md, "Plants"); 0 for none.</summary>
+    /// <summary>Test-only fault-injection selector for deferred <c>let</c> bindings; 0 disables injection.</summary>
     public int LetsPlant { get; init; }
-    /// <summary>For the law's test of itself: a mistake planted in arithmetic past 128 bits (front/wide-integers); 0 for none.</summary>
-    public int WidePlant { get; init; }
-    /// <summary>For the law's test of itself: a fact of the friction notes taken back, by number (front/ranges); 0 for none.</summary>
+    /// <summary>Test-only counter for the expressions that the checker binds.</summary>
+    public System.Runtime.CompilerServices.StrongBox<long>? Binds { get; init; }
+    /// <summary>Test-only selector disabling individual range-inference facts by number (<c>front/ranges</c>); 0 disables selection.</summary>
     public int FactsPlant { get; init; }
-    /// <summary>For laws: told of each check that could take kept bodies, with its messages and the same check made from nothing.</summary>
+    /// <summary>Test-only: receives each check that could reuse cached bodies, with its messages and the same check made from nothing.</summary>
     public Action<ModuleSymbol, IReadOnlyList<Diagnostic>, Func<(ModuleSymbol Module, IReadOnlyList<Diagnostic> Said)>>? Rechecks { get; init; }
-    /// <summary>For laws: every part of a formula is bound with something run before it, as lowering does, and must keep its value.</summary>
+    /// <summary>Test-only: emits a preceding statement before each formula operand (matching lowering) to verify values stay preserved.</summary>
     public bool Scattered { get; init; }
 
     /// <summary>Minimum module cache capacity. Allow twice the current module count to accommodate successive edits.</summary>
@@ -83,39 +79,16 @@ public sealed class Session(Shelf? shelf = null) {
     /// <summary>Compiles <paramref name="sources"/>, and composes world/node plans when <paramref name="compose"/> is true without accepting them.</summary>
     public Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages = null) => Compile(sources, compose, stages, false);
 
-    /// <summary>Rewrites deprecated language syntax (<c>puckc convert</c>) in a single pass and rechecks the result.</summary>
-    public static (IReadOnlyList<Source> Sources, IReadOnlyList<Diagnostic> Left) Convert(IReadOnlyList<Source> sources) {
-        var rewritten = new Dictionary<(Source Source, Span Of, string Code), Edit[]>();
-        new Session { rewritten = rewritten }.Check(sources);
-        var edits = rewritten.SelectMany(r => r.Value.Select(e => (r.Key.Source, r.Key.Of, Edit: e))).ToLookup(r => r.Source);
-        var now = sources.Select(s => edits[s].Any() ? new Source(s.Path, Rewrite(s.Text, edits[s].Select(e => (e.Of, e.Edit)))) : s).ToList();
-        return (now, new Session().Check(now).All);
-    }
-
-    /// <summary>Orders coincident insertions with closing edits first and wider spans outside narrower ones.</summary>
-    static string Rewrite(string text, IEnumerable<(Span Of, Edit Edit)> edits) {
-        var (made, at) = (new System.Text.StringBuilder(), 0);
-        foreach (var (_, e) in edits.OrderBy(e => e.Edit.Span.Start).ThenBy(e => e.Edit.Span.Start == e.Of.Start).ThenBy(e => e.Edit.Span.Start == e.Of.Start ? -e.Of.Length : e.Of.Length)) {
-            made.Append(text, at, e.Span.Start - at).Append(e.Text);
-            at = e.Span.End;
-        }
-        return made.Append(text, at, text.Length - at).ToString();
-    }
-
-    Dictionary<(Source, Span, string), Edit[]>? rewritten;
-
     Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages, bool checking) {
         Formula.Asked.Value = Pieces;
-        Checker.Older.Value = Older;
-        Checker.Unstood.Value = Unstood;
         Checker.LetsPlant.Value = LetsPlant;
-        Checker.WidePlant.Value = WidePlant;
+        Checker.Binds.Value = Binds;
         Checker.FactsPlant.Value = FactsPlant;
         Checker.Scattered.Value = Scattered;
         FunctionPieces.Begin();
         stages ??= new Stages();
         var errors = new Diagnostics();
-        var words = new Diagnostics { Rewritten = rewritten };
+        var words = new Diagnostics();
         var modules = new Dictionary<string, Syntax>(StringComparer.Ordinal);
         var worlds = new Dictionary<string, Syntax>(StringComparer.Ordinal);  // and nodes: each has a plan and a head by its name
         var interfaces = new Dictionary<string, Syntax>(StringComparer.Ordinal);
@@ -127,7 +100,7 @@ public sealed class Session(Shelf? shelf = null) {
             parsed.Remove(stale);
         }
         foreach (var s in sources.OrderBy(s => !s.Standard).ThenBy(s => s.Path, StringComparer.Ordinal)) {
-            if (errors.Full && rewritten is null) {
+            if (errors.Full) {
                 break;
             }
             var (tree, found) = stages.Run("parse", () => Parse(s));
@@ -183,14 +156,14 @@ public sealed class Session(Shelf? shelf = null) {
         var rebuilt = new List<string>();
         string[] names = [.. modules.Keys, .. interfaces.Keys, .. Programs.StandardNames.Where(n => !modules.ContainsKey(n))];
         foreach (var name in Order(modules, errors, flawed)) {
-            if (errors.Full && rewritten is null) {
+            if (errors.Full) {
                 break;
             }
-            var d = new Diagnostics { Rewritten = rewritten };
+            var d = new Diagnostics();
             string[] failed = [.. modules.Keys.Where(m => faces[m] is null), .. interfaces.Keys.Where(k => !declared.ContainsKey(k))];
             var brokenHere = unparsed.Contains(modules[name].Tree.Source) || flawed.Contains(name);
             // Skip building modules whose imports failed, but still type-check them for independent errors.
-            var unbuilt = rewritten is not null || brokenHere || Checker.ImportsOf(modules[name]).Any(i => !products.ContainsKey(i.Name) && !declared.ContainsKey(i.Name));
+            var unbuilt = brokenHere || Checker.ImportsOf(modules[name]).Any(i => !products.ContainsKey(i.Name) && !declared.ContainsKey(i.Name));
             if (Module(modules[name], name, worlds, products, faces, declared, d, words, stages, checking, brokenHere, unbuilt, rebuilt, failed, names) is { } p) {
                 products.Add(name, p);
                 faces[name] = p.Interface;
@@ -216,7 +189,7 @@ public sealed class Session(Shelf? shelf = null) {
         (errors, words) = Tried(errors, words);
         var planned = new List<WorldProduct>();
         foreach (var (name, syntax) in worlds) {
-            if (errors.Full && rewritten is null) {
+            if (errors.Full) {
                 break;
             }
             var d = new Diagnostics();
@@ -244,7 +217,7 @@ public sealed class Session(Shelf? shelf = null) {
             static bool Claims(Diagnostic d) => !d.Remark && d.Fix.Count > 0 && (d.Trust == Trust.Fix || d.Trust == Trust.Suggestion && d.Code is "S001" or "S002") && d.Code[0] != 'D';
             var claims = errors.All.Concat(words.All).Where(Claims).ToList();
             var untried = errors.All.Concat(words.All).Where(d => d.Message.Untried is not null).Take(MostTried).ToList();
-            if (rewritten is not null || claims.Count == 0 && untried.Count == 0) {
+            if (claims.Count == 0 && untried.Count == 0) {
                 return (errors, words);
             }
             var passed = untried.Where(d => Left(d.Source, [d with { Fix = d.Message.Untried!.Value.Edits }], d) == Trust.Fix).ToHashSet<Diagnostic>(ReferenceEqualityComparer.Instance);
@@ -314,7 +287,7 @@ public sealed class Session(Shelf? shelf = null) {
 
     (Tree, IReadOnlyList<Diagnostic>) Parse(Source s) {
         if (!parsed.TryGetValue(s, out var known)) {
-            var d = new Diagnostics { Rewritten = rewritten };
+            var d = new Diagnostics();
             known = (Parser.Parse(s, d), d.All);
             parsed.Add(s, known);
         }
@@ -396,13 +369,9 @@ public sealed class Session(Shelf? shelf = null) {
         if (!brokenHere && !d.Any && !(syntax.Child(SyntaxKind.Migrate) is not null && previous is null)) {  // what a migrate finds is not known without the layout before
             symbol.Silent?.Invoke();
         }
-        // Modules with broken imports and `convert` runs produce no product to hold their examples.
-        if (rewritten is not null || checking && !brokenHere && !d.Any && unbuilt) {
+        // Modules with broken imports produce no product to hold their examples.
+        if (checking && !brokenHere && !d.Any && unbuilt) {
             Examples(words, symbol.Answers);
-        }
-        if (rewritten is not null) {
-            faces[name] = Builder.FaceOf(symbol, implemented);
-            return null;
         }
         if (d.Any || brokenHere) {
             // Report example diagnostics alongside the module's own errors.
@@ -531,7 +500,7 @@ public sealed class Session(Shelf? shelf = null) {
         // Explain why an authored `migrate` block did not run.
         Diagnostic? Idle(ModuleProduct p) => migrate is not { } m || p.Migrates || checking && !done && previous is null ? null : new Diagnostic("F004", source, m.Span,
             done ? new("`migrate` block is already accounted for") { Note = "Each matching layout has a completion marker, even if an instance started with that layout.", Help = "Keep it while older saves still need it; otherwise remove it." }
-            : previous is null ? new($"`migrate` block has no predecessor state for `{name}`") { Note = "No running plan holds earlier state for this module, so it starts from defaults." }
+            : previous is null ? new($"`migrate` block has no predecessor state for `{name}`") { Note = "No running plan holds earlier state for this module, so it starts from defaults.", Help = "Keep it while older saves still need migration; otherwise remove it." }
             : new("`migrate` block does not run because the layout is unchanged") { Note = "Running state already has this layout, so old values cannot be distinguished from new ones.", Help = "Use `from` if a field changed names. Keep the migration while older saves still need it." },
             [new Edit(m.Span, "", Trust: Trust.Placeholder)]) { Remark = true };
 
