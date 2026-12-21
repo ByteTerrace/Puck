@@ -480,7 +480,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         Kind.Fixed64 or Kind.Fixed32 or Kind.Unit64 => new(Formats.Fixed.Least(t.Kind), Formats.Fixed.Max(t.Kind)),
         Kind.Snorm16 => new(short.MinValue, short.MaxValue),
         Kind.Ptr => new(0, ulong.MaxValue),
-        Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
+        Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 or Kind.U256 or Kind.I256 => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
         Kind.Float16 or Kind.Float32 or Kind.Open => Any,
     };
 

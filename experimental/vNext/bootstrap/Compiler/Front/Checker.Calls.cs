@@ -16,7 +16,7 @@ public sealed partial class Checker {
         return list;
     }
 
-    static readonly string[] Conversions = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Bool or Kind.Snorm16 or Kind.Float16)).Select(k => k.Name)];
+    static readonly string[] Conversions = [.. Enum.GetValues<Kind>().Where(k => k is not (Kind.Bool or Kind.Snorm16 or Kind.Float16) && !k.IsWide).Select(k => k.Name)];
     /// <summary>Parameter names for built-ins whose arguments share types and can be transposed; other built-ins are positional.</summary>
     static readonly Dictionary<string, string[]> ArgumentNames = new(StringComparer.Ordinal) {
         ["swap_if"] = ["at", "expected", "value"], ["add_carry"] = ["a", "b", "carry"], ["sub_borrow"] = ["a", "b", "borrow"], ["cpuid"] = ["leaf", "subleaf"],

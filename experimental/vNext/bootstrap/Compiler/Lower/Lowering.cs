@@ -1119,7 +1119,7 @@ public sealed partial class Lowering {
                     Kind.Fixed32 => Scaled(Float(Signed(low)), 1f / 65536),
                     Kind.I32 => Signed(low),
                     Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.Snorm16 or Kind.Float16 or Kind.Float32
-                        or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 or Kind.Open or Kind.Ptr => low,
+                        or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 or Kind.U256 or Kind.I256 or Kind.Open or Kind.Ptr => low,
                     Kind.Fixed64 or Kind.Unit64 => throw new UnreachableException($"`{kind}` is read as two words above"),
                 };
             }
