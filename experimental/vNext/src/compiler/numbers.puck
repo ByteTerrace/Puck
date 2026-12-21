@@ -25,12 +25,42 @@ export struct Gathered {
   overflow: bool
 }
 
-/// One value: how often it is written, and its `ways` spellings from `first` on in the list of ways.
+/// The shape of a value, by which a processor has a short instruction for it: nothing, one, a single bit, or every bit
+/// below one.
+export enum Shape: u8 {
+  zero = 0
+  one = 1
+  power_of_two = 2
+  low_bits = 3
+  other = 4
+}
+
+/// How many shapes there are.
+export const shapes: u32 = 5
+
+/// The shape of `value`.
+export fn shape(value: u64) -> Shape {
+  if value == 0 { return .zero }
+  if value == 1 { return .one }
+  if value & (value - 1) == 0 { return .power_of_two }
+  if value & wrap(value + 1) == 0 { return .low_bits }
+  return .other
+}
+
+example {
+  shape(value = 0) == .zero and shape(value = 1) == .one
+  shape(value = 64) == .power_of_two and shape(value = 0x8000000000000000) == .power_of_two
+  shape(value = 63) == .low_bits and shape(value = 0xFFFFFFFFFFFFFFFF) == .low_bits
+  shape(value = 3) == .low_bits and shape(value = 6) == .other and shape(value = 100) == .other
+}
+
+/// One value: how often it is written, its `ways` spellings from `first` on in the list of ways, and its shape.
 export struct Row {
   value: u64
   count: u32
   first: u32
   ways: u32
+  shape: Shape
 }
 
 /// One spelling of a value: where it lies in the pool, and how often it is written.
@@ -252,7 +282,8 @@ export fn gather(
 
 /// Counts `written` by value and, within a value, by spelling. `keys`, `ids`, `room` and `room_ids` are room to sort
 /// in, each as long as `written`. Afterwards the first `rows` entries of `ids` name the rows from the most written
-/// value to the least.
+/// value to the least, and `by_shape`, which has an entry for each shape, holds how many numbers of that shape are
+/// written.
 export fn tally(
   written: [Written],
   keys: &[u64],
@@ -261,6 +292,7 @@ export fn tally(
   room_ids: &[u32],
   rows: &[Row],
   ways: &[Way],
+  by_shape: &[u32],
 ) -> Tallied {
   let n = length(written)
   if length(keys) != n or length(ids) != n { return Tallied(rows = 0, ways = 0, overflow = true) }
@@ -292,6 +324,7 @@ export fn tally(
       row.count = 0
       row.first = way_count
       row.ways = 0
+      row.shape = shape(value = w.value)
       row_count = wrap(row_count + 1)
     }
     if fresh or w.spelling != last_spelling {
@@ -307,6 +340,8 @@ export fn tally(
     row.count = wrap(row.count + 1)
     let way = &ways[way_count - 1] else { return Tallied(rows = row_count, ways = way_count, overflow = true) }
     way.count = wrap(way.count + 1)
+    let kind: u8 = u8(row.shape)
+    if kind < length(by_shape) { by_shape[kind] = wrap(by_shape[kind] + 1) }
     last_value = w.value
     last_spelling = w.spelling
   }
@@ -366,6 +401,7 @@ example {
   let rows = stack([Row; 8])
   let ways = stack([Way; 8])
   let all = out[0..g.written] else { return false }
+  let by_shape = stack([u32; shapes])
   let t = tally(
     written = all,
     keys = stack([u64; 4]),
@@ -374,8 +410,10 @@ example {
     room_ids = stack([u32; 4]),
     rows = rows,
     ways = ways,
+    by_shape = by_shape,
   )
   // One value, 64, written four times in three ways: `64` twice, `0x40` and `1 << 6`.
   not t.overflow and t.rows == 1 and t.ways == 3
-  rows[0].value == 64 and rows[0].count == 4
+  rows[0].value == 64 and rows[0].count == 4 and rows[0].shape == .power_of_two
+  by_shape[2] == 4 and by_shape[0] == 0
 }

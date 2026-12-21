@@ -42,7 +42,9 @@ so that `64`, `0x40` and `1 << 6` are one number written three ways, and lists e
 value with its spellings. Two numbers joined by one of `<< >> * + - | &` count as the
 number that they give. It reads the checkout's `src` and `worlds` unless paths are
 given; `--most n` sets how many rows each list shows. Numbers with a fraction and
-files with a mistake are left out and counted.
+files with a mistake are left out and counted. One line says how many of the numbers
+are 0, 1, another single bit or every bit below one: the shapes for which a processor
+has a shorter instruction.
 
 The gathering and the counting are [Numbers](../../src/compiler/numbers.puck), which
 runs through the seed as the front end does. It counts what is written, not what

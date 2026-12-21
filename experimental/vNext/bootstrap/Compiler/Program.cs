@@ -250,6 +250,8 @@ public static class Program {
             static string Ways(Front.Number n) => string.Join(", ", n.Ways.Take(4).Select(w => $"{w.Spelling} ({w.Count:N0})")) + (n.Ways.Count > 4 ? $", and {n.Ways.Count - 4} more" : "");
             Console.WriteLine($"{counted.Written:N0} whole numbers in {files.Count - unread:N0} files are {counted.Rows.Count:N0} values; {counted.Rows.Count(r => r.Count == 1):N0} of them are written once.");
             Console.WriteLine($"Not counted: {counted.Fractions:N0} numbers with a fraction, {counted.Wide:N0} past 64 bits{(unread > 0 ? $", and {unread} files with a mistake" : "")}.");
+            string Share(int k) => $"{100.0 * counted.Shapes[k] / Math.Max(1, counted.Written):F1} %";
+            Console.WriteLine($"By shape: {Share(0)} are 0, {Share(1)} are 1, {Share(2)} another single bit, {Share(3)} every bit below one, {Share(4)} none of these.");
             void Table(string title, IEnumerable<Front.Number> rows) {
                 Console.WriteLine();
                 Console.WriteLine(title);
