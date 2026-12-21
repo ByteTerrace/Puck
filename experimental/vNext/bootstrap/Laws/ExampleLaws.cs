@@ -207,15 +207,20 @@ public static class ExampleLaws {
             Assert.Equal(0, process.ExitCode, output);
             return output;
         }
-        const string source = "module Test\nfn same(x: u8) -> u8 { return x }\nexample { same(x = 1) == 1 }\n";
+        // Other check processes share the checkout cache, even with a separate output folder.
+        var module = $"Test{Guid.NewGuid():N}";
+        var source = $"module {module}\n" + "fn same(x: u8) -> u8 { return x }\nexample { same(x = 1) == 1 }\n";
         File.WriteAllText(file, source);
         var first = Check();
-        File.WriteAllText(file, source.Replace('1', '2'));
+        File.WriteAllText(file, source.Replace("1) == 1", "2) == 2"));
         var edited = Check();
         var again = Check();
         foreach (var line in new[] { first, edited, again }) Assert.True(line.StartsWith("All checks passed.") && !line.Contains('\n'), $"Expected one success line, got `{line}`.");
         Assert.True(edited.Contains("1 example") && again.Contains("cached"), $"Expected the changed example to run once.\n{edited}\n{again}");
         Assert.Equal("", Check("--json"), "A successful JSON check must print no diagnostics.");
+        File.WriteAllText(file, $"module {module}\nimport Chance\nfn f() {{}}\nexample {{ Chance.below(10, 5) == 0 }}\n");
+        var fixedCall = Check("--fix");
+        Assert.True(fixedCall.EndsWith("All checks passed. Ran 1 example."), $"`--fix` must skip imported modules’ tests.\n{fixedCall}");
     }
 
     public static void Hold() {

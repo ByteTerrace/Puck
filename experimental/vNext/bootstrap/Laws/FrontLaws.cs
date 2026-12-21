@@ -363,6 +363,12 @@ public static partial class FrontLaws {
     }
 
     public static void Refused() {
+        const string function = "module M\nfn f(heat: u8, glow: u8, shield: bool) {}\n";
+        var omitted = Compile(function + "example { f(heat = 2, shield = true) }");
+        Assert.True(omitted.All is [{ Code: "T018", Message.Help: { } add }] && add.Contains("`glow`"), $"Name the missing argument.\n{string.Join('\n', omitted.All)}");
+        var unnamed = Compile(function + "example { f(2, 0, true) }");
+        Assert.True(unnamed.All is [{ Code: "T033", Trust: Trust.Fix } first] && Compile(Diagnostics.Apply(first.Source, [first], false)).All.Count == 0,
+            $"The first edit must name all arguments.\n{string.Join('\n', unnamed.All)}");
         const string table = "module Game\nfn fill() { var a: [[u8; 2]; 2] = stack([[u8; 2]; 2]) a[0][0] = 1 }\n";
         var local = Compile(table);
         Assert.True(local.All is [{ Code: "T011", Trust: Trust.Fix or Trust.Suggestion }], string.Join('\n', local.All));
