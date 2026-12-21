@@ -1,0 +1,44 @@
+# What it is all for
+
+**This page ends** when each case below can be written in the language, or stands in a page of its own.
+
+The owner, 08:53: keep in mind the kinds of things that the gallery does, the crossings between worlds, and the MMO. Moths and pinball are small beside them. The gallery is a building in the
+present engine (`worlds/gallery` in this repository: 17,000 lines, its README tells what stands where). A zone, a dungeon, a card table, a hosted console, and *a player too* are worlds with an
+authority of their own, which see each other, cross and hand over, up to a game of very many players.
+
+Hold your part against these. In your hand-in, say which it serves, and which it would make harder.
+
+## The gallery
+
+| What it does | What it asks |
+|---|---|
+| **Two lifts** between four floors: call plates, a queue, doors that open and wait, one set of rules for both cars | (2) a script for each car, not one for the module. (4) the same rules for any number of cars: "adding a lift starts with the list of cars" |
+| **The time field**: a player casts it, and for twelve seconds everything in it runs at a tenth of its speed, but the caster | (2) `wait 2 seconds` in whose time? A wait has to be able to count a clock of the thing itself |
+| **Rentals**: 48 handheld consoles, each one of a kind, in its cubby or on loan to one body; one that leaves the floor or the world gives it back | (1) a name of a member of another population, both ends in step. (3) "on loan to exactly one". Who gives it back when the body is gone at once? |
+| **Hosted consoles**: twelve decks and the handhelds, each a whole machine that runs only while somebody holds it | (6) instances that touch nothing of each other are free as a whole, not only loops. (7) an interpreter's `match` over opcodes is the hottest code there is |
+| **Size**: the building stands at half and at twice its size; a floor makes you small, and a door fits only the small | (3), (8) a frame with a scale, everywhere the same arithmetic |
+| **Portals**: twelve, each a mirror until an artist wires it; you see through them and walk through | [Crossings](#crossings-and-very-many) |
+| **Light, water, shapes by distance, probes that carry light** | (8) this is what passes that compute are for, more than for game logic |
+| **Games at tables**: chess, cards, a sealed auction, hidden roles, fog of war | (4) rules handed to a table. And [who may know](#two-things-that-the-ten-do-not-hold) |
+| **Tuning by one name**, building while playing | A live edit must carry all of the ten |
+
+## Crossings, and very many
+
+What is settled: only the source commits or aborts a crossing; the destination holds a place until that decision comes, through silence and restarts, and takes it in before it says so ([choice](../choice.md)).
+A question does the hand-over today, one body in one struct.
+
+- **A body crosses with all that belongs to it**: its place in (1) ends here and begins there, its scripts (2) go on where they stood or say that they cannot, what it holds comes along or goes back, its player's controls follow. Names of members are
+  this world's own; `none` is right for now. Do not build anything that could never cross.
+- **Thousands in one place.** What a tick costs must follow those who are there, not the room for them: a population of `..=4096` with 30 in it costs like 30. That is for (1), (5), (6) and prices.
+- **Near ones first.** Who is shown to whom is an order by a rule of the author, over thousands, each tick: (4), (5), (6).
+- **Any number of machines.** Two machines give the same bits, whichever end (7), however many cores (6), whichever card (8). One that joins late starts from a save and replays.
+- **"Why" across a question** (9): the answer lies in another world's tick.
+- **Long lives.** A world runs for months and is edited while it runs. Generations, script positions and saves must not wear out.
+
+## Two things that the ten do not hold
+
+They are not to be built today. They are here so that nobody builds against them.
+
+- **Who may know what.** `export` shows to everyone. A hand of cards, a hidden role, a place in the fog must not leave the world that knows it, not even as something that a player's machine is only asked not to draw. So state will one day say who may see it, and everything that shows (exports, passes, answers,
+  `why`) will have to respect it.
+- **Worlds that come and go while playing.** A port names its world when it is composed. A room will have to see whoever walks in, and a player who is a world of their own has to be met by rooms that never heard of them. So a port will one day be bound at run time, and there may be a population of them.

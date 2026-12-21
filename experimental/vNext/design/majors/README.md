@@ -18,6 +18,8 @@ should be able to say things that they cannot say today, and what is written alr
 | 9 | Asking why | `why`, on the 4070 | [why](why.md) |
 | 10 | The compiler in Puck, its first part | `self`, on the 4070 | [self](self.md) |
 
+**What it is for:** [the gallery, crossings and very many players](for.md). Read it before your paper, and hold your part against it.
+
 ## First the paper, then the code
 
 Nobody writes code before their paper is read. It takes ten to fifteen minutes and shows that you know the ground. Answer in your own words, from the
