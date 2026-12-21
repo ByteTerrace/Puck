@@ -131,10 +131,12 @@ each module instance’s key and `was` list.
 
 The arena size is a multiple of 4096 bytes. Gaps are zero.
 
-1. At offset zero, `_world` holds seat commands by key, [port states](input.md#5-ports)
-   by key, then `prev` shadows in plan order. Only the keys carry `seat_` or `port_`
-   prefixes. Display names stay unchanged. Each `prev_<i>` takes its source field’s
-   path as name and its type. All defaults are zero except outbound `next_seq = 1`.
+1. At offset zero, `_world` holds seat commands, [ports, asks and rows of answers](input.md#5-ports),
+   each by key, then `prev` shadows in plan order. Only the keys carry `seat_`, `port_`, `ask_`
+   or `answer_` prefixes. Display names stay unchanged. Each `prev_<i>` takes its source field’s
+   path as name and its type. All defaults are zero. The key of an ask is `ask_<n>_<world>_<export>`, with
+   the length n of the world's name, so an ask outlives the name of its port. An export of a function
+   takes [earlier names](lang.md#ports) with `from`, and the asks for it follow.
 2. Module instance blocks follow in plan order at 64-byte boundaries.
 
 ## 7. Zeroing, and what migrations derive
@@ -145,7 +147,8 @@ instances, state fields and members by key or `was`.
 
 - Copy unchanged values even when moved. Missing
   fields take defaults from the first plan that adds them to that save.
-  Report dropped blocks and field paths once. Retire removed keys unless reused or in `_world` (`LAY07`).
+  Report dropped blocks and field paths once. Retire removed keys unless reused or in `_world` (`LAY07`). Refuse a new function export beside a removed one
+  without `from` (`LAY07`), as it can be a rename that would lose the rows.
 - Carry values into a containing range. Narrowing a range or shortening
   an array requires an authored migration (`LAY08`). For local play,
   [`puckc run`](plan.md#6-migration-programs) can clamp values and keep
@@ -153,7 +156,12 @@ instances, state fields and members by key or `was`.
 - Widen integers through 128 bits, keeping signedness or going unsigned
   to wider signed. Sign-extend `fixed32` to `fixed64`. Recurse through
   structs, equal-width vectors, nonshrinking arrays and pools (§3).
-- A seat that changes type starts empty.
+- In `_world` a changed type never refuses an edit, because no module's state is in it.
+  - A seat or port starts empty, and the next input fills it.
+  - An ask keeps its world and `answered`. An open question is withdrawn: `waits` is false, `asked` is `answered`,
+    and no answer comes. It was not decided, for an [edit](input.md#under-an-edit) waits for decided answers.
+  - Rows keep world and `decided`, and lose an answer of another type. Fewer rows are refused (`LAY08`), or
+    dropped with a note by `puckc run`.
 - From T to `T?`, initialize `some` and migrate into its payload.
   The reverse requires an authored migration (`LAY08`).
 - Match live and retired variants by key or alias, ignoring numbers.

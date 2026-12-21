@@ -177,6 +177,8 @@ export fn reverse(x: u64) -> u64 {
   return bswap(v)
 }
 
+every(x: u64, k: u64 in 0..64) { (reverse(x = x) >> k) & 1 == (x >> (63 - k)) & 1 }
+
 example {
   reverse(x = 3) == 0xC000000000000000
 }

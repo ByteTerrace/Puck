@@ -13,6 +13,8 @@ public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> P
     public ResultEnd? End { get; init; }
     /// <summary>Reason this function cannot be called from shaders, or null.</summary>
     public string? OutsideGpu { get; init; }
+    /// <summary>Index of the <c>asker</c> parameter, which lets other worlds ask for this function, or null.</summary>
+    public int? Asker { get; init; }
 }
 
 /// <summary>Exported generic function and its concrete specializations (<c>spec/lang.md §4</c>).</summary>
@@ -43,8 +45,9 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     ModuleInterface? contract;
     internal ModuleInterface ForImplementation(bool usesRaw, Seq<(string Name, Ty Type)> own, Seq<InterfaceConstant> numbers) => raw == usesRaw && own.Count == 0 && numbers.Count == 0 ? this
         : new ModuleInterface(module, own, exports, types, constants, usesRaw) { contract = this, Generics = Generics, Numbers = numbers };
-    /// <summary>Header flag bits describing rawness, interface implementation, contract rawness, numeric parameters, and lane parameters.</summary>
-    const int IsRaw = 1, Implements = 2, OfRaw = 4, HasNumbers = 8, HasLanes = 16;
+    /// <summary>Header flag bits describing rawness, interface implementation, contract rawness, numeric parameters, lane parameters, and <c>asker</c> parameters.</summary>
+    const int IsRaw = 1, Implements = 2, OfRaw = 4, HasNumbers = 8, HasLanes = 16, HasAskers = 32;
+    bool Asked => exports.Any(e => e.Asker is not null);
     bool Laned => Generics.Any(g => g.Span.Length > 0);
     /// <summary>Seat or owner inputs declared by this module.</summary>
     public Seq<(string Name, Ty Type)> Inputs => inputs;
@@ -72,6 +75,29 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     public IEnumerable<string> Names => exports.Select(e => e.Name).Concat(Generics.Select(g => g.Name)).Concat(types.Select(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name)).Concat(constants.Select(c => c.Name));
     public Digest Hash => hash ??= Digest.Of(Encode());
 
+    /// <summary>Gets the functions that other worlds can ask for, in ordinal order. Their entries follow the exports in the module's image.</summary>
+    public IEnumerable<InterfaceExport> Askable => exports.Where(e => e.Asker is not null);
+
+    /// <summary>Returns the record of an input that asks for <paramref name="function"/>, or null if other worlds cannot ask for it.</summary>
+    /// <remarks>
+    /// Members: <c>asked</c> is the tick of the last question, which the node writes after that tick, and <c>answered</c> the tick of the last question that
+    /// got its answer. <c>waits</c> is true while the last question has no answer, <c>answer</c> holds an answer in the tick that it arrives (absent without
+    /// a result), and <c>question</c> holds the last question (absent without parameters).
+    /// </remarks>
+    public Ty.Record? Asks(string function) {
+        if (exports.FirstOrDefault(e => e.Name == function) is not { Asker: { } asker } f) {
+            return null;
+        }
+        var given = f.Parameters.Select((type, i) => (Name: f.Names?[i] ?? "", Type: type)).Where((_, i) => i != 0 && i != asker).ToArray();
+        var members = new List<(string, Ty)> { ("asked", Ty.U64), ("answered", Ty.U64), ("waits", Ty.Bool) };
+        if (f.Result != Ty.None) members.Add(("answer", Ty.Enum.Perhaps(Stored(f.Result))));
+        if (given.Length > 0) members.Add(("question", Ty.Enum.Perhaps(new Ty.Record($"{function}.question", given, module))));
+        return new Ty.Record(function, [.. members], module) { Asks = true };
+    }
+
+    /// <summary>Returns how state holds a function's result: an optional result as an enum with a payload.</summary>
+    internal static Ty Stored(Ty result) => result is Ty.Maybe m ? Ty.Enum.Perhaps(m.Of) : result;
+
     /// <summary>Returns a digest over the given types and their declared ranges.</summary>
     public static Digest HashOf(IEnumerable<Ty> types) => new ModuleInterface("", Seq<(string, Ty)>.Empty, new[] { new InterfaceExport("", Signature.Of([], []), types.ToArray(), Ty.None, Effect.Sim) }, Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, false).Hash;
 
@@ -98,7 +124,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 case Ty.Record r: {
                     var members = r.Members.Select(m => Of(m.Type)).ToList();
                     var begins = r.Members.Any(m => m.Start is not null);
-                    table.U8(begins ? 10 : 3).Str(r.Home ?? "").Str(r.Name).U32(members.Count);
+                    table.U8(r.Asks ? 14 : begins ? 10 : 3).Str(r.Home ?? "").Str(r.Name).U32(members.Count);
                     foreach (var (m, type) in r.Members.Zip(members)) {
                         WriteNames(table.Str(m.Name).U32(type), m.Was);
                         if (begins) {
@@ -154,6 +180,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             if (e.End is { } end) {
                 rest.U8(end.Parameter).U8(end.Length ? 1 : 0).U8(end.More);
             }
+            if (Asked) rest.U8(e.Asker is { } at ? at + 1 : 0);
         }
         rest.U32(exports.Count);
         foreach (var e in exports) {
@@ -183,7 +210,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 }
             }
         }
-        return new ByteWriter().Bytes(Magic).Str(module).U8((byte)((raw ? IsRaw : 0) | (contract is null ? 0 : contract.Raw ? Implements | OfRaw : Implements) | (Numbers.Count > 0 ? HasNumbers : 0) | (Laned ? HasLanes : 0))).U32(index.Count).Bytes(table.ToArray()).Bytes(rest.ToArray()).ToArray();
+        return new ByteWriter().Bytes(Magic).Str(module).U8((byte)((raw ? IsRaw : 0) | (contract is null ? 0 : contract.Raw ? Implements | OfRaw : Implements) | (Numbers.Count > 0 ? HasNumbers : 0) | (Laned ? HasLanes : 0) | (Asked ? HasAskers : 0))).U32(index.Count).Bytes(table.ToArray()).Bytes(rest.ToArray()).ToArray();
     }
 
     static void WriteNames(ByteWriter w, Seq<string> names) {
@@ -205,7 +232,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         r.Position = 8;
         var module = r.Str("module", "PLN99");
         var flags = r.U8("raw");
-        Require.That((flags & ~(HasNumbers | HasLanes)) is <= (IsRaw | Implements) or (IsRaw | Implements | OfRaw), "PLN99", "Invalid interface flags byte; recompile the module");
+        Require.That((flags & ~(HasNumbers | HasLanes | HasAskers)) is <= (IsRaw | Implements) or (IsRaw | Implements | OfRaw), "PLN99", "Invalid interface flags byte; recompile the module");
         var table = new List<Ty>();
         for (var n = r.U32("type count"); n > 0; n--) {
             table.Add(ReadType(ref r, table));
@@ -223,7 +250,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             var export = new InterfaceExport(name, signature, parameters.ToArray(), At(ref r, table), (Effect)r.U8("effect"));
             var positional = r.U8("positional flag") == 1;
             export = export with { Names = ReadNames(ref r) is var names && positional ? null : names, OutsideGpu = r.Str("non-GPU reason", "PLN99") is { Length: > 0 } outside ? outside : null };
-            return r.U8("result bound flag") == 1 ? export with { End = new(r.U8("parameter"), r.U8("length bound flag") == 1, r.U8("bound margin")) } : export;
+            export = r.U8("result bound flag") == 1 ? export with { End = new(r.U8("parameter"), r.U8("length bound flag") == 1, r.U8("bound margin")) } : export;
+            return (flags & HasAskers) != 0 && r.U8("asker") is > 0 and var asker ? export with { Asker = asker - 1 } : export;
         }
         var exports = new List<InterfaceExport>();
         for (var n = r.U32("export count"); n > 0; n--) {
@@ -285,7 +313,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 return new Ty.Plain(lanes == 1 ? PType.Of(kind) : PType.Vec(kind, lanes), tag == 11 ? Bounds.Read(ref r, kind) : null);
             }
             case 2: return new Ty.Special(r.Str("special type", "PLN99"));
-            case var form and (3 or 10): {
+            case var form and (3 or 10 or 14): {
                 var (home, name) = (Home(r.Str("struct module", "PLN99")), r.Str("struct name", "PLN99"));
                 var members = new List<Ty.Member>();
                 for (var n = r.U32("member count"); n > 0; n--) {
@@ -296,7 +324,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                     }
                     members.Add(member);
                 }
-                return new Ty.Record(name, members.ToArray(), ReadNames(ref r), home);
+                return new Ty.Record(name, members.ToArray(), ReadNames(ref r), home) { Asks = form == 14 };
             }
             case 4: {
                 var (home, name) = (Home(r.Str("enum module", "PLN99")), r.Str("enum name", "PLN99"));

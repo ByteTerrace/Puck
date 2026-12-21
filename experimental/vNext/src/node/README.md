@@ -8,12 +8,18 @@ before reporting readiness. An empty boot or recording cannot pass a trial.
 ## Replay and hot update
 
 For [replays](../../spec/release.md#installed-worlds-and-replays), compare
-the logged chain and state hash after each tick, including refused switches.
+the logged chain and state hash after each tick.
 
 For [local play](../../bootstrap/Compiler/README.md#playing-worlds)
-the worker reads each world's plan hash from `w/<world>` in the store and calls
-`offer` when it changes. Publish objects before replacing this file.
-On resume, settle the initial offer before the first tick.
+the worker reads `host.edit` and offers every world its plan when one changes. Publish objects
+before replacing that file. The node logs once when there is no such file, or it cannot be read
+or lacks a world (`NOD19`), and once when edits arrive again.
+On resume, settle the initial offers before the first tick.
+
+Offers that are pending together are one edit. The worker prepares them all (`made`) and `join`
+hands them over (`ready`) or refuses them all. `switch_together` then waits until no decided answer
+is under way, migrates every world and moves all of them or none. A moved world reads and is read
+in its new plan at once. Its next tick publishes the new scene and reports.
 A fixed tick count is of the fastest world. It starts at the resumed tick and ends
 with the normal shutdown checkpoint.
 The worker prepares each scheduled switch like a channel offer, holding the offer slot
@@ -40,9 +46,11 @@ its last published scene stay in place. See [switch reports](../../spec/input.md
 
 | `candidate.state` | Set by | Meaning |
 |---|---|---|
-| 1 ready | the worker | a generation is whole and may switch at `at`, or later for a channel offer |
-| 2 switched, 3 refused at its tick | the tick thread | the worker reports it, then sets 0 |
-| 4 missed deadline | the tick thread | the worker reports a late publication and discards the generation |
+| 1 made | the worker | a generation is whole and waits for the other worlds of the edit |
+| 2 ready | the worker | it may switch at `at`, or later for an edit |
+| 3 moved | the tick thread | the world's state is in it, and its first tick is to come |
+| 4 switched, 5 refused | the tick thread | the worker reports it, then sets 0 |
+| 6 missed deadline | the tick thread | the worker reports a late publication and discards the generation |
 
 On every wake reclaim across the whole table before [admitting offers](../../spec/budget.md).
 A later world can free a place for an earlier one. Each world has three generation
@@ -84,7 +92,8 @@ Log `world <family> <id>: checkpoint <hash> after tick <t>`.
 For replay use that hash with `--from`. Only device worlds update the install record.
 
 For [periodic saves](../../spec/release.md#installed-worlds-and-replays)
-the worker commits space for the largest playing arena. The save thread
+the worker commits space for a copy of every playing arena, and `save_play` copies them between two instants.
+`agree` holds the first tick back until the resumed worlds are of one instant. The save thread
 alone reports failures. Update the parent and saved tick on success
 before releasing the copy. On quit follow the [save protocol](../../spec/abi.md#5-the-hosttable-v1)
 before writing the final checkpoint, even at the same tick.

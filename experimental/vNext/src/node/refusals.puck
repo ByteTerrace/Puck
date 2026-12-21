@@ -1,5 +1,5 @@
 /// Defines numeric refusal codes and formats log descriptions for plans, layouts, inputs, images, and node failures.
-/// Numeric values equal family index * 1000 + code (for example, 4004 is BUD04 and 6001 is NOD01).
+/// Numeric values equal family index * 1000 + code (for example, 4004 is BUD04 and 6002 is NOD02).
 module Refusals
 import Texts
 
@@ -21,7 +21,7 @@ export enum Why: u32 {
   image_trailing = 5011 image_extent = 5012 image_thunk = 5013 unverified = 5020 image_slot = 5021
   image_interface = 5022 image_signature = 5023 image_raw = 5024
   // NOD: node-specific refusals and fatal display errors.
-  links = 6001 pools = 6002 seat = 6003 recording = 6004 unpublished = 6005 network = 6006 family = 6007 exports = 6008
+  apart = 6001 pools = 6002 seat = 6003 recording = 6004 unpublished = 6005 network = 6006 family = 6007 exports = 6008
   pages = 6012 dormant = 6013 unacknowledged = 6014 missed = 6015 checkpoint = 6016 snapshot = 6017 unkept = 6018
   busy = 6020 unfollowed = 6021
   // Fatal display errors that stop the node.
@@ -58,7 +58,9 @@ fn said(why: Why) -> [u8] {
     unverified {
       return " a required file does not match its content digest; fetch an artifact again, or restore a save from a backup"
     }
-    links { return " the plan has event ports, which this node does not support yet" }
+    apart {
+      return " another world of the same edit was refused, and the worlds of an edit switch together; see the line of that world"
+    }
     pools { return " a layout has a pool or a handle, which this node does not support yet" }
     seat {
       return " no input device can drive one of the seats; give the seat the type Pads.Stick or [Pads.Stick?; 4], or play a recording"

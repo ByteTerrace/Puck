@@ -942,6 +942,9 @@ public sealed class Parser {
                     Untyped("an export");
                     Expect(TokenKind.Assign, "=");
                     Expression();
+                    if (Is("from")) {
+                        Lineage("the export's earlier name");
+                    }
                     Close(p, SyntaxKind.Export);
                     break;
                 case "budget":

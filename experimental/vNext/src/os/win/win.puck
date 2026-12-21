@@ -4,9 +4,6 @@ raw module Win implements Os
 import Devices
 
 foreign win64 {
-  fn open_input(path: ptr, access: u32, share: u32, security: ptr, mode: u32, flags: u32, template: ptr) -> ptr
-  fn read_input(file: ptr, bytes: ptr, count: u32, got: ptr, overlapped: ptr) -> i32
-  fn close_input(file: ptr)
   fn module_handle(name: ptr) -> ptr
   fn to_wide(page: u32, flags: u32, text: ptr, n: i32, out: ptr, capacity: i32) -> i32
   fn to_bytes(page: u32, flags: u32, text: ptr, n: i32, out: ptr, capacity: i32, replacement: ptr, used: ptr) -> i32
@@ -718,29 +715,4 @@ export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool {
   out[1] = cycle
   out[2] = s.varies
   return true
-}
-
-export fn read_file(host: Host, path: ptr, to: &[u8]) -> bool {
-  let file = open_input(
-    at = kernel(host = host, symbol = "CreateFileA"),
-    path = path,
-    access = 0x80000000,
-    share = 7,
-    security = null,
-    mode = 3,
-    flags = 0,
-    template = null,
-  )
-  if u64(file) == 0xFFFFFFFFFFFFFFFF { return false }
-  let got = stack(4)
-  let ok = read_input(
-    at = kernel(host = host, symbol = "ReadFile"),
-    file = file,
-    bytes = address(to),
-    count = u32(length(to)),
-    got = got,
-    overlapped = null,
-  )
-  close_input(at = kernel(host = host, symbol = "CloseHandle"), file = file)
-  return ok != 0 and u64(load(u32, got)) == length(to)
 }

@@ -624,12 +624,14 @@ the next plan and leaves existing state intact.
 
 ### Ports
 
-`export level = Tide.level` in a world lets other worlds read a state field of
-one of its instances. The module must `export state`. `port sea from tide.level`
-reads it in another world and binds like a seat.
+A world changes only its own state. It sees another world through what that one
+exports, and asks it for the rest. `export` names a state field or a function of an
+instance, and `port` connects it to an input in another world. `puckc run` starts both.
+
+**Read.** `export level = Tide.level` shows a state field. The module must `export state`.
 
 ```puck
-input sea: fixed64?
+input sea: fixed64?                         // port sea from tide.level
 tick {
   let level = sea else { return }
   height = max(level, bed)
@@ -641,9 +643,68 @@ vector, `bool`, enum or a struct of them without an array. It is `none` until th
 other world has run and its export has arrived. Then it holds that world's state
 after its last completed tick, never one of the same instant, and keeps it if the
 other world stops. A slower world gives the same value several times, and a faster
-one skips some. See [what a sample holds](input.md#5-ports).
+one skips some.
 
-`puckc run` plays the worlds of its paths [side by side](../bootstrap/Compiler/README.md#playing-worlds).
+**Ask.** `export cast = Tide.cast` lets other worlds ask for a function that takes
+`&State` first and an `asker`. The world that exports it decides. It runs the function
+on its own state, like any other caller.
+
+```puck
+export fn cast(own: &State, crew: asker in 0..4, size: u32) -> u32 {
+  let caught = min(size, own.fish)
+  own.fish = own.fish - caught
+  return caught
+}
+```
+
+`crew` is the number of the asking world. That world cannot choose it and keeps it for
+good. Its range says how many worlds can ask. For a caller in the same world `asker` is
+a plain `u32`. In the asking world, the input has the function as its type.
+
+```puck
+input net: Tide.cast                        // port net from tide.cast
+tick {
+  if let caught = net.answer { hold = sat(hold + caught) }
+  if lowered and net.ask(size = 20) { casts = wrap(casts + 1) }
+}
+```
+
+- `net.ask(...)` takes the other parameters by name. It returns `false` and asks nothing
+  while the last question has no answer. Nothing else is lost or refused.
+- `net.answer` is `none` except in the one tick in which the answer arrives.
+- `net.waits` is true while a question has no answer. `net.question` keeps the last one.
+
+What both worlds can count on:
+
+- A question is decided once, and its answer arrives once. At equal rates it arrives two
+  ticks after the question. Do not count on the number of ticks: another world can be
+  slower, or on another machine.
+- The deciding world takes every question that has arrived, one after another, before
+  its own modules tick. When several worlds ask in the same tick, a draw decides which
+  comes first.
+- Worlds that run together are saved together. After a crash both go on from one instant,
+  so that neither keeps what the other has not given.
+- A question to a world that is stopped or absent waits until that world runs again. If
+  more worlds ask than the range of `asker` has numbers, the last ones wait too.
+
+A function that can refuse says so in its result. For `take(...) -> Card?` the answer
+holds a `Card?`, which is `none` if the table keeps the card:
+`if let answer = table.answer { if let card = answer { ... } else { ... } }`.
+
+A world has one open question for each function. To try both sides in an
+[`example`](#documentation), take `let net = stack(Tide.cast)` and pass `net = &net`.
+See [what crosses between worlds](input.md#5-ports).
+
+**Edits.** `puckc run` plays the worlds of its paths [together](../bootstrap/Compiler/README.md#playing-worlds)
+and takes edits while they run. Change an export and the worlds that use it in the same save. If one of them does
+not fit, the compiler says so and all worlds keep running as they were. Otherwise all of them switch between two
+ticks, and answers already decided arrive first.
+
+- A state field that changed is read anew from the next tick on.
+- If the parameters or the result of a function changed, a question that was not decided yet is
+  withdrawn: `net.waits` is false, no answer comes, and the world can ask again.
+- Rename the export of a function with `export fish = Tide.cast from cast`. Otherwise its worlds would lose their
+  numbers.
 
 ## 9. Interfaces
 
@@ -824,6 +885,16 @@ time without an end fails.
 `check` runs `every` and `example`. After new or changed `every` blocks hold it
 says which were tried on all inputs and which on drawn ones, as `serve` and
 `run` do. `build`, `compose` and `link` check without running.
+
+`puckc plant` asks what the blocks would miss. It plants one simple mistake at a
+time in the functions they reach: a comparison moved by one or turned, a sum for
+a difference, `min` for `max`, a number one off, a branch taken the other way. It
+tells each that no block notices, with an input for which the function then
+answers otherwise. Write the sentence that says which answer is right. A mistake
+for which no input shows a difference may be none, and is only counted.
+So is one that shows only for inputs which the sentences about the function pass
+over, as `n % 2 == 0 or ...` does: there the author promises nothing.
+`--all` lists both.
 `serve` and `run` try affected cases after publication. With `--ticks`,
 `run` tries them at the end and exits with 1 if one fails.
 Errors confined to documentation, examples, properties or `usual` blocks leave

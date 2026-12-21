@@ -108,6 +108,8 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
         public Ty? Type(string name) => For(name).Type(name);
         public InterfaceConstant? Constant(string name) => For(name).Constant(name);
         public InterfaceExport? Function(string name) => For(name).Exports.FirstOrDefault(e => e.Name == name);
+        /// <summary>Returns the record of an input that asks for <paramref name="name"/>, or null if other worlds cannot ask for it.</summary>
+        public Ty.Record? Asks(string name) => For(name).Asks(name);
         /// <summary>Returns the float-mode variant of <paramref name="name"/> used by shaders, if exported.</summary>
         public InterfaceExport? FloatForm(string name) => For(name).Exports.FirstOrDefault(e => e.Name == name + FunctionSymbol.Float);
         /// <summary>Returns the exported generic function <paramref name="name"/> and its checked specializations, if any.</summary>

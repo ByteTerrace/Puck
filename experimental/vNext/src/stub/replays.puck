@@ -135,6 +135,10 @@ fn resumable(root: ptr, checkpoint: [u8; 32], of: &Identities.Identity) -> bool 
 // more: tick record contains a switch (INP21).
 enum Walk { whole cut more }
 
+// Bytes of a list's entry before the length of its value: a u16 index, then for a route a 32-byte world, for a sample or
+// answer a u64 number, and for a question both. A route has no value, and a command's length is a u16.
+const entry_bytes: [u64; 5] = [34, 2, 10, 42, 10]
+
 // Walks all tick records in a recording (`spec/input.md` §2), verifying that none is cut and none has a switch.
 fn walk(ticks: [u8]) -> Walk {
   let r = stack(Texts.Cursor)
@@ -143,18 +147,14 @@ fn walk(ticks: [u8]) -> Walk {
     let head = Texts.take(r = &r, count = 9) else { return .cut }
     let switched = head[8] else { return .cut }
     if switched != 0 { return .more }
-    // Lists in order: routes, commands, samples, events, and acknowledgements, each prefixed by u16 count.
+    // Lists in order: routes, commands, samples, questions, and answers, each prefixed by u16 count.
     for part in 0..5 {
       let count = half(r = &r) else { return .cut }
       for i in 0..count bound 65536 {
-        // A route is a port and a world, an acknowledgement a port and a number. Both have a fixed size. A command is a seat
-        // and bytes after a u16 length. A sample or event is a port, a number and bytes after a u32 length.
-        let fixed = Texts.take(r = &r, count = if part == 0 then 34 else if part == 1 then 2 else 10) else {
-          return .cut
-        }
+        let fixed = Texts.take(r = &r, count = entry_bytes[part]) else { return .cut }
         var length: u32 = 0
         if part == 1 { length = half(r = &r) else { return .cut } }
-        if part == 2 or part == 3 { length = Texts.word(r = &r) else { return .cut } }
+        if part > 1 { length = Texts.word(r = &r) else { return .cut } }
         let bytes = Texts.take(r = &r, count = u64(length)) else { return .cut }
       }
     }

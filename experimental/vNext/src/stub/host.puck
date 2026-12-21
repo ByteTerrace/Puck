@@ -1,4 +1,4 @@
-/// Implements the 29-entry host function table handed to the node (`spec/abi.md` §5), plus shared state for mapped
+/// Implements the 30-entry host function table handed to the node (`spec/abi.md` §5), plus shared state for mapped
 /// code, worker threads, and deferred plan reclamation. Unimplemented entries return their contract's failure value.
 /// This module is `raw` because calls exchange addresses across the launcher-node boundary.
 raw module Host
@@ -16,8 +16,8 @@ import Texts
 
 // SHA-256(tag("puck.host.v1") || table text), spec/abi.md §5.
 const interface: [u8; 32] = [
-  217, 214, 118, 199, 153, 0, 216, 97, 189, 218, 139, 21, 58, 87, 31, 242, 90, 61, 59, 246, 79, 214, 132, 69, 184, 68,
-  59, 39, 200, 195, 167, 24
+  119, 180, 10, 174, 43, 19, 163, 114, 164, 91, 191, 145, 146, 105, 51, 202, 249, 95, 49, 185, 188, 73, 23, 73, 18, 241,
+  95, 140, 175, 143, 237, 116
 ]
 
 struct State {
@@ -66,8 +66,8 @@ export fn table(directory: ptr) -> ptr {
   store(u32, t + 40, 1)
   store(u32, t + 44, 4096)
   store(u32, t + 48, 1)
-  store(u32, t + 52, 29)
-  let entries = claim(&[ptr], t + 56, 29)
+  store(u32, t + 52, 30)
+  let entries = claim(&[ptr], t + 56, 30)
   entries[0] = address(log)
   entries[1] = address(now_ns)
   entries[2] = address(sym)
@@ -97,6 +97,7 @@ export fn table(directory: ptr) -> ptr {
   entries[26] = address(checkpoint)
   entries[27] = address(save)
   entries[28] = address(saved)
+  entries[29] = address(edit)
   if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
   let s = &State(address(state))
   s.root = directory
@@ -203,7 +204,7 @@ fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
   return if kept == .refused then 1 else 0
 }
 
-// release: frees a view returned by object() or saved().
+// release: frees a view returned by object(), saved() or edit().
 fn release(view: ptr) { Cas.drop(view = view) }
 
 // map: maps a plan's code for this platform and writes the handle to *handle; retains the plan file view on success.
@@ -479,5 +480,25 @@ fn saved(digest: ptr, view: ptr, length: ptr) -> u32 {
     absent { return 1 }
     wrong { return 2 }
     refused, cut { return 4 }
+  }
+}
+
+// edit: opens a view of the file `edit` in the store, in which the composer names the plan that each world is to take.
+// Returns 0 if read, 1 if there is none, or 4 if it is unreadable now or longer than 64 KiB.
+fn edit(view: ptr, length: ptr) -> u32 {
+  let path = stack([u8; 1024])
+  let opened = stack(Texts.Cursor)
+  match Cas.read_file(
+    path = Cas.path_of(root = store_root(), after = "/edit", name = "", out = path),
+    most = 65536,
+    to = &opened,
+  ) {
+    good {
+      store(ptr, view, address(opened.rest))
+      store(u64, length, length(opened.rest))
+      return 0
+    }
+    absent { return 1 }
+    wrong, refused, cut { return 4 }
   }
 }

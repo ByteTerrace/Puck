@@ -1,6 +1,0 @@
-exact   chained        33.50 ( 33.49 to  33.50)  quiet 20 of 21
-exact   independent    20.22 ( 20.20 to  20.27)  quiet 20 of 20
-filter  chained        36.61 ( 36.59 to  36.62)  quiet 20 of 22
-filter  independent    25.02 ( 24.81 to  25.22)  quiet 20 of 21
-limbs   chained        28.98 ( 28.95 to  29.05)  quiet 20 of 20
-limbs   independent    15.61 ( 15.56 to  15.67)  quiet 20 of 21

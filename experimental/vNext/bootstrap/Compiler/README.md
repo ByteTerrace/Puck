@@ -8,9 +8,15 @@ See [diagnostics](../../spec/lang.md#diagnostics) for applying fixes.
 
 For [live edits and headless play](../../spec/author.md#change-speed-during-a-crossing),
 give worlds sharing a name separate `--out` directories. The worlds of one run
-start at the same instant, keep one store and follow their edits separately. The
+start at the same instant, keep one store and take an edit [together or not at
+all](../../spec/lang.md#ports). The
 window shows the first of them by name. Resume composes
 against the checkpoint’s plan even if a newer edit was published.
+
+`--headless` plays at the same pace and takes edits without a window. End it with
+Ctrl+C: it saves, checks the saves and prints the state. It exits with 1 if a world
+does not run the last edit. `--ticks n` instead computes n ticks as fast as it can and
+takes no edits.
 
 ## Changing several files
 

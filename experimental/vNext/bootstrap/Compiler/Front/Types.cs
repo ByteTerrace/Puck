@@ -81,6 +81,8 @@ public abstract record Ty {
 
     /// <summary>Struct identity includes module, name and shape. <c>Home</c> is empty in the declaring module and null for built-ins.</summary>
     public sealed record Record(string Name, Seq<Member> Members, Seq<string> Retired, string? Home) : Ty {
+        /// <summary>Gets whether this is the record of an input that asks another world (<c>spec/lang.md §8</c>). It is named after the function and stays in place.</summary>
+        public bool Asks { get; init; }
         public Record(string name, (string Name, Ty Type)[] members, string? home = null)
             : this(name, members.Select(m => new Member(m.Name, m.Type, Seq<string>.Empty)).ToArray(), Seq<string>.Empty, home) { }
         public override string ToString() => Spell(Home, Name);
@@ -208,7 +210,7 @@ public abstract record Ty {
     /// <summary>Gets default leaf values in order, using zero where unspecified.</summary>
     public IEnumerable<Seq<UInt128>> Starts => this is Record r ? r.Members.SelectMany(m => m.Start ?? m.Type.Starts) : Leaves.Select(l => new Seq<UInt128>(new UInt128[l.Lanes]));
 
-    public bool InPlace => this is Array || (this is Record r && r.Members.Any(m => m.Type.InPlace));
+    public bool InPlace => this is Array || (this is Record r && (r.Asks || r.Members.Any(m => m.Type.InPlace)));
 
     /// <summary>Gets whether this type is or contains a view.</summary>
     public bool HoldsView => this is View || (this is Record r && r.Members.Any(m => m.Type.HoldsView)) || (this is Array a && a.Element.HoldsView);

@@ -451,6 +451,7 @@ public sealed partial class Checker {
         }
         foreach (var f in module.Functions.ToList()) {
             Function(f);
+            if (f is { Asker: not null, Exported: true }) Entered(f);
         }
         Once(items, SyntaxKind.Entry, "entry", Entry);
         foreach (var field in module.Fields) {
@@ -524,7 +525,7 @@ public sealed partial class Checker {
                     declared.Add(owner.Name, ("an import", owner.Span));
                     module.Imports.Add(owner.Name);
                 }
-                var type = asked is not null ? Asked(s.Nodes[0]) : s.Nodes.Count > 0 ? Stored(s.Nodes[0]) : Ty.Unknown;
+                var type = asked is not null ? Asked(s.Nodes[0]) : AsksFor(s.Nodes.FirstOrDefault()) is { } line ? line : s.Nodes.Count > 0 ? Stored(s.Nodes[0]) : Ty.Unknown;
                 if (type is Ty.Plain { IsUnknown: false } or Ty.Enum { Holds: false, Optional: false }) {
                     if (Declare(s.TextOf(n), "an input", n.Span)) {
                         if (given is { } all) {
@@ -542,9 +543,9 @@ public sealed partial class Checker {
                     }, Stand(new Span(s.Nodes[0].Span.End, s.Span.End), ""));
                 }
                 if (type is Ty.Owner) {
-                } else if (!type.IsUnknown && !type.IsSeat && !type.IsPort) {
+                } else if (!type.IsUnknown && !type.IsSeat && !type.IsPort && type is not Ty.Record { Asks: true }) {
                     Error("T009", s.Nodes[0].Span, new($"Invalid input type `{type}`") {
-                        Note = "Use a number, vector, `bool`, payload-free enum, owner module, zero-initialized seat struct, array of optional structs or, for a port, an optional value.",
+                        Note = "Use a number, vector, `bool`, payload-free enum, owner module, zero-initialized seat struct, array of optional structs or, for a port, an optional value or a function of another world.",
                         Help = "Change the input type to a supported input type.",
                     }, Stand(s.Span, ""));
                     type = Ty.Unknown;
@@ -1035,7 +1036,7 @@ public sealed partial class Checker {
     void Header(FunctionSymbol f) {
         foreach (var p in f.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) {
             if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
-                var type = Viewed(p.Nodes[^1], true) ?? (p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : p.Nodes[^1] is { Kind: SyntaxKind.NamedType } m && !module.Declarations.ContainsKey(m.Text) && module.Imports.Contains(m.Text) ? Asked(m) : Type(p.Nodes[^1]));
+                var type = Asker(f, p) ?? Viewed(p.Nodes[^1], true) ?? (p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : p.Nodes[^1] is { Kind: SyntaxKind.NamedType } m && !module.Declarations.ContainsKey(m.Text) && module.Imports.Contains(m.Text) ? Asked(m) : Type(p.Nodes[^1]));
                 if (type is Ty.Table) {
                     Error("T011", p.Nodes[^1].Span, new("Cannot pass a table as a parameter") {
                         Help = "Pass a single element, or read the table directly inside the function.",
@@ -1080,6 +1081,9 @@ public sealed partial class Checker {
         }
         foreach (var (type, span) in f.Parameters.Select(p => (p.Type, p.Span)).Append((f.Result, f.Syntax.Span))) {
             Touch(type, span, f);
+        }
+        if (f.Asker is not null) {
+            Askable(f);
         }
         if (functions.TryAdd(f.Name, f)) {
             module.Functions.Add(f);
@@ -1362,42 +1366,47 @@ public sealed partial class Checker {
 
     Ty Type(Syntax s) => Untold(Lost(s.Span) ? Ty.Unknown : Typed(s), s.Span);
 
+    /// <summary>Limits <paramref name="type"/> to the bounds of the ranged type <paramref name="s"/>.</summary>
+    Ty Ranged(Syntax s, Ty type) {
+        var baseType = s.Nodes[0];
+        if (type.IsUnknown) return type;
+        if (type is not Ty.Plain p || !(p.Type.IsInt || p.Type.IsFixed)) {
+            Error("T035", s.Span, new("Range bounds apply only to integers and fixed-point numbers") { Help = $"Remove the range from `{baseType.Text}`, or use an integer or fixed-point type." }, Replace(s.Span, baseType.Text));
+            return Ty.Unknown;
+        }
+        var lane = p.Lane;
+        var open = s.Token(TokenKind.Range);
+        var separator = open ?? s.Token(TokenKind.Inclusive);
+        if (separator is null || s.Nodes.Count < 2) return Ty.Unknown;
+        Syntax? first = s.Nodes[1].Span.Start < separator.Value.Start ? s.Nodes[1] : null;
+        Syntax? last = s.Nodes[^1].Span.Start >= separator.Value.End ? s.Nodes[^1] : null;
+        var low = lane.Domain.Low;
+        if (first is { } start) {
+            if (ConstantExpression(start, lane, "a range end") is not Literal { Type.IsUnknown: false } value) return Ty.Unknown;
+            low = value.Range.Low;
+        }
+        // An exclusive sentinel such as 256 for u8 or 2 for unit64 does not need to fit in the lane.
+        var past = lane.Domain.High + 1;
+        var scale = p.Type.IsFixed ? Formats.Fixed.Scale(p.Type.Kind) : 1;
+        var high = lane.Domain.High;
+        if (last is { } stop && (open is null || Exactly(stop) * scale != past)) {
+            if (ConstantExpression(stop, lane, "a range end") is not Literal { Type.IsUnknown: false } end) return Ty.Unknown;
+            high = end.Range.High - (open is null ? 0 : 1);
+        }
+        var limits = new Bounds(low, high) { Written = chosen is { } c && s.Nodes.Skip(1).Any(n => Names(n, c.Name, c.Span) || Spans(n, c.Span)) ? null : $" in {first?.Text}{(open is null ? "..=" : "..")}{last?.Text}" };
+        if (limits.Low > limits.High) {
+            Error("R015", s.Span, new("Range contains no values") {
+                Note = $"Lower bound `{Bounds.Spell(p.Type.Kind, limits.Low)}` exceeds upper bound `{Bounds.Spell(p.Type.Kind, limits.High)}`.",
+                Help = open is not null && limits.Low == limits.High + 1 ? "Use `..=` to include the upper bound." : "Adjust the bounds so the lower bound does not exceed the upper bound.",
+            }, open is { } dots && limits.Low == limits.High + 1 ? Insert(dots.End, "=") : Stand(s.Span, baseType.Text));
+            return Ty.Unknown;
+        }
+        return p with { Limits = limits };
+    }
+
     Ty Typed(Syntax s) {
         if (s.Kind == SyntaxKind.RangedType && s.Nodes is [var baseType, ..]) {
-            var type = Type(baseType);
-            if (type.IsUnknown) return type;
-            if (type is not Ty.Plain p || !(p.Type.IsInt || p.Type.IsFixed)) {
-                Error("T035", s.Span, new("Range bounds apply only to integers and fixed-point numbers") { Help = $"Remove the range from `{baseType.Text}`, or use an integer or fixed-point type." }, Replace(s.Span, baseType.Text));
-                return Ty.Unknown;
-            }
-            var lane = p.Lane;
-            var open = s.Token(TokenKind.Range);
-            var separator = open ?? s.Token(TokenKind.Inclusive);
-            if (separator is null || s.Nodes.Count < 2) return Ty.Unknown;
-            Syntax? first = s.Nodes[1].Span.Start < separator.Value.Start ? s.Nodes[1] : null;
-            Syntax? last = s.Nodes[^1].Span.Start >= separator.Value.End ? s.Nodes[^1] : null;
-            var low = lane.Domain.Low;
-            if (first is { } start) {
-                if (ConstantExpression(start, lane, "a range end") is not Literal { Type.IsUnknown: false } value) return Ty.Unknown;
-                low = value.Range.Low;
-            }
-            // An exclusive sentinel such as 256 for u8 or 2 for unit64 does not need to fit in the lane.
-            var past = lane.Domain.High + 1;
-            var scale = p.Type.IsFixed ? Formats.Fixed.Scale(p.Type.Kind) : 1;
-            var high = lane.Domain.High;
-            if (last is { } stop && (open is null || Exactly(stop) * scale != past)) {
-                if (ConstantExpression(stop, lane, "a range end") is not Literal { Type.IsUnknown: false } end) return Ty.Unknown;
-                high = end.Range.High - (open is null ? 0 : 1);
-            }
-            var limits = new Bounds(low, high) { Written = chosen is { } c && s.Nodes.Skip(1).Any(n => Names(n, c.Name, c.Span) || Spans(n, c.Span)) ? null : $" in {first?.Text}{(open is null ? "..=" : "..")}{last?.Text}" };
-            if (limits.Low > limits.High) {
-                Error("R015", s.Span, new("Range contains no values") {
-                    Note = $"Lower bound `{Bounds.Spell(p.Type.Kind, limits.Low)}` exceeds upper bound `{Bounds.Spell(p.Type.Kind, limits.High)}`.",
-                    Help = open is not null && limits.Low == limits.High + 1 ? "Use `..=` to include the upper bound." : "Adjust the bounds so the lower bound does not exceed the upper bound.",
-                }, open is { } dots && limits.Low == limits.High + 1 ? Insert(dots.End, "=") : Stand(s.Span, baseType.Text));
-                return Ty.Unknown;
-            }
-            return p with { Limits = limits };
+            return Ranged(s, Type(baseType));
         }
         if (Viewed(s, false) is { } view) {
             return view;
@@ -1450,6 +1459,13 @@ public sealed partial class Checker {
             return Ty.Unknown;
         }
         var name = s.TextOf(n);
+        if (name == AskerType && !module.Declarations.ContainsKey(name)) {
+            Error("T036", s.Span, new("Only a function's parameter can have the type `asker`") {
+                Note = "It is the number of the world that asks for the function.",
+                Help = "Store it as `u32`.",
+            }, Stand(s.Span, "u32"));
+            return Ty.Unknown;
+        }
         if (s.Token(TokenKind.OpenParen) is not null && s.Nodes is [_] && !Beside.Contains(name)) {
             return LanedType(s, n, name);
         }
@@ -1461,7 +1477,7 @@ public sealed partial class Checker {
                 return Ty.Unknown;
             }
             Noted(member.Span, name, s.TextOf(member), null, Uses.Types);
-            return face.Type(s.TextOf(member)) ?? NotExported(face, s.TextOf(member), member.Span, "type", Stand(s.Span, "ptr")).Type;
+            return face.Type(s.TextOf(member)) ?? NotAType(face, s, s.TextOf(member)) ?? NotExported(face, s.TextOf(member), member.Span, "type", Stand(s.Span, "ptr")).Type;
         }
         if (Plains.TryGetValue(name, out var plain)) {
             return plain;

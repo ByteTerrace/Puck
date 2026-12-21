@@ -20,7 +20,7 @@ Write the simplest version that follows the math, plus its `every` sentence and 
   - **Optimality and convexity:** `Segments.nearest_box` checks that the squared-distance slope `by · gap` is zero inside or leads away at an end, and no sampled point is nearer (the `every` after `nearest_box` in `experimental/vNext/src/std/segments.puck`).
   - **Mirror and axis symmetry:** mirroring inputs (`-from`, `-by`) and rotating axes (`(y, z, x)`) lets 400 cases judge every face on every case (the same `every`).
   - **Both branches of `T?`:** use `else { return <miss condition> }` so `every` verifies `none` returns too (`experimental/vNext/src/std/wholes.puck:94`, `experimental/vNext/src/std/boxes.puck:51`, `experimental/vNext/src/std/boxes.puck:154`).
-- **Add targeted `example` blocks** for rare or degenerate cases. `every` draws 400 repeatable cases (exhausting single-scalar domains up to 400 values; `experimental/vNext/bootstrap/Compiler/Products/Trials.cs:10,63`). In `experimental/vNext/design/primitives/README.md`, dropping 1 or 2 of 6 box faces slipped past 400 draws until symmetry checks and targeted `example`s caught them.
+- **Add targeted `example` blocks** for rare or degenerate cases. `every` draws 400 repeatable cases (exhausting single-scalar domains up to 400 values; `experimental/vNext/bootstrap/Compiler/Products/Trials.cs:10,63`). In `Segments.nearest_box`, dropping 1 or 2 of 6 box faces slipped past 400 draws until symmetry checks and targeted `example`s caught them.
 - Run `puckc check <path>` and `puckc format <path> --check`.
 
 ## 3. Plant faults (required)
@@ -33,7 +33,7 @@ A passing `every` sentence can still be too weak. Break the body on purpose—on
 - Swap `min`/`max` or `clamp` bounds.
 - Skip a re-clamp, a trailing chunk load, or an overlap check.
 
-Restore the body after each plant. If a plant passes, strengthen `every` or add an `example` that hits the broken path before moving on. Report any plant that is mathematically unobservable within rounding (as `experimental/vNext/design/primitives/README.md` records for a 1/2⁴⁰ share offset).
+Restore the body after each plant. If a plant passes, strengthen `every` or add an `example` that hits the broken path before moving on. Report any plant that is mathematically unobservable within rounding (for example, a 1/2⁴⁰ share offset).
 
 ## 4. Fast version second
 
@@ -55,7 +55,7 @@ puckc ask "Wholes.align_up'u64" --code
 
 Without `'type`, a generic function prints its widest specialization fitting 64 bits (`experimental/vNext/bootstrap/Compiler/Products/CodeListing.cs:31-35`).
 
-What the output shows (`experimental/vNext/design/code/README.md`, `CodeListing.cs`):
+What the output shows (`experimental/vNext/spec/budget.md`, `CodeListing.cs`):
 
 1. **Header:** target (Zen 2, the Steam Deck, or Zen 4 with `--upper`), byte size, instruction count, usual and longest estimated ns (`Prices.Priced`).
 2. **Recorded calls** (when world records call the function): calls per tick, ns per call by replayed calls, and total ns/tick—or a notice explaining why replay departed from the run.
@@ -87,8 +87,8 @@ Run `puckc prices` from `experimental/vNext/` to print usual and longest Steam D
 
 | Target | Machine | Tooling status | What to watch |
 |---|---|---|---|
-| **Zen 2 (low end)** | Steam Deck | **Modeled** by `experimental/vNext/bootstrap/Compiler/X64/Zen2.cs` (3.5 GHz, 2/7 ns/cycle) in `puckc prices` and `puckc ask --code`. | `pdep`/`pext` are microcoded on Zen 2—use magic multiplies/masks instead (`experimental/vNext/design/primitives/README.md`, `experimental/vNext/design/code/README.md`). `blsi` costs 2 cycles vs 1 on Zen 4; `neg`+`and` is faster (`experimental/vNext/spec/best.txt`). Hardware SHA is present (`experimental/vNext/src/std/cpu.puck`). |
-| **Zen 4 (upper end)** | Steam Machine (AMD family 25 model 124, `experimental/vNext/spec/best.txt`) | **Modeled** by `experimental/vNext/bootstrap/Compiler/X64/Zen4.cs` (4.8 GHz) in `puckc ask --code --upper`, which compiles for the upper tier (`experimental/vNext/design/code/README.md`); calibration in `experimental/vNext/design/zen4/README.md`. `Cpu.Features.avx512` stays unset in `experimental/vNext/src/std/cpu.puck`. | Compare hardware timings against `experimental/vNext/spec/best.txt` (which lists Steam Machine and Steam Deck cycles side by side). Repeating 256 inputs lets the branch predictor memorize branches—always time **new unseen cases** for data-dependent code (`experimental/vNext/spec/best.txt`). |
+| **Zen 2 (low end)** | Steam Deck | **Modeled** by `experimental/vNext/bootstrap/Compiler/X64/Zen2.cs` (3.5 GHz, 2/7 ns/cycle) in `puckc prices` and `puckc ask --code`. | `pdep`/`pext` are microcoded on Zen 2—use magic multiplies/masks instead (`experimental/vNext/bootstrap/Compiler/Lower/Deposits.cs`). `blsi` costs 2 cycles vs 1 on Zen 4; `neg`+`and` is faster (`experimental/vNext/spec/best.txt`). Hardware SHA is present (`experimental/vNext/src/std/cpu.puck`). |
+| **Zen 4 (upper end)** | Steam Machine (AMD family 25 model 124, `experimental/vNext/spec/best.txt`) | **Modeled** by `experimental/vNext/bootstrap/Compiler/X64/Zen4.cs` (4.8 GHz) in `puckc ask --code --upper`, which compiles for the upper tier (`experimental/vNext/spec/budget.md`); calibration in `experimental/vNext/design/zen4/README.md`. `Cpu.Features.avx512` stays unset in `experimental/vNext/src/std/cpu.puck`. | Compare hardware timings against `experimental/vNext/spec/best.txt` (which lists Steam Machine and Steam Deck cycles side by side). Repeating 256 inputs lets the branch predictor memorize branches—always time **new unseen cases** for data-dependent code (`experimental/vNext/spec/best.txt`). |
 
 ## 8. Laws to run (`experimental/vNext/README.md`)
 
@@ -105,4 +105,5 @@ dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- 
 | `front/refused` | Checker diagnostics and fixes |
 | `front/proofs-hold` | Proved-range soundness on generated programs |
 | `usual/records` | World call records, `usual` blocks, and replay agreement |
+| `node/as-written` | Every world ends in the same state in the node and in the interpreter |
 | `x86/printed` | `puckc ask --code` decoder/printer coverage across emitted instructions |

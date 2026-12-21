@@ -577,23 +577,27 @@ public static class CallRecords {
     /// block's environment wired as <c>Plans.wire</c> does, its tick counted from 1. Counts every call of a standard function. The world's
     /// identity, for its draws, is the SHA-256 of its name.
     /// </summary>
-    public static Part Ticked(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, ulong ticks) {
+    public static Part Ticked(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, ulong ticks) =>
+        Played(modules, world, Digest.Of(Encoding.UTF8.GetBytes(world.World)), ticks).Calls;
+
+    /// <summary>Plays a world with the identity <paramref name="id"/> in the interpreter, as <see cref="Ticked"/> says, and also returns its arena after the last tick.</summary>
+    internal static (Part Calls, byte[] Arena) Played(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, Digest id, ulong ticks) {
         const int Base = 4096;
         var plan = world.Plan;
         var arena = Arena.Genesis(plan, d => world.Layouts[d]);
-        var code = plan.Blocks.Where(b => b.Tick != Block.None).ToList();
+        // A module that only begins, such as one that draws a map, runs too.
+        var code = plan.Blocks.Where(b => b.Code != Block.None)
+            .Select(b => (Block: b, Made: modules.Values.First(m => m.Image == plan.Code[(int)b.Code].Images[0].Image)))
+            .Where(c => c.Block.Tick != Block.None || c.Made.Begin != Block.None).ToList();
         var envs = (arena.Length + 7) / 8 * 8;
-        var memory = new byte[envs + code.Sum(b => 40 + 8 * (b.Reads.Count + b.Writes.Count))];
-        var id = Digest.Of(Encoding.UTF8.GetBytes(world.World));
+        var memory = new byte[envs + code.Sum(c => 40 + 8 * c.Block.Inputs.Count)];
         arena.CopyTo(memory, 0);
         var standard = modules.Values.Where(m => m.Symbol?.Source.Standard == true).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
         var tally = new Tally();
         var written = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
-        var steps = new List<(Interpreter Run, int Self, int Env, bool Begins)>();
+        var steps = new List<(Interpreter Run, int Self, int Env, bool Begins, bool Ticks)>();
         var at = envs;
-        foreach (var b in code) {
-            var digest = plan.Code[(int)b.Code].Images[0].Image;
-            var m = modules.Values.First(m => m.Image == digest);
+        foreach (var (b, m) in code) {
             var roots = m.Pir!.Functions.Where(f => f.Name is "tick" or "begin").Select(f => f.Name).ToList();
             var linked = Compiled(Bodies.Linked(m.Pir!, roots, n => modules.GetValueOrDefault(n)?.Pir), roots, standard);
             FunctionSymbol? Source(string name) => name.IndexOf('.') is > 0 and var dot && modules.TryGetValue(name[..dot], out var mp)
@@ -623,14 +627,13 @@ public static class CallRecords {
             BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 16), d0);
             BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 20), d1);
             BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 24), d2);
-            BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 32), (uint)b.Reads.Count);
-            BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 36), (uint)b.Writes.Count);
+            BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 32), (uint)b.Inputs.Count);
             var list = at + 40;
-            foreach (var offset in b.Reads.Concat(b.Writes)) {
+            foreach (var offset in b.Inputs) {
                 BinaryPrimitives.WriteUInt64LittleEndian(memory.AsSpan(list), (ulong)(Base + offset));
                 list += 8;
             }
-            steps.Add((run, Base + (int)b.Offset, Base + at, roots.Contains("begin")));
+            steps.Add((run, Base + (int)b.Offset, Base + at, roots.Contains("begin"), roots.Contains("tick")));
             at = list;
         }
         for (var t = 1UL; t <= ticks; t++) {
@@ -641,11 +644,11 @@ public static class CallRecords {
                     s.Run.Call("begin", [[s.Self], [s.Env]]);
                 }
             }
-            foreach (var s in steps) {
+            foreach (var s in steps.Where(s => s.Ticks)) {
                 s.Run.Steps = 1_000_000_000;
                 s.Run.Call("tick", [[s.Self], [s.Env]]);
             }
         }
-        return tally.Part(ByInterpreter, ticks, written);
+        return (tally.Part(ByInterpreter, ticks, written), memory[..arena.Length]);
     }
 }

@@ -1,4 +1,4 @@
-/// Water that rises and falls. It knows nothing of the boats that read it.
+/// Water that rises and falls, and the fish in it. Only the tide changes how many there are.
 module Tide
 
 /// The water as other worlds see it.
@@ -7,20 +7,40 @@ export struct Water {
   flow: fixed64        /// change of the level in a tick
 }
 
+const crews = 4
+
 export state {
   water: Water = Water(level = 1, flow = 0)
+  fish: u32 = 200
+  landed: [u32; crews] = 0       // fish that each crew has taken
 }
 
 const pull: fixed64 = 0.001
+
+/// Takes fish for a crew and returns how many: as many as its net holds and the sea still has.
+export fn cast(own: &State, crew: asker in 0..crews, size: u32 in 1..=20) -> u32 in 0..=20 {
+  let caught = min(size, own.fish)
+  own.fish = own.fish - caught
+  own.landed[crew] = sat(own.landed[crew] + caught)
+  return caught
+}
 
 tick {
   water.flow -= water.level * pull
   water.level += water.flow
 }
 
+example {
+  let own = stack(State)
+  cast(own = &own, crew = 1, size = 20) == 20
+  own.fish == 180
+  own.landed[1] == 20
+}
+
 world tide {
   rate 30
   Tide()
   export water = Tide.water
+  export cast = Tide.cast
   budget { cpu 64 KiB, gpu 1 MiB }
 }
