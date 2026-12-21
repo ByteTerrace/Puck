@@ -156,7 +156,6 @@ sealed class Lowering {
                     Arith.Shl => Emit(t, Ops.ShiftLeftLogical, x, y),
                     Arith.Rotl or Arith.Rotr => Rotate(x, y, b.Op == Arith.Rotr),
                     Arith.Shr => Emit(t, e.IsSigned ? Ops.ShiftRightArithmetic : Ops.ShiftRightLogical, x, y),
-                    _ => throw new BackEndDefect($"At `{where}`, no GPU lowering exists for `{b.Op}`"),
                 };
                 break;
             }
@@ -173,7 +172,7 @@ sealed class Lowering {
                     // The zero sentinel -1 is UINT_MAX. Both 31 - UINT_MAX (wrapping) and unsigned min(UINT_MAX, 32) give 32.
                     UnaryOp.Lzcnt => Emit(u.Result.Type, Ops.ISub, U32(31), Ext(u.Result.Type, Glsl450.FindUMsb, a)),
                     UnaryOp.Tzcnt => Min(Ext(u.Result.Type, Glsl450.FindILsb, a), U32(32)),
-                    _ => throw new BackEndDefect($"At `{where}`, no GPU lowering exists for `{u.Op}`"),
+                    UnaryOp.Isqrt or UnaryOp.Direction => throw new BackEndDefect($"At `{where}`, no GPU lowering exists for `{u.Op}`"),
                 };
                 break;
             }
