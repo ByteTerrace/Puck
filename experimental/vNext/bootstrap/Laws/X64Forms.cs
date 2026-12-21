@@ -250,8 +250,9 @@ public static unsafe class X64Forms {
     }
 
     /// <summary>
-    /// Runs the accepted forms whose first word <paramref name="which"/> picks, such as <c>add</c> or <c>popcount</c>, and counts the forms,
-    /// their variants and the cases run. <paramref name="ran"/> hears the name, result type and operand types of each case that runs.
+    /// Runs accepted forms whose first word matches <paramref name="which"/> (such as <c>add</c> or <c>popcount</c>)
+    /// and returns counts of forms, constant variants, and cases run. <paramref name="ran"/> receives each case's
+    /// name, result type, and operand types.
     /// </summary>
     internal static (int Forms, int Variants, int Cases) Ran(int seed, int cases, Func<string, bool> which, Action<string, PType, PType[]>? ran = null) {
         var rng = new Random(seed);

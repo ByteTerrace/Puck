@@ -3,10 +3,9 @@ using Code = Puck.Compiler.X64.Code;
 
 namespace Puck.Laws;
 
-// Spills under pressure. The x86/programs programs compile with only a few registers to allocate (Allocator.Narrow), so most values live
-// in spill slots, across back edges and calls too, and must still agree with the interpreter. Each operation also takes some of its
-// inputs and outputs only in registers (Demand.Inputs and Outputs, drawn through Emitter.Asked), so the allocator must find registers for
-// their reloads and stores, reserving them in later rounds where none is free.
+// Tests register spilling under heavy pressure by narrowing allocatable registers (`Allocator.Narrow`) and
+// adding random register-only operand demands (`Emitter.Asked`). Verifies native results still match the
+// interpreter across loops and calls, including vector `ptest` reloads in `Bytes.blank` and `Views.blank`.
 public static class X64Pressure {
     static readonly Gpr[] Gprs = [Gpr.Rax, Gpr.Rcx, Gpr.Rdx, Gpr.Rbx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.R10, Gpr.R11, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15];
 
@@ -82,7 +81,7 @@ public static class X64Pressure {
             Emitter.Watch.Value = null;
             Emitter.Asked.Value = null;
         }
-        Assert.True(loaded > 0 && stored > 0 && again > 0, $"the law spilled too little: {loaded} reloads and {stored} stores in {functions} functions, {again} allocated again");
-        Console.WriteLine($"x86/pressure: {sets} sets of {programs} programs and std's two `blank`, registers {string.Join(", ", shown)}; {loaded} reloads and {stored} stores in {functions} functions, {again} of them allocated again (seed {seed})");
+        Assert.True(loaded > 0 && stored > 0 && again > 0, $"insufficient spilling: {loaded} reloads, {stored} stores in {functions} functions, {again} reallocated");
+        Console.WriteLine($"x86/pressure: {sets} sets of {programs} programs plus `Bytes.blank`/`Views.blank`, masks {string.Join(", ", shown)}; {loaded} reloads, {stored} stores in {functions} functions, {again} reallocated (seed {seed})");
     }
 }
