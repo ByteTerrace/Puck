@@ -43,6 +43,20 @@ export fn leave(occupancy: &[u64], place: u32, bytes: &[u8]) {
   Views.clear(of = bytes)
 }
 
+/// Frees all places at once. Each member has `size` of the bytes. The generations go on, so all names are void.
+export fn clear(occupancy: &[u64], bytes: &[u8], size: u64 in 1..=1 << 30) {
+  for word in 0..length(occupancy) bound 67108864 {
+    var taken = occupancy[word]
+    occupancy[word] = 0
+    while taken != 0 bound 64 {
+      let at = (word * 64 + tzcnt(taken)) * size
+      let member = &bytes[at..at + size] else { return }
+      Views.clear(of = member)
+      taken = taken & (taken - 1)
+    }
+  }
+}
+
 /// Writes down the name of each member, its place and then its generation, for a loop that adds others while it goes. `to`
 /// has room for two numbers a member.
 export fn names(to: &[u32], occupancy: [u64], generation: [u32]) {

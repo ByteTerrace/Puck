@@ -104,12 +104,12 @@ public sealed partial class Checker {
     /// <summary>`flock.count`, or what the name of a population does not have.</summary>
     Expr CountOf(MemoryRead at, Ty.Population p, string name, Span span, Span all) => name == "count" ? Placing("count", current.Syntax, Occupancy(at, p, false)) with { Range = new(0, p.Count) }
         : Bad("N010", span, new($"A population has no `{name}`") {
-            Name = name, Note = "It has `add(...)`, `remove(...)`, `count` and the type `Id`.",
+            Name = name, Note = "It has `add(...)`, `remove(...)`, `clear()`, `count` and the type `Id`.",
         }, Stand(all, "0"));
 
     /// <summary>`flock.add(member)` and `flock.remove(id)`, or null for any other call. As a statement the answer may be left out.</summary>
     Expr? Peopled(Syntax s, Syntax callee, string name, bool statement = false) {
-        if (name is not ("add" or "remove") || PopulationAt(callee.Nodes[0]) is null) {
+        if (name is not ("add" or "remove" or "clear") || PopulationAt(callee.Nodes[0]) is null) {
             return null;
         }
         if (BindPlace(callee.Nodes[0], null, writable: true) is not MemoryRead { Type: Ty.Population p } at) {
@@ -118,8 +118,15 @@ public sealed partial class Checker {
         if (at.Only) {
             return Bad("N011", s.Span, new($"Cannot change `{callee.Nodes[0].Text}` here, because it is only read") { Help = "Change it in the module whose state holds it." }, Stand(s.Span, ""));
         }
-        if (!Counted(s, callee.Text, 1) || !ByName(s, callee.Text, null)) {
+        if (!Counted(s, callee.Text, name == "clear" ? 0 : 1) || !ByName(s, callee.Text, null)) {
             return UnknownValue;
+        }
+        if (name == "clear") {
+            removes.Add(p);
+            ends = true;
+            var stride = new Ty.View(p.Element, false).Stride;
+            var clear = Placing("clear", s, Occupancy(at, p, true), View(new Ty.View(Byte, true), Past(at.At, OffsetIn(p, 2)), Constant(Ty.U64, (long)p.Count * stride)), Constant(Ty.U64, stride));
+            return new Sequence(new Statement[] { new Do(clear) { Overwrites = p } }, Constant(Ty.U32, 0));
         }
         var given = Unwrapped(() => Fit(ArgumentsOf(s)[0].Value, name == "add" ? p.Element : Ty.Population.Id(p.Field)));
         if (given.Type.IsUnknown) {
