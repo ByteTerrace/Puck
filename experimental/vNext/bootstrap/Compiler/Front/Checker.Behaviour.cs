@@ -216,12 +216,14 @@ public sealed partial class Checker {
         _ => s.Nodes.Select(n => Leaves(n, turning || s.Kind is SyntaxKind.For or SyntaxKind.While)).FirstOrDefault(n => n is not null),
     };
 
-    /// <summary>Whether running <paramref name="list"/> can change one of the variables <paramref name="around"/> it, or memory.</summary>
+    /// <summary>
+    /// Whether running <paramref name="list"/> can change one of the variables <paramref name="around"/> it, which an expression could read before or
+    /// after. What it writes in memory, or by what it was given itself, is as with any function called in an expression.
+    /// </summary>
     static bool Changes(IEnumerable<Statement> list, HashSet<Variable> around) {
-        bool In(Expr e) => e is Puck.Compiler.OwnState or AtomicUpdate || e is Sequence q && Changes(q.First, around) || e is Handed h && Changes(h.Body, around)
-            || e is Invoke i && (i.Callee is Callee.Given || i.Args.Any(a => a.Type is Ty.Ref || Writable(a.Type))) || Escapes.Children(e).Any(In);
+        bool In(Expr e) => e is Puck.Compiler.OwnState || e is Sequence q && Changes(q.First, around) || e is Handed h && Changes(h.Body, around) || Escapes.Children(e).Any(In);
         return list.Any(s => s switch {
-            Store x => around.Contains(x.Place.Root) || In(x.Value), MemoryWrite => true, Do x => In(x.Call), Leave { Value: { } value } => In(value),
+            Store x => around.Contains(x.Place.Root) || In(x.Value), MemoryWrite x => In(x.At) || In(x.Value), Do x => In(x.Call), Leave { Value: { } value } => In(value),
             Branch b => In(b.Condition) || Changes(b.Then, around) || Changes(b.Else, around), Count c => In(c.First) || In(c.Last) || Changes(c.Body, around), Repeat r => In(r.Condition) || Changes(r.Body, around),
             _ => false,
         });
