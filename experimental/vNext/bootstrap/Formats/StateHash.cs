@@ -86,6 +86,9 @@ public static class Restore {
                         throw new Refusal(r.Code, $"Field `{field.Name}`: {r.Text}") { Path = r.Path is null ? field.Key : $"{field.Key}/{r.Path}", At = r.At };
                     }
                 }
+                foreach (var fact in st.Facts) {
+                    if (!fact.Holds(b[at..])) Fail(at, $"`{st.Said(fact)}` does not hold in a struct that says so");
+                }
                 break;
             }
             case PoolType p: {

@@ -73,7 +73,7 @@ public readonly record struct Instruction(int At, int Next, int Map, int Opcode,
             (0, 0x80 or 0x83 or 0x6B or 0xC1 or 0xEB or >= 0x70 and < 0x80) or (0, 0xF6) => 1,
             (0, 0x81 or 0x69 or 0xC7 or 0xF7 or 0xE8 or 0xE9) or (1, >= 0x80 and < 0x90) => 4,
             (0, >= 0xB8 and < 0xC0) => wide ? 8 : 4,
-            (1, 0x70 or 0x72 or 0x73 or 0xC6 or 0xBA or 0xA4 or 0xAC) or (3, _) => 1,
+            (1, 0x70 or 0x71 or 0x72 or 0x73 or 0xC6 or 0xBA or 0xA4 or 0xAC) or (3, _) => 1,
             _ => 0,
         };
         var immediate = bytes switch { 1 => (sbyte)code[p], 4 => BitConverter.ToInt32(code[p..]), 8 => BitConverter.ToInt64(code[p..]), _ => 0L };
@@ -85,5 +85,5 @@ public readonly record struct Instruction(int At, int Next, int Map, int Opcode,
     }
 
     /// <summary>Gets whether this VEX form reserves <c>vvvv</c> as <c>1111</c> (Intel SDM Vol. 2): a move, broadcast, or extract with no first source.</summary>
-    public bool Reserved => (Map, Opcode) is (1, 0x10 or 0x11 or 0x28 or 0x29 or >= 0x2C and <= 0x2F or 0x5B or 0x6E or 0x6F or 0x70 or 0x7E or 0x7F or 0xD6) or (3, >= 0x14 and <= 0x17);
+    public bool Reserved => (Map, Opcode) is (1, 0x10 or 0x11 or 0x28 or 0x29 or >= 0x2C and <= 0x2F or 0x5B or 0x6E or 0x6F or 0x70 or 0x7E or 0x7F or 0xD6 or 0xD7) or (2, 0x41) or (3, >= 0x14 and <= 0x17);
 }

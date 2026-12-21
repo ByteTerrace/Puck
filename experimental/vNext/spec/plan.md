@@ -314,10 +314,11 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 11 `repeat` | `u32 count, u32 from_stride, u32 to_stride, u32 ops, u32 living` | runs the next `ops` ops `count` times, each a stride further in both arenas. Unless `living` is `0xFFFFFFFF`, it is where the old arena has the occupancy of a pool, and only live slots take part. None of them is a `repeat`, and no `unless` skips past its end |
 | 12 `hold` | `u32 to, u32 count, u8 size, u8 flags (1 signed, 2 integer), u8 kind, u8 0, bytes[size] low, bytes[size] high, str path, str range` | clamps `count` new values to `low..=high` |
 | 13 `gone` | `u32 from, u32 count, u32 kept, str path, u32 length, bytes` | counts discarded elements differing from their initial `bytes`, without writing. `kept` is 0 for a script that stops |
+| 14 `mend` | `u32 to, str path, str says, u32 length, bytes start, u32 length, bytes facts` | if a struct at `to` breaks one of its `facts` ([as in its layout](layout.md)), gives every member that any of them names the value it has in `start` |
 
-Opcode 6 is unused. Only `puckc run` emits `hold` and `gone`. After a switch, log each path
-with clamped values or discarded nondefault elements. `puck-channel release`
-refuses both operations.
+Opcode 6 is unused. Only `puckc run` emits `hold`, `gone` and `mend`. After a switch, log each path
+with clamped values, discarded nondefault elements or structs that started over. `puck-channel release`
+refuses these operations.
 
 A world that is composed again without a change keeps its plan, although a new one would name
 the memory beside its predecessor. Nothing then switches on a resume or after an edit of comments.

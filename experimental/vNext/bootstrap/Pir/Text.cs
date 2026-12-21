@@ -190,6 +190,9 @@ public static class Printer {
             case BlendLanes c:
                 sb.Append(c.Result).Append(" = lanes.blend ").Append(c.Mask).Append(", ").Append(c.A).Append(", ").Append(c.B);
                 break;
+            case GatherLanes g:
+                sb.Append(g.Result).Append(" = lanes.").Append(g.How.ToString().ToLowerInvariant()).Append(' ').Append(g.A);
+                break;
             case Disjoint d:
                 sb.Append(d.Result).Append(" = disjoint ").Append(d.A).Append(", ").Append(d.SizeA).Append(", ").Append(d.B).Append(", ").Append(d.SizeB);
                 break;

@@ -3,7 +3,7 @@
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,
 # at relative source offsets, one after the other where several stand at one offset.
-world tide, code df676576268df430bcf6dca269a79e4660ee65c403a465b93a30664215eb1945
+world tide, code 4aed5495d7f655d11ad464c9ec51d714db0022306b03e3a0cf9cc4a687c3ba01
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 by NodeHost, running the native node, 600 ticks
@@ -38,7 +38,7 @@ Bytes.equal 0.00 a tick, 1 calls (count) written count
 Bytes.fill 0.05 a tick, 32 calls (value, count) written value
   ask 102: 0 / 32, 23 / 32
   ask 167: 0 / 32, 2 / 32
-  loop 102: 93818 / 23
+  loop 102: 93821 / 23
   loop 167: 12 / 2
 Cpu.features 7.06 a tick, 4233 calls ()
    × 1890
@@ -657,9 +657,9 @@ Wholes.align_down'u64 5.04 a tick, 3025 calls (x, to) written to
   7, 8 × 810
   127, 64 × 540
 Wholes.align_up'u64 0.21 a tick, 127 calls (x, to) written to
-  ask 0: 7 / 127, 7 / 7
-  ask 89: 120 / 127
-  ask 140: 0 / 7
+  ask 0: 8 / 127, 8 / 8
+  ask 89: 119 / 127
+  ask 140: 0 / 8
 Xxh3.avalanche 42.02 a tick, 25210 calls (value)
   16997685421223999852 × 540
   2378644303448228560 × 540
