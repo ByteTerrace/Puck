@@ -10,6 +10,7 @@ public static unsafe partial class GpuLaws {
     internal const string Kernels = """
         module Work
         fn apply(value: T, by: fn(x: T) -> T) -> T where T in any { return by(x = value) }
+        fn once(act: fn()) { act() }
         pass series: compute(777) {
           kernel(i: element_index) -> u64 {
             let beams = u64x4(sat(u64(i) + 4294967296))
@@ -18,7 +19,15 @@ public static unsafe partial class GpuLaws {
           }
         }
         pass following: compute(777) {
-          kernel(i: element_index) -> u64 { sat(series[i] + 1) }
+          kernel(i: element_index) -> u64 {
+            var extra: u64 = 0
+            if i == 0 {
+              once(act = () { once(act = () { extra = 1 }) })
+            } else {
+              for j in 0..1 { once(act = () { extra = 1 }) }
+            }
+            sat(series[i] + extra)
+          }
         }
         """;
 
