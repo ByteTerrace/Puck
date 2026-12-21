@@ -119,3 +119,30 @@ public static class MeasuredLaws {
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
     }
 }
+
+// prices/again: a turn of a loop that is known not to be its last drops its ways out uncopied, and if such a turn ends the loop after all the
+// loop is walked again from where it began, with the calls it priced forgotten. Walked again every time, loops in std price as walked once, at
+// both ends of the usual and the longest and on every line.
+public static class AgainLaws {
+    public static void Again() {
+        var made = new Session().Compile([.. Files.Find([Programs.Standard!]).Select(f => Files.Read(Paths.Root, f))], true);
+        var wrong = new List<string>();
+        foreach (var (module, function) in new[] { ("Sha256", "compress"), ("Views", "copy"), ("Sorts", "by_key"), ("Primes", "is_prime"), ("Sha384", "update"), ("Bytes", "unhex") }) {
+            if (!made.Modules.TryGetValue(module, out var m) || m.Machine is not { } code) {
+                wrong.Add($"{module}.{function} is not in std");
+                continue;
+            }
+            Cost Of(bool again) {
+                Cost Callee(ModuleProduct x) => new(x.Machine!, Compiler.X64.Zen2.Core) { WalkAgain = again, Others = e => made.Modules.TryGetValue(e.Library, out var y) ? Callee(y) : null };
+                return new(code, Compiler.X64.Zen2.Core) { WalkAgain = again, Others = e => made.Modules.TryGetValue(e.Library, out var y) ? Callee(y) : null };
+            }
+            foreach (var longest in new[] { false, true }) {
+                var (once, again) = (Of(false).Time(function, longest), Of(true).Time(function, longest));
+                if (once != again) wrong.Add($"{module}.{function} {(longest ? "longest" : "usual")}: {once} ps walked once, {again} walked again");
+            }
+            var (lines, linesAgain) = (Of(false).Lines(function), Of(true).Lines(function));
+            if (lines.Count != linesAgain.Count || lines.Any(l => !linesAgain.TryGetValue(l.Key, out var v) || v != l.Value)) wrong.Add($"{module}.{function}: its lines differ walked again");
+        }
+        if (wrong.Count > 0) throw new InvalidOperationException(string.Join(" | ", wrong));
+    }
+}

@@ -64,6 +64,7 @@ public static class Runner {
             new("prices/board", PriceLaws.Board, Within: 600),  // prices the board twice side by side at every dispatch slot: past 180 s alone in a quiet landing (12-21)
             new("usual/records", CallRecordLaws.Hold, Within: 180),
             new("prices/measured", MeasuredLaws.Measured, Within: 300),
+            new("prices/again", AgainLaws.Again),
             new("stub/copies-record", StubLaws.CopiesRecord),
             new("stub/way-back", StubLaws.WayBack),
             new("stub/record-every-byte", StubLaws.RecordEveryByte, Within: 180),
