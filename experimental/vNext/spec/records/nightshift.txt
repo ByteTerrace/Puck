@@ -2,7 +2,7 @@
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, at relative source offsets.
-world nightshift, code fbeaaf9a8337d11b9929f207490e8935f8983abf4167abf6b322e37e55d2ced7
+world nightshift, code 140f56527f82499710b440024428217140208db082e1bfa4910feb01359529a9
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Bits.bit_length'u128 0.00 a tick, 1 calls (x)
@@ -2724,15 +2724,15 @@ Neighborhoods.rebuild 0.17 a tick, 101 calls (points.length, width, placed.lengt
   ask 1843: 51813 / 51813
   ask 1898: 25856 / 25856
   ask 1946: 25856 / 77568
-  ask 2442: 25957 / 25957
-  ask 2505: 14626 / 33169
-  ask 2600: 7313 / 7313
-  ask 2775: 101 / 101
-  ask 2824: 101 / 101
+  ask 2433: 25957 / 25957
+  ask 2496: 14626 / 33169
+  ask 2591: 7313 / 7313
+  ask 2766: 101 / 101
+  ask 2815: 101 / 101
   loop 539: 25856 / 101
   loop 1241: 25856 / 101
   loop 1843: 25856 / 101
-  loop 2442: 25856 / 101
+  loop 2433: 25856 / 101
 Neighborhoods.retain 482.91 a tick, 289743 calls (kept.length, written, c.0, c.1)
   8, 8, 53, 1649 × 11
   8, 8, 77, 1649 × 10

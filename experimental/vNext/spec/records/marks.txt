@@ -2,7 +2,7 @@
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
 # branch true/evaluated counts; `loop` lines record total loop iterations/entries, at relative source offsets.
-world marks, code fbdaa2e22f34261dd30237f9b213277d46627483548d291de5a12c36f665850b
+world marks, code 5ef92176223cb927b544d1d3662cf7cfde164bda84e41e1e05a911808539036a
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Bits.between 1.00 a tick, 600 calls (marks)
@@ -66,8 +66,8 @@ Chance.below 1.00 a tick, 600 calls (draw, n) written n
 by NodeHost, running the native node, 600 ticks
 Boots.entries 0.01 a tick, 3 calls (boot[88])
   1 × 3
-Boots.follow 5.01 a tick, 3008 calls (boot[92])
-  0 × 3008
+Boots.follow 5.02 a tick, 3010 calls (boot[92])
+  0 × 3010
 Boots.good 0.00 a tick, 1 calls (boot[0], boot[4], boot[8], boot[88], boot[92])
   4, 384, 1, 1, 0 × 1
   ask 0: 3 / 3
@@ -822,13 +822,13 @@ Wholes.align_down'u64 5.03 a tick, 3018 calls (x, to) written to
   127, 64 × 1201
   1367, 8 × 2
   15, 16 × 2
-  2620149371104, 4096 × 2
+  3146282602720, 4096 × 2
   487, 8 × 2
-  2620149334016, 4096 × 1
-  2620149374871, 16 × 1
-  2620232826880, 4096 × 1
-  2620232831232, 4096 × 1
-  2620299935744, 4096 × 1
+  3146282565632, 4096 × 1
+  3146282606487, 16 × 1
+  3146349281280, 4096 × 1
+  3146349285632, 4096 × 1
+  3146416390144, 4096 × 1
   37088, 4096 × 1
   41183, 4096 × 1
   8255, 4096 × 1
@@ -839,12 +839,12 @@ Wholes.align_up'u64 0.21 a tick, 127 calls (x, to) written to
   16, 8 × 2
   48, 8 × 2
   216, 8 × 1
-  2620149371104, 4096 × 1
-  2620149373016, 4096 × 1
-  2620149374872, 4096 × 1
-  2620232831232, 4096 × 1
-  2620232834452, 4096 × 1
-  2620299943936, 4096 × 1
+  3146282602720, 4096 × 1
+  3146282604632, 4096 × 1
+  3146282606488, 4096 × 1
+  3146349285632, 4096 × 1
+  3146349288852, 4096 × 1
+  3146416398336, 4096 × 1
   320, 8 × 1
   37088, 64 × 1
   39000, 4096 × 1
