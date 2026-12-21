@@ -122,6 +122,7 @@ public sealed partial class Checker {
         if (Headless.Contains(name)) {
             return UnknownValue;
         }
+        if (BehaviourIn(name) is var (given, behaviour)) return BehaviourCall(s, given, behaviour);
         var kind = CalleeOf(s);
         switch (kind) {
             case Called.Generic: return GenericCall(s, generics[name], want);
@@ -589,6 +590,7 @@ public sealed partial class Checker {
     }
 
     Seq<Expr>? Arguments(Syntax s, IReadOnlyList<Ty> types) => Unwrapped(() => {
+        if (types.Any(t => t is Ty.Behaviour)) return Handing(s, types);
         var args = ArgumentsOf(s);
         var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Fit(a.Value, types[i]) : Bind(a.Value, null)).ToArray();
         return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);

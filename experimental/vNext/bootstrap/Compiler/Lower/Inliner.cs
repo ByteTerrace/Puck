@@ -57,7 +57,7 @@ public sealed class Inliner {
     /// <param name="keep">Functions (as <c>Module.name</c> without a generic specialization suffix) whose calls are not inlined so recorded call and branch statistics stay in their own bodies.</param>
     /// <param name="pieces">Reuses cached results for functions whose key is present instead of re-inlining, and stores new results. Disabled when <paramref name="keep"/> is set or during a recording build.</param>
     public static Module Run(Module m, IReadOnlyList<string> roots, Func<string, bool>? keep = null, Pieces? pieces = null) {
-        m = Reached(m, roots);
+        m = Reached(Behaviours.Placed(m), roots);
         var inliner = new Inliner(m, roots) { keep = keep };
         if (keep is null && CallRecords.Recorded is null) {
             inliner.pieces = pieces;

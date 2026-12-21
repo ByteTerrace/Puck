@@ -739,7 +739,8 @@ public sealed class Parser {
         Close(m, SyntaxKind.Enum);
     }
 
-    void Parameters() {
+    /// <param name="within">Whether they stand in the type of a parameter, whose own list may close right after.</param>
+    void Parameters(bool within = false) {
         var m = Mark();
         if (!Expect(TokenKind.OpenParen, "(")) {
             if (Kind != TokenKind.Colon) {
@@ -769,7 +770,7 @@ public sealed class Parser {
             }
         }
         Expect(TokenKind.CloseParen, ")");
-        if (Kind == TokenKind.CloseParen && Again(at)) {
+        if (!within && Kind == TokenKind.CloseParen && Again(at)) {
             Drop(sure: true);
         }
         Close(m, SyntaxKind.Parameters);
@@ -1030,6 +1031,15 @@ public sealed class Parser {
         } else if (Accept(TokenKind.Ampersand)) {
             Type();
             Close(m, SyntaxKind.ReferenceType);
+        } else if (Is("fn") && KindAt(1) == TokenKind.OpenParen) {
+            Take();
+            Parameters(within: true);
+            if (Accept(TokenKind.Arrow)) {
+                Type();
+            }
+            Close(m, SyntaxKind.BehaviourType);
+            depth--;
+            return;
         } else if (Kind != TokenKind.Name || Reserved.Contains(Word)) {
             Missing("a type", "fixed64");
             Close(m, SyntaxKind.Missing);
@@ -1840,6 +1850,27 @@ public sealed class Parser {
         }
     }
 
+    /// <summary>Whether a block for a parameter of type <c>fn(...)</c> follows: names in brackets, and a brace.</summary>
+    bool StartsHanded {
+        get {
+            var i = 0;
+            if (KindAt(i++) != TokenKind.OpenParen) return false;
+            while (KindAt(i) == TokenKind.Name && KindAt(i + 1) == TokenKind.Comma) i += 2;
+            if (KindAt(i) == TokenKind.Name) i++;
+            return KindAt(i) == TokenKind.CloseParen && KindAt(i + 1) == TokenKind.OpenBrace;
+        }
+    }
+
+    /// <summary>Parses the block given for a parameter of type <c>fn(...)</c>, as in <c>before = (a, b) { a &lt; b }</c>.</summary>
+    void Handed() {
+        var m = Mark();
+        while (Kind != TokenKind.OpenBrace) {
+            Take();
+        }
+        Block();
+        Close(m, SyntaxKind.Handed);
+    }
+
     /// <summary>Parses an argument list <c>(a, name = b)</c> for calls, struct literals, instances, and pass settings.</summary>
     void Arguments(bool claim = false) {
         var m = Mark();
@@ -1864,7 +1895,11 @@ public sealed class Parser {
                 Close(a, SyntaxKind.Error);
                 continue;
             }
-            Expression();
+            if (KindAt(-1) == TokenKind.Assign && StartsHanded) {
+                Handed();
+            } else {
+                Expression();
+            }
             Close(a, SyntaxKind.Argument);
             if (Kind is TokenKind.CloseParen or TokenKind.CloseBrace or TokenKind.OpenBrace or TokenKind.End) {
                 break;

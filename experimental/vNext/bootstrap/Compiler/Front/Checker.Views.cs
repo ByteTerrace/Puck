@@ -44,7 +44,7 @@ public sealed partial class Checker {
     /// <summary>Splits a view into address and length, running <see cref="First"/> before either.</summary>
     readonly record struct Seen(Ty.View Type, Expr At, Expr Length, Statement? First);
 
-    static bool IsType(SyntaxKind k) => k is SyntaxKind.RangedType or SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ViewType or SyntaxKind.ReferenceType or SyntaxKind.MaybeType;
+    static bool IsType(SyntaxKind k) => k is SyntaxKind.RangedType or SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ViewType or SyntaxKind.ReferenceType or SyntaxKind.MaybeType or SyntaxKind.BehaviourType;
 
     // ---- View types
 

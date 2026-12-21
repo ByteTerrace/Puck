@@ -849,6 +849,12 @@ public sealed partial class Checker {
         if (v.Type.IsUnknown) {
             return UnknownValue;
         }
+        if (v.Type is Ty.Behaviour) {
+            return Bad("T045", span, new($"`{v.Name}` can only be called or handed on") {
+                Note = "Behaviour exists while compiling. No variable, member, result or array holds it.",
+                Help = $"Call it, as in `{v.Name}(...)`, or give it to a parameter of the same type.",
+            }, Stand(span, "0"));
+        }
         if (shownAs.TryGetValue(v, out var place)) {
             return ShownAt(span, span, place);
         }

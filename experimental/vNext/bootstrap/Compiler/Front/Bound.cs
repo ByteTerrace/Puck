@@ -163,10 +163,18 @@ public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result)
     public override bool Eager => false;
 }
 
+/// <summary>
+/// What a call gives for a parameter of type <c>fn(...)</c>: a block, with a variable for each of the behaviour's parameters, or the behaviour
+/// <paramref name="On"/> that the caller was given itself. The block reads and writes the variables around it.
+/// </summary>
+public sealed record Handed(Ty.Behaviour As, Seq<Variable> Takes, Seq<Statement> Body, Variable? On = null) : Expr(As) { public override bool Eager => false; }
+
 /// <summary>Target of a function call.</summary>
 public abstract record Callee(Ty Result) {
     public sealed record Local(FunctionSymbol Function) : Callee(Function.Result);
     public sealed record Outside(ExternalSymbol External) : Callee(External.Result);
+    /// <summary>What the caller itself was given for <paramref name="Parameter"/>.</summary>
+    public sealed record Given(Variable Parameter) : Callee(((Ty.Behaviour)Parameter.Type).Gives);
     /// <summary>Entry in <c>HostTable</c>, loaded through the table pointer in the first argument.</summary>
     public sealed record HostEntry(int Index, Ty Result) : Callee(Result);
     /// <summary>Foreign function declared without a library; its code pointer is the first argument.</summary>

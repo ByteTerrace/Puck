@@ -619,6 +619,7 @@ public sealed partial class Checker {
             }, Stand(s.Span, ""));
             return null;
         }
+        if (Hands(s, result)) return Give(s, result);
         switch (s.Kind) {
             case SyntaxKind.Let or SyntaxKind.Var or SyntaxKind.Assign: return Asking(s, result, mine);
             case SyntaxKind.If: return If(s, result);
@@ -1410,7 +1411,7 @@ public sealed partial class Checker {
         }
     }
 
-    Seq<Statement> Loop(Syntax body, Ty result, IEnumerable<(Place Of, Range Start)> all, BigInteger turns) {
+    Seq<Statement> Loop(Syntax body, Ty result, IEnumerable<(Place Of, Range Start)> all, BigInteger turns, Action? ended = null) {
         var (before, outer) = (flow, (turn, following, around));
         around = (body.Span.Start, all, turns);
         flow = before.Clone();
@@ -1420,6 +1421,7 @@ public sealed partial class Checker {
         following = following is null ? null : [.. following, .. all.Select(a => a.Of)];
         loops++;
         var statements = Statements(body, result);
+        ended?.Invoke();
         loops--;
         if (changed is not null) {
             before.Changed?.UnionWith(changed);
