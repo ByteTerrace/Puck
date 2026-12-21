@@ -84,7 +84,7 @@ public static partial class LocalPlayer {
         }
     }
 
-    /// <summary>Runs the worlds of <paramref name="paths"/> side by side. Zero <paramref name="ticks"/> watches edits, otherwise verify each checkpoint after that many additional headless ticks of the fastest world.</summary>
+    /// <summary>Runs the worlds of <paramref name="paths"/> together. Zero <paramref name="ticks"/> watches edits, otherwise verify each checkpoint after that many additional headless ticks of the fastest world.</summary>
     /// <param name="dice">Hex nonce prefix padded on the right with zeros. Null draws eight digits for a new world. On resume, any supplied prefix must reproduce the saved nonce.</param>
     /// <param name="frames">Whether to print all periodic frame reports instead of only degraded ones.</param>
     public static int Run(List<string> paths, string output, bool fresh, string? dice, ulong ticks, bool frames, Shelf shelf) {
@@ -142,7 +142,7 @@ public static partial class LocalPlayer {
         WorldProduct[] worlds = [.. families.Select(f => initial.Worlds.Single(w => w.World == f))];
         var (node, program) = (making.GetAwaiter().GetResult(), linking.GetAwaiter().GetResult());
         var player = Plan.Decode(node[0]);
-        if (names.Length > player.Budget.MaxWorlds) throw new IOException($"The node runs at most {player.Budget.MaxWorlds} worlds side by side, and these paths declare {names.Length}: {string.Join(", ", names.Take(8))}{(names.Length > 8 ? " and more" : "")}");
+        if (names.Length > player.Budget.MaxWorlds) throw new IOException($"The node runs at most {player.Budget.MaxWorlds} worlds, and these paths declare {names.Length}: {string.Join(", ", names.Take(8))}{(names.Length > 8 ? " and more" : "")}");
         Files.Program(launcher, program, !Windows);
         foreach (var bytes in node) Files.Put(Path.Combine(root, "objects"), bytes);
         Files.Write(root, initial, "objects");

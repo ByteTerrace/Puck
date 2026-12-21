@@ -646,14 +646,18 @@ What both worlds can count on:
   comes first.
 - Worlds that run together are saved together. After a crash both go on from one instant,
   so that neither keeps what the other has not given.
-- A question to a world that is stopped or absent waits until that world runs again. So
-  does a question of a world more than the range of `asker` admits.
+- A question to a world that is stopped or absent waits until that world runs again. If
+  more worlds ask than the range of `asker` has numbers, the last ones wait too.
+
+A function that can refuse says so in its result. For `take(...) -> Card?` the answer
+holds a `Card?`, which is `none` if the table keeps the card:
+`if let answer = table.answer { if let card = answer { ... } else { ... } }`.
 
 A world has one open question for each function. To try both sides in an
 [`example`](#documentation), take `let net = stack(Tide.cast)` and pass `net = &net`.
 See [what crosses between worlds](input.md#5-ports).
 
-`puckc run` plays the worlds of its paths [side by side](../bootstrap/Compiler/README.md#playing-worlds).
+`puckc run` plays the worlds of its paths [together](../bootstrap/Compiler/README.md#playing-worlds).
 
 ## 9. Interfaces
 
