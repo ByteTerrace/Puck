@@ -348,6 +348,7 @@ public sealed partial class Checker {
         }
         foreach (var f in module.Fields.Where(x => x.Variable.Name == n)) {
             if (!Spell(to.Append("field ").Append(f.Variable.Index).Append(' '), f.Variable.Type)) return false;
+            if (f.Variable.Type is Ty.Population { Home: "" } crowd) to.Append(" rows ").Append(ToRows(crowd));
         }
         foreach (var i in module.Inputs.Where(x => x.Name == n)) {
             if (!Spell(to.Append("input ").Append(i.Index).Append(' '), i.Type)) return false;

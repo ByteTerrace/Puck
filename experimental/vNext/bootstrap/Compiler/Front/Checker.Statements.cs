@@ -982,6 +982,7 @@ public sealed partial class Checker {
     }
 
     Store Written(Place p, Expr value) {
+        if (value.Type is Ty.Ref) refers[p.Root] = value;
         if (p.Type.Pir is { IsFloat: false }) {
             Become(p, value);
         } else if (p.Type is Ty.View { Count: null } && p.Count == 2) {
@@ -1171,7 +1172,7 @@ public sealed partial class Checker {
         }
         var write = new MemoryWrite(place.Type, place.At, value) { Holds = held };
         said[write] = right.Span;
-        return write;
+        return Waiting(place.Type) && Into(place.At) is { } whole && Stirs(whole).ToArray() is { Length: > 0 } stirs ? new Branch(Constant(Ty.Bool, 1), stirs.Prepend(write).ToArray(), Seq<Statement>.Empty) : write;
     }
 
     /// <summary>Resolves the writable variable or member target of an assignment (state field in begin, tick or migrate, or <c>var</c>).</summary>
@@ -1984,6 +1985,10 @@ public sealed partial class Checker {
             return done is Sequence { First: var steps } ? new Do(new Sequence(steps, Constant(Ty.U32, 0))) : null;
         }
         var bound = Bind(call, null);
+        if (bound is Sequence { First: var called0, Then: Build } && bound.Type == Ty.None) {
+            return new Do(new Sequence(called0, Constant(Ty.U32, 0)));
+        }
+        bound = answers.GetValueOrDefault(bound) ?? bound;
         if (bound is Invoke { Type: var answer } && answer != Ty.None) {
             if (answer == current.Result && current.Syntax.Child(SyntaxKind.Block)?.Nodes is [.., var end] && end == s) {
                 Error("T022", s.Span, new($"Missing `return` for {FunctionSymbol.Said(current.Name)} result") {
