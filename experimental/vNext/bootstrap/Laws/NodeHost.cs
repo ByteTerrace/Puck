@@ -144,6 +144,10 @@ public sealed unsafe class NodeHost : IDisposable {
     // Invoked synchronously on the logging thread before Host.log returns.
     public Action<string>? Logged { get; set; }
 
+    // Gives a new node thread time to run until it waits, before the thread that created it continues. Either order is allowed.
+    public bool NewThreadsRunFirst { get; init; }
+    const int HeadStartMilliseconds = 20;
+
     // Advances virtual time while all threads wait inside Between.
     public void Delay(ulong nanoseconds) {
         Assert.True(Monitor.IsEntered(gate), "Delay must be called while holding gate inside Between");
@@ -479,19 +483,25 @@ public sealed unsafe class NodeHost : IDisposable {
     [UnmanagedCallersOnly] static nint OnSym(nint library, nint name) => 0;
 
     [UnmanagedCallersOnly] static uint OnThread(uint ordinal, ulong arg, ulong stack) => Try(h => {
-        lock (h.gate) {
-            var body = h.Export(ordinal);
+        var number = h.StartThread(ordinal, arg, stack);
+        if (h.NewThreadsRunFirst) Thread.Sleep(HeadStartMilliseconds);
+        return number;
+    }, 0u);
+
+    uint StartThread(uint ordinal, ulong arg, ulong stack) {
+        lock (gate) {
+            var body = Export(ordinal);
             Assert.True(body != 0, $"node entry image does not export ordinal {ordinal} requested for thread");
             var t = new Thread(() => {
-                h.Guard(() => Assert.Equal(0u, (uint)Enter.Puck(body, h.table, h.Block, (long)arg), "worker thread must return 0"));
-                h.Ended();
+                Guard(() => Assert.Equal(0u, (uint)Enter.Puck(body, table, Block, (long)arg), "worker thread must return 0"));
+                Ended();
             }, (int)Math.Min(stack + (256 << 10), 16 << 20)) { IsBackground = true };
-            h.live++;
-            h.threads.Add(t);
+            live++;
+            threads.Add(t);
             t.Start();
-            return (uint)h.threads.Count;
+            return (uint)threads.Count;
         }
-    }, 0u);
+    }
 
     [UnmanagedCallersOnly] static uint OnWait(nint address, uint expected, ulong timeout) => Try(h => h.Wait(address, expected, timeout), 2u);
 
