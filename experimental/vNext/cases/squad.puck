@@ -1,0 +1,122 @@
+/// Two players' soldiers on a field: squads that march, look for the nearest enemy and strike. A soldier's target is a
+/// name, so nobody strikes who took the place of one that fell.
+module Squad
+import Vectors
+
+/// The two sides.
+export enum Side: u8 { red = 0 blue = 1 }
+
+/// What a soldier is told.
+export enum Order { hold march(fixed64x2 in -64..=64) }
+
+/// One soldier.
+export struct Soldier {
+  at: fixed64x2 in -64..=64          /// where
+  side: Side                         /// whose
+  health: u32 in 0..=100 = 100       /// falls at zero
+  order: Order = .hold               /// what it was told
+  target: soldiers.Id                /// whom it goes for
+  wait: u32 in 0..=30 = 0            /// ticks until it can strike again
+}
+
+const reach: fixed64 = 1.5
+const sight: fixed64 = 12
+const share = 40                     // the most soldiers of one side
+
+state {
+  soldiers: [Soldier; ..=80]
+  fallen: [u32; 2]
+}
+
+fn count(of: soldiers, which: fn(s: Soldier) -> bool) -> u32 {
+  var n: u32 = 0
+  for s in of { if which(s = s) { n = wrap(n + 1) } }
+  return n
+}
+
+/// Adds a soldier, unless its side has all it may have.
+export fn enlist(own: &State, side: Side, at: fixed64x2 in -64..=64) -> bool {
+  let has = count(of = own.soldiers, which = (s) { s.side == side })
+  if has >= share { return false }
+  return own.soldiers.add(Soldier(at = at, side = side)) != none
+}
+
+/// Tells all soldiers of a side the same.
+export fn command(own: &State, side: Side, order: Order) {
+  for s in &own.soldiers { if s.side == side { s.order = order } }
+}
+
+// The nearest soldier within sight that fits.
+fn nearest(of: soldiers, from: fixed64x2 in -64..=64, fits: fn(s: Soldier) -> bool) -> soldiers.Id? {
+  var best: soldiers.Id? = none
+  var least = sight * sight
+  for (id, s) in of {
+    if not fits(s = s) { continue }
+    let way = s.at - from
+    let far: fixed64 = sum(way * way)
+    if far < least {
+      least = far
+      best = id
+    }
+  }
+  return best
+}
+
+fn march(of: &soldiers) {
+  for s in &of {
+    s.wait = max(s.wait - 1, 0)
+    var goal: fixed64x2 in -64..=64 = s.at
+    match s.order { hold { } march(to) { goal = to } }
+    if let t = of[s.target] { goal = t.at }
+    let way = goal - s.at
+    if sum(way * way) <= reach * reach { continue }
+    let ahead = Vectors.unit(v = way) else { continue }
+    s.at = clamp(s.at + ahead * 0.2)
+  }
+}
+
+fn strike(of: &soldiers) {
+  for s in &of {
+    if s.wait > 0 { continue }
+    let t = &of[s.target] else { continue }
+    let way = t.at - s.at
+    if sum(way * way) > reach * reach { continue }
+    t.health = max(t.health - 10, 0)
+    s.wait = 30
+  }
+}
+
+tick {
+  for s in &soldiers {
+    if soldiers[s.target] != none { continue }
+    let side = s.side
+    s.target = nearest(of = soldiers, from = s.at, fits = (o) { o.side != side }) else { continue }
+  }
+  march(of = &soldiers)
+  strike(of = &soldiers)
+  for (id, s) in soldiers {
+    if s.health > 0 { continue }
+    fallen[u8(s.side)] = wrap(fallen[u8(s.side)] + 1)
+    soldiers.remove(id)
+  }
+}
+
+example {
+  let own = stack(State)
+  enlist(own = &own, side = .red, at = (0, 0))
+  enlist(own = &own, side = .blue, at = (5, 0))
+  enlist(own = &own, side = .blue, at = (30, 0))
+  for i in 0..400 { tick(own = &own) }
+  own.soldiers.count == 1        // The two that met fell in the same tick.
+  own.fallen[0] == 1
+  own.fallen[1] == 1
+}
+
+example {
+  let own = stack(State)
+  for i in 0..share { enlist(own = &own, side = .red, at = (0, 0)) }
+  not enlist(own = &own, side = .red, at = (0, 0))
+  enlist(own = &own, side = .blue, at = (0, 0))
+  command(own = &own, side = .blue, order = .march((60, 0)))
+  own.soldiers.count == 41
+}

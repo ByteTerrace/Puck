@@ -213,7 +213,15 @@ public sealed partial class Checker {
                 yield return $"match {read} {{ {string.Join(' ', arms)} }}";
                 yield break;
             }
-            if (to is Ty.Array a && from is Ty.Array b) {
+            if (to is Ty.Population crowd) {
+                var i = depth == 0 ? "i" : $"i{depth}";
+                yield return from switch {
+                    Ty.Array { Element: Ty.Enum { Optional: true, Some.Of: { } some } } many => $"for {i} in 0..{many.Count} {{ if let was = {read}[{i}] {{ {target}.add({Carry(some, crowd.Element, "was")}) }} }}",
+                    Ty.Array many => $"for {i} in 0..{many.Count} {{ {target}.add({Carry(many.Element, crowd.Element, $"{read}[{i}]")}) }}",
+                    Ty.Population before => $"for (id, was) in {read} {{ {target}[id] = {Carry(before.Element, crowd.Element, "was")} else {{ continue }} }}",
+                    _ => $"{target}.clear()",
+                };
+            } else if (to is Ty.Array a && from is Ty.Array b) {
                 var i = depth == 0 ? "i" : $"i{depth}";
                 foreach (var line in InPlace(a.Element, b.Element, $"{target}[{i}]", $"{read}[{i}]", depth + 1, all || a.Count < b.Count))
                     yield return $"for {i} in 0..{Math.Min(a.Count, b.Count)} {{ {line} }}";
@@ -231,7 +239,7 @@ public sealed partial class Checker {
             return [$"{name}.stop()"];
         }
         var old = previous.Root.Fields.First(x => x.Key == name || f.Was.Contains(x.Key));
-        var (type, read) = (Ty.FromLayout(old.Type), $"old.{old.Key}");
+        var (type, read) = (Ty.FromLayout(old.Type, old.Key), $"old.{old.Key}");
         return f.Variable.Type.InPlace || Told(type, f.Variable.Type) ? InPlace(f.Variable.Type, type, name, read, 0) : [$"{name} = {Carry(type, f.Variable.Type, read)}"];
     }
 
@@ -926,6 +934,13 @@ public sealed partial class Checker {
         flow.Become(p, value.Range);
         Learn(new Read(p), 0, value);
         Learn(value, 0, new Read(p));
+        // Beside the names in a `min`, `max` or `clamp` it can stand surely, though no side of it says so alone.
+        if (p.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && Unled(value) is Limit or Operate { Op: Arith.Min or Arith.Max }) {
+            foreach (var beside in NamesIn(value).DistinctBy(e => Linear(e)).ToList()) {
+                if (Proves(beside, 0, value)) Learn(beside, 0, new Read(p));
+                if (Proves(value, 0, beside)) Learn(new Read(p), 0, beside);
+            }
+        }
         // A fixed-point number that is exactly what it was made from stands beside it in steps, lane by lane.
         if (p.Type is Ty.Plain { Type: { IsFixed: true } own }) {
             for (var lane = own.IsVector ? 0 : -1; lane < (own.IsVector ? own.Lanes : 0); lane++) {
@@ -933,6 +948,8 @@ public sealed partial class Checker {
             }
         }
     }
+
+    static IEnumerable<Expr> NamesIn(Expr e) => Linear(e) is var (name, _) ? name.Root is null ? [] : [e] : Escapes.Children(e).SelectMany(NamesIn);
 
     /// <summary>
     /// A name takes a value that is made from the name itself, as in <c>n = sat(n + m)</c>. In the value it means what it was before: only what the value says of
@@ -1006,6 +1023,10 @@ public sealed partial class Checker {
     Statement? Assign(Syntax s) {
         var outer = (compound, reached, summing);
         (compound, summing) = (s.Compound is null ? null : s, false);
+        if (s.Nodes is [{ Kind: SyntaxKind.Select } part, ..] && part.Token(TokenKind.Name) is { } written && part.TextOf(written) is "place" or "generation" && Quiet().BindPlace(part.Nodes[0], null).Type is Ty.Record { Names: var (field, _) }) {
+            Error("N011", part.Span, new($"`{part.Nodes[0].Text}` is the name of a member of `{field}`, and only `add` gives one") { Help = "Assign a name that `add` or a loop gave, or `none`." }, Stand(s.Span, ""));
+            return null;
+        }
         var made = Assigned(s);
         if (standing is not null && made is not null) carried.Add(s.Span.Start);
         (compound, reached, summing) = outer;

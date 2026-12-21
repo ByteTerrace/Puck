@@ -14,6 +14,11 @@ public sealed class ScriptSymbol(string name, Syntax syntax) {
     public const string Due = Scripts.Due, At = Scripts.At;
     /// <summary>Variants of a script that does not run, and of one that is started and has not begun.</summary>
     public const string Idle = Scripts.Idle, Begins = Scripts.Begins;
+    /// <summary>
+    /// What <see cref="Due"/> holds in a struct while its script runs. No place has it: a start gives 0, and a <c>wait</c> of at least one tick in tick 1 or later
+    /// gives 2 or more. It is due, so that a copy taken meanwhile goes on where the first one stood.
+    /// </summary>
+    public const int Runs = 1;
     /// <summary>Number of the variant of the first <c>wait</c>, and how many an enum of one byte has room for.</summary>
     public const int First = 2, Most = 256 - First;
 

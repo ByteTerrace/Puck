@@ -564,7 +564,7 @@ public sealed partial class Checker {
 
     /// <summary>Forgets tracked memory on writable calls. An owner alone cannot change this module’s state. Records the call span.</summary>
     Invoke Told(Invoke call, Syntax s) {
-        stirred.AddRange(call.Args.Select(a => a.Type).OfType<Ty.Ref>().Select(r => r.Target));
+        stirred.AddRange(call.Args.Select(a => a.Type switch { Ty.Ref r => (Ty)r.Target, Ty.View { Writes: true, Element: Ty.Population p } => p, _ => Ty.None }));
         if (call.Args.Any(a => a.Type is Ty.Ref || Writable(a.Type))) {
             flow.Wrote();
         } else if (call.Args.Any(a => a.Type is Ty.Owner)) {
@@ -1411,7 +1411,7 @@ public sealed partial class Checker {
         if (t.IsFixed) {
             if (LongNumber(value, low, high) is { } error) return error;
             var (a, b) = (Formula.Of(low), Formula.Of(high));
-            if (!a.InOrder(b))
+            if (!a.InOrder(b) && !(InSteps(low, high, true) is var (under, over) && Proves(under, 0, over)))
                 return Bad("R006", s.Span, new(a.Constant && b.Constant ? "Lower bound of `clamp` exceeds the upper bound in at least one lane" : "Cannot prove that the lower bound of `clamp` is at most the upper bound") {
                     Help = "Put the smaller bound first in each lane, or give the bounds nonoverlapping ranges.",
                 }, Stand(s.Span, $"min(max({x.Text}, {lo.Text}), {hi.Text})"));

@@ -36,7 +36,7 @@ export struct Op {
   to_step: u32         /// byte offset added to the destination offset on each `Act.repeat` iteration
   living: u32          /// source offset of the bits of taken slots that `Act.repeat` goes by, or `every`
   block: u32           /// target block index for `Act.call` (`migrate`), `Act.begin` or `Act.nullh`
-  path: [u8]           /// field path for `Act.hold` or `Act.gone`
+  path: [u8]           /// field path for `Act.hold`, `Act.gone` or `Act.shrink`
 }
 
 /// Says that a repeated part of a program is for every element, not only for the taken slots of a pool.
@@ -68,6 +68,7 @@ export fn next(r: &Reader.Cursor, op: &Op) {
       op.from = Reader.word(r = &r)
       op.count = Reader.word(r = &r)
       op.limit = Reader.word(r = &r)
+      op.path = Reader.string(r = &r)
     }
     nullh {
       op.block = Reader.word(r = &r)

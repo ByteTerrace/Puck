@@ -13,8 +13,6 @@ public sealed partial class Checker {
     ScriptSymbol? scripting;
     /// <summary>The variant at which the script stood, until its <c>wait</c> is found again. Then 0.</summary>
     Variable place = null!;
-    /// <summary>The variant at which the script stood when this run began.</summary>
-    Variable stood = null!;
     /// <summary>Locals that more than one guarded part of a script's body uses, which therefore live in all of it.</summary>
     readonly HashSet<Variable> hoisted = [];
     /// <summary>The <c>for</c> loops around the statement being checked that hold a <c>wait</c>, by where they start: the counter, the end that is kept, and 1 if the end counts.</summary>
@@ -29,7 +27,7 @@ public sealed partial class Checker {
         }
         var f = script.Step;
         Body(f, "script", () => {
-            (scripting, place, stood) = (script, new Variable("place", PlaceType, VariableKind.Local, script.Syntax.Span) { Mutable = true }, new Variable("stood", PlaceType, VariableKind.Local, script.Syntax.Span));
+            (scripting, place) = (script, new Variable("place", PlaceType, VariableKind.Local, script.Syntax.Span) { Mutable = true });
             hoisted.Clear();
             turned.Clear();
             Code(f, block, Where.Tick);
@@ -60,8 +58,8 @@ public sealed partial class Checker {
         }
         given.ForEach(Retire);
         hoisted.UnionWith(given);
-        var begun = Taking(script, script.Places.Values[1], given.Where(v => Keeps(v.Type)).Select(v => (v, v.Name))).Append(Going).ToArray();
-        Statement[] whole = [.. hoisted.Select(v => new Declare(v)), new Store(Whole(stood), Tag(script)), new Store(Whole(place), new Read(Whole(stood))), new Branch(Stands(1, 1), begun, Seq<Statement>.Empty), .. body];
+        var begun = Taking(script, script.Places.Values[1], given.Where(v => Keeps(v.Type)).Select(v => (v, v.Name))).Concat(Marks(script)).Append(Going).ToArray();
+        Statement[] whole = [.. hoisted.Select(v => new Declare(v)), new Store(Whole(place), Tag(script)), new Branch(Stands(1, 1), begun, Seq<Statement>.Empty), .. body];
         return whole;
     }
 
@@ -80,12 +78,16 @@ public sealed partial class Checker {
     Expr Tag(ScriptSymbol script) => script.Of is null ? new Retyped(PlaceType, script.Places.Holds ? new Taken(script.Places.Bared, AtOf(script), null) : AtOf(script)) : new MemoryRead(PlaceType, Itself(script, 1)) { Viewed = true };
     /// <summary>Writes where the running script stands.</summary>
     /// <remarks>
-    /// A struct that was given a new value meanwhile, as in <c>cars[i] = Car()</c>, has another script or none, and this run writes over neither.
+    /// A struct that was given a new value meanwhile, as in <c>cars[i] = Car()</c>, has another script or none, and this run writes over neither. It is known by
+    /// what <see cref="Marks"/> wrote, which no other value holds.
     /// </remarks>
     Statement Set(ScriptSymbol script, Expr value) => script.Of is null ? new Store(Field(script), value)
-        : new Branch(new Comparison(Cmp.Eq, Tag(script), new Read(Whole(stood))), new Statement[] { new MemoryWrite(script.Type!, Itself(script, 0), value) }, Seq<Statement>.Empty);
+        : new Branch(new Comparison(Cmp.Eq, new MemoryRead(Ty.U64, Itself(script, 0)) { Viewed = true }, Constant(Ty.U64, ScriptSymbol.Runs)), new Statement[] { new MemoryWrite(script.Type!, Itself(script, 0), value) }, Seq<Statement>.Empty);
 
     static Expr Rested(ScriptSymbol script) => new Build(script.Type!, new[] { Constant(Ty.U64, 0), Worded(script.Places, script.Places.Worded(script.Places.Values[0], [])) });
+    /// <summary>Marks the script of a struct as this run's own, once it goes on. A script that only waits, or asks in vain, writes nothing.</summary>
+    IEnumerable<Statement> Marks(ScriptSymbol script) => script.Of is null ? [] : [new MemoryWrite(Ty.U64, Itself(script, 0), Constant(Ty.U64, ScriptSymbol.Runs))];
+
     /// <summary>Writes that a script no longer runs.</summary>
     Statement Rests(ScriptSymbol script) => Set(script, Rested(script));
 
@@ -212,6 +214,8 @@ public sealed partial class Checker {
         flow = Resumed(kept.Where(k => k.Assigned).Select(k => k.Local));
         hoisted.UnionWith(kept.Select(k => k.Local));
         var goes = Taking(script, variant, kept.Select(k => (k.Local, k.Member))).ToList();
+        var writes = until && Changes(s.Nodes[0]);
+        if (!until || writes) goes.AddRange(Marks(script));
         if (until) {
             alone = s.Nodes[0].Span;
             var condition = Fit(s.Nodes[0], Ty.Bool);
@@ -221,10 +225,14 @@ public sealed partial class Checker {
                 goes.Add(new Branch(condition, Seq<Statement>.Empty, new Statement[] { new Leave(null) }) { Guessed = true });
             }
         }
+        if (until && !writes) goes.AddRange(Marks(script));
         goes.Add(Going);
         list.Add(new Branch(Stands(number + ScriptSymbol.First, number + ScriptSymbol.First), goes.ToArray(), Seq<Statement>.Empty) { Start = s.Span.Start });
         guarded = list.Count;
     }
+
+    /// <summary>Whether a condition hands on something that can be written, and so could give the struct of the script a new value while it is asked.</summary>
+    static bool Changes(Syntax s) => s.Kind is SyntaxKind.Handed || s is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand } || s.Nodes.Any(Changes);
 
     /// <summary>Says after a refusal that other code has run since a field was looked at, where that was before the last <c>wait</c>.</summary>
     void Waited(Syntax s, int said) {

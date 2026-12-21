@@ -715,7 +715,7 @@ read as `map[y][x]`. See [a map](author.md#a-map).
   may be text of exactly its length. A single value fills an array, as in
   `stock: [u8; 3] = 5`. The name of a constant table of the
   same shape starts the field with its elements. See [enum defaults](#10-exports-enums-and-flag-sets).
-- Assignment copies like-typed arrays, fixed-length views and structs
+- Assignment copies like-typed arrays, populations with their names, fixed-length views and structs
   containing arrays, even through references. Embedded views prevent
   copying. Equality also excludes floating-point numbers, vectors,
   addresses and padding gaps.
@@ -745,7 +745,8 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 | `for (id, sheep) in &flock` | each with its name, to change it |
 
 - A name is of one member for good. When that member is removed, the name leads to nobody, also when another takes its
-  place. A name begins as nobody's, and it can be compared, stored and saved. `id.place` is below the
+  place. A name begins as nobody's, which `leader = none` and `leader == none` say too, and it can be compared, stored and saved.
+  Only `add` and loops give names. `id.place` is below the
   size of the population, so that an array beside it needs no `else`: `beyond[id.place]`.
 - In a pass `if let sheep = shown(flock[n])` gives the member at place `n`, if one is there. What moves is drawn between two
   ticks only while it is the same member.
@@ -753,14 +754,19 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
   when it began and still do when their turn comes. What the body adds is not visited.
 - A loop costs what the living cost, and a look at one word for each 64 places. A loop that adds members notes their names first.
 - After a removal no reference to a member of that population is used any more (`E014`), since it can be the one that went.
-- An element has no arrays or views, and a population has at most 131,072 members. It cannot yet be a local, a parameter
-  or a part of a struct: pass `own: &State`.
+- An element has no arrays or views, and a population has at most 131,072 members. It cannot yet be a local
+  or a part of a struct.
+- A function takes the population itself, by the name of its field: `fn nearest(of: flock) -> flock.Id?` to read, and
+  `fn cull(of: &flock)` to change it, called with `of = flock` and `of = &flock`. A member at hand stays at hand beside a
+  function that only reads. A block handed to a function neither adds to a population that the call passes nor removes from
+  it (`T036`): let it answer, as in `cull(of = &flock, goes = (s) { s.at > width })`.
 - Names mean something in their own world, in every module of it. A value that a world [asks with](#ports) goes with names
   that are nobody's, and no answer or export of a world has one. *Next:* the name that the receiver gave comes back in the answer.
 - A place serves 4,294,967,295 members and then no more, so no name ever comes to mean another.
 
 An edit can rename the field with `from`, give more room and change the element. Less room is refused while a member
-lives beyond it.
+lives beyond it. In `migrate` a population holds the members that were carried over, and `add`, `remove` and `&flock[id]`
+work as in a tick: `for i in 0..8 { if let s = old.flock[i] { flock.add(s) } }` makes one of an array.
 
 ```puck
 state { flock: [Sheep; ..=200] leader: flock.Id }
@@ -1124,6 +1130,8 @@ lanes before comparing them.
   equality. An upper bound of `min(y, z)` implies both bounds.
 - A bound against a difference bounds the sum: `taken <= 4 - bag` gives
   `bag + taken <= 4`, also through `let space = 4 - bag` and `taken <= space`.
+- What lies under both sides of a `min` lies under it, what lies over both sides of a `max` over it, and `clamp(x, a, b)`
+  between `a` and `b`. So of `low = clamp(x, s.low, s.high)` and `high = clamp(y, low, s.high)` it is known that `low <= high`.
 - `a + b` is at least `a` plus the lower limit of `b`. For nonnegative
   `b`, the slice `v[a..a + b]` has length `b`.
 - Relations add up, over sums of any number of names: `a + b <= n` and `n <= m`
