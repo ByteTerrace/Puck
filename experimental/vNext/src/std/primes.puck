@@ -45,7 +45,7 @@ fn times(a: u64, b: u64, n: u64, inverse: u64) -> u64 {
   let whole = mul_wide(a, b)
   let over = u64(mul_wide(wrap(u64(whole) * inverse), n) >> 64)
   let high = u64(whole >> 64)
-  let less = high - over
+  let less = wrap(high - over)
   return if high >= over then less else wrap(less + n)
 }
 
