@@ -70,7 +70,7 @@ public sealed class Abreast {
         var constants = Rewrite.All(function.Body).OfType<Const>().ToDictionary(c => c.Result.Name, StringComparer.Ordinal);
         if (((Next)l.Body.Body[^1]).While is { } w && !(constants.GetValueOrDefault(w.Name) is { } c && c.Lanes[0] == 1)) return null;
         if (Apart.Of(module, function, l) is not Apart.Free { Unless.Count: 0, Leaves: false }) return null;
-        var steps = new Steps(module, function, l);
+        var steps = new Steps(module, function, l, false, new(StringComparer.Ordinal));
         // What each step finds true by its number alone splits the loop: the longest run of steps that agree on all of it goes in blocks.
         var turns = (int)l.Bound;
         var along = new Dictionary<string, bool[]>(StringComparer.Ordinal);
