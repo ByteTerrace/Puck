@@ -468,7 +468,7 @@ public static partial class FrontLaws {
 
     public static void Refused() {
         foreach (var (code, body) in SnapshotReads) {
-            var pass = Compile($$"""
+            var snapshotRead = Compile($$"""
                 module Shown
                 struct Span { low: i32 in 0..=100 = 0 high: i32 in 0..=100 = 9 } where low <= high
                 struct Box { from: i32x2 in 0..=9 = (0, 0) to: i32x2 in 0..=9 = (1, 1) } where all(from <= to)
@@ -476,7 +476,7 @@ public static partial class FrontLaws {
                 const table: [u32; 8] = [1, 2, 3, 4, 5, 6, 7, 8]
                 pass values: compute(2) { kernel(i: element_index) -> u32 { {{body}} } }
                 """);
-            Assert.Equal(code ?? "", string.Join(' ', pass.Diagnostics.Select(d => d.Code).Distinct()), body);
+            Assert.Equal(code ?? "", string.Join(' ', snapshotRead.Diagnostics.Select(d => d.Code).Distinct()), body);
         }
         const string function = "module M\nfn f(heat: u8, glow: u8, shield: bool) {}\n";
         var omitted = Compile(function + "example { f(heat = 2, shield = true) }");
