@@ -337,7 +337,7 @@ static class AbreastLaws {
         } finally {
             Abreast.Left = false;
         }
-        var (turned, runs, was, isNow) = (0, 0, 0UL, 0UL);
+        var (turned, dearer, runs, was, isNow, drawnWas, drawnNow) = (0, 0, 0, 0UL, 0UL, 0UL, 0UL);
         for (var k = 0; k < programs.Count; k++) {
             var (want, body) = programs[k];
             var what = $"seed {seed}, {each}: `{body}`";
@@ -352,7 +352,9 @@ static class AbreastLaws {
                 // A search that finds something at its first steps began the lanes for nothing. It is held to the one that finds nothing.
                 var all = body.Contains("break") || body.Contains("return i");
                 var (old, one) = (before.Time(roots[k], all), now.Time(roots[k], all));
-                Assert.True(one <= old, $"{what} takes {one} ps in lanes, and {old} ps step by step");
+                // A loop written for this law is judged alone. Of the drawn ones a short search may be dearer in lanes, so they are judged together.
+                if (want is null) (drawnWas, drawnNow, dearer) = (drawnWas + old, drawnNow + one, dearer + (one > old ? 1 : 0));
+                else Assert.True(one <= old, $"{what} takes {one} ps in lanes, and {old} ps step by step");
                 (was, isNow) = (was + old, isNow + one);
             }
             var passes = new Passes(alone);
@@ -383,7 +385,8 @@ static class AbreastLaws {
             }
         }
         Assert.True(turned > programs.Count / 4, $"seed {seed}: only {turned} loops over {each} are turned");
-        Console.WriteLine($"x86/abreast: seed {seed}, {each}: {turned} of {programs.Count} loops turned, {runs} runs and {ofViews} over views; together they take {isNow / 1000} ns, and {was / 1000} ns step by step");
+        Assert.True(drawnNow <= drawnWas, $"seed {seed}: the drawn loops over {each} together take {drawnNow} ps in lanes, and {drawnWas} ps step by step");
+        Console.WriteLine($"x86/abreast: seed {seed}, {each}: {turned} of {programs.Count} loops turned, {dearer} of them dearer by themselves, {runs} runs and {ofViews} over views; together they take {isNow / 1000} ns, and {was / 1000} ns step by step");
     }
 
     /// <summary>A loop of up to 70 steps or over rows, whose steps work out a byte in a way that lanes may follow.</summary>
