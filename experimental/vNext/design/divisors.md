@@ -45,14 +45,17 @@ its flood equals its chain, so divisions in independent streams queue behind one
 
 ## 1. A remainder compared with zero
 
-`x % c == 0` lowers today through the quotient: multiply, shift, `imul`, `sub`, test. For an odd `c`, the test is
+**Built:** `Lower/Divisible.cs`, the first PIR pass before selection, with the law `x86/divisible`.
+
+`x % c == 0` lowered through the quotient: multiply, shift, `imul`, `sub`, test. For an odd `c`, the test is
 `x · c⁻¹ mod 2^64 ≤ ⌊(2^64 − 1) / c⌋`, which is one `imul` and one `cmp`. For an even `c = 2^k · o`, rotate right by k first.
 
 The sources are Granlund and Montgomery 1994, §9, and Lemire, Kaser and Kurz, *Faster remainder by direct computation*, 2019. It
 costs 6 cycles in the chain against 10 to 13 through the remainder, and nothing about the result changes.
 
 Signed `x` tests `(x · c⁻¹ + q) mod 2^64 ≤ 2q` with `q = ⌊(2^63 − 1) / c⌋` (Warren, *Hacker's Delight*, §10-17; checked over the whole i64 range against Python's integers for c from 3 to 2^63 − 25). The selector already sees `rem` against a
-constant beside a comparison with zero, so this is a selector rule plus a law case in `x86/programs`.
+constant beside a comparison with zero. It is a PIR pass rather than a selector rule, so the interpreter, the price model and value
+numbering all see the test and not the remainder.
 
 What the judges asked of it, now part of the rule:
 - **Edge divisors.** `|c| = 1` is always divisible, so the test is a constant. A power of two `2^k` tests the low k bits with an `and`,
@@ -63,6 +66,24 @@ What the judges asked of it, now part of the rule:
   costs three multiplies. That is still below the quotient path, but measure it before it lands.
 - **A remainder used beyond the test.** Where the remainder's value is also read, it keeps today's path. The test only replaces a remainder
   whose single use is the comparison with zero.
+- **Where it bites.** In std, ten sites. Seven are compile-time (`arctan_of_one_over`, `arc_angle`, `third`) or 128 bits (`Cylinders.rounded`,
+  `nearest_divide` at i128), which keep their path. The rest are `nearest_divide` at i8 to i64 and `Segments.rounds_by`, both `% 2`
+  of a quotient on a tie. In the old gallery: `% liftCells == 0` (72), three times in the lift rules, per lift per tick.
+
+What it gave, in cycles of one call on Zen 4 against the tip (pair-desktop-4070 826e8bf580), half the cases divisible
+([divisible.py](zen4/divisible.py) over [divisible.puck](zen4/divisible.puck), [divisible-zen4.txt](zen4/divisible-zen4.txt)):
+
+| probe | before | after | |
+|---|---:|---:|---|
+| i64 `% 2 == 0` | 9.14 | 3.00 | 12 instructions to 5 |
+| u32 `% 3 == 0` | 9.08 | 5.04 | 11 to 7 |
+| u64 `% 7 == 0` | 14.23 | 5.98 | |
+| i64 `% 72 == 0` (the lift) | 12.03 | 9.35 | low bits, then the odd part |
+| i32 `% 6 != 0` | 12.33 | 10.33 | |
+| i32 `% 65535 == 0` | 12.02 | 7.00 | |
+| `nearest_divide`, i64 by 10, by a variable, i32 | 20.47, 29.06, 21.75 | 19.72, 28.50, 21.34 | level: the test is off the chain |
+
+The 228 probes of the Deck's set do not change: none of them reaches a test.
 
 ## 2. A divisor fixed at load
 
@@ -93,13 +114,29 @@ Cycles of one call on Zen 4 ([invariant-zen4.txt](zen4/invariant-zen4.txt)), cha
 | 16 | 127.18 | 67.98 | 40.17 |
 | 64 | 508.61 | 179.98 | 166.72 |
 
+The Deck (Zen 2, processor 3), the same script unchanged, its check passing:
+
+| N | P (div) | C (made at entry) | A (loaded) |
+|---:|---:|---:|---:|
+| 1 | 37.8 | 46.0 | 3.8 |
+| 2 | 75.6 | 46.3 | 6.7 |
+| 4 | 151.2 | 46.3 | 13.0 |
+| 8 | 302.3 | 70.3 | 25.9 |
+| 16 | 604.5 | 97.6 | 51.1 |
+
+At N = 64 the Deck's clock refused the sample as not quiet: 12 copies of a 64-division call cross the kernel's tick. C's entry pays a
+128/64 `div`, so it loses at N = 1 by 8 cycles on both cores and wins from the second division on, by about 29 cycles a further
+division on the Deck. Up to four multiplies hide under that entry `div`.
+
 What it shows:
-- The multiply costs 2.6 to 2.8 cycles a division in the loop, against 8 for `div`. The Deck's `div` takes 44.
+- The multiply costs 2.6 to 2.8 cycles a division in the loop, against 8 for `div`. The Deck's `div` takes 37.8 in this loop.
 - C pays about 9 to 13 cycles at the loop's entry, so it wins from the second division of each entry.
 - A wins at every N. It gains over C only that entry cost, which matters only where each entry divides once.
 
 **The verdict.** C and A cover different code, so both are wanted, in this order:
-- **C first:** a loop within a call. It is automatic, and it takes the gain wherever a loop divides twice or more.
+- **C first:** a loop within a call. It is automatic, and it takes the gain wherever a loop divides twice or more. **It waits for a
+  loop that needs it:** std and the vNext worlds have no loop that divides by an invariant, non-constant divisor, and the old gallery's
+  per-tick rules divide by constants or once a tick with no loop around them.
 - **A next:** a divisor fixed across calls, where there is no loop to hoist from, such as `rates.share`'s `/ hz` once a tick.
 - **B** waits for A to have users.
 
@@ -149,10 +186,13 @@ What the judges asked, now part of it:
 
 ## Laws
 
-- **1:** cases in `x86/programs` for `x % c == 0` and `!= 0` at both signs and every width, against BigInteger.
+- **1, `x86/divisible`:** `x % c == 0` and `!= 0` at both signs and every width to 64, against BigInteger, and no `div` or `idiv`
+  left in the code.
   - Divisors: ±1, powers of two, signed even ones, and the extremes of each width.
   - Adversarial dividends: multiples of c and their neighbours, the minimum, and the maximum.
-  - The plant is an inverse off by one bit, which fails them.
+  - Divisors also 72, 65535 and random odd and even ones.
+  - Plants that fail it: the inverse off by two, the low bits dropped for an even divisor that is not a power of two, and a signed
+    test made unsigned. Dropping the low bits for every even divisor makes the pass throw, which the law reports.
 - **2C:** a loop with an invariant divisor gives `div`'s answers, at every divisor 1 to 2^16 and at the extremes. The plant is the
   generator's dropped `+ 1`, which invariant.py's check already catches.
 - **2A:** a std law. `divide` and `modulo` must agree with `/` and `%` for every divisor 1 to 2^16, at powers of two and their
@@ -164,5 +204,5 @@ What the judges asked, now part of it:
 
 - Zen 2's `Divide` stays (12, 2, 2) until proposal 3: the Deck's fit, 13.5 + bits / 2, goes in with it.
 - The 2-by-1 reciprocal (A's 128-bit form) is not measured.
-- C is measured on Zen 4 only. The Deck runs invariant.py unchanged.
-- The 128-bit inverse test is not measured. B is sketched.
+- C waits for a loop that needs it.
+- The 128-bit inverse test is not measured, so 128-bit remainders keep their path. B is sketched.
