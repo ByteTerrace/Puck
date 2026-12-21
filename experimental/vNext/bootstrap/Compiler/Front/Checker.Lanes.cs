@@ -193,6 +193,11 @@ public sealed partial class Checker {
                     return c with { Condition = condition, A = a, B = b };
                 }
                 default: {
+                    // A lane keeps its value as written: `sum`, `all` and `any` are exact, so a name of the checker's own here must not round.
+                    // Elsewhere a name stands for a typed place (a typed `let`, a conversion, a destructured part), which rounds by the language.
+                    if (Rounds(x)) {
+                        throw new InvalidOperationException($"{x.GetType().Name} of type `{x.Type}` would be rounded by a name the lanes keep.");
+                    }
                     var (store, name) = Keep(x);
                     to.Add(store);
                     return name;
