@@ -49,22 +49,28 @@ up to 32 bits and is level at 48.
 
 ## Where this stands
 
-Branch desktop-2060-deposit. Not for landing until the explicit-arms change (every switch over Arith, UnaryOp and Code with an arm for each
-member, CS8509 and CS8524 errors, a law running every member through the interpreter, the range pass and the emitter) is on the tip; then
-merge it and wire `Deposit`, `Code.Deposit` and `Code.Extract` into every arm it demands.
+Branch desktop-2060-deposit, merged with the tip's explicit arms, the Core seam and Zen 4.
 
-Built: the PIR instruction (`bits.deposit`, `bits.extract`), the builtins `deposit` and `extract`, `Int.Deposit` and `Int.Extract`,
-`Lower/Deposits.cs` (constant masks: carry-less square, runs, or halving steps), `Tier` (Low, Upper) through `Linker.Compile` and
-`Native.Load`, `pdep` and `pext` in the emitter, Zen 2 prices from uops.info, Values keeping the value number through a lossless wrap (so
-`Bits.spread2` as a deposit keeps its bytes), and the laws x86/deposits, four x86/forms, x86/model and x86/declared rows.
+Built:
+- the PIR instruction (`bits.deposit`, `bits.extract`), the builtins `deposit` and `extract`, and `Int.Deposit` and `Int.Extract`;
+- `Tier` (Low, Upper) through `Linker.Compile` and `Native.Load`, with `pdep` and `pext` in the emitter at the upper end alone;
+- `Lower/Deposits.cs` for the low end. A constant mask lowers to the carry-less square, runs, or halving steps. Any other mask lowers to
+  `probe.puck`'s loop over its set bits, which the Deck's numbers above show beats `pdep` and `pext` at every count;
+- prices by set bits. `Core.Scatter` prices `pdep` and `pext`: on Zen 2, 11 cycles and 4 more a set bit of the mask (at the longest all of
+  them); on Zen 4, 3 cycles whatever the mask. The emitter hints a constant mask's set bits, or half the width, in `Hints.Widths`, beside
+  a division's usual quotient;
+- Values keeping the value number through a lossless wrap, so `Bits.spread2` as a deposit keeps its bytes;
+- the laws:
+  - x86/deposits: constant masks lowered, the loop at the low end and `pdep` and `pext` at the upper, as PIR and as code;
+  - x86/members: the upper end emits `Code.Deposit` and `Code.Extract`;
+  - x86/model: the rows on both cores, longest and by set bits;
+  - x86/forms, x86/declared, x86/cores and x86/printed.
 
 Open, in order:
 
-1. **The low tier never uses `pdep` or `pext`.** At the low end a variable mask lowers to the branch-free loop of `probe.puck`, as a constant
-   mask lowers to the cheapest form; `pdep` and `pext` belong to the upper tier alone. Today `Tier.Low` still keeps them for a variable mask.
-2. **Zen2.Of prices `pdep` and `pext` by set bits** where the mask is known, about 3 ns and 1.1 ns a bit, not a flat 18 cycles.
-3. **The binding, sealed once in the stub**, is not built. The node resolves a priority-ordered list (first available and profitable) to an
+1. **The binding, sealed once in the stub**, is not built. The node resolves a priority-ordered list (first available and profitable) to an
    active mask, the stub seals it at `host.map` and `fill_slots`, and the node logs it. Roots (`Zorder.key2` first) are named by hand and
    compiled once a tier. Until the Surface's judge proves `deposit` and `extract`, simulation binds the low tier alone.
-4. Then the queue in design/code/README.md on desktop-2060-code: bitboards (magic on Zen 2, PEXT on Zen 4), ternlog with bit-sliced Life,
-   the Zen 4 price model, records per feature class.
+2. `puckc ask ... --code --upper`, compiling with `Tier.Upper` and pricing on `Zen4.Core`.
+3. Then the queue in design/code/README.md: bitboards (magic on Zen 2, PEXT on Zen 4), ternlog with bit-sliced Life, records per feature
+   class.

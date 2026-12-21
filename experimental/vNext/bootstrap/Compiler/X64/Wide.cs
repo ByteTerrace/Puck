@@ -348,11 +348,16 @@ public sealed partial class Emitter {
         WritePair(o, low, high);
     }
 
-    /// <summary>Emits <c>pdep</c> or <c>pext</c>, which take the bits and the mask from registers and write a third, leaving the flags.</summary>
+    /// <summary>
+    /// Emits <c>pdep</c> or <c>pext</c>, which take the bits and the mask from registers and write a third, leaving the flags. A constant mask
+    /// tells its set bits; any other is taken for half its width, as independent bits would give.
+    /// </summary>
     void Deposit(Operation o) {
         var d = Target(o.Defines[0], Rax);
         var (bits, mask) = (Read(o.Uses[0], R10), Read(o.Uses[1], R11));
-        a.Deposit(d, bits, mask, o.Code == Code.Extract, o.Kind == Kind.U64);
+        var width = o.Kind == Kind.U64 ? 64 : 32;
+        var ones = o.Uses[1].IsConstant ? System.Numerics.BitOperations.PopCount(o.Uses[1].Constant & (width == 64 ? ulong.MaxValue : uint.MaxValue)) : width / 2;
+        a.Deposit(d, bits, mask, o.Code == Code.Extract, width == 64, ones);
         Write(o.Defines[0], d);
     }
 

@@ -4,32 +4,35 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Lowers <c>bits.deposit</c> and <c>bits.extract</c> under a constant mask to plain operations, for processors that run <c>pdep</c> and
-/// <c>pext</c> slowly (Zen 1 and 2 in microcode). A variable mask keeps the instruction: ISA 1 requires BMI2 (<c>spec/abi.md</c> §1).
+/// Lowers <c>bits.deposit</c> and <c>bits.extract</c> to plain operations for the low end, whose <c>pdep</c> and <c>pext</c> run in microcode
+/// (Zen 1 and 2): on the Deck they cost about 4 cycles a set bit of the mask, and lose at every count to a loop over its set bits
+/// (design/deposit). The upper end keeps the instructions.
 /// </summary>
 /// <remarks>
-/// Three forms, the one with the fewest operations taken:
+/// Under a constant mask, three forms, the one with the fewest operations taken:
 /// <list type="bullet">
 /// <item>a mask of alternate bits from bit 0 deposits as the carry-less square of the low half, as <c>Bits.spread2</c> does;</item>
 /// <item>each run of set bits moves by one shift and one mask;</item>
 /// <item>bits move by halving distances, with the masks of each step worked out here from the constant (Warren, <i>Hacker's Delight</i>,
 /// 2nd ed., §7-4 and §7-5).</item>
 /// </list>
-/// The result is PIR that the interpreter runs, equal to the instruction for every input.
+/// Under a mask known only when it runs, a loop over its set bits, lowest first, with no branch on the bits: one turn a set bit, and one
+/// for a mask of none. The result is PIR that the interpreter runs, equal to the instruction for every input.
 /// </remarks>
 public static class Deposits {
     public static Function Run(Function f) {
-        var constants = Rewrite.All(f.Body).OfType<Const>().Where(c => !c.Result.Type.IsVector)
-            .ToDictionary(c => c.Result.Name, c => (ulong)c.Lanes[0], StringComparer.Ordinal);
-        if (!Rewrite.All(f.Body).Any(i => i is Deposit d && constants.ContainsKey(d.Mask.Name))) {
+        if (!Rewrite.All(f.Body).Any(i => i is Deposit)) {
             return f;
         }
+        var constants = Rewrite.All(f.Body).OfType<Const>().Where(c => !c.Result.Type.IsVector)
+            .ToDictionary(c => c.Result.Name, c => (ulong)c.Lanes[0], StringComparer.Ordinal);
         var made = 0;
         Region Of(Region r) {
             var body = new List<Instr>();
             foreach (var i in r.Body) {
-                if (i is Deposit d && constants.TryGetValue(d.Mask.Name, out var mask)) {
-                    body.AddRange(new Lowering(d, mask, () => $"{d.Result.Name}^bits{++made}").Made);
+                if (i is Deposit d) {
+                    string Name() => $"{d.Result.Name}^bits{++made}";
+                    body.AddRange(constants.TryGetValue(d.Mask.Name, out var mask) ? new Lowering(d, mask, Name).Made : Looped(d, Name));
                 } else {
                     body.Add(Rewrite.Map(i, v => v, v => v, Of));
                 }
@@ -37,6 +40,49 @@ public static class Deposits {
             return r with { Body = body.ToArray() };
         }
         return f with { Body = Of(f.Body) };
+    }
+
+    /// <summary>
+    /// A deposit or extract under a mask known only when it runs, as design/deposit/probe.puck times it: each turn takes the mask's lowest set
+    /// bit, deposits the next bit of the source there (or extracts the bit there into the next place), and clears it, until none is left.
+    /// </summary>
+    static List<Instr> Looped(Deposit d, Func<string> name) {
+        var type = d.Result.Type;
+        var width = type.Kind == Kind.U64 ? 64 : 32;
+        var (made, body) = (new List<Instr>(), new List<Instr>());
+        Value Fresh(PType t) => new(name(), t);
+        Value Constant(ulong v) {
+            var c = Fresh(type);
+            made.Add(new Const(c, new Seq<UInt128>([v])));
+            return c;
+        }
+        Value Op(Arith op, Mode mode, Value a, Value b) {
+            var r = Fresh(type);
+            body.Add(new Binary(r, op, mode, a, b));
+            return r;
+        }
+        var (zero, one, last) = (Constant(0), Constant(1), Constant((ulong)width - 1));
+        var (r, m, k) = (Fresh(type), Fresh(type), Fresh(type));
+        var low = Op(Arith.And, Mode.Proved, m, Op(Arith.Sub, Mode.Wrap, zero, m));
+        // The place of the turn's bit, below the width: what a shift count must be proved to be.
+        var at = Fresh(type);
+        body.Add(new Prove(at, Op(Arith.And, Mode.Proved, k, last), 0, width - 1, false));
+        Value bit;
+        if (d.Extracts) {
+            var count = Fresh(type);
+            body.Add(new Unary(count, UnaryOp.Popcount, Op(Arith.And, Mode.Proved, d.Bits, low)));
+            bit = Op(Arith.Shl, Mode.Wrap, count, at);
+        } else {
+            var taken = Op(Arith.And, Mode.Proved, Op(Arith.Shr, Mode.Proved, d.Bits, at), one);
+            bit = Op(Arith.And, Mode.Proved, low, Op(Arith.Sub, Mode.Wrap, zero, taken));
+        }
+        var (r2, m2, k2) = (Op(Arith.Or, Mode.Proved, r, bit), Op(Arith.Xor, Mode.Proved, m, low), Op(Arith.Add, Mode.Wrap, k, one));
+        var more = Fresh(PType.Bool);
+        body.Add(new Compare(more, Cmp.Ne, m2, zero));
+        body.Add(new Next(new Seq<Value>([r2, m2, k2]), more));
+        made.Add(new Loop(new Seq<Value>([d.Result, Fresh(type), Fresh(type)]), false, width, new Seq<Value>([zero, d.Mask, zero]),
+            new Region(new Seq<Value>([r, m, k]), body.ToArray())));
+        return made;
     }
 
     /// <summary>The operations of one lowered deposit or extract, ending in its result.</summary>

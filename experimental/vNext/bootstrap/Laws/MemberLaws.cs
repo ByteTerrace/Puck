@@ -61,6 +61,11 @@ static class MemberLaws {
                 var c = new Session().Compile(sources, true);
                 Assert.True(c.All.Count == 0, string.Join('\n', c.All.Take(5)));
             }
+            // pdep and pext belong to the upper end: the low end lowers every deposit and extract to plain operations (Lower/Deposits.cs).
+            foreach (var op in new[] { "bits.deposit", "bits.extract" }) {
+                var upper = Parser.Parse($"module upper\nfn @g(%x: u64, %m: u64) -> (u64) effect node {{\n  %r = {op} %x, %m\n  return %r\n}}\n");
+                Linker.Compile(upper, ["g"], false, tier: Tier.Upper);
+            }
         } finally {
             Emitter.Watch.Value = null;
         }

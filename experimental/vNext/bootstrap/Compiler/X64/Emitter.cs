@@ -7,10 +7,11 @@ namespace Puck.Compiler.X64;
 /// <summary>Byte offsets that <see cref="Cost"/> needs to estimate a function's time.</summary>
 /// <param name="Guessed">Branches that the program's own data decides, so that the processor may mispredict them.</param>
 /// <param name="Seldom">Starts of code that seldom runs.</param>
-/// <param name="Quotients">Divisions, each with the usual size of its quotient in bits.</param>
+/// <param name="Widths">Instructions whose time their operands set, each with the usual bits that do: a division's quotient, the set bits of a
+/// deposit's or extract's mask (<see cref="Core.Sized"/>).</param>
 /// <param name="Taken">Jumps with the share of runs that take them, from the cases of a `usual` block.</param>
 /// <param name="Turns">Loop heads with the turns that the cases of a `usual` block took on average.</param>
-public sealed record Hints(IReadOnlyList<int> Guessed, IReadOnlyList<int> Seldom, IReadOnlyList<(int At, int Bits)> Quotients,
+public sealed record Hints(IReadOnlyList<int> Guessed, IReadOnlyList<int> Seldom, IReadOnlyList<(int At, int Bits)> Widths,
     IReadOnlyList<(int At, double Share)>? Taken = null, IReadOnlyList<(int At, double Turns)>? Turns = null) {
     public static readonly Hints None = new([], [], []);
 }

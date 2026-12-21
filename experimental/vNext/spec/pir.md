@@ -153,8 +153,9 @@ never across an atomic. The compiler keeps source order and may drop unused load
 ### 3.5 Integers of 128 bits, and longer ones
 
 `mul.wide`, `clmul`, `crc32`, `bits.deposit`, `bits.extract`, `add.carry` and `sub.borrow` are allowed in every effect except `gpu`.
-ISA 1 runs `bits.deposit` and `bits.extract` as `pdep` and `pext`. Zen 1 and 2 run those in microcode, so for the low end the compiler
-turns one under a constant mask into plain operations ([Deposits](../bootstrap/Compiler/Lower/Deposits.cs)). See
+ISA 1 runs `bits.deposit` and `bits.extract` as `pdep` and `pext`, and the upper end compiles them so. Zen 1 and 2 run those in microcode,
+so for the low end the compiler turns one under a constant mask into plain operations, and one under any other mask into a loop over its
+set bits with no branch on the bits ([Deposits](../bootstrap/Compiler/Lower/Deposits.cs)). See
 [integer results](arithmetic.md#3-integers). Preserve the carry as a
 `bool` across operations that overwrite flags.
 

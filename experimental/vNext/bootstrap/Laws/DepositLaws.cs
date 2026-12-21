@@ -1,12 +1,14 @@
 using System.Numerics;
 using Puck.Compiler;
+using Puck.Compiler.X64;
 using Puck.Pir;
 
 namespace Puck.Laws;
 
 // x86/deposits: bits.deposit and bits.extract mean what Int.Deposit and Int.Extract say, one bit at a time.
 // - Under a constant mask, the operations Lower/Deposits.cs makes in their place give the same, as PIR in the interpreter and as code.
-// - Under a variable mask, pdep and pext give the same as code.
+// - Under a variable mask, pdep and pext give the same as code at the upper end; at the low end, the loop over the mask's set bits gives the
+//   same as PIR and as code, and no pdep or pext is left.
 public static class DepositLaws {
     static readonly ulong[] Shapes = [
         0, ulong.MaxValue, 0x5555555555555555, 0xAAAAAAAAAAAAAAAA, 1, 1UL << 63, 0xFF, 0xFFFF0000, 0x0F0F0F0F0F0F0F0F, 0x8040201008040201,
@@ -35,15 +37,28 @@ public static class DepositLaws {
                 : Formats.Int.Deposit(width == 64 ? Formats.Kind.U64 : Formats.Kind.U32, x, m);
             foreach (var extracts in new[] { false, true }) {
                 var op = extracts ? "bits.extract" : "bits.deposit";
-                // A variable mask: the instruction itself, as code.
+                // A variable mask: the instruction itself at the upper end, as code; at the low end the loop over its set bits, as PIR and as
+                // code, with no pdep or pext left.
                 var variable = Pir.Parser.Parse($"module v\nfn @g(%x: {type}, %m: {type}) -> ({type}) effect node {{\n  %r = {op} %x, %m\n  return %r\n}}\n");
                 Verifier.Verify(variable);
-                using (var native = Native.Load(variable, ["g"])) {
+                var looped = variable with { Functions = variable.Functions.Select(Compiler.Deposits.Run).ToArray() };
+                Verifier.Verify(looped);
+                foreach (var tier in new[] { Tier.Upper, Tier.Low }) {
+                    var text = Linker.Compile(variable, ["g"], false, tier: tier).Text;
+                    var held = false;
+                    for (var at = 0; at < text.Length; at = Instruction.Read(text, at).Next) {
+                        held |= Instruction.Read(text, at) is { Map: 2, Opcode: 0xF5, Prefix: 0xF2 or 0xF3 };
+                    }
+                    if (held != (tier == Tier.Upper)) {
+                        wrong.Add($"{op} {type} under a variable mask at the {tier} tier {(held ? "keeps" : "has no")} pdep or pext");
+                    }
+                    using var native = Native.Load(variable, ["g"], tier: tier);
                     foreach (var m in masks.Select(m => m & all)) {
                         foreach (var x in Inputs()) {
                             var code = (ulong)native.Call("g", (long)x, (long)m) & all;
-                            if (code != Meant(extracts, x, m)) {
-                                wrong.Add($"{op} {type} {x:X} under {m:X} as code gives {code:X}, not {Meant(extracts, x, m):X}");
+                            var pir = tier == Tier.Low ? (ulong)new Interpreter(looped, new byte[8]).Call("g", [[x], [m]])[0][0] : code;
+                            if (code != Meant(extracts, x, m) || pir != Meant(extracts, x, m)) {
+                                wrong.Add($"{op} {type} {x:X} under {m:X} at the {tier} tier gives {Meant(extracts, x, m):X}; as PIR {pir:X} and as code {code:X}");
                             }
                         }
                     }
@@ -70,6 +85,6 @@ public static class DepositLaws {
             }
         }
         Assert.True(wrong.Count == 0, $"{wrong.Count} wrong:\n{string.Join("\n", wrong.Take(12))}");
-        Console.WriteLine($"x86/deposits: {masks.Length} masks, deposit and extract, u32 and u64: lowered as PIR and as code, and pdep and pext, give what they mean");
+        Console.WriteLine($"x86/deposits: {masks.Length} masks, deposit and extract, u32 and u64: lowered as PIR and as code, the loop at the low end and pdep and pext at the upper, give what they mean");
     }
 }
