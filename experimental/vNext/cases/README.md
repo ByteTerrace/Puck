@@ -24,7 +24,7 @@ and what the language refused on the way stands below with its smallest form.
 
 - A population in a struct, in an array or as a local: one for each player, one for each match. `clear()` empties one, on
   a line of its own beside `match = Match()`, which puts back all that a struct holds.
-- `every(of: flock)`: nothing draws a population. `example` fills one by hand.
+- `every(of: flock)` draws at most 39 places, so nothing that hangs on the 64 of a word is found by it.
 - Members by owner and kind without a look at all of them. `count(of = soldiers, which = (s) { s.side == side })` costs
   what all the living cost, each time.
 - All decide on one state, then it is applied: written as two loops here. Nothing says that the first writes only what

@@ -100,6 +100,11 @@ sealed class Arguments {
 
     static void Spots(Ty t, int at, int leaf, int tag, BigInteger name, List<Item> to) {
         switch (t) {
+            case Ty.Record { Names: var (_, count) }: {
+                // The name of nobody, or of the first who had a place in a population that a block fills.
+                foreach (var (most, k) in new[] { count - 1, 1, 0 }.Select((most, k) => (most, k))) to.Add(new Spot(new Ty.Plain(PType.U32, new Bounds(0, most)), PType.U32, at + 4 * k, leaf, tag, name));
+                break;
+            }
             case Ty.Record r: {
                 var (_, _, offsets) = Measure.Struct((StructType)r.InMemory(), LayoutRule.State);
                 for (var i = 0; i < r.Members.Count; i++) Spots(r.Members[i].Type, at + offsets[i], leaf, tag, name, to);

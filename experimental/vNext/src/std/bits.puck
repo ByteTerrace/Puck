@@ -28,22 +28,25 @@ example {
   triad(k = 4) == 0xFFFF00000000FFFF
 }
 
+const evens: u64 = fermat(k = 0)          // bits 0, 2, 4, ..., 62
+const each_third: u64 = triad(k = 0) >> 3  // bits 0, 3, 6, ..., 60
+
 /// Spreads the 32 bits of `x` into the even bits of a `u64`. Uses a carry-less square where PDEP is slow.
-export fn spread2(x: u32) -> u64 { return deposit(u64(x), 0x5555555555555555) }
+export fn spread2(x: u32) -> u64 { return deposit(u64(x), evens) }
 
 example {
   spread2(x = 7) == 21
-  spread2(x = 0xFFFFFFFF) == fermat(k = 0)
+  spread2(x = 0xFFFFFFFF) == evens
 }
 
 /// Packs the even bits of `x` into a `u32`, reversing `spread2`.
 export fn gather2(x: u64) -> u32 {
-  var v = x & fermat(k = 0)
+  var v = x & evens
   for i in 0..5 { v = (v | (v >> (1 << i))) & fermat(k = i + 1) }
   return wrap(v)
 }
 
-every(x: u64) { spread2(x = gather2(x = x)) == x & fermat(k = 0) }
+every(x: u64) { spread2(x = gather2(x = x)) == x & evens }
 
 // Bit-by-bit reference definitions for `deposit` (low bits to set mask bits, lowest first) and `extract` (reverse).
 fn deposited(x: u64, mask: u64) -> u64 {
@@ -82,7 +85,7 @@ export fn spread3(x: u32) -> u64 {
     let k = 4 - i
     v = (v | (v << (2 << k))) & triad(k = k)
   }
-  return v & (triad(k = 0) >> 3)
+  return v & each_third
 }
 
 example {
@@ -92,12 +95,12 @@ example {
 
 /// Packs bits 0, 3, ..., 60 of `x` into the low 21 bits of a `u32`, reversing `spread3`.
 export fn gather3(x: u64) -> u32 {
-  var v = x & (triad(k = 0) >> 3)
+  var v = x & each_third
   for i in 0..5 { v = (v | (v >> (2 << i))) & triad(k = i + 1) }
   return wrap(v)
 }
 
-every(x: u64) { spread3(x = gather3(x = x)) == x & (triad(k = 0) >> 3) }
+every(x: u64) { spread3(x = gather3(x = x)) == x & each_third }
 
 /// Returns `true` if `y` has a higher most-significant set bit than `x` (`lzcnt(y) < lzcnt(x)`).
 export fn above(x: u64, y: u64) -> bool { return (y & ~x) > x }
