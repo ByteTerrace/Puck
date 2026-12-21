@@ -39,15 +39,11 @@ usual pointing(at: fixed64x3 in -28..=86, turns: unit64 in -1..=1, hand: fixed64
   let q = Rotations.about(axis = (0, 1, 0), turns = turns) else { return }
   point_in(p = Place(at = at, turn = q), v = hand)
 }
-fn cross(a: unit64x3, b: unit64x3) -> unit64x3 {
-  return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
-}
-
 /// Rotates unit direction `d` from local frame `p` to parent coordinates without translation.
 export fn way_out(p: Place, d: unit64x3) -> unit64x3 {
   let q = (p.turn.x, p.turn.y, p.turn.z)
-  let side = cross(a = q, b = d)
-  return d + 2 * (side * p.turn.w + cross(a = q, b = side))
+  let side = Vectors.cross3(a = q, b = d)
+  return d + 2 * (side * p.turn.w + Vectors.cross3(a = q, b = side))
 }
 
 /// Rotates unit direction `d` from parent coordinates to local frame `p` without translation.
