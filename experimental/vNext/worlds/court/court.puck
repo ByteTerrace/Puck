@@ -21,7 +21,7 @@ tick {
   for i in 0..bricks {
     let met = Boxes.clip_segment(of = brick[i], from = ball, by = way) else { continue }
     // Approximate bounce from starting position: reverse x if outside the brick's horizontal span, else y.
-    if ball.x < brick[i].least.x or ball.x > brick[i].greatest.x { speed.x = -speed.x } else { speed.y = -speed.y }
+    if ball.x < brick[i].minimum.x or ball.x > brick[i].maximum.x { speed.x = -speed.x } else { speed.y = -speed.y }
     way *= fixed64(met.entry)
     brick[i] = Boxes.expanded(of = brick[i], by = fixed64x2(-1))      // shrink to empty box to remove brick
     left = wrap(left - 1)

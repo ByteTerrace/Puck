@@ -38,7 +38,7 @@ fn cull(of: &shots, spent: fn(s: Shot) -> bool) { for (id, s) in of { if spent(s
 
 // Whom a shot at `at` hits, but not its owner.
 fn struck(of: fighters, at: fixed64x2 in -40..=40, owner: fighters.Id) -> fighters.Id? {
-  for (id, f) in of { if id != owner and Vectors.within(a = f.at, b = at, r = 0.5) { return id } }
+  for (id, f) in of { if id != owner and Vectors.within_distance(a = f.at, b = at, radius = 0.5) { return id } }
   return none
 }
 

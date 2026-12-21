@@ -43,7 +43,7 @@ export fn draft(for_side: &Side, at: fixed64x2 in -64..=64, leader: Side.units.I
 /// Gives each unit of a side one more order.
 export fn tell(own: &State, side: u32 in 0..sides_most, order: Order) {
   for u in &own.sides[side].units {
-    if not Queues.push(to = &u.orders, it = order) { own.told = wrap(own.told + 1) }
+    if not Queues.push(to = &u.orders, item = order) { own.told = wrap(own.told + 1) }
   }
 }
 
@@ -68,7 +68,7 @@ fn step(u: &Unit) {
     u.stays = u.stays - 1
     return
   }
-  let next = Queues.peek(of = &u.orders, nth = 0) else { return }
+  let next = Queues.peek(of = &u.orders, index = 0) else { return }
   if not walk(u = &u, to = next.at) { return }
   u.stays = next.wait
   let done = Queues.pop(from = &u.orders) else { return }
