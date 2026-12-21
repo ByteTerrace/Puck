@@ -216,6 +216,8 @@ public sealed partial class Checker {
         bool Number(Syntax value) {
             if (value.Kind == SyntaxKind.Number) return true;
             if (value.Kind == SyntaxKind.Name && Find(value.Text) is { } local) return local.Type.Pir is { IsNumeric: true, IsVector: false };
+            if (value.Kind == SyntaxKind.Group) return value.Nodes is [var part] && Number(part);
+            if (Alike(value) is { } parts && parts.All(Number)) return true;
             var probe = Quiet();
             probe.lanesLater = true;
             return probe.Bind(value, null).Type.Pir is { IsNumeric: true, IsVector: false };

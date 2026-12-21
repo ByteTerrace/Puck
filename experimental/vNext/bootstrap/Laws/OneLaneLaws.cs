@@ -47,6 +47,7 @@ static class OneLaneLaws {
         Try("return sat(S(v + v))", expect: "");
         Try("return i64xN(S(v))", result: "i64", expect: "");
         Try("return A(v <= 0) and Y(v >= 0)", result: "bool", expect: "");
+        Try("return sat(S(clamp(v, v, v)))", expect: "T019");
         Try("return S(S(v))");
         Try("return sum(x = v)", before: "fn sum(x: i32) -> i32 { return wrap(x + 1) }");
         Try("return wrap(sum((S(v), v)))");
