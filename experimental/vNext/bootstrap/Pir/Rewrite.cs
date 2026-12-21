@@ -13,6 +13,7 @@ public static class Rewrite {
             Binary x => x with { A = use(x.A), B = use(x.B), Result = define(x.Result) },
             MultiplyWide x => x with { A = use(x.A), B = use(x.B), Result = define(x.Result) },
             MatchLanes x => x with { A = use(x.A), B = use(x.B), Result = define(x.Result) },
+            GatherLanes x => x with { A = use(x.A), Result = define(x.Result) },
             BlendLanes x => x with { Mask = use(x.Mask), A = use(x.A), B = use(x.B), Result = define(x.Result) },
             Disjoint x => x with { A = use(x.A), SizeA = use(x.SizeA), B = use(x.B), SizeB = use(x.SizeB), Result = define(x.Result) },
             Checksum x => x with { State = use(x.State), Word = use(x.Word), Result = define(x.Result) },

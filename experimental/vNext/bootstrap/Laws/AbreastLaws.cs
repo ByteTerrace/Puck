@@ -45,6 +45,7 @@ static class AbreastLaws {
         (true, "for i in m..k { own[i] = if a[i] < b[i] then a[i] else n }"),
         (true, "var at: u32 in 0..=200 = 0 for i in 0..k { own[i] = b[i] at += 1 } own[0] = u8(at)"),
         (true, "for i in 0..k { if a[i] == n { own[i] = 3 continue } own[i] = b[i] }"),
+        // One that stores may have stored behind the step that leaves.
         (false, "for i in 0..k { if a[i] == n { break } own[i] = b[i] }"),
         // A store that only some steps make.
         (true, "for i in 0..200 { if a[i] > 9 { own[i] = 1 } }"),
@@ -54,6 +55,25 @@ static class AbreastLaws {
         (true, "for i in 0..100 { if a[i] > n { own[i] = 1 own[i + 100] = b[i] } else { own[i + 100] = 2 } }"),
         (true, "for i in 0..200 { if a[i] == n { own[i] = 5 if b[i] < 9 { a[i] = b[i] } } }"),
         (false, "for i in 0..200 { if a[i] > 5 { own[i] = b[i] if b[i] < 9 { let z = own[i] a[i] = z } } }"),
+        // Sums: how many, how much, the brightest and the darkest.
+        (true, "var s: u32 = 0 for i in 0..200 { if a[i] == n { s += 1 } } own[0] = wrap(s) own[1] = wrap(s / 256)"),
+        (true, "var s: u32 = 0 for i in 0..k { s += u32(a[i]) } own[0] = wrap(s) own[1] = wrap(s / 256)"),
+        (true, "var s: u32 = n for i in 0..k { if a[i] > b[i] { s = wrap(s + 1) } else { s = wrap(s - u32(b[i])) } } own[0] = wrap(s) own[1] = wrap(s / 256)"),
+        (true, "var s: u8 = n for i in 0..200 { s = max(s, a[i]) } own[0] = s"),
+        (true, "var s: u8 = n for i in 0..k { if b[i] != 0 { s = min(s, a[i]) } } own[0] = s"),
+        (true, "var s: u32 = 700 for i in 0..k { s = min(s, u32(a[i])) } own[0] = wrap(s) own[1] = wrap(s / 256)"),
+        (true, "var s: u32 = 0 for i in 0..k { if a[i] < 9 { s = max(s, u32(a[i])) } } own[0] = wrap(s) own[1] = wrap(s / 256)"),
+        (false, "var s: u32 = 700 for i in 0..k { if a[i] < 9 { s = min(s, u32(a[i])) } } own[0] = wrap(s) own[1] = wrap(s / 256)"),
+        (true, "var s: u8 = 0 for i in 0..199 { s = wrap(s + a[i]) } own[0] = s"),
+        (true, "var s: u32 = 0 var most: u8 = 0 for i in 0..k { own[i] = max(a[i], n) if a[i] > n { s += 1 } most = max(most, a[i]) } own[0] = most own[1] = wrap(s)"),
+        (true, "var last: u8 = n for i in 0..k { last = a[i] own[i] = b[i] } own[0] = last"),
+        // The first of them, and whether there is one.
+        (true, "for i in 0..200 { if a[i] == n { return i } }"),
+        (true, "for i in 0..k { if a[i] == n { return i } }"),
+        (true, "for i in 0..k { if a[i] != 0 { own[i] = 1 break } }"),
+        (true, "var one = false for i in 0..k { if a[i] != 0 { one = true break } } if one { own[0] = 1 }"),
+        (true, "for i in 0..190 { if a[i] > b[i + 10] and a[i] < n { return i } }"),
+        (true, "var at: u32 = 999 for i in 0..k { if a[i] == 0 { at = i break } } own[0] = wrap(at) own[1] = wrap(at / 256)"),
         // Light that spreads from four neighbours, and none behind a wall.
         (true, "let from = stack([[u8; 40]; 5]) let to = stack([[u8; 40]; 5]) for y in 0..5 { for x in 0..40 { from[y][x] = a[y * 40 + x] } } for y in 0..5 { for x in 0..40 { if from[y][x] < 9 { to[y][x] = 0 continue } var best = from[y][x] for i in 0..4 { let there = from[y + side[i].y][x + side[i].x] else 0 best = max(best, there) } to[y][x] = max(best - 1, 0) } } for y in 0..5 { for x in 0..40 { own[y * 40 + x] = to[y][x] } }"),
         // Whether the place lies in `a` depends on both loops, and lanes ask about one.
@@ -302,7 +322,28 @@ static class AbreastLaws {
             return step;
         }
 
-        var step = Written(2);
-        return rows ? $"for y in 0..4 {{ for i in 0..{count} {{ {step} }} }}" : $"for i in 0..{(asked ? "k" : count)} {{ {step} }}";
+        // Now and then a sum goes along, or the loop looks for something and stores nothing.
+        var kind = rng.Next(6);
+        var step = kind == 5 ? Gained($"if {Truth(2)} {{ at = i break }}") : Written(2);
+        var (before, after) = kind switch {
+            < 3 => ("", ""),
+            5 => ("var at: u32 = 999 ", " own[0] = wrap(at) own[1] = wrap(at / 256)"),
+            _ => ("var s: u32 = n var most: u8 = n ", " own[0] = wrap(s) own[1] = wrap(s / 256) own[2] = most"),
+        };
+        if (kind is 3 or 4) {
+            step += Gained(rng.Next(3) switch {
+                0 => $" if {Truth(1)} {{ s = wrap(s + 1) }}",
+                1 => $" s = wrap(s {"+-"[rng.Next(2)]} u32({Byte(2)}))",
+                _ => $" if {Truth(1)} {{ most = {(rng.Next(2) == 0 ? "max" : "min")}(most, {Byte(1)}) }} else {{ s = wrap(s + u32({Byte(1)})) }}",
+            });
+        }
+        return before + Whole() + after;
+
+        string Gained(string what) {
+            var all = $"{reads}{what}";
+            reads.Clear();
+            return $" {all}";
+        }
+        string Whole() => rows ? $"for y in 0..4 {{ for i in 0..{count} {{ {step} }} }}" : $"for i in 0..{(asked ? "k" : count)} {{ {step} }}";
     }
 }

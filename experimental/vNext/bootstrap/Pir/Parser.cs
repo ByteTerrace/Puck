@@ -455,11 +455,15 @@ public sealed class Parser {
             }
             case "lanes": {
                 Expect(".");
-                var m = Take(T.Word, "'eq' or 'blend'");
-                if (m.Text is not ("eq" or "blend")) {
-                    throw Bad(m.Line, m.Column, "`eq` or `blend`", m.Text);
+                var m = Take(T.Word, "an operation on lanes");
+                if (m.Text is not ("eq" or "blend" or "sum" or "bits" or "least")) {
+                    throw Bad(m.Line, m.Column, "`eq`, `blend`, `sum`, `bits` or `least`", m.Text);
                 }
                 var x = Use();
+                if (m.Text is "sum" or "bits" or "least") {
+                    var how = m.Text switch { "sum" => Gather.Sum, "bits" => Gather.Bits, _ => Gather.Least };
+                    return new GatherLanes(One(GatherLanes.Of(how)), how, x);
+                }
                 Expect(",");
                 var y = Use();
                 if (m.Text == "eq") {
