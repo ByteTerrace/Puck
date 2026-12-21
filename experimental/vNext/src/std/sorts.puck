@@ -65,7 +65,7 @@ fn rank(keys: &[u64], ids: &[u32], to: &[u64], to_ids: &[u32]) -> bool {
       places[j] = wrap(places[j] + less)
       later += less
     }
-    places[i] = u32(i) - later
+    places[i] = i - later
   }
   for i in 0..n {
     to[places[i]] = keys[i] else { return false }
@@ -154,7 +154,7 @@ export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> b
   var away = false
   while left != 0 bound 8 {
     let first = tzcnt(left) & 63
-    left = left & ~(u64(255) << first)
+    left = left & ~(255 << first)
     let done = if away then scatter(keys = other, ids = other_ids, to = keys, to_ids = ids, first = first)
         else scatter(keys = keys, ids = ids, to = other, to_ids = other_ids, first = first)
     if not done { return false }
@@ -162,8 +162,8 @@ export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> b
   }
   if away {
     for i in 0..n bound 4294967295 {
-      keys[i] = other[i] else { return false }
-      ids[i] = other_ids[i] else { return false }
+      keys[i] = other[i]
+      ids[i] = other_ids[i]
     }
   }
   return true
@@ -176,13 +176,13 @@ fn over_and_over(values: u32 in 1..=8, count: u32 in 0..=80) -> bool {
   let room = stack([u64; 80])
   let room_ids = stack([u32; 80])
   for i in 0..count {
-    keys[i] = u64(i % values)
+    keys[i] = i % values
     ids[i] = i
   }
   if not by_key(keys = keys[0..u64(count)], ids = ids[0..u64(count)], room = room, room_ids = room_ids) { return false }
   let each = max(count / values, 1)
   for i in 0..count {
-    if keys[i] != u64(i / each) or ids[i] != i % each * values + i / each { return false }
+    if keys[i] != i / each or ids[i] != i % each * values + i / each { return false }
   }
   return true
 }

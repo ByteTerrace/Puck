@@ -173,7 +173,7 @@ static class ExtractionLaws {
                 Assert.True(native.Call("f", [n]) == value(n), $"seed {seed}: at n = {n} it gives {native.Call("f", [n])}, the rule {value(n)}:\n{text}");
             }
         }
-        var (splits, same, refused, grown, whole, parted) = (0, 0, 0, 0, 0, 0);
+        var (splits, same, refused, grown, whole, parted, worst) = (0, 0, 0, 0, 0, 0, 0);
         // The twins with cases over n's whole range.
         var twins = Twins.Select((t, i) => (Text: string.Format(TwinHeader, i, t.Type, t.Body.Replace(";", " ")), Cases: (Func<int, long[]>)(run => [run % 10, rng.NextInt64(0, 1L << 32), rng.NextInt64() ^ ((long)rng.Next(2) << 63), rng.Next(-9, 10), rng.NextInt64(-2L << 16, (2L << 16) + 1)]))).ToList();
         Judge(twins, TwinHelpers, "twins");
@@ -182,7 +182,8 @@ static class ExtractionLaws {
             var made = Enumerable.Range(0, 20).Select(maker.Function).ToList();
             Judge([.. made.Select((f, i) => (System.Text.RegularExpressions.Regex.Replace(f.Text, @"^export fn f\d+\(", $"fn f{i}("), (Func<int, long[]>)(run => [.. f.Ends.Select(e => (long)Any(rng, e, run))])))], "", "width");
         }
-        Assert.True(parted <= whole + Math.Max(whole * Dearer, Few), $"seed {seed}: functions with a part moved into a `let` take {parted} instructions and stack accesses in total, and {whole} without");
+        // The dearest one is left out: alone it may be longer (`Dearer`), and among the few functions of a short run it would decide by itself.
+        Assert.True(parted - worst <= whole * (1 + Dearer), $"seed {seed}: functions with a part moved into a `let` take {parted} instructions and stack accesses in total, and {whole} without");
         Assert.True(modules < 10 || splits > modules * 10 && same > modules, $"seed {seed}: {splits} splits and {same} matched; too few to verify");
         Console.WriteLine($"front/formulas: {splits} subexpressions moved into `let` ({same} matched, {refused} refused); {parted} instructions in total against {whole} without, at most {grown} more in one");
 
@@ -235,6 +236,7 @@ static class ExtractionLaws {
                     var (a, b) = (Size(code, $"g{of}"), Size(code, $"g{i}"));
                     // A stack access counts as an instruction more than it is.
                     (whole, parted, grown) = (whole + a.Count + a.Spills, parted + b.Count + b.Spills, Math.Max(grown, b.Count - a.Count));
+                    worst = Math.Max(worst, b.Count + b.Spills - a.Count - a.Spills);
                 }
                 var function = functions[all.Take(of + 1).Count(f => f.Of < 0) - 1];
                 var runs = cases.TryGetValue(of, out var known) ? known : cases[of] = [.. Enumerable.Range(0, Runs).Select(function.Cases)];
@@ -251,9 +253,6 @@ static class ExtractionLaws {
     /// it stands, before a branch that may not need it, and lives in a register until it is read, as a typed `let` does. Where registers run out it
     /// goes to the stack.</summary>
     const double Dearer = 0.02;
-
-    /// <summary>How many more a short run may take, in all: one function alone can take nine more, and a short run has some 500 in all.</summary>
-    const int Few = 20;
 
     /// <summary>Checks whether <paramref name="moved"/> is an arithmetic expression (<c>+ - *</c> and parentheses over names and numbers, no calls).</summary>
     static bool Ring(string moved) => System.Text.RegularExpressions.Regex.IsMatch(moved, @"^[\sA-Za-z0-9_()+\-*]+$")
