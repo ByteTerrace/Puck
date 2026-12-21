@@ -644,6 +644,8 @@ What both worlds can count on:
 - The deciding world takes every question that has arrived, one after another, before
   its own modules tick. When several worlds ask in the same tick, a draw decides which
   comes first.
+- Worlds that run together are saved together. After a crash both go on from one instant,
+  so that neither keeps what the other has not given.
 - A question to a world that is stopped or absent waits until that world runs again. So
   does a question of a world more than the range of `asker` admits.
 

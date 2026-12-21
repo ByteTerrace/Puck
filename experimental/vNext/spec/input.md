@@ -95,6 +95,11 @@ Never fall back to genesis.
   `older` also fails).
 - A held file (`NOD20`), network failure (`NOD06`) or shortage of pages or pool space says nothing about the save.
   Retry for up to 15 s, then leave the world stopped with both saves intact. Reverting could fork the world.
+- Worlds that [ask each other](#asking-for-a-function) must resume from one instant. Else a world could keep what
+  another one gave it while that one still has it. Before the first tick the node compares the number of each ask with the
+  number in the row that answers it. If a world knows an answer that the other has not given, or has decided a
+  question that the other has not asked, the world that is ahead goes on from `older`, or from genesis if
+  its only save is refused, and the node logs it. If neither save fits, the node logs that and both go on.
 - Resume replay at the next record, skipping past scheduled switches. For devices, offer a different boot plan
   from the next tick.
 

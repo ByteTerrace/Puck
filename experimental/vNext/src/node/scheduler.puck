@@ -105,20 +105,27 @@ struct World {
   lost: u32        // 1 when no valid save exists for this world, independent of the current release.
   until: u64       // Host deadline (ns) while retrying transient startup failures.
   kept: Kept
+  save_room: u64   // Bytes of the saves pool committed for this world's copy, or 0 while its arena does not fit.
   save_at: u64     // Host timestamp (ns) when the next periodic save is due.
   saved: u64       // Tick of the last completed periodic save in this run, or 0.
   unsaved: u32     // 1 once the install record permanently rejects saves for this world.
   save_failed: u32  // 1 while the latest save failed and has already been logged.
 }
 
-// Periodic save handoff (`spec/release.md` §4): tick thread copies arena into the saves pool; save thread persists it.
-struct Saver {
-  word: u32        // 0 free, 1 copy ready to save, 2 publishing checkpoint (shutdown waits).
-  bell: u32        // Wake counter for save_thread.
-  world: u32 in 0..worlds_most
-  count: u64       // Snapshot byte size including the 53-byte header.
-  room: u64        // Committed capacity of the saves pool, in bytes.
+// Copy of one world in the saves pool.
+struct Copy {
+  count: u64       // Snapshot byte size including the 53-byte header, or 0 without a copy.
+  offset: u64      // Byte offset in the saves pool; the header begins 11 bytes later.
   body: Identities.Checkpoint
+}
+
+// Periodic save handoff (`spec/release.md` §4): tick thread copies all arenas between two instants; save thread persists
+// them one after another.
+struct Saver {
+  word: u32        // 0 free, 1 copies ready to save, 2 publishing a checkpoint (shutdown waits).
+  bell: u32        // Wake counter for save_thread.
+  room: u64        // Committed capacity of the saves pool, in bytes: the sum of every world's save_room.
+  copies: [Copy; 4]
 }
 
 state {
@@ -130,6 +137,7 @@ state {
   unshown: Refusals.Why = .none  // Fatal display error causing run to exit with code 4.
   ended: u32 = 0   // Count of worker and platform threads that have exited or failed to start.
   saver: Saver = 0
+  agreed: u32 = 0  // Non-zero once the resumed worlds are known to be of one instant; no world ticks before that.
 }
 
 // Derived pool pointers and startup configuration (not simulation state).
@@ -893,7 +901,7 @@ fn decider_of(node: &State, p: &Plans.Plan, ask: &Plans.Ask) -> u32 in 0..worlds
 
 // Returns the index of the function in w's plan that ask asks for, or none.
 fn answer_of(w: &World, p: &Plans.Plan, ask: &Plans.Ask) -> u32? {
-  if w.state != .active and w.state != .dormant { return none }
+  if w.state == .none or w.generations[w.current].state == .free { return none }
   let r = stack(Texts.Cursor)
   r.rest = Plans.text(p = &p, at = ask.source)
   let _ = Texts.until(r = &r, stop = '.') else { return none }
@@ -1406,18 +1414,16 @@ fn paced(w: &World, g: &Generation, at: u64, t: u64) {
   w.origin = wrap(at - (t + 1) * 1000000000 / max(u64(g.rate), 1))
 }
 
-// Activates the worlds of this boot at one instant, once each has its first plan or has failed. A world that retries a
-// busy file (`start_patience`) delays no other and joins later. Returns true while the first tick must wait.
+// Activates the worlds of this boot at one instant, once each has its first plan or has failed and `agree` let them. A
+// world that retries a busy file (`start_patience`) delays no other and joins later. Returns true while the first tick
+// must wait.
 fn starts_together(host: Host, node: &State, now: u64) -> bool {
   var ticked = false
   for i in 0..worlds_most {
     let w = &node.worlds[i]
     if w.state == .active and w.tick != w.resumed { ticked = true }
   }
-  for i in 0..worlds_most {
-    let w = &node.worlds[i]
-    if not ticked and w.state == .preparing and w.candidate.state != .ready and w.until == 0 { return true }
-  }
+  if node.agreed == 0 { return true }
   for i in 0..worlds_most {
     let w = &node.worlds[i]
     if w.state == .preparing and w.candidate.state == .ready {
@@ -1624,10 +1630,11 @@ fn crowded(node: &State) -> bool {
 // restoration fails; never resets a played world to genesis if both checkpoints fail.
 fn first_plan(host: Host, node: &State, w: &World, i: u32) {
   let entry = &Boots.entries(boot = &Boots.Boot(Pools(address(pools)).boot))[i] else { return }
-  let resumes = not Views.blank(of = entry.newer)
   let checkpoint = stack([u8; 32])
   checkpoint = entry.newer
   if w.older != 0 { checkpoint = entry.older }
+  // The first save of a world has no older one. Before it was genesis.
+  let resumes = not Views.blank(of = checkpoint)
   w.unwhole = 0
   let why = started(
     host = host,
@@ -2285,60 +2292,66 @@ fn ring_saver(host: Host, node: &State) {
   host.wake(word = address(node.saver.bell), count = 1)
 }
 
-// Copies the longest-overdue live world into the saves pool; returns next due time (ns) or never.
-// While saver.word != 0, save_thread owns that world's saved, unsaved, and from fields.
+// Returns true if w has play that is not saved and its copy fits the saves pool.
+fn savable(w: &World) -> bool {
+  return (w.state == .active or w.state == .dormant)
+      and w.unsaved == 0
+      and w.tick > max(w.resumed, w.saved)
+      and Views.blank(of = w.recording)
+      and u64(w.generations[w.current].arena) + saved_first <= w.save_room
+}
+
+// Copies every savable world into the saves pool when the first of them is due; returns next due time (ns) or never.
+// All copies are of one instant: a world that resumes must not remember an answer that the other world has yet to give.
+// While saver.word != 0, save_thread owns the worlds' saved, unsaved, and from fields.
 fn save_play(host: Host, node: &State, now: u64) -> u64 {
   if add(u32, address(node.saver.word), 0) != 0 { return never }  // the saver rings when done
-  let room = add(u64, address(node.saver.room), 0)
-  if room == 0 { return never }
   var at = never
-  var pick: u32 in 0..worlds_most = 0
   for i in 0..worlds_most {
     let w = &node.worlds[i]
-    if (w.state != .active and w.state != .dormant)
-        or w.unsaved != 0
-        or w.tick <= max(w.resumed, w.saved)
-        or w.save_at >= at
-        or not Views.blank(of = w.recording)
-        or u64(w.generations[w.current].arena) + saved_first > room {
-      continue
-    }
-    at = w.save_at
-    pick = i
+    if savable(w = &w) { at = min(at, w.save_at) }
   }
-  if at > now { return at }
-  copy_arena(host = host, node = &node, i = pick, now = now)
+  if at > now or at == never { return at }
+  var offset: u64 = 0
+  for i in 0..worlds_most {
+    let w = &node.worlds[i]
+    let copy = &node.saver.copies[i]
+    copy.count = 0
+    if not savable(w = &w) { continue }
+    copy.offset = offset
+    copy_arena(w = &w, copy = &copy)
+    w.save_at = sat(now + save_every)
+    offset = wrap(offset + w.save_room)
+  }
+  let was = exchange(u32, address(node.saver.word), 1)
+  ring_saver(host = host, node = &node)
   return never
 }
 
-fn copy_arena(host: Host, node: &State, i: u32 in 0..worlds_most, now: u64) {
-  let w = &node.worlds[i]
+fn copy_arena(w: &World, copy: &Copy) {
   let g = &w.generations[w.current]
   let state = arena(g = &g)
+  let to = saves() + copy.offset
   // 53-byte puck.save.v1 header ends at offset 64 where the arena copy starts.
   let head = stack(Texts.Writer)
-  head.to = claim(&[u8], saves() + 11, 53)
+  head.to = claim(&[u8], to + 11, 53)
   Texts.put(w = &head, text = "puck.save.v1\0")
   Texts.put(w = &head, text = w.id)
   Texts.put_low(w = &head, value = w.tick, count = 8)
-  Bytes.copy(to = saves() + saved_first, from = address(state), count = length(state))
-  compose(w = &w, g = &g, body = &node.saver.body)
-  node.saver.count = length(state) + 53
-  node.saver.world = i
-  w.save_at = sat(now + save_every)
-  let was = exchange(u32, address(node.saver.word), 1)
-  ring_saver(host = host, node = &node)
+  Bytes.copy(to = to + saved_first, from = address(state), count = length(state))
+  compose(w = &w, g = &g, body = &copy.body)
+  copy.count = length(state) + 53
 }
 
 // Saves.save updates word 1 -> 2 before publishing, so end_saves either cancels cleanly or waits for completion.
-fn store_copy(host: Host, copy: &Saver, w: &World) {
+fn store_copy(host: Host, copy: &Copy, word: ptr, w: &World) {
   let name = stack([u8; 32])
   let answer = host.save(
     checkpoint = address(copy.body),
     from = address(w.from),
-    snapshot = saves() + 11,
+    snapshot = saves() + copy.offset + 11,
     length = copy.count,
-    wanted = address(copy.word),
+    wanted = word,
     out = address(name),
   )
   if answer == 0 {
@@ -2354,23 +2367,26 @@ fn store_copy(host: Host, copy: &Saver, w: &World) {
   if answer == 3 { log_refusal(host = host, w = &w, why = .unfollowed) }
 }
 
-// Cancels a save that is not being published yet (1 -> 0), even while its files are written, or waits for an in-flight
-// record publication (word == 2) before shutdown saves.
+// Cancels the saves that are not being published yet (1 -> 0), even while their files are written, after waiting for an
+// in-flight record publication (word == 2). The shutdown saves all worlds anew.
 fn end_saves(host: Host, node: &State) {
-  if swap_if(u32, at = address(node.saver.word), expected = 1, value = 0) == 1 { return }
-  while add(u32, address(node.saver.word), 0) == 2 unbounded {
-    let woken = host.wait(word = address(node.saver.word), expected = 2, timeout = never)
+  let word = address(node.saver.word)
+  while add(u32, word, 0) != 0 unbounded {
+    if swap_if(u32, at = word, expected = 1, value = 0) == 1 { return }
+    let woken = host.wait(word = word, expected = 2, timeout = never)
   }
 }
 
-// Commits enough saves pool pages before activating a plan so large arenas do not break saves for smaller worlds.
+// Commits saves pool pages for w's copy beside those of the other worlds before activating a plan. A world without room
+// is left out, so that its arena does not break the saves of the others.
 fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u32) {
-  let room = node.saver.room
   let need = Wholes.align_down(x = u64(arena_bytes) + saved_first + (page - 1), to = page)
-  if need <= room { return }
+  if need <= w.save_room { return }
+  let more = wrap(need - w.save_room)
+  let room = node.saver.room
   if saves() == null
-      or need > SavePool(address(save_pool)).bytes
-      or not commit(host = host, at = saves() + room, count = wrap(need - room)) {
+      or sat(room + more) > SavePool(address(save_pool)).bytes
+      or not commit(host = host, at = saves() + room, count = more) {
     log_world(
       host = host,
       w = &w,
@@ -2378,7 +2394,111 @@ fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u32) {
     )
     return
   }
-  let was = exchange(u64, address(node.saver.room), need)
+  node.saver.room = wrap(room + more)
+  let was = exchange(u64, address(w.save_room), need)
+}
+
+// Agreement of the resumed worlds (`spec/input.md` §4).
+
+// Compares the last question of ask in x's save with the one that w's save decided last. Returns 1 if x is ahead, because
+// it knows an answer that w has not given, -1 if w is ahead, because it decided a question that x has not asked, or 0.
+fn agree_on(x: &World, ask: u32, w: &World) -> i32 in -1..=1 {
+  let g = &x.generations[0]
+  let p = &claim(&[Kit], kit(g = &g), 1)[0].plan
+  let one = &p.asks[ask] else { return 0 }
+  let state = arena(g = &g)
+  let bound_to = state[one.offset..] else { return 0 }
+  let id = bound_to[0..32] else { return 0 }
+  let record = record_of(ask = &one, state = state)
+  // A world that has not ticked is bound to no other yet, and asks the world that its port names.
+  let r = stack(Texts.Cursor)
+  r.rest = Plans.text(p = &p, at = one.source)
+  let named = Views.blank(of = id)
+      and Texts.follows(r = &r, start = Identities.family(of = &w.identity))
+      and Texts.follows(r = &r, start = ".")
+  if length(record) < 9 or not (named or Views.equal(a = id, b = w.id)) { return 0 }
+  let asked = load(u64, record)
+  let open: u64 = if record[Plans.waits_at] != 0 then 1 else 0
+  var decided: u64 = 0
+  let i = answer_of(w = &w, p = &p, ask = &one) else { return 0 }
+  let to = &w.generations[0]
+  let answer = &claim(&[Kit], kit(g = &to), 1)[0].plan.answers[i] else { return 0 }
+  if let row = Plans.row_of(answer = &answer, state = arena(g = &to), world = x.id) {
+    let rest = arena(g = &to)[Plans.row_at(answer = &answer, row = row)..] else { return 0 }
+    let head = rest[0..Plans.row_head] else { return 0 }
+    decided = load(u64, head[Plans.decided_at..])
+  }
+  if decided < sat(asked - open) { return 1 }
+  return if decided > asked then -1 else 0
+}
+
+// Compares the saves of all worlds that ask each other, once each world of the boot is prepared or has failed. Saves are
+// published one at a time, so a crash can leave the save of one world behind another's. The world that is ahead goes back
+// to its older save, which is of the same instant as the other's. Lets the worlds tick when nothing is left to go back.
+fn agree(host: Host, node: &State) {
+  for i in 0..worlds_most {
+    let w = &node.worlds[i]
+    if w.state == .preparing and w.candidate.state != .ready and w.until == 0 { return }
+  }
+  for i in 0..worlds_most {
+    let x = &node.worlds[i]
+    if x.state != .preparing or x.candidate.state != .ready { continue }
+    let asks = claim(&[Kit], kit(g = &x.generations[0]), 1)[0].plan.asks
+    for k in 0..length(asks) bound 65535 {
+      for j in 0..worlds_most {
+        let w = &node.worlds[j]
+        if w.state != .preparing or w.candidate.state != .ready { continue }
+        let ahead = agree_on(x = &x, ask = wrap(u32(k)), w = &w)
+        if ahead == 0 { continue }
+        let back = if ahead > 0 then i else j
+        let to = &node.worlds[if ahead > 0 then j else i]
+        if go_back(host = host, node = &node, i = back, to = &to) { return }
+      }
+    }
+  }
+  node.agreed = 1
+  ring_ticks(host = host, node = &node)
+}
+
+// Discards the prepared save of world i, so that the worker prepares the one before it, or genesis before the first save.
+// Returns false if the world has gone back already or did not resume.
+fn go_back(host: Host, node: &State, i: u32 in 0..worlds_most, to: &World) -> bool {
+  let w = &node.worlds[i]
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 512])
+  if w.older != 0 or Views.blank(of = w.from) {
+    Texts.put(w = &line, text = "its save does not fit the save of world ")
+    Texts.put(w = &line, text = Identities.family(of = &to.identity))
+    Texts.put(
+      w = &line,
+      text = ", and it has no other that does; what the two did for each other since then can be doubled or lost",
+    )
+    log_world(host = host, w = &w, text = text_of(w = &line))
+    return false
+  }
+  Texts.put(w = &line, text = "checkpoint ")
+  Texts.put_hex(w = &line, bytes = w.from)
+  Texts.put(w = &line, text = " is newer than the save of world ")
+  Texts.put(w = &line, text = Identities.family(of = &to.identity))
+  let entry = &Boots.entries(boot = &Boots.Boot(Pools(address(pools)).boot))[i] else { return false }
+  Texts.put(
+    w = &line,
+    text = if Views.blank(of = entry.older) then "; it has no other and starts again from its beginning"
+        else "; it goes on from the one before, and what was played after that is lost",
+  )
+  log_world(host = host, w = &w, text = text_of(w = &line))
+  w.candidate.state = .none
+  w.scheduled = 0
+  w.older = 1
+  let lives = claim(&[Live], live(w = &w, node = &node), 1)
+  if length(lives[0].tape) != 0 {
+    host.release(object = address(lives[0].tape))
+    lives[0].tape = ""
+  }
+  release(host = host, node = &node, g = &w.generations[0])
+  drop_ring(host = host, node = &node, r = &w.rings[0])
+  ring_worker(host = host, node = &node)
+  return true
 }
 
 // Exported thread entry points. Order after run is load-bearing: begin() computes ordinals as run_ordinal + 1..=5.
@@ -2409,6 +2529,7 @@ export fn worker(host: Host, node: &State, argument: u64) -> u32 {
     for i in 0..worlds_most { collect(host = host, node = &node, w = &node.worlds[i]) }
     if follows() { for i in 0..worlds_most { follow(host = host, node = &node, i = i) } }
     for i in 0..worlds_most { admit(host = host, node = &node, w = &node.worlds[i], i = i) }
+    if node.agreed == 0 { agree(host = host, node = &node) }
     if node.control != .run { break }
     var pause = if follows() then u64(20000000) else never
     for i in 0..worlds_most {
@@ -2506,7 +2627,13 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
     let rung = add(u32, address(node.saver.bell), 0)
     let word = address(node.saver.word)
     if add(u32, word, 0) == 1 {
-      store_copy(host = host, copy = &node.saver, w = &node.worlds[node.saver.world])
+      for i in 0..worlds_most {
+        // Publishing the copy before this one left 2 here. A cancelled word stays 0 and ends the others too.
+        if swap_if(u32, at = word, expected = 2, value = 1) == 2 { host.wake(word = word, count = 1) }
+        if add(u32, word, 0) == 0 { break }
+        let copy = &node.saver.copies[i]
+        if copy.count != 0 { store_copy(host = host, copy = &copy, word = word, w = &node.worlds[i]) }
+      }
       let was = exchange(u32, word, 0)
       host.wake(word = word, count = 1)
       ring_ticks(host = host, node = &node)

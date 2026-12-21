@@ -180,7 +180,9 @@ public static partial class LocalPlayer {
             var end = Last(root, now, world.World);
             // The worlds take their first ticks together, so a slower one ends on the last instant it shares with that count.
             var passed = (ulong)((UInt128)(ticks - 1) * world.Plan.Rate / fastest) + 1;
-            if (end == null || end.Tick != checked((saved[world.World]?.Tick ?? 0) + passed) || end.Plan != world.Plan.Hash)
+            // The record names the save that this run went on from, which is an older one if the node could not use the newest.
+            var from = now.Worlds.Single(w => w.Of.Family == world.World).Older;
+            if (end == null || end.Tick != checked((from == default ? 0 : Checkpoint.Decode(Save(root, from)).Tick) + passed) || end.Plan != world.Plan.Hash)
                 throw new IOException($"Could not verify a checkpoint of `{world.World}` at the requested tick with the expected plan");
             var arena = PlaySnapshot.Arena(end, Save(root, end.Snapshot));
             Require.That(StateHash.Compute(end.Of.World, end.Tick, world.Plan.SimPlan, arena) == end.State, "NOD17", "Saved state digest does not match checkpoint");

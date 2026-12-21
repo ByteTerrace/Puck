@@ -172,8 +172,9 @@ previous process's final save reaches the boot record.
 Attempt a device save once a minute. Capture between ticks. Saves leave recording hashes
 unchanged. Replays get no periodic saves.
 
-- One copy at a time and no queue. A failed save is lost, play goes on, and it is said once until one succeeds (`REL35`, `REL23`).
-- A quit drops a save whose record is not yet being written, waits for one whose is, and then makes its own checkpoint.
+- Copy every world at one instant, and then save the copies one after another. No copy waits in a queue. A failed save is lost, play goes on, and it is said once until one succeeds (`REL35`, `REL23`).
+- A quit drops the copies whose record is not yet being written, waits for one whose is, and then makes its own checkpoints.
+- A kill between two of these saves leaves worlds of different instants. The node finds that on [resume](input.md#4-lease-and-checkpoint).
 - An arena with no room in the saves pool is saved only at a clean exit (`BUD04`). Other worlds are saved as usual.
 
 Remove only saves of this process, and only once two newer checkpoints continue them and the synced record no longer
@@ -186,7 +187,7 @@ On clean exit the node stores a snapshot and checkpoint for each ticked device w
 | Resumed from | newer, older, aside |
 |---|---|
 | newer | new, newer, aside |
-| older, the newer being refused at this boot | new, older, newer |
+| older, or genesis before the first save, the newer being refused at this boot | new, older, newer |
 | older, arriving again at the damaged newer | unchanged: storing it mended it |
 | genesis, all three zero | new |
 | anything else | unchanged (`REL34`), with the new checkpoint only in the store |
