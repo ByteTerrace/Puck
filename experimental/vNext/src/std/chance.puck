@@ -8,12 +8,13 @@
 ///     tick { die = Chance.below(draw = next(luck), n = 6) + 1 }
 module Chance
 
-// Philox4x32-10 (Salmon, Moraes, Dror and Shaw, "Parallel Random Numbers: As Easy as 1, 2, 3", SC11): the round
-// multipliers and the Weyl steps of the key, as in Random123's philox.h.
-const m0: u64 = 0xD2511F53
-const m1: u64 = 0xCD9E8D57
-const w0: u32 = 0x9E3779B9
-const w1: u32 = 0xBB67AE85
+// Philox4x32-10 from "Parallel Random Numbers: As Easy as 1, 2, 3" (Salmon, Moraes, Dror and Shaw, SC11). The four
+// constants are part of the algorithm: another value would give other random numbers. They are written as in the
+// authors' `philox.h`, so that they can be compared.
+const multiplier_x: u64 = 0xD2511F53
+const multiplier_z: u64 = 0xCD9E8D57
+const golden_ratio: u32 = 0x9E3779B9     // 2^32 times the fraction of the golden ratio. Added to `key.x` each round.
+const root_of_three: u32 = 0xBB67AE85    // 2^32 times the fraction of the square root of 3. Added to `key.y` each round.
 
 /// Returns the four words of Philox4x32-10 for `counter` under `key`. A random draw takes one word from a Philox4x32-10
 /// block (`spec/arithmetic.md` §4).
@@ -21,12 +22,18 @@ export fn philox(counter: u32x4, key: u32x2) -> u32x4 {
   var c = counter
   var k = key
   for round in 0..10 {
-    if round > 0 { k = (wrap(k.x + w0), wrap(k.y + w1)) }
-    let p0 = c.x * m0
-    let p1 = c.z * m1
+    if round > 0 { k = (wrap(k.x + golden_ratio), wrap(k.y + root_of_three)) }
+    let p0 = c.x * multiplier_x
+    let p1 = c.z * multiplier_z
     c = (u32(p1 >> 32) ^ c.y ^ k.x, wrap(p1), u32(p0 >> 32) ^ c.w ^ k.y, wrap(p0))
   }
   return c
+}
+
+// The two irrational numbers, worked out.
+example {
+  golden_ratio == (isqrt(5u128 << 64) - (1 << 32)) / 2
+  root_of_three == isqrt(3u128 << 64) - (1 << 32)
 }
 
 // Random123's known answers (tests/kat_vectors), the zero counter first.
@@ -102,19 +109,9 @@ example {
   chance(draw = 0xFFFFFFFF, p = 1)
 }
 
-// Axis salts: 2^32 / phi (computed from Fibonacci ratios) and an xxHash prime.
-fn golden() -> u32 {
-  var a: u128 = 1
-  var b: u128 = 1
-  for i in 0..80 {
-    let next = wrap(a + b)
-    a = b
-    b = next
-  }
-  return wrap((a << 32) / max(b, 1))
-}
-const y_salt: u32 = golden()
-const z_salt: u32 = 0x85EBCA77
+// Mixed into the seed so that equal coordinates on different axes hash differently.
+const y_salt: u32 = golden_ratio
+const z_salt: u32 = 0x85EBCA77           // the second prime of xxHash32
 
 /// Returns a deterministic `u32` hash for each 3D lattice point (`x`, `y`, `z`) and `seed`, in up to four lanes at
 /// once. For a seed that differs by world, take one `draw` from a timeless source.
