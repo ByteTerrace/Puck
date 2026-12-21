@@ -316,7 +316,7 @@ public sealed class Parser {
         var takes = new List<Opening>();
         if (Accept("takes")) {
             do {
-                Expect("fn");
+                Expect("call");
                 var called = Take(T.Func, "a behaviour, @name").Text[1..];
                 Expect("(");
                 var types = new List<PType>();
@@ -662,7 +662,7 @@ public sealed class Parser {
                 }
                 if (Accept("with")) {
                     do {
-                        Expect("fn");
+                        Expect("call");
                         with.Add(new Filler.Function(Take(T.Func, "a function, @name").Text[1..]));
                     } while (Accept(","));
                     (carried, shared) = (Listed("carried"), Listed("shared"));

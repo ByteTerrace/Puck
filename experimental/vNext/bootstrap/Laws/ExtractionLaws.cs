@@ -258,6 +258,9 @@ static class ExtractionLaws {
             var made = new Session { LetsPlant = Plant }.Compile([new Source("fixed.puck", $"raw module X\n{text}\n")], false);
             Assert.True(made.Succeeded == value is not null, $"seed {seed}: the rule {(value is null ? "refuses" : "accepts")} it, and the checker {(made.Succeeded ? "accepts" : "refuses")} it:\n{text}\n{string.Join('\n', made.All.Take(2))}");
             if (value is null) continue;
+            // A build kept on disk holds PIR as text.
+            var said = Pir.Printer.Print(made.Modules["X"].Pir!);
+            Assert.Equal(said, Pir.Printer.Print(Pir.Parser.Parse(said)), $"seed {seed}: the PIR read back from its text:\n{text}");
             using var native = Native.Load(Inliner.Run(made.Modules["X"].Pir!, ["f"]), ["f"]);
             for (long n = 0; n <= 9; n++) {
                 Assert.True(native.Call("f", [n]) == value(n), $"seed {seed}: at n = {n} it gives {native.Call("f", [n])}, the rule {value(n)}:\n{text}");
