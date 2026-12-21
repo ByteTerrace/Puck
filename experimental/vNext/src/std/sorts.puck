@@ -35,7 +35,7 @@ fn insert(keys: &[u64], ids: &[u32]) -> bool {
   var free: u64 = 0  // the free slot, where it goes unless the key to its left is greater
   var key = keys[0] else { return true }
   var id = ids[0] else { return true }
-  for _ in 0..n * 3 bound 4294967295 {
+  for _ in 0..n * 3 {
     if free > 0 {
       let left = keys[free - 1] else { return false }
       if left > key {
@@ -95,7 +95,7 @@ fn deciding(keys: [u64]) -> u64 {
   var one = differ
   var two = differ
   var three = differ
-  for i in 0..(n + 3) / 4 bound 4294967295 {
+  for i in 0..(n + 3) / 4 {
     let at = min(i * 4, n - 4)  // re-read the last four elements if fewer than 4 remain
     let x = load(u64x4, keys[at..at + 4]) ^ first
     differ = differ | x
@@ -184,7 +184,7 @@ export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> b
     away = not away
   }
   if away {
-    for i in 0..n bound 4294967295 {
+    for i in 0..n {
       keys[i] = other[i]
       ids[i] = other_ids[i]
     }
@@ -256,7 +256,7 @@ export const most_ordered: u64 = 4096
 
 // Insertion sort. Equal elements never pass one another.
 fn settle(of: &[T], before: fn(a: T, b: T) -> bool) where T in any {
-  for i in 1..length(of) bound 4294967295 {
+  for i in 1..length(of) {
     let held = of[i]
     var free: u64 = i
     while free > 0 bound 4294967295 {
@@ -277,7 +277,7 @@ fn merged(of: [T], from: [u32], to: &[u32], width: u64 in 1.., before: fn(a: T, 
   var end: u64 = min(width, n)      // where the left run ends
   var right: u64 = end  // the next place of the right run
   var last: u64 = min(2 * width, n) else { return false }  // where the right run ends
-  for k in 0..n bound 4294967295 {
+  for k in 0..n {
     if at == end and right == last {
       at = last
       end = min(at + width, n) else { return false }
@@ -305,13 +305,13 @@ fn merged(of: [T], from: [u32], to: &[u32], width: u64 in 1.., before: fn(a: T, 
 // Moves each element to its place at once: the one that belongs at `k` lies at `from[k]`. A place that is done says so itself.
 fn placed(of: &[T], from: &[u32]) -> bool where T in any {
   let n = length(of)
-  for k in 0..n bound 4294967295 {
+  for k in 0..n {
     let start = from[k] else { return false }
     if start == k { continue }
     let held = of[k]
     var to: u64 = k
     // All these loops together take no more turns than there are elements.
-    for _ in 0..n bound 4294967295 {
+    for _ in 0..n {
       let next = from[to] else { return false }
       from[to] = to else { return false }
       if next == k { break }
@@ -333,7 +333,7 @@ export fn order_in(of: &[T], room: &[u32], before: fn(a: T, b: T) -> bool) -> bo
   }
   let here = &room[0..n] else { return false }
   let there = &room[n..n * 2] else { return false }
-  for i in 0..n bound 4294967295 { here[i] = i }
+  for i in 0..n { here[i] = i }
   var away = false
   for step in 0..32 {
     let width: u64 = 1 << step

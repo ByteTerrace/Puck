@@ -7,7 +7,7 @@ import Sorts
 import Wholes
 
 // One raw fixed64 step (2^-16).
-const step: fixed64 = 0.0000152587890625
+const step: fixed64 = from_raw(1)
 // Maximum cell width: squared raw distances within radius <= widest fit in u64 (at most 2^62).
 const widest = 32768
 
@@ -342,7 +342,7 @@ export fn query(
   let turned = ordinal / seen
   for k in 0..seen { begins[k] = turned % max(near[k].count, 1) }
   var written: u32 = 0
-  for looked in 0..budget bound 4294967295 {
+  for looked in 0..budget {
     if looked == available { break }
     var c = near[cursor]
     var done = taken[cursor]
@@ -752,7 +752,7 @@ fn runs(placed: [Placed], cells: [Cell]) -> bool {
     let run = cells[c]
     if run.start != at or run.count == 0 { return false }
     if c > 0 and not before(a = cells[c - 1].key, b = run.key) { return false }
-    for k in 0..u64(run.count) bound 4294967295 {
+    for k in 0..u64(run.count) {
       let p = placed[at + k] else { return false }
       if p.cell != run.key { return false }
     }

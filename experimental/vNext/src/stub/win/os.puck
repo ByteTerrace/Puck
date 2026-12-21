@@ -320,7 +320,7 @@ export fn remove_files(path: ptr, owned: ptr) {
   if path_units(text = name, to = pattern) == 0 { return }
   let search = FindFirstFileW(pattern = pattern, found = found)
   if u64(search) == 18446744073709551615 { return }
-  for i in 0..4294967295 bound 4294967295 {
+  for i in 0..4294967295 {
     if load(u32, found) & 0x10 == 0
         and narrow(text = found + 44, to = name + n + 1, room = 256) != 0
         and owned_file(at = owned, name = name + n + 1) {
@@ -433,7 +433,7 @@ export fn connect_tcp(ipv4: u32, port: u32, patience: &Patience) -> u64 {
 fn ready(s: u64, events: u16, patience: &Patience) -> bool {
   let one = stack(16)
   store(u64, one, s)
-  for slice in 0..4294967295 bound 4294967295 {
+  for slice in 0..4294967295 {
     if Quit(address(quitting)).asked != 0 or patience.left == 0 { return false }
     store(u16, one + 8, events)
     store(u16, one + 10, 0)

@@ -17,13 +17,13 @@ import Wholes
 // 1024 m apart per lane, so Minkowski difference points fit within 4096 m (2^28 raw steps) and edges within 2^29.
 const reach = 512
 const apart_most = 1024
-const point = 268435456  // 2^28
-const edge = 536870912  // 2^29
-const across = 576460752303423488  // 2^59, a cross product of edges
-const cut = 1099511627776  // 2^40, truncated direction bound
+const point = 1 << 28
+const edge = 2 * point
+const across = 1 << 59  // a cross product of edges
+const cut = 1 << 40  // truncated direction bound
 // Carry the nearest point 16 bits finer than a raw step to preserve direction accuracy for very small gaps.
-const fine_point = 17592186044416  // 2^44
-const fine_edge = 35184372088832  // 2^45
+const fine_point = 1 << 44
+const fine_edge = 2 * fine_point
 // Stop GJK or EPA once the upper and lower distance bounds agree within this many raw steps.
 const tolerance = 2
 // Maximum iterations for GJK/EPA and polytope capacity limits for EPA.
@@ -293,7 +293,7 @@ example {
 // Gallery model, not recorded: superellipsoids with exponents 2, 3, 4, and 8 (worlds/gallery/shapes.md:308) tested
 // against a 0.25 m sphere within 1 m.
 usual(at: fixed64x3 in -1..=1, e: u32 in 0..=3) {
-  let exponent = from_raw(i64(if e == 3 then 8 else e + 2) * 65536)
+  let exponent = fixed64(if e == 3 then 8 else e + 2)
   let still: unit64x4 = (0, 0, 0, 1)
   let shape = Supports.Superellipsoid(extent = (0.5, 0.25, 0.4), exponent = exponent, along = 0)
   gap(
