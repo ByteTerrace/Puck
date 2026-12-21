@@ -1,7 +1,7 @@
-# The calls of standard functions that this world makes, as recorded. Refresh every record with:
+# Recorded calls of standard functions made by this world. Refresh every record with:
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
-# A tuple with × is counted exactly; one with ~ is drawn from the other calls and stands for that many of them. ask and loop
-# lines say how often a question of the function's own code held and was asked, and how a loop turned, in the run itself.
+# Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
+# branch true/evaluated counts; `loop` lines record total loop iterations/entries, at relative source offsets.
 world stroll, code 66ac47df54992e62344d8f15808ddafff65bf37bad4a872c33bfc689ee28aaf3
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
@@ -87,8 +87,8 @@ Springs.upper 90.00 a tick, 54000 calls (a, b)
 by NodeHost, running the native node, 600 ticks
 Boots.entries 0.01 a tick, 3 calls (boot[88])
   1 × 3
-Boots.follow 4.02 a tick, 2409 calls (boot[92])
-  0 × 2409
+Boots.follow 4.01 a tick, 2408 calls (boot[92])
+  0 × 2408
 Boots.good 0.00 a tick, 1 calls (boot[0], boot[4], boot[8], boot[88], boot[92])
   4, 384, 1, 1, 0 × 1
   ask 0: 3 / 3
@@ -843,12 +843,12 @@ Wholes.align_down'u64 5.03 a tick, 3017 calls (x, to) written to
   415, 64 × 1201
   1327, 8 × 2
   1687, 8 × 2
-  2267961200864, 4096 × 2
+  2184208290016, 4096 × 2
   2327, 8 × 2
-  2267961163776, 4096 × 1
-  2268061499392, 4096 × 1
-  2268061504704, 4096 × 1
-  2268128608256, 4096 × 1
+  2184208252928, 4096 × 1
+  2184325365760, 4096 × 1
+  2184325371072, 4096 × 1
+  2184392474624, 4096 × 1
   37088, 4096 × 1
   41183, 4096 × 1
   8255, 4096 × 1
@@ -860,12 +860,12 @@ Wholes.align_up'u64 0.21 a tick, 123 calls (x, to) written to
   24, 8 × 2
   48, 8 × 2
   79, 8 × 2
-  2267961200864, 4096 × 1
-  2267961203236, 4096 × 1
-  2267961208636, 4096 × 1
-  2268061504704, 4096 × 1
-  2268061509492, 4096 × 1
-  2268128616448, 4096 × 1
+  2184208290016, 4096 × 1
+  2184208292388, 4096 × 1
+  2184208297788, 4096 × 1
+  2184325371072, 4096 × 1
+  2184325375860, 4096 × 1
+  2184392482816, 4096 × 1
   240, 8 × 1
   320, 8 × 1
   37088, 64 × 1

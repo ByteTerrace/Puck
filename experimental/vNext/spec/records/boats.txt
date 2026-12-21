@@ -1,7 +1,7 @@
-# The calls of standard functions that this world makes, as recorded. Refresh every record with:
+# Recorded calls of standard functions made by this world. Refresh every record with:
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
-# A tuple with × is counted exactly; one with ~ is drawn from the other calls and stands for that many of them. ask and loop
-# lines say how often a question of the function's own code held and was asked, and how a loop turned, in the run itself.
+# Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
+# branch true/evaluated counts; `loop` lines record total loop iterations/entries, at relative source offsets.
 world boats, code 2d0dbb06195b9b1701ba44b8ac23f863acb8ae46930dbc11e3681643c5225c6b
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
@@ -763,12 +763,12 @@ Wholes.align_down'u64 5.03 a tick, 3017 calls (x, to) written to
   127, 64 × 1201
   1007, 8 × 2
   1607, 8 × 2
-  2267923255520, 4096 × 2
+  2184170344672, 4096 × 2
   3247, 8 × 2
-  2267923218432, 4096 × 1
-  2268027944960, 4096 × 1
-  2268027949312, 4096 × 1
-  2268095053824, 4096 × 1
+  2184170307584, 4096 × 1
+  2184275034112, 4096 × 1
+  2184275038464, 4096 × 1
+  2184342142976, 4096 × 1
   37088, 4096 × 1
   41183, 4096 × 1
   8255, 4096 × 1
@@ -780,12 +780,12 @@ Wholes.align_up'u64 0.21 a tick, 123 calls (x, to) written to
   160, 8 × 2
   40, 8 × 2
   48, 8 × 2
-  2267923255520, 4096 × 1
-  2267923257692, 4096 × 1
-  2267923263652, 4096 × 1
-  2268027949312, 4096 × 1
-  2268027956260, 4096 × 1
-  2268095062016, 4096 × 1
+  2184170344672, 4096 × 1
+  2184170346844, 4096 × 1
+  2184170352804, 4096 × 1
+  2184275038464, 4096 × 1
+  2184275045412, 4096 × 1
+  2184342151168, 4096 × 1
   240, 8 × 1
   320, 8 × 1
   37088, 64 × 1
