@@ -1,5 +1,5 @@
-/// Updates the install record (`spec/release.md` §4 and §5) for trial launcher promotion and world checkpoints. Raw
-/// module because save state and atomic handshake words are shared across threads.
+/// Updates the install record (`spec/release.md` §4 and §5) for trial launcher promotion and world checkpoints. This
+/// module is raw because save state and atomic handshake words are shared across threads.
 raw module Saves
 import Os
 import Boots
@@ -14,12 +14,12 @@ import Views
 /// Outcome of a checkpoint or save publication attempt.
 export enum Kept: u32 {
   kept = 0
-  refused = 1          /// no install record exists, or writing the store or record failed
+  refused = 1          /// no install record exists, writing failed, or retries exhausted
   unknown = 2          /// the install record has no entry for this world (for example, a replay)
   elsewhere = 3        /// the record points to a checkpoint this run did not resume from; that entry is unchanged
   changed = 4          /// another process replaced the install record concurrently
   unwanted = 5         /// the node withdrew the save request before publication
-  unsure = 6           /// the disk flush outcome could not be confirmed
+  unsure = 6           /// the write or sync outcome could not be confirmed
 }
 
 // Pending trial promotion state: none, owned by the promoter thread, or handed to settle at shutdown.
@@ -51,7 +51,7 @@ struct Save {
   world: [u8; 32] name: [u8; 32] snapshot: [u8; 32]
 }
 
-// At least three slots per active world: one in flight plus the two retained in the record.
+// Total tracked save slots fitting in the 4,096-byte buffer; extras stay in the store.
 const most_saves: u64 = 32
 
 /// Sets the local store root directory path used for saves and install record updates.
@@ -76,7 +76,7 @@ export fn ready() {
   if s.trial == 0 or s.ready != 0 { return }
   s.ready = 1
   exchange(u32, address(s.promotion), u32(Promotion.promoter))
-  let _ = Os.thread(start = address(promoter), given = address(state), stack = 262144)      // promote holds three Records.Record values (88 KiB).
+  let _ = Os.thread(start = address(promoter), given = address(state), stack = 262144)      // Call chain holds three Records.Record values (~85 KiB).
 }
 
 // Retries promotion under the record lock with exponential backoff from 0.5 s to 8 s. Without it, the next launch would
@@ -219,7 +219,7 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
   let told = s.told != 0
   let new = stack(Save)
   Identities.world(of = &part.identity, out = new.world)
-  // Skip writing when the record would reject it; a failed write can still repair a missing object from an earlier save.
+  // Skip writing when the record would reject the checkpoint.
   var code = if Cas.can_save(root = s.root, id = new.world)
       then keep_checkpoint(world = new.world, from = from, name = new.world, how = .asked)
       else Kept.refused
@@ -395,7 +395,7 @@ fn is_whole(name: [u8; 32], world: [u8; 32]) -> bool {
 }
 
 /// Opens a local save or recording identified by `name` into `to` without querying the network. Call `Cas.drop` on
-/// `to.rest` when finished.
+/// the address of `to.rest` when finished.
 export fn open(name: [u8; 32], to: &Texts.Cursor) -> Cas.Result {
   return Cas.open_object(root = State(address(state)).root, folder = .saves, name = name, to = &to)
 }
