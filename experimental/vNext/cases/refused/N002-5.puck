@@ -1,0 +1,9 @@
+// edits mend it
+raw module Main
+foreign win64 "kernel32.dll" {
+}
+foreign win64 {
+  // says N002 suggestion
+  fn pointer(at: u32) -> u32
+}
+module Math

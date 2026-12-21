@@ -1,0 +1,5 @@
+// edits mend it
+module Main
+// says F002 placeholder
+enum Phase { idle busy from working retired gone }
+raw module Kinds

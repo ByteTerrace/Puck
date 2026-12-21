@@ -1,0 +1,14 @@
+// edits mend it
+module Lift
+input lever: Lever
+state {
+  height: fixed64 = 0
+}
+const stride: fixed64 = 0.01
+struct Pair { a: i32 b: i32 }
+tick {
+  let step = lever.dir.y * stride
+  // says T021 placeholder
+  let p = Pair(a = 1)
+  height = clamp(height + step, -1, 1)
+}

@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Hidden { x: u32 }
+// says T029 placeholder
+export fn f(v: [Hidden]) -> u64 { return length(v) }

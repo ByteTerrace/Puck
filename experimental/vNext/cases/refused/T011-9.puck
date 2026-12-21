@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Arr { a: [u8; 4] }
+// says T011 placeholder
+fn f() -> Arr? { return none }

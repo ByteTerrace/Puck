@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says N011 placeholder
+export fn f(all: [&[u8]]) { if length(all) > 0 { let to = all[0] if length(to) > 0 { to[0] = 1 } } }

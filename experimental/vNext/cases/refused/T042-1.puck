@@ -1,0 +1,10 @@
+// edits mend it
+module Lift
+state {
+  count: i32 = 0
+}
+random luck timeless
+tick {
+  // says T042 placeholder
+  count = i32(next_random(luck) >> 2)
+}

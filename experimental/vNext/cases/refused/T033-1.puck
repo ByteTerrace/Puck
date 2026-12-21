@@ -1,0 +1,8 @@
+// edits mend it
+module Doors
+script knock(at: u32 in 0..4) {
+}
+tick {
+  // says T033 fix
+  if not knock.running and knock.ticks_left == 0 { knock(2) }
+}

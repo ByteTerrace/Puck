@@ -1,0 +1,9 @@
+// Missing: a constant cannot hand a behaviour to the function that makes it.
+module Files
+fn set_of(that: fn(column: u32, row: u32) -> bool) -> u64 {
+  var bits: u64 = 0
+  for i in 0..64 { if that(column = i % 8, row = i / 8) { bits = bits | (1u64 << i) } }
+  return bits
+}
+// says T046 placeholder
+const file_a = set_of(that = (column, _) { column == 0 })

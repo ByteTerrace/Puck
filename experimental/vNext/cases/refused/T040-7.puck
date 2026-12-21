@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct B { v: fixed64xN } where N in 2..=3
+// says T040 placeholder
+export fn f(b: B) -> fixed64 { return 1 }

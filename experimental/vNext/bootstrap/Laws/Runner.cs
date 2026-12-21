@@ -150,10 +150,6 @@ public static class Runner {
     }
 
     public static async Task<int> Main(string[] args) {
-        if (args is ["--write-cases"]) {
-            FrontLaws.WriteCases();
-            return 0;
-        }
         if (args is ["--example", var name, var directory]) {
             return ExampleLaws.Machine(name, directory);
         }

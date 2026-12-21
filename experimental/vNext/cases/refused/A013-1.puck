@@ -1,0 +1,15 @@
+// edits mend it
+module Lifts
+random noise
+struct Car { floor: u32 = 0 hum: u32 = 0 }
+state {
+  cars: [Car; 2]
+  any: u32 = 0
+}
+script ride(car: &Car, to: u32 in 0..4) {
+  car.hum = next_random(noise)
+  // says A013 placeholder
+  let other = &cars[0]
+  wait 2 seconds
+  other.floor = 1
+}

@@ -1,0 +1,6 @@
+// Missing: a function over several types cannot be handed on by its name: write `by = (v) { more(v = v) }`.
+module Handed
+fn more(v: T) -> T where T in unsigned { return v }
+fn apply(v: u32, by: fn(v: u32) -> u32) -> u32 { return by(v = v) }
+// says T046 placeholder
+fn f() -> u32 { return apply(v = 2, by = more) }

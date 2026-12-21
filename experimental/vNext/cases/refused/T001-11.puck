@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+fn put(a: &[u8]) { }
+// says T001 placeholder
+fn f(a: &[u8 in 0..8]) { put(a = a) }

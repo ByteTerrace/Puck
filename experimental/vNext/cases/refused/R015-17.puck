@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R015 placeholder
+fn f() -> u8 in 0..10 { return u8(clamp(256)) }

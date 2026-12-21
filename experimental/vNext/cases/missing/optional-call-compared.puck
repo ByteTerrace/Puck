@@ -1,0 +1,8 @@
+// Missing: the result of a call that may be `none` cannot be compared with a value.
+module Primes
+fn previous(n: u32) -> u32? {
+  if n > 2 { return n - 1 }
+  return none
+}
+// says T032 placeholder
+example { previous(n = 3) == 2 }

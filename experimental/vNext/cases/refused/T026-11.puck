@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Box { view: [u8] }
+// says T026 suggestion
+fn f(r: &Box) -> u64 { var w = &r return length(w.view) }

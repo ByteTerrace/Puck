@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+fn pick(a: [u8], b: [u8], first: bool) -> [u8] { if first { return a } return b }
+// says E011 placeholder
+export fn f(data: [u8]) -> [u8] { return pick(a = data, b = stack([u8; 64]), first = false) }

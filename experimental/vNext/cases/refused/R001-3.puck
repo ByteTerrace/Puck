@@ -1,0 +1,6 @@
+// edits mend it
+raw module Wrong
+fn f(v: [u8; 256], x: u32 in 0..16, y: u32 in 0..16) -> u8 {
+  // says R001 placeholder
+  return if v[y * 16 + x] >= 4 then v[x * 16 + y] - 4 else 0
+}

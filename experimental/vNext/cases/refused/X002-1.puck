@@ -1,0 +1,7 @@
+// edits mend it
+module Main
+raw module Kinds
+cell box
+fn far() -> ptr { return address(box) }
+// says X002 placeholder
+example { far() == null }

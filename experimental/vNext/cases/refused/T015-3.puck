@@ -1,0 +1,4 @@
+// edits mend it
+module Lift
+// says T015 placeholder
+const stride: ptr = 0.01

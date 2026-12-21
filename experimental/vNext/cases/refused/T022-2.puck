@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+fn one() -> u32 { return 1 }
+// says T022 fix
+fn f() { one() }

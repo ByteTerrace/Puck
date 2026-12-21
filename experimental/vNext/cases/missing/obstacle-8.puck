@@ -1,0 +1,6 @@
+// Missing: Bitwise `|` widens disjoint shifted fields (`R015`). (design/primitives, obstacle 8)
+module Obstacle
+fn pack(y: u64 in 0..=3, z: u64 in 0..=3) -> u64 in 0..=(3 << 4) + 3 {
+  // says R015 placeholder
+  return (y << 4) | z  // R015
+}

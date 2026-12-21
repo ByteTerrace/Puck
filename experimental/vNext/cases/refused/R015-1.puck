@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+fn t(i: i32 in 0..2) -> i32 { return i }
+// says R015 placeholder
+fn f(n: u32 in 0..9) -> i32 { return t(i = n) }

@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+fn run(do: fn(i: u32) -> u32) -> u32 { return do(i = 1) }
+// says T036 placeholder
+fn f() -> u32 { var x: u32 = 0 return x + run(do = (i) { x = i i }) }

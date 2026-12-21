@@ -1,83 +1,67 @@
 # What is missing
 
-## Writing a world
+What the language lacks and a program can show is a case in [cases/missing](../cases/missing): each file there says what
+is missing and what the check says of it today, and fails the day it is mended. What stands here no case shows: a check
+does not say it, as it is the work of a tool, of the running node or of the machine code; no form for it exists to write;
+or no case has been written for it yet.
 
-- After `wait 2147483648`, `shown(rest.ticks_left)` selects `0` on that tick. The difference overflows `i32`.
+## Without a form to write
+
 - `wait 2 seconds` cannot use a fighter’s own clock, `fighter.time`.
-- `script ride(car: &Car)` cannot run on optional elements of `[Car?; 4]` (`T026`).
-- In a fixed array, `cars[0].ride()` cannot start `cars[1].ride()` (`E016`).
-- Another module needs an exported function to start `M.go()`.
-- `let (floor, open) = cars[0]` counts the hidden script member (`T004`).
-- Adding `mark: u8 = 3` to a `Letter` saved across `wait 1 seconds` invalidates the unchanged wait (`LAY07`).
-- `puckc rename M.go pause` misses `own.go()` and refuses the edit.
-- `puckc why` cannot resolve `flock[leader.id].at`. If `leader.id` gives `0:1`, ask about `flock[0:1].at`.
-- For two populations, `a = b` prints `[u32; ..=1]` twice without explaining why the assignment fails.
-- `units: [Unit; ..=8]` cannot be local, and in a struct its members cannot have scripts (`T048`).
-- A world cannot return the new member’s `flock.Id` in a [crossing](../spec/input.md#handing-a-thing-over) reply (`T048`).
-- A release requires `migrate` to widen `low: i16` to `i32` under `low <= high` (`LAY08`).
-- `state = State(row = [1, 2])` cannot initialize an array from a list.
-- `c = Camp()` limits each member’s initial list to 256 elements.
-- Ticks reject `stack(State)` and `stack(Board)`. Try moves on `stack([Board; 1])`.
-- Simultaneous claims on `gem.owner` need separate decision and update loops. `for i in 0..2 at once` fails.
-- `compute(2, 2)` needs a flat grid such as `compute(4)` with `i % 2` and `i / 2`.
-- A tick cannot read `grid[0]` from a compute pass.
-- `E007` says `latest(x - y)` accepts matching `fixed64` fields, but the call fails. Use `latest(x) - latest(y)`.
-
-## Writing a library
-
-- `const file_a = set_of(that = (column, _) { column == 0 })` cannot hand over a behaviour (`T046`).
-- `previous_prime(n = 3) == 2` cannot compare an optional with a value (`T032`).
-- `any`, `all`, `sum`, `min` and `max` cannot take a view, so each needs a loop.
-- The `else` of `Span(low = a, high = b)` lacks the fact `b < a`.
-- Writing `w.to[w.used] = b` through a byte view loses the bound for `w.used += 1`, even for a `u32` counter.
-- After `let q = stack([Span; 1])`, `q[0].low = 4` needs proof even with `high = 5` by default.
-- `where a <= b` excludes integers of 128 and 256 bits, so it fails with `where T in integer`.
-- `return ~0u64 - 1` needs proof (`R001`), as if `~0u64` could be any number.
-- With `const big: [u256; 4]`, `total(v = big)` cannot take the table as a view (`T011`), as with a table of structs.
-- A function over `TxN` with `N in 1..=4` does not take a single `u256`.
-- `floor(x * x * x * x)` into an `i256` has to fit `i128` first (`R007`).
-- `where y * width + x < length(map)` requires a constant multiplier.
 - There is no fact `apart(a, b)` for disjoint views.
-- Facts cannot read elements to check an inverse index such as `cell_of[unit_at[c]] == c`.
-- `return test(do = (i) { x = i i > 0 })` fails even when nothing reads `x` later. Bind the result first.
 - A behaviour cannot specify a call limit, so `sum += i` needs its own bound.
 - `by: fn(v: u32) -> u32` cannot require `v > 0`.
-- For generic `more`, replace `by = more` with `by = (v) { more(v = v) }`.
-- Positional `at(3, (i) { ... })` fails. Pass a named function.
-- A behaviour cannot take `row: [u32]`. Pass an index.
-- A block cannot exit with `if i == 3 { return }`.
-- A struct cannot bundle rules such as `at: fn(i: u32) -> u8`.
-- `where T in any` excludes structs with arrays. A rule cannot take `&T` to inspect them in place.
-- An open function cannot allocate `stack([T; 1])` or keep a local `var x: T?`.
-- `Pair(T, U)` cannot leave both types open.
-- Types cannot take ranges as in `Queue(u8 in 0..4)`.
-- `Queue(T, 32)` cannot take a capacity alongside `T`.
-- `const n: u32 = same(x = 1u32)` cannot call a function over `any` directly.
-- For `N in 2..=3`, `if N == 3 { return v.z }` fails for two lanes.
-- A result cannot have type `Tx(N + 1)`.
-- Even bounded recursion like `parse(i = i - 1)` needs an explicit stack.
-- Views cannot grow with `items.add(x)`.
-- `Lists.first(of = keywords, ...)` cannot take a table of structs as a view (`T011`): write the loop.
+- A function that only reads its module's state cannot say so: there is `own: &State` and no `own: State`. So each call
+  through an input counts as one that may remove members there: `for u in force.units { force.strength() u.hp }` is `E014`
+  if a unit holds arrays.
+- Members by owner and kind without a look at all of them. `count(of = soldiers, which = (s) { s.side == side })` costs
+  what all the living cost, each time.
+- All decide on one state, then it is applied: written as two loops. Nothing says that the first writes only what it decides.
+- An array with an element for each variant: `fallen[u8(s.side)]` needs a numbered enum.
+- The name that a receiver gave, back in the answer of a question.
+
+## No case yet
+
+- `c = Camp()` limits each member’s initial list to 256 elements.
+- A population in a struct with a type left open.
 - A table of texts that a module exports says its type: `export const keywords: [Keyword] = [...]`.
-- Functions cannot take `&local` for a local struct or `&bool` for a flag.
-- Passing a local slice `tmp[0..4]` beside `&out` can fail with `E011` even for a read-only use.
-- `g(s = s[i..] else "")` needs a separate binding.
-- `match` rejects numbers and text, including `'('` and `"tick"`.
-- `let t: i64 = max(a * b * a, c) else { ... }` is refused past 128 bits (`R001`), while `a * b * a else { ... }` is not. The same holds for `min` and `if`.
-- Discarding a function result requires `let _ = slip(...)`.
 
-## Compiling and running
+## Plans, saves and releases
 
-- `twice(do = (i) { n = random_at(sea, i) })` passes even if `twice` supplies `1` twice.
+These need a plan before the edit, or a release, which a check of one program has not.
+
+- Adding `mark: u8 = 3` to a `Letter` saved across `wait 1 seconds` invalidates the unchanged wait (`LAY07`).
+- A release requires `migrate` to widen `low: i16` to `i32` under `low <= high` (`LAY08`).
+- A world cannot return the new member’s `flock.Id` in a [crossing](../spec/input.md#handing-a-thing-over) reply (`T048`).
+
+## Tools
+
+- `puckc rename M.go pause` misses `own.go()` and refuses the edit.
+- `puckc why` cannot resolve `flock[leader.id].at`. If `leader.id` gives `0:1`, ask about `flock[0:1].at`.
 - `puckc plant . --only go` skips `script go()` even when a tick example runs it.
-- `size(Pair(T))` reports an extra `N001` after `T049`.
 - `puckc ask Sorts.sort` estimates zero. `puckc ask Queues.push --code` shows only `ret`. Neither shows a specialization.
 - `puckc ask Flocks.step --code --upper` uses [baseline code](../bootstrap/Compiler/Products/CodeListing.cs) to estimate calls into other modules.
-- [Night Shift’s longest tick estimate](../spec/prices.txt) exceeds an hour even with `kept = 8` in `Moths.steer`.
-- `Flocks.step` fills a temporary `found` buffer via `SpatialGrid.query`. `nearest` accepts a block.
+- `property(of: flock)` draws at most 39 places, so nothing that hangs on the 64 of a word is found by it.
+- `property(camp: &Camp)` draws no camp with an army.
+- The formatter breaks a long range of a result before it breaks the parameters.
+- Passing a local slice `tmp[0..4]` beside `&out` has failed with `E011` even for a read-only use; no small program shows it now.
+
+## The running node
+
+- After `wait 2147483648`, `shown(rest.ticks_left)` selects `0` on that tick. The difference overflows `i32`.
+- In a pass, `shown(flock[shown(leader)])`.
+- What a population costs beside its loops follows the room for it, not the living: the hash of the state after each
+  tick, and the copy for the screen if a pass shows it.
+- `Meadow` asks with one question for each place. If its sheep could die while a question waits, the answer would meet
+  who came after: the name has to be kept beside the question.
 - A [fault in the first iteration](../src/stub/team.puck) of a split loop stops all worlds in the process.
 - Independent module instances such as two consoles tick in sequence.
 - With `cars: [Car; 4096]`, every tick checks all 4,096 scripts even if only one runs.
+
+## Machine code and its time
+
+- [Night Shift’s longest tick estimate](../spec/prices.txt) exceeds an hour even with `kept = 8` in `Moths.steer`.
+- `Flocks.step` fills a temporary `found` buffer via `SpatialGrid.query`. `nearest` accepts a block.
 - Computing `fog[i]` with `for u in units` per cell stays on one core.
 - `for u in &units { u.x = wrap(u.x + 1) }` also stays on one core.
 - With two 65,536-element arrays, `dist[i + 256]` appears to overlap `next[i]` despite `i < 65280`.
@@ -92,4 +76,5 @@
 - On the upper target `(a & b) ^ c[0]` loads `c[0]` separately from `vpternlogq`.
 - `x ^ u64x4(18446744073709551615)` loads a constant from memory on both targets.
 - Squaring `u128(abs(x))` still uses a wide product even for `x: i64 in -1000..1000`.
-- The [Ryzen 9 5950X](../spec/vectors/cpuid.txt) gets the baseline expansion of `deposit` despite its fast `pdep`.
+- Editing one function of a module works out its large constant tables again: what the checker works out is kept in memory,
+  not in the build cache.

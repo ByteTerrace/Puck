@@ -1,0 +1,6 @@
+// Missing: a tick cannot read what a compute pass made.
+module Grid
+state { first: u32 = 0 }
+pass cells: compute(4) { kernel(i: element_index) -> u32 { u32(i) * 2 } }
+// says N001 placeholder
+tick { first = cells[0] }

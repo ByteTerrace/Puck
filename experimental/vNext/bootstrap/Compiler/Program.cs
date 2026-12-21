@@ -28,13 +28,14 @@ public static class Program {
                                                   --against finds the first difference in that field through tick n.
                                                   Without a field, tell why the world stopped: the tick that failed, its line
                                                   and the values there.
-        puckc check <path>... [--fix] [--json] [--each]
+        puckc check <path>... [--fix] [--json] [--each] [--say]
                                                   Check sources and run examples and `property` tests. --fix applies
                                                   edits marked as fixes in place, even if errors remain.
                                                   --json prints diagnostics as JSON Lines and omits file update notices.
                                                   A file with `// says` comments is a case: it passes when the check says
                                                   what it says, and --fix leaves it. --each checks each file under the
                                                   paths as a program of its own.
+                                                  --say writes into each file what the check says of it.
         puckc plant <path>... [--only <function>] [--all]
                                                   Plant simple mistakes in the functions that `property` and `example` reach, one at a time, and tell
                                                   which ones no block notices, each with an input that shows it. Exits with 1 if there are any.
@@ -134,6 +135,7 @@ public static class Program {
         string? only = null;
         var runs = Times.Runs;
         var each = false;
+        var say = false;
         var (fresh, frames, headless, dice, listing, upper, weave, low) = (false, false, false, (string?)null, false, false, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
@@ -190,6 +192,7 @@ public static class Program {
                 case "--runs" when args[0] == "times" && i + 1 < args.Length: runs = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
                 case "--json" when args[0] == "check": json = true; break;
                 case "--each" when args[0] == "check": each = true; break;
+                case "--say" when args[0] == "check": say = true; break;
                 case "--only" when args[0] == "plant" && i + 1 < args.Length: only = args[++i]; break;
                 case "--all" when args[0] == "plant": weave = true; break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
@@ -265,6 +268,10 @@ public static class Program {
         var shelf = Shelf.Of(output);
         try {
             if (args[0] == "plant") return Plant(paths, only, weave);
+            if (args[0] == "check" && say) {
+                foreach (var file in Cases.SayEach(paths)) Console.WriteLine($"wrote what the check says into {file}");
+                return 0;
+            }
             if (args[0] == "check" && each) return Each(paths);
             if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, cores, headless || ticks != 0, frames, low, shelf);
             if (args[0] == "ask" && listing) {

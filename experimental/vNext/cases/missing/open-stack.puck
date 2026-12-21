@@ -1,0 +1,8 @@
+// Missing: a function that leaves a type open cannot make `stack([T; 1])` or keep a local `var x: T?`.
+module Open
+fn keep(a: T) -> T where T in any {
+  // says T049 placeholder
+  let room = stack([T; 1])
+  room[0] = a
+  return room[0]
+}

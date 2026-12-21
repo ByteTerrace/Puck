@@ -1,0 +1,8 @@
+// Missing: Tuple/vector packing joins lane ranges (`R002`). (design/primitives, obstacle 5)
+module Obstacle
+struct Share { p: i64 in 0..=10 q: i64 in 1..=10 }
+fn f(at: Share) -> i64 {
+  let (p, q) = (at.p, at.q)
+  // says R002 placeholder
+  return p / q  // R002
+}

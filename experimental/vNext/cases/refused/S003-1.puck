@@ -1,0 +1,9 @@
+// edits mend it
+module Lift
+input lever: Lever
+// says S003 suggestion
+const if: fixed64 = 0.01
+tick {
+  // says N001 placeholder
+  let step = lever.dir.y * stride
+}

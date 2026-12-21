@@ -1,0 +1,10 @@
+// Missing: the members of a population inside a struct cannot have scripts.
+module Camps
+struct Unit { hp: u32 = 1 }
+// says T048 placeholder
+struct Camp { army: [Unit; ..=8] }
+state { camps: [Camp; 2] }
+script heal(unit: &Unit) {
+  wait 1
+  unit.hp = 2
+}

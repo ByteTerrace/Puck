@@ -1,0 +1,7 @@
+// edits mend it
+module Lift
+state {
+  height: fixed64 = 0
+  // says F002 placeholder
+  offset: fixed64 = 0.1 retired height
+}

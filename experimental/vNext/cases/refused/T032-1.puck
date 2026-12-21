@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says T032 suggestion
+fn f(v: [u8; 256], i: u32 in 0..256) -> u8 { return v[i] else 0 }

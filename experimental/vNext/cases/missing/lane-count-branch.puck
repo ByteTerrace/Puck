@@ -1,0 +1,7 @@
+// Missing: over `N in 2..=3`, `if N == 3 { return v.z }` is refused for two lanes.
+module Lanes
+fn last(v: fixed64xN) -> fixed64 where N in 2..=3 {
+  // says N010 placeholder
+  if N == 3 { return v.z }
+  return v.y
+}

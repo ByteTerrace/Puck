@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+enum Hidden { a }
+// says T029 placeholder
+export fn f() -> Hidden? { return none }

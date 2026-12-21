@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Unit { n: u32 }
+// says E014 placeholder
+fn f(v: &[Unit?; 2]) { if let u = &v[0] { v[1] = none u.n = 1 } }

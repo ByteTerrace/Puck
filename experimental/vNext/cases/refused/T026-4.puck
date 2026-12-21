@@ -1,0 +1,14 @@
+// edits mend it
+module Lifts
+struct Car { floor: u32 = 0 hum: u32 = 0 }
+state {
+  cars: [Car; 2]
+  any: u32 = 0
+}
+// says T026 placeholder
+script ride(car: &State, to: u32 in 0..4) {
+}
+tick {
+  // says N010 placeholder
+  if any == 1 { cars[1].ride(to = 2) }
+}

@@ -1,0 +1,6 @@
+// edits mend it
+interface System platform { fn start() node }
+// says E012 placeholder
+module Platform implements System
+export fn start() { }
+module Desk

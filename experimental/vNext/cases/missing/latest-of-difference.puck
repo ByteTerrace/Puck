@@ -1,0 +1,5 @@
+// Missing: `E007` says that `latest(x - y)` takes two `fixed64` fields, and the call is refused: write `latest(x) - latest(y)`.
+module Dots
+state { x: fixed64 = 1 y: fixed64 = 0 }
+// says E007 placeholder
+pass shade: compute(1) { kernel(i: element_index) -> u32 { u32(floor(latest(x - y))) } }

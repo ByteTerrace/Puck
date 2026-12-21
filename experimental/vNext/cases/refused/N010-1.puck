@@ -1,0 +1,8 @@
+// edits mend it
+module Doors
+script knock(at: u32 in 0..4) {
+}
+tick {
+  // says N010 placeholder
+  if not knock.running and knock.lefts == 0 { knock(at = 2) }
+}

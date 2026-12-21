@@ -1,0 +1,6 @@
+// edits mend it
+module Main
+raw module Kinds
+struct Inner { x: u32 }
+// says T029 placeholder
+export struct Wrap { inner: [Inner; 2] }

@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says T031 placeholder
+export fn f(v: [u8]) -> i32 { if length(v) < 8 { return 0 } return round(load(fixed64, v)) }

@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says T039 placeholder
+fn f(a: fixed64) -> fixed64 { let k = sqrt(max(1, 0)) return a * k }

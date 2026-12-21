@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+fn take(v: i32x2 in -4..4) { }
+// says R015 placeholder
+fn f(x: i64x2) { take(v = i32(clamp(x))) }

@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says T001 placeholder
+fn f(n: i32 in 0..=16777217) -> float32 { return n }

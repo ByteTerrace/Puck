@@ -1,0 +1,8 @@
+// edits mend it
+module Doors
+script knock(at: u32 in 0..4) {
+  // says A013 placeholder
+  for i in 0..u64(at) {
+    wait 2 seconds
+  }
+}

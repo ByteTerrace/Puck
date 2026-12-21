@@ -1,0 +1,4 @@
+// Missing: a behaviour cannot take a view such as `row: [u32]`: pass an index.
+module Handed
+// says T045 placeholder
+fn each(do: fn(row: [u32]) -> u32) -> u32 { return 0 }

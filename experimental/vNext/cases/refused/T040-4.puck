@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says T040 placeholder
+fn f(a: unsigned(T)) -> u32 where T in i32, u32 { return 1 }

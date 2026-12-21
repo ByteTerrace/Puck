@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R016 placeholder
+fn f(u: unit64, v: unit64, w: unit64, z: unit64, y: unit64) -> i64 { return floor(u * v * w * z * y * 0.01) }

@@ -1,0 +1,10 @@
+// edits mend it
+module Lift
+state {
+  height: fixed64 = 0
+  on: bool = false
+}
+tick {
+  // says T006 placeholder
+  height = clamp(height + on, -1, 1)
+}
