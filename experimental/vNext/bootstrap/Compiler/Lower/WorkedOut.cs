@@ -21,7 +21,7 @@ public sealed class WorkedOut {
     int folded;
 
     readonly Dictionary<string, Function> functions;
-    readonly Interpreter interpreter;
+    readonly Lazy<Interpreter> interpreter;
     /// <summary>Cached specialized versions keyed by callee name and constant arguments; <see langword="null"/> when specialization folds nothing.</summary>
     readonly Dictionary<string, Function?> versions = new(StringComparer.Ordinal);
     readonly List<Function> made = [];
@@ -29,7 +29,7 @@ public sealed class WorkedOut {
     WorkedOut(Module m, long patience) {
         this.patience = patience;
         functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
-        interpreter = new Interpreter(m, new byte[16]);
+        interpreter = new(() => new Interpreter(m, new byte[16]));
     }
 
     public static Module In(Module m) => In(m, Patience).Folded;
@@ -37,7 +37,14 @@ public sealed class WorkedOut {
     /// <summary>Folds with at most <paramref name="patience"/> steps per call (0 folds none) and counts the calls replaced by constants.</summary>
     public static (Module Folded, int Calls) In(Module m, long patience) {
         var all = new WorkedOut(m, patience);
-        var own = m.Functions.Select(f => new Body(all).Run(f)).ToArray();
+        var own = m.Functions.Select(f => {
+            var known = Bodies.Own.Of(f);
+            if (known.Unknowing) return f;
+            var body = new Body(all);
+            var run = body.Run(f);
+            known.Unknowing = !body.Asked;
+            return run;
+        }).ToArray();
         return (m with { Functions = own.Concat(all.made).ToArray() }, all.folded);
     }
 
@@ -63,9 +70,9 @@ public sealed class WorkedOut {
     }
 
     BigInteger[][]? Answer(Function f, BigInteger[][] args) {
-        interpreter.Steps = patience;
+        interpreter.Value.Steps = patience;
         try {
-            return interpreter.Call(f.Name, args);
+            return interpreter.Value.Call(f.Name, args);
         } catch (Exception e) when (e is Refusal or InvalidOperationException) {
             return null;
         }
@@ -77,6 +84,8 @@ public sealed class WorkedOut {
         readonly Dictionary<string, BigInteger[]> known = new(StringComparer.Ordinal);
         /// <summary>Number of calls folded or specialized while rewriting this function body.</summary>
         public int Count { get; private set; }
+        /// <summary>Whether a call has an argument that is a constant.</summary>
+        public bool Asked { get; private set; }
 
         public Function Run(Function f) => Region(f.Body) is var body && Count == 0 ? f : f with { Body = body };
 
@@ -89,8 +98,10 @@ public sealed class WorkedOut {
                 foreach (var (v, value) in i.Defines.Zip(values)) {
                     known[v.Name] = value;
                 }
-            } else if (i is Call call && owner.functions.TryGetValue(call.Callee, out var f) && call.Args.Count > 0 && Effect.Sim.HasFlag(f.Effect)) {
+            } else if (i is Call call && call.Args.Count > 0) {
                 BigInteger[]?[] given = [.. call.Args.Select(a => known.GetValueOrDefault(a.Name))];
+                Asked |= given.Any(g => g is not null);
+                if (!owner.functions.TryGetValue(call.Callee, out var f) || !Effect.Sim.HasFlag(f.Effect)) return [i];
                 if (given.All(g => g is not null)) {
                     if (f.Results.All(Counts) && owner.Answer(f, given!) is { } answer) {
                         Count++;

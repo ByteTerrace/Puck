@@ -20,7 +20,7 @@ public sealed class Pieces {
     public const int Rounds = 8;
     readonly Dictionary<string, OfModule> bodies = new(StringComparer.Ordinal);
     int round;
-    readonly Dictionary<Digest, Inlining> inlined = [];
+    readonly Dictionary<(string Module, Digest Text), Inlining> inlined = [];
     readonly Dictionary<Digest, (FunctionCode Code, int[] Marks)> emitted = [];
     readonly Lock gate = new();
     /// <summary>Counts of bodies checked, inlined, and emitted fresh vs. reused from cache since session creation.</summary>
@@ -44,15 +44,15 @@ public sealed class Pieces {
     public sealed record Inlining((Function Function, int Size, bool Leaf) Result, Digest Digest, bool KeptSelf, IReadOnlyList<Asked> Asked);
 
     /// <summary>Returns the inliner cache key for a function (module name and own PIR); callees are revalidated on hit (<see cref="Asked"/>).</summary>
-    internal static Digest InlineKey(string module, Function f) => Bodies.Hash($"puck.inline.v2\n{module}\n{Bodies.Own.Of(f).Text}");
+    internal static (string Module, Digest Text) InlineKey(string module, Function f) => (module, Bodies.Own.Of(f).Text);
 
-    internal Inlining? Inline(Digest key) {
+    internal Inlining? Inline((string Module, Digest Text) key) {
         lock (gate) {
             return inlined.TryGetValue(key, out var hit) ? hit : null;
         }
     }
 
-    internal void Inline(Digest key, Inlining made, bool fresh) {
+    internal void Inline((string Module, Digest Text) key, Inlining made, bool fresh) {
         lock (gate) {
             if (fresh) {
                 if (inlined.Count >= Most) inlined.Clear();

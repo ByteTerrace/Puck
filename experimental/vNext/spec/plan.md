@@ -137,12 +137,15 @@ imported module as it is linked, are worked out once for each object, which neve
 `serve` and `run` publish the first build before anything else, from the products that an earlier process kept. Then a second
 session builds the same sources from nothing at low priority, and the next edit takes over its products and pieces.
 
+Modules are checked and lowered in the order of their imports. The machine code, image and shaders of each are made
+[beside](../bootstrap/Compiler/Products/Build.cs) the checks of those that follow, which read none of them, and the functions of a module side by side.
+
 A module's checked bodies are dropped once its last 8 builds did not take them. A session keeps at most 32,768 of each
 other piece, then drops that kind.
 
 | Law | What it holds |
 |---|---|
-| [`build/one-function`](../bootstrap/Laws/PiecesLaws.cs) | After each of a row of edits in one session, every message, key and image is what a build from nothing gives. The session begins with the pieces of another one. Four plants must each fail it: inlining replayed without call counts, an emission key without table values, the key of a checked body without what its names mean, and comments kept whatever the imports offer |
+| [`build/one-function`](../bootstrap/Laws/PiecesLaws.cs) | After each of a row of edits in one session, every message, key and image is what a build from nothing gives that generates code in order. The session begins with the pieces of another one. Four plants must each fail it: inlining replayed without call counts, an emission key without table values, the key of a checked body without what its names mean, and comments kept whatever the imports offer |
 | [`front/one-declaration`](../bootstrap/Laws/PiecesLaws.cs) | With each body of std and the worlds touched, each declaration removed and each declared number raised in turn, the check says and makes what a check from nothing does |
 
 ## 2. The plan's bytes

@@ -43,6 +43,8 @@ public sealed class Session(Shelf? shelf = null) {
     public int FactsPlant { get; init; }
     /// <summary>Test-only: receives each check that could reuse cached bodies, with its messages and the same check made from nothing.</summary>
     public Action<ModuleSymbol, IReadOnlyList<Diagnostic>, Func<(ModuleSymbol Module, IReadOnlyList<Diagnostic> Said)>>? Rechecks { get; init; }
+    /// <summary>Test-only: generates the code of each module before the next one is checked, and not beside it.</summary>
+    public bool InOrder { get; init; }
     /// <summary>Test-only: emits a preceding statement before each formula operand (matching lowering) to verify values stay preserved.</summary>
     public bool Scattered { get; init; }
 
@@ -95,12 +97,13 @@ public sealed class Session(Shelf? shelf = null) {
     public bool Cuts { get; init; }
 
     /// <summary>Checks draft sources without requiring a previous layout for authored <c>migrate</c> blocks.</summary>
-    public Compiled Check(IReadOnlyList<Source> sources) => Compile(sources, false, null, true);
+    public Compiled Check(IReadOnlyList<Source> sources) => Compile(sources, false, null, true, !InOrder);
 
     /// <summary>Compiles <paramref name="sources"/>, and composes world/node plans when <paramref name="compose"/> is true without accepting them.</summary>
-    public Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages = null) => Compile(sources, compose, stages, false);
+    public Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages = null) => Compile(sources, compose, stages, false, !InOrder);
 
-    Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages, bool checking) {
+    /// <param name="beside">Whether modules generate their code beside the checks of those that follow.</param>
+    Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages, bool checking, bool beside) {
         Formula.Asked.Value = Pieces;
         Checker.LetsPlant.Value = LetsPlant;
         Checker.Binds.Value = Binds;
@@ -175,6 +178,7 @@ public sealed class Session(Shelf? shelf = null) {
         var products = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
         var faces = modules.Keys.ToDictionary(n => n, _ => (ModuleInterface?)null, StringComparer.Ordinal);
         var rebuilt = new List<string>();
+        var changes = new List<Change>();
         string[] names = [.. modules.Keys, .. interfaces.Keys, .. Programs.StandardNames.Where(n => !modules.ContainsKey(n))];
         foreach (var name in Order(modules, errors, flawed)) {
             if (errors.Full) {
@@ -185,7 +189,7 @@ public sealed class Session(Shelf? shelf = null) {
             var brokenHere = unparsed.Contains(modules[name].Tree.Source) || flawed.Contains(name);
             // Skip building modules whose imports failed, but still type-check them for independent errors.
             var unbuilt = brokenHere || Checker.ImportsOf(modules[name]).Any(i => !products.ContainsKey(i.Name) && !declared.ContainsKey(i.Name));
-            if (Module(modules[name], name, worlds, products, faces, declared, d, words, stages, checking, brokenHere, unbuilt, rebuilt, failed, names) is { } p) {
+            if (Module(modules[name], name, worlds, products, faces, declared, d, words, stages, checking, brokenHere, unbuilt, rebuilt, changes, beside, failed, names) is { } p) {
                 products.Add(name, p);
                 faces[name] = p.Interface;
             }
@@ -194,6 +198,18 @@ public sealed class Session(Shelf? shelf = null) {
                 faces[name] = null;
             }
             errors.AddRange(d.All);
+        }
+        // A module without code stops those that import it. The build says so where it does all in order, so it begins again that way.
+        if (products.Values.Where(p => !Generates(p)).ToList() is { Count: > 0 } codeless) {
+            foreach (var p in codeless) {
+                built.Remove(p.TextKey);
+                latest.Remove(p.Name);
+            }
+            return Compile(sources, compose, stages, checking, false);
+        }
+        rebuilt.AddRange(changes.Where(c => c.Differs).Select(c => c.Now.Name).Distinct());
+        foreach (var (made, _, _) in changes.Where(c => c.Fresh)) {
+            shelf?.Keep("module", made.TextKey, () => Records.Of(made));
         }
         foreach (var (name, i) in declared) {
             faces.TryAdd(name, i.Face);
@@ -300,7 +316,7 @@ public sealed class Session(Shelf? shelf = null) {
                     } else if (n.Kind is SyntaxKind.World or SyntaxKind.Node) {
                         WorldChecker.Check(n, d, known, worlds);
                     } else if (n.Kind == SyntaxKind.Module && n.Token(TokenKind.Name, 1) is { } named) {
-                        Module(n, n.TextOf(named), worlds, products, known, declared, d, beside, unused, true, broken, true, [], failed, names);
+                        Module(n, n.TextOf(named), worlds, products, known, declared, d, beside, unused, true, broken, true, [], [], false, failed, names);
                     }
                 }
                 return New(d) || New(beside) || refused is not null && d.All.Concat(beside.All).Any(x => x.Code == refused.Code && x.Span.Start == refused.Span.Start) ? Trust.Suggestion : Trust.Fix;
@@ -312,6 +328,21 @@ public sealed class Session(Shelf? shelf = null) {
         static Diagnostic[] Placed(Diagnostics d) => [.. d.All.OrderBy(e => e.Source.Path, StringComparer.Ordinal).ThenBy(e => e.Span.Start)];
         var said = Diagnostic.Once(Placed(errors).Concat(Placed(words))).ToLookup(d => errors.All.Contains(d with { Also = [] }));
         return new Compiled([.. said[true]], products, planned, rebuilt, stages) { Words = [.. said[false].Where(d => !d.Remark)], Remarks = [.. said[false].Where(d => d.Remark), .. products.Values.Select(p => p.Remark).OfType<Diagnostic>()] };
+    }
+
+    /// <summary>A product of a build, the last one of its module before it, and whether this build made it.</summary>
+    readonly record struct Change(ModuleProduct Now, ModuleProduct? Before, bool Fresh = false) {
+        public bool Differs => Before is null || !Now.Bytes.Keys.ToHashSet().SetEquals(Before.Bytes.Keys);
+    }
+
+    /// <summary>Waits for the code of a product. False if it was refused.</summary>
+    static bool Generates(ModuleProduct p) {
+        try {
+            _ = p.Made;
+            return true;
+        } catch (Refusal) {
+            return false;
+        }
     }
 
     /// <summary>Per-module specialization factories cached from the latest compile.</summary>
@@ -364,7 +395,7 @@ public sealed class Session(Shelf? shelf = null) {
         return order;
     }
 
-    ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Dictionary<string, ModuleInterface?> faces, Dictionary<string, DeclaredInterface> declared, Diagnostics d, Diagnostics words, Stages stages, bool checking, bool brokenHere, bool unbuilt, List<string> rebuilt, IReadOnlyCollection<string> failed, IReadOnlyCollection<string> names) {
+    ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Dictionary<string, ModuleInterface?> faces, Dictionary<string, DeclaredInterface> declared, Diagnostics d, Diagnostics words, Stages stages, bool checking, bool brokenHere, bool unbuilt, List<string> rebuilt, List<Change> changes, bool beside, IReadOnlyCollection<string> failed, IReadOnlyCollection<string> names) {
         var source = syntax.Tree.Source;
         // Imports target either a module or a declared interface (shared across all implementations).
         var imports = Checker.ImportsOf(syntax).Where(i => faces.GetValueOrDefault(i.Name) is not null || declared.ContainsKey(i.Name)).Select(i => i.Name).Distinct()
@@ -397,11 +428,11 @@ public sealed class Session(Shelf? shelf = null) {
         versions[name] = Version;
         var key = Builder.Key(default, text, from);
         if (!unbuilt && built.TryGetValue(key, out var known) && Holds(known.Asked)) {
-            Changed(known, latest.GetValueOrDefault(name) ?? known);  // An edit that is taken back changes the module as well.
+            changes.Add(new(known, latest.GetValueOrDefault(name) ?? known));  // An edit that is taken back changes the module as well.
             return Standing(known);
         }
         if (!unbuilt && shelf?.Take("module", key) is { } kept && Records.Product(kept, Holds) is { } taken) {
-            Changed(taken, latest.GetValueOrDefault(name) ?? taken);
+            changes.Add(new(taken, latest.GetValueOrDefault(name) ?? taken));
             return Used(Shown(Builder.Coded(Moved(taken) with { TextKey = key }, below, stages, shelf, FunctionPieces)));
         }
         var symbol = Checked("check", d, latest.GetValueOrDefault(name)?.Answers);
@@ -414,9 +445,9 @@ public sealed class Session(Shelf? shelf = null) {
         }
         if (d.Any || brokenHere) {
             // Report example diagnostics alongside the module's own errors.
-            var beside = new Diagnostics();
-            Examples(beside, symbol.Answers);
-            words.AddRange([.. beside.All.Where(e => syntax.All(SyntaxKind.Example).Any(x => x.Span.Start <= e.Span.Start && e.Span.End <= x.Span.End))]);
+            var aside = new Diagnostics();
+            Examples(aside, symbol.Answers);
+            words.AddRange([.. aside.All.Where(e => syntax.All(SyntaxKind.Example).Any(x => x.Span.Start <= e.Span.Start && e.Span.End <= x.Span.End))]);
             // Expose a partial interface so dependents can report independent errors; omit it if building fails.
             try {
                 symbol.Functions.ForEach(f => f.Effect = Pir.Effect.Pure);
@@ -481,20 +512,13 @@ public sealed class Session(Shelf? shelf = null) {
         // Cached check results remain valid while all recorded cross-module queries return the same answers.
         bool Holds(IReadOnlyList<(string, Digest)> asked) => asked.All(q => Doors.Holds(q, imports, names, below));
 
-        void Changed(ModuleProduct made, ModuleProduct? before) {
-            if ((before is null || !made.Bytes.Keys.ToHashSet().SetEquals(before.Bytes.Keys)) && !rebuilt.Contains(name)) {
-                rebuilt.Add(name);
-            }
-        }
-
         // Build from the checked symbol, reusing machine code and shaders whose dependency digests still match.
         ModuleProduct? Made(ModuleSymbol of, ModuleProduct? before) {
             try {
-                var made = Builder.Build(With(of, null), imports, stages, implemented, below, before, shelf, pieces: FunctionPieces) with { Symbol = of };
+                var made = Builder.Build(With(of, null), imports, stages, implemented, below, before, shelf, pieces: FunctionPieces, beside: beside) with { Symbol = of };
                 var calls = Doors.Calls(of, imports, below);
-                Changed(made, before);
                 made = made with { Source = source, Asked = of.Asked, Calls = calls, Answers = of.Answers, TextKey = key, BuildKey = Builder.Key(shelf?.Compiler ?? CompilerIdentity.Own, text, from.Concat(of.Asked).Concat(calls).Concat(Relied.Keyed(shelf?.Compiler ?? CompilerIdentity.Own, made.Relied))) };
-                shelf?.Keep("module", key, () => Records.Of(made));
+                changes.Add(new(made, before, true));
                 return made;
             } catch (Refusal r) {
                 d.Add(r.Code, source, syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, r.Text);

@@ -82,6 +82,7 @@ public static class PiecesLaws {
             ("the key of a checked body holds its text and not what the names in it mean", on => Pieces.Alone = on),
             ("what is said of comments stays, whatever the imported modules offer", on => Pieces.Faceless = on),
         ];
+        Reverified();
         // Limit fault-injection runs to affected modules so concurrent sessions stay within the shared test heap limit.
         var reached = Reached(MappedModules.Sources("src/std"), "Segments", "Sweeps", "Primes", "Sha256");
         // A flow started before the plants compiles the same edits beside them and must see none.
@@ -98,6 +99,20 @@ public static class PiecesLaws {
         }
         Assert.Equal(null, beside.Result, "concurrent build observed an injected fault");
         Console.WriteLine($"build/one-function: {Steps.Length} incremental edits matched clean builds (reused {kept.KeptChecked} checked, {kept.KeptInlined} inlined, {kept.KeptEmitted} emitted; rebuilt {kept.Checks}, {kept.Inlined}, {kept.Emitted}); {plants.Length} injected faults caught");
+    }
+
+    /// <summary>A function that was found right is refused beside a callee of the same name that takes something else.</summary>
+    static void Reverified() {
+        Puck.Pir.Module Of(string type) => Puck.Pir.Parser.Parse($"module M\n\nfn @g(%x: {type}) -> () effect pure {{\n  return\n}}\n\nfn @f(%x: u32) -> () effect pure {{\n  call @g(%x)\n  return\n}}\n");
+        var (right, other) = (Of("u32"), Of("u64"));
+        Puck.Pir.Verifier.Verify(right);
+        var mixed = right with { Functions = new[] { other.Functions[0], right.Functions[1] } };
+        try {
+            Puck.Pir.Verifier.Verify(mixed);
+        } catch (Formats.Refusal r) when (r.Code == "PIR06") {
+            return;
+        }
+        throw new LawFailure("a function verified before was not verified again beside a callee with another signature");
     }
 
     /// <summary>The named modules of <paramref name="all"/> and every module they import.</summary>
@@ -126,7 +141,7 @@ public static class PiecesLaws {
             var found = sources.Count(s => Path.GetFileName(s.Path) == file && s.Text.Contains(was, StringComparison.Ordinal));
             Assert.Equal(1, found, $"{what}: expected exactly 1 source containing `{was}`");
             sources = [.. sources.Select(s => Path.GetFileName(s.Path) == file ? new Source(s.Path, s.Text.Replace(was, now, StringComparison.Ordinal)) : s)];
-            var (again, fresh) = (session.Compile(sources, false), new Session().Compile(sources, false));
+            var (again, fresh) = (session.Compile(sources, false), new Session { InOrder = true }.Compile(sources, false));
             if (differs is not null) return ($"{what}: {differs}", session.FunctionPieces);
             if (Said([.. again.Diagnostics, .. again.Words, .. again.Remarks]) is var said && Said([.. fresh.Diagnostics, .. fresh.Words, .. fresh.Remarks]) is var told && said != told) {
                 return ($"{what}: the messages are\n{said}\nand from nothing\n{told}", session.FunctionPieces);
