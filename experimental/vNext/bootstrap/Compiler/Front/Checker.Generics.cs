@@ -512,9 +512,9 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>Returns whether values of <paramref name="k"/> can occur here: no fixed-point ones in a shader, and no <c>float32</c> in simulation code.</summary>
+    /// <summary>Returns whether values of <paramref name="k"/> can occur here: no <c>float32</c> in simulation code.</summary>
     bool Stands(Choice k) => where switch {
-        Where.Shader => !k.Kind.IsFixed,
+        Where.Shader => true,
         Where.Function when !(showing || tried) => true,
         Where.Function or Where.Constant or Where.Tick or Where.Migrate => k.Kind != Kind.Float32,
     };

@@ -15,7 +15,7 @@ public sealed record EntryInterface(Stage Stage, IReadOnlyList<(Binding Binding,
 /// checks the iteration limit capped at 2^32 - 1 and any <c>while</c> condition in its continue block. Rejects saturating integer arithmetic
 /// and <c>float16</c> with <c>PIR11</c>.
 /// </remarks>
-sealed class Lowering {
+sealed partial class Lowering {
     readonly Cfg cfg = new();
     readonly Dictionary<string, Function> functions;
     readonly Function entry;
@@ -37,7 +37,7 @@ sealed class Lowering {
             l.push, [.. entry.LocalSize]);
         foreach (var t in iface.Inputs.Select(x => x.Type).Concat(iface.Outputs.Select(x => x.Type)).Concat(l.push?.Members.Select(m => m.Type) ?? [])) {
             l.Subset(t, "an interface or push value");
-            Require.That(t.Kind != Kind.Bool, "PIR11", $"Function `@{entry.Name}`: `bool` cannot cross a shader interface or push block (SPIR-V assigns no layout size to `bool`). Pass a `u32` instead.");
+            Require.That(t.Kind is Kind.I32 or Kind.U32 or Kind.Float32, "PIR11", $"Function `@{entry.Name}`: only 32-bit numbers can cross this shader interface or push block. Pass a `u32` instead.");
         }
         var env = new Dictionary<string, Val>(StringComparer.Ordinal);
         for (var i = 0; i < entry.Params.Count; i++) {
@@ -54,7 +54,7 @@ sealed class Lowering {
     }
 
     void Subset(PType t, string what) =>
-        Require.That(t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32, "PIR11", $"Function `@{entry.Name}`: {what} has type `{t}`; GPU lowering supports only `bool`, `i32`, `u32`, `float32`, and their vectors (`float16` is not supported)");
+        Require.That(t.OnGpu, "PIR11", $"Function `@{entry.Name}`: {what} has type `{t}`; unsupported GPU arithmetic type");
 
     /// <summary>Lowers a region's instructions into <see cref="current"/> and returns the values supplied to its terminator.</summary>
     List<Val> Body(Seq<Instr> body, Dictionary<string, Val> env, Function f) {
@@ -89,8 +89,8 @@ sealed class Lowering {
         return v;
     }
 
-    Val Min(Val x, Val y) => Ext(x.Type, x.Type.IsFloat ? Glsl450.FMin : x.Type.IsSigned ? Glsl450.SMin : Glsl450.UMin, x, y);
-    Val Max(Val x, Val y) => Ext(x.Type, x.Type.IsFloat ? Glsl450.FMax : x.Type.IsSigned ? Glsl450.SMax : Glsl450.UMax, x, y);
+    Val Min(Val x, Val y) => Ext(x.Type, x.Type.IsFloat ? Glsl450.FMin : x.Type.IsSigned || x.Type.IsFixed ? Glsl450.SMin : Glsl450.UMin, x, y);
+    Val Max(Val x, Val y) => Ext(x.Type, x.Type.IsFloat ? Glsl450.FMax : x.Type.IsSigned || x.Type.IsFixed ? Glsl450.SMax : Glsl450.UMax, x, y);
 
     /// <summary>Broadcasts scalar <paramref name="s"/> into a vector of <paramref name="lanes"/> elements (constant composite when <paramref name="s"/> is constant).</summary>
     Val Splat(Val s, int lanes) {
@@ -108,12 +108,14 @@ sealed class Lowering {
         : b.Type.IsVector && !a.Type.IsVector ? (Splat(a, b.Type.Lanes), b)
         : (a, b);
 
-    static uint Lane32(ulong bits) => (uint)bits;
-
     Val U32(uint v) => cfg.Constant(PType.U32, [v]);
 
     /// <summary>Emits a 32-bit rotate using shifts masked to <c>0..=31</c> because SPIR-V has no rotate op and shift counts &gt;= 32 are undefined.</summary>
     Val Rotate(Val x, Val n, bool right) {
+        if (x.Type.Width == 64) {
+            Val Shift(Val by, bool down) => Emit(U64, down ? Ops.ShiftRightLogical : Ops.ShiftLeftLogical, x, And(by, U(63)));
+            return Or(Shift(n, right), Shift(Sub(U(0), n), !right));
+        }
         var (by, back) = n.IsConstant ? (U32((uint)n.Lanes![0] & 31), U32((32 - ((uint)n.Lanes[0] & 31)) & 31))
             : (Emit(PType.U32, Ops.BitwiseAnd, n, U32(31)), Emit(PType.U32, Ops.BitwiseAnd, Emit(PType.U32, Ops.ISub, U32(0), n), U32(31)));
         return Emit(PType.U32, Ops.BitwiseOr, Emit(PType.U32, right ? Ops.ShiftRightLogical : Ops.ShiftLeftLogical, x, by), Emit(PType.U32, right ? Ops.ShiftLeftLogical : Ops.ShiftRightLogical, x, back));
@@ -128,25 +130,53 @@ sealed class Lowering {
         string where = $"@{f.Name}";
         switch (instr) {
             case Const c:
-                env[c.Result.Name] = cfg.Constant(c.Result.Type, [.. c.Lanes.Select(b => c.Result.Type.Kind == Kind.Bool ? (b != 0 ? 1UL : 0UL) : Lane32((ulong)b))]);
+                env[c.Result.Name] = c.Result.Type.Width == 128
+                    ? Pack(c.Result.Type, U((ulong)c.Lanes[0]), U((ulong)(c.Lanes[0] >> 64)))
+                    : cfg.Constant(c.Result.Type, [.. c.Lanes.Select(b => c.Result.Type.Kind == Kind.Bool ? (b != 0 ? 1UL : 0UL) : (ulong)b)]);
                 break;
+            case MultiplyWide { Carryless: false } p:
+                env[p.Result.Name] = Product(Get(p.A), Get(p.B), p.A.Type.IsSigned);
+                break;
+            case Carry c: {
+                var a = Get(c.A);
+                var b = Get(c.B);
+                var first = c.Borrow ? Sub(a, b) : Add(a, b);
+                var one = Pick(Get(c.In), U(1), U(0));
+                var next = c.Borrow ? Sub(first, one) : Add(first, one);
+                env[c.Out.Name] = Test(Ops.LogicalOr, Test(Ops.ULessThan, c.Borrow ? a : first, c.Borrow ? b : a),
+                    Test(Ops.ULessThan, c.Borrow ? first : next, c.Borrow ? one : first));
+                env[c.Result.Name] = next;
+                break;
+            }
             case Binary b: {
                 var t = b.Result.Type;
                 var e = t.Element;
                 var by = Get(b.B);
+                if (t.Width == 128) {
+                    Require.That(b.Mode != Mode.Sat, "PIR11", "128-bit saturating operations are not available in shaders.");
+                    env[b.Result.Name] = PairOp(b.Op, Get(b.A), by);
+                    break;
+                }
+                if (b.Mode == Mode.Sat || t.IsFixed && b.Mode != Mode.Wrap && b.Op is Arith.Add or Arith.Sub or Arith.Mul) {
+                    env[b.Result.Name] = ByLane(t, k => Bounded(b.Op, t.Kind, Lane(Get(b.A), k), Lane(by, k)));
+                    break;
+                }
+                if (t.IsFixed && b.Op == Arith.Div) {
+                    env[b.Result.Name] = ByLane(t, k => DivideFixed(t.Kind, Lane(Get(b.A), k), Lane(by, k)));
+                    break;
+                }
                 if (!by.IsConstant && b.Op is Arith.Shl or Arith.Shr) {
-                    by = Emit(by.Type, Ops.BitwiseAnd, by, Every(by.Type, 31));
+                    by = Emit(by.Type, Ops.BitwiseAnd, by, Every(by.Type, t.Width - 1));
                 } else if (!by.IsConstant && e.IsInt && b.Op is Arith.Div or Arith.Rem) {
                     by = Divisor(by, proved[(f, b.B.Name)], $"{where}: {b.Result}");
                 }
                 var (x, y) = Broadcast(Get(b.A), by);
-                Require.That(b.Mode != Mode.Sat, "PIR11", $"Function `@{f.Name}`: saturating `{b.Op.ToString().ToLowerInvariant()}.sat` (`{b.Result}`) has no GPU lowering. Prove the range or use `.wrap`.");
                 env[b.Result.Name] = b.Op switch {
                     Arith.Add => Emit(t, e.IsFloat ? Ops.FAdd : Ops.IAdd, x, y),
                     Arith.Sub => Emit(t, e.IsFloat ? Ops.FSub : Ops.ISub, x, y),
                     Arith.Mul => Emit(t, e.IsFloat ? Ops.FMul : Ops.IMul, x, y),
                     Arith.Div => Emit(t, e.IsFloat ? Ops.FDiv : e.IsSigned ? Ops.SDiv : Ops.UDiv, x, y),
-                    Arith.Rem when e.Kind == Kind.U32 => Emit(t, Ops.UMod, x, y),
+                    Arith.Rem when !e.IsSigned => Emit(t, Ops.UMod, x, y),
                     Arith.Rem => Emit(t, Ops.Bitcast, Emit(Unsigned(x).Type, Ops.UMod, Unsigned(x), Unsigned(y))),  // Operands are proved nonnegative (PIR11).
                     Arith.Min => Min(x, y),
                     Arith.Max => Max(x, y),
@@ -162,6 +192,10 @@ sealed class Lowering {
             case Unary u: {
                 var a = Get(u.A);
                 var e = u.A.Type.Element;
+                if (e.Width == 128 || e.IsFixed || e.Width == 64 && u.Op is not (UnaryOp.Neg or UnaryOp.Abs or UnaryOp.Not)) {
+                    env[u.Result.Name] = ByLane(u.Result.Type, k => LongUnary(u, Lane(a, k)));
+                    break;
+                }
                 env[u.Result.Name] = u.Op switch {
                     UnaryOp.Neg => Emit(u.Result.Type, e.IsFloat ? Ops.FNegate : Ops.SNegate, a),
                     UnaryOp.Sqrt => Ext(u.Result.Type, Glsl450.Sqrt, a),
@@ -178,11 +212,15 @@ sealed class Lowering {
             }
             case Compare c: {
                 var t = c.A.Type;
+                if (t.Width == 128) {
+                    env[c.Result.Name] = PairTest(c.Op, Get(c.A), Get(c.B));
+                    break;
+                }
                 var op = t.Kind == Kind.Bool
                     ? c.Op switch { Cmp.Eq => Ops.LogicalEqual, Cmp.Ne => Ops.LogicalNotEqual, Cmp.Lt or Cmp.Le or Cmp.Gt or Cmp.Ge => (ushort)0 }
                     : t.IsFloat
                     ? c.Op switch { Cmp.Eq => Ops.FOrdEqual, Cmp.Ne => Ops.FUnordNotEqual, Cmp.Lt => Ops.FOrdLessThan, Cmp.Le => Ops.FOrdLessThanEqual, Cmp.Gt => Ops.FOrdGreaterThan, Cmp.Ge => Ops.FOrdGreaterThanEqual }
-                    : t.IsSigned
+                    : t.IsSigned || t.IsFixed
                     ? c.Op switch { Cmp.Eq => Ops.IEqual, Cmp.Ne => Ops.INotEqual, Cmp.Lt => Ops.SLessThan, Cmp.Le => Ops.SLessThanEqual, Cmp.Gt => Ops.SGreaterThan, Cmp.Ge => Ops.SGreaterThanEqual }
                     : c.Op switch { Cmp.Eq => Ops.IEqual, Cmp.Ne => Ops.INotEqual, Cmp.Lt => Ops.ULessThan, Cmp.Le => Ops.ULessThanEqual, Cmp.Gt => Ops.UGreaterThan, Cmp.Ge => Ops.UGreaterThanEqual };
                 Require.That(op != 0, "PIR11", $"Function `@{f.Name}`: ordering comparison on `bool` (`{c.Result}`) is unsupported; use `eq` or `ne`");
@@ -213,7 +251,9 @@ sealed class Lowering {
                 env[c.Result.Name] = Min(Max(Get(c.X), Get(c.Lo)), Get(c.Hi));
                 break;
             case Conversion c:
-                env[c.Result.Name] = Convert(c, Get(c.A), where);
+                env[c.Result.Name] = c.Result.Type.Width >= 64 || c.A.Type.Width >= 64
+                    ? ByLane(c.Result.Type, k => Change(Lane(Get(c.A), k), c.A.Type.Element, c.Result.Type.Element, c.Op))
+                    : Convert(c, Get(c.A), where);
                 break;
             case Construct c:
                 env[c.Result.Name] = Emit(c.Result.Type, Ops.CompositeConstruct, [.. c.Parts.Select(Get)]);
@@ -274,8 +314,8 @@ sealed class Lowering {
     /// <summary>Records the <see cref="Prove"/> instruction for each value name per function, preserved across inlining.</summary>
     readonly Dictionary<(Function, string), Prove> proved = [];
 
-    Val Every(PType type, int lane) => cfg.Constant(type, [.. Enumerable.Repeat((ulong)(uint)lane, type.Lanes)]);
-    Val Unsigned(Val v) => v.Type with { Kind = Kind.U32 } is var t && v.IsConstant ? cfg.Constant(t, v.Lanes!) : Emit(t, Ops.Bitcast, v);
+    Val Every(PType type, int lane) => cfg.Constant(type, [.. Enumerable.Repeat(type.Width == 64 ? (ulong)lane : (uint)lane, type.Lanes)]);
+    Val Unsigned(Val v) => v.Type with { Kind = v.Type.Width == 64 ? Kind.U64 : Kind.U32 } is var t && v.IsConstant ? cfg.Constant(t, v.Lanes!) : Emit(t, Ops.Bitcast, v);
 
     /// <summary>Clamps <paramref name="y"/> explicitly to its proven non-zero side so <see cref="GpuRules"/> can verify division safety.</summary>
     Val Divisor(Val y, Prove p, string where) => p.Low > 0 ? Max(y, Every(y.Type, 1)) : p.High < -1 ? Min(y, Every(y.Type, -2))

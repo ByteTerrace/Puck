@@ -59,13 +59,15 @@ and has finished using wait semaphores by queue or device idle.
 [`GpuRules`](../bootstrap/SpirV/GpuRules.cs) checks emitted modules (`FRM01`).
 
 - Target 1 emits SPIR-V 1.6 with `Shader`, `Logical` addressing, `GLSL450`, and one entry point `main` whose interface
-  lists every referenced global variable, push constants included.
+  lists every referenced global variable, push constants included. `Int64` follows `Shader` when needed.
+  Enable `shaderInt64` where supported. Refuse a program that needs it on a device without it (`FRM10`)
+  and retain the running program.
 - Inline calls to avoid device loss. Require in-range constant indices
   for `Function` arrays, including nested access chains, to avoid spills.
   Forbid `OpSRem` and `OpSMod` because negative operands are unreliable.
 - In each lane an integer divisor must be a nonzero constant (also
   excluding signed −1), a maximum with a positive constant or a minimum
-  with a constant below −1. Use a constant shift count in `[0, 31]` or
+  with a constant below −1. Use a constant shift count below the lane width or
   mask the count with such a constant. See [lowering](pir.md#6-lowering-to-spir-v).
 - Emit no storage writes, atomics or subgroup operations.
 
@@ -84,7 +86,7 @@ Both stages read [`shown` words](pir.md#6-lowering-to-spir-v) from one
 host-coherent storage buffer. Under the [pin](layout.md#10-present-blocks-and-snapshot-tags),
 copy both halves for this frame in flight. Read owner inputs from their
 module instances’ blocks in the same arena so all values span the same
-two ticks. Extract small integers from their word. Convert pairs as follows.
+two ticks. Extract small integers from their word. `latest` joins both words with the low half first. For `shown`, convert pairs as follows.
 
 - `fixed64` gives `(i32(high) × 65536 + (low >> 16)) + (low & 65535) / 65536`.
   The first sum is exact below 2²⁴.

@@ -340,6 +340,13 @@ fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
   let length = stack(8)
   let code = host.object(digest = digest, length = length)
   if code == null { return false }
+  // Target 1 puts OpCapability Int64 (11) immediately after OpCapability Shader.
+  if not d.int64_shaders and load(u64, length) >= 36 and load(u32, code + 28) == 0x00020011 and load(u32, code + 32) == 11 {
+    host.release(object = code)
+    let line: ptr = "FRM10: this pass needs 64-bit shader integers. Choose a device with shaderInt64 or run headless."
+    host.log(text = line, length = Bytes.length(text = line, limit = 512))
+    return false
+  }
   Vk.startShaderModuleCreateInfo(s = &Vk.ShaderModuleCreateInfo(info))
   Vk.ShaderModuleCreateInfo(info).codeSize = load(u64, length)
   Vk.ShaderModuleCreateInfo(info).pCode = code

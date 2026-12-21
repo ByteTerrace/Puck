@@ -44,6 +44,11 @@ booleans stay boolean, and integers and flag sets through 32 bits become
 `i32` or `u32` by signedness. Constants and table elements follow the same
 rules but need no `shown` for shader types. Shader tables hold at most 256 elements.
 
+`latest(field)` takes the current snapshot without interpolation. It keeps
+`fixed64`, `unit64`, `i64` and `u64` lanes in their stored type. For example,
+`float32(latest(radius) * latest(zoom))` rounds and saturates the product
+before conversion. These operations need a card with `shaderInt64`.
+
 `shown(pos - eye)` subtracts matching `fixed64` scalars or vectors before
 conversion. Compare occupant IDs with `shown_before` and `shown_now` to
 avoid interpolating across slot reuse. An enum or optional value and its
@@ -314,8 +319,8 @@ bare numbers, as in `ceil_divide(a = 10u32, b = 4)`. A range never does:
 arguments that say different types for `T` are refused (`T001`), and one that
 is made of two integer types says none.
 A bare decimal then rules out the integers.
-If they leave a choice, the place narrows it: shaders have no fixed-point
-types, and ticks, migrations, examples and constants no `float32`.
+Ticks, migrations, examples and constants rule out `float32`. A shader
+can also use fixed-point types when the arguments select one.
 Between `fixed64` and `unit64`, bare numbers alone take `fixed64`.
 In a plain function a call with only bare numbers needs an expected type, as in
 `if within(a = (1, 2), b = (4, 6), r = 5)`, and takes `fixed64` there too.

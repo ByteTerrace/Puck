@@ -190,7 +190,7 @@ The interface records exported functions’ effects.
 | `floats` | floating-point operations | all | `lookup` only |
 | `present` | memory and floating-point operations | all | as `sim` |
 | `node` | all CPU operations | all | all |
-| `gpu` | floating-point and GPU operations | `bool i32 u32 float32 float16` and their vectors | only push blocks and `shown` in stage entries |
+| `gpu` | floating-point and GPU operations | `bool i32 u32 float32 float16 i64 u64 fixed64 unit64` and their vectors, scalar `i128 u128` intermediates | only push blocks and `shown` in stage entries |
 
 Foreign externals require `node`. All code reachable from `gpu` must satisfy the GPU restrictions after inlining.
 
@@ -215,15 +215,15 @@ Push blocks use [std430](layout.md#2-sizes-and-alignment). `puckc` emits the [fr
 ## 6. Lowering to SPIR-V
 
 [Target 1](frame.md#2-the-gpu-subset) requires numeric entry interfaces
-and push blocks. It rejects `float16`, saturating integer arithmetic and
-`bool` ordering (`PIR11`). Signed divisors must stay on one side of zero.
+and push blocks with 32-bit lanes. It rejects `float16` and `bool` ordering (`PIR11`). Signed divisors must stay on one side of zero.
 
 | PIR | SPIR-V |
 |---|---|
 | `if` | `OpSelectionMerge` and `OpBranchConditional` select a branch. `OpPhi` joins results at the merge. |
 | `loop` | The header carries index and values through `OpPhi` with `OpLoopMerge`. Continue tests `i + 1 < N && c` before returning to the header. |
 | `add sub mul div min max` / `rem` | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `*Min`/`*Max`; `OpUMod` (`PIR11` on a `rem` that may lie below zero) |
-| `rotl`, `rotr`, `bswap` | Mask counts by 31 and OR two shifts. For byte swap, mask and combine left rotations by 8 and 24. |
+| `fixed64` and `unit64` product | `OpSMulExtended` yields low and high signed 64-bit words. For a shift of s = 16 or 62, add 2^(s−1) − 1 and bit s to the low word, carry into the high word, then shift and saturate. This rounds both signs to nearest even. |
+| `rotl`, `rotr`, `bswap` | Mask counts by the width minus one and OR two shifts. For byte swap, mask and combine left rotations by 8 and 24. |
 | `popcount`, `lzcnt`, `tzcnt` | Use `OpBitCount`, `31 − FindUMsb`, `UMin(FindILsb, 32)` respectively. Both finds return −1 for zero. |
 | `eq lt …` / `select` / `clamp` | `OpFOrd*`, `OpSLessThan`, `OpULessThan`, …; `OpSelect`; `GLSL.std.450` max then min (avoiding `Clamp` poison when `lo > hi`) |
 | `convert`, `vec`, `extract`, `insert` / `call` | `OpConvert*`, `OpComposite*`; calls inlined (`OpFunctionCall` never emitted) |

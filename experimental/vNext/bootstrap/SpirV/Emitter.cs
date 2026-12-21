@@ -22,14 +22,29 @@ sealed class Emitter {
 
     public static byte[] Emit(Cfg cfg, EntryInterface iface) => new Emitter().Write(cfg, iface);
 
+    bool integers64;
+    readonly Dictionary<Kind, uint> pairs = [];
+
     uint Type(PType t) {
+        if (t.Width >= 64 && !integers64) {
+            asm.Capability(11); // Int64
+            integers64 = true;
+        }
+        if (t.Width == 128) {
+            if (!pairs.TryGetValue(t.Kind, out var pair)) {
+                var word = asm.TypeInt(64, t.IsSigned);
+                pairs[t.Kind] = pair = asm.TypeStruct(word, word);
+            }
+            return pair;
+        }
         var scalar = t.Kind switch {
             Kind.Bool => asm.TypeBool(),
             Kind.I32 => asm.TypeInt(32, true),
             Kind.U32 => asm.TypeInt(32, false),
             Kind.Float32 => asm.TypeFloat(32),
-            Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.U128 or Kind.I128
-                or Kind.Unit64 or Kind.Ptr => throw new BackEndDefect($"Unsupported type `{t}` reached SPIR-V emission"),
+            Kind.I64 or Kind.Fixed64 or Kind.Unit64 => asm.TypeInt(64, true),
+            Kind.U64 => asm.TypeInt(64, false),
+            Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.U128 or Kind.I128 or Kind.Ptr => throw new BackEndDefect($"Unsupported type `{t}` reached SPIR-V emission"),
         };
         return t.IsVector ? asm.TypeVector(scalar, (uint)t.Lanes) : scalar;
     }
@@ -37,7 +52,7 @@ sealed class Emitter {
     uint Ref(Val v) {
         if (v.IsConstant) {
             var scalar = v.Type.Element;
-            uint Lane(ulong bits) => scalar.Kind == Kind.Bool ? asm.ConstantBool(Type(scalar), bits != 0) : asm.Constant(Type(scalar), (uint)bits);
+            uint Lane(ulong bits) => scalar.Kind == Kind.Bool ? asm.ConstantBool(Type(scalar), bits != 0) : scalar.Width == 64 ? asm.Constant64(Type(scalar), bits) : asm.Constant(Type(scalar), (uint)bits);
             return v.Type.IsVector ? asm.ConstantComposite(Type(v.Type), [.. v.Lanes!.Select(Lane)]) : Lane(v.Lanes![0]);
         }
         if (!ids.TryGetValue(v, out var id)) {

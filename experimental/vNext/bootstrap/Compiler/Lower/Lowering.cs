@@ -995,6 +995,14 @@ public sealed partial class Lowering {
                 return (Load(word, 0), Load(word, 1));
             }
             Value From(string when, int lane) {
+                if (moment == Moment.Latest && size == 8) {
+                    var (lo, hi) = Words(when, lane, at, past);
+                    var u = PType.Of(Kind.U64);
+                    var bits = Of(Arith.Or, As(lo, u, ConvertOp.Convert), Of(Arith.Shl, As(hi, u, ConvertOp.Convert), Constant(u, 32), u), u);
+                    if (kind == Kind.U64) return bits;
+                    var signed = As(bits, PType.Of(Kind.I64), ConvertOp.Wrap);
+                    return t.IsFixed ? As(signed, t.Element, ConvertOp.Raw) : signed;
+                }
                 if (kind is Kind.Fixed64 or Kind.Unit64) {
                     var (first, second) = Words(when, lane, at, past);
                     return kind == Kind.Fixed64 ? Metres(first, second) : Turns(first, second);

@@ -16,6 +16,8 @@ public static unsafe partial class GpuLaws {
         uint[] formats = [107, 108, 109];       // R32G32B32A32_UINT, _SINT, _SFLOAT: mandatory color attachments (Vulkan "Required Format Support")
         var (width, height) = (columns, rows * batches.Count);
         using var gpu = Gpu.Open();
+        if (!gpu.Int64Shaders && batches.Any(b => new[] { b.Vertex, b.Fragment }.Any(shader => BitConverter.ToUInt32(shader, 28) == 0x00020011)))
+            throw new LawFailure("not run: this device lacks shaderInt64 for 64-bit arithmetic");
         var dev = gpu.Device;
 
         ulong Buffer(int size, uint usage, out ulong memory) {
