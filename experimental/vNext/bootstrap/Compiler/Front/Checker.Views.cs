@@ -674,6 +674,9 @@ public sealed partial class Checker {
         if (Made(writes ? type.Nodes[0] : type) is not (var element, null)) {
             return Bad("T001", type.Span, new("`claim` requires a view type `[T]` or `&[T]` as its first argument") { Help = "Write `[T]` for a read-only view or `&[T]` for a writable view, such as `claim([u8], p, n)`." }, Stand(type.Span, "[u8]"));
         }
+        if (element.IsOpen) {
+            return Unsized(element, type.Span, s.Span);
+        }
         Node(s.Span, "it constructs a view from a raw address");
         var at = Unwrapped(() => Fit(args[1].Value, Ty.Ptr));
         if (at.Type.IsUnknown || AsCount(args[2].Value, Stand(args[2].Value.Span, "0")) is not { } n) {

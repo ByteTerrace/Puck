@@ -228,7 +228,7 @@ public sealed partial class Checker {
         var simulates = kind is "tick" or "begin";
         var shows = kind is "every" or "example" or "usual" || kind.StartsWith("versions", StringComparison.Ordinal);
         var key = new StringBuilder("puck.check.v1\n").Append(module.Name).Append(' ').Append(module.Raw).Append(' ').Append(reachesOs).Append(' ').Append(Plants.Now).Append(' ').Append(Nameless.Value)
-            .Append('\n').Append(kind).Append(' ').Append(name).Append(' ').Append(chosen).Append('\n');
+            .Append('\n').Append(kind).Append(' ').Append(name).Append(' ').Append(chosen).Append(' ').Append(leftOpen).Append('\n');
         var names = new SortedSet<string>(StringComparer.Ordinal);
         void Read(Syntax s) {
             key.Append(source.Slice(s.Span)).Append('\n');

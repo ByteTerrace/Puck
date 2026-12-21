@@ -39,7 +39,14 @@ public sealed partial class Checker {
             }, Stand(clause.Span, ""));
             return;
         }
-        Header(new FunctionSymbol(name, s) { Exported = s.Exported, Any = any });
+        var f = new FunctionSymbol(name, s) { Exported = s.Exported, Any = any };
+        Header(f);
+        if (f.Asker is not null) {
+            Error("T040", clause.Span, new($"`{name}` cannot be asked by other worlds and leave a type open") {
+                Note = "What another world asks is stored, so its types are fixed.",
+                Help = "Write the types out.",
+            }, Stand(clause.Span, ""));
+        }
     }
 
     /// <summary>Refuses a second clause beside <c>where T in any</c>.</summary>
@@ -192,6 +199,12 @@ public sealed partial class Checker {
         return Ty.Unknown;
     }
 
+    /// <summary>Refuses code that needs the size of a type left open.</summary>
+    Expr Unsized(Ty type, Span at, Span all) => Bad("T047", at, new($"The size of `{type}` is not known here") {
+        Note = $"`{Letter([type])} in {Anything}` stands for every type, and each call gives one of its own.",
+        Help = "Count elements, or do this in the caller.",
+    }, Stand(all, "0"));
+
     /// <summary>Refuses what a body cannot know of a type left open.</summary>
     Expr Unsaid(Ty.Open type, Span at, string problem, Span all) => Bad("T047", at, new(problem) {
         Note = $"`{type} in {Anything}` stands for every type. This code can move a `{type}`, keep it and compare it with `==`.",
@@ -283,7 +296,12 @@ public sealed partial class Checker {
             Error("T047", s.Span, new($"A constant cannot call `{name}`, which leaves a type open") { Help = "Work the value out in a function where it is used." }, Stand(s.Span, "0"));
             return null;
         }
-        return GivenBy(s, name, [.. types.Zip(ArgumentsOf(s), (t, a) => (t, a.Value))], result, want) is { } with ? ([.. types.Select(t => t.Closed(with))], with) : null;
+        if (GivenBy(s, name, [.. types.Zip(ArgumentsOf(s), (t, a) => (t, a.Value))], result, want) is not { } with) {
+            return null;
+        }
+        // The version works on such values, also where this function only passes a view of them.
+        Touch(with, s.Span, current);
+        return ([.. types.Select(t => t.Closed(with))], with);
     }
 
     /// <summary>Builds a struct with a type left open from the expected type or from its members.</summary>

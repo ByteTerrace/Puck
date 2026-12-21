@@ -1150,17 +1150,18 @@ public sealed partial class Checker {
             }
             case "size" when first.Kind is not SyntaxKind.Name || Find(first.Text) is not null: {
                 if (Lengths(first) is { } of) {
+                    if (of.Type.IsOpen) return Unsized(of.Type.Element, first.Span, s.Span);
                     return After(of.First, Scaled(of.Length, of.Type.Stride));
                 }
                 goto case "size";
             }
             case "size": {
-                var type = first.Kind == SyntaxKind.ArrayType ? Stored(first) : TypeNamed(first) is { } named ? named : BesideIn(first) is { } beside ? beside
+                var type = first.Kind == SyntaxKind.ArrayType ? Stored(first) : TypeNamed(first) is { } named ? named : GivenStruct(first) is { } given ? given : BesideIn(first) is { } beside ? beside
                     : first.Kind == SyntaxKind.Name && Plains.TryGetValue(first.Text, out var plain) && plain != Ty.Host ? plain : PlaceOf(first)?.Type;
                 return type is null || type.IsBroken ? type is not null || Unsaid(first) ? UnknownValue : Bad("T026", first.Span, new("`size` expects a type or a memory location") {
                         Help = "Pass a type name, array, view, or memory-backed place.",
                     }, Stand(first.Span, "u32"))
-                    : Constant(Ty.U64, Measure.Of(type.InMemory(), LayoutRule.State).Size);
+                    : type.IsOpen ? Unsized(type, first.Span, s.Span) : Constant(Ty.U64, Measure.Of(type.InMemory(), LayoutRule.State).Size);
             }
             case "address" when Lengths(first) is { } whole: {
                 Node(s.Span, "it takes an address");
@@ -1260,6 +1261,10 @@ public sealed partial class Checker {
             return t;
         }
         if (TypeNamed(s) is { } named) {
+            if (named.IsOpen) {
+                Unsized(named, s.Span, s.Span);
+                return null;
+            }
             if (named is Ty.Record r) {
                 Error("N008", s.Span, new($"Cannot load or store struct `{r}` directly") {
                     Help = r.HoldsView ? "Access members through a typed view." : $"With a valid pointer `p` in raw code, access members through `{r}(p)`.",

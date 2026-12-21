@@ -1031,6 +1031,9 @@ public sealed partial class Checker {
         while (type is Ty.Array or Ty.Table or Ty.View or Ty.Maybe or Ty.Enum { Optional: true }) {
             type = type switch { Ty.Enum e => e.Some.Of!, Ty.Array a => a.Element, Ty.Table t => t.Element, Ty.View v => v.Element, _ => ((Ty.Maybe)type).Of };
         }
+        if (type is Ty.Record { Of: { } given }) {
+            Rests(given, span, what);
+        }
         var name = type switch { Ty.Record { Home: "" } r => r.Name, Ty.Enum { Home: "" } e => e.Name, _ => null };
         if (name is not null && module.Declarations.TryGetValue(name, out var s) && !s.Exported) {
             Error("T029", span, new($"Exported {what} uses private type `{name}`") {
@@ -1204,7 +1207,8 @@ public sealed partial class Checker {
             if (leaf.Kind == Kind.Ptr && viewed is null && !refers) {
                 f.Node ??= "it holds an address";
             }
-            if (leaf.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.Float16)) {
+            // A type left open is judged where a call gives one.
+            if (leaf.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.Float16 or Kind.Open)) {
                 f.OutsideGpu ??= (span, leaf.ToString());
             }
         }
