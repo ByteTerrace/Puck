@@ -1,8 +1,7 @@
 # Dividing by what the code knows: constants, and values fixed at load
 
-A note for judges. Nothing in it is built. The measurements were taken on the Steam Machine (Zen 4) at tip ae17d7e006, with
-`steam-zen4-probe`, using [divide.py](zen4/divide.py) on the Deck's clock. The Deck's column is the price model's Zen 2 divider until
-the Deck runs the same probe.
+A note for judges. Nothing in it is built. The measurements come from [divide.py](zen4/divide.py) on the Deck's clock: on the Steam
+Machine (Zen 4) at tip ae17d7e006 with `steam-zen4-probe`, and on the Deck (Zen 2, processor 3), 20 quiet rounds each.
 
 **What I propose.**
 1. A constant divisor is already handled, and needs one addition: `x % c == 0` should test through the inverse of `c`.
@@ -25,23 +24,24 @@ nondefault `input` specializes the image ([plan.md](../spec/plan.md)), so `input
 
 Everything else divides with `div`.
 
-## What it costs (Zen 4)
+## What it costs
 
-Cycles of one division. The chain row includes the `or` that keeps the number wide, which takes 1 cycle.
+Cycles of one division, chain / flood. The chain includes the `or` that keeps the number wide (1 cycle).
 
-| u64 by | chain | flood |
+| u64 by | Zen 4 | Zen 2 (the Deck) |
 |---|---:|---:|
-| `div r64` by 10 (64-bit quotient) | 16 | 10.2 |
-| multiply by m, then shift (by 10) | 6 | 4.3 |
-| multiply by m, the add fixup (by 7) | 9 | 8.0 |
-| remainder by 10: the quotient, then `imul`, `sub` | 10 | 9.4 |
-| `x % 7 == 0` by the inverse: `imul`, `cmp` | 6 | 4.4 |
-| `x % 7 == 0` by `div` | 13 | 10.0 |
-| 128/64 `div`, 64-bit quotient (`rates.share`: i128 by `hz`) | 18 | 13.0 |
-| 128/64 `div` for a reciprocal: 2^(64+s) / d | 14 | 8.3 |
+| `div r64` by 10 (64-bit quotient) | 16 / 10.2 | 44 / 44 |
+| `div r64` by 2^61 + 1 (2-bit quotient) | 10 / 7.6 | 15 / 15 |
+| multiply by m, then shift (by 10) | 6 / 4.3 | 6 / 5.2 |
+| multiply by m, the add fixup (by 7) | 9 / 8.0 | 9 / 9.0 |
+| remainder by 10: the quotient, then `imul`, `sub` | 10 / 9.4 | 10 / 10 |
+| `x % 7 == 0` by the inverse: `imul`, `cmp` | 6 / 4.4 | 6 / 5.4 |
+| `x % 7 == 0` by `div` | 13 / 10.0 | 14 / 14 |
+| 128/64 `div`, 64-bit quotient (`rates.share`: i128 by `hz`) | 18 / 13.0 | 45 / 45 |
+| 128/64 `div` for a reciprocal: 2^(64+s) / d | 14 / 8.3 | 26 / 26 |
 
-The Deck's divider costs 12 + quotient bits / 2 cycles in the model, so up to 44 for a 64-bit quotient. That is where a reciprocal pays
-most. Its `mul` is 3 to 4 cycles, as here.
+The multiplier wins at every divisor on both cores. On the Deck it wins by up to seven times. The Deck's divider is not pipelined:
+its flood equals its chain, so divisions in independent streams queue behind one another there and gain nothing from being independent.
 
 ## 1. A remainder compared with zero
 
@@ -71,9 +71,9 @@ value worked out in `begin`, or an argument, there are three ways to go. I recom
 - `Wholes.divide(x, per)` and `Wholes.modulo(x, per)` multiply.
 - It can live in state, computed in `begin`, or in a `let` before a loop.
 - It needs no language, format or ABI change. A world that stores one adds four fields to its own state, and nothing of the engine's.
-- It pays from the second division here (14 + 6 + 6 against 16 + 16), and from the first on the Deck.
+- It pays from the second division on Zen 4 (14 + 6 + 6 against 16 + 16), and from the first on the Deck (26 + 6 against 44).
 - For `rates.share`, the same type carries the reciprocal for 2-by-1 division of Möller and Granlund (*Improved division by invariant
-  integers*, 2011). That is two multiplies and at most two corrections against a 128/64 `div` of 18 cycles here and up to 44 on the
+  integers*, 2011). That is two multiplies and at most two corrections against a 128/64 `div` of 18 cycles on Zen 4 and 45 on the
   Deck. I have not measured it yet.
 
 **B. The same as a built-in.** Writing `x / per` would read better, and the checker would know `per`'s range: nonzero, and the quotient's
@@ -93,7 +93,8 @@ lanes below 2^52 with IFMA on Zen 4. That is unmeasured and future work.
 ## 3. What a division is priced at
 
 `Assembler.Divide` records a fixed usual quotient width: 5, 10 or 32 bits for 32-bit, 64-bit and 128/64 divisions. The divider's
-time follows the quotient on both cores: 9 + bits / 8 on Zen 4 (now measured) and 12 + bits / 2 on Zen 2. The selector has the
+time follows the quotient on both cores: 9 + bits / 8 on Zen 4 and 13.5 + bits / 2 on Zen 2, both measured. Zen 2's fit holds the
+Deck's rows within a cycle, where the model's 12 + bits / 2 reads about 1.5 low. The selector has the
 dividend's and divisor's ranges (`Quotients.cs` `Bound`), so the quotient has at most `bits(max |x|) − bits(min |d|) + 1` bits.
 
 The proposal: price from that bound, and keep the fixed width only where a range says nothing. This is behind the three divisions
@@ -111,6 +112,6 @@ board law will move, and `spec/prices.txt` with it.
 
 ## Where this stopped
 
-- The Deck has not run `divide.py`, so its column above is the model's.
+- Zen 2's `Divide` stays (12, 2, 2) until proposal 3: the Deck's fit, 13.5 + bits / 2, goes in with it.
 - The 2-by-1 reciprocal (A's 128-bit form) is not measured.
 - B and C are sketched, not costed.
