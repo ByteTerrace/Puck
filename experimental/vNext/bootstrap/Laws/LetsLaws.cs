@@ -13,10 +13,10 @@ namespace Puck.Laws;
 /// </summary>
 static class LetsLaws {
     /// <summary>The plants of design/lets.md that the compiler takes by number: comparisons not read exactly (1), `/` and `%` in a ring tree (2),
-    /// a `var` read as if it could not change (5), the `else` of an untyped `let` made exact (8), the sum of one lane left out of ring trees (9), and a constant part outside the type, such as `32 - 72` in `u32`, kept from standing (10). Plant 4, W from the first of mixed
+    /// the `else` of an untyped `let` made exact (8), the sum of one lane left out of ring trees (9), and a constant part outside the type, such as `32 - 72` in `u32`, kept from standing (10). Plant 4, W from the first of mixed
     /// types, has no program to change: a sum of mixed types is T001 in a `let` before the rule is reached, so W never comes from them.</summary>
     static readonly (int Plant, string What)[] Plants = [(1, "comparisons not read exactly"), (2, "a quotient in a ring tree"),
-        (5, "a var taken as unchanging"), (8, "an else made exact"), (9, "the sum of one lane not a ring tree"),
+        (8, "an else made exact"), (9, "the sum of one lane not a ring tree"),
         (10, "a constant part outside the type kept from standing")];
 
     public static void Planted() => Planted(Random.Shared.Next(1_000_000));
@@ -65,12 +65,12 @@ static class LetsLaws {
     }
 
     static Compiled Made(string text, int plant, StrongBox<long>? binds = null) {
-        var made = new Session { LetsPlant = plant, Rebinds = binds }.Compile([new Source("chain.puck", text)], true);
+        var made = new Session { LetsPlant = plant, Binds = binds }.Compile([new Source("chain.puck", text)], true);
         Assert.True(made.Succeeded, $"a chain of lets is refused: {string.Join('\n', made.All.Take(2))}\n{text}");
         return made;
     }
 
-    /// <summary>What a compile does for a chain: how often it binds a let's expression, and the instructions it lowers to before any pass shares them.</summary>
+    /// <summary>What a compile does for a chain: how many expressions it binds, and the instructions it lowers to before any pass shares them.</summary>
     static (long Binds, long Lowered) Work(Chain c, int depth, int plant) {
         var count = new StrongBox<long>();
         var made = Made(Text(c, depth), plant, count);
@@ -91,7 +91,7 @@ static class LetsLaws {
     /// <summary>Holds the work of a chain to its lines.</summary>
     static void Linear(Chain c, int depth, int plant) {
         var (one, four) = (Work(c, depth, plant), Work(c, 4 * depth, plant));
-        Assert.True(four.Binds <= Grown * one.Binds, $"{c.What}: {depth} lets are bound {one.Binds} times and {4 * depth} lets {four.Binds} times");
+        Assert.True(four.Binds <= Grown * one.Binds, $"{c.What}: {depth} lets bind {one.Binds} expressions and {4 * depth} lets {four.Binds}");
         Assert.True(four.Lowered <= Grown * one.Lowered, $"{c.What}: {depth} lets lower to {one.Lowered} instructions and {4 * depth} lets to {four.Lowered}");
     }
 
@@ -132,17 +132,14 @@ static class LetsLaws {
         }
     }
 
-    /// <summary>The mistakes the law of chains is held to: a let read twice not held in a local (11), and each read binding what it reads again (12).</summary>
+    /// <summary>The mistake the law of chains is held to: each read takes the expression of a let, not the local that holds its value.</summary>
     static void ChainsPlanted() {
-        foreach (var (plant, what) in new[] { (11, "a let read twice not held"), (12, "each read bound again") }) {
-            var caught = false;
-            try {
-                Chained(plant);
-            } catch (LawFailure e) {
-                caught = true;
-                Console.WriteLine($"front/lets-chains: with plant {plant} ({what}) it fails: {e.Message.Split('\n')[0]}");
-            }
-            Assert.True(caught, $"front/lets-chains holds with plant {plant} ({what}) in the compiler");
+        try {
+            Chained(11);
+        } catch (LawFailure e) {
+            Console.WriteLine($"front/lets-chains: with a let's value not held it fails: {e.Message.Split('\n')[0]}");
+            return;
         }
+        throw new LawFailure("front/lets-chains holds with a let's value not held in the compiler");
     }
 }

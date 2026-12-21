@@ -12,14 +12,11 @@ sealed partial class Flow {
     readonly Dictionary<(Variable Root, int Leaf), Range> ranges = [];
     readonly HashSet<Variable> assigned = [];
     public bool Dead { get; set; }
-    /// <summary>Another object each time this path learns something more about a name than its last write said. What the same facts, or fewer, do not prove
-    /// need not be asked again.</summary>
-    public object Told { get; set; } = new();
     /// <summary>Variables with weakened facts because an earlier error prevented complete checking.</summary>
     public HashSet<Variable> InDoubt { get; } = [];
 
     public Flow Clone() {
-        var f = new Flow { Dead = Dead, Told = Told };
+        var f = new Flow { Dead = Dead };
         f.InDoubt.UnionWith(InDoubt);
         foreach (var (k, v) in ranges) {
             f.ranges.Add(k, v);
@@ -41,11 +38,6 @@ sealed partial class Flow {
         : default;
 
     public void Know(Place p, Range r) {
-        Hold(p, r);
-        Told = new();
-    }
-
-    void Hold(Place p, Range r) {
         if (p.Lane < 0 && p.Count == 1 && p.Type.Pir is not null) {
             ranges[(p.Root, p.Leaf)] = r;
         }
@@ -55,7 +47,7 @@ sealed partial class Flow {
     public void Become(Place p, Range r) {
         Drop(p.Root, p.Leaf);
         if (p.Lane >= 0) ranges.Remove((p.Root, p.Leaf));
-        else Hold(p, r);
+        else Know(p, r);
     }
 
     /// <summary>Removes all range and difference constraints for <paramref name="v"/> (for example, inside a loop).</summary>
@@ -75,7 +67,6 @@ sealed partial class Flow {
             return (a.Dead ? b : a).Clone();
         }
         var f = new Flow();
-        if (a.Told == b.Told) f.Told = a.Told;
         f.InDoubt.UnionWith(a.InDoubt);
         f.InDoubt.UnionWith(b.InDoubt);
         foreach (var (k, v) in a.ranges) {
@@ -102,6 +93,7 @@ public sealed partial class Checker {
 
     /// <summary>Binds an expression, materializing reads and calls in source order when an <c>else</c> branch is active.</summary>
     Expr Bind(Syntax s, Ty? want) {
+        if (Binds.Value is { } count) count.Value++;
         summing |= compound is { } sum && sum.Compound == s;
         if (reached is { } target && target.Of == s) {
             return Settled(target.As with { Type = target.As.Type is Ty.Plain plain ? plain.Bare : target.As.Type }, s.Span);
@@ -701,10 +693,6 @@ public sealed partial class Checker {
         quiet.reading.UnionWith(reading);
         foreach (var (k, v) in stands) { quiet.stands[k] = v; }
         foreach (var (k, v) in derived) { quiet.derived[k] = v; }
-        if (sharing is { } shares) {
-            quiet.sharing = new(shares.Times);
-            foreach (var (k, v) in shares.Known) { quiet.sharing.Known[k] = v; }
-        }
         foreach (var (k, v) in constants) { quiet.constants[k] = v; }
         foreach (var (k, v) in constantValues) { quiet.constantValues[k] = v; }
         foreach (var (k, v) in tables) { quiet.tables[k] = v; }
@@ -751,7 +739,7 @@ public sealed partial class Checker {
             return Constant(Ty.U32, now);
         }
         if (Find(name) is { } v) {
-            return stands.TryGetValue(v, out var stood) ? Stood(s, v, stood, want) : ReadOf(v, s.Span);
+            return stands.TryGetValue(v, out var stood) ? Stood(s, v, stood) : ReadOf(v, s.Span);
         }
         if (chosen is { Span.Length: > 0 } version && version.Span == name) {
             return want is { IsBroken: true } ? UnknownValue : Used(s, Known(s)!, want);
@@ -1666,8 +1654,8 @@ public sealed partial class Checker {
     internal static readonly AsyncLocal<bool> Unstood = new();
     /// <summary>For the law's test of itself: a mistake planted in standing lets, by number (design/lets.md, "Plants"); 0 for none.</summary>
     internal static readonly AsyncLocal<int> LetsPlant = new();
-    /// <summary>For the law of their chains: how often the expression of a standing let has been bound at a read.</summary>
-    internal static readonly AsyncLocal<System.Runtime.CompilerServices.StrongBox<long>?> Rebinds = new();
+    /// <summary>For the law of chains of standing lets: counts the expressions bound, the measure of what checking costs.</summary>
+    internal static readonly AsyncLocal<System.Runtime.CompilerServices.StrongBox<long>?> Binds = new();
     /// <summary>For the law's test of itself: a mistake planted in arithmetic past 128 bits, by number; 0 for none.</summary>
     internal static readonly AsyncLocal<int> WidePlant = new();
     bool Widens(Syntax s) => s.Kind == SyntaxKind.Conditional ? s.Nodes.Count == 3
@@ -1791,17 +1779,19 @@ public sealed partial class Checker {
         return new Operate(Ty.I128, op, Mode.Proved, a, b) { Exact = plan, Range = WidePlant.Value == 1 ? plan.Bounds : plan.At(new Step(1, 1)) };
     }
 
-    /// <summary>An untyped `let` that stands for its expression: the ring tree, its type W, its bounds by intervals where it was made,
-    /// and the variables its names read there (design/lets.md).</summary>
-    internal sealed record Standing(Syntax Value, Ty Type, Range Bounds, Dictionary<string, Variable> Reads) {
-        /// <summary>What the path had been told (<see cref="Flow.Told"/>) where the value was found not to fit its type.</summary>
-        public object? Refused { get; init; }
+    /// <summary>An untyped `let` that stands for its expression: the ring tree, its type W and its bounds by intervals where it was made
+    /// (design/lets.md).</summary>
+    internal sealed record Standing(Syntax Value, Ty Type, Range Bounds) {
+        /// <summary>The local that holds the exact value, in the type it is worked out in or past 128 bits in words; null where no formula holds it.</summary>
+        public Expr? Exact { get; init; }
+        /// <summary>The local that holds the value wrapped to its type.</summary>
+        public Expr? Wrapped { get; init; }
     }
     readonly Dictionary<Variable, Standing> stands = [];
 
     /// <summary>
     /// Whether the initializer of an untyped `let` stands for its expression: a ring tree (`+ - *`, unary `-`, parentheses) over literals and
-    /// names that cannot change (parameters, `let`s, and `let`s that stand), all of one whole-number scalar type, whose value today's rule
+    /// names (locals, parameters, `let`s that stand, and in a tick its state fields and inputs), all of one whole-number scalar type, whose value today's rule
     /// refuses because it may leave that type (R001 alone). A value that fits keeps today's meaning, and so today's bytes.
     /// </summary>
     Standing? Stands(Syntax init) {
@@ -1813,18 +1803,18 @@ public sealed partial class Checker {
         // is, and as it is written where a value is taken before `else`.
         var constants = Constants(init).ToList();
         if (quiet.diagnostics.All.Any(d => d.Code != "R001" && !(d.Code == "T002" && LetsPlant.Value != 10 && constants.Any(c => c.Start <= d.Span.Start && d.Span.End <= c.End)))) return null;
-        return ring with { Refused = flow.Told };
+        return ring;
 
         // The parts of a ring tree that read no name.
         static IEnumerable<Span> Constants(Syntax n) => n.Kind is SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary && !Named(n) ? [n.Span] : n.Nodes.SelectMany(Constants);
         static bool Named(Syntax n) => n.Kind == SyntaxKind.Name || n.Nodes.Any(Named);
     }
 
-    /// <summary>A ring tree of one whole-number type over literals and names that cannot change, with its bounds by intervals; null otherwise.</summary>
+    /// <summary>A ring tree of one whole-number type over literals and names, with its bounds by intervals; null otherwise.</summary>
     Standing? Ring(Syntax init) {
         if (Older.Value || Unstood.Value || where is Where.Shader or Where.Constant || wrapping) return null;
-        var reads = new Dictionary<string, Variable>(StringComparer.Ordinal);
         Ty? type = null;
+        Checker? literals = null;
         Range? Of(Syntax n) {
             switch (n.Kind) {
                 case SyntaxKind.Group when n.Nodes.Count == 1:
@@ -1837,10 +1827,9 @@ public sealed partial class Checker {
                     && (ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul || LetsPlant.Value == 2 && ArithOf(op.Kind) is Arith.Div or Arith.Rem)
                     && !(n.Has("and") || n.Has("or")) && !Doubled(n):
                     return Of(n.Nodes[0]) is { } x && Of(n.Nodes[^1]) is { } y ? Range.Arith(ArithOf(op.Kind)!.Value, x, y) : null;
-                case SyntaxKind.Name when Find(n.Text) is { Kind: VariableKind.Local or VariableKind.Parameter } v && (!v.Mutable || LetsPlant.Value == 5)
+                case SyntaxKind.Name when Find(n.Text) is { } v && (v.Kind is VariableKind.Local or VariableKind.Parameter || where == Where.Tick)
                     && v.Type is Ty.Plain { IsWhole: true } && Joined(v.Type.Bare) is { } joined:
                     type = joined;
-                    reads[n.Text] = v;
                     return stands.TryGetValue(v, out var inner) ? inner.Bounds : ReadOf(v, n.Span).Range;
                 case SyntaxKind.Invoke when CalleeOf(n) == Called.Sum && ArgumentsOf(n) is [var only] && LetsPlant.Value != 9: {
                     // The sum of one lane is that lane, as on a comparison's spine (`Spine`): a version of one lane stands as a single number does.
@@ -1866,116 +1855,71 @@ public sealed partial class Checker {
         if (Of(init) is not { } bounds || type is null) return null;
         // A literal takes the type and must fit it.
         if (Literals(init).Any(k => !Range.Exactly(k).Within(Range.Of(type.Pir!)))) return null;
-        return new(init, type, bounds, reads);
+        return new(init, type, bounds);
 
-        BigInteger? Literal(Syntax n) => Quiet().Bind(n, type ?? Ty.I64) is Literal { Range: var r } && r.Low == r.High ? r.Low : null;
+        BigInteger? Literal(Syntax n) => (literals ??= Quiet()).Bind(n, type ?? Ty.I64) is Literal { Range: var r } && r.Low == r.High ? r.Low : null;
         IEnumerable<BigInteger> Literals(Syntax n) => n.Kind == SyntaxKind.Number && Literal(n) is { } k ? [k] : n.Nodes.SelectMany(Literals);
     }
 
     /// <summary>
-    /// A read of a `let` that stands for its expression: the expression bound again where the name stands, with the marks of exact width,
-    /// the comparison's spine and the value before `else` that the name has there, so that it gives what the expression gives written
-    /// there. Where that is refused, one refusal at the read names the `let`.
+    /// Works out a `let` that stands for its expression where it is made, once: its exact value, as a comparison takes it, and its value wrapped to its
+    /// type. A read takes the one that its place asks for, so what a chain of them costs grows with its lines. A value that nothing reads goes with
+    /// the other dead code.
     /// </summary>
-    Expr Stood(Syntax s, Variable v, Standing stood, Ty? want) {
-        var text = Text(stood.Value.Span);
-        foreach (var (name, was) in stood.Reads) {
-            if (Find(name) != was) {
-                return Bad("N001", s.Span, new($"`{v.Name}` stands for `{text}`, but `{name}` here is another name") {
-                    Help = $"Give `{v.Name}` a type, so it holds its value: `let {v.Name}: i64 = {text}`.",
-                }, Stand(s.Span, "0"));
+    Standing Worked(Standing stood) {
+        return stood with { Exact = Made(false), Wrapped = Made(true) };
+
+        Expr? Made(bool wrapped) {
+            var quiet = Quiet();
+            if (quiet.Alone(stood.Value, wrapped) is var tried && (quiet.diagnostics.Any || tried.Type.IsUnknown)) return null;
+            var made = Alone(stood.Value, wrapped);
+            if (made is Literal || LetsPlant.Value == 11) return made;
+            var wide = PastWide(made);
+            var (store, name) = Keep(wide ? new Limbs(made) : made);
+            (ahead ?? (before ??= [])).Add(store);
+            return wide ? new Retyped(made.Type, name) { Range = made.Range, Exact = made.Exact! with { Op = Form.Read, Leaf = name, Parts = [], Folded = null } } : name;
+        }
+    }
+
+    /// <summary>Binds an expression by itself, exact on a comparison's spine or, <paramref name="wrapped"/>, as under `wrap`.</summary>
+    Expr Alone(Syntax s, bool wrapped) {
+        var (marks, spines, outside) = (asItIs, spine, whole);
+        (asItIs, spine, whole) = ([], [], null);
+        try {
+            return WithWrapping(wrapped, () => {
+                if (!wrapped) Spine(AsItIs(s));
+                return Bind(s, null);
+            });
+        } finally {
+            (asItIs, spine, whole) = (marks, spines, outside);
+        }
+    }
+
+    /// <summary>What a standing `let` holds, with the range that the path knows by now of it and of the names it was made from (<see cref="Rederived"/>).</summary>
+    Expr? Now(Expr? held) => held is Read r ? ReadPlace(r.Place) : held;
+
+    /// <summary>
+    /// A read of a `let` that stands for its expression: its exact value in a comparison, an index, an end of a slice or before `else`, wrapped under
+    /// `wrap`, and anywhere else a value that is proved to fit its type.
+    /// </summary>
+    Expr Stood(Syntax s, Variable v, Standing stood) {
+        Local(v, s.Span);
+        if (wrapping && Now(stood.Wrapped) is { } wrapped) return wrapped;
+        if (Now(stood.Exact) is { } exact) {
+            // A constant part past the type, as `32 - 72` in `u32`, is refused under `wrap`; the exact value wraps all the same.
+            if (wrapping && !PastWide(exact)) return new Cast(stood.Type, ConvertOp.Wrap, exact);
+            if (asItIs.ContainsKey(s) && LetsPlant.Value != 1 && (!PastWide(exact) || spine.Contains(s.Span))) return exact;
+            if (!PastWide(exact)) {
+                if (failing is not null && whole is { } w && w.Span == s.Span) return Held(exact, stood.Type);
+                if (exact.Range.Within(Range.Of(stood.Type.Pir!))) return In(exact, stood.Type);
             }
         }
-        var at = new Standpoint(v, asItIs.ContainsKey(s) && LetsPlant.Value != 1, spine.Contains(s.Span), whole is { } w && w.Span == s.Span, wrapping);
-        // Refused where it was made, and nothing learned since: refused here too, without asking down the chain.
-        if (at is { Marked: false, Whole: false, Wrapping: false } && stood.Refused == flow.Told) return Refused();
-        if (sharing is { } within) {
-            // Within another read, whose trial stands for this one's too.
-            return LetsPlant.Value != 12 && within.Known.TryGetValue(at, out var known) ? known : Shared(within, at, Rebound(stood, at, want));
-        }
-        var times = Times(stood);
-        var quiet = Quiet();
-        quiet.sharing = new(times);
-        if (quiet.Rebound(stood, at, want) is var tried && (quiet.diagnostics.Any || tried.Type.IsUnknown)) return Refused();
-        var shares = sharing = new(times);
-        try {
-            var made = Rebound(stood, at, want);
-            // Under an `else` the locals have gone ahead of the value, with the guards that read them.
-            return Afterwards(shares.First, made);
-        } finally {
-            sharing = null;
-        }
-
-        Expr Refused() => Bad("R001", s.Span, new($"`{v.Name}` stands for `{text}`, {Bounds.Show(stood.Type.Pir!.Kind, stood.Bounds.Low, stood.Bounds.High)}, which does not fit here") {
+        var text = Text(stood.Value.Span);
+        return Bad("R001", s.Span, new($"`{v.Name}` stands for `{text}`, {Bounds.Show(stood.Type.Pir!.Kind, stood.Bounds.Low, stood.Bounds.High)}, which does not fit here") {
             Note = $"An untyped `let` of `+ - *` that may leave `{stood.Type}` stands for its expression: each read gives what the expression gives written there.",
             Help = $"Wrap it, `wrap({v.Name})`, guard it, or give it a type: `let {v.Name}: i64 = {text}`.",
             Places = [(stood.Value.Span, $"`{v.Name}` is made here")],
         }, Stand(s.Span, $"wrap({v.Name})"));
-    }
-
-    /// <summary>Binds what a standing `let` stands for where its name is read, with the marks that the name has there and no others.</summary>
-    Expr Rebound(Standing stood, Standpoint at, Ty? want) {
-        if (Rebinds.Value is { } count) count.Value++;
-        var (marks, spines, before) = (asItIs, spine, whole);
-        (asItIs, spine) = ([], []);
-        if (at.Marked) AsItIs(stood.Value);
-        if (at.Spined) Spine(stood.Value);
-        try {
-            // The standing names first, each once: a probe of a part of the expression would bind them for itself, and those beneath them again.
-            foreach (var name in Names(stood.Value)) {
-                if (stood.Reads.TryGetValue(name.Text, out var v) && stands.TryGetValue(v, out var inner)) {
-                    // A value before `else` and the sum of one lane mark what they read themselves, once they are bound.
-                    if (at.Marked || at.Whole) asItIs.TryAdd(name, null);
-                    Stood(name, v, inner, null);
-                }
-            }
-            if (at.Whole) whole = stood.Value;
-            return Bind(stood.Value, want);
-        } finally {
-            (asItIs, spine, whole) = (marks, spines, before);
-        }
-    }
-
-    /// <summary>Where a standing `let` is read, as far as it decides what the read gives.</summary>
-    readonly record struct Standpoint(Variable Name, bool Marked, bool Spined, bool Whole, bool Wrapping);
-
-    /// <summary>What one read of a standing `let` has bound of the standing `let`s beneath it, so that each is bound and evaluated once however
-    /// often the others read it: the time to check a chain and its code grow with its lines, not with the text they stand for.</summary>
-    /// <param name="Times">How often the read's expression reads each standing `let` beneath it, each `let`'s own text counted once.</param>
-    sealed record Sharing(Dictionary<Variable, int> Times) {
-        public Dictionary<Standpoint, Expr> Known { get; } = [];
-        /// <summary>The locals that hold them, in the order in which they are made.</summary>
-        public List<Statement> First { get; } = [];
-    }
-    /// <summary>Set while a read of a standing `let` is bound.</summary>
-    Sharing? sharing;
-
-    Dictionary<Variable, int> Times(Standing stood) {
-        var times = new Dictionary<Variable, int>();
-        var left = new Stack<Standing>([stood]);
-        while (left.TryPop(out var next)) {
-            foreach (var name in Names(next.Value)) {
-                if (!next.Reads.TryGetValue(name.Text, out var v) || !stands.TryGetValue(v, out var inner)) continue;
-                if (times.TryAdd(v, 1)) left.Push(inner);
-                else times[v]++;
-            }
-        }
-        return times;
-    }
-
-    static IEnumerable<Syntax> Names(Syntax s) => s.Kind == SyntaxKind.Name ? [s] : s.Nodes.SelectMany(Names);
-
-    /// <summary>Holds a value that a chain of standing `let`s reads more than once in a local of the width it is worked out in, past 128 bits in words.</summary>
-    Expr Shared(Sharing within, Standpoint at, Expr made) {
-        // Lanes that a comparison rebuilds are not proved yet, so nothing holds them.
-        if (within.Times.GetValueOrDefault(at.Name) > 1 && LetsPlant.Value != 11 && made is not (Literal or Read) && !made.Type.IsUnknown && !lanesLater) {
-            var (wide, told) = (PastWide(made), flow.Told);
-            var (store, name) = Keep(wide ? new Limbs(made) : made);
-            flow.Told = told;  // The new local says nothing of the names it is made from.
-            (ahead ?? within.First).Add(store);
-            made = wide ? new Retyped(made.Type, name) { Range = made.Range, Exact = made.Exact! with { Op = Form.Read, Leaf = name, Parts = [], Folded = null } } : name;
-        }
-        return within.Known[at] = made;
     }
 
     /// <summary>Tries 64 bits then 128, preferring the requested signedness at each width. Returns null if none fits.</summary>

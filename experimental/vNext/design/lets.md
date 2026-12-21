@@ -56,14 +56,10 @@ f(W, range, demand), the same for the name and for the inline text:
   `i128`, `u128`; never narrower than W, Checker.Expressions.cs:1687), then words past 128 bits. Over lanes it is rebuilt lane by lane
   (`Exacted`).
 
-**Re-emitted, not held.** Past W, a name whose operands cannot change before the read is re-emitted at each exact read as its formula, as
-the inline text is. It is held only where an operand may change in between, and then the hold is the author's visible choice. Within W it
-is held as today. So an extraction cannot add live ranges or registers against the inline form, which a held `u64x4` past W would: four
-i128 pairs live across the code.
-
-**Held within one read of a chain.** Where one read's expression names a standing `let` more than once, through the `let`s between, that one
-is worked out once for the read, in the width it has there, past 128 bits in words. So the time to check a chain and its code grow with
-its lines, not with the text they stand for. The law `front/lets-chains` holds chains 40 deep to that, to exact answers, and to no
+**Held where it is made.** The `let` works its value out once, in the width that a comparison picks inline, past 128 bits in words, and
+once more wrapped to W. A read takes the one its place asks for, with the range that the path knows of its operands by then, and what
+nothing reads is dead code. So the time to check a chain and its code grow with its lines, not with the text they stand for, and a `let`
+outside a loop is not worked out again inside it. The law `front/lets-chains` holds chains 40 deep to that, to exact answers, and to no
 higher price on either core than the same chain where each `let` says a type.
 
 Ranges then decide code, and never a type, a refusal elsewhere, or an answer.
@@ -138,7 +134,7 @@ In a generic, `let d = b - r` has W = T in each version.
   4. W taken from `Meeting`, so a range flips it;
   5. `var` made exact;
   6. a negative exact value held unsigned, or shifted logically;
-  7. a value past W held across a loop where it should be re-emitted (spills appear);
+  7. a value past W that adds stack accesses against the inline text;
   8. an `else` that turns the binding exact;
   9. inputs without high bits, which hide a dropped carry on `big + big`.
 
@@ -159,7 +155,7 @@ In a generic, `let d = b - r` has W = T in each version.
 
 **The other judge (ergonomics and cost):**
 - one sentence first;
-- re-emitted rather than held past W;
+- re-emitted rather than held past W (held since: see "Held where it is made");
 - the width as one function for the name and the inline text;
 - the dependency on steam-one stated;
 - `else` requires a type where the value may leave W;
@@ -173,7 +169,7 @@ In a generic, `let d = b - r` has W = T in each version.
 - Nothing is built. steam-one (proposal 1 of design/wide.md) must land first for values past 128 bits.
 - **The checker:** an untyped `let` of a ring tree of one type without `else` keeps W and its formula. A read takes it exactly at
   exact-width places, wrapped under active `wrap`, and checked against W elsewhere.
-- **Lowering:** re-emit past W where operands cannot change, and hold otherwise.
+- **Lowering:** the value is a local of the width it is worked out in.
 - **Knuth D:** deferred with the lead's agreement. Lowering's `Divide` divides a numerator past 128 bits by a multi-word divisor in a bit
   loop (`Lower/Formulas.cs`, the `division` loop). Nothing in the std or the worlds reaches it today: a variable divisor rounds first and
   stays within a word. A division of a wide exact value by a divisor past 64 bits would reach it.
