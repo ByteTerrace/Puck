@@ -44,7 +44,7 @@ public static class Relied {
 
     /// <summary>Returns a local function's signature encoded as an interface entry, including ranges, result bound, and effect.</summary>
     public static Digest Sentence(ModuleSymbol m, FunctionSymbol f) => new ModuleInterface(m.Name, Seq<(string, Ty)>.Empty,
-        new[] { new InterfaceExport(f.Name, Signature.Of([], []), f.Parameters.Select(p => m.Outward(p.Type)).ToArray(), m.Outward(f.Result), f.Effect) { Names = f.Names, End = f.End, OutsideGpu = f.OutsideGpu?.Type, Asker = f.Asker } },
+        new[] { new InterfaceExport(f.Name, Signature.Of([], []), f.Parameters.Select(p => m.Outward(p.Type)).ToArray(), m.Outward(f.Result), f.Effect) { Names = f.Names, Facts = f.Facts, OutsideGpu = f.OutsideGpu?.Type, Asker = f.Asker } },
         Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, m.Raw).Hash;
 
     /// <summary>One function's record: SHA-256(tag("puck.relied.v1") ‖ compiler_id ‖ u32 n ‖ (str question ‖ D answer)*n).</summary>

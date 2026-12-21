@@ -23,9 +23,9 @@ export struct Plan {
   pools: [u8]          /// raw pools section consumed by `pool_bytes`
 }
 
-/// Code entry image digest (empty if none targets this ISA) and 8-byte (code index, export ordinal) import slot
-/// entries.
-export struct Code { image: [u8] slots: [u8] }
+/// Image digest of a code entry (empty if it has none that runs here), the ISA that the plan lists it for, and 8-byte
+/// (code index, export ordinal) import slot entries.
+export struct Code { image: [u8] isa: u32 slots: [u8] }
 
 struct Block { at: u32 count: u32 code: u32 }
 struct Pool { name: [u8] bytes: u64 }
@@ -37,17 +37,19 @@ fn text(r: &Texts.Cursor) -> [u8]? {
   return Texts.take(r = &r, count = count)
 }
 
-/// Reads the next code entry from `r` into `code`. Returns `false` if there is none or it is truncated. Sets
-/// `code.image` empty when no image targets x86-64 (ISA id 1).
-export fn next_code(r: &Texts.Cursor, code: &Code) -> bool {
+/// Reads the next code entry from `r` into `code`, with its image for the greatest ISA up to `isa`. Returns `false` if
+/// there is no entry or it is truncated. Leaves `code.image` empty when no image of the entry runs here.
+export fn next_code(r: &Texts.Cursor, isa: u32, code: &Code) -> bool {
   let images = Texts.word(r = &r) else { return false }
   var rest = Texts.take(r = &r, count = images * 36) else { return false }
   code.image = ""
+  code.isa = 0
   while length(rest) > 0 bound 4294967295 {
     let row = rest[0..36] else { break }
-    if load(u32, row) == 1 {
+    let made_for = load(u32, row)
+    if made_for <= isa and made_for > code.isa {
       code.image = row[4..36]
-      break
+      code.isa = made_for
     }
     rest = rest[36..]
   }
@@ -107,7 +109,7 @@ export fn read(file: [u8], platform: u32, plan: &Plan) -> Read {
   plan.code = r.rest
   let code = stack(Code)
   for i in 0..plan.codes bound 4096 {
-    if not next_code(r = &r, code = &code) { return .damaged }
+    if not next_code(r = &r, isa = 1, code = &code) { return .damaged }
   }
   let blocks = Texts.word(r = &r) else { return .damaged }
   if blocks > 65536 { return .damaged }

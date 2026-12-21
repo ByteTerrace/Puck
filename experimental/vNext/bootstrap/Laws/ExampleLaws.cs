@@ -162,6 +162,10 @@ public static class ExampleLaws {
             var said = Tried(text, plant);
             Assert.True(said.Contains(says, StringComparison.Ordinal), $"trials say `{said}` and not `{says}` of\n{text}");
         }
+        // Code for ISA 2 is tried where the processor runs it, and only code that differs is said to be of one instruction set.
+        const string Taken = "module T\nfn f(x: u64, mask: u64) -> u64 { return extract(x, mask) }\nevery(x: u64, mask: u64) { popcount(f(x = x, mask = mask)) == popcount(x & mask) and (mask != 1 or f(x = x, mask = mask) == x & 1) and f(x = x, mask = 2) <= 1 }\n";
+        Assert.True(Tried(Taken) is var fine && !fine.Contains("ISA", StringComparison.Ordinal), $"trials say `{fine}` of\n{Taken}");
+        if (Compiler.X64.Tier.UpperRuns) Assert.True(Tried(Taken, Plants.Swapped) is var swapped && swapped.Contains("the machine code for ISA 2 fails this test", StringComparison.Ordinal), $"planted: trials say `{swapped}` of code for ISA 2 that takes the mask for the bits");
         // Views of structs, and enums with what their variants hold.
         const string Balls = "module T\nstruct Ball { at: fixed64x3 size: fixed64 in 0..=4 }\nenum Shape { point ball(Ball) line(u8) }\n"
             + "fn size(of: Shape) -> fixed64 { match of { point { return 0 } ball(b) { return b.size } line(n) { return fixed64(n) } } }\nevery(of: Shape) { size(of = of) < 200 }\n"
