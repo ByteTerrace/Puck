@@ -270,7 +270,7 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 1 `copy` | `u32 from, u32 to, u32 length` | copies old bytes into the new arena |
 | 2 `sext` / 3 `zext` | `u32 from, u32 to, u32 count, u8 from_size, u8 to_size, u16 0` | sign- or zero-extends `count` integers from `1, 2, 4, 8` bytes to a wider `2, 4, 8, 16` |
 | 4 `shrink` | `u32 old_pool, u32 old_capacity, u32 new_capacity` | refuses at the switch tick if any slot `≥ new_capacity` is live |
-| 5 `nullh` | `u32 new_block, str pool, u32 limit` | zeroes each handle of `pool` in the new block whose index is `≥ limit`, wherever its layout holds one: in structs, arrays, live members and the payload that an enum has |
+| 5 `nullh` | `u32 new_block` | zeroes each handle in the new block whose index its pool has no more, wherever the layout holds one: in structs, arrays, live members and the payload that an enum has |
 | 7 `call` | `u32 new_block, u32 old_offset, u32 old_size` | calls `migrate(old, new, env)`; return 1 refuses the switch (`PLN20`) |
 | 8 `begin` | `u32 new_block, u32 ordinal` | calls `ordinal` in the module instance’s image at the start of this tick (§4) |
 | 9 `unless` | `u32 from, u32 size, u64 number, u32 ops` | skips the next `ops` ops unless the old arena has this number in `1, 2, 4, 8` bytes at `from` |

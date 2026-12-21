@@ -598,7 +598,7 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 
 | Form | Meaning |
 |---|---|
-| `flock.Id` | the type of a member's name: an ordinary value for fields, parameters, structs and answers within the module |
+| `flock.Id` | the type of a member's name: an ordinary value for fields, parameters, structs and answers |
 | `flock.add(Sheep(mark = 1))` | `flock.Id?`, or `none` if there is no room. A line of its own drops the answer, and in an `example` it says that there was room |
 | `flock.remove(id)` | whether it was there |
 | `flock.clear()` | removes all |
@@ -618,6 +618,8 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 - After a removal no reference to a member of that population is used any more (`E014`), since it can be the one that went.
 - An element has no arrays or views, and a population has at most 131,072 members. It cannot yet be a local, a parameter
   or a part of a struct: pass `own: &State`.
+- Names mean something in their own world, in every module of it. A value that a world [asks with](#ports) goes with names
+  that are nobody's, and no answer or export of a world has one. *Next:* the name that the receiver gave comes back in the answer.
 - A place serves 4,294,967,295 members and then no more, so no name ever comes to mean another.
 
 An edit can rename the field with `from`, give more room and change the element. Less room is refused while a member

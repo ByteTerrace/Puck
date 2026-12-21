@@ -22,7 +22,7 @@ export struct Op {
   narrow: u32          /// source integer or clamped value size in bytes
   wide: u32            /// target integer size in bytes for `Act.sext` or `Act.zext`
   rest: u32            // Reserved padding field; must be zero.
-  limit: u32           /// new pool slot count (`Act.shrink`, `Act.nullh`) or kept array length (`Act.gone`)
+  limit: u32           /// new pool slot count (`Act.shrink`) or kept array length (`Act.gone`)
   number: u64          /// expected source value for `Act.unless` to execute following operations
   bytes: [u8]          /// payload written by `Act.put`, or default element bytes checked by `Act.gone`
   signed: bool         /// true when `Act.hold` compares signed values
@@ -36,7 +36,7 @@ export struct Op {
   to_step: u32         /// byte offset added to the destination offset on each `Act.repeat` iteration
   living: u32          /// source offset of the bits of taken slots that `Act.repeat` goes by, or `every`
   block: u32           /// target block index for `Act.call` (`migrate`), `Act.begin` or `Act.nullh`
-  path: [u8]           /// field path for `Act.hold` or `Act.gone`, or the pool's for `Act.nullh`
+  path: [u8]           /// field path for `Act.hold` or `Act.gone`
 }
 
 /// Says that a repeated part of a program is for every element, not only for the taken slots of a pool.
@@ -71,8 +71,6 @@ export fn next(r: &Reader.Cursor, op: &Op) {
     }
     nullh {
       op.block = Reader.word(r = &r)
-      op.path = Reader.string(r = &r)
-      op.limit = Reader.word(r = &r)
     }
     begin {
       op.block = Reader.word(r = &r)

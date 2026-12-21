@@ -38,13 +38,11 @@ public static class Restore {
     static void Fail(int at, string reason) =>
         throw new Refusal("LAY10", $"Layout mismatch at byte {at}, {reason}. Check the bytes against the layout.") { At = (at, reason) };
 
-    /// <summary>Clears each name in a valid block of a member of <paramref name="pool"/> that stood at place <paramref name="limit"/> or behind it.</summary>
-    public static void Forget(LayoutDescriptor d, Span<byte> block, string pool, uint limit) {
-        var names = new List<(int At, string Pool)>();
-        Walk(d.Rule, d.Root, block, 0, new bool[block.Length], names);
-        foreach (var (at, _) in names.Where(n => n.Pool == pool)) {
-            if (BinaryPrimitives.ReadUInt32LittleEndian(block[at..]) >= limit) block.Slice(at, 8).Clear();
-        }
+    /// <summary>Clears each name in an otherwise valid block whose place lies beyond its pool.</summary>
+    public static void Forget(LayoutDescriptor d, Span<byte> block) {
+        var beyond = new List<int>();
+        Walk(d.Rule, d.Root, block, 0, new bool[block.Length], beyond);
+        foreach (var at in beyond) block.Slice(at, 8).Clear();
     }
 
     /// <summary>Returns whether <paramref name="bytes"/> are a value of <paramref name="type"/>.</summary>
@@ -57,7 +55,7 @@ public static class Restore {
         }
     }
 
-    static void Walk(LayoutRule rule, LType t, ReadOnlySpan<byte> b, int at, bool[] covered, List<(int At, string Pool)>? names = null) {
+    static void Walk(LayoutRule rule, LType t, ReadOnlySpan<byte> b, int at, bool[] covered, List<int>? beyond = null) {
         switch (t) {
             case ScalarType s:
                 Value(s.Kind, s.Limits, b, at);
@@ -74,7 +72,7 @@ public static class Restore {
                 var (s, al) = Measure.Of(a.Element, rule);
                 var stride = Measure.Round(s, al);
                 for (var i = 0; i < a.Count; i++) {
-                    Walk(rule, a.Element, b, at + i * stride, covered, names);
+                    Walk(rule, a.Element, b, at + i * stride, covered, beyond);
                 }
                 break;
             }
@@ -83,7 +81,7 @@ public static class Restore {
                 for (var i = 0; i < st.Fields.Count; i++) {
                     var field = st.Fields[i];
                     try {
-                        Walk(rule, field.Type, b, at + offsets[i], covered, names);
+                        Walk(rule, field.Type, b, at + offsets[i], covered, beyond);
                     } catch (Refusal r) when (r.Code == "LAY10") {
                         throw new Refusal(r.Code, $"Field `{field.Name}`: {r.Text}") { Path = r.Path is null ? field.Key : $"{field.Key}/{r.Path}", At = r.At };
                     }
@@ -100,7 +98,7 @@ public static class Restore {
                     if ((word >> (i % 64) & 1) != 0) {
                         var generation = at + gens + 4 * i;
                         if (BinaryPrimitives.ReadUInt32LittleEndian(b[generation..]) == 0) Fail(generation, $"occupied pool slot `{i}` has generation zero");
-                        Walk(rule, p.Element, b, slot, covered, names);
+                        Walk(rule, p.Element, b, slot, covered, beyond);
                     } else if (b.Slice(slot, stride).IndexOfAnyExcept((byte)0) >= 0) {
                         Fail(slot, $"free pool slot `{i}` contains nonzero bytes");
                     }
@@ -122,7 +120,7 @@ public static class Restore {
                     if (e.Values.FirstOrDefault(v => v.Number == present) is not { } name) {
                         Fail(at, $"unknown variant tag `{present}` for `{e}`");
                     } else if (name.Of is { } of) {
-                        Walk(rule, of, b, at + Measure.Named(e, rule).Room, covered, names);
+                        Walk(rule, of, b, at + Measure.Named(e, rule).Room, covered, beyond);
                     }
                     break;
                 }
@@ -133,10 +131,9 @@ public static class Restore {
                 }
                 break;
             case HandleType h:
-                if (names is not null) {
-                    names.Add((at, h.Pool));
-                } else if (BinaryPrimitives.ReadUInt32LittleEndian(b[at..]) >= h.Capacity) {
-                    Fail(at, $"a name of place `{BinaryPrimitives.ReadUInt32LittleEndian(b[at..])}`, but `{h.Pool}` has {h.Capacity} places");
+                if (BinaryPrimitives.ReadUInt32LittleEndian(b[at..]) is var place && place >= h.Capacity) {
+                    if (beyond is null) Fail(at, $"a name of place `{place}`, but `{h.Pool}` has {h.Capacity} places");
+                    beyond!.Add(at);
                 }
                 Cover(covered, at, 8);
                 break;
