@@ -17,7 +17,7 @@ sealed partial class Lowering {
         return v;
     }
     Val Lane(Val a, int n) => a.Type.IsVector ? Part(a, n, a.Type.Element) : a;
-    Val ByLane(PType t, Func<int, Val> at) => t.IsVector ? Emit(t, Ops.CompositeConstruct, [.. Enumerable.Range(0, t.Lanes).Select(at)]) : at(0);
+    Val ByLane(PType t, Func<int, Val> at) => t.IsVector ? Emit(t, Ops.CompositeConstruct, [.. Enumerable.Range(0, t.Lanes).Select(at)]) : Bit(at(0), t);
     Val Bit(Val a, PType t) => a.Type == t ? a : Emit(t, Ops.Bitcast, a);
     Val Test(ushort op, Val a, Val b) => Emit(PType.Bool, op, a, b);
     Val Pick(Val cond, Val a, Val b) => Emit(a.Type, Ops.Select, cond, a, b);

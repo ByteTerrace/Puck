@@ -1913,7 +1913,7 @@ public sealed partial class Checker {
                     return Owned(p, input, moment) is { } field && Sample(s, place, field, p) is { } there ? ShownAt(s.Span, place.Span, there) : UnknownValue;
                 }
                 if (Constants(p) is { } root) {
-                    return Sample(s, place, root, p) is { } found ? ShownAt(s.Span, place.Span, found) : UnknownValue;
+                    return Sample(s, place, moment == Moment.Latest ? root with { At = moment } : root, p) is { } found ? ShownAt(s.Span, place.Span, found) : UnknownValue;
                 }
                 if (p.Kind is not (SyntaxKind.Select or SyntaxKind.Element)) {
                     if (Nothing(place) || p.Kind == SyntaxKind.Name && (IsImport(p.Text) && doors.To(p.Text) is null || Find(p.Text) is { Type.IsUnknown: true })) {
