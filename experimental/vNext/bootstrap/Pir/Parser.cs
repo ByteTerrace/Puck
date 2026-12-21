@@ -109,8 +109,8 @@ public sealed class Parser {
         return n;
     }
 
-    /// <summary>Takes the bytes that a parameter says lie behind its pointer, or gives 0.</summary>
-    int Held(PType of) => of == PType.Ptr && Peek.Kind == T.Number ? Int("the bytes behind it") : 0;
+    /// <summary>Takes the bytes that a parameter says lie behind its pointer, or the shape of what lies there while a type of it is open, or gives 0.</summary>
+    (int Bytes, Shape? Of) Held(PType of) => of != PType.Ptr ? (0, null) : Accept("of") ? (0, Shape()) : (Peek.Kind == T.Number ? Int("the bytes behind it") : 0, null);
 
     Module Module() {
         Expect("module");
@@ -316,7 +316,7 @@ public sealed class Parser {
         Expect("(");
         var ps = new List<Value>();
         var pb = new List<Binding?>();
-        var holds = new List<int>();
+        var holds = new List<(int Bytes, Shape? Of)>();
         while (!Accept(")")) {
             if (ps.Count > 0) { Expect(","); }
             var v = Take(T.Value, "a parameter, %name");
@@ -373,7 +373,7 @@ public sealed class Parser {
         }
         Expect("{");
         var body = Body();
-        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray()) { Inbound = inbound, Takes = takes.ToArray(), Holds = holds.Exists(h => h > 0) ? holds.ToArray() : Seq<int>.Empty };
+        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray()) { Inbound = inbound, Takes = takes.ToArray(), Holds = holds.Exists(h => h.Bytes > 0) ? holds.Select(h => h.Bytes).ToArray() : Seq<int>.Empty, Behind = holds.Exists(h => h.Of is not null) ? holds.Select(h => h.Of).ToArray() : [] };
     }
 
     Value Define(Token t, PType type) {
