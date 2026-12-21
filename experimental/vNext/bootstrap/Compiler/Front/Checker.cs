@@ -97,7 +97,7 @@ public sealed partial class Checker {
         // Draft checks still inspect `migrate`, but have no prior layout to compile it against.
         if (previous is null) c.module.Migrate = null;
         c.module.References = c.Owned();
-        c.module.Asked = c.doors.Asked;
+        c.module.Asked = [.. c.doors.Asked.Where(q => !Relied.Unkeyed.Contains(q.Question))];
         return c.module;
     }
 

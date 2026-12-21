@@ -2,9 +2,10 @@ using Puck.Compiler.X64;
 
 namespace Puck.Laws;
 
-// x86/printed: `puckc ask --code` prints emitted code through Listing's forms, and lists Bits.spread2 for the low end. Every instruction of the
-// node, of every x86/forms form and of every member of each family that the assembler can make (Families) prints
-// by name, none as bytes, and a few written out in bytes (Intel SDM vol. 2) print as the SDM spells them.
+// x86/printed: `puckc ask --code` prints emitted code through Listing's forms, lists Bits.spread2 for the low end, and lists Zorder.key2
+// with pdep for the upper end (--upper) and without it for the low. Every instruction of the node, of every x86/forms form and of every
+// member of each family that the assembler can make (Families) prints by name, none as bytes, and a few written out in bytes (Intel SDM
+// vol. 2) print as the SDM spells them.
 public static class PrintLaws {
     static readonly (byte[] Bytes, string Text)[] Written = [
         ([0x33, 0xC0], "xor eax, eax"),
@@ -112,6 +113,9 @@ public static class PrintLaws {
         }
         foreach (var op in Enum.GetValues<Sse>()) a.Arith(op, Xmm.X1, Xmm.X2);
         a.Sqrt(Xmm.X1, Xmm.X2);
+        foreach (var extracts in both) {
+            foreach (var wide in both) a.Deposit(Gpr.Rax, Gpr.Rcx, Gpr.Rdx, extracts, wide, 3);
+        }
         a.Bind(far);
         a.Return();
         return a.Finish().Code;
@@ -138,10 +142,19 @@ public static class PrintLaws {
         }
         // The verb itself: Bits.spread2 lists for the low end, by name, under its source line.
         var listed = new List<string>();
-        Compiler.CodeListing.Say(Paths.Root, "Bits.spread2", listed.Add);
+        Compiler.CodeListing.Say(Paths.Root, "Bits.spread2", false, listed.Add);
         if (listed.Count == 0 || !listed[0].Contains("for the low end", StringComparison.Ordinal) || !listed.Any(l => l.Contains("pclmulqdq xmm", StringComparison.Ordinal))
             || !listed.Any(l => l.StartsWith("\nsrc/std/bits.puck:", StringComparison.Ordinal)) || listed.Any(l => System.Text.RegularExpressions.Regex.IsMatch(l, "^  [0-9a-f]{4}  \\("))) {
             wrong.Add($"puckc ask Bits.spread2 --code lists:\n{string.Join("\n", listed)}");
+        }
+        // --upper: Zorder.key2 deposits each coordinate under a constant mask, by pdep at the upper end (on Zen 4) and by plain operations at the low.
+        foreach (var upper in new[] { false, true }) {
+            var key = new List<string>();
+            Compiler.CodeListing.Say(Paths.Root, "Zorder.key2", upper, key.Add);
+            var (end, deposits) = (upper ? "for the upper end (Zen 4" : "for the low end (Zen 2", key.Any(l => System.Text.RegularExpressions.Regex.IsMatch(l, "^  [0-9a-f]{4}  pdep ")));
+            if (key.Count == 0 || !key[0].Contains(end, StringComparison.Ordinal) || deposits != upper) {
+                wrong.Add($"puckc ask Zorder.key2 --code{(upper ? " --upper" : "")} lists:\n{string.Join("\n", key)}");
+            }
         }
         Assert.True(wrong.Count == 0, $"{wrong.Count} wrong:\n{string.Join("\n", wrong.Take(12))}");
         Console.WriteLine($"x86/printed: {instructions} instructions of the node, the forms and the families print by name, and {Written.Length} written out print as the SDM spells them");
