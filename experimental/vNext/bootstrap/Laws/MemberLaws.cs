@@ -124,6 +124,17 @@ static class MemberLaws {
         var (two, one) = (planted.Functions[0], planted.Functions[1]);
         var x = new Value("x", PType.Of(Kind.I64));
         var y = new Value("y", PType.Of(Kind.I64));
+        var took = new List<string>();
+        void Refused(string stage, Enum member, Action run) {
+            try {
+                run();
+            } catch (LawFailure) {
+                throw;
+            } catch (Exception) {
+                return;
+            }
+            took.Add($"{stage} took {member.GetType().Name} {Convert.ToInt32(member)}");
+        }
 
         Refused("the verifier", arith, () => Verifier.Verify(planted with { Functions = new[] { two } }));
         Refused("the verifier", unary, () => Verifier.Verify(planted with { Functions = new[] { one } }));
@@ -143,16 +154,6 @@ static class MemberLaws {
         Refused("the emitter", arith, () => Emitter.Emit(Selected(module.Functions[0], o => o.With(o.Uses, arith: arith))));
         Refused("the emitter", unary, () => Emitter.Emit(Selected(module.Functions[1], o => new Operation(o.Code, o.Defines, o.Uses) { Kind = o.Kind, UnaryOp = unary })));
         Refused("the emitter", code, () => Emitter.Emit(Selected(module.Functions[0], o => new Operation(code, o.Defines, o.Uses) { Kind = o.Kind })));
-    }
-
-    static void Refused(string stage, Enum member, Action run) {
-        try {
-            run();
-        } catch (LawFailure) {
-            throw;
-        } catch (Exception) {
-            return;
-        }
-        throw new LawFailure($"{stage} took {member.GetType().Name} {Convert.ToInt32(member)}, which names no member, as an operation instead of refusing it");
+        Assert.True(took.Count == 0, $"a value that names no member was taken as an operation instead of refused: {string.Join("; ", took)}");
     }
 }
