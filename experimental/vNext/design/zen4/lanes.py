@@ -1,7 +1,8 @@
 # lanes.py: eight 256-bit products at once with AVX-512 IFMA (Zen 4), against mulx one at a time (wide.py). Runs on the Deck's clock
 # (deck-clock, design/clock) beside wide.py.  python3 lanes.py [check | plant]   (pin it: taskset -c N)
 # Each number is five 52-bit limbs, one zmm a limb, a lane a number. A pass: 15 vpmadd52luq and 10 vpmadd52huq for the low 260 bits of
-# a x b, then four carries (shift, and, add). "chain" feeds each pass's lowest limb into a's, so a pass waits for the last; "flood" does not.
+# a x b, then four carries (shift, and, add). "chain" feeds each pass's top limb into a's lowest, so a pass waits for the whole of the last
+# (one group's latency); "flood" does not.
 import sys,random,ctypes
 from clock import *
 MASK=(1<<52)-1
@@ -13,7 +14,7 @@ def body(feed):
             if i+j+1<=4: t+=f'vpmadd52huq zmm{10+i+j+1},zmm{i},zmm{5+j}\n'
     for k in range(4): t+=f'vpsrlq zmm16,zmm{10+k},52\nvpandq zmm{10+k},zmm{10+k},zmm15\nvpaddq zmm{11+k},zmm{11+k},zmm16\n'
     t+='vpandq zmm14,zmm14,zmm15\n'
-    if feed: t+='vpandq zmm0,zmm10,zmm15\n'
+    if feed: t+='vpandq zmm0,zmm14,zmm15\n'          # the top limb, the last to settle, so a pass waits for the whole product
     return t
 PRE=''.join(f'vmovdqu64 zmm{i},[rdi+{64*i}]\n' for i in range(10))+f'movabs rax,{MASK}\nvpbroadcastq zmm15,rax\n'
 def check(text):

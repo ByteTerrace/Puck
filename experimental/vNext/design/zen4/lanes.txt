@@ -1,4 +1,4 @@
 ifma mul256 right
 plant: one huq dropped, 4000 of 4000 wrong
-IFMA, eight 256-bit products a pass, flood   a pass  25.74 (25.62 to 25.88)   each product  3.22   quiet 20 of 21
-IFMA, eight 256-bit products a pass, chain   a pass  26.05 (26.04 to 26.07)   each product  3.26   quiet 20 of 21
+IFMA, eight 256-bit products a pass, flood   a pass  25.82 (25.67 to 25.96)   each product  3.23   quiet 20 of 20
+IFMA, eight 256-bit products a pass, chain   a pass  48.23 (48.21 to 48.24)   each product  6.03   quiet 20 of 20
