@@ -1072,7 +1072,7 @@ fn emit_above(
         if not starts_with_doc(bytes = nx_line) { break }
         end = wrap(end + 1)
       }
-      let n = end - i else 0
+      let n = end - i
       let wrote = fill_doc_lines(
         source = source,
         comments = comments,
