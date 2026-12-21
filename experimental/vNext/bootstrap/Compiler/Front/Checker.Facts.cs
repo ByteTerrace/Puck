@@ -178,9 +178,9 @@ public sealed partial class Checker {
         return read(member);
     }
 
-    /// <summary>Whether a write of <paramref name="value"/> to <paramref name="left"/>, or the target of that assignment, leaves standing what its struct says.</summary>
-    bool Keeps(Syntax left, Expr value) {
-        if (left.Kind == SyntaxKind.Assign) left = left.Nodes[0];
+    /// <summary>Whether a write of <paramref name="value"/>, which is written as <paramref name="right"/>, to <paramref name="left"/> leaves standing what its struct says.</summary>
+    bool Keeps(Syntax left, Syntax right, Expr value) {
+        var statement = new Span(left.Span.Start, right.Span.End);
         if (left is not { Kind: SyntaxKind.Select, Nodes.Count: > 0 } || left.Token(TokenKind.Name) is not { } name || Quietly(left.Nodes[0], null) is not { } owner) return true;
         // A write of one lane is a write of the member, with the other lanes as they are.
         if (owner.Type is Ty.Plain { Type: { IsVector: true } vector } && left.Nodes[0] is { Kind: SyntaxKind.Select, Nodes.Count: > 0 } of && of.Token(TokenKind.Name) is { } whole && "xyzw".IndexOf(left.TextOf(name)[0]) is >= 0 and var lane && lane < vector.Lanes) {
@@ -190,12 +190,13 @@ public sealed partial class Checker {
         }
         if (owner is not { Type: Ty.Record { Facts.Count: > 0 } r }) return true;
         var member = r.Find(left.TextOf(name));
-        if (owner is not (Read or MemoryRead { Viewed: true }) || !r.Facts.Any(f => f.Names.Any(n => n.Of == member))) return true;
+        // In a raw module others may write beside this one, so nothing is known there of the members that stay, and the struct is written whole.
+        if (!r.Facts.Any(f => f.Names.Any(n => n.Of == member))) return true;
         Expr Now(int i) => MemberOf(owner, r, i);
         foreach (var fact in r.Facts) Learned(fact, Now);
         foreach (var fact in r.Facts.Where(f => f.Names.Any(n => n.Of == member))) {
             if (Holds(Plants.Has(Plants.MemberShort) ? fact with { Plus = fact.Plus - 1 } : fact, i => i == member ? value : Now(i))) continue;
-            Broken(left.Span, r, fact, left.Text, Stand(left.Span, left.Text));
+            Broken(left.Span, r, fact, left.Text, Stand(statement, ""));
             return false;
         }
         return true;

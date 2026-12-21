@@ -1124,7 +1124,7 @@ public sealed partial class Checker {
             }, StandAt(p.Root.Span.End + DeclaredTypeLength(p.Root), $" = {Zero(p.Root.Type)}"));
             return null;
         }
-        return value.Type.IsUnknown || !Keeps(s, value) ? null : Written(p, value);
+        return value.Type.IsUnknown || !Keeps(left, right, value) ? null : Written(p, value);
     }
 
     /// <summary>Checks an assignment to memory through a view, reference, or pointer-backed struct.</summary>
@@ -1146,7 +1146,7 @@ public sealed partial class Checker {
         var spot = SpotOf(place.At);  // Capture spot before RHS evaluation can invalidate it.
         var (member, since) = (place.Of is null ? null : sought, Moves);
         var value = Fit(right, place.Type);
-        if (value.Type.IsUnknown || !Keeps(left, value)) {
+        if (value.Type.IsUnknown || !Keeps(left, right, value)) {
             return null;
         }
         if (member is var (asked, population, of, id) && Changed(of, since)) {
