@@ -112,7 +112,7 @@ public static unsafe class Front {
     public static string Grown(string home) {
         var made = new Session().Compile([.. Files.Find([Path.Combine(home, "src", "std"), Path.Combine(home, "src", "compiler")]).Select(f => Files.Read(home, f))], false);
         if (!made.Succeeded) {
-            throw new Formats.Refusal("S000", $"src/compiler does not compile:\n{string.Join("\n", made.Diagnostics.Take(5))}");
+            throw new InvalidOperationException($"src/compiler does not compile:\n{string.Join("\n", made.Diagnostics.Take(5))}");
         }
         var first = made.Modules["Front"].Pir!;
         var whole = Inliner.Run(Linker.Merge([first, .. made.Modules.Values.Where(m => m.Name != "Front" && m.Pir is not null).OrderBy(m => m.Name, StringComparer.Ordinal).Select(m => m.Pir!)]), Called);
@@ -121,6 +121,9 @@ public static unsafe class Front {
 
     /// <summary>The keywords of <c>src/compiler/grammar.puck</c> that have one of the roles in <paramref name="role"/> (the bits of its <c>Role</c>), in the table's order.</summary>
     public static string[] Keywords(uint role) => [.. made.Value.Keywords.Where((_, id) => (made.Value.Roles[id] & role) != 0)];
+
+    /// <summary>The spelling of the keyword with the number <paramref name="id"/> in that table.</summary>
+    public static string Keyword(uint id) => made.Value.Keywords[id];
 
     /// <summary>Reads <paramref name="source"/> into tokens and a tree, and tells its mistakes to <paramref name="diagnostics"/>.</summary>
     public static Tree Parse(Source source, Diagnostics diagnostics) => Read(source, diagnostics, false).Tree;
@@ -141,6 +144,10 @@ public static unsafe class Front {
             var b = 0;
             for (var i = 0; i < text.Length; i++) {
                 var pair = char.IsSurrogatePair(text, i);
+                if (!pair && char.IsSurrogate(text[i])) {
+                    // Half of a pair has no bytes in UTF-8, so the lexer in Puck never sees it: it reads the replacement character there.
+                    diagnostics.Add("L007", source, new Span(i, i + 1), new("Lone UTF-16 surrogate cannot be encoded in UTF-8") { Help = "Remove the invalid surrogate or replace it with a valid UTF-8 character." });
+                }
                 var length = pair ? 4 : text[i] < 0x80 ? 1 : text[i] < 0x800 ? 2 : 3;
                 for (var k = 0; k < length; k++) chars[b + k] = i;
                 b += length;

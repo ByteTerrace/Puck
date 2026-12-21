@@ -445,7 +445,7 @@ public sealed partial class Checker {
             want = null;
         }
         var written = told ?? s.Letter ?? s.Text;
-        var digitsEnd = Lexer.DigitsOf(written);
+        var digitsEnd = Tokens.DigitsOf(written);
         var (text, said) = (written[..digitsEnd], Plains.GetValueOrDefault(written[digitsEnd..]));
         if (said is null && digitsEnd < written.Length) {
             // Invalid suffix error was already reported by the lexer.
@@ -624,7 +624,7 @@ public sealed partial class Checker {
     Bare Numbers(Syntax s) => s.Kind switch {
         SyntaxKind.Unary or SyntaxKind.Invoke when CutsToNamedType(s) => Bare.Typed,
         SyntaxKind.Number when s.Letter is not null => Bare.Whole,
-        SyntaxKind.Number => Lexer.DigitsOf(s.Text) < s.Text.Length ? Bare.Typed : s.Text.Contains('.') ? Bare.Fraction : Bare.Whole,
+        SyntaxKind.Number => Tokens.DigitsOf(s.Text) < s.Text.Length ? Bare.Typed : s.Text.Contains('.') ? Bare.Fraction : Bare.Whole,
         SyntaxKind.Name or SyntaxKind.Select => Known(s) is { } k ? k.Whole ? Bare.Whole : Bare.Fraction : Bare.Typed,
         SyntaxKind.Dotted => Bare.Whole,
         SyntaxKind.Invoke when s.Nodes.Count > 0 && (s.Nodes[0].Kind == SyntaxKind.Dotted || IsBits(s)) => Bare.Whole,

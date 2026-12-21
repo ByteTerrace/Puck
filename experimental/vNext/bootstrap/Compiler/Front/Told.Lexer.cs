@@ -28,7 +28,7 @@ static partial class Told {
             }
             // A number whose suffix is no type: the span is the whole number.
             case "L002": {
-                var body = start + global::Puck.Compiler.Lexer.DigitsOf(s.AsSpan(start, end - start));
+                var body = start + Tokens.DigitsOf(s.AsSpan(start, end - start));
                 // `f` is a hexadecimal digit too, so a misspelt `fixed64` or `float32` begins one character earlier.
                 if (s[body - 1] == 'f' && Nearest.To(s[(body - 1)..end], Suffixes) is not null) body--;
                 var near = s[body..end] is "f" ? "float32" : Nearest.To(s[body..end], Suffixes);

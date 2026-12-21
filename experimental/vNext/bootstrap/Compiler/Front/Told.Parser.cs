@@ -95,7 +95,6 @@ static partial class Told {
         ("'from'", "from", false),  // k_from
     ];
 
-    static readonly string[] Keywords = ["", "let", "var", "if", "then", "else", "for", "in", "while", "bound", "unbounded", "return", "break", "continue", "true", "false", "null", "not", "and", "or", "old", "match", "module", "interface", "world", "node", "raw", "import", "input", "state", "random", "const", "struct", "enum", "flags", "begin", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example", "property", "workload", "rate", "seat", "port", "budget", "os", "worlds", "retiring", "vertex", "fragment", "draw", "unsigned", "signed", "wide", "unit", "bench", "benchmark", "usual", "typical", "profile", "script", "kernel"];
 
     static readonly string[] Tops = ["module", "interface", "world", "node"];
     static readonly string[] WorldItems = ["rate", "seat", "port", "export", "budget"];
@@ -156,7 +155,7 @@ static partial class Told {
             for (var level = 0; open >= 0 && (level > 0 || !Opens(tokens[open].Kind)); open--) {
                 level += Closes(tokens[open].Kind) ? 1 : Opens(tokens[open].Kind) ? -1 : 0;
             }
-            var unsure = open >= 0 && Enumerable.Range(open, at - open).Any(i => Puck.Compiler.Parser.Precedence(tokens[i].Kind, Text(tokens[i].Span)) > 0);
+            var unsure = open >= 0 && Enumerable.Range(open, at - open).Any(i => Tokens.Precedence(tokens[i].Kind, Text(tokens[i].Span)) > 0);
             return (new($"Expected {(expected.StartsWith('\'') && expected.EndsWith('\'') ? $"`{expected[1..^1]}`" : expected)}, found {Found(at)}"),
                 [new Edit(Span.At(place), tight ? insert : " " + insert, unsure || !(tight || insert is "(" or "[" or "{" or "}" or "=" or "->" or ";") ? Trust.Suggestion : Trust.Fix)]);
         }
@@ -193,7 +192,7 @@ static partial class Told {
             // A compound assignment where a value stands: A is the character where the value began.
             case ("S001", 4): return (new($"`{here}` is a statement and has no value") { Help = $"Assign on its own line, then use `{Text(new Span(r.Chars(r.A), After(at)))}`." }, []);
             // A is the number of the keyword that is missing.
-            case ("S001", 5): return Missing($"'{Keywords[r.A]}'", Keywords[r.A]);
+            case ("S001", 5): return Missing($"'{Front.Keyword(r.A)}'", Front.Keyword(r.A));
 
             // A token written twice.
             case ("S002", 0): return (new($"Duplicate token {(tokens[at].Kind == TokenKind.End ? "at end of file" : $"`{here}`")}"), [new Edit(span, "")]);
@@ -232,14 +231,14 @@ static partial class Told {
             case ("S003", _): return (new($"Keyword `{here}` cannot name {Expected[r.A].Said}"), [new Edit(span, here + "_")]);
 
             // A misspelt keyword: A is the Expected that stands here and B the number of the keyword that was meant.
-            case ("S004", 0): return (new($"Expected {Expected[r.A].Said}, found `{here}`") { Help = $"Did you mean `{Keywords[r.B]}`?" }, [new Edit(span, Keywords[r.B])]);
+            case ("S004", 0): return (new($"Expected {Expected[r.A].Said}, found `{here}`") { Help = $"Did you mean `{Front.Keyword(r.B)}`?" }, [new Edit(span, Front.Keyword(r.B))]);
             case ("S004", 1): return (new($"Declaration `{here}` must appear inside a `module`"), [new Edit(Span.At(span.Start), "module Main\n")]);
             // Text that was skipped: A says where (0 a file, 1 a module, 2 a pass, 3 a world, 4 a node) and B is the character where it ends.
             case ("S004", 2): {
                 var items = r.A == 4 ? NodeItems : WorldItems;
                 var (expected, words) = r.A switch {
                     0 => ("`module`, `interface`, `world`, or `node`", Tops),
-                    1 => ("a module item or top-level declaration", [.. Puck.Compiler.Parser.Items, .. Tops]),
+                    1 => ("a module item or top-level declaration", [.. Tokens.Items, .. Tops]),
                     2 => ("`vertex`, `fragment`, `kernel` or `draw`", Stages),
                     _ => ($"`{string.Join("`, `", items)}` or an instance", items),
                 };

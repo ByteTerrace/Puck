@@ -1,5 +1,19 @@
 namespace Puck.Compiler;
 
+public enum TokenKind : byte {
+    End, Name, Number, String, Unknown,
+    OpenParen, CloseParen, OpenBrace, CloseBrace, OpenBracket, CloseBracket,
+    Comma, Colon, Semicolon, Dot, Range, Inclusive, Ellipsis, Arrow, At, Question,
+    Assign, Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual, ShiftLeft, ShiftRight,
+    Plus, Minus, Star, Slash, Percent, Ampersand, Pipe, Caret, Tilde,
+}
+
+/// <summary>A token together with the length of its leading trivia (whitespace, line endings, and comments).</summary>
+public readonly record struct Token(TokenKind Kind, int Start, int Length, int Trivia, string? Value = null) {
+    public int End => Start + Length;
+    public Span Span => new(Start, End);
+}
+
 /// <summary>
 /// What the C# of the compiler asks about the language's words: the keywords that no declaration may be named after and the
 /// words that begin an item, which the front end in Puck answers from its table, and two things that it still knows by itself:

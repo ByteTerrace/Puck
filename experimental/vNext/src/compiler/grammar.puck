@@ -2102,6 +2102,11 @@ positional fn p_wheres(p: &Parser) {
     let k2 = peek(&p, 2)
     if (k2 == .Name and eq(slice(&p, wrap(p.at + 2)), "in")) or k2 == .OpenBrace or k2 == .End { p_where(&p) }
   }
+  p_facts(&p)
+}
+
+// Parses the clause that says facts, if there is one: `where taken <= bag and result < n`.
+positional fn p_facts(p: &Parser) {
   if is_at(&p, "where") {
     let m = p.pending_count
     take(&p)
@@ -2480,6 +2485,7 @@ positional fn p_items(p: &Parser) {
       name(&p, .n_script)
       p_params(&p)
       p_lineage(&p, .l_script_earlier, false)
+      p_facts(&p)
       p.scripted = true
       block(&p)
       p.scripted = false

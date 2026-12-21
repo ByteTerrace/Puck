@@ -5,7 +5,10 @@ using Puck.Compiler;
 
 namespace Puck.Laws;
 
-/// <summary>The compiler's modules in Puck (<c>src/compiler</c>) give what the C# front end gives: the same formatted text, and the same messages at the same places.</summary>
+/// <summary>
+/// The front end that puckc reads with is what <c>src/compiler</c> says now, and it reads every file of the tree and 1,500 texts drawn from them,
+/// whole and broken, without losing or inventing anything.
+/// </summary>
 static class CompilerLaws {
     /// <summary>What is put into a text to break it.</summary>
     static readonly string[] Odd = ["(", ")", "{", "}", "[", "]", ",", "if", "else", "fn", "let", " = ", ":", "->", "..", "// a\n", "\n", "\n\n\n", "state", "tick", "export", "+", "not", "'", "\"", "1", "x", ".", "&", "?", "match", "for", "in", "script", "wait", "é"];
@@ -15,11 +18,10 @@ static class CompilerLaws {
     public static void Same(int seed) {
         static IEnumerable<string> Under(string folder) => Directory.GetFiles(Path.Combine(Paths.Root, folder), "*.puck", SearchOption.AllDirectories).Order(StringComparer.Ordinal);
         // The front end in Puck that is compared here is the seed that puckc was built with: it has to be what src/compiler says now.
-        Assert.True(Front.Keywords(1).ToHashSet().SetEquals(Parser.Reserved) && Front.Keywords(2).Order().SequenceEqual(Parser.Items.Order()), $"the table of keywords names other words than the C# lists: reserved {string.Join(' ', Front.Keywords(1).Except(Parser.Reserved).Concat(Parser.Reserved.Except(Front.Keywords(1))))}; items {string.Join(' ', Front.Keywords(2).Except(Parser.Items).Concat(Parser.Items.Except(Front.Keywords(2))))}");
         Assert.True(Front.Grown(Paths.Root) == Front.Seed, "src/compiler/seed/front.pir is not what this compiler makes of src/compiler: run `puckc seed` and build again");
         var texts = Under("src").Concat(Under("worlds")).Select(f => (Path: f, Text: File.ReadAllText(f))).ToArray();
         foreach (var (path, text) in texts) {
-            Assert.True(Differs(text) is not { } wrong, $"{Path.GetFileName(path)}: {Differs(text)}");
+            Assert.True(Differs(text, written: true) is not { } wrong, $"{Path.GetFileName(path)}: {Differs(text, written: true)}");
         }
         for (var depth = 165; depth <= 201; depth++) {
             foreach (var (what, text) in Nested(depth)) {
@@ -66,34 +68,33 @@ static class CompilerLaws {
         return made.ToString();
     }
 
-    /// <summary>The first difference between the two front ends on a text, or null: in the tokens, the tree and what the checker reads beside it, the mistakes with their words and edits, and the formatted text.</summary>
-    /// <param name="formats">Whether to compare the formatted text too. The formatters take less nesting than the parsers.</param>
-    static string? Differs(string text, bool formats = true) {
+    /// <summary>
+    /// What is wrong with the front end's reading of a text, or null. With no second front end to hold it against, these are the things that
+    /// another way gives: the tree's tokens with their trivia are the text again; a mistake has words, and its span and edits lie in the text;
+    /// a text without a mistake has a formatted form, which formatted once more is itself and has the same tokens.
+    /// </summary>
+    /// <param name="formats">Whether to format too. The formatter takes less nesting than the parser.</param>
+    /// <param name="written">Whether the text is a file of the tree, which is its own formatted form.</param>
+    static string? Differs(string text, bool formats = true, bool written = false) {
         var source = new Source("x.puck", text);
-        var (said, told) = (new Diagnostics(), new Diagnostics());
-        var (tree, made) = (Parser.Parse(source, said), Front.Parse(source, told));
-        static string? First<T>(string what, IReadOnlyList<T> right, IReadOnlyList<T> got) {
-            var at = Enumerable.Range(0, Math.Max(right.Count, got.Count)).FirstOrDefault(i => i >= right.Count || i >= got.Count || !EqualityComparer<T>.Default.Equals(right[i], got[i]), -1);
-            return at < 0 ? null : $"{what} {at} is {(at < got.Count ? $"{got[at]}" : "missing")}, and in C# {(at < right.Count ? $"{right[at]}" : "missing")}";
+        var told = new Diagnostics();
+        var tree = Front.Parse(source, told);
+        if (tree.ToText() != text) return "the tokens of the tree do not give the text back";
+        foreach (var d in told.All) {
+            if (d.Message.Problem.Length < 8 || d.Message.Problem == d.Code) return $"{d.Code} at {d.Span.Start} has no words: `{d.Message.Problem}`";
+            if (d.Span.Start < 0 || d.Span.End > text.Length || d.Span.Start > d.Span.End) return $"{d.Code} lies outside the text at {d.Span.Start}..{d.Span.End}";
+            if (d.Fix.Any(e => e.Span.Start < 0 || e.Span.End > text.Length || e.Span.Start > e.Span.End)) return $"an edit of {d.Code} at {d.Span.Start} lies outside the text";
         }
-        string Around(int place) => text[Math.Max(0, place - 100)..Math.Min(text.Length, place + 100)].ReplaceLineEndings("\\n");
-        if (First("token", tree.Tokens, made.Tokens) is { } token) return token;
-        if (First("node", tree.Nodes, made.Nodes) is { } node) return node;
-        if (First("child", tree.Children, made.Children) is { } child) return child;
-        if (First("lost span", tree.Lost, made.Lost) is { } lost) return lost;
-        if (First("muddled span", tree.Muddled, made.Muddled) is { } muddled) return $"{muddled}, around `{Around(tree.Muddled.Concat(made.Muddled).First().Start)}`";
-        if (First("doubled token", tree.Doubled.Order().ToList(), made.Doubled.Order().ToList()) is { } doubled) return doubled;
-        if (First("compound", tree.Compounds.OrderBy(c => c.Key).ToList(), made.Compounds.OrderBy(c => c.Key).ToList()) is { } compound) return compound;
-        if (First("meant keyword", tree.Meant.OrderBy(c => c.Key).ToList(), made.Meant.OrderBy(c => c.Key).ToList()) is { } meant) return meant;
-        static string Whole(Diagnostic d) => $"{d.Code} {d.Span.Start}..{d.Span.End} `{d.Message.Problem}` note `{d.Message.Note}` help `{d.Message.Help}` name `{d.Message.Name}` {string.Join(" ", d.Fix.Select(e => $"[{e.Span.Start}..{e.Span.End} `{e.Text}` {e.Trust}]"))}";
-        var (own, puck) = (said.All.Select(Whole).ToList(), told.All.Select(Whole).ToList());
-        if (First("mistake", own, puck) is { } mistake) {
-            var place = said.All.Concat(told.All).Select(d => d.Span.Start).DefaultIfEmpty(0).Min();
-            return $"{mistake}, around `{Around(place)}`";
+        if (told.Any || !formats) return null;
+        if (Front.Format(source, new Diagnostics()) is not { } formatted) return "a text without a mistake has no formatted form";
+        if (written && formatted != text) {
+            var (lines, right) = (formatted.Split('\n'), text.Split('\n'));
+            var at = Enumerable.Range(0, Math.Max(lines.Length, right.Length)).First(i => lines.ElementAtOrDefault(i) != right.ElementAtOrDefault(i));
+            return $"line {at + 1} is formatted as `{lines.ElementAtOrDefault(at)}`, and the file has `{right.ElementAtOrDefault(at)}`";
         }
-        if (said.Any || !formats) return null;
-        var (lines, right) = ((Front.Format(source, new Diagnostics()) ?? "nothing").Split('\n'), Formatter.Format(tree).Split('\n'));
-        var at = Enumerable.Range(0, Math.Max(lines.Length, right.Length)).FirstOrDefault(i => lines.ElementAtOrDefault(i) != right.ElementAtOrDefault(i), -1);
-        return at < 0 ? null : $"line {at + 1} is `{lines.ElementAtOrDefault(at)}`, and in C# `{right.ElementAtOrDefault(at)}`";
+        var again = new Diagnostics();
+        var second = Front.Format(new Source("x.puck", formatted), again);
+        if (second != formatted) return again.Any ? $"the formatted text has a mistake: {again.All[0].Code} `{again.All[0].Problem}`" : "the formatted text formats to another text";
+        return null;
     }
 }

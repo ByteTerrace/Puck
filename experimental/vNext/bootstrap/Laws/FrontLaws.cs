@@ -571,7 +571,7 @@ public static partial class FrontLaws {
         var read = Compile(sampled);
         Assert.True(read.Succeeded, $"vertex index should be proved in bounds of sampled array:\n{string.Join('\n', read.Diagnostics)}");
         var d = new Diagnostics();
-        var tree = Parser.Parse(new Source("dots.puck", sampled), d);
+        var tree = Front.Parse(new Source("dots.puck", sampled), d);
         var pass = Checker.Check(tree.Root.All(SyntaxKind.Module).Single(), d, new Dictionary<string, ModuleInterface>()).Passes.Single();
         var mark = pass.Samples.Single(s => s.Stored.Width == 8);
         Assert.Equal((16, 24, Ty.U32), (mark.Offset, mark.Indices.Single().Stride, mark.Type), "sampled byte offset, stride, and type before extraction");
