@@ -1,123 +1,174 @@
-# A `let` without a type: its operands' type, an exact value
+# A `let` without a type: it stands for its expression
 
-A note for judges. Nothing in it is built. It reworks the note on operand-typed lets (steam-lets 5dbccb814d), which both judges sent back
-(Codex and Gemini, at ae17d7e006). It also answers the owner's question of 21:53: may a let's machine width follow range facts while its
-type does not? Yes, and below is how.
+A note for judges. Nothing in it is built. It reworks the note on operand-typed lets (steam-lets 5dbccb814d), which two judges (Codex and
+Gemini, at ae17d7e006) sent back. Two more judges read the first rework. One said accept with changes, the other rework, with
+counterexamples tested on today's compiler. This draft takes in both; the last section says what moved. It answers the owner's question of
+21:53 in its second section.
+
+**In one sentence:** an untyped `let` of exact-width arithmetic stands for its expression. Each read gives what the expression would give
+written there, or both are refused.
 
 ## The rule
 
-An untyped `let` without an `else`, whose initializer is a whole-number `+`, `-` or `*`, has two things.
+**Which lets.** It covers an untyped `let` without `else`, whose initializer is a ring tree: `+`, `-`, `*`, unary `-` and parentheses over
+names and literals, all of one whole-number type T. A literal takes T and must fit it. Its type is **W = T**, today's type, which no range
+changes.
 
-- **A type W: the type its operands meet in.** For `n: u32`, `n - 9` gives `u32`, and `u32 + i64` gives `i64`. This is exactly the type
-  such a `let` has today, and no range ever changes it. Codex: "keep operand-based inference".
-- **An exact value.** `let d = n - 9` at `n = 3` holds −6, as the inline `n - 9` does at a place of exact width (spec/lang.md, "Exact
-  width").
+Today's meaning stays for:
+- a tree with mixed operand types, which is T001 today, not `i64`;
+- a tree of literals only;
+- any other operator inside (`/ % >> & | min max abs if`, calls, conversions);
+- `var`;
+- shaders;
+- fixed point, which rounds at names.
 
-Reads of the name follow from those two.
+Its **value is exact**. A read of the name gives:
 
-- **Where exact width holds:** comparisons, indices, slice ends, arguments, returns, stores and before `else`. The value is exact, and a
-  place checks that it fits, as it does inline.
-- **Inside `wrap(...)`: the value wrapped to W first.** Inline, `wrap` keeps the low bits of every `+ - *` inside it, so `n - 9` within
-  `wrap(...)` is already 2^32 − 6. The read gives what the extracted text gave there.
-- **For an operation that observes a width:** `lzcnt`, `tzcnt`, `popcount`, `bswap`, `rotl`, `rotr`, `~`, `<<`, `sat`, `bits(T)`, and a
-  generic's `T` inferred from it. The operation sees W, and needs the value to fit W (proved, or refused), as the same operation does on
-  the inline expression.
+- **at a place of exact width** (spec/lang.md, "Exact width": a comparison, an index, a slice end, before `else`): the exact value, as
+  the inline expression gives there;
+- **where `wrap` is active at the read** (inside `wrap(...)`, and not switched off by a comparison, an index, a call, `min`, `max`, `clamp`
+  or `abs` in between, the checker's own `wrapping`): the value wrapped to W. For a ring tree, wrapping each operation and wrapping the
+  exact result agree, so this is what the inline expression gives there;
+- **everywhere else:** the value, which must fit W, proved or refused. That is today's rule.
+  - "Everywhere else" means arguments, returns, stores, conversions (`u64(d)`), `| ^`, `<<`, `lzcnt`, `tzcnt`, `popcount`, `bswap`,
+    `rotl`, `rotr`, `~`, `sat`, `bits(T)` and a generic's `T`, `for` bounds, members and `+=`.
+  - Inline, those take `n - 9` only where it fits `u32` too. `return n - 9 + 10` is refused today, and so is `return d + 10`.
 
-So a read gives what the inline expression gives in that place, or both are refused.
+A one-name `let q = d` stands for the same expression: q is d.
 
-Two kinds of `let` keep today's meaning:
-- **A `let` with an `else`.** `let d = n - 9 else { return 7 }` takes the branch where the value leaves W; an exact binding would never take
-  it, which would change an answer.
-- **A `let` of anything else:** a call, a conversion, `/ % >> & |`, or one name.
+**An `else` must not flip meaning.** If an untyped `let` of a ring tree has an `else` and its value may leave W, it must say its type.
+The fix offered is `let d: u32 = n - 9 else { ... }`. Without the type, adding or removing the `else` would turn an exact name into a
+checked one. Today's std has none.
 
-Fixed point is untouched: its `let`s round at names. So is shader code.
+**Bits.** Past W, the value counts against `Formula.MostBits` (256), as an exact comparison does. It is held in words past 128 bits only
+where the steam-one rule lets a value pass 128 bits: on a comparison's spine. That extends steam-one's "such a value stands only there" to
+a name read only there. steam-one f7366261a8 is a prerequisite.
 
-**Machine width.** A value that fits W is held in W. That covers every program the checker accepts today, whose `let`s are proved to fit
-their type, so their bytes do not change. A value that may leave W is held in the narrowest form that holds its range: a wider type, or
-words past 128 bits (proposal 1 of design/wide.md, `steam-one`). Exact width at a place chooses its width the same way inline. Ranges then
-decide code, and never a type, a refusal elsewhere, or an answer.
+## Machine width: the owner's question
 
-## The owner's question, and the judges' two shapes
+The owner asked whether a let's machine width may follow range facts while its type does not. Yes. The machine width is one function
+f(W, range, demand), the same for the name and for the inline text:
 
-- **Type from operands:** yes. W is today's type, so no range moves it. A generic's `T` and every width-observing operation see W, and
-  answer as they do inline.
-- **Machine width from ranges:** yes, but only past W. Where the value fits W, the machine width is W. A value that may leave W was
-  refused before. Now it is held as wide as its range needs, as the inline expression is at its place. So an extraction cannot halve lane
-  packing or double register pressure against the inline form: both compute at the same width. The law below checks that, with prices on
-  both cores.
-- **Codex** asked for one operand width inline and after extraction, or refusal of the ambiguous use. W gives the width, and the wrap rule
-  gives the same answer in every case the judges named.
-- **Gemini's first shape** keeps operand width and refuses values past it. That is today's language: `let d = n - 9` stays refused, and the
-  author writes `let d: i64 = n - 9`. The note keeps W but lets the value pass it, as inline exact width does.
-- **Gemini's second shape** has no width and refuses every width-observing operation until a conversion. Reads such as `wrap(s)`,
-  `lzcnt(s)` or `bits(T)` on a `let` accepted today would then be refused. lang.md promises that a later compiler accepts what an earlier
-  one did, so that breaks.
+- **Read only by W-reads** (under `wrap`, or where it must fit W): computed in W, as inline `wrap(a * b)` is, even over `u32x4` lanes at
+  full range.
+- **Read at a place of exact width, with a range that fits W:** W. That is every program accepted today, so no byte moves.
+- **Read at a place of exact width, with a range past W:** the width that place picks inline. That is the `Wider` ladder (`i64`, `u64`,
+  `i128`, `u128`; never narrower than W, Checker.Expressions.cs:1687), then words past 128 bits. Over lanes it is rebuilt lane by lane
+  (`Exacted`).
 
-## The judges' cases, under the rule
+**Re-emitted, not held.** Past W, a name whose operands cannot change before the read is re-emitted at each exact read as its formula, as
+the inline text is. It is held only where an operand may change in between, and then the hold is the author's visible choice. Within W it
+is held as today. So an extraction cannot add live ranges or registers against the inline form, which a held `u64x4` past W would: four
+i128 pairs live across the code.
 
-For `a, b: u32 in 1..10`, `n: u32 in 0..=9`, and `let s = a + b`, `let d = n - 9`:
+Ranges then decide code, and never a type, a refusal elsewhere, or an answer.
 
-| case | inline | after the `let` |
-|---|---|---|
-| `wrap(a + b) < 2000000000` | wraps mod 2^32 | `wrap(s)`: W = `u32`, mod 2^32, the same |
-| `wrap(n - 9) > 0` at n = 3 | 2^32 − 6, true | `wrap(d)` = 2^32 − 6, true; its type is `u32`, so `return wrap(d)` as `u32` holds (no T001) |
-| `wrap((n - 9) / 2)` at n = 3 | 2147483645 | `wrap(d / 2)`: d inside `wrap` is 2^32 − 6, so 2147483645 |
-| `lzcnt(a + b)`, `tzcnt`, `bswap`, `rotl`, `~`, `<<` | at 32 bits | W = `u32`, s fits: at 32 bits, the same |
-| `lzcnt(n - 9)` | refused: the operand must fit `u32` | `lzcnt(d)`: d must fit W: refused, the same |
-| `sat(s * 1000000000)` | saturates at `u32` | the product of `u32` operands saturates at `u32`, the same |
-| `bits(T)` on `s` | T = `u32` | T = W = `u32`, the same |
-| `(a + b) + c` named in two steps | — | `let t = s + c`: W = `u32`. No creep to `u64` or `u128` |
-| `u128 - u128` | today `u128` at a place | W = `u128`, value exact (it may be negative), held in words past 128 bits |
-| `i128 + u128` | refused (no common type) | no W. Width-observing reads are refused, and the value is exact where exact width holds |
-| `d * u` with `u: unit64` | integer operand of a formula, exact within ±2^47 | the same range check (Numbered) |
-| `u32x4` lanes | rebuilt lane by lane at exact width | W = `u32x4`, held packed where the lanes fit, per lane past it |
-| a generic `let d = b - r`, `T in whole` | — | W = T in each version: no flip to signed, no width-dependent T001 |
+## The cases
+
+For `n: u32 in 0..=9`, `let d = n - 9`:
+
+| inline, accepted today | after the `let` |
+|---|---|
+| `if n - 9 < 0` | `if d < 0`: exact, the same |
+| `wrap(n - 9) > 0` at n = 3: true | `wrap(d) > 0`: wrap active at the read, 2^32 − 6, true; `return wrap(d)` is `u32` |
+| `wrap((n - 9) / 2)`: 2147483645 | `wrap(d / 2)`: wrap is active at d, so 2147483645 |
+| `wrap(if n - 9 < 0 then 1u32 else 2u32)`: 1 | the comparison switches wrap off: d is exact, 1 |
+| `wrap(table[n - 9 + 9] + 1)` | the index switches wrap off: d is exact, the same element |
+| `lzcnt(n - 9)`, `return n - 9 + 10`, `g(x = n - 9 + 10)`: refused | `lzcnt(d)`, `return d + 10`, `g(x = d + 10)`: must fit W, refused alike |
+
+Cases now outside the rule:
+- `let e = (n - 9) / 2 + 1` is not a ring tree, so it keeps today's rule (refused while `n - 9` may leave `u32`). This was the
+  counterexample to wrapping first.
+- `u32 + i64` is T001 today, and stays so.
+- `i128 + u128` has no single type, so today's refusal stays.
+- `n + (-1)`: the literal must fit `u32`, so it is refused, as inline under `wrap`.
+
+For `a, b: u32 in 1..10`, `let s = a + b`: `s` fits W, so every read (`lzcnt`, `bits(T)`, `sat`, `<<`, lanes) is today's, byte for byte.
+In a generic, `let d = b - r` has W = T in each version.
 
 ## What authors and std pay
 
-- **Nothing that is accepted today changes:** not a type, an answer or a byte.
-- **The seven std bindings** the judges found breaking under the earlier rule are accepted today with these types. Here they stay as they
-  are: bits.puck:53 `k`, boots.puck:44 `at`, bytes.puck:56 `eight`, primes.puck:71 `bit`, zorder.puck:54 `x` `y` `z`. Each is read at
-  places that check a fit (shift counts, arguments, stores, returns, comparisons). One also meets `sat`: `sat(u64(boot.bytes) - at)`. There
-  W is `u64` and the value fits, so it saturates as today.
-- **The twelve that would have widened to 128 bits** keep 64 here, since their values fit W.
-- **What changes is what is refused today.** `let d = n - 9` is accepted, with d exact. A `let` may now name a wide intermediate, such as
-  `let det = a * d - b * c` over `i64`, compared later past 128 bits. That is what the gallery's predicates want, and what design/wide.md
-  item 5 said could not yet be held in a `let`.
+- **Nothing accepted today changes:** a let accepted today is proved to fit W, and every read of a value that fits W is today's.
+- **std:** one judge's count, from the script in the judges' scratch folder: about 70 untyped `let`s of whole-number `+ - *` in std,
+  `zorder.puck:54-56`, `boots.puck:44`, `bytes.puck:56`, `primes.puck:71` and `bits.puck:82` among them. None observes any difference.
+  The width-observing reads among them (`sat(u64(boot.bytes) - at)` at boots.puck:45, `2 << k` at bits.puck:83, `bit` as a shift count at
+  primes.puck:71) all read values that fit W.
+- **Newly accepted:** `let d = n - 9` with d exact; and a name for a wide intermediate read by comparisons, `let det = a * d - b * c` over
+  `i64` (segments.puck:229 builds one).
+- **Diagnostics:**
+  - hover: `d: u32 = n - 9, exact −9..=0 (past u32 where read exactly)`;
+  - a refusal of `lzcnt(d)`: it names the `let` and its range, and offers `wrap(d)`, a guard, or `let d: i64 = n - 9`;
+  - `puckc ask` shows the same.
 
 ## Laws
 
-Extraction is the law. For each sub-expression moved into an untyped `let` before its statement:
-- the values on the cases are equal, or both forms are refused, never another answer;
-- the prices on Zen 2 and Zen 4 (the price model's `Core` of each, as `ask --upper` uses) agree within 2% at the usual and the longest;
-- a program accepted before the move keeps its bytes.
-
-The owner's point is the second clause: values alone cannot see a lane halved or a pair doubled.
-
-What the earlier law missed, which the judges listed:
-- **Directed cases:** both splits of the wrap example (the difference alone, the whole quotient); `lzcnt`, `tzcnt`, `bswap`, `rotl`,
-  `rotr`, `~`, `<<` and `sat` on a widened name; `bits(T)` and `~T(0)` in a generic; `%` inside `wrap`.
-- **Types and inputs:** `u8`, `u16`, `u64`, `u128` and `i128`; mixed signs; `u32x4` and `u64x4`; chained `let`s.
-- **The generator:** traversal of every node, not the first eight; members and qualified calls; inputs drawn over the full range, with
-  high bits set (`rng.Next()` never sets bit 31, and `NextInt64()` never the top half).
-- **Std examples as cases.**
-- **Telling a fallback from a value:** the case records which branch ran.
+- **Corpus:** std and the worlds compiled by today's checker and the new one give identical bytes.
+- **Extraction, both directions:** for each ring sub-expression moved into an untyped `let`:
+  - where both forms are accepted, they give the same value on the cases;
+  - where the inline form is accepted, the `let` form is too;
+  - where only the `let` form is accepted, its value is the exact value the inline expression has at that place.
+  - The case records which branch ran, so a fallback is told from a value.
+- **Cost:** for each extraction both forms accept, per core (Zen 2 and Zen 4):
+  - the instruction count of the compiled function and its spills are equal for a name that fits W;
+  - they are no greater for one past W.
+  - Not prices: the model prices from one alignment, and its noise is larger than the effect.
 - **Width:** the same body under narrower parameter ranges gives the same types, and the same bytes where values fit.
+- **Generator:**
+  - every node, not the first eight; members and qualified calls;
+  - no hoisting out of the arms of `and`, `or` or `if`;
+  - lets read several times, far from their definition;
+  - `u8`, `u16`, `u32`, `u64` and `i128` operands drawn over the full range, high bits set (`rng.Next()` never sets bit 31);
+  - std examples as cases.
+- **Directed twins:**
+  - `wrap((n-9)/2)` and the quotient moved whole;
+  - `wrap((n-9)/2 + 1)` and `wrap((n-9)%4 + 0)`, which are outside the rule;
+  - `wrap(if n-9 < 0 ...)`, `wrap(table[n-9+9] + 1)` and `wrap(min(n-9, 5))`;
+  - `lzcnt`, `tzcnt`, `bswap`, `rotl`, `~`, `<<` and `sat` on a name that fits W;
+  - `bits(T)` and `~T(0)` in a generic;
+  - `n + (-1)` under `wrap`, the mixed `u32 + u64 in 0..10`, and `let q = d`.
+- **Plants, each of which must fail:**
+  1. wrap applied under a comparison, an index, an argument or `min`;
+  2. wrap first on a tree with `/`, `%` or `>>`;
+  3. an argument, return or store taken as exact;
+  4. W taken from `Meeting`, so a range flips it;
+  5. `var` made exact;
+  6. a negative exact value held unsigned, or shifted logically;
+  7. a value past W held across a loop where it should be re-emitted (spills appear);
+  8. an `else` that turns the binding exact;
+  9. inputs without high bits, which hide a dropped carry on `big + big`.
 
-Plants, each of which must fail it:
-1. a read inside `wrap` not wrapped to W first (the wrap example);
-2. a width-observing operation that sees the machine width instead of W (`lzcnt` gives 63);
-3. a machine width taken from the range even where the value fits W (prices and bytes move);
-4. a dropped carry on `big + big` at `big = 2^31` (needs the full-range inputs);
-5. the `else` of `let d = n - 9 else { ... }` made exact (the branch stops being taken).
+## What this draft changed
+
+**One judge (soundness, tested on today's compiler):**
+- wrap only where the checker's `wrapping` is active at the read;
+- the rule only for ring trees;
+- the spec's list of exact-width places, not arguments, returns and stores;
+- every other read must fit W;
+- `var` excluded;
+- W only from one type (`u32 + i64` is T001 today, and `Meeting` would let ranges flip W);
+- literals must fit W;
+- `i128 + u128` stays refused;
+- demand-driven machine width;
+- a corpus law for bytes;
+- the law in both directions, and seven plants.
+
+**The other judge (ergonomics and cost):**
+- one sentence first;
+- re-emitted rather than held past W;
+- the width as one function for the name and the inline text;
+- the dependency on steam-one stated;
+- `else` requires a type where the value may leave W;
+- diagnostics;
+- instruction and spill counts in place of a 2% price;
+- `bits.puck:82`, not `:53`;
+- the 256-bit ceiling.
 
 ## Where this stopped
 
-- Nothing is built.
-- **The checker:** an untyped `let` of whole-number `+ - *` without `else` keeps W as its type and its exact formula (`Formula.Whole`) as
-  its value. Reads inside `wrap` wrap to W. Width-observing operations check the fit to W. Places check their own fit. Machine width is W,
-  or the formula's `Number` past it.
-- **Lowering:** reads of such a name past W go through `Number`, as exact comparisons do; within W, nothing changes.
+- Nothing is built. steam-one (proposal 1 of design/wide.md) must land first for values past 128 bits.
+- **The checker:** an untyped `let` of a ring tree of one type without `else` keeps W and its formula. A read takes it exactly at
+  exact-width places, wrapped under active `wrap`, and checked against W elsewhere.
+- **Lowering:** re-emit past W where operands cannot change, and hold otherwise.
 - **Knuth D:** deferred with the lead's agreement. Lowering's `Divide` divides a numerator past 128 bits by a multi-word divisor in a bit
   loop (`Lower/Formulas.cs`, the `division` loop). Nothing in the std or the worlds reaches it today: a variable divisor rounds first and
   stays within a word. A division of a wide exact value by a divisor past 64 bits would reach it.
