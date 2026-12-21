@@ -44,6 +44,10 @@ is the upper end's, and the law `x86/cores` gives each core a row for every inst
 correct predictions, then adds 30% of the extra cycles for mispredicting
 all unresolved [`guessed` branches](pir.md#3-instructions-and-the-text-form)
 except counted loop exits. It charges 2/7 ns per cycle and saturates at `u64.MAX`.
+A core begins code at any slot of a dispatch group, and a start can cascade
+through a unit that many instructions share, so every price is the mean of runs
+from each slot of the first group. The law `prices/measured` holds the model to
+the cycles [best.txt](best.txt) measured on the Deck and the Steam Machine.
 
 **Usual blocks.** Each [`usual` block](lang.md#what-a-function-usually-gets) is
 timed alone on its own line beside the function’s lines, using the specialized
