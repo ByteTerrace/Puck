@@ -33,7 +33,7 @@ public sealed partial class Lowering {
         /// <summary>The widest a formula may need.</summary>
         const int MostBits = Formula.MostBits;
         // Longer than a sum in a comparison is only the product that `sat` looks at.
-        static int Size(int bits) => bits <= 64 ? 64 : bits <= 128 ? 128 : bits <= 192 ? 192 : bits <= MostBits ? MostBits : bits <= Formula.SumBits ? Formula.SumBits : bits <= 2 * MostBits ? 2 * MostBits
+        static int Size(int bits) => bits <= 64 ? 64 : bits <= 128 ? 128 : bits <= 192 ? 192 : bits <= MostBits ? MostBits : bits <= Formula.ComparedBits ? Formula.ComparedBits : bits <= 2 * MostBits ? 2 * MostBits
             : throw new UnreachableException($"a formula of {bits} bits passed the checker's limit");
         Number Num(BigInteger n, int bits) => bits > 128 ? Number.Of([.. Enumerable.Range(0, Size(bits) / 64).Select(i => Integer(U64, n >> 64 * i & ulong.MaxValue))])
             : new(Integer(bits > 64 ? I128 : I64, n));

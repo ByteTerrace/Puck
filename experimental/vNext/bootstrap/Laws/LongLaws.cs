@@ -133,7 +133,35 @@ static class LongLaws {
             Assert.True(wrong is null, $"seed {seed}: {wrong}");
             Console.WriteLine($"front/long-integers: seed {seed}, {tried} operations of `{t.Name}` give what BigInteger gives, in the interpreter and as machine code for {(Tier.UpperRuns ? "both targets" : "ISA 1, and are made for ISA 2, which this machine does not run")}");
         }
+        foreach (var t in Types) Crosses(t);
         if (Types.Contains(Kind.U256)) Planted(seed);
+    }
+
+    /// <summary>Such a number goes to a function of another module and comes back, by itself, in a struct and as an optional value, each word in a register of its own.</summary>
+    static void Crosses(Kind t) {
+        const string Far = "module Far export struct Pair { a: T b: u8 } export fn less(a: T, b: u64, c: T) -> T { return wrap(a - b * c) } "
+            + "export fn half(a: T) -> T? { if a % 2 != 0 { return none } return a / 2 } export fn turned(p: Pair, n: u32 in 0..64) -> Pair { return Pair(a = p.a >> n, b = p.b) }\n";
+        const string Near = """
+            module Near
+            import Far
+            fn same(a: T, b: u64, c: T, n: u32 in 0..64) -> bool {
+              let p = Far.turned(p = Far.Pair(a = a, b = 3), n = n)
+              if p.a != a >> n or p.b != 3 or Far.less(a = a, b = b, c = c) != wrap(a - b * c) { return false }
+              let h = Far.half(a = a) else { return a % 2 != 0 }
+              return h * 2 == a
+            }
+            every(a: T, b: u64, c: T, n: u32 in 0..64) { same(a = a, b = b, c = c, n = n) }
+            state { n: T = 7 }
+            tick { n = Far.less(a = n, b = 3, c = 5) }
+            world near { rate 60 Near() budget { cpu 64 KiB, gpu 1 MiB } }
+
+            """;
+        string Of(string text) => Regex.Replace(text.ReplaceLineEndings("\n"), @"\bT\b", t.Name);
+        var made = new Session().Compile([new Source("far.puck", Of(Far)), new Source("near.puck", Of(Near))], true);
+        Assert.True(made.Succeeded, $"`{t.Name}` does not cross between modules: {string.Join('\n', made.All.Take(4))}");
+        Assert.True(new Trials().Try(made).FirstOrDefault() is not { } wrong, $"{new Trials().Try(made).FirstOrDefault()}");
+        var words = string.Join(',', Enumerable.Repeat("u64", t.Size / sizeof(ulong)));
+        Assert.Equal($"fn({words},u64,{words})->{words}", made.Modules["Far"].Interface.Exports.Single(e => e.Name == "less").Signature.Text, $"the registers of `{t.Name}`");
     }
 
     /// <summary>A carry that is lost between the second word and the third shows, whichever way the numbers are drawn.</summary>
@@ -207,6 +235,35 @@ static class LongLaws {
 
     // ---- in a state
 
+    /// <summary>A world with numbers of two types in structs, an array, an optional value and a population, which fill their types tick by tick.</summary>
+    static string Edition(string up, string down) => $$"""
+        module Herd
+        struct Part { more: {{up}} = 7 less: {{down}} = 1 }
+        state {
+          row: [Part; 3]
+          some: {{up}}? = none
+          flock: [Part; ..=9]
+          turn: u32 = 0
+        }
+        fn next(of: Part, k: u32) -> Part {
+          let more: {{up.Split(' ')[0]}} = wrap(of.more * 251 + k)
+          let less: {{down.Split(' ')[0]}} = wrap(of.less * -77 - k % 9)
+          return Part(more = clamp(more), less = clamp(less))
+        }
+        tick {
+          turn = wrap(turn + 1)
+          for i in 0..3 { row[i] = next(of = row[i], k = wrap(turn + i)) }
+          some = if turn % 5 == 0 then none else row[0].more
+          flock.add(row[turn % 3])
+          for (id, part) in &flock { if id.place % 4 == turn % 4 { flock.remove(id) } else { part = next(of = part, k = id.place) } }
+        }
+        world slice {
+          rate 2520
+          Herd()
+          budget { cpu 1 MiB, gpu 1 MiB }
+        }
+        """;
+
     /// <summary>
     /// States of numbers of every width, some with a range, are loaded by the node where the compiler loads them: a drawn number, or one beside an end of its range.
     /// </summary>
@@ -243,6 +300,9 @@ static class LongLaws {
             }
         }
         Assert.True(seen.All(n => n > 50), $"seed {seed}: of the states, {seen[0]} are refused and {seen[1]} loaded");
+        // Each edit gives the numbers more room, or a range that holds some of them.
+        PopulationLaws.Played([Edition("u16", "i8"), Edition("u64", "i32"), Edition("u128", "i128"), Edition("u128 in 7..=1 << 100", "i128 in -(1 << 90)..=3"),
+            .. Types.Contains(Kind.U256) ? new[] { Edition("u256", "i256"), Edition("u256 in 7..=1 << 200", "i256 in -(1 << 190)..=3") } : []], null);
         Console.WriteLine($"node/long-integers: seed {seed}, the node and the compiler agree on {seen[1]} states that can be loaded and {seen[0]} that cannot, with numbers of up to 256 bits");
     }
 }

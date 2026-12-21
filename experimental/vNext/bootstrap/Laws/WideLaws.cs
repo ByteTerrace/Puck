@@ -7,7 +7,7 @@ namespace Puck.Laws;
 
 /// <summary>
 /// Checks integer sums, differences, and products compared past 128 bits (spec/lang.md §4, "Exact width") against
-/// <see cref="BigInteger"/>. Comparison operands stay exact through <c>+ - *</c> up to <c>Formula.MostBits</c> (256) bits;
+/// <see cref="BigInteger"/>. Comparison operands stay exact through <c>+ - *</c> up to <c>Formula.ComparedBits</c> bits;
 /// wider expressions fail with <c>R001</c>.
 /// </summary>
 /// <remarks>
@@ -33,9 +33,10 @@ static class WideLaws {
 
     /// <summary>Regression cases where a factor becomes the formula's unit and triggers 257-bit overflow.</summary>
     static readonly (string Text, bool Accepted)[] Fixed = [
-        ("fn f(s: i128) -> bool { return s >= (s * (s * 4)) }", false),
-        ("fn f(s: i128) -> bool { return s >= s * s * 4 }", false),
-        // Twice a square is never negative, and so may have all 256 bits.
+        ("fn f(s: i128) -> bool { return s >= (s * (s * s)) }", false),
+        ("fn f(s: i128) -> bool { return s >= s * s * s }", false),
+        ("fn f(s: u256) -> bool { return s >= s * 18446744073709551615 }", true),
+        ("fn f(s: u256) -> bool { return s >= s * 18446744073709551617 }", false),
         ("fn f(s: i128) -> bool { return s >= s * s * 2 }", true),
         ("fn f(s: i128 in -85070591730234615865843651857942052864..=85070591730234615865843651857942052863) -> bool { return s >= (s * (s * 2)) }", true),
     ];
@@ -196,9 +197,9 @@ static class WideLaws {
                 if (made.Succeeded) break;
                 foreach (var d in made.All) {
                     var line = d.Source.Position(d.Span.Start).Line - 2;
-                    Assert.True(line >= 0 && line < all.Length && d.Code == "R001", $"seed {seed}: expected only R001 past 256 bits:\n{d}\n{(line >= 0 && line < all.Length ? all[line] : "")}");
-                    // Interval bounds are never narrower than the checker's, so expressions fitting in 256 bits must pass.
-                    Assert.True(cases[line].Bits > 256, $"seed {seed}: refused even though each part fits in {cases[line].Bits} bits:\n{d}\n{all[line]}");
+                    Assert.True(line >= 0 && line < all.Length && d.Code == "R001", $"seed {seed}: expected only R001 past {Compiler.Formula.ComparedBits} bits:\n{d}\n{(line >= 0 && line < all.Length ? all[line] : "")}");
+                    // Interval bounds are never narrower than the checker's, so expressions fitting in those bits must pass.
+                    Assert.True(cases[line].Bits > Compiler.Formula.ComparedBits, $"seed {seed}: refused even though each part fits in {cases[line].Bits} bits:\n{d}\n{all[line]}");
                     if (fit.Remove(line)) refused++;
                 }
                 Assert.True(made.All.Count > 0, $"seed {seed}: module rejected with no diagnostics");
@@ -220,7 +221,7 @@ static class WideLaws {
         }
         for (var m = 0; m < modules; m++) Placed(rng, seed);
         Assert.True(past * 8 >= accepted && past > 0, $"seed {seed}: only {past} of {accepted} accepted comparisons exceed 128 bits; too few to verify");
-        Console.WriteLine($"front/wide-integers: seed {seed}, {accepted} comparisons accepted ({past} past 128 bits), {values} answers matched BigInteger; {refused} refused past 256 bits (R001)");
+        Console.WriteLine($"front/wide-integers: seed {seed}, {accepted} comparisons accepted ({past} past 128 bits), {values} answers matched BigInteger; {refused} refused past {Compiler.Formula.ComparedBits} bits (R001)");
     }
 
     /// <summary>

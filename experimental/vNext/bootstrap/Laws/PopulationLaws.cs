@@ -690,7 +690,7 @@ static class PopulationLaws {
     }
 
     /// <summary>Plays the editions of a world one after the other, in the node and by the interpreter, and compares the state of each tick.</summary>
-    static void Played(string[] editions, Action<ulong>? moves) {
+    internal static void Played(string[] editions, Action<ulong>? moves) {
         var session = new Session { Cuts = moves is null };  // As an author's run, which holds and mends where a plan for players is refused.
         using var store = new StoreDirectory();
         var (node, stub) = MappedModules.Headless.Value;

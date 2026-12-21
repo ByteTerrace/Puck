@@ -1935,7 +1935,7 @@ public sealed partial class Checker {
 
     /// <summary>
     /// Spans of a comparison's operands and nested <c>+</c>, <c>-</c>, <c>*</c> subexpressions (through parentheses).
-    /// These may exceed 128 bits up to <see cref="Formula.MostBits"/> as exact formulas consumed only by the comparison.
+    /// These may exceed 128 bits up to <see cref="Formula.ComparedBits"/> as exact formulas consumed only by the comparison.
     /// </summary>
     HashSet<Span> spine = [];
     /// <summary>Span of the comparison-operand <c>+</c>, <c>-</c>, or <c>*</c> node currently being bound, if any.</summary>
@@ -1959,7 +1959,7 @@ public sealed partial class Checker {
     static bool PastWide(Expr e) => e.Exact is not null && e.Type.Pir is { IsInt: true } t && !e.Range.Within(Range.Of(t));
 
     /// <summary>
-    /// Builds an exact integer formula (up to <see cref="Formula.MostBits"/> bits) for a comparison operand that exceeds 128 bits.
+    /// Builds an exact integer formula (up to <see cref="Formula.ComparedBits"/> bits) for a comparison operand that exceeds 128 bits.
     /// </summary>
     /// <remarks>Only comparisons may consume this result (lowering compares word by word). Returns null if widening is disallowed.</remarks>
     Expr? Widened(Arith op, Expr a, Expr b, Span all) {
@@ -1969,7 +1969,7 @@ public sealed partial class Checker {
         }
         var plan = Formula.Binary(op, Formula.Of(a), Formula.Of(b));
         if (!plan.IsComparable) {
-            return Bad("R001", all, new($"Cannot fit the exact range of this calculation in {Formula.MostBits} bits") {
+            return Bad("R001", all, new($"Cannot fit the exact range of this calculation in {Formula.ComparedBits} bits") {
                 Note = $"Inferred range is `{plan.At(1).Low}..={plan.At(1).High}`.",
                 Help = "Narrow the operands or split the comparison into smaller ones.",
             }, Stand(all, "0"));
@@ -2155,7 +2155,7 @@ public sealed partial class Checker {
             var (p, q) = (Formula.Of(a), Formula.Of(b));
             var step = p.With(q);
             if (!p.IsComparable || !q.IsComparable) {
-                return Bad("R001", s.Span, new($"Cannot compare values whose combined range exceeds {Formula.MostBits} bits") {
+                return Bad("R001", s.Span, new($"Cannot compare values whose combined range exceeds {Formula.ComparedBits} bits") {
                     Help = "Narrow the operands or split the comparison into smaller steps.",
                 }, Stand(s.Span, "false"));
             }

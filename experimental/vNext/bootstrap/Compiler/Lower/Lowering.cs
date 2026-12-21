@@ -929,7 +929,7 @@ public sealed partial class Lowering {
                 case Retyped r:
                     return Eval(r.A);
                 case Limbs l:
-                    return Resize(Numerators(FormulaOf(l.Of))[0], Formula.SumBits).Words;
+                    return Resize(Numerators(FormulaOf(l.Of))[0], Formula.ComparedBits).Words;
                 case HeldPlace h:
                     return Eval(h.Address);
                 case AtomicUpdate x: {
