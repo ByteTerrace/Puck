@@ -654,6 +654,9 @@ public sealed partial class Checker {
         if (host.Type is Ty.Owner owner) {
             return doors.To(owner.Module) is { } asked ? Elsewhere(s, callee, member, asked, owner.Module, host, want) : UnknownValue;
         }
+        if (host is MemoryRead { Type: Ty.Record { Asks: true } line } place) {
+            return Asks(s, callee, member, line, place.At);
+        }
         if (host.Type != Ty.Host) {
             return host.Type.IsUnknown ? host : Bad("N010", member.Span, new($"`{host.Type}` has no function `{name}`") { Name = name }, Stand(s.Span, left.Text));
         }

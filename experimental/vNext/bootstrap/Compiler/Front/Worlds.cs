@@ -8,6 +8,10 @@ public sealed record SeatSymbol(string Name, Ty Type, Span Span);
 public sealed record PortSymbol(string Name, Ty Type, string World, string Export, Span Span);
 /// <summary>A state field of an instance that other worlds can read, with its type.</summary>
 public sealed record ExportSymbol(string Name, Ty Type, string Instance, string Field, Span Span);
+/// <summary>A function of another world that this one asks for. <paramref name="Record"/> is the input's record (<see cref="ModuleInterface.Asks"/>).</summary>
+public sealed record AskSymbol(string Name, Ty.Record Record, string World, string Export, Span Span);
+/// <summary>A function of an instance that other worlds can ask for, by up to <paramref name="Worlds"/> of them.</summary>
+public sealed record AnswerSymbol(string Name, Ty.Record Record, string Instance, string Function, uint Worlds, Span Span);
 /// <summary>A module instance with its key, earlier keys (<paramref name="Was"/>), and bindings in module input order.</summary>
 /// <param name="Given">Number inputs in declaration order, with null for each omitted override.</param>
 public sealed record InstanceSymbol(string Key, string Module, Seq<string> Was, Seq<string> Inputs, Seq<Seq<UInt128>?> Given, Span Span);
@@ -21,6 +25,8 @@ public sealed class WorldSymbol(string name, Syntax syntax) {
     public List<SeatSymbol> Seats { get; } = [];
     public List<PortSymbol> Ports { get; } = [];
     public List<ExportSymbol> Exports { get; } = [];
+    public List<AskSymbol> Asks { get; } = [];
+    public List<AnswerSymbol> Answers { get; } = [];
     public List<InstanceSymbol> Instances { get; } = [];
     public ulong Cpu { get; set; }
     public ulong Gpu { get; set; }
@@ -87,7 +93,7 @@ public sealed partial class WorldChecker {
             if (s.Token(TokenKind.Name, 1) is { } n && Declare(s.TextOf(n), "a seat", n.Span)) {
                 var type = Given(s.TextOf(n), s);
                 if (!type.IsUnknown && !type.IsSeat) {
-                    Error("T009", n.Span, new($"Seat `{s.TextOf(n)}` cannot supply `{type}`") { Note = "Only a port supplies an optional value.", Help = $"Name the export that it reads, such as `port {s.TextOf(n)} from World.export`." }, Stand(s.Span, ""));
+                    Error("T009", n.Span, new($"Seat `{s.TextOf(n)}` cannot supply `{type}`") { Note = type is Ty.Record { Asks: true } ? "Only a port asks another world." : "Only a port supplies an optional value.", Help = $"Name the export of the other world, such as `port {s.TextOf(n)} from World.export`." }, Stand(s.Span, ""));
                     type = Ty.Unknown;
                 }
                 world.Seats.Add(new SeatSymbol(s.TextOf(n), type, n.Span));
@@ -161,7 +167,16 @@ public sealed partial class WorldChecker {
         }
         var (sender, name) = (p.TextOf(from), p.TextOf(export));
         // Keep a refused port, so that the instances bound to it are not refused as well.
-        void Add(Ty type) => world.Ports.Add(new PortSymbol(p.TextOf(n), type, sender, name, n.Span));
+        void Add(Ty type) {
+            if (type is Ty.Record { Asks: true } record) {
+                if (world.Asks.FirstOrDefault(a => a.World == sender && a.Export == name) is { } same) {
+                    Error("N002", p.Span, new($"Port `{p.TextOf(n)}` asks for `{sender}.{name}`, as port `{same.Name}` does") { Places = [(same.Span, "first port declared here")], Note = "A world has one open question for each function.", Help = $"Bind `{same.Name}` instead." }, Stand(p.Span, ""));
+                }
+                world.Asks.Add(new AskSymbol(p.TextOf(n), record, sender, name, n.Span));
+            } else {
+                world.Ports.Add(new PortSymbol(p.TextOf(n), type, sender, name, n.Span));
+            }
+        }
         if (!worlds.TryGetValue(sender, out var other)) {
             var near = Nearest.To(sender, worlds.Keys);
             Error("N001", from.Span, new($"Unknown world `{sender}`") { Name = sender, Help = near is null ? "Include the source of the world that supplies this port." : $"Did you mean `{near}`?" }, near is null ? Stand(p.Span, $"seat {p.TextOf(n)}") : Replace(from.Span, near));
@@ -178,7 +193,7 @@ public sealed partial class WorldChecker {
         Add(Field(other, other.All(SyntaxKind.Export).First(e => Checker.NameOf(e, 1) == name)) ?? Ty.Unknown);
     }
 
-    /// <summary>Returns the type of the state field that <paramref name="export"/> of world <paramref name="of"/> names, or null, reporting why if <paramref name="report"/>.</summary>
+    /// <summary>Returns the type of what <paramref name="export"/> of world <paramref name="of"/> names, or null, reporting why if <paramref name="report"/>. A function gives the record of an input that asks for it.</summary>
     Ty? Field(Syntax of, Syntax export, bool report = false) {
         var value = export.Nodes[^1];
         var instances = of.All(SyntaxKind.Instance).ToList();
@@ -186,7 +201,7 @@ public sealed partial class WorldChecker {
             if (report) {
                 var known = instances.Select(i => Checker.NameOf(i, 0)).OfType<string>().ToList();
                 var near = value.Nodes is [{ Kind: SyntaxKind.Name } wrong] && value.Kind == SyntaxKind.Select ? Nearest.To(wrong.Text, known) : null;
-                Error("W003", value.Span, new($"`{value.Text}` is not a state field of an instance in this world") { Help = near is null ? "Name an instance and a field of its state, such as `export level = Tide.level`." : $"Did you mean `{near}`?" }, near is null ? Stand(export.Span, "") : Replace(value.Nodes[0].Span, near));
+                Error("W003", value.Span, new($"`{value.Text}` is not a state field or function of an instance in this world") { Help = near is null ? "Name an instance and a field of its state, such as `export level = Tide.level`, or a function with an `asker` parameter." : $"Did you mean `{near}`?" }, near is null ? Stand(export.Span, "") : Replace(value.Nodes[0].Span, near));
             }
             return null;
         }
@@ -195,13 +210,22 @@ public sealed partial class WorldChecker {
         if (Checker.NameOf(instance, instance.Token(TokenKind.Colon) is null ? 0 : 1) is not { } module || modules.GetValueOrDefault(module) is not { } face) {
             return null;  // The module has errors of its own.
         }
+        if (face.Untold.Contains(name)) {
+            return null;  // Its declaration has an error of its own.
+        }
+        if (name != "tick" && face.Exports.FirstOrDefault(x => x.Name == name) is { } function) {
+            if (report && function.Asker is null) {
+                Error("W003", value.Span, new($"Other worlds cannot ask for `{value.Text}`") { Note = $"`{module}.{name}` has no parameter for the number of the asking world.", Help = $"Give it one after `&State`, such as `world: asker in 0..8`." }, Stand(export.Span, ""));
+            }
+            return face.Asks(name);
+        }
         if (face.Type("State") is not Ty.Record state) {
             if (report) Error("N010", value.Span, new($"Module `{module}` does not export its state") { Help = $"Write `export state` in `{module}`." }, Stand(export.Span, ""));
             return null;
         }
         if (state.Find(name) is not (>= 0 and var at)) {
-            var near = Nearest.To(name, state.Members.Select(m => m.Name));
-            if (report) Error("N010", member.Span, new($"State of `{module}` has no field `{name}`") { Name = name, Help = near is null ? null : $"Did you mean `{near}`?" }, near is null ? Stand(export.Span, "") : Replace(member.Span, near));
+            var near = Nearest.To(name, state.Members.Select(m => m.Name).Concat(face.Askable.Select(x => x.Name)));
+            if (report) Error("N010", member.Span, new($"`{module}` has no state field or exported function `{name}`") { Name = name, Help = near is null ? null : $"Did you mean `{near}`?" }, near is null ? Stand(export.Span, "") : Replace(member.Span, near));
             return null;
         }
         if (state.Members[at].Type is var type && !type.IsKept) {
@@ -211,11 +235,19 @@ public sealed partial class WorldChecker {
         return type;
     }
 
+    static string ModuleOf(Syntax of, string instance) => of.All(SyntaxKind.Instance).First(i => Checker.NameOf(i, 0) == instance) is var i ? Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1)! : "";
+
     void Export(Syntax e) {
         if (e.Token(TokenKind.Name, 1) is not { } n || !Declare(e.TextOf(n), "an export", n.Span) || Field(syntax, e, report: true) is not { } type) {
             return;
         }
         var value = e.Nodes[^1];
+        if (type is Ty.Record { Asks: true } record) {
+            var (instance, function) = (value.Nodes[0].Text, value.TextOf(value.Token(TokenKind.Name)!.Value));
+            var asked = modules[ModuleOf(syntax, instance)]!.Exports.First(x => x.Name == function);
+            world.Answers.Add(new AnswerSymbol(e.TextOf(n), record, instance, function, (uint)((Ty.Plain)asked.Parameters[asked.Asker!.Value]).Limits!.High + 1, n.Span));
+            return;
+        }
         world.Exports.Add(new ExportSymbol(e.TextOf(n), type, value.Nodes[0].Text, value.TextOf(value.Token(TokenKind.Name)!.Value), n.Span));
     }
 
@@ -241,7 +273,7 @@ public sealed partial class WorldChecker {
         var bound = new Dictionary<string, string>(StringComparer.Ordinal);
         var numbers = new Dictionary<string, Seq<UInt128>?>(StringComparer.Ordinal);
         string[] takes = [.. face.Inputs.Select(x => x.Name), .. face.Numbers.Select(x => x.Name)];
-        var sources = world.Seats.Select(s => s.Name).Concat(world.Ports.Select(p => p.Name)).ToList();
+        var sources = world.Seats.Select(s => s.Name).Concat(world.Ports.Select(p => p.Name)).Concat(world.Asks.Select(a => a.Name)).ToList();
         var list = i.Child(SyntaxKind.Arguments);
         foreach (var a in list?.All(SyntaxKind.Argument) ?? []) {
             var name = a.Token(TokenKind.Assign) is not null ? a.Token(TokenKind.Name) : null;
@@ -278,6 +310,17 @@ public sealed partial class WorldChecker {
                 continue;
             }
             var given_ = world.Seats.FirstOrDefault(s => s.Name == value.Text)?.Type;
+            if (world.Asks.FirstOrDefault(x => x.Name == value.Text) is { } ask) {
+                if (asked != ask.Record) {
+                    Error("T009", value.Span, new($"Input `{a.TextOf(n)}` of `{module}` expects `{asked}`, but port `{value.Text}` asks for `{ask.Record}`") { Note = $"`{ask.World}.{ask.Export}` is a function, which an input asks for by its name.", Help = $"Declare `input {a.TextOf(n)}: {ask.Record}` in `{module}`." }, Stand(i.Span, ""));
+                    continue;
+                }
+                if (world.Instances.Any(x => x.Inputs.Contains(ask.Name)) || bound.ContainsValue(ask.Name)) {
+                    Error("T021", value.Span, new($"Port `{ask.Name}` is bound to two inputs") { Note = "A port that asks holds one question, which belongs to one input." }, Stand(i.Span, ""));
+                    continue;
+                }
+                given_ = asked;
+            }
             if (given_ is null && world.Ports.First(p => p.Name == value.Text).Type is var sent) {
                 given_ = sent.IsUnknown ? sent : Ty.Enum.Perhaps(sent);
                 if (asked != given_ && !sent.IsUnknown) {

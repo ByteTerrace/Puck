@@ -69,10 +69,8 @@ fn next_block(r: &Texts.Cursor, block: &Block) -> bool {
   block.at = load(u32, fixed[32..]) else { return false }
   block.count = load(u32, fixed[36..]) else { return false }
   block.code = load(u32, fixed[40..]) else { return false }
-  for list in 0..2 {
-    let count = Texts.word(r = &r) else { return false }
-    let places = Texts.take(r = &r, count = u64(count) * 4) else { return false }
-  }
+  let count = Texts.word(r = &r) else { return false }
+  let places = Texts.take(r = &r, count = u64(count) * 4) else { return false }
   return true
 }
 

@@ -131,10 +131,10 @@ each module instance’s key and `was` list.
 
 The arena size is a multiple of 4096 bytes. Gaps are zero.
 
-1. At offset zero, `_world` holds seat commands by key, [port states](input.md#5-ports)
-   by key, then `prev` shadows in plan order. Only the keys carry `seat_` or `port_`
-   prefixes. Display names stay unchanged. Each `prev_<i>` takes its source field’s
-   path as name and its type. All defaults are zero except outbound `next_seq = 1`.
+1. At offset zero, `_world` holds seat commands, [ports, asks and rows of answers](input.md#5-ports),
+   each by key, then `prev` shadows in plan order. Only the keys carry `seat_`, `port_`, `ask_`
+   or `answer_` prefixes. Display names stay unchanged. Each `prev_<i>` takes its source field’s
+   path as name and its type. All defaults are zero.
 2. Module instance blocks follow in plan order at 64-byte boundaries.
 
 ## 7. Zeroing, and what migrations derive

@@ -583,7 +583,7 @@ public static class CallRecords {
         var arena = Arena.Genesis(plan, d => world.Layouts[d]);
         var code = plan.Blocks.Where(b => b.Tick != Block.None).ToList();
         var envs = (arena.Length + 7) / 8 * 8;
-        var memory = new byte[envs + code.Sum(b => 40 + 8 * (b.Reads.Count + b.Writes.Count))];
+        var memory = new byte[envs + code.Sum(b => 40 + 8 * (b.Inputs.Count))];
         var id = Digest.Of(Encoding.UTF8.GetBytes(world.World));
         arena.CopyTo(memory, 0);
         var standard = modules.Values.Where(m => m.Symbol?.Source.Standard == true).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
@@ -623,10 +623,9 @@ public static class CallRecords {
             BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 16), d0);
             BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 20), d1);
             BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 24), d2);
-            BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 32), (uint)b.Reads.Count);
-            BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 36), (uint)b.Writes.Count);
+            BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 32), (uint)b.Inputs.Count);
             var list = at + 40;
-            foreach (var offset in b.Reads.Concat(b.Writes)) {
+            foreach (var offset in b.Inputs) {
                 BinaryPrimitives.WriteUInt64LittleEndian(memory.AsSpan(list), (ulong)(Base + offset));
                 list += 8;
             }
