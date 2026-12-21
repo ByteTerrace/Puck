@@ -462,6 +462,12 @@ public static partial class FrontLaws {
             var order = Compile("module Test\nfn f(x: u8) -> u8 { return x }\nusual" + gap + "(x: u8) { f(x = x) }\nexample { true }\n");
             Assert.True(order.All is [{ Code: "X001", Message.Help: { } move }] && move.Contains("`usual`"), $"A test after `usual` needs a placement error.\n{string.Join('\n', order.All)}");
         }
+        // A world whose port reads an export that has an error is not composed.
+        var worlds = new Session().Compile([
+            new Source("reader.puck", "module Reader\nimport Sender\ninput level: u32?\nworld reader { rate 60 port level from sender.level Reader(level = level) budget { cpu 64 KiB, gpu 1 MiB } }\n"),
+            new Source("sender.puck", "module Sender\nstate { level: u32 = 1 }\nworld sender { rate 60 Sender() export level = Sender.level budget { cpu 64 KiB, gpu 1 MiB } }\n"),
+        ], true);
+        Assert.True(worlds.All.Any(e => e.Code == "N010") && worlds.Worlds.Count == 0, $"A module that does not export its state needs N010, and no world:\n{string.Join('\n', worlds.All)}");
         var kernels = Compile(GpuLaws.Kernels);
         Assert.True(kernels.Succeeded, string.Join('\n', kernels.Diagnostics));
         const string beacons = """

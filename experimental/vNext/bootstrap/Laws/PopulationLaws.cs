@@ -168,7 +168,8 @@ static class PopulationLaws {
     const string Cases = """
         module Cases
         struct Cell { mark: u32 = 0 pos: u32x2 = (1, 1) }
-        state { cells: [Cell; ..=70] first: cells.Id }
+        struct Strip { from: u32 in 0..=9 = 0 to: u32 in 0..=9 = 3 row: [u16; 4] = 1 } where from <= to
+        state { cells: [Cell; ..=70] first: cells.Id strips: [Strip; ..=3] kept: Strip }
         fn fill(own: &State, n: u32 in 0..=70) { for k in 0..n { own.cells.add(Cell(mark = k)) } }
         fn cut(own: &State, mark: u32) { for (id, c) in own.cells { if c.mark == mark { own.cells.remove(id) } } }
         fn halve(own: &State) -> u32 {
@@ -181,6 +182,20 @@ static class PopulationLaws {
           fill(own = &own, n = 10)
           halve(own = &own) == 5
           own.cells.count == 5
+        }
+        // What a struct says of its members is proved where one is made in its place.
+        example {
+          let own = stack(State)
+          let id = own.strips.add(Strip(from = 4, to = 7)) else { return false }
+          own.kept = Strip(to = 9)
+          own.kept.row[2] = 5
+          let one = own.strips[id] else { return false }
+          one.to - one.from == 3
+          one.row[3] == 1
+          own.strips[id] = own.kept else { return false }
+          let two = own.strips[id] else { return false }
+          two.to == 9
+          two.row[2] == 5
         }
         fn alone(own: &State) { for (i, a) in own.cells { for (id, b) in own.cells { if i != id and a.mark / 2 == b.mark / 2 { own.cells.remove(id) } } } }
         example {
@@ -270,6 +285,8 @@ static class PopulationLaws {
         ("T036", "fn each(of: cells, do: fn(id: cells.Id)) { for (id, c) in of { do(id = id) } } fn f(own: &State) { each(of = own.cells, do = (id) { own.cells.remove(id) }) }"),
         ("T048", "fn f(of: &[Cell; ..=70]) { }"), ("T048", "struct Box { cells: [Cell; ..=4] }"), ("T048", "tick { let c = cells[first] }"),
         ("T011", "tick { cells = [] }"),
+        ("R021", "struct Strip { from: u32 in 0..=9 = 0 to: u32 in 0..=9 = 3 row: [u16; 4] } where from <= to fn f(to: &Strip, n: u32 in 0..=9) { to = Strip(from = n) }"),
+        ("N011", "struct Strip { row: [u16; 4] } fn f(s: Strip) { s.row[0] = 1 }"), ("N011", "struct Strip { row: [u16; 4] } fn g(s: &Strip) { s.row[0] = 1 } fn f(s: Strip) { g(s = &s) }"),
     ];
 
     static Source Standard(string name, Func<string, string>? edit = null) {
@@ -327,6 +344,18 @@ static class PopulationLaws {
         (null, "for (id, s) in &flock { each(count = 2, do = (i) { s.mark = wrap(s.mark + i) flock.add(Sheep(mark = i)) }) s.mark = 1 }"),
     ];
 
+    /// <summary>Members that hold arrays, at home in another module: what a tick that has them as an input may do with one while that module's functions may remove it.</summary>
+    static readonly (string? Code, string Body)[] Abroad = [
+        (null, "for u in force.units { n = wrap(n + Force.power(u = u)) }"),
+        (null, "if let u = force.units[last] { n = u.path[2] }"),
+        (null, "for (id, u) in force.units { let hp = u.hp if force.kill(id = id) { n = hp } }"),
+        (null, "let before = force.units.count for b in force.birds { n = wrap(n + 1) force.scare() }"),
+        ("E014", "for (id, u) in force.units { if force.kill(id = id) { n = u.hp } }"),
+        ("E014", "if let u = force.units[last] { force.scare() n = u.path[2] }"),
+        ("N011", "for u in &force.units { u.hp = 1 }"),
+        ("N011", "if let u = force.units[last] { u.path[1] = 1 }"),
+    ];
+
     /// <summary>A function with a reference into a variant that runs the block it was given, which writes another variant there.</summary>
     static readonly (string? Code, string Body)[] Given = [
         ("E014", "b() at = s.at"), ("E014", "one(b = b) at = s.at"), ("E014", "one(b = () { b() }) at = s.at"), ("E014", "for i in 0..2 { at = s.at b() }"),
@@ -349,6 +378,11 @@ static class PopulationLaws {
         foreach (var (code, body) in Blocks) {
             var made = new Session().Check([new Source("meadow.puck", $"module Meadow struct Sheep {{ mark: u32 = 0 }} state {{ flock: [Sheep; ..=8] leader: flock.Id }} fn both(a: fn(), b: fn()) {{ b() a() }} fn asks(a: fn() -> bool, b: fn()) {{ if a() {{ b() }} }} fn each(count: u32 in 0..=9, do: fn(i: u32)) {{ for i in 0..count {{ do(i = i) }} }} tick {{ {body} }}"),
                 Standard("populations"), Standard("views")]);
+            Assert.Equal(code ?? "", string.Join(' ', made.Diagnostics.Select(d => d.Code).Distinct()), body);
+        }
+        foreach (var (code, body) in Abroad) {
+            const string Force = "module Force export struct Unit { hp: u32 = 5 path: [u16; 9] = 2 } struct Bird { hp: u32 = 5 } export state { units: [Unit; ..=20] birds: [Bird; ..=20] } export fn power(u: Unit) -> u32 { return wrap(u.hp + u.path[8]) } export fn kill(own: &State, id: units.Id) -> bool { return own.units.remove(id) } export fn scare(own: &State) { own.birds.clear() }\n";
+            var made = new Session().Check([new Source("force.puck", Force), new Source("watch.puck", $"module Watch input force: Force state {{ n: u32 = 0 last: Force.units.Id }} tick {{ {body} }}\n"), Standard("populations"), Standard("views")]);
             Assert.Equal(code ?? "", string.Join(' ', made.Diagnostics.Select(d => d.Code).Distinct()), body);
         }
         foreach (var (code, body) in Given) {

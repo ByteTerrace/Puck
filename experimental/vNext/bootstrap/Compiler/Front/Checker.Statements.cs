@@ -521,9 +521,13 @@ public sealed partial class Checker {
                 Sentences(s, stepped.TextOf(called), every, number, story);
                 continue;
             }
+            if (owner is { Kind: SyntaxKind.Constant, Declared: { } constant } declared && block is { } about) {
+                Sentences(s, declared.TextOf(constant), every, number, about);
+                continue;
+            }
             if (owner is not { Kind: SyntaxKind.Function, Declared: { } n } fn || block is null) {
                 if (owner is { } before && Lost(new Span(before.Span.Start, s.Span.Start))) continue;
-                Error("X001", s.Operator!.Value.Span, new($"`{kind}` needs a preceding function, `script`, `tick` or `begin`") {
+                Error("X001", s.Operator!.Value.Span, new($"`{kind}` needs a preceding function, constant, `script`, `tick` or `begin`") {
                     Help = $"Move this `{kind}` block after the declaration or its other tests.",
                 }, Stand(s.Span, ""));
                 continue;

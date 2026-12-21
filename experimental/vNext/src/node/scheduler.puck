@@ -2382,6 +2382,12 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
     )
     return false
   }
+  // Every world is in the table before the worker starts. `agree` takes a world that is not there for one that failed.
+  let record = &Boots.Boot(boot)
+  for i in 0..min(record.worlds, worlds_most) {
+    let entry = &Boots.entries(boot = &record)[i] else { break }
+    enter(w = &node.worlds[i], entry = &entry, from_release = record.manifest)
+  }
   if host.thread(ordinal = wrap(Boots.Boot(boot).ordinal + 1), argument = 0, stack = deepest) == 0 {
     log(host = host, text = "NOD11 the stub gave no thread for the node's worker")
     return false
@@ -2406,12 +2412,6 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
   // As many as the launcher sees fit. Without any, a tick runs its loops alone.
   let _ = host.team(helpers = 15, stack = helper_stack)
   host.seal()
-  let record = &Boots.Boot(boot)
-  for i in 0..min(record.worlds, worlds_most) {
-    let entry = &Boots.entries(boot = &record)[i] else { break }
-    enter(w = &node.worlds[i], entry = &entry, from_release = record.manifest)
-  }
-  ring_worker(host = host, node = &node)
   return true
 }
 
@@ -2719,7 +2719,8 @@ fn agree_on(x: &World, ask: u32, w: &World) -> i32 in -1..=1 {
 fn agree(host: Host, node: &State) {
   for i in 0..worlds_most {
     let w = &node.worlds[i]
-    if w.state == .preparing and w.candidate.state != .ready and w.until == 0 { return }
+    // A world that retries a busy file delays the others only in a run of a given number of ticks, which counts for all.
+    if w.state == .preparing and w.candidate.state != .ready and (w.until == 0 or counted() != 0) { return }
   }
   for i in 0..worlds_most {
     let x = &node.worlds[i]
