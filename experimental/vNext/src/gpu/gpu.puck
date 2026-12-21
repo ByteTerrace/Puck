@@ -130,8 +130,8 @@ fn make_fence(d: &Device.Block, out: ptr) -> bool {
   )
 }
 
-/// Drains the GPU and destroys all Vulkan resources after helper threads exit. Returns `false` if draining fails
-/// (other than device loss); keep resources and retry later.
+/// Drains the GPU and destroys all Vulkan resources after helper threads exit. Returns `false` if draining fails (other
+/// than device loss); keep resources and retry later.
 export fn close(g: &Block) -> bool {
   if g.device.vk.handle == null { return true }
   if not drained(g = &g) { return false }

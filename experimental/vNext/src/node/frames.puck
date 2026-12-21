@@ -170,9 +170,9 @@ export fn platform(host: Host, a: &Area, ring: ptr) -> bool {
 
 /// Renders one frame for scene generation `number` (`0` waits up to 16 ms and skips drawing). When `number` advances
 /// and the schema differs from the active program, requests a new frame program from the swapchain thread while
-/// continuing to draw the previous scene. Computes world sample time as (`Gpu.pace` - (`origin` + 3 ms)) *
-/// `min(rate, 1000)` in 1/65,536-tick units, independent of when a presentation slot was published. Returns the oldest
-/// scene generation that a frame in flight may still reference.
+/// continuing to draw the previous scene. Computes world sample time as (`Gpu.pace` - (`origin` + 3 ms)) * `min(rate,
+/// 1000)` in 1/65,536-tick units, independent of when a presentation slot was published. Returns the oldest scene
+/// generation that a frame in flight may still reference.
 export fn frame(
   host: Host,
   a: &Area,

@@ -72,9 +72,9 @@ export fn open(host: Host, d: &Block, os: &[u8; 4096]) -> Opened {
   return .ready
 }
 
-/// Creates a Vulkan surface for `d`'s window and stores it in `d.surface`. If `d.vk.handle` is already open,
-/// verifies compatibility with the queue family, color format, and present-wait extensions, destroying the surface and
-/// returning `false` if incompatible.
+/// Creates a Vulkan surface for `d`'s window and stores it in `d.surface`. If `d.vk.handle` is already open, verifies
+/// compatibility with the queue family, color format, and present-wait extensions, destroying the surface and returning
+/// `false` if incompatible.
 export fn new_surface(host: Host, d: &Block) -> bool {
   d.surface = 0
   let i = &d.instance

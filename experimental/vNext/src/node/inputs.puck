@@ -103,8 +103,8 @@ export fn recorded(tape: [u8], world: [u8; 32], p: &Plans.Plan) -> Refusals.Why 
   return .none
 }
 
-/// Returns the count-prefixed seat-command section of a switch-free tick record starting at `tape`, or empty if
-/// `tape` is too short.
+/// Returns the count-prefixed seat-command section of a switch-free tick record starting at `tape`, or empty if `tape`
+/// is too short.
 export fn commands(tape: [u8]) -> [u8] {
   let list = tape[11..] else { return "" }
   let r = stack(Reader.Cursor)
