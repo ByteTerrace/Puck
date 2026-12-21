@@ -178,7 +178,7 @@ every(n: u32 in 0..=longest_tried) {
   }
   equal(a = a[0..n], b = b[0..n])
   for i in 0..n + 1 bound longest_tried + 1 {
-    for bit in 0..8 {
+    for bit in 0..bits(u8) {
       b[i] = a[i] ^ u8(1 << bit)
       equal(a = a[0..n], b = b[0..n]) == (i >= n)
     }
@@ -229,8 +229,8 @@ export fn is_less(a: [u8], b: [u8]) -> bool {
     if n > chunk { return long_before(a = a, b = b) }
     if n > size(u32x4) {
       for k in 1..n / size(u64) {
-        let x = load(u64, a[k * size(u64)..(k + 1) * size(u64)])
-        let y = load(u64, b[k * size(u64)..(k + 1) * size(u64)])
+        let x = load(u64, a[k * size(u64)..k * size(u64) + size(u64)])
+        let y = load(u64, b[k * size(u64)..k * size(u64) + size(u64)])
         if x != y { return first_less(a = x, b = y) }
       }
     }
@@ -330,7 +330,7 @@ every(n: u32 in 0..=longest_tried) {
   let of = stack([u8; longest_tried + 1])
   is_zero(of = of[0..n])
   for i in 0..n + 1 bound longest_tried + 1 {
-    for bit in 0..8 {
+    for bit in 0..bits(u8) {
       of[i] = 1 << bit
       is_zero(of = of[0..n]) == (i >= n)
     }
