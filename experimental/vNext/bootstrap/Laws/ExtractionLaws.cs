@@ -104,6 +104,12 @@ static class ExtractionLaws {
         (Perhaps + "fn g(n: u32 in 0..=9) -> u32? { return odd(v = odd(v = n)) else third(v = n) } fn f(n: u32 in 0..=9) -> u32 { return g(n = n) else 95 }", n => n % 2 == 1 ? n : n % 3 == 0 ? n * 10 : 95),
         // A limit of `clamp` that fits only where the whole is exact gives the number beside it no type.
         ("const most: u32 = 3 fn f(n: u32 in 0..=9) -> u32 { return clamp(1, min(most, n - 1), n + 3) }", n => Math.Max(1, Math.Min(3, n - 1))),
+        // A dividend that is negative only by a little, by a number and by a name: the machine may divide without a sign only what is never negative.
+        ("fn f(n: u32 in 0..=9) -> i32 { let a: i32 = n - 9 return a / 4 }", n => (n - 9) / 4),
+        ("fn f(n: u32 in 0..=9) -> i32 { let a: i32 = n - 9 let b: i32 in 1..=3 = n % 3 + 1 return a / b * 16 + a % b }", n => (n - 9) / (n % 3 + 1) * 16 + ((n - 9) % (n % 3 + 1))),
+        ("fn f(n: u32 in 0..=9) -> i64 { let a: i64 = n - 9 let b: i64 in 1..=3 = n % 3 + 1 return a / b * 16 + a % b }", n => (n - 9) / (n % 3 + 1) * 16 + ((n - 9) % (n % 3 + 1))),
+        ("fn f(n: u32 in 0..=9) -> i32 { let a: i8 = n - 9 let b: i8 in 1..=3 = n % 3 + 1 return a / b }", n => (n - 9) / (n % 3 + 1)),
+        ("fn f(n: u32 in 0..=9) -> i32 { let a: i32 = n let b: i32 in 1..=3 = n % 3 + 1 return a / b * 16 + a % b }", n => n / (n % 3 + 1) * 16 + n % (n % 3 + 1)),
         // A constant part that overflows the operand type (`32 - 72` in `u32`) is exact in the whole, which is proved to fit.
         ("fn f(n: u32 in 0..=9) -> u32 { let split = (n + 17) * (n - (32 - 72)) let t: u32 = split return t }", n => (n + 17) * (n + 40)),
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - (30 - 32) - 4 let t: u32 = d else { return 7 } return t }", n => n < 2 ? 7 : n - 2),
