@@ -182,7 +182,7 @@ public static class ExampleLaws {
             example { same(x = 1) == 1 }
             example { same(x = 2) == 3 }
             every(x: u8) { same(x = x) != 4 }
-            example { every(x = 0) }
+            example { every(x = 4) }
             every(y: u8) { same(x = y) != 5 }
             every(z: u8) { same(x = z) == z }
             example { every(z = 0) }
@@ -191,8 +191,9 @@ public static class ExampleLaws {
         var made = new Session().Check([new Source("test.puck", blocks)]);
         Assert.True(made.All.Count == 0, string.Join('\n', made.All));
         var failures = new Trials().Try(made);
-        Assert.True(failures.All(d => d.Code == "X004") && failures.Select(d => d.Source.Position(d.Span.Start).Line).SequenceEqual([4, 5, 7]),
+        Assert.True(failures.All(d => d.Code == "X004") && failures.Select(d => d.Source.Position(d.Span.Start).Line).SequenceEqual([4, 5, 6, 7]),
             $"Each failed block must report its own line.\n{string.Join('\n', failures)}");
+        Assert.True(failures[1].Message.Help is { } action && !action.Contains("Add an `example`"), $"The failing input already has an example.\n{failures[1]}");
     }
 
     static void Checked() {

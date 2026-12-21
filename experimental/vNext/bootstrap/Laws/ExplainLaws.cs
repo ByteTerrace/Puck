@@ -34,6 +34,8 @@ public static class ExplainLaws {
         foreach (var (code, cases) in new[] {
             ("N002", new[] { "state", "input", "import" }),
             ("T011", new[] { "struct", "let a = stack(", "var a:" }),
+            ("T018", new[] { "clamp", "missing argument" }),
+            ("T033", new[] { "unnamed", "order" }),
             ("X001", new[] { "usual", "example", "every" }),
         }) {
             var output = new List<string>();
