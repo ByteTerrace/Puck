@@ -78,24 +78,26 @@ capsule by a bounded line search. The plan:
 
 Each line names the code that showed it.
 
-- The checker does not know that `|n % d| < d` or `|n / d| <= |n|`. A quotient moved by one toward the nearest needs
-  `wrap` or a range on `n`: `return if a < 0 then wrap(q - 1) else wrap(q + 1)` in `Wholes.nearest_divide`.
+- For signed division, the checker does not track the relation `|n % d| < d` or that a nonzero remainder forces
+  `d >= 2` (so `|n / d| < |n|`). Moving a quotient by one toward the nearest integer therefore needs `wrap` or a
+  narrower range on `n`: `return if a < 0 then wrap(q - 1) else wrap(q + 1)` in `Wholes.nearest_divide`.
 - A fixed-point formula cannot divide exactly by a variable, for the divisor rounds first. Every exact solve drops to raw
   `i128`: `from_raw(sat(i64(Wholes.nearest_divide(a = i128(a.from) * d + i128(a.by) * n, b = d))))`. The `sat` never
-  holds, but nothing says so.
-- `x * x` may be negative to the checker: `i128(a.by) * i128(a.by)` needed `i128(abs(a.by)) * i128(abs(a.by))` to fit
-  `0..=1 << 74`.
-- Taking members apart loses a range's lower end: after `let (p, q) = (at.p, at.q)`, `q` was `0..=2^37` though
-  `Share.q` is `1..=2^37`.
-- A condition does not carry to a later line. `det > 0` is known where `s_top` is not 0, but the return needs
-  `max(det, 1)`. `if nx { px += 1 }`, where `nx` holds only below 2, needs `min(px + 1, 2)`.
+  clamps, but nothing proves it.
+- Only a bare name's square `x * x` is proved nonnegative, not a converted expression: `i128(a.by) * i128(a.by)`
+  needed `i128(abs(a.by)) * i128(abs(a.by))` to fit `0..=1 << 74`.
+- Packing members into a vector to unpack them joins their ranges across lanes: after `let (p, q) = (at.p, at.q)`,
+  `q` was `0..=2^37` though `Share.q` is `1..=2^37`.
+- Facts implied by an earlier value do not carry across lines. `det > 0` is known where `s_top` is not 0, but the
+  return needs `max(det, 1)`. `if nx { px += 1 }`, where `nx` holds only below 2, needs `min(px + 1, 2)`.
 - An `every` cannot narrow its types, and an exact-width sentence over `i128` does not fit: `(a - q * b) * 2 <= b` is
   refused for `T = i128`. The sentence of `nearest_divide` goes through `floor_modulo` instead.
 - `every` takes 400 even draws, with no way to ask for more cases or for the rare ones (see above).
-- `raw` takes lanes, `from_raw` does not: `from_raw((x.from, y.from, z.from))` is refused.
+- Neither `raw` nor `from_raw` takes vectors: `raw(half)` and `from_raw((x.from, y.from, z.from))` are both refused,
+  so callers convert lane by lane.
 - A decimal of more than 9 places is refused in an example's comparison, `try(a = 1, b = 3) == 0.111114501953125`, but
   taken as an argument, `b = (1.0000152587890625, 1, 0)`.
 - A private function's name takes the name from every local in its module. Adding `fn ends` broke `let ends` in
   the sentence of `crossed`, and a sentence's `let slope` clashed with `fn slope`.
-- `puckc` has no way to show the machine code of one function, so I could not see why a walk along the faces cost
-  twice the bracket, 100.9 ns against 24.6 ns usual, though it does less arithmetic.
+- `puckc` has no command to show the machine code of one function, so it is not clear why a walk along the faces cost
+  twice the bracket (100.9 ns against 24.6 ns usual) despite doing less arithmetic.
