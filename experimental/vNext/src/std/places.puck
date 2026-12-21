@@ -120,3 +120,52 @@ example {
   let none_left = join(a = p, b = inverse(p = p))
   none_left.at == (0, 0, 0) and none_left.turn.w == 1
 }
+
+/// Returns the place that is a share `t` of the way from `a` to `b`. The origin goes straight, and the frame turns the
+/// shorter way about one axis. Over a quarter turn it is never a degree ahead of an even turn or behind it.
+export fn mix(a: Place, b: Place, t: unit64 in 0..=1) -> Place {
+  let end = if sum(a.turn * b.turn) < 0 then -b.turn else b.turn
+  // The two are at most a half turn apart, so their mix is not zero.
+  let turn = Vectors.unit(v = a.turn * (1 - t) + end * t) else { return a }
+  return Place(at = a.at * (1 - t) + b.at * t, turn = turn)
+}
+
+every(
+  p: fixed64x3,
+  s: unit64,
+  at: fixed64x3 in -1000..=1000,
+  q: fixed64x3,
+  u: unit64,
+  to: fixed64x3 in -1000..=1000,
+  t: unit64 in 0..=1,
+  v: fixed64x3 in -1000..=1000,
+) {
+  let one = Rotations.about(axis = p, turns = s) else { return Vectors.magnitude(v = p) == 0 }
+  let two = Rotations.about(axis = q, turns = u) else { return Vectors.magnitude(v = q) == 0 }
+  let a = Place(at = at, turn = one)
+  let b = Place(at = to, turn = two)
+  let from = point_out(p = a, v = v)
+  let end = point_out(p = b, v = v)
+  Vectors.distance(a = point_out(p = mix(a = a, b = b, t = 0), v = v), b = from) < 0.0001
+  Vectors.distance(a = point_out(p = mix(a = a, b = b, t = 1), v = v), b = end) < 0.0001
+  // The way back leads through the same places.
+  let there = mix(a = a, b = b, t = t)
+  Vectors.distance(a = point_out(p = there, v = v), b = point_out(p = mix(a = b, b = a, t = 1 - t), v = v)) < 0.001
+  // The turn to the middle, made twice, is the whole turn, and is itself a quarter turn at most.
+  let half = Rotations.join(a = Rotations.inverse(q = one), b = mix(a = a, b = b, t = 0.5).turn)
+  let turned = Rotations.turn(q = half, v = Rotations.turn(q = half, v = from - at))
+  Vectors.distance(a = turned, b = end - to) < 0.001
+  abs(half.w) > 0.7071
+}
+
+example {
+  let quarter = Rotations.about(axis = (0, 0, 1), turns = 0.25) else { return }
+  let eighth = Rotations.about(axis = (0, 0, 1), turns = 0.125) else { return }
+  let half = mix(a = Place(at = (1, 0, 0), turn = (0, 0, 0, 1)), b = Place(at = (3, 0, 0), turn = quarter), t = 0.5)
+  let out = point_out(p = half, v = (1, 0, 0)) - Rotations.turn(q = eighth, v = (1, 0, 0))
+  out == (2, 0, 0)
+  // The same turn with the other sign is the same way.
+  mix(a = Place(), b = Place(turn = -quarter), t = 0.5).turn == half.turn
+  // Of the two ways of a half turn it goes the one that the sign of `b` says.
+  mix(a = Place(), b = Place(turn = (0, 0, 1, 0)), t = 0.5).turn.z > 0
+}

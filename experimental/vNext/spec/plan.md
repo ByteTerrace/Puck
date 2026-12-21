@@ -281,7 +281,8 @@ bit for bit, whatever the number of cores.
   may only count, or gather whole numbers or `bool`s with `+`, `-`, `min`, `max`, `and`, `or` or `^`, or belong to the last step
   ([Apart](../bootstrap/Compiler/Lower/Apart.cs)). A `stack` buffer that every step uses anew has to stand inside the loop.
 - A loop with `return` or `break` runs so if nothing reads afterwards what the steps after that one may have written: they write into a
-  `stack` buffer, which is copied after the loop.
+  `stack` buffer, which is copied after the loop. Steps after that one have run too, so the loop may not count beside its own number: `at += 1` in a
+  `for step in 0..n` can be proved to stay in a buffer only because an earlier step left. Work `at` out from `step`.
 - **Long enough** means 40 µs or more on one core of the Steam Deck, at the usual price, for the most steps that the loop allows, and a limit of at most 2^20 steps
   ([Splitting](../bootstrap/Compiler/Products/Splitting.cs)). A range is about 5 µs of that, and at least a 64th of the steps. A loop that turns out to have no more than two ranges, or whose
   buffers overlap after all, runs as written.
@@ -314,10 +315,11 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 11 `repeat` | `u32 count, u32 from_stride, u32 to_stride, u32 ops, u32 living` | runs the next `ops` ops `count` times, each a stride further in both arenas. Unless `living` is `0xFFFFFFFF`, it is where the old arena has the occupancy of a pool, and only live slots take part. None of them is a `repeat`, and no `unless` skips past its end |
 | 12 `hold` | `u32 to, u32 count, u8 size, u8 flags (1 signed, 2 integer), u8 kind, u8 0, bytes[size] low, bytes[size] high, str path, str range` | clamps `count` new values to `low..=high` |
 | 13 `gone` | `u32 from, u32 count, u32 kept, str path, u32 length, bytes` | counts discarded elements differing from their initial `bytes`, without writing. `kept` is 0 for a script that stops |
+| 14 `mend` | `u32 to, str path, str says, u32 length, bytes start, u32 length, bytes facts` | if a struct at `to` breaks one of its `facts` ([as in its layout](layout.md)), gives every member that any of them names the value it has in `start` |
 
-Opcode 6 is unused. Only `puckc run` emits `hold` and `gone`. After a switch, log each path
-with clamped values or discarded nondefault elements. `puck-channel release`
-refuses both operations.
+Opcode 6 is unused. Only `puckc run` emits `hold`, `gone` and `mend`. After a switch, log each path
+with clamped values, discarded nondefault elements or structs that started over. `puck-channel release`
+refuses these operations.
 
 A world that is composed again without a change keeps its plan, although a new one would name
 the memory beside its predecessor. Nothing then switches on a resume or after an edit of comments.

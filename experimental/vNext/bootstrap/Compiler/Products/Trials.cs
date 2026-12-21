@@ -227,6 +227,10 @@ static class Edges {
     /// <summary>A value as the language writes it, from its numbers one after the other.</summary>
     public static string Said(Ty t, Func<BigInteger> next) {
         switch (t) {
+            case Ty.Record { Names: not null } r: {
+                var (place, generation, _) = (next(), next(), next());
+                return generation.IsZero ? "none" : $"{r} of place {place}";
+            }
             case Ty.Record r: return $"{r}({string.Join(", ", r.Members.Select(m => $"{m.Name} = {Said(m.Type, next)}"))})";
             case Ty.Ref r: return Said(r.Target, next);
             case Ty.Array a: return List(a.Element, a.Count, next);

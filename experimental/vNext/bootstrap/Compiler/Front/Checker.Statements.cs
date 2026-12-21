@@ -333,13 +333,14 @@ public sealed partial class Checker {
         if (!Declare(v.Name, v.Kind == VariableKind.Parameter ? What.Parameter : What.Local, v.Span)) {
             misnamed.Add(v.Span);
         }
-        locals[v.Name] = v;  // Bind the shadowing variable even if N002 was reported once.
+        locals[v.Name] = filled.GetValueOrDefault(v) ?? v;  // Bind the shadowing variable even if N002 was reported once.
+        if (locals[v.Name] != v) flow.Assign(locals[v.Name]);
         Held(v.Type, v.Span, declaredTypes.TryGetValue(v, out var end) ? new Span(v.Span.End, end) : Span.At(v.Span.End),
             leaf => where != Where.Shader ? $": {FixedFor(v.Type)}" : leaf.IsVector ? $": float32x{leaf.Lanes}" : ": float32");
     }
 
     void Retire(Variable v) {
-        if (locals.GetValueOrDefault(v.Name) == v) {
+        if (locals.GetValueOrDefault(v.Name) is { } named && (named == v || named == filled.GetValueOrDefault(v))) {
             locals.Remove(v.Name);
         }
         if (declared.TryGetValue(v.Name, out var d) && d.Span == v.Span) {
@@ -569,6 +570,7 @@ public sealed partial class Checker {
         var f = new FunctionSymbol(name + suffix, s) { Node = "it writes an example report", Chosen = type, Test = (name, number) };
         if (every) {
             Header(f);
+            DrawnFor(f);
             foreach (var (p, at) in f.Parameters.Select((p, at) => (p, at)).Where(x => !x.p.Type.IsUnknown && !Edges.Makes(x.p.Type)).ToList()) {
                 Error("X003", p.Span, new($"`every` cannot generate `{p.Type}` values for parameter `{p.Name}`") {
                     Note = "It draws numbers, `bool`, enums, vectors, structs, optional values of these and read-only views of them.",
@@ -585,6 +587,7 @@ public sealed partial class Checker {
             showing = true;
             ticks = null;
             Code(f, block, Where.Function);
+            f.Body = FilledFrom(f).Concat(f.Body).ToArray();
             if (ticks is { } count) {
                 f.Body = f.Body.Prepend(new Store(Whole(count), Constant(Ty.U64, 1))).ToArray();
                 ticks = null;

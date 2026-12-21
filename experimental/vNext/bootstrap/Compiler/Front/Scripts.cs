@@ -110,10 +110,10 @@ public sealed partial class Checker {
     }
 
     /// <summary>
-    /// Whether a value of this type can be kept over a <c>wait</c>. A struct that says facts cannot: an edit can change what it says while a save holds a
-    /// value from before, and nothing but ranges is looked at then.
+    /// Whether a value of this type can be kept over a <c>wait</c>. A local without a value yet is kept as it begins, so a struct that says facts has to begin
+    /// as they say.
     /// </summary>
-    static bool Keeps(Ty type) => type.IsKept && !HoldsFacts(type);
+    static bool Keeps(Ty type) => type.IsKept && Unmet(type) is null;
 
     /// <summary>A local in scope: where its scope ends, how many loops stand around its declaration, and whether a loop needs it in any case.</summary>
     /// <param name="Loop">Start of the <c>for</c> whose end this is, or -1.</param>

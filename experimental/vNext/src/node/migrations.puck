@@ -123,6 +123,13 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
         }
         if count > 0 { note(notes = &notes, op = &op, count = count, was = "", now = "") }
       }
+      mend {
+        let value = &to[0..length(op.low)] else { return false }
+        if not Layouts.kept(facts = op.bytes, block = value) {
+          note(notes = &notes, op = &op, count = 1, was = "", now = "")
+          Layouts.renew(facts = op.bytes, block = value, start = op.low)
+        }
+      }
       call {
         let block = &p.blocks[op.block] else { return false }
         let own = after[block.offset..] else { return false }
@@ -163,7 +170,7 @@ fn note(notes: &Notes, op: &Programs.Op, count: u64, was: [u8], now: [u8]) {
       one.count = 0
       one.was = extended(of = was, signed = op.signed)
       one.now = extended(of = now, signed = op.signed)
-      one.plain = op.whole and op.narrow <= 8
+      one.plain = op.act == .hold and op.whole and op.narrow <= 8
       one.signed = op.signed
       one.within = op.within
       one.kept = op.limit
@@ -204,6 +211,10 @@ fn told(env: &Env, notes: &Notes) {
       Texts.put(w = &line, text = " behind the first ")
       Texts.put_number(w = &line, value = one.kept)
       Texts.put(w = &line, text = if one.count == 1 then " is gone" else " are gone")
+    } else if one.act == .mend {
+      Texts.put_number(w = &line, value = one.count)
+      Texts.put(w = &line, text = " started over, breaking ")
+      Texts.put(w = &line, text = one.within)
     } else if one.count == 1 and one.plain {
       put_whole(w = &line, value = one.was, signed = one.signed)
       Texts.put(w = &line, text = " held at ")
