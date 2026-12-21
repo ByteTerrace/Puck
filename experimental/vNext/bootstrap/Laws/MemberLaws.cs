@@ -17,8 +17,8 @@ namespace Puck.Laws;
 /// </summary>
 /// <remarks>
 /// Exhaustive switches already fail compilation on missing members (CS8509); this test covers switch statements
-/// with throwing <c>default</c> arms and runtime paths. Excludes <see cref="Kind.Ptr"/> (covered by loads/stores)
-/// and <see cref="Kind.Float16"/> (GPU-only).
+/// with throwing <c>default</c> arms and runtime paths. Excludes <see cref="Kind.Ptr"/> (covered by loads/stores),
+/// <see cref="Kind.Float16"/> (GPU-only) and <see cref="Kind.Open"/> (closed before anything runs, <c>OpenLaws</c>).
 /// </remarks>
 static class MemberLaws {
     public static void Members() => Run(7);
@@ -68,7 +68,7 @@ static class MemberLaws {
             X64Forms.Ran(seed, 1, w => !words.Contains(w), Ran);
             var unrun = Enum.GetValues<Mode>().Where(m => !modes.ContainsKey(m)).ToList();
             Assert.True(unrun.Count == 0, $"no form of mode {string.Join(", ", unrun)} ran through the interpreter and native code");
-            var untyped = Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Float16) && !kinds.ContainsKey(k)).ToList();
+            var untyped = Enum.GetValues<Kind>().Where(k => k is not (Kind.Ptr or Kind.Float16 or Kind.Open) && !kinds.ContainsKey(k)).ToList();
             Assert.True(untyped.Count == 0, $"no form over {string.Join(", ", untyped)} ran through the interpreter and native code");
             var rng = new Random(seed);
             foreach (var op in Enum.GetValues<Arith>()) {
@@ -92,6 +92,21 @@ static class MemberLaws {
                 var upper = Parser.Parse($"module upper\nfn @g(%x: u64, %m: u64) -> (u64) effect node {{\n  %r = {op} %x, %m\n  return %r\n}}\n");
                 Linker.Compile(upper, ["g"], false, tier: Tier.Upper);
             }
+            // Operations on 32 bytes at once come only from a loop that `Abreast` turns. What they leave is held by `x86/abreast`.
+            var bytes = new Session().Compile([new Source("bytes.puck", """
+                raw module Bytes
+                export fn f(a: [u8; 200], n: u8) -> u32 {
+                  let own = stack([u8; 200])
+                  for i in 0..90 { own[i] = min(a[i] + a[i + 9], 255) }
+                  for i in 0..90 { own[i] = max(own[i] - a[i + 9], 0) }
+                  for i in 0..90 { own[i] = if a[i] == n then own[i] else a[i + 1] }
+                  var sum: u32 = 0
+                  for i in 0..90 { sum = wrap(sum + own[i]) }
+                  return sum
+                }
+                """)], false);
+            Assert.True(bytes.Succeeded, string.Join('\n', bytes.Diagnostics.Take(3)));
+            Linker.Compile(bytes.Modules["Bytes"].Pir!, ["f"], false);
             var missing = Enum.GetValues<Code>().Where(c => !codes.ContainsKey(c)).ToList();
             Assert.True(missing.Count == 0, $"the emitter never emitted {string.Join(", ", missing)}, so nothing shows it is wired");
             var unpacked = Enum.GetValues<PackedOp>().Where(p => !packed.ContainsKey(p)).ToList();
