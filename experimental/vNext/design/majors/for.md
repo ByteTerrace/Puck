@@ -87,4 +87,4 @@ They are not to be built today. They are here so that nobody builds against them
   `why`) will have to respect it.
 - **Worlds that come and go while playing.** A port names its world when it is composed. A room will have to see whoever walks in, and a player who is a world of their own has to be met by rooms that never heard of them. So a port will one day be bound at run time, and there may be a population of them.
 
-The third that stood here, the same code for any struct, is a part of its own since 09:20: [things](things.md).
+The third that stood here, the same code for any struct, is a part of its own since 09:14: [things](things.md).
