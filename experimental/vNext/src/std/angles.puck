@@ -45,19 +45,19 @@ fn arc_sine(k: i128 in 0..=64) -> i64 {
   var term = x
   var sum: i128 = 0
   for i in 0..14 {
-    let n = 2 * i128(i) + 2
+    let n = 2 * i + 2
     sum = wrap(sum + term)
     term = wrap(-times(a = times(a = term, b = x), b = x)) / (n * (n + 1))
   }
   return wrap(i64(min(wrap(sum + (1 << (pi_bits - 64))) >> (pi_bits - 63), (1 << 63) - 1)))
 }
-const arc: [i64; 65] = [for k in 0..65 { arc_sine(k = i128(k)) }]
+const arc: [i64; 65] = [for k in 0..65 { arc_sine(k = k) }]
 
 // Scale 1/3! through 1/7! for their product shifts. The full turn is 2*pi scaled by 2^60.
-const full: i64 = i64(pi >> (pi_bits - 61))
-const third: u64 = u64((i128(1) << 66) / 6)
-const fourth: u64 = u64((i128(1) << 68) / 24)
-const fifth: u64 = u64((i128(1) << 70) / 120)
+const full: i64 = pi >> (pi_bits - 61)
+const third: u64 = (1 << 66) / 6
+const fourth: u64 = (1 << 68) / 24
+const fifth: u64 = (1 << 70) / 120
 const sixth: u64 = (1 << 60) / 720
 const seventh: u64 = (1 << 62) / 5040
 
@@ -79,19 +79,19 @@ fn arc_angle(k: i128 in 0..=64) -> i64 {
   }
   return wrap(i64((over(a = sum, b = 2 * pi) + (1 << (pi_bits - 66))) >> (pi_bits - 65)))
 }
-const slope: [i64; 65] = [for k in 0..65 { arc_angle(k = i128(k)) }]
+const slope: [i64; 65] = [for k in 0..65 { arc_angle(k = k) }]
 // Approximate arctan(t) by t - t^3/3 + t^5/5 - t^7/7 and multiply by 1/(2*pi) for turns.
-const slope_third: u64 = u64((i128(1) << 65) / 3)
-const slope_fifth: u64 = u64((i128(1) << 66) / 5)
+const slope_third: u64 = (1 << 65) / 3
+const slope_fifth: u64 = (1 << 66) / 5
 const slope_seventh: u64 = (1 << 58) / 7
-const radian: u64 = u64(over(a = fine, b = 2 * pi) >> (pi_bits - 64))
+const radian: u64 = over(a = fine, b = 2 * pi) >> (pi_bits - 64)
 
 // ---- sine and cosine
 
 const turn: i64 = raw(unit64(1))
 
-fn upper(a: u64, b: u64) -> u64 { return u64(mul_wide(a, b) >> 64) }
-fn upper_signed(a: i64, b: i64) -> i64 { return i64(mul_wide(a, b) >> 64) }
+fn upper(a: u64, b: u64) -> u64 { return mul_wide(a, b) >> 64 }
+fn upper_signed(a: i64, b: i64) -> i64 { return mul_wide(a, b) >> 64 }
 
 // At 2^-64 turns per step the nearest table angle a leaves a residual x of at most pi/256 radians in magnitude.
 // Use sin(a+x) = sin(a)cos(x) + cos(a)sin(x) and cos(a+x) = cos(a)cos(x) - sin(a)sin(x).
@@ -158,7 +158,7 @@ example {
 export fn sincos(turns: float32) -> float32x2 { return (shade_sin(turns), shade_cos(turns)) }
 
 /// Returns the sine and cosine of half the fractional part of `turns` (in `0..0.5` turns), retaining the low bit.
-export fn sincos_half(turns: unit64) -> unit64x2 { return circle(angle = u64(raw(turns) & (turn - 1)) << 1) }
+export fn sincos_half(turns: unit64) -> unit64x2 { return circle(angle = (raw(turns) & (turn - 1)) << 1) }
 
 every(turns: unit64) {
   let (s, c) = sincos_half(turns = turns)
@@ -216,6 +216,6 @@ every(v: fixed64x2 in -1000000000..=1000000000) {
 
 /// Returns the counterclockwise angle of `v` from positive x in `0..1` turns for shaders, or `none` if `v` is zero.
 export fn of(v: float32x2) -> float32? {
-  if all(v == 0) { return none }
+  if v == 0 { return none }
   return fract(shade_angle(v))
 }

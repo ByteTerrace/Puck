@@ -9,14 +9,14 @@ import Wholes
 const many: u32 = 16
 fn is_small(n: u64) -> bool {
   for d in 2..8 {
-    if u64(d * d) <= n and n % u64(d) == 0 { return false }
+    if d * d <= n and n % d == 0 { return false }
   }
   return n > 1
 }
 fn odd_prime(before: u32) -> u64 {
   var left = before
   for i in 1..30 {
-    let n = u64(2 * i + 1)
+    let n = 2 * i + 1
     if is_small(n = n) {
       if left == 0 { return n }
       left -= 1
@@ -63,7 +63,7 @@ const three_suffice: u64 = 4759123141
 fn passes(n: u64 in 2.., base: u64, inverse: u64) -> bool {
   let one = wrap(0 - n) % n
   let minus_one = n - one
-  let b = u64((u128(base) << 64) % u128(n))
+  let b = (u128(base) << 64) % u128(n)
   let power = n - 1
   let twos = tzcnt(power)
   var x = one
@@ -140,7 +140,7 @@ export fn nth(rank: u32 in 0..1024) -> u32 {
   if rank == 0 { return 2 }
   var left = rank
   for i in 1..4096 {
-    let n = u32(2 * i + 1)
+    let n = 2 * i + 1
     if is_prime(n = u64(n)) {
       left = sat(left - 1)
       if left == 0 { return n }
@@ -169,7 +169,7 @@ fn next(x: u64, c: u64, n: u64, inverse: u64) -> u64 {
 fn cube_up(n: u64) -> u64 in 0..=1 << 22 {
   var floor: u64 in 0..1 << 22 = 0
   for bit in u64(0)..22 {
-    let more = floor | (u64(1) << (21 - bit))
+    let more = floor | (1 << (21 - bit))
     if more * more * more <= n { floor = more }
   }
   return if floor * floor * floor == n then floor else floor + 1
@@ -188,13 +188,13 @@ every(n: u64) {
 // about n^(1/3) steps.
 fn lehman(n: u64) -> u64 {
   let cube = cube_up(n = n)
-  for i in u64(1)..=cube / 2 bound 1 << 21 {
+  for i in 1..=cube / 2 bound 1 << 21 {
     let d = 2 * i + 1
     if n % d == 0 { return d }
   }
   // Above n^(1/6), as root^6 > cube^3 >= n.
   let root = isqrt(cube) + 1
-  for k in u64(1)..=cube bound 1 << 22 {
+  for k in 1..=cube bound 1 << 22 {
     let four = 4 * u128(k) * u128(n)
     let s = isqrt(four)
     // At least n^(1/6) / (4 * sqrt(k)), so a reaches its end above sqrt(4 * k * n) < s + 1.
@@ -236,7 +236,7 @@ fn divisor(n: u64) -> u64 {
   let inverse = Wholes.inverse(n = n)
   let one = wrap(0 - n) % max(n, 1)
   for c in u64(1)..9 {
-    var (waits, runs, kept) = (u64(2), u64(2), u64(2))
+    var (waits, runs, kept) = (2, 2, u64(2))
     // The least factor is below 2^32. Budget 2^18 steps per c, four times the 2^16 square-root scale.
     for i in 0..2048 {
       kept = runs

@@ -98,7 +98,7 @@ every(
   ahead(toward = toward, s = s, o = support(core = core, toward = near))
   ahead(toward = near, s = support(core = core, toward = near), o = s)
   // Negating `toward` negates the result; swapping x and z swaps them in the result.
-  all(support(core = core, toward = -toward) == -s)
+  support(core = core, toward = -toward) == -s
   let mirror = made(kind = kind, size = (size.z, size.y, size.x), exponent = exponent, along = along)
   let t = support(core = mirror, toward = (toward.z, toward.y, toward.x))
   t.x == s.z and t.y == s.y and t.z == s.x
@@ -115,21 +115,21 @@ every(
 
 example {
   let box = Core.box((1, 2, 3))
-  all(support(core = box, toward = (1, -1, 0)) == (1, -2, 0))
-  all(support(core = .rod(2), toward = (5, 1, 5)) == (0, 2, 0))
-  all(support(core = .cylinder(Cylinder(radius = 1, half = 2)), toward = (3, 1, 4)) == (
+  support(core = box, toward = (1, -1, 0)) == (1, -2, 0)
+  support(core = .rod(2), toward = (5, 1, 5)) == (0, 2, 0)
+  support(core = .cylinder(Cylinder(radius = 1, half = 2)), toward = (3, 1, 4)) == (
         from_raw(39322),
         2,
         from_raw(52429)
-      ))
-  all(support(core = .point, toward = (1, 2, 3)) == (0, 0, 0))
+      )
+  support(core = .point, toward = (1, 2, 3)) == (0, 0, 0)
   let ball = Core.superellipsoid(Superellipsoid(extent = (1, 1, 1), exponent = 2, along = 0.5))
-  all(support(core = ball, toward = (0, 3, 0)) == (0, 1.5, 0))
-  all(support(core = ball, toward = (3, 0, 4)) == (from_raw(39322), 0, from_raw(52429)))
+  support(core = ball, toward = (0, 3, 0)) == (0, 1.5, 0)
+  support(core = ball, toward = (3, 0, 4)) == (from_raw(39322), 0, from_raw(52429))
   // High exponent approaches a cube: along (1, 1, 1), each lane is 3^(-1/64) ≈ 64420.6 raw steps.
   let cube = Core.superellipsoid(Superellipsoid(extent = (1, 1, 1), exponent = 64, along = 0))
-  all(support(core = cube, toward = (1, 1, 1)) == fixed64x3(from_raw(64421)))
-  all(support(core = box, toward = (0, 0, 0)) == (0, 0, 0))
+  support(core = cube, toward = (1, 1, 1)) == fixed64x3(from_raw(64421))
+  support(core = box, toward = (0, 0, 0)) == (0, 0, 0)
 }
 
 // Gallery model, not recorded: superellipsoids with exponents 2, 3, 4, and 8 (worlds/gallery/shapes.md:308) and
@@ -167,7 +167,7 @@ fn lobe(
   let quarter: unit64 in 0.25..=0.75 = unit_raw(i64((sum + 2) >> 2)) else { return (0, 0, 0) }
   // Because sum(w^q) is in [1, 3], its log2 is in [0, log2(3)] < 2.
   let scale: i128 in 0..=1 << 56 = Wholes.nearest_divide(
-    a = (i128(Powers.log2(x = quarter)) + 2 * i128(one_log)) * 65536,
+    a = (i128(Powers.log2(x = quarter)) + 2 * one_log) * 65536,
     b = i128(p),
   ) else { return (0, 0, 0) }
   return (
@@ -179,14 +179,14 @@ fn lobe(
 
 // A lane's weight, `|t| e` in raw steps squared.
 fn weight(e: fixed64 in 0..=half_reach, t: fixed64 in -way..=way) -> u128 in 0..=1 << 54 {
-  return u128(abs(raw(t))) * u128(raw(e))
+  return u128(abs(raw(t))) * raw(e)
 }
 
 // log2(c / top) in 2^-56 steps, or sentinel `one_log` (> 0) when `c` is zero or rounds to zero.
 fn logarithm(c: u128 in 0..=1 << 54, top: u128 in 1..=1 << 54) -> i64 {
   // Every lane satisfies c <= top; a ratio rounding to 0 has no finite logarithm.
   let q: i128 in 1..=1 << 62 = Wholes.nearest_divide(a = i128(c) << 62, b = i128(top)) else { return one_log }
-  let share: unit64 in least..=1 = unit_raw(i64(q)) else { return one_log }
+  let share: unit64 in least..=1 = unit_raw(i64(q))
   return Powers.log2(x = share)
 }
 
@@ -194,8 +194,8 @@ fn logarithm(c: u128 in 0..=1 << 54, top: u128 in 1..=1 << 54) -> i64 {
 fn dual(l: i64, p: i64 in 131072..=4194304) -> unit64 in 0..=1 {
   if l > 0 { return 0 }
   // A power below the least `i64` is far below a step.
-  let y: i128 in -(1 << 63)..=0 = Wholes.nearest_divide(a = i128(l) * i128(p), b = i128(p) - 65536) else { return 0 }
-  return Powers.exp2(y = i64(y))
+  let y: i128 in -(1 << 63)..=0 = Wholes.nearest_divide(a = l * p, b = i128(p) - 65536) else { return 0 }
+  return Powers.exp2(y = y)
 }
 
 // One output lane: `e * 2^(l / (p - 1) - scale)` with the sign of `t`.
@@ -207,10 +207,10 @@ fn lane(
   t: fixed64 in -way..=way,
 ) -> fixed64 in -half_reach..=half_reach {
   if l > 0 { return 0 }
-  let part: i128 in -(1 << 62)..=0 = Wholes.nearest_divide(a = i128(l) * 65536, b = i128(p) - 65536) else { return 0 }
-  let share = u64(raw(Powers.exp2(y = i64(part - scale))))
+  let part: i128 in -(1 << 62)..=0 = Wholes.nearest_divide(a = l * 65536, b = i128(p) - 65536) else { return 0 }
+  let share = u64(raw(Powers.exp2(y = part - scale)))
   let size = (u128(raw(e)) * u128(share) + (1 << 61)) >> 62
-  let sized: fixed64 in 0..=half_reach = from_raw(i64(size)) else { return 0 }
+  let sized: fixed64 in 0..=half_reach = from_raw(i64(size))
   return if raw(t) > 0 then sized else if raw(t) < 0 then -sized else 0
 }
 
@@ -230,7 +230,7 @@ fn made(
 
 // Returns true if `s` is at least as far along `toward` as `o`, allowing 1 raw step of error per lane in each point.
 fn ahead(toward: fixed64x3 in -16384..=16384, s: fixed64x3 in -reach..=reach, o: fixed64x3 in -reach..=reach) -> bool {
-  let t = (i128(raw(toward.x)), i128(raw(toward.y)), i128(raw(toward.z)))
-  let gap = t.x * i128(raw(s.x) - raw(o.x)) + t.y * i128(raw(s.y) - raw(o.y)) + t.z * i128(raw(s.z) - raw(o.z))
+  let t = (raw(toward.x), raw(toward.y), raw(toward.z))
+  let gap = t.x * (raw(s.x) - raw(o.x)) + t.y * (raw(s.y) - raw(o.y)) + t.z * (raw(s.z) - raw(o.z))
   return gap >= -2 * (abs(t.x) + abs(t.y) + abs(t.z))
 }

@@ -90,12 +90,12 @@ fn landed(x: i64 in -9223372036854775807.., up: u64 in 0..64, down: u64 in 0..64
   let m = u64(abs(x))
   var q = m << up
   if down > 0 {
-    let half = u64(1) << (down - 1)
+    let half = 1 << (down - 1)
     let rest = m & ((half << 1) - 1)
     q = m >> down
     if rest > half or (rest == half and q % 2 == 1) { q += 1 }
   }
-  let k = i64(min(q, 1 << 46))
+  let k = min(q, 1 << 46)
   return if x < 0 then -k else k
 }
 
@@ -121,7 +121,7 @@ every(v: fixed64x3) {
   let d = direction(v = v)
   all(v == 0) == all(d == 0)
   // Unit length within rounding, matching lane signs, and within 2 raw steps of the exact rounded unit vector.
-  all(v == 0) or abs(sum(d * d) - 1) < 0.00005
+  v == 0 or abs(sum(d * d) - 1) < 0.00005
   all(d * v >= 0)
   let exact: fixed64x3 = unit_vector(v) * 1
   all(abs(d - exact) <= 2 * raw_step)
@@ -157,7 +157,7 @@ fn rejected(v: fixed64x3, axis: fixed64x3 in -1..=1) -> fixed64x3 {
 /// `v` when `normal` is zero. Returns zero if `v` is zero or parallel to `normal`.
 export fn planar(v: fixed64x3, normal: fixed64x3 in -1..=1) -> fixed64x3 in -1..=1 {
   let unit = direction(v = v)
-  if all(normal == 0) { return unit }
+  if normal == 0 { return unit }
   // Inlined copy of `rejected` so the checker preserves lane range proofs for `divided`.
   let along: fixed64 = sum(unit * normal)
   let across: fixed64x3 = normal * along
@@ -170,8 +170,8 @@ every(v: fixed64x3, n: fixed64x3 in -1..=1, grounded: bool) {
   let p = planar(v = v, normal = normal)
   // Unit length, or zero when `v` is zero or parallel to `normal`. Exact on (0, 1, 0); on tilted planes, rounding the
   // rejection before normalization leaves an error bounded by 4 raw steps divided by the rejection length.
-  all(p == 0) or abs(sum(p * p) - 1) < 0.00005
-  all(v == 0) or all(normal == 0) or any(p != 0) or abs(sum(direction(v = v) * normal)) > 0.999
+  p == 0 or abs(sum(p * p) - 1) < 0.00005
+  v == 0 or normal == 0 or p != 0 or abs(sum(direction(v = v) * normal)) > 0.999
   not grounded or p.y == 0
   abs(sum(p * normal)) * rejection(v = v, normal = normal) <= 4 * raw_step
 }
@@ -179,7 +179,7 @@ every(v: fixed64x3, n: fixed64x3 in -1..=1, grounded: bool) {
 example {
   let a = planar(v = (1, 2, 3), normal = (0, 1, 0))
   raw(a.x) == 20724 and a.y == 0 and raw(a.z) == 62173
-  all(planar(v = (0, 5, 0), normal = (0, 1, 0)) == 0)
+  planar(v = (0, 5, 0), normal = (0, 1, 0)) == 0
   let tilt = direction(v = (1, 1, 0))
   raw(tilt.x) == 46341 and raw(tilt.y) == 46341
   let b = planar(v = (1, 0, 0), normal = tilt)
@@ -204,7 +204,7 @@ export fn coincident(own: u32, other: u32, normal: fixed64x3 in -1..=1) -> fixed
   let axis = phase(key = lower, index = upper) % 3
   let along: fixed64x3 = if axis == 0 then (1, 0, 0) else if axis == 1 then (0, 1, 0) else (0, 0, 1)
   var way = planar(v = along, normal = normal)
-  if all(way == 0) { way = tangent(normal = normal) }
+  if way == 0 { way = tangent(normal = normal) }
   return if own < other then way else -way
 }
 
@@ -212,7 +212,7 @@ every(a: u32 in 0..64, b: u32 in 0..64, n: fixed64x3 in -1..=1, grounded: bool) 
   let normal: fixed64x3 = if grounded then (0, 1, 0) else direction(v = n)
   let w = coincident(own = a, other = b, normal = normal)
   // Pairs receive opposite unit directions in the plane, matching `planar`'s rounding bound.
-  a == b or all(w == -coincident(own = b, other = a, normal = normal))
+  a == b or w == -coincident(own = b, other = a, normal = normal)
   abs(sum(w * w) - 1) < 0.00005
   not grounded or w.y == 0
   let k = phase(key = min(a, b), index = max(a, b)) % 3
@@ -221,13 +221,13 @@ every(a: u32 in 0..64, b: u32 in 0..64, n: fixed64x3 in -1..=1, grounded: bool) 
 }
 
 example {
-  all(coincident(own = 0, other = 1, normal = (0, 0, 0)) == (0, 0, 1))
-  all(coincident(own = 1, other = 0, normal = (0, 0, 0)) == (0, 0, -1))
-  all(coincident(own = 0, other = 2, normal = (0, 0, 0)) == (1, 0, 0))
-  all(coincident(own = 1, other = 3, normal = (0, 0, 0)) == (0, 1, 0))
+  coincident(own = 0, other = 1, normal = (0, 0, 0)) == (0, 0, 1)
+  coincident(own = 1, other = 0, normal = (0, 0, 0)) == (0, 0, -1)
+  coincident(own = 0, other = 2, normal = (0, 0, 0)) == (1, 0, 0)
+  coincident(own = 1, other = 3, normal = (0, 0, 0)) == (0, 1, 0)
   // Pair axis equals `normal`, so fallback uses `tangent` crossed with the smallest lane (x first).
-  all(coincident(own = 1, other = 3, normal = (0, 1, 0)) == (0, 0, -1))
-  all(coincident(own = 3, other = 2, normal = (0, 1, 0)) == (0, 0, 1))
+  coincident(own = 1, other = 3, normal = (0, 1, 0)) == (0, 0, -1)
+  coincident(own = 3, other = 2, normal = (0, 1, 0)) == (0, 0, 1)
 }
 
 // Gallery model, not recorded: matches the coincident crowd layout in
@@ -269,14 +269,14 @@ usual(
   z: i64 in -1310720..=1310720,
   v: fixed64x3 in -20..=20,
 ) {
-  let m = Mean(x = i128(x) * 65536, y = i128(y) * 65536, z = i128(z) * 65536, weight = 65536)
+  let m = Mean(x = x * 65536, y = y * 65536, z = z * 65536, weight = 65536)
   add(m = m, v = v, weight = 1)
 }
 
 // Divides `total` by `weight` rounded ties-to-even. Because a weighted mean lies within its inputs' range, neither
 // `sat` clamps below 2^32 neighbors.
 fn mean_lane(total: i128, weight: u64 in 1..) -> fixed64 {
-  let m = nearest(n = u128(sat(abs(total))), d = u128(weight))
+  let m = nearest(n = sat(abs(total)), d = weight)
   let k = sat(i64(m))
   return from_raw(if total < 0 then -k else k)
 }
@@ -295,16 +295,16 @@ every(p: fixed64x3, q: fixed64x3, wp: fixed64 in 0..=1, wq: fixed64 in 0..=1) {
   let none = Mean(x = 0, y = 0, z = 0, weight = 0)
   let m = mean(m = add(m = add(m = none, v = p, weight = wp), v = q, weight = wq))
   // Returns zero without weight; otherwise stays within input bounds regardless of accumulation order.
-  wp + wq > 0 or all(m == 0)
+  wp + wq > 0 or m == 0
   wp + wq == 0 or (all(m >= min(p, q)) and all(m <= max(p, q)))
-  wq > 0 or wp == 0 or all(m == p)
-  all(mean(m = add(m = add(m = none, v = q, weight = wq), v = p, weight = wp)) == m)
+  wq > 0 or wp == 0 or m == p
+  mean(m = add(m = add(m = none, v = q, weight = wq), v = p, weight = wp)) == m
 }
 
 // Gallery model, not recorded: matches the three means in `src/Puck.World.Server/WorldPopulation.Flock.cs:272` over 16
 // neighbors within 20 m (as in `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:102`).
 usual(x: i64 in -1310720..=1310720, y: i64 in -1310720..=1310720, z: i64 in -1310720..=1310720) {
-  mean(m = Mean(x = i128(x) * 1048576, y = i128(y) * 1048576, z = i128(z) * 1048576, weight = 1048576))
+  mean(m = Mean(x = x * 1048576, y = y * 1048576, z = z * 1048576, weight = 1048576))
 }
 
 // ---- steering
@@ -328,7 +328,7 @@ export fn capped(v: fixed64x3) -> fixed64x3 {
   let square = ax * ax + ay * ay + az * az
   let floor = isqrt(square)
   // Cannot be 0 because `sum(v * v) > 1`.
-  let root = i128(max(if floor * floor < square then floor + 1 else floor, 1))
+  let root = max(if floor * floor < square then floor + 1 else floor, 1)
   return (shortened(x = sx, root = root), shortened(x = sy, root = root), shortened(x = sz, root = root))
 }
 
@@ -336,7 +336,7 @@ every(v: fixed64x3) {
   let c = capped(v = v)
   // Length at most 1, unchanged when already within 1, and otherwise shortened toward zero per lane.
   sum(c * c) <= 1
-  sum(v * v) > 1 or all(c == v)
+  sum(v * v) > 1 or c == v
   all(abs(c) <= abs(v)) and all(c * v >= 0)
   sum(v * v) <= 1 or sum(c * c) > 0.9999
 }
@@ -346,7 +346,7 @@ example {
   raw(a.x) == 39321 and raw(a.y) == 52428 and a.z == 0
   let b = capped(v = (1, 1, 1))
   raw(b.x) == 37837 and raw(b.y) == 37837 and raw(b.z) == 37837
-  all(capped(v = (0.75, 0, -0.5)) == (0.75, 0, -0.5))
+  capped(v = (0.75, 0, -0.5)) == (0.75, 0, -0.5)
 }
 
 // Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:365`, which sums three terms of
@@ -369,7 +369,7 @@ export fn blend(
   inertia: fixed64 in 0..=1,
 ) -> fixed64x3 {
   let normal = direction(v = plane)
-  let local = if all(normal == 0) then preference else rejected(v = preference, axis = normal)
+  let local = if normal == 0 then preference else rejected(v = preference, axis = normal)
   let toward: fixed64x3 = planar(v = goal, normal = normal) * goal_weight
   let keep: fixed64x3 = planar(v = velocity, normal = normal) * inertia
   return capped(v = local + toward + keep)
@@ -464,7 +464,7 @@ export fn evaluate(
     if weights.radius > 0 {
       let distance = sqrt(sum(n.offset * n.offset))
       if distance < weights.radius {
-        let way = if all(n.offset == 0) then coincident(own = own, other = n.index, normal = normal)
+        let way = if n.offset == 0 then coincident(own = own, other = n.index, normal = normal)
             else -planar(v = n.offset, normal = normal)
         let share: fixed64 = (weights.radius - distance) / weights.radius
         repulsion = way * share
@@ -525,8 +525,8 @@ every(
   turned[2] = scene[1]
   turned[3] = scene[0]
   let t = evaluate(own = own, velocity = velocity, goal = goal, plane = plane, neighbors = turned, weights = weights)
-  all(t.separation == s.separation) and all(t.alignment == s.alignment) and all(t.cohesion == s.cohesion)
-  all(t.desired == s.desired)
+  t.separation == s.separation and t.alignment == s.alignment and t.cohesion == s.cohesion
+  t.desired == s.desired
   let u = evaluate(
     own = own,
     velocity = velocity,
@@ -535,8 +535,8 @@ every(
     neighbors = scene[0..3],
     weights = weights,
   )
-  all(u.separation == s.separation) and all(u.alignment == s.alignment) and all(u.cohesion == s.cohesion)
-  all(u.desired == s.desired)
+  u.separation == s.separation and u.alignment == s.alignment and u.cohesion == s.cohesion
+  u.desired == s.desired
 }
 
 // Expected outputs from FixedFlockSteering for a four-neighbor scene (including one coincident neighbor and the
@@ -661,7 +661,7 @@ fn agent(
     found = found,
   ) else { return false }
   for k in 0..length(found) {
-    if k >= u64(work.written) { break }
+    if k >= work.written { break }
     let near = found[k]
     let other = agents[near.index] else { return false }
     let v = velocities[near.index] else { return false }
@@ -823,7 +823,7 @@ fn stress(count: u32 in 1..=256, steps: u32 in 0..=16, together: bool, grounded:
           cohesion = cohesion[0..count],
           moved = b,
           steered = vb,
-          tick = u64(t),
+          tick = t,
           plane = plane,
           goal = (0, 0, 1),
           weights = w,
@@ -838,7 +838,7 @@ fn stress(count: u32 in 1..=256, steps: u32 in 0..=16, together: bool, grounded:
           cohesion = cohesion[0..count],
           moved = a,
           steered = va,
-          tick = u64(t),
+          tick = t,
           plane = plane,
           goal = (0, 0, 1),
           weights = w,
@@ -878,7 +878,7 @@ fn draw(d: &Draws) -> u64 {
 fn small(d: &Draws, bits: u64 in 2..=62) -> fixed64 {
   let r = draw(d = &d)
   if r & 7 == 0 { return 0 }
-  return from_raw(i64((r >> 3) & ((u64(1) << bits) - 1)) - (i64(1) << i64(bits - 1)))
+  return from_raw(i64((r >> 3) & ((u64(1) << bits) - 1)) - (1 << i64(bits - 1)))
 }
 
 fn smalls(d: &Draws, bits: u64 in 2..=62) -> fixed64x3 {
@@ -941,8 +941,8 @@ fn trials(which: u64 in 0..=5, cases: u32 in 0..=4096) -> u64 {
       h = mixed(h = h, v = planar(v = v, normal = direction(v = drawn_plane(d = &d))))
     }
     if which == 3 {
-      let a = u32(draw(d = &d) % 1000)
-      let b = u32(draw(d = &d) % 1000)
+      let a = draw(d = &d) % 1000
+      let b = draw(d = &d) % 1000
       h = mixed(h = h, v = coincident(own = a, other = b, normal = direction(v = drawn_plane(d = &d))))
     }
     if which == 4 {
@@ -955,7 +955,7 @@ fn trials(which: u64 in 0..=5, cases: u32 in 0..=4096) -> u64 {
       h = mixed(h = h, v = blend(preference = p, velocity = v, goal = g, plane = n, goal_weight = gw, inertia = iw))
     }
     if which == 5 {
-      let own = u32(draw(d = &d) % 8)
+      let own = draw(d = &d) % 8
       let many = draw(d = &d) % 17
       let r = draw(d = &d)
       let radius: fixed64 = if r % 4 == 0 then 0 else from_raw(i64((r >> 2) % (1 << 21)))
@@ -968,7 +968,7 @@ fn trials(which: u64 in 0..=5, cases: u32 in 0..=4096) -> u64 {
       let velocity = smalls(d = &d, bits = 20)
       let goal = smalls(d = &d, bits = 20)
       for i in 0..many {
-        let index = u32(draw(d = &d) % 8)
+        let index = draw(d = &d) % 8
         let offset: fixed64x3 = if draw(d = &d) % 4 == 0 then (0, 0, 0) else smalls(d = &d, bits = 22)
         let v = smalls(d = &d, bits = 20)
         let c = drawn_weight(d = &d)

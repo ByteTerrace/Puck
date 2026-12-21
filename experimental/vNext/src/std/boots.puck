@@ -36,7 +36,7 @@ export struct Scheduled { at: u64 plan: [u8; 32] }
 
 /// Returns the world entries, capped so their byte size fits in `Views.most`. Only the stub may write during setup.
 export fn entries(boot: &Boot) -> &[Entry] {
-  return claim(&[Entry], address(boot) + size(Boot), min(boot.worlds, u32(Views.most / u32(size(Entry)))))
+  return claim(&[Entry], address(boot) + size(Boot), min(boot.worlds, Views.most / u32(size(Entry))))
 }
 
 /// Returns the complete `Scheduled` records after the entries. Only the stub may write during setup.
@@ -48,7 +48,7 @@ export fn switches(boot: &Boot) -> &[Scheduled] {
 /// Returns the slice of `Scheduled` switches for `entry` in `boot`, or empty if out of bounds.
 export fn switches_of(boot: &Boot, entry: &Entry) -> &[Scheduled] {
   let all = switches(boot = &boot)
-  let own = all[entry.first..u64(entry.first) + u64(entry.switches)] else { return all[0..0] }
+  let own = all[entry.first..u64(entry.first) + entry.switches] else { return all[0..0] }
   return own
 }
 
@@ -58,14 +58,14 @@ export fn good(boot: &Boot) -> bool {
     return false
   }
   let all = switches(boot = &boot)
-  if size(Boot) + u64(boot.worlds) * size(Entry) + length(all) * size(Scheduled) != u64(boot.bytes) { return false }
+  if size(Boot) + boot.worlds * size(Entry) + length(all) * size(Scheduled) != boot.bytes { return false }
   let worlds = entries(boot = &boot)
   var total: u64 = 0
   for i in 0..length(worlds) bound Views.most {
     let one = &worlds[i]
-    if Views.blank(of = one.plan) or one.identity.family[0] == 0 or u64(one.first) != total { return false }
+    if Views.blank(of = one.plan) or one.identity.family[0] == 0 or one.first != total { return false }
     if i > 0 and not Identities.before(a = &worlds[i - 1].identity, b = &one.identity) { return false }
-    total += u64(one.switches)
+    total += one.switches
     if total > length(all) { return false }
     let own = switches_of(boot = &boot, entry = &one)
     var last: u64 = 0

@@ -22,7 +22,7 @@ struct Share { whole: i64 rest: i64 in -4294967295..4294967296 }
 fn share(units: i64, hz: u32 in 1.., rest: i64 in -4294967295..4294967296) -> Share {
   let divisor = i128(hz)
   let total = i128(units) + i128(rest)
-  return Share(whole = i64(clamp(total / divisor)), rest = i64(total % divisor))
+  return Share(whole = clamp(total / divisor), rest = total % divisor)
 }
 
 /// Returns this tick's share of `per_second` and carries the remainder into the next tick. At `hz` ticks per second,
@@ -35,7 +35,7 @@ export fn step(rate: Rate, per_second: fixed64, hz: u32 in 1..) -> Rate {
 every(per_second: fixed64, hz: u32 in 1..) {
   // Starting from zero, hz * step + rest equals per_second in raw units.
   let a = step(rate = Rate(), per_second = per_second, hz = hz)
-  i128(raw(a.step)) * i128(hz) + i128(a.rest) == i128(raw(per_second))
+  raw(a.step) * hz + a.rest == raw(per_second)
 }
 
 example {

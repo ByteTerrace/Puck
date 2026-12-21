@@ -75,7 +75,7 @@ example {
   let q = join(a = (1, 0, 0, 0), b = (0, 1, 0, 0))
   q.z == -1
   // Neither is a rotation: their product leaves `unit64`.
-  all(join(a = (1.5, 0, 0, 0), b = (1.5, 0, 0, 0)) == (0, 0, 0, 1))
+  join(a = (1.5, 0, 0, 0), b = (1.5, 0, 0, 0)) == (0, 0, 0, 1)
 }
 
 /// Composes shader rotations `a` then `b`, returning identity if the product's squared length is zero.
