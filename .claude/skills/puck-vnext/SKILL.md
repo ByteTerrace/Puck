@@ -103,8 +103,8 @@ Put `///` on modules, exports, and exported members, and wrap code names in back
 | Habit | What `.puck` requires |
 |---|---|
 | Positional or reordered call args | Name arguments and struct members in declaration order: `f(a = x, b = y)` (`T033`, `T021`). |
-| Assuming silent wrap or unchecked math | Math is proved in range. Exact width applies only in comparisons, indices, slice ends, and before `else` (`R001`). |
-| Passing `a * b` straight to a call | A function argument is a place: bind `let p: i32 = a * b else { return none }` or widen first. |
+| Assuming silent wrap or unchecked math | Math is proved in range. Exact width applies in comparisons, indices, slice ends, before `else`, and in every place that says its type: only the result must be proved to fit (`R001`). |
+| Converting integers at a place, `take(i = i32(i))` | Write `take(i = i)`. A result, argument, member, assignment or typed `let` takes an integer of any type that is proved to fit. |
 | Using `sat` on `fixed64` or compound ops | `sat` takes one integer op only (`T019`). `wrap` takes integers or `unit64`. Fixed ops saturate after rounding. |
 | Relying on `let` to stay exact or linked | `let` rounds fixed formulas and breaks ties to inputs (`R017`). `let (p, q) = (a, b)` joins lane ranges. |
 | Using floats in simulation | `float32` is forbidden in `state`/`tick`/`begin`/`every`/`example` (`E001`). Use `fixed64` or `unit64`. |

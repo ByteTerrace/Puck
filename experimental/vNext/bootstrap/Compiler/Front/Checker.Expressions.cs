@@ -610,7 +610,7 @@ public sealed partial class Checker {
                     Note = $"Expected {string.Join(", ", given.Members.Select(m => $"`{m.Name}: {m.Type}`"))}.",
                 }, Stand(s.Span, $"({string.Join(", ", given.Members.Select(m => Zero(m.Type)))})"));
             }
-            var each = s.Nodes.Zip(given.Members, (n, m) => Unwrapped(() => Coerce(Bind(n, m.Type), m.Type, n.Span))).ToArray();
+            var each = s.Nodes.Zip(given.Members, (n, m) => Unwrapped(() => Fit(n, m.Type))).ToArray();
             return each.Any(e => e.Type.IsUnknown) ? UnknownValue : new Build(given, each);
         }
         var target = want?.Pir is { IsVector: true } v ? v : null;
@@ -689,7 +689,7 @@ public sealed partial class Checker {
     Checker Quiet(Diagnostics? to = null) {
         var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), doors, module.Previous, null, broken) {
             where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen,
-            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, whole = whole, unshown = unshown, ownState = ownState, tried = showing || tried,
+            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, ownState = ownState, tried = showing || tried,
         };
         // The same signature, for it says whether a decimal is a float, but a function of its own, for calls and effects are recorded there.
         quiet.current.Result = current.Result;
@@ -1354,7 +1354,7 @@ public sealed partial class Checker {
         }
         var inner = s.Nodes[0];
         if (s.Has("not")) {
-            var b = Coerce(Bind(inner, Ty.Bool), Ty.Bool, inner.Span);
+            var b = Fit(inner, Ty.Bool);
             return b.Type.IsUnknown ? b : b is Literal l ? Constant(Ty.Bool, 1 - (BigInteger)l.Lanes[0]) : new Apply(Ty.Bool, UnaryOp.Not, b);
         }
         if (op.Kind == TokenKind.Ampersand) {
@@ -1415,10 +1415,6 @@ public sealed partial class Checker {
         }
         if (op.Kind == TokenKind.Minus && inner.Kind == SyntaxKind.Number) {
             return Number(inner, want, true);
-        }
-        // Before an `else` the negation is the whole value, and only it may leave its type.
-        if (!saturate && op.Kind == TokenKind.Minus && BeforeElse(s, () => Unary(s, want)) is { } exact) {
-            return exact;
         }
         if (op.Kind == TokenKind.Tilde && Typeless(s, "~", want) is { } none) {
             return none;
@@ -1572,30 +1568,7 @@ public sealed partial class Checker {
                     widening = was;
                 }
             }
-            // Inside another operator or call a sum, a difference or a product has to fit, as everywhere without an `else`.
-            if (failing is null || wrapping || lanesLater || mode != Mode.Proved || asItIs.ContainsKey(s) || whole != s) {
-                return Made();
-            }
-            // Probe types silently first so calling Made twice does not duplicate side effects.
-            if (!quietly) {
-                var quiet = Quiet();
-                quiet.AsItIs(s);
-                if (!quiet.asItIs.ContainsKey(s)) {
-                    return Made();
-                }
-                // A fixed-point formula can contain integer operands of different types.
-                if (quiet.Binary(s, want, mode).Type.Pir is not { IsFixed: true } && quiet.asItIs[s] == Ty.Unknown) {
-                    return Made();
-                }
-            }
-            // Under an active `else`, evaluate the expression at exact width and branch if it overflows the target type.
-            var outer = asItIs;
-            asItIs = [];
-            AsItIs(s);
-            var made = Made();
-            var of = asItIs.GetValueOrDefault(s);
-            asItIs = outer;
-            return quietly && of == Ty.Unknown && made.Type.Pir is not { IsFixed: true } ? Made() : of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
+            return Made();
         }
         if (CompareOf(op.Kind) is { } cmp) {
             if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
@@ -1618,7 +1591,7 @@ public sealed partial class Checker {
         }
         var and = s.Has("and") || op.Kind == TokenKind.Ampersand;
         // Of a doubled sign the parser has told, and which operator it was meant to be is not known.
-        Expr Asked(Syntax of) => !Doubled(s) ? Coerce(Bind(of, Ty.Bool), Ty.Bool, of.Span) : Bind(of, null) is var asked && asked.Type == Ty.Bool ? asked : UnknownValue;
+        Expr Asked(Syntax of) => !Doubled(s) ? Fit(of, Ty.Bool) : Bind(of, null) is var asked && asked.Type == Ty.Bool ? asked : UnknownValue;
         var left = Asked(l);
         Doubt(l);
         var saved = flow;
@@ -1703,20 +1676,6 @@ public sealed partial class Checker {
         : s.Kind == SyntaxKind.Unary ? s is { Nodes.Count: 1, Operator.Kind: TokenKind.Minus } && !s.Has("not")
         : CalleeOf(s) == Called.BuiltIn && (s.Nodes[0].Text, ArgumentsOf(s).Count) is ("min" or "max", 2) or ("clamp", 3) or ("abs", 1);
 
-    /// <summary>Checks <paramref name="s"/> at exact width where it is the whole value before an <c>else</c>, which is taken if the result does not fit. Null elsewhere.</summary>
-    Expr? BeforeElse(Syntax s, Func<Expr> again) {
-        if (failing is null || wrapping || lanesLater || asItIs.ContainsKey(s) || whole != s || !Widens(s)) {
-            return null;
-        }
-        var outer = asItIs;
-        asItIs = [];
-        AsItIs(s);
-        var made = again();
-        var of = asItIs.GetValueOrDefault(s);
-        asItIs = outer;
-        return of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
-    }
-
     /// <summary>Gives two integers of different widths one type where <paramref name="s"/> is exact, and notes the type that its result is held in.</summary>
     (Expr, Expr) Met(Syntax s, Syntax l, Syntax r, Expr a, Expr b) {
         if (!asItIs.ContainsKey(s) || a.Type is not Ty.Plain { IsWhole: true } || b.Type is not Ty.Plain { IsWhole: true }) {
@@ -1724,11 +1683,13 @@ public sealed partial class Checker {
         }
         var (x, y) = (Said(l, a), Said(r, b));
         asItIs[s] = x is null || y is null || x == y ? x ?? y : Ty.Unknown;
-        return a.Type != b.Type && Meeting(a, b) is { } both ? (In(a, both), In(b, both)) : (a, b);
+        return a.Type == b.Type ? (a, b) : Meeting(a, b) is { } both ? (In(a, both), In(b, both)) : (TooWide(s, l), UnknownValue);
     }
 
-    /// <summary>The value before an <c>else</c>, without parentheses around it. Only this may leave its type and so take the <c>else</c>.</summary>
-    Syntax? whole;
+    /// <summary>Refuses exact values that no whole type holds together.</summary>
+    Expr TooWide(Syntax s, Syntax first) => Bad("R001", s.Span, new($"The values in {Quoted(s.Text, "this expression")} together need more than 128 bits") {
+        Help = "Give one of them a smaller range, or convert it first with `sat` or `wrap`.",
+    }, Stand(s.Span, first.Text));
 
     /// <summary>Marks what is computed at exact width in a comparison, an index, an end of a slice or before an <c>else</c>.</summary>
     Syntax AsItIs(Syntax s) {
@@ -1895,15 +1856,15 @@ public sealed partial class Checker {
 
     /// <summary>Binds an expression by itself, exact on a comparison's spine or, <paramref name="wrapped"/>, as under `wrap`.</summary>
     Expr Alone(Syntax s, bool wrapped) {
-        var (marks, spines, outside) = (asItIs, spine, whole);
-        (asItIs, spine, whole) = ([], [], null);
+        var (marks, spines) = (asItIs, spine);
+        (asItIs, spine) = ([], []);
         try {
             return WithWrapping(wrapped, () => {
                 if (!wrapped) Spine(AsItIs(s));
                 return Bind(s, null);
             });
         } finally {
-            (asItIs, spine, whole) = (marks, spines, outside);
+            (asItIs, spine) = (marks, spines);
         }
     }
 
@@ -1922,7 +1883,6 @@ public sealed partial class Checker {
             if (wrapping && !PastWide(exact)) return new Cast(stood.Type, ConvertOp.Wrap, exact);
             if (asItIs.ContainsKey(s) && LetsPlant.Value != 1 && (!PastWide(exact) || spine.Contains(s.Span))) return exact;
             if (!PastWide(exact)) {
-                if (failing is not null && whole is { } w && w.Span == s.Span) return Held(exact, stood.Type);
                 if (exact.Range.Within(Range.Of(stood.Type.Pir!))) return In(exact, stood.Type);
             }
         }
@@ -2396,10 +2356,7 @@ public sealed partial class Checker {
         if (s.Nodes.Count < 3) {
             return UnknownValue;
         }
-        if (BeforeElse(s, () => Conditional(s, want)) is { } exact) {
-            return exact;
-        }
-        var condition = Unwrapped(() => Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span));
+        var condition = Unwrapped(() => Fit(s.Nodes[0], Ty.Bool));
         Doubt(s.Nodes[0]);
         List<Statement>? ifTrue = ahead is null ? null : [], ifFalse = ahead is null ? null : [];
         Expr Arm(Syntax arm, bool truth, Ty? type) {
@@ -2448,14 +2405,14 @@ public sealed partial class Checker {
     }
 
     /// <summary>Checks <c>a else b</c>, evaluating <paramref name="b"/> lazily only when <paramref name="a"/> is <c>none</c>.</summary>
-    Expr Instead(Syntax s, Ty? want) {
+    Expr Instead(Syntax s, Ty? want, bool place = false) {
         if (s.Nodes.Count < 2) {
             return UnknownValue;
         }
         var (l, r) = (s.Nodes[0], s.Nodes[1]);
         // A call or a stored value gives `none` by itself; an index or arithmetic has checks that fail, as before a block.
         if (where != Where.Shader && Alternatives(s) is var all && all.SkipLast(1).Any(a => a.Kind is SyntaxKind.Binary or SyntaxKind.Unary || a.Holds(SyntaxKind.Element))) {
-            return Rather(s, all, 0, want);
+            return Rather(s, all, 0, want, place);
         }
         var first = Opened(BindPlace(l, want));
         if (first is Sampled { Place: { Type: Ty.Enum { Optional: true } optional } at } asked) {
@@ -2465,7 +2422,7 @@ public sealed partial class Checker {
                     Help = "Use `if let` instead.",
                 }, Stand(s.Span, "0"));
             }
-            var instead = inside.Type.IsUnknown ? inside : Behind(() => Coerce(Bind(r, inside.Type), inside.Type, r.Span));
+            var instead = inside.Type.IsUnknown ? inside : Behind(() => Fit(r, inside.Type));
             return instead.Type.IsUnknown ? UnknownValue : new Choose(inside.Type, Present(asked), inside, instead);
         }
         if (first.Type is not Ty.Maybe maybe) {
@@ -2494,16 +2451,16 @@ public sealed partial class Checker {
     /// Checks <c>a else b</c> where <c>a</c> has checks that may fail, such as the end of an array: they are the checks that a block after <c>else</c> would
     /// guard, and where one fails the value is <c>b</c>. Of <c>a else b else c</c> each is tried where those before it failed.
     /// </summary>
-    Expr Rather(Syntax s, List<Syntax> all, int at, Ty? want) {
+    Expr Rather(Syntax s, List<Syntax> all, int at, Ty? want, bool place) {
         var l = all[at];
         var missing = new Break();
         bool Misses(Statement x) => x is Branch { Else: [var only] } && ReferenceEquals(only, missing);
-        var (outer, saved) = ((ahead, failing, fallback, whole, asked), flow);
+        var (outer, saved) = ((ahead, failing, fallback, asked), flow);
         flow = saved.Clone();
-        (ahead, failing, fallback, whole) = ([], new Statement[] { missing }, null, l);
-        var value = Bind(l, want);
+        (ahead, failing, fallback) = ([], new Statement[] { missing }, null);
+        var value = place ? Fit(l, want!) : Attempt(l, want);
         var steps = ahead;
-        (ahead, failing, fallback, whole, asked) = outer;
+        (ahead, failing, fallback, asked) = outer;
         flow = saved.Past(flow);
         if (value.Type.IsUnknown) {
             return value;
@@ -2519,7 +2476,7 @@ public sealed partial class Checker {
             }, Stand(s.Span, "0"));
         }
         flow = saved.Clone();
-        var other = Behind(() => Coerce(at + 2 < all.Count ? Rather(s, all, at + 1, value.Type) : Bind(all[^1], value.Type), value.Type, all[at + 1].Span));
+        var other = Behind(() => at + 2 < all.Count ? Coerce(Rather(s, all, at + 1, value.Type, true), value.Type, all[at + 1].Span) : Fit(all[^1], value.Type));
         flow = saved.Past(flow);
         if (other.Type.IsUnknown) {
             return UnknownValue;
@@ -2793,8 +2750,10 @@ public sealed partial class Checker {
     /// </summary>
     Expr Fit(Syntax s, Ty type) {
         if (type is not Ty.Plain { IsWhole: true, Type.IsVector: false } to || where is Where.Shader or Where.Constant || wrapping || lanesLater) {
-            return Coerce(Bind(s, type), type, s.Span);
+            return Coerce(Attempt(s, type), type, s.Span);
         }
+        // Of `a else b` each stands in the place itself: `b` is taken where `a` does not fit.
+        if (Ungroup(s) is { Kind: SyntaxKind.Instead } either) return Coerce(Instead(either, type, true), type, s.Span);
         var outer = asItIs;
         asItIs = [];
         var said = diagnostics.All.Count;
@@ -2822,6 +2781,28 @@ public sealed partial class Checker {
         static string Show(Expr e) => Bounds.Show(e.Type.Pir!.Kind, e.Range.Low, e.Range.High);
 
         bool Other(Expr e) => e.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } from && from.Bare != to.Bare;
+    }
+
+    /// <summary>
+    /// Binds a value whose place does not name a whole type. Before an <c>else</c> its whole numbers are exact, and the <c>else</c> is taken where the
+    /// value leaves the type that it has without the <c>else</c>.
+    /// </summary>
+    Expr Attempt(Syntax s, Ty? want) {
+        var inner = Ungroup(s);
+        if (failing is null || wrapping || lanesLater || where == Where.Shader || !CarriesExact(inner)) {
+            return Bind(s, want);
+        }
+        // Tried first: operands of different whole types have no such type, and binding twice would repeat the checks put ahead.
+        var quiet = Quiet();
+        if (quiet.Bind(quiet.AsItIs(s), want).Type.Pir is not { IsFixed: true } && quiet.asItIs.GetValueOrDefault(inner) == Ty.Unknown) {
+            return Bind(s, want);
+        }
+        var outer = asItIs;
+        asItIs = [];
+        var made = Bind(AsItIs(s), want);
+        var of = Said(inner, made);
+        asItIs = outer;
+        return of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
     }
 
     Expr Coerce(Expr e, Ty want, Span span) {

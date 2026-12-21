@@ -373,7 +373,6 @@ public sealed partial class Checker {
             failing = Otherwise(block, result, Right(s) is { } call && GivesState(call));
             ahead = [];
             asked = false;
-            whole = Right(s) is { } value0 ? Ungroup(value0) : null;
         } else {
             fallback = (s.Span.End, result);
         }
@@ -390,7 +389,7 @@ public sealed partial class Checker {
                 Stand(new Span(Right(s)!.Value.Span.End, idle.Span.End), ""));
         }
         before ??= ahead;
-        (ahead, failing, fallback, whole) = (null, null, null, null);
+        (ahead, failing, fallback) = (null, null, null);
         return made;
     }
 
@@ -526,7 +525,7 @@ public sealed partial class Checker {
         if (said.Kind == SyntaxKind.Invoke && (said.Nodes[0].Text is "store" or "tick" or "begin" || Quietly(said, null).Type == Ty.None)) {
             return CallStatement(s);
         }
-        var holds = Coerce(Bind(said, Ty.Bool), Ty.Bool, said.Span);
+        var holds = Fit(said, Ty.Bool);
         Narrow(holds, true);
         // Payload enums have no single scalar representation to print in the failure report.
         if (holds is Comparison { Op: Cmp.Eq, A: { Exact: null, Type: not Ty.Enum { Holds: true } }, B.Exact: null } eq) {
@@ -577,7 +576,7 @@ public sealed partial class Checker {
         if (showing && s.Kind is not (SyntaxKind.Let or SyntaxKind.Assign)) {
             if (otherwises > 0 && s.Kind == SyntaxKind.Return) {
                 // A bare return or false reports this line as the failure. Only true reports success.
-                var so = s.Nodes.Count == 0 ? null : Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
+                var so = s.Nodes.Count == 0 ? null : Fit(s.Nodes[0], Ty.Bool);
                 flow.Dead = true;
                 return new Leave(so is null || so.Type.IsUnknown ? Line(s) : new Choose(Ty.U32, so, Constant(Ty.U32, 0), Line(s)));
             }
@@ -711,7 +710,7 @@ public sealed partial class Checker {
             alone = v.Span;
             var around = nameless;
             nameless = type is null && s.Token(TokenKind.Name, 1) is { } called && s.Child(SyntaxKind.Bindings) is null && IsBare(v) ? (called.Span, v) : null;
-            value = type is null ? Bind(v, null) : Fit(v, type);
+            value = type is null ? Attempt(v, null) : Fit(v, type);
             nameless = around;
         }
         if (value is ShownStruct { Place: var struct_ }) {
@@ -1091,7 +1090,7 @@ public sealed partial class Checker {
             return IfThere(s, result);
         }
         alone = s.Nodes[0].Span;
-        var condition = Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
+        var condition = Fit(s.Nodes[0], Ty.Bool);
         Doubt(s.Nodes[0]);
         var before = flow;
         flow = before.Clone();
@@ -1127,9 +1126,7 @@ public sealed partial class Checker {
         var missing = new Break();
         bool Misses(Branch b) => b.Else is [var only] && ReferenceEquals(only, missing);
         (ahead, failing) = ([], new Statement[] { missing });
-        whole = Right(s.Nodes[0]) is { } tried ? Ungroup(tried) : null;
         var kept = Local(s.Nodes[0], mine);
-        whole = null;
         if (Right(s.Nodes[0]) is { } call && GivesState(call)) {
             FieldsEnd(outside);
         }
@@ -1430,7 +1427,7 @@ public sealed partial class Checker {
         if (type is null) {
             (first, end) = Pair(parts[0], parts[1], null);
         } else {
-            (first, end) = (Coerce(Bind(parts[0], type), type, parts[0].Span), Coerce(Bind(parts[1], type), type, parts[1].Span));
+            (first, end) = (Fit(parts[0], type), Fit(parts[1], type));
         }
         // Still check the body with an uncertain counter so independent errors are reported.
         Statement? Refused(Ty of) {
@@ -1565,7 +1562,7 @@ public sealed partial class Checker {
         }
         var gained = bound == 0 ? [] : Gains(body, result, all, s.Nodes[0]);
         Reach(flow, all, gained, bound);
-        var condition = Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
+        var condition = Fit(s.Nodes[0], Ty.Bool);
         Doubt(s.Nodes[0]);
         var before = flow;
         flow = before.Clone();
@@ -1725,13 +1722,13 @@ public sealed partial class Checker {
                     }, Stand(call.Span, ""));
                     return null;
                 }
-                var stored = Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);
+                var stored = Fit(args[2].Value, type);
                 flow.Wrote();
                 current.Effect |= Effect.Sim;
                 return Start(type, bytes, args[1].Value, args[0].Value, Stand(call.Span, "")) && !stored.Type.IsUnknown ? new MemoryWrite(type, After(bytes.First, Vouch(bytes.At)), stored) : null;
             }
             at = Coerce(at, Ty.Ptr, args[1].Value.Span);
-            var value = type is null ? Bind(args[2].Value, Ty.Unknown) : Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);
+            var value = type is null ? Bind(args[2].Value, Ty.Unknown) : Fit(args[2].Value, type);
             if (where is Where.Tick or Where.Migrate or Where.Shader) {
                 Outermost(where == Where.Shader ? "E003" : "E002", call.Span);
                 Error(where == Where.Shader ? "E003" : "E002", call.Span, new($"Cannot call `store` on a raw pointer in {(where == Where.Shader ? "a shader" : "simulation")}") {

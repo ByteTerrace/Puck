@@ -24,8 +24,8 @@ public sealed partial class Checker {
         // What a product of `unit64` gives depends on the type that is wanted, so the lanes are asked for it too.
         var lanes = Flexible(inner) ? LanesOf(inner) : want is { Pir.Kind: Kind.Fixed64 } && Unwrapped(() => Own(inner))?.Pir is { Kind: Kind.Unit64 } unit && Unwrapped(() => Quietly(inner, Lanes(Kind.Fixed64, unit.Lanes))).Type.Pir is { Kind: Kind.Fixed64 } ? unit.Lanes : 0;
         // In a comparison, and in a sum before an `else`, only what is compared or stored has to fit.
-        var (later, compared, alone) = (lanesLater, asItIs.ContainsKey(s), failing is not null && whole == s);
-        var exacts = (later || compared || alone) && !wrapping && where != Where.Shader;
+        var (later, compared) = (lanesLater, asItIs.ContainsKey(s));
+        var exacts = (later || compared) && !wrapping && where != Where.Shader;
         var of = WithWrapping(wrapping, () => {
             lanesLater = exacts;
             return Bind(inner, lanes is >= 1 and <= MostLanes && want?.Pir is { IsNumeric: true, IsVector: false } to ? Lanes(to.Kind, lanes) : null);
@@ -69,8 +69,6 @@ public sealed partial class Checker {
             total = Converted(type, total, Mode.Sat, s.Span, s);
         } else if (exact && compared) {
             asItIs[s] = type;
-        } else if (exact && alone) {
-            total = Held(total, type);
         } else if (exact) {
             var full = Range.Of(t.Element);
             if (!total.Range.Within(full)) {

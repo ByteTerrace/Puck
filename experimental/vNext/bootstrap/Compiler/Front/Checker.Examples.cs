@@ -174,7 +174,7 @@ public sealed partial class Checker {
         }
         var given = new Dictionary<string, Expr>(StringComparer.Ordinal);
         var first = new List<Statement>();
-        var own = Coerce(Bind(args[0].Value, new Ty.Ref(state)), new Ty.Ref(state), args[0].Value.Span);
+        var own = Fit(args[0].Value, new Ty.Ref(state));
         bad = own.Type.IsUnknown;
         foreach (var a in args.Skip(1)) {
             var input = module.Inputs.First(i => i.Name == a.Name);
@@ -220,9 +220,9 @@ public sealed partial class Checker {
             }
             if (type is Ty.Array many) {
                 var view = new Ty.View(many.Element, false, (uint)many.Count);
-                return See(Coerce(Bind(value, view), view, value.Span)) is { } seen ? Held(After(seen.First, seen.At)) : UnknownValue;
+                return See(Fit(value, view)) is { } seen ? Held(After(seen.First, seen.At)) : UnknownValue;
             }
-            return type.IsUnknown ? UnknownValue : Coerce(Bind(value, type), type, value.Span);
+            return type.IsUnknown ? UnknownValue : Fit(value, type);
         }
         Expr Held(Expr e) {
             var (store, at) = Keep(new Retyped(Ty.Ptr, e));

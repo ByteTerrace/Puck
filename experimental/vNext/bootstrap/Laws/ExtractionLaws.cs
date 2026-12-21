@@ -97,6 +97,17 @@ static class ExtractionLaws {
         // A constant part that overflows the operand type (`32 - 72` in `u32`) is exact in the whole, which is proved to fit.
         ("fn f(n: u32 in 0..=9) -> u32 { let split = (n + 17) * (n - (32 - 72)) let t: u32 = split return t }", n => (n + 17) * (n + 40)),
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - (30 - 32) - 4 let t: u32 = d else { return 7 } return t }", n => n < 2 ? 7 : n - 2),
+        // A typed place takes a whole number of any whole type that is proved to fit, and only the result has to: as a result, an argument, a member,
+        // a typed `let`, an assignment, the ends of a loop and either side of a value's `else`.
+        ("fn f(n: u32 in 0..=9) -> u8 { return max(n - 4, 0) }", n => Math.Max(n - 4, 0)),
+        ("fn take(i: i32 in 0..=9) -> i32 in 0..=9 { return i } fn f(n: u32 in 0..=9) -> i32 { return take(i = n) + take(i = (n + 200) - 200) }", n => 2 * n),
+        ("struct Pair { a: u8 b: i16 } fn f(n: u32 in 0..=9) -> i64 { let p = Pair(a = n * 20, b = n - 9) return p.a * p.b }", n => n * 20 * (n - 9)),
+        ("fn f(n: u32 in 0..=9) -> i32 { let d: i32 = n - 9 var least: i8 = 0 least = d - 1 return least }", n => n - 10),
+        ("fn f(n: u32 in 0..=9) -> u64 { var t: u64 = 0 for i: u8 in 0..n { t += i } return t }", n => n * (n - 1) / 2),
+        ("fn f(n: u32 in 0..=9) -> u8 { return n * 50 - 100 else n - 1 else 90 }", n => n is >= 2 and <= 7 ? n * 50 - 100 : n > 0 ? n - 1 : 90),
+        // Versions are chosen by the types of the arguments, and bare numbers join them.
+        ("fn low(a: T, b: T) -> T where T in whole { return min(a, b) } fn f(n: u32 in 0..=9) -> u32 { return low(a = n, b = 5) }", n => Math.Min(n, 5)),
+        ("fn low(a: T, b: T) -> T where T in whole { return min(a, b) } fn f(n: u32 in 0..=9) -> u8 { return low(a = n, b = 5u8) }", null),
     ];
 
     /// <summary>Single-lane <c>sum(a)</c> equals that lane and defers like a scalar; multi-lane comparisons remain rejected.</summary>
