@@ -5,15 +5,14 @@ namespace Puck.Laws;
 
 /// <summary>
 /// Moving a part of a formula into a `let` before its statement either gives the same value on every case, or is refused; never another
-/// answer. Parts are the whole-number operations, calls and choices inside each statement, moved one at a time. Functions: the 45 twins of
-/// design/judges/twins (the Surface, e18dcba160), and the width law's random integer functions. Values come from native code.
+/// answer. Parts are the whole-number operations, calls and choices inside each statement, moved one at a time. Values come from native code for the cases below and the width law's random integer functions.
 /// </summary>
 static class ExtractionLaws {
     const int Runs = 12;
     const string TwinHeader = "fn f{0}(n: u32 in 0..=9, big: u32, far: u64, s: i32 in -9..=9, p: fixed64 in -2..=2) -> {1} {{ {2} }}";
     const string TwinHelpers = "const table: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]\nstruct S { m: u32 }\nfn take(v: u32) -> u32 { return v }\nfn half(v: T) -> T where T in whole { return v / 2 }\n";
 
-    /// <summary>The one-piece bodies of design/judges/twins/twins.txt: name, result type, body with `;` between statements.</summary>
+    /// <summary>The one-piece bodies before extraction: name, result type, body with `;` between statements.</summary>
     static readonly (string Name, string Type, string Body)[] Twins = [
         ("divide by a decimal", "fixed64", "return (n - 9) / 10.0"),
         ("times a decimal", "fixed64", "return (n - 9) * 0.5"),
@@ -74,12 +73,10 @@ static class ExtractionLaws {
         ("a sum past its type, compared", "bool", "return big + big > 4294967295"),
     ];
 
-    /// <summary>The planted mistake, for a law's test of itself: a split `let` widened as a type rule might, without the refusal under `wrap`.</summary>
-    internal static bool Widened { get; set; }
-    /// <summary>A mistake planted in the compiler's standing lets, by number (design/lets.md, "Plants"); 0 for none.</summary>
+    /// <summary>A mistake planted in the compiler's standing lets, by number; 0 for none.</summary>
     internal static int Plant { get; set; }
 
-    /// <summary>Programs whose answers the rule fixes (design/lets.md): values for n = 0 to 9, or null where it refuses them.</summary>
+    /// <summary>Programs whose answers the rule fixes: values for n = 0 to 9, or null where it refuses them.</summary>
     static readonly (string Text, Func<long, long>? Value)[] Fixed = [
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 return wrap(if d < 0 then 1u32 else 2u32) }", n => n < 9 ? 1 : 2),
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 return wrap(d / 2) }", n => (long)((uint)(n - 9) / 2)),
@@ -94,7 +91,7 @@ static class ExtractionLaws {
     ];
 
     /// <summary>Lets of lanes and the sum of lanes (front/formulas, seeds 113243 to 113245): the sum of one lane is that lane, so a version of
-    /// one lane stands as a single number does and is accepted where the number is; past one lane, the comparison is refused as before.</summary>
+    /// one lane stands as a single number does and is accepted where the number is; past one lane, the comparison is refused.</summary>
     static readonly (string Text, bool Accepted)[] Lanes = [
         ("fn f(a: TxN, s: T) -> bool where T in i32, i64, N in 1..=1 { let q = (a + sum(a)) return all(q <= a) or s >= 0 }", true),
         ("fn f(a: TxN, b: TxN, s: T) -> bool where T in i32, i64, N in 1..=1 { let q = (a * sum(b)) return all(q <= a) or s >= 0 }", true),
@@ -119,7 +116,7 @@ static class ExtractionLaws {
             }
         }
         var (splits, same, refused, grown, whole, parted) = (0, 0, 0, 0, 0, 0);
-        // The twins, once a seed, with cases over n's whole range.
+        // The twins with cases over n's whole range.
         var twins = Twins.Select((t, i) => (Text: string.Format(TwinHeader, i, t.Type, t.Body.Replace(";", " ")), Cases: (Func<int, long[]>)(run => [run % 10, rng.NextInt64(0, 1L << 32), rng.NextInt64() ^ ((long)rng.Next(2) << 63), rng.Next(-9, 10), rng.NextInt64(-2L << 16, (2L << 16) + 1)]))).ToList();
         Judge(twins, TwinHelpers, "twins");
         for (var m = 0; m < modules; m++) {
@@ -143,20 +140,14 @@ static class ExtractionLaws {
             var fit = Enumerable.Range(0, lines.Length).ToHashSet();
             var why = new Dictionary<int, string>();
             Compiled c;
-            Compiled Made(HashSet<int> of, bool unstood = false) {
+            Compiled Made(HashSet<int> of) {
                 try {
-                    return new Session { Unstood = unstood, LetsPlant = Plant }.Compile([new Source("split.puck", $"raw module X\n{string.Join('\n', lines.Select((l, i) => of.Contains(i) ? l : ""))}\n{helpers}")], false);
+                    return new Session { LetsPlant = Plant }.Compile([new Source("split.puck", $"raw module X\n{string.Join('\n', lines.Select((l, i) => of.Contains(i) ? l : ""))}\n{helpers}")], false);
                 } catch (Exception e) when (e is not LawFailure) {
                     // Name the program: compile each line alone until one throws.
                     var bad = of.Order().FirstOrDefault(i => { try { new Session().Compile([new Source("one.puck", $"raw module X\n{lines[i]}\n{helpers}")], false); return false; } catch (Exception) { return true; } });
                     throw new LawFailure($"seed {seed}: the compiler throws ({e.Message}) on:\n{lines[bad]}");
                 }
-            }
-            // Which lines today's rule refuses (design/lets.md): a split accepted now and refused then stands for its expression.
-            var today = Enumerable.Range(0, lines.Length).ToHashSet();
-            Compiled t;
-            while (!(t = Made(today, true)).Succeeded) {
-                foreach (var d in t.All) today.Remove(d.Source.Position(d.Span.Start).Line - 2);
             }
             while (!(c = Made(fit)).Succeeded) {
                 foreach (var d in c.All) {
@@ -169,6 +160,8 @@ static class ExtractionLaws {
             string[] roots = [.. fit.Order().Select(i => $"g{i}")];
             if (roots.Length == 0) return;
             using var native = Native.Load(Inliner.Run(c.Modules["X"].Pir!, roots), roots);
+            // A let that stands for its expression emits no store to the local. Check its cost against the inline form.
+            var stored = c.Modules["X"].Symbol!.Functions.Where(f => f.Body.Any(s => s is Store { Place.Root.Name: "split" })).Select(f => f.Name).ToHashSet();
             var cases = new Dictionary<int, long[][]>();
             for (var i = 0; i < all.Count; i++) {
                 if (all[i].Of < 0) continue;
@@ -179,8 +172,8 @@ static class ExtractionLaws {
                 // Moving the only part that could fail out of a value before `else` leaves the `else` idle (T032): that refusal is the split's own.
                 Assert.True(fit.Contains(i) || !fit.Contains(of) || !ring || why.GetValueOrDefault(i) == "T032", $"seed {seed}: moved into a `let`, a ring part the one piece accepts is refused ({why.GetValueOrDefault(i)}):\n{lines[of]}\n{lines[i]}");
                 if (!fit.Contains(i)) { refused++; continue; }
-                if (!fit.Contains(of)) continue;  // A split may answer where the one piece is refused: it adds an answer and changes none.
-                if (ring && !today.Contains(i) && native.Code is { } code && code.Functions.Any(f => f.Name == $"g{of}") && code.Functions.Any(f => f.Name == $"g{i}")) {
+                if (!fit.Contains(of)) continue;
+                if (ring && !stored.Contains($"g{i}") && native.Code is { } code && code.Functions.Any(f => f.Name == $"g{of}") && code.Functions.Any(f => f.Name == $"g{i}")) {
                     var (a, b) = (Size(code, $"g{of}"), Size(code, $"g{i}"));
                     Assert.True(b.Spills <= a.Spills, $"seed {seed}: moved into a `let`, a ring part costs more: {b.Count} instructions and {b.Spills} stack accesses split, {a.Count} and {a.Spills} in one piece:\n{lines[of]}\n{lines[i]}");
                     (whole, parted, grown) = (whole + a.Count, parted + b.Count, Math.Max(grown, b.Count - a.Count));
@@ -205,7 +198,7 @@ static class ExtractionLaws {
     static bool Ring(string moved) => System.Text.RegularExpressions.Regex.IsMatch(moved, @"^[\sA-Za-z0-9_()+\-*]+$")
         && !System.Text.RegularExpressions.Regex.IsMatch(moved, @"[A-Za-z0-9_]\s*\(") && System.Text.RegularExpressions.Regex.IsMatch(moved, @"[+\-*]")
         && System.Text.RegularExpressions.Regex.IsMatch(moved, @"\b[A-Za-z_]\w*\b")
-        // Of one type (design/lets.md): the twins' parameters by name; the width law's functions take a, b and c of one type.
+        // Of one type: the twins' parameters by name; the width law's functions take a, b and c of one type.
         && System.Text.RegularExpressions.Regex.Matches(moved, @"\b[A-Za-z_]\w*\b").Select(m => TwinTypes.GetValueOrDefault(m.Value, "one")).Distinct().Count() <= 1;
 
     static readonly Dictionary<string, string> TwinTypes = new() { ["n"] = "u32", ["big"] = "u32", ["far"] = "u64", ["s"] = "i32", ["p"] = "fixed64" };
@@ -235,9 +228,7 @@ static class ExtractionLaws {
                 var moved = text[from..to];
                 // Fixed point rounds at a `let` by design; only whole numbers are held to one answer.
                 if (moved.Contains('.') || System.Text.RegularExpressions.Regex.IsMatch(moved, @"\bp\b")) continue;
-                var let = Widened && System.Text.RegularExpressions.Regex.IsMatch(moved, @"\bn\b") ? $"let split: i64 = {System.Text.RegularExpressions.Regex.Replace(moved, @"\bn\b", "i64(n)")} " : $"let split = {moved} ";
-                var use = Widened ? "u32(split)" : "split";
-                yield return (text[..at] + let + text[at..from] + use + text[to..], moved);
+                yield return ($"{text[..at]}let split = {moved} {text[at..from]}split{text[to..]}", moved);
             }
         }
     }

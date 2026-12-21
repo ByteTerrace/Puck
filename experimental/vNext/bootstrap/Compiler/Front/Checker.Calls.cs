@@ -102,7 +102,7 @@ public sealed partial class Checker {
         }
         if (Lengthy(callee) && TypeNamed(callee.Nodes[0]) is Ty.Enum long_ && callee.Token(TokenKind.Name) is { } said) {
             if (want == long_) {
-                diagnostics.Rewrite("T037", source, callee.Span, new($"Redundant enum qualifier `{long_}`") {
+                diagnostics.Fix("T037", source, callee.Span, new($"Redundant enum qualifier `{long_}`") {
                     Help = $"Write `.{callee.TextOf(said)}` instead.",
                 }, Replace(callee.Span, $".{callee.TextOf(said)}"));
             }
@@ -148,7 +148,7 @@ public sealed partial class Checker {
                 Note = "Use a scalar element type name to convert every lane of a vector.",
             }, Stand(callee.Span, chosen is { Name.Length: > 0 } c ? c.Name : name)) : TypeCall(s, type);
         }
-        if (declared.TryGetValue(name, out var other) && other.What == "a function") {
+        if (declared.TryGetValue(name, out var other) && other.What == What.Function || beside.ContainsKey(name)) {
             return UnknownValue;  // Function header error already reported.
         }
         if (other.What is not null || locals.ContainsKey(name)) {
@@ -312,7 +312,7 @@ public sealed partial class Checker {
                     right = false;
                     break;
                 }
-                diagnostics.Rewrite("T033", source, a.Node.Span, new($"Missing argument name for `{callee}`") {
+                diagnostics.Fix("T033", source, a.Node.Span, new($"Missing argument name for `{callee}`") {
                     Help = $"Write `{names[i]} = ...`.",
                 }, Insert(a.Node.Span.Start, $"{names[i]} = "));
             } else if (a.Name != names[i]) {
@@ -1092,7 +1092,7 @@ public sealed partial class Checker {
                     return UnknownValue;  // Base place error already reported.
                 }
                 var symbol = first.Kind == SyntaxKind.Name ? first.Text : "";
-                if (functions.TryGetValue(symbol, out var g)) {
+                if (Find(symbol) is null && functions.TryGetValue(symbol, out var g)) {
                     if (g.Parameters.Any(p => !p.Type.IsBroken && AbiOf(p.Type) is null) || g.Result != Ty.None && !g.Result.IsBroken && AbiOf(g.Result) is null) {
                         return Bad("T012", first.Span, new("Cannot take address of function with a type outside the scalar ABI") {
                             Help = "Check that each parameter and the result fit the foreign calling convention.",
@@ -1193,7 +1193,7 @@ public sealed partial class Checker {
     Expr Saturated(Syntax s, Syntax inner, Ty? want) {
         inner = Ungroup(inner);
         if (inner.Kind == SyntaxKind.Name && Find(inner.Text) is { } named && stands.TryGetValue(named, out var stood) && Now(stood.Exact) is { } exact && !PastWide(exact)) {
-            // A `let` that stands for its expression holds its exact value under `sat` too (design/lets.md).
+            // A `let` that stands for its expression holds its exact value under `sat` too.
             Local(named, inner.Span);
             // Only an end that the value may pass is held.
             var ends = Range.Of(stood.Type.Pir!);
@@ -1378,7 +1378,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Where `abs` carries exact width, an operand that may be its type's minimum moves to a wider signed type, as `-x` does there.</summary>
-    Expr Magnitude(Expr x) => !Older.Value && x.Type.Pir is { IsInt: true, IsSigned: true, IsVector: false } signed && x.Range.Low == Range.Of(signed.Element).Low
+    Expr Magnitude(Expr x) => x.Type.Pir is { IsInt: true, IsSigned: true, IsVector: false } signed && x.Range.Low == Range.Of(signed.Element).Low
         && Wider(true, x.Range, Range.Exactly(-x.Range.Low)) is { } wide ? In(x, wide) : x;
 
     Expr Absolute(Expr a, Syntax s, Syntax inner) {

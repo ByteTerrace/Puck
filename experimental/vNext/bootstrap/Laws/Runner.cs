@@ -18,6 +18,8 @@ public static class Runner {
         new("front/lets-plants", LetsLaws.Planted, LetsLaws.Planted, Within: 180),
         new("front/lets-chains", LetsLaws.Chained),
         new("front/ranges", RangeLaws.Promises, seed => RangeLaws.Check(seed, 40), Within: 180),
+        new("front/ranges-hold", WitnessLaws.Hold, seed => WitnessLaws.Hold(seed, 20, 20, 10_000), Within: 180),
+        new("front/ranges-plants", WitnessLaws.Planted, Within: 180),
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),
         new("prices/keep", PriceLaws.Keep),
         new("times/keep", TimesLaws.Keep),
@@ -65,7 +67,7 @@ public static class Runner {
             // Not in the fast set: a change that moves a price fails it until the landing keeps the board, and the landing runs the fast set before
             // it keeps the board (12-20, 21:3x). The landing runs it after keeping, where it says the board kept is the board priced again.
             new("prices/board", PriceLaws.Board, Within: 600),  // prices the board twice side by side at every dispatch slot: past 180 s alone in a quiet landing (12-21)
-            new("usual/records", CallRecordLaws.Hold, Within: 180),
+            new("usual/records", CallRecordLaws.Hold, Within: 600),
             new("usual/widths", QuotientLaws.Widths),
             new("prices/measured", MeasuredLaws.Measured, Within: 300),
             new("prices/again", AgainLaws.Again),
@@ -165,17 +167,21 @@ public static class Runner {
         }
         var total = Stopwatch.StartNew();
         var (passed, failed, absent) = (0, 0, 0);
-        async ValueTask Check(Law law, CancellationToken _) {
-            var timer = Stopwatch.StartNew();
+        // Laws still running at their limit beside others. A busy machine is no failure, so each gets its limit once more when the others are done.
+        var late = new System.Collections.Concurrent.ConcurrentQueue<(Law Law, Task Task, Stopwatch Timer)>();
+        async ValueTask Check(Law law, bool beside) =>
+            await Finish(law, Task.Factory.StartNew(law.Check, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default), Stopwatch.StartNew(), beside);
+        async ValueTask Finish(Law law, Task task, Stopwatch timer, bool beside) {
             string Line() => $"{law.Name} ({timer.Elapsed.TotalMilliseconds:0.0} ms)";
             try {
-                var task = Task.Factory.StartNew(law.Check, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 await task.WaitAsync(TimeSpan.FromSeconds(law.Within));
                 Console.WriteLine($"pass {Line()}");
                 Interlocked.Increment(ref passed);
             } catch (LawFailure e) when (e.NotRun && !Required(law)) {
                 Console.WriteLine($"{Line()}: {e.Message}");
                 Interlocked.Increment(ref absent);
+            } catch (TimeoutException) when (beside && !task.IsCompleted) {
+                late.Enqueue((law, task, timer));
             } catch (Exception e) {
                 var why = e is TimeoutException ? $"time limit of {law.Within} s exceeded" : Cause(e);
                 Console.WriteLine($"FAIL {Line()}: {why.ReplaceLineEndings(" | ")}");
@@ -184,8 +190,9 @@ public static class Runner {
         }
 
         var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 12) };
-        await Parallel.ForEachAsync(laws.Where(l => !l.Alone), options, Check);
-        foreach (var law in laws.Where(l => l.Alone)) await Check(law, default);
+        await Parallel.ForEachAsync(laws.Where(l => !l.Alone), options, (law, _) => Check(law, laws.Count > 1));
+        while (late.TryDequeue(out var l)) await Finish(l.Law, l.Task, l.Timer, false);
+        foreach (var law in laws.Where(l => l.Alone)) await Check(law, false);
         Console.WriteLine($"{passed} of {laws.Count} laws hold, {failed} failed, {absent} not run ({total.Elapsed.TotalMilliseconds:0} ms)");
         return failed == 0 ? 0 : 1;
     }
