@@ -323,7 +323,9 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
                 foreach (var (f, text) in snapshot) {
                     if (!sources.TryGetValue(f, out var was) || was.Text != text.Text) {
                         changed.Add(f);
-                        var written = File.GetLastWriteTimeUtc(f);
+                        // By its path, Windows can still give the time of the save before.
+                        using var file = File.OpenHandle(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                        var written = File.GetLastWriteTimeUtc(file);
                         saved = written > saved ? written : saved;
                     }
                 }
@@ -366,7 +368,6 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         }
         var total = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         var elapsed = DateTime.UtcNow - saved;
-        // The file system can still give the time of an earlier save.
         var sinceSave = seen == 0 || saved <= before || elapsed < TimeSpan.Zero ? "" : $", {Ms(elapsed.TotalMilliseconds)} ms since save";
         log($"{names}: output {output}, module changes: {(result.Rebuilt.Count == 0 ? "none" : string.Join(", ", result.Rebuilt))}, {Ms(total)} ms{sinceSave} ({stages})");
         foreach (var w in result.Worlds) {
