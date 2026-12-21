@@ -436,6 +436,17 @@ public sealed class Parser {
                 var kind = Enum.Parse<UnaryOp>(op.Text, true);
                 return new Unary(One(kind == UnaryOp.Sqrt && a.Type.Kind == Kind.U128 ? PType.Of(Kind.I64) : a.Type), kind, a);
             }
+            case "bits": {
+                Expect(".");
+                var m = Take(T.Word, "'deposit' or 'extract'");
+                if (m.Text is not ("deposit" or "extract")) {
+                    throw Bad(m.Line, m.Column, "'deposit' or 'extract'", m.Text);
+                }
+                var x = Use();
+                Expect(",");
+                var y = Use();
+                return new Deposit(One(x.Type), x, y, m.Text == "extract");
+            }
             case "sha256": {
                 Expect(".");
                 var m = Take(T.Word, "'rnds2', 'msg1' or 'msg2'");

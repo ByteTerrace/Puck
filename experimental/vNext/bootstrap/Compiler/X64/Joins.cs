@@ -316,7 +316,7 @@ static class Joins {
             },
             Code.Arith or Code.Compare or Code.JumpUnless or Code.Select => [],
             Code.Label or Code.Jump or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call or Code.Unary or Code.Load or Code.Store or Code.Update
-                or Code.Atomic or Code.Address or Code.AddressOf or Code.Buffer or Code.Divide or Code.MultiplyCarryless or Code.Packed or Code.Xcr0 or Code.Fault
+                or Code.Atomic or Code.Address or Code.AddressOf or Code.Buffer or Code.Divide or Code.MultiplyCarryless or Code.Deposit or Code.Extract or Code.Packed or Code.Xcr0 or Code.Fault
                 or Code.Accumulate => [],
         };
     }

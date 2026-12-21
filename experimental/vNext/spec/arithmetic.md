@@ -156,6 +156,7 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 | `mul.wide a b` | exact `u64 × u64 → u128` or `i64 × i64 → i128` |
 | `clmul a b` | carryless product `u64 × u64 → u128` (XOR of `a × 2^i` over set bits `i` of `b`, `< 2^127`) |
 | `crc32 h x` | `u32 × u64 → u32`: CRC-32C's state `h` after the eight bytes of `x`, lowest first. With `r = x xor h`, 64 times: `r = floor(r / 2)`, then `xor 0x82F63B78` when `r` was odd. Nothing is inverted before or after |
+| `bits.deposit a m`, `bits.extract a m` | on `u32` or `u64`, one type: bit `k` of `a` goes to the `k`-th lowest set bit of `m`, other bits clear; or the bit under the `k`-th lowest set bit of `m` goes to bit `k`, higher bits clear |
 | `add.carry a b c`, `sub.borrow a b c` | on `u64` with `bool` carry/borrow in and out: low 64 bits of `a ± b ± c`, and whether `a + b + c ≥ 2^64` or `a - b - c < 0` |
 | widening (`convert T`) | exact sign-extension (signed) or zero-extension (unsigned, including unsigned to wider signed) |
 | narrowing (`wrap T`, `narrow T`) | `wrap T` keeps the low `w` bits (also emitted when a plain cast is proved in `T`'s range, `FIX06`); `narrow T` clamps to `[MIN, MAX]` (`sat(T(x))` in source) |

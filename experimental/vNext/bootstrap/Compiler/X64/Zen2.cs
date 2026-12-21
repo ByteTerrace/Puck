@@ -30,6 +30,9 @@ public static class Zen2 {
         Forward = (20, 8, 7, 8),
         // 12 cycles plus one a pair of quotient bits, whatever the sign, operand width or divisor: Deck measurements for 0–62 bits gave 12–43.
         Divide = (12, 2, 2),
+        // pdep and pext: on the Deck, about 3 ns and 1.1 ns a set bit of the mask (19 cycles at 2 bits, 208 at 48; design/deposit), holding
+        // the unit a cycle past the result. uops.info's 18 cycles holds only for few bits.
+        Scatter = (11, 4, 1),
         // Dispatch waits 20 cycles after a wrong jump resolves, which reproduces the 23 cycles a wrong guess cost in all over 9 std probes on the
         // Deck. Fresh inputs made it guess wrong at 8.7 of 29 data jumps over 15 std functions (the median of 7 passes): about 30%.
         Miss = (20, 23, 30),
@@ -114,6 +117,9 @@ public static class Zen2 {
         (2, 0xF0) => new(1, Alu, Into),
         (2, 0xF1) => new(1, Alu, Uses.RegIn | Uses.RmOut),
         (2, 0xF6) => new(3, One, Uses.RmIn | Uses.DxIn | Uses.RegOut | Uses.FirstOut | Uses.Later, 1, 2),
+        // pdep (F2) and pext (F3) run in microcode, 6 and 7 µops (uops.info): at the longest every bit of the mask is set; usual mode takes
+        // the set bits of Hints.Widths.
+        (2, 0xF5) when i.Prefix is 0xF2 or 0xF3 => Core.Deposited(new(0, Alu, Into | Uses.FirstIn, 0, i.Prefix == 0xF2 ? 6 : 7), i.Wide ? 64 : 32),
         (2, 0xF2) => new(1, Alu, Into | Uses.FirstIn | Uses.Sets),
         (2, 0xF7) => new(1, Alu, Into | Uses.FirstIn),
         (2, 0x17) => new(3, F12, Uses.RegIn | Uses.RmIn | Uses.Vectors | Set, 1, 2),

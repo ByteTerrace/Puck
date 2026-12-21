@@ -34,7 +34,7 @@ static class Order {
 
     /// <summary>Tests for a result-producing operation with no control transfer, write or carry dependency. Loads still obey ordering constraints.</summary>
     static bool Moves(Operation o) => !o.KeepCarry && o.Defines.Length > 0
-        && o.Code is Code.Arith or Code.Unary or Code.Compare or Code.Select or Code.Convert or Code.Load or Code.Address or Code.AddressOf or Code.Divide or Code.MultiplyWide or Code.MultiplyCarryless or Code.Checksum or Code.Packed;
+        && o.Code is Code.Arith or Code.Unary or Code.Compare or Code.Select or Code.Convert or Code.Load or Code.Address or Code.AddressOf or Code.Divide or Code.MultiplyWide or Code.MultiplyCarryless or Code.Checksum or Code.Deposit or Code.Extract or Code.Packed;
 
     static bool Stretch(MachineFunction f, int from, int to, List<Operation> made) {
         var ops = f.Operations;

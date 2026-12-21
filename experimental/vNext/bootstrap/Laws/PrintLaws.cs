@@ -112,6 +112,9 @@ public static class PrintLaws {
         }
         foreach (var op in Enum.GetValues<Sse>()) a.Arith(op, Xmm.X1, Xmm.X2);
         a.Sqrt(Xmm.X1, Xmm.X2);
+        foreach (var extracts in both) {
+            foreach (var wide in both) a.Deposit(Gpr.Rax, Gpr.Rcx, Gpr.Rdx, extracts, wide, 3);
+        }
         a.Bind(far);
         a.Return();
         return a.Finish().Code;

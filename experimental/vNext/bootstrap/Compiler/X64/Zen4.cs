@@ -41,6 +41,8 @@ public static class Zen4 {
         // uops.info: a 64-bit division takes 9 to 19 cycles, a 32-bit one 9 to 14, one each 7 and 6 cycles at the least: 10 cycles and one
         // more each 8 bits of quotient, holding its unit 3 cycles less than that.
         Divide = (10, 8, -3),
+        // uops.info: pdep and pext one µop of 3 cycles, one each cycle, whatever the mask.
+        Scatter = (3, 0, -2),
         // Agner §3.13: a wrong guess costs 15–18 cycles on Zen 4 against about 18 on Zen 1–3, so the Deck's 20 and 23 less 2.
         Miss = (18, 21, 30),
         Rows = Rows,
@@ -136,6 +138,8 @@ public static class Zen4 {
         (2, 0xF0) => new(1, Alu, Into),
         (2, 0xF1) => new(1, Alu, Uses.RegIn | Uses.RmOut),
         (2, 0xF6) => new(3, One, Uses.RmIn | Uses.DxIn | Uses.RegOut | Uses.FirstOut | Uses.Later, 1, 2),
+        // uops.info: pdep (F2) and pext (F3) one µop of 3 cycles on ALU1, against Zen 2's microcode.
+        (2, 0xF5) when i.Prefix is 0xF2 or 0xF3 => Core.Deposited(new(0, One, Into | Uses.FirstIn), i.Wide ? 64 : 32),
         (2, 0xF2) => new(1, Alu, Into | Uses.FirstIn | Uses.Sets),
         // uops.info: bextr, shlx, sarx and shrx on ALU1 or ALU2.
         (2, 0xF7) => new(1, One | Two, Into | Uses.FirstIn),
