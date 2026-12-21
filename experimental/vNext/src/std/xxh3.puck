@@ -111,7 +111,7 @@ fn tiny(data: [u8], out: &[u8; 16]) {
       high = avalanche(value = wrap(u64(again >> 64) + high * prime64_2)),
     )
   } else if count > 3 {
-    let value = key(words = secret[16..32]) ^ (u64(load(u32, data)) | (u64(load(u32, data[count - 4..count])) << 32))
+    let value = key(words = secret[16..32]) ^ (load(u32, data) | (u64(load(u32, data[count - 4..count])) << 32))
     let product = mul_wide(value, prime64_1 + count * 4)
     let first = wrap(u64(product))
     let high = wrap(u64(product >> 64) + first * 2)
@@ -119,10 +119,7 @@ fn tiny(data: [u8], out: &[u8; 16]) {
     let mixed = wrap((low ^ (low >> 35)) * prime_mx2)
     put(out = out, low = mixed ^ (mixed >> 28), high = avalanche(value = high))
   } else if count > 0 {
-    let all = u32(data[count - 1])
-        | (u32(count) << 8)
-        | (u32(data[0]) << 16)
-        | (u32(data[min(count >> 1, count - 1)]) << 24)
+    let all = data[count - 1] | (u32(count) << 8) | (u32(data[0]) << 16) | (u32(data[min(count >> 1, count - 1)]) << 24)
     put(
       out = out,
       low = avalanche_64(value = load(u32, secret) ^ load(u32, secret[4..]) ^ all),

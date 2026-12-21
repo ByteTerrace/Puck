@@ -36,7 +36,7 @@ every(n: u32 in 0..=50) {
   // Test every offset of `to` below `from` from 0 through 17 (one past the 16-byte step).
   // Alternating `flip` copies each bit of each byte once as 0 and once as 1.
   for down in 0..=35 {
-    let flip = u8(if down % 2 == 0 then 0 else 255)
+    let flip = if down % 2 == 0 then 0 else 255
     for i in 0..80 { store(u8, some + i, u8(i) ^ flip) }
     copy(to = some + 8, from = some + 8 + down / 2, count = n)
     for i in 0..80 { load(u8, some + i) == (u8(if i >= 8 and i < 8 + n then i + down / 2 else i) ^ flip) }
@@ -53,7 +53,7 @@ example {
 
 /// Fills `count` bytes at `to` with `value`.
 export fn fill(to: ptr, value: u8, count: u64) {
-  let eight = u64(value) * ones
+  let eight = value * ones
   let words = count / 8
   for i in 0..words bound most { store(u64, to + i * 8, eight) }
   for i in words * 8..count bound 8 { store(u8, to + i, value) }
@@ -187,8 +187,8 @@ example {
 }
 
 fn nibble(c: u8) -> u32 {
-  if c >= '0' and c <= '9' { return u32(c) - '0' }
-  if c >= 'a' and c <= 'f' { return u32(c) - ('a' - 10) }
+  if c >= '0' and c <= '9' { return c - '0' }
+  if c >= 'a' and c <= 'f' { return c - ('a' - 10) }
   return 16
 }
 
@@ -250,7 +250,7 @@ every(value: u64) {
   for i in 0..n bound 20 {
     let digit = load(u8, text + i)
     digit >= 48 and digit <= 57
-    store(u64, back, wrap(load(u64, back) * 10 + u64(digit & 15)))
+    store(u64, back, wrap(load(u64, back) * 10 + (digit & 15)))
   }
   load(u64, back) == value and load(u8, text + n) == 0
   n == 1 or (n > 1 and load(u8, text) != 48)

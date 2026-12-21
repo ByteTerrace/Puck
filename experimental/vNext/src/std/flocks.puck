@@ -254,9 +254,9 @@ struct Mean { x: i128 y: i128 z: i128 weight: u64 }
 fn add(m: Mean, v: fixed64x3, weight: fixed64 in 0..=1) -> Mean {
   let w = i128(raw(weight))
   return Mean(
-    x = wrap(m.x + i128(raw(v.x)) * w),
-    y = wrap(m.y + i128(raw(v.y)) * w),
-    z = wrap(m.z + i128(raw(v.z)) * w),
+    x = wrap(m.x + raw(v.x) * w),
+    y = wrap(m.y + raw(v.y) * w),
+    z = wrap(m.z + raw(v.z) * w),
     weight = wrap(m.weight + u64(w)),
   )
 }
@@ -648,7 +648,7 @@ fn agent(
   neighbors: &[Neighbor],
 ) -> bool {
   let a = agents[i] else { return false }
-  let ordinal = wrap(u64(a.index) + tick * u64(budget))
+  let ordinal = wrap(a.index + tick * budget)
   let work = Neighborhoods.query(
     origin = a.position,
     radius = width,
@@ -878,7 +878,7 @@ fn draw(d: &Draws) -> u64 {
 fn small(d: &Draws, bits: u64 in 2..=62) -> fixed64 {
   let r = draw(d = &d)
   if r & 7 == 0 { return 0 }
-  return from_raw(i64((r >> 3) & ((u64(1) << bits) - 1)) - (1 << i64(bits - 1)))
+  return from_raw(i64((r >> 3) & ((1 << bits) - 1)) - (1 << i64(bits - 1)))
 }
 
 fn smalls(d: &Draws, bits: u64 in 2..=62) -> fixed64x3 {
@@ -892,7 +892,7 @@ fn smalls(d: &Draws, bits: u64 in 2..=62) -> fixed64x3 {
 fn wide(d: &Draws) -> fixed64 {
   let r = wrap(i64(draw(d = &d)))
   let s = draw(d = &d) % 64
-  return from_raw(max(r >> i64(s), -9223372036854775807))
+  return from_raw(max(r >> s, -9223372036854775807))
 }
 
 fn wides(d: &Draws) -> fixed64x3 {

@@ -26,9 +26,9 @@ fn past(a: Share, b: Share) -> bool { return a.p * b.q > b.p * a.q }
 
 // Signed slab distance scaled by `s.q` at parameter `s`: negative below, positive above, 0 inside.
 fn outside(a: Axis, s: Share) -> i128 in -(1 << 75)..=1 << 75 {
-  let at = i128(a.from) * s.q + i128(a.by) * s.p
+  let at = a.from * s.q + a.by * s.p
   let low = -i128(a.half) * s.q
-  let high = i128(a.half) * s.q
+  let high = a.half * s.q
   if at < low { return at - low }
   if at > high { return at - high }
   return 0
@@ -42,7 +42,7 @@ fn slope(x: Axis, y: Axis, z: Axis, s: Share) -> i128 {
 // Parameter where the segment crosses `plane` on this axis, if strictly in (0, 1).
 fn crossing(a: Axis, plane: i64 in -most..=most) -> Share? {
   if a.by == 0 { return none }
-  let ahead = i128(plane) - i128(a.from)
+  let ahead = plane - i128(a.from)
   let (p, q) = if a.by > 0 then (ahead, a.by) else (-ahead, -a.by)
   if p <= 0 or p >= q { return none }
   return Share(p = p, q = q)
@@ -371,16 +371,16 @@ struct Pillar {
 // cylinder's disk, `h = (1 - r / |(x, z)|) * (x*bx + z*bz) + e*by` (where `e` is signed y distance outside the caps);
 // inside, `h = e*by`. Multiplying by `q * |(x, z)|` yields `sqrt(s) * a - c`, evaluated exactly via `beyond_root`.
 fn rising(c: Pillar, p: i128 in 0..=1 << 24, q: i128 in 1..=1 << 24) -> i32 in -1..=1 {
-  let wx = q * i128(c.from.x) + p * i128(c.by.x)
-  let wz = q * i128(c.from.z) + p * i128(c.by.z)
-  let wy = q * i128(c.from.y) + p * i128(c.by.y)
-  let cap = q * i128(c.half)
+  let wx = q * c.from.x + p * c.by.x
+  let wz = q * c.from.z + p * c.by.z
+  let wy = q * c.from.y + p * c.by.y
+  let cap = q * c.half
   let e = wy - clamp(wy, -cap, cap)
-  let ey = e * i128(c.by.y)
+  let ey = e * c.by.y
   let s = wx * wx + wz * wz
-  let rq = q * i128(c.radius)
+  let rq = q * c.radius
   if s <= rq * rq { return if ey > 0 then 1 else if ey < 0 then -1 else 0 }
-  let d = wx * i128(c.by.x) + wz * i128(c.by.z)
+  let d = wx * c.by.x + wz * c.by.z
   let a = d + ey
   let b = rq * d
   // Opposite signs settle the comparison directly; square only when both terms share the same sign.
@@ -398,13 +398,13 @@ fn rising(c: Pillar, p: i128 in 0..=1 << 24, q: i128 in 1..=1 << 24) -> i32 in -
 // Returns whether squared distance is constant immediately before parameter `p / q` (inside the solid, inside the y
 // slab on an axial segment, or inside the disk on a horizontal segment).
 fn level_before(c: Pillar, p: i128 in 0..=1 << 24, q: i128 in 1..=1 << 24) -> bool {
-  let wx = q * i128(c.from.x) + p * i128(c.by.x)
-  let wz = q * i128(c.from.z) + p * i128(c.by.z)
-  let wy = q * i128(c.from.y) + p * i128(c.by.y)
-  let cap = q * i128(c.half)
-  let rq = q * i128(c.radius)
+  let wx = q * c.from.x + p * c.by.x
+  let wz = q * c.from.z + p * c.by.z
+  let wy = q * c.from.y + p * c.by.y
+  let cap = q * c.half
+  let rq = q * c.radius
   let s = wx * wx + wz * wz
-  let d = wx * i128(c.by.x) + wz * i128(c.by.z)
+  let d = wx * c.by.x + wz * c.by.z
   let across = c.by.x != 0 or c.by.z != 0
   let slab = (wy < cap or (wy == cap and c.by.y >= 0)) and (wy > -cap or (wy == -cap and c.by.y <= 0))
   let circle = s < rq * rq or (s == rq * rq and (d > 0 or not across))
@@ -423,7 +423,7 @@ fn rounds_by(
   if by == 0 { return from <= k }
   // `by != 0`, though range analysis does not preserve that across `abs`.
   let q = max(2 * abs(by), 2)
-  let ahead = 2 * i128(k) + 1 - 2 * i128(from)
+  let ahead = 2 * k + 1 - 2 * i128(from)
   let p = if by > 0 then ahead else -ahead
   if p < 0 { return by < 0 }
   if p > q { return by > 0 }
@@ -471,9 +471,9 @@ fn lane_after(
   // Interval endpoints scaled by `2 * |lead_by|`; `lead_by != 0`, though `abs` drops that fact.
   let under = max(2 * abs(i128(lead_by)), 2)
   let turn: i128 = if lead_by < 0 then -1 else 1
-  let start = i128(from) * 2 * i128(lead_by)
-  let early = turn * (start + i128(by) * (2 * i128(lead) - 1 - 2 * i128(lead_from)))
-  let late = turn * (start + i128(by) * (2 * i128(lead) + 1 - 2 * i128(lead_from)))
+  let start = i128(from) * 2 * lead_by
+  let early = turn * (start + by * (2 * i128(lead) - 1 - 2 * i128(lead_from)))
+  let late = turn * (start + by * (2 * i128(lead) + 1 - 2 * i128(lead_from)))
   let low = Wholes.floor_divide(a = min(early, late), b = under)
   let high = Wholes.floor_divide(a = max(early, late) + under - 1, b = under)
   let ends_low = i128(min(from, from + by))
@@ -726,7 +726,7 @@ fn outward(
   pu: i64 in -about_raw..=about_raw,
   pv: i64 in -about_raw..=about_raw,
 ) -> bool {
-  let a = i128(cu) * i128(pu) + i128(cv) * i128(pv)
+  let a = cu * i128(pu) + cv * i128(pv)
   if a != 0 { return a > 0 }
   return cu > 0 or (cu == 0 and cv > 0)
 }

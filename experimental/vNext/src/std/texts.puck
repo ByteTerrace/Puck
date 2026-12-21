@@ -346,7 +346,7 @@ fn reads_back(value: fixed64) -> bool {
     if point {
       if after == 5 or c < '0' or c > '9' { return false }
       after += 1
-      digits = sat(sat(digits * 10) + u64(c - '0'))
+      digits = sat(sat(digits * 10) + (c - '0'))
     }
     if c == '.' { point = true }
   }
@@ -404,7 +404,7 @@ export fn fixed(text: [u8]) -> fixed64? {
   if wholes == 0 or (point and scale == 1) { return none }
   // The nearest step to `part / scale`. A decimal of at most 9 digits never lies halfway between two (see `shortest`),
   // so rounding half up rounds as a literal does.
-  let near = ((u128(part) << 17) + u128(scale)) / (u128(scale) << 1)
+  let near = ((u128(part) << 17) + scale) / (scale << 1)
   let size = (u128(whole) << 16) + near
   if size > 9223372036854775807 { return none }
   let r = i64(size)
