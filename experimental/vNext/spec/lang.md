@@ -63,7 +63,9 @@ booleans stay boolean, and integers and flag sets through 32 bits become
 `i32` or `u32` by signedness. Constants and table elements follow the same
 rules but need no `shown` for shader types. Shader tables hold at most 256 elements.
 
-`latest(field)` takes the current snapshot without interpolation. It keeps
+`latest(field)` takes the current snapshot without interpolation. The snapshot
+does not change while a shader runs, so two reads of a number are equal in a
+proof, and what a struct says of its members in a `where` holds. It keeps
 `fixed64`, `unit64`, `i64` and `u64` lanes in their stored type. For example,
 `float32(latest(radius) * latest(zoom))` rounds and saturates the product
 before conversion. These operations need a card with `shaderInt64`.

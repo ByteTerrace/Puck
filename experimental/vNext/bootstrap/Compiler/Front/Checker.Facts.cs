@@ -217,7 +217,7 @@ public sealed partial class Checker {
         return Unled(e) switch {
             Literal l when l.Type.Pir!.IsFixed => !stored && l.Exact is { } plan && !(plan.At(scale) is var at && at.Low == at.High && plan.To(scale).D.IsOne) ? null : Constant(Ty.I64, l.Range.Low),
             Literal l when l.Type.Pir!.IsInt => Constant(Ty.I128, l.Range.Low * scale),
-            Read or MemoryRead when e.Type.Pir is { IsFixed: true } own && own == of && TermOf(e) is not null => new Cast(Ty.I64, ConvertOp.Raw, e) { Range = e.Range },
+            Read or MemoryRead or Sampled when e.Type.Pir is { IsFixed: true } own && own == of && TermOf(e) is not null => new Cast(Ty.I64, ConvertOp.Raw, e) { Range = e.Range },
             Cast { Op: ConvertOp.Convert, A: { Type.Pir: { IsInt: true, IsVector: false } } n } when n.Range.Through(x => x * scale).Within(Range.Of(of)) => Exactly(Arith.Mul, n, Constant(Ty.I128, scale)),
             Cast { Op: ConvertOp.Raw, A: { Type: Ty.Plain { IsWhole: true, Type.IsVector: false } } n } when n.Range.Low > long.MinValue => n,
             Limit l when l.Type.Pir == of && Steps(l.X, of, stored) is { } x && Steps(l.Low, of, stored) is { } low && Steps(l.High, of, stored) is { } high => new Limit(Ty.I128, In(x, Ty.I128), In(low, Ty.I128), In(high, Ty.I128)) { Range = l.Range },
@@ -283,6 +283,7 @@ public sealed partial class Checker {
         Build { Parts: var parts } when parts.Count == v.Type.Lanes => parts[lane],
         Literal or Read => Part(leaf, v.Lane, 0, 1, lane),
         MemoryRead { Viewed: true } m => LaneRead(m, v.Lane, lane, default),
+        Sampled { Source: { } place } => Unlisted(() => ShownAt(default, default, LaneIn(place, lane))),
         Operate { Op: Arith.Add or Arith.Sub or Arith.Min or Arith.Max } o when (o.A.Type.Pir is { IsVector: true } ? LaneOf(o.A, lane) : o.A) is { } a && (o.B.Type.Pir is { IsVector: true } ? LaneOf(o.B, lane) : o.B) is { } b => new Operate(v.Lane, o.Op, o.Mode, a, b) { Range = o.Range },
         _ => null,
     };
