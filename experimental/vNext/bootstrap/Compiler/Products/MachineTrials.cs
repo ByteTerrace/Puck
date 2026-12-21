@@ -72,7 +72,8 @@ sealed unsafe class MachineTrials {
     MachineTrials() {
         var here = typeof(MachineTrials).Assembly.Location;
         child = Process.Start(new ProcessStartInfo(Host) {
-            ArgumentList = { here, Verb }, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            // In the directory of a command, this process would keep Windows from deleting that directory for as long as it lives.
+            ArgumentList = { here, Verb }, WorkingDirectory = AppContext.BaseDirectory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             Environment = { ["DOTNET_gcServer"] = "0", ["DOTNET_DbgEnableMiniDump"] = "0" },
         })!;
         child.ErrorDataReceived += (_, _) => { };

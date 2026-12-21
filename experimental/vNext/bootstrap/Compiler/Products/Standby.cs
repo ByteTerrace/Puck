@@ -31,9 +31,10 @@ static class Standby {
     static bool Takes(string[] args) => args is ["check" or "build" or "compose" or "link" or "ask" or "reference" or "rename" or "change" or "move", _, ..] && Environment.GetEnvironmentVariable(Alone) is not { Length: > 0 };
 
     /// <summary>The name of the process for a checkout: all that an answer depends on beside the command line, the working directory and the files.</summary>
-    static string Name(string home) => $"puckc-{Digest.Of(new ByteWriter().D(CompilerIdentity.Running).Str(home).Str(CallRecords.FolderOf(home)).ToArray()).ToString()[..32]}";
+    internal static string Name(string home) => $"puckc-{Digest.Of(new ByteWriter().D(CompilerIdentity.Running).Str(home).Str(CallRecords.FolderOf(home)).ToArray()).ToString()[..32]}";
 
-    static bool Stands(string name) {
+    /// <summary>Whether a process stays for a checkout. It may not be ready yet, or at work.</summary>
+    internal static bool Stands(string name) {
         if (!Mutex.TryOpenExisting(name, out var one)) return false;
         one.Dispose();
         return true;
@@ -41,14 +42,14 @@ static class Standby {
 
     // ---- the command
 
-    /// <summary>Has the process that stays answer a command, and says what it says. Returns the exit code, or null if this process has to do the work.</summary>
-    public static int? Answer(string[] args, TextWriter output, TextWriter error) {
-        if (!Takes(args) || Programs.Home() is not { } home || Name(home) is var name && !Stands(name)) return null;
+    /// <summary>Has the process that stays answer a command given in <paramref name="directory"/>, and says what it says. Returns the exit code, or null if this process has to do the work.</summary>
+    public static int? Answer(string[] args, string directory, TextWriter output, TextWriter error) {
+        if (!Takes(args) || Programs.Home(directory) is not { } home || Name(home) is var name && !Stands(name)) return null;
         try {
             using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.CurrentUserOnly);
             pipe.Connect(0);
             var (to, from) = (new BinaryWriter(new BufferedStream(pipe)), new BinaryReader(pipe));
-            to.Write(Environment.CurrentDirectory);
+            to.Write(directory);
             to.Write(args.Length);
             foreach (var a in args) to.Write(a);
             to.Flush();
@@ -64,8 +65,8 @@ static class Standby {
     }
 
     /// <summary>Starts the process that stays, unless there is one or the command is none for it. What keeps it from starting is no fault of the command.</summary>
-    public static void Leave(string[] args) {
-        if (!Takes(args) || Programs.Home() is not { } home || Stands(Name(home))) return;
+    public static void Leave(string[] args, string directory) {
+        if (!Takes(args) || Programs.Home(directory) is not { } home || Stands(Name(home))) return;
         try {
             if (CompilerIdentity.Images(AppContext.BaseDirectory) is not { } images || Copied(images) is not { } copy) return;
             // Whoever started this command may read its output to the end, and the end comes when no process holds it open.

@@ -78,11 +78,12 @@ public static class Program {
         if (args is [Standby.Verb, var home, var original]) {
             return Standby.Stay(home, original);
         }
-        if (Standby.Answer(args, Console.Out, Console.Error) is { } answered) {
+        var directory = Environment.CurrentDirectory;
+        if (Standby.Answer(args, directory, Console.Out, Console.Error) is { } answered) {
             return answered;
         }
         var exit = Run(args);
-        if (exit != Misused) Standby.Leave(args);
+        if (exit != Misused) Standby.Leave(args, directory);
         return exit;
     }
 
