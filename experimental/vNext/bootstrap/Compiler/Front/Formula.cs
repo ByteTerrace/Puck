@@ -245,7 +245,7 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
     public Range Rounded(BigInteger scale, bool floor = false, bool root = false) {
         var s = To(root ? scale * scale : scale);
         BigInteger End(BigInteger n) => root ? s.Root(n) : floor ? s.Floor(n) : s.Round(n);
-        return Bounds.IsEmpty ? Range.Nothing : new(End(Bounds.Low), End(Bounds.High), Bounds.ExcludesZero && End(1) != 0);
+        return Bounds.IsEmpty ? Range.Nothing : new(End(Bounds.Low), !root && Plants.Has(Plants.RoundedDown) ? s.Floor(Bounds.High) : End(Bounds.High), Bounds.ExcludesZero && End(1) != 0);
     }
 
     // Flatten constant constructors before broadcasting a scalar.

@@ -1668,8 +1668,6 @@ public sealed partial class Checker {
     internal static readonly AsyncLocal<int> LetsPlant = new();
     /// <summary>For the law of their chains: how often the expression of a standing let has been bound at a read.</summary>
     internal static readonly AsyncLocal<System.Runtime.CompilerServices.StrongBox<long>?> Rebinds = new();
-    /// <summary>For the law's test of itself: a mistake planted in arithmetic past 128 bits, by number; 0 for none.</summary>
-    internal static readonly AsyncLocal<int> WidePlant = new();
     bool Widens(Syntax s) => s.Kind == SyntaxKind.Conditional ? s.Nodes.Count == 3
         : s.Kind == SyntaxKind.Unary ? s is { Nodes.Count: 1, Operator.Kind: TokenKind.Minus } && !s.Has("not")
         : CalleeOf(s) == Called.BuiltIn && (s.Nodes[0].Text, ArgumentsOf(s).Count) is ("min" or "max", 2) or ("clamp", 3) or ("abs", 1);
@@ -1786,7 +1784,7 @@ public sealed partial class Checker {
         }
         Outside(all, "arithmetic past 128 bits", Stand(all, $"wrap({Text(all)})"));
         // `PastWide` reads this range, in whole numbers.
-        return new Operate(Ty.I128, op, Mode.Proved, a, b) { Exact = plan, Range = WidePlant.Value == 1 ? new(plan.Bounds.Low, plan.Bounds.High) : plan.At(1) };
+        return new Operate(Ty.I128, op, Mode.Proved, a, b) { Exact = plan, Range = Plants.Has(Plants.InSteps) ? new(plan.Bounds.Low, plan.Bounds.High) : plan.At(1) };
     }
 
     /// <summary>An untyped `let` that stands for its expression: the ring tree, its type W, its bounds by intervals where it was made,
@@ -2587,7 +2585,7 @@ public sealed partial class Checker {
             }
             var (low, high) = (Range.Any.Low, Range.Any.High);
             switch (op) {
-                case Cmp.Lt: Refine(x, new(low, b.High - 1)); Refine(y, new(a.Low + 1, high)); break;
+                case Cmp.Lt: Refine(x, new(low, b.High - (Plants.Has(Plants.GuardShort) ? 2 : 1))); Refine(y, new(a.Low + 1, high)); break;
                 case Cmp.Le: Refine(x, new(low, b.High)); Refine(y, new(a.Low, high)); break;
                 case Cmp.Gt: Refine(x, new(b.Low + 1, high)); Refine(y, new(low, a.High - 1)); break;
                 case Cmp.Ge: Refine(x, new(b.Low, high)); Refine(y, new(low, a.High)); break;

@@ -194,7 +194,7 @@ sealed class Polynomial(IReadOnlySet<Formula> open) {
             scale *= common;
         }
         // The polynomial evaluates to exact integer steps, so non-integer bounds round inward.
-        var (least, most) = (all.Min(), all.Max());
+        var (least, most) = (all.Min(), Plants.Has(Plants.CoefficientShort) ? all.SkipLast(1).Max() : all.Max());
         return new(-Floor(-least), Floor(most));
 
         BigInteger Floor(BigInteger x) => BigInteger.DivRem(x, scale, out var rest) - (rest.Sign < 0 ? 1 : 0);
