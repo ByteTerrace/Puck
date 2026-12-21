@@ -5,7 +5,7 @@ module Views
 export const most: u32 = greatest(u32)
 
 // Copy lengths sampled from `spec/records` (each about 1/62 of calls), used by the `usual` block for `copy`.
-const ticked: [u64; 62] = [
+const ticked: [u64] = [
   2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 4, 4, 4, 4, 32, 32, 32, 32, 32, 32, 32, 32, 1, 1, 1, 1, 1, 14,
   14, 14, 14, 14, 0, 0, 0, 0, 8, 8, 8, 12, 12, 12, 17, 17, 18, 18, 47, 47, 64, 64, 16, 88, 256, 777
 ]

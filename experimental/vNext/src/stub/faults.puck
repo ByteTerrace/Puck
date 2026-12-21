@@ -13,7 +13,7 @@ export const per_step: u64 = 32
 
 // Calls the range of a loop as `target(context, from, to, place)`. It keeps the registers that a Puck function preserves and
 // says in `call` where they are, so that a handler can end the call by giving the thread that stack and that address.
-const kept_call: [u8; 66] = [
+const kept_call: [u8] = [
   0x55,                                       // push rbp
   0x48, 0x89, 0xE5,                           // mov rbp, rsp
   0x53,                                       // push rbx

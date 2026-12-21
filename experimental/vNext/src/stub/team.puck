@@ -18,7 +18,7 @@ const usual_cores: u32 = 8
 const patience: u64 = 50000
 
 // SHA-256 of the signature fn(ptr,u32,u32,u32,ptr)->u32 of split (spec/abi.md §4).
-const split_signature: [u8; 32] = [
+const split_signature: [u8] = [
   249, 94, 235, 73, 1, 5, 226, 211, 116, 6, 6, 191, 13, 176, 195, 131, 117, 29, 163, 228, 218, 195, 19, 72, 208, 152,
   56, 207, 16, 71, 36, 6
 ]

@@ -223,7 +223,7 @@ public static partial class FrontLaws {
         ("T001", View, "BODY", "fn f(b: i32 in 0..9) -> i32 { var n: i32 = 0 for i in 0..2 { let m = b + i n = m } return n }"),
         ("R001", View, "BODY", "fn f(a: u64) -> u32 { return a }"), ("R001", View, "BODY", "fn f(a: i32) -> u8 { return max(a - 5, 0) }"), ("R015", View, "BODY", "fn t(i: i32 in 0..2) -> i32 { return i } fn f(n: u32 in 0..9) -> i32 { return t(i = n) }"),
         ("T016", View, "BODY", "const cave: [[u8; 4]; 2] = [\"####\", \"#.#\"]"), ("T016", View, "BODY", "const cave: [[u8; 4]; 2] = [\"####\", \"#..##\"]"),
-        ("T016", View, "BODY", "const cave: [[u8; 2]; 2] = [[1, 2]]"), ("T016", View, "BODY", "const cave: [[i32; 2]; 1] = [\"ab\"]"), ("T016", View, "BODY", "state { map: [[u8; 2]; 2] = [\"ab\", \"c\"] }"),
+        ("T016", View, "BODY", "const cave: [u32] = []"), ("T015", View, "BODY", "const cave: [u32] = 5"), ("T016", View, "BODY", "const cave: [[u8; 2]; 2] = [[1, 2]]"), ("T016", View, "BODY", "const cave: [[i32; 2]; 1] = [\"ab\"]"), ("T016", View, "BODY", "state { map: [[u8; 2]; 2] = [\"ab\", \"c\"] }"),
         ("T001", View, "BODY", "const cave: [[u8; 2]; 1] = [\"ab\"]\nstate { map: [[u8; 3]; 1] = cave }"),
         ("R015", View, "BODY", "struct Sum { n: u32 in 0..=8 } fn f(h: [bool; 8]) { var s = Sum(n = 0) for i in 0..8 { s.n += 1 if h[i] { s = Sum(n = 7) } } }"),
         ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * (x * x * x * x) }"),

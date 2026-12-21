@@ -13,8 +13,6 @@ import Segments
 export const radius = 0.75
 /// How many of the rails are bumpers. They come first, and throw the ball back.
 export const bumpers = 3
-/// Index of the first of two flippers, after the stationary rails.
-export const arms = 16
 // Where the flippers turn: this far right and left of the middle, and this far down.
 const pivot: fixed64x2 = (7.5, 18)
 const rubber_radius = 0.625
@@ -22,7 +20,7 @@ const rubber_radius = 0.625
 const top_speed = 4
 /// Stationary rails in order of priority at a simultaneous impact. The first three are powered. The last closes the
 /// plunge lane.
-export const rails: [Cushions.Rail; arms] = [
+export const rails: [Cushions.Rail] = [
   Cushions.Rail(a = (-6, -9), b = (-6, -9), radius = 2),
   Cushions.Rail(a = (6, -9), b = (6, -9), radius = 2),
   Cushions.Rail(a = (0, -17), b = (0, -17), radius = 2.25),
@@ -40,6 +38,8 @@ export const rails: [Cushions.Rail; arms] = [
   Cushions.Rail(a = (13, 13), b = pivot, radius = rubber_radius),
   Cushions.Rail(a = (13, -16), b = (17, -16), radius = 0.5)
 ]
+/// Index of the first of two flippers, after the stationary rails.
+export const arms = length(rails)
 // How long a flipper is. Shorter ones leave a wider gap between them, and the ball is lost sooner.
 const long: fixed64 = 5.5
 // The rubber of a flipper, in its own frame.

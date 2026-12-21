@@ -1221,6 +1221,8 @@ public sealed partial class Checker {
                 Noted(first.Span, symbol == HostHash ? null : "", symbol, null, Uses.Addresses);
                 return new SymbolAddress(symbol);
             }
+            case "length" when want is not null && IsTableLength(s):
+                return Call(s, null) is Literal { Range.Low: var rowCount } ? Number(s, want, false, rowCount.ToString(System.Globalization.CultureInfo.InvariantCulture)) : UnknownValue;
             case "length" when LevelsOf(first) is var (tabled, sizes): Tabled(first, tabled, s.Span); return Number(sizes[0]);
             case "length" when ResolveWide(first) is var (listed, rows): Tabled(first, listed, s.Span); return Number(rows.Count);
             case "length" when first.Kind != SyntaxKind.Text && Lengths(first) is { } counted: return After(counted.First, counted.Length);

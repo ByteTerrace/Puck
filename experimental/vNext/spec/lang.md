@@ -609,6 +609,10 @@ A constant table takes the same lists: `[[u8; wide]; tall]` is a list of rows,
 works out rows. `cave[y][x]` reads one element, in shaders too, and `cave[y]`
 is a view of a row where the elements are single values.
 
+A constant table may leave its count to its list, and other constants can take
+it from there: `const rails: [Rail] = [...]`, then `const arms = length(rails)`.
+Such a length reads like the number written out.
+
 Constants can call local simulation functions and imports whose
 [bodies travel](plan.md#1-products-and-their-keys). Each call allows
 4,194,304 steps. Tables and constants may hold vectors or structs.
