@@ -21,7 +21,10 @@
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
         <!-- A switch expression over an enum names every member and has no discard, so CS8509 refuses the build at each
              switch that a new member does not reach. CS8524 asks for a discard as well, and a discard would hide the new
-             member from CS8509; it is off. An unnamed value still throws SwitchExpressionException where it is switched on. -->
+             member from CS8509; it is off. An unnamed value still throws SwitchExpressionException where it is switched on.
+             Give each member an arm without `when`: a member that only a guarded arm reaches draws CS8524 for the unnamed
+             value, not CS8509, so the build passes and the switch throws when the guard fails. A switch statement's
+             `default` throws. -->
         <WarningsAsErrors>$(WarningsAsErrors);CS8509</WarningsAsErrors>
         <NoWarn>$(NoWarn);CS8524</NoWarn>
         <AnalysisLevel>latest</AnalysisLevel>
