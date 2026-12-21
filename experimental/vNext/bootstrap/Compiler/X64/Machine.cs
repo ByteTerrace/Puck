@@ -151,6 +151,8 @@ public sealed class MachineFunction(string name) {
     public List<int> Buffers { get; } = [];
     /// <summary>Referenced symbols and their byte sizes, indexed by <see cref="Operand.Number"/>.</summary>
     public List<(Symbol Symbol, int Bytes)> Symbols { get; } = [];
+    /// <summary>Vector constants the function reads from read-only data, by table name (<see cref="Selector.Pooled"/>); the linker lays out one of each.</summary>
+    public Dictionary<string, byte[]> Constants { get; } = new(StringComparer.Ordinal);
     /// <summary>Maximum 8-byte stack slots required for outgoing calls.</summary>
     public int OutgoingSlots { get; set; }
     public bool MakesCalls { get; set; }
@@ -178,6 +180,9 @@ public sealed class MachineFunction(string name) {
         c.Slots.AddRange(Slots);
         c.Buffers.AddRange(Buffers);
         c.Symbols.AddRange(Symbols);
+        foreach (var (name, bytes) in Constants) {
+            c.Constants.Add(name, bytes);
+        }
         return c;
     }
 }
@@ -230,10 +235,11 @@ public sealed partial class Selector {
     /// <summary>PIR passes that <see cref="Select"/> runs over each function, in this order. Each result is PIR that the interpreter can run.</summary>
     public static readonly (string Name, Func<Module, Function, Function> Run)[] Passes = [
         ("Divisible", (_, f) => Divisible.Run(f)), ("Unroll", (_, f) => Unroll.Run(f)), ("Exits", (_, f) => Exits.Run(f)), ("Deposits", (_, f) => Deposits.Run(f)), ("Values", Values.Run),
+        ("Lanes", (_, f) => Compiler.Lanes.Run(f)),
     ];
 
     /// <summary>
-    /// Runs unrolling, jump threading, value numbering, instruction selection, peephole folding, and carry-flag threading on <paramref name="f"/>.
+    /// Runs unrolling, jump threading, value numbering, lane windows, instruction selection, peephole folding, and carry-flag threading on <paramref name="f"/>.
     /// </summary>
     /// <param name="executable">Executables use the <paramref name="platform"/> ABI for <c>c</c> calls. Images dispatch <c>c</c> function pointers through platform slots.</param>
     public static MachineFunction Select(Module module, Function f, bool executable, Convention platform, Tier tier = Tier.Low) {
@@ -248,6 +254,11 @@ public sealed partial class Selector {
         s.Region(f.Body);
         while (s.faults.TryDequeue(out var fault)) {
             fault();
+        }
+        foreach (var p in s.preheaders) {
+            var at = s.made.Operations.IndexOf(p.Marker);
+            s.made.Operations.RemoveAt(at);
+            s.made.Operations.InsertRange(at, p.Made);
         }
         Joins.Run(s.made, f.Effect == Effect.Node);
         Flags.Thread(s.made);
@@ -863,7 +874,11 @@ public sealed partial class Selector {
         var at = made.Symbols.FindIndex(s => s.Symbol == symbol);
         if (at < 0) {
             at = made.Symbols.Count;
-            made.Symbols.Add((symbol, symbol.Kind switch { SymbolKind.Cell => 64, SymbolKind.Table => module.Tables.First(t => t.Name == symbol.Name) is var t ? t.Values.Count * t.Element.Kind.Size : 0, SymbolKind.Function or SymbolKind.Import => 1 }));
+            made.Symbols.Add((symbol, symbol.Kind switch {
+                SymbolKind.Cell => 64,
+                SymbolKind.Table => made.Constants.TryGetValue(symbol.Name, out var lanes) ? lanes.Length : module.Tables.First(t => t.Name == symbol.Name) is var t ? t.Values.Count * t.Element.Kind.Size : 0,
+                SymbolKind.Function or SymbolKind.Import => 1,
+            }));
         }
         return Operand.Of(at);
     }
@@ -966,6 +981,12 @@ public sealed partial class Selector {
             }
         }
         var once = l.Bound == 1;
+        // The outermost loop makes its vector constants once, before it begins.
+        var outermost = preheader is null && !once;
+        if (outermost) {
+            preheaders.Add(preheader = new Preheader(new Operation(Code.Moves, [], [])));
+            Add(preheader.Marker);
+        }
         var inits = l.Inits.SelectMany(Of).ToList();
         // Linear function test replacement when a constant-stepped value counts the iterations directly.
         var ends = l.Ends && !counted;
@@ -1031,6 +1052,9 @@ public sealed partial class Selector {
             leave();
         }
         Mark(end);
+        if (outermost) {
+            preheader = null;
+        }
     }
 
     /// <summary>

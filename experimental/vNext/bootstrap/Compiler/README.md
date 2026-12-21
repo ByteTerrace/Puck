@@ -46,6 +46,11 @@ Windows thunk saves at displacements of 1 MiB or more need `UWOP_SAVE_XMM128_FAR
 Reserve xmm0 for SHA steps. In functions using ymm registers use VEX encodings
 and clear upper halves at call boundaries.
 
+A vector constant other than zero, a `pshufb` mask among them, is read
+from read-only data: one copy per link, named by its type and lanes and
+aligned to its size. A scope reads it once; inside a loop it is read
+once before the outermost loop.
+
 Inline only imported [bodies that travel](../../spec/plan.md#1-products-and-their-keys).
 Plans can rebind other imports. Preserve entry frames and unwind data.
 Charge the code that runs.
@@ -73,7 +78,10 @@ The source limit is 1,048,576 UTF-16 units. A compile reports at most
   simulation calls. Node code can query the processor.
 - **Addresses.** Fold narrower arithmetic into a 64-bit address only
   when it cannot wrap. Views may overlap. Preserve [load order](X64/Joins.cs)
-  and the width of each read. Only `lookup` proves a read stays in an
+  and the width of each read, but for the vector lanes that
+  [Lanes](Lower/Lanes.cs) reads or writes as one access
+  ([PIR §3.4](../../spec/pir.md#34-words-that-threads-share)). Read no byte
+  the program does not. Only `lookup` proves a read stays in an
   immutable table.
 - **Allocation.** A result can reuse a dying operand’s register. Check
   every operand and address still to be read before overwriting it.
