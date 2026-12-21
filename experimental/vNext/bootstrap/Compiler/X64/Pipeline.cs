@@ -271,7 +271,9 @@ public sealed class Pipeline {
         }
         var place = stack != 0 ? new((Known[4].Of, -1, Known[4].By + (stack < 0 ? -8 : 0)), 8, default, 0) : i.Memory ? new(Known.Address(i), i.Size, (i.Base < 0 ? 0 : wroteTo[i.Base], i.Index < 0 ? 0 : wroteTo[i.Index]), i.Disp) : default(Place);
         if (reads) {
-            inputs = Math.Max(inputs, Load(place, Math.Max(start, address), i.Scale > 1 || uses.HasFlag(Uses.RegVector), uses.HasFlag(Uses.RegVector)));
+            // A mov or a pop loads into a register alone; any other load is folded into what reads it.
+            var folded = stack != 8 && !(i.Map == 0 && i.Opcode == 0x8B);
+            inputs = Math.Max(inputs, Load(place, Math.Max(start, address), i.Scale > 1 || uses.HasFlag(Uses.RegVector), uses.HasFlag(Uses.RegVector), folded));
         }
         var done = Math.Max(start, inputs);
         if (f.Places != 0) {
@@ -360,10 +362,10 @@ public sealed class Pipeline {
     }
 
     /// <summary>Returns the L1 ready cycle (<see cref="Core.Load"/>) adjusted for the newest overlap among the stores the core keeps.</summary>
-    /// <remarks>Partial overlap costs <see cref="Core.Forward"/>'s split cycles after both L1 and store data are ready. A covering store within
-    /// its reach with unchanged address registers and displacement forwards directly to a scalar load. Otherwise take the later of L1 and
-    /// store data plus its forwarding cycles.</remarks>
-    long Load(Place p, long from, bool slower, bool vector) {
+    /// <remarks>Partial overlap costs <see cref="Core.Forward"/>'s split cycles after both L1 and store data are ready. A covering store with
+    /// unchanged address registers and displacement gives a scalar load, mov or <paramref name="folded"/>, its data at once within that row's
+    /// reach and that row's cycles later beyond it. Otherwise take the later of L1 and store data plus its forwarding cycles.</remarks>
+    long Load(Place p, long from, bool slower, bool vector, bool folded) {
         var (load, forward) = (Core.Load, Core.Forward);
         var at = Free(Core.Loads, from, 1) + (vector ? load.Vector : slower ? load.Scaled : load.Plain);
         for (var k = stores - 1; k >= Math.Max(0, stores - kept.Length); k--) {
@@ -371,8 +373,14 @@ public sealed class Pipeline {
             if (s.Where.Of != p.Where.Of || s.Where.Index != p.Where.Index || s.Where.At >= p.Where.At + p.Size || p.Where.At >= s.Where.At + s.Size) {
                 continue;
             }
-            return s.Where.At > p.Where.At || s.Where.At + s.Size < p.Where.At + p.Size ? Math.Max(at, there) + forward.Split
-                : s.By == p.By && s.Disp == p.Disp && stores - k <= forward.Reach && !vector ? Math.Max(from, there) : Math.Max(at, there + (vector ? forward.Vector : forward.Plain));
+            if (s.Where.At > p.Where.At || s.Where.At + s.Size < p.Where.At + p.Size) {
+                return Math.Max(at, there) + forward.Split;
+            }
+            if (vector || s.By != p.By || s.Disp != p.Disp) {
+                return Math.Max(at, there + (vector ? forward.Vector : forward.Plain));
+            }
+            var (reach, after) = folded ? forward.Folded : forward.Mov;
+            return stores - k <= reach ? Math.Max(from, there) : Math.Max(at, there + after);
         }
         return at;
     }
