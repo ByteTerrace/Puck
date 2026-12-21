@@ -63,13 +63,15 @@ sealed unsafe class MachineTrials {
         });
     }
 
+    /// <summary>The .NET host that runs puckc, by which it starts itself again.</summary>
+    internal static string Host { get; } = Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet" ? Environment.ProcessPath! : "dotnet";
+
     readonly Process child;
     readonly BlockingCollection<byte[]> said = [];
 
     MachineTrials() {
         var here = typeof(MachineTrials).Assembly.Location;
-        var host = Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet" ? Environment.ProcessPath! : "dotnet";
-        child = Process.Start(new ProcessStartInfo(host) {
+        child = Process.Start(new ProcessStartInfo(Host) {
             ArgumentList = { here, Verb }, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             Environment = { ["DOTNET_gcServer"] = "0", ["DOTNET_DbgEnableMiniDump"] = "0" },
         })!;

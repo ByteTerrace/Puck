@@ -72,12 +72,28 @@ public static class Program {
         """;
 
     public static int Main(string[] args) {
+        if (args is [MachineTrials.Verb]) {
+            return MachineTrials.Serve();
+        }
+        if (args is [Standby.Verb, var home, var original]) {
+            return Standby.Stay(home, original);
+        }
+        if (Standby.Answer(args, Console.Out, Console.Error) is { } answered) {
+            return answered;
+        }
+        var exit = Run(args);
+        if (exit != Misused) Standby.Leave(args);
+        return exit;
+    }
+
+    /// <summary>The exit code for a command line that means nothing.</summary>
+    const int Misused = 2;
+
+    /// <summary>Does what a command line says in this process and returns the exit code.</summary>
+    internal static int Run(string[] args) {
         if (args is ["--help" or "-h" or "help"]) {
             Console.WriteLine(Usage);
             return 0;
-        }
-        if (args is [MachineTrials.Verb]) {
-            return MachineTrials.Serve();
         }
         if (args is ["explain", .. var code] && code.Length <= 1) {
             return Explain.Say(code.FirstOrDefault(), Console.WriteLine);

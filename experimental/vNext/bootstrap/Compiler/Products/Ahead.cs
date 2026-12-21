@@ -8,9 +8,18 @@ namespace Puck.Compiler;
 static class Ahead {
     static readonly string[] Modules = ["rates", "chance", "wholes", "sorts"];
 
-    /// <summary>Begins on as many threads as the machine can spare. Nobody waits for them.</summary>
-    public static void Start() {
-        foreach (var module in Modules.Take(Environment.ProcessorCount - 1)) new Thread(() => Rehearse(module)) { IsBackground = true }.Start();
+    static readonly Lazy<Thread[]> threads = new(() => {
+        Thread[] all = [.. Modules.Take(Environment.ProcessorCount - 1).Select(m => new Thread(() => Rehearse(m)) { IsBackground = true })];
+        foreach (var t in all) t.Start();
+        return all;
+    });
+
+    /// <summary>Begins on as many threads as the machine can spare, once in a process.</summary>
+    public static void Start() => _ = threads.Value;
+
+    /// <summary>Begins and waits for the end.</summary>
+    public static void Finish() {
+        foreach (var t in threads.Value) t.Join();
     }
 
     /// <summary>Checks a module from nothing and tries its blocks. What comes of it is dropped, and so is a mistake in it: the command says what is wrong with the sources that it reads.</summary>
