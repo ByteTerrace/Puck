@@ -84,6 +84,23 @@ public static class CallRecordLaws {
                 }
             }
         }
+        // Every function that the worlds call is run again from its record and held to the run's own outcomes: each one whose replay parts from the
+        // run is named, and its line by the worlds stays off the board (puckc prices withdraws it).
+        var calledBy = CallRecords.Pooled(Paths.Root);
+        var standard = std.Modules.Values.Where(m => m.Symbol?.Source.Standard == true).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
+        var (faithful, named) = (0, 0);
+        foreach (var (name, pool) in calledBy.OrderBy(p => p.Key, StringComparer.Ordinal)) {
+            var dot = name.IndexOf('.');
+            if (!std.Modules.TryGetValue(name[..dot], out var m) || m.Pir!.Functions.All(f => f.Name != name[(dot + 1)..]) || pool.Tuples.Count == 0) continue;
+            var departed = Usuals.Departures(m, name[(dot + 1)..], std.Modules, pool, standard);
+            if (departed.Count == 0) {
+                faithful++;
+                continue;
+            }
+            named++;
+            Console.WriteLine($"{name}: its replay parts from the run: {string.Join("; ", departed)}");
+        }
+        Console.WriteLine($"{faithful} functions run again as the worlds ran them, {named} named");
         if (problems.Count > 0) throw new LawFailure(string.Join("\n", problems));
     }
 
@@ -167,27 +184,25 @@ public static unsafe partial class NodeLaws {
         var tally = new CallRecords.Tally();
         var seen = new ulong[noted.Count];
         for (var k = total - Math.Min(total, (ulong)CallRecords.Recording.Slots); k < total; k++) {
-            var slot = ring + (CallRecords.Recording.Bytes - CallRecords.Recording.Slots * CallRecords.Recording.Slot) + (long)(k & (CallRecords.Recording.Slots - 1)) * CallRecords.Recording.Slot;
+            var slot = ring + CallRecords.Recording.Slotted + (long)(k & (CallRecords.Recording.Slots - 1)) * CallRecords.Recording.Slot;
             var id = *(uint*)slot;
             var one = noted[(int)id];
             tally.Add(one.Name, one.Names, string.Join(", ", one.Slots.Select(p => Lanes(p.Item.Type, slot + p.Offset))));
             seen[id]++;
         }
-        var part = tally.Part(CallRecords.ByNode, ticks, written);
-        // A function whose calls the ring no longer holds at all is still listed, its calls counted as other.
-        var listed = part.Functions.Select(c => c.Function).ToHashSet(StringComparer.Ordinal);
-        var gone = Enumerable.Range(0, noted.Count).Where(i => *(ulong*)(ring + 8 + 8 * i) > 0 && !listed.Contains(noted[i].Name)).GroupBy(i => noted[i].Name)
-            .Select(g => new CallRecords.Calls(g.Key, 0, noted[g.First()].Names, [], 0) { Written = written.GetValueOrDefault(g.Key) ?? [] });
-        // Calls that the ring no longer holds are counted with the rest.
-        return part with {
-            Functions = [.. part.Functions.Concat(gone).OrderBy(c => c.Function, StringComparer.Ordinal).Select(c => {
-                // A function noted in more than one shape is counted once for each.
-                var ids = Enumerable.Range(0, noted.Count).Where(i => noted[i].Name == c.Function).ToList();
-                var counted = ids.Aggregate(0UL, (t, i) => t + *(ulong*)(ring + 8 + 8 * i));
-                var held = ids.Aggregate(0UL, (t, i) => t + seen[i]);
-                return c with { Count = counted, Other = c.Other + (counted - held) };
-            })],
-        };
+        // Every call is counted, the ring's slots or not; each question and loop of a noted function's own code, by its counters.
+        var counts = new Dictionary<string, (string[] Names, ulong Count)>(StringComparer.Ordinal);
+        for (var i = 0; i < noted.Count; i++) {
+            var (names, had) = counts.GetValueOrDefault(noted[i].Name, (noted[i].Names, 0UL));
+            counts[noted[i].Name] = (names, had + *(ulong*)(ring + 8 + 8 * i));
+            if (*(ulong*)(ring + 8 + 8 * i) == 0) continue;
+            foreach (var (at, loop, first) in noted[i].Questions) {
+                var (one, two) = (*(ulong*)(ring + CallRecords.Recording.Counted + 8 * first), *(ulong*)(ring + CallRecords.Recording.Counted + 8 * (first + 1)));
+                if (loop) tally.Turned(noted[i].Name, at, two, one);
+                else tally.Asked(noted[i].Name, at, two, one);
+            }
+        }
+        return tally.Part(CallRecords.ByNode, ticks, written, counts.Where(c => c.Value.Count > 0).ToDictionary(c => c.Key, c => c.Value, StringComparer.Ordinal));
     }
 
     static string Lanes(Puck.Pir.PType t, byte* at) {

@@ -22,6 +22,7 @@ public static class Runner {
         new("abi/results", AbiResults.Results, seed => AbiResults.Run(seed, 30, 10)),
         new("x86/pure", PureLaws.Emission),
         new("x86/lengths", DecodeLaws.Lengths),
+        new("x86/model", ModelLaws.Model),
         new("build/callee-edits", EditLaws.Callees, Within: 180),
         new("x86/programs", X64Programs.Programs, seed => X64Programs.Differ(40, seed), Within: 180),
         new("x86/forms", X64Forms.Forms, seed => X64Forms.Run(seed, 2), Within: 180),
