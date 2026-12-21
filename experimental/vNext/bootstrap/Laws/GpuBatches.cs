@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Puck.Formats;
 
 namespace Puck.Laws;
 
@@ -46,6 +47,18 @@ public static unsafe partial class GpuLaws {
             Mapped(memory, bytes, at => new Span<byte>((void*)at, bytes).Fill(0xA5));
             ComputeValues(gpu, results);
             Mapped(memory, bytes, at => computed = new ReadOnlySpan<ulong>((void*)at, bytes / sizeof(ulong)).ToArray());
+
+            // Send the actual Night Shift kernel the snapshot layout the compiler gave it.
+            var (module, pass, fields, expected) = Light();
+            var present = Buffer(fields.Length, 0x20, out var snapshot);
+            Mapped(snapshot, fields.Length, at => fields.CopyTo(new Span<byte>((void*)at, fields.Length)));
+            Mapped(memory, bytes, at => new Span<byte>((void*)at, bytes).Fill(0xA5));
+            ComputeValues(gpu, results, present, module, pass);
+            Mapped(memory, bytes, at => {
+                var actual = new ReadOnlySpan<uint>((void*)at, expected.Length + FramePass.Group);
+                for (var i = 0; i < actual.Length; i++)
+                    Assert.Equal(i < expected.Length ? expected[i] : 0xA5A5A5A5u, actual[i], $"Night Shift light at tile {i} including tail sentinel");
+            });
         }
 
         var starts = new int[batches.Count + 1];

@@ -50,18 +50,50 @@ public static unsafe partial class GpuLaws {
         CheckElements(MemoryMarshal.Cast<uint, ulong>(words.AsSpan()));
     }
 
+    // Use distinct neighbours at the floor edges, walls, and decaying isolated lamps.
+    static (ModuleProduct Module, PassProduct Pass, byte[] Fields, uint[] Expected) Light() {
+        var built = new Session().Compile(MappedModules.Sources("worlds/nightshift"), true);
+        Assert.True(built.Succeeded, string.Join('\n', built.Diagnostics));
+        var module = built.Modules["Keeper"];
+        var pass = module.Passes.Single(p => p.Name == "spreading");
+        const int width = 37, height = 21;
+        var fields = new byte[(pass.Size + 3) & ~3];
+        var walls = pass.Fields.Single(f => f.Input == 0).Offset;
+        var glow = pass.Fields.Single(f => f.Input == 4).Offset;
+        var expected = new uint[width * height];
+        var rng = new Random(111);
+        for (var i = 0; i < expected.Length; i++) {
+            fields[walls + i] = (byte)(rng.Next(5) == 0 ? 1 : 0);
+            fields[glow + i] = (byte)rng.Next(13);
+        }
+        int At(int x, int y) => x < 0 || x >= width || y < 0 || y >= height ? 0 : fields[glow + y * width + x];
+        for (var y = 0; y < height; y++) {
+            for (var x = 0; x < width; x++) {
+                var i = y * width + x;
+                if (fields[walls + i] != 0) continue;
+                var horizontal = Math.Max(At(x - 1, y), At(x + 1, y));
+                var vertical = Math.Max(At(x, y - 1), At(x, y + 1));
+                expected[i] = (uint)Math.Max(0, Math.Max(At(x, y), Math.Max(horizontal, vertical)) - 1);
+            }
+        }
+        return (module, pass, fields, expected);
+    }
+
     // The guard must cover all reads as well as stores. Leave room for a complete extra
     // workgroup and check that every word beyond the last result remains untouched.
-    static void ComputeValues(Gpu gpu, ulong buffer) {
-        var work = Program();
+    static void ComputeValues(Gpu gpu, ulong buffer, ulong present = 0, ModuleProduct? source = null, PassProduct? only = null) {
+        var work = source ?? Program();
         var dev = gpu.Device;
         const uint storage = 7, compute = 0x20;
-        var binding = new SetBinding { Binding = 1, Type = storage, Count = 1, Stages = compute };
-        var description = new SetDescription { SType = 32, Count = 1, Bindings = &binding };
+        var bindings = stackalloc SetBinding[2];
+        bindings[0] = new SetBinding { Binding = 1, Type = storage, Count = 1, Stages = compute };
+        bindings[1] = new SetBinding { Binding = 0, Type = storage, Count = 1, Stages = compute };
+        uint count = present == 0 ? 1u : 2u;
+        var description = new SetDescription { SType = 32, Count = count, Bindings = bindings };
         ulong setLayout;
         Gpu.Check(((delegate* unmanaged<nint, SetDescription*, nint, ulong*, int>)gpu.D("vkCreateDescriptorSetLayout"))(dev, &description, 0, &setLayout), "vkCreateDescriptorSetLayout");
         gpu.Destroy("vkDestroyDescriptorSetLayout", setLayout);
-        uint* size = stackalloc uint[] { storage, 1 };
+        uint* size = stackalloc uint[] { storage, count };
         var room = new SetPool { SType = 33, Max = 1, Count = 1, Sizes = size };
         ulong descriptors;
         Gpu.Check(((delegate* unmanaged<nint, SetPool*, nint, ulong*, int>)gpu.D("vkCreateDescriptorPool"))(dev, &room, 0, &descriptors), "vkCreateDescriptorPool");
@@ -72,22 +104,29 @@ public static unsafe partial class GpuLaws {
         ulong* whole = stackalloc ulong[] { buffer, 0, ulong.MaxValue };
         var write = new SetWrite { SType = 35, Set = set, Binding = 1, Count = 1, Type = storage, Buffer = whole };
         ((delegate* unmanaged<nint, uint, SetWrite*, uint, void*, void>)gpu.D("vkUpdateDescriptorSets"))(dev, 1, &write, 0, null);
+        if (present != 0) {
+            whole[0] = present;
+            write.Binding = 0;
+            ((delegate* unmanaged<nint, uint, SetWrite*, uint, void*, void>)gpu.D("vkUpdateDescriptorSets"))(dev, 1, &write, 0, null);
+        }
         var range = new PushRange { Stages = compute, Size = 24 };
         var layout = Layout(gpu, &range, &setLayout);
         var cmd = Begin(gpu, out var pool);
         ((delegate* unmanaged<nint, uint, ulong, uint, uint, ulong*, uint, uint*, void>)gpu.D("vkCmdBindDescriptorSets"))(cmd, 1, layout, 0, 1, &set, 0, null);
-        uint offset = 0;
+        uint* push = stackalloc uint[6];
+        new Span<uint>(push, 6).Clear();
         foreach (var pass in work.Passes) {
-            Assert.Equal((777u, 2u), (pass.Vertices, pass.Instances), "dispatch elements and words");
+            if (only is not null && pass != only) continue;
+            Assert.Equal((777u, present == 0 ? 2u : 1u), (pass.Vertices, pass.Instances), "dispatch elements and words");
             var stage = new StageInfo { SType = 18, Stage = compute, Module = gpu.ShaderModule(work.Bytes[pass.Vertex]), Name = gpu.Utf8("main") };
             var info = new ComputeInfo { SType = 29, Stage = stage, Layout = layout, BaseIndex = -1 };
             ulong pipeline;
             Gpu.Check(((delegate* unmanaged<nint, ulong, uint, ComputeInfo*, nint, ulong*, int>)gpu.D("vkCreateComputePipelines"))(dev, 0, 1, &info, 0, &pipeline), "vkCreateComputePipelines");
             gpu.Destroy("vkDestroyPipeline", pipeline);
             ((delegate* unmanaged<nint, uint, ulong, void>)gpu.D("vkCmdBindPipeline"))(cmd, 1, pipeline);
-            ((delegate* unmanaged<nint, ulong, uint, uint, uint, void*, void>)gpu.D("vkCmdPushConstants"))(cmd, layout, compute, 20, 4, &offset);
+            ((delegate* unmanaged<nint, ulong, uint, uint, uint, void*, void>)gpu.D("vkCmdPushConstants"))(cmd, layout, compute, 0, 24, push);
             ((delegate* unmanaged<nint, uint, uint, uint, void>)gpu.D("vkCmdDispatch"))(cmd, 13, 1, 1);
-            offset += pass.Vertices * pass.Instances;
+            push[5] += pass.Vertices * pass.Instances;
             var memory = new MemoryBarrier2 { SType = 1000314000, SrcStage = 0x800, SrcAccess = 0x40, DstStage = 0x800 | 0x4000, DstAccess = 0x20 | 0x2000 };
             var dep = new Dependency { SType = 1000314003, MemoryCount = 1, Memory = &memory };
             ((delegate* unmanaged<nint, Dependency*, void>)gpu.D("vkCmdPipelineBarrier2"))(cmd, &dep);
