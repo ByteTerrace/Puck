@@ -1172,9 +1172,15 @@ public sealed partial class Checker {
             }, Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
-        var spot = SpotOf(place.At);  // Capture spot before RHS evaluation can invalidate it.
         var (member, since) = (place.Of is null ? null : sought, Moves);
+        // The address of `v[i]` is taken before the right side is worked out. If that changes `i`, the same words mean another place afterwards.
+        var (spot, outer) = (SpotOf(place.At), flow.Changed);
+        HashSet<(Variable Root, int? Leaf)> changed = [];
+        flow.Changed = changed;
         var value = Fit(right, place.Type);
+        flow.Changed = outer;
+        outer?.UnionWith(changed);
+        if (spot is { } old && changed.Any(c => c.Root == old.Root || old.By.Any(b => b.Of.Root == c.Root))) spot = null;
         if (value.Type.IsUnknown || !Keeps(left, right, value)) {
             return null;
         }
