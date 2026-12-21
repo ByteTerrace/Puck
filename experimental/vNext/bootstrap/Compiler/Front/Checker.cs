@@ -541,9 +541,9 @@ public sealed partial class Checker {
                     }, Stand(new Span(s.Nodes[0].Span.End, s.Span.End), ""));
                 }
                 if (type is Ty.Owner) {
-                } else if (!type.IsUnknown && !type.IsSeat) {
+                } else if (!type.IsUnknown && !type.IsSeat && !type.IsPort) {
                     Error("T009", s.Nodes[0].Span, new($"Invalid input type `{type}`") {
-                        Note = "Use a number, vector, `bool`, payload-free enum, owner module, zero-initialized seat struct or array of optional structs.",
+                        Note = "Use a number, vector, `bool`, payload-free enum, owner module, zero-initialized seat struct, array of optional structs or, for a port, an optional value.",
                     }, Stand(s.Span, ""));
                     type = Ty.Unknown;
                 }
@@ -1543,7 +1543,7 @@ public sealed partial class Checker {
                     Note = "`layout(T)` produces the 32-byte content digest identifying a seat record.",
                 }, Stand(s.Span, "[0]"));
             }
-            Lay(name, t.Element, [.. (of.IsSeat ? of.SeatLayout.Hash : default).ToString().Chunk(2).Select(b => new UInt128[] { System.Convert.ToByte(new string(b), 16) })]);
+            Lay(name, t.Element, [.. (of.IsSeat ? of.InputLayout.Hash : default).ToString().Chunk(2).Select(b => new UInt128[] { System.Convert.ToByte(new string(b), 16) })]);
             return;
         }
         if (s.Kind == SyntaxKind.Text) {

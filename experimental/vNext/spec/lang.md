@@ -80,9 +80,6 @@ All inputs bound to `seat pad` share one record type, a state struct
 without arrays that admits all zeros at rest, or an array of optional
 records for several players. See [device mappings](input.md#7-device-events).
 
-`export drive = pad` publishes a seat and `port link from Pilot.drive`
-binds it like a seat, though the node refuses [ports and world exports](input.md#5-ports).
-
 ## 4. Values and control
 
 ### Types and literals
@@ -586,6 +583,29 @@ enums without payloads.
 as an argument. Checking covers the full declared range, so lengths,
 ranges and constants cannot depend on it. A change takes effect with
 the next plan and leaves existing state intact.
+
+### Ports
+
+`export level = Tide.level` in a world lets other worlds read a state field of
+one of its instances. The module must `export state`. `port sea from tide.level`
+reads it in another world and binds like a seat.
+
+```puck
+input sea: fixed64?
+tick {
+  let level = sea else { return }
+  height = max(level, bed)
+}
+```
+
+The input is an optional value of the exported type, so that type is a number,
+vector, `bool`, enum or a struct of them without an array. It is `none` until the
+other world has run and its export has arrived. Then it holds that world's state
+after its last completed tick, never one of the same instant, and keeps it if the
+other world stops. A slower world gives the same value several times, and a faster
+one skips some. See [what a sample holds](input.md#5-ports).
+
+`puckc run` plays the worlds of its paths [side by side](../bootstrap/Compiler/README.md#playing-worlds).
 
 ## 9. Interfaces
 

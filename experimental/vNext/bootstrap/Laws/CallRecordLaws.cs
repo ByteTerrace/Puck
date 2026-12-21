@@ -10,12 +10,14 @@ public static class CallRecordLaws {
     // The code that shapes a world's calls: its own and the node's, as the node is built for a run.
     static Puck.Formats.Digest Shaping(WorldProduct world) => CallRecords.Shaping(world.Plan, MappedModules.Headless.Value.Product.Plan);
 
-    // Each world under worlds/, composed as `puckc run` composes it.
-    static IEnumerable<(string Name, Compiled Made)> Worlds() {
+    // Each world under worlds/, composed as `puckc run` composes it. A directory is one program and can have several worlds.
+    static IEnumerable<(string Name, Compiled Made, WorldProduct World)> Worlds() {
         foreach (var directory in Directory.GetDirectories(Path.Combine(Paths.Root, "worlds")).Order(StringComparer.Ordinal)) {
             var files = Files.Find([directory]);
             var root = Files.Root(files);
-            yield return (Path.GetFileName(directory), new Session().Compile([.. files.Select(f => Files.Read(root, f))], true));
+            var made = new Session().Compile([.. files.Select(f => Files.Read(root, f))], true);
+            Assert.True(made.Worlds.Count > 0, $"{directory} composed no world:\n{string.Join("\n", made.Diagnostics)}");
+            foreach (var world in made.Worlds) yield return (world.World, made, world);
         }
     }
 
@@ -31,9 +33,9 @@ public static class CallRecordLaws {
     public static void Hold() {
         var problems = new List<string>();
         var records = new List<CallRecords.Record>();
-        foreach (var (name, made) in Worlds()) {
+        foreach (var (name, _, world) in Worlds()) {
             var file = Path.Combine(Folder, name + ".txt");
-            var code = Shaping(made.Worlds.Single());
+            var code = Shaping(world);
             if (!File.Exists(file)) {
                 problems.Add($"{name} has no record. Refresh every record with:\n  {CallRecords.Refresh}");
                 continue;
@@ -171,8 +173,7 @@ public static class CallRecordLaws {
         Source Target(Source s) => s.Path != "src/std/cpu.puck" ? s : new Source(s.Path, Swapped(s.Text, sha)) { Standard = s.Standard };
         var node = NodeLaws.NodeCalls(f => standard.Contains(f[..f.IndexOf('.')]), worlds, CallRecords.Ticks, Target).ToDictionary(n => n.World, n => n.Part);
         Console.WriteLine($"ran the node for every world in {clock.Elapsed.TotalSeconds:0.0} s");
-        foreach (var (name, made) in worlds) {
-            var world = made.Worlds.Single();
+        foreach (var (name, made, world) in worlds) {
             clock.Restart();
             var record = new CallRecords.Record(name, Shaping(world), [CallRecords.Ticked(made.Modules, world, CallRecords.Ticks), node[name]]) { Machine = machine };
             File.WriteAllText(Path.Combine(Folder, name + ".txt"), record.Text);
@@ -184,7 +185,7 @@ public static class CallRecordLaws {
 public static unsafe partial class NodeLaws {
     // The node's calls of `functions` while each world runs: a recording build of the native node, run by NodeHost from a fresh start until the world's
     // tick reaches `ticks`, with the ring that the build writes into reserved here before the build and read back after the node ends.
-    internal static List<(string World, CallRecords.Part Part)> NodeCalls(Func<string, bool> functions, IEnumerable<(string Name, Compiled Made)> worlds, ulong ticks, Func<Source, Source>? swap = null) {
+    internal static List<(string World, CallRecords.Part Part)> NodeCalls(Func<string, bool> functions, IEnumerable<(string Name, Compiled Made, WorldProduct World)> worlds, ulong ticks, Func<Source, Source>? swap = null) {
         var ring = (byte*)System.Runtime.InteropServices.NativeMemory.AlignedAlloc(CallRecords.Recording.Bytes, 4096);
         var parts = new List<(string World, CallRecords.Part Part)>();
         try {
@@ -202,11 +203,10 @@ public static unsafe partial class NodeLaws {
             // The arguments that every call site in the node's code writes as a constant.
             var written = CallRecords.Written(node.Modules.Values.Select(m => m.Pir!), n => n.IndexOf('.') is > 0 and var dot && node.Modules.TryGetValue(n[..dot], out var m)
                 && m.Pir!.Functions.FirstOrDefault(f => f.Name == n[(dot + 1)..]) is { } f ? (m.Pir!, f) : null);
-            foreach (var (name, made) in worlds) {
+            foreach (var (name, made, world) in worlds) {
                 new Span<byte>(ring, CallRecords.Recording.Bytes).Clear();
                 using var store = new StoreDirectory();
                 store.Put(made.Products);
-                var world = made.Worlds.Single();
                 var of = new Identity(Release, default, world.World, new string('2', 32));
                 new InstallRecord { Active = Digest.Of("the active stub"u8), Manifest = Release, Sequence = 1, Worlds = new[] { new InstallRecord.World(of) } }.Write(store.Path);
                 ulong ran = 0;

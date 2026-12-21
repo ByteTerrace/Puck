@@ -165,8 +165,10 @@ public abstract record Ty {
 
     /// <summary>Gets whether a seat can supply this zero-initialized struct or an array of optional structs, one per place.</summary>
     public bool IsSeat => this is Record ? IsKept && CanStart && !BeginsApart : this is Array { Element: Enum { Optional: true, Some.Of: Record } };
-    /// <summary>Gets the seat command layout for plan identity. Wraps an array in a struct with one <c>places</c> field.</summary>
-    public LayoutDescriptor SeatLayout => new(LayoutRule.State, ToLayout() as StructType ?? new StructType(new Field("places", ToLayout())));
+    /// <summary>Gets whether a port can supply this type: a value that is <c>none</c> until the other world's export has arrived.</summary>
+    public bool IsPort => this is Enum { Optional: true };
+    /// <summary>Gets the layout of a seat's command or a port's record for plan identity. Wraps an array in a struct with one <c>places</c> field, and any other type in one with a <c>value</c> field.</summary>
+    public LayoutDescriptor InputLayout => new(LayoutRule.State, ToLayout() as StructType ?? new StructType(new Field(this is Array ? "places" : "value", ToLayout())));
 
     /// <summary>Result structs for <c>add_carry</c> and <c>sub_borrow</c> (<c>spec/lang.md §4</c>).</summary>
     public static readonly Record AddCarry = new("AddCarry", [("sum", U64), ("carry", Bool)]);

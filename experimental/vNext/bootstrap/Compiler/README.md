@@ -4,10 +4,12 @@ Separate complete programs with `--and`. Without paths, queries and refactorings
 [these programs](Products/Ask.cs) and each world.
 See [diagnostics](../../spec/lang.md#diagnostics) for applying fixes.
 
-## Playing one world
+## Playing worlds
 
 For [live edits and headless play](../../spec/author.md#change-speed-during-a-crossing),
-give worlds sharing a name separate `--out` directories. Resume composes
+give worlds sharing a name separate `--out` directories. The worlds of one run
+start at the same instant, keep one store and follow their edits separately. The
+window shows the first of them by name. Resume composes
 against the checkpoint’s plan even if a newer edit was published.
 
 ## Changing several files
