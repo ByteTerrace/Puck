@@ -1,46 +1,48 @@
 # Recorded calls of standard functions made by this world. Refresh every record with:
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record
-# branch true/evaluated counts; `loop` lines record total loop iterations/entries, at relative source offsets.
+# branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,
+# at relative source offsets, one after the other where several stand at one offset.
 world east, code f4f94f2726b5b0cd182d13489804582b29ea2c8a8f906b01e6ee0258ba15e3f1
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 by NodeHost, running the native node, 600 ticks
 Boots.entries 0.01 a tick, 3 calls (boot[88])
-Boots.follow 5.02 a tick, 3009 calls (boot[92])
+Boots.follow 5.01 a tick, 3008 calls (boot[92])
   0 × 1457
 Boots.good 0.00 a tick, 1 calls (boot[0], boot[4], boot[8], boot[88], boot[92])
-  ask 0: 3 / 3
-  ask 40: 0 / 4
+  ask 0: 1 / 1, 1 / 1, 1 / 1
+  ask 40: 0 / 1, 0 / 1, 0 / 1, 0 / 1
   ask 211: 0 / 1
-  ask 376: 5 / 5
-  ask 451: 0 / 3
-  ask 555: 0 / 2
+  ask 376: 1 / 1, 1 / 1, 1 / 1, 1 / 1, 1 / 1
+  ask 451: 0 / 1, 0 / 1, 0 / 1
+  ask 555: 0 / 1, 0 / 1
   ask 685: 0 / 1
-  ask 805: 0 / 1
-  ask 854: 0 / 0
+  ask 805: 0 / 1, 0 / 0, 0 / 0
+  ask 854: 0 / 0, 0 / 0
   loop 376: 1 / 1
   loop 805: 0 / 0
 Boots.record 0.00 a tick, 1 calls (boot[92])
 Boots.switches 0.01 a tick, 3 calls (boot[4], boot[88])
 Boots.switches_of 0.00 a tick, 2 calls (boot[4], boot[88], entry[272], entry[276])
-  ask 0: 4 / 4
-  ask 105: 4 / 4
+  ask 0: 2 / 2, 2 / 2
+  ask 105: 2 / 2, 2 / 2
 Bytes.equal 0.00 a tick, 1 calls (count) written count
-  ask 0: 2 / 2
-  ask 80: 5 / 6
+  ask 0: 1 / 1, 1 / 1
+  ask 80: 0 / 1, 1 / 1, 4 / 4
   ask 115: 0 / 4
-  ask 186: 0 / 2
+  ask 186: 0 / 1, 0 / 1, 0 / 0
   ask 226: 0 / 0
   loop 80: 4 / 1
   loop 186: 0 / 0
 Bytes.fill 0.05 a tick, 32 calls (value, count) written value
-  ask 102: 21 / 64
-  ask 167: 4 / 64
+  ask 102: 0 / 32, 21 / 32
+  ask 167: 0 / 32, 4 / 32
   loop 102: 23719 / 21
   loop 167: 16 / 4
 Cpu.features 7.05 a tick, 4228 calls ()
    × 2044
+  ask 63: 1 / 4228
 Identities.begin_checkpoint 0.00 a tick, 1 calls ()
    × 1
   loop 99: 9 / 1
@@ -260,7 +262,7 @@ Sha256.by_instruction 7.05 a tick, 4228 calls (data.length, words[0], words[4], 
   64, 3482775056, 3185714873, 3297071140, 1648566832, 2131314879, 1064669175, 3954661923, 2767235638 ~ 44
   64, 4235417406, 2527348029, 362314685, 3594403045, 507678624, 291400523, 3311449848, 3292449232 ~ 44
   64, 883997991, 701131580, 500208490, 1402861107, 1492065783, 3174257369, 878216073, 239746420 ~ 44
-  ask 365: 1812 / 6046
+  ask 365: 1812 / 4228, 0 / 1818
   loop 365: 1818 / 1812
   loop 626: 29088 / 1818
 Sha256.compress 7.05 a tick, 4228 calls (data.length, words[0], words[4], words[8], words[12], words[16], words[20], words[24], words[28])
@@ -460,7 +462,7 @@ Sha256.update 8.06 a tick, 4833 calls (data.length, h[0], h[4], h[8], h[12], h[1
   4, 80381294, 3779799482, 2746480305, 81998168, 1256578724, 3029125191, 1449423948, 322026648, 122, 58 ~ 44
   45, 3355827399, 3333809676, 4289394633, 2506955945, 946995951, 3763703196, 1520825480, 808220027, 147, 19 ~ 44
   ask 0: 2417 / 4833
-  ask 129: 6038 / 9060
+  ask 129: 4227 / 4833, 1811 / 4227
   ask 216: 2416 / 4227
 Texts.put 9.05 a tick, 5427 calls (text.length, w[0].length, w[16])
   2, 983, 15 × 292
@@ -480,16 +482,16 @@ Texts.put 9.05 a tick, 5427 calls (text.length, w[0].length, w[16])
   4, 1024, 6 × 1
   6, 1024, 0 × 1
   90, 1024, 21 × 1
-  ask 0: 10854 / 10854
+  ask 0: 5427 / 5427, 5427 / 5427
   ask 78: 5427 / 5427
   ask 142: 0 / 5427
 Texts.put_hex 0.01 a tick, 8 calls (bytes.length, w[0].length, w[16])
   32, 256, 11 × 1
   4, 1024, 11 × 1
-  ask 0: 24 / 24
+  ask 0: 8 / 8, 8 / 8, 8 / 8
   ask 117: 8 / 8
   ask 181: 8 / 8
-  ask 260: 352 / 352
+  ask 260: 8 / 8, 172 / 172, 172 / 172
   ask 369: 172 / 172
   loop 260: 172 / 8
 Texts.put_low 8.00 a tick, 4800 calls (value, count, w[0].length, w[16]) written count
@@ -562,33 +564,33 @@ Texts.put_number 0.01 a tick, 3 calls (value, w[0].length, w[16])
 Texts.until 1.00 a tick, 601 calls (stop, r[0].length) written stop
   46, 10 × 291
   ask 0: 0 / 601
-  ask 71: 3005 / 3606
+  ask 71: 601 / 601, 2404 / 3005
   ask 119: 601 / 3005
   loop 71: 3005 / 601
 Texts.written 1.00 a tick, 600 calls (w[0].length, w[16], w[24])
   983, 21, 0 × 292
-  ask 0: 1200 / 1200
+  ask 0: 600 / 600, 600 / 600
   ask 43: 0 / 600
   ask 71: 600 / 600
 Views.before 0.01 a tick, 5 calls (a.length, b.length)
-  ask 0: 7 / 12
-  ask 83: 0 / 5
+  ask 0: 5 / 5, 2 / 5, 0 / 2
+  ask 83: 0 / 5, 0 / 0, 0 / 0, 0 / 0
   ask 149: 0 / 0
   ask 199: 0 / 0
   ask 250: 0 / 0
-  ask 268: 0 / 0
+  ask 268: 0 / 0, 0 / 0
   ask 398: 0 / 0
   ask 501: 3 / 5
   ask 643: 3 / 3
-  ask 723: 2 / 4
+  ask 723: 2 / 2, 0 / 2
   ask 751: 2 / 2
   loop 268: 0 / 0
   loop 723: 2 / 2
 Views.blank 3.23 a tick, 1937 calls (of.length)
   32 × 584
-  ask 0: 4676 / 5948
-  ask 59: 2 / 1938
-  ask 75: 46 / 46
+  ask 0: 1936 / 1937, 697 / 1936, 697 / 697, 681 / 697, 665 / 681
+  ask 59: 1 / 1937, 1 / 1
+  ask 75: 1 / 1, 45 / 45
   ask 223: 0 / 45
   ask 288: 1 / 1
   ask 445: 1239 / 1936
@@ -599,7 +601,7 @@ Views.blank 3.23 a tick, 1937 calls (of.length)
   loop 75: 45 / 1
 Views.clear 8.00 a tick, 4801 calls (of.length)
   2 × 2336
-  ask 138: 4801 / 24002
+  ask 138: 0 / 4801, 1 / 4801, 0 / 4800, 0 / 4800, 4800 / 4800, 0 / 0
   ask 154: 0 / 0
   ask 331: 0 / 0
   loop 154: 0 / 0
@@ -632,11 +634,11 @@ Views.copy 36.23 a tick, 21736 calls (to.length, from.length)
   169, 3 × 1
   181, 12 × 1
   256, 11 × 1
-  ask 154: 20530 / 66636
+  ask 154: 607 / 21736, 12013 / 21129, 2420 / 9116, 613 / 6696, 4207 / 6083, 670 / 1876
 Views.equal 2.05 a tick, 1229 calls (a.length, b.length)
   32, 32 × 292
   4, 4 × 291
-  ask 0: 3646 / 4875
+  ask 0: 1212 / 1229, 1212 / 1212, 611 / 1212, 611 / 611, 0 / 611, 0 / 0
   ask 66: 17 / 1229
   ask 194: 0 / 1212
   ask 242: 601 / 1212
@@ -658,7 +660,7 @@ Wholes.align_down'u64 5.04 a tick, 3024 calls (x, to) written to
   7, 8 × 876
   127, 64 × 584
 Wholes.align_up'u64 0.21 a tick, 127 calls (x, to) written to
-  ask 0: 14 / 134
+  ask 0: 7 / 127, 7 / 7
   ask 89: 120 / 127
   ask 140: 0 / 7
 Xxh3.avalanche 36.01 a tick, 21604 calls (value)
@@ -734,7 +736,7 @@ Xxh3.close 1.00 a tick, 601 calls (count, sums[0], sums[32], last[0])
   4096, (690497861165323691 3673076939062459148 2107587695269179889 16849384273723554417), (5704468132142251019 9076299900455071931 9118173768262501453 1465846675194159995), (0 0 0 0) × 292
 Xxh3.consume 1.00 a tick, 601 calls (data.length, least, sums[0], sums[32], sums[64]) written least
   4096, 65, (3266489917 11400714785074694791 14029467366897019727 1609587929392839161), (9650029242287828579 2246822519 2870177450012600261 2654435761), 0 × 292
-  ask 147: 601 / 38464
+  ask 147: 601 / 601, 0 / 37863
   ask 470: 1803 / 37863
   loop 147: 37863 / 601
 Xxh3.copy 6.01 a tick, 3606 calls (to.length, from.length)
@@ -744,7 +746,7 @@ Xxh3.copy 6.01 a tick, 3606 calls (to.length, from.length)
   210, 8 × 292
   242, 32 × 292
   256, 14 × 292
-  ask 35: 3606 / 7212
+  ask 35: 0 / 3606, 3606 / 3606
   loop 35: 63706 / 3606
 Xxh3.ended 17.00 a tick, 10201 calls (sums, count)
   (17538515760706236694 12231289705004989367), 48 × 12
@@ -1089,7 +1091,7 @@ Xxh3.put 18.00 a tick, 10802 calls (low, high)
 Xxh3.short 17.00 a tick, 10201 calls (data.length)
   48 × 4670
   106 × 292
-  ask 41: 10201 / 20402
+  ask 41: 0 / 10201, 10201 / 10201
 Xxh3.update 6.01 a tick, 3606 calls (data.length, h[0], h[32], h[64], h[72], h[80])
   14, (3266489917 11400714785074694791 14029467366897019727 1609587929392839161), (9650029242287828579 2246822519 2870177450012600261 2654435761), 0, 0, 0 × 292
   16, (3266489917 11400714785074694791 14029467366897019727 1609587929392839161), (9650029242287828579 2246822519 2870177450012600261 2654435761), 0, 90, 90 × 292

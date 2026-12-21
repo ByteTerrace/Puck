@@ -137,7 +137,7 @@ public static class Printer {
         }
         for (var i = 0; i < f.Takes.Count; i++) {
             sb.Append(i == 0 ? " takes " : ", ").Append(f.Takes[i] switch {
-                Behaviour b => $"fn @{b.Name}({string.Join(", ", b.Params)}) -> ({string.Join(", ", b.Results)})",
+                Behaviour b => $"call @{b.Name}({string.Join(", ", b.Params)}) -> ({string.Join(", ", b.Results)})",
                 AnyType t => $"type @{t.Name}",
                 var other => throw new InvalidOperationException($"No text for `{other.GetType().Name}`"),
             });

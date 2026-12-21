@@ -105,10 +105,13 @@ public sealed partial class Checker {
                 Help = "Give a block that calls it with what it needs.",
             }, Stand(s.Span, Block()));
         }
+        if (NamedFor(s, type, name, callee) is { } standing) {
+            return standing;
+        }
         if (s.Kind != SyntaxKind.Handed || s.Child(SyntaxKind.Block) is not { } block) {
-            return Bad("T046", s.Span, new($"`{name}` of `{callee}` needs a block") {
+            return Bad("T046", s.Span, new($"`{name}` of `{callee}` needs a block or a function") {
                 Note = $"Its type is `{type}`.",
-                Help = $"Write the names of its parameters and a block, as in `{name} = ({string.Join(", ", type.Takes.Select(t => t.Name))}) {{ ... }}`.",
+                Help = $"Name a function of that type, or write the names of its parameters and a block, as in `{name} = ({string.Join(", ", type.Takes.Select(t => t.Name))}) {{ ... }}`.",
             }, Stand(s.Span, Block()));
         }
         var tokens = Enumerable.Range(0, type.Takes.Count + 1).Select(i => s.Token(TokenKind.Name, i)).OfType<Token>().ToList();
@@ -169,6 +172,36 @@ public sealed partial class Checker {
         string Block() => $"({string.Join(", ", type.Takes.Select(t => t.Name))}) {{{(type.Gives == Ty.None ? "" : $" {Zero(type.Gives)}")} }}";
     }
 
+    /// <summary>Checks a function named for a behaviour, as a block that only calls it, or returns null where <paramref name="s"/> names none.</summary>
+    Expr? NamedFor(Syntax s, Ty.Behaviour type, string name, string callee) {
+        // The overload for shaders is asked where the other does not fit.
+        var made = s switch {
+            { Kind: SyntaxKind.Name } when Find(s.Text) is null => new[] { s.Text, s.Text + FunctionSymbol.Float }.Select(n => functions.GetValueOrDefault(n)).OfType<FunctionSymbol>()
+                .Select(f => (Has: new Ty.Behaviour(f.Parameters.Select(p => (p.Name, p.Type)).ToArray(), f.Result), Call: (Func<Callee>)(() => {
+                    Noted(s.Span, "", f.Name.Split(FunctionSymbol.Made)[0], null, Uses.Calls);
+                    current.Calls.Add((f, s.Span));
+                    return new Callee.Local(f);
+                }))).ToList(),
+            { Kind: SyntaxKind.Select, Nodes: [var of] } when s.Token(TokenKind.Name) is { } member && ModuleNamed(of) && IsImport(of.Text) && doors.To(of.Text) is { } door =>
+                new[] { door.Function(s.TextOf(member)), door.FloatForm(s.TextOf(member)) }.OfType<InterfaceExport>().Select(e => (Has: new Ty.Behaviour(e.Parameters.Select((p, i) => (e.Names?[i] ?? "", p)).ToArray(), e.Result),
+                    Call: (Func<Callee>)(() => new Callee.Outside(Elsewhere(of.Text, e, member.Span, s.Span))))).ToList(),
+            _ => [],
+        };
+        if (made.Count == 0) {
+            return null;
+        }
+        if (made.FirstOrDefault(m => Stands(m.Has, type)) is not { Has: not null } fits) {
+            return made[0].Has.IsBroken ? UnknownValue : Bad("T046", s.Span, new($"`{s.Text}` cannot stand for `{name}` of `{callee}`") {
+                Note = $"`{s.Text}` is `{made[0].Has}`, and `{name}` is `{type}`.",
+                Help = "Give a block that calls it with what it needs.",
+            }, Stand(s.Span, $"({string.Join(", ", type.Takes.Select(t => t.Name))}) {{{(type.Gives == Ty.None ? "" : $" {Zero(type.Gives)}")} }}"));
+        }
+        var given = type.Takes.Select(t => new Variable(t.Name, t.Type, VariableKind.Local, s.Span)).ToArray();
+        var call = new Invoke(fits.Call(), given.Select(v => (Expr)new Read(Whole(v))).ToArray());
+        said[call] = s.Span;
+        return new Handed(type, given, [type.Gives == Ty.None ? new Do(call) : new Leave(call)]);
+    }
+
     /// <summary>Whether a behaviour of type <paramref name="has"/> can be called where <paramref name="needs"/> is: it takes all that it can be given, and gives no more than is expected.</summary>
     static bool Stands(Ty.Behaviour has, Ty.Behaviour needs) {
         static bool Into(Ty from, Ty to) => from is Ty.Plain a && to is Ty.Plain b ? a.Type == b.Type && a.Domain.Within(b.Domain) : from == to;
@@ -183,12 +216,14 @@ public sealed partial class Checker {
         _ => s.Nodes.Select(n => Leaves(n, turning || s.Kind is SyntaxKind.For or SyntaxKind.While)).FirstOrDefault(n => n is not null),
     };
 
-    /// <summary>Whether running <paramref name="list"/> can change one of the variables <paramref name="around"/> it, or memory.</summary>
+    /// <summary>
+    /// Whether running <paramref name="list"/> can change one of the variables <paramref name="around"/> it, which an expression could read before or
+    /// after. What it writes in memory, or by what it was given itself, is as with any function called in an expression.
+    /// </summary>
     static bool Changes(IEnumerable<Statement> list, HashSet<Variable> around) {
-        bool In(Expr e) => e is Puck.Compiler.OwnState or AtomicUpdate || e is Sequence q && Changes(q.First, around) || e is Handed h && Changes(h.Body, around)
-            || e is Invoke i && (i.Callee is Callee.Given || i.Args.Any(a => a.Type is Ty.Ref || Writable(a.Type))) || Escapes.Children(e).Any(In);
+        bool In(Expr e) => e is Puck.Compiler.OwnState || e is Sequence q && Changes(q.First, around) || e is Handed h && Changes(h.Body, around) || Escapes.Children(e).Any(In);
         return list.Any(s => s switch {
-            Store x => around.Contains(x.Place.Root) || In(x.Value), MemoryWrite => true, Do x => In(x.Call), Leave { Value: { } value } => In(value),
+            Store x => around.Contains(x.Place.Root) || In(x.Value), MemoryWrite x => In(x.At) || In(x.Value), Do x => In(x.Call), Leave { Value: { } value } => In(value),
             Branch b => In(b.Condition) || Changes(b.Then, around) || Changes(b.Else, around), Count c => In(c.First) || In(c.Last) || Changes(c.Body, around), Repeat r => In(r.Condition) || Changes(r.Body, around),
             _ => false,
         });

@@ -806,16 +806,22 @@ public sealed partial class Checker {
             Noted(member.Span, from, name, null, Uses.Calls);
             return Known(s, from, export, args);
         }
+        var symbol = Elsewhere(from, export, member.Span, s.Span);
+        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol, with), args), s), export.End, args);
+    }
+
+    /// <summary>Records a call of another module's function, written as <paramref name="name"/>.</summary>
+    ExternalSymbol Elsewhere(string from, InterfaceExport export, Span name, Span call) {
         var symbol = new ExternalSymbol($"{from}.{export.Name}", Convention.Puck, from, export.Name, null, export.Parameters, export.Result, false, export.Effect, default) { OutsideGpu = export.OutsideGpu };
         Use(symbol);
-        Noted(member.Span, from, name, null, Uses.Calls);
-        current.OutsideCalls.Add((symbol, s.Span));
+        Noted(name, from, export.Name.Split(FunctionSymbol.Made)[0], null, Uses.Calls);
+        current.OutsideCalls.Add((symbol, call));
         current.Effect |= export.Effect;
         current.Node ??= export.Effect == Effect.Node ? $"it calls {FunctionSymbol.Said(symbol.Name)}, which is node code" : null;
         if (!Effect.Sim.HasFlag(export.Effect)) {
-            current.Beyond ??= (s.Span, $"{FunctionSymbol.Said(symbol.Name)} cannot run in simulation");
+            current.Beyond ??= (call, $"{FunctionSymbol.Said(symbol.Name)} cannot run in simulation");
         }
-        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol, with), args), s), export.End, args);
+        return symbol;
     }
 
     static Ty TypeOf(Kind t) => new Ty.Plain(PType.Of(t));

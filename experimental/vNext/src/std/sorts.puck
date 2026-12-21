@@ -323,18 +323,6 @@ fn placed(of: &[T], from: &[u32]) -> bool where T in any {
   return true
 }
 
-/// Puts the elements in the order of the rule `before`, asking it at most n log2 n times (the logarithm rounded up) for
-/// n elements. Equal elements keep their order. The rule says whether the first of two elements comes before the
-/// second. Above 7 elements each of them moves once. Returns `false`, and changes nothing, for more than 4,096
-/// elements: use `order_in` for them, and hand over room.
-///
-///     Sorts.order(of = hand, before = (a, b) { a.rank < b.rank })
-export fn order(of: &[T], before: fn(a: T, b: T) -> bool) -> bool where T in any {
-  let n = length(of)
-  if n > most_ordered { return false }
-  return order_in(of = of, room = stack([u32; n * 2]), before = before)
-}
-
 /// Does what `order` does for any number of elements. `room` holds two numbers for each element. Returns `false`, and
 /// changes nothing, if it is shorter.
 export fn order_in(of: &[T], room: &[u32], before: fn(a: T, b: T) -> bool) -> bool where T in any {
@@ -360,6 +348,18 @@ export fn order_in(of: &[T], room: &[u32], before: fn(a: T, b: T) -> bool) -> bo
   return placed(of = of, from = if away then there else here)
 }
 
+/// Puts the elements in the order of the rule `before`, asking it at most n log2 n times (the logarithm rounded up) for
+/// n elements. Equal elements keep their order. The rule says whether the first of two elements comes before the
+/// second. Above 7 elements each of them moves once. Returns `false`, and changes nothing, for more than 4,096
+/// elements: use `order_in` for them, and hand over room.
+///
+///     Sorts.order(of = hand, before = (a, b) { a.rank < b.rank })
+export fn order(of: &[T], before: fn(a: T, b: T) -> bool) -> bool where T in any {
+  let n = length(of)
+  if n > most_ordered { return false }
+  return order_in(of = of, room = stack([u32; n * 2]), before = before)
+}
+
 // Each element is still there, none stands before one that belongs before it, and equals keep the order that they came in.
 every(all: [u8x2]) {
   let n = min(length(all), 64)
@@ -371,6 +371,22 @@ every(all: [u8x2]) {
     let was = all[sorted[i].y] else { return false }
     was.x % 5 == sorted[i].x
   }
+}
+
+example {
+  let many = stack([u32; 4097])
+  not order(of = many, before = (a, b) { a < b })
+  // Falling numbers: each merge has all its work to do.
+  for i in 0..4096 { many[i] = 4096 - i }
+  order(of = many[0..4096], before = (a, b) { a < b })
+  for i in 0..4096 { many[i] == i + 1 }
+}
+
+// A hand or a list of units on a screen, by a number that each has.
+usual(seed: u32) {
+  let units = stack([u8x4; 32])
+  for i in 0..32 { units[i] = (wrap((seed ^ i) * 2654435761) >> 24, i, 0, 0) }
+  order(of = units, before = (a, b) { a.x < b.x })
 }
 
 // Sorts `n` mixed numbers by their tens, and returns how often the rule was asked, or `none` if two stand wrong.

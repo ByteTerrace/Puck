@@ -110,6 +110,9 @@ static class ExtractionLaws {
         (Handing + "fn f(n: u32 in 0..=9) -> u32 { var all: u32 = 0 var rows: u32 = 0 each(count = n, do = (y) { rows = wrap(rows + 1) each(count = n, do = (x) { all = wrap(all + x * y + rows) }) }) return wrap(all * 7 + rows) }", n => Turns(n, (all, y) => all + n * (n - 1) / 2 * y + n * (y + 1)) * 7 + n),
         (Handing + "fn f(n: u32 in 0..=9) -> u32 { var all: u32 = 0 grid(count = n, do = (x, y) { all = wrap(all * 3 + x * 10 + y) }) return all }", n => Turns(n * n, (all, i) => all * 3 + i % n * 10 + i / n)),
         (Handing + "fn f(n: u32 in 0..=9) -> u32 { var all: u32 = 0 on(count = n, do = (i) { all = wrap(all * 3 + i) }) return all }", n => Turns(2 * n, (all, i) => all * 3 + (i < n ? i : i - n + 1))),
+        // A function by its name, as a block that only calls it.
+        (Handing + "fn thirds(v: u32) -> u32 { return v / 3 } fn f(n: u32 in 0..=9) -> u32 { return wrap(twice(v = n * 11, by = thirds) + 1) }", n => n * 11 / 3 / 3 + 1),
+        (Handing + "fn thirds(v: u32 in 0..=9) -> u32 { return v / 3 } fn f(n: u32 in 0..=9) -> u32 { return twice(v = n, by = thirds) }", null),
         // A value of a block, a call that ends early, and the same call twice: a callee over plain values alone changes nothing, and its block does.
         (Handing + "fn f(n: u32 in 0..=9) -> u32 { var asked: u32 = 0 let at = until(count = n, stop = (i) { asked = wrap(asked + 1) i * i > 10 }) return at * 100 + wrap(asked) }", null),
         (Handing + "fn f(n: u32 in 0..=9) -> u32 { var asked: u32 = 0 let at = until(count = n, stop = (i) { asked = wrap(asked + 1) i * i > 10 }) return wrap(at * 100 + asked) }", n => n > 4 ? 405 : 5000 + n),
@@ -255,6 +258,9 @@ static class ExtractionLaws {
             var made = new Session { LetsPlant = Plant }.Compile([new Source("fixed.puck", $"raw module X\n{text}\n")], false);
             Assert.True(made.Succeeded == value is not null, $"seed {seed}: the rule {(value is null ? "refuses" : "accepts")} it, and the checker {(made.Succeeded ? "accepts" : "refuses")} it:\n{text}\n{string.Join('\n', made.All.Take(2))}");
             if (value is null) continue;
+            // A build kept on disk holds PIR as text.
+            var said = Pir.Printer.Print(made.Modules["X"].Pir!);
+            Assert.Equal(said, Pir.Printer.Print(Pir.Parser.Parse(said)), $"seed {seed}: the PIR read back from its text:\n{text}");
             using var native = Native.Load(Inliner.Run(made.Modules["X"].Pir!, ["f"]), ["f"]);
             for (long n = 0; n <= 9; n++) {
                 Assert.True(native.Call("f", [n]) == value(n), $"seed {seed}: at n = {n} it gives {native.Call("f", [n])}, the rule {value(n)}:\n{text}");

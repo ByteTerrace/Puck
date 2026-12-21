@@ -126,8 +126,7 @@ public sealed class Parser {
                 tableTypes.TryAdd(t.Name, t.Element);
                 continue;
             }
-            // What a function takes and what a call hands over begin with the same word.
-            if (Peek is { Kind: T.Word, Text: "fn" } && tokens[at - 1].Text is not ("takes" or "with" or ",")) {
+            if (Peek is { Kind: T.Word, Text: "fn" }) {
                 at++;
                 var fname = Take(T.Func, "a function name, @name").Text[1..];
                 Expect("(");
@@ -351,7 +350,7 @@ public sealed class Parser {
                     takes.Add(new AnyType(Take(T.Func, "a type left open, @name").Text[1..]));
                     continue;
                 }
-                Expect("fn");
+                Expect("call");
                 var called = Take(T.Func, "a behaviour, @name").Text[1..];
                 Expect("(");
                 var types = new List<PType>();
@@ -701,7 +700,7 @@ public sealed class Parser {
                             with.Add(new Filler.Type(Shape()));
                             continue;
                         }
-                        Expect("fn");
+                        Expect("call");
                         with.Add(new Filler.Function(Take(T.Func, "a function, @name").Text[1..]));
                     } while (Accept(","));
                     (carried, shared) = (Listed("carried"), Listed("shared"));

@@ -264,6 +264,7 @@ from an extra fact.
 Module declarations are visible throughout their module. Names are distinct,
 but a local value or parameter may have a function’s name: before `(` a name
 is a function, anywhere else a value, as in `let slope = slope(a = x)`.
+Only a parameter of type `fn(...)` is called itself.
 A function cannot read state fields or inputs by name and may reuse their names locally.
 Ticks, migrations and passes reserve them.
 
@@ -354,6 +355,42 @@ fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fraction, N in 1..=4 {
 Only modules whose [bodies travel](plan.md#1-products-and-their-keys)
 can export such functions. Callers copy the selected version, so signatures
 can include types such as `u128` that cannot cross module boundaries.
+
+### Behaviour handed to a function
+
+A parameter of type `fn(...)` stands for what the function is to do.
+
+```puck
+fn each(count: u32 in 0..=9, do: fn(i: u32 in 0..9)) { for i in 0..count { do(i = i) } }
+
+fn total(count: u32 in 0..=9) -> u32 {
+  var sum: u32 = 0
+  each(count = count, do = (i) { sum = wrap(sum + i) })
+  return sum
+}
+```
+
+- Give it a block with a name for each of its parameters, `_` for one that
+  is not needed. Or name a function, as in `before = Cards.lower`, or
+  a parameter of the same kind, which hands it on. What stands in
+  takes at least the ranges it can be given, and gives no more than expected.
+- The block reads and writes what is in scope where it stands. It runs
+  whenever the function calls it, never or many times, so afterwards the
+  checker knows of a variable that it writes only the declared range.
+  To count, check first: `if n < most { n += 1 }`.
+- Its last expression is its result, in each arm of a last `if` too.
+  `return`, `break` and `continue` cannot leave it (`T044`). A function
+  that can stop early takes a behaviour that gives a `bool`.
+- A call whose block writes a variable around it stands alone, like one
+  with `&state` (`T036`). The two cannot meet in one call.
+- Behaviour exists while compiling only. It is called or handed on, and never
+  stored or returned (`T045`). It takes and gives values, without views and
+  arrays: hand over an index, and read the element in the block.
+- Each call makes its own copy of the function with the behaviour in it, also
+  in shaders and of functions from other modules whose
+  [bodies travel](plan.md#1-products-and-their-keys). A `raw` module cannot export one.
+- `every` and `example` call such a function with a block, like other code.
+  Its time is that of its `usual` block, since it has none without one.
 
 ### Operators and loops
 

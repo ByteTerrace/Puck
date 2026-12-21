@@ -50,7 +50,7 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 | Module | Exports | Use for |
 |---|---|---|
 | `views.puck` | `most`, `copy`, `clear`, `equal`, `before`, `blank` | Bounds-checked byte view ops (`[u8]` / `&[u8]`), safe downward overlap on `copy`. |
-| `sorts.puck` | `by_key` | Stable ascending sort of parallel `u64` keys and `u32` ids (insertion, rank, or LSD radix). |
+| `sorts.puck` | `by_key`, `order` | Stable ascending sort of parallel `u64` keys and `u32` ids (insertion, rank, or LSD radix). `order` puts up to 4096 ids in the order of a block, `before = (a, b) { ... }`. |
 | `texts.puck` | `Cursor`, `Writer`, `until`, `follows`, `take`, `word`, `number`, `put`, `put_low`, `put_number`, `put_hex`, `written` | Bounds-checked text parsing and formatting into byte views. |
 | `bytes.puck` | `copy`, `fill`, `equal`, `blank`, `order`, `length`, `append`, `unhex`, `decimal`, `given` | **Raw-pointer unchecked ops** (raw node/stub code only; prefer `Views` and `Texts` where lengths are known). |
 

@@ -312,7 +312,7 @@ public abstract record Filler {
     public sealed record Function(string Name) : Filler {
         public override IEnumerable<string> Symbols => [Name];
         public override Filler Renamed(Func<string, string> name) => new Function(name(Name));
-        public override string ToString() => $"fn @{Name}";
+        public override string ToString() => $"call @{Name}";
     }
 
     /// <summary>A type for an <see cref="AnyType"/>, which can hold types that the caller leaves open itself.</summary>

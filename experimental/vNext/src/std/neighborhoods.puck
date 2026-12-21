@@ -520,6 +520,102 @@ usual(at: u32 in 0..256, ordinal: u64 in 0..65536) {
   )
 }
 
+/// Finds what `query` finds and gives it to `each`, the nearest first: the slot, and the squared distance in raw steps
+/// squared. It keeps up to `kept` points, and needs no buffer from its caller. Returns `none` where `query` does,
+/// before `each` has run.
+export fn nearest(
+  origin: fixed64x3,
+  radius: fixed64 in 0..=widest,
+  width: fixed64 in step..=widest,
+  excluded: u32,
+  budget: u32,
+  ordinal: u64,
+  placed: [Placed],
+  cells: [Cell],
+  kept: u32 in 1..=64,
+  each: fn(index: u32, squared: u64),
+) -> Work? {
+  let found = stack([Near; kept])
+  let work = query(
+    origin = origin,
+    radius = radius,
+    width = width,
+    excluded = excluded,
+    budget = budget,
+    ordinal = ordinal,
+    placed = placed,
+    cells = cells,
+    found = found,
+  ) else { return none }
+  for near in 0..length(found) {
+    if near >= work.written { break }
+    each(index = found[near].index, squared = found[near].squared)
+  }
+  return work
+}
+
+// It gives what `query` writes, in the same order.
+every(at: u32 in 0..256, ordinal: u64 in 0..65536, kept: u32 in 1..=64, budget: u32 in 0..=64) {
+  let placed = stack([Placed; 256])
+  for i in 0..256 { placed[i] = stress_placed[i] }
+  let cells = stack([Cell; 1])
+  cells[0] = stress_cells[0]
+  let me = stress[at]
+  let found = stack([Near; 64])
+  let wanted = query(
+    origin = me.position,
+    radius = 3,
+    width = 20,
+    excluded = me.index,
+    budget = budget,
+    ordinal = ordinal,
+    placed = placed,
+    cells = cells,
+    found = found[0..u64(kept)],
+  ) else { return false }
+  // How many were given, and how many of them stand in their place.
+  let count = stack([u32; 2])
+  let work = nearest(
+    origin = me.position,
+    radius = 3,
+    width = 20,
+    excluded = me.index,
+    budget = budget,
+    ordinal = ordinal,
+    placed = placed,
+    cells = cells,
+    kept = kept,
+    each = (index, squared) {
+      let near = found[count[0]] else Near(index = 0, squared = 0)
+      if near.index == index and near.squared == squared { count[1] = wrap(count[1] + 1) }
+      count[0] = wrap(count[0] + 1)
+    },
+  ) else { return false }
+  work == wanted and count[0] == wanted.written and count[1] == wanted.written
+}
+
+// The query of the block above, with a sum in place of the buffer.
+usual(at: u32 in 0..256, ordinal: u64 in 0..65536) {
+  let placed = stack([Placed; 256])
+  for i in 0..256 { placed[i] = stress_placed[i] }
+  let cells = stack([Cell; 1])
+  cells[0] = stress_cells[0]
+  let me = stress[at]
+  let sum = stack([u32; 1])
+  nearest(
+    origin = me.position,
+    radius = 20,
+    width = 20,
+    excluded = me.index,
+    budget = 32,
+    ordinal = ordinal,
+    placed = placed,
+    cells = cells,
+    kept = 16,
+    each = (index, _) { sum[0] = wrap(sum[0] + index) },
+  )
+}
+
 /// Fixture of 256 points on a 16x16 grid spaced 1 m apart, each jittered up to 0.5 m in x and z so all lie in cell (0,
 /// 0, 0) for cell width 20 m.
 export const stress: [Point; 256] = [for i in 0..256 { knot(i = i) }]
