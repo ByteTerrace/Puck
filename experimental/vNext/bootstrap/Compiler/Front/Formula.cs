@@ -76,8 +76,8 @@ internal enum Form { Number, Read, Add, Sub, Product, Neg, Abs, Min, Max, If, Ve
 internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf = null, params Formula[] Parts) {
     /// <summary>Maximum bit width for intermediates in an exact fixed-point formula (<c>spec/arithmetic.md</c>, "Fixed formulas").</summary>
     public const int MostBits = 256;
-    /// <summary>Maximum bit width of a side of a comparison of whole numbers. The word above <see cref="MostBits"/> holds a few numbers of 256 bits added up, or one of them times a small number.</summary>
-    public const int ComparedBits = MostBits + 64;
+    /// <summary>Maximum bit width of a side of a comparison of whole numbers: that of a product of two numbers of 256 bits.</summary>
+    public const int ComparedBits = 2 * MostBits;
     public bool Constant => Op == Form.Number || Op == Form.Vector && Parts.All(p => p.Constant);
 
     /// <summary>

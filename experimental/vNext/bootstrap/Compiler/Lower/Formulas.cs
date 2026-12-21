@@ -33,7 +33,7 @@ public sealed partial class Lowering {
         /// <summary>The widest a formula may need.</summary>
         const int MostBits = Formula.MostBits;
         // Longer than a sum in a comparison is only the product that `sat` looks at.
-        static int Size(int bits) => bits <= 64 ? 64 : bits <= 128 ? 128 : bits <= 192 ? 192 : bits <= MostBits ? MostBits : bits <= Formula.ComparedBits ? Formula.ComparedBits : bits <= 2 * MostBits ? 2 * MostBits
+        static int Size(int bits) => bits <= 64 ? 64 : bits <= 128 ? 128 : bits <= 192 ? 192 : bits <= MostBits ? MostBits : bits <= MostBits + 64 ? MostBits + 64 : bits <= 2 * MostBits ? 2 * MostBits
             : throw new UnreachableException($"a formula of {bits} bits passed the checker's limit");
         Number Num(BigInteger n, int bits) => bits > 128 ? Number.Of([.. Enumerable.Range(0, Size(bits) / 64).Select(i => Integer(U64, n >> 64 * i & ulong.MaxValue))])
             : new(Integer(bits > 64 ? I128 : I64, n));
@@ -217,8 +217,8 @@ public sealed partial class Lowering {
         /// <summary>Returns whether a number lies outside the signed range of <paramref name="low"/> (any upper word differs from the sign extension of <paramref name="low"/>).</summary>
         Value Outside(Number a, Value low) => a.Upper!.Select(w => Test(Cmp.Ne, w, Fill(low))).Aggregate((p, q) => Op(Arith.Or, p, q));
 
-        /// <summary>The bits of a range, without one for the sign if it fills the words of <see cref="MostBits"/> and no number of it is negative.</summary>
-        static int BitsOf(StepRange r) => r.Low >= 0 && r.Width == MostBits + 1 ? MostBits : r.Width;
+        /// <summary>The bits of a range, without one for the sign if it needs <see cref="MostBits"/> or more and no number of it is negative.</summary>
+        static int BitsOf(StepRange r) => r.Low >= 0 && r.Width > MostBits ? r.Width - 1 : r.Width;
         static int BitsOf(Formula f) => f.Op == Form.Product || f.Parts.Length == 0 ? BitsOf(f.Bounds) : Math.Max(BitsOf(f.Bounds), f.Parts.Max(p => BitsOf(p.In(f.Unit))));
 
         // The numbers of a formula. One that is worked out exactly, and not only in its low bits, says whether it can be negative.
@@ -237,7 +237,9 @@ public sealed partial class Lowering {
                 && Balanced(f) is { } sum) return [sum];
             switch (f.Op) {
                 case Form.Number: return [Num(f.Bounds.Low, bits)];
-                case Form.Read when f.Leaf!.Type == Ty.Limbs || f.Leaf.Type.Pir is { IsWide: true }:
+                case Form.Read when f.Leaf!.Type == Ty.Limbs:
+                    return [Resize(Number.Of(Eval(f.Leaf)), bits)];
+                case Form.Read when f.Leaf!.Type.Pir is { IsWide: true }:
                     return [Number.Of(Eval(f.Leaf))];
                 case Form.Read: {
                     var x = One(f.Leaf!);

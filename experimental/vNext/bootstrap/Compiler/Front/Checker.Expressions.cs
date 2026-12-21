@@ -1818,7 +1818,17 @@ public sealed partial class Checker {
         : asItIs.TryGetValue(s, out var known) ? known : Numbers(s) == Bare.Typed ? (e.Type as Ty.Plain)?.Bare ?? e.Type : null;
 
     /// <summary>Checks that integer <paramref name="e"/> fits <paramref name="type"/> and converts it, branching to the active <c>else</c> if it does not fit.</summary>
-    Expr Held(Expr e, Ty type) => In(Within(e, Range.Of(type.Pir!)), type);
+    Expr Held(Expr e, Ty type) {
+        var ends = Range.Of(type.Pir!);
+        if (!PastWide(e)) return In(Within(e, ends), type);
+        var (exact, words) = Counted(e, ahead!);
+        if (e.Range.Low < ends.Low) Fail(new Comparison(Cmp.Ge, exact, Constant(type, ends.Low)));
+        if (e.Range.High > ends.High) Fail(new Comparison(Cmp.Le, exact, Constant(type, ends.High)));
+        // Of a number that fits, the lowest words are the whole.
+        var lowest = new Build(type.Pir!.IsWide ? type : Ty.U256, [.. Enumerable.Range(0, PType.WideWords).Select(i => Part(words, Ty.U64, i, 1, -1))]);
+        var fits = e.Range.Meet(ends);
+        return type.Pir.IsWide ? lowest with { Range = fits } : new Cast(type, ConvertOp.Wrap, lowest with { Range = Range.Of(Ty.U256.Pir!) }) { Range = fits };
+    }
 
     /// <summary>Checks that integer <paramref name="e"/> lies in <paramref name="ends"/>, branching to the active <c>else</c> if it does not.</summary>
     Expr Within(Expr e, Range ends) {
@@ -2067,11 +2077,19 @@ public sealed partial class Checker {
             if (quiet.Alone(stood.Value, wrapped) is var tried && (quiet.diagnostics.Any || tried.Type.IsUnknown)) return null;
             var made = Alone(stood.Value, wrapped);
             if (made is Literal || LetsPlant.Value == 11) return made;
-            var wide = PastWide(made);
-            var (store, name) = Keep(wide ? new Limbs(made) : made);
-            (ahead ?? (before ??= [])).Add(store);
-            return wide ? new Retyped(made.Type, name) { Range = made.Range, Exact = made.Exact! with { Op = Form.Read, Leaf = name, Parts = [], Folded = null } } : name;
+            var steps = ahead ?? (before ??= []);
+            if (PastWide(made)) return Counted(made, steps).Exact;
+            var (store, name) = Keep(made);
+            steps.Add(store);
+            return name;
         }
+    }
+
+    /// <summary>Works out a whole number that no type holds, and names its words.</summary>
+    (Expr Exact, Read Words) Counted(Expr made, List<Statement> steps) {
+        var (store, name) = Keep(new Limbs(made));
+        steps.Add(store);
+        return (new Retyped(made.Type, name) { Range = made.Range, Exact = made.Exact! with { Op = Form.Read, Leaf = name, Parts = [], Folded = null } }, name);
     }
 
     /// <summary>Binds an expression standalone, either exact-width for comparisons or wrapped under <c>wrap</c>.</summary>
@@ -2481,10 +2499,15 @@ public sealed partial class Checker {
             : IntegerArithmetic(op, type, a, b, left, right, all, mode, asItIs);
     }
 
-    Expr TooWide(Expr a, Expr b, Range exact, Span all) => Bad("R001", all, new("Cannot fit the operand and result ranges in one 128-bit integer type") {
-        Note = $"The inferred result range is `{exact.Low}..={exact.High}` (operands span `{BigInteger.Min(a.Range.Low, b.Range.Low)}..={BigInteger.Max(a.Range.High, b.Range.High)}`).",
-        Help = "Narrow the operands or split the calculation into smaller steps.",
-    }, Stand(all, "0"));
+    Expr TooWide(Expr a, Expr b, Range exact, Span all) {
+        var most = widePlace || a.Type.Pir!.IsWide || b.Type.Pir!.IsWide ? Range.MostWidth : 128;
+        // Every type of 256 bits is written by the author.
+        var larger = most == Range.MostWidth ? null : new[] { Ty.U256, Ty.I256 }.FirstOrDefault(t => exact.Join(a.Range).Join(b.Range).Within(Range.Of(t.Pir!)));
+        return Bad("R001", all, new($"Cannot fit the operand and result ranges in one {most}-bit integer type") {
+            Note = $"The inferred result range is `{exact.Low}..={exact.High}` (operands span `{BigInteger.Min(a.Range.Low, b.Range.Low)}..={BigInteger.Max(a.Range.High, b.Range.High)}`).",
+            Help = larger is null ? "Narrow the operands or split the calculation into smaller steps." : $"Give the result 256 bits, as in `let n: {larger} = {Text(all)}`, or narrow the operands.",
+        }, Stand(all, "0"));
+    }
 
     static string Nonzero(PType t) => "(" + string.Join(", ", Enumerable.Repeat("1", t.Lanes)) + ")";
 
@@ -3198,11 +3221,8 @@ public sealed partial class Checker {
             && Typeless(wraps, "wrap", type) is null && Cut(whole, type.Bare) is { } low) return Coerce(low, type, s.Span);
         // Of `a else b` each stands in the place itself: `b` is taken where `a` does not fit.
         if (Ungroup(s) is { Kind: SyntaxKind.Instead } either) return Coerce(Finished(Instead(either, type, true), s), type, s.Span);
-        var outer = asItIs;
-        asItIs = [];
         var said = diagnostics.All.Count;
-        var made = Bind(AsItIs(s), type);
-        asItIs = outer;
+        var made = Uncut(s, type);
         return Placed(made, s, type, said);
     }
 
@@ -3212,7 +3232,7 @@ public sealed partial class Checker {
         if (made.Type.IsUnknown) {
             return made;
         }
-        if (type is Ty.Plain { IsWhole: true, Type.IsVector: false } to && where != Where.Shader && made.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && !PastWide(made)) {
+        if (type is Ty.Plain { IsWhole: true, Type.IsVector: false } to && where != Where.Shader && made.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && (failing is not null || !PastWide(made))) {
             // Before `else` a value that does not fit takes it.
             if (failing is not null) return Coerce(Held(made, to.Bare), type, s.Span);
             if (made.Range.Within(Range.Of(to.Type))) return Coerce(In(made, to.Bare), type, s.Span);
@@ -3243,6 +3263,21 @@ public sealed partial class Checker {
         bool Other(Expr e) => e.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } from && from.Bare != to.Bare;
     }
 
+    /// <summary>Binds an expression exactly. Before an <c>else</c> its value may be larger than any type, since it is compared with the ends of its place first.</summary>
+    Expr Uncut(Syntax s, Ty? want, Action<Expr>? then = null) {
+        var (marks, spines) = (asItIs, spine);
+        (asItIs, spine) = ([], failing is null ? spine : []);
+        try {
+            var whole = AsItIs(s);
+            if (failing is not null) Spine(whole);
+            var made = Bind(whole, want);
+            then?.Invoke(made);
+            return made;
+        } finally {
+            (asItIs, spine) = (marks, spines);
+        }
+    }
+
     /// <summary>
     /// Binds a value whose place does not name a whole type. Before an <c>else</c> its whole numbers are exact, and the <c>else</c> is taken where the
     /// value leaves the type that it has without the <c>else</c>.
@@ -3257,11 +3292,8 @@ public sealed partial class Checker {
         if (quiet.Bind(quiet.AsItIs(s), want).Type.Pir is not { IsFixed: true } && quiet.asItIs.GetValueOrDefault(inner) == Ty.Unknown) {
             return Bind(s, want);
         }
-        var outer = asItIs;
-        asItIs = [];
-        var made = Bind(AsItIs(s), want);
-        var of = Said(inner, made);
-        asItIs = outer;
+        Ty? of = null;
+        var made = Uncut(s, want, e => of = Said(inner, e));
         return of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
     }
 
