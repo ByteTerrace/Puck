@@ -15,7 +15,7 @@ namespace Puck.Pir;
 /// <c>float32</c> follows .NET IEEE-754 round-to-nearest; <c>min</c>/<c>max</c> return the second operand on unordered inputs (matching <c>minss</c>/<c>maxss</c>).
 /// </remarks>
 public sealed class Interpreter(Module module, byte[] memory) {
-    readonly Dictionary<string, Function> functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
+    readonly Dictionary<string, Function> functions = Behaviours.Placed(module).Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
     public byte[] Memory { get; } = memory;
     /// <summary>Gets the lowest address backed by <see cref="Memory"/> (allows leaving null unmapped).</summary>
     public int MemoryBase { get; init; }

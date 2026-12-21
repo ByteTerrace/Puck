@@ -61,11 +61,11 @@ public static class Linker {
             string Symbol(string name) => exports.GetValueOrDefault(name) ?? Named(name);
             Region Renamed(Region r) => r with {
                 Body = r.Body.Select(i => Rewrite.Map(i, v => v, v => v, Renamed) switch {
-                    Call c => c with { Callee = Symbol(c.Callee) }, Lookup l => l with { Table = Shared(l.Table) }, AddressOf a => a with { Symbol = Shared(a.Symbol) }, var same => same,
+                    Call c => c with { Callee = Symbol(c.Callee), With = c.With.Select(Symbol).ToArray() }, Lookup l => l with { Table = Shared(l.Table) }, AddressOf a => a with { Symbol = Shared(a.Symbol) }, var same => same,
                 }).ToArray(),
             };
             return m with {
-                Functions = m.Functions.Where(f => stages ? index == 0 || f.Stage == Stage.None : f.Stage == Stage.None && f.Effect != Effect.Gpu).Select(f => f with { Name = Named(f.Name), Body = Renamed(f.Body) }).ToArray(),
+                Functions = m.Functions.Where(f => stages ? index == 0 || f.Stage == Stage.None : f.Stage == Stage.None && f.Effect != Effect.Gpu).Select(f => f with { Name = Named(f.Name), Body = Renamed(f.Body), Takes = f.Takes.Select(t => t with { Name = Named(t.Name) }).ToArray() }).ToArray(),
                 Tables = m.Tables.Select(t => t with { Name = Shared(t.Name) }).ToArray(),
                 Cells = m.Cells.Select(Named).ToArray(),
                 // Unresolved externals remain here so Compile reports them if reachable.

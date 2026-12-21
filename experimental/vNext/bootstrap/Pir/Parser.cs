@@ -313,9 +313,23 @@ public sealed class Parser {
         }
         currentPush = push;
         var inbound = Accept("inbound") ? Convention() : Formats.Convention.Puck;
+        var takes = new List<Behaviour>();
+        if (Accept("takes")) {
+            do {
+                var called = Take(T.Func, "a behaviour, @name").Text[1..];
+                Expect("(");
+                var types = new List<PType>();
+                while (!Accept(")")) {
+                    if (types.Count > 0) { Expect(","); }
+                    types.Add(Type());
+                }
+                Expect("->");
+                takes.Add(new(called, types.ToArray(), ResultTypes(out _).ToArray()));
+            } while (Accept(","));
+        }
         Expect("{");
         var body = Body();
-        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray()) { Inbound = inbound };
+        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray()) { Inbound = inbound, Takes = takes.ToArray() };
     }
 
     Value Define(Token t, PType type) {
@@ -633,6 +647,24 @@ public sealed class Parser {
                     if (args.Count > 0) { Expect(","); }
                     args.Add(Use());
                 }
+                var with = new List<string>();
+                Value[] carried = [], shared = [];
+                Value[] Listed(string word) {
+                    Expect(word);
+                    Expect("(");
+                    var list = new List<Value>();
+                    while (!Accept(")")) {
+                        if (list.Count > 0) { Expect(","); }
+                        list.Add(Use());
+                    }
+                    return [.. list];
+                }
+                if (Accept("with")) {
+                    do {
+                        with.Add(Take(T.Func, "a function, @name").Text[1..]);
+                    } while (Accept(","));
+                    (carried, shared) = (Listed("carried"), Listed("shared"));
+                }
                 var types = new List<PType>();
                 if (Accept("->")) {
                     types = ResultTypes(out _);
@@ -640,7 +672,7 @@ public sealed class Parser {
                 if (types.Count != results.Count) {
                     throw Bad(callee.Line, callee.Column, $"{results.Count} result types after the call", $"{types.Count}");
                 }
-                return new Call(results.Select((t, i) => Define(t, types[i])).ToArray(), name, args.ToArray());
+                return new Call(results.Select((t, i) => Define(t, types[i])).ToArray(), name, args.ToArray()) { With = with.ToArray(), Carried = carried, Shared = shared };
             }
             case "if": {
                 var answers = Accept("guessed") ? Answers.Guessed : Accept("mostly") ? Answers.Mostly : Answers.Learnt;

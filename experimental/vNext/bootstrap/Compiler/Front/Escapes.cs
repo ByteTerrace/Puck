@@ -117,6 +117,9 @@ sealed class Escapes {
         if (e is Sequence q) {
             All(q.First);
         }
+        if (e is Handed h) {
+            All(h.Body);
+        }
         if (e is not Invoke call) {
             return;
         }

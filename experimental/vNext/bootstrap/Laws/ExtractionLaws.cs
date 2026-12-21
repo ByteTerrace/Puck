@@ -80,6 +80,15 @@ static class ExtractionLaws {
     const string Perhaps = "fn odd(v: u32 in 0..=9) -> u32 in 0..=9? { if v % 2 == 0 { return none } return v } fn third(v: u32 in 0..=9) -> u32? { if v % 3 > 0 { return none } return v * 10 } ";
 
     /// <summary>Programs with fixed expected outputs for <c>n = 0..=9</c>, or <see langword="null"/> if expected to fail checking.</summary>
+    /// <summary>Functions that take behaviour, for the cases in <see cref="Fixed"/>: each value beside them is worked out by the loop written by hand.</summary>
+    const string Handing = "fn each(count: u32 in 0..=9, do: fn(i: u32 in 0..9)) { for i in 0..count { do(i = i) } } "
+        + "fn until(count: u32 in 0..=9, stop: fn(i: u32) -> bool) -> u32 { for i in 0..count { if stop(i = i) { return i } } return 50 } "
+        + "fn both(count: u32 in 0..=9, first: fn(i: u32), second: fn(i: u32)) { for i in 0..count { if i % 2 == 0 { first(i = i) } else { second(i = i) } } } "
+        + "fn grid(count: u32 in 0..=9, do: fn(x: u32, y: u32)) { each(count = count, do = (y) { each(count = count, do = (x) { do(x = x, y = y) }) }) } "
+        + "fn on(count: u32 in 0..=9, do: fn(i: u32)) { var turns: u32 = 0 each(count = count, do = do) each(count = count, do = (i) { turns = wrap(turns + 1) do(i = turns) }) } "
+        + "fn twice(v: u32, by: fn(v: u32) -> u32) -> u32 { return by(v = by(v = v)) } ";
+    static long Turns(long n, Func<long, long, long> step, long from = 0) { for (long i = 0; i < n; i++) from = step(from, i) & uint.MaxValue; return from; }
+
     static readonly (string Text, Func<long, long>? Value)[] Fixed = [
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 return wrap(if d < 0 then 1u32 else 2u32) }", n => n < 9 ? 1 : 2),
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 return wrap(d / 2) }", n => (uint)((n - 9) / 2)),
@@ -95,6 +104,29 @@ static class ExtractionLaws {
         ("fn f(n: u32 in 0..=9, w: u64) -> u64 { let e = n + w return wrap(e) }", null),
         ("fn f(n: u32 in 0..=9) -> bool { var m = n let d = m - 9 m = 0 return d < 0 }", n => n < 9 ? 1 : 0),
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 else { return 7 } return wrap(d) }", null),
+        // Behaviour handed to a function: what a block writes, from both arms of a branch, from a block in a block, and by a behaviour that is handed on.
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { var all: u32 = 1 each(count = n, do = (i) { all = wrap(all * 3 + i) }) return all }", n => Turns(n, (all, i) => all * 3 + i, 1)),
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { var all: u32 = 1 both(count = n, first = (i) { all = wrap(all * 3 + i) }, second = (i) { all = wrap(all * 5 + i) }) return all }", n => Turns(n, (all, i) => all * (i % 2 == 0 ? 3 : 5) + i, 1)),
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { var all: u32 = 0 var rows: u32 = 0 each(count = n, do = (y) { rows = wrap(rows + 1) each(count = n, do = (x) { all = wrap(all + x * y + rows) }) }) return wrap(all * 7 + rows) }", n => Turns(n, (all, y) => all + n * (n - 1) / 2 * y + n * (y + 1)) * 7 + n),
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { var all: u32 = 0 grid(count = n, do = (x, y) { all = wrap(all * 3 + x * 10 + y) }) return all }", n => Turns(n * n, (all, i) => all * 3 + i % n * 10 + i / n)),
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { var all: u32 = 0 on(count = n, do = (i) { all = wrap(all * 3 + i) }) return all }", n => Turns(2 * n, (all, i) => all * 3 + (i < n ? i : i - n + 1))),
+        // A value of a block, a call that ends early, and the same call twice: a callee over plain values alone changes nothing, and its block does.
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { var asked: u32 = 0 let at = until(count = n, stop = (i) { asked = wrap(asked + 1) i * i > 10 }) return at * 100 + wrap(asked) }", null),
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { var asked: u32 = 0 let at = until(count = n, stop = (i) { asked = wrap(asked + 1) i * i > 10 }) return wrap(at * 100 + asked) }", n => n > 4 ? 405 : 5000 + n),
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { var many: u32 = 0 let a = twice(v = n, by = (v) { many = wrap(many + 1) v / 2 }) let b = twice(v = n, by = (v) { many = wrap(many + 1) v / 2 }) return wrap(a * 100 + b * 10 + many) }", n => n / 4 * 110 + 4),
+        // A block changes memory, a struct, and a variable whose range an index trusts after the call. What it knew before the call is forgotten.
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { let list = stack([u32; 9]) var many: u32 in 0..=9 = 0 each(count = n, do = (i) { if i % 3 != 0 and many < 9 { list[many] = i many += 1 } }) var all: u32 = 0 for k in 0..many { all = wrap(all * 10 + list[k]) } return all }", n => Turns(n, (all, i) => i % 3 != 0 ? all * 10 + i : all)),
+        ("struct Two { a: u32 b: bool } " + Handing + "fn f(n: u32 in 0..=9) -> u32 { var t = Two(a = 1, b = false) for k in 0..n { each(count = k, do = (i) { t.b = not t.b if t.b { t.a = wrap(t.a * 3 + i) } }) } return if t.b then t.a else wrap(t.a + 100) }", n => {
+            var (a, b) = (1L, false);
+            for (var k = 0; k < n; k++) for (var i = 0; i < k; i++) if (b = !b) a = (uint)(a * 3 + i);
+            return b ? a : (uint)(a + 100);
+        }),
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { let v = stack([u32; 1]) var x: u32 in 0..=9 = 0 each(count = n, do = (i) { x = i }) return v[x] }", null),
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { let v = stack([u32; 1]) var x: u32 in 0..=9 = 0 var y: u32 in 0..=9 = 0 each(count = n, do = (i) { x = i y = i }) if x > 0 { return 1 } return v[y] }", null),
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { var many: u32 = 0 each(count = n, do = (i) { many += 1 }) return many }", null),
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { each(count = n, do = (i) { if i == 3 { return } }) return n }", null),
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { let v = stack([u32; 1]) v[0] = 7 let was = v[0] each(count = n, do = (i) { v[0] = wrap(v[0] + i) }) return wrap(was * 100 + v[0]) }", n => 707 + n * (n - 1) / 2),
+        ("fn fill(count: u32 in 0..=9, v: &[u32], do: fn(i: u32)) { for i in 0..count { v[0] = i * 2 else { return } do(i = i) } } fn f(n: u32 in 0..=9) -> u32 { let v = stack([u32; 1]) var all: u32 = 0 v[0] = 5 let first = v[0] fill(count = n, v = v, do = (i) { all = wrap(all + v[0] + first) }) return all }", n => n * (n - 1) + 5 * n),
         // Rows of a constant, as numbers and as text, read cell by cell and a row at a time.
         ("const t: [[u8; 5]; 2] = [\"abcde\", [1, 2, 3, 4, 5]] fn f(n: u32 in 0..=9) -> u32 { return u32(t[n / 5][n % 5]) }", n => n < 5 ? 'a' + n : n - 4),
         ("const t: [[u16; 3]; 3] = [for y in 0..3 { [for x in 0..3 { u16(y * 300 + x) }] }] fn f(n: u32 in 0..=9) -> u32 { let v = t[n / 3][n % 3] else 7 return u32(v) }", n => n < 9 ? n / 3 * 300 + n % 3 : 7),

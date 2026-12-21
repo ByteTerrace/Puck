@@ -411,6 +411,9 @@ public sealed partial class Checker {
                 return true;
             case Ty.View v: return Spell(to.Append(v.Writes ? "&[" : "[").Append(v.Count).Append(']'), v.Element);
             case Ty.Maybe m: return Spell(to.Append('?'), m.Of);
+            case Ty.Behaviour h:
+                to.Append("fn ");
+                return h.Takes.All(x => Spell(to.Append(x.Name).Append(": "), x.Type)) && (h.Gives == Ty.None || Spell(to.Append(" -> "), h.Gives));
             case Ty.Record r:
                 to.Append("struct ").Append(r.Home).Append('.').Append(r.Name).Append(" {");
                 foreach (var m in r.Members) {
