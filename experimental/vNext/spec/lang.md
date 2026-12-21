@@ -586,12 +586,14 @@ the next plan and leaves existing state intact.
 
 ### Ports
 
-`export level = Tide.level` in a world lets other worlds read a state field of
-one of its instances. The module must `export state`. `port sea from tide.level`
-reads it in another world and binds like a seat.
+A world changes only its own state. It sees another world through what that one
+exports, and asks it for the rest. `export` names a state field or a function of an
+instance, and `port` connects it to an input in another world. `puckc run` starts both.
+
+**Read.** `export level = Tide.level` shows a state field. The module must `export state`.
 
 ```puck
-input sea: fixed64?
+input sea: fixed64?                         // port sea from tide.level
 tick {
   let level = sea else { return }
   height = max(level, bed)
@@ -603,7 +605,51 @@ vector, `bool`, enum or a struct of them without an array. It is `none` until th
 other world has run and its export has arrived. Then it holds that world's state
 after its last completed tick, never one of the same instant, and keeps it if the
 other world stops. A slower world gives the same value several times, and a faster
-one skips some. See [what a sample holds](input.md#5-ports).
+one skips some.
+
+**Ask.** `export cast = Tide.cast` lets other worlds ask for a function that takes
+`&State` first and an `asker`. The world that exports it decides. It runs the function
+on its own state, like any other caller.
+
+```puck
+export fn cast(own: &State, crew: asker in 0..4, size: u32) -> u32 {
+  let caught = min(size, own.fish)
+  own.fish = own.fish - caught
+  return caught
+}
+```
+
+`crew` is the number of the asking world. That world cannot choose it and keeps it for
+good. Its range says how many worlds can ask. For a caller in the same world `asker` is
+a plain `u32`. In the asking world, the input has the function as its type.
+
+```puck
+input net: Tide.cast                        // port net from tide.cast
+tick {
+  if let caught = net.answer { hold = sat(hold + caught) }
+  if lowered and net.ask(size = 20) { casts = wrap(casts + 1) }
+}
+```
+
+- `net.ask(...)` takes the other parameters by name. It returns `false` and asks nothing
+  while the last question has no answer. Nothing else is lost or refused.
+- `net.answer` is `none` except in the one tick in which the answer arrives.
+- `net.waits` is true while a question has no answer. `net.question` keeps the last one.
+
+What both worlds can count on:
+
+- A question is decided once, and its answer arrives once. At equal rates it arrives two
+  ticks after the question. Do not count on the number of ticks: another world can be
+  slower, or on another machine.
+- The deciding world takes every question that has arrived, one after another, before
+  its own modules tick. When several worlds ask in the same tick, a draw decides which
+  comes first.
+- A question to a world that is stopped or absent waits until that world runs again. So
+  does a question of a world more than the range of `asker` admits.
+
+A world has one open question for each function. To try both sides in an
+[`example`](#documentation), take `let net = stack(Tide.cast)` and pass `net = &net`.
+See [what crosses between worlds](input.md#5-ports).
 
 `puckc run` plays the worlds of its paths [side by side](../bootstrap/Compiler/README.md#playing-worlds).
 

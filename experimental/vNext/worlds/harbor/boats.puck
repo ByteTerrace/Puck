@@ -1,48 +1,57 @@
-/// Boats that lie on the mud until the tide lifts them.
+/// Boats that lie on the mud until the tide lifts them, and then fish.
 module Boats
 import Tide
 
 input sea: Tide.Water?
+input net: Tide.cast
 
 const count: u32 = 4
 const draught: fixed64 = 0.25          // water that a boat needs under it
+const mesh: u32 = 5                    // fish that one boat's net holds
 
 state {
   height: [fixed64; count] = 0
   afloat: u32 in 0..=count = 0
-  lifted: u32 = 0      // times that a boat has left the mud
+  hold: u32 = 0        // fish aboard
+  casts: u32 = 0
 }
 
 fn mud(boat: u32 in 0..count) -> fixed64 { return boat * 0.5 - 1 }
 
 tick {
+  if let caught = net.answer { hold = sat(hold + caught) }
   let water = sea else { return }      // No tide has reached this world yet.
   var floating: u32 in 0..=count = 0
   for i in 0..count {
     let floor = mud(boat = i)
     let floats = water.level - draught > floor
-    if floats {
-      floating = min(floating + 1, count)
-      if height[i] == floor { lifted = wrap(lifted + 1) }
-    }
+    if floats { floating = min(floating + 1, count) }
     height[i] = if floats then water.level - draught else floor
   }
   afloat = floating
+  // The boats cast together, and not again before the sea has answered.
+  if floating > 0 and net.ask(size = floating * mesh) { casts = wrap(casts + 1) }
 }
 
 example {
   let own = stack(State)
-  tick(own = &own)
-  own.afloat == 0
-  tick(own = &own, sea = Tide.Water(level = 0, flow = 0))
+  let net = stack(Tide.cast)
+  tick(own = &own, sea = Tide.Water(level = 0, flow = 0), net = &net)
   own.afloat == 2
   own.height[0] == -0.25
-  own.height[3] == 0.5
+  net.waits
+
+  // The sea has fewer fish than the net holds.
+  net.waits = false
+  net.answer = 7
+  tick(own = &own, net = &net)
+  own.hold == 7
 }
 
 world boats {
   rate 60
   port sea from tide.water
-  Boats(sea = sea)
+  port net from tide.cast
+  Boats(sea = sea, net = net)
   budget { cpu 64 KiB, gpu 1 MiB }
 }

@@ -133,6 +133,8 @@ public sealed partial class Checker {
                     at = Kept(new Buffer(Room(input.Type)));
                     first.Add(new MemoryWrite(input.Type, at, value));
                 }
+            } else if (input.Type is Ty.Record { Asks: true }) {
+                at = Kept(new Buffer(Room(input.Type)));  // A question is written here, so no other input can share it.
             }
             first.Add(new MemoryWrite(Ty.Ptr, Past(env, 40 + 8 * i), at));
         }
@@ -217,6 +219,10 @@ public sealed partial class Checker {
                     : Bad("T036", value.Span, bound.Type == o ? new($"Expected `&{o.Module}`, but `{inner.Text}` is `{o.Module}`") { Help = $"Write `&` before `{inner.Text}` to pass it by reference." }
                         : new($"Owner input expects `&{o.Module}`") { Help = $"Declare `let {o.Module.ToLowerInvariant()} = stack({o.Module}.State)` and pass `&{o.Module.ToLowerInvariant()}`." },
                         bound.Type == o ? StandAt(value.Span.Start, "&") : Stand(value.Span, "0"));
+            }
+            if (type is Ty.Record { Asks: true } line) {
+                var passed = Coerce(Bind(value, new Ty.Ref(line)), new Ty.Ref(line), value.Span);
+                return passed.Type.IsUnknown ? UnknownValue : Held(passed);
             }
             if (type is Ty.Array many) {
                 var view = new Ty.View(many.Element, false, (uint)many.Count);

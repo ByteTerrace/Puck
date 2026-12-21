@@ -658,7 +658,7 @@ public sealed partial class Checker {
 
     /// <summary>Checks zeroed storage local to the function for <c>stack([T; N])</c> and <c>stack(Struct)</c>. Returns null for untyped byte buffers.</summary>
     Expr? Buffered(Syntax s, Syntax first) {
-        var named = first.Kind is SyntaxKind.Name or SyntaxKind.Select ? TypeNamed(first) as Ty.Record : null;
+        var named = first.Kind is SyntaxKind.Name or SyntaxKind.Select ? TypeNamed(first) as Ty.Record ?? AsksFor(first) : null;
         if (named is null && first.Kind is not (SyntaxKind.ViewType or SyntaxKind.ArrayType)) {
             return null;
         }

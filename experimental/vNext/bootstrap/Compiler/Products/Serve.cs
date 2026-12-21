@@ -141,7 +141,7 @@ public static class Files {
             return Digest.Of(bytes).ToString() == hash ? bytes : throw new Refusal("PKM20", $"Content digest mismatch for '{hash}': actual digest is {Digest.Of(bytes)}; fetch the object again");
         }
         var plan = Plan.Decode(Object(name));
-        var layouts = plan.Blocks.Select(b => b.Layout).Concat(plan.Seats.Select(s => s.Layout)).Concat(plan.Ports.Select(p => p.Layout)).Concat(plan.Exports.Select(e => e.Layout)).Distinct()
+        var layouts = plan.Blocks.Select(b => b.Layout).Concat(plan.Seats.Select(s => s.Layout)).Concat(plan.Ports.Select(p => p.Layout)).Concat(plan.Exports.Select(e => e.Layout)).Concat(plan.Asks.SelectMany(a => new[] { a.Question, a.Answer })).Concat(plan.Answers.SelectMany(a => new[] { a.Question, a.Reply })).Distinct()
             .ToDictionary(d => d, d => LayoutDescriptor.Decode(Object(d.ToString())));
         // Try to recover a name from the binding interface. An implementation can bind by its contract name.
         string? Module(Block b) {

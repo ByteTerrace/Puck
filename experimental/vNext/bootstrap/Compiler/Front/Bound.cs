@@ -246,6 +246,10 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public Syntax Syntax { get; } = syntax;
     public List<Variable> Parameters { get; } = [];
     public Ty Result { get; set; } = Ty.None;
+    /// <summary>Index of the <c>asker</c> parameter, which lets other worlds ask for this function, or null.</summary>
+    public int? Asker { get; set; }
+    /// <summary>Suffixes of the entry that runs an askable function on a question, and of the function that asks.</summary>
+    public const string Asked = Made + "asked", Ask = Made + "ask";
     /// <summary>Proved symbolic upper bound relative to a parameter, if declared.</summary>
     public ResultEnd? End { get; set; }
     /// <summary>Parameter names in declaration order for named calls, or null for <c>positional</c> functions.</summary>

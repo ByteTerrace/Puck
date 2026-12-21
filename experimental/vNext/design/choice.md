@@ -14,4 +14,4 @@ and rejoins by snapshot.
 Only the source can commit or abort a crossing. The destination holds
 its reservation until that decision arrives, even through timeouts, and
 activates before acknowledging.
-Crossings need [events](../spec/input.md#5-ports) because samples can skip ticks.
+Crossings need [questions](../spec/input.md#asking-for-a-function) because samples can skip ticks.

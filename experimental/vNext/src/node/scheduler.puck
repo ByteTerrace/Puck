@@ -24,6 +24,7 @@ import States
 import Texts
 import Views
 import Wholes
+import Xxh3
 
 // Lifecycle states documented in src/node/README.md.
 enum GenerationState { free made running retiring }
@@ -158,7 +159,8 @@ struct Kit {
   program: [u8]    // Migration program from the previous arena; empty when arena shape matches.
   sealed: &[u8]    // Scratch buffer for the sealed input on the switch tick.
   shadows: &[u8]   // World block copy holding previous-tick values (only when the plan uses prev).
-  beside: u64      // Total bytes for layouts, sealed input, and shadows.
+  question: &[u8]  // Holds the question that is being decided, 16-byte aligned as compiled code reads it.
+  beside: u64      // Total bytes for layouts, sealed input, shadows, and question.
 }
 // Per-world views, in scratch memory because state cannot hold them.
 struct Live {
@@ -457,6 +459,18 @@ fn release(host: Host, node: &State, g: &Generation) {
       let layout = claim(&[Layouts.Layout], ports[i].view, 1)
       host.release(object = address(layout[0].text))
     }
+    let asks = k[0].plan.asks
+    for i in 0..length(asks) bound 65535 {
+      if asks[i].view == null { continue }
+      let layout = claim(&[Layouts.Layout], asks[i].view, 1)
+      host.release(object = address(layout[0].text))
+    }
+    let answers = k[0].plan.answers
+    for i in 0..length(answers) bound 65535 {
+      if answers[i].view == null { continue }
+      let layout = claim(&[Layouts.Layout], answers[i].view, 1)
+      host.release(object = address(layout[0].text))
+    }
   }
   if g.bytes != 0 { host.release(object = ptr(g.bytes)) }
   let kit_at = g.kit
@@ -529,6 +543,48 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
     }
     at += Layouts.room(length = length(text))
   }
+  let asks = p.asks
+  for i in 0..length(asks) {
+    let name = Plans.name(p = &p, at = asks[i].answer)
+    let text = product(host = host, name = name) else { return lost(host = host, name = name) }
+    code = opened_layout(at = at, text = text)
+    if code != .none {
+      host.release(object = address(text))
+      return code
+    }
+    let layout = claim(&[Layouts.Layout], at, 1)
+    let question = layout_bytes(host = host, name = Plans.name(p = &p, at = asks[i].question))
+    let good = Plans.dress_ask(
+      p = &p,
+      i = wrap(u32(i)),
+      view = at,
+      question_bytes = question,
+      answer_bytes = layout[0].bytes,
+    )
+    if not good { return .outside }
+    at += Layouts.room(length = length(text))
+  }
+  let answers = p.answers
+  for i in 0..length(answers) {
+    let name = Plans.name(p = &p, at = answers[i].question)
+    let text = product(host = host, name = name) else { return lost(host = host, name = name) }
+    code = opened_layout(at = at, text = text)
+    if code != .none {
+      host.release(object = address(text))
+      return code
+    }
+    let layout = claim(&[Layouts.Layout], at, 1)
+    let answer = layout_bytes(host = host, name = Plans.name(p = &p, at = answers[i].answer))
+    let good = Plans.dress_answer(
+      p = &p,
+      i = wrap(u32(i)),
+      view = at,
+      question_bytes = layout[0].bytes,
+      answer_bytes = answer,
+    )
+    if not good { return .outside }
+    at += Layouts.room(length = length(text))
+  }
   let most = Plans.input_most(p = &p)
   let last = Wholes.align_up(x = most, to = 8) else { return .outside }
   k[0].sealed = claim(&[u8], kit(g = &g) + wrap(plain + more - last), min(most, 4294967295))
@@ -565,7 +621,9 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
   if length(p.previous) != 0 {
     let first_block = &blocks[0] else { return .block }
     k[0].shadows = claim(&[u8], at, u64(first_block.bytes))
+    at += Wholes.align_down(x = u64(first_block.bytes) + 7, to = 8)
   }
+  k[0].question = claim(&[u8], ptr(Wholes.align_down(x = wrap(u64(at) + 15), to = 16)), question_most(p = &p))
 
   // Reuse the active plan's input ring if it fits; otherwise allocate the alternate ring (`spec/budget.md` §3).
   let around = Plans.surroundings(p = &p)
@@ -602,6 +660,22 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
   return .none
 }
 
+// Returns the size of the longest question that the functions of p take.
+fn question_most(p: &Plans.Plan) -> u64 in 0..=4294967295 {
+  var most: u32 = 0
+  let answers = p.answers
+  for i in 0..length(answers) { most = max(most, answers[i].question_bytes) }
+  return u64(most)
+}
+
+// Returns the size of the values of a layout that `gathered` fetched, or the largest u32 if it cannot be opened.
+fn layout_bytes(host: Host, name: [u8]) -> u32 {
+  let text = product(host = host, name = name) else { return 0xffffffff }
+  let bytes = if length(text) >= 16 then load(u32, text[12..]) else 0xffffffff
+  host.release(object = address(text))
+  return bytes
+}
+
 fn kitted(host: Host, node: &State, g: &Generation, count: u64) -> bool {
   g.kit_bytes = 0
   let offset = gap(node = &node, scratched = true, count = count)
@@ -611,39 +685,65 @@ fn kitted(host: Host, node: &State, g: &Generation, count: u64) -> bool {
   return commit(host = host, at = kit(g = &g), count = count)
 }
 
+// Fetches the layout product name, adds the memory that opening it takes to room, and stores the size of its values in
+// bytes.
+fn measured(host: Host, name: [u8], room: &[u64; 1], bytes: &[u32; 1]) -> Refusals.Why {
+  let why = fetched(host = host, name = name)
+  if why != .none { return why }
+  let text = product(host = host, name = name) else { return lost(host = host, name = name) }
+  room[0] = wrap(room[0] + Layouts.room(length = length(text)))
+  bytes[0] = if length(text) >= 16 then load(u32, text[12..]) else 0
+  host.release(object = address(text))
+  return .none
+}
+
 // Fetches every artifact referenced by k.plan and computes k.beside (additional kit bytes).
 fn gathered(host: Host, k: &Kit) -> Refusals.Why {
   let p = &k.plan
-  var more: u64 = 0
+  let more = stack([u64; 1])
+  let bytes = stack([u32; 1])
+  let unopened = stack([u64; 1])
   var input: u64 = 51
   let blocks = p.blocks
   for i in 0..length(blocks) bound 1048576 {
     let name = Plans.name(p = &p, at = blocks[i].layout)
-    let why = fetched(host = host, name = name)
+    let why = measured(host = host, name = name, room = more, bytes = bytes)
     if why != .none { return why }
-    let text = product(host = host, name = name) else { return lost(host = host, name = name) }
-    more = wrap(more + Layouts.room(length = length(text)))
-    host.release(object = address(text))
   }
   let seats = p.seats
   for i in 0..length(seats) bound 65535 {
     let name = Plans.name(p = &p, at = seats[i].layout)
-    let why = fetched(host = host, name = name)
+    let why = measured(host = host, name = name, room = more, bytes = bytes)
     if why != .none { return why }
-    let text = product(host = host, name = name) else { return lost(host = host, name = name) }
-    more = wrap(more + Layouts.room(length = length(text)))
-    if length(text) >= 16 { input = input + 4 + u64(load(u32, text[12..])) }
-    host.release(object = address(text))
+    input = input + 4 + u64(bytes[0])
   }
   let ports = p.ports
   for i in 0..length(ports) bound 65535 {
     let name = Plans.name(p = &p, at = ports[i].layout)
-    let why = fetched(host = host, name = name)
+    let why = measured(host = host, name = name, room = more, bytes = bytes)
     if why != .none { return why }
-    let text = product(host = host, name = name) else { return lost(host = host, name = name) }
-    more = wrap(more + Layouts.room(length = length(text)))
     input = input + 48 + u64(ports[i].bytes)
-    host.release(object = address(text))
+  }
+  // Of each question and answer, the world opens the layout of the one that its input brings.
+  let asks = p.asks
+  for i in 0..length(asks) bound 65535 {
+    let question = Plans.name(p = &p, at = asks[i].question)
+    let answer = Plans.name(p = &p, at = asks[i].answer)
+    var why = measured(host = host, name = question, room = unopened, bytes = bytes)
+    if why == .none { why = measured(host = host, name = answer, room = more, bytes = bytes) }
+    if why != .none { return why }
+    input = input + 48 + u64(bytes[0])
+  }
+  let answers = p.answers
+  var longest: u32 = 0
+  for i in 0..length(answers) bound 65535 {
+    let question = Plans.name(p = &p, at = answers[i].question)
+    let answer = Plans.name(p = &p, at = answers[i].answer)
+    var why = measured(host = host, name = answer, room = unopened, bytes = bytes)
+    if why == .none { why = measured(host = host, name = question, room = more, bytes = bytes) }
+    if why != .none { return why }
+    longest = max(longest, bytes[0])
+    input = sat(input + sat((46 + u64(bytes[0])) * u64(answers[i].worlds)))
   }
   let codes = p.codes
   for i in 0..length(codes) bound 1048576 {
@@ -652,10 +752,11 @@ fn gathered(host: Host, k: &Kit) -> Refusals.Why {
   }
   if length(p.previous) != 0 {
     let world = &blocks[0] else { return .block }
-    more = wrap(more + Wholes.align_down(x = u64(world.bytes) + 7, to = 8))
+    more[0] = wrap(more[0] + Wholes.align_down(x = u64(world.bytes) + 7, to = 8))
   }
+  more[0] = wrap(more[0] + u64(longest) + 16)      // The question buffer and its alignment.
   let last = Wholes.align_up(x = input, to = 8) else { return .outside }
-  k.beside = wrap(more + last)
+  k.beside = wrap(more[0] + last)
   return .none
 }
 
@@ -692,6 +793,11 @@ fn mapped(host: Host, g: &Generation, p: &Plans.Plan) -> Refusals.Why {
       block.carry = host.export(handle = g.mapped, block = at, ordinal = block.migrate)
       if block.carry == null { return .exports }
     }
+  }
+  let answers = p.answers
+  for i in 0..length(answers) {
+    answers[i].call = host.export(handle = g.mapped, block = answers[i].block, ordinal = answers[i].ordinal)
+    if answers[i].call == null { return .exports }
   }
   let program = Plans.program(p = &p, origin = nothing[..]) else { return .none }
   let r = stack(Reader.Cursor)
@@ -740,7 +846,7 @@ fn chain_next(w: &World, g: &Generation, t: u64, input: [u8]) {
   Sha256.finish(h = &h, out = w.chain)
 }
 
-// Routes and samples of sampled ports (`spec/input.md` §5).
+// Routes, samples, questions and answers between the worlds of this node (`spec/input.md` §5).
 
 // Returns the record that w exports as key with this layout digest, as w's last completed tick left it. Returns none
 // before w's first tick or without such an export.
@@ -770,6 +876,42 @@ fn sender_of(node: &State, p: &Plans.Plan, port: &Plans.Port) -> u32 in 0..world
   return none
 }
 
+// Returns the index of the world that ask is bound to by its source, or none: the first world of that family, if its plan
+// answers for the function with the ask's layouts.
+fn decider_of(node: &State, p: &Plans.Plan, ask: &Plans.Ask) -> u32 in 0..worlds_most? {
+  let r = stack(Texts.Cursor)
+  r.rest = Plans.text(p = &p, at = ask.source)
+  let family = Texts.until(r = &r, stop = '.') else { return none }
+  for i in 0..worlds_most {
+    let w = &node.worlds[i]
+    if w.state == .none or not Views.equal(a = Identities.family(of = &w.identity), b = family) { continue }
+    let _ = answer_of(w = &w, p = &p, ask = &ask) else { return none }
+    return i
+  }
+  return none
+}
+
+// Returns the index of the function in w's plan that ask asks for, or none.
+fn answer_of(w: &World, p: &Plans.Plan, ask: &Plans.Ask) -> u32? {
+  if w.state != .active and w.state != .dormant { return none }
+  let r = stack(Texts.Cursor)
+  r.rest = Plans.text(p = &p, at = ask.source)
+  let _ = Texts.until(r = &r, stop = '.') else { return none }
+  let k = claim(&[Kit], kit(g = &w.generations[w.current]), 1)
+  return Plans.answered(
+    p = &k[0].plan,
+    key = r.rest,
+    question = Plans.name(p = &p, at = ask.question),
+    answer = Plans.name(p = &p, at = ask.answer),
+  )
+}
+
+// Returns the record of ask in state after the id of its world, or an empty view.
+fn record_of(ask: &Plans.Ask, state: [u8]) -> [u8] {
+  let record = state[u64(ask.offset) + Plans.record_at..] else { return "" }
+  return record
+}
+
 // Writes the count of a list over the two bytes reserved for it at offset at.
 fn put_count(line: &Texts.Writer, at: u64, count: u16) {
   let place = line.to[at..] else { return }
@@ -793,6 +935,18 @@ fn put_routes(line: &Texts.Writer, node: &State, p: &Plans.Plan, state: [u8]) {
     count = wrap(count + 1)
     Texts.put_low(w = &line, value = i, count = 2)
     Texts.put(w = &line, text = node.worlds[from].id)
+  }
+  let asks = p.asks
+  for i in 0..length(asks) bound 65535 {
+    let to = decider_of(node = &node, p = &p, ask = &asks[i]) else { continue }
+    if length(state) != 0 {
+      let rest = state[asks[i].offset..] else { return }
+      let held = rest[0..32] else { return }
+      if Views.equal(a = held, b = node.worlds[to].id) { continue }
+    }
+    count = wrap(count + 1)
+    Texts.put_low(w = &line, value = length(ports) + i, count = 2)
+    Texts.put(w = &line, text = node.worlds[to].id)
   }
   put_count(line = &line, at = before, count = count)
 }
@@ -824,6 +978,127 @@ fn put_samples(line: &Texts.Writer, node: &State, p: &Plans.Plan, state: [u8]) {
   put_count(line = &line, at = before, count = count)
 }
 
+// Returns the number of the ask in x's plan that waits for answer i of w and has a new question, or none. row holds the
+// number that w decided last for x.
+fn new_question(x: &World, w: &World, i: u32, decided: u64) -> u32? {
+  if x.state != .active and x.state != .dormant { return none }
+  let g = &x.generations[x.current]
+  let p = &claim(&[Kit], kit(g = &g), 1)[0].plan
+  let state = arena(g = &g)
+  let asks = p.asks
+  for k in 0..length(asks) bound 65535 {
+    let bound_to = state[asks[k].offset..] else { return none }
+    let id = bound_to[0..32] else { return none }
+    let record = record_of(ask = &asks[k], state = state)
+    if not Views.equal(a = id, b = w.id) or length(record) < 9 { continue }
+    if record[Plans.waits_at] == 0 or load(u64, record) <= decided { continue }
+    let to = answer_of(w = &w, p = &p, ask = &asks[k]) else { continue }
+    if to == i { return wrap(u32(k)) }
+  }
+  return none
+}
+
+// Draws the place of world id among those whose questions tick t decides. Every tick draws anew, so that no world
+// always comes first.
+fn lot(id: [u8; 32], t: u64) -> u64 {
+  let text = stack([u8; 40])
+  let drawn = stack([u8; 16])
+  Views.copy(to = text, from = id)
+  store(u64, text[32..], t)
+  Xxh3.hash(data = text, out = drawn)
+  return load(u64, drawn)
+}
+
+// Appends the questions that wait for w's functions, in the order that lot draws for tick t. A world without a row waits
+// while none is free. A plan that is not running yet has an empty state and no rows, so all wait for the next tick.
+fn put_questions(line: &Texts.Writer, node: &State, w: &World, p: &Plans.Plan, state: [u8], t: u64) {
+  let before = line.used
+  Texts.put_low(w = &line, value = 0, count = 2)
+  if length(state) == 0 { return }
+  var count: u16 = 0
+  let answers = p.answers
+  for i in 0..length(answers) bound 65535 {
+    let one = &answers[i]
+    var taken: u32 = 0      // A bit for each world of the node whose turn is over.
+    var free = Plans.free_row(answer = &one, state = state) else one.worlds
+    for round in 0..worlds_most {
+      var first: u32 in 0..=worlds_most = worlds_most
+      var least = never
+      for k in 0..worlds_most {
+        if (taken >> k) & 1 != 0 { continue }
+        let drawn = lot(id = node.worlds[k].id, t = t)
+        if first == worlds_most or drawn < least {
+          first = k
+          least = drawn
+        }
+      }
+      if first == worlds_most { break }
+      taken = taken | (1 << first)
+      let x = &node.worlds[min(first, worlds_most - 1)]
+      var decided: u64 = 0
+      let row = Plans.row_of(answer = &one, state = state, world = x.id) else one.worlds
+      if row < one.worlds {
+        let rest = state[Plans.row_at(answer = &one, row = row)..] else { continue }
+        let head = rest[0..Plans.row_head] else { continue }
+        decided = load(u64, head[Plans.decided_at..])
+      } else if free >= one.worlds {
+        continue
+      }
+      let ask = new_question(x = &x, w = &w, i = wrap(u32(i)), decided = decided) else { continue }
+      if row >= one.worlds { free = sat(free + 1) }
+      let g = &x.generations[x.current]
+      let from = &claim(&[Kit], kit(g = &g), 1)[0].plan.asks[ask] else { continue }
+      let record = record_of(ask = &from, state = arena(g = &g))
+      let rest = record[from.question_at..] else { continue }
+      let question = rest[0..one.question_bytes] else { continue }
+      if length(record) < 9 { continue }
+      count = wrap(count + 1)
+      Texts.put_low(w = &line, value = i, count = 2)
+      Texts.put(w = &line, text = x.id)
+      Texts.put_low(w = &line, value = load(u64, record), count = 8)
+      Texts.put_low(w = &line, value = length(question), count = 4)
+      Texts.put(w = &line, text = question)
+    }
+  }
+  put_count(line = &line, at = before, count = count)
+}
+
+// Appends the answers to w's open questions that their worlds have decided. An empty state, of a plan that is not
+// running yet, has no questions.
+fn put_answers(line: &Texts.Writer, node: &State, w: &World, p: &Plans.Plan, state: [u8]) {
+  let before = line.used
+  Texts.put_low(w = &line, value = 0, count = 2)
+  if length(state) == 0 { return }
+  var count: u16 = 0
+  let asks = p.asks
+  for i in 0..length(asks) bound 65535 {
+    let rest = state[asks[i].offset..] else { return }
+    let id = rest[0..32] else { return }
+    let record = record_of(ask = &asks[i], state = state)
+    if length(record) < 9 or record[Plans.waits_at] == 0 { continue }
+    let number = load(u64, record)
+    for k in 0..worlds_most {
+      let to = &node.worlds[k]
+      if to.state == .none or not Views.equal(a = to.id, b = id) { continue }
+      let index = answer_of(w = &to, p = &p, ask = &asks[i]) else { continue }
+      let g = &to.generations[to.current]
+      let one = &claim(&[Kit], kit(g = &g), 1)[0].plan.answers[index] else { continue }
+      let row = Plans.row_of(answer = &one, state = arena(g = &g), world = w.id) else { continue }
+      let decided = arena(g = &g)[Plans.row_at(answer = &one, row = row)..] else { continue }
+      let head = decided[0..Plans.row_head] else { continue }
+      if load(u64, head[Plans.decided_at..]) != number { continue }
+      let from = decided[one.answer_at..] else { continue }
+      let answer = from[0..one.answer_bytes] else { continue }
+      count = wrap(count + 1)
+      Texts.put_low(w = &line, value = i, count = 2)
+      Texts.put_low(w = &line, value = number, count = 8)
+      Texts.put_low(w = &line, value = length(answer), count = 4)
+      Texts.put(w = &line, text = answer)
+    }
+  }
+  put_count(line = &line, at = before, count = count)
+}
+
 // Tick execution on the tick thread (`spec/plan.md` §4).
 
 // Seals tick t's input (from the recording, or from devices and the ports' worlds) and an optional switch digest into
@@ -847,7 +1122,8 @@ fn seal(node: &State, w: &World, g: &Generation, out: &[u8], t: u64, switched: b
     put_routes(line = &line, node = &node, p = &p, state = state)
     Devices.commands(w = &line, state = &Devices.Connected(address(node.pads)), p = &p)
     put_samples(line = &line, node = &node, p = &p, state = state)
-    Inputs.finish(w = &line)
+    put_questions(line = &line, node = &node, w = &w, p = &p, state = state, t = t)
+    put_answers(line = &line, node = &node, w = &w, p = &p, state = state)
   }
   let input = Texts.written(w = &line) else { return "" }
   if Inputs.check(input = input, t = t, p = &k[0].plan) != .none { return "" }
@@ -938,6 +1214,8 @@ fn compute(w: &World, g: &Generation, t: u64, input: [u8], applied: bool, flags:
   }
   if length(p.previous) != 0 { Views.copy(to = state, from = k[0].shadows) }
   if applied { Inputs.apply(input = input, p = &p, arena = state) } else { Inputs.neutral(p = &p, arena = state) }
+  Plans.start(p = &p, t = t)
+  if applied { Inputs.decide(input = input, p = &p, arena = state, room = k[0].question) }
   Plans.advance(p = &p, t = t)
   hash_state(w = &w, g = &g, t = t, out = w.hash)
   chain_next(w = &w, g = &g, t = t, input = input)

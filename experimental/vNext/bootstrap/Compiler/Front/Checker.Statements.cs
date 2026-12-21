@@ -1737,8 +1737,10 @@ public sealed partial class Checker {
                 flow.Dead = true;
                 return new Do(bound);
             }
+            var asks = bound is Invoke { Callee: Callee.Local { Function.Name: var called } } && called.EndsWith(FunctionSymbol.Ask, StringComparison.Ordinal);
             Error("T022", call.Span, new($"Unused return value of type `{answer}` from `{call.Nodes[0].Text}`") {
-                Help = "Use the value, or discard it explicitly with `let _ = ...`.",
+                Note = asks ? "It is `false` if the last question has no answer yet. Then nothing was asked." : null,
+                Help = asks ? "Test the value, or write `let _ = ...` if the question may be left out." : "Use the value, or discard it explicitly with `let _ = ...`.",
             }, new Edit(Span.At(call.Span.Start), "let _ = ", Trust: Trust.Fix));
         }
         if (bound is Invoke or AtomicUpdate or Sequence { Then: Invoke }) {
