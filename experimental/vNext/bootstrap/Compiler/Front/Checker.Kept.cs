@@ -50,6 +50,8 @@ internal sealed class KeptBody {
         public sealed record Imported(ExternalSymbol Symbol) : Deed;
         /// <summary>Asked for one version of a generic function of this module.</summary>
         public sealed record Versioned(string Generic, Choice Choice) : Deed;
+        /// <summary>Asked for the function that writes a question to another world into an input.</summary>
+        public sealed record Questioned(string Home, string Function) : Deed;
         /// <summary>Asked for the function that fills a buffer with a module's first state.</summary>
         public sealed record Begun(string Of, bool Begins) : Deed;
         /// <summary>Made the copy of a call that a <c>usual</c> block prices.</summary>
@@ -136,6 +138,7 @@ public sealed partial class Checker {
                 case KeptBody.Deed.Tabled x: Lay(x.Name, x.Element, x.From); break;
                 case KeptBody.Deed.Imported x: Use(Own(x.Symbol)); break;
                 case KeptBody.Deed.Versioned x: Checked(generics[x.Generic]); Version(generics[x.Generic], x.Choice); break;
+                case KeptBody.Deed.Questioned x: Asking(doors.To(x.Home)!.Asks(x.Function)!); break;
                 case KeptBody.Deed.Begun x: Begun(x.Of, StartOf(x.Of)!.Value, x.Begins); break;
                 case KeptBody.Deed.Drew x: drawnBy.TryAdd(module.Sources.First(s => s.Name == x.Source), (x.Counted, Moved(x.At))); break;
                 case KeptBody.Deed.Copied { Copy: var c }: {
@@ -156,7 +159,8 @@ public sealed partial class Checker {
         f.Calls.AddRange(kept.Calls.Select(c => (Named(c.Callee), Moved(c.At))));
         f.OutsideCalls.AddRange(kept.OutsideCalls.Select(c => (Own(c.Callee), Moved(c.At))));
 
-        FunctionSymbol Named(string name) => functions.GetValueOrDefault(name) ?? (name == "tick" ? module.Tick : name == "begin" ? module.Begin : null) ?? module.Functions.First(g => g.Name == name);
+        FunctionSymbol Named(string name) => functions.GetValueOrDefault(name) ?? (name == "tick" ? module.Tick : name == "begin" ? module.Begin : null) ?? module.Functions.FirstOrDefault(g => g.Name == name)
+            ?? throw new InvalidOperationException($"`{f.Name}` of `{module.Name}` was kept with a call of `{name}`, which is not there");
         // A foreign function of this module holds the place of its declaration.
         ExternalSymbol Own(ExternalSymbol e) => externals.GetValueOrDefault(e.Name) ?? e;
     }
