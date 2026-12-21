@@ -171,6 +171,8 @@ public abstract record Ty {
     /// <summary>Result structs for <c>add_carry</c> and <c>sub_borrow</c> (<c>spec/lang.md §4</c>).</summary>
     public static readonly Record AddCarry = new("AddCarry", [("sum", U64), ("carry", Bool)]);
     public static readonly Record SubBorrow = new("SubBorrow", [("difference", U64), ("borrow", Bool)]);
+    /// <summary>What holds an integer past 128 bits: the words of the widest formula, low word first. No source names it.</summary>
+    internal static readonly Record Limbs = new("Limbs", [.. Enumerable.Range(0, Formula.MostBits / 64).Select(i => ($"word{i}", (Ty)U64))]);
 
     /// <summary>Gets the PIR type for primitives, vectors, and addresses, or null for enums and aggregates.</summary>
     public PType? Pir => this is Plain p ? p.Type : this == Host || this is Ref or Owner ? PType.Ptr : null;

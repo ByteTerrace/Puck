@@ -149,6 +149,9 @@ sealed partial class Checker {
 /// </summary>
 public static class Plants {
     public const string DrawnAsWritten = "drawn as written", RedrawAsCase = "redraw as a case", Blended = "blended";
+    /// <summary>Ranges that claim too little (front/ranges-hold): a widened range left in steps of its unit, a guard `<` that takes off one too many, a rounded
+    /// range whose greatest end is rounded down, a polynomial's bound without its last coefficient, and a loop's gain without its last turn.</summary>
+    public const string InSteps = "in steps", GuardShort = "guard short", RoundedDown = "rounded down", CoefficientShort = "coefficient short", TurnShort = "turn short";
     static readonly AsyncLocal<string?> now = new();
     public static string? Now { get => now.Value; set => now.Value = value; }
     public static bool Has(string plant) => Now == plant;

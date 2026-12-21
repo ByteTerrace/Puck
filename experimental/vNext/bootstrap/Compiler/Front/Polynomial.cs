@@ -23,18 +23,18 @@ sealed class Polynomial(IReadOnlySet<Formula> open) {
     /// <summary>The leading min and max sites that may be expanded; one past these is bounded as a variable only, folded or not.</summary>
     const int MostSites = 4;
 
-    readonly record struct Name(Formula Of, Range Range, bool Folded);
+    readonly record struct Name(Formula Of, StepRange Bounds, bool Folded);
     readonly List<Name> names = [];
     // Monomial coefficients keyed by packed 4-bit exponents (one nibble per variable).
     Dictionary<ulong, BigInteger> terms = [];
 
     /// <summary>Returns Bernstein bounds in exact steps, or null for no repeated variable, an empty range or an expansion beyond limits.</summary>
-    public static Range? Bound(Formula f, int pieces) {
+    public static StepRange? Bound(Formula f, int pieces) {
         // Sites are counted by the formula as written, so that the same sites lead whether or not the ranges fold them.
         var sites = new List<(Formula At, bool Folded)>();
         Sites(f, sites);
         var folded = sites.Take(MostSites).Where(s => s.Folded).Select(s => s.At).ToArray();
-        Range? bound = null;
+        StepRange? bound = null;
         for (var choice = 0; choice < 1 << folded.Length; choice++) {
             var open = new HashSet<Formula>(folded.Where((_, i) => (choice >> i & 1) != 0), ReferenceEqualityComparer.Instance);
             if (new Polynomial(open).Bounded(f, pieces) is { } some) {
@@ -73,16 +73,16 @@ sealed class Polynomial(IReadOnlySet<Formula> open) {
     /// <summary>The part of a min or max with a number that is not the number.</summary>
     static Formula Operand(Formula written) => written.A.Constant ? written.B : written.A;
 
-    Range? Bounded(Formula f, int pieces) {
+    StepRange? Bounded(Formula f, int pieces) {
         if (Expand(f) is not { } terms || !repeated) {
             return null;
         }
         this.terms = terms;
         var degrees = Enumerable.Range(0, names.Count).Select(i => terms.Keys.Select(k => Power(k, i)).DefaultIfEmpty().Max()).ToArray();
-        if (degrees.Aggregate(1L, (n, d) => Math.Min(n * (d + 1), MostCoefficients + 1)) > MostCoefficients || names.Any(n => n.Range.IsEmpty)) {
+        if (degrees.Aggregate(1L, (n, d) => Math.Min(n * (d + 1), MostCoefficients + 1)) > MostCoefficients || names.Any(n => n.Bounds.IsEmpty)) {
             return null;
         }
-        var ranges = names.Select(n => n.Range).ToArray();
+        var ranges = names.Select(n => n.Bounds).ToArray();
         if (ranges.Length != 1) {
             return Over(degrees, ranges);
         }
@@ -104,7 +104,7 @@ sealed class Polynomial(IReadOnlySet<Formula> open) {
             : Formula.Reads(of) is { } one && Formula.Reads(n.Of) is { } other ? one == other : n.Of.SameValue(of)));
         if (at >= 0) {
             repeated = true;
-            names[at] = names[at] with { Range = names[at].Range.Join(of.Bounds) };
+            names[at] = names[at] with { Bounds = names[at].Bounds.Join(of.Bounds) };
             return at;
         }
         names.Add(new(of, of.Bounds, folded));
@@ -154,7 +154,7 @@ sealed class Polynomial(IReadOnlySet<Formula> open) {
     }
 
     /// <summary>Computes the integer-step range over <paramref name="ranges"/> using Bernstein coefficients.</summary>
-    Range Over(int[] degrees, Range[] ranges) {
+    StepRange Over(int[] degrees, StepRange[] ranges) {
         var all = new BigInteger[degrees.Aggregate(1, (n, d) => n * (d + 1))];
         foreach (var (term, factor) in terms) {
             var at = 0;
@@ -194,7 +194,7 @@ sealed class Polynomial(IReadOnlySet<Formula> open) {
             scale *= common;
         }
         // The polynomial evaluates to exact integer steps, so non-integer bounds round inward.
-        var (least, most) = (all.Min(), all.Max());
+        var (least, most) = (all.Min(), Plants.Has(Plants.CoefficientShort) ? all.SkipLast(1).Max() : all.Max());
         return new(-Floor(-least), Floor(most));
 
         BigInteger Floor(BigInteger x) => BigInteger.DivRem(x, scale, out var rest) - (rest.Sign < 0 ? 1 : 0);
