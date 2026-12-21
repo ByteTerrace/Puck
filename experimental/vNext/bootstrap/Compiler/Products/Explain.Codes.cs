@@ -299,7 +299,7 @@ public static partial class Explain {
               return count
             }
             """),
-        new("E005", "A shader reads state only through `shown`, and only a `tick` draws from a random stream with `next`.",
+        new("E005", "A shader reads state only through `shown`, and only `begin` and `tick` can draw random numbers.",
             """
             module Paint
             state { height: fixed64 = 0 }
@@ -633,7 +633,7 @@ public static partial class Explain {
             module Lift
             fn up(height: fixed64) -> fixed64 { return height + 1 }
             """),
-        new("N002", "A name is declared twice in one scope; a module's private functions share that scope with its locals and parameters.",
+        new("N002", "A name is declared twice in one scope. A function and a local value or parameter may share a name: before `(` it is the function, elsewhere the value.",
             """
             module Lift
             state {
@@ -646,6 +646,11 @@ public static partial class Explain {
             state {
               height: fixed64 = 0
               offset: fixed64 = 1
+            }
+            fn half(x: fixed64) -> fixed64 { return x / 2 }
+            tick {
+              let half = half(x = offset)
+              height = half
             }
             """),
         new("N003", "A module has at most one of each block: `state`, `begin`, `tick`, `migrate`, and one of each setting in a world.",
@@ -1014,6 +1019,27 @@ public static partial class Explain {
               let n = clamp(x, -10, 10)
             }
             """),
+        new("R019", "Two draws at one index of a source give the same word, so each draw needs indices of its own.",
+            """
+            module Dice
+            random luck
+            state { total: u32 = 0 }
+            tick {
+              for k in 0..2 {
+                total = wrap(total + draw(luck, k) + draw(luck, k + 1))
+              }
+            }
+            """,
+            """
+            module Dice
+            random luck
+            state { total: u32 = 0 }
+            tick {
+              for k in 0..2 {
+                total = wrap(total + draw(luck, 2 * k) + draw(luck, 2 * k + 1))
+              }
+            }
+            """),
         new("S001", "The parser expected one token and found another.",
             """
             module Lift
@@ -1199,7 +1225,7 @@ public static partial class Explain {
             module Pairs
             struct Pair { a: i32 }
             """),
-        new("T011", "An array or a random stream is passed and returned by reference, never copied by value.",
+        new("T011", "Pass an array or a struct containing one by reference.",
             """
             module Desk
             struct Seat { name: [u8; 4] score: i64 }
@@ -1223,14 +1249,14 @@ public static partial class Explain {
               fn pointer(x: u32) -> u32
             }
             """),
-        new("T014", "A type name is not declared, imported or built in, or names a type that stands only in its own place, such as `stream`.",
+        new("T014", "Write an array type as `[T; N]`, with the element type first.",
             """
             module Dice
-            fn roll(s: stream) -> u32 { return 0 }
+            state { rolls: array }
             """,
             """
             module Dice
-            fn roll(seed: u32) -> u32 { return seed }
+            state { rolls: [u32; 6] }
             """),
         new("T015", "A constant is a number, a vector, `bool`, an enum, a struct of them or a table of them.",
             """
@@ -1525,6 +1551,24 @@ public static partial class Explain {
             export fn g() -> u32 {
               let x: u32 = same(a = 5)
               return x
+            }
+            """),
+        new("T042", "A module draws from a source either by count, with `next`, or by index, with `draw`; a timeless source only by index.",
+            """
+            module Dice
+            random luck
+            state { total: u32 = 0 }
+            tick {
+              total = wrap(next(luck) + draw(luck, 7))
+            }
+            """,
+            """
+            module Dice
+            random luck
+            random fate
+            state { total: u32 = 0 }
+            tick {
+              total = wrap(next(luck) + draw(fate, 7))
             }
             """),
         new("W001", "A world or node states its tick rate with `rate`.",

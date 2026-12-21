@@ -37,6 +37,7 @@ sealed partial class Flow {
     public void Learn(Term a, BigInteger k, Term b) {
         if (a != b && !(a.Root == b.Root && (a.Leaf < 0 || b.Leaf < 0))) {
             facts[(a, b)] = facts.TryGetValue((a, b), out var known) ? BigInteger.Max(known, k) : k;
+            Told = new();
         }
     }
 

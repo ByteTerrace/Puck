@@ -49,7 +49,7 @@ public static class PlayedLaws {
         }
         using (var run = new Run(screen, store)) {
             run.Next($": resumes after tick {tick} ");
-            Thread.Sleep(500);
+            run.Until(() => screen.Look()?.Shape is not null, "the resumed window shows the shape");
             Shows(screen.Look(), x, y, $"resumed after tick {tick}");
             var end = run.Ends(screen);
             Assert.True(end > tick, $"resumed run did not advance past saved tick {tick} (ended at {end})");

@@ -718,7 +718,7 @@ public sealed partial class Emitter {
         // Copies, calls, returns and parameters stage through what the allocator left free (Allocator.Result.Free), the forms below through
         // their temps (Fresh); the rest still use Scratch.
         return o.Code is Code.Label or Code.Jump or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call or Code.Carry or Code.MultiplyWide
-            or Code.Accumulate or Code.Load or Code.Store or Code.Update or Code.Address || Plain(o) || Compares(o) || Counted(o) || Summed(o) ? d : d with { Clobbered = d.Clobbered | Scratch };
+            or Code.Accumulate or Code.Load or Code.Store or Code.Update or Code.Address || Plain(o) || Compares(o) || Counted(o) || Summed(o) || Narrowed(o) ? d : d with { Clobbered = d.Clobbered | Scratch };
     }
 
     /// <summary>Integer comparisons and branches on them that <see cref="Compared"/> emits with temps (<see cref="Comparison"/>).</summary>
@@ -849,6 +849,22 @@ public sealed partial class Emitter {
             Inputs: Addressed(o), Outputs: 3UL);
     }
 
+    /// <summary>A two-word value narrowed to one word, which <see cref="Convert"/> writes with temps (<see cref="Narrowing"/>).</summary>
+    static bool Narrowed(Operation o) => o.Code == Code.Convert && Selector.Wide(o.From) && o.Kind != Kind.Float32 && !Selector.Wide(o.Kind)
+        && o.ConvertOp is ConvertOp.Floor or ConvertOp.Wrap or ConvertOp.Narrow;
+
+    /// <summary>
+    /// What a two-word value narrowed to one takes: the result in a register; a temp for the test of the words cut off, which also holds the
+    /// bound past them; shifted, the high word in a register (or a temp for one that is no value) kept apart from the result, which is written
+    /// before it is read; unshifted, a temp for a high word that is no value where only a register will do. No word is a memory operand (Joins).
+    /// </summary>
+    static Demand Narrowing(Operation o) {
+        var high = o.Uses[1];
+        return o.Uses is [_, _, { IsConstant: true }, ..]
+            ? new(Temps: high.IsRegister ? 1 : 2, Late: [2UL], Inputs: high.IsRegister ? 2UL : 0, Outputs: 1UL)
+            : new(Temps: Staged(high) ? 2 : 1, Outputs: 1UL);
+    }
+
     static bool Staged(Operand u) => u.IsConstant ? !Small(u.Constant) : !u.IsRegister && !u.IsMemory;
 
     /// <summary>The integer unary operations <see cref="Unary"/> emits with temps (<see cref="Unaried"/>).</summary>
@@ -929,6 +945,9 @@ public sealed partial class Emitter {
         }
         if (Summed(o)) {
             return Summing(o);
+        }
+        if (Narrowed(o)) {
+            return Narrowing(o);
         }
         switch (o.Code) {
             case Code.Load or Code.Address: return new(Temps: AddressTemps(o), Inputs: Addressed(o), Outputs: 1UL);
@@ -2195,29 +2214,29 @@ public sealed partial class Emitter {
         var d = o.ConvertOp is ConvertOp.Floor or ConvertOp.Wrap or ConvertOp.Narrow ? Target(o.Defines[0], Rax) : Rax;
         if (Selector.Wide(from)) {
             // An unshifted pair fits i64 if the high word sign-extends the low word. Handle overflow in a cold block.
-            var (high, over, back) = (o.Uses[1], a.NewLabel(), a.NewLabel());
+            // The test's temp holds the bound in the cold block too (Emitter.Narrowing); shifted, the high word is apart from d.
+            var (high, over, back, t) = (o.Uses[1], a.NewLabel(), a.NewLabel(), Fresh(R11));
             if (o.Uses is [_, _, { IsConstant: true, Constant: var cut }, ..]) {
                 // After shifting, the discarded high bits must all equal the retained sign bit (high >> (cut - 1) is 0 or -1).
                 var (up, stay) = (Read(high, R10), 64 - (int)cut);
-                d = d == up ? Rax : d;
                 Into(d, x);
                 a.Shifted(Shift.Right, d, (int)cut);
-                a.Move(R11, up);
-                a.Shifted(Shift.ArithmeticRight, R11, 63 - stay);
-                a.Arith(Alu.Add, R11, 1);
-                a.Arith(Alu.Cmp, R11, 1);
+                a.Move(t, up);
+                a.Shifted(Shift.ArithmeticRight, t, 63 - stay);
+                a.Arith(Alu.Add, t, 1);
+                a.Arith(Alu.Cmp, t, 1);
                 a.Jump(Cc.Above, over);
                 if (stay <= 3) {
                     a.Address(d, new Mem(d, 0, up, (byte)(1 << stay)));
                 } else {
-                    a.Move(R11, up);
-                    a.Shifted(Shift.Left, R11, stay);
-                    a.Arith(Alu.Or, d, R11);
+                    a.Move(t, up);
+                    a.Shifted(Shift.Left, t, stay);
+                    a.Arith(Alu.Or, d, t);
                 }
             } else {
-                Into(R11, x);
-                a.Shifted(Shift.ArithmeticRight, R11, 63);
-                With(Alu.Cmp, R11, high, R10);
+                Into(t, x);
+                a.Shifted(Shift.ArithmeticRight, t, 63);
+                With(Alu.Cmp, t, high, R10);
                 a.Jump(Cc.NotEqual, over);
                 Into(d, x);
             }
@@ -2226,8 +2245,8 @@ public sealed partial class Emitter {
                 a.Bind(over);
                 Into(d, high);
                 a.Shifted(Shift.ArithmeticRight, d, 63);
-                a.Move(R10, long.MaxValue);
-                a.Arith(Alu.Xor, d, R10);
+                a.Move(t, long.MaxValue);
+                a.Arith(Alu.Xor, d, t);
                 a.Jump(back);
             });
             Write(o.Defines[0], d);
