@@ -1,7 +1,7 @@
 namespace Puck.Compiler.X64;
 
 /// <summary>
-/// The processors code is made for, beyond what ISA 1 requires (<c>spec/abi.md</c> §1). The low end (Zen 1 and 2) runs <c>pdep</c> and <c>pext</c>
-/// in microcode, so a deposit or extract under a constant mask becomes plain operations (<see cref="Deposits"/>). The upper end runs them in a cycle.
+/// Processor tiers beyond ISA 1 (<c>spec/abi.md</c> §1). The baseline target (Zen 1 and Zen 2) runs <c>pdep</c> and <c>pext</c>
+/// in microcode, so constant-mask deposits and extracts lower to plain operations (<see cref="Deposits"/>). The upper target (Zen 4) executes them in one cycle.
 /// </summary>
 public enum Tier { Low, Upper }
