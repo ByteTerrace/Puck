@@ -1961,6 +1961,9 @@ public sealed partial class Checker {
 
     /// <summary>Converts an integer expression to <paramref name="type"/>, which is proved to hold its range.</summary>
     static Expr In(Expr e, Ty type) => e.Type == type ? e : e is Literal ? Constant(type, e.Range.Low)
+        // Arithmetic on less than 32 bits is done in the wider type at once: its operands fill a register already, and nothing is cut afterwards.
+        : e is Operate { Op: Arith.Add or Arith.Sub or Arith.Mul, Mode: Mode.Proved, Exact: null, Type: Ty.Plain { Type: { IsVector: false, Width: < 32 } from } } o
+            && type.Pir is { IsInt: true, IsVector: false, Width: 32 or 64 } to && Range.Of(from).Within(Range.Of(to)) ? o with { Type = type, A = In(o.A, type), B = In(o.B, type) }
         : new Cast(type, e.Type.Pir!.Kind.IsSigned && !type.Pir!.Kind.IsSigned || e.Type.Pir.Width >= type.Pir!.Width ? ConvertOp.Wrap : ConvertOp.Convert, e) { Range = e.Range };
 
     /// <summary>Returns whether a binary syntax node uses <c>&amp;&amp;</c> or <c>||</c> (already reported as S007).</summary>
