@@ -214,6 +214,7 @@ static class WitnessLaws {
         ("ranged formulas", rng => RangeLaws.Lines(rng, true), 40),
         ("counting loops", Counting, 24),
         ("indices", Indices, 60),
+        ("places", Places, 40),
     ];
 
     static Tally Standard(int seed, int runs, int most) {
@@ -289,6 +290,27 @@ static class WitnessLaws {
         return [$"module Indices const table: [u8; 40] = [{string.Join(", ", Enumerable.Range(0, 40).Select(i => i * 7 % 200))}]", .. Enumerable.Range(0, 40).Select(Function)];
     }
 
+    /// <summary>
+    /// Numbers beside arrays behind one reference: a place is asked about, others are written, by index too, and then it is read again. What the
+    /// checker still knows of it has to hold where the write reached it after all.
+    /// </summary>
+    static string[] Places(Random rng) {
+        T Any<T>(params T[] of) => of[rng.Next(of.Length)];
+        string Function(int n) {
+            var (low, high) = (rng.Next(3), rng.Next(3, 5));
+            string Place() => Any("s.a", "s.b", "s.row[i]", "s.row[j]", "s.row[k]", "s.row[i + 1]", $"s.row[{rng.Next(6)}]", "s.pairs[i].p", "s.pairs[j].q", $"s.pairs[{rng.Next(6)}].{Any("p", "q")}", "s.grid[i][j]", "s.grid[j][k]", $"s.grid[{rng.Next(6)}][i]");
+            string[] asked = [Place(), Place(), Any("s.row[i]", "s.row[2]", "s.row[3]")];
+            string Write() => rng.Next(6) == 0 ? "k = j " : $"{Any(Place(), Any(asked), "s.row[j]")} = {Any("x", "y", "0", "x - 1")} ";
+            string Asked() => $"{Any(asked)} {Any("<", "<=", ">", ">=", "==", "!=")} {rng.Next(-9, 10)}";
+            var reads = 0;
+            string Read() => $"let r{reads++} = {Any(asked)} ";
+            string Some() => string.Concat(Enumerable.Range(0, rng.Next(1, 4)).Select(_ => Write() + Read()));
+            return $"fn c{n}(s: &Cells, i: u32 in {low}..={high}, j: u32 in {rng.Next(3)}..={rng.Next(3, 6)}, x: i32 in -8..=9, y: i32 in 2..=5) {{ var k: u32 in 0..=5 = i {Read()}if {Asked()}{Any("", $" and {Asked()}")} {{ {Some()}}} {Any("", $"else {{ {Some()}}} ")}{Read()}}}";
+        }
+        return ["module Places struct Pair { p: i32 in -9..=9 q: i32 in -9..=9 } struct Cells { a: i32 in -9..=9 row: [i32 in -9..=9; 6] b: i32 in -9..=9 pairs: [Pair; 6] grid: [[i32 in -9..=9; 6]; 6] }",
+            .. Enumerable.Range(0, 40).Select(Function)];
+    }
+
     static Tally Round(int kind, int seed, int round) =>
         Asked(Drawn[kind].Lines(new Random((seed * 1009 + round) * Drawn.Length + kind)), Drawn[kind].Runs, seed + round, $"seed {seed}, {Drawn[kind].Name} {round}");
 
@@ -298,7 +320,7 @@ static class WitnessLaws {
     public static void Planted() {
         const int seed = 1, rounds = 6;
         foreach (var (plant, name) in new[] {
-            (Plants.InSteps, "wide integers"), (Plants.GuardShort, "guards and loops"), (Plants.RoundedDown, "formulas"), (Plants.CoefficientShort, "ranged formulas"), (Plants.TurnShort, "counting loops"),
+            (Plants.InSteps, "wide integers"), (Plants.GuardShort, "guards and loops"), (Plants.RoundedDown, "formulas"), (Plants.CoefficientShort, "ranged formulas"), (Plants.TurnShort, "counting loops"), (Plants.WriteShort, "places"),
         }) {
             Plants.Now = plant;
             try {
@@ -313,7 +335,7 @@ static class WitnessLaws {
                 Plants.Now = null;
             }
         }
-        Console.WriteLine("front/ranges-plants: five ranges that claim too little are each shown by a value outside");
+        Console.WriteLine("front/ranges-plants: six ranges that claim too little are each shown by a value outside");
     }
 
     public static void Hold() => Hold(Random.Shared.Next(1_000_000), 2, 6, 2_000);

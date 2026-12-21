@@ -148,6 +148,13 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
         return true;
     }
 
+    /// <summary>
+    /// Whether this is at most <paramref name="upper"/>, also where the two move together: `mid - 4` and `mid + 4` keep their order whatever `mid`
+    /// is, and their difference says so.
+    /// </summary>
+    public bool InOrder(Formula upper) => AtMost(upper)
+        || Binary(Arith.Sub, upper, this) is var gap && Enumerable.Range(0, gap.Lanes).All(i => gap.Lane(i).Low >= 0);
+
     static StepRange Across(int lanes, Func<int, StepRange> lane) =>
         Enumerable.Range(0, lanes).Select(lane).Aggregate((a, b) => a.Join(b));
 

@@ -214,7 +214,9 @@ of a number in memory written the same way (`own.coins`, `v[i]`,
 `v[y * 16 + x]`) count
 as one name until a store to that place or through another reference or
 view, a call with a writable argument, or a change to `i`. Writing another
-member preserves the facts. Raw modules know nothing about repeated reads
+member preserves the facts, and so does writing an element that cannot be
+the same one: `own.tiles[i] = 1` leaves `own.coins` alone, and `w[i + 16] = x`
+leaves `w[i]`. Raw modules know nothing about repeated reads
 because other threads may write.
 
 **Loops.** In `for i in a..b`, `i` is at least the lower end of `a`
@@ -753,6 +755,7 @@ lanes before comparing them.
   [iteration limit](#operators-and-loops) is separate.
 - `let s = v[0..n]` gives `length(s) <= n`. A slice retains a length
   bound for a constant start or two offsets from one name (`v[n - 8..n]`).
+- The limits of `clamp` may move together, as in `clamp(y, mid - 4, mid + 4)`.
 - `wrap` and `sat` establish no relations. A `for` counter retains its
   original bounds only inside the loop.
 

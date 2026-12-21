@@ -1,5 +1,6 @@
 using System.Numerics;
 using Puck.Formats;
+using Puck.Pir;
 
 namespace Puck.Compiler;
 
@@ -55,8 +56,25 @@ sealed partial class Flow {
     public Variable In(Spot s, Ty type) => places.TryGetValue(s, out var known) && known.Type == type ? known : places[s] = new Variable("place", type, VariableKind.Place, default);
 
     /// <summary>Invalidates tracked memory locations that may alias the write at <paramref name="at"/>, or all locations if the target is unknown.</summary>
-    public void Wrote(Spot? at = null, Ty? type = null) => End(p => at is not { } s || type is null || !(p.Root != s.Root && p.Root.Kind == VariableKind.State && s.Root.Kind == VariableKind.State
-        || p.Root == s.Root && p.Leaf == s.Leaf && p.By == s.By && (p.Past + SizeOf(places[p].Type) <= s.Past || s.Past + SizeOf(type) <= p.Past)));
+    public void Wrote(Spot? at = null, Ty? type = null) => End(p => at is not { } s || type is null || !Apart(p, SizeOf(places[p].Type), s, SizeOf(type)));
+
+    /// <summary>
+    /// Whether two spots share no byte: in different state fields, or behind one base where the ranges of the indices that they do not have in common
+    /// keep them apart, as those of <c>own.pending</c> and <c>own.tiles[i]</c>.
+    /// </summary>
+    bool Apart(Spot a, BigInteger size, Spot b, BigInteger other) {
+        if (a.Root != b.Root) return a.Root.Kind == VariableKind.State && b.Root.Kind == VariableKind.State;
+        if (a.Leaf != b.Leaf) return false;
+        var between = Range.Exactly(a.Past - b.Past);
+        foreach (var by in a.By.Concat(b.By.Select(x => (x.Of, Stride: -x.Stride))).GroupBy(x => x.Of, x => (BigInteger)x.Stride)) {
+            var stride = by.Aggregate(BigInteger.Add);
+            if (stride.IsZero) continue;
+            if (by.Key is not { Root: { } root, Leaf: >= 0 and var leaf, Lane: < 0 }) return false;
+            var index = ranges.TryGetValue((root, leaf), out var known) ? known : Unproved(root, leaf);
+            between = Range.Arith(Arith.Add, between, Range.Arith(Arith.Mul, index, Range.Exactly(stride)));
+        }
+        return (Plants.Has(Plants.WriteShort) ? between.Low : between.High) + size <= 0 || between.Low >= other;
+    }
 
     public void End(Func<Spot, bool> which) {
         foreach (var p in places.Keys.Where(which).ToList()) {

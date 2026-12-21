@@ -214,6 +214,7 @@ public static partial class FrontLaws {
         ("R015", View, "BODY", "fn f() -> u8x2 in 0..8 { return u8(clamp((257, -10))) }"),
         ("R015", View, "BODY", "fn f(x: u64x4) -> u32x4 in 0..8 { return u32(clamp(x)) }"),
         ("R002", View, "BODY", "fn zero(n: i32) -> i32 { if n == 0 { return 0 } let d: i32 in -10..=0 = clamp(n) return 1 / d }"),
+        ("R006", View, "BODY", "fn f(y: i32, mid: i32 in -9..=9) -> i32 { return clamp(y, mid + 1, mid) }"),
         ("R006", View, "BODY", "fn f(x: i32x2) -> i32x2 { return clamp(x, (1, 0), (0, 1)) }"),
         ("R018", View, "BODY", "fn f(x: fixed64) -> fixed64 { return clamp(x) }"),
         ("R018", View, "BODY", "fn f() { let n = clamp(3) + 1 }"),
