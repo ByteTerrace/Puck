@@ -49,14 +49,19 @@ internal static partial class Why {
         public readonly Dictionary<Pir.Store, Dictionary<int, Series>> Writes = new(ReferenceEqualityComparer.Instance);
     }
 
-    sealed class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick, Population? removed, Dictionary<Function, Function?> origins) {
+    readonly record struct Origin(string? Name, int Returns, int[]? Arguments, int[]? Results) {
+        public Origin(Function f) : this(f.Name, f.Results.Count, null, null) { }
+    }
+
+    sealed class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick, Population? removed, Dictionary<Function, Origin> origins) {
         public Cause? Removal { get; private set; }
         sealed class Frame(Source source, string name, string[] results, Function body) {
             public Function Body { get; } = body;
             public Site? Invoked { get; set; }
             public FunctionSymbol? Declared { get; init; }
-            public int Returns { get; init; }
-            public bool Adapter { get; init; }
+            public Origin Origin { get; init; }
+            public int Returns => Origin.Returns;
+            public bool Adapter => Origin.Name is null;
             public Source Source { get; } = source;
             public string Function { get; } = name;
             public string Result(int k) => k < results.Length && results[k] != "" ? $"{results[k]} = " : "";
@@ -100,8 +105,8 @@ internal static partial class Why {
             // Only the original name carries a module qualifier. A version can also
             // contain names of other modules and dots in the names of adapters.
             var called = current[name];
-            var original = origins.GetValueOrDefault(called, called);
-            if (original is null) return new(frame.Source, "block", [], called) { Adapter = true };
+            var original = origins.GetValueOrDefault(called, new Origin(called));
+            if (original.Name is null) return new(frame.Source, "block", [], called);
             name = original.Name;
             int dot = name.IndexOf('.');
             var owner = dot > 0 ? name[..dot] : module;
@@ -112,12 +117,12 @@ internal static partial class Why {
                 info = (symbol?.Result is Ty.Record r ? [.. Labels(r, "")] : [], symbol);
                 members.Add((owner, name), info);
             }
-            return new(product.Source!, name, info.Names, called) { Declared = info.Symbol, Returns = original.Results.Count };
-
-            static IEnumerable<string> Labels(Ty type, string prefix) => type is Ty.Record record
-                ? record.Members.SelectMany(m => Labels(m.Type, prefix == "" ? m.Name : $"{prefix}.{m.Name}"))
-                : type.Leaves.Select(_ => prefix);
+            return new(product.Source!, name, info.Names, called) { Declared = info.Symbol, Origin = original };
         }
+
+        static IEnumerable<string> Labels(Ty type, string prefix) => type is Ty.Record record
+            ? record.Members.SelectMany(m => Labels(m.Type, prefix == "" ? m.Name : $"{prefix}.{m.Name}"))
+            : type.Leaves.Select(_ => prefix);
 
         Site At(Instr i) => new(frame.Source, frame.Source.Position(i.Mark.At).Line, frame.Function, i.GetType());
 
@@ -220,25 +225,29 @@ internal static partial class Why {
             // Versions append the captured variables after the declared results.
             var absent = function.Result is Ty.Maybe maybe && (maybe.Of is Ty.View { Count: null }
                 ? env[call.Results[callee.Returns - 1].Name][0] == ulong.MaxValue : env[call.Results[callee.Returns - 1].Name][0].IsZero);
-            foreach (var fact in function.Facts.DistinctBy(f => f.Said)) {
-                if (absent && fact.OfResult) continue;
+            foreach (var clause in function.Facts.Where(f => !absent || !f.OfResult).GroupBy(f => f.Said)) {
                 var inputs = new List<string>();
-                foreach (var term in fact.Names) {
+                foreach (var term in clause.SelectMany(f => f.Names).DistinctBy(n => (n.Of, n.Leaf, n.Lane))) {
                     var result = term.Of < 0;
                     var values = result ? call.Results : call.Args;
                     var index = term.Leaf + (result ? 0 : function.Parameters.Take(term.Of).Sum(p => p.Type.Leaves.Count()));
+                    if ((result ? callee.Origin.Results : callee.Origin.Arguments) is { } map) index = Array.IndexOf(map, index);
                     if ((uint)index >= values.Count) continue;
                     var v = values[index];
                     if (v.Type.Kind == Kind.Ptr) continue;
                     var name = result ? "result" : function.Parameters[term.Of].Name;
                     var type = result ? function.Result : function.Parameters[term.Of].Type;
+                    if (type is Ty.Maybe maybeResult) type = maybeResult.Of;
+                    if (type is Ty.Record) name = Labels(type, name).ElementAt(term.Leaf);
                     if (type is Ty.View { Count: null } && term.Leaf == 1) name = $"length({name})";
-                    inputs.Add($"{name} = {Show(v.Type, env[v.Name])}");
+                    inputs.Add(term.Lane < 0 ? $"{name} = {Show(v.Type, env[v.Name])}"
+                        : $"{name}.{Lanes[term.Lane]} = {Show(v.Type.Element, [env[v.Name][term.Lane]])}");
                 }
-                var at = function.Syntax.All(SyntaxKind.Fact).Where(s => s.Text.Contains(fact.Said, StringComparison.Ordinal))
+                var at = function.Syntax.All(SyntaxKind.Fact).Where(s => s.Text.Contains(clause.Key, StringComparison.Ordinal))
                     .Select(s => s.Span.Start).FirstOrDefault(function.Syntax.Span.Start);
                 var line = callee.Source.Position(at).Line;
-                facts.Add(new Cause($"{Path.GetFileName(callee.Source.Path)}:{line}  where {fact.Said} (proved at compile time)  {string.Join(", ", inputs)}", []));
+                // An else can have checked this relation dynamically. Only the trace says which tests ran.
+                facts.Add(new Cause($"{Path.GetFileName(callee.Source.Path)}:{line}  where {clause.Key}  {string.Join(", ", inputs)}", []));
             }
             return Join(facts);
         }
@@ -314,7 +323,8 @@ internal static partial class Why {
                         for (var k = 0; k < call.Results.Count; k++) {
                             var result = call.Results[k];
                             var optional = callee.Declared?.Result is Ty.Maybe { Of: not Ty.View { Count: null } } && k == callee.Returns - 1;
-                            var what = optional ? (Get(result)[0].IsZero ? "none" : "a value") : callee.Result(k) + Show(result.Type, Get(result));
+                            var label = k < callee.Returns ? callee.Result(callee.Origin.Results?[k] ?? k) : "";
+                            var what = optional ? (Get(result)[0].IsZero ? "none" : "a value") : label + Show(result.Type, Get(result));
                             var action = k < callee.Returns ? "returned" : "passed back";
                             frame.Values[result.Name] = Note(i, $"{callee.Function} {action} {what}", facts, scope.Outputs[k]);
                         }
