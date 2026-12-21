@@ -1868,7 +1868,7 @@ public sealed partial class Checker {
         return parts is [{ Kind: SyntaxKind.For } each] ? Each(each, most, One) : parts.Select(One).ToArray();
     }
 
-    /// <summary>Stores a table of multi-lane values or structs as one scalar column table per leaf value.</summary>
+    /// <summary>Stores a table of multi-lane values, structs or 256-bit integers as one scalar column table per leaf value.</summary>
     sealed record Wide(Ty Element, Seq<Table> Columns) {
         public int Count => Columns[0].Values.Count;
         public IEnumerable<UInt128> At(int i) => Columns.Select(c => c.Values[i]);
@@ -1878,7 +1878,7 @@ public sealed partial class Checker {
     /// <summary>Records a table's flattened numeric elements in the module.</summary>
     void Lay(string name, Ty element, UInt128[][] values) {
         tableTypes.Add(name, element);
-        if (element.Held is { IsVector: false } scalar) {
+        if (element.Held is { IsVector: false, IsWide: false } scalar) {
             tables.Add(name, new Table(name, scalar, values.Select(v => v[0]).ToArray()));
             module.Tables.Add(tables[name]);
             return;
@@ -1904,7 +1904,7 @@ public sealed partial class Checker {
             Constant(s.Text, s.Span);
             return wide.TryGetValue(s.Text, out var own) ? (s.Text, own) : null;
         }
-        if (Others(s) is not ({ Held: null or { IsVector: true } } element, var c, var name)) {
+        if (Others(s) is not ({ Held: null or { IsVector: true } or { IsWide: true } } element, var c, var name)) {
             return null;
         }
         Lay(name, element, c);
@@ -1962,7 +1962,7 @@ public sealed partial class Checker {
 
     /// <summary>Materializes an exported scalar table from an imported module under <c>Module.table</c>.</summary>
     Table? ImportedTable(Syntax s) {
-        if (Others(s) is not ({ Held.IsVector: false } element, var c, var name)) {
+        if (Others(s) is not ({ Held: { IsVector: false, IsWide: false } } element, var c, var name)) {
             return null;
         }
         Lay(name, element, c);

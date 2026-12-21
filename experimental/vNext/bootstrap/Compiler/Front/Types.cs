@@ -313,6 +313,7 @@ public abstract record Ty {
     /// <summary>Gets how this type lies in memory, for code that does not know its names or leaves it open.</summary>
     public Shape Shape => this switch {
         Open => new Shape.Leaf(PType.Open(0)),
+        Plain { Type.IsWide: true } => new Shape.Parts(Leaves.Select(word => (Shape)new Shape.Leaf(word)).ToArray()),
         Plain p => new Shape.Leaf(p.Type),
         Enum { Holds: false } e => new Shape.Leaf(e.Whole),
         Enum { IsOpen: false } e => new Shape.Parts(e.WordTypes.Select(w => (Shape)new Shape.Leaf(w)).ToArray(), Measure.Of(e.ToLayout(), LayoutRule.State).Align),

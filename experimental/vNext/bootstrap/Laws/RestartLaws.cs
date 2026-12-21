@@ -81,7 +81,7 @@ static class RestartLaws {
         for (var k = 0; k < rng.Next(1, 10); k++) {
             var count = rng.Next(1, 90);
             switch (rng.Next(9)) {
-                case 0: fields.Add($"f{k}: {One("u8", "u16", "u32", "u64", "u128", "i32")} = {rng.Next(256)}"); break;
+                case 0: fields.Add($"f{k}: {One("u8", "u16", "u32", "u64", "u128", "u256", "i256", "i32")} = {rng.Next(256)}"); break;
                 case 1: fields.Add($"f{k}: {One("bool = true", "bool = false", "fixed64 = -1.5", "fixed64x3 = (1, 0, -2)", "u32x2 = (0, 7)", "u8? = 3", "u16? = none", "Kind = .mid", "u32 in 3..=9 = 4")}"); break;
                 case 2: fields.Add($"f{k}: [{One("u8", "u16", "u64")}; {count}]{One("", $" = {rng.Next(256)}")}"); break;
                 case 3:

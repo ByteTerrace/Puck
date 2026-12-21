@@ -43,6 +43,10 @@ static class LongLaws {
             yield return Own($"return sat(a {sign} b)", (a, b, _) => Int.Sat(t, exact(a, b)));
             // A number that does not fit takes the other way.
             yield return Own($"let r: T = a {sign} b else {{ return 77 }} return r", (a, b, _) => exact(a, b) is var r && Fits(r) ? r : 77);
+            yield return Own($"let r: T = a {sign} 3 else {{ return 77 }} return r", (a, _, _) => exact(a, 3) is var r && Fits(r) ? r : 77);
+            yield return Own($"let r: T = a {sign} {constant} else {{ return 77 }} return r", (a, _, _) => exact(a, constant) is var r && Fits(r) ? r : 77);
+            // Six times a whole product would need more bits than a comparison has.
+            if (sign != "*") yield return Own($"let r: T = (a {sign} b) * 6 else {{ return 77 }} return r", (a, b, _) => exact(a, b) * 6 is var r && Fits(r) ? r : 77);
             yield return Own($"return wrap(a {sign} {constant})", (a, _, _) => Wrap(exact(a, constant)));
             yield return Own($"return wrap(a {sign} u64(n))", (a, _, n) => Wrap(exact(a, n)));
         }
