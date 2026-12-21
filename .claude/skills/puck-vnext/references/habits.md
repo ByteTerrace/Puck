@@ -9,7 +9,7 @@ Paths below are relative to `experimental/vNext/`. Check rules against `experime
 | `f(x, y)` or `f(b = y, a = x)` | Calls and struct constructors require **named arguments in declaration order**, using `=` (not `:`). | Write `f(a = x, b = y)`. Exceptions: `positional fn`, variadic foreign functions, and built-ins except `swap_if`, `add_carry`, `sub_borrow`, `cpuid`, and SHA steps. Type arguments always come first and unnamed. | `experimental/vNext/spec/lang.md` §4; `experimental/vNext/bootstrap/Compiler/Front/Checker.Calls.cs:293-324,765-792` |
 | `&&`, `||`, `!`, `a < b < c` | Word boolean operators only, and no chained comparisons (`S007`, `S008`). | Write `and`, `or`, `not`, and join comparisons with `and`. Parenthesize `and` inside `or` and mixed bitwise/arithmetic (`S010`). | `experimental/vNext/spec/lang.md` §4; `experimental/vNext/bootstrap/Compiler/Front/Parser.cs:1635,1673,1678` |
 | `x++`, `let y = (x += 1)` | No `++`/`--`. Compound assignments (`+=`, `-=`, `*=`, `/=`) are statements, not expressions (`S001`, `S002`). | Write `x += 1` on its own line. | `experimental/vNext/spec/lang.md` §4; `experimental/vNext/bootstrap/Compiler/Front/Parser.cs:1412,1446,1653` |
-| Recursion or tail expression return | Recursion is forbidden (`E004`). Functions use `return`. Only shader stages end with their output value without `return` (`A007`). | Use a bounded `for` or `while ... bound N` loop and explicit `return`. | `experimental/vNext/spec/lang.md` §4; `experimental/vNext/bootstrap/Compiler/Front/Checker.cs:1959`; `Checker.Statements.cs:1629,1890` |
+| Recursion or tail expression return | Recursion is forbidden (`E004`). Functions use `return`. A shader stage or a block passed to a function can end with its result expression. | Use a bounded `for` or `while ... bound N` loop. A call that returns nothing leaves the shader output to a later statement (`A007`). | `experimental/vNext/spec/lang.md` §1, §4, `Checker.Statements.cs` |
 | `if (c) { ... }` or newline before `(` | A newline before `(` or `[` starts a new value. | Keep `(` and `[` on the same line. `if` takes no parentheses around its condition. | `experimental/vNext/spec/lang.md` §1 |
 
 ## 2. Exact width, `else`, `wrap`, and `sat`
@@ -49,13 +49,13 @@ A declared range (`in a..b` excludes `b`; `in a..=b` includes `b`; omitted ends 
 
 ## 4. `fixed64` and `unit64`, not floats, in simulation
 
-- **Hard wall:** Simulation (`state`, `begin`, `tick`, `migrate`, `every`, `example`, `const`) forbids `float32` (`E001`, `Checker.cs:1721,1909`). Shaders forbid fixed-point arithmetic (`E003`, `Checker.Expressions.cs:515`).
+- **Simulation** forbids `float32` in `state`, `begin`, `tick`, `migrate`, `every`, `example` and `const` (`E001`). Shaders can use `fixed64` and `unit64` on devices with `shaderInt64` (`experimental/vNext/spec/frame.md` §2).
 - **Scales (`experimental/vNext/spec/arithmetic.md` §2):** `fixed64` = `i64 / 2^16` (excludes `i64.MIN`), `fixed32` = `i32 / 2^16` (excludes `i32.MIN`), `unit64` = `i64 / 2^62` in `[-2, 2)`.
 - **Exact formulas:** `+ - *`, negation, `abs`, `min`, `max`, `clamp`, `if`, constant division, and `sum` stay exact until a rounding point (`let`, field, member, arg, return, index, variable divisor), then round once (RNE) and saturate. Intermediates must fit 192 bits and decimal literals allow at most 9 fractional digits (`R016`, `Formula.cs:301`).
 - **`let` breaks ties:** `let half = stride / 2` rounds immediately and forgets its tie to `stride`. Exact `==`/`!=` against a stored fixed value requires the formula to fall on whole raw steps (`R017`, `Checker.Expressions.cs:1770-1771`). Bind the formula with a typed `let` to round first if rounded equality is intended.
 - **Variable divisors round first:** A fixed formula cannot divide exactly by a variable divisor (`experimental/vNext/spec/arithmetic.md` §2). Exact rational solves drop to raw `i128` via `raw(...)` / `from_raw(...)` / `unit_raw(...)` (as in `experimental/vNext/src/std/segments.puck`).
 - **Shader overloads:** Place the `float32` overload immediately after the fixed-point function with identical function and parameter names (`T033`, `Checker.cs:557`, `experimental/vNext/spec/lang.md` §4).
-- **Reading state in shaders:** Use `shown(...)` (`E005`). Prefer `shown(pos - eye)` to subtract in `fixed64` before `float32` conversion (`experimental/vNext/spec/lang.md` §1).
+- **Reading state in shaders.** Use `shown(pos - eye)` to subtract in `fixed64` before conversion to `float32`. Use `latest(light)` to keep 64-bit lanes exact. A sampled struct can fill `T` in a call if all its members keep their types. A block passed from a shader can read `shown` and earlier kernel results (`experimental/vNext/spec/lang.md` §1).
 
 ## 5. Lanes and generics
 

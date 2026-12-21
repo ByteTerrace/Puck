@@ -39,6 +39,11 @@ kernel, vertex or fragment in this module can read `scaled[n]` if it can
 prove that `n` is in range. Each module instance has its own results.
 Only the kernel writes them. They never enter simulation state.
 
+A shader can pass `scaled[n]` to a function with `where T in any`.
+A vector fills `T` as one value. A block passed to the function can read
+`shown` and earlier results. A call that returns nothing can end a loop
+body or an arm of an `if`. The stage still has to give its output.
+
 Only a module’s first graphics pass may set `clear`. Draw opaque passes
 first, then blended passes far to near. `blend = over` expects premultiplied
 colour. `blend = add` sums colours. See [drawing and blending](frame.md#3-what-a-shader-reads).
@@ -62,6 +67,11 @@ rules but need no `shown` for shader types. Shader tables hold at most 256 eleme
 `fixed64`, `unit64`, `i64` and `u64` lanes in their stored type. For example,
 `float32(latest(radius) * latest(zoom))` rounds and saturates the product
 before conversion. These operations need a card with `shaderInt64`.
+
+You can compare two sampled structs or pass one to a function if every
+member keeps its stored type. For a struct of `u32x3` and `fixed64`, use
+`latest(lights[i])` to pass both together. To interpolate the fixed-point
+member, read it separately with `shown`.
 
 `shown(pos - eye)` subtracts matching `fixed64` scalars or vectors before
 conversion. Compare occupant IDs with `shown_before` and `shown_now` to
@@ -334,10 +344,11 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
 - A struct says facts of its own members in a `where` after its `}`, as in
   `struct Span { low: i32 = 0 high: i32 = 0 } where low <= high`. They hold in
   every value of it: proved where one is made and at each write to a member
-  that they name, known wherever such a member is read (`R021`). The start
-  values have to satisfy them. To change two members, write the struct whole:
-  `s = Span(low = a, high = b)`. Such a struct cannot stand in `state`, an
-  `input` or a script's parameter yet, nor be kept over a `wait` (`A013`).
+  that they name, or to one lane of it, known wherever such a member is read
+  (`R021`). The start values have to satisfy them, also in `stack`, where a
+  member without one begins with zero. To change two members, write the struct
+  whole: `s = Span(low = a, high = b)`. Such a struct cannot stand in `state`,
+  an `input` or a script's parameter yet, nor be kept over a `wait` (`A013`).
 - Facts belong to the signature: other modules see them. A function that is
   called from outside, by a question or by foreign code, cannot have them.
 - `where T in ...` limits a type and comes first, in a `where` of its own.
@@ -724,6 +735,11 @@ read as `map[y][x]`. See [a map](author.md#a-map).
   with zero, scripts in it stop, and names lead to nobody. Members can be given,
   as in `Camp(gold = 9)`, and are worked out before anything is written.
 - One value fills an array, as in `camps = Camp()` or `grid = 0`.
+- `own = State()` starts the whole state over, and so does `state = State()` in
+  `tick`, `begin` and scripts, where the fields go by their own names. Scripts
+  stop, one that writes this itself at its next `wait`. Populations are emptied:
+  names from before lead to nobody. Fields can be given, as in
+  `state = State(round = round + 1)`. `begin` does not run again.
 
 A parameter `w: &World` refers directly to a struct. A tick may pass a
 state struct by reference only if it contains an array or lies in one
@@ -749,7 +765,7 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 | `for sheep in flock` | each member |
 | `for (id, sheep) in &flock` | each with its name, to change it |
 
-- A name is of one member for good. When that member is removed, the name leads to nobody, also when another takes its
+- A name is of one member of one population for good, also where two instances of a module each have a `flock`. When that member is removed, the name leads to nobody, also when another takes its
   place. A name begins as nobody's, which `leader = none` and `leader == none` say too, and it can be compared, stored and saved.
   Only `add` and loops give names. `id.place` is below the
   size of the population, so that an array beside it needs no `else`: `beyond[id.place]`.
@@ -765,7 +781,7 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
   `fn cull(of: &flock)` to change it, called with `of = flock` and `of = &flock`. A member at hand stays at hand beside a
   function that only reads. A block handed to a function neither adds to a population that the call passes nor removes from
   it (`T036`): let it answer, as in `cull(of = &flock, goes = (s) { s.at > width })`.
-- Names mean something in their own world, in every module of it. A value that a world [asks with](#ports) goes with names
+- Names mean something in their own world, in every module of it. Another module writes their type `Pond.fish.Id`. A value that a world [asks with](#ports) goes with names
   that are nobody's, and no answer or export of a world has one. *Next:* the name that the receiver gave comes back in the answer.
 - A place serves 4,294,967,295 members and then no more, so no name ever comes to mean another.
 

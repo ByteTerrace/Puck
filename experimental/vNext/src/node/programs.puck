@@ -192,6 +192,22 @@ export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
   Views.copy(to = out, from = digest[0..12])
 }
 
+/// Writes the number of a population that begins at `tick` to `out`, from the instance's oldest key and the field
+/// (`spec/layout.md` §3).
+export fn population(out: &[u8; 4], instance: [u8], field: [u8], tick: u64) {
+  let digest = stack([u8; 32])
+  let when = stack([u8; 8])
+  store(u64, when, tick)
+  let h = stack(Sha256.Hash)
+  Sha256.begin(h = &h)
+  Sha256.update(h = &h, data = "puck.population.v1\0")
+  add_text(h = &h, text = instance)
+  add_text(h = &h, text = field)
+  Sha256.update(h = &h, data = when)
+  Sha256.finish(h = &h, out = digest)
+  Views.copy(to = out, from = digest[0..4])
+}
+
 fn add_text(h: &Sha256.Hash, text: [u8]) {
   let count = stack([u8; 2])
   store(u16, count, wrap(length(text)))

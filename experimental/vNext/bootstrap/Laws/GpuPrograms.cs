@@ -323,6 +323,7 @@ public static class GpuPrograms {
             65 => "%positive = narrow u128, %sx\n  %q = wrap u64, %positive",
             66 => "%whole = round i128, %fx\n  %q = wrap u64, %whole",
             67 => "%whole = floor i128, %fx\n  %q = wrap u64, %whole",
+            97 => "%level = convert i128, %sx\n  %lo = const i128 0\n  %hi = const i128 1024\n  %lit = clamp %level, %lo, %hi\n  %q = wrap u64, %lit",
             _ => $"%q = {op}.sat %x, %y",
         };
         // Use a fragment batch. Vertex batches export only the two integer results.

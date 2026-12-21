@@ -24,7 +24,7 @@ Scalar size and alignment are 1 (`bool` `0` or `1`, `u8`, `i8`),
 | `[T; N]` (`N ≥ 1`) | `N × round(s, a)` | `a` |
 | struct | members in declaration order at `round(previous end, member alignment)`, size `round(end, alignment)` | largest member alignment (1 if empty) |
 | `pool<T, N>` (state format only) | [§3](#3-pools-handles-generations) | `max(8, a)` |
-| `handle<pool>` (state format only) | 8 (`u32 index`, `u32 generation`) | 4 |
+| `handle<pool>` (state format only) | 12 (`u32 index`, `u32 generation`, `u32 number`) | 4 |
 | enum with payloads or optional value `T?` (state only) | below | below |
 | payload-free enum or flag set (state only) | its underlying integer type (`u8`..`i64`) | its underlying integer type |
 
@@ -43,7 +43,8 @@ The [layout format](../bootstrap/Formats/Layout.cs) defines `pool<T, N>` with `W
 |---|---|
 | `0` | `occupancy: [u64; W]`: bit `i % 64` of word `i / 64` is 1 while slot `i` is live; bits `≥ N` are zero |
 | `8W` | `generation: [u32; N]` |
-| `round(8W + 4N, a)` | `slot: [T; N]` at `slots`. Total pool size is `round(slots + N × stride, max(8, a))` |
+| `8W + 4N` | `number: u32`: tells the pool from all others of its world |
+| `round(8W + 4N + 4, a)` | `slot: [T; N]` at `slots`. Total pool size is `round(slots + N × stride, max(8, a))` |
 
 Generations start at zero. The allocation rule picks the lowest free slot
 below generation `0xFFFFFFFF`, sets its bit, increments its generation
@@ -51,8 +52,11 @@ and returns the index and new generation. With no eligible slot it returns
 `none`. Removal clears the bit and slot bytes but keeps the generation,
 retiring the slot at `0xFFFFFFFF`.
 
-A live handle `(i, g)` names an occupied slot `i` of generation `g ≠ 0`
-in its own pool. `(0, 0)` is null. The pool can be one of another
+A live handle `(i, g, n)` names the occupied slot `i` of generation `g ≠ 0`
+in the pool of number `n`. `(0, 0, 0)` is null. A pool gets its number when it begins: the first four bytes of
+`SHA-256("puck.population.v1" ‖ 0 ‖ str instance ‖ str field ‖ u64 tick)`, with the oldest key of its module instance and
+the tick whose plan brought it, 0 at genesis. A migration carries the number over with the pool. So instances of one
+module tell their members apart, and one that was taken out and comes back is another. In examples the number is 0. The pool can be one of another
 block of the same world. Worlds exchange no handles: [a name](lang.md#populations) means nothing in another world.
 
 Growth zero-extends the pool. [Migration](plan.md#6-migration-programs)

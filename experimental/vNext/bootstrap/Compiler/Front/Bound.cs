@@ -214,6 +214,8 @@ public abstract record Statement {
 public sealed record Declare(Variable Variable) : Statement;
 public sealed record Store(Place Place, Expr Value) : Statement;
 public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> Else) : Statement {
+    /// <summary>The author's test in a wait, distinct from the dispatch to that wait.</summary>
+    public bool ChecksWait { get; init; }
     /// <summary>Gets whether the branch condition depends on program data and may mispredict; bounds checks and optional checks are treated as predictable.</summary>
     public bool Guessed { get; init; }
     /// <summary>
@@ -278,6 +280,8 @@ public readonly record struct FactName(int Of, int Leaf, long Times, int Lane = 
 /// <param name="Said">The comparison as it is written, for messages.</param>
 public sealed record Fact(Seq<FactName> Names, System.Numerics.BigInteger Plus, string Said) {
     public bool OfResult => Names.Any(n => n.Of < 0);
+    /// <summary>Whether it is so of these numbers, where a fixed-point one is given as its steps.</summary>
+    public bool Holds(Func<FactName, System.Numerics.BigInteger> of) => Names.Aggregate(Plus, (sum, n) => sum + n.Times * of(n)) <= 0;
 }
 
 public sealed class FunctionSymbol(string name, Syntax syntax) {
@@ -312,7 +316,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public (Variable Self, Variable Env)? Given { get; set; }
     public Variable? Clock { get; set; }
     /// <summary>Gets whether this is the function of a <c>script</c>, which takes what a <c>tick</c> takes. One of a struct also takes the struct and its number.</summary>
-    public bool Steps { get; init; }
+    public bool Steps => Script is not null;
+    public ScriptSymbol? Script { get; init; }
     /// <summary>Scripts that this body starts or stops, and where.</summary>
     public List<(string Script, Span At)> Starts { get; } = [];
     /// <summary>What the session keeps of this body, also where it was checked just now. Null for a body that the compiler writes.</summary>
@@ -463,7 +468,7 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     /// <summary>Returns the byte offset of the <paramref name="leaf"/>-th scalar or vector within <paramref name="t"/>.</summary>
     public static int LeafOffset(LType t, int leaf, LayoutRule rule, out LType type) {
         if (t is HandleType) {
-            type = LType.Of(Kind.U32);  // The place, and then the generation.
+            type = LType.Of(Kind.U32);  // The place, the generation and the number of the population.
             return leaf * 4;
         }
         if (t is not StructType st) {
@@ -480,5 +485,5 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
         }
     }
 
-    static int Leaves(LType t) => t is StructType st ? st.Fields.Sum(f => Leaves(f.Type)) : t is EnumType { Holds: true } e ? Math.Max(1, Measure.Named(e, LayoutRule.State).Size / 8) : t is HandleType ? 2 : 1;
+    static int Leaves(LType t) => t is StructType st ? st.Fields.Sum(f => Leaves(f.Type)) : t is EnumType { Holds: true } e ? Math.Max(1, Measure.Named(e, LayoutRule.State).Size / 8) : t is HandleType ? 3 : 1;
 }

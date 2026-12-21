@@ -26,7 +26,7 @@ public abstract record Ty {
     public Ty Bare => this is Plain { Limits: not null } p ? new Plain(p.Type) : this;
     public Range Domain => this is Plain { Limits: { } b } ? new(b.Low, b.High) : Held is { } t ? Range.Of(t.Element) : default;
     public bool CanStart => this switch {
-        Record r => r.Members.All(m => m.Start is not null || m.Type.CanStart),
+        Record r => r.Members.All(m => m.Start is not null || m.Type.CanStart) && r.Failing(true) is null,
         Array a => a.Element.CanStart,
         Population => true,
         _ => HasZero,
@@ -34,7 +34,7 @@ public abstract record Ty {
     /// <summary>Gets whether all-zero bytes form a valid value of this type (for enums, checks the payload of variant 0).</summary>
     internal bool HasZero => this switch {
         Plain { Limits: not null } => !Domain.ExcludesZero,
-        Record r => r.Members.All(m => m.Type.HasZero),
+        Record r => r.Members.All(m => m.Type.HasZero) && r.Failing(false) is null,
         Array a => a.Element.HasZero,
         Population => true,
         Enum { Set: false } e => e.Values.Any(v => v.Number.IsZero && v.Of?.HasZero != false),
@@ -69,12 +69,14 @@ public abstract record Ty {
         public override string ToString() => $"[{Element}; ..={Count}]";
         /// <summary>How many words hold a bit for each place.</summary>
         public int Rows => (Count + 63) / 64;
-        /// <summary>One bit for each place that is taken, how often each was given, and the members.</summary>
-        public Record Places => new("Population", [("occupancy", new Array(U64, Rows)), ("generation", new Array(U32, Count)), ("member", new Array(Element, Count))]);
-        /// <summary>What names one of its members: its place and the generation at which it was given that.</summary>
-        public static Record Id(string field, int count) => new($"{field}.Id", [("place", new Plain(PType.U32, new Bounds(0, count - 1))), ("generation", U32)], "") { Names = (field, count) };
+        /// <summary>The module that declares it, once another looks at it.</summary>
+        public string Home { get; init; } = "";
+        /// <summary>One bit for each place that is taken, how often each was given, the number that tells this population from all others of its world, and the members.</summary>
+        public Record Places => new("Population", [("occupancy", new Array(U64, Rows)), ("generation", new Array(U32, Count)), ("number", U32), ("member", new Array(Element, Count))]);
+        /// <summary>What names one of its members: its place, the generation at which it was given that, and the number of the population.</summary>
+        public static Record Id(string field, int count) => new($"{field}.Id", [("place", new Plain(PType.U32, new Bounds(0, count - 1))), ("generation", U32), ("population", U32)], "") { Names = (field, count) };
         /// <summary>Gets the type of a name of one of these members.</summary>
-        public Record Name => Id(Field, Count);
+        public Record Name => Id(Field, Count) with { Home = Home };
     }
     /// <summary>Borrowed reference to a struct in memory, passed as a pointer in PIR and the ABI.</summary>
     public sealed record Ref(Record Target) : Ty { public override string ToString() => $"&{Target}"; }
@@ -118,6 +120,10 @@ public abstract record Ty {
             : this(name, members.Select(m => new Member(m.Name, m.Type, Seq<string>.Empty)).ToArray(), Seq<string>.Empty, home) { }
         public override string ToString() => Of is null ? Spell(Home, Name) : $"{Spell(Home, Name)}({Of})";
         public int Find(string name) => Enumerable.Range(0, Members.Count).FirstOrDefault(i => Members[i].Name == name, -1);
+        /// <summary>Finds what the struct says that is not so where each member begins with its default, or with zero where it has none.</summary>
+        /// <param name="defaults">Whether the defaults count. Without them every member is zero.</param>
+        public Fact? Failing(bool defaults) => Facts.FirstOrDefault(f => !f.Holds(n => defaults && Members[n.Of] is var m && m.Start is { } start
+            ? Literals.Value(m.Type.Leaves.ElementAt(n.Leaf).Element, start[n.Leaf][Math.Max(n.Lane, 0)]) : 0));
     }
 
     /// <summary>An enum variant or a flag in a flag set.</summary>
@@ -189,7 +195,7 @@ public abstract record Ty {
         Enum { Optional: true } e => Enum.Perhaps(e.Some.Of!.Homed(module)),
         Enum { Home: "" } e => e with { Home = module, Values = e.Values.Select(v => v with { Of = v.Of?.Homed(module) }).ToArray() },
         Array a => a with { Element = a.Element.Homed(module) },
-        Population p => p with { Element = p.Element.Homed(module) },
+        Population p => p with { Element = p.Element.Homed(module), Home = p.Home.Length == 0 ? module : p.Home },
         Table t => t with { Element = t.Element.Homed(module) },
         Ref r => new Ref((Record)r.Target.Homed(module)),
         View v => v with { Element = v.Element.Homed(module) },
