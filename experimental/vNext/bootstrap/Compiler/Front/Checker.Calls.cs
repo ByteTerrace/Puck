@@ -1334,6 +1334,9 @@ public sealed partial class Checker {
             if (exact && Exactly(e) is { } number) return Constant(Range.Exactly(number).Within(Range.Of(t)) ? value.Type : Wider(true, Range.Exactly(number)) ?? value.Type, number);
             var edge = Bind(e, Flexible(e) ? new Ty.Plain(t.Element) : want);
             if (exact && edge.Type is Ty.Plain { IsWhole: true, Type.IsVector: false }) return edge;
+            // The wider of the two types is the type of the value from here on.
+            (value, edge) = Common(value, edge);
+            t = value.Type.Pir!;
             if (t.IsFixed) edge = Numbered(value, edge, x.Span, e.Span).B;
             if (edge.Type.Pir != t.Element || !t.IsVector) return Coerce(edge, value.Type, e.Span);
             return t.IsFixed ? edge : Once(edge, one => Vector(new Ty.Plain(t), [.. Enumerable.Repeat(one, t.Lanes)]) with { Range = edge.Range });
@@ -1348,6 +1351,8 @@ public sealed partial class Checker {
                 return TooWide(s, x);
             }
             (value, low, high, t) = (In(value, all), In(low, all), In(high, all), all.Pir!);
+        } else if (low.Type != value.Type) {
+            (value, low) = Common(value, low);  // The upper bound was wider than the lower one.
         }
         if (t.IsFixed) {
             if (LongNumber(value, low, high) is { } error) return error;
@@ -1410,6 +1415,7 @@ public sealed partial class Checker {
         if (a.Type.Pir is not { IsNumeric: true } ta) {
             return Bad("T006", l.Span, new($"`{(op == Arith.Min ? "min" : "max")}` expects numeric operands, but found `{a.Type}`"), Stand(s.Span, l.Text));
         }
+        (a, b) = Common(a, b);
         (a, b) = Numbered(a, b, l.Span, r.Span);
         if (a.Type.IsUnknown || b.Type.IsUnknown) return UnknownValue;
         ta = a.Type.Pir!;

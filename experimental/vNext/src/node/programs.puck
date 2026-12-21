@@ -84,7 +84,7 @@ export fn next(r: &Reader.Cursor, op: &Op) {
     }
     put {
       op.to = Reader.word(r = &r)
-      op.bytes = Reader.take(r = &r, count = u64(Reader.word(r = &r)))
+      op.bytes = Reader.take(r = &r, count = Reader.word(r = &r))
     }
     repeat {
       // Nested repeat ops are rejected (count forced to 0) because a single stride pair tracks one loop level.
@@ -93,7 +93,7 @@ export fn next(r: &Reader.Cursor, op: &Op) {
       op.to_step = Reader.word(r = &r)
       op.ops = Reader.word(r = &r)
       op.under = op.ops
-      op.turns = u64(sat(op.count - 1))
+      op.turns = sat(op.count - 1)
     }
     hold {
       op.to = Reader.word(r = &r)
@@ -103,8 +103,8 @@ export fn next(r: &Reader.Cursor, op: &Op) {
       op.signed = flags & 1 != 0
       op.whole = flags & 2 != 0
       Reader.skip(r = &r, count = 2)
-      op.low = Reader.take(r = &r, count = u64(op.narrow))
-      op.high = Reader.take(r = &r, count = u64(op.narrow))
+      op.low = Reader.take(r = &r, count = op.narrow)
+      op.high = Reader.take(r = &r, count = op.narrow)
       op.path = Reader.string(r = &r)
       op.within = Reader.string(r = &r)
     }
@@ -113,7 +113,7 @@ export fn next(r: &Reader.Cursor, op: &Op) {
       op.count = Reader.word(r = &r)
       op.limit = Reader.word(r = &r)
       op.path = Reader.string(r = &r)
-      op.bytes = Reader.take(r = &r, count = u64(Reader.word(r = &r)))
+      op.bytes = Reader.take(r = &r, count = Reader.word(r = &r))
     }
     call {
       op.block = Reader.word(r = &r)
@@ -126,11 +126,11 @@ export fn next(r: &Reader.Cursor, op: &Op) {
 /// Returns `true` if `op` is valid and all its writes stay within a target arena of `arena` bytes. Write bounds for
 /// `Act.call` are enforced by the target block's compiled code.
 export fn writes(op: &Op, arena: u32) -> bool {
-  let to: u64 = sat(u64(op.to) + wrap(op.turns * u64(op.to_step)))
+  let to: u64 = sat(op.to + wrap(op.turns * op.to_step))
   let count = u64(op.count)
   match op.act {
     none { return false }
-    copy { return sat(to + count) <= u64(arena) }
+    copy { return sat(to + count) <= arena }
     sext, zext {
       let n = op.narrow
       let w = op.wide
@@ -138,19 +138,19 @@ export fn writes(op: &Op, arena: u32) -> bool {
           and (n == 1 or n == 2 or n == 4 or n == 8)
           and (w == 2 or w == 4 or w == 8 or w == 16)
           and n < w
-          and sat(to + count * u64(w)) <= u64(arena)
+          and sat(to + count * w) <= arena
     }
     shrink { return op.limit < op.count }
     nullh {
-      return op.stride >= 8 and (count == 0 or wrap(to + (count - 1) * u64(op.stride) + 8) <= u64(arena))
+      return op.stride >= 8 and (count == 0 or wrap(to + (count - 1) * op.stride + 8) <= arena)
     }
     call, begin { return true }
     unless { return op.ops > 0 and (count == 1 or count == 2 or count == 4 or count == 8) }
-    put { return sat(to + length(op.bytes)) <= u64(arena) }
+    put { return sat(to + length(op.bytes)) <= arena }
     repeat { return op.count > 0 and op.ops > 0 }
     hold {
       let n = op.narrow
-      return (n == 1 or n == 2 or n == 4 or n == 8 or n == 16) and sat(to + count * u64(n)) <= u64(arena)
+      return (n == 1 or n == 2 or n == 4 or n == 8 or n == 16) and sat(to + count * n) <= arena
     }
     gone { return length(op.bytes) > 0 }
   }
@@ -165,14 +165,14 @@ export fn reads(program: [u8], arena: u32) -> bool {
     next(r = &r, op = &op)
     var bytes: u64 = 0
     match op.act {
-      copy, call { bytes = u64(op.count) }
-      sext, zext { bytes = wrap(u64(op.count) * u64(op.narrow)) }
+      copy, call { bytes = op.count }
+      sext, zext { bytes = wrap(op.count * u64(op.narrow)) }
       shrink { bytes = Wholes.ceil_divide(a = u64(op.count), b = 64) * 8 }
-      gone { bytes = sat(u64(op.count) * length(op.bytes)) }
+      gone { bytes = sat(op.count * length(op.bytes)) }
       none, nullh, begin, put, repeat, hold { }
-      unless { bytes = u64(op.count) }
+      unless { bytes = op.count }
     }
-    if sat(wrap(u64(op.from) + op.turns * u64(op.from_step)) + bytes) > u64(arena) { return false }
+    if sat(wrap(op.from + op.turns * op.from_step) + bytes) > arena { return false }
   }
   return not r.cut
 }
