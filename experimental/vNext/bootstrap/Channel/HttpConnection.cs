@@ -63,7 +63,7 @@ public sealed class HttpConnection(Stream stream) : IAsyncDisposable {
         for (var at = 0; at < body.Length;) {
             var n = await ReadAsync(body.AsMemory(at), cancel);
             if (n == 0) {
-                throw new Refusal("CHN01", $"The HTTP body ended after {at} {(at == 1 ? "byte" : "bytes")}, before the declared Content-Length of {length} {(length == 1 ? "byte" : "bytes")}.");
+                throw new Refusal("CHN01", $"The HTTP body ended after {at} {(at == 1 ? "byte" : "bytes")}, before the declared `Content-Length` of {length} {(length == 1 ? "byte" : "bytes")}");
             }
             at += n;
         }
