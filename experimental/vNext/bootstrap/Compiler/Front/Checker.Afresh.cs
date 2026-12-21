@@ -72,13 +72,7 @@ public sealed partial class Checker {
             return Started(s, element, first) is { } each ? at => Turned(at, element, count, each) : null;
         }
         if (type is not Ty.Record { InPlace: true } r) {
-            var value = Unwrapped(() => Fit(s, type));
-            if (value.Type.IsUnknown) {
-                return null;
-            }
-            var (store, kept) = Keep(value);
-            first.Add(store);
-            return at => [new MemoryWrite(type, at, kept)];
+            return Worked(s, type) is { } value ? at => [new MemoryWrite(type, at, value)] : null;
         }
         if (s is not { Kind: SyntaxKind.Invoke } || s.Nodes[0] is var callee && OpenNamed(callee) is null && Quiet().TypeCalled(callee) != type) {
             Bind(s, type);  // Says why it has no value.
@@ -86,7 +80,14 @@ public sealed partial class Checker {
         }
         TypeNoted(callee.Kind == SyntaxKind.Select ? callee.Token(TokenKind.Name)!.Value.Span : callee.Span, r);
         var given = new Writes?[r.Members.Count];
-        if (!Members(s, r, (a, i) => given[i] is null, (a, i) => given[i] = Started(a.Value, r.Members[i].Type, first) ?? (_ => []))) {
+        var values = new Expr?[r.Members.Count];
+        var bad = false;
+        if (!Members(s, r, (a, i) => given[i] is null, (a, i) => {
+            var member = r.Members[i].Type;
+            values[i] = member.InPlace ? null : Worked(a.Value, member);
+            given[i] = values[i] is { } value ? at => [new MemoryWrite(member, at, value)] : member.InPlace ? Started(a.Value, member, first) : null;
+            bad |= given[i] is null;
+        }) || bad) {
             return null;
         }
         var missing = r.Members.Where((m, i) => given[i] is null && m.Start is null && !(m.Type.InPlace ? m.Type.CanStart : m.Type.Begins)).ToList();
@@ -103,19 +104,26 @@ public sealed partial class Checker {
             }, Stand(s.Span, $"{r}(null)"));
             return null;
         }
-        if (r.Failing(true) is { } wrong) {
+        if (ArgumentsOf(s).Count == 0 && r.Failing(true) is { } wrong) {
             Error("R021", s.Span, new($"The start values of `{r}` do not satisfy `{wrong.Said}`") { Help = "Give its members defaults that do." }, Stand(s.Span, $"{r}(null)"));
             return null;
         }
         // What the line gives has to satisfy what the struct says, beside what begins.
-        if (r.Facts.Count > 0 && ArgumentsOf(s).Count > 0) {
-            Error("T047", s.Span, new($"`{r}` says facts of its members and holds an array, so its start value cannot be changed here") {
-                Help = $"Assign `{r with { Of = null }}()`, and the members after it.",
-            }, Stand(s.Span, $"{r with { Of = null }}()"));
+        Expr Of(int i) => values[i] ?? Began(r.Members[i].Type, new(r.Members[i].Start ?? r.Members[i].Type.Starts));
+        if (r.Facts.FirstOrDefault(f => !Holds(f, i => Of(i))) is { } fact) {
+            Broken(s.Span, r, fact, null, Stand(s.Span, $"{r with { Of = null }}()"));
             return null;
         }
         var offsets = Measure.Struct((StructType)r.InMemory(), LayoutRule.State).Offsets;
         return at => r.Members.SelectMany((m, i) => (given[i] ?? Beginning(m.Type, m.Start))(To(at, r, i, offsets[i])));
+
+        Expr? Worked(Syntax s, Ty type) {
+            var value = Unwrapped(() => Fit(s, type));
+            if (value.Type.IsUnknown) return null;
+            var (store, kept) = Keep(value);
+            first.Add(store);
+            return kept;
+        }
     }
 
     /// <summary>What writes the start value of <paramref name="type"/> where it is not zero.</summary>
