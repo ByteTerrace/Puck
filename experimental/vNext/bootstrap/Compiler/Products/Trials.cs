@@ -53,13 +53,17 @@ static class Edges {
         _ => false,
     };
 
+    const int Word = 64;
+
     static BigInteger One(PType t) => t.IsFixed ? Fixed.Scale(t.Kind) : 1;
 
     /// <summary>Returns all values for domains of at most 400 values, otherwise candidates near both ends, zero, ±1 step, ±1 unit, 2, 3, a half and a quarter.</summary>
     static IEnumerable<BigInteger> Of(PType t, Range domain) {
         var (low, high, one) = (domain.Low, domain.High, One(t));
-        return high - low < Cases ? Enumerable.Range(0, (int)(high - low) + 1).Select(n => low + n)
-            : [0, 1, -1, one, -one, 2 * one, 3 * one, one / 2, one / 4, low, low + 1, high, high - 1];
+        if (high - low < Cases) return Enumerable.Range(0, (int)(high - low) + 1).Select(n => low + n);
+        IEnumerable<BigInteger> usual = [0, 1, -1, one, -one, 2 * one, 3 * one, one / 2, one / 4, low, low + 1, high, high - 1];
+        // A number of several words is worked out word by word: what one hands to the next shows beside a power of two.
+        return t.Width <= Word ? usual : usual.Concat(Enumerable.Range(1, t.Width - 1).Select(k => BigInteger.One << k).SelectMany(n => new[] { n, n - 1, n + 1, -n, 1 - n, -1 - n }));
     }
 
     /// <summary>What an input for these types is made of, part by part as the items of <see cref="Arguments"/>, with <paramref name="numbers"/> of the code among the known values.</summary>
@@ -115,6 +119,9 @@ static class Edges {
         }
         var random = Pcg32.Seed((ulong)nth, 1);
         int Next(int below) => (int)(random.Next() % (uint)below);
+        BigInteger Words(int count) => Enumerable.Range(0, count).Aggregate(BigInteger.Zero, (n, _) => n << 32 | random.Next());
+        // Whole words of zeros and of ones, among others: a carry runs through these.
+        BigInteger Runs(int width) => Enumerable.Range(0, width / Word).Aggregate(BigInteger.Zero, (n, _) => n << Word | (Next(4) switch { 0 => 0, 1 => ulong.MaxValue, 2 => Next(4), _ => Words(2) }));
         var near = new List<BigInteger>();
         var last = 0;
         return [.. parts.Select(p => p is Number n ? [One(n)] : Many(((Elements)p).Of))];
@@ -128,8 +135,9 @@ static class Edges {
                 0 => p.Known[Next(p.Known.Count)],
                 1 when near.Count > 0 => near[Next(near.Count)] + Next(3) - 1,
                 2 or 3 => (Next(9) - 4) * one,
+                4 when p.Type.Kind.IsWide => Runs(p.Type.Width),
                 4 => (Next(512) - 256) * one / 64,
-                _ => ((((BigInteger)random.Next() << 32 | random.Next()) << 32 | random.Next()) << 32 | random.Next()) * (Next(2) == 0 ? 1 : -1) >> (128 - p.Type.Width + Next(p.Type.Width)),
+                _ => Words(Math.Max(p.Type.Width, 128) / 32) * (Next(2) == 0 ? 1 : -1) >> (Math.Max(p.Type.Width, 128) - p.Type.Width + Next(p.Type.Width)),
             };
             // Wrap out-of-range random draws back into the declared domain.
             var (low, size) = (p.Domain.Low, p.Domain.High - p.Domain.Low + 1);
@@ -150,7 +158,7 @@ static class Edges {
             var from = Next(known.Count);
             var to = plain ? Math.Min(known.Count - 1, from + 1 + Next(3)) : Next(known.Count);
             var (low, high) = (BigInteger.Min(known[from], known[to]), BigInteger.Max(known[from], known[to]));
-            return [.. Enumerable.Range(0, last).Select(_ => !plain && Next(8) == 0 ? known[Next(known.Count)] : low + ((BigInteger)random.Next() << 32 | random.Next()) % (high - low + 1))];
+            return [.. Enumerable.Range(0, last).Select(_ => !plain && Next(8) == 0 ? known[Next(known.Count)] : low + Words(p.Type.Kind.IsWide ? p.Type.Width / 32 : 2) % (high - low + 1))];
         }
     }
 
@@ -249,11 +257,14 @@ static class Edges {
                 return said;
             }
             default: {
-                var lanes = Enumerable.Range(0, t.Pir!.Lanes).Select(_ => Literals.Print(t.Pir.Element, Literals.Bits(t.Pir.Element, next()))).ToList();
+                var lanes = Enumerable.Range(0, t.Pir!.Lanes).Select(_ => Spelled(t.Pir.Element, next())).ToList();
                 return t.Pir.IsVector ? $"({string.Join(", ", lanes)})" : lanes[0];
             }
         }
     }
+
+    /// <summary>A number as the language writes it.</summary>
+    public static string Spelled(PType t, BigInteger n) => t.Kind.IsWide ? $"{n}" : Literals.Print(t, Literals.Bits(t, n));
 
     /// <summary>The place in a value of its number <paramref name="k"/>, as the language writes it, and that number's type.</summary>
     public static (string Place, Ty Of) Place(Ty t, int k) {
@@ -464,9 +475,8 @@ public sealed class Trials {
         var lines = f.Syntax.Child(SyntaxKind.Block)!.Value.Nodes.SelectMany(Lines).ToList();
         var at = lines.Where(s => source.Position(s.Span.Start).Line - begins + 1 == found.Line).Select(s => s.Span).FirstOrDefault(f.Syntax.Span);
         static bool Holds(Span outer, Span inner) => outer.Start <= inner.Start && inner.End <= outer.End;
-        UInt128 Bits(int offset) => System.Buffers.Binary.BinaryPrimitives.ReadUInt128LittleEndian(found.Report.AsSpan(offset));
         string Value(PType t, int offset) => t.IsVector ? $"({string.Join(", ", Enumerable.Range(0, t.Lanes).Select(k => Value(t.Element, offset + k * t.Width / 8)))})"
-            : Literals.Print(t, Bits(offset) & (UInt128.MaxValue >> (128 - t.Width)));
+            : t.IsFloat ? Literals.Print(t, (UInt128)new BigInteger(found.Report.AsSpan(offset, t.Kind.Size), true)) : Edges.Spelled(t, Int.Read(t.Kind, found.Report.AsSpan(offset)));
         // Show preceding captured bindings and counters only while their enclosing loops still contain the failure.
         var lets = f.Lets.Select((v, k) => (v, k)).Where(l => l.v.Span.Start < at.Start && lines.All(x => x.Kind != SyntaxKind.For || !Holds(x.Span, l.v.Span) || Holds(x.Span, at))).Select(l => $"{l.v.Name} is {Value(l.v.Type.Held!, ExampleReport.Lets + ExampleReport.Let * l.k)}").ToList();
         if (found.Report[ExampleReport.Type] is not (0 or (byte)Kind.Bool)) {

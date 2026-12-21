@@ -247,7 +247,7 @@ public static partial class LocalPlayer {
     }
 
     internal static string Number(Kind kind, ReadOnlySpan<byte> bytes) {
-        var n = new BigInteger(bytes[..kind.Size], !Int.Signed(kind));
+        var n = Int.Read(kind, bytes);
         return kind == Kind.Bool ? n.IsZero ? "false" : "true" : Bounds.Spell(kind, n);
     }
 

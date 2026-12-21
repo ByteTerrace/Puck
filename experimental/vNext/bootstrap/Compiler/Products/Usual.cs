@@ -84,7 +84,7 @@ public static class Usuals {
             drawn++;
             caught = null;
             draws.Steps = 10_000_000;
-            var given = parameters.Select(p => Draw(p.Type, ref random)).Append([4096]).ToArray();
+            var given = parameters.SelectMany(p => Registers(p.Type, Draw(p.Type, ref random))).Append([4096]).ToArray();
             var line = draws.Call(block.Name, given)[0][0];
             if (line != 0 || caught is null) {
                 redrawn++;
@@ -418,6 +418,10 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
 
     static ulong Seed(string name) => BitConverter.ToUInt64(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(name)));
 
+    /// <summary>A value as the registers take it: a wide number is four words.</summary>
+    static IEnumerable<BigInteger[]> Registers(Ty type, BigInteger[] lanes) => ((Ty.Plain)type).Type.Kind is { IsWide: true } wide
+        ? Enumerable.Range(0, wide.Size / sizeof(ulong)).Select(k => new[] { lanes[0] >> (64 * k) & ulong.MaxValue }) : [lanes];
+
     /// <summary>Draws one value of <paramref name="type"/> evenly within its range, each lane of a vector alone.</summary>
     static BigInteger[] Draw(Ty type, ref Pcg32 random) {
         var p = ((Ty.Plain)type).Type;
@@ -426,7 +430,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         var lanes = new BigInteger[p.Lanes];
         for (var k = 0; k < lanes.Length; k++) {
             BigInteger n = 0;
-            for (var w = 0; w < 5; w++) n = n << 32 | random.Next();
+            for (var w = 0; w < Math.Max(5, (p.Element.Width / 32) + 1); w++) n = n << 32 | random.Next();
             lanes[k] = low + n % size;
         }
         return lanes;

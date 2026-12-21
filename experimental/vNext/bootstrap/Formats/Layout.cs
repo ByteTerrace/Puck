@@ -54,8 +54,10 @@ public sealed record Bounds(BigInteger Low, BigInteger High) {
         : (k.IsFixed ? new Bounds(low, high).Contains(Full(k)) : new Bounds(low, high) == Full(k)) ? $"any `{k.Name}`" : $"`{Spell(k, low)}..={Spell(k, high)}`";
     public string Text(Kind k) => Written ?? $" in {Spell(k, Low)}..={Spell(k, High)}";
     public void Write(ByteWriter w, Kind k) {
+        Span<byte> bytes = stackalloc byte[k.Size];
         foreach (var end in new[] { Low, High }) {
-            for (var i = 0; i < k.Size; i++) w.U8((byte)((end >> (8 * i)) & 255));
+            Int.Write(k, end, bytes);
+            w.Bytes(bytes);
         }
     }
     public static Bounds Read(ref ByteReader r, Kind k) {
@@ -124,7 +126,7 @@ public sealed record LayoutFact(Seq<LayoutTerm> Terms, Int128 Plus) {
 
     public bool Holds(ReadOnlySpan<byte> value) {
         BigInteger sum = Plus;
-        foreach (var t in Terms) sum += t.Times * new BigInteger(value.Slice((int)t.At, t.Kind.Size), !t.Signed);
+        foreach (var t in Terms) sum += t.Times * Int.Read(t.Kind, value[(int)t.At..]);
         return sum <= 0;
     }
 
@@ -370,7 +372,7 @@ static partial class LayoutCheck {
                 Allowed(rule, s.Kind, t);
                 break;
             case VecType v:
-                Require.That(v.Count is >= 2 and <= 4, "LAY05", $"Invalid vector lane count {v.Count}; expected 2, 3, or 4. Rebuild the layout descriptor.");
+                Require.That(v.Count is >= 2 and <= 4 && !v.Element.IsWide, "LAY05", $"Invalid vector `{v}`: it has 2, 3 or 4 lanes, of at most 128 bits each. Rebuild the layout descriptor.");
                 Allowed(rule, v.Element, t);
                 break;
             case ArrayType a:
