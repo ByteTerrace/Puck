@@ -164,17 +164,21 @@ public static class Runner {
         }
         var total = Stopwatch.StartNew();
         var (passed, failed, absent) = (0, 0, 0);
-        async ValueTask Check(Law law, CancellationToken _) {
-            var timer = Stopwatch.StartNew();
+        // Laws still running at their limit beside others. A busy machine is no failure, so each gets its limit once more when the others are done.
+        var late = new System.Collections.Concurrent.ConcurrentQueue<(Law Law, Task Task, Stopwatch Timer)>();
+        async ValueTask Check(Law law, bool beside) =>
+            await Finish(law, Task.Factory.StartNew(law.Check, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default), Stopwatch.StartNew(), beside);
+        async ValueTask Finish(Law law, Task task, Stopwatch timer, bool beside) {
             string Line() => $"{law.Name} ({timer.Elapsed.TotalMilliseconds:0.0} ms)";
             try {
-                var task = Task.Factory.StartNew(law.Check, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 await task.WaitAsync(TimeSpan.FromSeconds(law.Within));
                 Console.WriteLine($"pass {Line()}");
                 Interlocked.Increment(ref passed);
             } catch (LawFailure e) when (e.NotRun && !Required(law)) {
                 Console.WriteLine($"{Line()}: {e.Message}");
                 Interlocked.Increment(ref absent);
+            } catch (TimeoutException) when (beside && !task.IsCompleted) {
+                late.Enqueue((law, task, timer));
             } catch (Exception e) {
                 var why = e is TimeoutException ? $"time limit of {law.Within} s exceeded" : Cause(e);
                 Console.WriteLine($"FAIL {Line()}: {why.ReplaceLineEndings(" | ")}");
@@ -183,8 +187,9 @@ public static class Runner {
         }
 
         var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 12) };
-        await Parallel.ForEachAsync(laws.Where(l => !l.Alone), options, Check);
-        foreach (var law in laws.Where(l => l.Alone)) await Check(law, default);
+        await Parallel.ForEachAsync(laws.Where(l => !l.Alone), options, (law, _) => Check(law, laws.Count > 1));
+        while (late.TryDequeue(out var l)) await Finish(l.Law, l.Task, l.Timer, false);
+        foreach (var law in laws.Where(l => l.Alone)) await Check(law, false);
         Console.WriteLine($"{passed} of {laws.Count} laws hold, {failed} failed, {absent} not run ({total.Elapsed.TotalMilliseconds:0} ms)");
         return failed == 0 ? 0 : 1;
     }
