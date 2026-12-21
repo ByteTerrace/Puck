@@ -766,6 +766,320 @@ static unsafe class ScriptLaws {
 
         """;
 
+    /// <summary>
+    /// What a member of a population can do with its script and with those of others, tick by tick: its copy takes its place, it starts and stops itself by its
+    /// name, it removes all others or itself. Then ways to a script that go round the member's name, each after a time in which every row said that nobody is due.
+    /// Then structs within members and in several fields, and a state that is started over by a member's script.
+    /// </summary>
+    static readonly string[] Told = [
+        """
+        module Corners
+        struct Unit { hp: u32 = 0 steps: u32 = 0 }
+        state { units: [Unit; ..=70] who: units.Id log: u32 = 0 mode: u32 = 0 }
+        fn wake(u: &Unit) { u.live() }
+        script live(id: units.Id, u: &Unit) {
+          u.steps = wrap(u.steps + 1)
+          wait 1
+          u.steps = wrap(u.steps + 10)
+          if mode == 1 {
+            // Its own copy takes the place that it leaves: the copy goes on where it stood, not where this run stops.
+            let copy: Unit = Unit(hp = u.hp, steps = u.steps)
+            let whole = units[id] else { return }
+            units.remove(id)
+            if copy.steps == 11 { who = units.add(whole) else { return } }
+          }
+          if mode == 2 { units[id].live() }
+          if mode == 3 { units.clear() }
+          if mode == 4 { for (other, v) in units { if other != id { units.remove(other) } } }
+          if mode == 5 { units[id].live.stop() }
+          log = wrap(log + 1)
+          wait 3
+          log = wrap(log + 100)
+        }
+        fn two(own: &State) {
+          own.units.add(Unit(hp = 1))
+          if let id = own.units.add(Unit(hp = 2)) { own.who = id }
+          for (id, u) in &own.units { u.live() }
+        }
+        example {
+          // Undisturbed.
+          let own = stack(State)
+          two(own = &own)
+          tick(own = &own)
+          own.units[own.who].live.running and own.units[own.who].live.left == 1
+          tick(own = &own)
+          own.log == 2 and own.units[own.who].live.left == 3
+          for i in 0..3 { tick(own = &own) }
+          own.log == 202 and not own.units[own.who].live.running
+        }
+        example {
+          // The copy stands at the first wait: in the next tick it adds 10 again, is 21 and stays gone.
+          let own = stack(State)
+          two(own = &own)
+          tick(own = &own)
+          own.mode = 1
+          tick(own = &own)
+          own.log == 2 and own.units.count == 2
+          let a = own.units[own.who] else { return false }
+          a.steps == 11
+          tick(own = &own)
+          own.units.count == 0 and own.log == 4
+          for i in 0..5 { tick(own = &own) }
+          own.log == 4
+        }
+        example {
+          // Started over by its own name: what follows up to its next wait is the last of this run.
+          let own = stack(State)
+          two(own = &own)
+          own.mode = 2
+          tick(own = &own)
+          tick(own = &own)
+          own.log == 2
+          let a = own.units[own.who] else { return false }
+          a.steps == 11
+          tick(own = &own)
+          let b = own.units[own.who] else { return false }
+          b.steps == 12
+          for i in 0..9 { tick(own = &own) }
+          own.log == 12
+        }
+        example {
+          // The first clears all: the second never has its turn, though it was due.
+          let own = stack(State)
+          two(own = &own)
+          own.mode = 3
+          tick(own = &own)
+          tick(own = &own)
+          own.log == 1 and own.units.count == 0
+          for i in 0..5 { tick(own = &own) }
+          own.log == 1
+        }
+        example {
+          let own = stack(State)
+          two(own = &own)
+          own.mode = 4
+          tick(own = &own)
+          tick(own = &own)
+          own.log == 1 and own.units.count == 1 and not own.units[own.who].live.running and own.units[own.who].live.left == 0
+        }
+        example {
+          let own = stack(State)
+          two(own = &own)
+          own.mode = 5
+          for i in 0..9 { tick(own = &own) }
+          own.log == 2 and own.units.count == 2 and not own.units[own.who].live.running
+          // Nobody can be started and stopped.
+          own.units.clear()
+          own.units[own.who].live()
+          own.units[own.who].live.stop()
+          tick(own = &own)
+          own.log == 2 and own.units.count == 0
+        }
+        """,
+        """
+        module Ways
+        struct Dog { barks: u32 = 0 }
+        struct Herd { size: u32 = 0 dog: Dog }
+        state { herds: [Herd; ..=130] pack: [Dog; ..=130] a: herds.Id b: pack.Id log: u32 = 0 }
+        script bark(d: &Dog, n: u32 in 0..=9) { wait 3 d.barks = wrap(d.barks + n) }
+        script graze(id: herds.Id, h: &Herd) { while true { wait 2 h.size = wrap(h.size + 1) h.dog.bark(n = 1) } }
+        fn deep(d: &Dog) { d.bark(n = 2) }
+        fn deeper(h: &Herd) -> u32 { deep(d = &h.dog) return h.size }
+        fn all(of: &pack, n: u32 in 0..=9) { for (id, d) in &of { if d.barks == 0 { d.bark(n = n) } } }
+        fn run(do: fn()) { do() }
+        fn whole(d: &Dog, from: &Dog) { d = from }
+        fn fill(own: &State) {
+          for i in 0..130 { own.pack.add(Dog()) own.herds.add(Herd(size = i)) }
+          for (id, d) in own.pack { if id.place == 129 { own.b = id } }
+          for (id, d) in own.herds { if id.place == 129 { own.a = id } }
+        }
+        fn one(own: &State) { if let h = &own.herds[own.a] { own.log = deeper(h = &h) } }
+        fn two(own: &State) { if let d = &own.pack[own.b] { run(do = () { d.bark(n = 4) }) } }
+        fn three(own: &State) {
+          let a = place(own = &own, n = 128)
+          let b = place(own = &own, n = 1)
+          if let to = &own.pack[a] { if let from = &own.pack[b] { whole(d = &to, from = &from) } }
+        }
+        // Runs for some ticks with nothing due, so that every row says that nobody is.
+        fn quiet(own: &State) { fill(own = &own) }
+        example {
+          let own = stack(State)
+          quiet(own = &own)
+          for i in 0..3 { tick(own = &own) }
+          // By a reference within a member.
+          one(own = &own)
+          for i in 0..5 { tick(own = &own) }
+          let h = own.herds[own.a] else { return false }
+          h.dog.barks == 2
+          // By a function that is given the population, and in a block.
+          all(of = &own.pack, n = 3)
+          for i in 0..5 { tick(own = &own) }
+          for d in own.pack { d.barks == 3 }
+          two(own = &own)
+          for i in 0..5 { tick(own = &own) }
+          let d = own.pack[own.b] else { return false }
+          d.barks == 7
+        }
+        fn place(own: &State, n: u32) -> pack.Id {
+          for (id, d) in own.pack { if id.place == n { return id } }
+          return none
+        }
+        example {
+          // A whole value whose script waits, written by an assignment, by a function, and with all the others.
+          let own = stack(State)
+          let other = stack(State)
+          quiet(own = &own)
+          quiet(own = &other)
+          for i in 0..3 { tick(own = &own) }
+          own.pack[place(own = &own, n = 1)].bark(n = 5)
+          tick(own = &own)
+          let wise = own.pack[place(own = &own, n = 1)] else { return false }
+          own.pack[place(own = &own, n = 70)] = wise else { return false }
+          three(own = &own)
+          own.pack[place(own = &own, n = 128)].bark.running
+          own.pack.remove(place(own = &own, n = 100))
+          own.pack.add(wise)
+          other.pack = own.pack
+          for i in 0..4 { tick(own = &own) }
+          for i in 0..5 { tick(own = &other) }
+          for n in 0..130 {
+            let d = own.pack[place(own = &own, n = n)] else { return false }
+            d.barks == (if n == 1 or n == 70 or n == 100 or n == 128 then 5 else 0)
+            let e = other.pack[place(own = &other, n = n)] else { return false }
+            e.barks == d.barks
+          }
+        }
+        """,
+        """
+        module Homes
+        random sea
+        struct Dog { barks: u32 = 0 word: u32 = 0 }
+        struct Herd { size: u32 = 0 first: Dog second: Dog }
+        state { yard: [Dog; 2] herds: [Herd; ..=65] strays: [Dog; ..=3] boss: strays.Id log: u32 = 0 n: u32 = 0 }
+        script bark(d: &Dog, times: u32 in 0..=9) {
+          var left: u32 in 0..=9 = times
+          while left > 0 { d.barks = wrap(d.barks + 1) d.word = next(sea) left -= 1 wait 1 }
+        }
+        script late(d: &Dog) { d.barks = wrap(d.barks + 1000) }
+        script calls(d: &Dog) {
+          wait 1
+          if let id = strays.add(Dog(barks = 7)) { strays[id].late() strays[id].bark(times = 1) boss = id }
+          wait until not strays[boss].bark.running
+          log = wrap(log + 1)
+        }
+        fn begins(d: &Dog, times: u32 in 0..=9) { d.bark(times = times) }
+        tick {
+          if n == 0 {
+            yard[1].bark(times = 2)
+            let h = herds.add(Herd(size = 3)) else { return }
+            let k = herds.add(Herd(size = 4)) else { return }
+            herds[k].second.bark(times = 3)
+            if let one = &herds[h] { one.first.bark(times = 4) begins(d = &one.second, times = 1) }
+            yard[0].calls()
+          }
+          n = wrap(n + 1)
+        }
+        fn sum(own: &State) -> u32 {
+          var all: u32 = 0
+          for h in own.herds { all = wrap(all * 10 + h.first.barks * 2 + h.second.barks) }
+          return all
+        }
+        fn differ(own: &State) -> bool {
+          let word = own.yard[1].word
+          for h in own.herds { if h.second.barks > 0 and (h.second.word == word or h.second.word == h.first.word or h.second.word == 0) { return false } }
+          return word != 0
+        }
+        example {
+          let own = stack(State)
+          tick(own = &own)
+          own.yard[1].barks == 1 and own.herds.count == 2
+          // The first herd has 1 and 1, the second 0 and 1.
+          sum(own = &own) == 31
+          differ(own = &own)
+          own.log == 0
+          tick(own = &own)
+          // `calls` ran after `late` and `bark`, so both begin in the next tick.
+          own.strays.count == 1 and own.strays[own.boss].late.running
+          tick(own = &own)
+          let s = own.strays[own.boss] else { return false }
+          s.barks == 1008
+          own.log == 0
+          tick(own = &own)
+          own.log == 1
+          for i in 0..9 { tick(own = &own) }
+          // 4 and 1 in the first herd, 0 and 3 in the second.
+          sum(own = &own) == 93 and own.log == 1 and own.yard[1].barks == 2
+        }
+        """,
+        """
+        module Over
+        struct Unit { hp: u32 = 0 }
+        state { units: [Unit; ..=70] round: u32 = 0 n: u32 = 0 seen: u32 = 0 }
+        script live(id: units.Id, u: &Unit) {
+          u.hp = wrap(u.hp + 1)
+          wait 2
+          if round == 0 {
+            state = State(round = 1)
+            if let k = units.add(Unit(hp = 10)) { units[k].live() }
+            seen = wrap(seen + 1)
+            wait 1
+            seen = 100
+          } else {
+            u.hp = wrap(u.hp + 5)
+          }
+        }
+        tick { if round == 0 and n == 0 { for i in 0..70 { if let k = units.add(Unit()) { units[k].live() } } } n = wrap(n + 1) }
+        example {
+          let own = stack(State)
+          tick(own = &own)
+          tick(own = &own)
+          own.units.count == 70
+          tick(own = &own)
+          // The first starts all over: the others have no turn, and the new member begins in the next tick.
+          own.units.count == 1 and own.round == 1 and own.seen == 1 and own.n == 0
+          for u in own.units { u.hp == 10 }
+          tick(own = &own)
+          for u in own.units { u.hp == 11 }
+          tick(own = &own)
+          tick(own = &own)
+          for u in own.units { u.hp == 16 }
+          for i in 0..5 { tick(own = &own) }
+          own.seen == 1 and own.units.count == 1
+        }
+        """,
+    ];
+
+    /// <summary>A block `every` that draws a population, and starts scripts there.</summary>
+    const string Drawn = """
+        module Drawn
+        struct Unit { hp: u32 in 0..=9 = 0 }
+        state { pad: [u32; 40] units: [Unit; ..=70] more: [u32; 90] n: u32 = 0 }
+        script live(u: &Unit, by: u32 in 0..=9) { u.hp = by wait 1 u.hp = 0 }
+        fn wake(of: &units, by: u32 in 0..=9) { for (id, u) in &of { u.live(by = by) } }
+        every(of: &units, by: u32 in 0..=9) {
+          wake(of = &of, by = by)
+          for u in of { u.live.running }
+        }
+
+        """;
+
+    static void Members() {
+        Parallel.ForEach(Told, new() { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, text => {
+            var made = new Session().Check(With("told.puck", text));
+            Assert.True(made.All.Count == 0, string.Join('\n', made.All.Take(3)));
+            var wrong = new Trials().Try(made).FirstOrDefault();
+            Assert.True(wrong is null, $"as machine code: {wrong}");
+        });
+        // What a start writes lies behind the population in the state, and so within the buffer that is drawn.
+        var drawn = new Session().Check(With("drawn.puck", Drawn));
+        Assert.True(drawn.All.Count == 0, string.Join('\n', drawn.All.Take(3)));
+        var state = drawn.Modules["Drawn"].Symbol!.State!;
+        var (rows, type) = state.Locate(Scripts.Rows);
+        var reach = rows + Measure.Of(type, LayoutRule.State).Size - state.Locate("units").Offset;
+        var code = Printer.Print(Lowering.Lower(drawn.Modules["Drawn"].Examples!));
+        Assert.True(code.Contains($"= stack {reach}\n"), $"a population that `every` draws has {reach} bytes up to the last of its rows");
+    }
+
     static void Copies() {
         var made = new Session().Compile([new Source("rides.puck", Copied)], false);
         Assert.True(made.All.Count == 0, string.Join('\n', made.All.Take(3)));
@@ -778,6 +1092,7 @@ static unsafe class ScriptLaws {
 
     public static void Hold(int seed, int programs) {
         Copies();
+        Members();
         var waits = 0;
         Parallel.For(0, programs, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, i => Interlocked.Add(ref waits, Play(seed, i)));
         Assert.True(waits > 2 * programs, $"seed {seed}: only {waits} waits in {programs} programs");

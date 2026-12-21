@@ -322,7 +322,9 @@ public sealed partial class Checker {
                 steps.Add(new Store(Whole(made), new Build(made.Type, new Expr[] { new Read(Whole(from)), Constant(Ty.U32, 1), Constant(Ty.U32, 0) })));
                 continue;
             }
-            var (room, at) = Keep(new Buffer((int)Measure.Struct((StructType)p.InMemory(), LayoutRule.State).Size));
+            // Where members have scripts, the buffer is as long as the part of the state from the population to its rows, which a start writes.
+            var size = Math.Max(Measure.Struct((StructType)p.InMemory(), LayoutRule.State).Size, ToRows(p) is { } rows ? rows + (8L * p.Rows) : 0);
+            var (room, at) = Keep(new Buffer(checked((int)size)));
             var crowd = new MemoryRead(p, at) { Viewed = true };
             var kept = (Ty.Enum)((Ty.View)from.Type).Element;
             var all = new Read(Whole(from));
