@@ -379,6 +379,12 @@ public abstract record Ty {
         _ => [],
     };
 
+    /// <summary>Gets for each of <see cref="Leaves"/> which word of which number it is, if that has several, or null.</summary>
+    public IEnumerable<(Kind Of, int Word)?> WordOf => this switch {
+        Record r => r.Members.SelectMany(m => m.Type.WordOf), Maybe m => [.. m.Of.WordOf, null],
+        Plain { Type: { IsWide: true } t } => Enumerable.Range(0, PType.WideWords).Select(k => ((Kind, int)?)(t.Kind, k)), _ => Leaves.Select(_ => ((Kind, int)?)null),
+    };
+
     /// <summary>Gets whether an initializer may be omitted because every part has a default.</summary>
     public bool Begins => this is Plain { Limits: not null } ? CanStart : this is Enum { Optional: true } or Record { Names: not null } || this is Record r && r.Members.All(m => m.Start is not null || m.Type.Begins);
     /// <summary>Gets whether any default value in this type is nonzero.</summary>

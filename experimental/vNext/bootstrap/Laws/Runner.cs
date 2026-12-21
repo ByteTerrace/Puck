@@ -19,6 +19,7 @@ public static class Runner {
         new("why/against", WhyLaws.Against),
         new("why/scoop", WhyLaws.Scoop),
         new("why/loops", WhyLaws.Loops),
+        new("why/wide", WhyLaws.Wide),
         new("why/nested", WhyLaws.Nested),
         new("why/lanes", WhyLaws.Lanes),
         new("why/population", WhyLaws.Population),
