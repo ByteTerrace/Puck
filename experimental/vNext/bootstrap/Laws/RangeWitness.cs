@@ -305,6 +305,7 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
                 return taken.Name?.Of is { } holds ? Got(bytes, of.Placed.Room, holds, holds.ToLayout()) : [[bytes[0]]];
             }
             case Puck.Compiler.Buffer b:
+                if (b.Used is not null) Claim(One(b.Used) is var used && used >= 0 && used <= b.Bytes, () => $"a buffer of {b.Bytes} bytes has {One(b.Used)} in use");
                 return [[Place(new byte[b.Bytes])]];
             case SymbolAddress s when at.Module.Tables.FirstOrDefault(x => x.Name == s.Symbol) is { } table:
                 return [[Place([.. table.Values.SelectMany(x => Bytes((BigInteger)x, Size(table.Element)))])]];
@@ -436,6 +437,8 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
     // ---- statements
 
     public BigInteger[][] Call(ModuleSymbol module, FunctionSymbol f, BigInteger[][][] args) {
+        // A reused body names the parameters and fields of the check that made it.
+        if (f.Kept is { } kept) (module, f) = (kept.Module, kept.Symbol);
         var outer = at;
         var frame = at = new Frame(module, f);
         try {

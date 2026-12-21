@@ -35,7 +35,7 @@ to select laws or groups, and `--require gpu/` to require a device.
 | A rule that gives or narrows a range | `front/ranges-hold` and `front/ranges-plants` |
 | Copying saves and recovering a damaged record | `stub/copies-record` and `stub/record-every-byte` |
 | Build keys and what each function [relies on](spec/plan.md#what-a-function-relies-on) | `build/relied` and `build/callee-edits` |
-| What a session keeps of each [function](spec/plan.md#pieces-of-a-function) between builds | `build/one-function` |
+| What a session keeps of each [function](spec/plan.md#pieces-of-a-function) between builds | `build/one-function` and `front/one-declaration` |
 | How long each compiler stage takes | `puckc times`, which compares with [spec/times.txt](spec/times.txt) and flags a stage slower beyond noise; `--keep` replaces it (`times/keep`) |
 | GPU executor and shader results | `gpu/edits` and `gpu/values` |
 | A new member of `Arith`, `UnaryOp`, `Cmp`, `ConvertOp`, `Mode`, `Kind`, the machine `Code` or `PackedOp` | the build, then `x86/members` |

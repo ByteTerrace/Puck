@@ -1454,7 +1454,21 @@ public sealed partial class Emitter {
         var at = new Mem(Gpr.Rbp, -buffers[o.Number]);
         var bytes = f.Buffers[o.Number];
         a.Zero(Xmm.X15);
-        if (bytes <= 256) {
+        if (o.Uses is [var used]) {
+            // Whole steps of 16 bytes, which the frame has room for: the buffer's own size is a multiple of 16.
+            var (turn, done) = (a.NewLabel(), a.NewLabel());
+            Into(R11, used);
+            a.Address(R10, at);
+            a.Arith(Alu.Add, R11, R10);
+            a.Arith(Alu.Cmp, R10, R11);
+            a.Jump(Cc.AboveEqual, done);
+            a.Bind(turn, (ulong)bytes / 16, usual: o.Usual);
+            a.StoreAll(new Mem(R10, 0), Xmm.X15);
+            a.Arith(Alu.Add, R10, 16);
+            a.Arith(Alu.Cmp, R10, R11);
+            a.Jump(Cc.Below, turn);
+            a.Bind(done);
+        } else if (bytes <= 256) {
             for (var i = 0; i < bytes; i += 16) {
                 a.StoreAll(at with { Disp = at.Disp + i }, Xmm.X15);
             }

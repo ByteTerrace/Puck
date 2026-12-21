@@ -73,24 +73,24 @@ fn before(a: i64x3, b: i64x3) -> bool {
   return a.z < b.z
 }
 
+/// The most points that `rebuild` sorts.
+export const most = 4096
+
 /// Places `points` into cells of size `width` inside `placed`, sorted by cell x, y, z, then slot, and writes occupied
-/// cell runs to `cells` in the same order. Uses `keys`, `ids`, `room`, and `room_ids` as scratch buffers for
-/// `Sorts.by_key`. Returns the number of occupied cells, or `none` if `points` exceeds 4294967295 entries, any output
-/// or scratch buffer is shorter than `points`, or the packed slot and cell-spread key exceeds 64 bits. Slots must be
-/// unique.
+/// cell runs to `cells` in the same order. Returns the number of occupied cells, or `none` if `points` exceeds `most`
+/// entries, `placed` or `cells` is shorter than `points`, or the packed slot and cell-spread key exceeds 64 bits. Slots
+/// must be unique.
 export fn rebuild(
   points: [Point],
   width: fixed64 in step..=widest,
   placed: &[Placed],
   cells: &[Cell],
-  keys: &[u64],
-  ids: &[u32],
-  room: &[u64],
-  room_ids: &[u32],
 ) -> u64 in 0..=length(cells)? {
   let n = length(points)
   if n == 0 { return 0 }
-  if n > 4294967295 or length(placed) < n or length(cells) < n or length(keys) < n or length(ids) < n { return none }
+  if n > most or length(placed) < n or length(cells) < n { return none }
+  let keys = stack([u64; n])
+  let ids = stack([u32; n])
   // Compute cell coordinate bounds and maximum slot; cache each point's cell in `placed`.
   let first = cell(at = points[0].position, width = width)
   var least = first
@@ -102,7 +102,7 @@ export fn rebuild(
     least = min(least, c)
     greatest = max(greatest, c)
     top = max(top, p.index)
-    placed[i] = Placed(cell = c, index = p.index, position = p.position) else { return none }
+    placed[i] = Placed(cell = c, index = p.index, position = p.position)
   }
   // Pack sort keys LSB-first: slot, then cell z, y, and x offsets from `least`.
   let slot_bits = 32 - u64(lzcnt(top))
@@ -114,34 +114,32 @@ export fn rebuild(
   let y_at = z_at + z_bits
   let x_at = y_at + y_bits
   for i in 0..length(points) {
-    let p = placed[i] else { return none }
+    let p = placed[i]
     let z = wrap(u64(p.cell.z - least.z))
     let y = wrap(u64(p.cell.y - least.y))
     let x = wrap(u64(p.cell.x - least.x))
-    keys[i] = u64(p.index) | (z << (z_at & 63)) | (y << (y_at & 63)) | (x << (x_at & 63)) else {
-      return none
-    }
-    ids[i] = u32(i) else { return none }
+    keys[i] = u64(p.index) | (z << (z_at & 63)) | (y << (y_at & 63)) | (x << (x_at & 63))
+    ids[i] = i
   }
-  if not Sorts.by_key(keys = keys[0..n], ids = ids[0..n], room = room, room_ids = room_ids) { return none }
+  if not Sorts.by_key(keys = keys, ids = ids, room = stack([u64; n]), room_ids = stack([u32; n])) { return none }
   // Write `placed` in sorted key order, decoding each cell coordinate from its key.
   let z_mask = (u64(1) << (z_bits & 63)) - 1
   let y_mask = (u64(1) << (y_bits & 63)) - 1
   let x_mask = (u64(1) << (x_bits & 63)) - 1
   for k in 0..length(points) {
-    let key = keys[k] else { return none }
+    let key = keys[k]
     let p = points[ids[k]] else { return none }
     let at: i64x3 = (
       wrap(least.x + i64(if x_bits == 0 then 0 else (key >> (x_at & 63)) & x_mask)),
       wrap(least.y + i64(if y_bits == 0 then 0 else (key >> (y_at & 63)) & y_mask)),
       wrap(least.z + i64(if z_bits == 0 then 0 else (key >> (z_at & 63)) & z_mask))
     )
-    placed[k] = Placed(cell = at, index = p.index, position = p.position) else { return none }
+    placed[k] = Placed(cell = at, index = p.index, position = p.position)
   }
   // Group consecutive entries sharing a cell key into `cells` runs.
   var count: u32 = 0
   var start: u32 = 0
-  var key = placed[0].cell else { return none }
+  var key = placed[0].cell
   for k in 0..length(points) {
     let here = placed[k].cell
     if any(here != key) {
@@ -163,16 +161,7 @@ every(seed: u64, n: u32 in 1..=48, width: fixed64 in 0.25..=8, spread: fixed64 i
   scatter(points = points[0..u64(n)], seed = seed, spread = spread)
   let placed = stack([Placed; 48])
   let cells = stack([Cell; 48])
-  let count = rebuild(
-    points = points[0..u64(n)],
-    width = width,
-    placed = placed,
-    cells = cells,
-    keys = stack([u64; 48]),
-    ids = stack([u32; 48]),
-    room = stack([u64; 48]),
-    room_ids = stack([u32; 48]),
-  ) else { return false }
+  let count = rebuild(points = points[0..u64(n)], width = width, placed = placed, cells = cells) else { return false }
   // Every point appears once in its cell, sorted by cell then slot, and `cells` partitions `placed` in order.
   placed_once(points = points[0..u64(n)], placed = placed[0..u64(n)], width = width)
   runs(placed = placed[0..u64(n)], cells = cells[0..count])
@@ -186,16 +175,7 @@ example {
   points[3] = Point(index = 1, position = (19.75, 0, 0))
   let placed = stack([Placed; 4])
   let cells = stack([Cell; 4])
-  let count = rebuild(
-    points = points,
-    width = 20,
-    placed = placed,
-    cells = cells,
-    keys = stack([u64; 4]),
-    ids = stack([u32; 4]),
-    room = stack([u64; 4]),
-    room_ids = stack([u32; 4]),
-  ) else { return }
+  let count = rebuild(points = points, width = 20, placed = placed, cells = cells) else { return }
   count == 3
   placed[0].index == 0 and placed[1].index == 1 and placed[2].index == 2 and placed[3].index == 3
   all(cells[0].key == (-1, 0, 0)) and cells[0].count == 1
@@ -210,16 +190,7 @@ example {
 usual(n: u64 in 64..=64) {
   let points = stack([Point; 64])
   for i in 0..64 { points[i] = stress[i] }
-  rebuild(
-    points = points[0..n],
-    width = 20,
-    placed = stack([Placed; 64]),
-    cells = stack([Cell; 64]),
-    keys = stack([u64; 64]),
-    ids = stack([u32; 64]),
-    room = stack([u64; 64]),
-    room_ids = stack([u32; 64]),
-  )
+  rebuild(points = points[0..n], width = 20, placed = stack([Placed; 64]), cells = stack([Cell; 64]))
 }
 
 // Index of the first of the sorted `cells`, from `from` on, that does not precede `key`. Strides double and then halve,
@@ -405,16 +376,7 @@ every(
   scatter(points = points[0..u64(n)], seed = seed, spread = spread)
   let placed = stack([Placed; 48])
   let cells = stack([Cell; 48])
-  let count = rebuild(
-    points = points[0..u64(n)],
-    width = width,
-    placed = placed,
-    cells = cells,
-    keys = stack([u64; 48]),
-    ids = stack([u32; 48]),
-    room = stack([u64; 48]),
-    room_ids = stack([u32; 48]),
-  ) else { return false }
+  let count = rebuild(points = points[0..u64(n)], width = width, placed = placed, cells = cells) else { return false }
   let me = points[u64(at % n)]
   let radius: fixed64 = width * share
   let found = stack([Near; 6])
@@ -444,16 +406,7 @@ example {
   grid(points = points)
   let placed = stack([Placed; 256])
   let cells = stack([Cell; 256])
-  let count = rebuild(
-    points = points,
-    width = 20,
-    placed = placed,
-    cells = cells,
-    keys = stack([u64; 256]),
-    ids = stack([u32; 256]),
-    room = stack([u64; 256]),
-    room_ids = stack([u32; 256]),
-  ) else { return }
+  let count = rebuild(points = points, width = 20, placed = placed, cells = cells) else { return }
   let found = stack([Near; 16])
   let w = query(
     origin = points[5].position,
@@ -470,16 +423,7 @@ example {
   found[0].index == 6 and found[0].squared == 4294967296 and found[15].index == 25 and found[15].squared == 73014444032
   hashed(found = found) == 0x10846700CD269111
   for i in 0..256 { points[i] = Point(index = i, position = (0, 0, 0)) }
-  let c = rebuild(
-    points = points,
-    width = 20,
-    placed = placed,
-    cells = cells,
-    keys = stack([u64; 256]),
-    ids = stack([u32; 256]),
-    room = stack([u64; 256]),
-    room_ids = stack([u32; 256]),
-  ) else { return }
+  let c = rebuild(points = points, width = 20, placed = placed, cells = cells) else { return }
   let v = query(
     origin = (0, 0, 0),
     radius = 20,
@@ -497,16 +441,7 @@ example {
   // cell and intra-cell offset. Points at exact distance 2 m (on the radius boundary) are included.
   let row = stack([Point; 8])
   for i in 0..8 { row[i] = Point(index = i, position = (i, 0, 0)) }
-  let n = rebuild(
-    points = row,
-    width = 2,
-    placed = placed,
-    cells = cells,
-    keys = stack([u64; 8]),
-    ids = stack([u32; 8]),
-    room = stack([u64; 8]),
-    room_ids = stack([u32; 8]),
-  ) else { return }
+  let n = rebuild(points = row, width = 2, placed = placed, cells = cells) else { return }
   let few = stack([Near; 3])
   let a = query(
     origin = (3, 0, 0),

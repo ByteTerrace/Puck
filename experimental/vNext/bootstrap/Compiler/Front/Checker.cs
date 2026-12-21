@@ -92,8 +92,9 @@ public sealed partial class Checker {
     /// <param name="examples">True to include <c>example</c> and <c>every</c> blocks as functions (excluded from build artifacts).</param>
     /// <param name="settled">True if <c>migrate</c> is finished or has no previous state, skipping its check.</param>
     /// <param name="given">Concrete module number inputs supplied by the world; null leaves them symbolic.</param>
-    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, bool settled = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null, Seq<Seq<UInt128>>? given = null) {
-        var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below), previous, interfaces, broken) { examples = examples, answered = answers, settled = settled, given = given };
+    /// <param name="pieces">Takes each body kept there whose text and names mean what they did, and keeps each body checked without a message.</param>
+    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, bool settled = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null) {
+        var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below), previous, interfaces, broken) { examples = examples, answered = answers, settled = settled, given = given, pieces = pieces };
         c.Module();
         if (!diagnostics.Any && c.untold.Count > 0 && c.lost.Count == 0 && !c.IsBeside) {
             c.module.Silent = c.unsaid ?? (() => throw new InvalidOperationException($"'{c.Text(c.untold[0])}' in {c.module.Name} was refused without a word"));
@@ -101,6 +102,9 @@ public sealed partial class Checker {
         // Draft checks still inspect `migrate`, but have no prior layout to compile it against.
         if (previous is null) c.module.Migrate = null;
         c.module.References = c.Owned();
+        if (c.took) {
+            c.module.Afresh = () => Check(syntax, new Diagnostics(), imports, previous, interfaces, broken, known, examples, settled, below, answers, given);
+        }
         c.module.Asked = [.. c.doors.Asked.Where(q => !Relied.Unkeyed.Contains(q.Question))];
         return c.module;
     }
@@ -160,6 +164,7 @@ public sealed partial class Checker {
 
     /// <summary>Suppresses dependent errors in spans containing a failure, range checks involving uncertain variables and errors caused by recovery.</summary>
     void Error(string code, Span span, Message message, params Edit[] fix) {
+        wrongs++;
         if (code is not ("T018" or "T033" or "N002" or "N003") && Untold(span) || code[0] == 'R' && (code == "R011" || source.Slice(span).Any(char.IsAsciiLetter)) && Doubtful(Span.Between(Span.At(Math.Min(statementStart ?? span.Start, span.Start)), span)) || Lost(code, span, message) || Follows(code, span)) {
             unsaid ??= () => diagnostics.Add(code, source, span, message, fix);
             return;
@@ -237,6 +242,7 @@ public sealed partial class Checker {
     /// <summary>Source spans damaged during parsing or checker recovery.</summary>
     readonly List<Span> lost;
     void LoseLine(Span of) {
+        wrongs++;
         var end = source.Text.IndexOf('\n', of.End);
         lost.Add(new Span(of.Start, end < 0 ? source.Text.Length : end));
     }
@@ -437,6 +443,7 @@ public sealed partial class Checker {
             }
         }
         State(items);
+        meanings.Clear();  // A constant call can ask for them before the state and its inputs are read.
         foreach (var g in generics.Values) {
             Checked(g);
             diagnostics.AddRange(g.Problems);
@@ -1586,8 +1593,11 @@ public sealed partial class Checker {
 
     // Resolve both indexed reads and address(table) here. Only modules that use the ABI constant emit its bytes.
     Table? ResolveTable(string name, Span use) {
-        if (name == HostHash && tables.TryAdd(name, HostHashTable)) {
-            module.Tables.Add(HostHashTable);
+        if (name == HostHash) {
+            Did(new KeptBody.Deed.HostHashed());
+            if (tables.TryAdd(name, HostHashTable)) {
+                module.Tables.Add(HostHashTable);
+            }
         } else if (constants.ContainsKey(name)) {
             Constant(name, use);
         }
@@ -1746,6 +1756,14 @@ public sealed partial class Checker {
         }
     }
 
+    /// <summary>Records an imported table under <c>Module.table</c> where a body first uses it.</summary>
+    void Lay(string name, Ty element, InterfaceConstant from) {
+        Did(new KeptBody.Deed.Tabled(name, element, from));
+        if (!tableTypes.ContainsKey(name)) {
+            Lay(name, element, [.. from.Values.Chunk(element.Leaves.Sum(l => l.Lanes))]);
+        }
+    }
+
     /// <summary>Resolves a local or imported table of vectors or structs.</summary>
     (string Name, Wide Table)? ResolveWide(Syntax s) {
         if (s.Kind == SyntaxKind.Name && constants.ContainsKey(s.Text)) {
@@ -1755,11 +1773,8 @@ public sealed partial class Checker {
         if (Others(s) is not ({ Held: null or { IsVector: true } } element, var c, var name)) {
             return null;
         }
-        if (!wide.TryGetValue(name, out var table)) {
-            Lay(name, element, [.. c.Values.Chunk(element.Leaves.Sum(l => l.Lanes))]);
-            table = wide[name];
-        }
-        return (name, table);
+        Lay(name, element, c);
+        return (name, wide[name]);
     }
 
     /// <summary>Reconstructs a constant expression of <paramref name="type"/> from its flattened leaf values.</summary>
@@ -1816,9 +1831,7 @@ public sealed partial class Checker {
         if (Others(s) is not ({ Held.IsVector: false } element, var c, var name)) {
             return null;
         }
-        if (!tables.ContainsKey(name)) {
-            Lay(name, element, [.. c.Values.Select(v => new[] { v })]);
-        }
+        Lay(name, element, c);
         return tables[name];
     }
 

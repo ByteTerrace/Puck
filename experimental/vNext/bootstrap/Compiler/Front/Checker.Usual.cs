@@ -68,12 +68,14 @@ sealed partial class Checker {
             }, Stand(block.Span, ""));
             return;
         }
-        (showing, usual) = (true, (block.Nodes[^1].Span, beside));
-        Code(f, block, Where.Function);
-        (showing, usual) = (false, null);
+        Body(f, "usual", () => {
+            (showing, usual) = (true, (block.Nodes[^1].Span, beside));
+            Code(f, block, Where.Function);
+            (showing, usual) = (false, null);
+            // A line that fails or returns draws another case; the call returns 0.
+            f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 1))).ToArray();
+        });
         f.Result = Ty.U32;
-        // Returning or failing a check rejects the sample and draws another; reaching the call returns 0.
-        f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 1))).ToArray();
         if (Beyond(f, []) is { } far) {
             Error("X002", far.At, new(far.In == f ? $"Operation cannot run in a `usual` block because {far.In.Beyond!.Value.Why}"
                     : $"`usual` block cannot call {FunctionSymbol.Said(far.In.Name)} because {far.In.Beyond!.Value.Why}") {
@@ -121,6 +123,8 @@ sealed partial class Checker {
         var args = call.Args.Select((a, k) => drawn.IndexOf(k) is var at && at >= 0 ? new Read(Whole(copy.Parameters[at])) : a).ToArray();
         copy.Body = new Statement[] { new Leave(new Invoke(call.Callee, args)) };
         copy.Calls.Add((g, said.Span));
+        copy.Kept = new KeptBody { Symbol = copy, Module = module, Calls = [(g.Name, said.Span)], Node = copy.Node };
+        Did(new KeptBody.Deed.Copied(copy.Kept));
         functions[copy.Name] = copy;
         module.Functions.Add(copy);
         current.Calls.Add((copy, said.Span));
@@ -154,8 +158,8 @@ sealed partial class Checker {
 /// <remarks>Uses <see cref="AsyncLocal{T}"/> so parallel test runs do not observe each other's active fault.</remarks>
 public static class Plants {
     public const string DrawnAsWritten = "drawn as written", RedrawAsCase = "redraw as a case", Blended = "blended";
-    /// <summary>Range-checker fault selectors: unscaled step range, off-by-one <c>&lt;</c> guard, rounded-down upper bound, omitted last Bernstein coefficient, and omitted final loop iteration.</summary>
-    public const string InSteps = "in steps", GuardShort = "guard short", RoundedDown = "rounded down", CoefficientShort = "coefficient short", TurnShort = "turn short";
+    /// <summary>Range-checker fault selectors: unscaled step range, off-by-one <c>&lt;</c> guard, rounded-down upper bound, omitted last Bernstein coefficient, omitted final loop iteration, and a write by index that reaches only the near end of the index's range.</summary>
+    public const string InSteps = "in steps", GuardShort = "guard short", RoundedDown = "rounded down", CoefficientShort = "coefficient short", TurnShort = "turn short", WriteShort = "write short";
     /// <summary>Machine code of trials that subtracts where the function adds (front/examples).</summary>
     public const string OtherCode = "other code";
     static readonly AsyncLocal<string?> now = new();

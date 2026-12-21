@@ -102,23 +102,28 @@ public sealed partial class Checker {
                 Name = name, Help = $"Ask with `{callee.Nodes[0].Text}.ask(...)`, and read `answer` or `waits`.",
             }, Replace(member.Span, "ask"));
         }
-        var question = line.Find("question") is >= 0 and var i ? (Ty.Record)((Ty.Enum)line.Members[i].Type).Some.Of! : null;
+        var question = Question(line);
         var types = question?.Members.Select(m => m.Type).ToList() ?? [];
         var names = new Seq<string>(question?.Members.Select(m => m.Name) ?? []);
         if (!Counted(s, callee.Text, types.Count, types, names: names) || !ByName(s, callee.Text, names) || Arguments(s, types) is not { } args) {
             return UnknownValue;
         }
         Noted(member.Span, line.Home, line.Name, null, Uses.Calls);
-        var ask = Asking(line, question);
+        var ask = Asking(line);
         current.Calls.Add((ask, s.Span));
         flow.Wrote();
         return new Invoke(new Callee.Local(ask), args.Prepend(new Retyped(Ty.Ptr, at)).ToArray());
     }
 
+    /// <summary>The record of what an ask passes, or null if the function takes nothing.</summary>
+    static Ty.Record? Question(Ty.Record line) => line.Find("question") is >= 0 and var i ? (Ty.Record)((Ty.Enum)line.Members[i].Type).Some.Of! : null;
+
     readonly Dictionary<Ty.Record, FunctionSymbol> asking = [];
 
     /// <summary>Returns the function that writes a question into the record of an input: <c>if waits { return false }</c>, then the question and <c>waits</c>. The node numbers it after the tick.</summary>
-    FunctionSymbol Asking(Ty.Record line, Ty.Record? question) {
+    FunctionSymbol Asking(Ty.Record line) {
+        Did(new KeptBody.Deed.Questioned(line.Home!, line.Name));
+        var question = Question(line);
         if (asking.TryGetValue(line, out var known)) {
             return known;
         }

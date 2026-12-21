@@ -6,8 +6,8 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Caches per-function artifacts across builds in one session (<c>spec/plan.md §1</c>, "Pieces of a function"): lowered PIR,
-/// post-inlining body, and emitted machine code, keyed by everything each pass reads so edits rebuild only affected functions.
+/// Caches per-function artifacts across builds in one session (<c>spec/plan.md §1</c>, "Pieces of a function"): checked body with
+/// the PIR lowered from it, post-inlining body, and emitted machine code, keyed by everything each pass reads so edits rebuild only affected functions.
 /// </summary>
 /// <remarks>
 /// Content digests enable early cutoff: functions whose inputs produce identical outputs are reused even when their module rebuilds.
@@ -16,15 +16,18 @@ namespace Puck.Compiler;
 public sealed class Pieces {
     /// <summary>Maximum cached entries per kind before clearing that cache.</summary>
     public const int Most = 1 << 15;
-    readonly Dictionary<Digest, Function> lowered = [];
+    /// <summary>Builds of a module after which a checked body that none of them took is dropped: enough to undo and redo a few edits.</summary>
+    public const int Rounds = 8;
+    readonly Dictionary<string, OfModule> bodies = new(StringComparer.Ordinal);
+    int round;
     readonly Dictionary<Digest, Inlining> inlined = [];
     readonly Dictionary<Digest, (FunctionCode Code, int[] Marks)> emitted = [];
     readonly Lock gate = new();
-    /// <summary>Counts of functions lowered, inlined, and emitted fresh vs. reused from cache since session creation.</summary>
-    public int Lowered, Inlined, Emitted, KeptLowered, KeptInlined, KeptEmitted;
+    /// <summary>Counts of bodies checked, inlined, and emitted fresh vs. reused from cache since session creation.</summary>
+    public int Checks, Inlined, Emitted, KeptChecked, KeptInlined, KeptEmitted;
     // Fault-injection flags stay scoped to the current async context so parallel tests cannot interfere.
     static readonly AsyncLocal<bool> alone = new(), unsited = new(), tableless = new();
-    /// <summary>Test-only fault injection: hashes only the function's own tokens, omitting dependency records and module context.</summary>
+    /// <summary>Test-only fault injection: keys a checked body by its own text, omitting what the names in it mean.</summary>
     public static bool Alone { get => alone.Value; set => alone.Value = value; }
     /// <summary>Test-only fault injection: reuses cached inlining without verifying callee site counts.</summary>
     public static bool Unsited { get => unsited.Value; set => unsited.Value = value; }
@@ -60,49 +63,47 @@ public sealed class Pieces {
         }
     }
 
-    /// <summary>Lowers <paramref name="f"/>, or returns the cached PIR for <paramref name="key"/>.</summary>
-    internal Function Lower(Digest key, Func<Function> make) {
-        lock (gate) {
-            if (lowered.TryGetValue(key, out var hit)) {
-                KeptLowered++;
-                return hit;
-            }
-        }
-        var made = make();
-        lock (gate) {
-            if (lowered.Count >= Most) lowered.Clear();
-            lowered[key] = made;
-            Lowered++;
-        }
-        return made;
+    /// <summary>The bodies kept of one module, each with the last round in which it was taken or checked.</summary>
+    sealed class OfModule {
+        public readonly Dictionary<Digest, (KeptBody Body, int Round)> Kept = [];
+        /// <summary>The last builds that checked the module.</summary>
+        public readonly Queue<int> Rounds = [];
+        public int Last;
     }
 
-    /// <summary>
-    /// Returns a function-key builder for lowering that hashes each function's tokens, location, dependency record (callee signatures, effects, and reachable imported bodies), and surrounding module declarations, constant/table values, layouts, non-call queries, and number inputs.
-    /// </summary>
-    /// <remarks>
-    /// Checked function bodies depend on callees only through their signatures (constant evaluation values are already hashed). Editing a signature re-lowers callers; editing a body re-lowers only that function.
-    /// </remarks>
-    internal static Func<FunctionSymbol, string, Digest> LowerKeys(ModuleSymbol m, Seq<Seq<UInt128>> numbers, IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>> relied) {
-        var around = new StringBuilder("puck.lower.v2\n").Append(m.Name).Append('\n').Append(m.Source.Path).Append('\n');
-        around.Append(string.Join(' ', numbers.Select(n => string.Join(',', n)))).Append('\n');
-        foreach (var item in m.Syntax.Nodes.Where(i => i.Kind is not (SyntaxKind.Function or SyntaxKind.Tick or SyntaxKind.Begin or SyntaxKind.Migrate or SyntaxKind.Entry or SyntaxKind.Pass))) {
-            around.Append(Builder.Tokens(item)).Append('\n');
+    /// <summary>Takes the checked body kept under <paramref name="key"/> for a module, if any.</summary>
+    internal KeptBody? Checked(string module, Digest key) {
+        lock (gate) {
+            if (!bodies.TryGetValue(module, out var of) || !of.Kept.TryGetValue(key, out var hit)) return null;
+            (of.Kept[key], of.Last) = ((hit.Body, round), round);
+            KeptChecked++;
+            return hit.Body;
         }
-        foreach (var (name, c) in m.Constants) around.Append(name).Append(' ').Append(string.Join(',', c.Values)).Append('\n');
-        foreach (var t in m.Tables) around.Append(t.Name).Append(' ').Append(t.Element).Append(' ').Append(string.Join(',', t.Values)).Append('\n');
-        around.Append(m.State?.Hash).Append(' ').Append(m.Previous?.Hash).Append('\n');
-        var called = relied.Values.SelectMany(r => r.Select(q => q.Question)).ToHashSet(StringComparer.Ordinal);
-        foreach (var (q, a) in m.Asked.Where(q => !called.Contains(q.Question))) around.Append(q).Append(' ').Append(a).Append('\n');
-        var context = Bodies.Hash(around.ToString());
-        return (f, kind) => {
-            var text = new StringBuilder();
-            if (!Alone) {
-                text.Append(context).Append(' ').Append(Relied.Sentence(m, f)).Append('\n');
-                foreach (var (q, a) in relied.GetValueOrDefault(f.Name) ?? []) text.Append(q).Append(' ').Append(a).Append('\n');
-            }
-            return Bodies.Hash(text.Append($"{m.Name} {kind} {f.Name} {f.Chosen} {f.Inbound} {f.Syntax.Span.Start}\n{Builder.Tokens(f.Syntax)}").ToString());
-        };
+    }
+
+    internal void Check(string module, Digest key, KeptBody body) {
+        lock (gate) {
+            if (!bodies.TryGetValue(module, out var of)) bodies.Add(module, of = new());
+            (of.Kept[key], of.Last) = ((body, round), round);
+            Checks++;
+        }
+    }
+
+    /// <summary>Begins a build. A module's bodies that its last <see cref="Rounds"/> builds did not take are dropped once it is checked again, as each holds a source.</summary>
+    internal void Begin() {
+        lock (gate) round++;
+    }
+
+    /// <summary>Ends the checks of a module in this build.</summary>
+    internal void End(string module) {
+        lock (gate) {
+            if (!bodies.TryGetValue(module, out var of) || of.Last != round || of.Rounds.Contains(round)) return;
+            of.Rounds.Enqueue(round);
+            if (of.Rounds.Count <= Rounds) return;
+            of.Rounds.Dequeue();
+            var oldest = of.Rounds.Peek();
+            foreach (var (key, _) in of.Kept.Where(b => b.Value.Round < oldest).ToList()) of.Kept.Remove(key);
+        }
     }
 
     /// <summary>Returns instruction marks in walk order for remapping statement offsets on cache hits.</summary>

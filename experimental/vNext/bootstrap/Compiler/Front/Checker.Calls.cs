@@ -439,6 +439,7 @@ public sealed partial class Checker {
     /// <summary>Interprets a constant call using the reference PIR interpreter, caching results by body digest and arguments.</summary>
     /// <param name="find">Supplies the linked code or the refusal reason. Both are null after an earlier error.</param>
     Expr Known(Syntax s, string called, Ty result, Seq<Expr> args, Func<(Module? Code, string? Why)> find) {
+        recorder?.Ran = true;
         Expr No(string why) => Bad("A004", s.Span, why, Stand(s.Span, Zero(result)));
         if (result.InPlace || result is Ty.Maybe || !result.Leaves.Any() || result.Leaves.Any(l => l.IsFloat || l.Kind == Kind.Ptr)) {
             return No($"Constant call to {FunctionSymbol.Said(called)} cannot return `{result}`");
@@ -634,6 +635,7 @@ public sealed partial class Checker {
     }
 
     void Use(ExternalSymbol e) {
+        Did(new KeptBody.Deed.Imported(e));
         if (!module.Externals.Contains(e)) {
             module.Externals.Add(e);
         }
@@ -1335,7 +1337,7 @@ public sealed partial class Checker {
         if (t.IsFixed) {
             if (LongNumber(value, low, high) is { } error) return error;
             var (a, b) = (Formula.Of(low), Formula.Of(high));
-            if (!a.AtMost(b))
+            if (!a.InOrder(b))
                 return Bad("R006", s.Span, new(a.Constant && b.Constant ? "Lower bound of `clamp` exceeds the upper bound in at least one lane" : "Cannot prove that the lower bound of `clamp` is at most the upper bound") {
                     Help = "Put the smaller bound first in each lane, or give the bounds nonoverlapping ranges.",
                 }, Stand(s.Span, $"min(max({x.Text}, {lo.Text}), {hi.Text})"));
@@ -1344,7 +1346,7 @@ public sealed partial class Checker {
             return Exact(new Limit(value.Type, value, low, high),
                 Formula.Binary(Arith.Min, Formula.Binary(Arith.Max, formula, a), b), x.Span, value.Type);
         }
-        if (!t.IsFloat && !low.Range.IsEmpty && !high.Range.IsEmpty && low.Range.High > high.Range.Low) {
+        if (!t.IsFloat && !low.Range.IsEmpty && !high.Range.IsEmpty && low.Range.High > high.Range.Low && !Proves(low, 0, high)) {
             var laned = low is Literal a && high is Literal b && t.IsVector && a.Lanes.Zip(b.Lanes).All(p => Literals.Value(t.Element, p.First) <= Literals.Value(t.Element, p.Second));
             if (!laned) {
                 return Bad("R006", s.Span, low.Range.Low > high.Range.High || low is Literal && high is Literal ? new("Lower bound of `clamp` exceeds upper bound") {

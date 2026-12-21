@@ -38,8 +38,7 @@ public sealed partial class Checker {
         if (!own && doors.To(of) is { IsOwner: false }) {
             return Bad("T036", first.Span, new($"Module `{of}` cannot be used as an owner input") { Note = $"Module `{of}` exports neither its state nor a function taking `&State` first.", Help = $"Export `state` or a function taking `&State` as its first parameter in `{of}`." }, Stand(s.Span, "0"));
         }
-        Doors.Start? start = own ? module.State is { } mine ? new(mine, [.. module.Inputs.Select(i => (i.Name, i.Type))], [.. module.Numbers.Select(n => (n.Variable.Name, n.Start is not null))], module.Begin) : null : doors.Begins(of);
-        if (start is not { } from) {
+        if (StartOf(of) is not { } from) {
             return own || doors.Has(of) && interfaces?.ContainsKey(of) != true && !doors.Keeps(of) ? UnknownValue
                 : Bad("X002", first.Span, new($"Cannot construct state for `{of}` in an example") { Note = doors.Keeps(of) ? $"`{of}` keeps its implementation behind an interface." : $"`{of}` has no available initialization code." }, Stand(s.Span, "0"));
         }
@@ -63,12 +62,17 @@ public sealed partial class Checker {
         return new Sequence(new[] { store, new Do(new Invoke(new Callee.Local(make), new Expr[] { at })) }, new Retyped(own ? new Ty.Ref(OwnState()!) : new Ty.Owner(of), at));
     }
 
+    /// <summary>Returns what fills a buffer with the first state of this module (an empty name) or of another one, or null if it is not known.</summary>
+    Doors.Start? StartOf(string of) => of != "" ? doors.Begins(of)
+        : module.State is { } mine ? new(mine, [.. module.Inputs.Select(i => (i.Name, i.Type))], [.. module.Numbers.Select(n => (n.Variable.Name, n.Start is not null))], module.Begin) : null;
+
     /// <summary>Returns an error if code read by an example references a module input number without a default value.</summary>
     Expr? WithoutDefault(string of, IReadOnlyList<(string Name, bool HasDefault)> numbers, Syntax code, Span span) =>
         numbers.FirstOrDefault(n => !n.HasDefault && Reads(code, n.Name)).Name is not { } name ? null
             : Bad("T018", span, new($"Input `{name}` of `{of}` has no default value") { Note = "Examples run without a world to supply number inputs.", Help = $"Add a default value, such as `input {name}: <type> = <value>`." }, Stand(span, "0"));
 
     FunctionSymbol Begun(string of, Doors.Start start, bool begins) {
+        Did(new KeptBody.Deed.Begun(of, begins));
         if (begun.TryGetValue((of, begins), out var known)) {
             return known;
         }

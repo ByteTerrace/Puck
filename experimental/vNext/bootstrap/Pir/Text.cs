@@ -240,6 +240,7 @@ public static class Printer {
                 break;
             case Stack s:
                 sb.Append(s.Result).Append(" = stack ").Append(s.Bytes);
+                if (s.Used is { } used) sb.Append(", ").Append(used);
                 break;
             case Indexed x:
                 sb.Append(x.Result).Append(" = index ").Append(x.Address).Append(", ").Append(x.Count).Append(", ").Append(x.Stride);
