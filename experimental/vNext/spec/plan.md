@@ -109,6 +109,25 @@ How one function's facts reach another's code, and what keys them:
 | `every`, `example`, `usual`, comments | none: checked or priced apart, never in an image |
 | A [recording build](../bootstrap/Compiler/Products/CallRecords.cs)'s kept calls | none: that build keeps no products |
 
+### Pieces of a function
+
+A [session](../bootstrap/Compiler/Products/Session.cs) keeps [three pieces](../bootstrap/Compiler/Products/Pieces.cs) of each
+function between builds, each under a key over everything its pass reads. A module rebuilt after an edit takes every
+piece whose key is unchanged, so only the functions whose own text, callees or context changed are remade. The module
+is still checked whole, and its layout, linking and image stay whole-module work. Keys hold no source positions except
+lowering's.
+
+| Piece | Key |
+|---|---|
+| PIR as lowered | the function's tokens, place and sentence, its [relied record](#what-a-function-relies-on), and what the module declares around its functions: items that are no function, constant and table values, layouts, imported answers other than function sentences and bodies, numbers. A callee reaches it only through its sentence, so a body edit re-lowers that function alone and a sentence edit the functions that call it |
+| PIR after inlining | the module name and the function's own PIR. A kept piece is taken only if its decisions come out the same when replayed: each callee made has the same digest, and is called as often and stays emitted as before. The inliner then counts the calls it replaced as a fresh run would |
+| machine code | the target, the function's PIR after inlining, and of each name in it: an external's declaration, a table's element and values, a cell, or a function's inbound convention and effect. Kept code takes the statement marks of the new PIR |
+
+A session keeps at most 32,768 of each, then drops that kind. [`build/one-function`](../bootstrap/Laws/PiecesLaws.cs)
+edits one function at a time in one session. Every image must be byte for byte what a build from nothing makes. Each of
+three plants must fail it: inlining replayed without call counts, an emission key without table values, and a lowering
+key without the relied record and the module around the function.
+
 ## 2. The plan's bytes
 
 ```

@@ -79,7 +79,10 @@ public static class Linker {
     /// </remarks>
     /// <param name="platform">Target platform ABI for executable <c>c</c> calls (defaults to the host OS).</param>
     /// <param name="tier">The processors the code is made for.</param>
-    public static MachineCode Compile(Module module, IEnumerable<string> roots, bool executable, Convention? platform = null, Tier tier = Tier.Low) {
+    /// <param name="stages">Times making each function's code as <c>emit</c>, if given.</param>
+    /// <param name="pieces">Takes each function's kept code where nothing its emission reads has changed, and keeps what it emits.</param>
+    public static MachineCode Compile(Module module, IEnumerable<string> roots, bool executable, Convention? platform = null, Tier tier = Tier.Low, Stages? stages = null, Pieces? pieces = null) {
+        stages ??= new Stages();
         var target = platform ?? (OperatingSystem.IsWindows() ? Convention.Win64 : Convention.SysV);
         var functions = module.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu).ToDictionary(f => f.Name, StringComparer.Ordinal);
         var imports = module.Externals.Where(e => !executable || e.Convention != Convention.Puck).ToList();
@@ -91,7 +94,7 @@ public static class Linker {
             if (made.ContainsKey(name)) {
                 continue;
             }
-            var code = Make(name);
+            var code = stages.Run("emit", () => Make(name));
             made.Add(name, code);
             order.Add(name);
             // Enqueue every function referenced by a direct call or address fixup.
@@ -130,7 +133,8 @@ public static class Linker {
                 throw new Refusal("PIR09", module.Externals.FirstOrDefault(e => e.Name == name) is { } missing
                     ? $"Function `@{missing.Symbol}` is imported from unlinked module `{missing.Library}`; include its source" : $"No linked module defines `@{name}`; include the module that exports it");
             }
-            return Emitter.Emit(Selector.Select(module, f, executable, target, tier));
+            return pieces is null ? Emitter.Emit(Selector.Select(module, f, executable, target, tier))
+                : pieces.Emit(module, f, executable, target, tier, () => Emitter.Emit(Selector.Select(module, f, executable, target, tier)));
         }
 
         var text = new List<byte>();
