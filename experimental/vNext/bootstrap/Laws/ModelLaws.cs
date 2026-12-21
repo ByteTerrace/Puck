@@ -3,7 +3,7 @@ using Puck.Compiler.X64;
 namespace Puck.Laws;
 
 // x86/model: the price model reads instructions as the processor does. Each case is an instruction or a short sequence
-// written out in bytes (Intel SDM vol. 2), and what Zen2.Of and Known make of it.
+// written out in bytes (Intel SDM vol. 2), and what the Zen 2 core (Zen2.Core.Of) and Known make of it.
 public static class ModelLaws {
     static Instruction Read(params byte[] code) => Instruction.Read(code, 0);
 
@@ -11,7 +11,7 @@ public static class ModelLaws {
         var known = new Known();
         foreach (var bytes in code) {
             var i = Instruction.Read(bytes, 0);
-            known.Run(i, Zen2.Of(i).Uses);
+            known.Run(i, Zen2.Core.Of(i).Uses);
         }
         return known;
     }
@@ -23,15 +23,15 @@ public static class ModelLaws {
         }
         // A VEX form names its first source in vvvv and does not read its destination. vpxor ymm1, ymm2, ymm1 reads ymm2 and ymm1, so it is no
         // zero idiom; vpxor ymm1, ymm1, ymm1 is one, and so is the legacy pxor xmm1, xmm1.
-        var vex = Zen2.Of(Read(0xC4, 0xE1, 0x6D, 0xEF, 0xC9));
+        var vex = Zen2.Core.Of(Read(0xC4, 0xE1, 0x6D, 0xEF, 0xC9));
         Check(vex.Latency > 0 && vex.Uses.HasFlag(Uses.FirstIn), "vpxor ymm1, ymm2, ymm1 is taken for a zero idiom, or does not read ymm2");
-        Check(Zen2.Of(Read(0xC4, 0xE1, 0x75, 0xEF, 0xC9)).Latency == 0, "vpxor ymm1, ymm1, ymm1 is not taken for a zero idiom");
-        Check(Zen2.Of(Read(0x66, 0x0F, 0xEF, 0xC9)).Latency == 0, "pxor xmm1, xmm1 is not taken for a zero idiom");
-        var add = Zen2.Of(Read(0xC4, 0xE1, 0x6D, 0xD4, 0xCB));
+        Check(Zen2.Core.Of(Read(0xC4, 0xE1, 0x75, 0xEF, 0xC9)).Latency == 0, "vpxor ymm1, ymm1, ymm1 is not taken for a zero idiom");
+        Check(Zen2.Core.Of(Read(0x66, 0x0F, 0xEF, 0xC9)).Latency == 0, "pxor xmm1, xmm1 is not taken for a zero idiom");
+        var add = Zen2.Core.Of(Read(0xC4, 0xE1, 0x6D, 0xD4, 0xCB));
         Check(add.Uses.HasFlag(Uses.FirstIn) && !add.Uses.HasFlag(Uses.RegIn), "vpaddq ymm1, ymm2, ymm3 does not read ymm2, or reads ymm1");
-        Check(Zen2.Of(Read(0x66, 0x0F, 0xD4, 0xCB)).Uses.HasFlag(Uses.RegIn), "paddq xmm1, xmm3 does not read xmm1");
+        Check(Zen2.Core.Of(Read(0x66, 0x0F, 0xD4, 0xCB)).Uses.HasFlag(Uses.RegIn), "paddq xmm1, xmm3 does not read xmm1");
         // sha256rnds2 xmm1, xmm2 reads xmm0 without naming it.
-        Check(Zen2.Of(Read(0x0F, 0x38, 0xCB, 0xCA)).Uses.HasFlag(Uses.FirstIn), "sha256rnds2 does not read xmm0");
+        Check(Zen2.Core.Of(Read(0x0F, 0x38, 0xCB, 0xCA)).Uses.HasFlag(Uses.FirstIn), "sha256rnds2 does not read xmm0");
         // movsxd rax, [rbx] loads 4 bytes, whatever REX.W says of the result.
         Check(Read(0x48, 0x63, 0x03).Size == 4, $"movsxd rax, [rbx] loads {Read(0x48, 0x63, 0x03).Size} bytes");
         // A write of a 32-bit register clears its upper half: mov eax, ecx after rcx = -1, and mov edx, -1.

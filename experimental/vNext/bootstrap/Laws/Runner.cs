@@ -16,6 +16,7 @@ public static class Runner {
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),
         new("front/accepted", AcceptedLaws.Kept),
         new("prices/keep", PriceLaws.Keep),
+        new("prices/board", PriceLaws.Board, Within: 180),
         new("front/usual", UsualLaws.Usual),
         new("front/decimals", DecimalLaws.Kept),
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),

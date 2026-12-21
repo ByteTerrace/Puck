@@ -44,7 +44,7 @@ public static class Routines {
         a.Jump(Cc.AboveEqual, more);
         a.Move(Rax, Rdi);                                              // Quotient fits in 64 bits.
         a.Move(Rdx, Rsi);
-        a.Divide(R8, false, Zen2.LongQuotient);
+        a.Divide(R8, false, Assembler.LongQuotient);
         a.Move(R8, Rdx);
         a.Zero(R9);
         a.Zero(Rdx);
@@ -52,10 +52,10 @@ public static class Routines {
         a.Bind(more);
         a.Move(Rax, Rsi);
         a.Zero(Rdx);
-        a.Divide(R8, false, Zen2.LongQuotient);
+        a.Divide(R8, false, Assembler.LongQuotient);
         a.Move(R10, Rax);                                              // High quotient word; rdx holds remainder < divisor.
         a.Move(Rax, Rdi);
-        a.Divide(R8, false, Zen2.LongQuotient);
+        a.Divide(R8, false, Assembler.LongQuotient);
         a.Move(R8, Rdx);
         a.Zero(R9);
         a.Move(Rdx, R10);
@@ -73,7 +73,7 @@ public static class Routines {
         a.Move(Rdx, Rsi);
         a.ShiftRightDouble(Rax, Rdx, 1);
         a.Shifted(Shift.Right, Rdx, 1);                                // Halve dividend so trial quotient fits in 64 bits.
-        a.Divide(R9, false, Zen2.LongQuotient);
+        a.Divide(R9, false, Assembler.LongQuotient);
         a.Shifted(Shift.Right, Rax, Rax, R11);
         a.Arith(Alu.Cmp, Rax, 1);
         a.Arith(Alu.Adc, Rax, -1);                                     // Subtract 1 (floor at 0) so estimate never exceeds true quotient.
