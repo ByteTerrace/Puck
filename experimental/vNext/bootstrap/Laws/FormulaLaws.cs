@@ -280,6 +280,11 @@ public static class FormulaLaws {
                 return rng.Next(3) == 0 ? F(Shape.Not, Kind.Bool, 1, Truth(size - 1)) : F(One(Shape.And, Shape.Or), Kind.Bool, 1, Truth(size / 2), Truth(size / 2));
             }
             var k = One(Kind.Fixed64, Kind.Fixed64, Kind.Unit64);
+            if (rng.Next(3) == 0) {
+                // A constant beside a stored value takes its type; few of these lie on a step.
+                Formula[] sides = [Stored(k), Number(k, One("0.1", "0.3", "-0.7", "0.01", "0.33333333333333333333", "0.5"))];
+                return F(One(Shape.Same, Shape.Other, Shape.Less, Shape.AtMost), Kind.Bool, 1, rng.Next(2) == 0 ? sides : [sides[1], sides[0]]);
+            }
             // Include a named operand so type inference does not depend on two literals alone.
             if (rng.Next(3) == 0) {
                 // Avoid R017 by comparing two stored values or two products. A product can fall between steps.

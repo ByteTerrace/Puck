@@ -1961,6 +1961,7 @@ public sealed partial class Checker {
             }
             (a, b) = (In(a, both), In(b, both));
         }
+        var (one, other) = (IsStored(a), IsStored(b));
         (a, b) = Numbered(a, b, l.Span, r.Span);
         if (a.Type.IsUnknown || b.Type.IsUnknown) return UnknownValue;
         if (a.Type != b.Type) {
@@ -2004,13 +2005,19 @@ public sealed partial class Checker {
             (a, b) = (new Cast(Ty.U64, ConvertOp.Convert, a), new Cast(Ty.U64, ConvertOp.Convert, b));
         }
         if (t.IsFixed) {
+            // A constant beside a stored value is what it would be if it were stored there: rounded once to a step of the value's type. Beside a
+            // formula, which is exact, it is exact too.
+            if (one && b is Literal) b = Stored(b);
+            if (other && a is Literal) a = Stored(a);
             if (LongNumber(a, b) is { } error) return error;
             var (x1, y1) = (Formula.Of(a), Formula.Of(b));
             if (cmp is Cmp.Eq or Cmp.Ne) {
                 var scale = Formats.Fixed.Scale(t.Kind);
                 var why = $"the other value is stored and this formula is not proved to land on a `{t}` step";
-                if (x1.Op == Form.Read && y1.BetweenSteps(scale)) return NamePart(r.Span, b.Type, why, "R017");
-                if (y1.Op == Form.Read && x1.BetweenSteps(scale)) return NamePart(l.Span, a.Type, why, "R017");
+                if (x1.Op == Form.Read && y1.BetweenSteps(scale)) return NamePart(r.Span, Own(r) ?? b.Type, why, "R017");
+                if (y1.Op == Form.Read && x1.BetweenSteps(scale)) return NamePart(l.Span, Own(l) ?? a.Type, why, "R017");
+                if (Misses(x1, y1)) return Never(l, r);
+                if (Misses(y1, x1)) return Never(r, l);
             }
             var step = x1.With(y1);
             if (x1.In(step).Width > Formula.MostBits || y1.In(step).Width > Formula.MostBits)
@@ -2023,6 +2030,23 @@ public sealed partial class Checker {
             return CompareNumbers(Literals.Value(t, x.Lanes[0]), Literals.Value(t, y.Lanes[0]));
         }
         return new Comparison(cmp, a, b);
+
+        // A fixed-point value that no formula describes: a name, a member, an element, a lane, a call's result, a conversion.
+        static bool IsStored(Expr e) => e is not Literal && e.Exact is null && e.Type.Pir is { IsFixed: true };
+
+        // Whether a formula, all of whose values are whole counts of its unit, can never give this constant.
+        static bool Misses(Formula formula, Formula constant) => constant.Constant && !constant.Zero && !formula.Constant
+            && !(constant.Unit.N * formula.Unit.D % (constant.Unit.D * formula.Unit.N)).IsZero;
+
+        Expr Never(Syntax formula, Syntax constant) {
+            var type = Own(formula) ?? a.Type;
+            var name = Fresh("part");
+            var text = Text(formula.Span).ReplaceLineEndings(" ");
+            return Bad("R017", s.Span, new($"{Quoted(text, "This formula")} is exact and never equals `{constant.Text}`") {
+                Note = $"`{constant.Text}` lies between two values that the formula can have.",
+                Help = $"To compare what would be stored, bind `let {name}: {type} = {text}` and compare `{name}`. Or allow a distance with `abs(...)`.",
+            }, statementStart is { } at && at <= formula.Span.Start && where != Where.Constant ? [StandAt(at, $"let {name}: {type} = {text}\n  "), Stand(formula.Span, name)] : [Stand(s.Span, "false")]);
+        }
 
         Expr CompareNumbers(BigInteger p, BigInteger q) =>
             Constant(Ty.Bool, cmp switch { Cmp.Eq => p == q, Cmp.Ne => p != q, Cmp.Lt => p < q, Cmp.Le => p <= q, Cmp.Gt => p > q, Cmp.Ge => p >= q } ? 1 : 0);

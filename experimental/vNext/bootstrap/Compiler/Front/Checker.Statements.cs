@@ -1007,33 +1007,34 @@ public sealed partial class Checker {
         }
         if (v.Kind == VariableKind.State ? where is not (Where.Tick or Where.Migrate) : !v.Mutable) {
             Edit fix;
-            if (v.Kind == VariableKind.Local && Text(new Span(Math.Max(0, v.Span.Start - 4), v.Span.Start)) == "let ") {
+            // The state of another module, whatever its name is here: no `var` makes it writable.
+            var owned = v.Type as Ty.Owner;
+            if (owned is null && v.Kind == VariableKind.Local && Text(new Span(Math.Max(0, v.Span.Start - 4), v.Span.Start)) == "let ") {
                 fix = Stand(new Span(v.Span.Start - 4, v.Span.Start - 1), "var");
             } else {
                 fix = Stand(statement.Span, "");
             }
             Error("N011", root.Span, new(v.Kind switch {
                 VariableKind.State => $"Cannot assign to state field `{name}` here",
+                VariableKind.Local or VariableKind.Parameter when owned is not null => $"Cannot assign to the state of `{owned.Module}` here",
                 VariableKind.Local when taken.Contains(v) => $"Cannot assign to `match` payload binding `{name}`",
                 VariableKind.Local => $"Cannot reassign immutable `let` binding `{name}`",
-                VariableKind.Input when v.Type is Ty.Owner o => $"Cannot assign to owner input `{name}`",
+                VariableKind.Input when owned is not null => $"Cannot assign to owner input `{name}`",
                 VariableKind.Input => $"Cannot assign to input `{name}`",
                 VariableKind.Number => $"Cannot assign to module number input `{name}`",
                 VariableKind.Parameter or VariableKind.Old or VariableKind.Place => $"Cannot assign to `{name}`",
             }) {
-                Note = v.Kind switch {
+                Note = owned is not null ? $"Only `{owned.Module}` can modify its own state." : v.Kind switch {
                     VariableKind.State => "State fields can only be assigned in `begin`, `tick` or `migrate`.",
                     VariableKind.Local when taken.Contains(v) => "A payload binding cannot be reassigned, even when it refers to a struct in storage.",
-                    VariableKind.Input when v.Type is Ty.Owner o => $"Only `{o.Module}` can modify its own state.",
                     VariableKind.Number => "Module number inputs are fixed by the world.",
                     VariableKind.Input => "Inputs are read-only.",
                     VariableKind.Local or VariableKind.Parameter or VariableKind.Old or VariableKind.Place => null,
                 },
                 Places = v.Span.Length > 0 ? [(v.Span, "declared here")] : [],
-                Help = v.Kind switch {
+                Help = owned is not null ? $"Call a function that `{owned.Module}` exports to update it, as `{name}.<function>(...)`." : v.Kind switch {
                     VariableKind.Local when !taken.Contains(v) => "Use a separate `var` for a mutable copy of a value.",
                     VariableKind.Local => "Update the enclosing enum if it is writable.",
-                    VariableKind.Input when v.Type is Ty.Owner => "Call one of the owner module's functions to update its state.",
                     VariableKind.Number => "Store mutable values in `state`.",
                     VariableKind.Input or VariableKind.Parameter or VariableKind.State or VariableKind.Old or VariableKind.Place => null,
                 },
