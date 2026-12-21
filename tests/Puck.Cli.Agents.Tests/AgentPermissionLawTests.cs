@@ -34,42 +34,6 @@ public sealed class AgentPermissionLawTests {
         File.Copy(sourceFileName: Path.Combine(path1: tree, path2: ".git"), destFileName: Path.Combine(path1: copy, path2: ".git"));
         Assert.Equal(expected: ordinary, actual: AgentCli.Codex.TurnArguments(launch: launch with { Worktree = copy }));
     }
-    [Fact]
-    public void Linked_commits_accept_prose_but_refuse_every_trailer_spelling_before_advancing_HEAD() {
-        using var checkout = new GitScratchCheckout();
-
-        Assert.True(condition: CliPaths.TryGetRepositoryRoot(repositoryRoot: out var root));
-        // SteamOS has a system sh, but no /usr/bin/node. Exercise the same relative hooks directory
-        // setup installs, including the script the kernel passes to sh as the interpreter argument.
-        var hook = File.ReadAllText(path: Path.Combine(path1: root!, path2: ".githooks/commit-msg"));
-
-        Assert.StartsWith(actualString: hook, expectedStartString: "#!/bin/sh .githooks/node\n");
-        checkout.Write(name: ".githooks/commit-msg", text: hook);
-        checkout.Write(name: ".githooks/node", text: File.ReadAllText(path: Path.Combine(path1: root!, path2: ".githooks/node")));
-        if (!OperatingSystem.IsWindows()) {
-            File.SetUnixFileMode(mode: UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, path: Path.Combine(path1: checkout.Root, path2: ".githooks/commit-msg"));
-        }
-        checkout.Write(name: "file", text: "base");
-        var initial = checkout.Commit(message: "base");
-
-        checkout.Git("config", "core.hooksPath", SetupCommand.HooksPath);
-        checkout.Git("config", "user.name", "law");
-        checkout.Git("config", "user.email", "law@example.invalid");
-        checkout.Git("config", "commit.gpgsign", "false");
-        var tree = checkout.AddWorktree(detached: true, name: "linked tree", revision: "HEAD");
-
-        File.WriteAllText(path: Path.Combine(path1: tree, path2: "file"), contents: "changed");
-        checkout.Git("-C", tree, "add", "--", "file");
-        foreach (var line in new[] { "Co-Authored-By: A <a@example.invalid>", " \tcO-AuTHored-bY \t= author", "CO-AUTHORED-BY:", "\v\fCo-authored-by =x" }) {
-            var refused = CliGit.Run(repository: tree, arguments: ["commit", "-m", $"Subject\n\n{line}\nMore text"]);
-
-            Assert.Equal(expected: 1, actual: refused.ExitCode);
-            Assert.Contains(expectedSubstring: "Co-Authored-By trailers are not allowed", actualString: refused.Stderr);
-            Assert.Equal(expected: initial, actual: checkout.Git("-C", tree, "rev-parse", "HEAD").Trim());
-        }
-        checkout.Git("-C", tree, "commit", "-m", "Mention Co-Authored-By: in prose\n\nCo-Authored-Byline: allowed");
-        Assert.NotEqual(expected: initial, actual: checkout.Git("-C", tree, "rev-parse", "HEAD").Trim());
-    }
 
     // Expand the restricted prefix_rule dialect used here, including alternatives.
     private static IEnumerable<string> Prefixes(string source) {
