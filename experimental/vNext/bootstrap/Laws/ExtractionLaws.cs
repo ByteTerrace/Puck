@@ -108,6 +108,12 @@ static class ExtractionLaws {
         // What is taken from the room left fits into it, asked in a condition, returned by a function and through a `let`.
         ("fn f(n: u32 in 0..=9) -> u32 in 0..=9 { let more = n / 2 if more > 9 - n { return 0 } return n + more }", n => n + n / 2 <= 9 ? n + n / 2 : 0),
         ("fn most(room: u32 in 0..=9) -> u32 in 0..=room { return min(room, 4) } fn f(n: u32 in 0..=9) -> u32 in 0..=9 { var bag: u32 in 0..=9 = n bag += most(room = 9 - bag) return bag }", n => Math.Min(n + 4, 9)),
+        // A value with `else` in brackets stands wherever a value does: in an argument, a sum, a condition and a lane.
+        ("const t: [u8; 4] = [5, 6, 7, 8] fn half(v: i32 in 0..=255) -> i32 in 0..=127 { return v / 2 } fn f(n: u32 in 0..=9) -> i32 { return half(v = (t[n] else 90)) + (t[n] else 1) }", n => n < 4 ? (n + 5) / 2 + n + 5 : 46),
+        ("const t: [u8; 4] = [5, 6, 7, 8] fn f(n: u32 in 0..=9) -> u32 { if (t[n] else 0) > 6 and (t[n - 1] else 0) < 7 { return 1 } return 0 }", n => n == 2 ? 1 : 0),
+        ("const t: [u8; 4] = [5, 6, 7, 8] fn f(n: u32 in 0..=9) -> i32 { let v: i32x2 = ((t[n] else 0), n) return v.x * v.y }", n => n < 4 ? (n + 5) * n : 0),
+        // A parameter of one type whose lanes alone are open is a typed place.
+        ("fn same(x: i32xN) -> i32xN where N in 1..=4 { return x } fn f(n: u32 in 0..=9) -> i32 { return same(x = n) }", n => n),
         // Limits that move together keep their order, in whole numbers and in a formula.
         ("fn f(n: u32 in 0..=9) -> i32 { let mid = 12 - i32(n) return clamp(n * 3, mid - 4, mid + 4) }", n => Math.Clamp(n * 3, 8 - n, 16 - n)),
         ("fn f(n: u32 in 0..=9) -> i64 { let mid: fixed64 = n * 1.5 return raw(clamp(fixed64(n) * 4, mid - 4, mid + 4)) }", n => Math.Min(n * 8, 3 * n + 8) * 32768),

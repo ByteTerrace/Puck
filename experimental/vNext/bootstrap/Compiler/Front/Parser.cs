@@ -1760,7 +1760,7 @@ public sealed class Parser {
                 Take();
                 if (Kind != TokenKind.CloseParen) {
                     do {
-                        Expression();
+                        Given();
                     } while (Accept(TokenKind.Comma) && Kind != TokenKind.CloseParen);
                 }
                 Expect(TokenKind.CloseParen, ")");
