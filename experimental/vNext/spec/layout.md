@@ -170,6 +170,10 @@ instances, state fields and members by key or `was`.
   Several may map to one. A missing variant gives `LAY07`. Initialize
   the new payload, then migrate the old one recursively unless its key
   is in `bare`. Enum–integer changes require an authored migration (`LAY08`).
+- A [script](lang.md#scripts) is a field of `due: u64` and an enum `at` of `none`, `start` and one variant for each `wait`, named
+  `<text>_<nth>_of_<count>`. Its variants need no successor. A script goes on where its key is still there and holds no new local.
+  Else it stops, which a `gone` op with `kept` 0 reports in `puckc run`, and other plans refuse with `LAY07`. The field `_clock` of a
+  module whose passes show `left` comes and goes.
 - Direct upgrades must agree with every intermediate edit. Reject
   these changes with `LAY08`.
   - A variant loses its payload without changing key or without a bare alias.
