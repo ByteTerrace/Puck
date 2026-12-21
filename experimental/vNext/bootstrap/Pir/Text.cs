@@ -164,6 +164,9 @@ public static class Printer {
             case Deposit d:
                 sb.Append(d.Result).Append(d.Extracts ? " = bits.extract " : " = bits.deposit ").Append(d.Bits).Append(", ").Append(d.Mask);
                 break;
+            case Ternary t:
+                sb.Append(t.Result).Append(" = bits.table ").Append(t.Table).Append(", ").Append(t.A).Append(", ").Append(t.B).Append(", ").Append(t.C);
+                break;
             case Checksum c:
                 sb.Append(c.Result).Append(" = crc32 ").Append(c.State).Append(", ").Append(c.Word);
                 break;

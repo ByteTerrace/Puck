@@ -166,6 +166,8 @@ public static class Plants {
     public const string Unasked = "unasked";
     /// <summary>Deposits and extracts that take the mask for the bits, in code for ISA 2 alone (front/examples).</summary>
     public const string Swapped = "swapped";
+    /// <summary>A <c>vpternlog</c> that runs over its second or third input with the table of its first (x86/tables).</summary>
+    public const string Exchanged = "exchanged";
     static readonly AsyncLocal<string?> now = new();
     public static string? Now { get => now.Value; set => now.Value = value; }
     public static bool Has(string plant) => Now == plant;

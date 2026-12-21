@@ -14,6 +14,7 @@ public static class Rewrite {
             MultiplyWide x => x with { A = use(x.A), B = use(x.B), Result = define(x.Result) },
             Checksum x => x with { State = use(x.State), Word = use(x.Word), Result = define(x.Result) },
             Deposit x => x with { Bits = use(x.Bits), Mask = use(x.Mask), Result = define(x.Result) },
+            Ternary x => x with { A = use(x.A), B = use(x.B), C = use(x.C), Result = define(x.Result) },
             Carry x => x with { A = use(x.A), B = use(x.B), In = use(x.In), Result = define(x.Result), Out = define(x.Out) },
             Unary x => x with { A = use(x.A), Result = define(x.Result) },
             Compare x => x with { A = use(x.A), B = use(x.B), Result = define(x.Result) },

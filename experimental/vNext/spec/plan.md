@@ -142,7 +142,7 @@ Modules are checked and lowered in the order of their imports. The machine code,
 
 **Both targets.** Every build, a save's too, makes each module for ISA 1 and for ISA 2 ([targets](abi.md#1-the-puck-abi)).
 Checking, lowering and inlining are done once. The passes over a function's PIR then [ask the target](../bootstrap/Compiler/X64/Tier.cs)
-where it matters: whether `pdep` and `pext` pay, and how many bytes a vector may have. A function that did not ask is made once and serves both. One that asked is made for both side by side.
+where it matters: whether `pdep` and `pext` pay, whether one instruction does [three inputs of vector logic](pir.md#35-integers-of-128-bits-and-longer-ones), and how many bytes a vector may have. A function that did not ask is made once and serves both. One that asked is made for both side by side.
 Where the two images have the same bytes, the plan lists only the one for ISA 1. So a plan, its hash and every hash made from it say
 nothing about the machine that composed it, and a save goes on at any machine. The [launcher chooses](abi.md#1-the-puck-abi) for each
 processor, and nothing in state, input or a recording says what it chose. Reference data for prices and call records is that of ISA 1.

@@ -137,7 +137,7 @@ public static unsafe class EndLaws {
         var wrong = modules.AsParallel().Select(Apart).OfType<string>().ToList();
         Assert.True(wrong.Count == 0, string.Join('\n', wrong.Take(5)));
         var two = modules.Where(m => m.UpperImage != m.Image).Select(m => m.Name).Order(StringComparer.Ordinal).ToList();
-        Assert.True(two.Contains("Drift") && two.Contains("Forms") && !two.Contains("Scheduler"), $"modules with an image of their own for ISA 2: {string.Join(", ", two)}");
+        Assert.True(two.Contains("Drift") && two.Contains("Forms") && !two.Contains("Vectors"), $"modules with an image of their own for ISA 2: {string.Join(", ", two)}");
         Console.WriteLine($"x86/ends: {modules.Count} modules hold what a build for each target alone makes; {string.Join(", ", two)} have two images");
     }
 

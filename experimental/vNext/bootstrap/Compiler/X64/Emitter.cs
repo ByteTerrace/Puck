@@ -985,6 +985,8 @@ public sealed partial class Emitter {
             PackedOp.Broadcast => d with { Temps = scalar },
             PackedOp.Select => d with { Temps = o.Uses[0].IsRegister ? 0 : 1, Inputs = values & 1 },
             PackedOp.Shuffle => d,
+            PackedOp.Not when o.Kind == Kind.U64 => d with { VectorTemps = 1 },
+            PackedOp.Table => d,
             _ when o.Kind == Kind.U64 => d,
             PackedOp.Add or PackedOp.Mul or PackedOp.And or PackedOp.Or or PackedOp.Xor or PackedOp.Min or PackedOp.Max => d,
             PackedOp.ShiftLeft or PackedOp.ShiftRight => d with { Inputs = 0 },

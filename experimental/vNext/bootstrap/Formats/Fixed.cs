@@ -372,6 +372,15 @@ public static class Int {
         return r;
     }
 
+    /// <summary>Looks each result bit up in <paramref name="table"/>, at <c>4a + 2b + c</c> for the bits of the three operands at its place (x86 <c>vpternlog</c>).</summary>
+    public static BigInteger Ternary(Kind t, byte table, BigInteger a, BigInteger b, BigInteger c) {
+        var (x, y, z, r) = (Word(t, a), Word(t, b), Word(t, c), 0UL);
+        for (var i = 0; i < Width(t); i++) {
+            r |= (ulong)(table >> (int)((x >> i & 1) << 2 | (y >> i & 1) << 1 | z >> i & 1) & 1) << i;
+        }
+        return r;
+    }
+
     /// <summary>Updates raw CRC-32C state <paramref name="h"/> with 8 little-endian bytes <paramref name="x"/> without pre- or post-inversion, using reflected polynomial <c>0x82F63B78</c> (<c>0x1EDC6F41</c>).</summary>
     public static BigInteger Crc32(BigInteger h, BigInteger x) {
         var r = Word(Kind.U64, x) ^ Word(Kind.U32, h);
