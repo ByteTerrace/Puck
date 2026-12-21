@@ -77,3 +77,93 @@ export fn bishops_filled(seed: u64, rounds: u32 in 1..=1000000) -> u64 {
   }
   return state
 }
+
+// Eight pieces a round, as move generation looks up a side's sliders: one occupancy and eight squares drawn from the state, each looked up
+// on its own, so their loads may overlap; the attacks of all eight feed the next draw.
+
+fn piece(state: u64, k: u64 in 0..8) -> u32 in 0..64 { return u32((state >> (6 * k)) & 63) }
+
+/// `rounds` draws of eight squares alone: what the other rounds of eight take away.
+export fn draws8(seed: u64, rounds: u32 in 1..=1000000) -> u64 {
+  var state = seed
+  for _ in 0..rounds {
+    var attacks: u64 = occupied(state = state)
+    for k in 0..8u64 { attacks = attacks ^ u64(piece(state = state, k = k)) }
+    state = drawn(state = state ^ attacks)
+  }
+  return state
+}
+
+export fn rooks8_extracted(seed: u64, rounds: u32 in 1..=1000000) -> u64 {
+  var state = seed
+  for _ in 0..rounds {
+    let on = occupied(state = state)
+    var attacks: u64 = 0
+    for k in 0..8u64 {
+      attacks = attacks ^ Extracted.rook_extracted(square = piece(state = state, k = k), occupied = on)
+    }
+    state = drawn(state = state ^ attacks)
+  }
+  return state
+}
+
+export fn rooks8_kindergarten(seed: u64, rounds: u32 in 1..=1000000) -> u64 {
+  var state = seed
+  for _ in 0..rounds {
+    let on = occupied(state = state)
+    var attacks: u64 = 0
+    for k in 0..8u64 {
+      attacks = attacks ^ Boards.rook_kindergarten(square = piece(state = state, k = k), occupied = on)
+    }
+    state = drawn(state = state ^ attacks)
+  }
+  return state
+}
+
+/// All eight sliders fill at once.
+export fn rooks8_filled(seed: u64, rounds: u32 in 1..=1000000) -> u64 {
+  var state = seed
+  for _ in 0..rounds {
+    var sliders: u64 = 0
+    for k in 0..8u64 { sliders = sliders | (u64(1) << u64(piece(state = state, k = k))) }
+    state = drawn(state = state ^ Boards.rook_filled(sliders = sliders, occupied = occupied(state = state)))
+  }
+  return state
+}
+
+export fn bishops8_extracted(seed: u64, rounds: u32 in 1..=1000000) -> u64 {
+  var state = seed
+  for _ in 0..rounds {
+    let on = occupied(state = state)
+    var attacks: u64 = 0
+    for k in 0..8u64 {
+      attacks = attacks ^ Extracted.bishop_extracted(square = piece(state = state, k = k), occupied = on)
+    }
+    state = drawn(state = state ^ attacks)
+  }
+  return state
+}
+
+export fn bishops8_kindergarten(seed: u64, rounds: u32 in 1..=1000000) -> u64 {
+  var state = seed
+  for _ in 0..rounds {
+    let on = occupied(state = state)
+    var attacks: u64 = 0
+    for k in 0..8u64 {
+      attacks = attacks ^ Boards.bishop_kindergarten(square = piece(state = state, k = k), occupied = on)
+    }
+    state = drawn(state = state ^ attacks)
+  }
+  return state
+}
+
+/// All eight sliders fill at once.
+export fn bishops8_filled(seed: u64, rounds: u32 in 1..=1000000) -> u64 {
+  var state = seed
+  for _ in 0..rounds {
+    var sliders: u64 = 0
+    for k in 0..8u64 { sliders = sliders | (u64(1) << u64(piece(state = state, k = k))) }
+    state = drawn(state = state ^ Boards.bishop_filled(sliders = sliders, occupied = occupied(state = state)))
+  }
+  return state
+}
