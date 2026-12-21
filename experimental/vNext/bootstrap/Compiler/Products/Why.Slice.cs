@@ -47,11 +47,13 @@ internal static partial class Why {
         public readonly Dictionary<Pir.Store, Dictionary<int, Series>> Writes = new(ReferenceEqualityComparer.Instance);
     }
 
-    sealed class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick, Population? removed) {
+    sealed class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick, Population? removed, Dictionary<Function, Function?> origins) {
         public Cause? Removal { get; private set; }
         sealed class Frame(Source source, string name, string[] results) {
             public Site? Invoked { get; set; }
             public FunctionSymbol? Declared { get; init; }
+            public int Returns { get; init; }
+            public bool Adapter { get; init; }
             public Source Source { get; } = source;
             public string Function { get; } = name;
             public string Result(int k) => k < results.Length && results[k] != "" ? $"{results[k]} = " : "";
@@ -92,6 +94,12 @@ internal static partial class Why {
         }
 
         Frame NewFrame(string name) {
+            // Only the original name carries a module qualifier. A version can also
+            // contain names of other modules and dots in the names of adapters.
+            var called = current[name];
+            var original = origins.GetValueOrDefault(called, called);
+            if (original is null) return new(frame.Source, "block", []) { Adapter = true };
+            name = original.Name;
             int dot = name.IndexOf('.');
             var owner = dot > 0 ? name[..dot] : module;
             var product = made.Modules[owner];
@@ -101,7 +109,7 @@ internal static partial class Why {
                 info = (symbol?.Result is Ty.Record r ? [.. Labels(r, "")] : [], symbol);
                 members.Add((owner, name), info);
             }
-            return new(product.Source!, name, info.Names) { Declared = info.Symbol };
+            return new(product.Source!, name, info.Names) { Declared = info.Symbol, Returns = original.Results.Count };
 
             static IEnumerable<string> Labels(Ty type, string prefix) => type is Ty.Record record
                 ? record.Members.SelectMany(m => Labels(m.Type, prefix == "" ? m.Name : $"{prefix}.{m.Name}"))
@@ -201,8 +209,9 @@ internal static partial class Why {
         static Cause? Facts(Frame callee, Pir.Call call, ValuesAt env) {
             if (callee.Declared is not { Facts.Count: > 0 } function) return null;
             var facts = new List<Cause>();
+            // Versions append the captured variables after the declared results.
             var absent = function.Result is Ty.Maybe maybe && (maybe.Of is Ty.View { Count: null }
-                ? env[call.Results[^1].Name][0] == ulong.MaxValue : env[call.Results[^1].Name][0].IsZero);
+                ? env[call.Results[callee.Returns - 1].Name][0] == ulong.MaxValue : env[call.Results[callee.Returns - 1].Name][0].IsZero);
             foreach (var fact in function.Facts.DistinctBy(f => f.Said)) {
                 if (absent && fact.OfResult) continue;
                 var inputs = new List<string>();
@@ -237,7 +246,7 @@ internal static partial class Why {
                     case Pir.Call c:
                         scopes.Push(new(frame, guard));
                         var args = c.Args.Select(frame.Of).ToArray();
-                        var site = At(i);
+                        var site = frame.Adapter ? frame.Invoked : At(i);
                         frame = NewFrame(c.Callee);
                         frame.Invoked = site;
                         frame.Bind(current[c.Callee].Params, args);
@@ -289,12 +298,17 @@ internal static partial class Why {
                     var callee = frame;
                     (frame, guard) = (scope.Frame, scope.Guard);
                     if (i is Pir.Call call) {
+                        if (frame.Adapter) {
+                            frame.Bind(call.Results, scope.Outputs);
+                            break;
+                        }
+                        var facts = Facts(callee, call, env);
                         for (var k = 0; k < call.Results.Count; k++) {
                             var result = call.Results[k];
-                            var optional = callee.Declared?.Result is Ty.Maybe { Of: not Ty.View { Count: null } } && k == call.Results.Count - 1;
+                            var optional = callee.Declared?.Result is Ty.Maybe { Of: not Ty.View { Count: null } } && k == callee.Returns - 1;
                             var what = optional ? (Get(result)[0].IsZero ? "none" : "a value") : callee.Result(k) + Show(result.Type, Get(result));
-                            frame.Values[result.Name] = Note(i, $"{call.Callee} returned {what}",
-                                Facts(callee, call, env), scope.Outputs[k]);
+                            var action = k < callee.Returns ? "returned" : "passed back";
+                            frame.Values[result.Name] = Note(i, $"{callee.Function} {action} {what}", facts, scope.Outputs[k]);
                         }
                     } else frame.Bind(i is If b ? b.Results : ((Loop)i).Results, scope.Outputs);
                     break;

@@ -4,6 +4,8 @@ namespace Puck.Compiler.X64;
 public readonly record struct Instruction(int At, int Next, int Map, int Opcode, int Prefix, bool Wide, int Reg, int First, int Rm, bool Memory, int Base, int Index, int Scale, long Disp, long Immediate, int Size) {
     /// <summary>Encoded with a VEX prefix: its first source is <see cref="First"/>, from VEX.vvvv, and an operation does not read its destination.</summary>
     public bool Vex { get; init; }
+    /// <summary>Encoded with an EVEX prefix, which only code for ISA 2 has. <see cref="Size"/> is the length of its vectors, 16, 32 or 64 bytes.</summary>
+    public bool Evex { get; init; }
     /// <summary>3-bit ModR/M opcode extension (<c>reg</c> bits 2..0).</summary>
     public int Extension => Reg & 7;
     public bool IsJump => (Map, Opcode) is (0, 0xE9 or 0xEB or >= 0x70 and < 0x80) or (1, >= 0x80 and < 0x90);
@@ -15,14 +17,21 @@ public readonly record struct Instruction(int At, int Next, int Map, int Opcode,
     public int Target => Next + (int)Immediate;
 
     public static Instruction Read(ReadOnlySpan<byte> code, int at) {
-        var (p, prefix, wide, whole, map, r, x, b, first, vex) = (at, 0, false, false, 0, 0, 0, 0, 0, false);
+        var (p, prefix, wide, whole, map, r, x, b, first, vex, evex) = (at, 0, false, false, 0, 0, 0, 0, 0, false, 0);
         while (code[p] is 0x66 or 0xF2 or 0xF3 or 0xF0) {
             prefix = code[p++];
         }
         if (code[p] == 0xC5) {                                          // 2-byte VEX: only vzeroupper.
             return new(at, p + 3, 1, 0x77, 0, false, 0, 0, 0, false, 0, -1, 1, 0, 0, 0);
         }
-        if (code[p] == 0xC4) {
+        if (code[p] == 0x62) {
+            var (one, two, three) = (~code[p + 1], code[p + 2], code[p + 3]);
+            // The assembler names no register past 15, no mask and no broadcast. Another form would read wrong here, so it is refused.
+            if ((one & 0x10) != 0 || (three & 0x9F) != 8) throw new InvalidOperationException($"the EVEX prefix at {at} uses registers past 15, a mask or a broadcast");
+            (r, x, b, map) = (one >> 4 & 8, one >> 3 & 8, one >> 2 & 8, code[p + 1] & 7);
+            (wide, first, prefix, evex) = (two >= 0x80, ~two >> 3 & 15, (two & 3) switch { 0 => 0, 1 => 0x66, 2 => 0xF3, _ => 0xF2 }, 16 << (three >> 5 & 3));
+            p += 4;
+        } else if (code[p] == 0xC4) {
             var (one, two) = (~code[p + 1], code[p + 2]);
             (r, x, b, map) = (one >> 4 & 8, one >> 3 & 8, one >> 2 & 8, code[p + 1] & 31);
             (wide, whole, first, prefix) = (two >= 0x80, (two & 4) != 0, ~two >> 3 & 15, (two & 3) switch { 0 => 0, 1 => 0x66, 2 => 0xF3, _ => 0xF2 });
@@ -54,7 +63,7 @@ public readonly record struct Instruction(int At, int Next, int Map, int Opcode,
                     disp = BitConverter.ToInt32(code[p..]);
                     p += 4;
                 } else if (modrm >= 0x40) {
-                    disp = (sbyte)code[p++];
+                    disp = (sbyte)code[p++] * (long)Math.Max(evex, 1);
                 }
             }
         }
@@ -70,9 +79,9 @@ public readonly record struct Instruction(int At, int Next, int Map, int Opcode,
         var immediate = bytes switch { 1 => (sbyte)code[p], 4 => BitConverter.ToInt32(code[p..]), 8 => BitConverter.ToInt64(code[p..]), _ => 0L };
         p += bytes;
         var vector = map == 1 && opcode is 0x10 or 0x11 or 0x28 or 0x29 or 0x6F or 0x7F;
-        var size = whole ? 32 : vector && prefix != 0xF3 ? 16 : (map, opcode) is (0, 0x80 or 0x84 or 0x88 or 0xF6) or (1, 0xB6 or 0xBE) ? 1 : prefix == 0x66 && map == 0 || (map, opcode) is (1, 0xB7 or 0xBF) ? 2
+        var size = evex > 0 ? evex : whole ? 32 : vector && prefix != 0xF3 ? 16 : (map, opcode) is (0, 0x80 or 0x84 or 0x88 or 0xF6) or (1, 0xB6 or 0xBE) ? 1 : prefix == 0x66 && map == 0 || (map, opcode) is (1, 0xB7 or 0xBF) ? 2
             : (map, opcode) == (0, 0x63) ? 4 : wide || (map, opcode) is (0, 0xFF or >= 0x50 and < 0x60) ? 8 : 4;  // movsxd loads 4 bytes, whatever REX.W.
-        return new(at, p, map, opcode, prefix, wide, reg, first, rm, memory, relative ? -1 : rm, index, scale, relative ? p + disp : disp, immediate, size) { Vex = vex };
+        return new(at, p, map, opcode, prefix, wide, reg, first, rm, memory, relative ? -1 : rm, index, scale, relative ? p + disp : disp, immediate, size) { Vex = vex, Evex = evex > 0 };
     }
 
     /// <summary>Gets whether this VEX form reserves <c>vvvv</c> as <c>1111</c> (Intel SDM Vol. 2): a move, broadcast, or extract with no first source.</summary>

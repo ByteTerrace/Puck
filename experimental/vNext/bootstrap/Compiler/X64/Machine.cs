@@ -234,14 +234,19 @@ public sealed partial class Selector {
     /// <summary>Returns the import slot symbol for a PKM image's <c>c</c> platform thunk (spec/image.md §2, kind 3).</summary>
     public static Symbol PlatformSlot(Signature c) => new(SymbolKind.Import, c.Text);
 
+    const string SplitSlot = "split ";
+    /// <summary>The function whose ranges a call through the <c>split</c> slot runs (spec/image.md §2, kind 4), or <see langword="null"/> for any other symbol.</summary>
+    public static string? SplitBody(Symbol s) => s.Kind == SymbolKind.Import && s.Name.StartsWith(SplitSlot, StringComparison.Ordinal) ? s.Name[SplitSlot.Length..] : null;
+
     /// <summary>PIR passes that <see cref="Passed"/> runs over each function, in this order. Each result is PIR that the interpreter can run.</summary>
     public static readonly (string Name, Func<Module, Function, Asking, Function> Run)[] Passes = [
         ("Divisible", (_, f, _) => Divisible.Run(f)), ("Carried", (_, f, _) => Carried.Run(f)), ("Unroll", (_, f, _) => Unroll.Fully(f)), ("Abreast", (m, f, _) => Abreast.Run(m, f)),
         ("Twice", (_, f, _) => Unroll.ByTwo(f)), ("Exits", (_, f, _) => Exits.Run(f)), ("Deposits", (_, f, tier) => Deposits.Run(f, tier)),
         ("Values", (m, f, _) => Values.Run(m, f)), ("Height", (_, f, _) => Height.Run(f)), ("Lanes", (_, f, _) => Compiler.Lanes.Run(f)),
+        ("Tables", (_, f, tier) => Compiler.Tables.Run(f, tier)),
     ];
 
-    /// <summary>Runs lane carrying, unrolling, byte lanes, jump threading, value numbering, regrouping and lane windows on <paramref name="f"/>. Only here may code come to depend on the target.</summary>
+    /// <summary>Runs lane carrying, unrolling, byte lanes, jump threading, value numbering, regrouping, lane windows and tables of vector logic on <paramref name="f"/>. Only here may code come to depend on the target.</summary>
     public static Function Passed(Module module, Function f, Asking tier) => Passes.Aggregate(f, (made, pass) => pass.Run(module, made, tier));
 
     /// <summary>Runs <see cref="Passed"/> for a target, and then <see cref="Chosen"/>.</summary>
@@ -893,6 +898,15 @@ public sealed partial class Selector {
             case Pir.Call c:
                 Call(c);
                 break;
+            case Pir.Split s: {
+                Kind[] types = [.. Formats.Abi.Split.Args];
+                Operand[] uses = [One(s.Context), Operand.Const(0), One(s.Count), Operand.Const((ulong)s.Grain), Named(new(SymbolKind.Function, s.Body))];
+                made.MakesCalls = true;
+                Add(new Operation(Code.Call, [Define(s.Result)[0].Register], uses) {
+                    Call = new CallShape(new(SymbolKind.Import, SplitSlot + s.Body), true, null, Places.Arguments(Convention.Puck, types), Places.Results(types, [Kind.U32])),
+                });
+                break;
+            }
             case CallPointer c: {
                 var types = Flat(c.Args.Select(a => a.Type));
                 var signature = new Signature(c.Convention, types, c.Results.Count == 0 ? null : Abi(c.Results[0].Type), c.Variadic);

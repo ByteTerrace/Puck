@@ -4,12 +4,13 @@ namespace Puck.Formats;
 /// Identifies a scalar value type shared across Puck source, PIR, signatures, and layout descriptors.
 /// </summary>
 /// <remarks>
-/// Numeric values match the type codes stored in layout descriptors. <see cref="Ptr"/> is never valid in a layout.
+/// Numeric values match the type codes stored in layout descriptors. <see cref="Ptr"/> is never valid in a layout, nor is <see cref="Open"/>, a type
+/// that a function leaves open. That one counts as a byte while the function is checked, since members and elements keep their order at any size.
 /// </remarks>
-public enum Kind : byte { Bool = 1, U8, I8, U16, I16, U32, I32, U64, I64, Fixed64, Fixed32, Snorm16, Float16, Float32, U128 = 22, I128, Unit64 = 25, Ptr = 255 }
+public enum Kind : byte { Bool = 1, U8, I8, U16, I16, U32, I32, U64, I64, Fixed64, Fixed32, Snorm16, Float16, Float32, U128 = 22, I128, Unit64 = 25, Open = 254, Ptr = 255 }
 
 public static class Kinds {
-    static readonly Dictionary<string, Kind> Names = Enum.GetValues<Kind>().ToDictionary(k => k.Name, StringComparer.Ordinal);
+    static readonly Dictionary<string, Kind> Names = Enum.GetValues<Kind>().Where(k => k != Kind.Open).ToDictionary(k => k.Name, StringComparer.Ordinal);
 
     /// <summary>Returns the <see cref="Kind"/> for <paramref name="name"/>, or <see langword="null"/> if unrecognized.</summary>
     public static Kind? Named(string name) => Names.TryGetValue(name, out var k) ? k : null;
@@ -22,7 +23,7 @@ public static class Kinds {
         public string Name => k.ToString().ToLowerInvariant();
         /// <summary>Gets the size and natural alignment of one scalar value, in bytes.</summary>
         public int Size => k switch {
-            Kind.Bool or Kind.U8 or Kind.I8 => 1, Kind.U16 or Kind.I16 or Kind.Snorm16 or Kind.Float16 => 2, Kind.U32 or Kind.I32 or Kind.Fixed32 or Kind.Float32 => 4,
+            Kind.Bool or Kind.U8 or Kind.I8 or Kind.Open => 1, Kind.U16 or Kind.I16 or Kind.Snorm16 or Kind.Float16 => 2, Kind.U32 or Kind.I32 or Kind.Fixed32 or Kind.Float32 => 4,
             Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Unit64 or Kind.Ptr => 8, Kind.U128 or Kind.I128 => 16,
         };
         public bool IsFloat => k is Kind.Float16 or Kind.Float32;

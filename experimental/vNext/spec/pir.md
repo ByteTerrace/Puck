@@ -112,8 +112,10 @@ Module items appear after push blocks and before functions in this order:
 | `%p = stack N` | memory effects | `N` zeroed bytes in the frame, 16-aligned, cleared on each execution |
 | `%p = stack N, %u` | memory effects | the same with only the first `%u` bytes cleared (`u64`, proved at most `N`), the rest never read |
 | `fault %p` | memory effects | terminates execution. `%p` points to the zero-terminated fault location, addressed by `ud1` on x86-64 |
-| `%n = convert u64, %p` / `%p = convert ptr, %n` | `node` | pointer-to-`u64` bit identity and back |
+| `%n = convert u64, %p` | memory effects | the address as a number. World code has it only from the compiler, to ask whether two buffers overlap (§3.8) |
+| `%p = convert ptr, %n` | `node` | the address back |
 | `%w = atomic.exchange u64, %p + off, %x`, `atomic.add`, `atomic.swap_if u64, %p + off, %e, %x` | `node` | atomic read-modify-write (§3.4) |
+| `%s = split @f, %c, %n, g` | `sim`, `present` | runs the steps `0..%n` of a loop in ranges on several cores (§3.9) |
 | `%r = callptr win64 [variadic] %f(%a) -> (u32)` | `node` | indirect call by convention (`puck`, `c`, `sysv`, `win64`) |
 
 ### 3.3 Proved facts
@@ -154,7 +156,8 @@ consistent (`xchg`, `lock xadd`, `lock cmpxchg` on ISA 1).
 In `node` code, plain `load` and `store` of 1, 2, 4 or 8 bytes at natural alignment are atomic and preserve x86-TSO
 ordering: loads are not reordered with loads, stores with stores, or stores before earlier loads, so aligned plain
 stores release and aligned plain loads acquire. Only a load may pass an earlier store to a different address,
-never across an atomic. The compiler keeps source order and may drop unused loads. One thread runs a world's tick.
+never across an atomic. The compiler keeps source order and may drop unused loads. One thread runs a world's tick,
+except the ranges of a `split` (§3.9), which share no memory that one of them writes.
 Lanes are the exception: four `u32` or `u64` loads of adjacent words whose values only build `u32x4` or `u64x4`
 vectors, or four stores of lanes of such vectors to adjacent words, with no access between them but other such lanes,
 may become one access of the four words, in no order among themselves ([Lanes](../bootstrap/Compiler/Lower/Lanes.cs)).
@@ -166,7 +169,14 @@ Code that needs such words in order uses them as something besides vector lanes.
 ISA 1 runs `bits.deposit` and `bits.extract` as `pdep` and `pext`, and the upper target compiles them so. Zen 1 and 2 run those in microcode,
 so for the baseline target the compiler turns one under a constant mask into plain operations, and one under any other mask into a loop over its
 set bits with no branch on the bits ([Deposits](../bootstrap/Compiler/Lower/Deposits.cs)). See
-[integer results](arithmetic.md#3-integers). Preserve the carry as a
+[integer results](arithmetic.md#3-integers).
+
+For ISA 2 the back end makes one more instruction, which no text of a module holds: `%x = bits.table t, %a, %b, %c` on `u32x4`, `u64x4` or `u8x32`
+is any bitwise function of three vectors, bit `4a + 2b + c` of the byte `t` at each place, and becomes one `vpternlog`.
+[Tables](../bootstrap/Compiler/Lower/Tables.cs) covers expressions of `and`, `or`, `xor`, `not` and `lanes.blend` over vectors with as few of them as it finds. The law
+[`x86/tables`](../bootstrap/Laws/TableLaws.cs) holds all 256 bytes, drawn programs, and the count against an exhaustive search.
+
+Preserve the carry as a
 `bool` across operations that overwrite flags.
 
 ### 3.6 Steps not every processor has
@@ -193,8 +203,8 @@ fn @each(%count: u32) -> () effect pure takes call @each'takes'do(u32) -> () { �
 %sum2 = call @each(%n) with call @total'block1 carried(%sum) shared(%step) -> (u32)
 ```
 
-- `takes` lists what is open, `with` what fills it, in the same order. So far both know one kind,
-  `call`: a function that the body calls by the name given there.
+- `takes` lists what is open, `with` what fills it, in the same order. There are two kinds:
+  `call`, a function that the body calls by the name given there, and `type` (§3.8).
 - What fills it is a function of this module, or what the caller itself leaves open. Such a function takes the
   open one's parameters, then the `carried` values, then the `shared` ones, and returns the open one's results, then the carried
   values as it leaves them. All functions of one call take the same carried and shared values.
@@ -204,6 +214,44 @@ After linking, [Versions](../bootstrap/Pir/Versions.cs) copies the callee for ea
 the given function directly, and carries the values through each `if` and `loop` around such a call.
 What is left of the callee is an empty function in its place among the exports. So machine code, shaders and the
 interpreter see only plain calls. The verifier holds both forms to the types above (`PIR04`, `PIR09`).
+
+### 3.8 Types left open
+
+```
+fn @swap(%of: ptr, %n: u64) -> () effect sim takes type @swap'of'T {
+  %a = load open0, %of + 0
+  %b = load open0, %of + 0 past 1 of open0
+  …
+}
+call @swap(%v, %n) with type {u32, u8} carried() shared()
+```
+
+- `open0` is the type of the first `takes type`, `open1` of the second. Its values only move: `const` (zero), `load`,
+  `store`, `select`, `eq`, `ne`, calls, results and what regions carry (`PIR04`).
+- A *shape* says how a type lies in memory, without its names: a scalar or vector, `[S, n]` for n elements, `{S, S}`
+  for parts each at its own alignment, with `align n` where the whole needs more.
+- A distance that depends on an open type is `past n of S`, over n elements, or `past part n of S`, to a part. It adds to
+  the byte offset of `load`, `store` and `offset`, which take any number of them. `index %p, %i, of S` steps over elements.
+
+After linking and before functions are put in, [Closed](../bootstrap/Pir/Closed.cs) copies the callee for each shape:
+an open value becomes the values that hold one, and each distance a number. A copy is named after what its
+values are and where they lie, as `@swap'u32.u8`, so types of one shape share it.
+
+### 3.9 Steps on several cores
+
+`%s = split @f, %c, %n, g` runs the steps `0..%n` of a loop whose steps do not depend on each other. `@f` is
+`(ptr, u32, u32, u32) -> (u32)` and takes the context `%c`, the first step of a range, the step after its last, and a place below 16.
+It runs the steps of that range in order. It returns the first step that left the loop, or the end of the range if none did.
+The ranges cover all steps, hold at least one, and may run in any order and side by side. Two that run at one time have different places,
+so `@f` can keep a sum for each place. `g`, at least 1, is how many steps are worth handing to another core.
+
+`%s` is the least step that left, or `%n`. Every range before that step has run. A range after it may have run or not. When the instruction
+ends, no range is running. A fault in a range ends the world only if no step before that range left.
+
+Only a pass of the compiler ([Split](../bootstrap/Compiler/Lower/Split.cs)) makes `split`, for machine code, of a loop whose steps
+[Apart](../bootstrap/Compiler/Lower/Apart.cs) finds free of each other. Where only the addresses can say whether two buffers overlap, the code asks them, and runs the loop as written if they do. A step reads what was there before the loop,
+or what it wrote itself, so the ranges give the bits that the loop as written gives, whatever their size and the number of cores. The law
+`cores/ranges` interprets both.
 
 ## 4. Effects and the verifier
 

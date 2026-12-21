@@ -375,6 +375,7 @@ public sealed unsafe class NodeHost : IDisposable {
         ["commit"] = (nint)(delegate* unmanaged<nint, ulong, uint>)&OnCommit, ["decommit"] = (nint)(delegate* unmanaged<nint, ulong, void>)&OnDecommit,
         ["thread"] = (nint)(delegate* unmanaged<uint, ulong, ulong, uint>)&OnThread, ["wait"] = (nint)(delegate* unmanaged<nint, uint, ulong, uint>)&OnWait,
         ["wake"] = (nint)(delegate* unmanaged<nint, uint, void>)&OnWake,
+        ["team"] = (nint)(delegate* unmanaged<uint, ulong, uint>)&OnTeam,
         ["sym"] = (nint)(delegate* unmanaged<nint, nint, nint>)&OnSym,
         ["step"] = (nint)(delegate* unmanaged<nint, nint, nint, ulong, uint>)&OnStep,
     });
@@ -413,6 +414,9 @@ public sealed unsafe class NodeHost : IDisposable {
         h.Logged?.Invoke(line);
         return 0;
     }, 0);
+
+    // Helpers live as long as their process, and the code of this stub does not. cores/machine keeps one that has them.
+    [UnmanagedCallersOnly] static uint OnTeam(uint helpers, ulong stack) => 0;
 
     [UnmanagedCallersOnly] static ulong OnNow() => Try(h => h.Now, 0UL);
 

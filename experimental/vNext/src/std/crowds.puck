@@ -79,46 +79,44 @@ every(
 
 fn bounds(b: Ball) -> Boxes.Box(3) { return Boxes.around(center = b.center, half = fixed64x3(b.radius)) }
 
-// Callers validate that all views cover `0..to`, so bounds-check `else` fallbacks in the three binary searches below
-// are unreachable.
 // Lower bound for `key` in sorted `keys[from..to]`, returning `to` if none qualifies.
-fn first(keys: [u64], from: u64 in 0..=most_balls, to: u64 in 0..=most_balls, key: u64) -> u64 in 0..=most_balls {
-  var low: u64 in 0..=most_balls = from
-  var high: u64 in 0..=most_balls = to
+fn first(keys: [u64], from: u64, to: u64, key: u64) -> u64 where from <= to
+    and to <= length(keys)
+    and from <= result
+    and result <= to {
+  var low = from
+  var high = to
   while low < high bound 64 {
-    let middle = (low + high) / 2
-    let here = keys[middle] else { return to }
-    if here < key { low = middle + 1 } else { high = middle }
+    let middle = low + (high - low) / 2
+    if keys[middle] < key { low = middle + 1 } else { high = middle }
   }
   return low
 }
 
 // First index in `members[from..to]` with ordinal > `after`, assuming ascending ordinals within a cell.
-fn later(members: [u32], from: u64 in 0..=most_balls, to: u64 in 0..=most_balls, after: u64) -> u64 in 0..=most_balls {
-  var low: u64 in 0..=most_balls = from
-  var high: u64 in 0..=most_balls = to
+fn later(members: [u32], from: u64, to: u64, after: u64) -> u64 where from <= to
+    and to <= length(members)
+    and from <= result
+    and result <= to {
+  var low = from
+  var high = to
   while low < high bound 64 {
-    let middle = (low + high) / 2
-    let here = members[middle] else { return to }
-    if here <= after { low = middle + 1 } else { high = middle }
+    let middle = low + (high - low) / 2
+    if members[middle] <= after { low = middle + 1 } else { high = middle }
   }
   return low
 }
 
 // First index in `members[from..to]` whose sweep key's minimum x is >= `lowest`.
-fn first_x(
-  sweep: [u64],
-  members: [u32],
-  from: u64 in 0..=most_balls,
-  to: u64 in 0..=most_balls,
-  lowest: i128,
-) -> u64 in 0..=most_balls {
-  var low: u64 in 0..=most_balls = from
-  var high: u64 in 0..=most_balls = to
+fn first_x(sweep: [u64], members: [u32], from: u64, to: u64, lowest: i128) -> u64 where from <= to
+    and to <= length(members)
+    and from <= result
+    and result <= to {
+  var low = from
+  var high = to
   while low < high bound 64 {
-    let middle = (low + high) / 2
-    let ordinal = members[middle] else { return to }
-    let key = sweep[ordinal] else { return to }
+    let middle = low + (high - low) / 2
+    let key = sweep[members[middle]] else { return to }
     if (key >> 24) < lowest { low = middle + 1 } else { high = middle }
   }
   return low
@@ -352,7 +350,7 @@ export fn query(
         to = high,
         lowest = lowest,
       )..high bound most_balls {
-        let ordinal = members[p] else { return none }
+        let ordinal = members[p]
         let key = sweep[ordinal] else { return none }
         if (key >> 24) > highest { break }
         let b = balls[key & slot_mask] else { return none }

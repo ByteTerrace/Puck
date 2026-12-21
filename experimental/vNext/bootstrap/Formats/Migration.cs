@@ -276,6 +276,25 @@ public static class Arena {
 }
 
 /// <summary>Derives a migration program by comparing the layouts of two plans.</summary>
+/// <summary>The state field of a script (<c>spec/layout.md §7</c>), known by its members and by the keys of its places.</summary>
+public static partial class Scripts {
+    public const string Due = "due", At = "at", Idle = "none", Begins = "start";
+    /// <summary>The field in which a module keeps the tick for its passes, if one of them shows how long a script still waits. It comes and goes with that pass.</summary>
+    public const string Clock = "_clock";
+    /// <summary>What <see cref="Refusal.Key"/> says of a script that can stand at a place that is gone.</summary>
+    public const string Stops = "stop()";
+
+    [System.Text.RegularExpressions.GeneratedRegex("^(until|seconds|ticks)(_.*)?_[0-9]+_of_[0-9]+$")]
+    private static partial System.Text.RegularExpressions.Regex Place { get; }
+
+    /// <summary>Returns whether both are the state field of a script. One without any <c>wait</c> left has no key that says so.</summary>
+    public static bool Are(StructType a, StructType b) => Places(a) is { } x && Places(b) is { } y && x + y > 0;
+
+    /// <summary>Counts the <c>wait</c>s of what has the shape of a script, or returns null for any other struct.</summary>
+    static int? Places(StructType t) => t.Fields is [{ Key: Due }, { Key: At, Type: EnumType { Optional: false, Set: false } at }] && at.Values.Count >= 2
+        && at.Values[0].Key == Idle && at.Values[1].Key == Begins && at.Values.Skip(2).All(v => Place.IsMatch(v.Key)) ? at.Values.Count - 2 : null;
+}
+
 public static class Derive {
     public sealed record Result(Seq<MigrationOp> Program, Seq<string> Dropped);
 
@@ -384,10 +403,10 @@ public static class Derive {
                 Value(o.Fields[j].Type, oAt + oOff[j], f.Type, nAt + nOff[i], Join(path, f.Key), dropped);
             }
             for (var j = 0; j < o.Fields.Count; j++) {
-                if (used.Contains(j)) {
+                var key = o.Fields[j].Key;
+                if (used.Contains(j) || key == Scripts.Clock) {
                     continue;
                 }
-                var key = o.Fields[j].Key;
                 foreach (var k in o.Fields[j].Was.Prepend(key))
                     Lineage(n.Retired.Contains(k) || k != key && Again(k), $"{instance}/{Join(path, k)}", k, $"Removed field key `{Join(path, k)}` is unaccounted for. Keep the field or mark `{k}` as retired.");
                 var removed = world && path.Length == 0 ? $"{(key.StartsWith("answer_", StringComparison.Ordinal) ? "export" : key.StartsWith("seat_", StringComparison.Ordinal) ? "seat" : "port")} `{o.Fields[j].Name}`" : $"{instance}/{Join(path, key)}";
@@ -499,6 +518,9 @@ public static class Derive {
                     }
                     return;
                 }
+                case (StructType ost, StructType nst) when Scripts.Are(ost, nst):
+                    Script(ost, oAt, nst, nAt, path, dropped);
+                    return;
                 case (StructType ost, StructType nst):
                     Struct(ost, oAt, nst, nAt, path, dropped);
                     return;
@@ -538,6 +560,50 @@ public static class Derive {
             }
             var whole = $"{instance}/{path}";
             throw new Refusal("LAY08", $"Field `{whole}` changed from `{o}` to `{n}`, which cannot be migrated automatically. Keep the type or add a `migrate` block.") { Path = whole };
+        }
+
+        /// <summary>
+        /// Moves a script (<c>spec/lang.md §8</c>). It goes on where it stood if that <c>wait</c> is still there and keeps no more than before. Else it stops: an
+        /// author's run says so for each script that stood there, and any other plan is refused until a <c>migrate</c> block stops the script itself.
+        /// </summary>
+        void Script(StructType o, int oAt, StructType n, int nAt, string path, List<string> dropped) {
+            var (from, to) = (Measure.Struct(o, rule).Offsets, Measure.Struct(n, rule).Offsets);
+            var (was, now) = ((EnumType)o.Fields[1].Type, (EnumType)n.Fields[1].Type);
+            // Holds what a place holds now, each of the same kind of number or the same type, so that no local begins from nothing.
+            static bool Goes(EnumValue v, EnumValue heir) => heir.Of is not StructType holds || v.Of is StructType held && holds.Fields.All(f => held.Fields.FirstOrDefault(x => x.Key == f.Key) is { } x
+                && (x.Type == f.Type || (x.Type, f.Type) is (ScalarType a, ScalarType b) && a.Kind == b.Kind));
+            EnumValue? Heir(EnumValue v) => now.Values.FirstOrDefault(x => x.Key == v.Key) is { } x && Goes(v, x) ? x : null;
+            if (!Cuts && was.Values.FirstOrDefault(v => Heir(v) is null) is { } gone) {
+                if (authored) {
+                    Open.Add(path.Split('/')[0]);
+                    return;
+                }
+                throw new Refusal("LAY07", $"A save can hold script `{path}` at `{gone.Key}`, which is gone or keeps other locals now. Stop the script in a `migrate` block, or keep that `wait` as it was.") { Path = $"{instance}/{path}", Key = Scripts.Stops };
+            }
+            var ((_, _, held), (size, _, room)) = (Measure.Named(was, rule), Measure.Named(now, rule));
+            ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, 8));
+            foreach (var v in was.Values) {
+                var start = ops.Count;
+                ops.Add(null!);
+                if (Heir(v) is { } heir) {
+                    var all = new byte[size];
+                    all[0] = (byte)heir.Number;
+                    heir.Start.ToArray().CopyTo(all, room);
+                    ops.Add(new MigrationOp.Put((uint)(nAt + to[1]), all));
+                    if (heir.Of is StructType holds && v.Of is StructType old) {
+                        var (inOld, inNew) = (Measure.Struct(old, rule).Offsets, Measure.Struct(holds, rule).Offsets);
+                        for (var i = 0; i < holds.Fields.Count; i++) {
+                            var j = Enumerable.Range(0, old.Fields.Count).First(k => old.Fields[k].Key == holds.Fields[i].Key);
+                            Value(old.Fields[j].Type, oAt + from[1] + held + inOld[j], holds.Fields[i].Type, nAt + to[1] + room + inNew[i], $"{path}/{heir.Key}/{holds.Fields[i].Key}", dropped);
+                        }
+                    }
+                } else {
+                    ops.Add(new MigrationOp.Put((uint)nAt, new byte[to[1] + size]));
+                    ops.Add(new MigrationOp.Gone((uint)(oAt + from[1]), 1, 0, $"{instance}/{path}/{v.Key}", new byte[1]));
+                    if ($"{instance}/{path}/{v.Key}" is var stopped && !dropped.Contains(stopped)) dropped.Add(stopped);
+                }
+                ops[start] = new MigrationOp.Unless((uint)(oAt + from[1]), 1, (ulong)v.Number, (uint)(ops.Count - start - 1));
+            }
         }
 
         /// <summary>Guards against nesting <see cref="MigrationOp.Repeat"/> instructions while emitting array element migrations.</summary>

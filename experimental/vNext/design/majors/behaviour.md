@@ -39,3 +39,24 @@ The trial is the last block of `right`: the same board with two cells changed, a
 - **The module's own `State` cannot be copied outside tests** (`stack(State)` is T026), so what is to be tried must stand in a struct of its own from the start.
 - **A judge that asks several things by blocks** (what stands there, who owns it, what it costs) hands each on through every function. A named bundle of behaviours would end that.
 - **Code size:** each block gives a copy of the rules; `&Board` gives one for all three.
+
+## What is missing, and what is too strict
+
+Each with its smallest example. Nothing here gives a wrong answer; what did is mended.
+
+**Too strict**
+- **A block that writes, in a `return`:** `return any(n = n, test = (i) { x = i i > 3 })` is refused (`T036`), though nothing reads `x` afterwards. Bind it first: `let r = any(...)`.
+- **A counter in a block:** `each(count = n, do = (i) { all += i })` is refused, since the type does not say how often the block runs. `do: fn(i: u32) bound n` could.
+- **A function with a `where` by its name:** `twice(v = n, by = less)` with `fn less(v: u32) -> u32 where v > 0`. The type of a behaviour would have to say facts: `by: fn(v: u32) -> u32 where v > 0`.
+- **A generic function by its name:** `apply(v = 2u32, by = Kit.more)` with `fn more(v: T) -> T where T in whole`. A block works.
+- **`positional fn at(n: u32, do: fn(i: u32))`** can be called only with a function's name, as in `at(3, act)`: a block needs `do =` before it.
+- **A view or a struct with an array for a block:** `fn(row: [u32])`. Give the index and read in the block.
+- **`draw` in a block** counts what the block is given as a loop's counter. Two loops over one source are refused as they are by hand; a function that gives one number twice is not seen.
+
+**Missing**
+- **A block that ends early:** `do = (i) { if i == 3 { return } ... }`. Today an `if` around the rest, or a behaviour that gives a `bool`.
+- **`puckc ask Sorts.order`** says 0 ns, and records of worlds say nothing of functions that take behaviour: each caller has its own version. Its time stands in its `usual` line and in each caller's.
+- **The longest time of Night Shift's tick** went from 16 ms to more than an hour in the estimate, because the constant `kept = 8` reaches `query` through one call more, on the stack, where `Cost` does not follow it. The usual time is 0.7 % up.
+- **`Flocks.step`** still fills a buffer by `query`; with `nearest` one buffer goes.
+- **A bundle of behaviours**, for a judge that asks several things.
+

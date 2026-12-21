@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
@@ -11,9 +12,12 @@ namespace Puck.Compiler;
 public sealed partial class Checker {
     /// <summary>What a fact calls the result of its function.</summary>
     const string ResultName = "result";
+    /// <summary>The most names of one fact: with their factors, any sum of them fits 128 bits.</summary>
+    const int MostNames = 4;
 
     /// <summary>Reads the <c>where</c> clauses that say facts. A name is a parameter, by its place in <paramref name="names"/>, or the result, as −1.</summary>
-    List<Fact> Declared(IEnumerable<Syntax> clauses, IReadOnlyList<Variable> names, Variable? result) {
+    /// <param name="inside">Whether the names are the members of a struct.</param>
+    List<Fact> Declared(IEnumerable<Syntax> clauses, IReadOnlyList<Variable> names, Variable? result, bool inside = false) {
         var facts = new List<Fact>();
         var all = clauses.Where(c => c.Nodes.Count > 0).ToList();
         if (all.Count == 0) return facts;
@@ -27,6 +31,8 @@ public sealed partial class Checker {
             foreach (var clause in all) {
                 Collect(Fit(clause.Nodes[0], Ty.Bool), clause.Nodes[0]);
             }
+            // They are names here only: a state field called the same must be found again.
+            locals.Clear();
             (where, current, flow) = outer;
         });
         return facts;
@@ -34,12 +40,18 @@ public sealed partial class Checker {
         void Collect(Expr e, Syntax s) {
             if (e.Type.IsUnknown) return;
             while (s is { Kind: SyntaxKind.Group, Nodes.Count: 1 }) s = s.Nodes[0];
-            if (e is Logic { And: true } l && s is { Kind: SyntaxKind.Binary, Nodes.Count: 2 }) {
-                Collect(l.A, s.Nodes[0]);
-                Collect(l.B, s.Nodes[1]);
+            if (e is Logic { And: true } l) {
+                var two = s is { Kind: SyntaxKind.Binary, Nodes.Count: 2 } && s.Has("and");
+                Collect(l.A, two ? s.Nodes[0] : s);
+                Collect(l.B, two ? s.Nodes[1] : s);
                 return;
             }
-            if (e is not Comparison { Op: not Cmp.Ne } c || Terms(c.A) is not var (few, plus) || Terms(c.B) is not var (more, added)) {
+            // `all(least <= greatest)` says it of each lane.
+            if (e is Lanewise { All: true } lanes) {
+                Collect(lanes.Each, s);
+                return;
+            }
+            if (e is not Comparison { Op: not Cmp.Ne } c || InSteps(c.A, c.B) is not var (one, other) || Terms(one) is not var (few, plus) || Terms(other) is not var (more, added)) {
                 NoFact(s, new($"A fact compares sums of names and numbers, and {Quoted(s.Text, "this")} is something else") {
                     Help = "Write a comparison such as `taken <= bag`, `start + count <= length(v)` or `result < n`. Join several with `and`.",
                 });
@@ -47,11 +59,23 @@ public sealed partial class Checker {
             }
             void Add(IEnumerable<(Term Of, BigInteger Times)> of, BigInteger by) {
                 var sum = Sum.Of(of);
-                if (sum.Names.Any(n => n.Key.Leaf < 0 || n.Key.Lane >= 0 || PlaceIn(n.Key.Root!.Type, n.Key.Leaf) is not Ty.Plain { IsWhole: true, Type: { IsVector: false, Width: <= 64 } })) {
-                    NoFact(s, new($"A fact speaks of whole numbers up to 64 bits, and {Quoted(s.Text, "this")} names another") { Help = "Compare the numbers that it is made from." });
+                if (sum.Names.Any(n => n.Key.Root != result && !names.Contains(n.Key.Root!))) {
+                    NoFact(s, new($"A fact speaks of what a call hands over, and {Quoted(s.Text, "this")} reads memory") { Help = "Compare parameters, members of a struct that is passed by value, lengths of views, or `result`." });
                     return;
                 }
-                facts.Add(new Fact(sum.Names.Select(n => new FactName(n.Key.Root == result ? -1 : IndexOf(n.Key.Root!), n.Key.Leaf, (long)n.Value)).OrderBy(n => (n.Of, n.Leaf)).ToArray(), by, s.Text));
+                if (inside && sum.Names.Any(n => n.Key.Root!.Type is Ty.Record)) {
+                    NoFact(s, new($"A struct's fact speaks of its own members, and {Quoted(s.Text, "this")} names a member of a member") { Note = "Whoever writes the inner struct alone could not know of it.", Help = "Say it in the inner struct, or keep the number here." });
+                    return;
+                }
+                if (sum.Names.Count > MostNames || sum.Names.Values.Any(times => BigInteger.Abs(times) > int.MaxValue) || BigInteger.Abs(by) > BigInteger.One << 96) {
+                    NoFact(s, new($"{Quoted(s.Text, "This")} counts too far for a fact") { Note = $"A fact has up to {MostNames} names, each times at most {int.MaxValue}." });
+                    return;
+                }
+                if (sum.Names.Any(n => n.Key.Leaf < 0 || PlaceIn(n.Key.Root!.Type, n.Key.Leaf) is not Ty.Plain { Type: { IsFloat: false, Kind: not (Kind.Bool or Kind.Ptr), Width: <= 64 } })) {
+                    NoFact(s, new($"A fact speaks of whole and fixed-point numbers up to 64 bits, and {Quoted(s.Text, "this")} names another") { Help = "Compare the numbers that it is made from." });
+                    return;
+                }
+                facts.Add(new Fact(sum.Names.Select(n => new FactName(n.Key.Root == result ? -1 : IndexOf(n.Key.Root!), n.Key.Leaf, (long)n.Value, n.Key.Lane)).OrderBy(n => (n.Of, n.Leaf, n.Lane)).ToArray(), by, s.Text));
             }
             var (left, right) = ((IEnumerable<(Term, BigInteger)>)[.. few, .. more.Select(n => (n.Of, -n.Times))], (IEnumerable<(Term, BigInteger)>)[.. more, .. few.Select(n => (n.Of, -n.Times))]);
             if (c.Op is Cmp.Lt or Cmp.Le or Cmp.Eq) Add(left, plus - added + (c.Op == Cmp.Lt ? 1 : 0));
@@ -97,7 +121,15 @@ public sealed partial class Checker {
         var members = r.Members.Select((m, i) => new Variable(m.Name, m.Type, VariableKind.Local, s.Span, i)).ToArray();
         var clauses = s.All(SyntaxKind.Fact).ToList();
         if (members.Any(m => m.Type.IsBroken)) return Seq<Fact>.Empty;
-        var facts = Declared(clauses, members, null);
+        var facts = Declared(clauses, members, null, true);
+        void Mentioned(Syntax at) {
+            if (at.Kind == SyntaxKind.Name && r.Find(at.Text) >= 0) {
+                notes.Remove(at.Span);  // It was read as a name of its own while the fact was bound.
+                Noted(at.Span, r, at.Text, Uses.Reads);
+            }
+            foreach (var n in at.Nodes) Mentioned(n);
+        }
+        clauses.ForEach(Mentioned);
         if (r.Begins) {
             var starts = r.Members.Select(m => Began(m.Type, new(m.Start ?? m.Type.Starts))).ToArray();
             if (facts.FirstOrDefault(f => !Holds(f, i => starts[i])) is { } wrong) {
@@ -109,8 +141,9 @@ public sealed partial class Checker {
     }
 
     static bool HoldsFacts(Ty t) => t switch {
-        Ty.Record r => r.Facts.Count > 0 || r.Members.Any(m => HoldsFacts(m.Type)), Ty.Array a => HoldsFacts(a.Element), Ty.Maybe m => HoldsFacts(m.Of),
-        Ty.Enum e => e.Values.Any(v => v.Of is { } of && HoldsFacts(of)), _ => false,
+        Ty.Record r => r.Facts.Count > 0 || r.Members.Any(m => HoldsFacts(m.Type)), Ty.Array a => HoldsFacts(a.Element), Ty.Population p => HoldsFacts(p.Element), Ty.Maybe m => HoldsFacts(m.Of),
+        Ty.Enum e => e.Values.Any(v => v.Of is { } of && HoldsFacts(of)),
+        Ty.Plain or Ty.Special or Ty.Exact or Ty.Table or Ty.Ref or Ty.Owner or Ty.View => false, _ => throw new UnreachableException($"nothing says whether `{t}` holds facts"),
     };
 
     /// <summary>Refuses to keep a struct that says facts where a save, a migration or another world could bring a value that nothing has proved.</summary>
@@ -160,6 +193,40 @@ public sealed partial class Checker {
         return type is Ty.View { Count: null } ? leaf == 1 ? Ty.U64 : null : leaf == 0 && type is Ty.Plain ? type : null;
     }
 
+    /// <summary>
+    /// Two numbers that are compared, as whole numbers of the steps that they are kept in; whole numbers as they are. Null where one of them is not made of
+    /// names and constants, or the two count different steps.
+    /// </summary>
+    /// <param name="stored">Whether they are what a place holds, where a sum stops at the ends of its type. In a comparison it is exact.</param>
+    static (Expr, Expr)? InSteps(Expr a, Expr b, bool stored = false) => a.Type.Pir is not { } t || b.Type.Pir is not { } u ? null
+        : !t.IsFixed && !u.IsFixed ? (a, b)
+        : (t.IsFixed ? t.Element : u.Element) is var of && (!t.IsFixed || !u.IsFixed || t.Element == u.Element) && Steps(a, of, stored) is { } x && Steps(b, of, stored) is { } y ? (x, y) : null;
+
+    /// <summary>A number of fixed-point type <paramref name="of"/>, as the whole number of steps that it is exactly, or null.</summary>
+    static Expr? Steps(Expr e, PType of, bool stored) {
+        if (e.Type.Pir is { IsVector: true } or null) return null;
+        var scale = Fixed.Scale(of.Kind);
+        return Unled(e) switch {
+            Literal l when l.Type.Pir!.IsFixed => !stored && l.Exact is { } plan && !(plan.At(scale) is var at && at.Low == at.High && plan.To(scale).D.IsOne) ? null : Constant(Ty.I64, l.Range.Low),
+            Literal l when l.Type.Pir!.IsInt => Constant(Ty.I128, l.Range.Low * scale),
+            Read or MemoryRead when e.Type.Pir is { IsFixed: true } own && own == of && TermOf(e) is not null => new Cast(Ty.I64, ConvertOp.Raw, e) { Range = e.Range },
+            Cast { Op: ConvertOp.Convert, A: { Type.Pir: { IsInt: true, IsVector: false } } n } when n.Range.Through(x => x * scale).Within(Range.Of(of)) => Exactly(Arith.Mul, n, Constant(Ty.I128, scale)),
+            Cast { Op: ConvertOp.Raw, A: { Type: Ty.Plain { IsWhole: true, Type.IsVector: false } } n } when n.Range.Low > long.MinValue => n,
+            Operate { Op: Arith.Min or Arith.Max } o when o.Type.Pir == of && Steps(o.A, of, stored) is { } a && Steps(o.B, of, stored) is { } b => Exactly(o.Op, a, b),
+            Operate { Op: Arith.Add or Arith.Sub } o when o.Type.Pir == of && Steps(o.A, of, false) is { } a && Steps(o.B, of, false) is { } b => Summed(o.Op, a, b),
+            _ => null,
+        };
+
+        Expr? Summed(Arith op, Expr a, Expr b) {
+            var made = Exactly(op, a, b);
+            // The formula can know more of the sum than its two parts do.
+            if (e.Exact is { } plan) made = made with { Range = made.Range.Meet(plan.At(scale)) };
+            var (full, whole) = (Range.Of(of), Range.Of(PType.Of(Kind.I64)));
+            return made.Range.Within(full) || (!stored || Plants.Has(Plants.SumUnstopped)) && e.Exact is not null ? made
+                : a.Range.Within(whole) && b.Range.Within(whole) ? new Operate(Ty.I64, op, Mode.Sat, In(a, Ty.I64), In(b, Ty.I64)) { Range = made.Range.Saturate(full) } : null;
+        }
+    }
+
     /// <summary>One leaf of a value, or null where it has no name and is not a number itself.</summary>
     Expr? LeafOf(Expr e, int leaf) {
         while (e is Build { Type: Ty.Record r, Parts: var parts }) {
@@ -184,10 +251,11 @@ public sealed partial class Checker {
     static Func<int, Expr?> OfArguments(Seq<Expr> args) => i => i < 0 ? null : args[i];
 
     /// <summary>A fact about these values, as <c>A + Plus &lt;= B</c>, or null where one of them cannot be named.</summary>
-    (Expr A, BigInteger Plus, Expr B)? Sides(Fact fact, Func<int, Expr?> of) {
+    /// <param name="run">Whether they are worked out in a test, from what is stored, and not only proved from their parts.</param>
+    (Expr A, BigInteger Plus, Expr B)? Sides(Fact fact, Func<int, Expr?> of, bool run = false) {
         Expr? a = null, b = null;
         foreach (var n in fact.Names) {
-            if (of(n.Of) is not { } whole || LeafOf(whole, n.Leaf) is not { Type: Ty.Plain { IsWhole: true } } part) return null;
+            if (PartOf(n, of, run) is not { } part) return null;
             var times = Math.Abs(n.Times);
             var one = times == 1 ? part : Exactly(Arith.Mul, part, Constant(Ty.I128, times));
             if (n.Times > 0) a = a is null ? one : Exactly(Arith.Add, a, one);
@@ -195,6 +263,19 @@ public sealed partial class Checker {
         }
         return (a ?? Constant(Ty.I128, 0), fact.Plus, b ?? Constant(Ty.I128, 0));
     }
+
+    /// <summary>The number that a fact names, whole or in steps.</summary>
+    Expr? PartOf(FactName n, Func<int, Expr?> of, bool run = false) {
+        if (of(n.Of) is not { } whole || LeafOf(whole, n.Leaf) is not { } leaf || LaneOf(leaf, n.Lane) is not { } part) return null;
+        return part.Type is Ty.Plain { IsWhole: true } ? part : part.Type.Pir is not { IsFixed: true } own ? null : run ? new Cast(Ty.I64, ConvertOp.Raw, part) { Range = part.Range } : Steps(part, own, true);
+    }
+
+    Expr? LaneOf(Expr leaf, int lane) => lane < 0 ? leaf : leaf.Type is not Ty.Plain { Type.IsVector: true } v ? null : leaf switch {
+        Build { Parts: var parts } when parts.Count == v.Type.Lanes => parts[lane],
+        Literal or Read => Part(leaf, v.Lane, 0, 1, lane),
+        Operate { Op: Arith.Add or Arith.Sub or Arith.Min or Arith.Max } o when (o.A.Type.Pir is { IsVector: true } ? LaneOf(o.A, lane) : o.A) is { } a && (o.B.Type.Pir is { IsVector: true } ? LaneOf(o.B, lane) : o.B) is { } b => new Operate(v.Lane, o.Op, o.Mode, a, b) { Range = o.Range },
+        _ => null,
+    };
 
     /// <summary>An operation in a type that holds its result, whatever the operands.</summary>
     static Operate Exactly(Arith op, Expr a, Expr b) {
@@ -210,8 +291,8 @@ public sealed partial class Checker {
         if (Sides(fact, of) is not var (a, plus, b)) return;
         Learn(a, Plants.Has(Plants.FactShort) ? plus + 1 : plus, b);
         foreach (var n in fact.Names.Where(n => Math.Abs(n.Times) == 1)) {
-            var rest = fact.Names.Where(x => x != n).Aggregate(fact.Plus, (sum, x) => LeafOf(of(x.Of)!, x.Leaf)!.Range is var r ? sum + x.Times * (x.Times > 0 ? r.Low : r.High) : sum);
-            Refine(LeafOf(of(n.Of)!, n.Leaf)!, n.Times > 0 ? new(Range.Any.Low, -rest) : new(rest, Range.Any.High));
+            var rest = fact.Names.Where(x => x != n).Aggregate(fact.Plus, (sum, x) => PartOf(x, of)!.Range is var r ? sum + x.Times * (x.Times > 0 ? r.Low : r.High) : sum);
+            Refine(LaneOf(LeafOf(of(n.Of)!, n.Leaf)!, n.Lane)!, n.Times > 0 ? new(Range.Any.Low, -rest) : new(rest, Range.Any.High));
         }
     }
 
@@ -244,9 +325,10 @@ public sealed partial class Checker {
 
     /// <summary>Takes the active <c>else</c> where a fact does not hold; false where there is none to take.</summary>
     bool Otherwise(Fact fact, Func<int, Expr?> of) {
-        if (failing is null || where == Where.Shader || Sides(fact, of) is not var (a, plus, b)) return false;
+        if (failing is null || where == Where.Shader || Sides(fact, of, true) is not var (a, plus, b)) return false;
         asked = true;
         Fail(plus.IsZero && a.Type.Bare == b.Type.Bare ? new Comparison(Cmp.Le, a, b) : Over(a, plus, b));
+        Learned(fact, of);
         return true;
 
         static Comparison Over(Expr a, BigInteger plus, Expr b) {
@@ -267,8 +349,8 @@ public sealed partial class Checker {
         var blocks = args.OfType<Handed>().Select(Stores).ToList();
         bool Changed(Expr e) => e is Read { Place.Root: var v } && blocks.Any(b => b.Named.Contains(v)) || Escapes.Children(e).Any(Changed);
         var writes = args.Any(a => a is OwnState) || blocks.Any(b => b.State);
-        var known = facts.Where(f => f.OfResult && f.Names.Where(n => n.Of >= 0).All(n => LeafOf(args[n.Of], n.Leaf) is { } part && !(writes && InState(part)) && (blocks.Count == 0 || Plants.Has(Plants.BlockUnseen) || !Changed(part)))
-            && f.Names.Where(n => n.Of >= 0).Any(n => LeafOf(args[n.Of], n.Leaf) is { } part && (Terms(part) is not null || part.Range.High < part.Type.Domain.High || part.Range.Low > part.Type.Domain.Low))
+        var known = facts.Where(f => f.OfResult && f.Names.Where(n => n.Of >= 0).All(n => PartOf(n, OfArguments(args)) is { } part && !(writes && InState(part)) && (blocks.Count == 0 || Plants.Has(Plants.BlockUnseen) || !Changed(part)))
+            && f.Names.Where(n => n.Of >= 0).Any(n => PartOf(n, OfArguments(args)) is { } part && (Terms(part) is not null || part.Range.High < part.Type.Domain.High || part.Range.Low > part.Type.Domain.Low))
             || f.OfResult && f.Names.All(n => n.Of < 0)).ToArray();
         if (bare || known.Length == 0) return call;
         if (call.Type is Ty.Maybe) {
@@ -304,7 +386,7 @@ public sealed partial class Checker {
             var of = With(OfParameters(current), value);
             if (Holds(fact, of)) continue;
             // `result` at most a name, less 1 where the end is left out.
-            var end = fact.Names is [{ Of: -1, Leaf: 0, Times: 1 }, { Times: -1 } last] && result.Pir is not null ? last : (FactName?)null;
+            var end = fact.Names is [{ Of: -1, Leaf: 0, Times: 1, Lane: < 0 }, { Times: -1 } last] && result.Pir is { IsInt: true } ? last : (FactName?)null;
             if (end is not { } at || Sides(fact, of) is not var (_, more, stop) || more != 0 && more != 1 || stop.Type.Bare != new Ty.Plain(result.Pir!)) {
                 return Bad("R020", node.Span, new($"Cannot prove `{fact.Said}` of {Quoted(node.Text, "what is returned")}, which {FunctionSymbol.Said(current.Name)} promises") {
                     Note = value.Type is Ty.Plain ? $"The inferred range is {Said(value)}." : null,

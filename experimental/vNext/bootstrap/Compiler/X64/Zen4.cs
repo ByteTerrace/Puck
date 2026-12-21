@@ -176,6 +176,8 @@ public static class Zen4 {
         // uops.info: vinserti128 and vextracti128 a cycle, more than one a cycle.
         (3, 0x38) => new(1, F12, Packs),
         (3, 0x39) => new(1, F12, Uses.RegIn | Uses.RmOut | Uses.Vectors),
+        // Measured here (design/zen4/evex): vpternlogd and vpternlogq take a cycle through each input, four each cycle, and two of 64 bytes.
+        (3, 0x25) => new(1, Float, Both | Uses.FirstIn | Uses.Vectors, i.Size == 64 ? 2 : 1),
         (3, 0x4C) => new(1, F01, Packs),  // vpblendvb also reads the mask that its immediate names, which no row can say.
         (3, 0x44) => new(4, F01, Packs, 6, 4),
         // uops.info: rorx on ALU1 or ALU2.

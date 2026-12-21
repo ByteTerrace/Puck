@@ -189,10 +189,10 @@ public static class Builder {
         Compiler.Relied.Refuse(pir, symbol.Name, relied);
         var bodies = stages.Run("hash", () => Bodies.Of(pir, e => BodyOf(e, below)));
         var travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below));
-        if (!travels && symbol.Functions.FirstOrDefault(f => f.Of is { Syntax.Exported: true } || f.Exported && f.Parameters.Any(p => p.Type is Ty.Behaviour)) is { } copied) {
+        if (!travels && symbol.Functions.FirstOrDefault(f => f.Of is { Syntax.Exported: true } || f.Exported && (f.Any is not null || f.Parameters.Any(p => p.Type is Ty.Behaviour))) is { } copied) {
             var why = implemented is not null ? "this module implements an interface" : symbol.Raw ? "this module is `raw`"
                 : $"this module calls non-inlinable `{pir.Externals.First(e => !Travels(e, below)).Library}`";
-            throw new Refusal("T040", $"Cannot export {(copied.Of is null ? "a function that takes behaviour," : "generic function")} `{copied.Of?.Name ?? copied.Name}` because {why}; export it from a module whose bodies can be inlined");
+            throw new Refusal("T040", $"Cannot export {(copied.Of is not null ? "generic function" : copied.Any is null ? "a function that takes behaviour," : "a function that leaves a type open,")} `{copied.Of?.Name ?? copied.Name}` because {why}; export it from a module whose bodies can be inlined");
         }
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
@@ -280,10 +280,21 @@ public static class Builder {
     // Keep export ordinal slots stable while stubbing GPU-only helpers out of CPU images.
     static Module Hollowed(Module pir) => pir with { Functions = pir.Functions.Select(f => f.Effect == Effect.Gpu && f.Stage == Stage.None ? Hollow(f) : f).ToArray() };
 
-    static Tiered<MachineCode> Coded(Module hollow, IReadOnlyList<string> roots, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages, Pieces? pieces) {
+    static Module Folded(Module hollow, IReadOnlyList<string> roots, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages) {
         var linked = stages.Run("optimize", () => Bodies.Linked(hollow, roots, name => below.GetValueOrDefault(name) is { Travels: true } p ? p.Pir : null));
-        var folded = stages.Run("optimize", () => WorkedOut.In(linked));
-        var cpu = stages.Run("optimize", () => Inliner.Run(folded, roots, pieces: pieces));
+        return stages.Run("optimize", () => WorkedOut.In(linked));
+    }
+
+    /// <summary>What is decided about the long loops that a module's tick comes to: whether they run on several cores, or why not.</summary>
+    internal static IReadOnlyList<Splitting.Decision> Loops(ModuleProduct p, IReadOnlyDictionary<string, ModuleProduct> below) {
+        var stages = new Stages();
+        return p.Roots.Contains("tick") ? Splitting.Decide(Folded(Hollowed(p.Pir!), p.Roots, below, stages), p.Roots, stages, null).Decisions : [];
+    }
+
+    static Tiered<MachineCode> Coded(Module hollow, IReadOnlyList<string> roots, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages, Pieces? pieces) {
+        var folded = Folded(hollow, roots, below, stages);
+        var split = stages.Run("optimize", () => Splitting.Run(folded, roots, stages, pieces));
+        var cpu = stages.Run("optimize", () => Inliner.Run(split, roots, pieces: pieces));
         Inliner.Refuse(cpu);
         // Instrument recorded functions after optimization and inlining; the inliner keeps their calls out-of-line.
         if (CallRecords.Recorded is { } recording) cpu = recording.Insert(cpu);
@@ -310,7 +321,7 @@ public static class Builder {
         return implemented?.Face.ForImplementation(symbol.Raw, InputsOf(symbol), NumbersOf(symbol)) ?? new ModuleInterface(symbol.Name,
             InputsOf(symbol),
             ExportsOf(symbol).Select(e => symbol.Functions.FirstOrDefault(f => f.Name == e) is { } f
-                ? Shown(f, Checker.SignatureOf(f.Parameters.Select(p => symbol.Outward(p.Type)), symbol.Outward(f.Result)))
+                ? Shown(f, f.Any is not null ? Signature.Of([], []) : Checker.SignatureOf(f.Parameters.Select(p => symbol.Outward(p.Type)), symbol.Outward(f.Result)))
                 // A tick receives its state pointer and TickEnv pointer (spec/abi.md §1).
                 : new InterfaceExport(e, Signature.Of([Kind.Ptr, Kind.Ptr], []), new Ty[] { Ty.Ptr, Ty.Ptr }, Ty.None, Effect.Sim) { Names = Seq<string>.Empty }).ToArray(),
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw) {

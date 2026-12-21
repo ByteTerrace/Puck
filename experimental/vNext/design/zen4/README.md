@@ -12,4 +12,15 @@
 
 - [`probe.py`](probe.py) and [`zen4.txt`](zen4.txt) back `ModelLaws.cs` and `bootstrap/Compiler/X64/Zen4.cs`.
 - [`divide.py`](divide.py), [`divide.txt`](divide.txt), [`invariant.py`](invariant.py), and [`invariant-zen4.txt`](invariant-zen4.txt) back [`../divisors.md`](../divisors.md).
+- [`evex/`](evex/Program.cs) measures each EVEX form that the assembler writes, in cycles. On this PC (7800X3D), twice alike to 0.03:
+
+  | Form | A chain, through any input | Apart | Third input in memory, apart |
+  |---|---|---|---|
+  | `vpternlogd`, `vpternlogq`, 128 and 256 bits | 1 | 0.25 | 0.5 |
+  | the same, 512 bits | 1 | 0.5 | 1 |
+  | load of 512 bits (256 bits) | 7 (6) | 1 (0.5) | |
+  | store of 512 bits (256 bits) | | 2 (1) | |
+  | move of 512 bits between registers | 0 | 0.16 | |
+
+  The model lets two stores of 256 bits go each cycle, and this measures one.
 - [`vary/`](vary/) compares Zen 2 model variations against `spec/best.txt`. It currently needs `Core.Operations` initialized in `With()` after commit `a55eb787d0`.

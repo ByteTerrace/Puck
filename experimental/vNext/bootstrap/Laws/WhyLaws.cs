@@ -279,6 +279,32 @@ public static class WhyLaws {
             """);
         Includes(Ask(game, "Purse.balance", 1), "Purse.balance = 5", "return bag - taken", "case.puck:3",
             "where taken <= bag", "taken = 7", "bag = 12", "7 <= 12 was true");
+
+        // Forward a block alongside another that changes a local. The generated adapter
+        // has a dotted name, but both blocks and the fact belong to the same module.
+        var handed = World("""
+            module Purse
+            state { balance: u32 = 0 }
+            fn split(bag: u32, taken: u32, keep: fn(n: u32), pay: fn(n: u32)) where taken <= bag {
+              keep(n = bag - taken)
+              pay(n = taken)
+            }
+            fn settle(keep: fn(n: u32)) {
+              var paid: u32 = 0
+              split(bag = 12, taken = 7, keep = keep, pay = (n) { paid = n })
+            }
+            tick {
+              var left: u32 = 0
+              settle(keep = (n) { left = n })
+              balance = left
+            }
+            world shop {
+              rate 60
+              Purse()
+              budget { cpu 64 KiB, gpu 1 MiB }
+            }
+            """);
+        Includes(Ask(handed, "Purse.balance", 1), "Purse.balance = 5", "case.puck:3", "where taken <= bag", "taken = 7", "bag = 12");
     }
 
     public static void Scalar() {

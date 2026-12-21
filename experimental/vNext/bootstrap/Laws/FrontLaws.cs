@@ -114,11 +114,72 @@ public static partial class FrontLaws {
 
         """;
 
+    const string Waiting = """
+        module Doors
+        state { stock: u32 in 0..=9 = 9 shut: u32 = 0 items: [u32; 4] }
+        script knock(at: u32 in 0..4) {
+          if stock == 0 { return }
+          let far: u32 = stock
+          stock -= 1
+          for i in 0..at {
+            wait 2 seconds
+            if i > 2 { continue }
+            wait 1
+          }
+          shut = sat(shut + far)
+          while true { wait 1 if shut > 5 { return } }
+        }
+        fn each(do: fn(i: u32 in 0..3)) { for i in 0..3 { do(i = i) } }
+        fn open(own: &State) { own.knock(at = 1) }
+        fn close(own: &State) { own.knock.stop() }
+        tick {
+          if not knock.running and knock.left == 0 { knock(at = 2) }
+          open(own = &state)
+          // more
+        }
+
+        """;
+
+    const string Riding = """
+        module Lifts
+        random noise
+        struct Car { floor: u32 = 0 hum: u32 = 0 }
+        state {
+          cars: [Car; 2]
+          any: u32 = 0
+        }
+        script ride(car: &Car, to: u32 in 0..4) {
+          car.hum = next(noise)
+          wait 2 seconds
+          car.floor = to
+        }
+        tick {
+          any = 0
+          if any == 1 { cars[1].ride(to = 2) }
+        }
+
+        """;
+
     const string View = "raw module Wrong\nstruct Box { view: [u8] }\nBODY\n";
     static readonly string Node = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", "node", "node.puck")).ReplaceLineEndings("\n");
 
     static readonly (string Code, string Base, string From, string To)[] Cases = [
         ("L003", View, "BODY", "const x = 'a\nconst y = 1\nfn f() -> u8 { return y }"),
+        // Scripts. A fact about state does not outlive a `wait`, not even of a field that the script never writes.
+        ("R001", Waiting, "  shut = sat(shut + far)", "  if shut > 5 { return }\n  wait 1\n  shut += 1"), ("R001", Waiting, "  stock -= 1", "  wait 1\n  stock -= 1"),
+        ("R011", Waiting, "  shut = sat(shut + far)", "  if shut > 3 { return }\n  items[shut] = 1\n  wait 1\n  items[shut] = 0"),
+        ("N009", Riding, "cars[1].ride(to = 2)", "ride(to = 2)"), ("T026", Riding, "cars: [Car; 2]", "cars: [Car?; 2]"), ("T026", Riding, "cars: [Car; 2]", "cars: Car"), ("T026", Riding, "  cars: [Car; 2]\n", ""),
+        ("T026", Riding, "car: &Car", "car: &State"), ("N002", Riding, "floor: u32 = 0", "ride: u32 = 0"), ("E005", Riding, "next(noise)", "draw(noise, 1)"), ("E005", Riding, "[Car; 2]", "[Car; 70000]"),
+        ("E016", Riding, "  car.floor = to", "  cars[0].ride(to = 1)\n  car.floor = to"), ("A013", Riding, "  wait 2 seconds", "  let other = &cars[0]\n  wait 2 seconds\n  other.floor = 1"),
+        ("A013", Waiting, "let far: u32 = stock", "let far = stock"), ("A013", Waiting, "let far: u32 = stock", "let far: u32 = stock\n  let v = &items\n  wait 1\n  v[0] = 0"),
+        ("A013", Waiting, "for i in 0..at", "for i in 0..u64(at)"),
+        ("E015", Waiting, "own.knock(at = 1)", "wait 1"), ("E015", Waiting, "  // more", "  wait until shut > 1"), ("E015", Waiting, "let far: u32 = stock", "let far: u32 = stock - 1 else { wait 1 return }"),
+        ("E015", Waiting, "  shut = sat(shut + far)\n", "  each(do = (i) { shut = i wait 1 })\n  shut = sat(shut + far)\n"),
+        ("E016", Waiting, "  shut = sat", "  knock.stop()\n  shut = sat"), ("E016", Waiting, "  shut = sat", "  close(own = &state)\n  shut = sat"),
+        ("R009", Waiting, "while true { wait 1 if", "while true { if shut == 3 { continue } wait 1 if"), ("R009", Waiting, "while true { wait 1 if", "while shut < 9 { if shut == 3 { wait 1 } if"),
+        ("T022", Waiting, "  // more", "  let r = knock(at = 1)\n  shut = r"), ("N010", Waiting, "knock.left == 0", "knock.lefts == 0"), ("N011", Waiting, "  // more", "  knock.due = 3"),
+        ("N009", Waiting, "own.knock.stop()", "knock.stop()"), ("N009", Waiting, "own.knock(at = 1)", "own.shut = own.knock.left"), ("N011", Waiting, "  // more", "  knock = 3"), ("T011", Waiting, "  // more", "  let k = knock"),
+        ("T011", Waiting, "at: u32 in 0..4", "at: [u32]"), ("T033", Waiting, "knock(at = 2)", "knock(2)"), ("T018", Waiting, "knock(at = 2)", "knock()"), ("N002", Waiting, "script knock", "script open() { wait 1 }\nscript knock"),
         ("L003", View, "BODY", "const x = '\\"),
         ("L008", View, "BODY", "const x = '\\\"'"),
         ("L008", View, "BODY", "fn f() -> [u8] { return \"don\\'t\" }"),
@@ -307,7 +368,7 @@ public static partial class FrontLaws {
         ("F001", Lift, "offset: fixed64 = 0.1", "offset: fixed64 = 0.1 from height"), ("F002", Lift, "offset: fixed64 = 0.1", "offset: fixed64 = 0.1 retired height"), ("F003", Lift, "on: bool", $"{new string('a', 70)}: bool"),
         ("W001", Lift, "  rate 60\n", ""), ("W002", Lift, "rate 60", "rate 11"), ("W003", Lift, "lever = pad", "lever = pda"), ("W004", Lift, "lever = pad", "levre = pad"), ("W005", Lift, "lever = pad", ""),
         ("W006", Lift, "  budget { cpu 64 KiB, gpu 1 MiB }\n", ""), ("W007", Lift, "64 KiB", "64 kilobytes"),
-        ("T034", Stub, "module Math\n", "module Math\nfn f(a: u64x4, b: u64x4) -> u64x4 { return wrap(a * (b >> 32)) }\n"), ("T034", Stub, "module Math\n", "module Math\nfn f(a: u64x4) -> u64x4 { return ~a }\n"),
+        ("T034", Stub, "module Math\n", "module Math\nfn f(a: u64x4, b: u64x4) -> u64x4 { return wrap(a * (b >> 32)) }\n"), ("T034", Stub, "module Math\n", "module Math\nfn f(a: u64x4) -> u64x4 { return wrap(a - (a >> 1)) }\n"),
         ("T034", Lift, "height = clamp", "let four = (u64(1), 2, 3, 4) let most = max(four, (4, 3, 2, 1)) height = clamp"),
         // View diagnostics must report only the expected code.
         // Unprovable or unsound bounds conditions.

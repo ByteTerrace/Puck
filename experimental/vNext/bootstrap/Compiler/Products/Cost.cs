@@ -23,6 +23,10 @@ public sealed class Cost(MachineCode code, Core core) {
     public Core Core { get; } = core;
     /// <summary>Resolves imported Puck functions to simulate inline, or null.</summary>
     public Func<External, Cost?> Others { get; init; } = _ => null;
+    /// <summary>The cores that share a loop whose steps are free of each other. A plan is admitted by what its tick takes on one.</summary>
+    public int Cores { get; init; } = 1;
+    /// <summary>Picoseconds until a helper that sleeps begins its first range (<see cref="Splitting"/>). A tick comes so seldom that its helpers sleep before each.</summary>
+    const ulong Waking = 10_000_000;
     /// <summary>
     /// Re-walks every loop that may have dropped uncopied exits (<see cref="Turn"/>); the <c>prices/again</c> test verifies estimates match the single-walk path.
     /// </summary>
@@ -106,6 +110,12 @@ public sealed class Cost(MachineCode code, Core core) {
         var each = new ulong[Core.Dispatch];
         Parallel.For(0, each.Length, slot => each[slot] = Once(function, longest, slot));
         return each.Contains(ulong.MaxValue) ? ulong.MaxValue : (ulong)(each.Aggregate(UInt128.Zero, (sum, x) => sum + x) / (uint)each.Length);
+    }
+
+    /// <summary>Returns the usual picoseconds from the first slot alone with every guess right, for a question that an edit waits for and that a tenth more or less does not change.</summary>
+    public ulong About(string function) {
+        Resolve();
+        return Core.Picoseconds(Run(function, false, false, 0).At.Cycles);
     }
 
     /// <summary>The picoseconds of one run from <paramref name="slot"/> of the first dispatch group.</summary>
@@ -497,7 +507,17 @@ public sealed class Cost(MachineCode code, Core core) {
             return Into(step.Target, way, line);
         }
         // Import slot: inline Puck functions; charge foreign calls for the call alone.
-        var import = slots.TryGetValue(step.Next, out var slot) ? code.Imports.FirstOrDefault(e => e.Name == slot.Target.Name) : null;
+        var known = slots.TryGetValue(step.Next, out var slot);
+        // One core runs all steps, as it may have to. They are where the function of a range takes its own.
+        if (known && Selector.SplitBody(slot!.Target) is { } steps) {
+            if (Cores == 1) return Into(Function(steps).Offset, way, line);
+            // The caller begins at once and the others when they are awake, and all end together.
+            var alone = Into(Function(steps).Offset, way.Copy(), line).At.Cycles - way.At.Cycles;
+            var waking = (ulong)(Waking * Core.Gigahertz / 1000);
+            way.At.Wait(Math.Min(alone, (ulong)(((UInt128)alone + waking * (ulong)(Cores - 1)) / (ulong)Cores)));
+            return way;
+        }
+        var import = known ? code.Imports.FirstOrDefault(e => e.Name == slot.Target.Name) : null;
         if (import is { Convention: Convention.Puck } && Resolved(import) is { } other) {
             if (other.Core != Core) {
                 throw new InvalidOperationException($"`{import.Name}` is estimated on {other.Core.Name}, but its caller is estimated on {Core.Name}");

@@ -258,7 +258,37 @@ public sealed class Parser {
         if (t.Text == "u8x32") {
             return PType.Vec(Kind.U8, 32);
         }
+        if (t.Text.StartsWith("open", StringComparison.Ordinal) && int.TryParse(t.Text.AsSpan(4), NumberStyles.None, CultureInfo.InvariantCulture, out var open)) return PType.Open(open);
         return Kinds.Parse(t.Text) is var (kind, lanes) ? new PType(kind, lanes) : throw Bad(t.Line, t.Column, $"a scalar ({string.Join(", ", Enum.GetValues<Kind>().Select(k => k.Name))}) or a non-pointer vector (`x2`, `x3`, `x4`)", t.Text);
+    }
+
+    /// <summary>Parses a shape: <c>u32</c>, <c>[open0, 4]</c> or <c>{open0, u32}</c>, which may say its least alignment.</summary>
+    Shape Shape() {
+        if (Accept("[")) {
+            var each = Shape();
+            Expect(",");
+            var count = Int("a number of elements");
+            Expect("]");
+            return new Shape.Many(each, count);
+        }
+        if (!Accept("{")) return new Shape.Leaf(Type());
+        var parts = new List<Shape>();
+        while (!Accept("}")) {
+            if (parts.Count > 0) { Expect(","); }
+            parts.Add(Shape());
+        }
+        return new Shape.Parts(parts.ToArray(), Accept("align") ? Int("an alignment in bytes") : 1);
+    }
+
+    Seq<Distance> Past() {
+        var steps = new List<Distance>();
+        while (Accept("past")) {
+            var part = Accept("part");
+            var nth = Int("a number of parts or elements");
+            Expect("of");
+            steps.Add(new Distance(Shape(), nth, part));
+        }
+        return steps.ToArray();
     }
 
     PushBlock Push() {
@@ -325,6 +355,10 @@ public sealed class Parser {
         var takes = new List<Opening>();
         if (Accept("takes")) {
             do {
+                if (Accept("type")) {
+                    takes.Add(new AnyType(Take(T.Func, "a type left open, @name").Text[1..]));
+                    continue;
+                }
                 Expect("call");
                 var called = Take(T.Func, "a behaviour, @name").Text[1..];
                 Expect("(");
@@ -339,7 +373,7 @@ public sealed class Parser {
         }
         Expect("{");
         var body = Body();
-        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray()) { Inbound = inbound, Holds = holds.Exists(h => h > 0) ? holds.ToArray() : Seq<int>.Empty };
+        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray()) { Inbound = inbound, Takes = takes.ToArray(), Holds = holds.Exists(h => h > 0) ? holds.ToArray() : Seq<int>.Empty };
     }
 
     Value Define(Token t, PType type) {
@@ -586,7 +620,7 @@ public sealed class Parser {
                 Expect(",");
                 var a = Use();
                 Expect("+");
-                return new Load(One(type), a, Int("a byte offset"));
+                return new Load(One(type), a, Int("a byte offset")) { Past = Past() };
             }
             case "discard":
                 return new Discard();
@@ -596,7 +630,7 @@ public sealed class Parser {
                 Expect(",");
                 var a = Use();
                 Expect("+");
-                return new Store(v, a, Int("a byte offset"));
+                return new Store(v, a, Int("a byte offset")) { Past = Past() };
             }
             case "atomic": {
                 Expect(".");
@@ -618,7 +652,7 @@ public sealed class Parser {
             case "offset": {
                 var a = Use();
                 Expect("+");
-                return new Offset(One(PType.Ptr), a, Int("a byte offset"));
+                return new Offset(One(PType.Ptr), a, Int("a byte offset")) { Past = Past() };
             }
             case "push": {
                 var block = Take(T.Word, "a push block's name").Text;
@@ -650,7 +684,7 @@ public sealed class Parser {
                 Expect(",");
                 var n = Use();
                 Expect(",");
-                return new Indexed(One(PType.Ptr), a, n, Int("a stride in bytes"));
+                return Accept("of") ? new Indexed(One(PType.Ptr), a, n, 1) { Of = Shape() } : new Indexed(One(PType.Ptr), a, n, Int("a stride in bytes"));
             }
             case "callptr": {
                 var convention = Convention();
@@ -691,6 +725,10 @@ public sealed class Parser {
                 }
                 if (Accept("with")) {
                     do {
+                        if (Accept("type")) {
+                            with.Add(new Filler.Type(Shape()));
+                            continue;
+                        }
                         Expect("call");
                         with.Add(new Filler.Function(Take(T.Func, "a function, @name").Text[1..]));
                     } while (Accept(","));
@@ -704,6 +742,15 @@ public sealed class Parser {
                     throw Bad(callee.Line, callee.Column, $"{results.Count} result types after the call", $"{types.Count}");
                 }
                 return new Call(results.Select((t, i) => Define(t, types[i])).ToArray(), name, args.ToArray()) { With = with.ToArray(), Carried = carried, Shared = shared };
+            }
+            case "split": {
+                var body = Take(T.Func, "a function, @name").Text[1..];
+                Expect(",");
+                var context = Use();
+                Expect(",");
+                var count = Use();
+                Expect(",");
+                return new Split(One(PType.U32), body, context, count, Int("the steps in a range"));
             }
             case "if": {
                 var answers = Accept("guessed") ? Answers.Guessed : Accept("mostly") ? Answers.Mostly : Answers.Learnt;
