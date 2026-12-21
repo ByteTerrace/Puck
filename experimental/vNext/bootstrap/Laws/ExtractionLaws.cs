@@ -90,7 +90,22 @@ static class ExtractionLaws {
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 else { return 7 } return wrap(d) }", null),
     ];
 
+    /// <summary>Lets of lanes and the sum of lanes (front/formulas, seeds 113243 to 113245): the sum of one lane is that lane, so a version of
+    /// one lane stands as a single number does and is accepted where the number is; past one lane, the comparison is refused as before.</summary>
+    static readonly (string Text, bool Accepted)[] Lanes = [
+        ("fn f(a: TxN, s: T) -> bool where T in i32, i64, N in 1..=1 { let q = (a + sum(a)) return all(q <= a) or s >= 0 }", true),
+        ("fn f(a: TxN, b: TxN, s: T) -> bool where T in i32, i64, N in 1..=1 { let q = (a * sum(b)) return all(q <= a) or s >= 0 }", true),
+        ("fn f(a: TxN, b: TxN, s: T) -> bool where T in i32, i64, N in 1..=1 { let q = (b - sum(a)) return all(q <= a) or s >= 0 }", true),
+        ("fn f(a: T, b: T, s: T) -> bool where T in i32, i64 { let q = (a * b) return q <= a or s >= 0 }", true),
+        ("fn f(a: TxN, s: T) -> bool where T in i32, i64, N in 2..=2 { let q = (a + sum(a)) return all(q <= a) or s >= 0 }", false),
+        ("fn f(a: TxN, b: TxN, s: T) -> bool where T in i32, i64, N in 3..=3 { let q = (b - sum(a)) return all(q <= a) or s >= 0 }", false),
+    ];
+
     public static void Check(Random rng, int seed, int modules) {
+        foreach (var (text, accepted) in Lanes) {
+            var made = new Session { LetsPlant = Plant }.Compile([new Source("lanes.puck", $"raw module X\n{text}\n")], false);
+            Assert.True(made.Succeeded == accepted, $"seed {seed}: the rule {(accepted ? "accepts" : "refuses")} it, and the checker {(made.Succeeded ? "accepts" : "refuses")} it:\n{text}\n{string.Join('\n', made.All.Take(2))}");
+        }
         foreach (var (text, value) in Fixed) {
             var made = new Session { LetsPlant = Plant }.Compile([new Source("fixed.puck", $"raw module X\n{text}\n")], false);
             Assert.True(made.Succeeded == value is not null, $"seed {seed}: the rule {(value is null ? "refuses" : "accepts")} it, and the checker {(made.Succeeded ? "accepts" : "refuses")} it:\n{text}\n{string.Join('\n', made.All.Take(2))}");

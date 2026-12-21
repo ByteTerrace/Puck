@@ -1804,6 +1804,17 @@ public sealed partial class Checker {
                     type = joined;
                     reads[n.Text] = v;
                     return stands.TryGetValue(v, out var inner) ? inner.Bounds : ReadOf(v, n.Span).Range;
+                case SyntaxKind.Invoke when CalleeOf(n) == Called.Sum && ArgumentsOf(n) is [var only] && LetsPlant.Value != 9: {
+                    // The sum of one lane is that lane, as on a comparison's spine (`Spine`): a version of one lane stands as a single number does.
+                    var outer = type;
+                    type = null;
+                    var lane = Of(only.Value);
+                    var laneType = type;
+                    type = outer;
+                    if (lane is null || laneType?.Pir is not { Lanes: 1 } || Joined(laneType) is not { } joined) return null;
+                    type = joined;
+                    return lane;
+                }
                 case SyntaxKind.Name when Find(n.Text) is null:
                     // A name of one known number (a constant, or a generic's number of lanes) is a literal.
                     return Literal(n) is { } known ? Range.Exactly(known) : null;

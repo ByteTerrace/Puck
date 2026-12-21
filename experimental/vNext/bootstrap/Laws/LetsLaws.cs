@@ -27,10 +27,10 @@ static class LetsLaws {
     }
 
     /// <summary>The plants of design/lets.md that the compiler takes by number: comparisons not read exactly (1), `/` and `%` in a ring tree (2),
-    /// a `var` read as if it could not change (5), and the `else` of an untyped `let` made exact (8). Plant 4, W from the first of mixed
+    /// a `var` read as if it could not change (5), the `else` of an untyped `let` made exact (8), and the sum of one lane left out of ring trees (9). Plant 4, W from the first of mixed
     /// types, has no program to change: a sum of mixed types is T001 in a `let` before the rule is reached, so W never comes from them.</summary>
     static readonly (int Plant, string What)[] Plants = [(1, "comparisons not read exactly"), (2, "a quotient in a ring tree"),
-        (5, "a var taken as unchanging"), (8, "an else made exact")];
+        (5, "a var taken as unchanging"), (8, "an else made exact"), (9, "the sum of one lane not a ring tree")];
 
     public static void Planted() => Planted(Random.Shared.Next(1_000_000));
 
