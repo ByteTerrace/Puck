@@ -179,6 +179,27 @@ checks the condition starting on the next tick and resumes once it holds.
 A script’s wait tick and saved locals are part of the state. Any local read
 after a `wait` must declare its type.
 
+A part of a script that something can end stands in `until`. This form of
+`crossing` gives a crossing up that takes more than 30 seconds, and puts
+the ferry back at midstream:
+
+```puck
+script crossing() {
+  until 30 seconds {
+    wait 2 seconds
+    wait until x >= 0.75
+    trips = sat(trips + 1)
+  } else {
+    x = 0
+  }
+}
+```
+
+When the time is over, the script leaves the block from wherever it waits
+and runs the `else` in that tick. A block that ends by itself skips the
+`else`. `until c { ... }` ends the same way [when `c` holds](lang.md#scripts).
+The runs below keep the first form.
+
 Replace `begin` and `tick` with:
 
 ```puck
@@ -447,6 +468,29 @@ checks `bite <= grass` at every call site. A struct states such a
 `struct Span { low: i32 = 0 high: i32 = 0 } where low <= high`, and keeps it
 in `state` and in an input. A script’s header takes a `where` too.
 
+A module states what always holds between the fields of its state after
+the `}` of `state`. A larder that counts its carrots says that none is lost:
+
+```puck
+module Larder
+state {
+  ground: u32 in 0..=40 = 40
+  eaten: u32 in 0..=40 = 0
+} where ground + eaten == 40
+
+export fn pick(own: &State, n: u32 in 0..=40) -> bool {
+  if n > own.ground { return false }
+  own.ground = own.ground - n
+  own.eaten = own.eaten + n
+  return true
+}
+```
+
+The checker knows `ground + eaten == 40` where `pick` begins and proves it
+at each `return`. Between the two writes it does not hold, and need not.
+Leave out the second write and the check refuses `return true` with
+``R021: Cannot prove `ground + eaten == 40` of the state at this `return` ``.
+
 ### Grazing and picking the best-fed rabbit
 
 Put `graze` and `begin` below `eat`:
@@ -522,6 +566,19 @@ To pick the best-fed rabbit, we hand two rules to
 qualify, and `less` orders them. Their blocks exist at compile time, so
 they carry no runtime overhead. You could pick the nearest or oldest rabbit
 the same way by changing `less`.
+
+Where one number answers, a [query](lang.md#queries) asks a loop for it in
+one line. This line gives `best_meals` the same number as the lines of
+`tick` from `let seen` on:
+
+```puck
+  if let most = max(for rabbit in rabbits where rabbit.meals > 0 { rabbit.meals }) { best_meals = most }
+```
+
+`max` and `min` give an optional value, `none` when the `where` picks no
+rabbit. `count(for rabbit in rabbits where rabbit.meals > 0)` counts them,
+`sum` adds up, and `any` and `all` ask whether, over a population or a
+range: `all(for i in 0..count { grass[i] == 10 })`.
 
 Below `pass ground`, draw living rabbits with `if let rabbit = shown(rabbits[n])`:
 
@@ -641,4 +698,5 @@ byte. An `example` may follow a constant.
 - A struct in `state` can hold a [population](lang.md#populations) of its own,
   as in `camps[3].army`.
 - `puckc numbers` counts the whole numbers that sources write, by value and
-  spelling ([the numbers of a program](../bootstrap/Compiler/README.md#the-numbers-of-a-program)).
+  spelling, and lists the numbers that more than one constant names
+  ([the numbers of a program](../bootstrap/Compiler/README.md#the-numbers-of-a-program)).

@@ -1,6 +1,6 @@
 # Standard library index (`experimental/vNext/src/std/`)
 
-The 39 modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc` loads the module and its imports automatically (`experimental/vNext/src/std/README.md`). Run `puckc reference experimental/vNext/src/std` or `puckc ask Name.fn` for full signatures and examples.
+The 42 modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc` loads the module and its imports automatically (`experimental/vNext/src/std/README.md`). Run `puckc reference experimental/vNext/src/std` or `puckc ask Name.fn` for full signatures and examples.
 
 ## 1. By need
 
@@ -11,6 +11,7 @@ The 39 modules under `experimental/vNext/src/std/`. Write `import Name` and `puc
 | `integers.puck` | `ceil_divide`, `floor_divide`, `nearest_divide`, `floor_modulo`, `align_down`, `align_up`, `gcd`, `lcm`, `inverse_mod_power_of_two` | Rounding division, floored modulo, alignment, Stein GCD/LCM, odd modular inverse (`where T in integer`/`unsigned`/`signed`). |
 | `bits.puck` | `alternating_mask`, `every_third_mask`, `spread2`, `gather2`, `spread3`, `gather3`, `has_lower_top_bit`, `prefix_xor`, `low_mask`, `bit_length`, `lowest_bit`, `ceil_power_of_two`, `reverse` | Bit masks, carryless Morton interleave/deinterleave, span fill, bit length, lowest set bit, power-of-two rounding. |
 | `primes.puck` | `is_prime`, `next_prime`, `previous_prime`, `nth`, `root_fraction`, `prime_factor` | Deterministic 64-bit primality test, prime lookup/generation, factorization. |
+| `bigintegers.puck` (`BigIntegers`) | `most_words`, `significant`, `bits`, `compare`, `set`, `add`, `subtract`, `multiply`, `multiply_add`, `divide_word`, `divide`, `shift_left`, `shift_right`, `read_decimal`, `write_decimal` | Unsigned integers of any size as views of 64-bit words, lowest first. Each function writes its answer into room the caller gives and says whether it fitted; nothing allocates. |
 | `boards.puck` | `rook_attacks`, `bishop_attacks`, `all_rook_attacks`, `all_bishop_attacks` | The squares that rooks and bishops attack on an 8×8 board held as a `u64`. |
 
 ### Vectors, angles, rotations, and rigid frames
@@ -54,7 +55,8 @@ The 39 modules under `experimental/vNext/src/std/`. Write `import Name` and `puc
 |---|---|---|
 | `views.puck` | `most`, `copy`, `clear`, `equal`, `is_less`, `is_zero` | Bounds-checked byte view ops (`[u8]` / `&[u8]`), safe downward overlap on `copy`. |
 | `sorts.puck` | `sort_by_key`, `max_length_without_scratch`, `sort_with_scratch`, `sort` | Stable ascending sort of parallel `u64` keys and `u32` ids. `sort` puts up to 4,096 things of any type in the order of a block, `less = (a, b) { ... }`; `sort_with_scratch` takes more, with room from the caller. |
-| `lists.puck` | `find_index`, `find`, `count_where`, `contains`, `min_where`, `reverse`, `shuffle` | Questions and small changes over a view of any type, by a block (`predicate = (it) { ... }`, `less = (a, b) { ... }`). |
+| `lists.puck` | `find_index`, `find`, `count_where`, `contains`, `min_where`, `reverse`, `shuffle`, `List(T)`, `push`, `pop`, `get`, `set`, `used`, `push_all`, `remove_at`, `swap_remove`, `insert`, `clear`, `move_into` | Questions and small changes over a view of any type, by a block (`predicate = (it) { ... }`, `less = (a, b) { ... }`). `List(T)` is a list that grows in room that its owner gives (`nodes.items = stack([Node; 4096])`): `push` returns `false` when the room is full, and `move_into` takes it to larger room. It holds a view, so it lies outside the state. |
+| `maps.puck` | `Map`, `most`, `fits`, `capacity`, `find`, `insert`, `remove`, `clear`, `move_into`, `hash_u64`, `hash_text` | The index of a hash map: it holds numbers by the hash of a key, most often the place of an entry in a `Lists.List`, and a block `same = (n) { ... }` compares the keys. Its room is a power of two of `u64` slots from its owner, full at three quarters; it lies outside the state. |
 | `queues.puck` | `capacity`, `Queue(T)`, `push`, `pop`, `peek`, `clear` | Up to 32 things of one type that wait, in state. |
 | `texts.puck` | `Cursor`, `Writer`, `read_until`, `consume_prefix`, `read_bytes`, `read_u32`, `parse_u64`, `write`, `write_low_bytes`, `write_u64`, `write_fixed64`, `parse_fixed64`, `write_hex`, `written` | Bounds-checked text parsing and formatting into byte views. |
 | `bytes.puck` | `copy`, `fill`, `equal`, `is_zero`, `compare`, `c_string_length`, `append_c_string`, `decode_hex`, `write_decimal`, `borrow_c_string` | **Raw-pointer unchecked ops** (raw node/stub code only; prefer `Views` and `Texts` where lengths are known). |
@@ -88,6 +90,10 @@ The 39 modules under `experimental/vNext/src/std/`. Write `import Name` and `puc
 | Dual fixed-point + `float32` shader overloads | `experimental/vNext/src/std/vectors.puck` (`unit`), `experimental/vNext/src/std/rotations.puck` (`from_axis_angle`, `compose`, `rotate_vector`) |
 | Compile-time lookup table (`[for k in 0..N { ... }]`) | `experimental/vNext/src/std/angles.puck` (`arc`, `slope`), `experimental/vNext/src/std/bits.puck` (`halves`, `thirds`) |
 | A table of texts and a lookup by `==` on views | `experimental/vNext/cases/words.puck` (`keywords`, `find`) |
+| A constant made of another, and what `puckc ask` says of it | `experimental/vNext/cases/aliases.puck` (`stub_block`, `in_page`) |
+| A phase of a script that a condition or a time ends (`until`) | `experimental/vNext/cases/until.puck` (`cast`, `hurried`, `patrol`) |
+| One answer from a loop (`count`, `sum`, `any`, `all`, `min`, `max`) | `experimental/vNext/cases/shore.puck` |
+| What a state says of its fields (`state { ... } where ...`) | `experimental/vNext/cases/vault.puck` (`lock`, `settle`) |
 | A constant worked out from a table or a block | `experimental/vNext/cases/given.puck` (`all`, `even`) |
 | Exact `i128` solve with raw conversion (`raw`/`from_raw`) | `experimental/vNext/src/std/segments.puck` (`closest_to_box`, `lane`) |
 | Strong `property` with symmetry + convexity checks | `experimental/vNext/src/std/segments.puck` (`closest_to_box`), `experimental/vNext/src/std/boxes.puck` (`clip_segment`, `intersection`) |
