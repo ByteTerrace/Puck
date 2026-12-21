@@ -230,6 +230,10 @@ public sealed partial class WorldChecker {
             if (report) Error("N010", member.Span, new($"`{module}` has no state field or exported function `{name}`") { Name = name, Help = near is null ? null : $"Did you mean `{near}`?" }, near is null ? Stand(export.Span, "") : Replace(member.Span, near));
             return null;
         }
+        if (state.Members[at].Type.HoldsName) {
+            if (report) Error("T048", value.Span, new($"A world cannot export `{state.Members[at].Type}`") { Note = "The name of a member of a population means nothing in another world.", Help = "Export what the other world needs to know of the member." }, Stand(value.Span, ""));
+            return null;
+        }
         if (state.Members[at].Type is var type && !type.IsKept && type is not Ty.Array) {
             if (report) Error("T009", value.Span, new($"A world cannot export `{type}`") { Note = $"The other world reads it as an optional value, and `{type}` cannot be one.", Help = "Export a number, vector, `bool`, enum, a struct of them, or an array. Make an array inside a struct its own state field." }, Stand(export.Span, ""));
             return null;

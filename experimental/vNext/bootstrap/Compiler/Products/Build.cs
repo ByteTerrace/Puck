@@ -188,10 +188,10 @@ public static class Builder {
         Compiler.Relied.Refuse(pir, symbol.Name, relied);
         var bodies = stages.Run("hash", () => Bodies.Of(pir, e => BodyOf(e, below)));
         var travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below));
-        if (!travels && symbol.Functions.FirstOrDefault(f => f.Of is { Syntax.Exported: true }) is { } copied) {
-            var why = implemented is not null ? "this module implements an interface"
+        if (!travels && symbol.Functions.FirstOrDefault(f => f.Of is { Syntax.Exported: true } || f.Exported && f.Parameters.Any(p => p.Type is Ty.Behaviour)) is { } copied) {
+            var why = implemented is not null ? "this module implements an interface" : symbol.Raw ? "this module is `raw`"
                 : $"this module calls non-inlinable `{pir.Externals.First(e => !Travels(e, below)).Library}`";
-            throw new Refusal("T040", $"Cannot export generic function `{copied.Of!.Name}` because {why}; export it from a module whose bodies can be inlined");
+            throw new Refusal("T040", $"Cannot export {(copied.Of is null ? "a function that takes behaviour," : "generic function")} `{copied.Of?.Name ?? copied.Name}` because {why}; export it from a module whose bodies can be inlined");
         }
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
@@ -246,7 +246,7 @@ public static class Builder {
                 }
                 return made;
             }
-            var stagesOf = symbol.Passes.Select(p => (Vertex: Shader(p.Vertex!.Name), Fragment: Shader(p.Fragment!.Name))).ToArray();
+            var stagesOf = symbol.Passes.Select(p => (Vertex: Shader((p.Kernel ?? p.Vertex!).Name), Fragment: p.Kernel is null ? Shader(p.Fragment!.Name) : null)).ToArray();
             return stages.Run("link", () => {
                 var bytes = new Dictionary<Digest, byte[]>();
                 Digest Add(byte[] b) {
@@ -330,9 +330,9 @@ public static class Builder {
 
     static List<string> ExportsOf(ModuleSymbol symbol) => [.. symbol.Tick is null ? Array.Empty<string>() : ["tick"], .. symbol.Functions.Where(f => f.Exported).Select(f => f.Name)];
 
-    static PassProduct Pass(ModuleSymbol symbol, PassSymbol pass, byte[] vertex, byte[] fragment, Func<byte[], Digest> add) {
+    static PassProduct Pass(ModuleSymbol symbol, PassSymbol pass, byte[] vertex, byte[]? fragment, Func<byte[], Digest> add) {
         var (fields, size) = pass.Shown(symbol.State);
-        return new PassProduct(pass.Name, pass.Clear, pass.Depth, pass.Blend, fields, size, (uint)pass.Draw, (uint)pass.Instances, add(vertex), add(fragment));
+        return new PassProduct(pass.Name, pass.Clear, pass.Depth, pass.Blend, fields, size, (uint)(pass.Kernel is null ? pass.Draw : pass.Elements), (uint)(pass.Kernel is null ? pass.Instances : pass.Words), add(vertex), fragment is null ? Digest.Zero : add(fragment));
     }
 
     /// <summary>Links a program and its imports into a standalone executable image for <paramref name="platform"/>.</summary>

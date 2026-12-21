@@ -20,3 +20,22 @@ Neighborhoods.pairs(among = swarm, within = 0.7, each = (i, j, near) { push(i = 
 parameters, which come from the callee; recursion; the name of the version in messages and prices.
 
 **Measure:** `Sorts` with a rule, and one walk of `Neighborhoods` or `Crowds` that needs no buffer from its caller, used in Night Shift.
+
+**One judge for three states** (the lead's question: strategy and chess judge a move on the real state, on what a side remembers, and on a trial). Both ways can be said now; small programs with each check and pass their examples. With a block, the rules ask `at(cell)`, and each caller says where that looks:
+
+```puck
+fn right(m: Move, side: u32 in 1..=2, at: fn(cell: u32 in 0..cells) -> u8 in 0..=4) -> bool {
+  if not goes(m = m, side = side, at = at) { return false }
+  let moved = at(cell = m.from)
+  return not checked(side = side, at = (cell) { if cell == m.to then moved else if cell == m.from then 0 else at(cell = cell) })
+}
+
+let holds = right(m = m, side = side, at = (cell) { real.on[cell] })
+let hope = right(m = m, side = side, at = (cell) { known[side - 1].board.on[cell] })
+```
+
+The trial is the last block of `right`: the same board with two cells changed, and no copy. With a copy, the boards are structs in state and the judge takes `&Board`: `&now`, `&known[1]`, or for a trial that changes much `let copy = stack([Board; 1])`, `copy[0] = b`, and the real `play(b = &copy[0])`. What is missing:
+- **The obvious line for a copy, `stack(Board)`, counts as node code** ("it takes the address of a buffer", E002), so a tick may not call it. The array of one may.
+- **The module's own `State` cannot be copied outside tests** (`stack(State)` is T026), so what is to be tried must stand in a struct of its own from the start.
+- **A judge that asks several things by blocks** (what stands there, who owns it, what it costs) hands each on through every function. A named bundle of behaviours would end that.
+- **Code size:** each block gives a copy of the rules; `&Board` gives one for all three.

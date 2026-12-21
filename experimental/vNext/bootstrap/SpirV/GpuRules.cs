@@ -15,13 +15,13 @@ public sealed record GpuRule(string Name, string Source, string Fix);
 /// </remarks>
 public static class GpuRules {
     public static IReadOnlyList<GpuRule> Rules { get; } = [
-        new("header", "SPIR-V 1.6 §2.3 and spec/frame.md §2", "Emit SPIR-V 1.6 with only `Shader` capability and `Logical GLSL450` memory model"),
+        new("header", "SPIR-V 1.6 §2.3 and spec/frame.md §2", "Emit SPIR-V 1.6 with `Shader` and optional `Int64` and `Logical GLSL450` memory model"),
         new("known-opcode", "Ops.Table and spec/frame.md §2", "Match the opcode and operands to `Ops.Table`"),
         new("one-entry", "spec/frame.md §2", "Emit one vertex, fragment or compute entry named `main`"),
         new("call-free", "spec/frame.md §2 and docs/upstream/nvidia-vulkan-spirv-defects.md", "Emit one function and inline all calls into `main`"),
         new("no-signed-remainder", "spec/frame.md §2 and choice 17", "Use unsigned remainder only after proving both operands nonnegative"),
         new("proved-division", "spec/frame.md §2 and spec/arithmetic.md §3", "Use a nonzero constant or a recognized min/max bound. For signed division exclude `-1` too"),
-        new("proved-shift", "spec/frame.md §2 and spec/arithmetic.md §3", "Use a constant count in `0..=31` or mask the count with a constant in that range"),
+        new("proved-shift", "spec/frame.md §2 and spec/arithmetic.md §3", "Use a constant count in the bit width or mask the count with a constant in that range"),
         new("no-dynamic-local-array", "spec/frame.md §2", "Use constant in-range indices for local arrays and structs"),
         new("interface-complete", "SPIR-V 1.4+ OpEntryPoint and spec/frame.md §2", "List all referenced globals in the entry point interface"),
         new("stage-legal", "Ops.Table execution models", "Use instructions allowed for this shader stage"),
@@ -63,8 +63,8 @@ public static class GpuRules {
         ReadOnlySpan<uint> Words(int i) => w.AsSpan(insts[i].At + 1, insts[i].Count - 1);
 
         var caps = insts.Select((x, i) => (x, i)).Where(p => p.x.Info.Code == Ops.Capability).Select(p => Words(p.i)[0]).ToList();
-        if (caps.Count != 1 || caps[0] != 1) {
-            Fail("header", $"Expected only capability `Shader` (1), found [{string.Join(", ", caps)}]");
+        if (caps is not ([1] or [1, 11]) || caps.Contains(11) != insts.Any(x => x.Info.Code == Ops.TypeInt && w[x.At + 2] == 64)) {
+            Fail("header", $"Expected `Shader` (1) and `Int64` (11) exactly when using 64-bit integers, found [{string.Join(", ", caps)}]");
         }
         var models = insts.Select((x, i) => (x, i)).Where(p => p.x.Info.Code == Ops.MemoryModel).Select(p => (Words(p.i)[0], Words(p.i)[1])).ToList();
         if (models.Count != 1 || models[0] != (0u, 1u)) {
@@ -91,11 +91,12 @@ public static class GpuRules {
         if (functions != 1) {
             Fail("call-free", $"Expected one function, found `{functions}`");
         }
-        var constants = new Dictionary<uint, uint[]>();
-        bool Counts(uint id) => constants.TryGetValue(id, out var lanes) && lanes.Length > 0 && lanes.All(l => l < 32);
-        var masked = new HashSet<uint>();
+        var constants = new Dictionary<uint, ulong[]>();
+        var widths = new Dictionary<uint, int>();
+        int Mask(uint id) => constants.TryGetValue(id, out var lanes) && lanes.Length > 0 && lanes.Max() < 64 ? (int)lanes.Max() : int.MaxValue;
+        var masked = new Dictionary<uint, int>();
         var (apart, unsigned) = (new HashSet<uint>(), new HashSet<uint>());  // Proven non-zero values: signed (apart from 0/-1) and unsigned.
-        bool Lies(uint id, Func<int, bool> where) => constants.TryGetValue(id, out var lanes) && lanes.Length > 0 && lanes.All(l => where((int)l));
+        bool Lies(uint id, Func<long, bool> where) => constants.TryGetValue(id, out var lanes) && lanes.Length > 0 && lanes.All(l => where(widths.GetValueOrDefault(id) == 64 ? (long)l : (int)l));
         var aggregates = new Dictionary<uint, int>();
         var localPointerTypes = new Dictionary<uint, uint>();
         var localPointees = new Dictionary<uint, uint>();
@@ -111,10 +112,18 @@ public static class GpuRules {
                 case Ops.FunctionEnd:
                     inFunction = false;
                     continue;
+                case Ops.TypeInt:
+                    widths[o[0]] = (int)o[1];
+                    break;
+                case Ops.TypeVector:
+                    widths[o[0]] = widths.GetValueOrDefault(o[1]);
+                    break;
                 case Ops.Constant:
-                    constants[o[1]] = o.Length == 3 ? [o[2]] : [];
+                    widths[o[1]] = widths.GetValueOrDefault(o[0]);
+                    constants[o[1]] = o.Length == 3 ? [o[2]] : o.Length == 4 ? [o[2] | ((ulong)o[3] << 32)] : [];
                     break;
                 case Ops.ConstantComposite:
+                    widths[o[1]] = widths.GetValueOrDefault(o[0]);
                     constants[o[1]] = [.. o[2..].ToArray().SelectMany(p => constants.TryGetValue(p, out var l) ? l : [])];
                     break;
                 case Ops.TypeArray or Ops.TypeStruct:
@@ -142,8 +151,8 @@ public static class GpuRules {
                 case Ops.FunctionCall:
                     Fail("call-free", $"Unexpected `OpFunctionCall` at word `{at}`");
                     break;
-                case Ops.BitwiseAnd when Counts(o[2]) || Counts(o[3]):
-                    masked.Add(o[1]);
+                case Ops.BitwiseAnd:
+                    masked[o[1]] = Math.Min(Mask(o[2]), Mask(o[3]));
                     break;
                 case Ops.ExtInst when o[3] is Glsl450.SMax && (Lies(o[4], l => l > 0) || Lies(o[5], l => l > 0)) || o[3] is Glsl450.SMin && (Lies(o[4], l => l < -1) || Lies(o[5], l => l < -1)):
                     apart.Add(o[1]);
@@ -151,8 +160,9 @@ public static class GpuRules {
                 case Ops.ExtInst when o[3] is Glsl450.UMax && (Lies(o[4], l => l != 0) || Lies(o[5], l => l != 0)):
                     unsigned.Add(o[1]);
                     break;
-                case Ops.CompositeConstruct when o[2..].ToArray() is var parts && (parts.All(apart.Contains) || parts.All(unsigned.Contains) || parts.All(masked.Contains)):
-                    (apart.Contains(parts[0]) ? apart : unsigned.Contains(parts[0]) ? unsigned : masked).Add(o[1]);
+                case Ops.CompositeConstruct when o[2..].ToArray() is var parts && (parts.All(apart.Contains) || parts.All(unsigned.Contains) || parts.All(masked.ContainsKey)):
+                    if (parts.All(masked.ContainsKey)) masked[o[1]] = parts.Max(k => masked[k]);
+                    else (apart.Contains(parts[0]) ? apart : unsigned).Add(o[1]);
                     break;
                 case Ops.Bitcast when apart.Contains(o[2]):
                     unsigned.Add(o[1]);
@@ -161,15 +171,16 @@ public static class GpuRules {
                     Fail("no-signed-remainder", $"Forbidden signed remainder `{info.Name}` at word `{at}`");
                     break;
                 case Ops.SDiv or Ops.UDiv or Ops.UMod: {
-                    var ok = constants.TryGetValue(o[3], out var lanes) && lanes.Length > 0 && lanes.All(l => l != 0 && (info.Code != Ops.SDiv || l != uint.MaxValue)) || (info.Code == Ops.SDiv ? apart : unsigned).Contains(o[3]);
+                    var width = widths.GetValueOrDefault(o[0]);
+                    var ok = constants.TryGetValue(o[3], out var lanes) && lanes.Length > 0 && lanes.All(l => l != 0 && (info.Code != Ops.SDiv || l != (width == 64 ? ulong.MaxValue : uint.MaxValue))) || (info.Code == Ops.SDiv ? apart : unsigned).Contains(o[3]);
                     if (!ok) {
                         Fail("proved-division", $"`{info.Name}` at word `{at}` lacks proof that divisor `%{o[3]}` excludes `0`{(info.Code == Ops.SDiv ? " and `-1`" : "")}");
                     }
                     break;
                 }
                 case Ops.ShiftLeftLogical or Ops.ShiftRightLogical or Ops.ShiftRightArithmetic: {
-                    if (!Counts(o[3]) && !masked.Contains(o[3])) {
-                        Fail("proved-shift", $"`{info.Name}` at word `{at}` lacks proof that count `%{o[3]}` is in `0..=31`");
+                    if (Math.Min(Mask(o[3]), masked.GetValueOrDefault(o[3], int.MaxValue)) >= widths.GetValueOrDefault(o[0], 32)) {
+                        Fail("proved-shift", $"`{info.Name}` at word `{at}` lacks proof that count `%{o[3]}` is in the bit width");
                     }
                     break;
                 }
@@ -190,7 +201,7 @@ public static class GpuRules {
                                 Fail("no-dynamic-local-array", $"`{info.Name}` at word `{at}` lacks proof that index `{value[0]}` fits local array `%{type}`");
                             }
                             type = aggregate[1];
-                        } else if (value[0] < aggregate.Length - 1) {
+                        } else if (value[0] < (ulong)(aggregate.Length - 1)) {
                             type = aggregate[1 + (int)value[0]];
                         } else {
                             Fail("no-dynamic-local-array", $"`{info.Name}` at word `{at}` selects missing member `{value[0]}` of local struct `%{type}`");

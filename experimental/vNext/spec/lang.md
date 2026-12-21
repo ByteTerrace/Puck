@@ -25,6 +25,20 @@ convert: `u8('0')`.
 
 ### Passes
 
+A compute pass produces one value per element for the rest of this frame.
+
+```puck
+pass scaled: compute(777) {
+  kernel(i: element_index) -> u32 { u32(i) * 2 }
+}
+```
+
+The count is a constant from 1 through 4,194,240. The index is an `i32`
+in `0..777` here. Return a 32-bit or 64-bit number or vector. A later
+kernel, vertex or fragment in this module can read `scaled[n]` if it can
+prove that `n` is in range. Each module instance has its own results.
+Only the kernel writes them. They never enter simulation state.
+
 Only a module’s first graphics pass may set `clear`. Draw opaque passes
 first, then blended passes far to near. `blend = over` expects premultiplied
 colour. `blend = add` sums colours. See [drawing and blending](frame.md#3-what-a-shader-reads).
@@ -43,6 +57,11 @@ each struct member is read where used. Fixed-point lanes become `float32`,
 booleans stay boolean, and integers and flag sets through 32 bits become
 `i32` or `u32` by signedness. Constants and table elements follow the same
 rules but need no `shown` for shader types. Shader tables hold at most 256 elements.
+
+`latest(field)` takes the current snapshot without interpolation. It keeps
+`fixed64`, `unit64`, `i64` and `u64` lanes in their stored type. For example,
+`float32(latest(radius) * latest(zoom))` rounds and saturates the product
+before conversion. These operations need a card with `shaderInt64`.
 
 `shown(pos - eye)` subtracts matching `fixed64` scalars or vectors before
 conversion. Compare occupant IDs with `shown_before` and `shown_now` to
@@ -264,6 +283,7 @@ from an extra fact.
 Module declarations are visible throughout their module. Names are distinct,
 but a local value or parameter may have a function’s name: before `(` a name
 is a function, anywhere else a value, as in `let slope = slope(a = x)`.
+Only a parameter of type `fn(...)` is called itself.
 A function cannot read state fields or inputs by name and may reuse their names locally.
 Ticks, migrations and passes reserve them.
 
@@ -347,8 +367,8 @@ bare numbers, as in `ceil_divide(a = 10u32, b = 4)`. A range never does:
 arguments that say different types for `T` are refused (`T001`), and one that
 is made of two integer types says none.
 A bare decimal then rules out the integers.
-If they leave a choice, the place narrows it: shaders have no fixed-point
-types, and ticks, migrations, examples and constants no `float32`.
+Ticks, migrations, examples and constants rule out `float32`. A shader
+can also use fixed-point types when the arguments select one.
 Between `fixed64` and `unit64`, bare numbers alone take `fixed64`.
 In a plain function a call with only bare numbers needs an expected type, as in
 `if within(a = (1, 2), b = (4, 6), r = 5)`, and takes `fixed64` there too.
@@ -387,6 +407,42 @@ fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fraction, N in 1..=4 {
 Only modules whose [bodies travel](plan.md#1-products-and-their-keys)
 can export such functions. Callers copy the selected version, so signatures
 can include types such as `u128` that cannot cross module boundaries.
+
+### Behaviour handed to a function
+
+A parameter of type `fn(...)` stands for what the function is to do.
+
+```puck
+fn each(count: u32 in 0..=9, do: fn(i: u32 in 0..9)) { for i in 0..count { do(i = i) } }
+
+fn total(count: u32 in 0..=9) -> u32 {
+  var sum: u32 = 0
+  each(count = count, do = (i) { sum = wrap(sum + i) })
+  return sum
+}
+```
+
+- Give it a block with a name for each of its parameters, `_` for one that
+  is not needed. Or name a function, as in `before = Cards.lower`, or
+  a parameter of the same kind, which hands it on. What stands in
+  takes at least the ranges it can be given, and gives no more than expected.
+- The block reads and writes what is in scope where it stands. It runs
+  whenever the function calls it, never or many times, so afterwards the
+  checker knows of a variable that it writes only the declared range.
+  To count, check first: `if n < most { n += 1 }`.
+- Its last expression is its result, in each arm of a last `if` too.
+  `return`, `break` and `continue` cannot leave it (`T044`). A function
+  that can stop early takes a behaviour that gives a `bool`.
+- A call whose block writes a variable around it stands alone, like one
+  with `&state` (`T036`). The two cannot meet in one call.
+- Behaviour exists while compiling only. It is called or handed on, and never
+  stored or returned (`T045`). It takes and gives values, without views and
+  arrays: hand over an index, and read the element in the block.
+- Each call makes its own copy of the function with the behaviour in it, also
+  in shaders and of functions from other modules whose
+  [bodies travel](plan.md#1-products-and-their-keys). A `raw` module cannot export one.
+- `every` and `example` call such a function with a block, like other code.
+  Its time is that of its `usual` block, since it has none without one.
 
 ### Operators and loops
 
@@ -633,7 +689,7 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 
 | Form | Meaning |
 |---|---|
-| `flock.Id` | the type of a member's name: an ordinary value for fields, parameters, structs and answers within the module |
+| `flock.Id` | the type of a member's name: an ordinary value for fields, parameters, structs and answers |
 | `flock.add(Sheep(mark = 1))` | `flock.Id?`, or `none` if there is no room. A line of its own drops the answer, and in an `example` it says that there was room |
 | `flock.remove(id)` | whether it was there |
 | `flock.clear()` | removes all |
@@ -653,6 +709,8 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 - After a removal no reference to a member of that population is used any more (`E014`), since it can be the one that went.
 - An element has no arrays or views, and a population has at most 131,072 members. It cannot yet be a local, a parameter
   or a part of a struct: pass `own: &State`.
+- Names mean something in their own world, in every module of it. A value that a world [asks with](#ports) goes with names
+  that are nobody's, and no answer or export of a world has one. *Next:* the name that the receiver gave comes back in the answer.
 - A place serves 4,294,967,295 members and then no more, so no name ever comes to mean another.
 
 An edit can rename the field with `from`, give more room and change the element. Less room is refused while a member
@@ -771,8 +829,8 @@ Nothing is written while a script waits for a time.
 ranges that they declare.
 
 **Loops.** A `while` in which each path waits needs no `bound`, so `while true { ... wait 1 second }` stands. Otherwise `bound N`
-counts the turns of one tick (`R009`). Only a script can wait, not a function that it calls, not the `else` of a `let`, and not a loop
-over the members of a population (`E015`).
+counts the turns of one tick (`R009`). Only a script can wait, not a function that it calls, not the `else` of a `let`, not a loop
+over the members of a population and not a block handed to a function (`E015`).
 
 **Edits.** A script goes on at the same `wait` after an edit. A `wait` is known by its text without numbers and by its place among those
 of the same text, so another time keeps it. Adding or removing one of the same text, or keeping another local over it, makes it a new one.

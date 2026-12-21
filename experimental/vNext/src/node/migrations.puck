@@ -96,7 +96,7 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
         let block = &p.blocks[op.block] else { return false }
         let own = &after[block.offset..block.offset + u64(block.bytes)] else { return false }
         let layout = claim(&[Layouts.Layout], block.view, 1)
-        Layouts.forget(types = layout[0].types, text = layout[0].text, block = own, path = op.path, limit = op.limit)
+        Layouts.forget(types = layout[0].types, text = layout[0].text, block = own)
       }
       begin {
         let step = Plans.step_of(p = &p, block = op.block) else { return false }

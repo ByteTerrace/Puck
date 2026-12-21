@@ -132,7 +132,7 @@ public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.Float32,
 /// <summary>Returns the target render size in pixels as <c>(width, height)</c>.</summary>
 public sealed record ScreenSize() : Expr(new Ty.Plain(PType.Vec(Kind.Float32, 2))) { public override bool Eager => false; }
 /// <summary>Selects which tick snapshot a shader reads: interpolated between the last two ticks, the current tick, or the previous tick.</summary>
-public enum Moment { Between, Now, Before }
+public enum Moment { Between, Now, Before, Latest }
 /// <summary>
 /// A state field or element sampled inside a shader at byte offset <c>Field + Offset + sum(Index * Stride)</c>.
 /// </summary>
@@ -146,6 +146,11 @@ public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int St
     /// <summary>Subtracted sampled value computed in exact integers before float conversion, or null.</summary>
     public Sampled? Less { get; init; }
     public Moment At { get; init; }
+    public override bool Eager => false;
+}
+
+/// <summary>A proved read from one earlier kernel in this module instance.</summary>
+public sealed record ElementRead(PassSymbol Source, Expr Index, Ty Type) : Expr(Type) {
     public override bool Eager => false;
 }
 /// <summary>Describes a state field, enum payload, or constant accessed by a shader.</summary>
@@ -169,10 +174,18 @@ public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result)
     public override bool Eager => false;
 }
 
+/// <summary>
+/// What a call gives for a parameter of type <c>fn(...)</c>: a block, with a variable for each of the behaviour's parameters, or the behaviour
+/// <paramref name="On"/> that the caller was given itself. The block reads and writes the variables around it.
+/// </summary>
+public sealed record Handed(Ty.Behaviour As, Seq<Variable> Takes, Seq<Statement> Body, Variable? On = null) : Expr(As) { public override bool Eager => false; }
+
 /// <summary>Target of a function call.</summary>
 public abstract record Callee(Ty Result) {
     public sealed record Local(FunctionSymbol Function) : Callee(Function.Result);
     public sealed record Outside(ExternalSymbol External) : Callee(External.Result);
+    /// <summary>What the caller itself was given for <paramref name="Parameter"/>.</summary>
+    public sealed record Given(Variable Parameter) : Callee(((Ty.Behaviour)Parameter.Type).Gives);
     /// <summary>Entry in <c>HostTable</c>, loaded through the table pointer in the first argument.</summary>
     public sealed record HostEntry(int Index, Ty Result) : Callee(Result);
     /// <summary>Foreign function declared without a library; its code pointer is the first argument.</summary>
@@ -301,7 +314,7 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>Source span and description of a type or operation outside the GPU subset, if any.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
     /// <summary>Suffixes for compiler-generated <c>every</c> and <c>example</c> wrapper functions.</summary>
-    public const string Every = Made + "every", Example = Made + "example", Usual = Made + "usual", Copy = Made + "call";
+    public const string Every = Made + "every", Example = Made + "example", Usual = Made + "usual", Copy = Made + "call", Block = Made + "block";
     /// <summary>Tested function or specialization and 1-based position among blocks of the same kind.</summary>
     public (string Function, int Number)? Test { get; init; }
     /// <summary>Formats a function name for diagnostics, hiding generated <c>example</c>/<c>every</c> suffixes.</summary>
@@ -342,6 +355,11 @@ public sealed class PassSymbol(string name) {
     public bool Sized { get; set; }
     /// <summary>Interpolated values passed from vertex stage to fragment stage, in order.</summary>
     public List<Variable> Between { get; } = [];
+    public FunctionSymbol? Kernel { get; set; }
+    public IEnumerable<FunctionSymbol> Stages => new[] { Kernel, Vertex, Fragment }.OfType<FunctionSymbol>();
+    public int FirstWord { get; set; }
+    public int Words => Kernel?.Result.Pir is { } t ? t.Lanes * (t.Width / 32) : 0;
+    public int Elements { get; set; }
     public FunctionSymbol? Vertex { get; set; }
     public FunctionSymbol? Fragment { get; set; }
     public int Draw { get; set; } = 3;

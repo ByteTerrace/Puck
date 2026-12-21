@@ -143,6 +143,11 @@ static class OneLaneLaws {
         Try("g(x = S(v)) return v", before: "fn g(x: i32) { }");
         Try("return S(v)", after: "every(v: TxN) {\n  f(v = v) == S(v)\n}\nusual(v: i32 in 0..8) { f(v = S(v)) }", expect: "");
         // The interpreter runs the function called by the shader. Compare the shader itself in PIR.
+        Try("return S(v)", "i64", "i64", before: "state { samples: [i64; 2] }", after: """
+            pass copy: compute(2) {
+              kernel(i: element_index) -> i64 { f(v = S(latest(samples[S(i)]))) }
+            }
+            """, expect: "");
         Try("return S(v)", "float32", "float32", after: """
             pass p: graphics(screen) {
               vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
@@ -162,7 +167,7 @@ static class OneLaneLaws {
             ("from_raw", "i64", "fixed64"), ("unit_raw", "i64", "unit64"),
             ("isqrt bswap popcount lzcnt tzcnt rotl rotr deposit extract crc32", "u32", "u32"),
             ("mul_wide clmul", "u64", "u128"), ("add_carry sub_borrow", "u64", "u64"),
-            ("size stack address shown shown_now shown_before draw load store exchange add swap_if claim", "u32", "u32"),
+            ("size stack address latest shown shown_now shown_before draw load store exchange add swap_if claim", "u32", "u32"),
             ("sha256_msg1 sha256_msg2 sha256_rnds2 cpuid", "u32", "u32"),
         }) {
             foreach (var word in names.Split()) {

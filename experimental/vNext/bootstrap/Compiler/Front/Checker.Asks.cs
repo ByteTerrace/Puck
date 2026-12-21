@@ -67,6 +67,19 @@ public sealed partial class Checker {
                 Help = "Use a number, vector, `bool`, enum or a struct of them without an array.",
             }, Stand(span, "u32"));
         }
+        foreach (var p in f.Parameters.Where((p, i) => i != 0 && i != f.Asker && !GoesNameless(p.Type))) {
+            Error("T048", p.Span, new($"Parameter `{p.Name}` of type `{p.Type}` cannot cross between worlds without the name that a variant in it holds") {
+                Help = "Give the variant a value without a name.",
+            }, Stand(p.Span, "u32"));
+            f.Asker = null;
+        }
+        if (f.Result.HoldsName) {
+            Error("T048", ResultNode(f.Syntax)!.Value.Span, new($"An answer to another world cannot hold the name of a member, as `{f.Result}` does") {
+                Note = "It names a member of a population in this world, and there it would name another or nobody.",
+                Help = "Answer whether it was done, or with a number that this world knows it by.",
+            }, Stand(ResultNode(f.Syntax)!.Value.Span, "bool"));
+            f.Asker = null;
+        }
         if (wrong.Count > 0) f.Asker = null;
     }
 
@@ -157,7 +170,7 @@ public sealed partial class Checker {
         var ask = Asking(line);
         current.Calls.Add((ask, s.Span));
         flow.Wrote();
-        return new Invoke(new Callee.Local(ask), args.Prepend(new Retyped(Ty.Ptr, at)).ToArray());
+        return new Invoke(new Callee.Local(ask), args.Select(Abroad).Prepend(new Retyped(Ty.Ptr, at)).ToArray());
     }
 
     /// <summary>The record of what an ask passes, or null if the function takes nothing.</summary>

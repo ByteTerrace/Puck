@@ -140,6 +140,13 @@ public sealed partial class Checker {
 
     /// <summary>Reports a <c>wait</c> where nothing can wait.</summary>
     bool CanWait(Syntax s) {
+        if (handing is not null) {
+            Error("E015", s.Span, new("A block handed to a function cannot wait") {
+                Note = "The function that calls it returns within the same tick.",
+                Help = "Note in a typed local what the block found, and wait after the call.",
+            }, Stand(s.Span, ""));
+            return false;
+        }
         if (scripting is not null && otherwises == 0) {
             return true;
         }
@@ -220,13 +227,14 @@ public sealed partial class Checker {
 
     /// <summary>Says after a refusal that other code has run since a field was looked at, where that was before the last <c>wait</c>.</summary>
     void Waited(Syntax s, int said) {
+        const string Ran = "Other code has run";
         if (scripting is not { } script || diagnostics.All.Count == said || script.Stands.LastOrDefault(w => w.Wait.Span.End <= s.Span.Start) is not { } last) {
             return;
         }
         var block = script.Syntax.Child(SyntaxKind.Block)!.Value;
-        var field = module.Fields.FirstOrDefault(f => Reads(s, f.Variable.Name) && !locals.ContainsKey(f.Variable.Name) && ReadBefore(block, f.Variable.Name));
+        var field = module.Fields.FirstOrDefault(f => !f.Variable.Type.InPlace && Reads(s, f.Variable.Name) && !locals.ContainsKey(f.Variable.Name) && ReadBefore(block, f.Variable.Name));
         if (field is not null) {
-            diagnostics.Amend(said, m => m with { Note = $"{m.Note}{(m.Note is null ? "" : " ")}Other code has run during the `wait` on line {source.Position(last.Wait.Span.Start).Line}, so what was known of `{field.Variable.Name}` before it no longer holds." });
+            diagnostics.Amend(said, m => m.Note?.Contains(Ran, StringComparison.Ordinal) == true ? m : m with { Note = $"{m.Note}{(m.Note is null ? "" : " ")}{Ran} during the `wait` on line {source.Position(last.Wait.Span.Start).Line}, so what was known of `{field.Variable.Name}` before it no longer holds." });
         }
         bool ReadBefore(Syntax n, string name) => n.Span.Start < last.Wait.Span.Start && (n.Kind == SyntaxKind.Name && n.Text == name || n.Nodes.Any(x => ReadBefore(x, name)));
     }

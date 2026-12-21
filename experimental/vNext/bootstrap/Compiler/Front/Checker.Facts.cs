@@ -217,6 +217,16 @@ public sealed partial class Checker {
 
     /// <summary>Proves what a function asks of its arguments, takes the <c>else</c> of the call where one fails, or refuses the call.</summary>
     bool Satisfies(Syntax call, string name, Seq<Fact> facts, Seq<Expr> args) {
+        // The arguments are handed over before a block of this call runs, so they are held to what was known then.
+        var (outer, there) = (flow, atCall);
+        atCall = null;
+        flow = there ?? flow;
+        var right = Satisfied(call, name, facts, args);
+        flow = outer;
+        return right;
+    }
+
+    bool Satisfied(Syntax call, string name, Seq<Fact> facts, Seq<Expr> args) {
         foreach (var fact in facts.Where(f => !f.OfResult)) {
             var of = OfArguments(args);
             if (Holds(fact, of)) continue;
@@ -253,8 +263,11 @@ public sealed partial class Checker {
     Expr Ending(Invoke call, Seq<Fact> facts, Seq<Expr> args) {
         // Calls receiving `&state` may write the field that an argument was read from.
         static bool InState(Expr e) => e is Read { Place.Root.Kind: VariableKind.State } || Escapes.Children(e).Any(InState);
-        var writes = args.Any(a => a is OwnState);
-        var known = facts.Where(f => f.OfResult && f.Names.Where(n => n.Of >= 0).All(n => LeafOf(args[n.Of], n.Leaf) is { } part && !(writes && InState(part)))
+        // So does a block with a variable that an argument was read from: the fact speaks of what it was.
+        var blocks = args.OfType<Handed>().Select(Stores).ToList();
+        bool Changed(Expr e) => e is Read { Place.Root: var v } && blocks.Any(b => b.Named.Contains(v)) || Escapes.Children(e).Any(Changed);
+        var writes = args.Any(a => a is OwnState) || blocks.Any(b => b.State);
+        var known = facts.Where(f => f.OfResult && f.Names.Where(n => n.Of >= 0).All(n => LeafOf(args[n.Of], n.Leaf) is { } part && !(writes && InState(part)) && (blocks.Count == 0 || Plants.Has(Plants.BlockUnseen) || !Changed(part)))
             && f.Names.Where(n => n.Of >= 0).Any(n => LeafOf(args[n.Of], n.Leaf) is { } part && (Terms(part) is not null || part.Range.High < part.Type.Domain.High || part.Range.Low > part.Type.Domain.Low))
             || f.OfResult && f.Names.All(n => n.Of < 0)).ToArray();
         if (bare || known.Length == 0) return call;

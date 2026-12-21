@@ -29,8 +29,8 @@ Begin with `module name` without braces, then push blocks, module items
 member as a byte offset followed by `name: type`, without separators.
 
 Write `fn @name`, parenthesized parameters, `->`, parenthesized results,
-then `effect`, optional `stage` (including `local(x, y, z)` for compute)
-and optional `push`. Name parameters. Results are positional.
+then `effect`, optional `stage` (including `local(x, y, z)` for compute),
+optional `push` and optional `takes` (§3.7). Name parameters. Results are positional.
 Bindings follow types. Enclose the body in braces.
 
 Write values as `%name`, functions as `@name` and comments from `#` to newline.
@@ -67,6 +67,7 @@ fixed-point and floating-point literals recovering the exact bits.
 | `%x = extract %v, k` / `%w = insert %v, k, %x` | read or replace lane `k` |
 | `%x = load T, %p + off` / `store %x, %p + off` / `%q = offset %p + off` | CPU memory at constant byte offset |
 | `%x = push block.member : T` | load member of the entry's push block |
+| `%x = computed T, %i` | read one element of type `T` starting at word `%i` (`u32`) of binding 1 |
 | `%x = shown %i` | word `%i` (`u32`) of the [snapshot](frame.md#3-what-a-shader-reads) in a stage entry |
 | `%r = call @f(%a) -> (T)` | function call ([GPU restrictions](frame.md#2-the-gpu-subset)) |
 | `%r = if %c -> (T) { … yield %a } else { … yield %b }` | The chosen branch yields the results. Only a resultless `if` can omit `else`. For [timing](budget.md#2-the-plans-budget-section) alone, `if guessed %c` marks a data-dependent choice and `if mostly %c` a rare second branch. |
@@ -178,6 +179,28 @@ set bits with no branch on the bits ([Deposits](../bootstrap/Compiler/Lower/Depo
 
 Callers guard `sha256.*` with CPUID leaf 7, `ebx` bit 29. All operands and results are `u32x4` (`bootstrap/Formats/Sha256Words.cs`).
 
+### 3.7 What a call hands over
+
+A function can leave things open, which each call fills:
+
+```
+fn @each(%count: u32) -> () effect pure takes call @each'takes'do(u32) -> () { … call @each'takes'do(%i) … }
+
+%sum2 = call @each(%n) with call @total'block1 carried(%sum) shared(%step) -> (u32)
+```
+
+- `takes` lists what is open, `with` what fills it, in the same order. So far both know one kind,
+  `call`: a function that the body calls by the name given there.
+- What fills it is a function of this module, or what the caller itself leaves open. Such a function takes the
+  open one's parameters, then the `carried` values, then the `shared` ones, and returns the open one's results, then the carried
+  values as it leaves them. All functions of one call take the same carried and shared values.
+- The call returns the callee's results and then the last carried values.
+
+After linking, [Versions](../bootstrap/Pir/Versions.cs) copies the callee for each such call: it calls
+the given function directly, and carries the values through each `if` and `loop` around such a call.
+What is left of the callee is an empty function in its place among the exports. So machine code, shaders and the
+interpreter see only plain calls. The verifier holds both forms to the types above (`PIR04`, `PIR09`).
+
 ## 4. Effects and the verifier
 
 Each inferred effect includes all callees’ effects, even across imports.
@@ -190,7 +213,7 @@ The interface records exported functions’ effects.
 | `floats` | floating-point operations | all | `lookup` only |
 | `present` | memory and floating-point operations | all | as `sim` |
 | `node` | all CPU operations | all | all |
-| `gpu` | floating-point and GPU operations | `bool i32 u32 float32 float16` and their vectors | only push blocks and `shown` in stage entries |
+| `gpu` | floating-point and GPU operations | `bool i32 u32 float32 float16 i64 u64 fixed64 unit64` and their vectors, scalar `i128 u128` intermediates | push blocks, `shown` and `computed` in stage entries and the blocks written in them |
 
 Foreign externals require `node`. All code reachable from `gpu` must satisfy the GPU restrictions after inlining.
 
@@ -206,7 +229,7 @@ functions share another.
 |---|---|---|
 | `vertex` | `i32 @vertex_index`, `i32 @instance_index`, `T @location(n)` | one `float32x4 @position`, `T @location(n)` |
 | `fragment` | `float32x4 @frag_coord`, `T @location(n)` | `T @location(n)`, at most one `float32 @frag_depth`, which must be at most `@frag_coord`'s z |
-| `compute local(x, y, z)` | `u32x3 @global_id`, `@local_id`, `@group_id` | none |
+| `compute local(x, y, z)` | `u32x3 @global_id`, `@local_id`, `@group_id` | none, or `T @element(n)` for `local(64, 1, 1)` with `@global_id` and push member `work: u32` |
 
 Every parameter and result has a binding. Builtins and nonnegative location numbers are unique per direction (`PIR10`).
 Inputs and outputs may reuse a location. Compute workgroup dimensions must each be at least one.
@@ -215,20 +238,21 @@ Push blocks use [std430](layout.md#2-sizes-and-alignment). `puckc` emits the [fr
 ## 6. Lowering to SPIR-V
 
 [Target 1](frame.md#2-the-gpu-subset) requires numeric entry interfaces
-and push blocks. It rejects `float16`, saturating integer arithmetic and
-`bool` ordering (`PIR11`). Signed divisors must stay on one side of zero.
+and push blocks with 32-bit lanes. It rejects `float16` and `bool` ordering (`PIR11`). Signed divisors must stay on one side of zero.
 
 | PIR | SPIR-V |
 |---|---|
 | `if` | `OpSelectionMerge` and `OpBranchConditional` select a branch. `OpPhi` joins results at the merge. |
 | `loop` | The header carries index and values through `OpPhi` with `OpLoopMerge`. Continue tests `i + 1 < N && c` before returning to the header. |
 | `add sub mul div min max` / `rem` | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `*Min`/`*Max`; `OpUMod` (`PIR11` on a `rem` that may lie below zero) |
-| `rotl`, `rotr`, `bswap` | Mask counts by 31 and OR two shifts. For byte swap, mask and combine left rotations by 8 and 24. |
+| `fixed64` and `unit64` product | `OpSMulExtended` yields low and high signed 64-bit words. For a shift of s = 16 or 62, add 2^(s−1) − 1 and bit s to the low word, carry into the high word, then shift and saturate. This rounds both signs to nearest even. |
+| `rotl`, `rotr`, `bswap` | Mask counts by the width minus one and OR two shifts. For byte swap, mask and combine left rotations by 8 and 24. |
 | `popcount`, `lzcnt`, `tzcnt` | Use `OpBitCount`, `31 − FindUMsb`, `UMin(FindILsb, 32)` respectively. Both finds return −1 for zero. |
 | `eq lt …` / `select` / `clamp` | `OpFOrd*`, `OpSLessThan`, `OpULessThan`, …; `OpSelect`; `GLSL.std.450` max then min (avoiding `Clamp` poison when `lo > hi`) |
 | `convert`, `vec`, `extract`, `insert` / `call` | `OpConvert*`, `OpComposite*`; calls inlined (`OpFunctionCall` never emitted) |
 | `wrap`, `narrow` between `i32` and `u32` | Bitcast for `wrap`. Before bitcasting for `narrow`, clamp signed inputs below zero or unsigned inputs above `i32.MAX`. |
 | entry bindings / `push block.member` | `Input`/`Output` variables on `OpEntryPoint`; `OpAccessChain` into `Block`-decorated `PushConstant` |
+| `@element(n)` | Guard `global_id.x < n`, then store the result at `work + global_id.x × words(T)` in the `StorageBuffer` at set 0, binding 1. `computed` reads the same layout. |
 | `shown` | `OpAccessChain` into a `NonWritable` runtime array of `u32` in a `StorageBuffer` at set 0, binding 0 |
 
 **Floating-point precision.** On the GPU, `float32` operations `+ - ×` and conversions from integers are correctly
