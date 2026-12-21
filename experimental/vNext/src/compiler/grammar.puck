@@ -132,6 +132,8 @@ export struct ParseResult {
   doubled: u32
   lost: u32
   diags: u32
+  meant: u32
+  muddled: u32
   overflow: bool
 }
 
@@ -150,6 +152,7 @@ export struct Parser {
   diags: &[Words.Diag]
   meant_pos: &[u32]
   meant_kw: &[u8]
+  muddled: &[Span]
   at: u32
   pending_count: u32
   node_count: u32
@@ -170,6 +173,7 @@ export struct Parser {
   wrong_count: u32
   unclear_count: u32
   meant_count: u32
+  muddled_count: u32
   scripted: bool
   overflow: bool
 }
@@ -186,6 +190,7 @@ export const max_depth: u32 = 200
 const max_unclear: u32 = 64
 const max_wrong: u32 = 200
 const max_meant: u32 = 64
+const max_muddled: u32 = 64
 
 /// Returns the binary operator precedence for `kind` and `word`, or `0` if not a binary operator.
 export fn precedence(kind: Words.TokenKind, word: [u8]) -> u32 in 0..=tightest {
@@ -255,6 +260,11 @@ const kw_stmt_ret: [u8; 1] = [11]
 const kw_stmt_paren: [u8; 6] = [1, 2, 11, 3, 8, 21]
 
 positional fn eq(a: [u8], b: [u8]) -> bool { return Views.equal(a = a, b = b) }
+/// The spelling of the keyword with the number `id`, from 1 to `keywords`, or no text for another number.
+export fn keyword(id: u8) -> [u8] { return kw_text(id) }
+
+/// How many keywords there are.
+export const keywords: u8 = kw_count
 positional fn kw_text(id: u8) -> [u8] {
   if id == 0 or id > kw_count { return "" }
   return kw_pool()[kw_off[id - 1]..kw_off[id]] else ""
@@ -382,11 +392,23 @@ positional fn mk_res(p: &Parser, ov: bool) -> ParseResult {
     doubled = p.doubled_count,
     lost = p.lost_count,
     diags = p.diag_count,
+    meant = p.meant_count,
+    muddled = p.muddled_count,
     overflow = ov,
   )
 }
 positional fn fail_res() -> ParseResult {
-  return ParseResult(nodes = 0, children = 0, compounds = 0, doubled = 0, lost = 0, diags = 0, overflow = true)
+  return ParseResult(
+    nodes = 0,
+    children = 0,
+    compounds = 0,
+    doubled = 0,
+    lost = 0,
+    diags = 0,
+    meant = 0,
+    muddled = 0,
+    overflow = true,
+  )
 }
 
 positional fn tok(p: &Parser, i: u32) -> Words.Token {
@@ -1454,6 +1476,7 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
       grouped(&p, value, wrap(began + 1))
     }
     close(&p, mark, .Return)
+    if cur_k(&p) != .CloseBrace and cur_k(&p) != .End and not nl(&p, p.at) { muddle(&p, began) }
   } else if eq(w, "discard") and peek(&p, 1) != .OpenParen {
     take(&p)
     close(&p, mark, .Discard)
@@ -1463,12 +1486,57 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
     take(&p)
     close(&p, mark, if eq(w, "break") then .Break else .Continue)
   } else if starts_expr(&p) {
+    let twice = again(&p, p.at) and cur_k(&p) == .Name
     expression(&p)
     grouped(&p, mark, began)
     end_statement(&p, mark)
+    // A name written twice, or more on the line after a value that is no call: one mistake, told once.
+    if twice or (valued(&p) and not (nl(&p, p.at) or cur_k(&p) == .CloseBrace or cur_k(&p) == .End)) {
+      muddle(&p, began)
+    }
   } else {
     stray(&p)
   }
+  if again(&p, p.at) and cur_k(&p) == .Name { muddle(&p, began) }
+}
+
+// Whether the statement that was closed last is an expression that is not a call.
+positional fn valued(p: &Parser) -> bool {
+  if p.pending_count == 0 { return false }
+  let pending = p.pending
+  let nodes = p.nodes
+  let children = p.children
+  let c = pending[p.pending_count - 1] else { return false }
+  if c >= 0 { return false }
+  let n = nodes[to_u32(~c)] else { return false }
+  if n.kind != .Call { return false }
+  let of = children[n.children] else { return false }
+  if of >= 0 { return false }
+  let inner = nodes[to_u32(~of)] else { return false }
+  return inner.kind != .Invoke
+}
+
+// Marks the lines of the statement that began at token `began`: of the mistakes in them only the first is told.
+positional fn muddle(p: &Parser, began: u32) {
+  let n: u32 = u32(length(p.tokens)) else { return }
+  var from = began
+  while from > 0 and not nl(&p, from) bound Views.most { from = from - 1 }
+  var to = p.at
+  while to + 1 < n and not nl(&p, wrap(to + 1)) bound Views.most { to = wrap(to + 1) }
+  let start = tok(&p, from).start
+  let end = span_end(tok(&p, to))
+  let muddled = p.muddled
+  for i in 0..p.muddled_count {
+    let m = muddled[i] else { break }
+    if m.start == start and m.end == end { return }
+  }
+  let slot = &muddled[p.muddled_count] else {
+    p.overflow = true
+    return
+  }
+  slot.start = start
+  slot.end = end
+  p.muddled_count = wrap(p.muddled_count + 1)
 }
 
 positional fn while_statement(p: &Parser, mark: u32) {
@@ -2323,10 +2391,47 @@ export fn parse(
   lost: &[Span],
   diags: &[Words.Diag],
 ) -> ParseResult {
-  let wrong = stack([u32; max_wrong])
-  let unclear = stack([Span; max_unclear])
   let meant_pos = stack([u32; max_meant])
   let meant_kw = stack([u8; max_meant])
+  let muddled = stack([Span; max_muddled])
+  return parse_whole(
+    source = source,
+    tokens = tokens,
+    lex_diags = lex_diags,
+    nodes = nodes,
+    children = children,
+    pending = pending,
+    compounds = compounds,
+    doubled = doubled,
+    lost = lost,
+    diags = diags,
+    meant_pos = meant_pos,
+    meant_kw = meant_kw,
+    muddled = muddled,
+  )
+}
+
+/// Parses as `parse` does and also gives what the checker reads beside the tree: for each misspelt keyword the byte
+/// where its token starts (`meant_pos`) and the number of the keyword that was meant (`meant_kw`, whose spelling
+/// `keyword` gives), `max_meant` of them at most, and the spans of `muddled` lines, in which only the first mistake is
+/// told.
+export fn parse_whole(
+  source: [u8],
+  tokens: [Words.Token],
+  lex_diags: [Words.Diag],
+  nodes: &[Node],
+  children: &[i32],
+  pending: &[i32],
+  compounds: &[Compound],
+  doubled: &[u32],
+  lost: &[Span],
+  diags: &[Words.Diag],
+  meant_pos: &[u32],
+  meant_kw: &[u8],
+  muddled: &[Span],
+) -> ParseResult {
+  let wrong = stack([u32; max_wrong])
+  let unclear = stack([Span; max_unclear])
   let p = stack(Parser)
   p.source = source
   p.tokens = tokens
@@ -2341,6 +2446,7 @@ export fn parse(
   p.diags = diags
   p.meant_pos = meant_pos
   p.meant_kw = meant_kw
+  p.muddled = muddled
   p.lost_from = -1
   p.expr_start = -1
   p.view_arg = -1

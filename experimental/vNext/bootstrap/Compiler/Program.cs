@@ -79,6 +79,8 @@ public static class Program {
                                                   Link one entry module and its imports. Output defaults to the module
                                                   name (.exe on Windows). Only Windows accepts --subsystem (default
                                                   console) and the optional product identity flags.
+        puckc seed                                Write src/compiler/seed/front.pir: the lexer, parser and formatter of src/compiler as this
+                                                  compiler makes them. puckc reads sources with the seed that it was built with, so build it again after.
         A path is a .puck file or directory. The default output directory is out. Standard imports load automatically.
         For ask, rename, change, move and reference, separate complete programs with --and. Omitting paths selects
         the checkout's engine programs and worlds. Refactorings can edit those sources, including imported modules.
@@ -189,6 +191,20 @@ public static class Program {
                     return 2;
                 default: paths.Add(args[i]); break;
             }
+        }
+        if (args is ["seed", ..]) {
+            if (Programs.Home() is not { } tree) {
+                Console.Error.WriteLine("puckc: seed runs inside the checkout, where src/compiler is.");
+                return 2;
+            }
+            var (kept, grown) = (Path.Combine(tree, "src", "compiler", "seed", "front.pir"), Front.Grown(tree));
+            var same = File.Exists(kept) && File.ReadAllText(kept) == grown;
+            if (!same) {
+                Directory.CreateDirectory(Path.GetDirectoryName(kept)!);
+                File.WriteAllText(kept, grown, new UTF8Encoding(false));
+            }
+            Console.WriteLine(same ? "The seed is what this compiler makes of src/compiler." : $"wrote {kept}; build puckc again to use it");
+            return 0;
         }
         if (args is ["why", ..]) {
             var stop = paths.Count == 1 && ticks == 0 && dice is null && against is null && !deeper;
