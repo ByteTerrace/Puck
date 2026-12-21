@@ -88,6 +88,9 @@ static class ExtractionLaws {
         ("fn f(n: u32 in 0..=9, w: u64) -> u64 { let e = n + w return wrap(e) }", null),
         ("fn f(n: u32 in 0..=9) -> bool { var m = n let d = m - 9 m = 0 return d < 0 }", null),
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 else { return 7 } return wrap(d) }", null),
+        // front/formulas seed 915604: a constant part that leaves the type, `32 - 72` in u32, stands as it is written inline before `else`.
+        ("fn f(n: u32 in 0..=9) -> u32 { let split = (n + 17) * (n - (32 - 72)) let t: u32 = (split) else { return 77 } return t }", n => (n + 17) * (n + 40)),
+        ("fn f(n: u32 in 0..=9) -> u32 { let d = n - (30 - 32) - 4 let t: u32 = d else { return 7 } return t }", n => n < 2 ? 7 : n - 2),
     ];
 
     /// <summary>Lets of lanes and the sum of lanes (front/formulas, seeds 113243 to 113245): the sum of one lane is that lane, so a version of
