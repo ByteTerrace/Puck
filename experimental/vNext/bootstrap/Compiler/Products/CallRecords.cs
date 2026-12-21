@@ -288,8 +288,12 @@ public static class CallRecords {
         return owners;
     }
 
-    /// <summary>The recording build being made, if one is: set only by a recording run around its compile of the node.</summary>
-    public static Recording? Recorded { get; set; }
+    /// <summary>
+    /// The recording build being made, if one is: set only by a recording run around its compile of the node, and seen by that flow of work
+    /// alone, since a recording build's images differ from the node's.
+    /// </summary>
+    static readonly AsyncLocal<Recording?> recorded = new();
+    public static Recording? Recorded { get => recorded.Value; set => recorded.Value = value; }
 
     /// <summary>
     /// A build of the node that notes each call of some functions in a ring at a fixed address, reserved by the host before the build. At the top of
