@@ -191,6 +191,7 @@ static class PopulationLaws {
           let other = stack(State)
           fill(own = &own, n = 70)
           own.cells.add(Cell()) == none
+          own.first == none
           own.first == other.first
           own.cells[own.first] == none
           own.cells.clear()
@@ -199,8 +200,36 @@ static class PopulationLaws {
           own.cells.clear()
           own.cells[own.first] == none
           other.cells[other.first] != none
+          own.first = none
+          own.first == none
+        }
+        fn cull(of: &cells, goes: fn(c: Cell) -> bool) { for (id, c) in of { if goes(c = c) { of.remove(id) } } }
+        fn most(of: cells) -> u32 {
+          var best: u32 = 0
+          for c in of { best = max(best, c.mark) }
+          return best
+        }
+        example {
+          let own = stack(State)
+          fill(own = &own, n = 10)
+          for c in &own.cells { c.mark = wrap(c.mark + most(of = own.cells)) }
+          cull(of = &own.cells, goes = (c) { c.mark % 2 == 0 })
+          own.cells.count == 5
+          most(of = own.cells) == 45
         }
         """;
+
+    /// <summary>What is refused, each with its code: a line beside a population of cells.</summary>
+    static readonly (string Code, string Line)[] Refused = [
+        ("E014", "fn f(of: &cells) { for c in &of { of.clear() c.mark = 1 } }"),
+        ("E014", "fn g(of: &cells) { of.clear() } fn f(of: &cells) { for c in &of { g(of = &of) c.mark = 1 } }"),
+        ("E014", "fn f(own: &State, other: &State) { for c in &own.cells { own.cells = other.cells c.mark = 1 } }"),
+        ("N011", "fn f(of: cells) { of.clear() }"), ("N011", "fn f(of: cells) { for c in &of { c.mark = 1 } }"), ("N011", "fn g(of: &cells) { of.clear() } fn f(of: cells) { g(of = of) }"),
+        ("N011", "tick { first.place = 3 }"),
+        ("T036", "fn each(of: cells, do: fn(id: cells.Id)) { for (id, c) in of { do(id = id) } } fn f(own: &State) { each(of = own.cells, do = (id) { own.cells.remove(id) }) }"),
+        ("T048", "fn f(of: &[Cell; ..=70]) { }"), ("T048", "struct Box { cells: [Cell; ..=4] }"), ("T048", "tick { let c = cells[first] }"),
+        ("T011", "tick { cells = [] }"),
+    ];
 
     static Source Standard(string name, Func<string, string>? edit = null) {
         var text = File.ReadAllText(Path.Combine(Paths.Root, "src", "std", $"{name}.puck")).Replace("\r\n", "\n");
@@ -248,6 +277,10 @@ static class PopulationLaws {
     public static void Hold(int seed) {
         var cases = new Session().Check([new Source("cases.puck", Cases), Standard("populations"), Standard("views")]);
         Assert.True(cases.All.Count == 0, string.Join('\n', cases.All));
+        foreach (var (code, line) in Refused) {
+            var said = new Session().Check([new Source("refused.puck", $"module Refused\nstruct Cell {{ mark: u32 = 0 }}\nstate {{ cells: [Cell; ..=70] first: cells.Id }}\n{line}\n"), Standard("populations"), Standard("views")]).All.Select(d => d.Code).Distinct().ToList();
+            Assert.True(said is [var only] && only == code, $"`{line}` is refused with {string.Join(", ", said)} and not {code}");
+        }
         Assert.True(new Trials().Try(cases).FirstOrDefault() is not { } first, new Trials().Try(cases).FirstOrDefault()?.ToString() ?? "");
         Parallel.ForEach(Sizes, size => Assert.True(Differs(size, seed * 100 + size, 24) is not { } wrong, Differs(size, seed * 100 + size, 24) ?? ""));
         // Each fault in how places are kept shows in one of three ways.

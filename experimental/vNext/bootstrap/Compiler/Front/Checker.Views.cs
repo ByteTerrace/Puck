@@ -951,6 +951,7 @@ public sealed partial class Checker {
 
     /// <summary>Converts a view, array, or table to expected view type <paramref name="want"/>; returns null if not applicable.</summary>
     Expr? Fitted(Expr e, Ty want, Span span) {
+        if (want is Ty.View { Element: Ty.Population } && e is MemoryRead { Type: Ty.Population } crowd) e = OneOf(crowd);
         if (e.Type is Ty.Record rx && want is Ty.Record ry && (rx.Home, rx.Name) == (ry.Home, ry.Name) && rx != ry) {
             return Writable(ry) ? Bad("N011", span, new($"Cannot pass read-only `{rx}` as writable `{ry}`") { Help = "Pass writable storage, or change the parameter to a read-only type." }, Stand(span, Zero(ry))) : new Retyped(ry, e);
         }

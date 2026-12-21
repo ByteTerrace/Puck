@@ -551,7 +551,7 @@ public sealed partial class Checker {
 
     /// <summary>Forgets tracked memory on writable calls. An owner alone cannot change this module’s state. Records the call span.</summary>
     Invoke Told(Invoke call, Syntax s) {
-        stirred.AddRange(call.Args.Select(a => a.Type).OfType<Ty.Ref>().Select(r => r.Target));
+        stirred.AddRange(call.Args.Select(a => a.Type switch { Ty.Ref r => (Ty)r.Target, Ty.View { Writes: true, Element: Ty.Population p } => p, _ => Ty.None }));
         if (call.Args.Any(a => a.Type is Ty.Ref || Writable(a.Type))) {
             flow.Wrote();
         } else if (call.Args.Any(a => a.Type is Ty.Owner)) {

@@ -1060,7 +1060,7 @@ public sealed partial class Checker {
     void Header(FunctionSymbol f) {
         foreach (var p in f.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) {
             if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
-                var type = Asker(f, p) ?? Behaving(p.Nodes[^1], f) ?? Viewed(p.Nodes[^1], true) ?? (p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : p.Nodes[^1] is { Kind: SyntaxKind.NamedType } m && !module.Declarations.ContainsKey(m.Text) && module.Imports.Contains(m.Text) ? Asked(m) : Type(p.Nodes[^1]));
+                var type = Asker(f, p) ?? Behaving(p.Nodes[^1], f) ?? Crowded(p.Nodes[^1]) ?? Viewed(p.Nodes[^1], true) ?? (p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : p.Nodes[^1] is { Kind: SyntaxKind.NamedType } m && !module.Declarations.ContainsKey(m.Text) && module.Imports.Contains(m.Text) ? Asked(m) : Type(p.Nodes[^1]));
                 if (type is Ty.Table) {
                     Error("T011", p.Nodes[^1].Span, new("Cannot pass a table as a parameter") {
                         Help = "Pass a single element, or read the table directly inside the function.",

@@ -31,6 +31,7 @@ public static class Runner {
         new("front/lets-chains", LetsLaws.Chained),
         new("front/ranges", RangeLaws.Promises, seed => RangeLaws.Check(seed, 40), Within: 180),
         new("front/populations", PopulationLaws.Hold, PopulationLaws.Hold, Within: 60),
+        new("front/cases", CaseLaws.Hold, Within: 60),
         new("front/ranges-hold", WitnessLaws.Hold, seed => WitnessLaws.Hold(seed, 20, 20, 10_000), Within: 180),
         new("front/ranges-plants", WitnessLaws.Planted, Within: 180),
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),

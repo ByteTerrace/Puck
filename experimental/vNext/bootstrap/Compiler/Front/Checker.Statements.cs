@@ -961,6 +961,10 @@ public sealed partial class Checker {
     Statement? Assign(Syntax s) {
         var outer = (compound, reached, summing);
         (compound, summing) = (s.Compound is null ? null : s, false);
+        if (s.Nodes is [{ Kind: SyntaxKind.Select } part, ..] && part.Token(TokenKind.Name) is { } written && part.TextOf(written) is "place" or "generation" && Quiet().BindPlace(part.Nodes[0], null).Type is Ty.Record { Names: var (field, _) }) {
+            Error("N011", part.Span, new($"`{part.Nodes[0].Text}` is the name of a member of `{field}`, and only `add` gives one") { Help = "Assign a name that `add` or a loop gave, or `none`." }, Stand(s.Span, ""));
+            return null;
+        }
         var made = Assigned(s);
         if (standing is not null && made is not null) carried.Add(s.Span.Start);
         (compound, reached, summing) = outer;

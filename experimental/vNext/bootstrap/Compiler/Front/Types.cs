@@ -82,7 +82,7 @@ public abstract record Ty {
     public sealed record View(Ty Element, bool Writes, uint? Count = null) : Ty {
         /// <summary>Maximum view size in bytes. Length fits the <c>2^32 - 1</c> iteration limit for <c>length(view)</c>, and adding two lengths fits <c>u64</c>.</summary>
         public const long Most = uint.MaxValue;
-        public override string ToString() => $"{(Writes ? "&" : "")}[{Element}{(Count is { } n ? $"; {n}" : "")}]";
+        public override string ToString() => $"{(Writes ? "&" : "")}{(Element is Population p ? p.Field : $"[{Element}{(Count is { } n ? $"; {n}" : "")}]")}";
         public int Stride => Formats.Measure.Of(Element.InMemory(), LayoutRule.State) is var (size, align) ? Math.Max(1, Formats.Measure.Round(size, align)) : 1;
         /// <summary>Gets the valid element-length range for this view.</summary>
         public Range Lengths => Count is { } n ? Range.Exactly(n) : new(0, Most / Stride);
