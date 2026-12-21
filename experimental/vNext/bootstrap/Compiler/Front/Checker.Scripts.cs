@@ -323,12 +323,12 @@ public sealed partial class Checker {
 
     /// <summary>Reports a local that is read after a <c>wait</c> and cannot be kept until then, once.</summary>
     void Unkept(Variable local, ScriptSymbol.Kept l, Syntax wait) {
-        if (diagnostics.All.Any(d => d.Code is "A013" or "T047" && d.Span == l.Declared)) {
+        if (diagnostics.All.Any(d => d.Code == "A013" && d.Span == l.Declared)) {
             return;
         }
         var line = source.Position(wait.Span.Start).Line;
         if (local.Type.IsKept && !Keeps(local.Type)) {
-            Error("T047", l.Declared, new($"`{l.Name}` cannot be kept over the `wait` on line {line}") {
+            Error("A013", l.Declared, new($"`{l.Name}` cannot be kept over the `wait` on line {line}") {
                 Note = $"While a script waits, its locals are part of the saved state, and nothing would prove there what `{local.Type}` says of its members.",
                 Help = "Keep the members in locals of their own, and make the struct again after the `wait`.",
             }, Stand(wait.Span, ""));
