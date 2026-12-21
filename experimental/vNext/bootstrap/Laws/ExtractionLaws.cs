@@ -112,6 +112,12 @@ static class ExtractionLaws {
         ("fn f(n: u32 in 0..=9) -> u32 { var seen: u32 = 0 for turn in 0..3 { let room = stack([u32; n]) for i in 0..length(room) { if room[i] != 0 { seen = wrap(seen + 1) } } for i in 0..length(room) { room[i] = 7 } } return seen }", n => 0),
         ("fn f(n: u32 in 0..=9) -> u64 { let a = stack([u8; n]) let b = stack([u64; n + 1]) for i in 0..n { a[i] = i + 1 b[i + 1] = a[i] } return length(a) * 1000 + min(b[n], 99) * 10 + min(b[0], 9) }", n => n * 1010),
         ("fn f(n: u32 in 0..=9) -> u32 { let room = stack([u32; n]) return room[n] }", null),
+        // A value with `else` in brackets stands wherever a value does: in an argument, a sum, a condition and a lane.
+        ("const t: [u8; 4] = [5, 6, 7, 8] fn half(v: i32 in 0..=255) -> i32 in 0..=127 { return v / 2 } fn f(n: u32 in 0..=9) -> i32 { return half(v = (t[n] else 90)) + (t[n] else 1) }", n => n < 4 ? (n + 5) / 2 + n + 5 : 46),
+        ("const t: [u8; 4] = [5, 6, 7, 8] fn f(n: u32 in 0..=9) -> u32 { if (t[n] else 0) > 6 and (t[n - 1] else 0) < 7 { return 1 } return 0 }", n => n == 2 ? 1 : 0),
+        ("const t: [u8; 4] = [5, 6, 7, 8] fn f(n: u32 in 0..=9) -> i32 { let v: i32x2 = ((t[n] else 0), n) return v.x * v.y }", n => n < 4 ? (n + 5) * n : 0),
+        // A parameter of one type whose lanes alone are open is a typed place.
+        ("fn same(x: i32xN) -> i32xN where N in 1..=4 { return x } fn f(n: u32 in 0..=9) -> i32 { return same(x = n) }", n => n),
         // Limits that move together keep their order, in whole numbers and in a formula.
         ("fn f(n: u32 in 0..=9) -> i32 { let mid = 12 - i32(n) return clamp(n * 3, mid - 4, mid + 4) }", n => Math.Clamp(n * 3, 8 - n, 16 - n)),
         ("fn f(n: u32 in 0..=9) -> i64 { let mid: fixed64 = n * 1.5 return raw(clamp(fixed64(n) * 4, mid - 4, mid + 4)) }", n => Math.Min(n * 8, 3 * n + 8) * 32768),
