@@ -46,6 +46,11 @@ Windows thunk saves at displacements of 1 MiB or more need `UWOP_SAVE_XMM128_FAR
 Reserve xmm0 for SHA steps. In functions using ymm registers use VEX encodings
 and clear upper halves at call boundaries.
 
+A vector constant other than zero, a `pshufb` mask among them, is read
+from read-only data: one copy per link, named by its type and lanes and
+aligned to its size. A scope reads it once; inside a loop it is read
+once before the outermost loop.
+
 Inline only imported [bodies that travel](../../spec/plan.md#1-products-and-their-keys).
 Plans can rebind other imports. Preserve entry frames and unwind data.
 Charge the code that runs.

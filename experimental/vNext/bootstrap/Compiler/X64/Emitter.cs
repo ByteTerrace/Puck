@@ -27,6 +27,8 @@ public sealed record FunctionCode(string Name, byte[] Code, List<Fixup> Fixups, 
     public int Line { get; init; } = 16;
     /// <summary>Maps byte offsets in the function to statement starts in UTF-16 code units.</summary>
     public IReadOnlyList<(int At, int Statement)> Lines { get; init; } = [];
+    /// <summary>Vector constants the code reads from read-only data, by table name; the linker places each name once, aligned to its size.</summary>
+    public IReadOnlyDictionary<string, byte[]> Constants { get; init; } = new Dictionary<string, byte[]>();
 }
 
 /// <summary>
@@ -527,6 +529,7 @@ public sealed partial class Emitter {
         var (code, fixups, place) = a.Finish();
         var made = new FunctionCode(f.Name, code, fixups, framed ? prologue.Unwind(place) : null, framed ? 16 + 8 * homes.Saved.Length + frame : 8, callees) {
             Epilogues = [.. epilogues.Select(place)], Loops = a.Loops, Hints = a.Hints, Line = a.Line, Lines = [.. lines.Where(l => l.Statement > 0).Select(l => (place(l.At), l.Statement))],
+            Constants = f.Constants,
         };
         Watch.Value?.Invoke(new Emitted(f, homes, made, [.. spans.Select(x => (x.Op, place(x.From), place(x.To)))], place(body)));
         return made;

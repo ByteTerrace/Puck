@@ -136,7 +136,7 @@ public sealed partial class Selector {
     /// <summary>Returns <paramref name="v"/> as individual scalar lane operands (extracting from packed vectors for calls, returns, or scalar fallback ops).</summary>
     Operand[] Scalars(Value v) => Packed(v.Type) ? [.. Enumerable.Range(0, 4).Select(k => LaneOf(v.Type.Kind, One(v), k))] : Of(v);
 
-    /// <summary>Cached scalar-to-vector broadcasts in scope.</summary>
+    /// <summary>Cached scalar-to-vector broadcasts and constants in scope, a constant by its symbol.</summary>
     readonly List<(Kind Kind, Operand Scalar, Operand Whole)> spread = [];
 
     /// <summary>Returns <paramref name="v"/> as a packed vector register, broadcasting a scalar if needed.</summary>
@@ -145,10 +145,59 @@ public sealed partial class Selector {
             return One(v);
         }
         var (kind, scalar) = (v.Type.Kind, One(v));
+        if (scalar.IsConstant) {
+            return Lanes(kind, [.. Enumerable.Repeat(scalar.Constant, 4)]);
+        }
         var at = spread.FindLastIndex(s => s.Kind == kind && s.Scalar == scalar);
         if (at < 0) {
             at = spread.Count;
             spread.Add((kind, scalar, Pack(kind, PackedOp.Broadcast, 0, scalar)));
+        }
+        return spread[at].Whole;
+    }
+
+    /// <summary>
+    /// The outermost loop being selected: an empty operation before it stands where the loop's vector constants are made, once for the
+    /// whole loop, and <see cref="Select"/> puts them there.
+    /// </summary>
+    sealed class Preheader(Operation marker) {
+        public Operation Marker { get; } = marker;
+        public List<Operation> Made { get; } = [];
+        public Dictionary<int, Operand> Known { get; } = [];
+    }
+    Preheader? preheader;
+    readonly List<Preheader> preheaders = [];
+
+    /// <summary>The name of a vector constant in read-only data: its type and lanes, which no table name can spell.</summary>
+    public static string Pooled(Kind kind, IReadOnlyList<ulong> lanes) =>
+        $"{kind.Name}x4({string.Join(", ", lanes.Select(l => "0x" + l.ToString(kind == Kind.U64 ? "x16" : "x8", System.Globalization.CultureInfo.InvariantCulture)))})";
+
+    /// <summary>
+    /// Returns a packed register holding four constant <paramref name="lanes"/>. Zero is a register cleared by itself; any other constant is
+    /// read from read-only data, once in the scope, and in a loop once before the outermost loop.
+    /// </summary>
+    Operand Lanes(Kind kind, ulong[] lanes) {
+        lanes = [.. lanes.Select(l => kind == Kind.U32 ? l & uint.MaxValue : l)];
+        if (lanes.All(l => l == 0)) {
+            return Pack(kind, PackedOp.Constant, 0);
+        }
+        var name = Pooled(kind, lanes);
+        if (!made.Constants.ContainsKey(name)) {
+            made.Constants.Add(name, [.. lanes.SelectMany(l => BitConverter.GetBytes(l).AsSpan(0, kind.Size).ToArray())]);
+        }
+        var symbol = Named(new Symbol(SymbolKind.Table, name));
+        if (preheader is { } p) {
+            if (!p.Known.TryGetValue(symbol.Number, out var held)) {
+                var d = made.NewPacked(kind);
+                p.Made.Add(new Operation(Code.Packed, [d], Memory(new Address(symbol, null, 1, 0, true), 0)) { PackedOp = PackedOp.Constant, Kind = kind, At = p.Marker.At });
+                p.Known.Add(symbol.Number, held = Operand.Reg(d));
+            }
+            return held;
+        }
+        var at = spread.FindLastIndex(s => s.Kind == kind && s.Scalar == symbol);
+        if (at < 0) {
+            at = spread.Count;
+            spread.Add((kind, symbol, Pack(kind, PackedOp.Constant, 0, Memory(new Address(symbol, null, 1, 0, true), 0))));
         }
         return spread[at].Whole;
     }
@@ -173,11 +222,8 @@ public sealed partial class Selector {
         switch (instr) {
             case Binary b when unmade.Contains(b.Result.Name):
                 return true;
-            case Const { Result.Type: { Kind: Kind.U64, Lanes: 4 } } c:
-                Give(c.Result, c.Lanes.All(l => l == c.Lanes[0]) ? Pack(Kind.U64, PackedOp.Broadcast, 0, Operand.Const((ulong)c.Lanes[0])) : Pack(Kind.U64, PackedOp.Build, 0, [.. c.Lanes.Select(l => Operand.Const((ulong)l))]));
-                return true;
             case Const c when Packed(c.Result.Type):
-                Give(c.Result, Pack(Kind.U32, PackedOp.Constant, 0, Operand.Const((ulong)(c.Lanes[0] | c.Lanes[1] << 32)), Operand.Const((ulong)(c.Lanes[2] | c.Lanes[3] << 32))));
+                Give(c.Result, Lanes(c.Result.Type.Kind, [.. c.Lanes.Select(l => (ulong)l)]));
                 return true;
             case Binary b when Packed(b.Result.Type): {
                 var (shift, kind) = (b.Op is Arith.Shl or Arith.Shr, b.Result.Type.Kind);
@@ -202,8 +248,12 @@ public sealed partial class Selector {
                 ByLane(u.Result, k => new(Code.Unary, [made.New(Kind.U64)], [x[k]]) { UnaryOp = u.Op, Kind = Kind.U64 });
                 return true;
             }
+            case Unary { Op: UnaryOp.Bswap } u when Packed(u.A.Type):
+                // pshufb reverses the bytes of each lane under a constant mask.
+                Give(u.Result, Pack(Kind.U32, PackedOp.SwapBytes, 0, One(u.A), Lanes(Kind.U32, [0x00010203, 0x04050607, 0x08090A0B, 0x0C0D0E0F])));
+                return true;
             case Unary u when Packed(u.A.Type):
-                Give(u.Result, Pack(Kind.U32, u.Op == UnaryOp.Bswap ? PackedOp.SwapBytes : PackedOp.Not, 0, One(u.A)));
+                Give(u.Result, Pack(Kind.U32, PackedOp.Not, 0, One(u.A)));
                 return true;
             case Select s when Packed(s.Result.Type):
                 Give(s.Result, Pack(s.Result.Type.Kind, PackedOp.Select, 0, One(s.Cond), One(s.A), One(s.B)));
@@ -302,7 +352,8 @@ public sealed partial class Emitter {
         var to = Target(o.Defines[0], X14);
         switch (o.PackedOp) {
             case PackedOp.Load: a.LoadWhole(to, At(u[0])); break;
-            case PackedOp.Broadcast when u[0] is { IsConstant: true, Constant: 0 }: a.Whole(0xEF, to, to, to); break;
+            case PackedOp.Constant when u.Length == 0: a.Whole(0xEF, to, to, to); break;
+            case PackedOp.Constant: a.LoadWhole(to, At(u[0])); break;
             case PackedOp.Broadcast:
                 a.MoveWord(X14, Read(u[0], Rax));
                 a.Broadcast(to, X14);
@@ -351,17 +402,8 @@ public sealed partial class Emitter {
         switch (o.PackedOp) {
             case PackedOp.Load: a.LoadAll(to, At(u[0])); break;
             case PackedOp.Shuffle: a.Shuffle(to, Read(u[0], X14), o.Number); break;
-            case PackedOp.Constant when (u[0].Constant | u[1].Constant) == 0: a.Zero(to); break;
-            case PackedOp.Constant:
-                a.Move(R10, u[0].Constant);
-                a.MoveWord(to, R10);
-                if (u[0].Constant == u[1].Constant) {
-                    a.Shuffle(to, to, 0b01_00_01_00);
-                } else {
-                    a.Move(R10, u[1].Constant);
-                    a.InsertWord(to, R10);
-                }
-                break;
+            case PackedOp.Constant when u.Length == 0: a.Zero(to); break;
+            case PackedOp.Constant: a.LoadAll(to, At(u[0])); break;
             case PackedOp.Broadcast:
                 a.Move(to, Read(u[0], Rax));
                 a.Shuffle(to, to, 0);
@@ -439,13 +481,7 @@ public sealed partial class Emitter {
                 a.Packed(0x76, X15, X15);  // pcmpeqd yields all ones for bitwise NOT.
                 a.Packed(0xEF, to, X15);
                 break;
-            case PackedOp.SwapBytes:
-                a.Move(R10, 0x0405060700010203);
-                a.MoveWord(X15, R10);
-                a.Move(R10, 0x0C0D0E0F08090A0B);
-                a.InsertWord(X15, R10);
-                a.Packed(0x3800, to, X15);
-                break;
+            case PackedOp.SwapBytes: a.Packed(0x3800, to, Read(y, X15)); break;
             case PackedOp.Insert: a.Insert(to, Read(u[1], Rax), o.Number); break;
             case PackedOp.Msg1: a.Sha256(0xCC, to, Read(y, X15)); break;
             case PackedOp.Msg2: a.Sha256(0xCD, to, Read(y, X15)); break;
