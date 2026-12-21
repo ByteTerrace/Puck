@@ -87,7 +87,7 @@ public sealed record Message(string Problem) {
     /// <summary>In a generic function, names the type parameter and failing types; when <c>All</c> is true, the message uses the first type.</summary>
     public (string Parameter, IReadOnlyList<string> Types, bool All)? For { get; init; }
 
-    /// <summary>A further note, a help and their edits, for the session to try. It shows them only if the edited source passes there.</summary>
+    /// <summary>Gets an unverified note, help, and edit set that the session displays only if the edited source passes checking.</summary>
     internal (string Note, string Help, IReadOnlyList<Edit> Edits)? Untried { get; init; }
 
     public static implicit operator Message(string problem) => new(problem);
