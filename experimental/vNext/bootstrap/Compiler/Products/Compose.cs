@@ -14,7 +14,7 @@ public sealed record WorldProduct(string World, Plan Plan, FrameProgram? Frame, 
     public Func<IReadOnlyList<(string Key, string Module, ulong Time)>> Ticks { get; init; } = () => [];
     /// <summary>Estimates the longest tick in picoseconds on a core, once for each. The usual one is what a play says (<see cref="Usuals.Ticked"/>).</summary>
     /// <remarks>No plan holds an estimate. It takes longer than all the rest of an edit, so only a command that prints one makes it.</remarks>
-    public Func<X64.Core, ulong> Longest { get; init; } = _ => 0;
+    public Func<X64.Core, int, ulong> Longest { get; init; } = (_, _) => 0;
     public LayoutDescriptor Layout(Digest hash) => Layouts.TryGetValue(hash, out var d) ? d : throw new KeyNotFoundException($"Plan for world `{World}` does not reference layout `{hash}`");
 }
 
@@ -146,18 +146,18 @@ public static class Composer {
         }
         // Aggregate tick time and stack depth across bound callees (spec/budget.md §2).
         ModuleProduct? Bound(ModuleProduct m, Pir.External e) => modules.Values.FirstOrDefault(x => x.Name == e.Library || x.Implements == e.Library) is { } x ? Target(m, x.Interface.BindingHash) : null;
-        // Memoize the estimated tick per core.
-        var timed = new Dictionary<X64.Core, Dictionary<ModuleProduct, Cost>>(ReferenceEqualityComparer.Instance);
-        var ticked = new Dictionary<X64.Core, ulong>();
-        Cost Timed(ModuleProduct m, X64.Core core) {
-            var costs = timed.TryGetValue(core, out var known) ? known : timed[core] = new(ReferenceEqualityComparer.Instance);
-            return costs.TryGetValue(m, out var cost) ? cost : costs[m] = new(m.Machine!, core) { Others = e => Bound(m, e) is { } x ? Timed(x, core) : null };
+        // Memoize the estimated tick per kind and number of cores.
+        var timed = new Dictionary<(X64.Core, int), Dictionary<ModuleProduct, Cost>>();
+        var ticked = new Dictionary<(X64.Core, int), ulong>();
+        Cost Timed(ModuleProduct m, X64.Core core, int cores = 1) {
+            var costs = timed.TryGetValue((core, cores), out var known) ? known : timed[(core, cores)] = new(ReferenceEqualityComparer.Instance);
+            return costs.TryGetValue(m, out var cost) ? cost : costs[m] = new(m.Machine!, core) { Cores = cores, Others = e => Bound(m, e) is { } x ? Timed(x, core, cores) : null };
         }
-        ulong Longest(X64.Core core) {
-            if (ticked.TryGetValue(core, out var known)) return known;
-            var ticks = world.Instances.Aggregate(0UL, (sum, i) => made[i.Key] is { Tick: not Block.None } m ? X64.Pipeline.Saturated(sum, Timed(m, core).Time("tick", true)) : sum);
+        ulong Longest(X64.Core core, int cores) {
+            if (ticked.TryGetValue((core, cores), out var known)) return known;
+            var ticks = world.Instances.Aggregate(0UL, (sum, i) => made[i.Key] is { Tick: not Block.None } m ? X64.Pipeline.Saturated(sum, Timed(m, core, cores).Time("tick", true)) : sum);
             // The longest tick decides a question of every world that can ask.
-            return ticked[core] = answers.Aggregate(ticks, (sum, a) => X64.Pipeline.Saturated(sum, (ulong)UInt128.Min((UInt128)Timed(made[a.Instance], core).Time(a.Function + FunctionSymbol.Asked, true) * a.Askers, ulong.MaxValue)));
+            return ticked[(core, cores)] = answers.Aggregate(ticks, (sum, a) => X64.Pipeline.Saturated(sum, (ulong)UInt128.Min((UInt128)Timed(made[a.Instance], core, cores).Time(a.Function + FunctionSymbol.Asked, true) * a.Askers, ulong.MaxValue)));
         }
         ulong Deepest(Func<X64.Tiered<X64.MachineCode>, X64.MachineCode> end) {
             var stacks = new Dictionary<X64.PlacedFunction, ulong>(ReferenceEqualityComparer.Instance);
@@ -173,7 +173,7 @@ public static class Composer {
             if (entered.TryGetValue(m, out var known)) {
                 return known;
             }
-            var slots = m.Code!.Imports.Select(i => i.Kind == ImportKind.DataCell ? CodeSlot.DataCell : i.Kind == ImportKind.Platform ? CodeSlot.PlatformThunk
+            var slots = m.Code!.Imports.Select(i => i.Kind == ImportKind.DataCell ? CodeSlot.DataCell : i.Kind == ImportKind.Platform ? CodeSlot.PlatformThunk : i.Kind == ImportKind.Split ? CodeSlot.Splits
                 : new CodeSlot(Entry(Target(m, i.Interface)), i.Ordinal)).ToArray();
             var entry = new CodeEntry(m.Image, m.UpperImage, slots);
             var at = code.IndexOf(entry);

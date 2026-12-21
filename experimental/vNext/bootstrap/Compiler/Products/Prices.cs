@@ -35,6 +35,8 @@ public static class Prices {
 
     const string Head = "# nanoseconds on the Steam Deck: usually, then at the longest";
     const string Board = "spec/prices.txt";
+    /// <summary>The cores of a Steam Deck, for the second line of a world that has loops for several.</summary>
+    const int Several = 4;
     /// <summary>Element count used when comparing linear estimates.</summary>
     const int Compared = 100;
 
@@ -127,9 +129,9 @@ public static class Prices {
         var withdrawn = new List<(string Line, string Why)>();
         // A world's usual tick is what its play says: one that cannot be played alone has no line, and the reason in its place.
         var playing = new List<(string Line, double Longest, Task<(double Usual, string? Why)> Play)>();
-        (double, string?) Played(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world) {
+        (double, string?) Played(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, int cores) {
             try {
-                return (Nanoseconds(Usuals.Ticked(modules, world, CallRecords.Ticks, core, X64.Tier.Low)), null);
+                return (Nanoseconds(Usuals.Ticked(modules, world, CallRecords.Ticks, core, X64.Tier.Low, cores)), null);
             } catch (Exception e) when (e is not OutOfMemoryException) {
                 return (0, $"cannot be played alone: {e.Message}");
             }
@@ -140,7 +142,11 @@ public static class Prices {
             // Force lazy machine code, PIR, and symbol initialization before estimating modules in parallel.
             var modules = made.Modules.Values.ToArray();
             foreach (var m in modules) _ = (m.Machine, m.Pir, m.Symbol);
-            foreach (var w in made.Worlds) playing.Add(($"world {w.World}", Nanoseconds(w.Longest(core)), Task.Run(() => Played(made.Modules, w))));
+            foreach (var w in made.Worlds) {
+                playing.Add(($"world {w.World}", Nanoseconds(w.Longest(core, 1)), Task.Run(() => Played(made.Modules, w, 1))));
+                // What several cores share is said beside it, and what a plan is admitted by stays the line above.
+                if (w.Made.Values.Any(m => m.Machine!.Splits)) playing.Add(($"world {w.World} on {Several} cores", Nanoseconds(w.Longest(core, Several)), Task.Run(() => Played(made.Modules, w, Several))));
+            }
             if (directory != Programs.Standard) continue;
             var lots = new (SortedDictionary<string, Price> Now, Dictionary<string, string> Shares, Diagnostics Refused)[modules.Length];
             Parallel.For(0, modules.Length, k => lots[k] = Lot(modules[k]));

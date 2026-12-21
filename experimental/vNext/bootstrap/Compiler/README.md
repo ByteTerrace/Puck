@@ -143,6 +143,10 @@ The source limit is 1,048,576 UTF-16 units. A compile reports at most
   ordered relations are both false for NaN.
 - **Constants.** Restrict [constant folding](Lower/WorkedOut.cs) to
   simulation calls. Node code can query the processor.
+- **Several cores.** [Split](Lower/Split.cs) runs before inlining, so the
+  function of a range is inlined, priced and kept like any other. A pass that
+  follows it may not assume that a `stack` buffer is untouched by a call that
+  does not get its address: the context hands addresses on.
 - **Addresses.** Fold narrower arithmetic into a 64-bit address only
   when it cannot wrap. Views may overlap. Preserve [load order](X64/Joins.cs)
   and the width of each read, but for the vector lanes that

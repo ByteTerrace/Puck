@@ -292,6 +292,9 @@ public static class Printer {
                     sb.Append(" -> (").Append(string.Join(", ", c.Results.Select(r => r.Type))).Append(')');
                 }
                 break;
+            case Split s:
+                sb.Append(s.Result).Append(" = split @").Append(s.Body).Append(", ").Append(s.Context).Append(", ").Append(s.Count).Append(", ").Append(s.Grain);
+                break;
             case If i:
                 if (i.Results.Count > 0) {
                     sb.Append(Names(i.Results)).Append(" = ");
