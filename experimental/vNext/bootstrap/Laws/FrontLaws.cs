@@ -447,7 +447,37 @@ public static partial class FrontLaws {
         return (text, c, rounds);
     }
 
+    /// <summary>What a pass proves about numbers that it reads twice with <c>latest</c>, and the code that refuses the others.</summary>
+    static readonly (string? Code, string Body)[] SnapshotReads = [
+        (null, "return u32(latest(span.high) - latest(span.low))"),
+        (null, "return u32(latest(spans[i].high) - latest(spans[i].low))"),
+        (null, "if let s = latest(some) { return u32(s.high - s.low) } return 0"),
+        (null, "return u32(latest(box.to.x) - latest(box.from.x))"),
+        (null, "if latest(at) < 8 { return table[latest(at)] } return 0"),
+        (null, "if latest(at) < 7 { return table[latest(at) + 1] } return 0"),
+        (null, "if latest(span.low) <= latest(spans[i].low) { return u32(latest(spans[i].low) - latest(span.low)) } return 0"),
+        ("R001", "return u32(latest(span.low) - latest(span.high))"),
+        ("R001", "return u32(latest(spans[0].high) - latest(spans[1].low))"),
+        ("R001", "return u32(latest(box.to.x) - latest(box.from.y))"),
+        ("R005", "if latest(at) < 9 { return table[latest(at)] } return 0"),
+        ("R005", "if latest(at) < 8 { return table[latest(other)] } return 0"),
+        ("R005", "if shown(at) < 8 { return table[latest(at)] } return 0"),
+        ("R005", "var k = i if latest(row[k]) < 8 { k += 1 return table[latest(row[k])] } return 0"),
+        ("R001", "return u32(shown(span.high) - shown_before(span.low))"),
+    ];
+
     public static void Refused() {
+        foreach (var (code, body) in SnapshotReads) {
+            var pass = Compile($$"""
+                module Shown
+                struct Span { low: i32 in 0..=100 = 0 high: i32 in 0..=100 = 9 } where low <= high
+                struct Box { from: i32x2 in 0..=9 = (0, 0) to: i32x2 in 0..=9 = (1, 1) } where all(from <= to)
+                state { span: Span = Span() spans: [Span; 4] some: Span? = none box: Box = Box() at: u32 = 3 other: u32 = 3 row: [u32; 4] }
+                const table: [u32; 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+                pass values: compute(2) { kernel(i: element_index) -> u32 { {{body}} } }
+                """);
+            Assert.Equal(code ?? "", string.Join(' ', pass.Diagnostics.Select(d => d.Code).Distinct()), body);
+        }
         const string function = "module M\nfn f(heat: u8, glow: u8, shield: bool) {}\n";
         var omitted = Compile(function + "example { f(heat = 2, shield = true) }");
         Assert.True(omitted.All is [{ Code: "T018", Message.Help: { } add }] && add.Contains("`glow`"), $"Name the missing argument.\n{string.Join('\n', omitted.All)}");

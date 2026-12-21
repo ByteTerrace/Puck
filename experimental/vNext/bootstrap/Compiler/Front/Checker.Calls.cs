@@ -1955,7 +1955,7 @@ public sealed partial class Checker {
         if (exact) {
             read = read with { Source = place, Holds = SnapshotName(place, type) };
             if (read.Holds is { } name) {
-                flow.Know(Whole(name), leaf.Domain);
+                flow.Know(Whole(name), flow.Of(Whole(name)).Meet(leaf.Domain));
                 if (place.MemberOf is var (whole, member) && whole.Type is Ty.Record { Facts.Count: > 0 } r) {
                     // What the struct says of its members holds in the snapshot, too. The members are read here without the facts of the struct.
                     foreach (var fact in r.Facts.Where(f => f.Names.Any(n => n.Of == member))) {
