@@ -134,10 +134,16 @@ static class OneLaneLaws {
         Try("let x: E = .a(S(v)) match x { a(p) { return p } b { return v } }", before: "enum E { a(i32) b }", expect: "");
         Try("g(x = S(v)) return v", before: "fn g(x: i32) { }");
         Try("return S(v)", after: "usual(v: i32 in 0..8) { f(v = S(v)) }\nevery(v: TxN) {\n  f(v = v) == S(v)\n}", expect: "");
+        // The interpreter runs the function called by the shader. Compare the shader itself in PIR.
         Try("return S(v)", "float32", "float32", after: """
             pass p: graphics(screen) {
               vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
-              fragment -> color0 { if A(f(v = 1) < 0) { discard } (1, 0, 0, 1) }
+              fragment -> color0 {
+                let v = f(v = 1)
+                if A(v < 0) { discard }
+                let angle = shade_angle((S(v), 1))
+                (shade_sin(S(v)), shade_cos(S(angle)), pow(S(v), exp(S(v))), smoothstep(0, 1, fract(S(v))))
+              }
               draw 3
             }
             """, expect: "");
@@ -148,7 +154,6 @@ static class OneLaneLaws {
             ("from_raw", "i64", "fixed64"), ("unit_raw", "i64", "unit64"),
             ("isqrt bswap popcount lzcnt tzcnt rotl rotr deposit extract crc32", "u32", "u32"),
             ("mul_wide clmul", "u64", "u128"), ("add_carry sub_borrow", "u64", "u64"),
-            ("shade_sin shade_cos shade_angle fract exp pow smoothstep", "float32", "float32"),
             ("size stack address shown shown_now shown_before draw load store exchange add swap_if claim", "u32", "u32"),
             ("sha256_msg1 sha256_msg2 sha256_rnds2 cpuid", "u32", "u32"),
         }) {
