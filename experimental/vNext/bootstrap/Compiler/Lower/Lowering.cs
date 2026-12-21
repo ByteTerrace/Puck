@@ -424,7 +424,7 @@ public sealed partial class Lowering {
                 at = outside;
                 if (i + 1 < list.Count && MayLeave(list[i])) {
                     var rest = list.Skip(i + 1).ToArray();
-                    var here = Emit(v => new Compare(v, Cmp.Eq, now[left][0], Constant(PType.U32, 0)), "here", PType.Bool);
+                    var here = Emit(v => new Compare(v, Cmp.Eq, now[left][0], Constant(PType.U32, 0)), owner.explaining ? "'here" : "here", PType.Bool);
                     Either(here, Merged(rest), () => Run(rest, 0), () => { });
                     return;
                 }
@@ -524,14 +524,16 @@ public sealed partial class Lowering {
                 var value = values[i];
                 if (value.Type.Kind == Kind.Ptr) continue;
                 var yes = Constant(PType.Bool, 1);
-                bound[i] = Emit(v => new Select(v, yes, value, value), name, value.Type);
+                var label = values.Length == 1 ? name : $"{name}'{i}";
+                bound[i] = Emit(v => new Select(v, yes, value, value), "'why'" + label, value.Type);
             }
             return bound;
         }
 
         void Store(Place p, Value[] values) {
             var all = now.TryGetValue(p.Root, out var known) ? (Value[])known.Clone() : Zeros(p.Root.Type);
-            if (owner.explaining && values.Length == 1 && p.Root is { Kind: VariableKind.Local, Span.Length: > 0 })
+            if (owner.explaining && values.Length == 1 && p.Root is { Kind: VariableKind.Local, Span.Length: > 0 }
+                && p.Root.Span != function.Syntax.Span && !p.Root.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal))
                 values = Named(values, p.Root.Name);
             if (owner.explaining && p.Root.Kind == VariableKind.State) {
                 // A borrowed &state sees the same bytes. Reload so a later read follows this assignment,

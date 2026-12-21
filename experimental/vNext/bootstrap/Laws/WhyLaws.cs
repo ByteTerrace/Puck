@@ -118,7 +118,7 @@ public static class WhyLaws {
         }
         Includes(Ask(Setup(true), "Eclipse.totals[0].scoops", 14, "--dice", "1", "--against", Setup(false)),
             "first difference at tick 14", "scoops = 1", "scoops = 0", "sat(t.scoops + 1)", "sunk = true",
-            "at tick 1 in eject", "sign * 8, -20");
+            "at tick 1 in eject", "sign * 8, -20", "Field.roll returned sunk = true");
     }
 
     public static void Crossing() {

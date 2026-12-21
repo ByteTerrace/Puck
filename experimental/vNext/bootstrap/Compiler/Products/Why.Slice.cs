@@ -44,9 +44,10 @@ internal static partial class Why {
     }
 
     sealed class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick) {
-        sealed class Frame(Source source, string name) {
+        sealed class Frame(Source source, string name, string[] results) {
             public Source Source { get; } = source;
             public string Function { get; } = name;
+            public string Result(int k) => k < results.Length && results[k] != "" ? $"{results[k]} = " : "";
             public readonly Dictionary<string, Cause?> Values = new(StringComparer.Ordinal);
             public readonly Dictionary<string, string> Comparisons = new(StringComparer.Ordinal);
             public Cause? Of(Value v) => Values.GetValueOrDefault(v.Name);
@@ -64,6 +65,7 @@ internal static partial class Why {
         readonly Stack<Scope> scopes = [];
         readonly Stack<Turns> loops = [];
         readonly Dictionary<Module, Dictionary<string, Function>> functions = new(ReferenceEqualityComparer.Instance);
+        readonly Dictionary<(string, string), string[]> members = [];
         Dictionary<string, Function> current = null!;
         Interpreter run = null!;
         string module = "";
@@ -83,8 +85,20 @@ internal static partial class Why {
         }
 
         Frame NewFrame(string name) {
-            var owner = name.IndexOf('.') is > 0 and var dot ? name[..dot] : module;
-            return new(made.Modules[owner].Source!, name);
+            int dot = name.IndexOf('.');
+            var owner = dot > 0 ? name[..dot] : module;
+            var product = made.Modules[owner];
+            if (!members.TryGetValue((owner, name), out var labels)) {
+                var local = name[(dot + 1)..];
+                var result = product.Symbol?.Functions.FirstOrDefault(f => f.Name == local)?.Result;
+                labels = result is Ty.Record r ? [.. Labels(r, "")] : [];
+                members.Add((owner, name), labels);
+            }
+            return new(product.Source!, name, labels);
+
+            static IEnumerable<string> Labels(Ty type, string prefix) => type is Ty.Record record
+                ? record.Members.SelectMany(m => Labels(m.Type, prefix == "" ? m.Name : $"{prefix}.{m.Name}"))
+                : type.Leaves.Select(_ => prefix);
         }
 
         Site At(Instr i) => new(frame.Source, frame.Source.Position(i.Mark.At).Line, frame.Function, i.GetType());
@@ -166,7 +180,7 @@ internal static partial class Why {
                         var numbers = frame.Comparisons.GetValueOrDefault(b.Cond.Name, "");
                         // The compiler tests its own flag after a conditional return, break or continue.
                         // Follow the branch that set that flag without describing it as a second source test.
-                        if (b.Cond.Name.Split('.')[0] == "here") {
+                        if (b.Cond.Name.StartsWith("'here", StringComparison.Ordinal)) {
                             guard = Join(frame.Of(b.Cond), guard);
                             break;
                         }
@@ -204,11 +218,12 @@ internal static partial class Why {
                 case Pir.Call or If or Loop: {
                     if (i is Loop) loops.Pop();
                     var scope = scopes.Pop();
+                    var callee = frame;
                     (frame, guard) = (scope.Frame, scope.Guard);
                     if (i is Pir.Call call) {
                         for (var k = 0; k < call.Results.Count; k++) {
                             var result = call.Results[k];
-                            frame.Values[result.Name] = Note(i, $"{call.Callee} returned {Show(result.Type, Get(result))}", scope.Outputs[k]);
+                            frame.Values[result.Name] = Note(i, $"{call.Callee} returned {callee.Result(k)}{Show(result.Type, Get(result))}", scope.Outputs[k]);
                         }
                     } else frame.Bind(i is If b ? b.Results : ((Loop)i).Results, scope.Outputs);
                     break;
@@ -230,8 +245,11 @@ internal static partial class Why {
                     frame.Values[s.Result.Name] = null;
                     break;
                 }
-                case Select s when s.A == s.B:
-                    frame.Values[s.Result.Name] = Note(i, $"= {Show(s.Result.Type, Get(s.Result))}", frame.Of(s.A), guard);
+                case Select s when s.Result.Name.StartsWith("'why'", StringComparison.Ordinal):
+                    const string prefix = "'why'return'";
+                    var member = s.Result.Name.StartsWith(prefix, StringComparison.Ordinal)
+                        ? frame.Result(int.Parse(s.Result.Name[prefix.Length..].Split('.')[0], System.Globalization.CultureInfo.InvariantCulture)) : "";
+                    frame.Values[s.Result.Name] = Note(i, $"{(member == "" ? "= " : member)}{Show(s.Result.Type, Get(s.Result))}", frame.Of(s.A), guard);
                     break;
                 case Select s:
                     frame.Values[s.Result.Name] = Join(frame.Of(s.Cond), frame.Of(Get(s.Cond)[0].IsZero ? s.B : s.A));
