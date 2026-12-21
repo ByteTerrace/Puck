@@ -865,13 +865,15 @@ public sealed partial class Checker {
                 return Least(s, name == "min" ? Arith.Min : Arith.Max, a, b, first, args[1].Value);
             }
             case "raw" or "from_raw" or "unit_raw": {
-                var to = name == "raw" ? Ty.I64 : name == "unit_raw" ? Ty.Unit64 : Ty.Fixed64;
+                // A reading of bits, lane by lane as every conversion (spec/arithmetic.md): `fixed64x2` gives `i64x2`, and back.
                 var a = Unwrapped(() => Bind(first, name == "raw" ? Ty.Fixed64 : Ty.I64));
                 if (a.Type.IsUnknown) return a;
-                if (name == "raw" ? a.Type != Ty.Fixed64 && a.Type != Ty.Unit64 : a.Type != Ty.I64)
-                    return Bad("T001", first.Span, new($"`{name}` expects `{(name == "raw" ? "fixed64` or `unit64" : "i64")}`, but found `{a.Type}`"), Stand(first.Span, "0"));
-                BigInteger Clip(BigInteger x) => to == Ty.Fixed64 ? BigInteger.Max(-long.MaxValue, x) : x;
-                return a is Literal ? Constant(to, Clip(a.Range.Low)) :
+                if (a.Type.Pir is not { } t || (name == "raw" ? t.Kind is not (Kind.Fixed64 or Kind.Unit64) : t.Kind != Kind.I64))
+                    return Bad("T001", first.Span, new($"`{name}` expects `{(name == "raw" ? "fixed64` or `unit64" : "i64")}` or lanes of it, but found `{a.Type}`"), Stand(first.Span, "0"));
+                var kind = name == "raw" ? Kind.I64 : name == "unit_raw" ? Kind.Unit64 : Kind.Fixed64;
+                var to = new Ty.Plain(t.IsVector ? PType.Vec(kind, t.Lanes) : PType.Of(kind));
+                BigInteger Clip(BigInteger x) => kind == Kind.Fixed64 ? BigInteger.Max(-long.MaxValue, x) : x;
+                return a is Literal && !t.IsVector ? Constant(to, Clip(a.Range.Low)) :
                     new Cast(to, ConvertOp.Raw, a) { Range = a.Range.Through(Clip, a.Range.ExcludesZero) };
             }
             case "unit_vector": {

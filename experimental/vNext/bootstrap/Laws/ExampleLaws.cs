@@ -108,11 +108,39 @@ public static class ExampleLaws {
         }
         """;
 
+    /// <summary>What the pages say of `wrap` and `sat`, of long decimals stored as they stand, and of `raw` over lanes, with values at the ends.</summary>
+    const string Pages = """
+        raw module Pages
+        const tiny: fixed64 = 0.0000152587890625
+        fn small(v: fixed64) -> fixed64 { return v }
+        fn stored() -> fixed64 { let v: fixed64 = 0.0000152587890625 return v }
+        fn wrapped(y: i32) -> i8 { return wrap(i8(y) * 3) }
+        fn deep(y: i32) -> i8 { return wrap(i8(y * 3)) }
+        fn turned(x: i8) -> i8 { return wrap(abs(x)) }
+        fn held(x: i8) -> i8 { return sat(abs(x)) }
+        fn narrowed(y: i32) -> i8 { return sat(i8(y)) }
+        fn rounded(q: fixed64) -> i8 { return sat(round(q)) }
+        fn negated(x: i8) -> i8 { return wrap(-x) }
+        fn lanes_raw(v: fixed64x2) -> i64x2 { return raw(v) }
+        fn back(v: i64x2) -> fixed64x2 { return from_raw(v) }
+        fn units(v: i64x3) -> unit64x3 { return unit_raw(v) }
+        example {
+          raw(tiny) == 1 and raw(stored()) == 1 and raw(small(v = 0.0000152587890625)) == 1
+          wrapped(y = 300) == -124 and deep(y = 100) == 44
+          turned(x = -128) == -128 and held(x = -128) == 127
+          narrowed(y = 300) == 127 and rounded(q = 1000.5) == 127 and negated(x = -128) == -128
+          all(lanes_raw(v = (1.5, -2)) == (98304, -131072))
+          all(back(v = (65536, -32768)) == (1, -0.5))
+          all(raw(units(v = (1, 2, 3))) == (1, 2, 3))
+        }
+        """;
+
     public static void Hold() {
         Assert.Equal("F.puck:5 (2 == 3) F.puck:5 (2 == 3)", string.Join(' ', Run([new Source("F.puck", "module F\nfn f(x: u32) -> u32 { return x }\nexample {\n  f(x = 1) == 1\n  f(x = 2) == 3\n}\n")], out _, [])), "failing example must be reported by both interpreter and native code");
         Assert.Equal("", string.Join(' ', Run([new Source("Once.puck", Once)], out _, [])), "effectful argument must be evaluated once");
         Assert.Equal("", string.Join(' ', Run([new Source("Kept.puck", Kept)], out _, [])), "a call whose value folds to a number must still run");
         Assert.Equal("", string.Join(' ', Run([new Source("Meets.puck", Meets)], out _, [])), "an exact result must meet its type in one way: single numbers, lanes, `if`, built-ins and functions");
+        Assert.Equal("", string.Join(' ', Run([new Source("Pages.puck", Pages)], out _, [])), "the pages and the code must say the same of `wrap`, `sat`, long decimals and `raw`");
         string[] system = [.. Directory.GetFiles(Path.Combine(Paths.Root, "src", "stub"), "*.puck"), $"src/stub/{(OperatingSystem.IsWindows() ? "win" : "linux")}", "src/stub/test-root", "src/std"];
         var (count, spread) = (0, 0);
         // Once as written, and once with something run before every part, as lowering may put it there: a proof must not hang on that.
