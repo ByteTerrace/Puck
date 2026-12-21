@@ -50,6 +50,41 @@ and `none` and redraws their shares, printed beside the price. The usual
 estimate takes a question's more frequent way, charges its other share as wrong
 guesses of 23 cycles, and adds that share of what the other way costs.
 
+Each world's calls of standard functions are recorded in `spec/records/<world>.txt`,
+in parts that each say how they were made. The interpreter runs the world's own
+`begin` and ticks from genesis, its arena and environments laid out as the node
+lays them. The laws' NodeHost runs the native node on a build that notes each
+call of a standard function: the inliner keeps those calls, and each body writes
+its arguments into a ring that the host reserved. Both compile a standard
+function's callers as the recording build does, keeping its calls, so that its
+questions stay in its own body at their source positions.
+
+A part keeps, over 600 ticks, each function's calls and its 32 most common
+argument tuples counted exactly, then 32 drawn from the rest by their counts, each
+standing for its share of them. A view is kept by its length, a reference by what
+the function reads through it, and the interpreter also says of a view of whole
+numbers whether it came in order and how many low bits its values differ in. The
+run itself counts how often each question of a function's own code was asked and
+held and how each loop turned, every one listed, asked or not.
+
+The law `usual/records` names a record whose world's plan has changed. It holds
+each block to the calls: run through the block's copy, they and the block's cases
+must ask each question in shares within 0.2 and cost within a quarter. It runs
+every recorded function again from its record and names each one whose replay
+parts from the run: a question one asks and the other never does, a share 0.2
+apart, or a loop's turns a quarter apart. One command refreshes every record:
+
+```text
+dotnet run --project bootstrap/Laws -c Release --no-build -- --record
+```
+
+Beside each exported function that a record shows a world calling, `puckc prices`
+adds a line `... by the worlds`: the recorded calls, run through the function as
+its module compiles it alone, give its shares. A record also names the arguments
+that every call site writes as a constant; the line then gives the price with them
+written in as well, as each caller's copy has them, weighed by the calls. A line
+whose replay parts from the run is withdrawn, and the board says why.
+
 `puckc prices` compares usual times with [prices.txt](prices.txt) and
 lists changes to the longest alone separately. Only the landing updates
 the file with `puckc prices --keep`. See [best.txt](best.txt) for comparisons.

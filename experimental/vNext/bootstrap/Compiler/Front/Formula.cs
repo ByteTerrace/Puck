@@ -45,18 +45,21 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
         new(Form.Number, n.IsZero ? new(1, 1) : Step.Of(BigInteger.Abs(n), d), Range.Exactly(n.Sign));
 
     public static Formula Stored(Expr e) {
-        var scale = Fixed.Scale(e.Type.Pir!.Kind);
+        var scale = ScaleOf(e.Type.Pir!);
         if (e is Literal l) {
-            var lane = e.Type.Pir.Element;
+            var lane = e.Type.Pir!.Element;
             return Pack([.. l.Lanes.Select(x => Number(Literals.Value(lane, x), scale))]);
         }
         // A converted integer that cannot saturate counts whole numbers, so that `fixed64(n) / 32768` needs no rounding.
         // Wider ones stay: before a guard narrows them they may span their type and exceed formula precision.
         // What lowering runs first stays with the leaf, and the proof reads through it.
-        if (Checker.Unled(e) is Cast { Op: ConvertOp.Convert, A: { Type.Pir: { IsInt: true, Width: <= 32 } } n } && Times(n.Range, scale).Within(Range.Of(e.Type.Pir.Element))) return Whole(Led(e, n));
+        if (Checker.Unled(e) is Cast { Op: ConvertOp.Convert, A: { Type.Pir: { IsInt: true, Width: <= 32 } } n } && Times(n.Range, scale).Within(Range.Of(e.Type.Pir!.Element))) return Whole(Led(e, n));
         return new(Form.Read, new(1, scale), e.Range, e);
     }
     public static Formula Of(Expr e) => e.Exact ?? Stored(e);
+
+    /// <summary>Raw steps of one whole: 2^16 or 2^62 for fixed-point numbers, 1 for an integer, which `all(v <= n)` hands over as it is.</summary>
+    internal static BigInteger ScaleOf(PType t) => t.IsFixed ? Fixed.Scale(t.Kind) : 1;
 
     /// <summary>Puts <paramref name="inner"/> behind the statements that run before <paramref name="e"/>.</summary>
     static Expr Led(Expr e, Expr inner) => e is Sequence q ? q with { Then = Led(q.Then, inner), Range = inner.Range, Exact = null } : inner;
@@ -445,7 +448,7 @@ public sealed partial class Checker {
             // Narrow either a named variable or an absolute/signed difference of two matching values.
             if (Named(name) is null && !((name is Apply { Op: UnaryOp.Abs, A: var of } ? of : name) is Operate { Op: Arith.Sub, A: var x, B: var y } && x.Type == name.Type && y.Type == name.Type)) return;
             var f = Formula.Of(other);
-            var step = f.To(whole is null ? Fixed.Scale(name.Type.Pir!.Kind) : 1);
+            var step = f.To(whole is null ? Formula.ScaleOf(name.Type.Pir!) : 1);
             if (f.Bounds.IsEmpty) {
                 Refine(name, Range.Nothing);
                 return;

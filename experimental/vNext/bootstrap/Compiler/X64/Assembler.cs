@@ -140,6 +140,10 @@ public sealed class Assembler {
     void Direct(int reg, int rm) => Byte(0xC0 | (reg & 7) << 3 | (rm & 7));
 
     /// <summary>Encodes ModRM, optional SIB, and displacement; <paramref name="trailing"/> is the byte size of any following immediate.</summary>
+    /// <summary><paramref name="m"/> with base and index swapped when that drops a displacement: rbp or r13 as a base needs one, and on Zen 2
+    /// an address of three parts costs an <c>lea</c> 2 cycles where one of two costs 1.</summary>
+    static Mem Plain(Mem m) => m is { Symbol: null, Disp: 0, Scale: 1, Index: { } i } && ((int)m.Base & 7) == 5 && ((int)i & 7) != 5 ? m with { Base = i, Index = m.Base } : m;
+
     void Address(int reg, Mem m, int trailing = 0) {
         reg = (reg & 7) << 3;
         if (m.Symbol is { } s) {
@@ -183,6 +187,7 @@ public sealed class Assembler {
     }
 
     void Op(int prefix, bool w, int escape, int opcode, int reg, Mem m, int trailing = 0, bool force = false) {
+        m = Plain(m);
         if (Wide && OnVectors(escape, opcode)) {
             Vex(prefix, w, escape, opcode, reg, First(escape, opcode, reg), m, trailing: trailing);
             return;
@@ -207,12 +212,21 @@ public sealed class Assembler {
 
     public void Move(Gpr d, Gpr s) {
         if (d != s) {
-            Op(0, true, 0, 0x8B, (int)d, s);
+            Kept(d, () => Op(0, true, 0, 0x8B, (int)d, s));
         }
     }
 
     /// <summary>Copies the low 32 bits of <paramref name="s"/> into <paramref name="d"/>, zero-extending to 64 bits.</summary>
-    public void Move32(Gpr d, Gpr s) => Op(0, false, 0, 0x8B, (int)d, s);
+    public void Move32(Gpr d, Gpr s) => Kept(d, () => Op(0, false, 0, 0x8B, (int)d, s));
+
+    /// <summary>Emits a <c>mov</c>, which sets no flags: what <see cref="left"/> says of another register still holds after it.</summary>
+    void Kept(Gpr d, Action move) {
+        var kept = left.Until == code.Count && left.Of != d;
+        move();
+        if (kept) {
+            left = left with { Until = code.Count };
+        }
+    }
 
     /// <summary>Loads <paramref name="v"/> without changing flags, preferring zero- or sign-extended 32-bit immediates when possible.</summary>
     public void Move(Gpr d, ulong v) {
@@ -576,6 +590,7 @@ public sealed class Assembler {
     }
 
     void Vex(int prefix, bool w, int escape, int opcode, int reg, int first, Mem m, bool whole = false, int trailing = 0) {
+        m = Plain(m);
         Vex(prefix, w, escape, opcode, reg, first, (int)(m.Index ?? 0), m.Symbol is null ? (int)m.Base : 0, whole);
         Address(reg, m, trailing);
     }
@@ -587,8 +602,9 @@ public sealed class Assembler {
         _ => false,
     };
 
-    /// <summary>Returns the source register before inversion for VEX.vvvv, using zero when the field is reserved.</summary>
-    static int First(int escape, int opcode, int reg) => (escape, opcode) is (1, 0x10 or 0x11 or 0x28 or 0x29 or >= 0x2C and <= 0x2F or 0x5B or 0x6E or 0x6F or 0x70 or 0x7E or 0x7F or 0xD6) or (0x3A, >= 0x14 and <= 0x17) ? 0 : reg;
+    /// <summary>Returns the source register before inversion for VEX.vvvv, using zero when the field is reserved (as for <c>vptest</c>, whose
+    /// vvvv must be 1111b or it raises #UD).</summary>
+    static int First(int escape, int opcode, int reg) => (escape, opcode) is (1, 0x10 or 0x11 or 0x28 or 0x29 or >= 0x2C and <= 0x2F or 0x5B or 0x6E or 0x6F or 0x70 or 0x7E or 0x7F or 0xD6) or (0x3A, >= 0x14 and <= 0x17) or (0x38, 0x17) ? 0 : reg;
 
     /// <summary>Encodes a 256-bit VEX <c>0F xx</c> or <c>0F 38 xx</c> (when <paramref name="opcode"/> &gt; <c>0xFF</c>) instruction.</summary>
     public void Whole(int opcode, Xmm d, Xmm x, Xmm y) => Vex(0x66, false, opcode > 0xFF ? 0x38 : 1, opcode & 0xFF, (int)d, (int)x, (Gpr)y, true);

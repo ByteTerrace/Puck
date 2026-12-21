@@ -32,7 +32,11 @@ public sealed class Inliner {
     readonly HashSet<string> kept;
     readonly Dictionary<string, (Function Function, int Size, bool Leaf)> made = new(StringComparer.Ordinal);
 
+    readonly string module;
+    Func<string, bool>? keep;
+
     Inliner(Module m, IEnumerable<string> roots) {
+        module = m.Name;
         functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         kept = [.. roots];
         foreach (var i in m.Functions.SelectMany(f => Rewrite.All(f.Body))) {
@@ -45,9 +49,11 @@ public sealed class Inliner {
     }
 
     /// <summary>Returns the module reachable from <paramref name="roots"/> after inlining eligible calls and verifying the result.</summary>
-    public static Module Run(Module m, IReadOnlyList<string> roots) {
+    /// <param name="keep">Functions, as <c>Module.name</c> without a generic's version, whose calls stay calls: a record's run and its replay keep each
+    /// call of a standard function, so that its questions stay in its own body.</param>
+    public static Module Run(Module m, IReadOnlyList<string> roots, Func<string, bool>? keep = null) {
         m = Reached(m, roots);
-        var inliner = new Inliner(m, roots);
+        var inliner = new Inliner(m, roots) { keep = keep };
         var done = Reached(m with { Functions = m.Functions.Select(f => inliner.Make(f.Name).Function).ToArray() }, roots);
         Verifier.Verify(done);
         return done;
@@ -106,6 +112,10 @@ public sealed class Inliner {
     bool Goes(string callee, int caller, bool innermost, bool thin) {
         if (!functions.TryGetValue(callee, out var f) || Rewrite.All(f.Body).Any(i => i is Pir.Stack)) {
             return false;  // Skip imports and callees with stack buffers so caller frames do not extend buffer lifetimes.
+        }
+        var named = (callee.Contains('.') ? callee : module + "." + callee).Split('\'')[0];
+        if ((CallRecords.Recorded?.Records(module, callee) == true || keep?.Invoke(named) == true) && CallRecords.Recording.Keepable(f)) {
+            return false;  // A recording build keeps each call of a recorded function, so that its one body notes them all.
         }
         var (_, size, leaf) = Make(callee);
         if (InParts(f)) {

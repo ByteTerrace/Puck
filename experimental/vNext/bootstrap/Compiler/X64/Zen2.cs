@@ -7,6 +7,8 @@ public enum Uses {
     CarryIn = 2048, CarryOut = 4096, FlagsIn = 8192, FlagsOut = 16384, RegVector = 32768, RmVector = 65536, Vectors = RegVector | RmVector,
     /// <summary>High half of a widening product (<c>rdx</c>/<c>reg</c>) is ready one cycle after the low half.</summary>
     Later = 131072,
+    /// <summary>Writes <c>rcx</c> and <c>rbx</c> without naming them (<c>cpuid</c>).</summary>
+    CxOut = 262144, BxOut = 524288,
     Sets = CarryOut | FlagsOut, Changes = RmIn | RmOut | Sets,
 }
 
@@ -15,6 +17,8 @@ public readonly record struct Timing(int Latency, int Places, Uses Uses, int Hol
 
 /// <summary>Decoded emitted x86-64 instruction (Intel SDM Vol. 2, "Instruction Format").</summary>
 public readonly record struct Instruction(int At, int Next, int Map, int Opcode, int Prefix, bool Wide, int Reg, int First, int Rm, bool Memory, int Base, int Index, int Scale, long Disp, long Immediate, int Size) {
+    /// <summary>Encoded with a VEX prefix: its first source is <see cref="First"/>, from VEX.vvvv, and an operation does not read its destination.</summary>
+    public bool Vex { get; init; }
     /// <summary>3-bit ModR/M opcode extension (<c>reg</c> bits 2..0).</summary>
     public int Extension => Reg & 7;
     public bool IsJump => (Map, Opcode) is (0, 0xE9 or 0xEB or >= 0x70 and < 0x80) or (1, >= 0x80 and < 0x90);
@@ -26,7 +30,7 @@ public readonly record struct Instruction(int At, int Next, int Map, int Opcode,
     public int Target => Next + (int)Immediate;
 
     public static Instruction Read(ReadOnlySpan<byte> code, int at) {
-        var (p, prefix, wide, whole, map, r, x, b, first) = (at, 0, false, false, 0, 0, 0, 0, 0);
+        var (p, prefix, wide, whole, map, r, x, b, first, vex) = (at, 0, false, false, 0, 0, 0, 0, 0, false);
         while (code[p] is 0x66 or 0xF2 or 0xF3 or 0xF0) {
             prefix = code[p++];
         }
@@ -37,7 +41,7 @@ public readonly record struct Instruction(int At, int Next, int Map, int Opcode,
             var (one, two) = (~code[p + 1], code[p + 2]);
             (r, x, b, map) = (one >> 4 & 8, one >> 3 & 8, one >> 2 & 8, code[p + 1] & 31);
             (wide, whole, first, prefix) = (two >= 0x80, (two & 4) != 0, ~two >> 3 & 15, (two & 3) switch { 0 => 0, 1 => 0x66, 2 => 0xF3, _ => 0xF2 });
-            p += 3;
+            (p, vex) = (p + 3, true);
         } else {
             if ((code[p] & 0xF0) == 0x40) {
                 int rex = code[p++];
@@ -70,8 +74,9 @@ public readonly record struct Instruction(int At, int Next, int Map, int Opcode,
             }
         }
         var bytes = (map, opcode) switch {
+            // Of the 0xF6 and 0xF7 group only /0 and /1 (test) take an immediate; not, neg, mul, imul, div and idiv take none.
+            (0, 0xF6 or 0xF7) when (reg & 7) >= 2 => 0,
             (0, 0x80 or 0x83 or 0x6B or 0xC1 or 0xEB or >= 0x70 and < 0x80) or (0, 0xF6) => 1,
-            (0, 0xF7) when (reg & 7) != 0 => 0,
             (0, 0x81 or 0x69 or 0xC7 or 0xF7 or 0xE8 or 0xE9) or (1, >= 0x80 and < 0x90) => 4,
             (0, >= 0xB8 and < 0xC0) => wide ? 8 : 4,
             (1, 0x70 or 0x72 or 0x73 or 0xC6 or 0xBA or 0xA4 or 0xAC) or (3, _) => 1,
@@ -81,8 +86,8 @@ public readonly record struct Instruction(int At, int Next, int Map, int Opcode,
         p += bytes;
         var vector = map == 1 && opcode is 0x10 or 0x11 or 0x28 or 0x29 or 0x6F or 0x7F;
         var size = whole ? 32 : vector && prefix != 0xF3 ? 16 : (map, opcode) is (0, 0x80 or 0x84 or 0x88 or 0xF6) or (1, 0xB6 or 0xBE) ? 1 : prefix == 0x66 && map == 0 || (map, opcode) is (1, 0xB7 or 0xBF) ? 2
-            : wide || (map, opcode) is (0, 0xFF or >= 0x50 and < 0x60) ? 8 : 4;
-        return new(at, p, map, opcode, prefix, wide, reg, first, rm, memory, relative ? -1 : rm, index, scale, relative ? p + disp : disp, immediate, size);
+            : (map, opcode) == (0, 0x63) ? 4 : wide || (map, opcode) is (0, 0xFF or >= 0x50 and < 0x60) ? 8 : 4;  // movsxd loads 4 bytes, whatever REX.W.
+        return new(at, p, map, opcode, prefix, wide, reg, first, rm, memory, relative ? -1 : rm, index, scale, relative ? p + disp : disp, immediate, size) { Vex = vex };
     }
 }
 
@@ -98,7 +103,20 @@ public sealed class Zen2 {
     const Uses Into = Uses.RmIn | Uses.RegOut, Both = Into | Uses.RegIn, Set = Uses.Sets, Packs = Both | Uses.Vectors;
 
     /// <summary>Returns Zen 2 timing for <paramref name="i"/>; throws if the opcode has no row.</summary>
-    public static Timing Of(in Instruction i) => (i.Map, i.Opcode) switch {
+    /// <summary>
+    /// The timing of <paramref name="i"/>. A VEX operation on vectors reads its first source from VEX.vvvv and not its destination, except the
+    /// forms whose vvvv the ISA reserves (moves, broadcasts and extracts), which name no first source.
+    /// </summary>
+    public static Timing Of(in Instruction i) {
+        var t = Listed(i);
+        return i.Vex && t.Uses.HasFlag(Uses.RegIn) && t.Uses.HasFlag(Uses.RegVector) && !Reserved(i.Map, i.Opcode) ? t with { Uses = t.Uses & ~Uses.RegIn | Uses.FirstIn } : t;
+    }
+
+    /// <summary>VEX forms whose vvvv field must be 1111 (Intel SDM vol. 2): they have no first source.</summary>
+    public static bool Reserved(int map, int opcode) =>
+        (map, opcode) is (1, 0x10 or 0x11 or 0x28 or 0x29 or >= 0x2C and <= 0x2F or 0x5B or 0x6E or 0x6F or 0x70 or 0x7E or 0x7F or 0xD6) or (3, >= 0x14 and <= 0x17);
+
+    static Timing Listed(in Instruction i) => (i.Map, i.Opcode) switch {
         (0, 0x33) when !i.Memory && i.Reg == i.Rm => new(1, Alu, Uses.RegOut | Set),
         (0, < 0x40) => Whole(i.Opcode >> 3, (i.Opcode & 2) != 0 ? Both : Uses.RegIn | Uses.RmIn | Uses.RmOut),
         (0, 0x80 or 0x81 or 0x83) => Whole(i.Extension, Uses.RmIn | Uses.RmOut),
@@ -131,7 +149,7 @@ public sealed class Zen2 {
         (0, >= 0x70 and < 0x80) or (1, >= 0x80 and < 0x90) => new(1, Jumps, Condition(i.Opcode)),
         (0, 0x90 or 0xCC) or (1, 0x1F or 0xB9) => new(0, 0, Uses.None),
         (1, 0x01) => new(40, Alu, Uses.CxIn | Uses.AxOut | Uses.DxOut, 40),
-        (1, 0xA2) => new(126, Alu, Uses.AxIn | Uses.CxIn | Uses.AxOut | Uses.DxOut, 126),
+        (1, 0xA2) => new(126, Alu, Uses.AxIn | Uses.CxIn | Uses.AxOut | Uses.BxOut | Uses.CxOut | Uses.DxOut, 126),
         (1, 0xAE) => new(8, F01, Uses.None, 8),
         (1, 0xA4 or 0xAC) => new(3, Two, Uses.RegIn | Uses.Changes, 3, 10),
         (1, 0xAF) => new(3, One, Both | Set),
@@ -154,7 +172,8 @@ public sealed class Zen2 {
         (1, 0x2C or 0x2D) => new(6, F3, Into | Uses.RmVector, 1, 2),
         (1, 0x2E) => new(5, F01, Uses.RegIn | Uses.RmIn | Uses.Vectors | Set, 1, 2),
         (1, 0x51) => i.Prefix == 0xF2 ? new(20, Roots, Packs, 9) : new(14, Roots, Packs, 6),
-        (1, 0x57 or 0xEF) when i.Reg == i.Rm && !i.Memory => new(0, 0, Uses.RegOut | Uses.RegVector),
+        // A zero idiom xors a register with itself: the two sources are reg and rm in the legacy form, vvvv and rm in the VEX form.
+        (1, 0x57 or 0xEF) when (i.Vex ? i.First == i.Rm : i.Reg == i.Rm) && !i.Memory => new(0, 0, Uses.RegOut | Uses.RegVector),
         (1, 0x58 or 0x5C) => new(3, F23, Packs),
         (1, 0x59) => new(3, F01, Packs),
         (1, 0x5D or 0x5F) => new(1, F01, Packs),
@@ -177,7 +196,7 @@ public sealed class Zen2 {
         (2, 0x40) => new(4, F0, Packs, 2),
         (2, 0x38 or 0x3A or 0x3B or 0x3C or 0x3E or 0x3F or 0x39 or 0x3D) => new(1, F013, Packs),
         (2, 0x59) => new(1, F2, Into | Uses.Vectors),
-        (2, 0xCB) => new(4, F01, Packs, 4),
+        (2, 0xCB) => new(4, F01, Packs | Uses.FirstIn, 4),  // sha256rnds2 also reads xmm0: First is 0 without VEX.
         (2, 0xCC) => new(2, F01, Packs, 1, 2),
         (2, 0xCD) => new(3, F01, Packs, 4, 4),
         (3, 0x00) => new(6, F12, Into | Uses.Vectors, 2, 2),
@@ -403,6 +422,8 @@ public sealed class Zen2 {
         Out(Uses.RmOut, rm, done, i.Memory);
         Out(Uses.AxOut, 0, done);
         Out(Uses.DxOut, 2, whole);
+        Out(Uses.CxOut, 1, done);
+        Out(Uses.BxOut, 3, done);
         Out(Uses.CarryOut, Carry, done);
         Out(Uses.FlagsOut, Flags, done);
         Known.Run(i, uses);

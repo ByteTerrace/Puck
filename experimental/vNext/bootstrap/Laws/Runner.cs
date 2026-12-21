@@ -19,7 +19,10 @@ public static class Runner {
         new("front/decimals", DecimalLaws.Kept),
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),
         new("abi/calls", AbiLaws.Calls),
+        new("x86/faults", X64Faults.Faults),
         new("x86/pure", PureLaws.Emission),
+        new("x86/lengths", DecodeLaws.Lengths),
+        new("x86/model", ModelLaws.Model),
         new("build/callee-edits", EditLaws.Callees, Within: 180),
         new("x86/programs", X64Programs.Programs, seed => X64Programs.Differ(40, seed), Within: 180),
         new("x86/forms", X64Forms.Forms, seed => X64Forms.Run(seed, 2), Within: 180),
@@ -35,6 +38,7 @@ public static class Runner {
             .. Quick,
             new("front/refused", FrontLaws.Refused),
             new("front/examples", ExampleLaws.Hold),
+            new("usual/records", CallRecordLaws.Hold, Within: 180),
             new("stub/copies-record", StubLaws.CopiesRecord),
             new("stub/way-back", StubLaws.WayBack),
             new("stub/record-every-byte", StubLaws.RecordEveryByte, Within: 180),
@@ -67,6 +71,10 @@ public static class Runner {
         try {
             if (args is ["--keep"]) {
                 AcceptedLaws.Keep();
+                return 0;
+            }
+            if (args is ["--record"]) {
+                CallRecordLaws.Record();
                 return 0;
             }
             _ = Scratch.Run;
