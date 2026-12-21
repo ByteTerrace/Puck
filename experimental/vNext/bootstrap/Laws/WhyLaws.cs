@@ -139,6 +139,24 @@ public static class WhyLaws {
             "Meadow.gone = 1", "answer from east.enter", "asked at tick 134", "received at tick 136");
     }
 
+    public static void Decision() {
+        var meadow = Path.Combine(Paths.Root, "worlds", "meadow");
+        var east = new Identity(default, default, "east", new string('1', 32));
+        var west = east with { Family = "west" };
+        // The optional question begins with a tag. A Sheep has two fixed64s and then its mark.
+        var question = new byte[32];
+        question[0] = 1;
+        question[8 + 2 * sizeof(long)] = 7;
+        var input = TickInput.Empty(1) with {
+            Joins = new[] { new Joined(0, 0, west.World, 3) },
+            Questions = new[] { new Question(0, 0, 134, question) },
+        };
+        var tape = Path.Combine(Scratch.Fresh("why"), "east.inputs");
+        File.WriteAllBytes(tape, new Recording(east, new[] { input }).Encode());
+        Includes(Ask(meadow, "Meadow.flock[0].mark", 1, "--recording", tape, "--deeper"),
+            "Meadow.flock[0].mark = 7", "own.flock[i] = sheep", $"question from world {west.World}", "at tick 134, decided at tick 1");
+    }
+
     public static void Save() {
         var game = World("""
             module Door
