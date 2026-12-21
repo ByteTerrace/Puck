@@ -22,8 +22,9 @@ public sealed partial class Checker {
             }, Stand(s.Span, "u32"));
             return Ty.Unknown;
         }
-        Ty Plain(Syntax type) {
+        Ty Plain(Syntax type, bool gives = false) {
             var made = type.Kind == SyntaxKind.BehaviourType ? NotHere(type) : Type(type);
+            if (made is Ty.Record { InPlace: true, HoldsView: false, Asks: false } && !gives) return Ty.View.Of(made);  // Read where it lies.
             if (made is not (Ty.View or Ty.Ref or Ty.Owner or Ty.Table or Ty.Behaviour) && !made.HoldsView && !made.InPlace) return made;
             Error("T045", type.Span, new($"A behaviour cannot take or give `{made}`") {
                 Note = "Its parameters and result are values: numbers, vectors, enums and structs without views or arrays.",
@@ -31,8 +32,8 @@ public sealed partial class Checker {
             }, Stand(type.Span, "u32"));
             return Ty.Unknown;
         }
-        var takes = (s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Where(p => p.Nodes.Count > 0 && NameOf(p, 0) is not null).Select(p => (NameOf(p, 0)!, Plain(p.Nodes[^1]))).ToArray();
-        var made = new Ty.Behaviour(takes, ResultNode(s) is { } r ? Plain(r) : Ty.None);
+        var takes = (s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Where(p => p.Nodes.Count > 0 && NameOf(p, 0) is not null).Select(p => (NameOf(p, 0)!, Plain(p.Nodes[^1], false))).ToArray();
+        var made = new Ty.Behaviour(takes, ResultNode(s) is { } r ? Plain(r, true) : Ty.None);
         foreach (var type in made.Takes.Select(t => t.Type).Append(made.Gives)) {
             Touch(type, s.Span, f);
         }

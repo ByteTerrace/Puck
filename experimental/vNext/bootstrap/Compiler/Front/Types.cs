@@ -88,7 +88,11 @@ public abstract record Ty {
     public sealed record View(Ty Element, bool Writes, uint? Count = null) : Ty {
         /// <summary>Maximum view size in bytes. Length fits the <c>2^32 - 1</c> iteration limit for <c>length(view)</c>, and adding two lengths fits <c>u64</c>.</summary>
         public const long Most = uint.MaxValue;
-        public override string ToString() => $"{(Writes ? "&" : "")}{(Element is Population p ? p.Field : $"[{Element}{(Count is { } n ? $"; {n}" : "")}]")}";
+        /// <summary>Gets whether this stands for the one element itself, which is reached where it lies: a struct with arrays or a population as a parameter.</summary>
+        public bool One { get; init; }
+        /// <summary>Returns the type of a name for a thing that is reached where it lies.</summary>
+        public static View Of(Ty element, bool writes = false) => new(element, writes, 1) { One = true };
+        public override string ToString() => $"{(Writes ? "&" : "")}{(!One ? $"[{Element}{(Count is { } n ? $"; {n}" : "")}]" : Element is Population p ? p.Field : $"{Element}")}";
         public int Stride => Formats.Measure.Of(Element.InMemory(), LayoutRule.State) is var (size, align) ? Math.Max(1, Formats.Measure.Round(size, align)) : 1;
         /// <summary>Gets the valid element-length range for this view.</summary>
         public Range Lengths => Count is { } n ? Range.Exactly(n) : new(0, Most / Stride);
@@ -195,6 +199,53 @@ public abstract record Ty {
         return bytes;
     }
 
+    /// <summary>Encodes the elements of an array as state layout bytes, from one start value for all of them or from a list. Nested arrays lie flat in element order.</summary>
+    public static byte[] Listed(Array array, IReadOnlyList<Seq<UInt128>> begins) {
+        var (element, count) = array.Flat;
+        var ((size, align), leaves) = (Measure.Of(element.ToLayout(), LayoutRule.State), element.Leaves.Count());
+        var (stride, image) = (Measure.Round(size, align), new byte[Measure.Of(array.ToLayout(), LayoutRule.State).Size]);
+        for (var k = 0; k < count; k++) {
+            Image(element, [.. begins.Skip(begins.Count == leaves ? 0 : k * leaves).Take(leaves)]).CopyTo(image, k * stride);
+        }
+        return image;
+    }
+
+    /// <summary>Encodes the value that this type begins with as state layout bytes.</summary>
+    public byte[] Begun() {
+        if (!InPlace) {
+            return Image(this, Starts.ToArray());
+        }
+        var image = new byte[Measure.Of(ToLayout(), LayoutRule.State).Size];
+        Begin(this, 0);
+        return image;
+
+        // In-place arrays initialize each element from its struct defaults.
+        void Begin(Ty type, int at) {
+            if (type is Array a && a.BeginsApart) {
+                var (size, align) = Measure.Of(a.Element.ToLayout(), LayoutRule.State);
+                for (var i = 0; i < a.Count; i++) {
+                    Begin(a.Element, at + (i * Measure.Round(size, align)));
+                }
+            } else if (type is Record r && r.BeginsApart) {
+                var (_, _, offsets) = Measure.Struct((StructType)r.ToLayout(), LayoutRule.State);
+                for (var i = 0; i < r.Members.Count; i++) {
+                    var (member, from) = (r.Members[i], at + offsets[i]);
+                    if (member is { Start: { } each, Type: Array many }) {
+                        Listed(many, each).CopyTo(image, from);
+                    } else if (member.Start is { } start && member.Type is not Record) {
+                        Image(member.Type, start).CopyTo(image, from);
+                    } else {
+                        Begin(member.Start is { } given ? Said((Record)member.Type, new(given)) : member.Type, from);
+                    }
+                }
+            }
+        }
+        // Applies member-level overrides to a nested struct record.
+        static Record Said(Record r, Queue<Seq<UInt128>> given) => r with {
+            Members = r.Members.Select(m => m.Type is Record inner ? m with { Type = Said(inner, given), Start = null } : m with { Start = m.Type.Leaves.Select(_ => given.Dequeue()).ToArray() }).ToArray(),
+        };
+    }
+
     static string Spell(string? home, string name) => string.IsNullOrEmpty(home) ? name : $"{home}.{name}";
 
     /// <summary>Qualifies locally declared types with <paramref name="module"/> for external interfaces.</summary>
@@ -274,6 +325,9 @@ public abstract record Ty {
     public bool Packs => this switch { Enum { Optional: true } e => e.Some.Of!.IsOpen, Record r => r.Members.Any(m => m.Type.Packs), Array a => a.Element.Packs, Maybe m => m.Of.Packs, _ => false };
 
     /// <summary>Gets whether this type can be stored as an enum payload or stored optional <c>T?</c>.</summary>
+    /// <summary>Gets whether a member of a population can be this: a value, or a struct with arrays of values, which is made and read in its place.</summary>
+    public bool Lodges => IsKept || this is Record { Asks: false } r && r.Members.All(m => m.Type is Array a ? a.Flat.Element.Lodges : m.Type.Lodges);
+
     public bool IsKept => !InPlace && !HoldsView && !IsPlace && this is not (Maybe or Table or Behaviour) && !Parts.Any(l => l.IsFloat || l.Kind == Kind.Ptr);
 
     /// <summary>Gets whether a value of this type holds the name of a member of a population, which means nothing in another world.</summary>
@@ -363,7 +417,7 @@ public abstract record Ty {
         Plain p => Verifier.ToLayout(p.Type),
         Enum e => new EnumType(e.Whole.Kind, e.Set, Laid(e.Values), Laid(e.Retired)) { Optional = e.Optional },
         Record { Names: var (field, count) } => new HandleType(field, count),
-        Population p => new PoolType(p.Element.ToLayout(), p.Count, Image(p.Element, p.Element.Starts.ToArray())),
+        Population p => new PoolType(p.Element.ToLayout(), p.Count, p.Element.Begun()),
         Record r => r.Told(new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.IsBroken ? LType.Of(Kind.U8) : m.Type.ToLayout(), m.Was)).ToArray(), r.Retired)),
         Array a => new ArrayType(a.Element.ToLayout(), a.Count),
         Open => LType.Of(Kind.Open),

@@ -745,7 +745,8 @@ read as `map[y][x]`. See [a map](author.md#a-map).
   names from before lead to nobody. Fields can be given, as in
   `state = State(round = round + 1)`. `begin` does not run again.
 
-A parameter `w: &World` refers directly to a struct. A tick may pass a
+A parameter `w: World` of a struct that holds arrays reads it where it lies, without a copy, and `w: &World` can write
+it. A block handed to a function can take such a struct to read, too. A tick may pass a
 state struct by reference only if it contains an array or lies in one
 (`&cars[i]`). Otherwise pass it by value.
 References in raw modules require node effect.
@@ -781,7 +782,10 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
   when it began and still do when their turn comes. What the body adds is not visited.
 - A loop costs what the living cost, and a look at one word for each 64 places. A loop that adds members notes their names first.
 - After a removal no reference to a member of that population is used any more (`E014`), since it can be the one that went.
-- An element has no arrays or views, and a population has at most 131,072 members. It cannot yet be a local
+- A member can hold arrays, such as `orders: Queues.Queue(Order)`. `add(Unit(side = 1))` makes it in its place, and
+  `add(other)` copies one that lies elsewhere. It is not a value then: `for u in units` and `if let u = units[id]` name it where
+  it lies, to read, and with `&` to write. So it ends with a removal like any reference.
+- A population has at most 131,072 members, and no views or populations in them. It cannot yet be a local
   or a part of a struct.
 - A function takes the population itself, by the name of its field: `fn nearest(of: flock) -> flock.Id?` to read, and
   `fn cull(of: &flock)` to change it, called with `of = flock` and `of = &flock`. A member at hand stays at hand beside a

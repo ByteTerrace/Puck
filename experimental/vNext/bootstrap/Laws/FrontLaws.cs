@@ -355,7 +355,7 @@ public static partial class FrontLaws {
         ("W011", Node, "  worlds 16\n", ""), ("W011", Node, "  retiring 2\n", "  retiring 0\n"), ("W006", Node, "scratch 4 MiB, ", ""), ("W006", Node, "  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }\n", ""),
         ("W007", Node, "staging 32 MiB", "stagnig 32 MiB"), ("W007", Node, "code 16 MiB", "code 16 us @ deck"), ("S004", Node, "retiring 2", "retirng 2"), ("S004", Node, "node Windows", "nod Windows"),
         ("R011", Desk, "min(at, 2)", "at"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let seat = desk.seats[0]"), ("T011", Desk, "let both = desk.pair", "let both = desk.pair let all = desk.seats"),
-        ("T011", Desk, "seat: &Seat", "other: Seat, seat: &Seat"), ("R011", Desk, "export fn run", "tick { seats[3].score = 1 }\nexport fn run"), ("A004", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3] = 1"),
+        ("N011", Desk, "seat: &Seat", "seat: Seat"), ("R011", Desk, "export fn run", "tick { seats[3].score = 1 }\nexport fn run"), ("A004", Desk, "seats: [Seat; 3] = 0", "seats: [Seat; 3] = 1"),
         ("N011", Desk, "export fn run", "tick { let rows = seats[..] rows[0].score = 1 }\nexport fn run"),
         ("E002", Desk, "export fn run", "tick { let p = address(seats[..]) }\nexport fn run"),
         ("T026", Desk, "raise(seat = &desk.seats[min(at, 2)]", "raise(seat = &both"), ("T026", Desk, "let both = desk.pair", "let both: &Pair = desk.pair"), ("T026", Desk, "rounds: u32 = 0", "rounds: u32 = 0 one: &Pair = 0"), ("T026", Desk, "&desk.seats[min(at, 2)]", "&desk.rounds"),

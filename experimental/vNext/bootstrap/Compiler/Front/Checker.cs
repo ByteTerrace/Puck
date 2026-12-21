@@ -1131,6 +1131,8 @@ public sealed partial class Checker {
                         Help = "Pass a single element, or read the table directly inside the function.",
                     }, Stand(p.Nodes[^1].Span, "u32"));
                     type = Ty.Unknown;
+                } else if (type is Ty.Record { InPlace: true, HoldsView: false, Asks: false } placed) {
+                    type = Ty.View.Of(placed);  // Read where it lies.
                 } else if (type.InPlace) {
                     Error("T011", p.Nodes[^1].Span, new($"Parameter cannot take `{type}` by value because it contains an array") {
                         Help = "Pass the struct by reference or pass a view of its array elements. See `puckc explain T011.struct`.",
@@ -2132,46 +2134,13 @@ public sealed partial class Checker {
         var root = new StructType(module.Fields.Select(f => new Field(f.Variable.Name, f.Variable.Name, f.Variable.Type.ToLayout(), f.Was)).ToArray(), module.Retired.Select(r => r.Name).ToArray());
         var bare = new LayoutDescriptor(LayoutRule.State, root);
         var image = new byte[bare.Size];
-        // Nested arrays lie flat in element order.
-        void Fill(Ty.Array array, Seq<Seq<UInt128>> begins, int at) {
-            var (element, count) = array.Flat;
-            var ((size, align), leaves, all) = (Measure.Of(element.ToLayout(), LayoutRule.State), element.Leaves.Count(), begins.ToArray());
-            for (var k = 0; k < count; k++) {
-                Ty.Image(element, all.AsSpan(all.Length == leaves ? 0 : k * leaves, leaves).ToArray()).CopyTo(image, at + (k * Measure.Round(size, align)));
-            }
-        }
-        // In-place arrays initialize each element from its struct defaults.
-        void Begin(Ty type, int at) {
-            if (type is Ty.Array a && a.BeginsApart) {
-                var (size, align) = Measure.Of(a.Element.ToLayout(), LayoutRule.State);
-                for (var i = 0; i < a.Count; i++) {
-                    Begin(a.Element, at + (i * Measure.Round(size, align)));
-                }
-            } else if (type is Ty.Record r && r.BeginsApart) {
-                var (_, _, offsets) = Measure.Struct((StructType)r.ToLayout(), LayoutRule.State);
-                for (var i = 0; i < r.Members.Count; i++) {
-                    var (member, from) = (r.Members[i], at + offsets[i]);
-                    if (member is { Start: { } each, Type: Ty.Array many }) {
-                        Fill(many, each, from);
-                    } else if (member.Start is { } start && member.Type is not Ty.Record) {
-                        Ty.Image(member.Type, start).CopyTo(image, from);
-                    } else {
-                        Begin(member.Start is { } given ? Said((Ty.Record)member.Type, new(given)) : member.Type, from);
-                    }
-                }
-            }
-        }
-        // Applies member-level overrides to a nested struct record.
-        static Ty.Record Said(Ty.Record r, Queue<Seq<UInt128>> given) => r with {
-            Members = r.Members.Select(m => m.Type is Ty.Record inner ? m with { Type = Said(inner, given), Start = null } : m with { Start = m.Type.Leaves.Select(_ => given.Dequeue()).ToArray() }).ToArray(),
-        };
         var starts = Measure.Struct(root, LayoutRule.State).Offsets;
         for (var i = 0; i < module.Fields.Count; i++) {
             if (module.Fields[i].Variable.Type is { InPlace: true, BeginsApart: true } placed) {
-                Begin(placed, starts[i]);
+                placed.Begun().CopyTo(image, starts[i]);
             }
             if (module.Fields[i] is { Elements: { } elements, Variable.Type: Ty.Array array }) {
-                Fill(array, elements, starts[i]);
+                Ty.Listed(array, elements).CopyTo(image, starts[i]);
             }
             if (module.Fields[i].Variable.Type is { InPlace: false } type) {
                 Ty.Image(type, module.Fields[i].Default).CopyTo(image, starts[i]);
