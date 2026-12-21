@@ -31,7 +31,7 @@ public static class Composer {
         plan.CheckLayouts(composed.Layout);
         try {
             if (world.Node is null) {
-                Budgets.CheckCpu(world.Name, plan, predecessors.Select(p => p.Plan), d => predecessors.Prepend(composed).First(p => p.Layouts.ContainsKey(d)).Layout(d));
+                Budgets.CheckCpu(world.Name, plan, predecessors.Select(p => p.Plan).Where(p => p.Hash != plan.Hash), d => predecessors.Prepend(composed).First(p => p.Layouts.ContainsKey(d)).Layout(d));
                 Budgets.CheckGpu(world.Name, plan);
             }
         } catch (Refusal r) when (r.Code is "BUD01" or "BUD02") {
@@ -247,6 +247,7 @@ public static class Composer {
         plan = plan with { Migrations = migrations.OrderBy(m => m.From.ToString(), StringComparer.Ordinal).ToArray() };
         // Nodes declare fixed pools upfront (spec/budget.md §5), so no derived CPU/GPU need is computed.
         plan = node is not null ? plan : plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, predecessors.Select(p => p.Plan), d => all[d]), GpuNeed = Budgets.GpuNeed(plan) } };
+        plan = predecessors.Select(p => p.Plan).FirstOrDefault(p => Alone(p).Hash == Alone(plan).Hash) ?? plan;
         bytes[plan.Hash] = plan.Encode();
         return new WorldProduct(world.Name, plan, frame, bytes, layouts) {
             Dropped = dropped, Modules = world.Instances.ToDictionary(i => i.Key, i => i.Module, StringComparer.Ordinal),
@@ -254,6 +255,9 @@ public static class Composer {
             Tick = Ticking,
         };
     }
+
+    /// <summary>Returns a plan without what its predecessors add: the memory beside them and the migrations from them. An unchanged world keeps its plan, so that a node has nothing to switch to.</summary>
+    static Plan Alone(Plan plan) => plan with { Budget = plan.Budget with { CpuNeed = 0 }, Migrations = plan.Migrations.Where(m => m.From == Digest.Zero || m.Program.Count == 0).ToArray() };
 
     /// <summary>Returns the first module without a loadable image along PIR external references. Type-only imports are excluded.</summary>
     static string? Native(ModuleProduct m, IReadOnlyDictionary<string, ModuleProduct> modules) =>

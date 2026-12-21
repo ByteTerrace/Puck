@@ -261,6 +261,9 @@ Opcode 6 is unused. Only `puckc run` emits `hold` and `gone`. After a switch, lo
 with clamped values or discarded nondefault elements. `puck-channel release`
 refuses both operations.
 
+A world that is composed again without a change keeps its plan, although a new one would name
+the memory beside its predecessor. Nothing then switches on a resume or after an edit of comments.
+
 For each block, [derive writes](layout.md#7-zeroing-and-what-migrations-derive)
 and clear handles before `call`. Emit `call` only for a layout change with
 a pending `migrate`. New module instances start at defaults. A changed
