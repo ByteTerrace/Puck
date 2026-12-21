@@ -1823,9 +1823,9 @@ public sealed partial class Checker {
         return place.Indices.Count == 0 ? all[0] : Once(place.Indices[0].Index, i => Of(i, 0, all.Length));
     }
 
-    /// <summary>Converts one constant lane to its shader representation (<c>float32</c> for fixed-point, 32-bit for integers).</summary>
+    /// <summary>Converts one constant lane to its shader representation according to the requested snapshot type.</summary>
     internal static UInt128 AsShown(PType stored, PType held, UInt128 bits) =>
-        stored.IsFixed ? BitConverter.SingleToUInt32Bits((float)((double)Literals.Value(stored.Element, bits) / (double)Formats.Fixed.Scale(stored.Kind)))
+        stored.IsFixed && held.IsFloat ? BitConverter.SingleToUInt32Bits((float)((double)Literals.Value(stored.Element, bits) / (double)Formats.Fixed.Scale(stored.Kind)))
             : stored.IsInt ? Literals.Bits(held.Element, Literals.Value(stored.Element, bits)) : bits;
 
     /// <summary>Builds the shader read for a <c>shown</c> place (enums always read from one tick, never interpolated).</summary>
