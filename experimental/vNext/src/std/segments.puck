@@ -3,6 +3,7 @@
 module Segments
 import Boxes
 import Cylinders
+import Vectors
 import Wholes
 
 /// Where a segment comes nearest something: `on` is the segment's point, and `gap` runs to it from the other's nearest
@@ -692,4 +693,219 @@ every(
   beyond_root(s = x * x, a = b, c = x * b + 1) == -1
   beyond_root(s = x * x, a = b, c = x * b - 1) == 1
   beyond_root(s = x * x + 1, a = b, c = x * b) == 1
+}
+
+// ---- a segment within a box
+
+// A way out of a box: its depth is `n / sqrt(s)` raw steps, and `s` is 1 for a face's axis. Nothing is rounded.
+struct Way { n: u128 in 0..=1 << 48 s: u128 in 1..=1 << 48 }
+
+// Whether way `u` goes strictly deeper than way `v`: `u.n^2 v.s > v.n^2 u.s`, up to 2^145, compared at full width.
+fn deeper(u: Way, v: Way) -> bool {
+  let left = product(x = u.n * u.n, y = v.s)
+  let right = product(x = v.n * v.n, y = u.s)
+  return left.high > right.high or (left.high == right.high and left.low > right.low)
+}
+
+// Along one face's axis: the depth to the nearer of its two faces of a segment over `p..q` on it, or `h` either way out
+// of the box. Below zero where the segment passes the box by.
+fn face(h: i64 in 0..=about_raw, p: i64 in -about_raw..=about_raw, q: i64 in -beyond_raw..=beyond_raw) -> i64 in -(1
+    << 25)..=1 << 25 {
+  return min(h - min(p, q), h + max(p, q))
+}
+
+// Whether a segment over `p..q` on a face's axis leaves by the greater face: it is no deeper than the lesser.
+fn greater(h: i64 in 0..=about_raw, p: i64 in -about_raw..=about_raw, q: i64 in -beyond_raw..=beyond_raw) -> bool {
+  return h - min(p, q) <= h + max(p, q)
+}
+
+// Along an axis across the segment and an edge, `(cu, cv)` on two lanes, `u` before `v`: the depth times the axis's
+// length, below zero where the segment passes the box by. Every point of the segment lies as far along the axis.
+fn edge_depth(
+  cu: i64 in -about_raw..=about_raw,
+  cv: i64 in -about_raw..=about_raw,
+  hu: i64 in 0..=about_raw,
+  hv: i64 in 0..=about_raw,
+  pu: i64 in -about_raw..=about_raw,
+  pv: i64 in -about_raw..=about_raw,
+) -> i128 in -(1 << 47)..=1 << 47 {
+  return abs(i128(cu)) * i128(hu) + abs(i128(cv)) * i128(hv) - abs(i128(cu) * i128(pu) + i128(cv) * i128(pv))
+}
+
+// The way along `(cu, cv)` the segment goes out: the side it lies on, and where it lies on the middle, the side whose
+// first lane not zero is positive, so that the answer does not turn with the segment's direction.
+fn outward(
+  cu: i64 in -about_raw..=about_raw,
+  cv: i64 in -about_raw..=about_raw,
+  pu: i64 in -about_raw..=about_raw,
+  pv: i64 in -about_raw..=about_raw,
+) -> bool {
+  let a = i128(cu) * i128(pu) + i128(cv) * i128(pv)
+  if a != 0 { return a > 0 }
+  return cu > 0 or (cu == 0 and cv > 0)
+}
+
+// `n / sqrt(s)` rounded once. No half step can arise. `s` is the sum of the squares of an axis across's two lanes, and
+// `n` a multiple of their greatest common divisor `g`. Where `sqrt(s)` is whole, `sqrt(s) / g` is the hypotenuse of a
+// primitive Pythagorean triple, which is odd, or 1 where a lane is 0, so `n / sqrt(s)` has an odd denominator.
+fn root_depth(n: u128 in 0..=1 << 48, s: u128 in 1..=1 << 48) -> fixed64 {
+  let k = min(isqrt(n * n / s), n)
+  // Past the half step where `4 n^2 > (2 k + 1)^2 s`.
+  let odd = 2 * k + 1
+  let half_way = product(x = odd * odd, y = s)
+  let goal = 4 * n * n
+  let up = half_way.high == 0 and goal > half_way.low
+  return from_raw(i64(if up then k + 1 else k))
+}
+
+// The unit normal along `(cu, cv)` on lanes `u` and `v`, outward or not, each lane rounded once.
+fn across_normal(cu: i64 in -about_raw..=about_raw, cv: i64 in -about_raw..=about_raw, out: bool) -> fixed64x2 {
+  let su = if out then cu else -cu
+  let sv = if out then cv else -cv
+  return (from_raw(Cylinders.onto(a = su, b = sv, r = 65536)), from_raw(Cylinders.onto(a = sv, b = su, r = 65536)))
+}
+
+/// Returns how the segment `from` to `from + by` leaves the box from `-half` to `half` soonest, or `none` where it
+/// misses the box. The way out is the least of six: the axes of the three faces and the three across the segment and an
+/// edge, which together separate any segment from any box. Pushed by its depth along its normal, the segment touches
+/// the box. Of ways as deep, faces come before the axes across, each in the order x, y, z; on one axis the way whose
+/// first lane not zero is positive. A still segment leaves as its point does by `Boxes.inside`.
+export fn inside_box(
+  half: fixed64x3 in 0..=about,
+  from: fixed64x3 in -about..=about,
+  by: fixed64x3 in -about..=about,
+) -> Boxes.Exit? {
+  let hx = raw(half.x)
+  let hy = raw(half.y)
+  let hz = raw(half.z)
+  let px = raw(from.x)
+  let py = raw(from.y)
+  let pz = raw(from.z)
+  let dx = raw(by.x)
+  let dy = raw(by.y)
+  let dz = raw(by.z)
+  let fx = face(h = hx, p = px, q = px + dx)
+  let fy = face(h = hy, p = py, q = py + dy)
+  let fz = face(h = hz, p = pz, q = pz + dz)
+  // Across x the axis is `by` crossed with x, `(0, dz, -dy)`; across y `(-dz, 0, dx)`; across z `(dy, -dx, 0)`.
+  let ax = edge_depth(cu = dz, cv = -dy, hu = hy, hv = hz, pu = py, pv = pz)
+  let ay = edge_depth(cu = -dz, cv = dx, hu = hx, hv = hz, pu = px, pv = pz)
+  let az = edge_depth(cu = dy, cv = -dx, hu = hx, hv = hy, pu = px, pv = py)
+  if fx < 0 or fy < 0 or fz < 0 or ax < 0 or ay < 0 or az < 0 { return none }
+  var best = Way(n = u128(fx), s = 1)
+  var at: u32 = 0
+  let wy = Way(n = u128(fy), s = 1)
+  if deeper(u = best, v = wy) {
+    best = wy
+    at = 1
+  }
+  let wz = Way(n = u128(fz), s = 1)
+  if deeper(u = best, v = wz) {
+    best = wz
+    at = 2
+  }
+  // An axis across is nothing where `by` lies along its edge.
+  let sx = u128(abs(i128(dz))) * u128(abs(i128(dz))) + u128(abs(i128(dy))) * u128(abs(i128(dy)))
+  if sx > 0 and deeper(u = best, v = Way(n = u128(ax), s = sx)) {
+    best = Way(n = u128(ax), s = sx)
+    at = 3
+  }
+  let sy = u128(abs(i128(dz))) * u128(abs(i128(dz))) + u128(abs(i128(dx))) * u128(abs(i128(dx)))
+  if sy > 0 and deeper(u = best, v = Way(n = u128(ay), s = sy)) {
+    best = Way(n = u128(ay), s = sy)
+    at = 4
+  }
+  let sz = u128(abs(i128(dy))) * u128(abs(i128(dy))) + u128(abs(i128(dx))) * u128(abs(i128(dx)))
+  if sz > 0 and deeper(u = best, v = Way(n = u128(az), s = sz)) {
+    best = Way(n = u128(az), s = sz)
+    at = 5
+  }
+  let depth = root_depth(n = best.n, s = best.s)
+  if at == 0 {
+    return Boxes.Exit(depth = depth, normal = (if greater(h = hx, p = px, q = px + dx) then 1 else -1, 0, 0))
+  }
+  if at == 1 {
+    return Boxes.Exit(depth = depth, normal = (0, if greater(h = hy, p = py, q = py + dy) then 1 else -1, 0))
+  }
+  if at == 2 {
+    return Boxes.Exit(depth = depth, normal = (0, 0, if greater(h = hz, p = pz, q = pz + dz) then 1 else -1))
+  }
+  if at == 3 {
+    let n = across_normal(cu = dz, cv = -dy, out = outward(cu = dz, cv = -dy, pu = py, pv = pz))
+    return Boxes.Exit(depth = depth, normal = (0, n.x, n.y))
+  }
+  if at == 4 {
+    let n = across_normal(cu = -dz, cv = dx, out = outward(cu = -dz, cv = dx, pu = px, pv = pz))
+    return Boxes.Exit(depth = depth, normal = (n.x, 0, n.y))
+  }
+  let n = across_normal(cu = dy, cv = -dx, out = outward(cu = dy, cv = -dx, pu = px, pv = py))
+  return Boxes.Exit(depth = depth, normal = (n.x, n.y, 0))
+}
+
+every(
+  half: fixed64x3 in 0..=4,
+  from: fixed64x3 in -6..=6,
+  by: fixed64x3 in -8..=8,
+  way: fixed64x3 in -1..=1,
+  still: bool,
+) {
+  let move = if still then fixed64x3(0) else by
+  let box = Boxes.Box(least = -half, greatest = half)
+  let e = inside_box(half = half, from = from, by = move) else { return not meets(of = box, from = from, by = move) }
+  meets(of = box, from = from, by = move)
+  not still or leaves_as_point(of = box, point = from, e = e)
+  // A unit normal, an axis or square to the segment.
+  e.depth >= 0
+  abs(sum(e.normal * e.normal) - 1) <= 0.0001
+  sum(abs(e.normal)) == 1 or abs(sum(e.normal * move)) <= 0.001
+  // A little more than the depth along the normal clears the box; a little less along any way does not.
+  let slack = e.depth / 8192 + from_raw(4)
+  not meets(of = box, from = from + e.normal * (e.depth + slack), by = move)
+  e.depth <= slack or meets(of = box, from = from + e.normal * (e.depth - slack), by = move)
+  // Run backwards, the segment leaves the same way; mirrored, as deep.
+  let back = inside_box(half = half, from = from + move, by = -move) else { return false }
+  back.depth == e.depth and all(back.normal == e.normal)
+  let mirrored = inside_box(half = half, from = -from, by = -move) else { return false }
+  mirrored.depth == e.depth
+  let u = Vectors.unit(v = way) else { return true }
+  e.depth <= slack or meets(of = box, from = from + u * (e.depth - slack), by = move)
+}
+
+example {
+  // Across a corner's edge, out along the diagonal: `0.25 / sqrt(2)` deep.
+  let c = inside_box(half = (1, 1, 1), from = (1.75, 0, 0), by = (-1.75, 1.75, 0)) else { return }
+  c.depth == from_raw(11585) and all(c.normal == (from_raw(46341), from_raw(46341), 0))
+  // Through the middle, a tie on the axis across: the side whose first lane is positive, either way along.
+  let m = inside_box(half = (1, 1, 2), from = (1, -1, 0), by = (-2, 2, 0)) else { return }
+  m.depth == from_raw(92682) and all(m.normal == (from_raw(46341), from_raw(46341), 0))
+  let r = inside_box(half = (1, 1, 2), from = (-1, 1, 0), by = (2, -2, 0)) else { return }
+  all(r.normal == m.normal)
+  // A still point at the middle leaves as `Boxes.inside` has it: x first, and its greater face.
+  let p = inside_box(half = (1, 1, 1), from = (0, 0, 0), by = (0, 0, 0)) else { return }
+  p.depth == 1 and all(p.normal == (1, 0, 0))
+  // Upright through the middle: the axes across are faces' too, and the face comes first.
+  let u = inside_box(half = (1, 1, 1), from = (0, -3, 0), by = (0, 6, 0)) else { return }
+  u.depth == 1 and all(u.normal == (1, 0, 0))
+  // Past a corner, where every face's axis overlaps: only the axis across sees the miss.
+  let _ = inside_box(half = (1, 1, 1), from = (2, 0.5, 0), by = (-1.5, 1.5, 0)) else { return true }
+  false
+}
+
+// Gallery model, not recorded: a walking body's capsule that rounding has left within a box collider near it
+// (docs/reference/physics.md:334). The capsule is 0.35 m round and 2.06 m tall (worlds/gallery/building/layout.puck:644),
+// so its core is 1.36 m, against a box of up to 4 m a side.
+usual(half: fixed64x3 in 0.25..=4, from: fixed64x3 in -4..=4, by: fixed64x3 in -1.36..=1.36) {
+  inside_box(half = half, from = from, by = by)
+}
+
+// Whether the segment `from` to `from + by` meets box `of`, faces included.
+fn meets(of: Boxes.Box(3), from: fixed64x3, by: fixed64x3) -> bool {
+  let _ = Boxes.crossed3(of = of, from = from, by = by) else { return false }
+  return true
+}
+
+// Whether `e` is how `point` leaves box `of`.
+fn leaves_as_point(of: Boxes.Box(3), point: fixed64x3, e: Boxes.Exit) -> bool {
+  let i = Boxes.inside(of = of, point = point) else { return false }
+  return i.depth == e.depth and all(i.normal == e.normal)
 }
