@@ -35,6 +35,19 @@ A mistake comes from Puck as a code, a span, the number of its message and two
 numbers for it (`Words.Diag`). Its words and edits stand in
 [Told.Lexer.cs](Front/Told.Lexer.cs) and [Told.Parser.cs](Front/Told.Parser.cs).
 
+## The numbers of a program
+
+`puckc numbers` counts the whole numbers that sources write by what they are worth,
+so that `64`, `0x40` and `1 << 6` are one number written three ways, and lists each
+value with its spellings. Two numbers joined by one of `<< >> * + - | &` count as the
+number that they give. It reads the checkout's `src` and `worlds` unless paths are
+given; `--most n` sets how many rows each list shows. Numbers with a fraction and
+files with a mistake are left out and counted.
+
+The gathering and the counting are [Numbers](../../src/compiler/numbers.puck), which
+runs through the seed as the front end does. It counts what is written, not what
+runs, and it does not yet see a value that a named constant stands for.
+
 ## Playing worlds
 
 For [live edits and headless play](../../spec/author.md#change-speed-during-a-crossing),
