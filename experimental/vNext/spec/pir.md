@@ -149,6 +149,10 @@ In `node` code, plain `load` and `store` of 1, 2, 4 or 8 bytes at natural alignm
 ordering: loads are not reordered with loads, stores with stores, or stores before earlier loads, so aligned plain
 stores release and aligned plain loads acquire. Only a load may pass an earlier store to a different address,
 never across an atomic. The compiler keeps source order and may drop unused loads. One thread runs a world's tick.
+Lanes are the exception: four `u32` or `u64` loads of adjacent words whose values only build `u32x4` or `u64x4`
+vectors, or four stores of lanes of such vectors to adjacent words, with no access between them but other such lanes,
+may become one access of the four words, in no order among themselves ([Lanes](../bootstrap/Compiler/Lower/Lanes.cs)).
+Code that needs such words in order uses them as something besides vector lanes.
 
 ### 3.5 Integers of 128 bits, and longer ones
 
