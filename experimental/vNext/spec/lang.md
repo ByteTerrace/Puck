@@ -425,9 +425,10 @@ For vectors the same three built-ins read all the lanes.
 
 - `sum(v)` adds the lanes. Inside a fixed-point formula, `sum` stays exact,
   so `sum(a * b)` rounds once, as `a.x * b.x + a.y * b.y` does.
-- `all(a <= b)` holds if the comparison holds in every lane, `any(a <= b)`
-  if it holds in at least one. A single number stands for each lane, as in
-  `any(v != 0)`. A comparison of vectors is allowed only here.
+- `a == b` holds if every lane is equal, and `a != b` if any lane differs. A
+  single number stands for each lane, as in `v != 0`. The other comparisons
+  can be meant in two ways and say which: `all(a <= b)` holds if the
+  comparison holds in every lane, `any(a <= b)` if it holds in at least one.
 
 A constant table takes the same lists: `[[u8; wide]; tall]` is a list of rows,
 `[u8; 4]` may be `"WASD"`, and `[for y in 0..3 { [for x in 0..5 { y * x }] }]`

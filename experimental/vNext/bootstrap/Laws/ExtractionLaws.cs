@@ -118,6 +118,10 @@ static class ExtractionLaws {
         ("const t: [u8; 4] = [5, 6, 7, 8] fn f(n: u32 in 0..=9) -> i32 { let v: i32x2 = ((t[n] else 0), n) return v.x * v.y }", n => n < 4 ? (n + 5) * n : 0),
         // A parameter of one type whose lanes alone are open is a typed place.
         ("fn same(x: i32xN) -> i32xN where N in 1..=4 { return x } fn f(n: u32 in 0..=9) -> i32 { return same(x = n) }", n => n),
+        // Two vectors are equal if every lane is, exact as a sum of them is, and differ if any lane does.
+        ("fn f(n: u32 in 0..=9) -> bool { let a: i32x2 = (n, 4) let b: i32x2 = (4, n) return a == b }", n => n == 4 ? 1 : 0),
+        ("fn f(n: u32 in 0..=9) -> bool { let a: i32x2 = (n, 2147483647) let b: i32x2 = (3, 2147483647) let differs = a + a != b + b return differs }", n => n != 3 ? 1 : 0),
+        ("fn f(n: u32 in 0..=9) -> bool { let v = i32x4(i32(n) - 5) return v == 0 or v != i32x4(v.x) or v == (2, 2, 2, 2) }", n => n is 5 or 7 ? 1 : 0),
         // Limits that move together keep their order, in whole numbers and in a formula.
         ("fn f(n: u32 in 0..=9) -> i32 { let mid = 12 - i32(n) return clamp(n * 3, mid - 4, mid + 4) }", n => Math.Clamp(n * 3, 8 - n, 16 - n)),
         ("fn f(n: u32 in 0..=9) -> i64 { let mid: fixed64 = n * 1.5 return raw(clamp(fixed64(n) * 4, mid - 4, mid + 4)) }", n => Math.Min(n * 8, 3 * n + 8) * 32768),

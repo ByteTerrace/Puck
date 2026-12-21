@@ -1582,6 +1582,8 @@ public sealed partial class Checker {
                 (l, r) = (r, l);  // Text takes its length from what stands on the other side.
                 cmp = cmp.Mirrored;
             }
+            // Two vectors are equal if every lane is, and differ if any lane does.
+            if (cmp is Cmp.Eq or Cmp.Ne && (Laned(l) || Laned(r))) return AskedOfLanes(s, cmp == Cmp.Eq ? "all" : "any", s, cmp == Cmp.Eq);
             // Compare optional values, including comparisons against `none`, directly.
             if (where != Where.Shader) {
                 Spine(l);
@@ -1980,7 +1982,7 @@ public sealed partial class Checker {
                     Help = "Compare their lengths and then their elements.",
                 }
                 : new($"Cannot compare `{a.Type}` values directly") {
-                    Help = a.Type.Pir is { IsVector: true } ? "Use `all(...)` if the comparison must hold in every lane, or `any(...)` if one lane is enough." : "Compare individual members.",
+                    Help = a.Type.Pir is { IsVector: true } ? "Use `all(...)` if the comparison must hold in every lane, or `any(...)` if one lane is enough. Only `==` and `!=` compare whole vectors." : "Compare individual members.",
                 }, a.Type.Pir is null ? Stand(s.Span, "false") : Stand(s.Span, $"all({s.Text})"));
         }
         if (t.Kind is Kind.Bool or Kind.Ptr && cmp is not (Cmp.Eq or Cmp.Ne)) {

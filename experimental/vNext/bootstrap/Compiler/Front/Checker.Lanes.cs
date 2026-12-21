@@ -83,6 +83,17 @@ public sealed partial class Checker {
         }
     }
 
+    /// <summary>Whether an operand is a vector, told by its parts, so that nothing is bound twice but a call, a member or an element.</summary>
+    bool Laned(Syntax s) => s.Kind switch {
+        SyntaxKind.Number or SyntaxKind.Text or SyntaxKind.Dotted => false,
+        SyntaxKind.Group => s.Nodes.Count > 1 || s.Nodes.Count == 1 && Laned(s.Nodes[0]),
+        SyntaxKind.Unary => s.Nodes.Count == 1 && Laned(s.Nodes[0]),
+        SyntaxKind.Binary => s.Nodes.Count >= 2 && s.Operator is { } op && ArithOf(op.Kind) is not null && !s.Has("and") && !s.Has("or") && (Laned(s.Nodes[0]) || Laned(s.Nodes[^1])),
+        SyntaxKind.Conditional => s.Nodes.Count == 3 && (Laned(s.Nodes[1]) || Laned(s.Nodes[2])),
+        SyntaxKind.Name when Find(s.Text) is { } v => v.Type.Pir is { IsNumeric: true, IsVector: true },
+        _ => Unwrapped(() => Own(s))?.Pir is { IsNumeric: true, IsVector: true },
+    };
+
     /// <summary>Asks whether a comparison holds in every lane, or in one.</summary>
     Expr AskedOfLanes(Syntax s, string name, Syntax inner, bool every) {
         var asked = Ungroup(inner);
