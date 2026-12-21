@@ -17,7 +17,7 @@ public readonly record struct Compared(Past Left, Past Right, bool Wide) {
             return null;
         }
         var order = Left.IsNumber && !Wide ? ((int)Left.By).CompareTo((int)Right.By) : Left.By.CompareTo(Right.By);
-        var below = Left.IsNumber ? ((ulong)Left.By).CompareTo((ulong)Right.By) : order;
+        var below = Left.IsNumber ? Wide ? ((ulong)Left.By).CompareTo((ulong)Right.By) : ((uint)Left.By).CompareTo((uint)Right.By) : order;
         bool? holds = (Cc)(opcode & 14) switch {
             Cc.Below => below < 0, Cc.Equal => order == 0, Cc.BelowEqual => below <= 0, Cc.Less => order < 0, Cc.LessEqual => order <= 0, _ => null,
         };
@@ -135,11 +135,11 @@ public sealed class Known {
         var number = new Past(Past.Number, i.Immediate);
         if (map == 0 && opcode is 0x8B or 0x88 or 0x89 or 0xC7 or 0x8D || map == 0 && opcode is >= 0xB8 and < 0xC0) {
             switch (opcode) {
-                case 0x8B: registers[i.Reg] = Source(); break;
+                case 0x8B: registers[i.Reg] = Cut(Source()); break;  // A write of a 32-bit register clears its upper half.
                 case 0x88 or 0x89: Put(registers[i.Reg]); break;
                 case 0x8D when i.Base < 0: registers[i.Reg] = Nobody(); break;
                 case 0x8D: registers[i.Reg] = i.Index < 0 ? Sum(registers[i.Base], i.Disp) : i.Scale == 1 || registers[i.Index].IsNumber ? Sum(Sum(registers[i.Base], registers[i.Index] with { By = registers[i.Index].By * i.Scale }), i.Disp) : Nobody(); break;
-                default: Put(opcode == 0xC7 || wide ? number : (uint)i.Immediate); break;
+                default: Put(wide ? number : (uint)i.Immediate); break;
             }
             return;
         }
@@ -147,7 +147,7 @@ public sealed class Known {
         if (op >= 0) {
             var (immediate, into) = (opcode >= 0x80, (opcode & 2) != 0);
             var (x, y) = immediate ? (Source(), number) : into ? (registers[i.Reg], Source()) : (Source(), registers[i.Reg]);
-            Flags = op is 5 or 7 ? new(x, Cut(y), wide) : null;
+            Flags = op is 5 or 7 ? new(Cut(x), Cut(y), wide) : null;
             if (op == 7) {
                 return;
             }
@@ -160,7 +160,7 @@ public sealed class Known {
             return;
         }
         if (map == 0 && opcode == 0x85) {
-            Flags = !i.Memory && i.Reg == i.Rm ? new(registers[i.Rm], 0, wide) : null;
+            Flags = !i.Memory && i.Reg == i.Rm ? new(Cut(registers[i.Rm]), 0, wide) : null;
             return;
         }
         if (map == 0 && opcode == 0xC1 && !i.Memory && registers[i.Rm] is { IsNumber: true } n && i.Extension is 4 or 5) {
