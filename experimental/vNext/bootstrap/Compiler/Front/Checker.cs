@@ -1349,11 +1349,16 @@ public sealed partial class Checker {
         Ty.Maybe { Of: Ty.View { Count: null } } => [Kind.Ptr, Kind.U64],
         Ty.Maybe { Of: Ty.Record { InPlace: false, HoldsView: false } or Ty.Enum { Holds: true } } m => Crossing(m.Of) is { } parts ? [.. parts, Kind.Bool] : null,
         Ty.Record { InPlace: false, HoldsView: false } r => r.Members.Select(m => Crossing(m.Type)).ToList() is var all && all.Any(p => p is null) ? null : [.. all.SelectMany(p => p!)],
-        Ty.Maybe { Of.Held: { } t } when AbiOf(t) is { } k and not Kind.Float32 => [.. Enumerable.Repeat(k, t.Lanes), Kind.Bool],
+        Ty.Maybe { Of.Held: { } t } when Words(t) is { } words and not [Kind.Float32, ..] => [.. words, Kind.Bool],
         Ty.Enum { Holds: true } e => [.. e.WordTypes.Select(w => AbiOf(w)!.Value)],
-        Ty.Plain { Type: { IsVector: true } v } when AbiOf(v) is { } lane => [.. Enumerable.Repeat(lane, v.Lanes)],
-        _ => AbiOf(type) is { } single ? [single] : null,
+        _ => type.Held is { } held ? Words(held) : null,
     };
+
+    /// <summary>What the registers of a number are in a signature: one for each lane, and for an integer of more than 64 bits one for each word, the lowest first. Null for what cannot cross.</summary>
+    public static Kind[]? Words(PType t) {
+        Kind[]? lane = t.Kind.IsInt && t.Kind.Size > Kind.U64.Size ? [.. Enumerable.Repeat(Kind.U64, t.Kind.Size / Kind.U64.Size)] : AbiOf(t) is { } k ? [k] : null;
+        return lane is null ? null : [.. Enumerable.Repeat(lane, t.Lanes).SelectMany(l => l)];
+    }
 
     /// <summary>Builds an export ABI signature, substituting <see cref="Kind.I32"/> for types that cannot cross or are unknown.</summary>
     public static Signature SignatureOf(IEnumerable<Ty> parameters, Ty result) =>

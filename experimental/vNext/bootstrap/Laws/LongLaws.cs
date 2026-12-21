@@ -133,7 +133,35 @@ static class LongLaws {
             Assert.True(wrong is null, $"seed {seed}: {wrong}");
             Console.WriteLine($"front/long-integers: seed {seed}, {tried} operations of `{t.Name}` give what BigInteger gives, in the interpreter and as machine code for {(Tier.UpperRuns ? "both targets" : "ISA 1, and are made for ISA 2, which this machine does not run")}");
         }
+        foreach (var t in Types) Crosses(t);
         if (Types.Contains(Kind.U256)) Planted(seed);
+    }
+
+    /// <summary>Such a number goes to a function of another module and comes back, by itself, in a struct and as an optional value, each word in a register of its own.</summary>
+    static void Crosses(Kind t) {
+        const string Far = "module Far export struct Pair { a: T b: u8 } export fn less(a: T, b: u64, c: T) -> T { return wrap(a - b * c) } "
+            + "export fn half(a: T) -> T? { if a % 2 != 0 { return none } return a / 2 } export fn turned(p: Pair, n: u32 in 0..64) -> Pair { return Pair(a = p.a >> n, b = p.b) }\n";
+        const string Near = """
+            module Near
+            import Far
+            fn same(a: T, b: u64, c: T, n: u32 in 0..64) -> bool {
+              let p = Far.turned(p = Far.Pair(a = a, b = 3), n = n)
+              if p.a != a >> n or p.b != 3 or Far.less(a = a, b = b, c = c) != wrap(a - b * c) { return false }
+              let h = Far.half(a = a) else { return a % 2 != 0 }
+              return h * 2 == a
+            }
+            every(a: T, b: u64, c: T, n: u32 in 0..64) { same(a = a, b = b, c = c, n = n) }
+            state { n: T = 7 }
+            tick { n = Far.less(a = n, b = 3, c = 5) }
+            world near { rate 60 Near() budget { cpu 64 KiB, gpu 1 MiB } }
+
+            """;
+        string Of(string text) => Regex.Replace(text.ReplaceLineEndings("\n"), @"\bT\b", t.Name);
+        var made = new Session().Compile([new Source("far.puck", Of(Far)), new Source("near.puck", Of(Near))], true);
+        Assert.True(made.Succeeded, $"`{t.Name}` does not cross between modules: {string.Join('\n', made.All.Take(4))}");
+        Assert.True(new Trials().Try(made).FirstOrDefault() is not { } wrong, $"{new Trials().Try(made).FirstOrDefault()}");
+        var words = string.Join(',', Enumerable.Repeat("u64", t.Size / sizeof(ulong)));
+        Assert.Equal($"fn({words},u64,{words})->{words}", made.Modules["Far"].Interface.Exports.Single(e => e.Name == "less").Signature.Text, $"the registers of `{t.Name}`");
     }
 
     /// <summary>A carry that is lost between the second word and the third shows, whichever way the numbers are drawn.</summary>

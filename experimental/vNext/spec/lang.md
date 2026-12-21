@@ -426,8 +426,7 @@ fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fraction, N in 1..=4 {
   before it then lists its fixed-point types.
 
 Only modules whose [bodies travel](plan.md#1-products-and-their-keys)
-can export such functions. Callers copy the selected version, so signatures
-can include types such as `u128` that cannot cross module boundaries.
+can export such functions. Callers copy the selected version.
 
 ### Behaviour handed to a function
 
