@@ -863,6 +863,13 @@ time without an end fails.
 `check` runs `every` and `example`. After new or changed `every` blocks hold it
 says which were tried on all inputs and which on drawn ones, as `serve` and
 `run` do. `build`, `compose` and `link` check without running.
+
+`puckc plant` asks what the blocks would miss. It plants one simple mistake at a
+time in the functions they reach: a comparison moved by one or turned, a sum for
+a difference, `min` for `max`, a number one off, a branch taken the other way. It
+tells each that no block notices, with an input for which the function then
+answers otherwise. Write the sentence that says which answer is right. A mistake
+for which no input shows a difference may be none, and is only counted.
 `serve` and `run` try affected cases after publication. With `--ticks`,
 `run` tries them at the end and exits with 1 if one fails.
 Errors confined to documentation, examples, properties or `usual` blocks leave
