@@ -1,0 +1,126 @@
+using System.Numerics;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler;
+
+// `count`, `sum`, `any`, `all`, `min` and `max` of a loop: `sum(for b in boats where b.moored { b.cargo })`. The loop is
+// bound as a `for` statement whose body adds the value of each into a local, which is the answer.
+public sealed partial class Checker {
+    /// <summary>What a query's loop does with each value, and the local that it adds into once the type of the values is known.</summary>
+    sealed class Folding(string op, Syntax loop) {
+        public string Op { get; } = op;
+        public Syntax Loop { get; } = loop;
+        public Syntax Body => Loop.Nodes[^1];
+        public Variable? Into, Seen;
+        /// <summary>The range of the values, joined over each time the body was checked.</summary>
+        public Range? Each;
+    }
+
+    /// <summary>The query whose loop body is being checked, or null.</summary>
+    Folding? folding;
+
+    static readonly string[] Reducers = ["count", "sum", "any", "all", "min", "max"];
+
+    /// <summary>The answer of a query, or null if <paramref name="s"/> is no call of a reducer with a loop.</summary>
+    Expr? Query(Syntax s) {
+        if (s.Nodes is not [{ Kind: SyntaxKind.Name } callee, { Kind: SyntaxKind.Arguments, Nodes: [{ Kind: SyntaxKind.Argument, Nodes: [{ Kind: SyntaxKind.For } loop] }] }]
+            || !Reducers.Contains(callee.Text)) return null;
+        if (where is Where.Shader or Where.Constant) {
+            return Bad("E002", s.Span, new($"`{callee.Text}` of a loop runs in a function or a tick") { Help = "Write the loop in a function, and call that." }, Stand(s.Span, "0"));
+        }
+        var f = new Folding(callee.Text, loop);
+        if (f.Op == "count" && f.Body.Nodes.Count > 0 || f.Op == "all" && f.Body.Nodes.Count == 0) {
+            return Bad("T018", f.Body.Span, new(f.Op == "count" ? "`count` counts the steps that `where` picks, and takes no block" : "`all` needs a block that says what holds of each") {
+                Help = f.Op == "count" ? "Put the test after `where`." : "Write the test in a block, as in `all(for d in depths { d > 0 })`.",
+            }, Stand(f.Body.Span, ""));
+        }
+        var (outer, ahead) = (folding, before);
+        (folding, before) = (f, null);
+        var statement = For(loop, current.Result);
+        // What a loop leaves to come before it, as its end worked out once, comes before it here too.
+        var first = before ?? [];
+        (folding, before) = (outer, ahead);
+        if (statement is null || f.Into is null) return UnknownValue;
+        // The most steps: an answer cannot have more in it than that.
+        var turns = Bounded(statement);
+        flow.Assign(f.Into);
+        if (f.Seen is not null) flow.Assign(f.Seen);
+        Expr into = new Read(Whole(f.Into)) { Range = f.Into.Type.Domain };
+        switch (f.Op) {
+            case "count":
+                into = into with { Range = new(0, turns) };
+                break;
+            case "sum" when f.Into.Type.Pir is { IsInt: true } || f.Into.Type.Pir is { IsFixed: true }: {
+                var each = f.Each ?? f.Into.Type.Domain;
+                var scale = f.Into.Type.Pir!.IsFixed ? Formats.Fixed.Scale(f.Into.Type.Pir.Kind) : BigInteger.One;
+                var reach = new Range(BigInteger.Min(0, turns * each.Low), BigInteger.Max(0, turns * each.High));
+                if (!reach.Within(Range.Of(f.Into.Type.Pir))) {
+                    return Bad("R001", s.Span, new($"A sum of up to {turns} values may leave `{f.Into.Type.Bare}`") {
+                        Note = $"Each value lies in `{each.Low / scale}..={each.High / scale}`.",
+                        Help = "Convert each value to a wider type in the block, as in `{ u64(b.cargo) }`.",
+                    }, Stand(s.Span, "0"));
+                }
+                into = into with { Range = reach };
+                break;
+            }
+            case "min" or "max":
+                into = new Build(new Ty.Maybe(f.Into.Type), [into, new Read(Whole(f.Seen!))]);
+                break;
+        }
+        var start = f.Op switch { "count" => Constant(Ty.U32, 0), "any" => Constant(Ty.Bool, 0), "all" => Constant(Ty.Bool, 1), _ => Constant(f.Into.Type.Bare, 0) };
+        Statement[] steps = [.. first, new Store(Whole(f.Into), start), .. f.Seen is null ? [] : new[] { new Store(Whole(f.Seen), Constant(Ty.Bool, 0)) }, statement];
+        return new Sequence(steps, into) { Range = into.Range };
+
+        static BigInteger Bounded(Statement s) => s switch {
+            Count c => c.Bound, Repeat r => r.Bound, Do { Call: Sequence q } => q.First.Select(Bounded).FirstOrDefault(n => n > 0),
+            Branch b => b.Then.Concat(b.Else).Select(Bounded).FirstOrDefault(n => n > 0), _ => 0,
+        };
+    }
+
+    /// <summary>The body of a query's loop: the value of each step, where `where` picks it, added into the answer.</summary>
+    Seq<Statement> Fold(Folding f) {
+        var picks = f.Loop.Child(SyntaxKind.Where) is { Nodes: [var test] } ? Fit(test, Ty.Bool) : null;
+        var outer = flow;
+        flow = flow.Clone();
+        if (picks is not null) Narrow(picks, true);
+        Expr? value = null;
+        if (f.Op != "count" && !(f.Op == "any" && f.Body.Nodes.Count == 0)) {
+            if (f.Body.Nodes is [{ Kind: SyntaxKind.Value, Nodes: [var written] }]) {
+                value = f.Op is "any" or "all" ? Fit(written, Ty.Bool) : Bind(written, f.Into?.Type);
+            } else if (f.Body.Nodes.Count == 0 && f.Loop.Token(TokenKind.Name, f.Loop.Token(TokenKind.OpenParen) is null ? 1 : 2) is { } name && Find(f.Loop.TextOf(name)) is { } each) {
+                value = ReadPlace(Whole(each));  // Without a block, the value is what the loop goes over.
+            } else {
+                Error("T018", f.Body.Span, new($"The block of `{f.Op}` is one value") { Help = "Work out what it needs before the query, and write the value alone." }, Stand(f.Body.Span, "{ 0 }"));
+            }
+        }
+        flow = outer;
+        if (value is { Type.IsUnknown: true }) return [];
+        var type = f.Op switch { "count" => Ty.U32, "any" or "all" => Ty.Bool, _ => value!.Type.Bare };
+        if (f.Op is "sum" or "min" or "max" && type.Pir is not { IsNumeric: true, IsVector: false, IsFloat: false }) {
+            Error("T006", f.Body.Span, new($"`{f.Op}` takes numbers, but the values are `{type}`") { Help = "Give it a number for each step." }, Stand(f.Body.Span, "{ 0 }"));
+            return [];
+        }
+        f.Into ??= new Variable($"{f.Op}{FunctionSymbol.Made}{f.Loop.Span.Start}", type, VariableKind.Local, f.Loop.Span) { Mutable = true };
+        if (f.Op is "min" or "max") f.Seen ??= new Variable($"seen{FunctionSymbol.Made}{f.Loop.Span.Start}", Ty.Bool, VariableKind.Local, f.Loop.Span) { Mutable = true };
+        if (value is not null) f.Each = f.Each is { } known ? known.Join(value.Range) : value.Range;
+        Expr into = new Read(Whole(f.Into)) { Range = f.Into.Type.Domain };
+        // `min` and `max` read the value twice, so it is worked out once.
+        Statement? kept = null;
+        if (f.Op is "min" or "max" && value is { Eager: false }) (kept, value) = Keep(value) is var (store, name) ? (store, name with { Range = value.Range }) : default;
+        List<Statement> adds = f.Op switch {
+            "count" => [new Store(Whole(f.Into), new Operate(Ty.U32, Arith.Add, Mode.Wrap, into, Constant(Ty.U32, 1)))],
+            "any" => [new Store(Whole(f.Into), value is null ? Constant(Ty.Bool, 1) : new Logic(false, into, value))],
+            "all" => [new Store(Whole(f.Into), new Logic(true, into, value!))],
+            // Whole numbers wrap, and fixed-point ones stop at the ends as their sums do: where the range of the answer fits its type, neither happens.
+            "sum" => [new Store(Whole(f.Into), new Operate(type, Arith.Add, type.Pir!.IsFixed ? Mode.Proved : Mode.Wrap, into, value!))],
+            _ => [
+                new Store(Whole(f.Into), new Choose(type, new Logic(false, new Apply(Ty.Bool, UnaryOp.Not, new Read(Whole(f.Seen!))),
+                    new Comparison(f.Op == "min" ? Cmp.Lt : Cmp.Gt, value!, into)), value!, into)),
+                new Store(Whole(f.Seen!), Constant(Ty.Bool, 1)),
+            ],
+        };
+        if (kept is not null) adds.Insert(0, kept);
+        return picks is null || Plants.Has(Plants.WhereLost) ? adds.ToArray() : [new Branch(picks, adds.ToArray(), Seq<Statement>.Empty)];
+    }
+}

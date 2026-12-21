@@ -15,6 +15,7 @@ and what the language refused on the way stands below with its smallest form.
 | `moved.puck` | a write whose right side changes the index that it goes to | behaviour, facts about places |
 | `words.puck` | the words of a language and what each is, looked up in a table | texts in a table, the lookup of a text |
 | `given.puck` | constants worked out from a table and a block, and a missing answer beside a value | constants, behaviour, optional values |
+| `shore.puck` | a harbor that asks how many boats, how much cargo, whether any, whether all, the least and the most | queries over populations and ranges |
 
 ## Refused, though right
 

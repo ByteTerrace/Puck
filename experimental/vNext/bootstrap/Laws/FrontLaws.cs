@@ -211,6 +211,9 @@ public static partial class FrontLaws {
         ("S001", View, "BODY", "export const all = [3, 5, 9]"),
         // A block is a value in a constant, which says its type, and in no function.
         ("T022", View, "BODY", "const cube = {\n  let n: u32 = 3\n  n * n * n\n}"),
+        // A query: `count` takes no block, and no constant asks one.
+        ("T018", View, "BODY", "fn f() -> u32 { return count(for i in 0..8 { i > 3 }) }"),
+        ("E002", View, "BODY", "const n: u32 = count(for i in 0..8 where i > 3)"),
         ("S001", View, "BODY", "fn f() -> u32 {\n  let x = { 3 }\n  return x\n}"),
         ("T011", View, "BODY", "struct Gap { a: u8 b: u32 }\nfn f(a: [Gap], b: [Gap]) -> bool { return a == b }"),
         ("L002", View, "BODY", "const x: u8 = '0'u8"),

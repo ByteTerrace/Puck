@@ -27,7 +27,7 @@
 
 - A constant cannot hand a table or a block to a function of another module.
 - `max(a * b * a, c) else { ... }` over `u128` refuses a product past 256 bits that `a * b * a else { ... }` takes (`R001`).
-- `any`, `all`, `sum`, `min` and `max` cannot take a view, so each needs a loop.
+- A loop cannot go over a view: `sum(for i in 0..length(v) { v[i] })` reads it by index.
 - The `else` of `Span(low = a, high = b)` lacks the fact `b < a`.
 - Writing `w.to[w.used] = b` through a byte view loses the bound for `w.used += 1`, even for a `u32` counter.
 - After `let q = stack([Span; 1])`, `q[0].low = 4` needs proof even with `high = 5` by default.

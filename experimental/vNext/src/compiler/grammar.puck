@@ -1465,6 +1465,11 @@ positional fn arguments(p: &Parser, claims: bool) {
       take(&p)
       need(&p, .Assign)
     }
+    if is_at(&p, "for") {
+      query(&p)
+      close(&p, one, .Argument)
+      break
+    }
     if not starts_expr(&p) {
       stray_for(&p, .s_value)
       close(&p, one, .Error)
@@ -1482,6 +1487,22 @@ positional fn arguments(p: &Parser, claims: bool) {
 positional fn ends_arguments(p: &Parser) -> bool {
   let k = cur_k(&p)
   return k == .End or k == .CloseParen or k == .CloseBrace or k == .OpenBrace
+}
+
+// Parses the loop that a reducer such as `count` or `sum` takes: what it goes over, a `where` that picks, and a block for
+// the value of each, which may be left out.
+positional fn query(p: &Parser) {
+  let mark = p.pending_count
+  counted(&p)
+  if is_at(&p, "where") {
+    let picks = p.pending_count
+    take(&p)
+    expression(&p)
+    close(&p, picks, .Where)
+  }
+  let each = p.pending_count
+  if cur_k(&p) == .OpenBrace { block(&p) } else { close(&p, each, .Block) }
+  close(&p, mark, .For)
 }
 
 // Parses the block given for a parameter of type `fn(...)`.
@@ -1882,7 +1903,7 @@ positional fn counted(p: &Parser) {
   kw(&p, "in")
   let all = cur_k(&p) == .Ampersand
   expression(&p)
-  let visits = pair or all or cur_k(&p) == .OpenBrace
+  let visits = pair or all or cur_k(&p) == .OpenBrace or cur_k(&p) == .CloseParen or is_at(&p, "where")
   if visits and cur_k(&p) != .Range and cur_k(&p) != .Inclusive { return }
   if not accept(&p, .Inclusive) { need(&p, .Range) }
   expression(&p)

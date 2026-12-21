@@ -1634,7 +1634,7 @@ public sealed partial class Checker {
         flow.Changed = changed;
         following = following is null ? null : [.. following, .. all.Select(a => a.Of)];
         loops++;
-        var statements = Statements(body, result);
+        var statements = folding is { } f && f.Body.Span == body.Span && f.Body.Kind == body.Kind ? Fold(f) : Statements(body, result);
         Stands();
         ended?.Invoke();
         loops--;
@@ -1677,7 +1677,7 @@ public sealed partial class Checker {
         if (s.Token(TokenKind.Name, 1) is not { } n || s.Nodes.Count == 0 || s.Nodes[^1] is not { Kind: SyntaxKind.Block } body) {
             return null;
         }
-        if (s.Nodes is [_, _] && s.Nodes[0].Kind != SyntaxKind.Block) {
+        if (s.Nodes.Where(x => x.Kind != SyntaxKind.Where).ToList() is [var over, _] && over.Kind != SyntaxKind.Block) {
             if (Waits(body)) {
                 Error("E015", First(body), new($"A loop over the members of `{s.Nodes[0].Text.TrimStart('&')}` cannot wait") {
                     Note = "Members come and go while a script waits, and the loop visits those that lived when it began.",
@@ -1686,14 +1686,14 @@ public sealed partial class Checker {
                 return null;
                 static Span First(Syntax b) => b.Kind == SyntaxKind.Wait ? b.Span : First(b.Nodes.First(n => n.Holds(SyntaxKind.Wait)));
             }
-            return Each(s, s.Nodes[0], body, result);
+            return Each(s, over, body, result);
         }
         if (Waits(body)) {
             return WaitingFor(s, n, body, result);
         }
         var nth = ++current.Loops;
         var typed = ResultNode(s);
-        var parts = s.Nodes.Where(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block).ToList();
+        var parts = s.Nodes.Where(x => !IsType(x.Kind) && x.Kind is not (SyntaxKind.Block or SyntaxKind.Where)).ToList();
         if (parts.Count < 2) {
             return null;
         }

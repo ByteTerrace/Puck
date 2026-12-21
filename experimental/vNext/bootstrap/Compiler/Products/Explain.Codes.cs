@@ -1401,6 +1401,9 @@ public static partial class Explain {
         new("T018", "Use `clamp` with a bounded destination or give both limits.",
             "module M fn f(x: i32) -> i32 { return clamp(x, -1) }",
             "module M fn f(x: i32) -> i32 { return clamp(x, -1, 1) }", "clamp"),
+        new("T018", "`count` of a loop counts the steps that its `where` picks, and takes no block.",
+            "module M fn f() -> u32 { return count(for i in 0..8 { i > 3 }) }",
+            "module M fn f() -> u32 { return count(for i in 0..8 where i > 3) }", "count"),
         new("T019", "`sat` takes one integer operation, `wrap` an integer or `unit64` operation, and `abs` a signed value.",
             """
             module Size
