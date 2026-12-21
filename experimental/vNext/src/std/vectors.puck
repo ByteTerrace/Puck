@@ -92,12 +92,12 @@ usual attention(body: fixed64x3 in -28..=86, deck: fixed64x3 in 0..=47) { within
 usual fields(body: fixed64x3 in -28..=86, field: fixed64x3 in -28..=86) { within(a = body, b = field, r = 3) }
 /// Returns a unit vector along `v`, or `none` if `v` is zero.
 export fn unit(v: TxN) -> unit64xN? where T in fixed64, unit64, N in 2..=4 {
-  if all(v == 0) { return none }
+  if v == 0 { return none }
   return unit_vector(v)
 }
 
 every(v: fixed64x3) {
-  let d = unit(v = v) else { return all(v == 0) }
+  let d = unit(v = v) else { return v == 0 }
   let m = magnitude(v = v)
   let again: fixed64x3 = d * m
   abs(sum(d * d) - 1) < tolerance
@@ -131,8 +131,8 @@ export fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fraction, N in 1..=4 {
 every(a: TxN, b: TxN, t: T) {
   let p = mix(a = a, b = b, t = t)
   all(p >= min(a, b)) and all(p <= max(a, b))
-  t > 0 or all(p == a)
-  t < 1 or all(p == b)
+  t > 0 or p == a
+  t < 1 or p == b
 }
 
 example {

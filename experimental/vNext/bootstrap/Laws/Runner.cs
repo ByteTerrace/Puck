@@ -58,6 +58,7 @@ public static class Runner {
         new("m2/replay", M2Replay.Replay),
         new("node/save-life", NodeLaws.SaveLife, seed => NodeLaws.SaveLife(seed, 1), Within: 180),
         new("random/replay", NodeLaws.Draws),
+        new("serve/saves", ServeLaws.Saves),
     ];
 
     static IEnumerable<Law> All() {

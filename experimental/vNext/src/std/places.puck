@@ -1,6 +1,7 @@
 /// Rigid 3D local coordinate frames (translation and rotation) inside a parent frame.
 module Places
 import Rotations
+import Vectors
 
 /// A local 3D coordinate frame with origin `at` and orientation `turn` in its parent frame (defaults to identity).
 export struct Place { at: fixed64x3 = (0, 0, 0) turn: unit64x4 = (0, 0, 0, 1) }
@@ -54,6 +55,17 @@ export fn way_in(p: Place, d: unit64x3) -> unit64x3 {
   return way_out(p = Place(at = p.at, turn = Rotations.inverse(q = p.turn)), d = d)
 }
 
+// A direction turns as a point does, wherever the frame is, and comes back.
+every(axis: fixed64x3, turns: unit64, at: fixed64x3, way: fixed64x3) {
+  let q = Rotations.about(axis = axis, turns = turns) else { return Vectors.magnitude(v = axis) == 0 }
+  let d = Vectors.unit(v = way) else { return Vectors.magnitude(v = way) == 0 }
+  let p = Place(at = at, turn = q)
+  let out = way_out(p = p, d = d)
+  let far: fixed64x3 = out * 1000
+  Vectors.distance(a = far, b = Rotations.turn(q = q, v = d * 1000)) < 0.0001
+  all(abs(way_in(p = p, d = out) - d) < unit64x3(0.000000000000001unit64))
+}
+
 example {
   let half = Rotations.about(axis = (0, 1, 0), turns = 0.5) else { return }
   let p = Place(at = (5, 5, 5), turn = half)
@@ -66,6 +78,26 @@ example {
 /// `b`).
 export fn join(a: Place, b: Place) -> Place {
   return Place(at = point_out(p = b, v = a.at), turn = Rotations.join(a = a.turn, b = b.turn))
+}
+
+// A point of `a` comes out as it does out of `a` and then out of `b`, and the inverse takes it in again.
+every(
+  p: fixed64x3,
+  s: unit64,
+  at: fixed64x3 in -1000..=1000,
+  q: fixed64x3,
+  t: unit64,
+  from: fixed64x3 in -1000..=1000,
+  v: fixed64x3 in -1000..=1000,
+) {
+  let one = Rotations.about(axis = p, turns = s) else { return Vectors.magnitude(v = p) == 0 }
+  let two = Rotations.about(axis = q, turns = t) else { return Vectors.magnitude(v = q) == 0 }
+  let a = Place(at = at, turn = one)
+  let b = Place(at = from, turn = two)
+  let both = join(a = a, b = b)
+  let out = point_out(p = both, v = v)
+  Vectors.distance(a = out, b = point_out(p = b, v = point_out(p = a, v = v))) < 0.0001
+  Vectors.distance(a = point_out(p = inverse(p = both), v = out), b = v) < 0.0001
 }
 
 example {
@@ -86,5 +118,5 @@ example {
   let quarter = Rotations.about(axis = (0, 0, 1), turns = 0.25) else { return }
   let p = Place(at = (3, 0, 0), turn = quarter)
   let none_left = join(a = p, b = inverse(p = p))
-  none_left.at.x == 0 and none_left.at.y == 0 and none_left.turn.w == 1
+  none_left.at == (0, 0, 0) and none_left.turn.w == 1
 }

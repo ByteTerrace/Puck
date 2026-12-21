@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -217,4 +218,30 @@ public static class Require {
             throw new Refusal(code, text);
         }
     }
+
+    /// <summary>As above, for a text with values in it, which are worked out only if <paramref name="condition"/> is false.</summary>
+    public static void That(bool condition, string code, [InterpolatedStringHandlerArgument(nameof(condition))] Unless text) {
+        if (!condition) {
+            throw new Refusal(code, text.Text());
+        }
+    }
+}
+
+/// <summary>An interpolated text that is put together only if a condition is false. The compiler makes one of each <c>$"..."</c> given to it.</summary>
+[InterpolatedStringHandler]
+public ref struct Unless {
+    DefaultInterpolatedStringHandler text;
+
+    public Unless(int literal, int holes, bool condition, out bool wrong) {
+        wrong = !condition;
+        if (wrong) text = new(literal, holes);
+    }
+
+    public void AppendLiteral(string part) => text.AppendLiteral(part);
+    public void AppendFormatted<T>(T value) => text.AppendFormatted(value);
+    public void AppendFormatted<T>(T value, string? format) => text.AppendFormatted(value, format);
+    public void AppendFormatted(ReadOnlySpan<char> value) => text.AppendFormatted(value);
+
+    /// <summary>The text. Call it once, and only if the condition is false.</summary>
+    public string Text() => text.ToStringAndClear();
 }

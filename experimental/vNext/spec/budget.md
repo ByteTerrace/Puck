@@ -7,15 +7,14 @@ budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
 ```
 
 The composer enforces `cpu` (§3, `BUD01`) and `gpu` (§4, `BUD02`).
-The plan records `bake`, tick and frame targets without enforcing them.
+The plan records `bake`, tick and frame targets without enforcing them. It holds no estimate of the tick:
+a price takes longer than the rest of an edit, so only `puckc compose` and `puckc prices` make one, after the plan.
 
 ## 2. The plan's budget section
 
 ```
 u64  cpu declared        u64  cpu need          (§3)
 u64  gpu declared        u64  gpu need          (§4)
-u64  tick time           sum of worst-path picoseconds of the scheduled module instances and of a question from every
-                         world that can ask
 u64  frame ops           CPU frame-program recording operations
 u64  stack bytes         deepest proved entry-point stack (sizes worker stacks)
 u64  bake declared
@@ -28,7 +27,8 @@ u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name; worl
 Node plans set `cpu`, `gpu`, `bake`, needs and `targets` to zero. An entry’s
 `worlds: [T; N]` must match `max worlds` (`W011`). World plans cannot set node limits or pools (`BUD06`).
 
-**Tick time.** The plan uses the [longest estimate](../bootstrap/Compiler/Products/Cost.cs),
+**Tick time.** The tick of a world is the sum over its scheduled module instances. The longest tick also decides a
+question of every world that can ask. `puckc compose` prints the [longest estimate](../bootstrap/Compiler/Products/Cost.cs),
 including rare paths and full-width quotients. The usual estimate skips
 rare paths and uses typical quotient widths. Both follow plan bindings
 and the caller’s view length or iteration limit. An unknown count is at most
@@ -44,7 +44,7 @@ count for the call alone.
 
 The [pipeline](../bootstrap/Compiler/X64/Pipeline.cs) runs code on a
 [core](../bootstrap/Compiler/X64/Core.cs): its widths, buffers, load, division
-and miss costs, clock and the row of each instruction. The plan and the board use
+and miss costs, clock and the row of each instruction. The commands and the board use
 the [Deck's core](../bootstrap/Compiler/X64/Zen2.cs); [Zen 4's](../bootstrap/Compiler/X64/Zen4.cs)
 is the upper end's, and the law `x86/cores` gives each core a row for every instruction the compiler emits. The model assumes L1 hits and
 correct predictions, then adds 30% of the extra cycles for mispredicting
@@ -80,8 +80,8 @@ the baseline target (Zen 2) with per-instruction latency, µops, per-statement
 usual cycles, and recorded world call rates; `--upper` compiles standalone for
 the upper target (Zen 4) and estimates timing on Zen 4.
 
-**A world's tick.** The plan holds the longest tick, which no play changes. For
-the usual one, `puckc prices` plays each world in the interpreter, alone and
+**A world's tick.** The longest tick stays at the limits, whatever a world does.
+For the usual one, `puckc prices` plays each world in the interpreter, alone and
 without input, for 600 ticks from genesis, and prices each block's tick with the
 branches, turns, quotients and cleared bytes of that play, as a `usual` block's
 copy with those of its cases. A branch inside a path that is not the usual one
@@ -108,8 +108,7 @@ counts how often each branch of the function’s own code was tested and taken a
 how many iterations each loop ran, listing every branch and loop even when
 unreached.
 
-A record is keyed by the world and node code images that shape its calls, not by
-the plan, whose budget carries the model’s tick estimate. Each branch or loop is
+A record is keyed by the world and node code images that shape its calls. Each branch or loop is
 keyed by its offset from the first source position in the function body, so edits
 above the function move nothing. Records use Zen 2 features (SHA and no AVX-512),
 so recording requires a processor with SHA and names the host machine. Setting

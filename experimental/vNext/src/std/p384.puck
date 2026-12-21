@@ -104,18 +104,18 @@ fn mont(a: [u64; 6], b: [u64; 6], out: &[u64; 6], m: [u64; 6], inverse: u64) {
     for j in 0..6 {
       let part = mul_wide(a[j], b[i]) + u128(t[j]) + u128(carry)
       t[j] = wrap(u64(part))
-      carry = u64(part >> 64)
+      carry = part >> 64
     }
     let top = add_carry(a = t[6], b = carry, carry = false)
     t[6] = top.sum
     t[7] = if top.carry then 1 else 0
     let q = wrap(t[0] * inverse)
     let first = mul_wide(q, m[0]) + u128(t[0])
-    carry = u64(first >> 64)
+    carry = first >> 64
     for j in 1..6 {
       let part = mul_wide(q, m[j]) + u128(t[j]) + u128(carry)
       t[j - 1] = wrap(u64(part))
-      carry = u64(part >> 64)
+      carry = part >> 64
     }
     let last = add_carry(a = t[6], b = carry, carry = false)
     t[5] = last.sum
@@ -149,7 +149,7 @@ fn power(a: [u64; 6], e: [u64; 6], out: &[u64; 6], m: [u64; 6], inverse: u64, on
   copy(to = out, from = r)
 }
 
-fn bit(k: [u64; 6], i: u32 in 0..384) -> bool { return (k[i / 64] >> u64(i % 64)) & 1 != 0 }
+fn bit(k: [u64; 6], i: u32 in 0..384) -> bool { return (k[i / 64] >> (i % 64)) & 1 != 0 }
 
 fn read(bytes: [u8; 48], out: &[u64; 6]) {
   for i in 0..6 { out[5 - i] = bswap(load(u64, bytes[i * 8..])) }

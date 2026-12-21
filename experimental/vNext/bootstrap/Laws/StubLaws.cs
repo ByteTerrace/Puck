@@ -115,7 +115,7 @@ public static partial class StubLaws {
             new("_world", Seq<string>.Empty, Empty.Hash, 0, 0, Block.None, Block.None, Block.None, Seq<uint>.Empty),
             new("node", Seq<string>.Empty, Empty.Hash, 64, 64, 0, Block.None, Block.None, Seq<uint>.Empty),
         };
-        var budget = new Budget(0, 0, 0, 0, 0, 0, 64 * 1024, 0, Seq<TimeTarget>.Empty) {
+        var budget = new Budget(0, 0, 0, 0, 0, 64 * 1024, 0, Seq<TimeTarget>.Empty) {
             MaxWorlds = 16,
             MaxRetiring = 2,
             Pools = new NodePool[] { new("code", 16 << 20), new("scratch", 4 << 20) },
@@ -131,7 +131,7 @@ public static partial class StubLaws {
             new("b", Seq<string>.Empty, Empty.Hash, 64, 64, 1, Block.None, Block.None, Seq<uint>.Empty),
             new("a", Seq<string>.Empty, Empty.Hash, 128, 64, 0, Block.None, Block.None, Seq<uint>.Empty),
         };
-        var budget = new Budget(0, 0, 0, 0, 0, 0, 64 * 1024, 0, Seq<TimeTarget>.Empty);
+        var budget = new Budget(0, 0, 0, 0, 0, 64 * 1024, 0, Seq<TimeTarget>.Empty);
         return new Plan(PlanKind.World, PlanOs.Any, "probe", 60, 4096, Block.None, Block.None,
             new[] { new CodeEntry(Digest.Of(imageA), Seq<CodeSlot>.Empty), new CodeEntry(Digest.Of(imageB), Seq<CodeSlot>.Empty) }, blocks, new uint[] { 1, 2 },
             Seq<Copy>.Empty, Seq<Seat>.Empty, Seq<Port>.Empty, Seq<PlanExport>.Empty, Seq<MigrationEntry>.Empty, 0, Seq<Copy>.Empty, Seq<TargetProgram>.Empty, budget).Encode();

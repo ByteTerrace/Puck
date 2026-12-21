@@ -132,7 +132,7 @@ export fn read(file: [u8], platform: u32, plan: &Plan) -> Read {
 
 fn pools(budget: [u8], plan: &Plan) -> bool {
   let r = stack(Texts.Cursor)
-  r.rest = budget[64..] else { return false }
+  r.rest = budget[56..] else { return false }
   let targets = Texts.word(r = &r) else { return false }
   if targets > 256 { return false }
   for i in 0..targets bound 256 {

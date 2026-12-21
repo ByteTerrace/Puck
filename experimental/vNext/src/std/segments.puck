@@ -36,14 +36,14 @@ fn outside(a: Axis, s: Share) -> i128 in -(1 << 75)..=1 << 75 {
 
 // Half-derivative of squared distance scaled by `s.q` at parameter `s`; monotonically non-decreasing in `s`.
 fn slope(x: Axis, y: Axis, z: Axis, s: Share) -> i128 {
-  return i128(x.by) * outside(a = x, s = s) + i128(y.by) * outside(a = y, s = s) + i128(z.by) * outside(a = z, s = s)
+  return x.by * outside(a = x, s = s) + y.by * outside(a = y, s = s) + z.by * outside(a = z, s = s)
 }
 
 // Parameter where the segment crosses `plane` on this axis, if strictly in (0, 1).
 fn crossing(a: Axis, plane: i64 in -most..=most) -> Share? {
   if a.by == 0 { return none }
   let ahead = i128(plane) - i128(a.from)
-  let (p, q) = if a.by > 0 then (ahead, i128(a.by)) else (-ahead, -i128(a.by))
+  let (p, q) = if a.by > 0 then (ahead, a.by) else (-ahead, -a.by)
   if p <= 0 or p >= q { return none }
   return Share(p = p, q = q)
 }
@@ -70,11 +70,11 @@ fn side(a: Axis, low: Share, high: Share) -> i32 in -1..=1 {
 
 // Linear coefficients of half-derivative `grade * t + level` when an axis stays outside its slab on side `way`.
 fn grade(a: Axis, way: i32 in -1..=1) -> i128 in 0..=1 << 74 {
-  return if way == 0 then 0 else i128(abs(a.by)) * i128(abs(a.by))
+  return if way == 0 then 0 else abs(a.by) * abs(a.by)
 }
 
 fn level(a: Axis, way: i32 in -1..=1) -> i128 in -(1 << 75)..=1 << 75 {
-  return if way == 0 then 0 else i128(a.by) * (i128(a.from) - i128(way) * i128(a.half))
+  return if way == 0 then 0 else a.by * (a.from - way * a.half)
 }
 
 /// Returns the closest point on segment `from` to `from + by` to the axis-aligned box `[-half, half]` (the earliest
@@ -116,7 +116,7 @@ export fn nearest_box(
 every(half: fixed64x3 in 0..=4, from: fixed64x3 in -8..=8, by: fixed64x3 in -16..=16, t: fixed64 in 0..=1) {
   let n = nearest_box(half = half, from = from, by = by)
   let box = Boxes.Box(least = -half, greatest = half)
-  all(n.gap == n.on - clamp(n.on, -half, half))
+  n.gap == n.on - clamp(n.on, -half, half)
   // Check `n.on` lies on the segment within rounding slack.
   Boxes.holds(
     of = Boxes.grown(
@@ -131,38 +131,38 @@ every(half: fixed64x3 in 0..=4, from: fixed64x3 in -8..=8, by: fixed64x3 in -16.
   // By convexity, `by . gap` is zero at an interior minimum or points outward at endpoints.
   let leads = sum(by * n.gap)
   let slack = sum(abs(by)) / 65536 + 0.00002
-  leads <= slack or all(n.on == from)
-  leads >= -slack or all(n.on == from + by)
+  leads <= slack or n.on == from
+  leads >= -slack or n.on == from + by
   // Verify reflection and axis-permutation symmetry.
   let m = nearest_box(half = half, from = -from, by = -by)
-  all(m.on == -n.on) and all(m.gap == -n.gap)
+  m.on == -n.on and m.gap == -n.gap
   let r = nearest_box(half = (half.y, half.z, half.x), from = (from.y, from.z, from.x), by = (by.y, by.z, by.x))
-  all(r.on == (n.on.y, n.on.z, n.on.x)) and all(r.gap == (n.gap.y, n.gap.z, n.gap.x))
+  r.on == (n.on.y, n.on.z, n.on.x) and r.gap == (n.gap.y, n.gap.z, n.gap.x)
   // Check optimality against sampled parameter `t`.
   let p = from + by * t
   let q = p - clamp(p, -half, half)
   sum(q * q) + sum(abs(n.gap)) / 8192 + 0.0001 >= sum(n.gap * n.gap)
   // Verify zero gap when the segment intersects the box.
   let _ = Boxes.crossed3(of = box, from = from, by = by) else { return true }
-  all(n.gap == 0)
+  n.gap == 0
 }
 
 example {
   // Parallel to a face, 2 m outside.
   let a = nearest_box(half = (1, 1, 1), from = (3, -2, 0), by = (0, 4, 0))
-  all(a.on == (3, -1, 0)) and all(a.gap == (2, 0, 0))
+  a.on == (3, -1, 0) and a.gap == (2, 0, 0)
   // Intersecting segment returns its entry point with zero gap.
   let b = nearest_box(half = (1, 1, 1), from = (-3, 0.5, 0), by = (6, 0, 0))
-  all(b.on == (-1, 0.5, 0)) and all(b.gap == (0, 0, 0))
+  b.on == (-1, 0.5, 0) and b.gap == (0, 0, 0)
   // Slanted pass past an edge yields an interior point between face crossings.
   let c = nearest_box(half = (1, 1, 1), from = (3, -1, 2), by = (-2, 4, 0))
   c.gap.z == 1
   // Closest point occurs before crossing the top face, interior to the z slab.
   let e = nearest_box(half = (1, 1, 1), from = (3, 2, 0.5), by = (-2, 2, 1))
-  all(e.on == (2.5, 2.5, 0.75)) and all(e.gap == (1.5, 1.5, 0))
+  e.on == (2.5, 2.5, 0.75) and e.gap == (1.5, 1.5, 0)
   // Segment moving away returns its start point.
   let d = nearest_box(half = (1, 1, 1), from = (2, 0, 0), by = (1, 1, 0))
-  all(d.on == (2, 0, 0)) and all(d.gap == (1, 0, 0))
+  d.on == (2, 0, 0) and d.gap == (1, 0, 0)
 }
 
 // Gallery model, not recorded: capsule core up to 2 m against a nearby box collider (docs/reference/physics.md:347;
@@ -175,7 +175,7 @@ usual(half: fixed64x3 in 0.25..=4, from: fixed64x3 in -6..=6, by: fixed64x3 in -
 const top = 3 << 74
 fn lane(a: Axis, n: i128 in -2 * top..=2 * top, d: i128 in 1..=top) -> fixed64 {
   if a.by == 0 { return from_raw(a.from) }
-  return from_raw(sat(i64(Wholes.nearest_divide(a = i128(a.from) * d + i128(a.by) * n, b = d))))
+  return from_raw(sat(i64(Wholes.nearest_divide(a = a.from * d + a.by * n, b = d))))
 }
 
 fn nearest_end(
@@ -195,11 +195,11 @@ const near = 128
 const span = 128
 
 fn dot(p: i64x3 in -(1 << 23)..=1 << 23, q: i64x3 in -(1 << 23)..=1 << 23) -> i128 in -most_ways..=most_ways {
-  return i128(p.x) * i128(q.x) + i128(p.y) * i128(q.y) + i128(p.z) * i128(q.z)
+  return p.x * q.x + p.y * q.y + p.z * q.z
 }
 
 fn dot_gap(p: i64x3 in -(1 << 23)..=1 << 23, q: i64x3 in -(1 << 24)..=1 << 24) -> i128 in -most_dot..=most_dot {
-  return i128(p.x) * i128(q.x) + i128(p.y) * i128(q.y) + i128(p.z) * i128(q.z)
+  return p.x * q.x + p.y * q.y + p.z * q.z
 }
 
 // Rational parameters `s / d` on the first segment and `t / d` on the second, both in [0, 1].
@@ -240,7 +240,7 @@ fn shares(
 
 // Evaluates `from + by * s / d` for one lane, rounded once.
 fn point_lane(from: i64 in -(1 << 23)..=1 << 23, by: i64 in -(1 << 23)..=1 << 23, s: Shares) -> fixed64 {
-  return from_raw(sat(i64(Wholes.nearest_divide(a = i128(from) * s.d + i128(by) * s.s, b = s.d))))
+  return from_raw(sat(i64(Wholes.nearest_divide(a = from * s.d + by * s.s, b = s.d))))
 }
 
 // Evaluates `r + u * s / d - v * t / d` for one lane, rounded once.
@@ -250,7 +250,7 @@ fn apart(
   v: i64 in -(1 << 23)..=1 << 23,
   s: Shares,
 ) -> fixed64 {
-  return from_raw(sat(i64(Wholes.nearest_divide(a = i128(r) * s.d + i128(u) * s.s - i128(v) * s.t, b = s.d))))
+  return from_raw(sat(i64(Wholes.nearest_divide(a = r * s.d + u * s.s - v * s.t, b = s.d))))
 }
 
 // Degree-5 intermediate products require the 128 m domain bound to stay within i128.
@@ -311,14 +311,14 @@ every(
   back <= slack or all(abs(other - (b + b_by)) <= 0.00004)
   // Verify reflection and axis-permutation symmetry.
   let m = nearest(a = -a, a_by = -a_by, b = -b, b_by = -b_by)
-  all(m.on == -n.on) and all(m.gap == -n.gap)
+  m.on == -n.on and m.gap == -n.gap
   let r = nearest(
     a = (a.y, a.z, a.x),
     a_by = (a_by.y, a_by.z, a_by.x),
     b = (b.y, b.z, b.x),
     b_by = (b_by.y, b_by.z, b_by.x),
   )
-  all(r.on == (n.on.y, n.on.z, n.on.x)) and all(r.gap == (n.gap.y, n.gap.z, n.gap.x))
+  r.on == (n.on.y, n.on.z, n.on.x) and r.gap == (n.gap.y, n.gap.z, n.gap.x)
   // Check optimality against sampled parameters (`s`, `t`).
   let w = (a + a_by * s) - (b + b_by * t)
   sum(w * w) + sum(abs(n.gap)) / 8192 + 0.0001 >= sum(n.gap * n.gap)
@@ -327,20 +327,20 @@ every(
 example {
   // Skew segments separated by 1 m along z.
   let c = nearest(a = (-1, 0, 0), a_by = (2, 0, 0), b = (0, -1, 1), b_by = (0, 2, 0))
-  all(c.on == (0, 0, 0)) and all(c.gap == (0, 0, -1))
+  c.on == (0, 0, 0) and c.gap == (0, 0, -1)
   // Parallel segments tie-break at the first segment's earliest point regardless of the second's direction.
   let p = nearest(a = (0, 0, 0), a_by = (10, 0, 0), b = (5, 1, 0), b_by = (2, 0, 0))
-  all(p.on == (5, 0, 0)) and all(p.gap == (0, -1, 0))
+  p.on == (5, 0, 0) and p.gap == (0, -1, 0)
   let q = nearest(a = (0, 0, 0), a_by = (10, 0, 0), b = (7, 1, 0), b_by = (-2, 0, 0))
-  all(q.on == (5, 0, 0)) and all(q.gap == (0, -1, 0))
+  q.on == (5, 0, 0) and q.gap == (0, -1, 0)
   // Disjoint segments closest at their endpoints.
   let e = nearest(a = (0, 0, 0), a_by = (1, 0, 0), b = (3, 1, 0), b_by = (0, 1, 0))
-  all(e.on == (1, 0, 0)) and all(e.gap == (-2, -1, 0))
+  e.on == (1, 0, 0) and e.gap == (-2, -1, 0)
   // Degenerate point-segment and point-point cases.
   let d = nearest(a = (1, 1, 0), a_by = (0, 0, 0), b = (0, 0, 0), b_by = (3, 0, 0))
-  all(d.on == (1, 1, 0)) and all(d.gap == (0, 1, 0))
+  d.on == (1, 1, 0) and d.gap == (0, 1, 0)
   let o = nearest(a = (1, 1, 1), a_by = (0, 0, 0), b = (0, 0, 0), b_by = (0, 0, 0))
-  all(o.gap == (1, 1, 1))
+  o.gap == (1, 1, 1)
   // Rounded once a lane: the exact point is (0.9, 0.3, 0) and the gap (-0.1, 0.3, 0).
   let f = nearest(a = (0, 0, 0), a_by = (3, 1, 0), b = (1, 0, 0), b_by = (0, 0, 0))
   raw(f.on.x) == 58982 and raw(f.on.y) == 19661 and raw(f.gap.x) == -6554 and raw(f.gap.y) == 19661
@@ -386,11 +386,11 @@ fn rising(c: Pillar, p: i128 in 0..=1 << 24, q: i128 in 1..=1 << 24) -> i32 in -
   // Opposite signs settle the comparison directly; square only when both terms share the same sign.
   if a > 0 {
     if b <= 0 { return 1 }
-    return beyond_root(s = u128(s), a = u128(a), c = u128(b))
+    return beyond_root(s = s, a = a, c = b)
   }
   if a < 0 {
     if b >= 0 { return -1 }
-    return -beyond_root(s = u128(s), a = u128(-a), c = u128(-b))
+    return -beyond_root(s = s, a = -a, c = -b)
   }
   return if b < 0 then 1 else if b > 0 then -1 else 0
 }
@@ -422,7 +422,7 @@ fn rounds_by(
 ) -> bool {
   if by == 0 { return from <= k }
   // `by != 0`, though range analysis does not preserve that across `abs`.
-  let q = max(2 * abs(i128(by)), 2)
+  let q = max(2 * abs(by), 2)
   let ahead = 2 * i128(k) + 1 - 2 * i128(from)
   let p = if by > 0 then ahead else -ahead
   if p < 0 { return by < 0 }
@@ -541,7 +541,7 @@ every(
   let by: fixed64x3 = (if upright then 0 else way.x, if flat then 0 else way.y, if upright then 0 else way.z)
   let n = nearest_cylinder(radius = radius, half = half, from = from, by = by)
   all(abs(n.on) <= 2 * about)
-  all(n.gap == n.on - Cylinders.nearest(radius = radius, half = half, point = clamp(n.on, -2 * about, 2 * about)))
+  n.gap == n.on - Cylinders.nearest(radius = radius, half = half, point = clamp(n.on, -2 * about, 2 * about))
   // Check `n.on` lies on the segment within rounding slack.
   Boxes.holds(
     of = Boxes.grown(
@@ -556,53 +556,53 @@ every(
   // By convexity, `by . gap` is zero at interior minima or points outward at endpoints.
   let leads = sum(by * n.gap)
   let slack = sum(abs(by)) / 16384 + 0.0001
-  leads <= slack or all(n.on == from)
-  leads >= -slack or all(n.on == from + by)
+  leads <= slack or n.on == from
+  leads >= -slack or n.on == from + by
   // Verify central, y-plane reflection, and quarter-turn rotational symmetry.
   let m = nearest_cylinder(radius = radius, half = half, from = -from, by = -by)
-  all(m.on == -n.on) and all(m.gap == -n.gap)
+  m.on == -n.on and m.gap == -n.gap
   let f = nearest_cylinder(radius = radius, half = half, from = (from.x, -from.y, from.z), by = (by.x, -by.y, by.z))
-  all(f.on == (n.on.x, -n.on.y, n.on.z)) and all(f.gap == (n.gap.x, -n.gap.y, n.gap.z))
+  f.on == (n.on.x, -n.on.y, n.on.z) and f.gap == (n.gap.x, -n.gap.y, n.gap.z)
   let r = nearest_cylinder(radius = radius, half = half, from = (-from.z, from.y, from.x), by = (-by.z, by.y, by.x))
-  all(r.on == (-n.on.z, n.on.y, n.on.x)) and all(r.gap == (-n.gap.z, n.gap.y, n.gap.x))
+  r.on == (-n.on.z, n.on.y, n.on.x) and r.gap == (-n.gap.z, n.gap.y, n.gap.x)
   // Check optimality against sampled `t` and zero gap on intersection.
   let p = from + by * t
   let g = p - Cylinders.nearest(radius = radius, half = half, point = p)
   sum(g * g) + sum(abs(n.gap)) / 8192 + 0.0002 >= sum(n.gap * n.gap)
-  not all(g == 0) or all(n.gap == 0)
+  g != 0 or n.gap == 0
   // Verify earliest-point tie-breaking.
-  not all(g == n.gap) or sum(by * (n.on - p)) <= slack
+  g != n.gap or sum(by * (n.on - p)) <= slack
 }
 
 example {
   // Parallel to the wall: returns earliest tied point.
   let w = nearest_cylinder(radius = 1, half = 2, from = (3, -5, 0), by = (0, 10, 0))
-  all(w.on == (3, -2, 0)) and all(w.gap == (2, 0, 0))
+  w.on == (3, -2, 0) and w.gap == (2, 0, 0)
   // Horizontal pass beside the wall: closest to the axis.
   let a = nearest_cylinder(radius = 1, half = 1, from = (-4, 0, 2), by = (8, 0, 0))
-  all(a.on == (0, 0, 2)) and all(a.gap == (0, 0, 1))
+  a.on == (0, 0, 2) and a.gap == (0, 0, 1)
   // Segments entering through wall or cap return the entry point.
   let s = nearest_cylinder(radius = 1, half = 1, from = (-3, 0, 0), by = (6, 0, 0))
-  all(s.on == (-1, 0, 0)) and all(s.gap == (0, 0, 0))
+  s.on == (-1, 0, 0) and s.gap == (0, 0, 0)
   let p = nearest_cylinder(radius = 1, half = 1, from = (0.5, 3, 0), by = (0, -6, 0))
-  all(p.on == (0.5, 1, 0)) and all(p.gap == (0, 0, 0))
+  p.on == (0.5, 1, 0) and p.gap == (0, 0, 0)
   // Horizontal pass over a cap: returns earliest tied point.
   let o = nearest_cylinder(radius = 1, half = 1, from = (-3, 2, 0), by = (6, 0, 0))
-  all(o.on == (-1, 2, 0)) and all(o.gap == (0, 1, 0))
+  o.on == (-1, 2, 0) and o.gap == (0, 1, 0)
   // Slanted pass past the rim: exact point is (1, 3, -1) +/- 0.5 raw step on x/z, both rounding half-to-even.
   let h = nearest_cylinder(radius = 1, half = 1, from = (-2.9999847412109375, 3, -5), by = (6, 0, 6))
-  all(h.on == (1, 3, -1)) and h.gap.y == 2 and raw(h.gap.x) == 19195
+  h.on == (1, 3, -1) and h.gap.y == 2 and raw(h.gap.x) == 19195
   // Cap and wall entries at parameter 1/2 where the other coordinate is 1.5 raw steps round to even (2).
   let e = nearest_cylinder(radius = 1, half = 1, from = (0.0000152587890625, 3, 0), by = (0.0000152587890625, -4, 0))
-  raw(e.on.x) == 2 and e.on.y == 1 and all(e.gap == (0, 0, 0))
+  raw(e.on.x) == 2 and e.on.y == 1 and e.gap == (0, 0, 0)
   let g = nearest_cylinder(radius = 1, half = 1, from = (3, 0.0000152587890625, 0), by = (-4, 0.0000152587890625, 0))
-  g.on.x == 1 and raw(g.on.y) == 2 and all(g.gap == (0, 0, 0))
+  g.on.x == 1 and raw(g.on.y) == 2 and g.gap == (0, 0, 0)
   // Parallel to wall from an odd raw step below the cap returns its exact first point.
   let u = nearest_cylinder(radius = 1, half = 2.0000152587890625, from = (3, -5, 0), by = (0, 10, 0))
-  raw(u.on.y) == -131073 and all(u.gap == (2, 0, 0))
+  raw(u.on.y) == -131073 and u.gap == (2, 0, 0)
   // Segment moving away returns its start point.
   let d = nearest_cylinder(radius = 1, half = 1, from = (2, 0, 0), by = (1, 1, 0))
-  all(d.on == (2, 0, 0)) and all(d.gap == (1, 0, 0))
+  d.on == (2, 0, 0) and d.gap == (1, 0, 0)
 }
 
 // Gallery model, not recorded: capsule core up to 2 m against a nearby cylinder of radius up to 2 m and half-height up
@@ -716,7 +716,7 @@ fn edge_depth(
   pu: i64 in -about_raw..=about_raw,
   pv: i64 in -about_raw..=about_raw,
 ) -> i128 in -(1 << 47)..=1 << 47 {
-  return abs(i128(cu)) * i128(hu) + abs(i128(cv)) * i128(hv) - abs(i128(cu) * i128(pu) + i128(cv) * i128(pv))
+  return abs(cu) * hu + abs(cv) * hv - abs(cu * pu + cv * pv)
 }
 
 // Outward sign along `(cu, cv)`; centered segments pick the sign whose first nonzero lane is positive (direction-independent).
@@ -778,32 +778,32 @@ export fn inside_box(
   let ay = edge_depth(cu = -dz, cv = dx, hu = hx, hv = hz, pu = px, pv = pz)
   let az = edge_depth(cu = dy, cv = -dx, hu = hx, hv = hy, pu = px, pv = py)
   if fx < 0 or fy < 0 or fz < 0 or ax < 0 or ay < 0 or az < 0 { return none }
-  var best = Way(n = u128(fx), s = 1)
+  var best = Way(n = fx, s = 1)
   var at: u32 = 0
-  let wy = Way(n = u128(fy), s = 1)
+  let wy = Way(n = fy, s = 1)
   if deeper(u = best, v = wy) {
     best = wy
     at = 1
   }
-  let wz = Way(n = u128(fz), s = 1)
+  let wz = Way(n = fz, s = 1)
   if deeper(u = best, v = wz) {
     best = wz
     at = 2
   }
   // Skip cross-product axes when `by` is parallel to that box edge.
-  let sx = u128(abs(i128(dz))) * u128(abs(i128(dz))) + u128(abs(i128(dy))) * u128(abs(i128(dy)))
-  if sx > 0 and deeper(u = best, v = Way(n = u128(ax), s = sx)) {
-    best = Way(n = u128(ax), s = sx)
+  let sx = u128(abs(dz)) * u128(abs(dz)) + u128(abs(dy)) * u128(abs(dy))
+  if sx > 0 and deeper(u = best, v = Way(n = ax, s = sx)) {
+    best = Way(n = ax, s = sx)
     at = 3
   }
-  let sy = u128(abs(i128(dz))) * u128(abs(i128(dz))) + u128(abs(i128(dx))) * u128(abs(i128(dx)))
-  if sy > 0 and deeper(u = best, v = Way(n = u128(ay), s = sy)) {
-    best = Way(n = u128(ay), s = sy)
+  let sy = u128(abs(dz)) * u128(abs(dz)) + u128(abs(dx)) * u128(abs(dx))
+  if sy > 0 and deeper(u = best, v = Way(n = ay, s = sy)) {
+    best = Way(n = ay, s = sy)
     at = 4
   }
-  let sz = u128(abs(i128(dy))) * u128(abs(i128(dy))) + u128(abs(i128(dx))) * u128(abs(i128(dx)))
-  if sz > 0 and deeper(u = best, v = Way(n = u128(az), s = sz)) {
-    best = Way(n = u128(az), s = sz)
+  let sz = u128(abs(dy)) * u128(abs(dy)) + u128(abs(dx)) * u128(abs(dx))
+  if sz > 0 and deeper(u = best, v = Way(n = az, s = sz)) {
+    best = Way(n = az, s = sz)
     at = 5
   }
   let depth = root_depth(n = best.n, s = best.s)
@@ -850,7 +850,7 @@ every(
   e.depth <= slack or meets(of = box, from = from + e.normal * (e.depth - slack), by = move)
   // Reversing the segment preserves the exit; negating both keeps depth equal.
   let back = inside_box(half = half, from = from + move, by = -move) else { return false }
-  back.depth == e.depth and all(back.normal == e.normal)
+  back.depth == e.depth and back.normal == e.normal
   let mirrored = inside_box(half = half, from = -from, by = -move) else { return false }
   mirrored.depth == e.depth
   let u = Vectors.unit(v = way) else { return true }
@@ -860,18 +860,18 @@ every(
 example {
   // Diagonal edge exit: depth is `0.25 / sqrt(2)`.
   let c = inside_box(half = (1, 1, 1), from = (1.75, 0, 0), by = (-1.75, 1.75, 0)) else { return }
-  c.depth == from_raw(11585) and all(c.normal == (from_raw(46341), from_raw(46341), 0))
+  c.depth == from_raw(11585) and c.normal == (from_raw(46341), from_raw(46341), 0)
   // Centered tie on edge axis chooses the direction with positive first nonzero lane, independent of orientation.
   let m = inside_box(half = (1, 1, 2), from = (1, -1, 0), by = (-2, 2, 0)) else { return }
-  m.depth == from_raw(92682) and all(m.normal == (from_raw(46341), from_raw(46341), 0))
+  m.depth == from_raw(92682) and m.normal == (from_raw(46341), from_raw(46341), 0)
   let r = inside_box(half = (1, 1, 2), from = (-1, 1, 0), by = (2, -2, 0)) else { return }
-  all(r.normal == m.normal)
+  r.normal == m.normal
   // Zero-length segment at origin matches `Boxes.inside` (+x face).
   let p = inside_box(half = (1, 1, 1), from = (0, 0, 0), by = (0, 0, 0)) else { return }
-  p.depth == 1 and all(p.normal == (1, 0, 0))
+  p.depth == 1 and p.normal == (1, 0, 0)
   // Vertical segment through origin breaks tie in favor of face axis (+x).
   let u = inside_box(half = (1, 1, 1), from = (0, -3, 0), by = (0, 6, 0)) else { return }
-  u.depth == 1 and all(u.normal == (1, 0, 0))
+  u.depth == 1 and u.normal == (1, 0, 0)
   // Past a corner: face axes overlap, so only the edge cross-product axis detects separation.
   let _ = inside_box(half = (1, 1, 1), from = (2, 0.5, 0), by = (-1.5, 1.5, 0)) else { return true }
   false
@@ -891,5 +891,5 @@ fn meets(of: Boxes.Box(3), from: fixed64x3, by: fixed64x3) -> bool {
 
 fn leaves_as_point(of: Boxes.Box(3), point: fixed64x3, e: Boxes.Exit) -> bool {
   let i = Boxes.inside(of = of, point = point) else { return false }
-  return i.depth == e.depth and all(i.normal == e.normal)
+  return i.depth == e.depth and i.normal == e.normal
 }

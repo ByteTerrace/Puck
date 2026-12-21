@@ -23,6 +23,35 @@ public sealed partial class Words {
         if (tree.Source.Text.Contains("///", StringComparison.Ordinal)) {
             new Words(tree, faces, diagnostics, mention).Check();
         }
+        Shorter(tree, diagnostics);
+    }
+
+    /// <summary>Remarks on <c>all(a == b)</c> and <c>any(a != b)</c>, which say what <c>a == b</c> and <c>a != b</c> say by themselves.</summary>
+    static void Shorter(Tree tree, Diagnostics diagnostics) {
+        if (tree.Lost.Count > 0) return;
+        var places = new List<(Span At, string Word, string Sign, Edit Fix)>();
+        foreach (var call in Parts(tree.Root).Where(n => n.Kind == SyntaxKind.Invoke)) {
+            if (call.Nodes is not [{ Kind: SyntaxKind.Name, Text: "all" or "any" } name, ..] || Checker.ArgumentsOf(call) is not [{ Name: null, Value: var asked }]
+                || asked is not { Kind: SyntaxKind.Binary, Nodes.Count: >= 2, Operator: { } op } || Checker.CompareOf(op.Kind) != (name.Text == "all" ? Pir.Cmp.Eq : Pir.Cmp.Ne)
+                || tree.Root.Nodes.SelectMany(m => m.Nodes).Any(f => f.Kind == SyntaxKind.Function && f.Declared is { } own && f.TextOf(own) == name.Text)) {
+                continue;
+            }
+            // Comparisons do not chain, so one that is compared itself keeps parentheses.
+            var chained = call.First > 0 && Checker.CompareOf(tree.Tokens[call.First - 1].Kind) is not null || call.End < tree.Tokens.Count && Checker.CompareOf(tree.Tokens[call.End].Kind) is not null;
+            var (sign, other) = name.Text == "all" ? ("==", "!=") : ("!=", "==");
+            // `not all(a == b)` is `a != b`.
+            var turned = call.First > 0 && tree.Source.Slice(tree.Tokens[call.First - 1].Span) is "not" ? tree.Tokens[call.First - 1].Start : (int?)null;
+            var said = turned is null ? asked.Text : $"{asked.Nodes[0].Text} {other} {asked.Nodes[^1].Text}";
+            places.Add((call.Span, name.Text, sign, new Edit(new Span(turned ?? call.Span.Start, call.Span.End), chained ? $"({said})" : said, Trust.Fix)));
+        }
+        // Said once for each file, with all its places.
+        if (places is not [var first, ..]) return;
+        diagnostics.Remark("T043", tree.Source, first.At, new($"`{first.Word}(...)` around `{first.Sign}` is not needed") {
+            Note = first.Sign == "==" ? "`a == b` holds if every lane is equal." : "`a != b` holds if any lane differs.",
+            Help = places.Count == 1 ? null : $"This file has {places.Count} such places. `puckc check --fix` shortens them all.",
+        }, [.. places.Select(p => p.Fix)]);
+
+        static IEnumerable<Syntax> Parts(Syntax s) => s.Nodes.SelectMany(Parts).Prepend(s);
     }
 
     Words(Tree tree, IReadOnlyDictionary<string, ModuleInterface?> faces, Diagnostics diagnostics, Action<string, Reference>? mention) {

@@ -123,9 +123,9 @@ export fn rebuild(
   }
   if not Sorts.by_key(keys = keys, ids = ids, room = stack([u64; n]), room_ids = stack([u32; n])) { return none }
   // Write `placed` in sorted key order, decoding each cell coordinate from its key.
-  let z_mask = (u64(1) << (z_bits & 63)) - 1
-  let y_mask = (u64(1) << (y_bits & 63)) - 1
-  let x_mask = (u64(1) << (x_bits & 63)) - 1
+  let z_mask = (1 << (z_bits & 63)) - 1
+  let y_mask = (1 << (y_bits & 63)) - 1
+  let x_mask = (1 << (x_bits & 63)) - 1
   for k in 0..length(points) {
     let key = keys[k]
     let p = points[ids[k]] else { return none }
@@ -142,16 +142,16 @@ export fn rebuild(
   var key = placed[0].cell
   for k in 0..length(points) {
     let here = placed[k].cell
-    if any(here != key) {
+    if here != key {
       // Cannot underflow: `start` is always an earlier index than `k`.
-      let size: u32 = u32(k) - start else { return none }
-      cells[count] = Cell(key = key, start = start, count = size) else { return none }
+      let size: u32 = k - start else { return none }
+      cells[count] = Cell(key = key, start = start, count = size)
       count += 1
-      start = u32(k)
+      start = k
       key = here
     }
   }
-  let size: u32 = u32(n) - start else { return none }
+  let size: u32 = n - start else { return none }
   cells[count] = Cell(key = key, start = start, count = size) else { return none }
   return min(u64(count) + 1, length(cells))
 }
@@ -178,9 +178,9 @@ example {
   let count = rebuild(points = points, width = 20, placed = placed, cells = cells) else { return }
   count == 3
   placed[0].index == 0 and placed[1].index == 1 and placed[2].index == 2 and placed[3].index == 3
-  all(cells[0].key == (-1, 0, 0)) and cells[0].count == 1
-  all(cells[1].key == (0, 0, 0)) and cells[1].start == 1 and cells[1].count == 2
-  all(cells[2].key == (1, 0, 0)) and cells[2].start == 3
+  cells[0].key == (-1, 0, 0) and cells[0].count == 1
+  cells[1].key == (0, 0, 0) and cells[1].start == 1 and cells[1].count == 2
+  cells[2].key == (1, 0, 0) and cells[2].start == 3
 }
 
 // Gallery model, not recorded: matches the rebuild in `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:70`,
@@ -200,7 +200,7 @@ fn reach(cells: [Cell], from: u64, key: i64x3) -> u64? {
   var high = from
   var stride: u64 = 1
   while high < length(cells) bound 28 else { return none } {
-    let c = cells[high] else { return none }
+    let c = cells[high]
     if not before(a = c.key, b = key) { break }
     low = high + 1
     high = sat(high + stride)
@@ -383,7 +383,7 @@ every(
   let placed = stack([Placed; 48])
   let cells = stack([Cell; 48])
   let count = rebuild(points = points[0..u64(n)], width = width, placed = placed, cells = cells) else { return false }
-  let me = points[u64(at % n)]
+  let me = points[at % n]
   let radius: fixed64 = width * share
   let found = stack([Near; 6])
   let work = query(
@@ -537,7 +537,7 @@ fn placed_knot(i: u32 in 0..256) -> Placed {
 
 // Places point `i` on a 16x16 grid with deterministic 0..=0.5 m jitter in x and z.
 fn knot(i: u32 in 0..256) -> Point {
-  let w = mixed(x = u64(i))
+  let w = mixed(x = i)
   let row = i / 16
   let at: fixed64x3 = (i % 16, 0, row)
   return Point(index = i, position = at + (from_raw(i64(w % 32769)), 0, from_raw(i64((w >> 32) % 32769))))
@@ -557,7 +557,7 @@ fn edge(at: u32 in 0..5) -> i64 {
 // The cell `by` cells from `center`, or `none` past the ends of the grid.
 fn beside(center: i64x3, by: i64x3 in -2..=2) -> i64x3? {
   let key = sat(center + by)
-  if any(wrap(key - center) != by) { return none }
+  if wrap(key - center) != by { return none }
   return key
 }
 
@@ -567,9 +567,9 @@ fn settled(cells: &[Cell; 125], center: i64x3, seed: u64) -> u32 in 0..=125 {
   for i in 0..125 {
     let word = mixed(x = wrap(seed + u64(i / 5)))
     if word % 4 == 1 or (word % 4 != 0 and (word >> (i % 5 + 2)) % 2 == 0) { continue }
-    let by: i64x3 = (i64(i / 25) - 2, i64(i / 5 % 5) - 2, i64(i % 5) - 2)
+    let by: i64x3 = ((i / 25) - 2, (i / 5 % 5) - 2, (i % 5) - 2)
     let key = beside(center = center, by = by) else { continue }
-    cells[count] = Cell(key = key, start = u32(i), count = u32(word >> 32))
+    cells[count] = Cell(key = key, start = i, count = word >> 32)
     count += 1
   }
   return count
@@ -581,14 +581,14 @@ fn as_singles(cells: [Cell], center: i64x3, near: [Cell; 27], got: Gathered) -> 
   var lookups: u32 = 0
   var available: u32 = 0
   for i in 0..27 {
-    let key = beside(center = center, by = (i64(i / 9) - 1, i64(i / 3 % 3) - 1, i64(i % 3) - 1)) else { continue }
+    let key = beside(center = center, by = ((i / 9) - 1, (i / 3 % 3) - 1, (i % 3) - 1)) else { continue }
     lookups += 1
     for k in 0..length(cells) {
       let c = cells[k]
-      if any(c.key != key) { continue }
+      if c.key != key { continue }
       if seen >= got.seen { return false }
-      let n = near[seen] else { return false }
-      if any(n.key != key) or n.start != c.start or n.count != c.count { return false }
+      let n = near[seen]
+      if n.key != key or n.start != c.start or n.count != c.count { return false }
       seen += 1
       available = sat(available + c.count)
       break
@@ -623,7 +623,7 @@ fn scatter(points: &[Point], seed: u64, spread: fixed64 in 0.5..=40) {
     // One point in four copies the previous point's position to exercise coincident cells.
     let same = i > 0 and w % 4 == 0
     let prior = points[if i > 0 then i - 1 else 0] else { return }
-    points[i] = Point(index = u32((i + seed % 48) % length(points)), position = if same then prior.position else p)
+    points[i] = Point(index = (i + seed % 48) % length(points), position = if same then prior.position else p)
   }
 }
 
@@ -642,15 +642,15 @@ fn placed_once(points: [Point], placed: [Placed], width: fixed64 in step..=wides
   var wanted: u64 = 0
   for k in 0..length(placed) {
     let p = placed[k]
-    if any(p.cell != cell(at = p.position, width = width)) { return false }
+    if p.cell != cell(at = p.position, width = width) { return false }
     if k > 0 {
       let q = placed[k - 1]
       if before(a = p.cell, b = q.cell) { return false }
-      if all(p.cell == q.cell) and p.index <= q.index { return false }
+      if p.cell == q.cell and p.index <= q.index { return false }
     }
-    sum = wrap(sum + (mixed(x = u64(p.index)) ^ u64(raw(p.position.x))))
+    sum = wrap(sum + (mixed(x = p.index) ^ u64(raw(p.position.x))))
     let o = points[k]
-    wanted = wrap(wanted + (mixed(x = u64(o.index)) ^ u64(raw(o.position.x))))
+    wanted = wrap(wanted + (mixed(x = o.index) ^ u64(raw(o.position.x))))
   }
   return sum == wanted
 }
@@ -659,13 +659,13 @@ fn runs(placed: [Placed], cells: [Cell]) -> bool {
   var at: u64 = 0
   for c in 0..length(cells) {
     let run = cells[c]
-    if u64(run.start) != at or run.count == 0 { return false }
+    if run.start != at or run.count == 0 { return false }
     if c > 0 and not before(a = cells[c - 1].key, b = run.key) { return false }
-    for k in 0..u64(run.count) bound 4294967295 else { return false } {
+    for k in 0..u64(run.count) bound 4294967295 {
       let p = placed[at + k] else { return false }
-      if any(p.cell != run.key) { return false }
+      if p.cell != run.key { return false }
     }
-    at += u64(run.count)
+    at += run.count
   }
   return at == length(placed)
 }
@@ -673,7 +673,7 @@ fn runs(placed: [Placed], cells: [Cell]) -> bool {
 fn kept_in_order(found: [Near], origin: fixed64x3, radius: fixed64 in 0..=widest, excluded: u32) -> bool {
   for k in 0..length(found) {
     let f = found[k]
-    if f.index == excluded or f.squared > u64(raw(radius)) * u64(raw(radius)) { return false }
+    if f.index == excluded or f.squared > raw(radius) * raw(radius) { return false }
     if k > 0 {
       let e = found[k - 1]
       if e.squared > f.squared or (e.squared == f.squared and e.index >= f.index) { return false }
@@ -683,7 +683,7 @@ fn kept_in_order(found: [Near], origin: fixed64x3, radius: fixed64 in 0..=widest
 }
 
 fn nearest_of_all(points: [Point], me: Point, radius: fixed64 in 0..=widest, found: [Near]) -> bool {
-  let r = u64(raw(radius))
+  let r = raw(radius)
   var inside: u64 = 0
   let last = found[length(found) - 1] else { return true }
   for j in 0..length(points) {
@@ -694,13 +694,13 @@ fn nearest_of_all(points: [Point], me: Point, radius: fixed64 in 0..=widest, fou
     let az = abs(i128(raw(p.position.z)) - i128(raw(me.position.z)))
     if ax > r or ay > r or az > r { continue }
     let d = ax * ax + ay * ay + az * az
-    if d > i128(r) * i128(r) { continue }
+    if d > r * r { continue }
     inside = wrap(inside + 1)
     // Any unretained point inside the radius cannot beat the farthest retained entry.
     let kept = any_kept(found = found, index = p.index)
-    if not kept and (d < i128(last.squared) or (d == i128(last.squared) and p.index < last.index)) { return false }
+    if not kept and (d < last.squared or (d == last.squared and p.index < last.index)) { return false }
   }
-  return u64(length(found)) == min(inside, 6)
+  return length(found) == min(inside, 6)
 }
 
 fn any_kept(found: [Near], index: u32) -> bool {

@@ -362,7 +362,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
 }
 
 fn budget(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
-  Reader.skip(r = &r, count = 48)
+  Reader.skip(r = &r, count = 40)
   p.deepest = Reader.long(r = &r)
   Reader.skip(r = &r, count = 8)
   var last: [u8] = ""
