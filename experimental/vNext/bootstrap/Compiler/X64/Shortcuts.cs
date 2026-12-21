@@ -62,7 +62,7 @@ static class Shortcuts {
                         made.Add(new Operation(Code.Moves, [.. way.Moves.Select(m => m.To)], [.. way.Moves.Select(m => m.From)]) { At = way.At });
                     }
                     if (way.Test is { } test) {
-                        made.Add(new Operation(Code.JumpUnless, [], test.Of.Uses) { Cmp = test.Holds ? test.Of.Cmp : test.Of.Cmp.Inverse, Kind = test.Of.Kind, Number = Named(way.Else), Guessed = test.Guessed, At = way.At });
+                        made.Add(new Operation(Code.JumpUnless, [], test.Of.Uses) { Cmp = test.Holds ? test.Of.Cmp : test.Of.Cmp.Inverse, Kind = test.Of.Kind, Number = Named(way.Else), Guessed = test.Guessed, Taken = test.Holds ? 1 - test.Of.Taken : test.Of.Taken, At = way.At });
                     }
                     made.Add(new Operation(Code.Jump, [], []) { Number = Named(way.To), At = way.At });
                 }

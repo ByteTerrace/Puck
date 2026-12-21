@@ -35,10 +35,10 @@ export enum Why: u32 {
 export fn explain(w: &Texts.Writer, why: Why) {
   let families: [u8] = "???PLNLAYINPBUDPKMNOD"
   let number = u32(why)
-  let at = u64(min(number / 1000, 6)) * 3
+  let at = min(number / 1000, 6) * 3
   Texts.put(w = &w, text = families[at..at + 3])
   if number % 1000 < 10 { Texts.put(w = &w, text = "0") }
-  Texts.put_number(w = &w, value = u64(number % 1000))
+  Texts.put_number(w = &w, value = number % 1000)
   Texts.put(w = &w, text = said(why = why))
 }
 

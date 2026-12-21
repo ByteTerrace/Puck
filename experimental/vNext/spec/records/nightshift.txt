@@ -2626,19 +2626,19 @@ Neighborhoods.query 43.09 a tick, 25856 calls (origin, radius, width, excluded, 
   ask 224: 0 / 25856
   ask 402: 25856 / 25856
   ask 547: 0 / 25856
-  ask 782: 25856 / 25856
-  ask 871: 2019936 / 2054438
-  ask 939: 17251 / 416067
-  ask 1136: 281777 / 680593
-  ask 1159: 398816 / 680593
-  ask 1386: 398816 / 398816
-  ask 1516: 398816 / 398816
-  ask 1615: 398816 / 398816
-  ask 1673: 377174 / 398816
-  ask 1704: 289743 / 377174
-  loop 782: 94068 / 25856
-  loop 871: 416067 / 25856
-  loop 1136: 680593 / 398816
+  ask 777: 25856 / 25856
+  ask 866: 2019936 / 2054438
+  ask 913: 17251 / 416067
+  ask 1110: 281777 / 680593
+  ask 1133: 398816 / 680593
+  ask 1360: 398816 / 398816
+  ask 1490: 398816 / 398816
+  ask 1589: 398816 / 398816
+  ask 1647: 377174 / 398816
+  ask 1678: 289743 / 377174
+  loop 777: 94068 / 25856
+  loop 866: 416067 / 25856
+  loop 1110: 680593 / 398816
 Neighborhoods.reach 387.84 a tick, 232704 calls (cells.length, from, key)
   56, 0, (3 2 -1) × 334
   65, 0, (3 2 -1) × 271
@@ -2803,11 +2803,11 @@ Neighborhoods.retain 482.91 a tick, 289743 calls (kept.length, written, c.0, c.1
   ask 129: 123267 / 123267
   ask 183: 44770 / 123267
   ask 371: 3351018 / 3840964
-  ask 434: 73283 / 797506
-  ask 459: 724223 / 724223
-  ask 508: 171690 / 724223
-  ask 597: 552533 / 552533
-  ask 652: 244973 / 244973
+  ask 410: 73283 / 797506
+  ask 435: 724223 / 724223
+  ask 484: 171690 / 724223
+  ask 573: 552533 / 552533
+  ask 628: 244973 / 244973
   loop 371: 797506 / 244973
 Neighborhoods.within 628.62 a tick, 377174 calls (a, b, r)
   (2326528 491520 0), (2326528 491520 0), 98304 × 30
@@ -3443,7 +3443,7 @@ Wholes.nearest_divide'i128 0.15 a tick, 87 calls (a, b)
   ask 127: 59 / 115
 by NodeHost, running the native node, 600 ticks
 Boots.entries 0.01 a tick, 3 calls (boot[88])
-Boots.follow 5.02 a tick, 3009 calls (boot[92])
+Boots.follow 5.02 a tick, 3010 calls (boot[92])
   0 × 2427
 Boots.good 0.00 a tick, 1 calls (boot[0], boot[4], boot[8], boot[88], boot[92])
   ask 0: 3 / 3

@@ -93,14 +93,27 @@ export fn is_prime(n: u64) -> bool {
   return true
 }
 
+every(n: u32 in 0..1 << 16) { is_prime(n = u64(n)) == by_trial(n = n) }
+
 example {
   not is_prime(n = 0) and not is_prime(n = 1)
   is_prime(n = 2) and is_prime(n = 59) and is_prime(n = 61)
   not is_prime(n = 3721)
   // Smallest composite strong pseudoprime to bases 2, 3, 5, and 7.
   not is_prime(n = 3215031751)
+  // The least composite that passes for the first three bases, 48781 * 97561.
+  not is_prime(n = 4759123141)
   is_prime(n = 18446744073709551557)
   not is_prime(n = 18446744073709551615)
+}
+
+// What a prime is: nothing from 2 up to its root divides it.
+fn by_trial(n: u32 in 0..1 << 16) -> bool {
+  for d in 2..256 {
+    if u32(d * d) > n { break }
+    if n % u32(d) == 0 { return false }
+  }
+  return n > 1
 }
 
 // Largest gap between consecutive primes below 2^64 (Nyman, 2014).
@@ -123,6 +136,7 @@ every(n: u64) {
   // Largest prime fitting in u64.
   let p = next_prime(n = n) else { return n >= 18446744073709551557 }
   p > n and is_prime(n = p)
+  for skipped in n + 1..p bound 1550 { not is_prime(n = skipped) }
 }
 
 example {
@@ -214,11 +228,7 @@ fn lehman(n: u64) -> u64 {
 
 // Limited to n < 2^48 to stay within the checker's step limit. cube_up is tested across all u64 values, and its maximum
 // (2642246) fits within every loop bound in lehman.
-every(half: u64 in 1..1 << 47) {
-  let n = half * 2 + 1
-  let d = lehman(n = n)
-  d > 1 and n % d == 0 and (d == n) == is_prime(n = n)
-}
+every(n: u64 in 2..1 << 48) { n & 1 == 0 or splits(n = n, d = lehman(n = n)) }
 
 example {
   // p^2 (p < 2^24), p^3 (p < 2^16), product of two primes near 2^24, and (2^16 + 1) * p < 2^48.
@@ -229,6 +239,9 @@ example {
   let far = lehman(n = 281474976186361)
   far == 65537 or far == 4294901753
 }
+
+// Whether `d` is a divisor above 1 of `n`, and `n` itself only if that is prime.
+fn splits(n: u64, d: u64) -> bool { return d > 1 and n % d == 0 and (d == n) == is_prime(n = n) }
 
 // Pollard's rho (1975) with Brent's cycle detection (1980). Batches 128 differences per GCD to detect cycles modulo a
 // factor. Falls back to lehman if all eight polynomial constants c in 1..9 fail to isolate a nontrivial factor.
@@ -281,6 +294,7 @@ export fn factor(n: u64) -> u64? {
 every(n: u64) {
   let d = factor(n = n) else { return n < 2 }
   is_prime(n = d) and n % max(d, 1) == 0
+  for less in u64(2)..min(d, 61) { n % less != 0 }
 }
 
 example {

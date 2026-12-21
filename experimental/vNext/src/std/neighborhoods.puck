@@ -240,7 +240,7 @@ fn retain(kept: &[Near], written: u32, c: Near) -> u32 {
     at = room - 1
   }
   // Shift farther entries right to open the insertion slot.
-  for _ in 0..room bound 268435455 else { return written } {
+  for _ in 0..room bound 268435455 {
     if at == 0 { break }
     let p = kept[at - 1] else { return written }
     if p.squared < c.squared or (p.squared == c.squared and p.index < c.index) { break }
@@ -337,11 +337,11 @@ export fn query(
     return Work(lookups = about.lookups, examined = 0, available = available, written = 0)
   }
   var cursor: u32 in 0..27 = ordinal % seen
-  let r = u64(raw(radius))
+  let r = raw(radius)
   let turned = ordinal / seen
   for k in 0..seen { begins[k] = turned % max(near[k].count, 1) }
   var written: u32 = 0
-  for looked in 0..budget bound 4294967295 else { return none } {
+  for looked in 0..budget bound 4294967295 {
     if looked == available { break }
     var c = near[cursor]
     var done = taken[cursor]

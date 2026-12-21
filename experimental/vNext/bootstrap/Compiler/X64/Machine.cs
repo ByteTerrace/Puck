@@ -82,7 +82,7 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public bool Seldom { get; init; }
     /// <summary>Loop iteration limit, <c>ulong.MaxValue</c> for unbounded loops and zero for other labels.</summary>
     public ulong Turns { get; init; }
-    /// <summary>For a loop label: the average iteration count from a `usual` block. For a jump: the share of runs that take it. Only timing estimation reads them.</summary>
+    /// <summary>For a loop label: the average iteration count from a `usual` block. For a jump: the share of runs that take it, and for a comparison: that it holds in. Only timing estimation reads them.</summary>
     public double? Usual { get; init; }
     public double? Taken { get; init; }
     /// <summary>For a division: the bits of its quotient on average, from the cases of a `usual` block (<see cref="Pir.Binary.Bits"/>). Only the estimate reads it.</summary>
@@ -777,7 +777,7 @@ public sealed partial class Selector {
             }
             case Compare c: {
                 var (uses, cmp, kind) = Compared(c);
-                Add(new Operation(Code.Compare, [Define(c.Result)[0].Register], uses) { Cmp = cmp, Kind = kind });
+                Add(new Operation(Code.Compare, [Define(c.Result)[0].Register], uses) { Cmp = cmp, Kind = kind, Taken = c.Holds });
                 break;
             }
             case Select s when IsBit(s):

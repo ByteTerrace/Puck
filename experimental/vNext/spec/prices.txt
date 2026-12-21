@@ -30,7 +30,7 @@ Boards.rook_kindergarten                      4.9                 4.9
 Boots.entries                                 1.8                 1.8
 Boots.entries by the worlds                   1.8                 1.8  0.01 a tick
 Boots.follow                                  1.8                 1.8
-Boots.follow by the worlds                    1.8                 1.8  5.01 a tick
+Boots.follow by the worlds                    1.8                 1.8  5.02 a tick
 Boots.good                                    0.0 + 448.3 each    0.0 + 448.3 each
 Boots.record                                  1.8                 1.8
 Boots.record by the worlds                    1.8                 1.8  0.00 a tick
@@ -213,7 +213,7 @@ Segments.nearest usual                        133.9               215.6  jumps 0
 Segments.nearest_box                          359.9               386.7
 Segments.nearest_box usual                    22.3                387.3  jumps 0.52 0.49 0.59 0.41 0.00 1.00 0.54 0.89 0.11 0.00 1.00 0.54 0.87 0.13 0.00 1.00 0.46 0.85 0.15 0.00 1.00 0.46 0.89 0.11 0.00 1.00 0.48 0.85 0.15 0.00 1.00 0.48 0.88 0.12 0.30 0.25 0.21 0.30 0.25 0.21 0.00 1.00 0.00 1.00 0.51 0.00 0.00 1.00 0.52 0.00 0.00 1.00 0.44 0.00 0.13 0.13 0.41 0.59
 Segments.nearest_cylinder                     214.1 + 178.0 a turn  5139.9
-Segments.nearest_cylinder usual               423.0               5139.9  jumps 0.50 0.51 0.61 0.39 0.31 0.69 0.58 0.42 0.02 0.98 0.50 0.04 0.96 0.50 1.00 0.05 0.95 0.00 0.03 0.97 1.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 0.02 1.00 1.00 1.00 0.00 1.00 0.51, turns 6.6
+Segments.nearest_cylinder usual               424.7               5139.9  jumps 0.50 0.51 0.61 0.39 0.31 0.69 0.58 0.42 0.02 0.98 0.50 0.04 0.96 0.50 1.00 0.05 0.95 0.00 0.03 0.97 1.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 0.02 1.00 1.00 1.00 0.00 1.00 0.51, turns 6.6
 Sha256.begin                                  2.9                 2.9
 Sha256.begin by the worlds                    2.9                 2.9  1.01 a tick
 Sha256.by_instruction                         4.4 + 36.9 each     4.4 + 36.9 each
@@ -328,15 +328,15 @@ Zorder.level2                                 1.1                 1.1
 Zorder.level3                                 2.3                 2.3
 Zorder.next2                                  11.3                11.3
 Zorder.next3                                  15.0                15.0
-world boats                                   14.1                16.3
-world cells                                   10551.7             10540.8
-world court                                   197.8               307.1
-world east                                    49.7                56.7
+world boats                                   3.8                 16.3
+world cells                                   1958.9              10540.8
+world court                                   125.8               307.1
+world east                                    8.1                 56.7
 world marks                                   6.0                 6.0
 world moon                                    10.4                12.5
-world nightshift                              13069306.5          15708025.8
-world shoal                                   206.8               215.8
+world nightshift                              101628.4            15708025.8
+world shoal                                   37.3                215.8
 world slice                                   13.0                13.0
 world stroll                                  39.4                46.7
-world tide                                    16.5                29.5
-world west                                    49.7                56.7
+world tide                                    6.8                 29.5
+world west                                    41.0                56.7

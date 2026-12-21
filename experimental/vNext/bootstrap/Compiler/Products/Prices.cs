@@ -73,7 +73,7 @@ public static class Prices {
         var text = Head + "\n" + string.Concat(kept.Select(p => $"{p.Key.PadRight(width)}  {p.Value}\n"));
         say(text.TrimEnd());
         var carried = withdrawn.Where(w => stored.ContainsKey(w.Line)).Select(w => w.Line).ToHashSet(StringComparer.Ordinal);
-        foreach (var (line, why) in withdrawn) say($"withdrawn: {line} (replay diverged: {string.Join("; ", why)}){(carried.Contains(line) ? "; kept stored baseline" : "")}");
+        foreach (var (line, why) in withdrawn) say($"withdrawn: {line} ({(line.StartsWith("world ", StringComparison.Ordinal) ? "" : "replay diverged: ")}{string.Join("; ", why)}){(carried.Contains(line) ? "; kept stored baseline" : "")}");
         foreach (var line in carried) now[line] = Price.Of(stored[line]);
         var was = stored.ToDictionary(p => p.Key, p => Price.Of(p.Value), StringComparer.Ordinal);
         static double Dearer(Time now, Time was) => now.For(Compared) / Math.Max(was.For(Compared), 0.1) - 1;
@@ -126,14 +126,23 @@ public static class Prices {
         var pooled = CallRecords.Pooled(home);
         // Recorded world-call lines whose replay diverged from the recorded run are omitted from the baseline.
         var withdrawn = new List<(string Line, IReadOnlyList<string> Why)>();
-        foreach (var directory in Directory.GetDirectories(Path.Combine(home, "worlds")).Prepend(Programs.Standard!)) {
+        // A world's usual tick is what its play says: one that cannot be played alone has no line, and the reason in its place.
+        var playing = new List<(string Line, double Longest, Task<(double Usual, string? Why)> Play)>();
+        (double, string?) Played(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world) {
+            try {
+                return (Nanoseconds(Usuals.Ticked(modules, world, CallRecords.Ticks, core, X64.Tier.Low)), null);
+            } catch (Exception e) when (e is not OutOfMemoryException) {
+                return (0, $"cannot be played alone: {e.Message}");
+            }
+        }
+        foreach (var directory in Directory.GetDirectories(Path.Combine(home, "worlds")).Append(Programs.Standard!)) {
             var made = session.Compile([.. Files.Find([directory]).Select(f => Files.Read(home, f))], true);
             if (made.All.Count > 0) return new(now, shares, withdrawn, [], made.All);
-            foreach (var w in made.Worlds) now.Add($"world {w.World}", new(new(Nanoseconds(w.Tick(core, false)), 0), new(Nanoseconds(w.Tick(core, true)), 0)));
-            if (directory != Programs.Standard) continue;
             // Force lazy machine code, PIR, and symbol initialization before estimating modules in parallel.
             var modules = made.Modules.Values.ToArray();
             foreach (var m in modules) _ = (m.Machine, m.Pir, m.Symbol);
+            foreach (var w in made.Worlds) playing.Add(($"world {w.World}", Nanoseconds(w.Longest(core)), Task.Run(() => Played(made.Modules, w))));
+            if (directory != Programs.Standard) continue;
             var lots = new (SortedDictionary<string, Price> Now, Dictionary<string, string> Shares, List<(string Line, IReadOnlyList<string> Why)> Withdrawn, Diagnostics Refused)[modules.Length];
             Parallel.For(0, modules.Length, k => lots[k] = Lot(modules[k]));
             foreach (var lot in lots) {
@@ -222,6 +231,10 @@ public static class Prices {
                 }
                 return (board, told, off, refusals);
             }
+        }
+        foreach (var (line, longest, play) in playing) {
+            if (play.Result.Why is { } why) withdrawn.Add((line, [why]));
+            else now.Add(line, new(new(play.Result.Usual, 0), new(longest, 0)));
         }
         return new(now, shares, withdrawn, refused.All, []);
     }

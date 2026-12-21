@@ -266,19 +266,37 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             });
     }
 
+    /// <summary>
+    /// The usual time of a world's tick in picoseconds: the world plays <paramref name="ticks"/> ticks from its genesis, alone and without input
+    /// (<see cref="CallRecords.Ticked"/>), and each block's tick is timed with the branches and turns that it took, as a <c>usual</c> block's copy is with those of its cases.
+    /// </summary>
+    public static ulong Ticked(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, ulong ticks, X64.Core core, X64.Tier tier) {
+        var played = new List<(Module Copy, Measure Seen)>();
+        CallRecords.Play(modules, world, Puck.Formats.Digest.Of(Encoding.UTF8.GetBytes(world.World)), ticks, (b, m, roots, memory) => {
+            var copy = Inliner.Run(WorkedOut.In(Bodies.Linked(m.Pir!, roots, n => modules.GetValueOrDefault(n)?.Pir)), roots);
+            var seen = new Measure();
+            if (b.Tick != Block.None) played.Add((copy, seen));
+            return Watched(copy, memory, seen, () => 1);
+        });
+        return played.Aggregate(0UL, (sum, p) => X64.Pipeline.Saturated(sum, Costed(p.Seen.Shared(p.Copy, 1), "tick", modules, core, tier).Time("tick", false)));
+    }
+
+    /// <summary>An interpreter of <paramref name="copy"/> that counts into <paramref name="m"/> each branch, turn, clearing and quotient, at the weight of the moment.</summary>
+    static Interpreter Watched(Module copy, byte[] memory, Measure m, Func<double> weight) => new(copy, memory) {
+        MemoryBase = CallRecords.Begins,
+        Chose = (i, holds) => m.Add(i, holds ? 1 : 0, weight()),
+        Turned = (l, n) => m.Add(l, n, weight()),
+        Cleared = (s, bytes) => m.Add(s, (bytes + 15) / 16, weight()),
+        Divided = (b, q) => m.Divided(b, q, weight()),
+        Valued = (i, v) => {
+            if (i is Compare or Binary { Result.Type.Kind: Kind.Bool, Result.Type.Lanes: 1 }) m.Add(i, v[0].IsZero ? 0 : 1, weight());
+        },
+    };
+
     static Measure Measured(Module copy, string call, byte[] memory, bool maybe, IEnumerable<(BigInteger[][] Args, Action<Interpreter> Prepare, double Weight)> cases) {
         var m = new Measure();
         var weight = 1.0;
-        var run = new Interpreter(copy, memory) {
-            MemoryBase = 4096,
-            Chose = (i, holds) => m.Add(i, holds ? 1 : 0, weight),
-            Turned = (l, n) => m.Add(l, n, weight),
-            Cleared = (s, bytes) => m.Add(s, (bytes + 15) / 16, weight),
-            Divided = (b, q) => m.Divided(b, q, weight),
-            Valued = (i, v) => {
-                if (i is Compare or Binary { Result.Type.Kind: Kind.Bool, Result.Type.Lanes: 1 }) m.Add(i, v[0].IsZero ? 0 : 1, weight);
-            },
-        };
+        var run = Watched(copy, memory, m, () => weight);
         // A module that keeps state in a cell answers a call by what earlier calls left there (Cpu.features caches what cpuid said): each case runs once
         // unweighed first, so that the measured runs see the state that a run of the worlds has after its first calls.
         var all = cases.ToList();

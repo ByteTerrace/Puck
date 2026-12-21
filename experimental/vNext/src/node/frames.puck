@@ -215,7 +215,7 @@ export fn frame(
     return a.held
   }
   let since = sat(Gpu.pace(host = host, g = &a.gpu) - wrap(origin + publish_slack))
-  let ticks = u64(min(rate, 1000))
+  let ticks = min(rate, 1000)
   let at = wrap((wrap(since / 1000000000 * ticks) << 16) + since % 1000000000 * ticks * 65536 / 1000000000)
   if Gpu.begin_frame(host = host, g = &a.gpu) {
     let drawn = Drawing.execute(
@@ -361,11 +361,11 @@ fn report_slot(w: &Texts.Writer, region: ptr, present: u32) {
 fn report_display(w: &Texts.Writer, g: &Gpu.Block) {
   let k = g.swapchains.current & 3
   Texts.put(w = &w, text = "; extent ")
-  Texts.put_number(w = &w, value = u64(g.swapchains.chains[k].width))
+  Texts.put_number(w = &w, value = g.swapchains.chains[k].width)
   Texts.put(w = &w, text = "x")
-  Texts.put_number(w = &w, value = u64(g.swapchains.chains[k].height))
+  Texts.put_number(w = &w, value = g.swapchains.chains[k].height)
   Texts.put(w = &w, text = " builds ")
-  Texts.put_number(w = &w, value = u64(g.swapchains.builds))
+  Texts.put_number(w = &w, value = g.swapchains.builds)
   Texts.put(
     w = &w,
     text = if g.pacer.display.cycle == 0 then "; display unknown "
@@ -389,23 +389,15 @@ fn report_longest(w: &Texts.Writer, longest: u64, r: &Pacer.Record, next: &Pacer
   part(w = &w, name = " wait ", ns = r.wait)
   part(w = &w, name = " release ", ns = r.release)
   part(w = &w, name = " handover ", ns = r.handover)
-  let parts = u64(r.gate)
-      + u64(r.slot)
-      + u64(r.acquire)
-      + u64(r.record)
-      + u64(r.submit)
-      + u64(r.present)
-      + u64(r.wait)
-      + u64(r.release)
-      + u64(r.handover)
+  let parts = r.gate + u64(r.slot) + r.acquire + r.record + r.submit + r.present + r.wait + r.release + r.handover
   Texts.put(w = &w, text = " us, then ")
   Texts.put_number(w = &w, value = next.between / 1000)
   Texts.put(w = &w, text = " waiting for ")
-  Texts.put_number(w = &w, value = u64(next.tries) + 1)
+  Texts.put_number(w = &w, value = next.tries + 1)
   Texts.put(w = &w, text = " starts, ")
   Texts.put_number(w = &w, value = next.lost / 1000)
   Texts.put(w = &w, text = " in ")
-  Texts.put_number(w = &w, value = u64(next.tries))
+  Texts.put_number(w = &w, value = next.tries)
   Texts.put(w = &w, text = " tries with no image, ")
   Texts.put_number(w = &w, value = sat(longest - wrap(parts + next.between + next.lost)) / 1000)
   Texts.put(w = &w, text = " elsewhere")
@@ -418,7 +410,7 @@ fn part(w: &Texts.Writer, name: [u8], ns: u32) {
 
 fn signed(w: &Texts.Writer, x: i64) {
   if x < 0 { Texts.put(w = &w, text = "-") }
-  Texts.put_number(w = &w, value = if x < 0 then wrap(u64(wrap(0 - x))) else wrap(u64(x)))
+  Texts.put_number(w = &w, value = if x < 0 then wrap(u64(wrap(0 - x))) else wrap(x))
 }
 
 /// Marks one helper thread (frame or swapchain) as having exited.
