@@ -1,0 +1,136 @@
+using System.Numerics;
+using Puck.Compiler;
+using Puck.Pir;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// Checks each expression and statement three ways. In the reference program parentheses take the place of scalar reductions.
+/// The other two programs keep the calls, once with a number and once with a lane parameter.
+/// </summary>
+static class OneLaneLaws {
+    public static void Check() {
+        var syntax = Enum.GetValues<SyntaxKind>().Where(k => k is >= SyntaxKind.Block and < SyntaxKind.NamedType or > SyntaxKind.Error).ToHashSet();
+        var operators = Enum.GetValues<TokenKind>().Where(k => k >= TokenKind.Assign).ToHashSet();
+        var words = Checker.BuiltInCalls.Select(call => call.Key).ToHashSet(StringComparer.Ordinal);
+        void Visit(Syntax s) {
+            syntax.Remove(s.Kind);
+            if (s.Kind == SyntaxKind.Invoke && s.Nodes[0].Kind == SyntaxKind.Name) words.Remove(s.Nodes[0].Text);
+            foreach (var child in s.Nodes) Visit(child);
+        }
+
+        void Try(string body, string type = "i32", string result = "i32", string before = "", string after = "", string? expect = null) {
+            string Program(bool lanes, bool calls) {
+                var input = lanes ? "TxN" : "T";
+                var where = lanes ? ", N in 1..=1" : "";
+                var text = $"raw module M\n{before}\nfn f(v: {input}) -> {result} where T in {type}{where} {{ {body} }}\n{after}\nfn c(v: {type}) -> {result} {{ return f(v = v) }}\n";
+                if (!lanes) text = text.Replace("xN", "").Replace(" N ", " 1 ");
+                return text.Replace("S(", calls ? "sum(" : "(").Replace("A(", calls ? "all(" : "(").Replace("Y(", calls ? "any(" : "(");
+            }
+            var lane = Program(true, true);
+            var tree = Compiler.Parser.Parse(new Source("slice.puck", lane), new Diagnostics());
+            Visit(tree.Root);
+            operators.ExceptWith(tree.Tokens.Select(t => t.Kind));
+            var plain = Program(false, false);
+            var reference = Run(plain);
+            Assert.True(expect is null || reference.Errors == expect, $"Expected [{expect}], found [{reference.Errors}].\n{plain}");
+            foreach (var other in new[] { lane, Program(false, true) }) {
+                var actual = Run(other);
+                Assert.True(reference == actual, $"The verdict, PIR or answers differ.\n{plain}{reference}\n{other}{actual}");
+            }
+        }
+
+        Try("return fixed64xN(v / 2) * 2", "fixed64", "fixed64", expect: "");
+        Try("return sat(S(v))", expect: "T019");
+        Try("let q = v + S(v) return q <= v", result: "bool", expect: "");
+        Try("return v >= S(v * v)", "i128", "bool", expect: "");
+        Try("return sat(S(v + v))", expect: "");
+        Try("return i64xN(S(v))", result: "i64", expect: "");
+        Try("return A(v <= 0) and Y(v >= 0)", result: "bool", expect: "");
+        Try("return S(S(v))");
+        Try("return sum(x = v)", before: "fn sum(x: i32) -> i32 { return wrap(x + 1) }");
+        Try("return wrap(sum((S(v), v)))");
+        Try("return all((v, v) >= S(v))", result: "bool");
+        Try("return S(0.25) + S(v / 2)", "fixed64", "fixed64");
+        Try("return raw(fixed64xN(S(v)))", "fixed64", "i64");
+        Try("return bits(TxN)");
+        Try("return S(v)[0]", expect: "T020");
+        Try("return S(v).x");
+        Try("return S(v) + 1", expect: "R001");
+        Try("return S(v) / 0");
+        Try("return S(v) + true");
+        Try("return sum(true)");
+        Try("return all(v)");
+        Try("return any(v)");
+        Try("return sum(bad = v)");
+        Try("return sum(v, v)");
+
+        foreach (var op in "+ - * / % & | ^ << >>".Split()) {
+            foreach (var e in new[] { $"S(v) {op} 2", $"2 {op} S(v)" }) {
+                Try($"return wrap({e})");
+                Try($"return S({e}) >= v", result: "bool");
+                Try($"let x: i32 = S({e}) else {{ return 0 }} return x");
+            }
+        }
+        foreach (var op in "== != < <= > >=".Split()) {
+            Try($"return A(S(v + v) {op} v) or Y(v {op} S(v * v))", result: "bool");
+            Try($"return A(v {op} S(v + v))", "i128", "bool");
+        }
+        foreach (var e in new[] { "-S(v)", "~S(v)", "abs(S(v))", "min(S(v), v)", "max(v, S(v))", "clamp(S(v), -1, 1)",
+                                  "clamp(v, S(v), v)", "clamp(v, v, S(v))", "if A(v < 0) then S(v) else S(v + v)" }) {
+            Try($"return S({e})");
+            Try($"return S({e}) <= v", result: "bool");
+            Try($"return sat(S({e}))");
+        }
+        Try("let q = S(v) var r: i32 = S(q) r = S(v) return r");
+        Try("var x = S(v) x += S(v) else { return 0 } return x");
+        Try("if not Y(v == 0) { return 1 / S(v) } else { return 0 }");
+        Try("for i in S(0)..S(2) { if A(v > 1) { break } continue } return v");
+        Try("while Y(v > 1) bound 2 { break } return S(v)");
+        Try("return a[S(v & 1)]", before: "const a: [i32; 2] = [1, 2]");
+        Try("return i32(length(a[S(0)..S(v & 1)]))", before: "const a: [i32; 2] = [1, 2]");
+        Try("let x = S(v) else 0 return x");
+        Try("let s: Box(1) = Box(x = S(v)) return s.x", before: "struct Box { x: i32xK } where K in 1..=2");
+        Try("let x: E = .a(S(v)) match x { a(p) { return p } else { return v } }", before: "enum E { a(i32) b }");
+        Try("g(x = S(v)) return v", before: "fn g(x: i32) { }");
+        Try("return S(v)", after: "usual(v: i32 in 0..8) { f(v = S(v)) }\nevery(v: TxN) {\n  f(v = v) == S(v)\n}");
+        Try("return S(v)", "float32", "float32", after: """
+            pass p: graphics(screen) {
+              vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+              fragment -> color0 { if A(f(v = 1) < 0) { discard } (1, 0, 0, 1) }
+              draw 3
+            }
+            """);
+        Try("let x = \"a\" return S(v)");
+        foreach (var group in new[] {
+            "round floor sqrt unit_vector", "from_raw unit_raw", "isqrt bswap popcount lzcnt tzcnt", "size stack address shown shown_now shown_before",
+            "shade_sin shade_cos shade_angle fract exp", "draw load mul_wide clmul crc32 rotl rotr deposit extract sha256_msg1 sha256_msg2 cpuid pow",
+            "store exchange add add_carry sub_borrow smoothstep sha256_rnds2 claim", "swap_if",
+        }) {
+            foreach (var word in group.Split()) {
+                var count = Checker.BuiltInCalls.First(call => call.Key == word).Value;
+                for (var i = 0; i < count; i++) {
+                    var args = string.Join(", ", Enumerable.Range(0, count).Select(j => j == i ? "S(v)" : "1"));
+                    Try($"return {word}({args})", group.StartsWith("round", StringComparison.Ordinal) ? "fixed64" : "u32", "u32");
+                }
+            }
+        }
+        // These calls have no numeric operand.
+        words.Remove("next");
+        words.Remove("xcr0");
+        Assert.True(syntax.Count + operators.Count + words.Count == 0,
+            $"Add one-lane examples for {string.Join(", ", syntax)}, {string.Join(", ", operators)}, {string.Join(", ", words)}.");
+    }
+
+    static (string Errors, string Code, string Answers) Run(string text) {
+        var c = FrontLaws.Compile(text);
+        var errors = string.Join(", ", c.All.Select(d => d.Code).Distinct());
+        if (!c.Succeeded) return (errors, "", "");
+        var m = c.Modules["M"].Pir!;
+        var code = System.Text.RegularExpressions.Regex.Replace(Printer.Print(m), @"('\w+?)x1\b", "$1");
+        var machine = new Interpreter(m, new byte[512]);
+        BigInteger[] inputs = [0, 1, 3, int.MaxValue];
+        var answers = inputs.SelectMany(i => machine.Call("c", [i])).SelectMany(a => a);
+        return (errors, code, string.Join(", ", answers));
+    }
+}
