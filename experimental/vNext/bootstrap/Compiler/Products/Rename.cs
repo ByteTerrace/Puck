@@ -133,9 +133,20 @@ public sealed partial class ReferencePages {
                         foreach (var given in top.All(SyntaxKind.Instance).SelectMany(x => x.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument) ?? []).Where(x => x.Nodes[^1].Text == old)) {
                             Edit(top.Tree.Source, given.Nodes[^1].Span, now);
                         }
+                        foreach (var instance in Exported(top).Select(e => e.Nodes[0]).Where(x => x.Text == old)) Edit(top.Tree.Source, instance.Span, now);
                     }
                 }
             }
+        }
+        if (n.Path.Length == 2 || n.Path.Length == 3 && n.Path[1] == "state") {
+            // Update the state fields and functions of this module that worlds export.
+            foreach (var top in tops.Where(t => t.Kind == SyntaxKind.World)) {
+                foreach (var e in Exported(top).Where(e => e.TextOf(e.Token(TokenKind.Name)!.Value) == old)) {
+                    if (top.All(SyntaxKind.Instance).Any(i => Checker.NameOf(i, 0) == e.Nodes[0].Text && Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1) == n.Page.Name)) Edit(top.Tree.Source, e.Token(TokenKind.Name)!.Value.Span, now);
+                }
+            }
+        }
+        if (n.Path.Length == 1) {
         } else if (n.Item.Kind == SyntaxKind.Input) {
             // Update world and node argument bindings for the renamed input.
             foreach (var i in tops.SelectMany(t => t.All(SyntaxKind.Instance).Concat(t.All(SyntaxKind.NodeEntry).SelectMany(e => e.All(SyntaxKind.Instance))))) {
@@ -152,6 +163,9 @@ public sealed partial class ReferencePages {
         foreach (var p in pages.Values) Commented(p, p.Syntax, p == n.Page ? n.Path.Length == 3 ? [$"{n.Path[1]}.{old}"] : [old, $"{p.Name}.{old}"] : n.Path.Length == 1 ? [old] : [string.Join('.', n.Path)], now);
         if (n.Path.Length == 3) Commented(n.Page, Parent(n.Page.Syntax, n.Item), [old], now);
     }
+
+    /// <summary>Returns the values <c>Instance.name</c> that a world exports.</summary>
+    static IEnumerable<Syntax> Exported(Syntax world) => world.All(SyntaxKind.Export).Select(e => e.Nodes[^1]).Where(v => v is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Name }] } && v.Token(TokenKind.Name) is not null);
 
     static string Lineage(Syntax item, string old) => item.Child(SyntaxKind.Lineage) is null ? $" from {old}" : $", {old}";
 

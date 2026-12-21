@@ -70,7 +70,7 @@ public sealed partial class Checker {
         if (named.Token(TokenKind.Name, named.Kind == SyntaxKind.Select ? 0 : 1) is not { } member || from is null || !IsImport(from) || doors.To(from) is not { } door || door.Asks(named.TextOf(member)) is not { } line) {
             return null;
         }
-        Noted(member.Span, from, named.TextOf(member), null, Uses.Calls);
+        Noted(member.Span, from, named.TextOf(member), null, Uses.Types);
         return line;
     }
 
@@ -108,6 +108,7 @@ public sealed partial class Checker {
         if (!Counted(s, callee.Text, types.Count, types, names: names) || !ByName(s, callee.Text, names) || Arguments(s, types) is not { } args) {
             return UnknownValue;
         }
+        Noted(member.Span, line.Home, line.Name, null, Uses.Calls);
         var ask = Asking(line, question);
         current.Calls.Add((ask, s.Span));
         flow.Wrote();
