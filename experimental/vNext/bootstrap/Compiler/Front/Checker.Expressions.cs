@@ -61,7 +61,7 @@ sealed partial class Flow {
         }
     }
 
-    /// <summary>Removes what is known of one leaf of a variable.</summary>
+    /// <summary>Removes range and difference constraints for one leaf of a variable.</summary>
     public void Forget(Place p, bool step = false) {
         var changed = Changed;
         Changed = step ? null : changed;
@@ -122,7 +122,7 @@ public sealed partial class Checker {
         return Scattered.Value ? Spread(e) : e;
     }
 
-    /// <summary>For laws: what lowering may put before a part, one kind after another. Rounding must not hang on it.</summary>
+    /// <summary>Test hook that inserts harmless prefix statements between subexpressions to verify rounding does not depend on lowering.</summary>
     internal static readonly AsyncLocal<bool> Scattered = new();
     int spread;
 
@@ -574,7 +574,7 @@ public sealed partial class Checker {
         _ => null,
     };
 
-    /// <summary>Like <see cref="Alike"/>, and for <c>sum</c> the vector whose lanes it adds.</summary>
+    /// <summary>Returns child expressions sharing a numeric type, including the vector argument of <c>sum</c>.</summary>
     IEnumerable<Syntax>? Summands(Syntax s) => CalleeOf(s) == Called.Sum ? ArgumentsOf(s).Select(a => a.Value) : Alike(s);
 
     /// <summary>Looks for a product of a typed expression and an integer or untyped factor.</summary>
@@ -699,7 +699,7 @@ public sealed partial class Checker {
             where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen,
             ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, whole = whole, unshown = unshown, ownState = ownState, tried = showing || tried,
         };
-        // The same signature, for it says whether a decimal is a float, but a function of its own, for calls and effects are recorded there.
+        // Share signature so decimal inference knows whether `float32` is in scope, but use a fresh function object to isolate calls and effects.
         quiet.current.Result = current.Result;
         quiet.current.Parameters.AddRange(current.Parameters);
         (quiet.module.Answers, quiet.answered) = (module.Answers, answered);
@@ -1294,7 +1294,7 @@ public sealed partial class Checker {
 
     T Unwrapped<T>(Func<T> bind) => WithWrapping(false, bind);
 
-    /// <summary>Bind without wrapping, keeping pending lane operations at exact width.</summary>
+    /// <summary>Binds without wrapping while keeping pending lane operations at exact width.</summary>
     T Carried<T>(Func<T> bind) {
         var saved = wrapping;
         wrapping = false;
@@ -1391,7 +1391,7 @@ public sealed partial class Checker {
         if (op.Kind == TokenKind.Minus && inner.Kind == SyntaxKind.Number) {
             return Number(inner, want, true);
         }
-        // Before an `else` the negation is the whole value, and only it may leave its type.
+        // Before an `else`, unary negation is the whole expression and may overflow its type.
         if (!saturate && op.Kind == TokenKind.Minus && BeforeElse(s, () => Unary(s, want)) is { } exact) {
             return exact;
         }
@@ -1418,7 +1418,7 @@ public sealed partial class Checker {
             var zero = Constant(new Ty.Plain(t.Element), 0);
             if (saturate && !t.IsSigned) return Least(s, Arith.Min, a, zero, inner, inner);
             if (!saturate && asItIs.ContainsKey(s)) {
-                asItIs[s] = Said(inner, a);  // The type it is held in where it is the whole value, as an operator's.
+                asItIs[s] = Said(inner, a);  // Record the target type when negation is the whole exact-width expression.
             }
             return Arithmetic(Arith.Sub, zero, saturate ? Symmetric(a, inner) : a, inner.Span, inner.Span, s.Span, Mode.Proved, !saturate && asItIs.ContainsKey(s));
         }
@@ -1454,10 +1454,11 @@ public sealed partial class Checker {
     };
 
     /// <summary>
-    /// Binds two operands where the second determines the first's expected type. The type is asked of a checker that records
-    /// nothing, so both are bound in the order in which they run: what the second writes must not be known before the first
-    /// reads. A first operand without a name reads and calls nothing, so it may wait for the second.
+    /// Binds two operands when the second supplies the first's expected type, evaluating side effects in source order.
     /// </summary>
+    /// <remarks>
+    /// Probes the second operand in a quiet checker when the first contains names or calls, avoiding premature flow facts from the second operand.
+    /// </remarks>
     (Expr A, Expr B) Backwards(Syntax one, Syntax second, Ty? want, Func<Ty, Expr> first) {
         if (!quietly && !Unnamed(one)) {
             var quiet = Quiet();
@@ -1596,7 +1597,7 @@ public sealed partial class Checker {
             return Compared(cmp, a, b, l, r, s);
         }
         var and = s.Has("and") || op.Kind == TokenKind.Ampersand;
-        // Of a doubled sign the parser has told, and which operator it was meant to be is not known.
+        // For doubled logical operators (`&&`, `||`), the parser already reported the error and the intended operator is unknown.
         Expr Asked(Syntax of) => !Doubled(s) ? Coerce(Bind(of, Ty.Bool), Ty.Bool, of.Span) : Bind(of, null) is var asked && asked.Type == Ty.Bool ? asked : UnknownValue;
         var left = Asked(l);
         Doubt(l);
@@ -1616,7 +1617,7 @@ public sealed partial class Checker {
 
     /// <summary>Returns the operand type contributed by <paramref name="s"/> (null for untyped literals).</summary>
     Ty? Said(Syntax s, Expr e) => s is { Kind: SyntaxKind.Group, Nodes.Count: 1 } ? Said(s.Nodes[0], e)
-        // A `let` that stands for its expression says its operands' type W, whatever width its value is worked out in.
+        // A deferred `let` binding preserves its declared operand type regardless of evaluation width.
         : s.Kind == SyntaxKind.Name && Find(s.Text) is { } v && stands.TryGetValue(v, out var stood) ? stood.Type.Bare
         : asItIs.TryGetValue(s, out var known) ? known : Numbers(s) == Bare.Typed ? (e.Type as Ty.Plain)?.Bare ?? e.Type : null;
 
@@ -1667,16 +1668,16 @@ public sealed partial class Checker {
     /// </summary>
     bool CarriesExact(Syntax s) => Widens(s) || s.Kind switch {
         SyntaxKind.Group => s.Nodes.Count == 1,
-        // A `let` that stands for its expression carries exact width to it where it is read.
+        // A deferred `let` binding propagates exact width to its initializer where read.
         SyntaxKind.Name => Find(s.Text) is { } v && stands.ContainsKey(v),
         SyntaxKind.Binary => s is { Nodes.Count: >= 2, Operator: { } op } && !s.Has("and") && !s.Has("or") && !Doubled(s)
             && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.And or Arith.Shr,
         _ => CalleeOf(s) == Called.Sum,
     };
 
-    /// <summary>For the law's test of itself: a mistake planted in standing lets, by number; 0 for none.</summary>
+    /// <summary>Fault-injection selector for deferred <c>let</c> tests; 0 disables injection.</summary>
     internal static readonly AsyncLocal<int> LetsPlant = new();
-    /// <summary>For the law of chains of standing lets: counts the expressions bound, the measure of what checking costs.</summary>
+    /// <summary>Counts bound expressions during deferred <c>let</c> scaling tests.</summary>
     internal static readonly AsyncLocal<System.Runtime.CompilerServices.StrongBox<long>?> Binds = new();
     bool Widens(Syntax s) => s.Kind == SyntaxKind.Conditional ? s.Nodes.Count == 3
         : s.Kind == SyntaxKind.Unary ? s is { Nodes.Count: 1, Operator.Kind: TokenKind.Minus } && !s.Has("not")
@@ -1696,7 +1697,7 @@ public sealed partial class Checker {
         return of is Ty.Plain { IsWhole: true } to && made.Type is Ty.Plain { IsWhole: true } ? Held(made, to.Bare) : made;
     }
 
-    /// <summary>Gives two integers of different widths one type where <paramref name="s"/> is exact, and notes the type that its result is held in.</summary>
+    /// <summary>Widens two integers of different widths to a common type in exact-width context and records the target type.</summary>
     (Expr, Expr) Met(Syntax s, Syntax l, Syntax r, Expr a, Expr b) {
         if (!asItIs.ContainsKey(s) || a.Type is not Ty.Plain { IsWhole: true } || b.Type is not Ty.Plain { IsWhole: true }) {
             return (a, b);
@@ -1706,10 +1707,10 @@ public sealed partial class Checker {
         return a.Type != b.Type && Meeting(a, b) is { } both ? (In(a, both), In(b, both)) : (a, b);
     }
 
-    /// <summary>The value before an <c>else</c>, without parentheses around it. Only this may leave its type and so take the <c>else</c>.</summary>
+    /// <summary>Outer expression before an <c>else</c> (unparenthesized); only this expression may overflow its type to branch to <c>else</c>.</summary>
     Syntax? whole;
 
-    /// <summary>Marks what is computed at exact width in a comparison, an index, an end of a slice or before an <c>else</c>.</summary>
+    /// <summary>Marks exact-width subexpressions inside comparisons, indices, slice ends, or before an <c>else</c>.</summary>
     Syntax AsItIs(Syntax s) {
         // Shaders do not support wider integer widths.
         if (where == Where.Shader || !CarriesExact(s)) {
@@ -1739,15 +1740,17 @@ public sealed partial class Checker {
         return s;
     }
 
-    /// <summary>The spans of a comparison's operands and of each sum, difference or product beneath them through parentheses: the
-    /// places where an integer may pass 128 bits, exact to <see cref="Formula.MostBits"/> as a formula that only the comparison reads.</summary>
+    /// <summary>
+    /// Spans of a comparison's operands and nested <c>+</c>, <c>-</c>, <c>*</c> subexpressions (through parentheses).
+    /// These may exceed 128 bits up to <see cref="Formula.MostBits"/> as exact formulas consumed only by the comparison.
+    /// </summary>
     HashSet<Span> spine = [];
-    /// <summary>The sum, difference or product on a comparison's spine that is being bound, if one is.</summary>
+    /// <summary>Span of the comparison-operand <c>+</c>, <c>-</c>, or <c>*</c> node currently being bound, if any.</summary>
     Span? widening;
 
     void Spine(Syntax s) {
         if (s.Kind == SyntaxKind.Name && Find(s.Text) is { } v && stands.ContainsKey(v)) {
-            // A `let` that stands for its expression hands the spine on to it where it is read.
+            // A deferred `let` binding propagates comparison-operand status where read.
             spine.Add(s.Span);
         } else if (s.Kind == SyntaxKind.Group && s.Nodes.Count == 1) {
             Spine(s.Nodes[0]);
@@ -1759,14 +1762,13 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>Whether an integer expression is exact past every 128-bit type: a formula of whole steps on a comparison's spine.</summary>
+    /// <summary>Returns whether an integer expression exceeds every 128-bit type as an exact comparison formula.</summary>
     static bool PastWide(Expr e) => e.Exact is not null && e.Type.Pir is { IsInt: true } t && !e.Range.Within(Range.Of(t));
 
     /// <summary>
-    /// An integer sum, difference or product on a comparison's spine that no 128-bit type holds, as a formula of whole steps to
-    /// <see cref="Formula.MostBits"/> bits. Only the comparison reads it (lowering compares formulas word by word); anywhere else
-    /// the operation is refused. Null where it may not widen.
+    /// Builds an exact integer formula (up to <see cref="Formula.MostBits"/> bits) for a comparison operand that exceeds 128 bits.
     /// </summary>
+    /// <remarks>Only comparisons may consume this result (lowering compares word by word). Returns null if widening is disallowed.</remarks>
     Expr? Widened(Arith op, Expr a, Expr b, Span all) {
         if (widening != all || op is not (Arith.Add or Arith.Sub or Arith.Mul) || wrapping || where is Where.Shader or Where.Constant
             || a.Type.Pir is not { IsInt: true, IsVector: false } || b.Type.Pir is not { IsInt: true, IsVector: false }) {
@@ -1784,19 +1786,19 @@ public sealed partial class Checker {
         return new Operate(Ty.I128, op, Mode.Proved, a, b) { Exact = plan, Range = Plants.Has(Plants.InSteps) ? new(plan.Bounds.Low, plan.Bounds.High) : plan.At(1) };
     }
 
-    /// <summary>An untyped `let` that stands for its expression: the ring tree, its type W and its bounds by intervals where it was made.</summary>
+    /// <summary>Stores metadata for a deferred <c>let</c> binding: its arithmetic expression, operand type, and interval bounds at declaration.</summary>
     internal sealed record Standing(Syntax Value, Ty Type, Range Bounds) {
-        /// <summary>The local that holds the exact value, in the type it is worked out in or past 128 bits in words; null where no formula holds it.</summary>
+        /// <summary>Local holding the exact value (in its working width or limb words past 128 bits), or null if no formula holds it.</summary>
         public Expr? Exact { get; init; }
-        /// <summary>The local that holds the value wrapped to its type.</summary>
+        /// <summary>Local holding the value wrapped to <see cref="Type"/>.</summary>
         public Expr? Wrapped { get; init; }
     }
     readonly Dictionary<Variable, Standing> stands = [];
 
     /// <summary>
-    /// Whether the initializer of an untyped `let` stands for its expression: a ring tree over literals and names (locals, parameters, `let`s that
-    /// stand, and in a tick its state fields and inputs) whose value cannot be proved to fit its type. Other errors still belong at the binding.
+    /// Returns deferred-binding info if <paramref name="init"/> is an arithmetic expression over literals and names whose value may overflow its type.
     /// </summary>
+    /// <remarks>Returns null when other diagnostics also apply so those errors stay reported at the binding.</remarks>
     Standing? Stands(Syntax init) {
         if (Ring(init) is not { } ring) return null;
         if (LetsPlant.Value == 8 && failing is not null && !ring.Bounds.Within(Range.Of(ring.Type.Pir!))) return ring;
@@ -1807,12 +1809,12 @@ public sealed partial class Checker {
         if (quiet.diagnostics.All.Any(d => d.Code != "R001" && !(d.Code == "T002" && LetsPlant.Value != 10 && constants.Any(c => c.Start <= d.Span.Start && d.Span.End <= c.End)))) return null;
         return ring;
 
-        // The parts of a ring tree that read no name.
+        // Subexpressions containing no variable or constant names.
         static IEnumerable<Span> Constants(Syntax n) => n.Kind is SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary && !Named(n) ? [n.Span] : n.Nodes.SelectMany(Constants);
         static bool Named(Syntax n) => n.Kind == SyntaxKind.Name || n.Nodes.Any(Named);
     }
 
-    /// <summary>A ring tree of one whole-number type over literals and names, with its bounds by intervals; null otherwise.</summary>
+    /// <summary>Returns interval bounds for an arithmetic expression of one integer type over literals and names, or null otherwise.</summary>
     Standing? Ring(Syntax init) {
         if (where is Where.Shader or Where.Constant || wrapping) return null;
         Ty? type = null;
@@ -1853,10 +1855,9 @@ public sealed partial class Checker {
     }
 
     /// <summary>
-    /// Works out a `let` that stands for its expression where it is made, once: its exact value, as a comparison takes it, and its value wrapped to its
-    /// type. A read takes the one that its place asks for, so what a chain of them costs grows with its lines. A value that nothing reads goes with
-    /// the other dead code.
+    /// Evaluates a deferred <c>let</c> binding once at declaration for both exact-width and wrapped uses.
     /// </summary>
+    /// <remarks>Storing the results in locals keeps chained deferred bindings linear in size; unused values are eliminated as dead code.</remarks>
     Standing Worked(Standing stood) {
         return stood with { Exact = Made(false), Wrapped = Made(true) };
 
@@ -1872,7 +1873,7 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>Binds an expression by itself, exact on a comparison's spine or, <paramref name="wrapped"/>, as under `wrap`.</summary>
+    /// <summary>Binds an expression standalone, either exact-width for comparisons or wrapped under <c>wrap</c>.</summary>
     Expr Alone(Syntax s, bool wrapped) {
         var (marks, spines, outside) = (asItIs, spine, whole);
         (asItIs, spine, whole) = ([], [], null);
@@ -1886,12 +1887,12 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>What a standing `let` holds, with the range that the path knows by now of it and of the names it was made from (<see cref="Rederived"/>).</summary>
+    /// <summary>Returns the expression held by a deferred <c>let</c>, refreshed with flow ranges known at the current point.</summary>
     Expr? Now(Expr? held) => held is Read r ? ReadPlace(r.Place) : held;
 
     /// <summary>
-    /// A read of a `let` that stands for its expression: its exact value in a comparison, an index, an end of a slice or before `else`, wrapped under
-    /// `wrap`, and anywhere else a value that is proved to fit its type.
+    /// Resolves a read of a deferred <c>let</c> binding: exact in comparisons, indices, slice ends, or before <c>else</c>;
+    /// wrapped under <c>wrap</c>; otherwise proved to fit its type.
     /// </summary>
     Expr Stood(Syntax s, Variable v, Standing stood) {
         Local(v, s.Span);
@@ -1939,7 +1940,7 @@ public sealed partial class Checker {
         }
         if (a.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && b.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && where != Where.Shader
             && (PastWide(a) || PastWide(b) || a.Type != b.Type && Meeting(a, b) is null)) {
-            // Past 128 bits, or of two types that no 128-bit type holds together: the two compare as formulas of whole steps.
+            // Beyond 128 bits, or when no single 128-bit type holds both operands, compare as exact integer formulas.
             var (p, q) = (Formula.Of(a), Formula.Of(b));
             var step = p.With(q);
             if (p.In(step).Width > Formula.MostBits || q.In(step).Width > Formula.MostBits) {
@@ -1950,7 +1951,7 @@ public sealed partial class Checker {
             if (a is Literal && b is Literal) {
                 return CompareNumbers(p.In(step).Low, q.In(step).Low);
             }
-            // Lowering compares formulas where one side has one: give two stored values theirs, around the value itself.
+            // Lowering compares formulas when either side has one; attach formulas to both stored values.
             if (a.Exact is null && b.Exact is null) {
                 a = new Retyped(a.Type, a) { Range = a.Range, Exact = p };
             }
@@ -2012,8 +2013,7 @@ public sealed partial class Checker {
             (a, b) = (new Cast(Ty.U64, ConvertOp.Convert, a), new Cast(Ty.U64, ConvertOp.Convert, b));
         }
         if (t.IsFixed) {
-            // A constant beside a stored value is what it would be if it were stored there: rounded once to a step of the value's type. Beside a
-            // formula, which is exact, it is exact too.
+            // A constant beside a stored value rounds to that type's step; beside an exact formula it stays exact.
             if (one && b is Literal) b = Stored(b);
             if (other && a is Literal) a = Stored(a);
             if (LongNumber(a, b) is { } error) return error;
@@ -2063,7 +2063,7 @@ public sealed partial class Checker {
 
     /// <summary>Reports a mismatch, preferring a conversion of the non-enum or lower-ranked operand.</summary>
     Expr Mismatch(Ty a, Ty b, Syntax l, Syntax r) {
-        // Text of one letter beside a number is a letter in the wrong quotes.
+        // Single-character string literal beside an integer indicates a character literal in double quotes.
         foreach (var (text, other) in new[] { (l, b), (r, a) }) {
             if (text.Kind == SyntaxKind.Text && text.Tree.TokenAt(text.First).Value is [<= '\x7F'] && other is Ty.Plain { IsWhole: true, Type.IsVector: false }) {
                 var letter = $"'{text.Text[1..^1] switch { "'" => "\\'", "\\\"" => "\"", var inside => inside }}'";
@@ -2250,8 +2250,7 @@ public sealed partial class Checker {
     Expr IntegerArithmetic(Arith op, Ty.Plain type, Expr a, Expr b, Span left, Span right, Span all, Mode mode, bool asItIs = false) {
         var t = type.Type.Element;
         var full = Range.Of(t);
-        // An exact value has no width of its own: shifted right past its type's width it moves to a type wide enough, as `(a + b) >> 8` on
-        // `u8` parts that fit `u8` (Gemini).
+        // An exact-width right shift past the operand width widens to an integer type wide enough for the shift count.
         if (op == Arith.Shr && asItIs && !type.Type.IsVector && b.Range.Low >= 0 && b.Range.High < 127
             && b.Range.High >= Int.Width(Range.IntOf(t)) && Wholes.Select(k => PType.Of(k)).FirstOrDefault(w => w.IsSigned == t.IsSigned && w.Width > b.Range.High) is { } shifted) {
             var wide = new Ty.Plain(shifted);
@@ -2267,7 +2266,7 @@ public sealed partial class Checker {
         if (lanesLater && mode == Mode.Proved && op is Arith.Add or Arith.Sub or Arith.Mul && Range.Arith(op, a.Range, b.Range) is var later && !later.Within(full)) {
             return new Operate(type, op, Mode.Proved, a, b) { Range = later };
         }
-        // A quotient that may overflow, the minimum by `-1`, waits too, and is rebuilt lane by lane at exact width, where it fits (Gemini).
+        // Defer signed MIN / -1 and MIN % -1 overflow inside lane reductions; they are rebuilt lane by lane at exact width.
         if (lanesLater && mode == Mode.Proved && op is Arith.Div or Arith.Rem && t.IsSigned && a.Range.Low == full.Low && b.Range.Low <= -1 && b.Range.High >= -1) {
             return new Operate(type, op, Mode.Proved, a, b) { Range = Range.Arith(op, a.Range, b.Range).Join(op == Arith.Div ? Range.Exactly(-full.Low) : Range.Exactly(0)) };
         }
@@ -2281,7 +2280,7 @@ public sealed partial class Checker {
         }
         var exact = Range.Arith(op, a.Range, b.Range);
         if (op == Arith.Mul && exact.Low < 0 && a == b && Steady(a)) exact = exact with { Low = 0 };
-        // A point between two, `low + (high - low) / k` for a whole k >= 1 where low <= high, lies between them, as a binary search's midpoint does.
+        // `low + (high - low) / k` (k >= 1) with `low <= high` stays within `[low, high]` (for example, binary-search midpoints).
         if (op == Arith.Add && FactsPlant.Value != 3 && (Midway(a, b) ?? Midway(b, a)) is { } between) exact = exact.Meet(between);
         if (op == Arith.Sub) exact = exact.Meet(Apart(a, b));
         if (op == Arith.Sub && !t.IsSigned && !type.Type.IsVector) {
@@ -2469,10 +2468,10 @@ public sealed partial class Checker {
     // ---- Flow narrowing
 
     /// <summary>
-    /// Whether an expression gives the same value each time it is evaluated in one expression: reads of names, of memory a fact tracks,
-    /// literals, and conversions and arithmetic of them. Two equal ones multiplied are a square, so `i128(x) * i128(x)` and
-    /// `i128(a.by) * i128(a.by)` are nonnegative as `x * x` is.
+    /// Returns whether an expression produces the same value on repeated evaluation within one expression
+    /// (reads, tracked memory reads, literals, conversions, and arithmetic over them).
     /// </summary>
+    /// <remarks>Multiplying two equal steady expressions forms a nonnegative square.</remarks>
     static bool Steady(Expr e) => FactsPlant.Value == 1 ? e is Read : e switch {
         Read or Literal => true,
         MemoryRead { Holds: not null } => true,
@@ -2481,7 +2480,7 @@ public sealed partial class Checker {
         Apply u => Steady(u.A),
         _ => false,
     };
-    /// <summary>The range of `low + part` where the part is `(high - low) / k` or `(high - low) >> s` and low <= high is proved: low to high.</summary>
+    /// <summary>Returns <c>[low, high]</c> for <c>low + (high - low) / k</c> or <c>low + (high - low) &gt;&gt; s</c> when <c>low &lt;= high</c> is proved; otherwise null.</summary>
     Range? Midway(Expr low, Expr part) {
         var spread = Unled(part) switch {
             Operate { Op: Arith.Div, B: var k } d when Unled(k) is Literal { Range.Low.Sign: > 0 } => d.A,
@@ -2492,16 +2491,15 @@ public sealed partial class Checker {
             && Steady(Unled(high)) && Proves(low, 0, high) ? new(low.Range.Low, high.Range.High) : null;
     }
 
-    /// <summary>For the law's test of itself: a fact of the friction notes taken back, by number (front/ranges); 0 for none.</summary>
+    /// <summary>Fault-injection selector for range-narrowing tests (<c>front/ranges</c>); 0 disables injection.</summary>
     internal static readonly AsyncLocal<int> FactsPlant = new();
 
-    /// <summary>The value each `let` of a whole number that cannot change was made from, so a read knows it as well as its inputs are known there.</summary>
+    /// <summary>Maps each immutable integer <c>let</c> to its initializer expression so reads can re-derive tighter bounds from narrowed inputs.</summary>
     readonly Dictionary<Variable, Expr> derived = [];
 
     /// <summary>
-    /// What is known of a place: its facts, and for a `let` that cannot change, the range of the value it was made from, worked out again
-    /// from what is known of its inputs now. After `a % b < 0` gives `b >= 2`, a `let q = a / b` made before is known as `a / b` with
-    /// `b >= 2`, as it would be written there. Each range only ever meets another, so it never widens.
+    /// Returns the known range for <paramref name="p"/>, intersecting with the recomputed range of an immutable integer <c>let</c>'s initializer
+    /// using current flow facts (monotonic: ranges only narrow).
     /// </summary>
     Range Rederived(Place p, int depth = 0) {
         var known = flow.Of(p);
@@ -2577,7 +2575,7 @@ public sealed partial class Checker {
         } else if (e is Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Proved, Op: Arith.Add or Arith.Sub, B: Literal { Range.Low: var by } } o && !r.IsEmpty) {
             Refine(o.A, o.Op == Arith.Add ? new(r.Low - by, r.High - by) : new(r.Low + by, r.High + by));
         } else if (Unled(e) is Operate { Op: Arith.Rem, Mode: Mode.Proved, A: var n, B: var d } && FactsPlant.Value != 5 && !r.IsEmpty && (r.Low.Sign > 0 || r.High.Sign < 0)) {
-            // A remainder other than zero is less in size than its divisor, so the divisor is at least 2 in size, and it has the dividend's sign.
+            // A nonzero remainder is smaller in magnitude than its divisor (so `|d| >= 2`) and shares the dividend's sign.
             Nonzero(d);
             if (r.High.Sign < 0) Refine(n, new(Range.Any.Low, -1));
             if (r.Low.Sign > 0) Refine(n, new(1, Range.Any.High));
@@ -2589,7 +2587,7 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>Learns that a divisor leaves a remainder other than zero: it is at least 2 in size.</summary>
+    /// <summary>Records that a divisor producing a nonzero remainder has magnitude at least 2.</summary>
     void Nonzero(Expr d) {
         if (d.Range.Low.Sign >= 0) Refine(d, new(2, Range.Any.High));
         else if (d.Range.High.Sign <= 0) Refine(d, new(Range.Any.Low, -2));

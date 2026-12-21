@@ -303,7 +303,7 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>Ends a name's declaration, and gives it back to the function beside it, if there is one.</summary>
+    /// <summary>Removes a name's declaration, restoring any shadowed function declaration.</summary>
     void Undeclare(string name) {
         if (beside.Remove(name, out var function)) declared[name] = function;
         else declared.Remove(name);
@@ -436,7 +436,7 @@ public sealed partial class Checker {
     void Examples(List<Syntax> items) {
         static bool Asks(Syntax s) => s.Kind == SyntaxKind.Example && s.Child(SyntaxKind.Parameters) is not null && !IsUsual(s);
         Usuals(items);
-        // `usual` blocks stand among a function's other blocks; the others look past them.
+        // `usual` blocks appear among a function's test blocks; match `every` and `example` past them.
         int Back(int k) { while (k >= 0 && IsUsual(items[k])) k--; return k; }
         foreach (var (s, i) in items.Select((s, i) => (s, i)).Where(x => x.s.Kind == SyntaxKind.Example && !IsUsual(x.s))) {
             var every = Asks(s);
@@ -698,8 +698,8 @@ public sealed partial class Checker {
         }
         Syntax? valueNode = s.Nodes.Where(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block).Select(x => (Syntax?)x).LastOrDefault();
         Expr? value = null;
-        // An untyped `let` of a ring tree with an `else`, whose value may leave its type, says the type the `else` guards: without the `else`
-        // it would stand for its expression, so adding one must not change what it means silently.
+        // An untyped `let` with `else` whose arithmetic expression may overflow its type must declare the guarded type;
+        // without `else` it would become a deferred binding, so adding `else` must not silently change its semantics.
         if (type is null && s.Kind == SyntaxKind.Let && failing is not null && LetsPlant.Value != 8 && valueNode is { } guarded && s.Token(TokenKind.Name, 1) is { } guard
             && s.Child(SyntaxKind.Bindings) is null && Ring(guarded) is { } held && !held.Bounds.Within(Range.Of(held.Type.Pir!))) {
             Error("R001", guarded.Span, new($"An untyped `let` with `else` whose value may overflow `{held.Type}` must declare its type") {
@@ -713,7 +713,7 @@ public sealed partial class Checker {
         }
         if (type is null && s.Kind == SyntaxKind.Let && (failing is null || LetsPlant.Value == 8) && valueNode is { } ring && s.Token(TokenKind.Assign) is not null && s.Child(SyntaxKind.Bindings) is null
             && s.Token(TokenKind.Name, 1) is { } called0 && Stands(ring) is { } stood) {
-            // An untyped `let` of a ring tree whose value may leave its type stands for its expression.
+            // An untyped `let` whose arithmetic expression may overflow its type becomes a deferred binding.
             var standing = new Variable(s.TextOf(called0), stood.Type, VariableKind.Local, called0.Span);
             if (standing.Name != "_") {
                 Introduce(standing);
@@ -871,11 +871,11 @@ public sealed partial class Checker {
     // The state name being assigned or borrowed for writing.
     Span? writing;
 
-    /// <summary>The compound assignment whose value is checked now. A suggested edit of that value becomes the long form (see <see cref="Lengthened"/>).</summary>
+    /// <summary>Gets the compound assignment whose value is currently checked; edits to that value expand to the full form (see <see cref="Lengthened"/>).</summary>
     Syntax? compound;
-    /// <summary>Whether that value is being checked, and no longer the target.</summary>
+    /// <summary>True while checking the right-hand side of a compound assignment rather than its target.</summary>
     bool summing;
-    /// <summary>The target of a compound assignment as already reached, read again in its value without a second call.</summary>
+    /// <summary>Stores the evaluated target of a compound assignment so its value reads it without repeating calls.</summary>
     (Syntax Of, MemoryRead As)? reached;
 
     Statement? Assign(Syntax s) {
@@ -886,7 +886,7 @@ public sealed partial class Checker {
         return made;
     }
 
-    /// <summary>Evaluates a called-for target of <c>x += e</c> once, before its old value is read.</summary>
+    /// <summary>Evaluates the target of a compound assignment once when it contains a call, before reading its old value.</summary>
     MemoryRead Reached(MemoryRead place, Syntax left) {
         if (compound is null || !left.Holds(SyntaxKind.Invoke)) {
             return place;
@@ -899,9 +899,9 @@ public sealed partial class Checker {
     }
 
     /// <summary>
-    /// Rewrites edits of <c>x + e</c>, which stands in no source, to an assignment in its long form. A call in the target would run twice there,
-    /// so such an edit is never applied unseen.
+    /// Rewrites edits targeting synthetic <c>x + e</c> expressions into full assignment form.
     /// </summary>
+    /// <remarks>Downgrades trust from <see cref="Trust.Fix"/> to <see cref="Trust.Suggestion"/> when the target contains a call, since duplicating it would repeat side effects.</remarks>
     Edit[] Lengthened(Syntax s, Edit[] fix) {
         var (place, value) = (s.Nodes[0], s.Nodes[1]);
         var right = value.Nodes[^1];
@@ -1436,7 +1436,7 @@ public sealed partial class Checker {
         return new Statement[] { new Fault(Text(Nameless.Value ? "a loop\0" : $"{module.Name}.{current.Name} loop {nth}\0")) };
     }
 
-    /// <summary>The counters of the `for` loops around the statement being checked.</summary>
+    /// <summary>Counters of the enclosing <c>for</c> loops for the statement currently being checked.</summary>
     readonly HashSet<Variable> turning = [];
 
     Statement? For(Syntax s, Ty result) {
@@ -1549,7 +1549,7 @@ public sealed partial class Checker {
         flow.Assign(counter);
         flow.Know(Whole(counter), trips <= 0 ? Range.Nothing : new Range(first.Range.Low, BigInteger.Min(end.Range.High + extra, first.Range.High + bound) - 1));
         Learn(new Read(Whole(counter)), 1 - extra, new Read(Whole(stop)));
-        // The body runs only past the start, so an end that names what cannot change is past it there too: `for i in 0..n` gives `n >= 1`.
+        // Inside the loop body, a non-mutable endpoint must exceed the start (for example, `for i in 0..n` implies `n >= 1`).
         if (trips > 0 && FactsPlant.Value != 2 && Named(blocks) is { Root.Mutable: false }) {
             Refine(blocks, new(first.Range.Low + 1 - extra, Range.Any.High));
         }
@@ -1559,7 +1559,7 @@ public sealed partial class Checker {
         var turns = BigInteger.Clamp(trips, 0, bound);
         var gained = Gains(body, result, all);
         Reach(flow, all, gained, BigInteger.Max(0, turns - 1));
-        // A whole number that gains at most one in a turn keeps its distance to the counter.
+        // An integer accumulator gaining at most 1 per iteration keeps its offset relative to the loop counter.
         var paced = all.Where(a => a.Of.Type.Pir is { IsInt: true, IsVector: false } && gained.TryGetValue(KeyOf(a.Of), out var gain) && gain.High <= 1 && !a.Start.IsEmpty).ToList();
         paced.ForEach(a => flow.Learn(new Term(a.Of.Root, a.Of.Leaf), first.Range.Low - a.Start.High, new Term(counter, 0)));
         var statements = Loop(body, result, all, turns);
@@ -1891,7 +1891,7 @@ public sealed partial class Checker {
                     if (ConstantExpression(value, Position, "the clear colour") is Literal { Type.IsUnknown: false } c) {
                         pass.Clear = [.. c.Lanes.Select(l => BitConverter.Int32BitsToSingle((int)l))];
                     } else {
-                        return;  // what follows may be a part of it
+                        return;  // Subsequent errors may depend on the invalid clear color.
                     }
                     break;
                 default:

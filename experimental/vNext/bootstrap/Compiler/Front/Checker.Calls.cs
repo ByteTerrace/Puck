@@ -36,16 +36,16 @@ public sealed partial class Checker {
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["claim"] = 3,
     };
 
-    /// <summary>What a name before parentheses stands for. The first that applies, in this order.</summary>
+    /// <summary>Identifies what a callee name before parentheses resolves to, checked in enum order.</summary>
     enum Called { Unknown, Generic, Function, Foreign, Conversion, Fill, Type, BuiltIn, Sum, All, Any, Block }
 
-    /// <summary>Words for the lanes of a vector. They are not reserved: a declaration of the module comes first.</summary>
+    /// <summary>Vector reduction built-in names. These are unreserved, so module declarations shadow them.</summary>
     static readonly Dictionary<string, Called> LaneWords = new(StringComparer.Ordinal) { ["sum"] = Called.Sum, ["all"] = Called.All, ["any"] = Called.Any };
 
     /// <summary>Returns whether <paramref name="word"/> belongs to the language, reserved or not.</summary>
     internal static bool IsWord(string word) => Language.Contains(word) || LaneWords.ContainsKey(word);
 
-    /// <summary>Resolves the callee of <paramref name="call"/> if it is a plain name. Everything that asks what a call means asks here.</summary>
+    /// <summary>Resolves the callee kind for a plain-name call.</summary>
     Called CalleeOf(Syntax call) => call is not { Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Name, Text: var name }, ..] } ? Called.Unknown
         : generics.ContainsKey(name) ? Called.Generic
         : functions.ContainsKey(name) ? Called.Function
@@ -57,10 +57,10 @@ public sealed partial class Checker {
         : LaneWords.TryGetValue(name, out var word) ? word
         : name is "tick" or "begin" ? Called.Block : Called.Unknown;
 
-    /// <summary>A vector type named as a conversion: <c>fixed64x3</c>, or <c>u32xN</c> and <c>TxN</c> in a version.</summary>
+    /// <summary>Resolves a vector type name used as a scalar-broadcast constructor (such as <c>fixed64x3</c>, <c>u32xN</c>, or <c>TxN</c>).</summary>
     Ty.Plain? Filling(string name) => (Plains.GetValueOrDefault(name) ?? ChosenBy(name)) is Ty.Plain { Limits: null, Type: { IsVector: true, IsNumeric: true } } vector ? vector : null;
 
-    /// <summary>A single number given to each lane of a vector, as <c>fixed64x3(r)</c> asks. It is computed once.</summary>
+    /// <summary>Broadcasts a single scalar value to every lane of a vector, evaluating the operand once.</summary>
     Expr EachLane(Syntax s, string name, Ty.Plain type) {
         if (!Counted(s, name, 1) || !ByName(s, name, null)) {
             return UnknownValue;
@@ -137,7 +137,7 @@ public sealed partial class Checker {
                 Note = $"Only a world, `example`, or `every` block can run `{name}`.",
                 Help = "Move this logic into a helper function and call it instead.",
             }, Stand(s.Span, "0"));
-            // A type call and an unknown name are read below.
+            // Type calls and unknown names are handled below.
             case Called.Type or Called.Unknown: break;
             default: throw new UnreachableException($"`{kind}` names no callee");
         }
@@ -285,15 +285,13 @@ public sealed partial class Checker {
         return false;
     }
 
-    /// <summary>
     /// <summary>Checks argument names and order. Positional arguments and a leading type argument must be unnamed.</summary>
-    /// </summary>
     bool ByName(Syntax s, string callee, IReadOnlyList<string>? names, int skip = 0) {
         var args = ArgumentsOf(s);
         var right = true;
         var each = args.Skip(skip).ToLookup(x => x.Name);
         if (names is not null && unlike.ContainsKey(callee.Split(FunctionSymbol.Float)[0])) {
-            return false;  // its two forms differ in them, which is told there
+            return false;  // Parameter mismatch between overloads was already reported.
         }
         foreach (var (a, i) in args.Select((a, i) => (a, i - skip))) {
             if (names is null || i < 0) {
@@ -877,7 +875,7 @@ public sealed partial class Checker {
                 return Least(s, name == "min" ? Arith.Min : Arith.Max, a, b, first, args[1].Value);
             }
             case "raw" or "from_raw" or "unit_raw": {
-                // A reading of bits, lane by lane as every conversion (spec/arithmetic.md): `fixed64x2` gives `i64x2`, and back.
+                // Reinterprets bits lane by lane (see spec/arithmetic.md): `fixed64x2` converts to `i64x2`, and back.
                 var a = Unwrapped(() => Bind(first, name == "raw" ? Ty.Fixed64 : Ty.I64));
                 if (a.Type.IsUnknown) return a;
                 if (a.Type.Pir is not { } t || (name == "raw" ? t.Kind is not (Kind.Fixed64 or Kind.Unit64) : t.Kind != Kind.I64))
@@ -929,7 +927,7 @@ public sealed partial class Checker {
             case "abs":
                 var (inside, wraps) = (Carried(() => Bind(first, want)), wrapping);
                 (inside, _) = Met(s, first, first, inside, inside);
-                // At exact width a value that is never negative may be worked out as unsigned, though it says a signed type: its magnitude is itself.
+                // At exact width, a nonnegative value may compute as unsigned despite a signed target type; its magnitude is itself.
                 if (asItIs.ContainsKey(s) && inside.Type.Pir is { IsInt: true, IsSigned: false } && Said(first, inside) is not Ty.Plain { Type.IsSigned: false }) {
                     return inside;
                 }
@@ -1003,8 +1001,7 @@ public sealed partial class Checker {
                 if (a is Literal && m is Literal) {
                     return Constant(a.Type, extracts ? Int.Extract(kind, a.Range.Low, m.Range.Low) : Int.Deposit(kind, a.Range.Low, m.Range.Low));
                 }
-                // A deposit sets only bits of the mask, so it is at most the mask. An extract moves each bit it keeps no higher, so it is at most the
-                // bits, and it keeps no more bits than the mask can have set.
+                // Deposit sets only masked bits (at most the mask). Extract packs kept bits downward (at most both `a` and the mask popcount bound).
                 var high = extracts ? BigInteger.Min(a.Range.High, (BigInteger.One << (int)m.Range.High.GetBitLength()) - 1) : m.Range.High;
                 return new DepositStep(a.Type, a, m, extracts) { Range = new(0, high) };
             }
@@ -1216,9 +1213,9 @@ public sealed partial class Checker {
     Expr Saturated(Syntax s, Syntax inner, Ty? want) {
         inner = Ungroup(inner);
         if (inner.Kind == SyntaxKind.Name && Find(inner.Text) is { } named && stands.TryGetValue(named, out var stood) && Now(stood.Exact) is { } exact && !PastWide(exact)) {
-            // A `let` that stands for its expression holds its exact value under `sat` too.
+            // A deferred `let` binding retains its exact value under `sat`.
             Local(named, inner.Span);
-            // Only an end that the value may pass is held.
+            // Only saturate an end that the value can exceed.
             var ends = Range.Of(stood.Type.Pir!);
             if (exact.Range.Low < ends.Low) exact = Least(s, Arith.Max, exact, Constant(exact.Type, ends.Low), s, s);
             if (exact.Range.High > ends.High) exact = Least(s, Arith.Min, exact, Constant(exact.Type, ends.High), s, s);
@@ -1404,7 +1401,7 @@ public sealed partial class Checker {
         return ta.IsFloat ? value : value with { Range = Range.Arith(op, a.Range, b.Range) };
     }
 
-    /// <summary>Where `abs` carries exact width, an operand that may be its type's minimum moves to a wider signed type, as `-x` does there.</summary>
+    /// <summary>Widens an exact-width signed <c>abs</c> operand whose range includes its type's minimum, matching unary <c>-</c>.</summary>
     Expr Magnitude(Expr x) => x.Type.Pir is { IsInt: true, IsSigned: true, IsVector: false } signed && x.Range.Low == Range.Of(signed.Element).Low
         && Wider(true, x.Range, Range.Exactly(-x.Range.Low)) is { } wide ? In(x, wide) : x;
 
@@ -1498,9 +1495,7 @@ public sealed partial class Checker {
         return values.Any(v => v.Type.IsUnknown) ? UnknownValue : new Shading(name == "shade_angle" ? Ty.Float32 : type, name, values);
     }
 
-    /// <summary>
     /// <summary>Selects the floating-point overload in shaders or for floating-point arguments. In functions, the expected result can resolve untyped arguments.</summary>
-    /// </summary>
     bool Floated(Syntax s, Ty? want, IReadOnlyList<Ty> first, IReadOnlyList<Ty> second) {
         if (where == Where.Shader) {
             return true;
@@ -1620,7 +1615,7 @@ public sealed partial class Checker {
                 },
                     from.IsVector ? Stand(inner.Span, "0") : Stand(inner.Span, from.IsSigned ? $"clamp({inner.Text}, -2, 1)" : $"min({inner.Text}, 1)"));
             }
-            // A constant stays one, so that a division by it does not round early.
+            // Preserve constant status so a subsequent division by this value does not round early.
             if (a is Literal whole) return Fixeds(to, whole.Lanes.Select(x => (long)Formats.Fixed.FromInt(ft, Literals.Value(from.Element, x))));
             return new Cast(to, ConvertOp.Convert, a) { Range = a.Range.Through(n => Formats.Fixed.FromInt(ft, n), a.Range.ExcludesZero) };
         }
