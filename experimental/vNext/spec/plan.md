@@ -220,7 +220,6 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 2 `sext` / 3 `zext` | `u32 from, u32 to, u32 count, u8 from_size, u8 to_size, u16 0` | sign- or zero-extends `count` integers from `1, 2, 4, 8` bytes to a wider `2, 4, 8, 16` |
 | 4 `shrink` | `u32 old_pool, u32 old_capacity, u32 new_capacity` | refuses at the switch tick if any slot `≥ new_capacity` is live |
 | 5 `nullh` | `u32 first, u32 count, u32 stride, u32 limit` | zeroes handles at `first + k × stride` (`0 ≤ k < count`, `stride ≥ 8`) whose index is `≥ limit` |
-| 6 `seed` | `u32 to, str instance_key, str field_path` | seeds a newly added stream (`spec/arithmetic.md` §4) |
 | 7 `call` | `u32 new_block, u32 old_offset, u32 old_size` | calls `migrate(old, new, env)`; return 1 refuses the switch (`PLN20`) |
 | 8 `begin` | `u32 new_block, u32 ordinal` | calls `ordinal` in the module instance’s image at the start of this tick (§4) |
 | 9 `unless` | `u32 from, u32 size, u64 number, u32 ops` | skips the next `ops` ops unless the old arena has this number in `1, 2, 4, 8` bytes at `from` |
@@ -229,7 +228,7 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 12 `hold` | `u32 to, u32 count, u8 size, u8 flags (1 signed, 2 integer), u8 kind, u8 0, bytes[size] low, bytes[size] high, str path, str range` | clamps `count` new values to `low..=high` |
 | 13 `gone` | `u32 from, u32 count, u32 kept, str path, u32 length, bytes` | counts discarded elements differing from their initial `bytes`, without writing |
 
-Only `puckc run` emits `hold` and `gone`. After a switch, log each path
+Opcode 6 is unused. Only `puckc run` emits `hold` and `gone`. After a switch, log each path
 with clamped values or discarded nondefault elements. `puck-channel release`
 refuses both operations.
 
@@ -246,7 +245,7 @@ It records that the block ran that migration or began with it already present.
 
 The zero-digest entry lists all `begin` functions in block order for mapping
 and tick 1. A predecessor entry lists only new module instances’ `begin`
-operations, after their seeds.
+operations.
 
 ## 7. What compose refuses
 

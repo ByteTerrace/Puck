@@ -262,12 +262,15 @@ public sealed class Cost(MachineCode code, Core core) {
             }
             var last = block.Steps[^1];
             var goes = last.IsConditional ? here.At.Known.Flags?.Holds(last.Opcode) : null;
-            if (goes is null && within is not null && last.IsConditional && within.Blocks.Contains(block.Jumps) != within.Blocks.Contains(block.Falls) && here.At.Known.Flags is { } flags) {
-                var outside = within.Blocks.Contains(block.Jumps) ? block.Falls : block.Jumps;
+            var leaves = within is not null && last.IsConditional && within.Blocks.Contains(block.Jumps) != within.Blocks.Contains(block.Falls);
+            if (goes is null && leaves && here.At.Known.Flags is { } flags) {
+                var outside = within!.Blocks.Contains(block.Jumps) ? block.Falls : block.Jumps;
                 tests.Add(new(b, flags, last.Opcode, !within.Blocks.Contains(block.Jumps), outside != Returned && g.Blocks[outside].Steps[^1].IsFault));
             }
             // The cases of a `usual` block say how often this jump is taken: the usual way is the more frequent one, and the other share is guessed wrong.
-            if (goes is null && last.IsConditional && !here.Longest && g.Taken.TryGetValue(last.At, out var share)) {
+            // A jump out of the loop being walked takes no share: the cases' count of its turns ends the loop (Turn), and a share that kept the walk in
+            // it on every turn would leave nothing to go on after the last.
+            if (goes is null && last.IsConditional && !here.Longest && !leaves && g.Taken.TryGetValue(last.At, out var share)) {
                 goes = share >= 0.5 != (last.At == here.Flipped);
                 if (last.At != here.Flipped) here.At.Expect(Math.Min(share, 1 - share));
             }

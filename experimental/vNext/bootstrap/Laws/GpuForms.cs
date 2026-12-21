@@ -83,6 +83,11 @@ public static class GpuForms {
                         return Def($"extract %d, {(k + place) % 4}");
                     case Kind.Bool:
                         return Def($"ne {Def($"and {Def($"extract %{from.Item1}, {from.Item2}")}, {Def($"const u32 {1 << k}")}")}, {Def("const u32 0")}");
+                    // Every other kind is read from a word below.
+                    case Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Ptr:
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(type), type, "names no kind");
                 }
                 var w = Def($"extract %{from.Item1}, {from.Item2}");
                 var i = type.Kind == Kind.I32 ? Def($"wrap i32, {w}") : type.Kind == Kind.U32 ? w : Def($"convert {e}, {w}");

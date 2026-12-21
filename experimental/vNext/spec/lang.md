@@ -257,6 +257,12 @@ Ticks, migrations and passes reserve them.
   Every path must assign before reading. `let (s, c) = pair` evaluates once
   and binds lanes or members in order. Use `_` to skip one.
   Discard an unwanted result with `let _ = f()`.
+- An untyped `let` without `else` of `+`, `-`, `*` and unary `-` over names
+  that cannot change and literals, all of one integer type T, whose value may
+  leave T, stands for its expression: each read gives what the expression
+  gives written there, exact where exact width holds, wrapped to T where
+  `wrap` is active, and otherwise required to fit T. Its type is T. With an
+  `else`, such a `let` says its type. See design/lets.md.
 - `x += e` assigns `x + (e)`. Like `-=`, `*=` and `/=`, it evaluates the
   place once, reads its old value, then evaluates `e`. None yields a value.
 - Name struct members and call arguments in declaration order. `positional fn`
@@ -401,9 +407,7 @@ Constants can call local simulation functions and imports whose
 4,194,304 steps. Tables and constants may hold vectors or structs.
 See [Angles](../src/std/angles.puck) for a table comprehension.
 
-In a tick, `next(sea)` advances a [stream](arithmetic.md#4-streams) once
-and returns a `u32`. Declare each as a state field or struct member without a
-default. Streams cannot occur in collections, pass by value or be shown.
+`next(sea)` and `draw(sea, j)` take [random draws](#random-draws).
 
 Shader functions work lane by lane. `sqrt` gives zero below zero.
 `fract`, `smoothstep(from, to, x)`, `pow(x, y)` for nonnegative `x`, `exp`,
@@ -415,6 +419,54 @@ with the same function and parameter names. Replace fixed-point types
 with `float32`. Shaders use this overload. Ticks, examples and constants
 use the original. Inside functions, arguments decide first, then the
 expected result.
+
+### Random draws
+
+`random sea` beside `state` declares a random source. A source holds no
+state: each draw is a word of [Philox4x32-10](arithmetic.md#4-random-draws)
+addressed by the world, the module instance, the source, the block, the
+tick and the draw’s index. Nothing about a source is saved or shown.
+
+```puck
+random sea
+random land timeless
+random spray from foam
+state { die: u32 = 1 }
+tick { die = Chance.below(draw = next(sea), n = 6) + 1 }
+```
+
+- `next(sea)` returns a uniform `u32`. Each run of `begin` or `tick` counts
+  its own draws from each source from zero, so the third `next(sea)` in a
+  tick takes index 2. A draw that a branch skips moves later draws of that
+  source only within that run.
+- `draw(sea, j)` returns the word at index `j`, proved in `0..=4294967295`.
+  Give a draw that belongs to something its own index: `draw(sea, i)` for
+  fish `i` stays the same whether or not fish 2 drew.
+- A `timeless` source leaves out the tick and the block. It takes `draw`
+  alone, with `j` proved in any `u64`, and `draw(land, cell)` gives the same
+  word in every tick, in `begin` and in `tick`. Use it for content and for
+  the nth event.
+- A module draws from each source either by `next` or by `draw` (`T042`).
+- Draws stand only in `begin` and `tick` (`E005`). Functions take drawn
+  words as arguments, as `Chance.below` does. `migrate` draws nothing.
+- Rename a source with `from`, oldest name first. Its draws use the oldest
+  name, so a rename keeps every word. Adding, removing or reordering one
+  source’s draws changes no other source’s words.
+
+The compiler refuses two `draw`s of one source in one block that can take
+the same index, and a `draw` whose index repeats in a loop (`R019`). It
+reads an index, through `let` names, as a whole constant plus whole multiples
+of `for` counters, each over its range, and ignores conditions. `draw(sea, 4 * i)` beside
+`draw(sea, 4 * i + 1)` is accepted. `draw(sea, i)` beside `draw(sea, i + 1)`
+is refused, since both take index 1, at `i = 1` and at `i = 0`. An index of
+another form is the author’s to keep apart.
+
+A block holds four words. Draws whose indices read as `4 * x + k` share the
+block of `x`, so `draw(sea, 4 * i + k)` for `k` in `0..4` costs one block, as
+do four `next(sea)` before any loop or branch. Other draws cost a block each.
+
+In `example` and `every` blocks the world is the example world. `begin`
+draws at tick 1, and the calls to `tick` draw at ticks 1, 2, 3 and so on.
 
 ## 5. Node and stub code
 
@@ -477,8 +529,8 @@ containing them stay in place.
   or member supplies all N elements in order unless every member
   has a default. See [enum defaults](#10-exports-enums-and-flag-sets).
 - Assignment copies like-typed arrays, fixed-length views and structs
-  containing arrays, even through references. Embedded views and streams
-  prevent copying. Equality also excludes floating-point numbers, vectors,
+  containing arrays, even through references. Embedded views prevent
+  copying. Equality also excludes floating-point numbers, vectors,
   addresses and padding gaps.
 
 A parameter `w: &World` refers directly to a struct. A tick may pass a
@@ -682,7 +734,7 @@ Continue inside brackets or before `and` or `or`. On failure, `else { return }`
 fails the example and `else { return x == 0 }` tests that condition instead.
 
 In either block, [`stack(State)` and `stack(Keys.State)`](author.md#give-the-ferry-a-key)
-start local and owner state with defaults and seeded streams. Initialization
+start local and owner state with defaults. Initialization
 runs `begin` with inputs at rest unless it reads an owner or the example
 calls it explicitly. Call only this module’s `begin` and `tick`, passing
 `own` first and every owner input read. Omitted seat inputs are at rest.
@@ -706,7 +758,7 @@ products and build keys unchanged and allow live updates.
 `usual [name](parameters) { lines; the call }` follows a function or its other
 blocks and states what callers usually pass, for its
 [estimated time](budget.md#2-the-plans-budget-section). Each parameter is drawn
-independently from a seeded stream, uniformly within its range, with each
+independently by a seeded generator, uniformly within its range, with each
 vector lane drawn separately. Parameters may be integers, fixed-point numbers,
 their vectors, or `bool`.
 

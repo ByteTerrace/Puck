@@ -1,0 +1,9 @@
+t_even                       before     9.14  after     3.00  after less before   -6.14 ( -6.17 to  -6.10)  wrong 0.00  faster
+t_by3                        before     9.08  after     5.04  after less before   -4.04 ( -4.07 to  -4.01)  wrong 0.01  faster
+t_by7u                       before    14.23  after     5.98  after less before   -8.25 ( -8.28 to  -8.22)  wrong 0.01  faster
+t_by72                       before    12.03  after     9.35  after less before   -2.68 ( -2.71 to  -2.65)  wrong 0.00  faster
+t_by6s                       before    12.33  after    10.33  after less before   -1.99 ( -2.03 to  -1.96)  wrong 0.01  faster
+t_by65535                    before    12.02  after     7.00  after less before   -5.03 ( -5.06 to  -4.99)  wrong 0.01  faster
+t_ndiv                       before    20.47  after    19.72  after less before   -0.73 ( -1.07 to  -0.41)  wrong 0.41  level
+t_ndivv                      before    29.06  after    28.50  after less before   -0.54 ( -0.70 to  -0.39)  wrong 0.52  level
+t_ndiv32                     before    21.75  after    21.34  after less before   -0.37 ( -0.59 to  -0.16)  wrong 0.40  level

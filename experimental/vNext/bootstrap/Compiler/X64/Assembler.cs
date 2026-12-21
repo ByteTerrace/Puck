@@ -403,7 +403,7 @@ public sealed class Assembler {
     }
 
     /// <summary>Shifts by a register count without changing flags or requiring <c>cl</c> (BMI2 <c>shlx</c>, <c>shrx</c>, <c>sarx</c>).</summary>
-    public void Shifted(Shift op, Gpr d, Gpr s, Gpr count, bool wide = true) => Vex(op switch { Shift.Left => 0x66, Shift.Right => 0xF2, _ => 0xF3 }, wide, 0x38, 0xF7, (int)d, (int)count, s);
+    public void Shifted(Shift op, Gpr d, Gpr s, Gpr count, bool wide = true) => Vex(op switch { Shift.Left => 0x66, Shift.Right => 0xF2, Shift.ArithmeticRight => 0xF3 }, wide, 0x38, 0xF7, (int)d, (int)count, s);
 
     /// <summary>Sets <paramref name="d"/> to the low 64 bits of <c>high:d &gt;&gt; count</c> (<c>shrd</c>).</summary>
     public void ShiftRightDouble(Gpr d, Gpr high, int count) {
@@ -537,6 +537,8 @@ public sealed class Assembler {
         Op(prefix, true, 1, nearest ? 0x2D : 0x2C, (int)d, (Gpr)x);
     }
     public void Zero(Xmm d) => Op(0, false, 1, 0x57, (int)d, (Gpr)d);
+    /// <summary>pcmpeqd d, d: every bit of the low lane set.</summary>
+    public void Ones(Xmm d) => Op(0x66, false, 1, 0x76, (int)d, (Gpr)d);
     // ---- four u32 (SSE4.1 and SSSE3, two operands: the first is changed)
 
     public void LoadAll(Xmm d, Mem m) => Op(0, false, 1, 0x10, (int)d, m);

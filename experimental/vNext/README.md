@@ -13,6 +13,7 @@ Landing messages give the reasons for changes under RIGHT (correctness), SIMPLE 
 
 ## Build and laws
 
+The commands run from `experimental/vNext`. The laws find the tree from their own binary, so any directory works.
 The standalone build uses the pinned SDK, this tree and no NuGet packages.
 
 ```text
@@ -31,7 +32,7 @@ to select laws or groups, and `--require gpu/` to require a device.
 | Copying saves and recovering a damaged record | `stub/copies-record` and `stub/record-every-byte` |
 | Build keys and what each function [relies on](spec/plan.md#what-a-function-relies-on) | `build/relied` and `build/callee-edits` |
 | GPU executor and shader results | `gpu/edits` and `gpu/values` |
-| A new member of `Arith`, `UnaryOp` or the machine `Code` | the build, then `x86/members` |
+| A new member of `Arith`, `UnaryOp`, `Cmp`, `ConvertOp`, `Mode`, `Kind`, the machine `Code` or `PackedOp` | the build, then `x86/members` |
 | Window, stick, refresh, quit and resume | `played/run` (opens a window) |
 | Calling conventions, hashes, signatures and fixed-point arithmetic | [Reference laws](spec/vectors/README.md) |
 | Repeat a random case | Use the seed printed by a `-new` law, e.g. `--again x86/programs 7` |

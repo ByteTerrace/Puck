@@ -45,6 +45,7 @@ export struct Code { image: u32 slots: u32 slot_count: u32 sealed: u32 }
 /// Arena block for either the world header ("_world") or a module instance. Read/write lists store arena byte offsets.
 export struct Block {
   key: u32 aliases: u32 layout: u32
+  root: u32            /// offset of the oldest key: the first earlier key, or `key` (`spec/arithmetic.md` §4)
   offset: u32 bytes: u32
   code: u32 tick: u32 migrate: u32
   reads: u32 read_count: u32 writes: u32 write_count: u32
@@ -70,7 +71,7 @@ export struct Seat {
 export struct Pool { number: u32 bytes: u64 }
 
 // Environment header passed to compiled tick/begin functions; read and write pointer arrays follow immediately.
-struct Env { tick: u64 world: ptr reads: u32 writes: u32 }
+struct Env { tick: u64 world: ptr draws: [u8; 12] zero: u32 reads: u32 writes: u32 }
 foreign puck { fn beat(self: ptr, env: ptr) }
 
 /// Returns the upper-bound index memory size (in bytes) required for a plan of `length` bytes. No list's index entries
@@ -201,7 +202,11 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
     let block = &blocks[i]
     block.key = passed_text(p = &p, r = &r)
     block.aliases = Reader.half(r = &r)
-    for k in 0..block.aliases bound 65535 { Reader.skip_string(r = &r) }
+    block.root = block.key
+    for k in 0..block.aliases bound 65535 {
+      if k == 0 { block.root = place(p = &p, r = &r) }
+      Reader.skip_string(r = &r)
+    }
     block.layout = passed(p = &p, r = &r, count = 32)
     block.offset = Reader.word(r = &r)
     block.bytes = Reader.word(r = &r)
@@ -588,7 +593,8 @@ export fn surroundings(p: &Plan) -> u64 {
   return total
 }
 
-/// Initializes each step's state pointer relative to `base` and TickEnv layout inside `envs` (`surroundings` bytes).
+/// Initializes each step's state pointer relative to `base` and TickEnv layout inside `envs` (`surroundings` bytes),
+/// with each instance's draw words for the 32-byte WorldId at `world`.
 export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
   let steps = p.steps
   var at = envs
@@ -598,6 +604,8 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
     steps[i].env = at
     Env(at).tick = 0
     Env(at).world = world
+    Programs.draws(out = &Env(at).draws, world = claim([u8], world, 32), instance = text(p = &p, at = block.root))
+    Env(at).zero = 0
     Env(at).reads = block.read_count
     Env(at).writes = block.write_count
     at += size(Env)

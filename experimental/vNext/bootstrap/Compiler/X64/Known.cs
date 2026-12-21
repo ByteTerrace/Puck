@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 
 namespace Puck.Compiler.X64;
 
@@ -19,7 +20,11 @@ public readonly record struct Compared(Past Left, Past Right, bool Wide) {
         var order = Left.IsNumber && !Wide ? ((int)Left.By).CompareTo((int)Right.By) : Left.By.CompareTo(Right.By);
         var below = Left.IsNumber ? Wide ? ((ulong)Left.By).CompareTo((ulong)Right.By) : ((uint)Left.By).CompareTo((uint)Right.By) : order;
         bool? holds = (Cc)(opcode & 14) switch {
-            Cc.Below => below < 0, Cc.Equal => order == 0, Cc.BelowEqual => below <= 0, Cc.Less => order < 0, Cc.LessEqual => order <= 0, _ => null,
+            Cc.Below => below < 0, Cc.Equal => order == 0, Cc.BelowEqual => below <= 0, Cc.Less => order < 0, Cc.LessEqual => order <= 0,
+            Cc.Overflow or Cc.Sign or Cc.Parity => null,
+            // The low bit is masked off above: an odd condition is the even one before it, negated.
+            Cc.NoOverflow or Cc.AboveEqual or Cc.NotEqual or Cc.Above or Cc.NoSign or Cc.NoParity or Cc.GreaterEqual or Cc.Greater
+                => throw new UnreachableException($"`{(Cc)(opcode & 14)}` is odd"),
         };
         return holds ^ (opcode & 1) != 0;
     }
