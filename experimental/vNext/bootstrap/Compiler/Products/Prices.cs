@@ -96,26 +96,23 @@ public static class Prices {
     }
 
     /// <summary>
-    /// <c>puckc prices --weave</c>: each `usual` block of the standard modules (or of those named), priced twice on the same cases and on each core,
-    /// woven as the board prices it and with every call kept a call, so that each function it reaches runs as its own body. The gap between them
-    /// is what weaving the functions together gives, or costs where it is negative.
+    /// <c>puckc prices --weave [--upper]</c>: each `usual` block of the standard modules (or of those named), priced twice on the same cases, woven as
+    /// the board prices it and with every call kept a call, so that each function it reaches runs as its own body: for the low end on Zen 2, or with
+    /// <paramref name="upper"/> for the upper end on Zen 4. The gap between them is what weaving the functions together gives, or costs where it is
+    /// negative.
     /// </summary>
-    public static IReadOnlyList<Diagnostic> Weave(string home, IReadOnlyCollection<string> named, Action<string> say) {
+    public static IReadOnlyList<Diagnostic> Weave(string home, IReadOnlyCollection<string> named, bool upper, Action<string> say) {
         var made = new Session().Compile([.. Files.Find([Programs.Standard!]).Select(f => Files.Read(home, f))], true);
         if (made.All.Count > 0) return made.All;
-        X64.Core[] cores = [X64.Zen2.Core, X64.Zen4.Core];
+        var (tier, core, end) = upper ? (X64.Tier.Upper, X64.Zen4.Core, "upper") : (X64.Tier.Low, X64.Zen2.Core, "low");
         var rows = new List<string[]>();
-        rows.Add(["block", .. cores.SelectMany(c => new[] { $"{c.Name} woven", "alone", "gap", "alone/woven" })]);
+        rows.Add([$"block, the {end} end on {core.Name}", "woven", "alone", "gap", "alone/woven"]);
         foreach (var m in made.Modules.Values.Where(m => named.Count == 0 || named.Contains(m.Name)).OrderBy(m => m.Name, StringComparer.Ordinal)) {
-            var priced = cores.Select(c => (Woven: Usuals.Price(made.Modules, m, c), Alone: Usuals.Price(made.Modules, m, c, woven: false))).ToList();
-            for (var i = 0; i < priced[0].Woven.Count; i++) {
-                var b = priced[0].Woven[i];
-                var row = new List<string> { $"{m.Name}.{b.Function} usual{(b.Name is null ? "" : " " + b.Name)}" };
-                foreach (var (woven, alone) in priced) {
-                    var (w, a) = (Nanoseconds(woven[i].Usual), Nanoseconds(alone[i].Usual));
-                    row.AddRange([$"{w:0.0}", $"{a:0.0}", $"{a - w:0.0}", $"{a / Math.Max(w, 0.1):0.00}"]);
-                }
-                rows.Add([.. row]);
+            var (woven, alone) = (Usuals.Price(made.Modules, m, core, tier), Usuals.Price(made.Modules, m, core, tier, woven: false));
+            for (var i = 0; i < woven.Count; i++) {
+                var b = woven[i];
+                var (w, a) = (Nanoseconds(b.Usual), Nanoseconds(alone[i].Usual));
+                rows.Add([$"{m.Name}.{b.Function} usual{(b.Name is null ? "" : " " + b.Name)}", $"{w:0.0}", $"{a:0.0}", $"{a - w:0.0}", $"{a / Math.Max(w, 0.1):0.00}"]);
             }
         }
         var widths = Enumerable.Range(0, rows[0].Length).Select(k => rows.Max(r => r[k].Length)).ToArray();
@@ -123,7 +120,10 @@ public static class Prices {
         return [];
     }
 
-    /// <summary>Prices every line of the board on <paramref name="core"/>: the worlds' ticks, and each standard function alone, by its `usual` blocks and by the worlds' calls.</summary>
+    /// <summary>
+    /// Prices every line of the board on <paramref name="core"/>: the worlds' ticks, and each standard function alone, by its `usual` blocks and by
+    /// the worlds' calls, all compiled for the low end.
+    /// </summary>
     static Measured Measure(string home, X64.Core core) {
         var (session, now) = (new Session(), new SortedDictionary<string, Price>(StringComparer.Ordinal));
         // What the cases of each `usual` block did, beside its price.
@@ -141,7 +141,7 @@ public static class Prices {
             foreach (var m in made.Modules.Values) {
                 // Each `usual` block is priced alone, as the copy that a caller gets, on its own line beside the function's: a block describes some
                 // calls, and the versions or calls it does not describe keep their price.
-                var blocks = Usuals.Price(made.Modules, m, core);
+                var blocks = Usuals.Price(made.Modules, m, core, X64.Tier.Low);
                 foreach (var b in blocks) {
                     if (b.Refused is { } why) {
                         refused.Add("X010", b.Block.Syntax.Tree.Source, b.Block.Syntax.Span, new($"`usual` block of `{b.Function}` is refused because {why}") {
@@ -163,11 +163,11 @@ public static class Prices {
                 void Worlds(string line, string function, Time longest) {
                     if (!pooled.TryGetValue($"{m.Name}.{function}", out var calls) || calls.Tuples.Count == 0) return;
                     var standard = made.Modules.Values.Where(x => x.Symbol?.Source.Standard == true).Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
-                    if (Usuals.Departures(m, function, made.Modules, calls, standard, core) is { Count: > 0 } departed) {
+                    if (Usuals.Departures(m, function, made.Modules, calls, standard, core, X64.Tier.Low) is { Count: > 0 } departed) {
                         withdrawn.Add((line + " by the worlds", departed));
                         return;
                     }
-                    var by = Usuals.Worlds(m, function, made.Modules, calls.Names, calls.Tuples, calls.Written, core);
+                    var by = Usuals.Worlds(m, function, made.Modules, calls.Names, calls.Tuples, calls.Written, core, X64.Tier.Low);
                     var said = new List<string> { string.Create(CultureInfo.InvariantCulture, $"{(double)calls.Calls / calls.Ticks:0.00} a tick") };
                     if (by.Alone.Why is { } why) said.Add("not run again: " + why);
                     else if (by.Written is { } written) said.Add(string.Create(CultureInfo.InvariantCulture, $"{Nanoseconds(written):0.0} with {string.Join(", ", by.Names.Select(n => $"`{n}`"))} written in"));

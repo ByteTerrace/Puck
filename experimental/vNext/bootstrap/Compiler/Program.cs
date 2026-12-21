@@ -20,13 +20,16 @@ public static class Program {
                                                   and exits with 1 if any need changes. It writes nothing.
         puckc ask <name> [<path>... [--and <path>...]...]
                                                   Look up a name such as Bytes.copy or copy, its docs, calls and uses.
-        puckc ask <Module.function> --code        Print a standard function's machine code as the price board compiles it, each instruction
+        puckc ask <Module.function> --code [--upper]
+                                                  Print a standard function's machine code as the price board compiles it, each instruction
                                                   with its Steam Deck latency and uops under its source line, and how often the worlds'
-                                                  records say it runs.
+                                                  records say it runs. --upper compiles it for the upper end and prices it on Zen 4.
         puckc prices [--keep]                     Print the estimated usual and longest Steam Deck times of standard functions
                                                   and world ticks, and compare them with spec/prices.txt. --keep replaces it.
-        puckc prices --weave [<Module>...]        Price each `usual` block woven and with every call kept a call, on Zen 2 and
-                                                  Zen 4, and print the gap: what weaving its functions together gives.
+        puckc prices --weave [--upper] [<Module>...]
+                                                  Price each `usual` block woven and with every call kept a call, for the low end
+                                                  on Zen 2 or with --upper the upper end on Zen 4, and print the gap: what weaving
+                                                  its functions together gives.
         puckc rename <name> <new> [<path>... [--and <path>...]...]
                                                   Rename a declaration, parameter (Bytes.copy.count) or local
                                                   (File.puck:12:7) in place. A module rename can rename its file.
@@ -65,7 +68,7 @@ public static class Program {
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         ulong ticks = 0;
-        var (fresh, frames, dice, listing, weave) = (false, false, (string?)null, false, false);
+        var (fresh, frames, dice, listing, upper, weave) = (false, false, (string?)null, false, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--fresh" when args[0] == "run": fresh = true; break;
@@ -89,6 +92,7 @@ public static class Program {
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--code" when args[0] == "ask": listing = true; break;
+                case "--upper" when args[0] is "ask" or "prices": upper = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--keep" when args[0] == "prices": fix = true; break;
@@ -106,8 +110,12 @@ public static class Program {
             programs = [.. Programs.All(home).Select(p => p.ToList())];
             paths = [.. programs[0]];
         }
+        if (args is ["prices", ..] && upper && !weave) {
+            Console.Error.WriteLine("puckc: the board is the low end's; --upper goes with --weave or ask --code");
+            return 2;
+        }
         if (args is ["prices", ..] && weave) {
-            return Programs.Home() is { } at ? Report(Prices.Weave(at, paths, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
+            return Programs.Home() is { } at ? Report(Prices.Weave(at, paths, upper, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
         }
         if (args is ["prices", ..] && paths.Count == 0) {
             return Programs.Home() is { } at ? Report(Prices.Say(at, fix, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
@@ -133,7 +141,7 @@ public static class Program {
         try {
             if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, frames, shelf);
             if (args[0] == "ask" && listing) {
-                return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], Console.WriteLine), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
+                return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
             }
             if (args[0] == "ask") {
                 return Report(ReferencePages.Ask(programs, asked[0], Console.WriteLine), false);

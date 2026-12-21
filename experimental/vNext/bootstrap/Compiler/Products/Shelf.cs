@@ -150,7 +150,7 @@ static class Records {
             .Each(x.Fields, static (w, f) => w.I32(f.Input).I32(f.Field).I32(f.Offset).I32(f.Size)).I32(x.Size).U32(x.Vertices).U32(x.Instances).D(x.Vertex).D(x.Fragment))
         .Each(p.Imports, static (w, x) => w.Text(x)).D(p.BuildKey).D(p.MachineKey).Each(p.Roots, static (w, x) => w.Text(x))
         .Each(p.Shaders, static (w, x) => w.D(x.Key).Part(x.Value)).Each(p.Bodies, static (w, x) => w.Text(x.Key).D(x.Value)).Each(p.Bytes, static (w, x) => w.D(x.Key).Part(x.Value))
-        .Maybe(p.Implements).Each(p.Takes, static (w, x) => w.Text(x)).U8(p.Travels ? 1 : 0).Text(Printer.Print(p.Pir!)).ToArray();
+        .Maybe(p.Implements).Each(p.Takes, static (w, x) => w.Text(x)).U8(p.Travels ? 1 : 0).Each(p.Relied, static (w, x) => w.Text(x.Key).Questions(x.Value)).Text(Printer.Print(p.Pir!)).ToArray();
 
     /// <summary>Deserializes a cached <see cref="ModuleProduct"/>, or returns null if <paramref name="holds"/> rejects its recorded queries.</summary>
     public static ModuleProduct? Product(byte[] bytes, Func<IReadOnlyList<(string, Digest)>, bool> holds) {
@@ -170,6 +170,8 @@ static class Records {
             Shaders = r.Each(static (ref ByteReader r) => (r.D("stage"), r.Part().ToArray())).ToDictionary(), Bodies = r.Each(static (ref ByteReader r) => (r.Text(), r.D("body"))).ToDictionary(),
             Bytes = r.Each(static (ref ByteReader r) => (r.D("hash"), r.Part().ToArray())).ToDictionary(),
             Implements = r.Maybe(), Takes = r.Each(static (ref ByteReader r) => r.Text()).ToHashSet(StringComparer.Ordinal), Travels = r.U8("travels") != 0,
+            // A record holds while the module text, its questions and its calls do, and those decide it.
+            Relied = r.Each(static (ref ByteReader r) => (r.Text(), (IReadOnlyList<(string, Digest)>)r.Questions())).ToDictionary(StringComparer.Ordinal),
         };
         var pir = r.Part().ToArray();
         return p with { LatePir = () => Pir.Parser.Parse(Encoding.UTF8.GetString(pir)), LateCode = p.Image.IsZero ? null : () => Pkm.Decode(p.Bytes[p.Image]) };
@@ -182,7 +184,7 @@ static class Records {
             .Each(externals, static (w, e) => w.Text(e.Name).U8((int)e.Convention).Text(e.Library).Text(e.Symbol).Maybe(e.Version).Each(e.Params, static (w, t) => w.Type(t)).Each(e.Results, static (w, t) => w.Type(t))
                 .U8(e.Variadic ? 1 : 0).U8((int)e.Effect))
             .Each(c.Functions, (w, f) => w.Text(f.Name).I32(f.Offset).I32(f.Size).U8(f.Unwind is null ? 0 : 1).Part(f.Unwind ?? []).U64(f.Stack).Each(f.Epilogues, static (w, x) => w.I32(x))
-                .Each(f.Outside, (w, o) => w.I32(externals.IndexOf(o.Key)).U64(o.Value)).Each(f.Loops, static (w, l) => w.I32(l.At).U64(l.Turns)).Each(f.Hints.Guessed, static (w, x) => w.I32(x)).Each(f.Hints.Seldom, static (w, x) => w.I32(x)).Each(f.Hints.Quotients, static (w, q) => w.I32(q.At).I32(q.Bits)))
+                .Each(f.Outside, (w, o) => w.I32(externals.IndexOf(o.Key)).U64(o.Value)).Each(f.Loops, static (w, l) => w.I32(l.At).U64(l.Turns)).Each(f.Hints.Guessed, static (w, x) => w.I32(x)).Each(f.Hints.Seldom, static (w, x) => w.I32(x)).Each(f.Hints.Widths, static (w, q) => w.I32(q.At).I32(q.Bits)))
             .Each(c.Fixups, static (w, f) => w.I32(f.At).I32(f.Next).U8((int)f.Target.Kind).Text(f.Target.Name).I32(f.Past)).Each(c.TableOffsets, static (w, t) => w.Text(t.Key).I32(t.Value))
             .Each(c.Imports, (w, e) => w.I32(externals.IndexOf(e))).Each(c.Cells, static (w, x) => w.Text(x)).U8(c.Platforms is null ? 0 : 1).Each(c.Platforms ?? [], static (w, s) => w.Text(s.Text)).ToArray();
     }

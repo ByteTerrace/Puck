@@ -10,7 +10,7 @@ namespace Puck.Compiler;
 /// <remarks>
 /// Extrapolates loop times and simulates known calls. Longest joins both arms of unresolved branches and uses full quotient widths.
 /// Usual avoids an arm marked by <see cref="Hints.Seldom"/> when the other is unmarked (e.g. a sum rarely needs a second word)
-/// and uses <see cref="Hints.Quotients"/> widths.
+/// and uses <see cref="Hints.Widths"/>: the usual quotient of a division and set bits of a deposit's mask.
 /// Usual takes a loop that only the data ends (<see cref="Turns"/>) for as many turns as it is told, and charges one wrong guess where it ends.
 /// Against the Steam Deck clock (fresh inputs each pass), 195 of 228 functions/formulas match usual within 10% and 211 within 15%, <c>gcd</c> and <c>lcm</c> at the
 /// turns of the Deck's cases. <c>Zorder.next2</c>, <c>before3</c> and <c>Chance.between</c> mispredict less than average.
@@ -115,13 +115,13 @@ public sealed class Cost(MachineCode code, Core core) {
         }
         var starts = steps.Where(s => s.IsJump).SelectMany(s => new[] { s.Target, s.Next }).Append(offset).ToHashSet();
         var blocks = new Dictionary<int, Block>();
-        var quotients = f.Hints.Quotients.ToDictionary(q => offset + q.At, q => q.Bits);
+        var widths = f.Hints.Widths.ToDictionary(q => offset + q.At, q => q.Bits);
         for (var i = 0; i < steps.Count;) {
             var from = i;
             while (++i < steps.Count && !starts.Contains(steps[i].At) && !(steps[i - 1].IsReturn || steps[i - 1].IsFault)) { }
             var last = steps[i - 1];
             var forms = Core.Of([.. steps[from..i]]);
-            var usual = forms.Select((form, k) => quotients.TryGetValue(steps[from + k].At, out var bits) ? Core.Divided(form, bits) : form).ToArray();
+            var usual = forms.Select((form, k) => widths.TryGetValue(steps[from + k].At, out var bits) ? Core.Sized(steps[from + k], form, bits) : form).ToArray();
             blocks.Add(steps[from].At, new([.. steps[from..i]], forms, usual, last.IsJump ? last.Target : Returned,
                 last.IsReturn || last.IsFault || last.IsJump && !last.IsConditional || i == steps.Count ? Returned : last.Next));
         }

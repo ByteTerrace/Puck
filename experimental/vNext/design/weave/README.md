@@ -7,8 +7,8 @@ the per-function proof checker and the agent skill.
 
 ## How it is measured
 
-`puckc prices --weave [Module...]` prices every `usual` block twice on the same cases, on Zen 2 (the Steam Deck) and
-Zen 4:
+`puckc prices --weave [--upper] [Module...]` prices every `usual` block twice on the same cases, for the low end on
+Zen 2 (the Steam Deck), or with `--upper` for the upper end on Zen 4:
 
 - **woven**, as the board compiles it;
 - **alone**, with every call the block reaches kept a call (the inliner's `keep`, which recording builds use), so each
@@ -16,8 +16,7 @@ Zen 4:
 
 The gap between them, and alone divided by woven, is the weaving score. Constants written in the block's call still
 specialize the callee in both, so the score isolates inlining and what the allocator does across calls. The command
-runs the interpreter over each block's cases once per core and mode, so it takes minutes; `puckc prices` stays the
-board.
+runs the interpreter over each block's cases once per mode, so it takes minutes; `puckc prices` stays the board.
 
 ## The flock
 

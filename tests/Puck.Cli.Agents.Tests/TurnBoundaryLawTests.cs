@@ -251,10 +251,10 @@ public sealed class TurnBoundaryLawTests {
             if (path == tree) { Assert.Contains(expectedSubstring: "lead", actualString: result.Stderr); }
         }
     }
-    // A --no-verify commit, commit-tree and cherry-pick all pass the commit-msg hook by. Every push from this machine goes
-    // through pre-push, so the rule holds there for the commits the remote does not have yet.
+    // There is no commit hook: every push from this machine goes through pre-push, which refuses a trailer in any commit
+    // the remote does not have yet, however it was made.
     [Fact]
-    public void A_trailer_that_passed_the_commit_hook_by_is_refused_at_the_push() {
+    public void A_trailer_is_refused_at_the_push_in_every_commit_the_remote_lacks() {
         using var checkout = new GitScratchCheckout();
 
         Assert.True(condition: CliPaths.TryGetRepositoryRoot(repositoryRoot: out var root));
@@ -270,12 +270,12 @@ public sealed class TurnBoundaryLawTests {
         _ = checkout.Commit(message: "Old\n\nCo-Authored-By: A <a@example.invalid>");
         checkout.Git("push", "--quiet", "origin", "HEAD:refs/heads/topic");
         checkout.Git("config", "core.hooksPath", Path.Combine(path1: root!, path2: ".githooks"));
-        // An agent commits in its linked worktree without the hook, and the lead merges the branch.
+        // An agent commits in its linked worktree, and the lead merges the branch.
         var tree = Path.Combine(path1: checkout.Root, path2: ".claude/worktrees/agent");
 
         checkout.Git("worktree", "add", "-b", "agent", tree);
-        foreach (var line in new[] { "Co-Authored-By: A <a@example.invalid>", " \tcO-AuTHored-bY \t= author", "CO-AUTHORED-BY:" }) {
-            checkout.Git("-C", tree, "commit", "--quiet", "--allow-empty", "--no-verify", "-m", $"Bypassed\n\n{line}\nMore text");
+        foreach (var line in new[] { "Co-Authored-By: A <a@example.invalid>", " \tcO-AuTHored-bY \t= author", "CO-AUTHORED-BY:", "\v\fCo-authored-by =x" }) {
+            checkout.Git("-C", tree, "commit", "--quiet", "--allow-empty", "-m", $"Trailed\n\n{line}\nMore text");
             checkout.Git("-C", tree, "commit", "--quiet", "--allow-empty", "-m", "Later");
             checkout.Git("merge", "--quiet", "--no-ff", "-m", "Land", "agent");
             // By name, by address and as a tag: the remote keeps what it had.
@@ -284,14 +284,14 @@ public sealed class TurnBoundaryLawTests {
 
                 Assert.Equal(expected: 1, actual: refused.ExitCode);
                 Assert.Contains(expectedSubstring: "Co-Authored-By trailers are not allowed", actualString: refused.Stderr);
-                Assert.Contains(expectedSubstring: "Bypassed", actualString: refused.Stderr);
+                Assert.Contains(expectedSubstring: "Trailed", actualString: refused.Stderr);
                 Assert.DoesNotContain(expectedSubstring: "Old", actualString: refused.Stderr);
             }
             checkout.Git("reset", "--quiet", "--hard", "HEAD^1");
             checkout.Git("-C", tree, "reset", "--quiet", "--hard", "HEAD~2");
         }
         Assert.Equal(expected: "refs/heads/topic", actual: checkout.Git("-C", remote, "for-each-ref", "--format=%(refname)").Trim());
-        checkout.Git("commit", "--quiet", "--allow-empty", "-m", "Mention Co-Authored-By: in prose");
+        checkout.Git("commit", "--quiet", "--allow-empty", "-m", "Mention Co-Authored-By: in prose\n\nCo-Authored-Byline: allowed");
         checkout.Git("push", "--quiet", "origin", "HEAD:refs/heads/topic");
         checkout.Git("push", "--quiet", remote, "HEAD:refs/heads/other");
         checkout.Git("push", "--quiet", remote, "--delete", "other");

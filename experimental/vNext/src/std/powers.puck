@@ -1,0 +1,211 @@
+/// Base-2 logarithms and powers of shares, for supports of superellipsoids and other smooth solids. A share is a
+/// `unit64` from 0 to 1. A logarithm is an `i64` in steps of 2^-56, so a share's lies from -62 down to 0 and a power
+/// carries a relative error near 2^-55 times its exponent. Every answer is integer arithmetic on the 2^-62 grid: the
+/// logarithm by squaring, one bit at a time, and the power of two by a product of square roots of one half.
+module Powers
+import Bits
+import Wholes
+
+// A logarithm's step is 2^-56; one is this many steps.
+const one_log: i64 = 72057594037927936
+const fraction_mask: i64 = 72057594037927935
+// A share's 1 on the 2^-62 grid.
+const whole: u64 = 4611686018427387904
+// The least share above 0, one step of 2^-62.
+const least: unit64 = 0.0000000000000000002168404344971008868
+
+// 2^(-2^-j) on the 2^-64 grid, rounded to nearest, for j from 0 to 56: one half, then each the square root of the one
+// before. A root halves the error before it and adds at most half a step, so none is more than a step out.
+fn root_of_half(j: u32 in 0..=56) -> u64 {
+  var r: u64 = 1 << 63
+  for _ in 0..j bound 56 {
+    let n = u128(r) << 64
+    let s = isqrt(n)
+    // Nearest: `s` or the next, as `n` lies past `s (s + 1)` or not. Every root is below 1, so the next fits.
+    r = u64(min(if n > s * (s + 1) then s + 1 else s, u128(~u64(0))))
+  }
+  return r
+}
+
+every(j: u32 in 1..=56) {
+  // Each root is the nearest to the square root of the one before: `n` lies within half a step of `s` squared.
+  let s = u128(root_of_half(j = j))
+  let n = u128(root_of_half(j = j - 1)) << 64
+  let square = mul_wide(u64(s), u64(s))
+  square < n + s and n <= square + s
+}
+
+const halves: [u64; 57] = [for j in 0..57 { root_of_half(j = u32(j)) }]
+
+/// Returns the base-2 logarithm of `x` in steps of 2^-56, within a step: exact where `x` is a power of two.
+export fn log2(x: unit64 in least..=1) -> i64 in -62 * one_log..=0 {
+  let raw_x = u64(raw(x))
+  if raw_x == whole { return 0 }
+  // `x` is at least one step and below 1, so its top bit is below 62.
+  let top: u32 in 0..=61 = Bits.bit_length(x = raw_x) - 1 else { return 0 }
+  // `x` is m 2^(top - 62) with m from 1 to 2 on the 2^-62 grid; m squared again and again gives each bit of its
+  // logarithm in turn, one past the last kept, which rounds the answer.
+  let start: u64 in whole..whole << 1 = raw_x << u64(62 - top) else { return 0 }
+  var m: u64 in whole..whole << 1 = start
+  var bits: u64 = 0
+  for i: u64 in 0..57 {
+    let square = (mul_wide(m, m) + (1 << 61)) >> 62
+    if square >= u128(whole) << 1 {
+      bits = bits | (u64(1) << (56 - i))
+      m = u64(square >> 1)
+    } else {
+      m = u64(square)
+    }
+  }
+  // Each pass sets one of 57 bits, and the checker cannot count them.
+  let kept: u64 in 0..1 << 57 = bits else { return 0 }
+  return (i64(top) - 62) * one_log + i64((kept + 1) >> 1)
+}
+
+every(x: unit64 in 0.5..=1, k: u32 in 0..=61) {
+  // Halving a share whose low bits are clear moves its logarithm by exactly one, and squaring it doubles it within
+  // three steps: the square of a share from one half rounds by a relative 2^-61 at most.
+  // Each stays at least a step, for `x` is at least one half.
+  let even: unit64 in least..=1 = unit_raw((raw(x) >> i64(k)) << i64(k)) else { return false }
+  let lower: unit64 in least..=1 = unit_raw(raw(even) >> i64(k)) else { return false }
+  let square: unit64 in least..=1 = squared(x = x) else { return false }
+  log2(x = lower) == log2(x = even) - i64(k) * one_log
+  abs(i128(log2(x = square)) - 2 * i128(log2(x = x))) <= 3
+}
+
+example {
+  log2(x = 1) == 0 and log2(x = 0.5) == -one_log and log2(x = least) == -62 * one_log
+  log2(x = 0.75) == -29906603633551736
+}
+
+/// Returns 2 to the power `y`, a logarithm in steps of 2^-56 at most 0, as a share within a relative 2^-56 and half a
+/// step: exact where `y` is whole, and 0 below -62.
+export fn exp2(y: i64 in ..=0) -> unit64 in 0..=1 {
+  let depth = u64(-i128(y))
+  let wholes = depth >> 56
+  // 2^-63 is half a step, and ties to the even neighbour, 0; below it, the power rounds to 0.
+  if wholes >= 63 { return 0 }
+  // 2^-f for the fraction f of the depth on the 2^-63 grid: one root of one half for each bit of it, each rounded to
+  // nearest, a relative 2^-62 a factor with the root's own step.
+  let f = depth & u64(fraction_mask)
+  var m: u64 in 0..=1 << 63 = 1 << 63
+  for j in 1..=56 {
+    if (f >> u64(56 - j)) & 1 != 0 { m = u64((mul_wide(m, halves[j]) + (1 << 63)) >> 64) }
+  }
+  // Onto the 2^-62 grid and down by the whole part, rounded to nearest.
+  return unit_raw(i64(((m >> wholes) + 1) >> 1))
+}
+
+every(y: i64 in -64 * one_log..=0, x: unit64 in least..=1, k: u32 in 0..=62) {
+  // A whole power is exact.
+  exp2(y = -i64(k) * one_log) == unit_raw(i64(whole >> u64(k)))
+  // It undoes `log2` within a relative 2^-55 and a step.
+  let back = exp2(y = log2(x = x))
+  abs(i128(raw(back)) - raw(x)) <= i128(raw(x) >> 55) + 1
+  // Its square is the power of twice the logarithm, within a relative 2^-54 and two steps.
+  let twice = exp2(y = y / 2 * 2)
+  let half = exp2(y = y / 2)
+  abs(i128(raw(squared(x = half))) - raw(twice)) <= i128(raw(twice) >> 54) + 2
+}
+
+example {
+  exp2(y = 0) == 1 and exp2(y = -one_log) == 0.5 and exp2(y = -63 * one_log) == 0
+  exp2(y = -62 * one_log) == least
+  // The logarithm of 0.75, rounded to 2^-56, comes back within the relative 2^-55 of the sentence.
+  abs(raw(exp2(y = -29906603633551736)) - raw(unit64(0.75))) <= 97
+  let root: unit64 = 0.70710678118654752440
+  abs(raw(exp2(y = -one_log / 2)) - raw(root)) <= 1
+}
+
+/// Returns `x` to the power `p`, within a relative `(p + 2) 2^-56` and a step: 1 at a power of 0, and `x` itself at a
+/// power of 1.
+export fn power(x: unit64 in 0..=1, p: fixed64 in 0..=64) -> unit64 in 0..=1 {
+  if raw(p) == 0 { return 1 }
+  let share: unit64 in least..=1 = x else { return 0 }
+  if p == 1 { return share }
+  // Below -64 the power rounds to 0. A logarithm is never above 0, nor its product with a power at least 0.
+  let exponent: i128 in -64 * i128(one_log)..=0 = Wholes.nearest_divide(
+    a = i128(log2(x = share)) * i128(raw(p)),
+    b = 65536,
+  ) else { return 0 }
+  return exp2(y = i64(exponent))
+}
+
+every(x: unit64 in 0..=1, a: u32 in 1..=3, b: u32 in 0..=2, p: fixed64 in 0..=32, q: fixed64 in 0..=32) {
+  // At a power of a / n, for n of 1, 2 or 4, the answer to the power n is `x` to the power a, exactly within the
+  // contract's slack.
+  let n = u32(1) << b
+  let ratio = from_raw(i64(a) << i64(16 - b))
+  let r = u64(raw(power(x = x, p = ratio)))
+  let t = slack(r = r, p = ratio)
+  let m = min(a, n)
+  let target = raised(x = u64(raw(x)), count = a, grids = n - m)
+  not above(a = raised(x = sat(r - t), count = n, grids = a - m), b = target)
+  not above(a = target, b = raised(x = r + t, count = n, grids = a - m))
+  // The power of a sum is the product of the powers, within both slacks.
+  let at_p = u64(raw(power(x = x, p = p)))
+  let at_q = u64(raw(power(x = x, p = q)))
+  let c = u64(raw(power(x = x, p = p + q)))
+  let product = (mul_wide(at_p, at_q) + (1 << 61)) >> 62
+  abs(i128(c) - i128(product)) <= i128(slack(r = c, p = p + q) + slack(r = c, p = p + q)) + 2
+  power(x = x, p = 0) == 1 and power(x = x, p = 1) == x and power(x = 1, p = p) == 1
+  raw(p) == 0 or power(x = 0, p = p) == 0
+}
+
+example {
+  power(x = 0.25, p = 0.5) == 0.5 and power(x = 0.5, p = 3) == 0.125 and power(x = 0, p = 0) == 1
+  // Past 64 halvings the power rounds to 0.
+  power(x = 0.5, p = 64) == 0 and power(x = least, p = 1.5) == 0
+  abs(raw(power(x = 0.75, p = 2)) - raw(unit64(0.5625))) <= i64(slack(r = 2594073385365405696, p = 2))
+}
+
+// Gallery model, not recorded: the supports of the gallery's superellipsoids, of exponents 2, 3, 4 and 8
+// (worlds/gallery/shapes.md:308), take each lane's weight to the power `1 / (e - 1)`.
+usual(x: unit64 in 0..=1, e: u32 in 0..=3) {
+  let exponent = from_raw(i64(match_exponent(e = e)) * 65536)
+  power(x = x, p = 1 / (exponent - 1))
+}
+
+// The gallery's exponents, 2, 3, 4 and 8.
+fn match_exponent(e: u32 in 0..=3) -> u32 in 2..=8 { return if e == 3 then 8 else e + 2 }
+
+// A share squared, rounded to nearest.
+fn squared(x: unit64 in 0..=1) -> unit64 in 0..=1 {
+  let r = u64(raw(x))
+  return unit_raw(i64((mul_wide(r, r) + (1 << 61)) >> 62))
+}
+
+// The slack of the contract of `power` for an answer of `r` steps at the power `p`: a relative `(p + 2) 2^-56` and a
+// step.
+fn slack(r: u64 in 0..=whole, p: fixed64 in 0..=64) -> u64 in 1..=4225 {
+  return u64((u128(r) * u128(raw(p) + 131072)) >> 72) + 1
+}
+
+// A number below 2^256 in four limbs, the lowest first.
+struct Big { a: u64 b: u64 c: u64 d: u64 }
+
+// `n k`, which the callers keep below 2^256.
+fn times(n: Big, k: u64) -> Big {
+  let p0 = mul_wide(n.a, k)
+  let p1 = mul_wide(n.b, k) + (p0 >> 64)
+  let p2 = mul_wide(n.c, k) + (p1 >> 64)
+  let p3 = mul_wide(n.d, k) + (p2 >> 64)
+  let low = u128(~u64(0))
+  return Big(a = u64(p0 & low), b = u64(p1 & low), c = u64(p2 & low), d = u64(p3 & low))
+}
+
+// `x` to the power `count`, times 2^62 to the power `grids`.
+fn raised(x: u64, count: u32 in 0..=4, grids: u32 in 0..=3) -> Big {
+  var n = Big(a = 1, b = 0, c = 0, d = 0)
+  for _ in 0..count { n = times(n = n, k = x) }
+  for _ in 0..grids { n = times(n = n, k = whole) }
+  return n
+}
+
+// Whether `a` is greater than `b`.
+fn above(a: Big, b: Big) -> bool {
+  if a.d != b.d { return a.d > b.d }
+  if a.c != b.c { return a.c > b.c }
+  if a.b != b.b { return a.b > b.b }
+  return a.a > b.a
+}

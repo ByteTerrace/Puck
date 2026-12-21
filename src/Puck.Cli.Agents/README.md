@@ -150,7 +150,7 @@ of the common directory. On first and resumed turns, `AgentGit` checks that
 Git names a direct child of the main checkout's `.git/worktrees` and that
 its `gitdir` points back to this worktree. `AgentCli` layers just that key
 into `permissions.puck.filesystem`. The [machine configuration](../../docs/contributing.md#coding-agent-clis)
-provides the common directory. All three CLIs run the tracked commit hook.
+provides the common directory.
 
 `AgentLauncher` starts the supervisor from the caller's immutable CLI and
 waits for it to pin that build and open its turn log. The supervisor keeps
