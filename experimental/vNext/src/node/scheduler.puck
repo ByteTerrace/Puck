@@ -1,5 +1,5 @@
-/// Schedules worlds as their tick authority and handles hot plan updates (`spec/plan.md` §4, `spec/input.md` §6). It
-/// is raw because it invokes host functions, manages pool memory, and shares atomic handoff words across threads.
+/// Schedules worlds as their tick authority and handles hot plan updates (`spec/plan.md` §4, `spec/input.md` §6). It is
+/// raw because it invokes host functions, manages pool memory, and shares atomic handoff words across threads.
 ///
 /// The `run` thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// `worker` thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
@@ -1561,8 +1561,8 @@ export fn scene(node: &State, i: u32, out: &Scene) -> u64 {
   return shown >> 2
 }
 
-/// Notifies the worker that frames in flight no longer reference any scene of world `i` (clamped to table bounds)
-/// older than `number`.
+/// Notifies the worker that frames in flight no longer reference any scene of world `i` (clamped to table bounds) older
+/// than `number`.
 export fn drawn(host: Host, node: &State, i: u32, number: u64) {
   let w = &node.worlds[min(i, worlds_most - 1)]
   if w.seen == number { return }

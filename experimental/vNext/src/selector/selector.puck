@@ -1,7 +1,7 @@
 /// Release selector (`spec/release.md` §4): reads the install record, verifies the launcher digest, tries any staged
 /// trial with --trial (rolling back unless promoted), and otherwise runs the active launcher. Exit code 2 from a
-/// launcher means a new launcher was staged and the record is re-read. No step may leave the machine without a
-/// launcher that starts. Uses raw pointers for OS paths and argument buffers.
+/// launcher means a new launcher was staged and the record is re-read. No step may leave the machine without a launcher
+/// that starts. Uses raw pointers for OS paths and argument buffers.
 ///
 ///     selector [<store> [<server>]]
 ///

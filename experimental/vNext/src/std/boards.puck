@@ -1,6 +1,6 @@
-/// Rook and bishop sliding attacks on an 8×8 bitboard (square 8 * row + column, with a1 at 0 and h8 at 63).
-/// Each ray extends through empty squares and stops at the first occupied square, including that square.
-/// Provides single-piece kindergarten table lookups and multi-piece Kogge-Stone fills.
+/// Rook and bishop sliding attacks on an 8×8 bitboard (square 8 * row + column, with a1 at 0 and h8 at 63). Each ray
+/// extends through empty squares and stops at the first occupied square, including that square. Provides single-piece
+/// kindergarten table lookups and multi-piece Kogge-Stone fills.
 module Boards
 
 // ---- ray walk: reference implementation, one step at a time
@@ -66,8 +66,8 @@ fn file_attack(i: u32 in 0..512) -> u64 {
 
 const file_attacks: [u64; 512] = [for i in 0..512 { file_attack(i = i) }]
 
-/// Returns the squares a rook on `square` attacks given `occupied` squares.
-/// Uses kindergarten lookups in 8×64 rank and file tables indexed by the six inner squares of each line.
+/// Returns the squares a rook on `square` attacks given `occupied` squares. Uses kindergarten lookups in 8×64 rank and
+/// file tables indexed by the six inner squares of each line.
 export fn rook_kindergarten(square: u32 in 0..64, occupied: u64) -> u64 {
   let (row, column) = (u64(square / 8), u64(square % 8))
   let rank = (occupied >> (8 * row + 1)) & 63
@@ -98,8 +98,8 @@ fn diagonal_attack(column: u64 in 0..8, occupied: u64, mask: u64) -> u64 {
   return (u64(line_attacks[u32(column) * 64 + u32((files >> 1) & 63)]) * 0x0101010101010101) & mask
 }
 
-/// Returns the squares a bishop on `square` attacks given `occupied` squares.
-/// Gathers each diagonal's occupancy into one byte by multiplication and indexes the 8×64 line table.
+/// Returns the squares a bishop on `square` attacks given `occupied` squares. Gathers each diagonal's occupancy into
+/// one byte by multiplication and indexes the 8×64 line table.
 export fn bishop_kindergarten(square: u32 in 0..64, occupied: u64) -> u64 {
   let column = u64(square % 8)
   return diagonal_attack(column = column, occupied = occupied, mask = diagonal_masks[square])

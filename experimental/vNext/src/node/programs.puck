@@ -12,8 +12,8 @@ export enum Act: u32 {
   hold = 12 gone = 13
 }
 
-/// Decoded migration instruction. `next` resets `from`, `to`, and (outside a repeat body) `turns`; other unused
-/// fields keep their prior values.
+/// Decoded migration instruction. `next` resets `from`, `to`, and (outside a repeat body) `turns`; other unused fields
+/// keep their prior values.
 export struct Op {
   act: Act
   from: u32            /// byte offset read in the source arena
