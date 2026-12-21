@@ -56,7 +56,8 @@ public sealed partial class Lowering {
 
         Number Sum(Number a, Number b, bool sub = false, Mode mode = Mode.Wrap) {
             var op = sub ? Arith.Sub : Arith.Add;
-            if (!a.Multi && !b.Multi) return new(Op(op, a.Low, b.Low, mode));
+            // Of a u128 and an i128 only the low 128 bits are asked for, which are the same for both.
+            if (!a.Multi && !b.Multi) return new(Op(op, a.Low, As(b.Low, a.Low.Type), mode));
             // A carry chain over the words, which Flags passes from one to the next in CF.
             var bits = Math.Max(a.Bits, b.Bits);
             var (x, y) = (Resize(a, bits).Words, Resize(b, bits).Words);
