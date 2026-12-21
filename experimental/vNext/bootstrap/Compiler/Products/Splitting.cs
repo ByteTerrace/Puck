@@ -14,8 +14,13 @@ public static class Splitting {
     public const ulong Least = 40_000_000, Range = 5_000_000;
     /// <summary>A loop that allows more steps than this has a limit that says nothing, such as the greatest length of a view.</summary>
     public const long Most = 1 << 20;
-    /// <summary>More picoseconds than an operation of PIR takes on average. A loop that is too short even so is not priced, as that takes as long as the rest of an edit.</summary>
-    const ulong Slowest = 4_000;
+    /// <summary>The turns of a loop inside a step if its limit says nothing: a query looks at about so many.</summary>
+    const ulong Unsaid = 10;
+    /// <summary>
+    /// More picoseconds than each operation takes, as <see cref="Weight"/> counts them. A loop that is too short even so is not priced, which an edit would wait for. Of 210 functions of the library, Night Shift
+    /// and the pinball table that take more than 20 ns, none takes more than 410 for each, and half of them less than 80.
+    /// </summary>
+    const ulong Slowest = 500;
 
     /// <summary>What was decided about a loop that may be long enough: <paramref name="Grain"/> steps in a range, or one core because of <paramref name="Why"/>, seen at <paramref name="Because"/>.</summary>
     /// <param name="Time">The usual picoseconds for the most steps on one core, or 0 if it was not priced.</param>
@@ -68,7 +73,7 @@ public static class Splitting {
         var grains = new Dictionary<Loop, int>(ReferenceEqualityComparer.Instance);
         var cpu = tried.Loops.Any(l => l.Steps is not null) ? Inliner.Run(tried.Made, roots, pieces: pieces) : m;
         foreach (var (loop, steps, why) in tried.Loops) {
-            var time = steps is null ? 0 : Time(cpu, steps, loop.Bound, stages, pieces);
+            var time = steps is null ? 0 : Times(Time(cpu, steps, stages, pieces), (ulong)loop.Bound);
             if (steps is not null && time < Least) continue;
             if (steps is not null) grains[loop] = (int)Math.Max(1, (Range * (ulong)loop.Bound + time - 1) / time);
             decisions.Add(new(free[loop].Function, loop, grains.GetValueOrDefault(loop), time, why, loop));
@@ -79,23 +84,35 @@ public static class Splitting {
 
         // The operations of a region for the most turns of its loops, with those of the functions that it calls.
         ulong Weight(Region r) => r.Body.Aggregate(0UL, (sum, i) => Pipeline.Saturated(sum, i switch {
-            Loop l => Times(l.Bound == 0 ? ulong.MaxValue : (ulong)l.Bound, Weight(l.Body)),
+            Loop l => Times(l.Bound is 0 or > Most ? Unsaid : (ulong)l.Bound, Weight(l.Body)),
             If x => Math.Max(Weight(x.Then), x.Else is null ? 0 : Weight(x.Else)),
-            Call c when functions.TryGetValue(c.Callee, out var f) => weights.TryGetValue(c.Callee, out var known) ? known : weights[c.Callee] = Weight(f.Body),
-            _ => Cost.Own(i),
+            Call c when functions.TryGetValue(c.Callee, out var f) => 4 + (weights.TryGetValue(c.Callee, out var known) ? known : weights[c.Callee] = Weight(f.Body)),
+            _ => Operations(i),
         }));
     }
 
-    /// <summary>The usual picoseconds of all <paramref name="count"/> steps, as one call that says how many there are. A loop inside a step counts for its limit, unless that says nothing.</summary>
-    static ulong Time(Module cpu, string steps, long count, Stages stages, Pieces? pieces) {
-        var name = steps + FunctionSymbol.Made + "all";
-        Value context = new("context", PType.Ptr), zero = new("zero", PType.U32), end = new("end", PType.U32), left = new("left", PType.U32);
+    /// <summary>What an instruction counts for: a wide or fixed-point product for five and a quotient or a root for forty of the plain operations.</summary>
+    static ulong Operations(Instr i) {
+        var (lanes, wide) = (Cost.Own(i), i.Defines.Any(d => d.Type.IsFixed || d.Type.Width > 64));
+        return i switch {
+            Binary { Op: Arith.Div or Arith.Rem } => lanes * (wide ? 40UL : 10),
+            Unary { Op: UnaryOp.Sqrt or UnaryOp.Isqrt or UnaryOp.Direction } => lanes * 40,
+            Binary { Op: Arith.Mul } when wide => lanes * 5,
+            Pir.Stack s => 1 + (ulong)s.Bytes / 64,
+            _ => wide ? lanes * 2 : lanes,
+        };
+    }
+
+    /// <summary>The usual picoseconds of one step, as a call that says that there is one. A loop inside the step counts for its limit, unless that says nothing.</summary>
+    static ulong Time(Module cpu, string steps, Stages stages, Pieces? pieces) {
+        var name = steps + FunctionSymbol.Made + "one";
+        Value context = new("context", PType.Ptr), zero = new("zero", PType.U32), one = new("one", PType.U32), left = new("left", PType.U32);
         var all = new Function(name, new Pir.Binding?[] { null }, Pir.Split.Results, new Pir.Binding?[] { null }, cpu.Functions.First(f => f.Name == steps).Effect, Stage.None, null, new(new[] { context }, new Instr[] {
-            new Const(zero, new UInt128[] { 0 }), new Const(end, new[] { (UInt128)count }), new Call(new[] { left }, steps, new[] { context, zero, end, zero }), new Return(new[] { left }),
+            new Const(zero, new UInt128[] { 0 }), new Const(one, new UInt128[] { 1 }), new Call(new[] { left }, steps, new[] { context, zero, one, zero }), new Return(new[] { left }),
         }), Seq<int>.Empty);
         // Both images split the same loops, so that they have the same functions: the end that every processor has decides.
         var code = Linker.Both(cpu with { Functions = cpu.Functions.Append(all).ToArray() }, [name], stages, pieces).Low;
-        ulong Priced() => new Cost(code, Zen2.Core) { Elements = Cost.Few }.About(name);
+        ulong Priced() => new Cost(code, Zen2.Core) { Elements = Unsaid }.About(name);
         return pieces is null ? Priced() : pieces.Price(Digest.Of(Records.Of(new Tiered<MachineCode>(code))), Priced);
     }
 }
