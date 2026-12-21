@@ -26,7 +26,7 @@ static class LongLaws {
         public bool Exceeds { get; init; }
     }
 
-    static readonly Kind[] Types = [Kind.U128, Kind.I128];
+    static readonly Kind[] Types = [Kind.U128, Kind.I128, Kind.U256, Kind.I256];
     /// <summary>How many triples each operation gets, at most.</summary>
     const int Most = 3000;
     /// <summary>Where the interpreter's memory begins.</summary>

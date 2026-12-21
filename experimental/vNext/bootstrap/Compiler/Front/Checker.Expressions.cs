@@ -1699,9 +1699,9 @@ public sealed partial class Checker {
             // In exact-width contexts, untyped integer constants keep their exact mathematical value.
             if (asItIs && hint is Ty.Plain { IsWhole: true } whole && Exactly(s) is { } made) {
                 var exact = Range.Exactly(made);
-                return (exact.Within(Range.Of(whole.Pir!)) ? whole : Wider(whole.Pir!.Kind.IsSigned, Room(whole.Pir), exact)) is { } held ? Constant(held, made)
-                    : Bad("T002", s.Span, new($"Constant expression `{made}` does not fit in 128 bits") {
-                        Help = "Reduce the constant value so it fits in a 128-bit integer.",
+                return (exact.Within(Range.Of(whole.Pir!)) ? whole : Wider(whole.Pir!.Kind.IsSigned, Ty.U256.Pir!, exact)) is { } held ? Constant(held, made)
+                    : Bad("T002", s.Span, new($"Constant expression `{made}` does not fit in {Range.MostWidth} bits") {
+                        Help = $"Reduce the constant value so it fits in a {Range.MostWidth}-bit integer.",
                     }, Stand(s.Span, "0"));
             }
             if (asItIs && hint is Ty.Plain { IsWhole: true } && s is { Kind: SyntaxKind.Conditional, Nodes: [_, var one, var two] } && Exactly(one) is { } x && Exactly(two) is { } y) {

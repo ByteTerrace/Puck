@@ -150,8 +150,8 @@ static partial class LaneLaws {
 
     /// <summary>Comparisons past 128 bits that must behave identically for a scalar and a 1-lane vector.</summary>
     static readonly (string Plain, string Laned)[] Wide = [
-        ("raw module M\nfn f(a: T, b: T, s: T) -> bool where T in signed { return s >= ((b * b)) }\n",
-         "raw module M\nfn f(a: TxN, b: TxN, s: T) -> bool where T in signed, N in 1..=1 { return s >= sum((b * b)) }\n"),
+        ("raw module M\nfn f(a: T, b: T, s: T) -> bool where T in i64, i128 { return s >= ((b * b)) }\n",
+         "raw module M\nfn f(a: TxN, b: TxN, s: T) -> bool where T in i64, i128, N in 1..=1 { return s >= sum((b * b)) }\n"),
         ("raw module M\nfn f(a: T, b: T, s: T) -> bool where T in i32, i64 { return ((abs(a) + s) > ((a * a) * a)) }\n",
          "raw module M\nfn f(a: TxN, b: TxN, s: T) -> bool where T in i32, i64, N in 1..=1 { return any((abs(a) + s) > ((a * a) * a)) }\n"),
     ];
@@ -168,7 +168,8 @@ static partial class LaneLaws {
         for (var n = 0; n < functions; n++) {
             var own = rng.Next(3) == 0;
             var body = new Maker(rng, own, 2).Make();
-            var group = body.Group[..body.Group.IndexOf(", N in", StringComparison.Ordinal)];
+            // `signed` has `i256` only where nothing has lanes, so the types are listed for both.
+            var group = body.Group[..body.Group.IndexOf(", N in", StringComparison.Ordinal)].Replace("T in signed", $"T in {string.Join(", ", body.Choices.Select(c => c.Kind.Name).Distinct())}", StringComparison.Ordinal);
             string Module(bool lanes) {
                 string Text(string text) {
                     if (lanes) return text;

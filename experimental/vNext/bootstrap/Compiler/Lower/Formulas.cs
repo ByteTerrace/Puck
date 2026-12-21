@@ -78,7 +78,8 @@ public sealed partial class Lowering {
                 still = false;
                 var word = new Value(Fresh("word"), U64);
                 var next = new Value(Fresh(sub ? "borrow" : "carry"), PType.Bool);
-                Add(new Carry(word, next, sub, x[i] ?? Integer(U64, 0), y[i] ?? Integer(U64, 0), carry));
+                // The fault planted here loses the carry that the second word gives the third.
+                Add(new Carry(word, next, sub, x[i] ?? Integer(U64, 0), y[i] ?? Integer(U64, 0), i == 2 && Plants.Has(Plants.CarryLost) ? Constant(PType.Bool, 0) : carry));
                 (carry, words[i]) = (next, word);
             }
             return words;

@@ -17,7 +17,7 @@ namespace Puck.Laws;
 /// <see cref="Bits"/> checks unsigned bit operations against <see cref="BigInteger"/> on sampled inputs.
 /// </remarks>
 static partial class GenericLaws {
-    static readonly Kind[] Whole = [Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128, Kind.U8, Kind.U16, Kind.U32, Kind.U64, Kind.U128];
+    static readonly Kind[] Whole = [Kind.I8, Kind.I16, Kind.I32, Kind.I64, Kind.I128, Kind.I256, Kind.U8, Kind.U16, Kind.U32, Kind.U64, Kind.U128, Kind.U256];
     static readonly Kind[] Unsigned = [.. Whole.Where(k => !PType.Of(k).IsSigned)], Signed = [.. Whole.Where(k => PType.Of(k).IsSigned)],
         Fraction = [Kind.Fixed64, Kind.Unit64, Kind.Float32], Any = [.. Whole, .. Fraction];
 
@@ -32,7 +32,7 @@ static partial class GenericLaws {
                 "" => k.Name, "bits" => $"{t.Width}",
                 "unit" => t.IsFixed ? "unit64" : t.IsFloat ? "float32" : null,
                 _ when !t.IsInt => null,
-                "wide" => t.Width == 128 ? null : $"{(t.IsSigned ? "i" : "u")}{2 * t.Width}",
+                "wide" => t.IsWide ? null : $"{(t.IsSigned ? "i" : "u")}{2 * t.Width}",
                 var sign => $"{(sign == "signed" ? "i" : "u")}{t.Width}",
             };
             missing |= name is null;
@@ -161,14 +161,14 @@ static partial class GenericLaws {
     }
 
     static readonly (string Name, Func<BigInteger, int, BigInteger> Right)[] Counts = [
-        ("popcount", (n, _) => Enumerable.Range(0, 128).Count(i => !(n >> i).IsEven)),
+        ("popcount", (n, _) => Enumerable.Range(0, Int.Width(Kind.U256)).Count(i => !(n >> i).IsEven)),
         ("lzcnt", (n, width) => Enumerable.Range(0, width).TakeWhile(i => (n >> (width - 1 - i)).IsEven).Count()),
         ("tzcnt", (n, width) => Enumerable.Range(0, width).TakeWhile(i => (n >> i).IsEven).Count()),
         ("isqrt", (n, _) => Root(n)),
     ];
 
     static BigInteger Root(BigInteger n) {
-        var (low, high) = (BigInteger.Zero, BigInteger.One << 65);
+        var (low, high) = (BigInteger.Zero, BigInteger.One << (Int.Width(Kind.U256) / 2 + 1));
         while (high - low > 1) {
             var middle = (low + high) / 2;
             (low, high) = middle * middle <= n ? (middle, high) : (low, middle);
@@ -184,8 +184,8 @@ static partial class GenericLaws {
             foreach (var k in Unsigned) {
                 var n = Any(PType.Of(k).Width);
                 known.Add((name, k, n));
-                // Pass u128 as two 64-bit halves; all four operations return values that fit in 64 bits.
-                text.Append($"fn {name}_{k.Name}(high: u64, low: u64) -> u64 {{ let x: {k.Name} = {(k == Kind.U128 ? "(u128(high) << 64) | u128(low)" : $"wrap({k.Name}(low))")} return wrap(u64({name}_of(x = x))) }}\n");
+                // A number is passed as four 64-bit words. What `isqrt` gives for `u256` is compared by its lowest word.
+                text.Append($"fn {name}_{k.Name}(top: u64, third: u64, high: u64, low: u64) -> u64 {{ let x: {k.Name} = {(k == Kind.U256 ? "(u256(top) << 192) | (u256(third) << 128) | (u256(high) << 64) | u256(low)" : k == Kind.U128 ? "(u128(high) << 64) | u128(low)" : $"wrap({k.Name}(low))")} return wrap(u64({name}_of(x = x))) }}\n");
                 text.Append($"const {name}_{k.Name}_known: {k.Name} = {name}_of(x = {k.Name}({n}))\nfn {name}_{k.Name}_folded() -> u64 {{ return wrap(u64({name}_{k.Name}_known)) }}\n");
                 text.Append($"fn {name}_{k.Name}_bare() -> u64 {{ return wrap(u64({name}({k.Name}({n})))) }}\n");
             }
@@ -200,13 +200,13 @@ static partial class GenericLaws {
             var (width, entry) = (PType.Of(k).Width, $"{name}_{k.Name}");
             for (var run = 0; run < 40; run++) {
                 var n = Any(width);
-                var (high, low) = ((ulong)(n >> 64), (ulong)(n & ulong.MaxValue));
-                var (want, code, read) = (right(n, width), (ulong)native.Call(entry, (long)high, (long)low), believed.Call(entry, [high], [low])[0][0]);
+                var words = Enumerable.Range(0, PType.WideWords).Select(w => (ulong)(n >> 64 * (PType.WideWords - 1 - w) & ulong.MaxValue)).ToArray();
+                var (want, code, read) = ((ulong)(right(n, width) & ulong.MaxValue), (ulong)native.Call(entry, [.. words.Select(w => (long)w)]), believed.Call(entry, [.. words.Select(w => new BigInteger[] { w })])[0][0]);
                 Assert.True(code == want && read == want, $"seed {seed}: {name}({k.Name} {n}) expected {want}, got native {code} and interpreter {read}");
             }
             var of = known.First(x => x.Name == name && x.Kind == k).N;
             foreach (var way in new[] { "folded", "bare" }) {
-                Assert.True((ulong)native.Call($"{entry}_{way}") == right(of, width), $"seed {seed}: {way} {name}({k.Name} {of}) expected {right(of, width)}, repeat call returned {(ulong)native.Call($"{entry}_{way}")}");
+                Assert.True((ulong)native.Call($"{entry}_{way}") == (ulong)(right(of, width) & ulong.MaxValue), $"seed {seed}: {way} {name}({k.Name} {of}) expected {right(of, width)}, repeat call returned {(ulong)native.Call($"{entry}_{way}")}");
             }
         }
 
