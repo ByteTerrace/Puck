@@ -76,8 +76,30 @@ static class ExtractionLaws {
 
     /// <summary>The planted mistake, for a law's test of itself: a split `let` widened as a type rule might, without the refusal under `wrap`.</summary>
     internal static bool Widened { get; set; }
+    /// <summary>A mistake planted in the compiler's standing lets, by number (design/lets.md, "Plants"); 0 for none.</summary>
+    internal static int Plant { get; set; }
+
+    /// <summary>Programs whose answers the rule fixes (design/lets.md): values for n = 0 to 9, or null where it refuses them.</summary>
+    static readonly (string Text, Func<long, long>? Value)[] Fixed = [
+        ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 return wrap(if d < 0 then 1u32 else 2u32) }", n => n < 9 ? 1 : 2),
+        ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 return wrap(d / 2) }", n => (long)((uint)(n - 9) / 2)),
+        ("fn f(n: u32 in 0..=9) -> bool { let d = n - 9 let q = d return q < 0 }", n => n < 9 ? 1 : 0),
+        ("fn f(n: u32 in 0..=9) -> u32 { let e = (n - 9) / 2 + 1 return wrap(e) }", null),
+        ("fn f(n: u32 in 0..=9, w: u64) -> u64 { let e = n + w return wrap(e) }", null),
+        ("fn f(n: u32 in 0..=9) -> bool { var m = n let d = m - 9 m = 0 return d < 0 }", null),
+        ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 else { return 7 } return wrap(d) }", null),
+    ];
 
     public static void Check(Random rng, int seed, int modules) {
+        foreach (var (text, value) in Fixed) {
+            var made = new Session { LetsPlant = Plant }.Compile([new Source("fixed.puck", $"raw module X\n{text}\n")], false);
+            Assert.True(made.Succeeded == value is not null, $"seed {seed}: the rule {(value is null ? "refuses" : "accepts")} it, and the checker {(made.Succeeded ? "accepts" : "refuses")} it:\n{text}\n{string.Join('\n', made.All.Take(2))}");
+            if (value is null) continue;
+            using var native = Native.Load(Inliner.Run(made.Modules["X"].Pir!, ["f"]), ["f"]);
+            for (long n = 0; n <= 9; n++) {
+                Assert.True(native.Call("f", [n]) == value(n), $"seed {seed}: at n = {n} it gives {native.Call("f", [n])}, the rule {value(n)}:\n{text}");
+            }
+        }
         var (splits, same, refused, grown) = (0, 0, 0, 0);
         // The twins, once a seed, with cases over n's whole range.
         var twins = Twins.Select((t, i) => (Text: string.Format(TwinHeader, i, t.Type, t.Body.Replace(";", " ")), Cases: (Func<int, long[]>)(run => [run % 10, rng.NextInt64(0, 1L << 32), rng.NextInt64() ^ ((long)rng.Next(2) << 63), rng.Next(-9, 10), rng.NextInt64(-2L << 16, (2L << 16) + 1)]))).ToList();
@@ -104,7 +126,7 @@ static class ExtractionLaws {
             Compiled c;
             Compiled Made(HashSet<int> of, bool unstood = false) {
                 try {
-                    return new Session { Unstood = unstood }.Compile([new Source("split.puck", $"raw module X\n{string.Join('\n', lines.Select((l, i) => of.Contains(i) ? l : ""))}\n{helpers}")], false);
+                    return new Session { Unstood = unstood, LetsPlant = Plant }.Compile([new Source("split.puck", $"raw module X\n{string.Join('\n', lines.Select((l, i) => of.Contains(i) ? l : ""))}\n{helpers}")], false);
                 } catch (Exception e) when (e is not LawFailure) {
                     // Name the program: compile each line alone until one throws.
                     var bad = of.Order().FirstOrDefault(i => { try { new Session().Compile([new Source("one.puck", $"raw module X\n{lines[i]}\n{helpers}")], false); return false; } catch (Exception) { return true; } });
