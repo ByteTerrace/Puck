@@ -202,16 +202,14 @@ example {
 // Move one bat to its next pose before sweeping against it. A tip travels at most
 // 2 * 5.5 * sin(27 degrees) / 8 < 0.625 along its chord, less than the ball radius.
 // Even a stationary ball cannot switch sides. Push it out along the new closest normal.
-fn pose(bat: Bat, remaining: fixed64 in 0..=1) -> Cushions.Rail {
-  var r = bat.rail
-  r.b = clamp(r.b - bat.swing * remaining)
+fn pose(bat: Bat, remaining: fixed64 in 0..=1) -> Bat {
+  var r = bat
+  r.rail.b = clamp(bat.rail.b - bat.swing * remaining)
   return r
 }
 
-fn slice(ball: Ball, left: Bat, right: Bat, remaining: fixed64 in 0..=1, dt: fixed64 in 0..=1) -> Ball {
+fn slice(ball: Ball, left: Bat, right: Bat, dt: fixed64 in 0..=1) -> Ball {
   var b = ball
-  let l = pose(bat = left, remaining = remaining)
-  let r = pose(bat = right, remaining = remaining)
   var time: fixed64 in 0..=1 = dt
   var drift: fixed64x2 in -6..=6 = b.v
   for _ in 0..5 {
@@ -222,14 +220,10 @@ fn slice(ball: Ball, left: Bat, right: Bat, remaining: fixed64 in 0..=1, dt: fix
     var swing: fixed64x2 in -12..=12 = fixed64x2(0)
     for i in 0..arms + 2 {
       if i == arms - 1 and b.serving { continue }
-      var rail = l
-      if i < arms { rail = rails[i] } else if i > arms { rail = r }
+      var rail = left.rail
+      if i < arms { rail = rails[i] } else if i > arms { rail = right.rail }
       let motion = if i == arms then left.swing else if i > arms then right.swing else fixed64x2(0)
-      var share = Cushions.travel(rail = rail, at = b.p, by = by, radius = radius)
-      if motion != 0 and b.p.y > 12 {
-        let g = Cushions.offset(rail = rail, at = b.p)
-        if sum(g * g) < (radius + rail.radius) * (radius + rail.radius) { share = 0 }
-      }
+      let share = Cushions.travel(rail = rail, at = b.p, by = by, radius = radius)
       if share < first {
         first = share
         target = rail
@@ -266,18 +260,18 @@ fn slice(ball: Ball, left: Bat, right: Bat, remaining: fixed64 in 0..=1, dt: fix
 example {
   let l = flip(before = Springs.Spring(), right = false, down = false)
   let r = flip(before = Springs.Spring(), right = true, down = false)
-  let kick = slice(ball = Ball(p = (-6, -5), v = (0, -2), serving = false), left = l, right = r, remaining = 0, dt = 1)
+  let kick = slice(ball = Ball(p = (-6, -5), v = (0, -2), serving = false), left = l, right = r, dt = 1)
   kick.hits == 1 and kick.v.y > 2
-  let edge = slice(ball = Ball(p = (15, -16), v = (0, -1.5)), left = l, right = r, remaining = 0, dt = 1)
+  let edge = slice(ball = Ball(p = (15, -16), v = (0, -1.5)), left = l, right = r, dt = 1)
   edge.serving and edge.p.y == -17.5
-  let clear = slice(ball = edge, left = l, right = r, remaining = 0, dt = 0.05)
+  let clear = slice(ball = edge, left = l, right = r, dt = 0.05)
   not clear.serving
-  let safe = slice(ball = Ball(p = (15, 22), v = (0, -1)), left = l, right = r, remaining = 0, dt = 1)
+  let safe = slice(ball = Ball(p = (15, 22), v = (0, -1)), left = l, right = r, dt = 1)
   safe.serving
   // The guide and the left rubber share an end. The guide wins a tie.
-  let hinge = slice(ball = Ball(p = (-9, 20.5), v = (1.5, -2.5)), left = l, right = r, remaining = 0, dt = 1)
+  let hinge = slice(ball = Ball(p = (-9, 20.5), v = (1.5, -2.5)), left = l, right = r, dt = 1)
   hinge.v.y > 2 and hinge.v.x < -1
-  let right = slice(ball = Ball(p = (5, 16), v = (0, 4)), left = l, right = r, remaining = 0, dt = 1)
+  let right = slice(ball = Ball(p = (5, 16), v = (0, 4)), left = l, right = r, dt = 1)
   right.v.y < 0
 }
 
@@ -294,17 +288,23 @@ example {
     rail = Cushions.Rail(a = (1.45, 12), b = (1.45, 18), radius = 0.625),
     swing = (0, 0),
   )
-  let b = slice(ball = Ball(p = (0, 15), v = (4, 0)), left = l, right = r, remaining = 0, dt = 1)
+  let b = slice(ball = Ball(p = (0, 15), v = (4, 0)), left = l, right = r, dt = 1)
   b.spent == 1 and b.p.x > 0 and b.p.x < 0.075 and b.v.x < 0
 }
 
 example {
   let rubber = Cushions.Rail(a = (-5, 18), b = (0, 18), radius = 0.625)
-  let l = Bat(spring = Springs.Spring(), rail = rubber, swing = (0, 1))
+  let l = Bat(spring = Springs.Spring(), rail = rubber, swing = (1, 1))
   let r = flip(before = Springs.Spring(), right = true, down = false)
-  let b = slice(ball = Ball(p = (0, 16.625), v = (0, 0.5)), left = l, right = r, remaining = 0, dt = 1)
+  let b = slice(ball = Ball(p = (0, 16.625), v = (0, 0.5)), left = l, right = r, dt = 1)
   b.spent == 0 and b.v.y == 0.5
   b.p.y == 16.625 - from_raw(15)
+  let still = slice(ball = Ball(p = (0, 16.7)), left = l, right = r, dt = 1)
+  still.v == 0 and still.p.y == 16.625 - from_raw(13)
+  // Two surfaces tie at the same fraction. The earlier rail owns the impact.
+  let shared = Bat(spring = Springs.Spring(), rail = rails[0], swing = (0, 0))
+  let tied = slice(ball = Ball(p = (-6, -6.25), v = (0, -1)), left = shared, right = r, dt = 1)
+  tied.hits == 1
 }
 
 /// Advances a live ball by one tick, stopping at a scoop or drain for the caller to handle.
@@ -318,10 +318,13 @@ export fn roll(ball: Ball, left: Bat, right: Bat) -> Ball {
   b.v = limit(v = b.v * 0.997 + (0, b.fall.step))
   // No moving rubber is within four units above this line.
   if b.p.y < 10 or (left.swing == 0 and right.swing == 0) {
-    return slice(ball = b, left = left, right = right, remaining = 0, dt = 1)
+    return slice(ball = b, left = left, right = right, dt = 1)
   }
   for i in 0..8 {
-    b = slice(ball = b, left = left, right = right, remaining = (7 - i) * 0.125, dt = 0.125)
+    let remaining = (7 - i) * 0.125
+    let l = pose(bat = left, remaining = remaining)
+    let r = pose(bat = right, remaining = remaining)
+    b = slice(ball = b, left = l, right = r, dt = 0.125)
     if b.sunk { break }
   }
   return b
@@ -411,4 +414,18 @@ example {
   let b = Ball(p = (-7.99016, 15.69583), v = (0.23315, 0.21196), fall = Rates.Rate(rest = 30), serving = false)
   let moved = roll(ball = b, left = left, right = right)
   moved.spent == 0
+}
+
+// A ball just above the rubber meets it in the first eighth of a stroke.
+// It then outruns the tip for the rest of the tick.
+example {
+  let l = flip(before = Springs.Spring(), right = false, down = true)
+  let r = flip(before = Springs.Spring(), right = true, down = false)
+  let first = pose(bat = l, remaining = 0.875)
+  let p: fixed64x2 = (-4, 18.2)
+  let departure = impact(ball = Ball(p = p, v = (0, from_raw(1966))), rail = first.rail, id = arms, swing = l.swing)
+  let b = roll(ball = Ball(p = p, serving = false), left = l, right = r)
+  b.struck and b.v == departure.v
+  let step = b.v / 8
+  b.p == departure.p + 8 * step
 }

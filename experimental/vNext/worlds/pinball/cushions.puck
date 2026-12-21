@@ -27,7 +27,8 @@ every(p: fixed64x2 in -32..=32, q: fixed64x2 in -32..=32, at: fixed64x2 in -64..
 }
 
 /// Returns the safe fraction of a straight move, including any prefix found before the sweep runs out of steps. A disc
-/// already touching can slide or leave. The caller resolves inward motion and retries the remaining time.
+/// already touching can slide or leave. An overlap stops at zero. The caller resolves inward motion and retries the
+/// remaining time.
 export fn travel(
   rail: Rail,
   at: fixed64x2 in -64..=64,
@@ -48,7 +49,10 @@ export fn travel(
     budget = 16,
   )
   // The nearest tangent separates the entire convex obstacle from a departing ray.
-  if hit.share < 1 and sum(offset(rail = rail, at = at) * by) >= 0 { return 1 }
+  if hit.share == 1 { return 1 }
+  let gap = offset(rail = rail, at = at)
+  if sum(gap * gap) < (radius + rail.radius) * (radius + rail.radius) { return 0 }
+  if sum(gap * by) >= 0 { return 1 }
   if hit.stop == .spent {
     // A short advance proves a safe prefix, not an impact. Check the full
     // centre path. One raw step exceeds the rounding error of a planar gap.
@@ -108,6 +112,10 @@ example {
   travel(rail = post, at = (-8, -6.25), by = (4, 0), radius = 0.75) < 1
   let pin = Rail(a = (0, 0), b = (0, 0), radius = 0.25)
   travel(rail = pin, at = (-2, 1), by = (4, 0), radius = 0.75) < 1
+  // A new pose can already overlap a moving disc. Resolve this before
+  // letting it drift away. Exact contact is free to separate.
+  travel(rail = pin, at = (0, 0.9), by = (0, 1), radius = 0.75) == 0
+  travel(rail = pin, at = (0, 1), by = (0, 1), radius = 0.75) == 1
 }
 
 /// Returns velocity after reflecting the inward normal component with the given restitution. The surface is at rest in
