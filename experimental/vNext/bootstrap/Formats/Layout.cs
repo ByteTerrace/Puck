@@ -266,6 +266,30 @@ public static class Measure {
     /// <summary>Returns where a pool keeps its number, behind the generations.</summary>
     public static int Number(PoolType p, LayoutRule rule) => Pool(p, rule).Generations + (4 * p.Capacity);
 
+    /// <summary>Returns the pools anywhere in a value of <paramref name="t"/> that lies at <paramref name="at"/>, each with the way to it: a key for each member and an index for each element (`spec/layout.md` §3).</summary>
+    public static IEnumerable<(PoolType Pool, int At, Seq<object> Way)> Pools(LType t, LayoutRule rule, int at = 0) {
+        switch (t) {
+            case PoolType p:
+                yield return (p, at, Seq<object>.Empty);
+                break;
+            case StructType st: {
+                var offsets = Struct(st, rule).Offsets;
+                for (var i = 0; i < offsets.Length; i++) {
+                    foreach (var x in Pools(st.Fields[i].Type, rule, at + offsets[i])) yield return x with { Way = x.Way.Prepend(st.Fields[i].Key).ToArray() };
+                }
+                break;
+            }
+            case ArrayType a: {
+                var (size, align) = Of(a.Element, rule);
+                var each = Pools(a.Element, rule).ToList();
+                for (var i = 0; i < (each.Count == 0 ? 0 : a.Count); i++) {
+                    foreach (var x in each) yield return (x.Pool, at + (i * Round(size, align)) + x.At, x.Way.Prepend((uint)i).ToArray());
+                }
+                break;
+            }
+        }
+    }
+
     /// <summary>Returns the pool layout metrics: occupancy word count, generation array offset, slot array offset, slot stride, and total size in bytes.</summary>
     public static (int Words, int Generations, int Slots, int Stride, int Size) Pool(PoolType p, LayoutRule rule) {
         var words = (p.Capacity + 63) / 64;

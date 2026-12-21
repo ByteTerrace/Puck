@@ -4,7 +4,7 @@ namespace Puck.Compiler;
 
 // Start values for what stays in its place (spec/lang.md §6): `camps[i] = Camp()` puts a struct with arrays back as it began, and `camps = Camp()`
 // every element of an array. Nothing is made beside it first: the place is zeroed, then what begins with something else is written, then what the
-// line gives. A script in it stops and a name is nobody's, since both begin as zeros.
+// line gives. A script in it stops and a name is nobody's, since both begin as zeros. A population in it is emptied (`Blank`).
 public sealed partial class Checker {
     /// <summary>Writes to a place at an address, once its bytes are zero.</summary>
     delegate IEnumerable<Statement> Writes(Expr at);
@@ -38,7 +38,7 @@ public sealed partial class Checker {
             Fail(Lives(asked, population, of, id));
         }
         flow.Wrote(SpotOf(place.At), place.Type);
-        code.AddRange(Zeroed(at, Bytes(place.Type)));
+        code.AddRange(Blank(right, at, place.Type));
         code.AddRange(writes(at));
         adds.Add(place.Type);
         removes.Add(place.Type);
@@ -70,6 +70,10 @@ public sealed partial class Checker {
         if (type is Ty.Array array) {
             var (element, count) = array.Flat;
             return Started(s, element, first) is { } each ? at => Turned(at, element, count, each) : null;
+        }
+        if (type is Ty.Population) {
+            Error("T048", s.Span, new("A population starts without members") { Help = "Add them after this line, with `add(...)`." }, Stand(s.Span, "0"));
+            return null;
         }
         if (type is not Ty.Record { InPlace: true } r) {
             return Worked(s, type) is { } value ? at => [new MemoryWrite(type, at, value)] : null;
@@ -145,6 +149,7 @@ public sealed partial class Checker {
             var offsets = Measure.Struct((StructType)r.InMemory(), LayoutRule.State).Offsets;
             return at => r.Members.SelectMany((m, i) => Beginning(m.Type, m.Start)(To(at, r, i, offsets[i])));
         }
+        if (type is Ty.Population) return _ => [];
         Seq<UInt128>[] leaves = [.. start ?? type.Starts];
         return Nothing(leaves) ? _ => [] : at => [new MemoryWrite(type, at, Began(type, new(leaves)))];
     }
