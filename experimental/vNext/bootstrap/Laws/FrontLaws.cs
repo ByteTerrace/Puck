@@ -489,6 +489,24 @@ public static partial class FrontLaws {
             var bad = Compile(GpuLaws.Kernels.Replace("series[i]", access, StringComparison.Ordinal));
             Assert.True(bad.Diagnostics.Any(d => d.Code == code), $"{access} should produce {code}: {string.Join('\n', bad.Diagnostics)}");
         }
+        // What one block of a call changes, another may not take for what it was, also as the number of an element that an earlier pass made, and in either order.
+        const string reads = "read = () { cells[x] }", moves = "move = () { x = 2 }";
+        foreach (var (call, last, code) in new[] { ($"after({reads}, {moves})", 2, "R005"), ($"turned({moves}, {reads})", 2, "R005"), ($"after({reads}, {moves})", 1, (string?)null) }) {
+            var asked = Compile($$"""
+                module Test
+                fn after(read: fn() -> i32, move: fn()) -> i32 { move() return read() }
+                fn turned(move: fn(), read: fn() -> i32) -> i32 { move() return read() }
+                pass cells: compute(2) { kernel(i: element_index) -> i32 { return i } }
+                pass seen: compute(2) {
+                  kernel(i: element_index) -> i32 {
+                    var x: i32 in 0..={{last}} = 0
+                    let n = {{call.Replace("x = 2", $"x = {last}", StringComparison.Ordinal)}}
+                    return n
+                  }
+                }
+                """);
+            Assert.Equal(code ?? "", string.Join(' ', asked.Diagnostics.Where(d => !d.Remark).Select(d => d.Code).Distinct()), $"{call} up to {last}: {string.Join('\n', asked.Diagnostics)}");
+        }
         var sampled = Lift.Replace("state {", "struct Dot { pos: fixed64x2 mark: u8 }\nstate { dots: [Dot; 3]", StringComparison.Ordinal)
             .Replace("(corner(i) + (shown(offset), shown(height))", "let mark = shown(dots[i].mark)\n    (corner(i) + shown(dots[i].pos)", StringComparison.Ordinal);
         var read = Compile(sampled);
