@@ -225,8 +225,8 @@ public sealed partial class Checker {
     Flow last = new();
 
     void Code(FunctionSymbol f, Syntax block, Where place) {
-        var (savedWhere, savedCurrent, savedFlow) = (where, current, flow);
-        (where, current, flow) = (place, f, new Flow());
+        var (savedWhere, savedCurrent, savedFlow, savedWidest) = (where, current, flow, widest);
+        (where, current, flow, widest) = (place, f, new Flow(), []);
         foreach (var p in f.Parameters) {
             Introduce(p);
         }
@@ -276,7 +276,7 @@ public sealed partial class Checker {
             Retire(p);
         }
         last = flow;
-        (where, current, flow) = (savedWhere, savedCurrent, savedFlow);
+        (where, current, flow, widest) = (savedWhere, savedCurrent, savedFlow, savedWidest);
     }
 
     /// <summary>Records a reference to a local variable or parameter if applicable.</summary>

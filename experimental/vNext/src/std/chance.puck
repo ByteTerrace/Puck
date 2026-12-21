@@ -24,7 +24,7 @@ export fn philox(counter: u32x4, key: u32x2) -> u32x4 {
     if round > 0 { k = (wrap(k.x + w0), wrap(k.y + w1)) }
     let p0 = c.x * m0
     let p1 = c.z * m1
-    c = (u32(p1 >> 32) ^ c.y ^ k.x, wrap(u32(p1)), u32(p0 >> 32) ^ c.w ^ k.y, wrap(u32(p0)))
+    c = (u32(p1 >> 32) ^ c.y ^ k.x, wrap(p1), u32(p0 >> 32) ^ c.w ^ k.y, wrap(p0))
   }
   return c
 }
@@ -70,7 +70,7 @@ example {
 export fn between(draw: u32, low: i32, high: i32) -> i32 {
   let width = if high <= low then 0 else wrap(u32(high - low))
   let offset = (draw * u64(width)) >> 32
-  return wrap(low + i32(offset))
+  return wrap(low + offset)
 }
 
 every(draw: u32, low: i32, high: i32) {
@@ -111,7 +111,7 @@ fn golden() -> u32 {
     a = b
     b = next
   }
-  return wrap(u32((a << 32) / max(b, 1)))
+  return wrap((a << 32) / max(b, 1))
 }
 const y_salt: u32 = golden()
 const z_salt: u32 = 0x85EBCA77
