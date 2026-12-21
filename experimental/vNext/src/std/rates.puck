@@ -2,27 +2,24 @@
 /// signed remainder to avoid drift. Start each accumulator at zero.
 module Rates
 
-// A remainder is smaller than the tick rate, and that is a `u32`.
-const most_rest: i64 = greatest(u32)
-
 /// Carries the last tick's change `step` and the remainder `rest` for the next tick.
 export struct Rate {
   /// Change applied during the last tick.
   step: fixed64 = 0
   /// Signed remainder carried into the next tick (starts at 0; magnitude stays below the tick rate).
-  rest: i64 in -most_rest..=most_rest = 0
+  rest: i64 in -greatest(u32)..=greatest(u32) = 0
 }
 /// A 2D fixed-rate accumulator with per-axis step and carried remainder.
-export struct Rate2 { step: fixed64x2 = (0, 0) rest: i64x2 in -most_rest..=most_rest = (0, 0) }
+export struct Rate2 { step: fixed64x2 = (0, 0) rest: i64x2 in -greatest(u32)..=greatest(u32) = (0, 0) }
 /// A 3D fixed-rate accumulator with per-axis step and carried remainder.
-export struct Rate3 { step: fixed64x3 = (0, 0, 0) rest: i64x3 in -most_rest..=most_rest = (0, 0, 0) }
+export struct Rate3 { step: fixed64x3 = (0, 0, 0) rest: i64x3 in -greatest(u32)..=greatest(u32) = (0, 0, 0) }
 /// An angular fixed-rate accumulator in turns with step and carried remainder.
-export struct Turn { step: unit64 = 0 rest: i64 in -most_rest..=most_rest = 0 }
+export struct Turn { step: unit64 = 0 rest: i64 in -greatest(u32)..=greatest(u32) = 0 }
 
-struct Share { whole: i64 rest: i64 in -most_rest..=most_rest }
+struct Share { whole: i64 rest: i64 in -greatest(u32)..=greatest(u32) }
 
 // Widen to i128 before adding because even a small remainder can carry past the ends of i64.
-fn share(units: i64, hz: u32 in 1.., rest: i64 in -most_rest..=most_rest) -> Share {
+fn share(units: i64, hz: u32 in 1.., rest: i64 in -greatest(u32)..=greatest(u32)) -> Share {
   let divisor = hz
   let total = units + i128(rest)
   return Share(whole = clamp(total / divisor), rest = total % divisor)

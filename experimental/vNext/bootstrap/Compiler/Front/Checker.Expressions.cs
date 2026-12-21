@@ -353,7 +353,12 @@ public sealed partial class Checker {
     bool open;
 
     /// <summary>Returns <c>i32</c> for untyped integer expressions, or reports T039 for untyped decimals and vectors.</summary>
-    Ty Alone(params Syntax[] terms) => terms.Max(Numbers) == Bare.Whole ? Ty.I32 : Unsettled(terms);
+    Ty Alone(params Syntax[] terms) {
+        // `greatest(u32) - 1` alone is a `u32`.
+        Ty.Plain? Ended(Syntax s) => EndOf(s) ?? s.Nodes.Select(Ended).FirstOrDefault(t => t is not null);
+        return terms.Max(Numbers) == Bare.Whole ? terms.Select(Ended).FirstOrDefault(t => t is not null) ?? Ty.I32 : Unsettled(terms);
+    }
+
 
     /// <summary>Returns whether <paramref name="s"/> is a literal number or names a constant without a type.</summary>
     bool IsNumber(Syntax s) => s.Kind == SyntaxKind.Number || Known(s) is not null;
@@ -593,12 +598,17 @@ public sealed partial class Checker {
     // Look through operations whose result and operands share a number type, before folding any operand.
     enum Bare { Whole, Fraction, Typed }
 
+    /// <summary>The integer type whose end <c>greatest</c> or <c>least</c> names in <paramref name="s"/>, or null.</summary>
+    Ty.Plain? EndOf(Syntax s) => s.Kind == SyntaxKind.Invoke && s.Nodes.Count > 0 && s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "greatest" or "least" } name && !functions.ContainsKey(name.Text) && !constants.ContainsKey(name.Text)
+        && ArgumentsOf(s) is [{ Name: null, Value: var of }] && NumberNamed(of) is { Type: { IsInt: true, IsVector: false } } type ? type : null;
+
     Bare Numbers(Syntax s) => s.Kind switch {
         SyntaxKind.Number when s.Letter is not null => Bare.Whole,
         SyntaxKind.Number => Lexer.DigitsOf(s.Text) < s.Text.Length ? Bare.Typed : s.Text.Contains('.') ? Bare.Fraction : Bare.Whole,
         SyntaxKind.Name or SyntaxKind.Select => Known(s) is { } k ? k.Whole ? Bare.Whole : Bare.Fraction : Bare.Typed,
         SyntaxKind.Dotted => Bare.Whole,
         SyntaxKind.Invoke when s.Nodes.Count > 0 && (s.Nodes[0].Kind == SyntaxKind.Dotted || s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "bits" }) => Bare.Whole,
+        SyntaxKind.Invoke when EndOf(s) is not null => Bare.Whole,
         SyntaxKind.Group when s.Nodes.Count > 1 => s.Nodes.Max(Numbers) == Bare.Typed ? Bare.Typed : Bare.Fraction,
         SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary when s.Nodes.Count > 0 && !s.Has("not") => s.Nodes.Max(Numbers),
         SyntaxKind.Conditional when s.Nodes.Count == 3 => s.Nodes.Skip(1).Max(Numbers),

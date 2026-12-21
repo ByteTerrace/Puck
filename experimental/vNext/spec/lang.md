@@ -437,8 +437,8 @@ In a plain function a call with only bare numbers needs an expected type, as in
 `every` runs for each type except `float32`.
 
 - `bits(T)` gives the width as a bare integer, including in ranges.
-- `greatest(T)` and `least(T)` give the ends of an integer or fixed-point type, in that type.
-  `greatest(u32)` says what `4294967295` leaves to guess.
+- `greatest(T)` and `least(T)` give the ends of an integer or fixed-point type. The end of an integer type reads
+  like the number written out: it takes the type of what stands beside it, and alone the type `T`.
 - `unsigned(T)` and `signed(T)` keep the width. `wide(T)` doubles it.
   `unit(T)` maps both fixed-point types in `fraction` to `unit64` and
   preserves `float32`.

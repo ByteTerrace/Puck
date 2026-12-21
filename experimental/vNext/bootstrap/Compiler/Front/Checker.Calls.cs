@@ -1113,8 +1113,9 @@ public sealed partial class Checker {
                         Help = $"Write a type such as `{name}(u32)`.",
                     }, Stand(first.Span, "u32"));
                 }
-                var range = Range.Of(holds);
-                return Constant(named, name == "greatest" ? range.High : range.Low);
+                // Beside another integer it is a number like one that is written out. Alone it has the type that it names.
+                var end = name == "greatest" ? Range.Of(holds).High : Range.Of(holds).Low;
+                return want is null || !holds.IsInt ? Constant(named, end) : Number(s, want, end.Sign < 0, BigInteger.Abs(end).ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
             case "bits": return NumberNamed(first) is { Type: { IsNumeric: true, IsVector: false } counts } ? Number(s, want, false, counts.Width.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 : Bad("T001", first.Span, new("`bits` expects a scalar numeric type name") {
