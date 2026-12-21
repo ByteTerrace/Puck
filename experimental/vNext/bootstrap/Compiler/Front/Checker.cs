@@ -711,9 +711,6 @@ public sealed partial class Checker {
             if (type is Ty.Population && (leftOpen is not null || s.Child(SyntaxKind.Where) is not null)) {
                 Error("T048", m.Nodes[0].Span, new("A struct that leaves something open cannot hold a population") { Help = "Declare one struct for each kind of member." }, Stand(m.Nodes[0].Span, "u32"));
                 type = Ty.Unknown;
-            } else if (type is Ty.Population { Element: var scripted } && Waiting(scripted)) {
-                // A tick finds who is due by rows that lie in the state behind each population of it.
-                Error("T048", m.Nodes[0].Span, new($"`{scripted}` has a script, so its population cannot be in a struct") { Help = "Make it a field of `state`, and let each member say to which struct it belongs." }, Stand(m.Nodes[0].Span, "u32"));
             }
             if (!type.IsBroken) {
                 var (size, a) = Measure.Of(type.InMemory(), LayoutRule.State);
@@ -740,6 +737,9 @@ public sealed partial class Checker {
             }
             members.Add(new Ty.Member(script.Name, script.Type!, EarlierNames(script.Syntax)) { Start = script.Type!.Starts.ToArray() });
         }
+        // A tick finds who is due by rows that lie behind each population whose members have scripts: those of the state in the
+        // state, those of a struct in the struct, so that each struct holds the rows of its own populations.
+        if (members.Count > 0 && RowsOf(members.Select(x => x.Type)) is { } due) members.Add(new Ty.Member(Scripts.Rows, due, Seq<string>.Empty) { Start = due.Starts.ToArray() });
         if (members.Count == 0) {
             Error("T010", s.Declared!.Value.Span, new($"Struct `{name}` must declare at least one member") { Help = "Add at least one member to the struct." }, StandAt(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " value: i32 "));
         }

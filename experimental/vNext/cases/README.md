@@ -51,3 +51,5 @@ fn left(bag: u32, taken: u32) -> u32 {
 | `shore.puck` | a harbor that asks how many boats, how much cargo, whether any, whether all, the least and the most | queries over populations and ranges |
 | `vault.puck` | coins in three places that never add up to more or less, moved with two writes | what a state says of its fields |
 | `midpoint.puck` | the middle of two indices of a view, `(from + to) / 2` | ranges of a sum |
+| `crews.puck` | camps whose units heal, each by a script of its own | a population in a struct whose members have scripts |
+| `herds.puck` | herds whose moths roam and leave by their own names | a script that takes the name of a member of a population in a struct |
