@@ -114,6 +114,9 @@ public static class PiecesLaws {
           let at = first(n = n, test = (i) { list[i % 3] > pair.b * 4 })
           return wrap(pair.a + list[0] + at)
         }
+        fn late(i: u32) -> bool { return i > 6 }
+        /// By name.
+        export fn after(n: u32 in 0..=most) -> u32 { return first(n = n, test = late) }
         every(n: u32 in 0..=9) { first(n = n, test = (i) { i == 4 }) == (if n > 4 then 4 else most) }
         example { mixed(n = 0) == 10 }
 

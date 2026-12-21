@@ -1623,7 +1623,7 @@ public static partial class Explain {
             module Handed
             fn both(a: u32, b: u32, test: fn(v: u32) -> bool) -> bool { return test(v = a) and test(v = b) }
             """),
-        new("T046", "A parameter of type `fn(...)` is given a block with a name for each of its parameters, or a behaviour that takes and gives the same.",
+        new("T046", "A parameter of type `fn(...)` is given a block with a name for each of its parameters, or the name of a function or behaviour that takes and gives the same.",
             """
             module Handed
             fn either(a: u32, b: u32, test: fn(v: u32) -> bool) -> bool { return test(v = a) or test(v = b) }

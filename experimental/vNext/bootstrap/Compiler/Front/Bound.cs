@@ -285,7 +285,7 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>Source span and description of a type or operation outside the GPU subset, if any.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
     /// <summary>Suffixes for compiler-generated <c>every</c> and <c>example</c> wrapper functions.</summary>
-    public const string Every = Made + "every", Example = Made + "example", Usual = Made + "usual", Copy = Made + "call";
+    public const string Every = Made + "every", Example = Made + "example", Usual = Made + "usual", Copy = Made + "call", Block = Made + "block";
     /// <summary>Tested function or specialization and 1-based position among blocks of the same kind.</summary>
     public (string Function, int Number)? Test { get; init; }
     /// <summary>Formats a function name for diagnostics, hiding generated <c>example</c>/<c>every</c> suffixes.</summary>
