@@ -46,6 +46,14 @@ static class AbreastLaws {
         (true, "var at: u32 in 0..=200 = 0 for i in 0..k { own[i] = b[i] at += 1 } own[0] = u8(at)"),
         (true, "for i in 0..k { if a[i] == n { own[i] = 3 continue } own[i] = b[i] }"),
         (false, "for i in 0..k { if a[i] == n { break } own[i] = b[i] }"),
+        // A store that only some steps make.
+        (true, "for i in 0..200 { if a[i] > 9 { own[i] = 1 } }"),
+        (true, "for i in 0..200 { if a[i] > n { a[i] = n } }"),
+        (true, "for i in 0..k { if b[i] != 0 { a[i] = b[i] } }"),
+        (true, "for i in 0..k { if a[i] < 9 { if b[i] > n { own[i] = 3 } else { a[i] = 0 } } }"),
+        (true, "for i in 0..100 { if a[i] > n { own[i] = 1 own[i + 100] = b[i] } else { own[i + 100] = 2 } }"),
+        (true, "for i in 0..200 { if a[i] == n { own[i] = 5 if b[i] < 9 { a[i] = b[i] } } }"),
+        (false, "for i in 0..200 { if a[i] > 5 { own[i] = b[i] if b[i] < 9 { let z = own[i] a[i] = z } } }"),
         // Light that spreads from four neighbours, and none behind a wall.
         (true, "let from = stack([[u8; 40]; 5]) let to = stack([[u8; 40]; 5]) for y in 0..5 { for x in 0..40 { from[y][x] = a[y * 40 + x] } } for y in 0..5 { for x in 0..40 { if from[y][x] < 9 { to[y][x] = 0 continue } var best = from[y][x] for i in 0..4 { let there = from[y + side[i].y][x + side[i].x] else 0 best = max(best, there) } to[y][x] = max(best - 1, 0) } } for y in 0..5 { for x in 0..40 { own[y * 40 + x] = to[y][x] } }"),
         // Whether the place lies in `a` depends on both loops, and lanes ask about one.
@@ -59,13 +67,13 @@ static class AbreastLaws {
         (false, "for i in 0..100 { own[i] = wrap(a[i] * a[i + 1]) }"),
         (false, "for i in 0..100 { own[i] = wrap((a[i] + a[i + 1]) / 2) }"),
         (false, "for i in 0..100 { own[i] = wrap(i) }"),
-        (false, "for i in 0..100 { if a[i] > 9 { own[i] = 1 } }"),
         (false, "for i in 0..90 { if a[i] > 99 { own[i] = a[i + 100] a[i] = max(own[i], own[i + 90]) } else { own[i] = 1 a[i] = 2 } }"),
     ];
 
     /// <summary>
     /// Whether a load that only some lanes make can be made for all: how far from <c>%p</c> each of 40 steps loads, in a parameter that holds 100 bytes, in a <c>stack</c> of
     /// 100, and in a parameter that says nothing. Only the load of a step whose byte is above 9 happens, so nothing but the bytes behind the pointer can answer this.
+    /// The same places for a store.
     /// </summary>
     static readonly (bool Turned, string Pointer, int From)[] Edges = [
         (true, "%a", 0), (true, "%a", 60), (false, "%a", 61), (false, "%a", -1), (true, "%s", 60), (false, "%s", 61), (false, "%s", -1), (false, "%b", 0),
@@ -135,6 +143,31 @@ static class AbreastLaws {
                 """);
             var f = module.Functions[0];
             Assert.True(ReferenceEquals(Abreast.Run(module, f), f) != turned, $"a load under a mask, from {pointer} + {from} on for 40 bytes of 100, is {(turned ? "not " : "")}made for all lanes");
+        }
+        foreach (var (turned, pointer, from) in Edges) {
+            var module = Pir.Parser.Parse($$"""
+                module E
+
+                fn @f(%a: ptr 100, %b: ptr) -> () effect sim {
+                  %s = stack 100
+                  %nine = const u8 9
+                  loop %k bound 40 {
+                    %w = convert u64, %k
+                    %x = index %a, %w, 1
+                    %v = load u8, %x + 0
+                    %c = gt %v, %nine
+                    if %c {
+                      %y = index {{pointer}}, %w, 1
+                      store %nine, %y + {{from}}
+                      yield
+                    }
+                    next
+                  }
+                  return
+                }
+                """);
+            var f = module.Functions[0];
+            Assert.True(ReferenceEquals(Abreast.Run(module, f), f) != turned, $"a store under a mask to {pointer} + {from}, for 40 bytes of 100, {(turned ? "does not write" : "writes")} back what stands there");
         }
     }
 

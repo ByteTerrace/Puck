@@ -54,9 +54,10 @@ internal static partial class Why {
             return this with { Pool = resolved, Offset = Offset + move, Tags = Tags?.Select(t => t + move).ToList() };
         }
 
-        public bool Same(byte[] arena, Location target, byte[] other) {
+        public bool Same(byte[] arena, Location target, byte[] other, ulong tick) {
             var a = Resolve(arena);
             var b = target.Resolve(other);
+            if (a.Script is { Member.Length: > 0 } script) return script.Value(arena, a.Offset, tick) == b.Script!.Value(other, b.Offset, tick);
             if (a.Pool is { Counted: true } count) return count.Count(arena) == b.Pool!.Count(other);
             return a.Value(arena).SequenceEqual(b.Value(other));
         }

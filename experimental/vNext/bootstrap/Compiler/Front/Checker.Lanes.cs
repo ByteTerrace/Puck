@@ -289,6 +289,7 @@ public sealed partial class Checker {
     /// <summary>Reads one lane of a vector in memory.</summary>
     Expr LaneRead(MemoryRead vector, Ty scalar, int lane, Span span) {
         var at = Past(vector.At, lane * Measure.Of(scalar.InMemory(), LayoutRule.State).Size);
-        return vector.Viewed ? Through(scalar, at, vector.Only) : Remembered(scalar, at, span);
+        var part = vector.Viewed ? Through(scalar, at, vector.Only) : Remembered(scalar, at, span);
+        return vector.Of is { } of && part is MemoryRead lone ? lone with { Of = of } : part;  // A lane of a member can go with it.
     }
 }

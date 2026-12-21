@@ -79,14 +79,16 @@ public sealed partial class Checker {
     /// <summary>Writes where the running script stands.</summary>
     /// <remarks>
     /// A struct that was given a new value meanwhile, as in <c>cars[i] = Car()</c>, has another script or none, and this run writes over neither. It is known by
-    /// what <see cref="Marks"/> wrote, which no other value holds.
+    /// what <see cref="Marks"/> wrote, which no other value holds. So does a script of the module where some code starts the whole state over.
     /// </remarks>
-    Statement Set(ScriptSymbol script, Expr value) => script.Of is null ? new Store(Field(script), value)
+    Statement Set(ScriptSymbol script, Expr value) => script.Of is null
+        ? Restarts ? new Branch(new Comparison(Cmp.Eq, new Read(Member(Field(script), script.Type!, 0)), Constant(Ty.U64, ScriptSymbol.Runs)), new Statement[] { new Store(Field(script), value) }, Seq<Statement>.Empty)
+            : new Store(Field(script), value)
         : new Branch(new Comparison(Cmp.Eq, new MemoryRead(Ty.U64, Itself(script, 0)) { Viewed = true }, Constant(Ty.U64, ScriptSymbol.Runs)), new Statement[] { new MemoryWrite(script.Type!, Itself(script, 0), value) }, Seq<Statement>.Empty);
 
     static Expr Rested(ScriptSymbol script) => new Build(script.Type!, new[] { Constant(Ty.U64, 0), Worded(script.Places, script.Places.Worded(script.Places.Values[0], [])) });
-    /// <summary>Marks the script of a struct as this run's own, once it goes on. A script that only waits, or asks in vain, writes nothing.</summary>
-    IEnumerable<Statement> Marks(ScriptSymbol script) => script.Of is null ? [] : [new MemoryWrite(Ty.U64, Itself(script, 0), Constant(Ty.U64, ScriptSymbol.Runs))];
+    /// <summary>Marks a script that can be started over while it runs as this run's own, once it goes on. A script that only waits, or asks in vain, writes nothing.</summary>
+    IEnumerable<Statement> Marks(ScriptSymbol script) => script.Of is null ? Restarts ? [new Store(Member(Field(script), script.Type!, 0), Constant(Ty.U64, ScriptSymbol.Runs))] : [] : [new MemoryWrite(Ty.U64, Itself(script, 0), Constant(Ty.U64, ScriptSymbol.Runs))];
 
     /// <summary>Writes that a script no longer runs.</summary>
     Statement Rests(ScriptSymbol script) => Set(script, Rested(script));
@@ -222,7 +224,7 @@ public sealed partial class Checker {
             Doubt(s.Nodes[0]);
             Narrow(condition, true);
             if (!condition.Type.IsUnknown) {
-                goes.Add(new Branch(condition, Seq<Statement>.Empty, new Statement[] { new Leave(null) }) { Guessed = true });
+                goes.Add(new Branch(condition, Seq<Statement>.Empty, new Statement[] { new Leave(null) }) { Guessed = true, ChecksWait = true });
             }
         }
         if (until && !writes) goes.AddRange(Marks(script));
@@ -592,9 +594,9 @@ public sealed partial class Checker {
         return Quiet().Lying(at).Type is Ty.Record r && ScriptSymbol.Is(r) && scripts.TryGetValue(ScriptSymbol.NameOf(r), out var script) ? (script, at, stops) : null;
     }
 
-    void NotWritten(string name, Syntax at) => Error("N011", at.Span, new($"Cannot assign to script `{name}`") {
+    void NotWritten(string name, Syntax at, Edit? instead = null) => Error("N011", at.Span, new($"Cannot assign to script `{name}`") {
         Help = $"Start it with `{name}(...)`, or stop it with `{name}.stop()`.",
-    }, Stand(at.Span, ""));
+    }, instead ?? Stand(at.Span, ""));
 
     Expr NoValue(Syntax call, Syntax callee) => Bad("T022", call.Span, new($"`{callee.Text}(...)` starts or stops a script and gives no value") {
         Help = "Write it as a statement of its own, and ask `running` for the state of the script.",
@@ -808,7 +810,7 @@ public sealed partial class Checker {
             Error("T026", p.Nodes[^1].Span, new($"No array of the state holds a `{of}`, so script `{script.Name}` never runs") { Help = $"Declare a state field such as `all: [{of}; 4]`." }, Stand(p.Span, ""));
             return;
         }
-        script.Step = new FunctionSymbol(script.Name, script.Syntax) { Effect = Effect.Sim, Steps = true };
+        script.Step = new FunctionSymbol(script.Name, script.Syntax) { Effect = Effect.Sim, Script = script };
         script.Step.Parameters.Add(new Variable(script.Each!, type, VariableKind.Parameter, p.Token(TokenKind.Name)!.Value.Span, 0));
         script.Step.Parameters.Add(new Variable(Nth, Ty.U32, VariableKind.Parameter, default, 1));
         module.Functions.Add(script.Step);

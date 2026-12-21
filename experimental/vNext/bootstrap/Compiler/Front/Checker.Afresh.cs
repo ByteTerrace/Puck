@@ -32,14 +32,7 @@ public sealed partial class Checker {
             return (true, null);
         }
         flow.Wrote(SpotOf(place.At), place.Type);
-        var bytes = Bytes(place.Type);
-        Expr Zero(Ty type) => new Literal(type, new UInt128[type.Pir!.Lanes]) { Range = Range.Exactly(0) };
-        var looped = bytes > Unrolled ? bytes & ~15L : 0;
-        if (looped > 0) {
-            var counter = Counter();
-            code.Add(new Count(counter.Root, Constant(Ty.U32, 0), Constant(Ty.U32, looped / 16), looped / 16, new[] { new MemoryWrite(Ty.Words, new Advance(at, new Read(counter), 16), Zero(Ty.Words)) }));
-        }
-        code.AddRange(Words(looped, bytes, 16).Select(w => new MemoryWrite(w.Type, Past(at, w.At), Zero(w.Type))));
+        code.AddRange(Zeroed(at, Bytes(place.Type)));
         code.AddRange(writes(at));
         adds.Add(place.Type);
         removes.Add(place.Type);
@@ -50,6 +43,19 @@ public sealed partial class Checker {
             && (OpenNamed(callee) is (Ty.Record open, _, _) ? open.Name == r.Name && open.Home == r.Home : callee.Kind is SyntaxKind.Name or SyntaxKind.Select && Quiet().TypeCalled(callee) == type);
         // One value that fits an element, and is no view or list of them.
         bool One(Syntax s, Ty type) => s.Kind is not (SyntaxKind.List or SyntaxKind.Text) && Quiet() is var quiet && quiet.Fit(s, type) is { Type.IsUnknown: false } && !quiet.diagnostics.Any;
+    }
+
+    /// <summary>Clears <paramref name="bytes"/> bytes.</summary>
+    IEnumerable<Statement> Zeroed(Expr at, long bytes) {
+        static Expr Zero(Ty type) => new Literal(type, new UInt128[type.Pir!.Lanes]) { Range = Range.Exactly(0) };
+        var looped = bytes > Unrolled ? bytes & ~15L : 0;
+        if (looped > 0) {
+            var counter = Counter();
+            yield return new Count(counter.Root, Constant(Ty.U32, 0), Constant(Ty.U32, looped / 16), looped / 16, new[] { new MemoryWrite(Ty.Words, new Advance(at, new Read(counter), 16), Zero(Ty.Words)) });
+        }
+        foreach (var w in Words(looped, bytes, 16)) {
+            yield return new MemoryWrite(w.Type, Past(at, w.At), Zero(w.Type));
+        }
     }
 
     /// <summary>What writes the value <paramref name="s"/> into a place of <paramref name="type"/>, where <paramref name="first"/> takes what is worked out before anything is written. Null after a message.</summary>
@@ -90,7 +96,11 @@ public sealed partial class Checker {
             }, Stand(s.Span, $"{r}(null)"));
             return null;
         }
-        // What the line gives has to satisfy what the struct says, beside what begins. Start values alone do, or the struct were refused.
+        if (r.Failing(true) is { } wrong) {
+            Error("R021", s.Span, new($"The start values of `{r}` do not satisfy `{wrong.Said}`") { Help = "Give its members defaults that do." }, Stand(s.Span, $"{r}(null)"));
+            return null;
+        }
+        // What the line gives has to satisfy what the struct says, beside what begins.
         if (r.Facts.Count > 0 && ArgumentsOf(s).Count > 0) {
             Error("T047", s.Span, new($"`{r}` says facts of its members and holds an array, so its start value cannot be changed here") {
                 Help = $"Assign `{r with { Of = null }}()`, and the members after it.",

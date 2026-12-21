@@ -53,12 +53,15 @@ internal static partial class Why {
         public Origin(Function f) : this(f.Name, f.Results.Count, null, null) { }
     }
 
-    sealed class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick, Population? removed, Dictionary<Function, Origin> origins) {
+    sealed partial class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick, Population? removed, Dictionary<Function, Origin> origins) {
         public Cause? Removal { get; private set; }
         sealed class Frame(Source source, string name, string[] results, Function body) {
             public Function Body { get; } = body;
             public Site? Invoked { get; set; }
             public FunctionSymbol? Declared { get; init; }
+            public int? ScriptAt { get; set; }
+            public ScriptPlace? Script { get; set; }
+            public int? Seeking { get; set; }
             public Origin Origin { get; init; }
             public int Returns => Origin.Returns;
             public bool Adapter => Origin.Name is null;
@@ -141,7 +144,7 @@ internal static partial class Why {
             var site = At(i);
             return new($"{site}  {text}", [.. why.OfType<Cause>().Distinct()]) { Where = site };
         }
-        string Turn => loops.TryPeek(out var loop) ? $", iteration {loop.Turn}" : "";
+        string Turn => loops.TryPeek(out var loop) && frame.Script?.Counters.Contains(loop.Loop.Mark.At) != true ? $", iteration {loop.Turn}" : "";
         bool InArena(int at) => (uint)(at - CallRecords.Begins) < last.Length;
 
         static string Show(PType type, BigInteger[] values) {
@@ -177,7 +180,8 @@ internal static partial class Why {
             if (!InArena(at)) return from;
             var prior = last[offset];
             var when = prior != 0 ? $" from tick {prior}" : startTick != 0 ? $" in the save at tick {startTick}" : " at the start";
-            return new Cause($"{Name(world, offset, scalar: true)} was {Show(type, value)}" + when,
+            var name = Name(world, offset, scalar: true, out var kept);
+            return new Cause((kept ? $"{name} position and locals" : $"{name} was {Show(type, value)}") + when,
                 from is null ? [] : [from]) { Earlier = prior > 0 && prior < tick ? (prior, offset) : null };
         }
 
@@ -198,8 +202,10 @@ internal static partial class Why {
                     ? loop.Conditions.GetValueOrDefault(test) : null;
                 group.OnTrue = guard?.Held == true;
             }
-            var name = InArena(address) ? Name(world, address - CallRecords.Begins, type.Lanes == 1) + " " : "";
-            var label = $"{At(s)}  {name}= {Show(type, value)} (was {Show(type, old)}, tick {tick}{Turn})";
+            var kept = false;
+            var name = InArena(address) ? Name(world, address - CallRecords.Begins, type.Lanes == 1, out kept) + " " : "";
+            var label = kept ? $"{At(s)}  {name}position and locals (tick {tick}{Turn})"
+                : $"{At(s)}  {name}= {Show(type, value)} (was {Show(type, old)}, tick {tick}{Turn})";
             // In a reduction the carried value includes the preceding turn's guard. Show
             // the current one first so grouping keeps the test of the displayed increment.
             var stored = frame.Of(s.Stored);
@@ -267,19 +273,32 @@ internal static partial class Why {
                         frame = NewFrame(c.Callee);
                         frame.Invoked = site;
                         frame.Bind(current[c.Callee].Params, args);
+                        if (frame.Declared?.Script is { } script) {
+                            // The scheduler passes self, env, then the individual struct if there is one.
+                            Start(script, Address(c.Args[script.Of is null ? 0 : 2], 0) - CallRecords.Begins);
+                        }
                         break;
                     case If b:
                         scopes.Push(new(frame, guard));
                         var held = Get(b.Cond)[0] != 0;
                         var numbers = frame.Comparisons.GetValueOrDefault(b.Cond.Name, "");
-                        // The compiler tests its own flag after a conditional return, break or continue.
-                        // Follow the branch that set that flag without describing it as a second source test.
-                        if (b.Cond.Name.StartsWith("'here", StringComparison.Ordinal)) {
+                        // Re-entering the saved branch skips its original condition.
+                        // The successful dispatch to this wait precedes its actual until test.
+                        if (frame.Seeking is { } wait) {
+                            if (held && i.Mark.At == wait) frame.Seeking = null;
+                            guard = Join(frame.Of(b.Cond), guard);
+                            break;
+                        }
+                        // Follow internal flags without describing them as a second source test.
+                        if (b.Cond.Name.StartsWith("'here", StringComparison.Ordinal) || frame.Script?.Counters.Contains(i.Mark.At) == true) {
                             guard = Join(frame.Of(b.Cond), guard);
                             break;
                         }
                         guard = Note(i, $"{numbers}was {(held ? "true" : "false")}{Turn}", frame.Of(b.Cond), guard);
                         guard.Held = held;
+                        if (frame.ScriptAt is { } at && b.Cond.Name.StartsWith("'until", StringComparison.Ordinal)) {
+                            WaitTests[at] = guard;
+                        }
                         if (loops.TryPeek(out var turns)) {
                             if (!turns.Conditions.TryGetValue(b, out var branches)) turns.Conditions.Add(b, branches = new());
                             if (held) { branches.Yes++; branches.FirstYes ??= guard; }
@@ -363,10 +382,15 @@ internal static partial class Why {
                     frame.Values[s.Result.Name] = null;
                     break;
                 }
+                case Select s when s.Result.Name.StartsWith("'until", StringComparison.Ordinal):
+                    frame.Comparisons[s.Result.Name] = frame.Comparisons.GetValueOrDefault(s.Cond.Name, "");
+                    frame.Values[s.Result.Name] = frame.Of(s.Cond);
+                    break;
                 case Select s when s.Result.Name.StartsWith("'why'", StringComparison.Ordinal):
                     const string prefix = "'why'return'";
                     var member = s.Result.Name.StartsWith(prefix, StringComparison.Ordinal)
                         ? frame.Result(int.Parse(s.Result.Name[prefix.Length..].Split('.')[0], System.Globalization.CultureInfo.InvariantCulture)) : "";
+                    if (frame.ScriptAt is not null) member = s.Result.Name["'why'".Length..].Split('.')[0] + " = ";
                     frame.Values[s.Result.Name] = Note(i, $"{(member == "" ? "= " : member)}{Show(s.Result.Type, Get(s.Result))}", frame.Of(s.A), guard);
                     break;
                 case Select s:
