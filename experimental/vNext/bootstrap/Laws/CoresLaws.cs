@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Text;
 using Puck.Compiler;
 using Puck.Compiler.X64;
 using Puck.Formats;
@@ -295,8 +296,8 @@ public static unsafe class CoresLaws {
             var text = File.ReadAllText(file).ReplaceLineEndings("\n");
             if (Path.GetFileName(file) != "team.puck") return text;
             text = Once(text, "    let left = Faults.run(", "    if place > 0 and from / max(l.grain, 1) % 8 == 5 { Os.sleep_ms(milliseconds = 1) }\n    let left = Faults.run(");
-            // The process goes on, and the text of the fault stands where no place writes with eight cores.
-            text = Once(text, "if fault != null { Os.fault(text = fault) }", "if fault != null {\n    store(ptr, address(begun) + 56, fault)\n    return to\n  }");
+            // The process goes on, and the text of the fault stands in the line of a cell that uses four bytes of it.
+            text = Once(text, "if fault != null { Os.fault(text = fault) }", "if fault != null {\n    store(ptr, address(inside) + 56, fault)\n    return to\n  }");
             return planted is var (from, to) ? Once(text, from, to) : text;
         }
         static string Once(string text, string from, string to) {
@@ -315,6 +316,7 @@ public static unsafe class CoresLaws {
         var stub = Stub();
         if (Wrong(stub, 1, 400) is { } wrong) throw new LawFailure(wrong);
         Assert.True(Ended(stub), "a loop on several cores returned before all of its ranges had ended");
+        Named(stub);
         // Plants: the loop returns when its ranges are claimed, and the first step that leaves wins and not the least.
         Assert.True(!Ended(Stub(("add(u32, address(inside), 0) != 0 unbounded", "add(u32, address(inside), 0) == 77 unbounded"))), "a loop that does not wait for the ranges of its helpers was not noticed");
         Assert.True(Wrong(Stub(("while event < was unbounded", "while was == nothing unbounded")), 1, 4000) is not null, "a loop that takes the first step to leave and not the least was not noticed");
@@ -369,6 +371,61 @@ public static unsafe class CoresLaws {
         return true;
     }
 
+    /// <summary>
+    /// Holds a fault to its own text. In the first loop a helper faults at step 1, and step 0 leaves after it, so nobody hears of that fault. In the second the caller faults at step 1, and the
+    /// helper, which slept, has run nothing since.
+    /// </summary>
+    static void Named(Func<Native> stub) {
+        static string Body(string name, int turns, string result) => $$"""
+            fn @{{name}}(%to: ptr, %from: u32, %end: u32, %place: u32) -> (u32) effect sim {
+              %zero = const u32 0
+              %one = const u32 1
+              %many = const u32 {{turns}}
+              %mine = index %to, %from, 4
+              %who = add.wrap %place, %one
+              store %who, %mine + 0
+              %least = eq %from, %zero
+              %turns = select %least, %many, %one
+              %rest, %taken = loop bound {{turns}} ends carry(%n: u32 = %turns, %x: u32 = %one) -> (u32, u32) {
+                %y = mul.wrap %x, %many
+                %z = xor %y, %n
+                %m = sub.wrap %n, %one
+                %on = ne %m, %zero
+                next %m, %z while %on
+              }
+              store %taken, %to + 800
+              %bad = eq %from, %one
+              %text = address @{{name}}_text
+              if %bad {
+                fault %text
+                yield
+              }
+              %left = select %least, {{result}}, %end
+              return %left
+            }
+            """;
+        static string Text(string name) => $"table @{name}_text u8 [{string.Join(", ", Encoding.UTF8.GetBytes(name))}, 0]";
+        var steps = Native.Load($"module named\n{Text("hidden")}\n{Text("shown")}\n{Body("hidden", 200000, "%from")}\n{Body("shown", 1, "%end")}\n", ["hidden", "shown"]);
+        kept.Add(steps);
+        var team = Team(stub, 2);
+        for (var (run, met) = (0, 0); met < 20; run++) {
+            Assert.True(run < 2000, "a helper did not fault before the caller in 2000 runs");
+            var to = Marshal.AllocHGlobal(1600);
+            (uint Place, uint Left, string Fault) Ran(string name) {
+                new Span<byte>((void*)to, 1600).Clear();
+                *(nint*)(team.Cell("inside") + 56) = 0;
+                var left = (uint)Enter.Puck(Entry(team), to, 0, 8, 1, steps.Body(name));
+                return (((uint*)to)[1], left, *(nint*)(team.Cell("inside") + 56) is not 0 and var text ? Marshal.PtrToStringUTF8(text)! : "");
+            }
+            var hidden = Ran("hidden");
+            Assert.Equal((0u, ""), (hidden.Left, hidden.Fault), "a loop that step 0 leaves, with a fault after it");
+            Thread.Sleep(1);
+            var shown = Ran("shown");
+            Assert.True(shown.Fault == "shown", $"a fault in `shown` says `{shown.Fault}`");
+            if (hidden.Place == 2 && shown.Place == 1) met++;
+        }
+    }
+
     static nint Entry(Native team) {
         fixed (byte* signature = Abi.Split.Hash.Bytes) return (nint)team.Puck("entry_point", (nint)signature, 32);
     }
@@ -411,9 +468,9 @@ public static unsafe class CoresLaws {
                         }
                         // One core runs a loop as written, and a fault in it ends the process.
                         if (cores == 1 && results is null) continue;
-                        *(nint*)(team.Cell("begun") + 56) = 0;
+                        *(nint*)(team.Cell("inside") + 56) = 0;
                         var got = code.Call(name, [.. takes.Select((p, k) => p.Type == PType.Ptr ? at + (nint)numbers[k] : numbers[k])]);
-                        var fault = *(nint*)(team.Cell("begun") + 56) is not 0 and var text ? Marshal.PtrToStringUTF8(text)! : "";
+                        var fault = *(nint*)(team.Cell("inside") + 56) is not 0 and var text ? Marshal.PtrToStringUTF8(text)! : "";
                         var said = fault != faults ? $"the fault `{fault}` and not `{faults}`" : results is [[var one]] && (ulong)one != (ulong)got ? $"returned {(ulong)got} and not {one}" : "";
                         var now = new Span<byte>((void*)at, 1600);
                         // Nobody reads what a world wrote before a fault ended it.
