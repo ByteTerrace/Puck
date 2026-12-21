@@ -2,7 +2,7 @@
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # A tuple with × is counted exactly; one with ~ is drawn from the other calls and stands for that many of them. ask and loop
 # lines say how often a question of the function's own code held and was asked, and how a loop turned, in the run itself.
-world cells, code 9d9008a96daed0b9b36a98830ae34751ac41cfb4459f93abe983bae5f428f948
+world cells, code 1fd5da79c6ae7e836e08a5d890bb42bcbd06322f252e3d39febeced33fc61051
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Bits.spread2 512.00 a tick, 307200 calls (x)
