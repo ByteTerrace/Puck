@@ -697,6 +697,9 @@ public sealed partial class Checker {
             }
             return Elsewhere(s, callee, member, import, left.Text, null, want);
         }
+        if (Peopled(s, callee, name) is { } done) {
+            return done;
+        }
         var host = Bind(left, null);
         if (host.Type is Ty.Owner owner) {
             return doors.To(owner.Module) is { } asked ? Elsewhere(s, callee, member, asked, owner.Module, host, want) : UnknownValue;

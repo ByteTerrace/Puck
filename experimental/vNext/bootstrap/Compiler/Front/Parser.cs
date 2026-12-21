@@ -1023,6 +1023,8 @@ public sealed class Parser {
                 Close(m, SyntaxKind.ViewType);
             } else {
                 Expect(TokenKind.Semicolon, ";");
+                // `..=N` says how many members a population has at most.
+                if (Kind is TokenKind.Range or TokenKind.Inclusive) Take();
                 Expression();
                 Expect(TokenKind.CloseBracket, "]");
                 Close(m, SyntaxKind.ArrayType);

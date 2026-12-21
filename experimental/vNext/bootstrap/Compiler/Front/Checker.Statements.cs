@@ -1801,6 +1801,9 @@ public sealed partial class Checker {
             return at.Type.IsUnknown || value.Type.IsUnknown ? null : new MemoryWrite(type!, at, value);
         }
         alone = call.Span;
+        if (call.Nodes[0] is { Kind: SyntaxKind.Select, Nodes.Count: > 0 } to && to.Token(TokenKind.Name) is { } named && Peopled(call, to, to.TextOf(named)) is { } done) {
+            return done is Sequence { First: var steps } ? new Do(new Sequence(steps, Constant(Ty.U32, 0))) : null;
+        }
         var bound = Bind(call, null);
         if (bound is Invoke { Type: var answer } && answer != Ty.None) {
             if (answer == current.Result && current.Syntax.Child(SyntaxKind.Block)?.Nodes is [.., var end] && end == s) {
