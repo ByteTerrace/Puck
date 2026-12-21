@@ -283,7 +283,7 @@ bit for bit, whatever the number of cores.
 - A loop with `return` or `break` runs so if nothing reads afterwards what the steps after that one may have written: they write into a
   `stack` buffer, which is copied after the loop.
 - **Long enough** means 40 µs or more on one core of the Steam Deck, at the usual price, for the most steps that the loop allows, and a limit of at most 2^20 steps
-  ([Splitting](../bootstrap/Compiler/Products/Splitting.cs)). A range is about 5 µs of that. A loop that turns out to have no more than two ranges, or whose
+  ([Splitting](../bootstrap/Compiler/Products/Splitting.cs)). A range is about 5 µs of that, and at least a 64th of the steps. A loop that turns out to have no more than two ranges, or whose
   buffers overlap after all, runs as written.
 - A plan is admitted by what its tick takes on one core. `puckc prices` prints a world with such loops on four cores too.
 
