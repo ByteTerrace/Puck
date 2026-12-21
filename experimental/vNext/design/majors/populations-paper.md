@@ -11,8 +11,8 @@ What is closest is a state array of structs, `bugs: [Patrol; 6]`.
 | Parse the type | `Front/Parser.cs:1028` closes an `ArrayType` |
 | Resolve it | `Front/Checker.cs:1303` `Stored` makes `Ty.Array`; `:1902` `Field` declares the field with its default |
 | Lay it out | `Front/Types.cs` `ToLayout`; `Checker.cs:2009` `Layout` makes the `LayoutDescriptor` that names the plan |
-| Read a field | `Checker.Expressions.cs:857` gives `StateAddress`, `:1313` `Indexed` proves the index and advances, `:892` `Remembered` makes a `MemoryRead` |
-| Point into it | `&bugs[i]` is a `Ty.Ref`; `HeldPlaces.cs` ends a reference into an enum's payload when the enum is written |
+| Read a field | `Checker.Expressions.cs:857` `StateAddress`, `:1313` `Indexed` proves the index, `:892` `Remembered` makes a `MemoryRead` |
+| Point into it | `&bugs[i]` is a `Ty.Ref`; `HeldPlaces.cs` ends one into an enum's payload when the enum is written |
 | Loop | `Parser.cs:1376` `Counted`, `Checker.Statements.cs:1459` `For` makes a `Count` |
 | Lower | `Lowering.cs:825` the address, `:834` the read, `:489` the write |
 | Other modules | `Products/Interface.cs:162` |
@@ -23,16 +23,16 @@ What is closest is a state array of structs, `bugs: [Patrol; 6]`.
 ## 2. What an author writes
 
 - `flock: [Sheep; ..=8]` in `state`: at most 8 sheep, none at first.
-- `flock.Id` is the type of a member's name. It starts as nobody's name. Two can be compared.
+- `flock.Id` is the type of a member's name, at first nobody's.
 - `flock.add(sheep)` gives `flock.Id?`, `none` when it is full.
 - `flock.remove(id)` says whether there was one.
 - `flock[id]` is a place that may not be there, like an optional: `let s = flock[id] else { ... }`, or `if let s = &flock[id] { ... }` to change it.
 - `for (id, s) in &flock { ... }` goes over those that live. Without `&` it only reads. `for s in flock` leaves the name out.
 - `flock.count` is how many live.
 
-Everything hangs on the population's name, so no new word can clash with an author's own `add` or `remove`.
+All of it hangs on the population's name, so no word clashes with an author's own `add`.
 
-**Meadow**, which finds the free place by hand today. `enter`, `begin` and `tick` take 38 lines now, and 27 so:
+**Meadow**, which finds the free place by hand today. `enter`, `begin` and `tick` take 33 lines now, and 24 so:
 
 ```puck
 state {
@@ -79,7 +79,7 @@ for (id, ball) in &balls {
 if balls.count == 0 { drain() }
 ```
 
-**Missiles that follow a target**, which nobody writes by hand twice:
+**Missiles that follow a target:**
 
 ```puck
 struct Missile { at: fixed64x2 by: fixed64x2 target: foes.Id }
@@ -112,18 +112,16 @@ The checker expands all of it. No new expression and no new statement.
 - `Ty.Population(T, N)` is a struct in memory: `[u64; W]`, `[u32; N]`, `[T; N]`. These are the offsets of `Measure.Pool`, so `InMemory` gives the struct and
   `ToLayout` a `PoolType`. The interpreter, lowering, trials and planting need nothing.
 - `flock.Id` is a struct of two `u32`, slot and generation, with `HandleType` as its layout.
-- `flock[id]`: slot below N, its bit set, its generation the same. Then the slot's range is proved by the branch and not trusted from a save. The place is a
-  `MemoryRead`, and a reference is a `HeldPlace` whose owner is the population instead of an enum.
-- `add`: a `Count` over words, then over the bits of the first with room; bit, generation, whole member. `remove`: bit, zero bytes.
+- `flock[id]`: slot below N, its bit set, its generation the same. So the branch proves the slot's range, and no save is trusted. A reference is a `HeldPlace`
+  whose owner is the population instead of an enum.
+- `add`: a `Count` over words for the first with room; bit, generation, whole member. `remove`: bit, zero bytes.
 - The loop: one `Count` of N turns, so `break` and `continue` mean what they say. Each turn takes the next bit of a copy of the occupancy, made before the loop, and
-  asks whether it still lives. What is added while going is not visited, whatever slot it gets. Only a body that both removes and adds, itself or by a call that gets
-  `&State`, also copies the generations, since a slot may change hands under it.
+  asks whether it still lives. Only a body that may both remove and add also copies the generations, since a slot may change hands under it.
 
 ## 4. Files
 
-`Types.cs` (mine): the two types. `Parser.cs`, `Formatter.cs`: `..=N` as an array's length, `(id, m) in`. `Checker.Populations.cs`, new: all of the expansion.
-`Checker.cs` `Stored`; `.Expressions` select and index; `.Statements` `For`; `Bound.cs` `HeldPlace.Of` becomes a `Ty`; `HeldPlaces.cs` follows; `Checker.Kept.cs:407` spells
-the types. `Interface.cs`: two kinds beside 5. `Symbols.cs`, `Rename.cs`: names inside `flock.Id`. `src/node/layouts.puck`: both kinds. `Explain.Codes.cs`, `spec/lang.md`.
+`Types.cs` (mine): the two types. `Parser.cs`, `Formatter.cs`: `..=N` as a length, `(id, m) in`. `Checker.Populations.cs`, new: the expansion. Calls to it from
+`Checker.cs` `Stored`, `.Expressions` select and index, `.Statements` `For`. `Bound.cs` and `HeldPlaces.cs`: a held place's owner is any type. `Checker.Kept.cs:407`. `Interface.cs`: two kinds beside 5. `Symbols.cs`, `Rename.cs`: names inside `flock.Id`. `src/node/layouts.puck`: both kinds. `Explain.Codes.cs`, `spec/lang.md`.
 
 ## 5. How it can be wrong
 
@@ -137,13 +135,10 @@ each state to `StateHash`. It catches these plants:
 ## 6. What the page has wrong, and what I would decide otherwise
 
 - `..256` leaves 256 out everywhere else in the language. So `..=256`, and `..256` is refused with that fix.
-- The ground is laid in `Formats`, but not in the node: its layout reader and its walk over a block need both kinds. So its image changes, and the save law must run.
-- "Images of node do not change" cannot hold for this part, then. Those of std and of worlds without a population will.
-- Say what a loop does with a member that is added meanwhile. Slot order would visit it or not by luck, so: never.
-- Shaders see a slot by its number, as `shown(flock[slot])` that may be `none`: a pass draws N instances and the vertex stage drops the empty ones. A tight list costs a
-  copy per frame. I would leave that to part 8.
+- The ground is laid in `Formats`, but not in the node: its layout reader and its walk over a block need both kinds. So the node's image changes, against the README;
+  those of std and of worlds without a population do not.
+- A loop never visits a member that is added meanwhile. By slot order alone it would be luck.
+- A pass draws N instances and reads `shown(flock[slot])`, which may be `none`. A tight list costs a copy per frame; I would leave that to part 8.
 - Not in the first hour: a population as a parameter, as a local, or inside a member. Functions take `&State`. `every` over a population waits for the first of these.
-- A body that crosses to another world goes as a plain value without names, as the sheep do. What it would need: the receiver's `flock.Id` in the answer, and a rule for
-  names of what stayed behind (`none`).
-- To part 2: a script's frame lies in the same block, so it may keep `flock.Id`. To part 5: a loop over a population works on slots under a mask. To part 3: a fact on `Id`
-  must not outlive `remove`.
+- A body that crosses to another world goes as a value whose names are `none`. It would need the receiver's `flock.Id` in the answer.
+- To part 2: a script may keep `flock.Id`. To part 3: a fact on it must not outlive `remove`. To part 5: these loops work on slots under a mask.
