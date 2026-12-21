@@ -1,0 +1,6 @@
+module Dice
+random luck
+state { total: u32 = 0 }
+tick {
+  total = wrap(next_random(luck) + random_at(luck, 7))
+}

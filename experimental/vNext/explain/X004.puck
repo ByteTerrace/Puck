@@ -1,0 +1,3 @@
+module Twice
+fn twice(x: i32 in -100..=100) -> i32 { return x * 2 }
+example { twice(x = 2) == 5 }

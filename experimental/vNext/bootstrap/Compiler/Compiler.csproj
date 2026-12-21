@@ -26,6 +26,7 @@
     <ItemGroup>
         <!-- The lexer, parser and formatter in Puck as the compiler before this one made them; `puckc seed` renews the file. -->
         <EmbeddedResource Include="../../src/compiler/seed/front.pir" LogicalName="front.pir" />
+        <EmbeddedResource Include="../../explain/*" LogicalName="explain/%(Filename)%(Extension)" />
     </ItemGroup>
 
     <ItemGroup>

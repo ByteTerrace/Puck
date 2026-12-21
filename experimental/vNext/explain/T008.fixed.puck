@@ -1,0 +1,2 @@
+module Hold
+state { at: u64 = 0 }

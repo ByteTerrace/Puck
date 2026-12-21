@@ -1,0 +1,3 @@
+module Lift
+struct Lever { held: u16 }
+input lever: Lever

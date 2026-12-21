@@ -1,0 +1,2 @@
+module Glow
+state { level: fixed64 = 0 }

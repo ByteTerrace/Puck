@@ -1,0 +1,7 @@
+module Bell
+state { on: bool = false }
+fn ring(own: &State) {
+  own.on = true
+  wait 2
+  own.on = false
+}

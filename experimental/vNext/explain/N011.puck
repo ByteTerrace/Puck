@@ -1,0 +1,6 @@
+module Count
+fn f() -> u32 {
+  let n: u32 = 1
+  n = 2
+  return n
+}

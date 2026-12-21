@@ -1,0 +1,2 @@
+module Step
+const stride: fixed64 = 0.01f

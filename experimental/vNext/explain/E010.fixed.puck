@@ -1,0 +1,5 @@
+interface Clock {
+  fn now(at: ptr) -> u64
+}
+raw module Fake implements Clock
+export fn now(at: ptr) -> u64 { return load(u64, at) }

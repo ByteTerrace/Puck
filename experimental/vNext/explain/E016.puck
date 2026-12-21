@@ -1,0 +1,7 @@
+module Bell
+state { rings: u32 = 0 }
+script ring() {
+  rings = sat(rings + 1)
+  wait 2
+  ring()
+}

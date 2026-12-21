@@ -1,0 +1,183 @@
+A001 A variable is read on a path where nothing has been assigned to it yet.
+A002 A `migrate` block assigns each state field without arrays at most once, and names only fields that exist.
+A003 A state field, flag, or array element needs a default value when no default can be inferred.
+A004 A default must be a value the type can take: zero or a list of elements for an array, and a constant elsewhere.
+A005 `break` and `continue` are allowed only inside a loop.
+A006 A statement after `return`, `break` or `continue` on every path can never run.
+A007 A function with a return type must return a value on every path, and a graphics stage must return its output.
+A008 A binding requires a type or an initial value.
+A010 A `match` statement must cover every variant of its enum.
+A011 The `else` block of a fallible binding must exit on every path with `return`, `break`, or `continue`.
+A012 A `match` statement must list every variant without an `else` arm so new variants surface every match site.
+A013 A local that a script reads after a `wait` is saved until then, so it declares its type, as a state field does.
+D001 A `///` comment documents only a module, an export, an interface or a member; anywhere else, write `//`.
+D002 A name in backticks in a `///` comment resolves to a declaration in scope, an import or the language.
+D003 A code name in a `///` comment is written in backticks.
+E001 Floating-point numbers stay out of simulation, `property` and `example`; they belong to shaders, and a shader built-in to a pass.
+E002 Simulation (`tick`, `begin` and `migrate`) runs no node code: no raw memory, host or foreign calls.
+E003 A shader runs only what the GPU subset allows: shader arithmetic, small tables and no node code.
+E004 A function that calls itself, directly or through others, states how deep: `depth N`, or a formula that each call is proved to make smaller.
+E005 Shaders read state only through `shown`, and random draws (`next` or `draw`) are allowed only in `begin` and `tick`.
+E006 `corner` returns a triangle's vertices inside a vertex shader and is disallowed elsewhere.
+E007 `shown` reads a state field, a member or a proved index of one, or the difference of two fixed-point fields, as the frame saw it.
+E008 A foreign callback, a function with a body under `foreign`, takes a fixed convention such as `win64` or `sysv`, never `c`.
+E009 Fixed calling conventions and `host.sym` reach the operating system, so they need an entry point, a native library or a platform implementation.
+E010 A module that implements an interface keeps each function within the effects the interface allows: a `pure` function runs no node code.
+E011 A view of a stack buffer cannot outlive the function that made it.
+E012 Raw memory, addresses and foreign calls belong to `raw` modules.
+E013 `discard` skips a pixel and is allowed only inside a `fragment` stage.
+E014 While a reference into an optional payload is held, nothing writes the place it came from.
+E015 Only a script can wait. A function, `begin` and `tick` end within the tick in which they began.
+E016 A script that starts or stops itself would lose that at its next `wait`, so it is refused, also through a function. The script of a population's member can start itself for another member.
+E017 The limits of a recursive function are a depth in `1..=65536` and a `bound` on all calls, which can be left out where the depth allows at most 4294967295. Functions that call each other state the same.
+F001 A name after `from` is an earlier name of this one, so no other field, variant or instance may still use it.
+F002 A retired name stays reserved, so it cannot name anything that is still in use.
+F003 A state field's name is at most 64 characters, as its layout records it.
+F004 A `migrate` block that has no earlier state to read, or has already run, does nothing.
+F005 A `migrate` block reads one earlier layout, so the worlds it migrates run one layout of its module.
+L001 A character that the language does not use stands outside a string or comment.
+L002 A numeric suffix must name a full numeric type (such as `0.5fixed64`), and character literals take no suffix.
+L003 A string, character literal, or multiline string must be closed before its boundary.
+L004 A string escape is one of `\n`, `\r`, `\t`, `\0`, `\"`, `\\` or a Unicode scalar such as `\u{1F41F}`.
+L005 A direction mark could make the source read differently from how it compiles, so it is written as an escape.
+L006 Each line of a multiline string starts with at least as many spaces as the line that closes it.
+L007 Source is UTF-8, so it holds no lone UTF-16 surrogate and no invalid byte.
+L008 A quote that cannot end the text it stands in needs no escape.
+L009 A single-quoted character literal must be one ASCII character; put other text in double quotes.
+L010 A single-quoted character literal must contain exactly one character.
+L011 Control characters in a character literal must use an escape sequence such as `\t`.
+N001 A name is not declared here, imported or built in.
+N002.import An owner input already imports its module. Remove the extra `import`.
+N002.name Choose a distinct name for each field or declaration in a scope.
+N002.parameter Each parameter needs its own name.
+N002.reserved Choose a function name other than `tick` or `migrate`.
+N002.arm Give each variant one match arm.
+N003 A module has at most one of each block: `state`, `begin`, `tick`, `migrate`, and one of each setting in a world.
+N004 An imported module is not among the sources given or the standard modules.
+N005 A calling convention or pass kind is one the language knows, and `foreign puck` names no library.
+N006 A type, constant or enum value is defined in terms of itself.
+N007 `old` reads previous state and is allowed only inside a `migrate` block with a field name.
+N008 Only a function can be called: not a constant, a type or a variable.
+N009 A function reads state and inputs only through its parameters; `tick`, `begin` and passes read them directly.
+N010 A type, module or `host` has no member, variant or function by that name.
+N011 A `let`, a parameter or a read-only view `[T]` is not written; write through `var`, `&` or `&[T]`.
+N012 A graphics pass has a `vertex`, a `fragment` and a `draw`.
+N013 Imports form no cycle, and a module never imports itself.
+N014 A module that implements an interface exports exactly the interface's functions, in its order.
+N015 A module implements an interface that is declared among the sources.
+R001 An integer or `unit64` result cannot be proved to fit its type.
+R002 A divisor may be zero.
+R003 A signed division may divide the minimum value by `-1`, whose quotient overflows.
+R004 A shift count may fall outside `0` to one less than the width of the type.
+R005 An index into a fixed array may fall outside it.
+R006 The lower bound of `clamp` may exceed its upper bound.
+R007 Rounding a fixed-point or floating-point value may exceed the target integer type.
+R008 A stack buffer, array, view, struct or stack frame is larger than its limit.
+R009 A loop may exceed its `bound`, or a counted loop without one may take more than 4,294,967,295 iterations.
+R011 A view index, slice end or byte range of `load` or `store` may fall outside the view.
+R012 A slice may start after it ends.
+R013 A function taking or returning `u64x4` must be inlined into callers, so it must stay small and allocate no stack buffer.
+R014 The argument to `sqrt` may be negative.
+R015 A value may fall outside a declared range `in a..b`, or a range holds no values.
+R016 An exact fixed-point formula needs more than 256 bits, or a decimal has more than nine digits after the point.
+R017 Exact `==` or `!=` with a rounded fixed-point value may compare values between raw steps; round the formula once with a typed `let`.
+R018 `clamp` with one argument clamps to its destination's range, so it needs a destination with one.
+R019 Two draws from the same random source at the same index produce identical words; keep draw indices distinct.
+R020 A call must satisfy what the function's `where` asks, and a `return` what it says of `result`.
+R021 What a struct's `where` says holds in every value of it: prove it where one is made and at each write to a member.
+S001 The parser expected one token and found another.
+S002 A token stands where the grammar has no place for it.
+S003 A keyword cannot name a declaration.
+S004 A declaration or statement is not one the language has here, or stands outside a module.
+S005 A `while` loop states its `bound N`; only node code may write `unbounded`.
+S006 Types, expressions and statements nest at most 200 levels deep.
+S007 Logic is written `and`, `or` and `not`.
+S008 Comparisons do not chain; join them with `and`.
+S009 A source file holds at most 1048576 UTF-16 code units.
+S010 Where two readings are possible, such as `a or b and c`, parentheses say which is meant.
+T001 A value does not match the expected type and no implicit conversion applies.
+T002 A literal or constant lies outside the range of its type.
+T003 An integer type takes a whole number, not a fraction.
+T004 A vector or tuple has the number of lanes or parts that its place expects.
+T005 `fixed32` is for storage: convert it to `fixed64` to compute with it.
+T006 An operator or built-in that computes with numbers was given something else.
+T007 This type has no order, or its values compare only inside `all` or `any`, as vectors do.
+T008 State is saved and moved between machines, so it holds no address or view.
+T009 An input is a seat record, an owner module or a number, `bool` or enum, and only the last kind takes a default.
+T010 A struct has a member, an enum a variant and a flag set a flag; an enum has at most 256 variants.
+T011.stack Bind the writable view from `stack` with an untyped `let`.
+T011.struct A struct that holds an array is made where it lies, and never returned.
+T011.list Declare a constant table at module level.
+T011.vector Use parentheses for a vector.
+T011.table Read a table element by index.
+T011.result Return one element or fill a caller’s buffer.
+T011.copy Read array elements in place.
+T012 A foreign call passes only scalar ABI types, and a `foreign puck` function is not variadic.
+T014 A type name is undeclared or cannot be used as a type here.
+T015 A constant is a number, a vector, `bool`, an enum, a struct of them or a table of them.
+T016 A table or array value has as many elements as its type, written in brackets.
+T017 Values crossing module boundaries or `entry` must have fixed layouts: no view inside a returned struct, and `entry` takes one `ptr` and returns `u32`.
+T018.missing Supply each missing argument in declaration order.
+T018.extra Remove extra arguments.
+T018.clamp Use `clamp` with a bounded destination or give both limits.
+T019 `sat` takes one integer operation, `wrap` an integer or `unit64` operation, and `abs` a signed value.
+T020 Only arrays, views and vectors are indexed or sliced.
+T021 A struct value names every member without a default, and a world binds each input once.
+T022 An expression with no value cannot be used where a value is required.
+T024 Atomic operations work on `u32` and `u64`, or an enum or flag set backed by either; `add` only on the integers.
+T025 Each function in an interface implementation must match the interface's parameters and return type.
+T026 A reference `&T` is to a struct, an array or a view, and is passed, never stored where it could outlive what it names.
+T027 An enum or flag set is backed by an integer type that can hold its numbers.
+T028 Each variant or flag has its own number, and an enum without a backing type numbers nothing itself.
+T029 What a module exports uses only types that it also exports.
+T030 `match` takes an enum, and each arm names one of its variants.
+T031 `load` and `store` move numbers, vectors and structs of them; a `bool`, a view, or a struct holding one has no raw byte form.
+T032 An optional value `T?` can be `none`, so it must be unwrapped before use; and `else` follows only what can fail.
+T033.names Name each unnamed argument.
+T033.order Pass named arguments in declaration order.
+T033.unknown Use the declared parameter name.
+T033.positional Omit argument names for a `positional fn`.
+T033.member Initialize struct members in declaration order.
+T034 A `u64x4` operation runs as four lanes or two halves only where each step can be split that way.
+T035 A range bound applies to integers and fixed-point numbers, and a bound named after a parameter shares its type.
+T036 `&state` passes a tick's own state to a function, so the module has a `state` block and the call stands alone.
+T037 Write `.name` when the enum type is known; qualify with the enum name only when it cannot be inferred.
+T038 An enum without a backing type has no numbers to convert to or from.
+T039 The type of a decimal, vector, binding or operand cannot be inferred from where it stands; give it one.
+T040 A `where` clause names a known family or lane count for each type parameter, and a `raw` module exports no generic function.
+T041 No choice of a generic type or lane count fits every argument and the result together.
+T042 A module draws from a source either by count, with `next`, or by index, with `draw`; a timeless source only by index.
+T043 `==` and `!=` compare whole vectors by themselves, so `all` around `==` and `any` around `!=` say nothing more.
+T044 A block handed to a function ends at its end: it cannot return from the function around it, nor leave the one that runs it.
+T045 Behaviour of type `fn(...)` exists while compiling: a function calls it or hands it on, and no variable, member, result or array holds it.
+T046 A parameter of type `fn(...)` is given a block with a name for each of its parameters, or the name of a function or behaviour that takes and gives the same.
+T047 A `where` that says facts compares sums of names and numbers; `where T in ...` limits a type.
+T048 A population `[T; ..=N]` lies in the state, by itself or in a struct, and a member is reached by its name, which may lead to nobody.
+T049 Code that leaves a type open with `where T in any` can move a `T`, keep it, hand it on and compare it with `==`. It knows no member, no order and no size.
+W001 A world or node states its tick rate with `rate`.
+W002 A tick rate must be a positive integer dividing 50,400.
+W003 Each input binds to a seat or instance of this world, and each seat is bound to something.
+W004 An instance binds its module's inputs by their names.
+W005 An instance binds every input of its module that has no default.
+W006 A world states its `cpu` and `gpu` budget, and a node a size for each of its pools.
+W007 A budget names known items with sizes in `B`, `KiB`, `MiB` or `GiB`.
+W008 A world's modules reach the host through the node, so none of them imports native code.
+W009 A node names its platform with `os windows` or `os linux`.
+W010 A node starts at an `entry` instance whose module exports `run`.
+W011 A node states how many worlds it holds and how many retiring plans it keeps, each from 1 to 65536.
+W012 A world that calls an interface instantiates exactly one module that implements it.
+W013 A world runs no `raw` module, and a node entry runs only the raw modules it allows.
+W014 An owner input binds an earlier instance of the module it names, never the instance itself or a later one.
+X001.order Put `property` and `example` in any order before `workload`.
+X001.owner Tests follow a function, `tick` or `begin`.
+X001.property Call `property(...)` after its `property` block.
+X001.line Use one assertion per line or combine conditions with `and`.
+X001.statement Use a condition, assignment, void call, `let` or `for` in a test.
+X002 Examples, `property` and `workload` run only simulation code: no host, raw, foreign or cell access.
+X003 `property` draws numbers, vectors, booleans, enums, structs of them and read-only views of all these; build other values inside it.
+X004 An `property` or `example` block found a case that does not hold.
+X005 `stack(State)` in an example runs `begin` only when it reads no owner; give the owner's state and call `begin` yourself.
+X007 `workload` draws integers, fixed-point numbers, booleans and their vectors; build other values from them.
+X008 A `workload` block ends by calling the function it follows.
+X009 A function with more than one `workload` block names each one.
+X010 A `workload` block that rejects more than half its draws represents too few calls to estimate timing.

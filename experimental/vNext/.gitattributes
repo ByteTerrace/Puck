@@ -4,3 +4,4 @@
 *.pir text eol=lf
 *.puck text eol=lf
 spec/vectors/** text eol=lf
+explain/*.txt text eol=lf

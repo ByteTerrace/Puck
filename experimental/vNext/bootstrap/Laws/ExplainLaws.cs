@@ -75,6 +75,11 @@ public static class ExplainLaws {
             }
             if (accepted.Codes.Any()) wrong.Add($"{e.Code}: fixed example must pass; `puckc {accepted.Verb}` reported\n{accepted}");
         }
+        // Each file of explain/ is a program of an entry, or the list of what each code means: one that no entry names is not shown.
+        var meant = Explain.All.SelectMany(e => new[] { $"{e.Key}.puck", $"{e.Key}.fixed.puck" }.Concat(e.Earlier.Select((_, i) => $"{e.Key}.before{(i == 0 ? "" : $"-{i + 1}")}.puck"))).Append("says.txt").ToHashSet();
+        meant.ExceptWith(["L007.puck", "L007.fixed.puck"]);
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(Paths.Root, "explain")).Select(Path.GetFileName).Where(n => !meant.Remove(n!))) wrong.Add($"explain/{file} belongs to no entry of explain/says.txt");
+        foreach (var absent in meant) wrong.Add($"explain/{absent} is missing, and puckc was built without it");
         Assert.True(wrong.Count == 0, $"{wrong.Count} faults in {Explain.All.Count} entries for {named.Count} codes:\n{string.Join("\n\n", wrong)}");
         Console.WriteLine($"front/explained: {named.Count} codes checked (refused and fixed examples)");
     }

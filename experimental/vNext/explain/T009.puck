@@ -1,0 +1,2 @@
+module Lift
+input lever: [u8; 3]

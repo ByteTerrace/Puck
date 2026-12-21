@@ -1,0 +1,5 @@
+raw module Scratch
+export fn f(into: [u8; 64]) -> u64 {
+  let buffer = stack([u8; 64])
+  return length(buffer[0..8])
+}

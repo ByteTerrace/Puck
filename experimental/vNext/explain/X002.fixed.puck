@@ -1,0 +1,5 @@
+raw module Far
+cell box
+fn far() -> ptr { return address(box) }
+fn near(n: u32 in 0..10) -> u32 { return n + 1 }
+example { near(n = 1) == 2 }

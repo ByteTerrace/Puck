@@ -1,0 +1,2 @@
+raw module Lock
+export fn swap(p: ptr) -> i32 { return atomic_exchange(i32, p, 7) }
