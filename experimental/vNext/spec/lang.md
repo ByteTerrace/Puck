@@ -769,6 +769,8 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 | `for sheep in flock` | each member |
 | `for (id, sheep) in &flock` | each with its name, to change it |
 
+- `every(of: flock, id: flock.Id)` draws the members and a name. `of: &flock` lets the block change them. What failed reads
+  `of = [none, Sheep(mark = 3)], id = 1`: `none` is a place whose member has gone, and `id` the first who had place 1.
 - A name is of one member of one population for good, also where two instances of a module each have a `flock`. When that member is removed, the name leads to nobody, also when another takes its
   place. A name begins as nobody's, which `leader = none` and `leader == none` say too, and it can be compared, stored and saved.
   Only `add` and loops give names. `id.place` is below the
@@ -1223,7 +1225,7 @@ modules in the same sources. They exclude host, foreign code, cells,
 interface bindings and optional CPU instructions.
 
 `every` accepts numbers, vectors, booleans, enums, structs, optional
-values of these types and read-only views of them. It draws 400 repeatable cases,
+values of these types, read-only views of them and [populations](#populations). It draws 400 repeatable cases,
 for a single number after its edges, and then tries all inputs if there are at
 most 400 or if they take at most
 [2³⁰ interpreter steps](../bootstrap/Compiler/Products/Trials.cs), reckoned from
