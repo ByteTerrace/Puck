@@ -235,6 +235,12 @@ public static class Int {
 
     public static int Width(Kind t) => t.Size * 8;
     public static bool Signed(Kind t) => t.IsSigned || t.IsFixed;
+    /// <summary>Reads the number of <paramref name="t"/> at the start of <paramref name="from"/>, the lowest byte first. A fixed-point number counts its steps.</summary>
+    public static BigInteger Read(Kind t, ReadOnlySpan<byte> from) => new(from[..t.Size], !(Signed(t) || t == Kind.Snorm16));
+    /// <summary>Writes the low bytes of <paramref name="n"/>, as many as <paramref name="t"/> has.</summary>
+    public static void Write(Kind t, BigInteger n, Span<byte> to) {
+        for (var i = 0; i < t.Size; i++) to[i] = (byte)((n >> (8 * i)) & 255);
+    }
     public static BigInteger MinOf(Kind t) => Of(t).Min;
     public static BigInteger MaxOf(Kind t) => Of(t).Max;
     static (BigInteger Min, BigInteger Max) Of(Kind t) => Ends[(int)t] ?? throw new ArgumentOutOfRangeException(nameof(t), t, "names no kind");

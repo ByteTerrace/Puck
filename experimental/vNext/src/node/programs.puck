@@ -146,8 +146,8 @@ export fn writes(op: &Op, arena: u32) -> bool {
       let n = op.narrow
       let w = op.wide
       return op.rest == 0
-          and (n == 1 or n == 2 or n == 4 or n == 8)
-          and (w == 2 or w == 4 or w == 8 or w == 16)
+          and (n == 1 or n == 2 or n == 4 or n == 8 or n == 16)
+          and (w == 2 or w == 4 or w == 8 or w == 16 or w == 32)
           and n < w
           and sat(to + count * w) <= arena
     }
@@ -158,7 +158,7 @@ export fn writes(op: &Op, arena: u32) -> bool {
     repeat { return op.count > 0 and op.ops > 0 }
     hold {
       let n = op.narrow
-      return (n == 1 or n == 2 or n == 4 or n == 8 or n == 16) and sat(to + count * n) <= arena
+      return (n == 1 or n == 2 or n == 4 or n == 8 or n == 16 or n == 32) and sat(to + count * n) <= arena
     }
     gone { return length(op.bytes) > 0 }
     mend { return length(op.low) > 0 and length(op.bytes) > 2 and sat(to + length(op.low)) <= arena }

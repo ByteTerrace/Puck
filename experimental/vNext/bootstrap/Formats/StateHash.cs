@@ -129,7 +129,7 @@ public static class Restore {
                 }
                 // Any bit pattern is valid in a flag set; numbered enums allow active and retired variant values.
                 if (!e.Set) {
-                    var number = new System.Numerics.BigInteger(b.Slice(at, e.Whole.Size), !Int.Signed(e.Whole));
+                    var number = Int.Read(e.Whole, b[at..]);
                     if (!e.Values.Concat(e.Retired).Any(v => v.Number == (Int128)number)) Fail(at, $"unknown variant value `{number}` for `{e}`");
                 }
                 break;
@@ -147,7 +147,7 @@ public static class Restore {
 
     static void Value(Kind k, Bounds? limits, ReadOnlySpan<byte> b, int at) {
         if (limits is { } range) {
-            var value = new System.Numerics.BigInteger(b.Slice(at, k.Size), !Int.Signed(k));
+            var value = Int.Read(k, b[at..]);
             if (value < range.Low || value > range.High) Fail(at, $"value outside the declared range of `{k.Name}{range.Text(k)}`");
         }
         switch (k) {

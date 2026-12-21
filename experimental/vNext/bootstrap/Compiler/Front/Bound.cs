@@ -280,7 +280,7 @@ public sealed record MemoryWrite(Ty Type, Expr At, Expr Value) : Statement {
 
 /// <summary>Byte offsets in the example runner’s buffer. Each line records its 1-based relative number before execution, and failed equalities can record two 128-bit operands.</summary>
 public static class ExampleReport {
-    public const int Line = 0, Type = 4, Left = 16, Right = 32, Lets = 64;
+    public const int Line = 0, Type = 4, Left = 32, Right = 64, Lets = 128;
     /// <summary>Slot size in bytes, slot count for captured bindings and loop counters, and total report size in bytes.</summary>
     public const int Let = 64, MostLets = 7, Size = Lets + Let * MostLets;
 }

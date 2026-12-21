@@ -268,7 +268,7 @@ sealed unsafe class MachineTrials {
                     to.Write(part.Type.Kind.Size);
                     to.Write((int)part.Size);
                     to.Write(part.Closed);
-                    foreach (var v in part.Closed ? part.Known : [part.Domain.Low]) to.Write(Sixteen(v));
+                    foreach (var v in part.Closed ? part.Known : [part.Domain.Low]) to.Write(Widest(v));
                 }
                 made.Position = 0;
                 Blocks.Add((number, made.ToArray()));
@@ -285,7 +285,11 @@ sealed unsafe class MachineTrials {
             return m with { Functions = m.Functions.Select(f => Rewrite.All(f.Body).Any(i => i is CpuId or Xcr0) ? f with { Body = Over(f.Body) } : f).ToArray() };
         }
 
-        static byte[] Sixteen(BigInteger v) => BitConverter.GetBytes((UInt128)(v & UInt128.MaxValue));
+        static byte[] Widest(BigInteger v) {
+            var bytes = new byte[Kind.I256.Size];
+            Int.Write(Kind.I256, v, bytes);
+            return bytes;
+        }
     }
 
     // ---- the child
@@ -357,7 +361,7 @@ sealed unsafe class MachineTrials {
             b.All = b.Parts.Length > 0 ? 1 : 0;
             for (var k = 0; k < b.Parts.Length; k++) {
                 var (at, size, count, closed) = (from.ReadInt32(), from.ReadInt32(), from.ReadInt32(), from.ReadBoolean());
-                b.Parts[k] = (at, size, count, [.. Enumerable.Range(0, closed ? count : 1).Select(_ => from.ReadBytes(16))]);
+                b.Parts[k] = (at, size, count, [.. Enumerable.Range(0, closed ? count : 1).Select(_ => from.ReadBytes(Kind.I256.Size))]);
                 b.All *= count;
             }
             most = Math.Max(most, b.Frame);
@@ -392,8 +396,11 @@ sealed unsafe class MachineTrials {
             var digits = new int[b.Parts.Length];
             void Put(int k) {
                 var (at, size, _, values) = b.Parts[k];
-                var v = values.Length > 1 ? BitConverter.ToUInt128(values[digits[k]]) : BitConverter.ToUInt128(values[0]) + (UInt128)digits[k];
-                new ReadOnlySpan<byte>(&v, size).CopyTo(new Span<byte>((void*)(frame + at), size));
+                // The low half of the widest number, and the high one.
+                var v = stackalloc UInt128[2];
+                values[values.Length > 1 ? digits[k] : 0].CopyTo(new Span<byte>(v, Kind.I256.Size));
+                if (values.Length == 1 && (v[0] += (UInt128)digits[k]) < (UInt128)digits[k]) v[1]++;
+                new ReadOnlySpan<byte>(v, size).CopyTo(new Span<byte>((void*)(frame + at), size));
             }
             new Span<byte>((void*)frame, b.Frame).Clear();
             var rest = first;

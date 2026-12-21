@@ -178,6 +178,8 @@ public static class Plants {
     public const string Swapped = "swapped";
     /// <summary>A <c>vpternlog</c> that runs over its second or third input with the table of its first (x86/tables).</summary>
     public const string Exchanged = "exchanged";
+    /// <summary>A sum of two numbers of 256 bits whose third word does not get the carry of the second (front/long-integers).</summary>
+    public const string CarryLost = "carry lost";
     static readonly AsyncLocal<string?> now = new();
     public static string? Now { get => now.Value; set => now.Value = value; }
     public static bool Has(string plant) => Now == plant;
