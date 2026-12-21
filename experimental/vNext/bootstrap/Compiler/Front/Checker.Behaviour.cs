@@ -78,6 +78,9 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         var callee = call.Nodes[0].Text;
+        if (where == Where.Constant) {
+            return Bad("T046", s.Span, new("A constant cannot hand over behaviour") { Help = "Put the call in a function, and call that one here." }, Stand(call.Span, "0"));
+        }
         if (s.Kind == SyntaxKind.Name && BehaviourIn(s.Text) is var (own, has)) {
             Local(own, s.Span);
             return has.IsBroken ? UnknownValue : Stands(has, type) ? new Handed(type, [], [], own) : Bad("T046", s.Span, new($"`{s.Text}` cannot stand for `{name}` of `{callee}`") {
@@ -138,7 +141,7 @@ public sealed partial class Checker {
                 Help = $"End it with a `{type.Gives}` on every path.",
             }, Stand(Span.At(block.Span.End - 1), $" {Zero(type.Gives)} "));
         }
-        if (alone != call.Span && Changes(body, block.Span)) {
+        if (alone != call.Span && Changes(body, [.. locals.Values, .. module.Fields.Select(f => f.Variable)])) {
             return Bad("T036", s.Span, new($"A call whose block changes something must stand alone") {
                 Note = "The surrounding expression could read a variable before or after the block changes it.",
                 Help = "Use the call as a statement, an `if` condition, or the whole right-hand side of `let` or an assignment.",
@@ -163,14 +166,13 @@ public sealed partial class Checker {
         _ => s.Nodes.Select(n => Leaves(n, turning || s.Kind is SyntaxKind.For or SyntaxKind.While)).FirstOrDefault(n => n is not null),
     };
 
-    /// <summary>Whether running <paramref name="list"/> can change a variable from outside <paramref name="block"/>, or memory.</summary>
-    static bool Changes(IEnumerable<Statement> list, Span block) {
-        bool Own(Variable v) => v.Kind == VariableKind.Local && (v.Span.Length == 0 || block.Start <= v.Span.Start && v.Span.End <= block.End);
-        bool In(Expr e) => e is Puck.Compiler.OwnState or AtomicUpdate || e is Sequence q && Changes(q.First, block) || e is Handed h && Changes(h.Body, block)
+    /// <summary>Whether running <paramref name="list"/> can change one of the variables <paramref name="around"/> it, or memory.</summary>
+    static bool Changes(IEnumerable<Statement> list, HashSet<Variable> around) {
+        bool In(Expr e) => e is Puck.Compiler.OwnState or AtomicUpdate || e is Sequence q && Changes(q.First, around) || e is Handed h && Changes(h.Body, around)
             || e is Invoke i && (i.Callee is Callee.Given || i.Args.Any(a => a.Type is Ty.Ref || Writable(a.Type))) || Escapes.Children(e).Any(In);
         return list.Any(s => s switch {
-            Store x => !Own(x.Place.Root) || In(x.Value), MemoryWrite => true, Do x => In(x.Call), Leave { Value: { } value } => In(value),
-            Branch b => In(b.Condition) || Changes(b.Then, block) || Changes(b.Else, block), Count c => In(c.First) || In(c.Last) || Changes(c.Body, block), Repeat r => In(r.Condition) || Changes(r.Body, block),
+            Store x => around.Contains(x.Place.Root) || In(x.Value), MemoryWrite => true, Do x => In(x.Call), Leave { Value: { } value } => In(value),
+            Branch b => In(b.Condition) || Changes(b.Then, around) || Changes(b.Else, around), Count c => In(c.First) || In(c.Last) || Changes(c.Body, around), Repeat r => In(r.Condition) || Changes(r.Body, around),
             _ => false,
         });
     }

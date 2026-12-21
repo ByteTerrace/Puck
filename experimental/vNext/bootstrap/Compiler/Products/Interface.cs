@@ -165,6 +165,13 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 case Ty.View v: With(8, v.Element).U8(v.Writes ? 1 : 0).U32(v.Count ?? 0); break;
                 case Ty.Maybe m: With(9, m.Of); break;
                 case Ty.Owner o: table.U8(12).Str(o.Module); break;
+                case Ty.Behaviour b: {
+                    var (takes, gives) = (b.Takes.Select(x => (x.Name, Of: Of(x.Type))).ToList(), Of(b.Gives));
+                    table.U8(17).U32(takes.Count);
+                    foreach (var (name, of) in takes) table.Str(name).U32(of);
+                    table.U32(gives);
+                    break;
+                }
                 case Ty.Exact n: table.U8(13).Str(n.Over.ToString(CultureInfo.InvariantCulture)).Str(n.Under.ToString(CultureInfo.InvariantCulture)).U8((n.Whole ? 1 : 0) | (n.Long ? 2 : 0)).Str(n.Text).Str(n.Cure); break;
             }
             index.Add(t, index.Count);
@@ -342,6 +349,13 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             case 8: return new Ty.View(At(ref r, table), r.U8("view write flag") != 0, r.U32("view length") is var many and > 0 ? many : null);
             case 9: return new Ty.Maybe(At(ref r, table));
             case 12: return new Ty.Owner(r.Str("owner module", "PLN99"));
+            case 17: {
+                var takes = new List<(string, Ty)>();
+                for (var n = r.U32("parameter count"); n > 0; n--) {
+                    takes.Add((r.Str("parameter name", "PLN99"), At(ref r, table)));
+                }
+                return new Ty.Behaviour(takes.ToArray(), At(ref r, table));
+            }
             case 13: {
                 var (over, under, form) = (r.Str("numerator", "PLN99"), r.Str("denominator", "PLN99"), r.U8("number form"));
                 Require.That(BigInteger.TryParse(over, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) & BigInteger.TryParse(under, NumberStyles.None, CultureInfo.InvariantCulture, out var d) && d.Sign > 0 && form < 4,
