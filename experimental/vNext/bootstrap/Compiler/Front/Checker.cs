@@ -1425,13 +1425,6 @@ public sealed partial class Checker {
             Noted(n.Span, own, null, Uses.Types);
             return own;
         }
-        if (name == "stream") {
-            Error("T014", s.Span, new("`stream` is not a type") {
-                Note = "A random source keeps no state. Its draws depend on the world, the instance, the source, the block, the tick and the index.",
-                Help = "Declare the source beside `state`, as `random sea`, and draw with `next(sea)`.",
-            }, Stand(s.Span, "u32"));
-            return Ty.Unknown;
-        }
         if (name is "pool" or "handle" or "array") {
             Error("T014", s.Span, new($"Unknown type `{name}`") {
                 Note = "Use `[T; N]` for an array in state, or declare a struct for related values.",
