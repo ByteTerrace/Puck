@@ -9,7 +9,7 @@ public sealed record Identity(Digest Federation, Digest Maker, string Family, st
 
     public byte[] Encode() {
         var family = Encoding.UTF8.GetBytes(Family);
-        Require.That(family.Length is >= 1 and <= MostFamily, "INP01", $"World family '{Family}' is {family.Length} {(family.Length == 1 ? "byte" : "bytes")}; expected 1..={MostFamily} UTF-8 bytes");
+        Require.That(family.Length is >= 1 and <= MostFamily, "INP01", $"World family `{Family}` is {family.Length} {(family.Length == 1 ? "byte" : "bytes")}; expected 1..={MostFamily} UTF-8 bytes");
         return new ByteWriter().D(Federation).D(Maker).Bytes(family).Zeros(MostFamily - family.Length).Bytes(Convert.FromHexString(Nonce)).ToArray();
     }
 
@@ -270,7 +270,7 @@ public sealed record TaggedSignature(string Scheme, byte[] Bytes) {
         var n = r.U32("signature length");
         var bytes = r.Bytes((int)Math.Min(n, int.MaxValue), "signature");
         Require.That(scheme == P384Signature.Scheme && n == P384Signature.Size, "INP17",
-            $"Signature on {record} must use scheme '{P384Signature.Scheme}' with {P384Signature.Size} bytes (found '{scheme}', {n} {(n == 1 ? "byte" : "bytes")}).");
+            $"Signature on {record} must use scheme `{P384Signature.Scheme}` with {P384Signature.Size} bytes (found `{scheme}`, {n} {(n == 1 ? "byte" : "bytes")})");
         P384Signature.CheckInput(bytes);
         return new TaggedSignature(scheme, bytes.ToArray());
     }
@@ -393,7 +393,7 @@ public sealed record Report(Digest World, Digest Node, uint Epoch, Digest Releas
         var report = ParseBody(text[..at]);
         var sig = text[(at + "signature ".Length)..^1].Split(' ');
         Require.That(sig.Length == 2 && sig[0] == P384Signature.Scheme && sig[1].Length == 2 * P384Signature.Size && Hex.IsLower(sig[1]), "INP17",
-            $"Report signature must use '{P384Signature.Scheme}' with {2 * P384Signature.Size} lowercase hex digits.");
+            $"Report signature must use `{P384Signature.Scheme}` with {2 * P384Signature.Size} lowercase hex digits");
         var signature = Convert.FromHexString(sig[1]);
         P384Signature.CheckInput(signature);
         return (report, signature);
@@ -404,10 +404,10 @@ public sealed record Report(Digest World, Digest Node, uint Epoch, Digest Releas
         Require.That(lines.Length == 8 && lines[^1] == "", "INP12", "Report body must contain exactly seven LF-terminated lines.");
         string Line(int n, string key) {
             var l = lines[n];
-            Require.That(l.StartsWith(key + " ", StringComparison.Ordinal), "INP12", $"Report line {n + 1} is '{l}'; expected '{key} ...'.");
+            Require.That(l.StartsWith(key + " ", StringComparison.Ordinal), "INP12", $"Report line {n + 1} is `{l}`; expected `{key} ...`");
             return l[(key.Length + 1)..];
         }
-        Require.That(lines[0] == "puck-report 1", "INP12", $"Report line 1 is '{lines[0]}'; expected 'puck-report 1'.");
+        Require.That(lines[0] == "puck-report 1", "INP12", $"Report line 1 is `{lines[0]}`; expected `puck-report 1`");
         var world = Digest.Parse(Line(1, "world"), "INP12", "world");
         var node = Digest.Parse(Line(2, "node"), "INP12", "node");
         var epoch = Decimal(Line(3, "epoch"), 4);
@@ -418,10 +418,10 @@ public sealed record Report(Digest World, Digest Node, uint Epoch, Digest Releas
         if (outcome.StartsWith("accepted ", StringComparison.Ordinal)) {
             report = new Report(world, node, (uint)epoch, release, plan, true, Decimal(outcome[9..], 7), "");
         } else {
-            Require.That(outcome.StartsWith("refused ", StringComparison.Ordinal), "INP12", $"Report line 7 is 'outcome {outcome}'; expected 'outcome accepted <tick>' or 'outcome refused <tick|prepare> <reason>'.");
+            Require.That(outcome.StartsWith("refused ", StringComparison.Ordinal), "INP12", $"Report line 7 is `outcome {outcome}`; expected `outcome accepted <tick>` or `outcome refused <tick|prepare> <reason>`");
             var rest = outcome[8..];
             var space = rest.IndexOf(' ');
-            Require.That(space > 0 && space < rest.Length - 1, "INP12", $"Report line 7 refusal 'outcome {outcome}' requires a tick or 'prepare' followed by a reason.");
+            Require.That(space > 0 && space < rest.Length - 1, "INP12", $"Report line 7 refusal `outcome {outcome}` requires a tick or `prepare` followed by a reason");
             var when = rest[..space];
             report = new Report(world, node, (uint)epoch, release, plan, false, when == "prepare" ? null : Decimal(when, 7), rest[(space + 1)..]);
         }
