@@ -178,9 +178,7 @@ public sealed partial class Checker {
         if (name == "clear") {
             removes.Add(p);
             ends = true;
-            var stride = new Ty.View(p.Element, false).Stride;
-            var clear = Placing("clear", s, Occupancy(at, p, true), View(new Ty.View(Byte, true), Past(at.At, OffsetIn(p, MembersAt)), Constant(Ty.U64, (long)p.Count * stride)), Constant(Ty.U64, stride));
-            return new Sequence(new Statement[] { new Do(clear) { Overwrites = p } }, new Build(Ty.None, Seq<Expr>.Empty));
+            return new Sequence(new Statement[] { new Do(Emptied(s, at, p)) { Overwrites = p } }, new Build(Ty.None, Seq<Expr>.Empty));
         }
         var given = Unwrapped(() => Fit(ArgumentsOf(s)[0].Value, name == "add" ? p.Element : p.Name));
         if (given.Type.IsUnknown) {
@@ -188,6 +186,12 @@ public sealed partial class Checker {
         }
         var (first, value) = Keep(given);
         return name == "add" ? Added(s, at, p, first, value) : Removed(s, at, p, first, value);
+    }
+
+    /// <summary>Removes all members. The number and the generations stay.</summary>
+    Invoke Emptied(Syntax s, MemoryRead at, Ty.Population p) {
+        var stride = new Ty.View(p.Element, false).Stride;
+        return Placing("clear", s, Occupancy(at, p, true), View(new Ty.View(Byte, true), Past(at.At, OffsetIn(p, MembersAt)), Constant(Ty.U64, (long)p.Count * stride)), Constant(Ty.U64, stride));
     }
 
     Expr Added(Syntax s, MemoryRead at, Ty.Population p, Statement first, Read member) {

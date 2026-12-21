@@ -1074,6 +1074,9 @@ public sealed partial class Checker {
         }
         var (left, right) = (s.Nodes[0], s.Nodes[1]);
         alone = right.Span;
+        if (StartsOver(s)) {
+            return Restarted(s);
+        }
         if (Follows(s)) {
             return null;
         }
@@ -1567,7 +1570,7 @@ public sealed partial class Checker {
             if (scripts.Count > 0 && n.Kind == SyntaxKind.Invoke && Started(n) is var (_, at, _) && Find(RootOf(at).Text) is { Kind: VariableKind.State } own) {
                 flow.Forget(own);
             }
-            if (IsOwnState(n)) {
+            if (IsOwnState(n) || StartsFields(n)) {
                 module.Fields.ForEach(f => flow.Forget(f.Variable));
             }
             Havoc(n);

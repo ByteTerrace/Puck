@@ -725,6 +725,11 @@ read as `map[y][x]`. See [a map](author.md#a-map).
   with zero, scripts in it stop, and names lead to nobody. Members can be given,
   as in `Camp(gold = 9)`, and are worked out before anything is written.
 - One value fills an array, as in `camps = Camp()` or `grid = 0`.
+- `own = State()` starts the whole state over, and so does `state = State()` in
+  `tick`, `begin` and scripts, where the fields go by their own names. Scripts
+  stop, one that writes this itself at its next `wait`. Populations are emptied:
+  names from before lead to nobody. Fields can be given, as in
+  `state = State(round = round + 1)`. `begin` does not run again.
 
 A parameter `w: &World` refers directly to a struct. A tick may pass a
 state struct by reference only if it contains an array or lies in one
