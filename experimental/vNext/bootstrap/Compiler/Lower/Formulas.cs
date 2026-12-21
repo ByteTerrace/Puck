@@ -118,8 +118,6 @@ public sealed partial class Lowering {
                 }
             }
             var acc = new Value?[k];
-            var order = layers.SelectMany(l => l).OfType<(int I, int J)>().ToList();
-            var made = 0;
             foreach (var layer in layers) {
                 Value? high = null;
                 var carry = Constant(PType.Bool, 0);
@@ -129,9 +127,7 @@ public sealed partial class Lowering {
                     high = null;
                     if (layer[at] is var (i, j)) {
                         var both = i == xTop && j == yTop;
-                        // The first factor goes to rdx. If the next product has it as well, it stays there.
-                        var stays = ++made < order.Count && order[made].J == j;
-                        var product = both ? Wide(As(x[i], I64), As(y[j], I64)) : stays ? Wide(y[j], x[i]) : Wide(x[i], y[j]);
+                        var product = both ? Wide(As(x[i], I64), As(y[j], I64)) : Wide(x[i], y[j]);
                         (word, high) = (As(product, U64), As(Op(Arith.Shr, product, 64), U64));
                         if (!both && j == yTop) less.Add((Op(Arith.And, x[i], Sign(y)), at + 1));
                         if (!both && i == xTop) less.Add((Op(Arith.And, y[j], Sign(x)), at + 1));
@@ -159,7 +155,8 @@ public sealed partial class Lowering {
             }
             // Without a sign the top word may use all its bits, so the words above it are zero and not copies of its top bit.
             if (!xs && !ys && k < Size(bits) / 64) whole = [.. whole, Integer(U64, 0)];
-            return Resize(whole.Length <= 2 ? new(Op(Arith.Or, As(whole[0], I128), Op(Arith.Shl, As(whole[1], I128), 64))) : Number.Of(whole), bits);
+            var made = whole.Length <= 2 ? new(Op(Arith.Or, As(whole[0], I128), Op(Arith.Shl, As(whole[1], I128), 64))) : Number.Of(whole);
+            return Resize(made, bits);
         }
 
         Number Scale(Number a, BigInteger n, int bits) {

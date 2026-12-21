@@ -1205,17 +1205,8 @@ public sealed partial class Emitter {
 
     // ---- operations
 
-    /// <summary>The factor that rdx still holds from the last <c>mulx</c>, so that the next product with it needs no copy.</summary>
-    Operand? factor;
-
-    /// <summary>Whether <paramref name="o"/>, which is no product, leaves rdx and the value of <see cref="factor"/> as they are.</summary>
-    bool KeepsFactor(Operation o) => o.Code is Code.Carry or Code.Arith && Demands(o) is var d && !d.Holds(Gpr.Rdx)
-        && !(homes.Temps.TryGetValue(doing, out var temps) && temps[..d.Temps].Contains((int)Gpr.Rdx))
-        && !Enumerable.Range(0, o.Defines.Length).Any(k => Home(o.Defines[k]) is { InRegister: true } h && h.Number == (int)Gpr.Rdx || factor == Operand.Reg(o.Defines[k]));
-
     void One(Operation o) {
         now = o;
-        if (factor is not null && o.Code != Code.MultiplyWide && !KeepsFactor(o)) factor = null;
         // A label no jump goes to is passed only from above, with the flags as they were.
         stands = o.Code is Code.Select or Code.JumpUnless || o.Code == Code.Label && !targets.Contains(o.Number) ? stands : null;
         switch (o.Code) {
