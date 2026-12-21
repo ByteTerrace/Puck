@@ -35,7 +35,7 @@ public static unsafe class EndLaws {
         export fn key(a: u64, b: u64) -> u64 {
           return Zorder.key2(cell = (wrap(i32(wrap(u32(a)))), wrap(i32(wrap(u32(b))))))
         }
-        export fn rook(a: u64, b: u64) -> u64 { return Boards.rook_kindergarten(square = wrap(u32(a)) % 64, occupied = b) }
+        export fn rook(a: u64, b: u64) -> u64 { return Boards.rook_attacks(square = wrap(u32(a)) % 64, occupied = b) }
         export fn looped(a: u64, b: u64) -> u64 {
           var (x, y) = (a, b)
           for i in 0..24 {

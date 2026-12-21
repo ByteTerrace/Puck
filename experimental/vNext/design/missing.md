@@ -15,10 +15,9 @@
 - For two populations, `a = b` prints `[u32; ..=1]` twice without explaining why the assignment fails.
 - `units: [Unit; ..=8]` cannot be local or nested in a struct.
 - A world cannot return the new member’s `flock.Id` in a [crossing](../spec/input.md#handing-a-thing-over) reply (`T048`).
-- `input aim: Span` and questions reject `Span` with `where low <= high`. Pass the numbers separately.
+- A pass cannot use `where low <= high` to prove that `latest(s.high) - latest(s.low)` fits `u32`.
 - A release requires `migrate` to widen `low: i16` to `i32` under `low <= high` (`LAY08`).
 - `state = State(row = [1, 2])` cannot initialize an array from a list.
-- `c = Camp(a = 1)` fails if `Camp` contains an array and declares a fact.
 - `c = Camp()` limits each member’s initial list to 256 elements.
 - Ticks reject `stack(State)` and `stack(Board)`. Try moves on `stack([Board; 1])`.
 - Simultaneous claims on `gem.owner` need separate decision and update loops. `for i in 0..2 at once` fails.

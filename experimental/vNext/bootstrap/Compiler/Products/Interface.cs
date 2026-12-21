@@ -173,7 +173,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 case Ty.Array a: With(5, a.Element).U32(a.Count); break;
                 case Ty.Table a: With(6, a.Element).U32(a.Count); break;
                 case Ty.Ref r: With(7, r.Target); break;
-                case Ty.View v: With(8, v.Element).U8(v.Writes ? 1 : 0).U32(v.Count ?? 0); break;
+                case Ty.View v: With(8, v.Element).U8((v.Writes ? 1 : 0) | (v.One ? 2 : 0)).U32(v.Count ?? 0); break;
                 case Ty.Maybe m: With(9, m.Of); break;
                 case Ty.Owner o: table.U8(12).Str(o.Module); break;
                 case Ty.Behaviour b: {
@@ -378,7 +378,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             }
             case 5: return new Ty.Array(At(ref r, table), (int)r.U32("array length"));
             case 6: return new Ty.Table(At(ref r, table), (int)r.U32("table length"));
-            case 8: return new Ty.View(At(ref r, table), r.U8("view write flag") != 0, r.U32("view length") is var many and > 0 ? many : null);
+            case 8: return At(ref r, table) is var viewed && r.U8("view flags") is var flags ? new Ty.View(viewed, (flags & 1) != 0, r.U32("view length") is var many and > 0 ? many : null) { One = (flags & 2) != 0 } : Ty.Unknown;
             case 9: return new Ty.Maybe(At(ref r, table));
             case 12: return new Ty.Owner(r.Str("owner module", "PLN99"));
             case 17: {

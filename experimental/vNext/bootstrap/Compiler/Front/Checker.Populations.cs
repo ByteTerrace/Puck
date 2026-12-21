@@ -31,11 +31,17 @@ public sealed partial class Checker {
             return null;
         }
         Noted(name.Span, "", "state", name.Text, Uses.Types);
-        return Quiet().InState(field) is Ty.Population p ? new Ty.View(p, s.Kind == SyntaxKind.ReferenceType, 1) : Ty.Unknown;
+        return Quiet().InState(field) is Ty.Population p ? Ty.View.Of(p, s.Kind == SyntaxKind.ReferenceType) : Ty.Unknown;
     }
 
-    /// <summary>A population as an argument: a view of the one.</summary>
-    static Expr OneOf(MemoryRead crowd) => new Build(new Ty.View(crowd.Type, !crowd.Only, 1), new Expr[] { crowd.At.Type == Ty.Ptr ? crowd.At : new Retyped(Ty.Ptr, crowd.At) });
+    /// <summary>A name for a thing in its place, as an argument: a population, or a struct with arrays. One that lies in a member ends with it.</summary>
+    Expr OneOf(MemoryRead place, bool writes, Span span = default) {
+        var type = Ty.View.Of(place.Type, writes);
+        var at = place.At.Type == Ty.Ptr ? place.At : new Retyped(Ty.Ptr, place.At);
+        if (place.Of is not { } lives) return new Build(type, new Expr[] { at });
+        ends = true;
+        return new HeldPlace(type, at, lives, Text(span), span);
+    }
 
     /// <summary>Refuses a population where only an array can stand.</summary>
     bool Elsewhere(Syntax s) {
@@ -64,10 +70,10 @@ public sealed partial class Checker {
         if (element.IsUnknown || element.IsBroken || MostOf(s, this) is not { } most) {
             return Ty.Unknown;
         }
-        if (!element.IsKept) {
+        if (!element.Lodges) {
             Error("T048", s.Nodes[0].Span, new($"A member of a population cannot be `{element}`") {
-                Note = "A member is added as a value: a number, a vector, an enum, or a struct without arrays.",
-                Help = "Keep arrays beside the population, with one row for each place.",
+                Note = "A member is a number, a vector, an enum, or a struct of these and of arrays of them.",
+                Help = "Keep what else it needs beside the population.",
             }, Stand(s.Nodes[0].Span, "u32"));
             return Ty.Unknown;
         }
@@ -180,12 +186,15 @@ public sealed partial class Checker {
             ends = true;
             return new Sequence(new Statement[] { new Do(Emptied(s, at, p)) { Overwrites = p } }, new Build(Ty.None, Seq<Expr>.Empty));
         }
+        if (name == "add" && p.Element.InPlace) {
+            return MadeThere(s, at, p, ArgumentsOf(s)[0].Value);
+        }
         var given = Unwrapped(() => Fit(ArgumentsOf(s)[0].Value, name == "add" ? p.Element : p.Name));
         if (given.Type.IsUnknown) {
             return UnknownValue;
         }
         var (first, value) = Keep(given);
-        return name == "add" ? Added(s, at, p, first, value) : Removed(s, at, p, first, value);
+        return name == "add" ? Added(s, at, p, [first], to => [new MemoryWrite(p.Element, to, value)]) : Removed(s, at, p, first, value);
     }
 
     /// <summary>Removes all members. The number and the generations stay.</summary>
@@ -194,15 +203,34 @@ public sealed partial class Checker {
         return Placing("clear", s, Occupancy(at, p, true), View(new Ty.View(Byte, true), Past(at.At, OffsetIn(p, MembersAt)), Constant(Ty.U64, (long)p.Count * stride)), Constant(Ty.U64, stride));
     }
 
-    Expr Added(Syntax s, MemoryRead at, Ty.Population p, Statement first, Read member) {
+    /// <summary>Adds a member that holds arrays: made in its place from its start value and what the line gives, or copied from another place.</summary>
+    Expr MadeThere(Syntax s, MemoryRead at, Ty.Population p, Syntax given) {
+        var first = new List<Statement>();
+        if (Makes(given, p.Element)) {
+            // A place that is free holds zeros already.
+            return Started(given, p.Element, first) is { } made ? Added(s, at, p, first, made) : UnknownValue;
+        }
+        if (BindPlace(given, null) is not MemoryRead { Type: var type } from || !Same(type, p.Element)) {
+            return Bad("T001", given.Span, new($"`add` needs `{p.Element}` here") {
+                Note = "It holds arrays, so it is made in its place or copied from one.",
+                Help = $"Write `{p.Element}(...)` with what it does not begin with, or name one that lies in memory.",
+            }, Stand(given.Span, $"{p.Element}()"));
+        }
+        var (store, address) = Keep(new Retyped(Ty.Ptr, from.At));
+        first.Add(store);
+        return Added(s, at, p, first, to => Moved(to, address, Bytes(p.Element)));
+    }
+
+    Expr Added(Syntax s, MemoryRead at, Ty.Population p, List<Statement> first, Writes writes) {
         adds.Add(p);
         var (take, taken) = Keep(Placing("take", s, Occupancy(at, p, true), Generation(at, p, true)));
         var (there, answer) = Answer(taken, (Ty.Maybe)taken.Type);
         var place = new Cast(p.Name.Members[0].Type, ConvertOp.Wrap, answer) { Range = new(0, p.Count - 1) };  // `take` promises a place of `generation`.
         var (none, generation) = Keep(Constant(Ty.U32, 0));
+        var (store, to) = Keep(MemberAt(at, p, place));
         Statement[] steps = [
-            first, take, none,
-            new Branch(there, new Statement[] { new Store(generation.Place, GenerationOf(at, p, place)), new MemoryWrite(p.Element, MemberAt(at, p, place), member) }, Seq<Statement>.Empty),
+            .. first, take, none,
+            new Branch(there, new Statement[] { new Store(generation.Place, GenerationOf(at, p, place)), store }.Concat(writes(to)).ToArray(), Seq<Statement>.Empty),
         ];
         flow.Wrote();
         flow.Know(generation.Place, Range.Of(PType.U32));
@@ -281,7 +309,7 @@ public sealed partial class Checker {
     void DrawnFor(FunctionSymbol f) {
         foreach (var (v, k) in f.Parameters.Select((v, k) => (v, k)).ToList()) {
             Ty? of = v.Type switch {
-                Ty.View { Element: Ty.Population p } => new Ty.View(Ty.Enum.Perhaps(p.Element), false),
+                Ty.View { Element: Ty.Population p } => new Ty.View(p.Element.InPlace ? p.Element : Ty.Enum.Perhaps(p.Element), false),
                 Ty.Record { Names: var (field, count) } when f.Parameters.Any(x => x.Type is Ty.View { Element: Ty.Population p } && p.Field == field) || filled.Any(d => f.Parameters.Contains(d.Key) && d.Value.Type is Ty.View { Element: Ty.Population p } && p.Field == field)
                     => new Ty.Plain(PType.U32, new Bounds(0, Math.Min(count, Edges.Longest) - 1)),
                 _ => null,
@@ -306,12 +334,21 @@ public sealed partial class Checker {
             }
             var (room, at) = Keep(new Buffer((int)Measure.Struct((StructType)p.InMemory(), LayoutRule.State).Size));
             var crowd = new MemoryRead(p, at) { Viewed = true };
-            var kept = (Ty.Enum)((Ty.View)from.Type).Element;
             var all = new Read(Whole(from));
             var (count, many) = Keep(new Operate(Ty.U64, Arith.Min, Mode.Proved, Part(all, Ty.U64, 1, 1, -1), Constant(Ty.U64, p.Count)) { Range = new(0, p.Count) });
             Read Turn() => new(Whole(new Variable("item", Ty.U32, VariableKind.Local, from.Span))) { Range = new(0, p.Count - 1) };
             Count Each(Read turn, params Statement[] body) => new(turn.Place.Root, Constant(Ty.U32, 0), new Cast(Ty.U32, ConvertOp.Wrap, many) { Range = many.Range }, p.Count, body);
             var (first, second) = (Turn(), Turn());
+            if (p.Element.InPlace) {
+                var (from_, to_) = (Keep(new Advance(Part(all, Ty.Ptr, 0, 1, -1), second, ((Ty.View)from.Type).Stride)), Keep(MemberAt(crowd, p, second)));
+                steps.AddRange([
+                    room, count, new Store(Whole(made), new Build(view, new Expr[] { at })),
+                    Each(first, new Do(Placing("take", f.Syntax, Occupancy(crowd, p, true), Generation(crowd, p, true)))),
+                    Each(second, [from_.Store, to_.Store, .. Moved(to_.Name, from_.Name, Bytes(p.Element))]),
+                ]);
+                continue;
+            }
+            var kept = (Ty.Enum)((Ty.View)from.Type).Element;
             var (item, read) = Keep(Opened(new MemoryRead(kept, new Advance(Part(all, Ty.Ptr, 0, 1, -1), second, ((Ty.View)from.Type).Stride)) { Viewed = true }));
             var (there, member) = Answer(read, (Ty.Maybe)read.Type);
             var stride = new Ty.View(p.Element, false).Stride;
@@ -397,7 +434,8 @@ public sealed partial class Checker {
         Havoc(body);
         var (adding, removing, calling) = (adds.Count, removes.Count, stirred.Count);
         var id = new Variable(idName is { } i ? s.TextOf(i) : "member", p.Name, VariableKind.Local, idName?.Span ?? default);
-        var member = new Variable(s.TextOf(m), writes ? new Ty.Ref((Ty.Record)p.Element) : p.Element, VariableKind.Local, m.Span);
+        // A member with arrays is read where it lies, and one without is a value.
+        var member = new Variable(s.TextOf(m), writes ? new Ty.Ref((Ty.Record)p.Element) : p.Element.InPlace ? Ty.View.Of(p.Element) : p.Element, VariableKind.Local, m.Span);
         if (idName is not null) Introduce(id);
         Introduce(member);
         var before = flow;
@@ -463,8 +501,8 @@ public sealed partial class Checker {
             turn.Add(new Branch(new Logic(true, new Comparison(Cmp.Eq, number, NumberOf(at, p)), Placing("lives", s, Occupancy(at, p, false), Generation(at, p, false), place, age)), Seq<Statement>.Empty, new Statement[] { new Continue() }));
         }
         turn.Add(new Store(Whole(id), new Build(id.Type, new Expr[] { place, age, number })));
-        turn.Add(new Store(Whole(member), writes ? new HeldPlace((Ty.Ref)member.Type, MemberAt(at, p, place), p, over.Text, over.Span) : new MemoryRead(p.Element, MemberAt(at, p, place)) { Viewed = true }));
-        ends |= writes;
+        turn.Add(new Store(Whole(member), member.Type != p.Element ? new HeldPlace(member.Type, MemberAt(at, p, place), p, over.Text, over.Span) : new MemoryRead(p.Element, MemberAt(at, p, place)) { Viewed = true }));
+        ends |= member.Type != p.Element;
         turn.AddRange(body);
         this.before = first;
         return new Count(counter.Place.Root, Constant(Ty.U32, 0), last, p.Count, turn.ToArray());
