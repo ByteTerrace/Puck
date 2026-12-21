@@ -277,7 +277,14 @@ public static class Program {
         var root = Files.Root(files);
         var sources = files.Select(f => Files.Read(root, f)).ToList();
         var given = Files.Given(paths).Select(Path.GetFullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return sources.Where((_, i) => given.Contains(Path.GetFullPath(files[i]))).Sum(s => Planting.Say(sources, s, only, all, Console.WriteLine)) == 0 ? 0 : 1;
+        var (asked, found, silent) = (sources.Where((_, i) => given.Contains(Path.GetFullPath(files[i]))).ToList(), 0, new List<string>());
+        foreach (var s in asked) {
+            if (Planting.Say(sources, s, only, all, Console.WriteLine) is { } places) found += places;
+            else silent.Add(s.Path);
+        }
+        if (silent.Count == asked.Count) throw new IOException(asked.Count == 1 ? $"{silent[0]} has no `every` and no `example`" : "none of these has an `every` or an `example`");
+        if (silent.Count > 0) Console.WriteLine($"{silent.Count} {(silent.Count == 1 ? "file has" : "files have")} no `every` and no `example`: {string.Join(", ", silent)}");
+        return found == 0 ? 0 : 1;
     }
 
     static int Check(List<Source> sources, string root, bool fix, bool json, Shelf shelf) {
