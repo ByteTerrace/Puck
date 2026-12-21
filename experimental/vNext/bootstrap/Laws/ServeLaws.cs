@@ -76,7 +76,8 @@ public static class ServeLaws {
 
     /// <summary>
     /// The process that a command leaves behind says to each command what a process of its own says, on the same streams and with the same exit
-    /// code, for sources that are right, that fail and that do not parse, and from another directory of the checkout. The command that leaves it
+    /// code, for sources that are right, that fail and that do not parse, from another directory of the checkout, and for another program with
+    /// modules of the same names. What it builds is the same, byte for byte. The command that leaves it
     /// ends without it, it ends after its checkout is deleted, and it keeps nobody from deleting that.
     /// </summary>
     public static void Standing() {
@@ -84,7 +85,7 @@ public static class ServeLaws {
         // Two checkouts of the same sources, so that neither finds what the other kept.
         string Checkout(string name) {
             var home = Path.Combine(directory, name);
-            foreach (var part in (string[])["bootstrap/Compiler", "src/std", "worlds/small"]) Directory.CreateDirectory(Path.Combine(home, part));
+            foreach (var part in (string[])["bootstrap/Compiler", "src/std", "worlds/small", "worlds/twin"]) Directory.CreateDirectory(Path.Combine(home, part));
             File.WriteAllText(Path.Combine(home, "bootstrap/Compiler/Compiler.csproj"), "<Project/>");
             foreach (var file in Directory.EnumerateFiles(Programs.Standard!, "*.puck")) File.Copy(file, Path.Combine(home, "src/std", Path.GetFileName(file)));
             return Programs.Home(home)!;
@@ -102,7 +103,11 @@ public static class ServeLaws {
         }
         try {
             string[] check = ["check", "worlds/small"];
-            foreach (var home in (string[])[own, other]) File.WriteAllText(Path.Combine(home, "worlds/small/small.puck"), Small);
+            foreach (var home in (string[])[own, other]) {
+                File.WriteAllText(Path.Combine(home, "worlds/small/small.puck"), Small);
+                // The same names and the same body, but `n` has another type.
+                File.WriteAllText(Path.Combine(home, "worlds/twin/twin.puck"), Small.Replace("n: u32", "n: u64", StringComparison.Ordinal));
+            }
             var first = Alone(other, ".", check, true);
             Assert.True(first == Alone(own, ".", check, false), $"the first command says\n{first}");
             Assert.True(Standby.Stands(Standby.Name(other)), "a command leaves no process behind");
@@ -116,6 +121,7 @@ public static class ServeLaws {
                 ("tick {", "tick", ".", check),
                 ("", "", ".", ["build", "worlds/small", "--out", "made"]),
                 ("", "", "worlds/small", ["build", "small.puck", "--out", "made"]),
+                ("", "", ".", ["build", "worlds/twin", "--out", "made"]),
                 ("", "", ".", ["check", "worlds/none"]),
                 ("", "", ".", check),
             }) {
@@ -135,8 +141,9 @@ public static class ServeLaws {
                 Assert.Equal(alone.Item3, said.Error, $"{what}: the errors");
                 answers++;
             }
-            foreach (var file in Directory.EnumerateFiles(Path.Combine(own, "worlds/small/made/o"))) {
-                Assert.True(File.Exists(Path.Combine(other, "worlds/small/made/o", Path.GetFileName(file))), $"the build of the process that stays lacks `{Path.GetFileName(file)}`");
+            foreach (var made in (string[])["made/o", "worlds/small/made/o"]) {
+                string[] Objects(string home) => [.. Directory.EnumerateFiles(Path.Combine(home, made)).Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal)];
+                Assert.Equal(string.Join('\n', Objects(own)), string.Join('\n', Objects(other)), $"the products in `{made}`, each named by its bytes");
             }
             Directory.Delete(directory, true);
             for (var start = Stopwatch.GetTimestamp(); Standby.Stands(Standby.Name(other)); Thread.Sleep(50)) {

@@ -11,8 +11,8 @@ namespace Puck.Compiler;
 /// is most of what a short command takes in a process of its own.
 /// </summary>
 /// <remarks>
-/// <para>It answers a command as a new process does: with a new session, from the files as they are then and the build cache. It takes one command
-/// at a time. While it is at work or not ready, or if it ends before it has answered, the command does its own work.</para>
+/// <para>It answers a command as a new process does: with a new session, from the files as they are then and the build cache. Between commands it
+/// keeps the <see cref="Pieces"/> of single functions, as a session does between saves. It takes one command at a time. While it is at work or not ready, or if it ends before it has answered, the command does its own work.</para>
 /// <para>There is one for each checkout and build of the compiler. It runs from a copy, so that a build can replace the compiler, and holds nothing
 /// open in the checkout. It ends when nobody has asked for <see cref="Idle"/>, and soon after its compiler was built again or its checkout is gone.</para>
 /// </remarks>
@@ -109,6 +109,9 @@ static class Standby {
 
     // ---- the process that stays
 
+    /// <summary>What the commands so far have learned of single functions. Each is known by all that it depends on, so commands for different programs share them.</summary>
+    static readonly Pieces pieces = new();
+
     /// <summary>Answers commands for the checkout around <paramref name="directory"/> until there is no more use for it.</summary>
     /// <param name="original">The compiler that this process is a copy of.</param>
     /// <param name="directory">The working directory of the command that left this process.</param>
@@ -120,7 +123,7 @@ static class Standby {
         var built = File.GetLastWriteTimeUtc(original);
         // The standard library is found once in a process, from the working directory.
         Environment.CurrentDirectory = directory;
-        Ahead.Finish(paths, Shelf.Of(""));
+        Ahead.Finish(paths, Shelf.Of(""), pieces);
         using var pipe = new NamedPipeServerStream(Name(home), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         while (true) {
             // A working directory in the checkout would keep Windows from deleting it.
@@ -153,7 +156,7 @@ static class Standby {
         try {
             Console.SetOut(new Told(to, 1));
             Console.SetError(new Told(to, 2));
-            exit = Program.Run(args);
+            exit = Program.Run(args, pieces);
         } finally {
             Console.SetOut(output);
             Console.SetError(error);

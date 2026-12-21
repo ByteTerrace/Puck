@@ -94,7 +94,8 @@ public static class Program {
     const int Misused = 2;
 
     /// <summary>Does what a command line says in this process and returns the exit code.</summary>
-    internal static int Run(string[] args) {
+    /// <param name="pieces">What is known of single functions from the commands before, and where this one leaves what it learns.</param>
+    internal static int Run(string[] args, Pieces? pieces = null) {
         if (args is ["--help" or "-h" or "help"]) {
             Console.WriteLine(Usage);
             return 0;
@@ -209,7 +210,7 @@ public static class Program {
                 new Serve(paths, output, Console.WriteLine, shelf).Run(stop.Token);
                 return 0;
             }
-            return Compile(args[0], paths, output, platform, subsystem == "gui" ? PeSubsystem.WindowsGui : PeSubsystem.WindowsConsole, identity, fix, json, shelf);
+            return Compile(args[0], paths, output, platform, subsystem == "gui" ? PeSubsystem.WindowsGui : PeSubsystem.WindowsConsole, identity, fix, json, shelf, pieces);
         } catch (Exception r) when (r is Formats.Refusal or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) {
             Console.Error.WriteLine($"puckc: {r.Message}");
             return 1;
@@ -218,12 +219,12 @@ public static class Program {
         }
     }
 
-    static int Compile(string verb, List<string> paths, string output, string platform, PeSubsystem subsystem, Dictionary<string, string> identity, bool fix, bool json, Shelf shelf) {
+    static int Compile(string verb, List<string> paths, string output, string platform, PeSubsystem subsystem, Dictionary<string, string> identity, bool fix, bool json, Shelf shelf, Pieces? pieces) {
         var files = verb == "format" ? Files.Given(paths) : Files.Find(paths);
         var root = Files.Root(files);
         var sources = files.Select(f => Files.Read(root, f)).ToList();
         if (verb == "check") {
-            return Check(sources, root, fix, json, shelf);
+            return Check(sources, root, fix, json, shelf, pieces);
         }
         if (verb == "format") {
             var (wrong, other) = (new List<Diagnostic>(), false);
@@ -244,7 +245,7 @@ public static class Program {
         if (verb == "link") {
             return Link(sources, platform == "windows" ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, subsystem, identity, output == "out" ? null : output);
         }
-        var session = Files.Resume(output, shelf);
+        var session = Files.Resume(output, shelf, pieces);
         var result = session.Compile(sources, verb == "compose");
         Report(result.Said, json);
         if (result.All.Count > 0) {
@@ -310,7 +311,7 @@ public static class Program {
         return found == 0 ? 0 : 1;
     }
 
-    static int Check(List<Source> sources, string root, bool fix, bool json, Shelf shelf) {
+    static int Check(List<Source> sources, string root, bool fix, bool json, Shelf shelf, Pieces? pieces) {
         var all = Shelf.Of(sources);
         if (shelf.Take("clean", all) is not null) {
             if (!json) Console.WriteLine("All checks passed. Reused cached results.");
@@ -318,7 +319,7 @@ public static class Program {
         }
         // What trials need once is made while the sources are checked.
         if (sources.Any(s => s.Text.Contains("example", StringComparison.Ordinal) || s.Text.Contains("every", StringComparison.Ordinal))) MachineTrials.Expect();
-        var session = new Session(shelf);
+        var session = new Session(shelf, pieces);
         var result = session.Check(sources);
         // Run examples and property tests once the sources type-check.
         var trials = new Trials();

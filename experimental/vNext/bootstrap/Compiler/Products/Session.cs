@@ -28,10 +28,10 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 }
 
 /// <summary>Incremental compilation session shared by the CLI, <c>serve</c>, and tests.</summary>
-/// <remarks>Caches module products by text key, revalidating cross-module queries and transitive callee hashes, and tracks running plans for migration. When given a <paramref name="shelf"/> build cache, reuses and persists artifacts across processes.</remarks>
-public sealed class Session(Shelf? shelf = null) {
+/// <remarks>Caches module products by text key, revalidating cross-module queries and transitive callee hashes, and tracks running plans for migration. When given a <paramref name="shelf"/> build cache, reuses and persists artifacts across processes. <paramref name="pieces"/> are those that an earlier session made and no other uses now.</remarks>
+public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
     /// <summary>Caches each function's checked body, post-inlining body, and machine code across builds in this session (<see cref="Compiler.Pieces"/>).</summary>
-    public Pieces FunctionPieces { get; } = new();
+    public Pieces FunctionPieces { get; } = pieces ?? new();
     /// <summary>Optional subdivision count for range proofs (used by tests; 1 also disables the polynomial rule of <c>spec/lang.md §4</c>).</summary>
     public int? Pieces { get; init; }
 
