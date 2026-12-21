@@ -103,7 +103,7 @@ struct Mode { head: [u64; 5] across: u32 shown: u32 whole_across: u32 lines: u32
 struct SourceName { type: u32 size: u32 adapter: [u32; 2] source: u32 device: [u16; 32] }
 struct Adapter { device: [u16; 32] handle: u32 id: [u32; 2] source: u32 }
 struct Scan { adapter: u32 source: u32 in_blank: u8 line: u32 }
-struct Varying { version: u32 is: u32 rest: [u32; 4] }           // NV_GET_VRR_INFO_V1: whether it does now in bit 0
+struct Varying { version: u32 is: u32 rest: [u32; 4] }           // NV_GET_VRR_INFO_V1: bit 0 is 1 while VRR is active
 
 struct SurfaceInfo { type: u32 next: ptr flags: u32 instance: ptr window: ptr }
 
@@ -262,7 +262,7 @@ export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]
   if s.window != null {
     if request_size(host = host, window = s.window, width = width, height = height) {
       show_window(at = user(host = host, symbol = "ShowWindow"), window = s.window, how = 5)       // SW_SHOW, which makes it active
-      s.size_untold = false        // `size` says the first one
+      s.size_untold = false        // initial size is read via `size`
       follow_display(host = host, s = &s)
       return true
     }
@@ -386,7 +386,7 @@ fn tell(s: &Block, kind: Devices.Kind, code: u16, value: i32) {
   let room = put(s = &s, kind = kind, code = code, device = 0, value = value)
 }
 
-// Retains size changes arriving outside `pump` until the ring accepts them.
+// Reports the current size; keeps it pending when no ring is active or the ring is full.
 fn tell_size(s: &Block) {
   let value = wrap(i32((s.width << 16) | s.height))
   s.size_untold = not put(s = &s, kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
@@ -609,8 +609,9 @@ fn follow_display(host: Host, s: &Block) {
   s.cycle = cycle
 }
 
-// Returns refresh cycle (ns) and scanline counts across active paths for `device`. Uses virtual mode rates for Windows
-// 11 dynamic refresh rate and picks the slowest mirrored path. Returns none when there are more than 64 paths.
+// Stores scanline counts and returns the refresh cycle (ns) across active paths for `device`. Uses virtual mode rates
+// for Windows 11 dynamic refresh rate and picks the slowest mirrored path. Returns none if no path matches or buffers
+// (64 paths, 128 modes) overflow.
 fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
   let paths = stack([Path; 64])
   let modes = stack([Mode; 128])
@@ -702,7 +703,7 @@ fn forget_display(host: Host, s: &Block) {
 }
 
 // Estimates the last refresh start from D3DKMTGetScanLine, treating vblank as elapsed time 0 (<=0.5 ms error). DWM
-// timing is unused: on a 60 Hz display its count ran at 63.75 Hz with times 9 ms off (2026-12-19).
+// timing is unused: on a 60 Hz display its count ran at 63.75 Hz with times 9 ms off.
 export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool {
   let s = &Block(address(os))
   let cycle = s.cycle
