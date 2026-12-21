@@ -336,8 +336,8 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
   every value of it: proved where one is made and at each write to a member
   that they name, known wherever such a member is read (`R021`). The start
   values have to satisfy them. To change two members, write the struct whole:
-  `s = Span(low = a, high = b)`. Such a struct cannot stand in `state` or an
-  `input` yet.
+  `s = Span(low = a, high = b)`. Such a struct cannot stand in `state`, an
+  `input` or a script's parameter yet, nor be kept over a `wait` (`A013`).
 - Facts belong to the signature: other modules see them. A function that is
   called from outside, by a question or by foreign code, cannot have them.
 - `where T in ...` limits a type and comes first, in a `where` of its own.
@@ -719,6 +719,11 @@ read as `map[y][x]`. See [a map](author.md#a-map).
   containing arrays, even through references. Embedded views prevent
   copying. Equality also excludes floating-point numbers, vectors,
   addresses and padding gaps.
+- `camps[i] = Camp()` gives a struct that holds arrays its start value where it
+  lies, without a copy beside it: members begin with their defaults, else
+  with zero, scripts in it stop, and names lead to nobody. Members can be given,
+  as in `Camp(gold = 9)`, and are worked out before anything is written.
+- One value fills an array, as in `camps = Camp()` or `grid = 0`.
 
 A parameter `w: &World` refers directly to a struct. A tick may pass a
 state struct by reference only if it contains an array or lies in one
@@ -1130,6 +1135,8 @@ lanes before comparing them.
   equality. An upper bound of `min(y, z)` implies both bounds.
 - A bound against a difference bounds the sum: `taken <= 4 - bag` gives
   `bag + taken <= 4`, also through `let space = 4 - bag` and `taken <= space`.
+- What lies under both sides of a `min` lies under it, what lies over both sides of a `max` over it, and `clamp(x, a, b)`
+  between `a` and `b`. So of `low = clamp(x, s.low, s.high)` and `high = clamp(y, low, s.high)` it is known that `low <= high`.
 - `a + b` is at least `a` plus the lower limit of `b`. For nonnegative
   `b`, the slice `v[a..a + b]` has length `b`.
 - Relations add up, over sums of any number of names: `a + b <= n` and `n <= m`

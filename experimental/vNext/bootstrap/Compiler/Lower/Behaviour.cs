@@ -87,8 +87,7 @@ public sealed partial class Lowering {
             var names = Rewrite.All(made.Body).SelectMany(x => x.Uses).Select(v => v.Name).ToHashSet(StringComparer.Ordinal);
             var used = made.Params.Skip(first).Select((p, k) => (p, k)).Where(x => names.Contains(x.p.Name)).Select(x => x.k).ToHashSet();
             return (used, all => {
-                Value[] kept = [.. made.Params.Where((_, k) => k < first || all.Contains(k - first))];
-                root.blocks[at] = made with { ParamBindings = Unbound(kept.Length), Body = made.Body with { Params = kept }, Blocks = Seq<Function>.Empty };
+                root.blocks[at] = made.Keeping(k => k < first || all.Contains(k - first)) with { Blocks = Seq<Function>.Empty };
                 return symbol.Name;
             });
         }

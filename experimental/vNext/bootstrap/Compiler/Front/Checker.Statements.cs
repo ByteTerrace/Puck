@@ -938,6 +938,13 @@ public sealed partial class Checker {
         flow.Become(p, value.Range);
         Learn(new Read(p), 0, value);
         Learn(value, 0, new Read(p));
+        // Beside the names in a `min`, `max` or `clamp` it can stand surely, though no side of it says so alone.
+        if (p.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && Unled(value) is Limit or Operate { Op: Arith.Min or Arith.Max }) {
+            foreach (var beside in NamesIn(value).DistinctBy(e => Linear(e)).ToList()) {
+                if (Proves(beside, 0, value)) Learn(beside, 0, new Read(p));
+                if (Proves(value, 0, beside)) Learn(new Read(p), 0, beside);
+            }
+        }
         // A fixed-point number that is exactly what it was made from stands beside it in steps, lane by lane.
         if (p.Type is Ty.Plain { Type: { IsFixed: true } own }) {
             for (var lane = own.IsVector ? 0 : -1; lane < (own.IsVector ? own.Lanes : 0); lane++) {
@@ -945,6 +952,8 @@ public sealed partial class Checker {
             }
         }
     }
+
+    static IEnumerable<Expr> NamesIn(Expr e) => Linear(e) is var (name, _) ? name.Root is null ? [] : [e] : Escapes.Children(e).SelectMany(NamesIn);
 
     /// <summary>
     /// A name takes a value that is made from the name itself, as in <c>n = sat(n + m)</c>. In the value it means what it was before: only what the value says of
@@ -1132,7 +1141,7 @@ public sealed partial class Checker {
         }
         if (!place.Viewed) Node(left.Span, "it writes memory");
         if (Lies(place)) {
-            return Copied(place, left, right);
+            return Afresh(place, left, right) is (true, var made) ? made : Copied(place, left, right);
         }
         var spot = SpotOf(place.At);  // Capture spot before RHS evaluation can invalidate it.
         var (member, since) = (place.Of is null ? null : sought, Moves);
@@ -1554,6 +1563,9 @@ public sealed partial class Checker {
             }
             if (n.Kind == SyntaxKind.Invoke && !(n.Nodes[0].Kind == SyntaxKind.Name && (TypeCalled(n.Nodes[0]) is Ty.Plain || n.Nodes[0].Text is "min" or "max" or "clamp" or "abs" or "wrap" or "sat" or "length"))) {
                 flow.Wrote();
+            }
+            if (scripts.Count > 0 && n.Kind == SyntaxKind.Invoke && Started(n) is var (_, at, _) && Find(RootOf(at).Text) is { Kind: VariableKind.State } own) {
+                flow.Forget(own);
             }
             if (IsOwnState(n)) {
                 module.Fields.ForEach(f => flow.Forget(f.Variable));

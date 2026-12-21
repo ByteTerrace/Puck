@@ -8,6 +8,7 @@ and what the language refused on the way stands below with its smallest form.
 | `squad.puck` | soldiers that look for the nearest enemy, march and strike | populations, behaviour |
 | `lift.puck` | two lifts, a queue of calls, riders who may leave | two populations that name each other, behaviour, facts |
 | `shots.puck` | shots that know who fired them | names of the fallen, behaviour |
+| `camps.puck` | camps with queues, units and a map, put back in one line | structs open in a type, start values in place |
 
 ## Refused, though right
 
@@ -20,8 +21,8 @@ and what the language refused on the way stands below with its smallest form.
 
 ## Missing
 
-- A population in a struct, in an array or as a local: one for each player, one for each match. `clear()` empties one; a
-  group of state that is put back whole has to be written out.
+- A population in a struct, in an array or as a local: one for each player, one for each match. `clear()` empties one, on
+  a line of its own beside `match = Match()`, which puts back all that a struct holds.
 - `every(of: flock)`: nothing draws a population. `example` fills one by hand.
 - Members by owner and kind without a look at all of them. `count(of = soldiers, which = (s) { s.side == side })` costs
   what all the living cost, each time.

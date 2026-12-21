@@ -297,6 +297,9 @@ public sealed partial class Checker {
         if (e is Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type: Ty.Plain { IsWhole: true } } c && c.A.Range.Within(Range.Of(c.Type.Pir!))) {
             return Over(c.A);
         }
+        if (e is Limit { Type: Ty.Plain { IsWhole: true } } l) {
+            return [.. all, .. Over(l.High)];
+        }
         if (e is not Operate { Type: Ty.Plain { IsWhole: true } } o) {
             return all;
         }
@@ -330,6 +333,7 @@ public sealed partial class Checker {
         // What is added and stopped at the end of the type is at least what it was added to.
         Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Sat, Op: Arith.Add } o => [(o, 0), .. o.B.Range.Low >= 0 ? new[] { (o.A, BigInteger.Zero) } : [], .. o.A.Range.Low >= 0 ? new[] { (o.B, BigInteger.Zero) } : []],
         Operate { Type: Ty.Plain { IsWhole: true }, Op: Arith.Max } o => [(o, 0), .. Under(o.A), .. Under(o.B)],
+        Limit { Type: Ty.Plain { IsWhole: true } } l => [(l, 0), .. Under(l.Low)],  // Its lower end is proved to be at most its upper one.
         _ => [(e, 0)],
     };
 
@@ -341,6 +345,10 @@ public sealed partial class Checker {
         // max(x, y) <= b holds only if both operands are <= b.
         if (Unled(a) is Operate { Op: Arith.Max } m) {
             return Proves(m.A, k, b) && Proves(m.B, k, b);
+        }
+        // What lies under both sides lies under the lesser, and what lies under a number and its upper stop lies under it once it is stopped there.
+        if (Unled(b) is Operate { Op: Arith.Min } n && Proves(a, k, n.A) && Proves(a, k, n.B) || Unled(b) is Limit stopped && Proves(a, k, stopped.X) && Proves(a, k, stopped.High)) {
+            return true;
         }
         if (Middle(a) is var (_, high, less) && Proves(high, k - less, b) || Middle(b) is var (low, _, _) && Proves(a, k, low)) {
             return true;
@@ -748,10 +756,10 @@ public sealed partial class Checker {
                 Help = "Take the room as a parameter, such as `room: &[T]`, or keep indices.",
             }, Stand(s.Span, "0"));
         }
-        if (!element.CanStart || element is { BeginsApart: true, InPlace: true }) {
+        if (!element.CanStart) {
             return Bad("A003", first.Span, new($"Stack buffer element type `{element}` has nothing to start with") {
                 Note = "`stack` starts every member with its default, or with zero.",
-                Help = element.InPlace ? "Use elements whose arrays start with zeros." : "Give each member that cannot be zero a default.",
+                Help = "Give each member that cannot be zero a default.",
             }, Stand(s.Span, "0"));
         }
         // Arrays without addresses or floats can stay in simulation. A struct buffer yields a reference.
@@ -791,10 +799,7 @@ public sealed partial class Checker {
         var i = new Variable("i", Ty.U64, VariableKind.Local, default);
         var most = (long)count.Range.High;
         var nth = new Read(Whole(i)) { Range = new(0, Math.Max(most - 1, 0)) };
-        var each = new MemoryWrite(element, new Advance(at, nth, new Ty.View(element, true).Stride), Rebuilt(element, new(Begins(element).SelectMany(x => x))));
-        return new Sequence(new[] { store, new Count(i, Constant(Ty.U64, 0), count, most, new Statement[] { each }) }, As(at));
-
-        static IEnumerable<Seq<UInt128>> Begins(Ty t) => t is Ty.Record r ? r.Members.SelectMany(m => m.Start ?? Begins(m.Type)) : t.Leaves.Select(l => new Seq<UInt128>(new UInt128[l.Lanes]));
+        return new Sequence(new[] { store, new Count(i, Constant(Ty.U64, 0), count, most, Beginning(element, null)(Stepped(at, nth, new Ty.View(element, true))).ToArray()) }, As(at));
     }
 
     // ---- Whole-array copy and compare

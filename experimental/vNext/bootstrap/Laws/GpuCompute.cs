@@ -9,8 +9,13 @@ namespace Puck.Laws;
 public static unsafe partial class GpuLaws {
     internal const string Kernels = """
         module Work
+        fn apply(value: T, by: fn(x: T) -> T) -> T where T in any { return by(x = value) }
         pass series: compute(777) {
-          kernel(i: element_index) -> u64 { sat(u64(i) + 4294967296) }
+          kernel(i: element_index) -> u64 {
+            let beams = u64x4(sat(u64(i) + 4294967296))
+            let lit = apply(value = beams, by = (x) { wrap(x * u64x4(2)) })
+            return lit.w
+          }
         }
         pass following: compute(777) {
           kernel(i: element_index) -> u64 { sat(series[i] + 1) }
@@ -27,7 +32,7 @@ public static unsafe partial class GpuLaws {
 
     internal static void CheckElements(ReadOnlySpan<ulong> actual) {
         for (var i = 0; i < actual.Length; i++) {
-            var expected = i < 2 * Elements ? (1UL << 32) + (uint)(i % Elements + i / Elements) : 0xA5A5A5A5A5A5A5A5UL;
+            var expected = i < 2 * Elements ? ((1UL << 32) + (uint)(i % Elements)) * 2 + (uint)(i / Elements) : 0xA5A5A5A5A5A5A5A5UL;
             Assert.Equal(expected, actual[i], $"computed element {i} including tail sentinel");
         }
     }
