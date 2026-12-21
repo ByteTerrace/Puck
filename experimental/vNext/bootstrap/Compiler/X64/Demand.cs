@@ -13,8 +13,12 @@ namespace Puck.Compiler.X64;
 /// written (a memory input's base and index with it). Such an input never shares that definition's register.
 /// <see cref="Temps"/> and <see cref="VectorTemps"/> are registers the operation writes and reads only within itself, as the allocator picks
 /// them; they are never spilled.
+/// <see cref="Inputs"/> and <see cref="Outputs"/> name, by index in <c>Uses</c> and <c>Defines</c>, the values the form takes only in registers.
+/// A spilled one is loaded into a register free there before the operation, or stored from one after it
+/// (<see cref="Allocator.Result.Reloads"/>); any other spilled value the form reads or writes in its slot.
 /// </remarks>
-public readonly record struct Demand(ulong Read = 0, ulong Written = 0, ulong Clobbered = 0, int Temps = 0, int VectorTemps = 0, ulong[]? Late = null) {
+public readonly record struct Demand(ulong Read = 0, ulong Written = 0, ulong Clobbered = 0, int Temps = 0, int VectorTemps = 0, ulong[]? Late = null,
+    ulong Inputs = 0, ulong Outputs = 0) {
     public const int Vectors = 16;
     public static Demand None => default;
 

@@ -1,0 +1,238 @@
+/// Supports of convex cores: the point of a core farthest along a way, in the core's own frame. A core is a point, a
+/// box, a rod along y, an upright cylinder or a superellipsoid swept along y. Solids are cores grown by a radius, and
+/// GJK and EPA meet them by these supports alone. Where several points are farthest, as on a face, a lane whose way is
+/// 0 answers its middle.
+module Supports
+import Cylinders
+import Powers
+import Wholes
+
+// A core reaches 2^9 m from its centre, and a way's lanes lie within 2^14 m, 2^30 raw steps.
+const reach = 512
+const reach_raw = 33554432  // 2^25
+const half_reach = 256
+const way = 16384
+const one_log: i64 = 72057594037927936  // a logarithm's 1, in steps of 2^-56
+// The least share above 0.
+const least: unit64 = 0.0000000000000000002168404344971008868
+
+/// An upright cylinder about the y axis.
+export struct Cylinder {
+  /// The radius.
+  radius: fixed64 in 0..=reach
+  /// Half the height.
+  half: fixed64 in 0..=reach
+}
+
+/// A superellipsoid, the points where |x / e.x|^p + |y / e.y|^p + |z / e.z|^p is at most 1 for the extent e and the
+/// exponent p, swept along y.
+export struct Superellipsoid {
+  /// The extent along each axis.
+  extent: fixed64x3 in 0..=half_reach
+  /// The exponent: 2 is an ellipsoid, and higher ones come nearer a box.
+  exponent: fixed64 in 2..=64
+  /// Half the length of the sweep along y, 0 for none.
+  along: fixed64 in 0..=half_reach
+}
+
+/// A convex core.
+export enum Core {
+  /// A point at the origin.
+  point
+  /// A box of these half extents.
+  box(fixed64x3 in 0..=reach)
+  /// A rod along y of this half length.
+  rod(fixed64 in 0..=reach)
+  /// An upright cylinder.
+  cylinder(Cylinder)
+  /// A superellipsoid.
+  superellipsoid(Superellipsoid)
+}
+
+/// Returns the point of `core` farthest along `toward`, each lane within a raw step of the exact point; the middle of
+/// any face, edge or rim square to it; and the origin for no way at all. The point, box, rod and cylinder answer the
+/// exact point rounded once.
+export fn support(core: Core, toward: fixed64x3 in -way..=way) -> fixed64x3 in -reach..=reach {
+  var out: fixed64x3 in -reach..=reach = (0, 0, 0)
+  match core {
+    point { out = (0, 0, 0) }
+    box(half) {
+      out = (signed(of = half.x, by = toward.x), signed(of = half.y, by = toward.y), signed(of = half.z, by = toward.z))
+    }
+    rod(half) { out = (0, signed(of = half, by = toward.y), 0) }
+    cylinder(c) {
+      let r = raw(c.radius)
+      // A lane carried onto the rim never passes the radius.
+      let x: i64 in -reach_raw..=reach_raw = Cylinders.onto(a = raw(toward.x), b = raw(toward.z), r = r) else {
+        return (0, 0, 0)
+      }
+      let z: i64 in -reach_raw..=reach_raw = Cylinders.onto(a = raw(toward.z), b = raw(toward.x), r = r) else {
+        return (0, 0, 0)
+      }
+      out = (from_raw(x), signed(of = c.half, by = toward.y), from_raw(z))
+    }
+    superellipsoid(s) {
+      let lump = lobe(extent = s.extent, exponent = s.exponent, toward = toward)
+      let along = if raw(toward.y) > 0 then s.along else if raw(toward.y) < 0 then -s.along else 0
+      out = (lump.x, lump.y + along, lump.z)
+    }
+  }
+  return out
+}
+
+every(
+  kind: u32 in 0..=4,
+  size: fixed64x3 in 0..=256,
+  exponent: fixed64 in 2..=64,
+  along: fixed64 in 0..=256,
+  toward: fixed64x3 in -16384..=16384,
+  other: fixed64x3 in -16384..=16384,
+  nudge: fixed64x3 in -64..=64,
+  dx: i64 in -64..=64,
+  dy: i64 in -64..=64,
+) {
+  let core = made(kind = kind, size = size, exponent = exponent, along = along)
+  let s = support(core = core, toward = toward)
+  // No point of the core lies farther along the way, neither one drawn far off nor one near it, beyond a raw step a
+  // lane of each.
+  let near = clamp(toward + nudge, -16384, 16384)
+  ahead(toward = toward, s = s, o = support(core = core, toward = other))
+  ahead(toward = toward, s = s, o = support(core = core, toward = near))
+  ahead(toward = near, s = support(core = core, toward = near), o = s)
+  // The way reversed reaches the opposite point, and x and z swapped, the point with them swapped.
+  all(support(core = core, toward = -toward) == -s)
+  let mirror = made(kind = kind, size = (size.z, size.y, size.x), exponent = exponent, along = along)
+  let t = support(core = mirror, toward = (toward.z, toward.y, toward.x))
+  t.x == s.z and t.y == s.y and t.z == s.x
+  // An ellipse, exactly: its support is the circle's carried by its extents.
+  let e = (size.x, size.y, 0)
+  let flat = support(
+    core = .superellipsoid(Superellipsoid(extent = e, exponent = 2, along = 0)),
+    toward = (from_raw(dx), from_raw(dy), 0),
+  )
+  let ax = Cylinders.onto(a = raw(e.x) * dx, b = raw(e.y) * dy, r = raw(e.x))
+  let ay = Cylinders.onto(a = raw(e.y) * dy, b = raw(e.x) * dx, r = raw(e.y))
+  abs(raw(flat.x) - ax) <= 1 and abs(raw(flat.y) - ay) <= 1 and flat.z == 0
+}
+
+example {
+  let box = Core.box((1, 2, 3))
+  all(support(core = box, toward = (1, -1, 0)) == (1, -2, 0))
+  all(support(core = .rod(2), toward = (5, 1, 5)) == (0, 2, 0))
+  all(support(core = .cylinder(Cylinder(radius = 1, half = 2)), toward = (3, 1, 4)) == (
+        from_raw(39322),
+        2,
+        from_raw(52429)
+      ))
+  all(support(core = .point, toward = (1, 2, 3)) == (0, 0, 0))
+  let ball = Core.superellipsoid(Superellipsoid(extent = (1, 1, 1), exponent = 2, along = 0.5))
+  all(support(core = ball, toward = (0, 3, 0)) == (0, 1.5, 0))
+  all(support(core = ball, toward = (3, 0, 4)) == (from_raw(39322), 0, from_raw(52429)))
+  // A cube's corner, the exponent high: the diagonal's point is 3^(-1/64) of the way out on each lane, 64420.6 raw steps.
+  let cube = Core.superellipsoid(Superellipsoid(extent = (1, 1, 1), exponent = 64, along = 0))
+  all(support(core = cube, toward = (1, 1, 1)) == fixed64x3(from_raw(64421)))
+  all(support(core = box, toward = (0, 0, 0)) == (0, 0, 0))
+}
+
+// Gallery model, not recorded: the gallery's superellipsoids, of exponents 2, 3, 4 and 8 and up to 0.5 m round
+// (worlds/gallery/shapes.md:308), met along any way.
+usual(toward: fixed64x3 in -1..=1, e: u32 in 0..=3) {
+  let exponent = from_raw(i64(if e == 3 then 8 else e + 2) * 65536)
+  support(
+    core = .superellipsoid(Superellipsoid(extent = (0.5, 0.25, 0.4), exponent = exponent, along = 0)),
+    toward = toward,
+  )
+}
+
+// `of` with the sign of `by`, and 0 where `by` is 0.
+fn signed(of: fixed64 in 0..=reach, by: fixed64) -> fixed64 in -reach..=reach {
+  return if raw(by) > 0 then of else if raw(by) < 0 then -of else 0
+}
+
+// The support of a superellipsoid with no sweep. With `c = |toward| e` lane by lane, `w = c / max(c)` and
+// `q = p / (p - 1)`, the farthest point is `e w^(q - 1) / (sum of w^q)^(1 / p)` with the way's signs. Every power is
+// taken through logarithms, so each lane is `e` times `2` to a power at most 0.
+fn lobe(
+  extent: fixed64x3 in 0..=half_reach,
+  exponent: fixed64 in 2..=64,
+  toward: fixed64x3 in -way..=way,
+) -> fixed64x3 in -half_reach..=half_reach {
+  let c = (weight(e = extent.x, t = toward.x), weight(e = extent.y, t = toward.y), weight(e = extent.z, t = toward.z))
+  let top = max(c.x, max(c.y, c.z))
+  if top == 0 { return (0, 0, 0) }
+  let p = raw(exponent)
+  let lx = logarithm(c = c.x, top = top)
+  let ly = logarithm(c = c.y, top = top)
+  let lz = logarithm(c = c.z, top = top)
+  // The sum of `w^q` is from 1, at the greatest lane, to 3; its logarithm is that of a quarter of it, and 2.
+  let sum = u64(raw(dual(l = lx, p = p))) + u64(raw(dual(l = ly, p = p))) + u64(raw(dual(l = lz, p = p)))
+  let quarter: unit64 in 0.25..=0.75 = unit_raw(i64((sum + 2) >> 2)) else { return (0, 0, 0) }
+  // The sum is at least 1, so its logarithm is at least 0, and at most log2 3 below 2.
+  let scale: i128 in 0..=1 << 56 = Wholes.nearest_divide(
+    a = (i128(Powers.log2(x = quarter)) + 2 * i128(one_log)) * 65536,
+    b = i128(p),
+  ) else { return (0, 0, 0) }
+  return (
+    lane(e = extent.x, l = lx, p = p, scale = scale, t = toward.x),
+    lane(e = extent.y, l = ly, p = p, scale = scale, t = toward.y),
+    lane(e = extent.z, l = lz, p = p, scale = scale, t = toward.z)
+  )
+}
+
+// A lane's weight, `|t| e` in raw steps squared.
+fn weight(e: fixed64 in 0..=half_reach, t: fixed64 in -way..=way) -> u128 in 0..=1 << 54 {
+  return u128(abs(raw(t))) * u128(raw(e))
+}
+
+// The logarithm of a lane's share of the greatest weight, or 1 where the lane weighs nothing.
+fn logarithm(c: u128 in 0..=1 << 54, top: u128 in 1..=1 << 54) -> i64 {
+  // No lane weighs more than the greatest; one that rounds to nothing has no logarithm.
+  let q: i128 in 1..=1 << 62 = Wholes.nearest_divide(a = i128(c) << 62, b = i128(top)) else { return one_log }
+  let share: unit64 in least..=1 = unit_raw(i64(q)) else { return one_log }
+  return Powers.log2(x = share)
+}
+
+// `w^q`, 2 to the power `l p / (p - 1)`, and 0 for no weight.
+fn dual(l: i64, p: i64 in 131072..=4194304) -> unit64 in 0..=1 {
+  if l > 0 { return 0 }
+  // A power below the least `i64` is far below a step.
+  let y: i128 in -(1 << 63)..=0 = Wholes.nearest_divide(a = i128(l) * i128(p), b = i128(p) - 65536) else { return 0 }
+  return Powers.exp2(y = i64(y))
+}
+
+// One lane of the point: `e` times 2 to the power `l / (p - 1) - scale`, with the way's sign.
+fn lane(
+  e: fixed64 in 0..=half_reach,
+  l: i64,
+  p: i64 in 131072..=4194304,
+  scale: i128 in 0..=1 << 56,
+  t: fixed64 in -way..=way,
+) -> fixed64 in -half_reach..=half_reach {
+  if l > 0 { return 0 }
+  let part: i128 in -(1 << 62)..=0 = Wholes.nearest_divide(a = i128(l) * 65536, b = i128(p) - 65536) else { return 0 }
+  let share = u64(raw(Powers.exp2(y = i64(part - scale))))
+  let size = (u128(raw(e)) * u128(share) + (1 << 61)) >> 62
+  let sized: fixed64 in 0..=half_reach = from_raw(i64(size)) else { return 0 }
+  return if raw(t) > 0 then sized else if raw(t) < 0 then -sized else 0
+}
+
+// A core of each kind from one set of sizes.
+fn made(
+  kind: u32 in 0..=4,
+  size: fixed64x3 in 0..=256,
+  exponent: fixed64 in 2..=64,
+  along: fixed64 in 0..=256,
+) -> Core {
+  if kind == 0 { return .point }
+  if kind == 1 { return .box(size) }
+  if kind == 2 { return .rod(size.y) }
+  if kind == 3 { return .cylinder(Cylinder(radius = max(size.x, size.z), half = size.y)) }
+  return .superellipsoid(Superellipsoid(extent = size, exponent = exponent, along = along))
+}
+
+// Whether `s` lies at least as far along `toward` as `o`, beyond a raw step a lane of each.
+fn ahead(toward: fixed64x3 in -16384..=16384, s: fixed64x3 in -reach..=reach, o: fixed64x3 in -reach..=reach) -> bool {
+  let t = (i128(raw(toward.x)), i128(raw(toward.y)), i128(raw(toward.z)))
+  let gap = t.x * i128(raw(s.x) - raw(o.x)) + t.y * i128(raw(s.y) - raw(o.y)) + t.z * i128(raw(s.z) - raw(o.z))
+  return gap >= -2 * (abs(t.x) + abs(t.y) + abs(t.z))
+}
