@@ -1,7 +1,7 @@
 module Pond
 struct Fish { pos: fixed64x2 speed: fixed64x2 in -0.03..=0.03 }
+random sea
 state {
-  sea: stream
   fish: [Fish; 8]
   depth: [[u8; 16]; 16]
   leader: fixed64x2 = (0, 0)
@@ -17,7 +17,8 @@ fn mark(grid: &[[u8; 16]; 16], pos: fixed64x2) {
 tick {
   for i in 0..8 {
     if fish[i].speed.x == 0 {
-      let n = i + fixed64(next(sea) >> 16) / 65536
+      // Fish `i` takes word `i`, so a fish that does not draw this tick moves no other fish's word.
+      let n = i + fixed64(draw(sea, i) >> 16) / 65536
       fish[i].speed = (0.013 + n * 0.002, 0.021 - n * 0.001)
     }
     fish[i].pos = fish[i].pos + fish[i].speed

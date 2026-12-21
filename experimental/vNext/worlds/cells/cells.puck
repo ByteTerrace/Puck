@@ -9,8 +9,8 @@ const slow: fixed64 = 0.005      // max mote speed per component, per tick
 
 // Motes drift in [-1, 1]^2. Color by Z-order rank so nearby ranks have similar hues.
 struct Mote { pos: fixed64x2 in -1..=1 way: fixed64x2 in -0.01..=0.01 rank: u32 in 0..count }
+random sea
 state {
-  sea: stream
   motes: [Mote; count]
   keys: [u64; count]
   ids: [u32; count]

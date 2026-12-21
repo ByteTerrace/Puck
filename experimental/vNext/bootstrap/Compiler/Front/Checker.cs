@@ -539,6 +539,9 @@ public sealed partial class Checker {
                 }
                 break;
             }
+            case SyntaxKind.Random when Name(1) is { } n:
+                Source(s, n);
+                break;
             case SyntaxKind.Cell when Name(1) is { } n:
                 NeedsRaw(s.Span, "a cell", "keep data in state or a stack buffer instead");
                 if (Declare(s.TextOf(n), "a cell", n.Span)) {
@@ -645,7 +648,7 @@ public sealed partial class Checker {
         if (m.Nodes.Skip(1).Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault() is not { } value || type.IsBroken) {
             return null;
         }
-        if (type is Ty.Array { HoldsStream: false } array) {
+        if (type is Ty.Array array) {
             if (Elements(value, array, $"the default of `{name}`") is { } elements) {
                 return elements;
             }
@@ -657,7 +660,7 @@ public sealed partial class Checker {
         }
         if (type.InPlace || type.Held is null && type is not (Ty.Record or Ty.Enum)) {
             Error("A004", value.Span, type.InPlace ? new($"`{type}` cannot have a whole-value default here") {
-                    Note = "Set defaults on individual members and leave streams to the world.",
+                    Note = "Set defaults on individual members.",
                 }
                 : new($"Type `{type}` cannot have a default value"), Stand(new Span(m.Nodes[0].Span.End, value.Span.End), ""));
             return null;
@@ -1007,7 +1010,7 @@ public sealed partial class Checker {
                     }, Stand(p.Nodes[^1].Span, "u32"));
                     type = Ty.Unknown;
                 } else if (type.InPlace) {
-                    Error("T011", p.Nodes[^1].Span, new($"Parameter cannot take `{type}` by value because it contains an array or stream") {
+                    Error("T011", p.Nodes[^1].Span, new($"Parameter cannot take `{type}` by value because it contains an array") {
                         Help = "Pass a struct by reference, or pass a view of the array elements.",
                     }, Stand(p.Nodes[^1].Span, $"&{type}"));
                     type = Ty.Unknown;
@@ -1030,7 +1033,7 @@ public sealed partial class Checker {
             f.Result = maybe ? new Ty.Maybe(plain) : plain;
             var (returned, span) = maybe ? (((Ty.Maybe)f.Result).Of, r.Nodes[0].Span) : (f.Result, r.Span);
             if (returned.InPlace) {
-                Error("T011", span, new($"Cannot return `{returned}` by value because it contains an array or stream") {
+                Error("T011", span, new($"Cannot return `{returned}` by value because it contains an array") {
                     Help = "Pass a writable reference parameter for the destination instead.",
                 }, Stand(span, "u32"));
                 f.Result = maybe ? new Ty.Maybe(Ty.Unknown) : Ty.Unknown;
@@ -1217,7 +1220,7 @@ public sealed partial class Checker {
 
     static readonly Dictionary<string, Ty> Plains = MakePlains();
     /// <summary>Gets all built-in language keywords, types, and intrinsic names allowed in backticks in doc comments.</summary>
-    internal static HashSet<string> Language => language ??= new([.. Parser.Reserved, .. Parser.Items, .. Plains.Keys, .. BuiltIns.Keys, "Host", "State", "none", "stream", PictureSize], StringComparer.Ordinal);
+    internal static HashSet<string> Language => language ??= new([.. Parser.Reserved, .. Parser.Items, .. Plains.Keys, .. BuiltIns.Keys, "Host", "State", "none", "timeless", PictureSize], StringComparer.Ordinal);
     static HashSet<string>? language;
 
     static Dictionary<string, Ty> MakePlains() {
@@ -1233,7 +1236,6 @@ public sealed partial class Checker {
 
     /// <summary>Resolves a type allowed in a state field or struct member, including fixed-size arrays.</summary>
     Ty Stored(Syntax s, bool field = false) {
-        if (field && s.Text == "stream") return Ty.Stream;
         if (s.Kind != SyntaxKind.ArrayType || s.Nodes.Count != 2) {
             var type = Type(s);
             if (type != Ty.Host) return type;
@@ -1244,13 +1246,6 @@ public sealed partial class Checker {
             return Ty.Unknown;
         }
         var element = Stored(s.Nodes[0], field: true);
-        if (element.HoldsStream) {
-            Error("LAY14", s.Span, new("Array element type cannot contain a `stream`") {
-                Note = "Elements of an array would share a single seed.",
-                Help = "Give each `stream` its own state field.",
-            }, Stand(s.Span, "u32"));
-            return Ty.Unknown;
-        }
         var count = Whole(s.Nodes[1], "an array's length");
         if (element.IsUnknown || element.IsBroken || count is null) {
             return Ty.Unknown;
@@ -1428,9 +1423,9 @@ public sealed partial class Checker {
             return own;
         }
         if (name == "stream") {
-            Error("T014", s.Span, new("`stream` cannot be used as a general type") {
-                Note = "A `stream` must be declared as its own state field.",
-                Help = "Call `next` on the state field to read a `u32`.",
+            Error("T014", s.Span, new("`stream` is not a type") {
+                Note = "A random source keeps no state. Its draws depend on the world, the instance, the source, the block, the tick and the index.",
+                Help = "Declare the source beside `state`, as `random sea`, and draw with `next(sea)`.",
             }, Stand(s.Span, "u32"));
             return Ty.Unknown;
         }
@@ -1499,7 +1494,7 @@ public sealed partial class Checker {
         }
         if (type.InPlace || type == Ty.Ptr || type == Ty.Host || type.HoldsView) {
             Error("T015", s.Nodes[0].Span, new($"Constant cannot have type `{type}`") {
-                Note = "Use a constant value without addresses, views, streams or in-place storage, or a table of such values.",
+                Note = "Use a constant value without addresses, views or in-place storage, or a table of such values.",
             }, Stand(s.Nodes[0].Span, "fixed64"));
             type = Ty.Unknown;
         }
@@ -1773,12 +1768,7 @@ public sealed partial class Checker {
             }
             defaults = [.. type.Starts];
         } else if (type.InPlace) {
-            if (type.HoldsStream) {
-                Error("A004", v.Span, new("A field containing a `stream` cannot have a default value") {
-                    Note = "The world seeds streams automatically.",
-                    Help = "Omit the default.",
-                }, Stand(new Span(typeNode.Span.End, v.Span.End), ""));
-            } else if (type is Ty.Array array && Elements(v, array, $"the default of `{name}`") is { } said) {
+            if (type is Ty.Array array && Elements(v, array, $"the default of `{name}`") is { } said) {
                 elements = said;
             } else if (v.Text != "0") {
                 Error("A004", v.Span, new($"Invalid default for `{type}`") {

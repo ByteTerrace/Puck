@@ -406,7 +406,7 @@ public static class Int {
     }
 }
 
-/// <summary>Implements the PCG32-XSH-RR generator used by <c>stream</c> state fields.</summary>
+/// <summary>Implements PCG32-XSH-RR (O'Neill, 2014), the generator that tools use to draw trial and `usual` cases. Simulation draws use <see cref="Philox"/>.</summary>
 public struct Pcg32(ulong state, ulong inc) {
     public const ulong Multiplier = 6364136223846793005UL;
     public ulong State = state;
@@ -427,13 +427,5 @@ public struct Pcg32(ulong state, ulong inc) {
         g.State = unchecked(g.State + initstate);
         g.Next();
         return g;
-    }
-
-    /// <summary>Seeds a <c>stream</c> state field from the world digest, module instance key, and field path.</summary>
-    public static Pcg32 SeedField(Digest world, string instanceKey, string fieldPath) {
-        var w = new ByteWriter().D(world).Str(instanceKey).Str(fieldPath);
-        var d = Hash.Tagged("puck.stream.v1", w.ToArray());
-        var b = d.Bytes;
-        return Seed(System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(b), System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(b[8..]));
     }
 }

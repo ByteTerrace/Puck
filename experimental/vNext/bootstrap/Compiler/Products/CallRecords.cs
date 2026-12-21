@@ -590,7 +590,7 @@ public static class CallRecords {
     public static Part Ticked(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, ulong ticks) {
         const int Base = 4096;
         var plan = world.Plan;
-        var arena = Arena.Genesis(plan, d => world.Layouts[d], Digest.Of(Encoding.UTF8.GetBytes(world.World)));
+        var arena = Arena.Genesis(plan, d => world.Layouts[d]);
         var code = plan.Blocks.Where(b => b.Tick != Block.None).ToList();
         var envs = (arena.Length + 7) / 8 * 8;
         var memory = new byte[envs + code.Sum(b => 24 + 8 * (b.Reads.Count + b.Writes.Count))];

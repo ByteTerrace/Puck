@@ -56,7 +56,8 @@ public sealed record HeldPlace(Ty.Ref To, Expr Address, Ty.Enum Of, string Text,
 public sealed record StateAddress(Variable Field) : Expr(Ty.Ptr);
 /// <summary>Represents <c>&amp;state</c> passed from a tick to a helper function; scalar fields are spilled before the call and reloaded afterward.</summary>
 public sealed record OwnState(Ty Type) : Expr(Type) { public override bool Eager => false; }
-public sealed record Draw(Expr At) : Expr(Ty.U32) { public override bool Eager => false; }
+/// <summary>Draws the word at <paramref name="Index"/> from <paramref name="Source"/> (spec/arithmetic.md §4): a <c>u32</c> index, or a <c>u64</c> one for a timeless source.</summary>
+public sealed record Draw(SourceSymbol Source, Expr Index, Span Span) : Expr(Ty.U32) { public override bool Eager => false; }
 public sealed record Operate(Ty Type, Arith Op, Mode Mode, Expr A, Expr B) : Expr(Type) {
     public override bool Eager => A.Eager && B.Eager && Op is not (Arith.Div or Arith.Rem)
         && !(Type.Pir is { IsFixed: true } && Op is Arith.Add or Arith.Sub or Arith.Mul)
@@ -271,6 +272,8 @@ public sealed record ExternalSymbol(string Name, Convention Convention, string? 
     public string? OutsideGpu { get; init; }
 }
 
+/// <summary>A random source (spec/lang.md, "Random draws"). Draws use <paramref name="Root"/>, the first of its earlier names, or its name.</summary>
+public sealed record SourceSymbol(string Name, string Root, bool Timeless, Span Span);
 public sealed record FieldSymbol(Variable Variable, Seq<string> Was, Seq<UInt128>[] Default, Span Name, Span Type, Span All) {
     /// <summary>Initial leaf values for the first elements of an array when explicit defaults are provided.</summary>
     public Seq<Seq<UInt128>>? Elements { get; init; }
@@ -320,6 +323,8 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public List<FunctionSymbol> Functions { get; } = [];
     public List<Table> Tables { get; } = [];
     public List<string> Cells { get; } = [];
+    /// <summary>The module's random sources in declaration order.</summary>
+    public List<SourceSymbol> Sources { get; } = [];
     public List<ExternalSymbol> Externals { get; } = [];
     public List<string> Imports { get; } = [];
     /// <summary>Reports a deferred diagnostic or throws if code was rejected without recording one; null when none is pending.</summary>

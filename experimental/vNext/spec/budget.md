@@ -135,7 +135,7 @@ beside(A, B)     = running(A)                where running(A) < running(B)
                  = running(A) − running(B)   otherwise
 arena(X)         = X's arena size (multiple of 4096)
 slots(X)         = 64 + 3 × round(64 + round(P_X, 8) + P_X, 64)                      (spec/layout.md §10)
-envs(B)          = Σ over instance blocks of round(24 + 8 × (reads + writes), 8)      (spec/abi.md §1)
+envs(B)          = Σ over instance blocks of round(40 + 8 × (reads + writes), 8)      (spec/abi.md §1)
 inputs(B)        = rate(B) × max TickInput(B)
 max TickInput(B) = 8 + 1 + 32 + 2 + 34 × (event ports) + 2 + Σ seats (4 + command size)
                  + 2 + Σ sampled ports (46 + record size)

@@ -32,7 +32,7 @@ public sealed partial class Checker {
         ["shown"] = 1, ["shown_now"] = 1, ["shown_before"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["shade_sin"] = 1, ["shade_cos"] = 1, ["shade_angle"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
-        ["next"] = 1, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
+        ["next"] = 1, ["draw"] = 2, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["claim"] = 3,
     };
 
@@ -746,14 +746,14 @@ public sealed partial class Checker {
         return [.. args.Zip(order).Where(p => p.First.Node.Span != p.Second.Node.Span).Select(p => new Edit(p.First.Node.Span, p.Second.Node.Text, acts ? Trust.Placeholder : Trust.Fix))];
     }
 
-    /// <summary>Looks for calls, stream draws and atomic updates that may make reordering observable.</summary>
+    /// <summary>Looks for calls, random draws and atomic updates that may make reordering observable.</summary>
     bool Acts(Syntax s) => s.Kind == SyntaxKind.Invoke && (s.Nodes[0].Kind == SyntaxKind.Select ? TypeNamed(s.Nodes[0]) is null : s.Nodes[0].Text is var f
-        && (functions.ContainsKey(f) || externals.ContainsKey(f) || f is "next" or "add" or "exchange" or "swap_if")) || s.Nodes.Any(Acts);
+        && (functions.ContainsKey(f) || externals.ContainsKey(f) || f is "next" or "draw" or "add" or "exchange" or "swap_if")) || s.Nodes.Any(Acts);
 
     Expr RecordValue(Syntax s, Ty.Record r) {
         var args = ArgumentsOf(s);
         if (r.InPlace) {
-            return Bad("T011", s.Span, new($"Cannot construct `{r}` by value because it contains an array or stream") {
+            return Bad("T011", s.Span, new($"Cannot construct `{r}` by value because it contains an array") {
                 Help = "Assign its members in state or memory instead.",
             }, Stand(s.Span, $"{r}(null)"));
         }
@@ -831,16 +831,8 @@ public sealed partial class Checker {
             return exact;
         }
         switch (name) {
-            case "next": {
-                if (where != Where.Tick) return Bad("E005", s.Span, new("Cannot call `next` outside a `tick` block"), Stand(s.Span, "0"));
-                if (RootOf(first) is not { Kind: SyntaxKind.Name } root || Find(root.Text) is not { Kind: VariableKind.State }
-                    || Bind(first, null) is not MemoryRead read || read.Type != Ty.Stream) {
-                    return Nothing(first) ? UnknownValue : Bad("T001", first.Span, new("`next` expects a random stream state field of this instance"), Stand(s.Span, "0"));
-                }
-                Turned(first, Uses.Writes);
-                flow.Wrote(SpotOf(read.At), read.Type);
-                return new Draw(read.At);
-            }
+            case "next" or "draw":
+                return Drawn(s, name, first, args.Count > 1 ? args[1].Value : null);
             case "wrap" or "sat": {
                 if (Typeless(s, name, want) is { } none) return none;
                 var value = name == "wrap" ? WithWrapping(true, () => Bind(first, want)) : Saturated(s, first, want);

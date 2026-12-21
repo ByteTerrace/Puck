@@ -129,7 +129,7 @@ public static unsafe partial class NodeLaws {
     internal static List<Seen> Model(Digest world, Recording recording, params Leg[] legs) {
         var layouts = legs.SelectMany(l => l.World.Layouts).DistinctBy(l => l.Key).ToDictionary(l => l.Key, l => l.Value);
         var leg = legs[0];
-        var arena = Arena.Genesis(leg.World.Plan, d => layouts[d], world);
+        var arena = Arena.Genesis(leg.World.Plan, d => layouts[d]);
         var chain = Chain.Genesis(world, leg.World.Plan.Hash);
         var seen = new List<Seen>();
         foreach (var played in recording.Inputs) {
@@ -138,7 +138,7 @@ public static unsafe partial class NodeLaws {
             if (legs.Skip(1).FirstOrDefault(l => l.From == t) is { } next) {
                 input = played with { Switch = next.World.Plan.Hash };
                 if (next.World.Plan.ArenaDigest != leg.World.Plan.ArenaDigest) {
-                    arena = Arena.Migrate(next.World.Plan.MigrationFrom(leg.World.Plan.ArenaDigest)!, arena, next.World.Plan, d => layouts[d], world, t);
+                    arena = Arena.Migrate(next.World.Plan.MigrationFrom(leg.World.Plan.ArenaDigest)!, arena, next.World.Plan, d => layouts[d], t);
                 }
                 leg = next;
             }

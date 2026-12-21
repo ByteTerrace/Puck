@@ -40,7 +40,7 @@ public static unsafe partial class NodeLaws {
         var of = new Identity(Release, default, first.World, new string('2', 32));
         new InstallRecord { Active = Digest.Of("the active stub"u8), Manifest = Release, Sequence = 1, Worlds = new[] { new InstallRecord.World(of) } }.Write(store.Path);
         var block = first.Plan.Blocks[1];
-        var model = Arena.Genesis(first.Plan, d => first.Layouts[d], of.World).AsSpan((int)block.Offset, (int)block.Size).ToArray();
+        var model = Arena.Genesis(first.Plan, d => first.Layouts[d]).AsSpan((int)block.Offset, (int)block.Size).ToArray();
         var tick = new Pir.Interpreter(new Session().Compile([source], false).Modules["Pond"].Pir!, model);
         ulong played = 0;
         foreach (var stop in new ulong[] { 90, 180 }) {
