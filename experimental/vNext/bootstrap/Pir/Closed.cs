@@ -25,7 +25,7 @@ public static class Closed {
     static readonly ConditionalWeakTable<Function, Dictionary<string, One>> kept = [];
 
     /// <summary>Returns <paramref name="m"/> without open types. What remains of a function that had any is an empty one of its name.</summary>
-    public static Module Made(Module m) {
+    public static Module Made(Module m, Versions.Origin? origin = null) {
         if (m.Functions.All(f => f.Types == 0)) {
             return m;
         }
@@ -44,6 +44,7 @@ public static class Closed {
             foreach (var need in one.Needs) {
                 if (names.Add(need.Name)) waiting.Enqueue(need);
             }
+            if (types.Count != 0) origin?.Invoke(one.Function, f, types);
             return one.Function;
         }
         var own = m.Functions.Select(f => f.Types > 0 ? Versions.Hollow(f) : Rewrite.All(f.Body).Any(i => i is Call { Hands: true }) ? Close(f, f.Name, f.Name, []) : f).ToList();
