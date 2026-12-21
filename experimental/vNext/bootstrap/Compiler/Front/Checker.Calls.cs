@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
@@ -1109,10 +1110,16 @@ public sealed partial class Checker {
             return NoWord(s, name, a, first);
         }
         var t = Range.IntOf(a.Type.Scalar!);
-        var op = name switch { "bswap" => UnaryOp.Bswap, "popcount" => UnaryOp.Popcount, "lzcnt" => UnaryOp.Lzcnt, _ => UnaryOp.Tzcnt };
+        var op = name switch {
+            "bswap" => UnaryOp.Bswap, "popcount" => UnaryOp.Popcount, "lzcnt" => UnaryOp.Lzcnt, "tzcnt" => UnaryOp.Tzcnt,
+            _ => throw new UnreachableException($"`{name}` is not a bit count"),
+        };
         if (a is Literal) {
             var value = a.Range.Low;
-            return Constant(a.Type, op switch { UnaryOp.Bswap => Int.SwapBytes(t, value), UnaryOp.Popcount => Int.Ones(t, value), UnaryOp.Lzcnt => Int.LeadingZeros(t, value), _ => Int.TrailingZeros(t, value) });
+            return Constant(a.Type, op switch {
+                UnaryOp.Bswap => Int.SwapBytes(t, value), UnaryOp.Popcount => Int.Ones(t, value), UnaryOp.Lzcnt => Int.LeadingZeros(t, value), UnaryOp.Tzcnt => Int.TrailingZeros(t, value),
+                UnaryOp.Neg or UnaryOp.Abs or UnaryOp.Sqrt or UnaryOp.Isqrt or UnaryOp.Not or UnaryOp.Direction => throw new UnreachableException($"`{op}` is not a bit count"),
+            });
         }
         var (width, some) = (Int.Width(t), a.Range.ExcludesZero);
         var (least, most) = ((int)BigInteger.Max(a.Range.Low, some ? 1 : 0).GetBitLength(), (int)a.Range.High.GetBitLength());
@@ -1121,7 +1128,8 @@ public sealed partial class Checker {
                 UnaryOp.Bswap => Range.Of(a.Type.Scalar!) with { NotZero = some },
                 UnaryOp.Popcount => new(some ? 1 : 0, most),
                 UnaryOp.Lzcnt => new(width - most, width - least),
-                _ => new(0, some ? most - 1 : width),
+                UnaryOp.Tzcnt => new(0, some ? most - 1 : width),
+                UnaryOp.Neg or UnaryOp.Abs or UnaryOp.Sqrt or UnaryOp.Isqrt or UnaryOp.Not or UnaryOp.Direction => throw new UnreachableException($"`{op}` is not a bit count"),
             },
         };
     }

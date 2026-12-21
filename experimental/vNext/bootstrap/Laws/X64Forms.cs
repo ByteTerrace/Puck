@@ -123,7 +123,9 @@ public static unsafe class X64Forms {
         var (from, to) = op switch {
             Arith.Add => (low - a, high - a),
             Arith.Sub => (a - high, a - low),
-            _ => a.IsZero ? (low, high) : a.Sign > 0 ? (-Down(-low, a), Down(high, a)) : (-Down(-high, a), Down(low, a)),
+            Arith.Mul => a.IsZero ? (low, high) : a.Sign > 0 ? (-Down(-low, a), Down(high, a)) : (-Down(-high, a), Down(low, a)),
+            Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr
+                => throw new ArgumentOutOfRangeException(nameof(op), op, "only add, sub and mul are fitted to an exact result"),
         };
         return From(rng, BigInteger.Max(low, from), BigInteger.Min(high, to));
     }
