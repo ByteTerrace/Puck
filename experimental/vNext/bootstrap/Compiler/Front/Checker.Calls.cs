@@ -136,6 +136,9 @@ public sealed partial class Checker {
             case Called.Block: return showing ? Played(s, name) : Bad("N001", callee.Span, new($"Cannot call `{name}` here") {
                 Note = $"Only a world or an `example` block can run `{name}`.",
             }, Stand(s.Span, "0"));
+            // A type call and an unknown name are read below.
+            case Called.Type or Called.Unknown: break;
+            default: throw new UnreachableException($"`{kind}` names no callee");
         }
         if (module.Declarations.TryGetValue(name, out var declaredStruct) && LanesOfStruct(name, declaredStruct) is { } laned) {
             return LanedBuilt(s, name, declaredStruct, laned, want);
@@ -1605,7 +1608,7 @@ public sealed partial class Checker {
         return mode switch {
             Mode.Wrap => new Cast(to, ConvertOp.Wrap, a),
             Mode.Sat => new Cast(to, ConvertOp.Narrow, a) { Range = a.Range.Saturate(full) },
-            _ => Bad("R001", span, new(a.Range.Low > full.High || a.Range.High < full.Low ? $"Value is outside `{to}` range" : $"Cannot prove that {Quoted(inner.Text, "this value")} fits `{to}`") {
+            Mode.Proved => Bad("R001", span, new(a.Range.Low > full.High || a.Range.High < full.Low ? $"Value is outside `{to}` range" : $"Cannot prove that {Quoted(inner.Text, "this value")} fits `{to}`") {
                 Note = $"It can be {Bounds.Show(from.Kind, a.Range.Low, a.Range.High)}, and `{to}` holds `{full.Low}..={full.High}`.",
                 Help = "Narrow the range, or use `wrap(...)` or `sat(...)`.",
             }, Stand(span, $"wrap({t.Element}({inner.Text}))")),

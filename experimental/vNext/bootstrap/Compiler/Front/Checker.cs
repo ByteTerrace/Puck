@@ -1211,7 +1211,10 @@ public sealed partial class Checker {
     public static Signature SignatureOf(IEnumerable<Ty> parameters, Ty result) =>
         Signature.Of([.. parameters.SelectMany(p => Crossing(p) ?? [Kind.I32])], result == Ty.None ? [] : Crossing(result) ?? [Kind.I32]);
 
-    public static Kind? AbiOf(PType t) => t.Kind switch { Kind.Fixed64 or Kind.Unit64 => Kind.I64, Kind.Fixed32 => Kind.I32, Kind.Snorm16 => Kind.I16, Kind.I128 or Kind.U128 or Kind.Float16 => null, var same => same };
+    public static Kind? AbiOf(PType t) => t.Kind switch {
+        Kind.Fixed64 or Kind.Unit64 => Kind.I64, Kind.Fixed32 => Kind.I32, Kind.Snorm16 => Kind.I16, Kind.I128 or Kind.U128 or Kind.Float16 => null,
+        Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.Float32 or Kind.Ptr => t.Kind,
+    };
 
     // ---- types
 

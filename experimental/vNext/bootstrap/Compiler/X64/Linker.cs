@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using Puck.Executables;
 using Puck.Formats;
 using Puck.Pir;
@@ -229,7 +230,8 @@ public static class Linker {
                 SymbolKind.Table => constRva + (uint)code.TableOffsets[x.Target.Name],
                 SymbolKind.Import when platformSlots.IndexOf(x.Target.Name) is >= 0 and var p => bindingRva + 8 * (uint)(code.Imports.Count + p),
                 SymbolKind.Import => bindingRva + 8 * (uint)code.Imports.ToList().FindIndex(e => e.Name == x.Target.Name),
-                _ => bindingRva + 8 * (uint)(code.Imports.Count + platformSlots.Count + code.Cells.ToList().IndexOf(x.Target.Name)),
+                SymbolKind.Cell => bindingRva + 8 * (uint)(code.Imports.Count + platformSlots.Count + code.Cells.ToList().IndexOf(x.Target.Name)),
+                SymbolKind.Function => throw new UnreachableException("a call is placed when the module links"),
             };
             BinaryPrimitives.WriteInt32LittleEndian(text.AsSpan(x.At), (int)((long)target + x.Past - x.Next));
         }
@@ -254,7 +256,8 @@ public static class Linker {
         var fixups = code.Fixups.Select(x => x.Target.Kind switch {
             SymbolKind.Table => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.ReadOnly, (uint)(code.TableOffsets[x.Target.Name] + x.Past)),
             SymbolKind.Import => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.Import, slots[x.Target.Name]),
-            _ => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.Data, (uint)(64 * code.Cells.ToList().IndexOf(x.Target.Name) + x.Past)),
+            SymbolKind.Cell => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.Data, (uint)(64 * code.Cells.ToList().IndexOf(x.Target.Name) + x.Past)),
+            SymbolKind.Function => throw new UnreachableException("a call is placed when the module links"),
         }).ToList();
         return new ExecutableImage(platform, code.Text, code.Tables, new byte[64 * code.Cells.Count],
             imports, fixups, (uint)code.Function(Thunks.ProcessStart).Offset,

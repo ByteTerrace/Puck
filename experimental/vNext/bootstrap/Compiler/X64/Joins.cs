@@ -242,7 +242,7 @@ static class Joins {
             if (swap) {
                 (operands[0], operands[1]) = (operands[1], operands[0]);
             }
-            ops[at] = o.With([.. operands], cmp: swap && o.Code != Code.Arith ? Selector.Mirrored(o.Cmp) : o.Cmp);
+            ops[at] = o.With([.. operands], cmp: swap && o.Code != Code.Arith ? o.Cmp.Mirrored : o.Cmp);
         }
     }
 

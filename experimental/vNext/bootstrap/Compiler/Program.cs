@@ -325,7 +325,7 @@ public static class Program {
                     }
                     w.WriteEndArray();
                 }
-                w.WriteString("trust", d.Trust switch { Trust.Fix => "fix", Trust.Suggestion => "suggestion", _ => "placeholder" });
+                w.WriteString("trust", d.Trust switch { Trust.Fix => "fix", Trust.Suggestion => "suggestion", Trust.Placeholder => "placeholder" });
                 w.WriteStartArray("fix");
                 foreach (var e in d.Fix) {
                     w.WriteStartObject();
