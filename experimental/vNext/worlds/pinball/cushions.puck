@@ -48,7 +48,7 @@ export fn travel(
     budget = 16,
   )
   // The nearest tangent separates the entire convex obstacle from a departing ray.
-  if hit.share == 0 and sum(offset(rail = rail, at = at) * by) >= 0 { return 1 }
+  if hit.share < 1 and sum(offset(rail = rail, at = at) * by) >= 0 { return 1 }
   return hit.share
 }
 
@@ -65,6 +65,30 @@ example {
   let post = Rail(a = (0, 0), b = (0, 0), radius = 1)
   travel(rail = post, at = (-4, 0), by = (8, 0), radius = 1) == 0.25
   travel(rail = post, at = (-2, 0), by = (0, 1), radius = 1) == 1
+}
+
+// The planar shortcut must agree with a sphere sweep against a vertical post,
+// including a tangent at the edge of the broad phase and a short iteration budget.
+every(y: fixed64 in -2..=2, x: fixed64 in 2..=10) {
+  let post = Rail(a = (0, 0), b = (0, 0), radius = 1)
+  let rod = Sweeps.Rod(from = (0, 0, -1), by = (0, 0, 2), radius = 1)
+  let hit = Sweeps.sweep(
+    solid = .capsule(rod),
+    at = (x, y, 0),
+    core = (0, 0, 0),
+    radius = 1,
+    by = (-12, 0, 0),
+    tolerance = 0.0001,
+    budget = 16,
+  )
+  travel(rail = post, at = (x, y), by = (-12, 0), radius = 1) == hit.share
+}
+
+example {
+  every(y = 2, x = 4)
+  every(y = -2, x = 4)
+  let dot = Rail(a = (0, from_raw(1)), b = (0, from_raw(1)), radius = 0)
+  travel(rail = dot, at = (0, 0), by = (0, from_raw(1)), radius = 0) == 1
 }
 
 /// Returns velocity after reflecting the inward normal component with the given restitution. The surface is at rest in
@@ -91,6 +115,8 @@ every(v: fixed64x2 in -64..=64, normal: fixed64x2 in -64..=64, e: fixed64 in 0..
 
 example {
   every(v = (0, from_raw(-2)), normal = (from_raw(2), from_raw(1)), e = 0)
+  bounce(v = (0, from_raw(-2)), normal = (2, 1), restitution = 0) == (0, from_raw(-1))
+  bounce(v = (2, 3), normal = (0, -1), restitution = 1) == (2, -3)
   every(v = (-2, 0), normal = (1, 2), e = 1)
   bounce(v = (2, 3), normal = (0, -1), restitution = 0.5) == (2, -1.5)
   bounce(v = (0, 0), normal = (1, 2), restitution = 1) == 0

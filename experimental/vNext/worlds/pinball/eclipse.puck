@@ -67,6 +67,16 @@ example {
   watch(ball = Field.Ball(p = (-4, 17), v = (0, 1))) == west
   watch(ball = Field.Ball(p = (4, 17), v = (0, 1))) == east
   watch(ball = Field.Ball(p = (4, 17), v = (0, -1))) == 0
+  watch(ball = Field.Ball(p = (0, 10), v = (1.5, 4))) == east
+  watch(ball = Field.Ball(p = (0, 9.9), v = (1.5, 4))) == 0
+  watch(ball = Field.Ball(p = (0, 21), v = (0, -0.1))) == east
+  watch(ball = Field.Ball(p = (0, 21.1), v = (0, 1))) == 0
+  watch(ball = Field.Ball(p = (4, 19), v = (0, -0.11))) == 0
+  watch(ball = Field.Ball(p = (-3, 18), v = (2, 1))) == east
+  watch(ball = Field.Ball(p = (0, 17), v = (0, 1))) == 0
+  watch(ball = Field.Ball(p = (0, 17.45), v = (0, 1))) == east
+  watch(ball = Field.Ball(p = (-4, 15.2), v = (0, 1))) == 0
+  watch(ball = Field.Ball(p = (4, 17), v = (1.81, 1))) == 0
 }
 
 fn script(own: &State) -> u16 {
@@ -89,6 +99,9 @@ every(right: bool) {
   own.manual = true
   own.live = true
   own.silver = eject(right = right)
+  own.silver.p == (if right then 10.25 else -10.25, -18)
+  let expected: fixed64x2 = (if right then 0.16 else -0.16, 0.8)
+  own.silver.v == expected and not own.silver.serving
   for i in 0..18 {
     tick(own = &own)
     own.totals[0].scoops == 0
@@ -139,6 +152,18 @@ example {
   back.p.x < 0 and own.gold.p.x > 0
   let _ = collect(own = &own, ball = Field.Ball(hits = 4, sunk = true), second = true)
   own.score == 7950
+  own.totals[0].eclipses == 1 and own.totals[0].jackpots == 1 and own.totals[0].scoops == 2
+  own.totals[0].switches == 3 and own.lamps == 0 and own.totals[0].strokes == 0
+}
+
+example {
+  let own = stack(State)
+  let _ = collect(own = &own, ball = Field.Ball(hits = 4, sunk = true, struck = true, spent = 2), second = false)
+  own.score == 400 and own.lamps == 0 and own.flash[2] == 12
+  own.totals[0].strokes == 1 and own.totals[0].spent == 2 and own.totals[0].switches == 1
+  own.bonus = 1
+  let _ = collect(own = &own, ball = Field.Ball(hits = 3, sunk = true), second = false)
+  own.score == 6000 and own.lamps == 0 and own.totals[0].scoops == 2
 }
 
 fn drain(own: &State) {
@@ -208,7 +233,13 @@ tick {
       bonus = 0
     }
   }
-  if silver.p.y >= 25 { drain(own = &state) }
+  if silver.p.y >= 25 {
+    if age < 90 {
+      silver = Field.Ball(v = (0, -3))
+    } else {
+      drain(own = &state)
+    }
+  }
 }
 
 example {
@@ -221,6 +252,7 @@ example {
   own.charge = 60
   tick(own = &own)
   own.live and own.silver.v.y < -3.8 and own.charge == 0
+  own.age = 90
   own.bonus = 2
   own.gold = eject(right = true)
   own.silver = Field.Ball(p = (0, 24), v = (0, 2))
@@ -235,7 +267,16 @@ example {
   let own = stack(State)
   let a = collect(own = &own, ball = Field.Ball(v = (0, -1), sunk = true), second = false)
   let b = collect(own = &own, ball = Field.Ball(v = (0, -3), sunk = true), second = false)
-  b.v.y > a.v.y
+  b.v.y > a.v.y and a.v.y == 0.925 and b.v.y == 1.175
+}
+
+example {
+  let own = stack(State)
+  own.live = true
+  own.age = 52
+  own.silver = Field.Ball(p = (0, 24), v = (0, 2))
+  tick(own = &own)
+  own.live and own.stock == 3 and own.silver.serving and own.silver.v.y < 0
 }
 
 fn square(i: i32) -> float32x2 {
@@ -274,6 +315,7 @@ pass sky: graphics(screen, clear = (0.003, 0.004, 0.016, 1)) {
       if p.y > 23 + full * 2 { c = (0.6, 0.85, 1) }
     }
     let time = float32(shown(bonus)) / duration
+    if shown(live) and shown(age) < 90 and abs(p.x) < 3 and abs(p.y - 23) < 0.18 { c = (0.1, 1, 0.6) }
     if abs(p.y - 24) < 0.36 and abs(p.x) < 11 * time { c = (1, 0.55, 0.04) }
     if abs(p.x) < 2.5 and p.y > -3 and p.y < 5 {
       let line = abs(fract((p.y - abs(p.x) * 0.55) / 2) - 0.5)
