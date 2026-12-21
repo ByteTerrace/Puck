@@ -30,7 +30,7 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 /// <summary>Incremental compilation session shared by the CLI, <c>serve</c>, and laws.</summary>
 /// <remarks>Caches module products by text key, revalidating cross-module queries and transitive callee hashes, and tracks running plans for migration. When given a <paramref name="shelf"/>, reuses and persists artifacts across processes.</remarks>
 public sealed class Session(Shelf? shelf = null) {
-    /// <summary>Each function's body after inlining and its machine code, kept between this session's builds (<see cref="Compiler.Pieces"/>).</summary>
+    /// <summary>Each function's checked body, its body after inlining and its machine code, kept between this session's builds (<see cref="Compiler.Pieces"/>).</summary>
     public Pieces FunctionPieces { get; } = new();
     /// <summary>Optional subdivision count for range proofs (used by laws; 1 also leaves out the polynomial rule of <c>spec/lang.md §4</c>).</summary>
     public int? Pieces { get; init; }
@@ -45,6 +45,8 @@ public sealed class Session(Shelf? shelf = null) {
     public int WidePlant { get; init; }
     /// <summary>For the law's test of itself: a fact of the friction notes taken back, by number (front/ranges); 0 for none.</summary>
     public int FactsPlant { get; init; }
+    /// <summary>For laws: told of each check that could take kept bodies, with its messages and the same check made from nothing.</summary>
+    public Action<ModuleSymbol, IReadOnlyList<Diagnostic>, Func<(ModuleSymbol Module, IReadOnlyList<Diagnostic> Said)>>? Rechecks { get; init; }
     /// <summary>For laws: every part of a formula is bound with something run before it, as lowering does, and must keep its value.</summary>
     public bool Scattered { get; init; }
 
@@ -110,6 +112,7 @@ public sealed class Session(Shelf? shelf = null) {
         Checker.WidePlant.Value = WidePlant;
         Checker.FactsPlant.Value = FactsPlant;
         Checker.Scattered.Value = Scattered;
+        FunctionPieces.Begin();
         stages ??= new Stages();
         var errors = new Diagnostics();
         var words = new Diagnostics { Rewritten = rewritten };
@@ -192,6 +195,7 @@ public sealed class Session(Shelf? shelf = null) {
                 products.Add(name, p);
                 faces[name] = p.Interface;
             }
+            FunctionPieces.End(name);
             if (flawed.Contains(name)) {
                 faces[name] = null;
             }
@@ -388,7 +392,7 @@ public sealed class Session(Shelf? shelf = null) {
             Changed(taken, latest.GetValueOrDefault(name) ?? taken);
             return Used(Shown(Builder.Coded(Moved(taken) with { TextKey = key }, below, stages, shelf, FunctionPieces)));
         }
-        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names, settled: settled, below: below, answers: latest.GetValueOrDefault(name)?.Answers));
+        var symbol = Checked("check", d, latest.GetValueOrDefault(name)?.Answers);
         if (!brokenHere && !d.Any && !(syntax.Child(SyntaxKind.Migrate) is not null && previous is null)) {  // what a migrate finds is not known without the layout before
             symbol.Silent?.Invoke();
         }
@@ -429,14 +433,25 @@ public sealed class Session(Shelf? shelf = null) {
         }
         return Used(Shown(product));
 
+        // Checks this module, taking what the session kept of its functions.
+        ModuleSymbol Checked(string stage, Diagnostics to, IReadOnlyDictionary<(Digest, string), System.Numerics.BigInteger[][]>? answers, bool examples = false, Seq<Seq<UInt128>>? given = null) {
+            ModuleSymbol With(Diagnostics to, Pieces? pieces) => Checker.Check(syntax, to, imports, previous, platforms, failed, names, examples, settled, below, answers, given, pieces);
+            var before = to.All.Count;
+            var made = stages.Run(stage, () => With(to, FunctionPieces));
+            Rechecks?.Invoke(made, [.. to.All.Skip(before)], () => {
+                var afresh = new Diagnostics();
+                return (With(afresh, null), afresh.All);
+            });
+            return made;
+        }
+
         // Re-check with numeric parameters folded as constants for shorter formulas; fall back if folding introduces errors.
         ModuleSymbol With(ModuleSymbol of, Seq<Seq<UInt128>>? numbers) {
             if (of.Numbers.Count == 0) {
                 return of;
             }
             var refused = new Diagnostics();
-            var known = stages.Run("check", () => Checker.Check(syntax, refused, imports, previous, platforms, failed, names, settled: settled, below: below, answers: of.Answers,
-                given: numbers ?? of.Numbers.Select(n => n.Start ?? Checker.Least(n.Variable.Type)).ToArray()));
+            var known = Checked("check", refused, of.Answers, given: numbers ?? of.Numbers.Select(n => n.Start ?? Checker.Least(n.Variable.Type)).ToArray());
             return refused.Any ? of : known;
         }
 
@@ -494,7 +509,7 @@ public sealed class Session(Shelf? shelf = null) {
             var answers = p.Answers;
             return p with {
                 Source = source, Symbol = null,
-                LateSymbol = () => stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, previous, platforms, failed, names, settled: settled, below: below, answers: answers)),
+                LateSymbol = () => Checked("check", new Diagnostics(), answers),
             };
         }
 
@@ -511,7 +526,7 @@ public sealed class Session(Shelf? shelf = null) {
 
         // Check examples separately so they do not enter the shipped image.
         ModuleSymbol? Examples(Diagnostics wrong, IReadOnlyDictionary<(Digest, string), System.Numerics.BigInteger[][]>? answers) => syntax.Child(SyntaxKind.Example) is null ? null
-            : stages.Run("examples", () => Checker.Check(syntax, wrong, imports, previous, platforms, failed, names, true, settled, below, answers));
+            : Checked("examples", wrong, answers, true);
 
         // Explain why an authored `migrate` block did not run.
         Diagnostic? Idle(ModuleProduct p) => migrate is not { } m || p.Migrates || checking && !done && previous is null ? null : new Diagnostic("F004", source, m.Span,

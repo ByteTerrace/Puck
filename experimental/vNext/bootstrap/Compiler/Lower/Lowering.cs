@@ -36,11 +36,9 @@ public sealed partial class Lowering {
     /// <summary>Lowers, optimizes, and verifies <paramref name="module"/> to PIR (CPU and shader stages).</summary>
     /// <param name="given">World-supplied module numbers, or null for defaults.</param>
     /// <param name="stages">Times lowering as <c>lower</c> and the optimizer as <c>optimize</c>, if given.</param>
-    /// <param name="pieces">Takes each function's kept PIR where its key (<see cref="Pieces.LowerKeys"/>) is kept there, and keeps what it lowers.</param>
-    /// <param name="relied">Each function's record of what it takes from others (<see cref="Compiler.Relied"/>), which lowering's key holds; needed with <paramref name="pieces"/>.</param>
-    public static Module Lower(ModuleSymbol module, Seq<Seq<UInt128>>? given = null, Stages? stages = null, Pieces? pieces = null, IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>>? relied = null) {
+    public static Module Lower(ModuleSymbol module, Seq<Seq<UInt128>>? given = null, Stages? stages = null) {
         stages ??= new Stages();
-        var made = stages.Run("lower", () => new Lowering(module, given) { pieces = relied is null ? null : pieces, relied = relied }.Module());
+        var made = stages.Run("lower", () => new Lowering(module, given).Module());
         made = stages.Run("optimize", () => Optimizer.Run(made));
         stages.Run("lower", () => Verifier.Verify(made));
         return made;
@@ -49,30 +47,41 @@ public sealed partial class Lowering {
     /// <summary>Lowers selected functions from a module mid-check for compile-time evaluation.</summary>
     internal static Module Only(ModuleSymbol module, IReadOnlyList<FunctionSymbol> functions) {
         var l = new Lowering(module);
-        return new Module(module.Name, Seq<PushBlock>.Empty, functions.Select(l.Plain).ToArray()) { Tables = module.Tables.ToArray(), Externals = l.Externals() };
+        return new Module(module.Name, Seq<PushBlock>.Empty, functions.Select(l.Called).ToArray()) { Tables = module.Tables.ToArray(), Externals = l.Externals() };
     }
 
     External[] Externals() => [.. module.Externals.Select(e => new External(e.Name, e.Convention, e.Library ?? "", e.Symbol, e.Version,
         e.Parameters.SelectMany(p => p.Leaves).ToArray(), e.Result.Leaves.ToArray(), e.Variadic, e.Effect))];
 
-    Pieces? pieces;
-    IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>>? relied;
+    /// <summary>Lowers a checked body, or takes the PIR that <see cref="FunctionSymbol.Kept"/> holds of it, with the marks moved to where the body stands now.</summary>
+    Function Of(FunctionSymbol f, Func<Lowering, FunctionSymbol, Function> lower) {
+        if (f.Kept is not { } kept) {
+            return lower(this, f);
+        }
+        // The body names the variables of the module it was checked in.
+        Function There() => lower(kept.Module == module ? this : new Lowering(kept.Module, numbers) { beliefs = beliefs }, kept.Symbol);
+        var made = beliefs is null ? kept.Lowered(numbers, There) : There();
+        var by = f.Syntax.Span.Start - kept.Symbol.Syntax.Span.Start;
+        return by == 0 ? made : made with { Body = Moved(made.Body) };
+        Region Moved(Region r) => r with { Body = r.Body.Select(i => Rewrite.Map(i, v => v, v => v, Moved) with { Mark = i.Mark.At > 0 ? new(i.Mark.At + by) : i.Mark }).ToArray() };
+    }
+
+    /// <summary>A function of this module as its callers call it. Its effect follows from its callees, so a kept body does not hold it.</summary>
+    Function Called(FunctionSymbol f) => Of(f, (l, g) => l.Plain(g)) with { Effect = f.Effect, Inbound = f.Inbound };
 
     Module Module() {
         var all = new List<Function>();
-        var keys = pieces is null ? null : Pieces.LowerKeys(module, numbers, relied!);
-        Function Kept(FunctionSymbol f, string kind, Func<FunctionSymbol, Function> lower) => keys is null ? lower(f) : pieces!.Lower(keys(f, kind), () => lower(f));
         foreach (var simulated in new[] { module.Tick, module.Begin }.OfType<FunctionSymbol>()) {
-            all.Add(Kept(simulated, "simulation", Simulation));
+            all.Add(Of(simulated, (l, g) => l.Simulation(g)));
         }
         foreach (var f in module.Functions) {
-            all.Add(Kept(f, "plain", Plain));
+            all.Add(Called(f));
         }
         if (module.Migrate is { } migrate) {
             all.Add(Migration(migrate));
         }
         if (module.Entry is { } entry) {
-            all.Add(Kept(entry, "plain", Plain));
+            all.Add(Called(entry));
         }
         var pushes = new List<PushBlock>();
         foreach (var pass in module.Passes) {

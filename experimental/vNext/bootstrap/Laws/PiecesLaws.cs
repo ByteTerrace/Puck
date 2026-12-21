@@ -3,10 +3,10 @@ using Puck.Compiler;
 namespace Puck.Laws;
 
 /// <summary>
-/// Edits one function at a time in a session that keeps each function's pieces, and requires every image to be byte for
-/// byte what a build from nothing makes (spec/plan.md §1, "Pieces of a function"). A kept inlining taken without asking
-/// how often each callee is called, an emitter's key without a table's values, and a lowering key without the module
-/// around the function must each fail it, and none may reach a flow compiling the same edits beside it.
+/// Edits one function at a time in a session that keeps each function's pieces, and requires every message, and byte for byte
+/// every image, to be what a build from nothing makes (spec/plan.md §1, "Pieces of a function"). A kept inlining taken without
+/// asking how often each callee is called, an emitter's key without a table's values, and the key of a checked body without what
+/// its names mean must each fail it, and none may reach a flow compiling the same edits beside it.
 /// </summary>
 public static class PiecesLaws {
     const string Grows = """
@@ -27,6 +27,7 @@ public static class PiecesLaws {
 
         /// Adds five.
         export fn small(x: u32 in 0..10) -> u32 in 0..20 { return x + 5 }
+        every(x: u32 in 0..10) { small(x = x) >= 5 }
 
         /// Saturates only where `small` may give more than 25.
         export fn lean(x: u32 in 0..10) -> u32 { return sat(small(x = x) + 4294967270) }
@@ -47,37 +48,44 @@ public static class PiecesLaws {
         ("text moves above every function of a std module", "segments.puck", "fn past(", "\n\nfn past("),
         ("a std function the checker runs to fill Sha256's tables", "primes.puck", "if rank == 0 { return 2 }", "if rank == 0 { return 3 }"),
         ("the body of a function called with nothing unknown", "grows.puck", "fn base() -> u32 in 0..=100 { return 7 }", "fn base() -> u32 in 0..=100 { return 8 }"),
+        // A step whose name ends in `!` must leave a message.
+        ("a caller holds the result to less than `small` says!", "grows.puck", "export fn lean(x: u32 in 0..10) -> u32 { return", "fn held(x: u32 in 0..10) -> u32 in 0..20 { return small(x = x) }\nexport fn lean(x: u32 in 0..10) -> u32 { return"),
+        ("text moves above that message!", "grows.puck", "/// Adds five.", "/// Adds five.\n// It moves what follows."),
+        ("a second mistake, before the first!", "grows.puck", "export fn two(x: u64) -> u64 { return", "export fn two(x: u64) -> u64 { return nothing +"),
+        ("the second mistake goes, and the first stays!", "grows.puck", "return nothing +", "return"),
+        ("`small` says enough again", "grows.puck", "-> u32 in 0..30 {", "-> u32 in 0..20 {"),
+        ("a function takes the name of a local elsewhere!", "grows.puck", "fn base()", "fn s() -> u32 { return 1 }\nfn base()"),
+        ("and gives it back", "grows.puck", "fn s() -> u32 { return 1 }\nfn base()", "fn base()"),
+        ("what an `every` block calls asks the processor!", "grows.puck", "{ return x + 5 }", "{ return x + 5 + (cpuid(leaf = 0, subleaf = 0).x & 0) }"),
+        ("and no more", "grows.puck", "{ return x + 5 + (cpuid(leaf = 0, subleaf = 0).x & 0) }", "{ return x + 5 }"),
         ("the second call goes again", "grows.puck", "export fn two(x: u64) -> u64 { return wrap(mid(x = x, n = 3) + x) }", "export fn two(x: u64) -> u64 { return x }"),
     ];
 
     public static void Kept() {
         var (why, kept) = Run(MappedModules.Sources("src/std"));
         Assert.Equal(null, why, "the law as it is");
-        Assert.True(kept.KeptLowered > 0 && kept.KeptInlined > 0 && kept.KeptEmitted > 0, $"a kind of piece was never taken as kept: lowered {kept.KeptLowered}, inlined {kept.KeptInlined}, emitted {kept.KeptEmitted}");
+        Assert.True(kept.KeptChecked > 0 && kept.KeptInlined > 0 && kept.KeptEmitted > 0, $"a kind of piece was never taken as kept: checked {kept.KeptChecked}, inlined {kept.KeptInlined}, emitted {kept.KeptEmitted}");
         (string Plant, Action<bool> Set)[] plants = [
             ("the inliner takes a kept body without asking how often each callee is called", on => Pieces.Unsited = on),
             ("the emitter's key forgets a table's values", on => Pieces.Tableless = on),
-            ("lowering's key holds a function's tokens and nothing of its module", on => Pieces.Alone = on),
+            ("the key of a checked body holds its text and not what the names in it mean", on => Pieces.Alone = on),
         ];
         // A planted run needs only the modules the edits reach. Sessions over all of std side by side pass the heap that every law shares.
         var reached = Reached(MappedModules.Sources("src/std"), "Segments", "Sweeps", "Primes", "Sha256");
+        // A flow started before the plants compiles the same edits beside them and must see none.
+        var beside = Task.Run(() => Run(reached).Why);
         foreach (var (plant, set) in plants) {
-            // A flow started before the plant compiles the same edits beside it and must not see it.
-            using var go = new ManualResetEventSlim();
-            var beside = Task.Run(() => { go.Wait(); return Run(reached).Why; });
             set(true);
             try {
-                go.Set();
                 var (planted, _) = Run(reached);
                 Assert.True(planted is not null, $"{plant}: the law passes");
-                Assert.Equal(null, beside.Result, $"{plant}: a flow beside the plant");
                 Console.WriteLine($"  {plant}: {planted}");
             } finally {
-                go.Set();
                 set(false);
             }
         }
-        Console.WriteLine($"build/one-function: {Steps.Length} edits in one session make the images a build from nothing makes, taking kept {kept.KeptLowered} lowered, {kept.KeptInlined} inlined and {kept.KeptEmitted} emitted functions and making {kept.Lowered}, {kept.Inlined} and {kept.Emitted} afresh; {plants.Length} plants each fail it");
+        Assert.Equal(null, beside.Result, "a flow beside the plants");
+        Console.WriteLine($"build/one-function: {Steps.Length} edits in one session make the images a build from nothing makes, taking kept {kept.KeptChecked} checked, {kept.KeptInlined} inlined and {kept.KeptEmitted} emitted bodies and making {kept.Checks}, {kept.Inlined} and {kept.Emitted} afresh; {plants.Length} plants each fail it");
     }
 
     /// <summary>The named modules of <paramref name="all"/> and every module they import.</summary>
@@ -94,25 +102,118 @@ public static class PiecesLaws {
 
     static (string? Why, Pieces Kept) Run(IEnumerable<Source> std) {
         Source[] sources = [.. std, new("grows.puck", Grows)];
-        var session = new Session();
-        if (Built(session, sources, "as it is") is var (_, first) && first is not null) return (first, session.FunctionPieces);
+        string? differs = null;
+        var session = new Session { Rechecks = (kept, said, afresh) => differs ??= afresh() is var (all, told) ? Differ(kept, said, all, told) : null };
+        session.Compile(sources, false);
         foreach (var (what, file, was, now) in Steps) {
             var found = sources.Count(s => Path.GetFileName(s.Path) == file && s.Text.Contains(was, StringComparison.Ordinal));
             Assert.Equal(1, found, $"{what}: sources that hold `{was}`");
             sources = [.. sources.Select(s => Path.GetFileName(s.Path) == file ? new Source(s.Path, s.Text.Replace(was, now, StringComparison.Ordinal)) : s)];
-            var (again, why) = Built(session, sources, what);
-            var (fresh, whyFresh) = Built(new Session(), sources, what);
-            if (again is null || fresh is null) return (why ?? whyFresh, session.FunctionPieces);
-            foreach (var (name, p) in fresh) {
-                if (!again.TryGetValue(name, out var q)) return ($"{what}: `{name}` is missing", session.FunctionPieces);
-                if (p.Image != q.Image || !p.Machine!.Text.AsSpan().SequenceEqual(q.Machine!.Text)) return ($"{what}: `{name}` is not what a build from nothing makes", session.FunctionPieces);
+            var (again, fresh) = (session.Compile(sources, false), new Session().Compile(sources, false));
+            if (differs is not null) return ($"{what}: {differs}", session.FunctionPieces);
+            if (Said([.. again.Diagnostics, .. again.Words, .. again.Remarks]) is var said && Said([.. fresh.Diagnostics, .. fresh.Words, .. fresh.Remarks]) is var told && said != told) {
+                return ($"{what}: the messages are\n{said}\nand from nothing\n{told}", session.FunctionPieces);
+            }
+            // Remarks on comments (D) stand in every step.
+            Assert.Equal(what.EndsWith('!'), fresh.Diagnostics.Concat(fresh.Words).Any(d => d.Code[0] != 'D'), $"{what}: whether a message is left:\n{told}\n");
+            foreach (var (name, p) in fresh.Modules) {
+                if (!again.Modules.TryGetValue(name, out var q)) return ($"{what}: `{name}` is missing", session.FunctionPieces);
+                if (p.Image != q.Image || p.BuildKey != q.BuildKey || !p.Machine!.Text.AsSpan().SequenceEqual(q.Machine!.Text)) return ($"{what}: `{name}` is not what a build from nothing makes", session.FunctionPieces);
             }
         }
         return (null, session.FunctionPieces);
     }
 
-    static (IReadOnlyDictionary<string, ModuleProduct>? Made, string? Why) Built(Session session, Source[] sources, string what) {
-        var made = session.Compile(sources, false);
-        return made.Succeeded ? (made.Modules, null) : (null, $"{what}:\n{string.Join('\n', made.Diagnostics)}");
+    // ---- Checks alone
+
+    /// <summary>Parts of the edits of <see cref="Checks(int)"/>. One takes the law half a minute on the Ryzen 7 7800X3D.</summary>
+    const int Shares = 4;
+
+    public static void Checks() => Checks(0);
+
+    /// <summary>
+    /// Checks each module of std and of the worlds with one body touched, one declaration gone and one declared number raised, for each of
+    /// them in turn, from the bodies kept of the module as it is. Each check must say and make what a check from nothing does.
+    /// </summary>
+    /// <param name="seed">Chooses which one of <see cref="Shares"/> parts of the edits is made.</param>
+    public static void Checks(int seed) {
+        var std = new Session().Compile(MappedModules.Sources("src/std"), false);
+        var worlds = new Session().Compile(MappedModules.Sources("worlds", "src/std"), false);
+        var (edits, checked_, taken) = (0, 0, 0);
+        var wrong = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        Parallel.ForEach(std.Modules.Values.Select(m => (Of: std, m)).Concat(worlds.Modules.Values.Where(m => !std.Modules.ContainsKey(m.Name)).Select(m => (Of: worlds, m))), new ParallelOptions { MaxDegreeOfParallelism = 4 }, x => {
+            var pieces = new Pieces();
+            var count = 0;
+            foreach (var (what, text) in Edits(x.m.Symbol!.Syntax).Where((_, i) => i % Shares == seed % Shares).Prepend(("as it is", x.m.Symbol!.Source.Text)).Append(("as it is again", x.m.Symbol!.Source.Text))) {
+                // The check with its blocks does all that the one without does; the latter is only what a product is built from.
+                foreach (var blocks in count++ % 8 == 0 ? new[] { false, true } : [true]) {
+                    var (afresh, told) = Checked(x.Of, x.m, text, blocks, null);
+                    var (kept, said) = Checked(x.Of, x.m, text, blocks, pieces);
+                    if (Differ(kept, said, afresh, told) is { } why) wrong.Enqueue($"`{x.m.Name}`, {what}{(blocks ? ", with its blocks" : "")}: {why}");
+                }
+            }
+            Interlocked.Add(ref edits, count);
+            Interlocked.Add(ref checked_, pieces.Checks);
+            Interlocked.Add(ref taken, pieces.KeptChecked);
+        });
+        Assert.True(wrong.IsEmpty, $"{wrong.Count} edits differ, among them\n{string.Join('\n', wrong.DistinctBy(w => w[..w.IndexOf('`', 1)]).Take(8))}");
+        Assert.True(taken > 4 * checked_, $"{taken} bodies taken as kept and {checked_} checked: most of a module should stand through an edit");
+        Console.WriteLine($"front/one-declaration: {edits} edits of one body or declaration say and make what a check from nothing does, taking {taken} bodies as kept and checking {checked_} (seed {seed})");
     }
+
+    /// <summary>The source of a module with one of its items changed, for each item in turn.</summary>
+    static IEnumerable<(string What, string Text)> Edits(Syntax module) {
+        var text = module.Tree.Source.Text;
+        foreach (var item in module.Nodes) {
+            var name = item.Declared is { } d ? item.TextOf(d) : $"{item.Kind}".ToLowerInvariant();
+            var block = item.Kind is SyntaxKind.Struct or SyntaxKind.Enum or SyntaxKind.State ? null : item.Child(SyntaxKind.Block);
+            if (block is { } b) {
+                yield return ($"a line more in `{name}`", text.Insert(b.Span.Start + 1, "\n"));
+            }
+            yield return ($"`{name}` gone", string.Concat(text.AsSpan(0, item.Span.Start), text.AsSpan(item.Span.End)));
+            // Raises the last number of the declaration: an end of a range, a length or a value.
+            var head = text[item.Span.Start..(block?.Span.Start ?? item.Span.End)];
+            if (System.Text.RegularExpressions.Regex.Matches(head, @"(?<![\w.])\d+(?![\w.])").LastOrDefault() is { } n) {
+                yield return ($"a number of `{name}` raised", text.Remove(item.Span.Start + n.Index, n.Length).Insert(item.Span.Start + n.Index, $"{ulong.Parse(n.Value) + 1}"));
+            }
+        }
+    }
+
+    static (ModuleSymbol Module, IReadOnlyList<Diagnostic> Said) Checked(Compiled of, ModuleProduct module, string text, bool blocks, Pieces? pieces) {
+        var said = new Diagnostics();
+        var syntax = Parser.Parse(new Source(module.Symbol!.Source.Path, text), said).Root.Nodes.First(n => n.Kind == SyntaxKind.Module);
+        var imports = Checker.ImportsOf(syntax).Where(i => of.Modules.ContainsKey(i.Name)).ToDictionary(i => i.Name, i => of.Modules[i.Name].Interface, StringComparer.Ordinal);
+        var made = Checker.Check(syntax, said, imports, known: [.. of.Modules.Keys], examples: blocks, below: of.Modules, pieces: pieces);
+        return (made, said.All);
+    }
+
+    /// <summary>What two checks of one text say or make differently, or null.</summary>
+    static string? Differ(ModuleSymbol kept, IReadOnlyList<Diagnostic> said, ModuleSymbol afresh, IReadOnlyList<Diagnostic> told) {
+        if (Said(said) is var a && Said(told) is var b && a != b) return $"the messages are\n{a}\nand from nothing\n{b}";
+        static IEnumerable<string> Of(ModuleSymbol m) {
+            yield return "asked " + string.Join(' ', m.Asked);
+            yield return "imports " + string.Join(' ', m.Externals.Select(e => $"{e.Name} {e.Symbol} {e.Effect} {e.Span}"));
+            yield return "tables " + string.Join(' ', m.Tables.Select(t => $"{t.Name} {t.Element} {string.Join(',', t.Values)}"));
+            foreach (var f in m.Functions.Concat(new[] { m.Begin, m.Tick, m.Migrate, m.Entry }.OfType<FunctionSymbol>())) {
+                yield return $"{f.Name} {f.Effect} {f.Node} {f.Beyond} {f.Shades} {f.OutsideGpu} {f.Result} {string.Join(' ', f.Parameters.Select(p => $"{p.Name}: {p.Type} at {p.Span}"))} calls {string.Join(' ', f.Calls.Select(c => $"{c.Callee.Name} {c.Callee.Effect} {c.Span}"))}"
+                    + $" outside {string.Join(' ', f.OutsideCalls.Select(c => $"{c.Callee.Name} {c.Callee.Span} {c.Span}"))} lets {string.Join(' ', f.Lets.Select(v => $"{v.Name}: {v.Type} at {v.Span}"))}";
+            }
+        }
+        if (Of(kept).Zip(Of(afresh)).FirstOrDefault(x => x.First != x.Second) is { First: not null } first) {
+            var at = Math.Max(0, first.First.Zip(first.Second).TakeWhile(c => c.First == c.Second).Count() - 60);
+            static string Near(string s, int at) => s[at..Math.Min(s.Length, at + 300)];
+            return $"the check gives\n{Near(first.First, 0)} … {Near(first.First, at)}\nand from nothing\n… {Near(first.Second, at)}";
+        }
+        if (kept.Functions.Count != afresh.Functions.Count) return $"{kept.Functions.Count} functions, and {afresh.Functions.Count} from nothing";
+        if (said.Any(d => !d.Remark)) return null;
+        var (one, other) = (Lowering.Lower(kept), Lowering.Lower(afresh));
+        foreach (var (f, g) in one.Functions.Zip(other.Functions)) {
+            var (x, y) = (Puck.Pir.Printer.Print(new Puck.Pir.Module("", Formats.Seq<Puck.Pir.PushBlock>.Empty, new[] { f })), Puck.Pir.Printer.Print(new Puck.Pir.Module("", Formats.Seq<Puck.Pir.PushBlock>.Empty, new[] { g })));
+            if (x != y) return $"`{f.Name}` lowers to\n{x}\nand from nothing to\n{y}";
+            if (!Puck.Pir.Rewrite.All(f.Body).Select(i => i.Mark).SequenceEqual(Puck.Pir.Rewrite.All(g.Body).Select(i => i.Mark))) return $"`{f.Name}` lowers with other places than from nothing";
+        }
+        return null;
+    }
+
+    static string Said(IReadOnlyList<Diagnostic> all) => string.Join('\n', all.Select(d => $"{d} {string.Join(' ', d.Fix)} {string.Join(' ', d.Message.Places)}"));
 }

@@ -434,6 +434,7 @@ public sealed partial class Checker {
     /// <summary>Interprets a constant call using the reference PIR interpreter, caching results by body digest and arguments.</summary>
     /// <param name="find">Supplies the linked code or the refusal reason. Both are null after an earlier error.</param>
     Expr Known(Syntax s, string called, Ty result, Seq<Expr> args, Func<(Module? Code, string? Why)> find) {
+        recorder?.Ran = true;
         Expr No(string why) => Bad("A004", s.Span, why, Stand(s.Span, Zero(result)));
         if (result.InPlace || result is Ty.Maybe || !result.Leaves.Any() || result.Leaves.Any(l => l.IsFloat || l.Kind == Kind.Ptr)) {
             return No($"Constant call to {FunctionSymbol.Said(called)} cannot return `{result}`");
@@ -624,6 +625,7 @@ public sealed partial class Checker {
     }
 
     void Use(ExternalSymbol e) {
+        Did(new KeptBody.Deed.Imported(e));
         if (!module.Externals.Contains(e)) {
             module.Externals.Add(e);
         }

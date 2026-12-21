@@ -456,6 +456,7 @@ public sealed partial class Checker {
     /// <summary>Interns a UTF-8 string literal in a content-addressed module table (empty strings yield null pointer).</summary>
     Expr Text(string text) {
         if (text.Length == 0) { return Constant(Ty.Ptr, 0); }
+        Did(new KeptBody.Deed.Interned(text));
         if (!strings.TryGetValue(text, out var name)) {
             var bytes = System.Text.Encoding.UTF8.GetBytes(text);
             name = $"{FunctionSymbol.Made}text{Digest.Of(bytes).ToString()[..16]}";
@@ -683,7 +684,7 @@ public sealed partial class Checker {
         // The same signature, for it says whether a decimal is a float, but a function of its own, for calls and effects are recorded there.
         quiet.current.Result = current.Result;
         quiet.current.Parameters.AddRange(current.Parameters);
-        (quiet.module.Answers, quiet.answered) = (module.Answers, answered);
+        (quiet.module.Answers, quiet.answered, quiet.recorder) = (module.Answers, answered, recorder);
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
         foreach (var (k, v) in types) { quiet.types[k] = v; }
         foreach (var (k, v) in module.Declarations) { quiet.module.Declarations[k] = v; }

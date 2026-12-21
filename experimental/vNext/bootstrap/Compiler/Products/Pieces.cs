@@ -6,9 +6,9 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// What a session keeps of each function between builds (<c>spec/plan.md §1</c>, "Pieces of a function"): its body after
-/// inlining and its machine code, each under a key over everything that pass reads, so an edit remakes only the functions
-/// whose own PIR, callees or context changed and the rest of the module is put together from what was kept.
+/// What a session keeps of each function between builds (<c>spec/plan.md §1</c>, "Pieces of a function"): its checked body with
+/// the PIR lowered from it, its body after inlining and its machine code, each under a key over everything that pass reads, so
+/// an edit remakes only the functions that it can reach and the rest of the module is put together from what was kept.
 /// </summary>
 /// <remarks>
 /// Keys are content digests, as in a red-green query engine with early cutoff: a function whose inputs come out the same
@@ -18,15 +18,18 @@ namespace Puck.Compiler;
 public sealed class Pieces {
     /// <summary>Entries kept of each kind before all of that kind are dropped.</summary>
     public const int Most = 1 << 15;
-    readonly Dictionary<Digest, Function> lowered = [];
+    /// <summary>Builds of a module after which a checked body that none of them took is dropped: enough to undo and redo a few edits.</summary>
+    public const int Rounds = 8;
+    readonly Dictionary<string, OfModule> bodies = new(StringComparer.Ordinal);
+    int round;
     readonly Dictionary<Digest, Inlining> inlined = [];
     readonly Dictionary<Digest, (FunctionCode Code, int[] Marks)> emitted = [];
     readonly Lock gate = new();
-    /// <summary>Functions lowered, inlined and emitted afresh, and taken as kept, since the session began.</summary>
-    public int Lowered, Inlined, Emitted, KeptLowered, KeptInlined, KeptEmitted;
+    /// <summary>Bodies checked, inlined and emitted afresh, and taken as kept, since the session began.</summary>
+    public int Checks, Inlined, Emitted, KeptChecked, KeptInlined, KeptEmitted;
     // A law's plant reaches only the compiles of its own flow, never a law beside it.
     static readonly AsyncLocal<bool> alone = new(), unsited = new(), tableless = new();
-    /// <summary>For laws only: lowering's key holds the function's own tokens, and neither its relied record nor the module around it.</summary>
+    /// <summary>For laws only: the key of a checked body holds its text, and not what the names in it mean.</summary>
     public static bool Alone { get => alone.Value; set => alone.Value = value; }
     /// <summary>For laws only: a kept inlining is taken without asking whether each callee is called as often as it was.</summary>
     public static bool Unsited { get => unsited.Value; set => unsited.Value = value; }
@@ -64,54 +67,47 @@ public sealed class Pieces {
         }
     }
 
-    /// <summary>Lowers <paramref name="f"/>, or takes the PIR kept under <paramref name="key"/>.</summary>
-    internal Function Lower(Digest key, Func<Function> make) {
-        lock (gate) {
-            if (lowered.TryGetValue(key, out var hit)) {
-                KeptLowered++;
-                return hit;
-            }
-        }
-        var made = make();
-        lock (gate) {
-            if (lowered.Count >= Most) lowered.Clear();
-            lowered[key] = made;
-            Lowered++;
-        }
-        return made;
+    /// <summary>The bodies kept of one module, each with the last round in which it was taken or checked.</summary>
+    sealed class OfModule {
+        public readonly Dictionary<Digest, (KeptBody Body, int Round)> Kept = [];
+        /// <summary>The last builds that checked the module.</summary>
+        public readonly Queue<int> Rounds = [];
+        public int Last;
     }
 
-    /// <summary>
-    /// Lowering's key of each function of a checked module: its own tokens and place, its relied record (the sentences of the
-    /// functions it calls, local or imported, each with the effect its body gives it, and the imported bodies it reaches), and
-    /// what the module declares around its functions: every item that is no function, the values of constants and tables,
-    /// the layouts, the answers of imported modules other than function sentences and bodies, and the module's numbers.
-    /// </summary>
-    /// <remarks>
-    /// A function's checked body reads another function only through that function's sentence when it calls it: the checker
-    /// runs calls only for module constants, whose values the key holds, and a call lowers to the callee's name. So an edit
-    /// of a sentence re-lowers the functions that call it, and an edit of a body re-lowers that function alone.
-    /// </remarks>
-    internal static Func<FunctionSymbol, string, Digest> LowerKeys(ModuleSymbol m, Seq<Seq<UInt128>> numbers, IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>> relied) {
-        var around = new StringBuilder("puck.lower.v2\n").Append(m.Name).Append('\n').Append(m.Source.Path).Append('\n');
-        around.Append(string.Join(' ', numbers.Select(n => string.Join(',', n)))).Append('\n');
-        foreach (var item in m.Syntax.Nodes.Where(i => i.Kind is not (SyntaxKind.Function or SyntaxKind.Tick or SyntaxKind.Begin or SyntaxKind.Migrate or SyntaxKind.Entry or SyntaxKind.Pass))) {
-            around.Append(Builder.Tokens(item)).Append('\n');
+    /// <summary>Takes the checked body kept under <paramref name="key"/> for a module, if any.</summary>
+    internal KeptBody? Checked(string module, Digest key) {
+        lock (gate) {
+            if (!bodies.TryGetValue(module, out var of) || !of.Kept.TryGetValue(key, out var hit)) return null;
+            (of.Kept[key], of.Last) = ((hit.Body, round), round);
+            KeptChecked++;
+            return hit.Body;
         }
-        foreach (var (name, c) in m.Constants) around.Append(name).Append(' ').Append(string.Join(',', c.Values)).Append('\n');
-        foreach (var t in m.Tables) around.Append(t.Name).Append(' ').Append(t.Element).Append(' ').Append(string.Join(',', t.Values)).Append('\n');
-        around.Append(m.State?.Hash).Append(' ').Append(m.Previous?.Hash).Append('\n');
-        var called = relied.Values.SelectMany(r => r.Select(q => q.Question)).ToHashSet(StringComparer.Ordinal);
-        foreach (var (q, a) in m.Asked.Where(q => !called.Contains(q.Question))) around.Append(q).Append(' ').Append(a).Append('\n');
-        var context = Bodies.Hash(around.ToString());
-        return (f, kind) => {
-            var text = new StringBuilder();
-            if (!Alone) {
-                text.Append(context).Append(' ').Append(Relied.Sentence(m, f)).Append('\n');
-                foreach (var (q, a) in relied.GetValueOrDefault(f.Name) ?? []) text.Append(q).Append(' ').Append(a).Append('\n');
-            }
-            return Bodies.Hash(text.Append($"{m.Name} {kind} {f.Name} {f.Chosen} {f.Inbound} {f.Syntax.Span.Start}\n{Builder.Tokens(f.Syntax)}").ToString());
-        };
+    }
+
+    internal void Check(string module, Digest key, KeptBody body) {
+        lock (gate) {
+            if (!bodies.TryGetValue(module, out var of)) bodies.Add(module, of = new());
+            (of.Kept[key], of.Last) = ((body, round), round);
+            Checks++;
+        }
+    }
+
+    /// <summary>Begins a build. A module's bodies that its last <see cref="Rounds"/> builds did not take are dropped once it is checked again, as each holds a source.</summary>
+    internal void Begin() {
+        lock (gate) round++;
+    }
+
+    /// <summary>Ends the checks of a module in this build.</summary>
+    internal void End(string module) {
+        lock (gate) {
+            if (!bodies.TryGetValue(module, out var of) || of.Last != round || of.Rounds.Contains(round)) return;
+            of.Rounds.Enqueue(round);
+            if (of.Rounds.Count <= Rounds) return;
+            of.Rounds.Dequeue();
+            var oldest = of.Rounds.Peek();
+            foreach (var (key, _) in of.Kept.Where(b => b.Value.Round < oldest).ToList()) of.Kept.Remove(key);
+        }
     }
 
     /// <summary>The marks of a function's instructions in walk order: kept code maps its statements through them.</summary>
