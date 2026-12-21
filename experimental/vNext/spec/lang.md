@@ -601,8 +601,8 @@ Before `else`, integers are [exact](#operators-and-loops). In `gold = gold + fou
 only the final result must fit the operands’ type. In `half * (a + b)`
 with `half: fixed64`, the integer sum must fit `fixed64`.
 Failure takes the `else` branch. Only the whole value may leave its type. For an
-operation given to a function, as in `half(v = a * b)`, bind it in its own `let` with
-`else` (`let product: i32 = a * b else { return 7 }`), use `sat` or `wrap`, or
+operation passed to a function, as in `half(v = a * b)`, bind it in its own `let`
+with `else` (`let product: i32 = a * b else { return 7 }`), use `sat` or `wrap`, or
 compute the expression in a wider type.
 Lanes of a vector still require proof, except inside `sum`.
 
