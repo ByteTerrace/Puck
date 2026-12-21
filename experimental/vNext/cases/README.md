@@ -58,4 +58,5 @@ is. Another is a part of one: each of its paragraphs has to read as module items
 | `shore.puck` | a harbor that asks how many boats, how much cargo, whether any, whether all, the least and the most | queries over populations and ranges |
 | `walks.puck` | soundings of a channel walked one by one, in loops and in queries | a loop over the elements of an array, a view and a table |
 | `vault.puck` | coins in three places that never add up to more or less, moved with two writes | what a state says of its fields |
+| `arms.puck` | an answer that may be missing, chosen in one line with `none` on one side | optional results, `if ... then ... else` |
 | `midpoint.puck` | the middle of two indices of a view, `(from + to) / 2` | ranges of a sum |

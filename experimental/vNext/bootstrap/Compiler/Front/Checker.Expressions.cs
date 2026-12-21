@@ -1915,6 +1915,12 @@ public sealed partial class Checker {
         }
         var number = BareNumbers(s).First();
         var type = want?.Pir is { IsInt: true } t ? t.Element.ToString() : number.Letter is not null ? "u8" : "u64";
+        // In a function over several types the place has the type that stands for them: `T(117)` holds for each, and `117u64` for one.
+        if (chosen is { Name.Length: > 0 } c && want?.Pir is { IsInt: true, IsVector: false } own && own.Kind == c.Kind) {
+            return Bad("T039", s.Span, new($"`{what}` requires a concrete integer type") {
+                Help = $"Give an operand the type that the function is written over, for example `{c.Name}({number.Text})`.",
+            }, Stand(number.Span, $"{c.Name}({number.Text})"));
+        }
         return Bad("T039", s.Span, new($"`{what}` requires a concrete integer type") {
             Help = number.TakesSuffix ? $"Add a type suffix to an operand, for example `{number.Text}{type}`." : $"Give an operand a type, for example `{type}({number.Text})`.",
         }, WithType(number, type));
