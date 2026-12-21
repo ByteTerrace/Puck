@@ -156,7 +156,8 @@ public sealed partial class Selector {
     static PackedOp? PackedForm(Kind kind, Arith op) => op switch {
         Arith.Sub or Arith.Mul or Arith.Min or Arith.Max when kind == Kind.U64 => null,
         Arith.Add => PackedOp.Add, Arith.Sub => PackedOp.Sub, Arith.Mul => PackedOp.Mul, Arith.And => PackedOp.And, Arith.Or => PackedOp.Or, Arith.Xor => PackedOp.Xor,
-        Arith.Min => PackedOp.Min, Arith.Max => PackedOp.Max, Arith.Shl => PackedOp.ShiftLeft, Arith.Shr => PackedOp.ShiftRight, _ => null,
+        Arith.Min => PackedOp.Min, Arith.Max => PackedOp.Max, Arith.Shl => PackedOp.ShiftLeft, Arith.Shr => PackedOp.ShiftRight,
+        Arith.Div or Arith.Rem or Arith.Rotl or Arith.Rotr => null,
     };
 
     /// <summary>Lowers a packed PIR instruction; returns <see langword="false"/> to defer to scalar selection.</summary>

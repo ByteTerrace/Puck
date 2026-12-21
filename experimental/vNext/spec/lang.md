@@ -17,10 +17,11 @@ view `[u8]`, or a zero-terminated address when a raw module expects `ptr`.
   line after zero or more spaces. Strip that many spaces from each
   intervening line and join with LF. Empty lines may stand bare.
 
-A letter in single quotes is a bare whole number: `'0'` is 48, and `c - '0'`
-the value of a digit. Write one printable ASCII character or an escape
-from the list above, with `\'` for the quote itself. Other characters take
-several bytes in text and are refused. For a width, convert: `u8('0')`.
+A single-quoted character is a bare integer: `'0'` is 48, and `c - '0'`
+is a digit’s value. Write one printable ASCII character or an ASCII escape
+(`\n`, `\r`, `\t`, `\0`, `\'`, `\\` or `\u{0}` through `\u{7F}`). Other
+characters take several UTF-8 bytes and are refused. To specify a width,
+convert: `u8('0')`.
 
 ### Passes
 
@@ -135,8 +136,8 @@ caller’s view.
   unrestricted words. Raw and foreign code must preserve declared ranges.
 - Fixed-point `sqrt` needs a nonnegative input. Divisors must be nonzero,
   shifts valid and [integer results](arithmetic.md#3-integers) in range.
-  `wrap` covers its expression, `sat` one operation. Only `unit64` allows
-  wrapping fixed-point sums and differences.
+  See [`wrap` and `sat`](#operators-and-loops) for integer overflow modes.
+  Only `unit64` allows wrapping fixed-point sums and differences.
 
 #### What is always proved
 
@@ -230,6 +231,12 @@ Bernstein coefficient over the names’ ranges.
   Each other part counts as one name with its own range. Identical parts
   share a name unless they contain an `if` or a call. A vector counts as
   one name. A `let` rounds and gives its value a new, independent name.
+- A `min` or `max` with a number, where the ranges keep its other side
+  from crossing the number, is the other side. It still counts as one
+  name too: among the first four `min`s and `max`s with a number, every
+  choice of expanding or naming those that the ranges fold is bounded, and
+  the checker intersects the intervals. Narrower ranges fold more, so they
+  never widen a bound.
 - The degree in each name is at most 15. Multiplying `degree + 1` across
   names must give at most 1,024. Beyond either limit the ordinary bounds
   apply, with eligible parts still bounded as polynomials.
@@ -286,7 +293,7 @@ A bare decimal then rules out the integers.
 If they leave a choice, the place narrows it: shaders have no fixed-point
 types, and ticks, migrations, examples and constants no `float32`.
 Between `fixed64` and `unit64`, bare numbers alone take `fixed64`.
-In a plain function it needs an expected type, as in
+In a plain function a call with only bare numbers needs an expected type, as in
 `if within(a = (1, 2), b = (4, 6), r = 5)`, and takes `fixed64` there too.
 `every` runs for each type except `float32`.
 
@@ -309,13 +316,13 @@ fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fraction, N in 1..=4 {
 
 - The arguments and the expected result give `N`. Bare numbers show
   theirs, so `(1, 2, 3)` has three lanes. The arguments must agree.
-- In the body `N` is a whole number without a type. `sum`, `all` and `any`
-  take a single number there too, for `N` may be 1.
+- In the body `N` is a bare integer. `sum`, `all` and `any`
+  take a single number there too, because `N` may be 1.
 - A struct may have lanes and nothing else open, as in
   `struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3`.
-  Each number is a struct of its own, written `Box(3)`, or `Box(N)` in a
-  function over `N`. `Box(least = ...)` takes its lanes from its members
-  or from the type expected.
+  Each lane count defines a distinct struct, written `Box(3)`, or `Box(N)`
+  in a function over `N`. `Box(least = ...)` takes its lanes from its
+  members or from the expected type.
 - A shader overload may have lanes of its own, as in
   `fn unit(v: float32xN) -> float32xN? where N in 2..=4`. The function
   before it then lists its fixed-point types.
@@ -333,15 +340,20 @@ bitwise operators with arithmetic or one another. `and`, `or` and
 `if c then a else b` evaluate only the operands needed.
 
 **Exact width.** Where an integer is compared, is an index or the end of a
-slice, or stands before an `else`, `+ - * / % & >>` and `sum` are exact up to
-128 bits, in parentheses and inside one another too. Any other operator or
-call needs operands that fit their types. Shaders have no exact width.
+slice, or stands before an `else`, `+ - * / % & >>`, unary `-`, `sum`, `min`,
+`max`, `clamp`, `abs` and `if` are exact up to 128 bits, in parentheses and
+inside one another too, on single numbers and over lanes alike. The sum of one
+number is that number. A function's argument, of a generic one too, is a place:
+it must fit its parameter, or take the `else`, and the call's result has the
+type it declares. Any other operator or call needs operands that fit their types. Shaders have no exact width.
 
-- `sat` holds the result of the one operation or `sum` directly inside it at
-  the ends of its type. The operands of that operation must fit.
-- `wrap` keeps the low bits of every `+`, `-`, `*` and `sum` inside it, also
-  through the other operators and `if`, but not through `abs`, `min`, `max`,
-  `clamp`, conversions or calls.
+- `sat` holds the result of the one operation directly inside it at the ends
+  of its type: `+`, `-`, `*`, `sum`, unary `-`, `abs`, a conversion such as
+  `i8(x)`, `round` or `floor`. The operands of that operation must fit.
+- `wrap` keeps the low bits of every `+`, `-`, `*`, `sum` and conversion inside
+  it, also through the other operators and `if`, but not through `abs`, `min`,
+  `max`, `clamp` or calls. Directly inside it, unary `-`, `abs`, `round` and
+  `floor` wrap too.
 
 `for i in a..b` counts upward in the endpoints’ type unless the counter
 declares one. Bare integer endpoints give `u32`, or `i32` if either is
@@ -358,7 +370,8 @@ handles that case. Its `break` or `continue` targets the enclosing loop.
 
 Type names convert values. A vector type given a single number puts it in
 every lane, computed once: `fixed64x3(r)` is `(r, r, r)`, and `u32xN(seed)` fills
-the lanes of a function over lanes. A call never does it unasked.
+the lanes of a function over lanes. Function calls never broadcast a scalar to a
+vector automatically.
 See [arithmetic](arithmetic.md) for numeric operations, including
 [`unit_vector`](arithmetic.md#vectors).
 Spell the wide operations `mul_wide`, `add_carry` and `sub_borrow`. The last
@@ -373,8 +386,8 @@ view length requires proof that the range is nonempty.
 Three functions read all lanes of a vector. A module may still use their
 names for its own functions and variables.
 
-- `sum(v)` adds the lanes. Inside a formula it is part of it, so `sum(a * b)`
-  rounds once, as `a.x * b.x + a.y * b.y` does.
+- `sum(v)` adds the lanes. Inside a fixed-point formula, `sum` stays exact,
+  so `sum(a * b)` rounds once, as `a.x * b.x + a.y * b.y` does.
 - `all(a <= b)` holds if the comparison holds in every lane, `any(a <= b)`
   if it holds in at least one. A single number stands for each lane, as in
   `any(v != 0)`. A comparison of vectors is allowed only here.
@@ -593,9 +606,10 @@ later statements. Only fallible expressions allow `else`. Call statements, retur
 Before `else`, integers are [exact](#operators-and-loops). In `gold = gold + found - spent else { return }`,
 only the final result must fit the operands’ type. In `half * (a + b)`
 with `half: fixed64`, the integer sum must fit `fixed64`.
-Failure takes the `else` branch. Only the whole value may leave its type. A product
-inside a call, as in `min(a * b, 3)`, needs a `let` of its own with an `else`, as
-`let product: i32 = a * b else { return 7 }`, or `sat` or `wrap`, or the whole in a wider type.
+Failure takes the `else` branch. Only the whole value may leave its type. For an
+operation passed to a function, as in `half(v = a * b)`, bind it in its own `let`
+with `else` (`let product: i32 = a * b else { return 7 }`), use `sat` or `wrap`, or
+compute the expression in a wider type.
 Lanes of a vector still require proof, except inside `sum`.
 
 - A function returning `T?` gives a value or `none`. T may be a scalar,
@@ -677,13 +691,20 @@ values of these types and views of numbers. For a single number it tries
 [edges](../bootstrap/Compiler/Products/Trials.cs) first, exhausting ranges
 up to 400 values. Sampling uses 400 repeatable cases.
 
+`check` runs `every` and `example`. `build`, `compose` and `link` check without running.
+`serve` and `run` try affected cases after publication. With `--ticks`,
+`run` tries them at the end and exits with 1 if one fails.
+Errors confined to documentation, examples, properties or `usual` blocks leave
+products and build keys unchanged and allow live updates.
+
 ### What a function usually gets
 
 `usual [name](parameters) { lines; the call }` follows a function or its other
-blocks and says what callers usually give it, for its
+blocks and states what callers usually pass, for its
 [estimated time](budget.md#2-the-plans-budget-section). Each parameter is drawn
-anew from a seeded stream, evenly within its range, and a vector's lanes alone.
-Draws take numbers, booleans and their vectors.
+independently from a seeded stream, uniformly within its range, with each
+vector lane drawn separately. Parameters may be integers, fixed-point numbers,
+their vectors, or `bool`.
 
 ```puck
 usual(x: u64 in 0..1048576) { align_down(x = x, to = 64) }
@@ -693,25 +714,20 @@ usual(axis: fixed64x3 in -1..=1, turns: unit64 in -1..=1) {
 }
 ```
 
-- The lines work out the call's arguments before the clock. Only the call is
-  timed, and its result is kept, `none` too. The last line calls the function
-  that the block stands beside, or binds it with `let m: u64 =` where only the
-  result says which version is meant.
-- A number or constant written in the call is compiled into it, as a caller's
+- The preceding lines prepare the arguments before timing. Only the final call is
+  timed, and its result is kept, including `none`. The last line calls the function
+  the block follows, or binds it with a typed `let` such as `let m: u64 = ...`
+  when only the return type selects the version.
+- A number or constant written in the call is compiled into it, as a caller’s
   would be. A drawn value never is: ranges govern drawing only, and the callee
-  may not use them as facts.
-- A `return` or a failed line draws another case. A block that rejects most of
-  its draws is refused. `bench`, `benchmark`, `workload`, `typical` and
-  `profile` before such a block get "did you mean `usual`".
-- Each block is priced alone. A function with several blocks names each.
-- A block is a claim about real calls: the law `usual/records` holds it to what
-  the worlds' [recorded calls](budget.md#2-the-plans-budget-section) do.
-
-`check` runs `every` and `example`. `build`, `compose` and `link` check without running.
-`serve` and `run` try affected cases after publication. With `--ticks`,
-`run` tries them at the end and exits with 1 if one fails.
-Errors confined to documentation, examples or properties leave products
-and build keys unchanged and allow live updates.
+  cannot use them as facts.
+- A `return` or a false condition draws another case. A block that rejects more
+  than half its draws is refused. Writing `bench`, `benchmark`, `workload`,
+  `typical` or `profile` before a block suggests `usual`.
+- Each block is timed alone. A function with more than one block must name each.
+- A block is a claim about real calls: the law `usual/records` checks it against
+  the worlds’ [recorded calls](budget.md#2-the-plans-budget-section). A block whose comment begins
+  `Gallery model, not recorded` names the gallery code it rests on instead, and is held by reading.
 
 ## Diagnostics
 

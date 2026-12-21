@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
@@ -95,8 +96,11 @@ sealed class WideSelector(MachineFunction made) {
                 return Shifted(op, kind, x, (int)y[0].Constant);
             case Arith.Shl or Arith.Shr:
                 return Both(op, Mode.Proved, kind, x[0], x[1], y[0]);
-            default:
+            case Arith.Add or Arith.Sub or Arith.Mul or Arith.Min or Arith.Max:
                 return Both(op, mode, kind, x[0], x[1], y[0], y[1]);
+            case Arith.Div or Arith.Rem or Arith.Rotl or Arith.Rotr:
+            default:
+                throw new UnreachableException($"`{op}` has no two-word form");
         }
     }
 
@@ -227,7 +231,9 @@ static class Flags {
     static bool Keeps(Operation o) => o.Code switch {
         Code.Load or Code.Store or Code.Moves or Code.AddressOf or Code.Address or Code.MultiplyCarryless or Code.Checksum => true,
         Code.MultiplyWide => o.Kind == Kind.U64,
-        _ => false,
+        Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Parameters or Code.Return or Code.Call or Code.Arith or Code.Unary or Code.Compare
+            or Code.Select or Code.Convert or Code.Update or Code.Atomic or Code.Buffer or Code.Divide or Code.Carry or Code.Packed or Code.Xcr0 or Code.Fault
+            or Code.Accumulate => false,
     };
 }
 
@@ -419,9 +425,12 @@ public sealed partial class Emitter {
                 WritePair(o, Rax, Rdx);
                 break;
             }
-            default:
+            case Arith.Shl or Arith.Shr:
                 WideShift(o);
                 break;
+            case Arith.Div or Arith.Rem or Arith.And or Arith.Or or Arith.Xor or Arith.Rotl or Arith.Rotr:
+            default:
+                throw new UnreachableException($"`{o.Arith}` has no two-word arm");
         }
     }
 

@@ -315,7 +315,7 @@ public sealed partial class Checker {
             Arith.And => [.. all, .. a.Low >= 0 ? Over(o.A) : [], .. b.Low >= 0 ? Over(o.B) : []],
             Arith.Sub when o.Mode == Mode.Proved && b.Low >= 0 => [.. all, .. Less(o.A, b.Low)],
             Arith.Add when o.Mode == Mode.Proved => [.. all, .. b.High <= 0 || Unled(o.B) is Literal ? Less(o.A, -b.High) : [], .. a.High <= 0 || Unled(o.A) is Literal ? Less(o.B, -a.High) : []],
-            _ => all,
+            Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.Max or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr => all,
         };
     }
 

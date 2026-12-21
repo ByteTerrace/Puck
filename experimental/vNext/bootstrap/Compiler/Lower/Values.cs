@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
@@ -308,7 +309,7 @@ public sealed partial class Values {
         return b.Op switch {
             Arith.Min when x.High <= y.Low => (null, b.A), Arith.Min when y.High <= x.Low => (null, b.B),
             Arith.Max when x.Low >= y.High => (null, b.A), Arith.Max when y.Low >= x.High => (null, b.B),
-            _ => null,
+            Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr => null,
         };
     }
 
@@ -523,7 +524,7 @@ public sealed partial class Values {
             Arith.Mul => (new Binary(b.Result, Arith.Shl, b.Mode, x, Literal(type, log, block)), null),
             Arith.Div when !type.IsSigned => (new Binary(b.Result, Arith.Shr, Mode.Proved, x, Literal(type, log, block)), null),
             Arith.Rem when !type.IsSigned => (new Binary(b.Result, Arith.And, Mode.Proved, x, Literal(type, by - 1, block)), null),
-            _ => null,
+            Arith.Add or Arith.Sub or Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr => null,
         };
     }
 
@@ -551,8 +552,10 @@ public sealed partial class Values {
                 return y.Count is null ? Times(x, y.Past) : x.Count is null ? Times(y, x.Past) : null;
             case Arith.Shl:
                 return y.Count is null ? Times(x, 1UL << (int)y.Past) : null;
-            default:
+            case Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.And or Arith.Or or Arith.Xor or Arith.Shr or Arith.Rotl or Arith.Rotr:
                 return null;
+            default:
+                throw new UnreachableException($"`{b.Op}` has no arm");
         }
     }
 

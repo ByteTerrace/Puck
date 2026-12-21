@@ -42,7 +42,12 @@ public sealed class GpuMeaning(Module module) {
             case Const c: env[c.Result.Name] = [.. c.Lanes.Select(l => May.FromBits(c.Result.Type, (uint)l))]; break;
             case Binary b when b.A.Type.IsFloat: env[b.Result.Name] = Lanes(b.Result, k => Real(b.Op, At(b.A, k), At(b.B, k))); break;
             case Unary u when u.A.Type.IsFloat:
-                env[u.Result.Name] = Lanes(u.Result, k => u.Op switch { UnaryOp.Sqrt => May.Root(At(u.A, k)), UnaryOp.Neg => -At(u.A, k), _ => May.Magnitude(At(u.A, k)) });
+                env[u.Result.Name] = Lanes(u.Result, k => u.Op switch {
+                    UnaryOp.Sqrt => May.Root(At(u.A, k)),
+                    UnaryOp.Neg => -At(u.A, k),
+                    UnaryOp.Abs => May.Magnitude(At(u.A, k)),
+                    UnaryOp.Isqrt or UnaryOp.Not or UnaryOp.Bswap or UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt or UnaryOp.Direction => throw new NotSupportedException($"{u.Op} on float32"),
+                });
                 break;
             case Clamp c when c.X.Type.IsFloat:
                 env[c.Result.Name] = Lanes(c.Result, k => May.Least(May.Greatest(At(c.X, k), At(c.Lo, k)), At(c.Hi, k)));
@@ -106,7 +111,7 @@ public sealed class GpuMeaning(Module module) {
 
     public static May Real(Arith op, May a, May b) => op switch {
         Arith.Add => a + b, Arith.Sub => a - b, Arith.Mul => a * b, Arith.Div => a / b, Arith.Min => May.Least(a, b), Arith.Max => May.Greatest(a, b),
-        _ => throw new NotSupportedException($"{op} on float32"),
+        Arith.Rem or Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr => throw new NotSupportedException($"{op} on float32"),
     };
 
     static May[] Whole(Instr i, Func<Value, BigInteger[]> operand) => [.. Interpreter.Evaluate(i, operand)[0].Select(May.Of)];

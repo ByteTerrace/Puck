@@ -82,7 +82,7 @@ public sealed partial class ReferencePages {
                     separate.Add((page, function), image);
                 }
             }
-            priced.Add((page, function, elements), cost = new(image) {
+            priced.Add((page, function, elements), cost = new(image, X64.Zen2.Core) {
                 Elements = elements, Others = e => page.Imports.Where(p => p.Symbol is { } s && (s.Name == e.Library || s.Implements == e.Library)).Select(p => Priced(p, e.Symbol, elements)).MaxBy(c => Time(c, e.Symbol, false)),
             });
         }

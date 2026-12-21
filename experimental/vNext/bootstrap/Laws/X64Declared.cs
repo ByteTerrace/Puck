@@ -62,7 +62,9 @@ public static class X64Declared {
         Code.Convert => $"Convert.{o.ConvertOp}",
         Code.Atomic => $"Atomic.{o.AtomicOp}",
         Code.Packed => $"Packed.{o.PackedOp}",
-        _ => $"{o.Code}",
+        Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call or Code.Arith or Code.Compare or Code.Select
+            or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Divide or Code.MultiplyWide or Code.MultiplyCarryless
+            or Code.Checksum or Code.Carry or Code.Xcr0 or Code.Fault or Code.Accumulate => $"{o.Code}",
     } + $" {o.Kind}";
 
     static List<string> Judge(Emitter.Emitted[] all, ulong dropped, bool rdx, out Dictionary<string, int> forms, out int spans, out int cold) {

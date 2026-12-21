@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Puck.Formats;
 
 namespace Puck.Compiler.X64;
@@ -616,6 +617,12 @@ public static class Allocator {
                     }
                 }
                 break;
+            case Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Return or Code.Compare or Code.Select or Code.Load or Code.Store or Code.Update
+                or Code.Atomic or Code.Address or Code.AddressOf or Code.Buffer or Code.Divide or Code.MultiplyWide or Code.MultiplyCarryless or Code.Checksum
+                or Code.Carry or Code.Xcr0 or Code.Fault:
+                break;
+            default:
+                throw new UnreachableException($"`{op.Code}` has no arm");
         }
     }
 }
