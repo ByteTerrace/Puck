@@ -49,6 +49,10 @@ public sealed class Abreast {
         return new(r.Params.Select(Other).ToArray(), r.Body.Select(i => Rewrite.Map(i, Other, Other, Named)).ToArray());
     }
 
+    /// <summary>Whether <paramref name="l"/> could be turned once the functions that it calls stand in it: it has a known count, stores nothing but bytes, and has no loop inside.</summary>
+    public static bool May(Loop l) => l is { Index: true, Results.Count: 0, Bound: >= Width and <= Most }
+        && Rewrite.All(l.Body).All(i => i is not (Loop or Pir.Store { Stored.Type: not { Lanes: 1, Kind: Kind.U8 or Kind.Bool } }));
+
     /// <summary>Whether <paramref name="l"/> is an innermost loop that may have enough steps, and stores bytes.</summary>
     static bool Fits(Loop l) => l is { Bound: 0 or >= Width } && Rewrite.All(l.Body).ToList() is var all && all.Exists(i => i is Pir.Store)
         && all.TrueForAll(i => i is Load { Result.Type: { Lanes: 1, Kind: Kind.U8 or Kind.Bool } } or Pir.Store { Stored.Type: { Lanes: 1, Kind: Kind.U8 or Kind.Bool } } or If or Yield or Next || Values.IsExpression(i));

@@ -482,6 +482,7 @@ sealed class Steps {
             Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type.IsInt: true } c when v.Type.IsInt => Exact(RangeOf(c.A)),
             Binary { Op: Arith.Add } b when v.Type.IsInt => Exact(RangeOf(b.A) + RangeOf(b.B)),
             Binary { Op: Arith.Sub } b when v.Type.IsInt => Exact(RangeOf(b.A) + RangeOf(b.B) * -1),
+            Binary { Op: Arith.Min } b when v.Type.IsInt => new(BigInteger.Min(RangeOf(b.A).Low, RangeOf(b.B).Low), BigInteger.Min(RangeOf(b.A).High, RangeOf(b.B).High)),
             Binary { Op: Arith.Mul } b when v.Type.IsInt && One(b.B) is { } by => Exact(RangeOf(b.A) * by),
             Binary { Op: Arith.Shl } b when v.Type.IsInt && One(b.B) is { } by => Exact(RangeOf(b.A) * BigInteger.Pow(2, (int)by)),
             Binary { Op: Arith.And } b when v.Type.IsInt && One(b.B) is { Sign: >= 0 } mask => new(0, mask),
@@ -703,18 +704,21 @@ sealed class Steps {
 
     /// <summary>
     /// Whether the bytes of <paramref name="load"/> at the steps from <paramref name="first"/> up to and without <paramref name="past"/> can be read even where no step
-    /// reads them. It trusts nothing that is proved inside the loop, only the numbers of the steps and what a <c>stack</c> or a parameter holds.
+    /// reads them. It trusts nothing that is proved inside the loop, only the numbers of the steps, what is known before it, and what a <c>stack</c>, a parameter or a loaded pointer holds.
     /// </summary>
     /// <param name="under">Conditions that hold there.</param>
     public bool Readable(Load load, long first, long past, IReadOnlyList<(Value Condition, bool Holds)> under) {
-        if (Address(load.Address, false) is not { Base: { } b } at || !at.Terms.Keys.All(t => t.StartsWith(Turn, StringComparison.Ordinal))) return false;
+        if (Address(load.Address, false) is not { Base: { } b } at || !at.Terms.All(t => t.Key.StartsWith(Turn, StringComparison.Ordinal) || t.Value.Outside)) return false;
         var holds = made.GetValueOrDefault(b.Name) switch {
             Stack { Used: null } s => s.Bytes,
+            Load l => l.Holds,
             null when function.Params.ToList().FindIndex(p => p.Name == b.Name) is >= 0 and var k && k < function.Holds.Count => function.Holds[k],
             _ => 0,
         };
         Ends Of(string term) {
             if (term == Turn) return new(first, past - 1);
+            // What is known of a value from before the loop holds at each of its steps.
+            if (!term.StartsWith(Turn, StringComparison.Ordinal)) return RangeOf(made.TryGetValue(term, out var maker) ? maker.Defines.First(d => d.Name == term) : handed.TryGetValue(term, out var given) ? given.Of.Body.Params[given.At] : function.Params.First(p => p.Name == term));
             var l = handed[term[1..]].Of;
             var ends = new Ends(0, Turns(l) - 1);
             foreach (var (condition, held) in under) {
@@ -784,7 +788,9 @@ sealed class Steps {
     string Symbol(Value v) => made.GetValueOrDefault(v.Name) is AddressOf a ? "@" + a.Symbol : v.Name;
 
     /// <summary>A <c>stack</c> buffer lies apart from every other one, from what a caller gave, and from a pointer out of memory unless its address went there.</summary>
-    bool IsApart(Value x, Value y) => made.GetValueOrDefault(x.Name) is Stack && made.GetValueOrDefault(y.Name) switch {
+    /// <remarks>Whoever split a loop has asked for the buffers that its steps get.</remarks>
+    bool IsApart(Value x, Value y) => made.GetValueOrDefault(x.Name) is Load { Buffer: > 0 } a && made.GetValueOrDefault(y.Name) is Load { Buffer: > 0 } b && a.Buffer != b.Buffer
+        || made.GetValueOrDefault(x.Name) is Stack && made.GetValueOrDefault(y.Name) switch {
         null or Stack or AddressOf => true,
         Load => !Kept().Contains(null) && !Kept().Contains(x.Name),
         _ => false,                                                                                  // a branch or a call may hand out the buffer itself
