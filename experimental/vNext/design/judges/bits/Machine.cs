@@ -32,6 +32,8 @@ public readonly record struct Found(int At, int Size, string What);   // a const
 public sealed class Machine(Bdd b, Func<int[], int[], bool, int[]> product) {
     public readonly List<Found> Parts = [];
     public readonly HashSet<string> Met = [];
+    /// Where each call that a way made went: a mark names the function placed there.
+    public readonly HashSet<int> Called = [];
     /// Where memory may be read, and written where `Writes`. Null: no memory, no stack and no calls, as for a step.
     public List<Region>? Regions;
     /// The last memory operand decoded: its base, index (-1 for none), scale and displacement.
@@ -188,7 +190,7 @@ public sealed class Machine(Bdd b, Func<int[], int[], bool, int[]> product) {
             case 0x88: { Mod(); if (rm != InMemory || rex == 0 && reg is >= 4 and < 8) throw new Refused($"a byte of a register at {start}"); Set(rm, Get(reg, 8)); return Done(); }
             case >= 0x50 and <= 0x57: { Stack(); Push(s, Low(s.R[op & 7 | rb], 64)); return Done(); }
             case >= 0x58 and <= 0x5F: { Stack(); s.R[op & 7 | rb] = Pop(s); return Done(); }
-            case 0xE8: { Stack(); var d = BitConverter.ToInt32(code, at); at += 4; Push(s, Const((ulong)at, 64)); return (at, at + d, Bdd.True, false); }
+            case 0xE8: { Stack(); var d = BitConverter.ToInt32(code, at); at += 4; Push(s, Const((ulong)at, 64)); Called.Add(at + d); return (at, at + d, Bdd.True, false); }
             case 0x110 or 0x111: { Mod(); if (op == 0x110) Put(reg, rm == InMemory ? Load(s, place, 16, from) : [.. s.V[rm].Take(128).Select(Know)], true); else Put(rm, [.. s.V[reg].Take(128).Select(Know)], rm != InMemory); return Done(); }
             case 0x1010: { Mod(); Put(reg, Vector(rm)); return Done(); }
             case 0x1011: { Mod(); Put(rm, [.. s.V[reg].Take(wide).Select(Know)]); return Done(); }
