@@ -1227,7 +1227,10 @@ public sealed partial class Lowering {
         static IEnumerable<(int Offset, Seq<Distance> Past)> Places(Ty type) => type switch {
             { IsOpen: false } => type.Leaves.Select((_, i) => (OffsetIn(type, i), (Seq<Distance>)[])),
             Ty.Record r => r.Members.SelectMany((m, i) => Places(m.Type).Select(p => i == 0 ? p : (p.Offset, [new Distance(r.Shape, i, true), .. p.Past]))),
-            _ => [(0, [])],
+            // A view lies alike whatever its elements are: its address, and its length unless that is fixed.
+            Ty.View v => Places(v with { Element = Ty.Bool }),
+            _ when type.Leaves.Count() == 1 => [(0, [])],
+            _ => throw new InvalidOperationException($"No place for each value that holds `{type}`"),
         };
 
         /// <summary>During <c>Believed</c>, emits <c>Prove</c> checks for <c>A + Plus &lt;= B</c> facts on <paramref name="v"/>.</summary>
