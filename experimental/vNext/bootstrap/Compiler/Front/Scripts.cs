@@ -62,6 +62,8 @@ public sealed class ScriptSymbol(string name, Syntax syntax) {
     public long Many { get; set; } = 1;
     /// <summary>The populations of which a member holds the struct, and whether all structs with this script lie in one.</summary>
     public List<FieldSymbol> Crowds { get; } = [];
+    /// <summary>The one population, lying in structs of the state, of which every struct with this script is a member, or null.</summary>
+    public Ty.Population? Within { get; set; }
     public bool Comes { get; set; }
     /// <summary>Draws from a source that one run of a script of a struct can take: the number of the struct stands above them in the index (<c>spec/lang.md §4</c>).</summary>
     public const int DrawBits = 16;
