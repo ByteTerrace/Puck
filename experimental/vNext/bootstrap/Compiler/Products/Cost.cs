@@ -562,6 +562,8 @@ public sealed class Cost(MachineCode code, Core core) {
         var (before, met) = (way.At.Cycles, way.Met);
         if (met is not null) way = way with { Met = [] };
         way = way.Logs ? Whole(offset, way with { Spent = null }, line) with { Spent = way.Spent } : Whole(offset, way, line);
+        // Fault injection: the caller decides its jumps by what the callee's usual way returned (front/usual).
+        if (!Plants.Has(Plants.WalkedKnown)) way.At.Known.Forget();
         if (way.At.Cycles - before > Long) {
             known[key] = (way.At.Cycles - before, way.Met);
             if (keeping > 0) {

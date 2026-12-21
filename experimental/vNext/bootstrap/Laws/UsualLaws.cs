@@ -3,7 +3,7 @@ using Puck.Compiler;
 namespace Puck.Laws;
 
 // Verifies `workload` block timing (spec/lang.md, "Documentation"): constant call arguments are inlined,
-// drawn parameters stay dynamic, and loop iterations follow sampled cases. Each of 3 injected faults must fail.
+// drawn parameters stay dynamic, and loop iterations follow sampled cases. Each of 4 injected faults must fail.
 public static class UsualLaws {
     // `apart` divides by `to` unless a constant `to` folds to a mask. `near` pairs a sampled branch condition with a loop so it stays a jump.
     const string Text = """
@@ -66,12 +66,40 @@ public static class UsualLaws {
           for i in 0..25 { keys[i] = wrap(x + u64(i)) }
           sorted(keys = keys, ids = stack([u32; 25]), room = stack([u64; 25]), room_ids = stack([u32; 25]))
         }
+
+        // `pick` is true in fifteen of its sixteen calls, so its usual way returns true. Its last call in `choose` is true once in a thousand cases:
+        // the divisions after it are seldom taken, as the caller's own share says, whatever the usual way of `pick` gives.
+        fn pick(x: u64, out: &[u64; 1]) -> bool {
+          if x == 0 { return false }
+          out[0] = wrap(out[0] * 3 + x)
+          return true
+        }
+
+        fn choose(y: u64, z: u64) -> u64 {
+          var s: u64 = 0
+          let kept = stack([u64; 1])
+          for i in 0..15 { if pick(x = u64(i) + 1, out = kept) { s = wrap(s + 1) } }
+          if pick(x = z, out = kept) {
+            for i in 0..12 { s = wrap(s + y / (s % 7 + 3)) }
+          }
+          return wrap(s + kept[0])
+        }
+
+        workload seldom(y: u64 in 0..1000) { choose(y = y, z = y / 999) }
+
+        workload always(y: u64 in 0..1000) { choose(y = y, z = y / 999 + 1) }
         """;
 
     static Dictionary<string, Usuals.Priced> Priced() {
         var made = new Session().Compile([new Source("U.puck", Text), Files.Read(Paths.Root, Path.Combine(Paths.Root, "src", "std", "sorts.puck"))], true);
         Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics));
         return Usuals.Price(made.Modules, made.Modules["U"], Compiler.X64.Zen2.Core, Compiler.X64.Tier.Low).ToDictionary(p => p.Name is null ? p.Function : $"{p.Function} {p.Name}");
+    }
+
+    /// <summary>The blocks with every call kept out of line, so that `pick` is walked as a call of its own.</summary>
+    static Dictionary<string, Usuals.Priced> Apart() {
+        var made = new Session().Compile([new Source("U.puck", Text), Files.Read(Paths.Root, Path.Combine(Paths.Root, "src", "std", "sorts.puck"))], true);
+        return Usuals.Price(made.Modules, made.Modules["U"], Compiler.X64.Zen2.Core, Compiler.X64.Tier.Low, woven: false).ToDictionary(p => p.Name is null ? p.Function : $"{p.Function} {p.Name}");
     }
 
     static string Wrong() {
@@ -88,12 +116,16 @@ public static class UsualLaws {
         if (sixteen.Usual <= one.Usual) return $"sixteen turns of `total` cost {sixteen.Usual} ps, no more than {one.Usual} ps for one";
         // Unreached loops must not be estimated using their view-length upper bound.
         if (all["sorted"].Usual > 100_000_000) return $"Sorts.sort_by_key on 25 keys in order cost {all["sorted"].Usual} ps";
+        // A jump on what a walked call returned goes by the caller's share.
+        var apart = Apart();
+        var (seldom, always) = (apart["choose seldom"], apart["choose always"]);
+        if (seldom.Usual * 3 > always.Usual * 2) return $"divisions taken once in a thousand cases cost `choose` {seldom.Usual} ps, against {always.Usual} ps when they are always taken";
         return "";
     }
 
     public static void Usual() {
         Assert.Equal("", Wrong(), "usual blocks");
-        foreach (var plant in new[] { Plants.DrawnAsWritten, Plants.RedrawAsCase, Plants.Blended }) {
+        foreach (var plant in new[] { Plants.DrawnAsWritten, Plants.RedrawAsCase, Plants.Blended, Plants.WalkedKnown }) {
             Plants.Now = plant;
             try {
                 Assert.True(Wrong() != "", $"test did not catch injected fault: {plant}");
@@ -101,6 +133,6 @@ public static class UsualLaws {
                 Plants.Now = null;
             }
         }
-        Console.WriteLine($"front/usual: 6 blocks estimated independently; 3 injected faults caught");
+        Console.WriteLine($"front/usual: 8 blocks estimated independently; 4 injected faults caught");
     }
 }
