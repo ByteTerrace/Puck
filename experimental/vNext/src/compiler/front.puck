@@ -7,12 +7,18 @@
 /// pending, `Grammar.Compound`, doubled and lost, 96 the formatted text, 104 to 152 what the formatter works in, 160
 /// and 168 where a misspelt keyword starts and its number (64 each), 176 muddled spans. It answers at 200 the parser's
 /// mistakes, 204 the lexer's, and from 212 on the counts of tokens, value bytes, nodes, children, compounds, doubled,
-/// lost, meant and muddled, four bytes each. A 1 at 208 asks for the formatted text, a 2 for the tokens alone.
+/// lost, meant and muddled, four bytes each. A 1 at 208 asks for the formatted text, a 2 for the tokens alone. What the
+/// mistakes say comes in three buffers: at 296 the address of a pool of bytes and at 320 its room, at 304
+/// `Said.Message` (400) and at 312 `Said.Edit` with their room at 324. It answers at 328 the bytes, at 332 the edits
+/// and at 336 the messages in use. The messages stand in the order of the mistakes: the lexer's, then the parser's.
 raw module Front
 import Words
 import Grammar
 import Form
 import Numbers
+import Said
+import ToldWords
+import ToldGrammar
 
 // The most elements that a caller may give each buffer.
 const most_room: u32 = 3000000
@@ -23,6 +29,8 @@ const most_listed: u32 = 50000000
 // What the caller may ask for at byte 208 beside the tree.
 const formatted: u32 = 1
 const only_tokens: u32 = 2
+// The most bytes of words, and the most edits, that the mistakes of one source take.
+const most_said: u32 = 4000000
 // The mistakes that each of the two lists holds.
 const most_told: u32 = 200
 
@@ -43,8 +51,23 @@ export fn read(t: ptr) -> i64 {
   store(u32, t + 204, lexed.diags)
   store(u32, t + 212, lexed.tokens)
   store(u32, t + 216, lexed.values)
+  // What the mistakes say: the lexer's first, then the parser's, one message for each in the order of the two lists.
+  let pool_room = load(u32, t + 320)
+  let edit_room = load(u32, t + 324)
+  if pool_room > most_said or edit_room > most_said { return -1 }
+  let book = stack(Said.Book)
+  book.pool = view_from_pointer(&[u8], load(ptr, t + 296), pool_room)
+  book.messages = view_from_pointer(&[Said.Message], load(ptr, t + 304), 2 * most_told)
+  book.edits = view_from_pointer(&[Said.Edit], load(ptr, t + 312), edit_room)
+  for i in 0..length(lds) {
+    Said.open(&book)
+    ToldWords.say(b = &book, source = source, tokens = toks, d = lds[i])
+  }
+  store(u32, t + 328, book.used)
+  store(u32, t + 332, book.edit_count)
+  store(u32, t + 336, book.message_count)
   let asked = load(u32, t + 208)
-  if asked == only_tokens { return if lexed.overflow then -3 else 0 }
+  if asked == only_tokens { return if lexed.overflow then -3 else if book.overflow then -5 else 0 }
   let nodes = view_from_pointer(&[Grammar.Node], load(ptr, t + 40), m)
   let children = view_from_pointer(&[i32], load(ptr, t + 48), m)
   let gdiags = view_from_pointer(&[Words.Diag], load(ptr, t + 56), most_told)
@@ -71,6 +94,15 @@ export fn read(t: ptr) -> i64 {
   store(u32, t + 236, g.lost)
   store(u32, t + 240, g.meant)
   store(u32, t + 244, g.muddled)
+  let gds = gdiags[0..g.diags] else { return -2 }
+  for i in 0..length(gds) {
+    Said.open(&book)
+    ToldGrammar.say(b = &book, source = source, tokens = toks, d = gds[i])
+  }
+  store(u32, t + 328, book.used)
+  store(u32, t + 332, book.edit_count)
+  store(u32, t + 336, book.message_count)
+  if book.overflow { return -5 }
   if g.overflow or lexed.overflow { return -3 }
   if asked != formatted or g.diags != 0 or lexed.diags != 0 { return 0 }
   let ns = nodes[0..g.nodes] else { return -2 }

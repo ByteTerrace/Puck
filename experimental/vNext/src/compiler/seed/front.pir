@@ -406,9 +406,10 @@ fn @read(%t: ptr) -> (i64) effect node {
     yield %c, %c.2
   }
   %here = eq %left, %c
-  %result.18 = if %here -> (i64) {
+  %result.24 = if %here -> (i64) {
     %t.7 = load ptr, %t + 8
     %t.8 = convert u64, %t.2
+    %c.8 = const u64 0
     %t.9 = load ptr, %t + 16
     %t.10 = convert u64, %t.3
     %t.11 = load ptr, %t + 24
@@ -426,7 +427,7 @@ fn @read(%t: ptr) -> (i64) effect node {
       yield %c.12, %c.11
     }
     %here.2 = eq %left.2, %c
-    %result.17 = if %here.2 -> (i64) {
+    %result.23 = if %here.2 -> (i64) {
       %t.16 = convert u64, %r
       %t.17 = convert u64, %r.3
       %t.18 = le %t.17, %c.9
@@ -438,168 +439,351 @@ fn @read(%t: ptr) -> (i64) effect node {
         yield %c.14, %c.13
       }
       %here.3 = eq %left.3, %c
-      %result.16 = if %here.3 -> (i64) {
+      %result.22 = if %here.3 -> (i64) {
         %t.19 = convert u64, %r.3
         store %r.3, %t + 204
         store %r, %t + 212
         store %r.2, %t + 216
-        %t.20 = load u32, %t + 208
-        %c.15 = const u32 2
-        %t.21 = eq %t.20, %c.15
-        %left.4, %result.4 = if %t.21 -> (u32, i64) {
-          %c.16 = const i64 -3
-          %t.22 = select %r.4, %c.16, %c.2
+        %t.20 = load u32, %t + 320
+        %t.21 = load u32, %t + 324
+        %c.15 = const u32 4000000
+        %t.22 = gt %t.20, %c.15
+        %t.23 = gt %t.21, %c.15
+        %t.24 = or %t.22, %t.23
+        %left.4, %result.4 = if guessed %t.24 -> (u32, i64) {
+          %c.16 = const i64 -1
           %c.17 = const u32 3
-          yield %c.17, %t.22
+          yield %c.17, %c.16
         } else {
           yield %left.3, %result.3
         }
         %here.4 = eq %left.4, %c
-        %result.15 = if %here.4 -> (i64) {
-          %t.23 = load ptr, %t + 40
-          %t.24 = convert u64, %t.3
-          %t.25 = load ptr, %t + 48
-          %t.26 = convert u64, %t.3
-          %t.27 = load ptr, %t + 56
-          %t.28 = load ptr, %t + 64
-          %t.29 = convert u64, %t.3
-          %t.30 = load ptr, %t + 72
-          %t.31 = convert u64, %t.3
-          %t.32 = load ptr, %t + 80
-          %t.33 = convert u64, %t.3
-          %t.34 = load ptr, %t + 88
-          %t.35 = convert u64, %t.3
-          %t.36 = load ptr, %t + 160
-          %c.18 = const u64 64
-          %t.37 = load ptr, %t + 168
-          %t.38 = load ptr, %t + 176
-          %t.39 = convert u64, %t.3
-          %r.5, %r.6, %r.7, %r.8, %r.9, %r.10, %r.11, %r.12, %r.13 = call @Grammar.parse_whole(%t.7, %t.8, %t.9, %t.16, %t.13, %t.19, %t.23, %t.24, %t.25, %t.26, %t.28, %t.29, %t.30, %t.31, %t.32, %t.33, %t.34, %t.35, %t.27, %c.9, %t.36, %c.18, %t.37, %c.18, %t.38, %t.39) -> (u32, u32, u32, u32, u32, u32, u32, u32, bool)
-          store %r.10, %t + 200
-          store %r.5, %t + 220
-          store %r.6, %t + 224
-          store %r.7, %t + 228
-          store %r.8, %t + 232
-          store %r.9, %t + 236
-          store %r.11, %t + 240
-          store %r.12, %t + 244
-          %t.40 = or %r.13, %r.4
-          %left.5, %result.5 = if guessed %t.40 -> (u32, i64) {
-            %c.19 = const i64 -3
-            %c.20 = const u32 3
-            yield %c.20, %c.19
+        %result.21 = if %here.4 -> (i64) {
+          %p = stack 64
+          %t.25 = load ptr, %t + 296
+          %t.26 = convert u64, %t.20
+          store %t.25, %p + 0
+          store %t.26, %p + 8
+          %t.27 = load ptr, %t + 304
+          %c.18 = const u64 400
+          store %t.27, %p + 16
+          store %c.18, %p + 24
+          %t.28 = load ptr, %t + 312
+          %t.29 = convert u64, %t.21
+          store %t.28, %p + 32
+          store %t.29, %p + 40
+          %any = lt %c.8, %t.19
+          if %any {
+            %i.3 = loop bound 200 ends carry(%i: u64 = %c.8) -> (u64) {
+              %c.i1 = const u32 0
+              %t.i1 = load ptr, %p + 16
+              %t.2.i1 = load u64, %p + 24
+              %t.3.i1 = load u32, %p + 52
+              %t.4.i1 = convert u64, %t.3.i1
+              %t.5.i1 = lt %t.4.i1, %t.2.i1
+              %left.i1 = if %t.5.i1 -> (u32) {
+                yield %c.i1
+              } else {
+                %c.4.i1 = const bool true
+                store %c.4.i1, %p + 61
+                %c.5.i1 = const u32 3
+                yield %c.5.i1
+              }
+              %here.i1 = eq %left.i1, %c.i1
+              if %here.i1 {
+                %t.6.i1 = convert u64, %t.3.i1
+                %p.i1 = index %t.i1, %t.6.i1, 40
+                %t.7.i1 = load u32, %p + 48
+                store %t.7.i1, %p.i1 + 0
+                store %c.i1, %p.i1 + 4
+                %t.8.i1 = load u32, %p + 48
+                store %t.8.i1, %p.i1 + 8
+                store %c.i1, %p.i1 + 12
+                %t.9.i1 = load u32, %p + 48
+                store %t.9.i1, %p.i1 + 16
+                store %c.i1, %p.i1 + 20
+                %t.10.i1 = load u32, %p + 48
+                store %t.10.i1, %p.i1 + 24
+                store %c.i1, %p.i1 + 28
+                %t.11.i1 = load u32, %p + 56
+                store %t.11.i1, %p.i1 + 32
+                store %c.i1, %p.i1 + 36
+                %t.12.i1 = load u32, %p + 52
+                %c.6.i1 = const u32 1
+                %t.13.i1 = add.wrap %t.12.i1, %c.6.i1
+                store %t.13.i1, %p + 52
+                %c.7.i1 = const u8 0
+                store %c.7.i1, %p + 60
+                yield
+              }
+              %c.19 = const u64 1
+              %i.2 = add %i, %c.19
+              %more = lt %i.2, %t.19
+              next %i.2 while %more
+            }
+            yield
+          }
+          %t.36 = load u32, %p + 48
+          store %t.36, %t + 328
+          %t.37 = load u32, %p + 56
+          store %t.37, %t + 332
+          %t.38 = load u32, %p + 52
+          store %t.38, %t + 336
+          %t.39 = load u32, %t + 208
+          %c.20 = const u32 2
+          %t.40 = eq %t.39, %c.20
+          %left.5, %result.5 = if %t.40 -> (u32, i64) {
+            %t.43 = if guessed %r.4 -> (i64) {
+              %c.21 = const i64 -3
+              yield %c.21
+            } else {
+              %t.41 = load bool, %p + 61
+              %c.22 = const i64 -5
+              %t.42 = select %t.41, %c.22, %c.2
+              yield %t.42
+            }
+            %c.23 = const u32 3
+            yield %c.23, %t.43
           } else {
             yield %left.4, %result.4
           }
           %here.5 = eq %left.5, %c
-          %result.14 = if %here.5 -> (i64) {
-            %c.21 = const u32 1
-            %t.41 = ne %t.20, %c.21
-            %t.42 = ne %r.10, %c
-            %t.43 = or %t.41, %t.42
-            %t.44 = ne %r.3, %c
-            %t.45 = or %t.43, %t.44
-            %left.6, %result.6 = if %t.45 -> (u32, i64) {
-              %c.22 = const u32 3
-              yield %c.22, %c.2
-            } else {
+          %result.20 = if %here.5 -> (i64) {
+            %t.44 = load ptr, %t + 40
+            %t.45 = convert u64, %t.3
+            %t.46 = load ptr, %t + 48
+            %t.47 = convert u64, %t.3
+            %t.48 = load ptr, %t + 56
+            %t.49 = load ptr, %t + 64
+            %t.50 = convert u64, %t.3
+            %t.51 = load ptr, %t + 72
+            %t.52 = convert u64, %t.3
+            %t.53 = load ptr, %t + 80
+            %t.54 = convert u64, %t.3
+            %t.55 = load ptr, %t + 88
+            %t.56 = convert u64, %t.3
+            %t.57 = load ptr, %t + 160
+            %c.24 = const u64 64
+            %t.58 = load ptr, %t + 168
+            %t.59 = load ptr, %t + 176
+            %t.60 = convert u64, %t.3
+            %r.5, %r.6, %r.7, %r.8, %r.9, %r.10, %r.11, %r.12, %r.13 = call @Grammar.parse_whole(%t.7, %t.8, %t.9, %t.16, %t.13, %t.19, %t.44, %t.45, %t.46, %t.47, %t.49, %t.50, %t.51, %t.52, %t.53, %t.54, %t.55, %t.56, %t.48, %c.9, %t.57, %c.24, %t.58, %c.24, %t.59, %t.60) -> (u32, u32, u32, u32, u32, u32, u32, u32, bool)
+            store %r.10, %t + 200
+            store %r.5, %t + 220
+            store %r.6, %t + 224
+            store %r.7, %t + 228
+            store %r.8, %t + 232
+            store %r.9, %t + 236
+            store %r.11, %t + 240
+            store %r.12, %t + 244
+            %t.61 = convert u64, %r.10
+            %t.62 = le %t.61, %c.9
+            %left.6, %result.6 = if %t.62 -> (u32, i64) {
               yield %left.5, %result.5
+            } else {
+              %c.25 = const i64 -2
+              %c.26 = const u32 3
+              yield %c.26, %c.25
             }
             %here.6 = eq %left.6, %c
-            %result.13 = if %here.6 -> (i64) {
-              %t.46 = convert u64, %r.5
-              %t.47 = le %t.46, %t.24
-              %left.7, %result.7 = if %t.47 -> (u32, i64) {
-                yield %left.6, %result.6
+            %result.19 = if %here.6 -> (i64) {
+              %t.63 = convert u64, %r.10
+              %any.2 = lt %c.8, %t.63
+              if %any.2 {
+                %i.6 = loop bound 200 ends carry(%i.4: u64 = %c.8) -> (u64) {
+                  %c.i3 = const u32 0
+                  %t.i3 = load ptr, %p + 16
+                  %t.2.i3 = load u64, %p + 24
+                  %t.3.i3 = load u32, %p + 52
+                  %t.4.i3 = convert u64, %t.3.i3
+                  %t.5.i3 = lt %t.4.i3, %t.2.i3
+                  %left.i3 = if %t.5.i3 -> (u32) {
+                    yield %c.i3
+                  } else {
+                    %c.4.i3 = const bool true
+                    store %c.4.i3, %p + 61
+                    %c.5.i3 = const u32 3
+                    yield %c.5.i3
+                  }
+                  %here.i3 = eq %left.i3, %c.i3
+                  if %here.i3 {
+                    %t.6.i3 = convert u64, %t.3.i3
+                    %p.i3 = index %t.i3, %t.6.i3, 40
+                    %t.7.i3 = load u32, %p + 48
+                    store %t.7.i3, %p.i3 + 0
+                    store %c.i3, %p.i3 + 4
+                    %t.8.i3 = load u32, %p + 48
+                    store %t.8.i3, %p.i3 + 8
+                    store %c.i3, %p.i3 + 12
+                    %t.9.i3 = load u32, %p + 48
+                    store %t.9.i3, %p.i3 + 16
+                    store %c.i3, %p.i3 + 20
+                    %t.10.i3 = load u32, %p + 48
+                    store %t.10.i3, %p.i3 + 24
+                    store %c.i3, %p.i3 + 28
+                    %t.11.i3 = load u32, %p + 56
+                    store %t.11.i3, %p.i3 + 32
+                    store %c.i3, %p.i3 + 36
+                    %t.12.i3 = load u32, %p + 52
+                    %c.6.i3 = const u32 1
+                    %t.13.i3 = add.wrap %t.12.i3, %c.6.i3
+                    store %t.13.i3, %p + 52
+                    %c.7.i3 = const u8 0
+                    store %c.7.i3, %p + 60
+                    yield
+                  }
+                  %c.27 = const u64 1
+                  %i.5 = add %i.4, %c.27
+                  %more.2 = lt %i.5, %t.63
+                  next %i.5 while %more.2
+                }
+                yield
+              }
+              %t.70 = load u32, %p + 48
+              store %t.70, %t + 328
+              %t.71 = load u32, %p + 56
+              store %t.71, %t + 332
+              %t.72 = load u32, %p + 52
+              store %t.72, %t + 336
+              %t.73 = load bool, %p + 61
+              %left.7, %result.7 = if guessed %t.73 -> (u32, i64) {
+                %c.28 = const i64 -5
+                %c.29 = const u32 3
+                yield %c.29, %c.28
               } else {
-                %c.23 = const i64 -2
-                %c.24 = const u32 3
-                yield %c.24, %c.23
+                yield %left.6, %result.6
               }
               %here.7 = eq %left.7, %c
-              %result.12 = if %here.7 -> (i64) {
-                %t.48 = convert u64, %r.5
-                %t.49 = convert u64, %r.6
-                %t.50 = le %t.49, %t.26
-                %left.8, %result.8 = if %t.50 -> (u32, i64) {
-                  yield %left.7, %result.7
+              %result.18 = if %here.7 -> (i64) {
+                %t.74 = or %r.13, %r.4
+                %left.8, %result.8 = if guessed %t.74 -> (u32, i64) {
+                  %c.30 = const i64 -3
+                  %c.31 = const u32 3
+                  yield %c.31, %c.30
                 } else {
-                  %c.25 = const i64 -2
-                  %c.26 = const u32 3
-                  yield %c.26, %c.25
+                  yield %left.7, %result.7
                 }
                 %here.8 = eq %left.8, %c
-                %result.11 = if %here.8 -> (i64) {
-                  %t.51 = convert u64, %r.6
-                  %t.52 = convert u64, %r.2
-                  %t.53 = le %t.52, %t.12
-                  %left.9, %result.9 = if %t.53 -> (u32, i64) {
-                    yield %left.8, %result.8
+                %result.17 = if %here.8 -> (i64) {
+                  %c.32 = const u32 1
+                  %t.75 = ne %t.39, %c.32
+                  %t.76 = ne %r.10, %c
+                  %t.77 = or %t.75, %t.76
+                  %t.78 = ne %r.3, %c
+                  %t.79 = or %t.77, %t.78
+                  %left.9, %result.9 = if %t.79 -> (u32, i64) {
+                    %c.33 = const u32 3
+                    yield %c.33, %c.2
                   } else {
-                    %c.27 = const i64 -2
-                    %c.28 = const u32 3
-                    yield %c.28, %c.27
+                    yield %left.8, %result.8
                   }
                   %here.9 = eq %left.9, %c
-                  %result.10 = if %here.9 -> (i64) {
-                    %t.54 = convert u64, %r.2
-                    %t.55 = load ptr, %t + 96
-                    %t.56 = convert u64, %t.3
-                    %t.57 = load ptr, %t + 104
-                    %t.58 = convert u64, %t.3
-                    %t.59 = load ptr, %t + 112
-                    %t.60 = convert u64, %t.3
-                    %t.61 = load ptr, %t + 120
-                    %t.62 = convert u64, %t.3
-                    %t.63 = load ptr, %t + 128
-                    %t.64 = convert u64, %t.3
-                    %t.65 = load ptr, %t + 136
-                    %t.66 = convert u64, %t.3
-                    %t.67 = load ptr, %t + 144
-                    %t.68 = convert u64, %t.3
-                    %t.69 = load ptr, %t + 152
-                    %t.70 = convert u64, %t.3
-                    %r.14, %r.15 = call @Form.format(%t.7, %t.8, %t.9, %t.16, %t.11, %t.54, %t.23, %t.48, %t.25, %t.51, %t.55, %t.56, %t.57, %t.58, %t.59, %t.60, %t.61, %t.62, %t.63, %t.64, %t.65, %t.66, %t.67, %t.68, %t.69, %t.70) -> (u32, bool)
-                    %c.29 = const i64 -4
-                    %t.71 = convert i64, %r.14
-                    %t.72 = select %r.15, %c.29, %t.71
-                    yield %t.72
+                  %result.16 = if %here.9 -> (i64) {
+                    %t.80 = convert u64, %r.5
+                    %t.81 = le %t.80, %t.45
+                    %left.10, %result.10 = if %t.81 -> (u32, i64) {
+                      yield %left.9, %result.9
+                    } else {
+                      %c.34 = const i64 -2
+                      %c.35 = const u32 3
+                      yield %c.35, %c.34
+                    }
+                    %here.10 = eq %left.10, %c
+                    %result.15 = if %here.10 -> (i64) {
+                      %t.82 = convert u64, %r.5
+                      %t.83 = convert u64, %r.6
+                      %t.84 = le %t.83, %t.47
+                      %left.11, %result.11 = if %t.84 -> (u32, i64) {
+                        yield %left.10, %result.10
+                      } else {
+                        %c.36 = const i64 -2
+                        %c.37 = const u32 3
+                        yield %c.37, %c.36
+                      }
+                      %here.11 = eq %left.11, %c
+                      %result.14 = if %here.11 -> (i64) {
+                        %t.85 = convert u64, %r.6
+                        %t.86 = convert u64, %r.2
+                        %t.87 = le %t.86, %t.12
+                        %left.12, %result.12 = if %t.87 -> (u32, i64) {
+                          yield %left.11, %result.11
+                        } else {
+                          %c.38 = const i64 -2
+                          %c.39 = const u32 3
+                          yield %c.39, %c.38
+                        }
+                        %here.12 = eq %left.12, %c
+                        %result.13 = if %here.12 -> (i64) {
+                          %t.88 = convert u64, %r.2
+                          %t.89 = load ptr, %t + 96
+                          %t.90 = convert u64, %t.3
+                          %t.91 = load ptr, %t + 104
+                          %t.92 = convert u64, %t.3
+                          %t.93 = load ptr, %t + 112
+                          %t.94 = convert u64, %t.3
+                          %t.95 = load ptr, %t + 120
+                          %t.96 = convert u64, %t.3
+                          %t.97 = load ptr, %t + 128
+                          %t.98 = convert u64, %t.3
+                          %t.99 = load ptr, %t + 136
+                          %t.100 = convert u64, %t.3
+                          %t.101 = load ptr, %t + 144
+                          %t.102 = convert u64, %t.3
+                          %t.103 = load ptr, %t + 152
+                          %t.104 = convert u64, %t.3
+                          %r.14, %r.15 = call @Form.format(%t.7, %t.8, %t.9, %t.16, %t.11, %t.88, %t.44, %t.82, %t.46, %t.85, %t.89, %t.90, %t.91, %t.92, %t.93, %t.94, %t.95, %t.96, %t.97, %t.98, %t.99, %t.100, %t.101, %t.102, %t.103, %t.104) -> (u32, bool)
+                          %c.40 = const i64 -4
+                          %t.105 = convert i64, %r.14
+                          %t.106 = select %r.15, %c.40, %t.105
+                          yield %t.106
+                        } else {
+                          yield %result.12
+                        }
+                        yield %result.13
+                      } else {
+                        yield %result.11
+                      }
+                      yield %result.14
+                    } else {
+                      yield %result.10
+                    }
+                    yield %result.15
                   } else {
                     yield %result.9
                   }
-                  yield %result.10
+                  yield %result.16
                 } else {
                   yield %result.8
                 }
-                yield %result.11
+                yield %result.17
               } else {
                 yield %result.7
               }
-              yield %result.12
+              yield %result.18
             } else {
               yield %result.6
             }
-            yield %result.13
+            yield %result.19
           } else {
             yield %result.5
           }
-          yield %result.14
+          yield %result.20
         } else {
           yield %result.4
         }
-        yield %result.15
+        yield %result.21
       } else {
         yield %result.3
       }
-      yield %result.16
+      yield %result.22
     } else {
       yield %result.2
     }
-    yield %result.17
+    yield %result.23
   } else {
     yield %result
   }
-  return %result.18
+  return %result.24
 }
 
 fn @keyword(%id: u32, %to: ptr) -> (i64) effect node {

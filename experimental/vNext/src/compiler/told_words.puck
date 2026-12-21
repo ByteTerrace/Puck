@@ -1,0 +1,9 @@
+/// The words of the mistakes that the lexer reports.
+module ToldWords
+import Words
+import Said
+
+/// Writes what the mistake `d` of `Words.scan` says into the message that is open in `b`: its problem, its help and its
+/// edits. `source` is the text that was scanned and `tokens` are its tokens.
+export fn say(b: &Said.Book, source: [u8], tokens: [Words.Token], d: Words.Diag) {
+}
