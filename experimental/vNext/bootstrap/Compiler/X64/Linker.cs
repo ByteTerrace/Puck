@@ -79,7 +79,8 @@ public static class Linker {
     /// <param name="platform">Target platform ABI for executable <c>c</c> calls (defaults to the host OS).</param>
     /// <param name="tier">The processors the code is made for.</param>
     /// <param name="stages">Times making each function's code as <c>emit</c>, if given.</param>
-    public static MachineCode Compile(Module module, IEnumerable<string> roots, bool executable, Convention? platform = null, Tier tier = Tier.Low, Stages? stages = null) {
+    /// <param name="pieces">Takes each function's kept code where nothing its emission reads has changed, and keeps what it emits.</param>
+    public static MachineCode Compile(Module module, IEnumerable<string> roots, bool executable, Convention? platform = null, Tier tier = Tier.Low, Stages? stages = null, Pieces? pieces = null) {
         stages ??= new Stages();
         var target = platform ?? (OperatingSystem.IsWindows() ? Convention.Win64 : Convention.SysV);
         var functions = module.Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu).ToDictionary(f => f.Name, StringComparer.Ordinal);
@@ -131,7 +132,8 @@ public static class Linker {
                 throw new Refusal("PIR09", module.Externals.FirstOrDefault(e => e.Name == name) is { } missing
                     ? $"Function `@{missing.Symbol}` is imported from unlinked module `{missing.Library}`; include its source" : $"No linked module defines `@{name}`; include the module that exports it");
             }
-            return Emitter.Emit(Selector.Select(module, f, executable, target, tier));
+            return pieces is null ? Emitter.Emit(Selector.Select(module, f, executable, target, tier))
+                : pieces.Emit(module, f, executable, target, tier, () => Emitter.Emit(Selector.Select(module, f, executable, target, tier)));
         }
 
         var text = new List<byte>();

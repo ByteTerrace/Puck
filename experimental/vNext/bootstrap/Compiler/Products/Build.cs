@@ -154,7 +154,7 @@ public static class Builder {
         return told.Append('\n').ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
-    public static ModuleProduct Build(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyDictionary<string, ModuleProduct> below, ModuleProduct? before, Shelf? shelf = null, Seq<Seq<UInt128>>? given = null) {
+    public static ModuleProduct Build(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyDictionary<string, ModuleProduct> below, ModuleProduct? before, Shelf? shelf = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null) {
         var pir = given is null && before?.Was(symbol) == true ? before.Pir! : Lowering.Lower(symbol, given, stages);
         var relied = Compiler.Relied.Of(symbol, imports, below);
         Compiler.Relied.Refuse(pir, symbol.Name, relied);
@@ -175,7 +175,7 @@ public static class Builder {
         var alone = stages.Run("hash", () => Bodies.Of(hollow, e => Travels(e, below) ? BodyOf(e, below) : null));
         var machineKey = Bodies.Hash(string.Join('\n', roots.Select(r => $"{r} {alone[r]}")));
         MachineCode Compiled() {
-            var made = Coded(hollow, roots, below, stages);
+            var made = Coded(hollow, roots, below, stages, pieces);
             shelf?.Keep("machine", machineKey, () => Records.Of(made));
             return made;
         }
@@ -226,17 +226,19 @@ public static class Builder {
     // Keep export ordinal slots stable while stubbing GPU-only helpers out of CPU images.
     static Module Hollowed(Module pir) => pir with { Functions = pir.Functions.Select(f => f.Effect == Effect.Gpu && f.Stage == Stage.None ? Hollow(f) : f).ToArray() };
 
-    static MachineCode Coded(Module hollow, IReadOnlyList<string> roots, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages) {
-        var cpu = stages.Run("optimize", () => Inliner.Run(WorkedOut.In(Bodies.Linked(hollow, roots, name => below.GetValueOrDefault(name) is { Travels: true } p ? p.Pir : null)), roots));
+    static MachineCode Coded(Module hollow, IReadOnlyList<string> roots, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages, Pieces? pieces) {
+        var linked = stages.Run("optimize", () => Bodies.Linked(hollow, roots, name => below.GetValueOrDefault(name) is { Travels: true } p ? p.Pir : null));
+        var folded = stages.Run("optimize", () => WorkedOut.In(linked));
+        var cpu = stages.Run("optimize", () => Inliner.Run(folded, roots, pieces: pieces));
         Inliner.Refuse(cpu);
         // A recording build notes each call of the recorded functions, which the inliner kept as calls, after every check and pass has run.
         if (CallRecords.Recorded is { } recording) cpu = recording.Insert(cpu);
-        return stages.Run("link", () => Linker.Compile(cpu, roots, false, stages: stages));
+        return stages.Run("link", () => Linker.Compile(cpu, roots, false, stages: stages, pieces: pieces));
     }
 
     /// <summary>Reattaches lazy machine-code loading or recompilation to a product loaded from the shelf.</summary>
-    internal static ModuleProduct Coded(ModuleProduct p, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages, Shelf shelf) =>
-        p with { LateMachine = () => shelf.Take("machine", p.MachineKey) is { } kept ? Records.Machine(kept) : Coded(Hollowed(p.Pir!), p.Roots, below, stages) };
+    internal static ModuleProduct Coded(ModuleProduct p, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages, Shelf shelf, Pieces? pieces = null) =>
+        p with { LateMachine = () => shelf.Take("machine", p.MachineKey) is { } kept ? Records.Machine(kept) : Coded(Hollowed(p.Pir!), p.Roots, below, stages, pieces) };
 
     static bool Travels(External e, IReadOnlyDictionary<string, ModuleProduct> below) => e.Convention == Convention.Puck && below.GetValueOrDefault(e.Library) is { Travels: true };
     /// <summary>Returns the callee body digest if available, or null for an unknown library or symbol.</summary>

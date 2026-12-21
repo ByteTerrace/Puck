@@ -30,6 +30,8 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 /// <summary>Incremental compilation session shared by the CLI, <c>serve</c>, and laws.</summary>
 /// <remarks>Caches module products by text key, revalidating cross-module queries and transitive callee hashes, and tracks running plans for migration. When given a <paramref name="shelf"/>, reuses and persists artifacts across processes.</remarks>
 public sealed class Session(Shelf? shelf = null) {
+    /// <summary>Each function's body after inlining and its machine code, kept between this session's builds (<see cref="Compiler.Pieces"/>).</summary>
+    public Pieces FunctionPieces { get; } = new();
     /// <summary>Optional subdivision count for range proofs (used by laws; 1 also leaves out the polynomial rule of <c>spec/lang.md §4</c>).</summary>
     public int? Pieces { get; init; }
 
@@ -372,7 +374,7 @@ public sealed class Session(Shelf? shelf = null) {
         }
         if (!unbuilt && shelf?.Take("module", key) is { } kept && Records.Product(kept, Holds) is { } taken) {
             Changed(taken, latest.GetValueOrDefault(name) ?? taken);
-            return Used(Shown(Builder.Coded(Moved(taken) with { TextKey = key }, below, stages, shelf)));
+            return Used(Shown(Builder.Coded(Moved(taken) with { TextKey = key }, below, stages, shelf, FunctionPieces)));
         }
         var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms, failed, names, settled: settled, below: below, answers: latest.GetValueOrDefault(name)?.Answers));
         if (!brokenHere && !d.Any && !(syntax.Child(SyntaxKind.Migrate) is not null && previous is null)) {  // what a migrate finds is not known without the layout before
@@ -430,10 +432,10 @@ public sealed class Session(Shelf? shelf = null) {
         ModuleProduct Version(ModuleProduct p, Seq<Seq<UInt128>> numbers, string instance) {
             var key = Builder.Key(default, p.BuildKey, [("given", Bodies.Hash(string.Join(' ', numbers.Select(n => string.Join(',', n)))))]);
             if (!built.Remove(key, out var made) && shelf?.Take("module", key) is { } kept && Records.Product(kept, _ => true) is { } taken) {
-                made = Builder.Coded(taken with { TextKey = key, Migrated = p.Migrated }, below, stages, shelf);
+                made = Builder.Coded(taken with { TextKey = key, Migrated = p.Migrated }, below, stages, shelf, FunctionPieces);
             }
             if (made is null) {
-                made = Builder.Build(With(p.Symbol!, numbers), imports, stages, implemented, below, p, shelf, numbers) with { Source = source, TextKey = key, BuildKey = key, Migrated = p.Migrated };
+                made = Builder.Build(With(p.Symbol!, numbers), imports, stages, implemented, below, p, shelf, numbers, FunctionPieces) with { Source = source, TextKey = key, BuildKey = key, Migrated = p.Migrated };
                 shelf?.Keep("module", key, () => Records.Of(made));
                 if (instance != name || !rebuilt.Contains(name)) rebuilt.Add(instance == name ? name : $"{name} of {instance}");
             }
@@ -453,7 +455,7 @@ public sealed class Session(Shelf? shelf = null) {
         // Build from the checked symbol, reusing machine code and shaders whose dependency digests still match.
         ModuleProduct? Made(ModuleSymbol of, ModuleProduct? before) {
             try {
-                var made = Builder.Build(With(of, null), imports, stages, implemented, below, before, shelf) with { Symbol = of };
+                var made = Builder.Build(With(of, null), imports, stages, implemented, below, before, shelf, pieces: FunctionPieces) with { Symbol = of };
                 var calls = Doors.Calls(of, imports, below);
                 Changed(made, before);
                 made = made with { Source = source, Asked = of.Asked, Calls = calls, Answers = of.Answers, TextKey = key, BuildKey = Builder.Key(shelf?.Compiler ?? CompilerIdentity.Own, text, from.Concat(of.Asked).Concat(calls).Concat(Relied.Keyed(shelf?.Compiler ?? CompilerIdentity.Own, made.Relied))) };
