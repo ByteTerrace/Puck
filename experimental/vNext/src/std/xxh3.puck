@@ -114,7 +114,7 @@ fn tiny(data: [u8], out: &[u8; 16]) {
     )
   } else if count > 3 {
     let value = key(words = secret[16..32]) ^ (u64(load(u32, data)) | (u64(load(u32, data[count - 4..count])) << 32))
-    let product = mul_wide(value, wrap(prime64_1 + count * 4))
+    let product = mul_wide(value, prime64_1 + count * 4)
     let first = wrap(u64(product))
     let high = wrap(u64(product >> 64) + first * 2)
     let low = first ^ (high >> 3)

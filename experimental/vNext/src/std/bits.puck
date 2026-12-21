@@ -2,7 +2,7 @@
 module Bits
 
 const all: u64 = 0xFFFFFFFFFFFFFFFF
-const halves: [u64; 6] = [for k in 0..6 { all / max((u64(1) << u64(1 << k)) | 1, 1) }]
+const halves: [u64; 6] = [for k in 0..6 { all / ((u64(1) << u64(1 << k)) | 1) }]
 
 /// Returns a 64-bit mask selecting alternating blocks of 2^k bits starting at bit 0, for `k` in `0..=5`.
 export fn fermat(k: u32 in 0..=5) -> u64 { return halves[k] }
@@ -157,7 +157,7 @@ every(x: T) {
 export fn ceil_power(x: T) -> T where T in unsigned {
   let most = T(1) << T(bits(T) - 1)
   if x == 0 or x > most { return 0 }
-  return 1 << T(bit_length(x = wrap(x - 1)) & (bits(T) - 1))
+  return 1 << T(bit_length(x = x - 1) & (bits(T) - 1))
 }
 
 every(x: T) {

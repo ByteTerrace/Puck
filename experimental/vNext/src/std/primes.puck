@@ -5,7 +5,7 @@ import Wholes
 // ---- small trial divisors
 
 // Odd primes up to 59. Using Granlund-Montgomery multiplicative inverses (1994), d divides n iff
-// wrap(n * inv(d)) <= floor((2^64 - 1) / d), avoiding division.
+// (n * inv(d)) <= floor((2^64 - 1) / d), avoiding division.
 const many: u32 = 16
 fn is_small(n: u64) -> bool {
   for d in 2..8 {
@@ -26,7 +26,7 @@ fn odd_prime(before: u32) -> u64 {
 }
 const small: [u64; many] = [for i in 0..many { odd_prime(before = i) }]
 const inverses: [u64; many] = [for i in 0..many { Wholes.inverse(n = odd_prime(before = i)) }]
-const greatest: [u64; many] = [for i in 0..many { 0xFFFFFFFFFFFFFFFF / max(odd_prime(before = i), 1) }]
+const greatest: [u64; many] = [for i in 0..many { 0xFFFFFFFFFFFFFFFF / odd_prime(before = i) }]
 // An odd n > 1 below 61^2 is prime if none of the tabulated primes divides it.
 const first_left: u64 = 61
 
@@ -43,8 +43,8 @@ fn small_divisor(n: u64) -> u64? {
 // Store residues times 2^64 mod odd n. Montgomery's product returns a*b/2^64 mod n without division (1985).
 fn times(a: u64, b: u64, n: u64, inverse: u64) -> u64 {
   let whole = mul_wide(a, b)
-  let over = wrap(u64(mul_wide(wrap(u64(whole) * inverse), n) >> 64))
-  let high = wrap(u64(whole >> 64))
+  let over = u64(mul_wide(wrap(u64(whole) * inverse), n) >> 64)
+  let high = u64(whole >> 64)
   let less = wrap(high - over)
   return if high >= over then less else wrap(less + n)
 }
@@ -62,9 +62,9 @@ const three_suffice: u64 = 4759123141
 // Rabin, 1980).
 fn passes(n: u64 in 2.., base: u64, inverse: u64) -> bool {
   let one = wrap(0 - n) % n
-  let minus_one = wrap(n - one)
-  let b = wrap(u64((u128(base) << 64) % u128(n)))
-  let power = wrap(n - 1)
+  let minus_one = n - one
+  let b = u64((u128(base) << 64) % u128(n))
+  let power = n - 1
   let twos = tzcnt(power)
   var x = one
   for i in lzcnt(power)..64 bound 64 {
@@ -162,7 +162,7 @@ fn apart(a: u64, b: u64) -> u64 { return wrap(max(a, b) - min(a, b)) }
 fn next(x: u64, c: u64, n: u64, inverse: u64) -> u64 {
   let square = times(a = x, b = x, n = n, inverse = inverse)
   let left = wrap(n - c)
-  return if square >= left then wrap(square - left) else wrap(square + c)
+  return if square >= left then (square - left) else wrap(square + c)
 }
 
 // Returns the least `c` with c^3 >= n: the greatest with c^3 <= n bit by bit, and one more if its cube falls short.

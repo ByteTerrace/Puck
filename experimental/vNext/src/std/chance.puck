@@ -80,9 +80,9 @@ every(draw: u32, low: i32, high: i32) {
   n == low or (n > low and n < high)
   // From the first draw to the last, the numbers go from low to high - 1 and skip none.
   between(draw = 0, low = low, high = high) == low
-  between(draw = 0xFFFFFFFF, low = low, high = high) == (if high > low then wrap(high - 1) else low)
+  between(draw = 0xFFFFFFFF, low = low, high = high) == (if high > low then (high - 1) else low)
   let next = between(draw = sat(draw + 1), low = low, high = high)
-  next == n or (next > n and next == wrap(n + 1))
+  next == n or (next > n and next == (n + 1))
 }
 
 example {

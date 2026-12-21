@@ -21,6 +21,10 @@ Bits.spread2                               2.9                 2.9
 Bits.spread2 by the worlds                 2.9                 2.9  512.00 a tick
 Bits.spread3                               4.3                 4.3
 Bits.triad                                 1.7                 1.7
+Boards.bishop_filled                       8.7                 8.7
+Boards.bishop_kindergarten                 7.8                 7.8
+Boards.rook_filled                         8.1                 8.1
+Boards.rook_kindergarten                   4.9                 4.9
 Boots.entries                              1.8                 1.8
 Boots.entries by the worlds                1.8                 1.8  0.01 a tick
 Boots.follow                               1.8                 1.8
