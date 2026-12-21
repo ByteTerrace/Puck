@@ -19,6 +19,7 @@ public static class Runner {
         new("front/decimals", DecimalLaws.Kept),
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),
         new("abi/calls", AbiLaws.Calls),
+        new("abi/results", AbiResults.Results, seed => AbiResults.Run(seed, 30, 10)),
         new("x86/unbounded", UnboundedLaws.Kept),
         new("x86/faults", X64Faults.Faults),
         new("x86/pure", PureLaws.Emission),
@@ -27,6 +28,8 @@ public static class Runner {
         new("build/callee-edits", EditLaws.Callees, Within: 180),
         new("x86/programs", X64Programs.Programs, seed => X64Programs.Differ(40, seed), Within: 180),
         new("x86/forms", X64Forms.Forms, seed => X64Forms.Run(seed, 2), Within: 180),
+        new("x86/moves", X64Moves.Moves, seed => X64Moves.Run(seed, 400)),
+        new("x86/declared", X64Declared.Declared, seed => X64Declared.Run(seed, 10), Within: 300),
         new("front/effects", EffectLaws.Inferred),
         new("spirv/values", GpuValueLaws.EmittedValues, seed => GpuValueLaws.Emitted(seed, 3)),
         new("spirv/forms", GpuValueLaws.EmittedForms),
@@ -52,6 +55,7 @@ public static class Runner {
             new("std/sha384", StdLaws.Sha384),
             new("std/p384-references", StdLaws.P384References),
             .. FixedLaws.Tables(),
+            new("x86/moves-judged", X64Moves.Judged, Alone: true),
             new("x86/unbounded-spins", UnboundedLaws.Spins, Alone: true),
         ];
         foreach (var law in laws) {
