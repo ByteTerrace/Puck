@@ -11,7 +11,7 @@ const spent: u32 = greatest(u32)
 
 /// Takes the lowest free place and returns it, or `none` if there is none. `occupancy` has a bit for each place of
 /// `generation`, and may have more.
-export fn take(occupancy: &[u64], generation: &[u32]) -> u64 in 0..length(generation)? {
+export fn allocate(occupancy: &[u64], generation: &[u32]) -> u64 in 0..length(generation)? {
   for word in 0..length(occupancy) bound 67108864 {
     var free = ~occupancy[word]
     while free != 0 bound 64 {
@@ -30,14 +30,14 @@ export fn take(occupancy: &[u64], generation: &[u32]) -> u64 in 0..length(genera
 }
 
 /// Returns whether `place` is taken since it was given at the generation `of`.
-export fn lives(occupancy: [u64], generation: [u32], place: u32, of: u32) -> bool {
+export fn is_live(occupancy: [u64], generation: [u32], place: u32, of: u32) -> bool {
   let word = occupancy[place / 64] else { return false }
   let now = generation[place] else { return false }
   return (word >> u64(place % 64)) & 1 != 0 and now == of
 }
 
 /// Frees `place`, and clears the bytes of who was there.
-export fn leave(occupancy: &[u64], place: u32, bytes: &[u8]) {
+export fn free(occupancy: &[u64], place: u32, bytes: &[u8]) {
   let word = occupancy[place / 64] else { return }
   occupancy[place / 64] = word & ~(u64(1) << u64(place % 64)) else { return }
   Views.clear(of = bytes)
@@ -59,7 +59,7 @@ export fn clear(occupancy: &[u64], bytes: &[u8], size: u64 in 1..=1 << 30) {
 
 /// Writes down the name of each member, its place and then its generation, for a loop that adds others while it goes.
 /// `to` has room for two numbers a member.
-export fn names(to: &[u32], occupancy: [u64], generation: [u32]) {
+export fn snapshot_ids(to: &[u32], occupancy: [u64], generation: [u32]) {
   var at: u64 = 0
   for word in 0..length(occupancy) bound 67108864 {
     var taken = occupancy[word]
@@ -106,7 +106,7 @@ fn agrees(todo: [u8], size: u32 in 1..=130) -> bool {
     if what < 160 {
       var lowest = size
       for i in 0..size { if given[size - 1 - i] == 0 { lowest = size - 1 - i } }
-      if let taken = take(occupancy = bits, generation = ages) {
+      if let taken = allocate(occupancy = bits, generation = ages) {
         if taken != lowest or taken >= size { return false }
         if ages[taken] == 0 { return false }
         given[taken] = ages[taken]
@@ -117,21 +117,21 @@ fn agrees(todo: [u8], size: u32 in 1..=130) -> bool {
       }
     } else if given[place] != 0 {
       let before = given[place]
-      leave(occupancy = bits, place = place, bytes = bodies[place][..])
+      free(occupancy = bits, place = place, bytes = bodies[place][..])
       given[place] = 0
       living = sat(living - 1)
       // The name of who left stays dead, also when the place is given again.
-      if lives(occupancy = bits, generation = ages, place = place, of = before) { return false }
+      if is_live(occupancy = bits, generation = ages, place = place, of = before) { return false }
     }
     if count(occupancy = bits) != living { return false }
     for i in 0..size {
       let now = given[i]
-      let there = lives(occupancy = bits, generation = ages, place = i, of = if now == 0 then ages[i] else now)
+      let there = is_live(occupancy = bits, generation = ages, place = i, of = if now == 0 then ages[i] else now)
       if there != (now != 0) { return false }
       if bodies[i][2] != (if now != 0 then 7 else 0) { return false }
-      if now > 1 and lives(occupancy = bits, generation = ages, place = i, of = now - 1) { return false }
+      if now > 1 and is_live(occupancy = bits, generation = ages, place = i, of = now - 1) { return false }
     }
-    if lives(occupancy = bits, generation = ages, place = size, of = 0) { return false }
+    if is_live(occupancy = bits, generation = ages, place = size, of = 0) { return false }
   }
   return true
 }
@@ -141,8 +141,8 @@ example {
   let occupancy = stack([u64; 1])
   let generation = stack([u32; 2])
   generation[0] = spent
-  let place = take(occupancy = occupancy, generation = generation) else { return false }
+  let place = allocate(occupancy = occupancy, generation = generation) else { return false }
   place == 1
-  let _ = take(occupancy = occupancy, generation = generation) else { return occupancy[0] == 2 }
+  let _ = allocate(occupancy = occupancy, generation = generation) else { return occupancy[0] == 2 }
   false
 }

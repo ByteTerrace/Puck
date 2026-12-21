@@ -27,7 +27,7 @@ export fn hash(
   digests: &[u8],
   out: &[u8; 16],
 ) {
-  let h = stack(Xxh3.Hash)
+  let h = stack(Xxh3.Hasher)
   let part = stack([u8; 16])
   Xxh3.begin(h = &h)
   Xxh3.update(h = &h, data = "puck.state.v2\0")

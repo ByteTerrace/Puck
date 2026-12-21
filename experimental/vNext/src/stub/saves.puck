@@ -179,7 +179,7 @@ fn boot_head(world: [u8; 32], head: [u8; 32]) -> bool {
   if boot == null { return true }
   let worlds = Boots.entries(boot = &Boots.Boot(boot))
   for i in 0..length(worlds) {
-    if Identities.is_world(of = &worlds[i].identity, id = world) { return worlds[i].newer == head }
+    if Identities.matches_world_id(of = &worlds[i].identity, id = world) { return worlds[i].newer == head }
   }
   return true
 }
@@ -218,7 +218,7 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
   if s.saves == null { return .refused }
   let told = s.told != 0
   let new = stack(Save)
-  Identities.world(of = &part.identity, out = new.world)
+  Identities.world_id(of = &part.identity, out = new.world)
   // Skip writing when the record would reject the checkpoint.
   var code = if Cas.can_save(root = s.root, id = new.world)
       then keep_checkpoint(world = new.world, from = from, name = new.world, how = .asked)

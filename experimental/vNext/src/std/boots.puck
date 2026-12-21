@@ -53,7 +53,7 @@ export fn switches_of(boot: &Boot, entry: &Entry) -> &[Scheduled] {
 }
 
 /// Checks boot record structure (ABI06), including entry order, nonzero first family bytes, and nonzero plan digests.
-export fn good(boot: &Boot) -> bool {
+export fn is_valid(boot: &Boot) -> bool {
   if boot.version != version or boot.reason < 1 or boot.reason > 3 or boot.flags & ~(recording | following) != 0 {
     return false
   }
@@ -64,7 +64,7 @@ export fn good(boot: &Boot) -> bool {
   for i in 0..length(worlds) {
     let one = &worlds[i]
     if Views.is_zero(of = one.plan) or one.identity.family[0] == 0 or one.first != total { return false }
-    if i > 0 and not Identities.before(a = &worlds[i - 1].identity, b = &one.identity) { return false }
+    if i > 0 and not Identities.is_less(a = &worlds[i - 1].identity, b = &one.identity) { return false }
     total += one.switches
     if total > length(all) { return false }
     let own = switches_of(boot = &boot, entry = &one)

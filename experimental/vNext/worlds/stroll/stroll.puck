@@ -1,7 +1,7 @@
 module Stroll
-import Pads
+import Gamepads
 import Springs
-input steer: Pads.Stick
+input steer: Gamepads.Gamepad
 // Smooth both walker velocity and camera position with springs.
 state {
   pace: Springs.Spring(2)
@@ -9,9 +9,23 @@ state {
   eye: Springs.Spring(2)
 }
 tick {
-  pace = Springs.follow(s = pace, target = steer.dir * 0.03, speed = 3, bounce = 0, eager = 0, hz = 60)
-  pos = clamp(pos + pace.place, (-4, -4), (4, 4))
-  eye = Springs.follow(s = eye, target = pos, speed = 0.8, bounce = 0.3, eager = 0, hz = 60)
+  pace = Springs.follow(
+    spring = pace,
+    target = steer.left_stick * 0.03,
+    frequency_hz = 3,
+    bounce = 0,
+    response = 0,
+    ticks_per_second = 60,
+  )
+  pos = clamp(pos + pace.position, (-4, -4), (4, 4))
+  eye = Springs.follow(
+    spring = eye,
+    target = pos,
+    frequency_hz = 0.8,
+    bounce = 0.3,
+    response = 0,
+    ticks_per_second = 60,
+  )
 }
 
 // Draws a 17x17 grid of posts spaced 0.5 m apart, offset by camera position.

@@ -10,7 +10,7 @@ import Views
 
 /// Shows a message box and returns `true` if the CPU lacks required features; otherwise returns `false`.
 export fn lacks() -> bool {
-  let lacking = Cpu.lacks()
+  let lacking = Cpu.missing_baseline_feature()
   if lacking == null { return false }
   // Copy byte by byte because Views.copy may use instructions absent on the failing CPU.
   let to = stack([u8; 256])

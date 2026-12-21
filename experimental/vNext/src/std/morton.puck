@@ -1,7 +1,7 @@
 /// Morton (Z-order) encoding for 2D and 3D grid cells. Keys interleave coordinate bits from low to high in x, y, z
 /// order. An aligned square or cube of side 2^n cells (whose lower coordinates are multiples of 2^n) occupies one
 /// contiguous range of keys.
-module Zorder
+module Morton
 import Bits
 
 // Flipping the sign bit maps signed i32 values into monotonic unsigned order.

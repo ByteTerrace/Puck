@@ -1,5 +1,5 @@
 /// Integer division, rounding to multiples, divisors, and modular inverses.
-module Wholes
+module Integers
 
 // ---- division
 

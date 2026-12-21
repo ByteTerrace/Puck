@@ -1,6 +1,6 @@
 /// Deterministic 64-bit primality testing, prime generation, and integer factorization.
 module Primes
-import Wholes
+import Integers
 
 // ---- small trial divisors
 
@@ -25,7 +25,7 @@ fn odd_prime(before: u32) -> u64 {
   return 0
 }
 const small: [u64; many] = [for i in 0..many { odd_prime(before = i) }]
-const inverses: [u64; many] = [for i in 0..many { Wholes.inverse_mod_power_of_two(n = odd_prime(before = i)) }]
+const inverses: [u64; many] = [for i in 0..many { Integers.inverse_mod_power_of_two(n = odd_prime(before = i)) }]
 const greatest: [u64; many] = [for i in 0..many { 0xFFFFFFFFFFFFFFFF / odd_prime(before = i) }]
 // An odd n > 1 below 61^2 is prime if none of the tabulated primes divides it.
 const first_left: u64 = 61
@@ -85,7 +85,7 @@ export fn is_prime(n: u64) -> bool {
   if n & 1 == 0 { return n == 2 }
   if let d = small_divisor(n = n) { return n == d }
   if n < first_left * first_left { return n > 1 }
-  let inverse = Wholes.inverse_mod_power_of_two(n = n)
+  let inverse = Integers.inverse_mod_power_of_two(n = n)
   let few = n < three_suffice
   for i in (if few then 0 else 3)..(if few then 3 else 10) bound 7 {
     if not passes(n = n, base = bases[i], inverse = inverse) { return false }
@@ -266,7 +266,7 @@ fn lehman(n: u64) -> u64 {
       let square: u128 = a * a - four else { continue }
       let b = isqrt(square)
       if b * b == square {
-        let g = Wholes.gcd(a = u64(a + b), b = n)
+        let g = Integers.gcd(a = u64(a + b), b = n)
         if g > 1 and g < n { return g }
       }
     }
@@ -294,7 +294,7 @@ fn splits(n: u64, d: u64) -> bool { return d > 1 and n % d == 0 and (d == n) == 
 // Pollard's rho (1975) with Brent's cycle detection (1980). Batches 128 differences per GCD to detect cycles modulo a
 // factor. Falls back to lehman if all eight polynomial constants c in 1..9 fail to isolate a nontrivial factor.
 fn divisor(n: u64) -> u64 {
-  let inverse = Wholes.inverse_mod_power_of_two(n = n)
+  let inverse = Integers.inverse_mod_power_of_two(n = n)
   let one = wrap(0 - n) % max(n, 1)
   for c in 1..9 {
     var (waits, runs, kept) = (2, 2, u64(2))
@@ -306,13 +306,13 @@ fn divisor(n: u64) -> u64 {
         runs = next(x = runs, c = c, n = n, inverse = inverse)
         all = times(a = all, b = apart(a = waits, b = runs), n = n, inverse = inverse)
       }
-      if Wholes.gcd(a = all, b = n) != 1 { break }
+      if Integers.gcd(a = all, b = n) != 1 { break }
       if popcount(i + 1) == 1 { waits = runs }
     }
     // Replay the saved batch one step at a time to isolate a factor.
     for k in 0..128 {
       kept = next(x = kept, c = c, n = n, inverse = inverse)
-      let found = Wholes.gcd(a = apart(a = waits, b = kept), b = n)
+      let found = Integers.gcd(a = apart(a = waits, b = kept), b = n)
       if found != 1 {
         if found != n { return found }
         break

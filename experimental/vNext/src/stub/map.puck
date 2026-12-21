@@ -67,7 +67,7 @@ fn check(root: ptr, plan: &Plan.Plan, entries: &[Entry]) -> Refusal {
   for i in 0..length(entries) bound 4096 {
     let e = &entries[i]
     let next = stack(Plan.Code)
-    if not Plan.next_code(r = &r, isa = Cpu.isa(), code = &next) { return .slot }
+    if not Plan.next_code(r = &r, isa = Cpu.isa_level(), code = &next) { return .slot }
     e.slots = next.slots
     let name = next.image[0..32] else { return .header }
     e.name = name

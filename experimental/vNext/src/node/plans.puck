@@ -10,7 +10,7 @@ import Reader
 import Refusals
 import Sha256
 import Views
-import Wholes
+import Integers
 
 /// Execution plan target kind.
 export enum Kind: u32 { none = 0 world = 1 node = 2 }
@@ -139,7 +139,7 @@ export fn room(length: u64) -> u64 { return wrap(length * 4 + 64) }
 
 // Bump-allocates count bytes (8-byte aligned, zeroed) from p's index buffer.
 fn more(p: &Plan, count: u64) -> ptr? {
-  let some = Wholes.align_up(x = count, to = 8) else { return none }
+  let some = Integers.align_up(x = count, to = 8) else { return none }
   if some > p.spare_bytes { return none }
   let at = p.spare
   p.spare = at + some
@@ -812,7 +812,7 @@ export fn program(p: &Plan, origin: [u8]) -> [u8]? {
 /// Computes the SHA-256 digests for `p`'s simulation section, presentation section, and arena layout (`spec/plan.md`
 /// §2, §3).
 export fn digests(p: &Plan, simulated: &[u8; 32], present: &[u8; 32], arena: &[u8; 32]) {
-  let h = stack(Sha256.Hash)
+  let h = stack(Sha256.Hasher)
   Sha256.begin(h = &h)
   Sha256.update(h = &h, data = "puck.simplan.v1\0")
   let kind = p.bytes[8..16] else { return }

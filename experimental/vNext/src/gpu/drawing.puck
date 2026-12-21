@@ -5,9 +5,9 @@
 raw module Drawing
 import Bytes
 import Device
-import Presents
+import PresentSlots
 import Vk
-import Wholes
+import Integers
 
 const most_passes: u32 = 16
 const group_size: u32 = 64
@@ -280,8 +280,8 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
 }
 
 // Byte size of both halves of a presentation slot, and 64-byte-aligned stride per frame in flight.
-fn shown_bytes(fields: u32) -> u64 in 0..=8589934600 { return Presents.half(count = fields) + fields }
-fn shown_room(fields: u32) -> u64 { return Wholes.align_down(x = shown_bytes(fields = fields) + 63, to = 64) }
+fn shown_bytes(fields: u32) -> u64 in 0..=8589934600 { return PresentSlots.half(count = fields) + fields }
+fn shown_room(fields: u32) -> u64 { return Integers.align_down(x = shown_bytes(fields = fields) + 63, to = 64) }
 
 // Binding zero is written by the host, binding one only by the card.
 fn make_buffer(d: &Device.Block, set: u64, binding: u32, bytes: u64, buffer: ptr, memory: ptr, mapped: ptr) -> bool {
@@ -857,7 +857,7 @@ fn snapshot(s: &Prepared, region: ptr, at: u64, into: ptr, copy: &Slot) {
   copy.tick = 0
   if region == null or into == null { return }
   for attempt in 0..3 {
-    let latest = Presents.Region(region).latest
+    let latest = PresentSlots.Region(region).latest
     let n = latest >> 2
     if n == 0 { return }
     copy.read = read_slot(s = &s, region = region, i = latest & 3, n = n, into = into, copy = &copy)
@@ -882,16 +882,16 @@ fn snapshot(s: &Prepared, region: ptr, at: u64, into: ptr, copy: &Slot) {
 
 // Pins slot i if it holds publication n and copies both halves into into when schemas match.
 fn read_slot(s: &Prepared, region: ptr, i: u64, n: u64, into: ptr, copy: &Slot) -> Read {
-  let slot = Presents.hold(region = region, i = i, n = n, count = s.fields)
+  let slot = PresentSlots.try_pin_slot(region = region, i = i, n = n, count = s.fields)
   if slot == null { return .nothing }
-  let same = Presents.Slot(slot).schema == s.schema
+  let same = PresentSlots.Slot(slot).schema == s.schema
   if same {
-    let halves = Presents.halves(slot = slot, count = s.fields)
+    let halves = PresentSlots.both_states(slot = slot, count = s.fields)
     Bytes.copy(to = into, from = address(halves), count = length(halves))
-    copy.previous = Presents.Slot(slot).flags & 1 != 0
-    copy.tick = Presents.Slot(slot).tick
+    copy.previous = PresentSlots.Slot(slot).flags & 1 != 0
+    copy.tick = PresentSlots.Slot(slot).tick
   }
-  Presents.unpin(slot = slot)
+  PresentSlots.unpin(slot = slot)
   return if same then .whole else .mismatched
 }
 
@@ -970,8 +970,8 @@ fn record(
   a.push.height = float32(v.height)
   a.push.between = float32(alpha) / 65536.0
   let first = wrap(s.words * (v.frame & 1))
-  let base = wrap(room + Presents.half(count = s.fields))
-  let half = if a.copy.previous then Presents.half(count = s.fields) else 0
+  let base = wrap(room + PresentSlots.half(count = s.fields))
+  let half = if a.copy.previous then PresentSlots.half(count = s.fields) else 0
   // Kernels never depend on draws. Dispatch them in declaration order outside dynamic rendering.
   // If any input is missing, skip the chain so no consumer sees another frame's elements.
   let ready = s.words == 0 or s.fields == 0 or a.copy.read == .whole
@@ -1076,7 +1076,7 @@ fn dispatch(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &P
   Vk.cmdDispatch(
     d = &d.vk,
     commandBuffer = commands,
-    groupCountX = Wholes.ceil_divide(a = pass.vertices, b = group_size),
+    groupCountX = Integers.ceil_divide(a = pass.vertices, b = group_size),
     groupCountY = 1,
     groupCountZ = 1,
   )

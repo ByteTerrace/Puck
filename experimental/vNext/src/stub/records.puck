@@ -232,7 +232,7 @@ fn write_both(root: ptr, r: &Record, first: u32) -> Replaced {
 /// Returns the index of world `id` in `r.worlds`, or `none` if not present.
 export fn find(r: &Record, id: [u8; 32]) -> u32? {
   for i in 0..min(r.count, worlds_most) {
-    if Identities.is_world(of = &r.worlds[i].identity, id = id) { return i }
+    if Identities.matches_world_id(of = &r.worlds[i].identity, id = id) { return i }
   }
   return none
 }

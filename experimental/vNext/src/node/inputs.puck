@@ -8,7 +8,7 @@ import Texts
 import Views
 
 /// Byte offset of the first tick record in a recording, after the recording header.
-export const first: u64 = size(Identities.Recorded)
+export const first: u64 = size(Identities.RecordingHeader)
 /// Bytes of a tick record before its lists, without a switch.
 export const head: u64 = 9
 

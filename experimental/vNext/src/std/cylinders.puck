@@ -13,7 +13,7 @@ const most: i64 = raw(fixed64(reach))
 
 /// Returns `a * r / sqrt(a^2 + b^2)` in raw steps, rounded once: one coordinate of `(a, b)` projected onto the circle
 /// of radius `r`, or 0 when `a` and `b` are both 0. Exact half-integers cannot occur.
-export fn onto(a: i64 in -most..=most, b: i64 in -most..=most, r: i64 in 0..=most) -> i64 in -most..=most {
+export fn project_to_circle(a: i64 in -most..=most, b: i64 in -most..=most, r: i64 in 0..=most) -> i64 in -most..=most {
   let wa = u128(abs(a))
   let wb = u128(abs(b))
   let wr = u128(r)
@@ -30,7 +30,7 @@ export fn onto(a: i64 in -most..=most, b: i64 in -most..=most, r: i64 in 0..=mos
 
 /// Returns the point in the cylinder nearest `point`, rounding each lane once from the exact value. Points inside the
 /// cylinder return unchanged.
-export fn nearest(
+export fn closest_point(
   radius: fixed64 in 0..=reach,
   half: fixed64 in 0..=reach,
   point: fixed64x3 in -reach..=reach,
@@ -40,11 +40,11 @@ export fn nearest(
   let b = raw(point.z)
   let r = raw(radius)
   if a * a + b * b <= r * r { return (point.x, y, point.z) }
-  return (from_raw(onto(a = a, b = b, r = r)), y, from_raw(onto(a = b, b = a, r = r)))
+  return (from_raw(project_to_circle(a = a, b = b, r = r)), y, from_raw(project_to_circle(a = b, b = a, r = r)))
 }
 
 every(radius: fixed64 in 0..=reach, half: fixed64 in 0..=reach, point: fixed64x3 in -reach..=reach) {
-  let n = nearest(radius = radius, half = half, point = point)
+  let n = closest_point(radius = radius, half = half, point = point)
   n.y == clamp(point.y, -half, half)
   // Each lane matches the exact value rounded once, verified by `rounded`.
   let a = raw(point.x)
@@ -56,34 +56,34 @@ every(radius: fixed64 in 0..=reach, half: fixed64 in 0..=reach, point: fixed64x3
   within or rounded(k = raw(n.z), a = b, square = square, r = r)
   not within or (n.x == point.x and n.z == point.z)
   // Result is equivariant under negation and quarter-turns around the y axis.
-  nearest(radius = radius, half = half, point = -point) == -n
-  nearest(radius = radius, half = half, point = (-point.z, point.y, point.x)) == (-n.z, n.y, n.x)
+  closest_point(radius = radius, half = half, point = -point) == -n
+  closest_point(radius = radius, half = half, point = (-point.z, point.y, point.x)) == (-n.z, n.y, n.x)
 }
 
 example {
   // Beside the wall, above the top cap, and inside.
-  nearest(radius = 1, half = 2, point = (3, 0, 0)) == (1, 0, 0)
-  nearest(radius = 1, half = 2, point = (0, 5, -4)) == (0, 2, -1)
-  nearest(radius = 1, half = 2, point = (0.5, -1, 0.5)) == (0.5, -1, 0.5)
+  closest_point(radius = 1, half = 2, point = (3, 0, 0)) == (1, 0, 0)
+  closest_point(radius = 1, half = 2, point = (0, 5, -4)) == (0, 2, -1)
+  closest_point(radius = 1, half = 2, point = (0.5, -1, 0.5)) == (0.5, -1, 0.5)
   // On the 3-4-5 diagonal: radius 5 is exact; radius 1 yields (0.6, 0.8) rounded once.
-  nearest(radius = 5, half = 1, point = (6, 3, 8)) == (3, 1, 4)
-  let c = nearest(radius = 1, half = 1, point = (3, 0, 4))
+  closest_point(radius = 5, half = 1, point = (6, 3, 8)) == (3, 1, 4)
+  let c = closest_point(radius = 1, half = 1, point = (3, 0, 4))
   raw(c.x) == 39322 and raw(c.z) == 52429
   // Just outside the unit circle along the diagonal: projects to (46341, 0, 46341) in raw steps.
-  let d = nearest(radius = 1, half = 1, point = (0.7072, 0, 0.7072))
+  let d = closest_point(radius = 1, half = 1, point = (0.7072, 0, 0.7072))
   raw(d.x) == 46341 and raw(d.z) == 46341
 }
 
 // Gallery model, not recorded: a walking body's sphere or capsule end against a nearby pillar
 // (docs/reference/physics.md:353). Radius is 0.1..=2 m, half-height is 0.25..=4 m, and point coordinates are -6..=6 m.
 usual(radius: fixed64 in 0.1..=2, half: fixed64 in 0.25..=4, point: fixed64x3 in -6..=6) {
-  nearest(radius = radius, half = half, point = point)
+  closest_point(radius = radius, half = half, point = point)
 }
 
 /// Returns the shortest exit from `point` through the cylinder's wall or nearer cap, or `none` if `point` is outside.
 /// Both depth and normal lanes are exact values rounded once. Ties prefer a cap over the wall, the upper cap at y = 0,
 /// and +x on the axis when exiting through the wall.
-export fn inside(
+export fn shortest_exit(
   radius: fixed64 in 0..=reach,
   half: fixed64 in 0..=reach,
   point: fixed64x3 in -reach..=reach,
@@ -102,7 +102,11 @@ export fn inside(
   if square == 0 { return Boxes.Exit(depth = radius, normal = (1, 0, 0)) }
   // Round-to-nearest-even is symmetric, so subtracting the rounded length from exact radius yields a correctly rounded depth.
   let length = sqrt(point.x * point.x + point.z * point.z)
-  let normal = (from_raw(onto(a = a, b = b, r = one_raw)), 0, from_raw(onto(a = b, b = a, r = one_raw)))
+  let normal = (
+    from_raw(project_to_circle(a = a, b = b, r = one_raw)),
+    0,
+    from_raw(project_to_circle(a = b, b = a, r = one_raw))
+  )
   return Boxes.Exit(depth = radius - length, normal = normal)
 }
 
@@ -113,9 +117,9 @@ every(radius: fixed64 in 0..=4, half: fixed64 in 0..=4, point: fixed64x3 in -5..
   let square = a * a + b * b
   let gap = raw(half) - abs(raw(point.y))
   // Returns none exactly when the point is outside. Inside the cylinder, nearest returns the point itself.
-  let e = inside(radius = radius, half = half, point = point) else { return square > r * r or gap < 0 }
+  let e = shortest_exit(radius = radius, half = half, point = point) else { return square > r * r or gap < 0 }
   square <= r * r and gap >= 0
-  nearest(radius = radius, half = half, point = point) == point
+  closest_point(radius = radius, half = half, point = point) == point
   e.depth >= 0
   e.depth <= max(radius, half) and all(abs(e.normal) <= 1)
   let d = clamp(raw(e.depth), 0, 1 << 18)
@@ -137,30 +141,30 @@ every(radius: fixed64 in 0..=4, half: fixed64 in 0..=4, point: fixed64x3 in -5..
       or square == 0
       or rounded(k = clamp(raw(e.normal.z), -one_raw, one_raw), a = b, square = square, r = one_raw)
   // Quarter-turn equivariance around the y axis, except on the axis where the wall exit is fixed to +x.
-  let t = inside(radius = radius, half = half, point = (-point.z, point.y, point.x)) else { return false }
+  let t = shortest_exit(radius = radius, half = half, point = (-point.z, point.y, point.x)) else { return false }
   t.depth == e.depth
   square == 0 or t.normal == (-e.normal.z, e.normal.y, e.normal.x)
 }
 
 example {
   // Top cap exit; 3-4-5 wall exit; thin-cylinder axis exit (+x); center tie favoring the upper cap.
-  let t = inside(radius = 2, half = 1, point = (0.5, 0.75, 0)) else { return }
+  let t = shortest_exit(radius = 2, half = 1, point = (0.5, 0.75, 0)) else { return }
   t.depth == 0.25 and t.normal == (0, 1, 0)
-  let w = inside(radius = 1, half = 2, point = (0.3, 0, -0.4)) else { return }
+  let w = shortest_exit(radius = 1, half = 2, point = (0.3, 0, -0.4)) else { return }
   raw(w.depth) == 32768 and raw(w.normal.x) == 39322 and raw(w.normal.z) == -52428 and w.normal.y == 0
-  let a = inside(radius = 0.5, half = 2, point = (0, 1, 0)) else { return }
+  let a = shortest_exit(radius = 0.5, half = 2, point = (0, 1, 0)) else { return }
   a.depth == 0.5 and a.normal == (1, 0, 0)
-  let m = inside(radius = 1, half = 1, point = (0, 0, 0)) else { return }
+  let m = shortest_exit(radius = 1, half = 1, point = (0, 0, 0)) else { return }
   m.depth == 1 and m.normal == (0, 1, 0)
   // Outside returns none; continuing past the `else` fails the example.
-  let _ = inside(radius = 1, half = 1, point = (1, 0, 0.5)) else { return true }
+  let _ = shortest_exit(radius = 1, half = 1, point = (1, 0, 0.5)) else { return true }
   false
 }
 
 // Gallery model, not recorded: a walking body's sphere left inside a nearby pillar by rounding
 // (docs/reference/physics.md:353). Radius is 0.1..=2 m, half-height is 0.25..=4 m, and point coordinates are -2..=2 m.
 usual(radius: fixed64 in 0.1..=2, half: fixed64 in 0.25..=4, point: fixed64x3 in -2..=2) {
-  inside(radius = radius, half = half, point = point)
+  shortest_exit(radius = radius, half = half, point = point)
 }
 
 // Returns true if `k` equals `a * r / sqrt(square)` rounded to nearest, halves to even:

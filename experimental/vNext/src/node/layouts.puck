@@ -6,7 +6,7 @@ import Reader
 import Refusals
 import Sha256
 import Views
-import Wholes
+import Integers
 
 /// Opened layout descriptor. `text` must remain valid for the lifetime of the `Layout`.
 export struct Layout {
@@ -50,7 +50,7 @@ const deepest: u32 = 16
 /// Returns the upper-bound memory size (in bytes) required to open a layout descriptor of `length` bytes, a multiple of
 /// 8.
 export fn room(length: u64 in 0..=greatest(u32)) -> u64 {
-  return Wholes.align_down(x = size(Layout) + length / 4 * size(Type) + 7, to = 8)
+  return Integers.align_down(x = size(Layout) + length / 4 * size(Type) + 7, to = 8)
 }
 
 const most_slots: u32 = 1048576
@@ -525,7 +525,7 @@ export fn number(types: [Type], text: [u8], block: &[u8], instance: [u8], tick: 
     if one.kind != .pool { continue }
     let at = u64(w.at) + ages(slots = min(one.count, most_slots))
     let place = &block[at..at + 4] else { return }
-    let h = stack(Sha256.Hash)
+    let h = stack(Sha256.Hasher)
     Programs.number(h = &h, instance = instance)
     for k in 0..w.depth {
       let level = &w.levels[k]

@@ -19,7 +19,7 @@ public sealed partial class ReferencePages {
     /// <summary>
     /// Renames the symbol identified by <paramref name="asked"/> (dotted suffix, parameter, or <c>File.puck:line:column</c>) to <paramref name="now"/>.
     /// <c>all @file</c> reads many renames, one <c>name new</c> on each line, all as the names stand before the first of them. <c>anyway @file</c>
-    /// writes them even where a program no longer checks, and says where, so that the rest can be mended by hand.
+    /// writes them without a check, so that what it leaves can be mended by hand after <c>puckc check</c>.
     /// </summary>
     public static int Rename(IReadOnlyList<IReadOnlyList<string>> programs, string asked, string now, Action<string> say) {
         var made = new ReferencePages();
@@ -265,13 +265,13 @@ public sealed partial class ReferencePages {
         var why = new string?[touched.Count];
         Checker.Nameless.Value = true;
         // Each step compiles a whole program twice, so few of them stand in memory beside each other.
-        Parallel.For(0, touched.Count, new ParallelOptions { MaxDegreeOfParallelism = 3 }, i => {
+        if (!anyway) Parallel.For(0, touched.Count, new ParallelOptions { MaxDegreeOfParallelism = 2 }, i => {
             var now = new Session().Compile([.. touched[i].Select(s => next.GetValueOrDefault(s.Path, s))], false);
             why[i] = now.All.Count > 0 ? string.Join('\n', now.All.OrderBy(d => d.Code != "N002").Take(done.Count > 1 ? 60 : 6)) : Codes(new Session().Compile(touched[i], false)).Zip(Codes(now)).FirstOrDefault(c => c.First.Code != c.Second.Code) is { First.Name: { } name } ? $"This rename would change `{name}` code or shader bytes. Check for name capture or name-dependent output." : null;
         });
         if (why.Any(w => w is not null)) {
-            say($"{(anyway ? "Written, and to be mended" : "Refused (no files written)")}: {what}\n{string.Join('\n', why.OfType<string>().SelectMany(w => w.Split('\n')).Distinct())}");
-            if (!anyway) return false;
+            say($"Refused (no files written): {what}\n{string.Join('\n', why.OfType<string>().SelectMany(w => w.Split('\n')).Distinct())}");
+            return false;
         }
         foreach (var (of, now) in done.Where(d => d.Of.Path.Length == 1)) {
             var file = of.Page.File;

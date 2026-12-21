@@ -2,7 +2,7 @@
 /// is `raw` because it tracks OS-reserved memory pages and page-granularity allocations.
 raw module Pool
 import Os
-import Wholes
+import Integers
 
 struct Region {
   at: ptr
@@ -12,14 +12,14 @@ struct Region {
 }
 cell region
 
-fn pages(bytes: u32) -> u64 in 1..=1048576 { return clamp(Wholes.ceil_divide(a = u64(bytes), b = 4096)) }
+fn pages(bytes: u32) -> u64 in 1..=1048576 { return clamp(Integers.ceil_divide(a = u64(bytes), b = 4096)) }
 
 /// Reserves the code pool sized to `bytes` (rounded up to 4 KiB pages, capped at 4 GiB), or keeps any existing pool.
 /// Returns `false` if OS reservation fails.
 export fn init(bytes: u64) -> bool {
   let r = &Region(address(region))
   if u64(r.at) != 0 { return true }
-  let count: u64 in 0..=1048576 = clamp(Wholes.ceil_divide(a = bytes, b = 4096))
+  let count: u64 in 0..=1048576 = clamp(Integers.ceil_divide(a = bytes, b = 4096))
   let at = Os.reserve_space(bytes = count * 4096)
   let used = Os.reserve(bytes = count)
   if u64(at) == 0 or u64(used) == 0 { return false }

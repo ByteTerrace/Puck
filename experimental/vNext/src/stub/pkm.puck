@@ -2,7 +2,7 @@
 module Pkm
 import Texts
 import Views
-import Wholes
+import Integers
 
 /// Validation failure code matching numeric PKM refusal codes.
 export enum Refusal: u32 {
@@ -50,7 +50,7 @@ export struct Import { kind: Kind interface: [u8] signature: [u8] ordinal: u32 w
 /// Decoded export entry: mapped code offset and 32-byte signature digest.
 export struct Export { at: u32 signature: [u8] }
 
-fn pages(n: u64) -> u64 { return Wholes.align_down(x = min(n, 0xFFFFFFFF) + 4095, to = 4096) }
+fn pages(n: u64) -> u64 { return Integers.align_down(x = min(n, 0xFFFFFFFF) + 4095, to = 4096) }
 
 /// Decodes the next 80-byte import entry from `r` into `import`. Returns `false` if fewer than 80 bytes remain.
 export fn next_import(r: &Texts.Cursor, import: &Import) -> bool {

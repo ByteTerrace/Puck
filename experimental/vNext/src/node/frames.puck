@@ -11,7 +11,7 @@ import Drawing
 import Gpu
 import Os
 import Pacer
-import Presents
+import PresentSlots
 import Refusals
 import Swapchains
 import Texts
@@ -338,19 +338,19 @@ fn report(w: &Texts.Writer, g: &Gpu.Block, t: &Tally, region: ptr, present: u32)
 
 // Pins the newest presentation slot while reading tick and the first two raw i64 values (`spec/layout.md` §10).
 fn report_slot(w: &Texts.Writer, region: ptr, present: u32) {
-  let slot = Presents.pin(region = region, count = present)
+  let slot = PresentSlots.pin_latest(region = region, count = present)
   let there = slot != null and present >= 16
-  let tick = if slot != null then Presents.Slot(slot).tick else 0
+  let tick = if slot != null then PresentSlots.Slot(slot).tick else 0
   var x: i64 = 0
   var y: i64 = 0
   if there {
-    let shown = Presents.after(slot = slot, count = present)
+    let shown = PresentSlots.current_state(slot = slot, count = present)
     if length(shown) >= 16 {
       x = load(i64, shown)
       y = load(i64, shown[8..])
     }
   }
-  if slot != null { Presents.unpin(slot = slot) }
+  if slot != null { PresentSlots.unpin(slot = slot) }
   Texts.write_u64(w = &w, value = tick)
   Texts.write(w = &w, text = " pos ")
   signed(w = &w, x = x)

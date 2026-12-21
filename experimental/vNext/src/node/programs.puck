@@ -4,7 +4,7 @@ module Programs
 import Reader
 import Sha256
 import Views
-import Wholes
+import Integers
 
 /// Operation kind for a migration instruction.
 export enum Act: u32 {
@@ -176,11 +176,13 @@ export fn reads(program: [u8], arena: u32) -> bool {
     match op.act {
       copy, call { bytes = op.count }
       sext, zext { bytes = wrap(op.count * op.narrow) }
-      shrink { bytes = Wholes.ceil_divide(a = u64(op.count), b = 64) * 8 }
+      shrink { bytes = Integers.ceil_divide(a = u64(op.count), b = 64) * 8 }
       gone { bytes = sat(op.count * length(op.bytes)) }
       none, nullh, begin, put, hold, mend { }
       repeat {
-        if op.living != every and op.living + Wholes.ceil_divide(a = u64(op.count), b = 64) * 8 > arena { return false }
+        if op.living != every and op.living + Integers.ceil_divide(a = u64(op.count), b = 64) * 8 > arena {
+          return false
+        }
       }
       unless { bytes = op.count }
     }
@@ -193,7 +195,7 @@ export fn reads(program: [u8], arena: u32) -> bool {
 /// `instance`, the instance's oldest key.
 export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
   let digest = stack([u8; 32])
-  let h = stack(Sha256.Hash)
+  let h = stack(Sha256.Hasher)
   Sha256.begin(h = &h)
   Sha256.update(h = &h, data = "puck.draw.v1\0")
   Sha256.update(h = &h, data = world)
@@ -204,24 +206,24 @@ export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
 
 /// Begins the number of a population in the instance whose oldest key is `instance`. The way to the population follows,
 /// and then `numbered` (`spec/layout.md` §3).
-export fn number(h: &Sha256.Hash, instance: [u8]) {
+export fn number(h: &Sha256.Hasher, instance: [u8]) {
   Sha256.begin(h = &h)
   Sha256.update(h = &h, data = "puck.population.v1\0")
   add_text(h = &h, text = instance)
 }
 
 /// Adds a member of a struct to the way to a population.
-export fn through(h: &Sha256.Hash, key: [u8]) { add_text(h = &h, text = key) }
+export fn through(h: &Sha256.Hasher, key: [u8]) { add_text(h = &h, text = key) }
 
 /// Adds an element of an array to the way to a population.
-export fn past(h: &Sha256.Hash, index: u32) {
+export fn past(h: &Sha256.Hasher, index: u32) {
   let place = stack([u8; 4])
   store(u32, place, index)
   Sha256.update(h = &h, data = place)
 }
 
 /// Writes the number of a population that begins at `tick` to `out`.
-export fn numbered(h: &Sha256.Hash, tick: u64, out: &[u8; 4]) {
+export fn numbered(h: &Sha256.Hasher, tick: u64, out: &[u8; 4]) {
   let digest = stack([u8; 32])
   let when = stack([u8; 8])
   store(u64, when, tick)
@@ -230,7 +232,7 @@ export fn numbered(h: &Sha256.Hash, tick: u64, out: &[u8; 4]) {
   Views.copy(to = out, from = digest[0..4])
 }
 
-fn add_text(h: &Sha256.Hash, text: [u8]) {
+fn add_text(h: &Sha256.Hasher, text: [u8]) {
   let count = stack([u8; 2])
   store(u16, count, wrap(length(text)))
   Sha256.update(h = &h, data = count)

@@ -4,7 +4,7 @@
 /// The `run` thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// `worker` thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Migrations, Pacer, Plans, Presents, Swapchains, Vk, Win
+raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Migrations, Pacer, Plans, PresentSlots, Swapchains, Vk, Win
 import Boots
 import Bytes
 import Devices
@@ -16,14 +16,14 @@ import Os
 import Migrations
 import Plans
 import Programs
-import Presents
+import PresentSlots
 import Reader
 import Refusals
 import Sha256
 import States
 import Texts
 import Views
-import Wholes
+import Integers
 import Xxh3
 
 // Lifecycle states documented in src/node/README.md.
@@ -238,7 +238,7 @@ fn arena(g: &Generation) -> &[u8] { return claim(&[u8], world_memory(offset = g.
 fn region(g: &Generation) -> ptr { return world_memory(offset = g.memory) + g.arena }
 // The last hashed state, and the digest of each of its pages (States.hash), behind the presentation region.
 fn last_state(g: &Generation) -> &[u8] {
-  return claim(&[u8], region(g = &g) + Presents.room(count = g.present), u64(g.arena))
+  return claim(&[u8], region(g = &g) + PresentSlots.region_bytes(count = g.present), u64(g.arena))
 }
 fn page_digests(g: &Generation) -> &[u8] {
   return claim(&[u8], address(last_state(g = &g)) + g.arena, States.digests_room(arena = g.arena))
@@ -279,7 +279,7 @@ fn gap(node: &State, scratched: bool, count: u64) -> u64 {
     var at = first
     if c > 0 {
       let end = extent(node = &node, scratched = scratched, i = c - 1, end = true)
-      let next = Wholes.align_up(x = end, to = 64) else { continue }
+      let next = Integers.align_up(x = end, to = 64) else { continue }
       at = max(first, next)
     }
     if at >= best or count > limit or at > wrap(limit - count) { continue }
@@ -305,8 +305,8 @@ fn commit(host: Host, at: ptr, count: u64) -> bool {
 
 // Commits the pages of [at, at + count) as they are. The OS zeroes new ones.
 fn paged(host: Host, at: u64, count: u64) -> bool {
-  let first = Wholes.align_down(x = at, to = page)
-  let end = Wholes.align_up(x = wrap(at + count), to = page) else { return false }
+  let first = Integers.align_down(x = at, to = page)
+  let end = Integers.align_up(x = wrap(at + count), to = page) else { return false }
   return host.commit(pages = ptr(first), bytes = wrap(end - first)) == 0
 }
 
@@ -314,10 +314,10 @@ fn paged(host: Host, at: u64, count: u64) -> bool {
 // itself is no longer recorded, so the later of two neighbors to go decommits the page that they shared.
 fn vacate(host: Host, node: &State, scratched: bool, at: u64, count: u64) {
   if count == 0 { return }
-  let begins = Wholes.align_down(x = at, to = page)
+  let begins = Integers.align_down(x = at, to = page)
   var first = begins
-  var end = Wholes.align_up(x = wrap(at + count), to = page) else { return }
-  if scratched and first < fixed_scratch() { first = Wholes.align_down(x = fixed_scratch() + (page - 1), to = page) }
+  var end = Integers.align_up(x = wrap(at + count), to = page) else { return }
+  if scratched and first < fixed_scratch() { first = Integers.align_down(x = fixed_scratch() + (page - 1), to = page) }
   for i in 0..24 {
     let low = extent(node = &node, scratched = scratched, i = i, end = false)
     let high = extent(node = &node, scratched = scratched, i = i, end = true)
@@ -634,7 +634,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
   g.arena = p.arena
   g.present = p.present
   g.rate = p.rate
-  let memory = wrap(u64(g.arena) + Presents.room(count = g.present) + States.room(arena = g.arena))
+  let memory = wrap(u64(g.arena) + PresentSlots.region_bytes(count = g.present) + States.room(arena = g.arena))
   let offset = gap(node = &node, scratched = false, count = memory)
   if offset == nowhere { return .room }
   g.memory = offset
@@ -662,9 +662,9 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
   if length(p.previous) != 0 {
     let first_block = &blocks[0] else { return .block }
     k[0].shadows = claim(&[u8], at, u64(first_block.bytes))
-    at += Wholes.align_down(x = u64(first_block.bytes) + 7, to = 8)
+    at += Integers.align_down(x = u64(first_block.bytes) + 7, to = 8)
   }
-  let room = ptr(Wholes.align_down(x = wrap(u64(at) + 15), to = 16))
+  let room = ptr(Integers.align_down(x = wrap(u64(at) + 15), to = 16))
   k[0].picks = claim(&[Pick], room, askers_of(p = &p))
   k[0].question = claim(&[u8], room + picks_room(p = &p), question_most(p = &p))
 
@@ -721,7 +721,7 @@ fn askers_of(p: &Plans.Plan) -> u64 in 0..=65535 {
 
 // Returns the bytes of a kit's picks, rounded up for the question behind them.
 fn picks_room(p: &Plans.Plan) -> u64 in 0..=1572864 {
-  return Wholes.align_down(x = askers_of(p = &p) * size(Pick) + 15, to = 16)
+  return Integers.align_down(x = askers_of(p = &p) * size(Pick) + 15, to = 16)
 }
 
 // Returns the size of the values of a layout that `gathered` fetched, or the largest u32 if it cannot be opened.
@@ -811,7 +811,7 @@ fn gathered(host: Host, k: &Kit) -> Refusals.Why {
   }
   if length(p.previous) != 0 {
     let world = &blocks[0] else { return .block }
-    more[0] = wrap(more[0] + Wholes.align_down(x = u64(world.bytes) + 7, to = 8))
+    more[0] = wrap(more[0] + Integers.align_down(x = u64(world.bytes) + 7, to = 8))
   }
   k.beside = wrap(more[0] + picks_room(p = &p) + longest + 16)      // With the alignment of the picks.
   return .none
@@ -893,7 +893,7 @@ fn has_state(w: &World) -> bool { return w.state == .active or w.state == .dorma
 fn has_ended(w: &World) -> bool { return w.state == .dormant or w.damaged != 0 }
 
 fn chain_first(w: &World, g: &Generation) {
-  let h = stack(Sha256.Hash)
+  let h = stack(Sha256.Hasher)
   Sha256.begin(h = &h)
   Sha256.update(h = &h, data = "puck.chain.genesis.v1\0")
   Sha256.update(h = &h, data = w.id)
@@ -906,7 +906,7 @@ fn chain_next(w: &World, g: &Generation, t: u64, input: [u8]) {
   store(u32, words, w.epoch)
   store(u64, words[4..], t)
   store(u32, words[12..], u32(length(input)))
-  let h = stack(Sha256.Hash)
+  let h = stack(Sha256.Hasher)
   Sha256.begin(h = &h)
   Sha256.update(h = &h, data = "puck.chain.v1\0")
   Sha256.update(h = &h, data = w.chain)
@@ -1329,7 +1329,7 @@ fn start_keeping(host: Host, node: &State, w: &World, resumed: bool) {
   }
   w.kept.memory = at
   w.kept.bytes = kept_most
-  Identities.begin_recording(to = &Identities.Recorded(world_memory(offset = at)), of = &w.identity)
+  Identities.init_recording(to = &Identities.RecordingHeader(world_memory(offset = at)), of = &w.identity)
   w.kept.length = Inputs.first
 }
 
@@ -1394,9 +1394,9 @@ fn compute(
   let state = arena(g = &g)
   // Claim the slot before stepping so both before and after halves copy straight from the arena without extra buffers.
   // If both other slots are pinned by readers, skip publication instead of blocking.
-  let slot = Presents.open(region = region(g = &g), count = g.present)
+  let slot = PresentSlots.try_acquire_write_slot(region = region(g = &g), count = g.present)
   if slot != null {
-    Plans.copies(list = p.shown, source = state, to = Presents.before(slot = slot, count = g.present))
+    Plans.copies(list = p.shown, source = state, to = PresentSlots.previous_state(slot = slot, count = g.present))
   }
   if length(p.previous) != 0 { Views.copy(to = state, from = k[0].shadows) }
   Inputs.apply(input = input, p = &p, arena = state)
@@ -1426,8 +1426,15 @@ fn compute(
   hash_state(w = &w, g = &g, t = t, out = w.hash)
   chain_next(w = &w, g = &g, t = t, input = input)
   if slot != null {
-    Plans.copies(list = p.shown, source = state, to = Presents.after(slot = slot, count = g.present))
-    Presents.publish(region = region(g = &g), slot = slot, count = g.present, t = t, schema = g.schema, flags = flags)
+    Plans.copies(list = p.shown, source = state, to = PresentSlots.current_state(slot = slot, count = g.present))
+    PresentSlots.publish(
+      region = region(g = &g),
+      slot = slot,
+      count = g.present,
+      t = t,
+      schema = g.schema,
+      flags = flags,
+    )
   }
   mark(m = &w.marks[t & 63], w = &w, t = t)
   w.tick = t
@@ -2641,7 +2648,7 @@ export fn stop(host: Host, node: &State) {
 
 /// Presentation metadata returned by `scene`. Enable `watch` before reading so active generations are retained.
 export struct Scene {
-  region: ptr          /// address of the world's `Presents` region
+  region: ptr          /// address of the world's `PresentSlots` region
   schema: [u8; 32]     /// SHA-256 digest of the presentation fields
   frame: [u8; 32]      /// frame program digest, or all zeros when there is no frame pass
   present: u32         /// presentation block size in bytes
@@ -2699,7 +2706,7 @@ fn reserve(host: Host, p: &Plans.Plan, key: [u8], at: ptr) {
 
 // Validates boot record, loads the node plan, reserves pools, and starts worker, platform, and save threads.
 fn begin(host: Host, node: &State, boot: ptr) -> bool {
-  if not Boots.good(boot = &Boots.Boot(boot)) {
+  if not Boots.is_valid(boot = &Boots.Boot(boot)) {
     log(host = host, text = "ABI06 the boot record is not one this node reads; restart into a stub of the same release")
     return false
   }
@@ -2786,7 +2793,7 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
 // Adds a boot-record world entry to the world table in the preparing state.
 fn enter(w: &World, entry: &Boots.Entry, from_release: [u8; 32]) {
   w.offer.plan = entry.plan
-  Identities.world(of = &entry.identity, out = w.id)
+  Identities.world_id(of = &entry.identity, out = w.id)
   w.identity = entry.identity
   w.recording = entry.recording
   w.release = from_release
@@ -2895,7 +2902,7 @@ fn keep_world(host: Host, w: &World) {
 
 // Populates a checkpoint header for w at its current tick, leaving body.snapshot unset.
 fn compose(w: &World, g: &Generation, body: &Identities.Checkpoint) {
-  Identities.begin_checkpoint(to = &body, of = &w.identity)
+  Identities.init_checkpoint(to = &body, of = &w.identity)
   body.epoch = w.epoch
   body.tick = w.tick
   body.chain = w.chain
@@ -3025,7 +3032,7 @@ fn end_saves(host: Host, node: &State) {
 // Commits saves pool pages for w's copy beside those of the other worlds before activating a plan. A world without room
 // is left out, so that its arena does not break the saves of the others.
 fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u32) {
-  let need = Wholes.align_down(x = u64(arena_bytes) + saved_first + (page - 1), to = page)
+  let need = Integers.align_down(x = u64(arena_bytes) + saved_first + (page - 1), to = page)
   if need <= w.save_room { return }
   let more = wrap(need - w.save_room)
   let room = node.saver.room

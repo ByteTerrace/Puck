@@ -1,7 +1,7 @@
 /// Moths fly at thirty steps per second and choose a heading five times per second.
 module Moths
 import Chance
-import Neighborhoods
+import SpatialGrid
 import Flocks
 input house: Greenhouse
 input light: Light
@@ -17,7 +17,7 @@ const sight = 1.5
 
 export state {
   /// Position in metres and stable identity of each moth.
-  swarm: [Neighborhoods.Point; count]
+  swarm: [SpatialGrid.Point; count]
   /// Flight direction and speed, measured in metres per second.
   velocity: [fixed64x3; count]
   /// Number of moths in the warm part of a lamp's pool.
@@ -26,11 +26,11 @@ export state {
   turns: u32 = 0
 }
 
-fn hatch(i: u32 in 0..count, roll: u32) -> Neighborhoods.Point {
+fn hatch(i: u32 in 0..count, roll: u32) -> SpatialGrid.Point {
   let room = i % 6
   let x: fixed64 = room % 3 * 12 + 1.5 + Chance.below(draw = roll, n = 11)
   let y: fixed64 = fixed64(room / 3) * 10 + (if (roll & 1) == 0 then 3.5 else 7.5)
-  return Neighborhoods.Point(index = i, position = (x, y, 0))
+  return SpatialGrid.Point(index = i, position = (x, y, 0))
 }
 
 // In darkness a moth explores. In light it climbs the gradient and circles the brightest tile.
@@ -57,9 +57,9 @@ fn seek(glow: [[u8 in 0..=Light.power; width]; height], p: fixed64x3, roll: u32)
 }
 
 fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32) -> bool {
-  let placed = stack([Neighborhoods.Placed; count])
-  let cells = stack([Neighborhoods.Cell; count])
-  let used = Neighborhoods.rebuild(points = own.swarm[..], width = sight, placed = placed, cells = cells) else {
+  let placed = stack([SpatialGrid.CellEntry; count])
+  let cells = stack([SpatialGrid.Cell; count])
+  let used = SpatialGrid.rebuild(points = own.swarm[..], width = sight, placed = placed, cells = cells) else {
     return false
   }
   let next = stack([fixed64x3; count])
@@ -75,7 +75,7 @@ fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32)
     let neighbors = stack([Flocks.Neighbor; kept])
     let p = own.swarm[i].position
     var n: u32 in 0..=kept = 0
-    let work = Neighborhoods.nearest(
+    let work = SpatialGrid.for_each_nearest(
       origin = p,
       radius = sight,
       width = sight,

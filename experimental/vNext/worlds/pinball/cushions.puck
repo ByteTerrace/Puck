@@ -18,8 +18,8 @@ export fn cast(
   at: fixed64x2 in -64..=64,
   by: fixed64x2 in -64..=64,
   radius: fixed64 in 0..=16,
-) -> Sweeps.Swept {
+) -> Sweeps.SweepResult {
   let d = rail.b - rail.a
-  let rod = Sweeps.Rod(from = (rail.a.x, rail.a.y, 0), by = (d.x, d.y, 0), radius = rail.radius)
+  let rod = Sweeps.Capsule(start = (rail.a.x, rail.a.y, 0), axis = (d.x, d.y, 0), radius = rail.radius)
   return Sweeps.sweep(solid = .capsule(rod), at = (at, 0), core = (0, 0, 0), radius = radius, by = (by, 0))
 }

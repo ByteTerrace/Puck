@@ -4,7 +4,7 @@ import Boxes
 import Sweeps
 import Segments
 import Contacts
-import Places
+import Transforms
 
 /// Width of the floor in tiles, including the outside walls.
 export const width = 37
@@ -96,7 +96,7 @@ fn slide(
         radius = radius,
         by = (by.x, 0, by.y),
       )
-      share = min(share, Sweeps.until(of = found))
+      share = min(share, Sweeps.clear_fraction(of = found))
     }
   }
   return clamp(at + by * share, fixed64x2(1 + radius), (width - 1 - radius, height - 1 - radius))
@@ -118,13 +118,13 @@ example {
 
 /// Checks whether the keeper touches a crate with a half width of 0.375 m.
 export fn reaches(at: fixed64x2, crate: fixed64x2) -> bool {
-  let a = Places.Place(at = (at.x, 0, at.y), turn = (0, 0, 0, 1))
-  let b = Places.Place(at = (crate.x, 0, crate.y), turn = (0, 0, 0, 1))
+  let a = Transforms.Transform(position = (at.x, 0, at.y), rotation = (0, 0, 0, 1))
+  let b = Transforms.Transform(position = (crate.x, 0, crate.y), rotation = (0, 0, 0, 1))
   let contact = Contacts.gap(
     a = Contacts.Solid(core = .point, radius = radius, place = a),
     b = Contacts.Solid(core = .box((0.375, 0.375, 0.375)), radius = 0, place = b),
   ) else { return false }
-  return contact.apart <= 0
+  return contact.signed_distance <= 0
 }
 
 /// Checks a moving beetle against the keeper's path, including the ends.
@@ -136,6 +136,6 @@ export fn bitten(
 ) -> bool {
   let start = at - was
   let by = (to - at) - (bug - was)
-  let near = Segments.nearest(a = (start.x, 0, start.y), a_by = (by.x, 0, by.y), b = (0, 0, 0), b_by = (0, 0, 0))
-  return sum(near.gap * near.gap) <= (radius + 0.25) * (radius + 0.25)
+  let near = Segments.closest_points(a = (start.x, 0, start.y), a_by = (by.x, 0, by.y), b = (0, 0, 0), b_by = (0, 0, 0))
+  return sum(near.separation * near.separation) <= (radius + 0.25) * (radius + 0.25)
 }

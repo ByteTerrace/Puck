@@ -1,10 +1,10 @@
 /// Eclipse. Wake both suns and shoot the black hole to play with a second ball.
 module Eclipse
-import Pads
+import Gamepads
 import Chance
 import Springs
 import Field
-input pads: [Pads.Stick?; 1]
+input pads: [Gamepads.Gamepad?; 1]
 random plunge
 
 const pull = 60

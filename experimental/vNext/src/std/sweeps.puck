@@ -4,7 +4,7 @@ module Sweeps
 import Bits
 import Boxes
 import Cylinders
-import Places
+import Transforms
 import Rotations
 import Segments
 import Vectors
@@ -28,19 +28,19 @@ const skin = 8
 const most_steps = 32
 
 /// An upright cylinder centered on the y axis, from `-half` to `half`.
-export struct Upright {
+export struct Cylinder {
   /// Distance from the y axis to the cylinder wall.
   radius: fixed64 in 0..=reach
   /// Half-height along the y axis.
   half: fixed64 in 0..=reach
 }
 
-/// A capsule: all points within `radius` of the segment from `from` to `from + by`.
-export struct Rod {
+/// A capsule: all points within `radius` of the segment from `start` to `start + axis`.
+export struct Capsule {
   /// Start point of the capsule segment.
-  from: fixed64x3 in -reach..=reach
+  start: fixed64x3 in -reach..=reach
   /// Displacement vector from start to end of the capsule segment.
-  by: fixed64x3 in -reach..=reach
+  axis: fixed64x3 in -reach..=reach
   /// Distance from the capsule segment to the surface.
   radius: fixed64 in 0..=16
 }
@@ -48,40 +48,40 @@ export struct Rod {
 /// A solid a body sweeps against, in the solid's own frame.
 export enum Solid {
   box(fixed64x3 in 0..=reach)  /// Box centered at the origin with these half-extents.
-  cylinder(Upright)            /// Upright cylinder centered on the y axis.
-  capsule(Rod)                 /// Capsule.
+  cylinder(Cylinder)            /// Upright cylinder centered on the y axis.
+  capsule(Capsule)                 /// Capsule.
 }
 
 /// Where a moving body meets a solid.
-export struct Touch {
+export struct Hit {
   /// The fraction of the move up to which the body is clear, 0 if it starts within the solid.
-  share: unit64 in 0..=1
+  fraction: unit64 in 0..=1
   /// Unit direction from the solid to the body.
   normal: unit64x3
   /// The point of the solid that the body meets.
-  on: fixed64x3
+  point: fixed64x3
   /// How far that point of the solid goes in the whole move: its velocity there, in the unit of the move. Zero if the
   /// solid stands still.
-  moves: fixed64x3 = (0, 0, 0)
+  surface_displacement: fixed64x3 = (0, 0, 0)
 }
 
 /// What a sweep found.
-export enum Swept {
+export enum SweepResult {
   /// The body meets nothing in the whole move.
   clear
   /// The body meets the solid.
-  contact(Touch)
+  contact(Hit)
   /// The steps ran out. The body is clear up to this fraction, and of the rest nothing is known.
-  spent(unit64 in 0..=1)
+  inconclusive(unit64 in 0..=1)
 }
 
 /// Returns the fraction of the move up to which a sweep found the body clear, 1 if it meets nothing. Of several solids
 /// the body meets the one with the least fraction.
-export fn until(of: Swept) -> unit64 in 0..=1 {
+export fn clear_fraction(of: SweepResult) -> unit64 in 0..=1 {
   match of {
     clear { return 1 }
-    contact(t) { return t.share }
-    spent(share) { return share }
+    contact(t) { return t.fraction }
+    inconclusive(share) { return share }
   }
 }
 
@@ -93,10 +93,10 @@ fn bounds(solid: Solid) -> Boxes.Box(3) {
       return Boxes.Box(minimum = -(c.radius, c.half, c.radius), maximum = (c.radius, c.half, c.radius))
     }
     capsule(r) {
-      let end = r.from + r.by
+      let end = r.start + r.axis
       return Boxes.Box(
-        minimum = min(r.from, end) - fixed64x3(r.radius),
-        maximum = max(r.from, end) + fixed64x3(r.radius),
+        minimum = min(r.start, end) - fixed64x3(r.radius),
+        maximum = max(r.start, end) + fixed64x3(r.radius),
       )
     }
   }
@@ -109,14 +109,14 @@ struct Apart { on: fixed64x3 gap: i64x3 in -(1 << 24)..=1 << 24 }
 fn nearest(solid: Solid, at: fixed64x3, core: fixed64x3) -> Apart? {
   let a: fixed64x3 in -2 * reach..=2 * reach = at else { return none }
   let c: fixed64x3 in -reach..=reach = core else { return none }
-  var near = Segments.Near(on = a, gap = a)
+  var near = Segments.ClosestPoints(point = a, separation = a)
   match solid {
-    box(half) { near = Segments.nearest_box(half = half, from = a, by = c) }
-    cylinder(p) { near = Segments.nearest_cylinder(radius = p.radius, half = p.half, from = a, by = c) }
-    capsule(r) { near = Segments.nearest(a = a, a_by = c, b = r.from, b_by = r.by) }
+    box(half) { near = Segments.closest_to_box(half = half, from = a, by = c) }
+    cylinder(p) { near = Segments.closest_to_cylinder(radius = p.radius, half = p.half, from = a, by = c) }
+    capsule(r) { near = Segments.closest_points(a = a, a_by = c, b = r.start, b_by = r.axis) }
   }
-  let gap: i64x3 in -(1 << 24)..=1 << 24 = raw(near.gap) else { return none }
-  return Apart(on = near.on, gap = gap)
+  let gap: i64x3 in -(1 << 24)..=1 << 24 = raw(near.separation) else { return none }
+  return Apart(on = near.point, gap = gap)
 }
 
 // Radius added around the solid's core (nonzero only for capsules).
@@ -144,7 +144,7 @@ fn reaches(solid: Solid, n: i64x3 in -turned_steep..=turned_steep) -> i64 in -(1
   match solid {
     box(half) { return abs(n.x) * raw(half.x) + abs(n.y) * raw(half.y) + abs(n.z) * raw(half.z) }
     cylinder(c) { return length_up(v = (n.x, 0, n.z)) * raw(c.radius) + abs(n.y) * raw(c.half) }
-    capsule(r) { return dot(n = n, v = r.from) + max(dot(n = n, v = r.by), 0) }
+    capsule(r) { return dot(n = n, v = r.start) + max(dot(n = n, v = r.axis), 0) }
   }
 }
 fn dot(n: i64x3 in -turned_steep..=turned_steep, v: fixed64x3 in -4 * reach..=4 * reach) -> i64 in -(1 << 57)..=1
@@ -162,13 +162,13 @@ fn length_up(v: i64x3 in -turned_steep..=turned_steep) -> i64 in 0..=1 << 32 {
 }
 
 // The contact that `near` says, in the solid's frame. Where the middle lines cross, the way out is along `n`.
-fn touched(solid: Solid, near: Apart, n: i64x3 in -steep..=steep, share: i64 in 0..=whole) -> Touch? {
+fn touched(solid: Solid, near: Apart, n: i64x3 in -steep..=steep, share: i64 in 0..=whole) -> Hit? {
   let crossed = near.gap == (0, 0, 0)
   let way = if crossed then n else scaled(v = near.gap)
   let normal = Vectors.unit(v = from_raw(way)) else { return none }
   // Where the middle lines cross they meet within the solid, and else on its surface.
   let out = if crossed then fixed64x3(0) else normal * from_raw(padding(solid = solid))
-  return Touch(share = unit_raw(share), normal = normal, on = near.on - from_raw(near.gap) + out)
+  return Hit(fraction = unit_raw(share), normal = normal, point = near.on - from_raw(near.gap) + out)
 }
 
 /// Sweeps a capsule (core from `at` to `at + core`, radius `radius`) along `by` against `solid`. A zero `core` is a
@@ -186,7 +186,7 @@ export fn sweep(
   core: fixed64x3 in -16..=16,
   radius: fixed64 in 0..=16,
   by: fixed64x3 in -reach..=reach,
-) -> Swept {
+) -> SweepResult {
   // Bounding boxes first: the body's least corner moves through the solid's box expanded by the body's size.
   let end = at + core
   let body = Boxes.Box(minimum = min(at, end) - fixed64x3(radius), maximum = max(at, end) + fixed64x3(radius))
@@ -200,7 +200,9 @@ export fn sweep(
   let within = max(thick - skin, 0)
   var n: i64x3 in -steep..=steep = (0, 0, 0)
   for _ in 0..most_steps {
-    let near = nearest(solid = solid, at = at + by * unit_raw(s), core = core) else { return .spent(unit_raw(s)) }
+    let near = nearest(solid = solid, at = at + by * unit_raw(s), core = core) else {
+      return .inconclusive(unit_raw(s))
+    }
     if near.gap != (0, 0, 0) {
       n = scaled(v = near.gap)
     } else if n == (0, 0, 0) {
@@ -216,7 +218,7 @@ export fn sweep(
     let left = room + ((i128(pace) * s) >> 62)
     // Goes on until it is within a raw step.
     if left > step {
-      s = s + (left << 62) / -i128(pace) else { return .spent(unit_raw(s)) }
+      s = s + (left << 62) / -i128(pace) else { return .inconclusive(unit_raw(s)) }
       continue
     }
     // By rounding, one that has met a solid it lies in and slides along it may still come nearer by a raw step.
@@ -227,7 +229,7 @@ export fn sweep(
       // Near a curved solid a short gap says little of the direction. No way is quicker than straight across the gap.
       let across = s + (i128(free) << 62) / max(length_up(v = raw(by)), 1)
       if across >= whole { return .clear }
-      s = across else { return .spent(unit_raw(s)) }
+      s = across else { return .inconclusive(unit_raw(s)) }
       continue
     }
     var share = s
@@ -243,10 +245,10 @@ export fn sweep(
         there = near
       }
     }
-    let touch = touched(solid = solid, near = there, n = n, share = share) else { return .spent(unit_raw(s)) }
+    let touch = touched(solid = solid, near = there, n = n, share = share) else { return .inconclusive(unit_raw(s)) }
     return .contact(touch)
   }
-  return .spent(unit_raw(s))
+  return .inconclusive(unit_raw(s))
 }
 
 every(
@@ -263,7 +265,7 @@ every(
   let solid = made(kind = kind, size = size)
   let c = if sphere then fixed64x3(0) else core
   let found = sweep(solid = solid, at = at, core = c, radius = radius, by = by)
-  let share = until(of = found)
+  let share = clear_fraction(of = found)
   let other = raw(radius) + padding(solid = solid)
   // Up to there it is nowhere nearer than the radii, or than it was at the start: at its middle line and at each point of it.
   // Where the middle lines all but cross at the start, there is no saying which way is out.
@@ -281,7 +283,7 @@ every(
   abs(sum(hit.normal * hit.normal) - 1) < 0.000001 and (not fine or sum(hit.normal * by) < 0)
   // The point met lies in the solid. If the body did not start there, it is on both surfaces: from there the normal leads to
   // the body's middle line, a radius away.
-  let on: fixed64x3 in -reach..=reach = hit.on else { return false }
+  let on: fixed64x3 in -reach..=reach = hit.point else { return false }
   let deep = padding(solid = solid) - point_apart(solid = solid, point = on)
   let middle = from_body(at = at + by * share, core = c, on = clamp(on + hit.normal * radius))
   deep >= -close and (share == 0 or (deep <= close and (not fine or middle <= close)))
@@ -294,41 +296,47 @@ example {
   let face = met(of = sweep(solid = cube, at = (-5, 0, 0), core = still, radius = 0.5, by = (10, 0, 0))) else {
     return false
   }
-  face.share <= 0.35 and face.share > 0.34999 and face.normal == (-1, 0, 0) and face.on == (-1, 0, 0)
+  face.fraction <= 0.35 and face.fraction > 0.34999 and face.normal == (-1, 0, 0) and face.point == (-1, 0, 0)
   // Passes over an edge: the boxes overlap and the shapes do not.
-  until(of = sweep(solid = cube, at = (-5, 1.4, 1.4), core = still, radius = 0.5, by = (10, 0, 0))) == 1
+  clear_fraction(of = sweep(solid = cube, at = (-5, 1.4, 1.4), core = still, radius = 0.5, by = (10, 0, 0))) == 1
   // A capsule lying along the move meets a face by its front end, at 0.275 of the move.
-  let lying = until(of = sweep(solid = cube, at = (-6, 0, 0), core = (2, 0, 0), radius = 0.25, by = (10, 0, 0)))
+  let lying = clear_fraction(
+    of = sweep(solid = cube, at = (-6, 0, 0), core = (2, 0, 0), radius = 0.25, by = (10, 0, 0)),
+  )
   lying <= 0.275 and lying > 0.27499
   // Two upright capsules meet side on at 0.45 of the move.
-  let post = Solid.capsule(Rod(from = (0, -1, 0), by = (0, 2, 0), radius = 0.25))
-  let side = until(of = sweep(solid = post, at = (-5, -1, 0), core = (0, 2, 0), radius = 0.25, by = (10, 0, 0)))
+  let post = Solid.capsule(Capsule(start = (0, -1, 0), axis = (0, 2, 0), radius = 0.25))
+  let side = clear_fraction(
+    of = sweep(solid = post, at = (-5, -1, 0), core = (0, 2, 0), radius = 0.25, by = (10, 0, 0)),
+  )
   side <= 0.45 and side > 0.44999
   // A sphere beside a cylinder's middle meets its wall where `x^2 + 1.2^2 = 1.5^2`, at 0.41 of the move.
-  let pillar = Solid.cylinder(Upright(radius = 1, half = 1))
-  let wall = until(of = sweep(solid = pillar, at = (-5, 0, 1.2), core = still, radius = 0.5, by = (10, 0, 0)))
+  let pillar = Solid.cylinder(Cylinder(radius = 1, half = 1))
+  let wall = clear_fraction(of = sweep(solid = pillar, at = (-5, 0, 1.2), core = still, radius = 0.5, by = (10, 0, 0)))
   wall <= 0.41 and wall > 0.40999
   // One that lies on a row of cubes passes from one to the next.
-  until(of = sweep(solid = cube, at = (-5, 1.5, 0), core = still, radius = 0.5, by = (10, 0, 0))) == 1
+  clear_fraction(of = sweep(solid = cube, at = (-5, 1.5, 0), core = still, radius = 0.5, by = (10, 0, 0))) == 1
   // A body that touches a face moves along it and away from it, and not into it.
-  until(of = sweep(solid = cube, at = (-1.5, 0, 0), core = still, radius = 0.5, by = (0, 0.5, 0))) == 1
-  until(of = sweep(solid = cube, at = (-1.25, 0, 0), core = still, radius = 0.5, by = (-1, 0.5, 0))) == 1
+  clear_fraction(of = sweep(solid = cube, at = (-1.5, 0, 0), core = still, radius = 0.5, by = (0, 0.5, 0))) == 1
+  clear_fraction(of = sweep(solid = cube, at = (-1.25, 0, 0), core = still, radius = 0.5, by = (-1, 0.5, 0))) == 1
   // After it has met the face, rounding may leave it a raw step of the way into it. It still slides along.
-  until(of = sweep(solid = cube, at = (-1.25, 0, 0), core = still, radius = 0.5, by = (from_raw(1), 0.5, 0))) == 1
-  until(of = sweep(solid = cube, at = (-1.5, 0, 0), core = still, radius = 0.5, by = (0.125, 0.5, 0))) == 0
+  clear_fraction(
+    of = sweep(solid = cube, at = (-1.25, 0, 0), core = still, radius = 0.5, by = (from_raw(1), 0.5, 0)),
+  ) == 1
+  clear_fraction(of = sweep(solid = cube, at = (-1.5, 0, 0), core = still, radius = 0.5, by = (0.125, 0.5, 0))) == 0
   // Where the middle of a ball is within the cube, the way out is the way it came.
   let deep = met(of = sweep(solid = cube, at = (0, 0, 0), core = still, radius = 0.5, by = (0, 0, 1))) else {
     return false
   }
-  deep.share == 0 and deep.normal == (0, 0, -1)
+  deep.fraction == 0 and deep.normal == (0, 0, -1)
   // A needle without thickness, 2 mm before a point, and hardly slanted. A gap as short as that says little of the way
   // between them, and yet it stops at the point, at 0.06 of the move, and passes one that is a millimeter aside.
   let needle: fixed64x3 = (-0.001, 0, 0.25)
-  let tip = until(
+  let tip = clear_fraction(
     of = sweep(solid = .box((0, 0, 0)), at = (0.001875, 0, 0), core = needle, radius = 0, by = (-0.03125, 0, 0)),
   )
   tip > 0.05 and tip <= 0.06
-  until(
+  clear_fraction(
     of = sweep(solid = .box((0, 0, 0)), at = (0.001875, 0.001, 0), core = needle, radius = 0, by = (-0.03125, 0, 0)),
   ) == 1
 }
@@ -345,14 +353,14 @@ fn extent(solid: Solid) -> i64 in 0..=1 << 24 {
   match solid {
     box(half) { return clamp(length_up(v = raw(half))) }
     cylinder(c) { return clamp(length_up(v = (raw(c.radius), raw(c.half), 0))) }
-    capsule(r) { return clamp(max(length_up(v = raw(r.from)), length_up(v = raw(r.from + r.by))) + raw(r.radius)) }
+    capsule(r) { return clamp(max(length_up(v = raw(r.start)), length_up(v = raw(r.start + r.axis))) + raw(r.radius)) }
   }
 }
 
 example {
   extent(solid = .box((2, 3, 6))) == raw(7fixed64)
-  extent(solid = .cylinder(Upright(radius = 3, half = 4))) == raw(5fixed64)
-  extent(solid = .capsule(Rod(from = (1, 0, 0), by = (1, 0, 0), radius = 0.5))) == raw(2.5fixed64)
+  extent(solid = .cylinder(Cylinder(radius = 3, half = 4))) == raw(5fixed64)
+  extent(solid = .capsule(Capsule(start = (1, 0, 0), axis = (1, 0, 0), radius = 0.5))) == raw(2.5fixed64)
 }
 
 // Where the axes of a frame point, with 2^30 for 1. A solid whose points go straight between two places has a frame on the
@@ -519,39 +527,41 @@ example {
 ///
 /// Each point of the solid goes straight from where it is in the first place to where it is in the second. So a point
 /// at the distance r from the middle of a turn by the angle a cuts the corner of its arc by up to r * a^2 / 8: a
-/// millimeter at 1 m and 5 degrees. Cut a faster swing into more ticks, or into parts with `Places.mix`. A body may be
-/// stopped that much too early, with its own radius and length for r. A long one that lies on a solid that turns fast
-/// may meet it although it moves out: `Vectors.rebound` leaves its velocity alone then.
+/// millimeter at 1 m and 5 degrees. Cut a faster swing into more ticks, or into parts with `Transforms.mix`. A body may
+/// be stopped that much too early, with its own radius and length for r. A long one that lies on a solid that turns
+/// fast may meet it although it moves out: `Vectors.rebound` leaves its velocity alone then.
 ///
 /// `since` is the share of the move that is over already, for a body that has met something on its way: it is at `at`
-/// then, and only the rest is swept. `by`, `Touch.moves` and every share are still those of the whole move. It is 0 at
-/// the start.
+/// then, and only the rest is swept. `by`, `Hit.surface_displacement` and every share are still those of the whole
+/// move. It is 0 at the start.
 ///
 /// Of a body that comes from more than 256 m away nothing is known.
 export fn sweep_moving(
   solid: Solid,
-  from: Places.Place,
-  to: Places.Place,
+  from: Transforms.Transform,
+  to: Transforms.Transform,
   at: fixed64x3,
   core: fixed64x3 in -16..=16,
   radius: fixed64 in 0..=16,
   by: fixed64x3 in -reach..=reach,
   since: unit64 in 0..=1,
-) -> Swept {
+) -> SweepResult {
   // Where the whole move begins, seen from the middle of the solid's frame, which goes straight.
-  let begins = at - by * since - from.at
+  let begins = at - by * since - from.position
   // The body's box moves past a box around the solid that holds it however it turns.
   let half = from_raw(extent(solid = solid))
   let size = abs(core) + fixed64x3(2 * radius)
   let span = Boxes.clip_segment3(
     of = Boxes.Box(minimum = -fixed64x3(half) - size, maximum = fixed64x3(half)),
     from = min(begins, begins + core) - fixed64x3(radius),
-    by = by - (to.at - from.at),
+    by = by - (to.position - from.position),
   ) else { return .clear }
-  let first: fixed64x3 in -4 * reach..=4 * reach = begins else { return .spent(since) }
-  let last: fixed64x3 in -4 * reach..=4 * reach = begins + by - (to.at - from.at) else { return .spent(since) }
-  let opens = axes(q = from.turn)
-  let closes = axes(q = to.turn)
+  let first: fixed64x3 in -4 * reach..=4 * reach = begins else { return .inconclusive(since) }
+  let last: fixed64x3 in -4 * reach..=4 * reach = begins + by - (to.position - from.position) else {
+    return .inconclusive(since)
+  }
+  let opens = axes(q = from.rotation)
+  let closes = axes(q = to.rotation)
   let enters: i64 in 0..=whole = clamp(raw(max(span.entry, since)), 0, whole)
   var s: i64 in 0..=whole = enters
   var thick: i64 in 0..=1 << 24 = raw(radius) + padding(solid = solid)
@@ -559,15 +569,15 @@ export fn sweep_moving(
   var n: i64x3 in -steep..=steep = (0, 0, 0)
   for i in 0..most_steps {
     let now = seen(solid = solid, opens = opens, closes = closes, first = first, last = last, core = core, s = s) else {
-      return .spent(unit_raw(s))
+      return .inconclusive(unit_raw(s))
     }
     if now.near.gap != (0, 0, 0) {
       n = scaled(v = now.near.gap)
     } else if n == (0, 0, 0) {
       // Toward where the body comes from, until a gap says better.
       let point = now.near.on
-      let away = Places.point_out(p = to, v = point) - Places.point_out(p = from, v = point) - by
-      n = scaled(v = raw(Rotations.rotate_vector(q = Rotations.inverse(q = from.turn), v = away))) else (0, 0, 0)
+      let away = Transforms.point_to_parent(p = to, v = point) - Transforms.point_to_parent(p = from, v = point) - by
+      n = scaled(v = raw(Rotations.rotate_vector(q = Rotations.inverse(q = from.rotation), v = away))) else (0, 0, 0)
     }
     if i == 0 {
       // A body that starts within the solid sinks in no farther.
@@ -583,7 +593,7 @@ export fn sweep_moving(
     let farther = i64((i128(whole - s) * free) >> 62)
     // A body that comes nearer goes on until it is within a raw step.
     if farther > 0 and (room.half >= room.now or room.now - sunk > room.step) {
-      s = s + farther else { return .spent(unit_raw(s)) }
+      s = s + farther else { return .inconclusive(unit_raw(s)) }
       continue
     }
     var share = s
@@ -600,15 +610,22 @@ export fn sweep_moving(
         there = now
       }
     }
-    let touch = touched(solid = solid, near = there.near, n = n, share = share) else { return .spent(unit_raw(s)) }
-    let normal = Vectors.unit(v = from_raw(combined(a = there.walls, v = raw(touch.normal) >> 32))) else {
-      return .spent(unit_raw(s))
+    let touch = touched(solid = solid, near = there.near, n = n, share = share) else {
+      return .inconclusive(unit_raw(s))
     }
-    let start = Places.point_out(p = from, v = touch.on)
-    let moves = Places.point_out(p = to, v = touch.on) - start
-    return .contact(Touch(share = touch.share, normal = normal, on = start + moves * touch.share, moves = moves))
+    let normal = Vectors.unit(v = from_raw(combined(a = there.walls, v = raw(touch.normal) >> 32))) else {
+      return .inconclusive(unit_raw(s))
+    }
+    let start = Transforms.point_to_parent(p = from, v = touch.point)
+    let moves = Transforms.point_to_parent(p = to, v = touch.point) - start
+    return .contact(Hit(
+      fraction = touch.fraction,
+      normal = normal,
+      point = start + moves * touch.fraction,
+      surface_displacement = moves,
+    ))
   }
-  return .spent(unit_raw(s))
+  return .inconclusive(unit_raw(s))
 }
 
 every(
@@ -633,8 +650,8 @@ every(
   let c = if sphere then fixed64x3(0) else core
   let first = Rotations.from_axis_angle(axis = stands, turns = leans) else { return stands == 0 }
   let turn = Rotations.from_axis_angle(axis = axis, turns = turns) else { return axis == 0 }
-  let from = Places.Place(at = base, turn = first)
-  let to = Places.Place(at = base + slide, turn = Rotations.compose(a = first, b = turn))
+  let from = Transforms.Transform(position = base, rotation = first)
+  let to = Transforms.Transform(position = base + slide, rotation = Rotations.compose(a = first, b = turn))
   let found = sweep_moving(
     solid = solid,
     from = from,
@@ -645,7 +662,7 @@ every(
     by = by,
     since = since,
   )
-  let share = until(of = found)
+  let share = clear_fraction(of = found)
   let other = raw(radius) + padding(solid = solid)
   share >= since
   let t = since + (share - since) * u
@@ -657,20 +674,23 @@ every(
   passed(solid = solid, from = from, to = to, at = base + at, core = c, by = by, t = t) + loose + skin >= near
   let last = passed(solid = solid, from = from, to = to, at = base + at, core = c, by = by, t = share)
   last + loose + skin >= near
-  let any = Places.point_out(p = from, v = held_by(solid = solid, pick = pick))
-  let gone = Places.point_out(p = to, v = held_by(solid = solid, pick = pick)) - any
+  let any = Transforms.point_to_parent(p = from, v = held_by(solid = solid, pick = pick))
+  let gone = Transforms.point_to_parent(p = to, v = held_by(solid = solid, pick = pick)) - any
   from_body(at = at + by * t, core = c, on = clamp(any + gone * t - base)) + loose + skin >= near
   // Only one that starts within the solid, or a hair of a body, runs out of steps, sliding along.
   let fine = other >= 2048 and start >= other
   let hit = met(of = found) else { return share == 1 or not fine }
   // The point met lies in the solid and goes with it from its first place to its second.
-  let point = Places.point_in(p = from, v = hit.on - hit.moves * share)
+  let point = Transforms.point_to_local(p = from, v = hit.point - hit.surface_displacement * share)
   point_apart(solid = solid, point = clamp(point)) <= padding(solid = solid) + loose
-  Vectors.distance(a = Places.point_out(p = to, v = point), b = hit.on + hit.moves * (1 - share)) < 0.0002
+  Vectors.distance(
+    a = Transforms.point_to_parent(p = to, v = point),
+    b = hit.point + hit.surface_displacement * (1 - share),
+  ) < 0.0002
   // From there the normal leads to the body's middle line, a radius away, and the body comes nearer.
-  let middle = from_body(at = at + by * share, core = c, on = clamp(hit.on + hit.normal * radius - base))
+  let middle = from_body(at = at + by * share, core = c, on = clamp(hit.point + hit.normal * radius - base))
   not fine or middle <= close + bulge
-  not fine or sum(hit.normal * (by - hit.moves)) < 0.01
+  not fine or sum(hit.normal * (by - hit.surface_displacement)) < 0.01
   abs(sum(hit.normal * hit.normal) - 1) < 0.000001
 }
 
@@ -678,50 +698,51 @@ example {
   // A flipper of 1 m swings up by 10 degrees into a ball that lies 5 cm above it, 0.8 m out. Its middle line comes as near
   // as the two radii after 3.53 degrees, at 0.3533 of the way.
   let hit = met(of = batted(at = (0.8, 5.4, 0), by = (0, 0, 0), since = 0, down = false)) else { return false }
-  hit.share > 0.353 and hit.share < 0.3534
+  hit.fraction > 0.353 and hit.fraction < 0.3534
   hit.normal.x > -0.0617 and hit.normal.x < -0.0615 and hit.normal.y > 0.998
   // What it hits goes up by 14 cm in the whole move, so the ball comes off faster than that.
-  abs(hit.moves.y - 0.1419) < 0.0005 and abs(hit.moves.x + 0.03) < 0.0005
-  let off = Vectors.rebound(v = (0, 0, 0), surface = clamp(hit.moves), normal = hit.normal, bounce = 0.5)
+  abs(hit.surface_displacement.y - 0.1419) < 0.0005 and abs(hit.surface_displacement.x + 0.03) < 0.0005
+  let off = Vectors.rebound(v = (0, 0, 0), surface = clamp(hit.surface_displacement), normal = hit.normal, bounce = 0.5)
   off.y > 0.21
   // For the rest of the swing it flies ahead of the bat. One that stays where it is meets the bat at once.
-  until(of = batted(at = (0.8, 5.4, 0), by = clamp(off), since = hit.share, down = false)) == 1
-  until(of = batted(at = (0.8, 5.4, 0), by = (0, 0, 0), since = hit.share, down = false)) < hit.share + 0.001
+  clear_fraction(of = batted(at = (0.8, 5.4, 0), by = clamp(off), since = hit.fraction, down = false)) == 1
+  clear_fraction(of = batted(at = (0.8, 5.4, 0), by = (0, 0, 0), since = hit.fraction, down = false)) < hit.fraction
+          + 0.001
   // A ball that flies off faster than the bat comes after it is not hit, also from within the bat.
-  until(of = batted(at = (0.8, 5.4, 0), by = (0, 0.2, 0), since = 0, down = false)) == 1
-  until(of = batted(at = (0.8, 5.25, 0), by = (0, 0.2, 0), since = 0, down = false)) == 1
-  until(of = batted(at = (0.8, 5.25, 0), by = (0, 0.1, 0), since = 0, down = false)) < 0.001
+  clear_fraction(of = batted(at = (0.8, 5.4, 0), by = (0, 0.2, 0), since = 0, down = false)) == 1
+  clear_fraction(of = batted(at = (0.8, 5.25, 0), by = (0, 0.2, 0), since = 0, down = false)) == 1
+  clear_fraction(of = batted(at = (0.8, 5.25, 0), by = (0, 0.1, 0), since = 0, down = false)) < 0.001
   // On the way down the bat leaves the ball behind.
-  until(of = batted(at = (0.8, 5.55, 0), by = (0, 0, 0), since = 0, down = true)) == 1
+  clear_fraction(of = batted(at = (0.8, 5.55, 0), by = (0, 0, 0), since = 0, down = true)) == 1
   // Near the hinge a ball leaves the bat with less speed than the tip has.
-  until(of = batted(at = (0.2, 5.35, 0), by = (0, 0.06, 0), since = 0, down = false)) == 1
+  clear_fraction(of = batted(at = (0.2, 5.35, 0), by = (0, 0.06, 0), since = 0, down = false)) == 1
   // One that lies on the middle line is thrown the way the bat goes.
   let thrown = met(of = batted(at = (0.8, 5, 0), by = (0, 0, 0), since = 0, down = false)) else { return false }
-  thrown.share == 0 and thrown.normal.y > 0.99
+  thrown.fraction == 0 and thrown.normal.y > 0.99
   let back = met(of = batted(at = (0.8, 5, 0), by = (0, 0.3, 0), since = 0, down = false)) else { return false }
-  back.share == 0 and back.normal.y < -0.99
+  back.fraction == 0 and back.normal.y < -0.99
   // One comes from beyond the round end.
-  let end = until(of = batted(at = (1.5, 5, 0), by = (-0.4, 0, 0), since = 0, down = false))
+  let end = clear_fraction(of = batted(at = (1.5, 5, 0), by = (-0.4, 0, 0), since = 0, down = false))
   end > 0.405 and end < 0.41
 }
 
 example {
   // A door swings by 10 degrees into someone 5 cm in front of it, 0.8 m from the hinge.
   let hit = met(of = opened(at = (0.8, -0.6, -0.4), core = (0, 1.2, 0))) else { return false }
-  hit.share > 0.353 and hit.share < 0.355
-  hit.normal.y == 0 and hit.normal.z < -0.998 and abs(hit.moves.z + 0.1427) < 0.0005
+  hit.fraction > 0.353 and hit.fraction < 0.355
+  hit.normal.y == 0 and hit.normal.z < -0.998 and abs(hit.surface_displacement.z + 0.1427) < 0.0005
   // One who stands a floor lower is hit on the head by the bottom edge, one who hangs from above on the feet by the top edge.
-  let head = until(of = opened(at = (0.8, -2.1, -0.4), core = (0, 1.2, 0)))
+  let head = clear_fraction(of = opened(at = (0.8, -2.1, -0.4), core = (0, 1.2, 0)))
   head > 0.353 and head < 0.355
-  until(of = opened(at = (0.8, 2.1, -0.4), core = (0, -1.2, 0))) == head
+  clear_fraction(of = opened(at = (0.8, 2.1, -0.4), core = (0, -1.2, 0))) == head
   // One who lies along the door is hit at the end that is farther from the hinge.
-  let lying = until(of = opened(at = (0.2, 0, -0.4), core = (0.6, 0, 0)))
+  let lying = clear_fraction(of = opened(at = (0.2, 0, -0.4), core = (0.6, 0, 0)))
   lying > 0.353 and lying < 0.355
-  let turned = until(of = opened(at = (0.8, 0, -0.4), core = (-0.6, 0, 0)))
+  let turned = clear_fraction(of = opened(at = (0.8, 0, -0.4), core = (-0.6, 0, 0)))
   turned > 0.353 and turned < 0.355
   // One who stands behind the door, or past its edge, is not hit.
-  until(of = opened(at = (0.8, -0.6, 0.4), core = (0, 1.2, 0))) == 1
-  until(of = opened(at = (1.35, -0.6, -0.1), core = (0, 1.2, 0))) == 1
+  clear_fraction(of = opened(at = (0.8, -0.6, 0.4), core = (0, 1.2, 0))) == 1
+  clear_fraction(of = opened(at = (1.35, -0.6, -0.1), core = (0, 1.2, 0))) == 1
 }
 
 example {
@@ -729,29 +750,32 @@ example {
   let hit = met(of = lifted(at = (0, 0.7, 0), by = (0.1, -0.1, 0), from = (0, 0, 0), to = (0, 0.5, 0))) else {
     return false
   }
-  hit.share > 0.1666 and hit.share <= 0.16667 and hit.normal == (0, 1, 0) and hit.moves == (0, 0.5, 0)
+  hit.fraction > 0.1666
+      and hit.fraction <= 0.16667
+      and hit.normal == (0, 1, 0)
+      and hit.surface_displacement == (0, 0.5, 0)
   // One that stands on it meets it at once, one that goes along with it does not, and none does when it goes down.
-  until(of = lifted(at = (0, 0.6, 0), by = (0.2, 0, 0), from = (0, 0, 0), to = (0, 0.5, 0))) == 0
-  until(of = lifted(at = (0, 0.6, 0), by = (0.2, 0.5, 0), from = (0, 0, 0), to = (0, 0.5, 0))) == 1
-  until(of = lifted(at = (0, 0.6, 0), by = (0, -0.4, 0), from = (0, 0, 0), to = (0, -0.5, 0))) == 1
+  clear_fraction(of = lifted(at = (0, 0.6, 0), by = (0.2, 0, 0), from = (0, 0, 0), to = (0, 0.5, 0))) == 0
+  clear_fraction(of = lifted(at = (0, 0.6, 0), by = (0.2, 0.5, 0), from = (0, 0, 0), to = (0, 0.5, 0))) == 1
+  clear_fraction(of = lifted(at = (0, 0.6, 0), by = (0, -0.4, 0), from = (0, 0, 0), to = (0, -0.5, 0))) == 1
   // A ferry far out goes 3 m, and what goes along and falls on it meets it halfway.
   let aboard = met(
     of = lifted(at = (500, 0.7, -20), by = (3, -0.2, 0), from = (500, 0, -20), to = (503, 0, -20)),
   ) else {
     return false
   }
-  aboard.share > 0.4998 and aboard.share <= 0.5 and aboard.moves == (3, 0, 0)
-  Vectors.distance(a = aboard.on, b = (501.5, 0.1, -20)) < 0.001
+  aboard.fraction > 0.4998 and aboard.fraction <= 0.5 and aboard.surface_displacement == (3, 0, 0)
+  Vectors.distance(a = aboard.point, b = (501.5, 0.1, -20)) < 0.001
   // Nothing is known of a body more than 256 m from a solid that goes right past it.
-  lifted(at = (300, 0, 0), by = (0, 0, 0), from = (0, 0, 0), to = (400, 0, 0)) == .spent(0)
+  lifted(at = (300, 0, 0), by = (0, 0, 0), from = (0, 0, 0), to = (400, 0, 0)) == .inconclusive(0)
 }
 
 // Gallery model, not recorded: a lift's platform goes 1/16 m a tick, turned with its car, under a body that walks at up to
 // 15 m/s at 30 Hz (worlds/gallery/building/lifts.puck:67, 319; the capsule as above).
 usual lift(turns: unit64 in -1..=1, down: bool, at: fixed64x3 in -2..=2, by: fixed64x3 in -0.5..=0.5) {
   let turn = Rotations.from_axis_angle(axis = (0, 1, 0), turns = turns) else { return }
-  let from = Places.Place(at = (0, 0, 0), turn = turn)
-  let to = Places.Place(at = (0, if down then -0.0625 else 0.0625, 0), turn = turn)
+  let from = Transforms.Transform(position = (0, 0, 0), rotation = turn)
+  let to = Transforms.Transform(position = (0, if down then -0.0625 else 0.0625, 0), rotation = turn)
   sweep_moving(
     solid = .box((1.4, 0.05, 1.55)),
     from = from,
@@ -768,33 +792,35 @@ usual lift(turns: unit64 in -1..=1, down: bool, at: fixed64x3 in -2..=2, by: fix
 // move, rounded down.
 fn passed(
   solid: Solid,
-  from: Places.Place,
-  to: Places.Place,
+  from: Transforms.Transform,
+  to: Transforms.Transform,
   at: fixed64x3,
   core: fixed64x3 in -16..=16,
   by: fixed64x3 in -reach..=reach,
   t: unit64 in 0..=1,
 ) -> i128 in 0..=1 << 64 {
-  let place = Places.mix(a = from, b = to, t = t)
+  let place = Transforms.mix(a = from, b = to, t = t)
   let near = nearest(
     solid = solid,
-    at = Places.point_in(p = place, v = at + by * t),
-    core = Rotations.rotate_vector(q = Rotations.inverse(q = place.turn), v = core),
+    at = Transforms.point_to_local(p = place, v = at + by * t),
+    core = Rotations.rotate_vector(q = Rotations.inverse(q = place.rotation), v = core),
   ) else { return 1 << 64 }
   let point = near.on - from_raw(near.gap)
-  let begins = Places.point_out(p = from, v = point)
-  let on = begins + (Places.point_out(p = to, v = point) - begins) * t
+  let begins = Transforms.point_to_parent(p = from, v = point)
+  let on = begins + (Transforms.point_to_parent(p = to, v = point) - begins) * t
   let here = at + by * t
-  return length_of(gap = Segments.nearest(a = fixed64x3(0), a_by = fixed64x3(0), b = clamp(here - on), b_by = core).gap)
+  return length_of(
+    gap = Segments.closest_points(a = fixed64x3(0), a_by = fixed64x3(0), b = clamp(here - on), b_by = core).separation,
+  )
 }
 
 // How close to the solid a body is where it meets it, in raw steps, and how exact the point is: a millimeter.
 const close = 64
 
-fn met(of: Swept) -> Touch? {
+fn met(of: SweepResult) -> Hit? {
   match of {
     clear { return none }
-    spent(_) { return none }
+    inconclusive(_) { return none }
     contact(t) { return t }
   }
 }
@@ -809,14 +835,14 @@ fn from_body(
   core: fixed64x3 in -16..=16,
   on: fixed64x3 in -reach..=reach,
 ) -> i128 in 0..=1 << 64 {
-  return length_of(gap = Segments.nearest(a = on, a_by = fixed64x3(0), b = at, b_by = core).gap)
+  return length_of(gap = Segments.closest_points(a = on, a_by = fixed64x3(0), b = at, b_by = core).separation)
 }
 
 // Test helper returning one of the three solid variants from `size`.
 fn made(kind: u8 in 0..3, size: fixed64x3 in 0..=4) -> Solid {
   if kind == 0 { return .box(size) }
-  if kind == 1 { return .cylinder(Upright(radius = size.x, half = size.y)) }
-  return .capsule(Rod(from = -size, by = 2 * size, radius = size.x / 4))
+  if kind == 1 { return .cylinder(Cylinder(radius = size.x, half = size.y)) }
+  return .capsule(Capsule(start = -size, axis = 2 * size, radius = size.x / 4))
 }
 
 // Test helper: a point of the solid's core.
@@ -824,7 +850,7 @@ fn held_by(solid: Solid, pick: fixed64x3 in -1..=1) -> fixed64x3 in -2 * reach..
   match solid {
     box(half) { return half * pick }
     cylinder(c) { return (c.radius * 0.7 * pick.x, c.half * pick.y, c.radius * 0.7 * pick.z) }
-    capsule(r) { return r.from + r.by * abs(pick.x) }
+    capsule(r) { return r.start + r.axis * abs(pick.x) }
   }
 }
 
@@ -841,8 +867,8 @@ fn point_apart(solid: Solid, point: fixed64x3 in -reach..=reach) -> i128 in 0..=
   var gap = fixed64x3(0)
   match solid {
     box(half) { gap = point - Boxes.closest_point(of = Boxes.Box(minimum = -half, maximum = half), point = point) }
-    cylinder(c) { gap = point - Cylinders.nearest(radius = c.radius, half = c.half, point = point) }
-    capsule(r) { gap = Segments.nearest(a = point, a_by = fixed64x3(0), b = r.from, b_by = r.by).gap }
+    cylinder(c) { gap = point - Cylinders.closest_point(radius = c.radius, half = c.half, point = point) }
+    capsule(r) { gap = Segments.closest_points(a = point, a_by = fixed64x3(0), b = r.start, b_by = r.axis).separation }
   }
   return length_of(gap = gap)
 }
@@ -850,12 +876,12 @@ fn point_apart(solid: Solid, point: fixed64x3 in -reach..=reach) -> i128 in 0..=
 // Test helpers: a ball and a flipper on a hinge at (0, 5, 0), a person and a door on a hinge at the origin, and a ball and a
 // lift.
 const ten_degrees: unit64 = 1.0 / 36  // of a turn
-fn batted(at: fixed64x3, by: fixed64x3 in -1..=1, since: unit64 in 0..=1, down: bool) -> Swept {
+fn batted(at: fixed64x3, by: fixed64x3 in -1..=1, since: unit64 in 0..=1, down: bool) -> SweepResult {
   let turn = Rotations.from_axis_angle(axis = (0, 0, 1), turns = ten_degrees) else { return .clear }
-  let rest = Places.Place(at = (0, 5, 0))
-  let raised = Places.Place(at = (0, 5, 0), turn = turn)
+  let rest = Transforms.Transform(position = (0, 5, 0))
+  let raised = Transforms.Transform(position = (0, 5, 0), rotation = turn)
   return sweep_moving(
-    solid = .capsule(Rod(from = (0, 0, 0), by = (1, 0, 0), radius = 0.1)),
+    solid = .capsule(Capsule(start = (0, 0, 0), axis = (1, 0, 0), radius = 0.1)),
     from = if down then raised else rest,
     to = if down then rest else raised,
     at = at,
@@ -865,13 +891,13 @@ fn batted(at: fixed64x3, by: fixed64x3 in -1..=1, since: unit64 in 0..=1, down: 
     since = since,
   )
 }
-fn opened(at: fixed64x3, core: fixed64x3 in -2..=2) -> Swept {
+fn opened(at: fixed64x3, core: fixed64x3 in -2..=2) -> SweepResult {
   let turn = Rotations.from_axis_angle(axis = (0, 1, 0), turns = ten_degrees) else { return .clear }
-  let shut = Places.Place(at = (0.5, 0, 0))
+  let shut = Transforms.Transform(position = (0.5, 0, 0))
   return sweep_moving(
     solid = .box((0.5, 1, 0.05)),
     from = shut,
-    to = Places.join(a = shut, b = Places.Place(turn = turn)),
+    to = Transforms.compose(a = shut, b = Transforms.Transform(rotation = turn)),
     at = at,
     core = core,
     radius = 0.3,
@@ -879,11 +905,11 @@ fn opened(at: fixed64x3, core: fixed64x3 in -2..=2) -> Swept {
     since = 0,
   )
 }
-fn lifted(at: fixed64x3, by: fixed64x3 in -4..=4, from: fixed64x3, to: fixed64x3) -> Swept {
+fn lifted(at: fixed64x3, by: fixed64x3 in -4..=4, from: fixed64x3, to: fixed64x3) -> SweepResult {
   return sweep_moving(
     solid = .box((1, 0.1, 1)),
-    from = Places.Place(at = from),
-    to = Places.Place(at = to),
+    from = Transforms.Transform(position = from),
+    to = Transforms.Transform(position = to),
     at = at,
     core = (0, 0, 0),
     radius = 0.5,

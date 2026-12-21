@@ -40,7 +40,7 @@ export fn world(root: ptr, text: [u8], play: &Play, to: &Boots.Entry) -> bool {
   }
   let good = playable(root = root, text = text, play = &play, tape = opened.rest, plan = to.plan)
   if good {
-    let identity = &Identities.Recorded(address(opened.rest)).identity
+    let identity = &Identities.RecordingHeader(address(opened.rest)).identity
     to.identity = identity
     to.recording = play.recording
     to.newer = play.from
@@ -55,7 +55,7 @@ fn playable(root: ptr, text: [u8], play: &Play, tape: [u8], plan: &[u8; 32]) -> 
     Terminal.say(text = "refused INP01: the recording does not start with its tag, puck.recording.v2\n")
     return false
   }
-  let identity = &Identities.Recorded(address(tape)).identity
+  let identity = &Identities.RecordingHeader(address(tape)).identity
   let ours = stack([u8; 32])
   Heads.federation(to = ours)
   if identity.federation != ours {
@@ -76,7 +76,7 @@ fn playable(root: ptr, text: [u8], play: &Play, tape: [u8], plan: &[u8; 32]) -> 
     Terminal.say_name(before = "refused: the played family's plan ", name = plan, after = " is not in the store\n")
     return false
   }
-  let ticks = tape[size(Identities.Recorded)..] else { return false }
+  let ticks = tape[size(Identities.RecordingHeader)..] else { return false }
   match walk(ticks = ticks) {
     whole { }
     cut {
@@ -114,7 +114,7 @@ fn resumable(root: ptr, checkpoint: [u8; 32], of: &Identities.Identity) -> bool 
   }
   let bytes = address(opened.rest)
   let id = stack([u8; 32])
-  Identities.world(of = &of, out = id)
+  Identities.world_id(of = &of, out = id)
   let saved = &Identities.Checkpoint(bytes)
   var good = false
   if not Identities.is_checkpoint(bytes = opened.rest, id = id) {

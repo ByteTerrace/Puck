@@ -1,7 +1,7 @@
 /// The tilted playfield. Coordinates increase right and down. Velocities are table units per tick.
 module Field
 import Cushions
-import Places
+import Transforms
 import Rotations
 import Sweeps
 import Springs
@@ -43,7 +43,7 @@ export const arms = length(rails)
 // How long a flipper is. Shorter ones leave a wider gap between them, and the ball is lost sooner.
 const long: fixed64 = 5.5
 // The rubber of a flipper, in its own frame.
-const rubber: Sweeps.Solid = .capsule(Sweeps.Rod(from = (0, 0, 0), by = (long, 0, 0), radius = rubber_radius))
+const rubber: Sweeps.Solid = .capsule(Sweeps.Capsule(start = (0, 0, 0), axis = (long, 0, 0), radius = rubber_radius))
 /// Scoop mouth. The centre of the ball must cross this circle.
 export const scoop: Cushions.Rail = Cushions.Rail(a = (0, -6), b = (0, -6), radius = 1.8)
 
@@ -52,9 +52,9 @@ export struct Bat {
   /// Normalized travel from the lower stop to the upper stop.
   spring: Springs.Spring(1)
   /// Where it is when the tick begins.
-  was: Places.Place
+  was: Transforms.Transform
   /// Where it is when the tick ends.
-  now: Places.Place
+  now: Transforms.Transform
   /// Its rubber when the tick ends, to draw it.
   rail: Cushions.Rail
 }
@@ -62,24 +62,28 @@ export struct Bat {
 /// Returns a flipper at rest or one tick closer to the requested stop.
 export fn flip(before: Springs.Spring(1), right: bool, down: bool) -> Bat {
   let s = Springs.follow(
-    s = before,
+    spring = before,
     target = if down then 1 else 0,
-    speed = if down then 11 else 7,
+    frequency_hz = if down then 11 else 7,
     bounce = 0,
-    eager = 0,
-    hz = 60,
+    response = 0,
+    ticks_per_second = 60,
   )
   let now = arm(place = s.place, right = right)
-  let tip = Places.point_out(p = now, v = (long, 0, 0))
-  let rail = Cushions.Rail(a = clamp((now.at.x, now.at.y)), b = clamp((tip.x, tip.y)), radius = rubber_radius)
+  let tip = Transforms.point_to_parent(p = now, v = (long, 0, 0))
+  let rail = Cushions.Rail(
+    a = clamp((now.position.x, now.position.y)),
+    b = clamp((tip.x, tip.y)),
+    radius = rubber_radius,
+  )
   return Bat(spring = s, was = arm(place = before.place, right = right), now = now, rail = rail)
 }
 
-fn arm(place: fixed64, right: bool) -> Places.Place {
+fn arm(place: fixed64, right: bool) -> Transforms.Transform {
   // 27 degrees below horizontal to 27 above it.
   let turn = unit64(0.075 - 0.15 * clamp(place, 0, 1))
   let out = Rotations.from_axis_angle(axis = (0, 0, 1), turns = if right then 0.5 - turn else turn) else (0, 0, 0, 1)
-  return Places.Place(at = (if right then pivot.x else -pivot.x, pivot.y, 0), turn = out)
+  return Transforms.Transform(position = (if right then pivot.x else -pivot.x, pivot.y, 0), rotation = out)
 }
 
 /// Motion and events for one ball. Impact bits last one tick.
@@ -114,10 +118,10 @@ every(v: fixed64x2 in -24..=24) {
   abs(sum(w * w) - min(sum(v * v), top_speed * top_speed)) < 0.0001
 }
 
-fn impact(ball: Ball, touch: Sweeps.Touch, id: u32) -> Ball {
+fn impact(ball: Ball, touch: Sweeps.Hit, id: u32) -> Ball {
   var b = ball
   let n = (touch.normal.x, touch.normal.y)
-  let surface: fixed64x2 in -64..=64 = clamp((touch.moves.x, touch.moves.y))
+  let surface: fixed64x2 in -64..=64 = clamp((touch.surface_displacement.x, touch.surface_displacement.y))
   let into: fixed64 = sum((b.v - surface) * n)
   // Suppress low-speed rebounds on passive surfaces, retaining tangential motion.
   let settle = id >= bumpers and id < arms and abs(into) < 0.075
@@ -135,7 +139,7 @@ fn impact(ball: Ball, touch: Sweeps.Touch, id: u32) -> Ball {
 }
 
 // What the ball meets of a rail or a bat from the share `done` of the tick on. Shares are of the whole tick.
-fn cast(ball: Ball, i: u32, left: Bat, right: Bat, done: unit64 in 0..=1) -> Sweeps.Swept {
+fn cast(ball: Ball, i: u32, left: Bat, right: Bat, done: unit64 in 0..=1) -> Sweeps.SweepResult {
   if i < arms { return Cushions.cast(rail = rails[i], at = ball.p, by = ball.v * (1 - done), radius = radius) }
   let bat = if i == arms then left else right
   return Sweeps.sweep_moving(
@@ -155,13 +159,13 @@ fn slice(ball: Ball, left: Bat, right: Bat) -> Ball {
   var done: unit64 in 0..=1 = 0
   for _ in 0..5 {
     var first: unit64 in 0..=1 = 1
-    var found = Sweeps.Swept.clear
+    var found = Sweeps.SweepResult.clear
     var which: u32 = 0
     for i in 0..arms + 2 {
       if i == arms - 1 and b.serving { continue }
       let next = cast(ball = b, i = i, left = left, right = right, done = done)
       // A bat's share is of the whole tick, and a rail's of what is left of it.
-      let until = Sweeps.until(of = next)
+      let until = Sweeps.clear_fraction(of = next)
       let share = if i < arms then done + until * (1 - done) else until
       if share < first {
         first = clamp(share)
@@ -178,7 +182,7 @@ fn slice(ball: Ball, left: Bat, right: Bat) -> Ball {
     match found {
       clear { return b }
       contact(touch) { b = impact(ball = b, touch = touch, id = which) }
-      spent(_) { }
+      inconclusive(_) { }
     }
     done = first
   }
@@ -263,13 +267,13 @@ every(t: fixed64 in 0..=1, speed: fixed64 in 0..=4, right: bool, down: bool) {
   let b = roll(ball = Ball(p = clamp(p), v = (0, speed), serving = false), left = l, right = r)
   let rail = if right then r.rail else l.rail
   let d = rail.b - rail.a
-  let g = Segments.nearest(a = (b.p, 0), a_by = (0, 0, 0), b = (rail.a, 0), b_by = (d, 0)).gap
+  let g = Segments.closest_points(a = (b.p, 0), a_by = (0, 0, 0), b = (rail.a, 0), b_by = (d, 0)).separation
   g.y < 0 and sum(g * g) >= 1.374 * 1.374
 }
 
 // A ball following a receding bat must not use up every impact on that bat.
 every(speed: fixed64 in 0.1..=1) {
-  let l = flip(before = Springs.Spring(place = 1, target = 1), right = false, down = false)
+  let l = flip(before = Springs.Spring(position = 1, target = 1), right = false, down = false)
   let r = flip(before = Springs.Spring(), right = true, down = false)
   let b = roll(ball = Ball(p = (-4.5, 14.9), v = (0, speed), serving = false), left = l, right = r)
   b.spent == 0

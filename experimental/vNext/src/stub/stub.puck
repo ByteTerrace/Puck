@@ -133,7 +133,7 @@ fn read_asked(start: ptr, to: &Asked) -> bool {
     }
     if Views.equal(a = word, b = "--end") {
       if not Views.equal(a = value, b = "low") { return false }
-      Cpu.hold_low()
+      Cpu.force_baseline()
       continue
     }
     if Views.equal(a = word, b = "--ticks") {
@@ -286,7 +286,7 @@ fn prepare(l: &Launch, asked: &Asked, r: &Records.Record, text: [u8]) -> Exit {
   let id = stack([u8; 32])
   for i in played..min(l.worlds, 48) {
     let row = &l.rows[i]
-    Identities.world(of = &row.identity, out = id)
+    Identities.world_id(of = &row.identity, out = id)
     let found = Records.find(r = &r, id = id) else {
       Terminal.say(text = "refused REL17: the install record was put back while the game started\n")
       Terminal.explain(text = "The game's files changed while it started. Start it again.\n")
@@ -317,7 +317,7 @@ fn take_worlds(l: &Launch, r: &Records.Record, text: [u8], plays: &[Replays.Play
     let family = Identities.family(of = &of)
     let row = &l.rows[l.worlds] else { break }
     if not Release.plan_of(text = text, key = "world ", name = family, plan = plan) { continue }
-    Identities.world(of = &of, out = id)
+    Identities.world_id(of = &of, out = id)
     match Cas.take_world(root = l.root, id = id, until = until) {
       taken { }
       busy {
@@ -358,7 +358,7 @@ fn sort(rows: &[Boots.Entry; 48], count: u32) {
     for k in 0..i {
       let high = &rows[wrap(i - k)]
       let low = &rows[wrap(i - k - 1)]
-      if not Identities.before(a = &high.identity, b = &low.identity) { break }
+      if not Identities.is_less(a = &high.identity, b = &low.identity) { break }
       held = high
       high = low
       low = held

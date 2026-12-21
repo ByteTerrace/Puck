@@ -48,7 +48,7 @@ export fn limit(cores: u32) { Loop(address(loop)).limit = cores }
 export fn begin(helpers: u32, stack: u64) -> u32 {
   let l = &Loop(address(loop))
   if l.helpers != 0 { return l.helpers }
-  let cores = if l.limit != 0 then l.limit else min(Cpu.cores(threads = Os.processors()), usual_cores)
+  let cores = if l.limit != 0 then l.limit else min(Cpu.physical_cores(threads = Os.processors()), usual_cores)
   let wanted = min(min(helpers, sat(cores - 1)), places - 1)
   if wanted == 0 { return 0 }
   Faults.watch(event = address(first))

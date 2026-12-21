@@ -5,11 +5,11 @@ import Primes
 import Views
 
 /// Incremental SHA-256 state.
-export struct Hash {
-  words: [u32; 8]
-  length: u64          /// total input bytes
-  used: u32            /// buffered bytes (< 64)
-  held: [u8; 64]
+export struct Hasher {
+  state: [u32; 8]
+  total_bytes: u64          /// total input bytes
+  buffered: u32            /// buffered bytes (< 64)
+  buffer: [u8; 64]
 }
 
 // The first 32 bits after the point of the cube roots of the first 64 primes, and of the square roots of the first 8
@@ -157,47 +157,47 @@ export fn compress_sha_ni(words: &[u32; 8], data: [u8]) -> [u8] {
 }
 
 /// Initializes `h` for a new SHA-256 digest.
-export fn begin(h: &Hash) {
-  for i in 0..8 { h.words[i] = initial[i] }
-  h.length = 0
-  h.used = 0
+export fn begin(h: &Hasher) {
+  for i in 0..8 { h.state[i] = initial[i] }
+  h.total_bytes = 0
+  h.buffered = 0
 }
 
 /// Feeds `data` into `h`. Keep the total below 2^61 bytes so the bit count fits in `u64`.
-export fn update(h: &Hash, data: [u8]) {
-  h.length = wrap(h.length + length(data))
+export fn update(h: &Hasher, data: [u8]) {
+  h.total_bytes = wrap(h.total_bytes + length(data))
   var rest = data
-  let used = h.used & 63
+  let used = h.buffered & 63
   if used > 0 {
-    let room = h.held[used..]
+    let room = h.buffer[used..]
     Views.copy(to = room, from = rest)
     if length(rest) < length(room) {
-      h.used = used + length(rest)
+      h.buffered = used + length(rest)
       return
     }
-    let _ = compress(words = h.words, data = h.held)
+    let _ = compress(words = h.state, data = h.buffer)
     rest = rest[length(room)..]
   }
-  let over = compress(words = h.words, data = rest)
-  Views.copy(to = h.held, from = over)
-  h.used = length(over)
+  let over = compress(words = h.state, data = rest)
+  Views.copy(to = h.buffer, from = over)
+  h.buffered = length(over)
 }
 
 /// Writes the 32-byte digest of `h` to `out`. Call `begin` before reusing `h`.
-export fn finish(h: &Hash, out: &[u8; 32]) {
-  let bits = wrap(h.length * 8)
-  let used = h.used & 63
+export fn finish(h: &Hasher, out: &[u8; 32]) {
+  let bits = wrap(h.total_bytes * 8)
+  let used = h.buffered & 63
   let pad = stack([u8; 72])
   pad[0] = 0x80
   let zeros = if used < 56 then 56 - used else 120 - used
   store(u64, pad[zeros..], bswap(bits))
   update(h = &h, data = pad[0..zeros + 8])
-  for i in 0..8 { store(u32, out[i * 4..], bswap(h.words[i])) }
+  for i in 0..8 { store(u32, out[i * 4..], bswap(h.state[i])) }
 }
 
 /// Computes the 32-byte SHA-256 digest of `data` into `out`.
 export fn hash(data: [u8], out: &[u8; 32]) {
-  let h = stack(Hash)
+  let h = stack(Hasher)
   begin(h = &h)
   update(h = &h, data = data)
   finish(h = &h, out = out)

@@ -6,7 +6,7 @@ import Bytes
 import Faults
 import Gates
 import Texts
-import Wholes
+import Integers
 
 foreign sysv "libc.so.6" {
   fn sys_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
@@ -234,7 +234,7 @@ export fn make_dir(path: ptr) -> bool { return create_dir(path = path) or load(i
 
 /// Allocates zeroed read-write pages via mmap (storing mapping size in a hidden header page). Returns null on error.
 export fn reserve(bytes: u64) -> ptr {
-  let length = Wholes.align_down(x = min(bytes, 0xFFFFFFFFFF) + 8191, to = 4096)
+  let length = Integers.align_down(x = min(bytes, 0xFFFFFFFFFF) + 8191, to = 4096)
   let at = sys_mmap(address = null, length = length, protection = 3, flags = 0x22, fd = -1, offset = 0)
   if u64(at) == 18446744073709551615 { return null }
   store(u64, at, length)
@@ -320,7 +320,7 @@ export fn remove_unwind(rows: ptr) -> bool { return true }
 /// Reserves uncommitted `PROT_NONE` address space (`MAP_NORESERVE`, capped at `0xFFFFFFFFFF` bytes) for `commit_pages`.
 /// Returns null on error.
 export fn reserve_space(bytes: u64) -> ptr {
-  let length = Wholes.align_down(x = min(bytes, 0xFFFFFFFFFF) + 8191, to = 4096)
+  let length = Integers.align_down(x = min(bytes, 0xFFFFFFFFFF) + 8191, to = 4096)
   let at = sys_mmap(address = null, length = length, protection = 0, flags = 0x4022, fd = -1, offset = 0)
   if u64(at) == 18446744073709551615 { return null }
   if sys_mprotect(address = at, length = 4096, protection = 3) != 0 { return null }

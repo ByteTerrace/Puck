@@ -41,7 +41,7 @@ export enum Taken {
 /// Handle for a temporary file being written under tmp/.
 export struct Writer {
   file: u64
-  hash: Sha256.Hash
+  hash: Sha256.Hasher
   path: [u8; 1024]
   made: bool           /// true if no file existed at the destination name before installation
 }
