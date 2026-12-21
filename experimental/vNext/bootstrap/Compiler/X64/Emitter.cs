@@ -730,7 +730,7 @@ public sealed partial class Emitter {
             }
             if (x.IsMemory) {
                 if (!(y.IsConstant && (size < 8 || Small(y.Constant)))) Take(y, j);
-            } else if (x.IsRegister && Immediate(y, size)) {
+            } else if (x.IsRegister && o.Folds && Immediate(y, size)) {
                 // A spilled x is tested in its slot (test [slot],imm).
             } else if (y.IsConstant && y.Constant <= uint.MaxValue) {
                 Take(x, i);
@@ -740,8 +740,8 @@ public sealed partial class Emitter {
             }
         } else if (x.IsMemory) {
             if (!(y.IsConstant && (size < 8 || Small(y.Constant)))) Take(y, j);
-        } else if (x.IsRegister && Immediate(y, size)) {
-            // A spilled x is compared in its slot (cmp [slot],imm): reloading it first costs a load the instruction folds.
+        } else if (x.IsRegister && o.Folds && Immediate(y, size)) {
+            // A spilled x is compared in its slot (cmp [slot],imm) where the tier forwards to a folded load (Operation.Folds).
         } else {
             Take(x, i);
             // With: a constant wider than 32 bits or an address goes through a register of its own.
