@@ -13,6 +13,20 @@ readonly record struct Term(Variable? Root, int Leaf, int Lane = -1);
 /// <summary>Identifies a memory location by its base variable, leaf index, byte offset, and stride-scaled index terms.</summary>
 readonly record struct Spot(Variable Root, int Leaf, BigInteger Past, Seq<(Term Of, int Stride)> By);
 
+/// <summary>A sum of names, each times a number other than 0. Two are equal whatever the order in which they were written.</summary>
+sealed class Sum(IReadOnlyDictionary<Term, BigInteger> names) : IEquatable<Sum> {
+    public IReadOnlyDictionary<Term, BigInteger> Names { get; } = names;
+    public static Sum Of(Term name) => new(new Dictionary<Term, BigInteger> { [name] = 1 });
+    public static Sum Of(IEnumerable<(Term Of, BigInteger Times)> names) =>
+        new(names.GroupBy(n => n.Of, n => n.Times).Select(g => (g.Key, Times: g.Aggregate(BigInteger.Add))).Where(n => !n.Times.IsZero).ToDictionary(n => n.Key, n => n.Times));
+    IEnumerable<(Term, BigInteger)> Times(int by) => Names.Select(n => (n.Key, n.Value * by));
+    public static Sum operator -(Sum a) => Of(a.Times(-1));
+    public static Sum operator -(Sum a, Sum b) => Of(a.Times(1).Concat(b.Times(-1)));
+    public bool Equals(Sum? other) => other is not null && Names.Count == other.Names.Count && Names.All(n => other.Names.TryGetValue(n.Key, out var times) && times == n.Value);
+    public override bool Equals(object? other) => Equals(other as Sum);
+    public override int GetHashCode() => Names.Aggregate(0, (sum, n) => sum + HashCode.Combine(n.Key, n.Value));
+}
+
 /// <summary>
 /// Tracks difference constraints <c>a + k &lt;= b</c> with exact integer offsets <c>k</c>.
 /// </summary>
@@ -44,26 +58,49 @@ sealed partial class Flow {
     /// <summary>Maps each tracked memory location to the symbolic variable holding its current value until a possible write invalidates it.</summary>
     Dictionary<Spot, Variable> places = [];
 
-    /// <summary>What conditions say of a sum of names, each times a constant, such as <c>y * 16 + x</c>, until one of the names may change.</summary>
-    Dictionary<Seq<(Term Of, BigInteger Times)>, Range> sums = [];
+    /// <summary>What conditions say of a sum of names, each times a constant, such as <c>start + count - length</c>: the most that it can be, until one of the names may change.</summary>
+    Dictionary<Sum, BigInteger> sums = [];
 
     public bool KnowsSums => sums.Count > 0;
-    public Range? Sum(Seq<(Term Of, BigInteger Times)> names) {
-        Range? known = sums.TryGetValue(names, out var said) ? said : null;
-        if (names is not [var (x, times), var (y, same)] || x == y || times != same || !BigInteger.Abs(times).IsOne) return known;
-        // Of `x + z` at most 4 and `y <= z` follows `x + y` at most 4.
-        var both = known is { } own && times.Sign < 0 ? new Range(-own.High, -own.Low) : known ?? Range.Any;
-        foreach (var (of, range) in sums) {
-            if (of is not [var (a, one), var (b, two)] || !one.IsOne || !two.IsOne) continue;
-            foreach (var (shared, rest, other) in new[] { (a, b, y), (b, a, y), (a, b, x), (b, a, x) }) {
-                if (shared != (other == y ? x : y)) continue;
-                both = rest == other ? both.Meet(range) : Apart(other, rest) is { IsEmpty: false } apart
-                    ? both.Meet(new(range.Low + apart.Low, range.High + apart.High)) : both;
-            }
+
+    /// <summary>The range of a sum of names, from what conditions say of sums and pairs and from the ranges of the names.</summary>
+    public Range Total(Sum of) => new(-Most(-of, MostSteps), Most(of, MostSteps));
+
+    /// <summary>Records that a sum of names is at most <paramref name="most"/>.</summary>
+    public void Know(Sum of, BigInteger most) => sums[of] = sums.TryGetValue(of, out var known) ? BigInteger.Min(known, most) : most;
+
+    /// <summary>How many known relations are added up to bound one sum.</summary>
+    const int MostSteps = 3;
+
+    /// <summary>
+    /// The most that a sum can be: what the ranges of its names say, or a relation that is known plus the most of what the sum has beside it. So of
+    /// <c>a + b &lt;= n</c> and <c>n &lt;= m</c> follows that <c>a + b - m</c> is at most 0. Fourier and Motzkin's step, a few times over and only where it takes a name away.
+    /// </summary>
+    BigInteger Most(Sum of, int steps) {
+        var most = BigInteger.Zero;
+        foreach (var (name, times) in of.Names) {
+            var range = RangeOf(name);
+            if (range.IsEmpty) return Range.Any.Low;
+            most += times * (times.Sign > 0 ? range.High : range.Low);
         }
-        return both == Range.Any ? known : times.Sign > 0 ? both : new(-both.High, -both.Low);
+        if (of.Names.Count == 2 && of.Names.Where(n => n.Value == 1).ToList() is [var more] && of.Names.Where(n => n.Value == -1).ToList() is [var less]) {
+            var (known, apart) = Most(more.Key, less.Key);
+            most = known ? BigInteger.Min(most, -apart) : Range.Any.Low;
+        }
+        if (steps == 0) return most;
+        foreach (var (known, at) in sums.Concat(facts.Where(f => f.Key.A.Root is not null && f.Key.B.Root is not null).Select(f => new KeyValuePair<Sum, BigInteger>(Sum.Of(f.Key.A) - Sum.Of(f.Key.B), -f.Value)))) {
+            if (!known.Names.Any(n => of.Names.TryGetValue(n.Key, out var times) && times == n.Value)) continue;
+            var rest = of - known;
+            if (rest.Names.Count <= of.Names.Count) most = BigInteger.Min(most, at + Most(rest, steps - 1));
+        }
+        return most;
     }
-    public void Know(Seq<(Term Of, BigInteger Times)> names, Range r) => sums[names] = sums.TryGetValue(names, out var known) ? known.Meet(r) : r;
+
+    Range RangeOf(Term t) {
+        var (leaf, times) = t.Leaf < 0 ? (0, -t.Leaf) : (t.Leaf, 1);
+        var one = ranges.TryGetValue((t.Root!, leaf), out var r) ? r : Unproved(t.Root!, leaf);
+        return one.IsEmpty ? one : new(one.Low * times, one.High * times);
+    }
 
     static BigInteger SizeOf(Ty t) => Measure.Of(t.InMemory(), LayoutRule.State).Size;
 
@@ -107,7 +144,7 @@ sealed partial class Flow {
         Changed?.Add((v, leaf));
         End(p => p.Root == v || p.By.Any(b => b.Of.Root == v));
         bool Is(Term t) => t.Root == v && (leaf is null || t.Leaf == leaf || t.Leaf < 0);
-        foreach (var k in sums.Keys.Where(k => k.Any(n => Is(n.Of))).ToList()) {
+        foreach (var k in sums.Keys.Where(k => k.Names.Keys.Any(Is)).ToList()) {
             sums.Remove(k);
         }
         foreach (var k in facts.Keys.Where(k => Is(k.A) || Is(k.B)).ToList()) {
@@ -139,9 +176,7 @@ sealed partial class Flow {
         var names = facts.Keys.SelectMany(f => new[] { f.A, f.B }).Append(a).Append(b).Where(t => t.Root is not null).Distinct().ToList();
         var steps = facts.Select(f => (f.Key.A, f.Key.B, f.Value)).ToList();
         foreach (var t in names) {
-            var (leaf, times) = t.Leaf < 0 ? (0, -t.Leaf) : (t.Leaf, 1);
-            var one = ranges.TryGetValue((t.Root!, leaf), out var r) ? r : Unproved(t.Root!, leaf);
-            var range = new Range(one.Low * times, one.High * times);
+            var range = RangeOf(t);
             steps.Add((default, t, range.Low));
             steps.Add((t, default, -range.High));
         }

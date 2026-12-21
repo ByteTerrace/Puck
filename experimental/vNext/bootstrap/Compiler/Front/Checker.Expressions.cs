@@ -90,7 +90,7 @@ sealed partial class Flow {
         }
         f.assigned.UnionWith(a.assigned.Intersect(b.assigned));
         (f.Gains, f.Changed) = (Either(a.Gains, b.Gains), a.Changed);
-        f.sums = a.sums.Where(s => b.sums.ContainsKey(s.Key)).ToDictionary(s => s.Key, s => s.Value.Join(b.sums[s.Key]));
+        f.sums = a.sums.Where(s => b.sums.ContainsKey(s.Key)).ToDictionary(s => s.Key, s => BigInteger.Max(s.Value, b.sums[s.Key]));
         f.places = new(a.places.Where(p => b.places.TryGetValue(p.Key, out var other) && other == p.Value));
         return f;
     }
@@ -2378,7 +2378,8 @@ public sealed partial class Checker {
         // `low + (high - low) / k` (k >= 1) with `low <= high` stays within `[low, high]` (for example, binary-search midpoints).
         if (op == Arith.Add && FactsPlant.Value != 3 && (Midway(a, b) ?? Midway(b, a)) is { } between) exact = exact.Meet(between);
         if (op == Arith.Sub) exact = exact.Meet(Apart(a, b));
-        if (flow.KnowsSums && op is Arith.Add or Arith.Sub or Arith.Mul && !type.Type.IsVector && Terms(new Operate(type, op, Mode.Proved, a, b)) is ({ Length: > 1 } names, var plus) && flow.Sum(names) is { } said) {
+        if (flow.KnowsSums && op is Arith.Add or Arith.Sub or Arith.Mul && !type.Type.IsVector && Terms(new Operate(type, op, Mode.Proved, a, b)) is ({ Length: > 0 } names, var plus)) {
+            var said = flow.Total(Sum.Of(names));
             exact = exact.Meet(new(said.Low + plus, said.High + plus));
         }
         if (op == Arith.Sub && !t.IsSigned && !type.Type.IsVector) {
@@ -2790,8 +2791,9 @@ public sealed partial class Checker {
     void Refine(Expr e, Range r, int depth = 0) {
         // A sum is known by its names, so that the same sum is known again, whatever constant is added to it.
         if (Unled(e) is Operate && Terms(e) is ({ Length: > 1 } names, var added)) {
-            var said = r.Meet(e.Range);
-            if (!said.IsEmpty) flow.Know(names, new(said.Low - added, said.High - added));
+            var sum = Sum.Of(names);
+            if (r.High < e.Range.High) flow.Know(sum, r.High - added);
+            if (r.Low > e.Range.Low) flow.Know(-sum, added - r.Low);
         }
         if (Named(e) is { } p) {
             flow.Know(p, flow.Of(p).Meet(r));

@@ -336,6 +336,9 @@ public sealed partial class Checker {
         if (Unled(a) is Operate { Op: Arith.Max } m) {
             return Proves(m.A, k, b) && Proves(m.B, k, b);
         }
+        if (flow.KnowsSums && Terms(a) is var (few, plus) && Terms(b) is var (more, added) && flow.Total(Sum.Of([.. few, .. more.Select(n => (n.Of, -n.Times))])).High + plus + k <= added) {
+            return true;
+        }
         return Under(b).Any(u => (Linear(u.At) ?? (default, u.At.Range.Low)) is var (y, q)
             && Over(a).Any(o => (Linear(o.At) ?? (default, o.At.Range.High)) is var (x, p) && flow.Proves(x, k + p - q - o.Less - u.More, y)));
     }
@@ -347,17 +350,11 @@ public sealed partial class Checker {
                 if (Linear(u.At) is var (x, p) && Linear(o.At) is var (y, q)) {
                     flow.Learn(x, k + p - q + o.Less + u.More, y);
                 } else if (Terms(u.At) is var (few, plus) && Terms(o.At) is var (more, added)) {
-                    // `taken <= 4 - bag` bounds the sum of the two names.
-                    Total([.. few, .. more.Select(n => (n.Of, -n.Times))], added - plus - k - o.Less - u.More);
+                    // `taken <= 4 - bag` bounds the sum of the two names, and `start + count <= length(v)` a sum of three.
+                    flow.Know(Sum.Of([.. few, .. more.Select(n => (n.Of, -n.Times))]), added - plus - k - o.Less - u.More);
                 }
             }
         }
-    }
-
-    /// <summary>Records that a sum of two names, or its negation, is at most <paramref name="most"/>.</summary>
-    void Total((Term Of, BigInteger Times)[] names, BigInteger most) {
-        if (names is not [var (x, times), var (y, same)] || x == y || times != same || !BigInteger.Abs(times).IsOne) return;
-        flow.Know(new (Term, BigInteger)[] { (x, 1), (y, 1) }, times.Sign > 0 ? new(Range.Any.Low, most) : new(-most, Range.Any.High));
     }
 
     /// <summary>Records difference constraints implied by a satisfied comparison <paramref name="op"/>.</summary>
