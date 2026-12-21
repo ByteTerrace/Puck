@@ -1,108 +1,113 @@
-/// Find the cell beyond the beetle in the east aisle.
+/// The keeper carries cells, powers the lamps and leads moths to shelter.
 module Keeper
-import Greenhouse
-import Boxes
-import Rates
 import Pads
-input beetle: Beetle
+import Rates
+import Greenhouse
+input shift: Shift
+input stores: Stores
+input lamps: Lamps
+input light: Light
+input beetles: Beetle
+input moths: Moths
 input pads: [Pads.Stick?; 1]
 
-enum Cell { loose(fixed64x2) carried }
+const warmth = 900
+const shelter = 128
+const stops = 16
+const route: [fixed64x2; stops] = [
+  (6.5, 5.5), (13.5, 5.5), (13.5, 3.5), (18.5, 3.5),
+  (18.5, 5.5), (33.5, 5.5), (30.5, 5.5), (30.5, 15.5),
+  (23.5, 15.5), (23.5, 13.5), (18.5, 13.5), (18.5, 15.5),
+  (14.5, 15.5), (18.5, 15.5), (6.5, 15.5), (2.5, 15.5)
+]
+
 state {
-  pos: fixed64x2 = (-4, 0)
+  pos: fixed64x2 in 0..=37 = (2.5, 5.5)
   pace: Rates.Rate2
-  cell: Cell = .loose((4, -3))
-  frame: u16 in 0..=123 = 0
+  bag: u8 in 0..=4 = 0
+  heat: u16 in 0..=warmth = warmth
+  stun: u8 in 0..=30 = 0
+  stop: u32 in 0..=stops = 0
+  manual: bool = false
 }
 
-// Press into the bed, walk up its left edge and cross the north aisle.
-fn route(frame: u16) -> Pads.Stick {
-  if frame < 40 { return Pads.Stick(dir = (1, 0), buttons = 0) }
-  if frame < 70 { return Pads.Stick(dir = (0, -1), buttons = 0) }
-  if frame < 123 { return Pads.Stick(dir = (1, 0), buttons = 0) }
-  return Pads.Stick(dir = (0, 0), buttons = 0)
+// The first route crosses both rows and stops at the exit. The next waits in the dark.
+fn pilot(own: &State, rounds: u32) -> Pads.Stick {
+  let idle = Pads.Stick(dir = (0, 0), buttons = 0)
+  if rounds % 2 == 1 or own.stop == stops { return idle }
+  let delta = route[own.stop] - own.pos
+  if abs(delta.x) > 0.06 {
+    return Pads.Stick(dir = (if delta.x > 0 then 1 else -1, 0), buttons = 1)
+  }
+  if abs(delta.y) > 0.06 {
+    return Pads.Stick(dir = (0, if delta.y > 0 then 1 else -1), buttons = 1)
+  }
+  own.stop += 1
+  return Pads.Stick(dir = (0, 0), buttons = 1)
+}
+
+fn temperature(heat: u16 in 0..=warmth, glow: u8 in 0..=12, guarding: bool) -> u16 in 0..=warmth {
+  let change = if glow >= 4 then 6 else -1
+  let cost = if guarding then 2 else 0
+  return u16(clamp(i32(heat) + change - cost, 0, warmth))
+}
+
+every(heat: u16 in 0..=warmth) {
+  temperature(heat = heat, glow = 0, guarding = false) <= heat
+  temperature(heat = heat, glow = 4, guarding = true) >= heat
 }
 
 tick {
-  var stick = route(frame = frame)
-  if let pad = pads[0] {
-    stick = pad
-    frame = 123
-  } else {
-    frame = clamp(frame + 1)
-  }
-  pace = Rates.step2(rate = pace, per_second = stick.dir * 6, hz = 60)
-  pos = Greenhouse.walk(at = pos, by = pace.step)
-  let body = Boxes.around(center = pos, half = fixed64x2(Greenhouse.radius))
-  if beetle.touches(body = body) {
-    pos = (-4, 0)
+  if shift.phase != .working { return }
+  if shift.age == 0 {
+    pos = (2.5, 5.5)
     pace = Rates.Rate2()
+    bag = 0
+    heat = warmth
+    stun = 0
+    stop = 0
     return
   }
-  match cell {
-    loose(at) {
-      if Boxes.holds(of = body, point = at) { cell = .carried }
-    }
-    carried { }
+  var stick = Pads.Stick(dir = (0, 0), buttons = 0)
+  if let pad = pads[0] {
+    manual = true
+    stick = pad
+  } else {
+    if not manual { stick = pilot(own = &state, rounds = shift.rounds) }
   }
-}
-
-example {
-  let own = stack(State)
-  let bug = stack(Beetle.State)
-  for i in 0..40 { tick(own = &own, beetle = &bug) }
-  all(own.pos == (-1.25, 0))
-  for i in 40..119 { tick(own = &own, beetle = &bug) }
-  own.cell == .loose((4, -3))
-  tick(own = &own, beetle = &bug)
-  own.cell == .carried
-  own.pos = bug.pos
-  tick(own = &own, beetle = &bug)
-  all(own.pos == (-4, 0))
-}
-
-// Two triangles per rectangle, back to front. The cell rides on the keeper.
-pass room: graphics(screen, clear = (0.01, 0.02, 0.03, 1)) {
-  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
-    let v = u32(i)
-    let x = if v == 0 or v == 3 or v == 5 then -1.0 else 1.0
-    let y = if v == 0 or v == 1 or v == 3 then -1.0 else 1.0
-    var at: float32x2 = (0, 0)
-    var half: float32x2 = (6, 4)
-    var color: float32x3 = (0.06, 0.1, 0.12)
-    if n == 1 {
-      half = (1, 2)
-      color = (0.12, 0.4, 0.16)
+  let guarding = (stick.buttons & 1) != 0
+  let from = pos
+  if stun > 0 { stun -= 1 } else {
+    pace = Rates.step2(rate = pace, per_second = stick.dir * 3, hz = 30)
+    let step: fixed64x2 in -0.5..=0.5 = pace.step else { return }
+    pos = Greenhouse.walk(at = pos, by = step)
+    if not guarding and beetles.crossed(at = from, to = pos) {
+      if bag > 0 { bag -= 1 }
+      stun = 30
     }
-    if n == 2 {
-      at = shown(beetle.pos)
-      half = (0.25, 0.25)
-      color = (1, 0.1, 0.04)
-    }
-    if n == 3 {
-      at = shown(pos)
-      half = (0.25, 0.25)
-      color = (0.1, 0.65, 1)
-    }
-    if n == 4 {
-      match shown(cell) {
-        loose(p) { at = p }
-        carried { at = shown(pos) }
-      }
-      half = (0.12, 0.12)
-      color = (1, 0.85, 0.05)
-    }
-    let scale = min(screen_size.x / 6.5, screen_size.y / 4.5)
-    return (((at + half * (x, y)) * scale / screen_size, 0, 1), color)
   }
-  fragment(ink: float32x3) -> color0 { (ink, 1) }
-  draw 6, instances = 5
+  if bag < 4 {
+    let space = 4 - bag
+    let taken = stores.load(at = pos, space = space)
+    bag = 4 - (space - taken)
+  }
+  if bag > 0 { bag -= lamps.feed(at = pos, carried = bag) }
+  heat = temperature(heat = heat, glow = light.glow[Greenhouse.index(at = pos)], guarding = guarding)
+  if heat == 0 { shift.finish(success = false) }
+  else if Greenhouse.index(at = pos) == 15 * Greenhouse.width + 2 and lamps.ready() and moths.safe >= shelter {
+    shift.finish(success = true)
+  }
 }
 
 world nightshift {
-  rate 60
+  rate 30
   seat pad
-  Beetle()
-  Keeper(beetle = Beetle, pads = pad)
-  budget { cpu 64 KiB, gpu 1 MiB }
+  Shift()
+  Stores(shift = Shift)
+  Lamps(shift = Shift)
+  Light(lamps = Lamps, shift = Shift)
+  Beetle(shift = Shift)
+  Moths(light = Light, shift = Shift)
+  Keeper(shift = Shift, stores = Stores, lamps = Lamps, light = Light, beetles = Beetle, moths = Moths, pads = pad)
+  budget { cpu 4 MiB, gpu 1 MiB }
 }

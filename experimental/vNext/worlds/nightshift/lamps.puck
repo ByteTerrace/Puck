@@ -1,0 +1,49 @@
+/// Each house has one socket. Two cells keep its lamp burning until dawn.
+module Lamps
+import Greenhouse
+input shift: Shift
+
+/// Returns the lamp tile in row order.
+export fn tile(i: u32 in 0..6) -> i32 in 0..Greenhouse.area {
+  return i32((i / 3 * 10 + 5) * Greenhouse.width + i % 3 * 12 + 6)
+}
+
+export state {
+  /// Cells already installed in each socket.
+  fuel: [u8 in 0..=2; 6]
+}
+
+tick {
+  if shift.age == 0 {
+    for i in 0..6 { fuel[i] = 0 }
+  }
+}
+
+/// Returns whether all six lamps are burning.
+export fn ready(own: &State) -> bool {
+  for i in 0..6 {
+    if own.fuel[i] != 2 { return false }
+  }
+  return true
+}
+
+/// Installs cells at the keeper's feet and returns how many the lamp consumed.
+export fn feed(own: &State, at: fixed64x2, carried: u8 in 0..=4) -> u8 in 0..=carried {
+  let here = Greenhouse.index(at = at)
+  for i in 0..6 {
+    if here != tile(i = i) or own.fuel[i] == 2 { continue }
+    let before = own.fuel[i]
+    own.fuel[i] = min(2, before + carried)
+    return min(2 - before, carried)
+  }
+  return 0
+}
+
+example {
+  let own = stack(State)
+  feed(own = &own, at = (18.5, 15.5), carried = 1) == 1
+  own.fuel[4] == 1
+  feed(own = &own, at = (18.5, 15.5), carried = 4) == 1
+  feed(own = &own, at = (18.5, 15.5), carried = 2) == 0
+  own.fuel[4] == 2
+}

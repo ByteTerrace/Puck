@@ -1,41 +1,96 @@
-/// The greenhouse floor. Walk a square body along one axis at a time, x first.
+/// A row of three houses above another row. Each tile measures one metre across.
 module Greenhouse
 import Boxes
+import Sweeps
+import Segments
+import Contacts
+import Places
 
-/// Half the keeper's width in metres.
-export const radius = 0.25
-const width = 6
-const height = 4
-const bed_x = 1
-const bed_y = 2
+/// Width of the floor in tiles, including the outside walls.
+export const width = 37
+/// Height of the floor in tiles.
+export const height = 21
+/// Number of tiles, in row order.
+export const area = width * height
+/// Radius of the keeper in metres.
+export const radius = 0.3
 
-// Touching a face permits motion along it.
-fn slide(start: fixed64, end: fixed64, across: fixed64, along: fixed64, depth: fixed64) -> fixed64 {
-  if abs(across) >= depth { return end }
-  if start <= -along { return min(end, -along) }
-  return max(end, along)
+enum Tile { aisle wall bed }
+
+fn tile(x: u32, y: u32) -> Tile {
+  if x == 0 or x == 36 or y == 0 or y == 20 { return .wall }
+  if y == 10 and (x < 29 or x > 31) { return .wall }
+  let u = x % 12
+  let v = y % 10
+  if u == 0 and (v < 4 or v > 6) { return .wall }
+  if u >= 4 and u <= 8 and (v == 2 or v == 8) { return .bed }
+  if x == 15 and y >= 4 and y <= 6 { return .bed }
+  if x == 21 and y >= 14 and y <= 16 { return .bed }
+  return .aisle
 }
 
-/// Move from a free point to the nearest walls, sliding around the bed.
-export fn walk(at: fixed64x2, by: fixed64x2) -> fixed64x2 {
-  let walls = Boxes.around(center = (0, 0), half = (width - radius, height - radius))
-  let target = Boxes.nearest(of = walls, point = at + by)
-  let x = slide(start = at.x, end = target.x, across = at.y, along = bed_x + radius, depth = bed_y + radius)
-  let y = slide(start = at.y, end = target.y, across = x, along = bed_y + radius, depth = bed_x + radius)
-  return (x, y)
+const plan: [Tile; area] = [for i in 0..area { tile(x = i % width, y = i / width) }]
+
+/// Returns whether a tile blocks light and movement.
+export fn solid(i: i32 in 0..area) -> bool { return plan[i] != .aisle }
+
+/// Returns the floor tile under a point, including the outer wall for points outside.
+export fn index(at: fixed64x2) -> i32 in 0..area {
+  let x = i32(clamp(floor(at.x), 0, width - 1))
+  let y = i32(clamp(floor(at.y), 0, height - 1))
+  return y * width + x
 }
 
-every(at: fixed64x2 in -6..=6, by: fixed64x2 in -1..=1) {
-  let inside = abs(at.x) < 1.25 and abs(at.y) < 2.25
-  let p = walk(at = at, by = by)
-  abs(p.x) <= 5.75 and abs(p.y) <= 3.75
-  inside or abs(p.x) >= 1.25 or abs(p.y) >= 2.25
+/// Returns the centre of a tile in metres.
+export fn center(i: i32 in 0..area) -> fixed64x2 in 0..=37 { return (i % width + 0.5, fixed64(i / width) + 0.5) }
+
+every(i: i32 in 0..area) { index(at = center(i = i)) == i }
+
+// Only the eight surrounding tiles can meet the body in a step of at most half a metre.
+// Skip receding faces so a body touching a wall can move along it or away.
+fn slide(at: fixed64x2 in 0..=37, by: fixed64x2 in -0.5..=0.5) -> fixed64x2 in 0..=37 {
+  let home = index(at = at)
+  var share: unit64 = 1
+  for y in -1..=1 {
+    for x in -1..=1 {
+      let i: i32 in 0..area = home + y * width + x else { continue }
+      if not solid(i = i) { continue }
+      let offset = at - center(i = i)
+      let face = Boxes.nearest(of = Boxes.around(center = (0, 0), half = (0.5, 0.5)), point = offset)
+      if sum((offset - face) * by) >= 0 { continue }
+      let hit = Sweeps.sweep(solid = .box((0.5, 0.5, 0.5)), at = (offset.x, 0, offset.y),
+        core = (0, 0, 0), radius = radius, by = (by.x, 0, by.y), tolerance = 0, budget = 12)
+      share = min(share, hit.share)
+    }
+  }
+  return clamp(at + by * share, fixed64x2(1 + radius), (width - 1 - radius, height - 1 - radius))
+}
+
+/// Sweeps the keeper along x then y so the other axis can slide past an obstacle.
+export fn walk(at: fixed64x2 in 0..=37, by: fixed64x2 in -0.5..=0.5) -> fixed64x2 in 0..=37 {
+  let first = slide(at = at, by = (by.x, 0))
+  return slide(at = first, by = (0, by.y))
 }
 
 example {
-  let p = walk(at = (-1.3, 0), by = (0.1, 0.1))
-  let touching: fixed64x2 = (-1.25, 0.1)
-  let away: fixed64x2 = (-1.75, 0.1)
-  all(p == touching)
-  all(walk(at = p, by = (-0.5, 0)) == away)
+  let p = walk(at = (14.5, 5.5), by = (0.5, 0.25))
+  p.x > 14.69 and p.x < 14.71 and p.y == 5.75
+  all(walk(at = (11.75, 5.5), by = (0.5, 0)) == (12.25, 5.5))
+}
+
+/// Checks whether the keeper touches a crate with a half width of 0.375 m.
+export fn reaches(at: fixed64x2, crate: fixed64x2) -> bool {
+  let a = Places.Place(at = (at.x, 0, at.y), turn = (0, 0, 0, 1))
+  let b = Places.Place(at = (crate.x, 0, crate.y), turn = (0, 0, 0, 1))
+  let contact = Contacts.gap(a = Contacts.Solid(core = .point, radius = radius, place = a),
+    b = Contacts.Solid(core = .box((0.375, 0.375, 0.375)), radius = 0, place = b)) else { return false }
+  return contact.apart <= 0
+}
+
+/// Checks a moving beetle against the keeper's path, including the ends.
+export fn bitten(at: fixed64x2 in 0..=37, to: fixed64x2 in 0..=37, bug: fixed64x2 in 0..=37, was: fixed64x2 in 0..=37) -> bool {
+  let start = at - was
+  let by = (to - at) - (bug - was)
+  let near = Segments.nearest(a = (start.x, 0, start.y), a_by = (by.x, 0, by.y), b = (0, 0, 0), b_by = (0, 0, 0))
+  return sum(near.gap * near.gap) <= (radius + 0.25) * (radius + 0.25)
 }

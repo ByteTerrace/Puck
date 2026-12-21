@@ -1,0 +1,71 @@
+/// Light spreads one tile at a time through doors. A wall or planting bed stops it.
+module Light
+import Greenhouse
+input lamps: Lamps
+input shift: Shift
+
+const width = Greenhouse.width
+const area = Greenhouse.area
+const power = 12
+
+export state {
+  /// Remaining light in each tile. Twelve is the brightness of a lamp.
+  glow: [u8 in 0..=power; area]
+  /// Number of tiles reached on the last step of propagation.
+  pending: u32 in 0..=area = 0
+  /// Newly lit tiles, in order of arrival.
+  edge: [i32 in 0..area; area]
+}
+
+// Mark each tile at insertion so two paths of the same length cannot queue it twice.
+fn shine(own: &State, i: i32 in 0..area, level: u8 in 1..=power) {
+  if Greenhouse.solid(i = i) or own.glow[i] >= level { return }
+  own.glow[i] = level
+  let count = own.pending
+  if count < area {
+    own.edge[count] = i
+    own.pending = count + 1
+  }
+}
+
+fn spread(own: &State) {
+  let wave = stack([i32 in 0..area; area])
+  let n = own.pending
+  let levels = stack([u8 in 0..=power; area])
+  for k in 0..n {
+    wave[k] = own.edge[k]
+    levels[k] = own.glow[wave[k]]
+  }
+  own.pending = 0
+  for k in 0..n {
+    let i = wave[k]
+    let level = levels[k]
+    if level <= 1 { continue }
+    for d in 0..4 {
+      let step = if d == 0 then -1 else if d == 1 then 1 else if d == 2 then -width else width
+      let j: i32 in 0..area = i + step else { continue }
+      shine(own = &own, i = j, level = level - 1)
+    }
+  }
+}
+
+example {
+  let own = stack(State)
+  shine(own = &own, i = 5 * width + 11, level = power)
+  shine(own = &own, i = 2 * width + 11, level = power)
+  spread(own = &own)
+  own.glow[5 * width + 12] == 11
+  own.glow[2 * width + 12] == 0
+}
+
+tick {
+  if shift.age == 0 {
+    pending = 0
+    for i in 0..area { glow[i] = 0 }
+  }
+  if shift.phase != .working or shift.age % 3 != 0 { return }
+  if pending > 0 { spread(own = &state) }
+  for i in 0..6 {
+    if lamps.fuel[i] == 2 { shine(own = &state, i = Lamps.tile(i = i), level = power) }
+  }
+}

@@ -1,32 +1,60 @@
-/// A beetle patrols the east aisle, turning at either end.
+/// Six beetles patrol the aisles beside the lamps.
 module Beetle
+import Greenhouse
 import Rates
-import Boxes
+import Chance
+input shift: Shift
+random crawl
 
-export state {
-  /// Centre of the beetle.
-  pos: fixed64x2 = (2.5, 0)
-  /// Speed along the aisle in metres per second.
-  speed: fixed64 in -2..=2 = 2
-  /// Fraction of the next step earned so far.
+/// A beetle follows its own rail and reverses at each end.
+export struct Patrol {
+  /// The centre in metres at the start of this tick.
+  was: fixed64x2 in 0..=37
+  /// The centre in metres at the end of this tick.
+  pos: fixed64x2 in 0..=37
+  /// Whether the beetle moves south.
+  south: bool
+  /// The remainder after dividing metres per second across ticks.
   pace: Rates.Rate
 }
 
+export state {
+  /// One beetle per house, in row order.
+  bugs: [Patrol; 6]
+}
+
+fn start(i: u32 in 0..6, roll: u32) -> Patrol {
+  let x: fixed64 = i % 3 * 12 + 10.5
+  let y: fixed64 = fixed64(i / 3) * 10 + 1.5 + Chance.below(draw = roll, n = 9)
+  return Patrol(was = (x, y), pos = (x, y), south = (roll & 1) == 0, pace = Rates.Rate())
+}
+
+fn advance(bug: &Patrol, mid: fixed64 in 5..=16) {
+  bug.was = bug.pos
+  bug.pace = Rates.step(rate = bug.pace, per_second = if bug.south then 2 else -2, hz = 30)
+  bug.pos.y = mid + clamp(bug.pos.y - mid + bug.pace.step, -4, 4)
+  if bug.pos.y >= mid + 4 { bug.south = false }
+  if bug.pos.y <= mid - 4 { bug.south = true }
+}
+
+begin {
+  for i in 0..6 { bugs[i] = start(i = i, roll = next(crawl)) }
+}
+
 tick {
-  pace = Rates.step(rate = pace, per_second = speed, hz = 60)
-  pos.y += pace.step
-  if abs(pos.y) >= 3 { speed = -speed }
+  if shift.phase != .working { return }
+  for i in 0..6 {
+    if shift.age == 0 { bugs[i] = start(i = i, roll = next(crawl)) }
+    advance(bug = &bugs[i], mid = if i < 3 then 5.5 else 15.5)
+  }
 }
 
-example {
-  let bug = stack(State)
-  for i in 0..90 { tick(own = &bug) }
-  bug.pos.y == 3 and bug.speed == -2
-  for i in 0..180 { tick(own = &bug) }
-  bug.pos.y == -3 and bug.speed == 2
-}
-
-/// Touching the beetle sends the keeper back to the entrance.
-export fn touches(own: &State, body: Boxes.Box(2)) -> bool {
-  return Boxes.overlap(a = body, b = Boxes.around(center = own.pos, half = (0.25, 0.25)))
+/// Returns whether a beetle crosses the keeper's path this tick.
+export fn crossed(own: &State, at: fixed64x2 in 0..=37, to: fixed64x2 in 0..=37) -> bool {
+  for i in 0..6 {
+    let b = own.bugs[i]
+    if abs(at.x - b.pos.x) > 1 or abs(at.y - b.pos.y) > 1 { continue }
+    if Greenhouse.bitten(at = at, to = to, bug = b.pos, was = b.was) { return true }
+  }
+  return false
 }
