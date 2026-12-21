@@ -2,6 +2,7 @@
 /// and the current heading and capped at a length of one. Sums are whole numbers, so the neighbors' order never
 /// matters. Each answer is the old engine's FixedFlockSteering, step for step.
 module Flocks
+import Neighborhoods
 
 /// One perceived neighbor, seen from the observer.
 export struct Neighbor {
@@ -48,7 +49,7 @@ export struct Steering {
 // ---- directions, as the old engine rounds them
 
 // One raw step.
-const step: fixed64 = 0.0000152587890625
+const raw_step: fixed64 = 0.0000152587890625
 
 // Rounds `n / d` to the nearest whole number, halves to even.
 fn nearest(n: u128 in 0..=1 << 127, d: u128 in 1..) -> u128 {
@@ -120,7 +121,7 @@ every(v: fixed64x3) {
   all(v == 0) or abs(sum(d * d) - 1) < 0.00005
   all(d * v >= 0)
   let exact: fixed64x3 = unit_vector(v) * 1
-  all(abs(d - exact) <= 2 * step)
+  all(abs(d - exact) <= 2 * raw_step)
 }
 
 example {
@@ -171,7 +172,7 @@ every(v: fixed64x3, n: fixed64x3 in -1..=1, grounded: bool) {
   all(p == 0) or abs(sum(p * p) - 1) < 0.00005
   all(v == 0) or all(normal == 0) or any(p != 0) or abs(sum(direction(v = v) * normal)) > 0.999
   not grounded or p.y == 0
-  abs(sum(p * normal)) * rejection(v = v, normal = normal) <= 4 * step
+  abs(sum(p * normal)) * rejection(v = v, normal = normal) <= 4 * raw_step
 }
 
 example {
@@ -215,7 +216,7 @@ every(a: u32 in 0..64, b: u32 in 0..64, n: fixed64x3 in -1..=1, grounded: bool) 
   not grounded or w.y == 0
   let k = phase(key = min(a, b), index = max(a, b)) % 3
   let axis: fixed64x3 = if k == 0 then (1, 0, 0) else if k == 1 then (0, 1, 0) else (0, 0, 1)
-  abs(sum(w * normal)) < 0.0001 or abs(sum(w * normal)) * rejection(v = axis, normal = normal) <= 4 * step
+  abs(sum(w * normal)) < 0.0001 or abs(sum(w * normal)) * rejection(v = axis, normal = normal) <= 4 * raw_step
 }
 
 example {
@@ -383,7 +384,7 @@ every(
   let normal = direction(v = plane)
   let off_goal = abs(sum(planar(v = goal, normal = normal) * normal))
   let off_heading = abs(sum(planar(v = velocity, normal = normal) * normal))
-  abs(sum(b * normal)) <= off_goal * goal_weight + off_heading * inertia + 4 * step
+  abs(sum(b * normal)) <= off_goal * goal_weight + off_heading * inertia + 4 * raw_step
 }
 
 example {
@@ -561,6 +562,177 @@ const knots: [fixed64x3; 16] = [
   (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (1, 0, 1), (1, 0, -1), (-1, 0, 1), (-1, 0, -1),
   (2, 0, 0), (-2, 0, 0), (0, 0, 2), (0, 0, -2), (2, 0, 1), (-2, 0, -1), (1, 0, 2), (-1, 0, -2),
 ]
+
+// ---- a flock's step
+
+// One agent of `step`: senses the 16 nearest of a sample, steers, and moves. Returns `false` on a short buffer.
+fn agent(
+  i: u64,
+  agents: [Neighborhoods.Point],
+  velocities: [fixed64x3],
+  cohesion: [fixed64 in 0..=1],
+  moved: &[Neighborhoods.Point],
+  steered: &[fixed64x3],
+  tick: u64,
+  plane: fixed64x3,
+  goal: fixed64x3,
+  weights: Weights,
+  width: fixed64 in raw_step..=32768,
+  budget: u32,
+  dt: fixed64,
+  placed: [Neighborhoods.Placed],
+  cells: [Neighborhoods.Cell],
+  found: &[Neighborhoods.Near],
+  neighbors: &[Neighbor],
+) -> bool {
+  let a = agents[i] else { return false }
+  let ordinal = wrap(u64(a.index) + tick * u64(budget))
+  let work = Neighborhoods.query(
+    origin = a.position,
+    radius = width,
+    width = width,
+    excluded = a.index,
+    budget = budget,
+    ordinal = ordinal,
+    placed = placed,
+    cells = cells,
+    found = found,
+  ) else { return false }
+  for k in 0..length(found) {
+    if k >= u64(work.written) { break }
+    let near = found[k]
+    let other = agents[near.index] else { return false }
+    let v = velocities[near.index] else { return false }
+    let c = cohesion[near.index] else { return false }
+    neighbors[k] = Neighbor(index = near.index, offset = other.position - a.position, velocity = v, cohesion = c, alignment = 1)
+      else { return false }
+  }
+  let own = velocities[i] else { return false }
+  let sensed = neighbors[0..u64(work.written)] else { return false }
+  let s = evaluate(own = a.index, velocity = own, goal = goal, plane = plane, neighbors = sensed, weights = weights)
+  let travel: fixed64x3 = s.desired * dt
+  moved[i] = Neighborhoods.Point(index = a.index, position = a.position + travel) else { return false }
+  steered[i] = s.desired else { return false }
+  return true
+}
+
+// The old engine's flock stress at 64 agents on a grid on the ground, after four steps: its hash.
+example { stress(count = 64, steps = 4, together = false, grounded = true) == 0x915E71B1CC726188 }
+
+/// Steps a flock once, as the old engine's flock stress does: rebuilds the grid of `agents` in cells `width` wide, then
+/// for each agent looks at up to `budget` others in the cells about it, keeps the 16 nearest within `width`, steers
+/// with `evaluate` and moves by the steering times `dt`, into `moved` and `steered`. An agent's slot is its place in
+/// `agents`, `velocities` and `cohesion`, which gives each neighbor's weight in the centroid. `tick` turns each agent's
+/// attention. The rest are scratch, `found` and `neighbors` of 16, the others as long as `agents`. Returns `false` on a
+/// short buffer.
+export fn step(
+  agents: [Neighborhoods.Point],
+  velocities: [fixed64x3],
+  cohesion: [fixed64 in 0..=1],
+  moved: &[Neighborhoods.Point],
+  steered: &[fixed64x3],
+  tick: u64,
+  plane: fixed64x3,
+  goal: fixed64x3,
+  weights: Weights,
+  width: fixed64 in raw_step..=32768,
+  budget: u32,
+  dt: fixed64,
+  placed: &[Neighborhoods.Placed],
+  cells: &[Neighborhoods.Cell],
+  keys: &[u64],
+  ids: &[u32],
+  room: &[u64],
+  room_ids: &[u32],
+  found: &[Neighborhoods.Near],
+  neighbors: &[Neighbor],
+) -> bool {
+  let count = Neighborhoods.rebuild(
+    points = agents,
+    width = width,
+    placed = placed,
+    cells = cells,
+    keys = keys,
+    ids = ids,
+    room = room,
+    room_ids = room_ids,
+  ) else { return false }
+  let image = placed[0..length(agents)] else { return false }
+  let occupied = cells[0..u64(count)] else { return false }
+  for i in 0..length(agents) {
+    let fine = agent(
+      i = i,
+      agents = agents,
+      velocities = velocities,
+      cohesion = cohesion,
+      moved = moved,
+      steered = steered,
+      tick = tick,
+      plane = plane,
+      goal = goal,
+      weights = weights,
+      width = width,
+      budget = budget,
+      dt = dt,
+      placed = image,
+      cells = occupied,
+      found = found,
+      neighbors = neighbors,
+    )
+    if not fine { return false }
+  }
+  return true
+}
+
+// The old engine's flock stress at 256 agents on a grid, free, after one step: its hash.
+example { stress(count = 256, steps = 1, together = false, grounded = false) == 0x57414705A51E004B }
+
+// The old engine's flock stress at `count` agents on a grid 16 wide a metre apart, or all at one place: the hash of each
+// agent's place and velocity after `steps` steps, a cell and a radius of 20 m, 32 looked at, 16 kept.
+fn stress(count: u32 in 1..=256, steps: u32 in 0..=16, together: bool, grounded: bool) -> u64 {
+  let a = stack([Neighborhoods.Point; 256])
+  let b = stack([Neighborhoods.Point; 256])
+  let va = stack([fixed64x3; 256])
+  let vb = stack([fixed64x3; 256])
+  let cohesion = stack([fixed64 in 0..=1; 256])
+  let placed = stack([Neighborhoods.Placed; 256])
+  let cells = stack([Neighborhoods.Cell; 256])
+  let keys = stack([u64; 256])
+  let ids = stack([u32; 256])
+  let room = stack([u64; 256])
+  let room_ids = stack([u32; 256])
+  let found = stack([Neighborhoods.Near; 16])
+  let neighbors = stack([Neighbor; 16])
+  for i in 0..count {
+    let row = i / 16
+    let at: fixed64x3 = if together then (0, 0, 0) else (i % 16, 0, row)
+    a[i] = Neighborhoods.Point(index = i, position = at)
+    cohesion[i] = if i % 3 == 0 then 0 else 1
+  }
+  let plane: fixed64x3 = if grounded then (0, 1, 0) else (0, 0, 0)
+  let w = Weights(radius = 1, separation = 1, alignment = 1, cohesion = 1, goal = 1, inertia = 1)
+  let dt: fixed64 = 1.0 / 60
+  for t in 0..steps {
+    let from_a = t % 2 == 0
+    let fine = if from_a then step(agents = a[0..count], velocities = va[0..count], cohesion = cohesion[0..count], moved = b, steered = vb, tick = u64(t),
+        plane = plane, goal = (0, 0, 1), weights = w, width = 20, budget = 32, dt = dt, placed = placed, cells = cells,
+        keys = keys, ids = ids, room = room, room_ids = room_ids, found = found, neighbors = neighbors)
+      else step(agents = b[0..count], velocities = vb[0..count], cohesion = cohesion[0..count], moved = a, steered = va, tick = u64(t), plane = plane,
+        goal = (0, 0, 1), weights = w, width = 20, budget = 32, dt = dt, placed = placed, cells = cells, keys = keys,
+        ids = ids, room = room, room_ids = room_ids, found = found, neighbors = neighbors)
+    if not fine { return 0 }
+  }
+  var h: u64 = 0xCBF29CE484222325
+  for i in 0..count {
+    let p = if steps % 2 == 0 then a[i].position else b[i].position
+    let v = if steps % 2 == 0 then va[i] else vb[i]
+    h = mixed(h = mixed(h = h, v = p), v = v)
+  }
+  return h
+}
+
+// The old engine's flock stress at 64 agents all at one place on the ground, after four steps: its hash.
+example { stress(count = 64, steps = 4, together = true, grounded = true) == 0xA506F0D3D7EEFE7C }
 
 // ---- the oracle's cases
 
