@@ -17,6 +17,7 @@ public static class Runner {
         new("front/wide-plants", WideLaws.Planted),
         new("front/lets-corpus", LetsLaws.Corpus, Within: 300),
         new("front/lets-plants", LetsLaws.Planted, LetsLaws.Planted, Within: 180),
+        new("front/lets-chains", LetsLaws.Chained),
         new("front/ranges", RangeLaws.Promises, seed => RangeLaws.Check(seed, 40), Within: 180),
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),
         new("front/accepted", AcceptedLaws.Kept),

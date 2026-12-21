@@ -101,6 +101,8 @@ public sealed record Vouched(Expr At, Seq<(Expr A, System.Numerics.BigInteger Pl
 public sealed record Sequence(Seq<Statement> First, Expr Then) : Expr(Then.Type) { public override bool Eager => false; }
 /// <summary>Reinterprets bits between compatible representations (for example, reference or host to address, or enum to integer).</summary>
 public sealed record Retyped(Ty Type, Expr A) : Expr(Type) { public override bool Eager => A.Eager; }
+/// <summary>The words of an integer formula past 128 bits, low word first, held in a local so that it is evaluated once.</summary>
+public sealed record Limbs(Expr Of) : Expr(Ty.Limbs) { public override bool Eager => Of.Eager; }
 /// <summary>Atomic read-modify-write operation (<c>exchange</c>, <c>add</c>, or <c>swap_if</c>).</summary>
 public sealed record AtomicUpdate(Ty Type, AtomicOp Op, Expr At, Expr? Expected, Expr Operand) : Expr(Type) { public override bool Eager => false; }
 /// <summary>Computes byte address <c>From + By * Stride</c>.</summary>
