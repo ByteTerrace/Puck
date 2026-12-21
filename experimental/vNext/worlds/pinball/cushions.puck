@@ -104,6 +104,10 @@ example {
   let post = Rail(a = (-6, -9), b = (-6, -9), radius = 2)
   // The perpendicular is (3, 4) / 5. Its projection stays at 2.751 throughout.
   travel(rail = post, at = (-5.9494, -5.5992), by = (3.2, -2.4), radius = 0.75) == 1
+  // Exact tangencies at either scale still count.
+  travel(rail = post, at = (-8, -6.25), by = (4, 0), radius = 0.75) < 1
+  let pin = Rail(a = (0, 0), b = (0, 0), radius = 0.25)
+  travel(rail = pin, at = (-2, 1), by = (4, 0), radius = 0.75) < 1
 }
 
 /// Returns velocity after reflecting the inward normal component with the given restitution. The surface is at rest in

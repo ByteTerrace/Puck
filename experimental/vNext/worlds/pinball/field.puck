@@ -195,7 +195,7 @@ example {
   let short = Cushions.Rail(a = (-3, 2), b = (-2.5, 2), radius = 0.625)
   let hit = impact(ball = Ball(p = (-2.75, 0.625), v = (0, 1)), rail = short, id = arms, swing = (0, -1))
   abs(hit.v.y + 1.43) < 0.0001
-  let post = impact(ball = Ball(p = (-6, -6.25)), rail = rails[0], id = 0, swing = (0, -1))
+  let post = impact(ball = Ball(p = (-6, -6.25)), rail = rails[0], id = 0, swing = (0, 1))
   post.v == 0
 }
 
@@ -274,6 +274,37 @@ example {
   not clear.serving
   let safe = slice(ball = Ball(p = (15, 22), v = (0, -1)), left = l, right = r, remaining = 0, dt = 1)
   safe.serving
+  // The guide and the left rubber share an end. The guide wins a tie.
+  let hinge = slice(ball = Ball(p = (-9, 20.5), v = (1.5, -2.5)), left = l, right = r, remaining = 0, dt = 1)
+  hinge.v.y > 2 and hinge.v.x < -1
+  let right = slice(ball = Ball(p = (5, 16), v = (0, 4)), left = l, right = r, remaining = 0, dt = 1)
+  right.v.y < 0
+}
+
+// Two close parallel rubbers force more than five impacts. Stop at the
+// fifth one, on the right, with its outbound velocity and no advance left.
+example {
+  let l = Bat(
+    spring = Springs.Spring(),
+    rail = Cushions.Rail(a = (-1.45, 12), b = (-1.45, 18), radius = 0.625),
+    swing = (0, 0),
+  )
+  let r = Bat(
+    spring = Springs.Spring(),
+    rail = Cushions.Rail(a = (1.45, 12), b = (1.45, 18), radius = 0.625),
+    swing = (0, 0),
+  )
+  let b = slice(ball = Ball(p = (0, 15), v = (4, 0)), left = l, right = r, remaining = 0, dt = 1)
+  b.spent == 1 and b.p.x > 0 and b.p.x < 0.075 and b.v.x < 0
+}
+
+example {
+  let rubber = Cushions.Rail(a = (-5, 18), b = (0, 18), radius = 0.625)
+  let l = Bat(spring = Springs.Spring(), rail = rubber, swing = (0, 1))
+  let r = flip(before = Springs.Spring(), right = true, down = false)
+  let b = slice(ball = Ball(p = (0, 16.625), v = (0, 0.5)), left = l, right = r, remaining = 0, dt = 1)
+  b.spent == 0 and b.v.y == 0.5
+  b.p.y == 16.625 - from_raw(15)
 }
 
 /// Advances a live ball by one tick, stopping at a scoop or drain for the caller to handle.

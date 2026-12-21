@@ -406,10 +406,16 @@ pass balls: graphics(screen) {
     var pos = shown(silver.p)
     var ink: float32x3 = (0.65, 0.85, 1)
     if not shown(live) { pos = (15, 22 + 2 * float32(shown(charge)) / pull) }
-    if shown(silver.sunk) { pos = shown_now(silver.p) }
+    // Interpolate only on the same path. A scoop, save or change of ball
+    // can move the centre farther than a whole tick of free flight.
+    if shown(live) and (not shown_before(live) or length2(p = shown_now(silver.p) - shown_before(silver.p)) > 5) {
+      pos = shown_now(silver.p)
+    }
     if n == 1 {
       pos = shown(gold.p)
-      if shown(gold.sunk) { pos = shown_now(gold.p) }
+      if shown_before(bonus) == 0 or length2(p = shown_now(gold.p) - shown_before(gold.p)) > 5 {
+        pos = shown_now(gold.p)
+      }
       ink = (1, 0.53, 0.05)
       if shown(bonus) == 0 { pos = (100, 100) }
     }
@@ -436,7 +442,7 @@ const glyphs: [u32; 36] = [
   0x1c42108e, 0x0e210a4c, 0x232a6292, 0x2108421f, 0x23bac631, 0x239ace31, 0x1d18c62e, 0x3d18fa10, 0x1d18d64d,
   0x3d18fa51, 0x1f07043e, 0x3e421084, 0x2318c62e, 0x2318c544, 0x2318d6aa, 0x22a21151, 0x23151084, 0x3e11111f
 ]
-const labels: [[u8; 12]; 18] = [
+const labels: [[u8; 12]; 19] = [
   "  ECLIPSE   ",
   "   SCORE    ",
   "  00000000  ",
@@ -455,6 +461,7 @@ const labels: [[u8; 12]; 18] = [
   "   LAUNCH   ",
   "    2000    ",
   "    5000    ",
+  "  BOTH LIT  ",
 ]
 const powers: [u32; 8] = [10000000, 1000000, 100000, 10000, 1000, 100, 10, 1]
 
@@ -479,11 +486,11 @@ pass cabinet: graphics(screen) {
     if row == 7 { y = 19 ink = amber }
     if row == 8 {
       y = -13
-      label = if paired then 10 else if ready then 9 else 8
+      label = if paired then 10 else if ready then 18 else 8
       ink = amber
       scale = 0.31
     }
-    if row == 9 { y = -6 label = if paired then 11 else if ready then 16 else 9 }
+    if row == 9 { y = -6 label = if paired then 11 else 9 }
     if row == 10 { y = 1 label = if paired then 12 else 10 }
     if row == 11 { y = 5 label = if paired then 17 else 16 ink = amber }
     if row == 12 {
@@ -492,7 +499,7 @@ pass cabinet: graphics(screen) {
       if shown(manual) and shown(live) { y = 80 }
     }
     let x: float32 = if row < 7 then -31 else 34
-    var code = shown(labels[min(label, 17)][col])
+    var code = shown(labels[min(label, 18)][col])
     if (row == 2 or row == 4) and col >= 2 and col < 10 {
       let value = if row == 2 then shown(score) else shown(best)
       code = 48 + (value / powers[col - 2]) % 10
