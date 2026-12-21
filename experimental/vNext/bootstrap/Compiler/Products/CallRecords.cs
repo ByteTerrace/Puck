@@ -585,15 +585,17 @@ public static class CallRecords {
     }
     /// <summary>
     /// Runs a composed world's own <c>begin</c> and <c>tick</c> in the interpreter from genesis, as the node would: the whole arena in one memory, and each
-    /// block's environment wired as <c>Plans.wire</c> does, its tick counted from 1. Counts every call of a standard function.
+    /// block's environment wired as <c>Plans.wire</c> does, its tick counted from 1. Counts every call of a standard function. The world's
+    /// identity, for its draws, is the SHA-256 of its name.
     /// </summary>
     public static Part Ticked(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, ulong ticks) {
         const int Base = 4096;
         var plan = world.Plan;
-        var arena = Arena.Genesis(plan, d => world.Layouts[d], Digest.Of(Encoding.UTF8.GetBytes(world.World)));
+        var arena = Arena.Genesis(plan, d => world.Layouts[d]);
         var code = plan.Blocks.Where(b => b.Tick != Block.None).ToList();
         var envs = (arena.Length + 7) / 8 * 8;
-        var memory = new byte[envs + code.Sum(b => 24 + 8 * (b.Reads.Count + b.Writes.Count))];
+        var memory = new byte[envs + code.Sum(b => 40 + 8 * (b.Reads.Count + b.Writes.Count))];
+        var id = Digest.Of(Encoding.UTF8.GetBytes(world.World));
         arena.CopyTo(memory, 0);
         var standard = modules.Values.Where(m => m.Symbol?.Source.Standard == true).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
         var tally = new Tally();
@@ -628,9 +630,13 @@ public static class CallRecords {
                     if (owners.TryGetValue(l, out var f)) tally.Turned(f.Function, f.At, (ulong)n, 1);
                 },
             };
-            BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 16), (uint)b.Reads.Count);
-            BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 20), (uint)b.Writes.Count);
-            var list = at + 24;
+            var (d0, d1, d2) = Philox.Instance(id.Bytes, b.Was.Count > 0 ? b.Was[0] : b.Key);
+            BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 16), d0);
+            BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 20), d1);
+            BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 24), d2);
+            BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 32), (uint)b.Reads.Count);
+            BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(at + 36), (uint)b.Writes.Count);
+            var list = at + 40;
             foreach (var offset in b.Reads.Concat(b.Writes)) {
                 BinaryPrimitives.WriteUInt64LittleEndian(memory.AsSpan(list), (ulong)(Base + offset));
                 list += 8;

@@ -25,9 +25,12 @@ public static class Zen2 {
         Jumps = Jumps,
         Kept = 48,
         Load = (4, 5, 7),
-        // A load that covers part of a store waits 20 cycles after both. A covering store among the last eight with the same address registers
-        // and displacement forwards straight to a scalar load; otherwise the load takes the store's data 7 cycles later (8 for vectors).
-        Forward = (20, 8, 7, 8),
+        // A load that covers part of a store waits 20 cycles after both. A covering store with the same address registers and displacement
+        // forwards straight to a scalar load while at most 6 other stores came after it: the Deck (processor 3, steam-one against its tip)
+        // reloaded for nothing up to 6 stores back, and paid 6.6 to 7 cycles from 7 to 10, whatever else ran between (64 leas cost 0), for mov,
+        // a folded and or adc, mul [m] and mulx [m], through rbp or rsp. Otherwise the load takes the store's data 7 cycles later (8 for
+        // vectors).
+        Forward = (20, 7, 7, 8),
         // 12 cycles plus one a pair of quotient bits, whatever the sign, operand width or divisor: Deck measurements for 0–62 bits gave 12–43.
         Divide = (12, 2, 2),
         // The high half of mul and mulx takes any ALU for a cycle.

@@ -30,7 +30,18 @@ static class WideLaws {
 
     public static void Check() => Check(Random.Shared.Next(1_000_000), 1);
 
+    /// <summary>Fixed cases: a factor that becomes the formula's unit (seed 230959 of front/formulas, which lowering met at 257 bits).</summary>
+    static readonly (string Text, bool Accepted)[] Fixed = [
+        ("fn f(s: i128) -> bool { return s >= (s * (s * 2)) }", false),
+        ("fn f(s: i128) -> bool { return s >= s * s * 2 }", false),
+        ("fn f(s: i128 in -85070591730234615865843651857942052864..=85070591730234615865843651857942052863) -> bool { return s >= (s * (s * 2)) }", true),
+    ];
+
     public static void Check(int seed, int modules) {
+        foreach (var (text, fits) in Fixed) {
+            var made = new Session().Compile([new Source("fixed.puck", $"module F\n{text}\n")], false);
+            Assert.True(made.Succeeded == fits && (fits || made.All.All(d => d.Code == "R001")), $"fixed case: expected {(fits ? "accepted" : "refused with R001")}:\n{text}\n{string.Join('\n', made.All.Take(3))}");
+        }
         var rng = new Random(seed);
         var (accepted, past, refused, values) = (0, 0, 0, 0);
         for (var m = 0; m < modules; m++) {

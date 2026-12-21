@@ -182,8 +182,12 @@ sealed class WideSelector(MachineFunction made) {
                 return [Converted(op, Kind.I64, to, Held(from, Kind.I64, x, of)[0])];
             case Kind.Float32:
                 return Call(from == Kind.I128 ? "float32_i128" : "float32_u128", x, new Place(PlaceKind.Xmm, 0));
-            default:
+            case Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.Snorm16 or Kind.Float16 or Kind.Ptr:
                 return op == ConvertOp.Narrow ? [Held(from, to, x, of)[0]] : to.Size == 8 ? [x[0]] : [Converted(ConvertOp.Wrap, Kind.U64, to, x[0])];
+            case Kind.U128 or Kind.I128:
+                throw new UnreachableException($"`{to}` is two words, taken above");
+            default:
+                throw new UnreachableException($"`{to}` names no kind");
         }
     }
 }

@@ -241,7 +241,7 @@ public sealed partial class ChannelServer(Store store, string root, Func<ulong> 
             await (result switch {
                 PutResult.Mismatch => Text(c, 422, "Object content digest differs from the digest in the request path"),
                 PutResult.Stored => Reply(c, 201, []),
-                _ => Reply(c, 200, []),
+                PutResult.Present => Reply(c, 200, []),
             });
             return true;
         }

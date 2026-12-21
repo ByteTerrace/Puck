@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -259,7 +260,7 @@ public sealed partial class Selector {
                 Add(new Operation(Code.Packed, [], Memory(At(s.Address), s.Offset, One(s.Stored))) { PackedOp = PackedOp.Store, Kind = s.Stored.Type.Kind });
                 return true;
             case Sha256Step h:
-                Give(h.Result, Pack(Kind.U32, h.Op switch { Sha256Op.Rnds2 => PackedOp.Rnds2, Sha256Op.Msg1 => PackedOp.Msg1, _ => PackedOp.Msg2 }, 0, [.. h.Words.Select(One)]));
+                Give(h.Result, Pack(Kind.U32, h.Op switch { Sha256Op.Rnds2 => PackedOp.Rnds2, Sha256Op.Msg1 => PackedOp.Msg1, Sha256Op.Msg2 => PackedOp.Msg2 }, 0, [.. h.Words.Select(One)]));
                 return true;
             case CpuId c:
                 Give(c.Result, Pack(Kind.U32, PackedOp.CpuId, 0, One(c.Leaf), One(c.Subleaf)));
@@ -316,10 +317,19 @@ public sealed partial class Emitter {
                 break;
             case PackedOp.Shuffle: a.ShuffleWords(to, Read(u[0], X14), o.Number); break;
             case PackedOp.ShiftLeft or PackedOp.ShiftRight: a.ShiftWords(to, Read(u[0], X14), o.Number, o.PackedOp == PackedOp.ShiftLeft); break;
+            case PackedOp.Add: Whole(0xD4); break;
+            case PackedOp.And: Whole(0xDB); break;
+            case PackedOp.Or: Whole(0xEB); break;
+            case PackedOp.Xor: Whole(0xEF); break;
+            // `vpmuludq` multiplies the low halves: selection packs a product of words only where both are proved below 2^32 (IsHalves).
+            case PackedOp.Mul: Whole(0xF4); break;
+            case PackedOp.Constant or PackedOp.Sub or PackedOp.Min or PackedOp.Max or PackedOp.Not or PackedOp.SwapBytes or PackedOp.Insert or PackedOp.Align or PackedOp.Halves
+                or PackedOp.Select or PackedOp.Rnds2 or PackedOp.Msg1 or PackedOp.Msg2 or PackedOp.CpuId or PackedOp.CpuLane or PackedOp.Store or PackedOp.Lane:
+                throw new UnreachableException($"`{o.PackedOp}` has no `u64x4` form here");
             default:
-                a.Whole(o.PackedOp switch { PackedOp.Add => 0xD4, PackedOp.And => 0xDB, PackedOp.Or => 0xEB, PackedOp.Xor => 0xEF, _ => 0xF4 }, to, Read(u[0], X14), Read(u[1], X15));
-                break;
+                throw new UnreachableException($"`{o.PackedOp}` names no packed operation");
         }
+        void Whole(int opcode) => a.Whole(opcode, to, Read(u[0], X14), Read(u[1], X15));
         Write(o.Defines[0], to);
     }
 
@@ -412,9 +422,14 @@ public sealed partial class Emitter {
                 a.Bind(done);
                 break;
             }
-            default:
+            case PackedOp.Add or PackedOp.Sub or PackedOp.Mul or PackedOp.And or PackedOp.Or or PackedOp.Xor or PackedOp.Min or PackedOp.Max or PackedOp.ShiftLeft
+                or PackedOp.ShiftRight or PackedOp.Not or PackedOp.SwapBytes or PackedOp.Insert or PackedOp.Msg1 or PackedOp.Msg2 or PackedOp.Align or PackedOp.Halves:
                 to = InPlace(o, to);
                 break;
+            case PackedOp.Store or PackedOp.Lane or PackedOp.CpuLane:
+                throw new UnreachableException($"`{o.PackedOp}` is emitted above");
+            default:
+                throw new UnreachableException($"`{o.PackedOp}` names no packed operation");
         }
         Write(o.Defines[0], to);
     }
@@ -451,11 +466,16 @@ public sealed partial class Emitter {
             case PackedOp.Msg2: a.Sha256(0xCD, to, Read(y, X15)); break;
             case PackedOp.Align: a.Align(to, Read(y, X15), o.Number); break;
             case PackedOp.Halves: a.Halves(to, Read(y, X15), o.Number); break;
+            case PackedOp.Add: a.Packed(0xFE, to, Read(y, X15)); break;
+            case PackedOp.Sub: a.Packed(0xFA, to, Read(y, X15)); break;
+            case PackedOp.Mul: a.Packed(0x3840, to, Read(y, X15)); break;
+            case PackedOp.And: a.Packed(0xDB, to, Read(y, X15)); break;
+            case PackedOp.Or: a.Packed(0xEB, to, Read(y, X15)); break;
+            case PackedOp.Xor: a.Packed(0xEF, to, Read(y, X15)); break;
+            case PackedOp.Min: a.Packed(0x383B, to, Read(y, X15)); break;
+            case PackedOp.Max: a.Packed(0x383F, to, Read(y, X15)); break;
             default:
-                a.Packed(o.PackedOp switch {
-                    PackedOp.Add => 0xFE, PackedOp.Sub => 0xFA, PackedOp.Mul => 0x3840, PackedOp.And => 0xDB, PackedOp.Or => 0xEB, PackedOp.Xor => 0xEF, PackedOp.Min => 0x383B, _ => 0x383F,
-                }, to, Read(y, X15));
-                break;
+                throw new UnreachableException($"`{o.PackedOp}` is not emitted in place");
         }
         return to;
     }

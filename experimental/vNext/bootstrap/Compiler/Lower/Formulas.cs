@@ -223,6 +223,10 @@ public sealed partial class Lowering {
                     var each = bits > 128 ? Size(bits) / 64 : 1;
                     return [.. Enumerable.Range(0, lanes).Select(i => Number.Of(words[(each * i)..(each * i + each)]))];
                 }
+                case Form.Add or Form.Sub or Form.Min or Form.Max:
+                    break;
+                default:
+                    throw new UnreachableException($"`{f.Op}` names no form");
             }
             // Only the final add or subtract may saturate to i128. Overflow still selects the same endpoint after the shift.
             var overflow = finalAdd && bits > 128 && f.Op is Form.Add or Form.Sub
@@ -301,13 +305,13 @@ public sealed partial class Lowering {
                 return Test(c.Op, Pair(x), Pair(y));
             }
             // Rewrite `a` vs `b * 2^s` as an arithmetic shift of `a` to keep the comparison within 64 bits.
-            var (one, many, op) = x.Count(unit).IsOne ? (x, y, c.Op) : (y, x, c.Op switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, var same => same });
+            var (one, many, op) = x.Count(unit).IsOne ? (x, y, c.Op) : (y, x, c.Op.Mirrored);
             if (bits > 64 && op is not (Cmp.Eq or Cmp.Ne) && one.Count(unit).IsOne && many.Count(unit) is { IsPowerOfTwo: true } count && count.GetBitLength() is > 1 and < 64
                 && one.Bits <= 64 && many.Bits <= 64 && one.Bounds.Within(Range.Of(I64)) && many.Bounds.Within(Range.Of(I64)) && (op is Cmp.Lt or Cmp.Ge || one.Bounds.Low > long.MinValue)) {
                 var (first, second) = (Resize(Numerators(x)[0], 64).Low, Resize(Numerators(y)[0], 64).Low);  // Evaluate in source order.
                 var (a, b) = ReferenceEquals(one, x) ? (first, second) : (second, first);
                 // `a > b * 2^s` is equivalent to `a - 1 >= b * 2^s`, and likewise for `<=`.
-                return Test(op switch { Cmp.Gt => Cmp.Ge, Cmp.Le => Cmp.Lt, _ => op }, Op(Arith.Shr, op is Cmp.Gt or Cmp.Le ? Op(Arith.Sub, a, 1) : a, (int)count.GetBitLength() - 1), b);
+                return Test(op switch { Cmp.Gt => Cmp.Ge, Cmp.Le => Cmp.Lt, Cmp.Lt or Cmp.Ge => op, Cmp.Eq or Cmp.Ne => throw new UnreachableException("an equality is not shifted") }, Op(Arith.Shr, op is Cmp.Gt or Cmp.Le ? Op(Arith.Sub, a, 1) : a, (int)count.GetBitLength() - 1), b);
             }
             Number Of(Formula f) => Scale(Numerators(f)[0], f.Count(unit), bits);
             return CompareNumbers(c.Op, Of(x), Of(y));

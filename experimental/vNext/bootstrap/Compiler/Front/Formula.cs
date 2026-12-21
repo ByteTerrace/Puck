@@ -81,7 +81,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
     public int Lanes => Op switch {
         Form.Number => 1, Form.Read => Leaf!.Type.Pir!.Lanes,
         Form.Vector => Parts.Sum(p => p.Lanes),
-        _ => Parts.Max(p => p.Lanes),
+        Form.Add or Form.Sub or Form.Product or Form.Neg or Form.Abs or Form.Min or Form.Max or Form.If => Parts.Max(p => p.Lanes),
     };
 
     Range Lane(int lane) {
@@ -148,7 +148,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
     Place? Name => Op switch {
         Form.Read => Reads(this),
         Form.Number or Form.Vector => null,
-        _ => Parts.Where(p => p.Op != Form.Number).Select(p => p.Name).Distinct().ToArray() is [{ } name] ? name : null,
+        Form.Add or Form.Sub or Form.Product or Form.Neg or Form.Abs or Form.Min or Form.Max or Form.If => Parts.Where(p => p.Op != Form.Number).Select(p => p.Name).Distinct().ToArray() is [{ } name] ? name : null,
     };
     Range Reach => Op == Form.Read ? Bounds : Parts.Where(p => p.Op != Form.Number).Aggregate(Range.Nothing, (all, p) => all.Join(p.Reach));
 
@@ -221,7 +221,7 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
     internal bool SameValue(Formula other) => Op == other.Op && Unit == other.Unit && Bounds == other.Bounds && Op switch {
         Form.Read => Reads(this) is { } name && name == Reads(other),
         Form.If => false,
-        _ => Parts.Length == other.Parts.Length && Parts.Zip(other.Parts).All(pair => pair.First.SameValue(pair.Second)),
+        Form.Number or Form.Add or Form.Sub or Form.Product or Form.Neg or Form.Abs or Form.Min or Form.Max or Form.Vector => Parts.Length == other.Parts.Length && Parts.Zip(other.Parts).All(pair => pair.First.SameValue(pair.Second)),
     };
 
     public static Formula Binary(Arith op, Formula a, Formula b) {
@@ -465,7 +465,7 @@ public sealed partial class Checker {
 
     void NarrowExact(Cmp op, Expr a, Expr b) {
         LearnSide(a, b, op);
-        LearnSide(b, a, op switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => op });
+        LearnSide(b, a, op.Mirrored);
         void LearnSide(Expr name, Expr other, Cmp relation) {
             var whole = name.Exact?.WholeLeaf;
             name = whole ?? name;
@@ -486,6 +486,8 @@ public sealed partial class Checker {
                 case Cmp.Ge: Refine(name, new(ceil, Range.Any.High)); break;
                 case Cmp.Eq: Refine(name, new(ceil, floor, f.Bounds.ExcludesZero)); break;
                 case Cmp.Ne when l == h && floor == ceil: Exclude(name, Range.Exactly(floor)); break;
+                case Cmp.Ne: break;
+                default: throw new UnreachableException($"`{relation}` names no comparison");
             }
         }
     }

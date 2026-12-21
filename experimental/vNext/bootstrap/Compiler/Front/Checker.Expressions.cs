@@ -884,6 +884,11 @@ public sealed partial class Checker {
                     Help = $"Use a constant upper bound here, and branch on `{v.Name}` in `begin` or `tick`.",
                 },
                     Stand(span, v.Type is Ty.Plain { IsWhole: true } ? $"{v.Type.Domain.High}" : Zero(v.Type)));
+            // Every other place is refused below.
+            case Where.Constant or Where.Tick or Where.Migrate or Where.Function or Where.Shader:
+                break;
+            default:
+                throw new UnreachableException($"`{where}` names no place");
         }
         return Bad("N009", span, new($"Cannot access {(v.Kind == VariableKind.State ? "state field" : "input")} `{v.Name}` here") {
             Note = $"Read {(v.Kind == VariableKind.Number ? "number inputs" : what)} directly in `begin` or `tick`.",
@@ -1396,7 +1401,10 @@ public sealed partial class Checker {
         return t.IsFixed ? LongNumber(a) ?? Exact(neg, Formula.Of(a).Unary(false), inner.Span, a.Type) : neg;
     }
 
-    static Kind Unsigned(Kind k) => k switch { Kind.I8 => Kind.U8, Kind.I16 => Kind.U16, Kind.I32 => Kind.U32, Kind.I64 => Kind.U64, _ => k };
+    static Kind Unsigned(Kind k) => k switch {
+        Kind.I8 => Kind.U8, Kind.I16 => Kind.U16, Kind.I32 => Kind.U32, Kind.I64 => Kind.U64,
+        Kind.Bool or Kind.U8 or Kind.U16 or Kind.U32 or Kind.U64 or Kind.U128 or Kind.I128 or Kind.Fixed64 or Kind.Fixed32 or Kind.Unit64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.Ptr => k,
+    };
 
     /// <summary>Creates a flag-set constant literal from its bit pattern.</summary>
     static Literal Bits(Ty.Enum type, UInt128 bits) => new(type, new[] { bits }) { Range = Range.Exactly(Literals.Value(type.Whole, bits)) };
@@ -1548,7 +1556,7 @@ public sealed partial class Checker {
             }
             if (l.Kind == SyntaxKind.Text && r.Kind != SyntaxKind.Text) {
                 (l, r) = (r, l);  // Text takes its length from what stands on the other side.
-                cmp = cmp switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => cmp };
+                cmp = cmp.Mirrored;
             }
             // Compare optional values, including comparisons against `none`, directly.
             if (where != Where.Shader) {
@@ -1699,9 +1707,22 @@ public sealed partial class Checker {
     /// <summary>The sum, difference or product on a comparison's spine that is being bound, if one is.</summary>
     Span? widening;
 
+    /// <summary>Marks a comparison's operands as its spine, true for use in a condition.</summary>
+    bool Spined(Syntax l, Syntax r) {
+        if (where != Where.Shader) {
+            Spine(l);
+            Spine(r);
+        }
+        return true;
+    }
+
     void Spine(Syntax s) {
         if (s.Kind == SyntaxKind.Group && s.Nodes.Count == 1) {
             Spine(s.Nodes[0]);
+        } else if (s.Kind == SyntaxKind.Invoke && CalleeOf(s) == Called.Sum && ArgumentsOf(s) is [var only]) {
+            // The sum of one lane is that lane, so a version of one lane widens as a single number does; lanes past one stay refused.
+            spine.Add(s.Span);
+            Spine(only.Value);
         } else if (s.Kind == SyntaxKind.Binary && s.Nodes.Count >= 2 && s.Operator is { } op && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul
             && !(s.Has("and") || s.Has("or")) && !Doubled(s)) {
             spine.Add(s.Span);
@@ -1724,7 +1745,8 @@ public sealed partial class Checker {
             return null;
         }
         var plan = Formula.Binary(op, Formula.Of(a), Formula.Of(b));
-        if (plan.EndBits(new Step(1, 1)) > Formula.MostBits) {
+        // Bounds count steps of the plan's unit (a factor such as 2 is its unit), so the bits are counted in whole numbers.
+        if (plan.EndBits(plan.To(1)) > Formula.MostBits) {
             return Bad("R001", all, new($"Cannot fit the exact range of this calculation in {Formula.MostBits} bits") {
                 Note = $"Inferred range is `{plan.Bounds.Low}..={plan.Bounds.High}`.",
                 Help = "Narrow the operands or split the comparison into smaller ones.",
@@ -1762,11 +1784,12 @@ public sealed partial class Checker {
             && (PastWide(a) || PastWide(b) || a.Type != b.Type && Meeting(a, b) is null)) {
             // Past 128 bits, or of two types that no 128-bit type holds together: the two compare as formulas of whole steps.
             var (p, q) = (Formula.Of(a), Formula.Of(b));
-            if (Formula.Width(p.Bounds) > Formula.MostBits || Formula.Width(q.Bounds) > Formula.MostBits) {
+            var step = p.With(q);
+            if (Formula.Width(p.At(step)) > Formula.MostBits || Formula.Width(q.At(step)) > Formula.MostBits) {
                 return Bad("R001", s.Span, new($"Cannot compare values whose combined range exceeds {Formula.MostBits} bits"), Stand(s.Span, "false"));
             }
             if (a is Literal && b is Literal) {
-                return CompareNumbers(p.Bounds.Low, q.Bounds.Low);
+                return CompareNumbers(p.At(step).Low, q.At(step).Low);
             }
             // Lowering compares formulas where one side has one: give two stored values theirs, around the value itself.
             if (a.Exact is null && b.Exact is null) {
@@ -1850,7 +1873,7 @@ public sealed partial class Checker {
         return new Comparison(cmp, a, b);
 
         Expr CompareNumbers(BigInteger p, BigInteger q) =>
-            Constant(Ty.Bool, cmp switch { Cmp.Eq => p == q, Cmp.Ne => p != q, Cmp.Lt => p < q, Cmp.Le => p <= q, Cmp.Gt => p > q, _ => p >= q } ? 1 : 0);
+            Constant(Ty.Bool, cmp switch { Cmp.Eq => p == q, Cmp.Ne => p != q, Cmp.Lt => p < q, Cmp.Le => p <= q, Cmp.Gt => p > q, Cmp.Ge => p >= q } ? 1 : 0);
     }
 
     static string Wrap(Syntax s) => s.Kind is SyntaxKind.Binary or SyntaxKind.Unary or SyntaxKind.Conditional ? $"({s.Text})" : s.Text;
@@ -1887,7 +1910,7 @@ public sealed partial class Checker {
 
     static bool Narrower(Ty a, Ty b) {
         static int Rank(Ty t) => t.Pir is not { } p ? 0 : p.Kind switch {
-            Kind.Bool => 1, Kind.U8 => 2, Kind.I8 => 3, Kind.U16 => 4, Kind.I16 => 5, Kind.U32 => 6, Kind.I32 => 7, Kind.U64 => 8, Kind.I64 => 9, Kind.U128 => 10, Kind.I128 => 11, Kind.Fixed32 => 12, Kind.Unit64 => 13, Kind.Fixed64 => 14, Kind.Float32 => 15, _ => 16,
+            Kind.Bool => 1, Kind.U8 => 2, Kind.I8 => 3, Kind.U16 => 4, Kind.I16 => 5, Kind.U32 => 6, Kind.I32 => 7, Kind.U64 => 8, Kind.I64 => 9, Kind.U128 => 10, Kind.I128 => 11, Kind.Fixed32 => 12, Kind.Unit64 => 13, Kind.Fixed64 => 14, Kind.Float32 => 15, Kind.Snorm16 or Kind.Float16 or Kind.Ptr => 16,
         };
         return Rank(a) < Rank(b);
     }
@@ -2135,7 +2158,7 @@ public sealed partial class Checker {
         var range = exact.Within(full) ? exact : mode == Mode.Sat ? exact.Saturate(full) : full;
         if (a is Literal x && b is Literal y) {
             var it = Range.IntOf(t);
-            var form = mode switch { Mode.Wrap => ".wrap", Mode.Sat => ".sat", _ => "" };
+            var form = mode switch { Mode.Proved => "", Mode.Wrap => ".wrap", Mode.Sat => ".sat" };
             var values = Enumerable.Range(0, type.Type.Lanes).Select(i => {
                 var (p, q) = (Literals.Value(t, x.Lanes[x.Lanes.Count == 1 ? 0 : i]), Literals.Value(t, y.Lanes[y.Lanes.Count == 1 ? 0 : i]));
                 return op switch {
@@ -2281,7 +2304,7 @@ public sealed partial class Checker {
         }
 
         void Compared(Cmp op, Expr x, Expr y) {
-            op = truth ? op : op switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
+            op = truth ? op : op.Inverse;
             if (x.Type.Pir!.IsFixed || y.Type.Pir!.IsFixed) {
                 NarrowExact(op, x, y);
                 return;
@@ -2300,7 +2323,8 @@ public sealed partial class Checker {
                 case Cmp.Gt: Refine(x, new(b.Low + 1, high)); Refine(y, new(low, a.High - 1)); break;
                 case Cmp.Ge: Refine(x, new(b.Low, high)); Refine(y, new(low, a.High)); break;
                 case Cmp.Eq: Refine(x, b); Refine(y, a); break;
-                default: Exclude(x, b); Exclude(y, a); break;
+                case Cmp.Ne: Exclude(x, b); Exclude(y, a); break;
+                default: throw new UnreachableException($"`{op}` names no comparison");
             }
         }
     }

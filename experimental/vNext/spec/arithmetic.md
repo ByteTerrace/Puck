@@ -94,6 +94,7 @@ scalar operands. Comparisons take scalars, or vectors inside
 | fixed point → integer `T`, `round` / `floor` | `RNE(raw / S)` / `floor(raw / S)`. The context supplies `T` (default `i64`). Prove the result fits (`R007` in source, `FIX06` in the evaluator) or round to `i64` before `wrap` or `narrow`. |
 | `snorm16` `v` → `fixed64` or `fixed32` | `RNE(v × 2^16 / 32767)` with `-32768` read as `-32767` (Vulkan SNORM `max(v / 32767, -1)`, so ±32767 is ±1) |
 | decimal literal `d` (`-?[0-9]+(\.[0-9]+)?`) → fixed point | `RNE(d × S)` on the exact decimal; out of range is refused (`FIX03`) |
+| `fixed64` → decimal text ([`Texts.put_fixed`](../src/std/texts.puck)) | the fewest fractional digits, at most 5, whose decimal reads back by the row above, and the nearest of them, ties to even: 2^-16 prints `0.00002`. [`Texts.fixed`](../src/std/texts.puck) reads up to 9 fractional digits by that row |
 | fixed point, integer or `snorm16` → `float32` | nearest `float32` to `value` (`max(v / 32767, -1)` for `snorm16`); non-`sim` only, never hashed |
 
 ### Turns
@@ -161,31 +162,51 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 | widening (`convert T`) | exact sign-extension (signed) or zero-extension (unsigned, including unsigned to wider signed) |
 | narrowing (`wrap T`, `narrow T`) | `wrap T` keeps the low `w` bits (also emitted when a plain cast is proved in `T`'s range, `FIX06`); `narrow T` clamps to `[MIN, MAX]` (`sat(T(x))` in source) |
 
-## 4. Streams
+## 4. Random draws
 
-A `stream` (`spec/layout.md` §2) is a 16-byte PCG32-XSH-RR generator: `u64 state` then `u64 inc` (`inc` odd). With
-`u64` arithmetic modulo 2^64 and `M = 6364136223846793005`:
-
-```
-old   = state;  state = old × M + inc
-x     = u32(((old >> 18) ^ old) >> 27)    -- keep the low 32 bits
-r     = u32(old >> 59)
-next  = (x >> r) | (x << ((32 - r) & 31))    -- rotate on u32
-```
-
-Seed each stream at genesis or when migration adds it. Use the [field path](layout.md#5-field-identity-and-lineage) in
-`d = SHA-256(tag("puck.stream.v1") ‖ world[32] ‖ str(instance key) ‖ str(field path))`, `initstate = u64le(d[0..8])`,
-`initseq = u64le(d[8..16])`:
+A [random source](lang.md#random-draws) keeps no state. Each draw is one word of Philox4x32-10
+([Salmon et al., SC11](https://www.thesalmons.org/john/random123/papers/random123sc11.pdf)), which maps a counter
+`c = (c0, c1, c2, c3)` and a key `k = (k0, k1)`, all `u32`, to four `u32` words. With `M0 = 0xD2511F53`,
+`M1 = 0xCD9E8D57`, `W0 = 0x9E3779B9` and `W1 = 0xBB67AE85`, ten rounds run in order. The first uses `k`; each later
+round first adds `(W0, W1)` to `k` modulo 2^32. `hi` and `lo` are the high and low 32 bits of a `u64` product:
 
 ```
-inc   = (initseq << 1) | 1
-state = ((0 × M + inc) + initstate) × M + inc
+p0 = M0 × c0;  p1 = M1 × c2
+c  = (hi(p1) ^ c1 ^ k0,  lo(p1),  hi(p0) ^ c3 ^ k1,  lo(p0))
 ```
+
+A draw at index `j` takes word `j & 3` of the block that `c` and `k` give. `dN` and `eN` are the little-endian `u32`
+words `N` of `d` and `e`:
+
+```
+d = SHA-256(tag("puck.draw.v1") ‖ world[32] ‖ str(instance))     -- the node, once per plan and world
+e = SHA-256(tag("puck.source.v1") ‖ str(source) ‖ str(block))    -- the compiler
+k = (d0 ^ e0, d1 ^ e1),  s = d2 ^ e2
+each tick:  c = (j >> 2, low32(tick), high32(tick), s)      for j in u32
+timeless:   c = (low32(j >> 2), high32(j >> 2), 0, s)       for j in u64
+```
+
+`world` is the [WorldId](input.md#1-identities). `instance` is the module instance's first
+`was` key in the [plan](plan.md#the-sim-section-in-order), else its key. `source` is the source's first `from` name,
+else its name. `block` is `begin` or `tick`, and empty for a timeless source. `tick` is the TickEnv's tick
+([ABI](abi.md#entry-points)). In examples, `world` is `SHA-256("example")` and `instance` is the module's name.
+
+`next(src)` takes `j` from a `u32` count of the run's earlier `next(src)`; drawing at count 2^32 − 1 faults.
 
 ## Reference results
 
-With `initstate = 42` and `initseq = 54`, the first six PCG32 draws in hexadecimal are
-`a15c02b7 7b47f409 ba1d3330 83d2f293 bfa4784b cbed606e`. For a world of 32 bytes of `0x11`,
-instance `shape` and field path `rng`, seeding gives `state = 0xedfd089d80fcad56` and `inc = 0x848ccab21ab300f3`.
+Philox4x32-10, counter and key to the four words, from Random123's
+[known answers](https://github.com/DEShawResearch/random123/blob/main/tests/kat_vectors):
+
+```
+00000000 00000000 00000000 00000000, 00000000 00000000 → 6627e8d5 e169c58d bc57ac4c 9b00dbd8
+ffffffff ffffffff ffffffff ffffffff, ffffffff ffffffff → 408f276d 41c83b0e a20bc7c6 6d5451fd
+243f6a88 85a308d3 13198a2e 03707344, a4093822 299f31d0 → d16cfe09 94fdcceb 5001e420 24126ea1
+```
+
+For a world of 32 bytes of `0x11` and instance `shape`, `d0 d1 d2` are `475f1903 80fddb0c 2427c72d`. Source `die`
+gives `e0 e1 e2 = dd57bf77 c5f45be9 bb44c9d5` in `tick`. Its draws 0 to 3 are `0657f672 c07dd2b7 1ee94854 9e45f680`
+at tick 1 and `720c94ed 261b9d57 6eb25bfe 91d71ea1` at tick 2, and `0f1a7977 d37b5172 d356fffa 6e9d6a72` in `begin`
+at tick 1. A timeless `die` gives `6ffb38ad 03fc9dd3 19dca96e 78b638f8`.
 
 The [fixed-point tables](vectors/README.md) give arithmetic, conversion and refusal examples.

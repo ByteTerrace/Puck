@@ -138,7 +138,7 @@ public readonly record struct Spot(byte Kind, int Number, Mem Memory, ulong Cons
     public static Spot Of(Xmm r) => new(1, (int)r, default, 0);
     public static Spot At(Mem m) => new(2, 0, m, 0);
     /// <summary>Returns the <see cref="Spot"/> for ABI location <paramref name="p"/> (incoming parameter/result or outgoing call argument/result).</summary>
-    public static Spot Of(Place p, bool incoming) => p.Kind switch { PlaceKind.Gpr => Of((Gpr)p.Number), PlaceKind.Xmm => Of((Xmm)p.Number), _ => At(Frame.Argument(p.Number, incoming)) };
+    public static Spot Of(Place p, bool incoming) => p.Kind switch { PlaceKind.Gpr => Of((Gpr)p.Number), PlaceKind.Xmm => Of((Xmm)p.Number), PlaceKind.Stack => At(Frame.Argument(p.Number, incoming)) };
     public static Spot Const(ulong v) => new(3, 0, default, v);
     /// <summary>16-byte memory slot accessed with XMM moves.</summary>
     public static Spot AllOf(Mem m) => new(4, 0, m, 0);
@@ -926,7 +926,10 @@ public sealed partial class Emitter {
             Code.Xcr0 => new(Clobbered: Demand.Of(Gpr.Rax, Gpr.Rcx, Gpr.Rdx)),
             // A rotate by a variable count takes it in cl.
             Code.Arith when o.Arith is Arith.Rotl or Arith.Rotr && !Selector.Wide(o.Kind) && !o.Uses[1].IsConstant => new(Clobbered: rdx | Demand.Bit(Gpr.Rcx)),
-            _ => new(Clobbered: rdx),
+            Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call or Code.Arith or Code.Unary or Code.Compare
+                or Code.Select or Code.Convert or Code.Load or Code.Store or Code.Update or Code.Atomic or Code.Address or Code.AddressOf or Code.Buffer or Code.Divide
+                or Code.MultiplyWide or Code.MultiplyCarryless or Code.Checksum or Code.Deposit or Code.Extract or Code.Carry or Code.Packed or Code.Fault or Code.Accumulate
+                => new(Clobbered: rdx),
         };
     }
 
@@ -1366,8 +1369,15 @@ public sealed partial class Emitter {
             => throw new UnreachableException($"`{op}` has no two-operand ALU instruction"),
     };
 
+    /// <summary>
+    /// Whether a word result keeps only its low bits under <paramref name="mode"/>: a wrapped one does, a proved one fits its type and a
+    /// saturated one is clamped where it is made (<c>Saturate</c>).
+    /// </summary>
+    static bool Wraps(Mode mode) => mode switch { Mode.Wrap => true, Mode.Proved or Mode.Sat => false };
+
     void IntegerArith(Operation o) {
         var (x, y, k) = (o.Uses[0], o.Uses[1], o.Kind);
+        var wraps = Wraps(o.Mode);
         if (o.Mode == Mode.Sat && o.Arith is Arith.Add or Arith.Sub or Arith.Mul) {
             Saturate(o);
             return;
@@ -1470,7 +1480,7 @@ public sealed partial class Emitter {
                     throw new UnreachableException($"`{o.Arith}` reached the end of integer arithmetic");
             }
         }
-        if (wide && o.Mode == Mode.Wrap) {
+        if (wide && wraps) {
             Normalize(d, k);
         }
         Write(o.Defines[0], d);
@@ -1508,7 +1518,7 @@ public sealed partial class Emitter {
         } else {
             a.Multiply(d, from, (int)(long)c, wide);
         }
-        if (wide && o.Mode == Mode.Wrap) {
+        if (wide && Wraps(o.Mode)) {
             Normalize(d, o.Kind);
         }
         return true;
@@ -2272,7 +2282,7 @@ public sealed partial class Emitter {
                 break;
             }
             case ConvertOp.Round:
-            case ConvertOp.Convert when from == Kind.Unit64: {
+            case ConvertOp.Convert: {  // from unit64: every other source is taken above
                 var bits = o.ConvertOp == ConvertOp.Round ? Fixed.Bits(from) : 46;
                 Into(Rax, x);
                 if (o.Fits == Operation.FixedFit.Result) {
@@ -2306,7 +2316,7 @@ public sealed partial class Emitter {
                 Into(d, x);
                 Limit(d, -int.MaxValue, int.MaxValue, true);
                 break;
-            default: {
+            case ConvertOp.Narrow: {
                 var (low, high) = Limits(to);
                 Into(d, x);
                 if (!Selector.Signed(from)) {
@@ -2319,6 +2329,8 @@ public sealed partial class Emitter {
                 }
                 break;
             }
+            default:
+                throw new UnreachableException($"`{o.ConvertOp}` from `{from}` to `{to}` has no arm");
         }
         Write(o.Defines[0], d);
     }
@@ -2368,7 +2380,7 @@ public sealed partial class Emitter {
     static Cc Condition(Cmp c, bool signed) => c switch {
         Cmp.Eq => Cc.Equal, Cmp.Ne => Cc.NotEqual,
         Cmp.Lt => signed ? Cc.Less : Cc.Below, Cmp.Le => signed ? Cc.LessEqual : Cc.BelowEqual,
-        Cmp.Gt => signed ? Cc.Greater : Cc.Above, _ => signed ? Cc.GreaterEqual : Cc.AboveEqual,
+        Cmp.Gt => signed ? Cc.Greater : Cc.Above, Cmp.Ge => signed ? Cc.GreaterEqual : Cc.AboveEqual,
     };
 
     static Cc Not(Cc c) => (Cc)((int)c ^ 1);
@@ -2406,7 +2418,7 @@ public sealed partial class Emitter {
             a.Arith(Alu.Cmp, Slot(HomeOf(x).Number), (int)(long)y.Constant, size);
         } else if (y is { IsConstant: true, Constant: 0 } && (o.Cmp is Cmp.Eq or Cmp.Ne || Selector.Signed(k) && o.Cmp is Cmp.Lt or Cmp.Ge)) {
             a.SignOf(Read(x, Rax), size == 8);
-            return o.Cmp switch { Cmp.Lt => Cc.Sign, Cmp.Ge => Cc.NoSign, _ => Condition(o.Cmp, true) };
+            return o.Cmp switch { Cmp.Lt => Cc.Sign, Cmp.Ge => Cc.NoSign, Cmp.Eq or Cmp.Ne => Condition(o.Cmp, true), Cmp.Le or Cmp.Gt => throw new UnreachableException($"`{o.Cmp}` does not test the sign") };
         } else {
             With(Alu.Cmp, Read(x, Rax), y, wide: size == 8);
         }
@@ -2445,7 +2457,7 @@ public sealed partial class Emitter {
         } else {
             a.Compare(x, y);
         }
-        return o.Cmp switch { Cmp.Eq => Cc.Equal, Cmp.Ne => Cc.NotEqual, Cmp.Lt or Cmp.Gt => Cc.Above, _ => Cc.AboveEqual };
+        return o.Cmp switch { Cmp.Eq => Cc.Equal, Cmp.Ne => Cc.NotEqual, Cmp.Lt or Cmp.Gt => Cc.Above, Cmp.Le or Cmp.Ge => Cc.AboveEqual };
     }
 
     void FloatCompare(Operation o) {

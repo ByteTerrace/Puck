@@ -39,9 +39,16 @@ public sealed partial class Checker {
         var type = LanesOf(of) is > 1 and <= 4 and var lanes ? new Ty.Plain(PType.Vec(Kind.Fixed64, lanes)) : Ty.Fixed64;
         if (LanesOf(of) == 1) {
             var bare = Numbers(of);
-            var value = InConstant(() => Bind(of, bare switch { Bare.Whole => Ty.I64, Bare.Fraction => Ty.Fixed64, _ => null }));
+            var value = InConstant(() => Bind(of, bare switch { Bare.Whole => Ty.I64, Bare.Fraction => Ty.Fixed64, Bare.Typed => null }));
             if (value.Type.IsUnknown || value is Literal { Type: var kind } && kind == Ty.Bool && of.Kind is SyntaxKind.Name or SyntaxKind.Select) return value;
             type = value.Type;
+        }
+        // Text is a view of its bytes, which no constant holds (T015), so naming its type would only lead there.
+        if (type.HoldsView) {
+            return Bad("T015", of.Span, new($"Constant `{name}` cannot hold text") {
+                Note = "A constant holds no address or view, and text is a view of its bytes.",
+                Help = $"Return it from a function, or in a function write `let {name} = {of.Text}`.",
+            }, new Edit(s.Span, $"fn {name}() -> {type} {{ return {of.Text} }}"));
         }
         return Bad("S001", s.Token(TokenKind.Assign)!.Value.Span, new("Expected `:`, found `=`") {
             Note = "Only a number without a type, `true` or `false` can stand here without one.",

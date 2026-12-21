@@ -14,8 +14,8 @@ public static class Literals {
         Kind.Fixed32 => Formats.Fixed.Shortest(Kind.Fixed32, (int)bits),
         Kind.Float32 => Float(BitConverter.Int32BitsToSingle((int)bits)),
         Kind.Float16 => Float((float)BitConverter.UInt16BitsToHalf((ushort)bits)),
-        _ when t.IsInt || t.Kind == Kind.Snorm16 => Value(t, bits).ToString(CultureInfo.InvariantCulture),
-        _ => throw new ArgumentException($"Cannot print a PIR literal of type `{t}`"),
+        Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 or Kind.Snorm16
+            => Value(t, bits).ToString(CultureInfo.InvariantCulture),
     };
 
     /// <summary>Decodes integer, fixed-point (raw), <c>snorm16</c>, or <c>bool</c> bits into a signed or unsigned <see cref="BigInteger"/> value.</summary>
@@ -53,11 +53,13 @@ public static class Literals {
                 else if (text == "-inf") { f = float.NegativeInfinity; }
                 else if (!float.TryParse(text, NumberStyles.Float, inv, out f) || text.Contains("nan", StringComparison.OrdinalIgnoreCase)) { return null; }
                 return t.Kind == Kind.Float32 ? (uint)BitConverter.SingleToInt32Bits(f) : BitConverter.HalfToUInt16Bits((Half)f);
-            default:
-                if (!t.IsInt && t.Kind != Kind.Snorm16 || text.Length > 64 || !BigInteger.TryParse(text, NumberStyles.AllowLeadingSign, inv, out var n)) {
+            case Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 or Kind.Snorm16:
+                if (text.Length > 64 || !BigInteger.TryParse(text, NumberStyles.AllowLeadingSign, inv, out var n)) {
                     return null;
                 }
                 return Value(t, Bits(t, n)) == n ? Bits(t, n) : null;
+            default:
+                throw new ArgumentException($"Cannot parse a PIR literal of type `{t}`: {(int)t.Kind} names no kind");
         }
     }
 }
@@ -264,7 +266,7 @@ public static class Printer {
                 if (i.Results.Count > 0) {
                     sb.Append(Names(i.Results)).Append(" = ");
                 }
-                sb.Append(i.Answers switch { Answers.Guessed => "if guessed ", Answers.Mostly => "if mostly ", _ => "if " }).Append(i.Cond);
+                sb.Append(i.Answers switch { Answers.Learnt => "if ", Answers.Guessed => "if guessed ", Answers.Mostly => "if mostly " }).Append(i.Cond);
                 if (i.Results.Count > 0) {
                     sb.Append(" -> (").Append(string.Join(", ", i.Results.Select(r => r.Type))).Append(')');
                 }

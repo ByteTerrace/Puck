@@ -100,7 +100,8 @@ public static unsafe class X64Forms {
         Kind.Bool => (0, 1),
         Kind.Fixed64 or Kind.Fixed32 => Formats.Fixed.Max(e.Kind == Kind.Fixed64 ? Kind.Fixed64 : Kind.Fixed32) is var most ? (-most, most) : default,
         Kind.Snorm16 => (short.MinValue, short.MaxValue),
-        _ => (Int.MinOf(e.Kind), Int.MaxOf(e.Kind)),
+        Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Ptr
+            => (Int.MinOf(e.Kind), Int.MaxOf(e.Kind)),
     };
 
     static string Spelled(PType e, BigInteger v) => Literals.Print(e, Literals.Bits(e, v));
@@ -158,7 +159,7 @@ public static unsafe class X64Forms {
             Fit.Divisor when f.Operands[0].IsInt && f.Operands[0].IsSigned => BigInteger.Max(Any(rng, f.Operands[0].Element), Limits(f.Operands[0].Element).Low + 1),
             // Sample fixed-point inputs whose floor and nearest integer fit the target type.
             Fit.Whole => Limits(f.Type.Element) is var (low, high) && Limits(f.Operands[0].Element) is var (least, most) ? From(rng, BigInteger.Max(least, low * 65536), BigInteger.Min(most, (high * 65536) + 32767)) : 0,
-            _ => Any(rng, f.Operands[0].Element),
+            Fit.Any or Fit.Exact or Fit.Divisor or Fit.Count or Fit.Room => Any(rng, f.Operands[0].Element),
         });
         var rest = f.Operands.Skip(1).Select((t, i) => Lanes(t, k => {
             var e = t.Element;
@@ -166,7 +167,8 @@ public static unsafe class X64Forms {
                 case Fit.Divisor: return Any(rng, e) is var d && d.IsZero ? 1 : d;
                 case Fit.Count or Fit.Room: return From(rng, 0, e.Width - 1);
                 case Fit.Exact: return BigInteger.Zero;
-                default: return rng.Next(4) == 0 && f.Operands[0].Element == e ? first[first.Length == 1 ? 0 : k % first.Length] : Any(rng, e);  // duplicate operands for comparisons
+                case Fit.Any or Fit.Twin or Fit.Whole: return rng.Next(4) == 0 && f.Operands[0].Element == e ? first[first.Length == 1 ? 0 : k % first.Length] : Any(rng, e);  // duplicate operands for comparisons
+                default: throw new ArgumentOutOfRangeException(nameof(f), f.Fit, "names no fit");
             }
         })).ToArray();
         if (f.Fit == Fit.Room) {
@@ -247,8 +249,11 @@ public static unsafe class X64Forms {
         Console.WriteLine($"x86/forms: {standing} forms ({forms} with constant variants), {shown} cases (seed {seed})");
     }
 
-    /// <summary>Runs the accepted forms whose first word <paramref name="which"/> picks, such as <c>add</c> or <c>popcount</c>, and counts the forms, their variants and the cases run.</summary>
-    internal static (int Forms, int Variants, int Cases) Ran(int seed, int cases, Func<string, bool> which) {
+    /// <summary>
+    /// Runs the accepted forms whose first word <paramref name="which"/> picks, such as <c>add</c> or <c>popcount</c>, and counts the forms,
+    /// their variants and the cases run. <paramref name="ran"/> hears the name, result type and operand types of each case that runs.
+    /// </summary>
+    internal static (int Forms, int Variants, int Cases) Ran(int seed, int cases, Func<string, bool> which, Action<string, PType, PType[]>? ran = null) {
         var rng = new Random(seed);
         var picked = Standing.Value.Where(f => which(f.Name.Split(' ', '.')[0])).ToList();
         var forms = picked.SelectMany(f => Enumerable.Range(-1, 1 + f.Operands.Length).Select(i => f with { Fixed = i })).ToList();
@@ -284,6 +289,7 @@ public static unsafe class X64Forms {
                     }
                     var want = Read(memory, f.Type);
                     shown++;
+                    ran?.Invoke(f.Name, f.Type, f.Operands);
                     fixed (byte* m = machine) {
                         native.Call($"f{i}", (nint)m);
                     }

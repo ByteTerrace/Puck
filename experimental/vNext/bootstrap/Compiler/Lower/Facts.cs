@@ -58,7 +58,7 @@ public sealed partial class Values {
     void Learn(Value condition, bool held) {
         switch (tests.GetValueOrDefault(condition.Name)) {
             case Compare c:
-                Learn(held ? c.Op : X64.Selector.Inverse(c.Op), TermOf(c.A), TermOf(c.B));
+                Learn(held ? c.Op : c.Op.Inverse, TermOf(c.A), TermOf(c.B));
                 break;
             case Unary { Op: UnaryOp.Not } n:
                 Learn(n.A, !held);
@@ -93,7 +93,8 @@ public sealed partial class Values {
             Cmp.Le => Below(0) ? true : Above(1) ? false : null,
             Cmp.Gt => Above(1) ? true : Below(0) ? false : null,
             Cmp.Ge => Above(0) ? true : Below(1) ? false : null,
-            _ => Below(1) || Above(1) ? op == Cmp.Ne : Below(0) && Above(0) ? op == Cmp.Eq : null,
+            Cmp.Eq => Below(1) || Above(1) ? false : Below(0) && Above(0) ? true : null,
+            Cmp.Ne => Below(1) || Above(1) ? true : Below(0) && Above(0) ? false : null,
         };
     }
 

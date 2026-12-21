@@ -122,7 +122,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 return (b.Result, [Arith(t, b.Op, b.Mode, env[b.A.Name][0], env[b.B.Name][0])]);
             case Compare { A.Type.IsFloat: false } c: {
                 var order = env[c.A.Name][0].CompareTo(env[c.B.Name][0]);
-                return (c.Result, [c.Op switch { Cmp.Eq => order == 0, Cmp.Ne => order != 0, Cmp.Lt => order < 0, Cmp.Le => order <= 0, Cmp.Gt => order > 0, _ => order >= 0 } ? 1 : 0]);
+                return (c.Result, [c.Op switch { Cmp.Eq => order == 0, Cmp.Ne => order != 0, Cmp.Lt => order < 0, Cmp.Le => order <= 0, Cmp.Gt => order > 0, Cmp.Ge => order >= 0 } ? 1 : 0]);
             }
             case Conversion { Result.Type.Lanes: 1 } c:
                 return (c.Result, [Convert(c.Op, c.A.Type.Element, c.Result.Type.Element, env[c.A.Name][0])]);
@@ -212,11 +212,11 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 var (a, b) = (V(c.A)[0], V(c.B)[0]);
                 if (c.A.Type.IsFloat) {
                     var (x, y) = (Real(a), Real(b));
-                    Set(c.Result, [c.Op switch { Cmp.Eq => x == y, Cmp.Ne => x != y, Cmp.Lt => x < y, Cmp.Le => x <= y, Cmp.Gt => x > y, _ => x >= y } ? 1 : 0]);
+                    Set(c.Result, [c.Op switch { Cmp.Eq => x == y, Cmp.Ne => x != y, Cmp.Lt => x < y, Cmp.Le => x <= y, Cmp.Gt => x > y, Cmp.Ge => x >= y } ? 1 : 0]);
                     break;
                 }
                 Set(c.Result, [c.Op switch {
-                    Cmp.Eq => a == b, Cmp.Ne => a != b, Cmp.Lt => a < b, Cmp.Le => a <= b, Cmp.Gt => a > b, _ => a >= b,
+                    Cmp.Eq => a == b, Cmp.Ne => a != b, Cmp.Lt => a < b, Cmp.Le => a <= b, Cmp.Gt => a > b, Cmp.Ge => a >= b,
                 } ? 1 : 0]);
                 break;
             }
@@ -286,7 +286,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 break;
             case Sha256Step h: {
                 var w = h.Words.Select(x => V(x).Select(lane => (uint)lane).ToArray()).ToArray();
-                Set(h.Result, [.. (h.Op switch { Sha256Op.Rnds2 => Sha256Words.Rounds(w[0], w[1], w[2]), Sha256Op.Msg1 => Sha256Words.Message1(w[0], w[1]), _ => Sha256Words.Message2(w[0], w[1]) }).Select(x => (BigInteger)x)]);
+                Set(h.Result, [.. (h.Op switch { Sha256Op.Rnds2 => Sha256Words.Rounds(w[0], w[1], w[2]), Sha256Op.Msg1 => Sha256Words.Message1(w[0], w[1]), Sha256Op.Msg2 => Sha256Words.Message2(w[0], w[1]) }).Select(x => (BigInteger)x)]);
                 break;
             }
             case CpuId c:
@@ -433,7 +433,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
             };
         }
         var it = IT(t);
-        BigInteger Formed(string what, BigInteger exact) => mode switch { Mode.Wrap => Int.Wrap(it, exact), Mode.Sat => Int.Sat(it, exact), _ => Int.Proved(it, what, exact) };
+        BigInteger Formed(string what, BigInteger exact) => mode switch { Mode.Proved => Int.Proved(it, what, exact), Mode.Wrap => Int.Wrap(it, exact), Mode.Sat => Int.Sat(it, exact) };
         return op switch {
             Pir.Arith.Add => Formed("add", a + b),
             Pir.Arith.Sub => Formed("sub", a - b),
@@ -452,22 +452,24 @@ public sealed class Interpreter(Module module, byte[] memory) {
         };
     }
 
-    static BigInteger Convert(ConvertOp op, PType from, PType to, BigInteger a) => (op, from.Kind, to.Kind) switch {
-        (ConvertOp.Convert, Kind.Snorm16, Kind.Float32) => Bits(MathF.Max((int)a / 32767f, -1f)),
-        (ConvertOp.Convert, _, Kind.Float32) when from.IsInt => Bits(Nearest(a)),
-        (ConvertOp.Convert, _, Kind.Float32) when from.IsFixed => Bits(Nearest(a) / Fixed.Scale(from.Kind)),
-        (ConvertOp.Convert, Kind.Snorm16, _) when to.IsFixed => Fixed.FromSnorm16((int)a),
-        (ConvertOp.Convert, _, _) when from.IsFixed && to.IsFixed => Fixed.Rescale(from.Kind, to.Kind, (long)a),
-        (ConvertOp.Convert, _, _) when from.IsInt && to.IsFixed => Fixed.FromInt(FT(to), a),
-        (ConvertOp.Convert, _, _) when from.IsInt && to.IsInt => a,
-        (ConvertOp.Convert, Kind.Ptr, _) or (ConvertOp.Convert, _, Kind.Ptr) => a,
-        (ConvertOp.Round, _, _) => Int.Proved(IT(to), "round", Fixed.RoundToInt(FT(from), (long)a)),
-        (ConvertOp.Raw, _, _) => to.Kind == Kind.Fixed64 ? BigInteger.Max(-long.MaxValue, a) : a,
-        (ConvertOp.Floor, _, _) => Int.Proved(IT(to), "floor", Fixed.FloorToInt(FT(from), (long)a)),
-        (ConvertOp.Narrow, Kind.Fixed64, Kind.Fixed32) => Fixed.ToFixed32((long)a),
-        (ConvertOp.Narrow, _, _) => Int.Sat(IT(to), a),
-        (ConvertOp.Wrap, _, _) => Int.Wrap(IT(to), a),
-        _ => throw new NotSupportedException($"PIR interpreter does not support `{op}` from `{from}` to `{to}`"),
+    static BigInteger Convert(ConvertOp op, PType from, PType to, BigInteger a) => op switch {
+        // Pairs of kinds are an open set: a pair `convert` does not take is refused, never computed as another pair.
+        ConvertOp.Convert => (from.Kind, to.Kind) switch {
+            (Kind.Snorm16, Kind.Float32) => Bits(MathF.Max((int)a / 32767f, -1f)),
+            (_, Kind.Float32) when from.IsInt => Bits(Nearest(a)),
+            (_, Kind.Float32) when from.IsFixed => Bits(Nearest(a) / Fixed.Scale(from.Kind)),
+            (Kind.Snorm16, _) when to.IsFixed => Fixed.FromSnorm16((int)a),
+            _ when from.IsFixed && to.IsFixed => Fixed.Rescale(from.Kind, to.Kind, (long)a),
+            _ when from.IsInt && to.IsFixed => Fixed.FromInt(FT(to), a),
+            _ when from.IsInt && to.IsInt => a,
+            (Kind.Ptr, _) or (_, Kind.Ptr) => a,
+            _ => throw new NotSupportedException($"PIR interpreter does not support `convert` from `{from}` to `{to}`"),
+        },
+        ConvertOp.Round => Int.Proved(IT(to), "round", Fixed.RoundToInt(FT(from), (long)a)),
+        ConvertOp.Raw => to.Kind == Kind.Fixed64 ? BigInteger.Max(-long.MaxValue, a) : a,
+        ConvertOp.Floor => Int.Proved(IT(to), "floor", Fixed.FloorToInt(FT(from), (long)a)),
+        ConvertOp.Narrow => (from.Kind, to.Kind) is (Kind.Fixed64, Kind.Fixed32) ? Fixed.ToFixed32((long)a) : Int.Sat(IT(to), a),
+        ConvertOp.Wrap => Int.Wrap(IT(to), a),
     };
 
     static BigInteger FromBits(PType t, UInt128 bits) => t.Kind == Kind.Float16 ? throw new NotSupportedException("PIR interpreter does not support `float16`") : Literals.Value(t, bits);

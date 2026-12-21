@@ -134,7 +134,7 @@ Springs.follow                     -        -   291     -  none beside it; e^-x,
 Springs.follow2                    -        -     -     -  as the flat one
 Springs.follow3                    -        -     -     -  as the flat one
 Texts.follows                      -        -     -     -  glibc memcmp, 32 bytes, names of 4 to 40 bytes
-Texts.number                       -        -     -     -  Lemire, eight digits by three products, 1 to 19 digits; behind: digit by digit; versions and lengths
+Texts.number                       -        -     -     -  Lemire, eight digits by three products, 1 to 20 digits; behind: digit by digit; versions and lengths
 Texts.put                          -        -     -     -  glibc memcpy; behind: asks for the room and writes the cursor back
 Texts.put_hex                      -        -     -     -  Mula, pshufb, 32 bytes, names of 4 to 40 bytes; behind: digit by digit; names in reports
 Texts.put_low                      -        -     -     -  one store; behind: asks for the room and copies
