@@ -223,3 +223,74 @@ example {
   all(nearest(of = b, point = (5, -1, -9)) == (1, -1, -3))
   all(nearest(of = b, point = (0.5, 0, 0)) == (0.5, 0, 0))
 }
+
+/// How a point within a solid leaves it soonest: `depth` to go, along the outward `normal` of the face it leaves by, a
+/// unit vector, rounded once a lane. For a box it is an axis.
+export struct Exit { depth: fixed64 normal: fixed64x3 }
+
+/// Returns how `point` leaves box `of` soonest, through its nearest face, or `none` where the box does not hold it. A
+/// point on a face leaves through it at depth 0. Of faces as near, x comes before y and y before z, and on one axis the
+/// greater face before the lesser. Distance alone, as `nearest` gives it, is 0 for every point within.
+export fn inside(of: Box(3), point: fixed64x3) -> Exit? {
+  if not holds(of = of, point = point) { return none }
+  let above = of.greatest - point
+  let below = point - of.least
+  let x = min(above.x, below.x)
+  let y = min(above.y, below.y)
+  let z = min(above.z, below.z)
+  if x <= y and x <= z { return Exit(depth = x, normal = (if above.x <= below.x then 1 else -1, 0, 0)) }
+  if y <= z { return Exit(depth = y, normal = (0, if above.y <= below.y then 1 else -1, 0)) }
+  return Exit(depth = z, normal = (0, 0, if above.z <= below.z then 1 else -1))
+}
+
+every(
+  a: fixed64x3 in -1000000..=1000000,
+  b: fixed64x3 in -1000000..=1000000,
+  point: fixed64x3 in -1000000..=1000000,
+  near: fixed64x3 in -4..=4,
+  close: bool,
+) {
+  // Near a corner of the box as often as anywhere, so that faces come near one another.
+  let at = if close then a + near else point
+  let of = Box(least = min(a, b), greatest = max(a, b))
+  let e = inside(of = of, point = at) else { return not holds(of = of, point = at) }
+  holds(of = of, point = at)
+  // One axis, outward, and the point pushed along it by the depth lies on that face.
+  e.depth >= 0
+  sum(abs(e.normal)) == 1 and all(abs(e.normal) * abs(e.normal) == abs(e.normal))
+  let out = at + e.normal * e.depth
+  holds(of = of, point = out)
+  sum(e.normal * out) == sum(max(e.normal, 0) * of.greatest) + sum(min(e.normal, 0) * of.least)
+  // No face is nearer: the depth along any of the six ways stays within, and a step more along the normal leaves.
+  holds(of = of, point = at + (e.depth, 0, 0)) and holds(of = of, point = at - (e.depth, 0, 0))
+  holds(of = of, point = at + (0, e.depth, 0)) and holds(of = of, point = at - (0, e.depth, 0))
+  holds(of = of, point = at + (0, 0, e.depth)) and holds(of = of, point = at - (0, 0, e.depth))
+  not holds(of = of, point = out + e.normal * from_raw(1))
+  // Faces before it in the order are farther: x where it leaves on y or z, y where on z, the greater face on its axis.
+  e.normal.x != 0 or min(of.greatest.x - at.x, at.x - of.least.x) > e.depth
+  e.normal.z == 0 or min(of.greatest.y - at.y, at.y - of.least.y) > e.depth
+  all(e.normal >= 0) or sum(abs(e.normal) * (of.greatest - at)) > e.depth
+}
+
+example {
+  let b = around(center = (0, 0, 0), half = (1, 2, 3))
+  // Nearest the top; at the centre, x first and its greater face; on a face, depth 0.
+  let t = inside(of = b, point = (0.25, 1.5, 0)) else { return }
+  t.depth == 0.5 and all(t.normal == (0, 1, 0))
+  let c = inside(of = around(center = (0, 0, 0), half = (1, 1, 1)), point = (0, 0, 0)) else { return }
+  c.depth == 1 and all(c.normal == (1, 0, 0))
+  let f = inside(of = b, point = (0, 0, -3)) else { return }
+  f.depth == 0 and all(f.normal == (0, 0, -1))
+  // As near the top and the far side in z: y first.
+  let y = inside(of = around(center = (0, 0, 0), half = (2, 1, 1)), point = (0, 0, 0)) else { return }
+  y.depth == 1 and all(y.normal == (0, 1, 0))
+  // Outside, none: the example ends there, and fails if it goes on.
+  let _ = inside(of = b, point = (0, 0, 3.5)) else { return true }
+  false
+}
+
+// Gallery model, not recorded: a walking body's sphere that rounding has left within a box collider near it
+// (docs/reference/physics.md:334). A box of up to 4 m a side, and a point within it.
+usual(half: fixed64x3 in 0.25..=4, point: fixed64x3 in -4..=4) {
+  inside(of = around(center = (0, 0, 0), half = half), point = point)
+}

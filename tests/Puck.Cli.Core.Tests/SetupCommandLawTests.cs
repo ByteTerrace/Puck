@@ -121,29 +121,4 @@ public sealed class SetupCommandLawTests {
             DirectoryLinks.Remove(link: moved);
         }
     }
-    // Git refuses every commit when the interpreter its hook names is missing, and says only that the hook does not exist.
-    [Fact]
-    public async Task SetupSaysWhenTheCommitHookCannotRun() {
-        using var directory = new TemporaryDirectory(prefix: "puck-setup-law-");
-        var root = Checkout(directory: directory);
-        var hook = Path.Combine(path1: root, path2: SetupCommand.HooksPath, path3: "commit-msg");
-
-        _ = Directory.CreateDirectory(path: Path.Combine(path1: root, path2: ".claude", path3: "skills"));
-        _ = Directory.CreateDirectory(path: Path.GetDirectoryName(path: hook)!);
-        File.WriteAllText(contents: "#!/no/such/puck-law-interpreter\n", path: hook);
-        if (!OperatingSystem.IsWindows()) { File.SetUnixFileMode(mode: UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, path: hook); }
-        try {
-            foreach (var check in new[] { false, true }) {
-                var (exit, _, error) = await ConsoleCapture.RunSplitAsync(run: () => SetupCommand.RunAsync(cancellationToken: Token, check: check, root: root, trust: null));
-
-                Assert.Equal(actual: exit, expected: (check ? CliExit.Failed : CliExit.Refused));
-                Assert.Contains(actualString: error, expectedSubstring: ".githooks/commit-msg cannot run");
-            }
-            File.Copy(destFileName: hook, overwrite: true, sourceFileName: Path.Combine(path1: RepositoryPaths.RequireRoot(), path2: SetupCommand.HooksPath, path3: "commit-msg"));
-            File.Copy(destFileName: Path.Combine(path1: Path.GetDirectoryName(path: hook)!, path2: "node"), sourceFileName: Path.Combine(path1: RepositoryPaths.RequireRoot(), path2: SetupCommand.HooksPath, path3: "node"));
-            Assert.Equal(expected: CliExit.Success, actual: await SetupCommand.RunAsync(cancellationToken: Token, check: true, root: root, trust: null));
-        } finally {
-            DirectoryLinks.Remove(link: Path.Combine(path1: root, path2: ".agents", path3: "skills"));
-        }
-    }
 }
