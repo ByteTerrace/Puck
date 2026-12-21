@@ -403,8 +403,6 @@ Each line names the code that showed it.
 - `every` takes 400 even draws, with no way to ask for more cases or for the rare ones (see above).
 - A decimal of more than 9 places is refused in an example's comparison, `try(a = 1, b = 3) == 0.111114501953125`, but
   taken as an argument, `b = (1.0000152587890625, 1, 0)`.
-- A private function's name takes the name from every local in its module. Adding `fn ends` broke `let ends` in
-  the sentence of `crossed`, and a sentence's `let slope` clashed with `fn slope`.
 - `puckc` has no command to show the machine code of one function, so it is not clear why a walk along the faces cost
   twice the bracket (100.9 ns against 24.6 ns usual) despite doing less arithmetic.
 - Exact width stops at 128 bits. The exact slope sign against a cylinder at 128 m needs up to 243, so
@@ -463,8 +461,8 @@ Each line names the code that showed it.
 
 Open in this list:
 
-- A private function's name taking the name of a local, and decimals past 9 places refused in comparisons but taken as
-  arguments, are rules of the language. They wait for a note with both, its prior art and its cases, and its judges.
+- Decimals past 9 places refused in comparisons but taken as arguments are a rule of the language. It waits for a note
+  with its prior art and its cases, and its judges.
 - Of the wraps, sats and `max(..., 1)` divisors that check without their guard, 87 are gone from std, each leaving every
   image the same. 47 more across `src` check without theirs but change some image, so each is read before it goes. The
   list and the tools are in design/clock/guards on the branch steam-clock-zen4.

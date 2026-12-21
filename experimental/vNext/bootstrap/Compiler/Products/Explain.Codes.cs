@@ -633,7 +633,7 @@ public static partial class Explain {
             module Lift
             fn up(height: fixed64) -> fixed64 { return height + 1 }
             """),
-        new("N002", "A name is declared twice in one scope; a module's private functions share that scope with its locals and parameters.",
+        new("N002", "A name is declared twice in one scope. A function and a local value or parameter may share a name: before `(` it is the function, elsewhere the value.",
             """
             module Lift
             state {
@@ -646,6 +646,11 @@ public static partial class Explain {
             state {
               height: fixed64 = 0
               offset: fixed64 = 1
+            }
+            fn half(x: fixed64) -> fixed64 { return x / 2 }
+            tick {
+              let half = half(x = offset)
+              height = half
             }
             """),
         new("N003", "A module has at most one of each block: `state`, `begin`, `tick`, `migrate`, and one of each setting in a world.",

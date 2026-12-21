@@ -23,6 +23,10 @@ public sealed partial class Checker {
     /// <summary>Built-in table of the host interface digest.</summary>
     const string HostHash = "host_interface_hash";
     static readonly Table HostHashTable = new(HostHash, PType.Of(Kind.U8), HostTable.InterfaceHash.Bytes.ToArray().Select(b => (UInt128)b).ToArray());
+    /// <summary>What a name declares, as messages say it, for the kinds that the rules of names tell apart.</summary>
+    static class What {
+        public const string Function = "a function", Foreign = "a foreign function", Local = "a local value", Parameter = "a parameter";
+    }
     readonly Dictionary<string, (string What, Span Span)> declared = new(StringComparer.Ordinal) {
         [HostHash] = ("the built-in HostTable interface hash", default),
     };
@@ -105,7 +109,7 @@ public sealed partial class Checker {
     public static IReadOnlyList<FunctionSymbol> Heads(Syntax syntax, Diagnostics diagnostics) {
         var c = new Checker(syntax, diagnostics, new Doors(new Dictionary<string, ModuleInterface>(), []), null, null, null);
         foreach (var s in syntax.All(SyntaxKind.InterfaceFunction)) {
-            if (s.Declared is { } n && c.Declare(s.TextOf(n), "a function", n.Span)) {
+            if (s.Declared is { } n && c.Declare(s.TextOf(n), What.Function, n.Span)) {
                 var f = new FunctionSymbol(s.TextOf(n), s) { Exported = true };
                 c.Header(f);
                 c.Exportable(f);
@@ -292,10 +296,19 @@ public sealed partial class Checker {
     static Edit StandAt(int at, string text) => Stand(Span.At(at), text);
     string Text(Span span) => source.Slice(span);
 
+    /// <summary>The module's functions whose names a local value or a parameter has now. A name before `(` is a function and anywhere else a value,
+    /// so both may stand (spec/lang.md, "Bindings and calls").</summary>
+    readonly Dictionary<string, (string What, Span Span)> beside = new(StringComparer.Ordinal);
+
     bool Declare(string name, string what, Span span) {
+        if (what is What.Local or What.Parameter && declared.TryGetValue(name, out var function) && function.What is What.Function or What.Foreign) {
+            beside[name] = function;
+            declared[name] = (what, span);
+            return true;
+        }
         if (declared.TryGetValue(name, out var other)) {
             Error("N002", span, new($"Name `{name}` is already declared") {
-                Name = other.What is "a local value" or "a parameter" ? null : name,
+                Name = other.What is What.Local or What.Parameter ? null : name,
                 Note = $"`{name}` already names {other.What} in this scope.",
                 Places = other.Span.Length > 0 ? [(other.Span, "first declared here")] : [],
                 Help = "Rename one of the declarations.",
@@ -563,7 +576,7 @@ public sealed partial class Checker {
                             Places = first.Syntax.Span.Length > 0 ? [(first.Syntax.Span, "first declaration here")] : [],
                         }, Stand(s.Span, ""));
                     }
-                } else if (s.Declared is { } n && !Taken(s.TextOf(n), n.Span) && Declare(s.TextOf(n), "a function", n.Span)) {
+                } else if (s.Declared is { } n && !Taken(s.TextOf(n), n.Span) && Declare(s.TextOf(n), What.Function, n.Span)) {
                     if (s.Child(SyntaxKind.Where) is not null) {
                         Generic(s, s.TextOf(n));
                         break;
@@ -1137,7 +1150,7 @@ public sealed partial class Checker {
             }, Stand(dll.Span, ""));
         }
         foreach (var f in s.All(SyntaxKind.ForeignFunction)) {
-            if (f.Declared is not { } n || !Declare(f.TextOf(n), "a foreign function", n.Span)) {
+            if (f.Declared is not { } n || !Declare(f.TextOf(n), What.Foreign, n.Span)) {
                 continue;
             }
             var symbol = new FunctionSymbol(f.TextOf(n), f) { Inbound = convention };

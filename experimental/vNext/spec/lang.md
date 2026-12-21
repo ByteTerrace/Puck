@@ -248,7 +248,9 @@ refuse a program that an earlier compiler accepted.
 
 ### Bindings and calls
 
-Module declarations are visible throughout their module. Names are distinct.
+Module declarations are visible throughout their module. Names are distinct,
+but a local value or parameter may have a function’s name: before `(` a name
+is a function, anywhere else a value, as in `let slope = slope(a = x)`.
 A function cannot read state fields or inputs by name and may reuse their names locally.
 Ticks, migrations and passes reserve them.
 

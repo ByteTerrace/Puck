@@ -34,7 +34,7 @@ public sealed partial class Checker {
         var seen = locals.Values.Concat(module.Fields.Select(f => f.Variable)).Concat(module.Inputs).Where(v => declared.TryGetValue(v.Name, out var d) && d.Span == v.Span).Select(v => (v.Name, Was: declared[v.Name])).ToList();
         var (inside, told, shown) = (locals.ToList(), said.ToList(), proved.ToList());
         foreach (var (name, _) in seen) {
-            declared.Remove(name);
+            Undeclare(name);
         }
         locals.Clear();
         said.Clear();
@@ -43,6 +43,7 @@ public sealed partial class Checker {
         read();
         (chosen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping) = own;
         foreach (var (name, was) in seen) {
+            if (declared.TryGetValue(name, out var function)) beside[name] = function;
             declared[name] = was;
         }
         foreach (var (name, v) in inside) {
@@ -283,7 +284,7 @@ public sealed partial class Checker {
 
     void Introduce(Variable v) {
         Local(v, v.Span);
-        if (!Declare(v.Name, v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span)) {
+        if (!Declare(v.Name, v.Kind == VariableKind.Parameter ? What.Parameter : What.Local, v.Span)) {
             misnamed.Add(v.Span);
         }
         locals[v.Name] = v;  // Bind the shadowing variable even if N002 was reported once.
@@ -296,8 +297,14 @@ public sealed partial class Checker {
             locals.Remove(v.Name);
         }
         if (declared.TryGetValue(v.Name, out var d) && d.Span == v.Span) {
-            declared.Remove(v.Name);
+            Undeclare(v.Name);
         }
+    }
+
+    /// <summary>Ends a name's declaration, and gives it back to the function beside it, if there is one.</summary>
+    void Undeclare(string name) {
+        if (beside.Remove(name, out var function)) declared[name] = function;
+        else declared.Remove(name);
     }
 
     // ---- Statements
