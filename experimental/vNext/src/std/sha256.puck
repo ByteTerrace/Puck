@@ -22,7 +22,7 @@ fn fraction(p: u32, cube: bool) -> u32 {
     let next = root | (1 << u128(34 - i))
     if wrap(next * next * (if cube then next else 1)) <= most { root = next }
   }
-  return wrap(u32(root))
+  return wrap(root)
 }
 const k: [u32; 64] = [for i in 0..64 { fraction(p = Primes.nth(rank = i), cube = true) }]
 const initial: [u32; 8] = [for i in 0..8 { fraction(p = Primes.nth(rank = i), cube = false) }]

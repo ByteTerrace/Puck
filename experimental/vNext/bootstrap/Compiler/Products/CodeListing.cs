@@ -63,24 +63,19 @@ public static class CodeListing {
         int Statement(int mark) => statements.LastOrDefault(s => s <= mark, statements.FirstOrDefault());
         var notes = new Dictionary<int, List<string>>();
         double? calls = null;
-        if (CallRecords.Pooled(home).TryGetValue($"{m.Name}.{function}", out var pool) && pool.Ticks > 0 && m.Pir!.Functions.FirstOrDefault(f => f.Name == function) is { } pir) {
+        var pooled = CallRecords.Pooled(home);
+        if (pooled.TryGetValue($"{m.Name}.{function}", out var pool) && pool.Ticks > 0 && m.Pir!.Functions.FirstOrDefault(f => f.Name == function) is { } pir) {
             calls = (double)pool.Calls / pool.Ticks;
             var bottom = CallRecords.Base(pir);
-            foreach (var (at, (held, asks)) in pool.Asks) {
-                (notes.TryGetValue(Statement(bottom + at), out var n) ? n : notes[Statement(bottom + at)] = []).Add($"evaluated {asks}, true {(asks == 0 ? 0 : (double)held / asks):0.00}");
+            foreach (var ((what, at), each) in pool.Counts.OrderBy(c => c.Key)) {
+                (notes.TryGetValue(Statement(bottom + at), out var n) ? n : notes[Statement(bottom + at)] = []).AddRange(each.Select(c => what switch {
+                    CallRecords.What.Ask => $"evaluated {c.Whole}, true {c.Mean:0.00}",
+                    CallRecords.What.Loop => $"iterations {c.Mean:0.0}/run",
+                    _ => $"quotient {c.Mean:0.0} bits",
+                }));
             }
-            foreach (var (at, (turns, runs)) in pool.Loops) {
-                (notes.TryGetValue(Statement(bottom + at), out var n) ? n : notes[Statement(bottom + at)] = []).Add($"iterations {(runs == 0 ? 0 : (double)turns / runs):0.0}/run");
-            }
-            var standard = made.Modules.Values.Where(x => x.Symbol?.Source.Standard == true).Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
-            if (Usuals.Departures(m, function, made.Modules, pool, standard, core, tier) is { Count: > 0 } departed) {
-                say($"Worlds call `{m.Name}.{function}` {calls:0.00} times/tick; replay diverged, so recorded timing is omitted: {string.Join("; ", departed)}");
-            } else if (Usuals.Worlds(m, function, made.Modules, pool.Names, pool.Tuples, pool.Written, core, tier) is { Alone.Why: null } by) {
-                var call = by.Alone.Usual / 1e3;
-                say($"Worlds call `{m.Name}.{function}` {calls:0.00} times/tick, {call:0.0} ns/call on replayed inputs ({calls * call:0.00} ns/tick)");
-            } else {
-                say($"Worlds call `{m.Name}.{function}` {calls:0.00} times/tick");
-            }
+            var call = Usuals.Worlds(m, function, made.Modules, pooled, core, tier).Alone / 1e3;
+            say($"Worlds call `{m.Name}.{function}` {calls:0.00} times/tick, {call:0.0} ns/call by the branches and turns that they took ({calls * call:0.00} ns/tick)");
         } else {
             say($"No world call records call `{m.Name}.{function}`.");
         }

@@ -504,7 +504,7 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
       return 0
     }
     mouse_moved {
-      tell(s = &s, kind = .pointer, code = 0, value = wrap(i32(long)))
+      tell(s = &s, kind = .pointer, code = 0, value = wrap(long))
       for n in 1..6 {
         let again = (s.taken >> n) & 1 != 0 and wide & mouse_flags[n - 1] != 0
         if again { button(s = &s, window = window, n = n, down = true) }
@@ -638,7 +638,7 @@ fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
     if display_info(at = ask, packet = address(from)) != 0 { continue }
     let rate = u64(path.rate)
     if rate == 0 or not same(a = device, b = from.device) { continue }
-    let takes = wrap(u64(path.rate_of) * 1000000000 + rate / 2) / rate
+    let takes = wrap(path.rate_of * 1000000000 + rate / 2) / rate
     let mode = &modes[min(path.target_mode, 127)]
     if takes <= longest or mode.lines == 0 or mode.shown > mode.lines { continue }
     longest = takes

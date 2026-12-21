@@ -57,10 +57,37 @@ public static class CallRecords {
     public sealed record Calls(string Function, ulong Count, IReadOnlyList<string> Names, IReadOnlyList<(string Values, ulong Count)> Tuples, int Exact) {
         /// <summary>Arguments that every call site passes as a constant, which callers inline.</summary>
         public IReadOnlyList<string> Written { get; init; } = [];
-        /// <summary>Observed true and evaluated counts for each branch condition in the function's own body, keyed by relative source offset.</summary>
-        public IReadOnlyList<(int At, ulong Held, ulong Asked)> Asks { get; init; } = [];
-        /// <summary>Observed total iteration and entry counts for each loop in the function's own body, keyed by relative source offset.</summary>
-        public IReadOnlyList<(int At, ulong Turns, ulong Runs)> Loops { get; init; } = [];
+        /// <summary>What the branches, loops and divisions of the function's own body did, by relative source offset (<see cref="Places"/>).</summary>
+        public IReadOnlyDictionary<(What Of, int At), Count[]> Counts { get; init; } = new Dictionary<(What, int), Count[]>();
+    }
+
+    /// <summary>What a record counts in a function's body, by the word that begins its line.</summary>
+    public enum What { Ask, Loop, Divide }
+
+    /// <summary>The times that a branch's condition held of those that it was asked, the turns of a loop in all its runs, or the bits of a division's quotients in all of them.</summary>
+    public readonly record struct Count(ulong Part, ulong Whole) {
+        public double Mean => Whole == 0 ? 0 : (double)Part / Whole;
+        public static Count operator +(Count a, Count b) => new(a.Part + b.Part, a.Whole + b.Whole);
+        /// <summary>Two counts of one source position together, or the sums if they come from code with another number of branches there.</summary>
+        public static Count[] Both(Count[]? a, Count[] b) => a is null ? b : a.Length == b.Length ? [.. a.Zip(b, (x, y) => x + y)] : [Sum(a) + Sum(b)];
+        public static Count Sum(Count[] all) => all.Aggregate(default(Count), (x, y) => x + y);
+    }
+
+    /// <summary>
+    /// The branch conditions, loops and whole divisions of a function's own body that a record counts, each with its source offset from <see cref="Base"/> and its place among those
+    /// of its kind at that offset: the arms of an `if ... else if` all stand where the first `if` does.
+    /// </summary>
+    public static IEnumerable<(Instr Of, What What, int At, int Nth)> Places(Function f) {
+        var from = Base(f);
+        var had = new Dictionary<(What, int), int>();
+        foreach (var i in Rewrite.All(f.Body)) {
+            What? what = i switch { If => What.Ask, Loop => What.Loop, Binary { Op: Arith.Div or Arith.Rem, Result.Type: { IsInt: true, Lanes: 1 } } => What.Divide, _ => null };
+            if (what is not { } one) continue;
+            var at = i.Mark.At - from;
+            var nth = had.GetValueOrDefault((one, at));
+            had[(one, at)] = nth + 1;
+            yield return (i, one, at, nth);
+        }
     }
 
     /// <summary>The calls that one way of running a world recorded.</summary>
@@ -78,7 +105,8 @@ public static class CallRecords {
                 s.Append("# Recorded calls of standard functions made by this world. Refresh every record with:\n");
                 s.Append($"#   {Refresh}\n");
                 s.Append("# Tuples with × are exact counts; tuples with ~ are weighted samples from the remaining calls. `ask` lines record\n");
-                s.Append("# branch true/evaluated counts; `loop` lines record total loop iterations/entries, at relative source offsets.\n");
+                s.Append("# branch true/evaluated counts; `loop` lines record total loop iterations/entries, `divide` lines the bits of all quotients/divisions,\n");
+                s.Append("# at relative source offsets, one after the other where several stand at one offset.\n");
                 s.Append($"world {World}, code {Code}\n");
                 if (Machine.Length > 0) s.Append($"machine {Machine}\n");
                 foreach (var part in Parts) {
@@ -87,13 +115,14 @@ public static class CallRecords {
                         var rate = ((double)f.Count / Math.Max(part.Ticks, 1)).ToString("0.00", CultureInfo.InvariantCulture);
                         s.Append($"{f.Function} {rate} a tick, {f.Count} calls ({string.Join(", ", f.Names)}){(f.Written.Count > 0 ? " written " + string.Join(", ", f.Written) : "")}\n");
                         for (var k = 0; k < f.Tuples.Count; k++) s.Append($"  {f.Tuples[k].Values} {(k < f.Exact ? "×" : "~")} {f.Tuples[k].Count}\n");
-                        foreach (var (at, held, asked) in f.Asks) s.Append($"  ask {at}: {held} / {asked}\n");
-                        foreach (var (at, turns, runs) in f.Loops) s.Append($"  loop {at}: {turns} / {runs}\n");
+                        foreach (var ((what, at), each) in f.Counts.OrderBy(c => c.Key)) s.Append($"  {Word(what)} {at}: {string.Join(", ", each.Select(c => $"{c.Part} / {c.Whole}"))}\n");
                     }
                 }
                 return s.ToString();
             }
         }
+
+        static string Word(What what) => what.ToString().ToLowerInvariant();
 
         public static Record Parse(string text) {
             var (world, plan, machine) = ("", Digest.Zero, "");
@@ -101,10 +130,10 @@ public static class CallRecords {
             List<Calls>? functions = null;
             var (how, ticks) = ("", 0UL);
             Calls? one = null;
-            var (tuples, asks, loops, exact) = (new List<(string, ulong)>(), new List<(int, ulong, ulong)>(), new List<(int, ulong, ulong)>(), 0);
+            var (tuples, counts, exact) = (new List<(string, ulong)>(), new Dictionary<(What, int), Count[]>(), 0);
             void Close() {
-                if (one is not null) functions!.Add(one with { Tuples = [.. tuples], Exact = exact, Asks = [.. asks], Loops = [.. loops] });
-                (one, tuples, asks, loops, exact) = (null, [], [], [], 0);
+                if (one is not null) functions!.Add(one with { Tuples = [.. tuples], Exact = exact, Counts = counts });
+                (one, tuples, counts, exact) = (null, [], [], 0);
             }
             void End() {
                 Close();
@@ -124,11 +153,10 @@ public static class CallRecords {
                     End();
                     var at = line.LastIndexOf(", ", StringComparison.Ordinal);
                     (how, ticks, functions) = (line[3..at], Number(line[(at + 2)..].Split(' ')[0]), []);
-                } else if (line.StartsWith("  ask ", StringComparison.Ordinal) || line.StartsWith("  loop ", StringComparison.Ordinal)) {
+                } else if (Enum.GetValues<What>().Where(w => line.StartsWith($"  {Word(w)} ", StringComparison.Ordinal)).ToList() is [var what]) {
                     var colon = line.IndexOf(':');
                     var at = int.Parse(line[(line.IndexOf(' ', 2) + 1)..colon], CultureInfo.InvariantCulture);
-                    var pair = line[(colon + 2)..].Split(" / ");
-                    (line[2] == 'a' ? asks : loops).Add((at, Number(pair[0]), Number(pair[1])));
+                    counts.Add((what, at), [.. line[(colon + 2)..].Split(", ").Select(c => c.Split(" / ")).Select(c => new Count(Number(c[0]), Number(c[1])))]);
                 } else if (line.StartsWith("  ", StringComparison.Ordinal)) {
                     var sampled = line.LastIndexOf(" ~ ", StringComparison.Ordinal);
                     var at = sampled >= 0 ? sampled : line.LastIndexOf(" × ", StringComparison.Ordinal);
@@ -273,12 +301,11 @@ public static class CallRecords {
     public static Module Compiled(Module linked, IReadOnlyList<string> roots, ISet<string> standard) =>
         Inliner.Run(linked, roots, name => name.IndexOf('.') is > 0 and var dot && standard.Contains(name[..dot]));
 
-    /// <summary>Maps each branch condition and loop in standard functions of <paramref name="m"/> to its owning function name and offset relative to <see cref="Base"/>.</summary>
-    public static Dictionary<Instr, (string Function, int At)> Owners(Module m, ISet<string> standard) {
-        var owners = new Dictionary<Instr, (string, int)>(ReferenceEqualityComparer.Instance);
+    /// <summary>Maps each branch condition, loop and division in standard functions of <paramref name="m"/> to its owning function name and its place there (<see cref="Places"/>).</summary>
+    public static Dictionary<Instr, (string Function, What What, int At, int Nth)> Owners(Module m, ISet<string> standard) {
+        var owners = new Dictionary<Instr, (string, What, int, int)>(ReferenceEqualityComparer.Instance);
         foreach (var f in m.Functions.Where(f => f.Name.IndexOf('.') is > 0 and var dot && standard.Contains(f.Name[..dot]))) {
-            var from = Base(f);
-            foreach (var i in Rewrite.All(f.Body).Where(i => i is If { Answers: not Answers.Mostly } or Loop)) owners[i] = (f.Name, i.Mark.At - from);
+            foreach (var (i, what, at, nth) in Places(f)) owners[i] = (f.Name, what, at, nth);
         }
         return owners;
     }
@@ -333,8 +360,8 @@ public static class CallRecords {
         /// <summary>A noted function: its name as recorded, where each kept item of a call lies in its slot, and the counters of its own questions and loops.</summary>
         public sealed record Noting(string Name, IReadOnlyList<(Item Item, int Offset)> Slots) {
             public string[] Names => [.. Slots.Select(s => s.Item.Name)];
-            /// <summary>Relative source offset of each branch condition or loop, and the index of its first counter.</summary>
-            public IReadOnlyList<(int At, bool Loop, int First)> Questions { get; init; } = [];
+            /// <summary>The place of each branch condition or loop (<see cref="Places"/>), and the index of its first counter.</summary>
+            public IReadOnlyList<(What What, int At, int Nth, int First)> Questions { get; init; } = [];
         }
 
         public ulong At { get; }
@@ -382,11 +409,11 @@ public static class CallRecords {
             var functions = pir.Functions.Select(f => {
                 if (!Records(pir.Name, f.Name) || !Keepable(f)) return f;
                 var laid = Laid(pir, f);
-                var from = Base(f);
+                var places = Places(f).ToDictionary<(Instr Of, What What, int At, int Nth), Instr, (int At, int Nth)>(p => p.Of, p => (p.At, p.Nth), ReferenceEqualityComparer.Instance);
                 var name = Named(pir.Name, f.Name);
                 var at = new Value("record'at", new PType(Kind.U64));
                 // Count evaluated/true for each branch condition, and entries/iterations for each loop.
-                var questions = new List<(int At, bool Loop, int First)>();
+                var questions = new List<(What What, int At, int Nth, int First)>();
                 var made = 0;
                 List<Instr> Counter(int k) {
                     var number = new Value($"record'counter'{made++}", new PType(Kind.U32));
@@ -396,20 +423,17 @@ public static class CallRecords {
                     var body = new List<Instr>();
                     foreach (var i in r.Body) {
                         switch (i) {
-                            case If { Answers: not Answers.Mostly } x: {
+                            case If x: {
                                 var k = next();
-                                questions.Add((x.Mark.At - from, false, k));
+                                questions.Add((What.Ask, places[x].At, places[x].Nth, k));
                                 body.AddRange(Counter(k));
                                 var then = Counted(x.Then, next);
                                 body.Add(x with { Then = then with { Body = Counter(k + 1).Concat(then.Body).ToArray() }, Else = x.Else is { } other ? Counted(other, next) : null });
                                 break;
                             }
-                            case If x:
-                                body.Add(x with { Then = Counted(x.Then, next), Else = x.Else is { } otherwise ? Counted(otherwise, next) : null });
-                                break;
                             case Loop l: {
                                 var k = next();
-                                questions.Add((l.Mark.At - from, true, k));
+                                questions.Add((What.Loop, places[l].At, places[l].Nth, k));
                                 body.AddRange(Counter(k));
                                 var inner = Counted(l.Body, next);
                                 body.Add(l with { Body = inner with { Body = Counter(k + 1).Concat(inner.Body).ToArray() } });
@@ -486,12 +510,11 @@ public static class CallRecords {
 
     /// <summary>Aggregates recorded calls for one function across all world records, including branch and loop counts.</summary>
     public sealed record Pool(IReadOnlyList<string> Names, List<(string Values, ulong Count)> Tuples, ulong Calls, ulong Ticks, IReadOnlyList<string> Written,
-        IReadOnlyDictionary<int, (ulong Held, ulong Asked)> Asks, IReadOnlyDictionary<int, (ulong Turns, ulong Runs)> Loops);
+        IReadOnlyDictionary<(What Of, int At), Count[]> Counts);
 
     public static Dictionary<string, Pool> Pooled(string home) {
         var pooled = new Dictionary<string, (IReadOnlyList<string> Names, Dictionary<string, ulong> Tuples, ulong Calls, ulong Ticks, IReadOnlyList<string> Written)>(StringComparer.Ordinal);
-        var asks = new Dictionary<string, Dictionary<int, (ulong Held, ulong Asked)>>(StringComparer.Ordinal);
-        var loops = new Dictionary<string, Dictionary<int, (ulong Turns, ulong Runs)>>(StringComparer.Ordinal);
+        var counts = new Dictionary<string, Dictionary<(What, int), Count[]>>(StringComparer.Ordinal);
         var folder = FolderOf(home);
         if (!Directory.Exists(folder)) return [];
         foreach (var file in Directory.GetFiles(folder, "*.txt").Order(StringComparer.Ordinal)) {
@@ -503,38 +526,31 @@ public static class CallRecords {
                     if (!pooled.TryGetValue(c.Function, out var one)) pooled[c.Function] = one = (c.Names, new(StringComparer.Ordinal), 0, 0, c.Written);
                     foreach (var (values, count) in c.Tuples) one.Tuples[values] = one.Tuples.GetValueOrDefault(values) + count;
                     pooled[c.Function] = one with { Calls = one.Calls + c.Count, Ticks = one.Ticks + (ticked.Add(c.Function) ? part.Ticks : 0) };
-                    if (!asks.TryGetValue(c.Function, out var q)) asks[c.Function] = q = [];
-                    foreach (var (at, held, asked) in c.Asks) q[at] = (q.GetValueOrDefault(at).Held + held, q.GetValueOrDefault(at).Asked + asked);
-                    if (!loops.TryGetValue(c.Function, out var l)) loops[c.Function] = l = [];
-                    foreach (var (at, turns, runs) in c.Loops) l[at] = (l.GetValueOrDefault(at).Turns + turns, l.GetValueOrDefault(at).Runs + runs);
+                    if (!counts.TryGetValue(c.Function, out var had)) counts[c.Function] = had = [];
+                    foreach (var (place, each) in c.Counts) had[place] = Count.Both(had.GetValueOrDefault(place), each);
                 }
             }
         }
         return pooled.ToDictionary(p => p.Key, p => new Pool(p.Value.Names, [.. p.Value.Tuples.Select(t => (t.Key, t.Value))], p.Value.Calls, p.Value.Ticks, p.Value.Written,
-            asks[p.Key], loops[p.Key]), StringComparer.Ordinal);
+            counts[p.Key]), StringComparer.Ordinal);
     }
 
     /// <summary>Counts calls by function and argument tuple, plus branch and loop outcomes during a run.</summary>
     public sealed class Tally {
         readonly Dictionary<string, (string[] Names, Dictionary<string, ulong> Tuples)> calls = new(StringComparer.Ordinal);
-        readonly Dictionary<string, SortedDictionary<int, (ulong Held, ulong Asked)>> asks = new(StringComparer.Ordinal);
-        readonly Dictionary<string, SortedDictionary<int, (ulong Turns, ulong Runs)>> loops = new(StringComparer.Ordinal);
+        readonly Dictionary<string, Dictionary<(What, int), List<Count>>> counted = new(StringComparer.Ordinal);
 
         public void Add(string function, string[] names, string values) {
             if (!calls.TryGetValue(function, out var one)) calls[function] = one = (names, new(StringComparer.Ordinal));
             one.Tuples[values] = one.Tuples.GetValueOrDefault(values) + 1;
         }
 
-        public void Asked(string function, int at, ulong held, ulong asked) {
-            if (!asks.TryGetValue(function, out var one)) asks[function] = one = [];
-            var (h, a) = one.GetValueOrDefault(at);
-            one[at] = (h + held, a + asked);
-        }
-
-        public void Turned(string function, int at, ulong turns, ulong runs) {
-            if (!loops.TryGetValue(function, out var one)) loops[function] = one = [];
-            var (t, r) = one.GetValueOrDefault(at);
-            one[at] = (t + turns, r + runs);
+        /// <summary>Adds to the count at a place of a function (<see cref="Places"/>); one that is only named so far counts 0 of 0.</summary>
+        public void Counted(string function, What what, int at, int nth, Count more) {
+            if (!counted.TryGetValue(function, out var one)) counted[function] = one = [];
+            if (!one.TryGetValue((what, at), out var each)) one[(what, at)] = each = [];
+            while (each.Count <= nth) each.Add(default);
+            each[nth] += more;
         }
 
         /// <summary>
@@ -566,8 +582,7 @@ public static class CallRecords {
                 var total = counts?.GetValueOrDefault(name).Count is > 0 and var c ? c : tuples.Values.Aggregate(0UL, (s, x) => s + x);
                 return new Calls(name, total, given, kept, Math.Min(Exact, ordered.Count)) {
                     Written = written?.GetValueOrDefault(name) ?? [],
-                    Asks = asks.TryGetValue(name, out var q) ? [.. q.Select(x => (x.Key, x.Value.Held, x.Value.Asked))] : [],
-                    Loops = loops.TryGetValue(name, out var l) ? [.. l.Select(x => (x.Key, x.Value.Turns, x.Value.Runs))] : [],
+                    Counts = counted.GetValueOrDefault(name)?.ToDictionary(p => p.Key, p => p.Value.ToArray()) ?? [],
                 };
             })]);
         }
@@ -596,9 +611,9 @@ public static class CallRecords {
             foreach (var (name, names) in Written([linked], n => linked.Functions.FirstOrDefault(f => f.Name == n) is { } f ? (linked, f) : null)) written.TryAdd(name, names);
             var owners = Owners(linked, standard);
             // Pre-register every branch and loop so the record distinguishes never-taken paths.
-            foreach (var (i, (f, place)) in owners) {
-                if (i is Loop) tally.Turned(f, place, 0, 0);
-                else tally.Asked(f, place, 0, 0);
+            foreach (var (f, what, at, nth) in owners.Values) tally.Counted(f, what, at, nth, default);
+            void Count(Instr i, ulong part) {
+                if (owners.TryGetValue(i, out var f)) tally.Counted(f.Function, f.What, f.At, f.Nth, new(part, 1));
             }
             Interpreter? run = null;
             return run = new Interpreter(linked, memory) {
@@ -606,12 +621,9 @@ public static class CallRecords {
                 Calling = (to, args) => {
                     if (to.IndexOf('.') is > 0 and var dot && standard.Contains(to[..dot]) && callees.TryGetValue(to, out var r)) tally.Add(to, r.Names, r.Values(args, run!.Peek));
                 },
-                Chose = (i, holds) => {
-                    if (owners.TryGetValue(i, out var f)) tally.Asked(f.Function, f.At, holds ? 1UL : 0, 1);
-                },
-                Turned = (l, n) => {
-                    if (owners.TryGetValue(l, out var f)) tally.Turned(f.Function, f.At, (ulong)n, 1);
-                },
+                Chose = (i, holds) => Count(i, holds ? 1UL : 0),
+                Turned = (l, n) => Count(l, (ulong)n),
+                Divided = (b, q) => Count(b, (ulong)BigInteger.Abs(q).GetBitLength()),
             };
         });
         return (tally.Part(ByInterpreter, ticks, written), arena);
@@ -663,8 +675,8 @@ public static class CallRecords {
                 s.Run.Call("tick", [[s.Self], [s.Env]]);
             }
             // The node numbers a new question after the tick that asked it (spec/input.md §5). No other world answers here.
-            foreach (var a in plan.Asks) {
-                var record = memory.AsSpan((int)(a.Offset + Ask.RecordAt));
+            foreach (var (a, place) in plan.Asks.SelectMany(a => Enumerable.Range(0, (int)a.Places).Select(i => (a, i)))) {
+                var record = memory.AsSpan((int)(a.Offset + Ask.RecordAt + (place * a.Stride)));
                 if (record[(int)Ask.WaitsAt] != 0 && record[(int)Ask.AskedAt..(int)Ask.AnsweredAt].SequenceEqual(record[(int)Ask.AnsweredAt..(int)Ask.WaitsAt]))
                     BinaryPrimitives.WriteUInt64LittleEndian(record[(int)Ask.AskedAt..], t);
             }

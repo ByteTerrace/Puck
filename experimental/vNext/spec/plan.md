@@ -195,10 +195,11 @@ u32 n   prev copies         {u32 from, u32 to, u32 length}: arena copies into '_
 u32 n   seats               {str key, D command layout, u32 offset in '_world'}, sorted by key
 u32 n   ports               {str key, D record layout, u32 offset, u32 size, str source}, sorted by key
 u32 n   exports             {str key, D record layout, u32 offset, u32 size}, sorted by key
-u32 n   asks                {str key, D question layout, D answer layout, u32 offset, u32 question at, u32 answer at,
+u32 n   asks                {str key, D question layout, D answer layout, u32 offset, u32 places, u32 stride,
+                             u32 question at, u32 answer at,
                              str source}, sorted by key; the last two offsets count from the record
-u32 n   answers             {str key, D question layout, D answer layout, u32 block, u32 ordinal, u32 worlds, u32 offset,
-                             u32 stride, u32 answer at}, sorted by key; one row of `stride` bytes for each world (PLN16)
+u32 n   answers             {str key, D question layout, D answer layout, u32 block, u32 ordinal, u32 askers, u32 offset,
+                             u32 stride, u32 answer at}, sorted by key; one row of `stride` bytes for each asker (PLN16)
 u32 n   migrations          {D from (predecessor arena digest), u32 n, ops[n] (§6)}, sorted by 'from'
 ```
 

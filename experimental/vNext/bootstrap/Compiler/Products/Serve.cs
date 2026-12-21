@@ -184,7 +184,7 @@ public static class Files {
 }
 
 /// <summary>Coalesces file changes and recomposes in one session. Compile errors prevent publication, but documentation and example diagnostics do not.</summary>
-sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> log, Shelf? shelf = null, Session? active = null, Runs? runs = null, Func<Compiled, bool>? publish = null) {
+sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> log, Shelf? shelf = null, Session? active = null, Runs? runs = null, Func<Compiled, bool>? publish = null, int patience = Serve.Emptied) {
     readonly Session session = active ?? Files.Resume(output, shelf);
     readonly Trials trials = new();
     // A wake-up always scans all inputs. Only one more scan can be pending.
@@ -311,7 +311,7 @@ sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> lo
                 }
                 var snapshot = files.ToDictionary(f => f, Read, StringComparer.Ordinal);
                 // An editor that saves in place empties the file first, and its text follows within moments.
-                if (snapshot.Any(s => s.Value.Text.Length == 0 && sources.TryGetValue(s.Key, out var was) && was.Text.Length > 0) && emptied++ < Emptied) {
+                if (snapshot.Any(s => s.Value.Text.Length == 0 && sources.TryGetValue(s.Key, out var was) && was.Text.Length > 0) && emptied++ < patience) {
                     Thread.Sleep(2);
                     changes.TryAdd(seen);
                     return 0;

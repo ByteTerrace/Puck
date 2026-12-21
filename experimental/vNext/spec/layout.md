@@ -158,9 +158,11 @@ instances, state fields and members by key or `was`.
   structs, equal-width vectors, nonshrinking arrays and pools (§3).
 - In `_world` a changed type never refuses an edit, because no module's state is in it.
   - A seat or port starts empty, and the next input fills it.
-  - An ask keeps its world and `answered`. An open question is withdrawn: `waits` is false, `asked` is `answered`,
+  - An ask keeps its world, and each place keeps its record. If the type of the question or answer changed, a place
+    keeps only `answered`, and an open question is withdrawn: `waits` is false, `asked` is `answered`,
     and no answer comes. It was not decided, for an [edit](input.md#under-an-edit) waits for decided answers.
-  - Rows keep world and `decided`, and lose an answer of another type. Fewer rows are refused (`LAY08`), or
+    More places start empty, and fewer places withdraw the questions of the others.
+  - Rows keep world, place and `decided`, and lose an answer of another type. Fewer rows are refused (`LAY08`), or
     dropped with a note by `puckc run`.
 - From T to `T?`, initialize `some` and migrate into its payload.
   The reverse requires an authored migration (`LAY08`).

@@ -135,9 +135,10 @@ fn resumable(root: ptr, checkpoint: [u8; 32], of: &Identities.Identity) -> bool 
 // more: tick record contains a switch (INP21).
 enum Walk { whole cut more }
 
-// Bytes of a list's entry before the length of its value: a u16 index, then for a route a 32-byte world, for a sample or
-// answer a u64 number, and for a question both. A route has no value, and a command's length is a u16.
-const entry_bytes: [u64; 5] = [34, 2, 10, 42, 10]
+// Bytes of a list's entry before the length of its value: a u16 index, then for a route a 32-byte world, for a sample a
+// u64 tick, for a new asker its u32 number, a world and a u32 place, and for a question or answer a u32 and a u64 number.
+// Routes and new askers have no value, and a command's length is a u16.
+const entry_bytes: [u64; 6] = [34, 2, 10, 42, 14, 14]
 
 // Walks all tick records in a recording (`spec/input.md` §2), verifying that none is cut and none has a switch.
 fn walk(ticks: [u8]) -> Walk {
@@ -147,14 +148,14 @@ fn walk(ticks: [u8]) -> Walk {
     let head = Texts.take(r = &r, count = 9) else { return .cut }
     let switched = head[8] else { return .cut }
     if switched != 0 { return .more }
-    // Lists in order: routes, commands, samples, questions, and answers, each prefixed by u16 count.
-    for part in 0..5 {
+    // Lists in order: routes, commands, samples, new askers, questions, and answers, each prefixed by u16 count.
+    for part in 0..6 {
       let count = half(r = &r) else { return .cut }
       for i in 0..count bound 65536 {
         let fixed = Texts.take(r = &r, count = entry_bytes[part]) else { return .cut }
         var length: u32 = 0
         if part == 1 { length = half(r = &r) else { return .cut } }
-        if part > 1 { length = Texts.word(r = &r) else { return .cut } }
+        if part == 2 or part > 3 { length = Texts.word(r = &r) else { return .cut } }
         let bytes = Texts.take(r = &r, count = length) else { return .cut }
       }
     }

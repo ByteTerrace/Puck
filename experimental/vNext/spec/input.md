@@ -29,9 +29,12 @@ u16  n, routes[n]            {u16 port, D world}: the world that a port is bound
 u16  n, commands[n]          {u16 seat, u16 length, bytes}: sorted by seat, unique; length = seat layout size (INP04);
                              all-zero commands are omitted (INP05)
 u16  n, samples[n]           {u16 port, u64 sender tick, u32 length, bytes}: sorted by port, unique; length = record size (INP07)
-u16  n, questions[n]         {u16 function, D asking world, u64 number, u32 length, bytes}: in the order of their decision,
-                             one for each function and world; bytes = the optional question (INP07)
-u16  n, answers[n]           {u16 ask, u64 number, u32 length, bytes}: sorted by ask, unique; bytes = the optional answer (INP07)
+u16  n, askers[n]            {u16 function, u32 asker, D world, u32 place}: the row that a place of another world has from this
+                             tick on, sorted by function and asker, unique
+u16  n, questions[n]         {u16 function, u32 asker, u64 number, u32 length, bytes}: in the order of their decision,
+                             one for each function and asker; bytes = the optional question (INP07)
+u16  n, answers[n]           {u16 ask, u32 place, u64 number, u32 length, bytes}: sorted by ask and place, unique;
+                             bytes = the optional answer (INP07)
 ```
 
 Seat and port indices start at zero in the plan that the tick runs. The reader checks
@@ -143,17 +146,19 @@ round(40, a)      T?   record       (`none` before the first sample; the value b
 
 ### Asking for a function
 
-Each port of the asking world has one question at a time. The deciding world has a
-row for each world that asked, up to the range of the function's `asker` parameter.
+A port that asks has one or more **places**, as many as the module's input declares, and each
+place has one question at a time. An **asker** is one place of one world. The deciding world has a
+row for each asker, up to the range of the function's `asker` parameter.
 
 ```
 ask, in the asking world                     row, in the deciding world
 0    D     world     (bound to)              0    D     world    (asking, zero while free)
-32   u64   asked     (its last question)     32   u64   decided  (the last question decided)
-40   u64   answered  (the last answered)     ..   R?    answer   (to that question)
-48   bool  waits     (true until answered)
-..   R?    answer    (in one tick only)
-..   Q?    question
+32   record[places], each:                   32   u64   decided  (the last question decided)
+  0    u64   asked     (its last question)   40   u32   place    (of the asking world)
+  8    u64   answered  (the last answered)   ..   R?    answer   (to that question)
+  16   bool  waits     (true until answered)
+  ..   R?    answer    (in one tick only)
+  ..   Q?    question
 ```
 
 `Q` is a struct of the function's parameters after `&State` without the `asker`, and
@@ -166,10 +171,11 @@ declared again.
 - **Ask.** `ask` returns false while `waits`. Otherwise it stores the question and sets `waits`.
   At the end of the tick the node sets `asked` of a new question.
 - **Decide.** A question is new while `asked` exceeds `decided`. The deciding world
-  takes all new questions at its next instant. The node draws their order anew for every
-  tick, from the XXH3 of the asking world's id and the tick. A world without a row takes
-  the first free one and keeps it. Its index is the `asker`. While no row is free its
-  question waits.
+  takes all new questions at its next instant, function after function. For every tick the node
+  shuffles the questions of a function anew (Fisher and Yates, drawing from the XXH3 of the
+  deciding world's id, the tick and the place in the list), so nobody always comes first. An
+  asker without a row takes the first free one and keeps it. Its index is the `asker`. While no
+  row is free its question waits.
 - **Answer.** At its next instant the asking world takes the answer in a row whose `decided`
   is its `asked`, copies that number to `answered` and clears `waits`.
 
@@ -190,12 +196,11 @@ for all saves keeps it so after a crash. This is missing:
 
 | Missing | Until then |
 |---|---|
-| Several at a time: each function has one open question | the others wait at the edge |
 | Arrays in a question, such as what a body carries | give it members `first`, `second`, ... |
 | The player: a seat stays with its world and does not follow the body | the first world keeps the seat and exports it |
 | An address: a third world that reads the body does not learn where it went | give the body a number, and look for it in both worlds |
 | An open side: every port names a world | end the world with a fence |
-| Rows that become free: an asker keeps its row for good | give `asker` room for all worlds that will ever ask |
+| Rows that become free: an asker keeps its row for good | give `asker` room for all places that will ever ask |
 | Two machines: a crash there restores one world alone, to an earlier instant than the other | nothing; the asking world must keep the thing until the other one has saved it |
 
 ### Under an edit
@@ -279,13 +284,14 @@ slots in plan order. Only recordings admit other records (`NOD03`).
 
 Take a federation of 32 bytes of `0x01`, no maker, family `slice` and a nonce of 16 zero bytes.
 `WorldId` is `394082cb82369eadc429c5c0e1edd8c80bd83ed6f2529b503934a522d6e58b8a`.
-At tick 1 seat 0, a `Pads.Stick`, pushes right. With no ports or switch, the 47 bytes of `TickInput` are
+At tick 1 seat 0, a `Pads.Stick`, pushes right. With no ports or switch, the 49 bytes of `TickInput` are
 
 ```text
 01 00 00 00 00 00 00 00 00 00 00 01 00 00 00 18
 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00
-00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00
 ```
 
 With epoch 0 and genesis plan `67fc35c1e2d4bdf56532467c27ac78d6318d02deb71764d1bed0744cfdfa5eb7`,
-§3 gives `chain_1 = 35f63900d773c9d486e4b4fe9c0bfeb168fcaba12f6bfce1c4921768326ce1aa`.
+§3 gives `chain_1 = ed8484d7a28b817268b310dc7421089d0c0319335264263835fe943c7a433053`.

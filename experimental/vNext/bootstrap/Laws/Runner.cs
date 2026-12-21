@@ -11,7 +11,7 @@ public sealed class LawFailure(string message) : Exception(message) {
 public static class Runner {
     static readonly Law[] Quick = [
         new("front/one-lane", OneLaneLaws.Check),
-        new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),
+        new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),  // whole random programs: 23 s alone
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),
         new("front/formulas-wide", FormulaLaws.Wide, seed => FormulaLaws.Check(seed, 10, 192), Within: 180),
         new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
@@ -39,6 +39,7 @@ public static class Runner {
         new("x86/reloads", ModelLaws.Reloads),
         new("x86/deposits", DepositLaws.Deposits, DepositLaws.Sample),
         new("x86/carries", CarryLaws.Chains),
+        new("front/apart", ApartLaws.Check, ApartLaws.Check),
         new("x86/divisible", DivisibleLaws.Check, DivisibleLaws.Check),
         new("x86/cores", CoreLaws.Rows, Within: 180),  // estimates every row on both cores at every dispatch slot: 10 s alone, exceeds 60 s in parallel
         new("build/callee-edits", EditLaws.Callees, Within: 180),

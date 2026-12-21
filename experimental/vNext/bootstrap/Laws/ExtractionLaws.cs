@@ -82,7 +82,14 @@ static class ExtractionLaws {
     /// <summary>Programs with fixed expected outputs for <c>n = 0..=9</c>, or <see langword="null"/> if expected to fail checking.</summary>
     static readonly (string Text, Func<long, long>? Value)[] Fixed = [
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 return wrap(if d < 0 then 1u32 else 2u32) }", n => n < 9 ? 1 : 2),
-        ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 return wrap(d / 2) }", n => (long)((uint)(n - 9) / 2)),
+        ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 return wrap(d / 2) }", n => (uint)((n - 9) / 2)),
+        ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 return wrap(wrap(d) / 2) }", n => (uint)(n - 9) / 2),
+        // Only the result of `wrap` is cut: to the type of the place, or to the widest type in it. A `wrap` or a conversion inside cuts there.
+        ("fn f(n: u32 in 0..=9) -> u32 { let small: u8 = 7 return wrap(n + small * 100) }", n => n + 700),
+        ("fn f(n: u32 in 0..=9) -> u64 { let big: u32 = 4294967295 let s = wrap(big * n) let t: u64 = wrap(big * n) return t ^ s }", n => (4294967295L * n) ^ (uint)(4294967295L * n)),
+        ("fn f(n: u32 in 0..=9) -> u32 { let big: u32 = 4294967295 return wrap((big + n) / 2) }", n => (4294967295L + n) / 2),
+        ("fn f(n: u32 in 0..=9) -> u32 { let big: u32 = 4294967295 return wrap(u8(big + n) * 3 + (if n < 4 then big + n else n * big)) }", n => (uint)((byte)(4294967295L + n) * 3L + (n < 4 ? 4294967295L + n : n * 4294967295L))),
+        ("fn f(n: u32 in 0..=9) -> u8 { return wrap(n * 100) }", n => (byte)(n * 100)),
         ("fn f(n: u32 in 0..=9) -> bool { let d = n - 9 let q = d return q < 0 }", n => n < 9 ? 1 : 0),
         ("fn f(n: u32 in 0..=9) -> u32 { let e = (n - 9) / 2 + 1 return wrap(e) }", null),
         ("fn f(n: u32 in 0..=9, w: u64) -> u64 { let e = n + w return wrap(e) }", null),
@@ -145,6 +152,15 @@ static class ExtractionLaws {
         ("enum Suit: u8 { clubs = 0 diamonds = 1 hearts = 2 spades = 3 } fn f(n: u32 in 0..=9) -> u32 { let s = Suit(n / 3) return if s == .hearts then 1 else 0 }", n => n / 3 == 2 ? 1 : 0),
         ("enum Suit: u8 { clubs = 0 diamonds = 1 hearts = 2 spades = 3 } fn f(n: u32 in 0..=9) -> u32 { let s = Suit(n * 64 + 1) else { return 9 } let t = Suit(n - 5) else { return u32(s) } return u32(t) * 10 + u32(s) }", n => n == 0 ? 1 : 9),
         ("enum Odd: u8 { one = 1 three = 3 five = 5 } fn f(n: u32 in 0..=9) -> u32 { let s = Odd(n) else { return 0 } return u32(s) }", n => n is 1 or 3 or 5 ? n : 0),
+        // A hole between two variants names none, at the number itself, and beside numbers below zero.
+        ("enum Gap: u8 { a = 0 b = 2 c = 3 } fn f(n: u32 in 0..=9) -> u32 { let g = Gap(n % 3) else { return 9 } return u32(g) }", n => n % 3 == 1 ? 9 : n % 3),
+        ("enum Way: i8 { down = -1 flat = 0 up = 1 } fn f(n: u32 in 0..=9) -> i32 { let w = Way(n % 3 - 1) return i32(w) }", n => n % 3 - 1),
+        ("enum Way: i8 { down = -1 flat = 0 up = 1 } fn f(n: u32 in 0..=9) -> i32 { let w = Way(n % 4 - 1) else { return 9 } return i32(w) }", n => n % 4 == 3 ? 9 : n % 4 - 1),
+        ("enum Way: i8 { down = -1 flat = 0 up = 1 } fn f(n: u32 in 0..=9) -> i32 { let w = Way(n % 4 - 1) return i32(w) }", null),
+        // Up to 2^24 either way `float32` holds every integer, the last one too; one past it is refused.
+        ("fn g(n: u32 in 0..=16777216) -> float32 { return n } fn f(n: u32 in 0..=9) -> bool { return g(n = n + 16777207) - g(n = 16777207) == n }", _ => 1),
+        ("fn g(n: i32 in -16777216..=0) -> float32 { return n } fn f(n: u32 in 0..=9) -> bool { return g(n = n - 16777216) - g(n = -16777216) == n }", _ => 1),
+        ("fn g(n: i32 in -16777217..=0) -> float32 { return n } fn f(n: u32 in 0..=9) -> bool { return g(n = n - 16777217) < 0 }", null),
         // Room for structs starts each of them with its members' defaults.
         ("struct Card { suit: u32 = 7 rank: u32 in 1..=13 = 1 } struct Hand { a: Card b: Card = Card(suit = 2, rank = 5) n: i64 } fn f(n: u32 in 0..=9) -> u32 { var s: u32 = 0 for turn in 0..2 { let hands = stack([Hand; n]) for i in 0..n { s = wrap(s + hands[i].a.suit * 100 + hands[i].a.rank * 10 + hands[i].b.rank) hands[i].a.rank = 9 hands[i].n = 3 } } return s }", n => n * 2 * 715),
         // What is shifted takes the type of the place, not that of the count.
