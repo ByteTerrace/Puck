@@ -72,8 +72,8 @@ sealed class Steps {
     /// <summary>What a function reads and writes through each of its parameters, in bytes from the pointer, and what else it does.</summary>
     sealed record Summary(Dictionary<int, Ends> Reads, Dictionary<int, Ends> Writes, bool Elsewhere, bool Keeps, string? Stops);
 
-    /// <summary>What a value is on one way through a body: <c>Of + Plus</c>, or a constant when <c>Of</c> is empty.</summary>
-    readonly record struct Known(string Of, BigInteger Plus);
+    /// <summary>What a value is on one way through a body: <c>Of + Plus</c>, or a constant when <c>Of</c> is empty. If it <c>Wraps</c>, the sum holds in the low bits only, and says nothing of an order or an address.</summary>
+    readonly record struct Known(string Of, BigInteger Plus, bool Wraps = false);
 
     /// <summary>More ways than this through a body, or more states of an inner loop, and what a loop carries counts as unknown.</summary>
     const int Ways = 512;
@@ -410,6 +410,12 @@ sealed class Steps {
                     var (a, b) = (Read(x.A, now), Read(x.B, now));
                     return b.Of == "" ? a with { Plus = x.Op == Arith.Add ? a.Plus + b.Plus : a.Plus - b.Plus } : a.Of == "" && x.Op == Arith.Add ? b with { Plus = a.Plus + b.Plus } : null;
                 }
+                // The number of a draw counts so.
+                case Binary { Op: Arith.Add or Arith.Sub, Mode: Mode.Wrap, Result.Type: { IsInt: true, Lanes: 1 } } x: {
+                    var (a, b) = (Read(x.A, now), Read(x.B, now));
+                    return a.Of != "" && b.Of == "" && !b.Wraps ? new(a.Of, x.Op == Arith.Add ? a.Plus + b.Plus : a.Plus - b.Plus, true)
+                        : a.Of == "" && b.Of != "" && !a.Wraps && x.Op == Arith.Add ? new(b.Of, a.Plus + b.Plus, true) : null;
+                }
                 case Binary { Op: Arith.And or Arith.Or, Result.Type: { Kind: Kind.Bool, Lanes: 1 } } x: {
                     var (a, b) = (Read(x.A, now), Read(x.B, now));
                     var decides = x.Op == Arith.And ? BigInteger.Zero : BigInteger.One;
@@ -418,7 +424,7 @@ sealed class Steps {
                 case Unary { Op: UnaryOp.Not, Result.Type: { Kind: Kind.Bool, Lanes: 1 } } x: return Read(x.A, now) is { Of: "" } n ? new("", 1 - n.Plus) : null;
                 case Compare { A.Type: { IsInt: true, Lanes: 1 } or { Kind: Kind.Bool, Lanes: 1 } } x: {
                     var (a, b) = (Read(x.A, now), Read(x.B, now));
-                    if (a.Of != b.Of) return null;
+                    if (a.Of != b.Of || a.Wraps || b.Wraps) return null;
                     var by = a.Plus.CompareTo(b.Plus);
                     return new("", x.Op switch { Cmp.Eq => by == 0, Cmp.Ne => by != 0, Cmp.Lt => by < 0, Cmp.Le => by <= 0, Cmp.Gt => by > 0, _ => by >= 0 } ? 1 : 0);
                 }
@@ -446,7 +452,7 @@ sealed class Steps {
         var k = at.At - (at.Of.Index ? 1 : 0);
         if (WaysOf(at.Of, [k]) is not { } ways) return null;
         var next = ways.Where(w => w.While is not { Of: "" } x || !x.Plus.IsZero).Select(w => w.Next[0]).Distinct().ToList();
-        return counts[name] = next is [var one] && one.Of == name ? (at.Of.Inits[k], one.Plus, at.Of) : null;
+        return counts[name] = next is [{ Wraps: false } one] && one.Of == name ? (at.Of.Inits[k], one.Plus, at.Of) : null;
     }
 
     // ---- what a value can be

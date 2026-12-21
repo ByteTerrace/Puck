@@ -67,6 +67,15 @@ public static unsafe class CoresLaws {
           return last
         }
 
+        export fn numbered(to: &[u32; 200], from: [u32; 200]) -> u32 {
+          var count = 4294967200u32
+          for i in 0..200 {
+            to[i] = count ^ from[i]
+            count = wrap(count + 3)
+          }
+          return count
+        }
+
         export fn scratch(to: &[u32; 200], from: [u32; 200]) {
           for i in 0..200 {
             let near = stack([u32; 9])
@@ -124,7 +133,7 @@ public static unsafe class CoresLaws {
 
     public static void Run(int seed, int runs) {
         var rng = new Random(seed);
-        foreach (var name in new[] { "fill", "sums", "lanes", "counted", "later", "scratch", "left", "found", "wrong" }) {
+        foreach (var name in new[] { "fill", "sums", "lanes", "counted", "later", "numbered", "scratch", "left", "found", "wrong" }) {
             Assert.True(Differs(Source, name, rng, runs) is null, Differs(Source, name, new Random(seed), runs) ?? $"`{name}` differs in some run of seed {seed}");
         }
     }
@@ -262,7 +271,7 @@ public static unsafe class CoresLaws {
     static string? Wrong(Func<Native> stub, int seed, int runs) {
         var rng = new Random(seed);
         var written = Compiled(Source);
-        string[] names = ["fill", "sums", "lanes", "counted", "later", "scratch", "left", "found", "wrong"];
+        string[] names = ["fill", "sums", "lanes", "counted", "later", "numbered", "scratch", "left", "found", "wrong"];
         foreach (var cores in new[] { 1, 2, 4, 8 }) {
             var team = Team(stub, cores);
             foreach (var grain in new[] { 1, 13 }) {
