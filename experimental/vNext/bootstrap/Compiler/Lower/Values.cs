@@ -192,6 +192,11 @@ public sealed partial class Values {
                 classes[c.Result.Name] = Class(c.A);
                 lines[c.Result.Name] = LineOf(c.A);
                 break;
+            case Conversion { Op: ConvertOp.Wrap } c when Word(c.A.Type) && Word(c.Result.Type) && In(c.A).Within(Full(c.Result.Type)):
+                // A wrap that loses nothing keeps the value and its register bits, as a widening does.
+                classes[c.Result.Name] = Class(c.A);
+                lines[c.Result.Name] = LineOf(c.A);
+                break;
             case Conversion { Op: ConvertOp.Wrap } c when Word(c.A.Type) && Word(c.Result.Type) && c.Result.Type.Width == 64:
                 lines[c.Result.Name] = LineOf(c.A);  // Same register bits, though not the same value number.
                 break;
@@ -353,7 +358,7 @@ public sealed partial class Values {
     }
 
     /// <summary>Tests for an expression without side effects or mutable reads. Moving it must preserve its operand and range proofs.</summary>
-    public static bool IsExpression(Instr i) => i is Const or Binary or Unary or MultiplyWide or Checksum or Carry or Compare or Select or Clamp or Conversion or Prove or Construct or Extract or Insert or Lookup or AddressOf or Offset or Indexed;
+    public static bool IsExpression(Instr i) => i is Const or Binary or Unary or MultiplyWide or Checksum or Deposit or Carry or Compare or Select or Clamp or Conversion or Prove or Construct or Extract or Insert or Lookup or AddressOf or Offset or Indexed;
 
     /// <summary>Returns a key for supported expressions and pure calls with results, or <see langword="null"/> otherwise.</summary>
     Key? KeyOf(Instr i) {
@@ -374,6 +379,7 @@ public sealed partial class Values {
                 return new(m.Carryless ? "clear" : "wide", m.Result.Type, Class(x), Class(y));
             }
             case Checksum c: return new("crc32", c.Result.Type, Class(c.State), Class(c.Word));
+            case Deposit d: return new(d.Extracts ? "bits.extract" : "bits.deposit", d.Result.Type, Class(d.Bits), Class(d.Mask));
             case Carry c: return new("carry", c.Result.Type, Class(c.A), Class(c.B), Class(c.In), c.Borrow ? 1 : 0);
             case Compare c: return new("compare", c.A.Type, Class(c.A), Class(c.B), Detail: (int)c.Op);
             case Select s: return new("select", s.Result.Type, Class(s.Cond), Class(s.A), Class(s.B));

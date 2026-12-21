@@ -96,6 +96,16 @@ public sealed record MultiplyWide(Value Result, Value A, Value B, bool Carryless
     public override IEnumerable<Value> Uses => [A, B];
 }
 
+/// <summary>
+/// Deposits the low bits of <see cref="Bits"/> at the set bits of <see cref="Mask"/>, lowest first, and clears the rest (x86 <c>PDEP</c>), or with
+/// <see cref="Extracts"/> gathers the bits of <see cref="Bits"/> under the set bits of <see cref="Mask"/> into the low bits, lowest first (<c>PEXT</c>).
+/// Operands and result are one <c>u32</c> or <c>u64</c> type.
+/// </summary>
+public sealed record Deposit(Value Result, Value Bits, Value Mask, bool Extracts = false) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [Bits, Mask];
+}
+
 /// <summary>Updates CRC-32C state <see cref="State"/> (<c>u32</c>) with 8 little-endian bytes from <see cref="Word"/> (<c>u64</c>).</summary>
 public sealed record Checksum(Value Result, Value State, Value Word) : Instr {
     public override IEnumerable<Value> Defines => [Result];
