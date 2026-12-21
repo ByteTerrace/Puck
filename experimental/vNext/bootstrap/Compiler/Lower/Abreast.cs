@@ -11,6 +11,8 @@ namespace Puck.Compiler;
 /// A block of 32 steps needs each load and store to go through memory byte by byte, and each value that is stored to be worked out in 8 bits. What depends only on the
 /// number of the step, such as whether a neighbour lies past the edge, has to be the same for the whole block: the steps where it is not run one by one before and after.
 /// What depends on the lane is worked out for both sides and blended. A load that only some lanes make must lie where memory can be read (<see cref="Function.Holds"/>).
+/// A store that only some lanes make writes back what stands there in the others. No other core writes there meanwhile: <see cref="Apart"/> counts
+/// such a place as written by every step.
 /// The interpreter runs the result, so <c>Laws/Passes.cs</c> holds it to the loop itself.
 /// </remarks>
 public sealed class Abreast {
@@ -298,6 +300,10 @@ public sealed class Abreast {
         /// <summary>How many conditions that differ from lane to lane surround this place, and the stores that wait there for the other side.</summary>
         int deep;
         List<(Steps.Start To, Value What, Pir.Store By)> waiting = [];
+        /// <summary>The stores that a load at this place would have to see, though memory does not have them yet.</summary>
+        List<(Steps.Start To, Pir.Store By)> unseen = [];
+        /// <summary>What stands at a place just before a store there.</summary>
+        readonly Dictionary<Steps.Start, Value> there = [];
 
         public void Into(List<Instr> body) {
             made = body;
@@ -321,7 +327,7 @@ public sealed class Abreast {
                 switch (i) {
                     case Yield or Next: break;
                     case Load x: {
-                        if (steps.Row(x) is not { Step: 1 } row || deep > 0 && (waiting.Count > 0 || !sure.Contains(row) && !steps.Readable(x, from, to, under))) throw new Unfit();
+                        if (steps.Row(x) is not { Step: 1 } row || !unseen.TrueForAll(s => Elsewhere(s, (row, x))) || deep > 0 && !Reaches(row, x)) throw new Unfit();
                         if (deep == 0) sure.Add(row);
                         exact[x.Result.Name] = Add(v => new Load(v, At(row), 0) { Mark = x.Mark });
                         break;
@@ -330,6 +336,7 @@ public sealed class Abreast {
                         if (steps.Row(x) is not { Step: 1 } row) throw new Unfit();
                         if (deep > 0) {
                             waiting.Add((row, x.Stored, x));
+                            unseen.Add((row, x));
                             break;
                         }
                         sure.Add(row);
@@ -351,26 +358,44 @@ public sealed class Abreast {
             }
         }
 
-        /// <summary>Works out both sides of a condition that differs from lane to lane. A store has to go to the same place on both.</summary>
+        /// <summary>Whether every lane may touch the place, also one whose step does not.</summary>
+        bool Reaches(Steps.Start row, Instr by) => sure.Contains(row) || steps.Readable(by, from, to, under);
+
+        /// <summary>Whether one step cannot touch the same byte with both. Different buffers that may overlap are asked about before the loop.</summary>
+        bool Elsewhere((Steps.Start At, Pir.Store By) a, (Steps.Start At, Load By) b) => a.At.Base == b.At.Base && a.At.Others == b.At.Others ? a.At.From != b.At.From
+            : steps.Buffer(a.By.Address) is { } x && steps.Buffer(b.By.Address) is { } y && x.Name != y.Name;
+
+        /// <summary>Works out both sides of a condition that differs from lane to lane. Where only one side stores, the lanes of the other write back what stands there.</summary>
         void Both(If x) {
             var mask = Mask(x.Cond);
             var outer = waiting;
+            var before = unseen;
             deep++;
-            waiting = [];
+            (waiting, unseen) = ([], [.. before]);
             Walk(x.Then);
             var then = waiting;
-            waiting = [];
+            var after = unseen;
+            (waiting, unseen) = ([], [.. before]);
             if (x.Else is { } other) Walk(other);
             var otherwise = waiting;
             deep--;
             waiting = outer;
-            if (then.Count != otherwise.Count) throw new Unfit();
-            foreach (var (to, what, by) in then) {
-                if (otherwise.FindAll(s => s.To == to) is not [var second] || then.Count(s => s.To == to) != 1) throw new Unfit();
+            unseen = deep > 0 ? [.. unseen, .. after] : [];
+            foreach (var place in then.Concat(otherwise).GroupBy(s => s.To)) {
+                var (to, (_, _, by)) = (place.Key, place.First());
+                if (then.Count(s => s.To == to) > 1 || otherwise.Count(s => s.To == to) > 1) throw new Unfit();
+                if (place.Count() == 1 && !Reaches(to, by)) throw new Unfit();
+                Value Side(List<(Steps.Start To, Value What, Pir.Store By)> side) => side.Find(s => s.To == to) is { What: { } what } ? what
+                    : there.TryGetValue(to, out var known) ? known : there[to] = pass.Named("there", by.Stored.Type);
                 var stored = pass.Named("stored", by.Stored.Type);
-                mixed[stored.Name] = (mask, what, second.What);
-                if (deep > 0) waiting.Add((to, stored, by));
-                else made.Add(new Pir.Store(Low(stored), At(to), 0) { Mark = by.Mark });
+                mixed[stored.Name] = (mask, Side(then), Side(otherwise));
+                if (deep > 0) {
+                    waiting.Add((to, stored, by));
+                    continue;
+                }
+                var at = At(to);
+                if (there.TryGetValue(to, out var stands)) exact[stands.Name] = Add(v => new Load(v, at, 0) { Mark = by.Mark });
+                made.Add(new Pir.Store(Low(stored), at, 0) { Mark = by.Mark });
             }
             if (x.Results.Count == 0) return;
             foreach (var (result, a, b) in x.Results.Zip(((Yield)x.Then.Body[^1]).Values, ((Yield)x.Else!.Body[^1]).Values)) mixed[result.Name] = (mask, a, b);
