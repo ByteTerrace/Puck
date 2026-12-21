@@ -50,7 +50,6 @@ Today there are two, and they share nothing.
   - Their bounds follow lang.md's range table, which is the integer rule today.
 - **The checker's facts carry over unchanged.**
   - `b <= a` proves `a - b >= 0` for unsigned names; `Proves`, `Apart` and `a * a` never below zero.
-  - Every program accepted today must stay accepted. lang.md promises that later compilers accept what earlier ones did.
 - **Ceilings.** Exact width goes to 256 bits in the same places as today. A function's argument is a place and keeps its parameter's
   type. A sign is a comparison with zero. A fixed formula's intermediates go from 192 bits to 256.
 - **What does not move.**

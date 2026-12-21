@@ -51,7 +51,7 @@ public static class PiecesLaws {
     ];
 
     public static void Kept() {
-        var (why, kept) = Run();
+        var (why, kept) = Run(MappedModules.Sources("src/std"));
         Assert.Equal(null, why, "the law as it is");
         Assert.True(kept.KeptLowered > 0 && kept.KeptInlined > 0 && kept.KeptEmitted > 0, $"a kind of piece was never taken as kept: lowered {kept.KeptLowered}, inlined {kept.KeptInlined}, emitted {kept.KeptEmitted}");
         (string Plant, Action<bool> Set)[] plants = [
@@ -59,14 +59,16 @@ public static class PiecesLaws {
             ("the emitter's key forgets a table's values", on => Pieces.Tableless = on),
             ("lowering's key holds a function's tokens and nothing of its module", on => Pieces.Alone = on),
         ];
+        // A planted run needs only the modules the edits reach. Sessions over all of std side by side pass the heap that every law shares.
+        var reached = Reached(MappedModules.Sources("src/std"), "Segments", "Sweeps", "Primes", "Sha256");
         foreach (var (plant, set) in plants) {
             // A flow started before the plant compiles the same edits beside it and must not see it.
             using var go = new ManualResetEventSlim();
-            var beside = Task.Run(() => { go.Wait(); return Run().Why; });
+            var beside = Task.Run(() => { go.Wait(); return Run(reached).Why; });
             set(true);
             try {
                 go.Set();
-                var (planted, _) = Run();
+                var (planted, _) = Run(reached);
                 Assert.True(planted is not null, $"{plant}: the law passes");
                 Assert.Equal(null, beside.Result, $"{plant}: a flow beside the plant");
                 Console.WriteLine($"  {plant}: {planted}");
@@ -78,8 +80,20 @@ public static class PiecesLaws {
         Console.WriteLine($"build/one-function: {Steps.Length} edits in one session make the images a build from nothing makes, taking kept {kept.KeptLowered} lowered, {kept.KeptInlined} inlined and {kept.KeptEmitted} emitted functions and making {kept.Lowered}, {kept.Inlined} and {kept.Emitted} afresh; {plants.Length} plants each fail it");
     }
 
-    static (string? Why, Pieces Kept) Run() {
-        Source[] sources = [.. MappedModules.Sources("src/std"), new("grows.puck", Grows)];
+    /// <summary>The named modules of <paramref name="all"/> and every module they import.</summary>
+    static Source[] Reached(IEnumerable<Source> all, params string[] names) {
+        static IEnumerable<string> Said(Source s, string word) => System.Text.RegularExpressions.Regex.Matches(s.Text, $@"^(?:raw )?{word} (\w+)", System.Text.RegularExpressions.RegexOptions.Multiline).Select(m => m.Groups[1].Value);
+        var by = all.ToDictionary(s => Said(s, "module").First(), StringComparer.Ordinal);
+        var reached = new HashSet<string>(StringComparer.Ordinal);
+        void Reach(string name) {
+            if (by.TryGetValue(name, out var s) && reached.Add(name)) foreach (var import in Said(s, "import")) Reach(import);
+        }
+        foreach (var name in names) Reach(name);
+        return [.. reached.Select(n => by[n])];
+    }
+
+    static (string? Why, Pieces Kept) Run(IEnumerable<Source> std) {
+        Source[] sources = [.. std, new("grows.puck", Grows)];
         var session = new Session();
         if (Built(session, sources, "as it is") is var (_, first) && first is not null) return (first, session.FunctionPieces);
         foreach (var (what, file, was, now) in Steps) {

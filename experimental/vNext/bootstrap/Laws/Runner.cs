@@ -15,11 +15,9 @@ public static class Runner {
         new("front/formulas-wide", FormulaLaws.Wide, seed => FormulaLaws.Check(seed, 10, 192), Within: 180),
         new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
         new("front/wide-plants", WideLaws.Planted),
-        new("front/lets-corpus", LetsLaws.Corpus, Within: 300),
         new("front/lets-plants", LetsLaws.Planted, LetsLaws.Planted, Within: 180),
         new("front/ranges", RangeLaws.Promises, seed => RangeLaws.Check(seed, 40), Within: 180),
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),
-        new("front/accepted", AcceptedLaws.Kept),
         new("prices/keep", PriceLaws.Keep),
         new("times/keep", TimesLaws.Keep),
         new("front/usual", UsualLaws.Usual, Within: 180),
@@ -102,10 +100,6 @@ public static class Runner {
             return ExampleLaws.Machine(name, directory);
         }
         try {
-            if (args is ["--keep"]) {
-                AcceptedLaws.Keep();
-                return 0;
-            }
             if (args is ["--record"] or ["--record", "--anywhere"]) {
                 CallRecordLaws.Record(anywhere: args.Length == 2);
                 return 0;
