@@ -210,19 +210,40 @@ public sealed partial class Checker {
                 return UnknownValue;
             }
             var given = ArgumentsOf(s)[0].Value;
-            var number = Unwrapped(() => Bind(given, e.Number));
-            if (number.Type == e) {
-                return number;  // Redundant type name used as identity cast.
-            }
+            var said = Quietly(given, e.Number).Type;
+            if (said == e) return Unwrapped(() => Bind(given, e.Number));  // Redundant type name used as identity cast.
+            var number = Unwrapped(() => said is Ty.Enum ? Bind(given, e.Number) : e.Set ? Fit(given, e.Number) : Bind(AsItIs(given), e.Number));
             number = number.Type is Ty.Enum other ? Bad("T001", given.Span, new($"Expected `{e.Whole}` to construct `{e}`, but found `{other}`") {
                 Help = "Supply the underlying integer, or map the variants explicitly with `match`.",
-            }, Stand(given.Span, $"{e.Whole}({given.Text})")) : Coerce(number, e.Number, given.Span);
+            }, Stand(given.Span, $"{e.Whole}({given.Text})")) : !e.Set && where != Where.Shader && number.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && !PastWide(number) ? number
+                : Placed(number, given, e.Number);
             if (number.Type.IsUnknown) {
                 return number;
             }
             if (e.Set) {
                 return number is Literal l ? new Literal(e, l.Lanes) { Range = l.Range } : new Retyped(e, number) { Range = number.Range };
             }
+            // Where every number that it can be names a variant, it is one.
+            if (!number.Range.IsEmpty && number.Range.High - number.Range.Low < e.Values.Count) {
+                var named = e.Values.Select(v => (BigInteger)v.Number).ToHashSet();
+                if (Enumerable.Range(0, (int)(number.Range.High - number.Range.Low) + 1).All(k => named.Contains(number.Range.Low + k))) {
+                    asked = true;
+                    number = In(number, e.Number);
+                    return number is Literal l ? new Literal(e, l.Lanes) { Range = l.Range } : new Retyped(e, number) { Range = number.Range };
+                }
+            }
+            // A number that its integer type does not hold names no variant either.
+            if (!number.Range.Within(Range.Of(e.Number.Pir!))) {
+                var full = Range.Of(e.Number.Pir!);
+                return Once(number, n => {
+                    var low = new Cast(e.Number, ConvertOp.Wrap, n);
+                    Expr named = HasName(e, low);
+                    if (n.Range.Low < full.Low) named = new Logic(true, new Comparison(Cmp.Ge, n, Constant(n.Type, full.Low)), named);
+                    if (n.Range.High > full.High) named = new Logic(true, new Comparison(Cmp.Le, n, Constant(n.Type, full.High)), named);
+                    return new Build(new Ty.Maybe(e), new[] { new Retyped(e, low), named });
+                });
+            }
+            number = In(number, e.Number);
             // Return `none` for integers that match no declared variant.
             return Once(number, n => new Build(new Ty.Maybe(e), new[] { new Retyped(e, n), HasName(e, n) }));
         }

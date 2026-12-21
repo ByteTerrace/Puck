@@ -24,7 +24,7 @@ export fn init(bytes: u64) -> bool {
   let used = Os.reserve(bytes = count)
   if u64(at) == 0 or u64(used) == 0 { return false }
   r.used = used
-  r.pages = u32(count)
+  r.pages = count
   r.at = at
   return true
 }
@@ -51,7 +51,7 @@ export fn take(bytes: u32) -> ptr {
     if run == want {
       let first = wrap(page + 1 - want)
       for p in first..page + 1 bound 1048576 {
-        used[p] = 1 else { break }
+        used[p] = 1
       }
       found = r.at + min(first, 1048576) * 4096
       break
@@ -66,7 +66,7 @@ export fn take(bytes: u32) -> ptr {
 }
 
 /// Returns the total code-pool capacity in bytes.
-export fn size() -> u64 { return u64(Region(address(region)).pages) * 4096 }
+export fn size() -> u64 { return (Region(address(region)).pages) * 4096 }
 
 /// Returns the number of bytes currently allocated in the code pool.
 export fn in_use() -> u64 {
@@ -74,7 +74,7 @@ export fn in_use() -> u64 {
   var n: u64 = 0
   lock(r = &r)
   let used = claim(&[u8], r.used, r.pages)
-  for page in 0..length(used) bound 1048576 { n += u64(used[page]) }
+  for page in 0..length(used) bound 1048576 { n += used[page] }
   unlock(r = &r)
   return min(n, 1048576) * 4096
 }

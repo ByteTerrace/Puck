@@ -714,10 +714,10 @@ public sealed partial class Checker {
         if (element!.IsBroken) {
             return UnknownValue;
         }
-        if (!element.CanStart || element.BeginsApart) {
-            return Bad("A003", first.Span, new($"Stack buffer element type `{element}` is incompatible with zero-filled storage") {
-                Note = "`stack` initializes every byte to zero.",
-                Help = "Use a type that accepts zero and has no nonzero member defaults.",
+        if (!element.CanStart || element is { BeginsApart: true, InPlace: true }) {
+            return Bad("A003", first.Span, new($"Stack buffer element type `{element}` has nothing to start with") {
+                Note = "`stack` starts every member with its default, or with zero.",
+                Help = element.InPlace ? "Use elements whose arrays start with zeros." : "Give each member that cannot be zero a default.",
             }, Stand(s.Span, "0"));
         }
         // Arrays without addresses or floats can stay in simulation. A struct buffer yields a reference.
@@ -743,10 +743,24 @@ public sealed partial class Checker {
         if (some is not null) {
             // At least one element, so that a buffer of none has an address too.
             var room = (int)BigInteger.Max(bytes, stride);
-            return Once(some, n => View(new Ty.View(element, true), new Buffer(room, new Operate(Ty.U64, Arith.Mul, Mode.Proved, n, Number((ulong)stride)) { Range = new(n.Range.Low * stride, n.Range.High * stride) }), n));
+            return Once(some, n => Started(element, n, new Ty.View(element, true), new Buffer(room, new Operate(Ty.U64, Arith.Mul, Mode.Proved, n, Number((ulong)stride)) { Range = new(n.Range.Low * stride, n.Range.High * stride) })));
         }
         var buffer = new Buffer((int)bytes);
-        return named is not null ? new Retyped(new Ty.Ref(named), buffer) : new Build(new Ty.View(element, true, (uint)count), new Expr[] { buffer });
+        return Started(element, Number((ulong)count), named is not null ? new Ty.Ref(named) : new Ty.View(element, true, (uint)count), buffer);
+    }
+
+    /// <summary>A new buffer as a view or a reference, its elements started with their members' defaults where those are not zero.</summary>
+    Expr Started(Ty element, Expr count, Ty type, Expr buffer) {
+        Expr As(Expr at) => type is Ty.View view ? View(view, at, count) : new Retyped(type, at);
+        if (!element.BeginsApart) return As(buffer);
+        var (store, at) = Keep(buffer);
+        var i = new Variable("i", Ty.U64, VariableKind.Local, default);
+        var most = (long)count.Range.High;
+        var nth = new Read(Whole(i)) { Range = new(0, Math.Max(most - 1, 0)) };
+        var each = new MemoryWrite(element, new Advance(at, nth, new Ty.View(element, true).Stride), Rebuilt(element, new(Begins(element).SelectMany(x => x))));
+        return new Sequence(new[] { store, new Count(i, Constant(Ty.U64, 0), count, most, new Statement[] { each }) }, As(at));
+
+        static IEnumerable<Seq<UInt128>> Begins(Ty t) => t is Ty.Record r ? r.Members.SelectMany(m => m.Start ?? Begins(m.Type)) : t.Leaves.Select(l => new Seq<UInt128>(new UInt128[l.Lanes]));
     }
 
     // ---- Whole-array copy and compare

@@ -105,9 +105,10 @@ form arrays, including `[x]` for one element.
   beside an integer defaults to `fixed64`. In a product expected to give
   `fixed64`, a literal or integer paired with `unit64` takes `fixed64`.
 - An integer converts implicitly to a fixed-point destination if its
-  inferred range fits. Conversion to `float32` and conversions in shaders
-  require explicit syntax. An integer quotient also requires explicit
-  conversion. In a fixed-point or floating-point context, bare integer
+  inferred range fits, and to `float32` if it is within ±2²⁴, where
+  `float32` holds every integer: with `n` in `0..96`, a shader writes
+  `n * 0.15`. A wider one could round and says `float32(...)`. An integer
+  quotient also requires explicit conversion. In a fixed-point or floating-point context, bare integer
   division must have no remainder. `8 / 2` gives 4. Use `7.0 / 2` for 3.5.
 
 An untyped `const` stands for its parenthesized expression, typed at each
@@ -363,25 +364,29 @@ bitwise operators with arithmetic or one another. `and`, `or` and
 `if c then a else b` evaluate only the operands needed.
 
 **Exact width.** Where an integer is compared, is an index or the end of a
-slice, stands before an `else` or goes into a place that says its type,
+slice, stands before an `else` or goes into a place,
 `+ - * / % & >>`, unary `-`, `sum`, `min`, `max`, `clamp`, `abs` and `if` are
 exact up to 128 bits, in parentheses and inside one another too, on single
 numbers and over lanes alike. Any other operator needs operands that fit their
-types. Shaders have no exact width.
+types. Shaders have no exact width, but a place in them too takes a single
+integer of any integer type that is proved to fit.
 
-A place that says its type is a result, an argument, a member, the target of an
-assignment, a typed `let`, `var` or `const`, an element of a constant, a lane
-of a typed vector, or an end of a loop whose counter says its type. A single integer of any integer type goes in if it is proved to fit, so
-only the result has to: with `heat: u8`, `heat = max(heat - 180, 0)` stands as
-written. What is not proved takes the `else` or is refused (`R001`), and never
-changes its value. A call's result has the type that it declares, and an
-untyped `let` the type of its operands.
+A place is a result, an argument, a member, the target of an assignment, a
+`let`, `var` or `const`, an element of a constant, a lane of a typed vector,
+or an end of a loop whose counter says its type. A single integer of any
+integer type goes in if it is proved to fit, so only the result has to: with
+`heat: u8`, `heat = max(heat - 180, 0)` stands as written. What is not proved
+takes the `else` or is refused (`R001`), and never changes its value. A call's
+result has the type that it declares. A `let` or `var` without a type is a
+place of the type that its operands have: over two `u32`,
+`let apart = abs(a - b)` is a `u32`.
 
 Everywhere else two integers of different types meet in the one whose type
 holds every value of the other, operands as well as the arms of an `if` and
 what `min`, `max` and `clamp` take: over a `u32` and a `u64`, an untyped `let`
 is a `u64`. Where neither does, as with `u32` and `i32`, convert one (`T001`). A
-shift's count may be of any integer type.
+shift's count may be of any integer type, and says nothing of the number that
+is shifted: into a `u64`, `1 << n` is a `u64`.
 
 A comparison's operands are exact further: through `+`, `-` and `*` and parentheses, a sum, difference or product
 may pass 128 bits, to 256 (`R001` past that), and two integers of types that no 128-bit type holds together
@@ -776,7 +781,9 @@ a default for old saves, as in `shelf(u8 = 5)`.
 
 Only numbered enums (`enum Exit: u32 { good = 0 refused = 1 }`) convert
 to and from their declared integer type (signed or unsigned, 8 to 64 bits).
-`Exit(n)` returns `none` for an unknown number. Store the integer in
+`Exit(n)` is the variant where `n` is proved to name one, as
+`Suit(i / 13)` does for `i` in `0..52`. Otherwise it returns `none` for an
+unknown number. Store the integer in
 structs filled by the OS or a driver.
 
 A flag set (`set Use: u32 { read = 1 write = 2 }`) admits every underlying
@@ -799,7 +806,8 @@ integers. A slice is read-only unless a writable view is requested,
 explicitly with `&v[..]` or by context. `&v[i]` refers to a struct element.
 Overlapping views observe writes in statement order.
 
-`stack([T; N])` gives a zeroed writable buffer up to 1 MiB. Its length may be
+`stack([T; N])` gives a writable buffer up to 1 MiB, its numbers zero and the
+members of its structs at their defaults. Its length may be
 known only when the code runs, as in `stack([u64; length(items)])` after
 `if length(items) > 1024 { return false }`: the frame has room for the proved
 limit, and only the part in use is cleared. So a function makes its own
