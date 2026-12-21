@@ -24,9 +24,6 @@ static partial class GenericLaws {
     [GeneratedRegex(@"\b(?:(unsigned|signed|wide|unit|bits|greatest|least)\(T\)|T)(x2)?(?!\w)")]
     private static partial Regex Types();
 
-    /// <summary>The greatest or the least value of an integer type as a literal, or null for another type.</summary>
-    static string? Edge(PType t, bool greatest) => !t.IsInt ? null : greatest ? $"{t.Kind.Name}({(BigInteger.One << (t.IsSigned ? t.Width - 1 : t.Width)) - 1})"
-        : t.IsSigned ? $"({t.Kind.Name}({1 - (BigInteger.One << (t.Width - 1))}) - 1)" : $"{t.Kind.Name}(0)";
 
     /// <summary>Substitutes <c>T</c> and type helpers with concrete names for <paramref name="k"/>, or returns null if <paramref name="k"/> lacks a helper.</summary>
     static string? By(Kind k, string text) {
@@ -34,7 +31,8 @@ static partial class GenericLaws {
         var by = Types().Replace(text, m => {
             string? name = m.Groups[1].Value switch {
                 "" => k.Name, "bits" => $"{t.Width}",
-                "greatest" or "least" => Edge(t, m.Groups[1].Value == "greatest"),
+                // It reads like the number and brings its type along, which no literal does. cases/ends.puck holds the numbers.
+                "greatest" or "least" => t.IsInt ? $"{m.Groups[1].Value}({k.Name})" : null,
                 "unit" => t.IsFixed ? "unit64" : t.IsFloat ? "float32" : null,
                 _ when !t.IsInt => null,
                 "wide" => t.Width == 128 ? null : $"{(t.IsSigned ? "i" : "u")}{2 * t.Width}",

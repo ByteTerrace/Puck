@@ -1,0 +1,47 @@
+/// The ends of the integer types: which numbers they are, and what `~`, `wrap` and `sat` make of them. Beside another
+/// integer an end takes that one's type. Alone it has the type that it names, which these three need.
+module Ends
+
+/// Returns the greatest value of the type of `like`.
+export fn greatest_like(like: T) -> T where T in whole { return greatest(T) }
+
+/// Returns the complement of the greatest value of the type of `like`.
+export fn complement_like(like: T) -> T where T in whole { return ~greatest(T) }
+
+example {
+  least(i8) == -128
+  greatest(i8) == 127
+  least(i16) == -32768
+  greatest(i16) == 32767
+  least(i32) == -2147483648
+  greatest(i32) == 2147483647
+  least(i64) == -9223372036854775808
+  greatest(i64) == 9223372036854775807
+  least(u8) == 0
+  greatest(u8) == 255
+  greatest(u16) == 65535
+  greatest(u32) == 4294967295
+  greatest(u64) == 18446744073709551615
+  greatest_like(like = 0i8) == 127
+  complement_like(like = 0i8) == -128
+  complement_like(like = 0u64) == 0
+}
+
+/// Returns `a` with the bits that `u8` does not have cleared.
+export fn low_byte(a: u32) -> u32 { return a & greatest(u8) }
+
+example {
+  low_byte(a = 0x1234) == 0x34
+  ~greatest(u8) == 0
+  ~least(i16) == 32767
+  wrap(greatest(u8) + 1) == 0
+  wrap(least(i32) - 1) == 2147483647
+  sat(greatest(u16) + 1) == 65535
+  sat(least(i8) - 1) == -128
+  clamp(least(i32), 0, 3) == 0
+}
+
+/// Returns the complement of an end in a wider place. The complement is of the type that the end names.
+export fn complement_in_u32() -> u32 { return ~greatest(u8) }
+
+example { complement_in_u32() == 0 }
