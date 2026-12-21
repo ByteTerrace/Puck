@@ -646,7 +646,7 @@ fn product(x: u128, y: u128) -> Wide {
   let down = mul_wide(x1, y0)
   let middle = (first >> 64) + (across & low_half) + (down & low_half)
   // Never wraps: the high half of a product of two numbers of 128 bits has 128 bits.
-  let high = wrap(mul_wide(x1, y1) + (across >> 64) + (down >> 64) + (middle >> 64))
+  let high = mul_wide(x1, y1) + (across >> 64) + (down >> 64) + (middle >> 64)
   return Wide(high = high, low = (first & low_half) | ((middle & low_half) << 64))
 }
 
@@ -658,7 +658,7 @@ every(x: u128, y: u128 in 0..0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF) {
   // One more of `y` adds one more `x`, carrying into the high half.
   let o = product(x = x, y = y + 1)
   let low = wrap(n.low + x)
-  o.low == low and o.high == wrap(n.high + (if low < n.low then 1 else 0))
+  o.low == low and o.high == (n.high + (if low < n.low then 1 else 0))
 }
 
 example {
@@ -671,7 +671,7 @@ fn beyond_root(s: u128 in 0..=1 << 97, a: u128 in 0..=1 << 73, c: u128 in 0..=1 
   let square = product(x = a, y = a)
   let low = product(x = s, y = square.low)
   // Never wraps: `square.high` is below 2^18 and `s` 2^97 or less, and their sum below 2^243.
-  let high = wrap(low.high + wrap(s * square.high))
+  let high = wrap(low.high + (s * square.high))
   let other = product(x = c, y = c)
   if high != other.high { return if high > other.high then 1 else -1 }
   if low.low != other.low { return if low.low > other.low then 1 else -1 }

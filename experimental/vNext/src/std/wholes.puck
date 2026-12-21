@@ -11,7 +11,7 @@ export fn ceil_divide(a: T in 0.., b: T in 1..) -> T in 0..=a where T in whole {
 }
 
 every(a: T in 0.., b: T in 1..) {
-  ceil_divide(a = a, b = b) == wrap(a / b + (if a % b == 0 then 0 else 1))
+  ceil_divide(a = a, b = b) == (a / b + (if a % b == 0 then 0 else 1))
 }
 
 /// Returns `a / b` rounded down toward negative infinity (including for negative `a`, where `/` truncates toward zero).
@@ -39,8 +39,8 @@ every(a: T, b: T in 1..) {
   let past = floor_modulo(a = a, b = b)
   let rest = b - past
   past >= rest or q == below
-  past <= rest or q == wrap(below + 1)
-  past != rest or (q % 2 == 0 and (q == below or q == wrap(below + 1)))
+  past <= rest or q == (below + 1)
+  past != rest or (q % 2 == 0 and (q == below or q == (below + 1)))
 }
 
 example {
@@ -60,7 +60,7 @@ every(a: T, b: T in 1..) {
   let r = floor_modulo(a = a, b = b)
   r >= 0 and r < b
   let q = floor_divide(a = a, b = b)
-  q == a / b or q == wrap(a / b - 1)
+  q == a / b or q == (a / b - 1)
   wrap(q * b + r) == a
 }
 
@@ -82,17 +82,17 @@ usual(x: u64 in 0..1048576) { align_down(x = x, to = 64) }
 export fn align_up(x: T, to: T in 1..) -> T? where T in unsigned {
   let past = x % to
   if past == 0 { return x }
-  let more = wrap(to - past)
+  let more = to - past
   if x > wrap(~T(0) - more) { return none }
   return wrap(x + more)
 }
 
 every(x: T, to: T in 1..) {
   let down = align_down(x = x, to = to)
-  down % to == 0 and down <= x and wrap(x - down) < to
+  down % to == 0 and down <= x and (x - down) < to
   // Without a multiple above x, fewer than `to` numbers follow the last one.
-  let up = align_up(x = x, to = to) else { return down != x and wrap(~T(0) - down) < to }
-  up % to == 0 and up >= x and wrap(up - x) < to
+  let up = align_up(x = x, to = to) else { return down != x and (~T(0) - down) < to }
+  up % to == 0 and up >= x and (up - x) < to
 }
 
 example {
@@ -126,7 +126,7 @@ export fn gcd(a: T, b: T) -> T where T in unsigned {
 every(a: T, b: T) {
   let d = gcd(a = a, b = b)
   // Euclid's step keeps the divisor and makes b smaller, down to 0.
-  d == (if b == 0 then a else gcd(a = b, b = a % max(b, 1)))
+  d == (if b == 0 then a else gcd(a = b, b = a % b))
 }
 
 example { gcd(a = 12u32, b = 18) == 6 }
@@ -142,8 +142,8 @@ export fn lcm(a: T, b: T) -> T? where T in u8, u16, u32, u64 {
 
 every(a: T, b: T) {
   let d = max(gcd(a = a, b = b), 1)
-  let m = lcm(a = a, b = b) else { return b > 0 and a / d > ~T(0) / max(b, 1) }
-  if a == 0 or b == 0 then m == 0 else m % max(a, 1) == 0 and m / max(a, 1) == b / d
+  let m = lcm(a = a, b = b) else { return b > 0 and a / d > ~T(0) / b }
+  if a == 0 or b == 0 then m == 0 else m % a == 0 and m / a == b / d
 }
 
 /// Returns the inverse of odd `n` modulo `2^bits(T)`. A wrapping product of a multiple of `n` and this inverse gives

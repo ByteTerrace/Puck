@@ -954,7 +954,7 @@ Wholes.align_down'u64 5.03 a tick, 3015 calls (x, to) written to
 Wholes.align_up'u64 0.20 a tick, 117 calls (x, to) written to
   ask 0: 16 / 125
   ask 89: 109 / 117
-  ask 146: 0 / 8
+  ask 140: 0 / 8
 Xxh3.avalanche 14.02 a tick, 8414 calls (value)
   10172863461660242206 × 2
   10470577781280396712 × 2

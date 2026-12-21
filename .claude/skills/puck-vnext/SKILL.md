@@ -34,7 +34,7 @@ Paths starting with `spec/`, `src/`, `design/`, or `bootstrap/` are relative to 
 6. **Check prices.** Run `puckc prices` from `experimental/vNext` to compare usual and longest Steam Deck estimates against `experimental/vNext/spec/prices.txt` (`experimental/vNext/bootstrap/Compiler/Products/Prices.cs`). Do not pass `--keep`.
 7. **Check both targets.**
    - **Zen 2 (Steam Deck):** Modeled directly by `puckc prices` and `puckc ask --code`. Avoid microcoded `pdep`/`pext` and watch `blsi` (`experimental/vNext/design/code/README.md`, `experimental/vNext/spec/best.txt`).
-   - **Zen 4 (Steam Machine):** The price model has a Zen 4 core (`experimental/vNext/bootstrap/Compiler/X64/Zen4.cs`, uncalibrated), but `puckc prices` and `puckc ask --code` still price on Zen 2; `--upper` waits for the tier (`experimental/vNext/design/code/README.md`). Compare hardware timings against `experimental/vNext/spec/best.txt` over unseen cases.
+   - **Zen 4 (Steam Machine):** `puckc ask Module.function --code --upper` compiles for the upper end (`pdep`/`pext` kept) and prices on the Zen 4 core (`experimental/vNext/bootstrap/Compiler/X64/Zen4.cs`, `experimental/vNext/design/zen4/README.md`); `puckc prices` stays on Zen 2. Compare hardware timings against `experimental/vNext/spec/best.txt` over unseen cases.
 
 Run relevant laws (`front/examples`, `front/refused`, `front/proofs-hold`, `usual/records`, `x86/printed`) when changing `experimental/vNext/src/std/` or worlds (`experimental/vNext/README.md`). See [references/loop.md](references/loop.md) for details.
 
