@@ -496,6 +496,8 @@ public sealed record Function(
     public Seq<Function> Blocks { get; init; } = Seq<Function>.Empty;
     /// <summary>Gets the bytes that can be read through each parameter for the whole call, 0 where it is no pointer or nothing says how many. Empty is 0 for each.</summary>
     public Seq<int> Holds { get; init; } = Seq<int>.Empty;
+    /// <summary>Gets for each parameter the shape of what lies behind it where that hangs on a type left open, so that <see cref="Holds"/> can say its size in a version. Empty is none for each.</summary>
+    public Seq<Shape?> Behind { get; init; } = [];
 }
 
 /// <summary>Defines a read-only table of bit patterns, one per element, placed in the image's <c>const</c> section.</summary>
