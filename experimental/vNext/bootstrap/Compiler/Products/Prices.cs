@@ -159,9 +159,9 @@ public static class Prices {
                 var (board, told, refusals) = (new SortedDictionary<string, Price>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal), new Diagnostics());
                 // Estimate each function and each generic's widest versions once in parallel, then record world-call estimates alongside `usual` blocks.
                 string Line(InterfaceGeneric g, Choice choice) => $"{m.Name}.{g.Name} for {(g.Type.Length > 0 ? choice.Name : $"{choice.Lanes} lanes")}";
-                var functions = m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu)).ToArray();
+                var functions = m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu) && !Handed(f)).ToArray();
                 // Price each generic standalone using its widest 64-bit-fitting type (or first), for each number of lanes.
-                var widest = m.Interface.Generics.SelectMany(g => g.Versions.Where(v => v.Choice.Kind == g.Versions.Where(v => Pir.PType.Of(v.Choice.Kind).Width <= 64)
+                var widest = m.Interface.Generics.Where(g => !g.Versions[0].As.Parameters.Any(p => p is Ty.Behaviour)).SelectMany(g => g.Versions.Where(v => v.Choice.Kind == g.Versions.Where(v => Pir.PType.Of(v.Choice.Kind).Width <= 64)
                     .DefaultIfEmpty(g.Versions[0]).MaxBy(v => Pir.PType.Of(v.Choice.Kind).Width).Choice.Kind).Select(v => (Line: Line(g, v.Choice), Export: v.As))).ToArray();
                 var lines = functions.Select(f => $"{m.Name}.{f.Name}").Concat(widest.Select(w => w.Line)).ToArray();
                 var prices = new Price[lines.Length];
@@ -204,7 +204,7 @@ public static class Prices {
                     // The cases say what a caller usually gives, not how long the longest call takes: a function over a view keeps its own
                     // longest, so much for each element, where the copy's longest would run to the bound of a view.
                     var longest = new Time(Nanoseconds(Math.Max(b.Usual, b.Longest)), 0);
-                    if (m.Symbol!.Functions.Any(f => f.Name == b.Function && f.Exported && f.Of is null)
+                    if (m.Symbol!.Functions.Any(f => f.Name == b.Function && f.Exported && f.Of is null && !Handed(f))
                         && (board.TryGetValue($"{m.Name}.{b.Function}", out var own) ? own : Of(made.Modules, m, m.Machine!, b.Function, core)).Longest is { Each: > 0 } each) {
                         longest = each;
                     }
@@ -225,6 +225,9 @@ public static class Prices {
         }
         return new(now, shares, withdrawn, refused.All, []);
     }
+
+    /// <summary>Returns whether <paramref name="f"/> takes behaviour. It then has no time of its own: its `usual` blocks give it some, and so does each caller.</summary>
+    static bool Handed(FunctionSymbol f) => f.Parameters.Any(p => p.Type is Ty.Behaviour);
 
     /// <summary>Parses baseline lines by entry name, mapping each name to its formatted times and workload notes.</summary>
     public static Dictionary<string, string> Lines(IEnumerable<string> board) =>

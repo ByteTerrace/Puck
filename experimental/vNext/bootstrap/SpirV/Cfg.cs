@@ -46,9 +46,15 @@ public sealed record LoadPush(Val Out, int Member) : Node {
 }
 
 /// <summary>Loads one <c>u32</c> word from the frame's shown-data storage buffer.</summary>
-public sealed record LoadShown(Val Out, Val Index) : Node {
+public sealed record LoadShown(Val Out, Val Index, bool Computed = false) : Node {
     public override Val? Result => Out;
     public override IEnumerable<Val> Uses => [Index];
+}
+
+/// <summary>Writes one word of the invocation's result into the frame's compute buffer.</summary>
+public sealed record StoreWord(Val Index, Val Word) : Node {
+    public override Val? Result => null;
+    public override IEnumerable<Val> Uses => [Index, Word];
 }
 
 /// <summary>Stores <see cref="Value"/> into entry output variable <see cref="Output"/>.</summary>

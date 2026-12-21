@@ -1,0 +1,3196 @@
+/// Formats a Puck syntax tree produced by `Words.scan` and `Grammar.parse` into canonical text with 120-column Unicode
+/// scalar width (Wadler-Lindig layout matching `bootstrap/Compiler/Front/Formatter.cs`).
+module Form
+import Views
+import Words
+import Grammar
+
+/// Maximum target line width measured in Unicode scalar columns.
+export const page_width: u32 = 120
+
+/// Layout document node kinds for the flat Wadler-Lindig IR.
+export enum DocKind: u8 {
+  Word = 0
+  BlockText = 1
+  LastComma = 2
+  Run = 3
+  Inner = 4
+  Group = 5
+  Break = 6
+  Line = 7
+  Note = 8
+  Item = 9
+  Above = 10
+}
+
+/// One node in the flat layout document arena.
+export struct Doc {
+  kind: DocKind
+  flag: bool
+  shared: bool
+  start: u32
+  len: u32
+  aux: u32
+  first: i32
+}
+
+/// One standalone comment line preceding a token, referencing a byte slice inside source.
+export struct CommentLine {
+  start: u32
+  len: u32
+  blank: bool
+}
+
+/// Work stack entry for the iterative Wadler-Lindig renderer.
+export struct Work {
+  indent: u32
+  flat: bool
+  doc: u32
+}
+
+/// Work stack entry for the iterative lookahead fit check.
+export struct FitWork {
+  flat: bool
+  doc: u32
+}
+
+/// Recorded start offset and indentation of an item's first output line.
+export struct LineStart {
+  token: u32
+  line: u32
+  indent: u32
+}
+
+/// Output byte count from `format`, with `overflow` set if any caller buffer ran out of space.
+export struct FormatResult {
+  written: u32
+  overflow: bool
+}
+
+struct Part {
+  first: u32
+  last: u32
+  node: i32
+}
+
+struct FormState {
+  docs: u32
+  parts: u32
+  comments: u32
+  opened: u32
+  out: u32
+  line: u32
+  column: u32
+  written: bool
+  has_note: bool
+  note_start: u32
+  note_len: u32
+  note_gap: u32
+  note_first: i32
+  has_begins: bool
+  begins: u32
+  starts: u32
+  overflow: bool
+}
+
+struct BuildFrame {
+  kind: u8
+  phase: u8
+  flag: bool
+  node: u32
+  aux: u32
+  aux2: u32
+  idx: u32
+  count: u32
+  pstart: u32
+  out_start: u32
+  before_open: u32
+  result: u32
+}
+
+const bf_node: u8 = 0
+const bf_token: u8 = 1
+const bf_body: u8 = 2
+const bf_several: u8 = 3
+const bf_words: u8 = 4
+const bf_lines: u8 = 5
+const bf_chain: u8 = 6
+const bf_operators: u8 = 7
+const bf_choice: u8 = 8
+const bf_cond: u8 = 9
+const bf_instead: u8 = 10
+const bf_if: u8 = 11
+const bf_module: u8 = 12
+const bf_singleton_list: u8 = 13
+
+const max_build_frames: u32 = 512
+const max_parts: u32 = 8192
+const max_emit_items: u32 = 8192
+
+fn to_i32(x: u32) -> i32 { return if x <= 2147483647 then i32(x) else 2147483647 }
+
+fn to_u32(x: i32) -> u32 { return if x >= 0 then u32(x) else 0 }
+
+fn tok_at(tokens: [Words.Token], i: u32) -> Words.Token {
+  let n = u32(length(tokens)) else {
+    return Words.Token(
+      kind = .End,
+      start = 0,
+      length = 0,
+      trivia = 0,
+      value_start = 0,
+      value_length = 0,
+      has_value = false,
+    )
+  }
+  if i < n { return tokens[i] }
+  if n > 0 { return tokens[n - 1] }
+  return Words.Token(
+    kind = .End,
+    start = 0,
+    length = 0,
+    trivia = 0,
+    value_start = 0,
+    value_length = 0,
+    has_value = false,
+  )
+}
+
+fn tok_kind(tokens: [Words.Token], i: u32) -> Words.TokenKind { return tok_at(tokens = tokens, i = i).kind }
+
+fn trivia_of(source: [u8], tokens: [Words.Token], i: u32) -> [u8] {
+  let t = tok_at(tokens = tokens, i = i)
+  let from = t.start - t.trivia else 0
+  return source[from..t.start] else ""
+}
+
+fn tok_slice(source: [u8], tokens: [Words.Token], i: u32) -> [u8] {
+  let t = tok_at(tokens = tokens, i = i)
+  return source[t.start..wrap(t.start + t.length)] else ""
+}
+
+fn has_byte(bytes: [u8], b: u8) -> bool {
+  for i in 0..length(bytes) bound Views.most {
+    if bytes[i] == b { return true }
+  }
+  return false
+}
+
+fn find_byte(bytes: [u8], b: u8) -> i32 {
+  for i in 0..length(bytes) bound Views.most {
+    let idx = u32(i)
+    if bytes[i] == b { return to_i32(x = idx) }
+  }
+  return -1
+}
+
+fn find_slash_slash(bytes: [u8]) -> i32 {
+  let n = length(bytes)
+  if n < 2 { return -1 }
+  for i in 0..n - 1 bound Views.most {
+    let idx = u32(i)
+    if bytes[i] == '/' and bytes[i + 1] == '/' { return to_i32(x = idx) }
+  }
+  return -1
+}
+
+fn on_new_line(source: [u8], tokens: [Words.Token], i: u32) -> bool {
+  return has_byte(bytes = trivia_of(source = source, tokens = tokens, i = i), b = '\n')
+}
+
+fn has_blank_line(spaces: [u8]) -> bool {
+  let nl = find_byte(bytes = spaces, b = '\n')
+  if nl < 0 { return false }
+  let after = wrap(to_u32(x = nl) + 1)
+  let rest = spaces[after..length(spaces)] else ""
+  return has_byte(bytes = rest, b = '\n')
+}
+
+fn has_comment_between(source: [u8], tokens: [Words.Token], first: u32, last: u32) -> bool {
+  var i = wrap(first + 1)
+  while i <= last bound Views.most {
+    if find_slash_slash(bytes = trivia_of(source = source, tokens = tokens, i = i)) >= 0 { return true }
+    i = wrap(i + 1)
+  }
+  return false
+}
+
+fn is_ws_byte(b: u8) -> bool { return b == ' ' or b == '\t' or b == '\r' or b == '\n' or b == 0x0B or b == 0x0C }
+
+fn trim_end_len(bytes: [u8]) -> u32 {
+  var end = u32(length(bytes))
+  while end > 0 bound Views.most {
+    let b = bytes[end - 1] else { break }
+    if is_ws_byte(b = b) {
+      end = end - 1
+    } else {
+      break
+    }
+  }
+  return end
+}
+
+fn is_all_ws(bytes: [u8]) -> bool {
+  for i in 0..length(bytes) bound Views.most {
+    if not is_ws_byte(b = bytes[i]) { return false }
+  }
+  return true
+}
+
+fn starts_with_three_quotes(bytes: [u8]) -> bool {
+  return length(bytes) >= 3 and bytes[0] == '"' and bytes[1] == '"' and bytes[2] == '"'
+}
+
+fn starts_with_doc(bytes: [u8]) -> bool {
+  return length(bytes) >= 3 and bytes[0] == '/' and bytes[1] == '/' and bytes[2] == '/'
+}
+
+fn starts_with_four_spaces(bytes: [u8]) -> bool {
+  return length(bytes) >= 4 and bytes[0] == ' ' and bytes[1] == ' ' and bytes[2] == ' ' and bytes[3] == ' '
+}
+
+// ---- arena writers
+
+fn push_doc(
+  st: &FormState,
+  docs: &[Doc],
+  kind: DocKind,
+  flag: bool,
+  shared: bool,
+  start: u32,
+  len: u32,
+  aux: u32,
+  first: i32,
+) -> u32 {
+  let id = st.docs
+  let slot = &docs[id] else {
+    st.overflow = true
+    return 0
+  }
+  slot.kind = kind
+  slot.flag = flag
+  slot.shared = shared
+  slot.start = start
+  slot.len = len
+  slot.aux = aux
+  slot.first = first
+  if id < 0xFFFFFFFF {
+    st.docs = wrap(id + 1)
+  } else {
+    st.overflow = true
+  }
+  return id
+}
+
+fn push_word(st: &FormState, docs: &[Doc], start: u32, len: u32) -> u32 {
+  return push_doc(
+    st = &st,
+    docs = docs,
+    kind = .Word,
+    flag = false,
+    shared = false,
+    start = start,
+    len = len,
+    aux = 0,
+    first = -1,
+  )
+}
+
+fn push_space_word(st: &FormState, docs: &[Doc]) -> u32 {
+  // Encode single literal space with aux = 1, comma with aux = 2, empty with aux = 0.
+  return push_doc(
+    st = &st,
+    docs = docs,
+    kind = .Word,
+    flag = false,
+    shared = false,
+    start = 0,
+    len = 1,
+    aux = 1,
+    first = -1,
+  )
+}
+
+fn push_comma_word(st: &FormState, docs: &[Doc]) -> u32 {
+  return push_doc(
+    st = &st,
+    docs = docs,
+    kind = .Word,
+    flag = false,
+    shared = false,
+    start = 0,
+    len = 1,
+    aux = 2,
+    first = -1,
+  )
+}
+
+fn push_break(st: &FormState, docs: &[Doc], flat_space: bool) -> u32 {
+  return push_doc(
+    st = &st,
+    docs = docs,
+    kind = .Break,
+    flag = flat_space,
+    shared = false,
+    start = 0,
+    len = 0,
+    aux = 0,
+    first = -1,
+  )
+}
+
+fn push_line(st: &FormState, docs: &[Doc], blank: bool) -> u32 {
+  return push_doc(
+    st = &st,
+    docs = docs,
+    kind = .Line,
+    flag = blank,
+    shared = false,
+    start = 0,
+    len = 0,
+    aux = 0,
+    first = -1,
+  )
+}
+
+fn push_last_comma(st: &FormState, docs: &[Doc]) -> u32 {
+  return push_doc(
+    st = &st,
+    docs = docs,
+    kind = .LastComma,
+    flag = false,
+    shared = false,
+    start = 0,
+    len = 0,
+    aux = 0,
+    first = -1,
+  )
+}
+
+fn push_inner(st: &FormState, docs: &[Doc], by: u32, child: u32) -> u32 {
+  return push_doc(
+    st = &st,
+    docs = docs,
+    kind = .Inner,
+    flag = false,
+    shared = false,
+    start = by,
+    len = child,
+    aux = 0,
+    first = -1,
+  )
+}
+
+fn push_group(st: &FormState, docs: &[Doc], child: u32, open: bool, shared: bool) -> u32 {
+  return push_doc(
+    st = &st,
+    docs = docs,
+    kind = .Group,
+    flag = open,
+    shared = shared,
+    start = 0,
+    len = child,
+    aux = 0,
+    first = -1,
+  )
+}
+
+fn push_run(st: &FormState, docs: &[Doc], doc_parts: &[u32], items: [u32]) -> u32 {
+  let start = st.parts
+  let n = u32(length(items))
+  for i in 0..n bound Views.most {
+    let dst = wrap(start + i)
+    if dst < length(doc_parts) {
+      doc_parts[dst] = items[i]
+    } else {
+      st.overflow = true
+    }
+  }
+  st.parts = wrap(start + n)
+  return push_doc(
+    st = &st,
+    docs = docs,
+    kind = .Run,
+    flag = false,
+    shared = false,
+    start = start,
+    len = n,
+    aux = 0,
+    first = -1,
+  )
+}
+
+fn push_empty_run(st: &FormState, docs: &[Doc]) -> u32 {
+  return push_doc(
+    st = &st,
+    docs = docs,
+    kind = .Run,
+    flag = false,
+    shared = false,
+    start = st.parts,
+    len = 0,
+    aux = 0,
+    first = -1,
+  )
+}
+
+fn push_run_range(st: &FormState, docs: &[Doc], doc_parts: &[u32], buf: [u32], start_idx: u32, count: u32) -> u32 {
+  let start = st.parts
+  for i in 0..count bound Views.most {
+    let src_i = wrap(start_idx + i)
+    let v = buf[src_i] else {
+      st.overflow = true
+      break
+    }
+    let dst = wrap(start + i)
+    if dst < length(doc_parts) {
+      doc_parts[dst] = v
+    } else {
+      st.overflow = true
+    }
+  }
+  st.parts = wrap(start + count)
+  return push_doc(
+    st = &st,
+    docs = docs,
+    kind = .Run,
+    flag = false,
+    shared = false,
+    start = start,
+    len = count,
+    aux = 0,
+    first = -1,
+  )
+}
+
+fn push_comment(st: &FormState, comments: &[CommentLine], start: u32, len: u32, blank: bool) {
+  let idx = st.comments
+  let slot = &comments[idx] else {
+    st.overflow = true
+    return
+  }
+  slot.start = start
+  slot.len = len
+  slot.blank = blank
+  if idx < 0xFFFFFFFF {
+    st.comments = wrap(idx + 1)
+  } else {
+    st.overflow = true
+  }
+}
+
+fn push_part_entry(parts_pool: &[Part], pcount: &FormState, idx: u32, p: Part) {
+  if idx < length(parts_pool) {
+    parts_pool[idx] = p
+  } else {
+    pcount.overflow = true
+  }
+}
+
+fn push_u32(buf: &[u32], count: u32, v: u32, st: &FormState) -> u32 {
+  if count < length(buf) {
+    buf[count] = v
+    return wrap(count + 1)
+  }
+  st.overflow = true
+  return count
+}
+
+// ---- comment extraction
+
+fn next_line_doc(source: [u8], tokens: [Words.Token], st: &FormState, docs: &[Doc], token: u32) -> u32 {
+  let tr = trivia_of(source = source, tokens = tokens, i = token)
+  let nl = find_byte(bytes = tr, b = '\n')
+  if nl < 0 { return push_line(st = &st, docs = docs, blank = false) }
+  let spaces = tr[to_u32(x = nl)..length(tr)] else ""
+  let cc = find_slash_slash(bytes = spaces)
+  let before = if cc >= 0 then (spaces[0..to_u32(x = cc)] else "") else spaces
+  return push_line(st = &st, docs = docs, blank = has_blank_line(spaces = before))
+}
+
+fn over_comment(
+  source: [u8],
+  tokens: [Words.Token],
+  st: &FormState,
+  docs: &[Doc],
+  comments: &[CommentLine],
+  token: u32,
+) -> i32 {
+  let t = tok_at(tokens = tokens, i = token)
+  let base = t.start - t.trivia else 0
+  var rest_from = base
+  let rest_end = t.start
+  if token > 0 {
+    let tr = source[base..rest_end] else ""
+    let nl = find_byte(bytes = tr, b = '\n')
+    if nl < 0 { return -1 }
+    rest_from = wrap(base + to_u32(x = nl))
+  }
+  let cstart = st.comments
+  while rest_from < rest_end bound Views.most {
+    let rem = source[rest_from..rest_end] else { break }
+    let cc = find_slash_slash(bytes = rem)
+    if cc < 0 { break }
+    let cu = to_u32(x = cc)
+    let gap = rem[0..cu] else ""
+    let blank = has_blank_line(spaces = gap)
+    let line_start = wrap(rest_from + cu)
+    let line_rem = source[line_start..rest_end] else ""
+    let nl = find_byte(bytes = line_rem, b = '\n')
+    let raw_len = if nl >= 0 then to_u32(x = nl) else u32(length(line_rem))
+    let raw_line = source[line_start..wrap(line_start + raw_len)] else ""
+    let trimmed_len = trim_end_len(bytes = raw_line)
+    push_comment(st = &st, comments = comments, start = line_start, len = trimmed_len, blank = blank)
+    rest_from = wrap(line_start + raw_len)
+  }
+  let count = st.comments - cstart else 0
+  if count == 0 { return -1 }
+  let tail = source[rest_from..rest_end] else ""
+  let trail_blank = has_blank_line(spaces = tail)
+  let id = push_doc(
+    st = &st,
+    docs = docs,
+    kind = .Above,
+    flag = trail_blank,
+    shared = false,
+    start = cstart,
+    len = count,
+    aux = 0,
+    first = -1,
+  )
+  return to_i32(x = id)
+}
+
+fn after_note(source: [u8], tokens: [Words.Token], ends: [i32], st: &FormState, docs: &[Doc], token: u32) -> i32 {
+  if token + 1 >= length(tokens) { return -1 }
+  let next_t = tok_at(tokens = tokens, i = wrap(token + 1))
+  let base = next_t.start - next_t.trivia else 0
+  let full = source[base..next_t.start] else ""
+  let nl = find_byte(bytes = full, b = '\n')
+  let line = if nl >= 0 then (full[0..to_u32(x = nl)] else "") else full
+  let cc = find_slash_slash(bytes = line)
+  if cc < 0 { return -1 }
+  let cu = to_u32(x = cc)
+  let text_start = wrap(base + cu)
+  let text = source[text_start..wrap(base + u32(length(line)))] else ""
+  let trimmed = trim_end_len(bytes = text)
+  let gap = max(2, cu)
+  let first = ends[token] else -1
+  let id = push_doc(
+    st = &st,
+    docs = docs,
+    kind = .Note,
+    flag = false,
+    shared = false,
+    start = text_start,
+    len = trimmed,
+    aux = gap,
+    first = first,
+  )
+  return to_i32(x = id)
+}
+
+fn over_closing(
+  source: [u8],
+  tokens: [Words.Token],
+  ends: [i32],
+  st: &FormState,
+  docs: &[Doc],
+  comments: &[CommentLine],
+  has_comma: bool,
+  comma_tok: u32,
+  close_tok: u32,
+) -> i32 {
+  let cstart = st.comments
+  if has_comma {
+    let own = over_comment(
+      source = source,
+      tokens = tokens,
+      st = &st,
+      docs = docs,
+      comments = comments,
+      token = comma_tok,
+    )
+    if own >= 0 {
+      let note = after_note(source = source, tokens = tokens, ends = ends, st = &st, docs = docs, token = comma_tok)
+      if note >= 0 {
+        let nd = docs[to_u32(x = note)] else { return -1 }
+        push_comment(st = &st, comments = comments, start = nd.start, len = nd.len, blank = false)
+      }
+    }
+  }
+  let prev_count = st.comments
+  let c2 = over_comment(source = source, tokens = tokens, st = &st, docs = docs, comments = comments, token = close_tok)
+  let _ = c2
+  let _ = prev_count
+  let total = st.comments - cstart else 0
+  if total == 0 { return -1 }
+  return to_i32(
+    x = push_doc(
+      st = &st,
+      docs = docs,
+      kind = .Above,
+      flag = false,
+      shared = false,
+      start = cstart,
+      len = total,
+      aux = 0,
+      first = -1,
+    ),
+  )
+}
+
+// ---- tree helpers
+
+fn collect_parts(
+  nodes: [Grammar.Node],
+  children: [i32],
+  node_id: u32,
+  pool: &[Part],
+  pstart: u32,
+  st: &FormState,
+) -> u32 {
+  let nd = nodes[node_id] else {
+    st.overflow = true
+    return 0
+  }
+  var count: u32 = 0
+  for i in 0..nd.count bound Views.most {
+    let c = children[wrap(nd.children + i)] else {
+      st.overflow = true
+      break
+    }
+    if c >= 0 {
+      let cu = to_u32(x = c)
+      let p = Part(first = cu, last = cu, node = -1)
+      push_part_entry(parts_pool = pool, pcount = &st, idx = wrap(pstart + count), p = p)
+      count = wrap(count + 1)
+    } else {
+      let cid = to_u32(x = ~c)
+      let ch = nodes[cid] else {
+        st.overflow = true
+        break
+      }
+      if ch.first < ch.end {
+        let p = Part(first = ch.first, last = sat(ch.end - 1), node = to_i32(x = cid))
+        push_part_entry(parts_pool = pool, pcount = &st, idx = wrap(pstart + count), p = p)
+        count = wrap(count + 1)
+      }
+    }
+  }
+  return count
+}
+
+fn part_at(pool: [Part], i: u32) -> Part {
+  return pool[i] else Part(first = 0, last = 0, node = -1)
+}
+
+fn node_at(nodes: [Grammar.Node], i: u32) -> Grammar.Node {
+  return nodes[i] else Grammar.Node(kind = .Error, children = 0, count = 0, first = 0, end = 0)
+}
+
+fn doc_at(docs: [Doc], i: u32) -> Doc {
+  return docs[i] else Doc(kind = .Word, flag = false, shared = false, start = 0, len = 0, aux = 0, first = -1)
+}
+
+fn u32_at(buf: [u32], i: u32) -> u32 {
+  return buf[i] else 0
+}
+
+fn gap_between(tokens: [Words.Token], nodes: [Grammar.Node], within: Grammar.SyntaxKind, a: Part, b: Part) -> i32 {
+  // Returns: -1 = no gap, 0 = Space
+  if within == .RangedType and tok_kind(tokens = tokens, i = a.last) == .Name and a.node < 0 { return 0 }
+  let bk = tok_kind(tokens = tokens, i = b.first)
+  if bk == .Comma
+      or bk == .Colon
+      or bk == .Semicolon
+      or bk == .Question
+      or bk == .CloseParen
+      or bk == .CloseBracket
+      or bk == .Range
+      or bk == .Inclusive {
+    return -1
+  }
+  let ak = tok_kind(tokens = tokens, i = a.first)
+  if a.node < 0 and (ak == .OpenParen or ak == .OpenBracket or ak == .Dot or ak == .Range or ak == .Inclusive) {
+    return -1
+  }
+  if bk == .Dot and b.node < 0 { return -1 }
+  if b.node >= 0 {
+    let bn = node_at(nodes = nodes, i = to_u32(x = b.node))
+    if bn.kind == .Arguments or bn.kind == .Parameters { return -1 }
+  }
+  if (within == .EnumValue or within == .Lineage or within == .Arm) and bk == .OpenParen { return -1 }
+  if within == .Assign and bk == .Assign and a.node < 0 { return -1 }
+  if within == .ReferenceType or within == .Element or within == .Part { return -1 }
+  if within == .Unary and ak != .Name { return -1 }
+  if within == .NamedType { return -1 }
+  return 0
+}
+
+fn operator_level(source: [u8], tokens: [Words.Token], nodes: [Grammar.Node], children: [i32], node_id: u32) -> u32 {
+  let n = nodes[node_id] else { return 0 }
+  for i in 0..n.count bound Views.most {
+    let c = children[wrap(n.children + i)] else { return 0 }
+    if c >= 0 {
+      let idx = to_u32(x = c)
+      return Grammar.precedence(
+        kind = tok_kind(tokens = tokens, i = idx),
+        word = tok_slice(source = source, tokens = tokens, i = idx),
+      )
+    }
+  }
+  return 0
+}
+
+fn is_singleton_arg(nodes: [Grammar.Node], children: [i32], tokens: [Words.Token], p: Part) -> bool {
+  if p.node < 0 { return false }
+  let nd = nodes[to_u32(x = p.node)] else { return false }
+  var sub_nodes: u32 = 0
+  var has_assign = false
+  for i in 0..nd.count bound Views.most {
+    let c = children[wrap(nd.children + i)] else { return false }
+    if c < 0 {
+      sub_nodes = wrap(sub_nodes + 1)
+    } else if tok_kind(tokens = tokens, i = to_u32(x = c)) == .Assign {
+      has_assign = true
+    }
+  }
+  return sub_nodes == 1 and not has_assign
+}
+
+// ---- renderer & fits
+
+fn word_bytes(source: [u8], d: Doc) -> [u8] {
+  if d.aux == 1 { return " " }
+  if d.aux == 2 { return "," }
+  return source[d.start..wrap(d.start + d.len)] else ""
+}
+
+fn write_raw(st: &FormState, out: &[u8], bytes: [u8]) {
+  let n = u32(length(bytes))
+  let room = out[st.out..length(out)] else {
+    st.overflow = true
+    return
+  }
+  if n > length(room) {
+    st.overflow = true
+    return
+  }
+  Views.copy(to = room, from = bytes)
+  st.out = wrap(st.out + n)
+}
+
+fn write_spaces(st: &FormState, out: &[u8], count: u32) {
+  for i in 0..count bound Views.most {
+    if st.out < length(out) {
+      out[st.out] = ' '
+      st.out = wrap(st.out + 1)
+    } else {
+      st.overflow = true
+      return
+    }
+  }
+}
+
+fn write_byte(st: &FormState, out: &[u8], b: u8) {
+  if st.out < length(out) {
+    out[st.out] = b
+    st.out = wrap(st.out + 1)
+  } else {
+    st.overflow = true
+  }
+}
+
+fn insert_bytes_at(st: &FormState, out: &[u8], starts: &[LineStart], pos: u32, ins: [u8]) {
+  let ins_len = u32(length(ins))
+  if ins_len == 0 { return }
+  let old_out = st.out
+  let new_out: u32 = old_out + ins_len else {
+    st.overflow = true
+    return
+  }
+  if new_out > length(out) {
+    st.overflow = true
+    return
+  }
+  // Shift tail bytes backwards to preserve overlap.
+  let tail_len = old_out - pos else 0
+  var k = tail_len
+  while k > 0 bound Views.most {
+    k = k - 1
+    let dst = wrap(pos + k + ins_len)
+    let src_i = wrap(pos + k)
+    if dst < length(out) and src_i < length(out) { out[dst] = out[src_i] }
+  }
+  for i in 0..ins_len bound Views.most {
+    let dst = wrap(pos + i)
+    let b = ins[i] else { break }
+    if dst < length(out) { out[dst] = b }
+  }
+  st.out = new_out
+  for s in 0..st.starts bound Views.most {
+    let entry = &starts[s] else { break }
+    if entry.line > pos { entry.line = wrap(entry.line + ins_len) }
+  }
+}
+
+fn find_start(starts: [LineStart], count: u32, token: u32) -> i32 {
+  var k = count
+  while k > 0 bound Views.most {
+    k = k - 1
+    let entry = starts[k] else { continue }
+    if entry.token == token { return to_i32(x = k) }
+  }
+  return -1
+}
+
+fn prev_line_is_doc(out: [u8], before: u32) -> bool {
+  var end = before
+  while end > 0 bound Views.most {
+    let b = out[end - 1] else { break }
+    if b != '\n' { break }
+    end = end - 1
+  }
+  var start = end
+  while start > 0 bound Views.most {
+    let b = out[start - 1] else { break }
+    if b == '\n' { break }
+    start = start - 1
+  }
+  while start < end bound Views.most {
+    let b = out[start] else { break }
+    if b != ' ' and b != '\t' { break }
+    start = wrap(start + 1)
+  }
+  let s = out[start..end] else ""
+  return starts_with_doc(bytes = s)
+}
+
+fn flush_doc_line(by: u32, src: [u8], dst: &[u8], used: u32, st: &FormState) -> u32 {
+  var u = used
+  for sp in 0..by bound Views.most {
+    if u < length(dst) {
+      dst[u] = ' '
+      u = wrap(u + 1)
+    } else {
+      st.overflow = true
+    }
+  }
+  let sn = u32(length(src))
+  for k in 0..sn bound Views.most {
+    if u < length(dst) {
+      dst[u] = src[k]
+      u = wrap(u + 1)
+    } else {
+      st.overflow = true
+    }
+  }
+  if u < length(dst) {
+    dst[u] = '\n'
+    u = wrap(u + 1)
+  } else {
+    st.overflow = true
+  }
+  return u
+}
+
+fn fill_doc_lines(
+  source: [u8],
+  comments: [CommentLine],
+  cstart: u32,
+  count: u32,
+  by: u32,
+  dst: &[u8],
+  start_used: u32,
+  st: &FormState,
+) -> u32 {
+  var used = start_used
+  let now = stack([u8; 512])
+  var now_len: u32 = 0
+  for i in 0..count bound Views.most {
+    let cl = comments[wrap(cstart + i)] else { break }
+    let full = source[cl.start..wrap(cl.start + cl.len)] else ""
+    let body = full[3..length(full)] else ""
+    let kept = length(body) == 0 or starts_with_four_spaces(bytes = body)
+    if not kept {
+      var p: u32 = 0
+      let bn = u32(length(body))
+      while p < bn bound Views.most {
+        while p < bn and body[p] == ' ' bound Views.most { p = wrap(p + 1) }
+        if p >= bn { break }
+        let ws = p
+        while p < bn and body[p] != ' ' bound Views.most { p = wrap(p + 1) }
+        let wlen = p - ws else 0
+        let word = body[ws..p] else ""
+        let wcols = Words.utf8_columns(bytes = word)
+        let now_slice = now[0..now_len] else { break }
+        let now_cols = Words.utf8_columns(bytes = now_slice)
+        if now_len > 0 and by + now_cols + 1 + wcols > page_width {
+          let nsl = now[0..now_len] else { break }
+          used = flush_doc_line(by = by, src = nsl, dst = dst, used = used, st = &st)
+          now_len = 0
+        }
+        if now_len == 0 {
+          if now_len + 4 <= length(now) {
+            now[0] = '/'
+            now[1] = '/'
+            now[2] = '/'
+            now[3] = ' '
+            now_len = 4
+          }
+        } else if now_len < length(now) {
+          now[now_len] = ' '
+          now_len = wrap(now_len + 1)
+        }
+        for b in 0..wlen bound Views.most {
+          let ch = word[b] else { break }
+          if now_len < length(now) {
+            now[now_len] = ch
+            now_len = wrap(now_len + 1)
+          }
+        }
+      }
+    } else {
+      if now_len > 0 {
+        let nsl = now[0..now_len] else { break }
+        used = flush_doc_line(by = by, src = nsl, dst = dst, used = used, st = &st)
+        now_len = 0
+      }
+      used = flush_doc_line(by = by, src = full, dst = dst, used = used, st = &st)
+    }
+  }
+  if now_len > 0 {
+    let nsl = now[0..now_len] else { return used }
+    used = flush_doc_line(by = by, src = nsl, dst = dst, used = used, st = &st)
+  }
+  return used
+}
+
+fn new_line(st: &FormState, source: [u8], comments: &[CommentLine], out: &[u8], starts: &[LineStart]) {
+  if not st.written and not st.has_note { return }
+  while st.out > st.line bound Views.most {
+    let b = out[st.out - 1] else { break }
+    if b != ' ' { break }
+    st.out = st.out - 1
+    if st.column > 0 { st.column = st.column - 1 }
+  }
+  if st.has_note {
+    let ntext = source[st.note_start..wrap(st.note_start + st.note_len)] else ""
+    let ncols = Words.utf8_columns(bytes = ntext)
+    let start_idx = if st.note_first >= 0
+        then find_start(starts = starts, count = st.starts, token = to_u32(x = st.note_first))
+        else -1
+    let move_up = start_idx >= 0 and starts_with_doc(bytes = ntext) and st.column + st.note_gap + ncols > page_width
+    if not move_up {
+      write_spaces(st = &st, out = out, count = st.note_gap)
+      write_raw(st = &st, out = out, bytes = ntext)
+      st.column = wrap(st.column + st.note_gap + ncols)
+    } else {
+      let s_entry = starts[to_u32(x = start_idx)] else {
+        st.overflow = true
+        st.has_note = false
+        write_byte(st = &st, out = out, b = '\n')
+        st.line = st.out
+        st.column = 0
+        st.written = false
+        return
+      }
+      let tmp = stack([u8; 2048])
+      var tu: u32 = 0
+      if prev_line_is_doc(out = out, before = s_entry.line) {
+        for sp in 0..s_entry.indent bound Views.most {
+          if tu < length(tmp) {
+            tmp[tu] = ' '
+            tu = wrap(tu + 1)
+          }
+        }
+        if tu + 4 <= length(tmp) {
+          tmp[tu] = '/'
+          tmp[tu + 1] = '/'
+          tmp[tu + 2] = '/'
+          tmp[tu + 3] = '\n'
+          tu = wrap(tu + 4)
+        }
+      }
+      let cs = st.comments
+      push_comment(st = &st, comments = comments, start = st.note_start, len = st.note_len, blank = false)
+      tu = fill_doc_lines(
+        source = source,
+        comments = comments,
+        cstart = cs,
+        count = 1,
+        by = s_entry.indent,
+        dst = tmp,
+        start_used = tu,
+        st = &st,
+      )
+      let ins = tmp[0..tu] else {
+        st.overflow = true
+        st.has_note = false
+        write_byte(st = &st, out = out, b = '\n')
+        st.line = st.out
+        st.column = 0
+        st.written = false
+        return
+      }
+      insert_bytes_at(st = &st, out = out, starts = starts, pos = s_entry.line, ins = ins)
+    }
+  }
+  st.has_note = false
+  write_byte(st = &st, out = out, b = '\n')
+  st.line = st.out
+  st.column = 0
+  st.written = false
+}
+
+fn emit_above(
+  st: &FormState,
+  source: [u8],
+  comments: &[CommentLine],
+  out: &[u8],
+  starts: &[LineStart],
+  cstart: u32,
+  count: u32,
+  trail_blank: bool,
+  by: u32,
+) {
+  new_line(st = &st, source = source, comments = comments, out = out, starts = starts)
+  var i: u32 = 0
+  let tmp = stack([u8; 4096])
+  while i < count bound Views.most {
+    let cl = comments[wrap(cstart + i)] else { break }
+    if cl.blank and i > 0 { write_byte(st = &st, out = out, b = '\n') }
+    let first_line = source[cl.start..wrap(cl.start + cl.len)] else ""
+    let is_doc = starts_with_doc(bytes = first_line)
+    var end = wrap(i + 1)
+    if is_doc {
+      while end < count bound Views.most {
+        let nx = comments[wrap(cstart + end)] else { break }
+        if nx.blank { break }
+        let nx_line = source[nx.start..wrap(nx.start + nx.len)] else ""
+        if not starts_with_doc(bytes = nx_line) { break }
+        end = wrap(end + 1)
+      }
+      let n = end - i else 0
+      let wrote = fill_doc_lines(
+        source = source,
+        comments = comments,
+        cstart = wrap(cstart + i),
+        count = n,
+        by = by,
+        dst = tmp,
+        start_used = 0,
+        st = &st,
+      )
+      let wrote_slice = tmp[0..wrote] else { break }
+      write_raw(st = &st, out = out, bytes = wrote_slice)
+    } else {
+      write_spaces(st = &st, out = out, count = by)
+      write_raw(st = &st, out = out, bytes = first_line)
+      write_byte(st = &st, out = out, b = '\n')
+    }
+    i = end
+  }
+  if trail_blank { write_byte(st = &st, out = out, b = '\n') }
+  st.line = st.out
+}
+
+fn write_text(
+  st: &FormState,
+  source: [u8],
+  comments: &[CommentLine],
+  out: &[u8],
+  starts: &[LineStart],
+  text: [u8],
+  by: u32,
+) {
+  if st.has_note and not Views.equal(a = text, b = ",") {
+    new_line(st = &st, source = source, comments = comments, out = out, starts = starts)
+  }
+  if not st.written and is_all_ws(bytes = text) { return }
+  if st.has_begins {
+    if not st.written {
+      let idx = st.starts
+      if idx < length(starts) {
+        let slot = &starts[idx] else {
+          st.overflow = true
+          return
+        }
+        slot.token = st.begins
+        slot.line = st.line
+        slot.indent = by
+        st.starts = wrap(idx + 1)
+      } else {
+        st.overflow = true
+      }
+    }
+    st.has_begins = false
+  }
+  if not st.written {
+    st.column = by
+    st.written = true
+    write_spaces(st = &st, out = out, count = by)
+  }
+  write_raw(st = &st, out = out, bytes = text)
+  st.column = wrap(st.column + Words.utf8_columns(bytes = text))
+}
+
+fn fits(
+  st: &FormState,
+  source: [u8],
+  docs: [Doc],
+  doc_parts: [u32],
+  work: [Work],
+  work_len: u32,
+  fit_stack: &[FitWork],
+  of: u32,
+  by: u32,
+  shared: bool,
+) -> bool {
+  let used_col = if st.written then st.column else by
+  var left: i32 = wrap(to_i32(x = page_width) - to_i32(x = used_col))
+  var ended = false
+  if length(fit_stack) == 0 {
+    return false
+  }
+  fit_stack[0] = FitWork(flat = true, doc = of)
+  var fsp: u32 = 1
+  var wi: i32 = wrap(to_i32(x = work_len) - 1)
+  let top_wi = wi
+  while left >= 0 bound Views.most {
+    if fsp == 0 {
+      if wi < 0 { return true }
+      let item = work[to_u32(x = wi)] else { return false }
+      wi = wi - 1
+      fit_stack[0] = FitWork(flat = item.flat, doc = item.doc)
+      fsp = 1
+    }
+    fsp = fsp - 1
+    let fw = fit_stack[fsp] else { return false }
+    let d = doc_at(docs = docs, i = fw.doc)
+    if d.kind == .Word {
+      let text = word_bytes(source = source, d = d)
+      if ended and not Views.equal(a = text, b = ",") { return true }
+      left = sat(left - to_i32(x = Words.utf8_columns(bytes = text)))
+    } else if d.kind == .BlockText {
+      return false
+    } else if d.kind == .Note {
+      let text = source[d.start..wrap(d.start + d.len)] else ""
+      if shared and starts_with_doc(bytes = text) {
+        return left >= to_i32(x = sat(d.aux + Words.utf8_columns(bytes = text)))
+      }
+      ended = true
+    } else if d.kind == .LastComma {
+      if not fw.flat { left = left - 1 }
+    } else if d.kind == .Run {
+      var k = d.len
+      while k > 0 bound Views.most {
+        k = k - 1
+        let cid = doc_parts[wrap(d.start + k)] else { return false }
+        if fsp < length(fit_stack) {
+          fit_stack[fsp] = FitWork(flat = fw.flat, doc = cid)
+          fsp = wrap(fsp + 1)
+        } else {
+          return false
+        }
+      }
+    } else if d.kind == .Inner or d.kind == .Group {
+      if fsp < length(fit_stack) {
+        fit_stack[fsp] = FitWork(flat = fw.flat, doc = d.len)
+        fsp = wrap(fsp + 1)
+      } else {
+        return false
+      }
+    } else if d.kind == .Break {
+      if fw.flat {
+        if d.flag { left = left - 1 }
+      } else {
+        return true
+      }
+    } else if d.kind == .Above {
+      if wi != top_wi { return true }
+    } else if d.kind == .Line {
+      return true
+    }
+  }
+  return false
+}
+
+// ---- tree-to-doc builder (non-recursive)
+
+fn build_token_doc(
+  source: [u8],
+  tokens: [Words.Token],
+  ends: [i32],
+  st: &FormState,
+  docs: &[Doc],
+  doc_parts: &[u32],
+  comments: &[CommentLine],
+  token: u32,
+  want_above: bool,
+) -> u32 {
+  let items = stack([u32; 3])
+  var n: u32 = 0
+  if want_above {
+    let ov = over_comment(source = source, tokens = tokens, st = &st, docs = docs, comments = comments, token = token)
+    if ov >= 0 {
+      items[n] = to_u32(x = ov)
+      n = wrap(n + 1)
+    }
+  }
+  let t = tok_at(tokens = tokens, i = token)
+  let raw = source[t.start..wrap(t.start + t.length)] else ""
+  let main_doc = if t.has_value and starts_with_three_quotes(bytes = raw)
+      then push_doc(
+        st = &st,
+        docs = docs,
+        kind = .BlockText,
+        flag = false,
+        shared = false,
+        start = token,
+        len = 0,
+        aux = 0,
+        first = -1,
+      )
+      else push_word(st = &st, docs = docs, start = t.start, len = t.length)
+  items[n] = main_doc
+  n = wrap(n + 1)
+  let af = after_note(source = source, tokens = tokens, ends = ends, st = &st, docs = docs, token = token)
+  if af >= 0 {
+    items[n] = to_u32(x = af)
+    n = wrap(n + 1)
+  }
+  if n == 1 { return items[0] }
+  let sl = items[0..n] else { return main_doc }
+  return push_run(st = &st, docs = docs, doc_parts = doc_parts, items = sl)
+}
+
+fn push_bf(stack_bf: &[BuildFrame], sp: u32, f: BuildFrame, st: &FormState) -> u32 {
+  if sp < length(stack_bf) {
+    stack_bf[sp] = f
+    return wrap(sp + 1)
+  }
+  st.overflow = true
+  return sp
+}
+
+fn make_bf(kind: u8, node: u32) -> BuildFrame {
+  return BuildFrame(
+    kind = kind,
+    phase = 0,
+    flag = false,
+    node = node,
+    aux = 0,
+    aux2 = 0,
+    idx = 0,
+    count = 0,
+    pstart = 0,
+    out_start = 0,
+    before_open = 0,
+    result = 0,
+  )
+}
+
+fn build_part(
+  source: [u8],
+  tokens: [Words.Token],
+  ends: [i32],
+  st: &FormState,
+  docs: &[Doc],
+  doc_parts: &[u32],
+  comments: &[CommentLine],
+  stack_bf: &[BuildFrame],
+  sp: u32,
+  p: Part,
+  want_above: bool,
+) -> u32 {
+  if p.node >= 0 {
+    return push_bf(stack_bf = stack_bf, sp = sp, f = make_bf(kind = bf_node, node = to_u32(x = p.node)), st = &st)
+  }
+  var tf = make_bf(kind = bf_token, node = p.first)
+  tf.flag = want_above
+  return push_bf(stack_bf = stack_bf, sp = sp, f = tf, st = &st)
+}
+
+fn build_root(
+  source: [u8],
+  tokens: [Words.Token],
+  nodes: [Grammar.Node],
+  children: [i32],
+  ends: &[i32],
+  st: &FormState,
+  docs: &[Doc],
+  doc_parts: &[u32],
+  comments: &[CommentLine],
+  root_id: u32,
+) -> u32 {
+  let frames = stack([BuildFrame; max_build_frames])
+  let parts_pool = stack([Part; max_parts])
+  let emit_pool = stack([u32; max_emit_items])
+  var ptop: u32 = 0
+  var etop: u32 = 0
+  var sp: u32 = 0
+  var last_doc: u32 = 0
+  sp = push_bf(stack_bf = frames, sp = sp, f = make_bf(kind = bf_node, node = root_id), st = &st)
+  while sp > 0 bound Views.most {
+    let top = sp - 1
+    var f = frames[top] else {
+      st.overflow = true
+      return last_doc
+    }
+    if f.kind == bf_token {
+      last_doc = build_token_doc(
+        source = source,
+        tokens = tokens,
+        ends = ends,
+        st = &st,
+        docs = docs,
+        doc_parts = doc_parts,
+        comments = comments,
+        token = f.node,
+        want_above = f.flag,
+      )
+      sp = top
+    } else if f.kind == bf_node {
+      if f.phase == 0 {
+        let nd = node_at(nodes = nodes, i = f.node)
+        let ps = ptop
+        let pc = collect_parts(
+          nodes = nodes,
+          children = children,
+          node_id = f.node,
+          pool = parts_pool,
+          pstart = ps,
+          st = &st,
+        )
+        ptop = wrap(ps + pc)
+        f.pstart = ps
+        f.count = pc
+        f.phase = 1
+        frames[top] = f
+        if nd.kind == .File {
+          var lf = make_bf(kind = bf_lines, node = f.node)
+          lf.pstart = ps
+          lf.count = pc
+          sp = push_bf(stack_bf = frames, sp = sp, f = lf, st = &st)
+        } else if nd.kind == .Module {
+          var mf = make_bf(kind = bf_module, node = f.node)
+          mf.pstart = ps
+          mf.count = pc
+          sp = push_bf(stack_bf = frames, sp = sp, f = mf, st = &st)
+        } else if nd.kind == .If {
+          var iff = make_bf(kind = bf_if, node = f.node)
+          iff.pstart = ps
+          iff.count = pc
+          iff.before_open = st.opened
+          sp = push_bf(stack_bf = frames, sp = sp, f = iff, st = &st)
+        } else if nd.kind == .Binary {
+          var of = make_bf(kind = bf_operators, node = f.node)
+          of.pstart = ps
+          of.count = pc
+          sp = push_bf(stack_bf = frames, sp = sp, f = of, st = &st)
+        } else if nd.kind == .Conditional {
+          var cf = make_bf(kind = bf_cond, node = f.node)
+          cf.pstart = ps
+          cf.count = pc
+          sp = push_bf(stack_bf = frames, sp = sp, f = cf, st = &st)
+        } else if nd.kind == .Instead {
+          var insf = make_bf(kind = bf_instead, node = f.node)
+          insf.pstart = ps
+          insf.count = pc
+          sp = push_bf(stack_bf = frames, sp = sp, f = insf, st = &st)
+        } else if nd.kind == .Arguments
+            and pc == 3
+            and is_singleton_arg(
+              nodes = nodes,
+              children = children,
+              tokens = tokens,
+              p = part_at(pool = parts_pool, i = wrap(ps + 1)),
+            ) {
+          var wf = make_bf(kind = bf_words, node = f.node)
+          wf.pstart = ps
+          wf.count = pc
+          wf.flag = true
+          sp = push_bf(stack_bf = frames, sp = sp, f = wf, st = &st)
+        } else if nd.kind == .Arguments or nd.kind == .Parameters {
+          var sf = make_bf(kind = bf_several, node = f.node)
+          sf.pstart = ps
+          sf.count = pc
+          sf.aux = 1
+          sp = push_bf(stack_bf = frames, sp = sp, f = sf, st = &st)
+        } else if nd.kind == .List
+            and pc == 4
+            and tok_kind(tokens = tokens, i = part_at(pool = parts_pool, i = wrap(ps + 2)).first) == .Comma {
+          var slf = make_bf(kind = bf_singleton_list, node = f.node)
+          slf.pstart = ps
+          slf.count = pc
+          sp = push_bf(stack_bf = frames, sp = sp, f = slf, st = &st)
+        } else if nd.kind == .List {
+          var sub_count: u32 = 0
+          var all_rows = true
+          var has_invoke = false
+          for k in 0..pc bound Views.most {
+            let pp = part_at(pool = parts_pool, i = wrap(ps + k))
+            if pp.node >= 0 {
+              sub_count = wrap(sub_count + 1)
+              let sk = node_at(nodes = nodes, i = to_u32(x = pp.node)).kind
+              if sk != .Text and sk != .List { all_rows = false }
+              if sk == .Invoke { has_invoke = true }
+            }
+          }
+          var sf = make_bf(kind = bf_several, node = f.node)
+          sf.pstart = ps
+          sf.count = pc
+          if sub_count > 1 and all_rows {
+            sf.aux = 1
+            if pc > 1
+                and has_byte(
+                  bytes = trivia_of(
+                    source = source,
+                    tokens = tokens,
+                    i = part_at(pool = parts_pool, i = wrap(ps + 1)).first,
+                  ),
+                  b = '\n',
+                ) {
+              sf.aux2 = 1
+            }
+          } else if not has_invoke {
+            sf.flag = true
+          }
+          sp = push_bf(stack_bf = frames, sp = sp, f = sf, st = &st)
+        } else if nd.kind == .Group {
+          if pc == 3 {
+            var wf = make_bf(kind = bf_words, node = f.node)
+            wf.pstart = ps
+            wf.count = pc
+            wf.flag = true
+            sp = push_bf(stack_bf = frames, sp = sp, f = wf, st = &st)
+          } else {
+            var sf = make_bf(kind = bf_several, node = f.node)
+            sf.pstart = ps
+            sf.count = pc
+            sp = push_bf(stack_bf = frames, sp = sp, f = sf, st = &st)
+          }
+        } else {
+          var open_idx: i32 = -1
+          var after_idx: i32 = -1
+          for k in 0..pc bound Views.most {
+            let pp = part_at(pool = parts_pool, i = wrap(ps + k))
+            if open_idx < 0 and pp.node < 0 and tok_kind(tokens = tokens, i = pp.first) == .OpenBrace {
+              open_idx = to_i32(x = k)
+            }
+            if pp.node >= 0 and node_at(nodes = nodes, i = to_u32(x = pp.node)).kind == .Where {
+              after_idx = to_i32(x = k)
+            }
+          }
+          if open_idx >= 0 {
+            let oi = to_u32(x = open_idx)
+            let ends_idx = if after_idx > open_idx then to_u32(x = after_idx) else pc
+            f.aux = oi
+            f.aux2 = ends_idx
+            f.before_open = st.opened
+            f.out_start = etop
+            f.phase = 2
+            frames[top] = f
+            if oi > 0 {
+              var wf = make_bf(kind = bf_words, node = f.node)
+              wf.pstart = ps
+              wf.count = oi
+              sp = push_bf(stack_bf = frames, sp = sp, f = wf, st = &st)
+            }
+          } else {
+            var wf = make_bf(kind = bf_words, node = f.node)
+            wf.pstart = ps
+            wf.count = pc
+            sp = push_bf(stack_bf = frames, sp = sp, f = wf, st = &st)
+          }
+        }
+      } else if f.phase == 1 {
+        ptop = f.pstart
+        sp = top
+      } else if f.phase == 2 {
+        if f.aux > 0 {
+          etop = push_u32(buf = emit_pool, count = etop, v = last_doc, st = &st)
+          etop = push_u32(buf = emit_pool, count = etop, v = push_space_word(st = &st, docs = docs), st = &st)
+        }
+        f.phase = 3
+        frames[top] = f
+        var bdf = make_bf(kind = bf_body, node = f.node)
+        bdf.pstart = wrap(f.pstart + f.aux)
+        bdf.count = f.aux2 - f.aux else 0
+        sp = push_bf(stack_bf = frames, sp = sp, f = bdf, st = &st)
+      } else if f.phase == 3 {
+        let g = push_group(st = &st, docs = docs, child = last_doc, open = st.opened > f.before_open, shared = false)
+        etop = push_u32(buf = emit_pool, count = etop, v = g, st = &st)
+        if f.aux2 < f.count {
+          etop = push_u32(buf = emit_pool, count = etop, v = push_space_word(st = &st, docs = docs), st = &st)
+          f.phase = 4
+          frames[top] = f
+          var wf = make_bf(kind = bf_words, node = f.node)
+          wf.pstart = wrap(f.pstart + f.aux2)
+          wf.count = f.count - f.aux2
+          sp = push_bf(stack_bf = frames, sp = sp, f = wf, st = &st)
+        } else {
+          let ec = etop - f.out_start else 0
+          last_doc = if ec == 1 then u32_at(buf = emit_pool, i = f.out_start)
+              else push_run_range(
+                st = &st,
+                docs = docs,
+                doc_parts = doc_parts,
+                buf = emit_pool,
+                start_idx = f.out_start,
+                count = ec,
+              )
+          etop = f.out_start
+          ptop = f.pstart
+          sp = top
+        }
+      } else {
+        etop = push_u32(buf = emit_pool, count = etop, v = last_doc, st = &st)
+        let ec = etop - f.out_start else 0
+        last_doc = push_run_range(
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          buf = emit_pool,
+          start_idx = f.out_start,
+          count = ec,
+        )
+        etop = f.out_start
+        ptop = f.pstart
+        sp = top
+      }
+    } else if f.kind == bf_words {
+      // f.flag = join tight (no Gap)
+      let within = node_at(nodes = nodes, i = f.node).kind
+      if f.phase == 0 {
+        f.out_start = etop
+        f.idx = 0
+        f.phase = 1
+        frames[top] = f
+      } else if f.phase == 1 {
+        if f.idx >= f.count {
+          let ec = etop - f.out_start else 0
+          last_doc = if ec == 1 then u32_at(buf = emit_pool, i = f.out_start)
+              else push_run_range(
+                st = &st,
+                docs = docs,
+                doc_parts = doc_parts,
+                buf = emit_pool,
+                start_idx = f.out_start,
+                count = ec,
+              )
+          etop = f.out_start
+          sp = top
+        } else {
+          if f.idx > 0 and not f.flag {
+            let pa = part_at(pool = parts_pool, i = wrap(f.pstart + f.idx - 1))
+            let pb = part_at(pool = parts_pool, i = wrap(f.pstart + f.idx))
+            if gap_between(tokens = tokens, nodes = nodes, within = within, a = pa, b = pb) == 0 {
+              etop = push_u32(buf = emit_pool, count = etop, v = push_space_word(st = &st, docs = docs), st = &st)
+            }
+          }
+          let pp = part_at(pool = parts_pool, i = wrap(f.pstart + f.idx))
+          f.idx = wrap(f.idx + 1)
+          f.phase = 2
+          frames[top] = f
+          sp = build_part(
+            source = source,
+            tokens = tokens,
+            ends = ends,
+            st = &st,
+            docs = docs,
+            doc_parts = doc_parts,
+            comments = comments,
+            stack_bf = frames,
+            sp = sp,
+            p = pp,
+            want_above = true,
+          )
+        }
+      } else {
+        etop = push_u32(buf = emit_pool, count = etop, v = last_doc, st = &st)
+        f.phase = 1
+        frames[top] = f
+      }
+    } else if f.kind == bf_lines {
+      if f.phase == 0 {
+        f.out_start = etop
+        f.idx = 0
+        f.phase = 1
+        frames[top] = f
+      } else if f.phase == 1 {
+        if f.idx >= f.count {
+          let ec = etop - f.out_start else 0
+          last_doc = push_run_range(
+            st = &st,
+            docs = docs,
+            doc_parts = doc_parts,
+            buf = emit_pool,
+            start_idx = f.out_start,
+            count = ec,
+          )
+          etop = f.out_start
+          sp = top
+        } else {
+          let pp = part_at(pool = parts_pool, i = wrap(f.pstart + f.idx))
+          if f.idx > 0 {
+            etop = push_u32(
+              buf = emit_pool,
+              count = etop,
+              v = next_line_doc(source = source, tokens = tokens, st = &st, docs = docs, token = pp.first),
+              st = &st,
+            )
+          }
+          if pp.last < length(ends) { ends[pp.last] = to_i32(x = pp.first) }
+          etop = push_u32(
+            buf = emit_pool,
+            count = etop,
+            v = push_doc(
+              st = &st,
+              docs = docs,
+              kind = .Item,
+              flag = false,
+              shared = false,
+              start = pp.first,
+              len = 0,
+              aux = 0,
+              first = -1,
+            ),
+            st = &st,
+          )
+          f.idx = wrap(f.idx + 1)
+          f.phase = 2
+          frames[top] = f
+          sp = build_part(
+            source = source,
+            tokens = tokens,
+            ends = ends,
+            st = &st,
+            docs = docs,
+            doc_parts = doc_parts,
+            comments = comments,
+            stack_bf = frames,
+            sp = sp,
+            p = pp,
+            want_above = true,
+          )
+        }
+      } else {
+        etop = push_u32(buf = emit_pool, count = etop, v = last_doc, st = &st)
+        f.phase = 1
+        frames[top] = f
+      }
+    } else if f.kind == bf_module {
+      if f.phase == 0 {
+        var items_at = f.count
+        for k in 0..f.count bound Views.most {
+          let pp = part_at(pool = parts_pool, i = wrap(f.pstart + k))
+          if pp.node >= 0 {
+            let sk = node_at(nodes = nodes, i = to_u32(x = pp.node)).kind
+            if sk != .Raw and sk != .Takes {
+              items_at = k
+              break
+            }
+          }
+        }
+        if items_at > 0 {
+          let last_tok = part_at(pool = parts_pool, i = wrap(f.pstart + items_at - 1)).last
+          if last_tok < length(ends) { ends[last_tok] = to_i32(x = node_at(nodes = nodes, i = f.node).first) }
+        }
+        f.aux = items_at
+        f.out_start = etop
+        f.phase = 1
+        frames[top] = f
+        var wf = make_bf(kind = bf_words, node = f.node)
+        wf.pstart = f.pstart
+        wf.count = items_at
+        sp = push_bf(stack_bf = frames, sp = sp, f = wf, st = &st)
+      } else if f.phase == 1 {
+        etop = push_u32(buf = emit_pool, count = etop, v = last_doc, st = &st)
+        if f.aux == f.count {
+          etop = f.out_start
+          sp = top
+        } else {
+          let first_item = part_at(pool = parts_pool, i = wrap(f.pstart + f.aux)).first
+          etop = push_u32(
+            buf = emit_pool,
+            count = etop,
+            v = next_line_doc(source = source, tokens = tokens, st = &st, docs = docs, token = first_item),
+            st = &st,
+          )
+          f.phase = 2
+          frames[top] = f
+          var lf = make_bf(kind = bf_lines, node = f.node)
+          lf.pstart = wrap(f.pstart + f.aux)
+          lf.count = f.count - f.aux else 0
+          sp = push_bf(stack_bf = frames, sp = sp, f = lf, st = &st)
+        }
+      } else {
+        etop = push_u32(buf = emit_pool, count = etop, v = last_doc, st = &st)
+        let ec = etop - f.out_start else 0
+        last_doc = push_run_range(
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          buf = emit_pool,
+          start_idx = f.out_start,
+          count = ec,
+        )
+        etop = f.out_start
+        sp = top
+      }
+    } else if f.kind == bf_if {
+      if f.phase == 0 {
+        f.phase = 1
+        frames[top] = f
+        var cf = make_bf(kind = bf_chain, node = f.node)
+        cf.pstart = f.pstart
+        cf.count = f.count
+        sp = push_bf(stack_bf = frames, sp = sp, f = cf, st = &st)
+      } else {
+        last_doc = push_group(st = &st, docs = docs, child = last_doc, open = st.opened > f.before_open, shared = false)
+        sp = top
+      }
+    } else if f.kind == bf_chain {
+      if f.phase == 0 {
+        f.out_start = etop
+        f.idx = 0
+        f.phase = 1
+        frames[top] = f
+      } else if f.phase == 1 {
+        if f.idx >= f.count {
+          let ec = etop - f.out_start else 0
+          last_doc = push_run_range(
+            st = &st,
+            docs = docs,
+            doc_parts = doc_parts,
+            buf = emit_pool,
+            start_idx = f.out_start,
+            count = ec,
+          )
+          etop = f.out_start
+          sp = top
+        } else {
+          if f.idx > 0 {
+            etop = push_u32(buf = emit_pool, count = etop, v = push_space_word(st = &st, docs = docs), st = &st)
+          }
+          let pp = part_at(pool = parts_pool, i = wrap(f.pstart + f.idx))
+          let cur_idx = f.idx
+          f.idx = wrap(f.idx + 1)
+          f.phase = 2
+          frames[top] = f
+          if pp.node >= 0 {
+            let cid = to_u32(x = pp.node)
+            let sk = node_at(nodes = nodes, i = cid).kind
+            if sk == .Block {
+              let bps = ptop
+              let bpc = collect_parts(
+                nodes = nodes,
+                children = children,
+                node_id = cid,
+                pool = parts_pool,
+                pstart = bps,
+                st = &st,
+              )
+              ptop = wrap(bps + bpc)
+              f.aux2 = bps
+              f.flag = true
+              frames[top] = f
+              var bdf = make_bf(kind = bf_body, node = cid)
+              bdf.pstart = bps
+              bdf.count = bpc
+              sp = push_bf(stack_bf = frames, sp = sp, f = bdf, st = &st)
+            } else if cur_idx > 0 and sk == .If {
+              let ips = ptop
+              let ipc = collect_parts(
+                nodes = nodes,
+                children = children,
+                node_id = cid,
+                pool = parts_pool,
+                pstart = ips,
+                st = &st,
+              )
+              ptop = wrap(ips + ipc)
+              f.aux2 = ips
+              f.flag = true
+              frames[top] = f
+              var cf = make_bf(kind = bf_chain, node = cid)
+              cf.pstart = ips
+              cf.count = ipc
+              sp = push_bf(stack_bf = frames, sp = sp, f = cf, st = &st)
+            } else {
+              f.flag = false
+              frames[top] = f
+              sp = build_part(
+                source = source,
+                tokens = tokens,
+                ends = ends,
+                st = &st,
+                docs = docs,
+                doc_parts = doc_parts,
+                comments = comments,
+                stack_bf = frames,
+                sp = sp,
+                p = pp,
+                want_above = true,
+              )
+            }
+          } else {
+            f.flag = false
+            frames[top] = f
+            sp = build_part(
+              source = source,
+              tokens = tokens,
+              ends = ends,
+              st = &st,
+              docs = docs,
+              doc_parts = doc_parts,
+              comments = comments,
+              stack_bf = frames,
+              sp = sp,
+              p = pp,
+              want_above = true,
+            )
+          }
+        }
+      } else {
+        if f.flag { ptop = f.aux2 }
+        etop = push_u32(buf = emit_pool, count = etop, v = last_doc, st = &st)
+        f.phase = 1
+        frames[top] = f
+      }
+    } else if f.kind == bf_body {
+      if f.phase == 0 {
+        if f.count < 2 {
+          last_doc = push_empty_run(st = &st, docs = docs)
+          sp = top
+          continue
+        }
+        let first_tok = part_at(pool = parts_pool, i = f.pstart).first
+        let last_tok = part_at(pool = parts_pool, i = wrap(f.pstart + f.count - 1)).last
+        var is_open = has_comment_between(source = source, tokens = tokens, first = first_tok, last = last_tok)
+        var final_idx: i32 = -1
+        let item_count = f.count - 2
+        for k in 0..item_count bound Views.most {
+          let pp = part_at(pool = parts_pool, i = wrap(f.pstart + 1 + k))
+          if on_new_line(source = source, tokens = tokens, i = pp.first) { is_open = true }
+          if pp.node >= 0 { final_idx = to_i32(x = k) }
+        }
+        if on_new_line(
+          source = source,
+          tokens = tokens,
+          i = part_at(pool = parts_pool, i = wrap(f.pstart + f.count - 1)).first,
+        ) {
+          is_open = true
+        }
+        f.flag = is_open
+        f.before_open = st.opened
+        f.aux = to_u32(x = wrap(final_idx + 1))
+        f.out_start = etop
+        f.idx = 0
+        f.phase = 1
+        frames[top] = f
+      } else if f.phase == 1 {
+        let item_count = f.count - 2
+        let knd = node_at(nodes = nodes, i = f.node).kind
+        let is_shared = knd == .Struct or knd == .Enum or knd == .State
+        let want_comma = knd == .Budget
+        if f.idx >= item_count {
+          let close_tok = part_at(pool = parts_pool, i = wrap(f.pstart + f.count - 1)).first
+          let has_drop_comma = f.aux < item_count
+          let drop_tok = if has_drop_comma
+              then part_at(pool = parts_pool, i = wrap(f.pstart + 1 + item_count - 1)).first
+              else 0
+          let ov = over_closing(
+            source = source,
+            tokens = tokens,
+            ends = ends,
+            st = &st,
+            docs = docs,
+            comments = comments,
+            has_comma = has_drop_comma,
+            comma_tok = drop_tok,
+            close_tok = close_tok,
+          )
+          if ov >= 0 {
+            let ovd = doc_at(docs = docs, i = to_u32(x = ov))
+            let first_blank = if ovd.len > 0
+                then (comments[ovd.start] else CommentLine(start = 0, len = 0, blank = false)).blank
+                else false
+            etop = push_u32(
+              buf = emit_pool,
+              count = etop,
+              v = push_line(st = &st, docs = docs, blank = first_blank),
+              st = &st,
+            )
+            etop = push_u32(buf = emit_pool, count = etop, v = to_u32(x = ov), st = &st)
+          }
+          if f.flag or st.opened > f.before_open { st.opened = wrap(st.opened + 1) }
+          let ec = etop - f.out_start else 0
+          let body_run = push_run_range(
+            st = &st,
+            docs = docs,
+            doc_parts = doc_parts,
+            buf = emit_pool,
+            start_idx = f.out_start,
+            count = ec,
+          )
+          etop = f.out_start
+          let open_doc = build_token_doc(
+            source = source,
+            tokens = tokens,
+            ends = ends,
+            st = &st,
+            docs = docs,
+            doc_parts = doc_parts,
+            comments = comments,
+            token = part_at(pool = parts_pool, i = f.pstart).first,
+            want_above = true,
+          )
+          let inner_doc = push_inner(st = &st, docs = docs, by = 2, child = body_run)
+          let mid_brk = push_break(st = &st, docs = docs, flat_space = true)
+          let close_doc = build_token_doc(
+            source = source,
+            tokens = tokens,
+            ends = ends,
+            st = &st,
+            docs = docs,
+            doc_parts = doc_parts,
+            comments = comments,
+            token = close_tok,
+            want_above = false,
+          )
+          let whole = stack([u32; 4])
+          whole[0] = open_doc
+          whole[1] = inner_doc
+          whole[2] = mid_brk
+          whole[3] = close_doc
+          last_doc = push_run(st = &st, docs = docs, doc_parts = doc_parts, items = whole)
+          sp = top
+        } else {
+          let pp = part_at(pool = parts_pool, i = wrap(f.pstart + 1 + f.idx))
+          let final_i = wrap(to_i32(x = f.aux) - 1)
+          let cur_i = f.idx
+          f.idx = wrap(f.idx + 1)
+          if pp.node < 0 {
+            if to_i32(x = cur_i) < final_i {
+              etop = push_u32(
+                buf = emit_pool,
+                count = etop,
+                v = build_token_doc(
+                  source = source,
+                  tokens = tokens,
+                  ends = ends,
+                  st = &st,
+                  docs = docs,
+                  doc_parts = doc_parts,
+                  comments = comments,
+                  token = pp.first,
+                  want_above = true,
+                ),
+                st = &st,
+              )
+            } else {
+              let af = after_note(
+                source = source,
+                tokens = tokens,
+                ends = ends,
+                st = &st,
+                docs = docs,
+                token = pp.first,
+              )
+              if af >= 0
+                  and over_comment(
+                    source = source,
+                    tokens = tokens,
+                    st = &st,
+                    docs = docs,
+                    comments = comments,
+                    token = pp.first,
+                  ) < 0 {
+                etop = push_u32(buf = emit_pool, count = etop, v = to_u32(x = af), st = &st)
+              }
+            }
+            frames[top] = f
+          } else {
+            let nl_gap = cur_i > 0 and on_new_line(source = source, tokens = tokens, i = pp.first)
+            let gap_doc = if nl_gap
+                then next_line_doc(source = source, tokens = tokens, st = &st, docs = docs, token = pp.first)
+                else push_break(st = &st, docs = docs, flat_space = true)
+            f.aux2 = gap_doc
+            let _ = is_shared
+            let _ = want_comma
+            if pp.last < length(ends) { ends[pp.last] = to_i32(x = pp.first) }
+            f.phase = 2
+            frames[top] = f
+            sp = build_part(
+              source = source,
+              tokens = tokens,
+              ends = ends,
+              st = &st,
+              docs = docs,
+              doc_parts = doc_parts,
+              comments = comments,
+              stack_bf = frames,
+              sp = sp,
+              p = pp,
+              want_above = true,
+            )
+          }
+        }
+      } else {
+        let knd = node_at(nodes = nodes, i = f.node).kind
+        let is_shared = knd == .Struct or knd == .Enum or knd == .State
+        let want_comma = knd == .Budget
+        let cur_i = sat(f.idx - 1)
+        let final_i = wrap(to_i32(x = f.aux) - 1)
+        let pp = part_at(pool = parts_pool, i = wrap(f.pstart + 1 + cur_i))
+        let item_parts = stack([u32; 3])
+        item_parts[0] = f.aux2
+        item_parts[1] = push_doc(
+          st = &st,
+          docs = docs,
+          kind = .Item,
+          flag = false,
+          shared = false,
+          start = pp.first,
+          len = 0,
+          aux = 0,
+          first = -1,
+        )
+        item_parts[2] = last_doc
+        var item_doc = push_run(st = &st, docs = docs, doc_parts = doc_parts, items = item_parts)
+        if is_shared and cur_i > 0 and doc_at(docs = docs, i = f.aux2).kind == .Break {
+          item_doc = push_group(st = &st, docs = docs, child = item_doc, open = false, shared = true)
+        }
+        etop = push_u32(buf = emit_pool, count = etop, v = item_doc, st = &st)
+        if want_comma and to_i32(x = cur_i) == final_i {
+          etop = push_u32(buf = emit_pool, count = etop, v = push_last_comma(st = &st, docs = docs), st = &st)
+        }
+        f.phase = 1
+        frames[top] = f
+      }
+    } else if f.kind == bf_several {
+      // f.aux != 0 => comma, f.aux2 != 0 => force open, f.flag => fill
+      if f.phase == 0 {
+        if f.count < 2 {
+          last_doc = push_empty_run(st = &st, docs = docs)
+          sp = top
+          continue
+        }
+        let item_count = f.count - 2
+        var final_idx: i32 = -1
+        for k in 0..item_count bound Views.most {
+          let pp = part_at(pool = parts_pool, i = wrap(f.pstart + 1 + k))
+          if not (pp.node < 0 and tok_kind(tokens = tokens, i = pp.first) == .Comma) {
+            final_idx = to_i32(x = k)
+          }
+        }
+        f.before_open = to_u32(x = wrap(final_idx + 1))
+        f.out_start = etop
+        f.idx = 0
+        f.phase = 1
+        frames[top] = f
+      } else if f.phase == 1 {
+        let item_count = f.count - 2
+        let open_tok = part_at(pool = parts_pool, i = f.pstart).first
+        let close_tok = part_at(pool = parts_pool, i = wrap(f.pstart + f.count - 1)).first
+        if f.idx >= item_count {
+          let has_drop_comma = f.before_open < item_count
+          let drop_tok = if has_drop_comma
+              then part_at(pool = parts_pool, i = wrap(f.pstart + 1 + item_count - 1)).first
+              else 0
+          let ov = over_closing(
+            source = source,
+            tokens = tokens,
+            ends = ends,
+            st = &st,
+            docs = docs,
+            comments = comments,
+            has_comma = has_drop_comma,
+            comma_tok = drop_tok,
+            close_tok = close_tok,
+          )
+          if ov >= 0 {
+            etop = push_u32(
+              buf = emit_pool,
+              count = etop,
+              v = push_line(st = &st, docs = docs, blank = false),
+              st = &st,
+            )
+            etop = push_u32(buf = emit_pool, count = etop, v = to_u32(x = ov), st = &st)
+          }
+          let ec = etop - f.out_start else 0
+          let open_doc = build_token_doc(
+            source = source,
+            tokens = tokens,
+            ends = ends,
+            st = &st,
+            docs = docs,
+            doc_parts = doc_parts,
+            comments = comments,
+            token = open_tok,
+            want_above = true,
+          )
+          let close_doc = build_token_doc(
+            source = source,
+            tokens = tokens,
+            ends = ends,
+            st = &st,
+            docs = docs,
+            doc_parts = doc_parts,
+            comments = comments,
+            token = close_tok,
+            want_above = false,
+          )
+          let is_open = f.aux2 != 0
+              or has_comment_between(source = source, tokens = tokens, first = open_tok, last = close_tok)
+          if ec == 0 {
+            let pair = stack([u32; 2])
+            pair[0] = open_doc
+            pair[1] = close_doc
+            last_doc = push_group(
+              st = &st,
+              docs = docs,
+              child = push_run(st = &st, docs = docs, doc_parts = doc_parts, items = pair),
+              open = is_open,
+              shared = false,
+            )
+          } else {
+            let inner_run = push_run_range(
+              st = &st,
+              docs = docs,
+              doc_parts = doc_parts,
+              buf = emit_pool,
+              start_idx = f.out_start,
+              count = ec,
+            )
+            let quad = stack([u32; 4])
+            quad[0] = open_doc
+            quad[1] = push_inner(st = &st, docs = docs, by = 2, child = inner_run)
+            quad[2] = push_break(st = &st, docs = docs, flat_space = false)
+            quad[3] = close_doc
+            last_doc = push_group(
+              st = &st,
+              docs = docs,
+              child = push_run(st = &st, docs = docs, doc_parts = doc_parts, items = quad),
+              open = is_open,
+              shared = false,
+            )
+          }
+          etop = f.out_start
+          sp = top
+        } else {
+          let pp = part_at(pool = parts_pool, i = wrap(f.pstart + 1 + f.idx))
+          let final_i = wrap(to_i32(x = f.before_open) - 1)
+          let cur_i = f.idx
+          f.idx = wrap(f.idx + 1)
+          if pp.node < 0 and tok_kind(tokens = tokens, i = pp.first) == .Comma {
+            if to_i32(x = cur_i) < final_i {
+              etop = push_u32(
+                buf = emit_pool,
+                count = etop,
+                v = build_token_doc(
+                  source = source,
+                  tokens = tokens,
+                  ends = ends,
+                  st = &st,
+                  docs = docs,
+                  doc_parts = doc_parts,
+                  comments = comments,
+                  token = pp.first,
+                  want_above = true,
+                ),
+                st = &st,
+              )
+            } else {
+              let af = after_note(
+                source = source,
+                tokens = tokens,
+                ends = ends,
+                st = &st,
+                docs = docs,
+                token = pp.first,
+              )
+              if af >= 0
+                  and over_comment(
+                    source = source,
+                    tokens = tokens,
+                    st = &st,
+                    docs = docs,
+                    comments = comments,
+                    token = pp.first,
+                  ) < 0 {
+                etop = push_u32(buf = emit_pool, count = etop, v = to_u32(x = af), st = &st)
+              }
+            }
+            frames[top] = f
+          } else {
+            f.phase = 2
+            frames[top] = f
+            sp = build_part(
+              source = source,
+              tokens = tokens,
+              ends = ends,
+              st = &st,
+              docs = docs,
+              doc_parts = doc_parts,
+              comments = comments,
+              stack_bf = frames,
+              sp = sp,
+              p = pp,
+              want_above = true,
+            )
+          }
+        }
+      } else {
+        let cur_i = sat(f.idx - 1)
+        let final_i = wrap(to_i32(x = f.before_open) - 1)
+        let pp = part_at(pool = parts_pool, i = wrap(f.pstart + 1 + cur_i))
+        let pair = stack([u32; 2])
+        pair[0] = push_break(st = &st, docs = docs, flat_space = cur_i != 0)
+        pair[1] = last_doc
+        var item_doc = push_run(st = &st, docs = docs, doc_parts = doc_parts, items = pair)
+        if f.flag and cur_i > 0 {
+          let open_item = find_slash_slash(bytes = trivia_of(source = source, tokens = tokens, i = pp.first)) >= 0
+          item_doc = push_group(st = &st, docs = docs, child = item_doc, open = open_item, shared = false)
+        }
+        etop = push_u32(buf = emit_pool, count = etop, v = item_doc, st = &st)
+        if f.aux != 0 and to_i32(x = cur_i) == final_i and tok_kind(tokens = tokens, i = pp.first) != .Ellipsis {
+          etop = push_u32(buf = emit_pool, count = etop, v = push_last_comma(st = &st, docs = docs), st = &st)
+        }
+        f.phase = 1
+        frames[top] = f
+      }
+    } else if f.kind == bf_singleton_list {
+      if f.phase == 0 {
+        f.phase = 1
+        frames[top] = f
+        sp = build_part(
+          source = source,
+          tokens = tokens,
+          ends = ends,
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          comments = comments,
+          stack_bf = frames,
+          sp = sp,
+          p = part_at(pool = parts_pool, i = wrap(f.pstart + 1)),
+          want_above = true,
+        )
+      } else {
+        let p0 = part_at(pool = parts_pool, i = f.pstart).first
+        let p2 = part_at(pool = parts_pool, i = wrap(f.pstart + 2)).first
+        let p3 = part_at(pool = parts_pool, i = wrap(f.pstart + 3)).first
+        let triple = stack([u32; 3])
+        triple[0] = push_break(st = &st, docs = docs, flat_space = false)
+        triple[1] = last_doc
+        triple[2] = build_token_doc(
+          source = source,
+          tokens = tokens,
+          ends = ends,
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          comments = comments,
+          token = p2,
+          want_above = true,
+        )
+        let quad = stack([u32; 4])
+        quad[0] = build_token_doc(
+          source = source,
+          tokens = tokens,
+          ends = ends,
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          comments = comments,
+          token = p0,
+          want_above = true,
+        )
+        quad[1] = push_inner(
+          st = &st,
+          docs = docs,
+          by = 2,
+          child = push_run(st = &st, docs = docs, doc_parts = doc_parts, items = triple),
+        )
+        quad[2] = push_break(st = &st, docs = docs, flat_space = false)
+        quad[3] = build_token_doc(
+          source = source,
+          tokens = tokens,
+          ends = ends,
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          comments = comments,
+          token = p3,
+          want_above = true,
+        )
+        last_doc = push_group(
+          st = &st,
+          docs = docs,
+          child = push_run(st = &st, docs = docs, doc_parts = doc_parts, items = quad),
+          open = has_comment_between(source = source, tokens = tokens, first = p0, last = p3),
+          shared = false,
+        )
+        sp = top
+      }
+    } else if f.kind == bf_operators {
+      if f.phase == 0 {
+        f.aux = operator_level(source = source, tokens = tokens, nodes = nodes, children = children, node_id = f.node)
+        f.out_start = etop
+        f.aux2 = f.node
+        f.phase = 1
+        frames[top] = f
+      } else if f.phase == 1 {
+        let ps = ptop
+        let pc = collect_parts(
+          nodes = nodes,
+          children = children,
+          node_id = f.aux2,
+          pool = parts_pool,
+          pstart = ps,
+          st = &st,
+        )
+        ptop = wrap(ps + pc)
+        if pc < 3 {
+          var wf = make_bf(kind = bf_words, node = f.aux2)
+          wf.pstart = ps
+          wf.count = pc
+          f.phase = 4
+          frames[top] = f
+          sp = push_bf(stack_bf = frames, sp = sp, f = wf, st = &st)
+        } else {
+          f.idx = ps
+          f.phase = 2
+          frames[top] = f
+          sp = build_part(
+            source = source,
+            tokens = tokens,
+            ends = ends,
+            st = &st,
+            docs = docs,
+            doc_parts = doc_parts,
+            comments = comments,
+            stack_bf = frames,
+            sp = sp,
+            p = part_at(pool = parts_pool, i = wrap(ps + 2)),
+            want_above = true,
+          )
+        }
+      } else if f.phase == 2 {
+        etop = push_u32(buf = emit_pool, count = etop, v = last_doc, st = &st)
+        etop = push_u32(buf = emit_pool, count = etop, v = push_space_word(st = &st, docs = docs), st = &st)
+        f.phase = 3
+        frames[top] = f
+        sp = build_part(
+          source = source,
+          tokens = tokens,
+          ends = ends,
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          comments = comments,
+          stack_bf = frames,
+          sp = sp,
+          p = part_at(pool = parts_pool, i = wrap(f.idx + 1)),
+          want_above = true,
+        )
+      } else if f.phase == 3 {
+        etop = push_u32(buf = emit_pool, count = etop, v = last_doc, st = &st)
+        let sep = if f.aux == Grammar.compares then push_space_word(st = &st, docs = docs)
+            else push_break(st = &st, docs = docs, flat_space = true)
+        etop = push_u32(buf = emit_pool, count = etop, v = sep, st = &st)
+        let left_p = part_at(pool = parts_pool, i = f.idx)
+        ptop = f.idx
+        if left_p.node >= 0 {
+          let lid = to_u32(x = left_p.node)
+          if node_at(nodes = nodes, i = lid).kind == .Binary
+              and operator_level(
+                source = source,
+                tokens = tokens,
+                nodes = nodes,
+                children = children,
+                node_id = lid,
+              ) == f.aux {
+            f.aux2 = lid
+            f.phase = 1
+            frames[top] = f
+            continue
+          }
+        }
+        f.phase = 4
+        frames[top] = f
+        sp = build_part(
+          source = source,
+          tokens = tokens,
+          ends = ends,
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          comments = comments,
+          stack_bf = frames,
+          sp = sp,
+          p = left_p,
+          want_above = true,
+        )
+      } else {
+        // Reverse collected docs from u32_at(buf = emit_pool, i = f.out_start..etop)
+        let ec = etop - f.out_start else 0
+        var a: u32 = 0
+        while a * 2 < ec bound Views.most {
+          let b = ec - 1 - a
+          if a < b {
+            let ia = wrap(f.out_start + a)
+            let ib = wrap(f.out_start + b)
+            let ta = u32_at(buf = emit_pool, i = ia)
+            let tb = u32_at(buf = emit_pool, i = ib)
+            if ia < length(emit_pool) { emit_pool[ia] = tb }
+            if ib < length(emit_pool) { emit_pool[ib] = ta }
+          }
+          a = wrap(a + 1)
+        }
+        let pair = stack([u32; 2])
+        pair[0] = last_doc
+        pair[1] = push_inner(
+          st = &st,
+          docs = docs,
+          by = 4,
+          child = push_run_range(
+            st = &st,
+            docs = docs,
+            doc_parts = doc_parts,
+            buf = emit_pool,
+            start_idx = f.out_start,
+            count = ec,
+          ),
+        )
+        let grp_open = has_comment_between(
+          source = source,
+          tokens = tokens,
+          first = part_at(pool = parts_pool, i = f.pstart).first,
+          last = part_at(pool = parts_pool, i = wrap(f.pstart + f.count - 1)).last,
+        )
+        last_doc = push_group(
+          st = &st,
+          docs = docs,
+          child = push_run(st = &st, docs = docs, doc_parts = doc_parts, items = pair),
+          open = grp_open,
+          shared = false,
+        )
+        etop = f.out_start
+        sp = top
+      }
+    } else if f.kind == bf_cond {
+      if f.phase == 0 {
+        f.out_start = etop
+        f.phase = 1
+        frames[top] = f
+        sp = build_part(
+          source = source,
+          tokens = tokens,
+          ends = ends,
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          comments = comments,
+          stack_bf = frames,
+          sp = sp,
+          p = part_at(pool = parts_pool, i = f.pstart),
+          want_above = true,
+        )
+      } else if f.phase == 1 {
+        etop = push_u32(buf = emit_pool, count = etop, v = last_doc, st = &st)
+        etop = push_u32(buf = emit_pool, count = etop, v = push_space_word(st = &st, docs = docs), st = &st)
+        f.phase = 2
+        frames[top] = f
+        sp = build_part(
+          source = source,
+          tokens = tokens,
+          ends = ends,
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          comments = comments,
+          stack_bf = frames,
+          sp = sp,
+          p = part_at(pool = parts_pool, i = wrap(f.pstart + 1)),
+          want_above = true,
+        )
+      } else if f.phase == 2 {
+        etop = push_u32(buf = emit_pool, count = etop, v = last_doc, st = &st)
+        f.phase = 3
+        frames[top] = f
+        var chf = make_bf(kind = bf_choice, node = f.node)
+        chf.pstart = f.pstart
+        chf.count = f.count
+        sp = push_bf(stack_bf = frames, sp = sp, f = chf, st = &st)
+      } else {
+        etop = push_u32(
+          buf = emit_pool,
+          count = etop,
+          v = push_inner(st = &st, docs = docs, by = 4, child = last_doc),
+          st = &st,
+        )
+        let ec = etop - f.out_start else 0
+        let open_c = has_comment_between(
+          source = source,
+          tokens = tokens,
+          first = part_at(pool = parts_pool, i = f.pstart).first,
+          last = part_at(pool = parts_pool, i = wrap(f.pstart + f.count - 1)).last,
+        )
+        last_doc = push_group(
+          st = &st,
+          docs = docs,
+          child = push_run_range(
+            st = &st,
+            docs = docs,
+            doc_parts = doc_parts,
+            buf = emit_pool,
+            start_idx = f.out_start,
+            count = ec,
+          ),
+          open = open_c,
+          shared = false,
+        )
+        etop = f.out_start
+        sp = top
+      }
+    } else if f.kind == bf_choice {
+      if f.phase == 0 {
+        f.out_start = etop
+        f.before_open = ptop
+        f.phase = 1
+        frames[top] = f
+        sp = build_part(
+          source = source,
+          tokens = tokens,
+          ends = ends,
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          comments = comments,
+          stack_bf = frames,
+          sp = sp,
+          p = part_at(pool = parts_pool, i = wrap(f.pstart + 2)),
+          want_above = true,
+        )
+      } else if f.phase == 10 {
+        f.phase = 1
+        frames[top] = f
+        sp = build_part(
+          source = source,
+          tokens = tokens,
+          ends = ends,
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          comments = comments,
+          stack_bf = frames,
+          sp = sp,
+          p = part_at(pool = parts_pool, i = wrap(f.pstart + 2)),
+          want_above = true,
+        )
+      } else if f.phase == 1 {
+        f.aux = last_doc
+        f.phase = 2
+        frames[top] = f
+        sp = build_part(
+          source = source,
+          tokens = tokens,
+          ends = ends,
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          comments = comments,
+          stack_bf = frames,
+          sp = sp,
+          p = part_at(pool = parts_pool, i = wrap(f.pstart + 3)),
+          want_above = true,
+        )
+      } else if f.phase == 2 {
+        let triple = stack([u32; 3])
+        triple[0] = push_break(st = &st, docs = docs, flat_space = true)
+        triple[1] = f.aux
+        triple[2] = push_space_word(st = &st, docs = docs)
+        let quad = stack([u32; 4])
+        quad[0] = triple[0]
+        quad[1] = triple[1]
+        quad[2] = triple[2]
+        quad[3] = last_doc
+        etop = push_u32(
+          buf = emit_pool,
+          count = etop,
+          v = push_group(
+            st = &st,
+            docs = docs,
+            child = push_run(st = &st, docs = docs, doc_parts = doc_parts, items = quad),
+            open = false,
+            shared = false,
+          ),
+          st = &st,
+        )
+        etop = push_u32(
+          buf = emit_pool,
+          count = etop,
+          v = push_break(st = &st, docs = docs, flat_space = true),
+          st = &st,
+        )
+        f.phase = 3
+        frames[top] = f
+        sp = build_part(
+          source = source,
+          tokens = tokens,
+          ends = ends,
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          comments = comments,
+          stack_bf = frames,
+          sp = sp,
+          p = part_at(pool = parts_pool, i = wrap(f.pstart + 4)),
+          want_above = true,
+        )
+      } else if f.phase == 3 {
+        etop = push_u32(buf = emit_pool, count = etop, v = last_doc, st = &st)
+        etop = push_u32(buf = emit_pool, count = etop, v = push_space_word(st = &st, docs = docs), st = &st)
+        let p5 = part_at(pool = parts_pool, i = wrap(f.pstart + 5))
+        if p5.node >= 0 and node_at(nodes = nodes, i = to_u32(x = p5.node)).kind == .Conditional {
+          let ips = ptop
+          let ipc = collect_parts(
+            nodes = nodes,
+            children = children,
+            node_id = to_u32(x = p5.node),
+            pool = parts_pool,
+            pstart = ips,
+            st = &st,
+          )
+          ptop = wrap(ips + ipc)
+          f.pstart = ips
+          f.count = ipc
+          f.aux2 = ips
+          f.flag = true
+          f.phase = 4
+          frames[top] = f
+          sp = build_part(
+            source = source,
+            tokens = tokens,
+            ends = ends,
+            st = &st,
+            docs = docs,
+            doc_parts = doc_parts,
+            comments = comments,
+            stack_bf = frames,
+            sp = sp,
+            p = part_at(pool = parts_pool, i = ips),
+            want_above = true,
+          )
+        } else {
+          f.phase = 6
+          frames[top] = f
+          sp = build_part(
+            source = source,
+            tokens = tokens,
+            ends = ends,
+            st = &st,
+            docs = docs,
+            doc_parts = doc_parts,
+            comments = comments,
+            stack_bf = frames,
+            sp = sp,
+            p = p5,
+            want_above = true,
+          )
+        }
+      } else if f.phase == 4 {
+        etop = push_u32(buf = emit_pool, count = etop, v = last_doc, st = &st)
+        etop = push_u32(buf = emit_pool, count = etop, v = push_space_word(st = &st, docs = docs), st = &st)
+        f.phase = 5
+        frames[top] = f
+        sp = build_part(
+          source = source,
+          tokens = tokens,
+          ends = ends,
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          comments = comments,
+          stack_bf = frames,
+          sp = sp,
+          p = part_at(pool = parts_pool, i = wrap(f.pstart + 1)),
+          want_above = true,
+        )
+      } else if f.phase == 5 {
+        etop = push_u32(buf = emit_pool, count = etop, v = last_doc, st = &st)
+        f.phase = 10
+        frames[top] = f
+      } else {
+        etop = push_u32(buf = emit_pool, count = etop, v = last_doc, st = &st)
+        let ec = etop - f.out_start else 0
+        last_doc = push_run_range(
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          buf = emit_pool,
+          start_idx = f.out_start,
+          count = ec,
+        )
+        etop = f.out_start
+        ptop = f.before_open
+        sp = top
+      }
+    } else if f.kind == bf_instead {
+      if f.phase == 0 {
+        f.phase = 1
+        frames[top] = f
+        sp = build_part(
+          source = source,
+          tokens = tokens,
+          ends = ends,
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          comments = comments,
+          stack_bf = frames,
+          sp = sp,
+          p = part_at(pool = parts_pool, i = f.pstart),
+          want_above = true,
+        )
+      } else if f.phase == 1 {
+        f.aux = last_doc
+        f.phase = 2
+        frames[top] = f
+        sp = build_part(
+          source = source,
+          tokens = tokens,
+          ends = ends,
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          comments = comments,
+          stack_bf = frames,
+          sp = sp,
+          p = part_at(pool = parts_pool, i = wrap(f.pstart + 1)),
+          want_above = true,
+        )
+      } else if f.phase == 2 {
+        f.aux2 = last_doc
+        f.phase = 3
+        frames[top] = f
+        sp = build_part(
+          source = source,
+          tokens = tokens,
+          ends = ends,
+          st = &st,
+          docs = docs,
+          doc_parts = doc_parts,
+          comments = comments,
+          stack_bf = frames,
+          sp = sp,
+          p = part_at(pool = parts_pool, i = wrap(f.pstart + 2)),
+          want_above = true,
+        )
+      } else {
+        let quad = stack([u32; 4])
+        quad[0] = push_break(st = &st, docs = docs, flat_space = true)
+        quad[1] = f.aux2
+        quad[2] = push_space_word(st = &st, docs = docs)
+        quad[3] = last_doc
+        let pair = stack([u32; 2])
+        pair[0] = f.aux
+        pair[1] = push_inner(
+          st = &st,
+          docs = docs,
+          by = 4,
+          child = push_run(st = &st, docs = docs, doc_parts = doc_parts, items = quad),
+        )
+        let open_i = has_comment_between(
+          source = source,
+          tokens = tokens,
+          first = part_at(pool = parts_pool, i = f.pstart).first,
+          last = part_at(pool = parts_pool, i = wrap(f.pstart + 2)).last,
+        )
+        last_doc = push_group(
+          st = &st,
+          docs = docs,
+          child = push_run(st = &st, docs = docs, doc_parts = doc_parts, items = pair),
+          open = open_i,
+          shared = false,
+        )
+        sp = top
+      }
+    } else {
+      sp = top
+    }
+  }
+  return last_doc
+}
+
+/// Formats `source` using its token stream, decoded multiline string values, and syntax tree into caller buffers.
+export fn format(
+  source: [u8],
+  tokens: [Words.Token],
+  values: [u8],
+  nodes: [Grammar.Node],
+  children: [i32],
+  out: &[u8],
+  docs: &[Doc],
+  doc_parts: &[u32],
+  comments: &[CommentLine],
+  work: &[Work],
+  fit_stack: &[FitWork],
+  ends: &[i32],
+  starts: &[LineStart],
+) -> FormatResult {
+  if length(nodes) == 0 { return FormatResult(written = 0, overflow = false) }
+  let st_buf = stack([FormState; 1])
+  let st = &st_buf[0]
+  for i in 0..length(ends) bound Views.most { ends[i] = -1 }
+  let root_id = u32(length(nodes) - 1)
+  let root_doc = build_root(
+    source = source,
+    tokens = tokens,
+    nodes = nodes,
+    children = children,
+    ends = ends,
+    st = &st,
+    docs = docs,
+    doc_parts = doc_parts,
+    comments = comments,
+    root_id = root_id,
+  )
+  if length(work) == 0 { return FormatResult(written = 0, overflow = true) }
+  work[0] = Work(indent = 0, flat = false, doc = root_doc)
+  var wsp: u32 = 1
+  while wsp > 0 bound Views.most {
+    wsp = wsp - 1
+    let item = work[wsp] else {
+      st.overflow = true
+      break
+    }
+    let d = doc_at(docs = docs, i = item.doc)
+    if d.kind == .Word {
+      write_text(
+        st = &st,
+        source = source,
+        comments = comments,
+        out = out,
+        starts = starts,
+        text = word_bytes(source = source, d = d),
+        by = item.indent,
+      )
+    } else if d.kind == .BlockText {
+      write_text(
+        st = &st,
+        source = source,
+        comments = comments,
+        out = out,
+        starts = starts,
+        text = "\"\"\"",
+        by = item.indent,
+      )
+      let t = tok_at(tokens = tokens, i = d.start)
+      let val = values[t.value_start..wrap(t.value_start + t.value_length)] else ""
+      var p: u32 = 0
+      let vn = u32(length(val))
+      while true bound Views.most {
+        var e = p
+        while e < vn and val[e] != '\n' bound Views.most { e = wrap(e + 1) }
+        write_byte(st = &st, out = out, b = '\n')
+        let part = val[p..e] else ""
+        if length(part) > 0 {
+          write_spaces(st = &st, out = out, count = item.indent)
+          write_raw(st = &st, out = out, bytes = part)
+        }
+        if length(part) > 0 and part[length(part) - 1] == '\r' {
+          write_byte(st = &st, out = out, b = '\r')
+        }
+        if e >= vn { break }
+        p = wrap(e + 1)
+      }
+      write_byte(st = &st, out = out, b = '\n')
+      st.line = st.out
+      st.column = 0
+      st.written = false
+      write_text(
+        st = &st,
+        source = source,
+        comments = comments,
+        out = out,
+        starts = starts,
+        text = "\"\"\"",
+        by = item.indent,
+      )
+    } else if d.kind == .LastComma {
+      if not item.flat {
+        write_text(
+          st = &st,
+          source = source,
+          comments = comments,
+          out = out,
+          starts = starts,
+          text = ",",
+          by = item.indent,
+        )
+      }
+    } else if d.kind == .Run {
+      var k = d.len
+      while k > 0 bound Views.most {
+        k = k - 1
+        let cid = doc_parts[wrap(d.start + k)] else {
+          st.overflow = true
+          break
+        }
+        if wsp < length(work) {
+          work[wsp] = Work(indent = item.indent, flat = item.flat, doc = cid)
+          wsp = wrap(wsp + 1)
+        } else {
+          st.overflow = true
+        }
+      }
+    } else if d.kind == .Inner {
+      if wsp < length(work) {
+        work[wsp] = Work(indent = wrap(item.indent + d.start), flat = item.flat, doc = d.len)
+        wsp = wrap(wsp + 1)
+      } else {
+        st.overflow = true
+      }
+    } else if d.kind == .Group {
+      let go_flat = item.flat
+          or (not d.flag
+              and fits(
+                st = &st,
+                source = source,
+                docs = docs,
+                doc_parts = doc_parts,
+                work = work,
+                work_len = wsp,
+                fit_stack = fit_stack,
+                of = d.len,
+                by = item.indent,
+                shared = d.shared,
+              ))
+      if wsp < length(work) {
+        work[wsp] = Work(indent = item.indent, flat = go_flat, doc = d.len)
+        wsp = wrap(wsp + 1)
+      } else {
+        st.overflow = true
+      }
+    } else if d.kind == .Break {
+      if item.flat {
+        if d.flag {
+          write_text(
+            st = &st,
+            source = source,
+            comments = comments,
+            out = out,
+            starts = starts,
+            text = " ",
+            by = item.indent,
+          )
+        }
+      } else {
+        new_line(st = &st, source = source, comments = comments, out = out, starts = starts)
+      }
+    } else if d.kind == .Line {
+      new_line(st = &st, source = source, comments = comments, out = out, starts = starts)
+      if d.flag {
+        write_byte(st = &st, out = out, b = '\n')
+        st.line = st.out
+      }
+    } else if d.kind == .Note {
+      if not st.has_note {
+        st.has_note = true
+        st.note_start = d.start
+        st.note_len = d.len
+        st.note_gap = d.aux
+        st.note_first = d.first
+      } else {
+        let cs = st.comments
+        push_comment(st = &st, comments = comments, start = d.start, len = d.len, blank = false)
+        emit_above(
+          st = &st,
+          source = source,
+          comments = comments,
+          out = out,
+          starts = starts,
+          cstart = cs,
+          count = 1,
+          trail_blank = false,
+          by = item.indent,
+        )
+      }
+    } else if d.kind == .Item {
+      st.has_begins = true
+      st.begins = d.start
+    } else if d.kind == .Above {
+      emit_above(
+        st = &st,
+        source = source,
+        comments = comments,
+        out = out,
+        starts = starts,
+        cstart = d.start,
+        count = d.len,
+        trail_blank = d.flag,
+        by = item.indent,
+      )
+    }
+  }
+  new_line(st = &st, source = source, comments = comments, out = out, starts = starts)
+  while st.out > 0 bound Views.most {
+    let b = out[st.out - 1] else { break }
+    if b != '\n' { break }
+    st.out = st.out - 1
+  }
+  write_byte(st = &st, out = out, b = '\n')
+  return FormatResult(written = st.out, overflow = st.overflow)
+}
+
+fn format_once(source: [u8], out: &[u8]) -> FormatResult {
+  let tokens = stack([Words.Token; 128])
+  let values = stack([u8; 256])
+  let lex_diags = stack([Words.Diag; 16])
+  let lex = Words.scan(source = source, tokens = tokens, values = values, diags = lex_diags)
+  if lex.overflow or lex.diags > 0 { return FormatResult(written = 0, overflow = true) }
+  let nodes = stack([Grammar.Node; 256])
+  let children = stack([i32; 512])
+  let pending = stack([i32; 128])
+  let compounds = stack([Grammar.Compound; 16])
+  let doubled = stack([u32; 16])
+  let lost = stack([Grammar.Span; 16])
+  let pdiags = stack([Words.Diag; 16])
+  let toks = tokens[0..lex.tokens] else { return FormatResult(written = 0, overflow = true) }
+  let ldiags = lex_diags[0..lex.diags] else { return FormatResult(written = 0, overflow = true) }
+  let prs = Grammar.parse(
+    source = source,
+    tokens = toks,
+    lex_diags = ldiags,
+    nodes = nodes,
+    children = children,
+    pending = pending,
+    compounds = compounds,
+    doubled = doubled,
+    lost = lost,
+    diags = pdiags,
+  )
+  if prs.overflow or prs.diags > 0 { return FormatResult(written = 0, overflow = true) }
+  let docs = stack([Doc; 512])
+  let doc_parts = stack([u32; 1024])
+  let comments = stack([CommentLine; 64])
+  let work = stack([Work; 512])
+  let fit_stack = stack([FitWork; 256])
+  let ends = stack([i32; 128])
+  let starts = stack([LineStart; 64])
+  let vals = values[0..lex.values] else { return FormatResult(written = 0, overflow = true) }
+  let nds = nodes[0..prs.nodes] else { return FormatResult(written = 0, overflow = true) }
+  let chs = children[0..prs.children] else { return FormatResult(written = 0, overflow = true) }
+  return format(
+    source = source,
+    tokens = toks,
+    values = vals,
+    nodes = nds,
+    children = chs,
+    out = out,
+    docs = docs,
+    doc_parts = doc_parts,
+    comments = comments,
+    work = work,
+    fit_stack = fit_stack,
+    ends = ends,
+    starts = starts,
+  )
+}
+
+fn check_idempotent(source: [u8]) -> bool {
+  let a = stack([u8; 512])
+  let b = stack([u8; 512])
+  let r1 = format_once(source = source, out = a)
+  if r1.overflow { return true }
+  let first = a[0..r1.written] else { return true }
+  let r2 = format_once(source = first, out = b)
+  if r2.overflow { return true }
+  let second = b[0..r2.written] else { return true }
+  return Views.equal(a = first, b = second)
+}
+
+every(text: [u8]) { check_idempotent(source = text) }
+
+example {
+  let src = "module Add\nfn inc(x:u32)->u32{return x+1}\n"
+  let want = "module Add\nfn inc(x: u32) -> u32 { return x + 1 }\n"
+  let out = stack([u8; 256])
+  let r = format_once(source = src, out = out)
+  let got = out[0..r.written] else { return }
+  not r.overflow and Views.equal(a = got, b = want)
+}
+
+example {
+  // Unformatted Night Shift stores.puck excerpt -> canonical output.
+  let src = "module Stores\nexport fn load(own:&State,at:fixed64x2,space:u8 in 0..=4)->u8 in 0..=space{for i in 0..3{let crate=depots[i]\nif any(abs(at-crate)>1){continue}\nif Greenhouse.reaches(at=at,crate=crate){let n=min(space,own.stock[i])\nown.stock[i]-=n\nreturn n}}\nreturn 0}\n"
+  let want = "module Stores\nexport fn load(own: &State, at: fixed64x2, space: u8 in 0..=4) -> u8 in 0..=space {\n  for i in 0..3 {\n    let crate = depots[i]\n    if any(abs(at - crate) > 1) { continue }\n    if Greenhouse.reaches(at = at, crate = crate) {\n      let n = min(space, own.stock[i])\n      own.stock[i] -= n\n      return n\n    }\n  }\n  return 0\n}\n"
+  let out = stack([u8; 512])
+  let r = format_once(source = src, out = out)
+  let got = out[0..r.written] else { return }
+  not r.overflow and Views.equal(a = got, b = want)
+}
+
+example {
+  // Exact 120-column breakable body (5 + 6*17 + 8 + 5 = 120 cols) must stay flat as `{ }`.
+  let src = "module M\nfn f(aaaaaaaaaa: u32, bbbbbbbbbb: u32, cccccccccc: u32, dddddddddd: u32, eeeeeeeeee: u32, ffffffffff: u32, ggg: u32) {}\n"
+  let want = "module M\nfn f(aaaaaaaaaa: u32, bbbbbbbbbb: u32, cccccccccc: u32, dddddddddd: u32, eeeeeeeeee: u32, ffffffffff: u32, ggg: u32) { }\n"
+  let out = stack([u8; 512])
+  let r = format_once(source = src, out = out)
+  let got = out[0..r.written] else { return }
+  not r.overflow and Views.equal(a = got, b = want)
+}
+
+example {
+  // 121-column breakable body breaks `{ }` across lines (matching `puckc format`).
+  let src = "module M\nfn f(aaaaaaaaaa: u32, bbbbbbbbbb: u32, cccccccccc: u32, dddddddddd: u32, eeeeeeeeee: u32, ffffffffff: u32, gggg: u32) {}\n"
+  let want = "module M\nfn f(aaaaaaaaaa: u32, bbbbbbbbbb: u32, cccccccccc: u32, dddddddddd: u32, eeeeeeeeee: u32, ffffffffff: u32, gggg: u32) {\n}\n"
+  let out = stack([u8; 512])
+  let r = format_once(source = src, out = out)
+  let got = out[0..r.written] else { return }
+  not r.overflow and Views.equal(a = got, b = want)
+}
+
+example {
+  // Non-ASCII doc comment reflow counts Unicode scalars, not UTF-8 bytes.
+  let src = "/// a—b c—d e—f g—h\nmodule M\n"
+  let out = stack([u8; 256])
+  let r = format_once(source = src, out = out)
+  let got = out[0..r.written] else { return }
+  not r.overflow and Views.equal(a = got, b = src)
+}
+
+example {
+  // Multiline string reindentation, trailing comma when broken, and if-else-if chains.
+  let src = "module M\nfn f(a: u32, b: u32) -> u32 {\n  if a == 0 {\n    return 1\n  } else if b == 0 {\n    return 2\n  } else {\n    return 3\n  }\n}\n"
+  let out = stack([u8; 512])
+  let r = format_once(source = src, out = out)
+  let got = out[0..r.written] else { return }
+  not r.overflow and Views.equal(a = got, b = src)
+}
+
+example {
+  // Multiline string literal reindented inside a function body (margin 2 -> indent 2).
+  let src = "module M\nfn s() -> [u8] {\n  return \"\"\"\n    hi\n  \"\"\"\n}\n"
+  let want = "module M\nfn s() -> [u8] {\n  return \"\"\"\n    hi\n  \"\"\"\n}\n"
+  let out = stack([u8; 256])
+  let r = format_once(source = src, out = out)
+  let got = out[0..r.written] else { return }
+  not r.overflow and Views.equal(a = got, b = want)
+}
+
+example {
+  // Chained `else if` value expressions indent every branch by 4 beyond the statement indent.
+  let src = "module M\nfn literal(digits: u64, count: u32) -> fixed64 {\n  let d = fixed64(digits)\n  return if count == 0 then d\n      else if count == 1 then d / 10\n      else if count == 2 then d / 100\n      else if count == 3 then d / 1000\n      else if count == 4 then d / 10000\n      else d / 100000\n}\n"
+  let out = stack([u8; 512])
+  let r = format_once(source = src, out = out)
+  let got = out[0..r.written] else { return }
+  not r.overflow and Views.equal(a = got, b = src)
+}

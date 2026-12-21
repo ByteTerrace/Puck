@@ -24,7 +24,7 @@ public sealed class SpirVMeaning {
     readonly Dictionary<uint, (uint Storage, uint Pointee)> pointers = [];
     readonly Dictionary<uint, May[]> constants = [];
     readonly Dictionary<uint, uint> variables = [];
-    readonly Dictionary<uint, uint> locations = [], builtins = [];
+    readonly Dictionary<uint, uint> locations = [], builtins = [], bindings = [];
     readonly Dictionary<(uint Type, uint Member), uint> offsets = [];
     readonly Dictionary<uint, List<Inst>> blocks = [];
     readonly uint first;
@@ -36,15 +36,16 @@ public sealed class SpirVMeaning {
             var i = new Inst((int)(w[at] & 0xFFFF), w[(at + 1)..(at + (int)(w[at] >> 16))]);
             switch (i.Op) {
                 case 20: types[i.W[0]] = new(PType.Bool, []); break;                                        // OpTypeBool
-                case 21: types[i.W[0]] = new(i.W[2] == 1 ? PType.I32 : PType.U32, []); break;               // OpTypeInt
+                case 21: types[i.W[0]] = new(i.W[1] == 64 ? PType.Of(i.W[2] == 1 ? Puck.Formats.Kind.I64 : Puck.Formats.Kind.U64) : i.W[2] == 1 ? PType.I32 : PType.U32, []); break;               // OpTypeInt
                 case 22: types[i.W[0]] = new(PType.Float32, []); break;                                         // OpTypeFloat
                 case 23: types[i.W[0]] = new(types[i.W[1]].Lanes! with { Lanes = (int)i.W[2] }, []); break; // OpTypeVector
                 case 30: types[i.W[0]] = new(null, i.W[1..]); break;                                        // OpTypeStruct
                 case 32: pointers[i.W[0]] = (i.W[1], i.W[2]); break;                                        // OpTypePointer
                 case 41 or 42: constants[i.W[1]] = [May.Of(i.Op == 41 ? 1 : 0)]; break;                     // OpConstantTrue, OpConstantFalse
-                case 43: constants[i.W[1]] = [May.FromBits(types[i.W[0]].Lanes!, i.W[2])]; break;           // OpConstant
+                case 43: constants[i.W[1]] = [i.W.Length == 4 ? May.Of(Literals.Value(types[i.W[0]].Lanes!, i.W[2] | ((ulong)i.W[3] << 32))) : May.FromBits(types[i.W[0]].Lanes!, i.W[2])]; break;           // OpConstant
                 case 44: constants[i.W[1]] = [.. i.W[2..].SelectMany(p => constants[p])]; break;            // OpConstantComposite
                 case 59: variables[i.W[1]] = i.W[0]; break;                                                 // OpVariable
+                case 71 when i.W[1] == 33: bindings[i.W[0]] = i.W[2]; break;
                 case 71 when i.W[1] == 30: locations[i.W[0]] = i.W[2]; break;                               // OpDecorate Location
                 case 71 when i.W[1] == 11: builtins[i.W[0]] = i.W[2]; break;                                // OpDecorate BuiltIn
                 case 72 when i.W[2] == 35: offsets[(i.W[0], i.W[1])] = i.W[3]; break;                       // OpMemberDecorate Offset
@@ -59,7 +60,7 @@ public sealed class SpirVMeaning {
     }
 
     // Entry inputs keyed by Location or BuiltIn number, plus push-constant bytes.
-    public sealed record Given(Dictionary<uint, May[]> Locations, Dictionary<uint, May[]> BuiltIns, byte[] Push);
+    public sealed record Given(Dictionary<uint, May[]> Locations, Dictionary<uint, May[]> BuiltIns, byte[] Push, uint[]? Work = null);
 
     // Returns output values by Location (position at uint.MaxValue), or null if branching exceeds the path cap.
     public Dictionary<uint, May[]>? Run(Given given) {
@@ -85,6 +86,14 @@ public sealed class SpirVMeaning {
                     foreach (var (id, v) in arriving) values[id] = v;
                     arriving.Clear();
                     switch (i.Op) {
+                        case 151 or 152: { // OpUMulExtended, OpSMulExtended. Low member first.
+                            var word = types[types[i.W[0]].Members[0]].Lanes!;
+                            var a = V(i.W[2])[0];
+                            var b = V(i.W[3])[0];
+                            May Part(int shift) => a.Known && b.Known ? May.Of(Literals.Value(word, Literals.Bits(word, (a.Whole * b.Whole) >> shift))) : May.Nothing;
+                            values[i.W[1]] = [Part(0), Part(word.Width)];
+                            continue;
+                        }
                         case 246 or 247: continue;  // OpLoopMerge, OpSelectionMerge
                         case 249:                   // OpBranch
                             (from, label) = (label, i.W[0]);
@@ -101,13 +110,23 @@ public sealed class SpirVMeaning {
                         case 253:                   // OpReturn
                             merged = merged is null ? outputs : merged.ToDictionary(p => p.Key, p => p.Value.Zip(outputs[p.Key], (a, b) => a.Or(b)).ToArray());
                             return;
+                        case 62 when places.TryGetValue(i.W[0], out var target) && target.Type == 0:
+                            given.Work![target.Offset] = (uint)V(i.W[1])[0].Whole;
+                            continue;
                         case 62:                    // OpStore
                             outputs[locations.TryGetValue(i.W[0], out var at) ? at : uint.MaxValue] = V(i.W[1]);
+                            continue;
+                        case 65 when bindings.GetValueOrDefault(i.W[2]) == 1:
+                            if (given.Work is null || V(i.W[3])[0].Whole != 0) throw new Undefined("missing compute buffer or invalid member");
+                            places[i.W[1]] = (0, (int)V(i.W[4])[0].Whole);
                             continue;
                         case 65:                    // OpAccessChain, into the push block
                             var block = pointers[variables[i.W[2]]].Pointee;
                             var member = (uint)V(i.W[3])[0].Whole;
                             places[i.W[1]] = (types[block].Members[member], (int)offsets[(block, member)]);
+                            continue;
+                        case 61 when places.TryGetValue(i.W[2], out var source) && source.Type == 0:
+                            values[i.W[1]] = [May.Of(given.Work![source.Offset])];
                             continue;
                         case 61: {                  // OpLoad
                             values[i.W[1]] = places.TryGetValue(i.W[2], out var place)
@@ -116,7 +135,7 @@ public sealed class SpirVMeaning {
                             continue;
                         }
                     }
-                    values[i.W[1]] = Value(i, types[i.W[0]].Lanes!, V);
+                    values[i.W[1]] = Value(i, types[i.W[0]].Lanes ?? PType.Vec(Puck.Formats.Kind.U64, 2), V);
                 }
                 throw new Undefined($"block %{label} has no end");
                 next:;
@@ -129,7 +148,42 @@ public sealed class SpirVMeaning {
     static May[] Value(Inst i, PType t, Func<uint, May[]> v) {
         May[] a = i.Op == 12 ? v(i.W[4]) : v(i.W[2]);  // OpExtInst puts set ID and instruction number first
         May[] b = i.W.Length > 3 && i.Op is not (81 or 12) ? v(i.W[3]) : [];
-        May[] Lanes(Func<int, May> f) => [.. Enumerable.Range(0, t.Lanes).Select(f)];
+        May[] Lanes(Func<int, May> f) => [.. Enumerable.Range(0, t!.Lanes).Select(f)];
+        if (i.Op == 124 && t.Width == 64 && a.Length == 2) {
+            return [a.All(x => x.Known) ? May.Of(Literals.Value(t, Literals.Bits(t, (a[1].Whole << 32) | a[0].Whole))) : May.Nothing];
+        }
+        if (i.Op == 124 && t.Lanes == 2 && a.Length == 1) {
+            return Lanes(k => a[0].Known ? May.Of((a[0].Whole >> (k * 32)) & uint.MaxValue) : May.Nothing);
+        }
+        // Use the mathematical integers for word comparisons (the operands already carry signedness).
+        if (i.Op is >= 170 and <= 179) {
+            return Lanes(k => a[k].Known && b[k].Known ? May.Of((i.Op switch {
+                170 => a[k].Whole == b[k].Whole, 171 => a[k].Whole != b[k].Whole,
+                172 or 173 => a[k].Whole > b[k].Whole, 174 or 175 => a[k].Whole >= b[k].Whole,
+                176 or 177 => a[k].Whole < b[k].Whole, _ => a[k].Whole <= b[k].Whole,
+            }) ? 1 : 0) : May.Nothing);
+        }
+        if (i.Op is 113 or 114 || t.Width == 64 && i.Op is not (80 or 81 or 82 or 169)) {
+            if (i.Op == 12) b = i.W.Length > 5 ? v(i.W[5]) : [];
+            May Wide(int k) {
+                if (!a[k].Known || b.Length != 0 && !b[k].Known) return May.Nothing;
+                var x = a[k].Whole;
+                var y = b.Length == 0 ? 0 : b[k].Whole;
+                if (i.Op is 194 or 195 or 196 && (y < 0 || y >= 64)) throw new Undefined($"shift by {y}");
+                if (i.Op == 135 && x == long.MinValue && y == -1) throw new Undefined("signed division overflow");
+                BigInteger z = i.Op switch {
+                    113 or 114 or 124 => x, 126 => -x, 128 => x + y, 130 => x - y, 132 => x * y,
+                    134 or 135 => x / y, 137 => x % y, 194 => (x & ulong.MaxValue) >> (int)y,
+                    195 => x >> (int)y, 196 => x << (int)y, 197 => x | y, 198 => x ^ y, 199 => x & y, 200 => ~x,
+                    12 when i.W[3] is 38 or 39 => BigInteger.Min(x, y),
+                    12 when i.W[3] is 41 or 42 => BigInteger.Max(x, y),
+                    12 when i.W[3] == 5 => BigInteger.Abs(x),
+                    _ => throw new NotSupportedException($"wide instruction {i.Op}"),
+                };
+                return May.Of(Literals.Value(t!.Element, Literals.Bits(t.Element, z)));
+            }
+            return Lanes(Wide);
+        }
         // Mask integer results to 32 bits under the result's signedness; preserve unknown values.
         May Bits(int k, Func<uint, uint> f) => a[k] is { Known: true } x ? May.Of(Puck.Pir.Literals.Value(t.Element, f(Low(x)))) : May.Nothing;
         May Both(int k, Func<uint, uint, uint> f) => a[k] is { Known: true } x && b[k] is { Known: true } y ? May.Of(Puck.Pir.Literals.Value(t.Element, f(Low(x), Low(y)))) : May.Nothing;
@@ -146,8 +200,7 @@ public sealed class SpirVMeaning {
                 whole[i.W[4]] = a[0];
                 return whole;
             }
-            case 111: return Lanes(k => a[k].Known ? May.Real32((int)Low(a[k])) : May.Nothing);   // OpConvertSToF
-            case 112: return Lanes(k => a[k].Known ? May.Real32(Low(a[k])) : May.Nothing);        // OpConvertUToF
+            case 111 or 112: return Lanes(k => a[k].Known ? May.Real32(a[k].Whole) : May.Nothing); // OpConvertSToF, OpConvertUToF
             case 124: return Lanes(k => Bits(k, x => x));                                 // OpBitcast, between whole numbers
             case 126: return Lanes(k => Bits(k, x => 0 - x));                             // OpSNegate
             case 127: return Lanes(k => -a[k]);                                           // OpFNegate

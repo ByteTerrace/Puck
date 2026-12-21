@@ -4,7 +4,13 @@ using System.Text.RegularExpressions;
 
 namespace Puck.Formats;
 
+/// <summary>Makes a <see cref="Seq{T}"/> of a collection expression.</summary>
+public static class Seqs {
+    public static Seq<T> Of<T>(ReadOnlySpan<T> items) => new(items.ToArray());
+}
+
 /// <summary>Represents a sequence compared element-by-element for structural record equality.</summary>
+[System.Runtime.CompilerServices.CollectionBuilder(typeof(Seqs), nameof(Seqs.Of))]
 public sealed class Seq<T> : IEquatable<Seq<T>>, IReadOnlyList<T> {
     readonly T[] items;
     public Seq(IEnumerable<T> items) => this.items = [.. items];
@@ -112,7 +118,7 @@ public sealed record PoolType(LType Element, int Capacity, Seq<byte> Start) : LT
     public override string ToString() => $"pool<{Element}, {Capacity}>";
 }
 
-/// <summary>Represents the name of a member of the pool at the key path <see cref="Pool"/>, whose place is below <see cref="Capacity"/>.</summary>
+/// <summary>Represents the name of a member of the pool with the key <see cref="Pool"/>, in this block or another, whose place is below <see cref="Capacity"/>.</summary>
 public sealed record HandleType(string Pool, int Capacity) : LType {
     public override string ToString() => $"handle<{Pool}, {Capacity}>";
 }
@@ -219,7 +225,6 @@ public sealed class LayoutDescriptor {
             throw new ArgumentException($"Default image size `{Defaults.Length}` differs from block size `{Size}` in bytes");
         }
         LayoutCheck.Types(rule, root);
-        Handles(root);
         if (defaults is not null && rule == LayoutRule.State) {
             Restore.Check(this, Defaults);
         }
@@ -227,30 +232,6 @@ public sealed class LayoutDescriptor {
 
     /// <summary>Gets the default image encoded as nonzero byte runs, maximal within each plain or repeated region.</summary>
     public IReadOnlyList<DefaultRun> DefaultRuns => LayoutCodec.Runs(Root, Rule, Defaults);
-
-    void Handles(LType t) {
-        switch (t) {
-            case HandleType h:
-                LType? target = null;
-                try {
-                    target = Locate(h.Pool).Type;
-                } catch (ArgumentException) {
-                }
-                Require.That(target is PoolType { Capacity: var most } && most == h.Capacity, "LAY13", $"Handle target `{h.Pool}` is not a pool with {h.Capacity} slots in this block. Specify the field path of a pool in the same block.");
-                break;
-            case StructType st:
-                foreach (var f in st.Fields) {
-                    Handles(f.Type);
-                }
-                break;
-            case ArrayType a:
-                Handles(a.Element);
-                break;
-            case PoolType p:
-                Handles(p.Element);
-                break;
-        }
-    }
 
     public byte[] Encode() => LayoutCodec.Encode(Rule, Root, Size, Align, Defaults);
     public Digest Hash => Digest.Of(Encode());

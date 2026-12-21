@@ -1,7 +1,7 @@
 # One tick on several cores
 
 **This page ends** when what is open below is built or dropped. What stands is in [`spec/plan.md`](../../spec/plan.md#loops-on-several-cores),
-[`spec/abi.md`](../../spec/abi.md#8-a-loop-on-several-cores) and [`spec/pir.md`](../../spec/pir.md#37-steps-on-several-cores).
+[`spec/abi.md`](../../spec/abi.md#8-a-loop-on-several-cores) and [`spec/pir.md`](../../spec/pir.md#38-steps-on-several-cores).
 
 ## Open
 

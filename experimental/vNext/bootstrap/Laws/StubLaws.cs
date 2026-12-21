@@ -27,7 +27,7 @@ public static partial class StubLaws {
 
     static string Link(string directory, string name, string[] args) {
         var path = Path.Combine(Fresh(directory), Windows ? name + ".exe" : name);
-        Assert.Equal(0, Compiler.Program.Main(["link", .. args, "--out", path]), $"puckc link failed for {name}");
+        Assert.Equal(0, Compiler.Program.Run(["link", .. args, "--out", path]), $"puckc link failed for {name}");
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return path;
     }

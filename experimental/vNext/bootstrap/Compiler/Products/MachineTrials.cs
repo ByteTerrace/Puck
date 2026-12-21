@@ -53,10 +53,18 @@ sealed unsafe class MachineTrials {
         return new();
     }
 
-    /// <summary>Starts the child, and has the back end make a function, beside other work: both take their time once, and trials will come.</summary>
+    /// <summary>Ends the children without a batch but for one, for a process that waits long for its next trials.</summary>
+    public static void Rest() {
+        while (idle.Count > 1 && idle.TryTake(out var one)) {
+            using var child = one.Result.child;
+            child.Kill();
+        }
+    }
+
+    /// <summary>Starts a child if none is there, and has the back end make a function, beside other work: both take their time once, and trials will come.</summary>
     public static void Expect() {
         if (!Runs) return;
-        Start();
+        if (idle.IsEmpty) Start();
         Task.Run(() => {
             var (x, y, sum, held) = (new Value("x", PType.U32), new Value("y", PType.U32), new Value("sum", PType.U32), new Value("held", PType.Bool));
             Instr[] body = [new Binary(sum, Arith.Add, Mode.Wrap, x, y), new Compare(held, Cmp.Lt, sum, y), new Return(new[] { held })];
@@ -65,14 +73,17 @@ sealed unsafe class MachineTrials {
         });
     }
 
+    /// <summary>The .NET host that runs puckc, by which it starts itself again.</summary>
+    internal static string Host { get; } = Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet" ? Environment.ProcessPath! : "dotnet";
+
     readonly Process child;
     readonly BlockingCollection<byte[]> said = [];
 
     MachineTrials() {
         var here = typeof(MachineTrials).Assembly.Location;
-        var host = Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet" ? Environment.ProcessPath! : "dotnet";
-        child = Process.Start(new ProcessStartInfo(host) {
-            ArgumentList = { here, Verb }, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+        child = Process.Start(new ProcessStartInfo(Host) {
+            // In the directory of a command, this process would keep Windows from deleting that directory for as long as it lives.
+            ArgumentList = { here, Verb }, WorkingDirectory = AppContext.BaseDirectory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             Environment = { ["DOTNET_gcServer"] = "0", ["DOTNET_DbgEnableMiniDump"] = "0" },
         })!;
         child.ErrorDataReceived += (_, _) => { };

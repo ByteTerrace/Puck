@@ -39,7 +39,7 @@ public static class Rewrite {
             AddressOf x => x with { Result = define(x.Result) },
             Stack x => x with { Used = x.Used is null ? null : use(x.Used), Result = define(x.Result) },
             Indexed x => x with { Address = use(x.Address), Count = use(x.Count), Result = define(x.Result) },
-            Call x => x with { Args = Uses(x.Args), Results = Defines(x.Results) },
+            Call x => x with { Args = Uses(x.Args), Carried = Uses(x.Carried), Shared = Uses(x.Shared), Results = Defines(x.Results) },
             Split x => x with { Context = use(x.Context), Count = use(x.Count), Result = define(x.Result) },
             CallPointer x => x with { Target = use(x.Target), Args = Uses(x.Args), Results = Defines(x.Results) },
             If x => x with { Cond = use(x.Cond), Then = region(x.Then), Else = x.Else is null ? null : region(x.Else), Results = Defines(x.Results) },

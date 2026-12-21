@@ -19,7 +19,7 @@ public static class Bodies {
         static readonly ConditionalWeakTable<Function, Own> all = [];
         public static Own Of(Function f) => all.GetValue(f, static f => new(f));
 
-        public string[] Uses => field ??= [.. Rewrite.All(f.Body).Select(i => i switch { Call c => c.Callee, Lookup l => l.Table, AddressOf a => a.Symbol, Pir.Split s => s.Body, _ => null }).OfType<string>().Distinct()];
+        public string[] Uses => field ??= [.. Rewrite.All(f.Body).SelectMany<Instr, string>(i => i switch { Call c => [c.Callee, .. c.With.SelectMany(w => w.Symbols)], Lookup l => [l.Table], AddressOf a => [a.Symbol], Pir.Split s => [s.Body], _ => [] }).Distinct()];
         public Digest Text => (text ??= new(Hash(Printer.Print(new Module("", Seq<PushBlock>.Empty, new[] { f }))))).Value;
         StrongBox<Digest>? text;
         /// <summary>How often it calls each function, and the symbols whose address it takes.</summary>
@@ -103,6 +103,7 @@ public static class Bodies {
             }
         }
         Include(m);
-        return others.Count == 0 ? m : Ordered(X64.Linker.Merge([m, .. others.Values], stages), roots);
+        var whole = others.Count == 0 ? m : X64.Linker.Merge([m, .. others.Values], stages);
+        return Versions.Made(whole) is var made && (made != whole || others.Count > 0) ? Ordered(made, roots) : m;
     }
 }
