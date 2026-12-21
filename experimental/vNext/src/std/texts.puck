@@ -145,7 +145,7 @@ example {
 }
 
 // The pieces of a sealed input, for the usual block after `put`.
-const sealed: [u64; 6] = [8, 1, 0, 2, 2, 6]
+const sealed: [u64; 7] = [8, 1, 0, 2, 2, 2, 4]
 
 /// Appends all of `text` to `w`, or sets `w.full` and writes nothing if it does not fit. The overlap rule of
 /// `Views.copy` applies.
@@ -180,10 +180,10 @@ every(n: u32 in 0..=20) {
   }
 }
 
-// Each tick writes a sealed input via `put_low`: tick (8 bytes), plan-switch flag (1), empty plan (0), and counts
-// of 2, 2, and 6 bytes (src/node/inputs.puck, src/node/devices.puck). Frame-report text (every 300 frames in
+// Each tick writes a sealed input via `put_low`: tick (8 bytes), plan-switch flag (1), empty plan (0), counts of routes,
+// seat commands and samples (2 each), and counts of events and acknowledgements (4) (src/node/inputs.puck). Frame-report text (every 300 frames in
 // src/node/frames.puck) is under 2% of calls.
-usual(which: u32 in 0..6) {
+usual(which: u32 in 0..7) {
   let room = stack([u8; 64])
   let text = stack([u8; 8])
   let w = stack(Writer)

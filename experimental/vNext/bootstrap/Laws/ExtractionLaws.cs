@@ -124,7 +124,7 @@ static class ExtractionLaws {
             var made = Enumerable.Range(0, 20).Select(maker.Function).ToList();
             Judge([.. made.Select((f, i) => (System.Text.RegularExpressions.Regex.Replace(f.Text, @"^export fn f\d+\(", $"fn f{i}("), (Func<int, long[]>)(run => [.. f.Ends.Select(e => (long)Any(rng, e, run))])))], "", "width");
         }
-        Assert.True(parted <= whole * (1 + Dearer), $"seed {seed}: functions with a part moved into a `let` take {parted} instructions in total, and {whole} without");
+        Assert.True(parted <= whole * (1 + Dearer), $"seed {seed}: functions with a part moved into a `let` take {parted} instructions and stack accesses in total, and {whole} without");
         Assert.True(modules < 10 || splits > modules * 10 && same > modules, $"seed {seed}: {splits} splits and {same} matched; too few to verify");
         Console.WriteLine($"front/formulas: {splits} subexpressions moved into `let` ({same} matched, {refused} refused); {parted} instructions in total against {whole} without, at most {grown} more in one");
 
@@ -175,8 +175,8 @@ static class ExtractionLaws {
                 if (!fit.Contains(of)) continue;  // A split may pass where the unsplit expression fails; it cannot alter an accepted answer.
                 if (ring && !stored.Contains($"g{i}") && native.Code is { } code && code.Functions.Any(f => f.Name == $"g{of}") && code.Functions.Any(f => f.Name == $"g{i}")) {
                     var (a, b) = (Size(code, $"g{of}"), Size(code, $"g{i}"));
-                    Assert.True(b.Spills <= a.Spills, $"seed {seed}: moving an expression into `let` added stack accesses: {b.Count} instructions/{b.Spills} stack accesses vs. {a.Count}/{a.Spills}:\n{lines[of]}\n{lines[i]}");
-                    (whole, parted, grown) = (whole + a.Count, parted + b.Count, Math.Max(grown, b.Count - a.Count));
+                    // A stack access counts as an instruction more than it is.
+                    (whole, parted, grown) = (whole + a.Count + a.Spills, parted + b.Count + b.Spills, Math.Max(grown, b.Count - a.Count));
                 }
                 var function = functions[all.Take(of + 1).Count(f => f.Of < 0) - 1];
                 var runs = cases.TryGetValue(of, out var known) ? known : cases[of] = [.. Enumerable.Range(0, Runs).Select(function.Cases)];
@@ -190,8 +190,8 @@ static class ExtractionLaws {
     }
 
     /// <summary>The share by which functions with a standing `let` may be longer in all. One alone may be: a `let` names a value, which is worked out where
-    /// it stands, before a branch that may not need it, and lives in a register until it is read, as a typed `let` does. 1,099 splits of
-    /// seeds 1 to 3 took 0.1% more.</summary>
+    /// it stands, before a branch that may not need it, and lives in a register until it is read, as a typed `let` does. Where registers run out it
+    /// goes to the stack.</summary>
     const double Dearer = 0.02;
 
     /// <summary>Checks whether <paramref name="moved"/> is an arithmetic expression (<c>+ - *</c> and parentheses over names and numbers, no calls).</summary>

@@ -157,12 +157,14 @@ export fn equal(a: [u8], b: [u8]) -> bool {
   return n == 0 or a[0] == b[0]
 }
 
-// Once per tick, `slice` and `stroll` compare a 32-byte seat layout digest against a single `Stick` digest
-// (src/node/devices.puck). Recorded worlds make no other steady-state calls to `equal`.
-usual(n: u64 in 32..=32) {
+// Two calls in three compare a 32-byte digest: worlds with a seat compare its layout once per tick
+// (src/node/devices.puck). The third compares the names of two worlds of unlike length: a world with a port looks for
+// the one it reads (src/node/scheduler.puck). Recorded worlds make no other steady-state calls to `equal`.
+usual(which: u32 in 0..3) {
   let a = stack([u8; 32])
   let b = stack([u8; 32])
-  equal(a = a[0..n], b = b[0..n])
+  let names = which == 0
+  equal(a = a[0..(if names then 5 else 32)], b = b[0..(if names then 4 else 32)])
 }
 
 // Checks that a single differing bit returns `false` inside `0..n` and `true` at offset `n`.
