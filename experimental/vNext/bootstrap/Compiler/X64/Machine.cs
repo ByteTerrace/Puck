@@ -85,6 +85,8 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     /// <summary>For a loop's label: the turns that the cases of a `usual` block took. For a jump: the share of runs that take it. Only the estimate reads them.</summary>
     public double? Usual { get; init; }
     public double? Taken { get; init; }
+    /// <summary>For a division: the bits of its quotient on average, from the cases of a `usual` block (<see cref="Pir.Binary.Bits"/>). Only the estimate reads it.</summary>
+    public int? Bits { get; init; }
     /// <summary>Statement start in UTF-16 code units, or zero if unknown.</summary>
     public int At { get; set; }
     /// <summary>True for byte-swapped loads and stores (<c>movbe</c>).</summary>
@@ -108,7 +110,7 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     /// <summary>Rebuilds the operation with new uses and optional comparison, test or arithmetic changes. Drops source, loop and carry-preservation metadata.</summary>
     public Operation With(Operand[] uses, Cmp? cmp = null, Kind? tests = null, Arith? arith = null) => new(Code, Defines, uses) {
         Kind = Code == Code.Select ? Kind : tests ?? Kind, From = Code == Code.Select ? tests ?? From : From, Arith = arith ?? Arith, Mode = Mode, Fits = Fits, UnaryOp = UnaryOp, Cmp = cmp ?? Cmp, ConvertOp = ConvertOp,
-        AtomicOp = AtomicOp, PackedOp = PackedOp, ByFlag = ByFlag, Swapped = Swapped, Number = Number, Symbol = Symbol, Call = Call, Tests = Tests || tests is not null, Guessed = Guessed, Taken = Taken,
+        AtomicOp = AtomicOp, PackedOp = PackedOp, ByFlag = ByFlag, Swapped = Swapped, Number = Number, Symbol = Symbol, Call = Call, Tests = Tests || tests is not null, Guessed = Guessed, Taken = Taken, Bits = Bits,
     };
 }
 

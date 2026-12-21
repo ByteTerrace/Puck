@@ -84,6 +84,8 @@ public enum Mode { Proved, Wrap, Sat }
 
 /// <summary>Performs a binary arithmetic or bitwise operation. Integer add, subtract, multiply and left shift carry an overflow mode. Scalar operands broadcast when paired with a vector.</summary>
 public sealed record Binary(Value Result, Arith Op, Mode Mode, Value A, Value B) : Instr {
+    /// <summary>For a whole-number division or remainder: the bits of its quotient on average, from the cases of a `usual` block; null where nothing says. Only the estimate reads it.</summary>
+    public int? Bits { get; init; }
     /// <summary>For a `bool` result: the share of runs in which it held, from the cases of a `usual` block; null where nothing says. Only the estimate reads it.</summary>
     public double? Holds { get; init; }
     public override IEnumerable<Value> Defines => [Result];

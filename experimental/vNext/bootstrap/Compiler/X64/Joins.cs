@@ -265,7 +265,7 @@ static class Joins {
                 }
             } else if (o.Code is Code.Divide or Code.MultiplyCarryless && o.Defines.Any(d => uses[d] > 0)) {
                 var read = o.Defines.Where(d => uses[d] > 0).ToArray();
-                ops[at] = new Operation(o.Code, read, o.Uses) { Kind = o.Kind, Mode = o.Mode, At = o.At, Number = Enumerable.Range(0, o.Defines.Length).Where(k => uses[o.Defines[k]] == 0).Sum(k => 1 << k) };
+                ops[at] = new Operation(o.Code, read, o.Uses) { Kind = o.Kind, Mode = o.Mode, At = o.At, Bits = o.Bits, Number = Enumerable.Range(0, o.Defines.Length).Where(k => uses[o.Defines[k]] == 0).Sum(k => 1 << k) };
             } else if (o.Defines.All(d => uses[d] == 0)) {
                 gone.Add(o);
                 foreach (var u in o.Uses) {

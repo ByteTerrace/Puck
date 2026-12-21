@@ -47,7 +47,9 @@ except counted loop exits. It charges 2/7 ns per cycle and saturates at `u64.MAX
 A core begins code at any slot of a dispatch group, and a start can cascade
 through a unit that many instructions share, so every price is the mean of runs
 from each slot of the first group. The law `prices/measured` holds the model to
-the cycles [best.txt](best.txt) measured on the Deck and the Steam Machine.
+the cycles [best.txt](best.txt) measured on the Deck and the Steam Machine, each
+function priced on the code and cases its probe ran ([best.puck](best.puck)): the
+Steam Machine's with every jump guessed right, as it learned its cases by heart.
 
 **Usual blocks.** Each [`usual` block](lang.md#what-a-function-usually-gets) is
 timed alone on its own line beside the function’s lines, using the specialized
@@ -56,7 +58,8 @@ keep their own estimated times. A block for a function with a per-element longes
 rate keeps that rate.
 
 The interpreter first runs 1,000 cases from a seed derived from the block’s name.
-These runs measure each branch’s taken share, each loop’s mean iterations, and
+These runs measure each branch’s taken share, each loop’s mean iterations, each
+division’s mean quotient bits, which set its time in place of the typical width, and
 the `none` and redraw shares printed beside the estimated time. The usual
 estimate takes each branch’s more frequent direction, charges the minority share
 as 23-cycle mispredictions, and adds that share of the minority path’s extra cost.
