@@ -189,7 +189,7 @@ public sealed class Pipeline {
             }
             done = at + f.Latency;
             if (uses.HasFlag(Uses.Later)) {
-                Free(alu, done, 1);
+                Free(Core.High.Places, done, Core.High.Holds);
             }
         }
         var whole = done + (uses.HasFlag(Uses.Later) ? 1 : 0);
