@@ -37,7 +37,7 @@ public static class Rewrite {
             Sha256Step x => x with { Words = Uses(x.Words), Result = define(x.Result) },
             CpuId x => x with { Leaf = use(x.Leaf), Subleaf = use(x.Subleaf), Result = define(x.Result) },
             Xcr0 x => x with { Result = define(x.Result) },
-            Offset x => x with { Address = use(x.Address), Result = define(x.Result) },
+            Offset x => x with { Address = use(x.Address), Holds = x.Holds.Times is { } n ? x.Holds with { Times = use(n) } : x.Holds, Result = define(x.Result) },
             PushLoad x => x with { Result = define(x.Result) },
             ShownLoad x => x with { Result = define(x.Result), Index = use(x.Index) },
             Lookup x => x with { Index = use(x.Index), Result = define(x.Result) },

@@ -203,32 +203,35 @@ public static partial class LocalPlayer {
         process.WaitForExit();
         if (process.ExitCode != 0 || !headless) return process.ExitCode;
         var (now, behind) = (InstallRecord.Of(root), 0);
-        var fastest = worlds.Max(w => w.Plan.Rate);
-        foreach (var world in worlds) {
+        // The record names the save that a world went on from as its older one, unless the world has not ticked and saved nothing.
+        // It can be older than the newest save before the run, if the node could not use that one.
+        var from = worlds.Select(world => {
+            var (before, after) = (record.Worlds.Single(w => w.Of.Family == world.World).Newer, now.Worlds.Single(w => w.Of.Family == world.World));
+            var name = after.Newer == before ? before : after.Older;
+            return name == default ? (Tick: 0UL, world.Plan.Rate) : Checkpoint.Decode(Save(root, name)) is var saved ? (saved.Tick, Files.LoadPlan(objects, world.World, saved.Plan.ToString()).Plan.Rate) : default;
+        }).ToArray();
+        var played = ticks == 0 ? [] : Instants.Played(Instants.Due(from), [.. worlds.Select(w => w.Plan.Rate)], ticks);
+        foreach (var (world, i) in worlds.Select((w, i) => (w, i))) {
             var end = Last(root, now, world.World);
             if (end == null) throw new IOException($"World `{world.World}` ended before its first tick and has no save");
-            // The worlds take their first ticks together, so a slower one ends on the last instant it shares with that count.
-            var passed = (ulong)((UInt128)(ticks - 1) * world.Plan.Rate / fastest) + 1;
-            // The record names the save that this run went on from, which is an older one if the node could not use the newest.
-            var from = now.Worlds.Single(w => w.Of.Family == world.World).Older;
-            if (ticks != 0 && end.Tick != checked((from == default ? 0 : Checkpoint.Decode(Save(root, from)).Tick) + passed))
+            if (ticks != 0 && end.Tick != checked(from[i].Tick + played[i]))
                 throw new IOException($"Could not verify a checkpoint of `{world.World}` at the requested tick");
             // An edit that the node refused leaves a world on an earlier plan.
-            var played = Files.LoadPlan(objects, world.World, end.Plan.ToString());
+            var last = Files.LoadPlan(objects, world.World, end.Plan.ToString());
             var arena = PlaySnapshot.Arena(end, Save(root, end.Snapshot));
-            Require.That(StateHash.Compute(end.Of.World, end.Tick, played.Plan.SimPlan, arena) == end.State, "NOD17", "Saved state digest does not match checkpoint");
-            Arena.CheckRestore(played.Plan, d => played.Layouts[d], arena);  // As the next start does.
+            Require.That(StateHash.Compute(end.Of.World, end.Tick, last.Plan.SimPlan, arena) == end.State, "NOD17", "Saved state digest does not match checkpoint");
+            Arena.CheckRestore(last.Plan, d => last.Layouts[d], arena);  // As the next start does.
             Console.WriteLine($"{world.World} tick {end.Tick}, state {end.State}, verified checkpoint in {root}");
             // A name says of which population it is by its number.
             var called = new Dictionary<uint, string>();
-            foreach (var b in played.Plan.Blocks) {
-                foreach (var (pool, at, way) in Measure.Pools(played.Layouts[b.Layout].Root, LayoutRule.State)) {
+            foreach (var b in last.Plan.Blocks) {
+                foreach (var (pool, at, way) in Measure.Pools(last.Layouts[b.Layout].Root, LayoutRule.State)) {
                     var text = string.Concat(way.Select(x => x is string key ? $".{key}" : $"[{x}]"))[1..];
                     called.TryAdd(BinaryPrimitives.ReadUInt32LittleEndian(arena[((int)b.Offset + at + Measure.Number(pool, LayoutRule.State))..]), text);
                 }
             }
-            foreach (var b in played.Plan.Blocks.Skip(1))
-                Print(b.Key, played.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size), called);
+            foreach (var b in last.Plan.Blocks.Skip(1))
+                Print(b.Key, last.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size), called);
             if (end.Plan != latest.Worlds.Single(w => w.World == world.World).Plan.Hash) {
                 behind++;
                 Console.Error.WriteLine($"World `{world.World}` does not run your latest edit. The line above with `refused` says why; without one, the play ended first.");
@@ -254,6 +257,7 @@ public static partial class LocalPlayer {
                 var offsets = Measure.Struct(s, LayoutRule.State).Offsets;
                 for (var i = 0; i < s.Fields.Count; i++) {
                     var field = s.Fields[i];
+                    if (field.Key == Scripts.Rows) continue;  // Follows from the scripts, which are printed.
                     Print($"{name}.{field.Name}", field.Type, bytes[offsets[i]..], called);
                 }
                 break;

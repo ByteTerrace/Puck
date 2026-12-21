@@ -940,6 +940,10 @@ public sealed partial class Checker {
         if (((target as MemoryRead)?.Type ?? Entire(target)) is { } copied) {
             adds.Add(copied);  // Another population may come with it, in the middle of a loop over this one.
             removes.Add(copied);
+            if (copied is Ty.Population { Home: "" } crowd && ToRows(crowd) is { } rows) {
+                // The scripts came with it, and when they are due did not. All members are new here.
+                code.AddRange(Enumerable.Range(0, 2 * crowd.Rows).Select(i => new MemoryWrite(Ty.U64, Past(to, rows + (8 * i)), Constant(Ty.U64, i < crowd.Rows ? 0 : ulong.MaxValue))));
+            }
         }
         return new Do(new Sequence(code.ToArray(), Constant(Ty.U32, 0))) { Overwrites = (target as MemoryRead)?.Type ?? Entire(target) };
     }

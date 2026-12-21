@@ -31,7 +31,7 @@ example {
 const evens: u64 = fermat(k = 0)          // bits 0, 2, 4, ..., 62
 const each_third: u64 = triad(k = 0) >> 3  // bits 0, 3, 6, ..., 60
 
-/// Spreads the 32 bits of `x` into the even bits of a `u64`. Uses a carry-less square where PDEP is slow.
+/// Spreads the 32 bits of `x` into the even bits of a `u64`.
 export fn spread2(x: u32) -> u64 { return deposit(u64(x), evens) }
 
 example {
@@ -40,11 +40,7 @@ example {
 }
 
 /// Packs the even bits of `x` into a `u32`, reversing `spread2`.
-export fn gather2(x: u64) -> u32 {
-  var v = x & evens
-  for i in 0..5 { v = (v | (v >> (1 << i))) & fermat(k = i + 1) }
-  return wrap(v)
-}
+export fn gather2(x: u64) -> u32 { return u32(extract(x, evens)) }
 
 every(x: u64) { spread2(x = gather2(x = x)) == x & evens }
 
@@ -78,15 +74,7 @@ fn extracted(x: u64, mask: u64) -> u64 {
 every(x: u64, mask: u64) { extract(x, mask) == extracted(x = x, mask = mask) }
 
 /// Spreads the low 21 bits of `x` into bits 0, 3, ..., 60 of a `u64`, discarding upper bits.
-export fn spread3(x: u32) -> u64 {
-  // Moves each block n to 3 * n, halving block width from 16 bits to 1. Masks clear bits 22..=31; the final mask clears bit 21.
-  var v = u64(x)
-  for i in 0..5 {
-    let k = 4 - i
-    v = (v | (v << (2 << k))) & triad(k = k)
-  }
-  return v & each_third
-}
+export fn spread3(x: u32) -> u64 in 0..=each_third { return deposit(u64(x), each_third) }
 
 example {
   spread3(x = 7) == 73
@@ -94,11 +82,7 @@ example {
 }
 
 /// Packs bits 0, 3, ..., 60 of `x` into the low 21 bits of a `u32`, reversing `spread3`.
-export fn gather3(x: u64) -> u32 {
-  var v = x & each_third
-  for i in 0..5 { v = (v | (v >> (2 << i))) & triad(k = i + 1) }
-  return wrap(v)
-}
+export fn gather3(x: u64) -> u32 in 0..1 << 21 { return u32(extract(x, each_third)) }
 
 every(x: u64) { spread3(x = gather3(x = x)) == x & each_third }
 

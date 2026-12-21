@@ -39,7 +39,7 @@ public sealed class Abreast {
     public static Function Run(Module module, Function f) {
         if (Left || !Rewrite.All(f.Body).Any(i => i is Loop l && Fits(l))) return f;
         // Threaded exits leave a condition where its answer is known, and value numbering drops the checks that hold anyway and hoists what each step would work out again.
-        var clean = Values.Run(module, Exits.Run(f));
+        var clean = Values.Run(module, Exits.Run(f), told: true);
         var pass = new Abreast(module, clean);
         var made = pass.Of(clean.Body);
         return pass.turned ? f with { Body = Named(made) } : f;

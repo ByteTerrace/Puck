@@ -103,6 +103,12 @@ Never fall back to genesis.
   row that answers it. If a world has an answer that the other has not given, or has decided a question of a later tick
   than the other's save, the world that is ahead goes on from `older`, or from genesis if
   its only save is refused, and the node logs it. If neither save fits, the node logs that and both go on.
+- Tick `t + 1` of a world is due `t / rate` seconds after its beginning. If the last tick of every resumed world
+  comes before the next tick of every other one, their saves are of one instant: each world goes on as far apart from
+  the others as it was, so two runs one after the other end as one long run does. Else the node logs that the saves are
+  not of one instant, and all worlds tick at once. This is also so once a plan has changed the rate of a world, since a
+  checkpoint does not record when that was. A node that falls more than 250 ms behind delays all its worlds by the same
+  time.
 - Resume replay at the next record, skipping past scheduled switches. For devices, the worlds whose boot plan
   is another one [switch together](plan.md#4-one-tick-in-order).
 
@@ -117,6 +123,10 @@ depends on its input alone, wherever the other world runs.
 input before any of them ticks. A world thus sees another one as its last tick
 before that instant left it, and the order in which the worlds of an instant run
 changes nothing. A world that has not ticked has exported nothing.
+
+Worlds without a save that start with the node tick for the first time at one instant. A run of a
+given number of ticks (`puckc run --ticks n`) ends after the instant of the fastest
+world's `n`th tick, when each slower world has had every tick that was due by then.
 
 A tick applies its input in this order.
 

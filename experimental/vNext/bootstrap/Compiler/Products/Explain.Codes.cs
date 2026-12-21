@@ -477,7 +477,7 @@ public static partial class Explain {
               on = false
             }
             """),
-        new("E016", "A script that starts or stops itself would lose that at its next `wait`, so it is refused, also through a function.",
+        new("E016", "A script that starts or stops itself would lose that at its next `wait`, so it is refused, also through a function. The script of a population's member can start itself for another member.",
             """
             module Bell
             state { rings: u32 = 0 }

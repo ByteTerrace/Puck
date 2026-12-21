@@ -587,7 +587,6 @@ public sealed partial class Checker {
                         Help = "Remove the default value.",
                     }, Stand(new Span(s.Nodes[0].Span.End, s.Span.End), ""));
                 }
-                if (HoldsFacts(type)) type = NotKept(type, s.Nodes[0].Span);
                 if (type is Ty.Owner) {
                 } else if (!type.IsUnknown && !type.IsSeat && !type.IsPort && type.Asking is null) {
                     Error("T009", s.Nodes[0].Span, type is Ty.Array ? new($"Invalid input type `{type}`") {
@@ -708,6 +707,9 @@ public sealed partial class Checker {
             if (type is Ty.Population && (leftOpen is not null || s.Child(SyntaxKind.Where) is not null)) {
                 Error("T048", m.Nodes[0].Span, new("A struct that leaves something open cannot hold a population") { Help = "Declare one struct for each kind of member." }, Stand(m.Nodes[0].Span, "u32"));
                 type = Ty.Unknown;
+            } else if (type is Ty.Population { Element: var scripted } && Waiting(scripted)) {
+                // A tick finds who is due by rows that lie in the state behind each population of it.
+                Error("T048", m.Nodes[0].Span, new($"`{scripted}` has a script, so its population cannot be in a struct") { Help = "Make it a field of `state`, and let each member say to which struct it belongs." }, Stand(m.Nodes[0].Span, "u32"));
             }
             if (!type.IsBroken) {
                 var (size, a) = Measure.Of(type.InMemory(), LayoutRule.State);
@@ -1468,6 +1470,7 @@ public sealed partial class Checker {
         Shapes();
         var members = (block?.All(SyntaxKind.Field) ?? []).Where(f => f.Token(TokenKind.Name) is not null && f.Nodes.Count > 0).Select(f => (NameOf(f, 0)!, quiet.InState(f)))
             .Concat(scripts.Values.Where(s => s.Of is null).Select(s => (s.Name, (Ty)s.Type!))).Concat(ShowsLeft ? [(Scripts.Clock, Ty.U32)] : []).DistinctBy(m => m.Item1).ToArray();
+        if (RowsOf(members.Select(m => m.Item2)) is { } rows) members = [.. members, (Scripts.Rows, rows)];
         return ownState = new Ty.Record("State", members, "");
     }
 
@@ -2002,8 +2005,14 @@ public sealed partial class Checker {
         Shapes();
         foreach (var s in scripts.Values) {
             var at = s.Syntax.Declared!.Value.Span;
-            foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Of is null ? 0 : 1).Where(p => p.Nodes.Count > 0)) {
+            foreach (var p in (s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []).Skip(s.Skips).Where(p => p.Nodes.Count > 0)) {
                 Stored(p.Nodes[^1], field: true);  // Says what is wrong with a type, which working out the scripts leaves out.
+            }
+            if (s.Syntax.Child(SyntaxKind.Fact) is not null && s.Parameters.All(p => !p.Type.IsBroken)) {
+                var head = new FunctionSymbol(s.Name, s.Syntax);
+                head.Parameters.AddRange(s.Parameters.Select(p => new Variable(p.Name, p.Type, VariableKind.Parameter, p.At)));
+                FactsOf(head);
+                s.Facts = head.Facts;
             }
             if (s.Of is { } of) {
                 Shared(s, of);
@@ -2014,6 +2023,9 @@ public sealed partial class Checker {
         }
         if (ShowsLeft) {
             module.Fields.Add(new FieldSymbol(new Variable(Scripts.Clock, Ty.U32, VariableKind.State, default, module.Fields.Count), Seq<string>.Empty, [.. Ty.U32.Starts], default, default, default));
+        }
+        if (RowsOf(module.Fields.Select(f => f.Variable.Type)) is { } rows) {
+            module.Fields.Add(new FieldSymbol(new Variable(Scripts.Rows, rows, VariableKind.State, default, module.Fields.Count), Seq<string>.Empty, Constants(UnknownValue, rows), default, default, default));
         }
         module.Retired.AddRange(blocks.Count == 0 ? [] : Lineages(blocks[0], SyntaxKind.Field, module.Fields.Select(f => f.Variable.Name), "a state field"));
         if (!diagnostics.Any && module.Fields.All(f => !f.Variable.Type.IsBroken)) {

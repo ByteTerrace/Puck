@@ -24,7 +24,7 @@ and what the language refused on the way stands below with its smallest form.
 ## Missing
 
 - A population in a member of another, such as the crew of each ship in `ships: [Ship; ..=20]`, in a struct with a type left
-  open, and as a local. `every(camp: &Camp)` draws no camp with an army.
+  open, and as a local. One in a struct has no members with scripts. `every(camp: &Camp)` draws no camp with an army.
 - `every(of: flock)` draws at most 39 places, so nothing that hangs on the 64 of a word is found by it.
 - A function that only reads its module's state cannot say so: there is `own: &State` and no `own: State`. So each call
   through an input counts as one that may remove members there: `for u in force.units { force.strength() u.hp }` is `E014`

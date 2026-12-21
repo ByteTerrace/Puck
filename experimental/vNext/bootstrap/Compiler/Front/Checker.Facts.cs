@@ -152,18 +152,6 @@ public sealed partial class Checker {
         _ => null,
     };
 
-    static bool HoldsFacts(Ty t) => t switch {
-        Ty.Record r => r.Facts.Count > 0 || r.Members.Any(m => HoldsFacts(m.Type)), Ty.Array a => HoldsFacts(a.Element), Ty.Population p => HoldsFacts(p.Element), Ty.Maybe m => HoldsFacts(m.Of),
-        Ty.Enum e => e.Values.Any(v => v.Of is { } of && HoldsFacts(of)),
-        Ty.Plain or Ty.Special or Ty.Exact or Ty.Table or Ty.Ref or Ty.Owner or Ty.View or Ty.Behaviour or Ty.Open => false, _ => throw new UnreachableException($"nothing says whether `{t}` holds facts"),
-    };
-
-    /// <summary>Refuses a struct that says facts as an input: what a seat or another world sends has been proved by nothing here.</summary>
-    Ty NotKept(Ty type, Span at) {
-        Error("T047", at, new($"`{type}` says facts of its members, and cannot stand in an `input` yet") { Note = "Nothing here proves what a seat or another world sends.", Help = "Take the members apart, and make the struct in the `tick`." }, Stand(at, "u32"));
-        return Ty.Unknown;
-    }
-
     Expr Broken(Span at, Ty.Record r, Fact fact, string? member, Edit fix) => Bad("R021", at, new($"Cannot prove `{fact.Said}` of `{r.Name}`{(member is null ? "" : $" after `{member}` is written")}") {
         Note = member is null ? null : $"It has to hold after each write. To change more than one member, write them together.",
         Help = member is null ? "Ask for it first with an `if`, or give the value an `else`." : $"Assign the whole struct, as `{r.Name}({string.Join(", ", r.Members.Select(m => $"{m.Name} = ..."))})`, or ask for it first with an `if`.",
@@ -347,11 +335,16 @@ public sealed partial class Checker {
 
     /// <summary>Takes the active <c>else</c> where a fact does not hold; false where there is none to take.</summary>
     bool Otherwise(Fact fact, Func<int, Expr?> of) {
-        if (failing is null || where == Where.Shader || Sides(fact, of, true) is not var (a, plus, b)) return false;
+        if (failing is null || where == Where.Shader || Asked(fact, of) is not { } holds) return false;
         asked = true;
-        Fail(plus.IsZero && a.Type.Bare == b.Type.Bare ? new Comparison(Cmp.Le, a, b) : Over(a, plus, b));
+        Fail(holds);
         Learned(fact, of);
         return true;
+    }
+
+    /// <summary>Asks a fact while the program runs, or null where it cannot be asked.</summary>
+    Comparison? Asked(Fact fact, Func<int, Expr?> of) {
+        return Sides(fact, of, true) is not var (a, plus, b) ? null : plus.IsZero && a.Type.Bare == b.Type.Bare ? new Comparison(Cmp.Le, a, b) : Over(a, plus, b);
 
         static Comparison Over(Expr a, BigInteger plus, Expr b) {
             var more = plus.IsZero ? a : Exactly(Arith.Add, a, Constant(Ty.I128, plus));

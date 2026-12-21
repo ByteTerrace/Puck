@@ -124,7 +124,11 @@ public sealed partial class Checker {
     static Expr Generation(MemoryRead at, Ty.Population p, bool writes) => View(new Ty.View(Ty.U32, writes), Past(at.At, OffsetIn(p, AgesAt)), Constant(Ty.U64, p.Count));
     static Expr GenerationOf(MemoryRead at, Ty.Population p, Expr place) => new MemoryRead(Ty.U32, new Advance(Past(at.At, OffsetIn(p, AgesAt)), place, 4)) { Viewed = true };
     static Expr NumberOf(MemoryRead at, Ty.Population p) => new MemoryRead(Ty.U32, Past(at.At, OffsetIn(p, NumberAt))) { Viewed = true };
-    static Expr MemberAt(MemoryRead at, Ty.Population p, Expr place) => new Advance(Past(at.At, OffsetIn(p, MembersAt)), place, new Ty.View(p.Element, false).Stride);
+    Expr MemberAt(MemoryRead at, Ty.Population p, Expr place) {
+        var member = new Advance(Past(at.At, OffsetIn(p, MembersAt)), place, new Ty.View(p.Element, false).Stride);
+        if (Waiting(p.Element)) members[member] = (at, p, place);
+        return member;
+    }
 
     /// <summary>The population that an expression names, bound without a trace, or null.</summary>
     Ty.Population? PopulationAt(Syntax s) => s.Kind is SyntaxKind.Name or SyntaxKind.Select && Quiet().BindPlace(s, null).Type is Ty.Population p ? p : null;
@@ -145,23 +149,37 @@ public sealed partial class Checker {
     /// <summary>The member that was asked for last: where, of which population, and by which name.</summary>
     (Syntax Asked, MemoryRead Population, Ty.Population Of, Read Id)? sought;
 
+    /// <summary>
+    /// Where it is set, a member that is gone needs no `else`: nobody has a script that runs. Holds the names that were asked for in their order, and whether
+    /// the member of each lives.
+    /// </summary>
+    List<(Statement Named, Expr Lives)>? nobody;
+
     /// <summary>The member of a population that a name names, as a place. It may be gone, so this takes the enclosing `else` where it is.</summary>
     Expr MemberOf(Syntax s, MemoryRead at, Ty.Population p) {
         asked = true;
+        // A part of a name that is only sometimes worked out cannot say that nobody is meant.
+        var outer = nobody;
+        if (s.Nodes[1].Kind is not (SyntaxKind.Name or SyntaxKind.Select or SyntaxKind.Element)) nobody = null;
         var id = Fit(s.Nodes[1], p.Name);
+        nobody = outer;
         if (id.Type.IsUnknown) {
             return UnknownValue;
         }
-        if (failing is null || ahead is null) {
+        if ((failing is null || ahead is null) && nobody is null) {
             return Bad("T048", s.Span, new($"`{s.Text}` may be gone") {
                 Note = $"A name of a member of `{s.Nodes[0].Text}` stays when the member is removed.",
                 Help = "Add `else { ... }`, use `if let`, or compare it with `none`.",
             }, Stand(s.Span, Zero(p.Element)));
         }
         var (store, name) = Keep(id);
-        ahead.Add(store);
         sought = (s, at, p, name);
-        Fail(Lives(s, at, p, name));
+        if (failing is null || ahead is null) {
+            nobody!.Add((store, Lives(s, at, p, name)));
+        } else {
+            ahead.Add(store);
+            Fail(Lives(s, at, p, name));
+        }
         return Through(p.Element, MemberAt(at, p, Part(name, p.Name.Members[0].Type, 0, 1, -1)), at.Only) is MemoryRead member ? member with { Of = p } : UnknownValue;
     }
 
@@ -272,7 +290,8 @@ public sealed partial class Checker {
         var (store, to) = Keep(MemberAt(at, p, place));
         Statement[] steps = [
             .. first, take, none,
-            new Branch(there, new Statement[] { new Store(generation.Place, GenerationOf(at, p, place)), store }.Concat(writes(to)).ToArray(), Seq<Statement>.Empty),
+            new Branch(there, new Statement[] { new Store(generation.Place, GenerationOf(at, p, place)), store }.Concat(writes(to))
+                .Concat(Unmarked(p.Element, MemberAt(at, p, place))).Concat(Stirs((at, p, place))).Concat(Comes((at, p, place))).ToArray(), Seq<Statement>.Empty),
         ];
         flow.Wrote(SpotOf(at.At), p);
         flow.Know(generation.Place, Range.Of(PType.U32));
@@ -374,7 +393,9 @@ public sealed partial class Checker {
                 steps.Add(new Store(Whole(made), new Build(made.Type, new Expr[] { new Read(Whole(from)), Constant(Ty.U32, 1), Constant(Ty.U32, 0) })));
                 continue;
             }
-            var (room, at) = Keep(new Buffer((int)Measure.Struct((StructType)p.InMemory(), LayoutRule.State).Size));
+            // Where members have scripts, the buffer is as long as the part of the state from the population to its rows, which a start writes.
+            var size = Math.Max(Measure.Struct((StructType)p.InMemory(), LayoutRule.State).Size, ToRows(p) is { } rows ? rows + (16L * p.Rows) : 0);
+            var (room, at) = Keep(new Buffer(checked((int)size)));
             var crowd = new MemoryRead(p, at) { Viewed = true };
             var all = new Read(Whole(from));
             var (count, many) = Keep(new Operate(Ty.U64, Arith.Min, Mode.Proved, Part(all, Ty.U64, 1, 1, -1), Constant(Ty.U64, p.Count)) { Range = new(0, p.Count) });
@@ -480,6 +501,8 @@ public sealed partial class Checker {
         var member = new Variable(s.TextOf(m), writes ? new Ty.Ref((Ty.Record)p.Element) : p.Element.InPlace ? Ty.View.Of(p.Element) : p.Element, VariableKind.Local, m.Span);
         if (idName is not null) Introduce(id);
         Introduce(member);
+        var place = new Read(Whole(new Variable("place", Ty.U32, VariableKind.Local, s.Span))) { Range = new(0, p.Count - 1) };
+        if (writes) refers[member] = MemberAt(at, p, place);
         var before = flow;
         flow = before.Clone();
         flow.Assign(id);
@@ -494,19 +517,19 @@ public sealed partial class Checker {
 
         bool Among(List<Ty> list, int from) => list.Skip(from).Any(t => HeldPlaces.May(t, p));
         var called = Among(stirred, calling);
-        return Turns(s, over, at, p, id, member, writes, called || Among(adds, adding), called || Among(removes, removing), statements);
+        return Turns(s, over, at, p, id, member, place, writes, called || Among(adds, adding), called || Among(removes, removing), statements);
     }
 
     /// <summary>
     /// The loop itself. Where nothing is added meanwhile, a turn takes the next bit of the places that are taken. Else the names of all are written down
     /// first, since what is added may stand before or behind the one at hand. Both cost what the living cost, beside a look at a word for each 64 places.
     /// </summary>
-    Statement Turns(Syntax s, Syntax over, MemoryRead at, Ty.Population p, Variable id, Variable member, bool writes, bool adding, bool removing, Seq<Statement> body) {
+    Statement Turns(Syntax s, Syntax over, MemoryRead at, Ty.Population p, Variable id, Variable member, Read place, bool writes, bool adding, bool removing, Seq<Statement> body) {
         Read Local(string name, Ty type, Range? of = null) => new(Whole(new Variable(name, type, VariableKind.Local, s.Span))) { Range = of ?? Range.Of(type.Pir!) };
         static Expr Op(Ty type, Arith op, Expr a, Expr b, Range of) => new Operate(type, op, Mode.Proved, a, b) { Range = of };
         var u64 = Range.Of(PType.Of(Kind.U64));
         var (first, turn) = (new List<Statement>(), new List<Statement>());
-        var (place, age, counter) = (Local("place", Ty.U32, new(0, p.Count - 1)), Local("age", Ty.U32), Local("turn", Ty.U32, new(0, p.Count - 1)));
+        var (age, counter) = (Local("age", Ty.U32), Local("turn", Ty.U32, new(0, p.Count - 1)));
         Expr last = Constant(Ty.U32, p.Count);
         var number = Local("number", Ty.U32);
         first.Add(new Store(number.Place, NumberOf(at, p)));

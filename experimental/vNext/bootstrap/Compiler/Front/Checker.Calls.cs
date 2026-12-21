@@ -426,7 +426,7 @@ public sealed partial class Checker {
             return args is null || f.Result.IsUnknown || Refused ? UnknownValue : Known(s, f, args);
         }
         current.Calls.Add((f, s.Span));
-        return args is null || f.Result.IsUnknown ? UnknownValue : Ending(Told(new Invoke(new Callee.Local(f, with), args), s), facts, args);
+        return args is null || f.Result.IsUnknown ? UnknownValue : Stirred(Ending(Told(new Invoke(new Callee.Local(f, with), args), s), facts, args), args);
     }
 
     /// <summary>Maximum interpreter instructions allowed when evaluating a single constant call.</summary>
@@ -791,7 +791,7 @@ public sealed partial class Checker {
             return Known(s, from, export, args);
         }
         var symbol = Elsewhere(from, export, member.Span, s.Span);
-        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol, with), args), s), facts, args);
+        return args is null ? UnknownValue : Stirred(Ending(Told(new Invoke(new Callee.Outside(symbol, with), args), s), facts, args), args);
     }
 
     /// <summary>Records a call of another module's function, written as <paramref name="name"/>.</summary>
@@ -1079,8 +1079,11 @@ public sealed partial class Checker {
                 if (a is Literal && m is Literal) {
                     return Constant(a.Type, extracts ? Int.Extract(kind, a.Range.Low, m.Range.Low) : Int.Deposit(kind, a.Range.Low, m.Range.Low));
                 }
-                // Deposit sets only masked bits (at most the mask). Extract packs kept bits downward (at most both `a` and the mask popcount bound).
-                var high = extracts ? BigInteger.Min(a.Range.High, (BigInteger.One << (int)m.Range.High.GetBitLength()) - 1) : m.Range.High;
+                // An extract moves bits down only, into as many as the mask has. A deposit sets bits of the mask only, the lowest first. Of a mask that is not known, only its length is.
+                var (length, known) = (a.Range.High.GetBitLength(), m.Range.Low == m.Range.High);
+                static BigInteger Ones(long count) => (BigInteger.One << (int)count) - 1;
+                var high = extracts ? BigInteger.Min(a.Range.High, Ones(known ? (long)BigInteger.PopCount(m.Range.High) : m.Range.High.GetBitLength()))
+                    : known ? Int.Deposit(kind, Ones(length), m.Range.High) : m.Range.High;
                 return new DepositStep(a.Type, a, m, extracts) { Range = new(0, high) };
             }
             case "sha256_rnds2" or "sha256_msg1" or "sha256_msg2": {

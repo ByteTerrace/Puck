@@ -15,7 +15,6 @@ export struct Layout {
   types: &[Type]       /// constituent types in topological order (children before parents)
   root: u32            /// index of the root struct type in `types` (always the last entry)
   text: [u8]           /// backing descriptor bytes referenced by all offsets
-  neutral: bool        // True when no bounded numeric range excludes zero.
   image: [u8]          // Non-zero default-image runs encoded as (offset, length[, count, stride], bytes).
   runs: u32
 }
@@ -26,6 +25,7 @@ export struct Type {
   names: u32           // Descriptor offset of enum variant lists when discriminants are non-contiguous, or 0.
   held: u32            // Descriptor offset of enum variant lists when any variant carries a payload, or 0.
   facts: u32           // Descriptor offset of what a struct says of its members, or 0.
+  zeros: bool          /// Whether all bytes zero are a value of it.
   room: u32            // Payload byte offset after the 1-byte discriminant, or of a pool's first slot.
   depth: u32           // Nesting depth of arrays, structs, and payload enums.
   count: u32           // Lane count (vector), element count (array), slot count (pool or handle), field count (struct), or total enum variants.
@@ -78,7 +78,6 @@ export fn open(v: &Layout, types: &[Type], text: [u8]) -> Refusals.Why {
   let all = types[0..count] else { return .layout_cut }
   v.types = all
   v.text = text
-  v.neutral = true
   for i in 0..count bound 4294967295 {
     let why = measured(v = &v, r = &r, i = i)
     if r.cut { return .layout_cut }
@@ -155,6 +154,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
   let known = Kind(kind) else { return if r.cut then .layout_cut else .type_kind }
   one.bounds = 0
   one.facts = 0
+  one.zeros = true
   if bounded {
     if (kind < 2 or kind > 11) and kind != 22 and kind != 23 and kind != 25 { return .type_kind }
     one.bounds = wrap(length(v.text) - length(r.rest))
@@ -169,7 +169,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     let zero = stack([u8; 16])
     let z = zero[0..n] else { return .type_size }
     if not ordered(a = low, b = z, signed = signed) or not ordered(a = z, b = high, signed = signed) {
-      v.neutral = false
+      one.zeros = false
     }
   }
   one.kind = known
@@ -191,6 +191,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     if one.count == 0 or total > 0x7fffffff { return .type_size }
     one.bytes = total
     one.align = of.align
+    one.zeros = of.zeros
     return if one.depth > deepest then .nested else .none
   }
   if one.kind == .named {
@@ -202,12 +203,15 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     one.count = 0
     one.names = 0
     one.held = 0
+    one.zeros = form == 1             // Else a variant has to have the number 0.
     var most: u32 = 0
     var align: u32 = 1
     for list in 0..2 {
       for k in 0..Reader.entries(r = &r) bound 4294967295 {
         Reader.skip_string(r = &r)
-        if Reader.long(r = &r) != one.count { one.names = lists }
+        let number = Reader.long(r = &r)
+        if number == 0 { one.zeros = true }
+        if number != one.count { one.names = lists }
         one.count = wrap(one.count + 1)
         pass_names(r = &r)
         if form >= 2 and list == 0 {
@@ -216,6 +220,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
           if r.cut or inner >= i { return .type_index }
           let of = &types[inner]
           one.held = lists
+          if number == 0 { one.zeros = of.zeros }
           one.depth = max(one.depth, wrap(of.depth + 1))
           most = max(most, of.bytes)
           align = max(align, of.align)
@@ -282,6 +287,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     if end > 0x7fffffff { return .type_size }
     align = max(align, of.align)
     one.depth = max(one.depth, of.depth)
+    one.zeros = one.zeros and of.zeros
   }
   pass_names(r = &r)
   one.bytes = wrap(rounded(n = end, align = align))
@@ -290,6 +296,8 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
   if factual {
     one.facts = wrap(length(v.text) - length(r.rest))
     if not pass_facts(r = &r, bytes = one.bytes) { return .type_kind }
+    let facts = v.text[one.facts..] else { return .layout_cut }
+    if not kept(facts = facts, block = "") { one.zeros = false }      // Without bytes, each number counts as 0.
   }
   return if one.depth > deepest then .nested else .none
 }

@@ -90,7 +90,7 @@ public sealed class Versions {
             Name = name, ParamBindings = f.Stage != Stage.None ? f.ParamBindings : new Binding?[parameters.Length], Results = results, ResultBindings = f.Stage != Stage.None ? f.ResultBindings : new Binding?[results.Count],
             Effect = Effects(f.Effect, given), Body = new Region(parameters, body), Takes = [],
             // What lies behind each pointer goes with its parameter; nothing says so of an added one.
-            Holds = f.Holds.Count == 0 ? f.Holds : parameters.Select(p => f.Params.ToList().IndexOf(p) is >= 0 and var i && i < f.Holds.Count ? f.Holds[i] : 0).ToArray(),
+            Holds = f.Holds.Count == 0 ? f.Holds : parameters.Select(p => f.Params.ToList().IndexOf(p) is >= 0 and var i && i < f.Holds.Count ? f.Holds[i] : default).ToArray(),
         };
         // A caller that supplies behaviour but takes none is rewritten under its own name.
         if (given == Given.Nothing) origin?.Invoke(result, f, []);
