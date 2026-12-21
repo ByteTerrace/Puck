@@ -77,6 +77,8 @@ static class ExtractionLaws {
     /// <summary>Fault-injection selector for deferred <c>let</c> bindings (<c>Session.LetsPlant</c>); 0 disables injection.</summary>
     internal static int Plant { get; set; }
 
+    const string Perhaps = "fn odd(v: u32 in 0..=9) -> u32 in 0..=9? { if v % 2 == 0 { return none } return v } fn third(v: u32 in 0..=9) -> u32? { if v % 3 > 0 { return none } return v * 10 } ";
+
     /// <summary>Programs with fixed expected outputs for <c>n = 0..=9</c>, or <see langword="null"/> if expected to fail checking.</summary>
     static readonly (string Text, Func<long, long>? Value)[] Fixed = [
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 return wrap(if d < 0 then 1u32 else 2u32) }", n => n < 9 ? 1 : 2),
@@ -94,6 +96,10 @@ static class ExtractionLaws {
         ("const t: [u8; 4] = [5, 6, 7, 8] fn f(n: u32 in 0..=9) -> u32 { let v = t[n - 3] else 90 return u32(v) }", n => n is >= 3 and < 7 ? n + 2 : 90),
         ("fn f(n: u32 in 0..=9) -> u32 { return n - 4 else 90 }", n => n >= 4 ? n - 4 : 90),
         ("const t: [u8; 4] = [5, 6, 7, 8] fn f(n: u32 in 0..=9) -> u32 { let v = t[n] else t[n - 5] else 90 return u32(v) }", n => n < 4 ? n + 5 : n is >= 5 and < 9 ? n : 90),
+        // What fails inside an argument is a check of `a` too, whatever the argument is, and gives the next value, not the block; the last one may be `none`.
+        (Perhaps + "fn f(n: u32 in 0..=9) -> u32 { return odd(v = odd(v = n)) else 90 }", n => n % 2 == 1 ? n : 90),
+        (Perhaps + "fn f(n: u32 in 0..=9) -> u32 { let x: u32 = odd(v = odd(v = n)) else third(v = n) else { return 7 } return x }", n => n % 2 == 1 ? n : n % 3 == 0 ? n * 10 : 7),
+        (Perhaps + "fn g(n: u32 in 0..=9) -> u32? { return odd(v = odd(v = n)) else third(v = n) } fn f(n: u32 in 0..=9) -> u32 { return g(n = n) else 95 }", n => n % 2 == 1 ? n : n % 3 == 0 ? n * 10 : 95),
         // A constant part that overflows the operand type (`32 - 72` in `u32`) is exact in the whole, which is proved to fit.
         ("fn f(n: u32 in 0..=9) -> u32 { let split = (n + 17) * (n - (32 - 72)) let t: u32 = split return t }", n => (n + 17) * (n + 40)),
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - (30 - 32) - 4 let t: u32 = d else { return 7 } return t }", n => n < 2 ? 7 : n - 2),
