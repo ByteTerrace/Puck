@@ -1,21 +1,45 @@
-/// Rook and bishop sliding attacks on an 8×8 bitboard (square 8 * row + column, with a1 at 0 and h8 at 63). Each ray
-/// extends through empty squares and stops at the first occupied square, including that square. Provides single-piece
-/// kindergarten table lookups and multi-piece Kogge-Stone fills.
+/// The squares that rooks and bishops attack on an 8×8 board. A set of squares is a `u64` with one bit for each square:
+/// bit 8 * row + column, so a1 is bit 0 and h8 is bit 63. An attack runs along a line to the first occupied square and
+/// includes that square. Use `rook_attacks` and `bishop_attacks` for one piece, and `all_rook_attacks` and
+/// `all_bishop_attacks` for the union over several.
 module Boards
 
-// PEXT extraction tables (800 KB for rooks, 45 KB for bishops) stay out of std until `upper fn` and per-constant
-// caching exist; on Zen 4, kindergarten beats PEXT 2x for single rooks (L1 misses) and Kogge-Stone fills beat both
-// 2x for eight rooks, while PEXT wins for bishops. Fancy magic tables wait for scatter-filled constant tables.
+const side = 8
+const squares = side * side
 
-// ---- ray walk: reference implementation, one step at a time
+// Returns the squares of a column.
+fn file(column: u32 in 0..side) -> u64 {
+  var found: u64 = 0
+  for row in 0..side { found = found | (1 << (side * row + column)) }
+  return found
+}
+
+// Returns the squares of a row.
+fn rank(row: u32 in 0..side) -> u64 {
+  var found: u64 = 0
+  for column in 0..side { found = found | (1 << (side * row + column)) }
+  return found
+}
+
+const file_a: u64 = file(column = 0)
+const file_h: u64 = file(column = side - 1)
+const rank_1: u64 = rank(row = 0)
+const rank_8: u64 = rank(row = side - 1)
+const file_a_inner: u64 = file_a & ~rank_1 & ~rank_8
+
+// Steps between squares: one column to the right, one row up.
+const right = 1
+const above = side
+
+// ---- the rule itself, one step at a time; the faster functions below are tested against it
 
 // Returns squares from `square` along (`dx`, `dy`) to the edge or the first bit in `occupied` (inclusive).
-fn ray(square: u32 in 0..64, occupied: u64, dx: i32 in -1..=1, dy: i32 in -1..=1) -> u64 {
+fn ray(square: u32 in 0..squares, occupied: u64, dx: i32 in -1..=1, dy: i32 in -1..=1) -> u64 {
   var found: u64 = 0
-  var x = i32(square % 8) + dx
-  var y = i32(square / 8) + dy
-  while x >= 0 and x < 8 and y >= 0 and y < 8 bound 7 {
-    let bit = 1 << u64(8 * y + x)
+  var x = i32(square % side) + dx
+  var y = i32(square / side) + dy
+  while x >= 0 and x < side and y >= 0 and y < side bound side - 1 {
+    let bit = 1 << u64(side * y + x)
     found = found | bit
     if occupied & bit != 0 { return found }
     x = x + dx
@@ -24,14 +48,14 @@ fn ray(square: u32 in 0..64, occupied: u64, dx: i32 in -1..=1, dy: i32 in -1..=1
   return found
 }
 
-fn rook_walked(square: u32 in 0..64, occupied: u64) -> u64 {
+fn rook_walked(square: u32 in 0..squares, occupied: u64) -> u64 {
   return ray(square = square, occupied = occupied, dx = 1, dy = 0)
       | ray(square = square, occupied = occupied, dx = -1, dy = 0)
       | ray(square = square, occupied = occupied, dx = 0, dy = 1)
       | ray(square = square, occupied = occupied, dx = 0, dy = -1)
 }
 
-fn bishop_walked(square: u32 in 0..64, occupied: u64) -> u64 {
+fn bishop_walked(square: u32 in 0..squares, occupied: u64) -> u64 {
   return ray(square = square, occupied = occupied, dx = 1, dy = 1)
       | ray(square = square, occupied = occupied, dx = -1, dy = 1)
       | ray(square = square, occupied = occupied, dx = 1, dy = -1)
@@ -44,128 +68,130 @@ example {
   bishop_walked(square = 27, occupied = 0) == 0x8041221400142241
 }
 
-// ---- kindergarten: index an 8×64 table by the six inner squares of a line
+// ---- one piece: tables of the attacks along one line
 
-// Returns attacked squares on an 8-square rank for a slider at `column` and inner occupancy `i % 64`.
-fn line_attack(i: u32 in 0..512) -> u8 {
-  let column = i / 64
-  let inner = (i % 64) << 1
-  return (ray(square = column, occupied = inner, dx = 1, dy = 0)
-      | ray(square = column, occupied = inner, dx = -1, dy = 0))
-      & 0xFF
+// The two ends of a line never stop an attack, so only the squares between them matter.
+const inner = side - 2
+const patterns = 1 << inner
+
+// Returns the attacks along rank 1 of a piece at column `i / patterns`, where `i % patterns` says which inner squares are
+// occupied.
+fn rank_attack(i: u32 in 0..side * patterns) -> u8 {
+  let column = i / patterns
+  let occupied = (i % patterns) << 1
+  return (ray(square = column, occupied = occupied, dx = 1, dy = 0)
+      | ray(square = column, occupied = occupied, dx = -1, dy = 0))
+      & rank_1
 }
 
-const line_attacks: [u8; 512] = [for i in 0..512 { line_attack(i = i) }]
-
-// The inner squares of file a, rows 1 to 6.
-const file_a_inner: u64 = 0x0001010101010100
-
-// Returns attacked squares on file a for a slider at `row` and extracted inner occupancy `i % 64`.
-fn file_attack(i: u32 in 0..512) -> u64 {
-  let row = i / 64
-  let inner = deposit(u64(i % 64), file_a_inner)
-  return ray(square = 8 * row, occupied = inner, dx = 0, dy = 1)
-      | ray(square = 8 * row, occupied = inner, dx = 0, dy = -1)
+// The same along file a, for a piece at row `i / patterns`.
+fn file_attack(i: u32 in 0..side * patterns) -> u64 {
+  let square = side * (i / patterns)
+  let occupied = deposit(u64(i % patterns), file_a_inner)
+  return ray(square = square, occupied = occupied, dx = 0, dy = 1)
+      | ray(square = square, occupied = occupied, dx = 0, dy = -1)
 }
 
-const file_attacks: [u64; 512] = [for i in 0..512 { file_attack(i = i) }]
+const rank_attacks: [u8; side * patterns] = [for i in 0..side * patterns { rank_attack(i = i) }]
+const file_attacks: [u64; side * patterns] = [for i in 0..side * patterns { file_attack(i = i) }]
 
-/// Returns the squares a rook on `square` attacks given `occupied` squares. Uses kindergarten lookups in 8×64 rank and
-/// file tables indexed by the six inner squares of each line.
-export fn rook_kindergarten(square: u32 in 0..64, occupied: u64) -> u64 {
-  let (row, column) = (u64(square / 8), square % 8)
-  let rank = (occupied >> (8 * row + 1)) & 63
-  let file = extract(occupied >> column, file_a_inner) & 63
-  return (u64(line_attacks[column * 64 + rank]) << (8 * row)) | (file_attacks[row * 64 + file] << column)
+/// Returns the squares that a rook on `square` attacks.
+export fn rook_attacks(square: u32 in 0..squares, occupied: u64) -> u64 {
+  let (row, column) = (u64(square / side), square % side)
+  let in_rank = (occupied >> (side * row + 1)) & (patterns - 1)
+  let in_file = extract(occupied >> column, file_a_inner) & (patterns - 1)
+  return (u64(rank_attacks[column * patterns + in_rank]) << (side * row))
+      | (file_attacks[row * patterns + in_file] << column)
 }
 
-every(square: u32 in 0..64, occupied: u64) {
-  rook_kindergarten(square = square, occupied = occupied) == rook_walked(square = square, occupied = occupied)
+every(square: u32 in 0..squares, occupied: u64) {
+  rook_attacks(square = square, occupied = occupied) == rook_walked(square = square, occupied = occupied)
 }
 
-fn diagonal_mask(square: u32 in 0..64) -> u64 {
+// Returns the diagonal through `square` that rises to the right, without `square`.
+fn diagonal(square: u32 in 0..squares) -> u64 {
   return ray(square = square, occupied = 0, dx = 1, dy = 1) | ray(square = square, occupied = 0, dx = -1, dy = -1)
 }
 
-fn anti_mask(square: u32 in 0..64) -> u64 {
+// Returns the diagonal through `square` that falls to the right, without `square`.
+fn antidiagonal(square: u32 in 0..squares) -> u64 {
   return ray(square = square, occupied = 0, dx = -1, dy = 1) | ray(square = square, occupied = 0, dx = 1, dy = -1)
 }
 
-const diagonal_masks: [u64; 64] = [for s in 0..64 { diagonal_mask(square = s) }]
-const anti_masks: [u64; 64] = [for s in 0..64 { anti_mask(square = s) }]
+const diagonals: [u64; squares] = [for i in 0..squares { diagonal(square = i) }]
+const antidiagonals: [u64; squares] = [for i in 0..squares { antidiagonal(square = i) }]
 
-// A diagonal has at most one square per file. Multiplying by 0x0101010101010101 gathers its bits into the top byte
-// without collisions; multiplying the 8-bit line attack by the same constant broadcasts it back onto `mask`.
-fn diagonal_attack(column: u64 in 0..8, occupied: u64, mask: u64) -> u64 {
-  let files = wrap((occupied & mask) * 0x0101010101010101) >> 56
-  return (line_attacks[column * 64 + ((files >> 1) & 63)] * 0x0101010101010101) & mask
+// Returns the attacks along `line`, a diagonal through a square in `column`. A diagonal has at most one square in each
+// file. Multiplying by `file_a` adds up all rows in the top row, so each file of the line shows there once. Multiplying one
+// row by `file_a` copies it into every row, and `line` keeps the squares of the diagonal.
+fn diagonal_attack(column: u64 in 0..side, occupied: u64, line: u64) -> u64 {
+  let row = wrap((occupied & line) * file_a) >> (squares - side)
+  return (rank_attacks[column * patterns + ((row >> 1) & (patterns - 1))] * file_a) & line
 }
 
-/// Returns the squares a bishop on `square` attacks given `occupied` squares. Gathers each diagonal's occupancy into
-/// one byte by multiplication and indexes the 8×64 line table.
-export fn bishop_kindergarten(square: u32 in 0..64, occupied: u64) -> u64 {
-  let column = square % 8
-  return diagonal_attack(column = column, occupied = occupied, mask = diagonal_masks[square])
-      | diagonal_attack(column = column, occupied = occupied, mask = anti_masks[square])
+/// Returns the squares that a bishop on `square` attacks.
+export fn bishop_attacks(square: u32 in 0..squares, occupied: u64) -> u64 {
+  let column = square % side
+  return diagonal_attack(column = column, occupied = occupied, line = diagonals[square])
+      | diagonal_attack(column = column, occupied = occupied, line = antidiagonals[square])
 }
 
-every(square: u32 in 0..64, occupied: u64) {
-  bishop_kindergarten(square = square, occupied = occupied) == bishop_walked(square = square, occupied = occupied)
+every(square: u32 in 0..squares, occupied: u64) {
+  bishop_attacks(square = square, occupied = occupied) == bishop_walked(square = square, occupied = occupied)
 }
 
-// ---- Kogge-Stone: every slider at once, each direction filled through empty squares in three doubling steps
+// ---- several pieces at once, by a Kogge-Stone fill: three steps reach up to 1, 3 and 7 empty squares in one direction
 
-const not_file_a: u64 = 0xFEFEFEFEFEFEFEFE
-const not_file_h: u64 = 0x7F7F7F7F7F7F7F7F
-
-// Fills toward higher square indices in steps of `by`; `guard` clears edge squares that would wrap across files.
-fn up(sliders: u64, empty: u64, by: u64 in 1..=9, guard: u64) -> u64 {
-  var g = sliders
-  var p = empty & guard
-  g = g | (p & wrap(g << by))
-  p = p & wrap(p << by)
-  g = g | (p & wrap(g << (2 * by)))
-  p = p & wrap(p << (2 * by))
-  g = g | (p & wrap(g << (4 * by)))
-  return wrap(g << by) & guard
+// Returns what the pieces attack in a direction that leads to higher squares, `by` bits for each step. `inside` leaves out
+// the file where a step has crossed the edge of the board.
+fn up(sliders: u64, empty: u64, by: u64 in right..=above + right, inside: u64) -> u64 {
+  var reached = sliders
+  var open = empty & inside
+  reached = reached | (open & wrap(reached << by))
+  open = open & wrap(open << by)
+  reached = reached | (open & wrap(reached << (2 * by)))
+  open = open & wrap(open << (2 * by))
+  reached = reached | (open & wrap(reached << (4 * by)))
+  return wrap(reached << by) & inside
 }
 
-fn down(sliders: u64, empty: u64, by: u64 in 1..=9, guard: u64) -> u64 {
-  var g = sliders
-  var p = empty & guard
-  g = g | (p & (g >> by))
-  p = p & (p >> by)
-  g = g | (p & (g >> (2 * by)))
-  p = p & (p >> (2 * by))
-  g = g | (p & (g >> (4 * by)))
-  return (g >> by) & guard
+// The same in a direction that leads to lower squares.
+fn down(sliders: u64, empty: u64, by: u64 in right..=above + right, inside: u64) -> u64 {
+  var reached = sliders
+  var open = empty & inside
+  reached = reached | (open & (reached >> by))
+  open = open & (open >> by)
+  reached = reached | (open & (reached >> (2 * by)))
+  open = open & (open >> (2 * by))
+  reached = reached | (open & (reached >> (4 * by)))
+  return (reached >> by) & inside
 }
 
-/// Returns the union of squares attacked by all rooks in `sliders` given `occupied` squares.
-export fn rook_filled(sliders: u64, occupied: u64) -> u64 {
+/// Returns the squares that at least one of `rooks` attacks.
+export fn all_rook_attacks(rooks: u64, occupied: u64) -> u64 {
   let empty = ~occupied
-  return up(sliders = sliders, empty = empty, by = 1, guard = not_file_a)
-      | down(sliders = sliders, empty = empty, by = 1, guard = not_file_h)
-      | up(sliders = sliders, empty = empty, by = 8, guard = ~0u64)
-      | down(sliders = sliders, empty = empty, by = 8, guard = ~0u64)
+  return up(sliders = rooks, empty = empty, by = right, inside = ~file_a)
+      | down(sliders = rooks, empty = empty, by = right, inside = ~file_h)
+      | up(sliders = rooks, empty = empty, by = above, inside = ~0u64)
+      | down(sliders = rooks, empty = empty, by = above, inside = ~0u64)
 }
 
-every(a: u32 in 0..64, b: u32 in 0..64, occupied: u64) {
+every(a: u32 in 0..squares, b: u32 in 0..squares, occupied: u64) {
   let (x, y) = (1 << u64(a), 1 << u64(b))
-  rook_filled(sliders = 1 << a, occupied = occupied) == rook_walked(square = a, occupied = occupied)
-      and rook_filled(sliders = x | y, occupied = occupied) == rook_filled(sliders = x, occupied = occupied)
-              | rook_filled(sliders = y, occupied = occupied)
+  all_rook_attacks(rooks = 1 << a, occupied = occupied) == rook_walked(square = a, occupied = occupied)
+      and all_rook_attacks(rooks = x | y, occupied = occupied) == all_rook_attacks(rooks = x, occupied = occupied)
+              | all_rook_attacks(rooks = y, occupied = occupied)
 }
 
-/// Returns the union of squares attacked by all bishops in `sliders` given `occupied` squares.
-export fn bishop_filled(sliders: u64, occupied: u64) -> u64 {
+/// Returns the squares that at least one of `bishops` attacks.
+export fn all_bishop_attacks(bishops: u64, occupied: u64) -> u64 {
   let empty = ~occupied
-  return up(sliders = sliders, empty = empty, by = 9, guard = not_file_a)
-      | up(sliders = sliders, empty = empty, by = 7, guard = not_file_h)
-      | down(sliders = sliders, empty = empty, by = 7, guard = not_file_a)
-      | down(sliders = sliders, empty = empty, by = 9, guard = not_file_h)
+  return up(sliders = bishops, empty = empty, by = above + right, inside = ~file_a)
+      | up(sliders = bishops, empty = empty, by = above - right, inside = ~file_h)
+      | down(sliders = bishops, empty = empty, by = above - right, inside = ~file_a)
+      | down(sliders = bishops, empty = empty, by = above + right, inside = ~file_h)
 }
 
-every(square: u32 in 0..64, occupied: u64) {
-  bishop_filled(sliders = 1 << square, occupied = occupied) == bishop_walked(square = square, occupied = occupied)
+every(square: u32 in 0..squares, occupied: u64) {
+  all_bishop_attacks(bishops = 1 << square, occupied = occupied) == bishop_walked(square = square, occupied = occupied)
 }
