@@ -49,6 +49,13 @@ export fn travel(
   )
   // The nearest tangent separates the entire convex obstacle from a departing ray.
   if hit.share < 1 and sum(offset(rail = rail, at = at) * by) >= 0 { return 1 }
+  if hit.stop == .spent {
+    // A short advance proves a safe prefix, not an impact. Check the full
+    // centre path. One raw step exceeds the rounding error of a planar gap.
+    let g = Segments.nearest(a = (at.x, at.y, 0), a_by = (by.x, by.y, 0), b = rod.from, b_by = rod.by).gap
+    let reach = rail.radius + radius + from_raw(1)
+    if sum(g * g) > reach * reach { return 1 }
+  }
   return hit.share
 }
 
@@ -89,6 +96,14 @@ example {
   every(y = -2, x = 4)
   let dot = Rail(a = (0, from_raw(1)), b = (0, from_raw(1)), radius = 0)
   travel(rail = dot, at = (0, 0), by = (0, from_raw(1)), radius = 0) == 1
+}
+
+// A glancing miss must not fire a powered rail, even when the separation
+// is small enough to use up the conservative advancement budget.
+example {
+  let post = Rail(a = (-6, -9), b = (-6, -9), radius = 2)
+  // The perpendicular is (3, 4) / 5. Its projection stays at 2.751 throughout.
+  travel(rail = post, at = (-5.9494, -5.5992), by = (3.2, -2.4), radius = 0.75) == 1
 }
 
 /// Returns velocity after reflecting the inward normal component with the given restitution. The surface is at rest in

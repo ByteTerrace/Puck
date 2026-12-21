@@ -69,6 +69,8 @@ example {
   watch(ball = Field.Ball(p = (4, 17), v = (0, -1))) == 0
   watch(ball = Field.Ball(p = (0, 10), v = (1.5, 4))) == east
   watch(ball = Field.Ball(p = (0, 9.9), v = (1.5, 4))) == 0
+  watch(ball = Field.Ball(p = (6, 9.5), v = (0, 4))) == 0
+  watch(ball = Field.Ball(p = (-5, 18), v = (2, 1))) == west
   watch(ball = Field.Ball(p = (0, 21), v = (0, -0.1))) == east
   watch(ball = Field.Ball(p = (0, 21.1), v = (0, 1))) == 0
   watch(ball = Field.Ball(p = (4, 19), v = (0, -0.11))) == 0

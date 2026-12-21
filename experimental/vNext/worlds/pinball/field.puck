@@ -192,6 +192,11 @@ example {
   every(x = 0.5)
   every(x = 2)
   every(x = 5)
+  let short = Cushions.Rail(a = (-3, 2), b = (-2.5, 2), radius = 0.625)
+  let hit = impact(ball = Ball(p = (-2.75, 0.625), v = (0, 1)), rail = short, id = arms, swing = (0, -1))
+  abs(hit.v.y + 1.43) < 0.0001
+  let post = impact(ball = Ball(p = (-6, -6.25)), rail = rails[0], id = 0, swing = (0, -1))
+  post.v == 0
 }
 
 // Move one bat to its next pose before sweeping against it. A tip travels at most
@@ -258,6 +263,19 @@ fn slice(ball: Ball, left: Bat, right: Bat, remaining: fixed64 in 0..=1, dt: fix
   return b
 }
 
+example {
+  let l = flip(before = Springs.Spring(), right = false, down = false)
+  let r = flip(before = Springs.Spring(), right = true, down = false)
+  let kick = slice(ball = Ball(p = (-6, -5), v = (0, -2), serving = false), left = l, right = r, remaining = 0, dt = 1)
+  kick.hits == 1 and kick.v.y > 2
+  let edge = slice(ball = Ball(p = (15, -16), v = (0, -1.5)), left = l, right = r, remaining = 0, dt = 1)
+  edge.serving and edge.p.y == -17.5
+  let clear = slice(ball = edge, left = l, right = r, remaining = 0, dt = 0.05)
+  not clear.serving
+  let safe = slice(ball = Ball(p = (15, 22), v = (0, -1)), left = l, right = r, remaining = 0, dt = 1)
+  safe.serving
+}
+
 /// Advances a live ball by one tick, stopping at a scoop or drain for the caller to handle.
 export fn roll(ball: Ball, left: Bat, right: Bat) -> Ball {
   var b = ball
@@ -305,6 +323,24 @@ example {
   bat.v.y < 0 and bat.p.y < 18
 }
 
+// In free flight the number of rounded displacements depends on whether
+// either bat is moving within reach. No fraction of the tick may disappear.
+every(y: fixed64 in 9..=12, press_l: bool, press_r: bool) {
+  let l = flip(before = Springs.Spring(), right = false, down = press_l)
+  let r = flip(before = Springs.Spring(), right = true, down = press_r)
+  let b = roll(ball = Ball(p = (0, y), v = (0.1, 0), serving = false), left = l, right = r)
+  let step = b.v / 8
+  let delta = if y >= 10 and (press_l or press_r) then 8 * step else b.v
+  b.p == (0, y) + delta and b.spent == 0
+}
+
+example {
+  every(y = 10, press_l = true, press_r = false)
+  every(y = 10, press_l = false, press_r = true)
+  every(y = 10, press_l = false, press_r = false)
+  every(y = 9.5, press_l = true, press_r = true)
+}
+
 // A ball can balance on the crown of a round post. The sweep clearance
 // and gravity remainder must not make it creep after it has settled.
 every(right: bool) {
@@ -335,4 +371,13 @@ every(speed: fixed64 in 0.1..=1) {
   let r = flip(before = Springs.Spring(), right = true, down = false)
   let b = roll(ball = Ball(p = (-4.5, 14.9), v = (0, speed), serving = false), left = l, right = r)
   b.spent == 0
+}
+
+example {
+  let press = flip(before = Springs.Spring(), right = false, down = true)
+  let left = flip(before = press.spring, right = false, down = true)
+  let right = flip(before = press.spring, right = true, down = true)
+  let b = Ball(p = (-7.99016, 15.69583), v = (0.23315, 0.21196), fall = Rates.Rate(rest = 30), serving = false)
+  let moved = roll(ball = b, left = left, right = right)
+  moved.spent == 0
 }
