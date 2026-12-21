@@ -310,7 +310,8 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in whole {
 `fraction` and `number` exclude `float32` if a `T` parameter has a declared range.
 The types of the arguments select a version, then the expected result, then
 bare numbers, as in `ceil_divide(a = 10u32, b = 4)`. A range never does:
-arguments that say different types for `T` are refused (`T001`).
+arguments that say different types for `T` are refused (`T001`), and one that
+is made of two integer types says none.
 A bare decimal then rules out the integers.
 If they leave a choice, the place narrows it: shaders have no fixed-point
 types, and ticks, migrations, examples and constants no `float32`.
@@ -375,6 +376,12 @@ only the result has to: with `heat: u8`, `heat = max(heat - 180, 0)` stands as
 written. What is not proved takes the `else` or is refused (`R001`), and never
 changes its value. A call's result has the type that it declares, and an
 untyped `let` the type of its operands.
+
+Everywhere else two integers of different types meet in the one whose type
+holds every value of the other, operands as well as the arms of an `if` and
+what `min`, `max` and `clamp` take: over a `u32` and a `u64`, an untyped `let`
+is a `u64`. Where neither does, as with `u32` and `i32`, convert one (`T001`). A
+shift's count may be of any integer type.
 
 A comparison's operands are exact further: through `+`, `-` and `*` and parentheses, a sum, difference or product
 may pass 128 bits, to 256 (`R001` past that), and two integers of types that no 128-bit type holds together

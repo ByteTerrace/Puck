@@ -12,9 +12,9 @@ public sealed record WorldProduct(string World, Plan Plan, FrameProgram? Frame, 
     public IReadOnlyDictionary<string, ModuleProduct> Made { get; init; } = new Dictionary<string, ModuleProduct>();
     /// <summary>Estimates the longest tick in picoseconds of each ticking instance with number inputs, including defaults, on the Steam Deck.</summary>
     public Func<IReadOnlyList<(string Key, string Module, ulong Time)>> Ticks { get; init; } = () => [];
-    /// <summary>Estimates the tick in picoseconds on a core, usual or longest, once for each.</summary>
+    /// <summary>Estimates the longest tick in picoseconds on a core, once for each. The usual one is what a play says (<see cref="Usuals.Ticked"/>).</summary>
     /// <remarks>No plan holds an estimate. It takes longer than all the rest of an edit, so only a command that prints one makes it.</remarks>
-    public Func<X64.Core, bool, ulong> Tick { get; init; } = (_, _) => 0;
+    public Func<X64.Core, ulong> Longest { get; init; } = _ => 0;
     public LayoutDescriptor Layout(Digest hash) => Layouts.TryGetValue(hash, out var d) ? d : throw new KeyNotFoundException($"Plan for world `{World}` does not reference layout `{hash}`");
 }
 
@@ -146,16 +146,16 @@ public static class Composer {
         ModuleProduct? Bound(ModuleProduct m, Pir.External e) => modules.Values.FirstOrDefault(x => x.Name == e.Library || x.Implements == e.Library) is { } x ? Target(m, x.Interface.BindingHash) : null;
         // Memoize the estimated tick per core.
         var timed = new Dictionary<X64.Core, Dictionary<ModuleProduct, Cost>>(ReferenceEqualityComparer.Instance);
-        var ticked = new Dictionary<(X64.Core, bool), ulong>();
+        var ticked = new Dictionary<X64.Core, ulong>();
         Cost Timed(ModuleProduct m, X64.Core core) {
             var costs = timed.TryGetValue(core, out var known) ? known : timed[core] = new(ReferenceEqualityComparer.Instance);
             return costs.TryGetValue(m, out var cost) ? cost : costs[m] = new(m.Machine!, core) { Others = e => Bound(m, e) is { } x ? Timed(x, core) : null };
         }
-        ulong Ticking(X64.Core core, bool longest) {
-            if (ticked.TryGetValue((core, longest), out var known)) return known;
-            var ticks = world.Instances.Aggregate(0UL, (sum, i) => made[i.Key] is { Tick: not Block.None } m ? X64.Pipeline.Saturated(sum, Timed(m, core).Time("tick", longest)) : sum);
-            // The longest tick decides a question of every world that can ask, the usual one none.
-            return ticked[(core, longest)] = !longest ? ticks : answers.Aggregate(ticks, (sum, a) => X64.Pipeline.Saturated(sum, (ulong)UInt128.Min((UInt128)Timed(made[a.Instance], core).Time(a.Function + FunctionSymbol.Asked, longest) * a.Worlds, ulong.MaxValue)));
+        ulong Longest(X64.Core core) {
+            if (ticked.TryGetValue(core, out var known)) return known;
+            var ticks = world.Instances.Aggregate(0UL, (sum, i) => made[i.Key] is { Tick: not Block.None } m ? X64.Pipeline.Saturated(sum, Timed(m, core).Time("tick", true)) : sum);
+            // The longest tick decides a question of every world that can ask.
+            return ticked[core] = answers.Aggregate(ticks, (sum, a) => X64.Pipeline.Saturated(sum, (ulong)UInt128.Min((UInt128)Timed(made[a.Instance], core).Time(a.Function + FunctionSymbol.Asked, true) * a.Worlds, ulong.MaxValue)));
         }
         var stacks = new Dictionary<X64.PlacedFunction, ulong>(ReferenceEqualityComparer.Instance);
         ulong Stack(ModuleProduct m, X64.PlacedFunction f) => stacks.TryGetValue(f, out var known) ? known
@@ -260,7 +260,7 @@ public static class Composer {
             Made = made,
             Dropped = dropped, Modules = world.Instances.ToDictionary(i => i.Key, i => i.Module, StringComparer.Ordinal),
             Ticks = () => world.Instances.Where(i => made[i.Key] is { Tick: not Block.None, Interface.Numbers.Count: > 0 }).Select(i => (i.Key, i.Module, Timed(made[i.Key], X64.Zen2.Core).Time("tick", true))).ToArray(),
-            Tick = Ticking,
+            Longest = Longest,
         };
     }
 

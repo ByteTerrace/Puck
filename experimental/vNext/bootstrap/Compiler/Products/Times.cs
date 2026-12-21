@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 /// Manages the compile-time baseline (<c>spec/times.txt</c>): per-stage durations on std, the node, and each world, cold (empty build cache) and warm (populated build cache), taking the minimum of several runs per process.
 /// </summary>
 /// <remarks>
-/// <c>puckc times</c> compares each line with <c>spec/times.txt</c> and flags stages slower beyond the noise thresholds; <c>--keep</c> updates the baseline. Taking the minimum reduces interference from concurrent load. Each stage reports exclusive time (<see cref="Stages"/>); <c>total</c> is wall time including unattributed work such as cache reads.
+/// <c>puckc times</c> compares each line with <c>spec/times.txt</c> and flags stages slower beyond the noise thresholds; <c>--keep</c> updates the baseline. Taking the minimum reduces interference from concurrent load. Each stage reports exclusive time (<see cref="Stages"/>), on whichever thread it ran; <c>total</c> is wall time including unattributed work such as cache reads.
 /// </remarks>
 public static class Times {
     /// <summary>Baseline stage columns in build order.</summary>
@@ -19,11 +19,14 @@ public static class Times {
     public const int Runs = 7;
 
     /// <summary>
-    /// Incremental edit scenarios timed after a full build: a std function body, a world tick, and a std signature used by callers. The first column rebuilds in the existing session (like <c>serve</c>); the second rebuilds in a fresh session using the build cache (like <c>puckc build</c>).
+    /// Incremental edit scenarios timed after a full build: a std function body, a world tick, a std signature used by callers, and in the nine
+    /// modules of Night Shift a line of one body and a constant that most of them use. The first column rebuilds in the existing session (like <c>serve</c>); the second rebuilds in a fresh session using the build cache (like <c>puckc build</c>).
     /// </summary>
     public static readonly (string Name, string Program, string File, string Was, string Now)[] Edits = [
         ("edit-body", "std", "src/std/segments.puck", "return a.p * b.q > b.p * a.q", "return a.p * b.q >= b.p * a.q"),
         ("edit-tick", "slice", "worlds/slice/slice.puck", "pos = clamp(pos + vel, (-1, -1), (1, 1))", "pos = clamp(pos + vel, (-1, -1), (1, 0.5))"),
+        ("edit-line", "nightshift", "worlds/nightshift/moths.puck", "inertia = 0.4,", "inertia = 0.41,"),
+        ("edit-const", "nightshift", "worlds/nightshift/greenhouse.puck", "export const radius = 0.3", "export const radius = 0.31"),
         ("edit-sentence", "node", "src/std/presents.puck", "-> u64 in 0..=4294967302 {", "-> u64 in 0..=4294967303 {"),
     ];
 
@@ -149,7 +152,7 @@ public static class Times {
             string[] header = [
                 $"# milliseconds to compile on {Environment.ProcessorCount} threads: minimum of {runs} builds after 1 warmup, cold (empty build cache) then warm (populated build cache)",
                 $"# a line is slower when exceeding its baseline by more than {Share:P0} and {Floor} ms in either column; total is wall time",
-                "# edit-body, edit-tick, and edit-sentence rebuild one edit (Times.Edits): in the existing session, then from the build cache",
+                "# each edit-... rebuilds one edit (Times.Edits): in the existing session, then from the build cache",
             ];
             File.WriteAllText(file, string.Concat(Written(header, now).Select(l => l + "\n")));
             say($"updated {file}");

@@ -123,7 +123,7 @@ export fn sweep(
   let square = bx * bx + by_y * by_y + bz * bz
   let root = isqrt(square)
   let length = max(i128(if root * root < square then root + 1 else root), 1)
-  let other = i128(raw(radius)) + i128(padding(solid = solid))
+  let other = raw(radius) + i128(padding(solid = solid))
   var steps: u32 = 0
   for _ in 0..budget {
     if s >= past { return Swept(share = 1, stop = .clear, steps = steps) }

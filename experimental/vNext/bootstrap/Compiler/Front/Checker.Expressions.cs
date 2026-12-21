@@ -704,6 +704,12 @@ public sealed partial class Checker {
 
     Expr Quietly(Syntax s, Ty? want) => Quiet().Bind(s, want);
 
+    /// <summary>
+    /// True while the arguments of a generic call say their types. Operands of two whole types say none, so that the version is chosen by the others:
+    /// a sum meets in the wider type only where nothing hangs on it.
+    /// </summary>
+    bool choosing;
+
     /// <summary>True when running inside a side-effect-free speculative checker.</summary>
     bool quietly;
 
@@ -711,7 +717,7 @@ public sealed partial class Checker {
     Checker Quiet(Diagnostics? to = null) {
         var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), doors, module.Previous, null, broken) {
             where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen,
-            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, ownState = ownState, tried = showing || tried,
+            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, ownState = ownState, tried = showing || tried, choosing = choosing,
         };
         // Share signature so decimal inference knows whether `float32` is in scope, but use a fresh function object to isolate calls and effects.
         quiet.current.Result = current.Result;
@@ -1745,6 +1751,15 @@ public sealed partial class Checker {
         return a.Type == b.Type ? (a, b) : Meeting(a, b) is { } both ? (In(a, both), In(b, both)) : (TooWide(s, l), UnknownValue);
     }
 
+    /// <summary>
+    /// Gives two numbers of different whole types the one that holds every value of the other: operands, the arms of an <c>if</c>, and what
+    /// <c>min</c>, <c>max</c> and <c>clamp</c> take. Where neither does, as with <c>u32</c> and <c>i32</c>, they stay as they are and are refused.
+    /// </summary>
+    (Expr, Expr) Common(Expr a, Expr b) {
+        if (choosing || where == Where.Shader || a.Type is not Ty.Plain { IsWhole: true, Type: { IsVector: false } x } || b.Type is not Ty.Plain { IsWhole: true, Type: { IsVector: false } y } || x == y) return (a, b);
+        return Range.Of(y).Within(Range.Of(x)) ? (a, In(b, a.Type.Bare)) : Range.Of(x).Within(Range.Of(y)) ? (In(a, b.Type.Bare), b) : (a, b);
+    }
+
     /// <summary>Refuses exact values that no whole type holds together.</summary>
     Expr TooWide(Syntax s, Syntax first) => Bad("R001", s.Span, new($"The values in {Quoted(s.Text, "this expression")} together need more than 128 bits") {
         Help = "Give one of them a smaller range, or convert it first with `sat` or `wrap`.",
@@ -2277,6 +2292,11 @@ public sealed partial class Checker {
                 return Widened(op, a, b, all) ?? TooWide(a, b, Range.Arith(op, a.Range, b.Range), all);
             }
             (a, b) = (In(a, both), In(b, both));
+        } else if (op is Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr) {
+            // A shift's count may be of any whole type.
+            if (!choosing && a.Type is Ty.Plain { IsWhole: true, Type: { IsVector: false } x } && b.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && b.Range.Within(Range.Of(x))) b = In(b, a.Type.Bare);
+        } else {
+            (a, b) = Common(a, b);
         }
         if (op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div) {
             (a, b) = Numbered(a, b, left, right, want, asItIs);
@@ -2484,6 +2504,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         (a, b) = Met(s, l, r, a, b);
+        (a, b) = Common(a, b);
         if (b.Type.Pir is { } tb) a = AsNumber(a, tb, l.Span);
         if (a.Type.Pir is { } ta) b = AsNumber(b, ta, r.Span);
         if (a.Type.IsUnknown || b.Type.IsUnknown) return UnknownValue;

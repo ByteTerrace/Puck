@@ -20,19 +20,21 @@ public sealed class Pieces {
     public const int Rounds = 8;
     readonly Dictionary<string, OfModule> bodies = new(StringComparer.Ordinal);
     int round;
-    readonly Dictionary<Digest, Inlining> inlined = [];
+    readonly Dictionary<(string Module, Digest Text), Inlining> inlined = [];
     readonly Dictionary<Digest, (FunctionCode Code, int[] Marks)> emitted = [];
     readonly Lock gate = new();
     /// <summary>Counts of bodies checked, inlined, and emitted fresh vs. reused from cache since session creation.</summary>
     public int Checks, Inlined, Emitted, KeptChecked, KeptInlined, KeptEmitted;
     // Fault-injection flags stay scoped to the current async context so parallel tests cannot interfere.
-    static readonly AsyncLocal<bool> alone = new(), unsited = new(), tableless = new(), faceless = new();
+    static readonly AsyncLocal<bool> alone = new(), unsited = new(), tableless = new(), faceless = new(), unfolded = new();
     /// <summary>Test-only fault injection: keys a checked body by its own text, omitting what the names in it mean.</summary>
     public static bool Alone { get => alone.Value; set => alone.Value = value; }
     /// <summary>Test-only fault injection: reuses cached inlining without verifying callee site counts.</summary>
     public static bool Unsited { get => unsited.Value; set => unsited.Value = value; }
     /// <summary>Test-only fault injection: omits table values from the emitter cache key.</summary>
     public static bool Tableless { get => tableless.Value; set => tableless.Value = value; }
+    /// <summary>Test-only fault injection: looks at no function twice for calls that fold.</summary>
+    public static bool Unfolded { get => unfolded.Value; set => unfolded.Value = value; }
     /// <summary>Test-only fault injection: keeps what is said of comments whatever the imported modules offer.</summary>
     public static bool Faceless { get => faceless.Value; set => faceless.Value = value; }
 
@@ -44,15 +46,15 @@ public sealed class Pieces {
     public sealed record Inlining((Function Function, int Size, bool Leaf) Result, Digest Digest, bool KeptSelf, IReadOnlyList<Asked> Asked);
 
     /// <summary>Returns the inliner cache key for a function (module name and own PIR); callees are revalidated on hit (<see cref="Asked"/>).</summary>
-    internal static Digest InlineKey(string module, Function f) => Bodies.Hash($"puck.inline.v2\n{module}\n{Bodies.Own.Of(f).Text}");
+    internal static (string Module, Digest Text) InlineKey(string module, Function f) => (module, Bodies.Own.Of(f).Text);
 
-    internal Inlining? Inline(Digest key) {
+    internal Inlining? Inline((string Module, Digest Text) key) {
         lock (gate) {
             return inlined.TryGetValue(key, out var hit) ? hit : null;
         }
     }
 
-    internal void Inline(Digest key, Inlining made, bool fresh) {
+    internal void Inline((string Module, Digest Text) key, Inlining made, bool fresh) {
         lock (gate) {
             if (fresh) {
                 if (inlined.Count >= Most) inlined.Clear();

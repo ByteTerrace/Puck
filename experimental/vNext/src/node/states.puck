@@ -15,7 +15,7 @@ export fn hash(world: [u8; 32], t: u64, simulation: [u8; 32], arena: [u8], out: 
   store(u64, part, t)
   Xxh3.update(h = &h, data = part[0..8])
   Xxh3.update(h = &h, data = simulation)
-  store(u32, part, u32(length(arena) / 4096))
+  store(u32, part, length(arena) / 4096)
   Xxh3.update(h = &h, data = part[0..4])
   var rest = arena
   while length(rest) >= 4096 bound 1048576 {

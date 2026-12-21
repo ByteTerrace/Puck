@@ -114,7 +114,7 @@ Boxes.narrowed 0.48 a tick, 290 calls (so_far.0, so_far.1, so_far.2, so_far.3, l
   0, 1, 1, 1, -72090, 32768, 72090, -6554 × 4
   6554, 6554, 1, 1, -72090, 32768, -85197, 0 × 4
   ask 0: 116 / 290
-  ask 459: 174 / 290
+  ask 447: 174 / 290
 Boxes.nearest'fixed64x2 1.69 a tick, 1013 calls (of.0, of.1, point)
   (-32768 -32768), (32768 32768), (-65536 65536) × 30
   (-32768 -32768), (32768 32768), (65536 65536) × 28
@@ -903,8 +903,8 @@ Contacts.over_fine 0.00 a tick, 1 calls (v, n, d)
   (-49152 0 0), 1207959552, 2415919104 × 1
   ask 0: 6 / 6
   ask 135: 2 / 2
-  ask 264: 2 / 2
-  ask 393: 2 / 2
+  ask 258: 2 / 2
+  ask 381: 2 / 2
 Contacts.placed 0.10 a tick, 60 calls (solid.0, solid.1, solid.2, solid.3, solid.4, solid.5, solid.6, solid.7, solid.8, toward)
   0, 0, 0, 0, 0, 0, 19661, (163840 0 360448), (0 0 0 4611686018427387904), (-301989888 -301989888 -301989888) × 1
   0, 0, 0, 0, 0, 0, 19661, (163840 0 360448), (0 0 0 4611686018427387904), (-301989888 -301989888 301989888) × 1
@@ -1024,9 +1024,9 @@ Contacts.scaled 0.05 a tick, 30 calls (v)
   (966393856 0 0) × 1
   ask 0: 210 / 210
   ask 124: 0 / 30
-  ask 302: 60 / 60
-  ask 386: 60 / 60
-  ask 470: 60 / 60
+  ask 296: 60 / 60
+  ask 380: 60 / 60
+  ask 464: 60 / 60
 Contacts.sees 0.22 a tick, 130 calls (n, from, w)
   (-603979776 603979776 -603979776), (0 0 -24576), (-24576 24576 -24576) × 2
   (-603979776 603979776 603979776), (0 24576 0), (-24576 24576 24576) × 2
@@ -2550,13 +2550,13 @@ Neighborhoods.gather 43.09 a tick, 25856 calls (cells.length, center)
   ask 316: 698112 / 698112
   ask 424: 0 / 232704
   ask 538: 0 / 232704
-  ask 871: 232704 / 232704
-  ask 946: 410330 / 643034
-  ask 970: 316262 / 326772
-  ask 1011: 222194 / 316262
+  ask 861: 232704 / 232704
+  ask 936: 410330 / 643034
+  ask 960: 316262 / 326772
+  ask 1001: 222194 / 316262
   loop 294: 77568 / 25856
   loop 316: 232704 / 77568
-  loop 946: 326772 / 232704
+  loop 936: 326772 / 232704
 Neighborhoods.query 43.09 a tick, 25856 calls (origin, radius, width, excluded, budget, ordinal, placed.length, cells.length, found.length) written radius, width, budget
   (1000168 261104 0), 98304, 98304, 73, 24, 77, 256, 110, 8 × 1
   (1000556 530490 0), 98304, 98304, 61, 24, 133, 256, 59, 8 × 1
@@ -2626,19 +2626,19 @@ Neighborhoods.query 43.09 a tick, 25856 calls (origin, radius, width, excluded, 
   ask 224: 0 / 25856
   ask 402: 25856 / 25856
   ask 547: 0 / 25856
-  ask 797: 25856 / 25856
-  ask 896: 2019936 / 2054438
-  ask 964: 17251 / 416067
-  ask 1161: 281777 / 680593
-  ask 1184: 398816 / 680593
-  ask 1411: 398816 / 398816
-  ask 1551: 398816 / 398816
-  ask 1650: 398816 / 398816
-  ask 1713: 377174 / 398816
-  ask 1744: 289743 / 377174
-  loop 797: 94068 / 25856
-  loop 896: 416067 / 25856
-  loop 1161: 680593 / 398816
+  ask 777: 25856 / 25856
+  ask 866: 2019936 / 2054438
+  ask 913: 17251 / 416067
+  ask 1110: 281777 / 680593
+  ask 1133: 398816 / 680593
+  ask 1360: 398816 / 398816
+  ask 1490: 398816 / 398816
+  ask 1589: 398816 / 398816
+  ask 1647: 377174 / 398816
+  ask 1678: 289743 / 377174
+  loop 777: 94068 / 25856
+  loop 866: 416067 / 25856
+  loop 1110: 680593 / 398816
 Neighborhoods.reach 387.84 a tick, 232704 calls (cells.length, from, key)
   56, 0, (3 2 -1) × 334
   65, 0, (3 2 -1) × 271
@@ -2720,19 +2720,19 @@ Neighborhoods.rebuild 0.17 a tick, 101 calls (points.length, width, placed.lengt
   ask 539: 101 / 101
   ask 1101: 0 / 101
   ask 1241: 101 / 101
-  ask 1529: 0 / 101
-  ask 1848: 51813 / 51813
-  ask 1903: 25856 / 25856
-  ask 1951: 25856 / 77568
-  ask 2447: 25957 / 25957
-  ask 2510: 14626 / 33169
-  ask 2605: 7313 / 7313
-  ask 2780: 101 / 101
-  ask 2829: 101 / 101
+  ask 1524: 0 / 101
+  ask 1843: 51813 / 51813
+  ask 1898: 25856 / 25856
+  ask 1946: 25856 / 77568
+  ask 2442: 25957 / 25957
+  ask 2505: 14626 / 33169
+  ask 2600: 7313 / 7313
+  ask 2775: 101 / 101
+  ask 2824: 101 / 101
   loop 539: 25856 / 101
   loop 1241: 25856 / 101
-  loop 1848: 25856 / 101
-  loop 2447: 25856 / 101
+  loop 1843: 25856 / 101
+  loop 2442: 25856 / 101
 Neighborhoods.retain 482.91 a tick, 289743 calls (kept.length, written, c.0, c.1)
   8, 8, 53, 1649 × 11
   8, 8, 77, 1649 × 10
@@ -2803,11 +2803,11 @@ Neighborhoods.retain 482.91 a tick, 289743 calls (kept.length, written, c.0, c.1
   ask 129: 123267 / 123267
   ask 183: 44770 / 123267
   ask 371: 3351018 / 3840964
-  ask 434: 73283 / 797506
-  ask 459: 724223 / 724223
-  ask 508: 171690 / 724223
-  ask 597: 552533 / 552533
-  ask 652: 244973 / 244973
+  ask 410: 73283 / 797506
+  ask 435: 724223 / 724223
+  ask 484: 171690 / 724223
+  ask 573: 552533 / 552533
+  ask 628: 244973 / 244973
   loop 371: 797506 / 244973
 Neighborhoods.within 628.62 a tick, 377174 calls (a, b, r)
   (2326528 491520 0), (2326528 491520 0), 98304 × 30
@@ -3343,11 +3343,11 @@ Sweeps.sweep 0.29 a tick, 174 calls (solid.0, solid.1, solid.2, solid.3, solid.4
   0, 32768, 32768, 32768, 0, 0, 0, 0, (91751 0 -65536), (0 0 0), 19661, (-6554 0 0), 0, 12 ~ 1
   ask 0: 0 / 174
   ask 622: 0 / 174
-  ask 1541: 0 / 0
-  ask 1566: 0 / 0
-  ask 1754: 0 / 0
-  ask 1897: 0 / 0
-  loop 1541: 0 / 0
+  ask 1535: 0 / 0
+  ask 1560: 0 / 0
+  ask 1748: 0 / 0
+  ask 1891: 0 / 0
+  loop 1535: 0 / 0
 Vectors.unit'fixed64x3 0.01 a tick, 6 calls (v)
   (0 1207959552 0) × 1
   (1395916800 0 0) × 1
@@ -3443,7 +3443,7 @@ Wholes.nearest_divide'i128 0.15 a tick, 87 calls (a, b)
   ask 127: 59 / 115
 by NodeHost, running the native node, 600 ticks
 Boots.entries 0.01 a tick, 3 calls (boot[88])
-Boots.follow 5.01 a tick, 3008 calls (boot[92])
+Boots.follow 5.02 a tick, 3010 calls (boot[92])
   0 × 2427
 Boots.good 0.00 a tick, 1 calls (boot[0], boot[4], boot[8], boot[88], boot[92])
   ask 0: 3 / 3
@@ -3471,10 +3471,10 @@ Bytes.equal 0.00 a tick, 1 calls (count) written count
   loop 80: 4 / 1
   loop 186: 0 / 0
 Bytes.fill 0.05 a tick, 32 calls (value, count) written value
-  ask 107: 19 / 64
-  ask 172: 4 / 64
-  loop 107: 23852 / 19
-  loop 172: 12 / 4
+  ask 102: 19 / 64
+  ask 167: 4 / 64
+  loop 102: 23852 / 19
+  loop 167: 12 / 4
 Cpu.features 7.11 a tick, 4264 calls ()
    × 3402
 Identities.begin_checkpoint 0.00 a tick, 1 calls ()
@@ -4006,11 +4006,11 @@ Views.before 0.01 a tick, 5 calls (a.length, b.length)
   ask 268: 0 / 0
   ask 398: 0 / 0
   ask 501: 3 / 5
-  ask 653: 3 / 3
-  ask 733: 2 / 4
-  ask 761: 2 / 2
+  ask 643: 3 / 3
+  ask 723: 2 / 4
+  ask 751: 2 / 2
   loop 268: 0 / 0
-  loop 733: 2 / 2
+  loop 723: 2 / 2
 Views.blank 9.01 a tick, 5406 calls (of.length)
   32 × 487
   ask 0: 23495 / 24646

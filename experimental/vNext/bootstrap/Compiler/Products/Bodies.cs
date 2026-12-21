@@ -22,6 +22,12 @@ public static class Bodies {
         public string[] Uses => field ??= [.. Rewrite.All(f.Body).Select(i => i switch { Call c => c.Callee, Lookup l => l.Table, AddressOf a => a.Symbol, _ => null }).OfType<string>().Distinct()];
         public Digest Text => (text ??= new(Hash(Printer.Print(new Module("", Seq<PushBlock>.Empty, new[] { f }))))).Value;
         StrongBox<Digest>? text;
+        /// <summary>How often it calls each function, and the symbols whose address it takes.</summary>
+        public (IReadOnlyList<(string Callee, int Sites)> Calls, string[] Addressed) Sites => (sites ??= new(([.. Rewrite.All(f.Body).OfType<Call>().GroupBy(c => c.Callee, StringComparer.Ordinal).Select(g => (g.Key, g.Count()))],
+            [.. Rewrite.All(f.Body).OfType<AddressOf>().Select(a => a.Symbol)]))).Value;
+        StrongBox<(IReadOnlyList<(string, int)>, string[])>? sites;
+        /// <summary>True once <see cref="WorkedOut"/> found no call in it with an argument that is a constant, so that no callee can change what it makes of it.</summary>
+        public bool Unknowing { get; set; }
     }
 
     static string[] Uses(Function f) => Own.Of(f).Uses;
@@ -58,18 +64,25 @@ public static class Bodies {
         return bodies;
     }
 
-    /// <summary>Filters functions, tables, cells and externals by reachability, in breadth-first order from <paramref name="roots"/>. Leaves push blocks intact.</summary>
-    public static Module Ordered(Module m, IEnumerable<string> roots) {
-        var places = new Dictionary<string, int>(StringComparer.Ordinal);
-        var functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
-        var waiting = new Queue<string>(roots);
+    /// <summary>The names reached from <paramref name="roots"/>, breadth first.</summary>
+    internal static IEnumerable<string> Named(IEnumerable<string> roots, IReadOnlyDictionary<string, Function> functions) {
+        var (seen, waiting) = (new HashSet<string>(StringComparer.Ordinal), new Queue<string>(roots));
         while (waiting.TryDequeue(out var name)) {
-            if (places.TryAdd(name, places.Count) && functions.TryGetValue(name, out var f)) {
-                foreach (var used in Uses(f)) {
-                    waiting.Enqueue(used);
-                }
+            if (!seen.Add(name)) continue;
+            yield return name;
+            if (functions.TryGetValue(name, out var f)) {
+                foreach (var used in Uses(f)) waiting.Enqueue(used);
             }
         }
+    }
+
+    /// <summary>Those of <see cref="Named"/> that are functions here.</summary>
+    internal static IEnumerable<string> Reached(IEnumerable<string> roots, IReadOnlyDictionary<string, Function> functions) => Named(roots, functions).Where(functions.ContainsKey);
+
+    /// <summary>Filters functions, tables, cells and externals by reachability, in breadth-first order from <paramref name="roots"/>. Leaves push blocks intact.</summary>
+    public static Module Ordered(Module m, IEnumerable<string> roots) {
+        var functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
+        var places = Named(roots, functions).Select((name, at) => (name, at)).ToDictionary(StringComparer.Ordinal);
         T[] Reached<T>(Seq<T> all, Func<T, string> name) => [.. all.Where(x => places.ContainsKey(name(x))).OrderBy(x => places[name(x)])];
         return m with {
             Functions = Reached(m.Functions, f => f.Name), Tables = Reached(m.Tables, t => t.Name),
