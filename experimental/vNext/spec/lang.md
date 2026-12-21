@@ -670,15 +670,15 @@ inside a struct cannot be exported. Make it a state field of its own.
 on its own state, like any other caller.
 
 ```puck
-export fn cast(own: &State, crew: asker in 0..4, size: u32) -> u32 {
+export fn cast(own: &State, rod: asker in 0..160, size: u32) -> u32 {
   let caught = min(size, own.fish)
   own.fish = own.fish - caught
   return caught
 }
 ```
 
-`crew` is the number of the asking world. That world cannot choose it and keeps it for
-good. Its range says how many worlds can ask. For a caller in the same world `asker` is
+`rod` is the number of the asker. The asking world cannot choose it and keeps it for
+good. Its range says how many askers there can be. For a caller in the same world `asker` is
 a plain `u32`. In the asking world, the input has the function as its type.
 
 ```puck
@@ -694,34 +694,51 @@ tick {
 - `net.answer` is `none` except in the one tick in which the answer arrives.
 - `net.waits` is true while a question has no answer. `net.question` keeps the last one.
 
+An array gives a question to each of many. All 40 can ask in one tick, and each is answered
+or waits on its own.
+
+```puck
+input rods: [Tide.cast; 40]                 // port rods from tide.cast
+tick {
+  for i in 0..40 {
+    if let caught = rods[i].answer { hold = sat(hold + caught) }
+    if rods[i].ask(size = 5) { casts = wrap(casts + 1) }
+  }
+}
+```
+
+Each place of the array is an asker with a number of its own, so the `asker` of `cast` counts
+places, not worlds. The compiler refuses a range that is too small for the worlds that it knows.
+
 What both worlds can count on:
 
 - A question is decided once, and its answer arrives once. At equal rates it arrives two
   ticks after the question. Do not count on the number of ticks: another world can be
   slower, or on another machine.
 - The deciding world takes every question that has arrived, one after another, before
-  its own modules tick. When several worlds ask in the same tick, a draw decides which
-  comes first.
+  its own modules tick. A draw decides the order anew in every tick, so nobody always comes
+  first.
 - Worlds that run together are saved together. After a crash both go on from one instant,
   so that neither keeps what the other has not given.
 - A question to a world that is stopped or absent waits until that world runs again. If
-  more worlds ask than the range of `asker` has numbers, the last ones wait too.
+  more ask than the range of `asker` has numbers, the last ones wait too.
 
 A function that can refuse says so in its result. For `take(...) -> Card?` the answer
 holds a `Card?`, which is `none` if the table keeps the card:
 `if let answer = table.answer { if let card = answer { ... } else { ... } }`.
 
-A world has one open question for each function. To try both sides in an
-[`example`](#documentation), take `let net = stack(Tide.cast)` and pass `net = &net`.
+One port of a world asks for a function. To try both sides in an
+[`example`](#documentation), take `let net = stack(Tide.cast)` and pass `net = &net`, or
+`let rods = stack([Tide.cast; 40])` and pass `rods = rods`.
 See [what crosses between worlds](input.md#5-ports).
 
 **Hand over.** A module asks a second world of its own kind by naming its own function:
-`input beyond: enter`. In the [meadow](../worlds/meadow/meadow.puck) a sheep that walks
-off one strip goes on in the next.
+`input beyond: [enter; room]`. In the [meadow](../worlds/meadow/meadow.puck) sheep that walk
+off one strip go on in the next, several in one tick.
 
 ```puck
-if let taken = beyond.answer { if taken { flock[leaving] = none } }
-if at_the_edge and beyond.ask(sheep = sheep) { leaving = i }
+if let taken = beyond[i].answer { if taken { flock[i] = none } }
+if at == width and not beyond[i].waits { beyond[i].ask(sheep = sheep) }
 ```
 
 Pass the thing as a parameter, let it stand still while `waits`, and drop it only when the

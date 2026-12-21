@@ -137,7 +137,7 @@ public sealed partial class Checker {
                     at = Kept(new Buffer(Room(input.Type)));
                     first.Add(new MemoryWrite(input.Type, at, value));
                 }
-            } else if (input.Type is Ty.Record { Asks: true }) {
+            } else if (input.Type.Asking is not null) {
                 at = Kept(new Buffer(Room(input.Type)));  // A question is written here, so no other input can share it.
             }
             first.Add(new MemoryWrite(Ty.Ptr, Past(env, 40 + 8 * i), at));
@@ -238,7 +238,7 @@ public sealed partial class Checker {
                 return place;
             }
             if (type is Ty.Array many) {
-                var view = new Ty.View(many.Element, false, (uint)many.Count);
+                var view = new Ty.View(many.Element, type.Asking is not null, (uint)many.Count);
                 return See(Fit(value, view)) is { } seen ? Held(After(seen.First, seen.At)) : UnknownValue;
             }
             return type.IsUnknown ? UnknownValue : Fit(value, type);

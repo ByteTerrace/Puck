@@ -163,8 +163,8 @@ envs(B)          = Σ over instance blocks of 40 + 8 × inputs                  
 inputs(B)        = rate(B) × max TickInput(B)
 max TickInput(B) = 8 + 1 + 32 + 2 + 34 × (ports + asks) + 2 + Σ seats (4 + command size)
                  + 2 + Σ ports (14 + record size)
-                 + 2 + Σ answers worlds × (46 + question size)
-                 + 2 + Σ asks (14 + answer size)
+                 + 4 + Σ answers askers × (60 + question size)
+                 + 2 + Σ asks places × (18 + answer size)
 ```
 
 `P_X` is the present payload size. A ticks until the switch. B reuses

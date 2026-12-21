@@ -45,7 +45,7 @@ public static class M2Replay {
             for (var i = 1; i <= moves + stays && inputs.Count < Ticks; i++) {
                 (x, y) = (fromX + ((toX - fromX) * Math.Min(i, moves) / moves), fromY + ((toY - fromY) * Math.Min(i, moves) / moves));
                 var bytes = new ByteWriter().U64((ulong)Fixed.FromSnorm16((short)x)).U64((ulong)Fixed.FromSnorm16((short)y)).U64(0).ToArray();
-                inputs.Add(new TickInput((ulong)inputs.Count + 1, null, Seq<Route>.Empty, x == 0 && y == 0 ? Seq<Command>.Empty : new[] { new Command(0, bytes) }, Seq<Sample>.Empty, Seq<Question>.Empty, Seq<Reply>.Empty));
+                inputs.Add(new TickInput((ulong)inputs.Count + 1, null, Seq<Route>.Empty, x == 0 && y == 0 ? Seq<Command>.Empty : new[] { new Command(0, bytes) }, Seq<Sample>.Empty, Seq<Joined>.Empty, Seq<Question>.Empty, Seq<Reply>.Empty));
             }
         }
         return new Recording(Slice.Of, inputs.ToArray());

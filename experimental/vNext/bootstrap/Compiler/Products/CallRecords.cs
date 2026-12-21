@@ -649,8 +649,8 @@ public static class CallRecords {
                 s.Run.Call("tick", [[s.Self], [s.Env]]);
             }
             // The node numbers a new question after the tick that asked it (spec/input.md §5). No other world answers here.
-            foreach (var a in plan.Asks) {
-                var record = memory.AsSpan((int)(a.Offset + Ask.RecordAt));
+            foreach (var (a, place) in plan.Asks.SelectMany(a => Enumerable.Range(0, (int)a.Places).Select(i => (a, i)))) {
+                var record = memory.AsSpan((int)(a.Offset + Ask.RecordAt + (place * a.Stride)));
                 if (record[(int)Ask.WaitsAt] != 0 && record[(int)Ask.AskedAt..(int)Ask.AnsweredAt].SequenceEqual(record[(int)Ask.AnsweredAt..(int)Ask.WaitsAt]))
                     BinaryPrimitives.WriteUInt64LittleEndian(record[(int)Ask.AskedAt..], t);
             }
