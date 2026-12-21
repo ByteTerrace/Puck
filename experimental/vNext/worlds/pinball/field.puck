@@ -1,0 +1,243 @@
+/// The tilted playfield. Coordinates increase right and down. Velocities are table units per tick.
+module Field
+import Cushions
+import Rotations
+import Springs
+import Vectors
+import Rates
+
+/// Radius of either ball.
+export const radius = 0.75
+/// Index of the first of two flippers, after the stationary rails.
+export const arms = 16
+/// Stationary rails in order of priority at a simultaneous impact. The first three are powered. The last closes the
+/// plunge lane.
+export const rails: [Cushions.Rail; arms] = [
+  Cushions.Rail(a = (-6, -9), b = (-6, -9), radius = 2),
+  Cushions.Rail(a = (6, -9), b = (6, -9), radius = 2),
+  Cushions.Rail(a = (0, -17), b = (0, -17), radius = 2.25),
+  Cushions.Rail(a = (-9, 2), b = (-9, 2), radius = 0.85),
+  Cushions.Rail(a = (9, 2), b = (9, 2), radius = 0.85),
+  Cushions.Rail(a = (-4.5, 6), b = (-4.5, 6), radius = 0.55),
+  Cushions.Rail(a = (4.5, 6), b = (4.5, 6), radius = 0.55),
+  Cushions.Rail(a = (-13, 26), b = (-13, -20), radius = 0.5),
+  Cushions.Rail(a = (-13, -20), b = (-7, -26), radius = 0.5),
+  Cushions.Rail(a = (-7, -26), b = (10, -26), radius = 0.5),
+  Cushions.Rail(a = (10, -26), b = (17, -19), radius = 0.5),
+  Cushions.Rail(a = (17, -19), b = (17, 26), radius = 0.5),
+  Cushions.Rail(a = (13, -16), b = (13, 26), radius = 0.5),
+  Cushions.Rail(a = (-13, 13), b = (-7.5, 18), radius = 0.625),
+  Cushions.Rail(a = (13, 13), b = (7.5, 18), radius = 0.625),
+  Cushions.Rail(a = (13, -16), b = (17, -16), radius = 0.5)
+]
+/// Scoop mouth. The centre of the ball must cross this circle.
+export const scoop: Cushions.Rail = Cushions.Rail(a = (0, -6), b = (0, -6), radius = 1.8)
+
+/// Spring and current collision geometry of a flipper.
+export struct Bat {
+  /// Normalized travel from the lower stop to the upper stop.
+  spring: Springs.Spring(1)
+  /// Centre segment and rubber.
+  rail: Cushions.Rail
+  /// Change of the free end over one tick.
+  swing: fixed64x2 in -12..=12
+}
+
+/// Returns a flipper at rest or one tick closer to the requested stop.
+export fn flip(before: Springs.Spring(1), right: bool, down: bool) -> Bat {
+  let s = Springs.follow(
+    s = before,
+    target = if down then 1 else 0,
+    speed = if down then 11 else 7,
+    bounce = 0,
+    eager = 0,
+    hz = 60,
+  )
+  let a: fixed64x2 = (if right then 7.5 else -7.5, 18)
+  let d = arm(place = s.place, right = right)
+  return Bat(
+    spring = s,
+    rail = Cushions.Rail(a = a, b = a + d, radius = 0.625),
+    swing = d - arm(place = before.place, right = right),
+  )
+}
+
+every(right: bool) {
+  let rest = flip(before = Springs.Spring(), right = right, down = false)
+  rest.swing == 0
+  rest.rail.b.y > 20
+  let start = flip(before = rest.spring, right = right, down = true)
+  start.swing.y < 0
+  start.rail.b - start.swing == rest.rail.b
+}
+
+fn arm(place: fixed64, right: bool) -> fixed64x2 in -6..=6 {
+  // 27 degrees below horizontal to 27 above it.
+  let turn = unit64(0.075 - 0.15 * clamp(place, 0, 1))
+  let q = Rotations.about(axis = (0, 0, 1), turns = turn) else { return (0, 0) }
+  let d = Rotations.turn(q = q, v = (5.5, 0, 0))
+  return clamp((if right then -d.x else d.x, d.y))
+}
+
+every(place: fixed64 in 0..=1) {
+  let l = arm(place = place, right = false)
+  let r = arm(place = place, right = true)
+  l.x == -r.x and l.y == r.y
+  abs(sum(l * l) - 30.25) < 0.0002
+}
+
+/// Motion and events for one ball. Impact bits last one tick.
+export struct Ball {
+  /// Centre in table units.
+  p: fixed64x2 in -32..=32 = (15, 22)
+  /// Velocity limited to four units per tick.
+  v: fixed64x2 in -4..=4 = (0, 0)
+  /// Fractional gravity carried between ticks.
+  fall: Rates.Rate
+  /// True until the ball clears the one-way gate.
+  serving: bool = true
+  /// Bits zero through two correspond to the three bumpers.
+  hits: u32 = 0
+  /// True on passage through the scoop.
+  sunk: bool = false
+  /// True after an upward stroke hits the ball.
+  struck: bool = false
+  /// Number of slices that exhausted their collision budget this tick.
+  spent: u32 = 0
+}
+
+fn limit(v: fixed64x2) -> fixed64x2 in -4..=4 {
+  if sum(v * v) <= 16 { return clamp(v) }
+  let n = Vectors.unit(v = v) else { return (0, 0) }
+  return clamp(n * 4)
+}
+
+every(v: fixed64x2 in -24..=24) {
+  let w = limit(v = v)
+  sum(v * v) > 16 or v == w
+  abs(sum(w * w) - min(sum(v * v), 16)) < 0.0001
+}
+
+// Resolve the relative normal speed at the point struck, from zero at the hinge to full speed at the tip.
+fn impact(ball: Ball, rail: Cushions.Rail, id: u32, swing: fixed64x2 in -12..=12) -> Ball {
+  var b = ball
+  let gap = Cushions.offset(rail = rail, at = b.p)
+  let n = Vectors.unit(v = gap) else { return b }
+  let d = rail.b - rail.a
+  let square = sum(d * d)
+  let along = if square > 0 then clamp(sum((b.p - rail.a) * d) / square, 0, 1) else 0
+  let surface = swing * along
+  let relative = b.v - surface
+  let out = Cushions.bounce(v = relative, normal = gap, restitution = if id >= arms then 0.62 else 0.82)
+  var v = out + surface
+  if sum(relative * n) < 0 {
+    if id < 3 {
+      b.hits = b.hits | (1u32 << id)
+      v += n * 1.25
+    }
+    if surface.y < -0.1 { b.struck = true }
+  }
+  // Settle small impacts into sliding contact instead of bouncing under gravity forever.
+  if swing == 0 and id >= 3 and abs(sum(n * v)) < 0.06 { v = v - n * sum(n * v) }
+  b.v = limit(v = v)
+  // Four raw steps clear the sweep's rounding slack, plus its contact tolerance.
+  let push = radius + rail.radius + 0.0002 - Vectors.magnitude(v = gap)
+  if push > 0 { b.p = clamp(b.p + n * push) }
+  return b
+}
+
+example {
+  let b = impact(ball = Ball(p = (0, -24.75), v = (0, -4)), rail = rails[9], id = 9, swing = (0, 0))
+  b.v.y > 3 and b.v.y < 4
+  b.p.y > -24.75
+  let kick = impact(ball = Ball(p = (6, -6.25), v = (0, -1)), rail = rails[1], id = 1, swing = (0, 0))
+  kick.v.y > 2 and kick.hits == 2
+}
+
+// Move one bat to its next pose before sweeping against it. A tip travels at most
+// 2 * 5.5 * sin(27 degrees) / 8 < 0.625 along its chord, less than the ball radius.
+// Even a stationary ball cannot switch sides. Push it out along the new closest normal.
+fn pose(bat: Bat, remaining: fixed64 in 0..=1) -> Cushions.Rail {
+  var r = bat.rail
+  r.b = clamp(r.b - bat.swing * remaining)
+  return r
+}
+
+fn slice(ball: Ball, left: Bat, right: Bat, remaining: fixed64 in 0..=1, dt: fixed64 in 0..=1) -> Ball {
+  var b = ball
+  let l = pose(bat = left, remaining = remaining)
+  let r = pose(bat = right, remaining = remaining)
+  var time: fixed64 in 0..=1 = dt
+  for _ in 0..5 {
+    let by = b.v * time
+    var first: unit64 = 1
+    var target = scoop
+    var which: u32 = arms + 2
+    var swing: fixed64x2 in -12..=12 = fixed64x2(0)
+    for i in 0..arms + 2 {
+      if i == arms - 1 and b.serving { continue }
+      var rail = l
+      if i < arms { rail = rails[i] } else if i > arms { rail = r }
+      let motion = if i == arms then left.swing else if i > arms then right.swing else fixed64x2(0)
+      var share = Cushions.travel(rail = rail, at = b.p, by = by, radius = radius)
+      if motion != 0 and b.p.y > 12 {
+        let g = Cushions.offset(rail = rail, at = b.p)
+        if sum(g * g) < (radius + rail.radius) * (radius + rail.radius) { share = 0 }
+      }
+      if share < first {
+        first = share
+        target = rail
+        which = i
+        swing = motion
+      }
+    }
+    if Cushions.travel(rail = scoop, at = b.p, by = by, radius = 0) < first {
+      b.sunk = true
+      return b
+    }
+    b.p = clamp(b.p + by * first)
+    if b.serving and b.p.y < -17.5 { b.serving = false }
+    if first == 1 { return b }
+    b = impact(ball = b, rail = target, id = which, swing = swing)
+    time = time - time * clamp(first, 0, 1)
+  }
+  // Keep the last safe position even at a seam with several simultaneous contacts.
+  b.spent = sat(b.spent + 1)
+  return b
+}
+
+/// Advances a live ball by one tick, stopping at a scoop or drain for the caller to handle.
+export fn roll(ball: Ball, left: Bat, right: Bat) -> Ball {
+  var b = ball
+  b.hits = 0
+  b.struck = false
+  b.sunk = false
+  b.spent = 0
+  b.fall = Rates.step(rate = b.fall, per_second = 1.8, hz = 60)
+  b.v = limit(v = b.v * 0.997 + (0, b.fall.step))
+  // No moving rubber is within four units above this line.
+  if b.p.y < 10 or (left.swing == 0 and right.swing == 0) {
+    return slice(ball = b, left = left, right = right, remaining = 0, dt = 1)
+  }
+  for i in 0..8 {
+    b = slice(ball = b, left = left, right = right, remaining = (7 - i) * 0.125, dt = 0.125)
+    if b.sunk { break }
+  }
+  return b
+}
+
+every(x: fixed64 in -11.75..=11.75, y: fixed64 in -19..=12, v: fixed64x2 in -4..=4, down: bool) {
+  let l = flip(before = Springs.Spring(), right = false, down = down)
+  let r = flip(before = Springs.Spring(), right = true, down = down)
+  let b = roll(ball = Ball(p = (x, y), v = v, serving = false), left = l, right = r)
+  b.p.x >= -11.751 and b.p.x <= 11.751 and b.p.y >= -24.751
+}
+
+example {
+  let l = flip(before = Springs.Spring(), right = false, down = false)
+  let r = flip(before = Springs.Spring(), right = true, down = false)
+  let wall = roll(ball = Ball(p = (10, -2), v = (4, 0), serving = false), left = l, right = r)
+  wall.v.x < 0 and wall.p.x < 11.75
+  let bat = roll(ball = Ball(p = (-5, 16), v = (0, 4), serving = false), left = l, right = r)
+  bat.v.y < 0 and bat.p.y < 18
+}
