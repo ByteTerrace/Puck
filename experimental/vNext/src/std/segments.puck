@@ -477,7 +477,7 @@ fn lane_after(
   let low = Wholes.floor_divide(a = min(early, late), b = under)
   let high = Wholes.floor_divide(a = max(early, late) + under - 1, b = under)
   let ends_low = i128(min(from, from + by))
-  let ends_high = i128(max(from, from + by))
+  let ends_high = max(from, from + by)
   return lane_near(
     c = c,
     from = from,

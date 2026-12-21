@@ -19,7 +19,7 @@ example {
 
 /// Returns the 2D grid cell decoded from Morton `key`.
 export fn cell2(key: u64) -> i32x2 {
-  return (wrap(i32(Bits.gather2(x = key) ^ sign)), wrap(i32(Bits.gather2(x = key >> 1) ^ sign)))
+  return (wrap(Bits.gather2(x = key) ^ sign), wrap(Bits.gather2(x = key >> 1) ^ sign))
 }
 
 every(cell: i32x2) {
@@ -35,7 +35,7 @@ example {
 // Three 21-bit axes fill 63 bits: coordinates lie in -2^20..2^20, leaving bit 63 clear.
 const bits: u32 = 21
 const side: i32 = 1 << (bits - 1)
-const last: u64 = (1 << u64(3 * bits)) - 1
+const last: u64 = (1 << (3 * bits)) - 1
 
 /// Returns the 63-bit 3D Morton key for grid `cell`, with each coordinate in `-1048576..1048576` (`-2^20..2^20`).
 export fn key3(cell: i32x3 in -side..side) -> u64 in 0..=last {
@@ -67,7 +67,7 @@ example {
   c.x == -20 and c.y == 6 and c.z == 1048575
 }
 
-fn apart(a: fixed64, b: fixed64) -> u64 { return wrap(u64(raw(a) ^ raw(b))) }
+fn apart(a: fixed64, b: fixed64) -> u64 { return wrap(raw(a) ^ raw(b)) }
 
 /// Returns `true` if 2D point `a` precedes `b` in Z-order, comparing full `fixed64` positions directly without encoding
 /// keys.
