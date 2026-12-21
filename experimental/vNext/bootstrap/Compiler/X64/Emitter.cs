@@ -718,7 +718,7 @@ public sealed partial class Emitter {
         // Copies, calls, returns and parameters stage through what the allocator left free (Allocator.Result.Free), the forms below through
         // their temps (Fresh); the rest still use Scratch.
         return o.Code is Code.Label or Code.Jump or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call or Code.Carry or Code.MultiplyWide
-            or Code.Accumulate or Code.Load or Code.Store or Code.Update or Code.Address || Plain(o) || Compares(o) || Counted(o) || Summed(o) || Narrowed(o) ? d : d with { Clobbered = d.Clobbered | Scratch };
+            or Code.Accumulate or Code.Load or Code.Store or Code.Update or Code.Address || Plain(o) || Compares(o) || Counted(o) || Summed(o) || Narrowed(o) || Chosen(o) ? d : d with { Clobbered = d.Clobbered | Scratch };
     }
 
     /// <summary>Integer comparisons and branches on them that <see cref="Compared"/> emits with temps (<see cref="Comparison"/>).</summary>
@@ -865,6 +865,20 @@ public sealed partial class Emitter {
             : new(Temps: Staged(high) ? 2 : 1, Outputs: 1UL);
     }
 
+    /// <summary>A select of integers by a comparison of integers of one word, which <see cref="Select"/> writes with temps (<see cref="Choosing"/>).</summary>
+    static bool Chosen(Operation o) => o.Code == Code.Select && o.Kind != Kind.Float32 && o.Compares != Kind.Float32 && !Selector.Wide(o.Compares);
+
+    /// <summary>
+    /// What a select takes: what its comparison does, its result in a register, and a temp for a choice that is no value, which the cmov reads
+    /// in a register where the other choice shares the result's. That is one of the comparison's temps, done by then (<see cref="Again"/>).
+    /// A spilled first choice is read in its slot where the tier folds (<see cref="Operation.Folds"/>), else loaded first.
+    /// </summary>
+    static Demand Choosing(Operation o) {
+        var d = Comparison(o);
+        var (then, otherwise) = (o.Uses[2], o.Uses[3]);
+        return d with { Temps = Math.Max(d.Temps, then.IsRegister && otherwise.IsRegister ? 0 : 1), Inputs = d.Inputs | (then.IsRegister && !o.Folds ? 4UL : 0), Outputs = 1UL };
+    }
+
     static bool Staged(Operand u) => u.IsConstant ? !Small(u.Constant) : !u.IsRegister && !u.IsMemory;
 
     /// <summary>The integer unary operations <see cref="Unary"/> emits with temps (<see cref="Unaried"/>).</summary>
@@ -948,6 +962,9 @@ public sealed partial class Emitter {
         }
         if (Narrowed(o)) {
             return Narrowing(o);
+        }
+        if (Chosen(o)) {
+            return Choosing(o);
         }
         switch (o.Code) {
             case Code.Load or Code.Address: return new(Temps: AddressTemps(o), Inputs: Addressed(o), Outputs: 1UL);
@@ -1083,6 +1100,8 @@ public sealed partial class Emitter {
         }
         return vector ? (int)VectorTemp(k) : (int)Temp(k);
     }
+    /// <summary>The first scratch register the operation asked for already, whose work is done, to ask for again; or <paramref name="r"/> if none.</summary>
+    Gpr Again(Gpr r) => freshened.TryGetValue(doing, out var asked) && asked.Exists(x => !x.Vector) ? (Gpr)asked.First(x => !x.Vector).Register : r;
     /// <summary>Which scratch registers each operation asked <see cref="Fresh(int, bool)"/> for, in order.</summary>
     readonly Dictionary<int, List<(int Register, bool Vector)>> freshened = [];
 
@@ -2538,24 +2557,8 @@ public sealed partial class Emitter {
     /// <summary>Last emitted <see cref="Code.Select"/> and its condition code, allowing adjacent selects to reuse flags.</summary>
     (Operation By, Cc Flags)? stands;
 
-    /// <summary>
-    /// Rewrites unsigned <c>&gt;</c>/<c>&lt;=</c> selects to single-flag CF tests (<c>cmovb</c>/<c>cmovae</c>),
-    /// avoiding 2-cycle compound-flag <c>cmova</c>/<c>cmovbe</c> on Zen 2 (single-flag takes 1 cycle).
-    /// </summary>
-    static Operation ByCarry(Operation o) {
-        if (o.Cmp is not (Cmp.Gt or Cmp.Le) || o.Tests || o.Compares == Kind.Float32 || Selector.Wide(o.Compares) || Selector.Signed(o.Compares) || o.Uses[0].IsMemory) {
-            return o;
-        }
-        var (x, y) = (o.Uses[0], o.Uses[1]);
-        if (!y.IsConstant) {
-            return o.With([y, x, .. o.Uses[2..]], cmp: o.Cmp == Cmp.Gt ? Cmp.Lt : Cmp.Ge);
-        }
-        return y.Constant == ulong.MaxValue >> 64 - 8 * o.Compares.Size ? o : o.With([x, Operand.Const(y.Constant + 1), .. o.Uses[2..]], cmp: o.Cmp == Cmp.Gt ? Cmp.Ge : Cmp.Lt);
-    }
-
     /// <summary>Emits a flag-driven conditional move (<c>cmov</c>); staging moves preserve flags for reuse across adjacent selects.</summary>
     void Select(Operation o) {
-        now = o = ByCarry(o);
         var at = Selector.Wide(o.Compares) ? 4 : 2;  // Skip compared operands; memory-base operands follow the pair.
         var (then, otherwise) = (o.Uses[at], o.Uses[at + 1]);
         // Reuse flags from an immediately preceding select with the same comparison.
@@ -2568,14 +2571,15 @@ public sealed partial class Emitter {
             return;
         }
         var d = Target(o.Defines[0], Rax);
-        if (In(then, d)) {
+        // The cmov takes a value and not a constant: the constant goes into the result first, unless the value lives there.
+        if (In(then, d) || !then.IsRegister && otherwise.IsRegister && !In(otherwise, d)) {
             (then, otherwise, c) = (otherwise, then, Not(c));
         }
         Into(d, otherwise);
         if (then.IsRegister && !Held(then)) {
             a.Select(c, d, Slot(HomeOf(then).Number));
         } else {
-            a.Select(c, d, Read(then, R10));
+            a.Select(c, d, Read(then, Again(R10)));
         }
         Write(o.Defines[0], d);
     }
