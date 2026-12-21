@@ -30,7 +30,7 @@ static class WidthLaws {
             };
         }
 
-        /// <summary>Returns one function on one line, its parameters' ends and their type.</summary>
+        /// <summary>Returns a single-line function definition, parameter endpoints, and type.</summary>
         public (string Text, Kind Type, (BigInteger Low, BigInteger High)[] Ends) Function(int n) {
             var kind = One(Kind.I32, Kind.I32, Kind.I64, Kind.I16, Kind.U32, Kind.I8);
             type = kind.Name;
@@ -47,9 +47,9 @@ static class WidthLaws {
     }
 
     /// <summary>
-    /// Where a widened exact result meets its type (spec/lang.md §4, "Exact width"): `min`, `max`, `clamp`, `abs` and `if` carry it, on single
-    /// numbers and over lanes alike, and a function's argument is a place that needs its type. So a built-in and the same `if` are accepted
-    /// alike and give one value, and where a generic function that does the same is accepted, the built-in is too, with that value.
+    /// Checks exact-width propagation through <c>min</c>, <c>max</c>, <c>clamp</c>, <c>abs</c>, and <c>if</c> on scalars
+    /// and vectors (spec/lang.md §4, "Exact width"). Built-ins must agree with equivalent <c>if</c> expressions, and
+    /// generic calls (whose arguments must fit their parameter type) must never accept where the built-in is rejected.
     /// </summary>
     public static void Meets(Random rng, int seed, int modules) {
         var (alike, narrowed, ran) = (0, 0, 0);
@@ -118,8 +118,8 @@ static class WidthLaws {
                 }
             }
         }
-        Assert.True(modules < 10 || alike > modules * Functions / 8 && narrowed > modules, $"seed {seed}: {alike} accepted alike, {narrowed} narrowed by a function: too few to judge");
-        Console.WriteLine($"front/formulas: {alike} built-ins and the same `if` accepted alike over single numbers and lanes, {ran} values equal; a function's argument narrowed {narrowed} of them");
+        Assert.True(modules < 10 || alike > modules * Functions / 8 && narrowed > modules, $"seed {seed}: {alike} accepted alike, {narrowed} narrowed by calls; too few to verify");
+        Console.WriteLine($"front/formulas: {alike} built-ins matched equivalent `if` expressions across scalars and vectors ({ran} equal results); calls narrowed {narrowed}");
     }
 
     static BigInteger Any(Random rng, (BigInteger Low, BigInteger High) e, int run) => run switch {

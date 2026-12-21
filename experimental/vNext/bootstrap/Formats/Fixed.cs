@@ -227,7 +227,7 @@ public static class Int {
     public static BigInteger MinOf(Kind t) => Of(t).Min;
     public static BigInteger MaxOf(Kind t) => Of(t).Max;
     static (BigInteger Min, BigInteger Max) Of(Kind t) => Ends[(int)t] ?? throw new ArgumentOutOfRangeException(nameof(t), t, "names no kind");
-    /// <summary>The ends of each kind by its number; a number that names no kind has none.</summary>
+    /// <summary>Inclusive minimum and maximum values indexed by <see cref="Kind"/>; undefined enum values hold <see langword="null"/>.</summary>
     static readonly (BigInteger Min, BigInteger Max)?[] Ends = [.. Enumerable.Range(0, Enum.GetValues<Kind>().Max(k => (int)k) + 1).Select(k => (Kind)k).Select(t =>
         !Enum.IsDefined(t) ? ((BigInteger, BigInteger)?)null
         : Signed(t) ? (-((BigInteger)1 << (Width(t) - 1)), ((BigInteger)1 << (Width(t) - 1)) - 1) : (0, ((BigInteger)1 << Width(t)) - 1))];
@@ -299,7 +299,7 @@ public static class Int {
             throw Fixed.ByZero(op);
         }
         if (Signed(t) && a == MinOf(t) && b == -1) {
-            throw new Refusal("FIX07", $"Signed division {t.Name} MIN / -1 overflows. Prove the divisor is not -1 or the dividend is not MIN.");
+            throw new Refusal("FIX07", $"Signed division `{t.Name}` `MIN / -1` overflows. Prove the divisor is not `-1` or the dividend is not `MIN`.");
         }
     }
 
@@ -409,7 +409,7 @@ public static class Int {
     }
 }
 
-/// <summary>Implements PCG32-XSH-RR (O'Neill, 2014), the generator that tools use to draw trial and `usual` cases. Simulation draws use <see cref="Philox"/>.</summary>
+/// <summary>Implements PCG32-XSH-RR (O'Neill, 2014), used by tools to generate trial and <c>usual</c> cases. Simulation draws use <see cref="Philox"/>.</summary>
 public struct Pcg32(ulong state, ulong inc) {
     public const ulong Multiplier = 6364136223846793005UL;
     public ulong State = state;

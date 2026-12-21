@@ -77,22 +77,22 @@ public sealed record Const(Value Result, Seq<UInt128> Lanes) : Instr {
 
 public enum Arith { Add, Sub, Mul, Div, Rem, Min, Max, And, Or, Xor, Shl, Shr, Rotl, Rotr }
 /// <summary>
-/// States what becomes of an integer result that does not fit. <c>Proved</c> claims that the exact result fits, so nothing is lost. A left
-/// shift that may lose bits or the sign says <c>Wrap</c>. The interpreter refuses a claim that does not hold.
+/// States how an integer result that overflows is handled. <c>Proved</c> asserts the exact result fits without loss.
+/// Left shifts that may lose bits or the sign use <c>Wrap</c>. The interpreter rejects a claim that does not hold.
 /// </summary>
 public enum Mode { Proved, Wrap, Sat }
 
 /// <summary>Performs a binary arithmetic or bitwise operation. Integer add, subtract, multiply and left shift carry an overflow mode. Scalar operands broadcast when paired with a vector.</summary>
 public sealed record Binary(Value Result, Arith Op, Mode Mode, Value A, Value B) : Instr {
-    /// <summary>For a whole-number division or remainder: the bits of its quotient on average, from the cases of a `usual` block; null where nothing says. Only the estimate reads it.</summary>
+    /// <summary>Gets the mean quotient bit width from <c>usual</c> cases for integer division or remainder, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
     public int? Bits { get; init; }
-    /// <summary>For a `bool` result: the share of runs in which it held, from the cases of a `usual` block; null where nothing says. Only the estimate reads it.</summary>
+    /// <summary>Gets the fraction of <c>usual</c> cases in which a <c>bool</c> result held, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
     public double? Holds { get; init; }
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
 }
 
-/// <summary>Multiplies matching u64 or i64 operands into u128 or i128 respectively. Carry-less multiplication uses u64 inputs and returns u128.</summary>
+/// <summary>Multiplies matching <c>u64</c> or <c>i64</c> operands into <c>u128</c> or <c>i128</c> respectively. Carry-less multiplication uses <c>u64</c> inputs and returns <c>u128</c>.</summary>
 public sealed record MultiplyWide(Value Result, Value A, Value B, bool Carryless = false) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
@@ -142,15 +142,15 @@ public enum Cmp { Eq, Ne, Lt, Le, Gt, Ge }
 
 public static class Cmps {
     extension(Cmp c) {
-        /// <summary>The comparison that holds of the operands swapped: <c>a &lt; b</c> is <c>b &gt; a</c>.</summary>
+        /// <summary>Gets the comparison that holds with swapped operands (<c>a &lt; b</c> becomes <c>b &gt; a</c>).</summary>
         public Cmp Mirrored => c switch { Cmp.Eq => Cmp.Eq, Cmp.Ne => Cmp.Ne, Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le };
-        /// <summary>The comparison that holds exactly when this one fails, of ordered operands: <c>a &lt; b</c> fails as <c>a &gt;= b</c>.</summary>
+        /// <summary>Gets the negation of this comparison for ordered operands (<c>a &lt; b</c> becomes <c>a &gt;= b</c>).</summary>
         public Cmp Inverse => c switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, Cmp.Ge => Cmp.Lt };
     }
 }
 
 public sealed record Compare(Value Result, Cmp Op, Value A, Value B) : Instr {
-    /// <summary>The share of runs in which it held, from the cases of a `usual` block; null where nothing says. Only the estimate reads it.</summary>
+    /// <summary>Gets the fraction of <c>usual</c> cases in which the comparison held, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
     public double? Holds { get; init; }
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [A, B];
@@ -287,7 +287,7 @@ public enum Answers {
 /// <summary>Branches on <see cref="Cond"/>; <see cref="Results"/> receive the values yielded by the executed region.</summary>
 public sealed record If(Seq<Value> Results, Value Cond, Region Then, Region? Else) : Instr {
     public Answers Answers { get; init; }
-    /// <summary>The share of runs in which the condition held, taken from the cases of a `usual` block; null where nothing says. Only the estimate reads it.</summary>
+    /// <summary>Gets the fraction of <c>usual</c> cases in which the condition held, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
     public double? Holds { get; init; }
     public override IEnumerable<Value> Defines => Results;
     public override IEnumerable<Value> Uses => [Cond];
@@ -304,10 +304,10 @@ public sealed record Fault(Value At) : Instr {
 /// </summary>
 /// <remarks>
 /// Region parameters start with the optional <c>u32</c> iteration index (when <see cref="Index"/> is set) followed by carried values.
-/// <see cref="Results"/> receive the carried values from the final <see cref="Next"/>. For a finite limit, Ends promises the while condition is false by the last iteration.
+/// <see cref="Results"/> receive the carried values from the final <see cref="Next"/>. For a finite limit, <see cref="Ends"/> promises the <c>while</c> condition is false by the last iteration.
 /// </remarks>
 public sealed record Loop(Seq<Value> Results, bool Index, long Bound, Seq<Value> Inits, Region Body, bool Ends = false) : Instr {
-    /// <summary>Turns that the cases of a `usual` block took on average; null where nothing says. Only the estimate reads it.</summary>
+    /// <summary>Gets the mean iteration count from <c>usual</c> cases, or <see langword="null"/> if unmeasured. Used only by timing estimates.</summary>
     public double? Usual { get; init; }
     public override IEnumerable<Value> Defines => Results;
     public override IEnumerable<Value> Uses => Inits;
@@ -382,7 +382,7 @@ public sealed record Function(
 public sealed record Table(string Name, PType Element, Seq<UInt128> Values);
 
 /// <summary>
-/// Declares an external function imported by this module (either another module's export named by Library and Symbol or an OS library symbol in an executable).
+/// Declares an external function imported by this module (either another module's export named by <see cref="Library"/> and <see cref="Symbol"/>, or an OS library symbol in an executable).
 /// </summary>
 public sealed record External(string Name, Convention Convention, string Library, string Symbol, string? Version, Seq<PType> Params, Seq<PType> Results, bool Variadic, Effect Effect);
 

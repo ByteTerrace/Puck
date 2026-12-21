@@ -1,10 +1,10 @@
 /// Manages the local content-addressed store (`spec/channel.md` §4, `spec/abi.md` §5). Published artifacts live under
-/// objects/, and local saves and recordings under saves/ (never fetched from the network), each named by its lowercase
-/// hex SHA-256 content digest. Files are written and flushed under tmp/ before renaming into place so readers never
-/// observe partial bytes.
+/// objects/, and local saves and recordings live under saves/ (never fetched from the network), each named by its
+/// lowercase hex SHA-256 content digest. Writers write and flush files under tmp/ before renaming them into place so
+/// readers never observe partial bytes.
 ///
 /// Paths use UTF-8 with `/` separators; store roots are limited to 512 bytes (checked by the launcher and selector).
-/// Raw module because paths are passed to OS calls and loaded files reside in OS-reserved pages.
+/// This module is `raw` because it passes paths to OS calls and loads files into OS-reserved pages.
 raw module Cas
 import Os
 import Bytes
@@ -20,7 +20,7 @@ export enum Result {
   absent
   wrong            /// bytes did not hash to the expected digest or exceeded the size limit
   refused
-  cut              /// a read failed or returned fewer bytes than the file size
+  cut              /// a non-contention read error occurred or EOF arrived before the file size
 }
 
 /// Outcome of storing machine-local bytes with `put_own`.
@@ -34,8 +34,8 @@ export enum Own {
 export enum Taken {
   taken
   busy             /// another process holds the world lock
-  unasked          /// the lock call failed with a non-contention error
-  full             /// the lock failed and the deferred-world list (127 entries) is full
+  unasked          /// creating worlds/ or locking failed with a non-contention error
+  full             /// the lock failed and the deferred-world list (127 entries) could not be reserved or is full
 }
 
 /// Handle for a temporary file being written under tmp/.
@@ -194,12 +194,13 @@ fn join(root: ptr) -> bool {
   return true
 }
 
-// Worlds whose initial lock failed with a non-contention error. Filled at startup, then read/updated by the saver.
+// Worlds whose lock failed with a non-contention error; take_world appends and can_save removes them once locked.
 struct Unlocked { count: u32 worlds: [[u8; 32]; 127] }
 cell unlocked
 
-/// Acquires an OS file lock for world `id` under `root`, retrying contention until `until`. The OS releases the lock
-/// automatically when this process exits.
+/// Acquires an OS file lock for world `id` under `root`, retrying contention until `until`. Keeps the handle open so
+/// the OS releases the lock on exit. Records `id` for `can_save` on `Taken.unasked`, or returns `Taken.full` if the
+/// list cannot be reserved or is full.
 export fn take_world(root: ptr, id: [u8; 32], until: u64) -> Taken {
   let result = lock_world(root = root, id = id, until = until)
   if result != .unasked { return result }
@@ -213,8 +214,8 @@ export fn take_world(root: ptr, id: [u8; 32], until: u64) -> Taken {
   return .unasked
 }
 
-/// Returns `true` if this process holds the lock for world `id`, retrying if it was previously deferred. Sole ownership
-/// is required before saving so unreferenced save files can be deleted safely later.
+/// Returns `true` if `id` is not deferred or retrying its lock succeeds now. Sole ownership is required before saving
+/// so unreferenced save files can be deleted safely later.
 export fn can_save(root: ptr, id: [u8; 32]) -> bool {
   if load(ptr, address(unlocked)) == null { return true }
   let list = &Unlocked(load(ptr, address(unlocked)))
@@ -247,7 +248,8 @@ export fn take_trial(root: ptr) -> u64 {
   return Os.lock_file(path = path_of(root = root, after = "/trial", name = "", out = stack([u8; 1024])))
 }
 
-/// Opens `path` for reading, retrying transient sharing violations until `waits_until`. Returns `0` on failure.
+/// Opens `path` for reading, retrying transient sharing violations for up to 500 ms (`waits_until`). Returns `0` on
+/// failure.
 export fn open_file(path: ptr) -> u64 {
   let until = waits_until()
   var file = Os.open_read(path = path)
@@ -255,8 +257,8 @@ export fn open_file(path: ptr) -> u64 {
   return file
 }
 
-/// Opens `path` for in-place writing (creating it if absent), retrying contention until `waits_until`. Returns `0` on
-/// failure.
+/// Opens `path` for in-place writing (creating it if absent), retrying contention for up to 500 ms (`waits_until`).
+/// Returns `0` on failure.
 export fn open_over(path: ptr) -> u64 {
   let until = waits_until()
   var file = Os.open_over(path = path)
@@ -264,8 +266,8 @@ export fn open_over(path: ptr) -> u64 {
   return file
 }
 
-/// Returns `true` if a file for `name` exists in `folder`. Does not verify its content digest; use `open_object` for
-/// that.
+/// Returns `true` if a file for `name` exists in `folder` and can be opened for reading. Does not verify its content
+/// digest; use `open_object` for that.
 export fn has(root: ptr, folder: Folder, name: [u8; 32]) -> bool {
   let file = open_file(path = object_path(root = root, folder = folder, name = name, out = stack([u8; 1024])))
   if file == 0 { return false }
@@ -360,6 +362,7 @@ export fn may_follow(root: ptr, name: [u8; 32]) -> bool {
 export fn drop(view: ptr) { Os.release(at = view) }
 
 /// Opens a new temporary file under tmp/ using a zero-initialized `w`. Complete with `finish` or cancel with `abandon`.
+/// Returns `false` after recording any error.
 export fn begin(root: ptr, w: &Writer) -> bool {
   if not ensure(root = root) { return false }
   let random = stack([u8; 16])
@@ -377,8 +380,8 @@ export fn part(w: &Writer, bytes: [u8]) -> bool {
   return Os.write(file = w.file, bytes = bytes) or note(what = "write", path = address(w.path))
 }
 
-/// Flushes `w`, verifies its SHA-256 matches `name`, and installs it into objects/. Removes the temporary file on hash
-/// mismatch or failure.
+/// Flushes and closes `w`, verifies its SHA-256 matches `name`, and installs it into objects/. Removes the temporary
+/// file and returns `Result.wrong` on mismatch or `Result.refused` on I/O failure.
 export fn finish(w: &Writer, root: ptr, name: [u8; 32]) -> Result {
   let digest = stack([u8; 32])
   Sha256.finish(h = &w.hash, out = digest)
@@ -395,7 +398,6 @@ fn flushed(w: &Writer) -> bool {
   return durable
 }
 
-// Renames a flushed temporary file onto path, retrying contention until waits_until.
 fn publish(temporary: ptr, path: ptr) -> bool {
   let until = waits_until()
   var renamed = Os.rename(from = temporary, to = path)
@@ -406,15 +408,14 @@ fn publish(temporary: ptr, path: ptr) -> bool {
 fn install(w: &Writer, root: ptr, folder: Folder, name: [u8; 32]) -> Result {
   let temporary = address(w.path)
   let path = object_path(root = root, folder = folder, name = name, out = stack([u8; 1024]))
-  // Verify existing content instead of trusting the filename: new bytes can have the digest of a file that is damaged.
-  // A whole duplicate stays, and a damaged file is replaced.
+  // Verify existing content instead of trusting the filename: new bytes can match the digest of a damaged file.
+  // Keep a valid duplicate and replace a damaged file.
   let there = stack(Texts.Cursor)
   let existing = open_object(root = root, folder = folder, name = name, to = &there)
   if existing == .good {
     drop(view = address(there.rest))
     let _ = Os.remove(path = temporary)
   } else {
-    // A failed post-rename fsync leaves durability indeterminate even if the file reads back cleanly.
     if existing == .refused or not publish(temporary = temporary, path = path) {
       let _ = Os.remove(path = temporary)
       return .refused
@@ -422,6 +423,7 @@ fn install(w: &Writer, root: ptr, folder: Folder, name: [u8; 32]) -> Result {
     w.made = existing == .absent
   }
   // Sync directories even for verified duplicates in case a previous writer crashed before directory fsync.
+  // A failed post-rename fsync leaves durability indeterminate even if the file reads back cleanly.
   return if sync_move(root = root, path = path) then .good else .refused
 }
 

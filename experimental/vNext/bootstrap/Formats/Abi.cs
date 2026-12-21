@@ -100,7 +100,7 @@ public sealed record Signature(Convention Convention, Seq<Kind> Args, Kind? Resu
 }
 
 /// <summary>Maps calling-convention arguments, results, and gate classes to ABI locations.</summary>
-/// <remarks>The only table of the Puck ABI: the back end, signature hashes and <c>spec/vectors/abi</c> all read it.</remarks>
+/// <remarks>Single table defining the Puck ABI; the back end, signature hashes, and <c>spec/vectors/abi</c> all read it.</remarks>
 public static class Abi {
     static readonly string[] PuckInts = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
     static readonly string[] PuckResults = ["rax", "rdx", "rcx", "rsi", "rdi", "r8", "r9"];
@@ -201,7 +201,7 @@ public static class HostTable {
     /// <summary>Validates that <paramref name="got"/> matches <see cref="InterfaceHash"/> before calling any entry, throwing <c>ABI01</c> otherwise.</summary>
     public static void Check(Digest got) {
         if (got != InterfaceHash) {
-            throw new Refusal("ABI01", $"HostTable digest mismatch: found {got}, expected {InterfaceHash}. Restart using a stub and node from the same release.");
+            throw new Refusal("ABI01", $"HostTable digest mismatch: found `{got}`, expected `{InterfaceHash}`. Restart using a stub and node from the same release.");
         }
     }
 }

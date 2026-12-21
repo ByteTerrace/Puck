@@ -13,20 +13,20 @@ namespace Puck.Compiler;
 /// </summary>
 /// <remarks>
 /// A window is four accesses of one kind (<c>u32</c> or <c>u64</c>, <c>s</c> bytes) through one address at offsets <c>o</c>, <c>o + s</c>,
-/// <c>o + 2s</c> and <c>o + 3s</c>, in one run of expressions and accesses of one direction, with no access between its first and last lane but
-/// lanes of other windows. A read window stands where its first load stood and reads the bytes its loads read; a lane may be read twice, and
-/// every vector built from its lanes must be one shuffle of at most two windows' lanes. A write window stands where its last store stood and
-/// writes the bytes its stores wrote, one store a lane, when one shuffle makes the vector of its lanes and every store between writes other
-/// bytes through the same address. In node code a window reads or writes its four lanes in one access, in no order among themselves
-/// (spec/pir.md §3.4).
+/// <c>o + 2s</c>, and <c>o + 3s</c> in one run of expressions and accesses of one direction, with no intervening access except
+/// lanes of other windows. A read window replaces its first load and reads the same bytes; a lane may be read twice, and
+/// every vector built from its lanes must be one shuffle of at most two windows' lanes. A write window replaces its last store and
+/// writes the same bytes (one store per lane) when one shuffle forms its vector and every intervening store writes disjoint
+/// bytes through the same address. In node code a window reads or writes its four lanes in one access with unspecified lane order
+/// (<c>spec/pir.md</c> §3.4).
 /// </remarks>
 public static class Lanes {
     /// <summary>
-    /// Four lanes of memory as one vector: each access and the lane it reads or writes (a store a lane; a lane may be read twice), and the
-    /// access the window stands in place of (for reads the first, for writes the last).
+    /// Four lanes of memory grouped as one vector: each access and its lane (one store per lane; a lane may be read twice),
+    /// and the access replaced (first load for reads, last store for writes).
     /// </summary>
     sealed record Window(Value Vector, Value Address, int Offset, List<(Instr Access, int Lane)> Lanes, Instr At) {
-        /// <summary>The accesses of the window's direction between its first and last lane that are not its own.</summary>
+        /// <summary>Accesses of the same direction between the window's first and last lane that do not belong to it.</summary>
         public List<Instr> Between { get; init; } = [];
     }
 
@@ -131,7 +131,7 @@ public static class Lanes {
 
     static IEnumerable<Region> Regions(Region r) => r.Body.SelectMany(i => i.Regions.SelectMany(Regions)).Prepend(r);
 
-    /// <summary>Adds to <paramref name="windows"/> the windows of lanes in <paramref name="body"/>, a run of reads or of writes at a time.</summary>
+    /// <summary>Appends vector lane windows found in <paramref name="body"/> to <paramref name="windows"/>, scanning one run of loads or stores at a time.</summary>
     static void Find(IReadOnlyList<Instr> body, Func<Instr, bool> isLane, bool reading, List<Window> windows) {
         for (var start = 0; start < body.Count;) {
             // A run holds expressions and accesses of its own direction only.
@@ -166,7 +166,7 @@ public static class Lanes {
         }
     }
 
-    /// <summary>Whether every store between the first and last of <paramref name="lanes"/> other than they writes outside the window's bytes through the same address.</summary>
+    /// <summary>Returns whether every intervening store between the window's first and last lanes writes outside the window's bytes through the same address.</summary>
     static bool Apart(IReadOnlyList<Instr> body, int[] lanes, int offset, int bytes) {
         var address = Address(body[lanes[0]]).Name;
         for (var k = lanes.Min() + 1; k < lanes.Max(); k++) {

@@ -4,7 +4,7 @@ raw module Cpu
 /// Optional CPU extensions beyond the required baseline.
 export set Features: u64 {
   none = 0
-  sha = 1              /// x86 SHA extensions (`sha256_rnds2` and related instructions)
+  sha = 1              /// x86 SHA extensions (`SHA256RNDS2` and related instructions)
   avx512 = 2           /// AVX-512 stays unset until the OS register-state check covers it
 }
 
@@ -22,7 +22,7 @@ export fn features() -> Features {
   return load(Features, at + 8)
 }
 
-/// Returns the name of the first missing baseline CPU or OS AVX feature (NUL-terminated), or `null` if all are present.
+/// Returns the NUL-terminated name of the first missing baseline CPU or OS AVX feature, or `null` if all exist.
 export fn lacks() -> ptr {
   let basic = cpuid(leaf = 0, subleaf = 0).x
   let one = if basic >= 1 then cpuid(leaf = 1, subleaf = 0).z else 0

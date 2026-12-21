@@ -144,7 +144,7 @@ static class Direction {
         a.Arith(Alu.Add, Rax, 8);
         a.Arith(Alu.Cmp, Rax, 16);
         a.Jump(Cc.AboveEqual, sign);
-        // Within 2^-29 of a midpoint is one case in 2^28. Marked, so that the usual estimate takes the jump.
+        // Within 2^-29 of a midpoint occurs once in 2^28 cases; mark seldom so the usual estimate predicts the jump.
         a.Bind(a.NewLabel(), seldom: true);
         Midpoint(a, x);
         a.Bind(sign);

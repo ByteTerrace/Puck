@@ -32,7 +32,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
         return s.ToString();
     }
 
-    // Dispatches each Vulkan entry point to Asked by its index in called.
+    // Dispatches each Vulkan entry point to `Asked` by its index in `called`.
     static Native Entries(IReadOnlyList<(string Name, int Arguments)> called) {
         var s = new StringBuilder($"module entries\n\nextern @driver {(Native.Platform == Convention.Win64 ? "win64" : "sysv")} \"laws\" \"driver\" (u32, ptr) -> (u64) effect node\n");
         for (var i = 0; i < called.Count; i++) {
@@ -117,7 +117,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
         return (code.Export((uint)Array.IndexOf(order, module), (uint)ordinal), exports[ordinal].Signature.Args.Count);
     }
 
-    // Invoke an export by name and report the first recorded callback exception as a LawFailure on return.
+    // Invokes an export by name and reports the first recorded callback exception as a `LawFailure` on return.
     public long Call(string module, string export, params long[] args) {
         var (at, takes) = Export(module, export);
         Enter.Fits($"{module}.{export}", takes, args.Length);
@@ -163,7 +163,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
         *(long*)length = o.Length;
         return o.At;
     }, (nint)0);
-    // Check bindings and map all PKM images before resolving cross-image slots and sealing each image (spec/image.md §5).
+    // Checks bindings and maps all PKM images before resolving cross-image slots and sealing each image (spec/image.md §5).
     internal sealed class Mapping : IDisposable {
         readonly List<(nint Base, nuint Size)> entries = [];
         readonly List<Pkm> images = [];

@@ -24,7 +24,7 @@ example {
 
 /// Returns a right-handed shader rotation of `turns` turns about `axis`, or `none` for zero squared axis length.
 export fn about(axis: float32x3, turns: float32) -> float32x4? {
-  // A body of its own: normalizing once more would correct less than a `float32` rounds.
+  // Separate overload: an extra normalization step is smaller than `float32` rounding.
   let d = Vectors.unit(v = axis) else { return none }
   let sc = Angles.sincos_half(turns = turns)
   return (d * sc.x, sc.y)
@@ -63,7 +63,7 @@ example {
 
 /// Composes shader rotations `a` then `b`, returning identity if the product's squared length is zero.
 export fn join(a: float32x4, b: float32x4) -> float32x4 {
-  // A body of its own: no range is proved for a `float32`, and one Newton step needs one.
+  // Separate overload: `float32` has no proved range, which a single Newton step requires.
   let q = (
     Vectors.dot(a = b, b = (a.w, a.z, -a.y, a.x)),
     Vectors.dot(a = b, b = (-a.z, a.w, a.x, a.y)),
@@ -101,7 +101,7 @@ example {
 
 /// Rotates `v` by unit quaternion `q`, for shaders.
 export fn turn(q: float32x4, v: float32x3) -> float32x3 {
-  // A body of its own: rounding once per coordinate would cost a `float32` more and gain nothing.
+  // Separate overload: expanding for single rounding adds extra operations without helping `float32` accuracy.
   let axis = (q.x, q.y, q.z)
   return v + 2 * Vectors.cross3(a = axis, b = Vectors.cross3(a = axis, b = v) + v * q.w)
 }
@@ -114,7 +114,7 @@ fn opposite(u: unit64x3) -> unit64x4 {
   return normalized(q = (axis.x, axis.y, axis.z, 0))
 }
 
-// A cross product costs a shader less than `hamilton`, as in `between`.
+// A cross product is cheaper than `hamilton` in shaders, matching `between`.
 fn opposite(u: float32x3) -> float32x4 {
   let a = abs(u)
   let basis: float32x3 = if a.x <= min(a.y, a.z) then (1, 0, 0) else if a.y <= a.z then (0, 1, 0) else (0, 0, 1)
@@ -128,8 +128,8 @@ export fn between(a: fixed64x3, b: fixed64x3) -> unit64x4? {
   let v = Vectors.unit(v = b) else { return none }
   let product = hamilton(a = (v, 0), b = (u, 0))
   if product.w <= 0 { return normalized(q = (product.x, product.y, product.z, 1 - product.w)) }
-  // Near opposition the bisector still gives an axis. Project the sum onto
-  // it to get twice the half-angle cosine without subtracting nearly equal squares.
+  // Past a quarter turn, the bisector still yields an axis. Half the projection of `u + v`
+  // onto it is cos(theta / 2), avoiding subtraction of nearly equal squares.
   let mid = Vectors.unit(v = (u + v, 0)) else { return opposite(u = u) }
   let cross = hamilton(a = mid, b = (u, 0))
   let axis = Vectors.unit(v = (cross.x, cross.y, cross.z, 0)) else { return opposite(u = u) }

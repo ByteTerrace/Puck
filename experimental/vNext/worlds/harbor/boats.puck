@@ -25,7 +25,7 @@ tick {
   for i in 0..count {
     let floor = mud(boat = i)
     let floats = water.level - draught > floor
-    if floats { floating = min(floating + 1, count) }
+    if floats { floating += 1 }
     height[i] = if floats then water.level - draught else floor
   }
   afloat = floating

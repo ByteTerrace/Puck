@@ -53,7 +53,7 @@ public sealed class ChannelClient(string host, int port) : IAsyncDisposable {
     public Task<Response> SendAsync(string method, string target, IEnumerable<(string, string)>? headers = null, byte[]? body = null, CancellationToken cancel = default) =>
         SendAsync(Request(method, target, headers, body), cancel);
 
-    /// <summary>Returns Present for an existing file without rechecking it. For a download, checks the digest before installing and returns Absent for any non-200 status.</summary>
+    /// <summary>Returns <see cref="FetchResult.Present"/> for an existing file without rechecking it. For a download, checks the digest before installing and returns <see cref="FetchResult.Absent"/> for any non-200 status.</summary>
     public async Task<FetchResult> FetchAsync(Digest name, Store store, CancellationToken cancel = default) {
         if (store.Has(name)) {
             return FetchResult.Present;

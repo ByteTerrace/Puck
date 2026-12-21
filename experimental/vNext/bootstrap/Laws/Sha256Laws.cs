@@ -8,9 +8,9 @@ public static unsafe class Sha256Laws {
     // SHA-NI support: CPUID leaf 7, EBX bit 29 (Intel SDM vol. 2, CPUID).
     public static bool Supported => X86Base.IsSupported && X86Base.CpuId(0, 0).Eax >= 7 && (X86Base.CpuId(7, 0).Ebx >> 29 & 1) == 1;
 
-    // Compare native SHA-256 with .NET on two standard messages and 0..=300, 4096 and 100,000 bytes, whole
-    // and chunked. For 0..=5 blocks compare compression paths with interpreted by_word. Run native
-    // by_instruction only with SHA-NI. Check two native feature reads against CPUID.
+    // Compares native SHA-256 with .NET on 2 standard messages plus 0..=300, 4,096, and 100,000 bytes (whole
+    // and chunked). For 0..=5 blocks compares compression paths with interpreted `by_word`. Runs native
+    // `by_instruction` only when SHA-NI is present. Checks 2 native feature reads against CPUID.
     public static void Paths() {
         var std = StdLaws.StdModules();
         var whole = Compiler.X64.Linker.Merge([std["Sha256"], std["Cpu"], std["Views"]]);

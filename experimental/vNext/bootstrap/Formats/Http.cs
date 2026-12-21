@@ -79,7 +79,7 @@ public sealed partial record HttpMessage(string StartLine, Seq<(string Name, str
         var headers = new List<(string, string)>();
         foreach (var line in lines.Skip(1)) {
             var colon = line.IndexOf(':');
-            Require.That(colon > 0 && line[..colon].All(c => char.IsAsciiLetterOrDigit(c) || c == '-') && (line.Length == colon + 1 || line[colon + 1] == ' '), "CHN03", $"Invalid HTTP header line '{line}'. Expected 'Name: value'.");
+            Require.That(colon > 0 && line[..colon].All(c => char.IsAsciiLetterOrDigit(c) || c == '-') && (line.Length == colon + 1 || line[colon + 1] == ' '), "CHN03", $"Invalid HTTP header line `{line}`. Expected `Name: value`.");
             headers.Add((line[..colon], line[(colon + 1)..].Trim()));
         }
         var msg = new HttpMessage(start, headers.ToArray(), []);
@@ -124,7 +124,7 @@ public static partial class ChannelRoute {
                 return new Route(name, m.Groups[1].Value);
             }
         }
-        throw new Refusal("CHN05", $"Unknown channel path '{t}'. Expected /c/<channel>/head, /o/<hash>, /d/<build_key>, /r/<channel> optionally with ?after=<n>, or /r/<channel>/<n>.");
+        throw new Refusal("CHN05", $"Unknown channel path `{t}`. Expected `/c/<channel>/head`, `/o/<hash>`, `/d/<build_key>`, `/r/<channel>` optionally with `?after=<n>`, or `/r/<channel>/<n>`.");
     }
 }
 
@@ -161,7 +161,7 @@ public sealed record BuildAssociation(string Channel, Digest Key, Product Image,
     static BuildAssociation ReadBody(Lines.Cursor c) {
         c.Exact("puck-build 1");
         var channel = c.Take("channel", 1)[0];
-        Require.That(Lines.Channel().IsMatch(channel), "REL05", $"Invalid channel name '{channel}': must be 1..=32 characters of `a-z`, `0-9`, or `-`.");
+        Require.That(Lines.Channel().IsMatch(channel), "REL05", $"Invalid channel name `{channel}`: must be 1..=32 characters of `a-z`, `0-9`, or `-`");
         var key = Lines.Hash(c.Take("key", 1)[0]);
         var image = c.Take("image", 2);
         var iface = c.Take("interface", 2);

@@ -130,11 +130,10 @@ enum Close { none asked destroyed lost told }
 struct Range { low: i32 high: i32 }
 const none: i32 = -1                     // unopened file descriptor
 
-// State for one gamepad slot.
 struct PadFile {
   file: i32              // evdev file descriptor, or `none`
   device: u32            // event device number (/dev/input/event<N>)
-  told: bool             // true once the node has been notified of arrival
+  told: bool             // last connection state sent to the node (true while reported present)
   steam: bool
   axes: [Range; 4]       // ABS_X, ABS_Y, ABS_RX, ABS_RY
 }
@@ -148,7 +147,7 @@ struct Block {
   width: u32
   height: u32
   close: Close
-  ring: ptr              // active Devices.Ring pointer during `pump`
+  ring: ptr              // Devices.Ring pointer set during `pump`
   started: u64           // `now_ns` at open; ring timestamps are relative ms
   pads: [PadFile; 4]
   watch: i32             // inotify fd watching /dev/input, or `none`
@@ -290,7 +289,7 @@ fn set_number(w: &Block, change: ptr, property: u32, type: Atom, value: u32) {
 }
 
 // Extracts the 32-bit app id from Steam's 64-bit game id: low 24 bits normally, or upper 32 bits for non-Steam
-// shortcuts (type 2 in bits 24..31), which share the same low half.
+// shortcuts (type 2 in bits 24..=31), which share the same low half.
 fn app_of(game: u64) -> u32 {
   return wrap(u32(if (game >> 24) & 0xFF == 2 then game >> 32 else game & 0xFFFFFF))
 }
@@ -360,7 +359,7 @@ fn pump_window(host: Host, w: &Block) {
       return
     }
     let code = load(u8, e) & 0x7F                // strip SendEvent bit
-    // Window moved or RandR screen/CRTC/output changed; refresh display selection on next check.
+    // RandR ScreenChangeNotify or RRNotify (screen/CRTC/output change); refresh display selection after polling.
     let screen = u32(code) == w.randr_event or u32(code) == wrap(w.randr_event + 1)
     if w.randr_event != 0 and screen { w.display_dirty = true }
     if let notice = Notice(code) {
@@ -475,7 +474,7 @@ fn hear_devices(w: &Block) {
   }
 }
 
-// Parses the numeric suffix of a NUL-terminated "event<N>" device name.
+// Parses the 1-to-3-digit numeric suffix of a NUL-terminated "event<N>" device name.
 fn event_number(name: [u8]) -> u32? {
   let word = name[0..5] else { return none }
   if not Views.equal(a = word, b = "event") { return none }
@@ -623,8 +622,8 @@ export fn close(host: Host, os: &[u8; 4096]) {
   w.conn = null
 }
 
-// Queries the last completed vblank via DRM_IOCTL_WAIT_VBLANK, using the same clock as `host.now_ns`. The call takes
-// 1 us, and 30 at most (Steam Machine, 2026-12-19).
+// Queries the last completed vblank via DRM_IOCTL_WAIT_VBLANK, using the same clock as `host.now_ns` (1 us, and 30 us
+// at most on Steam Machine).
 export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool {
   let w = &Block(address(os))
   let cycle = w.cycle
@@ -861,8 +860,8 @@ fn text_at(p: ptr) -> [u8] {
   return claim([u8], p, min(count, 31))
 }
 
-// Parses up to 20 leading ASCII digits as a u64 and stops at the first other byte, as a value read from a file or the
-// environment needs (`Texts.number` refuses a text that has any other byte).
+// Parses up to 20 leading ASCII digits as a u64 (wrapping on overflow) and stops at the first other byte, because
+// `Texts.number` rejects trailing characters.
 fn decimal(text: [u8]) -> u64 {
   var v: u64 = 0
   for i in 0..min(length(text), 20) bound 20 {

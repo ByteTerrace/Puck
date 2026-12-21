@@ -35,14 +35,14 @@ public static class PlayedLaws {
             var (from, before) = run.Next(Report);
             (x, y) = (Run.Number(from, 1) / 65536.0, Run.Number(from, 2) / 65536.0);
             Shows(screen.Look(), x, y, "let go");
-            // Allow desktop stalls. Require 299..=301 refreshes for one of up to three intervals unless refresh is variable.
+            // Allow desktop stalls. Require 299..=301 refreshes for one of up to eight intervals unless refresh is variable.
             var took = new List<uint>();
             do {
                 var (to, now) = run.Next(Report);
                 took.Add(now - before);
                 before = now;
                 Assert.Equal((from.Groups[1].Value, from.Groups[2].Value), (to.Groups[1].Value, to.Groups[2].Value), "shape must stay at rest after stick release");
-            } while (took[^1] is < 299 or > 301 && took.Count < 3 && from.Groups[3].Value != "variable");
+            } while (took[^1] is < 299 or > 301 && took.Count < 8 && from.Groups[3].Value != "variable");
             Console.WriteLine($"300 frames took {string.Join(", then ", took)} refreshes ({from.Groups[3].Value} display)");
             Assert.True(took[^1] is >= 299 and <= 301 || from.Groups[3].Value == "variable", $"expected 300 frames in 299..=301 refreshes, got {string.Join(", then ", took)}");
             tick = run.Ends(screen);

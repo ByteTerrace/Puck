@@ -22,8 +22,6 @@ namespace Puck.Laws;
 public static class RangeLaws {
     static readonly int[] Precisions = [1, 64, 128];
 
-    // Independent interval model from spec/lang.md §5.
-
     /// <summary>Closed interval from <paramref name="Low"/> to <paramref name="High"/>, optionally excluding zero.</summary>
     readonly record struct Ends(Exact Low, Exact High, bool NotZero = false) {
         public bool Empty => Low.Compare(High) > 0;
@@ -82,8 +80,6 @@ public static class RangeLaws {
             _ => b.Low.Compare(a.Low) == 0 ? a with { Low = a.Low + one } : b.Low.Compare(a.High) == 0 ? a with { High = a.High - one } : b.Low.N.IsZero ? a with { NotZero = true } : a,
         };
     }
-
-    // ---- the functions
 
     sealed record Known(string Name, string Type, Ends Ends, bool Changes = false);
     /// <summary>Expression source text, type, spec-proved range, and binding name if it is a variable.</summary>
@@ -421,10 +417,10 @@ public static class RangeLaws {
         return found;
     }
 
-    /// <summary>Operations that <see cref="Compiler.Range.Arith"/> bounds. It says nothing of a rotation.</summary>
+    /// <summary>Operations bounded by <see cref="Compiler.Range.Arith"/> (rotations are excluded).</summary>
     static readonly Arith[] Bounded = [.. Enum.GetValues<Arith>().Where(op => op is not (Arith.Rotl or Arith.Rotr))];
 
-    /// <summary>Returns the exact result of <paramref name="op"/> on two 8-bit values, or <see langword="null"/> where it has none.</summary>
+    /// <summary>Returns the exact result of <paramref name="op"/> on two 8-bit values, or <see langword="null"/> if undefined.</summary>
     static long? Exactly(Arith op, long a, long b) => op switch {
         Arith.Add => a + b, Arith.Sub => a - b, Arith.Mul => a * b,
         Arith.Div => b == 0 ? null : a / b, Arith.Rem => b == 0 ? null : a % b,
@@ -434,7 +430,7 @@ public static class RangeLaws {
         Arith.Rotl or Arith.Rotr => throw new ArgumentOutOfRangeException(nameof(op), op, "a rotation is not one of the bounded operations"),
     };
 
-    /// <summary>Returns what the interpreter gives for a left shift, or <see langword="null"/> if it refuses the result (<c>FIX06</c>).</summary>
+    /// <summary>Returns the interpreter result for a left shift, or <see langword="null"/> if it refuses with <c>FIX06</c>.</summary>
     static BigInteger? Shifted(Kind kind, Mode mode, long a, long b) {
         var (x, n, r) = (new Pir.Value("a", PType.Of(kind)), new Pir.Value("n", PType.Of(kind)), new Pir.Value("r", PType.Of(kind)));
         try {
@@ -447,9 +443,8 @@ public static class RangeLaws {
     public static void Arithmetic() => Arithmetic(1);
 
     /// <summary>
-    /// Puts each operation to every pair of <c>i8</c> and of <c>u8</c> values. The exact result lies in the range that the two values alone
-    /// give, and in the range of wider ends drawn around them. A left shift is run in both modes. <c>Proved</c> gives the exact result or is
-    /// refused where it does not fit. <c>Wrap</c> gives a result in the range if the whole range fits.
+    /// Checks every <c>i8</c> and <c>u8</c> operand pair for each bounded operation against both exact and widened
+    /// intervals. Runs left shifts in both <c>Proved</c> and <c>Wrap</c> modes.
     /// </summary>
     public static void Arithmetic(int seed) {
         var held = 0L;
@@ -489,9 +484,7 @@ public static class RangeLaws {
         static string Ends(Compiler.Range r) => $"{r.Low}..={r.High}{(r.NotZero ? " without 0" : "")}";
     }
 
-    // ---- knowing a name better
-
-    /// <summary>A formula over fixed64 names <c>v0</c>, <c>v1</c>, …, each with a wide range and a narrower range inside it, both in raw steps.</summary>
+    /// <summary>Formula over <c>fixed64</c> names <c>v0</c>, <c>v1</c>, … with wide and nested narrow ranges in raw steps.</summary>
     sealed record Ranged(Formula Of, (BigInteger Low, BigInteger High)[] Wide, (BigInteger Low, BigInteger High)[] Narrow);
 
     static Formula V(int i) => new(Shape.Name, Kind.Fixed64, 1, [], $"v{i}");
@@ -511,8 +504,8 @@ public static class RangeLaws {
     }
 
     /// <summary>
-    /// The judge's case: <c>-min(1, v0²) - 1.5·v1</c>. Over the wide ranges its bound is 2..=4.5. Over the narrower ranges <c>min(1, v0*v0)</c>
-    /// folds to <c>v0*v0</c>, whose Bernstein bound on a box of two names reached 4.68.
+    /// Regression case where folding <c>min(1, v0*v0)</c> to <c>v0*v0</c> over narrower ranges yields a looser
+    /// Bernstein bound (4.68) than the wide-range bound (2..=4.5) without folding-choice intersection.
     /// </summary>
     static Ranged Folded() {
         var (v0, v1) = (V(0), V(1));
@@ -598,22 +591,21 @@ public static class RangeLaws {
     }
 
     /// <summary>
-    /// Knowing a name better never widens a bound (spec/lang.md, "How the checker infers ranges"): over narrower ranges of its names a formula's bound
-    /// lies within its bound over the wider ranges, and a formula that holds over the wider ranges holds over the narrower ones. Every value the
-    /// judge gives at the corners and at points inside lies within the bound. The judge's case is checked first.
+    /// Verifies monotonicity of inferred bounds (spec/lang.md, "How the checker infers ranges"): narrower input ranges
+    /// must never widen a formula's bound or reject a formula accepted on wider ranges. Samples corners and interior points.
     /// </summary>
     public static void Narrowing(int seed, int count) {
-        Assert.True(Narrowing(Folded(), "the judge's case"), "the judge's case does not compile over its wide ranges");
+        Assert.True(Narrowing(Folded(), "folded regression case"), "folded regression case failed to compile over its wide ranges");
         var rng = new Random(seed);
         var held = 0;
         for (var i = 0; i < count; i++) {
             if (Narrowing(Drawn(rng), $"seed {seed}, formula {i}")) held++;
         }
-        Assert.True(held > count / 2, $"only {held} of {count} formulas compiled over their wide ranges, so the law judged too little");
-        Console.WriteLine($"front/ranges: {held} of {count} formulas keep their bound within the wider one over narrower ranges (seed {seed})");
+        Assert.True(held > count / 2, $"only {held} of {count} formulas compiled over their wide ranges; too few to verify");
+        Console.WriteLine($"front/ranges: {held} of {count} formulas stay within wider bounds under narrower ranges (seed {seed})");
     }
 
-    /// <summary>Returns whether the formula compiled over the wide ranges, so that the narrow ones were judged.</summary>
+    /// <summary>Returns whether the formula compiled over its wide ranges so its narrow ranges were tested.</summary>
     static bool Narrowing(Ranged n, string which) {
         var text = n.Of.Print();
         var source = $"module Ranges\nfn w({Takes(n.Wide)}) {{\n  let lw: fixed64 = {text}\n}}\nfn n({Takes(n.Narrow)}) {{\n  let ln: fixed64 = {text}\n}}\n";
@@ -637,10 +629,10 @@ public static class RangeLaws {
     }
 
     /// <summary>
-    /// Facts the friction notes asked for (design/primitives, design/weave), each with a twin that stays refused, by the plant that takes the
-    /// fact back: 1, two equal operands that give one value are a square; 2, a counted loop's body knows its end is past its start; 3, a point
-    /// `low + (high - low) / k` where low <= high lies between them; 4, a `let` that cannot change is known again from its inputs where they
-    /// are known better; 5, a remainder other than zero gives a divisor at least 2 in size and the dividend's sign.
+    /// Range facts paired with refused counterparts and fault-injection selector:
+    /// 1: equal operands form a square; 2: counted loop body knows end exceeds start;
+    /// 3: midpoint <c>low + (high - low) / k</c> stays within bounds; 4: immutable <c>let</c> refines from inputs;
+    /// 5: nonzero remainder implies divisor magnitude at least 2 and matches dividend sign.
     /// </summary>
     static readonly (int Plant, string Text, bool Accepted)[] Facts = [
         (1, "fn f(a: i64) -> u128 { return u128(i128(a) * i128(a)) }", true),
@@ -670,7 +662,7 @@ public static class RangeLaws {
             if (plant == 0) {
                 foreach (var (f, made) in told) Assert.True(made.Succeeded == f.Accepted, $"expected {(f.Accepted ? "accepted" : "refused")}:\n{f.Text}\n{string.Join('\n', made.All.Take(2))}");
             } else {
-                Assert.True(told.Any(t => t.f.Plant == plant && t.f.Accepted && !t.Item2.Succeeded), $"with plant {plant} every fact it takes back is still accepted");
+                Assert.True(told.Any(t => t.f.Plant == plant && t.f.Accepted && !t.Item2.Succeeded), $"injected fault {plant} failed to reject any dependent fact");
             }
         }
     }

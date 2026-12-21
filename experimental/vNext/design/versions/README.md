@@ -1,5 +1,8 @@
 # Versions by processor tier
 
+**This page ends** when versions are built, and [its text](text.md) moves to the language reference, or when the first world of real size
+shows no function whose upper version would save 2% of a tick. The profile of `worlds/nightshift` decides.
+
 A module can be compiled twice: once for every processor Puck runs on (the low end, ISA 1) and once for processors with AVX-512
 and the instructions around it (the upper end, ISA 2). The plan lists both images. The stub reads the processor once, before it maps
 anything, and maps the upper image only where the processor has it and the tuning table does not skip it. The node logs what it

@@ -10,7 +10,7 @@ namespace Puck.Compiler.X64;
 /// <param name="Widths">Instructions whose time their operands set, each with the usual bits that do: a division's quotient, the set bits of a
 /// deposit's or extract's mask (<see cref="Core.Sized"/>).</param>
 /// <param name="Taken">Jumps with the share of runs that take them, from the cases of a `usual` block.</param>
-/// <param name="Turns">Loop heads with the turns that the cases of a `usual` block took on average.</param>
+/// <param name="Turns">Loop headers with the average iteration count from a `usual` block.</param>
 public sealed record Hints(IReadOnlyList<int> Guessed, IReadOnlyList<int> Seldom, IReadOnlyList<(int At, int Bits)> Widths,
     IReadOnlyList<(int At, double Share)>? Taken = null, IReadOnlyList<(int At, double Turns)>? Turns = null) {
     public static readonly Hints None = new([], [], []);
@@ -43,7 +43,7 @@ public sealed class Frame(Assembler a) {
     internal static int Aligned(long bytes) {
         var rounded = (bytes + 15) / 16 * 16;
         if (rounded > int.MaxValue - 16) {
-            throw new Refusal("R008", $"Stack frame of {rounded + 16} bytes exceeds the back end’s {int.MaxValue}-byte limit");
+            throw new Refusal("R008", $"Stack frame of {rounded + 16} bytes exceeds the x86-64 {int.MaxValue}-byte limit");
         }
         return (int)rounded;
     }
@@ -173,9 +173,10 @@ public static class ParallelMove {
     /// Breaks cycles and stages memory copies and wide constants through a register of <paramref name="spare"/> that no move names. A cycle of
     /// general registers with none free is broken by <c>xchg</c>, any other cycle by holding a value in <see cref="Spare.Slot"/>. Staging with
     /// none free saves one register of the class in the slot, uses it for the rest of the batch, and restores it at its end: one no move names
-    /// if there is one, else one that no move still to come reads, writes or addresses (a value copied out already, or one that stays). Before
+    /// if there is one, else one that no move still to come reads, writes or addresses (a value copied out already, or one that stays). Where every
+    /// register is still to be read, one that the move being made does not name is saved for that move alone and restored after it. Before
     /// borrowing, a register that moves still to come only write stages with nothing saved: its value is dead.
-    /// So at most one register of each class is borrowed and one value of each class held. Never <c>push</c> or <c>pop</c> (an unwinder needs a
+    /// So at most one register of each class is borrowed at a time and one value of each class held. Never <c>push</c> or <c>pop</c> (an unwinder needs a
     /// constant <c>rsp</c>), never <c>xchg</c> with memory (it locks). Zeroing uses <c>xor</c> only when <paramref name="flagsDead"/> is true.
     /// </remarks>
     public static void Emit(Assembler a, IEnumerable<(Spot To, Spot From)> moves, bool flagsDead = false, Spare? spare = null) {
@@ -202,52 +203,65 @@ public static class ParallelMove {
         }
         Gpr? borrowed = null;
         Xmm? borrowedVector = null;
+        // Borrowed for the move being made alone, and restored after it.
+        Gpr? lent = null;
+        Xmm? lentVector = null;
         bool Busy(Spot s) => named.Contains(s) || pending.Exists(m => m.To == s || m.From == s);
         (Spot To, Spot From)? current = null;
         static bool Mentions(Spot s, Spot r) => s == r || s.Kind is 2 or 4 or 5 or 6 && (s.Memory.Symbol is null && Spot.Of(s.Memory.Base) == r || s.Memory.Index is { } i && Spot.Of(i) == r);
+        // Not named by the move being made, nor by the slot.
+        bool Aside(Spot r) => !(spare.Slot is { } at && (Spot.Of(at.Base) == r || at.Index is { } i && Spot.Of(i) == r)) && !(current is { } c && (Mentions(c.To, r) || Mentions(c.From, r)));
         // Free to borrow for the rest of the batch: no move still to come, nor the one being made, nor the slot names it.
-        bool Done(Spot r) => !(spare.Slot is { } at && (Spot.Of(at.Base) == r || at.Index is { } i && Spot.Of(i) == r))
-            && !pending.Exists(m => Mentions(m.To, r) || Mentions(m.From, r)) && !(current is { } c && (Mentions(c.To, r) || Mentions(c.From, r)));
+        bool Done(Spot r) => Aside(r) && !pending.Exists(m => Mentions(m.To, r) || Mentions(m.From, r));
         // A register that moves still to come only write holds nothing the batch needs: it stages with nothing saved, as when every general
         // register takes a parameter and a parameter on the stack goes to a slot.
-        bool Dead(Spot r) => pending.Exists(m => m.To == r) && !(spare.Slot is { } at && (Spot.Of(at.Base) == r || at.Index is { } i && Spot.Of(i) == r))
-            && !pending.Exists(m => Mentions(m.From, r) || m.To != r && Mentions(m.To, r)) && !(current is { } c && (Mentions(c.To, r) || Mentions(c.From, r)));
+        bool Dead(Spot r) => Aside(r) && pending.Exists(m => m.To == r) && !pending.Exists(m => Mentions(m.From, r) || m.To != r && Mentions(m.To, r));
         Gpr General(Gpr[] order) {
             foreach (var r in order) {
                 if (!Busy(Spot.Of(r))) return r;
             }
-            if (borrowed is { } b) return b;
+            if ((borrowed ?? lent) is { } b) return b;
             foreach (var r in Enum.GetValues<Gpr>()) {
                 if (r != Gpr.Rsp && Dead(Spot.Of(r))) return r;
             }
             var slot = spare.Slot ?? throw new InvalidOperationException("parallel moves need a register and no slot was given");
             var others = Enum.GetValues<Gpr>().Where(r => r != Gpr.Rsp).ToList();
-            borrowed = others.Where(r => !Busy(Spot.Of(r))).Concat(others.Where(r => Done(Spot.Of(r)))).First();
-            a.Store(slot, borrowed.Value, 8);
-            return borrowed.Value;
+            foreach (var r in others.Where(r => !Busy(Spot.Of(r))).Concat(others.Where(r => Done(Spot.Of(r)))).Take(1)) borrowed = r;
+            lent = borrowed is null ? others.First(r => Aside(Spot.Of(r))) : null;
+            var taken = borrowed ?? lent!.Value;
+            a.Store(slot, taken, 8);
+            return taken;
         }
         Xmm Vector(Xmm[] order) {
             foreach (var x in order) {
                 if (!Busy(Spot.Of(x))) return x;
             }
-            if (borrowedVector is { } b) return b;
+            if ((borrowedVector ?? lentVector) is { } b) return b;
             for (var x = 0; x < 16; x++) {
                 if (Dead(Spot.Of((Xmm)x))) return (Xmm)x;
             }
             var slot = spare.Slot ?? throw new InvalidOperationException("parallel moves need a vector register and no slot was given");
             var vectors = Enumerable.Range(0, 16).Select(x => (Xmm)x).ToList();
-            borrowedVector = vectors.Where(x => !Busy(Spot.Of(x))).Concat(vectors.Where(x => Done(Spot.Of(x)))).First();
-            Save(a, slot with { Disp = slot.Disp + Spare.BorrowedVector }, borrowedVector.Value, true);
-            return borrowedVector.Value;
+            foreach (var x in vectors.Where(x => !Busy(Spot.Of(x))).Concat(vectors.Where(x => Done(Spot.Of(x)))).Take(1)) borrowedVector = x;
+            lentVector = borrowedVector is null ? vectors.First(x => Aside(Spot.Of(x))) : null;
+            var taken = borrowedVector ?? lentVector!.Value;
+            Save(a, slot with { Disp = slot.Disp + Spare.BorrowedVector }, taken, true);
+            return taken;
+        }
+        // Makes one move, and gives back what was lent for it.
+        void Make(Spot to, Spot from, bool dead) {
+            current = (to, from);
+            One(a, to, from, () => General(spare.Staging), () => Vector(spare.VectorStaging), dead);
+            if (lent is { } g) a.Load(g, spare.Slot!.Value);
+            if (lentVector is { } v) Save(a, spare.Slot!.Value with { Disp = spare.Slot.Value.Disp + Spare.BorrowedVector }, v, false);
+            (current, lent, lentVector) = (null, null, null);
         }
         while (pending.Count > 0) {
             var ready = pending.FindIndex(m => pending.All(o => o.From != m.To));
             if (ready >= 0) {
                 var (to, from) = pending[ready];
                 pending.RemoveAt(ready);
-                current = (to, from);
-                One(a, to, from, () => General(spare.Staging), () => Vector(spare.VectorStaging), flagsDead);
-                current = null;
+                Make(to, from, flagsDead);
                 continue;
             }
             var held = pending[0].To;
@@ -269,9 +283,7 @@ public static class ParallelMove {
                 hold = !vector ? Spot.At(room with { Disp = room.Disp + Spare.Held })
                     : held.Kind == 4 || held.Kind == 1 && !a.Wide ? Spot.AllOf(room with { Disp = room.Disp + Spare.HeldVector }) : Spot.WholeOf(room with { Disp = room.Disp + Spare.HeldVector });
             }
-            current = (hold.Value, held);
-            One(a, hold.Value, held, () => General(spare.Staging), () => Vector(spare.VectorStaging));
-            current = null;
+            Make(hold.Value, held, false);
             for (var i = 0; i < pending.Count; i++) {
                 if (pending[i].From == held) {
                     pending[i] = (pending[i].To, hold.Value);
@@ -449,9 +461,9 @@ public sealed partial class Emitter {
         return once;
     }
 
-    /// <summary>For laws: emission reads its function and never changes it, so it is emitted twice and compared (spec: the owner, 12-20).</summary>
+    /// <summary>For tests: emits each function twice and compares the output and input state to confirm emission does not mutate its input.</summary>
     public static readonly AsyncLocal<bool> Twice = new();
-    /// <summary>For laws: given each function as emitted, with its homes and the bytes each operation emitted.</summary>
+    /// <summary>For tests: receives each emitted function, its register assignments, and the byte ranges emitted per operation.</summary>
     public static readonly AsyncLocal<Action<Emitted>?> Watch = new();
 
     /// <summary>A function as emitted: the operations in the order emitted, their homes, the code, and for each operation the byte
@@ -678,8 +690,8 @@ public sealed partial class Emitter {
     }
 
     /// <summary>
-    /// For laws: demands beyond what each operation's form makes. The emitter fills every register so asked for with a mark at the phases it
-    /// was asked for, so a value the allocator left there is lost.
+    /// For tests: extra register demands beyond what each operation's form declares. The emitter fills every register so requested with a sentinel
+    /// at the requested phases, exposing any live value the allocator left there.
     /// </summary>
     public static readonly AsyncLocal<Func<Operation, Demand>?> Asked = new();
 
@@ -768,7 +780,7 @@ public sealed partial class Emitter {
     /// <summary>Whether <paramref name="y"/> is a constant that an instruction comparing or testing <paramref name="size"/> bytes takes as its immediate.</summary>
     static bool Immediate(Operand y, int size) => y.IsConstant && (size < 8 || Small(y.Constant));
 
-    /// <summary>Integer arithmetic that <see cref="IntegerArith"/> emits with temps and registers the allocator gives (<see cref="Arithmetic"/>).</summary>
+    /// <summary>Integer arithmetic that <see cref="IntegerArith"/> emits with temps and registers the allocator assigns (<see cref="Arithmetic"/>).</summary>
     static bool Plain(Operation o) => o.Code == Code.Arith && !Selector.Wide(o.Kind) && o.Kind != Kind.Float32
         && (!o.Kind.IsFixed || o.Arith is Arith.Min or Arith.Max || o.Arith is Arith.Add or Arith.Sub && (o.Mode == Mode.Wrap || o.Fits == Operation.FixedFit.Result))
         && !(o.Mode == Mode.Sat && o.Arith is Arith.Add or Arith.Sub or Arith.Mul) && o.Arith != Arith.Div && !(o.Arith is Arith.Rotl or Arith.Rotr && !o.Uses[1].IsConstant);
@@ -833,7 +845,6 @@ public sealed partial class Emitter {
         return new(Temps: temps, Late: late != 0 ? [late] : null, Inputs: inputs, Outputs: 1);
     }
 
-    /// <summary>An operand that is no value and that an instruction cannot take as it is: a constant wider than 32 bits, or an address.</summary>
     /// <summary>A two-word add or subtract that wraps, which <see cref="WideArith"/> writes in place with temps (<see cref="Summing"/>).</summary>
     static bool Summed(Operation o) => o is { Code: Code.Arith, Arith: Arith.Add or Arith.Sub } && Selector.Wide(o.Kind) && o.Mode != Mode.Sat;
 
@@ -1078,7 +1089,7 @@ public sealed partial class Emitter {
     /// <summary>
     /// The register a form gets when it asks for scratch register <paramref name="r"/>: <paramref name="r"/> itself while its operation still
     /// declares <see cref="Scratch"/>, else the next of the temps it declared, the same one each time it asks for the same register.
-    /// Asking for more than it declared throws, so a form that declares too few fails its laws instead of writing a register that holds a value.
+    /// Asking for more than it declared throws, so a form that declares too few fails its tests instead of writing a register that holds a value.
     /// Only a register a form names as scratch goes through here: one a value lives in goes through <see cref="Through"/>.
     /// </summary>
     Gpr Fresh(Gpr r) => r is Rax or R10 or R11 ? (Gpr)Fresh((int)r, false) : r;
@@ -1105,10 +1116,10 @@ public sealed partial class Emitter {
     /// <summary>Which scratch registers each operation asked <see cref="Fresh(int, bool)"/> for, in order.</summary>
     readonly Dictionary<int, List<(int Register, bool Vector)>> freshened = [];
 
-    /// <summary>Returns the physical destination register for <paramref name="define"/>, or <paramref name="scratch"/> if spilled.</summary>
     /// <summary>The register a definition the form takes only in a register (<see cref="Demand.Outputs"/>) has: its own, or the one it is stored from.</summary>
     Gpr Word(int define) => Home(define) is { InRegister: true } h ? (Gpr)h.Number
         : throw new InvalidOperationException($"{f.Name} op {doing} ({now.Code}): v{define} has no register, though its form takes it only in one");
+    /// <summary>Returns the physical destination register for <paramref name="define"/>, or <paramref name="scratch"/> if spilled.</summary>
     Gpr Target(int define, Gpr scratch) => Home(define).InRegister ? (Gpr)Home(define).Number : Fresh(scratch);
     Xmm Target(int define, Xmm scratch) => Home(define).InRegister ? (Xmm)Home(define).Number : Fresh(scratch);
     void Write(int define, Gpr from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);
@@ -1815,7 +1826,7 @@ public sealed partial class Emitter {
             // integer. For k=8 or 16 the rounding error is at most 2^-16 or 2^-37.
             a.EstimateRoot(R11, Rax, single: o.From == Kind.U16);
         } else if (o.UnaryOp == UnaryOp.Isqrt) {
-            // Round-to-nearest (Puck MXCSR) gives floor or floor+1, even dropping 1 bit above 2^63 (root error < 1/2).
+            // Round-to-nearest (Puck MXCSR) yields floor or floor+1, even dropping 1 bit above 2^63 (root error < 1/2).
             var (top, check) = (a.NewLabel(), a.NewLabel());
             a.Test(Rax, Rax);
             a.Jump(Cc.Sign, top);
@@ -1880,7 +1891,7 @@ public sealed partial class Emitter {
     }
 
     // For 2^31 <= sqrt(n) < MAX, estimate error < 2 + sqrt(n)*2^-49, so Newton excess (g - sqrt(n))^2/(2g) < 1/2;
-    // rounding the mean half-up gives nearest or nearest + 1.
+    // rounding the mean half-up yields nearest or nearest + 1.
     void Newton() {
         a.Divide(R11, false, Assembler.WholeQuotient + Fixed.FractionBits);
         a.Address(R11, new Mem(Rax, 1, R11));

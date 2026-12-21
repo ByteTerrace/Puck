@@ -1,5 +1,5 @@
-/// ECDSA verification on P-384 with SHA-384 (FIPS 186-5). Variable time, public inputs only. Keys use 97-byte SEC1
-/// (0x04 ‖ x ‖ y), signatures 96-byte (r ‖ s). Each integer is 48 bytes, big-endian.
+/// ECDSA verification on P-384 with SHA-384 (FIPS 186-5), in variable time on public inputs only. Keys use 97-byte SEC1
+/// uncompressed form (0x04 ‖ x ‖ y), and signatures use 96 bytes (r ‖ s). Each integer is 48 big-endian bytes.
 module P384
 import Sha384
 
@@ -43,7 +43,7 @@ fn less_two(word: u64, i: u32) -> u64 { return wrap(word - (if i == 0 then 2 els
 const p_minus2: [u64; 6] = [for i in 0..6 { less_two(word = p_words[i], i = i) }]
 const n_minus2: [u64; 6] = [for i in 0..6 { less_two(word = n_words[i], i = i) }]
 const unit: [u64; 6] = [1, 0, 0, 0, 0, 0]
-// Newton doubles the correct bits of the inverse each round. Its negative cancels the low word in mont.
+// Newton's method doubles correct bits each iteration (6 iterations for 64 bits). Its negative cancels t[0] in mont.
 fn minus_inverse(of: u64) -> u64 {
   var x: u64 = 1
   for i in 0..6 { x = wrap(x * (2 - of * x)) }

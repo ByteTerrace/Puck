@@ -15,11 +15,10 @@ public sealed partial class Checker {
     Seq<Statement>? failing;
 
     /// <summary>
-    /// An optional value, bounds check or range check allows <c>else</c> even when proof eliminates the branch.
-    /// </summary>
+    /// <summary>True when an optional value, bounds check, or range check permits an <c>else</c> clause even if proof eliminates the branch.</summary>
     bool asked;
 
-    /// <summary>Recognizes expressions that need no local failure branch. Calls are checked only through their arguments.</summary>
+    /// <summary>Returns whether an expression requires no local failure branch (calls are checked only through their arguments).</summary>
     static bool Gives(Expr e) => e switch {
         Literal or Read => true,
         Operate o => Gives(o.A) && Gives(o.B) && (o.Op is Arith.And or Arith.Or or Arith.Xor or Arith.Min or Arith.Max
@@ -60,8 +59,9 @@ public sealed partial class Checker {
         if (count is { } length) {
             if (Whole(length, "a view's length") is not { } n) return Ty.Unknown;
             if (n > view.Lengths.High) {
-                Error("R008", length.Span, new($"View length `{n}` exceeds the maximum of `{view.Lengths.High}` elements for `{element}`") {
-                    Note = $"Each element is {Many(Range.Exactly(view.Stride), "byte")}, and a view holds at most 4294967295 bytes.",
+                Error("R008", length.Span, new($"View length `{n}` exceeds the `{view.Lengths.High}`-element limit for `{element}`") {
+                    Note = $"Each element has a stride of {Many(Range.Exactly(view.Stride), "byte")}, and a view holds at most 4294967295 bytes.",
+                    Help = $"Use at most `{view.Lengths.High}` elements.",
                 }, Stand(length.Span, $"{view.Lengths.High}"));
                 return Ty.Unknown;
             }
@@ -72,7 +72,7 @@ public sealed partial class Checker {
 
     Ty OutOfPlace(Ty type, Span span) {
         Error("T026", span, type is Ty.View { Count: not null } ? new($"Fixed-length view `{type}` cannot be stored here") {
-                Note = "Fixed-length views can be parameters or inferred `let` bindings.",
+                Note = "Fixed-length views are allowed only as parameters or inferred `let` bindings.",
                 Help = "Use an unsized view for storage if the element type contains no views.",
             }
             : new($"Type `{type}` cannot be stored here") {
@@ -122,7 +122,7 @@ public sealed partial class Checker {
         return (Written(Whole(v), e), (Read)ReadPlace(Whole(v)));
     }
 
-    /// <summary>Returns whether a name of the type of <paramref name="e"/> would lose part of its exact value.</summary>
+    /// <summary>Returns whether a binding of <paramref name="e"/>'s declared type would round or overflow its exact formula.</summary>
     internal static bool Rounds(Expr e) {
         if (e.Exact is not { Op: not (Form.Read or Form.Number) } plan || e.Type.Pir is not { } held) {
             return false;
@@ -156,8 +156,8 @@ public sealed partial class Checker {
             }
             if (failing is null) {
                 var fix = fallback is { } site ? Stand(Span.At(site.End), $" else {{ {Exit(site.Result)} }}") : Stand(span, Zero(maybe.Of));
-                return Bad("T032", span, new($"Optional value {Quoted(Text(span), "here")} of type `{maybe}` can be `none`") {
-                    Help = "Unwrap the value with `if let` before use, or bind it with `let` and an `else` branch that exits.",
+                return Bad("T032", span, new($"Optional value {Quoted(Text(span), "here")} of type `{maybe}` may be `none`") {
+                    Help = "Unwrap it with `if let`, or bind it with `let` and an exiting `else` branch.",
                 }, fix);
             }
             var (store, name) = Keep(e);
@@ -177,13 +177,13 @@ public sealed partial class Checker {
         return read;
     }
 
-    /// <summary>Returns whether an expression can be evaluated at any time, because it computes from locals only: no call, random draw or memory read.</summary>
+    /// <summary>Returns whether <paramref name="e"/> depends only on locals and constants (no calls, random draws, or memory reads).</summary>
     static bool Still(Expr e) => (e.Eager || e is Operate or Apply or Comparison or Logic or Lanewise or Choose or Limit or Cast or TableRead) && Escapes.Children(e).All(Still);
 
     /// <summary>
-    /// Moves the calls, random draws and memory reads of both arms of a conditional expression ahead of it, as one branch that stores their results
-    /// in locals. Left in the arm, they would run after a call that follows the conditional in the source. Returns the condition, kept in a local,
-    /// for the branch and the conditional to share.
+    /// Hoists calls, random draws, and memory reads from both arms of a conditional expression into an earlier branch
+    /// that stores their results in locals, preserving source evaluation order relative to later calls. Returns the
+    /// condition (cached in a local if non-eager) shared by the branch and the conditional.
     /// </summary>
     Expr InTurn(Expr condition, List<Statement> ifTrue, List<Statement> ifFalse) {
         if (!condition.Eager) {
@@ -195,7 +195,7 @@ public sealed partial class Checker {
         return condition;
     }
 
-    /// <summary>Declares in <paramref name="before"/> the locals that a branch stores to, so that they are in scope after it. Returns the statements left for the branch.</summary>
+    /// <summary>Hoists local declarations from <paramref name="behind"/> into <paramref name="before"/> so they stay in scope afterward, returning the remaining statements.</summary>
     static List<Statement> Within(List<Statement> before, List<Statement> behind) {
         before.AddRange(behind.Select(s => s is Store kept ? new Declare(kept.Place.Root) : s).OfType<Declare>());
         return [.. behind.Where(s => s is not Declare { })];
@@ -247,7 +247,7 @@ public sealed partial class Checker {
 
     // ---- Range and linear facts
 
-    /// <summary>The value of <paramref name="e"/> without what lowering runs before it: statements never change the value, so a proof reads through them.</summary>
+    /// <summary>Returns the inner value of <paramref name="e"/> without leading setup statements (which do not affect its value).</summary>
     internal static Expr Unled(Expr e) => e is Sequence q ? Unled(q.Then) : e;
 
     /// <summary>Returns the solver term for a scalar read or vector lane, or null if untracked.</summary>
@@ -262,7 +262,7 @@ public sealed partial class Checker {
         if (Linear(a) is var (x, p) && Linear(b) is var (y, q)) {
             return flow.Apart(x, y) is { } known ? known.IsEmpty ? known : new(known.Low + p - q, known.High + p - q) : Range.Any;
         }
-        // A single number beside a vector stands for each lane.
+        // A scalar beside a vector broadcasts to every lane.
         if (a.Type.Pir is not { } t || b.Type.Pir is not { } u || t.Element != u.Element || t.IsVector && u.IsVector && t.Lanes != u.Lanes) {
             return Range.Any;
         }
@@ -276,7 +276,7 @@ public sealed partial class Checker {
         return all;
     }
 
-    /// <summary>Extracts <c>term + constant</c> from a non-wrapping, non-saturating integer expression.</summary>
+    /// <summary>Extracts <c>term + constant</c> from a checked (non-wrapping, non-saturating) integer expression.</summary>
     static (Term Name, BigInteger Plus)? Linear(Expr e) => e.Type is not Ty.Plain { IsWhole: true } ? null : Unled(e) switch {
         Literal l => (default, l.Range.Low),
         Read or MemoryRead => TermOf(e) is { } name ? (name, 0) : null,
@@ -311,7 +311,7 @@ public sealed partial class Checker {
         };
     }
 
-    /// <summary>For nonnegative factors with <c>x &lt; 2^n</c>, bounds <c>(x * y) &gt;&gt; n</c> strictly below positive y, or at zero for y = 0.</summary>
+    /// <summary>Bounds <c>(x * y) &gt;&gt; n</c> below positive <c>y</c> (or at zero when <c>y == 0</c>) for nonnegative factors with <c>x &lt; 2^n</c>.</summary>
     static IEnumerable<(Expr, BigInteger)> Scaled(Operate shift) {
         if (Unled(shift.A) is not Operate { Op: Arith.Mul, Mode: Mode.Proved } of || Unled(shift.B) is not Literal by || of.A.Range.Low < 0 || of.B.Range.Low < 0) {
             return [];
@@ -379,7 +379,7 @@ public sealed partial class Checker {
             return null;
         }
         if (e.Type.Scalar is not { IsInt: true } t) {
-            Error("T001", s.Span, new($"View index or length expects an integer, but {Quoted(s.Text, "this")} is `{e.Type}`"), e.Type is Ty.Enum n ? Convert(s.Span, n, n.Number, s.Text) : Stand(s.Span, "0"));
+            Error("T001", s.Span, new($"View index or length requires an integer, found `{e.Type}`") { Help = e.Type is Ty.Enum en ? $"Convert `{s.Text}` to `{en.Number}` explicitly." : "Pass a nonnegative integer expression." }, e.Type is Ty.Enum n ? Convert(s.Span, n, n.Number, s.Text) : Stand(s.Span, "0"));
             return null;
         }
         if (failing is not null && e is not (Literal or Read) && Linear(e) is null) {
@@ -387,13 +387,13 @@ public sealed partial class Checker {
             ahead!.Add(store);
             e = name;
         }
-        if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => e.Range.High < 0 ? new($"Negative view index or length {Said(e)}") { Note = e.Range.Low == e.Range.High ? null : "Every value that it can have is negative." }
-            : new($"Cannot prove that {Quoted(s.Text, "this number")} is nonnegative") { Note = $"It can be {Said(e)}, and indices and lengths start at zero.", Help = Guard(s.Text, ">=", "0", e) }, fix)) {
+        if (t.IsSigned && e.Range.Low < 0 && !Inside(Constant(e.Type, 0), 0, e, "R011", s.Span, () => e.Range.High < 0 ? new($"Negative view index or length {Said(e)}") { Note = e.Range.Low == e.Range.High ? null : "Every value in its inferred range is negative.", Help = "Use a nonnegative integer index or length." }
+            : new($"Cannot prove that {Quoted(s.Text, "this value")} is nonnegative") { Note = $"Its inferred range is {Said(e)}, and indices and lengths start at `0`.", Help = Guard(s.Text, ">=", "0", e) }, fix)) {
             return null;
         }
         var most = (BigInteger)ulong.MaxValue;
-        if (e.Range.High > most && !Inside(e, 0, Constant(e.Type, most), "R011", s.Span, () => e.Range.Low > most ? new($"{Said(e)} exceeds the maximum `u64` value `{most}`")
-            : new($"Cannot prove that {Quoted(s.Text, "this number")} fits `u64`") { Note = $"The inferred range is {Said(e)}.", Help = Guard(s.Text, "<=", $"{most}", e) }, fix)) {
+        if (e.Range.High > most && !Inside(e, 0, Constant(e.Type, most), "R011", s.Span, () => e.Range.Low > most ? new($"View index or length {Said(e)} exceeds the maximum `u64` value `{most}`") { Help = "Use a value that fits in `u64`." }
+            : new($"Cannot prove that {Quoted(s.Text, "this value")} fits in `u64`") { Note = $"Its inferred range is {Said(e)}.", Help = Guard(s.Text, "<=", $"{most}", e) }, fix)) {
             return null;
         }
         return Counted(e);
@@ -583,7 +583,7 @@ public sealed partial class Checker {
             (start, a) = Keep(a);
         }
         // If end preceded start, the `else` branch already exited.
-        var (low, high) = Linear(begin) is var (x, p) && Linear(b) is var (y, q) && x == y ? (BigInteger.Max(0, q - p), q - p + a.Range.Low)  // both ends count from one name
+        var (low, high) = Linear(begin) is var (x, p) && Linear(b) is var (y, q) && x == y ? (BigInteger.Max(0, q - p), q - p + a.Range.Low)  // Both endpoints offset from the same base variable.
             : (BigInteger.Max(0, b.Range.Low - a.Range.High), BigInteger.Min(b.Range.High, v.Length.Range.High));
         var none = a is Literal { Range.High.IsZero: true };
         // Recognize a..a + count so the slice inherits count's symbolic variable.
@@ -613,6 +613,7 @@ public sealed partial class Checker {
         }
         Error("T020", s.Span, new($"Cannot slice {Quoted(s.Text, "this value")} of type `{from.Type}`") {
             Note = "Slicing requires a view, array, or table.",
+            Help = "Slice a view, array, or table instead.",
         }, Stand(all.Span, "0"));
         return null;
     }
@@ -639,7 +640,7 @@ public sealed partial class Checker {
         var type = args[0].Value;
         var writes = type.Kind == SyntaxKind.Unary && type.Nodes.Count > 0;
         if (Made(writes ? type.Nodes[0] : type) is not (var element, null)) {
-            return Bad("T001", type.Span, new("`claim` expects a view type `[T]` or `&[T]` as its first argument"), Stand(type.Span, "[u8]"));
+            return Bad("T001", type.Span, new("`claim` requires a view type `[T]` or `&[T]` as its first argument") { Help = "Write `[T]` for a read-only view or `&[T]` for a writable view, such as `claim([u8], p, n)`." }, Stand(type.Span, "[u8]"));
         }
         Node(s.Span, "it constructs a view from a raw address");
         var at = Unwrapped(() => Coerce(Bind(args[1].Value, Ty.Ptr), Ty.Ptr, args[1].Value.Span));
@@ -869,7 +870,7 @@ public sealed partial class Checker {
     /// <summary>Converts a view, array, or table to expected view type <paramref name="want"/>; returns null if not applicable.</summary>
     Expr? Fitted(Expr e, Ty want, Span span) {
         if (e.Type is Ty.Record rx && want is Ty.Record ry && (rx.Home, rx.Name) == (ry.Home, ry.Name) && rx != ry) {
-            return Writable(ry) ? Bad("N011", span, new($"Cannot pass read-only `{rx}` as writable `{ry}`"), Stand(span, Zero(ry))) : new Retyped(ry, e);
+            return Writable(ry) ? Bad("N011", span, new($"Cannot pass read-only `{rx}` as writable `{ry}`") { Help = "Pass writable storage, or change the parameter to a read-only type." }, Stand(span, Zero(ry))) : new Retyped(ry, e);
         }
         if (want is not Ty.View to || See(e) is not { } v || !(Same(v.Type.Element, to.Element) || !to.Writes && v.Type.Element is Ty.Plain a && to.Element is Ty.Plain b && a.Type == b.Type && a.Domain.Within(b.Domain))) {
             return null;

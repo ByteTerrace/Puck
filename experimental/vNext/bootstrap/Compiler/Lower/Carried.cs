@@ -8,9 +8,9 @@ namespace Puck.Compiler;
 /// replacement of aggregates (Muchnick, <i>Advanced Compiler Design and Implementation</i>, §12.2) for loop-carried vectors.
 /// </summary>
 /// <remarks>
-/// A vector carried whole goes through a vector register every turn: its lanes are taken out to be used and put back to be
-/// carried, and those moves stand on the loop's critical path. Carried by lane, each lane stays in its own register. The
-/// loop's result is made whole once after the loop, and lanes taken from it there come straight from the carried lanes.
+/// A vector carried whole stays in a vector register every iteration: its lanes are extracted for use and reinserted to be
+/// carried, putting those moves on the loop's critical path. Carried by lane, each lane stays in its own register. The
+/// loop's result is reconstructed once after the loop, and lanes extracted from it there read directly from the carried lanes.
 /// </remarks>
 public sealed class Carried {
     int copies;
@@ -18,12 +18,12 @@ public sealed class Carried {
     public static Function Run(Function f) => Rewrite.All(f.Body).Any(i => i is Loop l && l.Body.Params.Any(p => Whole(p.Type)))
         ? f with { Body = new Carried().Of(f.Body, new(StringComparer.Ordinal), new(StringComparer.Ordinal)) } : f;
 
-    /// <summary>Whether a value of type <paramref name="t"/> can be carried as its lanes: a vector of whole numbers.</summary>
+    /// <summary>Returns whether a value of type <paramref name="t"/> can be carried as its lanes (an integer vector).</summary>
     static bool Whole(PType t) => t.IsVector && t.IsInt;
 
     /// <summary>
-    /// Rewrites <paramref name="r"/>, innermost loops first. <paramref name="lanes"/> holds the scalar lanes of vectors made in scope,
-    /// and <paramref name="now"/> the lanes that stand for extracts dropped in scope, which regions inside read too.
+    /// Rewrites <paramref name="r"/> innermost loops first. <paramref name="lanes"/> maps constructed vectors in scope to their scalar lanes,
+    /// and <paramref name="now"/> maps eliminated extracts in scope to their replacement lane values, visible to nested regions.
     /// </summary>
     Region Of(Region r, Dictionary<string, Value[]> lanes, Dictionary<string, Value> now) {
         var made = new List<Instr>();
@@ -46,8 +46,8 @@ public sealed class Carried {
     }
 
     /// <summary>
-    /// Carries each slot of <paramref name="l"/> that qualifies by lane: emits the lanes of its starting values, the loop and
-    /// the whole results to <paramref name="made"/>, and returns true; returns false, emitting nothing, where no slot qualifies.
+    /// Carries each qualifying slot of <paramref name="l"/> by lane: appends the initial lane extracts, the rewritten loop, and
+    /// the reconstructed vector results to <paramref name="made"/>. Returns <see langword="true"/> if any slot qualified; otherwise emits nothing and returns <see langword="false"/>.
     /// </summary>
     bool Split(Loop l, List<Instr> made, Dictionary<string, Value[]> lanes) {
         var shift = l.Index ? 1 : 0;

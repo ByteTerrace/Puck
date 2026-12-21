@@ -4,8 +4,8 @@ using Puck.Compiler.X64;
 namespace Puck.Laws;
 
 /// <summary>
-/// Emission reads a function and never changes it: every function of the node is emitted twice, with the function described before and after
-/// (the owner, 12-20: "emission and judging never change their input"). A change of the function or other bytes the second time fails.
+/// Checks that emission never mutates its input function by emitting every node function twice and asserting
+/// the input descriptor and output bytes remain identical.
 /// </summary>
 static class PureLaws {
     public static void Emission() {
@@ -18,7 +18,7 @@ static class PureLaws {
             Emitter.Twice.Value = false;
         }
         var count = Emitter.EmittedTwice - before;
-        Assert.True(count > 100, $"only {count} functions were emitted, so the law judged too little");
-        Console.WriteLine($"x86/pure: {count} functions emitted twice, each unchanged and alike");
+        Assert.True(count > 100, $"only {count} functions emitted; too few to verify");
+        Console.WriteLine($"x86/pure: {count} functions emitted twice with identical inputs and bytes");
     }
 }

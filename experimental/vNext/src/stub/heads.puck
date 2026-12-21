@@ -50,7 +50,8 @@ fn present(root: ptr, server: [u8], name: [u8; 32], most: u64, to: &Texts.Cursor
   return if code == .store then .store else .missing
 }
 
-// Verifies the signer certificate against Root.point() (REL11), channel (REL12), expiry (REL13), and both P-384 signatures (REL14).
+// Verifies the signer certificate against Root.point() (REL11), channel (REL12), expiry (REL13), and both P-384
+// signatures (REL14).
 fn check_signer(root: ptr, server: [u8], m: &Release.Manifest) -> Verdict {
   let text = stack(Texts.Cursor)
   let fetched = present(root = root, server = server, name = m.signer, most = Http.text_most, to = &text)
@@ -73,9 +74,9 @@ fn check_signer(root: ptr, server: [u8], m: &Release.Manifest) -> Verdict {
   return refused
 }
 
-/// Parses `head` into `m`, verifies its channel, signer, lineage, and fetches all required objects into `root`. `last`
-/// and `sequence` identify the currently installed manifest and are ignored on first install (when `pinned` is
-/// non-empty). On first install, `pinned` must match the manifest's stub digest for this platform.
+/// Parses `head` into `m`, verifies its channel, signer, and lineage, and fetches all required objects into `root`. On
+/// first install (when `pinned` is non-empty), skips `sequence` and lineage checks (though a head matching `last` still
+/// returns `Verdict.known`) and requires `pinned` to match the manifest's stub digest for this platform.
 export fn accept(
   root: ptr,
   server: [u8],
@@ -126,7 +127,7 @@ fn follows(root: ptr, server: [u8], m: &Release.Manifest, last: [u8; 32], sequen
   return false
 }
 
-// Ensures every object listed in m for this platform is present and matches its declared byte size.
+// Ensures every object listed in m for this platform is present, verified, and matches its declared byte size.
 fn closure(root: ptr, server: [u8], m: &Release.Manifest) -> Verdict {
   let r = stack(Texts.Cursor)
   r.rest = m.listed

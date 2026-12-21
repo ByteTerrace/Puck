@@ -47,7 +47,7 @@ public static class Ops {
     static OpInfo Unary(ushort code, string name, Stages stages = Stages.All) => new(code, name, UnaryShape, OpEffect.Value, stages);
     static OpInfo Binary(ushort code, string name) => new(code, name, BinaryShape, OpEffect.Value);
 
-    /// <summary>Every opcode the subset may contain, by number.</summary>
+    /// <summary>Gets every opcode permitted in the subset, keyed by opcode number.</summary>
     public static IReadOnlyDictionary<ushort, OpInfo> Table { get; } = new OpInfo[] {
         new(Name, "OpName", [Word.Id, Word.String], OpEffect.Debug),
         new(MemberName, "OpMemberName", [Word.Id, Word.Literal, Word.String], OpEffect.Debug),

@@ -51,7 +51,7 @@ public static class CompilerIdentity {
             }
             var path = Path.Combine(directory, name + ".dll");
             if (!File.Exists(path)) {
-                throw new FileNotFoundException($"Compiler library '{name}.dll' was not found in '{directory}' while computing compiler identity.", path);
+                throw new FileNotFoundException($"Compiler library `{name}.dll` was not found in `{directory}` while computing compiler identity.", path);
             }
             var image = File.ReadAllBytes(path);
             using var pe = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image));

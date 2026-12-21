@@ -1,6 +1,6 @@
 /// Maps all code images of a plan atomically (`spec/image.md` §5): verifies all images, allocates code-pool space,
-/// binds imports, applies page protections, and registers unwind tables. Raw module because mapped code uses raw
-/// addresses.
+/// binds imports, applies page protections, and registers unwind tables. This module is `raw` because mapped code uses
+/// raw addresses.
 raw module Map
 import Os
 import Bytes
@@ -20,25 +20,25 @@ export enum Refusal: u32 {
   interface = 22
   signature = 23
   raw = 24             /// world plan references a raw image
-  pages = 100          /// OS failed to reserve, protect, or register pages
+  pages = 100          /// OS failed to reserve, protect, or register pages, or store refused a read
   full = 101           /// code pool has insufficient capacity (BUD04)
 }
 
 /// Header for a mapped plan stored in OS-reserved memory, followed immediately by one entry per code image.
 export struct Mapping { plan: Plan.Plan file: [u8] }
 
-// Per-code mapping record.
 struct Entry {
   file: [u8]
   image: Pkm.Image
   slots: [u8]          // Binding slot pairs from Plan.next_code.
   at: ptr
-  cells: ptr           // 64-byte isolated allocation per import slot for data cells.
+  cells: ptr           // One 64-byte stride per import slot for data cells.
   unwinds: bool        // True once OS unwind rows are registered.
 }
 
-/// Maps all code images for `plan` and writes the mapping handle to `out`. On success, ownership of `file` transfers to
-/// the mapping until `unmap`; on failure, `file` remains the caller's.
+/// Maps all code images for `plan` and writes the mapping handle to `out`. On success, ownership of `file` (opened via
+/// `Cas.open_object` or `Cas.read_file`) transfers to the mapping until `unmap`; on failure, `file` remains the
+/// caller's.
 export fn map(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Refusal {
   let pages = Os.reserve(bytes = size(Mapping) + u64(min(plan.codes, 4096)) * size(Entry))
   if u64(pages) == 0 { return .pages }
@@ -195,7 +195,8 @@ export fn pool_bytes(mapping: ptr, pool: u32) -> u64? {
   return Plan.pool_bytes(plan = &mappings[0].plan, index = pool)
 }
 
-/// Deregisters unwind rows, returns code-pool blocks, releases cell and image pages, and frees the retained plan file.
+/// Deregisters unwind rows, returns code-pool blocks, releases cell, image, and header pages, and frees the retained
+/// plan file.
 export fn unmap(mapping: ptr) {
   let mappings = claim(&[Mapping], mapping, 1)
   let m = &mappings[0]

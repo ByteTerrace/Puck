@@ -69,7 +69,7 @@ public sealed class Store {
         return PutAsync(Digest.Of(bytes.Span), stream, bytes.Length, cancel);
     }
 
-    /// <summary>Atomically writes a named record relative to <see cref="Root"/> via temp file, flush, and rename. Returns false if a record already exists and replacement is disabled.</summary>
+    /// <summary>Atomically writes a named record relative to <see cref="Root"/> via temp file, flush, and rename. Returns <see langword="false"/> if a record already exists and replacement is disabled.</summary>
     public bool WriteRecord(string relative, ReadOnlySpan<byte> bytes, bool replace) {
         var path = Path.Combine(Root, relative);
         CreateDirectory(Path.GetDirectoryName(path)!);

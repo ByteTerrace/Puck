@@ -54,7 +54,7 @@ public static class ElfWriter {
         var libraries = imports.Select(i => i.Library).Distinct(StringComparer.Ordinal).ToList();
         var needed = libraries.Select(l => dynstr[l]).ToList();
         var importNames = imports.Select(i => dynstr[i.Symbol]).ToList();
-        // version needs: one per (library, version), indexes from 2 (0 local and 1 global are reserved)
+        // Version requirements: one per (library, version), indexed from 2 (0 is local and 1 is global).
         var versions = imports.Where(i => i.Version is not null).Select(i => (i.Library, Version: i.Version!)).Distinct().ToList();
         var versionIndex = versions.Select((v, k) => (v, k)).ToDictionary(p => p.v, p => (ushort)(p.k + 2));
         var versionLibraries = versions.Select(v => v.Library).Distinct(StringComparer.Ordinal).ToList();
@@ -64,7 +64,7 @@ public static class ElfWriter {
         var nsym = imports.Count + 1;
         var ehFrameSize = EhFrame(symbols, 0, 0).Bytes.Length;
 
-        // the read-only segment: headers, interpreter, dynamic linking tables, unwind tables, read-only data
+        // Read-only segment: headers, interpreter, dynamic linking tables, unwind tables, and read-only data.
         var at = 64 + 56 * Headers;
         int Take(int size, int align) {
             at = Align(at, align);
@@ -83,7 +83,7 @@ public static class ElfWriter {
         var ehFrame = Take(ehFrameSize, 8);
         var ro = Take(image.ReadOnly.Length, 16);
         var readEnd = at;
-        // the executable segment, then the writable one: dynamic table and GOT (RELRO), then data on its own page
+        // Executable segment, then writable segment: dynamic table and GOT (RELRO), then data on its own page.
         var text = Up(readEnd);
         var rw = Up(text + image.Text.Length);
         var dynamicCount = needed.Count + 5 + (imports.Count > 0 ? 3 : 0) + (versions.Count > 0 ? 3 : 0) + 5;
@@ -94,7 +94,7 @@ public static class ElfWriter {
         var loadedEnd = image.Data.Length > 0 ? data + image.Data.Length : got + 8 * imports.Count;
         Require.That(Math.Max(loadedEnd, relroEnd) < int.MaxValue - Page, "EXE09", $"ELF load extent {Math.Max(loadedEnd, relroEnd)} bytes must be below 2147479551 bytes for RIP-relative addressing");
 
-        // what is not loaded: the symbol table and the section names, then the section headers
+        // Non-loaded metadata: symbol table, section names, and section headers.
         var symstr = new Strings();
         var symNames = symbols.Select(s => symstr[s.Name]).ToList();
         at = loadedEnd;
@@ -163,7 +163,7 @@ public static class ElfWriter {
         U16(60, sections.Count);
         U16(62, index[".shstrtab"]);
 
-        // program headers, in the order the loader expects: PHDR and INTERP before the loads, loads by address
+        // Program headers in loader order: PHDR and INTERP before loads, loads ordered by address.
         var ph = 64;
         void Ph(uint type, uint flags, long offset, long size, long memory, long align) {
             U32(ph, type);
@@ -188,7 +188,7 @@ public static class ElfWriter {
         Ph(0x6474E551, R | W, 0, 0, 0, 16);                                         // PT_GNU_STACK, not executable
 
         Encoding.ASCII.GetBytes(Interpreter, s0[interp..]);
-        // DT_HASH with one empty bucket: the executable exports nothing
+        // DT_HASH with one empty bucket because the executable exports no symbols.
         U32(hash, 1);
         U32(hash + 4, nsym);
         for (var i = 0; i < imports.Count; i++) {
@@ -286,7 +286,7 @@ public static class ElfWriter {
             BinaryPrimitives.WriteInt32LittleEndian(s0[(text + (int)x.At)..], checked((int)(target - (text + x.NextInstruction))));
         }
 
-        // .symtab: local function symbols in .text (nothing is exported), then the section headers
+        // .symtab: local function symbols in .text (no exports), then section headers.
         for (var i = 0; i < symbols.Count; i++) {
             var o = symtab + 24 * (i + 1);
             U32(o, symNames[i]);
@@ -373,7 +373,7 @@ public static class ElfWriter {
                     Advance(4);                     // after mov rbp, rsp
                     b.AddRange([0x0D, 6]);          // DW_CFA_def_cfa_register rbp
                     foreach (var e in s.Epilogues ?? []) {
-                        Advance(e);                 // at the ret, rbp is the caller's again
+                        Advance(e);                 // At `ret`, `rbp` holds the caller's value again.
                         b.Add(0x0A);                // DW_CFA_remember_state
                         b.AddRange([0x0C, 7, 8]);   // DW_CFA_def_cfa rsp, 8
                         b.Add(0xC6);                // DW_CFA_restore rbp
@@ -414,18 +414,18 @@ public static class ElfWriter {
     static bool Printable(string? s) => !string.IsNullOrEmpty(s) && s.All(c => c is > ' ' and <= '~');
 
     static void Check(ExecutableImage image) {
-        Require.That(image.Platform == ExecutablePlatform.Linux, "EXE01", $"ELF writer requires Linux target, found {image.Platform}. Use the PE writer for Windows.");
-        Require.That(image.Text.Length > 0 && image.EntryOffset < image.Text.Length, "EXE02", $"Entry offset {image.EntryOffset} is outside the {image.Text.Length}-byte `.text` section.");
+        Require.That(image.Platform == ExecutablePlatform.Linux, "EXE01", $"ELF writer requires Linux target, found `{image.Platform}`. Use the PE writer for Windows.");
+        Require.That(image.Text.Length > 0 && image.EntryOffset < image.Text.Length, "EXE02", $"Entry offset `{image.EntryOffset}` is outside the {image.Text.Length}-byte `.text` section");
         foreach (var i in image.Imports) {
-            Require.That(Printable(i.Library) && Printable(i.Symbol), "EXE03", $"Import '{i.Library}' '{i.Symbol}' must use non-empty printable ASCII names without spaces.");
-            Require.That(i.Version is null || Printable(i.Version), "EXE05", $"Import '{i.Symbol}' version '{i.Version}' must be non-empty printable ASCII without spaces (for example `GLIBC_2.34`) or omitted.");
+            Require.That(Printable(i.Library) && Printable(i.Symbol), "EXE03", $"Import `{i.Library}` `{i.Symbol}` must use nonempty printable ASCII names without spaces");
+            Require.That(i.Version is null || Printable(i.Version), "EXE05", $"Import `{i.Symbol}` version `{i.Version}` must be nonempty printable ASCII without spaces (for example `GLIBC_2.34`) or omitted");
         }
         var dup = image.Imports.GroupBy(i => i.Symbol, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1);
-        Require.That(dup is null, "EXE04", $"Duplicate import symbol '{dup?.Key}' ({dup?.Count()} occurrences). Share a single GOT slot.");
+        Require.That(dup is null, "EXE04", $"Duplicate import symbol `{dup?.Key}` ({dup?.Count()} occurrences). Share a single GOT slot.");
         var spans = image.Fixups.OrderBy(x => x.At).ToList();
         foreach (var x in spans) {
             Require.That(x.At + 4L <= image.Text.Length && x.NextInstruction >= x.At + 4L && x.NextInstruction <= x.At + 8L && x.NextInstruction <= image.Text.Length, "EXE06",
-                $"Fixup at offset {x.At} (next instruction {x.NextInstruction}) is invalid for the {image.Text.Length}-byte `.text` section (requires 4-byte disp32 and at most 4 immediate bytes).");
+                $"Fixup at offset `{x.At}` (next instruction `{x.NextInstruction}`) is invalid for the {image.Text.Length}-byte `.text` section (requires 4-byte `disp32` and at most 4 immediate bytes)");
             var (limit, what) = x.Target switch {
                 FixupTarget.Text => (image.Text.Length, "code"),
                 FixupTarget.ReadOnly => (image.ReadOnly.Length, "read-only data"),
@@ -433,26 +433,26 @@ public static class ElfWriter {
                 FixupTarget.Import => (8 * image.Imports.Count, "import slots"),
             };
             var aligned = x.Target != FixupTarget.Import || x.TargetOffset % 8 == 0;
-            Require.That(x.TargetOffset < limit && aligned, "EXE08", $"Fixup at offset {x.At} targets offset {x.TargetOffset} of {limit}-byte {what}{(aligned ? "" : " (not 8-byte aligned)")}.");
+            Require.That(x.TargetOffset < limit && aligned, "EXE08", $"Fixup at offset `{x.At}` targets offset `{x.TargetOffset}` of {limit}-byte {what}{(aligned ? "" : " (not 8-byte aligned)")}");
         }
         for (var k = 1; k < spans.Count; k++) {
-            Require.That(spans[k].At >= spans[k - 1].At + 4, "EXE07", $"Fixups at offsets {spans[k - 1].At} and {spans[k].At} overlap.");
+            Require.That(spans[k].At >= spans[k - 1].At + 4, "EXE07", $"Fixups at offsets `{spans[k - 1].At}` and `{spans[k].At}` overlap");
         }
         var symbols = (image.Symbols ?? []).OrderBy(s => s.Offset).ToList();
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var s in symbols) {
-            Require.That(Printable(s.Name) && names.Add(s.Name), "EXE10", $"Symbol '{s.Name}' is empty, contains spaces, non-ASCII or control characters, or duplicates another symbol.");
-            Require.That(s.Size > 0 && s.Offset + (long)s.Size <= image.Text.Length, "EXE11", $"Symbol '{s.Name}' range [{s.Offset}, {s.Offset + (long)s.Size}) is empty or exceeds the {image.Text.Length}-byte `.text` section.");
+            Require.That(Printable(s.Name) && names.Add(s.Name), "EXE10", $"Symbol `{s.Name}` is empty, contains spaces, non-ASCII or control characters, or duplicates another symbol");
+            Require.That(s.Size > 0 && s.Offset + (long)s.Size <= image.Text.Length, "EXE11", $"Symbol `{s.Name}` range `[{s.Offset}, {s.Offset + (long)s.Size})` is empty or exceeds the {image.Text.Length}-byte `.text` section");
             var epilogues = s.Epilogues ?? [];
             var ok = s.Frame == FrameKind.Rbp
                 ? s.Size >= 4 && epilogues.All(e => e >= 4 && e < s.Size) && epilogues.Zip(epilogues.Skip(1)).All(p => p.First < p.Second)
                 : epilogues.Count == 0;
             Require.That(ok, "EXE13", s.Frame == FrameKind.Rbp
-                ? $"Symbol '{s.Name}' (`rbp` frame) is shorter than 4 bytes or has epilogues [{string.Join(", ", epilogues)}] not strictly increasing or outside [4, {s.Size})."
-                : $"Symbol '{s.Name}' (`{s.Frame.ToString().ToLowerInvariant()}` frame) cannot list epilogues.");
+                ? $"Symbol `{s.Name}` (`rbp` frame) is shorter than 4 bytes or has epilogues `[{string.Join(", ", epilogues)}]` not strictly increasing or outside `[4, {s.Size})`"
+                : $"Symbol `{s.Name}` (`{s.Frame.ToString().ToLowerInvariant()}` frame) cannot list epilogues");
         }
         for (var k = 1; k < symbols.Count; k++) {
-            Require.That(symbols[k].Offset >= symbols[k - 1].Offset + symbols[k - 1].Size, "EXE12", $"Symbols '{symbols[k - 1].Name}' and '{symbols[k].Name}' overlap.");
+            Require.That(symbols[k].Offset >= symbols[k - 1].Offset + symbols[k - 1].Size, "EXE12", $"Symbols `{symbols[k - 1].Name}` and `{symbols[k].Name}` overlap");
         }
     }
 }

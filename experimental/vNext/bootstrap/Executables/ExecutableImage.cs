@@ -10,14 +10,14 @@ public enum FixupTarget { Text, ReadOnly, Data, Import }
 /// <summary>Describes an imported system-library function. On ELF, <paramref name="Version"/> emits symbol-version requirements (e.g. <c>GLIBC_2.34</c>); PE ignores it.</summary>
 public sealed record ExecutableImport(string Library, string Symbol, string? Version = null);
 /// <summary>
-/// Gives the 32-bit displacement at text offset <c>At</c>, <c>rva(target) + TargetOffset - rva(text + NextInstruction)</c>.
+/// Gets the 32-bit displacement at text offset <c>At</c>: <c>rva(target) + TargetOffset - rva(text + NextInstruction)</c>.
 /// </summary>
 public sealed record Rel32Fixup(uint At, uint NextInstruction, FixupTarget Target, uint TargetOffset);
 /// <summary>Describes a Windows x64 function-table entry for <c>[Begin, End)</c> with Microsoft <c>UNWIND_INFO</c> bytes (emitted to <c>.pdata</c>/<c>.xdata</c> on PE; ignored on ELF).</summary>
 public sealed record UnwindEntry(uint Begin, uint End, ReadOnlyMemory<byte> UnwindInfo);
 /// <summary>Describes how a function maintains its stack frame for DWARF unwinding.</summary>
 /// <remarks>
-/// <see cref="Rbp"/> begins with <c>push rbp; mov rbp, rsp</c> (4 bytes) and keeps rbp as frame pointer for calls or local storage. <see cref="Leaf"/> never modifies <c>rsp</c>.
+/// <see cref="Rbp"/> begins with <c>push rbp; mov rbp, rsp</c> (4 bytes) and keeps <c>rbp</c> as frame pointer for calls or local storage. <see cref="Leaf"/> never modifies <c>rsp</c>.
 /// <see cref="Entry"/> marks the process entry point where unwinding terminates.
 /// </remarks>
 public enum FrameKind { Rbp, Leaf, Entry }

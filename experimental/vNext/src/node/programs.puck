@@ -12,7 +12,8 @@ export enum Act: u32 {
   hold = 12 gone = 13
 }
 
-/// Decoded migration instruction. Fields unused by `act` remain zero.
+/// Decoded migration instruction. `next` resets `from`, `to`, and (outside a repeat body) `turns`; other unused fields
+/// keep their prior values.
 export struct Op {
   act: Act
   from: u32            /// byte offset read in the source arena
@@ -30,7 +31,7 @@ export struct Op {
   low: [u8] high: [u8]    /// inclusive little-endian clamp bounds for `Act.hold`
   within: [u8]         /// human-readable range string logged for `Act.hold`
   ops: u32             /// number of operations skipped by `Act.unless` or repeated by `Act.repeat`
-  turns: u64           /// remaining extra iterations of the enclosing `Act.repeat`
+  turns: u64           /// extra iterations (`count - 1`) of the enclosing `Act.repeat`
   under: u32           // Remaining operations inside the enclosing repeat body.
   from_step: u32       /// byte offset added to the source offset on each `Act.repeat` iteration
   to_step: u32         /// byte offset added to the destination offset on each `Act.repeat` iteration

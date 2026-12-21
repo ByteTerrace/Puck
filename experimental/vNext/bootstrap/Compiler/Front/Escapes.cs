@@ -34,6 +34,7 @@ sealed class Escapes {
 
     Escapes(Action<object, string> refuse) => this.refuse = refuse;
 
+    /// <summary>Checks that no view referencing a local stack buffer escapes <paramref name="f"/>.</summary>
     /// <param name="refuse">Callback invoked with the offending statement or call node and reason when a local buffer view escapes.</param>
     public static void Check(FunctionSymbol f, Action<object, string> refuse) {
         var e = new Escapes(refuse);
@@ -90,7 +91,7 @@ sealed class Escapes {
                 Calls(w.At);
                 Calls(w.Value);
                 if (w.Type.HoldsView) {
-                    Put(Points(w.Value), Points(w.At), w, "this keeps a view of a buffer that ends with the function, in a place that does not");
+                    Put(Points(w.Value), Points(w.At), w, "Stores a view of a local stack buffer into storage that outlives this function");
                 }
                 break;
         }
@@ -120,7 +121,7 @@ sealed class Escapes {
             return;
         }
         foreach (var a in call.Args.Where(a => a.Type is Ty.Ref { Target.HoldsView: true } or Ty.View { Writes: true, Element.HoldsView: true })) {
-            Put(Given(call, OnlyWrites(a.Type is Ty.Ref r ? r.Target : ((Ty.View)a.Type).Element)), Points(a), call, "this call may keep a view of a buffer of this function in a place that outlives it; give it a place of the function's own, or the buffer by itself");
+            Put(Given(call, OnlyWrites(a.Type is Ty.Ref r ? r.Target : ((Ty.View)a.Type).Element)), Points(a), call, "Call may store a view of a local stack buffer into storage that outlives this function");
         }
     }
 

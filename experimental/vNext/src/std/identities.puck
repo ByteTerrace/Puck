@@ -82,7 +82,6 @@ export fn is_recording_of(bytes: [u8], id: [u8; 32]) -> bool {
   return is_recording(bytes = bytes) and names(identity = identity, id = id)
 }
 
-// Hash the tagged identity directly from the file to compare with id.
 fn names(identity: [u8], id: [u8; 32]) -> bool {
   let own = stack([u8; 32])
   let h = stack(Sha256.Hash)
