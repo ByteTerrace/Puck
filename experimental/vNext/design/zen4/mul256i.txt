@@ -1,0 +1,9 @@
+plant: adox for adcx  WRONG in 998 of 2000
+mul256                right
+mul256, imul for the top limb right
+mul256                1 chain    a pass   13.77 ( 13.76 to  13.77)   each chain  13.77   quiet 20 of 20
+mul256                2 chains   a pass   27.94 ( 27.93 to  27.96)   each chain  13.97   quiet 20 of 20
+mul256                4 chains   a pass   56.00 ( 55.99 to  56.00)   each chain  14.00   quiet 20 of 20
+mul256, imul for the top limb 1 chain    a pass   13.06 ( 13.04 to  13.09)   each chain  13.06   quiet 20 of 20
+mul256, imul for the top limb 2 chains   a pass   19.95 ( 19.94 to  19.96)   each chain   9.98   quiet 20 of 20
+mul256, imul for the top limb 4 chains   a pass   39.98 ( 39.98 to  39.99)   each chain  10.00   quiet 20 of 20
