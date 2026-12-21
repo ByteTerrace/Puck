@@ -549,7 +549,7 @@ public sealed partial class Checker {
 
     Seq<Expr>? Arguments(Syntax s, IReadOnlyList<Ty> types) => Unwrapped(() => {
         var args = ArgumentsOf(s);
-        var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Given(a.Value, types[i]) : Bind(a.Value, null)).ToArray();
+        var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Fit(a.Value, types[i]) : Bind(a.Value, null)).ToArray();
         return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);
     });
 
@@ -775,7 +775,7 @@ public sealed partial class Checker {
                     : new($"Member `{a.Name}` is initialized twice in `{r}`"), Stand(s.Span, Zero(r)));
             }
             Noted(a.Node.Token(TokenKind.Name)!.Value.Span, r, a.Name, Uses.Writes);
-            parts[i] = Unwrapped(() => Given(a.Value, r.Members[i].Type));
+            parts[i] = Unwrapped(() => Fit(a.Value, r.Members[i].Type));
             bad |= parts[i]!.Type.IsUnknown;
         }
         for (var i = 0; i < parts.Length; i++) {
@@ -1288,8 +1288,11 @@ public sealed partial class Checker {
             return Bad("T006", x.Span, new($"`clamp` expects numeric operands, but found `{value.Type}`"), Stand(s.Span, x.Text));
         }
         Expr Edge(Syntax e) {
+            var exact = asItIs.ContainsKey(s) && t is { IsInt: true, IsVector: false };
+            // Where the value is exact its ends are too: a bare one keeps its number, and all three meet below.
+            if (exact && Exactly(e) is { } number) return Constant(Range.Exactly(number).Within(Range.Of(t)) ? value.Type : Wider(true, Range.Exactly(number)) ?? value.Type, number);
             var edge = Bind(e, Flexible(e) ? new Ty.Plain(t.Element) : want);
-            if (asItIs.ContainsKey(s) && !t.IsVector && edge.Type is Ty.Plain { IsWhole: true } && edge.Range.Within(Range.Of(t.Element))) edge = In(edge, value.Type);
+            if (exact && edge.Type is Ty.Plain { IsWhole: true, Type.IsVector: false }) return edge;
             if (t.IsFixed) edge = Numbered(value, edge, x.Span, e.Span).B;
             if (edge.Type.Pir != t.Element || !t.IsVector) return Coerce(edge, value.Type, e.Span);
             return t.IsFixed ? edge : Once(edge, one => Vector(new Ty.Plain(t), [.. Enumerable.Repeat(one, t.Lanes)]) with { Range = edge.Range });
@@ -1298,6 +1301,12 @@ public sealed partial class Checker {
         var (low, high) = (Edge(lo), Edge(hi));
         if (low.Type.IsUnknown || high.Type.IsUnknown) {
             return UnknownValue;
+        }
+        if (asItIs.ContainsKey(s) && t is { IsInt: true, IsVector: false } && (low.Type != value.Type || high.Type != value.Type)) {
+            if (Meeting(value, low) is not { } part || Meeting(In(value, part), high) is not { } all) {
+                return Bad("R001", s.Span, new("Cannot clamp values whose combined range exceeds 128 bits"), Stand(s.Span, x.Text));
+            }
+            (value, low, high, t) = (In(value, all), In(low, all), In(high, all), all.Pir!);
         }
         if (t.IsFixed) {
             if (LongNumber(value, low, high) is { } error) return error;

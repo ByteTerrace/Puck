@@ -711,7 +711,7 @@ public sealed partial class Checker {
             alone = v.Span;
             var around = nameless;
             nameless = type is null && s.Token(TokenKind.Name, 1) is { } called && s.Child(SyntaxKind.Bindings) is null && IsBare(v) ? (called.Span, v) : null;
-            value = type is null ? Bind(v, null) : Given(v, type);
+            value = type is null ? Bind(v, null) : Fit(v, type);
             nameless = around;
         }
         if (value is ShownStruct { Place: var struct_ }) {
@@ -928,7 +928,7 @@ public sealed partial class Checker {
         }
         var target = Target(left, s);
         var said = diagnostics.All.Count;
-        var value = target is null ? Bind(right, Ty.Unknown) : Given(right, target.Value.Type);
+        var value = target is null ? Bind(right, Ty.Unknown) : Fit(right, target.Value.Type);
         if (target is not { } p) {
             return null;
         }
@@ -968,7 +968,7 @@ public sealed partial class Checker {
             return Copied(place, left, right);
         }
         var spot = SpotOf(place.At);  // Capture spot before RHS evaluation can invalidate it.
-        var value = Given(right, place.Type);
+        var value = Fit(right, place.Type);
         if (value.Type.IsUnknown) {
             return null;
         }
@@ -1648,7 +1648,7 @@ public sealed partial class Checker {
                     }, Stand(node.Span, "none"));
                     return null;
                 }
-                var given = answer is null or { Type: Ty.Maybe } ? Given(node, maybe.Of) : Coerce(answer, maybe.Of, node.Span);
+                var given = answer is null or { Type: Ty.Maybe } ? Fit(node, maybe.Of) : Coerce(answer, maybe.Of, node.Span);
                 given = AtEnd(given, maybe.Of, node);
                 if (given.Type.IsUnknown) {
                     return null;
@@ -1661,7 +1661,7 @@ public sealed partial class Checker {
                 Error("T022", node.Span, new($"{FunctionSymbol.Said(current.Name)} does not return a value"), Stand(node.Span, ""));
                 return null;
             }
-            value = Given(node, result);
+            value = Fit(node, result);
             value = AtEnd(value, result, node);
         } else if (result != Ty.None && !result.IsUnknown) {
             Error("A007", s.Span, new($"`return` is missing a value of type `{result}`") {

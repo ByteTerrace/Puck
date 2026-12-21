@@ -2791,14 +2791,9 @@ public sealed partial class Checker {
     /// Binds a value for a place of type <paramref name="type"/>. A whole number is worked out exactly there, as in a comparison, and goes in if it is
     /// proved to fit, whatever whole types it is made from: neither the parts nor the order of a sum matter, only the result.
     /// </summary>
-    Expr Given(Syntax s, Ty type) {
+    Expr Fit(Syntax s, Ty type) {
         if (type is not Ty.Plain { IsWhole: true, Type.IsVector: false } to || where is Where.Shader or Where.Constant || wrapping || lanesLater) {
             return Coerce(Bind(s, type), type, s.Span);
-        }
-        if (failing is not null) {
-            // Before `else` arithmetic is exact already; a value of another whole type takes the `else` where it does not fit.
-            var tried = Bind(s, type);
-            return Coerce(Other(tried) ? Held(tried, to.Bare) : tried, type, s.Span);
         }
         var outer = asItIs;
         asItIs = [];
@@ -2809,11 +2804,22 @@ public sealed partial class Checker {
             return made;
         }
         if (made.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && !PastWide(made)) {
+            // Before `else` a value that does not fit takes it.
+            if (failing is not null) return Coerce(Held(made, to.Bare), type, s.Span);
             if (made.Range.Within(Range.Of(to.Type))) return Coerce(In(made, to.Bare), type, s.Span);
             // What does not fit is told of the operation that first leaves the type.
             if (diagnostics.All.Count == said) made = Bind(s, type);
+            if (Other(made)) {
+                var text = Text(s.Span);
+                return Bad("R001", s.Span, new($"Cannot prove that {Quoted(text, "this value")} fits `{to.Bare}`") {
+                    Note = $"It can be {Show(made)}.",
+                    Help = $"Check the value first, give it an `else` (`let x: {to.Bare} = {text} else {{ ... }}`), or use `sat({to.Bare}(...))` to stop at the ends of `{to.Bare}`.",
+                }, Stand(s.Span, $"sat({to.Bare}({text}))"));
+            }
         }
         return Coerce(made, type, s.Span);
+
+        static string Show(Expr e) => Bounds.Show(e.Type.Pir!.Kind, e.Range.Low, e.Range.High);
 
         bool Other(Expr e) => e.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } from && from.Bare != to.Bare;
     }

@@ -518,7 +518,7 @@ public sealed partial class Checker {
         var args = ArgumentsOf(s);
         var left = heads.Keys.ToList();
         bool Tells(int i) => heads.Values.Any(h => !Takes(h.Parameters[i], heads[left[0]].Parameters[i]));
-        (Syntax At, Ty Type)? wrong = null;
+        (Syntax At, Ty Type, int Index)? wrong = null;
         var unsaid = new List<Syntax>();
         var typed = false;
         if (Unequal(s, args, of.Span, heads)) {
@@ -533,7 +533,7 @@ public sealed partial class Checker {
             if (left.Where(k => Takes(heads[k].Parameters[i], given)).ToList() is { Count: > 0 } fit) {
                 left = fit;
             } else {
-                wrong ??= (args[i].Value, given);
+                wrong ??= (args[i].Value, given, i);
             }
         }
         // The parentheses of bare numbers show their lanes, whatever their type will be.
@@ -572,7 +572,14 @@ public sealed partial class Checker {
             return left.FirstOrDefault(k => k.Kind == Kind.Fixed64, left.First(k => k.Kind != Kind.Float32));
         }
         if (left.Count == 1) {
-            return left[0];  // Argument mismatches are reported by the normal call check.
+            // The types of the arguments choose the version, and those that say its type must agree: none goes in by its range alone.
+            if (wrong is ({ } at, Ty.Plain { IsWhole: true } said, var i) && heads[left[0]].Parameters[i] is Ty.Plain { IsWhole: true } to) {
+                Message message = $"Expected `{to.Bare}` as chosen by the other arguments of `{name}`, but {Quoted(at.Text, "this argument")} has type `{said.Bare}`";
+                var cure = Cured(at.Span, said, to, ref message);
+                Error("T001", at.Span, message, cure);
+                return null;
+            }
+            return left[0];  // Other argument mismatches are reported by the normal call check.
         }
         ambiguous?.Invoke(s, left.Select(k => heads[k].Result));
         var several = left.Select(k => k.Kind).Distinct().Count() > 1;
