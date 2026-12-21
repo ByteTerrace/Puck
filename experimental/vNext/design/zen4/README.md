@@ -60,6 +60,13 @@ overlapped. A plant found it (an imul in the divider's place read 0.57, not 3); 
   The 256-bit multiply shows the cost: [wide.txt](wide.txt) holds 14 cycles a pass from one chain to eight, where the Deck falls from
   13.7 to 11.1.
 - **How far the model is.** The table above that compares the model with the machine predates these numbers.
+- **Zen 2 dispatches 5 a cycle, or 6.** Rotations.turn and the Places functions are dispatch-bound in the model, which prices them 8% to
+  14% over the Deck's re-timed column (turn 75.0, point_out 76.3, point_in 78.9, inverse 79.7). At 6 a cycle they land within 1%, and
+  prices/measured over all 81 functions goes from 10.80% to 10.19%; no row (the high half, movabs, imul, stores, queue depth) moves them.
+  The Deck's probe P1 (groups of independent adds and eliminated movs, 5 and 6 a group) decides Core.Dispatch.
+- **Places.join overlaps its two calls.** The model overlaps Rotations.join and Rotations.turn by about 9 cycles where the Deck overlaps
+  them by 1.5 (162.4 against 75.0 + 88.9), and prices Rotations.join itself 5% under, 9% at 6 a cycle. The Deck's P2 (Rotations.join
+  re-timed at the tip, and both calls back to back) and P3 (its two halves) wait.
 
 ## The 256-bit harness (the Deck's `wide.py` and `sign.py`), on the Steam Machine
 
