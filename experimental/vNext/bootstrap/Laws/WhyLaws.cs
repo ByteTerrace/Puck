@@ -470,6 +470,41 @@ public static class WhyLaws {
         Includes(Query(1, lamps, "Lamps.light[1]", 1), "Lamps.glow", "case.puck:5");
     }
 
+    public static void Resume() {
+        var gate = World("""
+            module Gate
+            state { open: bool = false age: u32 = 0 }
+            script knock() {
+              if age == 1 {
+                wait until age == 3
+                open = true
+              }
+            }
+            begin { knock() }
+            tick { age = sat(age + 1) }
+            world hall { rate 30 Gate() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        var opened = Ask(gate, "Gate.open", 3);
+        Includes(opened, "Gate.open = true", "3 == 3 was true", "age = 1 (was 0, tick 1)");
+        Assert.True(!opened[..opened.IndexOf("3 == 3 was true", StringComparison.Ordinal)].Contains("age == 1", StringComparison.Ordinal), opened);
+
+        var round = World("""
+            module Lift
+            state { floor: u32 = 0 }
+            script ride() {
+              for n in 0..3 {
+                wait 2
+                floor = n
+              }
+            }
+            begin { ride() }
+            world hall { rate 30 Lift() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        var floor = Ask(round, "Lift.floor", 5);
+        Includes(floor, "Lift.floor = 1", "n = 1", "since tick 3");
+        Assert.True(!floor.Contains("begun =", StringComparison.Ordinal) && !floor.Contains("for n in 0..3 {  was false", StringComparison.Ordinal), floor);
+    }
+
     public static void Scalar() {
         var game = World("""
             module Door

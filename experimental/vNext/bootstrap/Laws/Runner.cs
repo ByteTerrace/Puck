@@ -23,6 +23,7 @@ public static class Runner {
         new("why/lanes", WhyLaws.Lanes),
         new("why/population", WhyLaws.Population),
         new("why/facts", WhyLaws.Facts),
+        new("why/resume", WhyLaws.Resume),
         new("why/compute", WhyLaws.Compute),
         new("why/scripts", WhyLaws.Scripts),
         new("why/closed", WhyLaws.Closed),
