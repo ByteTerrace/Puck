@@ -39,8 +39,14 @@ public sealed class Abreast {
         // Threaded exits leave a condition where its answer is known, and value numbering drops the checks that hold anyway and hoists what each step would work out again.
         var clean = Values.Run(module, Exits.Run(f));
         var pass = new Abreast(module, clean);
-        var made = clean with { Body = pass.Of(clean.Body) };
-        return pass.turned ? made : f;
+        var made = pass.Of(clean.Body);
+        return pass.turned ? f with { Body = Named(made) } : f;
+    }
+
+    /// <summary>The same region with other names for what <see cref="Exits"/> and <see cref="Values"/> named: both run again on this function, and count from the start again.</summary>
+    static Region Named(Region r) {
+        static Value Other(Value v) => v with { Name = v.Name.Replace("~", "~b", StringComparison.Ordinal) };
+        return new(r.Params.Select(Other).ToArray(), r.Body.Select(i => Rewrite.Map(i, Other, Other, Named)).ToArray());
     }
 
     /// <summary>Whether <paramref name="l"/> is an innermost loop of a known count that stores bytes and carries nothing.</summary>
@@ -80,8 +86,8 @@ public sealed class Abreast {
         if (to - from < Width) return null;
         var (blocks, rest) = ((to - from) / Width, (to - from) % Width);
         // A last block that ends with the run may do some steps twice where no step reads what the loop writes.
-        var bases = Rewrite.All(l.Body).OfType<Pir.Store>().Select(s => steps.Row(s)?.Base.Name).ToHashSet();
-        var again = rest > 0 && Rewrite.All(l.Body).OfType<Load>().All(x => !bases.Contains(steps.Row(x)?.Base.Name));
+        var written = Rewrite.All(l.Body).OfType<Pir.Store>().Select(s => steps.Buffer(s.Address)?.Name).ToHashSet();
+        var again = rest > 0 && !written.Contains(null) && Rewrite.All(l.Body).OfType<Load>().All(x => steps.Buffer(x.Address) is { } b && !written.Contains(b.Name));
         try {
             var made = new List<Instr>();
             One(l, 0, from, made);
@@ -280,8 +286,10 @@ public sealed class Abreast {
             if (i is Prove p) return shared[v.Name] = Scalar(p.A);
             var uses = i.Uses.DistinctBy(u => u.Name).ToDictionary(u => u.Name, Scalar, StringComparer.Ordinal);
             var name = pass.Named("shared", v.Type);
-            if (i is Binary { Op: Arith.Div or Arith.Rem } or Lookup) throw new Unfit();                    // these may stop where no step does
-            made.Add(Rewrite.Map(i is Binary { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl, Result.Type.IsInt: true } b ? b with { Mode = Mode.Wrap } : i, u => uses[u.Name], _ => name, r => r));
+            // What may stop, or claims more than its operands show, is not worked out where no step does it.
+            if (i is not (Const or Compare or Select or Unary { Op: UnaryOp.Not } or Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type: { IsInt: true } or { Kind: Kind.Bool }, Result.Type.IsInt: true }
+                or Binary { Op: Arith.Add or Arith.Sub or Arith.Mul or Arith.And or Arith.Or or Arith.Xor or Arith.Min or Arith.Max, Result.Type: { IsInt: true } or { Kind: Kind.Bool } })) throw new Unfit();
+            made.Add(Rewrite.Map(i is Binary { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub or Arith.Mul, Result.Type.IsInt: true } b ? b with { Mode = Mode.Wrap } : i, u => uses[u.Name], _ => name, r => r));
             return shared[v.Name] = name;
         }
 
@@ -307,7 +315,7 @@ public sealed class Abreast {
                     case Binary { Op: Arith.Min } x when Known(x.B) is { Sign: >= 0 } most && most <= 255 && Sum(x.A) is var (a, b): return Two(Arith.Min, Mode.Proved, Two(Arith.Add, Mode.Sat, Exact(a), Exact(b)), Whole(most));
                     case Binary { Op: Arith.Min or Arith.Max or Arith.And or Arith.Or or Arith.Xor } x: return Two(x.Op, Mode.Proved, Exact(x.A), Exact(x.B));
                     case Binary { Op: Arith.Add or Arith.Sub } x when byByte: return x.Mode == Mode.Sat ? Two(x.Op, Mode.Sat, Exact(x.A), Exact(x.B)) : Low(v);
-                    case Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type.Kind: Kind.U8 or Kind.Bool } x: return Exact(x.A);
+                    case Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type.Kind: Kind.U8 or Kind.Bool } x when x.Result.Type.Kind != Kind.I8: return Exact(x.A);
                     case Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type.IsInt: true } x when byByte: return Low(x.A);
                     case Select x when along.TryGetValue(x.Cond.Name, out var holds): return Exact(holds[from] ? x.A : x.B);
                     case Select x: return Blended(Mask(x.Cond), Exact(x.A), Exact(x.B));
@@ -324,7 +332,7 @@ public sealed class Abreast {
             if (mixed.TryGetValue(v.Name, out var m)) return low[v.Name] = Blended(m.Mask, Low(m.Then), Low(m.Else));
             return low[v.Name] = steps.Maker(v) switch {
                 Const { Result.Type: { Lanes: 1, IsFloat: false } } => Whole(Known(v)!.Value & 255),
-                _ when Fixed(v) && v.Type.IsInt => Spread(Add(x => new Conversion(x, ConvertOp.Wrap, Scalar(v)), PType.Of(Kind.U8))),
+                _ when Fixed(v) && v.Type.IsInt && v.Type.Kind != Kind.U8 => Spread(Add(x => new Conversion(x, ConvertOp.Wrap, Scalar(v)), PType.Of(Kind.U8))),
                 Binary { Op: Arith.Add or Arith.Sub or Arith.And or Arith.Or or Arith.Xor, Mode: not Mode.Sat, Result.Type.IsInt: true } x => Two(x.Op, x.Op is Arith.Add or Arith.Sub ? Mode.Wrap : Mode.Proved, Low(x.A), Low(x.B)),
                 Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type.IsInt: true } x => Low(x.A),
                 Prove x => Low(x.A),

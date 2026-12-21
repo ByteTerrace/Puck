@@ -31,8 +31,12 @@ static class AbreastLaws {
         (true, "for i in 0..90 { own[i] = if a[i] > 127 then 1 else a[i + 100] }"),
         (true, "for i in 0..90 { if a[i] == n { own[i] = 3 continue } own[i] = wrap(a[i] - 1) }"),
         (true, "for i in 0..200 { let p = a[i - 1] else 9 let q = a[i + 1] else 8 own[i] = max(p, q) }"),
+        (true, "for i in 0..60 { own[i] = if a[i] > 200 and n < 9 then 5 else a[i + 9] }"),
+        (false, "for i in 0..60 { let s: i8 = wrap(a[i]) own[i] = if s < 5 then 1 else a[i + 9] }"),
         (true, "for i in 0..60 { own[i] = if m > 3 then a[i + 40] else a[i] }"),
         (true, "for y in 0..5 { for x in 0..40 { own[y * 40 + x] = if y > 0 then max(a[y * 40 + x], a[y * 40 + x - 40]) else 7 } }"),
+        // Light that spreads from four neighbours, and none behind a wall.
+        (true, "let from = stack([[u8; 40]; 5]) let to = stack([[u8; 40]; 5]) for y in 0..5 { for x in 0..40 { from[y][x] = a[y * 40 + x] } } for y in 0..5 { for x in 0..40 { if from[y][x] < 9 { to[y][x] = 0 continue } var b = from[y][x] for i in 0..4 { let there = from[y + side[i].y][x + side[i].x] else 0 b = max(b, there) } to[y][x] = max(b - 1, 0) } } for y in 0..5 { for x in 0..40 { own[y * 40 + x] = to[y][x] } }"),
         // Whether the place lies in `a` depends on both loops, and lanes ask about one.
         (false, "for y in 0..5 { for x in 0..40 { let up = a[y * 40 + x - 40] else 0 own[y * 40 + x] = max(a[y * 40 + x], up) } }"),
         (true, "for i in 0..90 { own[i] = if a[i] > n then n + 1 else 0 }"),
@@ -143,11 +147,11 @@ static class AbreastLaws {
         while (programs.Count < Fixed.Length + Drawn) {
             // A read with `else` that always lies in `a` is an error of its own (T032). Such a loop is drawn again.
             var body = Loop(rng);
-            var alone = new Session().Compile([new Source("abreast.puck", $"raw module A\n{Of(body, 0)}")], false);
+            var alone = new Session().Compile([new Source("abreast.puck", $"raw module A\nconst side: [i32x2; 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)]\n{Of(body, 0)}")], false);
             Assert.True(alone.Succeeded || alone.All.All(d => d.ToString()!.Contains("T032")), $"seed {seed}: `{body}`\n{string.Join('\n', alone.All.Take(3))}");
             if (alone.Succeeded) programs.Add((null, body));
         }
-        var made = new Session().Compile([new Source("abreast.puck", $"raw module A\n{string.Concat(programs.Select((p, k) => Of(p.Text, k)))}")], false);
+        var made = new Session().Compile([new Source("abreast.puck", $"raw module A\nconst side: [i32x2; 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)]\n{string.Concat(programs.Select((p, k) => Of(p.Text, k)))}")], false);
         Assert.True(made.Succeeded, $"seed {seed}: {string.Join('\n', made.All.Take(3))}");
         string[] roots = [.. programs.Select((_, k) => $"f{k}")];
         var module = Inliner.Run(made.Modules["A"].Pir!, roots);

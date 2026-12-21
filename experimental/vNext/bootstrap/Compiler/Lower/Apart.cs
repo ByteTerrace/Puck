@@ -631,6 +631,9 @@ sealed class Steps {
         static long? Small(BigInteger v) => BigInteger.Abs(v) <= int.MaxValue ? (long)v : null;
     }
 
+    /// <summary>The <c>stack</c>, table or parameter that <paramref name="address"/> lies in, or null if nothing says which.</summary>
+    public Value? Buffer(Value address) => Address(address, false)?.Base;
+
     /// <summary>Whether <paramref name="condition"/> holds at each of the first <paramref name="turns"/> steps, or null where it asks for more than the number of the step.</summary>
     public bool[]? Along(Value condition, int turns) {
         if (made.GetValueOrDefault(condition.Name) is not Compare { A.Type: { IsInt: true, Lanes: 1 } } c || Whole(c.A).Add(Whole(c.B), -1) is not { } past || past.Terms.Keys.Any(t => t != Turn)) return null;
