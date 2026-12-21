@@ -262,7 +262,10 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public GenericSymbol? Of { get; init; }
     public Chosen? Chosen { get; init; }
     public Convention Inbound { get; set; } = Convention.Puck;
+    /// <summary>The checked body. One taken from <see cref="Kept"/> names the parameters of <see cref="KeptBody.Symbol"/> and holds the places of its source.</summary>
     public Seq<Statement> Body { get; set; } = Seq<Statement>.Empty;
+    /// <summary>What the session keeps of this body, also where it was checked just now. Null for a body that the compiler writes.</summary>
+    internal KeptBody? Kept { get; set; }
     /// <summary>Number of loops parsed in this function, used to label loops uniquely.</summary>
     public int Loops { get; set; }
     /// <summary>Reason this function requires the node effect, or null.</summary>
@@ -352,8 +355,11 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public Action? Silent { get; set; }
     /// <summary>Cached constant-evaluation results keyed by function body digest and argument values for reuse across checks.</summary>
     public Dictionary<(Digest Body, string Given), BigInteger[][]> Answers { get; set; } = [];
+    /// <summary>Checks the module again with no kept body, where one was taken: only then does each body say its references and decimals.</summary>
+    internal Func<ModuleSymbol>? Afresh { private get; set; }
+    ModuleSymbol? Read => field ??= Afresh?.Invoke();
     /// <summary>Inferred type of each decimal literal in the source, keyed by span.</summary>
-    public Dictionary<Span, Ty> Decimals { get; } = [];
+    public Dictionary<Span, Ty> Decimals { get => Read?.Decimals ?? field; } = [];
     /// <summary>Cross-module lookup queries and answers recorded during checking (<see cref="Doors"/>).</summary>
     public IReadOnlyList<(string Question, Digest Answer)> Asked { get; set; } = [];
     public FunctionSymbol? Begin { get; set; }
@@ -361,7 +367,7 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public FunctionSymbol? Migrate { get; set; }
     public FunctionSymbol? Entry { get; set; }
     /// <summary>Resolved symbol references inside this module.</summary>
-    public IReadOnlyList<Reference> References { get; set; } = [];
+    public IReadOnlyList<Reference> References { get => Read?.References ?? field; set; } = [];
     /// <summary>Name of the declared interface implemented by this module, or null.</summary>
     public string? Implements { get; set; }
     /// <summary>Declared structs keyed by name, used for <c>Name(p)</c> and <c>size(Name)</c>.</summary>
