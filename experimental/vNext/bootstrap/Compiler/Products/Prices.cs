@@ -138,57 +138,98 @@ public static class Prices {
             if (made.All.Count > 0) return new(now, shares, withdrawn, [], made.All);
             foreach (var w in made.Worlds) now.Add($"world {w.World}", new(new(Nanoseconds(w.Tick(core, false)), 0), new(Nanoseconds(w.Tick(core, true)), 0)));
             if (directory != Programs.Standard) continue;
-            foreach (var m in made.Modules.Values) {
-                // Each `usual` block is priced alone, as the copy that a caller gets, on its own line beside the function's: a block describes some
-                // calls, and the versions or calls it does not describe keep their price.
-                var blocks = Usuals.Price(made.Modules, m, core, X64.Tier.Low);
-                foreach (var b in blocks) {
-                    if (b.Refusal is { } no) {
-                        refused.AddRange([no]);
-                        continue;
+            // Each module is priced alone and side by side, for no line of one reads another's. A product makes its machine code, PIR and
+            // symbol on first touch, so each is made here first.
+            var modules = made.Modules.Values.ToArray();
+            foreach (var m in modules) _ = (m.Machine, m.Pir, m.Symbol);
+            var lots = new (SortedDictionary<string, Price> Now, Dictionary<string, string> Shares, List<(string Line, IReadOnlyList<string> Why)> Withdrawn, Diagnostics Refused)[modules.Length];
+            Parallel.For(0, modules.Length, k => lots[k] = Lot(modules[k]));
+            foreach (var lot in lots) {
+                foreach (var (line, price) in lot.Now) now.Add(line, price);
+                foreach (var (line, said) in lot.Shares) shares[line] = said;
+                withdrawn.AddRange(lot.Withdrawn);
+                refused.AddRange(lot.Refused.All);
+            }
+            (SortedDictionary<string, Price>, Dictionary<string, string>, List<(string Line, IReadOnlyList<string> Why)>, Diagnostics) Lot(ModuleProduct m) {
+                var (board, told, off, refusals) = (new SortedDictionary<string, Price>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal),
+                    new List<(string Line, IReadOnlyList<string> Why)>(), new Diagnostics());
+                // Each function and each generic's widest versions are priced side by side and once, and the worlds' calls of each right after its
+                // price, beside the `usual` blocks.
+                string Line(InterfaceGeneric g, Choice choice) => $"{m.Name}.{g.Name} for {(g.Type.Length > 0 ? choice.Name : $"{choice.Lanes} lanes")}";
+                var functions = m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu)).ToArray();
+                // Price each generic standalone using its widest 64-bit-fitting type (or first), for each number of lanes.
+                var widest = m.Interface.Generics.SelectMany(g => g.Versions.Where(v => v.Choice.Kind == g.Versions.Where(v => Pir.PType.Of(v.Choice.Kind).Width <= 64)
+                    .DefaultIfEmpty(g.Versions[0]).MaxBy(v => Pir.PType.Of(v.Choice.Kind).Width).Choice.Kind).Select(v => (Line: Line(g, v.Choice), Export: v.As))).ToArray();
+                var lines = functions.Select(f => $"{m.Name}.{f.Name}").Concat(widest.Select(w => w.Line)).ToArray();
+                var prices = new Price[lines.Length];
+                // The worlds' calls of each function, and of every version that they call, the widest or not.
+                var standard = made.Modules.Values.Where(x => x.Symbol?.Source.Standard == true).Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
+                var called = functions.Where(f => f.Of is null).Select(f => (Line: $"{m.Name}.{f.Name}", Function: f.Name))
+                    .Concat(m.Interface.Generics.SelectMany(g => g.Versions.Select(v => (Line: Line(g, v.Choice), Function: v.As.Name))))
+                    .Where(c => pooled.TryGetValue($"{m.Name}.{c.Function}", out var calls) && calls.Tuples.Count > 0).ToArray();
+                var worlds = new (IReadOnlyList<string>? Departed, double Usual, string Said)[called.Length];
+                // A call's line, if it is priced here, is the first price of that line.
+                var after = called.Select(c => Array.IndexOf(lines, c.Line)).ToArray();
+                var usuals = Task.Run(() => Usuals.Price(made.Modules, m, core, X64.Tier.Low).ToList());
+                Parallel.For(0, lines.Length + called.Length, k => {
+                    if (k >= lines.Length) {
+                        if (after[k - lines.Length] < 0) World(k - lines.Length);
+                        return;
                     }
-                    var line = $"{m.Name}.{b.Function} usual{(b.Name is null ? "" : " " + b.Name)}";
-                    // The cases say what a caller usually gives, not how long the longest call takes: a function over a view keeps its own
-                    // longest, so much for each element, where the copy's longest would run to the bound of a view.
-                    var longest = new Time(Nanoseconds(Math.Max(b.Usual, b.Longest)), 0);
-                    if (m.Symbol!.Functions.Any(f => f.Name == b.Function && f.Exported && f.Of is null) && Of(made.Modules, m, m.Machine!, b.Function, core).Longest is { Each: > 0 } each) {
-                        longest = each;
+                    if (k < functions.Length) {
+                        prices[k] = Of(made.Modules, m, m.Machine!, functions[k].Name, core);
+                    } else {
+                        var export = widest[k - functions.Length].Export;
+                        var alone = X64.Linker.Compile(Inliner.Run(Bodies.Linked(m.Pir!, [export.Name], n => made.Modules.GetValueOrDefault(n)?.Pir), [export.Name]), [export.Name], false);
+                        prices[k] = Of(made.Modules, m, alone, export.Name, core);
                     }
-                    now.Add(line, new(new(Nanoseconds(b.Usual), 0), longest));
-                    shares[line] = b.Shares;
-                }
-                foreach (var f in m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu))) now.Add($"{m.Name}.{f.Name}", Of(made.Modules, m, m.Machine!, f.Name, core));
-                void Worlds(string line, string function, Time longest) {
-                    if (!pooled.TryGetValue($"{m.Name}.{function}", out var calls) || calls.Tuples.Count == 0) return;
-                    var standard = made.Modules.Values.Where(x => x.Symbol?.Source.Standard == true).Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
+                    for (var j = 0; j < called.Length; j++) {
+                        if (after[j] == k) World(j);
+                    }
+                });
+                void World(int k) {
+                    var (line, function) = called[k];
+                    var calls = pooled[$"{m.Name}.{function}"];
                     if (Usuals.Departures(m, function, made.Modules, calls, standard, core, X64.Tier.Low) is { Count: > 0 } departed) {
-                        withdrawn.Add((line + " by the worlds", departed));
+                        worlds[k] = (departed, 0, "");
                         return;
                     }
                     var by = Usuals.Worlds(m, function, made.Modules, calls.Names, calls.Tuples, calls.Written, core, X64.Tier.Low);
                     var said = new List<string> { string.Create(CultureInfo.InvariantCulture, $"{(double)calls.Calls / calls.Ticks:0.00} a tick") };
                     if (by.Alone.Why is { } why) said.Add("not run again: " + why);
                     else if (by.Written is { } written) said.Add(string.Create(CultureInfo.InvariantCulture, $"{Nanoseconds(written):0.0} with {string.Join(", ", by.Names.Select(n => $"`{n}`"))} written in"));
-                    var usual = by.Alone.Why is null ? Nanoseconds(by.Alone.Usual) : now.TryGetValue(line, out var plain) ? plain.Usual.Call : 0;
-                    now.Add(line + " by the worlds", new(new(usual, 0), longest));
-                    shares[line + " by the worlds"] = string.Join(", ", said);
+                    var usual = by.Alone.Why is null ? Nanoseconds(by.Alone.Usual) : after[k] >= 0 ? prices[after[k]].Usual.Call : 0;
+                    worlds[k] = (null, usual, string.Join(", ", said));
                 }
-                foreach (var f in m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu) && f.Of is null)) {
-                    Worlds($"{m.Name}.{f.Name}", f.Name, now[$"{m.Name}.{f.Name}"].Longest);
-                }
-                // Price each generic standalone using its widest 64-bit-fitting type (or first), for each number of lanes.
-                foreach (var g in m.Interface.Generics) {
-                    var (widest, _) = g.Versions.Where(v => Pir.PType.Of(v.Choice.Kind).Width <= 64).DefaultIfEmpty(g.Versions[0]).MaxBy(v => Pir.PType.Of(v.Choice.Kind).Width);
-                    foreach (var (choice, export) in g.Versions.Where(v => v.Choice.Kind == widest.Kind)) {
-                    var alone = X64.Linker.Compile(Inliner.Run(Bodies.Linked(m.Pir!, [export.Name], n => made.Modules.GetValueOrDefault(n)?.Pir), [export.Name]), [export.Name], false);
-                    now.Add($"{m.Name}.{g.Name} for {(g.Type.Length > 0 ? choice.Name : $"{choice.Lanes} lanes")}", Of(made.Modules, m, alone, export.Name, core));
+                for (var k = 0; k < lines.Length; k++) board.Add(lines[k], prices[k]);
+                // Each `usual` block is priced alone, as the copy that a caller gets, on its own line beside the function's: a block describes some
+                // calls, and the versions or calls it does not describe keep their price.
+                foreach (var b in usuals.Result) {
+                    if (b.Refusal is { } no) {
+                        refusals.AddRange([no]);
+                        continue;
                     }
-                    // Every version that the worlds call, the widest or not.
-                    foreach (var (choice, export) in g.Versions) {
-                        var line = $"{m.Name}.{g.Name} for {(g.Type.Length > 0 ? choice.Name : $"{choice.Lanes} lanes")}";
-                        Worlds(line, export.Name, now.TryGetValue(line, out var own) ? own.Longest : new(0, 0));
+                    var line = $"{m.Name}.{b.Function} usual{(b.Name is null ? "" : " " + b.Name)}";
+                    // The cases say what a caller usually gives, not how long the longest call takes: a function over a view keeps its own
+                    // longest, so much for each element, where the copy's longest would run to the bound of a view.
+                    var longest = new Time(Nanoseconds(Math.Max(b.Usual, b.Longest)), 0);
+                    if (m.Symbol!.Functions.Any(f => f.Name == b.Function && f.Exported && f.Of is null)
+                        && (board.TryGetValue($"{m.Name}.{b.Function}", out var own) ? own : Of(made.Modules, m, m.Machine!, b.Function, core)).Longest is { Each: > 0 } each) {
+                        longest = each;
                     }
+                    board.Add(line, new(new(Nanoseconds(b.Usual), 0), longest));
+                    told[line] = b.Shares;
                 }
+                for (var k = 0; k < called.Length; k++) {
+                    var line = called[k].Line + " by the worlds";
+                    if (worlds[k].Departed is { } departed) {
+                        off.Add((line, departed));
+                        continue;
+                    }
+                    board.Add(line, new(new(worlds[k].Usual, 0), board.TryGetValue(called[k].Line, out var own) ? own.Longest : new(0, 0)));
+                    told[line] = worlds[k].Said;
+                }
+                return (board, told, off, refusals);
             }
         }
         return new(now, shares, withdrawn, refused.All, []);
@@ -218,6 +259,13 @@ public static class Prices {
     public static (string Usual, string Longest) Priced(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function, X64.Core core) =>
         Of(modules, module, code, function, core) is var p ? ($"{p.Usual}", $"{p.Longest}") : default;
 
+    /// <summary>Makes <paramref name="a"/> and <paramref name="b"/> side by side.</summary>
+    static (T, T) Both<T>(Func<T> a, Func<T> b) {
+        var later = Task.Run(b);
+        var first = a();
+        return (first, later.Result);
+    }
+
     static Price Of(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.MachineCode code, string function, X64.Core core) {
         (double Time, bool IsUnknown, bool IsTurned) Run(bool longest, ulong? elements, double? turns = null) {
             var costs = new Dictionary<string, Cost>(StringComparer.Ordinal);
@@ -229,16 +277,17 @@ public static class Prices {
             var once = Run(longest, null);
             if (once is { IsUnknown: false, IsTurned: false }) return new(once.Time, 0);
             if (once.IsUnknown) {
-                var (hundred, two) = (Run(longest, 100).Time, Run(longest, 200).Time);
+                var (hundred, two) = Both(() => Run(longest, 100).Time, () => Run(longest, 200).Time);
                 var each = (two - hundred) / 100;
                 return new(Math.Max(0, hundred - 100 * each), each);
             }
             // Only the data ends a loop: no count is known without cases, so the board gives the time of a turn.
-            var (ten, twenty) = (Run(longest, null, 10).Time, Run(longest, null, 20).Time);
+            var (ten, twenty) = Both(() => Run(longest, null, 10).Time, () => Run(longest, null, 20).Time);
             var turn = (twenty - ten) / 10;
             return new(Math.Max(0, ten - 10 * turn), turn, true);
         }
-        var (usual, longest) = (Of(false), Of(true));
+        // The usual and the longest, and each pair of runs that a count is drawn from, are priced side by side.
+        var (usual, longest) = Both(() => Of(false), () => Of(true));
         // Scheduling can save a cycle or two, so clamp call and per-element times separately. A count of turns is the usual estimate's alone: the longest takes the limit.
         return new(usual, usual.Turned ? longest : new(Math.Max(usual.Call, longest.Call), Math.Max(usual.Each, longest.Each)));
     }

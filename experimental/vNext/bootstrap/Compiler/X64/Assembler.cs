@@ -537,6 +537,8 @@ public sealed class Assembler {
         Op(prefix, true, 1, nearest ? 0x2D : 0x2C, (int)d, (Gpr)x);
     }
     public void Zero(Xmm d) => Op(0, false, 1, 0x57, (int)d, (Gpr)d);
+    /// <summary>pcmpeqd d, d: every bit of the low lane set.</summary>
+    public void Ones(Xmm d) => Op(0x66, false, 1, 0x76, (int)d, (Gpr)d);
     // ---- four u32 (SSE4.1 and SSSE3, two operands: the first is changed)
 
     public void LoadAll(Xmm d, Mem m) => Op(0, false, 1, 0x10, (int)d, m);

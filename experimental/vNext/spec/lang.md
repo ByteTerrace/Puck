@@ -257,6 +257,12 @@ Ticks, migrations and passes reserve them.
   Every path must assign before reading. `let (s, c) = pair` evaluates once
   and binds lanes or members in order. Use `_` to skip one.
   Discard an unwanted result with `let _ = f()`.
+- An untyped `let` without `else` of `+`, `-`, `*` and unary `-` over names
+  that cannot change and literals, all of one integer type T, whose value may
+  leave T, stands for its expression: each read gives what the expression
+  gives written there, exact where exact width holds, wrapped to T where
+  `wrap` is active, and otherwise required to fit T. Its type is T. With an
+  `else`, such a `let` says its type. See design/lets.md.
 - `x += e` assigns `x + (e)`. Like `-=`, `*=` and `/=`, it evaluates the
   place once, reads its old value, then evaluates `e`. None yields a value.
 - Name struct members and call arguments in declaration order. `positional fn`

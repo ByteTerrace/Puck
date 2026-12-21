@@ -1191,7 +1191,11 @@ public sealed partial class Checker {
     }
 
     Expr Saturated(Syntax s, Syntax inner, Ty? want) {
-        while (inner.Kind == SyntaxKind.Group && inner.Nodes.Count == 1) inner = inner.Nodes[0];
+        while (inner.Kind == SyntaxKind.Group && inner.Nodes.Count == 1
+            || inner.Kind == SyntaxKind.Name && Find(inner.Text) is { } named && stands.TryGetValue(named, out var stood) && stood.Reads.All(r => Find(r.Key) == r.Value)) {
+            // A `let` that stands for its expression is that expression under `sat` too (design/lets.md).
+            inner = inner.Kind == SyntaxKind.Group ? inner.Nodes[0] : stands[Find(inner.Text)!].Value;
+        }
         return Unwrapped(() => {
             if (inner.Kind == SyntaxKind.Unary && inner.Operator is { Kind: TokenKind.Minus }) return Unary(inner, want, true);
             if (inner.Kind == SyntaxKind.Binary && inner.Operator is { Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star }) {
