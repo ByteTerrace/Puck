@@ -710,11 +710,8 @@ public sealed partial class Checker {
             alone = v.Span;
             var around = nameless;
             nameless = type is null && s.Token(TokenKind.Name, 1) is { } called && s.Child(SyntaxKind.Bindings) is null && IsBare(v) ? (called.Span, v) : null;
-            value = Bind(v, type);
+            value = type is null ? Bind(v, null) : Given(v, type);
             nameless = around;
-            if (type is not null) {
-                value = Coerce(value, type, v.Span);
-            }
         }
         if (value is ShownStruct { Place: var struct_ }) {
             return NameShown(s, valueNode!.Value, null, struct_, mine);
@@ -930,15 +927,10 @@ public sealed partial class Checker {
         }
         var target = Target(left, s);
         var said = diagnostics.All.Count;
-        var value = Bind(right, target?.Type ?? Ty.Unknown);
+        var value = target is null ? Bind(right, Ty.Unknown) : Given(right, target.Value.Type);
         if (target is not { } p) {
             return null;
         }
-        if (value.Type == Ty.None) {
-            Error("T022", right.Span, new("Expression does not return a value"), Stand(right.Span, Zero(p.Type)));
-            return null;
-        }
-        value = Coerce(value, p.Type, right.Span);
         Paced(p, left.Text, said);
         if (where == Where.Migrate && p.Root.Kind == VariableKind.State) {
             if (flow.Assigned(p.Root) || loops > 0 || p.Type != p.Root.Type) {
@@ -975,7 +967,7 @@ public sealed partial class Checker {
             return Copied(place, left, right);
         }
         var spot = SpotOf(place.At);  // Capture spot before RHS evaluation can invalidate it.
-        var value = Coerce(Bind(right, place.Type), place.Type, right.Span);
+        var value = Given(right, place.Type);
         if (value.Type.IsUnknown) {
             return null;
         }
@@ -1655,7 +1647,7 @@ public sealed partial class Checker {
                     }, Stand(node.Span, "none"));
                     return null;
                 }
-                var given = Coerce(answer is null or { Type: Ty.Maybe } ? Bind(node, maybe.Of) : answer, maybe.Of, node.Span);
+                var given = answer is null or { Type: Ty.Maybe } ? Given(node, maybe.Of) : Coerce(answer, maybe.Of, node.Span);
                 given = AtEnd(given, maybe.Of, node);
                 if (given.Type.IsUnknown) {
                     return null;
@@ -1668,8 +1660,7 @@ public sealed partial class Checker {
                 Error("T022", node.Span, new($"{FunctionSymbol.Said(current.Name)} does not return a value"), Stand(node.Span, ""));
                 return null;
             }
-            value = Bind(node, result);
-            value = value.Type == Ty.None ? Bad("T022", node.Span, new("Expression does not return a value"), Stand(node.Span, Zero(result))) : Coerce(value, result, node.Span);
+            value = Given(node, result);
             value = AtEnd(value, result, node);
         } else if (result != Ty.None && !result.IsUnknown) {
             Error("A007", s.Span, new($"`return` is missing a value of type `{result}`") {

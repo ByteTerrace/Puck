@@ -549,7 +549,7 @@ public sealed partial class Checker {
 
     Seq<Expr>? Arguments(Syntax s, IReadOnlyList<Ty> types) => Unwrapped(() => {
         var args = ArgumentsOf(s);
-        var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Coerce(Bind(a.Value, types[i]), types[i], a.Value.Span) : Bind(a.Value, null)).ToArray();
+        var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Given(a.Value, types[i]) : Bind(a.Value, null)).ToArray();
         return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);
     });
 
@@ -775,7 +775,7 @@ public sealed partial class Checker {
                     : new($"Member `{a.Name}` is initialized twice in `{r}`"), Stand(s.Span, Zero(r)));
             }
             Noted(a.Node.Token(TokenKind.Name)!.Value.Span, r, a.Name, Uses.Writes);
-            parts[i] = Unwrapped(() => Coerce(Bind(a.Value, r.Members[i].Type), r.Members[i].Type, a.Value.Span));
+            parts[i] = Unwrapped(() => Given(a.Value, r.Members[i].Type));
             bad |= parts[i]!.Type.IsUnknown;
         }
         for (var i = 0; i < parts.Length; i++) {

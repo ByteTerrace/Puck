@@ -2811,7 +2811,41 @@ public sealed partial class Checker {
         };
     }
 
+    /// <summary>
+    /// Binds a value for a place of type <paramref name="type"/>. A whole number is worked out exactly there, as in a comparison, and goes in if it is
+    /// proved to fit, whatever whole types it is made from: neither the parts nor the order of a sum matter, only the result.
+    /// </summary>
+    Expr Given(Syntax s, Ty type) {
+        if (type is not Ty.Plain { IsWhole: true, Type.IsVector: false } to || where is Where.Shader or Where.Constant || wrapping || lanesLater) {
+            return Coerce(Bind(s, type), type, s.Span);
+        }
+        if (failing is not null) {
+            // Before `else` arithmetic is exact already; a value of another whole type takes the `else` where it does not fit.
+            var tried = Bind(s, type);
+            return Coerce(Other(tried) ? Held(tried, to.Bare) : tried, type, s.Span);
+        }
+        var outer = asItIs;
+        asItIs = [];
+        var said = diagnostics.All.Count;
+        var made = Bind(AsItIs(s), type);
+        asItIs = outer;
+        if (made.Type.IsUnknown) {
+            return made;
+        }
+        if (made.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && !PastWide(made)) {
+            if (made.Range.Within(Range.Of(to.Type))) return Coerce(In(made, to.Bare), type, s.Span);
+            // What does not fit is told of the operation that first leaves the type.
+            if (diagnostics.All.Count == said) made = Bind(s, type);
+        }
+        return Coerce(made, type, s.Span);
+
+        bool Other(Expr e) => e.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } from && from.Bare != to.Bare;
+    }
+
     Expr Coerce(Expr e, Ty want, Span span) {
+        if (e.Type == Ty.None && want != Ty.None) {
+            return Bad("T022", span, new("Expression does not return a value"), Stand(span, Zero(want)));
+        }
         if (e.Type.IsUnknown || want.IsUnknown) {
             return UnknownValue;
         }
