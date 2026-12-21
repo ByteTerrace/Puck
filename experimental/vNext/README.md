@@ -31,6 +31,7 @@ to select laws or groups, and `--require gpu/` to require a device.
 | Checker diagnostics and fixes | `front/refused` |
 | Copying saves and recovering a damaged record | `stub/copies-record` and `stub/record-every-byte` |
 | GPU executor and shader results | `gpu/edits` and `gpu/values` |
+| A new member of `Arith`, `UnaryOp` or the machine `Code` | the build, then `x86/members` |
 | Window, stick, refresh, quit and resume | `played/run` (opens a window) |
 | Calling conventions, hashes, signatures and fixed-point arithmetic | [Reference laws](spec/vectors/README.md) |
 | Repeat a random case | Use the seed printed by a `-new` law, e.g. `--again x86/programs 7` |
