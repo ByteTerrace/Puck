@@ -61,7 +61,7 @@ A declared range (`in a..b` excludes `b`; `in a..=b` includes `b`; omitted ends 
 ## 5. Lanes and generics
 
 - **Closed groups (`experimental/vNext/spec/lang.md` §4):** `unsigned`, `signed`, `integer`, `fractional` (`fixed64`, `unit64`, `float32`; drops `float32` if a `T` parameter has a range), `number`, or an explicit list (`where T in u32, u64`).
-- **Type operators:** `bits(T)`, `unsigned(T)`, `signed(T)`, `wide(T)`, `unit(T)`.
+- **Type operators:** `bits(T)`, `greatest(T)`, `least(T)`, `unsigned(T)`, `signed(T)`, `wide(T)`, `unit(T)`.
 - **Lane parameters:** `N in 1..=4` (or `2..=3`). `TxN`, `fixed64xN`, `unit(T)xN`, and lane-generic structs (`Box(N)`). `N = 1` is the scalar itself; `sum`, `all`, and `any` accept 1 lane inside generic bodies.
 - **No implicit broadcast at calls:** Write `fixed64x3(r)` or `u32xN(seed)` explicitly (`experimental/vNext/spec/lang.md` §4).
 - **Vector comparisons:** `==` and `!=` compare whole vectors. `<`, `<=`, `>` and `>=` stand only inside `all(...)` or `any(...)` (`T007`, `Checker.Lanes.cs:123,150`).
@@ -83,4 +83,4 @@ A declared range (`in a..b` excludes `b`; `in a..=b` includes `b`; omitted ends 
 - **Views:** `[T]` is read-only (accepts narrower element ranges); `&[T]` is writable (requires identical element ranges). Write `0` for prefix slices (`v[0..n]`). Stack buffers from `stack([T; N])` max out at 1 MiB (`R008`) and cannot escape (`E011`, `Checker.Statements.cs:230`).
 - **Loop limits:** `while` requires `bound N` in worlds and `experimental/vNext/src/std` (`S005`, `experimental/vNext/src/compiler/grammar.puck`; `unbounded` is node-only, `E002`). A counted `for` needs no `bound` up to 2³²−1 iterations (`R009`, `experimental/vNext/spec/lang.md` §4).
 - **Owner calls (`&state`):** Inside a tick, a call taking `&state` must stand alone as a statement, `if` condition, binding value, or assignment value, and expires prior state proofs (`T036`, `experimental/vNext/spec/lang.md` §8).
-- **Random draws:** declare `random sea` beside `state` (no state is kept). `next_random(sea)` counts per run of `begin` or `tick`; `random_at(sea, j)` takes index `j`; a `random land timeless` source takes `draw` only. Draws stand only in `begin`/`tick` (`E005`); mixing forms is `T042`; two draws that can share an index are `R019` (`spec/lang.md`, "Random draws"; `Checker.Draws.cs`). In loops prefer `random_at(sea, 4 * i + k)`: four words share one Philox block.
+- **Random draws:** declare `random sea` beside `state` (no state is kept). `next_random(sea)` counts per run of `begin` or `tick`; `random_at(sea, j)` takes index `j`; a `random land timeless` source takes `random_at` only. Draws stand only in `begin`, `tick` and scripts (`E005`); mixing forms is `T042`; two draws that can share an index are `R019` (`spec/lang.md`, "Random draws"; `Checker.Draws.cs`). In loops prefer `random_at(sea, 4 * i + k)`: four words share one Philox block.
