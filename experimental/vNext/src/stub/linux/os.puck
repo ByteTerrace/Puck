@@ -524,6 +524,13 @@ export fn processors() -> u32 {
 /// Returns the Linux thread ID (gettid).
 export fn thread_id() -> u64 { return sys_syscall(186) & 0x7FFFFFFF }
 
+/// Ends the call of `Faults` at `call` if it is behind the step that ended its loop when its thread hears of it
+/// (SIGUSR1). Otherwise the thread goes on, and the caller may ask again.
+export fn stop(call: ptr) {
+  let thread = add(u64, address(Faults.Call(call).thread), 0)
+  if thread != 0 { let _ = sys_syscall(200, wrap(i64(thread)), 10) }  // tkill
+}
+
 /// Wakes up to `count` threads waiting at `at` via `FUTEX_WAKE_PRIVATE` (`0xFFFFFFFF` wakes all).
 export fn wake(at: ptr, count: u32) { let _ = sys_syscall(202, at, 129, min(count, 0x7FFFFFFF)) }
 
@@ -581,6 +588,14 @@ foreign sysv {
       earlier_action(at = before, signal = signal, information = information, context = context)
     } else {
       forget_faults(signal = signal)
+    }
+  }
+  // Another thread asks this one to end a call of `Faults` that is behind (`stop`).
+  fn stop_signal(signal: i32, information: ptr, context: ptr) {
+    let call = Faults.ended(thread = thread_id(), at = load(ptr, context + 160))
+    if call != null {
+      store(ptr, context + 160, Faults.Call(call).stack)
+      store(ptr, context + 168, Faults.Call(call).resume)
     }
   }
 }
@@ -642,18 +657,23 @@ export fn listen_quit() {
   hear_faults()
 }
 
-/// Installs the handler that hears faults (once per process).
+/// Installs the handler that hears faults, and that of `stop` (once per process).
 export fn hear_faults() {
   hear(signal = illegal_instruction)
   hear(signal = bus_error)
   hear(signal = arithmetic_exception)
   hear(signal = segmentation_fault)
+  let action = stack(action_bytes)
+  store(ptr, action, address(stop_signal))
+  store(u32, action + 136, 0x10000004)                           // SA_SIGINFO and SA_RESTART
+  sys_sigaction(signal = 10, action = action, before = null)     // SIGUSR1
 }
 
 fn hear(signal: i32) {
   let action = stack(action_bytes)
   let before = stack(action_bytes)
   store(ptr, action, address(fault_signal))
+  store(u64, action + 8, 0x200)                                  // SIGUSR1 waits, or it would end this handler
   store(u32, action + 136, 4)                                    // SA_SIGINFO
   sys_sigaction(signal = signal, action = action, before = before)
   store(ptr, earlier(signal = signal), load(ptr, before))

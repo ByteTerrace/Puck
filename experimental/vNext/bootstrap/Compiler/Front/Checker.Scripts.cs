@@ -587,7 +587,7 @@ public sealed partial class Checker {
 
     /// <summary>How far behind the start of a population of this module its rows lie in the state, or null if no member has a script.</summary>
     long? ToRows(Ty.Population p) {
-        if (p.Home.Length > 0 || !Waiting(p.Element) || OwnState() is not { IsBroken: false } state || state.Find(Scripts.Rows) is not (>= 0 and var rows)) {
+        if (p.Home.Length > 0 || p.IsWithin || !Waiting(p.Element) || OwnState() is not { IsBroken: false } state || state.Find(Scripts.Rows) is not (>= 0 and var rows)) {
             return null;
         }
         var offsets = Measure.Struct((StructType)state.InMemory(), LayoutRule.State).Offsets;

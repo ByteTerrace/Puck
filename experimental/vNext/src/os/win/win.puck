@@ -273,8 +273,8 @@ export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]
 // Resizes the window so its client area has the requested pixel dimensions.
 fn request_size(host: Host, window: ptr, width: u32, height: u32) -> bool {
   let rect = stack([i32; 4])
-  rect[2] = min(width, 65535)
-  rect[3] = min(height, 65535)
+  rect[2] = min(width, greatest(u16))
+  rect[3] = min(height, greatest(u16))
   if adjust(
     at = user(host = host, symbol = "AdjustWindowRectExForDpi"),
     rect = address(rect),
@@ -468,8 +468,8 @@ fn window_proc(window: ptr, message: u32, wide: u64, long: u64) -> u64 {
 fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? {
   match message {
     size {
-      let width = u32(long & 0xFFFF)
-      let height = u32((long >> 16) & 0xFFFF)
+      let width = u32(long & greatest(u16))
+      let height = u32((long >> 16) & greatest(u16))
       if width != s.width or height != s.height {
         s.width = width
         s.height = height
@@ -500,7 +500,7 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
       }
     }
     character {
-      character(s = &s, unit = wide & 0xFFFF)
+      character(s = &s, unit = wide & greatest(u16))
       return 0
     }
     mouse_moved {

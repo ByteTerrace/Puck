@@ -93,6 +93,7 @@ public sealed partial class Checker {
                 new MemoryWrite(Ty.U64, new Advance(new Read(Whole(at)), nth, 8), new TableRead(Ty.U64, table.Name, nth)),
             }));
         }
+        body.AddRange(Numbered(new Read(Whole(at)), start.State.Root, Constant(Ty.U32, 0)));
         if (begins) {
             Callee callee;
             if (of == "") {
@@ -108,6 +109,34 @@ public sealed partial class Checker {
         f.Body = body.ToArray();
         module.Functions.Add(f);
         return f;
+    }
+
+    /// <summary>Gives the populations in a value of <paramref name="type"/> their numbers, from <paramref name="first"/> on. A world makes them of its instances (<c>spec/layout.md §3</c>).</summary>
+    static IEnumerable<Statement> Numbered(Expr at, LType type, Expr first) {
+        static Expr More(Expr a, Expr b) => new Operate(Ty.U32, Arith.Add, Mode.Wrap, a, b) { Range = Range.Of(PType.U32) };
+        switch (type) {
+            case PoolType p:
+                return [new MemoryWrite(Ty.U32, Past(at, Measure.Number(p, LayoutRule.State)), first)];
+            case StructType st: {
+                var (code, before) = (new List<Statement>(), 0);
+                foreach (var (f, offset) in st.Fields.Zip(Measure.Struct(st, LayoutRule.State).Offsets)) {
+                    if (Measure.Pools(f.Type, LayoutRule.State).Count() is > 0 and var many) {
+                        code.AddRange(Numbered(Past(at, offset), f.Type, before == 0 ? first : More(first, Constant(Ty.U32, before))));
+                        before += many;
+                    }
+                }
+                return code;
+            }
+            case ArrayType a when Measure.Pools(a.Element, LayoutRule.State).Count() is > 0 and var each: {
+                var (size, align) = Measure.Of(a.Element, LayoutRule.State);
+                var i = new Variable("i", Ty.U32, VariableKind.Local, default);
+                var nth = new Read(Whole(i)) { Range = new(0, a.Count - 1) };
+                var number = More(first, new Operate(Ty.U32, Arith.Mul, Mode.Wrap, nth, Constant(Ty.U32, each)) { Range = Range.Of(PType.U32) });
+                return [new Count(i, Constant(Ty.U32, 0), Constant(Ty.U32, a.Count), a.Count, Numbered(new Advance(at, nth, Measure.Round(size, align)), a.Element, number).ToArray())];
+            }
+            default:
+                return [];
+        }
     }
 
     /// <summary>Builds the <c>TickEnv</c> for a <c>tick</c> or <c>begin</c> call (spec/abi.md §1) in the example world. Omitted inputs share one zeroed buffer.</summary>

@@ -136,11 +136,12 @@ public static class Zen4 {
         (1, 0x5E) => i.Prefix == 0xF2 ? new(13, Roots, Packs, 5) : new(11, Roots, Packs, 3),
         (1, 0x57 or 0xDB or 0xEB or 0xEF) => new(1, Float, Packs),
         // uops.info: integer vector additions, subtractions and compares run on all four pipes.
-        (1, 0xD4 or 0xFA or 0xFE or 0x76 or 0x74 or 0xFC or 0xF8 or 0xDC or 0xD8 or 0xDA or 0xDE) => new(1, Float, Packs),
+        (1, 0xD4 or 0xFA or 0xFB or 0xFE or 0x76 or 0x75 or 0x74 or 0xFC or 0xFD or 0xF8 or 0xF9 or 0xDC or 0xDD or 0xD8 or 0xD9 or 0xDA or 0xDE) => new(1, Float, Packs),
         // uops.info: pmuludq on FP0 or FP3, one each half cycle.
         (1, 0xF4) => new(3, F03, Packs),
         // Taken over from Zen 2, where they are measured.
-        (1, 0xF6) => new(3, F03, Packs),
+        (1, 0xF6 or 0xD5) => new(3, F03, Packs),
+        (3, 0x02 or 0x0E) => new(1, Float, Packs),
         (1, 0xD7) => new(5, F12, Into | Uses.RmVector),
         (2, 0x41) => new(3, F03, Into | Uses.Vectors, 2),
         (1, 0x62 or 0x6C or 0xC6) => new(1, F12, Packs),
@@ -166,7 +167,7 @@ public static class Zen4 {
         // uops.info: pmulld 3 cycles on FP0 or FP3, one each half cycle.
         (2, 0x40) => new(3, F03, Packs),
         (2, 0x38 or 0x3A or 0x3B or 0x3C or 0x3E or 0x3F or 0x39 or 0x3D) => new(1, Float, Packs),
-        (2, 0x59 or 0x78) => new(1, F12, Into | Uses.Vectors),
+        (2, 0x58 or 0x59 or 0x78 or 0x79) => new(1, F12, Into | Uses.Vectors),
         // uops.info: sha256rnds2 one each cycle, against 2 on Zen 2; sha256msg1 3 cycles, sha256msg2 4 (the Steam Machine; uops.info 5).
         (2, 0xCB) => new(4, F01, Packs | Uses.FirstIn, 2),  // sha256rnds2 also reads xmm0: First is 0 without VEX.
         (2, 0xCC) => new(3, F01, Packs, 1, 2),

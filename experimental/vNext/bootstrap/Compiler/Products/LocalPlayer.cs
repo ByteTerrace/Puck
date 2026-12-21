@@ -263,8 +263,16 @@ public static partial class LocalPlayer {
             Require.That(StateHash.Compute(end.Of.World, end.Tick, last.Plan.SimPlan, arena) == end.State, "NOD17", "Saved state digest does not match checkpoint");
             Arena.CheckRestore(last.Plan, d => last.Layouts[d], arena);  // As the next start does.
             Console.WriteLine($"{world.World} tick {end.Tick}, state {end.State}, verified checkpoint in {root}");
+            // A name says of which population it is by its number.
+            var called = new Dictionary<uint, string>();
+            foreach (var b in last.Plan.Blocks) {
+                foreach (var (pool, at, way) in Measure.Pools(last.Layouts[b.Layout].Root, LayoutRule.State)) {
+                    var text = string.Concat(way.Select(x => x is string key ? $".{key}" : $"[{x}]"))[1..];
+                    called.TryAdd(BinaryPrimitives.ReadUInt32LittleEndian(arena[((int)b.Offset + at + Measure.Number(pool, LayoutRule.State))..]), text);
+                }
+            }
             foreach (var b in last.Plan.Blocks.Skip(1))
-                Print(b.Key, last.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size));
+                Print(b.Key, last.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size), called);
             if (end.Plan != latest.Worlds.Single(w => w.World == world.World).Plan.Hash) {
                 behind++;
                 Console.Error.WriteLine($"World `{world.World}` does not run your latest edit. The line above with `refused` says why; without one, the play ended first.");
@@ -285,20 +293,20 @@ public static partial class LocalPlayer {
         return kind == Kind.Bool ? n.IsZero ? "false" : "true" : Bounds.Spell(kind, n);
     }
 
-    static void Print(string name, LType type, ReadOnlySpan<byte> bytes) {
+    static void Print(string name, LType type, ReadOnlySpan<byte> bytes, IReadOnlyDictionary<uint, string> called) {
         switch (type) {
             case StructType s:
                 var offsets = Measure.Struct(s, LayoutRule.State).Offsets;
                 for (var i = 0; i < s.Fields.Count; i++) {
                     var field = s.Fields[i];
                     if (field.Key == Scripts.Rows) continue;  // Follows from the scripts, which are printed.
-                    Print($"{name}.{field.Name}", field.Type, bytes[offsets[i]..]);
+                    Print($"{name}.{field.Name}", field.Type, bytes[offsets[i]..], called);
                 }
                 break;
             case ArrayType a:
                 var (size, align) = Measure.Of(a.Element, LayoutRule.State);
                 var stride = Measure.Round(size, align);
-                for (var i = 0; i < a.Count; i++) Print($"{name}[{i}]", a.Element, bytes[(i * stride)..]);
+                for (var i = 0; i < a.Count; i++) Print($"{name}[{i}]", a.Element, bytes[(i * stride)..], called);
                 break;
             case PoolType p:
                 var pool = Measure.Pool(p, LayoutRule.State);
@@ -307,11 +315,11 @@ public static partial class LocalPlayer {
                     if ((bytes[i / 8] >> (i % 8) & 1) != 0) living.Add(i);
                 }
                 Console.WriteLine($"{name}.count = {living.Count}");
-                foreach (var i in living) Print($"{name}[{i}]", p.Element, bytes[(pool.Slots + (i * pool.Stride))..]);
+                foreach (var i in living) Print($"{name}[{i}]", p.Element, bytes[(pool.Slots + (i * pool.Stride))..], called);
                 break;
             case HandleType h:
                 var (place, generation) = (BinaryPrimitives.ReadUInt32LittleEndian(bytes), BinaryPrimitives.ReadUInt32LittleEndian(bytes[4..]));
-                Console.WriteLine($"{name} = {(generation == 0 ? "nobody" : $"{h.Pool}[{place}], generation {generation}")}");
+                Console.WriteLine($"{name} = {(generation == 0 ? "nobody" : $"{called.GetValueOrDefault(BinaryPrimitives.ReadUInt32LittleEndian(bytes[8..]), h.Pool)}[{place}], generation {generation}")}");
                 break;
             case VecType v:
                 var lanes = new string[v.Count];
@@ -324,12 +332,12 @@ public static partial class LocalPlayer {
             case EnumType e:
                 var value = Number(e.Whole, bytes);
                 if (e.Optional && value != "0") {
-                    Print(name, e.Values[1].Of!, bytes[Measure.Named(e, LayoutRule.State).Room..]);
+                    Print(name, e.Values[1].Of!, bytes[Measure.Named(e, LayoutRule.State).Room..], called);
                     break;
                 }
                 var present = e.Values.FirstOrDefault(v => v.Number.ToString() == value);
                 Console.WriteLine($"{name} = {present?.Key ?? value}");
-                if (present?.Of is { } of) Print($"{name}.{present.Key}", of, bytes[Measure.Named(e, LayoutRule.State).Room..]);
+                if (present?.Of is { } of) Print($"{name}.{present.Key}", of, bytes[Measure.Named(e, LayoutRule.State).Room..], called);
                 break;
         }
     }

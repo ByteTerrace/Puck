@@ -349,10 +349,10 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
   that they name, or to one lane of it, known wherever such a member is read
   (`R021`). The start values have to satisfy them, also in `stack`, where a
   member without one begins with zero. To change two members, write the struct
-  whole: `s = Span(low = a, high = b)`.
-- What a seat, a port, a question or an answer brings is held against the facts
-  of its type when it arrives, as against its ranges. A value that breaks one is
-  refused there, and never reaches a `tick`.
+  whole as `s = Span(low = a, high = b)`.
+- A seat, port, question or answer can carry a struct with facts. The receiver
+  checks its facts and ranges on arrival and rejects invalid values before
+  the `tick` runs.
 - In `state` an edit can make a struct say more than it did. `puckc run` then
   gives each one that breaks it its start values back, for all members that its
   facts name, and says how many. A plan for players is refused until a
@@ -396,6 +396,8 @@ In a plain function a call with only bare numbers needs an expected type, as in
 `every` runs for each type except `float32`.
 
 - `bits(T)` gives the width as a bare integer, including in ranges.
+- `greatest(T)` and `least(T)` give the ends of an integer or fixed-point type. The end of an integer type reads
+  like the number written out: it takes the type of what stands beside it, and alone the type `T`.
 - `unsigned(T)` and `signed(T)` keep the width. `wide(T)` doubles it.
   `unit(T)` maps both fixed-point types in `fraction` to `unit64` and
   preserves `float32`.
@@ -445,11 +447,14 @@ fn total(count: u32 in 0..=9) -> u32 {
 
 - Give it a block with a name for each of its parameters, `_` for one that
   is not needed. Or name a function, as in `before = Cards.lower`, or
-  a parameter of the same kind, which hands it on. What stands in
-  takes at least the ranges it can be given, and gives no more than expected.
+  a parameter of the same kind, which hands it on. The function must accept
+  the full parameter ranges and return a value within the result range.
+  If it requires a fact about its arguments, call it inside a block that
+  proves the fact (`T046`).
 - The block reads and writes what is in scope where it stands. It runs
   whenever the function calls it, never or many times, so afterwards the
   checker knows of a variable that it writes only the declared range.
+  When a call takes several blocks, each must work even if the others ran first.
   To count, check first: `if n < most { n += 1 }`.
 - Its last expression is its result, in each arm of a last `if` too.
   `return`, `break` and `continue` cannot leave it (`T044`). A function
@@ -457,8 +462,8 @@ fn total(count: u32 in 0..=9) -> u32 {
 - A call whose block writes a variable around it stands alone, like one
   with `&state` (`T036`). The two cannot meet in one call.
 - Behaviour exists while compiling only. It is called or handed on, and never
-  stored or returned (`T045`). It takes and gives values, without views and
-  arrays: hand over an index, and read the element in the block.
+  stored or returned (`T045`). A block can read a [struct containing arrays](#6-arrays-and-references)
+  in place. For a view, pass an index and read the element in the block.
 - Each call makes its own copy of the function with the behaviour in it, also
   in shaders and of functions from other modules whose
   [bodies travel](plan.md#1-products-and-their-keys). A `raw` module cannot export one.
@@ -660,8 +665,11 @@ the same index, and a `draw` whose index repeats in a loop (`R019`). It
 reads an index, through `let` names, as a whole constant plus whole multiples
 of `for` counters, each over its range, and ignores conditions. `draw(sea, 4 * i)` beside
 `draw(sea, 4 * i + 1)` is accepted. `draw(sea, i)` beside `draw(sea, i + 1)`
-is refused, since both take index 1, at `i = 1` and at `i = 0`. An index of
-another form is the author’s to keep apart.
+is refused, since both take index 1, at `i = 1` and at `i = 0`. For a
+[block passed to a function](#behaviour-handed-to-a-function), the checker
+treats integer parameters as loop counters. The caller must ensure the
+function never supplies the same draw index twice. The author also keeps
+indices of other forms distinct.
 
 A block holds four words. Draws whose indices read as `4 * x + k` share the
 block of `x`, so `draw(sea, 4 * i + k)` for `k` in `0..4` costs one block, as
@@ -791,19 +799,25 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
   `add(other)` copies one that lies elsewhere. It is not a value then: `for u in units` and `if let u = units[id]` name it where
   it lies, to read, and with `&` to write. So it ends with a removal like any reference,
   and with a call through the input of the module that has it.
-- A population has at most 131,072 members, and no views or populations in them. It cannot yet be a local
-  or a part of a struct.
+- A population has at most 131,072 members, and no views or populations in them.
+- A struct can have one: `struct Camp { gold: u32 = 40 army: [Unit; ..=100] }` and `camps: [Camp; 8]` give each camp an
+  army of its own, so all units of camp 3 are `for unit in camps[3].army`, whatever the other camps have. The type of a
+  name is `Camp.army.Id`, or `Kinds.Camp.army.Id` from another module, and a name of one camp leads to nobody in another.
+  A function takes the whole struct, `to: &Camp`, or the population alone, `of: &Camp.army`. `camps[3] = Camp()` removes
+  all of its members. Such a struct lies only in the state. It is not copied whole, since the names of its members are of
+  that one alone, and its members have no scripts (`T048`).
 - A function takes the population itself, by the name of its field: `fn nearest(of: flock) -> flock.Id?` to read, and
   `fn cull(of: &flock)` to change it, called with `of = flock` and `of = &flock`. A member at hand stays at hand beside a
   function that only reads. A block handed to a function neither adds to a population that the call passes nor removes from
   it (`T036`): let it answer, as in `cull(of = &flock, goes = (s) { s.at > width })`.
 - Names mean something in their own world, in every module of it. Another module writes their type `Pond.fish.Id`. A value that a world [asks with](#ports) goes with names
-  that are nobody's, and no answer or export of a world has one. *Next:* the name that the receiver gave comes back in the answer.
+  that are nobody's, and no answer or export of a world has one.
 - A place serves 4,294,967,295 members and then no more, so no name ever comes to mean another.
 
 An edit can rename the field with `from`, give more room and change the element. Less room is refused while a member
 lives beyond it. In `migrate` a population holds the members that were carried over, and `add`, `remove` and `&flock[id]`
-work as in a tick: `for i in 0..8 { if let s = old.flock[i] { flock.add(s) } }` makes one of an array.
+work as in a tick: `for i in 0..8 { if let s = old.flock[i] { flock.add(s) } }` makes one of an array. There a population moves whole, and
+its names go on: `camp.army = old.army` and `leader = old.leader` put a field into a struct.
 
 ```puck
 state { flock: [Sheep; ..=200] leader: flock.Id }
@@ -878,7 +892,9 @@ tick { if pressed and not knock.running { knock(at = 2) } }
   `script pay(bag: u32, taken: u32) where taken <= bag`. A script that was started before an edit of its `where`, and breaks it, does not begin.
 - `wait n` goes on `n` ticks later, for `n` proved at least 1. `wait n seconds` takes the nearest number of ticks at the world's
   rate, at least one. `n` may be a fraction. In an `example`, which has no world, a second has 60 ticks.
-- `wait until c` asks `c` in the next tick for the first time, and then in each tick until it holds. Every `wait` ends the tick.
+- `wait until c` first tests `c` in the next tick and repeats the test each tick until it holds.
+  Every `wait` suspends only that script. On resuming, it continues in the same branch
+  and loop iteration without repeating the tests that led there.
 - `knock(at = 2)` starts the script. In a function, write `own.knock(at = 2)` with a parameter `own: &State`. A start only marks the
   script: its first part runs after the `tick` block of the same tick, or of the next tick if another module starts it later.
   Starting a script that runs starts it over. `begin` can start one too.

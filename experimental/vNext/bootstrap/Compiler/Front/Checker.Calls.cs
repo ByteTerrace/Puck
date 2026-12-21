@@ -32,7 +32,7 @@ public sealed partial class Checker {
         ["latest"] = 1, ["shown"] = 1, ["shown_now"] = 1, ["shown_before"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4, ["mul_wide"] = 2, ["clmul"] = 2, ["crc32"] = 2, ["add_carry"] = 3, ["sub_borrow"] = 3,
         ["shade_sin"] = 1, ["shade_cos"] = 1, ["shade_angle"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
-        ["next"] = 1, ["draw"] = 2, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
+        ["next"] = 1, ["draw"] = 2, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["greatest"] = 1, ["least"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["claim"] = 3,
     };
 
@@ -563,10 +563,11 @@ public sealed partial class Checker {
     };
 
     /// <summary>Forgets tracked memory on writable calls. An owner alone cannot change this module’s state. Records the call span.</summary>
-    Invoke Told(Invoke call, Syntax s) {
+    /// <param name="within">The place that the call writes nothing outside of, if that is known.</param>
+    Invoke Told(Invoke call, Syntax s, MemoryRead? within = null) {
         stirred.AddRange(call.Args.Select(a => a.Type switch { Ty.Ref r => (Ty)r.Target, Ty.View { Writes: true, Element: Ty.Population p } => p, Ty.Owner o => o, _ => Ty.None }));
         if (call.Args.Any(a => a.Type is Ty.Ref || Writable(a.Type))) {
-            flow.Wrote();
+            flow.Wrote(within is null ? null : SpotOf(within.At), within?.Type);
         } else if (call.Args.Any(a => a.Type is Ty.Owner)) {
             flow.End(p => p.Root.Kind != VariableKind.State && !(p.Root.Type is Ty.Ref { Target: var target } && target == OwnState()));
         }
@@ -1094,6 +1095,16 @@ public sealed partial class Checker {
                 var asked = args.Select(x => Unwrapped(() => Fit(x.Value, Ty.U32))).ToArray();
                 Node(s.Span, AsksWhich, true);
                 return asked.Any(x => x.Type.IsUnknown) ? UnknownValue : new ProcessorQuery(asked[0], asked[1]);
+            }
+            case "greatest" or "least": {
+                if (NumberNamed(first) is not { Type: { IsNumeric: true, IsVector: false, IsFloat: false } holds } named) {
+                    return Bad("T001", first.Span, new($"`{name}` expects the name of an integer or fixed-point type") {
+                        Help = $"Write a type such as `{name}(u32)`.",
+                    }, Stand(first.Span, "u32"));
+                }
+                // Beside another integer it is a number like one that is written out. Alone it has the type that it names.
+                var end = name == "greatest" ? Range.Of(holds).High : Range.Of(holds).Low;
+                return want is null || !holds.IsInt ? Constant(named, end) : Number(s, want, end.Sign < 0, BigInteger.Abs(end).ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
             case "bits": return NumberNamed(first) is { Type: { IsNumeric: true, IsVector: false } counts } ? Number(s, want, false, counts.Width.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 : Bad("T001", first.Span, new("`bits` expects a scalar numeric type name") {

@@ -1,7 +1,8 @@
 /// Runs mapped code in protected calls: a fault in such a call ends the call and not the process. A fault is a loop
 /// that reached its iteration limit or another fault of the program (`spec/pir.md` §3), or an exception of the
-/// processor. The OS modules call `raised` from their handlers and continue the thread at the address that it returns.
-/// This module is `raw` because it holds machine code and the addresses of stacks.
+/// processor. Another thread can end the call of a range too, once an earlier iteration has left the loop. The OS
+/// modules call `raised` and `ended` from their handlers and continue the thread at the address that they return. This
+/// module is `raw` because it holds machine code and the addresses of stacks.
 raw module Faults
 import Bytes
 import Texts
@@ -13,6 +14,10 @@ export const ranges: u32 = 16
 const tick_place: u32 = ranges
 const places: u32 = ranges + 1
 
+/// Factor between an iteration and the `u64` that `watch` gets, which is that many times the first iteration that left
+/// the loop, plus a remainder.
+export const per_step: u64 = 32
+
 /// What ended a protected call.
 export enum Cause: u32 {
   none = 0
@@ -20,17 +25,20 @@ export enum Cause: u32 {
   memory = 2           /// an access to memory that the process cannot use in this way
   division = 3         /// a division by zero, or one whose quotient does not fit its type
   instruction = 4      /// an instruction that the processor does not run
+  thread = 5           /// another thread, because an earlier iteration has left the loop (`ended`)
 }
 
 /// A protected call that is running, or the last one of its place.
 export struct Call {
-  stack: ptr           /// stack pointer with which the thread continues after a fault
+  stack: ptr           /// stack pointer with which the thread continues after a fault, or null before the call
   resume: ptr          /// instruction at which it continues
   thread: u64          /// OS thread that runs the call, or 0
   cause: Cause         /// what ended the call, or `none` if it returned
   text: ptr            /// NUL-terminated name of the place in the program, for `Cause.program`
   instruction: ptr     /// address of the instruction that faulted
   address: ptr         /// address that the instruction accessed, for `Cause.memory`
+  target: ptr          /// function that a range calls
+  from: u64            /// first iteration of a range
 }
 
 // Calls `target(a, b, c, d)`. It saves the registers that a Puck function preserves and stores in `call` how the thread can
@@ -71,7 +79,7 @@ export const room: u64 = 2 * page
 /// Bytes at the start of that memory that the caller of `begin` has to make executable.
 export const code_room: u64 = page
 
-struct State { code: ptr calls: ptr }
+struct State { code: ptr calls: ptr event: ptr }
 cell state
 
 foreign puck {
@@ -89,13 +97,21 @@ export fn begin(memory: ptr) {
   s.calls = memory + page
 }
 
+/// Takes the address of a `u64` that says which iteration has left the loop that is running (`per_step`), or holds the
+/// greatest number.
+export fn watch(event: ptr) { State(address(state)).event = event }
+
 fn call_at(place: u32 in 0..places) -> ptr { return State(address(state)).calls + place * size(Call) }
 
 /// Runs the iterations `from..to` of a loop with `target` on this thread, whose OS identifier is `thread`. Returns the
-/// result of `target`, or `none` after a fault. No other call may be running at `place`.
+/// result of `target`, or `none` after a fault or if another thread ended the call. No other call may be running at
+/// `place`.
 export fn run(place: u32 in 0..ranges, thread: u64, target: ptr, context: ptr, from: u32, to: u32) -> u32? {
   let call = &Call(call_at(place = place))
   call.cause = .none
+  call.stack = null
+  call.target = target
+  call.from = from
   exchange(u64, address(call.thread), thread)
   let result = protect(
     at = State(address(state)).code,
@@ -136,6 +152,39 @@ export fn pass_on(thread: u64, inner: ptr) {
   call.instruction = from.instruction
   call.address = from.address
   leave(at = State(address(state)).code + end_call_at, call = address(call))
+}
+
+// Returns whether a range comes after the iteration that left its loop.
+fn is_behind(call: Call) -> bool {
+  let event = State(address(state)).event
+  return event != null and call.from > load(u64, event) / per_step
+}
+
+/// Returns the `Call` at `place` if it runs iterations behind the one that left the loop, or null. Nothing uses their
+/// results, and they may read values that no iteration in order comes to, so nothing limits their time. The OS module
+/// can end the call.
+export fn behind(place: u32 in 0..ranges) -> ptr {
+  let call = &Call(call_at(place = place))
+  if add(u64, address(call.thread), 0) == 0 or not is_behind(call = call) { return null }
+  return address(call)
+}
+
+/// Ends the call on `thread` if it is behind, where `at` is the thread's stack pointer. Returns the address of the
+/// `Call` that says where the thread continues, or null if it has to continue where it is. The thread must be
+/// suspended, or call this from a handler itself. Within the target the stack pointer is below the one that the call
+/// began with.
+export fn ended(thread: u64, at: ptr) -> ptr {
+  if State(address(state)).calls == null { return null }
+  // The call of a tick is never behind.
+  for place in 0..ranges {
+    let call = &Call(call_at(place = place))
+    if add(u64, address(call.thread), 0) == thread {
+      if u64(at) >= u64(call.stack) or not is_behind(call = call) { return null }
+      call.cause = .thread
+      return address(call)
+    }
+  }
+  return null
 }
 
 /// Records a fault on `thread`, at `instruction`. Returns the address of the `Call` that says where the thread
@@ -183,6 +232,7 @@ export fn describe(w: &Texts.Writer, cause: Cause, text: ptr, address: ptr) {
     }
     division { Texts.put(w = &w, text = "a division by zero, or one whose quotient does not fit its type") }
     instruction { Texts.put(w = &w, text = "an instruction that this processor does not run") }
+    thread { Texts.put(w = &w, text = "another thread ended it") }
   }
 }
 

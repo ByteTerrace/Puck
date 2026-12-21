@@ -24,7 +24,7 @@ wait up to ten seconds for the node to return.
 
 The OS modules hear the [exceptions of the processor](../../spec/abi.md#9-a-fault-in-the-code-of-a-world). In a protected call of
 [Faults](faults.puck) a fault ends only that call. `Host.attempt` runs the code of a world's tick in one, and [Team](team.puck) runs each range of a
-loop in another. A loop at its iteration limit in any other code writes `fault: Module.function loop 1 reached its iteration limit` to standard error,
+loop in another. A thread can also end the range of another one, if an earlier iteration has left the loop. A loop at its iteration limit in any other code writes `fault: Module.function loop 1 reached its iteration limit` to standard error,
 and the process ends (`SIGILL` on Linux, an illegal instruction on Windows).
 
 ## Kills

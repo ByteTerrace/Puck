@@ -17,7 +17,7 @@ import Swapchains
 import Texts
 import Device
 
-const none: u32 = 0xFFFFFFFF
+const none: u32 = greatest(u32)
 const frames_in_flight: u64 = 3
 const report_every: u64 = 300
 const publish_slack: u64 = 3000000   // Grace window (ns) after a tick's due time for wait rounding and tick execution.
@@ -66,7 +66,7 @@ struct Area {
 }
 
 /// Returns the size of `Area` in bytes, rounded up to a 4 KiB page boundary.
-export fn room() -> u64 in 0..=4294967295 { return (size(Area) + 4095) & 0xFFFFFFFFFFFFF000 }
+export fn room() -> u64 in 0..=greatest(u32) { return (size(Area) + 4095) & 0xFFFFFFFFFFFFF000 }
 
 /// Opens the 1280x720 window and Vulkan device on the platform thread before helper threads start. If GPU
 /// initialization fails, drains any window events into `ring`, closes the window, and returns the refusal code.
@@ -291,7 +291,7 @@ fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, cycle: u64, tick_t
   if last.id == 0 or wrap(last.id + 1) != mine.id { return false }
   let gap = sat(mine.began - last.began)
   if mine.world != 0 and last.world != 0 {
-    let stepped = min(wrap(mine.world - last.world), 0xFFFFFFFF) * min(tick_time, 1000000000) / 65536
+    let stepped = min(wrap(mine.world - last.world), greatest(u32)) * min(tick_time, 1000000000) / 65536
     let passed = wrap(mine.start - last.start)
     let off = max(sat(stepped - passed), sat(passed - stepped))
     t.uneven = max(t.uneven, off)

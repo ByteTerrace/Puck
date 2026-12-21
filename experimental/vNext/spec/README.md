@@ -2,6 +2,7 @@
 
 [Make a world](author.md) · [Language reference](lang.md) · [Build and laws](../README.md#build-and-laws)
 · [Reference tables](vectors/README.md) · [World decisions](../design/choice.md)
+· [Worlds beyond the gallery](../design/worlds.md) · [Current limits](../design/missing.md)
 
 | File | Defines |
 |---|---|

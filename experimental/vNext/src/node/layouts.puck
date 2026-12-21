@@ -4,6 +4,7 @@ module Layouts
 import Programs
 import Reader
 import Refusals
+import Sha256
 import Views
 import Wholes
 
@@ -44,7 +45,7 @@ const deepest: u32 = 16
 
 /// Returns the upper-bound memory size (in bytes) required to open a layout descriptor of `length` bytes, a multiple of
 /// 8.
-export fn room(length: u64 in 0..=4294967295) -> u64 {
+export fn room(length: u64 in 0..=greatest(u32)) -> u64 {
   return Wholes.align_down(x = size(Layout) + length / 4 * size(Type) + 7, to = 8)
 }
 
@@ -129,7 +130,7 @@ fn pass_names(r: &Reader.Cursor) {
 }
 
 // Sentinel type index for enum variants without a payload.
-const nothing: u32 = 0xFFFFFFFF
+const nothing: u32 = greatest(u32)
 
 // Reads an enum variant's payload type index and skips its default bytes and discarded-payload aliases.
 fn held(r: &Reader.Cursor) -> u32 {
@@ -508,7 +509,7 @@ export fn forget(types: [Type], text: [u8], block: &[u8]) {
 }
 
 /// Gives each pool in the defaults `block` its number: the first bytes of a digest of `instance`, the instance's oldest
-/// key, the pool's field and the `tick` at which it begins (`spec/layout.md` §3).
+/// key, the way to the pool and the `tick` at which it begins (`spec/layout.md` §3).
 export fn number(types: [Type], text: [u8], block: &[u8], instance: [u8], tick: u64) {
   let w = stack(Walk)
   w.types = types
@@ -520,8 +521,15 @@ export fn number(types: [Type], text: [u8], block: &[u8], instance: [u8], tick: 
     if one.kind != .pool { continue }
     let at = u64(w.at) + ages(slots = min(one.count, most_slots))
     let place = &block[at..at + 4] else { return }
-    let field = w.levels[max(w.depth, 1) - 1].key
-    Programs.population(out = place, instance = instance, field = field, tick = tick)
+    let h = stack(Sha256.Hash)
+    Programs.number(h = &h, instance = instance)
+    for k in 0..w.depth {
+      let level = &w.levels[k]
+      let whole = types[level.type] else { return }
+      if whole.kind == .record { Programs.through(h = &h, key = level.key) }
+      if whole.kind == .array { Programs.past(h = &h, index = wrap(whole.count - level.left - 1)) }
+    }
+    Programs.numbered(h = &h, tick = tick, out = place)
   }
 }
 
@@ -600,7 +608,7 @@ fn is_name(v: &Layout, one: &Type, value: [u8]) -> bool {
   let lists = v.text[one.names..] else { return false }
   Reader.open(r = &r, from = lists)
   // Variant numbers in the descriptor are sign-extended to 8 bytes; mask to the field width.
-  let all = if one.bytes >= 8 then 0xFFFFFFFFFFFFFFFF else (1 << u64((one.bytes & 7) * 8)) - 1
+  let all = if one.bytes >= 8 then greatest(u64) else (1 << u64((one.bytes & 7) * 8)) - 1
   for list in 0..2 {
     for k in 0..Reader.entries(r = &r) bound 4294967295 {
       Reader.skip_string(r = &r)

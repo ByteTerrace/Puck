@@ -62,13 +62,17 @@ public abstract record Ty {
         public (Ty Element, int Count) Flat => Element is Array inner && inner.Flat is var (element, count) ? (element, checked(count * Count)) : (Element, Count);
     }
     /// <summary>
-    /// At most <paramref name="Count"/> members that come and go, in the state field <paramref name="Field"/> (<c>spec/layout.md §3</c>). In memory it is
+    /// At most <paramref name="Count"/> members that come and go, in the state field <paramref name="Field"/>, or in the member of a struct that it names as <c>Camp.army</c> (<c>spec/layout.md §3</c>). In memory it is
     /// a struct of <see cref="Places"/>, with the offsets of <see cref="Measure.Pool"/>.
     /// </summary>
     public sealed record Population(string Field, Ty Element, int Count) : Ty {
         public override string ToString() => $"[{Element}; ..={Count}]";
         /// <summary>How many words hold a bit for each place.</summary>
         public int Rows => (Count + 63) / 64;
+        /// <summary>The key under which memory has it, where no struct has a name.</summary>
+        public static string Key(string field) => field[(field.LastIndexOf('.') + 1)..];
+        /// <summary>Whether it lies in a struct, of which there can be many.</summary>
+        public bool IsWithin => Field.Contains('.');
         /// <summary>The module that declares it, once another looks at it.</summary>
         public string Home { get; init; } = "";
         /// <summary>One bit for each place that is taken, how often each was given, the number that tells this population from all others of its world, and the members.</summary>
@@ -324,10 +328,13 @@ public abstract record Ty {
     /// <summary>Gets whether a value of this type is or holds an optional one of a type left open. Its bytes are packed by a size that is not known.</summary>
     public bool Packs => this switch { Enum { Optional: true } e => e.Some.Of!.IsOpen, Record r => r.Members.Any(m => m.Type.Packs), Array a => a.Element.Packs, Maybe m => m.Of.Packs, _ => false };
 
-    /// <summary>Gets whether this type can be stored as an enum payload or stored optional <c>T?</c>.</summary>
     /// <summary>Gets whether a member of a population can be this: a value, or a struct with arrays of values, which is made and read in its place.</summary>
     public bool Lodges => IsKept || this is Record { Asks: false } r && r.Members.All(m => m.Type is Array a ? a.Flat.Element.Lodges : m.Type.Lodges);
 
+    /// <summary>Gets whether this is a population or holds one, whose number and generations outlast its members.</summary>
+    public bool IsPeopled => this is Population || this is Array a && a.Element.IsPeopled || this is Record r && r.Members.Any(m => m.Type.IsPeopled);
+
+    /// <summary>Gets whether this type can be stored as an enum payload or stored optional <c>T?</c>.</summary>
     public bool IsKept => !InPlace && !HoldsView && !IsPlace && this is not (Maybe or Table or Behaviour) && !Parts.Any(l => l.IsFloat || l.Kind == Kind.Ptr);
 
     /// <summary>Gets whether a value of this type holds the name of a member of a population, which means nothing in another world.</summary>
@@ -416,7 +423,7 @@ public abstract record Ty {
         Plain { Limits: { } b } p => p.Type.IsVector ? new VecType(p.Type.Kind, p.Type.Lanes, b with { Written = null }) : new ScalarType(p.Type.Kind, b with { Written = null }),
         Plain p => Verifier.ToLayout(p.Type),
         Enum e => new EnumType(e.Whole.Kind, e.Set, Laid(e.Values), Laid(e.Retired)) { Optional = e.Optional },
-        Record { Names: var (field, count) } => new HandleType(field, count),
+        Record { Names: var (field, count) } => new HandleType(Population.Key(field), count),
         Population p => new PoolType(p.Element.ToLayout(), p.Count, p.Element.Begun()),
         Record r => r.Told(new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.IsBroken ? LType.Of(Kind.U8) : m.Type.ToLayout(), m.Was)).ToArray(), r.Retired)),
         Array a => new ArrayType(a.Element.ToLayout(), a.Count),
