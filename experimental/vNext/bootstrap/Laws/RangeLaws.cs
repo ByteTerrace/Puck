@@ -387,6 +387,17 @@ public static class RangeLaws {
         }
     }
 
+    /// <summary>A module of functions as this law draws them, for front/ranges-hold: guards, loops and assignments, or one formula a line whose names have ranges.</summary>
+    internal static string[] Lines(Random rng, bool formulas) {
+        if (formulas) {
+            return ["module Ranges", .. Enumerable.Range(0, 25).Select(i => Drawn(rng) is var n ? $"fn n{i}({Takes(n.Narrow)}) {{ let l: fixed64 = {n.Of.Print()} }}" : "")];
+        }
+        var maker = new Maker(rng, false);
+        for (var i = 0; i < 12; i++) maker.Function($"f{i}");
+        return [Tables + maker.Text];
+    }
+    static string Takes((BigInteger Low, BigInteger High)[] ranges) => string.Join(", ", ranges.Select((r, i) => $"v{i}: fixed64 in {Spelled(r.Low)}..={Spelled(r.High)}"));
+
     // ---- the law
 
     static readonly string Tables = $"module Ranges\nconst few: [i32; 16] = [{string.Join(", ", Enumerable.Range(0, 16))}]\nconst row: [i32; 256] = [{string.Join(", ", Enumerable.Range(0, 256))}]\n";
@@ -605,8 +616,7 @@ public static class RangeLaws {
     /// <summary>Returns whether the formula compiled over the wide ranges, so that the narrow ones were judged.</summary>
     static bool Narrowing(Ranged n, string which) {
         var text = n.Of.Print();
-        string Over((BigInteger Low, BigInteger High)[] ranges) => string.Join(", ", ranges.Select((r, i) => $"v{i}: fixed64 in {Spelled(r.Low)}..={Spelled(r.High)}"));
-        var source = $"module Ranges\nfn w({Over(n.Wide)}) {{\n  let lw: fixed64 = {text}\n}}\nfn n({Over(n.Narrow)}) {{\n  let ln: fixed64 = {text}\n}}\n";
+        var source = $"module Ranges\nfn w({Takes(n.Wide)}) {{\n  let lw: fixed64 = {text}\n}}\nfn n({Takes(n.Narrow)}) {{\n  let ln: fixed64 = {text}\n}}\n";
         var c = Checked(64, source);
         var wide = c.Diagnostics.Where(d => d.Source.Position(d.Span.Start).Line <= 3).ToList();
         if (wide.Count > 0) return false;

@@ -449,9 +449,12 @@ public static class FormulaLaws {
         return (c.Way == 5 ? "" : $"fn f{i}({string.Join(", ", wide)}) -> {t} {{ {body} }} ") + $"export fn g{i}({string.Join(", ", flat)}, lane: u32) -> i64 {{ {first} return {Word(lane)} }}";
     }
 
+    /// <summary>The module's first line: what the functions below it name.</summary>
+    static string Header((string Name, string Text)[] constants) => $"module Formulas struct Holds {{ x: fixed64 }} fn given(x: fixed64) -> fixed64 {{ return x }} {string.Join(" ", constants.Select(k => $"const {k.Name}: fixed64 = {k.Text}"))} const tilt: unit64 = 0.3 const whole: unit64 = 1 const back: unit64 = -1.5 {Maker.Declared}";
+
     /// <summary>Emits a line per case and a constant check for lane 0 of each case.</summary>
     static string Source((string Name, string Text)[] constants, IReadOnlyList<Case> cases, IReadOnlyList<BigInteger[]> folded) {
-        var text = new StringBuilder($"module Formulas struct Holds {{ x: fixed64 }} fn given(x: fixed64) -> fixed64 {{ return x }} {string.Join(" ", constants.Select(k => $"const {k.Name}: fixed64 = {k.Text}"))} const tilt: unit64 = 0.3 const whole: unit64 = 1 const back: unit64 = -1.5 {Maker.Declared}\n");
+        var text = new StringBuilder(Header(constants) + "\n");
         for (var i = 0; i < cases.Count; i++) {
             text.Append(Print(cases[i], i)).Append('\n');
         }
@@ -696,6 +699,15 @@ public static class FormulaLaws {
     /// <summary>front/formulas-wide: the same, with every formula past 192 bits, where lowering holds a number in four words.</summary>
     public static void Wide() => Check(Random.Shared.Next(1_000_000), 1, 192);
 
+    static (string Name, string Text)[] Constants(Random rng) => [("half", "0.5"), ("tenth", "0.1"), ("three", "3"), ("least", "0.000015259"), ("any", $"{rng.Next(-40, 40)}.{rng.Next(1, 10000):D4}"), ("one", "1")];
+
+    /// <summary>A module of formulas as this law draws them, one function pair a line below the first, for front/ranges-hold.</summary>
+    internal static string[] Lines(Random rng, int least) {
+        var constants = Constants(rng);
+        var maker = new Maker(rng, constants) { Least = least };
+        return [Header(constants), .. Enumerable.Range(0, Pairs).Select(i => Print(maker.Function(), i))];
+    }
+
     /// <summary>Number of original-plus-twin function pairs generated per module.</summary>
     const int Pairs = 25;
 
@@ -703,7 +715,7 @@ public static class FormulaLaws {
         var (asked, moved, far, refused, lets, spreads) = (0, 0, 0, 0, 0, 0);
         for (var m = 0; m < modules; m++) {
             var rng = new Random((seed * 1009) + m);
-            (string Name, string Text)[] constants = [("half", "0.5"), ("tenth", "0.1"), ("three", "3"), ("least", "0.000015259"), ("any", $"{rng.Next(-40, 40)}.{rng.Next(1, 10000):D4}"), ("one", "1")];
+            var constants = Constants(rng);
             var maker = new Maker(rng, constants) { Least = least };
             List<Case> cases = [];
             List<(bool Same, string How)> twins = [];
