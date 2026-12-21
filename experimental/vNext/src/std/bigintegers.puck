@@ -12,7 +12,7 @@ module BigIntegers
 /// The most words of a view here: 2²⁴ words, of 2³⁰ bits.
 export const most_words: u64 = 16777216
 
-/// The greatest power of ten in a word, 10¹⁹, and the number of its digits.
+// The greatest power of ten in a word, 10¹⁹, and the number of its digits.
 const tens: u64 = 10000000000000000000
 const digits: u64 = 19
 
