@@ -138,6 +138,8 @@ public static partial class FrontLaws {
         ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * x * x * x * x }"),
         ("R011", View, "BODY", "fn f(v: [u8; 256], i: u32 in 0..256) -> u8 { return if i % 16 < 15 then v[i + 2] else 0 }"),
         ("R011", View, "BODY", "fn f(v: [u8; 16], a: u32 in 0..16, b: u32 in 0..16) -> u8 { return if a + b < 16 then v[a + b + 1] else 0 }"),
+        ("T036", View, "BODY", "state { a: u32 = 0 } fn run(own: &State, do: fn(i: u32)) { do(i = own.a) } tick { run(own = &state, do = (i) { a = i }) }"),
+        ("T036", View, "BODY", "fn run(do: fn(i: u32) -> u32) -> u32 { return do(i = 1) } fn f() -> u32 { var x: u32 = 0 return x + run(do = (i) { x = i i }) }"),
         ("R001", View, "BODY", "fn f(v: [u8; 256], x: u32 in 0..16, y: u32 in 0..16) -> u8 { return if v[y * 16 + x] >= 4 then v[x * 16 + y] - 4 else 0 }"),
         ("T032", View, "BODY", "fn f(v: [u8; 256], i: u32 in 0..256) -> u8 { return v[i] else 0 }"),
         ("T001", View, "BODY", "fn f(b: i32 in 0..9) -> i32 { var n: i32 = 0 for i in 0..2 { let m = b + i n = m } return n }"),

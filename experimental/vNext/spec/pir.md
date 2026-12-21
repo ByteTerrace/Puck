@@ -30,8 +30,8 @@ Begin with `module name` without braces, then push blocks, module items
 member as a byte offset followed by `name: type`, without separators.
 
 Write `fn @name`, parenthesized parameters, `->`, parenthesized results,
-then `effect`, optional `stage` (including `local(x, y, z)` for compute)
-and optional `push`. Name parameters. Results are positional.
+then `effect`, optional `stage` (including `local(x, y, z)` for compute),
+optional `push` and optional `takes` (§3.7). Name parameters. Results are positional.
 A number after a parameter's `ptr` says how many bytes lie behind it: `%own: ptr 777`.
 Bindings follow types. Enclose the body in braces.
 
@@ -183,6 +183,28 @@ set bits with no branch on the bits ([Deposits](../bootstrap/Compiler/Lower/Depo
 
 Callers guard `sha256.*` with CPUID leaf 7, `ebx` bit 29. All operands and results are `u32x4` (`bootstrap/Formats/Sha256Words.cs`).
 
+### 3.7 What a call hands over
+
+A function can leave things open, which each call fills:
+
+```
+fn @each(%count: u32) -> () effect pure takes call @each'takes'do(u32) -> () { … call @each'takes'do(%i) … }
+
+%sum2 = call @each(%n) with call @total'block1 carried(%sum) shared(%step) -> (u32)
+```
+
+- `takes` lists what is open, `with` what fills it, in the same order. So far both know one kind,
+  `call`: a function that the body calls by the name given there.
+- What fills it is a function of this module, or what the caller itself leaves open. Such a function takes the
+  open one's parameters, then the `carried` values, then the `shared` ones, and returns the open one's results, then the carried
+  values as it leaves them. All functions of one call take the same carried and shared values.
+- The call returns the callee's results and then the last carried values.
+
+After linking, [Versions](../bootstrap/Pir/Versions.cs) copies the callee for each such call: it calls
+the given function directly, and carries the values through each `if` and `loop` around such a call.
+What is left of the callee is an empty function in its place among the exports. So machine code, shaders and the
+interpreter see only plain calls. The verifier holds both forms to the types above (`PIR04`, `PIR09`).
+
 ## 4. Effects and the verifier
 
 Each inferred effect includes all callees’ effects, even across imports.
@@ -195,7 +217,7 @@ The interface records exported functions’ effects.
 | `floats` | floating-point operations | all | `lookup` only |
 | `present` | memory and floating-point operations | all | as `sim` |
 | `node` | all CPU operations | all | all |
-| `gpu` | floating-point and GPU operations | `bool i32 u32 float32 float16 i64 u64 fixed64 unit64` and their vectors, scalar `i128 u128` intermediates | push blocks, `shown` and `computed` in stage entries |
+| `gpu` | floating-point and GPU operations | `bool i32 u32 float32 float16 i64 u64 fixed64 unit64` and their vectors, scalar `i128 u128` intermediates | push blocks, `shown` and `computed` in stage entries and the blocks written in them |
 
 Foreign externals require `node`. All code reachable from `gpu` must satisfy the GPU restrictions after inlining.
 

@@ -74,6 +74,7 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Layou
     public IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>> Relied { get; init; } = new Dictionary<string, IReadOnlyList<(string, Digest)>>();
     /// <summary>Entry functions emitted in image export order.</summary>
     internal IReadOnlyList<string> Roots { get; init; } = [];
+    internal Seq<Seq<UInt128>>? Given { get; init; }
     /// <summary>Compiled SPIR-V shader modules keyed by stage body digest.</summary>
     internal IReadOnlyDictionary<Digest, byte[]> Shaders { get => Made?.Shaders ?? field; init; } = new Dictionary<Digest, byte[]>();
     /// <summary>Content digest of each function together with its transitive callees (<see cref="Compiler.Bodies"/>).</summary>
@@ -188,10 +189,10 @@ public static class Builder {
         Compiler.Relied.Refuse(pir, symbol.Name, relied);
         var bodies = stages.Run("hash", () => Bodies.Of(pir, e => BodyOf(e, below)));
         var travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below));
-        if (!travels && symbol.Functions.FirstOrDefault(f => f.Of is { Syntax.Exported: true }) is { } copied) {
-            var why = implemented is not null ? "this module implements an interface"
+        if (!travels && symbol.Functions.FirstOrDefault(f => f.Of is { Syntax.Exported: true } || f.Exported && f.Parameters.Any(p => p.Type is Ty.Behaviour)) is { } copied) {
+            var why = implemented is not null ? "this module implements an interface" : symbol.Raw ? "this module is `raw`"
                 : $"this module calls non-inlinable `{pir.Externals.First(e => !Travels(e, below)).Library}`";
-            throw new Refusal("T040", $"Cannot export generic function `{copied.Of!.Name}` because {why}; export it from a module whose bodies can be inlined");
+            throw new Refusal("T040", $"Cannot export {(copied.Of is null ? "a function that takes behaviour," : "generic function")} `{copied.Of?.Name ?? copied.Name}` because {why}; export it from a module whose bodies can be inlined");
         }
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
@@ -221,7 +222,7 @@ public static class Builder {
         }
         return new ModuleProduct(symbol.Name, face, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : (uint)(roots.Length - 1), symbol.Imports.ToArray()) {
             Making = making.Task, Begin = symbol.Begin is null ? Block.None : (uint)(exported.Count + asked.Length),
-            Pir = pir, MachineKey = machineKey, Roots = roots, Bodies = bodies, Symbol = symbol, Relied = relied,
+            Pir = pir, Given = given, MachineKey = machineKey, Roots = roots, Bodies = bodies, Symbol = symbol, Relied = relied,
             Travels = travels, Implements = implemented?.Name,
             Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
         };

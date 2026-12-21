@@ -1621,6 +1621,51 @@ public static partial class Explain {
             module Meet
             export fn met(a: fixed64x2, b: fixed64x2) -> bool { return a == b }
             """),
+        new("T044", "A block handed to a function ends at its end: it cannot return from the function around it, nor leave the one that runs it.",
+            """
+            module Handed
+            fn each(count: u32 in 0..=9, do: fn(i: u32)) { for i in 0..count { do(i = i) } }
+            export fn odd(count: u32 in 0..=9) -> u32 {
+              var sum: u32 = 0
+              each(count = count, do = (i) {
+                if i % 2 == 0 { return }
+                sum = wrap(sum + i)
+              })
+              return sum
+            }
+            """,
+            """
+            module Handed
+            fn each(count: u32 in 0..=9, do: fn(i: u32)) { for i in 0..count { do(i = i) } }
+            export fn odd(count: u32 in 0..=9) -> u32 {
+              var sum: u32 = 0
+              each(count = count, do = (i) { if i % 2 != 0 { sum = wrap(sum + i) } })
+              return sum
+            }
+            """),
+        new("T045", "Behaviour of type `fn(...)` exists while compiling: a function calls it or hands it on, and no variable, member, result or array holds it.",
+            """
+            module Handed
+            fn both(a: u32, b: u32, test: fn(v: u32) -> bool) -> bool {
+              let kept = test
+              return kept(v = a) and kept(v = b)
+            }
+            """,
+            """
+            module Handed
+            fn both(a: u32, b: u32, test: fn(v: u32) -> bool) -> bool { return test(v = a) and test(v = b) }
+            """),
+        new("T046", "A parameter of type `fn(...)` is given a block with a name for each of its parameters, or the name of a function or behaviour that takes and gives the same.",
+            """
+            module Handed
+            fn either(a: u32, b: u32, test: fn(v: u32) -> bool) -> bool { return test(v = a) or test(v = b) }
+            export fn some_even(a: u32, b: u32) -> bool { return either(a = a, b = b, test = a % 2 == 0) }
+            """,
+            """
+            module Handed
+            fn either(a: u32, b: u32, test: fn(v: u32) -> bool) -> bool { return test(v = a) or test(v = b) }
+            export fn some_even(a: u32, b: u32) -> bool { return either(a = a, b = b, test = (v) { v % 2 == 0 }) }
+            """),
         new("T047", "A `where` that says facts compares sums of names and numbers; `where T in ...` limits a type.",
             """
             module Fields

@@ -69,7 +69,8 @@ public static class Relied {
         var local = pir.Functions.Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
         foreach (var f in pir.Functions) {
             var origin = f.Name.Split(FunctionSymbol.Made)[0];
-            var held = (relied.GetValueOrDefault(f.Name) ?? relied.GetValueOrDefault(origin) ?? []).Select(r => r.Question).ToHashSet(StringComparer.Ordinal);
+            // A block for a behaviour stands in the record of the function that it is written in.
+            var held = (relied.GetValueOrDefault(f.Name.Split(FunctionSymbol.Block)[0]) ?? relied.GetValueOrDefault(origin) ?? []).Select(r => r.Question).ToHashSet(StringComparer.Ordinal);
             foreach (var c in Rewrite.All(f.Body).OfType<Call>()) {
                 string[] needs = externals.TryGetValue(c.Callee, out var e)
                     ? e.Convention == Convention.Puck ? [$"{e.Library}.{e.Symbol.Split(FunctionSymbol.Made)[0]}", $"{e.Library}.{e.Symbol}()"] : []

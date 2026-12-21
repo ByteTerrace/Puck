@@ -174,10 +174,18 @@ public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result)
     public override bool Eager => false;
 }
 
+/// <summary>
+/// What a call gives for a parameter of type <c>fn(...)</c>: a block, with a variable for each of the behaviour's parameters, or the behaviour
+/// <paramref name="On"/> that the caller was given itself. The block reads and writes the variables around it.
+/// </summary>
+public sealed record Handed(Ty.Behaviour As, Seq<Variable> Takes, Seq<Statement> Body, Variable? On = null) : Expr(As) { public override bool Eager => false; }
+
 /// <summary>Target of a function call.</summary>
 public abstract record Callee(Ty Result) {
     public sealed record Local(FunctionSymbol Function) : Callee(Function.Result);
     public sealed record Outside(ExternalSymbol External) : Callee(External.Result);
+    /// <summary>What the caller itself was given for <paramref name="Parameter"/>.</summary>
+    public sealed record Given(Variable Parameter) : Callee(((Ty.Behaviour)Parameter.Type).Gives);
     /// <summary>Entry in <c>HostTable</c>, loaded through the table pointer in the first argument.</summary>
     public sealed record HostEntry(int Index, Ty Result) : Callee(Result);
     /// <summary>Foreign function declared without a library; its code pointer is the first argument.</summary>
@@ -294,7 +302,7 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>Source span and description of a type or operation outside the GPU subset, if any.</summary>
     public (Span Span, string Type)? OutsideGpu { get; set; }
     /// <summary>Suffixes for compiler-generated <c>every</c> and <c>example</c> wrapper functions.</summary>
-    public const string Every = Made + "every", Example = Made + "example", Usual = Made + "usual", Copy = Made + "call";
+    public const string Every = Made + "every", Example = Made + "example", Usual = Made + "usual", Copy = Made + "call", Block = Made + "block";
     /// <summary>Tested function or specialization and 1-based position among blocks of the same kind.</summary>
     public (string Function, int Number)? Test { get; init; }
     /// <summary>Formats a function name for diagnostics, hiding generated <c>example</c>/<c>every</c> suffixes.</summary>

@@ -751,6 +751,18 @@ public sealed partial class Selector {
             case Deposit d:
                 Add(new Operation(d.Extracts ? Code.Extract : Code.Deposit, [Define(d.Result)[0].Register], [One(d.Bits), One(d.Mask)]) { Kind = d.Result.Type.Kind });
                 break;
+            case Disjoint d: {
+                // One stretch ends before the other begins, or the other way round. The addresses are plain numbers here.
+                Operand Before(Value from, Value size, Value to) {
+                    var (end, ends) = (Operand.Reg(made.New(Kind.U64)), Operand.Reg(made.New(Kind.Bool)));
+                    Add(new Operation(Code.Arith, [end.Register], [One(from), One(size)]) { Arith = Arith.Add, Mode = Mode.Wrap, Kind = Kind.U64 });
+                    Add(new Operation(Code.Compare, [ends.Register], [end, One(to)]) { Cmp = Cmp.Le, Kind = Kind.U64 });
+                    return ends;
+                }
+                var (first, second) = (Before(d.A, d.SizeA, d.B), Before(d.B, d.SizeB, d.A));
+                Add(new Operation(Code.Arith, [Define(d.Result)[0].Register], [first, second]) { Arith = Arith.Or, Mode = Mode.Proved, Kind = Kind.Bool });
+                break;
+            }
             case Checksum c:
                 Add(new Operation(Code.Checksum, [Define(c.Result)[0].Register], [One(c.State), One(c.Word)]) { Kind = Kind.U64 });
                 break;

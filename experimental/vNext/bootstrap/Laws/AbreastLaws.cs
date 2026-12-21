@@ -35,8 +35,19 @@ static class AbreastLaws {
         (false, "for i in 0..60 { let s: i8 = wrap(a[i]) own[i] = if s < 5 then 1 else a[i + 9] }"),
         (true, "for i in 0..60 { own[i] = if m > 3 then a[i + 40] else a[i] }"),
         (true, "for y in 0..5 { for x in 0..40 { own[y * 40 + x] = if y > 0 then max(a[y * 40 + x], a[y * 40 + x - 40]) else 7 } }"),
+        // A length that is known only when it runs, and two views that may overlap.
+        (true, "for i in 0..k { own[i] = a[i] }"),
+        (true, "for i in 0..k { a[i] = b[i] }"),
+        (true, "for i in 0..k { a[i] = max(a[i], b[i]) }"),
+        (true, "for i in 0..=m * 20 { a[i] = wrap(b[i + 7] + n) }"),
+        (true, "for i in 0..150 { a[i] = b[i + 9] }"),
+        (true, "for i in 0..k { a[i] = wrap(a[i] + 1) }"),
+        (true, "for i in m..k { own[i] = if a[i] < b[i] then a[i] else n }"),
+        (true, "var at: u32 in 0..=200 = 0 for i in 0..k { own[i] = b[i] at += 1 } own[0] = u8(at)"),
+        (true, "for i in 0..k { if a[i] == n { own[i] = 3 continue } own[i] = b[i] }"),
+        (false, "for i in 0..k { if a[i] == n { break } own[i] = b[i] }"),
         // Light that spreads from four neighbours, and none behind a wall.
-        (true, "let from = stack([[u8; 40]; 5]) let to = stack([[u8; 40]; 5]) for y in 0..5 { for x in 0..40 { from[y][x] = a[y * 40 + x] } } for y in 0..5 { for x in 0..40 { if from[y][x] < 9 { to[y][x] = 0 continue } var b = from[y][x] for i in 0..4 { let there = from[y + side[i].y][x + side[i].x] else 0 b = max(b, there) } to[y][x] = max(b - 1, 0) } } for y in 0..5 { for x in 0..40 { own[y * 40 + x] = to[y][x] } }"),
+        (true, "let from = stack([[u8; 40]; 5]) let to = stack([[u8; 40]; 5]) for y in 0..5 { for x in 0..40 { from[y][x] = a[y * 40 + x] } } for y in 0..5 { for x in 0..40 { if from[y][x] < 9 { to[y][x] = 0 continue } var best = from[y][x] for i in 0..4 { let there = from[y + side[i].y][x + side[i].x] else 0 best = max(best, there) } to[y][x] = max(best - 1, 0) } } for y in 0..5 { for x in 0..40 { own[y * 40 + x] = to[y][x] } }"),
         // Whether the place lies in `a` depends on both loops, and lanes ask about one.
         (false, "for y in 0..5 { for x in 0..40 { let up = a[y * 40 + x - 40] else 0 own[y * 40 + x] = max(a[y * 40 + x], up) } }"),
         (true, "for i in 0..90 { own[i] = if a[i] > n then n + 1 else 0 }"),
@@ -134,7 +145,7 @@ static class AbreastLaws {
         UnderAMask();
         var rng = new Random(seed);
         string Of(string body, int k) => $$"""
-            export fn f{{k}}(a: &[u8; {{Size}}], n: u8, m: u32 in 0..=8) -> u32 {
+            export fn f{{k}}(a: &[u8; {{Size}}], b: [u8; {{Size}}], n: u8, m: u32 in 0..=8, k: u32 in 0..={{Size}}) -> u32 {
               let own = stack([u8; {{Size}}])
               {{body}}
               var t: u32 = m
@@ -154,7 +165,10 @@ static class AbreastLaws {
         var made = new Session().Compile([new Source("abreast.puck", $"raw module A\nconst side: [i32x2; 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)]\n{string.Concat(programs.Select((p, k) => Of(p.Text, k)))}")], false);
         Assert.True(made.Succeeded, $"seed {seed}: {string.Join('\n', made.All.Take(3))}");
         string[] roots = [.. programs.Select((_, k) => $"f{k}")];
+        // A loop whose length nothing says is priced at 100 steps.
+        static Region Counted(Region r) => r with { Body = r.Body.Select(i => Rewrite.Map(i, v => v, v => v, Counted) is var x && x is Loop { Usual: null } l && ((Next)l.Body.Body[^1]).While is not null ? l with { Usual = 100 } : x).ToArray() };
         var module = Inliner.Run(made.Modules["A"].Pir!, roots);
+        module = module with { Functions = module.Functions.Select(f => f with { Body = Counted(f.Body) }).ToArray() };
         using var native = Native.Load(module, roots);
         var (now, before) = (new Cost(Linker.Compile(module, roots, false), Zen2.Core), (Cost?)null);
         try {
@@ -180,20 +194,26 @@ static class AbreastLaws {
                 (was, isNow) = (was + old, isNow + one);
             }
             var passes = new Passes(alone);
-            foreach (var at in new[] { 0, Room - Size }) {
-                foreach (var m in new[] { 0, 8 }) {
+            var (views, lengths) = (body.Contains("b["), body.Contains("..k"));
+            // `b` lies at the other end of memory, or it starts at, before or behind `a`.
+            // A drawn program runs with some of them, the written ones with all.
+            T[] Some<T>(T[] all, int count) => want is null ? rng.GetItems(all, count) : all;
+            foreach (var (at, second) in new[] { (0, Room - Size), (Room - Size, 0) }.Concat(views ? new[] { 0, 1, -1, 31, 32, 33, -32, rng.Next(-220, 220) }.Select(s => (1000, 1000 + s)).ToArray() is var all ? Some(all, 2) : [] : [])) {
+                foreach (var length in lengths ? Some([0, 1, 31, 32, 33, 64, rng.Next(Size), Size], 3) : [rng.Next(Size)]) {
+                    var m = rng.Next(2) * 8;
                     var memory = new byte[Room];
                     var small = rng.Next(2) == 0;
-                    for (var i = 0; i < Size; i++) memory[at + i] = (byte)(small ? rng.Next(12) : rng.Next(256));
+                    foreach (var from in new[] { at, second }) for (var i = 0; i < Size; i++) memory[from + i] = (byte)(small ? rng.Next(12) : rng.Next(256));
                     var n = small ? rng.Next(12) : rng.Next(256);
                     var after = (byte[])memory.Clone();
-                    BigInteger[][] args = [[at], [n], [m]];
+                    BigInteger[][] args = [[at], [second], [n], [m], [length]];
+                    var where = $"{what}, a at {at}, b at {second}, n = {n}, m = {m}, k = {length}";
                     var result = new Interpreter(alone, after).Call(roots[k], args)[0][0];
-                    if (passes.Differs(roots[k], memory, args, after, result) is { } wrong) throw new LawFailure($"{what}, a at {at}, n = {n}, m = {m}: {wrong}");
-                    var bytes = memory.AsSpan(at, Size).ToArray();
+                    if (passes.Differs(roots[k], memory, args, after, result) is { } wrong) throw new LawFailure($"{where}: {wrong}");
+                    var bytes = memory.AsSpan().ToArray();
                     long got;
-                    unsafe { fixed (byte* p = bytes) got = native.Call(roots[k], (long)p, n, m); }
-                    Assert.True((uint)got == (uint)result && bytes.AsSpan().SequenceEqual(after.AsSpan(at, Size)), $"{what}, n = {n}, m = {m}: the machine code leaves other bytes, or returns {(uint)got} and not {result}");
+                    unsafe { fixed (byte* p = bytes) got = native.Call(roots[k], (long)p + at, (long)p + second, n, m, length); }
+                    Assert.True((uint)got == (uint)result && bytes.AsSpan().SequenceEqual(after), $"{where}: the machine code leaves other bytes, or returns {(uint)got} and not {result}");
                     runs++;
                 }
             }
@@ -205,7 +225,8 @@ static class AbreastLaws {
     /// <summary>A loop of up to 70 steps or over rows, whose steps work out a byte in a way that lanes may follow.</summary>
     static string Loop(Random rng) {
         var rows = rng.Next(4) == 0;
-        var (count, first) = (rows ? rng.Next(32, 50) : rng.Next(1, 71), rng.Next(0, 40));
+        var asked = !rows && rng.Next(4) == 0;
+        var (count, first) = (rows ? rng.Next(32, 50) : rng.Next(1, 71), asked ? 0 : rng.Next(0, 40));
         var at = rows ? $"y * {count} + i" : first == 0 ? "i" : $"i + {first}";
 
         var (reads, names) = (new StringBuilder(), 0);
@@ -234,7 +255,7 @@ static class AbreastLaws {
             reads.Append($"let v{++names}{what} ");
             return $"v{names}";
         }
-        string Read() => Named($" = a[{at}{(rng.Next(3) == 0 ? "" : $" {(rng.Next(2) == 0 ? "+" : "-")} {rng.Next(1, 60)}")}] else {rng.Next(256)}");
+        string Read() => asked ? $"{"ab"[rng.Next(2)]}[i]" : Named($" = {"ab"[rng.Next(2)]}[{at}{(rng.Next(3) == 0 ? "" : $" {(rng.Next(2) == 0 ? "+" : "-")} {rng.Next(1, 60)}")}] else {rng.Next(256)}");
         string Written(int deep) {
             var outer = reads;
             reads = new();
@@ -245,6 +266,6 @@ static class AbreastLaws {
         }
 
         var step = Written(2);
-        return rows ? $"for y in 0..4 {{ for i in 0..{count} {{ {step} }} }}" : $"for i in 0..{count} {{ {step} }}";
+        return rows ? $"for y in 0..4 {{ for i in 0..{count} {{ {step} }} }}" : $"for i in 0..{(asked ? "k" : count)} {{ {step} }}";
     }
 }

@@ -1060,7 +1060,7 @@ public sealed partial class Checker {
     void Header(FunctionSymbol f) {
         foreach (var p in f.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) {
             if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
-                var type = Asker(f, p) ?? Viewed(p.Nodes[^1], true) ?? (p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : p.Nodes[^1] is { Kind: SyntaxKind.NamedType } m && !module.Declarations.ContainsKey(m.Text) && module.Imports.Contains(m.Text) ? Asked(m) : Type(p.Nodes[^1]));
+                var type = Asker(f, p) ?? Behaving(p.Nodes[^1], f) ?? Viewed(p.Nodes[^1], true) ?? (p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : p.Nodes[^1] is { Kind: SyntaxKind.NamedType } m && !module.Declarations.ContainsKey(m.Text) && module.Imports.Contains(m.Text) ? Asked(m) : Type(p.Nodes[^1]));
                 if (type is Ty.Table) {
                     Error("T011", p.Nodes[^1].Span, new("Cannot pass a table as a parameter") {
                         Help = "Pass a single element, or read the table directly inside the function.",
@@ -1278,7 +1278,7 @@ public sealed partial class Checker {
 
     /// <summary>Builds an export ABI signature, substituting <see cref="Kind.I32"/> for types that cannot cross or are unknown.</summary>
     public static Signature SignatureOf(IEnumerable<Ty> parameters, Ty result) =>
-        Signature.Of([.. parameters.SelectMany(p => Crossing(p) ?? [Kind.I32])], result == Ty.None ? [] : Crossing(result) ?? [Kind.I32]);
+        Signature.Of([.. parameters.Where(p => p is not Ty.Behaviour).SelectMany(p => Crossing(p) ?? [Kind.I32])], result == Ty.None ? [] : Crossing(result) ?? [Kind.I32]);
 
     public static Kind? AbiOf(PType t) => t.Kind switch {
         Kind.Fixed64 or Kind.Unit64 => Kind.I64, Kind.Fixed32 => Kind.I32, Kind.Snorm16 => Kind.I16, Kind.I128 or Kind.U128 or Kind.Float16 => null,
@@ -1442,6 +1442,7 @@ public sealed partial class Checker {
     } : null;
 
     Ty Typed(Syntax s) {
+        if (s.Kind == SyntaxKind.BehaviourType) return NotHere(s);
         if (s.Kind == SyntaxKind.RangedType && s.Nodes is [var baseType, ..]) {
             return Ranged(s, Type(baseType));
         }
@@ -2203,7 +2204,7 @@ public sealed partial class Checker {
         if (f.Effect != Effect.Sim && Untold(f.Syntax.Span) || f.Name.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal)) {
             return;
         }
-        foreach (var p in f.Parameters.Where(p => !p.Type.IsBroken && Crossing(p.Type) is null)) {
+        foreach (var p in f.Parameters.Where(p => p.Type is not Ty.Behaviour && !p.Type.IsBroken && Crossing(p.Type) is null)) {
             Error("T017", p.Span, new($"Exported function {FunctionSymbol.Said(f.Name)} cannot take `{p.Type}` across modules") {
                 Help = p.Type is Ty.Record ? "Pass a reference or individual members instead." : "Pass its parts instead.",
             }, Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));

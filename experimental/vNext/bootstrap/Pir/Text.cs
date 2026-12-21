@@ -135,6 +135,12 @@ public static class Printer {
         if (f.Inbound != Convention.Puck) {
             sb.Append(" inbound ").Append(Lower(f.Inbound));
         }
+        for (var i = 0; i < f.Takes.Count; i++) {
+            sb.Append(i == 0 ? " takes " : ", ").Append(f.Takes[i] switch {
+                Behaviour b => $"call @{b.Name}({string.Join(", ", b.Params)}) -> ({string.Join(", ", b.Results)})",
+                var other => throw new InvalidOperationException($"No text for `{other.GetType().Name}`"),
+            });
+        }
         sb.Append(" {\n");
         Body(sb, f.Body.Body, 1);
         sb.Append("}\n");
@@ -172,6 +178,9 @@ public static class Printer {
                 break;
             case BlendLanes c:
                 sb.Append(c.Result).Append(" = lanes.blend ").Append(c.Mask).Append(", ").Append(c.A).Append(", ").Append(c.B);
+                break;
+            case Disjoint d:
+                sb.Append(d.Result).Append(" = disjoint ").Append(d.A).Append(", ").Append(d.SizeA).Append(", ").Append(d.B).Append(", ").Append(d.SizeB);
                 break;
             case Checksum c:
                 sb.Append(c.Result).Append(" = crc32 ").Append(c.State).Append(", ").Append(c.Word);
@@ -268,6 +277,9 @@ public static class Printer {
                     sb.Append(Names(c.Results)).Append(" = ");
                 }
                 sb.Append("call @").Append(c.Callee).Append('(').Append(Names(c.Args)).Append(')');
+                if (c.Hands) {
+                    sb.Append(" with ").AppendJoin(", ", c.With.Select(w => w is Filler.Function f ? $"call @{f.Name}" : throw new InvalidOperationException($"No text for `{w.GetType().Name}`"))).Append(" carried(").Append(Names(c.Carried)).Append(") shared(").Append(Names(c.Shared)).Append(')');
+                }
                 if (c.Results.Count > 0) {
                     sb.Append(" -> (").Append(string.Join(", ", c.Results.Select(r => r.Type))).Append(')');
                 }

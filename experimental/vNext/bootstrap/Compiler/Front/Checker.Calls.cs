@@ -122,6 +122,7 @@ public sealed partial class Checker {
         if (Headless.Contains(name)) {
             return UnknownValue;
         }
+        if (BehaviourIn(name) is var (given, behaviour)) return BehaviourCall(s, given, behaviour);
         var kind = CalleeOf(s);
         switch (kind) {
             case Called.Generic: return GenericCall(s, generics[name], want);
@@ -561,6 +562,8 @@ public sealed partial class Checker {
     }
 
     Seq<Expr>? Arguments(Syntax s, IReadOnlyList<Ty> types) => Unwrapped(() => {
+        atCall = null;
+        if (types.Any(t => t is Ty.Behaviour)) return Handing(s, types);
         var args = ArgumentsOf(s);
         var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Fit(a.Value, types[i]) : Bind(a.Value, null)).ToArray();
         return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);
@@ -757,16 +760,22 @@ public sealed partial class Checker {
             Noted(member.Span, from, name, null, Uses.Calls);
             return Known(s, from, export, args);
         }
+        var symbol = Elsewhere(from, export, member.Span, s.Span);
+        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol), args), s), export.Facts, args);
+    }
+
+    /// <summary>Records a call of another module's function, written as <paramref name="name"/>.</summary>
+    ExternalSymbol Elsewhere(string from, InterfaceExport export, Span name, Span call) {
         var symbol = new ExternalSymbol($"{from}.{export.Name}", Convention.Puck, from, export.Name, null, export.Parameters, export.Result, false, export.Effect, default) { OutsideGpu = export.OutsideGpu };
         Use(symbol);
-        Noted(member.Span, from, name, null, Uses.Calls);
-        current.OutsideCalls.Add((symbol, s.Span));
+        Noted(name, from, export.Name.Split(FunctionSymbol.Made)[0], null, Uses.Calls);
+        current.OutsideCalls.Add((symbol, call));
         current.Effect |= export.Effect;
         current.Node ??= export.Effect == Effect.Node ? $"it calls {FunctionSymbol.Said(symbol.Name)}, which is node code" : null;
         if (!Effect.Sim.HasFlag(export.Effect)) {
-            current.Beyond ??= (s.Span, $"{FunctionSymbol.Said(symbol.Name)} cannot run in simulation");
+            current.Beyond ??= (call, $"{FunctionSymbol.Said(symbol.Name)} cannot run in simulation");
         }
-        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol), args), s), export.Facts, args);
+        return symbol;
     }
 
     static Ty TypeOf(Kind t) => new Ty.Plain(PType.Of(t));

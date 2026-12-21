@@ -122,6 +122,15 @@ public sealed record BlendLanes(Value Result, Value Mask, Value A, Value B) : In
     public override IEnumerable<Value> Uses => [Mask, A, B];
 }
 
+/// <summary>
+/// Whether the <see cref="SizeA"/> bytes from <see cref="A"/> on and the <see cref="SizeB"/> bytes from <see cref="B"/> on have none in common. Only the compiler asks this,
+/// to choose between two bodies that leave the same results, so that no result depends on where memory lies.
+/// </summary>
+public sealed record Disjoint(Value Result, Value A, Value SizeA, Value B, Value SizeB) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [A, SizeA, B, SizeB];
+}
+
 /// <summary>Updates CRC-32C state <see cref="State"/> (<c>u32</c>) with 8 little-endian bytes from <see cref="Word"/> (<c>u64</c>).</summary>
 public sealed record Checksum(Value Result, Value State, Value Word) : Instr {
     public override IEnumerable<Value> Defines => [Result];
@@ -284,8 +293,36 @@ public sealed record ShownLoad(Value Result, Value Index, bool Computed = false)
 }
 
 public sealed record Call(Seq<Value> Results, string Callee, Seq<Value> Args) : Instr {
+    /// <summary>Gets what fills the callee's <see cref="Function.Takes"/>, in their order.</summary>
+    public Seq<Filler> With { get; init; } = [];
+    /// <summary>Gets whether this call hands anything over, of whatever kind.</summary>
+    public bool Hands => With.Count > 0;
+    /// <summary>Gets the values that the functions among <see cref="With"/> change. Their last values follow the callee's own results.</summary>
+    public Seq<Value> Carried { get; init; } = Seq<Value>.Empty;
+    /// <summary>Gets the values that these functions only read.</summary>
+    public Seq<Value> Shared { get; init; } = Seq<Value>.Empty;
     public override IEnumerable<Value> Defines => Results;
-    public override IEnumerable<Value> Uses => Args;
+    public override IEnumerable<Value> Uses => !Hands ? Args : [.. Args, .. Carried, .. Shared];
+}
+
+/// <summary>What a function leaves open, for each call to fill. Its body uses it by <paramref name="Name"/> until <see cref="Versions"/> makes a version for what a call hands over.</summary>
+public abstract record Opening(string Name) {
+    public Opening Renamed(Func<string, string> name) => this with { Name = name(Name) };
+}
+/// <summary>A function that the body calls.</summary>
+public sealed record Behaviour(string Name, Seq<PType> Params, Seq<PType> Results) : Opening(Name);
+
+/// <summary>What a call hands over for one <see cref="Opening"/> of its callee.</summary>
+public abstract record Filler {
+    /// <summary>Gets the names that it uses.</summary>
+    public abstract IEnumerable<string> Symbols { get; }
+    public abstract Filler Renamed(Func<string, string> name);
+
+    /// <summary>A function, or the <see cref="Behaviour"/> of that name that the caller leaves open itself.</summary>
+    public sealed record Function(string Name) : Filler {
+        public override IEnumerable<string> Symbols => [Name];
+        public override Filler Renamed(Func<string, string> name) => new Function(name(Name));
+    }
 }
 
 /// <summary>How predictable the condition of an <see cref="If"/> is. It affects only the estimated time, never the result.</summary>
@@ -398,6 +435,18 @@ public sealed record Function(
     public Convention Inbound { get; init; } = Convention.Puck;
     /// <summary>Gets the bytes that can be read through each parameter for the whole call, 0 where it is no pointer or nothing says how many. Empty is 0 for each.</summary>
     public Seq<int> Holds { get; init; } = Seq<int>.Empty;
+    /// <summary>Returns this function with only the parameters at the places that <paramref name="kept"/> names, and with what is said of them.</summary>
+    public Function Keeping(Func<int, bool> kept) => this with {
+        ParamBindings = ParamBindings.Where((_, k) => kept(k)).ToArray(),
+        Body = Body with { Params = Params.Where((_, k) => kept(k)).ToArray() },
+        Holds = Holds.Where((_, k) => kept(k)).ToArray(),
+    };
+    /// <summary>Gets what this function leaves open. With any, it has no machine code of its own.</summary>
+    public Seq<Opening> Takes { get; init; } = [];
+    /// <summary>Gets whether this function leaves anything open, of whatever kind.</summary>
+    public bool IsOpen => Takes.Count > 0;
+    /// <summary>Gets the blocks written in this function, until they stand beside it in their module.</summary>
+    public Seq<Function> Blocks { get; init; } = Seq<Function>.Empty;
 }
 
 /// <summary>Defines a read-only table of bit patterns, one per element, placed in the image's <c>const</c> section.</summary>
