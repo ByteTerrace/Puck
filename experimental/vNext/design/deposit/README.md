@@ -68,7 +68,8 @@ Built:
 
 Open, in order:
 
-1. **The binding, once at load in the stub**, is not built: see [versions by processor tier](../versions/README.md). Until the bits
-   judge proves `pdep` and `pext`, simulation keeps the low end alone.
+1. **The binding, once at load in the stub**, is not built: see [versions by processor tier](../versions/README.md). The bits judge
+   proves `deposit` and `extract` at both ends, and one caller that inlines a deposit, for every input
+   ([bits](../judges/bits/README.md#deposit-and-extract-at-both-ends)); each other caller's bytes need their own proof.
 2. Then the queue in design/code/README.md: bitboards (magic on Zen 2, PEXT on Zen 4), ternlog with bit-sliced Life, records per feature
    class.

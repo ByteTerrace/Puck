@@ -121,12 +121,13 @@ vectors or 128 bits.
 
 | For | Its model needs |
 |---|---|
-| `pdep`, `pext` (the first rules) | PDEP and PEXT, r32 and r64 (VEX F2/F3 0F38 F5); the mask's bits first in the order: Codex's construction puts 64-bit PDEP near 45,800 nodes and PEXT near 2,100. The low end's loop (at most 64 turns, one per set bit) uses instructions it already models |
+| `pdep`, `pext` (the first rules) | Built: PDEP and PEXT, r32 and r64. Deposit and extract at both ends, and a 256-turn search that inlines one, are proved for every input ([deposit and extract at both ends](../judges/bits/README.md#deposit-and-extract-at-both-ends)) |
 | versions (`rook`) | PIR against PIR (`Meaning.cs` on both sides); constant tables read at an index that depends on the input, as a choice over the index bits (10 std functions are unknown today for want of it) |
 | `vpternlogq` and bit-sliced Life | EVEX (62), zmm0–31 at 512 bits, `vpternlogq`/`d` with its byte, `vmovdqu64`, `vpandq` `vporq` `vpxorq` `vpandnq`, `vpsllq`/`vpsrlq` by a constant, `valignq`, `vpermq`/`vpermt2q`, `vpbroadcastq`; no opmask while the forms stay unmasked |
 | GFNI and carry-less curiosities | `gf2p8affineqb`, `vpshufb`, `vpermb`; `pclmulqdq`/`vpclmulqdq` and 128-bit results |
 
-Per bit, `vpternlogq` is its byte read as a truth table: an eight-case proof for each byte the compiler emits.
+Per bit, `vpternlogq` is its byte read as a truth table, but eight cases do not show its operand order or which lanes it
+writes: the linked bytes must be run on the model, as deposit's are.
 
 ## What breaks first
 
@@ -201,4 +202,5 @@ Out: `Sha256.compress` keeps its check per call, since SHA spans the ends (the D
 ## Build order, once judged
 
 The form and its checks (`T042`, `E015`, `X011`, `E016`), the second image and its plan row, the stub's choice and `--tier`, the
-logged mask, then the three laws. The bits judge's PDEP and PEXT come after, on the Surface; until then simulation keeps ISA 1.
+logged mask, then the three laws. The bits judge has PDEP and PEXT; it proves each caller's linked bytes apart, and until a
+caller's are proved, simulation keeps ISA 1 there.
