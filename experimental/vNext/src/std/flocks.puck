@@ -619,6 +619,44 @@ fn agent(
 // The old engine's flock stress at 64 agents on a grid on the ground, after four steps: its hash.
 example { stress(count = 64, steps = 4, together = false, grounded = true) == 0x915E71B1CC726188 }
 
+// Gallery model, not recorded: one creature of the old engine's flock stress (tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:76)
+// looks at 32 of 256 others on a 1 m grid, all in one cell, keeps the 16 nearest within 20 m, steers and moves. The
+// grid is `Neighborhoods.stress`; neighbors move at up to half a metre a second in each lane.
+usual(i: u64 in 0..256, tick: u64 in 0..1024, grounded: bool) {
+  let agents = stack([Neighborhoods.Point; 256])
+  let placed = stack([Neighborhoods.Placed; 256])
+  let velocities = stack([fixed64x3; 256])
+  let cohesion = stack([fixed64 in 0..=1; 256])
+  for k in 0..256 {
+    agents[k] = Neighborhoods.stress[k]
+    placed[k] = Neighborhoods.stress_placed[k]
+    velocities[k] = drift[k]
+    cohesion[k] = if k % 3 == 0 then 0 else 1
+  }
+  let cells = stack([Neighborhoods.Cell; 1])
+  cells[0] = Neighborhoods.stress_cells[0]
+  let plane: fixed64x3 = if grounded then (0, 1, 0) else (0, 0, 0)
+  let w = Weights(radius = 1, separation = 1, alignment = 1, cohesion = 1, goal = 1, inertia = 1)
+  agent(i = i, agents = agents, velocities = velocities, cohesion = cohesion, moved = stack([Neighborhoods.Point; 256]),
+      steered = stack([fixed64x3; 256]), tick = tick, plane = plane, goal = (0, 0, 1), weights = w, width = 20, budget = 32,
+      dt = 0.01666259765625, placed = placed, cells = cells, found = stack([Neighborhoods.Near; 16]),
+      neighbors = stack([Neighbor; 16]))
+}
+
+// The velocities of `Neighborhoods.stress`, each lane up to half a metre a second.
+const drift: [fixed64x3; 256] = [for k in 0..256 { swirl(k = k) }]
+
+// Each lane up to half a metre a second, by a hash of `k`.
+fn swirl(k: u32 in 0..256) -> fixed64x3 {
+  var z = wrap(u64(k) * 0x9E3779B97F4A7C15 + 0x632BE59BD9B4E019)
+  z = wrap((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9)
+  z = wrap((z ^ (z >> 27)) * 0x94D049BB133111EB)
+  let x = from_raw(i64(z & 65535) - 32768)
+  let y = from_raw(i64((z >> 16) & 65535) - 32768)
+  let w = from_raw(i64((z >> 32) & 65535) - 32768)
+  return (x, y, w)
+}
+
 /// Steps a flock once, as the old engine's flock stress does: rebuilds the grid of `agents` in cells `width` wide, then
 /// for each agent looks at up to `budget` others in the cells about it, keeps the 16 nearest within `width`, steers
 /// with `evaluate` and moves by the steering times `dt`, into `moved` and `steered`. An agent's slot is its place in
@@ -658,7 +696,7 @@ export fn step(
     room_ids = room_ids,
   ) else { return false }
   let image = placed[0..length(agents)] else { return false }
-  let occupied = cells[0..u64(count)] else { return false }
+  let occupied = cells[0..count]
   for i in 0..length(agents) {
     let fine = agent(
       i = i,
