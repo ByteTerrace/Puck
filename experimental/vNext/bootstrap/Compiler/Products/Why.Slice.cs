@@ -114,10 +114,11 @@ internal static partial class Why {
             }
             return new(product.Source!, name, info.Names, called) { Declared = info.Symbol, Returns = original.Results.Count };
 
-            static IEnumerable<string> Labels(Ty type, string prefix) => type is Ty.Record record
-                ? record.Members.SelectMany(m => Labels(m.Type, prefix == "" ? m.Name : $"{prefix}.{m.Name}"))
-                : type.Leaves.Select(_ => prefix);
         }
+
+        static IEnumerable<string> Labels(Ty type, string prefix) => type is Ty.Record record
+            ? record.Members.SelectMany(m => Labels(m.Type, prefix == "" ? m.Name : $"{prefix}.{m.Name}"))
+            : type.Leaves.Select(_ => prefix);
 
         Site At(Instr i) => new(frame.Source, frame.Source.Position(i.Mark.At).Line, frame.Function, i.GetType());
 
@@ -220,10 +221,9 @@ internal static partial class Why {
             // Versions append the captured variables after the declared results.
             var absent = function.Result is Ty.Maybe maybe && (maybe.Of is Ty.View { Count: null }
                 ? env[call.Results[callee.Returns - 1].Name][0] == ulong.MaxValue : env[call.Results[callee.Returns - 1].Name][0].IsZero);
-            foreach (var fact in function.Facts.DistinctBy(f => f.Said)) {
-                if (absent && fact.OfResult) continue;
+            foreach (var clause in function.Facts.Where(f => !absent || !f.OfResult).GroupBy(f => f.Said)) {
                 var inputs = new List<string>();
-                foreach (var term in fact.Names) {
+                foreach (var term in clause.SelectMany(f => f.Names).DistinctBy(n => (n.Of, n.Leaf, n.Lane))) {
                     var result = term.Of < 0;
                     var values = result ? call.Results : call.Args;
                     var index = term.Leaf + (result ? 0 : function.Parameters.Take(term.Of).Sum(p => p.Type.Leaves.Count()));
@@ -232,13 +232,17 @@ internal static partial class Why {
                     if (v.Type.Kind == Kind.Ptr) continue;
                     var name = result ? "result" : function.Parameters[term.Of].Name;
                     var type = result ? function.Result : function.Parameters[term.Of].Type;
+                    if (type is Ty.Maybe maybeResult) type = maybeResult.Of;
+                    if (type is Ty.Record) name = Labels(type, name).ElementAt(term.Leaf);
                     if (type is Ty.View { Count: null } && term.Leaf == 1) name = $"length({name})";
-                    inputs.Add($"{name} = {Show(v.Type, env[v.Name])}");
+                    inputs.Add(term.Lane < 0 ? $"{name} = {Show(v.Type, env[v.Name])}"
+                        : $"{name}.{Lanes[term.Lane]} = {Show(v.Type.Element, [env[v.Name][term.Lane]])}");
                 }
-                var at = function.Syntax.All(SyntaxKind.Fact).Where(s => s.Text.Contains(fact.Said, StringComparison.Ordinal))
+                var at = function.Syntax.All(SyntaxKind.Fact).Where(s => s.Text.Contains(clause.Key, StringComparison.Ordinal))
                     .Select(s => s.Span.Start).FirstOrDefault(function.Syntax.Span.Start);
                 var line = callee.Source.Position(at).Line;
-                facts.Add(new Cause($"{Path.GetFileName(callee.Source.Path)}:{line}  where {fact.Said} (proved at compile time)  {string.Join(", ", inputs)}", []));
+                // An else can have checked this relation dynamically. Only the trace says which tests ran.
+                facts.Add(new Cause($"{Path.GetFileName(callee.Source.Path)}:{line}  where {clause.Key}  {string.Join(", ", inputs)}", []));
             }
             return Join(facts);
         }
