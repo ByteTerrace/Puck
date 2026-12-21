@@ -23,6 +23,7 @@ static class AbreastLaws {
         "for i in 0..100 { own[i] = (a[i] >> 3) ^ wrap(a[i] << 2) }",
         "for i in 0..k { own[i] = a[i] / 8 }",
         "for i in 0..31 { own[i] = a[i] }",
+        "for i in 0..16 { own[i + 19] = ((if m > 7 then 188 else max(n, n)) & min(n, 19)) }",  // two numbers in one table of logic, each in every lane
         "for i in 0..k { own[i] = wrap((a[i] & b[i]) + ((a[i] ^ b[i]) >> 1)) }",
         "for i in 0..k { let low: u8' = wrap(a[i]) own[i] = if low < 9 then u8(low) else b[i] }",
     ];

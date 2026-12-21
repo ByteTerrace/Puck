@@ -267,6 +267,8 @@ public sealed partial class Selector {
             Add(o);
             return Operand.Reg(o.Defines[0]);
         })];
+        // A scalar stands in every lane of the result, of which there may be more than the four that Whole(Value) fills.
+        Operand Side(PType of, Value v) => v.Type.IsVector ? One(v) : Whole(Held(of), of.Lanes, One(v));
         void ByLane(Value v, Func<int, Operation> one) => Give(v, Pack(v.Type.Kind, PackedOp.Build, 0, Each(one)));
         switch (instr) {
             case Binary b when unmade.Contains(b.Result.Name):
@@ -278,14 +280,13 @@ public sealed partial class Selector {
                 Give(b.Result, Pack(Held(b.Result.Type), b.Op == Arith.Shl ? PackedOp.ShiftLeft : PackedOp.ShiftRight, (int)One(b.B).Constant, One(b.A)));
                 return true;
             case Binary { Result.Type.IsFull: true } b: {
-                var (kind, lanes) = (Held(b.Result.Type), b.Result.Type.Lanes);
-                Operand Side(Value v) => v.Type.IsVector ? One(v) : Whole(kind, lanes, One(v));
+                var kind = Held(b.Result.Type);
                 Give(b.Result, Pack(kind, (b.Op, b.Mode) switch {
                     (Arith.Mul, not Mode.Sat) when kind != Kind.U8 => PackedOp.Mul,
                     (Arith.Add, Mode.Sat) => PackedOp.AddHeld, (Arith.Sub, Mode.Sat) => PackedOp.SubHeld, (Arith.Add, _) => PackedOp.Add, (Arith.Sub, _) => PackedOp.Sub,
                     (Arith.Min, _) => PackedOp.Min, (Arith.Max, _) => PackedOp.Max, (Arith.And, _) => PackedOp.And, (Arith.Or, _) => PackedOp.Or, (Arith.Xor, _) => PackedOp.Xor,
                     _ => throw new InvalidOperationException($"`{b.Op}` has no form on `{b.Result.Type}`, and no pass makes it"),
-                }, 0, Side(b.A), Side(b.B)));
+                }, 0, Side(b.Result.Type, b.A), Side(b.Result.Type, b.B)));
                 return true;
             }
             case MatchLanes m:
@@ -319,7 +320,7 @@ public sealed partial class Selector {
                 return true;
             }
             case Ternary t:
-                Give(t.Result, Pack(Held(t.Result.Type), PackedOp.Table, t.Table, Whole(t.A), Whole(t.B), Whole(t.C)));
+                Give(t.Result, Pack(Held(t.Result.Type), PackedOp.Table, t.Table, Side(t.Result.Type, t.A), Side(t.Result.Type, t.B), Side(t.Result.Type, t.C)));
                 return true;
             case Unary { Op: UnaryOp.Not } u when Packed(u.A.Type):
                 Give(u.Result, Pack(Held(u.A.Type), PackedOp.Not, 0, One(u.A)));
