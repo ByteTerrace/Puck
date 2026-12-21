@@ -75,7 +75,7 @@ const file_attacks: [u64; 512] = [for i in 0..512 { file_attack(i = i) }]
 export fn rook_kindergarten(square: u32 in 0..64, occupied: u64) -> u64 {
   let (row, column) = (u64(square / 8), square % 8)
   let rank = (occupied >> (8 * row + 1)) & 63
-  let file = extract(occupied >> column, file_a_inner) & 63
+  let file = extract(occupied >> column, file_a_inner)
   return (u64(line_attacks[column * 64 + rank]) << (8 * row)) | (file_attacks[row * 64 + file] << column)
 }
 
