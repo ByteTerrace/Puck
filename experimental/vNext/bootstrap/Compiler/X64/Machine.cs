@@ -93,8 +93,8 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public bool Swapped { get; init; }
     /// <summary>
     /// Whether a spilled value this operation compares or tests against an immediate is read in its slot (<c>cmp [slot],imm</c>) rather than
-    /// reloaded first. The baseline target (Zen 2) forwards a store to a folded load as it does to a <c>mov</c>; the upper target (Zen 4) renames only the
-    /// <c>mov</c>, and a folded load after a recent store costs about 6 cycles more on Steam Machine. Never set for a
+    /// reloaded first. Zen 2 forwards a store to a folded load as it does to a <c>mov</c>. Zen 4 renames only the <c>mov</c>, and there a folded
+    /// load soon after the store costs about 6 cycles more; over whole ticks the estimate finds no difference, so both targets fold. Never set for a
     /// vector, which ptest reads only in a register.
     /// </summary>
     public bool Folds { get; set; }
@@ -234,23 +234,24 @@ public sealed partial class Selector {
     /// <summary>Returns the import slot symbol for a PKM image's <c>c</c> platform thunk (spec/image.md §2, kind 3).</summary>
     public static Symbol PlatformSlot(Signature c) => new(SymbolKind.Import, c.Text);
 
-    /// <summary>PIR passes that <see cref="Select"/> runs over each function, in this order. Each result is PIR that the interpreter can run.</summary>
-    public static readonly (string Name, Func<Module, Function, Function> Run)[] Passes = [
-        ("Divisible", (_, f) => Divisible.Run(f)), ("Carried", (_, f) => Carried.Run(f)), ("Unroll", (_, f) => Unroll.Run(f)), ("Exits", (_, f) => Exits.Run(f)), ("Deposits", (_, f) => Deposits.Run(f)),
-        ("Values", Values.Run), ("Height", (_, f) => Height.Run(f)), ("Lanes", (_, f) => Compiler.Lanes.Run(f)),
+    /// <summary>PIR passes that <see cref="Passed"/> runs over each function, in this order. Each result is PIR that the interpreter can run.</summary>
+    public static readonly (string Name, Func<Module, Function, Asking, Function> Run)[] Passes = [
+        ("Divisible", (_, f, _) => Divisible.Run(f)), ("Carried", (_, f, _) => Carried.Run(f)), ("Unroll", (_, f, _) => Unroll.Run(f)), ("Exits", (_, f, _) => Exits.Run(f)), ("Deposits", (_, f, tier) => Deposits.Run(f, tier)),
+        ("Values", (m, f, _) => Values.Run(m, f)), ("Height", (_, f, _) => Height.Run(f)), ("Lanes", (_, f, _) => Compiler.Lanes.Run(f)),
     ];
 
+    /// <summary>Runs lane carrying, unrolling, jump threading, value numbering, regrouping and lane windows on <paramref name="f"/>. Only here may code come to depend on the target.</summary>
+    public static Function Passed(Module module, Function f, Asking tier) => Passes.Aggregate(f, (made, pass) => pass.Run(module, made, tier));
+
+    /// <summary>Runs <see cref="Passed"/> for a target, and then <see cref="Chosen"/>.</summary>
+    /// <param name="tier">The target, or null for <see cref="Tier.Low"/>.</param>
+    public static MachineFunction Select(Module module, Function f, bool executable, Convention platform, Tier? tier = null) => Chosen(module, Passed(module, f, new(tier ?? Tier.Low)), executable, platform);
+
     /// <summary>
-    /// Runs lane carrying, unrolling, jump threading, value numbering, regrouping, lane windows, instruction selection, peephole folding, and carry-flag threading on <paramref name="f"/>.
+    /// Runs instruction selection, peephole folding, and carry-flag threading on a function that <see cref="Passed"/> made.
     /// </summary>
     /// <param name="executable">Executables use the <paramref name="platform"/> ABI for <c>c</c> calls. Images dispatch <c>c</c> function pointers through platform slots.</param>
-    public static MachineFunction Select(Module module, Function f, bool executable, Convention platform, Tier tier = Tier.Low) {
-        foreach (var (name, pass) in Passes) {
-            // The upper target (Zen 4) keeps pdep and pext.
-            if (name != "Deposits" || tier == Tier.Low) {
-                f = pass(module, f);
-            }
-        }
+    public static MachineFunction Chosen(Module module, Function f, bool executable, Convention platform) {
         var s = new Selector(module, f, executable, platform);
         s.Parameters();
         s.Region(f.Body);
@@ -270,7 +271,7 @@ public sealed partial class Selector {
         }
         // A vector's test against zero (ptest) reads it only in a register, so it never folds.
         foreach (var o in s.made.Operations) {
-            o.Folds = tier == Tier.Low && !(o.Uses is [{ IsRegister: true } x, ..] && s.made.IsFloat[x.Register]);
+            o.Folds = !(o.Uses is [{ IsRegister: true } x, ..] && s.made.IsFloat[x.Register]);
         }
         return s.made;
     }
