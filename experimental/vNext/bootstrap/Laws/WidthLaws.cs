@@ -17,7 +17,7 @@ namespace Puck.Laws;
 static class WidthLaws {
     const int Functions = 40, Runs = 24;
 
-    sealed class Maker(Random rng) {
+    internal sealed class Maker(Random rng) {
         T One<T>(params T[] of) => of[rng.Next(of.Length)];
         string type = "i32";
 

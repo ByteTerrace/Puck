@@ -1,0 +1,147 @@
+using System.Numerics;
+using Puck.Compiler;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// Moving a part of a formula into a `let` before its statement either gives the same value on every case, or is refused; never another
+/// answer. Parts are the whole-number operations, calls and choices inside each statement, moved one at a time. Functions: the 45 twins of
+/// design/judges/twins (the Surface, e18dcba160), and the width law's random integer functions. Values come from native code.
+/// </summary>
+static class ExtractionLaws {
+    const int Runs = 12;
+    const string TwinHeader = "fn f{0}(n: u32 in 0..=9, big: u32, far: u64, s: i32 in -9..=9, p: fixed64 in -2..=2) -> {1} {{ {2} }}";
+    const string TwinHelpers = "const table: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]\nstruct S { m: u32 }\nfn take(v: u32) -> u32 { return v }\nfn half(v: T) -> T where T in whole { return v / 2 }\n";
+
+    /// <summary>The one-piece bodies of design/judges/twins/twins.txt: name, result type, body with `;` between statements.</summary>
+    static readonly (string Name, string Type, string Body)[] Twins = [
+        ("divide by a decimal", "fixed64", "return (n - 9) / 10.0"),
+        ("times a decimal", "fixed64", "return (n - 9) * 0.5"),
+        ("times a fixed-point name", "fixed64", "return (n - 9) * p"),
+        ("added to a fixed-point name", "fixed64", "return p + (n - 9)"),
+        ("sum past the type", "fixed64", "return (big + big) * 0.5"),
+        ("product past 64 bits", "bool", "return far * far > 5"),
+        ("product past 128 bits", "bool", "return far * far * far > 5"),
+        ("quotient in a formula", "fixed64", "return ((n - 9) / 4) * 0.5"),
+        ("quotient taken out of a formula", "fixed64", "return fixed64((n - 9) / 4) * 0.5"),
+        ("rest in a formula", "fixed64", "return ((n - 9) % 4) * 0.5"),
+        ("right shift in a formula", "fixed64", "return ((n - 9) >> 2) * 0.5"),
+        ("low bits in a formula", "fixed64", "return ((n - 9) & 7) * 0.5"),
+        ("quotient compared", "bool", "return (n - 9) / 4 == -1"),
+        ("rest compared", "bool", "return (n - 9) % 4 == -2"),
+        ("right shift compared", "bool", "return (n - 9) >> 2 == -2"),
+        ("low bits compared", "bool", "return (n - 9) & 7 == 2"),
+        ("compared", "bool", "return n - 9 < -5"),
+        ("compared with fixed point", "bool", "return n - 9 < p"),
+        ("absolute value", "u32", "return abs(n - 9)"),
+        ("smaller of two", "bool", "return min(n - 9, 4) == -6"),
+        ("clamped into its place", "u32 in 0..=5", "return clamp(n - 9)"),
+        ("branch", "bool", "return (if n < 5 then n - 9 else 4) == -6"),
+        ("left shift", "bool", "return (n - 9) << 1 == -12"),
+        ("or", "bool", "return ((n - 9) | 1) == -5"),
+        ("complement", "bool", "return ~(n - 9) == 5"),
+        ("wrap", "u32", "return wrap(n - 9)"),
+        ("wrap of a product", "u32", "return wrap((n - 9) * (n - 9))"),
+        ("wrap of a quotient", "u32", "return wrap((n - 9) / 2)"),
+        ("wrap of a right shift", "u32", "return wrap((n - 9) >> 1)"),
+        ("sat", "u32", "return sat(n - 9)"),
+        ("sat of a product", "u32", "return sat((n - 9) * 2)"),
+        ("conversion that fits", "i32", "return i32(n - 9)"),
+        ("conversion that does not", "u64", "return u64(n - 9)"),
+        ("conversion of a sum", "u64", "return u64(big + big)"),
+        ("into its own type", "u32", "return n - 9"),
+        ("back into its own type", "u32", "return n - 9 + 9"),
+        ("into another type", "i32", "return n - 9"),
+        ("index", "u8", "return table[n - 9 + 9]"),
+        ("argument", "u32", "return take(v = n - 9)"),
+        ("argument of a function for several types", "u32", "return half(v = n - 9)"),
+        ("member of a struct", "u32", "let x = S(m = n - 9);return x.m"),
+        ("end of a for", "u32", "var c: u32 = 0;for i in 0..n - 9 { c += 1 };return c"),
+        ("start of a var", "fixed64", "var v = n - 9;return v * 0.5"),
+        ("two types", "fixed64", "return (n - s) * 0.5"),
+        ("with an else", "u32", "let d = n - 9 else { return 7 };return d"),
+    ];
+
+    /// <summary>The planted mistake, for a law's test of itself: a split `let` widened as a type rule might, without the refusal under `wrap`.</summary>
+    internal static bool Widened { get; set; }
+
+    public static void Check(Random rng, int seed, int modules) {
+        var (splits, same, refused) = (0, 0, 0);
+        // The twins, once a seed, with cases over n's whole range.
+        var twins = Twins.Select((t, i) => (Text: string.Format(TwinHeader, i, t.Type, t.Body.Replace(";", " ")), Cases: (Func<int, long[]>)(run => [run % 10, rng.Next(), (long)rng.NextInt64(), rng.Next(-9, 10), rng.NextInt64(-2L << 16, (2L << 16) + 1)]))).ToList();
+        Judge(twins, TwinHelpers, "twins");
+        for (var m = 0; m < modules; m++) {
+            var maker = new WidthLaws.Maker(rng);
+            var made = Enumerable.Range(0, 20).Select(maker.Function).ToList();
+            Judge([.. made.Select((f, i) => (System.Text.RegularExpressions.Regex.Replace(f.Text, @"^export fn f\d+\(", $"fn f{i}("), (Func<int, long[]>)(run => [.. f.Ends.Select(e => (long)Any(rng, e, run))])))], "", "width");
+        }
+        Assert.True(modules < 10 || splits > modules * 10 && same > modules, $"seed {seed}: {splits} splits and {same} accepted alike: too few to judge");
+        Console.WriteLine($"front/formulas: {splits} parts moved into a `let`, {same} gave the same values on every case and {refused} were refused");
+
+        void Judge(List<(string Text, Func<int, long[]> Cases)> functions, string helpers, string from) {
+            var all = new List<(string Text, int Of)>();
+            foreach (var (text, _) in functions) {
+                var of = all.Count;
+                all.Add((text, -1));
+                foreach (var split in Splits(text, of)) all.Add((split, of));
+            }
+            // Name each function by its line, so that a refused one can be left out by its line.
+            string[] lines = [.. all.Select((f, i) => System.Text.RegularExpressions.Regex.Replace(f.Text, @"^fn f\d+\(", $"fn g{i}("))];
+            var fit = Enumerable.Range(0, lines.Length).ToHashSet();
+            Compiled c;
+            while (!(c = new Session().Compile([new Source("split.puck", $"raw module X\n{string.Join('\n', lines.Select((l, i) => fit.Contains(i) ? l : ""))}\n{helpers}")], false)).Succeeded) {
+                foreach (var d in c.All) {
+                    var line = d.Source.Position(d.Span.Start).Line - 2;
+                    Assert.True(line >= 0 && line < lines.Length, $"seed {seed}: a problem outside the {from} functions: {d}");
+                    fit.Remove(line);
+                }
+            }
+            string[] roots = [.. fit.Order().Select(i => $"g{i}")];
+            if (roots.Length == 0) return;
+            using var native = Native.Load(Inliner.Run(c.Modules["X"].Pir!, roots), roots);
+            var cases = new Dictionary<int, long[][]>();
+            for (var i = 0; i < all.Count; i++) {
+                if (all[i].Of < 0) continue;
+                splits++;
+                if (!fit.Contains(i)) { refused++; continue; }
+                var of = all[i].Of;
+                if (!fit.Contains(of)) continue;  // A split may answer where the one piece is refused: it adds an answer and changes none.
+                var function = functions[all.Take(of + 1).Count(f => f.Of < 0) - 1];
+                var runs = cases.TryGetValue(of, out var known) ? known : cases[of] = [.. Enumerable.Range(0, Runs).Select(function.Cases)];
+                foreach (var args in runs) {
+                    var (one, two) = (native.Call($"g{of}", args), native.Call($"g{i}", args));
+                    Assert.True(one == two, $"seed {seed}: moved into a `let`, a part gives another answer for ({string.Join(", ", args)}): {one} in one piece, {two} split:\n{lines[of]}\n{lines[i]}");
+                }
+                same++;
+            }
+        }
+    }
+
+    /// <summary>Each whole-number part of each statement of <paramref name="text"/>, moved into a `let` of its own just before the statement.</summary>
+    static IEnumerable<string> Splits(string text, int n) {
+        var tree = Parser.Parse(new Source("one.puck", text), new Diagnostics());
+        var block = Descendants(tree.Root).FirstOrDefault(s => s.Kind == SyntaxKind.Block);
+        if (block.Tree is null) yield break;
+        foreach (var statement in block.Nodes) {
+            foreach (var part in Descendants(statement).Where(Movable).Take(8)) {
+                if (part.Span == statement.Span || Within(part, statement)) continue;
+                var (at, from, to) = (statement.Span.Start, part.Span.Start, part.Span.End);
+                var moved = text[from..to];
+                // Fixed point rounds at a `let` by design; only whole numbers are held to one answer.
+                if (moved.Contains('.') || System.Text.RegularExpressions.Regex.IsMatch(moved, @"\bp\b")) continue;
+                var let = Widened && System.Text.RegularExpressions.Regex.IsMatch(moved, @"\bn\b") ? $"let split: i64 = {System.Text.RegularExpressions.Regex.Replace(moved, @"\bn\b", "i64(n)")} " : $"let split = {moved} ";
+                var use = Widened ? "u32(split)" : "split";
+                yield return text[..at] + let + text[at..from] + use + text[to..];
+            }
+        }
+    }
+
+    static bool Movable(Syntax s) => s.Kind is SyntaxKind.Binary or SyntaxKind.Unary or SyntaxKind.Invoke or SyntaxKind.Conditional;
+    // A part inside an `else` block, or in a type, stays where it is.
+    static bool Within(Syntax part, Syntax statement) => Descendants(statement).Any(b => b.Kind is SyntaxKind.Block or SyntaxKind.NamedType or SyntaxKind.RangedType && b.Span.Start <= part.Span.Start && part.Span.End <= b.Span.End);
+    static IEnumerable<Syntax> Descendants(Syntax s) => s.Nodes.SelectMany(n => (IEnumerable<Syntax>)[n, .. Descendants(n)]);
+    static BigInteger Any(Random rng, (BigInteger Low, BigInteger High) e, int run) => run switch {
+        0 => e.Low, 1 => e.High,
+        _ => rng.Next(3) == 0 ? BigInteger.Min(BigInteger.Max(rng.Next(-9, 10), e.Low), e.High) : e.Low + ((e.High - e.Low) * rng.Next() / int.MaxValue),
+    };
+}

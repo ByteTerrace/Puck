@@ -764,6 +764,7 @@ public static class FormulaLaws {
         LaneLaws.Check(several, seed, 4 * modules);
         WidthLaws.Check(several, seed, modules);
         ReachedLaws.Check(several, seed, modules);
+        ExtractionLaws.Check(several, seed, modules);
         for (var m = 0; m < modules; m += 10) {
             GenericLaws.Bits(several, seed);
         }
