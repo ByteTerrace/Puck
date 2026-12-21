@@ -1801,7 +1801,7 @@ public sealed partial class Checker {
             } else if (v.Text != "0") {
                 Error("A004", v.Span, new($"Invalid default for `{type}`") {
                     Note = type is Ty.Array of && !of.Element.InPlace ? $"{AsElements(of)}." : "Omit the field default and set defaults on the struct members.",
-                    Help = type is Ty.Array of && !of.Element.InPlace ? "Provide a valid element list or comprehension." : "Remove the field default.",
+                    Help = type is Ty.Array { Element.InPlace: false } ? "Provide a valid element list or comprehension." : "Remove the field default.",
                 },
                     type is not Ty.Array a ? Stand(v.Span, "0") : Begins(a) is { } listed ? Stand(v.Span, listed) : Stand(typeNode.Span, "u32"));
             } else if (type.BeginsApart) {
