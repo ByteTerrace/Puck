@@ -261,6 +261,9 @@ static partial class OpenLaws {
             Assert.True(made.Succeeded, $"seed {seed}: refused\n{string.Join('\n', made.All.Take(3))}\n{text}");
             var pir = made.Modules["X"].Pir!;
             Distinct(pir);
+            // No value of an open type is left for a processor or a card: neither has a form for one.
+            Assert.True(Versions.Made(pir).Functions.All(f => !f.IsOpen && f.Params.Select(p => p.Type).Concat(f.Results).Concat(Rewrite.All(f.Body).SelectMany(i => i.Uses.Concat(i.Defines)).Select(v => v.Type)).All(t => !t.IsOpen)),
+                $"seed {seed}: an open type is left after linking\n{text}");
             same += Alike(pir, text);
             names.UnionWith(Closed.Made(pir).Functions.Select(f => f.Name).Where(n => n.StartsWith("place_o'", StringComparison.Ordinal)));
             // The text that the shelf keeps reads back as it was.

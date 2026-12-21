@@ -1,0 +1,137 @@
+using Puck.Formats;
+
+namespace Puck.Compiler;
+
+// Start values for what stays in its place (spec/lang.md §6): `camps[i] = Camp()` puts a struct with arrays back as it began, and `camps = Camp()`
+// every element of an array. Nothing is made beside it first: the place is zeroed, then what begins with something else is written, then what the
+// line gives. A script in it stops and a name is nobody's, since both begin as zeros.
+public sealed partial class Checker {
+    /// <summary>Writes to a place at an address, once its bytes are zero.</summary>
+    delegate IEnumerable<Statement> Writes(Expr at);
+
+    /// <summary>The longest list of start values that an assignment writes out one by one.</summary>
+    const int MostListed = 256;
+
+    /// <summary>
+    /// Checks an assignment of a start value to a place that is not copied, or of one value to every element of an array. Returns null in
+    /// <c>Taken</c> where <paramref name="right"/> is neither, so that it is a copy.
+    /// </summary>
+    (bool Taken, Statement? Made) Afresh(MemoryRead place, Syntax left, Syntax right) {
+        var held = place.Type is Ty.Array array ? array.Flat.Element : place.Type;
+        if (place.Type is not (Ty.Array or Ty.Record) || held.IsBroken || !(Made(right, held) || place.Type is Ty.Array && !held.InPlace && One(right, held))) {
+            return (false, null);
+        }
+        if (place.Type.IsOpen) {
+            Unsized(place.Type, left.Span, left.Span);
+            return (true, null);
+        }
+        var (store, at) = Keep(new Retyped(Ty.Ptr, place.At));
+        var code = new List<Statement> { store };
+        var said = wrongs;
+        if (Started(right, place.Type, code) is not { } writes || wrongs != said) {
+            return (true, null);
+        }
+        flow.Wrote(SpotOf(place.At), place.Type);
+        var bytes = Bytes(place.Type);
+        Expr Zero(Ty type) => new Literal(type, new UInt128[type.Pir!.Lanes]) { Range = Range.Exactly(0) };
+        var looped = bytes > Unrolled ? bytes & ~15L : 0;
+        if (looped > 0) {
+            var counter = Counter();
+            code.Add(new Count(counter.Root, Constant(Ty.U32, 0), Constant(Ty.U32, looped / 16), looped / 16, new[] { new MemoryWrite(Ty.Words, new Advance(at, new Read(counter), 16), Zero(Ty.Words)) }));
+        }
+        code.AddRange(Words(looped, bytes, 16).Select(w => new MemoryWrite(w.Type, Past(at, w.At), Zero(w.Type))));
+        code.AddRange(writes(at));
+        adds.Add(place.Type);
+        removes.Add(place.Type);
+        return (true, new Do(new Sequence(code.ToArray(), Constant(Ty.U32, 0))) { Overwrites = place.Type });
+
+        // A struct made by its name, with its members or with none.
+        bool Made(Syntax s, Ty type) => type is Ty.Record r && s is { Kind: SyntaxKind.Invoke, Nodes: [var callee, ..] } && !(ArgumentsOf(s) is [{ Name: null }])
+            && (OpenNamed(callee) is (Ty.Record open, _, _) ? open.Name == r.Name && open.Home == r.Home : callee.Kind is SyntaxKind.Name or SyntaxKind.Select && Quiet().TypeCalled(callee) == type);
+        // One value that fits an element, and is no view or list of them.
+        bool One(Syntax s, Ty type) => s.Kind is not (SyntaxKind.List or SyntaxKind.Text) && Quiet() is var quiet && quiet.Fit(s, type) is { Type.IsUnknown: false } && !quiet.diagnostics.Any;
+    }
+
+    /// <summary>What writes the value <paramref name="s"/> into a place of <paramref name="type"/>, where <paramref name="first"/> takes what is worked out before anything is written. Null after a message.</summary>
+    Writes? Started(Syntax s, Ty type, List<Statement> first) {
+        if (type is Ty.Array array) {
+            var (element, count) = array.Flat;
+            return Started(s, element, first) is { } each ? at => Turned(at, element, count, each) : null;
+        }
+        if (type is not Ty.Record { InPlace: true } r) {
+            var value = Unwrapped(() => Fit(s, type));
+            if (value.Type.IsUnknown) {
+                return null;
+            }
+            var (store, kept) = Keep(value);
+            first.Add(store);
+            return at => [new MemoryWrite(type, at, kept)];
+        }
+        if (s is not { Kind: SyntaxKind.Invoke } || s.Nodes[0] is var callee && OpenNamed(callee) is null && Quiet().TypeCalled(callee) != type) {
+            Bind(s, type);  // Says why it has no value.
+            return null;
+        }
+        TypeNoted(callee.Kind == SyntaxKind.Select ? callee.Token(TokenKind.Name)!.Value.Span : callee.Span, r);
+        var given = new Writes?[r.Members.Count];
+        if (!Members(s, r, (a, i) => given[i] is null, (a, i) => given[i] = Started(a.Value, r.Members[i].Type, first) ?? (_ => []))) {
+            return null;
+        }
+        var missing = r.Members.Where((m, i) => given[i] is null && m.Start is null && !(m.Type.InPlace ? m.Type.CanStart : m.Type.Begins)).ToList();
+        if (missing.Count > 0) {
+            var list = s.Child(SyntaxKind.Arguments)!.Value;
+            Error("T021", s.Span, new($"`{r}` is missing initializer for {string.Join(", ", missing.Select(m => $"`{m.Name}`"))}") {
+                Help = $"Supply {string.Join(", ", missing.Select(m => $"`{m.Name} = ...`"))}, or give {(missing.Count == 1 ? "it" : "them")} a default in `{r}`.",
+            }, StandAt(list.Span.End - 1, (ArgumentsOf(s).Count > 0 ? ", " : "") + string.Join(", ", missing.Select(m => $"{m.Name} = {Checker.Zero(m.Type)}"))));
+            return null;
+        }
+        if (r.Members.FirstOrDefault(m => m.Start is { } start && m.Type is Ty.Array of && start.Count > of.Flat.Element.Leaves.Count() && of.Flat.Count > MostListed) is { } long_) {
+            Error("T011", s.Span, new($"`{long_.Name}` of `{r}` begins with a list of more than {MostListed} values") {
+                Help = $"Keep the list in a constant, and assign it to `{long_.Name}`.",
+            }, Stand(s.Span, $"{r}(null)"));
+            return null;
+        }
+        if (r.Failing(true) is { } wrong) {
+            Error("R021", s.Span, new($"The start values of `{r}` do not satisfy `{wrong.Said}`") { Help = "Give its members defaults that do." }, Stand(s.Span, $"{r}(null)"));
+            return null;
+        }
+        // What the line gives has to satisfy what the struct says, beside what begins.
+        if (r.Facts.Count > 0 && ArgumentsOf(s).Count > 0) {
+            Error("T047", s.Span, new($"`{r}` says facts of its members and holds an array, so its start value cannot be changed here") {
+                Help = $"Assign `{r with { Of = null }}()`, and the members after it.",
+            }, Stand(s.Span, $"{r with { Of = null }}()"));
+            return null;
+        }
+        var offsets = Measure.Struct((StructType)r.InMemory(), LayoutRule.State).Offsets;
+        return at => r.Members.SelectMany((m, i) => (given[i] ?? Beginning(m.Type, m.Start))(To(at, r, i, offsets[i])));
+    }
+
+    /// <summary>What writes the start value of <paramref name="type"/> where it is not zero.</summary>
+    static Writes Beginning(Ty type, Seq<Seq<UInt128>>? start) {
+        static bool Nothing(IEnumerable<Seq<UInt128>> leaves) => leaves.All(l => l.All(x => x == 0));
+        if (type is Ty.Array array) {
+            var (element, count) = array.Flat;
+            var per = element.Leaves.Count();
+            if (start is { } all && all.Count > per) {
+                return at => Enumerable.Range(0, count).SelectMany(k => Beginning(element, all.Skip(k * per).Take(per).ToArray())(Stepped(at, Constant(Ty.U64, k), new Ty.View(element, true))));
+            }
+            if (start is { } one ? Nothing(one) : !element.BeginsApart) {
+                return _ => [];
+            }
+            var each = Beginning(element, start);
+            return at => Turned(at, element, count, each);
+        }
+        if (start is null && type is Ty.Record { InPlace: true } r) {
+            var offsets = Measure.Struct((StructType)r.InMemory(), LayoutRule.State).Offsets;
+            return at => r.Members.SelectMany((m, i) => Beginning(m.Type, m.Start)(To(at, r, i, offsets[i])));
+        }
+        Seq<UInt128>[] leaves = [.. start ?? type.Starts];
+        return Nothing(leaves) ? _ => [] : at => [new MemoryWrite(type, at, Began(type, new(leaves)))];
+    }
+
+    /// <summary>Writes each of <paramref name="count"/> elements.</summary>
+    static IEnumerable<Statement> Turned(Expr at, Ty element, int count, Writes each) {
+        var i = new Variable("i", Ty.U64, VariableKind.Local, default);
+        Statement[] body = [.. each(Stepped(at, new Read(Whole(i)) { Range = new(0, count - 1) }, new Ty.View(element, true)))];
+        return body.Length == 0 ? [] : [new Count(i, Constant(Ty.U64, 0), Constant(Ty.U64, count), count, body)];
+    }
+}

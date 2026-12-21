@@ -23,7 +23,7 @@ public abstract record Apart {
     /// <summary>The steps are not free, or not provably so. The mark of <paramref name="Because"/> is the place in the source.</summary>
     public sealed record Not(Instr Because, string Why) : Apart;
 
-    /// <summary>A carried value that step <c>k</c> finds at its start plus <c>k * Step</c>. With a step of zero it stays as it was.</summary>
+    /// <summary>A carried value that step <c>k</c> finds at its start plus <c>k * Step</c>. With a step of zero it stays as it was. After the last step it may have wrapped.</summary>
     /// <param name="Carry">Its place among the carried values.</param>
     public sealed record Counted(int Carry, long Step);
     /// <summary>
@@ -73,7 +73,13 @@ sealed class Steps {
     }
 
     /// <summary>An access of a step, or what a call may touch: the bytes from <c>At</c> on, <c>Bytes.Low</c> up to and with <c>Bytes.High</c>.</summary>
-    sealed record Access(Instr By, bool Writes, Line? At, Line? Near, Ends Bytes);
+    sealed record Access(Instr By, bool Writes, Line? At, Line? Near, Ends Bytes) {
+        /// <summary>
+        /// All that the access may touch when lanes run the steps: a step that does not get there writes back what stands there (<see cref="Abreast"/>). What is proved of an
+        /// address holds only where a step gets there, so it counts for nothing here. This matters where two steps write.
+        /// </summary>
+        public Access Whole { get => field ?? this; init; }
+    }
 
     /// <summary>What a function reads and writes through each of its parameters, in bytes from the pointer, and what else it does.</summary>
     internal sealed record Summary(Dictionary<int, Ends> Reads, Dictionary<int, Ends> Writes, bool Elsewhere, bool Keeps, string? Stops);
@@ -94,6 +100,8 @@ sealed class Steps {
     /// <summary>Whether a step may stop with a fault.</summary>
     readonly bool faults;
     readonly Dictionary<string, Summary?> summaries;
+    /// <summary>Whether an address is followed without what is proved of it (<see cref="Access.Whole"/>).</summary>
+    bool unproved;
     readonly Dictionary<string, Instr> made = new(StringComparer.Ordinal);
     /// <summary>The loop and the place among its parameters of each value that a loop hands to its body.</summary>
     readonly Dictionary<string, (Loop Of, int At)> handed = new(StringComparer.Ordinal);
@@ -103,8 +111,8 @@ sealed class Steps {
     /// <summary>The bases whose address goes into memory anywhere in the function: a pointer read from memory may be one of them. Null stands for one that nothing names.</summary>
     HashSet<string?>? kept;
 
-    public Steps(Module module, Function function, Loop? loop, bool faults, Dictionary<string, Summary?> summaries) {
-        (this.module, this.function, this.loop, this.faults, this.summaries) = (module, function, loop, faults, summaries);
+    public Steps(Module module, Function function, Loop? loop, bool faults = false, Dictionary<string, Summary?>? summaries = null) {
+        (this.module, this.function, this.loop, this.faults, this.summaries) = (module, function, loop, faults, summaries ?? new(StringComparer.Ordinal));
         foreach (var i in Rewrite.All(function.Body)) {
             foreach (var d in i.Defines) made[d.Name] = i;
             if (i is Loop l) {
@@ -129,7 +137,8 @@ sealed class Steps {
         var carried = Carried(l);
         var sums = new List<Apart.Gathered>();
         for (var k = 0; k < carried.Count; k++) {
-            if (Gathers(l, k) is { } sum) sums.Add(sum);
+            // A count is known at every step, so no partial sums need to meet.
+            if (CountOf(carried[k].Name) is null && Gathers(l, k) is { } sum) sums.Add(sum);
         }
         var plain = Enumerable.Range(0, carried.Count).Where(k => !sums.Exists(s => s.Carry == k)).ToList();
         var leaves = false;
@@ -160,9 +169,10 @@ sealed class Steps {
         foreach (var w in accesses.Where(a => a.Writes)) {
             foreach (var a in accesses) {
                 if (a.Writes && accesses.IndexOf(a) < accesses.IndexOf(w)) continue;
-                switch (Meet(w, a)) {
+                var (one, other) = a.Writes ? (w.Whole, a.Whole) : (w, a);
+                switch (Meet(one, other)) {
                     case Relation.Apart: break;
-                    case Relation.Asked when Spanned(w) is { } x && Spanned(a) is { } y: meetings.Add((x, y)); break;
+                    case Relation.Asked when Spanned(one) is { } x && Spanned(other) is { } y: meetings.Add((x, y)); break;
                     case var r: return Because(w, a, r);
                 }
             }
@@ -406,11 +416,15 @@ sealed class Steps {
             return [.. outs.Values];
         }
 
+        // A count that wraps does so after the last step at the earliest: every number that a step finds fits.
+        bool Stays(Binary x) => handed.TryGetValue(x.A.Name, out var at) && at.Of == l && at.At >= (l.Index ? 1 : 0) && One(x.B) is { } by
+            && (RangeOf(l.Inits[at.At - (l.Index ? 1 : 0)]) + new Ends(0, Turns(l) - 1) * (x.Op == Arith.Add ? by : -by)).Within(Fits(x.Result.Type));
+
         Known? Worked(Instr i, System.Collections.Immutable.ImmutableDictionary<string, Known> now) {
             switch (i) {
                 case Prove x: return Read(x.A, now);
                 case Offset x: return Read(x.Address, now) is var p ? p with { Plus = p.Plus + x.Bytes } : null;
-                case Binary { Op: Arith.Add or Arith.Sub, Mode: Mode.Proved, Result.Type: { IsInt: true, Lanes: 1 } } x: {
+                case Binary { Op: Arith.Add or Arith.Sub, Mode: Mode.Proved or Mode.Wrap, Result.Type: { IsInt: true, Lanes: 1 } } x when x.Mode == Mode.Proved || Stays(x): {
                     var (a, b) = (Read(x.A, now), Read(x.B, now));
                     return b.Of == "" ? a with { Plus = x.Op == Arith.Add ? a.Plus + b.Plus : a.Plus - b.Plus } : a.Of == "" && x.Op == Arith.Add ? b with { Plus = a.Plus + b.Plus } : null;
                 }
@@ -477,6 +491,7 @@ sealed class Steps {
             Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type.IsInt: true } c when v.Type.IsInt => Exact(RangeOf(c.A)),
             Binary { Op: Arith.Add } b when v.Type.IsInt => Exact(RangeOf(b.A) + RangeOf(b.B)),
             Binary { Op: Arith.Sub } b when v.Type.IsInt => Exact(RangeOf(b.A) + RangeOf(b.B) * -1),
+            Binary { Op: Arith.Min } b when v.Type.IsInt => new(BigInteger.Min(RangeOf(b.A).Low, RangeOf(b.B).Low), BigInteger.Min(RangeOf(b.A).High, RangeOf(b.B).High)),
             Binary { Op: Arith.Mul } b when v.Type.IsInt && One(b.B) is { } by => Exact(RangeOf(b.A) * by),
             Binary { Op: Arith.Shl } b when v.Type.IsInt && One(b.B) is { } by => Exact(RangeOf(b.A) * BigInteger.Pow(2, (int)by)),
             Binary { Op: Arith.And } b when v.Type.IsInt && One(b.B) is { Sign: >= 0 } mask => new(0, mask),
@@ -508,7 +523,7 @@ sealed class Steps {
             case Prove p: {
                 var of = Whole(p.A);
                 // One term alone takes over what is proved of the sum.
-                return of.Terms.Count == 1 && of.Terms.First() is var (name, t) && t.By.IsOne
+                return !unproved && of.Terms.Count == 1 && of.Terms.First() is var (name, t) && t.By.IsOne
                     ? of with { Terms = new Dictionary<string, (BigInteger, Ends, bool)>(StringComparer.Ordinal) { [name] = (1, new(BigInteger.Max(t.Ends.Low, p.Low - of.Plus), BigInteger.Min(t.Ends.High, p.High - of.Plus)), t.Outside) } } : of;
             }
             case Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type: { IsInt: true, Lanes: 1 } } c when v.Type.IsInt && Exact(RangeOf(c.A)): return Whole(c.A);
@@ -555,7 +570,13 @@ sealed class Steps {
                 var before = Reach(at);
                 if (at.Terms.Count == 0) bytes = new(BigInteger.Max(bytes.Low, -before.Low), BigInteger.Min(bytes.High, buffer.Bytes - 1 - before.Low));
             }
-            accesses.Add(new(i, writes, at, Address(address, true), bytes));
+            var access = new Access(i, writes, at, Address(address, true), bytes);
+            if (writes) {
+                unproved = true;
+                access = access with { Whole = new(i, writes, Address(address, false), Address(address, true), bytes) };
+                unproved = false;
+            }
+            accesses.Add(access);
         }
         switch (i) {
             case Load x: Add(false, x.Address, new(x.Offset, (BigInteger)x.Offset + Size(x.Result.Type) - 1)); return null;
@@ -613,7 +634,7 @@ sealed class Steps {
                 elsewhere = true;
             } else if (own.made.GetValueOrDefault(b.Name) is null) {
                 var at = f.Params.ToList().FindIndex(p => p.Name == b.Name);
-                var bytes = Reach(a.At) + a.Bytes;
+                var bytes = Reach(a.Whole.At!) + a.Bytes;
                 var into = a.Writes ? writes : reads;
                 into[at] = into.TryGetValue(at, out var had) ? had.Both(bytes) : bytes;
             }
@@ -630,18 +651,60 @@ sealed class Steps {
     public Start? Row(Instr i) {
         var accesses = new List<Access>();
         _ = Touched(i, accesses);
-        if (accesses is not [{ Near: { Base: { } b } near } a] || Small(near.Plus + a.Bytes.Low) is not { } from || Small(near.Terms.GetValueOrDefault(Turn).By) is not { } step) return null;
-        var others = new List<(Value, long)>();
-        foreach (var (name, t) in near.Terms.OrderBy(t => t.Key, StringComparer.Ordinal)) {
-            if (name == Turn) continue;
-            var of = name.StartsWith(Turn, StringComparison.Ordinal) ? handed[name[1..]].Of is { Index: true } l ? l.Body.Params[0] : null
-                : made.TryGetValue(name, out var maker) ? maker.Defines.First(r => r.Name == name) : function.Params.FirstOrDefault(p => p.Name == name);
-            if (!t.Outside || of is null || of.Type.IsSigned || Small(t.By) is not { } by) return null;
-            others.Add((of, by));
-        }
-        return new(b, others.ToArray(), step, from);
+        return accesses is [{ Near: { Base: { } b } near } a] && Small(near.Plus + a.Bytes.Low) is { } from && Small(near.Terms.GetValueOrDefault(Turn).By) is { } step && Parts(near) is { } others
+            ? new(b, others.ToArray(), step, from) : null;
+    }
 
-        static long? Small(BigInteger v) => BigInteger.Abs(v) <= int.MaxValue ? (long)v : null;
+    /// <summary>The number of the last step, worked out before the loop: each of <c>Others</c> times its factor, and <c>Plus</c>. Below zero it is the first step.</summary>
+    /// <param name="Low">It is never below this.</param>
+    /// <param name="High">It is never above this.</param>
+    public sealed record Final(IReadOnlyList<(Value Of, long By)> Others, long Plus, BigInteger Low, BigInteger High);
+
+    /// <summary>The number of the last step, if the loop ends by a count, or by its bound alone. A loop that its bound stops first has its last step there.</summary>
+    public Final? Last() {
+        var l = loop!;
+        if (Last(l).While is not { } w || made.GetValueOrDefault(w.Name) is Const { Lanes: [var always] } && always == 1) return l.Bound is 0 or > uint.MaxValue ? null : new([], l.Bound - 1, l.Bound - 1, l.Bound - 1);
+        if (Asked(w) is not var (past, op)) return null;
+        if (past.Base is not null || !BigInteger.Abs(past.Terms.GetValueOrDefault(Turn).By).IsOne) return null;
+        if (past.Terms[Turn].By.Sign < 0) (past, op) = (new Line(null, Line.None, 0).Add(past, -1), op switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => op });
+        // Step k goes on while k + rest is below zero, or up to it.
+        if (op is not (Cmp.Lt or Cmp.Le or Cmp.Ne)) return null;
+        var rest = past.Add(Term(Turn, new(0, 0), false), -1);
+        var last = new Line(null, Line.None, op == Cmp.Le ? 1 : 0).Add(rest, -1);
+        if (Parts(last) is not { } others || Small(last.Plus) is not { } plus) return null;
+        var ends = Reach(last);
+        if (last.Terms.Count > 0) return new(others, plus, ends.Low, ends.High);
+        var stops = BigInteger.Max(0, last.Plus);
+        if (l.Bound != 0) stops = BigInteger.Min(stops, l.Bound - 1);
+        return new([], (long)stops, stops, stops);
+    }
+
+    /// <summary>What <paramref name="condition"/> holds against zero. A <c>continue</c> asks the same on each way through a step.</summary>
+    (Line Past, Cmp Op)? Asked(Value condition) {
+        switch (made.GetValueOrDefault(condition.Name)) {
+            case Compare { A.Type: { IsInt: true, Lanes: 1 } } c: return (Whole(c.A).Add(Whole(c.B), -1), c.Op);
+            case If { Else: { } other } x: {
+                var at = x.Results.ToList().IndexOf(condition);
+                return Asked(((Yield)x.Then.Body[^1]).Values[at]) is var (a, one) && Asked(((Yield)other.Body[^1]).Values[at]) is var (b, two) && one == two
+                    && a.Base is null && b.Base is null && a.Add(b, -1) is { Terms.Count: 0, Plus.IsZero: true } ? (a, one) : null;
+            }
+            default: return null;
+        }
+    }
+
+    static long? Small(BigInteger v) => BigInteger.Abs(v) <= int.MaxValue ? (long)v : null;
+
+    /// <summary>What a sum has beside the number of the step, if none of it changes from step to step.</summary>
+    List<(Value Of, long By)>? Parts(Line of) {
+        var parts = new List<(Value, long)>();
+        foreach (var (name, t) in of.Terms.OrderBy(t => t.Key, StringComparer.Ordinal)) {
+            if (name == Turn) continue;
+            var v = name.StartsWith(Turn, StringComparison.Ordinal) ? handed[name[1..]].Of is { Index: true } l ? l.Body.Params[0] : null
+                : made.TryGetValue(name, out var maker) ? maker.Defines.First(r => r.Name == name) : handed.TryGetValue(name, out var at) ? at.Of.Body.Params[at.At] : function.Params.FirstOrDefault(p => p.Name == name);
+            if (!t.Outside || v is null || v.Type.IsSigned || Small(t.By) is not { } by) return null;
+            parts.Add((v, by));
+        }
+        return parts;
     }
 
     /// <summary>The <c>stack</c>, table or parameter that <paramref name="address"/> lies in, or null if nothing says which.</summary>
@@ -655,19 +718,24 @@ sealed class Steps {
     }
 
     /// <summary>
-    /// Whether the bytes of <paramref name="load"/> at the steps from <paramref name="first"/> up to and without <paramref name="past"/> can be read even where no step
-    /// reads them. It trusts nothing that is proved inside the loop, only the numbers of the steps and what a <c>stack</c> or a parameter holds.
+    /// Whether the bytes of the load or store <paramref name="access"/> at the steps from <paramref name="first"/> up to and without <paramref name="past"/> can be read even
+    /// where no step touches them. It trusts nothing that is proved inside the loop, only the numbers of the steps, what is known before it, and what a <c>stack</c>, a parameter
+    /// or a loaded pointer holds.
     /// </summary>
     /// <param name="under">Conditions that hold there.</param>
-    public bool Readable(Load load, long first, long past, IReadOnlyList<(Value Condition, bool Holds)> under) {
-        if (Address(load.Address, false) is not { Base: { } b } at || !at.Terms.Keys.All(t => t.StartsWith(Turn, StringComparison.Ordinal))) return false;
+    public bool Readable(Instr access, long first, long past, IReadOnlyList<(Value Condition, bool Holds)> under) {
+        var (address, offset, size) = access is Pir.Store s1 ? (s1.Address, s1.Offset, Size(s1.Stored.Type)) : access is Load l1 ? (l1.Address, l1.Offset, Size(l1.Result.Type)) : throw new ArgumentException(null, nameof(access));
+        if (Address(address, false) is not { Base: { } b } at || !at.Terms.All(t => t.Key.StartsWith(Turn, StringComparison.Ordinal) || t.Value.Outside)) return false;
         var holds = made.GetValueOrDefault(b.Name) switch {
             Stack { Used: null } s => s.Bytes,
+            Load l => l.Holds,
             null when function.Params.ToList().FindIndex(p => p.Name == b.Name) is >= 0 and var k && k < function.Holds.Count => function.Holds[k],
             _ => 0,
         };
         Ends Of(string term) {
             if (term == Turn) return new(first, past - 1);
+            // What is known of a value from before the loop holds at each of its steps.
+            if (!term.StartsWith(Turn, StringComparison.Ordinal)) return RangeOf(made.TryGetValue(term, out var maker) ? maker.Defines.First(d => d.Name == term) : handed.TryGetValue(term, out var given) ? given.Of.Body.Params[given.At] : function.Params.First(p => p.Name == term));
             var l = handed[term[1..]].Of;
             var ends = new Ends(0, Turns(l) - 1);
             foreach (var (condition, held) in under) {
@@ -686,7 +754,7 @@ sealed class Steps {
             return ends;
         }
         var reach = at.Terms.Select(t => Of(t.Key) * t.Value.By).Aggregate(new Ends(at.Plus, at.Plus), (a, x) => a + x);
-        return reach.Low + load.Offset >= 0 && reach.High + load.Offset + Size(load.Result.Type) <= holds;
+        return reach.Low + offset >= 0 && reach.High + offset + size <= holds;
     }
 
     /// <summary>Whether <paramref name="v"/> is worked out without overflow from numbers of steps and constants, whether or not a step gets there.</summary>
@@ -737,7 +805,9 @@ sealed class Steps {
     string Symbol(Value v) => made.GetValueOrDefault(v.Name) is AddressOf a ? "@" + a.Symbol : v.Name;
 
     /// <summary>A <c>stack</c> buffer lies apart from every other one, from what a caller gave, and from a pointer out of memory unless its address went there.</summary>
-    bool IsApart(Value x, Value y) => made.GetValueOrDefault(x.Name) is Stack && made.GetValueOrDefault(y.Name) switch {
+    /// <remarks>Whoever split a loop has asked for the buffers that its steps get.</remarks>
+    bool IsApart(Value x, Value y) => made.GetValueOrDefault(x.Name) is Load { Buffer: > 0 } a && made.GetValueOrDefault(y.Name) is Load { Buffer: > 0 } b && a.Buffer != b.Buffer
+        || made.GetValueOrDefault(x.Name) is Stack && made.GetValueOrDefault(y.Name) switch {
         null or Stack or AddressOf => true,
         Load => !Kept().Contains(null) && !Kept().Contains(x.Name),
         _ => false,                                                                                  // a branch or a call may hand out the buffer itself

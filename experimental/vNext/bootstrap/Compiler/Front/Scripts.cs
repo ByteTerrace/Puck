@@ -14,6 +14,11 @@ public sealed class ScriptSymbol(string name, Syntax syntax) {
     public const string Due = Scripts.Due, At = Scripts.At;
     /// <summary>Variants of a script that does not run, and of one that is started and has not begun.</summary>
     public const string Idle = Scripts.Idle, Begins = Scripts.Begins;
+    /// <summary>
+    /// What <see cref="Due"/> holds in a struct while its script runs. No place has it: a start gives 0, and a <c>wait</c> of at least one tick in tick 1 or later
+    /// gives 2 or more. It is due, so that a copy taken meanwhile goes on where the first one stood.
+    /// </summary>
+    public const int Runs = 1;
     /// <summary>Number of the variant of the first <c>wait</c>, and how many an enum of one byte has room for.</summary>
     public const int First = 2, Most = 256 - First;
 
@@ -83,7 +88,7 @@ public sealed partial class Checker {
         }
 
         static Ty.Value Holding(string key, int number, IEnumerable<(string Name, Ty Type)> held) {
-            var members = held.Where(h => h.Type.IsKept && !h.Type.IsBroken).ToArray();
+            var members = held.Where(h => Keeps(h.Type) && !h.Type.IsBroken).ToArray();
             if (members.Length == 0) {
                 return new Ty.Value(key, number, Seq<string>.Empty);
             }
@@ -91,6 +96,12 @@ public sealed partial class Checker {
             return new Ty.Value(key, number, Seq<string>.Empty) { Of = of, Start = of.Starts.ToArray() };
         }
     }
+
+    /// <summary>
+    /// Whether a value of this type can be kept over a <c>wait</c>. A struct that says facts cannot: an edit can change what it says while a save holds a
+    /// value from before, and nothing but ranges is looked at then.
+    /// </summary>
+    static bool Keeps(Ty type) => type.IsKept && !HoldsFacts(type);
 
     /// <summary>A local in scope: where its scope ends, how many loops stand around its declaration, and whether a loop needs it in any case.</summary>
     /// <param name="Loop">Start of the <c>for</c> whose end this is, or -1.</param>
@@ -188,7 +199,8 @@ public sealed partial class Checker {
                 if (!l.Always && !reads.Exists(Reads)) {
                     continue;
                 }
-                var member = l.Loop < 0 ? l.Name : l.Name + "_end";
+                // The name says whether the end counts: an edit from `0..=n` to `0..n` would else find a counter that stands at its end.
+                var member = l.Loop < 0 ? l.Name : l.Name + (loops.Exists(o => o.Span.Start == l.Loop && o.Token(TokenKind.Inclusive) is not null) ? "_last" : "_end");
                 while (!members.Add(member)) member += "_";
                 kept.Add(new(l.Name, member, l.At, l.Loop, l.Type()));
             }

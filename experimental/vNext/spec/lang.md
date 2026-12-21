@@ -344,10 +344,11 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
 - A struct says facts of its own members in a `where` after its `}`, as in
   `struct Span { low: i32 = 0 high: i32 = 0 } where low <= high`. They hold in
   every value of it: proved where one is made and at each write to a member
-  that they name, known wherever such a member is read (`R021`). The start
-  values have to satisfy them. To change two members, write the struct whole:
-  `s = Span(low = a, high = b)`. Such a struct cannot stand in `state` or an
-  `input` yet.
+  that they name, or to one lane of it, known wherever such a member is read
+  (`R021`). The start values have to satisfy them, also in `stack`, where a
+  member without one begins with zero. To change two members, write the struct
+  whole: `s = Span(low = a, high = b)`. Such a struct cannot stand in `state`,
+  an `input` or a script's parameter yet, nor be kept over a `wait` (`A013`).
 - Facts belong to the signature: other modules see them. A function that is
   called from outside, by a question or by foreign code, cannot have them.
 - `where T in ...` limits a type and comes first, in a `where` of its own.
@@ -725,10 +726,15 @@ read as `map[y][x]`. See [a map](author.md#a-map).
   may be text of exactly its length. A single value fills an array, as in
   `stock: [u8; 3] = 5`. The name of a constant table of the
   same shape starts the field with its elements. See [enum defaults](#10-exports-enums-and-flag-sets).
-- Assignment copies like-typed arrays, fixed-length views and structs
+- Assignment copies like-typed arrays, populations with their names, fixed-length views and structs
   containing arrays, even through references. Embedded views prevent
   copying. Equality also excludes floating-point numbers, vectors,
   addresses and padding gaps.
+- `camps[i] = Camp()` gives a struct that holds arrays its start value where it
+  lies, without a copy beside it: members begin with their defaults, else
+  with zero, scripts in it stop, and names lead to nobody. Members can be given,
+  as in `Camp(gold = 9)`, and are worked out before anything is written.
+- One value fills an array, as in `camps = Camp()` or `grid = 0`.
 
 A parameter `w: &World` refers directly to a struct. A tick may pass a
 state struct by reference only if it contains an array or lies in one
@@ -754,8 +760,9 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 | `for sheep in flock` | each member |
 | `for (id, sheep) in &flock` | each with its name, to change it |
 
-- A name is of one member for good. When that member is removed, the name leads to nobody, also when another takes its
-  place. A name begins as nobody's, and it can be compared, stored and saved. `id.place` is below the
+- A name is of one member of one population for good, also where two instances of a module each have a `flock`. When that member is removed, the name leads to nobody, also when another takes its
+  place. A name begins as nobody's, which `leader = none` and `leader == none` say too, and it can be compared, stored and saved.
+  Only `add` and loops give names. `id.place` is below the
   size of the population, so that an array beside it needs no `else`: `beyond[id.place]`.
 - In a pass `if let sheep = shown(flock[n])` gives the member at place `n`, if one is there. What moves is drawn between two
   ticks only while it is the same member.
@@ -763,14 +770,19 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
   when it began and still do when their turn comes. What the body adds is not visited.
 - A loop costs what the living cost, and a look at one word for each 64 places. A loop that adds members notes their names first.
 - After a removal no reference to a member of that population is used any more (`E014`), since it can be the one that went.
-- An element has no arrays or views, and a population has at most 131,072 members. It cannot yet be a local, a parameter
-  or a part of a struct: pass `own: &State`.
-- Names mean something in their own world, in every module of it. A value that a world [asks with](#ports) goes with names
+- An element has no arrays or views, and a population has at most 131,072 members. It cannot yet be a local
+  or a part of a struct.
+- A function takes the population itself, by the name of its field: `fn nearest(of: flock) -> flock.Id?` to read, and
+  `fn cull(of: &flock)` to change it, called with `of = flock` and `of = &flock`. A member at hand stays at hand beside a
+  function that only reads. A block handed to a function neither adds to a population that the call passes nor removes from
+  it (`T036`): let it answer, as in `cull(of = &flock, goes = (s) { s.at > width })`.
+- Names mean something in their own world, in every module of it. Another module writes their type `Pond.fish.Id`. A value that a world [asks with](#ports) goes with names
   that are nobody's, and no answer or export of a world has one. *Next:* the name that the receiver gave comes back in the answer.
 - A place serves 4,294,967,295 members and then no more, so no name ever comes to mean another.
 
 An edit can rename the field with `from`, give more room and change the element. Less room is refused while a member
-lives beyond it.
+lives beyond it. In `migrate` a population holds the members that were carried over, and `add`, `remove` and `&flock[id]`
+work as in a tick: `for i in 0..8 { if let s = old.flock[i] { flock.add(s) } }` makes one of an array.
 
 ```puck
 state { flock: [Sheep; ..=200] leader: flock.Id }
@@ -1134,6 +1146,8 @@ lanes before comparing them.
   equality. An upper bound of `min(y, z)` implies both bounds.
 - A bound against a difference bounds the sum: `taken <= 4 - bag` gives
   `bag + taken <= 4`, also through `let space = 4 - bag` and `taken <= space`.
+- What lies under both sides of a `min` lies under it, what lies over both sides of a `max` over it, and `clamp(x, a, b)`
+  between `a` and `b`. So of `low = clamp(x, s.low, s.high)` and `high = clamp(y, low, s.high)` it is known that `low <= high`.
 - `a + b` is at least `a` plus the lower limit of `b`. For nonnegative
   `b`, the slice `v[a..a + b]` has length `b`.
 - Relations add up, over sums of any number of names: `a + b <= n` and `n <= m`

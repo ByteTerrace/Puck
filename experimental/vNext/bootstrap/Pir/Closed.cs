@@ -25,7 +25,7 @@ public static class Closed {
     static readonly ConditionalWeakTable<Function, Dictionary<string, One>> kept = [];
 
     /// <summary>Returns <paramref name="m"/> without open types. What remains of a function that had any is an empty one of its name.</summary>
-    public static Module Made(Module m) {
+    public static Module Made(Module m, Versions.Origin? origin = null) {
         if (m.Functions.All(f => f.Types == 0)) {
             return m;
         }
@@ -44,6 +44,7 @@ public static class Closed {
             foreach (var need in one.Needs) {
                 if (names.Add(need.Name)) waiting.Enqueue(need);
             }
+            if (types.Count != 0) origin?.Invoke(one.Function, f, types);
             return one.Function;
         }
         var own = m.Functions.Select(f => f.Types > 0 ? Versions.Hollow(f) : Rewrite.All(f.Body).Any(i => i is Call { Hands: true }) ? Close(f, f.Name, f.Name, []) : f).ToList();
@@ -71,9 +72,12 @@ public static class Closed {
                 Takes = f.Takes.OfType<Behaviour>().Select(b => (Opening)new Behaviour(Inside(b.Name), Types(b.Params), Types(b.Results))).ToArray(),
                 Effect = leaves.Any(l => l.Any(x => x.Type.IsFloat)) ? f.Effect | Effect.Floats : f.Effect,
                 // An open parameter becomes one for each leaf, and no leaf is an address: what lies behind the others moves along.
-                Holds = f.Holds.Count == 0 ? f.Holds : f.Params.SelectMany((p, i) => p.Type.IsOpen ? leaves[p.Type.At].Select(_ => 0) : [i < f.Holds.Count ? f.Holds[i] : 0]).ToArray(),
+                Holds = f.Holds.Count + f.Behind.Count == 0 ? f.Holds : f.Params.SelectMany((p, i) => p.Type.IsOpen ? leaves[p.Type.At].Select(_ => 0) : [Behind(i)]).ToArray(),
+                Behind = [],
             }, needs);
         }
+
+        int Behind(int i) => f.Behind.Count > 0 && f.Behind[i] is { } shape ? shape.Closed(types).Measure.Size : f.Holds.Count > 0 ? f.Holds[i] : 0;
 
         /// <summary>The name in this version of something that the function as written holds: a behaviour that it takes, or a block.</summary>
         string Inside(string called) => root + called[written.Length..];

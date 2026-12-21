@@ -151,13 +151,16 @@ static class WitnessLaws {
     static void Ask(Tally tally, Func<string, ModuleSymbol?> modules, ModuleSymbol module, FunctionSymbol f, int runs, int most, int seed, string which, Func<string> text) {
         // The last parameter of an example, an `every` or a `usual` is the address of its report.
         var made = new[] { FunctionSymbol.Example, FunctionSymbol.Every, FunctionSymbol.Usual }.Any(k => f.Name.LastIndexOf(FunctionSymbol.Made, StringComparison.Ordinal) is >= 0 and var last && f.Name.AsSpan(last).StartsWith(k));
-        var takes = made ? f.Parameters.SkipLast(1).ToList() : f.Parameters;
-        if (takes.FirstOrDefault(p => !Drawable(p.Type)) is { } odd) {
-            tally.Leave(module, f, $"an argument of type `{odd.Type}`");
+        var rng = new Random(seed);
+        // Each type is as good as another for one that the function leaves open: with a room of its own it moves all that lies behind it.
+        var with = f.Any is null ? null : Stand[rng.Next(Stand.Length)];
+        List<Ty> takes = [.. (made ? f.Parameters.SkipLast(1) : f.Parameters).Select(p => with is null ? p.Type : p.Type.Closed(with))];
+        if (takes.FirstOrDefault(t => !Drawable(t)) is { } odd) {
+            tally.Leave(module, f, $"an argument of type `{odd}`");
             return;
         }
+        var facts = with is null ? f.Facts : Ty.Closed(f.Facts, [.. f.Parameters.Select(p => p.Type)], f.Result, with);
         var written = Written(f);
-        var rng = new Random(seed);
         var witness = new RangeWitness(modules);
         for (var run = 0; run < (takes.Count == 0 ? 1 : runs); run++) {
             witness.Clear();
@@ -165,15 +168,15 @@ static class WitnessLaws {
             var args = new List<BigInteger[]>();
             try {
                 var drawer = new Drawer(rng, written, witness) { Stance = run < 2 ? run : rng.Next(4) + 2 };
-                BigInteger[][][] all = [.. takes.Select(p => drawer.Leaves(p.Type).ToArray())];
+                BigInteger[][][] all = [.. takes.Select(t => drawer.Leaves(t).ToArray())];
                 // Only arguments that satisfy the function's facts can be handed to it.
-                for (var tries = 0; tries < 200 && !f.Facts.All(x => x.OfResult || x.Names.Aggregate(x.Plus, (sum, name) => sum + name.Times * all[name.Of][name.Leaf][Math.Max(0, name.Lane)]) <= 0); tries++) {
+                for (var tries = 0; tries < 200 && !facts.All(x => x.OfResult || x.Names.Aggregate(x.Plus, (sum, name) => sum + name.Times * all[name.Of][name.Leaf][Math.Max(0, name.Lane)]) <= 0); tries++) {
                     if (tries == 199) throw new RangeWitness.Stopped("no arguments satisfy its facts");
-                    all = [.. takes.Select(p => new Drawer(rng, written, witness) { Stance = rng.Next(4) + 2 }.Leaves(p.Type).ToArray())];
+                    all = [.. takes.Select(t => new Drawer(rng, written, witness) { Stance = rng.Next(4) + 2 }.Leaves(t).ToArray())];
                 }
                 args.AddRange(all.SelectMany(a => a));
                 if (made) all = [.. all, [[witness.Place(new byte[ExampleReport.Size])]]];
-                witness.Call(module, f, all);
+                witness.Call(module, f, all, with);
             } catch (RangeWitness.Stopped) {
             } catch (RangeWitness.Uncovered e) {
                 tally.Leave(module, f, e.Message);
@@ -187,6 +190,13 @@ static class WitnessLaws {
         tally.Held += witness.Held;
         tally.Functions++;
     }
+
+    /// <summary>What stands for a type left open: a byte, and structs with room of their own before and behind.</summary>
+    static readonly Ty[] Stand = [
+        new Ty.Plain(PType.Of(Kind.U8)), Ty.U64,
+        new Ty.Record("Wide", [("a", Ty.U32), ("b", new Ty.Plain(PType.Of(Kind.U8)))]),
+        new Ty.Record("Far", [("a", new Ty.Plain(PType.Of(Kind.U8))), ("b", new Ty.Plain(PType.Vec(Kind.Fixed64, 3))), ("c", Ty.Bool)]),
+    ];
 
     /// <summary>Checks generated lines, leaves out each that the checker refuses, and asks every function that is left.</summary>
     static Tally Asked(string[] lines, int runs, int seed, string which) {
@@ -220,12 +230,27 @@ static class WitnessLaws {
         ("counting loops", Counting, 24),
         ("indices", Indices, 60),
         ("places", Places, 40),
+        ("places beside a type left open", OpenPlaces, 40),
         ("variants", Variants, 40),
         ("blocks", Blocks, 40),
         ("facts", Facts, 40),
         ("relations", Relations, 40),
         ("members", Members, 40),
     ];
+
+    /// <summary>As <see cref="Places"/>, with values of a type left open among the numbers, before them and behind them, which are written too.</summary>
+    static string[] OpenPlaces(Random rng) {
+        string Open(string line) {
+            var writes = line.Replace("(s: &Cells, ", "(s: &Cells(T), it: T, ", StringComparison.Ordinal);
+            for (var at = 0; (at = writes.IndexOf(" let r", at, StringComparison.Ordinal)) >= 0; at += 6) {
+                var write = rng.Next(5) switch { 0 => " s.mid[i % 3] = it", 1 => " s.mid[k % 3] = s.head", 2 => " s.head = s.mid[j % 3]", 3 => " s.pairs[i].x = it", _ => "" };
+                (writes, at) = (writes.Insert(at, write), at + write.Length);
+            }
+            return writes.Insert(writes.IndexOf(") {", StringComparison.Ordinal) + 1, " where T in any");
+        }
+        return ["module Places struct Pair { p: i32 in -9..=9 x: T q: i32 in -9..=9 } where T in any struct Cells { a: i32 in -9..=9 head: T row: [i32 in -9..=9; 6] mid: [T; 3] b: i32 in -9..=9 pairs: [Pair(T); 6] grid: [[i32 in -9..=9; 6]; 6] tail: T } where T in any",
+            .. Places(rng).Skip(1).Select(Open)];
+    }
 
     static Tally Standard(int seed, int runs, int most) {
         // The laws compile the node once for all of them, and std with it.
@@ -464,7 +489,8 @@ static class WitnessLaws {
             string Reads(string mark, string s) => $"let {mark}1 = {s}.high - {s}.low let {mark}2 = {s}.low - {s}.high let {mark}3 = {s}.top - {s}.high let {mark}4 = {s}.low + {s}.top - {s}.high let {mark}5 = length({s}.room) let {mark}6 = i64({mark}5) - i64({s}.used) ";
             string Held(string value) => type.Contains(" in ", StringComparison.Ordinal) ? $"clamp({value})" : value;
             string Value(string s) => Any(Of(s), "x", Held($"{Of(s)} + {rng.Next(-2, 3)}"), Held($"{Of(s)} + x"), Held($"{Of(s)} - {Of(s)}"), $"min({Of(s)}, {Of(s)})", $"max({Of(s)}, x)");
-            string Write(string s) => rng.Next(5) == 0 ? $"{s}.used = {Any("0", $"min({s}.used + 1, 9)", $"{s}.used / 2")} " : $"{Of(s)} = {Value(s)} ";
+            string Lane(string s) => $"{s}.{Any("x", "y")}";
+            string Write(string s) => type.StartsWith("fixed64x2", StringComparison.Ordinal) && rng.Next(3) == 0 ? $"{Lane(Of(s))} = {Lane(Any(Of(s), "x"))} " : rng.Next(5) == 0 ? $"{s}.used = {Any("0", $"min({s}.used + 1, 9)", $"{s}.used / 2")} " : $"{Of(s)} = {Value(s)} ";
             string Some(string s) => rng.Next(3) == 0 ? $"if {Each($"{Of(s)} {Any("<", "<=", "==")} {Any(Of(s), "x")}")} {{ {Write(s)}}} " : Write(s);
             // Moved as a whole, the members keep their distance, unless one of them stops at the end of the type.
             var parts = rng.Next(3) == 0 && !type.Contains(" in ", StringComparison.Ordinal) ? "low = v.low + x, high = v.high + x, top = v.top + x" : $"low = {Value("w")}, high = {Value("v")}, top = {Value("v")}";
@@ -483,7 +509,7 @@ static class WitnessLaws {
     public static void Planted() {
         const int seed = 1, rounds = 6;
         foreach (var (plant, name) in new[] {
-            (Plants.InSteps, "wide integers"), (Plants.GuardShort, "guards and loops"), (Plants.RoundedDown, "formulas"), (Plants.CoefficientShort, "ranged formulas"), (Plants.TurnShort, "counting loops"), (Plants.WriteShort, "places"), (Plants.HoleNamed, "variants"),
+            (Plants.InSteps, "wide integers"), (Plants.GuardShort, "guards and loops"), (Plants.RoundedDown, "formulas"), (Plants.CoefficientShort, "ranged formulas"), (Plants.TurnShort, "counting loops"), (Plants.WriteShort, "places"), (Plants.WriteShort, "places beside a type left open"), (Plants.HoleNamed, "variants"),
             (Plants.FactShort, "facts"), (Plants.RelationShort, "relations"), (Plants.BreakUnseen, "relations"), (Plants.SelfUnseen, "relations"), (Plants.MemberShort, "members"), (Plants.SumUnstopped, "members"), (Plants.LastKept, "blocks"), (Plants.BlockUnseen, "blocks"),
         }) {
             Plants.Now = plant;

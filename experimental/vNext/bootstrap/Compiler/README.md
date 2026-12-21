@@ -42,8 +42,16 @@ assignment does not count. Use `--deeper` for more of the chain.
   selects the current occupant of a place. Use `Meadow.flock[3:1].at` to follow
   generation 1 of place 3, or `Grove.flock[id].at` if `id` is a saved `flock.Id`
   in that instance. A removed ID gives `none`, even after its place is taken again.
-- A function's declared `where` facts appear with their values at the call. A fact
-  proved at compile time can justify an operation without a test during play.
+- Ask about a script, its `running` flag or its time `left`, including on an array
+  element such as `Lifts.cars[1].ride.left`. The answer names the wait and its
+  deadline or shows the condition tested at that tick. A write after a wait
+  leads back to the tick when the script reached it.
+- A function's declared `where` facts appear with the member or lane values at
+  the call, including in functions with `where T in any`. An `else` can check
+  the relation during play. The answer shows the tests that ran.
+- Compute results live for a frame. Asking about a pass names its kernel
+  location and the local state fields it samples. Ask about those fields to
+  follow their writes at a tick.
 - Give `--against` a second dice value or a directory of edited sources. Comparison
   begins at the initial state and stops at the first tick when the selected values
   differ, even if they agree again later. Prefix a directory named in hex with `./`.
