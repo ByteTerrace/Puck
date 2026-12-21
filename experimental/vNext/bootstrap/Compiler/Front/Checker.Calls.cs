@@ -226,7 +226,7 @@ public sealed partial class Checker {
             // Where every number that it can be names a variant, it is one.
             if (!number.Range.IsEmpty && number.Range.High - number.Range.Low < e.Values.Count) {
                 var named = e.Values.Select(v => (BigInteger)v.Number).ToHashSet();
-                if (Enumerable.Range(0, (int)(number.Range.High - number.Range.Low) + 1).All(k => named.Contains(number.Range.Low + k))) {
+                if (Enumerable.Range(0, (int)(number.Range.High - number.Range.Low) + 1).All(k => named.Contains(number.Range.Low + k) || k > 0 && Plants.Has(Plants.HoleNamed))) {
                     asked = true;
                     number = In(number, e.Number);
                     return number is Literal l ? new Literal(e, l.Lanes) { Range = l.Range } : new Retyped(e, number) { Range = number.Range };

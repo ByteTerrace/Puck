@@ -248,6 +248,8 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
             }
             case Cast c:
                 return Converted(c);
+            case Build { Type: Ty.Maybe, Parts: [Retyped { Type: Ty.Enum } name, var there] }:
+                return [.. Eval(name.A), .. Eval(there)];  // Whether the number names a variant is what the second part says.
             case Build { Type: Ty.Record or Ty.View or Ty.Maybe or Ty.Enum } b:
                 return [.. b.Parts.SelectMany(Eval)];
             case Build b:
@@ -270,6 +272,11 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
             }
             case Sequence q:
                 return Led(q, () => Eval(q.Then));
+            case Retyped { Type: Ty.Enum { Set: false } of } r: {
+                var number = Eval(r.A);
+                Claim(of.Values.Any(v => v.Number == number[0][0]), () => $"{Name(r.A)} is {number[0][0]}, which names no variant of `{of}`, and the checker says that it always does");
+                return number;
+            }
             case Retyped r:
                 return Eval(r.A);
             case HeldPlace h:
