@@ -122,7 +122,7 @@ public static class Runner {
             .. Quick,
             new("front/refused", FrontLaws.Refused),
             new("front/explained", ExplainLaws.Explained),
-            new("compiler/same", CompilerLaws.Same, CompilerLaws.Same, Within: 180),  // every source file and 1,500 drawn texts through both front ends: 25 s alone
+            new("compiler/same", CompilerLaws.Same, CompilerLaws.Same, Within: 180),  // the front end in Puck that puckc reads with, over every file of the tree and 1,500 texts drawn from them
             new("front/examples", ExampleLaws.Hold, Within: 180),  // spawns one process per example: 67 s alone on the Steam Deck
             // Excluded from the fast set: timing changes fail this test until the baseline is updated after the fast set passes.
             new("prices/board", PriceLaws.Board, Within: 600),  // estimates the timing baseline twice in parallel across all dispatch slots: exceeds 180 s alone
