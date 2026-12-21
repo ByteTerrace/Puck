@@ -5,7 +5,7 @@ namespace Puck.Compiler;
 
 // Behaviour handed to a function (spec/lang.md §4): a parameter of type `fn(a: T) -> R`, and the block that a call gives for it. The callee is
 // checked once and knows only the types. The block is checked where it stands, as the body of a loop that runs an unknown number of times,
-// and reads and writes the variables around it. `Pir.Behaviours` puts the two together after linking.
+// and reads and writes the variables around it. `Pir.Versions` puts the two together after linking.
 public sealed partial class Checker {
     /// <summary>The <c>loops</c> of the block that is being checked for a behaviour, outside any loop of its own; null elsewhere.</summary>
     int? handing;
@@ -30,6 +30,16 @@ public sealed partial class Checker {
             Touch(type, s.Span, f);
         }
         return made;
+    }
+
+    /// <summary>Forgets what <paramref name="block"/> may change, however often it runs.</summary>
+    void Changed(Syntax block) {
+        // The fault planted here forgets all but the variable that the block writes last.
+        var last = Plants.Has(Plants.LastKept) && Written(block).LastOrDefault() is { Tree: not null } to && Spot(to) is { Type.Pir.IsFloat: false } p ? (p, flow.Of(p)) : ((Place Of, Range Was)?)null;
+        Havoc(block);
+        if (last is var (of, was)) flow.Know(of, was);
+
+        static IEnumerable<Syntax> Written(Syntax s) => s.Nodes.SelectMany(Written).Concat(s.Kind == SyntaxKind.Assign && s.Nodes.Count > 0 ? [s.Nodes[0]] : []);
     }
 
     /// <summary>Refuses the type of a behaviour where no parameter stands.</summary>
@@ -60,6 +70,13 @@ public sealed partial class Checker {
     /// <summary>Checks the arguments of a call that gives behaviour: the values first, as they are worked out before the call.</summary>
     Seq<Expr>? Handing(Syntax s, IReadOnlyList<Ty> types) {
         var args = ArgumentsOf(s);
+        if (args.FirstOrDefault(a => IsOwnState(a.Value)) is { Node.Tree: not null } state) {
+            Bad("T036", state.Node.Span, new("A call cannot take both `&state` and a block") {
+                Note = "The block would read and write fields that the callee changes at the same time.",
+                Help = "Give the callee what it needs as values, and change the fields in the block.",
+            }, Stand(s.Span, ""));
+            return null;
+        }
         var values = new Expr[args.Count];
         foreach (var (a, i) in args.Select((a, i) => (a, i)).Where(x => types[x.i] is not Ty.Behaviour)) {
             values[i] = Fit(a.Value, types[i]);
@@ -109,7 +126,7 @@ public sealed partial class Checker {
         }
         var given = tokens.Select((t, i) => new Variable(s.TextOf(t), type.Takes[i].Type, VariableKind.Local, t.Span)).ToArray();
         var all = Accumulators(block);
-        Havoc(block);
+        Changed(block);
         if (writes) {
             flow.Wrote();
         }
@@ -134,7 +151,7 @@ public sealed partial class Checker {
         flow = flowBefore;
         (open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping, alone, statementStart, compound, reached, summing, bare, usual, handing, current.End) = outer;
         asItIs = kept;
-        Havoc(block);
+        Changed(block);
         Unfollowed(block, all);
         if (type.Gives != Ty.None && !ends && wrong == wrongs) {
             return Bad("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), new($"The block for `{name}` of `{callee}` can end without a value") {
