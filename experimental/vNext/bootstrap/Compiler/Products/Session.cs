@@ -456,7 +456,7 @@ public sealed class Session(Shelf? shelf = null) {
                 var made = Builder.Build(With(of, null), imports, stages, implemented, below, before, shelf) with { Symbol = of };
                 var calls = Doors.Calls(of, imports, below);
                 Changed(made, before);
-                made = made with { Source = source, Asked = of.Asked, Calls = calls, Answers = of.Answers, TextKey = key, BuildKey = Builder.Key(shelf?.Compiler ?? CompilerIdentity.Own, text, from.Concat(of.Asked).Concat(calls)) };
+                made = made with { Source = source, Asked = of.Asked, Calls = calls, Answers = of.Answers, TextKey = key, BuildKey = Builder.Key(shelf?.Compiler ?? CompilerIdentity.Own, text, from.Concat(of.Asked).Concat(calls).Concat(Relied.Keyed(shelf?.Compiler ?? CompilerIdentity.Own, made.Relied))) };
                 shelf?.Keep("module", key, () => Records.Of(made));
                 return made;
             } catch (Refusal r) {

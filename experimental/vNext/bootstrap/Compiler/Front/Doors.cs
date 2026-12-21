@@ -34,13 +34,13 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
 
     // If a body travels, its digest alone captures the dependency. Otherwise bind to the interface hash as well.
     // A declared interface has no body until a plan selects its implementing module.
-    static Digest Called(string module, string function, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct>? below) =>
+    internal static Digest Called(string module, string function, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct>? below) =>
         below?.GetValueOrDefault(module) is { } p ? p.Bodies.GetValueOrDefault(function) is var body && p.Travels ? body : Bodies.Hash($"{p.Interface.BindingHash} {body}")
             : imports.GetValueOrDefault(module)?.BindingHash ?? Digest.Zero;
 
     /// <summary>Returns body queries and current digests for all Puck-convention calls made by <paramref name="of"/>.</summary>
     public static (string Question, Digest Answer)[] Calls(ModuleSymbol of, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct> below) =>
-        [.. of.Externals.Where(e => e.Convention == Convention.Puck).Select(e => ($"{e.Library}.{e.Symbol}{Body}", Called(e.Library!, e.Symbol, imports, below)))];
+        [.. of.Externals.Where(e => e.Convention == Convention.Puck).Select(e => ($"{e.Library}.{e.Symbol}{Body}", Called(e.Library!, e.Symbol, imports, below))).Where(q => !Relied.Unkeyed.Contains(q.Item1))];
 
     void Ask(string module, string name) => asked.TryAdd((module, name), Answer(module, name, imports, modules, below));
 

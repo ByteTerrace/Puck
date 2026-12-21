@@ -42,6 +42,8 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     internal Func<ModuleSymbol>? LateSymbol { get; init; }
     /// <summary>Combined hash of the root function bodies used to build <see cref="Machine"/>.</summary>
     internal Digest MachineKey { get; init; }
+    /// <summary>What each function's code takes from others, by question and answer (<see cref="Compiler.Relied"/>).</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>> Relied { get; init; } = new Dictionary<string, IReadOnlyList<(string, Digest)>>();
     /// <summary>Entry functions emitted in image export order.</summary>
     internal IReadOnlyList<string> Roots { get; init; } = [];
     /// <summary>Compiled SPIR-V shader modules keyed by stage body digest.</summary>
@@ -145,6 +147,8 @@ public static class Builder {
 
     public static ModuleProduct Build(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyDictionary<string, ModuleProduct> below, ModuleProduct? before, Shelf? shelf = null, Seq<Seq<UInt128>>? given = null) {
         var pir = given is null && before?.Was(symbol) == true ? before.Pir! : stages.Run("lower", () => Lowering.Lower(symbol, given));
+        var relied = Compiler.Relied.Of(symbol, imports, below);
+        Compiler.Relied.Refuse(pir, symbol.Name, relied);
         var bodies = stages.Run("hash", () => Bodies.Of(pir, e => BodyOf(e, below)));
         var travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below));
         if (!travels && symbol.Functions.FirstOrDefault(f => f.Of is { Syntax.Exported: true }) is { } copied) {
@@ -203,7 +207,7 @@ public static class Builder {
             return new ModuleProduct(symbol.Name, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, passes,
                 symbol.Imports.ToArray()) {
                 Begin = symbol.Begin is null ? Block.None : (uint)exported.Count,
-                Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Roots = roots, Shaders = shaders, Bodies = bodies, Symbol = symbol,
+                Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Roots = roots, Shaders = shaders, Bodies = bodies, Symbol = symbol, Relied = relied,
                 Travels = travels, Implements = implemented?.Name,
                 Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
             };
