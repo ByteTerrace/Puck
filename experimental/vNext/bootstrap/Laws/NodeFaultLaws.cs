@@ -250,7 +250,7 @@ public static unsafe partial class NodeLaws {
     /// </summary>
     public static void StoppedWorld() {
         // Injected fault: a port keeps the last value of a world that has stopped.
-        var keeping = FaultPlayerWith("fault-keeping", ("scheduler.puck", "} else if not is_stopped(node = &node, source = Plans.text(p = &p, at = ports[i].source)) {", "} else {"));
+        var keeping = FaultPlayerWith("fault-keeping", ("scheduler.puck", "} else if not is_absent(node = &node, source = Plans.text(p = &p, at = ports[i].source)) {", "} else {"));
         var group = Group.Of(FaultGroup);
         using var store = new StoreDirectory();
         // Records a run and returns the first field that has another value than expected, or null.
@@ -304,5 +304,106 @@ public static unsafe partial class NodeLaws {
             Console.WriteLine($"node/stopped-world: injected fault noticed, a port that keeps the last value: {noticed!.Split('\n')[0]}");
         }
         Console.WriteLine($"node/stopped-world: `shop` reads nothing from `mill` after it stopped, and the recordings replay to the same saves");
+    }
+
+    /// <summary>
+    /// Checks that an edit of a stopped world, or of a world that it reads, lets it go on from its last completed tick at the same instants as the others, that all worlds were
+    /// saved at the stop, and that the recording replays across the edit. Checks how a node ends that has a window, and that others go on.
+    /// </summary>
+    public static void EditAfterStop() {
+        const ulong Edited = LastGoodTick + 60, End = LastGoodTick + 120;
+        const int Mill = 1, Active = 2, Stopped = 4;
+        static Source[] With(string path, string from, string to) => [.. FaultGroup.Select(s => s.Path == path ? new Source(s.Path, s.Text.Replace(from, to, StringComparison.Ordinal)) : s)];
+        foreach (var (what, sources) in new[] {
+            ("an edit of the stopped world", With("mill.puck", $"bound {LastGoodTick - 1}", "bound 100000")),
+            ("an edit of the world that it reads", With("door.puck", "people = wrap(people + 1)", "people = 7")),
+        }) {
+            var session = new Session();
+            using var store = new StoreDirectory();
+            Compiled Compose(Source[] from) {
+                var c = session.Compile(from, true);
+                Assert.True(c.Succeeded, $"{what}: the group is refused:\n{string.Join('\n', c.Diagnostics)}");
+                store.Put(c.Products);
+                foreach (var w in c.Worlds) session.Accept(w);
+                return c;
+            }
+            var (before, after) = (Compose(FaultGroup), Compose(sources));
+            string[] families = ["door", "mill", "shop"];
+            var changed = Array.FindIndex(families, f => before.Worlds.Single(w => w.World == f).Plan.Hash != after.Worlds.Single(w => w.World == f).Plan.Hash);
+            var of = families.Select(f => LocalPlayer.IdentityOf(f, "1")).ToArray();
+            new InstallRecord { Active = Digest.Of("the active stub"u8), Manifest = Release, Sequence = 1, Worlds = of.Select(x => new InstallRecord.World(x)).ToArray() }.Write(store.Path);
+            using var host = new NodeHost(Product, MappedModules.Headless.Value.Node.Products, store: store, hearsFaults: true);
+            ulong Tick(int world) => host.Number($"worlds[{world}]/tick");
+            var (saved, offered) = (Array.Empty<Checkpoint>(), false);
+            host.Between = () => {
+                if (Tick(0) >= End) host.Quit();
+                if (Tick(0) < Edited || offered) return;
+                offered = true;
+                Assert.Equal((LastGoodTick, (ulong)Stopped), (Tick(Mill), host.Number($"worlds[{Mill}]/state")), $"{what}: tick and state of `mill` before the edit");
+                saved = [.. InstallRecord.Of(store.Path).Worlds.OrderBy(w => w.Of.Family, StringComparer.Ordinal).Select(w => Checkpoint.Decode(store.Get(w.Newer)))];
+                Assert.True(Offer(host, changed, after.Worlds.Single(w => w.World == families[changed]).Plan.Hash, 0), $"{what}: the offer was refused");
+            };
+            host.Start(Boot([.. of.Select(x => new BootWorld(x, before.Worlds.Single(w => w.World == x.Family).Plan.Hash, default))]) with { Record = true });
+            Assert.Equal(0u, host.Finish(), $"{what}: exit code of the node:\n{string.Join('\n', host.Log)}");
+            Assert.True(saved.Select(c => c.Tick).SequenceEqual([LastGoodTick + 1, LastGoodTick, LastGoodTick + 1]), $"{what}: all worlds must be saved at the instant of the stop, and are at ticks {string.Join(", ", saved.Select(c => c.Tick))}");
+
+            Digest Tape(string world) => Digest.Parse(host.Log.Single(l => l.StartsWith($"world {world} ", StringComparison.Ordinal) && l.Contains(": recorded ", StringComparison.Ordinal)).Split(' ')[7].TrimEnd(','), "LAW", "recording");
+            var (mill, shop) = (Recording.Decode(store.Get(Tape("mill"))), Recording.Decode(store.Get(Tape("shop"))));
+            Assert.True(!mill.Inputs.Any(i => i.Failed), $"{what}: the tick that was tried again must replace the one that failed:\n{string.Join('\n', host.Log)}");
+            // `shop` is bound to `mill`, then to no world, and then to `mill` again.
+            var routes = shop.Inputs.Where(i => i.Routes.Any(r => r.Port == 0)).ToArray();
+            Assert.True(routes.Length == 3 && routes[1].Tick == LastGoodTick + 2 && routes[1].Routes[0].World.IsZero, $"{what}: `shop` must lose its port at tick {LastGoodTick + 2}, and changes it at ticks {string.Join(", ", routes.Select(r => r.Tick))}");
+            var (back, last) = (routes[2].Tick, (ulong)shop.Inputs.Count);
+            // `shop` finds `mill` again at the instant after its first completed tick.
+            Assert.Equal(last - back + 2, (ulong)mill.Inputs.Count - LastGoodTick, $"{what}: ticks of `mill` since it went on, one at each instant of `shop`");
+            Assert.Equal((uint)(1 + back - routes[1].Tick), SavedField(store, new([.. before.Worlds], []), "shop", "Shop.empty"), $"{what}: ticks in which `shop` had nothing from `mill`");
+            // The question that waited is the first one that `mill` decides. From then on `shop` gets an answer in every other tick.
+            Assert.Equal(LastGoodTick + 1, mill.Inputs[(int)LastGoodTick].Questions.Single().Number, $"{what}: the question that `mill` decides first");
+            Assert.Equal((uint)((LastGoodTick / 2) + ((last - back) / 2) + 1), SavedField(store, new([.. before.Worlds], []), "shop", "Shop.sacks"), $"{what}: answers that `shop` got");
+
+            using var replay = new NodeHost(Product, MappedModules.Headless.Value.Node.Products, store: store, hearsFaults: true);
+            replay.Between = () => { if (replay.Number("worlds[0]/state") is not (1 or Active)) replay.Quit(); };
+            replay.Start(Boot(new BootWorld(of[Mill], before.Worlds.Single(w => w.World == "mill").Plan.Hash, Tape("mill")) {
+                Switches = changed == Mill ? new[] { new BootSwitch(LastGoodTick + 1, after.Worlds.Single(w => w.World == "mill").Plan.Hash) } : Seq<BootSwitch>.Empty,
+            }));
+            Assert.Equal(0u, replay.Finish(), $"{what}: exit code of the replay:\n{string.Join('\n', replay.Log)}");
+            var end = $"checkpoint {InstallRecord.Of(store.Path).Worlds.Single(w => w.Of.Family == "mill").Newer} after tick {mill.Inputs.Count}";
+            Assert.True(replay.Log.Any(l => l.EndsWith(end, StringComparison.Ordinal)), $"{what}: the replay of `mill` must reach `{end}`:\n{string.Join('\n', replay.Log.TakeLast(6))}");
+        }
+
+        // One world that stops after ten ticks: with a window, without one, and while an author edits it.
+        const string Alone = "module Alone\nstate { near: u32 = 0 }\ntick {\n  near = wrap(near + 1)\n  var done: u32 = 0\n  while done < near bound 10 { done = wrap(done + 1) }\n}\nworld alone {\n  rate 60\n  Alone()\n  budget { cpu 1 MiB, gpu 1 MiB }\n}\n";
+        foreach (var (what, window, author) in new[] { ("a player", true, false), ("a server", false, false), ("an author", true, true) }) {
+            using var store = new StoreDirectory();
+            var session = new Session();
+            WorldProduct Compose(string text) {
+                var c = session.Compile([new Source("alone.puck", text)], true);
+                Assert.True(c.Succeeded, string.Join('\n', c.Diagnostics));
+                store.Put(c.Products);
+                session.Accept(c.Worlds.Single());
+                return c.Worlds.Single();
+            }
+            var (first, mended) = (Compose(Alone), Compose(Alone.Replace("bound 10", "bound 1000", StringComparison.Ordinal)));
+            var of = LocalPlayer.IdentityOf("alone", "1");
+            void Edit(WorldProduct w) => File.WriteAllText(Path.Combine(store.Path, "edit"), $"alone {w.Plan.Hash}\n");
+            new InstallRecord { Active = Digest.Of("the active stub"u8), Manifest = Release, Sequence = 1, Worlds = new[] { new InstallRecord.World(of) } }.Write(store.Path);
+            Edit(first);
+            using var host = new NodeHost(Product, MappedModules.Headless.Value.Node.Products, store: store, hearsFaults: true);
+            var waited = 0;
+            host.Between = () => {
+                if (host.Number("worlds[0]/tick") >= 30) host.Quit();
+                if (host.Number("worlds[0]/state") != Stopped) return;
+                // Without an author nothing wakes the node, so all of its threads wait only once. The player's node ends without being asked to.
+                if (!author && !window) host.Quit();
+                if (author && ++waited == 20) Edit(mended);
+            };
+            if (window) host.Call(Entry, "watch", host.Block, 0, 1);
+            host.Start(Boot(new BootWorld(of, first.Plan.Hash, default)) with { Follow = author });
+            Assert.Equal(window && !author ? 4u : 0u, host.Finish(), $"{what}: exit code of the node:\n{string.Join('\n', host.Log)}");
+            Assert.Equal(window && !author, host.Log[^1].StartsWith("NOD32 the game ran into an error", StringComparison.Ordinal), $"{what}: the last line of the log tells the player, and is `{host.Log[^1]}`");
+            var tick = Checkpoint.Decode(store.Get(InstallRecord.Of(store.Path).Worlds.Single().Newer)).Tick;
+            Assert.True(author ? tick >= 30 : tick == 10, $"{what}: the world is saved after tick {tick}");
+        }
+        Console.WriteLine($"node/edit-after-stop: `mill` goes on after an edit of its own code and after one of `door`, at the instants of the others");
     }
 }

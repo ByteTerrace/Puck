@@ -51,9 +51,11 @@ public sealed unsafe class StubCode : IDisposable {
         return [c.Modules["Host"].Pir!, .. c.Modules.Values.Where(m => m.Name != "Host" && m.Name != "Stub" && m.Pir is not null).Select(m => m.Pir!)];
     }
 
-    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Saves.set_boot", "Pool.init", "Os.release", "Cpu.isa", "Cpu.hold_low"]);
+    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Saves.set_boot", "Pool.init", "Os.release", "Cpu.isa", "Cpu.hold_low", "Os.hear_faults"]);
     readonly Native code;
     readonly nint directory;
+    readonly bool hearsFaults;
+    static readonly List<Native> mapped = [];
     // Read-only HostTable constructed by the stub for the store directory.
     public nint Table { get; }
 
@@ -61,7 +63,9 @@ public sealed unsafe class StubCode : IDisposable {
     public uint Isa => (uint)Call("Cpu.isa");
 
     /// <param name="low">Whether to map the images for ISA 1 on any processor, as the launcher does with `--end low`.</param>
-    public StubCode(string store, ulong codePool, nint watcher, bool low = false) {
+    /// <param name="hearsFaults">Whether to install the stub's handler for exceptions. Nothing removes a handler, so the code of this stub stays mapped.</param>
+    public StubCode(string store, ulong codePool, nint watcher, bool low = false, bool hearsFaults = false) {
+        this.hearsFaults = hearsFaults;
         code = (watcher == 0 ? Plain : Watched).Value();
         if (low) Call("Cpu.hold_low");
         if (watcher != 0) *(nint*)code.Cell("Os.watcher") = watcher;
@@ -70,6 +74,7 @@ public sealed unsafe class StubCode : IDisposable {
         Assert.True(Table != 0, "stub failed to construct HostTable");
         HostTable.Check(new Digest(new ReadOnlySpan<byte>((void*)Table, 32)));
         Assert.True((Call("Pool.init", (long)codePool) & 1) == 1, "stub failed to initialize image pool");
+        if (hearsFaults) Call("Os.hear_faults");
     }
 
     public ulong Call(string function, params long[] args) => code.Puck(function, args);
@@ -84,7 +89,8 @@ public sealed unsafe class StubCode : IDisposable {
 
     public void Dispose() {
         Call("Os.release", Table);
-        code.Dispose();
+        if (hearsFaults) lock (mapped) mapped.Add(code);
+        else code.Dispose();
         Marshal.FreeHGlobal(directory);
     }
 }
@@ -156,12 +162,13 @@ public sealed unsafe class NodeHost : IDisposable {
 
     /// <param name="store">Existing store to reuse across runs (not disposed); creates a temporary store if null.</param>
     /// <param name="low">Whether to run the images for ISA 1 on any processor.</param>
+    /// <param name="hearsFaults">Whether a fault in the code of a world ends only its tick, as in the launcher.</param>
     /// <param name="disk">Optional watcher for disk steps and stdout. Receives the operation, path or output, and rename target.</param>
-    public NodeHost(WorldProduct product, IEnumerable<KeyValuePair<Digest, byte[]>> products, StoreDirectory? store = null, Func<string, string, string, uint>? disk = null, bool low = false) {
+    public NodeHost(WorldProduct product, IEnumerable<KeyValuePair<Digest, byte[]>> products, StoreDirectory? store = null, Func<string, string, string, uint>? disk = null, bool low = false, bool hearsFaults = false) {
         (Store, lent, this.disk) = (store ?? new(), store is not null, disk);
         plan = product.Plan;
         Store.Put(products);
-        stub = new StubCode(Store.Path, plan.Budget.Pools.Single(p => p.Name == "code").Bytes, disk is null ? 0 : Doors.Value.Body("step"), low);
+        stub = new StubCode(Store.Path, plan.Budget.Pools.Single(p => p.Name == "code").Bytes, disk is null ? 0 : Doors.Value.Body("step"), low, hearsFaults);
         var name = Store.Put(plan.Encode()).Bytes.ToArray();
         fixed (byte* n = name) {
             ulong handle = 0;
@@ -373,7 +380,7 @@ public sealed unsafe class NodeHost : IDisposable {
     static readonly Lazy<Dictionary<string, nint>> Given = new(() => new() {
         ["log"] = (nint)(delegate* unmanaged<nint, ulong, void>)&OnLog, ["now_ns"] = (nint)(delegate* unmanaged<ulong>)&OnNow,
         ["object"] = (nint)(delegate* unmanaged<nint, nint, nint>)&OnObject, ["saved"] = (nint)(delegate* unmanaged<nint, nint, nint, uint>)&OnSaved,
-        ["release"] = (nint)(delegate* unmanaged<nint, void>)&OnRelease, ["map"] = (nint)(delegate* unmanaged<nint, nint, uint>)&OnMap,
+        ["edit"] = (nint)(delegate* unmanaged<nint, nint, uint>)&OnEdit, ["release"] = (nint)(delegate* unmanaged<nint, void>)&OnRelease, ["map"] = (nint)(delegate* unmanaged<nint, nint, uint>)&OnMap,
         ["unmap"] = (nint)(delegate* unmanaged<ulong, void>)&OnUnmap,
         ["reserve"] = (nint)(delegate* unmanaged<uint, ulong, nint>)&OnReserve,
         ["commit"] = (nint)(delegate* unmanaged<nint, ulong, uint>)&OnCommit, ["decommit"] = (nint)(delegate* unmanaged<nint, ulong, void>)&OnDecommit,
@@ -435,6 +442,12 @@ public sealed unsafe class NodeHost : IDisposable {
 
     [UnmanagedCallersOnly] static uint OnSaved(nint digest, nint view, nint length) => Try(h => {
         var code = (uint)h.stub.Host("saved", digest, view, length);
+        if (code == 0) h.Viewed(*(nint*)view);
+        return code;
+    }, 4u);
+
+    [UnmanagedCallersOnly] static uint OnEdit(nint view, nint length) => Try(h => {
+        var code = (uint)h.stub.Host("edit", view, length);
         if (code == 0) h.Viewed(*(nint*)view);
         return code;
     }, 4u);

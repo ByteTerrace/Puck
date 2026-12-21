@@ -115,6 +115,9 @@ struct World {
   unsaved: u32     // 1 once the install record permanently rejects saves for this world.
   save_failed: u32  // 1 while the latest save failed and has already been logged.
   damaged: u32     // 1 once a fault overwrote the state and its copy, so that neither can be saved.
+  failure: [u8; fault_text]  // Why the world stopped.
+  absent: u32      // 1 from the failed tick until the next completed one. The other worlds find no such world meanwhile.
+  failure_length: u32  // Length of that text until the worker has logged it. The world ticks again only after that.
 }
 
 // Copy of one world in the saves pool.
@@ -139,11 +142,12 @@ state {
   bell: u32 = 0    // Wake counter for the tick thread.
   work: u32 = 0    // Wake counter for the worker thread.
   control: Control = .run
-  unshown: Refusals.Why = .none  // Fatal display error causing run to exit with code 4.
+  unshown: Refusals.Why = .none  // What the player is told when run ends with code 4: a display error or a stopped world.
   ended: u32 = 0   // Count of worker and platform threads that have exited or failed to start.
   saver: Saver = 0
   agreed: u32 = 0  // Non-zero once the resumed worlds are known to be of one instant; no world ticks before that.
   unmade: u32 = 0  // 1 while a world's part of the edit under way could not be prepared.
+  again: u32 = 0   // 1 once an edit left every plan as it is, so that only the stopped worlds have to try again.
   heard: u32 = 0   // What host.edit answered last, or 2 for a file that names no plan of a world. Each change is logged.
 }
 
@@ -192,6 +196,8 @@ struct Live {
 }
 
 const worlds_most: u32 = 4
+// Bytes for the text with which `host.attempt` describes a fault (`spec/abi.md` §5).
+const fault_text = 256
 const kept_most: u64 = 16777216      // 16 MiB recording cap: 19 B/tick idle, 47 B/tick with stick (>1.5 h at 60 Hz).
 // Startup retry window and poll interval (`spec/input.md` §4). Exceeds Microsoft Defender's 10 s cloud-check hold
 // (learn.microsoft.com: configure-cloud-block-timeout-period-microsoft-defender-antivirus).
@@ -882,8 +888,8 @@ fn hash_state(w: &World, g: &Generation, t: u64, out: &[u8; 16]) {
 // Returns true if w has a plan and a state, whether it ticks or not.
 fn has_state(w: &World) -> bool { return w.state == .active or w.state == .dormant or w.state == .stopped }
 
-// Returns true if w ticks no more: its recording is played, or a fault stopped it.
-fn has_ended(w: &World) -> bool { return w.state == .dormant or w.state == .stopped }
+// Returns true if w ticks no more, whatever the author changes: its recording is played, or its state is lost.
+fn has_ended(w: &World) -> bool { return w.state == .dormant or w.damaged != 0 }
 
 fn chain_first(w: &World, g: &Generation) {
   let h = stack(Sha256.Hash)
@@ -914,9 +920,9 @@ fn chain_next(w: &World, g: &Generation, t: u64, input: [u8]) {
 // Routes, samples, questions and answers between the worlds of this node (`spec/input.md` §5).
 
 // Returns the record that w exports as key with this layout digest, as w's last completed tick left it. Returns none
-// before w's first tick, after w has stopped, or without such an export.
+// before w's first tick, while w is absent, or without such an export.
 fn exported(w: &World, key: [u8], layout: [u8]) -> [u8]? {
-  if (w.state != .active and w.state != .dormant) or w.tick == 0 { return none }
+  if not has_state(w = &w) or w.absent != 0 or w.tick == 0 { return none }
   let g = &w.generations[w.current]
   let k = claim(&[Kit], kit(g = &g), 1)
   let i = Plans.exported(p = &k[0].plan, key = key, layout = layout) else { return none }
@@ -995,10 +1001,10 @@ fn put_count(line: &Texts.Writer, at: u64, count: u16) {
   if length(place) >= 2 { store(u16, place, count) }
 }
 
-// Returns true if the world that a port or an ask names has stopped.
-fn is_stopped(node: &State, source: [u8]) -> bool {
+// Returns true if the world that a port names has stopped and not completed a tick since.
+fn is_absent(node: &State, source: [u8]) -> bool {
   let i = world_of(node = &node, source = source) else { return false }
-  return node.worlds[i].state == .stopped
+  return node.worlds[i].absent != 0
 }
 
 // Appends a route for each port that state binds to another world than sender_of or decider_of returns. A port whose world
@@ -1012,7 +1018,7 @@ fn put_routes(line: &Texts.Writer, node: &State, p: &Plans.Plan, state: [u8]) {
     let id = stack([u8; 32])      // Zeros name no world.
     if let from = sender_of(node = &node, p = &p, port = &ports[i]) {
       id = node.worlds[from].id
-    } else if not is_stopped(node = &node, source = Plans.text(p = &p, at = ports[i].source)) {
+    } else if not is_absent(node = &node, source = Plans.text(p = &p, at = ports[i].source)) {
       continue
     }
     let rest = state[ports[i].offset..] else { return }
@@ -1079,7 +1085,7 @@ fn waiting(node: &State, w: &World, p: &Plans.Plan, state: [u8], t: u64, picks: 
       }
       taken = taken | (1 << first)
       let x = &node.worlds[first]
-      if x.state != .active and x.state != .dormant { continue }      // A stopped world asks nothing.
+      if not has_state(w = &x) or x.absent != 0 { continue }
       let theirs = &claim(&[Kit], kit_of(w = &x), 1)[0].plan
       let from = arena(g = &x.generations[x.current])
       let asks = theirs.asks
@@ -1282,8 +1288,9 @@ fn seal(node: &State, w: &World, g: &Generation, out: &[u8], t: u64, switched: b
 fn keep_lists(r: &Kept, t: u64, lists: [u8]) {
   let line = stack(Texts.Writer)
   line.to = claim(&[u8], world_memory(offset = r.memory), min(r.bytes, 4294967295))
-  line.used = r.length
-  let from = r.length
+  // A tick that failed and is tried again replaces its record.
+  let from = if r.ticks == t then r.last else r.length
+  line.used = from
   Inputs.begin(w = &line, t = t, plan = "")
   Texts.put(w = &line, text = lists)
   if line.full {
@@ -1367,9 +1374,6 @@ fn run_step(context: ptr) {
   Plans.advance(p = &p, t = s.tick)
 }
 
-// Bytes for the text with which `host.attempt` describes a fault.
-const fault_text = 256
-
 // Copies previous-tick state, applies input, runs tick schedule, hashes, and publishes presentation slot.
 // flags bit 0 marks whether the slot's before-tick half is valid. After a fault in the world's code, only the arena has
 // changed: writes what happened to fault, and returns the length of that text. Returns 0 after a completed tick. fails
@@ -1423,6 +1427,7 @@ fn compute(
   }
   mark(m = &w.marks[t & 63], w = &w, t = t)
   w.tick = t
+  w.absent = 0
   return 0
 }
 
@@ -1514,18 +1519,113 @@ fn published(host: Host, node: &State, w: &World, t: u64) {
 
 // Stops w after its last completed tick, whose state it has. why says what kept the next one from completing.
 fn stop_world(host: Host, node: &State, w: &World, why: [u8]) {
-  w.state = .stopped
   if w.candidate.state == .moved { w.candidate.state = .switched }
+  let text = why[0..min(length(why), fault_text)]
+  Views.clear(of = w.failure)
+  let to = w.failure[0..length(text)]
+  Views.copy(to = to, from = text)
+  w.state = .stopped
+  w.absent = 1
+  // Save all worlds at this instant, so that nothing of what they did for each other is lost if the player ends now.
+  for i in 0..worlds_most { node.worlds[i].save_at = 0 }
+  let was = exchange(u32, address(w.failure_length), u32(length(text)))
   ring_worker(host = host, node = &node)
+}
+
+// Stores the input of the tick that failed, for `puckc why`, and logs why w stopped. Runs on the worker thread, because
+// a write to the disk would delay the ticks of the other worlds.
+fn report_stop(host: Host, node: &State, w: &World) {
   let line = stack(Texts.Writer)
-  line.to = stack([u8; 512])
+  line.to = stack([u8; 1024])
   Texts.put(w = &line, text = "stopped after tick ")
   Texts.put_number(w = &line, value = w.tick)
   Texts.put(w = &line, text = ", because the next one failed: ")
-  Texts.put(w = &line, text = why)
+  Texts.put(w = &line, text = w.failure[0..min(w.failure_length, fault_text)])
+  let input = claim(&[Live], live(w = &w, node = &node), 1)[0].input
+  let name = stack([u8; 32])
+  if length(input) != 0 and host.store(bytes = address(input), length = length(input), digest = address(name)) == 0 {
+    Texts.put(w = &line, text = "; its input is ")
+    Texts.put_hex(w = &line, bytes = name)
+  }
   log_world(host = host, w = &w, text = text_of(w = &line))
+  let was = exchange(u32, address(w.failure_length), 0)
+  ring_ticks(host = host, node = &node)
 }
 
+// Lets each stopped world try the tick again that failed, after an edit. The cause may lie in another world whose value
+// it read, so a world whose own plan is the same takes part too: once every world with a new plan has completed a tick
+// on it. now is a host timestamp (ns).
+fn try_again(node: &State, now: u64) {
+  for i in 0..worlds_most {
+    let w = &node.worlds[i]
+    if w.state != .stopped or w.damaged != 0 or w.candidate.state != .moved { continue }
+    pace_with(node = &node, w = &w, other = next_world(node = &node, moved = false), later = false, now = now)
+    w.state = .active
+  }
+  let changed = next_world(node = &node, moved = true)
+  let other = if changed == worlds_most then next_world(node = &node, moved = false) else changed
+  for i in 0..worlds_most {
+    let w = &node.worlds[i]
+    if w.state != .stopped or w.damaged != 0 { continue }
+    pace_with(node = &node, w = &w, other = other, later = changed != worlds_most, now = now)
+    w.state = .active
+  }
+}
+
+// Returns the index of the world whose next tick comes first. With moved, returns that of the world whose first tick on a
+// new plan comes last. Returns worlds_most if there is none.
+fn next_world(node: &State, moved: bool) -> u32 in 0..=worlds_most {
+  var found: u32 in 0..=worlds_most = worlds_most
+  var at: u64 = 0
+  for i in 0..worlds_most {
+    let w = &node.worlds[i]
+    if w.state != .active or (moved and w.candidate.state != .moved) { continue }
+    let next = due(w = &w, g = &w.generations[w.current])
+    if found != worlds_most and (if moved then next <= at else next >= at) { continue }
+    found = i
+    at = next
+  }
+  return found
+}
+
+// Makes the next tick of w due together with the next one of the world with index other, or, with later, one tick of w
+// after it. Without that world it is due now. Worlds of equal rates then tick at one instant, as they do from the start.
+fn pace_with(node: &State, w: &World, other: u32 in 0..=worlds_most, later: bool, now: u64) {
+  let g = &w.generations[w.current]
+  if other == worlds_most {
+    paced(w = &w, g = &g, at = now, t = w.tick)
+    return
+  }
+  // Count the ticks of w from the same moment as those of the other world, so that both times are rounded alike.
+  let x = &node.worlds[min(other, worlds_most - 1)]
+  let theirs = max(u64(x.generations[x.current].rate), 1)
+  let own = max(u64(g.rate), 1)
+  let passed: u64 = wrap(x.tick - x.since)
+  let ticks: u64 = wrap(if later then u128(passed) * own / theirs + 1 else (u128(passed) * own + theirs - 1) / theirs)
+  paced(w = &w, g = &g, at = wrap(x.began + ticks * 1000000000 / own), t = w.tick)
+  w.began = x.began
+  w.since = wrap(w.tick - ticks)
+}
+// Decides whether the node ends without being asked to, also after a world has stopped. Nothing else decides this.
+//
+// - A run of a fixed number of ticks ends once no world is left to take them.
+// - An author who runs the worlds (`puckc run`) edits them: the node waits for the edit of a stopped world, even if no
+//   other world ticks.
+// - A player cannot go on without the world in the window: the node saves every world and ends with a message.
+// - A server has no window: its other worlds go on.
+fn ends_by_itself(node: &State) -> bool {
+  if counted() != 0 { return not plays(node = &node) }
+  if follows() { return not plays(node = &node) and not waits_for_edit(node = &node) }
+  let shown = &node.worlds[0]
+  if shown.state != .stopped or shown.watched == 0 { return false }
+  node.unshown = .world_failed
+  return true
+}
+
+fn waits_for_edit(node: &State) -> bool {
+  for i in 0..worlds_most { if node.worlds[i].state == .stopped and node.worlds[i].damaged == 0 { return true } }
+  return false
+}
 // Restores every state of the node to that of its last completed tick after a fault in the code of w. Only the state of
 // w should have changed since. A change in another one means that the code of w wrote outside of its own state, which
 // the compiler had proved impossible.
@@ -1596,8 +1696,12 @@ fn answers_wait(node: &State) -> bool {
 
 // Switches all worlds of an edit, or none of them. The composer checked their ports and functions against each other, so
 // one world with the edit and one without it need not fit together.
-fn switch_together(host: Host, node: &State) {
-  if not edits(node = &node) { return }
+fn switch_together(host: Host, node: &State, now: u64) {
+  for i in 0..worlds_most { if node.worlds[i].failure_length != 0 { return } }
+  if not edits(node = &node) {
+    if exchange(u32, address(node.again), 0) != 0 { try_again(node = &node, now = now) }
+    return
+  }
   for i in 0..worlds_most {
     let w = &node.worlds[i]
     if w.candidate.state == .made or (edited(w = &w) and w.state == .active and wrap(w.tick + 1) < w.candidate.at) {
@@ -1627,6 +1731,7 @@ fn switch_together(host: Host, node: &State) {
     }
     refused(host = host, node = &node, w = &w)
   }
+  if bad == worlds_most { try_again(node = &node, now = now) }
 }
 
 // Switches w before the tick that its boot schedule names (`spec/release.md` §4).
@@ -1659,7 +1764,7 @@ fn carried(w: &World) -> bool {
   let line = stack(Texts.Writer)
   line.to = w.candidate.reason
   w.candidate.reason_length = 0
-  if w.state != .active {
+  if has_ended(w = &w) {
     Texts.put(w = &line, text = "the world is dormant and ticks no more")
     w.candidate.reason_length = u32(min(line.used, 256))
     return false
@@ -1725,9 +1830,11 @@ fn settle(w: &World, r: &Ring, g: &Generation, fresh: bool) {
 
 // Tick pacing (never observed by simulation ticks).
 
-// Returns the host timestamp (ns) when tick w.tick + 1 is due, anchored to w.began to avoid drift.
+// Returns the host timestamp (ns) when tick w.tick + 1 is due, anchored to w.began to avoid drift. The anchor of a world
+// that was stopped can lie before its first tick, so the difference wraps.
 fn due(w: &World, g: &Generation) -> u64 {
-  return wrap(w.began + (w.tick - w.since) * 1000000000 / max(u64(g.rate), 1))
+  let ticks: u64 = wrap(w.tick - w.since)
+  return wrap(w.began + ticks * 1000000000 / max(u64(g.rate), 1))
 }
 
 // Re-anchors pacing so tick t + 1 is due at host timestamp at (ns).
@@ -1776,7 +1883,7 @@ fn starts_together(host: Host, node: &State, now: u64) -> bool {
   if node.agreed == 0 { return true }
   let one_instant = saved_together(node = &node)
   if not one_instant {
-    log(host = host, text = "the saves of the worlds are not of one instant; all worlds tick now")
+    log(host = host, text = "the saves of the worlds are not of one instant, or a world had stopped; all worlds tick now")
   }
   var seconds = never      // Whole seconds that every world had played.
   for i in 0..worlds_most {
@@ -1825,7 +1932,7 @@ fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
   if starts_together(host = host, node = &node, now = now) { return never }
   let ticks = counted()
   for round in 0..8 {
-    switch_together(host = host, node = &node)
+    switch_together(host = host, node = &node, now = now)
     let next = next_instant(node = &node)
     if next == never or (ticks == 0 and next > now) { return next }
     // Abort the batch immediately on stop or quit even if additional ticks are due.
@@ -1921,9 +2028,10 @@ fn ring_ticks(host: Host, node: &State) {
 fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
   let w = &node.worlds[i]
   if w.state == .none { return }
+  if w.failure_length != 0 { report_stop(host = host, node = &node, w = &w) }
   let g = &w.generations[w.candidate.generation]
   // A world that has ended releases even a ready candidate of the boot schedule, because its tick will not come.
-  let never_due = has_ended(w = &w) and w.candidate.state == .ready and w.candidate.exact != 0
+  let never_due = (has_ended(w = &w) or w.state == .stopped) and w.candidate.state == .ready and w.candidate.exact != 0
   if w.candidate.state == .missed or never_due {
     refuse_prepare(host = host, w = &w, plan = g.plan, why = if w.candidate.state == .missed then .missed else .dormant)
     discard(host = host, node = &node, w = &w, g = &g)
@@ -2022,7 +2130,7 @@ fn consider(host: Host, node: &State, w: &World) -> bool {
     refuse_prepare(host = host, w = &w, plan = w.offer.plan, why = .missed)
     return true
   }
-  if has_ended(w = &w) {
+  if has_ended(w = &w) or (w.state == .stopped and w.scheduled != 0) {
     refuse_prepare(host = host, w = &w, plan = w.offer.plan, why = .dormant)
     if w.scheduled == 0 { node.unmade = 1 }
     return true
@@ -2446,7 +2554,7 @@ fn write_report(host: Host, w: &World, plan: [u8; 32], outcome: [u8]) {
 export fn offer(host: Host, node: &State, i: u32, plan: [u8; 32], from_release: [u8; 32], at: u64) -> bool {
   if i >= worlds_most { return false }
   let w = &node.worlds[i]
-  if w.state != .active or w.scheduled != 0 or w.offer.asked != w.offer.taken { return false }
+  if (w.state != .active and w.state != .stopped) or w.scheduled != 0 or w.offer.asked != w.offer.taken { return false }
   w.offer.plan = plan
   w.offer.release = from_release
   w.offer.at = at
@@ -2646,7 +2754,7 @@ fn plays(node: &State) -> bool {
 }
 
 /// Runs all worlds listed in `boot` until shutdown (`spec/abi.md` §1). Returns `0` on clean exit, `4` on fatal display
-/// failure, or `5` on host-table mismatch (ABI01) or startup failure.
+/// failure or after the world in the window stopped, or `5` on host-table mismatch (ABI01) or startup failure.
 export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   if not Bytes.equal(a = host, b = address(host_interface_hash), count = 32) { return 5 }  // ABI01: host log is unusable.
   Pools(address(pools)).boot = boot
@@ -2669,7 +2777,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
       break
     }
     var next = turn(host = host, node = &node, now = now, quit = quit)
-    if follows() and not plays(node = &node) {
+    if ends_by_itself(node = &node) {
       stop(host = host, node = &node)
       break
     }
@@ -2705,7 +2813,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   }
   store(ptr, quit + 8, null)
   if node.unshown == .none { return 0 }
-  // Log the fatal display refusal last so the launcher can show it without a console.
+  // Log what the player is told last so the launcher can show it without a console.
   let line = stack(Texts.Writer)
   line.to = stack([u8; 512])
   Refusals.explain(w = &line, why = node.unshown)
@@ -3020,14 +3128,20 @@ fn follow(host: Host, node: &State) {
     if live_world(node = &node, i = i) and node.worlds[i].offer.plan != plans[i] { new = true }
   }
   if not new { return }
+  var switches = false
   for i in 0..worlds_most {
     let w = &node.worlds[i]
     if not live_world(node = &node, i = i) { continue }
     w.offer.plan = plans[i]
     if w.generations[w.current].plan == plans[i] { continue }
+    switches = true
     w.offer.release = plans[i]
     w.offer.at = 0
     w.offer.asked = wrap(w.offer.asked + 1)
+  }
+  if not switches {
+    let was = exchange(u32, address(node.again), 1)
+    ring_ticks(host = host, node = &node)
   }
 }
 

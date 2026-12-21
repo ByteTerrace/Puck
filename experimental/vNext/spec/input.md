@@ -110,7 +110,7 @@ Never fall back to genesis.
 - Tick `t + 1` of a world is due `t / rate` seconds after its beginning. If the last tick of every resumed world
   comes before the next tick of every other one, their saves are of one instant: each world goes on as far apart from
   the others as it was, so two runs one after the other end as one long run does. Else the node logs that the saves are
-  not of one instant, and all worlds tick at once. This is also so once a plan has changed the rate of a world, since a
+  not of one instant, and all worlds tick at once. This is also so if a world had [stopped](plan.md#a-tick-that-fails), and once a plan has changed the rate of a world, since a
   checkpoint does not record when that was. A node that falls more than 250 ms behind delays all its worlds by the same
   time.
 - Resume replay at the next record, skipping past scheduled switches. For devices, the worlds whose boot plan
@@ -224,7 +224,8 @@ Each world has its own plan, so the two sides of a port can change only together
 checks the ports of all worlds that it composes against the exports they name, and
 [`puckc run`](../bootstrap/Compiler/README.md#playing-worlds) hands the plans over as one edit. The
 node [switches all of its worlds between two ticks, or none](plan.md#4-one-tick-in-order). Before
-that every decided answer arrives, and no new question is decided meanwhile.
+that every decided answer arrives, and no new question is decided meanwhile. A world that has stopped takes its answers when it goes on. If the
+edit changed the types of its question, that answer is lost.
 [Layout §7](layout.md#7-zeroing-and-what-migrations-derive) says what a port, ask and row carry over.
 
 ## 6. Prepare, switch and report

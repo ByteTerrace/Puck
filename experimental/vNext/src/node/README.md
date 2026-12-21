@@ -42,7 +42,10 @@ A world with a sealed input depends on no other world until its tick has run.
 | 3 dormant | the tick thread: its recording is played | its state stays |
 | 4 stopped | the tick thread: [a tick failed](../../spec/plan.md#a-tick-that-fails) | its state is that of its last completed tick |
 
-When a world is dormant or stopped the worker refuses pending switches and releases their memory. The last running plan and
+An edit lets a stopped world [go on](../../spec/plan.md#a-tick-that-fails). The worker logs the stop first (`failure_length`), and until then the
+tick thread takes no edit.
+
+When a world is dormant, or a replayed world stops, the worker refuses pending switches and releases their memory. The last running plan and
 its last published scene stay in place. See [switch reports](../../spec/input.md#6-prepare-switch-and-report).
 
 | `candidate.state` | Set by | Meaning |

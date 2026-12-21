@@ -305,6 +305,22 @@ the plan. The world then stops after its last completed tick. The other worlds o
   fault the node therefore checks and restores the arena of every world. It logs `NOD31` for each one that had changed. A write to memory
   outside of the arenas, or one without a fault, is not noticed.
 
+**Going on.** Every edit that the node takes lets the stopped worlds try the failed tick again, because the cause may lie in another world. A world
+whose plan changed tries at the next instant, migrated from its last completed tick. A world with the same plan tries once all worlds with a new plan
+have completed a tick on it. The other worlds find it again after its first completed tick. Without an edit a world tries again when the node starts anew.
+
+**What the node does meanwhile** is decided in one place, `ends_by_itself` in the [scheduler](../src/node/scheduler.puck):
+
+| Who runs the worlds | After a world has stopped |
+|---|---|
+| an author, with `puckc run` | the node waits for the next edit, even if no world ticks |
+| a player, if the world in the window has stopped | the node saves every world and ends with a [message](release.md#what-the-player-is-told-and-the-log) (`NOD32`) |
+| a server, or a player if another world has stopped | the other worlds go on |
+| a run of a fixed number of ticks | it goes on while any world ticks |
+
+At the instant of a stop the node [saves](release.md#installed-worlds-and-replays) every world. The worker thread then stores the sealed input of the
+failed tick with the saves, and logs its name with the cause.
+
 ## 5. Present fields
 Each field that a pass shows copies `length` bytes from arena offset `from` to present offset `to`. Both ranges must fit (`PLN08`).
 
