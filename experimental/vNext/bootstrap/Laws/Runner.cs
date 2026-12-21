@@ -42,13 +42,13 @@ public static class Runner {
         new("why/rebound", WhyLaws.Rebound),
         new("why/waiting", WhyLaws.Waiting),
         new("front/one-lane", OneLaneLaws.Check),
-        new("compiler/cycles", CycleLaws.Check, CycleLaws.Check),  // 400 drawn call graphs and one of 20,000 functions, in Puck and in C#
+        new("compiler/cycles", CycleLaws.Check, CycleLaws.Check, Alone: true),  // 400 drawn call graphs and one of 20,000 functions, in Puck and in C#; alone, since it says how long each takes
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),
         new("front/formulas-wide", FormulaLaws.Wide, seed => FormulaLaws.Check(seed, 10, 192), Within: 180),
         new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
         new("front/wide-plants", WideLaws.Planted),
-        new("front/long-integers", LongLaws.Hold),
-        new("std/big-integers", BigLaws.Check, BigLaws.Check),  // BigIntegers against BigInteger, natively
+        new("front/long-integers", LongLaws.Hold, Within: 180),  // 55 s of 60 on the Deck beside nothing else
+        new("std/big-integers", BigLaws.Check, BigLaws.Check, Alone: true),  // BigIntegers against BigInteger, natively; alone, since it says how long each takes
         new("node/long-integers", LongLaws.Loads, LongLaws.Loads),
         new("front/lets-plants", LetsLaws.Planted, LetsLaws.Planted, Within: 180),
         new("front/lets-chains", LetsLaws.Chained),
