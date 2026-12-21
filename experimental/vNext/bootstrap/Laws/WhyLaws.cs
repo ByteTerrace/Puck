@@ -370,6 +370,40 @@ public static class WhyLaws {
         Assert.True(!answer.Contains("proved at compile time", StringComparison.Ordinal), answer);
     }
 
+    public static void Closed() {
+        var cards = World("""
+            module Market
+            struct Card { suit: u32 rank: u32 }
+            state { paid: u32 = 0 offer: Card = Card(suit = 0, rank = 0) }
+            fn trade(it: T, purse: u32, price: u32, take: fn(item: T) -> bool) -> u32 where T in any where price <= purse {
+              if take(item = it) { return purse - price }
+              return purse
+            }
+            tick {
+              offer = Card(suit = 2, rank = 9)
+              paid = trade(it = offer, purse = 17, price = 6, take = (item) { item.rank > 4 })
+            }
+            world shop { rate 30 Market() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        Includes(Ask(cards, "Market.paid", 1), "Market.paid = 11", "trade returned 11", "where price <= purse", "purse = 17", "price = 6");
+
+        var nested = World("""
+            module Market
+            struct Card { suit: u32 rank: u32 }
+            struct Offer { card: T price: u32 } where T in any
+            state { paid: u32 = 0 offer: Card = Card(suit = 0, rank = 0) }
+            fn trade(it: Offer(T), purse: u32) -> u32 where T in any where it.price <= purse {
+              return purse - it.price
+            }
+            tick {
+              offer = Card(suit = 2, rank = 9)
+              paid = trade(it = Offer(card = offer, price = 6), purse = 17)
+            }
+            world shop { rate 30 Market() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        Includes(Ask(nested, "Market.paid", 1), "Market.paid = 11", "trade returned 11", "where it.price <= purse", "it.price = 6", "purse = 17");
+    }
+
     public static void Scalar() {
         var game = World("""
             module Door
