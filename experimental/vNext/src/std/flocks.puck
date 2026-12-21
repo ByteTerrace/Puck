@@ -68,8 +68,11 @@ fn lane(x: i64 in -(1 << 46)..=1 << 46, d: u128 in 1..) -> fixed64 in -1..=1 {
 
 // The unit direction of raw lanes no longer than 2^46: each lane `x 2^32 / D`, rounded once, where `D` is
 // `sqrt(S 2^32)` rounded once and `S` the lanes' sum of squares. Zero stays zero.
-fn divided(x: i64 in -(1 << 46)..=1 << 46, y: i64 in -(1 << 46)..=1 << 46, z: i64 in -(1 << 46)..=1 << 46)
-  -> fixed64x3 in -1..=1 {
+fn divided(
+  x: i64 in -(1 << 46)..=1 << 46,
+  y: i64 in -(1 << 46)..=1 << 46,
+  z: i64 in -(1 << 46)..=1 << 46,
+) -> fixed64x3 in -1..=1 {
   let ax = u128(abs(x))
   let ay = u128(abs(y))
   let az = u128(abs(z))
@@ -96,8 +99,8 @@ fn landed(x: i64 in -9223372036854775807.., up: u64 in 0..64, down: u64 in 0..64
   return if x < 0 then -k else k
 }
 
-/// Returns the unit direction of `v`, or zero for zero, as the old engine's Normalize gives it: the lanes are
-/// landed so the longest has its leading bit at 45, then divided by their length.
+/// Returns the unit direction of `v`, or zero for zero, as the old engine's Normalize gives it: the lanes are landed so
+/// the longest has its leading bit at 45, then divided by their length.
 export fn direction(v: fixed64x3) -> fixed64x3 in -1..=1 {
   let x = raw(v.x)
   let y = raw(v.y)
@@ -262,7 +265,12 @@ fn add(m: Mean, v: fixed64x3, weight: fixed64 in 0..=1) -> Mean {
 
 // Gallery model, not recorded: the old engine's flock (src/Puck.World.Server/WorldPopulation.Flock.cs:272) adds each
 // neighbor's offset, velocity and repulsion to a mean, offsets within its 20 m query and weights of one.
-usual(x: i64 in -1310720..=1310720, y: i64 in -1310720..=1310720, z: i64 in -1310720..=1310720, v: fixed64x3 in -20..=20) {
+usual(
+  x: i64 in -1310720..=1310720,
+  y: i64 in -1310720..=1310720,
+  z: i64 in -1310720..=1310720,
+  v: fixed64x3 in -20..=20,
+) {
   let m = Mean(x = i128(x) * 65536, y = i128(y) * 65536, z = i128(z) * 65536, weight = 65536)
   add(m = m, v = v, weight = 1)
 }
@@ -278,8 +286,11 @@ fn mean_lane(total: i128, weight: u64 in 1..) -> fixed64 {
 // The weighted mean, or zero without weight.
 fn mean(m: Mean) -> fixed64x3 {
   if m.weight == 0 { return (0, 0, 0) }
-  return (mean_lane(total = m.x, weight = m.weight), mean_lane(total = m.y, weight = m.weight),
-      mean_lane(total = m.z, weight = m.weight))
+  return (
+    mean_lane(total = m.x, weight = m.weight),
+    mean_lane(total = m.y, weight = m.weight),
+    mean_lane(total = m.z, weight = m.weight)
+  )
 }
 
 every(p: fixed64x3, q: fixed64x3, wp: fixed64 in 0..=1, wq: fixed64 in 0..=1) {
@@ -300,8 +311,8 @@ usual(x: i64 in -1310720..=1310720, y: i64 in -1310720..=1310720, z: i64 in -131
 
 // ---- steering
 
-/// Returns the length of `v` at most one, along its own direction. A longer `v` is shortened toward zero, lane by
-/// lane, so its length never passes one.
+/// Returns the length of `v` at most one, along its own direction. A longer `v` is shortened toward zero, lane by lane,
+/// so its length never passes one.
 export fn capped(v: fixed64x3) -> fixed64x3 {
   if sum(v * v) <= 1 { return v }
   let x = raw(v.x)
@@ -349,8 +360,8 @@ fn shortened(x: i64, root: i128 in 1..) -> fixed64 in -1..=1 {
   return from_raw(i64(clamp(i128(x) * 65536 / root, -65536, 65536)))
 }
 
-/// Blends a neighbors' `preference` with the way to a `goal` and the current `velocity`, in the plane of `plane`
-/// when it is not zero, and caps the length at one.
+/// Blends a neighbors' `preference` with the way to a `goal` and the current `velocity`, in the plane of `plane` when
+/// it is not zero, and caps the length at one.
 export fn blend(
   preference: fixed64x3,
   velocity: fixed64x3,
@@ -376,7 +387,14 @@ every(
   inertia: fixed64 in 0..=1,
 ) {
   let plane: fixed64x3 = if grounded then (0, 1, 0) else n
-  let b = blend(preference = preference, velocity = velocity, goal = goal, plane = plane, goal_weight = goal_weight, inertia = inertia)
+  let b = blend(
+    preference = preference,
+    velocity = velocity,
+    goal = goal,
+    plane = plane,
+    goal_weight = goal_weight,
+    inertia = inertia,
+  )
   // The speed is capped at one. On the ground the blend stays in it exactly, and on a tilted plane it leaves it no more
   // than its goal's and heading's directions do, weighted, and a few steps.
   sum(b * b) <= 1
@@ -388,9 +406,23 @@ every(
 }
 
 example {
-  let a = blend(preference = (1, 0, 1), velocity = (0, 0, 2), goal = (3, 0, 0), plane = (0, 1, 0), goal_weight = 0.5, inertia = 1)
+  let a = blend(
+    preference = (1, 0, 1),
+    velocity = (0, 0, 2),
+    goal = (3, 0, 0),
+    plane = (0, 1, 0),
+    goal_weight = 0.5,
+    inertia = 1,
+  )
   raw(a.x) == 39321 and a.y == 0 and raw(a.z) == 52428
-  let b = blend(preference = (0.1, 0.1, -0.1), velocity = (0, 0, 0), goal = (0, 0, 0), plane = (0, 0, 0), goal_weight = 1, inertia = 1)
+  let b = blend(
+    preference = (0.1, 0.1, -0.1),
+    velocity = (0, 0, 0),
+    goal = (0, 0, 0),
+    plane = (0, 0, 0),
+    goal_weight = 1,
+    inertia = 1,
+  )
   raw(b.x) == 6554 and raw(b.y) == 6554 and raw(b.z) == -6554
   // The part along the tilted plane's normal is a half step in x and y, rounded to even before it is taken away: rounded
   // after, x would be -23170.
@@ -411,8 +443,8 @@ usual(preference: fixed64x3 in -1..=1, velocity: fixed64x3 in -1..=1, goal: fixe
   blend(preference = preference, velocity = velocity, goal = goal, plane = (0, 1, 0), goal_weight = 1, inertia = 1)
 }
 
-/// Returns the steering of observer `own` among `neighbors`: each part, and their blend with the way to `goal` and
-/// the current `velocity`, in the plane of `plane` when it is not zero.
+/// Returns the steering of observer `own` among `neighbors`: each part, and their blend with the way to `goal` and the
+/// current `velocity`, in the plane of `plane` when it is not zero.
 export fn evaluate(
   own: u32,
   velocity: fixed64x3,
@@ -473,7 +505,13 @@ every(
 ) {
   let scene = stack([Neighbor; 4])
   let offset: fixed64x3 = if together then (0, 0, 0) else near
-  scene[0] = Neighbor(index = a.index % 8, offset = offset, velocity = a.velocity, cohesion = a.cohesion, alignment = a.alignment)
+  scene[0] = Neighbor(
+    index = a.index % 8,
+    offset = offset,
+    velocity = a.velocity,
+    cohesion = a.cohesion,
+    alignment = a.alignment,
+  )
   scene[1] = b
   scene[2] = c
   scene[3] = Neighbor(index = own, offset = c.offset, velocity = c.velocity, cohesion = 1, alignment = 1)
@@ -491,7 +529,14 @@ every(
   let t = evaluate(own = own, velocity = velocity, goal = goal, plane = plane, neighbors = turned, weights = weights)
   all(t.separation == s.separation) and all(t.alignment == s.alignment) and all(t.cohesion == s.cohesion)
   all(t.desired == s.desired)
-  let u = evaluate(own = own, velocity = velocity, goal = goal, plane = plane, neighbors = scene[0..3], weights = weights)
+  let u = evaluate(
+    own = own,
+    velocity = velocity,
+    goal = goal,
+    plane = plane,
+    neighbors = scene[0..3],
+    weights = weights,
+  )
   all(u.separation == s.separation) and all(u.alignment == s.alignment) and all(u.cohesion == s.cohesion)
   all(u.desired == s.desired)
 }
@@ -506,12 +551,26 @@ example {
   scene[2] = Neighbor(index = 3, offset = (-3, 0, 4), velocity = (0, 0, -1), cohesion = 0, alignment = 0.5)
   scene[3] = Neighbor(index = 0, offset = (5, 0, 5), velocity = (1, 0, 1), cohesion = 1, alignment = 1)
   let w = Weights(radius = 2, separation = 1, alignment = 0.5, cohesion = 1, goal = 1, inertia = 0.25)
-  let ground = evaluate(own = 0, velocity = (0, 0, 1), goal = (1, 0, 0), plane = (0, 1, 0), neighbors = scene, weights = w)
+  let ground = evaluate(
+    own = 0,
+    velocity = (0, 0, 1),
+    goal = (1, 0, 0),
+    plane = (0, 1, 0),
+    neighbors = scene,
+    weights = w,
+  )
   raw(ground.separation.x) == 10923 and ground.separation.y == 0 and ground.separation.z == 0
   raw(ground.alignment.x) == 58617 and ground.alignment.y == 0 and raw(ground.alignment.z) == 29309
   ground.cohesion.x == 1 and ground.cohesion.y == 0 and ground.cohesion.z == 0
   raw(ground.desired.x) == 64486 and ground.desired.y == 0 and raw(ground.desired.z) == 11684
-  let free = evaluate(own = 0, velocity = (0, 0, 1), goal = (1, 0, 0), plane = (0, 0, 0), neighbors = scene, weights = w)
+  let free = evaluate(
+    own = 0,
+    velocity = (0, 0, 1),
+    goal = (1, 0, 0),
+    plane = (0, 0, 0),
+    neighbors = scene,
+    weights = w,
+  )
   raw(free.desired.x) == 64486 and free.desired.y == 0 and raw(free.desired.z) == 11684
   trials(which = 0, cases = 400) == 0x180328D0136C49DD
   trials(which = 1, cases = 400) == 0xC905A737906F9C5C
@@ -534,7 +593,13 @@ usual crowd(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
     let rise: fixed64 = if grounded then 0 else off.y
     let velocity = capped(v = smalls(d = &d, bits = 17))
     let cohesion: fixed64 = if (i + 1) % 3 == 0 then 0 else 1
-    scene[i] = Neighbor(index = i + 1, offset = knots[i] + (off.x, rise, off.z), velocity = velocity, cohesion = cohesion, alignment = 1)
+    scene[i] = Neighbor(
+      index = i + 1,
+      offset = knots[i] + (off.x, rise, off.z),
+      velocity = velocity,
+      cohesion = cohesion,
+      alignment = 1,
+    )
   }
   let plane: fixed64x3 = if grounded then (0, 1, 0) else (0, 0, 0)
   let w = Weights(radius = 1, separation = 1, alignment = 1, cohesion = 1, goal = 1, inertia = 1)
@@ -559,8 +624,8 @@ usual huddle(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
 
 // The 16 knots of a 1 m grid on the ground nearest one of them.
 const knots: [fixed64x3; 16] = [
-  (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (1, 0, 1), (1, 0, -1), (-1, 0, 1), (-1, 0, -1),
-  (2, 0, 0), (-2, 0, 0), (0, 0, 2), (0, 0, -2), (2, 0, 1), (-2, 0, -1), (1, 0, 2), (-1, 0, -2),
+  (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (1, 0, 1), (1, 0, -1), (-1, 0, 1), (-1, 0, -1), (2, 0, 0), (-2, 0, 0),
+  (0, 0, 2), (0, 0, -2), (2, 0, 1), (-2, 0, -1), (1, 0, 2), (-1, 0, -2)
 ]
 
 // ---- a flock's step
@@ -604,8 +669,13 @@ fn agent(
     let other = agents[near.index] else { return false }
     let v = velocities[near.index] else { return false }
     let c = cohesion[near.index] else { return false }
-    neighbors[k] = Neighbor(index = near.index, offset = other.position - a.position, velocity = v, cohesion = c, alignment = 1)
-      else { return false }
+    neighbors[k] = Neighbor(
+      index = near.index,
+      offset = other.position - a.position,
+      velocity = v,
+      cohesion = c,
+      alignment = 1,
+    ) else { return false }
   }
   let own = velocities[i] else { return false }
   let sensed = neighbors[0..u64(work.written)] else { return false }
@@ -637,10 +707,25 @@ usual(i: u64 in 0..256, tick: u64 in 0..1024, grounded: bool) {
   cells[0] = Neighborhoods.stress_cells[0]
   let plane: fixed64x3 = if grounded then (0, 1, 0) else (0, 0, 0)
   let w = Weights(radius = 1, separation = 1, alignment = 1, cohesion = 1, goal = 1, inertia = 1)
-  agent(i = i, agents = agents, velocities = velocities, cohesion = cohesion, moved = stack([Neighborhoods.Point; 256]),
-      steered = stack([fixed64x3; 256]), tick = tick, plane = plane, goal = (0, 0, 1), weights = w, width = 20, budget = 32,
-      dt = 0.01666259765625, placed = placed, cells = cells, found = stack([Neighborhoods.Near; 16]),
-      neighbors = stack([Neighbor; 16]))
+  agent(
+    i = i,
+    agents = agents,
+    velocities = velocities,
+    cohesion = cohesion,
+    moved = stack([Neighborhoods.Point; 256]),
+    steered = stack([fixed64x3; 256]),
+    tick = tick,
+    plane = plane,
+    goal = (0, 0, 1),
+    weights = w,
+    width = 20,
+    budget = 32,
+    dt = 0.01666259765625,
+    placed = placed,
+    cells = cells,
+    found = stack([Neighborhoods.Near; 16]),
+    neighbors = stack([Neighbor; 16]),
+  )
 }
 
 // The velocities of `Neighborhoods.stress`, each lane up to half a metre a second.
@@ -752,12 +837,51 @@ fn stress(count: u32 in 1..=256, steps: u32 in 0..=16, together: bool, grounded:
   let dt: fixed64 = 1.0 / 60
   for t in 0..steps {
     let from_a = t % 2 == 0
-    let fine = if from_a then step(agents = a[0..count], velocities = va[0..count], cohesion = cohesion[0..count], moved = b, steered = vb, tick = u64(t),
-        plane = plane, goal = (0, 0, 1), weights = w, width = 20, budget = 32, dt = dt, placed = placed, cells = cells,
-        keys = keys, ids = ids, room = room, room_ids = room_ids, found = found, neighbors = neighbors)
-      else step(agents = b[0..count], velocities = vb[0..count], cohesion = cohesion[0..count], moved = a, steered = va, tick = u64(t), plane = plane,
-        goal = (0, 0, 1), weights = w, width = 20, budget = 32, dt = dt, placed = placed, cells = cells, keys = keys,
-        ids = ids, room = room, room_ids = room_ids, found = found, neighbors = neighbors)
+    let fine = if from_a
+        then step(
+          agents = a[0..count],
+          velocities = va[0..count],
+          cohesion = cohesion[0..count],
+          moved = b,
+          steered = vb,
+          tick = u64(t),
+          plane = plane,
+          goal = (0, 0, 1),
+          weights = w,
+          width = 20,
+          budget = 32,
+          dt = dt,
+          placed = placed,
+          cells = cells,
+          keys = keys,
+          ids = ids,
+          room = room,
+          room_ids = room_ids,
+          found = found,
+          neighbors = neighbors,
+        )
+        else step(
+          agents = b[0..count],
+          velocities = vb[0..count],
+          cohesion = cohesion[0..count],
+          moved = a,
+          steered = va,
+          tick = u64(t),
+          plane = plane,
+          goal = (0, 0, 1),
+          weights = w,
+          width = 20,
+          budget = 32,
+          dt = dt,
+          placed = placed,
+          cells = cells,
+          keys = keys,
+          ids = ids,
+          room = room,
+          room_ids = room_ids,
+          found = found,
+          neighbors = neighbors,
+        )
     if not fine { return 0 }
   }
   var h: u64 = 0xCBF29CE484222325
@@ -894,8 +1018,18 @@ fn trials(which: u64 in 0..=5, cases: u32 in 0..=4096) -> u64 {
         goal = goal_weight,
         inertia = inertia,
       )
-      let s = evaluate(own = own, velocity = velocity, goal = goal, plane = n, neighbors = neighbors[0..many], weights = w)
-      h = mixed(h = mixed(h = mixed(h = mixed(h = h, v = s.separation), v = s.alignment), v = s.cohesion), v = s.desired)
+      let s = evaluate(
+        own = own,
+        velocity = velocity,
+        goal = goal,
+        plane = n,
+        neighbors = neighbors[0..many],
+        weights = w,
+      )
+      h = mixed(
+        h = mixed(h = mixed(h = mixed(h = h, v = s.separation), v = s.alignment), v = s.cohesion),
+        v = s.desired,
+      )
     }
   }
   return h
