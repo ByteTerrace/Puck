@@ -214,6 +214,7 @@ public static class Listing {
         1 73 66 0 2 0 6|vpsllq|vy, my, i
         1 74 66 0 2 0 *|vpcmpeqb|ry, vy, my
         1 76 66 0 0 0 *|pcmpeqd|rx, mx
+        1 76 66 0 2 0 *|vpcmpeqd|ry, vy, my
         1 77 00 0 0 0 *|vzeroupper|
         1 7E 66 0 0 0 *|movd|m4, rx
         1 7E 66 0 1 0 *|vmovd|m4, rx
