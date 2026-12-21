@@ -169,15 +169,19 @@ usual(which: u32 in 0..3) {
 
 // Checks that a single differing bit returns `false` inside `0..n` and `true` at offset `n`.
 every(n: u32 in 0..=140) {
-  let a = stack([u8; 140])
+  let a = stack([u8; 141])
   let b = stack([u8; 141])
+  for i in 0..141 {
+    a[i] = u8(i)
+    b[i] = u8(i)
+  }
   equal(a = a[0..n], b = b[0..n])
   for i in 0..n + 1 bound 141 {
     for bit in 0..8 {
-      b[i] = 1 << bit
+      b[i] = a[i] ^ u8(1 << bit)
       equal(a = a[0..n], b = b[0..n]) == (i >= n)
     }
-    b[i] = 0
+    b[i] = a[i]
   }
 }
 
