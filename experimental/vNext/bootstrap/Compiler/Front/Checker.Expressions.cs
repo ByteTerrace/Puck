@@ -1506,7 +1506,13 @@ public sealed partial class Checker {
                     var (x, y) = (Said(l, a), Said(r, b));
                     asItIs[s] = x is null || y is null || x == y ? x ?? y : Ty.Unknown;
                 }
-                return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode, asItIs.ContainsKey(s), arith == Arith.Mul ? want : null);
+                var was = widening;
+                widening = spine.Contains(s.Span) ? s.Span : null;
+                try {
+                    return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode, asItIs.ContainsKey(s), arith == Arith.Mul ? want : null);
+                } finally {
+                    widening = was;
+                }
             }
             // Inside another operator or call a sum, a difference or a product has to fit, as everywhere without an `else`.
             if (failing is null || wrapping || lanesLater || mode != Mode.Proved || asItIs.ContainsKey(s) || whole != s) {
@@ -1545,6 +1551,10 @@ public sealed partial class Checker {
                 cmp = cmp switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => cmp };
             }
             // Compare optional values, including comparisons against `none`, directly.
+            if (where != Where.Shader) {
+                Spine(l);
+                Spine(r);
+            }
             var (a, b) = (KeptIn(l) ?? KeptIn(r)) is { } kept ? Unwrapped(() => (Bind(l, kept), Bind(r, kept))) : Unwrapped(() => Pair(AsItIs(l), AsItIs(r), null, null, where != Where.Shader));
             return Compared(cmp, a, b, l, r, s);
         }
@@ -1683,6 +1693,47 @@ public sealed partial class Checker {
         return s;
     }
 
+    /// <summary>The spans of a comparison's operands and of each sum, difference or product beneath them through parentheses: the
+    /// places where an integer may pass 128 bits, exact to <see cref="Formula.MostBits"/> as a formula that only the comparison reads.</summary>
+    readonly HashSet<Span> spine = [];
+    /// <summary>The sum, difference or product on a comparison's spine that is being bound, if one is.</summary>
+    Span? widening;
+
+    void Spine(Syntax s) {
+        if (s.Kind == SyntaxKind.Group && s.Nodes.Count == 1) {
+            Spine(s.Nodes[0]);
+        } else if (s.Kind == SyntaxKind.Binary && s.Nodes.Count >= 2 && s.Operator is { } op && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul
+            && !(s.Has("and") || s.Has("or")) && !Doubled(s)) {
+            spine.Add(s.Span);
+            Spine(s.Nodes[0]);
+            Spine(s.Nodes[^1]);
+        }
+    }
+
+    /// <summary>Whether an integer expression is exact past every 128-bit type: a formula of whole steps on a comparison's spine.</summary>
+    static bool PastWide(Expr e) => e.Exact is not null && e.Type.Pir is { IsInt: true } t && !e.Range.Within(Range.Of(t));
+
+    /// <summary>
+    /// An integer sum, difference or product on a comparison's spine that no 128-bit type holds, as a formula of whole steps to
+    /// <see cref="Formula.MostBits"/> bits. Only the comparison reads it (lowering compares formulas word by word); anywhere else
+    /// the operation is refused as before. Null where it may not widen.
+    /// </summary>
+    Expr? Widened(Arith op, Expr a, Expr b, Span all) {
+        if (widening != all || op is not (Arith.Add or Arith.Sub or Arith.Mul) || wrapping || where is Where.Shader or Where.Constant
+            || a.Type.Pir is not { IsInt: true, IsVector: false } || b.Type.Pir is not { IsInt: true, IsVector: false }) {
+            return null;
+        }
+        var plan = Formula.Binary(op, Formula.Of(a), Formula.Of(b));
+        if (plan.EndBits(new Step(1, 1)) > Formula.MostBits) {
+            return Bad("R001", all, new($"Cannot fit the exact range of this calculation in {Formula.MostBits} bits") {
+                Note = $"Inferred range is `{plan.Bounds.Low}..={plan.Bounds.High}`.",
+                Help = "Narrow the operands or split the comparison into smaller ones.",
+            }, Stand(all, "0"));
+        }
+        Outside(all, "arithmetic past 128 bits", Stand(all, $"wrap({Text(all)})"));
+        return new Operate(Ty.I128, op, Mode.Proved, a, b) { Exact = plan, Range = plan.Bounds };
+    }
+
     /// <summary>Tries 64 bits then 128, preferring the requested signedness at each width. Returns null if none fits.</summary>
     static Ty? Wider(bool signed, params ReadOnlySpan<Range> all) {
         var whole = all[0];
@@ -1706,6 +1757,22 @@ public sealed partial class Checker {
         }
         if (Lies(a) && cmp is (Cmp.Eq or Cmp.Ne)) {
             return Alike(cmp == Cmp.Eq, a, b, s);
+        }
+        if (a.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && b.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && where != Where.Shader
+            && (PastWide(a) || PastWide(b) || a.Type != b.Type && Meeting(a, b) is null)) {
+            // Past 128 bits, or of two types that no 128-bit type holds together: the two compare as formulas of whole steps.
+            var (p, q) = (Formula.Of(a), Formula.Of(b));
+            if (Formula.Width(p.Bounds) > Formula.MostBits || Formula.Width(q.Bounds) > Formula.MostBits) {
+                return Bad("R001", s.Span, new($"Cannot compare values whose combined range exceeds {Formula.MostBits} bits"), Stand(s.Span, "false"));
+            }
+            if (a is Literal && b is Literal) {
+                return CompareNumbers(p.Bounds.Low, q.Bounds.Low);
+            }
+            // Lowering compares formulas where one side has one: give two stored values theirs, around the value itself.
+            if (a.Exact is null && b.Exact is null) {
+                a = new Retyped(a.Type, a) { Range = a.Range, Exact = p };
+            }
+            return new Comparison(cmp, a, b);
         }
         if (a.Type is Ty.Plain { IsWhole: true } && b.Type is Ty.Plain { IsWhole: true } && a.Type != b.Type) {
             if (Meeting(a, b) is not { } both) {
@@ -1771,8 +1838,8 @@ public sealed partial class Checker {
                 if (y1.Op == Form.Read && x1.BetweenSteps(scale)) return NamePart(l.Span, a.Type, why, "R017");
             }
             var step = x1.With(y1);
-            if (Formula.Width(x1.At(step)) > 192 || Formula.Width(y1.At(step)) > 192)
-                return NamePart(a.Exact is null ? r.Span : l.Span, a.Type, "this comparison needs more than 192 bits");
+            if (Formula.Width(x1.At(step)) > Formula.MostBits || Formula.Width(y1.At(step)) > Formula.MostBits)
+                return NamePart(a.Exact is null ? r.Span : l.Span, a.Type, "this comparison");
             if (where == Where.Constant && a is Literal && b is Literal)
                 return CompareNumbers(x1.At(step).Low, y1.At(step).Low);
             if (a.Exact is not null || b.Exact is not null) return new Comparison(cmp, a, b);
@@ -1928,8 +1995,8 @@ public sealed partial class Checker {
             }
         }
         if (asItIs && a.Type is Ty.Plain { IsWhole: true } && b.Type is Ty.Plain { IsWhole: true }) {
-            if (Meeting(a, b) is not { } both) {
-                return TooWide(a, b, Range.Arith(op, a.Range, b.Range), all);
+            if (PastWide(a) || PastWide(b) || Meeting(a, b) is not { } both) {
+                return Widened(op, a, b, all) ?? TooWide(a, b, Range.Arith(op, a.Range, b.Range), all);
             }
             (a, b) = (In(a, both), In(b, both));
         }
@@ -2013,7 +2080,7 @@ public sealed partial class Checker {
         }
         if (asItIs && (flips || !exact.Within(full))) {
             if (Wider(t.IsSigned, a.Range, b.Range, flips ? exact.Join(Range.Exactly(-full.Low)) : exact) is not { } wide) {
-                return TooWide(a, b, exact, all);
+                return Widened(op, a, b, all) ?? TooWide(a, b, exact, all);
             }
             Outside(all, "arithmetic that requires a wider integer type", Stand(all, $"wrap({Text(all)})"));
             var (p, q) = (In(a, wide), In(b, wide));

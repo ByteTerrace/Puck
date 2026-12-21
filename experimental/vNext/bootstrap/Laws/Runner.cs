@@ -12,6 +12,8 @@ public static class Runner {
     static readonly Law[] Quick = [
         new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),
+        new("front/formulas-wide", FormulaLaws.Wide, seed => FormulaLaws.Check(seed, 10, 192), Within: 180),
+        new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
         new("front/ranges", RangeLaws.Promises, seed => RangeLaws.Check(seed, 40), Within: 180),
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),
         new("front/accepted", AcceptedLaws.Kept),
@@ -29,6 +31,7 @@ public static class Runner {
         new("x86/model", ModelLaws.Model),
         new("x86/products", ModelLaws.Products),
         new("x86/deposits", DepositLaws.Deposits, DepositLaws.Sample),
+        new("x86/carries", CarryLaws.Chains),
         new("x86/cores", CoreLaws.Rows),
         new("build/callee-edits", EditLaws.Callees, Within: 180),
         new("build/relied", ReliedLaws.Kept),

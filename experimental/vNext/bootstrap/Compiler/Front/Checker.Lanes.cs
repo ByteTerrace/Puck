@@ -314,7 +314,7 @@ public sealed partial class Checker {
 
     /// <summary>Rebuilds integer sums, differences and products of a single number at exact width, like <see cref="LaneOf"/> for a vector.</summary>
     Expr Exacted(Expr e, Syntax s) {
-        if (where == Where.Shader || e.Type.Pir is not { IsInt: true }) {
+        if (where == Where.Shader || e.Type.Pir is not { IsInt: true } || PastWide(e)) {
             return e;
         }
         switch (e) {
