@@ -247,7 +247,7 @@ public sealed class Diagnostics {
 public static class Nearest {
     /// <summary>Maps familiar type names to preferred suggestions when the candidate exists.</summary>
     static readonly Dictionary<string, string> Habits = new(StringComparer.Ordinal) {
-        ["int"] = "i32", ["uint"] = "u32", ["byte"] = "u8", ["float"] = "fixed64", ["fixed"] = "fixed64", ["f32"] = "float32", ["wide"] = "fixed64", ["narrow"] = "fixed32",
+        ["int"] = "i32", ["uint"] = "u32", ["byte"] = "u8", ["float"] = "fixed64", ["fixed"] = "fixed64", ["f32"] = "float32",
         ["vec2"] = "fixed64x2", ["vec3"] = "fixed64x3", ["vec4"] = "fixed64x4", ["f32x2"] = "float32x2", ["f32x3"] = "float32x3", ["f32x4"] = "float32x4",
     };
 

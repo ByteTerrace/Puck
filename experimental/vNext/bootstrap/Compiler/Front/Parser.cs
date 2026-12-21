@@ -1040,21 +1040,9 @@ public sealed class Parser {
                 if (Kind == TokenKind.Name && Word is ['x', _, ..] && tokens[at].Start == tokens[at - 1].End) {
                     Take();
                 }
-            } else if (Accept(TokenKind.Dot)) {
-                DeclaredName("the module's type", "Type");
+            } else {
+                if (Accept(TokenKind.Dot)) DeclaredName("the module's type", "Type");
                 Laned();
-            } else if (Laned()) {
-            } else if (Accept(TokenKind.Less)) {
-                do {
-                    if (Kind == TokenKind.Number) {
-                        var n = Mark();
-                        Take();
-                        Close(n, SyntaxKind.Number);
-                    } else {
-                        Type();
-                    }
-                } while (Accept(TokenKind.Comma));
-                Expect(TokenKind.Greater, ">");
             }
             Close(m, SyntaxKind.NamedType);
             if (!counter && Is("in")) {
@@ -1074,14 +1062,13 @@ public sealed class Parser {
     }
 
     /// <summary>Parses the number of lanes of a struct that has them, as in <c>Box(3)</c> or <c>Box(N)</c>, written right after its name.</summary>
-    bool Laned() {
+    void Laned() {
         if (Kind != TokenKind.OpenParen || tokens[at].Start != tokens[at - 1].End) {
-            return false;
+            return;
         }
         Take();
         Expression();
         Expect(TokenKind.CloseParen, ")");
-        return true;
     }
 
     // ---- statements
