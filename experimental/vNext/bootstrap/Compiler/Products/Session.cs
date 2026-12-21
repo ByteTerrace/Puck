@@ -397,6 +397,7 @@ public sealed class Session(Shelf? shelf = null) {
         versions[name] = Version;
         var key = Builder.Key(default, text, from);
         if (!unbuilt && built.TryGetValue(key, out var known) && Holds(known.Asked)) {
+            Changed(known, latest.GetValueOrDefault(name) ?? known);  // An edit that is taken back changes the module as well.
             return Standing(known);
         }
         if (!unbuilt && shelf?.Take("module", key) is { } kept && Records.Product(kept, Holds) is { } taken) {
@@ -481,7 +482,7 @@ public sealed class Session(Shelf? shelf = null) {
         bool Holds(IReadOnlyList<(string, Digest)> asked) => asked.All(q => Doors.Holds(q, imports, names, below));
 
         void Changed(ModuleProduct made, ModuleProduct? before) {
-            if (before is null || !made.Bytes.Keys.ToHashSet().SetEquals(before.Bytes.Keys)) {
+            if ((before is null || !made.Bytes.Keys.ToHashSet().SetEquals(before.Bytes.Keys)) && !rebuilt.Contains(name)) {
                 rebuilt.Add(name);
             }
         }

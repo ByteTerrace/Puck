@@ -106,11 +106,22 @@ public static class Files {
         if (!File.Exists(path)) Whole(path, bytes);
     }
 
+    /// <summary>How long <see cref="Whole"/> waits for another process to close the file it replaces.</summary>
+    static readonly TimeSpan Patience = TimeSpan.FromSeconds(1);
+
+    /// <summary>Writes a file beside <paramref name="path"/> and renames it there, so that a reader finds the old bytes or the new.</summary>
+    /// <remarks>Windows refuses to replace a file while another process has it open. A playing node opens `edit` 200 times a second, each time for well under a millisecond.</remarks>
     internal static void Whole(string path, byte[] bytes) {
         var part = $"{path}.{Environment.ProcessId}.part";  // Avoid collisions when multiple puckc processes write the same file.
         try {
             File.WriteAllBytes(part, bytes);
-            File.Move(part, path, true);
+            for (var start = Stopwatch.GetTimestamp(); ; Thread.Sleep(1)) {
+                try {
+                    File.Move(part, path, true);
+                    return;
+                } catch (Exception e) when (e is UnauthorizedAccessException or IOException && Stopwatch.GetElapsedTime(start) < Patience) {
+                }
+            }
         } catch (UnauthorizedAccessException e) {
             File.Delete(part);
             throw new IOException($"Cannot write `{path}` (another process may hold it): {e.Message}", e);
@@ -200,7 +211,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
             var count = Math.Max(sources.Count, Files.Given(paths).Count);
             log($"Watching source changes ({count} {(count == 1 ? "file" : "files")}, paths relative to {root})");
             new Thread(Warm) { IsBackground = true }.Start(sources.Values.ToList());
-            new Thread(TryBlocks) { IsBackground = true }.Start();
+            new Thread(() => TryBlocks(stop)) { IsBackground = true }.Start();
             // Mounted trees (notably WSL Windows drives) can drop change notifications; poll every 500 ms on Linux.
             while (!stop.IsCancellationRequested) {
                 var notified = changes.TryTake(out var seen, OperatingSystem.IsLinux() ? 500 : Timeout.Infinite, stop);
@@ -248,9 +259,13 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
     /// Tries the examples and <c>every</c> blocks of each published build beside the next save, which waits for none of them. A build that a
     /// later one replaces before its turn is passed over. Failures in a text that has changed since are not told: the next build tells those that stay.
     /// </summary>
-    void TryBlocks() {
-        while (true) {
-            tries.Wait();
+    void TryBlocks(CancellationToken stop) {
+        while (!stop.IsCancellationRequested) {
+            try {
+                tries.Wait(stop);
+            } catch (OperationCanceledException) {
+                return;
+            }
             var start = Stopwatch.GetTimestamp();
             if (Interlocked.Exchange(ref untried, null) is { } last && trials.Try(last.Of) is var wrong && Volatile.Read(ref edition) == last.Edition) {
                 foreach (var d in wrong) log(d.ToString());
