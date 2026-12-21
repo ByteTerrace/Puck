@@ -94,8 +94,11 @@ public sealed class Versions {
 
     /// <summary>Returns a function that stands for <paramref name="target"/> among given functions with more values: it hands back unchanged what is not the target's.</summary>
     string Beside(string target, Behaviour stands, Seq<PType> before, Seq<PType> carried, Seq<PType> beside, Seq<PType> shared) {
-        var name = $"{target}'beside.{string.Join('.', before.Prepend<object>(before.Count).Concat(beside))}";
+        // No dot: before one stands the module of a function.
+        var name = $"{target}'beside_{string.Join('_', before.Prepend<object>(before.Count).Concat(beside))}";
         return before.Count + beside.Count == 0 ? target : Once(name, null, () => {
+            // It stands where the target does.
+            var at = functions[target].Body.Body[0].Mark;
             var n = 0;
             Value[] Many(Seq<PType> types) => [.. types.Select(t => new Value($"v{n++}", t))];
             var (own, others, mine, read, seen) = (Many(stands.Params), Many(before), Many(carried), Many(beside), Many(shared));
@@ -103,7 +106,7 @@ public sealed class Versions {
             Seq<PType> results = [.. stands.Results, .. before, .. carried];
             Value[] parameters = [.. own, .. others, .. mine, .. read, .. seen];
             return new Function(name, new Binding?[parameters.Length], results, new Binding?[results.Count], functions[target].Effect, Stage.None, null, new Region(parameters, new Instr[] {
-                new Call([.. gives, .. last], target, [.. own, .. mine, .. seen]), new Return([.. gives, .. others, .. last]),
+                new Call([.. gives, .. last], target, [.. own, .. mine, .. seen]) { Mark = at }, new Return([.. gives, .. others, .. last]) { Mark = at },
             }), Seq<int>.Empty);
         });
     }
