@@ -230,6 +230,7 @@ public sealed partial class Checker {
         foreach (var p in f.Parameters) {
             Introduce(p);
         }
+        foreach (var fact in f.Facts.Where(x => !x.OfResult)) Learned(fact, OfParameters(f));
         f.Body = Statements(block, f.Result);
         if (f.Effect.HasFlag(Effect.Sim) || f.Body.Count > 0 && said.Count > 0) {
             Escapes.Check(f, (at, problem) => Error("E011", said.TryGetValue(at, out var span) ? span : block.Span, at switch {
@@ -643,6 +644,7 @@ public sealed partial class Checker {
                     return null;
                 }
                 turn = Flow.Either(turn, flow.Gains);
+                Stands();
                 flow.Dead = true;
                 return s.Kind == SyntaxKind.Break ? new Break() : new Continue();
             case SyntaxKind.Call: return CallStatement(s);
@@ -1420,6 +1422,7 @@ public sealed partial class Checker {
         following = following is null ? null : [.. following, .. all.Select(a => a.Of)];
         loops++;
         var statements = Statements(body, result);
+        Stands();
         loops--;
         if (changed is not null) {
             before.Changed?.UnionWith(changed);
@@ -1554,6 +1557,7 @@ public sealed partial class Checker {
             flow.Learn(new Term(stop, -block), -past, whole);
         }
         var all = Accumulators(body);
+        var relations = Relations(body);
         Havoc(body);
         var counter = new Variable(s.TextOf(n), first.Type, VariableKind.Local, n.Span);
         Introduce(counter);
@@ -1574,6 +1578,8 @@ public sealed partial class Checker {
             flow.Learn(new Term(counter, -block), block * (1 - extra), new Term(stop, -block));
         }
         var turns = BigInteger.Clamp(trips, 0, bound);
+        Still(body, result, relations);
+        relations.ForEach(r => before.Learn(r.A, r.More, r.B));
         var gained = Gains(body, result, all);
         Reach(flow, all, gained, BigInteger.Max(0, turns - 1));
         // An integer accumulator gaining at most 1 per iteration keeps its offset relative to the loop counter.
@@ -1601,7 +1607,9 @@ public sealed partial class Checker {
         }
         var nth = ++current.Loops;
         var all = Accumulators(body, s.Nodes[0]);
+        var relations = Relations(body, s.Nodes[0]);
         Havoc(body);
+        Still(body, result, relations, s.Nodes[0]);
         var bound = 0L;
         if (s.Nodes[1].Text == "unbounded") {
             const string why = "it can wait indefinitely in an unbounded loop";
@@ -1627,6 +1635,7 @@ public sealed partial class Checker {
         var statements = Loop(body, result, all, bound);
         flow = before;
         Havoc(body);  // Forget facts the loop body could have invalidated on a previous iteration.
+        relations.ForEach(r => flow.Learn(r.A, r.More, r.B));
         if (bound == 0) {
             Unfollowed(body, all);
         } else {
@@ -1650,35 +1659,6 @@ public sealed partial class Checker {
         return new Branch(over, past, Seq<Statement>.Empty);
     }
 
-    /// <summary>Returns the parameter or view length serving as the current function's symbolic return upper bound.</summary>
-    Expr EndOf(ResultEnd end) => ReadPlace(current.Parameters[end.Parameter] is var p && end.Length ? new Place(p, 1, 1, -1, Ty.U64) : Whole(p));
-
-    /// <summary>Returns whether a callee's symbolic return bound satisfies the current function's return bound.</summary>
-    bool Passes((int More, Expr End) known) => Proves(known.End, current.End!.Value.More - known.More, EndOf(current.End.Value));
-
-    /// <summary>Checks the symbolic upper bound after the constant lower bound. Short <c>clamp</c> needs proof that the range is nonempty.</summary>
-    Expr AtEnd(Expr value, Ty result, Syntax node) {
-        if (value.Type.IsUnknown || current.End is not { } end) return value;
-        var stop = EndOf(end);
-        if (Proves(value, end.More, stop)) return value;
-        var low = result.Domain.Low;
-        var room = Proves(Constant(new Ty.Plain(result.Pir!), low), end.More, stop);
-        if (room && ShortClamp(Ungroup(node))) {
-            var type = new Ty.Plain(result.Pir!);
-            var high = end.More == 0 ? stop : new Operate(type, Arith.Sub, Mode.Proved, stop, Constant(type, 1)) {
-                Range = new(low, stop.Range.High - 1),
-            };
-            return new Operate(type, Arith.Min, Mode.Proved, value, high) { Range = Range.Arith(Arith.Min, value.Range, high.Range) };
-        }
-        var name = current.Parameters[end.Parameter].Name;
-        var last = (end.Length ? $"length({name})" : name) + (end.More == 0 ? "" : " - 1");
-        return Bad("R015", node.Span, new($"Cannot prove that {Quoted(node.Text, "this result")} is in the range `{low}..={last}`") {
-                Note = $"The inferred range is {Said(value)}.{(room ? "" : $" The declared range `{low}..={last}` may be empty.")}",
-                Help = room ? "Use `clamp(...)` to clamp the result to the range, or guard the return with `if`." : "Ensure the range is nonempty, or make the result optional and return `none` for an empty range.",
-            },
-            room ? Stand(node.Span, $"clamp({node.Text})") : current.Result is Ty.Maybe ? Stand(node.Span, "none") : Stand(ResultNode(current.Syntax)!.Value.Span, $"{new Ty.Plain(result.Pir!)}"));
-    }
-
     Statement? Give(Syntax s, Ty result) {
         Expr? value = null;
         if (s.Nodes.Count > 0) {
@@ -1690,7 +1670,7 @@ public sealed partial class Checker {
                         : new Build(maybe, maybe.Leaves.Select(l => (Expr)new Literal(new Ty.Plain(l), Enumerable.Repeat(UInt128.Zero, l.Lanes).ToArray())).ToArray()));
                 }
                 var answer = node.Kind is SyntaxKind.Invoke or SyntaxKind.Instead || KeptIn(node) is not null ? Opened(BindPlace(node, maybe.Of)) : null;
-                if (answer is { Type: Ty.Maybe } && Same(answer.Type, maybe) && (current.End is null || ending.TryGetValue(answer, out var known) && Passes(known))) {
+                if (answer is { Type: Ty.Maybe } && Same(answer.Type, maybe) && Passes(answer, maybe.Of)) {
                     var passes = new Leave(answer);  // Propagates `none` directly from the callee.
                     said[passes] = node.Span;
                     return passes;

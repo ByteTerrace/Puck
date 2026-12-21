@@ -147,8 +147,11 @@ sealed partial class Flow {
         foreach (var k in sums.Keys.Where(k => k.Names.Keys.Any(Is)).ToList()) {
             sums.Remove(k);
         }
-        foreach (var k in facts.Keys.Where(k => Is(k.A) || Is(k.B)).ToList()) {
-            facts.Remove(k);
+        // What follows through the name outlives it: of `a <= v` and `v <= b` stays `a <= b`.
+        var gone = facts.Where(f => Is(f.Key.A) || Is(f.Key.B)).ToList();
+        foreach (var k in gone) facts.Remove(k.Key);
+        foreach (var under in gone.Where(f => f.Key.A.Root is not null && !Is(f.Key.A))) {
+            foreach (var over in gone.Where(f => f.Key.A == under.Key.B && f.Key.B.Root is not null && !Is(f.Key.B))) Learn(under.Key.A, under.Value + over.Value, over.Key.B);
         }
     }
 
@@ -160,6 +163,11 @@ sealed partial class Flow {
     /// An improvement in the last round implies a contradiction, so every query holds.
     /// </remarks>
     public bool Proves(Term a, BigInteger k, Term b) => Most(a, b) is var (known, most) && (!known || most >= k);
+
+    /// <summary>The names that relations are known of.</summary>
+    public IEnumerable<Term> Related => facts.Keys.SelectMany(f => new[] { f.A, f.B }).Where(t => t.Root is not null).Distinct();
+    /// <summary>The largest <c>k</c> for which <c>a + k &lt;= b</c> is known.</summary>
+    public BigInteger? Between(Term a, Term b) => Most(a, b) is (true, var most) ? most : null;
 
     /// <summary>Returns the proved range of <c>a - b</c> from difference constraints, or null for equal terms or a term absent from the graph.</summary>
     public Range? Apart(Term a, Term b) {

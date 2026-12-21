@@ -450,11 +450,11 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
         var frame = at = new Frame(module, f);
         try {
             for (var i = 0; i < args.Length; i++) frame.Now[f.Parameters[i]] = Given(f.Parameters[i].Type, args[i], () => $"`{f.Parameters[i].Name}` of `{f.Name}`");
+            void Hold(Fact fact) => Claim(fact.Names.Aggregate(fact.Plus, (sum, n) => sum + n.Times * (n.Of < 0 ? frame.Result : args[n.Of])[n.Leaf][0]) <= 0, () => $"`{fact.Said}` of `{f.Name}` does not hold");
+            foreach (var fact in f.Facts.Where(x => !x.OfResult)) Hold(fact);
             Run(f.Body);
-            if (f.End is { } end) {
-                var limit = end.Length ? args[end.Parameter][1][0] : args[end.Parameter][0][0];
-                var optional = f.Result is Ty.Maybe;
-                if (!optional || !frame.Result[^1][0].IsZero) Claim(frame.Result[0][0] + end.More <= limit, () => $"`{f.Name}` gives {frame.Result[0][0]}, past the end {limit} that it declares");
+            if (f.Result is not Ty.Maybe || !frame.Result[^1][0].IsZero) {
+                foreach (var fact in f.Facts.Where(x => x.OfResult)) Hold(fact);
             }
             return frame.Result;
         } finally {

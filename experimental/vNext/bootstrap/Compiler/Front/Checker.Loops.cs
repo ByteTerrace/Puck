@@ -98,6 +98,70 @@ public sealed partial class Checker {
         return [.. found.Where(p => !others.Any(o => o.Root == p.Root && o.Leaf <= p.Leaf && p.Leaf < o.Leaf + o.Count) && !(given && p.Root.Kind == VariableKind.State)).Select(p => (p, flow.Of(p)))];
     }
 
+    /// <summary>The most names that are looked at together for what a loop leaves standing between them.</summary>
+    const int MostStanding = 10;
+
+    /// <summary>
+    /// What is known before a loop of the names that it writes, beside each other and beside others: <c>low + 0 &lt;= high</c> of a binary search. It holds in
+    /// each turn if one turn leaves it standing, which <see cref="Still(Syntax, Ty, List{ValueTuple{Term, BigInteger, Term}}, Syntax?)"/> tries.
+    /// </summary>
+    List<(Term A, BigInteger More, Term B)> Relations(Syntax body, Syntax? condition = null) {
+        if (standing is not null || following is not null) return [];
+        var written = new HashSet<Term>();
+        var beside = new List<Term>();
+        void Written(Syntax s) {
+            if (s.Kind == SyntaxKind.Assign && s.Nodes.Count > 0 && Spot(s.Nodes[0]) is { Count: 1, Lane: < 0, Root.Kind: VariableKind.Local, Type: Ty.Plain { IsWhole: true, Type.IsVector: false } } p) written.Add(new(p.Root, p.Leaf));
+            foreach (var n in s.Nodes) Written(n);
+        }
+        void Read(Syntax s) {
+            if (s.Kind == SyntaxKind.Name && Find(s.Text) is { Kind: VariableKind.Local or VariableKind.Parameter } v) {
+                if (v.Type is Ty.Plain { IsWhole: true, Type.IsVector: false }) beside.Add(new(v, 0));
+                else if (v.Type is Ty.View { Count: null }) beside.Add(new(v, 1));
+            }
+            foreach (var n in s.Nodes) Read(n);
+        }
+        Written(body);
+        if (condition is { } asked) Read(asked);
+        if (written.Count == 0) return [];
+        var names = written.Concat(beside).Concat(flow.Related.Where(t => t.Leaf >= 0 && t.Lane < 0 && t.Root!.Kind is VariableKind.Local or VariableKind.Parameter)).Distinct().Take(MostStanding).ToList();
+        var found = new List<(Term, BigInteger, Term)>();
+        foreach (var (a, b) in names.SelectMany(a => names.Select(b => (a, b))).Where(p => p.a != p.b && (written.Contains(p.a) || written.Contains(p.b)))) {
+            if (flow.Between(a, b) is not { } most || most <= Range.Any.Low) continue;
+            found.Add((a, most, b));
+            if (most > 0) found.Add((a, 0, b));
+        }
+        return found;
+    }
+
+    /// <summary>The relations that a loop is tried with, and how deep the loop lies: each end of a turn takes out those that no longer hold.</summary>
+    (List<(Term A, BigInteger More, Term B)> All, int Depth)? standing;
+
+    /// <summary>Takes out what no longer stands where a turn ends or the loop is left.</summary>
+    void Stands() {
+        if (standing is var (all, depth) && loops == depth && !flow.Dead) all.RemoveAll(r => !flow.Proves(r.A, r.More, r.B));
+    }
+
+    /// <summary>The relations that a turn of the loop leaves standing, tried again without the others until none falls. What the names can be at all says some of them.</summary>
+    void Still(Syntax body, Ty result, List<(Term A, BigInteger More, Term B)> relations, Syntax? condition = null) {
+        relations.RemoveAll(r => flow.Proves(r.A, r.More, r.B));
+        for (var tries = 0; relations.Count > 0; tries++) {
+            if (tries == 3) {
+                relations.Clear();
+                return;
+            }
+            var (trial, before) = (Quiet(new Diagnostics()), relations.Count);
+            trial.loops = loops;
+            trial.turning.UnionWith(turning);
+            relations.ForEach(r => trial.flow.Learn(r.A, r.More, r.B));
+            if (condition is { } asked) trial.Narrow(trial.Coerce(trial.Bind(asked, Ty.Bool), Ty.Bool, asked.Span), true);
+            trial.standing = (relations, loops + 1);
+            trial.flow.Asked = relations;
+            trial.Loop(body, result, [], 0);
+            if (relations.Count == before) break;
+        }
+        relations.ForEach(r => flow.Learn(r.A, r.More, r.B));
+    }
+
     /// <summary>Returns the range that <paramref name="term"/> can add to <paramref name="to"/> in steps of <paramref name="to"/>'s type.</summary>
     Range Added(Syntax term, Place to) {
         var e = Bind(term, to.Type);

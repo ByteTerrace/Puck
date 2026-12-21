@@ -407,11 +407,12 @@ public sealed partial class Checker {
         }
         var args = Arguments(s, f.Parameters.Select(p => p.Type).ToList());
         Noted(s.Nodes[0].Span, "", f.Of?.Name ?? f.Name, null, Uses.Calls);
+        if (args is not null && !Satisfies(s, f.Of?.Name ?? f.Name, f.Facts, args)) return UnknownValue;
         if (where == Where.Constant) {
             return args is null || f.Result.IsUnknown || Refused ? UnknownValue : Known(s, f, args);
         }
         current.Calls.Add((f, s.Span));
-        return args is null || f.Result.IsUnknown ? UnknownValue : Ending(Told(new Invoke(new Callee.Local(f), args), s), f.End, args);
+        return args is null || f.Result.IsUnknown ? UnknownValue : Ending(Told(new Invoke(new Callee.Local(f), args), s), f.Facts, args);
     }
 
     /// <summary>Maximum interpreter instructions allowed when evaluating a single constant call.</summary>
@@ -536,37 +537,6 @@ public sealed partial class Checker {
         } catch (Exception x) when (x is Refusal or InvalidOperationException) {
             return null;
         }
-    }
-
-    /// <summary>Maps optional call expressions to their declared symbolic upper bounds.</summary>
-    readonly Dictionary<Expr, (int More, Expr End)> ending = new(ReferenceEqualityComparer.Instance);
-
-    /// <summary>Attaches a callee's declared symbolic upper bound to its return value when known.</summary>
-    Expr Ending(Invoke call, ResultEnd? said, Seq<Expr> args) {
-        if (bare || said is not { } end || (end.Length ? LengthOf(args[end.Parameter]) : args[end.Parameter]) is not { } last || Linear(last) is null && last.Range.High >= last.Type.Domain.High) {
-            return call;
-        }
-        // Calls receiving `&state` may mutate the state field referenced by the bound.
-        static bool InState(Expr e) => e is Read { Place.Root.Kind: VariableKind.State } || Escapes.Children(e).Any(InState);
-        if (args.Any(a => a is OwnState) && InState(last)) {
-            return call;
-        }
-        if (call.Type is Ty.Maybe) {
-            ending.Add(call, (end.More, last));
-            return call;
-        }
-        var (store, name) = Keep(call);
-        return After(store, EndsAt(name, end.More, last));
-    }
-
-    /// <summary>Records that <paramref name="name"/> is at most <paramref name="last"/> minus <paramref name="more"/>.</summary>
-    Expr EndsAt(Expr name, int more, Expr last) {
-        Learn(name, more, last);
-        if (name is not Read { Place: var p }) {
-            return name;
-        }
-        flow.Know(p, name.Range.Meet(new(name.Range.Low, last.Range.High - more)));
-        return ReadPlace(p);
     }
 
     /// <summary>Returns the length expression of a view argument when statically named or known.</summary>
@@ -777,6 +747,7 @@ public sealed partial class Checker {
         if (asks && args is { } given) {
             args = new Seq<Expr>(given.Prepend(own!));
         }
+        if (args is not null && !Satisfies(s, $"{from}.{name}", export.Facts, args)) return UnknownValue;
         if (where == Where.Constant && !asks && args is not null && !export.Result.IsUnknown && !Refused) {
             Noted(member.Span, from, name, null, Uses.Calls);
             return Known(s, from, export, args);
@@ -790,7 +761,7 @@ public sealed partial class Checker {
         if (!Effect.Sim.HasFlag(export.Effect)) {
             current.Beyond ??= (s.Span, $"{FunctionSymbol.Said(symbol.Name)} cannot run in simulation");
         }
-        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol), args), s), export.End, args);
+        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol), args), s), export.Facts, args);
     }
 
     static Ty TypeOf(Kind t) => new Ty.Plain(PType.Of(t));

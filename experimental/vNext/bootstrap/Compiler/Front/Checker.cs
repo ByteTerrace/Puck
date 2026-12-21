@@ -1101,6 +1101,7 @@ public sealed partial class Checker {
         if (Lost(new Span(f.Syntax.Span.Start, f.Syntax.Child(SyntaxKind.Block)?.Span.Start ?? f.Syntax.Span.End))) {
             f.Result = Ty.Unknown;
         }
+        FactsOf(f);
         foreach (var (type, span) in f.Parameters.Select(p => (p.Type, p.Span)).Append((f.Result, f.Syntax.Span))) {
             Touch(type, span, f);
         }
@@ -1135,7 +1136,8 @@ public sealed partial class Checker {
         if (ConstantExpression(first, type, "a range end") is not Literal { Type.IsUnknown: false } low) {
             return Ty.Unknown;
         }
-        f.End = new((byte)at, length, (byte)(s.Token(TokenKind.Inclusive) is null ? 1 : 0));
+        var inclusive = s.Token(TokenKind.Inclusive) is not null;
+        f.Facts = new[] { new Fact(new FactName[] { new(-1, 0, 1), new(at, length ? 1 : 0, -1) }, inclusive ? 0 : 1, $"{ResultName} {(inclusive ? "<=" : "<")} {last.Text}") };
         var all = Range.Of(type.Type);
         return low.Range.Low == all.Low ? type : new Ty.Plain(type.Type, new Bounds(low.Range.Low, all.High) { Written = $" in {first.Text}.." });
     }

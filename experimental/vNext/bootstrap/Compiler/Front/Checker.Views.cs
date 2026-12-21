@@ -165,7 +165,7 @@ public sealed partial class Checker {
             var (there, answer) = Answer(name, maybe);
             Fail(there);
             if (ending.TryGetValue(e, out var end)) {
-                answer = EndsAt(answer, end.More, end.End);
+                answer = Known(answer, end.Facts, end.Of);
             }
             return answer;
         }
@@ -336,6 +336,9 @@ public sealed partial class Checker {
         if (Unled(a) is Operate { Op: Arith.Max } m) {
             return Proves(m.A, k, b) && Proves(m.B, k, b);
         }
+        if (Middle(a) is var (_, high, less) && Proves(high, k - less, b) || Middle(b) is var (low, _, _) && Proves(a, k, low)) {
+            return true;
+        }
         if (flow.KnowsSums && Terms(a) is var (few, plus) && Terms(b) is var (more, added) && flow.Total(Sum.Of([.. few, .. more.Select(n => (n.Of, -n.Times))])).High + plus + k <= added) {
             return true;
         }
@@ -345,6 +348,8 @@ public sealed partial class Checker {
 
     /// <summary>Records <c>a + k &lt;= b</c> into the current flow from a satisfied condition.</summary>
     void Learn(Expr a, BigInteger k, Expr b) {
+        if (Middle(b) is var (_, high, less)) Learn(a, k + less, high);
+        if (Middle(a) is var (low, _, _)) Learn(low, k, b);
         foreach (var u in Under(a)) {
             foreach (var o in Over(b)) {
                 if (Linear(u.At) is var (x, p) && Linear(o.At) is var (y, q)) {

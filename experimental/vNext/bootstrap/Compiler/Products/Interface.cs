@@ -9,8 +9,8 @@ namespace Puck.Compiler;
 public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> Parameters, Ty Result, Effect Effect) {
     /// <summary>Parameter names in declaration order for named calls, or null for positional functions.</summary>
     public Seq<string>? Names { get; init; }
-    /// <summary>Symbolic upper bound on the return value relative to a parameter, if declared.</summary>
-    public ResultEnd? End { get; init; }
+    /// <summary>What the function says of its parameters and its result beside each other.</summary>
+    public Seq<Fact> Facts { get; init; } = Seq<Fact>.Empty;
     /// <summary>Reason this function cannot be called from shaders, or null.</summary>
     public string? OutsideGpu { get; init; }
     /// <summary>Index of the <c>asker</c> parameter, which lets other worlds ask for this function, or null.</summary>
@@ -181,9 +181,10 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             }
             rest.U32(Of(e.Result)).U8((int)e.Effect).U8(e.Names is null ? 1 : 0);
             WriteNames(rest, e.Names ?? Seq<string>.Empty);
-            rest.Str(e.OutsideGpu ?? "").U8(e.End is null ? 0 : 1);
-            if (e.End is { } end) {
-                rest.U8(end.Parameter).U8(end.Length ? 1 : 0).U8(end.More);
+            rest.Str(e.OutsideGpu ?? "").U8(e.Facts.Count);
+            foreach (var fact in e.Facts) {
+                rest.Str(fact.Said).Str(fact.Plus.ToString(CultureInfo.InvariantCulture)).U8(fact.Names.Count);
+                foreach (var n in fact.Names) rest.U8(n.Of + 1).U32((uint)n.Leaf).Str(n.Times.ToString(CultureInfo.InvariantCulture));
             }
             if (Asked) rest.U8(e.Asker is { } at ? at + 1 : 0);
         }
@@ -255,7 +256,14 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             var export = new InterfaceExport(name, signature, parameters.ToArray(), At(ref r, table), (Effect)r.U8("effect"));
             var positional = r.U8("positional flag") == 1;
             export = export with { Names = ReadNames(ref r) is var names && positional ? null : names, OutsideGpu = r.Str("non-GPU reason", "PLN99") is { Length: > 0 } outside ? outside : null };
-            export = r.U8("result bound flag") == 1 ? export with { End = new(r.U8("parameter"), r.U8("length bound flag") == 1, r.U8("bound margin")) } : export;
+            var facts = new Fact[r.U8("fact count")];
+            for (var k = 0; k < facts.Length; k++) {
+                var (said, plus) = (r.Str("fact", "PLN99"), BigInteger.Parse(r.Str("fact", "PLN99"), CultureInfo.InvariantCulture));
+                var of = new FactName[r.U8("fact name count")];
+                for (var i = 0; i < of.Length; i++) of[i] = new(r.U8("fact name") - 1, (int)r.U32("fact leaf"), long.Parse(r.Str("fact factor", "PLN99"), CultureInfo.InvariantCulture));
+                facts[k] = new(of, plus, said);
+            }
+            export = export with { Facts = facts };
             return (flags & HasAskers) != 0 && r.U8("asker") is > 0 and var asker ? export with { Asker = asker - 1 } : export;
         }
         var exports = new List<InterfaceExport>();

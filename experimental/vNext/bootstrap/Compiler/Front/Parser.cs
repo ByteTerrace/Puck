@@ -580,17 +580,23 @@ public sealed class Parser {
                 Fn("the function", "f");
                 Parameters();
                 Result();
-                if (StartsWhere) {
-                    Where();
-                }
+                Wheres();
                 Block();
                 Close(m, SyntaxKind.Function);
                 break;
         }
     }
 
-    /// <summary>Recognize contextual <c>where</c> before a name, including after a parameter list with no result type.</summary>
-    bool StartsWhere => Is("where") && KindAt(1) == TokenKind.Name;
+    /// <summary>Parses the clauses after a header: one for the type and the lanes, then one that says facts, such as <c>where taken &lt;= bag and result &lt; n</c>.</summary>
+    void Wheres() {
+        if (Is("where") && KindAt(1) == TokenKind.Name && (KindAt(2) == TokenKind.Name && source.Slice(tokens[at + 2].Span) == "in" || KindAt(2) is TokenKind.OpenBrace or TokenKind.End)) Where();
+        if (Is("where")) {
+            var m = Mark();
+            Take();
+            Expression();
+            Close(m, SyntaxKind.Fact);
+        }
+    }
 
     /// <summary>Parses the constraints of a generic function, such as <c>where T in whole</c>, <c>where T in u32, u64</c> or <c>where T in fraction, N in 1..=4</c>.</summary>
     void Where() {
@@ -693,9 +699,7 @@ public sealed class Parser {
             Close(f, state ? SyntaxKind.Field : SyntaxKind.Member);
         }
         Expect(TokenKind.CloseBrace, "}");
-        if (!state && StartsWhere) {
-            Where();  // Lane-parameterized struct clause, such as `struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3`.
-        }
+        if (!state) Wheres();  // `struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3`, `struct Span { low: i32 high: i32 } where low <= high`.
         Close(m, state ? SyntaxKind.State : SyntaxKind.Struct);
     }
 
@@ -1054,7 +1058,7 @@ public sealed class Parser {
                 if (lower) Expression();
                 var inclusive = Accept(TokenKind.Inclusive);
                 if (!inclusive) Expect(TokenKind.Range, "..");
-                if (!lower || inclusive || StartsExpression && !StartsWhere && !(Kind == TokenKind.Name && KindAt(1) == TokenKind.Colon)) Expression();
+                if (!lower || inclusive || StartsExpression && !Is("where") && !(Kind == TokenKind.Name && KindAt(1) == TokenKind.Colon)) Expression();
                 Close(m, SyntaxKind.RangedType);
             }
         }
