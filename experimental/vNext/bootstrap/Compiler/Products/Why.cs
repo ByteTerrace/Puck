@@ -431,10 +431,12 @@ internal static partial class Why {
                 while (lines > 0 && stack.TryPop(out var item)) {
                     var (node, depth) = item;
                     if (!seen.Add(node)) continue;
-                    if (node.Group is { Count: > 1 } series) {
-                        if (!groups.Add(series)) continue;
-                        var counts = series.Conditions is { } c ? $", condition true {c.Yes} times and false {c.No} times" : "";
-                        say($"  {series.Count} writes{counts}. Showing the last write.");
+                    // Only a final value can depend on the whole loop. An intermediate
+                    // read sees a prefix ending at the write from which it took its value.
+                    if (node.Group is { } series && !groups.Add(series)) continue;
+                    if (node.Ordinal > 1) {
+                        var counts = node == cause && node.Group?.Conditions is { } c ? $", condition true {c.Yes} times and false {c.No} times" : "";
+                        say($"  {node.Ordinal} writes{counts}. Showing the last write.");
                         lines--;
                     }
                     if (node.Text is not null && (node.Where is not { } site || shown.Add((site, node.Held)))) {
@@ -444,8 +446,8 @@ internal static partial class Why {
                     }
                     if (node.Earlier is { } previous) pending.Enqueue(previous);
                     foreach (var parent in node.Parents.Reverse()) stack.Push((parent, depth));
-                    if (node.Group is { Count: > 1 } group) {
-                        if (group.Skipped is { } missed) stack.Push((missed, depth));
+                    if (node.Ordinal > 1 && node.Group is { } group) {
+                        if (node == cause && group.Skipped is { } missed) stack.Push((missed, depth));
                         if (group.Before is { } start) stack.Push((start, depth));
                     }
                 }
