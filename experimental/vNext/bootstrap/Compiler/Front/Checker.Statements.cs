@@ -59,6 +59,7 @@ public sealed partial class Checker {
         var f = new FunctionSymbol(name, s) { Effect = Effect.Sim };
         if (s.Child(SyntaxKind.Block) is { } b) {
             Code(f, b, Where.Tick);
+            Drawn(f);
         }
         return f;
     }
@@ -484,7 +485,12 @@ public sealed partial class Checker {
         }
         f.Parameters.Add(new Variable("example.report", Ty.Ptr, VariableKind.Parameter, s.Span, f.Parameters.Count));
         showing = true;
+        ticks = null;
         Code(f, block, Where.Function);
+        if (ticks is { } count) {
+            f.Body = f.Body.Prepend(new Store(Whole(count), Constant(Ty.U64, 1))).ToArray();
+            ticks = null;
+        }
         showing = false;
         f.Result = Ty.U32;
         f.Body = f.Body.Append(new Leave(Constant(Ty.U32, 0))).ToArray();
@@ -613,7 +619,7 @@ public sealed partial class Checker {
         if (count < 2 || names.Count != count) {
             if (!value.Type.IsUnknown) {
                 Error("T004", group.Span, count < 2 ? new($"Cannot destructure `{value.Type}`") {
-                        Note = "Use a vector or a struct with at least two members and no arrays or streams.",
+                        Note = "Use a vector or a struct with at least two members and no arrays.",
                     }
                     : new($"`{value.Type}` has {count} values, but {names.Count} names were given") {
                         Help = "Match the count, or use `_` to ignore a value.",
@@ -662,8 +668,8 @@ public sealed partial class Checker {
             type = Ty.Unknown;
         } else if (type is { InPlace: true }) {
             Error("T011", typed!.Value.Span, new($"`{type}` cannot be bound by value") {
-                Note = type.HoldsStream ? "A random stream must stay in place." : "An array must stay in place.",
-                Help = type.HoldsStream ? "Draw from the stream with `next` in `tick` or `begin`." : "Access the members or elements directly.",
+                Note = "An array must stay in place.",
+                Help = "Access the members or elements directly.",
             }, Stand(typed!.Value.Span, "u32"));
             type = Ty.Unknown;
         }
@@ -684,8 +690,8 @@ public sealed partial class Checker {
         }
         if (value is { Type: { InPlace: true } whole }) {
             Error("T011", valueNode!.Value.Span, new($"`{whole}` cannot be copied by value") {
-                Note = whole.HoldsStream ? "A random stream must stay in place." : "An array must stay in place.",
-                Help = whole.HoldsStream ? "Draw from the stream with `next` in `tick` or `begin`." : "Access the members or elements directly.",
+                Note = "An array must stay in place.",
+                Help = "Access the members or elements directly.",
             }, Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
         } else if (value is { Type: { IsPlace: true } place } && s.Kind == SyntaxKind.Var && !(type is Ty.View { IsPlace: false })) {
@@ -912,12 +918,6 @@ public sealed partial class Checker {
             }, Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
-        if (place.Type == Ty.Stream) {
-            Error("T011", left.Span, new("Cannot assign to a random stream") {
-                Help = "Give each stream its own field and advance it with `next` in `tick` or `begin`.",
-            }, Stand(new Span(left.Span.Start, right.Span.End), ""));
-            return null;
-        }
         if (!place.Viewed) Node(left.Span, "it writes memory");
         if (Lies(place)) {
             return Copied(place, left, right);
@@ -985,7 +985,7 @@ public sealed partial class Checker {
                 VariableKind.Input when v.Type is Ty.Owner o => $"Cannot assign to owner input `{name}`",
                 VariableKind.Input => $"Cannot assign to input `{name}`",
                 VariableKind.Number => $"Cannot assign to module number input `{name}`",
-                _ => $"Cannot assign to `{name}`",
+                VariableKind.Parameter or VariableKind.Old or VariableKind.Place => $"Cannot assign to `{name}`",
             }) {
                 Note = v.Kind switch {
                     VariableKind.State => "State fields can only be assigned in `begin`, `tick` or `migrate`.",
@@ -993,7 +993,7 @@ public sealed partial class Checker {
                     VariableKind.Input when v.Type is Ty.Owner o => $"Only `{o.Module}` can modify its own state.",
                     VariableKind.Number => "Module number inputs are fixed by the world.",
                     VariableKind.Input => "Inputs are read-only.",
-                    _ => null,
+                    VariableKind.Local or VariableKind.Parameter or VariableKind.Old or VariableKind.Place => null,
                 },
                 Places = v.Span.Length > 0 ? [(v.Span, "declared here")] : [],
                 Help = v.Kind switch {
@@ -1001,7 +1001,7 @@ public sealed partial class Checker {
                     VariableKind.Local => "Update the enclosing enum if it is writable.",
                     VariableKind.Input when v.Type is Ty.Owner => "Call one of the owner module's functions to update its state.",
                     VariableKind.Number => "Store mutable values in `state`.",
-                    _ => null,
+                    VariableKind.Input or VariableKind.Parameter or VariableKind.State or VariableKind.Old or VariableKind.Place => null,
                 },
             }, fix);
             return null;

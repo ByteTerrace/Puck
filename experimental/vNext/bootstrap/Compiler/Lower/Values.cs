@@ -278,7 +278,7 @@ public sealed partial class Values {
                 return IsKnown(s.A) && IsKnown(s.B) ? In(s.A).Join(In(s.B)) : null;
             case Binary b when Word(b.A.Type) && Word(b.B.Type) && (IsKnown(b.A) || IsKnown(b.B)): {
                 var (all, full) = (Range.Arith(b.Op, In(b.A), In(b.B)), Full(b.Result.Type));
-                return all.Within(full) ? all : b.Mode switch { Mode.Proved => all.Meet(full), Mode.Sat => all.Saturate(full), _ => null };
+                return all.Within(full) ? all : b.Mode switch { Mode.Proved => all.Meet(full), Mode.Sat => all.Saturate(full), Mode.Wrap => null };
             }
             default:
                 return null;
@@ -294,7 +294,7 @@ public sealed partial class Values {
         bool? Less(Range x, Range y, int by) => x.High + by <= y.Low ? true : x.Low + by > y.High ? false : null;
         return c.Op switch {
             Cmp.Lt => Less(a, b, 1), Cmp.Le => Less(a, b, 0), Cmp.Gt => Less(b, a, 1), Cmp.Ge => Less(b, a, 0),
-            _ => a.High < b.Low || b.High < a.Low || a.ExcludesZero && b is { Low.IsZero: true, High.IsZero: true } || b.ExcludesZero && a is { Low.IsZero: true, High.IsZero: true } ? c.Op == Cmp.Ne : null,
+            Cmp.Eq or Cmp.Ne => a.High < b.Low || b.High < a.Low || a.ExcludesZero && b is { Low.IsZero: true, High.IsZero: true } || b.ExcludesZero && a is { Low.IsZero: true, High.IsZero: true } ? c.Op == Cmp.Ne : null,
         };
     }
 
@@ -414,14 +414,16 @@ public sealed partial class Values {
             return null;
         }
         var all = Word(t) ? Range.Of(t) : new(long.MinValue, long.MaxValue);
-        var (x, op, by) = Constant(c.B) is { } right ? (c.A, c.Op, right) : Constant(c.A) is { } left ? (c.B, c.Op switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, var same => same }, left) : default;
+        var (x, op, by) = Constant(c.B) is { } right ? (c.A, c.Op, right) : Constant(c.A) is { } left ? (c.B, c.Op.Mirrored, left) : default;
+        if (x == default) {
+            return null;
+        }
         return op switch {
-            _ when x == default => null,
             Cmp.Lt => (x, new(all.Low, by - 1)),
             Cmp.Le => (x, new(all.Low, by)),
             Cmp.Gt => (x, new(by + 1, all.High)),
             Cmp.Ge => (x, new(by, all.High)),
-            _ => null,
+            Cmp.Eq or Cmp.Ne => null,
         };
     }
 

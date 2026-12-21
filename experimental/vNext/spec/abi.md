@@ -46,10 +46,12 @@ TickEnv, 8-aligned (only 'tick' changes between ticks)
 off       field
 0         u64 tick                the tick being computed
 8         ptr world               the 32-byte WorldId
-16        u32 reads               r, the number of read pointers
-20        u32 writes              w, the number of write pointers
-24        ptr read[r]             blocks read, in interface input order (spec/plan.md §3)
-24 + 8r   ptr write[w]            outbound event port states in the world block (spec/input.md §5)
+16        u32 draw[3]             the instance's draw words d0, d1, d2 (spec/arithmetic.md §4)
+28        u32 0
+32        u32 reads               r, the number of read pointers
+36        u32 writes              w, the number of write pointers
+40        ptr read[r]             blocks read, in interface input order (spec/plan.md §3)
+40 + 8r   ptr write[w]            outbound event port states in the world block (spec/input.md §5)
 
 MigrateEnv, 8-aligned
 0         u64 tick                the switch tick

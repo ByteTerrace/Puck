@@ -39,7 +39,7 @@ public sealed partial class Checker {
         var type = LanesOf(of) is > 1 and <= 4 and var lanes ? new Ty.Plain(PType.Vec(Kind.Fixed64, lanes)) : Ty.Fixed64;
         if (LanesOf(of) == 1) {
             var bare = Numbers(of);
-            var value = InConstant(() => Bind(of, bare switch { Bare.Whole => Ty.I64, Bare.Fraction => Ty.Fixed64, _ => null }));
+            var value = InConstant(() => Bind(of, bare switch { Bare.Whole => Ty.I64, Bare.Fraction => Ty.Fixed64, Bare.Typed => null }));
             if (value.Type.IsUnknown || value is Literal { Type: var kind } && kind == Ty.Bool && of.Kind is SyntaxKind.Name or SyntaxKind.Select) return value;
             type = value.Type;
         }

@@ -28,7 +28,8 @@ sealed class Emitter {
             Kind.I32 => asm.TypeInt(32, true),
             Kind.U32 => asm.TypeInt(32, false),
             Kind.Float32 => asm.TypeFloat(32),
-            _ => throw new BackEndDefect($"Unsupported type `{t}` reached SPIR-V emission"),
+            Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.U128 or Kind.I128
+                or Kind.Unit64 or Kind.Ptr => throw new BackEndDefect($"Unsupported type `{t}` reached SPIR-V emission"),
         };
         return t.IsVector ? asm.TypeVector(scalar, (uint)t.Lanes) : scalar;
     }
@@ -58,7 +59,7 @@ sealed class Emitter {
         Stage.Vertex => (0, "vertex"),
         Stage.Fragment => (4, "fragment"),
         Stage.Compute => (5, "compute"),
-        _ => throw new BackEndDefect("SPIR-V emission requires a supported shader stage"),
+        Stage.None => throw new BackEndDefect("SPIR-V emission requires a supported shader stage"),
     };
 
     static uint BuiltInOf(string name) => name switch {

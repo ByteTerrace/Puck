@@ -42,7 +42,7 @@ All 34 modules under `experimental/vNext/src/std/`. Write `import Name` and `puc
 |---|---|---|
 | `rates.puck` | `Rate`, `Rate2`, `Rate3`, `Turn`, `step`, `step2`, `step3`, `turn` | Drift-free per-second motion across fixed ticks (keeps sub-step remainder). |
 | `springs.puck` | `Spring`, `follow` | Closed-form damped springs over 1–3 lanes. |
-| `chance.puck` | `below`, `between`, `chance`, `hash2`, `hash3` | Uniform draws from a `stream` (`next(rng)` in `tick`) and 2D/3D lattice hashes. |
+| `chance.puck` | `below`, `between`, `chance`, `philox`, `hash2`, `hash3` | Scaling a uniform draw (`next(sea)` or `draw(sea, j)` from a `random` source), the Philox4x32-10 block with Random123's known answers, and PCG3D 2D/3D lattice hashes. |
 | `noise.puck` | `value`, `slope`, `value3`, `slope3` | Smooth 2D/3D value noise; ticks and shaders agree at corners. |
 
 ### Views, sorting, text, and raw bytes

@@ -1,10 +1,8 @@
 /// Opens layout descriptors (`spec/layout.md` §4), writes default images, and validates external or restored bytes
 /// (§8). Pools and handles are rejected (`Refusals.Why.pools`).
 module Layouts
-import Programs
 import Reader
 import Refusals
-import Texts
 import Views
 import Wholes
 
@@ -27,7 +25,6 @@ export struct Type {
   held: u32            // Descriptor offset of enum variant lists when any variant carries a payload, or 0.
   room: u32            // Payload byte offset after the 1-byte discriminant.
   depth: u32           // Nesting depth of arrays, structs, and payload enums.
-  streams: bool        // True if this type contains a random stream.
   count: u32           // Lane count (vector), element count (array), field count (struct), or total enum variants.
   of: u32              // Element/underlying type index, or descriptor offset of struct field definitions.
 }
@@ -35,7 +32,7 @@ export struct Type {
 export enum Kind: u32 {
   truth = 1 n8 = 2 s8 = 3 n16 = 4 s16 = 5 n32 = 6 s32 = 7 n64 = 8 s64 = 9 n128 = 22 s128 = 23 unit64 = 25
   float16 = 13 float32 = 14 fixed64 = 10 fixed32 = 11 snorm16 = 12 vector = 16 array = 17 record = 18 pool = 19
-  handle = 20 stream = 21
+  handle = 20
   named = 24           /// enum or flag set
 }
 
@@ -169,7 +166,6 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
   }
   one.kind = known
   one.depth = 0
-  one.streams = one.kind == .stream
   one.bytes = width(kind = kind)
   one.align = one.bytes
   if one.bytes != 0 { return .none }
@@ -178,7 +174,6 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     one.count = Reader.word(r = &r)
     if one.of >= i { return .type_index }
     let of = &types[one.of] else { return .type_index }
-    if of.streams { return .stream }
     if one.kind == .array {
       one.depth = wrap(of.depth + 1)
     } else if one.count < 2 or one.count > 4 or width(kind = u32(of.kind)) == 0 {
@@ -212,7 +207,6 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
           if inner == nothing { continue }
           if r.cut or inner >= i { return .type_index }
           let of = &types[inner] else { return .type_index }
-          if of.streams { return .stream }
           one.held = lists
           one.depth = max(one.depth, wrap(of.depth + 1))
           most = max(most, of.bytes)
@@ -241,11 +235,6 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     }
     return if one.depth > deepest then .pools else .none
   }
-  if one.kind == .stream {
-    one.bytes = 16
-    one.align = 8
-    return .none
-  }
   if one.kind == .pool or one.kind == .handle { return .pools }
   if kind == 13 or kind == 14 { return .type_kind }
   if one.kind != .record { return .type_index }
@@ -263,7 +252,6 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     if end > 0x7fffffff { return .type_size }
     align = max(align, of.align)
     one.depth = max(one.depth, of.depth)
-    one.streams = one.streams or of.streams
   }
   pass_names(r = &r)
   one.bytes = wrap(u32(rounded(n = end, align = align)))
@@ -353,10 +341,9 @@ fn advance(w: &Walk) -> bool {
   return false
 }
 
-/// Applies the layout's non-zero default runs over a zeroed `block`. When `world` is non-empty (genesis), seeds random
-/// streams using `world` and `instance`; when empty (migration), validates the image and leaves seeding to the
-/// migration program.
-export fn defaults(v: &Layout, block: &[u8], world: [u8], instance: [u8]) -> bool {
+/// Applies the layout's non-zero default runs over a zeroed `block`. Returns `false` if the result does not hold a
+/// valid value for `v`.
+export fn defaults(v: &Layout, block: &[u8]) -> bool {
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = v.image)
   for i in 0..v.runs bound 4294967295 {
@@ -366,41 +353,12 @@ export fn defaults(v: &Layout, block: &[u8], world: [u8], instance: [u8]) -> boo
       Views.copy(to = to, from = run.text)
     }
   }
-  let types = v.types
-  let w = stack(Walk)
-  w.types = v.types
-  w.text = v.text
-  w.block = block
-  enter(w = &w, type = v.root, at = 0)
-  while advance(w = &w) bound 4294967295 {
-    let one = &types[w.type] else { return false }
-    if one.kind != .stream { continue }
-    let rest = block[w.at..] else { return false }
-    let stream = rest[0..16] else { return false }
-    if not Views.blank(of = stream) { return false }
-    if length(world) == 0 { continue }
-    let id = world[0..32] else { return false }
-    // Only structs enclose streams (LAY14), and each key is at most 64 bytes.
-    let text = stack([u8; 1104])
-    let path = stack(Texts.Writer)
-    path.to = text
-    for i in 0..=w.depth {
-      if i > 0 { Texts.put(w = &path, text = "/") }
-      Texts.put(w = &path, text = w.levels[i].key)
-    }
-    let whole = Texts.written(w = &path) else { return false }
-    Programs.seed(out = stream, world = id, instance = instance, path = whole)
-  }
-  return length(world) != 0 or valid(v = &v, block = block, unseeded = true)
+  return holds(v = &v, block = block)
 }
 
 /// Returns `true` if `block` holds a valid value for `v`: booleans in `0..=1`, no minimum signed fixed-point values,
-/// odd random-stream increments, valid enum discriminants, in-range bounded values, and zeroed padding bytes.
+/// valid enum discriminants, in-range bounded values, and zeroed padding bytes.
 export fn holds(v: &Layout, block: [u8]) -> bool {
-  return valid(v = &v, block = block, unseeded = false)
-}
-
-fn valid(v: &Layout, block: [u8], unseeded: bool) -> bool {
   if length(block) != u64(v.bytes) { return false }
   let types = v.types
   let w = stack(Walk)
@@ -415,7 +373,6 @@ fn valid(v: &Layout, block: [u8], unseeded: bool) -> bool {
     covered = u64(w.at) + (if one.held != 0 then 1 else u64(one.bytes))
     let value = block[w.at..covered] else { return false }
     if not Views.blank(of = between) { return false }
-    if unseeded and one.kind == .stream { continue }  // defaults() already verified zeroed stream bytes.
     let vector = one.kind == .vector
     let part = &types[if vector then one.of else w.type] else { return false }
     for lane in 0..(if vector then one.count else 1) bound 4 {
@@ -479,10 +436,6 @@ fn allowed(kind: Kind, number: [u8]) -> bool {
   let last = wrap(length(number) - 1)
   let highest = number[last] else { return false }
   if kind == .truth { return highest <= 1 }
-  if kind == .stream {
-    let step = number[8] else { return false }
-    return step & 1 == 1
-  }
   if kind != .fixed64 and kind != .fixed32 and kind != .snorm16 { return true }
   return highest != 0x80 or not Views.blank(of = number[0..last])
 }

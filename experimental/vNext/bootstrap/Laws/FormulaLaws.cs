@@ -307,7 +307,10 @@ public static class FormulaLaws {
             if (name == "m") {
                 return rng.Next(3) switch { 0 => new(1, most, " in 1.."), 1 => new(1, 60, " in 1..=60"), _ => new(7, 4000000000, " in 7..=4000000000") };
             }
-            var one = k switch { Kind.I32 => 1, Kind.Unit64 => BigInteger.One << 62, _ => 65536 };
+            var one = k switch {
+                Kind.I32 => 1, Kind.Unit64 => BigInteger.One << 62,
+                Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Ptr => 65536,
+            };
             var (low, high) = k == Kind.Unit64 ? One((-1, 1), (0, 1)) : One((-1, 1), (0, 1), (0, 10), (-300, 300), (-4096, 4096), (-32000, 32000), (5, 6), (3, 3));
             if (name == "d") {
                 return rng.Next(3) switch { 0 => new(one, most, " in 1.."), 1 => new(-100 * one, -one, " in -100..=-1"), _ => new(1966, 655360, " in 0.03..=10") };
@@ -350,7 +353,9 @@ public static class FormulaLaws {
             }
             free = rng.Next(3) == 0;
             Span[] ranges = [.. Names.Select(n => Range(n.Name, n.Type))];
-            var gives = k switch { Kind.Fixed32 => F(Shape.Convert, k, 1, Alone(Kind.Fixed64, 1, size)), Kind.Bool => Truth(size), Kind.I64 => Whole(size), _ => scaled ? Scaled(lanes, rng.Next(1, 5)) : Make(k, lanes, size) };
+            var gives = k switch { Kind.Fixed32 => F(Shape.Convert, k, 1, Alone(Kind.Fixed64, 1, size)), Kind.Bool => Truth(size), Kind.I64 => Whole(size),
+                Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.Fixed64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Ptr => scaled ? Scaled(lanes, rng.Next(1, 5)) : Make(k, lanes, size),
+            };
             // Past 192 bits, a whole formula over a constant that is no power of two divides four words by one.
             if (Least > 0 && k == Kind.Fixed64 && rng.Next(3) == 0) gives = F(Shape.Div, k, lanes, gives, Number(k, One("3", "7", "0.3")));
             if (!All(gives).Concat(named.SelectMany(l => All(l.Item2))).All(g => Asked(g) && Beside(g))) {
@@ -435,7 +440,10 @@ public static class FormulaLaws {
             4 when c.Gives is { Type: Kind.Fixed64, Lanes: 1 } => $"return given(x = {e})",
             _ => $"return {e}",
         };
-        string Word(string r) => c.Gives.Type switch { Kind.Bool => $"if {r} then 1 else 0", Kind.I64 => r, Kind.Fixed32 => $"raw(fixed64({r}))", _ => $"raw({r})" };
+        string Word(string r) => c.Gives.Type switch {
+            Kind.Bool => $"if {r} then 1 else 0", Kind.I64 => r, Kind.Fixed32 => $"raw(fixed64({r}))",
+            Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.Fixed64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Ptr => $"raw({r})",
+        };
         var lane = c.Gives.Lanes switch { 1 => "r", 2 => "(if lane == 0 then r.x else r.y)", _ => "(if lane == 0 then r.x else if lane == 1 then r.y else r.z)" };
         var first = c.Way == 5 ? $"let v: fixed64x2 = (v0, v1) {lets}let r: {t} = {e}" : $"let r = f{i}({string.Join(", ", Names.Select(n => $"{n.Name} = {(n.Lanes == 1 ? n.Name : "(v0, v1)")}"))})";
         return (c.Way == 5 ? "" : $"fn f{i}({string.Join(", ", wide)}) -> {t} {{ {body} }} ") + $"export fn g{i}({string.Join(", ", flat)}, lane: u32) -> i64 {{ {first} return {Word(lane)} }}";
@@ -451,7 +459,7 @@ public static class FormulaLaws {
             var at = 0;
             var given = Names.SelectMany(n => Enumerable.Range(0, n.Lanes).Select(l => {
                 var raw = folded[i][at++];
-                return $"{n.Name}{(n.Lanes > 1 ? l : "")} = {n.Type switch { Kind.I32 or Kind.U32 => $"{raw}", Kind.Unit64 => $"unit_raw({raw})", Kind.Fixed32 => $"fixed32(from_raw({raw}))", _ => $"from_raw({raw})" }}";
+                return $"{n.Name}{(n.Lanes > 1 ? l : "")} = {n.Type switch { Kind.I32 or Kind.U32 => $"{raw}", Kind.Unit64 => $"unit_raw({raw})", Kind.Fixed32 => $"fixed32(from_raw({raw}))", Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Ptr => $"from_raw({raw})" }}";
             }));
             text.Append($"const c{i}: i64 = g{i}({string.Join(", ", given)}, lane = 0) export fn h{i}() -> i64 {{ return c{i} }}\n");
         }
@@ -605,7 +613,7 @@ public static class FormulaLaws {
         Shape.Floor or Shape.Round => f.Of[0].Shape == Shape.Clamp,
         Shape.Convert => f.Type != Kind.Unit64 || f.Of[0].Shape == Shape.Clamp,
         Shape.Clamp => f.Of[1].Constant(0) && f.Of[2].Constant(0) && f.Of[1].Worth.Compare(f.Of[2].Worth) < 0,
-        _ => true,
+        Shape.Name or Shape.Number or Shape.Add or Shape.Sub or Shape.Neg or Shape.Mul or Shape.Abs or Shape.Min or Shape.Max or Shape.If or Shape.Lanes or Shape.Sum or Shape.FromRaw or Shape.Wrap or Shape.Field or Shape.Raw or Shape.Less or Shape.AtMost or Shape.Same or Shape.Other or Shape.And or Shape.Or or Shape.Not or Shape.All or Shape.Any => true,
     };
     /// <summary>Rejects constant lanes in conditionals and shapes from <c>Root</c> onward, including comparisons.</summary>
     static bool Asked(Formula f) => f.Shape is Shape.All or Shape.Any ? !f.Of.Any(g => Enumerable.Range(0, g.Lanes).Any(g.Constant)) : !(f.Shape is Shape.If or >= Shape.Root && Enumerable.Range(0, f.Lanes).Any(f.Constant));

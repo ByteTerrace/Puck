@@ -140,7 +140,7 @@ public static class PeWriter {
                 FixupTarget.Text => textRva + f.TargetOffset,
                 FixupTarget.ReadOnly => rdataSection!.Rva + f.TargetOffset,
                 FixupTarget.Data => dataSection!.Rva + f.TargetOffset,
-                _ => rdataSection!.Rva + (uint)slotAt[(int)(f.TargetOffset / 8)],
+                FixupTarget.Import => rdataSection!.Rva + (uint)slotAt[(int)(f.TargetOffset / 8)],
             };
             BinaryPrimitives.WriteInt32LittleEndian(text.AsSpan((int)f.At), checked((int)(target - (textRva + f.NextInstruction))));
         }

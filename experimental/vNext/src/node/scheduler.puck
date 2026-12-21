@@ -518,7 +518,6 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
   let blocks = p.blocks
   for i in 0..length(blocks) {
     let place = part_of(all = arena(g = &g), block = &blocks[i])
-    let key = Plans.text(p = &p, at = blocks[i].key)
     let name = Plans.name(p = &p, at = blocks[i].layout)
     let text = product(host = host, name = name) else { return lost(host = host, name = name) }
     code = opened_layout(at = at, text = text)
@@ -529,9 +528,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
     blocks[i].view = at
     let layout = claim(&[Layouts.Layout], at, 1)
     if u64(layout[0].bytes) != length(place) { return .block }
-    var world: [u8] = ""
-    if length(before) == 0 { world = w.id[..] }
-    if not Layouts.defaults(v = &layout[0], block = place, world = world, instance = key) {
+    if not Layouts.defaults(v = &layout[0], block = place) {
       return .restored
     }
     at += Layouts.room(length = length(text))

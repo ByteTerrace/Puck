@@ -9,7 +9,6 @@ public abstract record MigrationOp {
     public sealed record Extend(bool Signed, uint From, uint To, uint Count, byte FromSize, byte ToSize) : MigrationOp;
     public sealed record Shrink(uint Pool, uint OldCapacity, uint NewCapacity) : MigrationOp;
     public sealed record NullHandles(uint First, uint Count, uint Stride, uint Limit) : MigrationOp;
-    public sealed record Seed(uint To, string Instance, string Path) : MigrationOp;
     public sealed record Call(uint Block, uint OldOffset, uint OldSize) : MigrationOp;
     /// <summary>Names the initializer the node runs at <see cref="Ordinal"/> before its first tick.</summary>
     public sealed record Begin(uint Block, uint Ordinal) : MigrationOp;
@@ -37,7 +36,6 @@ public abstract record MigrationOp {
                 case Extend e: w.U8(e.Signed ? 2 : 3).Zeros(3).U32(e.From).U32(e.To).U32(e.Count).U8(e.FromSize).U8(e.ToSize).U16(0); break;
                 case Shrink s: w.U8(4).Zeros(3).U32(s.Pool).U32(s.OldCapacity).U32(s.NewCapacity); break;
                 case NullHandles n: w.U8(5).Zeros(3).U32(n.First).U32(n.Count).U32(n.Stride).U32(n.Limit); break;
-                case Seed s: w.U8(6).Zeros(3).U32(s.To).Str(s.Instance).Str(s.Path); break;
                 case Unless u: w.U8(9).Zeros(3).U32(u.From).U32(u.Size).U64(u.Number).U32(u.Skip); break;
                 case Put p: w.U8(10).Zeros(3).U32(p.To).U32(p.Bytes.Count).Bytes(p.Bytes.ToArray()); break;
                 case Repeat a: w.U8(11).Zeros(3).U32(a.Count).U32(a.FromStride).U32(a.ToStride).U32(a.Ops); break;
@@ -65,7 +63,6 @@ public abstract record MigrationOp {
                 2 or 3 => ReadExtend(ref r, code == 2),
                 4 => new Shrink(r.U32("shrink pool"), r.U32("old capacity"), r.U32("new capacity")),
                 5 => new NullHandles(r.U32("nullh first"), r.U32("nullh count"), r.U32("nullh stride"), r.U32("nullh limit")),
-                6 => new Seed(r.U32("seed to"), r.Str("seed instance", "PLN11"), r.Str("seed path", "PLN11")),
                 7 => new Call(r.U32("call block"), r.U32("call old offset"), r.U32("call old size")),
                 9 => new Unless(r.U32("unless from"), r.U32("unless size"), r.U64("unless number"), r.U32("unless skip")),
                 10 => new Put(r.U32("put to"), r.Bytes(checked((int)Math.Min(r.U32("put length"), int.MaxValue)), "put bytes").ToArray()),
@@ -108,7 +105,6 @@ public abstract record MigrationOp {
                 Extend e => e.FromSize is 1 or 2 or 4 or 8 && e.ToSize is 2 or 4 or 8 or 16 && e.FromSize < e.ToSize && Within(e.To, (ulong)e.Count * e.ToSize),
                 Shrink s => s.NewCapacity < s.OldCapacity,
                 NullHandles n => n.Stride >= 8 && Within(n.First, n.Count == 0 ? 0 : (ulong)(n.Count - 1) * n.Stride + 8),
-                Seed s => Within(s.To, 16),
                 Begin b => b.Block > 0 && b.Block < plan.Blocks.Count,
                 Call c => c.Block < plan.Blocks.Count && plan.Blocks[(int)c.Block].Migrate != Block.None,
                 Unless u => u.Size is 1 or 2 or 4 or 8 && Holds(u.Skip),
@@ -135,7 +131,7 @@ public static class Arena {
         foreach (var b in plan.Blocks) {
             var d = layouts(b.Layout);
             Require.That(d.Size == b.Size, "PLN05", $"Block '{b.Key}' declares size {b.Size} {(b.Size == 1 ? "byte" : "bytes")}, but its layout size is {d.Size} {(d.Size == 1 ? "byte" : "bytes")}. Compose the plan again.");
-            Restore.Check(d, d.Defaults, defaults: true);
+            Restore.Check(d, d.Defaults);
             d.Defaults.CopyTo(arena, (int)b.Offset);
         }
         return arena;
@@ -155,38 +151,11 @@ public static class Arena {
         }
     }
 
-    /// <summary>Creates the tick-0 arena by copying defaults and seeding every <c>stream</c> field from world digest, block key, and field path.</summary>
-    public static byte[] Genesis(Plan plan, Func<Digest, LayoutDescriptor> layouts, Digest world) {
+    /// <summary>Creates the tick-0 arena from each block's defaults.</summary>
+    public static byte[] Genesis(Plan plan, Func<Digest, LayoutDescriptor> layouts) {
         var arena = Defaults(plan, layouts);
-        foreach (var b in plan.Blocks) {
-            foreach (var (path, at) in Streams(layouts(b.Layout))) {
-                SeedAt(arena, (int)(b.Offset + at), world, b.Key, path);
-            }
-        }
         CheckRestore(plan, layouts, arena);
         return arena;
-    }
-
-    public static IEnumerable<(string Path, int Offset)> Streams(LayoutDescriptor d) {
-        var found = new List<(string, int)>();
-        void Walk(LType t, string path, int at) {
-            if (t is StreamType) {
-                found.Add((path, at));
-            } else if (t is StructType st) {
-                var (_, _, offsets) = Measure.Struct(st, d.Rule);
-                for (var i = 0; i < st.Fields.Count; i++) {
-                    Walk(st.Fields[i].Type, path.Length == 0 ? st.Fields[i].Key : $"{path}/{st.Fields[i].Key}", at + offsets[i]);
-                }
-            }
-        }
-        Walk(d.Root, "", 0);
-        return found;
-    }
-
-    static void SeedAt(byte[] arena, int at, Digest world, string instance, string path) {
-        var g = Pcg32.SeedField(world, instance, path);
-        BinaryPrimitives.WriteUInt64LittleEndian(arena.AsSpan(at), g.State);
-        BinaryPrimitives.WriteUInt64LittleEndian(arena.AsSpan(at + 8), g.Inc);
     }
 
     /// <summary>
@@ -194,7 +163,7 @@ public static class Arena {
     /// </summary>
     /// <remarks>Throws <c>PLN20</c> on data-dependent refusals. Authored migrations require <paramref name="call"/>. It receives block copies. Only a null return commits the new bytes.</remarks>
     public static byte[] Migrate(Seq<MigrationOp> program, ReadOnlySpan<byte> old, Plan next, Func<Digest, LayoutDescriptor> layouts,
-        Digest world, ulong tick, Func<uint, byte[], byte[], string?>? call = null) {
+        ulong tick, Func<uint, byte[], byte[], string?>? call = null) {
         MigrationOp.Check(program, next);
         // Validate every source before touching staging or invoking an authored migration.
         var (repeats, reach) = (0, 0UL);
@@ -270,9 +239,6 @@ public static class Arena {
                         }
                     }
                     break;
-                case MigrationOp.Seed s:
-                    SeedAt(arena, (int)s.To, world, s.Instance, s.Path);
-                    break;
                 case MigrationOp.Call c:
                     if (call is null) {
                         throw new NotSupportedException("An authored `migrate` block requires a callback. Supply `call` to the interpreter.");
@@ -318,9 +284,6 @@ public static class Derive {
             var oi = Enumerable.Range(0, old.Blocks.Count).FirstOrDefault(i => old.Blocks[i].Key == nb.Key || nb.Was.Contains(old.Blocks[i].Key), -1);
             var nd = layouts(nb.Layout);
             if (oi < 0) {
-                foreach (var (path, at) in Arena.Streams(nd)) {
-                    ops.Add(new MigrationOp.Seed((uint)(nb.Offset + at), nb.Key, path));
-                }
                 ops.AddRange(next.Begins.Where(b => b.Block == bi));
                 continue;
             }
@@ -384,8 +347,7 @@ public static class Derive {
                 var f = n.Fields[i];
                 var j = Enumerable.Range(0, o.Fields.Count).FirstOrDefault(k => o.Fields[k].Key == f.Key || f.Was.Contains(o.Fields[k].Key), -1);
                 if (j < 0) {
-                    SeedAdded(f.Type, nAt + nOff[i], Join(path, f.Key));  // New field keeps default bytes; seed streams.
-                    continue;
+                    continue;  // A new field keeps its default bytes.
                 }
                 used.Add(j);
                 if (world && f.Type != o.Fields[j].Type && f.Key.StartsWith("seat_", StringComparison.Ordinal)) {
@@ -404,17 +366,6 @@ public static class Derive {
                     Lineage(n.Retired.Contains(k) || k != key && Again(k), $"{instance}/{Join(path, k)}", k, $"Removed field key `{Join(path, k)}` is unaccounted for. Keep the field or mark `{k}` as retired.");
                 var removed = $"{instance}/{Join(path, key)}";
                 if (!dropped.Contains(removed)) dropped.Add(removed);
-            }
-        }
-
-        void SeedAdded(LType t, int at, string path) {
-            if (t is StreamType) {
-                ops.Add(new MigrationOp.Seed((uint)at, instance, path));
-            } else if (t is StructType st) {
-                var (_, _, off) = Measure.Struct(st, rule);
-                for (var k = 0; k < st.Fields.Count; k++) {
-                    SeedAdded(st.Fields[k].Type, at + off[k], Join(path, st.Fields[k].Key));
-                }
             }
         }
 

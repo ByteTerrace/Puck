@@ -112,7 +112,7 @@ public static unsafe class X64Moves {
                     0 => (X(), X()), 1 => (X(), G()), 2 => (X(), Memory(0)), 3 => (X(), Spot.Const(K())), 4 => (G(), X()), _ => (Memory(0), X()),
                 },
                 Way.Pair => rng.Next(4) switch { 0 => (X(), X()), 1 => (X(), Memory(1)), 2 => (Memory(1), X()), _ => (Memory(1), Memory(1)) },
-                _ => rng.Next(4) switch { 0 => (X(), X()), 1 => (X(), Memory(2)), 2 => (Memory(2), X()), _ => (Memory(2), Memory(2)) },
+                Way.Whole => rng.Next(4) switch { 0 => (X(), X()), 1 => (X(), Memory(2)), 2 => (Memory(2), X()), _ => (Memory(2), Memory(2)) },
             };
             if (to.Kind == 5 || to == from && to.Kind != 0 || !Fits(to, from, way) || !written.Add(to)) {
                 continue;
@@ -127,7 +127,7 @@ public static unsafe class X64Moves {
         Way.Word => to.Kind is 0 or 2 && from.Kind is 0 or 2 or 3 or 5,
         Way.Float => (to.Kind, from.Kind) is (1, 1) or (1, 0) or (1, 2) or (1, 3) or (0, 1) or (2, 1),
         Way.Pair => (to.Kind, from.Kind) is (1, 1) or (1, 4) or (4, 1) or (4, 4),
-        _ => (to.Kind, from.Kind) is (1, 1) or (1, 6) or (6, 1) or (6, 6),
+        Way.Whole => (to.Kind, from.Kind) is (1, 1) or (1, 6) or (6, 1) or (6, 6),
     };
 
     static void Check(Move[] moves, bool wide, string which, Spare spare, bool own = true) {
@@ -205,7 +205,7 @@ public static unsafe class X64Moves {
         for (var x = 0; x < 16; x++) {
             if (!spareVectors.Contains((Xmm)x) || Named(Spot.Of((Xmm)x))) {
                 var to = moves.FirstOrDefault(m => m.To == Spot.Of((Xmm)x));
-                var bytes2 = to is null ? (wide ? 32 : 16) : to.Way switch { Way.Float => 4, Way.Pair => 16, _ => 32 };
+                var bytes2 = to is null ? (wide ? 32 : 16) : to.Way switch { Way.Float => 4, Way.Pair => 16, Way.Word or Way.Whole => 32 };
                 Same(XmmAt + 32 * x, to is null && !wide ? 32 : bytes2, $"xmm{x}");
             }
         }

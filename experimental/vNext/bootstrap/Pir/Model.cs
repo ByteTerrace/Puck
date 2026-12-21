@@ -138,6 +138,15 @@ public sealed record Unary(Value Result, UnaryOp Op, Value A) : Instr {
 
 public enum Cmp { Eq, Ne, Lt, Le, Gt, Ge }
 
+public static class Cmps {
+    extension(Cmp c) {
+        /// <summary>The comparison that holds of the operands swapped: <c>a &lt; b</c> is <c>b &gt; a</c>.</summary>
+        public Cmp Mirrored => c switch { Cmp.Eq => Cmp.Eq, Cmp.Ne => Cmp.Ne, Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le };
+        /// <summary>The comparison that holds exactly when this one fails, of ordered operands: <c>a &lt; b</c> fails as <c>a &gt;= b</c>.</summary>
+        public Cmp Inverse => c switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, Cmp.Ge => Cmp.Lt };
+    }
+}
+
 public sealed record Compare(Value Result, Cmp Op, Value A, Value B) : Instr {
     /// <summary>The share of runs in which it held, from the cases of a `usual` block; null where nothing says. Only the estimate reads it.</summary>
     public double? Holds { get; init; }
@@ -213,7 +222,7 @@ public sealed record Atomic(Value Result, AtomicOp Op, Value Address, int Offset
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => Expected is null ? [Address, Operand] : [Address, Expected, Operand];
     /// <summary>Returns the canonical PIR and Puck spelling for <paramref name="op"/>.</summary>
-    public static string Name(AtomicOp op) => op switch { AtomicOp.Exchange => "exchange", AtomicOp.Add => "add", _ => "swap_if" };
+    public static string Name(AtomicOp op) => op switch { AtomicOp.Exchange => "exchange", AtomicOp.Add => "add", AtomicOp.SwapIf => "swap_if" };
 }
 
 public enum Sha256Op { Rnds2, Msg1, Msg2 }

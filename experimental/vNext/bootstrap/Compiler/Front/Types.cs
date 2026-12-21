@@ -16,7 +16,6 @@ public abstract record Ty {
     /// <summary>The <c>HostTable</c> pointer (<c>spec/abi.md §5</c>) whose members are host API entries.</summary>
     public static readonly Ty Host = new Special("Host");
 
-    public static readonly Ty Stream = new Special("stream");
 
     public sealed record Plain(PType Type, Bounds? Limits = null) : Ty {
         public override string ToString() => Type.ToString() + Limits?.Text(Type.Kind);
@@ -201,9 +200,7 @@ public abstract record Ty {
     /// <summary>Gets default leaf values in order, using zero where unspecified.</summary>
     public IEnumerable<Seq<UInt128>> Starts => this is Record r ? r.Members.SelectMany(m => m.Start ?? m.Type.Starts) : Leaves.Select(l => new Seq<UInt128>(new UInt128[l.Lanes]));
 
-    public bool InPlace => this == Stream || this is Array || (this is Record r && r.Members.Any(m => m.Type.InPlace));
-
-    public bool HoldsStream => this == Stream || (this is Record r && r.Members.Any(m => m.Type.HoldsStream));
+    public bool InPlace => this is Array || (this is Record r && r.Members.Any(m => m.Type.InPlace));
 
     /// <summary>Gets whether this type is or contains a view.</summary>
     public bool HoldsView => this is View || (this is Record r && r.Members.Any(m => m.Type.HoldsView)) || (this is Array a && a.Element.HoldsView);
@@ -228,7 +225,6 @@ public abstract record Ty {
 
     /// <summary>Returns the state-layout descriptor for this type (<c>spec/layout.md §2</c>), substituting <c>u8</c> for broken struct members.</summary>
     public LType ToLayout() => this switch {
-        _ when this == Stream => new StreamType(),
         // Compare layouts by numeric bounds only, ignoring how the source spelled them.
         Plain { Limits: { } b } p => p.Type.IsVector ? new VecType(p.Type.Kind, p.Type.Lanes, b with { Written = null }) : new ScalarType(p.Type.Kind, b with { Written = null }),
         Plain p => Verifier.ToLayout(p.Type),
@@ -253,7 +249,6 @@ public abstract record Ty {
 
     /// <summary>Reconstructs a predecessor field type (<c>old.field</c>) from its layout descriptor.</summary>
     public static Ty FromLayout(LType t) => t switch {
-        StreamType => Stream,
         ArrayType a => new Array(FromLayout(a.Element), a.Count),
         ScalarType s => new Plain(PType.Of(s.Kind), s.Limits),
         VecType v => new Plain(PType.Vec(v.Element, v.Count), v.Limits),
@@ -278,14 +273,14 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
     /// <summary>Fallback interval from -2^256 to 2^256, wide enough for a product of two <c>u128</c> values.</summary>
     public static readonly Range Any = new(-(BigInteger.One << 256), BigInteger.One << 256);
 
-    /// <summary>Returns the scalar range for <paramref name="t"/> or <see cref="Any"/> for unhandled kinds.</summary>
+    /// <summary>Returns the scalar range for <paramref name="t"/>, or <see cref="Any"/> for a float.</summary>
     public static Range Of(PType t) => t.Kind switch {
         Kind.Bool => new(0, 1),
-        _ when t.IsFixed => new(Formats.Fixed.Least(t.Kind), Formats.Fixed.Max(t.Kind)),
+        Kind.Fixed64 or Kind.Fixed32 or Kind.Unit64 => new(Formats.Fixed.Least(t.Kind), Formats.Fixed.Max(t.Kind)),
         Kind.Snorm16 => new(short.MinValue, short.MaxValue),
         Kind.Ptr => new(0, ulong.MaxValue),
-        _ when t.IsInt => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
-        _ => Any,
+        Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
+        Kind.Float16 or Kind.Float32 => Any,
     };
 
     public static Kind IntOf(PType t) => t.Kind;
