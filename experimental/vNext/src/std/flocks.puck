@@ -230,7 +230,7 @@ example {
 
 // Shifts a raw lane left by `up`, or right by `down` rounded ties-to-even. Scaling puts the largest lane's MSB at bit
 // 45, so rounding reaches at most 2^46 and `min` never clamps.
-fn landed(x: i64 in -9223372036854775807.., up: u64 in 0..64, down: u64 in 0..64) -> i64 in -(1 << 46)..=1 << 46 {
+fn landed(x: i64 in least(i64) + 1.., up: u64 in 0..64, down: u64 in 0..64) -> i64 in -(1 << 46)..=1 << 46 {
   let m = u64(abs(x))
   var q = m << up
   if down > 0 {
@@ -877,9 +877,9 @@ fn swirl(k: u32 in 0..256) -> fixed64x3 {
   var z = wrap(u64(k) * 0x9E3779B97F4A7C15 + 0x632BE59BD9B4E019)
   z = wrap((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9)
   z = wrap((z ^ (z >> 27)) * 0x94D049BB133111EB)
-  let x = from_raw(i64(z & 65535) - 32768)
-  let y = from_raw(i64((z >> 16) & 65535) - 32768)
-  let w = from_raw(i64((z >> 32) & 65535) - 32768)
+  let x = from_raw(i64(z & greatest(u16)) - 32768)
+  let y = from_raw(i64((z >> 16) & greatest(u16)) - 32768)
+  let w = from_raw(i64((z >> 32) & greatest(u16)) - 32768)
   return (x, y, w)
 }
 
@@ -1036,7 +1036,7 @@ fn smalls(d: &Draws, bits: u64 in 2..=62) -> fixed64x3 {
 fn wide(d: &Draws) -> fixed64 {
   let r = wrap(i64(draw(d = &d)))
   let s = draw(d = &d) % 64
-  return from_raw(max(r >> s, -9223372036854775807))
+  return from_raw(max(r >> s, least(i64) + 1))
 }
 
 fn wides(d: &Draws) -> fixed64x3 {

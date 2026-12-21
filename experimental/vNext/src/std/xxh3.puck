@@ -6,7 +6,7 @@
 module Xxh3
 import Primes
 
-const no_limit: u32 = 0xFFFFFFFF
+const no_limit: u32 = greatest(u32)
 const low_half: u64 = (1 << 32) - 1
 
 // Sizes in bytes. Long input is read in stripes. Each stripe moves on in the secret by one word, and the accumulators are

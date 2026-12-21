@@ -261,7 +261,7 @@ fn widen(to: &[u8], from: [u8], op: &Programs.Op) {
     let rest = from[wrap(i * u64(op.narrow))..] else { return }
     let part = rest[0..op.narrow] else { return }
     let highest = part[wrap(length(part) - 1)] else { return }
-    let fill: u64 = if op.act == .sext and highest >= 128 then 0xffffffffffffffff else 0
+    let fill: u64 = if op.act == .sext and highest >= 128 then greatest(u64) else 0
     store(u64, value, fill)
     store(u64, value[8..], fill)
     Views.copy(to = value, from = part)

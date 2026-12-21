@@ -9,7 +9,7 @@ import Pacer
 import Swapchains
 import Vk
 
-const none: u32 = 0xFFFFFFFF
+const none: u32 = greatest(u32)
 
 /// Lifecycle state of the current frame slot.
 // A submit returning VK_ERROR_DEVICE_LOST counts as submitted so shutdown does not resubmit it.
@@ -185,7 +185,7 @@ fn drained(g: &Block) -> bool {
 // Ends a timed frame stage and returns elapsed nanoseconds.
 fn spent(host: Host, g: &Block) -> u32 {
   let now = host.now_ns()
-  let took = u32(min(wrap(now - g.part_began), 0xFFFFFFFF))
+  let took = u32(min(wrap(now - g.part_began), greatest(u32)))
   g.part_began = now
   return took
 }

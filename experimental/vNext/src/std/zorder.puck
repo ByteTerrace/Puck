@@ -154,7 +154,7 @@ fn axis(key: u64, low: u64, high: u64, mask: u64) -> Axis {
     kept = if k > h then ~to_high else if k < l then ~to_low else all,
   )
 }
-const all: u64 = 0xFFFFFFFFFFFFFFFF
+const all: u64 = greatest(u64)
 
 // Keep the key above the lowest candidate bit, set that bit and clear everything below it.
 fn turn(key: u64, ones: u64 in 1..) -> u64 {

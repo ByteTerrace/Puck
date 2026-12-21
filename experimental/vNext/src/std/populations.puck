@@ -7,7 +7,7 @@ module Populations
 import Views
 
 // A place of this generation is never given again: the next one would begin from 0, and old names would come alive.
-const spent: u32 = 0xFFFFFFFF
+const spent: u32 = greatest(u32)
 
 /// Takes the lowest free place and returns it, or `none` if there is none. `occupancy` has a bit for each place of
 /// `generation`, and may have more.
@@ -140,7 +140,7 @@ example {
   // A place that has been given as often as a generation can count is passed by.
   let occupancy = stack([u64; 1])
   let generation = stack([u32; 2])
-  generation[0] = 0xFFFFFFFF
+  generation[0] = spent
   let place = take(occupancy = occupancy, generation = generation) else { return false }
   place == 1
   let _ = take(occupancy = occupancy, generation = generation) else { return occupancy[0] == 2 }

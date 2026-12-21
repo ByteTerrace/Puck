@@ -11,7 +11,7 @@ import Pacer
 import Vk
 
 /// Sentinel slot index indicating no swapchain.
-export const none: u32 = 0xFFFFFFFF
+export const none: u32 = greatest(u32)
 const most_images: u32 = 8
 
 /// Occupancy state of one swapchain slot.
@@ -148,7 +148,7 @@ fn free_place(s: &Block) -> u32 {
 // Reclaims the oldest retired swapchain after waiting for device idle (used when resize storms exhaust all 4 slots).
 fn take_oldest(d: &Device.Block, s: &Block) -> u32 {
   var oldest: u32 = none
-  var last: u64 = 0xFFFFFFFFFFFFFFFF
+  var last: u64 = greatest(u64)
   for i in 0..4 {
     if s.chains[i].state == .retiring and s.chains[i].last < last {
       oldest = i
@@ -384,7 +384,7 @@ export fn take_built(s: &Block) {
   }
   s.current = s.pending
   s.pending = none
-  if s.detached { release(s = &s, through = 0xFFFFFFFFFFFFFFFF) }
+  if s.detached { release(s = &s, through = greatest(u64)) }
 }
 
 // Restores a deferred rebuild request without downgrading a forced rebuild to a size check.

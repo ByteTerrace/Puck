@@ -2,7 +2,7 @@
 module Views
 
 /// Max view length in elements and max size in bytes.
-export const most: u32 = 0xFFFFFFFF
+export const most: u32 = greatest(u32)
 
 // Copy lengths sampled from `spec/records` (each about 1/62 of calls), used by the `usual` block for `copy`.
 const ticked: [u64; 62] = [

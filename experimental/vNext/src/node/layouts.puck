@@ -45,7 +45,7 @@ const deepest: u32 = 16
 
 /// Returns the upper-bound memory size (in bytes) required to open a layout descriptor of `length` bytes, a multiple of
 /// 8.
-export fn room(length: u64 in 0..=4294967295) -> u64 {
+export fn room(length: u64 in 0..=greatest(u32)) -> u64 {
   return Wholes.align_down(x = size(Layout) + length / 4 * size(Type) + 7, to = 8)
 }
 
@@ -130,7 +130,7 @@ fn pass_names(r: &Reader.Cursor) {
 }
 
 // Sentinel type index for enum variants without a payload.
-const nothing: u32 = 0xFFFFFFFF
+const nothing: u32 = greatest(u32)
 
 // Reads an enum variant's payload type index and skips its default bytes and discarded-payload aliases.
 fn held(r: &Reader.Cursor) -> u32 {
@@ -608,7 +608,7 @@ fn is_name(v: &Layout, one: &Type, value: [u8]) -> bool {
   let lists = v.text[one.names..] else { return false }
   Reader.open(r = &r, from = lists)
   // Variant numbers in the descriptor are sign-extended to 8 bytes; mask to the field width.
-  let all = if one.bytes >= 8 then 0xFFFFFFFFFFFFFFFF else (1 << u64((one.bytes & 7) * 8)) - 1
+  let all = if one.bytes >= 8 then greatest(u64) else (1 << u64((one.bytes & 7) * 8)) - 1
   for list in 0..2 {
     for k in 0..Reader.entries(r = &r) bound 4294967295 {
       Reader.skip_string(r = &r)

@@ -89,7 +89,7 @@ fn rank(keys: &[u64], ids: &[u32], to: &[u64], to_ids: &[u32]) -> bool {
 // bit is already decided higher up. This skips repeated sign bits even in 2D and 3D Morton keys.
 fn deciding(keys: [u64]) -> u64 {
   let n = length(keys)
-  if n < 4 { return 0xFFFFFFFFFFFFFFFF }
+  if n < 4 { return greatest(u64) }
   let first = keys[0]
   var differ: u64x4 = (0, 0, 0, 0)
   var one = differ
