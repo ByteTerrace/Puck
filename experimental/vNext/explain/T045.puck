@@ -1,0 +1,5 @@
+module Handed
+fn both(a: u32, b: u32, test: fn(v: u32) -> bool) -> bool {
+  let kept = test
+  return kept(v = a) and kept(v = b)
+}

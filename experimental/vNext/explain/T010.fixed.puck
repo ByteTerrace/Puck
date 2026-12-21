@@ -1,0 +1,2 @@
+module Pairs
+struct Pair { a: i32 }

@@ -1,0 +1,6 @@
+module Count
+fn total(n: u64 in 0..=1000) -> u64 {
+  var sum: u64 = 0
+  for i in 0..n { sum = wrap(sum + i) }
+  return sum
+}

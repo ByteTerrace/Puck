@@ -1,0 +1,5 @@
+module Ways
+fn ways(east: u32, north: u32) -> u32 depth 40 {
+  if east == 0 or north == 0 { return 1 }
+  return wrap(ways(east = east - 1, north = north) + ways(east = east, north = north - 1))
+}

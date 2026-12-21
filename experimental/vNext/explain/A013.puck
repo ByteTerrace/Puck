@@ -1,0 +1,7 @@
+module Bell
+state { rings: u32 = 0 }
+script ring() {
+  let before = rings
+  wait 2 seconds
+  rings = before
+}

@@ -1,0 +1,4 @@
+module Halves
+enum Phase { idle busy }
+fn pick(on: Phase) -> u32 { return 0 }
+workload(on: Phase) { pick(on = on) }

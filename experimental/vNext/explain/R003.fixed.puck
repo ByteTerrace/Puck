@@ -1,0 +1,2 @@
+module Share
+fn flip(a: i32 in -1000..=1000, b: i32 in -2..=-1) -> i32 { return a / b }

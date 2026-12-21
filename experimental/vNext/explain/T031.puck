@@ -1,0 +1,5 @@
+raw module Bytes
+export fn f(v: [u8]) -> bool {
+  if length(v) == 0 { return false }
+  return load(bool, v)
+}

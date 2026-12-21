@@ -1,0 +1,1 @@
+module Keys export state { h: u8 = 0 } module M import Keys input keys: Keys

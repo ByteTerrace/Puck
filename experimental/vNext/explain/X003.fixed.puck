@@ -1,0 +1,3 @@
+raw module Far
+fn same(p: u64) -> u64 { return p }
+property(p: u64) { same(p = p) == p }

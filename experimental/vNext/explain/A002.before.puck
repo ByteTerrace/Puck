@@ -1,0 +1,7 @@
+module Tank
+state { litres: u32 = 0 }
+world Bay {
+  rate 60
+  Tank()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

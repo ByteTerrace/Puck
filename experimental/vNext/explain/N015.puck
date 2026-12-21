@@ -1,0 +1,5 @@
+interface Dice {
+  fn roll(seed: u32) -> u32
+}
+module Fair implements Die
+export fn roll(seed: u32) -> u32 { return seed }

@@ -1,0 +1,2 @@
+raw module Four
+fn f(a: u64x4, b: u64x4) -> u64x4 { return wrap(a * (b >> 32)) }

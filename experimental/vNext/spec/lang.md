@@ -1491,8 +1491,9 @@ a correction because the checker suppresses dependent diagnostics.
 `puckc explain T011` shows each rejected program and its correction on one
 line. Choose a case such as `puckc explain T011.stack`, or a code with one
 example such as `puckc explain R001`, to see the compiler’s message.
-`front/explained` checks that each [example](../bootstrap/Compiler/Products/Explain.Codes.cs)
-reports only its own code and that the correction passes.
+The examples are files in [explain](../explain/says.txt), built into `puckc`: `says.txt` says what each code
+means, `CODE.puck` is refused and `CODE.fixed.puck` corrects it. `front/explained` checks that each example
+reports only its own code, that the correction passes, and that each file there belongs to an entry.
 
 A file whose comments say what the check says of it is a [case](../cases/README.md): `// says R001` beside a line expects
 that diagnostic there, with how its edit is trusted and texts that it holds, and `// edits mend it` that its edits make a

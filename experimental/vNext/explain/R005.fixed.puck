@@ -1,0 +1,3 @@
+module Sizes
+const sizes: [u32; 2] = [3, 7]
+fn last() -> u32 { return sizes[1] }

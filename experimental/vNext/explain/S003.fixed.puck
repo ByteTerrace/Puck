@@ -1,0 +1,2 @@
+module Words
+const when: u32 = 1

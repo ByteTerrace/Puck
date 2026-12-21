@@ -1,0 +1,3 @@
+raw module Wrong
+export struct Two { a: [u8] b: [u8] }
+export fn f(v: [u8]) -> Two { return Two(a = v, b = v) }

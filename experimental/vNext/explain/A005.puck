@@ -1,0 +1,5 @@
+module Loop
+fn f(n: u32) -> u32 {
+  if n > 4 { break }
+  return n
+}

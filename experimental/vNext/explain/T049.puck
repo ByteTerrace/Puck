@@ -1,0 +1,6 @@
+module Lists
+fn least(of: [T]) -> T? where T in any {
+  var found = of[0] else { return none }
+  for i in 1..length(of) { if of[i].rank < found.rank { found = of[i] } }
+  return found
+}

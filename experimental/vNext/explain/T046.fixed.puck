@@ -1,0 +1,3 @@
+module Handed
+fn either(a: u32, b: u32, test: fn(v: u32) -> bool) -> bool { return test(v = a) or test(v = b) }
+export fn some_even(a: u32, b: u32) -> bool { return either(a = a, b = b, test = (v) { v % 2 == 0 }) }

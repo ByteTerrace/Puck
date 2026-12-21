@@ -1,0 +1,3 @@
+module Lift
+state { height: fixed64 = 0 }
+tick { height = old.height }

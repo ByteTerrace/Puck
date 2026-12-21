@@ -1,0 +1,10 @@
+raw module Peek
+export fn read(p: ptr) -> u32 { return load(u32, p) }
+module Tank
+import Peek
+state { level: u8 = 0 }
+world Bay {
+  rate 60
+  Tank()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

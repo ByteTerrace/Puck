@@ -1,0 +1,3 @@
+module Halves
+fn half(x: u32) -> u32 { return x / 2 }
+workload(x: u32 in 0..10) { half(x = x) }
