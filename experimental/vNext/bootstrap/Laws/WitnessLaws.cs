@@ -166,7 +166,7 @@ static class WitnessLaws {
                 var drawer = new Drawer(rng, written, witness) { Stance = run < 2 ? run : rng.Next(4) + 2 };
                 BigInteger[][][] all = [.. takes.Select(p => drawer.Leaves(p.Type).ToArray())];
                 // Only arguments that satisfy the function's facts can be handed to it.
-                for (var tries = 0; tries < 200 && !f.Facts.All(x => x.OfResult || x.Names.Aggregate(x.Plus, (sum, name) => sum + name.Times * all[name.Of][name.Leaf][0]) <= 0); tries++) {
+                for (var tries = 0; tries < 200 && !f.Facts.All(x => x.OfResult || x.Names.Aggregate(x.Plus, (sum, name) => sum + name.Times * all[name.Of][name.Leaf][Math.Max(0, name.Lane)]) <= 0); tries++) {
                     if (tries == 199) throw new RangeWitness.Stopped("no arguments satisfy its facts");
                     all = [.. takes.Select(p => new Drawer(rng, written, witness) { Stance = rng.Next(4) + 2 }.Leaves(p.Type).ToArray())];
                 }
@@ -356,7 +356,8 @@ static class WitnessLaws {
     static string[] Facts(Random rng) {
         T Any<T>(params T[] of) => of[rng.Next(of.Length)];
         string Function(int n) {
-            string Limits() => rng.Next(-9, 9) is var low ? $"i64 in {low}..={low + rng.Next(1, 20)}" : "";
+            var kind = Any("i64", "i64", "fixed64", "fixed64", "wide");
+            string Limits() => kind == "wide" ? "fixed64" : rng.Next(-9, 9) is var low ? $"{kind} in {low}..={low + rng.Next(1, 20)}" : "";
             string[] types = [Limits(), Limits(), Limits()];
             string Sum(string a, string b, string c) => Any(a, a, $"{a} + {rng.Next(1, 4)}", $"{a} + {b}", $"{a} - {c}", $"2 * {a}");
             string Said(string a, string b, string c) => $"{Sum(a, b, c)} {Any("<", "<=", ">", ">=", "==")} {Any(b, b, $"{b} - {rng.Next(1, 4)}", c, $"{rng.Next(-9, 30)}")}";
@@ -366,7 +367,7 @@ static class WitnessLaws {
                 ("max(y, z) - 1", " and result < z + 20"), ("x - 1", " and result < x"), (Any("x", "y", "z"), $" and result {Any("<", "<=", ">=", "==")} {Any("x", "y", "x + y", "z + 1")}"));
             var call = $"g{n}(x = {Any("a", "a", "b", "a + 1")}, y = {Any("b", "b", "a", "b - 1")}, z = c)";
             var asks = string.Join(" and ", facts.Select(f => f.Replace("x", "a", StringComparison.Ordinal).Replace("y", "b", StringComparison.Ordinal).Replace("z", "c", StringComparison.Ordinal)));
-            return $"fn g{n}(x: {types[0]}, y: {types[1]}, z: {types[2]}) -> i64 where {string.Join(" and ", facts)}{promise} {{ {Reads("r", "x", "y", "z")}return {gives} }} "
+            return $"fn g{n}(x: {types[0]}, y: {types[1]}, z: {types[2]}) -> {(kind == "wide" ? "fixed64" : kind)} where {string.Join(" and ", facts)}{promise} {{ {Reads("r", "x", "y", "z")}return {gives} }} "
                 + $"fn c{n}(a: {types[0]}, b: {types[1]}, c: {types[2]}) {{ if {asks} {{ let k = g{n}(x = a, y = b, z = c) {Reads("s", "k", "a", "b")}}} "
                 + (rng.Next(2) == 0 ? $"let o = {call} else {{ return }} {Reads("t", "o", "b", "c")}{Reads("u", "a", "b", "c")}" : "") + "}";
         }
@@ -406,16 +407,20 @@ static class WitnessLaws {
     static string[] Members(Random rng) {
         T Any<T>(params T[] of) => of[rng.Next(of.Length)];
         string Function(int n) {
-            string Fact(string a, string b) => $"{a}{Any("", "", $" + {rng.Next(1, 4)}", " + top")} {Any("<", "<=", "<=", ">=")} {b}{Any("", "", $" + {rng.Next(9)}")}";
-            var says = Any("low <= high", Fact("low", "high"), $"{Fact("low", "high")} and {Fact("high", "top")}", "low <= high and high <= top", "low + top == high", "used <= length(room)");
-            var made = $"struct S{n} {{ low: i64 in -20..=20 high: i64 in -20..=20 top: i64 in -20..=20 used: u64 in 0..=9 room: [u8] }} where {says}";
+            var type = Any("i64 in -20..=20", "i64 in -20..=20", "fixed64 in -20..=20", "fixed64", "fixed64x2 in -20..=20", "fixed64x2");
+            // A comparison of vectors says it of each lane.
+            string Each(string compared) => type.StartsWith("fixed64x2", StringComparison.Ordinal) ? $"all({compared})" : compared;
+            string Fact(string a, string b) => Each($"{a}{Any("", "", $" + {rng.Next(1, 4)}", " + top")} {Any("<", "<=", "<=", ">=")} {b}{Any("", "", $" + {rng.Next(9)}")}");
+            var says = Any(Each("low <= high"), Fact("low", "high"), $"{Fact("low", "high")} and {Fact("high", "top")}", $"{Each("low <= high")} and {Each("high <= top")}", Each("low + top <= high"), "used <= length(room)");
+            var made = $"struct S{n} {{ low: {type} high: {type} top: {type} used: u64 in 0..=9 room: [u8] }} where {says}";
             string Of(string s) => $"{s}.{Any("low", "high", "low", "high", "top")}";
             string Reads(string mark, string s) => $"let {mark}1 = {s}.high - {s}.low let {mark}2 = {s}.low - {s}.high let {mark}3 = {s}.top - {s}.high let {mark}4 = {s}.low + {s}.top - {s}.high let {mark}5 = length({s}.room) let {mark}6 = i64({mark}5) - i64({s}.used) ";
-            string Value(string s) => Any(Of(s), "x", $"clamp({Of(s)} + {rng.Next(-2, 3)})", $"min({Of(s)}, {Of(s)})", $"max({Of(s)}, x)", $"{rng.Next(-20, 21)}");
+            string Held(string value) => type.Contains(" in ", StringComparison.Ordinal) ? $"clamp({value})" : value;
+            string Value(string s) => Any(Of(s), "x", Held($"{Of(s)} + {rng.Next(-2, 3)}"), Held($"{Of(s)} + x"), Held($"{Of(s)} - {Of(s)}"), $"min({Of(s)}, {Of(s)})", $"max({Of(s)}, x)");
             string Write(string s) => rng.Next(5) == 0 ? $"{s}.used = {Any("0", $"min({s}.used + 1, 9)", $"{s}.used / 2")} " : $"{Of(s)} = {Value(s)} ";
-            string Some(string s) => rng.Next(3) == 0 ? $"if {Of(s)} {Any("<", "<=", "==")} {Value(s)} {{ {Write(s)}}} " : Write(s);
-            return $"{made} fn m{n}(s: &S{n}, t: &S{n}, v: S{n}, x: i64 in -20..=20) {{ {Reads("a", "s")}{Some("s")}{Reads("b", "s")}{Any(Some("t"), "t.top = x ", "")}{Reads("c", "s")}{Reads("d", "v")}{Reads("e", "t")}}} "
-                + $"fn n{n}(v: S{n}, x: i64 in -20..=20) {{ var w = v {Some("w")}{Reads("a", "w")}let u = S{n}(low = {Value("w")}, high = {Value("v")}, top = {Value("v")}, used = v.used, room = v.room) else {{ return }} {Reads("b", "u")}}}";
+            string Some(string s) => rng.Next(3) == 0 ? $"if {Each($"{Of(s)} {Any("<", "<=", "==")} {Any(Of(s), "x")}")} {{ {Write(s)}}} " : Write(s);
+            return $"{made} fn m{n}(s: &S{n}, t: &S{n}, v: S{n}, x: {type}) {{ {Reads("a", "s")}{Some("s")}{Reads("b", "s")}{Any(Some("t"), "t.top = x ", "")}{Reads("c", "s")}{Reads("d", "v")}{Reads("e", "t")}}} "
+                + $"fn n{n}(v: S{n}, x: {type}) {{ var w = v {Some("w")}{Reads("a", "w")}let u = S{n}(low = {Value("w")}, high = {Value("v")}, top = {Value("v")}, used = v.used, room = v.room) else {{ return }} {Reads("b", "u")}}}";
         }
         return ["module Members", .. Enumerable.Range(0, 40).Select(Function)];
     }
@@ -430,7 +435,7 @@ static class WitnessLaws {
         const int seed = 1, rounds = 6;
         foreach (var (plant, name) in new[] {
             (Plants.InSteps, "wide integers"), (Plants.GuardShort, "guards and loops"), (Plants.RoundedDown, "formulas"), (Plants.CoefficientShort, "ranged formulas"), (Plants.TurnShort, "counting loops"), (Plants.WriteShort, "places"), (Plants.HoleNamed, "variants"),
-            (Plants.FactShort, "facts"), (Plants.RelationShort, "relations"), (Plants.BreakUnseen, "relations"), (Plants.SelfUnseen, "relations"), (Plants.MemberShort, "members"),
+            (Plants.FactShort, "facts"), (Plants.RelationShort, "relations"), (Plants.BreakUnseen, "relations"), (Plants.SelfUnseen, "relations"), (Plants.MemberShort, "members"), (Plants.SumUnstopped, "members"),
         }) {
             Plants.Now = plant;
             try {
@@ -445,7 +450,7 @@ static class WitnessLaws {
                 Plants.Now = null;
             }
         }
-        Console.WriteLine("front/ranges-plants: twelve claims that say too much are each shown by a value outside");
+        Console.WriteLine("front/ranges-plants: thirteen claims that say too much are each shown by a value outside");
     }
 
     public static void Hold() => Hold(Random.Shared.Next(1_000_000), 2, 6, 2_000);
