@@ -30,6 +30,7 @@ public static class Runner {
         new("x86/forms", X64Forms.Forms, seed => X64Forms.Run(seed, 2), Within: 180),
         new("x86/moves", X64Moves.Moves, seed => X64Moves.Run(seed, 400)),
         new("x86/declared", X64Declared.Declared, seed => X64Declared.Run(seed, 10), Within: 300),
+        new("x86/demands", X64Demands.Demands, seed => X64Demands.Run(seed, 60), Within: 180),
         new("front/effects", EffectLaws.Inferred),
         new("spirv/values", GpuValueLaws.EmittedValues, seed => GpuValueLaws.Emitted(seed, 3)),
         new("spirv/forms", GpuValueLaws.EmittedForms),
