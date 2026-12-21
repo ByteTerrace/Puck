@@ -37,8 +37,25 @@ static unsafe class CycleLaws {
 
     public static void Check() => Check(1);
 
-    /// <summary>The search takes its memory from the caller, so a thread of the runner calls it as it is, on Windows too, whose threads have 1 MB.</summary>
-    public static void Check(int seed) => Checked(seed);
+    /// <summary>
+    /// The stack of the thread on which the two are compared. The search in Puck takes its memory from the caller. The one in C# calls
+    /// itself once for each function of a chain, 4,400 deep for the large graph, and a thread of the runner has 1 MB on Windows.
+    /// </summary>
+    const int Stack = 64 << 20;
+
+    public static void Check(int seed) {
+        Exception? thrown = null;
+        var thread = new Thread(() => {
+            try {
+                Checked(seed);
+            } catch (Exception e) {
+                thrown = e;
+            }
+        }, Stack);
+        thread.Start();
+        thread.Join();
+        if (thrown is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(thrown).Throw();
+    }
 
     static void Checked(int seed) {
         static IEnumerable<string> Under(string folder) => Directory.GetFiles(Path.Combine(Paths.Root, folder), "*.puck", SearchOption.AllDirectories).Order(StringComparer.Ordinal);
