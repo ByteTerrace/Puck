@@ -81,6 +81,45 @@ export fn by_word(words: &[u32; 8], data: [u8]) -> [u8] {
   return rest
 }
 
+example {
+  // FIPS 180-4's messages, padded: "abc" in one block, and two blocks with three bytes more that stay behind.
+  let one = stack([u32; 8])
+  let two = stack([u32; 8])
+  for i in 0..8 {
+    one[i] = initial[i]
+    two[i] = initial[i]
+  }
+  let abc = stack([u8; 64])
+  abc[0] = 0x61
+  abc[1] = 0x62
+  abc[2] = 0x63
+  abc[3] = 0x80
+  abc[63] = 0x18
+  let data = stack([u8; 131])
+  Views.copy(to = data, from = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")
+  data[56] = 0x80
+  data[126] = 0x01
+  data[127] = 0xc0
+  length(by_word(words = &one, data = abc)) == 0
+  length(by_word(words = &two, data = data)) == 3
+  one[0] == 0xba7816bf
+  one[1] == 0x8f01cfea
+  one[2] == 0x414140de
+  one[3] == 0x5dae2223
+  one[4] == 0xb00361a3
+  one[5] == 0x96177a9c
+  one[6] == 0xb410ff61
+  one[7] == 0xf20015ad
+  two[0] == 0x248d6a61
+  two[1] == 0xd20638b8
+  two[2] == 0xe5c02693
+  two[3] == 0x0c3e6039
+  two[4] == 0xa33ce459
+  two[5] == 0x64ff2167
+  two[6] == 0xf6ecedd4
+  two[7] == 0x19db06c1
+}
+
 /// Returns the remaining 0 to 63 bytes of `data` after compressing complete blocks into `words` with x86 SHA
 /// instructions. Check `Cpu.Features.sha` first. Executing a SHA instruction on an unsupported CPU faults.
 export fn by_instruction(words: &[u32; 8], data: [u8]) -> [u8] {
