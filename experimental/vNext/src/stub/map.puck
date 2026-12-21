@@ -73,7 +73,7 @@ fn check(root: ptr, plan: &Plan.Plan, entries: &[Entry]) -> Refusal {
     if found != .good { return .unverified }
     e.file = opened.rest
     let refused = Pkm.read(file = e.file, image = &e.image)
-    if refused != .none { return Refusal(u32(refused)) else .header }
+    if refused != .none { return Refusal(u32(refused)) }
     if e.image.raw and not plan.node { return .raw }
     if not paired(e = &e, codes = length(entries)) { return .slot }
   }

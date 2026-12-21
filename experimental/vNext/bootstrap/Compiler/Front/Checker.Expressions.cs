@@ -1590,7 +1590,9 @@ public sealed partial class Checker {
             return (Factor(l, type), Factor(r, type));
         }
         if (left != Bare.Typed) {
-            return Backwards(l, r, want, type => Factor(l, Hint(type), r));
+            // The count of a shift says nothing of the number that is shifted: in `1 << n` that takes the wider type of the place.
+            var shifted = operation == Arith.Shl && !choosing && want is Ty.Plain { IsWhole: true, Type.IsVector: false } place ? place.Bare : null;
+            return Backwards(l, r, shifted is null ? want : null, type => Factor(l, shifted is { Pir: { } wide } && type.Pir is { IsInt: true } count && wide.Width > count.Width ? shifted : Hint(type), r));
         }
         // A mixed product's result type does not determine either factor's literal type.
         if (product && right == Bare.Typed) want = null;

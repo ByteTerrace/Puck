@@ -385,7 +385,8 @@ Everywhere else two integers of different types meet in the one whose type
 holds every value of the other, operands as well as the arms of an `if` and
 what `min`, `max` and `clamp` take: over a `u32` and a `u64`, an untyped `let`
 is a `u64`. Where neither does, as with `u32` and `i32`, convert one (`T001`). A
-shift's count may be of any integer type.
+shift's count may be of any integer type, and says nothing of the number that
+is shifted: into a `u64`, `1 << n` is a `u64`.
 
 A comparison's operands are exact further: through `+`, `-` and `*` and parentheses, a sum, difference or product
 may pass 128 bits, to 256 (`R001` past that), and two integers of types that no 128-bit type holds together
@@ -780,7 +781,9 @@ a default for old saves, as in `shelf(u8 = 5)`.
 
 Only numbered enums (`enum Exit: u32 { good = 0 refused = 1 }`) convert
 to and from their declared integer type (signed or unsigned, 8 to 64 bits).
-`Exit(n)` returns `none` for an unknown number. Store the integer in
+`Exit(n)` is the variant where `n` is proved to name one, as
+`Suit(i / 13)` does for `i` in `0..52`. Otherwise it returns `none` for an
+unknown number. Store the integer in
 structs filled by the OS or a driver.
 
 A flag set (`set Use: u32 { read = 1 write = 2 }`) admits every underlying
@@ -803,7 +806,8 @@ integers. A slice is read-only unless a writable view is requested,
 explicitly with `&v[..]` or by context. `&v[i]` refers to a struct element.
 Overlapping views observe writes in statement order.
 
-`stack([T; N])` gives a zeroed writable buffer up to 1 MiB. Its length may be
+`stack([T; N])` gives a writable buffer up to 1 MiB, its numbers zero and the
+members of its structs at their defaults. Its length may be
 known only when the code runs, as in `stack([u64; length(items)])` after
 `if length(items) > 1024 { return false }`: the frame has room for the proved
 limit, and only the part in use is cleared. So a function makes its own

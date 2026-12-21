@@ -135,6 +135,14 @@ static class ExtractionLaws {
         // An integer that `float32` holds exactly goes into it by itself, in a formula, an argument, a lane and an arm of an `if`.
         ("fn g(n: u32 in 0..=9) -> float32 { let half = n * 0.5 let two: float32x2 = (n, 0.25) return max(half, n) + two.x * two.y + (if n < 4.5 then n else 0.5) } fn f(n: u32 in 0..=9) -> bool { return g(n = n) == g(n = 9 - (9 - n)) and g(n = n) > 6 }", n => n * 1.25 + (n < 5 ? n : 0.5) > 6 ? 1 : 0),
         ("fn h(x: float32) -> float32 { return x * 2 } fn f(n: u32 in 0..=9) -> bool { return h(x = n) > 9 }", n => n * 2 > 9 ? 1 : 0),
+        // A number that is proved to name a variant is the variant; any other gives none, one that wraps onto a variant's number too.
+        ("enum Suit: u8 { clubs = 0 diamonds = 1 hearts = 2 spades = 3 } fn f(n: u32 in 0..=9) -> u32 { let s = Suit(n / 3) return if s == .hearts then 1 else 0 }", n => n / 3 == 2 ? 1 : 0),
+        ("enum Suit: u8 { clubs = 0 diamonds = 1 hearts = 2 spades = 3 } fn f(n: u32 in 0..=9) -> u32 { let s = Suit(n * 64 + 1) else { return 9 } let t = Suit(n - 5) else { return u32(s) } return u32(t) * 10 + u32(s) }", n => n == 0 ? 1 : 9),
+        ("enum Odd: u8 { one = 1 three = 3 five = 5 } fn f(n: u32 in 0..=9) -> u32 { let s = Odd(n) else { return 0 } return u32(s) }", n => n is 1 or 3 or 5 ? n : 0),
+        // Room for structs starts each of them with its members' defaults.
+        ("struct Card { suit: u32 = 7 rank: u32 in 1..=13 = 1 } struct Hand { a: Card b: Card = Card(suit = 2, rank = 5) n: i64 } fn f(n: u32 in 0..=9) -> u32 { var s: u32 = 0 for turn in 0..2 { let hands = stack([Hand; n]) for i in 0..n { s = wrap(s + hands[i].a.suit * 100 + hands[i].a.rank * 10 + hands[i].b.rank) hands[i].a.rank = 9 hands[i].n = 3 } } return s }", n => n * 2 * 715),
+        // What is shifted takes the type of the place, not that of the count.
+        ("fn f(n: u32 in 0..=9) -> u64 { let seen: u64 = 5 return seen | (1 << (n * 6)) }", n => 5 | 1L << (int)n * 6),
         // A `let` without a type is a place of the type of its operands: only its value has to fit there, however it is made.
         ("fn f(n: u32 in 0..=9) -> u32 { let apart = abs(n - 4) return apart }", n => Math.Abs(n - 4)),
         ("fn f(n: u32 in 0..=9) -> u8 { let heat: u8 = n * 20 let left = max(heat - 90, 0) var more = min(left - 5, 40) else { return 99 } more = more + 1 return more }", n => n * 20 - 95 < 0 ? 99 : Math.Min(n * 20 - 95, 40) + 1),
