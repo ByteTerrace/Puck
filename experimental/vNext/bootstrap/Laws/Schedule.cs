@@ -12,8 +12,9 @@ public sealed record Outcome(Law Law, Verdict Verdict, string Line, string Said)
 /// <summary>
 /// Runs laws side by side, as many as there are processors and as long as memory allows, then again alone those that ran
 /// out of memory beside others. Time and memory are what a law shares with the others: a law that runs out of either beside
-/// them is not wrong for that. Beside others a law gets three times its limit, and is "not run" if it is still running
-/// then; a law that runs out of memory beside others is run again alone. Alone, each limit holds. A law's own output is
+/// them is not wrong for that. A law that is late beside others goes on, and gets its limit
+/// once more after they have ended: it is "not run" if it is still running then. A law that runs out of memory beside
+/// others is run again alone. Alone, each limit holds. A law's own output is
 /// kept: a law that passes shows only its lines that begin with its name, and one that fails shows all of it.
 /// </summary>
 public static class Schedule {
@@ -39,6 +40,13 @@ public static class Schedule {
         var gate = new SemaphoreSlim(Math.Max(1, processors));
         var running = 0;
         var again = new List<Law>();
+        var late = new List<Running>();
+        void Late(Running r) {
+            lock (late) late.Add(r);
+        }
+        void Again(Law l) {
+            lock (again) again.Add(l);
+        }
         var beside = laws.Count(l => !l.Alone) > 1;
         await Task.WhenAll(laws.Where(l => !l.Alone).Select(async law => {
             await gate.WaitAsync();
@@ -47,12 +55,7 @@ public static class Schedule {
                 while (Volatile.Read(ref running) > 0 && Pressed()) await Task.Delay(100);
                 Interlocked.Increment(ref running);
                 try {
-                    var o = await Attempt(law, beside, required(law));
-                    if (o is null) {
-                        lock (again) again.Add(law);
-                    } else {
-                        Tell(o);
-                    }
+                    if (await Finish(Start(law), beside, required(law), false, Late, Again) is { } o) Tell(o);
                 } finally {
                     Interlocked.Decrement(ref running);
                 }
@@ -60,10 +63,14 @@ public static class Schedule {
                 gate.Release();
             }
         }));
+        // A late law has run on beside the others, and they have ended.
+        foreach (var r in late.OrderBy(r => r.Law.Name, StringComparer.Ordinal)) {
+            if (await Finish(r, true, required(r.Law), true, Late, Again) is { } o) Tell(o);
+        }
         foreach (var law in again.OrderBy(l => l.Name, StringComparer.Ordinal).Concat(laws.Where(l => l.Alone))) {
             GC.Collect();
             GC.WaitForPendingFinalizers();
-            Tell((await Attempt(law, false, required(law)))!);
+            Tell((await Finish(Start(law), false, required(law), false, Late, Again))!);
         }
         return outcomes;
     }
@@ -80,8 +87,16 @@ public static class Schedule {
         return GC.GetTotalMemory(false) > info.TotalAvailableMemoryBytes * HeapShare || info.MemoryLoadBytes > info.HighMemoryLoadThresholdBytes;
     }
 
-    /// <summary>Runs one law and says how it ended, or null if it ran out of memory beside others and is to run again alone.</summary>
-    static async Task<Outcome?> Attempt(Law law, bool beside, bool required) {
+    /// <summary>A law under way: its task, its own time and what it has written.</summary>
+    sealed record Running(Law Law, Task Task, Stopwatch Timer, StringBuilder Said) {
+        public string Line(string how) => $"{how}{Law.Name} ({Timer.Elapsed.TotalMilliseconds:0.0} ms)";
+
+        public string Text() {
+            lock (Said) return Said.ToString();
+        }
+    }
+
+    static Running Start(Law law) {
         var said = new StringBuilder();
         var timer = Stopwatch.StartNew();
         var task = Task.Factory.StartNew(() => {
@@ -92,30 +107,33 @@ public static class Schedule {
                 timer.Stop();
             }
         }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        string Line(string how) => $"{how}{law.Name} ({timer.Elapsed.TotalMilliseconds:0.0} ms)";
-        string Text() {
-            lock (said) return said.ToString();
-        }
-        var late = false;
+        return new(law, task, timer, said);
+    }
+
+    /// <summary>
+    /// Waits for a law and says how it ended, or null: when it is late beside others, <paramref name="late"/> takes it, and when
+    /// it runs out of memory there, <paramref name="again"/> does. A law that <paramref name="wasLate"/> waits for its limit once more.
+    /// </summary>
+    static async Task<Outcome?> Finish(Running r, bool beside, bool required, bool wasLate, Action<Running> late, Action<Law> again) {
+        var law = r.Law;
         try {
             try {
-                await task.WaitAsync(TimeSpan.FromSeconds(law.Within));
-            } catch (TimeoutException) when (beside && Planted != 2) {
-                late = true;
-                try {
-                    await task.WaitAsync(TimeSpan.FromSeconds(2 * law.Within));
-                } catch (TimeoutException) {
-                    return new(law, Verdict.NotRun, $"{law.Name}: not run: still running after {3 * law.Within} s beside other laws, three times its limit", Text());
-                }
+                await r.Task.WaitAsync(TimeSpan.FromSeconds(law.Within));
+            } catch (TimeoutException) when (beside && !wasLate && Planted != 2) {
+                late(r);
+                return null;
             }
-            return new(law, Verdict.Passed, Line("pass ") + (late ? $", late beside other laws: its limit is {law.Within} s" : ""), Text());
+            return new(law, Verdict.Passed, r.Line("pass ") + (wasLate ? $", late beside other laws: its limit is {law.Within} s" : ""), r.Text());
         } catch (Exception e) when (OutOfMemory(e) && beside && Planted != 1) {
+            again(law);
             return null;
         } catch (LawFailure e) when (e.NotRun && !required) {
-            return new(law, Verdict.NotRun, $"{Line("")}: {e.Message}", Text());
+            return new(law, Verdict.NotRun, $"{r.Line("")}: {e.Message}", r.Text());
+        } catch (TimeoutException) when (wasLate) {
+            return new(law, Verdict.NotRun, $"{law.Name}: not run: late beside other laws, and still running {law.Within} s, its limit, after they ended", r.Text());
         } catch (Exception e) {
-            var why = e is TimeoutException ? $"time limit of {law.Within} s exceeded{(beside ? " beside other laws" : "")}" : Runner.Cause(e);
-            return new(law, Verdict.Failed, $"{Line("FAIL ")}: {why.ReplaceLineEndings(" | ")}", Text());
+            var why = e is TimeoutException ? $"time limit of {law.Within} s exceeded" : Runner.Cause(e);
+            return new(law, Verdict.Failed, $"{r.Line("FAIL ")}: {why.ReplaceLineEndings(" | ")}", r.Text());
         }
     }
 
