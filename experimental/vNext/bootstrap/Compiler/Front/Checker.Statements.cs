@@ -706,7 +706,7 @@ public sealed partial class Checker {
                 var head = new Span(s.Span.Start, table.Span.End);
                 var trust = table.Text == arg.Value.Text && !source.Slice(head).Contains("//") ? Trust.Fix : Trust.Suggestion;
                 message = message with {
-                    Untried = ("`stack` returns a writable view.", "Use `let` and omit the type before `=`. You can still assign to the elements.",
+                    Untried = ("`stack` returns a writable view.", "Use `let` and omit the type before `=`. See `puckc explain T011.stack`.",
                         [new Edit(head, $"let {s.TextOf(local)}", trust)]),
                 };
             }

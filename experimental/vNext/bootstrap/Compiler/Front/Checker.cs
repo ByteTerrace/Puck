@@ -506,7 +506,7 @@ public sealed partial class Checker {
             case SyntaxKind.Import when Name(1) is { } n && module.Syntax.All(SyntaxKind.Input).Any(i => OwnerOf(module.Syntax, i)?.Name == s.TextOf(n)):
                 Error("N002", s.Span, new($"Redundant `import {s.TextOf(n)}`") {
                     Note = $"An `input` declaration already imports `{s.TextOf(n)}`.",
-                    Help = "Remove this `import`.",
+                    Help = "Remove this `import`. See `puckc explain N002.import`.",
                 }, Replace(s.Span, ""));
                 break;
             case SyntaxKind.Import when Name(1) is { } n:
@@ -1044,7 +1044,7 @@ public sealed partial class Checker {
                     type = Ty.Unknown;
                 } else if (type.InPlace) {
                     Error("T011", p.Nodes[^1].Span, new($"Parameter cannot take `{type}` by value because it contains an array") {
-                        Help = "Pass a struct by reference, or pass a view of the array elements.",
+                        Help = "Pass the struct by reference or pass a view of its array elements. See `puckc explain T011.struct`.",
                     }, Stand(p.Nodes[^1].Span, $"&{type}"));
                     type = Ty.Unknown;
                 }

@@ -932,8 +932,9 @@ format error codes.
 `also` groups uses of a missing name. Further errors can surface after
 a correction because the checker suppresses dependent diagnostics.
 
-`puckc explain R001` says what a code means, runs a program refused with
-exactly that code to show its message, and shows the program accepted once
-mended. `puckc explain` lists every code. The law `front/explained` holds
-one [entry](../bootstrap/Compiler/Products/Explain.Codes.cs) for each code
-the compiler names, and runs both programs of each.
+`puckc explain` lists diagnostic codes. For a code with several examples,
+`puckc explain T011` shows each rejected program and its correction on one
+line. Choose a case such as `puckc explain T011.stack`, or a code with one
+example such as `puckc explain R001`, to see the compiler’s message.
+`front/explained` checks that each [example](../bootstrap/Compiler/Products/Explain.Codes.cs)
+reports only its own code and that the correction passes.

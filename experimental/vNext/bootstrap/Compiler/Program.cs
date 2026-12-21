@@ -22,8 +22,8 @@ public static class Program {
                                                   Plant simple mistakes in the functions that `every` and `example` reach, one at a time, and tell
                                                   which ones no block notices, each with an input that shows it. Exits with 1 if there are any.
                                                   --all adds those for which no input that shows a difference was found.
-        puckc explain [<code>]                    Explain a diagnostic such as R001: a rejected program, its diagnostic output,
-                                                  and a fixed example. Without a code, list every code.
+        puckc explain [<code>[.<case>]]           Show a rejected program and its correction. For a code with several cases,
+                                                  choose one for details, as in puckc explain T011.stack. Omit the code to list all.
         puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting
                                                   and exits with 1 if any need changes. It writes nothing.
         puckc ask <name> [<path>... [--and <path>...]...]

@@ -9,7 +9,8 @@ namespace Puck.Compiler;
 public static partial class Explain {
     /// <summary>A diagnostic code summary, a program rejected with that exact code, and a fixed example.</summary>
     /// <param name="Says">One or two plain sentences stating what the code means, independent of any single message's wording.</param>
-    public sealed record Entry(string Code, string Says, string Refused, string Accepted) {
+    public sealed record Entry(string Code, string Says, string Refused, string Accepted, string? Case = null) {
+        public string Key => Case is null ? Code : $"{Code}.{Case}";
         /// <summary>Programs composed and accepted in order before running either example, for diagnostics involving running worlds.</summary>
         public IReadOnlyList<string> Earlier { get; init; } = [];
     }
@@ -53,12 +54,18 @@ public static partial class Explain {
     /// <returns>0 on success, or 1 if the code has no entry.</returns>
     public static int Say(string? code, Action<string> say) {
         if (code is null) {
-            foreach (var e in All) say($"{e.Code}  {e.Says}");
+            foreach (var e in All) say($"{e.Key}  {e.Says}");
             say("Run `puckc explain CODE` to see a rejected program, its diagnostic output, and a fixed example.");
             return 0;
         }
-        code = code.ToUpperInvariant();
-        if (All.FirstOrDefault(e => e.Code == code) is not { } entry) {
+        var cases = All.Where(e => e.Code.Equals(code, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (cases.Count > 1) {
+            foreach (var e in cases) say($"{e.Key}  {e.Says}  {e.Refused}  →  {e.Accepted}");
+            say($"Run `puckc explain {cases[0].Key}` or choose another case above for the full diagnostic.");
+            return 0;
+        }
+        if (All.FirstOrDefault(e => e.Key.Equals(code, StringComparison.OrdinalIgnoreCase)) is not { } entry) {
+            code = code.ToUpperInvariant();
             say(code.Length == 5 && code[..3].All(char.IsAsciiLetterUpper) && code[3..].All(char.IsAsciiDigit)
                 ? $"`{code}` is a format refusal (three letters and two digits), documented in the corresponding format spec. `puckc explain` covers language diagnostics (one letter and three digits)."
                 : $"Unknown diagnostic code `{code}`. Run `puckc explain` to list all codes.");
@@ -66,7 +73,7 @@ public static partial class Explain {
         }
         var path = $"{entry.Code}.puck";
         var heard = Run(path, entry.Refused, entry.Earlier);
-        var text = new StringBuilder($"{entry.Code}: {entry.Says}\n");
+        var text = new StringBuilder($"{entry.Key}: {entry.Says}\n");
         if (entry.Earlier.Count > 0) {
             text.Append($"\nAfter {(entry.Earlier.Count == 1 ? "this program was" : "these programs were")} composed and accepted:\n");
             foreach (var (e, i) in entry.Earlier.Select((e, i) => (e, i))) {

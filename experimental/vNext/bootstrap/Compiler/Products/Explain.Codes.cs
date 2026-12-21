@@ -633,26 +633,21 @@ public static partial class Explain {
             module Lift
             fn up(height: fixed64) -> fixed64 { return height + 1 }
             """),
-        new("N002", "A name is declared twice in one scope. A function and a local value or parameter may share a name: before `(` it is the function, elsewhere the value.",
-            """
-            module Lift
-            state {
-              height: fixed64 = 0
-              height: fixed64 = 1
-            }
-            """,
-            """
-            module Lift
-            state {
-              height: fixed64 = 0
-              offset: fixed64 = 1
-            }
-            fn half(x: fixed64) -> fixed64 { return x / 2 }
-            tick {
-              let half = half(x = offset)
-              height = half
-            }
-            """),
+        new("N002", "An owner input already imports its module. Remove the extra `import`.",
+            "module Keys export state { h: u8 = 0 } module M import Keys input keys: Keys",
+            "module Keys export state { h: u8 = 0 } module M input keys: Keys", "import"),
+        new("N002", "Choose a distinct name for each field or declaration in a scope.",
+            "module M state { a: u8 = 0 a: u8 = 1 }",
+            "module M state { a: u8 = 0 b: u8 = 1 }", "name"),
+        new("N002", "Each parameter needs its own name.",
+            "module M fn f(a: u8, a: u8) {}",
+            "module M fn f(a: u8, b: u8) {}", "parameter"),
+        new("N002", "Choose a function name other than `tick` or `migrate`.",
+            "module M fn tick() {}",
+            "module M fn step() {}", "reserved"),
+        new("N002", "Give each variant one match arm.",
+            "module M enum E { a b } fn f(x: E) { match x { a {} a {} b {} } }",
+            "module M enum E { a b } fn f(x: E) { match x { a {} b {} } }", "arm"),
         new("N003", "A module has at most one of each block: `state`, `begin`, `tick`, `migrate`, and one of each setting in a world.",
             """
             module Count
@@ -1225,17 +1220,27 @@ public static partial class Explain {
             module Pairs
             struct Pair { a: i32 }
             """),
-        new("T011", "An array (or struct containing one) must be passed by reference rather than copied by value.",
-            """
-            module Desk
-            struct Seat { name: [u8; 4] score: i64 }
-            fn score(seat: Seat) -> i64 { return seat.score }
-            """,
-            """
-            module Desk
-            struct Seat { name: [u8; 4] score: i64 }
-            fn score(seat: &Seat) -> i64 { return seat.score }
-            """),
+        new("T011", "Bind the writable view from `stack` with an untyped `let`.",
+            "module M fn f() { var a: [[u8; 2]; 2] = stack([[u8; 2]; 2]) }",
+            "module M fn f() { let a = stack([[u8; 2]; 2]) }", "stack"),
+        new("T011", "Pass a struct containing an array by reference.",
+            "module M struct S { a: [u8; 2] } fn f(s: S) {}",
+            "module M struct S { a: [u8; 2] } fn f(s: &S) {}", "struct"),
+        new("T011", "Declare a constant table at module level.",
+            "module M fn f() { let a = [1, 2] }",
+            "module M const a: [u8; 2] = [1, 2]", "list"),
+        new("T011", "Use parentheses for a vector.",
+            "module M fn f() -> u32x2 { return [1, 2] }",
+            "module M fn f() -> u32x2 { return (1, 2) }", "vector"),
+        new("T011", "Read a table element by index.",
+            "module M const a: [u8; 1] = [0] fn f() -> u8 { return a }",
+            "module M const a: [u8; 1] = [0] fn f() -> u8 { return a[0] }", "table"),
+        new("T011", "Return one element or fill a caller’s buffer.",
+            "module M fn f() -> [u8; 1] { return [0] }",
+            "module M fn f() -> u8 { return 0 }", "result"),
+        new("T011", "Read array elements in place.",
+            "module M struct S { a: [u8; 2] } fn f(s: &S) { let x = s.a }",
+            "module M struct S { a: [u8; 2] } fn f(s: &S) { let x = s.a[0] }", "copy"),
         new("T012", "A foreign call passes only scalar ABI types, and a `foreign puck` function is not variadic.",
             """
             raw module Main
@@ -1894,9 +1899,21 @@ public static partial class Explain {
               budget { cpu 16 KiB, gpu 1 MiB }
             }
             """),
-        new("X001", "Put any number of `every` and `example` blocks after a function, `tick` or `begin` in either order. Put `usual` last.",
-            "module M\nfn f(x: u8) -> u8 { return x }\nusual(x: u8) { f(x = x) }\nexample { f(x = 1) == 1 }",
-            "module M\nfn f(x: u8) -> u8 { return x }\nexample { f(x = 1) == 1 }\nusual(x: u8) { f(x = x) }"),
+        new("X001", "Put `every` and `example` in any order before `usual`.",
+            "module M fn f(x: u8) {} usual(x: u8) { f(x = x) } example { f(x = 1) }",
+            "module M fn f(x: u8) {} example { f(x = 1) } usual(x: u8) { f(x = x) }", "order"),
+        new("X001", "Tests follow a function, `tick` or `begin`.",
+            "module M example { true }",
+            "module M fn f() {} example { f() }", "owner"),
+        new("X001", "Call `every(...)` after its `every` block.",
+            "module M fn f() {} example { every(x = 1) }",
+            "module M fn f() {} every(x: u8) { true } example { every(x = 1) }", "every"),
+        new("X001", "Use one assertion per line or combine conditions with `and`.",
+            "module M fn f() {} example { true true }",
+            "module M fn f() {} example { true and true }", "line"),
+        new("X001", "Use a condition, assignment, void call, `let` or `for` in a test.",
+            "module M fn f() {} example { var x = 0u8 }",
+            "module M fn f() {} example { let x = 0u8 }", "statement"),
         new("X002", "Examples, `every` and `usual` run only simulation code: no host, raw, foreign or cell access.",
             """
             raw module Far
