@@ -9,7 +9,9 @@
 **2 Time.** All five points of the paper, yes: each `wait` ends the tick; starting again starts over, a script that starts or stops itself is refused; `left` is public; locals kept over a `wait` declare their type; a wait's key is its text without numbers and its count, and the author is told
 of a script that stops by an edit. A start marks, and the first part runs after the tick's block. `seconds` by a hidden number that the world fills. And two things for the gallery:
 - One script for each member of a population or an array (two lifts, four fighters, every flower) is the second step, not a far one: the record in the member's struct, as the paper says. Choose the form now, so that the first step does not stand in its way.
-- The counting down stands in one place, so that a pace can join it later: in the time field everything but its caster runs at a tenth of its speed.
+- **A deadline, not a countdown.** The old engine counted down each tick and had to replace it: thousands that wait would write, hash and send something in every tick. A script keeps the value of its clock at which it is due; `left` is worked out from it. The clock is the world's tick, and later one that the author names, a
+  field that runs at its own pace: so the time field and the hit that slows two fighters need nothing else.
+- A group of state that is given its start values stops its scripts, empties its populations and voids their names (a new match).
 
 **3 Facts.** Facts are data, `ResultEnd` goes. `where` with a name and `in` is a clause for types, any other a fact in a `where` of its own. The layout format changes for structs with facts: a migration that breaks one gives the members that it names their start values, the node counts them, and `puckc run` says so. Fixed-point
 relations second, but in this push: `Box(least <= greatest)` is what authors write first. Two parameters that do not overlap (`apart(a, b)`) as a fact, for (5): third, if it falls out.

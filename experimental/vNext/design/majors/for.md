@@ -47,6 +47,25 @@ And three that are easily overlooked:
 - **When a button was pressed**, not only that it was: a parry compares fractions of a tick. Input, replays and crossings have to keep that.
 - **Eight ticks again within a frame**, for playing over a network: state that is quick to copy, and events that are not shown twice.
 
+## Where the old engine tried to go, and failed
+
+Read out of its plans, its history and its hazards; the deleted pages are in Git.
+
+| It tried | What broke | So here | Part |
+|---|---|---|---|
+| Rules in the order of the document, each seeing the writes of those before it | 86,280 pairs in one world depended on that order; it never ran on more than one core | What a step reads is settled before what it writes is seen. Read sets come from the compiler, not from the author | 5, 6, 9 |
+| Every rule looks every tick | 6,134 evaluations for 96 that did something | What waits costs nothing until it is due; near pairs come from an index in the library | 1, 2, 4 |
+| Pools whose names could not be stored in a field | authors avoided them and made slots by hand; the next one in a slot took the credit for the last one's throw | A name is an ordinary value: stored, passed, queued, checked when it is used | 1 |
+| Timers as phase numbers and `tick >= deadline`, 382 times | an edit moved them to other keys and rules fired again; countdowns were replaced by stored deadlines | The place of a script is named state that survives an edit, and it wakes by a deadline | 2 |
+| A client predicts its own body alone | a grab, a hit, a pickup by two at once could not be made good | Any world must run again from a small copy | 1, 2 |
+| Bodies near a seam arrive as floats | contact there does not replay | Only exact values with their tick cross; the one who receives decides what it takes | crossings |
+| One merged document for a world | an edit of a colour built all again; 36 MB sent for one row; 70 million characters when all was expanded | Compile, install and send by function and by row; never expand as the form that is kept | 4, 7 |
+| Templates that resolve names where they are used | an importer could capture them, and the mend broke incremental builds | A name is bound where it is written, and a version is known by what it was made from | 4 |
+| Secrets filtered at each exit | hands drawn face up; a refusal told that a hidden row was there | Answers to "why", refusals, costs and times are reads too | 9, 8 |
+| Explanations after the optimizer | locals were gone from the trace | Provenance is taken before anything is optimized | 9 |
+| The worst case as the budget | it was true of no tick | Count what was done, and never let time change a result | 5, 6 |
+| Hosted machines beside the tick | 13 % of it, mostly waiting, and in no budget | A machine is a unit that is stepped, priced and saved by itself | 6, 7 |
+
 ## Crossings, and very many
 
 What is settled: only the source commits or aborts a crossing; the destination holds a place until that decision comes, through silence and restarts, and takes it in before it says so ([choice](../choice.md)).
