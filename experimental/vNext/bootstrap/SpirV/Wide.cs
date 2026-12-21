@@ -75,8 +75,9 @@ sealed partial class Lowering {
         }
         if (unsigned) {
             if (op == Arith.Sub) return Sub(Max(a, b), b);
-            var sum = Add(a, b);
-            return Pick(Test(Ops.ULessThan, sum, a), U(ulong.MaxValue), sum);
+            // Bound the addend before adding. Some drivers miscompile the equivalent
+            // select(sum < a, UINT64_MAX, sum) into an incorrect high word.
+            return Add(Min(a, Sub(U(ulong.MaxValue), b)), b);
         }
         a = Bit(a, I64);
         b = Bit(b, I64);
