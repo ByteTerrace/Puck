@@ -4,6 +4,11 @@ Separate complete programs with `--and`. Without paths, queries and refactorings
 [these programs](Products/Ask.cs) and each world.
 See [diagnostics](../../spec/lang.md#diagnostics) for applying fixes.
 
+`puckc ask Chance` lists the module’s exports in file order with each
+signature and the first sentence of its documentation. `puckc ask chance`
+points to the module alongside matching names. `puckc explain T011` lists
+examples by case. Use `puckc explain T011.stack` for the local buffer edit.
+
 ## Playing worlds
 
 For [live edits and headless play](../../spec/author.md#change-speed-during-a-crossing),

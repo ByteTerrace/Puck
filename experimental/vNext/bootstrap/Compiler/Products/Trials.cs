@@ -185,7 +185,7 @@ public sealed class Trials {
     public int Tried { get; private set; }
 
     /// <summary>The `every` blocks that the last run tried and that held: the function, its version's name, on how many inputs and out of how many.</summary>
-    readonly List<(string Function, string Version, long Inputs, BigInteger? Of)> held = [];
+    readonly List<(string Function, int Number, string Version, long Inputs, BigInteger? Of)> held = [];
 
     /// <summary>Summarizes successful checks, including modules whose tests came from the cache.</summary>
     internal string Passed(Compiled result) {
@@ -204,13 +204,15 @@ public sealed class Trials {
     public string? Said() {
         const int Named = 4;
         static string Many(BigInteger n) => n < 1_000_000_000 ? n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) : $"about 2^{Math.Round(BigInteger.Log(n, 2))}";
-        static bool Whole((string, string, long Inputs, BigInteger? Of) e) => e.Of == e.Inputs;
+        static bool Whole((string, int, string, long Inputs, BigInteger? Of) e) => e.Of == e.Inputs;
         static string Drawn(BigInteger? of) => of is { } n ? $"of {Many(n)} inputs" : "inputs with views of any length";
         if (held.Count == 0) return null;
         var each = held.GroupBy(e => e.Function).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
-        if (each.Count > Named) {
+        if (each.Count > Named || held.Count > 1 && held.Any(e => e.Number > 1)) {
             var all = held.Count(Whole);
-            return $"tried {held.Count} `every` tests, {(all == held.Count ? "each on all its inputs" : $"{all} on all their inputs and {held.Count - all} on drawn ones")}";
+            var target = each.Count == 1 ? $" for `{each[0].Key}`" : "";
+            var coverage = all == held.Count ? "all inputs" : all == 0 ? "drawn inputs" : $"all inputs for {all}, drawn inputs for {held.Count - all}";
+            return $"tried {held.Count} `every` tests{target} ({coverage}, {Many(held.Sum(e => e.Inputs))} total)";
         }
         return "tried " + string.Join(", ", each.Select(g => {
             var (all, some) = (g.Where(Whole).ToList(), g.Where(e => !Whole(e)).ToList());
@@ -249,8 +251,7 @@ public sealed class Trials {
             if (r.Function.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) && known[r.Key] is { Wrong: null } tested) {
                 var (function, number) = r.Function.Test!.Value;
                 var parts = function.Split(FunctionSymbol.Made, 2);
-                var which = number == 1 ? "" : $" (every {number})";
-                held.Add(($"{l.Module.Name}.{parts[0]}{which}", parts.Length == 2 ? parts[1] : "", tested.Inputs, tested.Of));
+                held.Add(($"{l.Module.Name}.{parts[0]}", number, parts.Length == 2 ? parts[1] : "", tested.Inputs, tested.Of));
             }
         }
         Tried = found.Count;

@@ -40,7 +40,8 @@ world ferry {
 }
 ```
 
-Run `puckc check out/ferry`. No error means it passed.
+Run `puckc check out/ferry`. Look for `All checks passed.` and a summary of
+what ran or came from the cache.
 
 ## Draw the ferry
 
@@ -295,6 +296,8 @@ Replace the line inside the loop with
 
 `next(luck)` draws a random number from the **random source** `luck`.
 [`Chance`](../src/std/chance.puck) gives each bed a 50% chance to grow.
+Run `puckc ask Chance` to see the module’s exports in file order. Use
+`puckc ask Chance.chance` for the function’s full documentation and callers.
 
 If the grass is already full, start again with `puckc run out/meadow --fresh --dice 1`.
 A source keeps no state. Each draw depends on the world, the tick and the draws of `luck` before it in that tick,
