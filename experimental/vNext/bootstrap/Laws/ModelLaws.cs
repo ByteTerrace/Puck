@@ -105,4 +105,62 @@ public static class ModelLaws {
         Assert.True(wrong.Count == 0, $"{wrong.Count} products mispriced:\n{string.Join("\n", wrong)}\nall: {string.Join(", ", seen)}");
         Console.WriteLine($"x86/products: Zen 4 prices a whole product beside adds, cmovs and shifts within 0.3 cycles of the Steam Machine: {string.Join(", ", seen)}");
     }
+
+    // x86/reloads: a value stored, n other stores, then read back, in a chain through rax, as the Steam Machine runs it (design/zen4/zen4.txt;
+    // cycles a copy, the reading op's own latency in them). On Zen 4 a mov reload takes the store's data for nothing at every distance the
+    // chain can show, 12 stores back, and a load folded into and, adc or mul takes 6 cycles after it at every distance (one more at none).
+    // On Zen 2 the Deck reloads both for nothing up to 6 other stores back and pays 6.6 to 7 cycles from 7 on: free is no slower than the
+    // same chain reading a register.
+    public static void Reloads() {
+        static byte[] Other(int k) => [0x49, 0x89, 0x48, (byte)(8 * (k + 1))];
+        // Each form reads [r8] or, to say what free is, a register: r9, or rax for mulx, which reads rdx and its source alone (high half to rax,
+        // low to r11).
+        (string Form, byte[] Memory, byte[] Register)[] forms = [
+            ("mov", [0x49, 0x8B, 0x00], [0x49, 0x8B, 0xC1]), ("and", [0x49, 0x23, 0x00], [0x49, 0x23, 0xC1]), ("adc", [0x49, 0x13, 0x00], [0x49, 0x13, 0xC1]),
+            ("mul", [0x49, 0xF7, 0x20], [0x49, 0xF7, 0xE1]), ("mulx", [0xC4, 0xC2, 0xA3, 0xF6, 0x00], [0xC4, 0xE2, 0xA3, 0xF6, 0xC0]),
+        ];
+        static double Copy(Core core, int n, byte[] reload) {
+            byte[][] group = [[0x49, 0x89, 0x00], .. Enumerable.Range(0, n).Select(Other), reload];
+            ulong Run(int copies) {
+                // Many copies run and the first cycles fall out of the difference, so the code may begin at any slot.
+                var pipeline = new Pipeline(core, 0);
+                for (var c = 0; c < copies; c++) {
+                    foreach (var bytes in group) {
+                        var i = Instruction.Read(bytes, 0);
+                        pipeline.Run(i, core.Of(i));
+                    }
+                }
+                return pipeline.Cycles;
+            }
+            return (Run(48) - Run(16)) / 32.0;
+        }
+        // What the Steam Machine measures, n other stores between: mov, and, adc, mul, mulx.
+        (int N, double[] Machine)[] steam = [
+            (0, [0.82, 8.03, 8.03, 9.52, 9.13]), (4, [2.64, 7.01, 7.01, 9.00, 9.02]), (8, [4.60, 7.29, 7.29, 9.00, 9.00]), (12, [6.56, 7.10, 7.10, 9.02, 9.00]),
+        ];
+        var (wrong, seen) = (new List<string>(), new List<string>());
+        foreach (var (n, machine) in steam) {
+            for (var f = 0; f < forms.Length; f++) {
+                var model = Copy(Zen4.Core, n, forms[f].Memory);
+                seen.Add($"{forms[f].Form} {n} back {model:0.00} ({machine[f]:0.00})");
+                // Seen, not judged: mulx's high half takes 4 cycles in the model and the chain 9 in all, 6 for the load and 3, or 5 and 4: no
+                // probe yet separates them.
+                if (forms[f].Form != "mulx" && Math.Abs(model - machine[f]) > (n == 0 ? 1.1 : 0.35)) {
+                    wrong.Add($"Zen 4 prices a {forms[f].Form} reload {n} stores back at {model:0.00} cycles a copy; the Steam Machine takes {machine[f]:0.00}");
+                }
+            }
+        }
+        foreach (var (form, memory, register) in forms) {
+            foreach (var n in new[] { 0, 2, 4, 6 }) {
+                if (Copy(Zen2.Core, n, memory) is var model && Copy(Zen2.Core, n, register) is var free && model > free + 0.01) {
+                    wrong.Add($"Zen 2 prices a {form} reload {n} stores back at {model:0.00} cycles a copy, against {free:0.00} reading a register");
+                }
+            }
+        }
+        if (Copy(Zen2.Core, 8, forms[3].Memory) is var paid && paid < 6.6 + 3) {
+            wrong.Add($"Zen 2 prices mul [m] 8 stores back at {paid:0.00} cycles a copy; the Deck pays 6.6 or more for the load, and the product takes 3");
+        }
+        Assert.True(wrong.Count == 0, $"{wrong.Count} reloads mispriced:\n{string.Join("\n", wrong)}\nall on Zen 4: {string.Join(", ", seen)}");
+        Console.WriteLine($"x86/reloads: Zen 4 prices mov, and, adc and mul reloads near the Steam Machine (model, machine): {string.Join(", ", seen)}; Zen 2 reloads both for nothing 6 stores back and pays beyond");
+    }
 }
