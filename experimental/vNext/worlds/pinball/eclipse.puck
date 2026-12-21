@@ -13,6 +13,17 @@ const east = 128
 const both = west + east
 const duration = 12 * 60
 
+// What a shot is worth. The first two bumpers light a sun each, and the scoop starts the eclipse when both are lit.
+const sun_points = 100
+const top_points = 250
+const scoop_points = 150
+const eclipse_points = 2000
+const jackpot_points = 5000
+const sun_bumpers = 2
+const both_lit = (1 << sun_bumpers) - 1
+// Ticks for which a bumper glows.
+const glow = 12
+
 struct Totals {
   rounds: u32
   points: u32
@@ -43,7 +54,7 @@ state {
   best: u32 = 0
   stock: u32 in 0..=3 = 3
   lamps: u32 = 0
-  flash: [u32 in 0..=12; 3]
+  flash: [u32 in 0..=glow; Field.bumpers]
   age: u32 = 0
   player: u32 in 0..2 = 0
   totals: [Totals; 2]
@@ -118,27 +129,27 @@ fn collect(own: &State, ball: Field.Ball, gold: bool) -> Field.Ball {
   if ball.struck { t.strokes = sat(t.strokes + 1) }
   let multiplier: u32 = if own.multiball.running then 3 else 1
   var award: u32 = 0
-  for i in 0..3 {
+  for i in 0..Field.bumpers {
     let bit = 1u32 << i
     if (ball.hits & bit) == 0 { continue }
     t.switches = sat(t.switches + 1)
-    own.flash[i] = 12
-    award += if i == 2 then 250 else 100
-    if i < 2 and not own.multiball.running { own.lamps = own.lamps | bit }
+    own.flash[i] = glow
+    award += if i < sun_bumpers then sun_points else top_points
+    if i < sun_bumpers and not own.multiball.running { own.lamps = own.lamps | bit }
   }
   own.score = sat(own.score + award * multiplier)
   if not ball.sunk { return ball }
   t.scoops = sat(t.scoops + 1)
   if own.multiball.running {
-    own.score = sat(own.score + 5000)
+    own.score = sat(own.score + jackpot_points)
     t.jackpots = sat(t.jackpots + 1)
-  } else if own.lamps == 3 {
-    own.score = sat(own.score + 2000)
+  } else if own.lamps == both_lit {
+    own.score = sat(own.score + eclipse_points)
     own.lamps = 0
     own.multiball()
     t.eclipses = sat(t.eclipses + 1)
   } else {
-    own.score = sat(own.score + 150)
+    own.score = sat(own.score + scoop_points)
   }
   var exit = eject(right = gold)
   exit.v = (exit.v.x, 0.8 + abs(ball.v.y) * 0.125)
@@ -456,14 +467,17 @@ pass marbles: graphics(screen) {
   draw 6, instances = 5
 }
 
-// Six rows of five bits per glyph, digits followed by capitals.
+const label_width = 12
+const glyph_width = 5
+const glyph_height = 6
+// The rows of each glyph from the top, one bit for each dot, the leftmost first. Digits come before capitals.
 const glyphs: [u32; 36] = [
   0x1d19d72e, 0x08c2108e, 0x1d10889f, 0x3c17062e, 0x04654be2, 0x3f0f043e, 0x0f0f462e, 0x3e111108, 0x1d17462e,
   0x1d18bc3e, 0x1d18fe31, 0x3d1f463e, 0x1f08420f, 0x3d18c63e, 0x3f0f421f, 0x3f0f4210, 0x1f085e2f, 0x231fc631,
   0x1c42108e, 0x0e210a4c, 0x232a6292, 0x2108421f, 0x23bac631, 0x239ace31, 0x1d18c62e, 0x3d18fa10, 0x1d18d64d,
   0x3d18fa51, 0x1f07043e, 0x3e421084, 0x2318c62e, 0x2318c544, 0x2318d6aa, 0x22a21151, 0x23151084, 0x3e11111f
 ]
-const labels: [[u8; 12]; 19] = [
+const labels: [[u8; label_width]; 17] = [
   "  ECLIPSE   ",
   "   SCORE    ",
   "  00000000  ",
@@ -480,23 +494,21 @@ const labels: [[u8; 12]; 19] = [
   " GAME OVER  ",
   "    DEMO    ",
   "   LAUNCH   ",
-  "    2000    ",
-  "    5000    ",
   "  BOTH LIT  ",
 ]
 const powers: [u32; 8] = [10000000, 1000000, 100000, 10000, 1000, 100, 10, 1]
 
 pass cabinet: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, local: float32x2, mask: u32, ink: float32x3) {
-    let row = u32(n) / 12
-    let col = u32(n) % 12
+    let row = u32(n) / label_width
+    let col = u32(n) % label_width
     var label = row
     var y: float32 = -19
     var scale: float32 = 0.25
     var ink: float32x3 = (0.36, 0.76, 0.92)
     let amber: float32x3 = (1, 0.59, 0.09)
     let paired = shown(multiball.running)
-    let ready = shown(lamps) == 3
+    let ready = shown(lamps) == both_lit
     if row == 0 { scale = 0.43 ink = amber }
     if row == 1 { y = -10 }
     if row == 2 { y = -6 scale = 0.4 ink = (1, 0.88, 0.6) }
@@ -507,26 +519,31 @@ pass cabinet: graphics(screen) {
     if row == 7 { y = 19 ink = amber }
     if row == 8 {
       y = -13
-      label = if paired then 10 else if ready then 18 else 8
+      label = if paired then 10 else if ready then 16 else 8
       ink = amber
       scale = 0.31
     }
     if row == 9 { y = -6 label = if paired then 11 else 9 }
     if row == 10 { y = 1 label = if paired then 12 else 10 }
-    if row == 11 { y = 5 label = if paired then 17 else 16 ink = amber }
+    if row == 11 { y = 5 ink = amber }
     if row == 12 {
       y = 23
       label = if shown(stock) == 0 then 13 else if not shown(manual) then 14 else 15
       if shown(manual) and shown(live) { y = 80 }
     }
     let x: float32 = if row < 7 then -31 else 34
-    var code = shown(labels[min(label, 18)][col])
+    var code = shown(labels[min(label, 16)][col])
     if (row == 2 or row == 4) and col >= 2 and col < 10 {
       let value = if row == 2 then shown(score) else shown(best)
-      code = 48 + (value / powers[col - 2]) % 10
+      code = '0' + (value / powers[col - 2]) % 10
     }
-    let digit = if code >= 65 then code - 55 else if code >= 48 then code - 48 else 0
-    let mask = if code == 32 then 0u32 else glyphs[min(digit, 35)]
+    // What the next shot into the scoop is worth, in four digits.
+    if row == 11 {
+      let value: u32 = if paired then jackpot_points else eclipse_points
+      code = if col >= 4 and col < 8 then '0' + (value / powers[col]) % 10 else ' '
+    }
+    let digit = if code >= 'A' then code - 'A' + 10 else if code >= '0' then code - '0' else 0
+    let mask = if code == ' ' then 0u32 else glyphs[min(digit, 35)]
     let local = square(i = i)
     let p = (x + (float32(col) - 5.5) * scale * 6, y) + local * (2.5, 3.0) * scale
     (position_of(p = p, size = screen_size), local, mask, ink)
@@ -535,8 +552,8 @@ pass cabinet: graphics(screen) {
     let uv = (local + (1, 1)) * (2.5, 3.0)
     let x: u32 = sat(floor(uv.x))
     let y: u32 = sat(floor(uv.y))
-    let bit = min(x, 4) + 5 * min(y, 5)
-    if ((mask >> (29 - bit)) & 1) == 0 { discard }
+    let bit = min(x, glyph_width - 1) + glyph_width * min(y, glyph_height - 1)
+    if ((mask >> (glyph_width * glyph_height - 1 - bit)) & 1) == 0 { discard }
     (ink * (0.8 + 0.2 * smoothstep(0.02, 0.2, fract(uv.y))), 1)
   }
   draw 6, instances = 156

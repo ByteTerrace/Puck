@@ -11,8 +11,15 @@ import Segments
 
 /// Radius of either ball.
 export const radius = 0.75
+/// How many of the rails are bumpers. They come first, and throw the ball back.
+export const bumpers = 3
 /// Index of the first of two flippers, after the stationary rails.
 export const arms = 16
+// Where the flippers turn: this far right and left of the middle, and this far down.
+const pivot: fixed64x2 = (7.5, 18)
+const rubber_radius = 0.625
+// The fastest that a ball gets, in table units per tick.
+const top_speed = 4
 /// Stationary rails in order of priority at a simultaneous impact. The first three are powered. The last closes the
 /// plunge lane.
 export const rails: [Cushions.Rail; arms] = [
@@ -29,14 +36,14 @@ export const rails: [Cushions.Rail; arms] = [
   Cushions.Rail(a = (10, -26), b = (17, -19), radius = 0.5),
   Cushions.Rail(a = (17, -19), b = (17, 26), radius = 0.5),
   Cushions.Rail(a = (13, -16), b = (13, 26), radius = 0.5),
-  Cushions.Rail(a = (-13, 13), b = (-7.5, 18), radius = 0.625),
-  Cushions.Rail(a = (13, 13), b = (7.5, 18), radius = 0.625),
+  Cushions.Rail(a = (-13, 13), b = (-pivot.x, pivot.y), radius = rubber_radius),
+  Cushions.Rail(a = (13, 13), b = pivot, radius = rubber_radius),
   Cushions.Rail(a = (13, -16), b = (17, -16), radius = 0.5)
 ]
 // How long a flipper is. Shorter ones leave a wider gap between them, and the ball is lost sooner.
 const long: fixed64 = 5.5
 // The rubber of a flipper, in its own frame.
-const rubber: Sweeps.Solid = .capsule(Sweeps.Rod(from = (0, 0, 0), by = (long, 0, 0), radius = 0.625))
+const rubber: Sweeps.Solid = .capsule(Sweeps.Rod(from = (0, 0, 0), by = (long, 0, 0), radius = rubber_radius))
 /// Scoop mouth. The centre of the ball must cross this circle.
 export const scoop: Cushions.Rail = Cushions.Rail(a = (0, -6), b = (0, -6), radius = 1.8)
 
@@ -64,7 +71,7 @@ export fn flip(before: Springs.Spring(1), right: bool, down: bool) -> Bat {
   )
   let now = arm(place = s.place, right = right)
   let tip = Places.point_out(p = now, v = (long, 0, 0))
-  let rail = Cushions.Rail(a = clamp((now.at.x, now.at.y)), b = clamp((tip.x, tip.y)), radius = 0.625)
+  let rail = Cushions.Rail(a = clamp((now.at.x, now.at.y)), b = clamp((tip.x, tip.y)), radius = rubber_radius)
   return Bat(spring = s, was = arm(place = before.place, right = right), now = now, rail = rail)
 }
 
@@ -72,7 +79,7 @@ fn arm(place: fixed64, right: bool) -> Places.Place {
   // 27 degrees below horizontal to 27 above it.
   let turn = unit64(0.075 - 0.15 * clamp(place, 0, 1))
   let out = Rotations.about(axis = (0, 0, 1), turns = if right then 0.5 - turn else turn) else (0, 0, 0, 1)
-  return Places.Place(at = (if right then 7.5 else -7.5, 18, 0), turn = out)
+  return Places.Place(at = (if right then pivot.x else -pivot.x, pivot.y, 0), turn = out)
 }
 
 /// Motion and events for one ball. Impact bits last one tick.
@@ -80,7 +87,7 @@ export struct Ball {
   /// Centre in table units.
   p: fixed64x2 in -32..=32 = (15, 22)
   /// Velocity limited to four units per tick.
-  v: fixed64x2 in -4..=4 = (0, 0)
+  v: fixed64x2 in -top_speed..=top_speed = (0, 0)
   /// Fractional gravity carried between ticks.
   fall: Rates.Rate
   /// True until the ball clears the one-way gate.
@@ -95,16 +102,16 @@ export struct Ball {
   spent: u32 = 0
 }
 
-fn limit(v: fixed64x2) -> fixed64x2 in -4..=4 {
-  if sum(v * v) <= 16 { return clamp(v) }
+fn limit(v: fixed64x2) -> fixed64x2 in -top_speed..=top_speed {
+  if sum(v * v) <= top_speed * top_speed { return clamp(v) }
   let n = Vectors.unit(v = v) else { return (0, 0) }
-  return clamp(n * 4)
+  return clamp(n * top_speed)
 }
 
 every(v: fixed64x2 in -24..=24) {
   let w = limit(v = v)
-  sum(v * v) > 16 or v == w
-  abs(sum(w * w) - min(sum(v * v), 16)) < 0.0001
+  sum(v * v) > top_speed * top_speed or v == w
+  abs(sum(w * w) - min(sum(v * v), top_speed * top_speed)) < 0.0001
 }
 
 fn impact(ball: Ball, touch: Sweeps.Touch, id: u32) -> Ball {
@@ -113,11 +120,11 @@ fn impact(ball: Ball, touch: Sweeps.Touch, id: u32) -> Ball {
   let surface: fixed64x2 in -64..=64 = clamp((touch.moves.x, touch.moves.y))
   let into: fixed64 = sum((b.v - surface) * n)
   // Suppress low-speed rebounds on passive surfaces, retaining tangential motion.
-  let settle = id >= 3 and id < arms and abs(into) < 0.075
+  let settle = id >= bumpers and id < arms and abs(into) < 0.075
   let keeps: fixed64 in 0..=1 = if settle then 0 else if id >= arms then 0.62 else 0.82
   var v = Vectors.rebound(v = b.v, surface = surface, normal = n, bounce = keeps)
   if into < 0 {
-    if id < 3 {
+    if id < bumpers {
       b.hits = b.hits | (1u32 << id)
       v += n * 1.25
     }
