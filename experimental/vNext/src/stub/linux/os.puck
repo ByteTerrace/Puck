@@ -101,13 +101,15 @@ export fn report(text: [u8]) {
 /// Opens an existing file for reading (`O_RDONLY | O_CLOEXEC`). Returns `0` on failure.
 export fn open_read(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80000)) }
 
-/// Creates a new file exclusively for writing (`O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC`). Returns `0` on failure.
+/// Creates a new file exclusively for writing (`O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC`, mode 0644). Returns `0` on
+/// failure.
 export fn open_new(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x800C1, 420)) }
 
-/// Opens or creates a file for atomic appends (`O_CREAT | O_APPEND | O_WRONLY | O_CLOEXEC`). Returns `0` on failure.
+/// Opens or creates a file for appending (`O_CREAT | O_APPEND | O_WRONLY | O_CLOEXEC`, mode 0644). Returns `0` on
+/// failure.
 export fn open_append(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80441, 420)) }
 
-/// Opens or creates a file for in-place read/write (`O_CREAT | O_RDWR | O_CLOEXEC`). Returns `0` on failure.
+/// Opens or creates a file for in-place read/write (`O_CREAT | O_RDWR | O_CLOEXEC`, mode 0644). Returns `0` on failure.
 export fn open_over(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80042, 420)) }
 
 /// Returns the file size in bytes (rewinding offset to 0), or `none` if seeking fails.
@@ -124,25 +126,27 @@ export fn read(file: u64, to: &[u8]) -> u64? {
   return u64(got)
 }
 
-/// Writes all `bytes` to `file`. Returns `false` on error (partial writes are possible).
+/// Writes all `bytes` to `file` in chunks of up to 1 MiB. Returns `false` on error (partial writes are possible).
 export fn write(file: u64, bytes: [u8]) -> bool { return write_all(descriptor = fd(of = file), bytes = bytes) }
 
-/// Flushes file data and metadata via fsync.
+/// Flushes file data and metadata with fsync. Returns `false` on failure.
 export fn sync(file: u64) -> bool { return sys_fsync(fd = fd(of = file)) == 0 }
 
 export fn close(file: u64) { sys_close(fd = fd(of = file)) }
 
-/// Renames `from` over `to`. Call `sync_dir` on the directory to make the rename durable.
+/// Renames `from` over `to`, returning `false` on failure. Call `sync_dir` on the directory for durability.
 export fn rename(from: ptr, to: ptr) -> bool { return sys_rename(from = from, to = to) == 0 }
 
 /// Returns `true` if errno is `EWOULDBLOCK`/`EAGAIN` (`11`).
 export fn in_use() -> bool { return load(i32, sys_errno()) == 11 }
 
-/// Opens or creates a file with a non-blocking exclusive flock released on close or exit. On `0`, `in_use` reports
-/// contention.
+/// Opens or creates a file (mode 0644) with a non-blocking exclusive flock released on close or exit. Returns `0` on
+/// failure; `in_use` then reports contention.
 export fn lock_file(path: ptr) -> u64 { return locked(file = sys_open(path, 0x80042, 420), operation = 6) }
 
-/// Calls `lock_file` and sets `made[0]` to `true` only if this call created the file (`O_EXCL`).
+/// Opens or creates a file (mode 0644) with a non-blocking exclusive flock. Sets `made[0]` to `true` only when this
+/// call created the file (`O_EXCL`), even if locking then fails; leaves `made[0]` unchanged otherwise. Returns `0` on
+/// failure.
 export fn first_lock(path: ptr, made: &[bool; 1]) -> u64 {
   // Only O_EXCL proves this process created the file.
   let file = sys_open(path, 0x80002)
@@ -153,7 +157,8 @@ export fn first_lock(path: ptr, made: &[bool; 1]) -> u64 {
   return locked(file = fresh, operation = 6)
 }
 
-/// Opens or creates a file with a non-blocking shared flock (mutually exclusive with `lock_file`).
+/// Opens or creates a file (mode 0644) with a non-blocking shared flock (mutually exclusive with `lock_file`). Returns
+/// `0` on failure; `in_use` then reports contention.
 export fn share_file(path: ptr) -> u64 { return locked(file = sys_open(path, 0x80042, 420), operation = 5) }
 
 /// Returns `true` if errno indicates unsupported or exhausted locks (`ENOLCK`, `ENOSYS`, or `EOPNOTSUPP`).
@@ -177,7 +182,7 @@ export fn absent() -> bool {
   return code == 2 or code == 20
 }
 
-/// Flushes directory entries at `path` via fsync.
+/// Flushes directory entries at `path` with fsync. Returns `false` on failure and preserves errno across close.
 export fn sync_dir(path: ptr) -> bool {
   let directory = sys_open(path, 0x90000)
   if directory < 0 { return false }
@@ -198,7 +203,7 @@ export fn remove(path: ptr) -> bool { return sys_unlink(path = path) == 0 }
 
 foreign puck { fn owned_file(name: ptr) -> bool }
 
-/// Deletes non-directory entries in `path` (up to 700 bytes) for which predicate `owned` returns `true`.
+/// Deletes non-directory entries in `path` (up to 700 bytes) for which callback `owned` returns `true`.
 export fn remove_files(path: ptr, owned: ptr) {
   let directory = sys_opendir(path = path)
   if directory == null { return }
@@ -234,7 +239,8 @@ export fn reserve(bytes: u64) -> ptr {
   return at + 4096
 }
 
-/// Changes page protection to read-execute (`PROT_READ | PROT_EXEC`) or read-only (`PROT_READ`).
+/// Changes page protection to read-execute (`PROT_READ | PROT_EXEC`) or read-only (`PROT_READ`). Returns `false` on
+/// failure.
 export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
   let protection: i32 = if executable then 5 else 1
   return sys_mprotect(address = at, length = bytes, protection = protection) == 0
@@ -246,7 +252,7 @@ export fn release(at: ptr) {
   sys_munmap(address = base, length = load(u64, base))
 }
 
-/// No-op on Linux; always returns `true`.
+/// Returns `true` without registering unwind data on Linux.
 export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
 
 /// Forks and execs `path` with `arguments`, each NUL-terminated, inheriting standard streams, and waits for exit.
@@ -260,7 +266,8 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
     store(ptr, argv + u64(i) * 8, address(rest))
     rest = rest[min(Bytes.length(text = address(rest), limit = 4096), 4096) + 1..] else { break }
   }
-  // Only the selector calls this, before it starts a thread. The close-on-exec pipe reports an execv failure to it.
+  // Only the selector calls this, before starting any thread. The close-on-exec pipe reports an execv failure to the
+  // parent.
   let ends = stack(8)
   if sys_pipe(fds = ends) != 0 { return none }
   let reader = load(i32, ends)
@@ -287,7 +294,8 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
   return (s >> 8) & 255
 }
 
-/// Writes the NUL-terminated UTF-8 path of `/proc/self/exe` into `to`, or returns `none` on failure/overflow.
+/// Writes the NUL-terminated UTF-8 path of `/proc/self/exe` into `to` and returns its slice without the NUL, or returns
+/// `none` on failure or overflow.
 export fn own_path(to: &[u8; 1024]) -> [u8]? {
   let n = sys_readlink(path = "/proc/self/exe", buffer = address(to), size = 1023)
   if n <= 0 or n >= 1023 { return none }
@@ -295,19 +303,20 @@ export fn own_path(to: &[u8; 1024]) -> [u8]? {
   return to[0..u64(n)]
 }
 
-/// Always returns `none` on Linux (no launcher signature policy is enforced).
+/// Returns `none` on Linux because no launcher signature policy is enforced.
 export fn unfit_to_follow(path: ptr) -> u32? { return none }
 
 /// Returns the thread-local errno masked to 31 bits.
 export fn last_error() -> u32 { return u32(load(i32, sys_errno()) & 0x7FFFFFFF) }
 
-/// Marks `path` executable (chmod 0755).
+/// Sets mode 0755 on `path`, making it executable. Returns `false` on failure.
 export fn make_executable(path: ptr) -> bool { return sys_chmod(path = path, mode = 493) == 0 }
 
-/// No-op on Linux; always returns `true`.
+/// Returns `true` without unregistering unwind data on Linux.
 export fn remove_unwind(rows: ptr) -> bool { return true }
 
-/// Reserves uncommitted `PROT_NONE` address space (`MAP_NORESERVE`) for use with `commit_pages`. Returns null on error.
+/// Reserves uncommitted `PROT_NONE` address space (`MAP_NORESERVE`, capped at `0xFFFFFFFFFF` bytes) for `commit_pages`.
+/// Returns null on error.
 export fn reserve_space(bytes: u64) -> ptr {
   let length = Wholes.align_down(x = min(bytes, 0xFFFFFFFFFF) + 8191, to = 4096)
   let at = sys_mmap(address = null, length = length, protection = 0, flags = 0x4022, fd = -1, offset = 0)
@@ -317,7 +326,7 @@ export fn reserve_space(bytes: u64) -> ptr {
   return at + 4096
 }
 
-/// Enables read-write access on pages inside a reserved range.
+/// Enables read-write access on pages inside a reserved range. Returns `false` on failure.
 export fn commit_pages(at: ptr, bytes: u64) -> bool {
   return sys_mprotect(address = at, length = bytes, protection = 3) == 0
 }
@@ -410,7 +419,7 @@ export fn now_ns() -> u64 {
   return wrap(u64(load(i64, time) & 0x7FFFFFFFFFFFFFFF) * 1000000000 + u64(load(i64, time + 8) & 0x3FFFFFFF))
 }
 
-/// Fills `to` with OS cryptographic random bytes via getrandom.
+/// Fills `to` with OS cryptographic random bytes via getrandom. Returns `false` on failure or a short read.
 export fn random(to: &[u8]) -> bool {
   return sys_getrandom(bytes = address(to), count = length(to), flags = 0) == i64(length(to))
 }
@@ -422,15 +431,15 @@ export fn sleep_ms(milliseconds: u32) {
   sys_nanosleep(time = time, rest = null)
 }
 
-/// Resolves symbol `name` in shared library `library` via dlopen(RTLD_NOW) and dlsym.
+/// Resolves symbol `name` in shared library `library` via dlopen(RTLD_NOW) and dlsym. Returns null on failure.
 export fn symbol(library: ptr, name: ptr) -> ptr {
   let opened = sys_dlopen(name = library, flags = 2)
   if opened == null { return null }
   return sys_dlsym(library = opened, name = name)
 }
 
-/// Copies command-line argument `index` (0-based, NUL-terminated) into `to`, returning `none` if absent. Returns the
-/// full 1,024-byte slice without a NUL terminator if it does not fit.
+/// Copies command-line argument `index` (0-based, NUL-terminated in `to`) and returns its slice without the NUL, or
+/// `none` if absent. Returns the full 1,024-byte slice without a NUL terminator if it does not fit.
 export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
   if u64(index) >= load(u64, start) { return none }
   let text = load(ptr, start + 8 + u64(index) * 8)
@@ -451,7 +460,7 @@ foreign sysv {
   }
 }
 
-/// Starts a detached pthread invoking `start(given)` with a stack size of at least 64 KiB.
+/// Starts a detached pthread calling `start(given)` with a stack size of at least 64 KiB. Returns `false` on failure.
 export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   let block = reserve(bytes = 16)
   if block == null { return false }
@@ -470,7 +479,7 @@ export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   return true
 }
 
-/// No-op on Linux.
+/// Does nothing on Linux.
 export fn steady_waits() { }
 
 export enum Waited: u32 {
@@ -479,7 +488,8 @@ export enum Waited: u32 {
   late = 2
 }
 
-/// Waits via `FUTEX_WAIT_PRIVATE` while `*at == expected`, up to `timeout` nanoseconds (`0xFFFFFFFFFFFFFFFF` infinite).
+/// Waits via `FUTEX_WAIT_PRIVATE` while the `u32` at `at` equals `expected`, up to `timeout` nanoseconds
+/// (`0xFFFFFFFFFFFFFFFF` for no timeout). Returns `Waited.woken` on wake or interruption.
 export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
   if load(u32, at) != expected { return .differed }
   let time = stack(16)
@@ -539,7 +549,8 @@ foreign sysv {
 
 fn say_fault(text: ptr) { let _ = sys_write(fd = 2, bytes = text, count = Bytes.length(text = text, limit = 300)) }
 
-/// Installs `SIGTERM`/`SIGINT`/`SIGHUP` quit handlers and the `SIGILL` loop-bound reporter (once per process).
+/// Installs `SIGTERM`, `SIGINT`, and `SIGHUP` quit handlers (with `SA_RESTART`) and a one-shot `SIGILL` loop-bound
+/// reporter (once per process).
 export fn listen_quit() {
   if exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return }
   let action = stack(152)
@@ -554,7 +565,7 @@ export fn listen_quit() {
   sys_sigaction(signal = 4, action = action, before = null)
 }
 
-/// Marks that the node has returned and shutdown may proceed.
+/// Sets the quit cell's ended flag after the node returns (unused on Linux; paired with Windows shutdown waiting).
 export fn quit_ended() { exchange(u32, address(Quit(address(quitting)).ended), 1) }
 
 // 64 System V gate trampolines (`spec/abi.md` §6). Unused argument registers are ignored by the target.
