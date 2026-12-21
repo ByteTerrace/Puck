@@ -1032,7 +1032,7 @@ public sealed partial class Checker {
                     VariableKind.Local or VariableKind.Parameter or VariableKind.Old or VariableKind.Place => null,
                 },
                 Places = v.Span.Length > 0 ? [(v.Span, "declared here")] : [],
-                Help = owned is not null ? "Call one of the owner module's functions to update its state." : v.Kind switch {
+                Help = owned is not null ? $"Call a function that `{owned.Module}` exports to update it, as `{name}.<function>(...)`." : v.Kind switch {
                     VariableKind.Local when !taken.Contains(v) => "Use a separate `var` for a mutable copy of a value.",
                     VariableKind.Local => "Update the enclosing enum if it is writable.",
                     VariableKind.Number => "Store mutable values in `state`.",
