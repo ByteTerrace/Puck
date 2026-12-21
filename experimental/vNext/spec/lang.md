@@ -780,7 +780,8 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 - After a removal no reference to a member of that population is used any more (`E014`), since it can be the one that went.
 - A member can hold arrays, such as `orders: Queues.Queue(Order)`. `add(Unit(side = 1))` makes it in its place, and
   `add(other)` copies one that lies elsewhere. It is not a value then: `for u in units` and `if let u = units[id]` name it where
-  it lies, to read, and with `&` to write. So it ends with a removal like any reference.
+  it lies, to read, and with `&` to write. So it ends with a removal like any reference,
+  and with a call through the input of the module that has it.
 - A population has at most 131,072 members, and no views or populations in them. It cannot yet be a local
   or a part of a struct.
 - A function takes the population itself, by the name of its field: `fn nearest(of: flock) -> flock.Id?` to read, and

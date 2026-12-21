@@ -146,7 +146,7 @@ sealed class HeldPlaces {
         foreach (var arg in call.Args.Where(a => a.Type is Ty.Ref or Ty.View)) {
             Look(arg);
         }
-        var writable = call.Args.Select(a => (Arg: a, Type: a.Type switch { Ty.Ref r => r.Target, Ty.View { Writes: true } v => v.Element, _ => null })).Where(x => x.Type is not null).ToList();
+        var writable = call.Args.Select(a => (Arg: a, Type: a.Type switch { Ty.Ref r => r.Target, Ty.View { Writes: true } v => v.Element, Ty.Owner o => (Ty)o, _ => null })).Where(x => x.Type is not null).ToList();
         foreach (var arg in call.Args.Where(a => a.Type is Ty.Ref)) {
             // Passing a payload reference alongside writable storage of the same enum type lets the call overwrite it.
             if (From(arg).FirstOrDefault(h => writable.Any(w => w.Arg != arg && May(w.Type!, h.Of))) is { } held && told.Add(Named(arg) ?? held.Span)) {
@@ -198,6 +198,8 @@ sealed class HeldPlaces {
         Ty.View v => May(v.Element, of),
         Ty.Record r => r.Members.Any(m => May(m.Type, of)),
         Ty.Enum e => e.Values.Any(v => v.Of is not null && May(v.Of, of)),
+        // What another module does with its state can reach the states of others again.
+        Ty.Owner => of is Ty.Population { Home.Length: > 0 },
         _ => false,
     };
 }

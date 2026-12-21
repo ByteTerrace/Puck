@@ -327,6 +327,18 @@ static class PopulationLaws {
         (null, "for (id, s) in &flock { each(count = 2, do = (i) { s.mark = wrap(s.mark + i) flock.add(Sheep(mark = i)) }) s.mark = 1 }"),
     ];
 
+    /// <summary>Members that hold arrays, at home in another module: what a tick that has them as an input may do with one while that module's functions may remove it.</summary>
+    static readonly (string? Code, string Body)[] Abroad = [
+        (null, "for u in force.units { n = wrap(n + Force.power(u = u)) }"),
+        (null, "if let u = force.units[last] { n = u.path[2] }"),
+        (null, "for (id, u) in force.units { let hp = u.hp if force.kill(id = id) { n = hp } }"),
+        (null, "let before = force.units.count for b in force.birds { n = wrap(n + 1) force.scare() }"),
+        ("E014", "for (id, u) in force.units { if force.kill(id = id) { n = u.hp } }"),
+        ("E014", "if let u = force.units[last] { force.scare() n = u.path[2] }"),
+        ("N011", "for u in &force.units { u.hp = 1 }"),
+        ("N011", "if let u = force.units[last] { u.path[1] = 1 }"),
+    ];
+
     public static void Hold() => Hold(1);
     public static void Hold(int seed) {
         var cases = new Session().Check([new Source("cases.puck", Cases), Standard("populations"), Standard("views")]);
@@ -343,6 +355,11 @@ static class PopulationLaws {
         foreach (var (code, body) in Blocks) {
             var made = new Session().Check([new Source("meadow.puck", $"module Meadow struct Sheep {{ mark: u32 = 0 }} state {{ flock: [Sheep; ..=8] leader: flock.Id }} fn both(a: fn(), b: fn()) {{ b() a() }} fn asks(a: fn() -> bool, b: fn()) {{ if a() {{ b() }} }} fn each(count: u32 in 0..=9, do: fn(i: u32)) {{ for i in 0..count {{ do(i = i) }} }} tick {{ {body} }}"),
                 Standard("populations"), Standard("views")]);
+            Assert.Equal(code ?? "", string.Join(' ', made.Diagnostics.Select(d => d.Code).Distinct()), body);
+        }
+        foreach (var (code, body) in Abroad) {
+            const string Force = "module Force export struct Unit { hp: u32 = 5 path: [u16; 9] = 2 } struct Bird { hp: u32 = 5 } export state { units: [Unit; ..=20] birds: [Bird; ..=20] } export fn power(u: Unit) -> u32 { return wrap(u.hp + u.path[8]) } export fn kill(own: &State, id: units.Id) -> bool { return own.units.remove(id) } export fn scare(own: &State) { own.birds.clear() }\n";
+            var made = new Session().Check([new Source("force.puck", Force), new Source("watch.puck", $"module Watch input force: Force state {{ n: u32 = 0 last: Force.units.Id }} tick {{ {body} }}\n"), Standard("populations"), Standard("views")]);
             Assert.Equal(code ?? "", string.Join(' ', made.Diagnostics.Select(d => d.Code).Distinct()), body);
         }
         Parallel.ForEach(Sizes.SelectMany(size => new[] { (size, false), (size, true) }), x => {
