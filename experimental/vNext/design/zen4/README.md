@@ -76,9 +76,12 @@ overlapped. A plant found it (an imul in the divider's place read 0.57, not 3); 
   Six a cycle is the one change that brings the four home, and it takes the joins further off, so nothing is changed yet. The Deck's probe
   P1 decides `Core.Dispatch`: groups of independent adds and eliminated movs, 4 and 2, 4 and 1, 0 and 6, 3 and 3. At 5 a cycle a group of
   six takes 1.2 cycles, at 6 it takes 1.
-- **The joins are priced under.** `Rotations.join`'s 88.9 is older than the code priced here, so how far the Deck overlaps the two calls of
-  `Places.join` is not known: 162 is about what `turn` and that older time make together, where the model finishes some cycles sooner. The
-  Deck's P2 times `Rotations.join` at the tip and both calls back to back; P3, if it is still short, times its two halves.
+- **The model overlaps the two calls of `Places.join`, and the Deck hardly does.** The Deck timed all three on the same code at each step of
+  the allocator (branch deck-clock, a14aa5b5df, `design/clock/kword/time-*.txt`). At the last, 67e00abe1f, `Rotations.turn` takes 74.0
+  cycles, `Rotations.join` 85.9 and `Places.join` 158.7, 1.2 less than the two together; over the seven steps it is from 5.1 less to 0.7
+  more. The model at ed66fe7c04 gives 83.8, 82.4 and 151.2 (`vary`), 15 less than the two together. So `Places.join` is priced under
+  because its calls run into each other, not because its parts are cheap, and that overlap is what is open: what keeps the Deck from
+  starting the second call's work while the first's is still under way. The table's 88.9 for `Rotations.join` is of older code.
 
 ## The 256-bit harness (the Deck's `wide.py` and `sign.py`), on the Steam Machine
 
