@@ -109,12 +109,12 @@ public sealed record EnumType(Kind Whole, bool Set, Seq<EnumValue> Values, Seq<E
 
 /// <summary>Represents the members of a population. <see cref="Start"/> gives a member that a migration adds to the element its value: the block's default image has no members.</summary>
 public sealed record PoolType(LType Element, int Capacity, Seq<byte> Start) : LType {
-    public override string ToString() => $"pool<{Element}, {Capacity}>";
+    public override string ToString() => $"[{Element}; ..={Capacity}]";
 }
 
 /// <summary>Represents the name of a member of the pool with the key <see cref="Pool"/>, in this block or another, whose place is below <see cref="Capacity"/>.</summary>
 public sealed record HandleType(string Pool, int Capacity) : LType {
-    public override string ToString() => $"handle<{Pool}, {Capacity}>";
+    public override string ToString() => $"{Pool}.Id";
 }
 
 /// <summary>Computes sizes, alignments, and field offsets under <see cref="LayoutRule.State"/> and <see cref="LayoutRule.Gpu"/>.</summary>

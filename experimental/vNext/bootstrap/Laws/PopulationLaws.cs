@@ -149,6 +149,59 @@ static class PopulationLaws {
         }
     }
 
+    /// <summary>What a loop over a population does when its body, or what it calls, takes members away, brings some, or puts another population in its place.</summary>
+    const string Cases = """
+        module Cases
+        struct Cell { mark: u32 = 0 }
+        state { cells: [Cell; ..=70] first: cells.Id }
+        fn fill(own: &State, n: u32 in 0..=70) { for k in 0..n { own.cells.add(Cell(mark = k)) } }
+        fn cut(own: &State, mark: u32) { for (id, c) in own.cells { if c.mark == mark { own.cells.remove(id) } } }
+        fn halve(own: &State) -> u32 {
+          var seen: u32 = 0
+          for c in own.cells { seen = wrap(seen + 1) cut(own = &own, mark = wrap(c.mark + 1)) }
+          return seen
+        }
+        example {
+          let own = stack(State)
+          fill(own = &own, n = 10)
+          halve(own = &own) == 5
+          own.cells.count == 5
+        }
+        fn alone(own: &State) { for (i, a) in own.cells { for (id, b) in own.cells { if i != id and a.mark / 2 == b.mark / 2 { own.cells.remove(id) } } } }
+        example {
+          let own = stack(State)
+          fill(own = &own, n = 10)
+          alone(own = &own)
+          own.cells.count == 5
+        }
+        fn swapped(own: &State, other: &State) -> u32 {
+          var seen: u32 = 0
+          for c in own.cells { seen = wrap(seen + 1) own.cells = other.cells }
+          return seen
+        }
+        example {
+          let own = stack(State)
+          let other = stack(State)
+          fill(own = &own, n = 10)
+          swapped(own = &own, other = &other) == 1
+          own.cells.count == 0
+        }
+        example {
+          let own = stack(State)
+          let other = stack(State)
+          fill(own = &own, n = 70)
+          own.cells.add(Cell()) == none
+          own.first == other.first
+          own.cells[own.first] == none
+          own.cells.clear()
+          own.first = own.cells.add(Cell(mark = 5)) else { return false }
+          other = own
+          own.cells.clear()
+          own.cells[own.first] == none
+          other.cells[other.first] != none
+        }
+        """;
+
     static Source Standard(string name, Func<string, string>? edit = null) {
         var text = File.ReadAllText(Path.Combine(Paths.Root, "src", "std", $"{name}.puck")).Replace("\r\n", "\n");
         return new Source($"std/{name}.puck", edit?.Invoke(text) ?? text) { Standard = true };
@@ -193,6 +246,9 @@ static class PopulationLaws {
 
     public static void Hold() => Hold(1);
     public static void Hold(int seed) {
+        var cases = new Session().Check([new Source("cases.puck", Cases), Standard("populations"), Standard("views")]);
+        Assert.True(cases.All.Count == 0, string.Join('\n', cases.All));
+        Assert.True(new Trials().Try(cases).FirstOrDefault() is not { } first, new Trials().Try(cases).FirstOrDefault()?.ToString() ?? "");
         Parallel.ForEach(Sizes, size => Assert.True(Differs(size, seed * 100 + size, 24) is not { } wrong, Differs(size, seed * 100 + size, 24) ?? ""));
         // Each fault in how places are kept shows in one of three ways.
         foreach (var (what, was, now) in new[] {

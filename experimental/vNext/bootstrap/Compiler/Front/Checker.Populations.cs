@@ -21,6 +21,15 @@ public sealed partial class Checker {
     /// <summary>The type of a field of `state`, which alone can be a population.</summary>
     Ty InState(Syntax field) => IsPopulation(field.Nodes[0]) ? Populated(field.Nodes[0], NameOf(field, 0) ?? "") : Stored(field.Nodes[0], field: true);
 
+    /// <summary>Refuses a population where only an array can stand.</summary>
+    bool Elsewhere(Syntax s) {
+        if (!IsPopulation(s)) return false;
+        Error("T048", s.Span, new("A population can only be a field of `state`") {
+            Help = "Use `[T; N]` for an array. A function gets a population with the whole state, as `own: &State`.",
+        }, Stand(s.Span, "u32"));
+        return true;
+    }
+
     /// <summary>Resolves the type of the state field <paramref name="name"/>, which is written as a population's.</summary>
     Ty Populated(Syntax s, string name) {
         if (s.Token(TokenKind.Range) is { } open) {
@@ -91,7 +100,7 @@ public sealed partial class Checker {
     /// <summary>The member of a population that a name names, as a place. It may be gone, so this takes the enclosing `else` where it is.</summary>
     Expr MemberOf(Syntax s, MemoryRead at, Ty.Population p) {
         asked = true;
-        var id = Fit(s.Nodes[1], p.Name);
+        var id = NameOfMember(s.Nodes[1], p);
         if (id.Type.IsUnknown) {
             return UnknownValue;
         }
@@ -105,6 +114,15 @@ public sealed partial class Checker {
         ahead.Add(store);
         Fail(Lives(s, at, p, name));
         return Through(p.Element, MemberAt(at, p, Part(name, p.Name.Members[0].Type, 0, 1, -1)), at.Only) is MemoryRead member ? member with { Of = p } : UnknownValue;
+    }
+
+    /// <summary>A name to look a member up by. In `migrate`, one from before is as good, also if the population was called otherwise or had less room.</summary>
+    Expr NameOfMember(Syntax s, Ty.Population p) {
+        if (where == Where.Migrate && Quietly(s, null).Type is Ty.Record { Names: var (field, count) } from && from != p.Name && count <= p.Count
+            && (field == p.Field || PopulationIn(module.Syntax, p.Field) is { } now && EarlierNames(now).Contains(field))) {
+            return new Retyped(p.Name, Bind(s, null));
+        }
+        return Fit(s, p.Name);
     }
 
     /// <summary>Whether the member lives that <paramref name="id"/> names.</summary>

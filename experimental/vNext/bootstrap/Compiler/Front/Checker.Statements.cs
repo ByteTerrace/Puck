@@ -202,7 +202,15 @@ public sealed partial class Checker {
                 yield return $"match {read} {{ {string.Join(' ', arms)} }}";
                 yield break;
             }
-            if (to is Ty.Array a && from is Ty.Array b) {
+            if (to is Ty.Population crowd) {
+                var i = depth == 0 ? "i" : $"i{depth}";
+                yield return from switch {
+                    Ty.Array { Element: Ty.Enum { Optional: true, Some.Of: { } some } } many => $"for {i} in 0..{many.Count} {{ if let was = {read}[{i}] {{ {target}.add({Carry(some, crowd.Element, "was")}) }} }}",
+                    Ty.Array many => $"for {i} in 0..{many.Count} {{ {target}.add({Carry(many.Element, crowd.Element, $"{read}[{i}]")}) }}",
+                    Ty.Population before => $"for (id, was) in {read} {{ {target}[id] = {Carry(before.Element, crowd.Element, "was")} else {{ continue }} }}",
+                    _ => $"{target}.clear()",
+                };
+            } else if (to is Ty.Array a && from is Ty.Array b) {
                 var i = depth == 0 ? "i" : $"i{depth}";
                 foreach (var line in InPlace(a.Element, b.Element, $"{target}[{i}]", $"{read}[{i}]", depth + 1, all || a.Count < b.Count))
                     yield return $"for {i} in 0..{Math.Min(a.Count, b.Count)} {{ {line} }}";
@@ -217,7 +225,7 @@ public sealed partial class Checker {
         }
         var name = f.Variable.Name;
         var old = previous.Root.Fields.First(x => x.Key == name || f.Was.Contains(x.Key));
-        var (type, read) = (Ty.FromLayout(old.Type), $"old.{old.Key}");
+        var (type, read) = (Ty.FromLayout(old.Type, old.Key), $"old.{old.Key}");
         return f.Variable.Type.InPlace || Told(type, f.Variable.Type) ? InPlace(f.Variable.Type, type, name, read, 0) : [$"{name} = {Carry(type, f.Variable.Type, read)}"];
     }
 

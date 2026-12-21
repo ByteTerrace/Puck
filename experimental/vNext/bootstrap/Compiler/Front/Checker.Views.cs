@@ -84,7 +84,7 @@ public sealed partial class Checker {
 
     /// <summary>Parses the element type and optional length expression of <c>[T]</c> or <c>[T; N]</c>.</summary>
     (Ty Element, Syntax? Count)? Made(Syntax s) {
-        if (s.Kind is not (SyntaxKind.ViewType or SyntaxKind.ArrayType) || s.Nodes.Count == 0) {
+        if (s.Kind is not (SyntaxKind.ViewType or SyntaxKind.ArrayType) || s.Nodes.Count == 0 || Elsewhere(s)) {
             return null;
         }
         var element = Stored(s.Nodes[0]);
@@ -796,21 +796,21 @@ public sealed partial class Checker {
     static long Bytes(Ty type) => Measure.Of(type.InMemory(), LayoutRule.State).Size;
 
     /// <summary>Rejects byte copies of views, which may outlive their buffers.</summary>
-    static bool Copies(Ty type) => type switch { Ty.Array a => Copies(a.Element), Ty.Record r => r.Members.All(m => Copies(m.Type)), Ty.Enum => true, _ => type.Held is not null };
+    static bool Copies(Ty type) => type switch { Ty.Array a => Copies(a.Element), Ty.Record r => r.Members.All(m => Copies(m.Type)), Ty.Enum or Ty.Population => true, _ => type.Held is not null };
 
     /// <summary>Returns whether <paramref name="e"/> is copied or compared in place as an array or array-containing struct.</summary>
-    static bool Lies(Expr e) => Entire(e) is not null || e is MemoryRead { Type: Ty.Record { InPlace: true } };
+    static bool Lies(Expr e) => Entire(e) is not null || e is MemoryRead { Type: Ty.Record { InPlace: true } or Ty.Population };
 
     /// <summary>Checks the right-hand side of a whole-array copy or comparison.</summary>
     Expr Like(Expr b, Ty type, Span at, Edit stand) =>
-        type is Ty.Record && b.Type.Held is not null ? Bad("T001", at, $"Expected `{type}`, but {Quoted(Text(at), "the right operand")} has type `{b.Type}`", stand) : Coerce(b, type, at);
+        type is Ty.Record or Ty.Population && b.Type.Held is not null ? Bad("T001", at, $"Expected `{type}`, but {Quoted(Text(at), "the right operand")} has type `{b.Type}`", stand) : Coerce(b, type, at);
 
     /// <summary>Byte size threshold above which copies and comparisons emit a loop instead of unrolled operations.</summary>
     const int Unrolled = 128;
 
     /// <summary>Validates and evaluates both operands of a whole-array copy or comparison once in source order.</summary>
     (List<Statement> First, Expr A, Expr B, long Bytes)? Arrays(Expr a, Func<Ty, Expr> other, Span span, bool compared) {
-        var record = a.Type as Ty.Record;
+        var record = a.Type is Ty.Record or Ty.Population ? a.Type : null;
         var type = record ?? (Ty)(Entire(a)! with { Writes = false });
         var held = record ?? ((Ty.View)type).Element;
         if (compared ? !Bitwise(held) : !Copies(held)) {
@@ -862,7 +862,7 @@ public sealed partial class Checker {
             }, Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
-        if (target is not MemoryRead { Type: Ty.Record } && Entire(target) is null) {
+        if (target is not MemoryRead { Type: Ty.Record or Ty.Population } && Entire(target) is null) {
             Error("T011", left.Span, new($"Cannot assign directly to `{left.Text}` of type `{target.Type}`") {
                 Help = "Assign its members or elements individually.",
             }, Stand(new Span(left.Span.Start, right.Span.End), ""));
@@ -878,6 +878,10 @@ public sealed partial class Checker {
             code.Add(new Count(at.Root, Constant(Ty.U32, 0), Constant(Ty.U32, looped / 16), looped / 16, new[] { new MemoryWrite(Ty.Words, new Advance(to, new Read(at), 16), new MemoryRead(Ty.Words, new Advance(from, new Read(at), 16))) }));
         }
         code.AddRange(Words(looped, bytes, 16).Select(w => new MemoryWrite(w.Type, Past(to, w.At), new MemoryRead(w.Type, Past(from, w.At)))));
+        if (((target as MemoryRead)?.Type ?? Entire(target)) is { } copied) {
+            adds.Add(copied);  // Another population may come with it, in the middle of a loop over this one.
+            removes.Add(copied);
+        }
         return new Do(new Sequence(code.ToArray(), Constant(Ty.U32, 0))) { Overwrites = (target as MemoryRead)?.Type ?? Entire(target) };
     }
 

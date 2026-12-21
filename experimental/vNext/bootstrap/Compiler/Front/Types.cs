@@ -298,13 +298,16 @@ public abstract record Ty {
     };
 
     /// <summary>Reconstructs a predecessor field type (<c>old.field</c>) from its layout descriptor.</summary>
-    public static Ty FromLayout(LType t) => t switch {
+    /// <param name="field">The field that has the type, after which the names of a population's members are called.</param>
+    public static Ty FromLayout(LType t, string field = "") => t switch {
         ArrayType a => new Array(FromLayout(a.Element), a.Count),
         ScalarType s => new Plain(PType.Of(s.Kind), s.Limits),
         VecType v => new Plain(PType.Vec(v.Element, v.Count), v.Limits),
         EnumType { Optional: true } e => Enum.Perhaps(FromLayout(e.Values[1].Of!)),
         EnumType e => new Enum("old", PType.Of(e.Whole), e.Set, Named(e.Values), Named(e.Retired), null) { Numbered = !e.Holds },
-        StructType st => new Record("old", st.Fields.Select(f => (f.Key, FromLayout(f.Type))).ToArray()),
+        StructType st => new Record("old", st.Fields.Select(f => (f.Key, FromLayout(f.Type, f.Key))).ToArray()),
+        PoolType p => new Population(field, FromLayout(p.Element), p.Capacity),
+        HandleType h => Population.Id(h.Pool, h.Capacity),
         _ => Unknown,
     };
 

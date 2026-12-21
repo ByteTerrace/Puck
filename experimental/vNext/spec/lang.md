@@ -613,7 +613,7 @@ read as `map[y][x]`. See [a map](author.md#a-map).
   may be text of exactly its length. A single value fills an array, as in
   `stock: [u8; 3] = 5`. The name of a constant table of the
   same shape starts the field with its elements. See [enum defaults](#10-exports-enums-and-flag-sets).
-- Assignment copies like-typed arrays, fixed-length views and structs
+- Assignment copies like-typed arrays, populations with their names, fixed-length views and structs
   containing arrays, even through references. Embedded views prevent
   copying. Equality also excludes floating-point numbers, vectors,
   addresses and padding gaps.
@@ -658,7 +658,8 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 - A place serves 4,294,967,295 members and then no more, so no name ever comes to mean another.
 
 An edit can rename the field with `from`, give more room and change the element. Less room is refused while a member
-lives beyond it.
+lives beyond it. In `migrate` a population holds the members that were carried over, and `add`, `remove` and `&flock[id]`
+work as in a tick: `for i in 0..8 { if let s = old.flock[i] { flock.add(s) } }` makes one of an array.
 
 ```puck
 state { flock: [Sheep; ..=200] leader: flock.Id }

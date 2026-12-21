@@ -7,7 +7,7 @@ namespace Puck.Formats;
 public abstract record MigrationOp {
     public sealed record CopyBytes(uint From, uint To, uint Length) : MigrationOp;
     public sealed record Extend(bool Signed, uint From, uint To, uint Count, byte FromSize, byte ToSize) : MigrationOp;
-    public sealed record Shrink(uint Pool, uint OldCapacity, uint NewCapacity) : MigrationOp;
+    public sealed record Shrink(uint Pool, uint OldCapacity, uint NewCapacity, string Path) : MigrationOp;
     /// <summary>Clears every name in the new block <see cref="Block"/> whose place its pool has no more, wherever the block's types hold one.</summary>
     public sealed record NullHandles(uint Block) : MigrationOp;
     public sealed record Call(uint Block, uint OldOffset, uint OldSize) : MigrationOp;
@@ -40,7 +40,7 @@ public abstract record MigrationOp {
             switch (op) {
                 case CopyBytes c: w.U8(1).Zeros(3).U32(c.From).U32(c.To).U32(c.Length); break;
                 case Extend e: w.U8(e.Signed ? 2 : 3).Zeros(3).U32(e.From).U32(e.To).U32(e.Count).U8(e.FromSize).U8(e.ToSize).U16(0); break;
-                case Shrink s: w.U8(4).Zeros(3).U32(s.Pool).U32(s.OldCapacity).U32(s.NewCapacity); break;
+                case Shrink s: w.U8(4).Zeros(3).U32(s.Pool).U32(s.OldCapacity).U32(s.NewCapacity).Str(s.Path); break;
                 case NullHandles n: w.U8(5).Zeros(3).U32(n.Block); break;
                 case Unless u: w.U8(9).Zeros(3).U32(u.From).U32(u.Size).U64(u.Number).U32(u.Skip); break;
                 case Put p: w.U8(10).Zeros(3).U32(p.To).U32(p.Bytes.Count).Bytes(p.Bytes.ToArray()); break;
@@ -67,7 +67,7 @@ public abstract record MigrationOp {
             ops.Add(code switch {
                 1 => new CopyBytes(r.U32("copy from"), r.U32("copy to"), r.U32("copy length")),
                 2 or 3 => ReadExtend(ref r, code == 2),
-                4 => new Shrink(r.U32("shrink pool"), r.U32("old capacity"), r.U32("new capacity")),
+                4 => new Shrink(r.U32("shrink pool"), r.U32("old capacity"), r.U32("new capacity"), r.Str("shrink path", "PLN11")),
                 5 => new NullHandles(r.U32("nullh block")),
                 7 => new Call(r.U32("call block"), r.U32("call old offset"), r.U32("call old size")),
                 9 => new Unless(r.U32("unless from"), r.U32("unless size"), r.U64("unless number"), r.U32("unless skip")),
@@ -244,7 +244,7 @@ public static class Arena {
                     for (var i = s.NewCapacity; i < s.OldCapacity; i++) {
                         var word = BinaryPrimitives.ReadUInt64LittleEndian(old[(int)(s.Pool + 8 * (i / 64))..]);
                         if ((word >> (int)(i % 64) & 1) != 0) {
-                            throw new Refusal("PLN20", $"Switch to plan {next.Hash} refused at tick {tick}: pool at offset {s.Pool} cannot shrink to {s.NewCapacity} while slot {i} is occupied. The old arena is unchanged.");
+                            throw new Refusal("PLN20", $"Switch to plan {next.Hash} refused at tick {tick}: `{s.Path}` has room for {s.NewCapacity} now, and a member lives at place {i}. The old arena is unchanged.");
                         }
                     }
                     break;
@@ -511,7 +511,7 @@ public static class Derive {
                     var n1 = Measure.Pool(np, rule);
                     var keep = Math.Min(op.Capacity, np.Capacity);
                     if (np.Capacity < op.Capacity) {
-                        ops.Add(new MigrationOp.Shrink((uint)oAt, (uint)op.Capacity, (uint)np.Capacity));
+                        ops.Add(new MigrationOp.Shrink((uint)oAt, (uint)op.Capacity, (uint)np.Capacity, $"{instance}/{path}"));
                     }
                     ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(8 * Math.Min(o1.Words, n1.Words))));
                     // In the last copied occupancy word, the shrink check clears no bits. It refuses any occupied slot being removed.
@@ -527,6 +527,7 @@ public static class Derive {
                         Value(op.Element, oAt + o1.Slots, np.Element, nAt + n1.Slots, path, dropped);
                         ((Begins, repeating), Starts) = (around, null);
                         ops[start] = new MigrationOp.Repeat((uint)keep, (uint)o1.Stride, (uint)n1.Stride, (uint)(ops.Count - start - 1), (uint)oAt);
+                        if (ops.Count == start + 1) ops.RemoveAt(start);  // `migrate` sets all there is.
                     }
                     return;
                 }

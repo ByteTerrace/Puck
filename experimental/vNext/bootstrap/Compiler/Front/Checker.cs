@@ -1314,12 +1314,7 @@ public sealed partial class Checker {
             }, Stand(s.Span, "u64"));
             return Ty.Unknown;
         }
-        if (IsPopulation(s)) {
-            Error("T048", s.Span, new("A population can only be a field of `state`") {
-                Help = "Use `[T; N]` for an array, or move the population into `state`.",
-            }, Stand(s.Span, "u32"));
-            return Ty.Unknown;
-        }
+        if (Elsewhere(s)) return Ty.Unknown;
         var element = Stored(s.Nodes[0], field: true);
         var count = Whole(s.Nodes[1], "an array's length");
         if (element.IsUnknown || element.IsBroken || count is null) {
@@ -1472,6 +1467,7 @@ public sealed partial class Checker {
             return Ty.Unknown;
         }
         if (s.Kind == SyntaxKind.ArrayType && s.Nodes.Count == 2) {
+            if (Elsewhere(s)) return Ty.Unknown;
             var element = Type(s.Nodes[0]);
             var count = Whole(s.Nodes[1], "a table's length");
             if (element.IsUnknown || count is null) {
@@ -1971,7 +1967,7 @@ public sealed partial class Checker {
             }, value is { } wrong ? Stand(wrong.Span, Listing(outside)) : StandAt(typeNode.Span.End, $" = {Listing(outside)}"));
         }
         if (value is not { } v) {
-            if (!type.IsUnknown && !type.InPlace && !type.Begins) {
+            if (!type.IsBroken && !type.InPlace && !type.Begins) {
                 Error("A003", n.Span, new($"State field `{name}` requires a default value") {
                     Note = "New worlds and newly added fields start from this value.",
                     Help = $"Add a default value after the type, such as `= {Zero(type)}`.",
