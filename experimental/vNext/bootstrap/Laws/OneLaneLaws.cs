@@ -10,7 +10,18 @@ namespace Puck.Laws;
 /// </summary>
 static class OneLaneLaws {
     public static void Check() {
-        var syntax = Enum.GetValues<SyntaxKind>().Where(k => k is >= SyntaxKind.Block and < SyntaxKind.NamedType or > SyntaxKind.Error).ToHashSet();
+        // Loop fault messages embed the version name as a byte array.
+        var named = Checker.Nameless.Value;
+        try {
+            Checker.Nameless.Value = true;
+            Compare();
+        } finally {
+            Checker.Nameless.Value = named;
+        }
+    }
+
+    static void Compare() {
+        var syntax = Enum.GetValues<SyntaxKind>().Where(k => k is SyntaxKind.Dotted or >= SyntaxKind.Example and < SyntaxKind.NamedType or > SyntaxKind.Error).ToHashSet();
         var operators = Enum.GetValues<TokenKind>().Where(k => k >= TokenKind.Assign).ToHashSet();
         var words = Checker.BuiltInCalls.Select(call => call.Key).ToHashSet(StringComparer.Ordinal);
         void Visit(Syntax s) {
@@ -24,7 +35,7 @@ static class OneLaneLaws {
                 var input = lanes ? "TxN" : "T";
                 var where = lanes ? ", N in 1..=1" : "";
                 var text = $"raw module M\n{before}\nfn f(v: {input}) -> {result} where T in {type}{where} {{ {body} }}\n{after}\nfn c(v: {type}) -> {result} {{ return f(v = v) }}\n";
-                if (!lanes) text = text.Replace("xN", "").Replace(" N ", " 1 ");
+                if (!lanes) text = System.Text.RegularExpressions.Regex.Replace(text.Replace("xN", ""), @"\bN\b", "1");
                 return text.Replace("S(", calls ? "sum(" : "(").Replace("A(", calls ? "all(" : "(").Replace("Y(", calls ? "any(" : "(");
             }
             var lane = Program(true, true);
@@ -55,6 +66,8 @@ static class OneLaneLaws {
         Try("return S(0.25) + S(v / 2)", "fixed64", "fixed64");
         Try("return raw(fixed64xN(S(v)))", "fixed64", "i64");
         Try("return bits(TxN)");
+        Try("return TxN(N)", expect: "");
+        Try("return S(v) + S(N) > v", result: "bool", expect: "");
         Try("return S(v)[0]", expect: "T020");
         Try("return S(v).x");
         Try("return S(v) + 1", expect: "R001");
@@ -63,7 +76,7 @@ static class OneLaneLaws {
         Try("return sum(true)");
         Try("return all(v)");
         Try("return any(v)");
-        Try("return sum(bad = v)");
+        Try("return sum(bad = v)", expect: "T033");
         Try("return sum(v, v)");
 
         foreach (var op in "+ - * / % & | ^ << >>".Split()) {
@@ -93,15 +106,16 @@ static class OneLaneLaws {
         Try("let x = S(v) else 0 return x");
         Try("let s: Box(1) = Box(x = S(v)) return s.x", before: "struct Box { x: i32xK } where K in 1..=2");
         Try("let x: E = .a(S(v)) match x { a(p) { return p } else { return v } }", before: "enum E { a(i32) b }");
+        Try("let x: E = .a(S(v)) match x { a(p) { return p } b { return v } }", before: "enum E { a(i32) b }", expect: "");
         Try("g(x = S(v)) return v", before: "fn g(x: i32) { }");
-        Try("return S(v)", after: "usual(v: i32 in 0..8) { f(v = S(v)) }\nevery(v: TxN) {\n  f(v = v) == S(v)\n}");
+        Try("return S(v)", after: "usual(v: i32 in 0..8) { f(v = S(v)) }\nevery(v: TxN) {\n  f(v = v) == S(v)\n}", expect: "");
         Try("return S(v)", "float32", "float32", after: """
             pass p: graphics(screen) {
               vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
               fragment -> color0 { if A(f(v = 1) < 0) { discard } (1, 0, 0, 1) }
               draw 3
             }
-            """);
+            """, expect: "");
         Try("let x = \"a\" return S(v)");
         foreach (var group in new[] {
             "round floor sqrt unit_vector", "from_raw unit_raw", "isqrt bswap popcount lzcnt tzcnt", "size stack address shown shown_now shown_before",
@@ -125,6 +139,7 @@ static class OneLaneLaws {
 
     static (string Errors, string Code, string Answers) Run(string text) {
         var c = FrontLaws.Compile(text);
+        Assert.True(!c.All.Any(d => d.Code.StartsWith('S')), $"The example failed to parse.\n{text}\n{string.Join('\n', c.All)}");
         var errors = string.Join(", ", c.All.Select(d => d.Code).Distinct());
         if (!c.Succeeded) return (errors, "", "");
         var m = c.Modules["M"].Pir!;

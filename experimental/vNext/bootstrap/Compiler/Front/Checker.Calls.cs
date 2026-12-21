@@ -90,7 +90,7 @@ public sealed partial class Checker {
 
     /// <summary>Names that a misspelled callee may have meant.</summary>
     /// <summary>Lists the built-in calls and their usual argument counts.</summary>
-    public static IEnumerable<KeyValuePair<string, int>> BuiltInCalls => BuiltIns.Concat(LaneWords.Keys.Select(name => KeyValuePair.Create(name, 1)));
+    internal static IEnumerable<KeyValuePair<string, int>> BuiltInCalls => BuiltIns.Concat(LaneWords.Keys.Select(name => KeyValuePair.Create(name, 1)));
 
     IEnumerable<string> Callable => functions.Keys.Where(k => !k.Contains('.')).Concat(generics.Keys).Concat(externals.Keys).Concat(BuiltInCalls.Select(call => call.Key)).Concat(Conversions).Concat(module.Declarations.Keys);
 
@@ -128,7 +128,7 @@ public sealed partial class Checker {
             case Called.Foreign: return ForeignCall(s, externals[name]);
             case Called.Conversion: return BuiltIn(s, ConversionOf(s)!, want);
             case Called.BuiltIn: return BuiltIn(s, name, want);
-            case Called.Sum or Called.All or Called.Any when !Counted(s, name, 1) || !ByName(s, name, null): return UnknownValue;
+            case Called.Sum or Called.All or Called.Any when !Counted(s, name, 1) || !ByName(s, name, null) || ArgumentsOf(s)[0].Name is not null: return UnknownValue;
             case Called.Fill: return EachLane(s, name, Filling(name)!);
             case Called.Sum: return Summed(s, ArgumentsOf(s)[0].Value, want);
             case Called.All or Called.Any: return AskedOfLanes(s, name, ArgumentsOf(s)[0].Value, kind == Called.All);
