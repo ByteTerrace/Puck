@@ -231,7 +231,7 @@ public static class Linker {
     }
 
     /// <summary>Returns the ABI signature for an exported function or inbound thunk.</summary>
-    public static Signature SignatureOf(Function f) => SignatureOf(f.Params.Select(p => p.Type), f.Results);
+    public static Signature SignatureOf(Function f) => f.Types > 0 ? Signature.Of([], []) : SignatureOf(f.Params.Select(p => p.Type), f.Results);
 
     static Signature SignatureOf(IEnumerable<PType> args, IEnumerable<PType> results) {
         static IEnumerable<Kind> Lanes(PType t) => Checker.AbiOf(t) is { } k ? Enumerable.Repeat(k, t.Lanes)

@@ -716,7 +716,7 @@ public sealed partial class Checker {
     /// <summary>Creates a speculative checker sharing this module's declarations with isolated diagnostics.</summary>
     Checker Quiet(Diagnostics? to = null) {
         var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), doors, module.Previous, null, broken) {
-            where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen,
+            where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen, leftOpen = leftOpen,
             ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, widest = widest, ownState = ownState, tried = showing || tried, choosing = choosing, cuts = cuts,
         };
         // Share signature so decimal inference knows whether `float32` is in scope, but use a fresh function object to isolate calls and effects.
@@ -1131,7 +1131,13 @@ public sealed partial class Checker {
                     placements[r] = members = r.Members.Zip(offsets).ToDictionary(p => p.First.Name, p => (p.First.Type, p.Second), StringComparer.Ordinal);
                 }
                 if (members.TryGetValue(name, out var member)) {
-                    return place.Viewed ? Through(member.Type, Past(place.At, member.Offset), place.Only) : Remembered(member.Type, Past(place.At, member.Offset), span);
+                    var past = Past(place.At, member.Offset);
+                    if (member.Offset > 0 && r.IsOpen) past = (Advance)past with { Over = r, Member = r.Find(name) };
+                    if (member.Type is { Packs: true, InPlace: false }) {
+                        Packed(member.Type, span);
+                        return UnknownValue;
+                    }
+                    return place.Viewed ? Through(member.Type, past, place.Only) : Remembered(member.Type, past, span);
                 }
             }
             var i = r.Find(name);
@@ -1169,6 +1175,9 @@ public sealed partial class Checker {
             return Bad("T032", span, new($"Cannot access member `{name}` on optional value `{kept}`") {
                 Help = $"Unwrap it first with `if let x = {Text(new Span(all.Start, span.Start - 1))} {{ ... }}`.",
             }, Stand(all, "0"));
+        }
+        if (from.Type is Ty.Open open) {
+            return Unsaid(open, span, $"`{open}` has no member `{name}` here", all);
         }
         return Bad("N010", span, new($"Type `{from.Type}` has no member `{name}`") { Owner = $"{from.Type}" }, Stand(all, Text(new Span(all.Start, span.Start - 1))));
     }
@@ -1318,7 +1327,7 @@ public sealed partial class Checker {
     /// <summary>Indexes a memory-backed array with a proved in-bounds offset.</summary>
     Expr Indexed(Syntax s, MemoryRead place, Ty.Array array) {
         var at = Index(s, array.Count);
-        return at.Type.IsUnknown ? at : Remembered(array.Element, new Advance(place.At, at, new Ty.View(array.Element, false).Stride), s.Span);
+        return at.Type.IsUnknown ? at : Remembered(array.Element, Stepped(place.At, at, new Ty.View(array.Element, false)), s.Span);
     }
 
     Expr Index(Syntax s, int count) {
@@ -1506,7 +1515,7 @@ public sealed partial class Checker {
 
     static Kind Unsigned(Kind k) => k switch {
         Kind.I8 => Kind.U8, Kind.I16 => Kind.U16, Kind.I32 => Kind.U32, Kind.I64 => Kind.U64,
-        Kind.Bool or Kind.U8 or Kind.U16 or Kind.U32 or Kind.U64 or Kind.U128 or Kind.I128 or Kind.Fixed64 or Kind.Fixed32 or Kind.Unit64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.Ptr => k,
+        Kind.Bool or Kind.U8 or Kind.U16 or Kind.U32 or Kind.U64 or Kind.U128 or Kind.I128 or Kind.Fixed64 or Kind.Fixed32 or Kind.Unit64 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.Open or Kind.Ptr => k,
     };
 
     /// <summary>Creates a flag-set constant literal from its bit pattern.</summary>
@@ -2069,6 +2078,9 @@ public sealed partial class Checker {
             }
             return !showing && !e.Holds && a is Literal x1 && b is Literal y1 ? Constant(Ty.Bool, x1.Lanes[0] == y1.Lanes[0] == (cmp == Cmp.Eq) ? 1 : 0) : new Comparison(cmp, a, b);
         }
+        if (a.Type is Ty.Open open) {
+            return cmp is Cmp.Eq or Cmp.Ne ? new Comparison(cmp, a, b) : Unsaid(open, s.Operator!.Value.Span, $"Values of `{open}` have no order here", s.Span);
+        }
         if (a.Type is Ty.Record { HoldsView: false } record && cmp is Cmp.Eq or Cmp.Ne) {
             // Two structs are equal if every member is, a vector's lanes and a struct's members included.
             var equal = Once(a, x => Once(b, y => Members(record, x, y)));
@@ -2189,7 +2201,7 @@ public sealed partial class Checker {
 
     static bool Narrower(Ty a, Ty b) {
         static int Rank(Ty t) => t.Pir is not { } p ? 0 : p.Kind switch {
-            Kind.Bool => 1, Kind.U8 => 2, Kind.I8 => 3, Kind.U16 => 4, Kind.I16 => 5, Kind.U32 => 6, Kind.I32 => 7, Kind.U64 => 8, Kind.I64 => 9, Kind.U128 => 10, Kind.I128 => 11, Kind.Fixed32 => 12, Kind.Unit64 => 13, Kind.Fixed64 => 14, Kind.Float32 => 15, Kind.Snorm16 or Kind.Float16 or Kind.Ptr => 16,
+            Kind.Bool => 1, Kind.U8 => 2, Kind.I8 => 3, Kind.U16 => 4, Kind.I16 => 5, Kind.U32 => 6, Kind.I32 => 7, Kind.U64 => 8, Kind.I64 => 9, Kind.U128 => 10, Kind.I128 => 11, Kind.Fixed32 => 12, Kind.Unit64 => 13, Kind.Fixed64 => 14, Kind.Float32 => 15, Kind.Snorm16 or Kind.Float16 or Kind.Open or Kind.Ptr => 16,
         };
         return Rank(a) < Rank(b);
     }

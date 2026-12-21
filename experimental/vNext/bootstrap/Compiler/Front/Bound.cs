@@ -108,7 +108,13 @@ public sealed record Limbs(Expr Of) : Expr(Ty.Limbs) { public override bool Eage
 /// <summary>Atomic read-modify-write operation (<c>exchange</c>, <c>add</c>, or <c>swap_if</c>).</summary>
 public sealed record AtomicUpdate(Ty Type, AtomicOp Op, Expr At, Expr? Expected, Expr Operand) : Expr(Type) { public override bool Eager => false; }
 /// <summary>Computes byte address <c>From + By * Stride</c>.</summary>
-public sealed record Advance(Expr From, Expr By, int Stride = 1) : Expr(Ty.Ptr) { public override bool Eager => From.Eager && By.Eager; }
+public sealed record Advance(Expr From, Expr By, int Stride = 1) : Expr(Ty.Ptr) {
+    public override bool Eager => From.Eager && By.Eager;
+    /// <summary>Gets the type whose size this step takes from what is left open: an element, or with <see cref="Member"/> the struct that it goes into.</summary>
+    public Ty? Over { get; init; }
+    /// <summary>Gets the member of <see cref="Over"/> that it goes to, or -1 for a step over elements.</summary>
+    public int Member { get; init; } = -1;
+}
 public sealed record SymbolAddress(string Symbol) : Expr(Ty.Ptr);
 /// <param name="Used">The bytes in use, at most <paramref name="Bytes"/> and the only ones cleared; null for all.</param>
 public sealed record Buffer(int Bytes, Expr? Used = null) : Expr(Ty.Ptr) { public override bool Eager => false; }
@@ -171,8 +177,9 @@ public sealed record Handed(Ty.Behaviour As, Seq<Variable> Takes, Seq<Statement>
 
 /// <summary>Target of a function call.</summary>
 public abstract record Callee(Ty Result) {
-    public sealed record Local(FunctionSymbol Function) : Callee(Function.Result);
-    public sealed record Outside(ExternalSymbol External) : Callee(External.Result);
+    /// <param name="With">The type that the call gives for the one that the function leaves open, or null.</param>
+    public sealed record Local(FunctionSymbol Function, Ty? With = null) : Callee(With is null ? Function.Result : Function.Result.Closed(With));
+    public sealed record Outside(ExternalSymbol External, Ty? With = null) : Callee(With is null ? External.Result : External.Result.Closed(With));
     /// <summary>What the caller itself was given for <paramref name="Parameter"/>.</summary>
     public sealed record Given(Variable Parameter) : Callee(((Ty.Behaviour)Parameter.Type).Gives);
     /// <summary>Entry in <c>HostTable</c>, loaded through the table pointer in the first argument.</summary>
@@ -269,6 +276,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>Generic declaration and chosen type specialization, if instantiated from a generic function.</summary>
     public GenericSymbol? Of { get; init; }
     public Chosen? Chosen { get; init; }
+    /// <summary>Name of the type that the function leaves open with <c>where T in any</c>, or null. Its calls say it, and versions are made after linking (<see cref="Pir.Versions"/>).</summary>
+    public string? Any { get; init; }
     public Convention Inbound { get; set; } = Convention.Puck;
     /// <summary>The checked body. One taken from <see cref="Kept"/> names the parameters of <see cref="KeptBody.Symbol"/> and holds the places of its source.</summary>
     public Seq<Statement> Body { get; set; } = Seq<Statement>.Empty;

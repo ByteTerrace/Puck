@@ -22,6 +22,7 @@ public sealed partial class Checker {
             reading.Add(f);
             Aside(() => Body(f, "function", () => {
                 chosen = f.Chosen;
+                leftOpen = f.Any is { } any ? (any, new Ty.Open(any)) : null;
                 Code(f, b, Where.Function);
             }));
             reading.Remove(f);
@@ -30,7 +31,7 @@ public sealed partial class Checker {
 
     /// <summary>Hides local, input and state field names while checking another body. A constant call or a late specialization must see only its own scope.</summary>
     void Aside(Action read) {
-        var own = (chosen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping);
+        var own = (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping);
         var seen = locals.Values.Concat(module.Fields.Select(f => f.Variable)).Concat(module.Inputs).Where(v => declared.TryGetValue(v.Name, out var d) && d.Span == v.Span).Select(v => (v.Name, Was: declared[v.Name])).ToList();
         var (inside, told, shown) = (locals.ToList(), said.ToList(), proved.ToList());
         foreach (var (name, _) in seen) {
@@ -39,9 +40,9 @@ public sealed partial class Checker {
         locals.Clear();
         said.Clear();
         proved.Clear();
-        (chosen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, wrapping) = (null, false, false, false, 0, 0, null, null, null, null, Span.At(-1), null, null, null, false);
+        (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, wrapping) = (null, null, false, false, false, 0, 0, null, null, null, null, Span.At(-1), null, null, null, false);
         read();
-        (chosen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping) = own;
+        (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping) = own;
         foreach (var (name, was) in seen) {
             if (declared.TryGetValue(name, out var function)) beside[name] = function;
             declared[name] = was;

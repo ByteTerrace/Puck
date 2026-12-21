@@ -349,7 +349,7 @@ static partial class LayoutCheck {
             Kind.I8 => ((Int128)sbyte.MinValue, (Int128)sbyte.MaxValue), Kind.I16 => (short.MinValue, short.MaxValue), Kind.I32 => (int.MinValue, int.MaxValue), Kind.I64 => (long.MinValue, long.MaxValue),
             Kind.U8 => (0, byte.MaxValue), Kind.U16 => (0, ushort.MaxValue), Kind.U32 => (0, uint.MaxValue), Kind.U64 => (0, ulong.MaxValue),
             // Only an integer word backs an enum: no number fits any other.
-            Kind.Bool or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Ptr => (1, 0),
+            Kind.Bool or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Open or Kind.Ptr => (1, 0),
         };
         var (keys, numbers) = (new HashSet<string>(StringComparer.Ordinal), new HashSet<Int128>());
         foreach (var v in e.Values.Concat(e.Retired)) {

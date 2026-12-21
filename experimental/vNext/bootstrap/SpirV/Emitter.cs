@@ -29,7 +29,7 @@ sealed class Emitter {
             Kind.U32 => asm.TypeInt(32, false),
             Kind.Float32 => asm.TypeFloat(32),
             Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.U128 or Kind.I128
-                or Kind.Unit64 or Kind.Ptr => throw new BackEndDefect($"Unsupported type `{t}` reached SPIR-V emission"),
+                or Kind.Unit64 or Kind.Open or Kind.Ptr => throw new BackEndDefect($"Unsupported type `{t}` reached SPIR-V emission"),
         };
         return t.IsVector ? asm.TypeVector(scalar, (uint)t.Lanes) : scalar;
     }

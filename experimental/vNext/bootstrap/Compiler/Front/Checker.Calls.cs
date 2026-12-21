@@ -142,10 +142,15 @@ public sealed partial class Checker {
             case Called.Type or Called.Unknown: break;
             default: throw new UnreachableException($"`{kind}` names no callee");
         }
+        if (OpenNamed(callee) is var (leaves, _, at)) {
+            Noted(at, "", name, null, Uses.Types);
+            return leaves is Ty.Record left ? OpenBuilt(s, left, name, want) : UnknownValue;
+        }
         if (module.Declarations.TryGetValue(name, out var declaredStruct) && LanesOfStruct(name, declaredStruct) is { } laned) {
             return LanedBuilt(s, name, declaredStruct, laned, want);
         }
         if (TypeNoted(callee.Span, Own(name, callee.Span)) is { } type) {
+            if (type is Ty.Open letter) return Unsaid(letter, callee.Span, $"Nothing can be made into a `{letter}` here", s.Span);
             return type is Ty.Plain ? Bad("T001", callee.Span, new($"Unknown conversion `{name}`") {
                 Note = "Use a scalar element type name to convert every lane of a vector.",
                 Help = "Convert using the scalar element type name, such as `u32(v)`.",
@@ -406,13 +411,19 @@ public sealed partial class Checker {
         if (!Counted(s, f.Name, f.Parameters.Count, f.Parameters.Select(p => p.Type).ToList(), names: f.Names) || !ByName(s, f.Name, f.Names)) {
             return UnknownValue;
         }
-        var args = Arguments(s, f.Parameters.Select(p => p.Type).ToList());
         Noted(s.Nodes[0].Span, "", f.Of?.Name ?? f.Name, null, Uses.Calls);
+        var types = f.Parameters.Select(p => p.Type).ToList();
+        Ty? with = null;
+        if (f.Any is not null) {
+            if (FilledIn(s, f.Name, types, f.Result, want) is not var (closed, given)) return UnknownValue;
+            (types, with) = (closed, given);
+        }
+        var args = Arguments(s, types);
         if (where == Where.Constant) {
             return args is null || f.Result.IsUnknown || Refused ? UnknownValue : Known(s, f, args);
         }
         current.Calls.Add((f, s.Span));
-        return args is null || f.Result.IsUnknown ? UnknownValue : Ending(Told(new Invoke(new Callee.Local(f), args), s), f.End, args);
+        return args is null || f.Result.IsUnknown ? UnknownValue : Ending(Told(new Invoke(new Callee.Local(f, with), args), s), f.End, args);
     }
 
     /// <summary>Maximum interpreter instructions allowed when evaluating a single constant call.</summary>
@@ -685,6 +696,10 @@ public sealed partial class Checker {
         }
         var name = callee.TextOf(member);
         var left = callee.Nodes[0];
+        if (OpenNamed(callee) is (Ty.Record leaves, var called, var at)) {
+            Noted(at, left.Text, name, null, Uses.Types);
+            return OpenBuilt(s, leaves, called, want);
+        }
         if (TypeNamed(callee) is { } type) {
             return TypeCall(s, type);
         }
@@ -775,6 +790,14 @@ public sealed partial class Checker {
             export = several.Versions.First(v => v.Choice == k).As;
             types = Own(export).ToList();
         }
+        Ty? with = null;
+        if (types.Any(t => t.IsOpen)) {
+            if (FilledIn(s, callee.Text, types, export.Result, want) is not var (closed, gives)) {
+                Noted(member.Span, from, name, null, Uses.Calls);
+                return UnknownValue;
+            }
+            (types, with) = (closed, gives);
+        }
         var args = Arguments(s, types);
         if (asks && args is { } given) {
             args = new Seq<Expr>(given.Prepend(own!));
@@ -792,7 +815,7 @@ public sealed partial class Checker {
         if (!Effect.Sim.HasFlag(export.Effect)) {
             current.Beyond ??= (s.Span, $"{FunctionSymbol.Said(symbol.Name)} cannot run in simulation");
         }
-        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol), args), s), export.End, args);
+        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol, with), args), s), export.End, args);
     }
 
     static Ty TypeOf(Kind t) => new Ty.Plain(PType.Of(t));

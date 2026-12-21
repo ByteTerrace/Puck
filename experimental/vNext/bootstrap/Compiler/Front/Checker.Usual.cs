@@ -111,7 +111,7 @@ sealed partial class Checker {
             else first.Add(line);
         }
         before = null;
-        if (call is not { Callee: Callee.Local(var g) }) {
+        if (call is not { Callee: Callee.Local(var g, var with) }) {
             if (!bound.Type.IsUnknown) Error("X008", said.Span, new($"`usual` block must end with a call to `{beside}`") { Help = $"End the block with a direct call to `{beside}(...)`." }, Stand(said.Span, ""));
             return null;
         }
@@ -119,7 +119,7 @@ sealed partial class Checker {
         // even when their range contains a single value.
         var drawn = call.Args.Select((a, k) => (a, k)).Where(x => Plants.Has(Plants.DrawnAsWritten) ? x.a.Exact is null : Reads(x.a)).Select(x => x.k).ToList();
         var copy = new FunctionSymbol(current.Name + FunctionSymbol.Copy, s) { Node = "it is the copy of a call that a `usual` block prices", Result = call.Type };
-        foreach (var k in drawn) copy.Parameters.Add(new Variable(g.Parameters[k].Name, g.Parameters[k].Type, VariableKind.Parameter, said.Span, copy.Parameters.Count));
+        foreach (var k in drawn) copy.Parameters.Add(new Variable(g.Parameters[k].Name, with is null ? g.Parameters[k].Type : g.Parameters[k].Type.Closed(with), VariableKind.Parameter, said.Span, copy.Parameters.Count));
         var args = call.Args.Select((a, k) => drawn.IndexOf(k) is var at && at >= 0 ? new Read(Whole(copy.Parameters[at])) : a).ToArray();
         copy.Body = new Statement[] { new Leave(new Invoke(call.Callee, args)) };
         copy.Calls.Add((g, said.Span));
@@ -135,7 +135,7 @@ sealed partial class Checker {
 
     /// <summary>Returns the call to <paramref name="beside"/> inside an expression tree, or null.</summary>
     static Invoke? Within(object? e, string beside) => e switch {
-        Invoke { Callee: Callee.Local(var g) } call when g.Name == beside || g.Name.StartsWith(beside + "'", StringComparison.Ordinal) => call,
+        Invoke { Callee: Callee.Local(var g, _) } call when g.Name == beside || g.Name.StartsWith(beside + "'", StringComparison.Ordinal) => call,
         Expr => e.GetType().GetProperties().Where(p => p.GetIndexParameters().Length == 0 && typeof(Expr).IsAssignableFrom(p.PropertyType)).Select(p => Within(p.GetValue(e), beside)).FirstOrDefault(c => c is not null),
         _ => null,
     };

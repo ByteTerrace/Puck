@@ -216,10 +216,11 @@ public static class Verifier {
 
         void TypeAllowed(PType t, string what) {
             Require.That(!t.IsFloat || f.Effect.HasFlag(Effect.Floats), "PIR08", $"Function `@{f.Name}`: {what} has floating-point type `{t}`, disallowed under effect `{Named(f.Effect)}`. Use a type allowed by the effect.");
-            Require.That(f.Effect != Effect.Gpu || t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.Float16, "PIR11", $"Function `@{f.Name}`: {what} has type `{t}`, outside the GPU subset (`bool`, `i32`, `u32`, `float32`, `float16`, and their vectors). Convert on the CPU first.");
+            Require.That(f.Effect != Effect.Gpu || t.IsOpen || t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.Float16, "PIR11", $"Function `@{f.Name}`: {what} has type `{t}`, outside the GPU subset (`bool`, `i32`, `u32`, `float32`, `float16`, and their vectors). Convert on the CPU first.");
         }
 
         void Define(Value v) {
+            Require.That(!v.Type.IsOpen || v.Type.At < f.Types && !v.Type.IsVector, "PIR04", $"Function `@{f.Name}`: `{v}` has the type `{v.Type}`, but the function leaves {f.Types} {(f.Types == 1 ? "type" : "types")} open.");
             Require.That(names.TryAdd(v.Name, v.Type), "PIR02", $"Function `@{f.Name}`: SSA value `{v}` is defined more than once. Rename one definition.");
             scopes[^1].Add(v.Name);
             if (v.Type.IsFloat || f.Effect == Effect.Gpu) TypeAllowed(v.Type, v.ToString());
@@ -244,6 +245,15 @@ public static class Verifier {
             return end;
         }
 
+        /// <summary>Checks that a shape holds only types that this function leaves open.</summary>
+        void Known(Shape s) {
+            switch (s) {
+                case Shape.Leaf l: Require.That(!l.Type.IsOpen || l.Type.At < f.Types, "PIR04", $"Function `@{f.Name}`: the shape `{l}` is not open here."); break;
+                case Shape.Many m: Known(m.Each); break;
+                case Shape.Parts p: foreach (var e in p.Each) Known(e); break;
+            }
+        }
+
         bool discards;
 
         static string Name(Instr i) => i.GetType().Name.ToLowerInvariant();
@@ -253,6 +263,14 @@ public static class Verifier {
                 Use(u);
             }
             Effects(instr);
+            // A value of an open type can only move and be compared.
+            Require.That(instr is Load or Store or Select or Compare or Call or If or Loop or Yield or Next or Return || instr is Const { Lanes: [var zero] } && zero == 0 || !instr.Uses.Concat(instr.Defines).Any(v => v.Type.IsOpen),
+                "PIR04", $"Function `@{f.Name}`: `{Name(instr)}` cannot take or give a value of an open type.");
+            foreach (var step in instr switch { Load l => l.Past, Store s => s.Past, Offset o => o.Past, _ => [] }) {
+                Known(step.Of);
+                Require.That(step.Nth >= 0 && (!step.Part || step.Of is Shape.Parts p && step.Nth < p.Each.Count), "PIR04", $"Function `@{f.Name}`: `{Name(instr)}` goes past `{step}`, which is no place.");
+            }
+            if (instr is Indexed { Of: { } of }) Known(of);
             Typecheck(instr);
             Facts(instr);
             switch (instr) {
@@ -380,10 +398,11 @@ public static class Verifier {
             }
             if (instr is Call { } x && externals.TryGetValue(x.Callee, out var e)) {
                 Require.That(f.Effect.HasFlag(e.Effect) && (f.Effect != Effect.Gpu || e.Convention == Convention.Puck), "PIR09", $"Function @{f.Name} (`{Named(f.Effect)}`) cannot call external @{e.Name} (`{Named(e.Effect)}`, convention `{e.Convention}`).");
-                Matches(x.Args.Take(e.Params.Count), e.Params, $"@{e.Name}'s arguments");
-                Require.That(x.Args.Count == e.Params.Count || e.Variadic, "PIR06", $"Function @{f.Name}: call to @{e.Name} expects {e.Params.Count} {(e.Params.Count == 1 ? "argument" : "arguments")}, found {x.Args.Count}.");
+                var takes = Given(x, e.Params);
+                Matches(x.Args.Take(takes.Count), takes, $"@{e.Name}'s arguments");
+                Require.That(x.Args.Count == takes.Count || e.Variadic, "PIR06", $"Function @{f.Name}: call to @{e.Name} expects {takes.Count} {(takes.Count == 1 ? "argument" : "arguments")}, found {x.Args.Count}.");
                 // Which behaviour another module's function takes is known when both are linked.
-                Matches(x.Results, [.. e.Results, .. x.Carried.Select(v => v.Type)], $"@{e.Name}'s results");
+                Matches(x.Results, [.. Given(x, e.Results), .. x.Carried.Select(v => v.Type)], $"@{e.Name}'s results");
             } else if (instr is Call h && behaviours.TryGetValue(h.Callee, out var asked)) {
                 Matches(h.Args, asked.Params, $"@{asked.Name}'s arguments");
                 Matches(h.Results, asked.Results, $"@{asked.Name}'s results");
@@ -392,23 +411,36 @@ public static class Verifier {
                 Require.That(g!.Stage == Stage.None, "PIR09", $"Function @{f.Name}: cannot call shader stage entry @{g.Name} directly.");
                 Require.That(g.Inbound == Convention.Puck, "PIR09", $"Function @{f.Name}: cannot call foreign-inbound function @{g.Name} directly. Call a Puck function or use an indirect call in `node` code.");
                 Require.That(f.Effect.HasFlag(g.Effect), "PIR09", $"Function @{f.Name} (`{Named(f.Effect)}`) cannot call @{g.Name} (`{Named(g.Effect)}`).");
-                Matches(c.Args, g.Params.Select(p => p.Type), $"@{g.Name}'s arguments");
-                Matches(c.Results, [.. g.Results, .. c.Carried.Select(v => v.Type)], $"@{g.Name}'s results");
+                Matches(c.Args, Given(c, g.Params.Select(p => p.Type).ToArray()), $"@{g.Name}'s arguments");
+                Matches(c.Results, [.. Given(c, g.Results), .. c.Carried.Select(v => v.Type)], $"@{g.Name}'s results");
                 Require.That(c.With.Count == g.Takes.Count, "PIR09", $"Function @{f.Name}: call gives @{g.Name} {c.With.Count} of the {g.Takes.Count} things that it leaves open.");
                 foreach (var (filler, opening) in c.With.Zip(g.Takes)) {
+                    if (filler is Filler.Type t && opening is AnyType) {
+                        Known(t.Shape);
+                        continue;
+                    }
                     Require.That(filler is Filler.Function && opening is Behaviour, "PIR04", $"Function @{f.Name}: what fills @{opening.Name} of @{g.Name} is of another kind.");
-                    var (given, takes) = (((Filler.Function)filler).Name, (Behaviour)opening);
+                    var (given, asks) = (((Filler.Function)filler).Name, (Behaviour)opening);
+                    var takes = asks with { Params = Given(c, asks.Params), Results = Given(c, asks.Results) };
                     if (behaviours.TryGetValue(given, out var on)) {
                         Require.That(on.Params.Equals(takes.Params) && on.Results.Equals(takes.Results), "PIR04", $"Function @{f.Name}: @{given} does not have the types of @{takes.Name}.");
                         continue;
                     }
                     Require.That(functions.TryGetValue(given, out var block), "PIR09", $"Function @{f.Name}: @{given}, given to @{g.Name}, is not defined in this module.");
+                    Require.That(block!.Types == 0 || block.Types == f.Types, "PIR09", $"Function @{f.Name}: @{given} leaves {block.Types} types open, and @{f.Name} {f.Types}.");
                     Require.That(f.Effect.HasFlag(block!.Effect), "PIR09", $"Function @{f.Name} (`{Named(f.Effect)}`) cannot give @{given} (`{Named(block.Effect)}`).");
                     Seq<PType> changed = c.Carried.Select(v => v.Type).ToArray();
                     Require.That(block.Params.Select(p => p.Type).SequenceEqual([.. takes.Params, .. changed, .. c.Shared.Select(v => v.Type)]) && block.Results.SequenceEqual([.. takes.Results, .. changed]), "PIR04",
                         $"Function @{f.Name}: the types of @{given} are not those of @{takes.Name} with the values that it carries and shares.");
                 }
             }
+        }
+
+        /// <summary>The types of a callee's parameters or results in a call that hands over types for those that it leaves open.</summary>
+        Seq<PType> Given(Call c, Seq<PType> of) {
+            if (of.All(t => !t.IsOpen)) return of;
+            var given = c.With.OfType<Filler.Type>().Select(t => t.Shape.Leaves.Select(l => l.Type).ToArray()).ToArray();
+            return of.SelectMany(t => !t.IsOpen ? [t] : t.At < given.Length ? given[t.At] : throw new Refusal("PIR04", $"Function @{f.Name}: the call of @{c.Callee} hands over no type for `{t}`.")).ToArray();
         }
 
         static string Named(Effect effect) => effect.ToString().ToLowerInvariant();

@@ -126,6 +126,12 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 case Ty.Plain { Limits: { } b } p: b.Write(table.U8(11).U8((int)p.Type.Kind).U8(p.Type.Lanes), p.Type.Kind); break;
                 case Ty.Plain p: table.U8(1).U8((int)p.Type.Kind).U8(p.Type.Lanes); break;
                 case Ty.Special s: table.U8(2).Str(s.Name); break;
+                case Ty.Open o: table.U8(18).Str(o.Name); break;
+                case Ty.Record { Of: { } given } r: {
+                    var (bare, of) = (Of(r with { Of = null }), Of(given));
+                    table.U8(19).U32(bare).U32(of);
+                    break;
+                }
                 case Ty.Record r: {
                     var members = r.Members.Select(m => Of(m.Type)).ToList();
                     var begins = r.Members.Any(m => m.Start is not null);
@@ -325,6 +331,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 return new Ty.Plain(lanes == 1 ? PType.Of(kind) : PType.Vec(kind, lanes), tag == 11 ? Bounds.Read(ref r, kind) : null);
             }
             case 2: return new Ty.Special(r.Str("special type", "PLN99"));
+            case 18: return new Ty.Open(r.Str("type parameter name", "PLN99"));
+            case 19: return At(ref r, table) is Ty.Record bare ? bare with { Of = At(ref r, table) } : throw new Refusal("PLN99", $"Type given before byte {r.Position} does not go into a struct; recompile the module");
             case var form and (3 or 10 or 14): {
                 var (home, name) = (Home(r.Str("struct module", "PLN99")), r.Str("struct name", "PLN99"));
                 var members = new List<Ty.Member>();

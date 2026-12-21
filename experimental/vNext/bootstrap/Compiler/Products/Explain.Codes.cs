@@ -1634,6 +1634,23 @@ public static partial class Explain {
             fn either(a: u32, b: u32, test: fn(v: u32) -> bool) -> bool { return test(v = a) or test(v = b) }
             export fn some_even(a: u32, b: u32) -> bool { return either(a = a, b = b, test = (v) { v % 2 == 0 }) }
             """),
+        new("T047", "Code that leaves a type open with `where T in any` can move a `T`, keep it, hand it on and compare it with `==`. It knows no member, no order and no size.",
+            """
+            module Lists
+            fn least(of: [T]) -> T? where T in any {
+              var found = of[0] else { return none }
+              for i in 1..length(of) { if of[i].rank < found.rank { found = of[i] } }
+              return found
+            }
+            """,
+            """
+            module Lists
+            fn least(of: [T], before: fn(a: T, b: T) -> bool) -> T? where T in any {
+              var found = of[0] else { return none }
+              for i in 1..length(of) { if before(a = of[i], b = found) { found = of[i] } }
+              return found
+            }
+            """),
         new("W001", "A world or node states its tick rate with `rate`.",
             """
             module Tank

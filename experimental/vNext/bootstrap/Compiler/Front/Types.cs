@@ -36,9 +36,13 @@ public abstract record Ty {
         Record r => r.Members.All(m => m.Type.HasZero),
         Array a => a.Element.HasZero,
         Enum { Set: false } e => e.Values.Any(v => v.Number.IsZero && v.Of?.HasZero != false),
+        Open => false,
         _ => true,
     };
     public sealed record Special(string Name) : Ty { public override string ToString() => Name; }
+    /// <summary>A type that a function or struct leaves open with <c>where T in any</c> (<c>spec/lang.md §4</c>). A value of it only moves and is compared, as one of an enum is.</summary>
+    /// <remarks>It counts as one byte wherever a size is asked for: members and elements keep their order at any size, so what is known of them holds. Code takes the sizes from <see cref="Shape"/>.</remarks>
+    public sealed record Open(string Name) : Ty { public override string ToString() => Name; }
     /// <summary>Exact rational value of an untyped constant. <paramref name="Long"/> marks decimals with more than nine fractional digits, which round on use rather than inside a formula.</summary>
     /// <param name="Text">The source expression as written.</param>
     /// <param name="Cure">Rewritten declaration that preserves the fraction when integer division truncates, or an empty string.</param>
@@ -85,11 +89,13 @@ public abstract record Ty {
 
     /// <summary>Struct identity includes module, name and shape. <c>Home</c> is empty in the declaring module and null for built-ins.</summary>
     public sealed record Record(string Name, Seq<Member> Members, Seq<string> Retired, string? Home) : Ty {
+        /// <summary>Gets the type that stands for the one that the declaration leaves open: <c>Card</c> in <c>Queue(Card)</c>. In the declaration itself it is <see cref="Open"/>.</summary>
+        public Ty? Of { get; init; }
         /// <summary>Gets whether this is the record of an input that asks another world (<c>spec/lang.md §8</c>). It is named after the function and stays in place.</summary>
         public bool Asks { get; init; }
         public Record(string name, (string Name, Ty Type)[] members, string? home = null)
             : this(name, members.Select(m => new Member(m.Name, m.Type, Seq<string>.Empty)).ToArray(), Seq<string>.Empty, home) { }
-        public override string ToString() => Spell(Home, Name);
+        public override string ToString() => Of is null ? Spell(Home, Name) : $"{Spell(Home, Name)}({Of})";
         public int Find(string name) => Enumerable.Range(0, Members.Count).FirstOrDefault(i => Members[i].Name == name, -1);
     }
 
@@ -157,7 +163,8 @@ public abstract record Ty {
 
     /// <summary>Qualifies locally declared types with <paramref name="module"/> for external interfaces.</summary>
     public Ty Homed(string module) => this switch {
-        Record { Home: "" } r => r with { Home = module, Members = r.Members.Select(m => m with { Type = m.Type.Homed(module) }).ToArray() },
+        // The type given to a struct of another module can be one of this module.
+        Record r when r.Home is { Length: 0 } || r.Of is not null => r with { Home = r.Home is { Length: 0 } ? module : r.Home, Of = r.Of?.Homed(module), Members = r.Members.Select(m => m with { Type = m.Type.Homed(module) }).ToArray() },
         Enum { Optional: true } e => Enum.Perhaps(e.Some.Of!.Homed(module)),
         Enum { Home: "" } e => e with { Home = module, Values = e.Values.Select(v => v with { Of = v.Of?.Homed(module) }).ToArray() },
         Array a => a with { Element = a.Element.Homed(module) },
@@ -170,6 +177,40 @@ public abstract record Ty {
         Plain { Limits: { Written: not null } b } p => p with { Limits = b with { Written = null } },
         _ => this,
     };
+
+    /// <summary>Gets whether this type is or holds one that is left open.</summary>
+    public bool IsOpen => this switch {
+        Open => true, Record r => r.Of?.IsOpen == true, Enum e => e.Values.Any(v => v.Of?.IsOpen == true), Array a => a.Element.IsOpen, Table t => t.Element.IsOpen, Ref r => r.Target.IsOpen, View v => v.Element.IsOpen, Maybe m => m.Of.IsOpen,
+        Behaviour b => b.Gives.IsOpen || b.Takes.Any(t => t.Type.IsOpen), _ => false,
+    };
+
+    /// <summary>Returns this type with <paramref name="with"/> for the one that is left open.</summary>
+    public Ty Closed(Ty with) => !IsOpen ? this : this switch {
+        Open => with,
+        Record r => r with { Of = r.Of?.Closed(with), Members = r.Members.Select(m => m with { Type = m.Type.Closed(with) }).ToArray() },
+        Enum { Optional: true } e => Enum.Perhaps(e.Some.Of!.Closed(with)),
+        Array a => a with { Element = a.Element.Closed(with) }, Table t => t with { Element = t.Element.Closed(with) }, Ref r => new Ref((Record)r.Target.Closed(with)), View v => v with { Element = v.Element.Closed(with) }, Maybe m => new Maybe(m.Of.Closed(with)),
+        Behaviour b => new Behaviour(b.Takes.Select(t => (t.Name, t.Type.Closed(with))).ToArray(), b.Gives.Closed(with)),
+        _ => throw new InvalidOperationException($"`{this}` cannot leave a type open"),
+    };
+
+    /// <summary>Gets how this type lies in memory, for code that does not know its names or leaves it open.</summary>
+    public Shape Shape => this switch {
+        Open => new Shape.Leaf(PType.Open(0)),
+        Plain p => new Shape.Leaf(p.Type),
+        Enum { Holds: false } e => new Shape.Leaf(e.Whole),
+        Enum { IsOpen: false } e => new Shape.Parts(e.WordTypes.Select(w => (Shape)new Shape.Leaf(w)).ToArray(), Measure.Of(e.ToLayout(), LayoutRule.State).Align),
+        Record r => new Shape.Parts(r.Members.Select(m => m.Type.Shape).ToArray()),
+        Array a => new Shape.Many(a.Element.Shape, a.Count),
+        View { Count: null } => new Shape.Parts([new Shape.Leaf(PType.Ptr), new Shape.Leaf(PType.Of(Kind.U64))]),
+        _ => throw new InvalidOperationException($"`{this}` has no shape"),
+    };
+
+    /// <summary>Gets whether a value of this type can stand for one that is left open: numbers, vectors, enums and structs of these.</summary>
+    public bool Stands => this is Open or Plain or Record or Enum { Optional: false } && !InPlace && !HoldsView && !Parts.Any(p => p.Kind == Kind.Ptr) && !IsBroken;
+
+    /// <summary>Gets whether a value of this type is or holds an optional one of a type left open. Its bytes are packed by a size that is not known.</summary>
+    public bool Packs => this switch { Enum { Optional: true } e => e.Some.Of!.IsOpen, Record r => r.Members.Any(m => m.Type.Packs), Array a => a.Element.Packs, Maybe m => m.Of.Packs, _ => false };
 
     /// <summary>Gets whether this type can be stored as an enum payload or stored optional <c>T?</c>.</summary>
     public bool IsKept => !InPlace && !HoldsView && !IsPlace && this is not (Maybe or Table) && !Parts.Any(l => l.IsFloat || l.Kind == Kind.Ptr);
@@ -202,6 +243,7 @@ public abstract record Ty {
         _ when this == Host || this is Ref or Owner => [PType.Ptr],
         View { Count: not null } => [PType.Ptr],
         View => [PType.Ptr, PType.Of(Kind.U64)],
+        Open => [PType.Open(0)],
         // An optional view uses ulong.MaxValue for none, beyond every valid length. Other transient optionals add a bool.
         Maybe { Of: View { Count: null } } m => m.Of.Leaves,
         Maybe m => [.. m.Of.Leaves, PType.Bool],
@@ -254,6 +296,7 @@ public abstract record Ty {
         Enum e => new EnumType(e.Whole.Kind, e.Set, Laid(e.Values), Laid(e.Retired)) { Optional = e.Optional },
         Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.IsBroken ? LType.Of(Kind.U8) : m.Type.ToLayout(), m.Was)).ToArray(), r.Retired),
         Array a => new ArrayType(a.Element.ToLayout(), a.Count),
+        Open => LType.Of(Kind.Open),
         _ => throw new InvalidOperationException($"{this} has no state layout"),
     };
 
@@ -303,7 +346,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         Kind.Snorm16 => new(short.MinValue, short.MaxValue),
         Kind.Ptr => new(0, ulong.MaxValue),
         Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128 => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
-        Kind.Float16 or Kind.Float32 => Any,
+        Kind.Float16 or Kind.Float32 or Kind.Open => Any,
     };
 
     public static Kind IntOf(PType t) => t.Kind;
