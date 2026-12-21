@@ -141,10 +141,9 @@ Rotations.turn                             24.0                24.0
 Sha256.begin                               2.9                 2.9
 Sha256.begin by the worlds                 2.9                 2.9  1.01 a tick
 Sha256.by_instruction                      9.7 + 36.9 each     9.7 + 36.9 each
+Sha256.by_instruction by the worlds        49.4                9.7 + 36.9 each  7.05 a tick
 Sha256.by_word                             14.3 + 230.7 each   14.3 + 230.7 each
-Sha256.by_word by the worlds               100.9               14.3 + 230.7 each  7.05 a tick
 Sha256.compress                            60.9 + 230.7 each   60.9 + 230.7 each
-Sha256.compress by the worlds              113.1               60.9 + 230.7 each  7.05 a tick
 Sha256.finish                              370.0 + 236.4 each  370.0 + 236.4 each
 Sha256.finish by the worlds                366.6               370.0 + 236.4 each  1.01 a tick
 Sha256.hash                                735.4 + 472.7 each  735.4 + 472.7 each
@@ -154,8 +153,8 @@ Sha384.begin                               2.9                 2.9
 Sha384.finish                              364.0 + 301.5 each  364.0 + 301.5 each
 Sha384.hash                                708.6 + 610.2 each  708.6 + 610.2 each
 Sha384.update                              317.4 + 305.7 each  317.4 + 305.7 each
-Sorts.by_key                               4250.0 + 47.9 each  4250.0 + 47.9 each
-Sorts.by_key by the worlds                 45.4                4250.0 + 47.9 each  1.00 a tick
+Sorts.by_key                               4238.0 + 47.9 each  4238.0 + 47.9 each
+Sorts.by_key by the worlds                 45.7                4238.0 + 47.9 each  1.00 a tick
 Springs.follow for 1 lanes                 71.1                82.3
 Springs.follow for 2 lanes                 80.3                92.9
 Springs.follow for 2 lanes by the worlds   80.3                92.9  2.00 a tick, 17.1 with `speed`, `bounce`, `eager`, `hz` written in
@@ -218,14 +217,14 @@ Wholes.floor_modulo for i64                6.0                 13.7
 Wholes.gcd for u64                         9.7 + 1.2 a turn    85.1
 Wholes.inverse for u64                     5.7                 5.7
 Wholes.lcm for u64                         14.6 + 1.4 a turn   101.1
-Xxh3.begin                                 3.1                 3.1
-Xxh3.begin by the worlds                   3.1                 3.1  1.00 a tick
-Xxh3.finish                                18.3 + 3.5 each     18.3 + 3.5 each
-Xxh3.finish by the worlds                  17.4                18.3 + 3.5 each  1.00 a tick
-Xxh3.hash                                  21.4 + 3.5 each     21.4 + 3.5 each
-Xxh3.hash by the worlds                    118.9               21.4 + 3.5 each  1.57 a tick
-Xxh3.update                                292.6 + 7.1 each    292.6 + 7.1 each
-Xxh3.update by the worlds                  10.6                292.6 + 7.1 each  6.58 a tick
+Xxh3.begin                                 2.9                 2.9
+Xxh3.begin by the worlds                   2.9                 2.9  1.00 a tick
+Xxh3.finish                                20.0 + 3.5 each     20.0 + 3.5 each
+Xxh3.finish by the worlds                  17.4                20.0 + 3.5 each  1.00 a tick
+Xxh3.hash                                  24.6 + 3.5 each     24.6 + 3.5 each
+Xxh3.hash by the worlds                    120.0               24.6 + 3.5 each  1.57 a tick
+Xxh3.update                                278.3 + 7.2 each    278.3 + 7.2 each
+Xxh3.update by the worlds                  10.6                278.3 + 7.2 each  6.58 a tick
 Zorder.before2                             1.4                 1.4
 Zorder.before3                             3.7                 3.7
 Zorder.cell2                               7.1                 7.1
@@ -237,7 +236,7 @@ Zorder.level2                              1.1                 1.1
 Zorder.level3                              2.3                 2.3
 Zorder.next2                               11.1                11.1
 Zorder.next3                               15.4                15.4
-world cells                                12275.7             12270.0
+world cells                                12399.7             12393.7
 world court                                191.4               302.9
 world marks                                6.0                 6.0
 world moon                                 10.3                12.3
