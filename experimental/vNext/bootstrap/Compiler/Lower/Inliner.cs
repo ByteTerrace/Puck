@@ -35,7 +35,7 @@ public sealed class Inliner {
     readonly string module;
     Func<string, bool>? keep;
     Pieces? pieces;
-    /// <summary>The digest of each function as made, where <see cref="pieces"/> keeps them.</summary>
+    /// <summary>Digest of each processed function when <see cref="pieces"/> caches results.</summary>
     readonly Dictionary<string, Digest> digests = new(StringComparer.Ordinal);
 
     Inliner(Module m, IEnumerable<string> roots) {
@@ -52,9 +52,8 @@ public sealed class Inliner {
     }
 
     /// <summary>Returns the module reachable from <paramref name="roots"/> after inlining eligible calls and verifying the result.</summary>
-    /// <param name="keep">Functions, as <c>Module.name</c> without a generic's version, whose calls stay calls: a record's run and its replay keep each
-    /// call of a standard function, so that its questions stay in its own body.</param>
-    /// <param name="pieces">Takes each function whose key is kept there instead of inlining into it again, and keeps what it makes. Not with <paramref name="keep"/> or a recording build.</param>
+    /// <param name="keep">Functions (as <c>Module.name</c> without a generic specialization suffix) whose calls are not inlined so recorded call and branch statistics stay in their own bodies.</param>
+    /// <param name="pieces">Reuses cached results for functions whose key is present instead of re-inlining, and stores new results. Disabled when <paramref name="keep"/> is set or during a recording build.</param>
     public static Module Run(Module m, IReadOnlyList<string> roots, Func<string, bool>? keep = null, Pieces? pieces = null) {
         m = Reached(m, roots);
         var inliner = new Inliner(m, roots) { keep = keep };
@@ -73,9 +72,9 @@ public sealed class Inliner {
     public static void Refuse(Module m) {
         foreach (var f in m.Functions) {
             if (Rewrite.All(f.Body).OfType<Call>().FirstOrDefault(c => m.Functions.FirstOrDefault(g => g.Name == c.Callee) is { } g && InParts(g)) is { } call) {
-                // Goes checks the original body. Cleanup can remove a dead stack buffer before Refuse sees it.
-                throw new Refusal("R013", $"'{f.Name}' calls '{call.Callee}', which takes or gives a u64x4 and so has its body put there; {(Rewrite.All(m.Functions.First(g => g.Name == call.Callee).Body).Any(i => i is Pir.Stack)
-                    ? "it has a stack(...), so give it the buffer's address" : $"check for `stack(...)` or a combined cost that would pass {Whole} operations")}");
+                // Goes checks the original body; cleanup can remove a dead stack buffer before Refuse runs.
+                throw new Refusal("R013", $"`{f.Name}` calls `{call.Callee}`, which passes or returns `u64x4` and must be inlined. {(Rewrite.All(m.Functions.First(g => g.Name == call.Callee).Body).Any(i => i is Pir.Stack)
+                    ? "Move `stack(...)` to the caller and pass its address." : $"Remove `stack(...)` or reduce combined cost below {Whole} operations.")}");
             }
         }
     }
@@ -101,7 +100,7 @@ public sealed class Inliner {
         };
     }
 
-    /// <summary>Returns the rewritten function, its cost and a leaf flag. Only bodies free of loops and calls after unrolling count as leaves and use the unrolled cost.</summary>
+    /// <summary>Returns the rewritten function, its cost, and whether it is a leaf (free of loops and calls after unrolling, using the unrolled cost).</summary>
     (Function Function, int Size, bool Leaf) Make(string name) {
         if (made.TryGetValue(name, out var f)) {
             return f;
@@ -125,8 +124,8 @@ public sealed class Inliner {
     }
 
     /// <summary>
-    /// Asks a kept function's questions again, in order, making each callee as a fresh run would and moving the call counts as
-    /// it did. If any answer differs, puts the counts and the functions made meanwhile back and gives false.
+    /// Replays the recorded inlining decisions for a cached function in order, building each callee and updating call counts.
+    /// If any decision differs, restores the previous counts and removes newly built entries, returning <see langword="false"/>.
     /// </summary>
     bool Again(Pieces.Inlining kept) {
         var (counts, before) = (new Dictionary<string, int>(sites, StringComparer.Ordinal), made.Keys.ToHashSet(StringComparer.Ordinal));
@@ -148,7 +147,7 @@ public sealed class Inliner {
         return true;
     }
 
-    /// <summary>Counts a call of <paramref name="callee"/> replaced by its body: one call fewer, and if it stays emitted, its own calls once more.</summary>
+    /// <summary>Updates call-site counts after inlining <paramref name="callee"/>: removes one site and, if the callee remains emitted, adds its inner call sites.</summary>
     void Replaced(string callee, Function body) {
         sites[callee]--;
         if (sites[callee] > 0 || kept.Contains(callee)) {
@@ -196,7 +195,7 @@ public sealed class Inliner {
         /// <summary>Non-retained callers of at most <see cref="Always"/> operations skip growth-based inlining to limit duplication.</summary>
         readonly bool thin = Size(f.Body) <= Always && !owner.kept.Contains(f.Name);
         int copies;
-        /// <summary>The questions this body asked of its calls, in order, where the owner keeps pieces.</summary>
+        /// <summary>Inlining decisions recorded for this body in order when <see cref="pieces"/> caches results.</summary>
         public List<Pieces.Asked>? Asked { get; init; }
         /// <summary>Source mark of the outermost inlined call currently being spliced.</summary>
         Mark? within;

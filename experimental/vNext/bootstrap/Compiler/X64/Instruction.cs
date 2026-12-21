@@ -75,6 +75,6 @@ public readonly record struct Instruction(int At, int Next, int Map, int Opcode,
         return new(at, p, map, opcode, prefix, wide, reg, first, rm, memory, relative ? -1 : rm, index, scale, relative ? p + disp : disp, immediate, size) { Vex = vex };
     }
 
-    /// <summary>A VEX form whose vvvv field must be 1111 (Intel SDM vol. 2): a move, broadcast or extract, which names no first source.</summary>
+    /// <summary>Gets whether this VEX form reserves <c>vvvv</c> as <c>1111</c> (Intel SDM Vol. 2): a move, broadcast, or extract with no first source.</summary>
     public bool Reserved => (Map, Opcode) is (1, 0x10 or 0x11 or 0x28 or 0x29 or >= 0x2C and <= 0x2F or 0x5B or 0x6E or 0x6F or 0x70 or 0x7E or 0x7F or 0xD6) or (3, >= 0x14 and <= 0x17);
 }

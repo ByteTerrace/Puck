@@ -44,11 +44,11 @@ public static class P384Signature {
         Require.That(bytes.Length == Size, length, $"Expected a {Size}-byte P-384 signature, found {bytes.Length} {(bytes.Length == 1 ? "byte" : "bytes")}. Provide a raw IEEE P1363 signature.");
         var r = Scalar(bytes[..ScalarSize]);
         var s = Scalar(bytes[ScalarSize..]);
-        Require.That(r > 0 && r < Order && s > 0 && s < Order, range, "P-384 signature scalars `r` and `s` must lie in 1..=(n - 1). Re-sign with a valid signature.");
+        Require.That(r > 0 && r < Order && s > 0 && s < Order, range, "P-384 signature scalars `r` and `s` must lie in `1..=(n - 1)`. Re-sign with a valid signature.");
         Require.That(s <= HalfOrder, high, "P-384 signature uses high-S form (`s > n / 2`). Fetch the canonical low-S signed bytes.");
     }
 
-    /// <summary>Imports an uncompressed SEC1 point. The provider checks curve membership. Returns null on bad encoding or import failure.</summary>
+    /// <summary>Imports an uncompressed SEC1 point. The provider checks curve membership. Returns <see langword="null"/> on bad encoding or import failure.</summary>
     public static ECDsa? OpenKey(ReadOnlySpan<byte> point) {
         if (point.Length != PublicKeySize || point[0] != 4) {
             return null;

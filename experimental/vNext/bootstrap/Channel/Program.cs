@@ -170,8 +170,8 @@ public static class Program {
 
     /// <summary>Refuses stubs containing the public test root (<c>REL22</c>) or Windows stubs missing version/manifest identity (<c>REL24</c>).</summary>
     public static void CheckStub(string platform, byte[] stub) {
-        Require.That(stub.AsSpan().IndexOf(EcdsaP384.TestRoot) < 0, "REL22", $"Stub '{platform}' embeds the public test root key. Link it with the owner's root key (`src/stub/root.puck`).");
-        Require.That(platform != "win" || PeIdentity.Read(stub) is not null, "REL24", $"Cannot read the Windows launcher manifest and version for stub '{platform}'. Link it with `--product`, `--company`, and `--version`.");
+        Require.That(stub.AsSpan().IndexOf(EcdsaP384.TestRoot) < 0, "REL22", $"Stub `{platform}` embeds the public test root key. Link it with the owner's root key (`src/stub/root.puck`).");
+        Require.That(platform != "win" || PeIdentity.Read(stub) is not null, "REL24", $"Cannot read the Windows launcher manifest and version for stub `{platform}`. Link it with `--product`, `--company`, and `--version`.");
     }
 
     /// <summary>

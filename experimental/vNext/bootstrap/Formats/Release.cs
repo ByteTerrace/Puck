@@ -36,9 +36,9 @@ static partial class Lines {
     }
 
     static string Field(string[] fields, int bytes, string what) {
-        Require.That(fields[0] == P384Signature.Scheme, "REL18", $"Unsupported scheme '{fields[0]}' for {what}; expected '{P384Signature.Scheme}'.");
+        Require.That(fields[0] == P384Signature.Scheme, "REL18", $"Unsupported scheme `{fields[0]}` for {what}; expected `{P384Signature.Scheme}`");
         var hex = fields[1];
-        Require.That(hex.Length == 2 * bytes && Hex.IsLower(hex), "REL03", $"Expected {2 * bytes} lowercase hex digits ({bytes} bytes for {P384Signature.Scheme}), found '{(hex.Length > 80 ? hex[..80] + "..." : hex)}'.");
+        Require.That(hex.Length == 2 * bytes && Hex.IsLower(hex), "REL03", $"Expected {2 * bytes} lowercase hex digits ({bytes} bytes for `{P384Signature.Scheme}`), found `{(hex.Length > 80 ? hex[..80] + "..." : hex)}`");
         return hex;
     }
 
@@ -62,25 +62,25 @@ static partial class Lines {
         public string? PeekKey => at < lines.Count ? lines[at].Split(' ')[0] : null;
 
         public string[] Take(string key, int fields) {
-            Require.That(at < lines.Count, "REL02", $"{kind} ended before expected '{key}' line.");
+            Require.That(at < lines.Count, "REL02", $"{kind} ended before expected `{key}` line");
             var parts = lines[at].Split(' ');
-            Require.That(parts[0] == key && parts.Length == fields + 1, "REL01", $"Line {at + 1} of {kind} is '{lines[at]}'; expected '{key}' with {fields} {(fields == 1 ? "field" : "fields")}.");
+            Require.That(parts[0] == key && parts.Length == fields + 1, "REL01", $"Line {at + 1} of {kind} is `{lines[at]}`; expected `{key}` with {fields} {(fields == 1 ? "field" : "fields")}");
             at++;
             return parts[1..];
         }
 
         public void Exact(string line) {
-            Require.That(at < lines.Count && lines[at] == line, "REL01", $"Line {at + 1} of {kind} is missing or incorrect (found `{(at < lines.Count ? lines[at] : "")}`); expected '{line}'.");
+            Require.That(at < lines.Count && lines[at] == line, "REL01", $"Line {at + 1} of {kind} is missing or incorrect (found `{(at < lines.Count ? lines[at] : "")}`); expected `{line}`");
             at++;
         }
 
-        public void End() => Require.That(at == lines.Count, "REL01", $"Unexpected line {at + 1} in {kind}: '{(at < lines.Count ? lines[at] : "")}'. Expected end of record.");
+        public void End() => Require.That(at == lines.Count, "REL01", $"Unexpected line {at + 1} in {kind}: `{(at < lines.Count ? lines[at] : "")}`. Expected end of record.");
     }
 
     public static void Sorted(IEnumerable<string> keys, string what) {
         string? prev = null;
         foreach (var k in keys) {
-            Require.That(prev is null || string.CompareOrdinal(prev, k) < 0, "REL06", $"{what} entries are unsorted or duplicate '{k}'. Sort and deduplicate them.");
+            Require.That(prev is null || string.CompareOrdinal(prev, k) < 0, "REL06", $"{what} entries are unsorted or duplicate `{k}`. Sort and deduplicate them.");
             prev = k;
         }
     }
@@ -113,7 +113,7 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
         var c = new Lines.Cursor(Lines.Split(text, "manifest"), "manifest");
         c.Exact("puck-release 1");
         var channel = c.Take("channel", 1)[0];
-        Require.That(Lines.Channel().IsMatch(channel), "REL05", $"Invalid channel name '{channel}': must be 1..=32 characters of `a-z`, `0-9`, or `-`.");
+        Require.That(Lines.Channel().IsMatch(channel), "REL05", $"Invalid channel name `{channel}`: must be 1..=32 characters of `a-z`, `0-9`, or `-`");
         var sequence = Lines.Number(c.Take("sequence", 1)[0]);
         var parent = Lines.Hash(c.Take("parent", 1)[0]);
         Require.That(sequence >= 1 && (sequence == 1) == parent.IsZero, "REL08", $"Invalid sequence {sequence} and parent digest {parent}: sequences start at 1 with 64 zeros; later sequences require a non-zero parent.");
@@ -122,9 +122,9 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
             while (c.PeekKey == key) {
                 var f = c.Take(key, 3);
                 if (platform) {
-                    Require.That(Platforms.Contains(f[0]), "REL07", $"Unknown platform '{f[0]}' on manifest `{key}` line. Supported platforms: win, linux.");
+                    Require.That(Platforms.Contains(f[0]), "REL07", $"Unknown platform `{f[0]}` on manifest `{key}` line. Supported platforms: `win`, `linux`.");
                 } else {
-                    Require.That(f[0].Length is >= 1 and <= 64, "REL01", $"Manifest line {c.Line} family '{f[0]}' must be 1..=64 bytes.");
+                    Require.That(f[0].Length is >= 1 and <= 64, "REL01", $"Manifest line {c.Line} family `{f[0]}` must be 1..=64 bytes");
                 }
                 list.Add(new Role(f[0], Lines.Hash(f[1]), Lines.Number(f[2])));
             }
@@ -154,7 +154,7 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
     }
 
     /// <summary>Validates that this manifest belongs to <paramref name="channel"/>, throwing <c>REL31</c> otherwise.</summary>
-    public void IsOf(string channel) => Require.That(Channel == channel, "REL31", $"Manifest {Name} belongs to channel '{Channel}', expected '{channel}'. Refuse the response and report the mismatch.");
+    public void IsOf(string channel) => Require.That(Channel == channel, "REL31", $"Manifest `{Name}` belongs to channel `{Channel}`, expected `{channel}`. Refuse the response and report the mismatch.");
 
     public enum Outcome { Accept, Resume, Walk }
 
@@ -188,7 +188,7 @@ public sealed record Certificate(string Key, Seq<string> Channels, ulong NotAfte
         var key = Lines.Keyed(c.Take("key", 2), "the certificate's key");
         var channels = c.Take("channels", 1)[0].Split(',');
         foreach (var ch in channels) {
-            Require.That(Lines.Channel().IsMatch(ch), "REL05", $"Invalid channel name '{ch}': must be 1..=32 characters of `a-z`, `0-9`, or `-`.");
+            Require.That(Lines.Channel().IsMatch(ch), "REL05", $"Invalid channel name `{ch}`: must be 1..=32 characters of `a-z`, `0-9`, or `-`");
         }
         Lines.Sorted(channels, "channels");
         var notAfter = Lines.Number(c.Take("not-after", 1)[0]);
@@ -203,7 +203,7 @@ public sealed record Certificate(string Key, Seq<string> Channels, ulong NotAfte
     /// <summary>Validates root match, channel authorization, and expiration without verifying the cryptographic signature.</summary>
     public void Allows(string stubRoot, string channel, ulong now) {
         Require.That(Root == stubRoot, "REL11", $"Certificate {Name} root {Root[..16]}... does not match the stub's root key. Check the certificate and stub pairing.");
-        Require.That(Channels.Contains(channel), "REL12", $"Certificate {Name} authorizes channels [{string.Join(", ", Channels)}], not '{channel}'. Check whether `{channel}` is the intended channel.");
+        Require.That(Channels.Contains(channel), "REL12", $"Certificate `{Name}` authorizes channels `[{string.Join(", ", Channels)}]`, not `{channel}`. Check whether `{channel}` is the intended channel.");
         Require.That(now <= NotAfter, "REL13", $"Certificate {Name} expired at {NotAfter}. Issue a new certificate.");
     }
 }
