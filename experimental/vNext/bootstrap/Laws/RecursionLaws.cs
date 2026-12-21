@@ -163,43 +163,49 @@ public static unsafe class RecursionLaws {
 
     // ---- the stack
 
-    /// <summary>What C# needs to come to the code and back, and the room that is painted.</summary>
-    const int Around = 1024, Painted = 3 << 19;
+    /// <summary>What C# needs to come to the code and back, and what is painted below the bytes that are promised.</summary>
+    const int Around = 1024, Below = 1 << 16;
     const byte Paint = 0xA5;
+    /// <summary>The most rounds of one measurement.</summary>
+    const int Rounds = 50;
 
     /// <summary>Calls <paramref name="function"/> over a stack filled with one byte, and returns with the answer how many bytes below this call were written.</summary>
-    /// <remarks>Now and then .NET stops the thread and writes there too, or compiles something. So the least of several rounds counts.</remarks>
+    /// <remarks>
+    /// To collect garbage, .NET interrupts a thread on its own stack, and leaves the registers there. So a round in which more was written than is promised is
+    /// tried again: the code writes the same bytes each time, and the interruption comes at another.
+    /// </remarks>
     static (long Answer, ulong Used) OnPaintedStack(Native native, string function, params long[] args) {
         (long Answer, ulong Used) result = (0, ulong.MaxValue);
-        var entry = native.Entry(function);
+        var (entry, promised) = (native.Entry(function), native.Code.Function(Thunks.Inbound(function).Name).Stack);
+        var painted = (int)promised + Below;
         var thread = new Thread(() => {
-            for (var round = 0; round < 3; round++) {
-                var (answer, used) = Once(entry, args);
+            // The first round compiles what the second one runs.
+            for (var round = 0; round < 2 || round < Rounds && result.Used > promised + Around; round++) {
+                var (answer, used) = Once(entry, args, painted);
                 result = (answer, Math.Min(result.Used, used));
             }
-        }, 4 * Painted);
+        }, 4 * painted + (1 << 20));
         thread.Start();
         thread.Join();
         return result;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        static (long, ulong) Once(nint entry, long[] args) {
+        static (long, ulong) Once(nint entry, long[] args, int painted) {
             byte here;
-            var lowest = Painter(null);
+            var lowest = Painter(null, painted);
             var answer = Native.Call(entry, args);
-            var touched = Painter(lowest);
+            var touched = Painter(lowest, painted);
             return (answer, (ulong)(&here - touched));
         }
 
         // Fills the room below, or finds the lowest byte of it that was written since.
-        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.NoOptimization)]
-        static byte* Painter(byte* from) {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static byte* Painter(byte* from, int painted) {
             if (from != null) {
-                while (*from == Paint) from++;
-                return from;
+                return from + new ReadOnlySpan<byte>(from, painted).IndexOfAnyExcept(Paint);
             }
-            var room = stackalloc byte[Painted];
-            for (var k = 0; k < Painted; k++) room[k] = Paint;
+            var room = stackalloc byte[painted];
+            new Span<byte>(room, painted).Fill(Paint);
             return room;
         }
     }
