@@ -180,22 +180,9 @@ public static unsafe class X64Forms {
         1 => rng.Next(-1000, 1000) / 8f,
         _ => MathF.ScaleB((float)(rng.NextDouble() - 0.5), rng.Next(-60, 60)),
     };
-    // Test each standing form with memory inputs, then make one operand at a time a constant.
-    static readonly Lazy<List<Form>> Standing = new(() => {
-        // Skip vector forms when the matching scalar form is already rejected.
-        var none = new HashSet<string>(StringComparer.Ordinal);
-        var stands = new List<Form>();
-        foreach (var f in All()) {
-            var scalar = System.Text.RegularExpressions.Regex.Replace(f.Name, "(\\w+)x[2-4]\\b", "$1");
-            if (none.Contains(scalar)) continue;
-            if (Stands(f)) {
-                stands.Add(f);
-            } else if (f.Name == scalar) {
-                none.Add(scalar);
-            }
-        }
-        return stands;
-    });
+    // Test each standing form with memory inputs, then make one operand at a time a constant. Every form is verified: an operation
+    // such as `direction` stands on vectors only, so a refused scalar form says nothing of its vectors.
+    static readonly Lazy<List<Form>> Standing = new(() => [.. All().AsParallel().AsOrdered().Where(Stands)]);
 
     static string Function(Form f, int number, BigInteger[][] constants) {
         var sb = new StringBuilder($"\nfn @f{number}(%self: ptr) -> () effect node {{\n");

@@ -2,8 +2,10 @@ using System.Collections.Concurrent;
 using System.Numerics;
 using Puck.Compiler;
 using Puck.Compiler.X64;
+using Puck.Formats;
 using Puck.Pir;
 using Code = Puck.Compiler.X64.Code;
+using Parser = Puck.Pir.Parser;
 using Range = Puck.Compiler.Range;
 
 namespace Puck.Laws;
@@ -38,6 +40,9 @@ static class MemberLaws {
                 Assert.True(ran > 0, $"`{word}` ({op.GetType().Name}.{op}): {some} forms are accepted but no case ran through the interpreter and native code");
                 (forms, cases) = (forms + some, cases + ran);
             }
+            // The other forms (comparisons, conversions, wide products, checksums) give the emitter their machine codes.
+            var words = Enum.GetValues<Arith>().Cast<Enum>().Concat(Enum.GetValues<UnaryOp>().Cast<Enum>()).Select(op => op.ToString().ToLowerInvariant()).ToHashSet();
+            X64Forms.Ran(seed, 1, w => !words.Contains(w));
             var rng = new Random(seed);
             foreach (var op in Enum.GetValues<Arith>()) {
                 Ranged(op, rng);
@@ -117,11 +122,11 @@ static class MemberLaws {
         Instr Renamed(Instr i) => i switch { Binary b => b with { Op = arith }, Unary u => u with { Op = unary }, _ => i };
         var planted = module with { Functions = module.Functions.Select(f => f with { Body = f.Body with { Body = f.Body.Body.Select(Renamed).ToArray() } }).ToArray() };
         var (two, one) = (planted.Functions[0], planted.Functions[1]);
-        var x = new Value("x", PType.Of(Formats.Kind.I64));
-        var y = new Value("y", PType.Of(Formats.Kind.I64));
+        var x = new Value("x", PType.Of(Kind.I64));
+        var y = new Value("y", PType.Of(Kind.I64));
 
-        Refused("the verifier", arith, () => Verifier.Verify(planted with { Functions = [two] }));
-        Refused("the verifier", unary, () => Verifier.Verify(planted with { Functions = [one] }));
+        Refused("the verifier", arith, () => Verifier.Verify(planted with { Functions = new[] { two } }));
+        Refused("the verifier", unary, () => Verifier.Verify(planted with { Functions = new[] { one } }));
         Refused("the interpreter", arith, () => Interpreter.Evaluate(new Binary(new("r", x.Type), arith, Mode.Proved, x, y), _ => [5]));
         Refused("the interpreter", unary, () => Interpreter.Evaluate(new Unary(new("r", x.Type), unary, x), _ => [5]));
         Refused("the range pass", arith, () => Range.Arith(arith, new(0, 10), new(1, 10)));
