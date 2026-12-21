@@ -90,6 +90,10 @@ public static class GpuForms {
                         throw new ArgumentOutOfRangeException(nameof(type), type, "names no kind");
                 }
                 var w = Def($"extract %{from.Item1}, {from.Item2}");
+                if (e.IsFixed && f.Result.Kind == Kind.I32 && f.Line.StartsWith("round ", StringComparison.Ordinal) ||
+                    e.IsFixed && f.Result.Kind == Kind.I32 && f.Line.StartsWith("floor ", StringComparison.Ordinal)) {
+                    w = Def($"and {w}, {Def("const u32 2147483647")}");
+                }
                 var i = type.Kind == Kind.I32 ? Def($"wrap i32, {w}") : type.Kind == Kind.U32 ? w : Def($"convert {e}, {w}");
                 return how switch { "small" => Def($"and {i}, {Def($"const {e} 32767")}"), "over" => Def($"or {i}, {Def($"const {e} 32768")}"), "half" => Def($"shr {i}, {Def($"const {e} 1")}"), _ => i };
             }

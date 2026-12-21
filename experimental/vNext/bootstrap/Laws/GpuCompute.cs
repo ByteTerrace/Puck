@@ -24,7 +24,7 @@ public static unsafe partial class GpuLaws {
         return built.Modules["Work"];
     }
 
-    static void CheckElements(ReadOnlySpan<ulong> actual) {
+    internal static void CheckElements(ReadOnlySpan<ulong> actual) {
         for (var i = 0; i < actual.Length; i++) {
             var expected = i < 2 * Elements ? (1UL << 32) + (uint)(i % Elements + i / Elements) : 0xA5A5A5A5A5A5A5A5UL;
             Assert.Equal(expected, actual[i], $"computed element {i} including tail sentinel");

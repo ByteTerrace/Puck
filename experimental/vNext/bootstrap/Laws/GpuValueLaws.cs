@@ -65,6 +65,12 @@ public static class GpuValueLaws {
                     var raw = new long[] { 1, -1, 3, -3 }[i / Programs];
                     (words[0], words[1], words[4], words[5]) = ((uint)raw, (uint)(raw >> 32), 32768u, 0u);
                 }
+                if (i % Programs == 2 && i / Programs >= Cases - 2) {
+                    // Two non-overflowing u64 sums from the 4070, with and without a low-word carry.
+                    (words[0], words[1], words[4], words[5]) = i / Programs == Cases - 2
+                        ? (16u, 2086946829u, 512u, 85921594u)
+                        : (uint.MaxValue, 1048575u, 2147483649u, 54428495u);
+                }
                 Buffer.BlockCopy(words, 0, Instances, (i * GpuLaws.Stride) + 16, 48);
             }
         }
@@ -173,8 +179,10 @@ public static class GpuValueLaws {
 
     // Runs batches on a Vulkan 1.3 device (with NoContraction added) and reports the first mismatch per batch.
     static ((int Instance, string How)?[] Wrong, string Device) FirstWrongOnDevice(IReadOnlyList<Trial> trials, bool checkKernels = false) {
-        var (pixels, device) = GpuLaws.Values([.. trials.Select(t => new GpuLaws.Batch(SpirVMeaning.Precise(t.Vertex), SpirVMeaning.Precise(t.Fragment), t.Push, t.Instances))], Columns, Rows, checkKernels);
-        return ([.. trials.Select((t, b) => Wrong(t, pixels[b]))], device);
+        var (pixels, device, computed) = GpuLaws.Values([.. trials.Select(t => new GpuLaws.Batch(SpirVMeaning.Precise(t.Vertex), SpirVMeaning.Precise(t.Fragment), t.Push, t.Instances))], Columns, Rows, checkKernels);
+        var wrong = trials.Select((t, b) => Wrong(t, pixels[b])).ToArray();
+        if (computed is not null && wrong.All(w => w is null)) GpuLaws.CheckElements(computed);
+        return (wrong, device);
     }
 
     static (int Instance, string How)? Wrong(Trial t, byte[][] pixels) {
