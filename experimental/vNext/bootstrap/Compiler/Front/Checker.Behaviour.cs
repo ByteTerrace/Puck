@@ -145,9 +145,6 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         var callee = call.Nodes[0].Text;
-        if (where == Where.Constant) {
-            return Bad("T046", s.Span, new("A constant cannot hand over behaviour") { Help = "Put the call in a function, and call that one here." }, Stand(call.Span, "0"));
-        }
         if (s.Kind == SyntaxKind.Name && BehaviourIn(s.Text) is var (own, has)) {
             Local(own, s.Span);
             return has.IsBroken ? UnknownValue : Stands(has, type) ? new Handed(type, [], [], own) : Bad("T046", s.Span, new($"`{s.Text}` cannot stand for `{name}` of `{callee}`") {

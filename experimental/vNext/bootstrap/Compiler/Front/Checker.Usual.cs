@@ -180,6 +180,8 @@ public static class Plants {
     public const string Exchanged = "exchanged";
     /// <summary>A sum of two numbers of 256 bits whose third word does not get the carry of the second (front/long-integers).</summary>
     public const string CarryLost = "carry lost";
+    /// <summary>A missing answer that is equal to every value (front/given).</summary>
+    public const string NoneEqual = "none equal";
     static readonly AsyncLocal<string?> now = new();
     public static string? Now { get => now.Value; set => now.Value = value; }
     public static bool Has(string plant) => Now == plant;

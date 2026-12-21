@@ -41,6 +41,8 @@ public sealed partial class Checker {
             var bare = Numbers(of);
             var value = InConstant(() => Bind(of, bare switch { Bare.Whole => Ty.I64, Bare.Fraction => Ty.Fixed64, Bare.Typed => null }));
             if (value.Type.IsUnknown || value is Literal { Type: var kind } && kind == Ty.Bool && of.Kind is SyntaxKind.Name or SyntaxKind.Select) return value;
+            // A formula of typed constants alone has their type: `const stub_block = page`, `const in_page = page - 1`.
+            if (bare == Bare.Typed && value.Type is Ty.Plain { Type.IsVector: false } typed && Exactly(of) is null) return ConstantExpression(of, typed.Bare, $"constant `{name}`");
             type = value.Type;
         }
         // String literals have byte-view type `[u8]`, which constants cannot hold (T015).
