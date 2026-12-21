@@ -50,9 +50,29 @@ public static class ExampleLaws {
         }
         """;
 
+    /// <summary>A call of one value in a product: the formula folds the value to a number, and the call must still run (Gemini, 18:15).</summary>
+    const string Kept = """
+        raw module Kept
+        fn bump(c: ptr) -> fixed64x2 in 1..=1 {
+          store(u32, c, wrap(load(u32, c) + 1))
+          return (1, 1)
+        }
+        fn f(x: fixed64, c: ptr) -> fixed64 {
+          let _ = x + sum(bump(c = c) * (1, 1))
+          return 0
+        }
+        example {
+          let c = stack(8)
+          store(u32, c, 0)
+          let _ = f(x = 1, c = c)
+          load(u32, c) == 1
+        }
+        """;
+
     public static void Hold() {
         Assert.Equal("F.puck:5 (2 == 3) F.puck:5 (2 == 3)", string.Join(' ', Run([new Source("F.puck", "module F\nfn f(x: u32) -> u32 { return x }\nexample {\n  f(x = 1) == 1\n  f(x = 2) == 3\n}\n")], out _, [])), "failing example must be reported by both interpreter and native code");
         Assert.Equal("", string.Join(' ', Run([new Source("Once.puck", Once)], out _, [])), "effectful argument must be evaluated once");
+        Assert.Equal("", string.Join(' ', Run([new Source("Kept.puck", Kept)], out _, [])), "a call whose value folds to a number must still run");
         string[] system = [.. Directory.GetFiles(Path.Combine(Paths.Root, "src", "stub"), "*.puck"), $"src/stub/{(OperatingSystem.IsWindows() ? "win" : "linux")}", "src/stub/test-root", "src/std"];
         var (count, spread) = (0, 0);
         // Once as written, and once with something run before every part, as lowering may put it there: a proof must not hang on that.

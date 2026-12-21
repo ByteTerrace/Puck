@@ -20,6 +20,8 @@ public static class Runner {
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),
         new("abi/calls", AbiLaws.Calls),
         new("abi/results", AbiResults.Results, seed => AbiResults.Run(seed, 30, 10)),
+        new("x86/unbounded", UnboundedLaws.Kept),
+        new("x86/faults", X64Faults.Faults),
         new("x86/pure", PureLaws.Emission),
         new("x86/lengths", DecodeLaws.Lengths),
         new("x86/model", ModelLaws.Model),
@@ -54,6 +56,7 @@ public static class Runner {
             new("std/p384-references", StdLaws.P384References),
             .. FixedLaws.Tables(),
             new("x86/moves-judged", X64Moves.Judged, Alone: true),
+            new("x86/unbounded-spins", UnboundedLaws.Spins, Alone: true),
         ];
         foreach (var law in laws) {
             yield return law;
@@ -76,8 +79,8 @@ public static class Runner {
                 AcceptedLaws.Keep();
                 return 0;
             }
-            if (args is ["--record"]) {
-                CallRecordLaws.Record();
+            if (args is ["--record"] or ["--record", "--anywhere"]) {
+                CallRecordLaws.Record(anywhere: args.Length == 2);
                 return 0;
             }
             _ = Scratch.Run;

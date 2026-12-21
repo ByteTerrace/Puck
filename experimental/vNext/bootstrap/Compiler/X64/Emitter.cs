@@ -370,6 +370,8 @@ public sealed partial class Emitter {
     bool[] reached = [];
     /// <summary>Where a jump really goes, past labels, self-copies and other jumps. The function itself is never changed.</summary>
     readonly Dictionary<Operation, int> goes = new(ReferenceEqualityComparer.Instance);
+    /// <summary>The labels some reached branch still goes to, after <see cref="goes"/>.</summary>
+    readonly HashSet<int> targets = [];
 
     int To(Operation o) => goes.TryGetValue(o, out var label) ? label : o.Number;
 
@@ -482,7 +484,8 @@ public sealed partial class Emitter {
                 if (!Follows(i, To(o))) {
                     a.Jump(labels[To(o)]);
                 }
-            } else if (o is { Code: Code.JumpUnless } && o.Kind != Kind.Float32 && Next(i) is var j && f.Operations[j] is { Code: Code.Jump } other && To(other) is var there && (Follows(j, To(o)) || a.Bound(labels[there]))) {
+            } else if (o is { Code: Code.JumpUnless } && o.Kind != Kind.Float32 && Next(i) is var j && f.Operations[j] is { Code: Code.Jump } other && To(other) is var there && (Follows(j, To(o)) || a.Bound(labels[there]))
+                && !Skipped(i, j)) {
                 // Branch directly to `there` when true. Keep a second jump if the false target does not follow.
                 a.Jump(Compared(now = o), labels[there], o.Guessed, 1 - o.Taken);
                 if (!Follows(j, To(o))) {
@@ -509,6 +512,17 @@ public sealed partial class Emitter {
 
     /// <summary>Tests for a label or moves between identical homes. A loop label can still require alignment padding.</summary>
     bool Nothing(Operation o) => o.Code == Code.Label || o.Code == Code.Moves && o.Defines.Zip(o.Uses).All(m => m.Second.IsRegister && homes.Homes[m.First] == HomeOf(m.Second));
+
+    /// <summary>Tests whether a label between <paramref name="i"/> and <paramref name="j"/> is still a branch's target, so it must be bound
+    /// where the jump at <paramref name="j"/> stands (a jump to itself is one).</summary>
+    bool Skipped(int i, int j) {
+        for (var k = i + 1; k < j; k++) {
+            if (f.Operations[k] is { Code: Code.Label } label && targets.Contains(label.Number)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /// <summary>Skips labels and self-copies after a conditional jump. Its fall-through path must contain a real operation.</summary>
     int Next(int i) {
@@ -549,6 +563,7 @@ public sealed partial class Emitter {
             for (; i < ops.Count && !reached[i]; i++) {
                 reached[i] = true;
                 if (ops[i].Code is Code.Jump or Code.JumpUnless or Code.Turn) {
+                    targets.Add(To(ops[i]));
                     waiting.Push(at[To(ops[i])]);
                 }
                 if (ops[i].Code is Code.Jump or Code.Return or Code.Fault) {
@@ -1022,7 +1037,9 @@ public sealed partial class Emitter {
             return;
         }
         if (In(y, d) && !Is(x, d)) {
-            if (Commutes(o.Arith)) {
+            // Swap only when x neither reads d (a folded address through it) nor is narrower in memory than the operation is wide
+            // (a fixed32 or i32 load is sign-extended, never read as eight bytes).
+            if (Commutes(o.Arith) && !In(x, d) && !(x.IsMemory && wide && k.Size < 8)) {
                 (x, y) = (y, x);
             } else if (o.Arith == Arith.Sub && Is(y, d) && x is { IsConstant: true, Constant: 0 }) {
                 a.Negate(d);
