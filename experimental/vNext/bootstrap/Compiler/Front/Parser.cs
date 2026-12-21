@@ -14,7 +14,7 @@ public sealed class Parser {
     };
 
     internal static readonly string[] Items = ["import", "input", "state", "random", "const", "struct", "enum", "set", "begin", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example", "every", "usual"];
-    /// <summary>Words that people write for what Puck calls `usual`.</summary>
+    /// <summary>Keywords that authors commonly write instead of <c>usual</c>.</summary>
     static readonly string[] Usuals = ["bench", "benchmark", "workload", "typical", "profile"];
     static readonly string[] Tops = ["module", "interface", "world", "node"];
     static readonly string[] WorldItems = ["rate", "seat", "port", "export", "budget"];
@@ -166,7 +166,7 @@ public sealed class Parser {
             return false;
         }
         if (near != Word) {
-            Tell("S004", tokens[at].Span, $"Expected {expected}, found `{source.Slice(tokens[at].Span)}`. Did you mean `{near}`?", new Edit(tokens[at].Span, near));
+            Tell("S004", tokens[at].Span, new($"Expected {expected}, found `{source.Slice(tokens[at].Span)}`") { Help = $"Did you mean `{near}`?" }, new Edit(tokens[at].Span, near));
             tree.Meant[tokens[at].Start] = near;
         }
         return true;
@@ -216,7 +216,7 @@ public sealed class Parser {
         Take();
         Type();
         var said = new Span(from, tokens[at - 1].End);
-        Tell("S002", said, $"{char.ToUpper(what[0])}{what[1..]} cannot have a type annotation; its type comes from the bound input", new Edit(said, ""));
+        Tell("S002", said, new($"{char.ToUpper(what[0])}{what[1..]} cannot have a type annotation") { Note = "Its type is inferred from the bound input.", Help = "Remove the type annotation." }, new Edit(said, ""));
     }
 
     /// <summary>Reports a recoverable syntax error without entering lost-sync mode.</summary>
@@ -245,7 +245,7 @@ public sealed class Parser {
     void Missing(string expected, string insert) {
         var tight = insert is ")" or "]" or "," or ":" or ">" or ".";
         var place = AfterPrevious;
-        // Nothing tells which operand a missing `)` should follow.
+        // Cannot determine which operand a missing `)` should follow.
         var open = insert == ")" ? at - 1 : -1;
         for (var level = 0; open >= 0 && (level > 0 || tokens[open].Kind is not (TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.OpenBrace)); open--) {
             level += tokens[open].Kind is TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.CloseBrace ? 1 : tokens[open].Kind is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.OpenBrace ? -1 : 0;
@@ -260,7 +260,7 @@ public sealed class Parser {
             // Numbers read directly by Expect (rates, node limits and budgets) forbid type suffixes.
             if (kind == TokenKind.Number && tokens[at].Value is null && source.Slice(tokens[at].Span) is var number && Lexer.DigitsOf(number) is var digits && digits < number.Length) {
                 var behind = new Span(tokens[at].Span.Start + digits, tokens[at].Span.End);
-                Tell("L002", behind, $"Type suffix `{number[digits..]}` is not allowed on this integer", new Edit(behind, ""));
+                Tell("L002", behind, new($"Type suffix `{number[digits..]}` is not allowed on this integer") { Help = "Remove the type suffix." }, new Edit(behind, ""));
             }
             Take();
             if (kind == TokenKind.OpenBrace && Kind == kind && Again(at)) {
@@ -455,7 +455,7 @@ public sealed class Parser {
     void ModuleItems() {
         while (Kind != TokenKind.End && !StartsTop) {
             if (Usuals.Contains(Word) && BeginsLine(at) && Column(at) == 0 && (KindAt(1) == TokenKind.OpenParen || KindAt(1) == TokenKind.Name && KindAt(2) == TokenKind.OpenParen)) {
-                Tell("S004", tokens[at].Span, $"Expected a module item, found `{Word}`. Did you mean `usual`?", new Edit(tokens[at].Span, "usual"));
+                Tell("S004", tokens[at].Span, new($"Expected a module item, found `{Word}`") { Help = "Did you mean `usual`?" }, new Edit(tokens[at].Span, "usual"));
                 tree.Meant[tokens[at].Start] = "usual";
             }
             if (!Items.Contains(Word) && BeginsLine(at) && Column(at) == 0 && (KindAt(1) is TokenKind.Name or TokenKind.OpenBrace || KindAt(1) == TokenKind.OpenParen && Nearest.To(Word, ["every"]) is not null) && !BeginsLine(at + 1)) {
@@ -513,7 +513,7 @@ public sealed class Parser {
                     Close(m, SyntaxKind.Cell);
                     break;
                 case "random":
-                    // `random sea`, `random land timeless`, `random spray from foam` (spec/lang.md, "Random draws").
+                    // `random sea`, `random land timeless`, `random spray from foam` (spec/lang.md §4).
                     Take();
                     DeclaredName("the random source", "sea");
                     if (Is("timeless") && !BeginsLine(at)) {
@@ -694,7 +694,7 @@ public sealed class Parser {
         }
         Expect(TokenKind.CloseBrace, "}");
         if (!state && StartsWhere) {
-            Where();  // A number of lanes, as in `struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3`.
+            Where();  // Lane-parameterized struct clause, such as `struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3`.
         }
         Close(m, state ? SyntaxKind.State : SyntaxKind.Struct);
     }
@@ -1061,7 +1061,7 @@ public sealed class Parser {
         depth--;
     }
 
-    /// <summary>Parses the number of lanes of a struct that has them, as in <c>Box(3)</c> or <c>Box(N)</c>, written right after its name.</summary>
+    /// <summary>Parses a struct lane-count argument such as <c>Box(3)</c> or <c>Box(N)</c> when written immediately after the name.</summary>
     void Laned() {
         if (Kind != TokenKind.OpenParen || tokens[at].Start != tokens[at - 1].End) {
             return;
@@ -1289,7 +1289,7 @@ public sealed class Parser {
         depth--;
     }
 
-    /// <summary>Accepts <c>a, b</c> up to the end of the line as a tuple and asks for its parentheses.</summary>
+    /// <summary>Parses a comma-separated sequence <c>a, b</c> to end of line as a tuple and reports missing parentheses.</summary>
     void Grouped(int m, int began) {
         if (Kind != TokenKind.Comma || BeginsLine(at)) {
             return;
@@ -1387,11 +1387,11 @@ public sealed class Parser {
             or TokenKind.Ampersand or TokenKind.Pipe or TokenKind.Caret or TokenKind.ShiftLeft or TokenKind.ShiftRight
         && token + 1 < tokens.Length && tokens[token + 1] is { Kind: TokenKind.Assign, Trivia: 0 };
 
-    /// <summary>Returns whether <c>++</c> or <c>--</c> stands here with no operand after it. <c>a--b</c> subtracts a negation.</summary>
+    /// <summary>Returns whether <c>++</c> or <c>--</c> appears here without a following operand (<c>a--b</c> subtracts a negated value).</summary>
     bool Steps(int token) => tokens[token].Kind is TokenKind.Plus or TokenKind.Minus && token + 2 < tokens.Length && tokens[token + 1].Kind == tokens[token].Kind && tokens[token + 1].Trivia == 0
         && (BeginsLine(token + 2) || tokens[token + 2].Kind is not (TokenKind.Name or TokenKind.Number or TokenKind.OpenParen or TokenKind.Minus or TokenKind.Tilde or TokenKind.Dot));
 
-    /// <summary>Parses <c>x += e</c> from its operator. The tree keeps what is written and, beside it, the expression <c>x + e</c>.</summary>
+    /// <summary>Parses compound assignment <c>x += e</c>, storing both the source syntax and a synthesized <c>x + e</c> node.</summary>
     void Compound(int m) {
         var (place, sign) = (new Span(tokens[unit].Start, AfterPrevious), at);
         var both = Span.Between(tokens[at].Span, tokens[at + 1].Span);
@@ -1406,7 +1406,7 @@ public sealed class Parser {
         if (tokens[sign].Kind is not (TokenKind.Plus or TokenKind.Minus or TokenKind.Star or TokenKind.Slash)) {
             // The long form names the place twice, so a call in it would run twice.
             var once = new Syntax(tree, isNode ? ~pending[m] : 0).Holds(SyntaxKind.Invoke);
-            Tell("S002", both, new($"There is no operator `{source.Slice(both)}`") { Help = $"Write `{target} = {target} {by} {grouped}`." },
+            Tell("S002", both, new($"Compound assignment `{source.Slice(both)}` is not supported") { Help = $"Write `{target} = {target} {by} {grouped}`." },
                 new Edit(new Span(place.Start, AfterPrevious), $"{target} = {target} {by} {grouped}", once ? Trust.Suggestion : Trust.Fix));
         }
         if (Is("else") && KindAt(1) != TokenKind.OpenBrace) {
@@ -1644,7 +1644,7 @@ public sealed class Parser {
                 Slip("an operator", "and", "or");
             }
             if (Compounds(at) || Steps(at)) {
-                // At the start of a statement this ends the target, and EndStatement goes on from here.
+                // At statement start this ends the assignment target; EndStatement handles the compound operator.
                 if (begin != tokens[unit].Start) {
                     var both = Span.Between(tokens[at].Span, tokens[at + 1].Span);
                     Report("S001", both, Steps(at) ? new($"There is no operator `{source.Slice(both)}`") { Note = "Changing a variable gives no value." }
@@ -1667,7 +1667,7 @@ public sealed class Parser {
             if (doubled) {
                 var word = Kind == TokenKind.Ampersand ? "and" : "or";
                 var both = Span.Between(tokens[at].Span, tokens[at + 1].Span);
-                Tell("S007", both, $"Use `{word}` instead of `{source.Slice(both)}`", new Edit(both, $" {word} ", Trust: Trust.Fix));
+                Tell("S007", both, new($"Use `{word}` instead of `{source.Slice(both)}`") { Help = $"Replace `{source.Slice(both)}` with `{word}`." }, new Edit(both, $" {word} ", Trust: Trust.Fix));
                 Take();
             }
             if (p == Compares) {

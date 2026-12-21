@@ -5,11 +5,11 @@ using Puck.Pir;
 
 namespace Puck.Compiler;
 
-// Constants without a type. Each stands for its expression in parentheses: the exact value is kept, and the place of use supplies the type.
+// Untyped constants retain their exact rational value until a use site supplies a concrete type.
 public sealed partial class Checker {
     static bool Untyped(Syntax constant) => constant.Nodes.Count == 1 && constant.Token(TokenKind.Colon) is null;
 
-    /// <summary>Returns the exact value that <paramref name="s"/> names if it is a local or imported constant without a type.</summary>
+    /// <summary>Returns the exact value named by <paramref name="s"/> if it is a local or imported untyped constant.</summary>
     Ty.Exact? Known(Syntax s) {
         if (s.Kind == SyntaxKind.Name) {
             if (chosen is { Span.Length: > 0 } c && c.Span == s.Text) return new Ty.Exact(c.Lanes, 1, true, Text: $"{c.Lanes}");
@@ -31,9 +31,9 @@ public sealed partial class Checker {
         var of = s.Nodes[0];
         if (Valued(of) is { } made) {
             if (Formula.Width(Range.Exactly(made.Over)) <= Formula.MostBits && Formula.Width(Range.Exactly(made.Under)) <= Formula.MostBits) return new Literal(made with { Text = of.Text, Cure = Cured(name, of) }, Seq<UInt128>.Empty);
-            return Bad("R016", of.Span, new($"Cannot fit the exact value of constant `{name}` in {Formula.MostBits} bits") {
-                Note = "A constant without a type is kept as a quotient of two whole numbers.",
-                Help = $"To round here, give it a type, for example `const {name}: fixed64 = ...`.",
+            return Bad("R016", of.Span, new($"Exact value of untyped constant `{name}` exceeds {Formula.MostBits} bits") {
+                Note = "Untyped constants are stored as exact ratios of integers.",
+                Help = $"Add an explicit type to round at the declaration, such as `const {name}: fixed64 = ...`.",
             }, Stand(of.Span, "0"));
         }
         var type = LanesOf(of) is > 1 and <= 4 and var lanes ? new Ty.Plain(PType.Vec(Kind.Fixed64, lanes)) : Ty.Fixed64;
@@ -43,20 +43,20 @@ public sealed partial class Checker {
             if (value.Type.IsUnknown || value is Literal { Type: var kind } && kind == Ty.Bool && of.Kind is SyntaxKind.Name or SyntaxKind.Select) return value;
             type = value.Type;
         }
-        // Text is a view of its bytes, which no constant holds (T015), so naming its type would only lead there.
+        // String literals have byte-view type `[u8]`, which constants cannot hold (T015).
         if (type.HoldsView) {
-            return Bad("T015", of.Span, new($"Constant `{name}` cannot hold text") {
-                Note = "A constant holds no address or view, and text is a view of its bytes.",
-                Help = $"Return it from a function, or in a function write `let {name} = {of.Text}`.",
+            return Bad("T015", of.Span, new($"Constant `{name}` cannot hold a string literal") {
+                Note = "A string literal has byte view type `[u8]`, and constants cannot hold addresses or views.",
+                Help = $"Return the string from a function, or bind `let {name} = {of.Text}` inside a function.",
             }, new Edit(s.Span, $"fn {name}() -> {type} {{ return {of.Text} }}"));
         }
         return Bad("S001", s.Token(TokenKind.Assign)!.Value.Span, new("Expected `:`, found `=`") {
-            Note = "Only a number without a type, `true` or `false` can stand here without one.",
-            Help = $"Give the constant a type, for example `const {name}: {type}`.",
+            Note = "Only untyped numeric expressions and booleans can omit a constant's type.",
+            Help = $"Add a type annotation, such as `const {name}: {type}`.",
         }, StandAt(s.Declared!.Value.Span.End, $": {type}"));
     }
 
-    /// <summary>Evaluates an untyped numeric expression exactly, or returns null. Whole numbers divide as integers.</summary>
+    /// <summary>Evaluates an untyped numeric expression exactly, or returns null. Integer operands divide with truncation.</summary>
     Ty.Exact? Valued(Syntax s) {
         static Ty.Exact Of(BigInteger n, BigInteger d, bool whole) => BigInteger.GreatestCommonDivisor(n, d) * d.Sign is var g ? new(n / g, d / g, whole) : null!;
         switch (s.Kind) {
@@ -118,7 +118,7 @@ public sealed partial class Checker {
 
     static bool IsDecimal(Syntax x) => x.TakesSuffix && !x.Text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Returns the declaration that keeps the fraction if a division in <paramref name="of"/> drops a remainder, or an empty text.</summary>
+    /// <summary>Returns a rewritten declaration that preserves the fraction when <paramref name="of"/> truncates integer division, or an empty string.</summary>
     string Cured(string name, Syntax of) {
         if (Lossy(of) is not { } lost) return "";
         if (Known(lost) is { } k) return k.Cure;
@@ -126,7 +126,7 @@ public sealed partial class Checker {
         return $"const {name} = {(IsDecimal(l) ? text.Insert(l.Span.End - start, ".0") : IsDecimal(r) ? text.Insert(r.Span.End - start, ".0") : text.Insert(l.Span.Start - start, "1.0 * "))}";
     }
 
-    /// <summary>Gives a constant without a type the type that its place of use wants, rounding once.</summary>
+    /// <summary>Specializes an untyped constant to <paramref name="want"/> (or the default type for its context), rounding once.</summary>
     Expr Used(Syntax s, Ty.Exact k, Ty? want) {
         if (want is { IsUnknown: true }) {
             if (Refused || IsBeside) return UnknownValue;

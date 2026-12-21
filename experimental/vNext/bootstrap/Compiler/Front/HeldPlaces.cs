@@ -20,6 +20,7 @@ sealed class HeldPlaces {
 
     HeldPlaces(Action<Span, HeldPlace, string> refuse) => this.refuse = refuse;
 
+    /// <summary>Checks <paramref name="f"/> for uses of payload references invalidated by writes to the enclosing enum or optional type.</summary>
     /// <param name="refuse">Callback invoked with the invalid use span, the originating payload binding, and the variable name (empty for aliasing calls).</param>
     public static void Check(FunctionSymbol f, Action<Span, HeldPlace, string> refuse) => new HeldPlaces(refuse).All(f.Body);
 

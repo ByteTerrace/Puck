@@ -23,7 +23,7 @@ public static class InterfaceChecker {
             var parameters = f.Parameters.Select(p => p.Type).ToArray();
             // A pure signature allows the Present effect only for a float32 parameter or result, otherwise Sim.
             var effect = !f.Syntax.Has("pure") ? Effect.Node : parameters.Append(f.Result).Contains(Ty.Float32) ? Effect.Present : Effect.Sim;
-            exports.Add(new InterfaceExport(f.Name, Checker.SignatureOf(parameters, f.Result), parameters, f.Result, effect) { Names = f.Names, OutsideGpu = "what each implementation brings" });
+            exports.Add(new InterfaceExport(f.Name, Checker.SignatureOf(parameters, f.Result), parameters, f.Result, effect) { Names = f.Names, OutsideGpu = "an interface implementation" });
         }
         var face = new ModuleInterface(name, Seq<(string, Ty)>.Empty, exports.ToArray(), Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, platform);
         return new DeclaredInterface(name, platform, face, s);

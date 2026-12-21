@@ -2,12 +2,12 @@ using Puck.Formats;
 
 namespace Puck.Compiler;
 
-// A struct may have a number of lanes and nothing else open: `struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3`.
-// Each number is a struct of its own, named `Box(3)` in layouts and interfaces, so saves and edits treat it as any other.
+// Lane-parameterized structs (`struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3`).
+// Each lane count instantiates a distinct struct named `Box(3)` in layouts and interfaces.
 public sealed partial class Checker {
     readonly Dictionary<string, (string Span, List<int> Counts)?> structLanes = new(StringComparer.Ordinal);
 
-    /// <summary>The lane parameter of a struct that has one and the numbers it allows, or null. Reports a wrong clause once.</summary>
+    /// <summary>Returns the lane parameter and allowed lane counts for <paramref name="s"/>, or null; reports invalid clauses once.</summary>
     (string Span, List<int> Counts)? LanesOfStruct(string name, Syntax s) {
         if (s.Kind != SyntaxKind.Struct || s.Child(SyntaxKind.Where) is not { } clause) {
             return null;
@@ -21,19 +21,19 @@ public sealed partial class Checker {
                 return null;
             }
             if (clauses.Count > 1 || clause.Token(TokenKind.Range) is null && clause.Token(TokenKind.Inclusive) is null) {
-                Error("T040", clause.Span, new($"Struct `{name}` may have a number of lanes and nothing else open") {
-                    Help = "Write one clause such as `where N in 2..=3`, and `fixed64xN` for its members.",
+                Error("T040", clause.Span, new($"Struct `{name}` accepts only a lane-count `where` clause") {
+                    Help = "Write a single lane-count clause such as `where N in 2..=3`, and use `fixed64xN` on members.",
                 }, Stand(clause.Span, ""));
                 return null;
             }
             var span = clause.TextOf(word);
             if (Language.Contains(span)) {
-                Error("N002", word.Span, new($"Lane parameter `{span}` conflicts with an existing name") { Help = "Rename the parameter, for example to `N`." }, Stand(word.Span, "N"));
+                Error("N002", word.Span, new($"Lane parameter `{span}` conflicts with a language keyword or built-in name") { Help = "Rename the lane parameter, for example to `N`." }, Stand(word.Span, "N"));
                 return null;
             }
             if (!s.All(SyntaxKind.Member).Any(m => m.Nodes.Count > 0 && Spans(m.Nodes[0], span))) {
-                Error("T040", clause.Span, new($"Lane parameter `{span}` does not appear in struct `{name}`") {
-                    Help = $"Write `fixed64x{span}` for a member of `{span}` lanes, or remove the clause.",
+                Error("T040", clause.Span, new($"Lane parameter `{span}` is unused in struct `{name}`") {
+                    Help = $"Use `fixed64x{span}` on a member, or remove the `where` clause.",
                 }, Stand(clause.Span, ""));
                 return null;
             }
@@ -42,7 +42,7 @@ public sealed partial class Checker {
         return structLanes[name] = Read();
     }
 
-    /// <summary>The struct <paramref name="name"/> for <paramref name="lanes"/> lanes, made once and named <c>Box(3)</c>.</summary>
+    /// <summary>Instantiates and caches struct <paramref name="name"/> for <paramref name="lanes"/> lanes (named <c>Box(3)</c>).</summary>
     Ty Instance(string name, Syntax s, string span, int lanes) {
         var key = $"{name}({lanes})";
         if (types.TryGetValue(key, out var made)) {
@@ -50,7 +50,8 @@ public sealed partial class Checker {
         }
         if (!making.Add(key)) {
             Error("N006", s.Declared!.Value.Span, new($"Type `{key}` depends on its own definition") {
-                Note = "A type containing itself by value would have no finite size.",
+                Note = "A struct containing itself by value has no finite size.",
+                Help = "Store an index instead of a recursive value.",
             }, Stand(s.Declared!.Value.Span, name));
             return Ty.Unknown;
         }
@@ -62,7 +63,7 @@ public sealed partial class Checker {
         return types[key] = made;
     }
 
-    /// <summary>Resolves a type written with its lanes, as <c>Box(3)</c>, <c>Box(N)</c> or <c>Boxes.Box(2)</c>.</summary>
+    /// <summary>Resolves a lane-instantiated type syntax such as <c>Box(3)</c>, <c>Box(N)</c>, or <c>Boxes.Box(2)</c>.</summary>
     Ty LanedType(Syntax s, Token n, string name) {
         var count = s.Nodes[0];
         int? lanes = count.Kind == SyntaxKind.Name && chosen is { Span.Length: > 0 } c && c.Span == count.Text ? c.Lanes
@@ -83,15 +84,15 @@ public sealed partial class Checker {
             if (some.Count == 0) {
                 return NotExported(face, called, member.Span, "type", Stand(s.Span, "ptr")).Type;
             }
-            Error("T040", count.Span, new($"`{name}.{called}` has no version of {k} lanes") { Note = $"It has {string.Join(", ", some.Select(x => $"`{x}`"))}." }, Stand(count.Span, some[0][(called.Length + 1)..^1]));
+            Error("T040", count.Span, new($"`{name}.{called}` has no {k}-lane instantiation") { Note = $"Available instantiations: {string.Join(", ", some.Select(x => $"`{x}`"))}.", Help = $"Use one of the available lane counts, such as `{some[0]}`." }, Stand(count.Span, some[0][(called.Length + 1)..^1]));
             return Ty.Unknown;
         }
         if (!module.Declarations.TryGetValue(name, out var declared) || LanesOfStruct(name, declared) is not { } laned) {
-            Error("T040", count.Span, new($"`{name}` takes no number of lanes") { Help = $"Write `{name}` alone." }, Stand(new Span(n.Span.End, s.Span.End), ""));
+            Error("T040", count.Span, new($"Struct `{name}` does not take a lane count") { Help = $"Write `{name}` without parentheses." }, Stand(new Span(n.Span.End, s.Span.End), ""));
             return Ty.Unknown;
         }
         if (!laned.Counts.Contains(k)) {
-            Error("T040", count.Span, new($"`{name}` has {laned.Counts[0]}..={laned.Counts[^1]} lanes, not {k}"), Stand(count.Span, $"{laned.Counts[0]}"));
+            Error("T040", count.Span, new($"Struct `{name}` allows `{laned.Counts[0]}..={laned.Counts[^1]}` lanes, not `{k}`") { Help = $"Pass a lane count in `{laned.Counts[0]}..={laned.Counts[^1]}`." }, Stand(count.Span, $"{laned.Counts[0]}"));
             return Ty.Unknown;
         }
         var made = Instance(name, declared, laned.Span, k);
@@ -99,11 +100,11 @@ public sealed partial class Checker {
         return made;
     }
 
-    /// <summary>Builds a struct with lanes from its members: the expected type, or the one number of lanes whose members take the arguments.</summary>
+    /// <summary>Constructs a lane-parameterized struct from the expected type or the unique matching lane count.</summary>
     Expr LanedBuilt(Syntax s, string name, Syntax declared, (string Span, List<int> Counts) laned, Ty? want) =>
         LanedBuilt(s, name, [.. laned.Counts.Select(k => (k, (Func<Checker, Ty>)(c => c.Instance(name, declared, laned.Span, k))))], want);
 
-    /// <summary>The same for a struct of another module, whose versions its interface lists as <c>Box(2)</c> and <c>Box(3)</c>.</summary>
+    /// <summary>Constructs an imported lane-parameterized struct from its interface instantiations (<c>Box(2)</c>, <c>Box(3)</c>).</summary>
     Expr? LanedBuilt(Syntax s, string name, IEnumerable<Ty> types, Ty? want) {
         var versions = types.OfType<Ty.Record>().Select(r => (Record: r, Lanes: r.Name.StartsWith(name + "(", StringComparison.Ordinal) && r.Name.EndsWith(')')
             && int.TryParse(r.Name[(name.Length + 1)..^1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var k) ? k : 0))
@@ -120,7 +121,7 @@ public sealed partial class Checker {
             return TypeCall(s, one.Of(this));
         }
         var counts = versions.Select(v => v.Lanes).ToList();
-        // Propose giving the first member whose type differs by lanes a value of known lanes, which tells them.
+        // Suggest annotating the first member whose type varies with the lane count to disambiguate.
         var pick = fits.Count > 0 ? fits[0] : versions[0];
         var (first, second) = (versions[0].Of(this) as Ty.Record, versions[^1].Of(this) as Ty.Record);
         var told = first?.Members.Zip(second!.Members).Where(p => p.First.Type != p.Second.Type).Select(p => p.First.Name).FirstOrDefault();
@@ -129,11 +130,12 @@ public sealed partial class Checker {
         var edit = told is null || chosenType is null || ArgumentsOf(s).Any(a => a.Name == told) ? Stand(s.Span, s.Text)
             : Stand(s.Span, $"{s.Nodes[0].Text}({told} = {chosenType}(0){(inside.Length > 0 ? ", " + inside : "")})");
         var said = fits.Select(v => $"{name}({v.Lanes})").ToList();
-        return Bad("T041", s.Nodes[0].Span, fits.Count == 0 ? new($"No number of lanes of `{name}` takes these members") {
-            Note = $"`{name}` has {counts[0]}..={counts[^1]} lanes.",
-        } : new($"Cannot tell the lanes of `{name}` from its members") {
-            Note = $"It could have {string.Join(" or ", said)}.",
-            Help = $"Give a member a vector of known lanes, or bind it with a type, as in `let b: {said[0]} = ...`.",
+        return Bad("T041", s.Nodes[0].Span, fits.Count == 0 ? new($"No lane count of `{name}` matches these member values") {
+            Note = $"`{name}` allows `{counts[0]}..={counts[^1]}` lanes.",
+            Help = "Match all member vector lane counts to a supported lane count.",
+        } : new($"Cannot infer the lane count of `{name}` from its members") {
+            Note = $"Matching types: {string.Join(", ", said.Select(x => $"`{x}`"))}.",
+            Help = $"Pass a vector with an explicit lane count, or annotate the binding (for example `let b: {said[0]} = ...`).",
         }, edit);
     }
 }

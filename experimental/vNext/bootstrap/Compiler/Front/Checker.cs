@@ -23,7 +23,7 @@ public sealed partial class Checker {
     /// <summary>Built-in table of the host interface digest.</summary>
     const string HostHash = "host_interface_hash";
     static readonly Table HostHashTable = new(HostHash, PType.Of(Kind.U8), HostTable.InterfaceHash.Bytes.ToArray().Select(b => (UInt128)b).ToArray());
-    /// <summary>What a name declares, as messages say it, for the kinds that the rules of names tell apart.</summary>
+    /// <summary>Human-readable kind phrases for diagnostic messages about declaration name rules.</summary>
     static class What {
         public const string Function = "a function", Foreign = "a foreign function", Local = "a local value", Parameter = "a parameter";
     }
@@ -47,7 +47,7 @@ public sealed partial class Checker {
     FunctionSymbol current;
     Flow flow = new();
 
-    /// <summary>True for a program, native library importer or platform implementation. These can use fixed conventions and <c>host.sym</c>.</summary>
+    /// <summary>True for a program, native library importer, or platform implementation; these may use fixed calling conventions and <c>host.sym</c>.</summary>
     bool reachesOs;
 
     readonly IReadOnlyDictionary<string, bool>? interfaces;
@@ -73,7 +73,7 @@ public sealed partial class Checker {
             } else if (interfaces is not null) {
                 var near = Nearest.To(name, interfaces.Keys);
                 Error("N015", i.Span, new($"Cannot find interface `{name}`") {
-                    Help = near is null ? null : $"Did you mean `{near}`?",
+                    Help = near is null ? "Include the file declaring that interface on the command line." : $"Did you mean `{near}`?",
                 }, near is null ? Stand(new Span(syntax.Token(TokenKind.Name, 2)!.Value.Start, i.End), "") : Replace(i.Span, near));
             }
         }
@@ -130,9 +130,9 @@ public sealed partial class Checker {
 
     public static string? NameOf(Syntax s, int nth) => s.Token(TokenKind.Name, nth) is { } t ? s.TextOf(t) : null;
 
-    /// <summary>True if any imported module failed to check, exposes only a partial interface or has no code for a constant that needs it.</summary>
+    /// <summary>Returns whether any imported module failed to check, exposes only a partial interface, or lacks code needed for constant evaluation.</summary>
     bool IsBeside => codeless || module.Imports.Any(broken.Contains) || doors.Every.Any(d => d.IsPartial);
-    /// <summary>Whether a constant needs a function of a module that has no code because of its own errors, which are reported there.</summary>
+    /// <summary>True when a constant requires a function from a module that lacks code due to its own reported errors.</summary>
     bool codeless;
     /// <summary>Deferred callback that reports the first suppressed diagnostic if checking produced no other error.</summary>
     Action? unsaid;
@@ -169,23 +169,23 @@ public sealed partial class Checker {
             fix = Lengthened(sum, fix);
         }
         if (code is "T001" or "T006" && message.Name is null && Find(source.Slice(span)) is { } wrong) {
-            message = message with { Name = $"{wrong.Name} of {wrong.Span.Start}" };  // a local with the wrong type has it wherever it is used
+            message = message with { Name = $"{wrong.Name} of {wrong.Span.Start}" };  // Group repeated errors for the same mistyped local.
         }
         diagnostics.Add(code, source, span, message, fix);
     }
 
-    /// <summary>Declarations whose name is taken or differs from that of their other overload, so that the intended name is missing.</summary>
+    /// <summary>Declarations whose name is taken or disagrees with their overload, so references to the intended name are missing.</summary>
     readonly List<Span> misnamed = [];
-    /// <summary>Functions whose fixed-point and floating-point overloads name their parameters differently, with all of these names.</summary>
+    /// <summary>Functions whose fixed-point and floating-point overloads have mismatched parameter names, storing all names from both.</summary>
     readonly Dictionary<string, HashSet<string>> unlike = new(StringComparer.Ordinal);
-    /// <summary>Tables whose number of elements differs from the declared one.</summary>
+    /// <summary>Tables whose element count disagrees with the declared length.</summary>
     readonly HashSet<string> miscounted = new(StringComparer.Ordinal);
-    /// <summary>Start positions of names that were meant as argument names.</summary>
+    /// <summary>Start offsets of tokens parsed as argument names.</summary>
     readonly HashSet<int> naming = [];
-    /// <summary>Spans in <see cref="Tree.Muddled"/> for which an error has been reported.</summary>
+    /// <summary>Spans in <see cref="Tree.Muddled"/> that have already reported an error.</summary>
     readonly HashSet<Span> muddled = [];
 
-    /// <summary>Returns whether an error follows from another one: a second error in a muddled span, or an unknown name that resembles no known one where a declaration failed.</summary>
+    /// <summary>Returns whether an error is a consequence of an earlier error (duplicate in a muddled span, or unknown name after a failed declaration).</summary>
     bool Follows(string code, Span span) {
         if (tree.Muddled.Count > 0 && tree.Muddled.Any(m => m.Start <= span.End && span.Start <= m.End && !muddled.Add(m))) {
             return true;
@@ -296,8 +296,7 @@ public sealed partial class Checker {
     static Edit StandAt(int at, string text) => Stand(Span.At(at), text);
     string Text(Span span) => source.Slice(span);
 
-    /// <summary>The module's functions whose names a local value or a parameter has now. A name before `(` is a function and anywhere else a value,
-    /// so both may stand (spec/lang.md, "Bindings and calls").</summary>
+    /// <summary>Module functions shadowed by a local value or parameter. A name before <c>(</c> calls the function; elsewhere it reads the value (spec/lang.md §4).</summary>
     readonly Dictionary<string, (string What, Span Span)> beside = new(StringComparer.Ordinal);
 
     bool Declare(string name, string what, Span span) {
@@ -346,7 +345,7 @@ public sealed partial class Checker {
         var lanes = Lanes(known, type);
         if (type is Ty.Plain { Limits: { } within } of && lanes.Select(l => Literals.Value(of.Type.Element, l)).Where(n => n < within.Low || n > within.High).Select(n => (BigInteger?)n).FirstOrDefault() is { } outside) {
             string Said(BigInteger n) => Bounds.Spell(of.Type.Kind, n);
-            c.Error("T002", value.Span, new($"Value `{Said(outside)}` for `{name}` is outside `{Said(within.Low)}..={Said(within.High)}`"), of.Type.IsVector ? Stand(value.Span, Zero(type)) : Stand(value.Span, Said(outside < within.Low ? within.Low : within.High)));
+            c.Error("T002", value.Span, new($"Value `{Said(outside)}` for `{name}` is outside `{Said(within.Low)}..={Said(within.High)}`") { Help = $"Pass a value in `{Said(within.Low)}..={Said(within.High)}`." }, of.Type.IsVector ? Stand(value.Span, Zero(type)) : Stand(value.Span, Said(outside < within.Low ? within.Low : within.High)));
             return null;
         }
         return lanes;
@@ -421,7 +420,7 @@ public sealed partial class Checker {
                 continue;
             }
             if (module.Declarations[name].Kind == SyntaxKind.Struct && module.Declarations[name].Child(SyntaxKind.Where) is not null) {
-                continue;  // The clause was refused.
+                continue;  // Invalid `where` clause was already reported.
             }
             if (Own(name, default) is Ty.Record r) {
                 module.Structs[name] = r;
@@ -492,6 +491,7 @@ public sealed partial class Checker {
         foreach (var extra in all.Skip(1)) {
             Error("N003", extra.Span, new($"Duplicate `{what}` block in module") {
                 Places = all[0].Span.Length > 0 ? [(all[0].Span, "first declared here")] : [],
+                Help = $"Keep only one `{what}` block in the module.",
             }, Stand(extra.Span, ""));
         }
         if (all.Count > 0) {
@@ -538,12 +538,14 @@ public sealed partial class Checker {
                 if (s.Nodes.Count > 1) {
                     Error("T009", s.Nodes[1].Span, new($"Input `{s.TextOf(n)}` cannot have a default value") {
                         Note = "Only numeric, boolean, and enum inputs accept defaults.",
+                        Help = "Remove the default value.",
                     }, Stand(new Span(s.Nodes[0].Span.End, s.Span.End), ""));
                 }
                 if (type is Ty.Owner) {
                 } else if (!type.IsUnknown && !type.IsSeat && !type.IsPort) {
                     Error("T009", s.Nodes[0].Span, new($"Invalid input type `{type}`") {
                         Note = "Use a number, vector, `bool`, payload-free enum, owner module, zero-initialized seat struct, array of optional structs or, for a port, an optional value.",
+                        Help = "Change the input type to a supported input type.",
                     }, Stand(s.Span, ""));
                     type = Ty.Unknown;
                 }
@@ -574,6 +576,7 @@ public sealed partial class Checker {
                             Name = absent,
                             Note = $"Expected parameters {string.Join(", ", first.Parameters.Select(p => $"`{p.Name}`"))}.",
                             Places = first.Syntax.Span.Length > 0 ? [(first.Syntax.Span, "first declaration here")] : [],
+                            Help = "Match the floating-point overload's parameter names to the fixed-point declaration.",
                         }, Stand(s.Span, ""));
                     }
                 } else if (s.Declared is { } n && !Taken(s.TextOf(n), n.Span) && Declare(s.TextOf(n), What.Function, n.Span)) {
@@ -607,8 +610,8 @@ public sealed partial class Checker {
         }
         if (LanesOfStruct(name, s) is { } laned) {
             var first = $"{name}({laned.Counts[0]})";
-            Error("T040", use, new($"`{name}` has a number of lanes") {
-                Help = $"Write `{first}`, or `{name}({laned.Span})` in a function over `{laned.Span}`.",
+            Error("T040", use, new($"Struct `{name}` requires a lane count") {
+                Help = $"Write `{first}`, or `{name}({laned.Span})` inside a function parameterized over `{laned.Span}`.",
             }, Stand(use, first));
             return Ty.Unknown;
         }
@@ -638,20 +641,20 @@ public sealed partial class Checker {
                 align = Math.Max(align, a);
                 var next = ((end + a - 1) / a * a) + size;
                 if ((next + align - 1) / align * align > int.MaxValue) {
-                    Error("R008", m.Nodes[0].Span, new($"Struct `{name}` exceeds the {int.MaxValue}-byte size limit"), Stand(m.Nodes[0].Span, "u8"));
+                    Error("R008", m.Nodes[0].Span, new($"Struct `{name}` exceeds the {int.MaxValue}-byte size limit") { Help = "Reduce member sizes or array lengths so the struct fits in 2147483647 bytes." }, Stand(m.Nodes[0].Span, "u8"));
                     type = Ty.Unknown;
                 } else {
                     end = next;
                 }
             }
             if (members.Any(x => x.Name == m.TextOf(mn))) {
-                Error("N002", mn.Span, new($"Duplicate member `{m.TextOf(mn)}` in struct `{name}`"), Stand(mn.Span, m.TextOf(mn) + "2"));
+                Error("N002", mn.Span, new($"Duplicate member `{m.TextOf(mn)}` in struct `{name}`") { Help = $"Rename one of the `{m.TextOf(mn)}` members." }, Stand(mn.Span, m.TextOf(mn) + "2"));
             } else {
                 members.Add(new Ty.Member(m.TextOf(mn), type, EarlierNames(m)) { Start = Begin(m, type, m.TextOf(mn)) });
             }
         }
         if (members.Count == 0) {
-            Error("T010", s.Declared!.Value.Span, new($"Struct `{name}` must declare at least one member"), StandAt(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " value: i32 "));
+            Error("T010", s.Declared!.Value.Span, new($"Struct `{name}` must declare at least one member") { Help = "Add at least one member to the struct." }, StandAt(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " value: i32 "));
         }
         return new Ty.Record(name, members.ToArray(), Lineages(s, SyntaxKind.Member, members.Select(m => m.Name), "a member").Select(r => r.Name).ToArray(), "");
     }
@@ -673,9 +676,10 @@ public sealed partial class Checker {
         }
         if (type.InPlace || type.Held is null && type is not (Ty.Record or Ty.Enum)) {
             Error("A004", value.Span, type.InPlace ? new($"`{type}` cannot have a whole-value default here") {
-                    Note = "Set defaults on individual members.",
+                    Note = "In-place array types cannot take a struct-member default here.",
+                    Help = "Set defaults on individual members instead.",
                 }
-                : new($"Type `{type}` cannot have a default value"), Stand(new Span(m.Nodes[0].Span.End, value.Span.End), ""));
+                : new($"Type `{type}` cannot have a default value") { Help = "Remove the default value." }, Stand(new Span(m.Nodes[0].Span.End, value.Span.End), ""));
             return null;
         }
         return ConstantExpression(value, type, $"the default of `{name}`") is { Type.IsUnknown: false } known ? new Seq<Seq<UInt128>>(Constants(known, type)) : null;
@@ -770,6 +774,7 @@ public sealed partial class Checker {
             } else if (!type.IsUnknown) {
                 Error("T027", typed.Span, new($"Invalid underlying type `{type}` for {(set ? "flag set" : "enum")} `{name}`") {
                     Note = "Supported underlying types are `i8`..`i64` and `u8`..`u64`.",
+                    Help = "Use an integer type from `i8`..`i64` or `u8`..`u64`.",
                 }, Stand(typed.Span, "u32"));
             }
         }
@@ -794,7 +799,7 @@ public sealed partial class Checker {
                 continue;
             }
             if (!retired && values.Any(x => x.Name == text)) {
-                Error("N002", n.Span, new($"Duplicate {(set ? "flag" : "variant")} `{text}` in `{name}`"), Stand(n.Span, text + "2"));
+                Error("N002", n.Span, new($"Duplicate {(set ? "flag" : "variant")} `{text}` in `{name}`") { Help = $"Rename one of the `{text}` {(set ? "flags" : "variants")}." }, Stand(n.Span, text + "2"));
                 continue;
             }
             BigInteger? stated = null;
@@ -824,7 +829,7 @@ public sealed partial class Checker {
             (retired ? gone : values).Add(value);
         }
         if (values.Count == 0) {
-            Error("T010", s.Declared!.Value.Span, new($"{(set ? "Flag set" : "Enum")} `{name}` must declare at least one {(set ? "flag" : "variant")}"), StandAt(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " none = 0 "));
+            Error("T010", s.Declared!.Value.Span, new($"{(set ? "Flag set" : "Enum")} `{name}` must declare at least one {(set ? "flag" : "variant")}") { Help = $"Add at least one {(set ? "flag" : "variant")} to `{name}`." }, StandAt(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " none = 0 "));
             values.Add(new Ty.Value("none", 0, Seq<string>.Empty));
         }
         Lineages(s, SyntaxKind.EnumValue, values.Select(v => v.Name), set ? "a flag" : "a variant");
@@ -853,16 +858,16 @@ public sealed partial class Checker {
                 }, Stand(new Span(n.End, number.Span.End), ""));
             }
             if (values.Any(x => x.Name == text)) {
-                Error("N002", n.Span, new($"Duplicate variant `{text}` in `{name}`"), Stand(n.Span, text + "2"));
+                Error("N002", n.Span, new($"Duplicate variant `{text}` in `{name}`") { Help = $"Rename one of the `{text}` variants." }, Stand(n.Span, text + "2"));
             } else if (values.Count == 256) {
-                Error("T010", n.Span, new($"Enum `{name}` exceeds the limit of 256 variants"), Stand(v.Span, ""));
+                Error("T010", n.Span, new($"Enum `{name}` exceeds the limit of 256 variants") { Help = "Keep at most 256 variants in an unnumbered enum." }, Stand(v.Span, ""));
                 break;
             } else {
                 values.Add(value);
             }
         }
         if (values.Count == 0) {
-            Error("T010", s.Declared!.Value.Span, new($"Enum `{name}` must declare at least one variant"), StandAt(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " none "));
+            Error("T010", s.Declared!.Value.Span, new($"Enum `{name}` must declare at least one variant") { Help = $"Add at least one variant to `{name}`." }, StandAt(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " none "));
             values.Add(new Ty.Value("none", 0, Seq<string>.Empty));
         }
         Lineages(s, SyntaxKind.EnumValue, values.Select(v => v.Name), "a variant");
@@ -878,6 +883,7 @@ public sealed partial class Checker {
         if (!of.IsKept) {
             Error("T039", typed.Span, new($"Variant `{value.Name}` cannot carry payload type `{of}`") {
                 Note = "Use an integer, fixed-point number, vector of those, `bool`, enum or struct of such values.",
+                Help = "Change the payload to a supported value type without arrays or views.",
             }, Stand(typed.Span, "u32"));
             return value;
         }
@@ -1052,7 +1058,7 @@ public sealed partial class Checker {
                 f.Result = maybe ? new Ty.Maybe(Ty.Unknown) : Ty.Unknown;
             }
             if (returned is Ty.Table) {
-                Error("T011", span, new("Cannot return a table from a function"), Stand(span, "u32"));
+                Error("T011", span, new("Cannot return a table from a function") { Help = "Return a single element or copy values into caller-provided storage." }, Stand(span, "u32"));
                 f.Result = maybe ? new Ty.Maybe(Ty.Unknown) : Ty.Unknown;
             }
         }
@@ -1083,6 +1089,7 @@ public sealed partial class Checker {
         if (Type(number) is not Ty.Plain { IsWhole: true } type || (length ? type != Ty.U64 || f.Parameters[at].Type is not Ty.View { Count: null } : f.Parameters[at].Type.Pir != type.Type)) {
             Error("T035", s.Span, new($"Return range bound `{named.Text}` has incompatible type `{f.Parameters[at].Type}`") {
                 Note = "Use an integer parameter of the return type, or `length(v)` for a `u64` result and an unsized view parameter `v`.",
+                Help = "Match the bound parameter type to the return type, or remove the symbolic bound.",
             }, Stand(s.Span, number.Text));
             return Ty.Unknown;
         }
@@ -1134,6 +1141,7 @@ public sealed partial class Checker {
         if (conventionToken is { } bad && text is not ("win64" or "sysv" or "c" or "puck")) {
             Error("N005", bad.Span, new($"Unknown calling convention `{text}`") {
                 Note = "Valid calling conventions are `c`, `win64`, `sysv`, and `puck`.",
+                Help = Nearest.To(text, ["win64", "sysv", "c", "puck"]) is { } near ? $"Did you mean `{near}`?" : "Use `c`, `win64`, `sysv`, or `puck`.",
             }, Stand(bad.Span, Nearest.To(text, ["win64", "sysv", "c", "puck"]) ?? "win64"));
         }
         var library = s.Token(TokenKind.String)?.Value;
@@ -1167,6 +1175,7 @@ public sealed partial class Checker {
                 if (!type.IsUnknown && type != Ty.None && AbiOf(type) is null) {
                     Error("T012", span, new($"Type `{type}` cannot cross a foreign boundary") {
                         Note = "Foreign signatures accept scalar integers up to 64 bits, fixed-point numbers, `bool`, `float32`, and `ptr`.",
+                        Help = "Pass a supported scalar type or a `ptr` to memory instead.",
                     }, TypeEdit(f, span, "ptr") with { Trust = Trust.Placeholder });
                 }
             }
@@ -1187,6 +1196,7 @@ public sealed partial class Checker {
                 Error("N002", taken.Span, new($"`at` cannot be a parameter name of foreign function `{symbol.Name}`") {
                     Note = "Without a library name, `at` names the target address passed at the call site.",
                     Places = [(n.Span, $"declared on `{symbol.Name}`")],
+                    Help = "Rename the parameter so `at` remains free for the target address.",
                 }, Replace(taken.Span, "at2"));
             }
             var renamed = f.Has("as");
@@ -1271,6 +1281,7 @@ public sealed partial class Checker {
         if (count.Value > most) {
             Error("R008", s.Nodes[1].Span, new($"Array of `{element}` exceeds maximum length `{most}`") {
                 Note = $"Each element has a stride of {Many(Range.Exactly(stride), "byte")}, and the array size limit is 2147483647 bytes.",
+                Help = $"Use a length of at most `{most}`.",
             }, Stand(s.Nodes[1].Span, $"{most}"));
             return Ty.Unknown;
         }
@@ -1297,6 +1308,7 @@ public sealed partial class Checker {
         if (!face.IsOwner) {
             Error("T036", s.Span, new($"Module `{s.Text}` cannot be used as an owner input") {
                 Note = $"`{s.Text}` exports neither its state nor a function taking `&State` first.",
+                Help = $"Export `state` or a function taking `&State` first in `{s.Text}`.",
             }, Stand(s.Span, "u32"));
             return Ty.Unknown;
         }
@@ -1342,7 +1354,7 @@ public sealed partial class Checker {
             var type = Type(baseType);
             if (type.IsUnknown) return type;
             if (type is not Ty.Plain p || !(p.Type.IsInt || p.Type.IsFixed)) {
-                Error("T035", s.Span, new("Range bounds apply only to integers and fixed-point numbers"), Replace(s.Span, baseType.Text));
+                Error("T035", s.Span, new("Range bounds apply only to integers and fixed-point numbers") { Help = $"Remove the range from `{baseType.Text}`, or use an integer or fixed-point type." }, Replace(s.Span, baseType.Text));
                 return Ty.Unknown;
             }
             var lane = p.Lane;
@@ -1387,7 +1399,7 @@ public sealed partial class Checker {
                     Note = kept is Ty.Table
                         ? "A table stays in place and always exists."
                         : "Stored optional values require a valid enum payload type. Optional results can also return views.",
-                    Help = kept is Ty.Table ? "Make each element optional (for example `[u8?; 3]`) or track presence with a separate `bool`." : null,
+                    Help = kept is Ty.Table ? "Make each element optional (for example `[u8?; 3]`) or track presence with a separate `bool`." : "Use a valid enum payload type, or return an optional view from a function.",
                 }, Stand(s.Span, s.Nodes[0].Text));
                 return Ty.Unknown;
             }
@@ -1396,7 +1408,7 @@ public sealed partial class Checker {
         if (s.Kind == SyntaxKind.ReferenceType) {
             var named = s.Nodes.Count > 0 ? s.Nodes[0].Text : "ptr";
             Error("T026", s.Span, new("Only a parameter can declare a struct reference type") {
-                Note = "Use `let` without a type annotation to bind a local reference.",
+                Help = "Remove the type annotation on a local `let` binding, or pass the reference as a parameter.",
             }, Stand(s.Span, named == "State" ? "ptr" : named));
             return Ty.Unknown;
         }
@@ -1409,6 +1421,7 @@ public sealed partial class Checker {
             if (element.InPlace || element.Leaves.ToList() is var leaves && (leaves.Count == 0 || leaves.Any(l => l.Kind == Kind.Ptr))) {
                 Error("T011", s.Nodes[0].Span, new($"Table element type cannot be `{element}`") {
                     Note = "Tables hold integers, fixed-point numbers, `bool`, enum values, vectors, and structs of those without pointers.",
+                    Help = "Use a supported table element type.",
                 }, Stand(s.Nodes[0].Span, "u32"));
                 return Ty.Unknown;
             }
@@ -1440,14 +1453,14 @@ public sealed partial class Checker {
         }
         if (name is "pool" or "handle" or "array") {
             Error("T014", s.Span, new($"Unknown type `{name}`") {
-                Note = "Use `[T; N]` for an array in state, or declare a struct for related values.",
+                Help = "Use `[T; N]` for a fixed-size array in state, or declare a `struct` for related values.",
             }, Stand(s.Span, "fixed64"));
             return Ty.Unknown;
         }
         var near = Nearest.To(name, Plains.Keys.Concat(types.Keys).Concat(module.Declarations.Keys).Where(k => k != "Host"));
         Error("N001", n.Span, new($"Unknown type `{name}`") {
             Name = name,
-            Help = "Check the type name and qualify imported types with their module.",
+            Help = near is null ? "Check the spelling and qualify imported types with their module name." : $"Did you mean `{near}`?",
         }, near is null ? Stand(s.Span, "fixed64") : Stand(s.Span, near));
         return Ty.Unknown;
     }
@@ -1461,7 +1474,7 @@ public sealed partial class Checker {
         if (value is Literal l && value.Type.Scalar is { IsInt: true } && l.Range.Low >= 1 && l.Range.Low <= uint.MaxValue) {
             return (long)l.Range.Low;
         }
-        Error("R008", s.Span, new($"Expected a compile-time integer in `1..=4294967295` for {what}"), Stand(s.Span, "64"));
+        Error("R008", s.Span, new($"Expected a compile-time integer in `1..=4294967295` for {what}") { Help = "Use a constant integer expression in `1..=4294967295`." }, Stand(s.Span, "64"));
         return null;
     }
 
@@ -1503,6 +1516,7 @@ public sealed partial class Checker {
         if (type.InPlace || type == Ty.Ptr || type == Ty.Host || type.HoldsView) {
             Error("T015", s.Nodes[0].Span, new($"Constant cannot have type `{type}`") {
                 Note = "Use a constant value without addresses, views or in-place storage, or a table of such values.",
+                Help = "Use a scalar, vector, enum, value struct, or table type instead.",
             }, Stand(s.Nodes[0].Span, "fixed64"));
             type = Ty.Unknown;
         }
@@ -1518,7 +1532,7 @@ public sealed partial class Checker {
         if (Folded(value) is { } known) {
             return known;
         }
-        Error("A004", s.Span, new($"Expected a compile-time value for {what}"), Stand(s.Span, Zero(type)));
+        Error("A004", s.Span, new($"Expected a compile-time value for {what}") { Help = "Use literals, constants, or pure functions that evaluate at compile time." }, Stand(s.Span, Zero(type)));
         return UnknownValue;
     }
 
@@ -1541,6 +1555,7 @@ public sealed partial class Checker {
             if (!t.IsBroken && !of.IsBroken && (t.Element != new Ty.Plain(PType.Of(Kind.U8)) || t.Count != 32 || !of.IsSeat)) {
                 Error("T016", s.Span, new("`layout(T)` requires a `[u8; 32]` table and a seat record type") {
                     Note = "`layout(T)` produces the 32-byte content digest identifying a seat record.",
+                    Help = "Declare the table as `[u8; 32]` and pass a valid seat struct type.",
                 }, Stand(s.Span, "[0]"));
             }
             Lay(name, t.Element, [.. (of.IsSeat ? of.InputLayout.Hash : default).ToString().Chunk(2).Select(b => new UInt128[] { System.Convert.ToByte(new string(b), 16) })]);
@@ -1563,7 +1578,7 @@ public sealed partial class Checker {
         var spoiled = Lost(s.Span) || parts is [{ Kind: SyntaxKind.For }] && Untold(s.Span);
         if (values.Length != t.Count && !spoiled) {
             miscounted.Add(name);
-            Error("T016", constants[name].Nodes[0].Span, new($"Table `{name}` expects {Many(Range.Exactly(t.Count), "element")}, but got {values.Length}"), Stand(constants[name].Nodes[0].Span, $"[{t.Element}; {Math.Max(1, values.Length)}]"));
+            Error("T016", constants[name].Nodes[0].Span, new($"Table `{name}` expects {Many(Range.Exactly(t.Count), "element")}, but got {values.Length}") { Help = $"Provide exactly {t.Count} elements or change the declared length to `{values.Length}`." }, Stand(constants[name].Nodes[0].Span, $"[{t.Element}; {Math.Max(1, values.Length)}]"));
         }
         UInt128[][] laid = [.. values.Select(v => v.SelectMany(l => l).ToArray())];
         // Keep the declared length for recovery, so that rejected or missing elements cause no spurious index errors.
@@ -1642,6 +1657,7 @@ public sealed partial class Checker {
         if (s.Nodes is not [var from, var to, { Kind: SyntaxKind.Block, Nodes: [{ Kind: SyntaxKind.Value, Nodes: [var value] }] }] || NameOf(s, 1) is not { } name) {
             Error("T016", s.Span, new("Table formula must have the form `[for k in a..b { expr }]`") {
                 Note = "The block must contain a single value expression.",
+                Help = "Write a single value expression inside `{ ... }`.",
             }, Stand(s.Span, "0"));
             return [];
         }
@@ -1700,6 +1716,7 @@ public sealed partial class Checker {
             Error("N003", extra.Span, new("Duplicate `state` block in module") {
                 Note = "A module can declare only one `state` block.",
                 Places = [(blocks[0].Span, "first `state` block")],
+                Help = "Combine all state fields into a single `state` block.",
             }, Stand(extra.Span, ""));
         }
         if (blocks.Count == 0) {
@@ -1736,6 +1753,7 @@ public sealed partial class Checker {
         if (name.Length > 64) {
             Error("F003", n.Span, new("State field name exceeds 64 characters") {
                 Note = "A field's name is its persistent identity.",
+                Help = "Shorten the field name to at most 64 characters.",
             }, Stand(n.Span, name[..64]));
         }
         Syntax? value = s.Nodes.Skip(1).Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault();
@@ -1752,6 +1770,7 @@ public sealed partial class Checker {
         } else if (type.InPlace && !filled && Unsaid(type) is var (of, never) && never.Type is Ty.Array inner && Begins(inner) is null) {
             Error("A003", n.Span, new($"Member `{never.Name}` of `{of}` has no valid default") {
                 Note = $"{AsElements(inner)}.",
+                Help = $"Give `{never.Name}` a valid default in `{of}`.",
             }, Stand(typeNode.Span, "u32"));
         } else if (type.InPlace && !filled && Unsaid(type) is var (owner, member)) {
             var begins = member.Type is Ty.Array all ? Listing(all) : Zero(member.Type);
@@ -1772,6 +1791,7 @@ public sealed partial class Checker {
             if (!type.IsUnknown && !type.InPlace && !type.Begins) {
                 Error("A003", n.Span, new($"State field `{name}` requires a default value") {
                     Note = "New worlds and newly added fields start from this value.",
+                    Help = $"Add a default value after the type, such as `= {Zero(type)}`.",
                 }, StandAt(typeNode.Span.End, $" = {Zero(type)}"));
             }
             defaults = [.. type.Starts];
@@ -1781,6 +1801,7 @@ public sealed partial class Checker {
             } else if (v.Text != "0") {
                 Error("A004", v.Span, new($"Invalid default for `{type}`") {
                     Note = type is Ty.Array of && !of.Element.InPlace ? $"{AsElements(of)}." : "Omit the field default and set defaults on the struct members.",
+                    Help = type is Ty.Array { Element.InPlace: false } ? "Provide a valid element list or comprehension." : "Remove the field default.",
                 },
                     type is not Ty.Array a ? Stand(v.Span, "0") : Begins(a) is { } listed ? Stand(v.Span, listed) : Stand(typeNode.Span, "u32"));
             } else if (type.BeginsApart) {
@@ -1915,12 +1936,14 @@ public sealed partial class Checker {
                 var why = callee.Node ?? (callee.OutsideGpu is { } o ? NoShader(o.Type) : "it uses CPU memory");
                 Error("E003", span, new($"Shader cannot call {FunctionSymbol.Said(callee.Name)}") {
                     Note = $"The call cannot run on the GPU because {why}.",
+                    Help = "Move this call into simulation code, or use a shader-compatible alternative.",
                 }, Stand(span, Zero(callee.Result)));
             }
             foreach (var (callee, span) in f.OutsideCalls.Where(c => !Effect.Gpu.HasFlag(c.Callee.Effect) || c.Callee.OutsideGpu is not null)) {
                 var why = callee.Effect == Effect.Node ? "it is node code" : callee.Effect.HasFlag(Effect.Sim) ? "it reads memory" : NoShader(callee.OutsideGpu!);
                 Error("E003", span, new($"Shader cannot call {FunctionSymbol.Said(callee.Name)}") {
                     Note = $"The call cannot run on the GPU because {why}.",
+                    Help = "Move this call into simulation code, or use a shader-compatible alternative.",
                 }, Stand(span, Zero(callee.Result)));
             }
         }
@@ -1931,11 +1954,13 @@ public sealed partial class Checker {
             foreach (var (name, result, span) in calls) {
                 Error("E003", span, new($"{FunctionSymbol.Said(f.Name)} cannot call shader function {FunctionSymbol.Said(name)}") {
                     Note = $"This function requires the CPU because {f.Node ?? "it reads memory"}.",
+                    Help = "Move the call into a shader pass, or use a fixed-point simulation version.",
                 }, Stand(span, result == Ty.None ? "" : Zero(result)));
             }
             if (calls.Count == 0 && f.Shades is { } own) {
-                Error("E003", own.Span, new($"Move floating-point `{own.Name}` to a shader") {
-                    Note = $"{FunctionSymbol.Said(f.Name)} cannot run on a shader because {f.Node ?? "it reads memory"}.",
+                Error("E003", own.Span, new($"Shader intrinsic `{own.Name}` cannot run in {FunctionSymbol.Said(f.Name)}") {
+                    Note = $"{FunctionSymbol.Said(f.Name)} requires the CPU because {f.Node ?? "it reads memory"}.",
+                    Help = $"Move `{own.Name}` into a shader pass or shader-only helper.",
                 }, Stand(own.Span, "0"));
             }
         }
@@ -1975,6 +2000,7 @@ public sealed partial class Checker {
             if (i > 0) {
                 Error("T036", p.Span, new($"Owner parameter `&State` of `{name}` must come first") {
                     Note = "Callers invoke this function through an owner input standing for `&State`.",
+                    Help = "Move the `&State` parameter to be the first parameter.",
                 }, Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
             }
             if (f.Result.HoldsView || f.Result is Ty.Maybe { Of.HoldsView: true }) {
