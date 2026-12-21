@@ -3,7 +3,7 @@ module Moths
 import Chance
 import Neighborhoods
 import Flocks
-input house: Greenhouse
+import Greenhouse
 input light: Light
 input shift: Shift
 random flight
@@ -130,7 +130,7 @@ fn fly(walls: [[bool; width]; height], p: fixed64x3, velocity: fixed64x3) -> fix
 }
 
 example {
-  let floor = stack(Greenhouse.State)
+  let floor = stack(Light.State)
   let p = fly(walls = floor.walls[..], p = (14.99, 5, 0), velocity = (1, 1, 0))
   p.x < 15 and p.y > 5
 }
@@ -149,7 +149,7 @@ tick {
   }
   safe = 0
   for i in 0..count {
-    let p = fly(walls = house.walls[..], p = swarm[i].position, velocity = velocity[i])
+    let p = fly(walls = light.walls[..], p = swarm[i].position, velocity = velocity[i])
     swarm[i].position = p
     let at = Greenhouse.tile(at = (p.x, p.y))
     if light.glow[at.y][at.x] >= Light.power / 2 { safe += 1 }

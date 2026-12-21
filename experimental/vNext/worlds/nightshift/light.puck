@@ -1,6 +1,6 @@
 /// Light spreads one tile at a time through doors. A wall or planting bed stops it.
 module Light
-input house: Greenhouse
+import Greenhouse
 input lamps: Lamps
 input shift: Shift
 
@@ -11,6 +11,8 @@ const area = Greenhouse.area
 export const power = 12
 
 export state {
+  /// Obstacles shared by light propagation, movement and drawing.
+  walls: [[bool; width]; height]
   /// Number of outages reflected in this grid.
   outages: u32 = 0
   /// Remaining light in each tile.
@@ -20,6 +22,8 @@ export state {
   /// Newly lit tiles, in order of arrival.
   edge: [Greenhouse.Tile; area]
 }
+
+begin { Greenhouse.fill(walls = walls[..]) }
 
 // Mark each tile at insertion so two paths of the same length cannot queue it twice.
 fn shine(own: &State, at: Greenhouse.Tile, level: u8 in 1..=power) {
@@ -35,7 +39,7 @@ fn shine(own: &State, at: Greenhouse.Tile, level: u8 in 1..=power) {
 const directions: [i32x2; 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)]
 struct Lit { at: Greenhouse.Tile level: u8 in 0..=power }
 
-fn spread(own: &State, walls: [[bool; width]; height]) {
+fn spread(own: &State) {
   // Take a snapshot so a brighter neighbour cannot advance two tiles in one step.
   let wave = stack([Lit; area])
   let n = own.pending
@@ -50,7 +54,7 @@ fn spread(own: &State, walls: [[bool; width]; height]) {
     if level <= 1 { continue }
     for d in 0..4 {
       let next = Greenhouse.neighbor(of = at, by = directions[d]) else { continue }
-      if walls[next.y][next.x] { continue }
+      if own.walls[next.y][next.x] { continue }
       shine(own = &own, at = next, level = level - 1)
     }
   }
@@ -58,10 +62,9 @@ fn spread(own: &State, walls: [[bool; width]; height]) {
 
 example {
   let own = stack(State)
-  let floor = stack(Greenhouse.State)
   shine(own = &own, at = Greenhouse.Tile(x = 11, y = 5), level = power)
   shine(own = &own, at = Greenhouse.Tile(x = 11, y = 2), level = power)
-  spread(own = &own, walls = floor.walls[..])
+  spread(own = &own)
   own.glow[5][12] == 11
   own.glow[2][12] == 0
 }
@@ -75,7 +78,7 @@ tick {
     }
   }
   if shift.phase != .working or shift.age % 3 != 0 { return }
-  if pending > 0 { spread(own = &state, walls = house.walls[..]) }
+  if pending > 0 { spread(own = &state) }
   for i in 0..6 {
     if lamps.fuel[i] == 2 { shine(own = &state, at = Lamps.tile(i = i), level = power) }
   }

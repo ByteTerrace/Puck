@@ -23,11 +23,6 @@ export struct Tile {
   y: i32 in 0..height
 }
 
-export state {
-  /// Walls and planting beds block movement and light.
-  walls: [[bool; width]; height]
-}
-
 fn blocked(x: i32, y: i32) -> bool {
   if x == 0 or x == width - 1 or y == 0 or y == height - 1 { return true }
   if y == 10 { return x < 29 or x > 31 }
@@ -39,7 +34,8 @@ fn blocked(x: i32, y: i32) -> bool {
   return x == 21 and y >= 14 and y <= 16
 }
 
-begin {
+/// Fills the floor mask. A wall or planting bed blocks both light and motion.
+export fn fill(walls: &[[bool; width]; height]) {
   for y: i32 in 0..height {
     for x: i32 in 0..width { walls[y][x] = blocked(x = x, y = y) }
   }
@@ -100,16 +96,21 @@ fn slide(
 }
 
 /// Sweeps the keeper along x then y so the other axis can slide past an obstacle.
-export fn walk(own: &State, at: fixed64x2 in 0..=width, by: fixed64x2 in -0.5..=0.5) -> fixed64x2 in 0..=width {
-  let first = slide(walls = own.walls[..], at = at, by = (by.x, 0))
-  return slide(walls = own.walls[..], at = first, by = (0, by.y))
+export fn walk(
+  walls: [[bool; width]; height],
+  at: fixed64x2 in 0..=width,
+  by: fixed64x2 in -0.5..=0.5,
+) -> fixed64x2 in 0..=width {
+  let first = slide(walls = walls, at = at, by = (by.x, 0))
+  return slide(walls = walls, at = first, by = (0, by.y))
 }
 
 example {
-  let own = stack(State)
-  let p = walk(own = &own, at = (14.5, 5.5), by = (0.5, 0.25))
+  let walls = stack([[bool; width]; height])
+  fill(walls = walls)
+  let p = walk(walls = walls, at = (14.5, 5.5), by = (0.5, 0.25))
   p.x > 14.69 and p.x < 14.71 and p.y == 5.75
-  all(walk(own = &own, at = (11.75, 5.5), by = (0.5, 0)) == (12.25, 5.5))
+  all(walk(walls = walls, at = (11.75, 5.5), by = (0.5, 0)) == (12.25, 5.5))
 }
 
 /// Checks whether the keeper touches a crate with a half width of 0.375 m.
