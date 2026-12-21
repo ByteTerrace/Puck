@@ -216,6 +216,7 @@ each name it assigns, unless the name only counts.
 - An integer or fixed-point name `n` only counts when each assignment is
   `n = n + e`, `n = e + n` or `n = n - e`. Here `e` cannot name `n`, and
   nothing else may change `n`. A call with `&state` may change every state field.
+  A member of a struct held by value counts as such a name, `sum.n += 1`.
 - For at most `N` iterations adding at most `s` each, `n` can gain at
   most `(N - 1) * s` at body entry and `N * s` at a `while` test or after
   the loop. The same holds for decreases. Nested limits multiply.

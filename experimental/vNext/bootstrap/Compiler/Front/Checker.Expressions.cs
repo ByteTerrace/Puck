@@ -61,6 +61,15 @@ sealed partial class Flow {
         }
     }
 
+    /// <summary>Removes what is known of one leaf of a variable.</summary>
+    public void Forget(Place p, bool step = false) {
+        var changed = Changed;
+        Changed = step ? null : changed;
+        Drop(p.Root, p.Leaf);
+        Changed = changed;
+        ranges.Remove((p.Root, p.Leaf));
+    }
+
     /// <summary>Joins reachable paths, keeping common facts and combining doubts from either path.</summary>
     public static Flow Join(Flow a, Flow b) {
         if (a.Dead || b.Dead) {
