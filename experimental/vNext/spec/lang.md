@@ -995,6 +995,32 @@ tick { if pressed and not knock.running { knock(at = 2) } }
 - `knock.running` says whether it runs. `knock.ticks_left` is the number of ticks until it goes on, or 0. A function can ask only `running`,
   since `ticks_left` needs the world's tick. A pass reads `shown(knock.running)` and `shown(knock.ticks_left)`.
 
+**A part that something can end.** `until c { ... } else { ... }` runs its block until `c` holds, and
+`until 3 seconds { ... }` (or `ticks`) until that time is over. The `else` can be left out.
+
+```puck
+script cast() {
+  let before: u32 = pulses
+  until staggered {
+    for i: u32 in 0..4 {
+      wait 0.5 seconds
+      pulses = sat(pulses + 1)
+    }
+  } else {
+    pulses = before
+  }
+}
+```
+
+- The end is asked where the script enters the block, and in every tick in which it waits inside. When it has come,
+  the script leaves the block from wherever it waits, also out of loops and branches, and runs the `else` in that tick.
+  A block that ends by itself skips the `else`.
+- Of several `until` around one `wait`, the outermost is asked first. If it ends, the inner ones and their `else` do not run.
+- The condition is asked again after each `wait`, so a local that it reads is kept like one that code after the `wait`
+  reads, and declares its type (`A013`). A local of the block is gone in the `else`.
+- While a script waits inside an `until`, it goes on every tick to ask, so its `ticks_left` is 1 there.
+- `until` stands only in a script (`E015`).
+
 **One for each.** With a first parameter `car: &Car`, each `Car` in an array of the state has a script of its own.
 
 ```puck

@@ -184,6 +184,8 @@ public static class Plants {
     public const string WordSkipped = "word skipped";
     /// <summary>A lookup of a text in a table that starts its loop one row past the one it found, and one that starts at the last of two rows of one text (front/lookups).</summary>
     public const string RowPast = "row past", LaterRow = "later row";
+    /// <summary>An <c>until</c> that is never asked while its script waits inside it (front/cases, cases/until.puck).</summary>
+    public const string UntilUnasked = "until unasked";
     /// <summary>A missing answer that is equal to every value (front/given).</summary>
     public const string NoneEqual = "none equal";
     /// <summary>A block in a table formula that is given the first number of its counter at every element (front/given).</summary>
