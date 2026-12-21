@@ -1247,7 +1247,7 @@ public sealed partial class Checker {
         }
         Expr Edge(Syntax e) {
             var edge = Bind(e, Flexible(e) ? new Ty.Plain(t.Element) : want);
-            if (asItIs.ContainsKey(s) && edge.Type is Ty.Plain { IsWhole: true } && edge.Range.Within(Range.Of(t.Element))) edge = In(edge, value.Type);
+            if (asItIs.ContainsKey(s) && !t.IsVector && edge.Type is Ty.Plain { IsWhole: true } && edge.Range.Within(Range.Of(t.Element))) edge = In(edge, value.Type);
             if (t.IsFixed) edge = Numbered(value, edge, x.Span, e.Span).B;
             if (edge.Type.Pir != t.Element || !t.IsVector) return Coerce(edge, value.Type, e.Span);
             return t.IsFixed ? edge : Once(edge, one => Vector(new Ty.Plain(t), [.. Enumerable.Repeat(one, t.Lanes)]) with { Range = edge.Range });

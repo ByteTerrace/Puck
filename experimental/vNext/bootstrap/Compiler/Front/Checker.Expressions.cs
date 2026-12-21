@@ -1970,6 +1970,13 @@ public sealed partial class Checker {
     Expr IntegerArithmetic(Arith op, Ty.Plain type, Expr a, Expr b, Span left, Span right, Span all, Mode mode, bool asItIs = false) {
         var t = type.Type.Element;
         var full = Range.Of(t);
+        // An exact value has no width of its own: shifted right past its type's width it moves to a type wide enough, as `(a + b) >> 8` on
+        // `u8` parts that fit `u8` (Gemini).
+        if (op == Arith.Shr && asItIs && !Older.Value && !type.Type.IsVector && b.Range.Low >= 0 && b.Range.High < 127
+            && b.Range.High >= Int.Width(Range.IntOf(t)) && Wholes.Select(k => PType.Of(k)).FirstOrDefault(w => w.IsSigned == t.IsSigned && w.Width > b.Range.High) is { } shifted) {
+            var wide = new Ty.Plain(shifted);
+            return IntegerArithmetic(op, wide, In(a, wide), In(b, wide), left, right, all, mode, asItIs);
+        }
         if (op is Arith.Shl or Arith.Shr && !b.Range.Within(new Range(0, Int.Width(Range.IntOf(t)) - 1))) {
             var most = Int.Width(Range.IntOf(t)) - 1;
             return Bad("R004", right, new(b.Range.High < 0 || b.Range.Low > most ? $"Shift count is outside `0..={most}`" : $"Cannot prove that shift count {Quoted(Text(right), "here")} is in `0..={most}`") {

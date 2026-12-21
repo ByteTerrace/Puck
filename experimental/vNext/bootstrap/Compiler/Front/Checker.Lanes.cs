@@ -29,19 +29,14 @@ public sealed partial class Checker {
         // In a comparison, and in a sum before an `else`, only what is compared or stored has to fit.
         var (later, compared, alone) = (lanesLater, asItIs.ContainsKey(s), failing is not null && whole == s);
         var exacts = (later || compared || alone) && !wrapping && where != Where.Shader;
-        // In a version of one lane the sum of a single number is that number, exact as far as the rule carries, as it is outside `sum`.
-        var single = compared && !later && failing is null && exacts && OneLane && Quiet() is var probe && Unwrapped(() => probe.Bind(probe.AsItIs(inner), null)).Type.Pir is not { IsVector: true };
+        // In a version of one lane the sum of a single number is that number, in every exact context, before an `else` too: the same marks
+        // reach it, and it says the type its argument says. Only vectors wait to be rebuilt lane by lane.
+        if (exacts && !later && !saturates && OneLane && Quiet() is var probe && Unwrapped(() => probe.Bind(probe.AsItIs(inner), null)).Type.Pir is not { IsVector: true }) {
+            return OneNumber(s, inner, want, compared, alone);
+        }
         var of = WithWrapping(wrapping, () => {
-            lanesLater = exacts && !single;
-            if (!single) {
-                return Bind(inner, lanes is >= 1 and <= MostLanes && want?.Pir is { IsNumeric: true, IsVector: false } to ? Lanes(to.Kind, lanes) : null);
-            }
-            // Its marks stay with this version, as in a comparison of lanes.
-            var outer = asItIs;
-            asItIs = [];
-            var one = Bind(AsItIs(inner), null);
-            asItIs = outer;
-            return one;
+            lanesLater = exacts;
+            return Bind(inner, lanes is >= 1 and <= MostLanes && want?.Pir is { IsNumeric: true, IsVector: false } to ? Lanes(to.Kind, lanes) : null);
         });
         if (of.Type.IsUnknown) {
             return of;
@@ -58,10 +53,11 @@ public sealed partial class Checker {
         if (t.IsVector) {
             of = Steadied(of, first);
         }
-        if (later && t.IsInt && !saturates && first.Count == 0) {
-            // Nothing is proved yet: the comparison or the sum around this one rebuilds it at exact width.
+        if (later && t.IsInt && !saturates) {
+            // Nothing is proved yet: the comparison or the sum around this one rebuilds it at exact width. What runs first stays before it.
             var parts = Enumerable.Range(0, t.Lanes).Select(i => t.IsVector ? LaneOf(of, i, inner) : of).ToList();
-            return parts.Skip(1).Aggregate(parts[0], (x, y) => x.Type.IsUnknown || y.Type.IsUnknown ? UnknownValue : new Operate(x.Type, Arith.Add, Mode.Proved, x, y) { Range = Range.Arith(Arith.Add, x.Range, y.Range) });
+            var waiting = parts.Skip(1).Aggregate(parts[0], (x, y) => x.Type.IsUnknown || y.Type.IsUnknown ? UnknownValue : new Operate(x.Type, Arith.Add, Mode.Proved, x, y) { Range = Range.Arith(Arith.Add, x.Range, y.Range) });
+            return waiting.Type.IsUnknown ? waiting : Afterwards(first, waiting);
         }
         lanesLater = false;
         var made = Added();
@@ -99,6 +95,27 @@ public sealed partial class Checker {
         }
     }
 
+    /// <summary>
+    /// The sum of a single number, in a version of one lane: that number, bound as it would be without `sum`. Where the sum is exact its
+    /// argument is too, and the sum says the type that the argument says; where it is the whole value before an `else`, its argument is.
+    /// Marks made inside stay with this version, since the same syntax is bound again for other numbers of lanes.
+    /// </summary>
+    Expr OneNumber(Syntax s, Syntax inner, Ty? want, bool compared, bool alone) {
+        var (marks, outside) = (asItIs.Keys.ToHashSet(), whole);
+        if (alone) {
+            whole = Ungroup(inner);
+        }
+        var of = Unwrapped(() => Bind(compared && !alone ? AsItIs(inner) : inner, want));
+        whole = outside;
+        if (compared && !of.Type.IsUnknown) {
+            asItIs[s] = Said(inner, of);
+        }
+        foreach (var k in asItIs.Keys.Where(k => k != s && !marks.Contains(k)).ToList()) {
+            asItIs.Remove(k);
+        }
+        return of;
+    }
+
     /// <summary>Asks whether a comparison holds in every lane, or in one.</summary>
     Expr AskedOfLanes(Syntax s, string name, Syntax inner, bool every) {
         var asked = Ungroup(inner);
@@ -120,9 +137,10 @@ public sealed partial class Checker {
             asItIs = outer;
             return made;
         }
+        // As in a comparison of two numbers, a bare number keeps its value and the lanes meet it, exact as they are.
         var (a, b) = Unwrapped(() => {
             lanesLater = where != Where.Shader;
-            return Pair(l, r, null);
+            return Pair(l, r, null, null, where != Where.Shader);
         });
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
