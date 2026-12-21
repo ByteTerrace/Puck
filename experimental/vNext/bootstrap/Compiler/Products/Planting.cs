@@ -31,8 +31,6 @@ static partial class Planting {
     /// <summary>Most inputs that are gathered from the calls of the blocks to one function, and the most interpreter steps for that.</summary>
     const int MostAsked = 2_000;
     const long MostSteps = 20_000_000;
-    /// <summary>The interpreter steps after which an input that shows a mistake is made no smaller.</summary>
-    const long SmallerSteps = 5_000_000;
     /// <summary>Most sessions side by side, and how many mistakes one checks before a new one takes its place.</summary>
     const int Workers = 8, Renewed = 24;
     /// <summary>The processor time after which a block with a mistake is taken not to end, and so to notice it.</summary>
@@ -385,8 +383,7 @@ static partial class Planting {
                 c.How = End.Passed;
                 return;
             }
-            var until = pair.Spent + SmallerSteps;
-            c.Shown = pair.Said(Edges.Smaller(pair.Parts, input, now => pair.Spent < until && Shows(now)));
+            c.Shown = pair.Said(pair.Smaller(input, Shows));
             c.How = End.Unnoticed;
             return;
         }
@@ -428,12 +425,10 @@ static partial class Planting {
             drawn = drawn with { Name = Name, Takes = twice };
         }
 
-        public IReadOnlyList<Edges.Part> Parts => drawn.Parts;
         /// <summary>How many inputs the two are held against each other on, and each of them.</summary>
         public long Count { get; }
         public BigInteger[][] Nth(long n) => drawn.Whole ? Edges.Nth(drawn.Parts, n) : drawn.Input((int)n);
-        /// <summary>Interpreter steps so far.</summary>
-        public long Spent => runner.Spent;
+        public BigInteger[][] Smaller(BigInteger[][] input, Func<BigInteger[][], bool> shows) => runner.Smaller(drawn.Parts, input, shows);
 
         /// <summary>The first place from <paramref name="from"/> on for whose input the machine code of the two differs, or null.</summary>
         public long? First(long from, long end, Func<long, BigInteger[][]> input) {
