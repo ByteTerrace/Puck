@@ -313,7 +313,9 @@ static class AbreastLaws {
         var programs = Fixed.Select(p => (Turned: size == 1 ? (bool?)p.Turned : null, Text: Typed(p.Text))).ToList();
         if (size > 1) programs.AddRange(Wider.Select(text => ((bool?)true, Typed(text))));
         var written = programs.Count;
+        var tries = 0;
         while (programs.Count < written + drawn) {
+            Assert.True(++tries <= 50 * drawn, $"seed {seed}: {programs.Count - written} of {tries} drawn loops check; the generator writes loops that the checker refuses");
             // A read with `else` that always lies in `a` is an error of its own (T032). Such a loop is drawn again.
             var body = Typed(Loop(rng));
             var alone = new Session().Compile([new Source("abreast.puck", $"raw module A\nconst side: [i32x2; 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)]\n{Of(body, 0)}")], false);
