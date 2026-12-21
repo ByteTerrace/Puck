@@ -179,8 +179,8 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             var mine = Rewrite.All(fn.Body).ToHashSet(ReferenceEqualityComparer.Instance);
         var seen = again.Seen.Where(s => mine.Contains(s.Key)).ToList();
         return new(questions, loops, Costed(again.Shared(copy, 1), call, modules).Time(call, false), calls, replayed, written, null) {
-            Asks = seen.Where(s => s.Key is If { Answers: not Answers.Mostly }).GroupBy(s => s.Key.Mark.At).ToDictionary(g => g.Key, g => (g.Sum(x => x.Value.Part), g.Sum(x => x.Value.Whole))),
-            Turned = seen.Where(s => s.Key is Loop).GroupBy(s => s.Key.Mark.At).ToDictionary(g => g.Key, g => (g.Sum(x => x.Value.Part), g.Sum(x => x.Value.Whole))),
+            Asks = seen.Where(s => s.Key is If { Answers: not Answers.Mostly }).GroupBy(s => s.Key.Mark.At - CallRecords.Base(fn)).ToDictionary(g => g.Key, g => (g.Sum(x => x.Value.Part), g.Sum(x => x.Value.Whole))),
+            Turned = seen.Where(s => s.Key is Loop).GroupBy(s => s.Key.Mark.At - CallRecords.Base(fn)).ToDictionary(g => g.Key, g => (g.Sum(x => x.Value.Part), g.Sum(x => x.Value.Whole))),
         };
     }
 

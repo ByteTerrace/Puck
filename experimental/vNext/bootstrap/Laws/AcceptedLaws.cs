@@ -100,6 +100,7 @@ public static class AcceptedLaws {
         ("a letter range", "export const zero = '0'\nfn digit(c: u8 in '0'..='9') -> u8 in 0..=9 { return c - zero }\nexample {\n  digit(c = '9') == 9\n  near(a = (zero, '.'), r = 'a')\n}"),
         ("a plain function", "fn check() -> bool { return near(a = (1, 2), r = 5) }"),
         ("an example", "example {\n  let d = total(a = twice(a = (1, 2)))\n  d == 6\n}"),
+        ("an arm of an `if` over lanes, which knows its condition", "fn root(v: fixed64x2) -> fixed64 { return sqrt(sum(if all(v >= (0, 0)) then v else (0, 0))) }"),
         ("a call with a decimal", "fn least(a: T, b: T) -> T where T in number { return min(a, b) }\nexample { least(a = 0.5, b = 7) == 0.5 }"),
         ("a shader", "fn least(a: T, b: T) -> T where T in number { return min(a, b) }\npass p: graphics(screen, clear = (0, 0, 0, 1)) { vertex(i: vertex_index) -> position { (corner(i), 0, 1) } fragment -> color0 { (least(a = 0.5, b = 7), 0, 0, 1) } draw 3 }"),
     ];

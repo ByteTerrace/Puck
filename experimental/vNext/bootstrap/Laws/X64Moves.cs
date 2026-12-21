@@ -7,7 +7,7 @@ namespace Puck.Laws;
 // ParallelMove against a model of simultaneous moves. Random sets of moves between general registers, vector registers, stack slots of 8,
 // 16 and 32 bytes, constants and addresses are emitted between code that loads every register and slot from a block and stores them back;
 // the block run natively must equal the model, which reads every source before any destination is written. Emitting must also end: each set
-// is emitted with a time limit. Drawn moves keep to what the emitter may ask today: none names a register in Reserved. A register a move
+// is emitted on a thread of its own with a time limit. Drawn moves keep to what the emitter may ask today: none names a register in Reserved. A register a move
 // names must hold the model's value; one in Scratch that no move names may be used for staging. The judges' sets name r10 and r11 and are
 // expected to fail until ParallelMove is mended; one that holds fails the law, so that its name leaves Failing in the change that mends it.
 public static unsafe class X64Moves {
@@ -116,8 +116,19 @@ public static unsafe class X64Moves {
         for (var x = 0; x < 16; x++) a.LoadWhole((Xmm)x, new Mem(argument, XmmAt + 32 * x));
         foreach (var r in Enum.GetValues<Gpr>().Where(r => r != Gpr.Rsp && r != argument)) a.Load(r, new Mem(argument, GprAt + 8 * (int)r));
         a.Load(argument, new Mem(argument, GprAt + 8 * (int)argument));
-        var emitted = Task.Run(() => ParallelMove.Emit(a, moves.Select(m => (m.To, m.From))));
-        Assert.True(emitted.Wait(TimeSpan.FromSeconds(2)), $"{which}: emitting {Shown(moves)} did not end");
+        // A thread of its own, not the pool: under laws running side by side a pooled task can wait seconds to start. Emitting takes
+        // milliseconds; a hang does not end in 30 s.
+        Exception? failed = null;
+        var emitting = new Thread(() => {
+            try {
+                ParallelMove.Emit(a, moves.Select(m => (m.To, m.From)));
+            } catch (Exception e) {
+                failed = e;
+            }
+        }) { IsBackground = true };
+        emitting.Start();
+        Assert.True(emitting.Join(TimeSpan.FromSeconds(30)), $"{which}: emitting {Shown(moves)} did not end in 30 s");
+        if (failed is not null) throw new LawFailure($"{which}: emitting {Shown(moves)} failed: {failed.Message}");
         a.Store(new Mem(Gpr.Rsp, 1008), Gpr.Rax, 8);
         a.Load(Gpr.Rax, new Mem(Gpr.Rsp, 1000));
         foreach (var r in Enum.GetValues<Gpr>().Where(r => r is not (Gpr.Rsp or Gpr.Rax))) a.Store(new Mem(Gpr.Rax, GprAt + 8 * (int)r), r, 8);

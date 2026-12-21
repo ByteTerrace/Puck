@@ -67,7 +67,17 @@ numbers whether it came in order and how many low bits its values differ in. The
 run itself counts how often each question of a function's own code was asked and
 held and how each loop turned, every one listed, asked or not.
 
-The law `usual/records` names a record whose world's plan has changed. It holds
+A record is keyed by the code images that shape its calls, the world's and the
+node's, not by the plan, whose budget carries the price model's estimate of the
+tick. A question or loop is counted by its distance from the first source position
+of its function's body, so that an edit above it in the file moves nothing. A record
+is made with the target's processor features, Zen 2's: the recording node is built
+to see SHA and no AVX-512, so it must run on a processor with SHA, and it names
+the machine it ran on. Elsewhere `--record --anywhere` makes a trial, into another
+folder named by PUCK_RECORDS, which the law refuses.
+
+The law `usual/records` names a record whose code has changed, or that was made
+without the target's features. It holds
 each block to the calls: run through the block's copy, they and the block's cases
 must ask each question in shares within 0.2 and cost within a quarter. It runs
 every recorded function again from its record and names each one whose replay
@@ -77,6 +87,10 @@ apart, or a loop's turns a quarter apart. One command refreshes every record:
 ```text
 dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 ```
+
+A block whose comment begins `Gallery model, not recorded` describes calls read
+from old Puck's gallery, which vNext does not have yet, and names the file and line
+it rests on. No record bears on it: it is held by reading, not by a run.
 
 Beside each exported function that a record shows a world calling, `puckc prices`
 adds a line `... by the worlds`: the recorded calls, run through the function as
