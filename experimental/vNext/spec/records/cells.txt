@@ -309,7 +309,7 @@ Zorder.pair 512.00 a tick, 307200 calls (x)
   59 ~ 4363
 by NodeHost, running the native node, 600 ticks
 Boots.entries 0.01 a tick, 3 calls (boot[88])
-Boots.follow 5.01 a tick, 3008 calls (boot[92])
+Boots.follow 5.01 a tick, 3006 calls (boot[92])
   0 × 2812
 Boots.good 0.00 a tick, 1 calls (boot[0], boot[4], boot[8], boot[88], boot[92])
   ask 0: 3 / 3
