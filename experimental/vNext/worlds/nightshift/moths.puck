@@ -1,0 +1,157 @@
+/// Moths fly at thirty steps per second and choose a heading five times per second.
+module Moths
+import Chance
+import Neighborhoods
+import Flocks
+import Greenhouse
+input light: Light
+input shift: Shift
+random flight
+
+/// Number of moths sharing the greenhouse.
+export const count = 256
+const width = Greenhouse.width
+const height = Greenhouse.height
+const kept = 8
+const sight = 1.5
+
+export state {
+  /// Position in metres and stable identity of each moth.
+  swarm: [Neighborhoods.Point; count]
+  /// Flight direction and speed, measured in metres per second.
+  velocity: [fixed64x3; count]
+  /// Number of moths in the warm part of a lamp's pool.
+  safe: u32 in 0..=count = 0
+  /// Number of successful flock updates in the current shift.
+  turns: u32 = 0
+}
+
+fn hatch(i: u32 in 0..count, roll: u32) -> Neighborhoods.Point {
+  let room = i % 6
+  let x: fixed64 = room % 3 * 12 + 1.5 + Chance.below(draw = roll, n = 11)
+  let y: fixed64 = fixed64(room / 3) * 10 + (if (roll & 1) == 0 then 3.5 else 7.5)
+  return Neighborhoods.Point(index = i, position = (x, y, 0))
+}
+
+// In darkness a moth explores. In light it climbs the gradient and circles the brightest tile.
+fn seek(glow: [[u8 in 0..=Light.power; width]; height], p: fixed64x3, roll: u32) -> fixed64x3 {
+  let at = Greenhouse.tile(at = (p.x, p.y))
+  let x = at.x
+  let y = at.y
+  if glow[y][x] == 0 {
+    let dx = Chance.between(draw = roll, low = -10, high = 11)
+    let dy = Chance.between(draw = wrap(roll * 2654435761), low = -10, high = 11)
+    return (dx, dy, 0)
+  }
+  if glow[y][x] == Light.power {
+    let c = Greenhouse.center(of = at)
+    return (c.y - p.y, p.x - c.x, 0)
+  }
+  if x == 0 or x + 1 >= width or y == 0 or y + 1 >= height { return (0, 0, 0) }
+  let dx = i32(glow[y][x + 1]) - i32(glow[y][x - 1])
+  let dy = i32(glow[y + 1][x]) - i32(glow[y - 1][x])
+  return (dx, dy, 0)
+}
+
+fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32) -> bool {
+  let placed = stack([Neighborhoods.Placed; count])
+  let cells = stack([Neighborhoods.Cell; count])
+  let keys = stack([u64; count])
+  let ids = stack([u32; count])
+  let room = stack([u64; count])
+  let slots = stack([u32; count])
+  let used = Neighborhoods.rebuild(
+    points = own.swarm[..],
+    width = sight,
+    placed = placed,
+    cells = cells,
+    keys = keys,
+    ids = ids,
+    room = room,
+    room_ids = slots,
+  ) else { return false }
+  let found = stack([Neighborhoods.Near; kept])
+  let neighbors = stack([Flocks.Neighbor; kept])
+  let next = stack([fixed64x3; count])
+  let weights = Flocks.Weights(
+    radius = 0.7,
+    separation = 1,
+    alignment = 0.25,
+    cohesion = 0.1,
+    goal = 0.45,
+    inertia = 0.4,
+  )
+  for i in 0..count {
+    let p = own.swarm[i].position
+    let work = Neighborhoods.query(
+      origin = p,
+      radius = sight,
+      width = sight,
+      excluded = i,
+      budget = 24,
+      ordinal = u64(own.turns) + u64(i),
+      placed = placed,
+      cells = cells[0..used],
+      found = found,
+    ) else { return false }
+    let n: u32 in 0..=kept = work.written else { return false }
+    for k in 0..n {
+      let j: u32 in 0..count = found[k].index else { return false }
+      neighbors[k] = Flocks.Neighbor(
+        index = j,
+        offset = own.swarm[j].position - p,
+        velocity = own.velocity[j],
+        cohesion = 1,
+        alignment = 1,
+      )
+    }
+    let target = seek(glow = glow, p = p, roll = Chance.hash2(seed = seed, x = i32(i), y = 0))
+    let steering = Flocks.evaluate(
+      own = i,
+      velocity = own.velocity[i],
+      goal = target,
+      plane = (0, 0, 1),
+      neighbors = neighbors[0..n],
+      weights = weights,
+    )
+    next[i] = steering.desired * 1.5
+  }
+  own.velocity = next
+  return true
+}
+
+fn fly(walls: [[bool; width]; height], p: fixed64x3, velocity: fixed64x3) -> fixed64x3 {
+  let to = p + velocity / 30
+  let across = Greenhouse.tile(at = (to.x, p.y))
+  let x = if walls[across.y][across.x] then p.x else to.x
+  let along = Greenhouse.tile(at = (x, to.y))
+  let y = if walls[along.y][along.x] then p.y else to.y
+  return (x, y, 0)
+}
+
+example {
+  let floor = stack(Light.State)
+  let p = fly(walls = floor.walls[..], p = (14.99, 5, 0), velocity = (1, 1, 0))
+  p.x < 15 and p.y > 5
+}
+
+tick {
+  if shift.phase != .working { return }
+  if turns == 0 or shift.age == 0 {
+    turns = 0
+    for i in 0..count {
+      swarm[i] = hatch(i = i, roll = next(flight))
+      velocity[i] = (0, 0, 0)
+    }
+  }
+  if turns == 0 or shift.age % 6 == 0 {
+    if steer(own = &state, glow = light.glow[..], seed = next(flight)) { turns = sat(turns + 1) }
+  }
+  safe = 0
+  for i in 0..count {
+    let p = fly(walls = light.walls[..], p = swarm[i].position, velocity = velocity[i])
+    swarm[i].position = p
+    let at = Greenhouse.tile(at = (p.x, p.y))
+    if light.glow[at.y][at.x] >= Light.power / 2 { safe += 1 }
+  }
+}
