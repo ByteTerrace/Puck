@@ -194,8 +194,6 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
     /// <summary>Each file as it was read last.</summary>
     Dictionary<string, (byte[] Bytes, Source Source)> read = new(StringComparer.Ordinal);
     string root = "";
-    /// <summary>When the last scan began that found every source with its text.</summary>
-    DateTime scanned;
     /// <summary>Scans in a row that found a source emptied, and how many of them wait for its text, 2 ms each, before it is taken as empty.</summary>
     int emptied;
     const int Emptied = 50;
@@ -292,7 +290,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         if (seen != 0) {
             stages.Add("wake", Stopwatch.GetElapsedTime(seen, start));
         }
-        var (saved, before, began) = (DateTime.MinValue, scanned, DateTime.UtcNow);
+        var saved = DateTime.MinValue;
         var changed = new List<string>();
         try {
             stages.Run("read", () => {
@@ -318,7 +316,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
                     changes.TryAdd(seen);
                     return 0;
                 }
-                (emptied, read, scanned) = (0, now, began);
+                (emptied, read) = (0, now);
                 changed.AddRange(sources.Keys.Except(snapshot.Keys));
                 foreach (var (f, text) in snapshot) {
                     if (!sources.TryGetValue(f, out var was) || was.Text != text.Text) {
@@ -368,7 +366,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         }
         var total = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         var elapsed = DateTime.UtcNow - saved;
-        var sinceSave = seen == 0 || saved <= before || elapsed < TimeSpan.Zero ? "" : $", {Ms(elapsed.TotalMilliseconds)} ms since save";
+        var sinceSave = seen == 0 || saved == DateTime.MinValue || elapsed < TimeSpan.Zero ? "" : $", {Ms(elapsed.TotalMilliseconds)} ms since save";
         log($"{names}: output {output}, module changes: {(result.Rebuilt.Count == 0 ? "none" : string.Join(", ", result.Rebuilt))}, {Ms(total)} ms{sinceSave} ({stages})");
         foreach (var w in result.Worlds) {
             log($"  {w.Plan.Kind.ToString().ToLowerInvariant()} {w.World} plan {w.Plan.Hash}{(w.Dropped.Count == 0 ? "" : $" (switch may drop {string.Join(", ", w.Dropped)})")}");
