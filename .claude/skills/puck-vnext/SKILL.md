@@ -146,7 +146,7 @@ All codes, `R011`/`R012`/`R017`/`T002`/`T019`, `X001`–`X010`, and source citat
 | Bounds-checked view copy/clear/equal, `u64x4` loops | `views.puck` |
 | Stable sort over parallel `keys`/`ids` views | `sorts.puck` |
 
-All 30 `experimental/vNext/src/std/` modules and language-pattern index: [references/std-index.md](references/std-index.md).
+All 31 `experimental/vNext/src/std/` modules and language-pattern index: [references/std-index.md](references/std-index.md).
 
 ## Where to read more
 
@@ -155,6 +155,6 @@ All 30 `experimental/vNext/src/std/` modules and language-pattern index: [refere
 | Full C#/Rust/Lean habits table, ranges, formulas, generics, `every`/`usual` | [references/habits.md](references/habits.md) |
 | Full diagnostic-to-fix table ordered by frequency | [references/diagnostics.md](references/diagnostics.md) |
 | Plain→plant→fast loop, `puckc ask --code`, `puckc prices`, Zen 2 vs Zen 4 | [references/loop.md](references/loop.md) |
-| Complete index of all 30 `experimental/vNext/src/std/*.puck` modules | [references/std-index.md](references/std-index.md) |
+| Complete index of all 31 `experimental/vNext/src/std/*.puck` modules | [references/std-index.md](references/std-index.md) |
 | Language, arithmetic, budget, and world tutorial | `experimental/vNext/spec/lang.md`, `experimental/vNext/spec/arithmetic.md`, `experimental/vNext/spec/budget.md`, `experimental/vNext/spec/author.md` |
 | Doc/message wording and hardware comparison table | `experimental/vNext/spec/words.md`, `experimental/vNext/spec/best.txt`, `experimental/vNext/design/code/README.md` |
