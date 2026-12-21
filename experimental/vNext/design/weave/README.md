@@ -51,24 +51,24 @@ million showed. 14 of 14 in Neighborhoods are caught.
 
 ### Scores
 
-Nanoseconds by the price model, at 3b7a2251ea:
+Nanoseconds by the price model at c1e7a4160c: the low end on Zen 2 (the Steam Deck) and the upper end on Zen 4.
 
 | Block | Zen 2 woven | alone | alone/woven | Zen 4 woven | alone | alone/woven |
 |---|---|---|---|---|---|---|
-| `Flocks.add` | 3.1 | 8.3 | 2.64 | 2.3 | 5.4 | 2.36 |
-| `Flocks.mean` | 30.9 | 58.0 | 1.88 | 12.3 | 20.8 | 1.69 |
-| `Flocks.direction` | 76.9 | 103.4 | 1.35 | 39.0 | 47.5 | 1.22 |
-| `Flocks.planar` | 152.0 | 208.9 | 1.37 | 74.6 | 93.5 | 1.25 |
-| `Flocks.coincident` | 227.4 | 310.6 | 1.37 | 112.3 | 142.7 | 1.27 |
-| `Flocks.capped` | 78.6 | 103.7 | 1.32 | 39.2 | 46.0 | 1.18 |
-| `Flocks.blend` | 390.3 | 532.3 | 1.36 | 187.5 | 234.4 | 1.25 |
-| `Flocks.evaluate` crowd, 16 neighbors | 1440.0 | 2020.0 | 1.40 | 726.7 | 951.5 | 1.31 |
-| `Flocks.evaluate` huddle, 16 at one place | 3186.6 | 4281.1 | 1.34 | 1544.0 | 1980.6 | 1.28 |
-| `Neighborhoods.rebuild`, 64 points | 1700.9 | 1717.7 | 1.01 | 685.4 | 690.4 | 1.01 |
-| `Neighborhoods.query`, 32 looked at | 912.9 | 965.7 | 1.06 | 598.1 | 645.8 | 1.08 |
-| `Flocks.agent`: query, gather, evaluate, move | 1531.4 | 1829.1 | 1.19 | 900.0 | 1035.4 | 1.15 |
+| `Flocks.add` | 3.1 | 8.3 | 2.64 | 2.3 | 5.8 | 2.55 |
+| `Flocks.mean` | 30.9 | 58.0 | 1.88 | 12.7 | 18.8 | 1.48 |
+| `Flocks.direction` | 76.9 | 103.4 | 1.35 | 37.5 | 47.7 | 1.27 |
+| `Flocks.planar` | 152.0 | 208.9 | 1.37 | 73.1 | 93.8 | 1.28 |
+| `Flocks.coincident` | 227.4 | 310.6 | 1.37 | 109.8 | 142.5 | 1.30 |
+| `Flocks.capped` | 78.6 | 103.7 | 1.32 | 39.2 | 44.6 | 1.14 |
+| `Flocks.blend` | 390.3 | 532.3 | 1.36 | 185.2 | 237.7 | 1.28 |
+| `Flocks.evaluate` crowd, 16 neighbors | 1440.0 | 2020.0 | 1.40 | 712.3 | 957.1 | 1.34 |
+| `Flocks.evaluate` huddle, 16 at one place | 3186.6 | 4281.1 | 1.34 | 1508.1 | 1998.5 | 1.33 |
+| `Neighborhoods.rebuild`, 64 points | 1700.9 | 1717.7 | 1.01 | 561.9 | 637.9 | 1.14 |
+| `Neighborhoods.query`, 32 looked at | 912.9 | 965.7 | 1.06 | 549.2 | 597.5 | 1.09 |
+| `Flocks.agent`: query, gather, evaluate, move | 1531.4 | 1829.1 | 1.19 | 845.0 | 988.1 | 1.17 |
 
-A 256-agent step is about rebuild over 256 points (6.5 µs on Zen 2) and 256 agents: about 400 µs on Zen 2 and 235 µs
+A 256-agent step is about rebuild over 256 points (6.5 µs on Zen 2) and 256 agents: about 400 µs on Zen 2 and 220 µs
 on Zen 4 by the model. The old engine measured 590 to 770 µs a step on the desktop's Zen 4 (.NET 11, 2.2 to 2.9 µs an
 agent, the machine a quarter loaded). The board's own line for `Flocks.step` charges each unknown inner loop 100 turns
 and means nothing here.
