@@ -40,3 +40,31 @@ On Zen 4 (the Steam Machine, AMD Custom CPU 1772, family 25 model 124), at 49673
 4.78, 7.86, 28.25, 28.18 and 44.49, at 2, 8, 12, 32, 32 and 48 set bits.
 
 The Deck's run says whether a variable mask should keep `pdep` there, and below how many set bits the loop wins.
+
+On the Deck (Zen 2, two runs within 0.1 ns): `Zorder.key2` takes 3.62 ns at the low end and 77.89 at the upper end, 21 times slower.
+`pdep` grows with set bits, about 3 ns plus 1.1 ns a bit, so about 19 cycles at 2 bits and 208 at 48; uops.info's 18 cycles holds only
+for few bits. `pext` grows the same way and depends on the pattern at 32 bits (`00FF…` 37.9, `5555…` 47.2). The loop wins at every
+count: deposit 2.07, 8.02, 12.17, 33.04, 33.08 and 49.45 against `pdep` 5.45, 9.76, 13.61, 38.24, 38.23 and 59.54; the extract loop wins
+up to 32 bits and is level at 48.
+
+## Where this stands
+
+Branch desktop-2060-deposit. Not for landing until the explicit-arms change (every switch over Arith, UnaryOp and Code with an arm for each
+member, CS8509 and CS8524 errors, a law running every member through the interpreter, the range pass and the emitter) is on the tip; then
+merge it and wire `Deposit`, `Code.Deposit` and `Code.Extract` into every arm it demands.
+
+Built: the PIR instruction (`bits.deposit`, `bits.extract`), the builtins `deposit` and `extract`, `Int.Deposit` and `Int.Extract`,
+`Lower/Deposits.cs` (constant masks: carry-less square, runs, or halving steps), `Tier` (Low, Upper) through `Linker.Compile` and
+`Native.Load`, `pdep` and `pext` in the emitter, Zen 2 prices from uops.info, Values keeping the value number through a lossless wrap (so
+`Bits.spread2` as a deposit keeps its bytes), and the laws x86/deposits, four x86/forms, x86/model and x86/declared rows.
+
+Open, in order:
+
+1. **The low tier never uses `pdep` or `pext`.** At the low end a variable mask lowers to the branch-free loop of `probe.puck`, as a constant
+   mask lowers to the cheapest form; `pdep` and `pext` belong to the upper tier alone. Today `Tier.Low` still keeps them for a variable mask.
+2. **Zen2.Of prices `pdep` and `pext` by set bits** where the mask is known, about 3 ns and 1.1 ns a bit, not a flat 18 cycles.
+3. **The binding, sealed once in the stub**, is not built. The node resolves a priority-ordered list (first available and profitable) to an
+   active mask, the stub seals it at `host.map` and `fill_slots`, and the node logs it. Roots (`Zorder.key2` first) are named by hand and
+   compiled once a tier. Until the Surface's judge proves `deposit` and `extract`, simulation binds the low tier alone.
+4. Then the queue in design/code/README.md on desktop-2060-code: bitboards (magic on Zen 2, PEXT on Zen 4), ternlog with bit-sliced Life,
+   the Zen 4 price model, records per feature class.
