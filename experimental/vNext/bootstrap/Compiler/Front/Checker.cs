@@ -1438,6 +1438,9 @@ public sealed partial class Checker {
             }, Stand(s.Span, "fixed64"));
             return Ty.Unknown;
         }
+        if (MisspelledNumber(name, n.Span)) {
+            return Ty.Unknown;
+        }
         var near = Nearest.To(s.Nodes is [var of] && name is ['v', 'e', 'c', >= '2' and <= '4' and var lanes] ? $"{of.Text}x{lanes}" : name, Plains.Keys.Concat(types.Keys).Concat(module.Declarations.Keys).Where(k => k != "Host"));
         Error("N001", n.Span, new($"Unknown type `{name}`") {
             Name = name,
@@ -1445,6 +1448,14 @@ public sealed partial class Checker {
                 ? $"Write the vector type as `{near}`." : "Check the type name and qualify imported types with their module.",
         }, near is null ? Stand(s.Span, "fixed64") : Stand(s.Span, near));
         return Ty.Unknown;
+    }
+
+    bool MisspelledNumber(string name, Span span) {
+        if (!name.EndsWith("x1", StringComparison.Ordinal) || Plains.GetValueOrDefault(name[..^2])?.Pir is not { IsNumeric: true, IsVector: false } number) return false;
+        Error("N001", span, new($"Unknown type `{name}`") {
+            Name = name, Help = $"Write `{number}` for one lane.",
+        }, Replace(span, number.ToString()));
+        return true;
     }
 
     /// <summary>Evaluates a compile-time integer expression that must be at least 1 and fit in <c>u32</c>.</summary>

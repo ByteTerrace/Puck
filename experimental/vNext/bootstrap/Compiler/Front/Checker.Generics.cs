@@ -6,8 +6,9 @@ namespace Puck.Compiler;
 /// <summary>One version of a generic function: the type that its type parameter stands for, and its number of lanes, or 0 without a lane parameter.</summary>
 /// <remarks>Without a type parameter the kind only tells a floating-point overload (<c>float32</c>) from the rest (<c>fixed64</c>).</remarks>
 public readonly record struct Choice(Kind Kind, int Lanes = 0) {
-    /// <summary>Name in symbols and lists, for example <c>fixed64</c> or <c>fixed64x3</c>.</summary>
+    /// <summary>Gets the version key used in symbols and price records.</summary>
     public string Name => Lanes == 0 ? Kind.Name : $"{Kind.Name}x{Lanes}";
+    internal string TypeName => new PType(Kind, Math.Max(1, Lanes)).ToString();
 }
 
 /// <summary>What the parameters of a generic function stand for in one version. A name is empty where the function has no such parameter.</summary>
@@ -198,7 +199,7 @@ public sealed partial class Checker {
     /// <summary>Returns the lane count of <paramref name="type"/>, <c>{type}x2..4</c> or <c>{type}x{span}</c>, or 0 otherwise.</summary>
     static int LanesOf(string name, string type, string span, int lanes) => type.Length == 0 || !name.StartsWith(type, StringComparison.Ordinal) ? 0 : name.Length == type.Length ? 1
         : name[type.Length] != 'x' ? 0 : name[(type.Length + 1)..] is var tail && span.Length > 0 && tail == span ? lanes : tail is ['2' or '3' or '4'] ? tail[0] - '0' : 0;
-    static Ty.Plain Lanes(Kind k, int lanes) => new(lanes == 1 ? PType.Of(k) : PType.Vec(k, lanes));
+    static Ty.Plain Lanes(Kind k, int lanes) => new(new PType(k, lanes));
 
     /// <summary>Resolves the active type parameter, a vector of it, or a vector with the active number of lanes to its concrete type, or null if unrelated.</summary>
     Ty? ChosenBy(string name) {
@@ -247,7 +248,7 @@ public sealed partial class Checker {
     string? ConversionOf(Syntax call) {
         var callee = call.Nodes[0];
         if (callee.Kind == SyntaxKind.Name) {
-            return Conversions.Contains(callee.Text) ? callee.Text : chosen is { Name.Length: > 0 } c && c.Name == callee.Text ? c.Kind.Name : null;
+            return Conversions.Contains(callee.Text) ? callee.Text : ChosenBy(callee.Text) is Ty.Plain { Type: { IsVector: false } number } ? number.Kind.Name : null;
         }
         return callee.Kind == SyntaxKind.Invoke && BesideIn(callee) is Ty.Plain { Type: { IsVector: false } t } ? t.Kind.Name : null;
     }
@@ -312,7 +313,7 @@ public sealed partial class Checker {
         var twins = g.Heads.GroupBy(h => g.Heads.First(o => Takes(o.Value.Result, h.Value.Result) && o.Value.Parameters.Zip(h.Value.Parameters).All(p => Takes(p.First, p.Second))).Key, h => h.Key).ToList();
         if (g.Problems.Count == 0 && twins.FirstOrDefault(t => t.Count() > 1) is { } same) {
             var at = g.Forms[0].Clause;
-            g.Problems = [new Diagnostic("T040", source, at, new($"`{g.Name}` has indistinguishable signatures for {string.Join(" and ", same.Select(k => $"`{k.Name}`"))}") {
+            g.Problems = [new Diagnostic("T040", source, at, new($"`{g.Name}` has indistinguishable signatures for {string.Join(" and ", same.Select(k => $"`{k.TypeName}`"))}") {
                 Note = "Calls cannot distinguish between these type arguments.",
                 Help = "Differentiate the signatures or remove one of the choices.",
             }, [g.Forms[0].Group is { } types && g.Span.Length == 0 ? Stand(new Span(types.Nodes[0].Span.Start, types.Nodes[^1].Span.End), Grouped([.. twins.Select(t => t.Key.Kind)])) : Stand(at, "")])];
@@ -383,7 +384,7 @@ public sealed partial class Checker {
         var whole = some.Count == all.Count;
         return form.Type.Length > 0 && (form.Span.Length == 0 || some.Count == all.Count(k => kinds.Contains(k.Kind))) ? (form.Type, [.. kinds.Select(k => k.Name)], whole)
             : form.Type.Length == 0 || some.Count == all.Count(k => lanes.Contains(k.Lanes)) ? (form.Span, [.. lanes.Select(n => $"{n}")], whole)
-            : ($"{form.Type}x{form.Span}", [.. some.Select(k => k.Lanes == 1 ? k.Kind.Name : k.Name)], whole);
+            : ($"{form.Type}x{form.Span}", [.. some.Select(k => k.TypeName)], whole);
     }
 
     /// <summary>Replaces standalone occurrences of <paramref name="word"/> (retaining any vector suffix) with <paramref name="with"/>.</summary>

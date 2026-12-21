@@ -58,8 +58,7 @@ public sealed partial class Checker {
         : name is "tick" or "begin" ? Called.Block : Called.Unknown;
 
     /// <summary>A vector type named as a conversion: <c>fixed64x3</c>, or <c>u32xN</c> and <c>TxN</c> in a version.</summary>
-    Ty.Plain? Filling(string name) => chosen is { Span.Length: > 0 } c && name.EndsWith("x" + c.Span, StringComparison.Ordinal) && ChosenBy(name) is Ty.Plain { Limits: null } lanes ? lanes
-        : Plains.GetValueOrDefault(name) is Ty.Plain { Limits: null, Type: { IsVector: true, IsNumeric: true } } plain ? plain : null;
+    Ty.Plain? Filling(string name) => (Plains.GetValueOrDefault(name) ?? ChosenBy(name)) is Ty.Plain { Limits: null, Type: { IsVector: true, IsNumeric: true } } vector ? vector : null;
 
     /// <summary>A single number given to each lane of a vector, as <c>fixed64x3(r)</c> asks. It is computed once.</summary>
     Expr EachLane(Syntax s, string name, Ty.Plain type) {
@@ -82,9 +81,6 @@ public sealed partial class Checker {
             return one;
         }
         var lanes = type.Type.Lanes;
-        if (lanes == 1) {
-            return one;  // `u32xN` in the version of one lane
-        }
         if (one is Literal l) {
             return new Literal(type, new Seq<UInt128>(Enumerable.Repeat(l.Lanes[0], lanes).ToArray())) { Range = l.Range };
         }
@@ -159,6 +155,7 @@ public sealed partial class Checker {
                 Note = $"`{name}` is {(other.What is null ? "a value" : other.What)}.",
             }, Stand(s.Span, name));
         }
+        if (MisspelledNumber(name, callee.Span)) return UnknownValue;
         var near = Nearest.To(name, Callable);
         return Bad("N001", callee.Span, new($"Cannot find function `{name}`") {
             Name = name,
