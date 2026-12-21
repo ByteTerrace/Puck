@@ -4,7 +4,7 @@
 /// launcher itself exits with `2` so the selector restarts into a staged launcher. This module is raw because it enters
 /// mapped code and builds raw ABI structures.
 ///
-///     puck run <store> [<server>] [--record] [--follow] [--ticks <n>]
+///     puck run <store> [<server>] [--record] [--follow] [--ticks <n>] [--end low]
 ///       [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 ///
 /// Launches installed worlds using the record's server unless overridden. --play replays a family from a recording with
@@ -18,6 +18,7 @@ raw module Stub takes Boots, Bytes, Cas, Cpu, Gates, Heads, Host, Http, Identiti
 import Os
 import Bytes
 import Cas
+import Cpu
 import Http
 import Plan
 import Map
@@ -71,7 +72,7 @@ fn ended(code: u32, trial: bool) -> u32 {
 fn usage() -> u32 {
   Terminal.say(
     text = """
-    puck run <store> [<server>] [--record] [--follow] [--ticks <n>]
+    puck run <store> [<server>] [--record] [--follow] [--ticks <n>] [--end low]
       [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 
     """,
@@ -127,6 +128,11 @@ fn read_asked(start: ptr, to: &Asked) -> bool {
     i = wrap(i + 1)
     if Views.equal(a = word, b = "--selected") {
       if not Views.blank(of = to.selected) or not read_name(text = value, to = to.selected) { return false }
+      continue
+    }
+    if Views.equal(a = word, b = "--end") {
+      if not Views.equal(a = value, b = "low") { return false }
+      Cpu.hold_low()
       continue
     }
     if Views.equal(a = word, b = "--ticks") {

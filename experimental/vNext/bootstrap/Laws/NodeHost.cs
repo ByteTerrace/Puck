@@ -51,14 +51,19 @@ public sealed unsafe class StubCode : IDisposable {
         return [c.Modules["Host"].Pir!, .. c.Modules.Values.Where(m => m.Name != "Host" && m.Name != "Stub" && m.Pir is not null).Select(m => m.Pir!)];
     }
 
-    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Saves.set_boot", "Pool.init", "Os.release"]);
+    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Saves.set_boot", "Pool.init", "Os.release", "Cpu.isa", "Cpu.hold_low"]);
     readonly Native code;
     readonly nint directory;
     // Read-only HostTable constructed by the stub for the store directory.
     public nint Table { get; }
 
-    public StubCode(string store, ulong codePool, nint watcher) {
+    /// <summary>The instruction set whose images this stub maps (spec/abi.md §1).</summary>
+    public uint Isa => (uint)Call("Cpu.isa");
+
+    /// <param name="low">Whether to map the images for ISA 1 on any processor, as the launcher does with `--end low`.</param>
+    public StubCode(string store, ulong codePool, nint watcher, bool low = false) {
         code = (watcher == 0 ? Plain : Watched).Value();
+        if (low) Call("Cpu.hold_low");
         if (watcher != 0) *(nint*)code.Cell("Os.watcher") = watcher;
         directory = Marshal.StringToHGlobalAnsi(store.Replace('\\', '/'));
         Table = (nint)Call("table", directory);
@@ -146,12 +151,13 @@ public sealed unsafe class NodeHost : IDisposable {
     }
 
     /// <param name="store">Existing store to reuse across runs (not disposed); creates a temporary store if null.</param>
+    /// <param name="low">Whether to run the images for ISA 1 on any processor.</param>
     /// <param name="disk">Optional watcher for disk steps and stdout. Receives the operation, path or output, and rename target.</param>
-    public NodeHost(WorldProduct product, IEnumerable<KeyValuePair<Digest, byte[]>> products, StoreDirectory? store = null, Func<string, string, string, uint>? disk = null) {
+    public NodeHost(WorldProduct product, IEnumerable<KeyValuePair<Digest, byte[]>> products, StoreDirectory? store = null, Func<string, string, string, uint>? disk = null, bool low = false) {
         (Store, lent, this.disk) = (store ?? new(), store is not null, disk);
         plan = product.Plan;
         Store.Put(products);
-        stub = new StubCode(Store.Path, plan.Budget.Pools.Single(p => p.Name == "code").Bytes, disk is null ? 0 : Doors.Value.Body("step"));
+        stub = new StubCode(Store.Path, plan.Budget.Pools.Single(p => p.Name == "code").Bytes, disk is null ? 0 : Doors.Value.Body("step"), low);
         var name = Store.Put(plan.Encode()).Bytes.ToArray();
         fixed (byte* n = name) {
             ulong handle = 0;
@@ -237,6 +243,8 @@ public sealed unsafe class NodeHost : IDisposable {
     }
 
     public nint Table => table;
+    /// <summary>The instruction set whose images this node and its worlds run.</summary>
+    public uint Isa => stub.Isa;
 
     Thread? main;
     uint result;
@@ -265,7 +273,7 @@ public sealed unsafe class NodeHost : IDisposable {
         // The entry image reserves 64 bytes per import, rounding the total up to a page (spec/abi.md §7).
         var code = plan.Code[(int)plan.Blocks[(int)plan.EntryBlock].Code];
         var slots = code.Slots;
-        var image = Pkm.Decode(Store.Get(code.Image));
+        var image = Pkm.Decode(Store.Get(code.For(stub.Isa)));
         var data = Enumerable.Range(0, slots.Count).First(i => slots[i] == CodeSlot.DataCell);
         var cells = *(byte**)(Export(plan.RunOrdinal) - (nint)image.Exports[(int)plan.RunOrdinal].Offset + (nint)image.BindingRva + 8 * data) - 64 * data;
         for (var i = 0; i < Measure.Round(slots.Count, 64); i++) {

@@ -137,7 +137,7 @@ export fn map_code(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Map.Ref
   let code = stack(Plan.Code)
   let bytes = stack(Texts.Cursor)
   for i in 0..plan.codes bound 4096 {
-    if not Plan.next_code(r = &codes, code = &code) { return refused }
+    if not Plan.next_code(r = &codes, isa = Cpu.isa(), code = &code) { return refused }
     let name = code.image[0..32] else { return refused }
     if open(root = root, name = name, to = &bytes) != .got { return refused }
     Cas.drop(view = address(bytes.rest))
@@ -443,8 +443,8 @@ fn spawn(product: ptr, arguments: ptr, length: u64) -> u32 { return 0 }
 // install: unimplemented; always returns 1 (failure).
 fn install(manifest: ptr, sequence: u64) -> u32 { return 1 }
 
-// cpu: returns detected CPU feature flags beyond the x86-64-v3 baseline.
-fn cpu() -> u64 { return u64(Cpu.features()) }
+// cpu: returns detected CPU feature flags beyond the x86-64-v3 baseline, and from bit 32 the ISA whose images are mapped.
+fn cpu() -> u64 { return u64(Cpu.features()) | (u64(Cpu.isa()) << 32) }
 
 // ready: notifies the launcher that startup and the first tick succeeded (`spec/release.md` §4).
 fn ready() { Saves.ready() }

@@ -103,7 +103,7 @@ fn mont(a: [u64; 6], b: [u64; 6], out: &[u64; 6], m: [u64; 6], inverse: u64) {
     var carry: u64 = 0
     for j in 0..6 {
       let part = mul_wide(a[j], b[i]) + t[j] + carry
-      t[j] = wrap(u64(part))
+      t[j] = wrap(part)
       carry = part >> 64
     }
     let top = add_carry(a = t[6], b = carry, carry = false)
@@ -114,7 +114,7 @@ fn mont(a: [u64; 6], b: [u64; 6], out: &[u64; 6], m: [u64; 6], inverse: u64) {
     carry = first >> 64
     for j in 1..6 {
       let part = mul_wide(q, m[j]) + t[j] + carry
-      t[j - 1] = wrap(u64(part))
+      t[j - 1] = wrap(part)
       carry = part >> 64
     }
     let last = add_carry(a = t[6], b = carry, carry = false)

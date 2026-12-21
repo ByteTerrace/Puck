@@ -483,7 +483,7 @@ fn event_number(name: [u8]) -> u32? {
     let c = name[i] else { return none }
     if c == '\0' and i > 5 { return n }
     if c < '0' or c > '9' { return none }
-    n = wrap(n * 10 + u32(c - '0'))
+    n = wrap(n * 10 + (c - '0'))
   }
   return none
 }
@@ -850,7 +850,7 @@ fn connector(w: &Block, card: u32, called: [u8]) -> u32 {
   let said = stack([u8; 16])
   let got = libc_read(at = w.fn_read, fd = fd, buf = address(said), count = 15)
   libc_close(at = w.fn_close, fd = fd)
-  return wrap(u32(decimal(text = said)))
+  return wrap(decimal(text = said))
 }
 
 // Returns a slice over the NUL-terminated string at `p`, capped at 31 bytes.

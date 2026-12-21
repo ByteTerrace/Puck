@@ -50,7 +50,7 @@ const most_slots: u32 = 1048576
 // Bytes of a pool before its slots: a bit for each slot, in whole words, then a generation for each.
 fn heads(slots: u32 in 0..=most_slots) -> u32 { return slots / 64 * 8 + (if slots % 64 != 0 then 8 else 0) + slots * 4 }
 fn width(kind: u32) -> u32 { return if kind < 26 then widths[kind] else 0 }
-fn rounded(n: u64, align: u32) -> u64 { return wrap((n + align - 1) / max(align, 1) * align) }
+fn rounded(n: u64, align: u32) -> u64 { return wrap(wrap(n + align - 1) / max(align, 1) * align) }
 
 /// Parses layout descriptor `text` into `v` using `types` (at least `length(text) / 4` elements).
 export fn open(v: &Layout, types: &[Type], text: [u8]) -> Refusals.Why {
@@ -147,7 +147,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
   one.bounds = 0
   if bounded {
     if (kind < 2 or kind > 11) and kind != 22 and kind != 23 and kind != 25 { return .type_kind }
-    one.bounds = wrap(u32(length(v.text) - length(r.rest)))
+    one.bounds = wrap(length(v.text) - length(r.rest))
     let n = width(kind = kind)
     let low = Reader.take(r = &r, count = n)
     let high = Reader.take(r = &r, count = n)
@@ -229,7 +229,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
       let end = one.room + most
       if end > 0x7fffffff { return .type_size }
       one.align = max(align, if end > 4 then 8 else if end > 2 then 4 else 2)
-      one.bytes = wrap(u32(rounded(n = end, align = one.align)))
+      one.bytes = wrap(rounded(n = end, align = one.align))
     }
     return if one.depth > deepest then .nested else .none
   }
@@ -259,7 +259,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
   if kind == 13 or kind == 14 { return .type_kind }
   if one.kind != .record { return .type_index }
   one.count = Reader.entries(r = &r)
-  one.of = wrap(u32(length(v.text) - length(r.rest)))
+  one.of = wrap(length(v.text) - length(r.rest))
   var end: u64 = 0
   var align: u32 = 1
   for k in 0..one.count bound 4294967295 {
@@ -274,7 +274,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     one.depth = max(one.depth, of.depth)
   }
   pass_names(r = &r)
-  one.bytes = wrap(u32(rounded(n = end, align = align)))
+  one.bytes = wrap(rounded(n = end, align = align))
   one.align = align
   one.depth = wrap(one.depth + 1)
   return if one.depth > deepest then .nested else .none

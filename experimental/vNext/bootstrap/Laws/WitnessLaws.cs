@@ -91,6 +91,7 @@ static class WitnessLaws {
             Ty.Enum { Holds: true } e => Words(e),
             Ty.Enum { Set: false } e => [[e.Values[rng.Next(e.Values.Count)].Number]],
             Ty.Enum e => [[Number(Compiler.Range.Of(e.Whole), 1)]],
+            Ty.Record { Facts.Count: > 0 } r => Satisfied(r),
             Ty.Record r => r.Members.SelectMany(m => Leaves(m.Type)),
             Ty.Maybe { Of: Ty.View } m => rng.Next(4) == 0 ? [[0], [ulong.MaxValue]] : Leaves(m.Of),
             Ty.Maybe m => [.. Leaves(m.Of), [rng.Next(2)]],
@@ -100,11 +101,23 @@ static class WitnessLaws {
             _ => throw new RangeWitness.Uncovered($"an argument of type `{t}`"),
         };
 
+        /// <summary>Members that satisfy what their struct says of them.</summary>
+        BigInteger[][] Satisfied(Ty.Record r) {
+            for (var tries = 0; tries < 200; tries++) {
+                BigInteger[][] made = [.. r.Members.SelectMany(m => new Drawer(rng, written, witness) { Stance = tries == 0 ? Stance : rng.Next(4) + 2 }.Leaves(m.Type))];
+                if (RangeWitness.Broken(r, made) is null) return made;
+            }
+            throw new RangeWitness.Stopped("no members satisfy the facts of their struct");
+        }
+
         /// <summary>The address of <paramref name="count"/> drawn values one after the other.</summary>
         BigInteger Memory(Ty t, int count) {
             var stride = new Ty.View(t, false).Stride;
             var bytes = new byte[Math.Max(1, stride * count)];
-            for (var i = 0; i < count; i++) Fill(bytes.AsSpan(i * stride), t);
+            for (var i = 0; i < count; i++) {
+                if (t is Ty.Record { Facts.Count: > 0 }) witness.Lay(bytes, i * stride, t, [.. Leaves(t)]);
+                else Fill(bytes.AsSpan(i * stride), t);
+            }
             return witness.Place(bytes);
         }
 
@@ -152,6 +165,11 @@ static class WitnessLaws {
             try {
                 var drawer = new Drawer(rng, written, witness) { Stance = run < 2 ? run : rng.Next(4) + 2 };
                 BigInteger[][][] all = [.. takes.Select(p => drawer.Leaves(p.Type).ToArray())];
+                // Only arguments that satisfy the function's facts can be handed to it.
+                for (var tries = 0; tries < 200 && !f.Facts.All(x => x.OfResult || x.Names.Aggregate(x.Plus, (sum, name) => sum + name.Times * all[name.Of][name.Leaf][0]) <= 0); tries++) {
+                    if (tries == 199) throw new RangeWitness.Stopped("no arguments satisfy its facts");
+                    all = [.. takes.Select(p => new Drawer(rng, written, witness) { Stance = rng.Next(4) + 2 }.Leaves(p.Type).ToArray())];
+                }
                 args.AddRange(all.SelectMany(a => a));
                 if (made) all = [.. all, [[witness.Place(new byte[ExampleReport.Size])]]];
                 witness.Call(module, f, all);
@@ -202,6 +220,9 @@ static class WitnessLaws {
         ("indices", Indices, 60),
         ("places", Places, 40),
         ("variants", Variants, 40),
+        ("facts", Facts, 40),
+        ("relations", Relations, 40),
+        ("members", Members, 40),
     ];
 
     static Tally Standard(int seed, int runs, int most) {
@@ -292,7 +313,7 @@ static class WitnessLaws {
             var (low, high) = (rng.Next(3), rng.Next(3, 5));
             string Place() => Any("s.a", "s.b", "s.row[i]", "s.row[j]", "s.row[k]", "s.row[i + 1]", $"s.row[{rng.Next(6)}]", "s.pairs[i].p", "s.pairs[j].q", $"s.pairs[{rng.Next(6)}].{Any("p", "q")}", "s.grid[i][j]", "s.grid[j][k]", $"s.grid[{rng.Next(6)}][i]");
             string[] asked = [Place(), Place(), Any("s.row[i]", "s.row[2]", "s.row[3]")];
-            string Write() => rng.Next(6) == 0 ? "k = j " : $"{Any(Place(), Any(asked), "s.row[j]")} = {Any("x", "y", "0", "x - 1")} ";
+            string Write() => rng.Next(6) == 0 ? "k = j " : rng.Next(4) == 0 && Any(asked) is var self ? $"{self} = clamp({self} {Any("+", "-")} {Any(Any(asked), Place(), self)}) " : $"{Any(Place(), Any(asked), "s.row[j]")} = {Any("x", "y", "0", "x - 1")} ";
             // Half of the questions are put to a copy, of which some are made before the place is written.
             string Asked() => $"{Any(Any(asked), "copy")} {Any("<", "<=", ">", ">=", "==", "!=")} {rng.Next(-9, 10)}";
             var reads = 0;
@@ -328,6 +349,77 @@ static class WitnessLaws {
         return [$"module Variants {string.Join(' ', enums)}", .. Enumerable.Range(0, 40).Select(Function)];
     }
 
+    /// <summary>
+    /// Functions that say facts of their parameters and their result, and callers that ask first, take an `else`, or are sure: what the callee, and the caller
+    /// after the call, believe of differences and sums has to hold at the last arguments that the facts allow.
+    /// </summary>
+    static string[] Facts(Random rng) {
+        T Any<T>(params T[] of) => of[rng.Next(of.Length)];
+        string Function(int n) {
+            string Limits() => rng.Next(-9, 9) is var low ? $"i64 in {low}..={low + rng.Next(1, 20)}" : "";
+            string[] types = [Limits(), Limits(), Limits()];
+            string Sum(string a, string b, string c) => Any(a, a, $"{a} + {rng.Next(1, 4)}", $"{a} + {b}", $"{a} - {c}", $"2 * {a}");
+            string Said(string a, string b, string c) => $"{Sum(a, b, c)} {Any("<", "<=", ">", ">=", "==")} {Any(b, b, $"{b} - {rng.Next(1, 4)}", c, $"{rng.Next(-9, 30)}")}";
+            string[] facts = [.. Enumerable.Range(0, rng.Next(1, 3)).Select(_ => Said(Any("x", "y"), Any("y", "z"), "z"))];
+            string Reads(string mark, string a, string b, string c) => $"let {mark}1 = {a} - {b} let {mark}2 = {b} - {c} let {mark}3 = {a} + {b} - {c} let {mark}4 = {a} - 2 * {c} let {mark}5 = {c} - {a} ";
+            var (gives, promise) = Any(("x", ""), ("y - x", " and result == y - x"), ("y - x", " and result + x <= y"), ("min(x, y)", " and result <= y"), ("min(x, y)", " and result <= x"), ("x + y", " and result - x == y"), ("max(y, z) - 1", ""),
+                ("max(y, z) - 1", " and result < z + 20"), ("x - 1", " and result < x"), (Any("x", "y", "z"), $" and result {Any("<", "<=", ">=", "==")} {Any("x", "y", "x + y", "z + 1")}"));
+            var call = $"g{n}(x = {Any("a", "a", "b", "a + 1")}, y = {Any("b", "b", "a", "b - 1")}, z = c)";
+            var asks = string.Join(" and ", facts.Select(f => f.Replace("x", "a", StringComparison.Ordinal).Replace("y", "b", StringComparison.Ordinal).Replace("z", "c", StringComparison.Ordinal)));
+            return $"fn g{n}(x: {types[0]}, y: {types[1]}, z: {types[2]}) -> i64 where {string.Join(" and ", facts)}{promise} {{ {Reads("r", "x", "y", "z")}return {gives} }} "
+                + $"fn c{n}(a: {types[0]}, b: {types[1]}, c: {types[2]}) {{ if {asks} {{ let k = g{n}(x = a, y = b, z = c) {Reads("s", "k", "a", "b")}}} "
+                + (rng.Next(2) == 0 ? $"let o = {call} else {{ return }} {Reads("t", "o", "b", "c")}{Reads("u", "a", "b", "c")}" : "") + "}";
+        }
+        return ["module Facts", .. Enumerable.Range(0, 40).Select(Function)];
+    }
+
+    /// <summary>
+    /// Loops that move names against each other: what holds between two of them before the loop and after one turn is believed in each turn and behind the
+    /// loop. Some turns break it only at the last value, some only where the loop is left or a turn is cut short.
+    /// </summary>
+    static string[] Relations(Random rng) {
+        T Any<T>(params T[] of) => of[rng.Next(of.Length)];
+        string Function(int n) {
+            string Limits() => rng.Next(-9, 9) is var low ? $"i64 in {low}..={low + rng.Next(1, 20)}" : "";
+            string Name() => Any("v", "w", "v", "w", "u");
+            string Beside() => Any("a", "b", $"{rng.Next(-9, 12)}", Name());
+            string Step() => Any($"{Name()} {Any("+=", "-=")} {rng.Next(1, 3)} ", $"{Name()} = {Name()} {Any("", "", "+ 1 ", "- 1 ")}", $"{Name()} = {Any("min", "max")}({Name()}, {Beside()}) ", $"{Name()} = {Beside()} ", Own("v"), Own("w"));
+            // A name that is written from itself and others: in its value it means what it was.
+            string Own(string x) => $"{x} = {Any($"{x} + {Beside()}", $"{x} - {Beside()}", $"{Beside()} - {x}", $"sat({x} + {rng.Next(1, 3)})", $"sat({x} - {rng.Next(1, 3)})", $"{x} + {rng.Next(1, 3)} * {Name()}", $"{x} / {rng.Next(1, 4)}", $"{x} + (u - {x}) / 2", $"max({x}, {Beside()}) + 1")} ";
+            string Asked() => $"{Name()} {Any("<", "<=", ">", ">=", "==")} {Beside()}{Any("", "", " - 1", " + 1")}";
+            string Turn() => string.Concat(Enumerable.Range(0, rng.Next(2, 5)).Select(_ => rng.Next(4) switch {
+                0 => Step(), 1 => $"if {Asked()} {{ {Step()}}} ", 2 => $"if {Asked()} {{ {Step()}}} else {{ {Step()}}} ", _ => $"if {Asked()} {{ {Any("", Step())}{Any("break", "break", "continue")} }} ",
+            }));
+            string Reads(string mark) => $"let {mark}1 = v - w let {mark}2 = w - u let {mark}3 = v - a let {mark}4 = b - w let {mark}5 = v + w - u ";
+            var middle = rng.Next(4) == 0 ? $"while v < w bound {rng.Next(5, 40)} else {{ return }} {{ let m = {Any("v + (w - v) / 2", "v + (w - v) / 3", "v + ((w - v) >> 1)")} let p = w - m let q = m - v {Any("if m < u", "if m < b")} {{ v = m{Any(" + 1", " + 1", "")} }} else {{ w = m{Any("", "", " - 1")} }} }} " : null;
+            var loop = middle ?? (rng.Next(3) == 0 ? $"while {Asked()} bound {rng.Next(3, 30)} else {{ return }} {{ {Reads("r")}{Turn()}}} " : $"for i in 0..{Any("5", "n")} {{ {Reads("r")}{Turn()}}} ");
+            return $"fn c{n}(a: {Limits()}, b: {Limits()}, n: u32 in 0..=9) {{ var v = {Any("a", "b", $"{rng.Next(-5, 6)}")} var w = {Any("b", "a", "v", "v + 1", "max(a, b)")} var u = {Any("a", "b", "v", "w")} "
+                + $"{Any("", $"if {Asked()} {{ return }} ")}{Any("", Own("v") + "let k = a + 1 let l = b + 1 ")}{loop}{Reads("s")}}}";
+        }
+        return ["module Relations", .. Enumerable.Range(0, 40).Select(Function)];
+    }
+
+    /// <summary>
+    /// Structs that say facts of their members: made, handed over by value and by reference, written a member at a time, and read again after other writes.
+    /// What the checker believes of two members beside each other has to hold in every struct that a caller could hand over.
+    /// </summary>
+    static string[] Members(Random rng) {
+        T Any<T>(params T[] of) => of[rng.Next(of.Length)];
+        string Function(int n) {
+            string Fact(string a, string b) => $"{a}{Any("", "", $" + {rng.Next(1, 4)}", " + top")} {Any("<", "<=", "<=", ">=")} {b}{Any("", "", $" + {rng.Next(9)}")}";
+            var says = Any("low <= high", Fact("low", "high"), $"{Fact("low", "high")} and {Fact("high", "top")}", "low <= high and high <= top", "low + top == high", "used <= length(room)");
+            var made = $"struct S{n} {{ low: i64 in -20..=20 high: i64 in -20..=20 top: i64 in -20..=20 used: u64 in 0..=9 room: [u8] }} where {says}";
+            string Of(string s) => $"{s}.{Any("low", "high", "low", "high", "top")}";
+            string Reads(string mark, string s) => $"let {mark}1 = {s}.high - {s}.low let {mark}2 = {s}.low - {s}.high let {mark}3 = {s}.top - {s}.high let {mark}4 = {s}.low + {s}.top - {s}.high let {mark}5 = length({s}.room) let {mark}6 = i64({mark}5) - i64({s}.used) ";
+            string Value(string s) => Any(Of(s), "x", $"clamp({Of(s)} + {rng.Next(-2, 3)})", $"min({Of(s)}, {Of(s)})", $"max({Of(s)}, x)", $"{rng.Next(-20, 21)}");
+            string Write(string s) => rng.Next(5) == 0 ? $"{s}.used = {Any("0", $"min({s}.used + 1, 9)", $"{s}.used / 2")} " : $"{Of(s)} = {Value(s)} ";
+            string Some(string s) => rng.Next(3) == 0 ? $"if {Of(s)} {Any("<", "<=", "==")} {Value(s)} {{ {Write(s)}}} " : Write(s);
+            return $"{made} fn m{n}(s: &S{n}, t: &S{n}, v: S{n}, x: i64 in -20..=20) {{ {Reads("a", "s")}{Some("s")}{Reads("b", "s")}{Any(Some("t"), "t.top = x ", "")}{Reads("c", "s")}{Reads("d", "v")}{Reads("e", "t")}}} "
+                + $"fn n{n}(v: S{n}, x: i64 in -20..=20) {{ var w = v {Some("w")}{Reads("a", "w")}let u = S{n}(low = {Value("w")}, high = {Value("v")}, top = {Value("v")}, used = v.used, room = v.room) else {{ return }} {Reads("b", "u")}}}";
+        }
+        return ["module Members", .. Enumerable.Range(0, 40).Select(Function)];
+    }
+
     static Tally Round(int kind, int seed, int round) =>
         Asked(Drawn[kind].Lines(new Random((seed * 1009 + round) * Drawn.Length + kind)), Drawn[kind].Runs, seed + round, $"seed {seed}, {Drawn[kind].Name} {round}");
 
@@ -338,6 +430,7 @@ static class WitnessLaws {
         const int seed = 1, rounds = 6;
         foreach (var (plant, name) in new[] {
             (Plants.InSteps, "wide integers"), (Plants.GuardShort, "guards and loops"), (Plants.RoundedDown, "formulas"), (Plants.CoefficientShort, "ranged formulas"), (Plants.TurnShort, "counting loops"), (Plants.WriteShort, "places"), (Plants.HoleNamed, "variants"),
+            (Plants.FactShort, "facts"), (Plants.RelationShort, "relations"), (Plants.BreakUnseen, "relations"), (Plants.SelfUnseen, "relations"), (Plants.MemberShort, "members"),
         }) {
             Plants.Now = plant;
             try {
@@ -352,7 +445,7 @@ static class WitnessLaws {
                 Plants.Now = null;
             }
         }
-        Console.WriteLine("front/ranges-plants: seven claims that say too much are each shown by a value outside");
+        Console.WriteLine("front/ranges-plants: twelve claims that say too much are each shown by a value outside");
     }
 
     public static void Hold() => Hold(Random.Shared.Next(1_000_000), 2, 6, 2_000);

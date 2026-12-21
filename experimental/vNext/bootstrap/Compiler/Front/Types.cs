@@ -102,6 +102,8 @@ public abstract record Ty {
         public bool Asks { get; init; }
         /// <summary>The field of the population whose members this names and the most it holds, or null (<see cref="Population.Id"/>).</summary>
         public (string Field, int Count)? Names { get; init; }
+        /// <summary>What holds between its own members in every value of it. A name counts the members.</summary>
+        public Seq<Fact> Facts { get; init; } = Seq<Fact>.Empty;
         public Record(string name, (string Name, Ty Type)[] members, string? home = null)
             : this(name, members.Select(m => new Member(m.Name, m.Type, Seq<string>.Empty)).ToArray(), Seq<string>.Empty, home) { }
         public override string ToString() => Spell(Home, Name);

@@ -2,7 +2,7 @@
 module Bits
 
 const all: u64 = 0xFFFFFFFFFFFFFFFF
-const halves: [u64; 6] = [for k in 0..6 { all / ((1 << u64(1 << k)) | 1) }]
+const halves: [u64; 6] = [for k in 0..6 { all / ((1 << (1 << k)) | 1) }]
 
 /// Returns a 64-bit mask selecting alternating blocks of 2^k bits starting at bit 0, for `k` in `0..=5`.
 export fn fermat(k: u32 in 0..=5) -> u64 { return halves[k] }
@@ -15,7 +15,7 @@ example {
 // A word holds a whole number of blocks, but the last group of three is incomplete.
 fn third(k: u32 in 0..=5) -> u64 {
   var bits: u64 = 0
-  for i in 0..64 { if (i >> k) % 3 == 0 { bits = bits | (1 << u64(i)) } }
+  for i in 0..64 { if (i >> k) % 3 == 0 { bits = bits | (1 << i) } }
   return bits
 }
 const thirds: [u64; 6] = [for k in 0..6 { third(k = k) }]
@@ -40,7 +40,7 @@ example {
 export fn gather2(x: u64) -> u32 {
   var v = x & fermat(k = 0)
   for i in 0..5 { v = (v | (v >> (1 << i))) & fermat(k = i + 1) }
-  return wrap(u32(v))
+  return wrap(v)
 }
 
 every(x: u64) { spread2(x = gather2(x = x)) == x & fermat(k = 0) }
@@ -94,7 +94,7 @@ example {
 export fn gather3(x: u64) -> u32 {
   var v = x & (triad(k = 0) >> 3)
   for i in 0..5 { v = (v | (v >> (2 << i))) & triad(k = i + 1) }
-  return wrap(u32(v))
+  return wrap(v)
 }
 
 every(x: u64) { spread3(x = gather3(x = x)) == x & (triad(k = 0) >> 3) }
@@ -106,7 +106,7 @@ every(x: u64, y: u64) { above(x = x, y = y) == (lzcnt(y) < lzcnt(x)) }
 
 /// Fills alternating spans between set bits from bit 0 upward, including each opening bit and excluding its closing
 /// bit. An unpaired opening bit fills through bit 63.
-export fn between(marks: u64) -> u64 { return wrap(u64(clmul(marks, all))) }
+export fn between(marks: u64) -> u64 { return wrap(clmul(marks, all)) }
 
 every(marks: u64) {
   let spans = between(marks = marks)
