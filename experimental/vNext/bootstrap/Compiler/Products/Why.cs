@@ -225,6 +225,15 @@ internal static partial class Why {
                 type = s.Fields[j].Type;
                 if (type is StructType record && field[at..] is "" or ".running" or ".left" && ScriptPlace.Named(world, block, name, record) is { } script)
                     return new(offset, type) { Script = ScriptPlace.Of(script) with { Member = field[at..] } };
+            } else if (prefix == block.Key && world.Made.GetValueOrDefault(block.Key)?.Symbol?.Passes
+                .FirstOrDefault(p => p.Name == name) is { Kernel: { } kernel } pass) {
+                var source = kernel.Syntax.Tree.Source;
+                var line = source.Position(kernel.Syntax.Span.Start).Line;
+                var reads = pass.Samples.Select(s => s.Field).Where(f => f.Of is null && f.Name != Scripts.Clock)
+                    .Select(f => $"{block.Key}.{f.Name}").Distinct().ToList();
+                var hint = reads.Count == 0 ? "" : $" The kernel reads {string.Join(", ", reads)}.";
+                throw new IOException($"`{prefix}.{name}` is a compute pass at {Path.GetFileName(source.Path)}:{line}. " +
+                    $"Its results belong to a frame and have no value at a simulation tick.{hint}");
             } else {
                 var other = world.Plan.Blocks.FirstOrDefault(b => world.Layout(b.Layout).Root.Fields.Any(f => f.Name == name));
                 throw new IOException($"`{prefix}` has no field `{name}`." + (other is null ? "" : $" Try `{other.Key}.{name}`."));
