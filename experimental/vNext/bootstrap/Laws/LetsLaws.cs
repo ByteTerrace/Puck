@@ -13,9 +13,9 @@ namespace Puck.Laws;
 /// </summary>
 static class LetsLaws {
     /// <summary>Fault-injection selectors in <c>Session.LetsPlant</c> (selector 4 has no valid test program because mixed-type sums already fail with <c>T001</c>).</summary>
-    static readonly (int Plant, string What)[] Plants = [(1, "comparisons not read exactly"), (2, "a quotient in an arithmetic expression"),
-        (5, "a var taken as unchanging"), (8, "an else made exact"), (9, "the sum of one lane not an arithmetic expression"),
-        (10, "a constant part outside the type kept from deferring")];
+    static readonly (int Plant, string What)[] Plants = [(1, "comparisons not read exactly"), (2, "a quotient in a ring tree"),
+        (5, "a var taken as unchanging"), (8, "an else made exact"), (9, "the sum of one lane not a ring tree"),
+        (10, "a constant part outside the type kept from standing")];
 
     public static void Planted() => Planted(Random.Shared.Next(1_000_000));
 

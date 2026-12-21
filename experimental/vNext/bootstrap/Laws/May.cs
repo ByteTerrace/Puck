@@ -16,7 +16,7 @@ namespace Puck.Laws;
 /// <item><c>+</c>, <c>-</c>, <c>*</c>, and integer-to-float conversion are correctly rounded in a device-chosen mode
 /// (exact if representable, otherwise either adjacent <c>float32</c>);</item>
 /// <item><c>/</c> uses 2.5 ULP for divisor magnitudes in <c>[2^-126, 2^126]</c>, widening and rounding outwards. Outside that range the result is unknown.</item>
-/// <item>Square root expands each endpoint by two float steps, with a lower bound of zero. A negative input bound gives unknown.</item>
+/// <item>Square root expands each endpoint by two float steps, with a lower bound of zero. A negative input bound returns unknown.</item>
 /// <item>Negation, absolute value, min, max and comparisons use exact endpoint comparisons.</item>
 /// <item>Subnormals may flush to zero as inputs or outputs;</item>
 /// <item>without <c>SignedZeroInfNanPreserve</c> (not required by target 1), infinities, NaNs, and zero signs are unconstrained.</item>

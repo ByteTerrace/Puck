@@ -54,9 +54,9 @@ public static class PiecesLaws {
         Assert.Equal(null, why, "baseline run");
         Assert.True(kept.KeptLowered > 0 && kept.KeptInlined > 0 && kept.KeptEmitted > 0, $"expected cache hits for all stages (lowered {kept.KeptLowered}, inlined {kept.KeptInlined}, emitted {kept.KeptEmitted})");
         (string Plant, Action<bool> Set)[] plants = [
-            ("inliner reuses cached body without checking call count", on => Pieces.Unsited = on),
-            ("emitter key omits table values", on => Pieces.Tableless = on),
-            ("lowering key includes only function tokens", on => Pieces.Alone = on),
+            ("the inliner takes a kept body without asking how often each callee is called", on => Pieces.Unsited = on),
+            ("the emitter's key forgets a table's values", on => Pieces.Tableless = on),
+            ("lowering's key holds a function's tokens and nothing of its module", on => Pieces.Alone = on),
         ];
         // Limit fault-injection runs to affected modules so concurrent sessions stay within the shared test heap limit.
         var reached = Reached(MappedModules.Sources("src/std"), "Segments", "Sweeps", "Primes", "Sha256");

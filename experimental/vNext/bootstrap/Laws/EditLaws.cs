@@ -17,7 +17,7 @@ public static class EditLaws {
             export fn prime(rank: u32 in 0..1024) -> u32 { return Primes.nth(rank = rank) }
 
             """)];
-        // `Sha256` calls `nth`, which calls `is_prime`; each step gives expected indices into `Cubes`/`Squares`.
+        // `Sha256` calls `nth`, which calls `is_prime`; each step specifies expected indices into `Cubes`/`Squares`.
         (string What, Source[] Sources, int First, int Second)[] steps = [
             ("as it is", plain, 0, 1),
             ("`nth` begins at 3", Edited("if rank == 0 { return 2 }", "if rank == 0 { return 3 }"), 1, 1),

@@ -118,7 +118,7 @@ public static class ModelLaws {
         ];
         var wrong = new List<string>();
         // Informational only: single `add` queue placement causes model/hardware gap (`design/zen4`, Open).
-        var seen = new List<string> { $"mulx + 1 add {Group(Zen4.Core, mulx, addRcx):0.00} (1.72, informational)" };
+        var seen = new List<string> { $"mulx + 1 add {Group(Zen4.Core, mulx, addRcx):0.00} (1.72, not judged)" };
         foreach (var (what, group, machine) in cases) {
             var model = Group(Zen4.Core, group);
             seen.Add($"{what} {model:0.00} ({machine:0.00})");

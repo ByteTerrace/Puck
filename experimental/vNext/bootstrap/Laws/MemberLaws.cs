@@ -144,12 +144,11 @@ static class MemberLaws {
     }
 
     /// <summary>
-    /// Runs <c>add</c>, <c>sub</c> and <c>mul</c> under <paramref name="mode"/> on <c>i8</c> operands whose exact result leaves the type on
-    /// one side, where the range pass takes the result's range from the mode, and compares the result with each constant near both ends:
-    /// a range the mode does not give folds some comparison wrongly, and native code then disagrees with the interpreter.
+    /// Runs <c>add</c>, <c>sub</c>, and <c>mul</c> under <paramref name="mode"/> on <c>i8</c> operands whose exact result overflows the type on
+    /// one side, so the range pass derives the result range from the mode, and compares with constants near both ends.
     /// </summary>
     static void Moded(Mode mode, Random rng) {
-        // A proved operation never leaves its type, so its operands stay inside; wrap and sat run where the exact result leaves it.
+        // Proved ops stay inside type bounds; `wrap` and `sat` run where the exact result overflows.
         (Arith Op, Range X, Range Y)[] shapes = mode switch {
             Mode.Proved => [(Arith.Add, new(50, 60), new(50, 60)), (Arith.Sub, new(-60, -50), new(50, 60)), (Arith.Mul, new(8, 11), new(8, 11))],
             Mode.Wrap or Mode.Sat => [(Arith.Add, new(100, 120), new(100, 120)), (Arith.Sub, new(-120, -100), new(100, 120)), (Arith.Mul, new(20, 30), new(20, 30))],

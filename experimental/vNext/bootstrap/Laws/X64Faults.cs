@@ -126,7 +126,7 @@ public static unsafe class X64Faults {
         }
     }
 
-    /// <summary>Stands for the memory's address among the arguments; without it the address comes first.</summary>
+    /// <summary>Placeholder for the memory address among arguments; when omitted, the address comes first.</summary>
     const long P = long.MinValue;
 
     static void Check(string name, string pir, Action<byte[]> fill, long[] args) {

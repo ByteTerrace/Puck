@@ -61,9 +61,9 @@ public static class ReliedLaws {
     public static void Kept() {
         Assert.Equal(null, Run(), "baseline run");
         (string Plant, Action Set)[] plants = [
-            ("key omits `small` signature", () => Relied.Unkeyed = new HashSet<string> { "Gives.small" }),
-            ("key omits `small` body", () => Relied.Unkeyed = new HashSet<string> { "Gives.small()" }),
-            ("`lean` dependency record omits `small` signature", () => Relied.Forgotten = new HashSet<string> { "Gives.small" }),
+            ("the key forgets `small`'s sentence", () => Relied.Unkeyed = new HashSet<string> { "Gives.small" }),
+            ("the key forgets `small`'s body", () => Relied.Unkeyed = new HashSet<string> { "Gives.small()" }),
+            ("`lean`'s record forgets `small`'s sentence", () => Relied.Forgotten = new HashSet<string> { "Gives.small" }),
         ];
         foreach (var (plant, set) in plants) {
             // A concurrent build started before fault injection must not observe the fault.

@@ -200,8 +200,8 @@ public static unsafe class X64Forms {
         1 => rng.Next(-1000, 1000) / 8f,
         _ => MathF.ScaleB((float)(rng.NextDouble() - 0.5), rng.Next(-60, 60)),
     };
-    // Test each standing form with memory inputs, then make one operand at a time a constant. Every form is verified: an operation
-    // such as `direction` stands on vectors only, so a refused scalar form says nothing of its vectors.
+    // Test each verified form with memory inputs, then replace one operand at a time with a constant.
+    // Every form is verified (vector-only operations fail scalar verification without affecting vector forms).
     static readonly Lazy<List<Form>> Standing = new(() => [.. All().AsParallel().AsOrdered().Where(Stands)]);
 
     static string Function(Form f, int number, BigInteger[][] constants) {
