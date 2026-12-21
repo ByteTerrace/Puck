@@ -144,7 +144,7 @@ tick {
   }
 }
 
-fn square(v: u32) -> float32x2 {
+fn square(v: i32) -> float32x2 {
   let x: float32 = if v == 0 or v == 3 or v == 5 then -1.0 else 1.0
   let y: float32 = if v == 0 or v == 1 or v == 3 then -1.0 else 1.0
   return (x, y)
@@ -156,15 +156,14 @@ fn screen_point(at: float32x2, size: float32x2) -> float32x2 {
 
 pass floor: graphics(screen, clear = (0.01, 0.02, 0.03, 1)) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
-    let k = u32(n)
-    let x = k % Greenhouse.width
-    let y = k / Greenhouse.width
+    let x = n % Greenhouse.width
+    let y = n / Greenhouse.width
     let at = (float32(x) + 0.5, float32(y) + 0.5)
     let glow = float32(shown(light.glow[y][x])) / Light.power
     var color: float32x3 = (0.04, 0.06, 0.09) + glow * (0.42, 0.28, 0.06)
     if shown(house.walls[y][x]) { color = (0.08, 0.29, 0.22) }
     if x == exit_x and y == exit_y { color = if shown(ready) then (0.1, 1, 0.3) else (0.5, 0.08, 0.08) }
-    return ((screen_point(at = at + square(v = u32(i)) * 0.49, size = screen_size), 0, 1), color)
+    return ((screen_point(at = at + square(v = i) * 0.49, size = screen_size), 0, 1), color)
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
   draw 6, instances = Greenhouse.area
@@ -182,33 +181,32 @@ pass flock: graphics(screen) {
 // The four bars below the floor show heat, cells, moths in shelter and time until the next surge.
 pass pieces: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
-    let k = u32(n)
     var at = shown(pos)
     var half: float32x2 = (0.3, 0.3)
     var color: float32x3 = if shown(shield) then (0.3, 1, 1) else (0.1, 0.4, 1)
-    if k < 6 {
-      at = (float32(k % 3) * 12 + 6.5, float32(k / 3) * 10 + 5.5)
-      let charge = float32(shown(lamps.fuel[k])) / 2
+    if n < 6 {
+      at = (float32(n % 3) * 12 + 6.5, float32(n / 3) * 10 + 5.5)
+      let charge = float32(shown(lamps.fuel[n])) / 2
       color = (0.35 + charge * 0.65, 0.16 + charge * 0.7, 0.02)
       half = (0.45, 0.45)
-    } else if k < 12 {
-      at = shown(beetles.bugs[k - 6].pos)
+    } else if n < 12 {
+      at = shown(beetles.bugs[n - 6].pos)
       half = (0.25, 0.25)
       color = (1, 0.06, 0.04)
-    } else if k < 15 {
-      at = if k == 12 then (2.5, 5.5) else if k == 13 then (33.5, 5.5) else (14.5, 15.5)
+    } else if n < 15 {
+      at = if n == 12 then (2.5, 5.5) else if n == 13 then (33.5, 5.5) else (14.5, 15.5)
       color = (0.55, 0.08, 0.85)
-      let size = 0.1 + float32(shown(stores.stock[k - 12])) * 0.06
+      let size = 0.1 + float32(shown(stores.stock[n - 12])) * 0.06
       half = (size, size)
-    } else if k >= 16 {
+    } else if n >= 16 {
       var fraction = float32(shown(heat)) / warmth
       color = (1, 0.22, 0.08)
-      if k == 17 { fraction = float32(shown(bag)) / 4 color = (0.8, 0.2, 1) }
-      if k == 18 {
+      if n == 17 { fraction = float32(shown(bag)) / 4 color = (0.8, 0.2, 1) }
+      if n == 18 {
         fraction = min(1, float32(shown(moths.safe)) / float32(shown(shift.target)))
         color = (0.3, 1, 0.4)
       }
-      if k == 19 {
+      if n == 19 {
         fraction = 1 - float32(shown(shift.age) % Shift.interval) / Shift.interval
         color = (1, 0.8, 0.2)
       }
@@ -218,9 +216,9 @@ pass pieces: graphics(screen) {
         lost { color = (1, 0.05, 0.05) fraction = 1 }
       }
       half = (4 * fraction, 0.25)
-      at = (1 + float32(k - 16) * 9 + half.x, 22)
+      at = (1 + float32(n - 16) * 9 + half.x, 22)
     }
-    return ((screen_point(at = at + square(v = u32(i)) * half, size = screen_size), 0, 1), color)
+    return ((screen_point(at = at + square(v = i) * half, size = screen_size), 0, 1), color)
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
   draw 6, instances = 20
