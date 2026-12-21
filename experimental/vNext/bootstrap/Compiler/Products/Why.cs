@@ -15,29 +15,112 @@ internal static partial class Why {
         var place = Find(world, field);
         var history = new History(made, world, LocalPlayer.IdentityOf(world.World, dice), tick);
         history.PlayTo(tick);
-        var time = history.Last[place.Offset];
+        var (time, offset) = place.Writer(history.Last);
         var answer = place.Read(history.Memory);
         say($"{field} = {answer} after tick {tick} ({(time == 0 ? "never written" : $"last written at tick {time}")})");
-        if (time != 0) history.Explain(time, place.Offset, deeper, say);
+        if (time != 0) history.Explain(time, offset, deeper, say);
     }
 
-    sealed record Location(int Offset, Kind Kind) {
-        public string Read(byte[] arena) => LocalPlayer.Number(Kind, arena.AsSpan(Offset));
+    sealed record Location(int Offset, LType Type) {
+        public int Size => Measure.Of(Type, LayoutRule.State).Size;
+        public (ulong Tick, int Offset) Writer(ulong[] times) {
+            var latest = Offset;
+            for (var at = Offset + 1; at < Offset + Size; at++)
+                if (times[at] > times[latest]) latest = at;
+            return (times[latest], latest);
+        }
+
+        public string Read(byte[] arena) {
+            string One(Kind kind, int at) => LocalPlayer.Number(kind, arena.AsSpan(at));
+            switch (Type) {
+                case ScalarType s: return One(s.Kind, Offset);
+                case VecType v:
+                    var items = Enumerable.Range(0, v.Count).Select(i => One(v.Element, Offset + i * v.Element.Size));
+                    return $"({string.Join(", ", items)})";
+                case EnumType e:
+                    var tag = One(e.Whole, Offset);
+                    var value = e.Values.FirstOrDefault(v => v.Number.ToString() == tag);
+                    if (value?.Of is { } payload) {
+                        var inside = new Location(Offset + Measure.Named(e, LayoutRule.State).Room, payload);
+                        return e.Optional ? inside.Read(arena) : $"{value.Key}({inside.Read(arena)})";
+                    }
+                    return value?.Key ?? tag;
+                default: return Type.ToString()!;
+            }
+        }
     }
+
+    static int Stride(ArrayType array) {
+        var (size, align) = Measure.Of(array.Element, LayoutRule.State);
+        return Measure.Round(size, align);
+    }
+
+    const string Lanes = "xyzw";
 
     static Location Find(WorldProduct world, string field) {
-        var path = field.Split('.');
-        if (path.Length != 2) throw new IOException("Give a field as `instance.field`.");
-        var block = world.Plan.Blocks.FirstOrDefault(b => b.Key == path[0])
-            ?? throw new IOException($"World `{world.World}` has no instance `{path[0]}`.");
-        var layout = world.Layout(block.Layout);
-        var member = layout.Root.Fields.FirstOrDefault(f => f.Name == path[1]);
-        if (member is null) {
-            var other = world.Plan.Blocks.FirstOrDefault(b => world.Layout(b.Layout).Root.Fields.Any(f => f.Name == path[1]));
-            throw new IOException($"`{block.Key}` has no field `{path[1]}`." + (other is null ? "" : $" Try `{other.Key}.{path[1]}`."));
+        var dot = field.IndexOf('.');
+        if (dot <= 0) throw new IOException("Give a field as `instance.field`.");
+        var block = world.Plan.Blocks.FirstOrDefault(b => b.Key == field[..dot])
+            ?? throw new IOException($"World `{world.World}` has no instance `{field[..dot]}`.");
+        LType type = world.Layout(block.Layout).Root;
+        int offset = (int)block.Offset;
+        for (int at = dot; at < field.Length;) {
+            var prefix = field[..at];
+            if (field[at] == '[') {
+                var end = field.IndexOf(']', at + 1);
+                if (type is not ArrayType array) throw new IOException($"`{prefix}` is not an array. Remove the index.");
+                if (end < 0 || !int.TryParse(field.AsSpan(at + 1, end - at - 1), out var index))
+                    throw new IOException($"Give an integer index after `{prefix}`, for example `{prefix}[0]`.");
+                if ((uint)index >= array.Count) throw new IOException($"Index `{index}` is outside `{prefix}`. Use `0..{array.Count}`.");
+                offset += index * Stride(array);
+                type = array.Element;
+                at = end + 1;
+                continue;
+            }
+            if (field[at++] != '.') throw new IOException($"Expected a member or index after `{prefix}`.");
+            int start = at;
+            while (at < field.Length && field[at] is not ('.' or '[')) at++;
+            var name = field[start..at];
+            if (type is VecType v && name.Length == 1 && Lanes.IndexOf(name[0]) is >= 0 and var lane && lane < v.Count) {
+                offset += lane * v.Element.Size;
+                type = v.Lane;
+            } else if (type is StructType s && Enumerable.Range(0, s.Fields.Count).FirstOrDefault(i => s.Fields[i].Name == name, -1) is >= 0 and var j) {
+                offset += Measure.Struct(s, LayoutRule.State).Offsets[j];
+                type = s.Fields[j].Type;
+            } else {
+                var other = world.Plan.Blocks.FirstOrDefault(b => world.Layout(b.Layout).Root.Fields.Any(f => f.Name == name));
+                throw new IOException($"`{prefix}` has no field `{name}`." + (other is null ? "" : $" Try `{other.Key}.{name}`."));
+            }
         }
-        if (member.Type is not ScalarType s) throw new IOException($"Choose a scalar field of `{field}`.");
-        return new((int)block.Offset + layout.Locate(member.Key).Offset, s.Kind);
+        if (type is not (ScalarType or VecType or EnumType))
+            throw new IOException($"Choose a member or an element of `{field}`.");
+        return new(offset, type);
+    }
+
+    static string Name(WorldProduct world, int offset) {
+        foreach (var b in world.Plan.Blocks) {
+            if (offset < b.Offset || offset >= b.Offset + b.Size) continue;
+            var name = b.Key;
+            offset -= (int)b.Offset;
+            LType type = world.Layout(b.Layout).Root;
+            while (true) {
+                if (type is StructType s) {
+                    var offsets = Measure.Struct(s, LayoutRule.State).Offsets;
+                    var j = Array.FindLastIndex(offsets, n => n <= offset);
+                    if (j < 0) break;
+                    name += "." + s.Fields[j].Name;
+                    offset -= offsets[j];
+                    type = s.Fields[j].Type;
+                } else if (type is ArrayType a) {
+                    var stride = Stride(a);
+                    name += $"[{offset / stride}]";
+                    offset %= stride;
+                    type = a.Element;
+                } else break;
+            }
+            return name;
+        }
+        return "input";
     }
 
     // Keep only the last writer of each byte during play. A sparse set of restart points also keeps
@@ -131,11 +214,18 @@ internal static partial class Why {
                 if (!trace.Writes.TryGetValue(key.Offset + CallRecords.Begins, out var cause))
                     throw new IOException($"Could not recover the write at tick {key.Tick}.");
                 var seen = new HashSet<Cause>();
+                var groups = new HashSet<Series>();
                 var stack = new Stack<(Cause Cause, int Depth)>();
                 stack.Push((cause, 1));
                 while (lines > 0 && stack.TryPop(out var item)) {
                     var (node, depth) = item;
                     if (!seen.Add(node)) continue;
+                    if (node.Group is { Count: > 1 } series) {
+                        if (!groups.Add(series)) continue;
+                        var counts = series.Conditions is { } c ? $", condition true {c.Yes} times and false {c.No} times" : "";
+                        say($"  {series.Count} writes{counts}. Showing the last write.");
+                        lines--;
+                    }
                     if (node.Text is not null) {
                         say(new string(' ', Math.Min(12, depth * 2)) + node.Text);
                         lines--;
@@ -143,6 +233,10 @@ internal static partial class Why {
                     }
                     if (node.Earlier is { } previous) pending.Enqueue(previous);
                     foreach (var parent in node.Parents.Reverse()) stack.Push((parent, depth));
+                    if (node.Group is { Count: > 1 } group) {
+                        if (group.Conditions?.FirstNo is { } missed) stack.Push((missed, depth));
+                        if (group.Before is { } start) stack.Push((start, depth));
+                    }
                 }
             }
             if (!deeper && (lines == 0 || remaining == 0 && pending.Count != 0)) say("  Use --deeper for more.");

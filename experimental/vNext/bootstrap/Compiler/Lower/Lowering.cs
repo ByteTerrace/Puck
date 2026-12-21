@@ -479,7 +479,7 @@ public sealed partial class Lowering {
                         now[discarded] = [Constant(PType.Bool, 1)];
                     }
                     if (l.Value is { } value) {
-                        now[result] = Eval(value);
+                        now[result] = Named(Eval(value), "return");
                     }
                     Flag(Returns);
                     break;
@@ -515,8 +515,19 @@ public sealed partial class Lowering {
             }
         }
 
+        // A binding or return can reuse a constant, a load or a parameter without emitting any
+        // instruction. Give its value a name and the source mark in the explanation copy alone.
+        Value[] Named(Value[] values, string name) {
+            if (!owner.explaining || values.Length != 1 || values[0].Type.Kind == Kind.Ptr) return values;
+            var value = values[0];
+            var yes = Constant(PType.Bool, 1);
+            return [Emit(v => new Select(v, yes, value, value), name, value.Type)];
+        }
+
         void Store(Place p, Value[] values) {
             var all = now.TryGetValue(p.Root, out var known) ? (Value[])known.Clone() : Zeros(p.Root.Type);
+            if (owner.explaining && p.Root is { Kind: VariableKind.Local, Span.Length: > 0 })
+                values = Named(values, p.Root.Name);
             if (owner.explaining && p.Root.Kind == VariableKind.State) {
                 // A borrowed &state sees the same bytes. Reload so a later read follows this assignment,
                 // even when the assigned value was a constant shared by several statements.

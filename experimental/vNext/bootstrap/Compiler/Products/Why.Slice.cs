@@ -12,6 +12,28 @@ internal static partial class Why {
         public string? Text { get; } = text;
         public Cause[] Parents { get; } = parents;
         public (ulong Tick, int Offset)? Earlier { get; init; }
+        public Series? Group { get; init; }
+        public Branches? Tests { get; set; }
+    }
+
+    sealed class Branches {
+        public long Yes, No;
+        public Cause? FirstYes, FirstNo;
+    }
+
+    // Group only one destination of one store during one invocation of one loop. Each member
+    // still has its own value and dependencies. The grouping only changes how they are printed.
+    sealed class Series(Cause? before) {
+        public long Count;
+        public Cause? Before { get; } = before;
+        public Branches? Conditions;
+    }
+
+    sealed class Turns(Loop loop) {
+        public Loop Loop { get; } = loop;
+        public long Turn;
+        public readonly Dictionary<If, Branches> Conditions = new(ReferenceEqualityComparer.Instance);
+        public readonly Dictionary<Pir.Store, Dictionary<int, Series>> Writes = new(ReferenceEqualityComparer.Instance);
     }
 
     sealed class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick) {
@@ -19,6 +41,7 @@ internal static partial class Why {
             public Source Source { get; } = source;
             public string Function { get; } = name;
             public readonly Dictionary<string, Cause?> Values = new(StringComparer.Ordinal);
+            public readonly Dictionary<string, string> Comparisons = new(StringComparer.Ordinal);
             public Cause? Of(Value v) => Values.GetValueOrDefault(v.Name);
             public void Bind(Seq<Value> names, Cause?[] inputs, int skip = 0) {
                 for (var i = 0; i < inputs.Length; i++) Values[names[skip + i].Name] = inputs[i];
@@ -32,7 +55,7 @@ internal static partial class Why {
         }
 
         readonly Stack<Scope> scopes = [];
-        readonly Stack<(Loop Loop, long Turn)> loops = [];
+        readonly Stack<Turns> loops = [];
         readonly Dictionary<Module, Dictionary<string, Function>> functions = new(ReferenceEqualityComparer.Instance);
         Dictionary<string, Function> current = null!;
         Interpreter run = null!;
@@ -83,16 +106,6 @@ internal static partial class Why {
             return Lanes(values.Select(One)) + (type.IsFixed ? $" (raw {Lanes(values.Select(n => n.ToString()))})" : "");
         }
 
-        string Name(int offset) {
-            foreach (var b in world.Plan.Blocks) {
-                if (offset < b.Offset || offset >= b.Offset + b.Size) continue;
-                var layout = world.Layout(b.Layout);
-                var offsets = Measure.Struct(layout.Root, LayoutRule.State).Offsets;
-                for (var j = offsets.Length - 1; j >= 0; j--)
-                    if (offset >= b.Offset + offsets[j]) return $"{b.Key}.{layout.Root.Fields[j].Name}";
-            }
-            return "input";
-        }
 
         Cause? Read(Load load, int at, BigInteger[] value) {
             var type = load.Result.Type;
@@ -102,15 +115,24 @@ internal static partial class Why {
             if (Writes.TryGetValue(at, out var write)) return Join(write, from);
             if (!InArena(at)) return from;
             var prior = last[offset];
-            return new Cause($"{Name(offset)} was {Show(type, value)}" + (prior == 0 ? " at the start" : $" from tick {prior}"),
+            return new Cause($"{Name(world, offset)} was {Show(type, value)}" + (prior == 0 ? " at the start" : $" from tick {prior}"),
                 from is null ? [] : [from]) { Earlier = prior > 0 && prior < tick ? (prior, offset) : null };
         }
 
         void Write(Pir.Store s, int address, BigInteger[] value) {
             var type = s.Stored.Type;
             var old = run.Peek(type, (ulong)address);
-            var node = Note($"{At(s)}  = {Show(type, value)} (was {Show(type, old)}, tick {tick}{Turn})",
-                frame.Of(s.Stored), guard, frame.Of(s.Address));
+            Series? group = null;
+            if (InArena(address) && loops.TryPeek(out var loop)) {
+                if (!loop.Writes.TryGetValue(s, out var byAddress)) loop.Writes.Add(s, byAddress = []);
+                if (!byAddress.TryGetValue(address, out group))
+                    byAddress.Add(address, group = new Series(Writes.GetValueOrDefault(address)));
+                group.Count++;
+                group.Conditions = guard?.Tests;
+            }
+            var name = InArena(address) ? Name(world, address - CallRecords.Begins) + " " : "";
+            var label = $"{At(s)}  {name}= {Show(type, value)} (was {Show(type, old)}, tick {tick}{Turn})";
+            var node = new Cause(label, [.. new[] { guard, frame.Of(s.Stored), frame.Of(s.Address) }.OfType<Cause>()]) { Group = group };
             for (int k = 0; k < type.Kind.Size * type.Lanes; k++) Writes[address + k] = node;
         }
 
@@ -131,16 +153,29 @@ internal static partial class Why {
                     case If b:
                         scopes.Push(new(frame, guard));
                         var held = Get(b.Cond)[0] != 0;
-                        guard = Note($"{At(i)}  was {(held ? "true" : "false")}{Turn}", frame.Of(b.Cond), guard);
+                        var numbers = frame.Comparisons.GetValueOrDefault(b.Cond.Name, "");
+                        // The compiler tests its own flag after a conditional return, break or continue.
+                        // Follow the branch that set that flag without describing it as a second source test.
+                        if (b.Cond.Name.Split('.')[0] == "here") {
+                            guard = Join(frame.Of(b.Cond), guard);
+                            break;
+                        }
+                        guard = Note($"{At(i)}  {numbers}was {(held ? "true" : "false")}{Turn}", frame.Of(b.Cond), guard);
+                        if (loops.TryPeek(out var turns)) {
+                            if (!turns.Conditions.TryGetValue(b, out var branches)) turns.Conditions.Add(b, branches = new());
+                            if (held) { branches.Yes++; branches.FirstYes ??= guard; }
+                            else { branches.No++; branches.FirstNo ??= guard; }
+                            guard.Tests = branches;
+                        }
                         break;
                     case Loop l:
                         scopes.Push(new(frame, guard));
-                        loops.Push((l, 0));
+                        loops.Push(new(l));
                         frame.Bind(l.Body.Params, l.Inits.Select(frame.Of).ToArray(), l.Index ? 1 : 0);
                         break;
                     case Next n:
-                        var (loop, turn) = loops.Pop();
-                        loops.Push((loop, turn + 1));
+                        var loop = loops.Peek().Loop;
+                        loops.Peek().Turn++;
                         var carried = n.Values.Select(frame.Of).ToArray();
                         scopes.Peek().Outputs = carried;
                         frame.Bind(loop.Body.Params, carried, loop.Index ? 1 : 0);
@@ -168,6 +203,13 @@ internal static partial class Why {
                     break;
                 }
                 case Pir.Store: break;
+                case Compare c:
+                    var op = c.Op switch {
+                        Cmp.Lt => "<", Cmp.Le => "<=", Cmp.Gt => ">", Cmp.Ge => ">=", Cmp.Eq => "==", Cmp.Ne => "!=",
+                    };
+                    frame.Comparisons[c.Result.Name] = $"{Show(c.A.Type, Get(c.A))} {op} {Show(c.B.Type, Get(c.B))} ";
+                    frame.Values[c.Result.Name] = Join(frame.Of(c.A), frame.Of(c.B));
+                    break;
                 case Load l:
                     frame.Values[l.Result.Name] = Read(l, Address(l.Address, l.Offset), Get(l.Result));
                     break;
@@ -177,6 +219,9 @@ internal static partial class Why {
                     frame.Values[s.Result.Name] = null;
                     break;
                 }
+                case Select s when s.A == s.B:
+                    frame.Values[s.Result.Name] = Note($"{At(i)}  = {Show(s.Result.Type, Get(s.Result))}", frame.Of(s.A), guard);
+                    break;
                 case Select s:
                     frame.Values[s.Result.Name] = Join(frame.Of(s.Cond), frame.Of(Get(s.Cond)[0].IsZero ? s.B : s.A));
                     break;
