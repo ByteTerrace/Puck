@@ -26,6 +26,8 @@ Build vNext, set `VNEXT` to the folder `experimental/vNext` and build `bits.cspr
 - `bits list` writes the instructions met to `instructions.txt`.
 - `bits drop` loses the first way of each step that branches, and `bits nothing` lets what is known of a product
   contradict every input. Each must leave no step called right.
+- `bits deposits [plants] [caller] [most=N]` judges deposit and extract at both ends and a caller (see below); `deposits sizes`
+  gives each reading's nodes, `deposits list kernel` and `deposits pir` the bytes and the frozen PIR.
 - `bits leaves` judges the pilot and its plants against frozen PIR; `bits leaves std [plants] [part of a name]` every
   scalar std function (see Leaves below).
 - `bits marks` writes the marks of what it proves; `bits marks check [plant=bytes|relied|model|pir] [dir=...]` drops
@@ -291,6 +293,62 @@ stack staying as loaded. A views mark also takes on trust the limits of the proo
 apart, within a signed 40-bit displacement; and the induction joining (a), (b) and (c), which is on paper. Its bytes
 are those `Views.cs` links into a caller; the image's own copy and every inlined copy stay unmarked. Any change of the
 compiler drops every mark until the judge runs again.
+
+## Deposit and extract at both ends
+
+`bits deposits [plants] [caller]` ([`Kernels.cs`](Kernels.cs)) judges `deposit` and `extract` as the compiler links them
+at each end: the low end's loop over the mask's set bits ([Deposits](../../../bootstrap/Compiler/Lower/Deposits.cs)) and the
+upper end's `pdep` and `pext`, each compiled as the image compiles it (the low end's text is checked to be the image's). Each
+kernel, at 64 and 32 bits, is judged against one frozen fallback PIR, std's plain loops `Bits.deposited` and
+`Bits.extracted` (a 32-bit kernel against them with the upper halves zero), and against its own frozen PIR, whose
+`bits.deposit` `Meaning.cs` reads from the spec. Both proved means that reading equals std's loop. Every kernel also runs on
+this processor against .NET's `pdep` and `pext` at the edges, each against each, and on 1,000,000 drawn pairs.
+
+- **The model** ([`Machine.cs`](Machine.cs)) runs PDEP and PEXT (VEX F2/F3 0F38 F5, r32 and r64) as the SDM writes them:
+  a binary counter k of the mask's set bits so far, `TEMP[k]` chosen by k's bits, lowest first. **The meaning**
+  ([`Meaning.cs`](Meaning.cs)) walks down the mask carrying how many of its bits are set, so that one mistake cannot be in
+  both. Each is compared with the processor (the instructions met, 4,000 states each).
+- **The order of the variables** decides whether a proof fits. A deposit takes the mask's bits first, lowest first, then the
+  source's: about 46,000 nodes for 64-bit PDEP. An extract takes each mask bit just above the source bit beside it: with the
+  mask all first, the flag the low end's `or` sets ("any bit of the result so far") must remember which places were chosen,
+  and passes 40 million nodes. PDEP in the extract's order is exponential, so a planted swap is judged mask first.
+- **A result is compared bit by bit** and the first bit that differs names the witness: the union of every bit's difference
+  between PDEP and PEXT passes 40 million nodes, where bit 0 alone is a few hundred.
+
+`plants` swaps `pdep` and `pext` in each upper kernel, and plants each constant, displacement and condition of the low end's
+deposit and extract loops one off or the other way. A wrong result must be shown by the witness on the processor; a plant
+called right must not differ on the processor in 1,000,000 draws. Planted loops stop at 5,000 steps a way.
+
+`caller` judges `search`, which tries 256 placements of a counter under a mask and inlines one deposit each turn, at both
+ends against its frozen PIR (256 turns, carrying an exit flag), for every 64-bit mask.
+
+At `f455f97c36` on a Ryzen 7 7800X3D, `bits deposits plants caller most=40000000` passes in 148 s:
+
+| Judged | Low end | Upper end |
+|---|---|---|
+| `deposit64` against `Bits.deposited` | 91 bytes, proved, 3.0 s, 12.9 M nodes | 9 bytes, proved, 1.8 s, 9.2 M nodes |
+| `extract64` against `Bits.extracted` | 89 bytes, proved, 0.2 s, 0.8 M | 9 bytes, proved, 0.1 s, 0.8 M |
+| `deposit32`, `extract32` against the same | proved, at most 0.1 s and 0.8 M | proved, at most 0.1 s and 0.6 M |
+| each against its own PIR | proved, at most 0.4 s and 4.0 M | proved, at most 0.1 s and 1.7 M |
+| `search` against its PIR | 151 bytes, proved, 45 s, 3.0 M | 79 bytes, proved, 15 s, 6.4 M |
+
+- The diagrams of a 64-bit deposit and extract have 45,825 and 2,145 nodes; the meaning and the model reach the same ones.
+- The 48 instructions met, PDEP and PEXT among them, match this processor at 4,000 states each.
+- Plants: each swap of `pdep` and `pext` is called wrong at (x = 2, mask = 2); `search` with `pext` for its `pdep` at
+  mask = 191, and the low end's `search` with its loop stepping the source's place by 2 at mask = 2^64 - 1, each shown on the
+  processor. Of 80 plants in the low end's loops, 54 are called wrong (50 wrong results, each shown on the processor, and 4
+  reads outside the stack), 4 are unknown (reads of stack that nothing set), and 22 change no answer: each changes the loop's
+  count of 64 turns (`mov ecx, 64`, `sub ecx, 1`, `jne`), which the exit on an empty mask always reaches first. None of the
+  22 differs on the processor in 1,000,000 draws. The count is dead: the loop could carry `ends` and lose it.
+- `SWAPPDEP=1` reads PDEP as PEXT in the model: the processor comparison finds both encodings differ, and the upper end is
+  called wrong. `MEANING_SHIFTED=1` takes each deposited bit one place too high in the meaning: every kernel is called
+  wrong against its own PIR at (x = 1, mask = 1), and still right against `Bits.deposited`, which does not use it.
+
+What a proof here takes on trust, beyond what every mark does: the frozen PIR of `Bits.deposited`, `Bits.extracted` and
+`search` says what their source means (lowering); `Linker.Compile` with the image's passes, which is how the upper end is
+compiled until an image is made for it; the processor's PDEP and PEXT matching the SDM where the comparison did not draw
+(4,000 states and 1,000,000 pairs each are no proof); and a loader that maps these bytes. A proof covers these bytes: an
+inlined copy in another caller, other registers or another layout needs its own run.
 
 ## State and what is open
 

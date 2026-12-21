@@ -67,6 +67,12 @@ public sealed class Bdd {
         }
         return memo[(f, c)] = r;
     }
+    /// The nodes the diagrams of `roots` share and use, the terminal included.
+    public int Size(IEnumerable<int> roots) {
+        var seen = new HashSet<int>(); var open = new Stack<int>(roots.Select(r => r >> 1));
+        while (open.TryPop(out var n)) if (seen.Add(n) && n != 0) { open.Push(low[n] >> 1); open.Push(high[n] >> 1); }
+        return seen.Count;
+    }
     public int Pick(int c, int a, int b) => c == True ? a : c == False ? b : a == b ? a : Or(And(c, a), And(c ^ 1, b));
     public bool Holds(int a, HashSet<int> ones) { while (a >> 1 != 0) { var (l, h) = Split(a, level[a >> 1]); a = ones.Contains(level[a >> 1]) ? h : l; } return a == True; }
     /// The levels that are 1 in one assignment that makes a true (a must not be False).

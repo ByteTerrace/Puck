@@ -68,8 +68,8 @@ Built:
 
 Open, in order:
 
-1. **The binding, sealed once in the stub**, is not built. The node resolves a priority-ordered list (first available and profitable) to an
-   active mask, the stub seals it at `host.map` and `fill_slots`, and the node logs it. Roots (`Zorder.key2` first) are named by hand and
-   compiled once a tier. Until the Surface's judge proves `deposit` and `extract`, simulation binds the low tier alone.
+1. **The binding, once at load in the stub**, is not built: see [versions by processor tier](../versions/README.md). The bits judge
+   proves `deposit` and `extract` at both ends, and one caller that inlines a deposit, for every input
+   ([bits](../judges/bits/README.md#deposit-and-extract-at-both-ends)); each other caller's bytes need their own proof.
 2. Then the queue in design/code/README.md: bitboards (magic on Zen 2, PEXT on Zen 4), ternlog with bit-sliced Life, records per feature
    class.
