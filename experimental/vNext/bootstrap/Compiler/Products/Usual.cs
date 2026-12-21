@@ -6,32 +6,32 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Prices the <c>usual</c> blocks of a module (spec/lang.md, "Documentation"; spec/budget.md §2). Each block draws its cases from a seeded stream, runs them in
-/// the interpreter and prices the copy of its call that a caller gets, with each jump's share and each loop's turns from those runs.
+/// Estimates <c>usual</c> blocks for a module (<c>spec/lang.md</c>, "Documentation"; <c>spec/budget.md §2</c>) by drawing seeded inputs, running them in the interpreter, and timing the resulting call copy with measured branch probabilities and loop iteration counts.
 /// </summary>
 public static class Usuals {
-    /// <summary>Cases that a block's price stands on.</summary>
+    /// <summary>Number of accepted inputs required per block estimate.</summary>
     public const int Cases = 1000;
-    /// <summary>A block that has to draw more than this many times its cases is refused: it rejects most of its draws.</summary>
+    /// <summary>Maximum draw multiplier before refusing a block for rejecting more than half its draws.</summary>
     const int Draws = 2;
 
-    /// <summary>A block's price in picoseconds, what its cases did, and why it is refused, if it is.</summary>
-    /// <param name="Jumps">The share of cases in which each question of the copy held, in the order of the code, the compiler's own checks left out.</param>
-    /// <param name="None">The share of calls that gave <c>none</c>, or null if the function cannot.</param>
-    /// <param name="Turns">The turns that each loop of the copy took on average.</param>
+    /// <summary>Timing estimate in picoseconds, measured workload statistics, and optional refusal reason for one <c>usual</c> block.</summary>
+    /// <param name="Jumps">True-branch ratios for non-synthetic branches in code order.</param>
+    /// <param name="None">Fraction of calls returning <c>none</c>, or null if the function is not optional.</param>
+    /// <param name="Turns">Average iteration count per loop in the call copy.</param>
     public sealed record Priced(string Function, string? Name, ulong Usual, ulong Longest, double Redraws, double? None, IReadOnlyList<double> Jumps, IReadOnlyList<double> Turns,
         FunctionSymbol Block, string? Refused = null) {
-        /// <summary>The <c>X010</c> refusal of a block that rejects most of its draws, or null if it is priced.</summary>
+        /// <summary>Returns the <c>X010</c> diagnostic when too many draws are rejected, or null if estimated.</summary>
         public Diagnostic? Refusal => Refused is { } why
-            ? new("X010", Block.Syntax.Tree.Source, Block.Syntax.Span, new($"`usual` block of `{Function}` is refused because {why}") {
-                Help = "Draw from narrower ranges, so that fewer cases are returned from.",
+            ? new("X010", Block.Syntax.Tree.Source, Block.Syntax.Span, new($"`usual` block of `{Function}` rejected too many inputs") {
+                Note = why,
+                Help = "Narrow parameter ranges so at least half reach the call.",
             }, [])
             : null;
 
-        /// <summary>Runs recorded calls through this block's copy, given the record's names for the arguments and its tuples.</summary>
+        /// <summary>Replays recorded world calls through this block's call copy using the record's parameter names and tuples.</summary>
         public Func<IReadOnlyList<string>, IEnumerable<(string Values, ulong Count)>, Replay>? Again { get; init; }
 
-        /// <summary>What the cases did, for the board.</summary>
+        /// <summary>Formats workload statistics for <c>spec/prices.txt</c>.</summary>
         public string Shares {
             get {
                 var said = new List<string>();
@@ -44,19 +44,18 @@ public static class Usuals {
         }
     }
 
-    /// <summary>True for the function of a <c>usual</c> block that draws a case (not its copy).</summary>
+    /// <summary>Returns whether <paramref name="name"/> is a <c>usual</c> input-generator block (not its call copy).</summary>
     public static bool IsBlock(string name) => name.Contains(FunctionSymbol.Usual, StringComparison.Ordinal) && !name.EndsWith(FunctionSymbol.Copy, StringComparison.Ordinal);
 
-    /// <summary>The function a block stands beside, and the block's name.</summary>
+    /// <summary>Splits a <c>usual</c> block name into its target function name and optional block name.</summary>
     public static (string Function, string? Name) Beside(string block) {
         var at = block.IndexOf(FunctionSymbol.Usual, StringComparison.Ordinal);
         var rest = block[(at + FunctionSymbol.Usual.Length)..];
         return (block[..at], rest.StartsWith('.') ? rest[1..] : null);
     }
 
-    /// <summary>Prices every <c>usual</c> block of <paramref name="module"/>, each alone.</summary>
-    /// <param name="woven">False keeps every call of the copy a call (<see cref="Inliner.Run"/>'s <c>keep</c>), so that each function the block reaches
-    /// is priced as its own body, called: the sum of its parts on the same cases, against which the woven copy is judged (<c>puckc prices --weave</c>).</param>
+    /// <summary>Estimates every <c>usual</c> block of <paramref name="module"/> independently.</summary>
+    /// <param name="woven">False keeps every call out-of-line (<see cref="Inliner.Run"/>'s <c>keep</c>) so each reachable callee is estimated separately (<c>puckc prices --weave</c>).</param>
     public static List<Priced> Price(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct module, X64.Core core, X64.Tier tier, bool woven = true) {
         if (module.Examples is not { } examples || !examples.Functions.Any(f => IsBlock(f.Name))) return [];
         var pir = Lowering.Lower(examples);
@@ -64,7 +63,7 @@ public static class Usuals {
         var all = examples.Functions.Where(f => IsBlock(f.Name)).Select(f => One(f, Linked(f.Name),
             Inliner.Run(WorkedOut.In(Linked(f.Name + FunctionSymbol.Copy)), [f.Name + FunctionSymbol.Copy], woven ? null : _ => true), modules, core, tier)).ToList();
         if (!Plants.Has(Plants.Blended)) return all;
-        // Planted: one price for all the blocks of a function, as a law must notice.
+        // Fault injection: averages estimates across all blocks of a function for test verification.
         return [.. all.GroupBy(p => p.Function).SelectMany(g => g.Select(p => p with { Usual = (ulong)g.Average(o => (double)o.Usual) }))];
     }
 
@@ -95,13 +94,13 @@ public static class Usuals {
         }
         var redraws = drawn == 0 ? 0 : (double)redrawn / drawn;
         if (cases.Count < Cases) {
-            return new(function, name, 0, 0, redraws, null, [], [], block, $"it drew {drawn} cases and kept {cases.Count}, so most of its draws are rejected");
+            return new(function, name, 0, 0, redraws, null, [], [], block, $"Only {cases.Count} of {drawn} draws reached the call (at least {Cases} required).");
         }
 
-        // Run the copy over the cases: how often each question holds and how many turns each loop takes.
+        // Run the call copy over accepted inputs to record branch ratios and loop iterations.
         var maybe = copy.Functions.First(f => f.Name == call).Results is [.., { Kind: Kind.Bool }] && Returns(copy, call);
         var own = Measured(copy, call, memory, maybe, cases.Select(c => (c.Args, (Action<Interpreter>)(r => r.Stacked = c.Stacked), 1.0)));
-        // Planted: rejected draws counted as cases, so that every share is too small, as a law must notice.
+        // Fault injection: counts rejected draws as accepted cases so ratios skew low for test verification.
         var scale = (double)cases.Count / (cases.Count + (Plants.Has(Plants.RedrawAsCase) ? redrawn : 0));
         var shared = own.Shared(copy, scale);
         var cost = Costed(shared, call, modules, core, tier);
@@ -112,9 +111,8 @@ public static class Usuals {
         };
     }
 
-    // Recorded calls, fed to the copy by the record's names for what it keeps (CallRecords.Shape): a view as a zeroed buffer of its length, and a
-    // reference as a buffer holding the values read through it, its views again zeroed buffers. Arguments that the block writes into its call
-    // are compiled into the copy and are not fed; the names of those are given back.
+    // Replay recorded calls using CallRecords.Shape names: views allocate zeroed buffers of recorded length, and references populate read offsets.
+    // Arguments compiled into the call copy as constants are excluded from replay inputs and returned in Written.
 public static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<string> names,
     IEnumerable<(string Values, ulong Count)> tuples, X64.Core core, X64.Tier tier) => Replayed(copy, call, modules, names, tuples, core, tier, null, 1);
 
@@ -131,7 +129,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         var all = tuples.ToList();
         var calls = all.Aggregate(0UL, (t, x) => t + x.Count);
         if (shape.FirstOrDefault(i => i.Kept && i.Through is null && !place.ContainsKey(i.Name)) is { } missing) {
-            return new([], [], Costed(copy, call, modules, core, tier).Time(call, false), calls, 0, written, $"the record has no `{missing.Name}`");
+            return new([], [], Costed(copy, call, modules, core, tier).Time(call, false), calls, 0, written, $"record is missing argument `{missing.Name}`");
         }
         var fed = new List<(BigInteger[][], Action<Interpreter>, double)>();
         var replayed = 0UL;
@@ -156,7 +154,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
                     var width = shape.FirstOrDefault(x => x.Param == i && x.Through is null && x.Type.Kind == Kind.Ptr)?.Width ?? 1;
                     var start = Take(length * width);
                     args[i] = [4096 + start];
-                    // A view of whole numbers that the record describes is filled as described: in order or not, within the bits its values differ in.
+                    // Populate recorded integer views to preserve sortedness and key bit span.
                     if (place.ContainsKey(stem + ".sorted") && at <= bytes.Length) Fill(bytes, start, length * width, (int)Given(stem + ".width")[0], (int)Given(stem + ".span")[0], Given(stem + ".sorted")[0] == 1, values);
                 } else {
                     var through = shape.Where(x => x.Param == i && x.Through is not null).ToList();
@@ -194,15 +192,13 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         };
     }
 
-    /// <summary>A function's price by the calls that the worlds make: alone, and with the arguments that its callers write in written into it.</summary>
-    /// <param name="Written">The usual time with each written argument compiled in, weighed by its calls, if callers write any in.</param>
-    /// <param name="Names">The arguments taken as written: those that the record shows with at most four values.</param>
+    /// <summary>Timing estimates from recorded world calls: standalone, and optionally with arguments listed in <paramref name="Names"/> compiled in.</summary>
+    /// <param name="Written">Weighted usual time in picoseconds with caller-constant arguments compiled in, or null if none apply.</param>
+    /// <param name="Names">Parameter names compiled in from the record's <c>written</c> list.</param>
     public sealed record ByWorlds(Replay Alone, ulong? Written, IReadOnlyList<string> Names);
 
     /// <summary>
-    /// Prices <paramref name="function"/> of <paramref name="module"/> by recorded calls, as the module compiles it alone. An argument that the calls give
-    /// at most four values of is taken as one that callers write in: each set of such values is priced again in a function that calls this one with
-    /// them written in, and the inliner and folding make of that what they would make of a caller.
+    /// Estimates <paramref name="function"/> of <paramref name="module"/> using recorded calls. Parameters listed in <paramref name="written"/> (constant at every recorded call site) are also estimated via a wrapper that compiles each observed value tuple into the call.
     /// </summary>
     public static ByWorlds Worlds(ModuleProduct module, string function, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyList<string> names,
         IReadOnlyList<(string Values, ulong Count)> tuples, IReadOnlyList<string> written, X64.Core core, X64.Tier tier) {
@@ -240,10 +236,10 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         return new(alone, (ulong)(sum / weight), [.. given.Select(i => i.Name)]);
     }
 
-    /// <summary>What a run of a block's copy over some calls did: each question's held and asked, each loop's turns and runs, weighed by the calls.</summary>
+    /// <summary>Accumulates weighted branch true/evaluated counts, loop iteration counts, and division quotient bit widths across replayed calls.</summary>
     sealed class Measure {
         public readonly Dictionary<Instr, (double Part, double Whole)> Seen = new(ReferenceEqualityComparer.Instance);
-        /// <summary>Each division's quotient bits, summed over the runs that divided, and their weight.</summary>
+        /// <summary>Weighted sum of quotient bit lengths and total weight per division instruction.</summary>
         public readonly Dictionary<Binary, (double Bits, double Whole)> Quotients = new(ReferenceEqualityComparer.Instance);
         public double Cases, Nones;
 
@@ -257,8 +253,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
             Quotients[b] = (bits + (double)BigInteger.Abs(quotient).GetBitLength() * weight, w + weight);
         }
 
-        // A loop that no case reached turns no times: the walk, which takes ways no share decides (an exit of a loop, a part of an `and`),
-        // charges it one turn where it would otherwise charge the limit of its count. A division takes the quotient bits its runs made.
+        // Unreached loops get 0 iterations so the estimator does not fall back to the full loop bound.
         public Module Shared(Module copy, double scale) => Mapped(copy, i => i is Binary d && Quotients.TryGetValue(d, out var q) && q.Whole > 0
             ? d with { Bits = (int)Math.Round(q.Bits / q.Whole) }
             : !Seen.TryGetValue(i, out var s) || s.Whole == 0 ? i is Loop never ? never with { Usual = 0 } : i : i switch {
@@ -305,7 +300,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         return m;
     }
 
-    /// <summary>Fills a view of whole numbers of <paramref name="width"/> bytes: ascending within <paramref name="span"/> bits if it came sorted, else drawn within them.</summary>
+    /// <summary>Populates an integer view buffer of element byte width <paramref name="width"/>: ascending across <paramref name="span"/> bits when sorted, otherwise randomly drawn within them.</summary>
     static void Fill(byte[] bytes, long start, long length, int width, int span, bool sorted, string seed) {
         var count = Math.Min(length / Math.Max(width, 1), (bytes.Length - start) / Math.Max(width, 1));
         var top = span >= 64 ? ulong.MaxValue : (1UL << span) - 1;
@@ -337,48 +332,48 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         return new Cost(code, core) { Others = e => modules.TryGetValue(e.Library, out var x) ? Of(x) : null };
     }
 
-    /// <summary>What recorded calls did when run through a block's copy.</summary>
-    /// <param name="Questions">Each question that both asked, as the share in which it held in the block's cases and in the calls.</param>
-    /// <param name="Loops">Each loop that both turned, as its turns in the block's cases and in the calls.</param>
-    /// <param name="Usual">The copy's usual time in picoseconds with the calls' shares.</param>
-    /// <param name="Replayed">The calls that ran; a tuple whose views do not fit the interpreter's memory does not.</param>
-    /// <param name="Written">Names of the record's arguments that the block writes into its call, so that the copy does not take them.</param>
+    /// <summary>Results of replaying recorded calls through a block's call copy.</summary>
+    /// <param name="Questions">Paired true-branch ratios (block inputs vs. recorded calls) for branches evaluated by both.</param>
+    /// <param name="Loops">Paired average iterations (block inputs vs. recorded calls) for loops entered by both.</param>
+    /// <param name="Usual">Estimated usual time in picoseconds using the recorded call ratios.</param>
+    /// <param name="Replayed">Number of recorded calls replayed (tuples whose views exceed interpreter memory are skipped).</param>
+    /// <param name="Written">Record argument names compiled into the block's call copy and therefore omitted from replay inputs.</param>
     public sealed record Replay(IReadOnlyList<(double Block, double Calls)> Questions, IReadOnlyList<(double Block, double Calls)> Loops, ulong Usual, ulong Calls,
         ulong Replayed, IReadOnlyList<string> Written, string? Why) {
-        /// <summary>Each question of the called function's own code, by source position: the calls in which it held and in which it was asked, weighed.</summary>
+        /// <summary>Weighted true and evaluated counts per branch condition in the callee, keyed by relative source offset.</summary>
         public IReadOnlyDictionary<int, (double Held, double Asked)> Asks { get; init; } = new Dictionary<int, (double, double)>();
-        /// <summary>Each loop of the called function's own code, by source position: its turns and its runs, weighed.</summary>
+        /// <summary>Weighted total iteration and entry counts per loop in the callee, keyed by relative source offset.</summary>
         public IReadOnlyDictionary<int, (double Turns, double Runs)> Turned { get; init; } = new Dictionary<int, (double, double)>();
     }
 
     /// <summary>
-    /// Where a replay of the recorded calls parts from the run that recorded them, for <paramref name="function"/> of <paramref name="module"/>, both
-    /// compiled as <see cref="CallRecords.Compiled"/> compiles them: a question that one asks and the other never does, a question whose share differs by
-    /// more than 0.2, or a loop whose turns differ by more than a quarter (and one turn). Questions the run asked fewer than 20 times are not judged on
-    /// their share. Empty when the replay is faithful.
+    /// Reports where replaying recorded calls diverges from the recorded run (compiled with <see cref="CallRecords.Compiled"/>).
     /// </summary>
+    /// <remarks>
+    /// Flags branches evaluated in only one run, branches (with ≥20 recorded evaluations) whose true ratio differs by &gt;0.2, loops entered in only one run, and loops (with ≥20 entries) whose average iterations differ by &gt;max(1, 25%). Returns an empty list when replay agrees.
+    /// </remarks>
     public static IReadOnlyList<string> Departures(ModuleProduct module, string function, IReadOnlyDictionary<string, ModuleProduct> modules, CallRecords.Pool pool, ISet<string> standard, X64.Core core, X64.Tier tier) {
         var linked = Bodies.Linked(module.Pir!, [function], n => modules.GetValueOrDefault(n)?.Pir);
         var replay = Replayed(CallRecords.Compiled(linked, [function], standard), function, modules, pool.Names, pool.Tuples, core, tier);
-        if (replay.Why is { } why) return [$"it is not run again: {why}"];
+        if (replay.Why is { } why) return [$"replay skipped: {why}"];
         var said = new List<string>();
         var calls = Math.Max(replay.Replayed, 1);
         foreach (var (at, (held, asked)) in pool.Asks) {
             var (h, a) = replay.Asks.GetValueOrDefault(at);
-            if (asked == 0 && a > 0) said.Add($"the question at {at} is never asked in the run, and {a / calls:0.00} times a call in the replay");
-            else if (asked >= 20 && a == 0) said.Add($"the question at {at} is asked {asked} times in the run and never in the replay");
-            else if (asked >= 20 && Math.Abs((double)held / asked - h / a) > 0.2) said.Add($"the question at {at} holds in {(double)held / asked:0.00} of the run and {h / a:0.00} of the replay");
+            if (asked == 0 && a > 0) said.Add($"branch at offset {at} never evaluated in run, {a / calls:0.00}/call in replay");
+            else if (asked >= 20 && a == 0) said.Add($"branch at offset {at} evaluated {asked} times in run, never in replay");
+            else if (asked >= 20 && Math.Abs((double)held / asked - h / a) > 0.2) said.Add($"branch at offset {at} true in {(double)held / asked:0.00} of run vs. {h / a:0.00} of replay");
         }
         foreach (var (at, (turns, runs)) in pool.Loops) {
             var (t, r) = replay.Turned.GetValueOrDefault(at);
-            if (runs == 0 && r > 0) said.Add($"the loop at {at} never runs in the run, and runs in the replay");
-            else if (runs >= 20 && r == 0) said.Add($"the loop at {at} runs {runs} times in the run and never in the replay");
-            else if (runs >= 20 && Math.Abs((double)turns / runs - t / r) > Math.Max(1, (double)turns / runs / 4)) said.Add($"the loop at {at} turns {(double)turns / runs:0.0} times in the run and {t / r:0.0} in the replay");
+            if (runs == 0 && r > 0) said.Add($"loop at offset {at} never ran in run, ran in replay");
+            else if (runs >= 20 && r == 0) said.Add($"loop at offset {at} ran {runs} times in run, never in replay");
+            else if (runs >= 20 && Math.Abs((double)turns / runs - t / r) > Math.Max(1, (double)turns / runs / 4)) said.Add($"loop at offset {at} averaged {(double)turns / runs:0.0} iterations in run vs. {t / r:0.0} in replay");
         }
         return said;
     }
 
-    /// <summary>Rebuilds a module with <paramref name="f"/> applied to each instruction, which it sees as it was, before its regions are rebuilt.</summary>
+    /// <summary>Rebuilds <paramref name="m"/> applying <paramref name="f"/> to each instruction before recursing into its child regions.</summary>
     static Module Mapped(Module m, Func<Instr, Instr> f) {
         Region In(Region r) => r with { Body = r.Body.Select(One).ToArray() };
         Instr One(Instr i) => f(i) switch {
@@ -389,7 +384,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         return m with { Functions = m.Functions.Select(x => x with { Body = In(x.Body) }).ToArray() };
     }
 
-    /// <summary>True if the copy gives an optional value: its result is the callee's, and the callee's ends in a presence flag.</summary>
+    /// <summary>Returns whether the call copy returns an optional value (trailing presence flag).</summary>
     static bool Returns(Module copy, string call) => copy.Functions.First(f => f.Name == call).Results.Count > 1;
 
     static ulong Seed(string name) => BitConverter.ToUInt64(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(name)));

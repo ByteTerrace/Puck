@@ -156,6 +156,7 @@ public sealed class Trials {
     /// <summary>Gets the number of uncached examples and properties executed in the last run.</summary>
     public int Tried { get; private set; }
 
+    /// <summary>Executes uncached examples and <c>every</c> properties in <paramref name="c"/> and returns failing diagnostics sorted by location.</summary>
     public IReadOnlyList<Diagnostic> Try(Compiled c) {
         static Digest Hash(string text) => Digest.Of(System.Text.Encoding.UTF8.GetBytes(text));
         // Test standard-library examples only when checking std directly, not for importing worlds.
@@ -231,7 +232,7 @@ public sealed class Trials {
             lets.Add($"{Value(type, ExampleReport.Left)} is not {Value(type, ExampleReport.Right)}");
         }
         var why = found.Stops is { } stops ? $"Execution stopped: {stops}." : lets.Count > 0 ? $"Observed {string.Join(", ", lets)}." : "";
-        // State that does not start from its defaults surprises whoever reads only the example.
+        // Clarify that `stack(State)` runs `begin` automatically when a `begin` block is declared.
         if (f.Syntax.Text.Contains("stack(State)", StringComparison.Ordinal) && f.Syntax.Tree.Root.Nodes.Any(m => m.Nodes.Any(n => n.Kind == SyntaxKind.Begin)))
             why = $"{why} `stack(State)` has run `begin`.".TrimStart();
         var input = Edges.Said(f.Parameters.SkipLast(1), found.Input, f.Chosen?.Kind);
