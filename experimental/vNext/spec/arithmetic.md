@@ -29,9 +29,9 @@ Each lane stays exact through sums, products, negation, `abs`, `min`,
 `max`, `clamp`, either branch of `if`, division by a constant and the `sum`
 of lanes.
 Inside a formula a decimal literal allows nine fractional digits (`R016`). Stored as
-it stands, as a constant, a typed `let`, an argument or a result, it may have any
-number and rounds to the nearest step. Intermediates including
-rounding must fit 256 bits at the finest shared step, using the largest
+it stands, as a constant, a typed `let`, an argument or a result, or compared
+with a stored value, it may have any number and rounds to the nearest step.
+Intermediates including rounding must fit 256 bits at the finest shared step, using the largest
 magnitude the ranges permit, and the number 1 too for `floor` and `round`
 (`R016`).
 
@@ -53,8 +53,15 @@ with RNE, then saturate. A `unit64` `wrap` keeps the low 64 bits instead.
   between steps q and q+1 compare the input in squared steps with
   (q + ½)², breaking ties to even.
 
-Comparisons are exact. For equality or inequality (`==`, `!=`) against a
-stored nonconstant, the other side must provably fall on whole raw steps.
+Comparisons are exact. A constant beside a stored value first takes that
+value’s type, rounded once, so `x == 0.1` holds after `x = 0.1`. Beside a
+formula it keeps its exact value: `x * y < 0.1` asks about a tenth itself.
+Stored are names, members, elements, lanes and the results of calls,
+conversions, `sqrt` and division by a variable. An integer is neither.
+
+For equality or inequality (`==`, `!=`) against a stored nonconstant, a
+formula must provably fall on whole raw steps. A constant that no value of
+a formula can equal, as in `x + y == 0.1`, is refused (`R017`).
 
 ### Operations on stored values
 
