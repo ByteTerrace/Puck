@@ -50,6 +50,7 @@ public static class Runner {
         Law[] laws = [
             .. Quick,
             new("front/refused", FrontLaws.Refused),
+            new("front/explained", ExplainLaws.Explained),
             new("front/examples", ExampleLaws.Hold),
             // Not in the fast set: a change that moves a price fails it until the landing keeps the board, and the landing runs the fast set before
             // it keeps the board (12-20, 21:3x). The landing runs it after keeping, where it says the board kept is the board priced again.

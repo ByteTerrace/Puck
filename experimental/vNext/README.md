@@ -13,7 +13,6 @@ Landing messages give the reasons for changes under RIGHT (correctness), SIMPLE 
 
 ## Build and laws
 
-Run from `experimental/vNext` so the replay laws can open `src/std/pads.puck`.
 The standalone build uses the pinned SDK, this tree and no NuGet packages.
 
 ```text
@@ -28,7 +27,7 @@ to select laws or groups, and `--require gpu/` to require a device.
 
 | Change | What to run |
 |---|---|
-| Checker diagnostics and fixes | `front/refused` |
+| Checker diagnostics and fixes | `front/refused` and `front/explained` |
 | Copying saves and recovering a damaged record | `stub/copies-record` and `stub/record-every-byte` |
 | Build keys and what each function [relies on](spec/plan.md#what-a-function-relies-on) | `build/relied` and `build/callee-edits` |
 | GPU executor and shader results | `gpu/edits` and `gpu/values` |

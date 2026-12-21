@@ -215,6 +215,236 @@ example {
   Views.equal(a = text, b = "12345")
 }
 
+// Powers of ten for the fractional digits of a `fixed64`.
+const tens: [u64; 6] = [1, 10, 100, 1000, 10000, 100000]
+
+// The fraction `value / 10^count`.
+struct Decimal {
+  value: u64 in 0..=100000
+  count: u32 in 0..=5
+}
+
+// `digits / 10^count` read as a literal is: rounded once to the nearest step.
+fn literal(digits: u64 in 0..=100000, count: u32 in 0..=5) -> fixed64 {
+  let d = fixed64(digits)
+  return if count == 0 then d
+      else if count == 1 then d / 10
+      else if count == 2 then d / 100
+      else if count == 3 then d / 1000
+      else if count == 4 then d / 10000
+      else d / 100000
+}
+
+// Whether the decimal `shortest` gives for `part` reads back as `part / 2^16` by the language's own rounding of exact
+// decimals, is the nearest of its length with ties to even and ends in no zero, while no decimal one digit shorter reads
+// back as it, neither the one below nor the one above.
+fn fewest(part: u64 in 0..65536) -> bool {
+  let d = shortest(part = part)
+  let exact = from_raw(i64(part))
+  let nearest = round(if d.count == 0 then exact
+      else if d.count == 1 then exact * 10
+      else if d.count == 2 then exact * 100
+      else if d.count == 3 then exact * 1000
+      else if d.count == 4 then exact * 10000
+      else exact * 100000)
+  if raw(literal(digits = d.value, count = d.count)) != i64(part) or nearest != i64(d.value) { return false }
+  if d.count == 0 { return part == 0 }
+  let below = (part * tens[d.count - 1]) >> 16
+  return d.value % 10 != 0
+      and raw(literal(digits = below, count = d.count - 1)) != i64(part)
+      and raw(literal(digits = below + 1, count = d.count - 1)) != i64(part)
+}
+
+// Returns the fewest fractional digits, and of those the nearest with ties to even, whose decimal reads back as
+// `part / 2^16`. A decimal reads as the nearest step, and none of at most 16 digits lies halfway between two steps (a
+// halfway point is an odd multiple of 2^-17, which needs 17 digits), so reading back is within half a step, never on it.
+// Five digits always do, since 10^-5 is less than a step, 2^-16. With fewer, a value halfway between two decimals of that
+// length is at least 5 * 10^-5 from each, more than half a step, so neither reads back and the tie can break either way.
+fn shortest(part: u64 in 0..65536) -> Decimal {
+  for count in 0..5 {
+    let scaled = part * tens[count]
+    let value = (scaled + 32768) >> 16
+    let near = value << 16
+    let off = if near >= scaled then near - scaled else scaled - near
+    if off * 2 < tens[count] { return Decimal(value = value, count = count) }
+  }
+  let scaled = part * 100000
+  let down = scaled >> 16
+  let rest = scaled & 65535
+  return Decimal(value = if rest > 32768 or (rest == 32768 and down % 2 == 1) then down + 1 else down, count = 5)
+}
+
+// Every fraction, 8192 to a case.
+every(block: u32 in 0..8) {
+  for i in 0..8192 { fewest(part = u64(block) * 8192 + u64(i)) }
+}
+
+/// Appends the shortest decimal that reads back as `value`: `-` if it is negative, its whole part and, unless it is
+/// whole, a point and the fewest fractional digits (at most 5) whose decimal rounds to `value` as a literal does; of
+/// those, the nearest, ties to even. Sets `w.full` without writing if it does not fit.
+export fn put_fixed(w: &Writer, value: fixed64) {
+  let r = raw(value)
+  let size = u64(abs(r))
+  let fraction = shortest(part = size & 65535)
+  // At most `-`, 15 whole digits, a point and 5 fractional digits, written from the end.
+  let text = stack([u8; 22])
+  var tail = fraction.value
+  for i in 0..fraction.count {
+    text[21 - i] = u8('0' + tail % 10)
+    tail /= 10
+  }
+  let end: u32 in 16..=22 = if fraction.count == 0 then 22 else 21 - fraction.count
+  if fraction.count > 0 { text[21 - fraction.count] = '.' }
+  var rest = size >> 16
+  var first: u32 in 1..22 = end - 1
+  for i in 0..15 {
+    first = end - 1 - i
+    text[first] = u8('0' + rest % 10)
+    rest /= 10
+    if rest == 0 { break }
+  }
+  let start = if r < 0 then first - 1 else first
+  if r < 0 { text[start] = '-' }
+  put(w = &w, text = text[start..])
+}
+
+// Whether `value` prints as `text`.
+fn prints(value: fixed64, text: [u8]) -> bool {
+  let w = stack(Writer)
+  w.to = stack([u8; 24])
+  put_fixed(w = &w, value = value)
+  let wrote = written(w = &w) else { return false }
+  return Views.equal(a = wrote, b = text)
+}
+
+// Whether the text of `value` reads back as `value`, with the digits `shortest` gives for its fraction after a point,
+// and no point when it is whole.
+fn reads_back(value: fixed64) -> bool {
+  let w = stack(Writer)
+  w.to = stack([u8; 24])
+  put_fixed(w = &w, value = value)
+  let text = written(w = &w) else { return false }
+  let back = fixed(text = text) else { return false }
+  let d = shortest(part = u64(abs(raw(value))) & 65535)
+  var after: u32 in 0..=5 = 0
+  var digits: u64 = 0
+  var point = false
+  for i in 0..length(text) bound 22 {
+    let c = text[i]
+    if point {
+      if after == 5 or c < '0' or c > '9' { return false }
+      after += 1
+      digits = sat(sat(digits * 10) + u64(c - '0'))
+    }
+    if c == '.' { point = true }
+  }
+  return back == value and point == (d.count > 0) and after == d.count and digits == d.value
+}
+
+every(value: fixed64) { reads_back(value = value) }
+
+example {
+  prints(value = 0, text = "0")
+  prints(value = 1.5, text = "1.5")
+  prints(value = -2, text = "-2")
+  prints(value = 0.1, text = "0.1")
+  // The smallest step is nearer 0.00002 than 0.00001, though both read as it.
+  prints(value = from_raw(1), text = "0.00002")
+  prints(value = 0.00001, text = "0.00002")
+  prints(value = from_raw(-1), text = "-0.00002")
+  prints(value = from_raw(65535), text = "0.99998")
+  prints(value = from_raw(21845), text = "0.33333")
+  // 0.015625 lies halfway between 0.01562 and 0.01563, which both read back: the even one.
+  prints(value = from_raw(1024), text = "0.01562")
+  prints(value = from_raw(3072), text = "0.04688")
+  prints(value = from_raw(9223372036854775807), text = "140737488355327.99998")
+  prints(value = from_raw(-9223372036854775807), text = "-140737488355327.99998")
+}
+
+/// Reads `text` as a decimal, an optional `-`, 1 to 15 digits and optionally a point and 1 to 9 more, rounded to the
+/// nearest `fixed64` as a literal is. Returns `none` for other text or a value outside `fixed64`.
+export fn fixed(text: [u8]) -> fixed64? {
+  if length(text) > 26 { return none }
+  let negative = length(text) > 0 and text[0] == '-'
+  var whole: u64 = 0
+  var wholes: u32 in 0..=15 = 0
+  var part: u64 = 0
+  var scale: u64 in 1..=1000000000 = 1
+  var point = false
+  for i in (if negative then 1 else 0)..length(text) {
+    let c = text[i]
+    if c == '.' and not point and wholes > 0 {
+      point = true
+    } else if c < '0' or c > '9' {
+      return none
+    } else if point {
+      if scale > 100000000 { return none }
+      scale *= 10
+      // Below `scale`, so never saturated.
+      part = sat(sat(part * 10) + u64(c - '0'))
+    } else {
+      if wholes == 15 { return none }
+      wholes += 1
+      // Below 10^15, so never saturated.
+      whole = sat(sat(whole * 10) + u64(c - '0'))
+    }
+  }
+  if wholes == 0 or (point and scale == 1) { return none }
+  // The nearest step to `part / scale`. A decimal of at most 9 digits never lies halfway between two (see `shortest`),
+  // so rounding half up rounds as a literal does.
+  let near = ((u128(part) << 17) + u128(scale)) / (u128(scale) << 1)
+  let size = (u128(whole) << 16) + near
+  if size > 9223372036854775807 { return none }
+  let r = i64(size)
+  return from_raw(if negative then -r else r)
+}
+
+// Whether `text` is not read as a `fixed64`.
+fn unread(text: [u8]) -> bool {
+  let read = fixed(text = text) else { return true }
+  return false
+}
+
+// Five fractional digits beside a whole part, of either sign, read as the language reads the same decimal.
+every(whole: u32 in 0..=1000000, digits: u32 in 0..100000, negative: bool) {
+  let w = stack(Writer)
+  w.to = stack([u8; 24])
+  put(w = &w, text = if negative then "-" else "")
+  put_number(w = &w, value = u64(whole))
+  put(w = &w, text = ".")
+  let five = stack(Writer)
+  five.to = stack([u8; 6])
+  put_number(w = &five, value = u64(digits) + 100000)
+  let six = written(w = &five) else { return false }
+  let tail = six[1..] else { return false }
+  put(w = &w, text = tail)
+  let text = written(w = &w) else { return false }
+  let back = fixed(text = text) else { return false }
+  let exact: fixed64 = fixed64(whole) + fixed64(digits) / 100000
+  back == (if negative then -exact else exact)
+}
+
+example {
+  let one = fixed(text = "1") else { return }
+  one == 1
+  let step = fixed(text = "-0.00002") else { return }
+  step == from_raw(-1)
+  let nine = fixed(text = "0.123456789") else { return }
+  let want: fixed64 = 0.123456789
+  nine == want
+  let most = fixed(text = "140737488355327.99999") else { return }
+  most == from_raw(9223372036854775807)
+  unread(text = "140737488355327.999995")
+  unread(text = "0.1234567891")
+  unread(text = "1234567890123456")
+  unread(text = "")
+  unread(text = "-")
+  unread(text = ".5")
+  unread(text = "1.")
+  unread(text = "1.2.3")
+  unread(text = "1e5")
+}
+
 /// Appends `bytes` to `w` as pairs of lowercase hexadecimal digits. On overflow, writes the pairs that fit and sets
 /// `w.full` without advancing `w.used`. Does nothing if `w.used > length(w.to)`.
 export fn put_hex(w: &Writer, bytes: [u8]) {
