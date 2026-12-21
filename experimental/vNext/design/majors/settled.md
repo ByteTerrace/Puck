@@ -28,4 +28,4 @@ that would need. What it is for is less a game's logic than light, distance and 
 
 **10 The compiler in Puck.** `Words`, `Grammar`, `Form`, in this order, each compared with the C# by the lead.
 
-**Merging:** 3, 1, 2, 4, 5, 7, 8, 9, 10, 6. `Types.cs` gets one case from 1 (population and its name), one member from 3 (`Record.Facts`), one case from 4 (`Behaviour`); `Interface.cs` is 3's, with a type code for 1 and one for 4: 5 is the last one in use; 3 takes a flag, 1 takes 6 and 7, 4 takes 8.
+**Merging:** 3, 1, 2, 4, 5, 7, 8, 9, 10, 6. `Types.cs` gets one case from 1 (population and its name), one member from 3 (`Record.Facts`), one case from 4 (`Behaviour`); `Interface.cs` is 3's: its type codes 1 to 14 are in use, so 1 takes 15 and 16, 4 takes 17, and 3 a flag.
