@@ -568,7 +568,6 @@ fn drawn(word: u64, spread: fixed64 in 0.5..=40) -> fixed64 {
 
 // Points within `spread` of zero, some sharing a place, their slots turned by `seed`.
 fn scatter(points: &[Point], seed: u64, spread: fixed64 in 0.5..=40) {
-  let n = length(points)
   for i in 0..length(points) {
     let w = mixed(x = wrap(seed + i * 3))
     let p: fixed64x3 = (
@@ -579,7 +578,7 @@ fn scatter(points: &[Point], seed: u64, spread: fixed64 in 0.5..=40) {
     // One point in four stands where the one before it does.
     let same = i > 0 and w % 4 == 0
     let prior = points[if i > 0 then i - 1 else 0] else { return }
-    points[i] = Point(index = u32((i + seed % 48) % max(n, 1)), position = if same then prior.position else p)
+    points[i] = Point(index = u32((i + seed % 48) % length(points)), position = if same then prior.position else p)
   }
 }
 

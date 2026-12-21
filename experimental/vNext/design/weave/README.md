@@ -95,8 +95,6 @@ Each line names the code that showed it and the smallest fix.
   and parameters shadow module functions, resolving calls by call syntax.
 - **`let n = length(v)` loses the loop allowance for views.** `for i in 0..n` is refused (R009) where
   `for i in 0..length(v)` passes. Fix: a name bound to `length(v)` keeps that bound.
-- **Inside `for i in 0..length(v)`, the checker does not know `length(v) >= 1`.** `x % n` needed `max(n, 1)` in
-  `scatter`. Fix: `i < n` gives `n >= 1`.
 - **A name set from the counter forgets it is no later than the counter.** `u32(k) - start` in `rebuild`'s runs needed
   a `let ... else`. Fix: keep `start <= k` for a name only ever set to an earlier counter.
 - **A binary search's midpoint needs `wrap`.** `low + (high - low) / 2` in `find` is refused though `low < high`. Fix:

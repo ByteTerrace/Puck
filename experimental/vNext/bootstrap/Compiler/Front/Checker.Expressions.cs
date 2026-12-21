@@ -2222,7 +2222,7 @@ public sealed partial class Checker {
             }, Stand(left, $"max({Text(left)}, {full.Low + 1})"));
         }
         var exact = Range.Arith(op, a.Range, b.Range);
-        if (op == Arith.Mul && exact.Low < 0 && a is Read && a == b) exact = exact with { Low = 0 };
+        if (op == Arith.Mul && exact.Low < 0 && a == b && Steady(a)) exact = exact with { Low = 0 };
         if (op == Arith.Sub) exact = exact.Meet(Apart(a, b));
         if (op == Arith.Sub && !t.IsSigned && !type.Type.IsVector) {
             if (exact is { Low.Sign: < 0, High.Sign: >= 0 } && Proves(b, 0, a)) exact = exact with { Low = 0 };
@@ -2404,6 +2404,22 @@ public sealed partial class Checker {
     }
 
     // ---- Flow narrowing
+
+    /// <summary>
+    /// Whether an expression gives the same value each time it is evaluated in one expression: reads of names, of memory a fact tracks,
+    /// literals, and conversions and arithmetic of them. Two equal ones multiplied are a square, so `i128(x) * i128(x)` and
+    /// `i128(a.by) * i128(a.by)` are nonnegative as `x * x` is.
+    /// </summary>
+    static bool Steady(Expr e) => FactsPlant.Value == 1 ? e is Read : e switch {
+        Read or Literal => true,
+        MemoryRead { Holds: not null } => true,
+        Cast c => Steady(c.A),
+        Operate o => Steady(o.A) && Steady(o.B),
+        Apply u => Steady(u.A),
+        _ => false,
+    };
+    /// <summary>For the law's test of itself: a fact of the friction notes taken back, by number (front/ranges); 0 for none.</summary>
+    internal static readonly AsyncLocal<int> FactsPlant = new();
 
     /// <summary>Narrows tracked value ranges and difference constraints from a boolean condition.</summary>
     void Narrow(Expr condition, bool truth) {
