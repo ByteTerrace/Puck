@@ -1708,12 +1708,25 @@ public sealed partial class Checker {
     /// <summary>The sum, difference or product on a comparison's spine that is being bound, if one is.</summary>
     Span? widening;
 
+    /// <summary>Marks a comparison's operands as its spine, true for use in a condition.</summary>
+    bool Spined(Syntax l, Syntax r) {
+        if (where != Where.Shader) {
+            Spine(l);
+            Spine(r);
+        }
+        return true;
+    }
+
     void Spine(Syntax s) {
         if (s.Kind == SyntaxKind.Name && Find(s.Text) is { } v && stands.ContainsKey(v)) {
             // A `let` that stands for its expression hands the spine on to it where it is read (design/lets.md).
             spine.Add(s.Span);
         } else if (s.Kind == SyntaxKind.Group && s.Nodes.Count == 1) {
             Spine(s.Nodes[0]);
+        } else if (s.Kind == SyntaxKind.Invoke && CalleeOf(s) == Called.Sum && ArgumentsOf(s) is [var only]) {
+            // The sum of one lane is that lane, so a version of one lane widens as a single number does; lanes past one stay refused.
+            spine.Add(s.Span);
+            Spine(only.Value);
         } else if (s.Kind == SyntaxKind.Binary && s.Nodes.Count >= 2 && s.Operator is { } op && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul
             && !(s.Has("and") || s.Has("or")) && !Doubled(s)) {
             spine.Add(s.Span);
