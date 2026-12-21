@@ -1,0 +1,79 @@
+/// Times each form of Boards' sliding attacks: a square and an occupancy of about a quarter of the board drawn each
+/// round, the attacks fed into the next draw, so a round waits for the one before.
+module Probe
+
+import Boards
+import Extracted
+
+fn drawn(state: u64) -> u64 { return wrap(state * 6364136223846793005 + 1442695040888963407) }
+fn square(state: u64) -> u32 in 0..64 { return u32(state >> 58) }
+fn occupied(state: u64) -> u64 { return state & (state >> 7) }
+
+/// `rounds` draws alone: what the other rounds take away.
+export fn draws(seed: u64, rounds: u32 in 1..=1000000) -> u64 {
+  var state = seed
+  for _ in 0..rounds { state = drawn(state = state ^ (occupied(state = state) | u64(square(state = state)))) }
+  return state
+}
+
+export fn rooks_extracted(seed: u64, rounds: u32 in 1..=1000000) -> u64 {
+  var state = seed
+  for _ in 0..rounds {
+    state = drawn(
+      state = state ^ Extracted.rook_extracted(square = square(state = state), occupied = occupied(state = state)),
+    )
+  }
+  return state
+}
+
+export fn rooks_kindergarten(seed: u64, rounds: u32 in 1..=1000000) -> u64 {
+  var state = seed
+  for _ in 0..rounds {
+    state = drawn(
+      state = state ^ Boards.rook_kindergarten(square = square(state = state), occupied = occupied(state = state)),
+    )
+  }
+  return state
+}
+
+export fn rooks_filled(seed: u64, rounds: u32 in 1..=1000000) -> u64 {
+  var state = seed
+  for _ in 0..rounds {
+    state = drawn(
+      state = state
+          ^ Boards.rook_filled(sliders = u64(1) << u64(square(state = state)), occupied = occupied(state = state)),
+    )
+  }
+  return state
+}
+
+export fn bishops_extracted(seed: u64, rounds: u32 in 1..=1000000) -> u64 {
+  var state = seed
+  for _ in 0..rounds {
+    state = drawn(
+      state = state ^ Extracted.bishop_extracted(square = square(state = state), occupied = occupied(state = state)),
+    )
+  }
+  return state
+}
+
+export fn bishops_kindergarten(seed: u64, rounds: u32 in 1..=1000000) -> u64 {
+  var state = seed
+  for _ in 0..rounds {
+    state = drawn(
+      state = state ^ Boards.bishop_kindergarten(square = square(state = state), occupied = occupied(state = state)),
+    )
+  }
+  return state
+}
+
+export fn bishops_filled(seed: u64, rounds: u32 in 1..=1000000) -> u64 {
+  var state = seed
+  for _ in 0..rounds {
+    state = drawn(
+      state = state
+          ^ Boards.bishop_filled(sliders = u64(1) << u64(square(state = state)), occupied = occupied(state = state)),
+    )
+  }
+  return state
+}
