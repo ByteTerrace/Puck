@@ -17,8 +17,8 @@ public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> P
 
 /// <summary>Exported generic function and its concrete specializations (<c>spec/lang.md §4</c>).</summary>
 /// <remarks>Callers compile the specializations. They have no ABI entry or ordinal in the defining image.</remarks>
-/// <param name="Type">Name of the type parameter, or an empty text.</param>
-/// <param name="Span">Name of the lane parameter, or an empty text.</param>
+/// <param name="Type">Name of the type parameter, or an empty string.</param>
+/// <param name="Span">Name of the lane parameter, or an empty string.</param>
 public sealed record InterfaceGeneric(string Name, string Type, string Span, Seq<(Choice Choice, InterfaceExport As)> Versions);
 
 /// <summary>Exported constant or table flattened into <c>UInt128</c> lanes in element order.</summary>
@@ -264,7 +264,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
 
     static Ty At(ref ByteReader r, List<Ty> table) {
         var i = r.U32("type");
-        Require.That(i < table.Count, "PLN99", $"Type index {i} at byte {r.Position - 4} is outside a table of {table.Count} entries. Recompile the module");
+        Require.That(i < table.Count, "PLN99", $"Type index {i} at byte {r.Position - 4} is outside a table of {table.Count} {(table.Count == 1 ? "entry" : "entries")}; recompile the module");
         return table[(int)i];
     }
 
@@ -342,7 +342,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             if (holds is not null) {
                 value = value with { Bare = ReadNames(ref r) };
                 var (type, begins) = (r.U32("variant payload type"), r.U8("payload default flag") != 0);
-                Require.That(type <= holds.Count, "PLN99", $"Payload type index {type} for variant `{name}` is outside a table of {holds.Count} entries. Recompile the module");
+                Require.That(type <= holds.Count, "PLN99", $"Payload type index {type} for variant `{name}` is outside a table of {holds.Count} {(holds.Count == 1 ? "entry" : "entries")}; recompile the module");
                 if (type > 0) {
                     value = value with { Of = holds[(int)type - 1], Begins = begins, Start = ReadLeaves(ref r, holds[(int)type - 1]) };
                 }
