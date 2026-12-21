@@ -220,16 +220,18 @@ the block, the question, the place of the answer and the row, and runs the funct
 ## 4. One tick, in order
 
 Use the running plan’s schedule for each tick, including replay.
-1. If `TickInput_t` proposes a switch to plan `B`, run §6's migration in a fresh arena and adopt `B`. On a
-   refusal (`PLN20`), keep the running plan, drop `TickInput_t`'s `B`-indexed records for neutral input, and report
-   (`spec/input.md` §6).
-2. Save the previous present half from the chosen arena. Stage each `prev` copy from the chosen arena into a copy of `_world`. Check the result against the world layout before committing it.
-3. Apply the sealed input to `_world` (`input.md` §5), or neutral input on refusal.
+1. **Switch** to a prepared plan `B` before sealing the input: run §6's migration from the arena of the last tick into a
+   fresh one and adopt `B`. The input of the next tick names `B`, and until then the other worlds and saves see
+   the migrated state. On a refusal (`PLN20`) keep the running plan and arena, report (`spec/input.md` §6) and seal
+   an input without a switch. The worlds of one edit run their migrations at one instant, and adopt their plans only
+   if all of them succeed.
+2. Save the previous present half from the arena. Stage each `prev` copy from the arena into a copy of `_world`. Check the result against the world layout before committing it.
+3. Apply the sealed input to `_world` (`input.md` §5).
 4. In schedule order call `begin(self, env)` for the module instances named by §6
    at tick 1 or on a successful switch. Decide the questions of the input. Then call
    each available `tick(self, env)` in schedule order. The schedule follows world
    declaration order.
-5. Hash the arena and extend the chain with the plan that ran and the original sealed input, even on refusal.
+5. [Number](input.md#asking-for-a-function) the new questions. Hash the arena and extend the chain with the plan that ran and the sealed input.
 6. Publish the current present half with the previous half (`layout.md` §10).
 
 ## 5. Present fields

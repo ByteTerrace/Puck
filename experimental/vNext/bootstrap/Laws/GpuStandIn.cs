@@ -34,7 +34,6 @@ internal sealed unsafe partial class GpuStandIn {
           out[2] = load(u64, os[16..24])
           return out[1] != 0
         }
-        export fn read_file(host: Host, path: ptr, to: &[u8]) -> bool { return false }
         """;
 
     static readonly Lazy<Compiled> Stage = new(() => {

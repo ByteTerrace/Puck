@@ -32,8 +32,8 @@ sealed unsafe class MachineTrials {
     const int Slot = 64;
     const int Page = 4096;
 
-    /// <summary>One block: its function, its numbers, how many inputs there are where that is a number and whether all are tried, and the drawn cases.</summary>
-    public sealed record Block(FunctionSymbol Function, List<Edges.Part> Parts, BigInteger? All, bool Whole, int Drawn, Func<int, BigInteger[][]> Input);
+    /// <summary>One block: its function in the code, the types that function takes before the address of its report, their numbers, how many inputs there are where that is a number and whether all are tried, and the drawn cases.</summary>
+    public sealed record Block(string Name, IReadOnlyList<Ty> Takes, List<Edges.Part> Parts, BigInteger? All, bool Whole, int Drawn, Func<int, BigInteger[][]> Input);
 
     /// <summary><c>NotRun</c>: no process ran it. <c>Stopped</c>: it ended its process. <c>Endless</c>: it did not end.</summary>
     public enum Ending : byte { NotRun, Held, Failed, Stopped, Endless }
@@ -95,36 +95,48 @@ sealed unsafe class MachineTrials {
     /// <summary>Bytes of what the child says: the kind (1 started, 2 ended, 3 done, 4 at a drawn case), the block, and how it ended.</summary>
     const int Record = 1 + 4 + 1 + 1 + 8 + 8;
 
+    static readonly Lock running = new();
+
     /// <summary>Tries the blocks of each module. One that no process ran stays <see cref="Ending.NotRun"/>, for the interpreter.</summary>
-    public static Outcome[] Try(IReadOnlyList<(Module Code, Block Block)> blocks) {
+    /// <param name="silence">The processor time after which a block does not end, if not <see cref="Silence"/>.</param>
+    /// <param name="any">Whether one block that ends the process or does not end is enough to know: all that ran beside it are then said to end like it, and the rest does not run.</param>
+    public static Outcome[] Try(IReadOnlyList<(Module Code, Block Block)> blocks, TimeSpan? silence = null, bool any = false) {
         var ended = new Outcome[blocks.Count];
         if (!Runs || blocks.Count == 0) return ended;
         // The process starts while the code is made.
-        var starting = Task.Run(() => Shared);
+        Task.Run(() => Shared);
         var images = blocks.Select((b, i) => (b.Code, b.Block, i)).GroupBy(b => b.Code, ReferenceEqualityComparer.Instance).AsParallel().Select(g => new Image(g.First().Code, [.. g.Select(b => (b.Block, b.i))])).ToList();
         var waiting = new Queue<HashSet<int>>([[.. Enumerable.Range(0, blocks.Count)]]);
-        for (var trials = starting.Result; waiting.TryDequeue(out var left); trials = Shared) {
-            var (finished, started, at, how) = trials.Once(images, left, ended);
-            if (finished.Count == left.Count) continue;
-            trials.child.Kill();
-            trials.child.WaitForExit();
-            started.ExceptWith(finished);
-            // Without a suspect the process itself does not run here. A suspect alone is the one that ended it, and of several each is tried alone.
-            if (started.Count == 0) break;
-            left.ExceptWith(started);
-            var alone = started.Count == 1 && left.Count == 0;
-            left.ExceptWith(finished);
-            if (left.Count > 0) waiting.Enqueue(left);
-            foreach (var suspect in started) {
-                if (!alone) waiting.Enqueue([suspect]);
-                else ended[suspect] = new(how, false, 0, at);
+        // One batch at a time, so that a child that is ended has no other work.
+        lock (running) {
+            while (waiting.TryDequeue(out var left)) {
+                var trials = Shared;
+                var (finished, started, at, how) = trials.Once(images, left, ended, silence ?? Silence);
+                if (finished.Count == left.Count) continue;
+                trials.child.Kill();
+                trials.child.WaitForExit();
+                started.ExceptWith(finished);
+                // Without a suspect the process itself does not run here. A suspect alone is the one that ended it, and of several each is tried alone.
+                if (started.Count == 0) break;
+                if (any) {
+                    foreach (var suspect in started) ended[suspect] = new(how, false, 0, -1);
+                    break;
+                }
+                left.ExceptWith(started);
+                var alone = started.Count == 1 && left.Count == 0;
+                left.ExceptWith(finished);
+                if (left.Count > 0) waiting.Enqueue(left);
+                foreach (var suspect in started) {
+                    if (!alone) waiting.Enqueue([suspect]);
+                    else ended[suspect] = new(how, false, 0, at);
+                }
             }
         }
         return ended;
     }
 
     /// <summary>Has the child try the blocks in <paramref name="left"/>, and returns those it finished and those it started, and if it did not finish all, how it ended. Of a block that is tried alone it says each drawn case before.</summary>
-    (HashSet<int> Finished, HashSet<int> Started, long At, Ending How) Once(List<Image> images, HashSet<int> left, Outcome[] ended) {
+    (HashSet<int> Finished, HashSet<int> Started, long At, Ending How) Once(List<Image> images, HashSet<int> left, Outcome[] ended, TimeSpan silence) {
         var (finished, started, at, how) = (new HashSet<int>(), new HashSet<int>(), -1L, Ending.Stopped);
         lock (this) {
             try {
@@ -158,7 +170,7 @@ sealed unsafe class MachineTrials {
                         if (said.IsCompleted) break;
                         var spent = Spent();
                         if (quiet == TimeSpan.Zero) quiet = spent;
-                        if (spent - quiet < Silence) continue;
+                        if (spent - quiet < silence) continue;
                         how = Ending.Endless;
                         break;
                     }
@@ -187,13 +199,13 @@ sealed unsafe class MachineTrials {
         public byte[] Bytes { get; }
         public List<(int Number, byte[] Written)> Blocks { get; } = [];
 
-        static string Entry(Block b) => $"{b.Function.Name}{FunctionSymbol.Made}run";
+        static string Entry(Block b) => $"{b.Name}{FunctionSymbol.Made}run";
 
         public Image(Module module, List<(Block Of, int Number)> blocks) {
             var platform = OperatingSystem.IsWindows() ? Convention.Win64 : Convention.SysV;
             var frames = blocks.Select(b => new Frame(b.Of)).ToList();
             // A build folds calls of constants (WorkedOut), and so does this. An example is nothing but such calls, so its own body stays.
-            var own = blocks.Select(b => b.Of.Function.Name).Where(n => n.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal);
+            var own = blocks.Select(b => b.Of.Name).Where(n => n.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal);
             var written = module.Functions.Where(f => own.Contains(f.Name)).ToDictionary(f => f.Name, StringComparer.Ordinal);
             var folded = WorkedOut.In(module);
             folded = folded with { Functions = folded.Functions.Select(f => written.GetValueOrDefault(f.Name) ?? f).Concat(blocks.Zip(frames, (b, f) => f.Enters(Entry(b.Of), platform))).ToArray() };
@@ -246,7 +258,7 @@ sealed unsafe class MachineTrials {
 
         public Frame(Block of) {
             this.of = of;
-            leaves = [.. of.Function.Parameters.SkipLast(1).SelectMany(p => p.Type.Leaves)];
+            leaves = [.. of.Takes.SelectMany(t => t.Leaves)];
             var rooms = Leaf(leaves.Length);
             for (var i = 0; i < leaves.Length; i++) {
                 if (leaves[i].Kind == Kind.Ptr) {
@@ -286,7 +298,7 @@ sealed unsafe class MachineTrials {
                 args.Add(v);
             }
             var line = new Value("line", PType.U32);
-            body.Add(new Call(new[] { line }, of.Function.Name, args.Append(frame).ToArray()));
+            body.Add(new Call(new[] { line }, of.Name, args.Append(frame).ToArray()));
             body.Add(new Return(new[] { line }));
             return new Function(name, new Pir.Binding?[1], new[] { PType.U32 }, new Pir.Binding?[1], Effect.Node, Stage.None, null, new Region(new[] { frame }, body.ToArray()), Seq<int>.Empty) { Inbound = platform };
         }

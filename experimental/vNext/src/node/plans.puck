@@ -101,8 +101,13 @@ export struct Answer {
 }
 /// Offset of an ask's record after the id of its world.
 export const record_at: u64 = 32
-/// Offset in an ask's record of whether its question has no answer yet. The question's `u64` number comes first.
-export const waits_at: u64 = 8
+/// Offset in an ask's record of the number of the last question that got its answer. The number of the last question
+/// comes first. A question's number is the tick that asked it.
+export const answered_at: u64 = 8
+/// Offset in an ask's record of whether its question has no answer yet.
+export const waits_at: u64 = 16
+/// Size of what every ask's record begins with: the two numbers and whether it waits.
+export const ask_head: u64 = 17
 /// Offset in a row of the number of the last decided question, after the id of the asking world.
 export const decided_at: u64 = 32
 /// Size of what every row begins with: the id and the number.
@@ -620,7 +625,7 @@ export fn dress_ask(p: &Plan, i: u32, view: ptr, question_bytes: u32, answer_byt
   ask.question_bytes = question_bytes
   ask.answer_bytes = answer_bytes
   let record = u64(ask.offset) + record_at
-  return record + waits_at + 1 <= u64(world.bytes)
+  return record + ask_head <= u64(world.bytes)
       and record + u64(ask.question_at) + u64(question_bytes) <= u64(world.bytes)
       and record + u64(ask.answer_at) + u64(answer_bytes) <= u64(world.bytes)
 }
@@ -866,6 +871,16 @@ export fn advance(p: &Plan, t: u64) {
   for i in 0..length(steps) {
     Env(steps[i].env).tick = t
     if steps[i].call != null { beat(at = steps[i].call, self = steps[i].self, env = steps[i].env) }
+  }
+}
+
+/// Numbers the questions that tick `t` asked, once all its steps ran. A module only sets that the ask waits.
+export fn number(p: &Plan, t: u64, state: &[u8]) {
+  let asks = p.asks
+  for i in 0..length(asks) {
+    let record = state[u64(asks[i].offset) + record_at..] else { return }
+    if length(record) < ask_head { return }
+    if record[waits_at] != 0 and load(u64, record) == load(u64, record[answered_at..]) { store(u64, record, t) }
   }
 }
 

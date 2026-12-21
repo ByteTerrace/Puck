@@ -7,15 +7,21 @@ namespace Puck.Compiler;
 /// <summary>Command-line entry point for <c>puckc</c>.</summary>
 public static class Program {
     const string Usage = """
-        puckc run <path>... [--out <dir>] [--fresh] [--ticks n] [--dice d] [--frames]
-                                                  Play the worlds of these paths together and watch edits. With
-                                                  --ticks n, advance n more ticks of the fastest world headlessly (n > 0),
-                                                  save and print state. Resume from <dir>/run/<world>[+<world>...].
+        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--dice d] [--frames]
+                                                  Play the worlds of these paths together and watch edits. --headless
+                                                  plays without a window until Ctrl+C. --ticks n advances the fastest
+                                                  world by n more ticks as fast as they compute, without a window or
+                                                  edits (n > 0). Both save and print the state at the end.
+                                                  Resume from <dir>/run/<world>[+<world>...].
                                                   --fresh replaces that save. Use --fresh --dice d to repeat a seed
                                                   (1 to 32 hex digits). --frames includes healthy 300-frame reports.
         puckc check <path>... [--fix] [--json]    Check sources and run examples and `every` tests. --fix applies
                                                   edits marked as fixes in place, even if errors remain.
                                                   --json prints diagnostics as JSON Lines and omits file update notices.
+        puckc plant <path>... [--only <function>] [--all]
+                                                  Plant simple mistakes in the functions that `every` and `example` reach, one at a time, and tell
+                                                  which ones no block notices, each with an input that shows it. Exits with 1 if there are any.
+                                                  --all adds those for which no input that shows a difference was found.
         puckc explain [<code>]                    Explain a diagnostic such as R001: a rejected program, its diagnostic output,
                                                   and a fixed example. Without a code, list every code.
         puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting
@@ -80,12 +86,14 @@ public static class Program {
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         ulong ticks = 0;
+        string? only = null;
         var runs = Times.Runs;
-        var (fresh, frames, dice, listing, upper, weave) = (false, false, (string?)null, false, false, false);
+        var (fresh, frames, headless, dice, listing, upper, weave) = (false, false, false, (string?)null, false, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--fresh" when args[0] == "run": fresh = true; break;
                 case "--frames" when args[0] == "run": frames = true; break;
+                case "--headless" when args[0] == "run": headless = true; break;
                 case "--dice" when args[0] == "run":
                     if (++i >= args.Length || args[i].Length is 0 or > 32 || !args[i].All(char.IsAsciiHexDigit)) {
                         Console.Error.WriteLine("puckc: --dice requires 1 to 32 hexadecimal digits (0-9, a-f)");
@@ -112,6 +120,8 @@ public static class Program {
                 case "--weave" when args[0] == "prices": weave = true; break;
                 case "--runs" when args[0] == "times" && i + 1 < args.Length: runs = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
                 case "--json" when args[0] == "check": json = true; break;
+                case "--only" when args[0] == "plant" && i + 1 < args.Length: only = args[++i]; break;
+                case "--all" when args[0] == "plant": weave = true; break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
                     Console.Error.WriteLine($"puckc: unknown or incomplete option `{option}` for `{args[0]}`\n{Usage}");
                     return 2;
@@ -137,7 +147,7 @@ public static class Program {
         if (args is ["prices", ..] && paths.Count == 0) {
             return Programs.Home() is { } at ? Report(Prices.Say(at, fix, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
         }
-        if (args.Length == 0 || args[0] is not ("run" or "ask" or "rename" or "change" or "move" or "check" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
+        if (args.Length == 0 || args[0] is not ("run" or "plant" or "ask" or "rename" or "change" or "move" or "check" or "format" or "reference" or "build" or "compose" or "serve" or "link") || paths.Count == 0 || (args[0] == "link" && platform is not ("windows" or "linux"))) {
             Console.Error.WriteLine(Usage);
             return 2;
         }
@@ -156,7 +166,8 @@ public static class Program {
         if (args[0] != "format") Ahead.Start();
         var shelf = Shelf.Of(output);
         try {
-            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, frames, shelf);
+            if (args[0] == "plant") return Plant(paths, only, weave);
+            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, headless || ticks != 0, frames, shelf);
             if (args[0] == "ask" && listing) {
                 return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
             }
@@ -262,6 +273,14 @@ public static class Program {
             Console.Error.WriteLine($"puckc: {r.Message}");
             return 1;
         }
+    }
+
+    static int Plant(List<string> paths, string? only, bool all) {
+        var files = Files.Find(paths);
+        var root = Files.Root(files);
+        var sources = files.Select(f => Files.Read(root, f)).ToList();
+        var given = Files.Given(paths).Select(Path.GetFullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return sources.Where((_, i) => given.Contains(Path.GetFullPath(files[i]))).Sum(s => Planting.Say(sources, s, only, all, Console.WriteLine)) == 0 ? 0 : 1;
     }
 
     static int Check(List<Source> sources, string root, bool fix, bool json, Shelf shelf) {

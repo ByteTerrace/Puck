@@ -304,8 +304,9 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in whole {
 | `where T in u32, u64` | the types listed |
 
 `fraction` and `number` exclude `float32` if a `T` parameter has a declared range.
-Typed arguments and the expected result select a version before the
-checker tests bare numbers, as in `ceil_divide(a = 10u32, b = 4)`.
+The types of the arguments select a version, then the expected result, then
+bare numbers, as in `ceil_divide(a = 10u32, b = 4)`. A range never does:
+arguments that say different types for `T` are refused (`T001`).
 A bare decimal then rules out the integers.
 If they leave a choice, the place narrows it: shaders have no fixed-point
 types, and ticks, migrations, examples and constants no `float32`.
@@ -357,12 +358,19 @@ bitwise operators with arithmetic or one another. `and`, `or` and
 `if c then a else b` evaluate only the operands needed.
 
 **Exact width.** Where an integer is compared, is an index or the end of a
-slice, or stands before an `else`, `+ - * / % & >>`, unary `-`, `sum`, `min`,
-`max`, `clamp`, `abs` and `if` are exact up to 128 bits, in parentheses and
-inside one another too, on single numbers and over lanes alike.
-A function's argument, of a generic one too, is a place:
-it must fit its parameter, or take the `else`, and the call's result has the
-type it declares. Any other operator or call needs operands that fit their types. Shaders have no exact width.
+slice, stands before an `else` or goes into a place that says its type,
+`+ - * / % & >>`, unary `-`, `sum`, `min`, `max`, `clamp`, `abs` and `if` are
+exact up to 128 bits, in parentheses and inside one another too, on single
+numbers and over lanes alike. Any other operator needs operands that fit their
+types. Shaders have no exact width.
+
+A place that says its type is a result, an argument, a member, the target of an
+assignment, a typed `let` or `var`, or an end of a loop whose counter says its
+type. A single integer of any integer type goes in if it is proved to fit, so
+only the result has to: with `heat: u8`, `heat = max(heat - 180, 0)` stands as
+written. What is not proved takes the `else` or is refused (`R001`), and never
+changes its value. A call's result has the type that it declares, and an
+untyped `let` the type of its operands.
 
 A comparison's operands are exact further: through `+`, `-` and `*` and parentheses, a sum, difference or product
 may pass 128 bits, to 256 (`R001` past that), and two integers of types that no 128-bit type holds together
@@ -549,7 +557,8 @@ read as `map[y][x]`. See [a map](author.md#a-map).
 - For elements without arrays, a table initializer in a state field
   or member supplies all N elements in order unless every member
   has a default. An array of arrays takes a list of rows, and a row of `u8`
-  may be text of exactly its length. The name of a constant table of the
+  may be text of exactly its length. A single value fills an array, as in
+  `stock: [u8; 3] = 5`. The name of a constant table of the
   same shape starts the field with its elements. See [enum defaults](#10-exports-enums-and-flag-sets).
 - Assignment copies like-typed arrays, fixed-length views and structs
   containing arrays, even through references. Embedded views prevent
@@ -681,7 +690,16 @@ A world has one open question for each function. To try both sides in an
 [`example`](#documentation), take `let net = stack(Tide.cast)` and pass `net = &net`.
 See [what crosses between worlds](input.md#5-ports).
 
-`puckc run` plays the worlds of its paths [together](../bootstrap/Compiler/README.md#playing-worlds).
+**Edits.** `puckc run` plays the worlds of its paths [together](../bootstrap/Compiler/README.md#playing-worlds)
+and takes edits while they run. Change an export and the worlds that use it in the same save. If one of them does
+not fit, the compiler says so and all worlds keep running as they were. Otherwise all of them switch between two
+ticks, and answers already decided arrive first.
+
+- A state field that changed is read anew from the next tick on.
+- If the parameters or the result of a function changed, a question that was not decided yet is
+  withdrawn: `net.waits` is false, no answer comes, and the world can ask again.
+- Rename the export of a function with `export fish = Tide.cast from cast`. Otherwise its worlds would lose their
+  numbers.
 
 ## 9. Interfaces
 
@@ -758,12 +776,9 @@ later statements. Only fallible expressions allow `else`. Call statements, retur
 `and`, `or` or `then` require proof.
 
 Before `else`, integers are [exact](#operators-and-loops). In `gold = gold + found - spent else { return }`,
-only the final result must fit the operands’ type. In `half * (a + b)`
-with `half: fixed64`, the integer sum must fit `fixed64`.
-Failure takes the `else` branch. Only the whole value may leave its type. For an
-operation passed to a function, as in `half(v = a * b)`, bind it in its own `let`
-with `else` (`let product: i32 = a * b else { return 7 }`), use `sat` or `wrap`, or
-compute the expression in a wider type.
+only the final result must fit the type of `gold`, and in `half(v = a * b)` the
+product must fit `v`. In `half * (a + b)` with `half: fixed64`, the integer sum
+must fit `fixed64`. Failure takes the `else` branch.
 Lanes of a vector still require proof, except inside `sum`.
 
 - A function returning `T?` gives a value or `none`. T may be a scalar,
@@ -857,6 +872,16 @@ time without an end fails.
 `check` runs `every` and `example`. After new or changed `every` blocks hold it
 says which were tried on all inputs and which on drawn ones, as `serve` and
 `run` do. `build`, `compose` and `link` check without running.
+
+`puckc plant` asks what the blocks would miss. It plants one simple mistake at a
+time in the functions they reach: a comparison moved by one or turned, a sum for
+a difference, `min` for `max`, a number one off, a branch taken the other way. It
+tells each that no block notices, with an input for which the function then
+answers otherwise. Write the sentence that says which answer is right. A mistake
+for which no input shows a difference may be none, and is only counted.
+So is one that shows only for inputs which the sentences about the function pass
+over, as `n % 2 == 0 or ...` does: there the author promises nothing.
+`--all` lists both.
 `serve` and `run` try affected cases after publication. With `--ticks`,
 `run` tries them at the end and exits with 1 if one fails.
 Errors confined to documentation, examples, properties or `usual` blocks leave

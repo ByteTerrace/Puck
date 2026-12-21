@@ -80,15 +80,16 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
 
     /// <summary>Returns the record of an input that asks for <paramref name="function"/>, or null if other worlds cannot ask for it.</summary>
     /// <remarks>
-    /// Members: <c>number</c> counts the questions asked, <c>waits</c> is true while the last one has no answer, <c>answer</c> holds an answer in the tick
-    /// that it arrives (absent without a result), and <c>question</c> holds the last question (absent without parameters).
+    /// Members: <c>asked</c> is the tick of the last question, which the node writes after that tick, and <c>answered</c> the tick of the last question that
+    /// got its answer. <c>waits</c> is true while the last question has no answer, <c>answer</c> holds an answer in the tick that it arrives (absent without
+    /// a result), and <c>question</c> holds the last question (absent without parameters).
     /// </remarks>
     public Ty.Record? Asks(string function) {
         if (exports.FirstOrDefault(e => e.Name == function) is not { Asker: { } asker } f) {
             return null;
         }
         var given = f.Parameters.Select((type, i) => (Name: f.Names?[i] ?? "", Type: type)).Where((_, i) => i != 0 && i != asker).ToArray();
-        var members = new List<(string, Ty)> { ("number", Ty.U64), ("waits", Ty.Bool) };
+        var members = new List<(string, Ty)> { ("asked", Ty.U64), ("answered", Ty.U64), ("waits", Ty.Bool) };
         if (f.Result != Ty.None) members.Add(("answer", Ty.Enum.Perhaps(Stored(f.Result))));
         if (given.Length > 0) members.Add(("question", Ty.Enum.Perhaps(new Ty.Record($"{function}.question", given, module))));
         return new Ty.Record(function, [.. members], module) { Asks = true };
