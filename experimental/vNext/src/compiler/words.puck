@@ -1,0 +1,1063 @@
+/// Scans Puck source bytes into flat token, decoded-value, and diagnostic arrays with UTF-8 byte offsets.
+module Words
+import Views
+
+/// Token kinds matching `bootstrap/Compiler/Front/Lexer.cs`.
+export enum TokenKind: u8 {
+  End = 0
+  Name = 1
+  Number = 2
+  String = 3
+  Unknown = 4
+  OpenParen = 5
+  CloseParen = 6
+  OpenBrace = 7
+  CloseBrace = 8
+  OpenBracket = 9
+  CloseBracket = 10
+  Comma = 11
+  Colon = 12
+  Semicolon = 13
+  Dot = 14
+  Range = 15
+  Inclusive = 16
+  Ellipsis = 17
+  Arrow = 18
+  At = 19
+  Question = 20
+  Assign = 21
+  Equal = 22
+  NotEqual = 23
+  Less = 24
+  LessEqual = 25
+  Greater = 26
+  GreaterEqual = 27
+  ShiftLeft = 28
+  ShiftRight = 29
+  Plus = 30
+  Minus = 31
+  Star = 32
+  Slash = 33
+  Percent = 34
+  Ampersand = 35
+  Pipe = 36
+  Caret = 37
+  Tilde = 38
+}
+
+/// Lexer and parser diagnostic codes emitted without message text.
+export enum DiagCode: u8 {
+  L001 = 0
+  L002 = 1
+  L003 = 2
+  L004 = 3
+  L005 = 4
+  L006 = 5
+  L007 = 6
+  L008 = 7
+  L009 = 8
+  L010 = 9
+  L011 = 10
+  S001 = 11
+  S002 = 12
+  S003 = 13
+  S004 = 14
+  S005 = 15
+  S006 = 16
+  S007 = 17
+  S008 = 18
+  S010 = 19
+}
+
+/// Diagnostic code and half-open UTF-8 byte span.
+export struct Diag {
+  code: DiagCode
+  start: u32
+  end: u32
+}
+
+/// Flat token with UTF-8 byte offsets and an optional decoded value span inside the caller's decoded-value buffer.
+export struct Token {
+  kind: TokenKind
+  start: u32
+  length: u32
+  trivia: u32
+  value_start: u32
+  value_length: u32
+  has_value: bool
+}
+
+/// Output counts from `scan`, with `overflow` set if any caller buffer could not hold another entry.
+export struct LexResult {
+  tokens: u32
+  values: u32
+  diags: u32
+  overflow: bool
+}
+
+/// One decoded UTF-8 scalar and its byte length.
+export struct Utf8Char {
+  scalar: u32
+  length: u32
+  valid: bool
+}
+
+/// Maximum diagnostics collected per file, matching the C# compiler limit.
+export const max_diags: u32 = 200
+
+struct State {
+  at: u32
+  tokens: u32
+  values: u32
+  diags: u32
+  overflow: bool
+}
+
+struct QuoteOut {
+  value_start: u32
+  value_length: u32
+}
+
+/// Returns `true` for ASCII decimal digits `0`..`9`.
+export fn is_ascii_digit(c: u8) -> bool { return c >= '0' and c <= '9' }
+
+/// Returns `true` for ASCII hexadecimal digits.
+export fn is_ascii_hex(c: u8) -> bool {
+  return (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f') or (c >= 'A' and c <= 'F')
+}
+
+/// Returns `true` for ASCII letters or `_`.
+export fn is_ident_start(c: u8) -> bool { return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_' }
+
+/// Returns `true` for ASCII letters, digits, or `_`.
+export fn is_ident_char(c: u8) -> bool { return is_ident_start(c = c) or is_ascii_digit(c = c) }
+
+/// Decodes one UTF-8 scalar starting at `at`. Invalid sequences return `valid = false` and `length = 1`.
+export fn utf8_decode(bytes: [u8], at: u32) -> Utf8Char {
+  let b0 = bytes[at] else { return Utf8Char(scalar = 0, length = 0, valid = false) }
+  if b0 < 0x80 { return Utf8Char(scalar = b0, length = 1, valid = true) }
+  if b0 >= 0xC2 and b0 <= 0xDF {
+    let b1 = bytes[at + 1] else { return Utf8Char(scalar = 0, length = 1, valid = false) }
+    if b1 >= 0x80 and b1 <= 0xBF {
+      return Utf8Char(scalar = ((u32(b0) & 0x1F) << 6) | (u32(b1) & 0x3F), length = 2, valid = true)
+    }
+    return Utf8Char(scalar = 0, length = 1, valid = false)
+  }
+  if b0 >= 0xE0 and b0 <= 0xEF {
+    let b1 = bytes[at + 1] else { return Utf8Char(scalar = 0, length = 1, valid = false) }
+    let b2 = bytes[at + 2] else { return Utf8Char(scalar = 0, length = 1, valid = false) }
+    if b1 < 0x80 or b1 > 0xBF or b2 < 0x80 or b2 > 0xBF { return Utf8Char(scalar = 0, length = 1, valid = false) }
+    if b0 == 0xE0 and b1 < 0xA0 { return Utf8Char(scalar = 0, length = 1, valid = false) }
+    if b0 == 0xED and b1 > 0x9F { return Utf8Char(scalar = 0, length = 1, valid = false) }
+    let s = ((u32(b0) & 0x0F) << 12) | ((u32(b1) & 0x3F) << 6) | (u32(b2) & 0x3F)
+    return Utf8Char(scalar = s, length = 3, valid = true)
+  }
+  if b0 >= 0xF0 and b0 <= 0xF4 {
+    let b1 = bytes[at + 1] else { return Utf8Char(scalar = 0, length = 1, valid = false) }
+    let b2 = bytes[at + 2] else { return Utf8Char(scalar = 0, length = 1, valid = false) }
+    let b3 = bytes[at + 3] else { return Utf8Char(scalar = 0, length = 1, valid = false) }
+    if b1 < 0x80 or b1 > 0xBF or b2 < 0x80 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF {
+      return Utf8Char(scalar = 0, length = 1, valid = false)
+    }
+    if b0 == 0xF0 and b1 < 0x90 { return Utf8Char(scalar = 0, length = 1, valid = false) }
+    if b0 == 0xF4 and b1 > 0x8F { return Utf8Char(scalar = 0, length = 1, valid = false) }
+    let s = ((u32(b0) & 0x07) << 18) | ((u32(b1) & 0x3F) << 12) | ((u32(b2) & 0x3F) << 6) | (u32(b3) & 0x3F)
+    return Utf8Char(scalar = s, length = 4, valid = true)
+  }
+  return Utf8Char(scalar = 0, length = 1, valid = false)
+}
+
+/// Returns the byte length of the UTF-8 scalar at `at`, or `1` for invalid bytes.
+export fn utf8_step(bytes: [u8], at: u32) -> u32 {
+  let ch = utf8_decode(bytes = bytes, at = at)
+  return ch.length
+}
+
+/// Counts Unicode scalars in `bytes`, treating each invalid byte as one column.
+export fn utf8_columns(bytes: [u8]) -> u32 {
+  var at: u32 = 0
+  var cols: u32 = 0
+  let n = length(bytes)
+  while at < n bound Views.most {
+    let ch = utf8_decode(bytes = bytes, at = at)
+    if ch.length == 0 { break }
+    at = wrap(at + ch.length)
+    cols = sat(cols + 1)
+  }
+  return cols
+}
+
+fn is_bidi(scalar: u32) -> bool {
+  return scalar == 0x061C
+      or scalar == 0x200E
+      or scalar == 0x200F
+      or (scalar >= 0x202A and scalar <= 0x202E)
+      or (scalar >= 0x2066 and scalar <= 0x2069)
+}
+
+fn is_whitespace_scalar(scalar: u32) -> bool {
+  return scalar == 0x20
+      or (scalar >= 0x09 and scalar <= 0x0D)
+      or scalar == 0x85
+      or scalar == 0xA0
+      or scalar == 0x1680
+      or (scalar >= 0x2000 and scalar <= 0x200A)
+      or scalar == 0x2028
+      or scalar == 0x2029
+      or scalar == 0x202F
+      or scalar == 0x205F
+      or scalar == 0x3000
+}
+
+fn add_diag(st: &State, diags: &[Diag], code: DiagCode, start: u32, end: u32) {
+  let count = st.diags
+  if count >= max_diags { return }
+  for i in 0..count bound max_diags {
+    let d = diags[i] else { break }
+    if d.code == code and d.start == start { return }
+  }
+  let slot = &diags[count] else {
+    st.overflow = true
+    return
+  }
+  slot.code = code
+  slot.start = start
+  slot.end = end
+  if count < 0xFFFFFFFF {
+    st.diags = wrap(count + 1)
+  } else {
+    st.overflow = true
+  }
+}
+
+fn retract_line(st: &State, diags: &[Diag], line_start: u32, before_pos: u32) {
+  var kept: u32 = 0
+  let count = st.diags
+  for i in 0..count bound max_diags {
+    let d = diags[i] else { break }
+    let drop = d.start >= line_start and d.start < before_pos and (d.code == .L001 or d.code == .L002)
+    if not drop {
+      let dst = &diags[kept] else { break }
+      dst.code = d.code
+      dst.start = d.start
+      dst.end = d.end
+      kept = wrap(kept + 1)
+    }
+  }
+  st.diags = kept
+}
+
+fn push_byte(st: &State, values: &[u8], b: u8) {
+  let idx = st.values
+  if idx < length(values) {
+    values[idx] = b
+    st.values = if idx < 0xFFFFFFFF then wrap(idx + 1) else idx
+    if idx == 0xFFFFFFFF { st.overflow = true }
+  } else {
+    st.overflow = true
+  }
+}
+
+fn push_utf8(st: &State, values: &[u8], scalar: u32 in 0..=0x10FFFF) {
+  if scalar < 0x80 {
+    push_byte(st = &st, values = values, b = u8(scalar))
+  } else if scalar < 0x800 {
+    push_byte(st = &st, values = values, b = u8(0xC0 | (scalar >> 6)))
+    push_byte(st = &st, values = values, b = u8(0x80 | (scalar & 0x3F)))
+  } else if scalar < 0x10000 {
+    push_byte(st = &st, values = values, b = u8(0xE0 | (scalar >> 12)))
+    push_byte(st = &st, values = values, b = u8(0x80 | ((scalar >> 6) & 0x3F)))
+    push_byte(st = &st, values = values, b = u8(0x80 | (scalar & 0x3F)))
+  } else {
+    push_byte(st = &st, values = values, b = u8(0xF0 | (scalar >> 18)))
+    push_byte(st = &st, values = values, b = u8(0x80 | ((scalar >> 12) & 0x3F)))
+    push_byte(st = &st, values = values, b = u8(0x80 | ((scalar >> 6) & 0x3F)))
+    push_byte(st = &st, values = values, b = u8(0x80 | (scalar & 0x3F)))
+  }
+}
+
+fn push_token(
+  st: &State,
+  tokens: &[Token],
+  kind: TokenKind,
+  start: u32,
+  len: u32,
+  trivia: u32,
+  val_start: u32,
+  val_len: u32,
+  has_value: bool,
+) {
+  let idx = st.tokens
+  let slot = &tokens[idx] else {
+    st.overflow = true
+    return
+  }
+  slot.kind = kind
+  slot.start = start
+  slot.length = len
+  slot.trivia = trivia
+  slot.value_start = val_start
+  slot.value_length = val_len
+  slot.has_value = has_value
+  if idx < 0xFFFFFFFF {
+    st.tokens = wrap(idx + 1)
+  } else {
+    st.overflow = true
+  }
+}
+
+fn byte_at(bytes: [u8], i: u32) -> u8 { return bytes[i] else 0 }
+
+fn starts_quotes(source: [u8], at: u32) -> bool {
+  return at + 2 < length(source)
+      and byte_at(bytes = source, i = at) == '"'
+      and byte_at(bytes = source, i = at + 1) == '"'
+      and byte_at(bytes = source, i = at + 2) == '"'
+}
+
+fn hex_value(c: u8) -> u32 in 0..16 {
+  if c >= '0' and c <= '9' { return c - '0' }
+  if c >= 'a' and c <= 'f' { return 10 + (c - 'a') }
+  if c >= 'A' and c <= 'F' { return 10 + (c - 'A') }
+  return 0
+}
+
+fn ends_with(bytes: [u8], suffix: [u8]) -> bool {
+  let n = length(bytes)
+  let m = length(suffix)
+  if m > n { return false }
+  return Views.equal(a = bytes[n - m..n], b = suffix)
+}
+
+fn suffix_length(number: [u8]) -> u32 {
+  if ends_with(bytes = number, suffix = "u8") { return 2 }
+  if ends_with(bytes = number, suffix = "u16") { return 3 }
+  if ends_with(bytes = number, suffix = "u32") { return 3 }
+  if ends_with(bytes = number, suffix = "u64") { return 3 }
+  if ends_with(bytes = number, suffix = "u128") { return 4 }
+  if ends_with(bytes = number, suffix = "i8") { return 2 }
+  if ends_with(bytes = number, suffix = "i16") { return 3 }
+  if ends_with(bytes = number, suffix = "i32") { return 3 }
+  if ends_with(bytes = number, suffix = "i64") { return 3 }
+  if ends_with(bytes = number, suffix = "i128") { return 4 }
+  if ends_with(bytes = number, suffix = "fixed32") { return 7 }
+  if ends_with(bytes = number, suffix = "fixed64") { return 7 }
+  if ends_with(bytes = number, suffix = "unit64") { return 6 }
+  if ends_with(bytes = number, suffix = "float32") { return 7 }
+  return 0
+}
+
+fn is_suffix(text: [u8]) -> bool {
+  let slen = suffix_length(number = text)
+  return slen > 0 and slen == length(text)
+}
+
+/// Returns the numeric prefix length of `number`, excluding any recognized type suffix.
+export fn digits_of(number: [u8]) -> u32 {
+  let n = u32(length(number)) else { return 0 }
+  // Check suffixes first because `f` in `float32`/`fixed*` is also a hexadecimal digit.
+  let slen = suffix_length(number = number)
+  if slen > 0 { return n - slen else 0 }
+  let hex = n >= 2
+      and byte_at(bytes = number, i = 0) == '0'
+      and (byte_at(bytes = number, i = 1) == 'x' or byte_at(bytes = number, i = 1) == 'X')
+  var at: u32 = if hex then 2 else 0
+  while at < n bound Views.most {
+    let c = byte_at(bytes = number, i = at)
+    if hex {
+      if not is_ascii_hex(c = c) { break }
+    } else if not is_ascii_digit(c = c) and c != '.' {
+      break
+    }
+    at = wrap(at + 1)
+  }
+  return at
+}
+
+fn scan_number(source: [u8], st: &State, diags: &[Diag], start: u32) {
+  let n = length(source)
+  var i = st.at
+  if byte_at(bytes = source, i = start) == '0'
+      and i + 1 < n
+      and (byte_at(bytes = source, i = i) == 'x' or byte_at(bytes = source, i = i) == 'X')
+      and is_ascii_hex(c = byte_at(bytes = source, i = i + 1)) {
+    i = wrap(i + 1)
+    while i < n and is_ascii_hex(c = byte_at(bytes = source, i = i)) bound Views.most { i = wrap(i + 1) }
+  } else {
+    while i < n and is_ascii_digit(c = byte_at(bytes = source, i = i)) bound Views.most { i = wrap(i + 1) }
+    if i + 1 < n and byte_at(bytes = source, i = i) == '.' and is_ascii_digit(c = byte_at(bytes = source, i = i + 1)) {
+      i = wrap(i + 1)
+      while i < n and is_ascii_digit(c = byte_at(bytes = source, i = i)) bound Views.most { i = wrap(i + 1) }
+    }
+  }
+  while i < n and is_ident_char(c = byte_at(bytes = source, i = i)) bound Views.most { i = wrap(i + 1) }
+  let part = source[start..i] else {
+    st.at = i
+    return
+  }
+  let body = start + digits_of(number = part) else {
+    st.at = i
+    return
+  }
+  if i > body {
+    let tail = source[body..i] else {
+      st.at = i
+      return
+    }
+    if not is_suffix(text = tail) { add_diag(st = &st, diags = diags, code = .L002, start = start, end = i) }
+  }
+  st.at = i
+}
+
+fn find_newline(source: [u8], from: u32) -> u64 {
+  let n = length(source)
+  for i: u64 in u64(from)..n bound Views.most {
+    if source[i] == '\n' { return i }
+  }
+  return n
+}
+
+fn scan_lines(source: [u8], st: &State, values: &[u8], diags: &[Diag], val_start: u32) -> QuoteOut {
+  let n = length(source)
+  var first = st.at
+  while first < n and byte_at(bytes = source, i = first) == ' ' bound Views.most { first = wrap(first + 1) }
+  if first < n and byte_at(bytes = source, i = first) == '\r' { first = wrap(first + 1) }
+  if first < n and byte_at(bytes = source, i = first) == '\n' {
+    first = wrap(first + 1)
+    var line = first
+    while line <= n bound Views.most {
+      var at = line
+      while at < n
+          and (byte_at(bytes = source, i = at) == ' ' or byte_at(bytes = source, i = at) == '\t') bound Views.most {
+        at = wrap(at + 1)
+      }
+      if starts_quotes(source = source, at = at) {
+        let margin = at - line else 0
+        var from = first
+        while from <= line bound Views.most {
+          let nl = find_newline(source = source, from = from)
+          let nl32: u32 = nl else at
+          let end = if from == line then at else nl32
+          var part_end = end
+          if part_end > from and byte_at(bytes = source, i = part_end - 1) == '\r' { part_end = part_end - 1 }
+          let part_len = part_end - from else 0
+          let left_len = min(margin, part_len)
+          for k in 0..left_len bound Views.most {
+            if byte_at(bytes = source, i = wrap(from + k)) != ' ' {
+              add_diag(st = &st, diags = diags, code = .L006, start = wrap(from + k), end = wrap(from + k + 1))
+              break
+            }
+          }
+          if from == line { break }
+          if from != first { push_byte(st = &st, values = values, b = '\n') }
+          let start_copy = wrap(from + left_len)
+          for p in start_copy..part_end bound Views.most {
+            push_byte(st = &st, values = values, b = byte_at(bytes = source, i = p))
+          }
+          from = wrap(end + 1)
+        }
+        st.at = wrap(at + 3)
+        let val_len = st.values - val_start else 0
+        return QuoteOut(value_start = val_start, value_length = val_len)
+      }
+      let next_nl = find_newline(source = source, from = line)
+      if next_nl >= n { break }
+      line = u32(next_nl + 1) else { break }
+    }
+  }
+  let open_at = st.at - 3 else 0
+  add_diag(st = &st, diags = diags, code = .L003, start = open_at, end = st.at)
+  return QuoteOut(value_start = val_start, value_length = 0)
+}
+
+fn write_decimal(st: &State, values: &[u8], val_start: u32, byte_val: u8) -> u32 {
+  st.values = val_start
+  let buf = stack([u8; 3])
+  var v: u32 = byte_val
+  var count: u32 in 0..=3 = 0
+  if v == 0 {
+    push_byte(st = &st, values = values, b = '0')
+    return 1
+  }
+  while v > 0 and count < 3 bound 3 {
+    buf[count] = '0' + (v % 10)
+    v /= 10
+    count += 1
+  }
+  for k in 0..count bound 3 {
+    let b = buf[count - 1 - k]
+    push_byte(st = &st, values = values, b = b)
+  }
+  return count
+}
+
+fn scan_letter_tail(
+  source: [u8],
+  st: &State,
+  values: &[u8],
+  diags: &[Diag],
+  start: u32,
+  val_start: u32,
+  before: u32,
+) -> QuoteOut {
+  let n = length(source)
+  let closed_end = st.at
+  let val_end = st.values
+  if before == st.diags {
+    var scalars: u32 = 0
+    var p = val_start
+    while p < val_end bound Views.most {
+      let ch = utf8_decode(bytes = values, at = p)
+      if ch.length == 0 { break }
+      scalars = sat(scalars + 1)
+      p = wrap(p + ch.length)
+    }
+    let val_len = val_end - val_start else 0
+    if scalars != 1 {
+      add_diag(st = &st, diags = diags, code = .L010, start = start, end = closed_end)
+    } else if val_len != 1 or byte_at(bytes = values, i = val_start) > 127 {
+      add_diag(st = &st, diags = diags, code = .L009, start = start, end = closed_end)
+    }
+  }
+  while st.at < n and is_ident_char(c = byte_at(bytes = source, i = st.at)) bound Views.most {
+    st.at = wrap(st.at + 1)
+  }
+  if st.at > closed_end and before == st.diags {
+    add_diag(st = &st, diags = diags, code = .L002, start = start, end = st.at)
+  }
+  let val_len = val_end - val_start else 0
+  if before == st.diags and val_len == 1 {
+    let dec_len = write_decimal(
+      st = &st,
+      values = values,
+      val_start = val_start,
+      byte_val = byte_at(bytes = values, i = val_start),
+    )
+    return QuoteOut(value_start = val_start, value_length = dec_len)
+  }
+  st.values = val_start
+  return QuoteOut(value_start = val_start, value_length = 0)
+}
+
+fn scan_quoted(source: [u8], st: &State, values: &[u8], diags: &[Diag], start: u32) -> QuoteOut {
+  let n = length(source)
+  let val_start = st.values
+  if starts_quotes(source = source, at = start) {
+    st.at = wrap(start + 3)
+    return scan_lines(source = source, st = &st, values = values, diags = diags, val_start = val_start)
+  }
+  let quote = byte_at(bytes = source, i = start)
+  let letter = quote == '\''
+  let before = st.diags
+  var close: u32 = 0
+  var has_close = false
+  st.at = wrap(start + 1)
+  while st.at < n bound Views.most {
+    let c = byte_at(bytes = source, i = st.at)
+    if c == quote or c == '\n' or c == '\r' { break }
+    if letter and not has_close and st.values > val_start {
+      let is_cont = c >= 0x80 and c <= 0xBF
+      if not is_cont {
+        close = st.at
+        has_close = true
+      }
+    }
+    let ch_at = st.at
+    st.at = wrap(st.at + 1)
+    if c != '\\'
+        or st.at == n
+        or byte_at(bytes = source, i = st.at) == '\n'
+        or byte_at(bytes = source, i = st.at) == '\r' {
+      if letter and (c < 32 or c == 127) {
+        add_diag(st = &st, diags = diags, code = .L011, start = ch_at, end = st.at)
+      }
+      push_byte(st = &st, values = values, b = c)
+      continue
+    }
+    let slash = ch_at
+    let esc = byte_at(bytes = source, i = st.at)
+    st.at = wrap(st.at + 1)
+    var unicode_done = false
+    if esc == 'u' and st.at < n and byte_at(bytes = source, i = st.at) == '{' {
+      st.at = wrap(st.at + 1)
+      let digits = st.at
+      var acc: u32 = 0
+      var ok = false
+      var too_big = false
+      while st.at < n and is_ascii_hex(c = byte_at(bytes = source, i = st.at)) bound Views.most {
+        let d = hex_value(c = byte_at(bytes = source, i = st.at))
+        if acc <= 0x10FFFF {
+          acc = (acc << 4) | d
+        } else {
+          too_big = true
+        }
+        ok = true
+        st.at = wrap(st.at + 1)
+      }
+      if st.at < n
+          and byte_at(bytes = source, i = st.at) == '}'
+          and ok
+          and not too_big
+          and acc <= 0x10FFFF
+          and not (acc >= 0xD800 and acc <= 0xDFFF) {
+        push_utf8(st = &st, values = values, scalar = acc)
+        st.at = wrap(st.at + 1)
+        unicode_done = true
+      }
+    }
+    if not unicode_done {
+      if esc != quote and (esc == '"' or esc == '\'') {
+        add_diag(st = &st, diags = diags, code = .L008, start = slash, end = st.at)
+      } else if esc != quote and esc != 'n' and esc != 'r' and esc != 't' and esc != '0' and esc != '\\' {
+        add_diag(st = &st, diags = diags, code = .L004, start = slash, end = st.at)
+      }
+      let out_byte: u8 = if esc == 'n' then '\n'
+          else if esc == 'r' then '\r'
+          else if esc == 't' then '\t'
+          else if esc == '0' then 0
+          else esc
+      push_byte(st = &st, values = values, b = out_byte)
+    }
+  }
+  let _ = close
+  if st.at < n and byte_at(bytes = source, i = st.at) == quote {
+    st.at = wrap(st.at + 1)
+    if letter {
+      return scan_letter_tail(
+        source = source,
+        st = &st,
+        values = values,
+        diags = diags,
+        start = start,
+        val_start = val_start,
+        before = before,
+      )
+    }
+  } else if letter {
+    st.diags = before
+    add_diag(st = &st, diags = diags, code = .L003, start = start, end = st.at)
+    st.values = val_start
+    return QuoteOut(value_start = val_start, value_length = 0)
+  } else {
+    var line_start: u32 = 0
+    var p = start
+    while p > 0 bound Views.most {
+      p = p - 1
+      if byte_at(bytes = source, i = p) == '\n' {
+        line_start = wrap(p + 1)
+        break
+      }
+    }
+    retract_line(st = &st, diags = diags, line_start = line_start, before_pos = start)
+    add_diag(st = &st, diags = diags, code = .L003, start = start, end = st.at)
+  }
+  let val_len = st.values - val_start else 0
+  return QuoteOut(value_start = val_start, value_length = val_len)
+}
+
+fn scan_one(source: [u8], st: &State, diags: &[Diag], start: u32) -> TokenKind {
+  let n = length(source)
+  let c = byte_at(bytes = source, i = start)
+  st.at = wrap(start + 1)
+  if is_ident_start(c = c) {
+    while st.at < n and is_ident_char(c = byte_at(bytes = source, i = st.at)) bound Views.most {
+      st.at = wrap(st.at + 1)
+    }
+    return .Name
+  }
+  if is_ascii_digit(c = c) {
+    scan_number(source = source, st = &st, diags = diags, start = start)
+    return .Number
+  }
+  if c == '(' { return .OpenParen }
+  if c == ')' { return .CloseParen }
+  if c == '{' { return .OpenBrace }
+  if c == '}' { return .CloseBrace }
+  if c == '[' { return .OpenBracket }
+  if c == ']' { return .CloseBracket }
+  if c == ',' { return .Comma }
+  if c == ':' { return .Colon }
+  if c == ';' { return .Semicolon }
+  if c == '@' { return .At }
+  if c == '?' { return .Question }
+  if c == '+' { return .Plus }
+  if c == '*' { return .Star }
+  if c == '/' { return .Slash }
+  if c == '%' { return .Percent }
+  if c == '&' { return .Ampersand }
+  if c == '|' { return .Pipe }
+  if c == '^' { return .Caret }
+  if c == '~' { return .Tilde }
+  let next = if st.at < n then byte_at(bytes = source, i = st.at) else 0
+  if c == '-' {
+    if next == '>' {
+      st.at = wrap(st.at + 1)
+      return .Arrow
+    }
+    return .Minus
+  }
+  if c == '=' {
+    if next == '=' {
+      st.at = wrap(st.at + 1)
+      return .Equal
+    }
+    return .Assign
+  }
+  if c == '.' {
+    if next != '.' { return .Dot }
+    st.at = wrap(st.at + 1)
+    let after = if st.at < n then byte_at(bytes = source, i = st.at) else 0
+    if after == '=' {
+      st.at = wrap(st.at + 1)
+      return .Inclusive
+    }
+    if after == '.' {
+      st.at = wrap(st.at + 1)
+      return .Ellipsis
+    }
+    return .Range
+  }
+  if c == '<' {
+    if next == '<' {
+      st.at = wrap(st.at + 1)
+      return .ShiftLeft
+    }
+    if next == '=' {
+      st.at = wrap(st.at + 1)
+      return .LessEqual
+    }
+    return .Less
+  }
+  if c == '>' {
+    if next == '>' {
+      st.at = wrap(st.at + 1)
+      return .ShiftRight
+    }
+    if next == '=' {
+      st.at = wrap(st.at + 1)
+      return .GreaterEqual
+    }
+    return .Greater
+  }
+  if c == '!' and next == '=' {
+    st.at = wrap(st.at + 1)
+    return .NotEqual
+  }
+  let ch = utf8_decode(bytes = source, at = start)
+  st.at = wrap(start + max(ch.length, 1))
+  add_diag(st = &st, diags = diags, code = .L001, start = start, end = st.at)
+  return .Unknown
+}
+
+fn prescan(source: [u8], st: &State, diags: &[Diag]) {
+  let n = length(source)
+  var at: u32 = 0
+  while at < n and st.diags < max_diags bound Views.most {
+    let ch = utf8_decode(bytes = source, at = at)
+    let step = max(ch.length, 1)
+    if not ch.valid {
+      add_diag(st = &st, diags = diags, code = .L007, start = at, end = wrap(at + step))
+    } else if is_bidi(scalar = ch.scalar) {
+      add_diag(st = &st, diags = diags, code = .L005, start = at, end = wrap(at + step))
+    }
+    at = wrap(at + step)
+  }
+}
+
+const bidi_bad: [u8; 5] = [0xE2, 0x80, 0xAE, ' ', 0xFF]
+
+/// Scans `source` into caller-provided `tokens`, `values`, and `diags` buffers, ending with a `TokenKind.End` token.
+export fn scan(source: [u8], tokens: &[Token], values: &[u8], diags: &[Diag]) -> LexResult {
+  let st = stack(State)
+  prescan(source = source, st = &st, diags = diags)
+  let n = length(source)
+  while true bound Views.most {
+    let trivia = st.at
+    while st.at < n bound Views.most {
+      let c = byte_at(bytes = source, i = st.at)
+      if c == '/' and st.at + 1 < n and byte_at(bytes = source, i = st.at + 1) == '/' {
+        while st.at < n and byte_at(bytes = source, i = st.at) != '\n' bound Views.most {
+          st.at = wrap(st.at + 1)
+        }
+      } else if c == ' ' or (c >= 0x09 and c <= 0x0D) {
+        st.at = wrap(st.at + 1)
+      } else if c >= 0x80 {
+        let ch = utf8_decode(bytes = source, at = st.at)
+        if ch.valid and (ch.scalar == 0xFEFF or is_whitespace_scalar(scalar = ch.scalar)) {
+          st.at = wrap(st.at + ch.length)
+        } else {
+          break
+        }
+      } else {
+        break
+      }
+    }
+    let start = st.at
+    if start >= n {
+      let tlen = start - trivia else 0
+      push_token(
+        st = &st,
+        tokens = tokens,
+        kind = .End,
+        start = start,
+        len = 0,
+        trivia = tlen,
+        val_start = 0,
+        val_len = 0,
+        has_value = false,
+      )
+      return LexResult(tokens = st.tokens, values = st.values, diags = st.diags, overflow = st.overflow)
+    }
+    let first = byte_at(bytes = source, i = start)
+    let is_quote = first == '"' or first == '\''
+    if is_quote {
+      let q = scan_quoted(source = source, st = &st, values = values, diags = diags, start = start)
+      let kind: TokenKind = if first == '"' then .String else .Number
+      let len = st.at - start else 0
+      let tlen = start - trivia else 0
+      push_token(
+        st = &st,
+        tokens = tokens,
+        kind = kind,
+        start = start,
+        len = len,
+        trivia = tlen,
+        val_start = q.value_start,
+        val_len = q.value_length,
+        has_value = true,
+      )
+    } else {
+      let kind = scan_one(source = source, st = &st, diags = diags, start = start)
+      let len = st.at - start else 0
+      let tlen = start - trivia else 0
+      push_token(
+        st = &st,
+        tokens = tokens,
+        kind = kind,
+        start = start,
+        len = len,
+        trivia = tlen,
+        val_start = 0,
+        val_len = 0,
+        has_value = false,
+      )
+    }
+  }
+  return LexResult(tokens = st.tokens, values = st.values, diags = st.diags, overflow = true)
+}
+
+fn slice_eq(buf: [u8], start: u32, len: u32, want: [u8]) -> bool {
+  let part = buf[start..start + len] else { return false }
+  return Views.equal(a = part, b = want)
+}
+
+fn check_lossless(text: [u8]) -> bool {
+  let tokens = stack([Token; 64])
+  let values = stack([u8; 64])
+  let diags = stack([Diag; 64])
+  let res = scan(source = text, tokens = tokens, values = values, diags = diags)
+  if res.overflow { return true }
+  if res.tokens == 0 { return false }
+  var pos: u32 = 0
+  for i in 0..res.tokens bound 64 {
+    let t = tokens[i] else { return false }
+    if t.start - t.trivia != pos { return false }
+    pos = wrap(t.start + t.length)
+  }
+  let last = tokens[res.tokens - 1] else { return false }
+  return last.kind == .End and pos == length(text)
+}
+
+every(text: [u8]) { check_lossless(text = text) }
+
+example {
+  let src = "module Add\nfn inc(x: u32) -> u32 {\n  return x + 1\n}\n"
+  let tokens = stack([Token; 32])
+  let values = stack([u8; 32])
+  let diags = stack([Diag; 8])
+  let res = scan(source = src, tokens = tokens, values = values, diags = diags)
+  not res.overflow and res.diags == 0 and res.tokens == 18
+  tokens[0] == Token(
+        kind = .Name,
+        start = 0,
+        length = 6,
+        trivia = 0,
+        value_start = 0,
+        value_length = 0,
+        has_value = false,
+      )
+  tokens[1] == Token(
+        kind = .Name,
+        start = 7,
+        length = 3,
+        trivia = 1,
+        value_start = 0,
+        value_length = 0,
+        has_value = false,
+      )
+  tokens[4] == Token(
+        kind = .OpenParen,
+        start = 17,
+        length = 1,
+        trivia = 0,
+        value_start = 0,
+        value_length = 0,
+        has_value = false,
+      )
+  tokens[9] == Token(
+        kind = .Arrow,
+        start = 26,
+        length = 2,
+        trivia = 1,
+        value_start = 0,
+        value_length = 0,
+        has_value = false,
+      )
+  tokens[11] == Token(
+        kind = .OpenBrace,
+        start = 33,
+        length = 1,
+        trivia = 1,
+        value_start = 0,
+        value_length = 0,
+        has_value = false,
+      )
+  tokens[12] == Token(
+        kind = .Name,
+        start = 37,
+        length = 6,
+        trivia = 3,
+        value_start = 0,
+        value_length = 0,
+        has_value = false,
+      )
+  tokens[14] == Token(
+        kind = .Plus,
+        start = 46,
+        length = 1,
+        trivia = 1,
+        value_start = 0,
+        value_length = 0,
+        has_value = false,
+      )
+  tokens[15] == Token(
+        kind = .Number,
+        start = 48,
+        length = 1,
+        trivia = 1,
+        value_start = 0,
+        value_length = 0,
+        has_value = false,
+      )
+  tokens[16] == Token(
+        kind = .CloseBrace,
+        start = 50,
+        length = 1,
+        trivia = 1,
+        value_start = 0,
+        value_length = 0,
+        has_value = false,
+      )
+  tokens[17] == Token(
+        kind = .End,
+        start = 52,
+        length = 0,
+        trivia = 1,
+        value_start = 0,
+        value_length = 0,
+        has_value = false,
+      )
+}
+
+example {
+  digits_of(number = "0.5fixed64") == 3
+  digits_of(number = "0x1ffloat32") == 4
+  digits_of(number = "0x1f") == 4
+  digits_of(number = "123u8") == 3
+  digits_of(number = "123xyz") == 3
+}
+
+example {
+  let src = "\"a\\n\\u{1F41F}\" '0' 'a'u8 0..=3 ... <<= >>= != \"\"\"\n  hi\n  \"\"\""
+  let tokens = stack([Token; 32])
+  let values = stack([u8; 64])
+  let diags = stack([Diag; 8])
+  let res = scan(source = src, tokens = tokens, values = values, diags = diags)
+  not res.overflow and res.diags == 1 and diags[0].code == .L002
+  tokens[0].kind == .String and tokens[0].has_value and tokens[0].value_length == 6
+  tokens[1].kind == .Number
+      and tokens[1].has_value
+      and slice_eq(buf = values, start = tokens[1].value_start, len = tokens[1].value_length, want = "48")
+  tokens[2].kind == .Number and tokens[2].has_value and tokens[2].value_length == 0
+  tokens[4].kind == .Inclusive
+  tokens[6].kind == .Ellipsis
+  tokens[7].kind == .ShiftLeft
+  tokens[8].kind == .Assign
+  tokens[9].kind == .ShiftRight
+  tokens[10].kind == .Assign
+  tokens[11].kind == .NotEqual
+  tokens[12].kind == .String
+      and slice_eq(buf = values, start = tokens[12].value_start, len = tokens[12].value_length, want = "hi")
+}
+
+example {
+  utf8_columns(bytes = "a—b") == 3
+  utf8_columns(bytes = "²") == 1
+  utf8_columns(bytes = "’") == 1
+}
+
+example {
+  let src = "! \"\\q\" '\\\"' '' 'ab' '\t'\n\"unterm"
+  let tokens = stack([Token; 32])
+  let values = stack([u8; 64])
+  let diags = stack([Diag; 16])
+  let res = scan(source = src, tokens = tokens, values = values, diags = diags)
+  not res.overflow
+  tokens[0].kind == .Unknown
+  diags[0].code == .L001
+  diags[1].code == .L004
+  diags[2].code == .L008
+  diags[3].code == .L010
+  diags[4].code == .L010
+  diags[5].code == .L011
+  diags[6].code == .L003
+}
+
+example {
+  // Unterminated string retracts earlier L001/L002 on the same line.
+  let src = "! 123z \"unterm"
+  let tokens = stack([Token; 16])
+  let values = stack([u8; 32])
+  let diags = stack([Diag; 8])
+  let res = scan(source = src, tokens = tokens, values = values, diags = diags)
+  not res.overflow and res.diags == 1 and diags[0].code == .L003
+}
+
+example {
+  // Bidi control (U+202E), invalid UTF-8 (0xFF), and bad multiline margin tab.
+  let tokens = stack([Token; 8])
+  let values = stack([u8; 8])
+  let diags = stack([Diag; 8])
+  let res = scan(source = bidi_bad, tokens = tokens, values = values, diags = diags)
+  not res.overflow and res.diags >= 2 and diags[0].code == .L005 and diags[1].code == .L007
+}
+
+example {
+  // Multiline string margin error (tab in indentation) and bad opener.
+  let src = "\"\"\"\n\thi\n  \"\"\" \"\"\"bad"
+  let tokens = stack([Token; 8])
+  let values = stack([u8; 16])
+  let diags = stack([Diag; 8])
+  let res = scan(source = src, tokens = tokens, values = values, diags = diags)
+  not res.overflow and res.diags == 2 and diags[0].code == .L006 and diags[1].code == .L003
+}
+
+example {
+  // Non-ASCII char literal (L009) and BOM skipped as trivia.
+  let src = "\u{FEFF}'é'"
+  let tokens = stack([Token; 8])
+  let values = stack([u8; 16])
+  let diags = stack([Diag; 8])
+  let res = scan(source = src, tokens = tokens, values = values, diags = diags)
+  not res.overflow and res.diags == 1 and diags[0].code == .L009 and tokens[0].trivia == 3
+}
