@@ -1,0 +1,131 @@
+/// Sliding attacks by extraction, for timing beside Boards' forms: the occupancy under the square's mask, extracted,
+/// indexes a table of every occupancy (rooks 102,400 entries, bishops 5,248). At the upper end `extract` is one pext;
+/// at the low end a loop over the mask's set bits. Its tables are too large to build in every compile of std, so it
+/// lives here, held to the same walk.
+module Extracted
+
+// ---- the walk: one step at a time along a ray, to the edge or the first occupied square
+
+// The squares from `square` along (`dx`, `dy`) to the edge, or to the first square of `occupied`, which it includes.
+fn ray(square: u32 in 0..64, occupied: u64, dx: i32 in -1..=1, dy: i32 in -1..=1) -> u64 {
+  var found: u64 = 0
+  var x = i32(square % 8) + dx
+  var y = i32(square / 8) + dy
+  while x >= 0 and x < 8 and y >= 0 and y < 8 bound 7 else { return found } {
+    let bit = u64(1) << u64(8 * y + x)
+    found = found | bit
+    if occupied & bit != 0 { return found }
+    x = x + dx
+    y = y + dy
+  }
+  return found
+}
+
+fn rook_walked(square: u32 in 0..64, occupied: u64) -> u64 {
+  return ray(square = square, occupied = occupied, dx = 1, dy = 0)
+      | ray(square = square, occupied = occupied, dx = -1, dy = 0)
+      | ray(square = square, occupied = occupied, dx = 0, dy = 1)
+      | ray(square = square, occupied = occupied, dx = 0, dy = -1)
+}
+
+fn bishop_walked(square: u32 in 0..64, occupied: u64) -> u64 {
+  return ray(square = square, occupied = occupied, dx = 1, dy = 1)
+      | ray(square = square, occupied = occupied, dx = -1, dy = 1)
+      | ray(square = square, occupied = occupied, dx = 1, dy = -1)
+      | ray(square = square, occupied = occupied, dx = -1, dy = -1)
+}
+
+example {
+  rook_walked(square = 0, occupied = 0) == 0x01010101010101FE
+  rook_walked(square = 27, occupied = 0x0000000800200000) == 0x00000008F7080808
+  bishop_walked(square = 27, occupied = 0) == 0x8041221400142241
+}
+
+// ---- the squares whose occupancy decides a square's attacks: its rays without their last square at the edge
+
+const files_a_h: u64 = 0x8181818181818181
+const ranks_1_8: u64 = 0xFF000000000000FF
+
+fn rook_mask(square: u32 in 0..64) -> u64 {
+  let across = ray(square = square, occupied = 0, dx = 1, dy = 0) | ray(square = square, occupied = 0, dx = -1, dy = 0)
+  let along = ray(square = square, occupied = 0, dx = 0, dy = 1) | ray(square = square, occupied = 0, dx = 0, dy = -1)
+  return (across & ~files_a_h) | (along & ~ranks_1_8)
+}
+
+fn bishop_mask(square: u32 in 0..64) -> u64 {
+  return bishop_walked(square = square, occupied = 0) & ~(files_a_h | ranks_1_8)
+}
+
+example {
+  rook_mask(square = 0) == 0x000101010101017E
+  bishop_mask(square = 27) == 0x0040221400142200
+}
+
+// ---- extracted: the occupancy under the mask, extracted, indexes a table of every occupancy, square after square
+
+const rook_masks: [u64; 64] = [for s in 0..64 { rook_mask(square = s) }]
+const bishop_masks: [u64; 64] = [for s in 0..64 { bishop_mask(square = s) }]
+
+// Where each square's entries start: each square has one entry for each occupancy of its mask.
+fn rook_start(square: u32 in 0..=64) -> u64 in 0..=102400 {
+  var at: u64 in 0..=102400 = 0
+  for s in 0..square { at += u64(1) << popcount(rook_masks[s]) else { return 0 } }
+  return at
+}
+
+fn bishop_start(square: u32 in 0..=64) -> u64 in 0..=5248 {
+  var at: u64 in 0..=5248 = 0
+  for s in 0..square { at += u64(1) << popcount(bishop_masks[s]) else { return 0 } }
+  return at
+}
+
+const rook_starts: [u32 in 0..=98304; 64] = [for s in 0..64 { u32(rook_start(square = s)) }]
+const bishop_starts: [u32 in 0..=5184; 64] = [for s in 0..64 { u32(bishop_start(square = s)) }]
+
+// The square whose entries hold entry `i`, and the attacks of the occupancy that entry stands for.
+fn rook_entry(i: u32 in 0..102400) -> u64 {
+  var square: u32 in 0..64 = 63
+  while rook_starts[square] > i bound 63 else { return 0 } { square -= 1 }
+  // The walk down stops at the last square starting at or before `i`, so `past` always fits.
+  let past: u32 = i - rook_starts[square] else { return 0 }
+  return rook_walked(square = square, occupied = deposit(u64(past), rook_masks[square]))
+}
+
+fn bishop_entry(i: u32 in 0..5696) -> u64 {
+  var square: u32 in 0..64 = 63
+  while bishop_starts[square] > i bound 63 else { return 0 } { square -= 1 }
+  let past: u32 = i - bishop_starts[square] else { return 0 }
+  return bishop_walked(square = square, occupied = deposit(u64(past), bishop_masks[square]))
+}
+
+const rook_entries: [u64; 102400] = [for i in 0..102400 { rook_entry(i = i) }]
+// Past the last square's 64 entries, 448 more that no index reaches: the 9-bit index of a centre square is proved to fit only so.
+const bishop_entries: [u64; 5696] = [for i in 0..5696 { bishop_entry(i = i) }]
+
+/// Returns the squares a rook on `square` attacks over `occupied`: the occupancy under the square's mask, extracted,
+/// indexes a table of every occupancy. A rook's mask has at most 12 squares.
+export fn rook_extracted(square: u32 in 0..64, occupied: u64) -> u64 {
+  return rook_entries[rook_starts[square] + u32(extract(occupied, rook_masks[square]) & 4095)]
+}
+
+every(square: u32 in 0..64, occupied: u64) {
+  rook_extracted(square = square, occupied = occupied) == rook_walked(square = square, occupied = occupied)
+}
+
+/// Returns the squares a bishop on `square` attacks over `occupied`, as `rook_extracted` does. A bishop's mask has at
+/// most 9 squares.
+export fn bishop_extracted(square: u32 in 0..64, occupied: u64) -> u64 {
+  return bishop_entries[bishop_starts[square] + u32(extract(occupied, bishop_masks[square]) & 511)]
+}
+
+every(square: u32 in 0..64, occupied: u64) {
+  bishop_extracted(square = square, occupied = occupied) == bishop_walked(square = square, occupied = occupied)
+}
+
+// A centre square's mask has nine squares: g7 is the ninth of d4's, and with e5 and f6 empty it ends the ray.
+example {
+  bishop_extracted(square = 27, occupied = 0x0040000000000000) == bishop_walked(
+        square = 27,
+        occupied = 0x0040000000000000,
+      )
+}
