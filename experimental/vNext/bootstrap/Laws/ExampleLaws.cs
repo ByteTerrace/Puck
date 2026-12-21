@@ -224,7 +224,7 @@ public static class ExampleLaws {
         var file = Path.Combine(folder, "test.puck");
         string Check(params string[] options) {
             using var process = Process.Start(new ProcessStartInfo("dotnet", [typeof(Compiler.Program).Assembly.Location, "check", file, "--out", folder, .. options]) {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, Environment = { [Standby.Alone] = "1" },
             })!;
             var output = process.StandardOutput.ReadToEnd().TrimEnd();
             process.WaitForExit();
