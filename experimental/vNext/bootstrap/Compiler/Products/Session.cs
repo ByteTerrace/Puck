@@ -419,6 +419,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         }
         // Follow transitive dependencies because images and shaders can include imported bodies.
         var below = ModuleProduct.Reach(Checker.ImportsOf(syntax).Select(i => i.Name), products.GetValueOrDefault).ToDictionary(p => p.Name, StringComparer.Ordinal);
+        if (below.ContainsKey(Checker.PlacesIn) && faces.GetValueOrDefault(Checker.PlacesIn) is { } places) imports.TryAdd(Checker.PlacesIn, places);
         var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
         var migrate = syntax.Child(SyntaxKind.Migrate);
         var text = Builder.Source(syntax, name);
