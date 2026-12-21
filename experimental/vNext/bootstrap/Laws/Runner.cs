@@ -155,7 +155,10 @@ public static class Runner {
                 Console.WriteLine($"{Line()}: {e.Message}");
                 Interlocked.Increment(ref absent);
             } catch (Exception e) {
-                var why = e is TimeoutException ? $"time limit of {law.Within} s exceeded" : e.Message;
+                // A failed type initializer or a wrapped task says only that it failed: name the exception at the bottom and where it was thrown.
+                var root = e.GetBaseException();
+                var cause = root == e ? "" : $" because {root.GetType().Name}: {root.Message} {root.StackTrace?.Split('\n')[0].Trim()}";
+                var why = e is TimeoutException ? $"time limit of {law.Within} s exceeded" : e.Message + cause;
                 Console.WriteLine($"FAIL {Line()}: {why.ReplaceLineEndings(" | ")}");
                 Interlocked.Increment(ref failed);
             }
