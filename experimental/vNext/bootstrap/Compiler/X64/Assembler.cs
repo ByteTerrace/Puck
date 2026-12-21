@@ -143,8 +143,11 @@ public sealed class Assembler {
     /// an address of three parts costs an <c>lea</c> 2 cycles where one of two costs 1.</summary>
     static Mem Plain(Mem m) => m is { Symbol: null, Disp: 0, Scale: 1, Index: { } i } && ((int)m.Base & 7) == 5 && ((int)i & 7) != 5 ? m with { Base = i, Index = m.Base } : m;
 
-    /// <summary>Encodes ModRM, optional SIB, and displacement; <paramref name="trailing"/> is the byte size of any following immediate.</summary>
-    void Address(int reg, Mem m, int trailing = 0) {
+    /// <summary>
+    /// Encodes ModRM, optional SIB, and displacement; <paramref name="trailing"/> is the byte size of any following immediate. A displacement of one
+    /// byte counts in <paramref name="unit"/>s, which are the bytes of the vector under an EVEX prefix (Intel SDM vol. 2, §2.7.5).
+    /// </summary>
+    void Address(int reg, Mem m, int trailing = 0, int unit = 1) {
         reg = (reg & 7) << 3;
         if (m.Symbol is { } s) {
             Byte(reg | 5);
@@ -153,7 +156,7 @@ public sealed class Assembler {
             return;
         }
         var b = (int)m.Base & 7;
-        var mod = m.Disp == 0 && b != 5 ? 0 : m.Disp is >= -128 and <= 127 ? 0x40 : 0x80;
+        var mod = m.Disp == 0 && b != 5 ? 0 : m.Disp % unit == 0 && m.Disp / unit is >= -128 and <= 127 ? 0x40 : 0x80;
         if (m.Index is { } index) {
             if (index == Gpr.Rsp) {
                 throw new ArgumentException("rsp is no index");
@@ -167,7 +170,7 @@ public sealed class Assembler {
             Byte(mod | reg | b);
         }
         if (mod == 0x40) {
-            Byte(m.Disp);
+            Byte(m.Disp / unit);
         } else if (mod == 0x80) {
             Int32(m.Disp);
         }
@@ -650,6 +653,45 @@ public sealed class Assembler {
     public void Join(Xmm d, Xmm low, Xmm high) => Whole(0x3A, 0x38, (int)d, (int)low, high, 1);
     /// <summary>Emits <c>vzeroupper</c> to avoid SSE transition penalties in callers/callees while upper YMM lanes are dirty.</summary>
     public void ClearUppers() { Byte(0xC5); Byte(0xF8); Byte(0x77); }
+
+    // ---- ISA 2 (EVEX: vectors of 16, 32 or 64 bytes, three operands, no masks). Only registers 0 to 15 are named, as VEX reaches no others.
+
+    /// <summary>Emits the 4-byte EVEX prefix and opcode (Intel SDM vol. 2, §2.7.1), whose length field is <paramref name="bytes"/>. Registers are stored inverted.</summary>
+    void Evex(int prefix, bool w, int escape, int opcode, int reg, int first, int index, int rm, int bytes) {
+        Byte(0x62);
+        Byte((reg < 8 ? 0x80 : 0) | (index < 8 ? 0x40 : 0) | (rm < 8 ? 0x20 : 0) | 0x10 | escape switch { 1 => 1, 0x38 => 2, _ => 3 });
+        Byte((w ? 0x80 : 0) | (~first & 15) << 3 | 4 | prefix switch { 0 => 0, 0x66 => 1, 0xF3 => 2, _ => 3 });
+        Byte(bytes switch { 16 => 0, 32 => 0x20, 64 => 0x40, _ => throw new ArgumentException("a vector has 16, 32 or 64 bytes") } | 8);
+        Byte(opcode);
+    }
+
+    void Evex(int prefix, bool w, int escape, int opcode, int reg, int first, Xmm rm, int bytes) {
+        Evex(prefix, w, escape, opcode, reg, first, 0, (int)rm, bytes);
+        Direct(reg, (int)rm);
+    }
+
+    void Evex(int prefix, bool w, int escape, int opcode, int reg, int first, Mem m, int bytes, int trailing = 0) {
+        m = Plain(m);
+        Evex(prefix, w, escape, opcode, reg, first, (int)(m.Index ?? 0), m.Symbol is null ? (int)m.Base : 0, bytes);
+        Address(reg, m, trailing, bytes);
+    }
+
+    /// <summary>
+    /// Computes any bitwise function of three vectors into the first (<c>vpternlogd</c>/<c>vpternlogq</c>): bit <c>4 × d + 2 × x + y</c> of
+    /// <paramref name="table"/> for the bits <c>d</c>, <c>x</c> and <c>y</c> of the three. Without a mask the two forms do the same.
+    /// </summary>
+    public void Ternary(Xmm d, Xmm x, Xmm y, byte table, int bytes, bool words) {
+        Evex(0x66, words, 0x3A, 0x25, (int)d, (int)x, y, bytes);
+        Byte(table);
+    }
+    public void Ternary(Xmm d, Xmm x, Mem y, byte table, int bytes, bool words) {
+        Evex(0x66, words, 0x3A, 0x25, (int)d, (int)x, y, bytes, trailing: 1);
+        Byte(table);
+    }
+    /// <summary>Copies a vector of 64 bytes (<c>vmovdqa64</c>), or loads or stores one at any address (<c>vmovdqu64</c>).</summary>
+    public void MoveFull(Xmm d, Xmm s) => Evex(0x66, true, 1, 0x6F, (int)d, 0, s, 64);
+    public void LoadFull(Xmm d, Mem m) => Evex(0xF3, true, 1, 0x6F, (int)d, 0, m, 64);
+    public void StoreFull(Mem m, Xmm s) => Evex(0xF3, true, 1, 0x7F, (int)s, 0, m, 64);
 
     // ---- layout
 

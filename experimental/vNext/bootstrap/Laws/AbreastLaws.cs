@@ -156,6 +156,8 @@ static class AbreastLaws {
         string[] roots = [.. programs.Select((_, k) => $"f{k}")];
         var module = Inliner.Run(made.Modules["A"].Pir!, roots);
         using var native = Native.Load(module, roots);
+        // Where this processor has ISA 2, the same loops with their logic in tables (Compiler.Tables).
+        using var upper = Tier.UpperRuns ? Native.Load(module, roots, tier: Tier.Upper) : null;
         var (now, before) = (new Cost(Linker.Compile(module, roots, false), Zen2.Core), (Cost?)null);
         try {
             Abreast.Left = true;
@@ -190,10 +192,12 @@ static class AbreastLaws {
                     BigInteger[][] args = [[at], [n], [m]];
                     var result = new Interpreter(alone, after).Call(roots[k], args)[0][0];
                     if (passes.Differs(roots[k], memory, args, after, result) is { } wrong) throw new LawFailure($"{what}, a at {at}, n = {n}, m = {m}: {wrong}");
-                    var bytes = memory.AsSpan(at, Size).ToArray();
-                    long got;
-                    unsafe { fixed (byte* p = bytes) got = native.Call(roots[k], (long)p, n, m); }
-                    Assert.True((uint)got == (uint)result && bytes.AsSpan().SequenceEqual(after.AsSpan(at, Size)), $"{what}, n = {n}, m = {m}: the machine code leaves other bytes, or returns {(uint)got} and not {result}");
+                    foreach (var code in new[] { native, upper }.OfType<Native>()) {
+                        var bytes = memory.AsSpan(at, Size).ToArray();
+                        long got;
+                        unsafe { fixed (byte* p = bytes) got = code.Call(roots[k], (long)p, n, m); }
+                        Assert.True((uint)got == (uint)result && bytes.AsSpan().SequenceEqual(after.AsSpan(at, Size)), $"{what}, n = {n}, m = {m}: the machine code{(code == upper ? " for ISA 2" : "")} leaves other bytes, or returns {(uint)got} and not {result}");
+                    }
                     runs++;
                 }
             }

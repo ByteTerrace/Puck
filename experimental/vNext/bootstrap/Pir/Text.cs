@@ -178,6 +178,9 @@ public static class Printer {
             case Deposit d:
                 sb.Append(d.Result).Append(d.Extracts ? " = bits.extract " : " = bits.deposit ").Append(d.Bits).Append(", ").Append(d.Mask);
                 break;
+            case Ternary t:
+                sb.Append(t.Result).Append(" = bits.table ").Append(t.Table).Append(", ").Append(t.A).Append(", ").Append(t.B).Append(", ").Append(t.C);
+                break;
             case MatchLanes c:
                 sb.Append(c.Result).Append(" = lanes.eq ").Append(c.A).Append(", ").Append(c.B);
                 break;

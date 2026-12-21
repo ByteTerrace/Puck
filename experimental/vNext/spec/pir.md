@@ -166,7 +166,14 @@ Code that needs such words in order uses them as something besides vector lanes.
 ISA 1 runs `bits.deposit` and `bits.extract` as `pdep` and `pext`, and the upper target compiles them so. Zen 1 and 2 run those in microcode,
 so for the baseline target the compiler turns one under a constant mask into plain operations, and one under any other mask into a loop over its
 set bits with no branch on the bits ([Deposits](../bootstrap/Compiler/Lower/Deposits.cs)). See
-[integer results](arithmetic.md#3-integers). Preserve the carry as a
+[integer results](arithmetic.md#3-integers).
+
+For ISA 2 the back end makes one more instruction, which no text of a module holds: `%x = bits.table t, %a, %b, %c` on `u32x4`, `u64x4` or `u8x32`
+is any bitwise function of three vectors, bit `4a + 2b + c` of the byte `t` at each place, and becomes one `vpternlog`.
+[Tables](../bootstrap/Compiler/Lower/Tables.cs) covers expressions of `and`, `or`, `xor`, `not` and `lanes.blend` over vectors with as few of them as it finds. The law
+[`x86/tables`](../bootstrap/Laws/TableLaws.cs) holds all 256 bytes, drawn programs, and the count against an exhaustive search.
+
+Preserve the carry as a
 `bool` across operations that overwrite flags.
 
 ### 3.6 Steps not every processor has

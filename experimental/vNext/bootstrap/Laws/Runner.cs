@@ -57,6 +57,7 @@ public static class Runner {
         new("x86/reloads", ModelLaws.Reloads),
         new("x86/deposits", DepositLaws.Deposits, DepositLaws.Sample),
         new("x86/ends", EndLaws.Code, EndLaws.Sample, Within: 180),  // compiles std, the node and every world: 24 s alone
+        new("x86/tables", TableLaws.Tables, TableLaws.Sample),
         new("stub/ends", EndLaws.Choice),
         new("node/ends", NodeLaws.Ends),
         new("x86/carries", CarryLaws.Chains),

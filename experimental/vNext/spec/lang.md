@@ -676,7 +676,7 @@ Worlds admit none.
   [PIR atomic rules](pir.md#34-words-that-threads-share).
 - `u32x4` loads and stores transfer 16 bytes, low lane first, at any
   address. Operators and `bswap` run by lane.
-- CPU `u64x4` permits loads, stores, addition, XOR, AND, OR, constant
+- CPU `u64x4` permits loads, stores, addition, XOR, AND, OR, NOT, constant
   shifts, lane permutations, scalar broadcast, integer conversions,
   `clamp` and multiplication with both inputs proved below 2³² per lane.
   Calls passing or returning it must inline.

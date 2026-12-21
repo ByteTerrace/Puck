@@ -239,9 +239,10 @@ public sealed partial class Selector {
         ("Divisible", (_, f, _) => Divisible.Run(f)), ("Carried", (_, f, _) => Carried.Run(f)), ("Unroll", (_, f, _) => Unroll.Fully(f)), ("Abreast", (m, f, _) => Abreast.Run(m, f)),
         ("Twice", (_, f, _) => Unroll.ByTwo(f)), ("Exits", (_, f, _) => Exits.Run(f)), ("Deposits", (_, f, tier) => Deposits.Run(f, tier)),
         ("Values", (m, f, _) => Values.Run(m, f)), ("Height", (_, f, _) => Height.Run(f)), ("Lanes", (_, f, _) => Compiler.Lanes.Run(f)),
+        ("Tables", (_, f, tier) => Compiler.Tables.Run(f, tier)),
     ];
 
-    /// <summary>Runs lane carrying, unrolling, byte lanes, jump threading, value numbering, regrouping and lane windows on <paramref name="f"/>. Only here may code come to depend on the target.</summary>
+    /// <summary>Runs lane carrying, unrolling, byte lanes, jump threading, value numbering, regrouping, lane windows and tables of vector logic on <paramref name="f"/>. Only here may code come to depend on the target.</summary>
     public static Function Passed(Module module, Function f, Asking tier) => Passes.Aggregate(f, (made, pass) => pass.Run(module, made, tier));
 
     /// <summary>Runs <see cref="Passed"/> for a target, and then <see cref="Chosen"/>.</summary>

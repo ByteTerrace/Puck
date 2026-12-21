@@ -115,6 +115,26 @@ public sealed record Deposit(Value Result, Value Bits, Value Mask, bool Extracts
     public override IEnumerable<Value> Uses => [Bits, Mask];
 }
 
+/// <summary>
+/// Any bitwise function of three vectors, given by its table: a result bit is bit <c>4a + 2b + c</c> of <see cref="Table"/> for the bits <c>a</c>,
+/// <c>b</c> and <c>c</c> at its place (x86 <c>vpternlog</c>). An operand that is a scalar stands for all lanes.
+/// </summary>
+/// <remarks>Only the back end makes one, in code for ISA 2, so no text of a module holds it.</remarks>
+public sealed record Ternary(Value Result, byte Table, Value A, Value B, Value C) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [A, B, C];
+
+    /// <summary>The table of the same function with its first operand and its second or third exchanged.</summary>
+    public static byte Exchanged(byte table, bool third) {
+        var other = 0;
+        for (var i = 0; i < 8; i++) {
+            var to = third ? i & 2 | (i & 1) << 2 | i >> 2 : i & 1 | (i & 2) << 1 | (i & 4) >> 1;
+            other |= (table >> i & 1) << to;
+        }
+        return (byte)other;
+    }
+}
+
 /// <summary>Whether two <c>u8x32</c> are the same, lane by lane: every bit of the lane set, or none.</summary>
 public sealed record MatchLanes(Value Result, Value A, Value B) : Instr {
     public override IEnumerable<Value> Defines => [Result];

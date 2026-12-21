@@ -219,7 +219,7 @@ public sealed partial class Checker {
                 Arith.Mul => Half(o.A) && Half(o.B),
                 Arith.Sub or Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.Rotl or Arith.Rotr => false,
             },
-            Apply a => !Four(a.A),
+            Apply a => !Four(a.A) || a.Op == UnaryOp.Not,
             Cast c => !Four(c) && !Four(c.A) || c.Type.Pir is { IsInt: true } && c.A.Type.Pir is { IsInt: true },
             _ => true,
         };

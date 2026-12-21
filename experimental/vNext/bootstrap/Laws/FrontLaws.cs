@@ -368,7 +368,7 @@ public static partial class FrontLaws {
         ("F001", Lift, "offset: fixed64 = 0.1", "offset: fixed64 = 0.1 from height"), ("F002", Lift, "offset: fixed64 = 0.1", "offset: fixed64 = 0.1 retired height"), ("F003", Lift, "on: bool", $"{new string('a', 70)}: bool"),
         ("W001", Lift, "  rate 60\n", ""), ("W002", Lift, "rate 60", "rate 11"), ("W003", Lift, "lever = pad", "lever = pda"), ("W004", Lift, "lever = pad", "levre = pad"), ("W005", Lift, "lever = pad", ""),
         ("W006", Lift, "  budget { cpu 64 KiB, gpu 1 MiB }\n", ""), ("W007", Lift, "64 KiB", "64 kilobytes"),
-        ("T034", Stub, "module Math\n", "module Math\nfn f(a: u64x4, b: u64x4) -> u64x4 { return wrap(a * (b >> 32)) }\n"), ("T034", Stub, "module Math\n", "module Math\nfn f(a: u64x4) -> u64x4 { return ~a }\n"),
+        ("T034", Stub, "module Math\n", "module Math\nfn f(a: u64x4, b: u64x4) -> u64x4 { return wrap(a * (b >> 32)) }\n"), ("T034", Stub, "module Math\n", "module Math\nfn f(a: u64x4) -> u64x4 { return wrap(a - (a >> 1)) }\n"),
         ("T034", Lift, "height = clamp", "let four = (u64(1), 2, 3, 4) let most = max(four, (4, 3, 2, 1)) height = clamp"),
         // View diagnostics must report only the expected code.
         // Unprovable or unsound bounds conditions.
