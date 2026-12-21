@@ -199,7 +199,7 @@ public sealed partial class Checker {
     });
 
     /// <summary>Whether the member lives that <paramref name="id"/> names.</summary>
-    Expr Lives(Syntax s, MemoryRead at, Ty.Population p, Expr id) => Once(id, name => new Logic(true, new Comparison(Cmp.Eq, Part(name, Ty.U32, NumberAt, 1, -1), NumberOf(at, p)), Placing("lives", s, at, Occupancy(at, p, false), Generation(at, p, false), Part(name, p.Name.Members[0].Type, 0, 1, -1), Part(name, Ty.U32, AgesAt, 1, -1))));
+    Expr Lives(Syntax s, MemoryRead at, Ty.Population p, Expr id) => Once(id, name => new Logic(true, new Comparison(Cmp.Eq, Part(name, Ty.U32, NumberAt, 1, -1), NumberOf(at, p)), Placing("is_live", s, at, Occupancy(at, p, false), Generation(at, p, false), Part(name, p.Name.Members[0].Type, 0, 1, -1), Part(name, Ty.U32, AgesAt, 1, -1))));
 
     /// <summary>Whether a call adds a member. As a line of an example it says that there was room.</summary>
     bool Adds(Syntax s) => s.Kind == SyntaxKind.Invoke && s.Nodes[0] is { Kind: SyntaxKind.Select } to && to.Token(TokenKind.Name) is { } name && to.TextOf(name) == "add" && PopulationAt(to.Nodes[0]) is not null;
@@ -283,7 +283,7 @@ public sealed partial class Checker {
 
     Expr Added(Syntax s, MemoryRead at, Ty.Population p, List<Statement> first, Writes writes) {
         adds.Add(p);
-        var (take, taken) = Keep(Placing("take", s, at, Occupancy(at, p, true), Generation(at, p, true)));
+        var (take, taken) = Keep(Placing("allocate", s, at, Occupancy(at, p, true), Generation(at, p, true)));
         var (there, answer) = Answer(taken, (Ty.Maybe)taken.Type);
         var place = new Cast(p.Name.Members[0].Type, ConvertOp.Wrap, answer) { Range = new(0, p.Count - 1) };  // `take` promises a place of `generation`.
         var (none, generation) = Keep(Constant(Ty.U32, 0));
@@ -303,7 +303,7 @@ public sealed partial class Checker {
         var place = Part(id, p.Name.Members[0].Type, 0, 1, -1);
         var stride = new Ty.View(p.Element, false).Stride;
         var (ask, there) = Keep(Lives(s, at, p, id));
-        var leave = Placing("leave", s, at, Occupancy(at, p, true), place, View(new Ty.View(Byte, true), MemberAt(at, p, place), Constant(Ty.U64, stride)));
+        var leave = Placing("free", s, at, Occupancy(at, p, true), place, View(new Ty.View(Byte, true), MemberAt(at, p, place), Constant(Ty.U64, stride)));
         ends = true;
         return new Sequence(new Statement[] { first, ask, new Branch(there, new Statement[] { new Do(leave) { Overwrites = p } }, Seq<Statement>.Empty) }, there);
     }
@@ -406,7 +406,7 @@ public sealed partial class Checker {
                 var (from_, to_) = (Keep(new Advance(Part(all, Ty.Ptr, 0, 1, -1), second, ((Ty.View)from.Type).Stride)), Keep(MemberAt(crowd, p, second)));
                 steps.AddRange([
                     room, count, new Store(Whole(made), new Build(view, new Expr[] { at })),
-                    Each(first, new Do(Placing("take", f.Syntax, crowd, Occupancy(crowd, p, true), Generation(crowd, p, true)))),
+                    Each(first, new Do(Placing("allocate", f.Syntax, crowd, Occupancy(crowd, p, true), Generation(crowd, p, true)))),
                     Each(second, [from_.Store, to_.Store, .. Moved(to_.Name, from_.Name, Bytes(p.Element))]),
                 ]);
                 continue;
@@ -417,9 +417,9 @@ public sealed partial class Checker {
             var stride = new Ty.View(p.Element, false).Stride;
             steps.AddRange([
                 room, count, new Store(Whole(made), new Build(view, new Expr[] { at })),
-                Each(first, new Do(Placing("take", f.Syntax, crowd, Occupancy(crowd, p, true), Generation(crowd, p, true)))),
+                Each(first, new Do(Placing("allocate", f.Syntax, crowd, Occupancy(crowd, p, true), Generation(crowd, p, true)))),
                 Each(second, item, new Branch(there, new Statement[] { new MemoryWrite(p.Element, MemberAt(crowd, p, second), member) }, new Statement[] {
-                    new Do(Placing("leave", f.Syntax, crowd, Occupancy(crowd, p, true), second, View(new Ty.View(Byte, true), MemberAt(crowd, p, second), Constant(Ty.U64, stride)))),
+                    new Do(Placing("free", f.Syntax, crowd, Occupancy(crowd, p, true), second, View(new Ty.View(Byte, true), MemberAt(crowd, p, second), Constant(Ty.U64, stride)))),
                 })),
             ]);
         }
@@ -539,7 +539,7 @@ public sealed partial class Checker {
             var wide = new Cast(Ty.U64, ConvertOp.Convert, many) { Range = many.Range };
             first.Add(new Store(many.Place, Placing("count", s, at, Occupancy(at, p, false))));
             first.Add(new Store(names.Place, new Buffer(p.Count * name, Op(Ty.U64, Arith.Mul, wide, Constant(Ty.U64, name), new(0, p.Count * name)))));
-            first.Add(new Do(Placing("names", s, at, View(new Ty.View(Ty.U32, true), names, Op(Ty.U64, Arith.Mul, wide, Constant(Ty.U64, 2), new(0, 2 * p.Count))), Occupancy(at, p, false), Generation(at, p, false))));
+            first.Add(new Do(Placing("snapshot_ids", s, at, View(new Ty.View(Ty.U32, true), names, Op(Ty.U64, Arith.Mul, wide, Constant(Ty.U64, 2), new(0, 2 * p.Count))), Occupancy(at, p, false), Generation(at, p, false))));
             last = many;
             turn.Add(new Store(place.Place, new MemoryRead(Ty.U32, new Advance(names, counter, name)) { Viewed = true }));
             turn.Add(new Store(age.Place, new MemoryRead(Ty.U32, new Advance(Past(names, 4), counter, name)) { Viewed = true }));
@@ -563,7 +563,7 @@ public sealed partial class Checker {
         if (!adding) turn.Add(new Store(age.Place, GenerationOf(at, p, place)));
         if (removing) {
             // Another population may have been copied over this one.
-            turn.Add(new Branch(new Logic(true, new Comparison(Cmp.Eq, number, NumberOf(at, p)), Placing("lives", s, at, Occupancy(at, p, false), Generation(at, p, false), place, age)), Seq<Statement>.Empty, new Statement[] { new Continue() }));
+            turn.Add(new Branch(new Logic(true, new Comparison(Cmp.Eq, number, NumberOf(at, p)), Placing("is_live", s, at, Occupancy(at, p, false), Generation(at, p, false), place, age)), Seq<Statement>.Empty, new Statement[] { new Continue() }));
         }
         turn.Add(new Store(Whole(id), new Build(id.Type, new Expr[] { place, age, number })));
         turn.Add(new Store(Whole(member), member.Type != p.Element ? new HeldPlace(member.Type, MemberAt(at, p, place), p, over.Text, over.Span) : new MemoryRead(p.Element, MemberAt(at, p, place)) { Viewed = true }));

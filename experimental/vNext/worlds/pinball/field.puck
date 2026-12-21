@@ -69,14 +69,14 @@ export fn flip(before: Springs.Spring(1), right: bool, down: bool) -> Bat {
     response = 0,
     ticks_per_second = 60,
   )
-  let now = arm(place = s.place, right = right)
+  let now = arm(place = s.position, right = right)
   let tip = Transforms.point_to_parent(p = now, v = (long, 0, 0))
   let rail = Cushions.Rail(
     a = clamp((now.position.x, now.position.y)),
     b = clamp((tip.x, tip.y)),
     radius = rubber_radius,
   )
-  return Bat(spring = s, was = arm(place = before.place, right = right), now = now, rail = rail)
+  return Bat(spring = s, was = arm(place = before.position, right = right), now = now, rail = rail)
 }
 
 fn arm(place: fixed64, right: bool) -> Transforms.Transform {
