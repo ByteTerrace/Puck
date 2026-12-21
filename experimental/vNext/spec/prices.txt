@@ -103,8 +103,8 @@ Cpu.features by the worlds                    2.8                 77.9  7.05 a t
 Cpu.lacks                                     176.5               176.5
 Crowds.build                                  8158.0 + 101.5 each  8158.0 + 117.0 each
 Crowds.build usual                            1310.7              8158.0 + 117.0 each  jumps 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.50 0.50 0.50 0.50 1.00 1.00 1.00 1.00 1.00 0.97 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.03 0.97 1.00 1.00 0.97 0.00 0.50 0.50 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.33 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00, none 0.00, turns 32.0 32.0 31.0 32.0 1.0 31.0 32.0 8.0 3.0 32.0 0.0 0.0 0.0 0.0 32.0 256.0 32.0
-Crowds.pairs                                  0.0 + 25050.7 each  0.0 + 25557.5 each
-Crowds.pairs usual                            13056.1             0.0 + 25557.5 each  jumps 0.00 1.00 1.00 1.00 1.00 0.51 0.00 1.00 1.00 0.53 1.00 1.00 1.00 0.27 1.00 1.00 0.58 1.00 0.17 0.83 1.00 1.00 0.59 0.41 1.00 1.00 1.00 1.00 1.00 1.00 0.06 0.94 0.80 0.20 0.00 1.00 1.00 1.00 0.34 1.00 1.00 0.97 0.00 1.00 1.00 0.32 1.00 1.00, none 0.00, turns 32.0 3.0 3.0 1.3 1.5 9.0 4.7
+Crowds.pairs                                  0.0 + 25050.5 each  0.0 + 25556.5 each
+Crowds.pairs usual                            13046.9             0.0 + 25556.5 each  jumps 0.00 1.00 1.00 1.00 1.00 0.51 0.00 1.00 1.00 0.53 1.00 1.00 1.00 0.27 1.00 1.00 0.58 1.00 0.17 0.83 1.00 1.00 0.59 0.41 1.00 1.00 1.00 1.00 1.00 1.00 0.06 0.94 0.80 0.20 0.00 1.00 1.00 1.00 0.34 1.00 1.00 0.97 0.00 1.00 1.00 0.32 1.00 1.00, none 0.00, turns 32.0 3.0 3.0 1.3 1.5 9.0 4.7
 Crowds.query                                  0.0 + 807209.4 each  0.0 + 931566.9 each
 Cylinders.inside                              56.0                160.6
 Cylinders.inside usual                        14.4                152.0  jumps 0.81 0.19 0.56 0.19 0.81 0.00 1.00, none 0.81
@@ -231,16 +231,16 @@ Sha384.hash                                   707.0 + 603.3 each  707.0 + 603.3 
 Sha384.update                                 333.7 + 301.5 each  333.7 + 301.5 each
 Sorts.by_key                                  4127.2 + 44.6 each  4127.2 + 44.6 each
 Sorts.by_key by the worlds                    1066.9              4127.2 + 44.6 each  0.58 a tick
-Springs.follow for 1 lanes                    69.9                81.7
-Springs.follow for 2 lanes                    77.7                90.3
-Springs.follow for 2 lanes by the worlds      82.3                90.3  2.00 a tick, 16.6 with `speed`, `bounce`, `eager`, `hz` written in
-Springs.follow for 3 lanes                    87.5                101.7
+Springs.follow for 1 lanes                    69.9                81.2
+Springs.follow for 2 lanes                    77.4                90.1
+Springs.follow for 2 lanes by the worlds      82.0                90.1  2.00 a tick, 16.6 with `speed`, `bounce`, `eager`, `hz` written in
+Springs.follow for 3 lanes                    87.4                101.5
 Supports.support                              2336.9              2475.7
 Supports.support by the worlds                7.7                 2475.7  0.10 a tick
 Supports.support usual                        2057.9              2483.9  jumps 0.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 0.55 0.49 1.00 1.00 1.00 1.00 1.00 0.67 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.80 0.41 1.00 1.00 1.00 1.00 0.25 0.75 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 0.00 1.00 0.80 0.41 1.00 1.00 1.00 1.00 0.00 1.00 0.41, turns 57.0 56.0
-Sweeps.sweep                                  16710251.1 + 14037698.9 a turn  406718416.6
-Sweeps.sweep by the worlds                    579.6               406718416.6  0.29 a tick, 345.9 with `solid.0`, `solid.1`, `solid.2`, `solid.3`, `solid.4`, `solid.5`, `solid.6`, `solid.7`, `core`, `radius`, `tolerance`, `budget` written in
-Sweeps.sweep usual                            216.2               389746.5  jumps 0.77 0.23 0.21 0.79 1.00 0.00 1.00 0.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.95 0.05 1.00 0.00 1.00 0.00 0.77 0.00 0.82 0.77 0.00 0.82 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.00 0.17 0.17 0.00 1.00 1.00 1.00 0.55 0.45 0.45 0.45 0.45 0.55 0.55 0.55 0.59 0.41 0.41 0.41 0.00 1.00 0.10 0.10 1.00 0.00 1.00 0.81 0.19 0.91 0.91 0.17 0.00, turns 0.0 1.2
+Sweeps.sweep                                  16577680.6 + 14035339.6 a turn  406658497.1
+Sweeps.sweep by the worlds                    578.2               406658497.1  0.29 a tick, 344.2 with `solid.0`, `solid.1`, `solid.2`, `solid.3`, `solid.4`, `solid.5`, `solid.6`, `solid.7`, `core`, `radius`, `tolerance`, `budget` written in
+Sweeps.sweep usual                            212.2               389636.9  jumps 0.77 0.23 0.21 0.79 1.00 0.00 1.00 0.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.95 0.05 1.00 0.00 1.00 0.00 0.77 0.00 0.82 0.77 0.00 0.82 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.00 0.17 0.17 0.00 1.00 1.00 1.00 0.55 0.45 0.45 0.45 0.45 0.55 0.55 0.55 0.59 0.41 0.41 0.41 0.00 1.00 0.10 0.10 1.00 0.00 1.00 0.81 0.19 0.91 0.91 0.17 0.00, turns 0.0 1.2
 Texts.fixed                                   147.5               165.7
 Texts.follows                                 11.0 + 0.7 each     11.0 + 0.7 each
 Texts.number                                  32.2                32.2
@@ -299,7 +299,7 @@ Wholes.align_down for u64 by the worlds       4.3                 13.2  5.03 a t
 Wholes.align_down usual                       0.3                 0.3
 Wholes.align_up for u64                       7.8                 15.5
 Wholes.align_up for u64 by the worlds         4.3                 15.5  0.21 a tick, 0.8 with `to` written in
-Wholes.ceil_divide for i64                    5.8                 13.5
+Wholes.ceil_divide for i64                    5.6                 13.3
 Wholes.floor_divide for i64                   5.8                 13.5
 Wholes.floor_divide for i64 by the worlds     4.6                 13.5  259.07 a tick
 Wholes.floor_modulo for i64                   6.1                 13.8
