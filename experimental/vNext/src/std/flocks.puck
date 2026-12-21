@@ -47,6 +47,9 @@ export struct Steering {
 
 // ---- directions, as the old engine rounds them
 
+// One raw step.
+const step: fixed64 = 0.0000152587890625
+
 // Rounds `n / d` to the nearest whole number, halves to even.
 fn nearest(n: u128 in 0..=1 << 127, d: u128 in 1..) -> u128 {
   let q = n / d
@@ -110,6 +113,36 @@ export fn direction(v: fixed64x3) -> fixed64x3 in -1..=1 {
   )
 }
 
+every(v: fixed64x3) {
+  let d = direction(v = v)
+  all(v == 0) == all(d == 0)
+  // A unit within rounding, each lane on its lane's side, and within two steps of the exact direction rounded once.
+  all(v == 0) or abs(sum(d * d) - 1) < 0.00005
+  all(d * v >= 0)
+  let exact: fixed64x3 = unit_vector(v) * 1
+  all(abs(d - exact) <= 2 * step)
+}
+
+example {
+  let a = direction(v = (3, 4, 0))
+  raw(a.x) == 39322 and raw(a.y) == 52429 and a.z == 0
+  let b = direction(v = (0.0000152587890625, 0.0000152587890625, 0.0000152587890625))
+  raw(b.x) == 37837 and raw(b.y) == 37837 and raw(b.z) == 37837
+  let c = direction(v = (1, 2, 3))
+  raw(c.x) == 17515 and raw(c.y) == 35030 and raw(c.z) == 52546
+  // At full width the landing rounds the small lane away.
+  let d = direction(v = (140737488355327, -140737488355327, 0.18837))
+  raw(d.x) == 46341 and raw(d.y) == -46341 and d.z == 0
+  // Landed 17 bits down, y's lane is a half and goes to the even step, and its direction lies near a half step: a
+  // landing that truncated would give 2.
+  let e = direction(v = (70368744193502, 2684354563, 0.1883697509765625))
+  e.x == 1 and raw(e.y) == 3 and e.z == 0
+}
+
+// Gallery model, not recorded: the old engine's flock (src/Puck.World.Server/WorldPopulation.Flock.cs:272) takes the
+// direction of the ground's normal and of each neighbor nearer than the separation radius, a few metres away.
+usual(v: fixed64x3 in -4..=4) { direction(v = v) }
+
 // `v` less its part along the unit `axis`: the dot product rounded, then each lane of the axis times it rounded.
 fn rejected(v: fixed64x3, axis: fixed64x3 in -1..=1) -> fixed64x3 {
   let along: fixed64 = sum(v * axis)
@@ -129,6 +162,35 @@ export fn planar(v: fixed64x3, normal: fixed64x3 in -1..=1) -> fixed64x3 in -1..
   return divided(x = raw(r.x), y = raw(r.y), z = raw(r.z))
 }
 
+every(v: fixed64x3, n: fixed64x3 in -1..=1, grounded: bool) {
+  let normal: fixed64x3 = if grounded then (0, 1, 0) else direction(v = n)
+  let p = planar(v = v, normal = normal)
+  // A unit, or zero where `v` is zero or lies along the normal. On the ground it lies in the plane exactly. On a tilted
+  // plane the rejection is rounded before its direction is taken, so the direction leaves the plane by a few steps over
+  // the rejection's length.
+  all(p == 0) or abs(sum(p * p) - 1) < 0.00005
+  all(v == 0) or all(normal == 0) or any(p != 0) or abs(sum(direction(v = v) * normal)) > 0.999
+  not grounded or p.y == 0
+  abs(sum(p * normal)) * rejection(v = v, normal = normal) <= 4 * step
+}
+
+example {
+  let a = planar(v = (1, 2, 3), normal = (0, 1, 0))
+  raw(a.x) == 20724 and a.y == 0 and raw(a.z) == 62173
+  all(planar(v = (0, 5, 0), normal = (0, 1, 0)) == 0)
+  let tilt = direction(v = (1, 1, 0))
+  raw(tilt.x) == 46341 and raw(tilt.y) == 46341
+  let b = planar(v = (1, 0, 0), normal = tilt)
+  raw(b.x) == 46341 and raw(b.y) == -46341 and b.z == 0
+  // A short rejection, whose root is rounded up: rounded down, z would be a step longer.
+  let c = planar(v = (-2.3529205322265625, -2.375946044921875, -1.8629150390625), normal = tilt)
+  raw(c.x) == 405 and raw(c.y) == -405 and raw(c.z) == -65533
+}
+
+// Gallery model, not recorded: the old engine's flock (src/Puck.World.Server/WorldPopulation.Flock.cs:272) takes the
+// way from each neighbor nearer than the separation radius on the ground, where the flock's space is its tangent.
+usual(v: fixed64x3 in -4..=4) { planar(v = v, normal = (0, 1, 0)) }
+
 // Mixes two slots into one word as the old engine's `IndexPhase` does with generation and ordinal zero.
 fn phase(key: u32, index: u32) -> u32 { return wrap(key * 0x9E3779B9 + index * 0x85EBCA6B) }
 
@@ -142,6 +204,35 @@ export fn coincident(own: u32, other: u32, normal: fixed64x3 in -1..=1) -> fixed
   var way = planar(v = along, normal = normal)
   if all(way == 0) { way = tangent(normal = normal) }
   return if own < other then way else -way
+}
+
+every(a: u32 in 0..64, b: u32 in 0..64, n: fixed64x3 in -1..=1, grounded: bool) {
+  let normal: fixed64x3 = if grounded then (0, 1, 0) else direction(v = n)
+  let w = coincident(own = a, other = b, normal = normal)
+  // The two of a pair part opposite ways, along a unit in the plane, as `planar` puts it there.
+  a == b or all(w == -coincident(own = b, other = a, normal = normal))
+  abs(sum(w * w) - 1) < 0.00005
+  not grounded or w.y == 0
+  let k = phase(key = min(a, b), index = max(a, b)) % 3
+  let axis: fixed64x3 = if k == 0 then (1, 0, 0) else if k == 1 then (0, 1, 0) else (0, 0, 1)
+  abs(sum(w * normal)) < 0.0001 or abs(sum(w * normal)) * rejection(v = axis, normal = normal) <= 4 * step
+}
+
+example {
+  all(coincident(own = 0, other = 1, normal = (0, 0, 0)) == (0, 0, 1))
+  all(coincident(own = 1, other = 0, normal = (0, 0, 0)) == (0, 0, -1))
+  all(coincident(own = 0, other = 2, normal = (0, 0, 0)) == (1, 0, 0))
+  all(coincident(own = 1, other = 3, normal = (0, 0, 0)) == (0, 1, 0))
+  // The pair's axis is the normal itself: the ground's tangent, across its least lane, x first.
+  all(coincident(own = 1, other = 3, normal = (0, 1, 0)) == (0, 0, -1))
+  all(coincident(own = 3, other = 2, normal = (0, 1, 0)) == (0, 0, 1))
+}
+
+// Gallery model, not recorded: in the old engine's coincident crowd (tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:58)
+// every neighbor stands at the observer's place, on the ground or free.
+usual(own: u32 in 0..4096, other: u32 in 0..4096, grounded: bool) {
+  let normal: fixed64x3 = if grounded then (0, 1, 0) else (0, 0, 0)
+  coincident(own = own, other = other, normal = normal)
 }
 
 // A unit direction across `normal`: the cross of `normal` with its least axis, x before y before z.
@@ -168,6 +259,13 @@ fn add(m: Mean, v: fixed64x3, weight: fixed64 in 0..=1) -> Mean {
   )
 }
 
+// Gallery model, not recorded: the old engine's flock (src/Puck.World.Server/WorldPopulation.Flock.cs:272) adds each
+// neighbor's offset, velocity and repulsion to a mean, offsets within its 20 m query and weights of one.
+usual(x: i64 in -1310720..=1310720, y: i64 in -1310720..=1310720, z: i64 in -1310720..=1310720, v: fixed64x3 in -20..=20) {
+  let m = Mean(x = i128(x) * 65536, y = i128(y) * 65536, z = i128(z) * 65536, weight = 65536)
+  add(m = m, v = v, weight = 1)
+}
+
 // One lane of a mean, rounded once, halves to even. A mean lies among the lanes it weighs, so the `sat`s never
 // clamp below 2^32 neighbors.
 fn mean_lane(total: i128, weight: u64 in 1..) -> fixed64 {
@@ -181,6 +279,22 @@ fn mean(m: Mean) -> fixed64x3 {
   if m.weight == 0 { return (0, 0, 0) }
   return (mean_lane(total = m.x, weight = m.weight), mean_lane(total = m.y, weight = m.weight),
       mean_lane(total = m.z, weight = m.weight))
+}
+
+every(p: fixed64x3, q: fixed64x3, wp: fixed64 in 0..=1, wq: fixed64 in 0..=1) {
+  let none = Mean(x = 0, y = 0, z = 0, weight = 0)
+  let m = mean(m = add(m = add(m = none, v = p, weight = wp), v = q, weight = wq))
+  // Zero without weight, and otherwise among the lanes it weighs, whichever comes first.
+  wp + wq > 0 or all(m == 0)
+  wp + wq == 0 or (all(m >= min(p, q)) and all(m <= max(p, q)))
+  wq > 0 or wp == 0 or all(m == p)
+  all(mean(m = add(m = add(m = none, v = q, weight = wq), v = p, weight = wp)) == m)
+}
+
+// Gallery model, not recorded: each of the three means of the old engine's flock (src/Puck.World.Server/WorldPopulation.Flock.cs:272)
+// over 16 neighbors 20 m about, as its stress test has them (tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:76).
+usual(x: i64 in -1310720..=1310720, y: i64 in -1310720..=1310720, z: i64 in -1310720..=1310720) {
+  mean(m = Mean(x = i128(x) * 1048576, y = i128(y) * 1048576, z = i128(z) * 1048576, weight = 1048576))
 }
 
 // ---- steering
@@ -208,6 +322,27 @@ export fn capped(v: fixed64x3) -> fixed64x3 {
   return (shortened(x = sx, root = root), shortened(x = sy, root = root), shortened(x = sz, root = root))
 }
 
+every(v: fixed64x3) {
+  let c = capped(v = v)
+  // Never longer than one, unchanged within it, and otherwise shortened toward zero, lane by lane, to within a few steps.
+  sum(c * c) <= 1
+  sum(v * v) > 1 or all(c == v)
+  all(abs(c) <= abs(v)) and all(c * v >= 0)
+  sum(v * v) <= 1 or sum(c * c) > 0.9999
+}
+
+example {
+  let a = capped(v = (3, 4, 0))
+  raw(a.x) == 39321 and raw(a.y) == 52428 and a.z == 0
+  let b = capped(v = (1, 1, 1))
+  raw(b.x) == 37837 and raw(b.y) == 37837 and raw(b.z) == 37837
+  all(capped(v = (0.75, 0, -0.5)) == (0.75, 0, -0.5))
+}
+
+// Gallery model, not recorded: the old engine's flock blend (src/Puck.World.Server/WorldPopulation.Flock.cs:365) sums
+// three parts, each of length at most one, to be capped.
+usual(v: fixed64x3 in -2..=2) { capped(v = v) }
+
 // One lane of `capped`: `x 2^16 / root` toward zero. The root is at least the lane, so the `clamp` never clamps.
 fn shortened(x: i64, root: i128 in 1..) -> fixed64 in -1..=1 {
   return from_raw(i64(clamp(i128(x) * 65536 / root, -65536, 65536)))
@@ -228,6 +363,51 @@ export fn blend(
   let toward: fixed64x3 = planar(v = goal, normal = normal) * goal_weight
   let keep: fixed64x3 = planar(v = velocity, normal = normal) * inertia
   return capped(v = local + toward + keep)
+}
+
+every(
+  preference: fixed64x3 in -3..=3,
+  velocity: fixed64x3 in -64..=64,
+  goal: fixed64x3 in -64..=64,
+  n: fixed64x3 in -1..=1,
+  grounded: bool,
+  goal_weight: fixed64 in 0..=1,
+  inertia: fixed64 in 0..=1,
+) {
+  let plane: fixed64x3 = if grounded then (0, 1, 0) else n
+  let b = blend(preference = preference, velocity = velocity, goal = goal, plane = plane, goal_weight = goal_weight, inertia = inertia)
+  // The speed is capped at one. On the ground the blend stays in it exactly, and on a tilted plane it leaves it no more
+  // than its goal's and heading's directions do, weighted, and a few steps.
+  sum(b * b) <= 1
+  not grounded or b.y == 0
+  let normal = direction(v = plane)
+  let off_goal = abs(sum(planar(v = goal, normal = normal) * normal))
+  let off_heading = abs(sum(planar(v = velocity, normal = normal) * normal))
+  abs(sum(b * normal)) <= off_goal * goal_weight + off_heading * inertia + 4 * step
+}
+
+example {
+  let a = blend(preference = (1, 0, 1), velocity = (0, 0, 2), goal = (3, 0, 0), plane = (0, 1, 0), goal_weight = 0.5, inertia = 1)
+  raw(a.x) == 39321 and a.y == 0 and raw(a.z) == 52428
+  let b = blend(preference = (0.1, 0.1, -0.1), velocity = (0, 0, 0), goal = (0, 0, 0), plane = (0, 0, 0), goal_weight = 1, inertia = 1)
+  raw(b.x) == 6554 and raw(b.y) == 6554 and raw(b.z) == -6554
+  // The part along the tilted plane's normal is a half step in x and y, rounded to even before it is taken away: rounded
+  // after, x would be -23170.
+  let c = blend(
+    preference = (0.0000152587890625, 0.70709228515625, 0),
+    velocity = (0, 0, 0),
+    goal = (0, 0, 0),
+    plane = (1, 1, 0),
+    goal_weight = 0,
+    inertia = 0,
+  )
+  raw(c.x) == -23169 and raw(c.y) == 23170 and c.z == 0
+}
+
+// Gallery model, not recorded: the old engine's flock blends its cached preference with the goal and the heading each
+// tick on the ground (src/Puck.World.Server/WorldPopulation.Flock.cs:365), weights of one as its stress test has them.
+usual(preference: fixed64x3 in -1..=1, velocity: fixed64x3 in -1..=1, goal: fixed64x3 in -1..=1) {
+  blend(preference = preference, velocity = velocity, goal = goal, plane = (0, 1, 0), goal_weight = 1, inertia = 1)
 }
 
 /// Returns the steering of observer `own` among `neighbors`: each part, and their blend with the way to `goal` and
@@ -278,6 +458,43 @@ export fn evaluate(
   return Steering(separation = separate, alignment = align, cohesion = cohere, desired = desired)
 }
 
+every(
+  own: u32 in 0..4,
+  a: Neighbor,
+  b: Neighbor,
+  c: Neighbor,
+  near: fixed64x3 in -2..=2,
+  together: bool,
+  grounded: bool,
+  velocity: fixed64x3 in -64..=64,
+  goal: fixed64x3 in -64..=64,
+  weights: Weights,
+) {
+  let scene = stack([Neighbor; 4])
+  let offset: fixed64x3 = if together then (0, 0, 0) else near
+  scene[0] = Neighbor(index = a.index % 8, offset = offset, velocity = a.velocity, cohesion = a.cohesion, alignment = a.alignment)
+  scene[1] = b
+  scene[2] = c
+  scene[3] = Neighbor(index = own, offset = c.offset, velocity = c.velocity, cohesion = 1, alignment = 1)
+  let plane: fixed64x3 = if grounded then (0, 1, 0) else (0, 0, 0)
+  let s = evaluate(own = own, velocity = velocity, goal = goal, plane = plane, neighbors = scene, weights = weights)
+  // The speed is capped at one, and on the ground every part stays in it.
+  sum(s.desired * s.desired) <= 1
+  not grounded or (s.desired.y == 0 and s.separation.y == 0 and s.alignment.y == 0 and s.cohesion.y == 0)
+  // The neighbors' order does not matter, and the observer among them counts for nothing.
+  let turned = stack([Neighbor; 4])
+  turned[0] = scene[2]
+  turned[1] = scene[3]
+  turned[2] = scene[1]
+  turned[3] = scene[0]
+  let t = evaluate(own = own, velocity = velocity, goal = goal, plane = plane, neighbors = turned, weights = weights)
+  all(t.separation == s.separation) and all(t.alignment == s.alignment) and all(t.cohesion == s.cohesion)
+  all(t.desired == s.desired)
+  let u = evaluate(own = own, velocity = velocity, goal = goal, plane = plane, neighbors = scene[0..3], weights = weights)
+  all(u.separation == s.separation) and all(u.alignment == s.alignment) and all(u.cohesion == s.cohesion)
+  all(u.desired == s.desired)
+}
+
 // The old engine's answers for a scene of four neighbors, one at the observer's place and one the observer itself,
 // on the ground and free, and its answers over 400 drawn cases of each function, as hashes. The cases and the hash
 // are those of the oracle that ran the old engine's FixedFlockSteering: `draw`, `case` and `mixed` below.
@@ -302,6 +519,48 @@ example {
   trials(which = 4, cases = 400) == 0x0FB31C877EBC8325
   trials(which = 5, cases = 400) == 0xCB8803EE2EFC4FC1
 }
+
+// Gallery model, not recorded: the old engine's flock stress (tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:76)
+// steers each of 4,096 creatures on a 1 m grid by its 16 nearest within 20 m, every weight one and a separation radius
+// of one, as the world's flock calls it (src/Puck.World.Server/WorldPopulation.Flock.cs:272). Each knot here stands up
+// to half a metre off the grid, so some come within the radius, and neighbors move at up to a metre a second.
+usual crowd(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
+  let d = stack(Draws)
+  d.state = seed
+  let scene = stack([Neighbor; 16])
+  for i in 0..16 {
+    let off = smalls(d = &d, bits = 16)
+    let rise: fixed64 = if grounded then 0 else off.y
+    let velocity = capped(v = smalls(d = &d, bits = 17))
+    let cohesion: fixed64 = if (i + 1) % 3 == 0 then 0 else 1
+    scene[i] = Neighbor(index = i + 1, offset = knots[i] + (off.x, rise, off.z), velocity = velocity, cohesion = cohesion, alignment = 1)
+  }
+  let plane: fixed64x3 = if grounded then (0, 1, 0) else (0, 0, 0)
+  let w = Weights(radius = 1, separation = 1, alignment = 1, cohesion = 1, goal = 1, inertia = 1)
+  evaluate(own = 0, velocity = heading, goal = (0, 0, 1), plane = plane, neighbors = scene, weights = w)
+}
+
+// Gallery model, not recorded: the old engine's flock stress in its coincident crowd
+// (tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:58), where all 16 neighbors stand at the observer's place.
+usual huddle(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
+  let d = stack(Draws)
+  d.state = seed
+  let scene = stack([Neighbor; 16])
+  for i in 0..16 {
+    let velocity = capped(v = smalls(d = &d, bits = 17))
+    let cohesion: fixed64 = if (i + 1) % 3 == 0 then 0 else 1
+    scene[i] = Neighbor(index = i + 1, offset = (0, 0, 0), velocity = velocity, cohesion = cohesion, alignment = 1)
+  }
+  let plane: fixed64x3 = if grounded then (0, 1, 0) else (0, 0, 0)
+  let w = Weights(radius = 1, separation = 1, alignment = 1, cohesion = 1, goal = 1, inertia = 1)
+  evaluate(own = 0, velocity = heading, goal = (0, 0, 1), plane = plane, neighbors = scene, weights = w)
+}
+
+// The 16 knots of a 1 m grid on the ground nearest one of them.
+const knots: [fixed64x3; 16] = [
+  (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (1, 0, 1), (1, 0, -1), (-1, 0, 1), (-1, 0, -1),
+  (2, 0, 0), (-2, 0, 0), (0, 0, 2), (0, 0, -2), (2, 0, 1), (-2, 0, -1), (1, 0, 2), (-1, 0, -2),
+]
 
 // ---- the oracle's cases
 
@@ -430,4 +689,10 @@ fn trials(which: u64 in 0..=5, cases: u32 in 0..=4096) -> u64 {
     }
   }
   return h
+}
+
+// The length of the unit direction of `v` rejected from `normal`, as `planar` rounds it before it takes its direction.
+fn rejection(v: fixed64x3, normal: fixed64x3 in -1..=1) -> fixed64 {
+  let r = rejected(v = direction(v = v), axis = normal)
+  return sqrt(sum(r * r))
 }
