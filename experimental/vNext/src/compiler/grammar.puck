@@ -136,6 +136,7 @@ export const max_depth: u32 = 200
 const max_frames: u32 = 1024
 const max_unclear: u32 = 64
 const max_wrong: u32 = 200
+const max_meant: u32 = 64
 
 enum FrameKind: u8 {
   Expr = 0
@@ -196,6 +197,9 @@ struct ParserState {
   last_op: u32
   wrong_count: u32
   unclear_count: u32
+  meant_count: u32
+  meant_pos: [u32; 64]
+  meant_kw: [u8; 64]
   overflow: bool
 }
 
@@ -232,85 +236,330 @@ fn unclear_pair(op: u32, operand: u32) -> bool {
   return false
 }
 
-// ---- word classification tables
+// ---- compact keyword table & nearest-keyword recovery
 
-fn is_reserved(w: [u8]) -> bool {
-  return Views.equal(a = w, b = "let")
-      or Views.equal(a = w, b = "var")
-      or Views.equal(a = w, b = "if")
-      or Views.equal(a = w, b = "then")
-      or Views.equal(a = w, b = "else")
-      or Views.equal(a = w, b = "for")
-      or Views.equal(a = w, b = "in")
-      or Views.equal(a = w, b = "while")
-      or Views.equal(a = w, b = "bound")
-      or Views.equal(a = w, b = "unbounded")
-      or Views.equal(a = w, b = "return")
-      or Views.equal(a = w, b = "break")
-      or Views.equal(a = w, b = "continue")
-      or Views.equal(a = w, b = "true")
-      or Views.equal(a = w, b = "false")
-      or Views.equal(a = w, b = "null")
-      or Views.equal(a = w, b = "not")
-      or Views.equal(a = w, b = "and")
-      or Views.equal(a = w, b = "or")
-      or Views.equal(a = w, b = "old")
-      or Views.equal(a = w, b = "match")
+const kw_count: u8 = 66
+const kw_let: u8 = 1
+const kw_var: u8 = 2
+const kw_if: u8 = 3
+const kw_then: u8 = 4
+const kw_else: u8 = 5
+const kw_for: u8 = 6
+const kw_in: u8 = 7
+const kw_while: u8 = 8
+const kw_bound: u8 = 9
+const kw_unbounded: u8 = 10
+const kw_return: u8 = 11
+const kw_break: u8 = 12
+const kw_continue: u8 = 13
+const kw_true: u8 = 14
+const kw_false: u8 = 15
+const kw_null: u8 = 16
+const kw_not: u8 = 17
+const kw_and: u8 = 18
+const kw_or: u8 = 19
+const kw_old: u8 = 20
+const kw_match: u8 = 21
+const kw_module: u8 = 22
+const kw_interface: u8 = 23
+const kw_world: u8 = 24
+const kw_node: u8 = 25
+const kw_raw: u8 = 26
+const kw_import: u8 = 27
+const kw_input: u8 = 28
+const kw_state: u8 = 29
+const kw_random: u8 = 30
+const kw_const: u8 = 31
+const kw_struct: u8 = 32
+const kw_enum: u8 = 33
+const kw_set: u8 = 34
+const kw_begin: u8 = 35
+const kw_tick: u8 = 36
+const kw_migrate: u8 = 37
+const kw_fn: u8 = 38
+const kw_positional: u8 = 39
+const kw_export: u8 = 40
+const kw_foreign: u8 = 41
+const kw_cell: u8 = 42
+const kw_entry: u8 = 43
+const kw_pass: u8 = 44
+const kw_example: u8 = 45
+const kw_every: u8 = 46
+const kw_usual: u8 = 47
+const kw_rate: u8 = 48
+const kw_seat: u8 = 49
+const kw_port: u8 = 50
+const kw_budget: u8 = 51
+const kw_os: u8 = 52
+const kw_worlds: u8 = 53
+const kw_retiring: u8 = 54
+const kw_vertex: u8 = 55
+const kw_fragment: u8 = 56
+const kw_draw: u8 = 57
+const kw_unsigned: u8 = 58
+const kw_signed: u8 = 59
+const kw_wide: u8 = 60
+const kw_unit: u8 = 61
+
+const fl_reserved: u8 = 1
+const fl_item: u8 = 2
+const fl_top: u8 = 4
+const fl_world: u8 = 8
+const fl_node: u8 = 16
+const fl_exportable: u8 = 32
+const fl_beside: u8 = 64
+const fl_usual_alias: u8 = 128
+
+const kw_flags: [u8; 67] = [
+  0, fl_reserved, fl_reserved, fl_reserved, fl_reserved, fl_reserved, fl_reserved, fl_reserved, fl_reserved,
+  fl_reserved, fl_reserved, fl_reserved, fl_reserved, fl_reserved, fl_reserved, fl_reserved, fl_reserved, fl_reserved,
+  fl_reserved, fl_reserved, fl_reserved, fl_reserved, fl_top, fl_top, fl_top, fl_top, 0, fl_item, fl_item,
+  fl_item | fl_exportable, fl_item, fl_item | fl_exportable, fl_item | fl_exportable, fl_item | fl_exportable,
+  fl_item | fl_exportable, fl_item, fl_item, fl_item, fl_item | fl_exportable, fl_item | fl_exportable,
+  fl_item | fl_world, fl_item, fl_item, fl_item | fl_node, fl_item, fl_item, fl_item, fl_item, fl_world | fl_node,
+  fl_world, fl_world, fl_world | fl_node, fl_node, fl_node, fl_node, 0, 0, 0, fl_beside, fl_beside, fl_beside,
+  fl_beside, fl_usual_alias, fl_usual_alias, fl_usual_alias, fl_usual_alias, fl_usual_alias
+]
+
+fn kw_text(id: u8) -> [u8] {
+  if id == 1 { return "let" }
+  if id == 2 { return "var" }
+  if id == 3 { return "if" }
+  if id == 4 { return "then" }
+  if id == 5 { return "else" }
+  if id == 6 { return "for" }
+  if id == 7 { return "in" }
+  if id == 8 { return "while" }
+  if id == 9 { return "bound" }
+  if id == 10 { return "unbounded" }
+  if id == 11 { return "return" }
+  if id == 12 { return "break" }
+  if id == 13 { return "continue" }
+  if id == 14 { return "true" }
+  if id == 15 { return "false" }
+  if id == 16 { return "null" }
+  if id == 17 { return "not" }
+  if id == 18 { return "and" }
+  if id == 19 { return "or" }
+  if id == 20 { return "old" }
+  if id == 21 { return "match" }
+  if id == 22 { return "module" }
+  if id == 23 { return "interface" }
+  if id == 24 { return "world" }
+  if id == 25 { return "node" }
+  if id == 26 { return "raw" }
+  if id == 27 { return "import" }
+  if id == 28 { return "input" }
+  if id == 29 { return "state" }
+  if id == 30 { return "random" }
+  if id == 31 { return "const" }
+  if id == 32 { return "struct" }
+  if id == 33 { return "enum" }
+  if id == 34 { return "set" }
+  if id == 35 { return "begin" }
+  if id == 36 { return "tick" }
+  if id == 37 { return "migrate" }
+  if id == 38 { return "fn" }
+  if id == 39 { return "positional" }
+  if id == 40 { return "export" }
+  if id == 41 { return "foreign" }
+  if id == 42 { return "cell" }
+  if id == 43 { return "entry" }
+  if id == 44 { return "pass" }
+  if id == 45 { return "example" }
+  if id == 46 { return "every" }
+  if id == 47 { return "usual" }
+  if id == 48 { return "rate" }
+  if id == 49 { return "seat" }
+  if id == 50 { return "port" }
+  if id == 51 { return "budget" }
+  if id == 52 { return "os" }
+  if id == 53 { return "worlds" }
+  if id == 54 { return "retiring" }
+  if id == 55 { return "vertex" }
+  if id == 56 { return "fragment" }
+  if id == 57 { return "draw" }
+  if id == 58 { return "unsigned" }
+  if id == 59 { return "signed" }
+  if id == 60 { return "wide" }
+  if id == 61 { return "unit" }
+  if id == 62 { return "bench" }
+  if id == 63 { return "benchmark" }
+  if id == 64 { return "workload" }
+  if id == 65 { return "typical" }
+  if id == 66 { return "profile" }
+  return ""
 }
 
-fn is_item_word(w: [u8]) -> bool {
-  return Views.equal(a = w, b = "import")
-      or Views.equal(a = w, b = "input")
-      or Views.equal(a = w, b = "state")
-      or Views.equal(a = w, b = "random")
-      or Views.equal(a = w, b = "const")
-      or Views.equal(a = w, b = "struct")
-      or Views.equal(a = w, b = "enum")
-      or Views.equal(a = w, b = "set")
-      or Views.equal(a = w, b = "begin")
-      or Views.equal(a = w, b = "tick")
-      or Views.equal(a = w, b = "migrate")
-      or Views.equal(a = w, b = "fn")
-      or Views.equal(a = w, b = "positional")
-      or Views.equal(a = w, b = "export")
-      or Views.equal(a = w, b = "foreign")
-      or Views.equal(a = w, b = "cell")
-      or Views.equal(a = w, b = "entry")
-      or Views.equal(a = w, b = "pass")
-      or Views.equal(a = w, b = "example")
-      or Views.equal(a = w, b = "every")
-      or Views.equal(a = w, b = "usual")
+fn kw_id(w: [u8]) -> u8 {
+  if length(w) == 0 or length(w) > 12 { return 0 }
+  for i: u8 in 1..=kw_count bound 66 {
+    if Views.equal(a = w, b = kw_text(id = i)) { return i }
+  }
+  return 0
 }
 
-fn is_top_word(w: [u8]) -> bool {
-  return Views.equal(a = w, b = "module")
-      or Views.equal(a = w, b = "interface")
-      or Views.equal(a = w, b = "world")
-      or Views.equal(a = w, b = "node")
+fn kw_has(w: [u8], flag: u8) -> bool {
+  let id = kw_id(w = w)
+  if id == 0 or id > kw_count { return false }
+  return (kw_flags[id] & flag) != 0
 }
 
-fn is_world_item(w: [u8]) -> bool {
-  return Views.equal(a = w, b = "rate")
-      or Views.equal(a = w, b = "seat")
-      or Views.equal(a = w, b = "port")
-      or Views.equal(a = w, b = "export")
-      or Views.equal(a = w, b = "budget")
+fn is_reserved(w: [u8]) -> bool { return kw_has(w = w, flag = fl_reserved) }
+
+fn is_item_word(w: [u8]) -> bool { return kw_has(w = w, flag = fl_item) }
+
+fn is_top_word(w: [u8]) -> bool { return kw_has(w = w, flag = fl_top) }
+
+fn is_world_item(w: [u8]) -> bool { return kw_has(w = w, flag = fl_world) }
+
+fn is_node_item(w: [u8]) -> bool { return kw_has(w = w, flag = fl_node) }
+
+fn is_exportable_word(w: [u8]) -> bool { return kw_has(w = w, flag = fl_exportable) }
+
+fn is_beside_word(w: [u8]) -> bool { return kw_has(w = w, flag = fl_beside) }
+
+fn is_usual_alias(w: [u8]) -> bool { return kw_has(w = w, flag = fl_usual_alias) }
+
+const kw_tops: [u8; 4] = [kw_module, kw_interface, kw_world, kw_node]
+const kw_tops_raw: [u8; 5] = [kw_module, kw_interface, kw_world, kw_node, kw_raw]
+const kw_exportables: [u8; 7] = [kw_const, kw_struct, kw_enum, kw_set, kw_state, kw_fn, kw_positional]
+const kw_foreign_items: [u8; 2] = [kw_fn, kw_positional]
+const kw_pass_items: [u8; 3] = [kw_vertex, kw_fragment, kw_draw]
+const kw_world_items: [u8; 5] = [kw_rate, kw_seat, kw_port, kw_export, kw_budget]
+const kw_node_items: [u8; 6] = [kw_os, kw_rate, kw_worlds, kw_retiring, kw_entry, kw_budget]
+const kw_and_or: [u8; 2] = [kw_and, kw_or]
+const kw_every_only: [u8; 1] = [kw_every]
+const kw_stmt_end: [u8; 3] = [kw_return, kw_break, kw_continue]
+const kw_stmt_let_var: [u8; 2] = [kw_let, kw_var]
+const kw_stmt_for: [u8; 4] = [kw_for, kw_return, kw_if, kw_while]
+const kw_stmt_plain: [u8; 4] = [kw_return, kw_if, kw_while, kw_match]
+const kw_stmt_return: [u8; 1] = [kw_return]
+const kw_stmt_paren: [u8; 6] = [kw_let, kw_var, kw_return, kw_if, kw_while, kw_match]
+
+fn lex_less(a: [u8], b: [u8]) -> bool {
+  let la = length(a)
+  let lb = length(b)
+  let n = min(la, lb)
+  for i in 0..n bound 32 {
+    let ba = a[i] else { return true }
+    let bb = b[i] else { return false }
+    if ba != bb { return ba < bb }
+  }
+  return la < lb
 }
 
-fn is_node_item(w: [u8]) -> bool {
-  return Views.equal(a = w, b = "os")
-      or Views.equal(a = w, b = "rate")
-      or Views.equal(a = w, b = "worlds")
-      or Views.equal(a = w, b = "retiring")
-      or Views.equal(a = w, b = "entry")
-      or Views.equal(a = w, b = "budget")
+fn common_prefix(a: [u8], b: [u8]) -> u32 {
+  let n = min(length(a), length(b))
+  var k: u32 = 0
+  while k < n bound 32 {
+    let ba = a[k] else { break }
+    let bb = b[k] else { break }
+    if ba != bb { break }
+    k = wrap(k + 1)
+  }
+  return k
 }
 
-fn is_beside_word(w: [u8]) -> bool {
-  return Views.equal(a = w, b = "unsigned")
-      or Views.equal(a = w, b = "signed")
-      or Views.equal(a = w, b = "wide")
-      or Views.equal(a = w, b = "unit")
+fn damerau_dist(a: [u8], b: [u8]) -> u32 {
+  let la: u32 = u32(length(a)) else { return 255 }
+  let lb: u32 = u32(length(b)) else { return 255 }
+  if la > 24 or lb > 24 { return 255 }
+  let dp = stack([u8; 625])
+  for i in 0..=la bound 25 { dp[i * 25] = u8(i) }
+  for j in 0..=lb bound 25 { dp[j] = u8(j) }
+  for i in 1..=la bound 24 {
+    let ai = a[i - 1]
+    for j in 1..=lb bound 24 {
+      let bj = b[j - 1]
+      let cost: u8 = if ai == bj then 0 else 1
+      let del: u8 = sat(dp[(i - 1) * 25 + j] + 1)
+      let ins: u8 = sat(dp[i * 25 + (j - 1)] + 1)
+      let sub: u8 = sat(dp[(i - 1) * 25 + (j - 1)] + cost)
+      var best = min(min(del, ins), sub)
+      if i > 1 and j > 1 {
+        let ai2 = a[i - 2]
+        let bj2 = b[j - 2]
+        if ai == bj2 and ai2 == bj {
+          let tr: u8 = sat(dp[(i - 2) * 25 + (j - 2)] + 1)
+          if tr < best { best = tr }
+        }
+      }
+      dp[i * 25 + j] = best
+    }
+  }
+  return u32(dp[la * 25 + lb])
+}
+
+fn better_cand(word: [u8], cand_id: u8, cand_d: u32, best_id: u8, best_d: u32, best_pre: u32) -> bool {
+  if cand_d > best_d { return false }
+  if cand_d < best_d { return true }
+  let cw = kw_text(id = cand_id)
+  let cp = common_prefix(a = word, b = cw)
+  if cp > best_pre { return true }
+  if cp < best_pre { return false }
+  return lex_less(a = cw, b = kw_text(id = best_id))
+}
+
+fn nearest_in(word: [u8], cands: [u8]) -> u8 {
+  let lw = u32(length(word)) else { return 0 }
+  if lw == 0 or lw > 24 { return 0 }
+  var best_id: u8 = 0
+  var best_d: u32 = 255
+  var best_pre: u32 = 0
+  for i in 0..length(cands) bound 66 {
+    let cid = cands[i] else { break }
+    let cw = kw_text(id = cid)
+    let lc = u32(length(cw)) else { continue }
+    let limit = max(1, max(lw, lc) / 3)
+    let d = damerau_dist(a = word, b = cw)
+    if d <= limit
+        and (best_id == 0
+            or better_cand(
+              word = word,
+              cand_id = cid,
+              cand_d = d,
+              best_id = best_id,
+              best_d = best_d,
+              best_pre = best_pre,
+            )) {
+      best_id = cid
+      best_d = d
+      best_pre = common_prefix(a = word, b = cw)
+    }
+  }
+  return best_id
+}
+
+fn nearest_module_item(word: [u8], skip_id: u8) -> u8 {
+  let lw = u32(length(word)) else { return 0 }
+  if lw == 0 or lw > 24 { return 0 }
+  var best_id: u8 = 0
+  var best_d: u32 = 255
+  var best_pre: u32 = 0
+  for cid: u8 in 1..=kw_count bound 66 {
+    let fl = kw_flags[cid]
+    if (fl & (fl_item | fl_top)) == 0 or cid == skip_id { continue }
+    let cw = kw_text(id = cid)
+    let lc = u32(length(cw)) else { continue }
+    let limit = max(1, max(lw, lc) / 3)
+    let d = damerau_dist(a = word, b = cw)
+    if d <= limit
+        and (best_id == 0
+            or better_cand(
+              word = word,
+              cand_id = cid,
+              cand_d = d,
+              best_id = best_id,
+              best_d = best_d,
+              best_pre = best_pre,
+            )) {
+      best_id = cid
+      best_d = d
+      best_pre = common_prefix(a = word, b = cw)
+    }
+  }
+  return best_id
 }
 
 // ---- token access helpers
@@ -368,8 +617,34 @@ fn is_w(source: [u8], tokens: [Words.Token], i: u32, w: [u8]) -> bool {
   return Views.equal(a = word_of(source = source, tokens = tokens, i = i), b = w)
 }
 
+fn set_meant(p: &ParserState, start: u32, kw: u8) {
+  for i in 0..p.meant_count bound max_meant {
+    if i >= max_meant { break }
+    if p.meant_pos[i] == start {
+      p.meant_kw[i] = kw
+      return
+    }
+  }
+  if p.meant_count < max_meant {
+    let idx = p.meant_count
+    p.meant_pos[idx] = start
+    p.meant_kw[idx] = kw
+    p.meant_count = wrap(idx + 1)
+  }
+}
+
+fn cur_word(p: &ParserState, source: [u8], tokens: [Words.Token]) -> [u8] {
+  let t = token_at(tokens = tokens, i = p.at)
+  if t.kind != .Name { return "" }
+  for i in 0..p.meant_count bound max_meant {
+    if i >= max_meant { break }
+    if p.meant_pos[i] == t.start { return kw_text(id = p.meant_kw[i]) }
+  }
+  return source[t.start..wrap(t.start + t.length)] else ""
+}
+
 fn is_cur(p: &ParserState, source: [u8], tokens: [Words.Token], w: [u8]) -> bool {
-  return is_w(source = source, tokens = tokens, i = p.at, w = w)
+  return Views.equal(a = cur_word(p = &p, source = source, tokens = tokens), b = w)
 }
 
 fn is_raw_start(p: &ParserState, source: [u8], tokens: [Words.Token]) -> bool {
@@ -379,7 +654,7 @@ fn is_raw_start(p: &ParserState, source: [u8], tokens: [Words.Token]) -> bool {
 
 fn is_top_start(p: &ParserState, source: [u8], tokens: [Words.Token]) -> bool {
   return is_raw_start(p = &p, source = source, tokens = tokens)
-      or is_top_word(w = word_of(source = source, tokens = tokens, i = p.at))
+      or is_top_word(w = cur_word(p = &p, source = source, tokens = tokens))
 }
 
 fn begins_line(source: [u8], tokens: [Words.Token], i: u32) -> bool {
@@ -431,7 +706,7 @@ fn begins_item(source: [u8], tokens: [Words.Token], i: u32) -> bool {
 fn starts_item(p: &ParserState, source: [u8], tokens: [Words.Token]) -> bool {
   if begins_item(source = source, tokens = tokens, i = p.at) { return true }
   if kind_cur(p = &p, tokens = tokens) != .Name { return false }
-  let w = word_of(source = source, tokens = tokens, i = p.at)
+  let w = cur_word(p = &p, source = source, tokens = tokens)
   if not is_item_word(w = w) and not is_top_start(p = &p, source = source, tokens = tokens) { return false }
   let k1 = kind_ahead(p = &p, tokens = tokens, ahead = 1)
   if k1 == .Name
@@ -485,7 +760,7 @@ fn starts_instance(p: &ParserState, tokens: [Words.Token]) -> bool {
 fn starts_expr(p: &ParserState, source: [u8], tokens: [Words.Token]) -> bool {
   let k = kind_cur(p = &p, tokens = tokens)
   if k == .Name {
-    let w = word_of(source = source, tokens = tokens, i = p.at)
+    let w = cur_word(p = &p, source = source, tokens = tokens)
     if not is_reserved(w = w) and not begins_item(source = source, tokens = tokens, i = p.at) { return true }
     return Views.equal(a = w, b = "if")
         or Views.equal(a = w, b = "true")
@@ -902,6 +1177,80 @@ fn drop_tok(
   take(p = &p, source = source, tokens = tokens, wrong = wrong, lost = lost, pending = pending)
 }
 
+fn slip_near(p: &ParserState, source: [u8], tokens: [Words.Token], diags: &[Words.Diag], near: u8) -> bool {
+  if kind_cur(p = &p, tokens = tokens) != .Name or near == 0 { return false }
+  let w = cur_word(p = &p, source = source, tokens = tokens)
+  let nw = kw_text(id = near)
+  if not Views.equal(a = w, b = nw) {
+    let t = token_at(tokens = tokens, i = p.at)
+    tell(p = &p, diags = diags, code = .S004, start = t.start, end = wrap(t.start + t.length))
+    set_meant(p = &p, start = t.start, kw = near)
+  }
+  return true
+}
+
+fn slip(p: &ParserState, source: [u8], tokens: [Words.Token], diags: &[Words.Diag], cands: [u8]) -> bool {
+  if kind_cur(p = &p, tokens = tokens) != .Name { return false }
+  let near = nearest_in(word = cur_word(p = &p, source = source, tokens = tokens), cands = cands)
+  return slip_near(p = &p, source = source, tokens = tokens, diags = diags, near = near)
+}
+
+fn is_alone(source: [u8], tokens: [Words.Token], idx: u32) -> bool {
+  let target = token_at(tokens = tokens, i = idx)
+  let name = source[target.start..wrap(target.start + target.length)] else { return false }
+  for i in 0..length(tokens) bound Views.most {
+    let t = tokens[i] else { break }
+    if t.kind == .Name and t.start != target.start and t.length == target.length {
+      let other = source[t.start..wrap(t.start + t.length)] else { continue }
+      if Views.equal(a = other, b = name) { return false }
+    }
+  }
+  return true
+}
+
+fn misspelt(p: &ParserState, source: [u8], tokens: [Words.Token], diags: &[Words.Diag]) {
+  if kind_cur(p = &p, tokens = tokens) != .Name { return }
+  let w = cur_word(p = &p, source = source, tokens = tokens)
+  if is_reserved(w = w) { return }
+  let k1 = kind_ahead(p = &p, tokens = tokens, ahead = 1)
+  if k1 == .CloseBrace or k1 == .End or begins_line(source = source, tokens = tokens, i = wrap(p.at + 1)) {
+    if nearest_in(word = w, cands = kw_stmt_end) != 0 and is_alone(source = source, tokens = tokens, idx = p.at) {
+      let _ = slip(p = &p, source = source, tokens = tokens, diags = diags, cands = kw_stmt_end)
+    }
+    return
+  }
+  if k1 == .Name
+      and precedence(kind = .Name, word = slice_of(source = source, tokens = tokens, i = wrap(p.at + 1))) > 0 {
+    return
+  }
+  let apart = token_at(tokens = tokens, i = wrap(p.at + 1)).trivia > 0
+  let k2 = kind_ahead(p = &p, tokens = tokens, ahead = 2)
+  if k1 == .Name and not again(source = source, tokens = tokens, i = wrap(p.at + 1)) {
+    if k2 == .Assign or k2 == .Colon {
+      let _ = slip(p = &p, source = source, tokens = tokens, diags = diags, cands = kw_stmt_let_var)
+    } else if k2 == .Name and is_w(source = source, tokens = tokens, i = wrap(p.at + 2), w = "in") {
+      let _ = slip(p = &p, source = source, tokens = tokens, diags = diags, cands = kw_stmt_for)
+    } else {
+      let _ = slip(p = &p, source = source, tokens = tokens, diags = diags, cands = kw_stmt_plain)
+    }
+  } else if k1 == .Number or k1 == .String {
+    let _ = slip(p = &p, source = source, tokens = tokens, diags = diags, cands = kw_stmt_return)
+  } else if apart
+      and k1 == .OpenParen
+      and nearest_in(word = w, cands = kw_stmt_paren) != 0
+      and is_alone(source = source, tokens = tokens, idx = p.at) {
+    let _ = slip(p = &p, source = source, tokens = tokens, diags = diags, cands = kw_stmt_paren)
+  } else if apart
+      and (k1 == .Dot
+          or k1 == .OpenBracket
+          or ((k1 == .Minus or k1 == .Tilde or k1 == .Ampersand)
+              and token_at(tokens = tokens, i = wrap(p.at + 2)).trivia == 0))
+      and nearest_in(word = w, cands = kw_stmt_return) != 0
+      and is_alone(source = source, tokens = tokens, idx = p.at) {
+    let _ = slip(p = &p, source = source, tokens = tokens, diags = diags, cands = kw_stmt_return)
+  }
+}
+
 fn once_dup(
   p: &ParserState,
   source: [u8],
@@ -914,7 +1263,7 @@ fn once_dup(
 ) {
   if kind_cur(p = &p, tokens = tokens) != .Name { return }
   if not again(source = source, tokens = tokens, i = wrap(p.at + 1)) { return }
-  if is_reserved(w = word_of(source = source, tokens = tokens, i = p.at)) {
+  if is_reserved(w = cur_word(p = &p, source = source, tokens = tokens)) {
     drop_tok(
       p = &p,
       source = source,
@@ -1098,7 +1447,7 @@ fn one_name(
     missing_tok(p = &p, source = source, tokens = tokens, wrong = wrong, diags = diags)
     return
   }
-  if is_reserved(w = word_of(source = source, tokens = tokens, i = p.at)) {
+  if is_reserved(w = cur_word(p = &p, source = source, tokens = tokens)) {
     let t = token_at(tokens = tokens, i = p.at)
     report(
       p = &p,
@@ -1315,22 +1664,19 @@ fn twice_tok(
 }
 
 fn is_stop(p: &ParserState, source: [u8], tokens: [Words.Token], stop_mode: u8, is_node: bool) -> bool {
+  let w = cur_word(p = &p, source = source, tokens = tokens)
   if stop_mode == 0 {
-    return is_top_start(p = &p, source = source, tokens = tokens)
-        or is_item_word(w = word_of(source = source, tokens = tokens, i = p.at))
+    return is_top_start(p = &p, source = source, tokens = tokens) or is_item_word(w = w)
   }
   if stop_mode == 1 {
-    return is_item_word(w = word_of(source = source, tokens = tokens, i = p.at))
-        or is_top_start(p = &p, source = source, tokens = tokens)
+    return is_item_word(w = w) or is_top_start(p = &p, source = source, tokens = tokens)
   }
   if stop_mode == 2 {
-    let w = word_of(source = source, tokens = tokens, i = p.at)
     return Views.equal(a = w, b = "vertex")
         or Views.equal(a = w, b = "fragment")
         or Views.equal(a = w, b = "draw")
         or starts_item(p = &p, source = source, tokens = tokens)
   }
-  let w = word_of(source = source, tokens = tokens, i = p.at)
   let hit = if is_node then is_node_item(w = w) else is_world_item(w = w)
   return hit or is_top_start(p = &p, source = source, tokens = tokens) or starts_instance(p = &p, tokens = tokens)
 }
@@ -1616,7 +1962,20 @@ fn run_machine(
           continue
         }
         let k = kind_cur(p = &p, tokens = tokens)
-        var prec = precedence(kind = k, word = word_of(source = source, tokens = tokens, i = p.at))
+        if k == .Name
+            and not is_reserved(w = cur_word(p = &p, source = source, tokens = tokens))
+            and (not begins_line(source = source, tokens = tokens, i = p.at)
+                or column_of(source = source, tokens = tokens, i = p.at) > p.column)
+            and not begins_line(source = source, tokens = tokens, i = wrap(p.at + 1)) {
+          let k1 = kind_ahead(p = &p, tokens = tokens, ahead = 1)
+          if (k1 == .Name or k1 == .Number or k1 == .OpenParen)
+              and token_at(tokens = tokens, i = wrap(p.at + 1)).trivia > 0
+              and nearest_in(word = cur_word(p = &p, source = source, tokens = tokens), cands = kw_and_or) != 0
+              and is_alone(source = source, tokens = tokens, idx = p.at) {
+            let _ = slip(p = &p, source = source, tokens = tokens, diags = diags, cands = kw_and_or)
+          }
+        }
+        var prec = precedence(kind = k, word = cur_word(p = &p, source = source, tokens = tokens))
         let is_dbl = (k == .Ampersand or k == .Pipe)
             and kind_ahead(p = &p, tokens = tokens, ahead = 1) == k
             and token_at(tokens = tokens, i = wrap(p.at + 1)).trivia == 0
@@ -1769,7 +2128,7 @@ fn run_machine(
         } else if k == .Name
             and starts_expr(p = &p, source = source, tokens = tokens)
             and not is_cur(p = &p, source = source, tokens = tokens, w = "if") {
-          f.flag2 = is_beside_word(w = word_of(source = source, tokens = tokens, i = p.at))
+          f.flag2 = is_beside_word(w = cur_word(p = &p, source = source, tokens = tokens))
           take(p = &p, source = source, tokens = tokens, wrong = wrong, lost = lost, pending = pending)
           close_node(p = &p, nodes = nodes, children = children, pending = pending, mark = f.mark, kind = .Name)
           f.phase = 5
@@ -2289,13 +2648,13 @@ fn run_machine(
             p.overflow = true
           }
         } else if kind_cur(p = &p, tokens = tokens) != .Name
-            or is_reserved(w = word_of(source = source, tokens = tokens, i = p.at)) {
+            or is_reserved(w = cur_word(p = &p, source = source, tokens = tokens)) {
           missing_tok(p = &p, source = source, tokens = tokens, wrong = wrong, diags = diags)
           close_node(p = &p, nodes = nodes, children = children, pending = pending, mark = f.mark, kind = .Missing)
           f.phase = 9
           frames[top] = f
         } else {
-          let beside = is_beside_word(w = word_of(source = source, tokens = tokens, i = p.at))
+          let beside = is_beside_word(w = cur_word(p = &p, source = source, tokens = tokens))
           take(p = &p, source = source, tokens = tokens, wrong = wrong, lost = lost, pending = pending)
           if beside
               and accept_tok(
@@ -2435,7 +2794,7 @@ fn run_machine(
         )
         let prev = token_at(tokens = tokens, i = sat(p.at - 1))
         if kind_cur(p = &p, tokens = tokens) == .Name {
-          let w = word_of(source = source, tokens = tokens, i = p.at)
+          let w = cur_word(p = &p, source = source, tokens = tokens)
           if length(w) >= 2
               and w[0] == 'x'
               and token_at(tokens = tokens, i = p.at).start == wrap(prev.start + prev.length) {
@@ -2704,9 +3063,10 @@ fn run_machine(
           doubled = doubled,
           diags = diags,
         )
+        misspelt(p = &p, source = source, tokens = tokens, diags = diags)
         f.mark = p.pending
         f.began = p.at
-        let w = word_of(source = source, tokens = tokens, i = p.at)
+        let w = cur_word(p = &p, source = source, tokens = tokens)
         if Views.equal(a = w, b = "let") or Views.equal(a = w, b = "var") {
           f.phase = 9
           frames[top] = f
@@ -3392,16 +3752,8 @@ fn run_machine(
             and kind_ahead(p = &p, tokens = tokens, ahead = 1) != .OpenBrace {
           let wt = token_at(tokens = tokens, i = p.at)
           take(p = &p, source = source, tokens = tokens, wrong = wrong, lost = lost, pending = pending)
-          report(
-            p = &p,
-            source = source,
-            tokens = tokens,
-            wrong = wrong,
-            diags = diags,
-            code = .S010,
-            start = wt.start,
-            end = wrap(wt.start + wt.length),
-          )
+          f.saved_expr = to_i32(x = wt.start)
+          f.saved_col = to_i32(x = wrap(wt.start + wt.length))
           f.phase = 2
           frames[top] = f
           if sp < length(frames) {
@@ -3411,6 +3763,9 @@ fn run_machine(
             p.overflow = true
           }
         } else {
+          let lhs = pending[f.mark] else 0
+          let rhs = pending[f.aux2] else 0
+          f.flag = p.pending == f.aux2 + 1 and rhs < 0 and lhs < 0
           f.phase = 3
           frames[top] = f
           if sp < length(frames) {
@@ -3421,7 +3776,20 @@ fn run_machine(
           }
         }
       } else if f.phase == 2 {
+        report(
+          p = &p,
+          source = source,
+          tokens = tokens,
+          wrong = wrong,
+          diags = diags,
+          code = .S010,
+          start = to_u32(x = f.saved_expr),
+          end = to_u32(x = f.saved_col),
+        )
         close_node(p = &p, nodes = nodes, children = children, pending = pending, mark = f.aux2, kind = .Instead)
+        let lhs = pending[f.mark] else 0
+        let rhs = pending[f.aux2] else 0
+        f.flag = p.pending == f.aux2 + 1 and rhs < 0 and lhs < 0
         f.phase = 3
         frames[top] = f
         if sp < length(frames) {
@@ -3433,7 +3801,7 @@ fn run_machine(
       } else {
         let lhs = pending[f.mark] else 0
         let rhs = pending[f.aux2] else 0
-        let is_node = p.pending == f.aux2 + 1 and rhs < 0 and lhs < 0
+        let is_node = f.flag
         var sum_id: u32 = 0
         if is_node {
           let from_n = nodes[to_u32(x = ~lhs)] else Node(kind = .Error, children = 0, count = 0, first = 0, end = 0)
@@ -3653,7 +4021,7 @@ fn run_machine(
             p.overflow = true
           }
         } else if kind_cur(p = &p, tokens = tokens) == .Name
-            and not is_reserved(w = word_of(source = source, tokens = tokens, i = p.at)) {
+            and not is_reserved(w = cur_word(p = &p, source = source, tokens = tokens)) {
           loop_name_list(
             p = &p,
             source = source,
@@ -4832,6 +5200,10 @@ fn parse_foreign(
     if not is_cur(p = &p, source = source, tokens = tokens, w = "fn")
         and not is_cur(p = &p, source = source, tokens = tokens, w = "positional") {
       if starts_item(p = &p, source = source, tokens = tokens) { break }
+      if kind_ahead(p = &p, tokens = tokens, ahead = 1) == .Name
+          and slip(p = &p, source = source, tokens = tokens, diags = diags, cands = kw_foreign_items) {
+        continue
+      }
       stray(
         p = &p,
         source = source,
@@ -5062,7 +5434,16 @@ fn parse_pass(
       doubled = doubled,
       diags = diags,
     )
-    let w = word_of(source = source, tokens = tokens, i = p.at)
+    var w = cur_word(p = &p, source = source, tokens = tokens)
+    if not Views.equal(a = w, b = "vertex")
+        and not Views.equal(a = w, b = "fragment")
+        and not Views.equal(a = w, b = "draw") {
+      let k1 = kind_ahead(p = &p, tokens = tokens, ahead = 1)
+      if k1 == .OpenParen or k1 == .Arrow or k1 == .Number {
+        let _ = slip(p = &p, source = source, tokens = tokens, diags = diags, cands = kw_pass_items)
+        w = cur_word(p = &p, source = source, tokens = tokens)
+      }
+    }
     if Views.equal(a = w, b = "vertex") or Views.equal(a = w, b = "fragment") {
       let is_vert = Views.equal(a = w, b = "vertex")
       take(p = &p, source = source, tokens = tokens, wrong = wrong, lost = lost, pending = pending)
@@ -5640,7 +6021,18 @@ fn parse_plan(
       diags = diags,
     )
     let pm = p.pending
-    let w = word_of(source = source, tokens = tokens, i = p.at)
+    var w = cur_word(p = &p, source = source, tokens = tokens)
+    let in_plan = if is_node then is_node_item(w = w) else is_world_item(w = w)
+    if not in_plan
+        and not starts_instance(p = &p, tokens = tokens)
+        and not begins_line(source = source, tokens = tokens, i = wrap(p.at + 1)) {
+      let k1 = kind_ahead(p = &p, tokens = tokens, ahead = 1)
+      if k1 == .Name or k1 == .Number or k1 == .OpenBrace {
+        let _ = if is_node then slip(p = &p, source = source, tokens = tokens, diags = diags, cands = kw_node_items)
+            else slip(p = &p, source = source, tokens = tokens, diags = diags, cands = kw_world_items)
+        w = cur_word(p = &p, source = source, tokens = tokens)
+      }
+    }
     if Views.equal(a = w, b = "rate") {
       take(p = &p, source = source, tokens = tokens, wrong = wrong, lost = lost, pending = pending)
       let _ = expect_tok(
@@ -5963,8 +6355,14 @@ fn parse_exportable(
 ) {
   if is_cur(p = &p, source = source, tokens = tokens, w = "export") {
     take(p = &p, source = source, tokens = tokens, wrong = wrong, lost = lost, pending = pending)
+    if kind_ahead(p = &p, tokens = tokens, ahead = 1) == .Name
+        and not begins_line(source = source, tokens = tokens, i = wrap(p.at + 1))
+        and not is_exportable_word(w = cur_word(p = &p, source = source, tokens = tokens))
+        and not again(source = source, tokens = tokens, i = p.at) {
+      let _ = slip(p = &p, source = source, tokens = tokens, diags = diags, cands = kw_exportables)
+    }
   }
-  let w = word_of(source = source, tokens = tokens, i = p.at)
+  let w = cur_word(p = &p, source = source, tokens = tokens)
   if Views.equal(a = w, b = "const") {
     take(p = &p, source = source, tokens = tokens, wrong = wrong, lost = lost, pending = pending)
     declared_name(
@@ -6186,6 +6584,31 @@ fn parse_module_items(
 ) {
   while kind_cur(p = &p, tokens = tokens) != .End
       and not is_top_start(p = &p, source = source, tokens = tokens) bound Views.most {
+    let cw = cur_word(p = &p, source = source, tokens = tokens)
+    if is_usual_alias(w = cw)
+        and begins_line(source = source, tokens = tokens, i = p.at)
+        and column_of(source = source, tokens = tokens, i = p.at) == 0 {
+      let k1 = kind_ahead(p = &p, tokens = tokens, ahead = 1)
+      if k1 == .OpenParen or (k1 == .Name and kind_ahead(p = &p, tokens = tokens, ahead = 2) == .OpenParen) {
+        let t = token_at(tokens = tokens, i = p.at)
+        tell(p = &p, diags = diags, code = .S004, start = t.start, end = wrap(t.start + t.length))
+        set_meant(p = &p, start = t.start, kw = kw_usual)
+      }
+    }
+    let cw2 = cur_word(p = &p, source = source, tokens = tokens)
+    if not is_item_word(w = cw2)
+        and begins_line(source = source, tokens = tokens, i = p.at)
+        and column_of(source = source, tokens = tokens, i = p.at) == 0
+        and not begins_line(source = source, tokens = tokens, i = wrap(p.at + 1)) {
+      let k1 = kind_ahead(p = &p, tokens = tokens, ahead = 1)
+      if k1 == .Name or k1 == .OpenBrace or (k1 == .OpenParen and nearest_in(word = cw2, cands = kw_every_only) != 0) {
+        let next_w = slice_of(source = source, tokens = tokens, i = wrap(p.at + 1))
+        let skip_id = if is_exportable_word(w = next_w) then kw_import else kw_export
+        let near = nearest_module_item(word = cw2, skip_id = skip_id)
+        let _ = slip_near(p = &p, source = source, tokens = tokens, diags = diags, near = near)
+        if is_top_start(p = &p, source = source, tokens = tokens) { break }
+      }
+    }
     once_dup(
       p = &p,
       source = source,
@@ -6197,7 +6620,7 @@ fn parse_module_items(
       diags = diags,
     )
     let m = p.pending
-    let w = word_of(source = source, tokens = tokens, i = p.at)
+    let w = cur_word(p = &p, source = source, tokens = tokens)
     if is_item_word(w = w) {
       enter_item(p = &p, source = source, tokens = tokens, unclear = unclear, lost = lost, diags = diags)
     }
@@ -6785,6 +7208,16 @@ export fn parse(
   }
   while kind_cur(p = &p, tokens = tokens) != .End bound Views.most {
     resume(p = &p, source = source, tokens = tokens, unclear = unclear, lost = lost, diags = diags, col = 0)
+    if not is_top_start(p = &p, source = source, tokens = tokens)
+        and not is_item_word(w = cur_word(p = &p, source = source, tokens = tokens))
+        and kind_ahead(p = &p, tokens = tokens, ahead = 1) == .Name
+        and not begins_line(source = source, tokens = tokens, i = wrap(p.at + 1)) {
+      if is_w(source = source, tokens = tokens, i = wrap(p.at + 1), w = "module") {
+        let _ = slip(p = &p, source = source, tokens = tokens, diags = diags, cands = kw_tops_raw)
+      } else {
+        let _ = slip(p = &p, source = source, tokens = tokens, diags = diags, cands = kw_tops)
+      }
+    }
     once_dup(
       p = &p,
       source = source,
@@ -6847,7 +7280,7 @@ export fn parse(
         diags = diags,
         frames = frames,
       )
-    } else if is_item_word(w = word_of(source = source, tokens = tokens, i = p.at)) {
+    } else if is_item_word(w = cur_word(p = &p, source = source, tokens = tokens)) {
       let t = token_at(tokens = tokens, i = p.at)
       report(
         p = &p,
@@ -7274,4 +7707,217 @@ example {
   find_first_kind(nodes = nodes, count = res.nodes, kind = .Interface) >= 0
   find_first_kind(nodes = nodes, count = res.nodes, kind = .World) >= 0
   find_first_kind(nodes = nodes, count = res.nodes, kind = .Node) >= 0
+}
+
+example {
+  // Typo `st` -> `set` via Slip (S004 at `st`, then S001 at `=` expecting `{`).
+  let src = "module Bits\nconst all: u64 = 1\nst halves: [u64; 6] = [1, 2, 3, 4, 5, 6]\nexport fn f() -> u64 { return all }\n"
+  let tokens = stack([Words.Token; 128])
+  let values = stack([u8; 64])
+  let lex_diags = stack([Words.Diag; 8])
+  let lex = Words.scan(source = src, tokens = tokens, values = values, diags = lex_diags)
+  let nodes = stack([Node; 128])
+  let children = stack([i32; 256])
+  let pending = stack([i32; 64])
+  let compounds = stack([Compound; 8])
+  let doubled = stack([u32; 8])
+  let lost = stack([Span; 8])
+  let diags = stack([Words.Diag; 16])
+  let toks = tokens[0..lex.tokens] else { return }
+  let ldiags = lex_diags[0..lex.diags] else { return }
+  let res = parse(
+    source = src,
+    tokens = toks,
+    lex_diags = ldiags,
+    nodes = nodes,
+    children = children,
+    pending = pending,
+    compounds = compounds,
+    doubled = doubled,
+    lost = lost,
+    diags = diags,
+  )
+  not res.overflow
+  res.diags == 2
+  diags[0].code == .S004 and diags[0].start == 31
+  diags[1].code == .S001 and diags[1].start == 51
+}
+
+example {
+  // Split `module` (`mo1du\nle`) at top level and inside a module, matching C# diagnostic counts and positions.
+  let s1 = "mo1du\nle M\nexport fn f() -> u32 { return 1 }\n"
+  let s2 = "module M\nfn f() -> u32 { return 1 }\nmo1du\nle N\nfn g() -> u32 { return 2 }\n"
+  let tokens = stack([Words.Token; 128])
+  let values = stack([u8; 64])
+  let lex_diags = stack([Words.Diag; 8])
+  let nodes = stack([Node; 128])
+  let children = stack([i32; 256])
+  let pending = stack([i32; 64])
+  let compounds = stack([Compound; 8])
+  let doubled = stack([u32; 8])
+  let lost = stack([Span; 8])
+  let diags = stack([Words.Diag; 16])
+  let l1 = Words.scan(source = s1, tokens = tokens, values = values, diags = lex_diags)
+  let t1 = tokens[0..l1.tokens] else { return }
+  let ld1 = lex_diags[0..l1.diags] else { return }
+  let r1 = parse(
+    source = s1,
+    tokens = t1,
+    lex_diags = ld1,
+    nodes = nodes,
+    children = children,
+    pending = pending,
+    compounds = compounds,
+    doubled = doubled,
+    lost = lost,
+    diags = diags,
+  )
+  not r1.overflow and r1.diags == 2 and diags[0].code == .S004 and diags[0].start == 0
+  diags[1].code == .S004 and diags[1].start == 11
+  let l2 = Words.scan(source = s2, tokens = tokens, values = values, diags = lex_diags)
+  let t2 = tokens[0..l2.tokens] else { return }
+  let ld2 = lex_diags[0..l2.diags] else { return }
+  let r2 = parse(
+    source = s2,
+    tokens = t2,
+    lex_diags = ld2,
+    nodes = nodes,
+    children = children,
+    pending = pending,
+    compounds = compounds,
+    doubled = doubled,
+    lost = lost,
+    diags = diags,
+  )
+  not r2.overflow and r2.diags == 1 and diags[0].code == .S004 and diags[0].start == 36
+}
+
+example {
+  // Missing `)` in call argument list reports S001 at the following token (`return`, `x`, or `}`).
+  let s1 = "module M\nfn f(a: u32, b: u32) -> u32 { return a }\nfn g() -> u32 {\n  let x = f(a = 1, b = 2\n  return x\n}\n"
+  let s2 = "module M\nfn f(a: u32, b: u32) -> u32 { return a }\nfn g() -> u32 {\n  let x = f(a = 1, b = 2\n  x = 3\n  return x\n}\n"
+  let s3 = "module M\nfn f(a: u32) -> u32 { return a }\nfn g(x: u32) -> u32 { return f(a = f(a = x) }\n"
+  let tokens = stack([Words.Token; 128])
+  let values = stack([u8; 64])
+  let lex_diags = stack([Words.Diag; 8])
+  let nodes = stack([Node; 128])
+  let children = stack([i32; 256])
+  let pending = stack([i32; 64])
+  let compounds = stack([Compound; 8])
+  let doubled = stack([u32; 8])
+  let lost = stack([Span; 8])
+  let diags = stack([Words.Diag; 16])
+  let l1 = Words.scan(source = s1, tokens = tokens, values = values, diags = lex_diags)
+  let t1 = tokens[0..l1.tokens] else { return }
+  let ld1 = lex_diags[0..l1.diags] else { return }
+  let r1 = parse(
+    source = s1,
+    tokens = t1,
+    lex_diags = ld1,
+    nodes = nodes,
+    children = children,
+    pending = pending,
+    compounds = compounds,
+    doubled = doubled,
+    lost = lost,
+    diags = diags,
+  )
+  not r1.overflow and r1.diags == 1 and diags[0].code == .S001 and diags[0].start == 93
+  let l2 = Words.scan(source = s2, tokens = tokens, values = values, diags = lex_diags)
+  let t2 = tokens[0..l2.tokens] else { return }
+  let ld2 = lex_diags[0..l2.diags] else { return }
+  let r2 = parse(
+    source = s2,
+    tokens = t2,
+    lex_diags = ld2,
+    nodes = nodes,
+    children = children,
+    pending = pending,
+    compounds = compounds,
+    doubled = doubled,
+    lost = lost,
+    diags = diags,
+  )
+  not r2.overflow and r2.diags == 1 and diags[0].code == .S001 and diags[0].start == 93
+  let l3 = Words.scan(source = s3, tokens = tokens, values = values, diags = lex_diags)
+  let t3 = tokens[0..l3.tokens] else { return }
+  let ld3 = lex_diags[0..l3.diags] else { return }
+  let r3 = parse(
+    source = s3,
+    tokens = t3,
+    lex_diags = ld3,
+    nodes = nodes,
+    children = children,
+    pending = pending,
+    compounds = compounds,
+    doubled = doubled,
+    lost = lost,
+    diags = diags,
+  )
+  not r3.overflow and r3.diags == 1 and diags[0].code == .S001 and diags[0].start == 86
+}
+
+example {
+  // Keyword slip recovery: `bench` -> `usual`, `retrun` -> `return`, `an` -> `and`.
+  let s1 = "module M\nbench walk() { }\n"
+  let s2 = "module M\nfn f() -> u32 {\n  retrun 1\n}\n"
+  let s3 = "module M\nfn f(a: bool, b: bool) -> bool {\n  return a an b\n}\n"
+  let tokens = stack([Words.Token; 128])
+  let values = stack([u8; 64])
+  let lex_diags = stack([Words.Diag; 8])
+  let nodes = stack([Node; 128])
+  let children = stack([i32; 256])
+  let pending = stack([i32; 64])
+  let compounds = stack([Compound; 8])
+  let doubled = stack([u32; 8])
+  let lost = stack([Span; 8])
+  let diags = stack([Words.Diag; 16])
+  let l1 = Words.scan(source = s1, tokens = tokens, values = values, diags = lex_diags)
+  let t1 = tokens[0..l1.tokens] else { return }
+  let ld1 = lex_diags[0..l1.diags] else { return }
+  let r1 = parse(
+    source = s1,
+    tokens = t1,
+    lex_diags = ld1,
+    nodes = nodes,
+    children = children,
+    pending = pending,
+    compounds = compounds,
+    doubled = doubled,
+    lost = lost,
+    diags = diags,
+  )
+  not r1.overflow and r1.diags == 1 and diags[0].code == .S004 and diags[0].start == 9
+  let l2 = Words.scan(source = s2, tokens = tokens, values = values, diags = lex_diags)
+  let t2 = tokens[0..l2.tokens] else { return }
+  let ld2 = lex_diags[0..l2.diags] else { return }
+  let r2 = parse(
+    source = s2,
+    tokens = t2,
+    lex_diags = ld2,
+    nodes = nodes,
+    children = children,
+    pending = pending,
+    compounds = compounds,
+    doubled = doubled,
+    lost = lost,
+    diags = diags,
+  )
+  not r2.overflow and r2.diags == 1 and diags[0].code == .S004 and diags[0].start == 27
+  let l3 = Words.scan(source = s3, tokens = tokens, values = values, diags = lex_diags)
+  let t3 = tokens[0..l3.tokens] else { return }
+  let ld3 = lex_diags[0..l3.diags] else { return }
+  let r3 = parse(
+    source = s3,
+    tokens = t3,
+    lex_diags = ld3,
+    nodes = nodes,
+    children = children,
+    pending = pending,
+    compounds = compounds,
+    doubled = doubled,
+    lost = lost,
+    diags = diags,
+  )
+  not r3.overflow and r3.diags == 1 and diags[0].code == .S004 and diags[0].start == 53
 }
