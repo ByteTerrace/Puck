@@ -1,0 +1,444 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Numerics;
+using System.Text.RegularExpressions;
+using Puck.Compiler.X64;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler;
+
+/// <summary>
+/// `puckc plant`: plants one simple mistake after the other in the functions that `every` and `example` blocks reach, and tells which of them no
+/// block notices, each with an input for which the function answers otherwise. It is known as mutation testing (DeMillo, Lipton and Sayward, 1978).
+/// </summary>
+/// <remarks>
+/// <para>What keeps it quick: the checker refuses many mistakes, since ranges stop fitting; the interpreter tries the rest on a few drawn cases and
+/// finds most of them; only what is left becomes machine code (<see cref="MachineTrials"/>), on every input that `check` tries.</para>
+/// <para>What keeps it honest: a mistake that nobody notices is told only with an input that shows a difference. One that leaves the code of its
+/// function as it was, and one for which thousands of inputs find no difference, may change nothing, and is only counted.</para>
+/// </remarks>
+static partial class Planting {
+    /// <summary>Drawn cases and steps with which the interpreter tries a mistake before it becomes machine code.</summary>
+    const int First = 12;
+    const long FirstSteps = 200_000;
+    /// <summary>Drawn inputs at a time, and how many times, on which a function is held against the one with the mistake, where not all are.</summary>
+    const int Compared = 4_000, Rounds = 5;
+    /// <summary>Inputs that show a mistake and that the sentences pass over, before all of them are taken to be such.</summary>
+    const int Passed = 40;
+    /// <summary>Most inputs that are gathered from the calls of the blocks to one function, and the most interpreter steps for that.</summary>
+    const int MostAsked = 2_000;
+    const long MostSteps = 20_000_000;
+    /// <summary>Most sessions side by side, and how many mistakes one checks before a new one takes its place.</summary>
+    const int Workers = 8, Renewed = 24;
+    /// <summary>The processor time after which a block with a mistake is taken not to end, and so to notice it.</summary>
+    static readonly TimeSpan Silence = TimeSpan.FromSeconds(2);
+    /// <summary>The most places of one function that are told one by one; past them it is the function that nobody asks about.</summary>
+    const int Told = 3;
+
+    /// <summary>One edit of the source and what it puts for what.</summary>
+    sealed record Mistake(Span At, string Now, string Said);
+
+    // ---- where mistakes go, and which
+
+    /// <summary>The places in a function's body, each with the mistakes to try there in order. Types, loop limits and strings are left as they are.</summary>
+    static IEnumerable<Mistake[]> Places(Syntax function) => function.Child(SyntaxKind.Block) is { } body ? In(body) : [];
+
+    static IEnumerable<Mistake[]> In(Syntax n) {
+        switch (n.Kind) {
+            case SyntaxKind.NamedType or SyntaxKind.RangedType or SyntaxKind.ArrayType or SyntaxKind.ViewType or SyntaxKind.ReferenceType or SyntaxKind.MaybeType or SyntaxKind.Text:
+                yield break;
+            case SyntaxKind.If or SyntaxKind.Conditional when n.Nodes is [var condition, ..] && condition.Kind is not (SyntaxKind.Let or SyntaxKind.Error) && !(condition.Kind == SyntaxKind.Binary && Turned(condition).Length > 0):
+                yield return [new(condition.Span, $"not ({condition.Text})", "the branch taken the other way")];
+                break;
+            case SyntaxKind.Binary when Turned(n) is { Length: > 0 } others: {
+                var sign = n.Operator!.Value;
+                yield return [.. others.Select(o => new Mistake(sign.Span, o, $"`{o}` for `{n.TextOf(sign)}`"))];
+                break;
+            }
+            case SyntaxKind.Unary when n is { Nodes: [var of], Operator: { } sign } && n.TextOf(sign) is "-" or "not":
+                yield return [new(n.Span, $"({of.Text})", $"no `{n.TextOf(sign)}`")];
+                break;
+            case SyntaxKind.Number when Off(n.Text) is { Length: > 0 } near:
+                yield return [.. near.Select(v => new Mistake(n.Span, v, $"`{v}` for `{n.Text}`"))];
+                break;
+            case SyntaxKind.Name when n.Text is "true" or "false":
+                yield return [new(n.Span, n.Text == "true" ? "false" : "true", $"`{(n.Text == "true" ? "false" : "true")}` for `{n.Text}`")];
+                break;
+            case SyntaxKind.Invoke when n.Nodes[0] is { Kind: SyntaxKind.Name } callee && Other(callee.Text) is { } other:
+                yield return [new(callee.Span, other, $"`{other}` for `{callee.Text}`")];
+                break;
+        }
+        // `while c bound n` and `for i in a..b bound n`: a limit says how often a loop may turn, and one more or less changes nothing.
+        var limit = n.Kind is SyntaxKind.While or SyntaxKind.For ? Limit(n) : int.MaxValue;
+        foreach (var part in n.Nodes.Where(p => p.Kind == SyntaxKind.Block || p.Span.Start < limit)) {
+            foreach (var place in In(part)) yield return place;
+        }
+    }
+
+    static int Limit(Syntax loop) {
+        for (var i = loop.First; i < loop.End; i++) {
+            var t = loop.Tree.Tokens[i];
+            if (t.Kind == TokenKind.OpenBrace) break;
+            if (t.Kind == TokenKind.Name && loop.TextOf(t) == "bound") return t.Start;
+        }
+        return int.MaxValue;
+    }
+
+    /// <summary>What to put for an operator: a comparison moved by one and turned, a sum for a difference, and their like.</summary>
+    static string[] Turned(Syntax n) => n.Operator is not { } sign ? [] : n.TextOf(sign) switch {
+        "<" => ["<=", ">="], "<=" => ["<", ">"], ">" => [">=", "<="], ">=" => [">", "<"], "==" => ["!="], "!=" => ["=="],
+        "+" => ["-"], "-" => ["+"], "*" => ["+"], "/" => ["*"], "%" => ["/"], "<<" => [">>"], ">>" => ["<<"], "&" => ["|"], "|" => ["&"], "^" => ["|"],
+        "and" => ["or"], "or" => ["and"], _ => [],
+    };
+
+    static string? Other(string function) => function switch { "min" => "max", "max" => "min", "floor" => "round", "round" => "floor", "all" => "any", "any" => "all", _ => null };
+
+    [GeneratedRegex(@"^(\d+)([a-z]\w*)?$")]
+    private static partial Regex Whole();
+    [GeneratedRegex(@"^(\d+\.)(\d+)([a-z]\w*)?$")]
+    private static partial Regex Decimal();
+
+    /// <summary>A number one off: a whole number by one, a decimal in its last place.</summary>
+    static string[] Off(string number) {
+        if (Whole().Match(number) is { Success: true } w) {
+            var n = BigInteger.Parse(w.Groups[1].Value, CultureInfo.InvariantCulture);
+            return n.IsZero ? [$"1{w.Groups[2].Value}"] : [$"{n + 1}{w.Groups[2].Value}", $"{n - 1}{w.Groups[2].Value}"];
+        }
+        if (Decimal().Match(number) is { Success: true } d) {
+            var (digits, places) = (d.Groups[2].Value, d.Groups[2].Length);
+            var n = BigInteger.Parse(digits, CultureInfo.InvariantCulture);
+            return [$"{d.Groups[1].Value}{(n + (digits.All(c => c == '9') ? -1 : 1)).ToString(CultureInfo.InvariantCulture).PadLeft(places, '0')}{d.Groups[3].Value}"];
+        }
+        return [];
+    }
+
+    // ---- trying one
+
+    enum End { Refused, Same, Unreached, Noticed, Unnoticed, Passed, Undecided }
+
+    /// <summary>A module with its blocks as code, and what each of its functions hashes to with all it calls.</summary>
+    sealed class Made {
+        public Compiled All { get; }
+        public ModuleSymbol Examples { get; }
+        public Module Pir { get; }
+        public Dictionary<string, Digest> Bodies { get; }
+
+        public Made(Compiled all, string name) {
+            (All, Examples) = (all, all.Modules[name].Examples!);
+            Pir = Lowering.Lower(Examples);
+            Bodies = Compiler.Bodies.Of(Pir, e => all.Modules.TryGetValue(e.Library, out var p) && p.Bodies.TryGetValue(e.Symbol, out var body) ? body : null);
+        }
+
+        public IEnumerable<FunctionSymbol> Blocks => Examples.Functions.Where(f => f.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) || f.Name.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal));
+        public Module Linked(params string[] roots) => All.Linked(Pir, roots);
+
+        readonly Dictionary<string, List<BigInteger[][]>> asked = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// What the blocks call <paramref name="f"/> with, as the interpreter sees it over the cases that `check` draws: at most <see cref="MostAsked"/>
+        /// inputs, each once. Nothing for a function that takes views, whose contents the call does not say.
+        /// </summary>
+        public List<BigInteger[][]> Asked(FunctionSymbol f, List<Edges.Part> parts) {
+            lock (asked) {
+                if (asked.TryGetValue(f.Name, out var known)) return known;
+                var (seen, all, steps) = (new HashSet<string>(StringComparer.Ordinal), new List<BigInteger[][]>(), MostSteps);
+                void Calling(string name, BigInteger[][] args) {
+                    if (name == f.Name && all.Count < MostAsked && seen.Add(string.Join(' ', args.SelectMany(a => a)))) all.Add([.. args.SelectMany(a => a.Select(v => new[] { v }))]);
+                }
+                foreach (var b in parts.Any(p => p.Many) ? [] : Blocks) {
+                    var code = Linked(b.Name);
+                    if (!code.Functions.Any(x => x.Name == f.Name)) continue;
+                    var block = Trials.Block(code, b.Name, [.. b.Parameters.SkipLast(1).Select(p => p.Type)]);
+                    var runner = new Trials.Runner(code, block.Name, block.Takes, block.Parts, Calling) { Most = FirstSteps };
+                    for (var n = 0; n < block.Drawn && runner.Spent < MostSteps / 8 && steps - runner.Spent > 0; n++) runner.Fails(block.Input(n));
+                    steps -= runner.Spent;
+                }
+                return asked[f.Name] = all;
+            }
+        }
+
+        /// <summary>The sentences right after <paramref name="f"/> that take what it takes, by the same names.</summary>
+        public Sentences Sentences(FunctionSymbol f) => new(this, f, [.. Blocks.Where(b => b.Name == f.Name + FunctionSymbol.Every
+            && f.Parameters.All(p => b.Parameters.Any(q => q.Name == p.Name && q.Type == p.Type)))]);
+    }
+
+    /// <summary>The sentences about one function that are drawn from the inputs it takes, and so can pass over some of them.</summary>
+    sealed class Sentences(Made home, FunctionSymbol f, List<FunctionSymbol> all) {
+        /// <summary>Draws of what a sentence takes besides the function's own arguments.</summary>
+        const int Draws = 8;
+
+        /// <summary>
+        /// Whether an author has said of this input that nothing is promised for it: every sentence takes the function's arguments, and for these it
+        /// ends without calling the function, as `n % 2 == 0 or wrap(n * inverse(n = n)) == 1` does for even numbers. A sentence that asks the function
+        /// of something else instead, such as `n | 1`, has not said so. Nor has anyone where no sentence takes the arguments.
+        /// </summary>
+        public bool PassOver(BigInteger[][] input) {
+            if (all.Count == 0) return false;
+            foreach (var s in all) {
+                var code = home.Linked(s.Name);
+                var takes = s.Parameters.SkipLast(1).Select(p => p.Type).ToList();
+                var block = Trials.Block(code, s.Name, takes);
+                var asks = false;
+                var runner = new Trials.Runner(code, s.Name, takes, block.Parts, (name, _) => asks |= name == f.Name) { Most = FirstSteps };
+                for (var n = 0; n < Draws; n++) {
+                    var drawn = block.Input(n);
+                    var at = 0;
+                    foreach (var p in s.Parameters.SkipLast(1)) {
+                        var count = Edges.Parts([p.Type], []).Count;
+                        if (f.Parameters.FindIndex(q => q.Name == p.Name) is >= 0 and var place) {
+                            Array.Copy(input, f.Parameters.Take(place).Sum(q => Edges.Parts([q.Type], []).Count), drawn, at, count);
+                        }
+                        at += count;
+                    }
+                    runner.Fails(drawn);
+                    if (asks || runner.Exceeded) return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    /// <summary>A mistake on its way: where it ended, and the module with it while it is not settled.</summary>
+    sealed class Case(Syntax function, Mistake mistake, int place) {
+        public Syntax Function => function;
+        public Mistake Mistake => mistake;
+        public int Place => place;
+        public string Name { get; } = function.TextOf(function.Declared!.Value);
+        public End How;
+        public Made? With;
+        public List<FunctionSymbol> Reached = [];
+        public string? Shown;
+        /// <summary>Whether a function that would show the difference takes or gives what cannot be drawn or compared.</summary>
+        public bool Hidden;
+    }
+
+    /// <summary>The name a function was written with: that of a version, or of an entry the compiler made of it, without what it added.</summary>
+    static string Written(string name) => name.Split(FunctionSymbol.Made)[0];
+
+    /// <summary>Plants every mistake in <paramref name="module"/> and says what nobody notices. Returns how many those are.</summary>
+    public static int Say(IReadOnlyList<Source> sources, Source at, string? only, bool all, Action<string> log) {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        MachineTrials.Expect();
+        var needed = Needed(sources, at);
+        var first = new Session { Kept = 1 };
+        var start = first.Check(needed);
+        if (start.All.Count > 0 || new Trials().Try(start) is { Count: > 0 }) throw new IOException($"{at.Path} does not pass `puckc check`, so no mistake can be told from those it has");
+        if (start.Modules.Values.FirstOrDefault(m => m.Source! == at) is not { Examples: not null } product) throw new IOException($"{at.Path} has no `every` and no `example`");
+        var home = new Made(start, product.Name);
+        // By declaration and not by name: the float32 overload of a function has its name, and only shaders call it.
+        var reached = home.Blocks.SelectMany(b => home.Linked(b.Name).Functions.Select(f => f.Name)).ToHashSet(StringComparer.Ordinal);
+        var written = home.Examples.Functions.Where(f => reached.Contains(f.Name)).Select(f => f.Syntax.Span).ToHashSet();
+        var functions = product.Symbol!.Syntax.All(SyntaxKind.Function).Where(f => f.Declared is { } name && written.Contains(f.Span) && (only is null || f.TextOf(name) == only)).ToList();
+        var cases = functions.SelectMany(f => Places(f).SelectMany((p, n) => p.Select(m => new Case(f, m, n)))).ToList();
+
+        // Every worker keeps a session, which checks again only what a mistake changes, and takes a new one before what that keeps of all of them fills the heap.
+        var idle = new ConcurrentBag<(Session Session, int Checks)>([(first, 0)]);
+        Parallel.ForEach(cases, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(Workers, Environment.ProcessorCount) }, c => {
+            if (!idle.TryTake(out var own) || own.Checks == Renewed) {
+                own = (new Session { Kept = 1 }, 0);
+                own.Session.Check(needed);
+            }
+            Try(c, own.Session, needed, at, home, product.Name);
+            if (c.With is not null) Machine(c);
+            if (c.How == End.Unnoticed) Show(c, home);
+            // Its blocks hold on to the whole module with the mistake.
+            (c.With, c.Reached) = (null, []);
+            idle.Add((own.Session, own.Checks + 1));
+        });
+
+        var told = cases.Where(c => c.How == End.Unnoticed).GroupBy(c => (c.Function.Id, c.Place)).Select(g => g.First()).ToList();
+        foreach (var function in told.GroupBy(c => c.Function.Id)) {
+            foreach (var c in all ? function : function.Take(Told)) {
+                var text = new System.Text.StringBuilder();
+                var (line, column) = at.Position(c.Mistake.At.Start);
+                text.Append(CultureInfo.InvariantCulture, $"{at.Path}:{line}:{column}: nobody notices {c.Mistake.Said} in `{c.Name}`");
+                Excerpt.Show(text, at, c.Mistake.At);
+                text.Append("\n  shown by: ").Append(c.Shown);
+                log(text.ToString());
+            }
+            if (!all && function.Count() > Told) log($"  and {function.Count() - Told} more places in `{function.First().Name}`, which --all tells");
+        }
+        foreach (var c in all ? cases.Where(c => c.How is End.Undecided or End.Passed) : []) {
+            var (line, column) = at.Position(c.Mistake.At.Start);
+            log($"{at.Path}:{line}:{column}: {c.Mistake.Said} in `{c.Name}` {(c.How == End.Passed ? $"shows only for inputs that each `every` passes over, such as {c.Shown}" : c.Hidden ? "is not noticed, and no input can be drawn to show it" : "shows no difference on any input tried")}");
+        }
+        int Count(End how) => cases.Count(c => c.How == how);
+        string Some(int n, string one, string many) => n == 0 ? "" : $", {n} {(n == 1 ? one : many)}";
+        log($"planted {cases.Count} {(cases.Count == 1 ? "mistake" : "mistakes")} in {functions.Count} {(functions.Count == 1 ? "function" : "functions")} of {product.Name}: {Count(End.Noticed)} noticed, {Count(End.Unnoticed)} not"
+            + Some(Count(End.Refused), "refused by the checker", "refused by the checker") + Some(Count(End.Same), "leaves the code as it was", "leave the code as it was")
+            + Some(Count(End.Passed), "shows only for inputs that each `every` passes over", "show only for inputs that each `every` passes over")
+            + Some(cases.Count(c => c.How == End.Undecided && !c.Hidden), "shows no difference on any input tried", "show no difference on any input tried")
+            + Some(cases.Count(c => c.How == End.Undecided && c.Hidden), "is not noticed and cannot be shown", "are not noticed and cannot be shown") + Some(Count(End.Unreached), "is not reached", "are not reached")
+            + $" ({clock.Elapsed.TotalSeconds:0.0} s)");
+        return told.Count;
+    }
+
+    /// <summary>The source of a module and of all it imports.</summary>
+    static List<Source> Needed(IReadOnlyList<Source> sources, Source at) {
+        var modules = sources.Select(s => (Source: s, Root: Parser.Parse(s, new Diagnostics()).Root)).SelectMany(t => t.Root.All(SyntaxKind.Module).Select(m => (t.Source, Module: m, Name: m.Declared is { } n ? m.TextOf(n) : ""))).ToList();
+        var needed = new List<Source>();
+        var waiting = new Queue<Source>([at]);
+        while (waiting.TryDequeue(out var s)) {
+            if (needed.Contains(s)) continue;
+            needed.Add(s);
+            var imports = modules.Where(m => m.Source == s).SelectMany(m => Checker.ImportsOf(m.Module)).Select(i => i.Name).ToHashSet(StringComparer.Ordinal);
+            foreach (var m in modules.Where(m => imports.Contains(m.Name))) waiting.Enqueue(m.Source);
+        }
+        return needed;
+    }
+
+    /// <summary>Checks the module with a mistake, and has the interpreter try the blocks it reaches on a few cases. What is still open keeps its code.</summary>
+    static void Try(Case c, Session session, List<Source> sources, Source at, Made home, string name) {
+        var wrong = new Source(at.Path, at.Text[..c.Mistake.At.Start] + c.Mistake.Now + at.Text[c.Mistake.At.End..]);
+        var made = session.Check([.. sources.Select(s => s == at ? wrong : s)]);
+        if (made.Diagnostics.Count > 0 || !made.Modules.TryGetValue(name, out var product) || product.Examples is null) {
+            c.How = End.Refused;
+            return;
+        }
+        var with = new Made(made, name);
+        if (!with.Bodies.Any(b => Written(b.Key) == c.Name && home.Bodies.GetValueOrDefault(b.Key) != b.Value)) {
+            c.How = End.Same;
+            return;
+        }
+        // The blocks of the function itself come first, and of all blocks the sentences before the examples.
+        c.Reached = [.. with.Blocks.Where(b => home.Bodies.GetValueOrDefault(b.Name) != with.Bodies[b.Name]).OrderBy(b => Written(b.Name) != c.Name).ThenBy(b => b.Name.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal))];
+        if (c.Reached.Count == 0) {
+            c.How = End.Unreached;
+            return;
+        }
+        foreach (var b in c.Reached) {
+            var code = with.Linked(b.Name);
+            var block = Trials.Block(code, b.Name, [.. b.Parameters.SkipLast(1).Select(p => p.Type)]);
+            var runner = new Trials.Runner(code, block.Name, block.Takes, block.Parts) { Most = FirstSteps };
+            for (var n = 0; n < Math.Min(First, block.Drawn); n++) {
+                if (runner.Fails(block.Input(n)) is null) continue;
+                if (runner.Exceeded) break;
+                c.How = End.Noticed;
+                return;
+            }
+        }
+        c.With = with;
+    }
+
+    /// <summary>Tries the blocks that a mistake reaches as machine code, on every input that `check` would try.</summary>
+    static void Machine(Case c) {
+        var code = c.With!.Linked([.. c.Reached.Select(b => b.Name)]);
+        var ended = MachineTrials.Try([.. c.Reached.Select(b => (code, Trials.Block(c.With.Linked(b.Name), b.Name, [.. b.Parameters.SkipLast(1).Select(p => p.Type)])))], Silence, true);
+        c.How = ended.All(e => e.How == MachineTrials.Ending.Held) ? End.Unnoticed : End.Noticed;
+    }
+
+    // ---- an input that shows the difference
+
+    const string Beside = "planted", Differs = "differs";
+
+    /// <summary>
+    /// Finds an input for which the function answers otherwise with the mistake than without. A private function without a block of its own is
+    /// asked through those that call it, since nobody else can.
+    /// </summary>
+    static void Show(Case c, Made home) {
+        c.How = End.Undecided;
+        var with = c.With!;
+        var own = home.Blocks.Select(b => Written(b.Name)).ToHashSet(StringComparer.Ordinal);
+        bool Asked(FunctionSymbol f) => f.Exported || f.Syntax.Exported || own.Contains(f.Name.Split(FunctionSymbol.Made)[0]);
+        var written = home.Examples.Functions.Where(f => !home.Blocks.Contains(f)).ToList();
+        var changed = written.Where(f => with.Bodies.TryGetValue(f.Name, out var now) && now != home.Bodies.GetValueOrDefault(f.Name) && Asked(f)).OrderBy(f => Written(f.Name) != c.Name).ToList();
+        if (changed.Any(f => Written(f.Name) == c.Name)) changed.RemoveAll(f => Written(f.Name) != c.Name);
+        var (hidden, compared) = (false, false);
+        foreach (var f in changed) {
+            var takes = f.Parameters.Select(p => p.Type).ToList();
+            if (takes.Count == 0 || !takes.All(Edges.Makes) || !Edges.Makes(f.Result) || f.Result is Ty.View) {
+                hidden = true;
+                continue;
+            }
+            compared = true;
+            var both = Linker.Merge([home.Linked(f.Name), with.Linked(f.Name) with { Name = Beside }]);
+            both = both with { Functions = both.Functions.Append(Difference(f, takes)).ToArray() };
+            var block = Trials.Block(both, Differs, takes, Compared);
+            var runner = new Trials.Runner(both, Differs, takes, block.Parts);
+            var sentences = home.Sentences(f);
+            BigInteger[][]? input = null;
+            bool Shows(BigInteger[][] now) => runner.Fails(now) is not null && !sentences.PassOver(now);
+            // What the blocks ask comes first: an input that they ask and whose other answer they do not notice says the most.
+            var asks = home.Asked(f, block.Parts);
+            for (var at = 0; at < asks.Count && input is null; at++) {
+                var from = at;
+                var how = MachineTrials.Try([(both, block with { Whole = false, Drawn = asks.Count - from, Input = n => asks[from + n] })], Silence)[0];
+                if (how.How is not (MachineTrials.Ending.Failed or MachineTrials.Ending.Stopped) || how.At < 0) break;
+                at = from + (int)how.At;
+                if (Shows(asks[at])) input = asks[at];
+            }
+            var passed = 0;
+            for (long at = 0, end = block.Whole ? (long)block.All! : (long)Rounds * block.Drawn; at < end && input is null && passed < Passed; at++) {
+                var from = at;
+                BigInteger[][] Nth(long n) => block.Whole ? Edges.Nth(block.Parts, n) : block.Input((int)n);
+                var how = block.Whole && from == 0 ? MachineTrials.Try([(both, block)], Silence)[0]
+                    : MachineTrials.Try([(both, block with { Whole = false, Drawn = (int)Math.Min(Compared, end - from), Input = n => Nth(from + n) })], Silence)[0];
+                if (how.How is not (MachineTrials.Ending.Failed or MachineTrials.Ending.Stopped) || how.At < 0) {
+                    if (block.Whole && from == 0) break;
+                    at = from + Compared - 1;
+                    continue;
+                }
+                at = from + how.At;
+                var one = how.Whole || !block.Whole || from > 0 ? Nth(at) : block.Input((int)how.At);
+                if (runner.Fails(one) is null) continue;
+                if (sentences.PassOver(one)) {
+                    (passed, c.Shown) = (passed + 1, c.Shown ?? $"`{Written(f.Name)}({Edges.Said(f.Parameters, one)})`");
+                    continue;
+                }
+                input = one;
+            }
+            if (input is null) {
+                if (passed == 0) continue;
+                c.How = End.Passed;
+                return;
+            }
+            input = Edges.Smaller(block.Parts, input, Shows);
+            string Answer(string name) {
+                try {
+                    return Edges.Said([new Variable("it", f.Result, VariableKind.Local, default)], [.. runner.Call(name, input, false).SelectMany(l => l.Select(v => new[] { v }))])["it = ".Length..];
+                } catch (Exception e) when (e is Refusal or InvalidOperationException or ArithmeticException) {
+                    return "nothing: it stops";
+                }
+            }
+            var version = f.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal) ? $" as `{f.Name[(f.Name.IndexOf(FunctionSymbol.Made, StringComparison.Ordinal) + 1)..]}`" : "";
+            c.Shown = $"`{Written(f.Name)}({Edges.Said(f.Parameters, input)})`{version} is `{Answer(f.Name)}`, and with the mistake `{Answer($"{Beside}.{f.Name}")}`";
+            c.How = End.Unnoticed;
+            return;
+        }
+        c.Hidden = hidden && !compared;
+    }
+
+    /// <summary>A function that calls <paramref name="f"/> and the one with the mistake, and gives 1 where their answers differ. An optional answer that is not there has no value to compare.</summary>
+    static Function Difference(FunctionSymbol f, List<Ty> takes) {
+        var (body, count) = (new List<Instr>(), 0);
+        Value New(PType type) => new($"v{count++}", type);
+        Value Add(Value v, Func<Value, Instr> made) {
+            body.Add(made(v));
+            return v;
+        }
+        Value[] args = [.. takes.SelectMany(t => t.Leaves).Select(New)];
+        Value[] Called(string name) {
+            Value[] results = [.. f.Result.Leaves.Select(New)];
+            body.Add(new Call(results, name, args));
+            return results;
+        }
+        var (one, two) = (Called(f.Name), Called($"{Beside}.{f.Name}"));
+        Value And(Arith op, Value a, Value b) => Add(New(PType.Bool), v => new Binary(v, op, Mode.Proved, a, b));
+        Value Same(Value a, Value b) => !a.Type.IsVector ? Add(New(PType.Bool), v => new Compare(v, Cmp.Eq, a, b))
+            : Enumerable.Range(0, a.Type.Lanes).Select(i => Same(Add(New(a.Type.Element), v => new Extract(v, a, i)), Add(New(b.Type.Element), v => new Extract(v, b, i)))).Aggregate((x, y) => And(Arith.And, x, y));
+        var each = one.Zip(two, Same).ToList();
+        var same = each.Aggregate((x, y) => And(Arith.And, x, y));
+        if (f.Result is Ty.Maybe) {
+            // Alike where both are none.
+            var none = Add(New(PType.Bool), v => new Pir.Unary(v, UnaryOp.Not, one[^1]));
+            var rest = each.SkipLast(1).Aggregate((x, y) => And(Arith.And, x, y));
+            same = And(Arith.And, each[^1], And(Arith.Or, none, rest));
+        }
+        var (zero, line) = (Add(New(PType.U32), v => new Const(v, new UInt128[] { 0 })), Add(New(PType.U32), v => new Const(v, new UInt128[] { 1 })));
+        var gives = Add(New(PType.U32), v => new Pir.Select(v, same, zero, line));
+        body.Add(new Return(new[] { gives }));
+        Value[] all = [.. args, new Value("report", PType.Ptr)];
+        return new Function(Differs, new Pir.Binding?[all.Length], new[] { PType.U32 }, new Pir.Binding?[1], Effect.Sim, Stage.None, null, new Region(all, body.ToArray()), Seq<int>.Empty);
+    }
+}

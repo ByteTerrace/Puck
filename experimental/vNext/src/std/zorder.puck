@@ -98,6 +98,12 @@ export fn before3(a: fixed64x3, b: fixed64x3) -> bool {
   return if Bits.above(x = z, y = y) then a.y < b.y else a.z < b.z
 }
 
+every(a: i32x3 in -side..side, b: i32x3 in -side..side) {
+  let p: fixed64x3 = a
+  let q: fixed64x3 = b
+  before3(a = p, b = q) == (key3(cell = a) < key3(cell = b))
+}
+
 example {
   before3(a = (1, 1, -1), b = (-1, -1, 1))
 }
@@ -116,6 +122,14 @@ example {
 /// cells of `a` and `b`. Equal keys return `0`.
 export fn level3(a: u64 in 0..=last, b: u64 in 0..=last) -> u32 in 0..=22 {
   return u32((66 - lzcnt(a ^ b)) / 3)
+}
+
+// Cubes of side 2^k hold the keys that agree past their lowest 3 * k bits.
+every(a: u64 in 0..=last, x: u64 in 0..=last, n: u64 in 0..64) {
+  let b = a ^ (x >> n)
+  let k = u64(level3(a = a, b = b))
+  k <= 21 and a >> min(3 * k, 63) == b >> min(3 * k, 63)
+  k == 0 or a >> min(sat(3 * k - 3), 63) != b >> min(sat(3 * k - 3), 63)
 }
 
 example {
@@ -162,15 +176,16 @@ export fn next2(key: u64, low: u64, high: u64) -> u64? {
   return max(next & x, low & x) | max(next & y, low & y)
 }
 
-// No cell inside [low, high] has a key strictly between key and found.
-every(from: i32x2 in -8..8, a: i32x2 in -8..8, b: i32x2 in -8..8, other: i32x2 in -8..8) {
-  let low = min(a, b)
-  let high = max(a, b)
+// No cell inside [low, high] has a key strictly between key and found. As drawn, a and b may bound nothing.
+every(from: i32x2 in -8..8, a: i32x2 in -8..8, b: i32x2 in -8..8, other: i32x2 in -8..8, drawn: bool) {
+  let low = if drawn then a else min(a, b)
+  let high = if drawn then b else max(a, b)
   let key = key2(cell = from)
   let found = next2(key = key, low = key2(cell = low), high = key2(cell = high)) else {
-    return key >= key2(cell = high)
+    return any(low > high) or key >= key2(cell = high)
   }
   let cell = cell2(key = found)
+  all(low <= high)
   found > key and cell.x >= low.x and cell.x <= high.x and cell.y >= low.y and cell.y <= high.y
   let one = key2(cell = min(max(other, low), high))
   one <= key or one >= found
@@ -195,6 +210,21 @@ export fn next3(key: u64 in 0..=last, low: u64 in 0..=last, high: u64 in 0..=las
   if ones == 0 { return none }
   let next = turn(key = key, ones = ones)
   return max(next & x, low & x) | max(next & y, low & y) | max(next & z, low & z)
+}
+
+// As for next2, with one axis more.
+every(from: i32x3 in -4..4, a: i32x3 in -4..4, b: i32x3 in -4..4, other: i32x3 in -4..4, drawn: bool) {
+  let low = if drawn then a else min(a, b)
+  let high = if drawn then b else max(a, b)
+  let key = key3(cell = from)
+  let found = next3(key = key, low = key3(cell = low), high = key3(cell = high)) else {
+    return any(low > high) or key >= key3(cell = high)
+  }
+  all(low <= high) and found <= last
+  let cell = cell3(key = min(found, last))
+  found > key and all(cell >= low) and all(cell <= high)
+  let one = key3(cell = min(max(other, low), high))
+  one <= key or one >= found
 }
 
 example {

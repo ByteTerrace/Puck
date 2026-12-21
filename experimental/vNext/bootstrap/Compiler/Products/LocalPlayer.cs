@@ -85,10 +85,20 @@ public static partial class LocalPlayer {
         }
     }
 
-    /// <summary>Runs the worlds of <paramref name="paths"/> together. Zero <paramref name="ticks"/> watches edits; otherwise advances the fastest world by that many headless ticks and verifies each world's checkpoint.</summary>
+    /// <summary>Names the plan that each world takes, in one file, so that a running node sees all of an edit or none of it (<c>spec/abi.md §5</c>, <c>edit</c>).</summary>
+    static void Edit(string root, Compiled made) {
+        Files.Write(root, made, "objects", publish: false);
+        Files.Whole(Path.Combine(root, "edit"), Encoding.ASCII.GetBytes(string.Concat(made.Worlds.OrderBy(w => w.World, StringComparer.Ordinal).Select(w => $"{w.World} {w.Plan.Hash}\n"))));
+    }
+
+    /// <summary>
+    /// Runs the worlds of <paramref name="paths"/> together. Zero <paramref name="ticks"/> watches edits until the player quits; otherwise advances the fastest world by that many ticks.
+    /// Without a window, verifies each world's checkpoint and prints its state.
+    /// </summary>
+    /// <param name="headless">Whether to play without a window. <paramref name="ticks"/> requires it.</param>
     /// <param name="dice">Hex nonce prefix padded on the right with zeros. Null draws eight digits for a new world. On resume, any supplied prefix must reproduce the saved nonce.</param>
     /// <param name="frames">Whether to print all periodic frame reports instead of only degraded ones.</param>
-    public static int Run(List<string> paths, string output, bool fresh, string? dice, ulong ticks, bool frames, Shelf shelf) {
+    public static int Run(List<string> paths, string output, bool fresh, string? dice, ulong ticks, bool headless, bool frames, Shelf shelf) {
         var home = Programs.Home() ?? Programs.Home(AppContext.BaseDirectory) ?? throw new IOException("Cannot locate the vNext checkout for the launcher and node. Run `puckc run` from the checkout.");
         var files = Files.Find(paths);
         var sourceRoot = Files.Root(files);
@@ -125,7 +135,7 @@ public static partial class LocalPlayer {
             if (last != null) session.Accept(Files.LoadPlan(objects, family, last.Plan.ToString()));
         }
         // Compile the node and launcher concurrently with the worlds. Element 0 holds the encoded node plan ahead of its artifact bytes.
-        var nodeSources = NodeSources(home, ticks != 0);
+        var nodeSources = NodeSources(home, headless);
         var making = Task.Run(() => shelf.Whole(Windows ? "node for Windows" : "node for Linux", nodeSources, () => {
             var made = new Session(shelf).Compile(nodeSources, true);
             if (!made.Succeeded) throw new IOException(string.Join('\n', made.Diagnostics));
@@ -145,22 +155,25 @@ public static partial class LocalPlayer {
         if (names.Length > player.Budget.MaxWorlds) throw new IOException($"The node runs at most {player.Budget.MaxWorlds} worlds, and these paths declare {names.Length}: {string.Join(", ", names.Take(8))}{(names.Length > 8 ? " and more" : "")}");
         Files.Program(launcher, program, !Windows);
         foreach (var bytes in node) Files.Put(Path.Combine(root, "objects"), bytes);
-        Files.Write(root, initial, "objects");
+        Edit(root, initial);
         Install(root, player, [.. worlds.Select(w => w.Plan)], record with {
             Active = Digest.Of(program), Number = exists ? checked(record.Number + 1) : 1
         });
         using var stop = new CancellationTokenSource();
         using var process = new Process {
-            StartInfo = new ProcessStartInfo(launcher, ["run", root, "--follow", .. ticks == 0 ? Array.Empty<string>() : ["--ticks", $"{ticks}"]]) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = ticks == 0 && !frames },
+            StartInfo = new ProcessStartInfo(launcher, ["run", root, "--follow", .. ticks == 0 ? Array.Empty<string>() : ["--ticks", $"{ticks}"]]) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = !headless && !frames },
             EnableRaisingEvents = true
         };
         process.Exited += (_, _) => stop.Cancel();
+        // Ctrl+C reaches the launcher too, which saves the worlds and ends. Wait for that.
+        Console.CancelKeyPress += (_, e) => e.Cancel = true;
         // When filtering launcher output, forward all lines except healthy frame reports.
         process.OutputDataReceived += (_, e) => { if (e.Data is { } line && !Smooth(line)) Console.WriteLine(line); };
         if (!process.Start()) throw new IOException("Failed to start the launcher executable");
         Console.WriteLine($"dice {rolled}, store {root} (same seed with --fresh --dice {rolled}, replacing the local save)");
         if (process.StartInfo.RedirectStandardOutput) process.BeginOutputReadLine();
         shelf.Write();
+        var latest = initial;
         if (ticks == 0) {
             foreach (var w in worlds) session.Accept(w);
             new Serve(paths, root, Console.WriteLine, shelf, session, c => {
@@ -168,28 +181,36 @@ public static partial class LocalPlayer {
                     Console.Error.WriteLine($"Edit not published: keep {(families.Length == 1 ? "exactly one world named" : "exactly the worlds")} `{string.Join("` and `", families)}` while playing.");
                     return false;
                 }
-                Files.Write(root, c, "objects");
+                Edit(root, latest = c);
                 return true;
             }).Run(stop.Token, snapshot);
         }
         process.WaitForExit();
-        if (process.ExitCode != 0 || ticks == 0) return process.ExitCode;
-        var now = InstallRecord.Of(root);
+        if (process.ExitCode != 0 || !headless) return process.ExitCode;
+        var (now, behind) = (InstallRecord.Of(root), 0);
         var fastest = worlds.Max(w => w.Plan.Rate);
         foreach (var world in worlds) {
             var end = Last(root, now, world.World);
+            if (end == null) throw new IOException($"World `{world.World}` ended before its first tick and has no save");
             // The worlds take their first ticks together, so a slower one ends on the last instant it shares with that count.
             var passed = (ulong)((UInt128)(ticks - 1) * world.Plan.Rate / fastest) + 1;
             // The record names the save that this run went on from, which is an older one if the node could not use the newest.
             var from = now.Worlds.Single(w => w.Of.Family == world.World).Older;
-            if (end == null || end.Tick != checked((from == default ? 0 : Checkpoint.Decode(Save(root, from)).Tick) + passed) || end.Plan != world.Plan.Hash)
-                throw new IOException($"Could not verify a checkpoint of `{world.World}` at the requested tick with the expected plan");
+            if (ticks != 0 && end.Tick != checked((from == default ? 0 : Checkpoint.Decode(Save(root, from)).Tick) + passed))
+                throw new IOException($"Could not verify a checkpoint of `{world.World}` at the requested tick");
+            // An edit that the node refused leaves a world on an earlier plan.
+            var played = Files.LoadPlan(objects, world.World, end.Plan.ToString());
             var arena = PlaySnapshot.Arena(end, Save(root, end.Snapshot));
-            Require.That(StateHash.Compute(end.Of.World, end.Tick, world.Plan.SimPlan, arena) == end.State, "NOD17", "Saved state digest does not match checkpoint");
+            Require.That(StateHash.Compute(end.Of.World, end.Tick, played.Plan.SimPlan, arena) == end.State, "NOD17", "Saved state digest does not match checkpoint");
             Console.WriteLine($"{world.World} tick {end.Tick}, state {end.State}, verified checkpoint in {root}");
-            foreach (var b in world.Plan.Blocks.Skip(1))
-                Print(b.Key, world.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size));
+            foreach (var b in played.Plan.Blocks.Skip(1))
+                Print(b.Key, played.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size));
+            if (end.Plan != latest.Worlds.Single(w => w.World == world.World).Plan.Hash) {
+                behind++;
+                Console.Error.WriteLine($"World `{world.World}` does not run your latest edit. The line above with `refused` says why; without one, the play ended first.");
+            }
         }
+        if (behind > 0 || ticks == 0) return behind > 0 ? 1 : 0;  // While it watched edits, the examples ran after each.
         // Report failed examples via the exit code in headless runs.
         var trials = new Trials();
         var failed = initial.Words.Count == 0 ? trials.Try(initial) : [];

@@ -26,7 +26,4 @@ interface Os platform {
   /// Writes the display's last refresh timestamp (ns), refresh cycle (ns), and variable-refresh flag (0 or 1) into
   /// `out` without blocking, for the frame thread to query before each frame. Returns false when unavailable.
   fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool
-  /// Reads exactly `length(to)` bytes from the local NUL-terminated ASCII file `path` into `to`. Returns false if
-  /// opening fails or fewer bytes are read.
-  fn read_file(host: Host, path: ptr, to: &[u8]) -> bool
 }

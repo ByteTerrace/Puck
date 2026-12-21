@@ -5,7 +5,7 @@ namespace Puck.Compiler;
 
 /// <summary>Checks functions that other worlds can ask for and the inputs that ask for them (<c>spec/lang.md §8</c>).</summary>
 /// <remarks>
-/// An asking world has one open question per input, with a number that counts them, and the deciding world keeps the last
+/// An asking world has one open question per function, numbered by the tick that asked it, and the deciding world keeps the last
 /// answer to each asking world until the next question. This is the call discipline of Birrell and Nelson, "Implementing
 /// Remote Procedure Calls" (1984), and of the slot table in NFSv4.1 (RFC 8881, section 2.10.6): a repeated question is
 /// answered again without a second decision, and no separate acknowledgement exists.
@@ -117,7 +117,7 @@ public sealed partial class Checker {
 
     readonly Dictionary<Ty.Record, FunctionSymbol> asking = [];
 
-    /// <summary>Returns the function that writes a question into the record of an input: <c>if waits { return false }</c>, then the question, its number and <c>waits</c>.</summary>
+    /// <summary>Returns the function that writes a question into the record of an input: <c>if waits { return false }</c>, then the question and <c>waits</c>. The node numbers it after the tick.</summary>
     FunctionSymbol Asking(Ty.Record line, Ty.Record? question) {
         if (asking.TryGetValue(line, out var known)) {
             return known;
@@ -130,7 +130,6 @@ public sealed partial class Checker {
         Expr waits = new MemoryRead(Ty.Bool, To("waits"));
         var body = new List<Statement> {
             new Branch(waits, new Statement[] { new Leave(Truth(false)) }, Seq<Statement>.Empty),
-            new MemoryWrite(Ty.U64, To("number"), new Operate(Ty.U64, Arith.Add, Mode.Wrap, new MemoryRead(Ty.U64, To("number")), Constant(Ty.U64, 1))),
             new MemoryWrite(Ty.Bool, To("waits"), Truth(true)),
         };
         if (question is not null) {

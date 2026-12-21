@@ -80,6 +80,12 @@ export fn holds_box(of: Box(N), inner: Box(N)) -> bool where N in 2..=3 {
   return all(of.least <= inner.least) and all(inner.greatest <= of.greatest)
 }
 
+every(of: Box(2), inner: Box(2)) {
+  // A box that is not empty lies in another where both its corners do.
+  let corners = holds(of = of, point = inner.least) and holds(of = of, point = inner.greatest)
+  is_empty(of = inner) or holds_box(of = of, inner = inner) == corners
+}
+
 /// Returns the box with the smaller minimum and larger maximum on each axis, even for empty inputs.
 export fn joined(a: Box(N), b: Box(N)) -> Box(N) where N in 2..=3 {
   return Box(least = min(a.least, b.least), greatest = max(a.greatest, b.greatest))
