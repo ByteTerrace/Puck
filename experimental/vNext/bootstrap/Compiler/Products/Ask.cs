@@ -159,6 +159,13 @@ public sealed partial class ReferencePages {
         return [.. told.OrderBy(t => !t.Opens).Take(2).Select(t => t.Text)];
     }
 
+    /// <summary>Every constant of one number in <paramref name="programs"/>, as <c>Module.name</c>, with what it is worth. Nothing where a program has a mistake.</summary>
+    public static List<(string Name, string Worth)> Worths(IReadOnlyList<IReadOnlyList<string>> programs) {
+        var made = new ReferencePages();
+        if (made.Load(programs, out _) is { Count: > 0 }) return [];
+        return [.. made.pages.Values.Where(p => p.Symbol is not null).SelectMany(p => p.Symbol!.Worth.Select(w => (Name: $"{p.Name}.{w.Key}", Worth: w.Value))).Distinct().OrderBy(w => w.Name, StringComparer.Ordinal)];
+    }
+
     /// <summary>Lists locations matching the name suffix <paramref name="asked"/>. Above 12 matches, omits docs, uses, call and timing details.</summary>
     public static IReadOnlyList<Diagnostic> Ask(IReadOnlyList<IReadOnlyList<string>> programs, string asked, Action<string> say) {
         var made = new ReferencePages();
