@@ -590,10 +590,22 @@ public sealed class Parser {
                 Fn("the function", "f");
                 Parameters();
                 Result();
+                Limits();
                 Wheres();
                 Block();
                 Close(m, SyntaxKind.Function);
                 break;
+        }
+    }
+
+    /// <summary>Parses the limits of a function that calls itself: <c>depth N</c>, the most of its calls open at once, and <c>bound N</c>, the most calls in all.</summary>
+    void Limits() {
+        foreach (var (word, kind) in new[] { ("depth", SyntaxKind.Depth), ("bound", SyntaxKind.Bound) }) {
+            if (!Is(word)) continue;
+            var m = Mark();
+            Take();
+            Expression();
+            Close(m, kind);
         }
     }
 
@@ -1092,7 +1104,8 @@ public sealed class Parser {
                 if (lower) Expression();
                 var inclusive = Accept(TokenKind.Inclusive);
                 if (!inclusive) Expect(TokenKind.Range, "..");
-                if (!lower || inclusive || StartsExpression && !Is("where") && !(Kind == TokenKind.Name && KindAt(1) == TokenKind.Colon)) Expression();
+                // An open end can stand before a `where`, a `depth` or the next parameter.
+                if (!lower || inclusive || StartsExpression && !Is("where") && !(Is("depth") && KindAt(1) is TokenKind.Name or TokenKind.Number or TokenKind.OpenParen) && !(Kind == TokenKind.Name && KindAt(1) == TokenKind.Colon)) Expression();
                 Close(m, SyntaxKind.RangedType);
             }
         }
@@ -1212,6 +1225,12 @@ public sealed class Parser {
     /// <summary>Skips the remainder of an erroneous line while still parsing any trailing block so errors inside it are reported.</summary>
     void Rest() {
         var m = Mark();
+        // A line with a mistake can open a block with the next one, so this nests as statements do.
+        if (++depth > MaxDepth) {
+            TooDeep();
+            depth--;
+            return;
+        }
         var arms = false;
         do {
             for (; Kind != TokenKind.End && !BeginsLine(at) && !(Kind == TokenKind.OpenBrace && BeginsLine(at + 1)); Take()) {
@@ -1227,6 +1246,7 @@ public sealed class Parser {
             }
         } while (Is("else"));
         Close(m, SyntaxKind.Error);
+        depth--;
     }
 
     void EndBlock() {
@@ -1396,7 +1416,7 @@ public sealed class Parser {
     }
 
     /// <summary>Returns whether <paramref name="node"/> is an expression statement that is not a call.</summary>
-    bool Valued(int node) => node < 0 && tree.Nodes[~node] is { Kind: SyntaxKind.Call } n && tree.Children[n.Children + n.Count - 1] is < 0 and var of && tree.Nodes[~of].Kind != SyntaxKind.Invoke;
+    bool Valued(int node) => node < 0 && tree.Nodes[~node] is { Kind: SyntaxKind.Call } n && tree.Children[n.Children] is < 0 and var of && tree.Nodes[~of].Kind != SyntaxKind.Invoke;
 
     void Muddle(int began) {
         var (from, to) = (began, at);
@@ -1537,12 +1557,15 @@ public sealed class Parser {
             Given();
             Failing();
             Close(m, SyntaxKind.Assign);
+        } else if (Is("else") && KindAt(1) == TokenKind.OpenBrace && pending.Count == m + 1 && pending[m] < 0 && tree.Nodes[~pending[m]].Kind == SyntaxKind.Invoke) {
+            Failing();
+            Close(m, SyntaxKind.Call);
         } else {
             Close(m, Kind == TokenKind.CloseBrace ? SyntaxKind.Value : SyntaxKind.Call);
         }
     }
 
-    /// <summary>Parses the optional <c>else</c> handler block on a <c>let</c>, <c>var</c>, or assignment (<c>spec/lang.md §11</c>).</summary>
+    /// <summary>Parses the optional <c>else</c> handler block on a <c>let</c>, <c>var</c>, assignment, or call (<c>spec/lang.md §11</c>).</summary>
     void Failing() {
         if (Is("else")) {
             Take();
@@ -1639,6 +1662,7 @@ public sealed class Parser {
         var from = expressionStart < 0 ? at : expressionStart;
         int End(int i) {
             var level = 0;
+            if (tokens[i].Kind == TokenKind.End) return i;
             do {
                 level += tokens[i].Kind is TokenKind.OpenParen or TokenKind.OpenBrace or TokenKind.OpenBracket ? 1 : tokens[i].Kind is TokenKind.CloseParen or TokenKind.CloseBrace or TokenKind.CloseBracket ? -1 : 0;
                 i++;

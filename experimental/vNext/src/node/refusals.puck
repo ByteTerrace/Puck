@@ -56,7 +56,7 @@ fn said(why: Why) -> [u8] {
       return " a node pool is too small for this plan; retire a plan, or raise the size of the pool for the next start"
     }
     deep {
-      return " a function of this plan needs more stack than the threads that run it have; keep its largest `stack` buffers in state"
+      return " a function of this plan needs more stack than the threads that run it have; keep its largest `stack` buffers in state, or lower the `depth` of a function that calls itself"
     }
     unverified {
       return " a required file does not match its content digest; fetch an artifact again, or restore a save from a backup"

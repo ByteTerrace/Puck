@@ -127,7 +127,7 @@ sealed partial class Checker {
         var args = call.Args.Select((a, k) => drawn.IndexOf(k) is var at && at >= 0 ? new Read(Whole(copy.Parameters[at])) : a).ToArray();
         copy.Body = new Statement[] { new Leave(new Invoke(call.Callee, args)) };
         copy.Calls.Add((g, said.Span));
-        copy.Kept = new KeptBody { Symbol = copy, Module = module, Calls = [(g.Name, said.Span)], Node = copy.Node };
+        copy.Kept = new KeptBody { Symbol = copy, Module = module, Calls = [new(g, said.Span)], Node = copy.Node };
         Did(new KeptBody.Deed.Copied(copy.Kept));
         functions[copy.Name] = copy;
         module.Functions.Add(copy);

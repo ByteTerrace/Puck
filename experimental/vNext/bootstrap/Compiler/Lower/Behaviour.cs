@@ -9,11 +9,12 @@ public sealed partial class Lowering {
     /// <summary>The name under which <paramref name="f"/> calls what it is given for <paramref name="parameter"/>.</summary>
     static string Called(string f, Variable parameter) => $"{f}{FunctionSymbol.Made}takes{FunctionSymbol.Made}{parameter.Name}";
 
-    static Seq<Opening> Taken(FunctionSymbol f) => [.. Types(f), .. f.Parameters.Where(p => p.Type is Ty.Behaviour).Select(p => (p, (Ty.Behaviour)p.Type)).Select(x =>
-        (Opening)new Behaviour(Called(f.Name, x.p), x.Item2.Takes.SelectMany(t => t.Type.Leaves).ToArray(), x.Item2.Gives.Leaves.ToArray()))];
+    /// <summary>What <paramref name="f"/> leaves open to its callers, under the name of the function that it becomes.</summary>
+    static Seq<Opening> Taken(FunctionSymbol f, string name) => [.. Types(f, name), .. f.Parameters.Where(p => p.Type is Ty.Behaviour).Select(p => (p, (Ty.Behaviour)p.Type)).Select(x =>
+        (Opening)new Behaviour(Called(name, x.p), x.Item2.Takes.SelectMany(t => t.Type.Leaves).ToArray(), x.Item2.Gives.Leaves.ToArray()))];
 
     /// <summary>The type that <paramref name="f"/> leaves open. A block in it leaves the same one open.</summary>
-    static Opening[] Types(FunctionSymbol f) => f.Any is { } any ? [new AnyType($"{f.Name}{FunctionSymbol.Made}of{FunctionSymbol.Made}{any}")] : [];
+    static Opening[] Types(FunctionSymbol f, string name) => f.Any is { } any ? [new AnyType($"{name}{FunctionSymbol.Made}of{FunctionSymbol.Made}{any}")] : [];
 
     /// <summary>The function and the blocks written in it, which run with its effect.</summary>
     static IEnumerable<Function> Beside(Function f) => f.Blocks.Count == 0 ? [f] : [f with { Blocks = Seq<Function>.Empty }, .. f.Blocks.Select(b => b with { Effect = f.Effect, Push = f.Push })];
@@ -35,7 +36,7 @@ public sealed partial class Lowering {
             var args = i.Args.Where(a => a is not Handed).SelectMany(a => a.Type is Ty.Plain { IsWhole: true } || a.Type.Held is { IsFixed: true, IsVector: false } ? [Proved(One(a), a, false)] : Eval(a)).ToArray();
             Value[] results = [.. i.Type.Leaves.Select(t => new Value(Fresh("r"), t))];
             if (i.Callee is Callee.Given(var given)) {
-                Add(new Pir.Call(results, Called(Outermost.function.Name, given), args));
+                Add(new Pir.Call(results, Called(Outermost.Name, given), args));
                 return results;
             }
             var handed = i.Args.OfType<Handed>().ToList();
@@ -45,7 +46,7 @@ public sealed partial class Lowering {
             var made = handed.Where(h => h.On is null).Select(h => Block(h, changed, seen)).ToList();
             var used = made.Select(m => m.Used).Aggregate(new HashSet<int>(), (all, u) => [.. all, .. u]);
             var next = 0;
-            Filler[] with = [.. Given(i.Callee switch { Callee.Local l => l.With, Callee.Outside o => o.With, _ => null }), .. handed.Select(h => new Filler.Function(h.On is { } on ? Called(Outermost.function.Name, on) : made[next++].Close(used)))];
+            Filler[] with = [.. Given(i.Callee switch { Callee.Local l => l.With, Callee.Outside o => o.With, _ => null }), .. handed.Select(h => new Filler.Function(h.On is { } on ? Called(Outermost.Name, on) : made[next++].Close(used)))];
             Value[] carried = [.. changed.SelectMany(v => now[v])], shared = [.. Around(seen).Where((_, k) => used.Contains(k))];
             var after = changed.Select(v => now[v].Select(x => new Value(Fresh(v.Name), x.Type)).ToArray()).ToList();
             Add(new Pir.Call([.. results, .. after.SelectMany(v => v)], i.Callee switch { Callee.Local l => l.Function.Name, Callee.Outside o => o.External.Name, _ => throw new InvalidOperationException("Only a function takes behaviour.") }, args) {
@@ -83,7 +84,7 @@ public sealed partial class Lowering {
             if (Drawing is var (t, d0, d1, d2) && Given([t, d0, d1, d2], "drawn") is [var e, var e0, var e1, var e2]) b.Drawing = (e, e0, e1, e2);
             b.Run(h.Body);
             Seq<PType> results = [.. h.As.Gives.Leaves, .. changed.SelectMany(v => now[v]).Select(x => x.Type)];
-            var made = b.Finish(symbol.Name, results, Effect.Pure, [.. b.Returned(), .. changed.SelectMany(b.Get)]) with { Takes = Types(symbol) };
+            var made = b.Finish(symbol.Name, results, Effect.Pure, [.. b.Returned(), .. changed.SelectMany(b.Get)]) with { Takes = Types(symbol, symbol.Name) };
             var names = Rewrite.All(made.Body).SelectMany(x => x.Uses).Select(v => v.Name).ToHashSet(StringComparer.Ordinal);
             var used = made.Params.Skip(first).Select((p, k) => (p, k)).Where(x => names.Contains(x.p.Name)).Select(x => x.k).ToHashSet();
             return (used, all => {

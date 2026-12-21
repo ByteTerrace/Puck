@@ -44,6 +44,7 @@ public static class Runner {
         new("front/scripts", ScriptLaws.Hold, seed => ScriptLaws.Hold(seed, 400), Within: 180),
         new("front/scripts-edited", ScriptLaws.Edits),
         new("front/scripts-plants", ScriptLaws.Planted, Within: 180),
+        new("front/recursion", RecursionLaws.Hold, seed => RecursionLaws.Run(seed, 200), Within: 60),
         new("front/restart", RestartLaws.Hold, RestartLaws.Hold, Within: 60),
         new("front/any-type", OpenLaws.Check, OpenLaws.Check, Within: 180),
         new("front/any-type-plants", OpenLaws.Planted, Within: 180),

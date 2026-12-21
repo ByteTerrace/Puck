@@ -316,7 +316,8 @@ Ticks, migrations and passes reserve them.
   positional except `swap_if`, `add_carry`, `sub_borrow`, `cpuid` and SHA steps.
   A type argument always comes first and takes no name.
 - Functions use `return`. A call may end a statement block. Shader stages
-  end with their value. Recursion is forbidden.
+  end with their value.
+- A function may call itself if it [states how deep](#functions-that-call-themselves).
 
 ### Facts
 
@@ -358,6 +359,46 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
 - Facts belong to the signature: other modules see them. A function that is
   called from outside, by a question or by foreign code, cannot have them.
 - `where T in ...` limits a type and comes first, in a `where` of its own.
+
+### Functions that call themselves
+
+A function that calls itself, directly or through others, says in its header how deep the calls go. So the stack of a tick is
+known, and so is its end.
+
+```puck
+fn total(of: [Node], at: u32) -> u64 depth 64 bound 4096 {
+  if at == 0 { return 0 }
+  let n = of[at] else { return 0 }
+  return wrap(total(of = of, at = n.left) + n.value + total(of = of, at = n.right))
+}
+
+fn best(own: u32, other: u32, left: u32 in 0..=4) -> i32 in -1000..=1000 depth left + 1 {
+  if left == 0 { return 0 }
+  var top: i32 in -1000..=1000 = -1000
+  for i in 0..9 {
+    let move = 1u32 << i
+    if (own | other) & move != 0 { continue }
+    top = max(top, -best(own = other, other = own | move, left = left - 1))
+  }
+  return top
+}
+```
+
+- `depth N` is the most calls of the function that are open at once, the first one included, from 1 to 65,536.
+  `bound N` after it is the most calls in all until the first one returns. Each counts for one call from outside.
+- A depth can be a formula: a sum of parameters and numbers, or of lengths of views, that is at least 1. Each recursive call is
+  then proved to make it smaller, as is `left - 1 + 1 < left + 1` above (`E004`). Nothing is counted, and no call can fail.
+- `bound` can be left out where the depth allows at most 2³² − 1 calls (`E017`): `best` makes at most 7,381. With `bound` alone,
+  the depth is the same number.
+- A recursive call past a limit takes its `else`. Without one it is a fault that names the functions:
+  `Trees: total -> total: more than 64 calls deep (`depth 64`)`.
+- Functions that call each other lie on one cycle. Each way around it passes a function with a depth. Those that state numbers
+  count together and state the same ones. Those with a formula prove that the next one's is smaller.
+- Every recursive call takes a level, also one that is the last thing a function does. The compiler may make a jump of such a call
+  where that saves time, which nothing in the program can tell. For a loop, write a loop.
+- References, views, `&State` and an open type go on as in any call. A block can be handed on, but a recursive call cannot get a
+  new one, and no block can hold a recursive call. Scripts cannot call themselves.
+- Shaders refuse such a function (`E003`): SPIR-V, the language of Vulkan shaders, allows no function to call itself.
 
 ### Functions for several types
 
@@ -1129,8 +1170,11 @@ vectors, enums or flag sets.
 Prove each access or end the binding or assignment with `else`. The first
 failed access, `claim` or range check, or a call returning `none`,
 skips the assignment and enters the block. Leave by `return`, `break` or `continue`. Successful checks hold for
-later statements. Only fallible expressions allow `else`. Call statements, returns, conditions and operands behind
+later statements. Only fallible expressions allow `else`. Returns, conditions and operands behind
 `and`, `or` or `then` require proof.
+
+A call that stands alone, `step(at = i) else { missed = true }`, takes the `else` in its place where a check of it fails. No
+name waits for a value there, so the block need not leave.
 
 Before `else`, integers are [exact](#operators-and-loops). In `gold = gold + found - spent else { return }`,
 only the final result must fit the type of `gold`, and in `half(v = a * b)` the

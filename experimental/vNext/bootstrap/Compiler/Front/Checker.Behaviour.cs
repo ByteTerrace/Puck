@@ -232,7 +232,7 @@ public sealed partial class Checker {
             { Kind: SyntaxKind.Name } when Find(s.Text) is null => new[] { s.Text, s.Text + FunctionSymbol.Float }.Select(n => functions.GetValueOrDefault(n)).OfType<FunctionSymbol>()
                 .Select(f => (f.Facts, Has: new Ty.Behaviour(f.Parameters.Select(p => (p.Name, p.Type)).ToArray(), f.Result), Call: (Func<Callee>)(() => {
                     Noted(s.Span, "", f.Name.Split(FunctionSymbol.Made)[0], null, Uses.Calls);
-                    current.Calls.Add((f, s.Span));
+                    current.Calls.Add(new(f, s.Span) { Refused = InBlock(f) });
                     return new Callee.Local(f);
                 }))).ToList(),
             { Kind: SyntaxKind.Select, Nodes: [var of] } when s.Token(TokenKind.Name) is { } member && ModuleNamed(of) && IsImport(of.Text) && doors.To(of.Text) is { } door =>
@@ -278,5 +278,5 @@ public sealed partial class Checker {
 
     /// <summary>Whether the statement gives the value of the block for a behaviour, as the last one of each of its ways does.</summary>
     bool Hands(Syntax s, Ty result) => handing == loops && result != Ty.None && s.Nodes.Count > 0
-        && (s.Kind == SyntaxKind.Value || s.Kind == SyntaxKind.Call && Quietly(s.Nodes[^1], result is Ty.Maybe ? null : result).Type != Ty.None);
+        && (s.Kind == SyntaxKind.Value || s.Kind == SyntaxKind.Call && Quietly(s.Nodes[0], result is Ty.Maybe ? null : result).Type != Ty.None);
 }

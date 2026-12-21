@@ -155,8 +155,12 @@ that the Deck's core prices to be the file, line for line. See [best.txt](best.t
 
 **Frame operations.** Five per pass (begin, bind, push, draw, end).
 
+**Functions that call themselves.** The estimate walks each function of a cycle of calls once, and counts the dearest of them for every
+call that the [limits](lang.md#functions-that-call-themselves) allow: `bound`, or what the depth allows. That is the usual time too.
+
 **Stack.** Each frame, including return address and saved `rbp`, adds
-to its deepest callee under the plan’s bindings. Foreign and indirect
+to its deepest callee under the plan’s bindings. A cycle of calls takes the frames of its longest way from one counted call to the next,
+times its depth. Foreign and indirect
 calls count as 8 MiB to allow for driver compilation.
 
 ## 3. The CPU need
