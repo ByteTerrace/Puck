@@ -110,7 +110,6 @@ Put `///` on modules, exports, and exported members, and wrap code names in back
 | Using floats in simulation | `float32` is forbidden in `state`/`tick`/`begin`/`every`/`example` (`E001`). Use `fixed64` or `unit64`. |
 | Writing `&&`, `||`, `!`, `a < b < c` | Use `and`, `or`, `not`, and join comparisons with `and` (`S007`, `S008`). |
 | Implicit vector broadcast or `v < w` | Construct explicitly (`fixed64x3(x)`). Compare vectors only inside `all(...)` or `any(...)` (`T007`). |
-| Reusing a private fn name as a local | Private functions share module scope with locals and params (`N002`). |
 | `match` with `else` or on `T?`, recursion | Cover every variant with no `else` (`A010`, `A012`). Unwrap `T?` with `else`/`if let` (`T032`). No recursion (`E004`). |
 
 Full table and active checker gaps (including what `raw`/`from_raw` *do* now support): [references/habits.md](references/habits.md).

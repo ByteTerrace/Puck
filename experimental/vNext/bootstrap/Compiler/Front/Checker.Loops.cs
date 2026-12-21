@@ -88,8 +88,7 @@ public sealed partial class Checker {
             return e.Range.IsEmpty ? Range.Exactly(0) : e.Range;
         }
         var exact = of.IsInt ? Formula.Whole(e) : Formula.Of(e);
-        var step = exact.To(Fixed.Scale(to.Type.Pir.Kind));
-        return new(step.Floor(exact.Bounds.Low), -step.Floor(-exact.Bounds.High));
+        return exact.At(Fixed.Scale(to.Type.Pir.Kind));
     }
 
     /// <summary>In a trial, records what an assignment adds to an accumulator and returns true.</summary>
@@ -163,7 +162,7 @@ public sealed partial class Checker {
     /// <summary>After a loop, gives its accumulators their range, and adds what it can have added to what the trial around it follows.</summary>
     void Reached(Syntax body, List<(Variable Of, Range Start)> all, BigInteger turns) {
         var gained = gains.GetValueOrDefault((chosen, body.Span.Start)) ?? [];
-        Reach(flow, all, gained, turns);
+        Reach(flow, all, gained, Plants.Has(Plants.TurnShort) ? BigInteger.Max(0, turns - 1) : turns);
         foreach (var (v, _) in all.Where(a => following?.Contains(a.Of) == true)) {
             var gain = gained.GetValueOrDefault(v.Name, Range.Exactly(0));
             flow.Gain(v, new(turns * BigInteger.Min(0, gain.Low), turns * BigInteger.Max(0, gain.High)));

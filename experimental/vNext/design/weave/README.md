@@ -90,9 +90,6 @@ What the code shows:
 
 Each line names the code that showed it and the smallest fix.
 
-- **A private function takes its name from every local and parameter in the module.** `part`, `value`, `weight`,
-  `plane`, `before`, `cell`, `within`, `across` and `step` (a constant beside `fn step`) each clashed. Fix: let locals
-  and parameters shadow module functions, resolving calls by call syntax.
 - **`let n = length(v)` loses the loop allowance for views.** `for i in 0..n` is refused (R009) where
   `for i in 0..length(v)` passes. Fix: a name bound to `length(v)` keeps that bound.
 - **A name set from the counter forgets it is no later than the counter.** `u32(k) - start` in `rebuild`'s runs needed

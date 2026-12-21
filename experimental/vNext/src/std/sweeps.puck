@@ -117,7 +117,9 @@ export fn sweep(
   // Both shares round down: before the first the boxes are apart, and from a step past the second, apart for good.
   // `Boxes.Span` keeps its shares within 0..=1 by its word, not its type.
   var s: i128 in 0..=whole = clamp(i128(raw(span.enters)), 0, whole)
-  let past = i128(raw(span.leaves)) + 1
+  // `past` may leave `i64`: it stands for `leaves + 1`, exact where it is compared.
+  let leaves = raw(span.leaves)
+  let past = leaves + 1
   // The move's length in raw steps, rounded up. A still body clears the move with any step it takes.
   let bx = u128(abs(i128(raw(by.x))))
   let by_y = u128(abs(i128(raw(by.y))))
