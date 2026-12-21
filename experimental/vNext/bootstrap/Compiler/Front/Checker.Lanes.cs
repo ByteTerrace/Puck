@@ -148,7 +148,12 @@ public sealed partial class Checker {
             }
             return null;
         }
-        return new Sequence(all, e) { Range = e.Range, Exact = e.Exact is { } plan ? Put(plan) ?? plan : null };
+        // Lowering computes a value that has a plan from the plan alone, so what runs first must stand in one of its leaves.
+        return new Sequence(all, e) { Range = e.Range, Exact = e.Exact is { } plan ? Put(plan) ?? Carried(plan) : null };
+
+        // A plan whose names all folded to numbers has no leaf to carry what runs first: a whole zero added to it does, and leaves its value.
+        Formula Carried(Formula plan) =>
+            Formula.Binary(Arith.Add, plan, Formula.Whole(new Sequence(all, Constant(Ty.U32, 0)) { Range = Range.Exactly(0) }));
     }
 
     /// <summary>Returns whether evaluating <paramref name="e"/> can change memory that another part of the expression reads.</summary>
@@ -215,7 +220,8 @@ public sealed partial class Checker {
             case Literal l:
                 return !several ? l : new Literal(type, new[] { l.Lanes[lane] }) { Range = Known(type, l.Lanes[lane]), Exact = l.Exact?.Numbers is { } each ? each[each.Length == 1 ? 0 : lane] : null };
             case Read:
-                return several ? Part(e, type, 0, 1, lane) : e;
+                // What was known where the vector was read, in the arm of an `if` for one, holds for each of its lanes.
+                return several ? Part(e, type, 0, 1, lane) is var read && read.Type.IsUnknown ? read : read with { Range = read.Range.Meet(e.Range) } : e;
             case MemoryRead m:
                 // Each place in the code reads by itself.
                 return several ? LaneRead(m, type, lane, s.Span) is var one && one.Type.IsUnknown ? one : one with { Range = one.Range.Meet(m.Range) } : m with { };
