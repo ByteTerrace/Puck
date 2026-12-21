@@ -61,6 +61,11 @@ the inline text is. It is held only where an operand may change in between, and 
 is held as today. So an extraction cannot add live ranges or registers against the inline form, which a held `u64x4` past W would: four
 i128 pairs live across the code.
 
+**Held within one read of a chain.** Where one read's expression names a standing `let` more than once, through the `let`s between, that one
+is worked out once for the read, in the width it has there, past 128 bits in words. So the time to check a chain and its code grow with
+its lines, not with the text they stand for. The law `front/lets-chains` holds chains 40 deep to that, to exact answers, and to no
+higher price on either core than the same chain where each `let` says a type.
+
 Ranges then decide code, and never a type, a refusal elsewhere, or an answer.
 
 ## The cases

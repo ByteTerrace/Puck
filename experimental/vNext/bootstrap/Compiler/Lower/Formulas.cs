@@ -185,6 +185,8 @@ public sealed partial class Lowering {
                 && Balanced(f) is { } sum) return [sum];
             switch (f.Op) {
                 case Form.Number: return [Num(f.Bounds.Low, bits)];
+                case Form.Read when f.Leaf!.Type == Ty.Limbs:
+                    return [Number.Of(Eval(f.Leaf))];
                 case Form.Read: {
                     var x = One(f.Leaf!);
                     Number Raw(Value v) {

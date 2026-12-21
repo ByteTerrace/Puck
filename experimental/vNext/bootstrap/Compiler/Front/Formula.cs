@@ -109,9 +109,9 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
     /// <summary>Returns an exact integer formula without rounding.</summary>
     public static Formula Whole(Expr e) => e is Literal ? Number(e.Range.Low, 1) : new(Form.Read, new(1, 1), StepRange.Of(e.Range, Step.One), e);
     /// <summary>Gets the integer expression if this formula is a single integer read; otherwise null.</summary>
-    public Expr? WholeLeaf => Op == Form.Read && Leaf!.Type.Pir!.IsInt ? Leaf : null;
+    public Expr? WholeLeaf => Op == Form.Read && Leaf!.Type.Pir is { IsInt: true } ? Leaf : null;
     public int Lanes => Op switch {
-        Form.Number => 1, Form.Read => Leaf!.Type.Pir!.Lanes,
+        Form.Number => 1, Form.Read => Leaf!.Type.Pir?.Lanes ?? 1,  // Limbs hold one number.
         Form.Vector => Parts.Sum(p => p.Lanes),
         Form.Add or Form.Sub or Form.Product or Form.Neg or Form.Abs or Form.Min or Form.Max or Form.If => Parts.Max(p => p.Lanes),
     };
@@ -306,6 +306,7 @@ internal sealed record Formula(Form Op, Step Unit, StepRange Bounds, Expr? Leaf 
     /// <summary>Returns this formula with every variable read widened to its full type domain.</summary>
     public Formula Unasked() => Op switch {
         Form.Number => this,
+        Form.Read when Leaf!.Type == Ty.Limbs => this,  // Words hold any value they are given.
         Form.Read => new(Form.Read, Unit, StepRange.Of(Leaf!.Type.Domain, Step.One), Leaf),
         Form.Neg or Form.Abs => A.Unasked().Unary(Op == Form.Abs),
         Form.If or Form.Vector => Join(Leaf, [.. Parts.Select(p => p.Unasked())]),
