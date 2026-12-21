@@ -50,10 +50,15 @@ overlapped. A plant found it (an imul in the divider's place read 0.57, not 3); 
 
 ## Open
 
-- **A whole product beside adds.** `mulx` or `mul` starts every cycle alone, but every 1.7 cycles beside one add that nothing waits for
-  and every 2 beside three; `imul` (the low half) keeps every cycle beside three. The model's rows charge one ALU1 cycle, so it prices a
-  wide multiply among adds about half what it costs. The 256-bit multiply shows it: [wide.txt](wide.txt) holds 14 cycles a pass from one
-  chain to eight, where the Deck falls from 13.7 to 11.1.
+- **A whole product beside adds: settled, one case left.** `mulx` or `mul` starts every cycle alone, but every 1.7 cycles beside one add
+  that nothing waits for and every 2 beside three; `imul` (the low half) keeps every cycle beside three. The ALUs it meets say why:
+  beside k cmovs (ALU0 and ALU3) a group takes (k + 2) / 2 cycles from k = 2 to 6 and 2 at k = 1, beside one shl (ALU1 and ALU2) 1.08. So
+  the high half holds ALU0 or ALU3 two cycles, where on Zen 2 it takes any ALU one; `Core.High` says so for each core, and the law
+  `x86/products` holds Zen 4 to the machine within 0.3 cycles (mulx alone, beside three adds, two cmovs or two shl; mul beside three adds;
+  imul beside three adds). Zen 4 with Zen 2's rule fails it in three cases. Beside a single add the model gives 1.38 and the machine 1.72:
+  which queue the add joins decides that, and the model's least-loaded choice is not the core's. The law prints it and does not judge it.
+  The 256-bit multiply shows the cost: [wide.txt](wide.txt) holds 14 cycles a pass from one chain to eight, where the Deck falls from
+  13.7 to 11.1.
 - **How far the model is.** The table above that compares the model with the machine predates these numbers.
 
 ## The 256-bit harness (the Deck's `wide.py` and `sign.py`), on the Steam Machine

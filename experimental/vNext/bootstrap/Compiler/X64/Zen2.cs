@@ -30,6 +30,8 @@ public static class Zen2 {
         Forward = (20, 8, 7, 8),
         // 12 cycles plus one a pair of quotient bits, whatever the sign, operand width or divisor: Deck measurements for 0–62 bits gave 12–43.
         Divide = (12, 2, 2),
+        // The high half of mul and mulx takes any ALU for a cycle.
+        High = (Alu, 1),
         // Dispatch waits 20 cycles after a wrong jump resolves, which reproduces the 23 cycles a wrong guess cost in all over 9 std probes on the
         // Deck. Fresh inputs made it guess wrong at 8.7 of 29 data jumps over 15 std functions (the median of 7 passes): about 30%.
         Miss = (20, 23, 30),

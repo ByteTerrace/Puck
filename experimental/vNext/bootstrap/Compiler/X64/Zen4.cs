@@ -43,6 +43,9 @@ public static class Zen4 {
         // The Steam Machine (design/zen4): 9 cycles, and one more each 8 bits of quotient (r64: 9 for 1 bit, 15 for 62, 17 for a quotient of
         // 64 from rdx:rax; r32: 12 for 31). One starts every 7 to 9 cycles with rdx zero and every 12 at 128/64, so it holds its unit 5 less.
         Divide = (9, 8, -5),
+        // The Steam Machine (design/zen4): mul and mulx start every cycle alone, but every 2 beside one or two cmovs (ALU0 and ALU3) and
+        // every 1.08 beside one shl (ALU1 and ALU2); beside k cmovs every (k + 2) / 2. So the high half holds ALU0 or ALU3 two cycles.
+        High = (Ends, 2),
         // The Steam Machine charges a wrong guess 18.5 to 18.8 cycles in all (design/zen4); Again stays Agner's estimate (§3.13: 15–18).
         // Fresh cases guess as often wrong here as on the Deck, probe by probe (jumps.py), so the share stays the Deck's.
         Miss = (18, 19, 30),
