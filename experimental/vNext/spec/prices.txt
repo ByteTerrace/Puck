@@ -342,7 +342,7 @@ Views.clear                                   2.7 + 0.6 each      2.7 + 0.6 each
 Views.clear by the worlds                     2.9                 2.7 + 0.6 each  4.62 a tick
 Views.copy                                    6.9 + 0.6 each      6.9 + 0.6 each
 Views.copy by the worlds                      12.2                6.9 + 0.6 each  33.68 a tick
-Views.copy usual                              9.3                 6.9 + 0.6 each  jumps 0.11 0.00 1.00 0.56 1.00 0.23 0.25 0.25 0.67 0.52, turns 4.0
+Views.copy usual                              11.9                6.9 + 0.6 each  jumps 0.11 0.00 1.00 0.36 1.00 0.28 0.25 0.21 0.61 0.51, turns 43.4
 Views.equal                                   8.4 + 0.7 each      8.4 + 0.7 each
 Views.equal by the worlds                     6.9                 8.4 + 0.7 each  1.70 a tick
 Views.equal usual                             5.7                 8.4 + 0.7 each  jumps 0.32 0.68 0.00 1.00 1.00 0.00, turns 0.0
