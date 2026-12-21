@@ -426,7 +426,7 @@ public sealed partial class Checker {
             return args is null || f.Result.IsUnknown || Refused ? UnknownValue : Known(s, f, args);
         }
         current.Calls.Add((f, s.Span));
-        return args is null || f.Result.IsUnknown ? UnknownValue : Ending(Told(new Invoke(new Callee.Local(f, with), args), s), facts, args);
+        return args is null || f.Result.IsUnknown ? UnknownValue : Stirred(Ending(Told(new Invoke(new Callee.Local(f, with), args), s), facts, args), args);
     }
 
     /// <summary>Maximum interpreter instructions allowed when evaluating a single constant call.</summary>
@@ -790,7 +790,7 @@ public sealed partial class Checker {
             return Known(s, from, export, args);
         }
         var symbol = Elsewhere(from, export, member.Span, s.Span);
-        return args is null ? UnknownValue : Ending(Told(new Invoke(new Callee.Outside(symbol, with), args), s), facts, args);
+        return args is null ? UnknownValue : Stirred(Ending(Told(new Invoke(new Callee.Outside(symbol, with), args), s), facts, args), args);
     }
 
     /// <summary>Records a call of another module's function, written as <paramref name="name"/>.</summary>

@@ -72,12 +72,12 @@ public static class Closed {
                 Takes = f.Takes.OfType<Behaviour>().Select(b => (Opening)new Behaviour(Inside(b.Name), Types(b.Params), Types(b.Results))).ToArray(),
                 Effect = leaves.Any(l => l.Any(x => x.Type.IsFloat)) ? f.Effect | Effect.Floats : f.Effect,
                 // An open parameter becomes one for each leaf, and no leaf is an address: what lies behind the others moves along.
-                Holds = f.Holds.Count + f.Behind.Count == 0 ? f.Holds : f.Params.SelectMany((p, i) => p.Type.IsOpen ? leaves[p.Type.At].Select(_ => 0) : [Behind(i)]).ToArray(),
+                Holds = f.Holds.Count + f.Behind.Count == 0 ? f.Holds : f.Params.SelectMany((p, i) => p.Type.IsOpen ? leaves[p.Type.At].Select(_ => default(Extent)) : [Behind(i)]).ToArray(),
                 Behind = [],
             }, needs);
         }
 
-        int Behind(int i) => f.Behind.Count > 0 && f.Behind[i] is { } shape ? shape.Closed(types).Measure.Size : f.Holds.Count > 0 ? f.Holds[i] : 0;
+        Extent Behind(int i) => (f.Holds.Count > 0 ? f.Holds[i] : default) is var said && f.Behind.Count > 0 && f.Behind[i] is { } shape ? said with { Bytes = shape.Closed(types).Measure.Size } : said;
 
         /// <summary>The name in this version of something that the function as written holds: a behaviour that it takes, or a block.</summary>
         string Inside(string called) => root + called[written.Length..];

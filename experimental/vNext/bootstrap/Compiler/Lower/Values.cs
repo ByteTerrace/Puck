@@ -72,8 +72,12 @@ public sealed partial class Values {
 
     Values(Module module) => this.module = module;
 
-    public static Function Run(Module module, Function f) {
-        var v = new Values(module);
+    /// <summary>Whether an <c>offset</c> that says what its result holds stays, where it stands: it says so only of a way that gets there.</summary>
+    bool told;
+
+    /// <param name="told">Whether what an <c>offset</c> says of its result is still asked for. Else no such <c>offset</c> is left.</param>
+    public static Function Run(Module module, Function f, bool told = false) {
+        var v = new Values(module) { told = told };
         return Optimizer.Clean(f with { Body = v.Make(f.Body, 0) });
     }
 
@@ -172,9 +176,12 @@ public sealed partial class Values {
         }
         var next = Rewrite.Map(i, Of, v => v, r => r);
         switch (next) {
+            case Offset { Holds.Bytes: > 0 } when told:
+                Put(next);
+                return;
             case Offset o:
                 var held = LineOf(o.Address);
-                Pointer(o.Result, held with { Past = held.Past + (ulong)(long)o.Bytes }, next);
+                Pointer(o.Result, held with { Past = held.Past + (ulong)(long)o.Bytes }, o with { Holds = default });
                 return;
             case Indexed x:
                 Pointer(x.Result, Advanced(x), next);
