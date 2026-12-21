@@ -125,6 +125,9 @@ public sealed class Zen2 {
         (0, 0x63) or (1, 0xBE or 0xBF) => new(1, Alu, Into),
         (0, 0x69 or 0x6B) => new(3, One, Into | Set),
         (0, 0x84 or 0x85) => new(1, Alu, Uses.RegIn | Uses.RmIn | Set),
+        // xchg of two registers is renamed: two in a chain with an add take the add's one cycle on the Deck (deck-clock, xchg.py); the
+        // memory form locks.
+        (0, 0x87) when !i.Memory => new(0, 0, Uses.RegIn | Uses.RegOut | Uses.RmIn | Uses.RmOut, 1, 2),
         (0, 0x87) => new(17, Stores, Uses.RegIn | Uses.RegOut | Uses.RmIn | Uses.RmOut, 17),
         (0, 0x88 or 0x89) => new(0, 0, Uses.RegIn | Uses.RmOut),
         (0, 0x8B) => new(0, 0, Into),
