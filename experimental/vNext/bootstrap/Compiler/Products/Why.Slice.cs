@@ -18,6 +18,7 @@ internal static partial class Why {
         public Cause[] Parents { get; } = parents;
         public (ulong Tick, int Offset)? Earlier { get; init; }
         public Series? Group { get; init; }
+        public long Ordinal { get; init; }
         public If? Test { get; set; }
         public Site? Where { get; init; }
         public bool? Held { get; set; }
@@ -40,8 +41,9 @@ internal static partial class Why {
         public Cause? Skipped => OnTrue ? Conditions?.FirstNo : Conditions?.FirstYes;
     }
 
-    sealed class Turns(Loop loop) {
+    sealed class Turns(Loop loop, Function body) {
         public Loop Loop { get; } = loop;
+        public Function Body { get; } = body;
         public long Turn;
         public readonly Dictionary<If, Branches> Conditions = new(ReferenceEqualityComparer.Instance);
         public readonly Dictionary<Pir.Store, Dictionary<int, Series>> Writes = new(ReferenceEqualityComparer.Instance);
@@ -49,7 +51,8 @@ internal static partial class Why {
 
     sealed class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick, Population? removed, Dictionary<Function, Function?> origins) {
         public Cause? Removal { get; private set; }
-        sealed class Frame(Source source, string name, string[] results) {
+        sealed class Frame(Source source, string name, string[] results, Function body) {
+            public Function Body { get; } = body;
             public Site? Invoked { get; set; }
             public FunctionSymbol? Declared { get; init; }
             public int Returns { get; init; }
@@ -98,7 +101,7 @@ internal static partial class Why {
             // contain names of other modules and dots in the names of adapters.
             var called = current[name];
             var original = origins.GetValueOrDefault(called, called);
-            if (original is null) return new(frame.Source, "block", []) { Adapter = true };
+            if (original is null) return new(frame.Source, "block", [], called) { Adapter = true };
             name = original.Name;
             int dot = name.IndexOf('.');
             var owner = dot > 0 ? name[..dot] : module;
@@ -109,7 +112,7 @@ internal static partial class Why {
                 info = (symbol?.Result is Ty.Record r ? [.. Labels(r, "")] : [], symbol);
                 members.Add((owner, name), info);
             }
-            return new(product.Source!, name, info.Names) { Declared = info.Symbol, Returns = original.Results.Count };
+            return new(product.Source!, name, info.Names, called) { Declared = info.Symbol, Returns = original.Results.Count };
 
             static IEnumerable<string> Labels(Ty type, string prefix) => type is Ty.Record record
                 ? record.Members.SelectMany(m => Labels(m.Type, prefix == "" ? m.Name : $"{prefix}.{m.Name}"))
@@ -184,7 +187,10 @@ internal static partial class Why {
                 group.Count++;
                 // A surrounding loop can guard the whole invocation. Its individual
                 // decision still led here, but its other turns are not this loop's misses.
-                group.Conditions = guard?.Test is { } test ? loop.Conditions.GetValueOrDefault(test) : null;
+                // On skipped turns there is no address to inspect. Only a fixed offset
+                // from this function's parameter is known to address the same destination.
+                group.Conditions = guard?.Test is { } test && ReferenceEquals(loop.Body, frame.Body) && frame.Body.Params.Contains(s.Address)
+                    ? loop.Conditions.GetValueOrDefault(test) : null;
                 group.OnTrue = guard?.Held == true;
             }
             var name = InArena(address) ? Name(world, address - CallRecords.Begins, type.Lanes == 1) + " " : "";
@@ -196,7 +202,7 @@ internal static partial class Why {
             var caller = frame.Invoked is { } site && InArena(address)
                 ? new Cause(site.ToString(), []) { Where = site } : null;
             var node = new Cause(label, [.. links.Prepend(caller).OfType<Cause>()]) {
-                Group = group, Where = At(s),
+                Group = group, Ordinal = group?.Count ?? 0, Where = At(s),
             };
             // A later add can reuse this very place (and word) in the same tick.
             if (removed is { } p && address == CallRecords.Begins + p.Word &&
@@ -274,7 +280,7 @@ internal static partial class Why {
                         break;
                     case Loop l:
                         scopes.Push(new(frame, guard));
-                        loops.Push(new(l));
+                        loops.Push(new(l, frame.Body));
                         frame.Bind(l.Body.Params, l.Inits.Select(frame.Of).ToArray(), l.Index ? 1 : 0);
                         break;
                     case Next n:
