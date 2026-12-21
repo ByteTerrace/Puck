@@ -393,7 +393,7 @@ fn best(own: u32, other: u32, left: u32 in 0..=4) -> i32 in -1000..=1000 depth l
 - `bound` can be left out where the depth allows at most 2³² − 1 calls (`E017`): `best` makes at most 7,381. With `bound` alone,
   the depth is the same number.
 - A recursive call past a limit takes its `else`. Without one it is a fault that names the functions:
-  `Trees: total -> total: more than 64 calls deep (`depth 64`)`.
+  `` Trees: total -> total: more than 64 calls deep (`depth 64`) ``.
 - Functions that call each other lie on one cycle. Each way around it passes a function with a depth. Those that state numbers
   count together and state the same ones. Those with a formula prove that the next one's is smaller.
 - Every recursive call takes a level, also one that is the last thing a function does. The compiler may make a jump of such a call
