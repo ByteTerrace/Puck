@@ -404,6 +404,42 @@ public static class WhyLaws {
         Includes(Ask(nested, "Market.paid", 1), "Market.paid = 11", "trade returned 11", "where it.price <= purse", "it.price = 6", "purse = 17");
     }
 
+    public static void Scripts() {
+        var lift = World("""
+            module Lift
+            state { age: u32 = 0 light: u32 = 0 floor: u32 = 0 }
+            script ride(to: u32) {
+              wait 2
+              light = 1
+              wait until age >= 5
+              floor = to
+            }
+            begin { ride(to = 7) }
+            tick { age = sat(age + 1) }
+            pass lamps: compute(2) {
+              kernel(n: element_index) -> u32 { max(shown(ride.left), u32(n)) }
+            }
+            world foyer { rate 30 Lift() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        Includes(Ask(lift, "Lift.floor", 5), "Lift.floor = 7", "wait until age >= 5", "since tick 3", "5 >= 5 was true", "tick 5");
+        Includes(Ask(lift, "Lift.light", 3), "wait 2", "since tick 1", "due at tick 3");
+
+        var pair = World("""
+            module Lifts
+            struct Car { floor: u32 = 0 }
+            state { cars: [Car; 2] }
+            script ride(car: &Car, to: u32) {
+              wait 0.5 seconds
+              car.floor = to
+              wait 2
+              car.floor = 0
+            }
+            begin { cars[1].ride(to = 7) }
+            world foyer { rate 30 Lifts() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        Includes(Ask(pair, "Lifts.cars[1].floor", 16), "Lifts.cars[1].floor = 7", "wait 0.5 seconds", "since tick 1", "due at tick 16");
+    }
+
     public static void Scalar() {
         var game = World("""
             module Door
