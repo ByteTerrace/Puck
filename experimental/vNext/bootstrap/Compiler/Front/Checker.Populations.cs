@@ -113,6 +113,9 @@ public sealed partial class Checker {
 
     // ---- what is done with it
 
+    /// <summary>The member that was asked for last: where, of which population, and by which name.</summary>
+    (Syntax Asked, MemoryRead Population, Ty.Population Of, Read Id)? sought;
+
     /// <summary>The member of a population that a name names, as a place. It may be gone, so this takes the enclosing `else` where it is.</summary>
     Expr MemberOf(Syntax s, MemoryRead at, Ty.Population p) {
         asked = true;
@@ -128,6 +131,7 @@ public sealed partial class Checker {
         }
         var (store, name) = Keep(id);
         ahead.Add(store);
+        sought = (s, at, p, name);
         Fail(Lives(s, at, p, name));
         return Through(p.Element, MemberAt(at, p, Part(name, p.Name.Members[0].Type, 0, 1, -1)), at.Only) is MemoryRead member ? member with { Of = p } : UnknownValue;
     }

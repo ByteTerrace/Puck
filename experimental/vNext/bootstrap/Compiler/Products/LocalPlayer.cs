@@ -217,6 +217,7 @@ public static partial class LocalPlayer {
             var played = Files.LoadPlan(objects, world.World, end.Plan.ToString());
             var arena = PlaySnapshot.Arena(end, Save(root, end.Snapshot));
             Require.That(StateHash.Compute(end.Of.World, end.Tick, played.Plan.SimPlan, arena) == end.State, "NOD17", "Saved state digest does not match checkpoint");
+            Arena.CheckRestore(played.Plan, d => played.Layouts[d], arena);  // As the next start does.
             Console.WriteLine($"{world.World} tick {end.Tick}, state {end.State}, verified checkpoint in {root}");
             foreach (var b in played.Plan.Blocks.Skip(1))
                 Print(b.Key, played.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size));

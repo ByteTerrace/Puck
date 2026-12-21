@@ -204,6 +204,26 @@ static class PopulationLaws {
           own.first = none
           own.first == none
         }
+        fn kill(own: &State, id: cells.Id) -> u32 { own.cells.remove(id) return 3 }
+        fn swap(own: &State, id: cells.Id) -> Cell { own.cells.remove(id) own.cells.add(Cell(mark = 50)) return Cell(mark = 9) }
+        fn sum(a: u32, b: u32) -> u32 { return wrap(a * 1000 + b) }
+        fn written(own: &State, how: u32) -> u32 {
+          if how == 0 { own.cells[own.first].mark = kill(own = &own, id = own.first) else { return 1 } }
+          if how == 1 { own.cells[own.first].mark += kill(own = &own, id = own.first) else { return 1 } }
+          if how == 2 { own.cells[own.first] = swap(own = &own, id = own.first) else { return 1 } }
+          if how == 3 { let x = sum(a = own.cells[own.first].mark, b = kill(own = &own, id = own.first)) else { return 1 } return x }
+          if how == 4 { let x = sum(a = kill(own = &own, id = own.first), b = own.cells[own.first].mark) else { return 1 } return x }
+          return 0
+        }
+        example {
+          for how in 0..5 {
+            let own = stack(State)
+            own.first = own.cells.add(Cell(mark = 7)) else { return false }
+            written(own = &own, how = how) == (if how == 3 then 7003 else 1)
+            own.cells.count == (if how == 2 then 1 else 0)
+            for c in own.cells { c.mark == 50 }
+          }
+        }
         fn cull(of: &cells, goes: fn(c: Cell) -> bool) { for (id, c) in of { if goes(c = c) { of.remove(id) } } }
         fn most(of: cells) -> u32 {
           var best: u32 = 0
@@ -225,6 +245,7 @@ static class PopulationLaws {
         ("E014", "fn f(of: &cells) { for c in &of { of.clear() c.mark = 1 } }"),
         ("E014", "fn g(of: &cells) { of.clear() } fn f(of: &cells) { for c in &of { g(of = &of) c.mark = 1 } }"),
         ("E014", "fn f(own: &State, other: &State) { for c in &own.cells { own.cells = other.cells c.mark = 1 } }"),
+        ("E014", "fn kill(own: &State) -> u32 { own.cells.clear() return 3 } fn g(c: &Cell, n: u32) -> u32 { c.mark = n return n } fn f(own: &State) { let x = g(c = &own.cells[own.first], n = kill(own = &own)) else { return } }"),
         ("N011", "fn f(of: cells) { of.clear() }"), ("N011", "fn f(of: cells) { for c in &of { c.mark = 1 } }"), ("N011", "fn g(of: &cells) { of.clear() } fn f(of: cells) { g(of = of) }"),
         ("N011", "tick { first.place = 3 }"),
         ("T036", "fn each(of: cells, do: fn(id: cells.Id)) { for (id, c) in of { do(id = id) } } fn f(own: &State) { each(of = own.cells, do = (id) { own.cells.remove(id) }) }"),
