@@ -62,6 +62,7 @@
 - Passing a local slice `tmp[0..4]` beside `&out` can fail with `E011` even for a read-only use.
 - `g(s = s[i..] else "")` needs a separate binding.
 - `match` rejects numbers and text, including `'('` and `"tick"`.
+- `let t: i64 = max(a * b * a, c) else { ... }` is refused past 128 bits (`R001`), while `a * b * a else { ... }` is not. The same holds for `min` and `if`.
 - Discarding a function result requires `let _ = slip(...)`.
 
 ## Compiling and running

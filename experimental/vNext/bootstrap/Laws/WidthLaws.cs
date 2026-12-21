@@ -96,6 +96,9 @@ static class WidthLaws {
             string[] all = [.. cases.SelectMany(c => c.Forms)];
             var made = new Session().Compile([new Source("meet.puck", $"module W\n{string.Join('\n', all)}\n{Helpers}")], false);
             var refused = made.All.Select(d => d.Source.Position(d.Span.Start).Line - 2).ToHashSet();
+            // Before an `else` a sum or product may have up to 512 bits, but not yet inside `min`, `max` or an `if` (design/missing.md).
+            // An argument of a function stands before the `else` by itself, so there the call may take more than the built-in.
+            var tooLarge = made.All.Where(d => d.Code == "R001").Select(d => d.Source.Position(d.Span.Start).Line - 2).ToHashSet();
             Assert.True(refused.All(line => line >= 0 && line < all.Length), $"seed {seed}: a helper was refused:\n{string.Join("\n", made.All.Where(d => d.Source.Position(d.Span.Start).Line - 2 >= all.Length))}");
             var fit = Enumerable.Range(0, all.Length).Where(i => !refused.Contains(i)).ToHashSet();
             var accepted = new Session().Compile([new Source("meet.puck", $"module W\n{string.Join('\n', all.Select((f, i) => fit.Contains(i) ? f : ""))}\n{Helpers}")], false);
@@ -105,7 +108,7 @@ static class WidthLaws {
             for (var n = 0; n < cases.Count; n++) {
                 var (built, chosen, called) = (fit.Contains(3 * n), fit.Contains(3 * n + 1), fit.Contains(3 * n + 2));
                 Assert.True(built == chosen, $"seed {seed}: the built-in is {(built ? "accepted" : "refused")} and the same `if` {(chosen ? "accepted" : "refused")}:\n{all[3 * n]}\n{all[3 * n + 1]}");
-                Assert.True(!called || built, $"seed {seed}: a generic function is accepted where the built-in that it calls is refused:\n{all[3 * n + 2]}\n{all[3 * n]}");
+                Assert.True(!called || built || cases[n].Else && tooLarge.Contains(3 * n), $"seed {seed}: a generic function is accepted where the built-in that it calls is refused:\n{all[3 * n + 2]}\n{all[3 * n]}");
                 alike += built ? 1 : 0;
                 narrowed += built && !called ? 1 : 0;
                 for (var run = 0; run < Runs && built; run++) {
