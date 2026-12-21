@@ -33,8 +33,10 @@ export const rails: [Cushions.Rail; arms] = [
   Cushions.Rail(a = (13, 13), b = (7.5, 18), radius = 0.625),
   Cushions.Rail(a = (13, -16), b = (17, -16), radius = 0.5)
 ]
+// How long a flipper is. Shorter ones leave a wider gap between them, and the ball is lost sooner.
+const long: fixed64 = 5.5
 // The rubber of a flipper, in its own frame.
-const rubber: Sweeps.Solid = .capsule(Sweeps.Rod(from = (0, 0, 0), by = (5.5, 0, 0), radius = 0.625))
+const rubber: Sweeps.Solid = .capsule(Sweeps.Rod(from = (0, 0, 0), by = (long, 0, 0), radius = 0.625))
 /// Scoop mouth. The centre of the ball must cross this circle.
 export const scoop: Cushions.Rail = Cushions.Rail(a = (0, -6), b = (0, -6), radius = 1.8)
 
@@ -61,7 +63,7 @@ export fn flip(before: Springs.Spring(1), right: bool, down: bool) -> Bat {
     hz = 60,
   )
   let now = arm(place = s.place, right = right)
-  let tip = Places.point_out(p = now, v = (5.5, 0, 0))
+  let tip = Places.point_out(p = now, v = (long, 0, 0))
   let rail = Cushions.Rail(a = clamp((now.at.x, now.at.y)), b = clamp((tip.x, tip.y)), radius = 0.625)
   return Bat(spring = s, was = arm(place = before.place, right = right), now = now, rail = rail)
 }
