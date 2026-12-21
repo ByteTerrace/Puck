@@ -44,6 +44,7 @@ public static class Runner {
         new("front/scripts", ScriptLaws.Hold, seed => ScriptLaws.Hold(seed, 400), Within: 180),
         new("front/scripts-edited", ScriptLaws.Edits),
         new("front/scripts-plants", ScriptLaws.Planted, Within: 180),
+        new("front/restart", RestartLaws.Hold, RestartLaws.Hold, Within: 60),
         new("front/any-type", OpenLaws.Check, OpenLaws.Check, Within: 180),
         new("front/any-type-plants", OpenLaws.Planted, Within: 180),
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),
@@ -101,7 +102,7 @@ public static class Runner {
             .. Quick,
             new("front/refused", FrontLaws.Refused),
             new("front/explained", ExplainLaws.Explained),
-            new("compiler/same", CompilerLaws.Same, CompilerLaws.Same, Within: 180),
+            new("compiler/same", CompilerLaws.Same, CompilerLaws.Same, Within: 180),  // every source file and 1,500 drawn texts through both front ends: 25 s alone
             new("front/examples", ExampleLaws.Hold, Within: 180),  // spawns one process per example: 67 s alone on the Steam Deck
             // Excluded from the fast set: timing changes fail this test until the baseline is updated after the fast set passes.
             new("prices/board", PriceLaws.Board, Within: 600),  // estimates the timing baseline twice in parallel across all dispatch slots: exceeds 180 s alone
