@@ -127,6 +127,8 @@ public static partial class FrontLaws {
         ("L010", View, "BODY", "fn f() -> [u8] { return '' }"),
         ("L010", View, "BODY", "fn f() -> [u8] { return 'abc' }"),
         ("L011", View, "BODY", "const x = '\t'"),
+        // Text has no constant form, so the help for a constant without a type never offers `[u8]`.
+        ("T015", View, "BODY", "const name = \"ferry\""),
         ("L002", View, "BODY", "const x: u8 = '0'u8"),
         ("T039", View, "BODY", "fn f() -> u8 { return ~'0' }"),
         ("T041", View, "BODY", "fn f(a: T) -> T where T in whole { return a }\nfn g() { let x = f(a = '0') }"),
