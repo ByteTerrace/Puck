@@ -870,6 +870,9 @@ a difference, `min` for `max`, a number one off, a branch taken the other way. I
 tells each that no block notices, with an input for which the function then
 answers otherwise. Write the sentence that says which answer is right. A mistake
 for which no input shows a difference may be none, and is only counted.
+So is one that shows only for inputs which the sentences about the function pass
+over, as `n % 2 == 0 or ...` does: there the author promises nothing.
+`--all` lists both.
 `serve` and `run` try affected cases after publication. With `--ticks`,
 `run` tries them at the end and exits with 1 if one fails.
 Errors confined to documentation, examples, properties or `usual` blocks leave
