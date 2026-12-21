@@ -87,8 +87,9 @@ struct Deep {
 /// Returns the separation gap and nearest points between `a` and `b`, or the negative penetration depth and witness
 /// points when they overlap. Returns `none` if their origins differ by more than 1024 m on any lane.
 ///
-/// Distance and points are exact to a quarter of a millimeter. Curved solids can run out of steps, such as a rod in the
-/// middle of a cylinder, about as deep every way: then they are exact to a centimeter.
+/// For solids up to 4 m from their centers, distance and points are exact to a quarter of a millimeter. Curved solids
+/// can run out of steps, such as a rod in the middle of a cylinder, about as deep every way: then they are exact to a
+/// centimeter. That error grows with the solids.
 export fn gap(a: Solid, b: Solid) -> Gap? {
   let offset: fixed64x3 in -apart_most..=apart_most = b.place.at - a.place.at else { return none }
   let simplex = stack([Vertex; 4])
