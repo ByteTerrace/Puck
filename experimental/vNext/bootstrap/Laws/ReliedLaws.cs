@@ -26,11 +26,10 @@ public static class ReliedLaws {
             module Leans
             import Gives
 
-            /// One while `small` gives below 25.
+            /// Saturates only where `small` may give more than 25: while it gives at most 20, the add needs no test.
             export fn lean(x: u32 in 0..10) -> u32 {
               let y = Gives.small(x = x)
-              if y < 25 { return 1 }
-              return 0
+              return sat(y + 4294967270)
             }
 
             """),
@@ -68,7 +67,9 @@ public static class ReliedLaws {
         foreach (var (plant, set) in plants) {
             set();
             try {
-                Assert.True(Run() is not null, $"{plant}: the law passes");
+                var why = Run();
+                Assert.True(why is not null, $"{plant}: the law passes");
+                Console.WriteLine($"  {plant}: {why!.ReplaceLineEndings(" ")}");
             } finally {
                 (Relied.Unkeyed, Relied.Forgotten) = (new HashSet<string>(), new HashSet<string>());
             }
@@ -94,6 +95,7 @@ public static class ReliedLaws {
             if (what.StartsWith("`small` says less", StringComparison.Ordinal) && Text(again["Gives"], "small") is var kept && !kept.AsSpan().SequenceEqual(Text(before["Gives"], "small"))) {
                 return $"{what}: the bytes of `small` change, so the edit does not keep them";
             }
+            if (what.StartsWith("`small` says less", StringComparison.Ordinal) && again["Leans"].Image == before["Leans"].Image) return $"{what}: `Leans` is made as before, so it did not rely on the sentence";
             if (!again["Leans"].Relied["lean"].Any(r => r.Question == "Gives.small" && r.Answer == again["Gives"].Interface.HashOf("small"))) return $"{what}: `lean`'s record lacks `small`'s sentence";
             before = again;
         }
@@ -113,7 +115,7 @@ public static class ReliedLaws {
             var made = session.Compile(sources, false);
             why = made.Succeeded ? null : $"{what}:\n{string.Join('\n', made.Diagnostics)}";
             return made.Succeeded ? made.Modules : null;
-        } catch (Refusal r) {
+        } catch (Formats.Refusal r) {
             why = $"{what}: refused: {r.Message}";
             return null;
         }
