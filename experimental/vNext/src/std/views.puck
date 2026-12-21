@@ -10,10 +10,10 @@ const longest_tried: u32 = 2 * chunk + 12
 /// Max view length in elements and max size in bytes.
 export const most: u32 = greatest(u32)
 
-// Copy lengths sampled from `spec/records` (each about 1/62 of calls), used by the `usual` block for `copy`.
-const ticked: [u64] = [
-  2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 4, 4, 4, 4, 32, 32, 32, 32, 32, 32, 32, 32, 1, 1, 1, 1, 1, 14,
-  14, 14, 14, 14, 0, 0, 0, 0, 8, 8, 8, 12, 12, 12, 17, 17, 18, 18, 47, 47, 64, 64, 16, 88, 256, 777
+// Lengths that the recorded worlds copy: 64 taken evenly from all calls in `spec/records`, for the `usual` block of `copy`.
+const recorded: [u64] = [
+  0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 4, 4, 4, 8, 8, 12, 12, 12, 14, 14,
+  14, 14, 16, 16, 16, 16, 18, 18, 19, 19, 32, 32, 32, 32, 32, 32, 32, 32, 45, 45, 64, 184, 256, 777, 4096, 4096, 8192
 ]
 
 /// Copies `min(length(to), length(from))` bytes to `to`. On overlap, `to` must lie at or below `from`.
@@ -69,10 +69,10 @@ every(n: u32 in 0..=longest_tried) {
 
 // Recorded worlds call `copy` 17 to 23 times per tick: mostly sealed-input pieces, `Texts.write` text, and shown fields
 // (10,240 bytes in cells, 256 in shoal). `copy` transfers the shorter view's length, so this block draws that length.
-usual(which: u32 in 0..62) {
-  let n = ticked[which]
-  let from = stack([u8; 1024])
-  let to = stack([u8; 1024])
+usual(which: u32 in 0..length(recorded)) {
+  let n = recorded[which]
+  let from = stack([u8; 8192])
+  let to = stack([u8; 8192])
   copy(to = to[0..n], from = from[0..n])
 }
 
