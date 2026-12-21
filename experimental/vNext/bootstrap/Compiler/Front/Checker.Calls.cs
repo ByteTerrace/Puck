@@ -632,8 +632,12 @@ public sealed partial class Checker {
     /// <param name="within">The place that the call writes nothing outside of, if that is known.</param>
     Invoke Told(Invoke call, Syntax s, MemoryRead? within = null) {
         stirred.AddRange(call.Args.Select(a => a.Type switch { Ty.Ref r => (Ty)r.Target, Ty.View { Writes: true, Element: Ty.Population p } => p, Ty.Owner o => o, _ => Ty.None }));
+        // Whoever hands a state to a function gives it as the module says it is, and gets it back so: a function its own, a test one that it made.
+        var handed = module.StateFacts.Count == 0 ? null : call.Args.FirstOrDefault(a => a is not global::Puck.Compiler.OwnState && module.IsState(a.Type));
+        if (handed is not null) StateKept(s.Span, "before this call", handed);
         if (call.Args.Any(a => a.Type is Ty.Ref || Writable(a.Type))) {
             flow.Wrote(within is null ? null : SpotOf(within.At), within?.Type);
+            if (handed is not null) StateKnown(handed);
         } else if (call.Args.Any(a => a.Type is Ty.Owner)) {
             flow.End(p => p.Root.Kind != VariableKind.State && !(p.Root.Type is Ty.Ref { Target: var target } && target == OwnState()));
         }
@@ -676,7 +680,10 @@ public sealed partial class Checker {
                     Help = "Use it as a statement, an `if` condition, or the whole right-hand side of `let` or an assignment.",
                 }, Stand(s.Span, Zero(want)));
         }
+        // The function that gets the state is told what the module says of it, and gives it back so. A script has left it so.
+        if (scripting is null) StateKept(call.Span, "before this call");
         FieldsEnd(flow);
+        StateKnown((Expr?)null);
         return new OwnState(want);
     }
 

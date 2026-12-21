@@ -2232,7 +2232,8 @@ positional fn p_fields(p: &Parser, m: u32, is_state: bool) {
     close(&p, fm, if is_state then .Field else .Member)
   }
   need(&p, .CloseBrace)
-  if not is_state { p_wheres(&p) }
+  // A struct may leave a type open and say facts of its members; a state says facts of its fields.
+  if is_state { p_facts(&p) } else { p_wheres(&p) }
   close(&p, m, if is_state then .State else .Struct)
 }
 

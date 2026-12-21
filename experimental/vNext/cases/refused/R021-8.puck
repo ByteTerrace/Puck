@@ -1,0 +1,6 @@
+module Vault
+state {
+  vault: u32 in 0..=10000 = 9000
+  escrow: u32 in 0..=10000 = 0
+  // says R021 placeholder
+} where vault + escrow == 10000
