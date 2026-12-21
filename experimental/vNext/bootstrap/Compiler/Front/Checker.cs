@@ -687,6 +687,19 @@ public sealed partial class Checker {
 
     /// <summary>Evaluates an array default initializer (element list, formula, or uniform enum variant).</summary>
     Seq<Seq<UInt128>>? Elements(Syntax v, Ty.Array array, string what) {
+        static Ty.Table AsTable(Ty.Array a) => new(a.Element is Ty.Array row ? AsTable(row) : a.Element, a.Count);
+        var listing = AsTable(array);
+        var (cell, sizes) = listing.Flat;
+        if (v.Kind is SyntaxKind.Name or SyntaxKind.Select && TableNamed(v) is var (type, rows)) {
+            if (type == listing) return new(rows.SelectMany(r => r).ToArray());
+            Error("T001", v.Span, new($"Expected `{listing}`, but `{v.Text}` is `{type}`"), Stand(v.Span, Listing(array)));
+            return new(cell.Starts.ToArray());
+        }
+        if (!cell.InPlace && (sizes.Length > 1 && v.Kind == SyntaxKind.List || v.Kind == SyntaxKind.Text && IsBytes(cell))) {
+            var all = RowsOf(listing, v, what);
+            var total = sizes.Aggregate(1, (a, b) => a * b);
+            return new([.. all.Take(total).SelectMany(e => e), .. Enumerable.Repeat(cell.Starts.ToArray(), Math.Max(0, total - all.Count)).SelectMany(e => e)]);
+        }
         if (v.Kind != SyntaxKind.List) {
             var each = array.Flat.Element;
             return each is Ty.Enum { Set: false } ? new(Constants(ConstantExpression(v, each, what), each)) : null;
@@ -1418,6 +1431,12 @@ public sealed partial class Checker {
             if (element.IsUnknown || count is null) {
                 return Ty.Unknown;
             }
+            if (element is Ty.Table row) {
+                var rows = new Ty.Table(row, (int)Math.Min(count.Value, 1 << 24));
+                if (rows.Flat.Levels.Aggregate(BigInteger.One, (a, b) => a * b) <= 1 << 24) return rows;
+                Error("T011", s.Span, new($"Table `{rows}` has more than {1 << 24} elements"), Stand(s.Span, $"[{row}; 1]"));
+                return Ty.Unknown;
+            }
             if (element.InPlace || element.Leaves.ToList() is var leaves && (leaves.Count == 0 || leaves.Any(l => l.Kind == Kind.Ptr))) {
                 Error("T011", s.Nodes[0].Span, new($"Table element type cannot be `{element}`") {
                     Note = "Tables hold integers, fixed-point numbers, `bool`, enum values, vectors, and structs of those without pointers.",
@@ -1548,7 +1567,93 @@ public sealed partial class Checker {
         return tables.GetValueOrDefault(name);
     }
 
+    /// <summary>How many rows or elements each level of a table of tables has, by its name; a plain table is not here.</summary>
+    readonly Dictionary<string, int[]> levels = new(StringComparer.Ordinal);
+
+    /// <summary>The levels of the table of tables that <paramref name="s"/> names, or null.</summary>
+    (string Name, int[] Levels)? LevelsOf(Syntax s) {
+        if (s.Kind == SyntaxKind.Name) {
+            if (locals.ContainsKey(s.Text) || !constants.ContainsKey(s.Text)) return null;
+            Constant(s.Text, s.Span);
+            return levels.TryGetValue(s.Text, out var own) ? (s.Text, own) : null;
+        }
+        return Others(s) is (_, { Type: Ty.Table { Element: Ty.Table } type }, var name) ? (name, type.Flat.Levels) : null;
+    }
+
+    /// <summary>The type and the elements of the constant table that <paramref name="s"/> names, or null.</summary>
+    (Ty.Table Type, Seq<UInt128>[][] Elements)? TableNamed(Syntax s) {
+        Ty element;
+        UInt128[][] rows;
+        string name;
+        if ((s.Kind == SyntaxKind.Name ? ResolveTable(s.Text, s.Span) : ImportedTable(s)) is { } table) {
+            (name, element, rows) = (table.Name, tableTypes.GetValueOrDefault(table.Name) ?? new Ty.Plain(table.Element), [.. table.Values.Select(v => new[] { v })]);
+        } else if (ResolveWide(s) is var (named, wides)) {
+            (name, element, rows) = (named, wides.Element, [.. Enumerable.Range(0, wides.Count).Select(i => wides.At(i).ToArray())]);
+        } else {
+            return null;
+        }
+        Tabled(s, name, s.Span);
+        var sizes = LevelsOf(s) is var (_, many) ? many : [rows.Length];
+        var type = sizes.Reverse().Skip(1).Aggregate(new Ty.Table(element, sizes[^1]), (of, count) => new Ty.Table(of, count));
+        return (type, [.. rows.Select(r => Constants(Rebuilt(element, new(r)), element))]);
+    }
+
+    /// <summary>A list of zeros of the shape of <paramref name="t"/>, for placeholder edits.</summary>
+    static string Zeros(Ty.Table t) => (t.Element is Ty.Table row ? Zeros(row) : Zero(t.Element)) is var one && t.Count > 8 ? $"[for _{t.Flat.Levels.Length} in 0..{t.Count} {{ {one} }}]" : $"[{string.Join(", ", Enumerable.Repeat(one, t.Count))}]";
+
+    static bool IsBytes(Ty element) => element is Ty.Plain { Limits: null, Type: { Kind: Kind.U8, IsVector: false } };
+
+    /// <summary>
+    /// Evaluates a table's elements, or the rows of a table of tables one after another, into the elements of the innermost rows. Bytes may be written
+    /// as text. A wrong count is told where the row ends too soon, or at the first element too many.
+    /// </summary>
+    List<Seq<UInt128>[]> RowsOf(Ty.Table t, Syntax s, string of, int? nth = null) {
+        var called = nth is { } n ? $"Row {n} of {of}" : char.ToUpperInvariant(of[0]) + of[1..];
+        if (s.Kind == SyntaxKind.Text && IsBytes(t.Element)) {
+            var text = s.Tree.TokenAt(s.First).Value ?? "";
+            var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+            // One character stands for one byte of the source unless the text has escapes or lines; then the whole of it is shown.
+            var plain = bytes.Length == text.Length && s.Span.Length == text.Length + 2;
+            Counted(bytes.Length, plain ? new Span(s.Span.Start + 1 + Math.Min(t.Count, text.Length), bytes.Length > t.Count ? s.Span.End - 1 : s.Span.End) : s.Span, "byte");
+            return [.. bytes.Select(b => new Seq<UInt128>[] { new UInt128[] { b } })];
+        }
+        if (s.Kind != SyntaxKind.List) {
+            Error("T016", s.Span, new($"{called} must be a list in brackets, such as `[1, 2, 3]`") {
+                Note = IsBytes(t.Element) ? null : s.Kind == SyntaxKind.Text ? "Only a row of `u8` can be written as text." : null,
+            }, Stand(s.Span, Zeros(t)));
+            return [];
+        }
+        if (t.Element is not Ty.Table row) {
+            var values = Listed(s.Nodes, t.Element, t.Count, of);
+            Counted(values.Length, Beyond(), "element");
+            return [.. values];
+        }
+        var k = 0;
+        var rows = s.Nodes is [{ Kind: SyntaxKind.For } each] ? Each(each, t.Count, r => RowsOf(row, r, of, ++k)) : [.. s.Nodes.Select(r => RowsOf(row, r, of, ++k))];
+        Counted(rows.Length, Beyond(), "row");
+        return [.. rows.SelectMany(r => r)];
+
+        Span Beyond() => s.Nodes is [{ Kind: SyntaxKind.For }] ? s.Span : s.Nodes.Count > t.Count ? new(s.Nodes[t.Count].Span.Start, s.Nodes[^1].Span.End) : new(s.Span.End - 1, s.Span.End);
+
+        void Counted(int count, Span at, string what) {
+            if (count == t.Count || Lost(s.Span) || Untold(s.Span)) return;
+            Error("T016", at, new($"{called} has {Many(Range.Exactly(count), what)} and needs {t.Count}") {
+                Help = count < t.Count ? $"Add {Many(Range.Exactly(t.Count - count), what)} here, or change the declared size." : $"Remove {Many(Range.Exactly(count - t.Count), what)}, or change the declared size.",
+            }, Stand(s.Span, Zeros(t)));
+        }
+    }
+
     void TableValues(string name, Ty.Table t, Syntax s) {
+        if (t.Element is Ty.Table || s.Kind == SyntaxKind.Text && IsBytes(t.Element)) {
+            var (cell, sizes) = t.Flat;
+            var (all, total) = (RowsOf(t, s, $"table `{name}`").Select(v => v.SelectMany(l => l).ToArray()).ToList(), sizes.Aggregate(1, (a, b) => a * b));
+            if (sizes.Length > 1) levels.Add(name, sizes);
+            // Keep the declared size for recovery, as below.
+            if (all.Count != total) miscounted.Add(name);
+            while (all.Count < total) all.Add([.. cell.Leaves.SelectMany(l => new UInt128[l.Lanes])]);
+            Lay(name, cell, [.. all.Take(total)]);
+            return;
+        }
         if (s is { Kind: SyntaxKind.Invoke, Nodes: [{ Text: "layout" }, ..] } && ArgumentsOf(s) is [var named]) {
             // Content digest identifying a seat record in a plan.
             var of = TypeNamed(named.Value) ?? Stored(named.Value, field: true);
@@ -1650,7 +1755,11 @@ public sealed partial class Checker {
     static Expr Worded(Ty.Enum e, UInt128[] words) => words.Length == 1 ? new Literal(e, words) { Range = Range.Exactly(words[0]) } : new Build(e, words.Select(w => (Expr)new Literal(Ty.U64, new[] { w }) { Range = Range.Exactly(w) }).ToArray());
 
     /// <summary>Tracks the active loop variable and value while evaluating <c>[for k in a..b { ... }]</c>.</summary>
-    (string Name, BigInteger Now)? counting;
+    Counting? counting;
+    /// <summary>The counter of a table formula and its number now, inside that of the rows around it.</summary>
+    sealed record Counting(string Name, BigInteger Now, Counting? Outer) {
+        public BigInteger? Of(string name) => name == Name ? Now : Outer?.Of(name);
+    }
 
     /// <summary>Evaluates a table-generating <c>for</c> formula element by element.</summary>
     T[] Each<T>(Syntax s, int most, Func<Syntax, T> one) {
@@ -1668,7 +1777,7 @@ public sealed partial class Checker {
         var made = new List<T>();
         // Collect one past the limit to detect overflow.
         for (var k = first.Range.Low; k < end && made.Count <= most && !Untold(value.Span); k++) {
-            counting = (name, k);
+            counting = new(name, k, saved);
             made.Add(one(value));
         }
         counting = saved;
@@ -1689,7 +1798,7 @@ public sealed partial class Checker {
     /// <summary>Returns the element type, constant metadata, and qualified name if <paramref name="s"/> names an imported table.</summary>
     (Ty Element, InterfaceConstant Table, string Name)? Others(Syntax s) =>
         s.Kind == SyntaxKind.Select && s.Nodes is [{ Kind: SyntaxKind.Name } left] && s.Token(TokenKind.Name) is { } n && IsImport(left.Text) && doors.To(left.Text) is { } face && face.Constant(s.TextOf(n)) is { Type: Ty.Table type } c
-            ? (type.Element, c, $"{left.Text}.{c.Name}") : null;
+            ? (type.Flat.Element, c, $"{left.Text}.{c.Name}") : null;
 
     /// <summary>Formats a source-level default expression for <paramref name="type"/>, used in placeholder edits.</summary>
     internal static string Zero(Ty type) => type switch {

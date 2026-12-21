@@ -413,6 +413,11 @@ names for its own functions and variables.
   if it holds in at least one. A single number stands for each lane, as in
   `any(v != 0)`. A comparison of vectors is allowed only here.
 
+A constant table takes the same lists: `[[u8; wide]; tall]` is a list of rows,
+`[u8; 4]` may be `"WASD"`, and `[for y in 0..3 { [for x in 0..5 { y * x }] }]`
+works out rows. `cave[y][x]` reads one element, in shaders too, and `cave[y]`
+is a view of a row where the elements are single values.
+
 Constants can call local simulation functions and imports whose
 [bodies travel](plan.md#1-products-and-their-keys). Each call allows
 4,194,304 steps. Tables and constants may hold vectors or structs.
@@ -539,7 +544,9 @@ read as `map[y][x]`. See [a map](author.md#a-map).
   requires zero-compatible types.
 - For elements without arrays, a table initializer in a state field
   or member supplies all N elements in order unless every member
-  has a default. See [enum defaults](#10-exports-enums-and-flag-sets).
+  has a default. An array of arrays takes a list of rows, and a row of `u8`
+  may be text of exactly its length. The name of a constant table of the
+  same shape starts the field with its elements. See [enum defaults](#10-exports-enums-and-flag-sets).
 - Assignment copies like-typed arrays, fixed-length views and structs
   containing arrays, even through references. Embedded views prevent
   copying. Equality also excludes floating-point numbers, vectors,
@@ -754,9 +761,9 @@ through the reference must keep it valid until the store.
 ## Form
 
 `puckc format` is idempotent. It preserves open blocks, member grouping,
-single blank lines and four-space-indented documentation. It breaks outer
-constructs first and formats `if` branches alike. Indentation is two spaces
-per level. Only indivisible literals and line comments exceed 120 columns.
+the rows of a list written one below the other, single blank lines and
+four-space-indented documentation. It breaks outer constructs first and
+formats `if` branches alike. Indentation is two spaces per level. Only indivisible literals and line comments exceed 120 columns.
 
 ## Documentation
 

@@ -636,6 +636,10 @@ public sealed partial class Checker {
         }
         var element = Tabled(s, table.Name, s.Span);
         current.Effect |= Effect.Sim;
+        if (LevelsOf(s) is var (_, sizes)) {
+            foreach (var size in sizes.Skip(1).Reverse()) element = new Ty.Array(element, size);
+            return new(new Ty.View(element, false), new SymbolAddress(table.Name), Number(sizes[0]), null);
+        }
         return new(new Ty.View(element, false), new SymbolAddress(table.Name), Number(table.Values.Count), null);
     }
 
