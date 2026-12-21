@@ -15,16 +15,16 @@ namespace Puck.Compiler;
 /// </summary>
 /// <remarks>
 /// The parent compiles and writes the code, each block's drawn cases as the memory they lie in and its ranges where they have a product. The
-/// child calls the drawn cases, and then, where all inputs would take no longer than <see cref="WholeTime"/>, every one of them. It says when a
-/// block starts and how it ends, so that after a fault the parent knows whom to suspect, has those tried one by one and the rest together.
+/// child calls the drawn cases, and then every input where the parent asks for that, by a measure that is the same on every machine. The clock
+/// only ends what does not end. The child says when a block starts and how it ends, so that after a fault the parent knows whom to suspect, has those tried one by one and the rest together.
 /// </remarks>
 sealed unsafe class MachineTrials {
     /// <summary>The verb by which puckc starts itself for this; it is no part of the command line.</summary>
     public const string Verb = "--trials";
-    /// <summary>The processor time that trying all inputs of one block may take. Millions of inputs of a small function fit.</summary>
-    static readonly TimeSpan WholeTime = TimeSpan.FromMilliseconds(250);
-    /// <summary>How long nothing may be heard from the child before it is taken to be in a loop that does not end.</summary>
-    static readonly TimeSpan Silence = TimeSpan.FromSeconds(2);
+    /// <summary>The processor time that the child may take between a block's start or end and the next before it is taken to be in a loop that does not end. Its own time, so that a busy machine ends nothing.</summary>
+    static readonly TimeSpan Silence = TimeSpan.FromSeconds(10);
+    /// <summary>How often the parent looks at that time while it hears nothing.</summary>
+    static readonly TimeSpan Look = TimeSpan.FromMilliseconds(250);
     /// <summary>Room for each view's elements, and the stack of each thread that runs blocks: they may hold buffers of 1 MiB each.</summary>
     public const int Room = 1024;
     const int Stack = 256 << 20;
@@ -32,11 +32,12 @@ sealed unsafe class MachineTrials {
     const int Slot = 64;
     const int Page = 4096;
 
-    /// <summary>One block: its function, its numbers, how many inputs there are where that is a number, and the drawn cases.</summary>
-    public sealed record Block(FunctionSymbol Function, List<Edges.Part> Parts, BigInteger? All, int Drawn, Func<int, BigInteger[][]> Input);
+    /// <summary>One block: its function, its numbers, how many inputs there are where that is a number and whether all are tried, and the drawn cases.</summary>
+    public sealed record Block(FunctionSymbol Function, List<Edges.Part> Parts, BigInteger? All, bool Whole, int Drawn, Func<int, BigInteger[][]> Input);
 
-    public enum Ending : byte { Unfinished, Held, Failed }
-    /// <summary>How a block ended: on how many inputs it was tried, whether those were all, and the place of the first that failed.</summary>
+    /// <summary><c>NotRun</c>: no process ran it. <c>Stopped</c>: it ended its process. <c>Endless</c>: it did not end.</summary>
+    public enum Ending : byte { NotRun, Held, Failed, Stopped, Endless }
+    /// <summary>How a block ended: on how many inputs it was tried, whether those were all, and the place of the first that failed. Of one that ended its process or did not end, the drawn case it was at, or -1.</summary>
     public readonly record struct Outcome(Ending How, bool Whole, long Inputs, long At);
 
     /// <summary>Whether this processor runs the code (<c>spec/abi.md</c> §1).</summary>
@@ -91,10 +92,10 @@ sealed unsafe class MachineTrials {
 
     // ---- the parent
 
-    /// <summary>Bytes of what the child says: the kind (1 started, 2 ended, 3 done), the block, and how it ended.</summary>
+    /// <summary>Bytes of what the child says: the kind (1 started, 2 ended, 3 done, 4 at a drawn case), the block, and how it ended.</summary>
     const int Record = 1 + 4 + 1 + 1 + 8 + 8;
 
-    /// <summary>Tries the blocks of each module. One that no process finished stays <see cref="Ending.Unfinished"/>, for the interpreter.</summary>
+    /// <summary>Tries the blocks of each module. One that no process ran stays <see cref="Ending.NotRun"/>, for the interpreter.</summary>
     public static Outcome[] Try(IReadOnlyList<(Module Code, Block Block)> blocks) {
         var ended = new Outcome[blocks.Count];
         if (!Runs || blocks.Count == 0) return ended;
@@ -103,24 +104,28 @@ sealed unsafe class MachineTrials {
         var images = blocks.Select((b, i) => (b.Code, b.Block, i)).GroupBy(b => b.Code, ReferenceEqualityComparer.Instance).AsParallel().Select(g => new Image(g.First().Code, [.. g.Select(b => (b.Block, b.i))])).ToList();
         var waiting = new Queue<HashSet<int>>([[.. Enumerable.Range(0, blocks.Count)]]);
         for (var trials = starting.Result; waiting.TryDequeue(out var left); trials = Shared) {
-            var (finished, started) = trials.Once(images, left, ended);
+            var (finished, started, at, how) = trials.Once(images, left, ended);
             if (finished.Count == left.Count) continue;
             trials.child.Kill();
             trials.child.WaitForExit();
             started.ExceptWith(finished);
             // Without a suspect the process itself does not run here. A suspect alone is the one that ended it, and of several each is tried alone.
             if (started.Count == 0) break;
-            left.ExceptWith(finished);
             left.ExceptWith(started);
+            var alone = started.Count == 1 && left.Count == 0;
+            left.ExceptWith(finished);
             if (left.Count > 0) waiting.Enqueue(left);
-            if (started.Count > 1) foreach (var suspect in started) waiting.Enqueue([suspect]);
+            foreach (var suspect in started) {
+                if (!alone) waiting.Enqueue([suspect]);
+                else ended[suspect] = new(how, false, 0, at);
+            }
         }
         return ended;
     }
 
-    /// <summary>Has the child try the blocks in <paramref name="left"/>, and returns those it finished and those it started.</summary>
-    (HashSet<int> Finished, HashSet<int> Started) Once(List<Image> images, HashSet<int> left, Outcome[] ended) {
-        var (finished, started) = (new HashSet<int>(), new HashSet<int>());
+    /// <summary>Has the child try the blocks in <paramref name="left"/>, and returns those it finished and those it started, and if it did not finish all, how it ended. Of a block that is tried alone it says each drawn case before.</summary>
+    (HashSet<int> Finished, HashSet<int> Started, long At, Ending How) Once(List<Image> images, HashSet<int> left, Outcome[] ended) {
+        var (finished, started, at, how) = (new HashSet<int>(), new HashSet<int>(), -1L, Ending.Stopped);
         lock (this) {
             try {
                 using var request = new MemoryStream();
@@ -143,22 +148,37 @@ sealed unsafe class MachineTrials {
                 into.Write(BitConverter.GetBytes((int)request.Length));
                 request.WriteTo(into);
                 into.Flush();
-                while (said.TryTake(out var record, Silence)) {
+                var quiet = TimeSpan.Zero;
+                TimeSpan Spent() {
+                    child.Refresh();
+                    return child.TotalProcessorTime;
+                }
+                while (true) {
+                    if (!said.TryTake(out var record, Look)) {
+                        if (said.IsCompleted) break;
+                        var spent = Spent();
+                        if (quiet == TimeSpan.Zero) quiet = spent;
+                        if (spent - quiet < Silence) continue;
+                        how = Ending.Endless;
+                        break;
+                    }
                     var block = BitConverter.ToInt32(record, 1);
+                    if (record[0] != 4) quiet = TimeSpan.Zero;
                     switch (record[0]) {
                         case 1: started.Add(block); break;
+                        case 4: at = BitConverter.ToInt64(record, 15); break;
                         case 2:
                             finished.Add(block);
                             ended[block] = new((Ending)record[5], record[6] != 0, BitConverter.ToInt64(record, 7), BitConverter.ToInt64(record, 15));
                             break;
-                        default: return (finished, started);
+                        default: return (finished, started, at, how);
                     }
                 }
-            } catch (IOException) {
-                // The child ended while it was written to.
+            } catch (Exception e) when (e is IOException or InvalidOperationException) {
+                // The child ended while it was written to or looked at.
             }
         }
-        return (finished, started);
+        return (finished, started, at, how);
     }
 
     /// <summary>A module's code with an entry for each block that reads its arguments from memory, and each block as the child reads it.</summary>
@@ -197,8 +217,7 @@ sealed unsafe class MachineTrials {
                 to.Write(frame.Size);
                 to.Write(b.Drawn);
                 for (var n = 0; n < b.Drawn; n++) to.Write(frame.Laid(b.Input(n)));
-                // A product that no time could try stays out, and so does one with views.
-                var parts = b.All is { } all && all <= int.MaxValue ? b.Parts : [];
+                var parts = b.Whole ? b.Parts : [];
                 to.Write(parts.Count);
                 foreach (var (part, at) in parts.Zip(frame.At)) {
                     to.Write(at);
@@ -328,11 +347,11 @@ sealed unsafe class MachineTrials {
                 output.Flush();
             }
         }
-        var jobs = new ConcurrentQueue<Action<nint>>();
+        var jobs = new BlockingCollection<Action<nint>>();
         var (open, most) = (0, 0);
         void Add(Action<nint> job) {
             Interlocked.Increment(ref open);
-            jobs.Enqueue(job);
+            jobs.Add(job);
         }
         var blocks = new Asked[from.ReadInt32()];
         for (var i = 0; i < blocks.Length; i++) {
@@ -353,20 +372,18 @@ sealed unsafe class MachineTrials {
             Say(1, b.Number);
             var size = b.Frame - ExampleReport.Size;
             var call = (delegate* unmanaged<nint, uint>)b.Entry;
-            var from = 0L;
             for (var n = 0; n < b.Drawn; n++) {
-                // The first half warms the code and the caches up for the second, which is timed.
-                if (n == b.Drawn / 2) from = Stopwatch.GetTimestamp();
+                if (blocks.Length == 1) Say(4, b.Number, new(Ending.NotRun, false, 0, n));
                 Marshal.Copy(b.Cases, n * size, frame + ExampleReport.Size, size);
                 if (call(frame) == 0) continue;
                 Say(2, b.Number, new(Ending.Failed, false, n + 1, n));
                 return;
             }
-            var all = Stopwatch.GetElapsedTime(from) * ((double)b.All / Math.Max(1, b.Drawn - b.Drawn / 2));
-            if (b.All == 0 || b.All > b.Drawn && all > WholeTime) {
+            if (b.All == 0) {
                 Say(2, b.Number, new(Ending.Held, false, b.Drawn, 0));
                 return;
             }
+            if (blocks.Length == 1) Say(4, b.Number, new(Ending.NotRun, false, 0, -1));
             var pieces = b.Pieces = (int)Math.Clamp(b.All >> 12, 1, 64);
             for (var p = 0; p < pieces; p++) {
                 var (first, end) = (b.All * p / pieces, b.All * (p + 1) / pieces);
@@ -409,13 +426,9 @@ sealed unsafe class MachineTrials {
 
         var threads = Enumerable.Range(0, Math.Min(Environment.ProcessorCount, Math.Max(1, blocks.Length * 4))).Select(_ => new Thread(() => {
             var frame = (nint)NativeMemory.AlignedAlloc((nuint)most, Slot);
-            while (Volatile.Read(ref open) > 0) {
-                if (jobs.TryDequeue(out var job)) {
-                    job(frame);
-                    Interlocked.Decrement(ref open);
-                } else {
-                    Thread.Yield();
-                }
+            foreach (var job in jobs.GetConsumingEnumerable()) {
+                job(frame);
+                if (Interlocked.Decrement(ref open) == 0) jobs.CompleteAdding();
             }
             NativeMemory.AlignedFree((void*)frame);
         }, Stack)).ToList();

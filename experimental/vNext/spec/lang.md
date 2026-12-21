@@ -746,11 +746,15 @@ interface bindings and optional CPU instructions.
 
 `every` accepts numbers, vectors, booleans, enums, structs, optional
 values of these types and views of numbers. It draws 400 repeatable cases, for a
-single number after its edges, and then tries all inputs where that takes at most
-a [quarter of a second](../bootstrap/Compiler/Products/MachineTrials.cs) of
-processor time. Millions of inputs of a small function fit. Both blocks run as
-machine code, in a process of their own. What fails there runs again in the
-interpreter, which explains it.
+single number after its edges, and then tries all inputs if there are at most 400
+or if they take at most [2³⁰ interpreter steps](../bootstrap/Compiler/Products/Trials.cs),
+reckoned from the first four cases. A million inputs of a small function fit.
+
+Both blocks run as machine code, in a process of their own. What fails there runs
+again in the interpreter, which explains it. The same source is tried on the same
+inputs and gets the same answer on every machine that runs Puck code, however
+busy. The clock decides one thing: a block that takes ten seconds of processor
+time without an end fails.
 
 `check` runs `every` and `example`. After new or changed `every` blocks hold it
 says which were tried on all inputs and which on drawn ones, as `serve` and
