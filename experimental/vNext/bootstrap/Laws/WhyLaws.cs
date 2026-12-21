@@ -99,7 +99,19 @@ public static class WhyLaws {
         Includes(Ask(game, "Door.coins", 3, "--dice", "1", "--against", edited),
             "first difference at tick 2", "Door.coins = 8", "Door.coins = 9", "case.puck:7");
         Includes(Ask(game, "Door.coins", 3, "--dice", "1", "--against", "2"), "no difference through tick 3");
-        Includes(Ask(game, "Door.face", 3, "--dice", "1", "--against", "2"), "first difference at tick 1", "case.puck:8");
+        var difference = Ask(game, "Door.face", 3, "--dice", "1", "--against", "2");
+        Includes(difference, "first difference at tick 1", "case.puck:8");
+        // Compare the explanation lowering with the ordinary interpreter used by --record.
+        var made = new Compiler.Session().Compile([Compiler.Files.Read(game, Path.Combine(game, "case.puck"))], true);
+        var world = made.Worlds.Single();
+        var door = world.Plan.Blocks.Single(b => b.Key == "Door");
+        var offset = (int)door.Offset + world.Layout(door.Layout).Locate("face").Offset;
+        foreach (var dice in new[] { "1", "2" }) {
+            var id = Compiler.LocalPlayer.IdentityOf(world.World, dice);
+            var arena = Compiler.CallRecords.Played(made.Modules, world, id.World, 1).Arena;
+            var face = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(arena.AsSpan(offset));
+            Includes(difference, $"Door.face = {face} ");
+        }
     }
 
     public static void Scoop() {

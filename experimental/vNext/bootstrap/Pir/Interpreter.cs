@@ -79,7 +79,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
         foreach (var u in i.Uses) {
             env[u.Name] = operand(u);
         }
-        new Interpreter(new Module("", Seq<PushBlock>.Empty, Seq<Function>.Empty), []).Step(i, env);
+        new Interpreter(new Module("", Seq<PushBlock>.Empty, Seq<Function>.Empty), []).Step<Ordinary>(i, env);
         return [.. i.Defines.Select(d => env[d.Name])];
     }
 
@@ -94,13 +94,17 @@ public sealed class Interpreter(Module module, byte[] memory) {
         return left.Values.Count == 0 ? [] : values;
     }
 
-    /// <summary>Executes a region. Because SSA names are unique per function, all regions share one environment table.</summary>
+    // Pick the observation mode once on entry. Specialize both methods on that choice, so the
+    // ordinary instruction loop, stores and nested regions need no tests for replay callbacks.
     Instr Run(Seq<Instr> body, Dictionary<string, BigInteger[]> env, out BigInteger[][] values) =>
-        Observe is null ? Run<Ordinary>(body, env, out values) : Run<Observed>(body, env, out values);
+        Observe != null ? Run<Observed>(body, env, out values) :
+        Writing != null ? Run<Writes>(body, env, out values) : Run<Ordinary>(body, env, out values);
 
-    // Specialize once per region so an ordinary run has no per-instruction trace tests.
     readonly struct Ordinary;
+    readonly struct Writes;
     readonly struct Observed;
+
+    /// <summary>Executes a region. Because SSA names are unique per function, all regions share one environment table.</summary>
     Instr Run<T>(Seq<Instr> body, Dictionary<string, BigInteger[]> env, out BigInteger[][] values) where T : struct {
         foreach (var i in body) {
             // Count terminators as well, so even a loop containing only next consumes its budget.
@@ -117,7 +121,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                         env[one.To.Name] = one.Lane;
                         Valued?.Invoke(i, one.Lane);
                     } else {
-                        Step(i, env);
+                        Step<T>(i, env);
                     }
                     if (typeof(T) == typeof(Observed)) Observe!(i, env, false);
                     break;
@@ -158,7 +162,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
 
     readonly Dictionary<Const, BigInteger[]> constants = new(ReferenceEqualityComparer.Instance);
 
-    void Step(Instr instr, Dictionary<string, BigInteger[]> env) {
+    void Step<T>(Instr instr, Dictionary<string, BigInteger[]> env) where T : struct {
         BigInteger[] V(Value v) => env[v.Name];
         void Set(Value v, BigInteger[] x) => env[v.Name] = x;
         // Wrap address arithmetic to 64 bits before converting to the interpreter's int index.
@@ -284,7 +288,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 var t = s.Stored.Type;
                 var size = Size(t.Element);
                 var v = V(s.Stored);
-                Writing?.Invoke(at, size * t.Lanes);
+                if (typeof(T) != typeof(Ordinary)) Writing?.Invoke(at, size * t.Lanes);
                 for (var k = 0; k < t.Lanes; k++) {
                     Write(t.Element, at + k * size, v[k]);
                 }
@@ -365,7 +369,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 if (region is null) {
                     break;
                 }
-                Run(region.Body, env, out var ys);
+                Run<T>(region.Body, env, out var ys);
                 for (var k = 0; k < i.Results.Count; k++) {
                     Set(i.Results[k], ys[k]);
                 }
@@ -392,7 +396,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     for (var k = 0; k < carried.Length; k++) {
                         env[ps[at + k].Name] = carried[k];
                     }
-                    var next = (Next)Run(l.Body.Body, env, out var vs);
+                    var next = (Next)Run<T>(l.Body.Body, env, out var vs);
                     carried = vs[..carried.Length];
                     if (next.While is not null && vs[^1][0] == 0) {
                         break;
