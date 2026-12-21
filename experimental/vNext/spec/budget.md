@@ -95,12 +95,18 @@ at least 1 iteration. Refresh all records with:
 dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 ```
 
+A block whose comment begins `Gallery model, not recorded` describes calls read
+from the old engine's gallery and names the file and line it rests on. No record
+bears on it, so it is held by reading, not by a run.
+
 For each exported CPU function and called generic version that a record invokes,
 `puckc prices` adds a `... by the worlds` line using the recorded calls through
 the standalone function. When every call site in the recorded build passes a
 constant for an argument, the line also reports the estimated time with those
-constants compiled in, weighted by call counts. If a function’s replay departs
-from the run, `puckc prices` omits that line and reports why.
+constants compiled in, weighted by call counts. If a function's replay departs
+from the run, the line is withdrawn and the board says why; it keeps the line
+[prices.txt](prices.txt) has, since the replay cannot price it now. Recording
+again brings it back.
 
 `puckc prices` compares usual times with [prices.txt](prices.txt) and
 lists changes to the longest alone separately. Only the landing updates
