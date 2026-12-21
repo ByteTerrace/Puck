@@ -212,7 +212,7 @@ public sealed class Pipeline {
     }
 
     void Start(int counts) {
-        // An instruction's operations all go in one cycle. That is inferred, not measured by itself: 2 xchg with 3 movs take the Deck 1.25 cycles,
+        // An instruction's operations all go in one cycle. That is inferred, not measured by itself: 2 xchg with 3 movs take 1.25 cycles on Steam Deck,
         // where either limit alone allows 1.2.
         var (one, width) = (Math.Min(counts, 1), Core.Operations);
         if (started + one > Core.Dispatch || filled + counts > width) {
@@ -338,12 +338,12 @@ public sealed class Pipeline {
         }
     }
 
-    /// <summary>Cycles of wrong guesses that are expected but not yet charged as a whole cycle.</summary>
+    /// <summary>Cycles of expected branch mispredictions not yet charged as a whole cycle.</summary>
     double owed;
 
     /// <summary>
-    /// Charges the expected cost of a jump that the cases of a `usual` block take this share of the time, the core's whole penalty for each wrong
-    /// guess, one whole cycle of stall at a time.
+    /// Charges the expected cost of a jump taken with probability <paramref name="wrong"/> against a `usual` block prediction,
+    /// applying the core's full misprediction penalty one whole stall cycle at a time.
     /// </summary>
     public void Expect(double wrong) {
         owed += wrong * Core.Miss.Penalty;
@@ -354,7 +354,7 @@ public sealed class Pipeline {
         }
     }
 
-    /// <summary>Stalls dispatch until the core's <see cref="Core.Miss"/> cycles after the last branch resolves: a guess that was wrong, whether fooled or not.</summary>
+    /// <summary>Stalls dispatch until the core's <see cref="Core.Miss"/> cycles after the last branch resolves for a branch misprediction, whether <see cref="Fooled"/> is set or not.</summary>
     public void Missed() => Held(judged + Core.Miss.Again, 0);
 
     /// <summary>Advances dispatch by one cycle if a previous branch was taken this cycle.</summary>
@@ -367,8 +367,8 @@ public sealed class Pipeline {
 
     /// <summary>Returns the L1 ready cycle (<see cref="Core.Load"/>) adjusted for the newest overlap among the stores the core keeps.</summary>
     /// <remarks>Partial overlap costs <see cref="Core.Forward"/>'s split cycles after both L1 and store data are ready. A covering store with
-    /// unchanged address registers and displacement gives a scalar load, mov or <paramref name="folded"/>, its data at once within that row's
-    /// reach and that row's cycles later beyond it. Otherwise take the later of L1 and store data plus its forwarding cycles.</remarks>
+    /// unchanged address registers and displacement forwards to a scalar load (<c>mov</c> or <paramref name="folded"/>) immediately within that row's
+    /// reach, and after that row's delay beyond it. Otherwise take the later of L1 and store data plus its forwarding cycles.</remarks>
     long Load(Place p, long from, bool slower, bool vector, bool folded) {
         var (load, forward) = (Core.Load, Core.Forward);
         var at = Free(Core.Loads, from, 1) + (vector ? load.Vector : slower ? load.Scaled : load.Plain);

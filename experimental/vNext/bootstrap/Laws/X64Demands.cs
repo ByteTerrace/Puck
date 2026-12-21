@@ -5,11 +5,10 @@ using Puck.Compiler.X64;
 
 namespace Puck.Laws;
 
-// What an operation demands binds the allocator. The x86/programs programs compile with demands drawn at random beyond what each form
-// makes (Emitter.Asked): registers held at the read, at the definition or at both, temps, and definitions kept apart from inputs read
-// after them. The emitter fills each register so asked for with a mark at its phases, so a value the allocator left there is lost and
-// the program no longer agrees with the interpreter. A definition and an input it is kept apart from never share a register; temps are
-// distinct; a callee-saved register asked for is saved.
+// Verifies the allocator honors operation register demands (`Emitter.Asked`): extra held registers at read/def
+// phases, distinct temps, and outputs kept apart from late-read inputs. The emitter writes sentinel marks into
+// demanded registers so any live value left there diverges from the interpreter. Also checks callee-saved demands
+// are saved in the prologue.
 public static class X64Demands {
     static readonly Gpr[] Gprs = [Gpr.Rcx, Gpr.Rsi, Gpr.Rdi, Gpr.R8, Gpr.R9, Gpr.Rdx, Gpr.Rbx, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15];
 
@@ -89,7 +88,7 @@ public static class X64Demands {
             Emitter.Asked.Value = null;
             Emitter.Watch.Value = null;
         }
-        Assert.True(asked > 0 && apart > 0 && temps > 0, $"the law asked too little: {asked} operations, {apart} pairs kept apart, {temps} temps");
-        Console.WriteLine($"x86/demands: {asked} operations asked for more, {temps} temps, {apart} pairs kept apart (seed {seed})");
+        Assert.True(asked > 0 && apart > 0 && temps > 0, $"coverage too low: {asked} operations, {apart} separated pairs, {temps} temps");
+        Console.WriteLine($"x86/demands: {asked} operations demanded extra registers ({temps} temps, {apart} separated pairs, seed {seed})");
     }
 }

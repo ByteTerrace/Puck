@@ -51,8 +51,8 @@ export fn by_word(words: &[u32; 8], data: [u8]) -> [u8] {
       g = words[6],
       h = words[7],
     )
-    // The schedule runs sixteen words ahead of the rounds, beside them, so its chain through w[i + 14] overlaps theirs; the last sixteen
-    // rounds have their words.
+    // Compute w[i + 16] alongside round i so the message schedule overlaps the compression dependency chain; the final
+    // 16 rounds reuse the already computed words.
     for i in 0..48 {
       let x = w[i + 1]
       let y = w[i + 14]
@@ -76,7 +76,7 @@ export fn by_word(words: &[u32; 8], data: [u8]) -> [u8] {
 }
 
 example {
-  // FIPS 180-4's messages, padded: "abc" in one block, and two blocks with three bytes more that stay behind.
+  // Padded FIPS 180-4 test vectors: "abc" (1 block) and the 56-byte message (2 blocks plus 3 trailing bytes).
   let one = stack([u32; 8])
   let two = stack([u32; 8])
   for i in 0..8 {

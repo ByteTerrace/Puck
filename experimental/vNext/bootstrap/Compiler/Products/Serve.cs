@@ -97,7 +97,7 @@ public static class Files {
             File.Move(part, path, true);
         } catch (UnauthorizedAccessException e) {
             File.Delete(part);
-            throw new IOException($"Cannot write '{path}' (another process may hold it): {e.Message}", e);
+            throw new IOException($"Cannot write `{path}` (another process may hold it): {e.Message}", e);
         } catch {
             File.Delete(part);
             throw;
@@ -138,7 +138,7 @@ public static class Files {
     internal static WorldProduct LoadPlan(string objects, string world, string name) {
         byte[] Object(string hash) {
             var bytes = File.ReadAllBytes(Path.Combine(objects, hash));
-            return Digest.Of(bytes).ToString() == hash ? bytes : throw new Refusal("PKM20", $"Content digest mismatch for '{hash}': actual digest is {Digest.Of(bytes)}; fetch the object again");
+            return Digest.Of(bytes).ToString() == hash ? bytes : throw new Refusal("PKM20", $"Content digest mismatch for `{hash}`: actual digest is `{Digest.Of(bytes)}`; fetch the object again");
         }
         var plan = Plan.Decode(Object(name));
         var layouts = plan.Blocks.Select(b => b.Layout).Concat(plan.Seats.Select(s => s.Layout)).Concat(plan.Ports.Select(p => p.Layout)).Concat(plan.Exports.Select(e => e.Layout)).Distinct()
@@ -191,7 +191,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         }
     }
 
-    /// <summary>Warms the JIT during play with up to three low-priority compiles without the shelf. A nonempty edit requests cancellation.</summary>
+    /// <summary>Warms the JIT during play with up to three low-priority compiles without the build cache. A nonempty edit requests cancellation.</summary>
     void Warm(object? inputs) {
         if (OperatingSystem.IsLinux()) _ = setpriority(0, 0, 10);   // Request lower priority for this Linux thread only.
         else Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
@@ -293,7 +293,7 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
         var tried = Stopwatch.GetTimestamp();
         var wrong = result.Words.Count == 0 ? trials.Try(result) : [];
         foreach (var d in wrong) log(d.ToString());
-        if (result.Words.Count == 0 && trials.Tried > 0) log($"  ran {trials.Tried} {(trials.Tried == 1 ? "example" : "examples")} in {Ms(Stopwatch.GetElapsedTime(tried).TotalMilliseconds)} ms");
+        if (result.Words.Count == 0 && trials.Tried > 0) log($"  ran {trials.Tried} {(trials.Tried == 1 ? "example" : "examples")} in {Ms(Stopwatch.GetElapsedTime(tried).TotalMilliseconds)} ms{(trials.Said() is { } said ? $", {said}" : "")}");
         shelf?.Write();
     }
 }

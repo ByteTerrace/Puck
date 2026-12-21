@@ -1,13 +1,12 @@
 namespace Puck.Compiler.X64;
 
-/// <summary>The upper end: an AMD Zen 4 core at the Steam Machine's 4.8 GHz, its widths and buffers, and each instruction's row.</summary>
+/// <summary>Upper target: an AMD Zen 4 core at the Steam Machine's 4.8 GHz, its pipeline widths and buffers, and instruction timings.</summary>
 /// <remarks>
-/// Each row is Zen 2's (<see cref="Zen2"/>), whose numbers the Deck measured where it could, moved by what uops.info measured apart between
-/// the two cores (Abel and Reineke, instructions.xml of 2026-03-29, ZEN2 and ZEN4 measurements, AMD's documented ports where the
-/// measurement has none). Widths, buffers, forwarding and misses from Agner Fog's <i>The microarchitecture of Intel, AMD and VIA CPUs</i>
-/// (§3.13, §22–24), sizes he does not give from AMD's published figures. The Steam Machine (family 25 model 124) settled the divider,
-/// forwarding, the vector load, a wrong guess's cost and the share guessed wrong, and moved five rows (design/zen4); a wrong guess's Again is
-/// still Agner's.
+/// Each row starts from Zen 2's (<see cref="Zen2"/>), adjusted by the differences uops.info measured between ZEN2 and ZEN4
+/// (Abel and Reineke, instructions.xml; AMD's documented ports where no measurement exists). Widths, buffers, forwarding, and
+/// misprediction costs come from Agner Fog's <i>The microarchitecture of Intel, AMD and VIA CPUs</i> (§3.13, §22–24), with sizes he omits
+/// taken from AMD's published figures. The Steam Machine (family 25 model 124) settled the divider, forwarding, vector load,
+/// branch misprediction cost, and misprediction rate, and moved five instruction rows; the <see cref="Core.Miss"/> recovery delay stays Agner's.
 /// </remarks>
 public static class Zen4 {
     // ALU0–3 take the ALU queues; three loads, two stores and two branch units (Agner §24.9); FP0–3 (FP0 and FP3 multiply, FP1 and FP2
@@ -34,23 +33,23 @@ public static class Zen4 {
         Stores = Stores,
         Jumps = Jumps,
         Kept = 64,
-        // Four cycles from L1, one more through a scaled index (Agner §24.16), as the Steam Machine measures. A vector load and movq out of it
-        // take 9 there (design/zen4), so with movq out at 3 a vector load takes 6.
+        // Four cycles from L1, one more through a scaled index (Agner §24.16), as measured on the Steam Machine. A vector load and movq out of it
+        // take 9 cycles there, so with movq out at 3 cycles a vector load takes 6.
         Load = (4, 5, 6),
-        // The Steam Machine (design/zen4): a store and the load it forwards to take 8.8 cycles together, 9 for vectors, and a load that
-        // covers only part of the store 19. Of the loads that a covering store with the same address registers meets, only a mov is renamed:
-        // it takes the store's data for nothing with 12 other stores between, or 66 instructions, as far as the chain can show (12 stores
-        // back: 6.56 cycles a copy, the stores' own). A load folded into and, adc, cmp, test, mul or mulx is not, at any distance: 6 cycles
-        // after the store's data (and [m] 7.0 to 7.3 a copy, 8 at none; mul [m] 9; x86/reloads).
+        // Measured on the Steam Machine: a store and the load it forwards to take 8.8 cycles together, 9 for vectors, and a load that
+        // covers only part of the store takes 19. Of loads matching a covering store with the same address registers, only a mov is renamed:
+        // it takes the store's data at no cost with 12 other stores between, or 66 instructions, as far as the chain can show (12 stores
+        // back: 6.56 cycles a copy, the stores' own). A load folded into and, adc, cmp, test, mul or mulx is not renamed, at any distance:
+        // 6 cycles after the store's data (and [m] 7.0 to 7.3 a copy, 8 at none; mul [m] 9).
         Forward = new(Split: 19, Mov: (13, 9), Folded: (0, 6), Plain: 9, Vector: 9),
-        // The Steam Machine (design/zen4): 9 cycles, and one more each 8 bits of quotient (r64: 9 for 1 bit, 15 for 62, 17 for a quotient of
+        // Measured on the Steam Machine: 9 cycles, and one more per 8 bits of quotient (r64: 9 for 1 bit, 15 for 62, 17 for a quotient of
         // 64 from rdx:rax; r32: 12 for 31). One starts every 7 to 9 cycles with rdx zero and every 12 at 128/64, so it holds its unit 5 less.
         Divide = (9, 8, -5),
-        // The Steam Machine (design/zen4): mul and mulx start every cycle alone, but every 2 beside one or two cmovs (ALU0 and ALU3) and
+        // Measured on the Steam Machine: mul and mulx start every cycle alone, but every 2 beside one or two cmovs (ALU0 and ALU3) and
         // every 1.08 beside one shl (ALU1 and ALU2); beside k cmovs every (k + 2) / 2. So the high half holds ALU0 or ALU3 two cycles.
         High = (Ends, 2),
-        // The Steam Machine charges a wrong guess 18.5 to 18.8 cycles in all (design/zen4); Again stays Agner's estimate (§3.13: 15–18).
-        // Fresh cases guess as often wrong here as on the Deck, probe by probe (jumps.py), so the share stays the Deck's.
+        // Measured on the Steam Machine: a branch misprediction costs 18.5 to 18.8 cycles in all; Again stays Agner's estimate (§3.13: 15–18).
+        // Fresh inputs mispredict at the same rate here as on Steam Deck, probe by probe, so the share stays Steam Deck's.
         Miss = (18, 19, 30),
         // uops.info: pdep and pext one µop of 3 cycles, one each cycle, whatever the mask.
         Scatter = (3, 0, -2),
@@ -58,7 +57,7 @@ public static class Zen4 {
         Fuses = Fuses,
     };
 
-    /// <summary>Each instruction's row on Zen 4; throws if the opcode has none.</summary>
+    /// <summary>Returns the Zen 4 timing row for <paramref name="i"/>; throws if the opcode has no entry.</summary>
     static Timing Rows(in Instruction i) => (i.Map, i.Opcode) switch {
         (0, 0x33) when !i.Memory && i.Reg == i.Rm => new(1, Alu, Uses.RegOut | Set),
         (0, < 0x40) => Whole(i.Opcode >> 3, (i.Opcode & 2) != 0 ? Both : Uses.RegIn | Uses.RmIn | Uses.RmOut),
@@ -120,7 +119,7 @@ public static class Zen4 {
         (1, 0x11 or 0x29 or 0x7F) => new(0, 0, Uses.RegIn | Uses.RmOut | Uses.Vectors),
         // uops.info: a move between a general and a vector register takes a cycle more than on Zen 2, and two µops into a vector one.
         (1, 0x6E) => new(4, F3, Into | Uses.RegVector, 1, 2),
-        // The Steam Machine: in and out again take 7, not 8 (design/zen4). The chains fix only the sum; the two µops in take the 4.
+        // Measured on the Steam Machine: in and out again take 7 cycles, not 8. The chains fix only the sum; the two µops in take the 4.
         (1, 0x7E) => new(3, F2, Uses.RegIn | Uses.RmOut | Uses.RegVector),
         // uops.info: cvtsi2sd a cycle less than on Zen 2 (8 against 9).
         (1, 0x2A) => new(6, F3, Into | Uses.RegVector, 1, 2),
@@ -156,7 +155,7 @@ public static class Zen4 {
         (2, 0xF2) => new(1, Alu, Into | Uses.FirstIn | Uses.Sets),
         // uops.info: bextr, shlx, sarx and shrx on ALU1 or ALU2.
         (2, 0xF7) => new(1, One | Two, Into | Uses.FirstIn),
-        // The Steam Machine: movq in, ptest and cmovz take 10 (design/zen4), so ptest 5; two µops (uops.info).
+        // Measured on the Steam Machine: movq in, ptest, and cmovz take 10 cycles, so ptest takes 5; two µops (uops.info).
         (2, 0x17) => new(5, F12, Uses.RegIn | Uses.RmIn | Uses.Vectors | Set, 1, 2),
         // uops.info: pshufb 2 cycles.
         (2, 0x00) => new(2, F12, Packs),
@@ -171,7 +170,7 @@ public static class Zen4 {
         // uops.info: vpermq one µop of 4 cycles, one each half cycle.
         (3, 0x00) => new(4, F12, Into | Uses.Vectors),
         (3, 0x0F) => new(2, F12, Packs),
-        // The Steam Machine: pinsrq and pextrq take 8 together (design/zen4), so each 4.
+        // Measured on the Steam Machine: pinsrq and pextrq take 8 cycles together, so each takes 4.
         (3, 0x16) => new(4, F2, Uses.RegIn | Uses.RmOut | Uses.RegVector, 2, 2),
         (3, 0x22) => new(4, F12, Both | Uses.RegVector, 2, 2),
         // uops.info: vinserti128 and vextracti128 a cycle, more than one a cycle.
@@ -184,8 +183,8 @@ public static class Zen4 {
     };
 
     /// <summary>
-    /// An add, or, and, sub, xor, cmp or test that Zen 4 fuses with the conditional jump after it (Agner §24.4), unless it addresses memory
-    /// relative to rip or has both a displacement and an immediate.
+    /// Returns whether Zen 4 fuses <paramref name="c"/> (<c>add</c>, <c>or</c>, <c>and</c>, <c>sub</c>, <c>xor</c>, <c>cmp</c>, or <c>test</c>)
+    /// with a following conditional jump (Agner §24.4), excluding RIP-relative memory operands and operands with both a displacement and an immediate.
     /// </summary>
     static bool Fuses(Instruction c) {
         if (c.Map != 0 || c.Memory && (c.Base < 0 || c.Disp != 0 && c.Opcode is 0x80 or 0x81 or 0x83 or 0xF6 or 0xF7)) {

@@ -6,8 +6,9 @@ namespace Puck.Compiler;
 /// <summary>Metadata added by a <c>node</c> declaration (<c>spec/lang.md §7</c>, <c>spec/plan.md §2</c>, <c>spec/budget.md §2</c>).</summary>
 public sealed class NodeSymbol {
     public PlanOs Os { get; set; }
-    /// <summary>Instance key whose module exports <c>run</c>, and that export's ordinal.</summary>
+    /// <summary>Instance key whose module exports <c>run</c>.</summary>
     public string Entry { get; set; } = "";
+    /// <summary>Export ordinal of <c>run</c> in the entry module.</summary>
     public uint RunOrdinal { get; set; }
     public uint Worlds { get; set; }
     public uint Retiring { get; set; }
@@ -39,7 +40,7 @@ public sealed partial class WorldChecker {
             Error("N003", extra.Span, new($"Duplicate `{word}` declaration in node") { Places = [(all[0].Span, $"first `{word}` declared here")], Help = $"Keep only one `{word}` declaration." }, Stand(extra.Span, ""));
         }
         if (all.Count == 0) {
-            Error(code, syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, new(missing), Stand(Span.At(syntax.Token(TokenKind.OpenBrace)?.End ?? End), $" {text}"));
+            Error(code, syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, new(missing) { Help = $"Add `{word}` to this node, such as `{text}`." }, Stand(Span.At(syntax.Token(TokenKind.OpenBrace)?.End ?? End), $" {text}"));
             return null;
         }
         return all[0];
@@ -63,7 +64,7 @@ public sealed partial class WorldChecker {
         if (uint.TryParse(s.TextOf(n), NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count is >= 1 and <= 65536) {
             return count;
         }
-        Error("W011", n.Span, new($"Invalid `{word}` limit ({what})") { Note = "The limit must be an integer in `1..=65536`." }, Stand(n.Span, some));
+        Error("W011", n.Span, new($"Invalid `{word}` limit ({what})") { Note = "The limit must be an integer in `1..=65536`.", Help = $"Use an integer in `1..=65536`, such as `{some}`." }, Stand(n.Span, some));
         return 0;
     }
 
@@ -71,7 +72,7 @@ public sealed partial class WorldChecker {
         const string Run = "run(host: Host, arena: ptr, boot: ptr) -> u32";
         if (modules.FirstOrDefault(m => Runs(m.Value) >= 0).Key is not { } able) {
             if (modules.Values.All(m => m is not null)) {
-                Error("W010", syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, new("Node has no module exporting a valid `run` entry") { Note = $"The launcher invokes `{Run}` at startup (`spec/abi.md §1`)." }, Stand(syntax.Span, ""));
+                Error("W010", syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, new("Node has no module exporting a valid `run` entry") { Note = $"The launcher invokes `{Run}` at startup (`spec/abi.md §1`).", Help = $"Include a module exporting `{Run}`." }, Stand(syntax.Span, ""));
             }
             return;
         }
@@ -85,7 +86,7 @@ public sealed partial class WorldChecker {
         var ordinal = Runs(face);
         if (ordinal < 0) {
             var name = world.Instances[0].Module;
-            Error("W010", i.Span, new($"Entry module `{name}` must export `{Run}`") { Note = "The launcher invokes this function at startup (`spec/abi.md §1`)." }, Replace(i.Span, $"{able}()"));
+            Error("W010", i.Span, new($"Entry module `{name}` must export `{Run}`") { Note = "The launcher invokes this function at startup (`spec/abi.md §1`).", Help = $"Use an entry module that exports `{Run}`, such as `{able}()`." }, Replace(i.Span, $"{able}()"));
             return;
         }
         (node.Entry, node.RunOrdinal) = (world.Instances[0].Key, (uint)ordinal);
@@ -128,14 +129,14 @@ public sealed partial class WorldChecker {
                 continue;
             }
             if (node.Pools.Any(p => p.Name == name)) {
-                Error("N003", b.Span, new($"Duplicate pool `{name}` in node budget"), Stand(b.Span, $"{name} 1 MiB"));
+                Error("N003", b.Span, new($"Duplicate pool `{name}` in node budget") { Help = $"Keep only one `{name}` pool entry." }, Stand(b.Span, $"{name} 1 MiB"));
                 continue;
             }
             node.Pools.Add(new NodePool(name, bytes));
         }
         var missing = Pools.Where(p => node.Pools.All(x => x.Name != p.Name)).ToList();
         if (missing.Count > 0 && !Told(budget.Span)) {
-            Error("W006", budget.Span, new($"Missing {(missing.Count == 1 ? "pool" : "pools")} {string.Join(", ", missing.Select(m => $"`{m.Name}`"))} in node budget"), Stand(Span.At(budget.Token(TokenKind.OpenBrace)?.End ?? budget.Span.End),
+            Error("W006", budget.Span, new($"Missing {(missing.Count == 1 ? "pool" : "pools")} {string.Join(", ", missing.Select(m => $"`{m.Name}`"))} in node budget") { Help = $"Add {string.Join(", ", missing.Select(m => $"`{m.Name} {m.Size}`"))} to the `budget` block." }, Stand(Span.At(budget.Token(TokenKind.OpenBrace)?.End ?? budget.Span.End),
                 $" {string.Join(", ", missing.Select(m => $"{m.Name} {m.Size}"))}{(budget.All(SyntaxKind.BudgetItem).Any() ? "," : "")}"));
         }
         node.Pools.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));

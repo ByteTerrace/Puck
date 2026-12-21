@@ -5,7 +5,7 @@ using Puck.Formats;
 
 namespace Puck.Laws;
 
-// Random draws (spec/arithmetic.md §4) on a real node in virtual time, held to the words computed here.
+// Checks random draws (spec/arithmetic.md §4) on a headless node in virtual time against reference Philox values.
 public static unsafe partial class NodeLaws {
     const string Dice = """
         module Dice
@@ -41,14 +41,13 @@ public static unsafe partial class NodeLaws {
 
         """;
 
-    // Plays two instances of one module for two seconds and records the run. Each instance's words at the last checkpoint must be the
-    // words of spec/arithmetic.md §4 for its world, key, source, block and tick, those of the PIR interpreter run alone, and those of a
-    // replay of the recording, which must reach the same checkpoint.
+    // Runs two instances of one module for 120 ticks with recording enabled, then verifies final checkpoint words
+    // against spec/arithmetic.md §4, the PIR interpreter, and a full replay of the recording.
     public static void Draws() {
         var session = new Session();
         using var store = new StoreDirectory();
         var c = session.Compile([new Source("throw.puck", Dice)], true);
-        Assert.True(c.Succeeded, $"the dice world failed to compose:\n{string.Join('\n', c.Diagnostics)}");
+        Assert.True(c.Succeeded, $"dice world failed to compose:\n{string.Join('\n', c.Diagnostics)}");
         store.Put(c.Products);
         var world = c.Worlds.Single();
         session.Accept(world);
@@ -84,7 +83,7 @@ public static unsafe partial class NodeLaws {
                 }
                 seen.Add(U32(mine, "words"));
 
-                // The PIR interpreter, given the same TickEnv, plays the same ticks to the same bytes.
+                // The PIR interpreter must produce identical state bytes given the same `TickEnv`.
                 var room = (int)(block.Size + 7) / 8 * 8;
                 var memory = new byte[room + 40];
                 world.Layouts[block.Layout].Defaults.CopyTo(memory, 0);
@@ -94,7 +93,7 @@ public static unsafe partial class NodeLaws {
                     if (t == 1) play.Call("begin", [0], [room]);
                     play.Call("tick", [0], [room]);
                 }
-                Assert.True(memory.AsSpan(0, (int)block.Size).SequenceEqual(mine), $"{block.Key}: the node's bytes differ from the PIR interpreter's after {at.Tick} ticks");
+                Assert.True(memory.AsSpan(0, (int)block.Size).SequenceEqual(mine), $"{block.Key}: node state bytes differ from PIR interpreter after {at.Tick} ticks");
             }
             Assert.True(seen.Distinct().Count() == seen.Count, "two instances drew the same first word");
 
@@ -103,7 +102,7 @@ public static unsafe partial class NodeLaws {
             replay.Start(Boot(new BootWorld(of, world.Plan.Hash, tape)));
             Assert.Equal(0u, replay.Finish(), "dice replay node exit code");
             var end = $"checkpoint {InstallRecord.Of(store.Path).Worlds.Single().Newer} after tick {at.Tick}";
-            Assert.True(replay.Log.Any(l => l.EndsWith(end, StringComparison.Ordinal)), $"the dice replay did not reach checkpoint {saved} after tick {at.Tick}");
+            Assert.True(replay.Log.Any(l => l.EndsWith(end, StringComparison.Ordinal)), $"dice replay did not reach checkpoint {saved} after tick {at.Tick}");
             Console.WriteLine($"random/replay: {world.Plan.Blocks.Count - 1} instances, {at.Tick} ticks, state {at.State}, replayed");
         }
     }

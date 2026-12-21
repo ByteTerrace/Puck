@@ -50,7 +50,7 @@ public static class ExampleLaws {
         }
         """;
 
-    /// <summary>A call of one value in a product: the formula folds the value to a number, and the call must still run (Gemini, 18:15).</summary>
+    /// <summary>Side-effecting call in a product whose constant value folds away; the call must still execute.</summary>
     const string Kept = """
         raw module Kept
         fn bump(c: ptr) -> fixed64x2 in 1..=1 {
@@ -69,7 +69,7 @@ public static class ExampleLaws {
         }
         """;
 
-    /// <summary>Where a widened exact result meets its type: each mend of the one rule, with values at the ends (spec/lang.md §4, "Exact width").</summary>
+    /// <summary>Boundary tests for exact-width results meeting their target type (spec/lang.md §4, "Exact width").</summary>
     const string Meets = """
         raw module Meets
         fn whole_less(a: TxN, s: T) -> T where T in i32, N in 1..=1 { let t: T = sum(abs(s)) - a else { return s } return t }
@@ -110,7 +110,7 @@ public static class ExampleLaws {
         }
         """;
 
-    /// <summary>What the pages say of `wrap` and `sat`, of long decimals stored as they stand, and of `raw` over lanes, with values at the ends.</summary>
+    /// <summary>Boundary tests for `wrap`, `sat`, full-precision decimal literals, and lane-wise `raw`/`from_raw`/`unit_raw`.</summary>
     const string Pages = """
         raw module Pages
         const tiny: fixed64 = 0.0000152587890625
@@ -140,21 +140,21 @@ public static class ExampleLaws {
     public static void Hold() {
         Assert.Equal("F.puck:5 (2 == 3) F.puck:5 (2 == 3)", string.Join(' ', Run([new Source("F.puck", "module F\nfn f(x: u32) -> u32 { return x }\nexample {\n  f(x = 1) == 1\n  f(x = 2) == 3\n}\n")], out _, [])), "failing example must be reported by both interpreter and native code");
         Assert.Equal("", string.Join(' ', Run([new Source("Once.puck", Once)], out _, [])), "effectful argument must be evaluated once");
-        Assert.Equal("", string.Join(' ', Run([new Source("Kept.puck", Kept)], out _, [])), "a call whose value folds to a number must still run");
-        Assert.Equal("", string.Join(' ', Run([new Source("Meets.puck", Meets)], out _, [])), "an exact result must meet its type in one way: single numbers, lanes, `if`, built-ins and functions");
-        Assert.Equal("", string.Join(' ', Run([new Source("Pages.puck", Pages)], out _, [])), "the pages and the code must say the same of `wrap`, `sat`, long decimals and `raw`");
+        Assert.Equal("", string.Join(' ', Run([new Source("Kept.puck", Kept)], out _, [])), "call whose value folds to a constant must still execute");
+        Assert.Equal("", string.Join(' ', Run([new Source("Meets.puck", Meets)], out _, [])), "exact-width results must match target type rules across scalars, lanes, `if`, built-ins, and calls");
+        Assert.Equal("", string.Join(' ', Run([new Source("Pages.puck", Pages)], out _, [])), "`wrap`, `sat`, full-precision decimals, and `raw` must match spec");
         string[] system = [.. Directory.GetFiles(Path.Combine(Paths.Root, "src", "stub"), "*.puck"), $"src/stub/{(OperatingSystem.IsWindows() ? "win" : "linux")}", "src/stub/test-root", "src/std"];
         var (count, spread) = (0, 0);
-        // Once as written, and once with something run before every part, as lowering may put it there: a proof must not hang on that.
+        // Run once as written and once with `Scattered` evaluation so proofs cannot rely on contiguous lowering.
         foreach (var scattered in new[] { false, true }) {
             var ran = new HashSet<string>();
             foreach (var sources in new[] { MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu"), MappedModules.Sources(system) }) {
                 var wrong = Run(sources, out var some, ran, scattered);
-                Assert.Equal("", string.Join(' ', wrong), scattered ? "with something run before each part, one or more examples failed" : "one or more example assertions failed");
+                Assert.Equal("", string.Join(' ', wrong), scattered ? "one or more example assertions failed with `Scattered` enabled" : "one or more example assertions failed");
                 if (scattered) spread += some; else count += some;
             }
         }
-        Console.WriteLine($"examples: {count} held, each in the interpreter and as machine code, and {spread} again with something run before each part");
+        Console.WriteLine($"examples: {count} passed (interpreter and native), {spread} passed with `Scattered` enabled");
     }
 
     // Returns failing example locations from both the interpreter and native execution.
@@ -167,11 +167,11 @@ public static class ExampleLaws {
             examples.AddRange(names.Select(n => (pir, n, m.Source.Path + ":" + m.Source.Position(m.Functions.First(f => f.Name == n).Syntax.Span.Start).Line)));
         }
         count = examples.Count;
-        // Each starts a process, so there are as many at once as the machine has cores. What they say stays in the order of the examples.
+        // Each example spawns a child process; run up to core count in parallel while preserving order.
         return [.. Partitioner.Create(examples, true).AsParallel().AsOrdered().SelectMany(e => Failures(e.Pir, e.Name, e.Path))];
     }
 
-    // What one example says: nothing, or what the interpreter has and then the machine.
+    // Runs one example in the interpreter and natively, returning any failure messages.
     static List<string> Failures(Module pir, string name, string path) {
         var wrong = new List<string>();
         var report = new byte[ExampleReport.Size];

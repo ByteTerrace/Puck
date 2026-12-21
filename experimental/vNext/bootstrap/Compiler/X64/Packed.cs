@@ -32,7 +32,7 @@ public sealed partial class Selector {
     readonly Dictionary<string, int> shuffled = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// Packed parameters and packed vectors made from scalars whose every use takes a lane or returns them. They stay in their
+    /// Packed parameters and packed vectors made from scalars whose uses only extract lanes or return the vector. They stay in their
     /// lanes and never enter a vector register: packing them would only be undone.
     /// </summary>
     readonly HashSet<string> loose = new(StringComparer.Ordinal);
@@ -196,7 +196,7 @@ public sealed partial class Selector {
     Preheader? preheader;
     readonly List<Preheader> preheaders = [];
 
-    /// <summary>The name of a vector constant in read-only data: its type and lanes, which no table name can spell.</summary>
+    /// <summary>The name of a vector constant in read-only data: its type and lanes, which cannot collide with any table name.</summary>
     public static string Pooled(Kind kind, IReadOnlyList<ulong> lanes) =>
         $"{kind.Name}x4({string.Join(", ", lanes.Select(l => "0x" + l.ToString(kind == Kind.U64 ? "x16" : "x8", System.Globalization.CultureInfo.InvariantCulture)))})";
 
@@ -503,7 +503,7 @@ public sealed partial class Emitter {
         Write(o.Defines[0], to);
     }
 
-    /// <summary>Emits an in-place packed operation. Swap commutative operands or use <c>xmm14</c> to protect an unread source.</summary>
+    /// <summary>Emits an in-place packed operation. Swaps commutative operands or uses <c>xmm14</c> to protect an unread source.</summary>
     Xmm InPlace(Operation o, Xmm to) {
         var u = o.Uses;
         // `palignr` puts the upper source operand first.

@@ -18,19 +18,20 @@ boot records, recordings and checkpoints store the identity alone.
 ## 2. `TickInput`
 
 Ticks start at 1 with one record each. The node expects zero counts for
-[port lists](#5-ports). Truncation gives `INP01`, trailing bytes `INP10`
+events and acknowledgements. Truncation gives `INP01`, trailing bytes `INP10`
 and duplicate or unsorted entries `INP03`.
 
 ```
 u64  tick
 u8   flags                   bit 0: a switch follows; every other bit zero (INP02)
 D    switch plan             only with bit 0: full hash of the proposed plan (spec/plan.md §2)
-u16  n, routes[n]            {u16 port, D world}: event ports only (INP06), sorted by port, unique
+u16  n, routes[n]            {u16 port, D world}: the world that a port is bound to from this tick on, or zero for none (INP06);
+                             sorted by port, unique
 u16  n, commands[n]          {u16 seat, u16 length, bytes}: sorted by seat, unique; length = seat layout size (INP04);
                              all-zero commands are omitted (INP05)
-u16  n, samples[n]           {u16 port, D sender world, u64 sender tick, u32 length, bytes}: sampled inbound ports
+u16  n, samples[n]           {u16 port, u64 sender tick, u32 length, bytes}: sampled inbound ports
                              (INP06), sorted by port, unique; length = port record size (INP07)
-u16  n, events[n]            {u16 port, D sender world, u64 seq, u32 length, bytes}: event inbound ports (INP06),
+u16  n, events[n]            {u16 port, u64 seq, u32 length, bytes}: event inbound ports (INP06),
                              sorted by port then seq; consecutive from floor + 1, at most capacity, length ≤ max (INP08)
 u16  n, acks[n]              {u16 port, u64 floor}: event outbound ports (INP06, INP09), sorted by port, unique
 ```
@@ -40,19 +41,19 @@ Seat and port indices start at zero in the proposed plan on a switch
 indices and kinds (`INP06`) and [payloads](layout.md#8-restore) (`INP14`)
 before copying.
 
-A **recording** captures seat commands from tick 1 without gaps (`INP11`, `INP21`):
+A **recording** captures all that reached a world from tick 1 without gaps (`INP11`), except switches (`INP21`):
 
 ```
 recording = tag("puck.recording.v2") ‖ identity[144] ‖ TickInput_1 ‖ TickInput_2 ‖ …
 ```
 
-`puck run --record` captures device commands from genesis through
+`puck run --record` captures device commands and what [ports](#5-ports) took from genesis through
 the last complete tick fitting in 16 MiB. On successful allocation the
 node stores the recording at exit and logs its length and content digest.
 [Playback](release.md#installed-worlds-and-replays) uses record `t` for
-tick `t` and stops after the last. With one authority at epoch 0, no ports,
-the same genesis plan and separately sealed switches, every chain and
-state hash repeats.
+tick `t` and stops after the last. It needs no other world, for the recording
+holds their samples. With one authority at epoch 0, the same genesis plan
+and separately sealed switches, every chain and state hash repeats.
 
 ## 3. The chain
 
@@ -101,19 +102,22 @@ Never fall back to genesis.
 
 ## 5. Ports
 
-The node refuses plans with ports or world exports (`NOD01`). The compiler
-composes sampled ports. The [format library](../bootstrap/Formats/Input.cs)
-also checks events.
+A port reads what another world [exports](lang.md#ports). The worlds share
+no memory: the reader's authority copies the exported record into its own
+sealed input, so a world's state depends on its input alone, wherever the
+other world runs. The node refuses plans with event ports (`NOD01`). The
+compiler composes sampled ports.
+The [format library](../bootstrap/Formats/Input.cs) also checks events.
 
-In [`_world`](layout.md#6-the-world-arena), let `align` be the sampled
-record alignment, `c` the event capacity, `m` the maximum payload and
-`e = round(16 + m, 8)` the entry stride. Padding and unused payload bytes are zero.
+In [`_world`](layout.md#6-the-world-arena), let `T` be the exported type of
+size `s` and alignment `a`, `c` the event capacity, `m` the maximum payload
+and `e = round(16 + m, 8)` the entry stride. Padding and unused payload bytes are zero.
 
 ```
-Sampled inbound (kind 1), size round(round(40, align) + record size, max(8, align))
-0                 D    sender       (world, [u8; 32], zero before first sample)
+Sampled inbound (kind 1)
+0                 D    sender       (the world that the port is bound to, zero for none)
 32                u64  sender_tick  (0 before first sample)
-round(40, align)  ...  record       (offset 40 unless the record is 16-aligned)
+round(40, a)      T?   record       (`none` before the first sample; the value begins a bytes after the tag)
 
 Event outbound (kind 3), size 48 + c × e
 0   u64  next seq (starts at 1; never wraps: at 2^64 - 1 emission is refused until re-routed)
@@ -128,21 +132,35 @@ Event inbound (kind 2), size 48 + c × e
 48  entries[c]        {u64 seq, u32 length, u32 0, bytes[m]}
 ```
 
-`TickInput.Check` needs the pre-route `EventState(peer, floor or acked, next_seq)`
-for checks against prior state. Of these steps the node runs only the seat operations.
+A tick applies its input in this order. The node runs steps 1 to 3.
+`TickInput.Check` takes the state of each port before the tick for the
+checks that depend on it.
 
 1. Clear seats and inbound event counts and entries. Keep the last sample.
-   Both [seats](layout.md#8-restore) and initial samples must admit all zeros.
-2. Apply routes. An unchanged peer preserves state. A new source resets the
-   floor. A new destination requires `acked = next_seq − 1` (`INP15`), then
-   resets `next_seq` to 1 and `acked` to 0.
-3. Copy commands, then samples with sender and tick. Each sample takes
-   the latest completed export at least one tick old.
+   [Seats](layout.md#8-restore) must admit all zeros.
+2. Apply routes. An unchanged world preserves state. Another one clears the
+   record and `sender_tick`, or resets the floor. A new destination requires
+   `acked = next_seq − 1` (`INP15`), then resets `next_seq` to 1 and `acked` to 0.
+3. Copy commands, then samples with their ticks.
 4. Fill inbound entries from index zero, advancing count and floor.
-   Events must come from the bound nonzero source (`INP16`) in sequence
-   from `floor + 1` (`INP08`).
+   Events must come in sequence from `floor + 1` (`INP08`).
 5. Each ack needs `acked < floor < next_seq` (`INP09`). Zero entries
    `acked + 1 … floor` and set `acked = floor`.
+
+Samples and events need a port that is bound to a world (`INP16`).
+
+**What a sample holds.** At one instant, every world of the node whose tick is
+due seals its input before any of them ticks. A sample is thus the record
+as the other world's last tick before that instant left it. The order in which
+the worlds of an instant run cannot change it. A world that has not ticked
+has exported nothing.
+
+A port `name from W.x` reads the first world of family `W` in the node, in the
+order of the [boot record](abi.md#entry-points), if its running plan exports `x` with
+the port's layout. Otherwise the port keeps what it holds. The input omits a route
+that `_world` holds already, and a sample of a tick that it holds already. On a
+[switch](plan.md#4-one-tick-in-order) it has them all, because the proposed plan has
+no state yet.
 
 Event order follows schedule order then call order. Full queues refuse
 emission. Retry pending events. Only committed ticks may be acknowledged.

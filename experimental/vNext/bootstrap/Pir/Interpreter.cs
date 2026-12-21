@@ -21,15 +21,15 @@ public sealed class Interpreter(Module module, byte[] memory) {
     public int MemoryBase { get; init; }
     /// <summary>Gets an optional callback invoked before checking each <see cref="Prove"/> instruction and its live lane array.</summary>
     public Action<Prove, BigInteger[]>? Tried { get; init; }
-    /// <summary>Told of each instruction that gives one value, and the value.</summary>
+    /// <summary>Gets an optional callback invoked with each single-result instruction and its computed value.</summary>
     public Action<Instr, BigInteger[]>? Valued { get; init; }
-    /// <summary>Told of every call and its arguments before it runs.</summary>
+    /// <summary>Gets an optional callback invoked before each direct call with the callee name and arguments.</summary>
     public Action<string, BigInteger[][]>? Calling { get; init; }
-    /// <summary>Told of every `if` that runs and whether its condition held.</summary>
+    /// <summary>Gets an optional callback invoked for each executed <c>if</c> with whether its condition held.</summary>
     public Action<If, bool>? Chose { get; init; }
-    /// <summary>Told of each whole-number division or remainder of one lane that runs, and its quotient.</summary>
+    /// <summary>Gets an optional callback invoked for each single-lane integer division or remainder with its quotient.</summary>
     public Action<Binary, BigInteger>? Divided { get; init; }
-    /// <summary>Told of every loop that ends and how many turns it took.</summary>
+    /// <summary>Gets an optional callback invoked when a loop finishes with its iteration count.</summary>
     public Action<Loop, long>? Turned { get; init; }
 
     /// <summary>Gets or sets the remaining instruction budget before throwing.</summary>
@@ -47,7 +47,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
     byte[] frames = [];
     int top;
 
-    /// <summary>The live `stack` buffers, to hand to another interpreter that reads them through the addresses this one gave out.</summary>
+    /// <summary>Gets or sets the live <c>stack</c> buffers for transferring to another interpreter that reads their addresses.</summary>
     public (byte[] Bytes, int Top) Stacked {
         get => ([.. frames.AsSpan(0, top)], top);
         set {
@@ -241,7 +241,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 var v = V(p.A);
                 Tried?.Invoke(p, v);
                 if (v.Any(x => x < p.Low || x > p.High || (p.NotZero && x == 0))) {
-                    throw new Refusal("PIR13", $"Runtime proof violation for {p.Result}: expected {p.Low}..={p.High}{(p.NotZero ? " (nonzero)" : "")}, found {string.Join(", ", v)}.");
+                    throw new Refusal("PIR13", $"Runtime proof violation for `{p.Result}`: expected `{p.Low}..={p.High}`{(p.NotZero ? " (nonzero)" : "")}, found `{string.Join(", ", v)}`");
                 }
                 Set(p.Result, v);
                 break;
@@ -501,7 +501,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
         return at;
     }
 
-    /// <summary>Reads a value of <paramref name="t"/> at <paramref name="address"/>, lane by lane, wherever it lies: memory, a `stack` buffer or a table.</summary>
+    /// <summary>Reads a value of <paramref name="t"/> at <paramref name="address"/>, lane by lane, from memory, a <c>stack</c> buffer, or a table.</summary>
     public BigInteger[] Peek(PType t, ulong address) => [.. Enumerable.Range(0, t.Lanes).Select(k => Read(t.Element, (int)address + k * Size(t.Element)))];
 
     BigInteger Read(PType t, int at) {

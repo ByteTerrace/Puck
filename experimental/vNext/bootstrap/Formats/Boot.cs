@@ -28,9 +28,9 @@ public sealed record Boot(BootReason Reason, uint RunOrdinal, ulong Sequence, Di
     public const int HeaderSize = 104;
     /// <summary>Gets whether device-driven worlds record seat inputs and store a recording on exit.</summary>
     public bool Record { get; init; }
-    /// <summary>Gets whether the first world checks for new plans from the composer.</summary>
+    /// <summary>Gets whether each world checks for new plans from the composer.</summary>
     public bool Follow { get; init; }
-    /// <summary>Gets how many unthrottled ticks the first world runs before exiting (<c>0</c> runs until quit).</summary>
+    /// <summary>Gets how many unthrottled ticks the fastest world runs before exiting (<c>0</c> runs until quit).</summary>
     public ulong Ticks { get; init; }
 
     public byte[] Encode() {

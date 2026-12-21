@@ -26,8 +26,8 @@ Paths starting with `spec/`, `src/`, `design/`, or `bootstrap/` are relative to 
 
 ## The loop
 
-1. **Settle the contract and ranges.** Decide what is exact, how ties break (RNE for fixed point), what fails (`T?` vs clamp), and what declared ranges keep formulas in `i128` or 192 bits.
-2. **Write the plain version, its `every`, and edge `example`s first.** Follow the math directly. Run `puckc check <path>` (silence means pass). Run `puckc format <path> --check` before finishing (`experimental/vNext/bootstrap/Compiler/Program.cs`).
+1. **Settle the contract and ranges.** Decide what is exact, how ties break (RNE for fixed point), what fails (`T?` vs clamp), and what declared ranges keep formulas in `i128` or 256 bits.
+2. **Write the plain version, its `every`, and edge `example`s first.** Follow the math directly. Run `puckc check <path>` (exit code 0 means it passed; it also says how many inputs each new `every` was tried on). Run `puckc format <path> --check` before finishing (`experimental/vNext/bootstrap/Compiler/Program.cs`).
 3. **Plant faults (required).** Break the body on purpose—drop a branch or face, flip a sign, shift rounding by half a step, or swap bounds. `puckc check` must refuse every plant with `X004` (`experimental/vNext/bootstrap/Compiler/Products/Trials.cs`). Restore the body. If a plant passes, strengthen `every` (add symmetry, inverse, or optimality laws) or add a targeted `example` (`experimental/vNext/design/primitives/README.md`).
 4. **Write the fast version second.** Keep the same signature and `every` sentence (or check equivalence against the plain oracle). Make one speed change at a time.
 5. **Read emitted machine code.** Run `puckc ask Module.function --code` (or `"Module.fn'u64"` for a generic specialization). Check byte size, instruction count, spills, Zen 2 latency, uops, and recorded branch/loop counts (`experimental/vNext/bootstrap/Compiler/Products/CodeListing.cs`).
@@ -123,7 +123,7 @@ Full table and active checker gaps (including what `raw`/`from_raw` *do* now sup
 | `R001` | Cannot prove value fits its type (or > 128 bits, or `abs(MIN)`) | Guard the condition, widen operands, or bind `let x: T = expr else { ... }` | Blind `sat(...)` or `wrap(...)` that hides real overflow or underflow |
 | `R015` | Value outside declared range `in a..b` or return bound | Fix the math, guard the write, or check caller contract | Widening the declared range or adding silent `clamp(...)` |
 | `R002` | Divisor may be zero | Require `in 1..` or bind divisor and handle `== 0` first | Silent `max(d, 1)` or `if d == 0 then 1 else d` |
-| `R016` | Fixed formula > 192 bits or decimal > 9 digits | Narrow ranges or round one intermediate with a typed `let` | Dropping precision everywhere or switching to `float32` |
+| `R016` | Fixed formula > 256 bits or decimal > 9 digits | Narrow ranges or round one intermediate with a typed `let` | Dropping precision everywhere or switching to `float32` |
 | `T001` | Type mismatch (or missing explicit cast / broadcast) | Convert explicitly (`i64(x)`, `fixed64x3(x)`) or match types | Wrapping in `wrap(T(...))` to silence a mismatch |
 | `T033` | Missing, wrong, or out-of-order arg/member name | Name args/members in declaration order (`a = x, b = y`) | Turning the fn into `positional fn` to skip names |
 | `T032` | Unhandled `T?`, or `else` on non-fallible expression | Unwrap with `let x = e else { ... }` or `if let`; drop dead `else` | Magic sentinel value or dropping `?` from a fallible API |

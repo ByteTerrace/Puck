@@ -3,10 +3,9 @@ using Puck.Compiler;
 namespace Puck.Laws;
 
 /// <summary>
-/// Edits one function at a time in a session that keeps each function's pieces, and requires every image to be byte for
-/// byte what a build from nothing makes (spec/plan.md §1, "Pieces of a function"). A kept inlining taken without asking
-/// how often each callee is called, an emitter's key without a table's values, and a lowering key without the module
-/// around the function must each fail it, and none may reach a flow compiling the same edits beside it.
+/// Checks incremental per-function caching across single-function edits (spec/plan.md §1, "Pieces of a function").
+/// Every resulting image must match a clean build byte for byte, and 3 injected cache-key faults must each fail
+/// without affecting a concurrent build.
 /// </summary>
 public static class PiecesLaws {
     const string Grows = """
@@ -39,7 +38,7 @@ public static class PiecesLaws {
 
         """;
 
-    /// <summary>Each edit, in the file it is made in, from the sources the step before left.</summary>
+    /// <summary>Sequential single-file edits applied on top of the previous step.</summary>
     static readonly (string What, string File, string Was, string Now)[] Steps = [
         ("one std function's body", "segments.puck", "return a.p * b.q > b.p * a.q", "return a.p * b.q >= b.p * a.q"),
         ("a second call of `mid`, in another function", "grows.puck", "export fn two(x: u64) -> u64 { return x }", "export fn two(x: u64) -> u64 { return wrap(mid(x = x, n = 3) + x) }"),
@@ -52,32 +51,32 @@ public static class PiecesLaws {
 
     public static void Kept() {
         var (why, kept) = Run(MappedModules.Sources("src/std"));
-        Assert.Equal(null, why, "the law as it is");
-        Assert.True(kept.KeptLowered > 0 && kept.KeptInlined > 0 && kept.KeptEmitted > 0, $"a kind of piece was never taken as kept: lowered {kept.KeptLowered}, inlined {kept.KeptInlined}, emitted {kept.KeptEmitted}");
+        Assert.Equal(null, why, "baseline run");
+        Assert.True(kept.KeptLowered > 0 && kept.KeptInlined > 0 && kept.KeptEmitted > 0, $"expected cache hits for all stages (lowered {kept.KeptLowered}, inlined {kept.KeptInlined}, emitted {kept.KeptEmitted})");
         (string Plant, Action<bool> Set)[] plants = [
             ("the inliner takes a kept body without asking how often each callee is called", on => Pieces.Unsited = on),
             ("the emitter's key forgets a table's values", on => Pieces.Tableless = on),
             ("lowering's key holds a function's tokens and nothing of its module", on => Pieces.Alone = on),
         ];
-        // A planted run needs only the modules the edits reach. Sessions over all of std side by side pass the heap that every law shares.
+        // Limit fault-injection runs to affected modules so concurrent sessions stay within the shared test heap limit.
         var reached = Reached(MappedModules.Sources("src/std"), "Segments", "Sweeps", "Primes", "Sha256");
         foreach (var (plant, set) in plants) {
-            // A flow started before the plant compiles the same edits beside it and must not see it.
+            // A concurrent build started before fault injection must not observe the fault.
             using var go = new ManualResetEventSlim();
             var beside = Task.Run(() => { go.Wait(); return Run(reached).Why; });
             set(true);
             try {
                 go.Set();
                 var (planted, _) = Run(reached);
-                Assert.True(planted is not null, $"{plant}: the law passes");
-                Assert.Equal(null, beside.Result, $"{plant}: a flow beside the plant");
+                Assert.True(planted is not null, $"{plant}: test passed unexpectedly");
+                Assert.Equal(null, beside.Result, $"{plant}: concurrent build observed injected fault");
                 Console.WriteLine($"  {plant}: {planted}");
             } finally {
                 go.Set();
                 set(false);
             }
         }
-        Console.WriteLine($"build/one-function: {Steps.Length} edits in one session make the images a build from nothing makes, taking kept {kept.KeptLowered} lowered, {kept.KeptInlined} inlined and {kept.KeptEmitted} emitted functions and making {kept.Lowered}, {kept.Inlined} and {kept.Emitted} afresh; {plants.Length} plants each fail it");
+        Console.WriteLine($"build/one-function: {Steps.Length} incremental edits matched clean builds (reused {kept.KeptLowered} lowered, {kept.KeptInlined} inlined, {kept.KeptEmitted} emitted; rebuilt {kept.Lowered}, {kept.Inlined}, {kept.Emitted}); {plants.Length} injected faults caught");
     }
 
     /// <summary>The named modules of <paramref name="all"/> and every module they import.</summary>
@@ -98,7 +97,7 @@ public static class PiecesLaws {
         if (Built(session, sources, "as it is") is var (_, first) && first is not null) return (first, session.FunctionPieces);
         foreach (var (what, file, was, now) in Steps) {
             var found = sources.Count(s => Path.GetFileName(s.Path) == file && s.Text.Contains(was, StringComparison.Ordinal));
-            Assert.Equal(1, found, $"{what}: sources that hold `{was}`");
+            Assert.Equal(1, found, $"{what}: expected exactly 1 source containing `{was}`");
             sources = [.. sources.Select(s => Path.GetFileName(s.Path) == file ? new Source(s.Path, s.Text.Replace(was, now, StringComparison.Ordinal)) : s)];
             var (again, why) = Built(session, sources, what);
             var (fresh, whyFresh) = Built(new Session(), sources, what);

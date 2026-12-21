@@ -8,32 +8,34 @@ namespace Puck.Compiler;
 public static class Program {
     const string Usage = """
         puckc run <path>... [--out <dir>] [--fresh] [--ticks n] [--dice d] [--frames]
-                                                  Play one world and watch edits. With --ticks n, advance n more
-                                                  ticks headlessly (n > 0), save and print state. Resume from <dir>/run/<world>.
+                                                  Play the worlds of these paths side by side and watch edits. With
+                                                  --ticks n, advance n more ticks of the fastest world headlessly (n > 0),
+                                                  save and print state. Resume from <dir>/run/<world>[+<world>...].
                                                   --fresh replaces that save. Use --fresh --dice d to repeat a seed
                                                   (1 to 32 hex digits). --frames includes healthy 300-frame reports.
         puckc check <path>... [--fix] [--json]    Check sources and run examples and `every` tests. --fix applies
                                                   edits marked as fixes in place, even if errors remain.
                                                   --json prints diagnostics as JSON Lines and omits file update notices.
-        puckc explain [<code>]                    Explain a diagnostic such as R001: a refused program, what puckc says of it
-                                                  and its accepted twin. Without a code, list every code in a line.
+        puckc explain [<code>]                    Explain a diagnostic such as R001: a rejected program, its diagnostic output,
+                                                  and a fixed example. Without a code, list every code.
         puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting
                                                   and exits with 1 if any need changes. It writes nothing.
         puckc ask <name> [<path>... [--and <path>...]...]
                                                   Look up a name such as Bytes.copy or copy, its docs, calls and uses.
         puckc ask <Module.function> --code [--upper]
-                                                  Print a standard function's machine code as the price board compiles it, each instruction
-                                                  with its Steam Deck latency and uops under its source line, and how often the worlds'
-                                                  records say it runs. --upper compiles it for the upper end and prices it on Zen 4.
-        puckc prices [--keep]                     Print the estimated usual and longest Steam Deck times of standard functions
-                                                  and world ticks, and compare them with spec/prices.txt. --keep replaces it.
+                                                  Print a standard function's machine code as compiled for the baseline target
+                                                  (Zen 2), each instruction with its Steam Deck latency and uops under its source
+                                                  line, and recorded world call rates. --upper compiles for the upper target
+                                                  (Zen 4) and estimates timing on Zen 4.
+        puckc prices [--keep]                     Print estimated usual and longest Steam Deck times for standard functions
+                                                  and world ticks, and compare with spec/prices.txt. --keep updates spec/prices.txt.
         puckc prices --weave [--upper] [<Module>...]
-                                                  Price each `usual` block woven and with every call kept a call, for the low end
-                                                  on Zen 2 or with --upper the upper end on Zen 4, and print the gap: what weaving
-                                                  its functions together gives.
-        puckc times [--keep] [--runs n]           Time each compiler stage on std, the node and each world, cold and warm, as medians
-                                                  of n builds (7), and flag a stage slower than spec/times.txt beyond its noise.
-                                                  --keep replaces it.
+                                                  Estimate each `usual` block with inlining and with every call kept separate,
+                                                  for the baseline target (Zen 2) or with --upper the upper target (Zen 4),
+                                                  and print the difference.
+        puckc times [--keep] [--runs n]           Time each compiler stage on std, the node, and each world, cold and warm,
+                                                  as the minimum of n builds (default 7), and flag any stage slower than
+                                                  spec/times.txt beyond noise. --keep updates spec/times.txt.
         puckc rename <name> <new> [<path>... [--and <path>...]...]
                                                   Rename a declaration, parameter (Bytes.copy.count) or local
                                                   (File.puck:12:7) in place. A module rename can rename its file.
@@ -120,7 +122,7 @@ public static class Program {
             paths = [.. programs[0]];
         }
         if (args is ["prices", ..] && upper && !weave) {
-            Console.Error.WriteLine("puckc: the board is the low end's; --upper goes with --weave or ask --code");
+            Console.Error.WriteLine("puckc: --upper requires --weave or ask --code (puckc prices targets Zen 2).");
             return 2;
         }
         if (args is ["prices", ..] && weave) {
@@ -137,15 +139,15 @@ public static class Program {
             return 2;
         }
         if (subsystem != "" && (platform != "windows" || subsystem is not ("gui" or "console"))) {
-            Console.Error.WriteLine(platform != "windows" ? $"puckc: --subsystem applies only to --platform windows (not {platform})" : $"puckc: --subsystem must be 'gui' or 'console', not '{subsystem}'");
+            Console.Error.WriteLine(platform != "windows" ? $"puckc: --subsystem applies only to `--platform windows` (not `{platform}`)" : $"puckc: --subsystem must be `gui` or `console`, not `{subsystem}`");
             return 2;
         }
         if (identity.Count > 0 && (platform != "windows" || !(identity.ContainsKey("--product") && identity.ContainsKey("--company") && identity.ContainsKey("--version")))) {
-            Console.Error.WriteLine(platform != "windows" ? $"puckc: {identity.Keys.First()} applies only to --platform windows (not {platform})" : "puckc: --product, --company, and --version must be specified together");
+            Console.Error.WriteLine(platform != "windows" ? $"puckc: {identity.Keys.First()} applies only to `--platform windows` (not `{platform}`)" : "puckc: --product, --company, and --version must be specified together");
             return 2;
         }
         if (programs.SelectMany(p => p).FirstOrDefault(p => !File.Exists(p) && !Directory.Exists(p)) is { } missing) {
-            Console.Error.WriteLine($"puckc: path not found: '{missing}'");
+            Console.Error.WriteLine($"puckc: path not found: `{missing}`");
             return 2;
         }
         if (args[0] != "format") Ahead.Start();
@@ -267,13 +269,19 @@ public static class Program {
         var session = new Session(shelf);
         var result = session.Check(sources);
         // Run examples and property tests once the sources type-check.
-        Diagnostic[] Wrong() => [.. result.All.Count > 0 ? result.All : new Trials().Try(result), .. result.Remarks];
+        var trials = new Trials();
+        Diagnostic[] Wrong() => [.. result.All.Count > 0 ? result.All : trials.Try(result), .. result.Remarks];
+        int Told(Diagnostic[] wrong) {
+            var exit = Report(wrong, json);
+            if (!json && trials.Said() is { } said) Console.WriteLine(said);
+            return exit;
+        }
         if (!fix) {
             var wrong = Wrong();
             if (wrong.Length == 0) {
                 shelf.Keep("clean", all, () => []);
             }
-            return Report(wrong, json);
+            return Told(wrong);
         }
         // Re-check until fixed point or round limit because one fix can expose another.
         for (var round = 0; round < 20 && result.Said.Count > 0; round++) {
@@ -290,10 +298,10 @@ public static class Program {
             sources = next;
             result = session.Check(sources);
         }
-        return Report(Wrong(), json);
+        return Told(Wrong());
     }
 
-    /// <summary>Prints diagnostics for humans, or one JSON object per line with <c>--json</c>. Returns 1 if any diagnostic is an error.</summary>
+    /// <summary>Prints diagnostics as text or JSON Lines (<paramref name="json"/>), returning 1 if any diagnostic is an error and 0 otherwise.</summary>
     static int Report(IReadOnlyList<Diagnostic> diagnostics, bool json) {
         foreach (var d in diagnostics) {
             if (!json) {

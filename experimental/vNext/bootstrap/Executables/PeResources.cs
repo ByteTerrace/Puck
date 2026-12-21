@@ -20,9 +20,9 @@ static class PeResources {
     public static void Check(ProgramIdentity id) {
         foreach (var (what, text) in new[] { ("product", id.Product), ("company", id.Company), ("description", id.Description), ("file name", id.FileName), ("version text", id.VersionText ?? id.Version) }) {
             Require.That(text.Length is > 0 and <= 128 && text.Trim() == text && !text.Any(c => char.IsControl(c) || char.IsSurrogate(c)), "EXE50",
-                $"Program {what} '{text}' must be 1..=128 characters with no control characters, surrogates, or leading or trailing whitespace.");
+                $"Program {what} `{text}` must be 1..=128 characters with no control characters, surrogates, or leading or trailing whitespace");
         }
-        Require.That(Numbers(id.Version) is not null, "EXE50", $"Program version '{id.Version}' must have four dot-separated integers in `0..=65535` without leading zeros (for example `1.2.3.0`).");
+        Require.That(Numbers(id.Version) is not null, "EXE50", $"Program version `{id.Version}` must have four dot-separated integers in `0..=65535` without leading zeros (for example `1.2.3.0`)");
     }
 
     /// <summary>Builds the <c>.rsrc</c> section placed at <paramref name="rva"/>. Total size does not depend on <paramref name="rva"/>.</summary>

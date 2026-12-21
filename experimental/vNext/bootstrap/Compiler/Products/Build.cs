@@ -8,7 +8,7 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>Records per-stage elapsed times for a compile in first-run order.</summary>
-/// <remarks>A stage's time is its own: a stage run inside another is taken out of the outer one, so the stages add up to the time spent in them.</remarks>
+/// <remarks>Subtracting nested stage durations yields exclusive time per stage, so stage totals sum to overall measured work.</remarks>
 public sealed class Stages(CancellationToken stop = default) {
     readonly OrderedDictionary<string, TimeSpan> times = new(StringComparer.Ordinal);
     readonly ThreadLocal<Stack<TimeSpan>> inner = new(() => new());
@@ -44,14 +44,14 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Diges
     uint Tick, uint Migrate, Seq<PassProduct> Passes, Seq<string> Imports) {
     /// <summary>Assembled machine code used by the composer to estimate tick duration and stack usage.</summary>
     public X64.MachineCode? Machine { get => field ??= LateMachine?.Invoke(); init; }
-    // Products loaded from the shelf populate these lazily on demand.
+    // Products loaded from the build cache populate these lazily on demand.
     internal Func<X64.MachineCode>? LateMachine { get; init; }
     internal Func<Module>? LatePir { get; init; }
     internal Func<Pkm>? LateCode { get; init; }
     internal Func<ModuleSymbol>? LateSymbol { get; init; }
     /// <summary>Combined hash of the root function bodies used to build <see cref="Machine"/>.</summary>
     internal Digest MachineKey { get; init; }
-    /// <summary>What each function's code takes from others, by question and answer (<see cref="Compiler.Relied"/>).</summary>
+    /// <summary>Cross-function dependency queries and digests recorded per function (<see cref="Compiler.Relied"/>).</summary>
     public IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>> Relied { get; init; } = new Dictionary<string, IReadOnlyList<(string, Digest)>>();
     /// <summary>Entry functions emitted in image export order.</summary>
     internal IReadOnlyList<string> Roots { get; init; } = [];
@@ -161,9 +161,9 @@ public static class Builder {
         var bodies = stages.Run("hash", () => Bodies.Of(pir, e => BodyOf(e, below)));
         var travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below));
         if (!travels && symbol.Functions.FirstOrDefault(f => f.Of is { Syntax.Exported: true }) is { } copied) {
-            var why = implemented is not null ? "this module implements an interface, so its code stays inside it"
-                : $"this module calls `{pir.Externals.First(e => !Travels(e, below)).Library}`, whose code stays in its own image";
-            throw new Refusal("T040", $"Cannot export generic function `{copied.Of!.Name}` because {why}; export it from a module whose code can be inlined into callers");
+            var why = implemented is not null ? "this module implements an interface"
+                : $"this module calls non-inlinable `{pir.Externals.First(e => !Travels(e, below)).Library}`";
+            throw new Refusal("T040", $"Cannot export generic function `{copied.Of!.Name}` because {why}; export it from a module whose bodies can be inlined");
         }
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
@@ -231,12 +231,12 @@ public static class Builder {
         var folded = stages.Run("optimize", () => WorkedOut.In(linked));
         var cpu = stages.Run("optimize", () => Inliner.Run(folded, roots, pieces: pieces));
         Inliner.Refuse(cpu);
-        // A recording build notes each call of the recorded functions, which the inliner kept as calls, after every check and pass has run.
+        // Instrument recorded functions after optimization and inlining; the inliner keeps their calls out-of-line.
         if (CallRecords.Recorded is { } recording) cpu = recording.Insert(cpu);
         return stages.Run("link", () => Linker.Compile(cpu, roots, false, stages: stages, pieces: pieces));
     }
 
-    /// <summary>Reattaches lazy machine-code loading or recompilation to a product loaded from the shelf.</summary>
+    /// <summary>Reattaches lazy machine-code loading or recompilation to a product loaded from the build cache.</summary>
     internal static ModuleProduct Coded(ModuleProduct p, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages, Shelf shelf, Pieces? pieces = null) =>
         p with { LateMachine = () => shelf.Take("machine", p.MachineKey) is { } kept ? Records.Machine(kept) : Coded(Hollowed(p.Pir!), p.Roots, below, stages, pieces) };
 
@@ -280,7 +280,7 @@ public static class Builder {
     public static ExecutableImage Executable(ModuleProduct program, IReadOnlyDictionary<string, ModuleProduct> all, ExecutablePlatform platform) {
         var reached = ModuleProduct.Reach([program.Name], name => name == program.Name ? program : all[name]);
         foreach (var m in reached) {
-            Require.That(program.Allows(m), "W013", $"Program `{program.Name}` does not allow raw module `{m.Name}`. Review its raw operations or use a module that requires no raw access");
+            Require.That(program.Allows(m), "W013", $"Program `{program.Name}` does not allow raw module `{m.Name}`; add `{m.Name}` to `takes` or remove the dependency");
         }
         var modules = reached.Select(m => m.Pir!).ToList();
         var windows = platform == ExecutablePlatform.Windows;

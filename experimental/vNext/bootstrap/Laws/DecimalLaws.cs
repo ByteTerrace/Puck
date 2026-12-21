@@ -4,12 +4,12 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 /// <summary>
-/// Checks whether changing an unrelated parameter changes the inferred type of a decimal literal.
+/// Checks that changing an unrelated parameter does not alter inferred types of decimal literals.
 /// </summary>
 /// <remarks>
-/// For each function body in <c>src/std</c>, add an unused parameter alongside test literals or switch a
-/// <c>fixed64</c> or <c>float32</c> parameter to the other type. Skip changes with a diagnostic in the function.
-/// Compare paired literals outside statements that <see cref="Apart"/> links to the parameter by name.
+/// For each function body in <c>src/std</c>, adds an unused parameter alongside test literals or switches a
+/// <c>fixed64</c> or <c>float32</c> parameter to the other type. Skips perturbations producing a diagnostic in the function.
+/// Compares paired literals outside statements that <see cref="Apart"/> links to the parameter by name.
 /// </remarks>
 public static class DecimalLaws {
     /// <summary>Injected statements containing decimal literals whose types are fixed by annotation or suffix.</summary>

@@ -2,8 +2,8 @@ using Puck.Compiler.X64;
 
 namespace Puck.Laws;
 
-// x86/model: the price model reads instructions as the processor does. Each case is an instruction or a short sequence
-// written out in bytes (Intel SDM vol. 2), and what each core (Zen2.Core.Of, Zen4.Core.Of) and Known make of it.
+// Checks instruction timing and operand decoding (`Zen2.Core.Of`, `Zen4.Core.Of`, and `Known`) against
+// encoded x86-64 sequences from Intel SDM vol. 2 and Agner Fog's microarchitecture tables.
 public static class ModelLaws {
     static Instruction Read(params byte[] code) => Instruction.Read(code, 0);
 
@@ -91,8 +91,8 @@ public static class ModelLaws {
         Console.WriteLine("x86/model: VEX sources, zero idioms and sha256rnds2's xmm0 on each core, what each core fuses with a jump, pdep and pext, adcx, adox and mulx, movsxd's 4-byte load and 32-bit writes and compares read right");
     }
 
-    // x86/products: a whole product (mulx, mul) beside other work, as the Steam Machine runs it (design/zen4/zen4.txt). Each group runs
-    // 16 and 48 times over, nothing waiting from one group to the next; the cycles a group are the difference over 32.
+    // Measures sustained throughput of whole multiplies (`mulx`, `mul`) beside independent instructions on Zen 4
+    // against Steam Machine measurements (`design/zen4/zen4.txt`), running 16 and 48 iterations to cancel startup cost.
     public static void Products() {
         byte[] mulx = [0xC4, 0x42, 0xB3, 0xF6, 0xD0], mul = [0x49, 0xF7, 0xE0], movRaxR8 = [0x4C, 0x89, 0xC0], movR9R8 = [0x4D, 0x89, 0xC1],
             imul = [0x4D, 0x0F, 0xAF, 0xC8], addRcx = [0x4C, 0x01, 0xC1], addR11 = [0x4D, 0x01, 0xC3], addRsi = [0x4C, 0x01, 0xC6],
@@ -117,23 +117,20 @@ public static class ModelLaws {
             ("mulx + 2 cmovbe", [mulx, cmovRcx, cmovR11], 2.01), ("mulx + 2 shl", [mulx, shlRcx, shlR11], 1.72),
         ];
         var wrong = new List<string>();
-        // Seen, not judged: beside a single add the machine takes 1.72 and the model 1.38. Which queue the add joins decides it, and the
-        // model's least-loaded choice does not follow the core's (design/zen4, Open).
+        // Informational only: single `add` queue placement causes model/hardware gap (`design/zen4`, Open).
         var seen = new List<string> { $"mulx + 1 add {Group(Zen4.Core, mulx, addRcx):0.00} (1.72, not judged)" };
         foreach (var (what, group, machine) in cases) {
             var model = Group(Zen4.Core, group);
             seen.Add($"{what} {model:0.00} ({machine:0.00})");
-            if (Math.Abs(model - machine) > 0.3) wrong.Add($"Zen 4 prices {what} at {model:0.00} cycles a group; the Steam Machine takes {machine:0.00}");
+            if (Math.Abs(model - machine) > 0.3) wrong.Add($"Zen 4 estimates {what} at {model:0.00} cycles/group vs. {machine:0.00} measured on Steam Machine");
         }
-        Assert.True(wrong.Count == 0, $"{wrong.Count} products mispriced:\n{string.Join("\n", wrong)}\nall: {string.Join(", ", seen)}");
-        Console.WriteLine($"x86/products: Zen 4 prices a whole product beside adds, cmovs and shifts within 0.3 cycles of the Steam Machine: {string.Join(", ", seen)}");
+        Assert.True(wrong.Count == 0, $"{wrong.Count} products misestimated:\n{string.Join("\n", wrong)}\nall: {string.Join(", ", seen)}");
+        Console.WriteLine($"x86/products: Zen 4 estimates matched Steam Machine within 0.3 cycles: {string.Join(", ", seen)}");
     }
 
-    // x86/reloads: a value stored, n other stores, then read back, in a chain through rax, as the Steam Machine runs it (design/zen4/zen4.txt;
-    // cycles a copy, the reading op's own latency in them). On Zen 4 a mov reload takes the store's data for nothing at every distance the
-    // chain can show, 12 stores back, and a load folded into and, adc or mul takes 6 cycles after it at every distance (one more at none).
-    // On Zen 2 the Deck reloads both for nothing up to 6 other stores back and pays 6.6 to 7 cycles from 7 on: free is no slower than the
-    // same chain reading a register.
+    // Measures store-to-load forwarding latency after `n` intervening stores (`design/zen4/zen4.txt`).
+    // Zen 4 forwards `mov` for free up to 12 stores back and charges ~6 cycles for folded loads (`and`, `adc`, `mul`).
+    // Zen 2 (Steam Deck) forwards both for free up to 6 stores back and charges 6.6-7 cycles from 7 onward.
     public static void Reloads() {
         static byte[] Other(int k) => [0x49, 0x89, 0x48, (byte)(8 * (k + 1))];
         // Each form reads [r8] or, to say what free is, a register: r9, or rax for mulx, which reads rdx and its source alone (high half to rax,
@@ -166,24 +163,23 @@ public static class ModelLaws {
             for (var f = 0; f < forms.Length; f++) {
                 var model = Copy(Zen4.Core, n, forms[f].Memory);
                 seen.Add($"{forms[f].Form} {n} back {model:0.00} ({machine[f]:0.00})");
-                // Seen, not judged: mulx's high half takes 4 cycles in the model and the chain 9 in all, 6 for the load and 3, or 5 and 4: no
-                // probe yet separates them.
+                // Informational only: probes do not yet split `mulx` 9-cycle chain between load (6 or 5) and high-half latency (3 or 4).
                 if (forms[f].Form != "mulx" && Math.Abs(model - machine[f]) > (n == 0 ? 1.1 : 0.35)) {
-                    wrong.Add($"Zen 4 prices a {forms[f].Form} reload {n} stores back at {model:0.00} cycles a copy; the Steam Machine takes {machine[f]:0.00}");
+                    wrong.Add($"Zen 4 estimates {forms[f].Form} reload {n} stores back at {model:0.00} cycles vs. {machine[f]:0.00} measured on Steam Machine");
                 }
             }
         }
         foreach (var (form, memory, register) in forms) {
             foreach (var n in new[] { 0, 2, 4, 6 }) {
                 if (Copy(Zen2.Core, n, memory) is var model && Copy(Zen2.Core, n, register) is var free && model > free + 0.01) {
-                    wrong.Add($"Zen 2 prices a {form} reload {n} stores back at {model:0.00} cycles a copy, against {free:0.00} reading a register");
+                    wrong.Add($"Zen 2 estimates {form} reload {n} stores back at {model:0.00} cycles vs. {free:0.00} for a register read");
                 }
             }
         }
         if (Copy(Zen2.Core, 8, forms[3].Memory) is var paid && paid < 6.6 + 3) {
-            wrong.Add($"Zen 2 prices mul [m] 8 stores back at {paid:0.00} cycles a copy; the Deck pays 6.6 or more for the load, and the product takes 3");
+            wrong.Add($"Zen 2 estimates `mul [m]` 8 stores back at {paid:0.00} cycles; expected >= 9.6 (6.6+ load + 3 multiply)");
         }
-        Assert.True(wrong.Count == 0, $"{wrong.Count} reloads mispriced:\n{string.Join("\n", wrong)}\nall on Zen 4: {string.Join(", ", seen)}");
-        Console.WriteLine($"x86/reloads: Zen 4 prices mov, and, adc and mul reloads near the Steam Machine (model, machine): {string.Join(", ", seen)}; Zen 2 reloads both for nothing 6 stores back and pays beyond");
+        Assert.True(wrong.Count == 0, $"{wrong.Count} reloads misestimated:\n{string.Join("\n", wrong)}\nall on Zen 4: {string.Join(", ", seen)}");
+        Console.WriteLine($"x86/reloads: Zen 4 reload estimates matched Steam Machine (model, measured): {string.Join(", ", seen)}; Zen 2 free through 6 stores");
     }
 }

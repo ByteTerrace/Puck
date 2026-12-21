@@ -1,17 +1,18 @@
-/// Implements the channel HTTP/1.1 client (`spec/channel.md`): single-request plain TCP GETs. Objects are accepted into
-/// the store only after their bytes hash to the requested SHA-256 content digest.
+/// Implements the channel HTTP/1.1 client (`spec/channel.md`): single-request plain TCP GETs. Accepts objects into the
+/// store only after their bytes hash to the requested SHA-256 content digest.
 raw module Http
 import Os
 import Bytes
 import Cas
 import Texts
 
-/// Request outcome. Values `>= 100` match the HTTP status code returned by the server.
+/// Request outcome. Values `>= 100` match the HTTP status code returned by the server, or `other` (999) for an unlisted
+/// code.
 export enum Code: u32 {
   got = 0
   /// Truncated or malformed HTTP response (CHN01, CHN02, CHN03, CHN04, and CHN07).
   ended = 1 no_status = 2 no_header = 3 no_length = 4 long_head = 7
-  /// Request was not sent (invalid address or connection failure).
+  /// Request could not be formatted, addressed, connected, or sent.
   unsent = 8
   /// Response bytes failed SHA-256 verification and were discarded.
   wrong = 9
@@ -34,7 +35,6 @@ const silence: u64 = 10000000000
 // Buffered TCP connection state; filled/at index buffer, patience tracks remaining timeout budget.
 struct Connection { socket: u64 filled: u64 at: u64 patience: Os.Patience buffer: [u8; 16384] }
 
-// Appends the HTTP/1.1 version suffix and Host header line.
 fn host(w: &Texts.Writer, server: [u8]) {
   Texts.put(w = &w, text = " HTTP/1.1\r\nHost: ")
   Texts.put(w = &w, text = server)
@@ -88,7 +88,7 @@ fn whole(data: [u8]) -> [u8]? {
 
 fn lower(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c }
 
-// Case-insensitive ASCII comparison for HTTP header names.
+// Case-insensitive ASCII comparison for HTTP header names; name must be lowercase ASCII.
 fn named(text: [u8], name: [u8]) -> bool {
   if length(text) != length(name) { return false }
   for i in 0..length(text) bound 64 {
@@ -114,7 +114,6 @@ fn trimmed(text: [u8]) -> [u8] {
   return rest
 }
 
-// Parses a complete HTTP response header block into to.
 fn parse(data: [u8], to: &Response) -> Code {
   let r = stack(Texts.Cursor)
   r.rest = data
@@ -130,7 +129,6 @@ fn parse(data: [u8], to: &Response) -> Code {
   }
   to.status = u32(a - '0') * 100 + u32(b - '0') * 10 + u32(d - '0')
   let reason = Texts.until(r = &r, stop = '\n') else { return .no_status }
-  // Header lines terminated by the empty line.
   while length(r.rest) > 2 bound 8192 {
     let field = stack(Texts.Cursor)
     field.rest = Texts.until(r = &r, stop = '\r') else { return .no_header }
@@ -184,7 +182,6 @@ fn next(c: &Connection, most: u64) -> [u8]? {
   return part
 }
 
-// Streams count body bytes (up to most) into store writer w.
 fn store_body(c: &Connection, count: u64, most: u64, w: &Cas.Writer) -> Code {
   if count > most { return .large }
   var left = count
@@ -196,7 +193,6 @@ fn store_body(c: &Connection, count: u64, most: u64, w: &Cas.Writer) -> Code {
   return .got
 }
 
-// Reads the response body into to.
 fn read_body(c: &Connection, to: &[u8]) -> Code {
   var rest = &to
   while length(rest) > 0 bound 4294967295 {
@@ -215,7 +211,7 @@ export const object_most: u64 = 0xFFFFFFFF
 export const text_most: u64 = 1048576
 
 /// Downloads object `name` from `server` into `root`, verifying its SHA-256 content digest before storing. Rejects
-/// responses larger than `most` bytes before writing to disk.
+/// responses larger than `most` bytes before writing body bytes to disk.
 export fn object(server: [u8], root: ptr, name: [u8; 32], most: u64) -> Code {
   if most > object_most { return .large }
   let w = stack(Cas.Writer)
@@ -239,7 +235,7 @@ fn download(server: [u8], name: [u8; 32], most: u64, w: &Cas.Writer) -> Code {
 }
 
 /// Fetches the `channel` head from `server` into `room`, setting `head.rest` to the received slice. Sends If-None-Match
-/// when `known` is non-empty and returns `Code.unchanged` on HTTP 304.
+/// with lowercase hex `known` when `known` is non-empty, and returns `Code.unchanged` on HTTP 304.
 export fn head_of(server: [u8], channel: [u8], known: [u8], room: &[u8], head: &Texts.Cursor) -> Code {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 4096])
@@ -271,7 +267,7 @@ export fn head_of(server: [u8], channel: [u8], known: [u8], room: &[u8], head: &
 }
 
 /// Opens verified object `name` from `root`, fetching it from `server` first if it is absent or corrupt and `server` is
-/// non-empty. Call `Cas.drop` on `to.rest` when done.
+/// non-empty. Returns `Code.large` if the object exceeds `most` bytes. Call `Cas.drop` on `to.rest` when done.
 export fn open(server: [u8], root: ptr, name: [u8; 32], most: u64, to: &Texts.Cursor) -> Code {
   let held = opened(root = root, name = name, to = &to)
   if held == .got {

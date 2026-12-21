@@ -4,9 +4,8 @@ using Puck.Compiler;
 namespace Puck.Laws;
 
 /// <summary>
-/// Checks that a range the checker proves holds over the values that reach it, where a comparison of lanes mixes types: a `fixed64` vector
-/// beside an integer of another width under `all` or `any`. Each function promises a random result range; those accepted run natively on
-/// cases at the ends and in between, and what they return must lie in it.
+/// Checks inferred ranges for mixed-type vector comparisons (`fixed64` vector vs. integer of another width
+/// under `all` or `any`). Runs accepted functions natively on boundary and interior inputs to verify results stay in range.
 /// </summary>
 static class ReachedLaws {
     const int Functions = 40, Runs = 16;
@@ -24,7 +23,7 @@ static class ReachedLaws {
                 var r = rng.Next(-100, 50) is var rl ? (rl, rl + rng.Next(0, 150)) : default;
                 var (ask, cmp) = (rng.Next(2) == 0 ? "all" : "any", new[] { "<=", "<", ">=", ">" }[rng.Next(4)]);
                 var (left, right) = rng.Next(2) == 0 ? ("v", "n") : ("n", "v");
-                // Native code takes single numbers, so the lanes come one by one and stand together inside.
+                // Native harness passes scalars, so construct the vector inside the function.
                 var each = string.Join(", ", Enumerable.Range(0, lanes).Select(k => $"v{k}: fixed64 in {v.Item1}..={v.Item2}"));
                 var together = string.Join(", ", Enumerable.Range(0, lanes).Select(k => $"v{k}"));
                 made.Add(($"export fn f{i}({each}, n: {whole} in {n.Item1}..={n.Item2}) -> fixed64 in {r.Item1}..={r.Item2} {{ let v = ({together}) if {ask}({left} {cmp} {right}) {{ return v.{"xyzw"[rng.Next(lanes)]} }} return {r.Item1} }}",
@@ -36,7 +35,7 @@ static class ReachedLaws {
             while (!(c = new Session().Compile([new Source("reached.puck", $"module R\n{string.Join('\n', all.Select((f, i) => fit.Contains(i) ? f : ""))}\n")], false)).Succeeded) {
                 foreach (var d in c.All) {
                     var line = d.Source.Position(d.Span.Start).Line - 2;
-                    Assert.True(fit.Remove(line), $"seed {seed}: a problem outside the functions: {d}");
+                    Assert.True(fit.Remove(line), $"seed {seed}: diagnostic outside generated functions: {d}");
                 }
             }
             if (fit.Count == 0) {
@@ -55,12 +54,12 @@ static class ReachedLaws {
                     long[] args = [.. Enumerable.Range(0, lanes).Select(_ => Pick(vr, 65536)), Pick(nr, 1)];
                     var got = native.Call($"f{i}", args);
                     Assert.True(got >= rr.Low * 65536L && got <= rr.High * 65536L,
-                        $"seed {seed}: proved in {rr.Low}..={rr.High}, and it returns {got / 65536.0} for v = ({string.Join(", ", args[..^1].Select(a => a / 65536.0))}), n = {args[^1]}:\n{text}");
+                        $"seed {seed}: proved range {rr.Low}..={rr.High}, but returned {got / 65536.0} for v = ({string.Join(", ", args[..^1].Select(a => a / 65536.0))}), n = {args[^1]}:\n{text}");
                     values++;
                 }
             }
         }
-        Assert.True(modules < 10 || accepted > modules * Functions / 8, $"seed {seed}: only {accepted} functions accepted, too few to judge");
-        Console.WriteLine($"front/formulas: {accepted} ranges proved over lanes of mixed types held for {values} values that reached them");
+        Assert.True(modules < 10 || accepted > modules * Functions / 8, $"seed {seed}: only {accepted} functions accepted; too few to validate");
+        Console.WriteLine($"front/formulas: {accepted} mixed-type vector range proofs held across {values} inputs");
     }
 }

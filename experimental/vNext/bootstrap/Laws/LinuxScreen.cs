@@ -123,7 +123,7 @@ internal sealed unsafe class LinuxScreen : Screen {
     /// Copies window pixels into a fresh pixmap with a random sentinel row, omitted from the returned picture.
     /// </summary>
     /// <remarks>
-    /// Direct <c>GetImage</c> on the window can return stale frames: on Xwayland 24.1.14 over RADV (Steam Deck, 2026-12-19),
+    /// Direct <c>GetImage</c> on the window can return stale frames: on Xwayland 24.1.14 over RADV (Steam Deck),
     /// roughly half of reads 0.4 s apart did. The sentinel can expose a stale pixmap read even with a stationary shape.
     /// </remarks>
     public override Picture? Look() {

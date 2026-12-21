@@ -60,7 +60,7 @@ public static class Thunks {
     /// </summary>
     /// <remarks>
     /// Saves and restores registers preserved by the foreign ABI but clobbered by Puck (<c>rdi</c>, <c>rsi</c>, and
-    /// <c>xmm6</c>–<c>xmm15</c> on Win64). Restores the caller’s MXCSR after running Puck with <c>0x1F80</c>.
+    /// <c>xmm6</c>–<c>xmm15</c> on Win64). Restores the caller's MXCSR after running Puck with <c>0x1F80</c>.
     /// </remarks>
     public static FunctionCode MakeInbound(string function, Convention convention, Seq<Kind> args, Kind? result) {
         var a = new Assembler();

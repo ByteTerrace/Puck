@@ -37,9 +37,9 @@ public sealed partial class Lowering {
         Number Num(BigInteger n, int bits) => bits > 128 ? Number.Of([.. Enumerable.Range(0, Size(bits) / 64).Select(i => Integer(U64, n >> 64 * i & ulong.MaxValue))])
             : new(Integer(bits > 64 ? I128 : I64, n));
 
-        /// <summary>The word that fills above a value: its sign in every bit if signed, zero if unsigned.</summary>
+        /// <summary>Returns the fill word above a value: all sign bits if signed, zero if unsigned.</summary>
         Value Fill(Value v) => v.Type.Kind is Kind.U64 or Kind.U128 ? Integer(U64, 0) : As(Op(Arith.Shr, v, v.Type.Width - 1), U64);
-        /// <summary>The unsigned words of a number and whether its top word is signed.</summary>
+        /// <summary>Returns the unsigned words of a number and whether its top word is signed.</summary>
         (Value[] Words, bool Signed) Unsigned(Number x) => x.Multi ? (x.Words, true)
             : x.Low.Type.Width == 64 ? ([As(x.Low, U64)], x.Low.Type.Kind != Kind.U64)
             : ([As(x.Low, U64), As(Op(Arith.Shr, x.Low, 64), U64)], x.Low.Type.Kind != Kind.U128);
@@ -56,15 +56,15 @@ public sealed partial class Lowering {
 
         Number Sum(Number a, Number b, bool sub = false, Mode mode = Mode.Wrap) {
             var op = sub ? Arith.Sub : Arith.Add;
-            if (!a.Multi && !b.Multi) return new(Op(op, a.Low, b.Low, mode));
+            // Of a u128 and an i128 only the low 128 bits are asked for, which are the same for both.
+            if (!a.Multi && !b.Multi) return new(Op(op, a.Low, As(b.Low, a.Low.Type), mode));
             // A carry chain over the words, which Flags passes from one to the next in CF.
             var bits = Math.Max(a.Bits, b.Bits);
             var (x, y) = (Resize(a, bits).Words, Resize(b, bits).Words);
             return Number.Of(Chain(x, y, sub));
         }
 
-        /// <summary>Adds or subtracts word lists of one length, carrying from the lowest word up. A null word of either is zero:
-        /// below the first word that moves, nothing is emitted.</summary>
+        /// <summary>Adds or subtracts equal-length word lists from lowest word up; <see langword="null"/> entries are zero and skipped below the first nonzero word.</summary>
         Value[] Chain(Value?[] x, Value?[] y, bool sub) {
             var carry = Constant(PType.Bool, 0);
             var words = new Value[x.Length];
@@ -91,7 +91,7 @@ public sealed partial class Lowering {
             if (a.Bits == 64 && b.Bits == 64 && a.Low.Type == b.Low.Type) return Resize(new(Wide(a.Low, b.Low)), bits);
             // Schoolbook modulo 2^(64k), where k words hold the product, over each operand's own words. A signed operand's top word is
             // signed and the words below it unsigned. Two signed top words make one signed product. A signed top word s beside an
-            // unsigned word u gives U(s)u less 2^64 u when s < 0, so u is taken off one word up under s's sign. A product whose high
+            // unsigned word u produces U(s)u less 2^64 u when s < 0, so u is subtracted one word up under s's sign. A product whose high
             // half falls past the top keeps its low half only (Mul): which instruction makes it is the selector's, by tier.
             var (x, xs) = Unsigned(a);
             var (y, ys) = Unsigned(b);
@@ -170,7 +170,7 @@ public sealed partial class Lowering {
         Number Negative(Number a) => Sum(Num(0, a.Bits), a, true);
         Number Magnitude(Number a, Value negative) => SelectNumber(negative, Negative(a), a);
         Value BelowZero(Number a) => a.Multi ? Test(Cmp.Lt, As(a.Top, I64), Integer(I64, 0)) : Test(Cmp.Lt, a.Low, Integer(a.Low.Type, 0));
-        /// <summary>Whether a number holds a value outside the signed range of its low <paramref name="bits"/>: a word above them is other than the sign.</summary>
+        /// <summary>Returns whether a number lies outside the signed range of <paramref name="low"/> (any upper word differs from the sign extension of <paramref name="low"/>).</summary>
         Value Outside(Number a, Value low) => a.Upper!.Select(w => Test(Cmp.Ne, w, Fill(low))).Aggregate((p, q) => Op(Arith.Or, p, q));
 
         // Evaluate a whole vector at once so broadcasts, calls, and guarded branches run once.
@@ -243,9 +243,9 @@ public sealed partial class Lowering {
         }
 
         /// <summary>
-        /// Both operands of <paramref name="f"/>, the one that needs more registers made first (Sethi and Ullman, 1970): the other's words
-        /// are then made after it, and need no register while it is made. A tie keeps the written order. Only where every leaf of both is eager: a leaf
-        /// that stores or loads (a kept view, a read of memory) is made in the order it is written.
+        /// Evaluates both operands of <paramref name="f"/>, computing the one needing more registers first (Sethi and Ullman, 1970)
+        /// so the other's words require no register while it runs. Ties keep source order. Applied only when every leaf is eager;
+        /// leaves that load or store (kept views, memory reads) keep source order.
         /// </summary>
         static (Number[] A, Number[] B) Heavier(Formula f, Func<Formula, Number[]> made) {
             if (Need(f.B) <= Need(f.A) || !Pure(f.A) || !Pure(f.B)) {

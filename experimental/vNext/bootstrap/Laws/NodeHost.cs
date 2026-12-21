@@ -183,8 +183,7 @@ public sealed unsafe class NodeHost : IDisposable {
 
     uint PoolNumber(string name) => (uint)plan.Budget.Pools.ToList().FindIndex(p => p.Name == name);
 
-    // ---- the node's state, by its descriptor
-    // Entry instance's state block pointer passed to run.
+    // Entry instance's state block pointer passed to `run`.
     public nint Block => arena + (nint)plan.Blocks[(int)plan.EntryBlock].Offset;
     // Resolves a slash-separated, indexed state path (e.g. "worlds[0]/chain") to its pointer and layout type.
     public (nint At, LType Type) Place(string path) => places.GetOrAdd(path, static (p, host) => host.Locate(p), this);
@@ -237,8 +236,6 @@ public sealed unsafe class NodeHost : IDisposable {
     }
 
     public nint Table => table;
-
-    // ---- running
 
     Thread? main;
     uint result;
@@ -293,8 +290,6 @@ public sealed unsafe class NodeHost : IDisposable {
             current = outer;
         }
     }
-
-    // ---- time and threads
 
     readonly object gate = new();
     readonly List<Waiter> waiters = [];

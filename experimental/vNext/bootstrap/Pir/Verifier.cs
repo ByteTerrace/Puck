@@ -10,32 +10,32 @@ public static class Verifier {
     public static void Verify(Module m) {
         var pushes = new Dictionary<string, PushBlock>(StringComparer.Ordinal);
         foreach (var p in m.PushBlocks) {
-            Require.That(pushes.TryAdd(p.Name, p), "PIR12", $"Push block '{p.Name}' is declared more than once. Give each push block a unique name.");
+            Require.That(pushes.TryAdd(p.Name, p), "PIR12", $"Push block `{p.Name}` is declared more than once. Give each push block a unique name.");
             CheckPushLayout(p);
         }
         var functions = new Dictionary<string, Function>(StringComparer.Ordinal);
         foreach (var f in m.Functions) {
-            Require.That(functions.TryAdd(f.Name, f), "PIR12", $"Function @{f.Name} is declared more than once. Give each function a unique name.");
+            Require.That(functions.TryAdd(f.Name, f), "PIR12", $"Function `@{f.Name}` is declared more than once. Give each function a unique name.");
         }
         var externals = new Dictionary<string, External>(StringComparer.Ordinal);
         var symbols = new Dictionary<string, PType?>(StringComparer.Ordinal);
         foreach (var e in m.Externals) {
-            Require.That(!functions.ContainsKey(e.Name) && externals.TryAdd(e.Name, e), "PIR12", $"External @{e.Name} is declared more than once or collides with a defined function. Give each symbol a unique name.");
-            Require.That(e.Convention != Convention.Puck || !e.Variadic, "PIR04", $"External @{e.Name} is variadic, which the Puck calling convention does not support. Declare explicit parameters.");
-            Require.That(e.Convention == Convention.Puck || e.Effect == Effect.Node, "PIR08", $"Foreign external @{e.Name} has effect `{e.Effect.ToString().ToLowerInvariant()}`; expected `node`.");
+            Require.That(!functions.ContainsKey(e.Name) && externals.TryAdd(e.Name, e), "PIR12", $"External `@{e.Name}` is declared more than once or collides with a defined function. Give each symbol a unique name.");
+            Require.That(e.Convention != Convention.Puck || !e.Variadic, "PIR04", $"External `@{e.Name}` is variadic, which the Puck calling convention does not support. Declare explicit parameters.");
+            Require.That(e.Convention == Convention.Puck || e.Effect == Effect.Node, "PIR08", $"Foreign external `@{e.Name}` has effect `{e.Effect.ToString().ToLowerInvariant()}`; expected `node`");
         }
         foreach (var t in m.Tables) {
-            Require.That(symbols.TryAdd(t.Name, t.Element), "PIR12", $"Table @{t.Name} is declared more than once. Give each table a unique name.");
-            Require.That(!t.Element.IsVector && t.Element.Kind != Kind.Ptr && t.Values.Count > 0, "PIR04", $"Table @{t.Name} has {t.Values.Count} {(t.Values.Count == 1 ? "element" : "elements")} of {t.Element}; tables must be non-empty arrays of non-pointer scalars.");
+            Require.That(symbols.TryAdd(t.Name, t.Element), "PIR12", $"Table `@{t.Name}` is declared more than once. Give each table a unique name.");
+            Require.That(!t.Element.IsVector && t.Element.Kind != Kind.Ptr && t.Values.Count > 0, "PIR04", $"Table `@{t.Name}` has {t.Values.Count} {(t.Values.Count == 1 ? "element" : "elements")} of `{t.Element}`; tables must be nonempty arrays of non-pointer scalars");
         }
         var tables = m.Tables.ToDictionary(t => t.Name, StringComparer.Ordinal);
         foreach (var c in m.Cells) {
             Require.That(symbols.TryAdd(c, null), "PIR12", $"Cell `@{c}` shares its name with a table or another cell");
         }
         foreach (var f in m.Functions) {
-            Require.That(f.Inbound == Convention.Puck || (f.Effect == Effect.Node && f.Stage == Stage.None), "PIR08", $"Callback @{f.Name} uses foreign inbound convention with effect `{f.Effect.ToString().ToLowerInvariant()}`; expected non-stage function with effect `node`.");
+            Require.That(f.Inbound == Convention.Puck || (f.Effect == Effect.Node && f.Stage == Stage.None), "PIR08", $"Callback `@{f.Name}` uses foreign inbound convention with effect `{f.Effect.ToString().ToLowerInvariant()}`; expected non-stage function with effect `node`");
             if (f.Stage == Stage.None && f.Effect != Effect.Gpu) {
-                Require.That(symbols.TryAdd(f.Name, null), "PIR12", $"CPU function @{f.Name} collides with a table or cell name. Give each symbol a unique name.");
+                Require.That(symbols.TryAdd(f.Name, null), "PIR12", $"CPU function `@{f.Name}` collides with a table or cell name. Give each symbol a unique name.");
             }
         }
         foreach (var f in m.Functions) {
@@ -61,13 +61,13 @@ public static class Verifier {
         try {
             d = new LayoutDescriptor(LayoutRule.Gpu, new StructType(fields));
         } catch (Refusal r) {
-            throw new Refusal("PIR10", $"Push block '{p.Name}': {r.Text}");
+            throw new Refusal("PIR10", $"Push block `{p.Name}`: {r.Text}");
         }
         var (_, _, offsets) = Measure.Struct(d.Root, LayoutRule.Gpu);
         for (var i = 0; i < offsets.Length; i++) {
-            Require.That(p.Members[i].Offset == offsets[i], "PIR10", $"Push block '{p.Name}' member '{p.Members[i].Name}' offset is {p.Members[i].Offset}; expected {offsets[i]} under GPU layout rules (std430).");
+            Require.That(p.Members[i].Offset == offsets[i], "PIR10", $"Push block `{p.Name}` member `{p.Members[i].Name}` offset is `{p.Members[i].Offset}`; expected `{offsets[i]}` under GPU layout rules (`std430`)");
         }
-        Require.That(p.Size == d.Size, "PIR10", $"Push block '{p.Name}' size is {p.Size} {(p.Size == 1 ? "byte" : "bytes")}; expected {d.Size} {(d.Size == 1 ? "byte" : "bytes")} under GPU layout rules.");
+        Require.That(p.Size == d.Size, "PIR10", $"Push block `{p.Name}` size is {p.Size} {(p.Size == 1 ? "byte" : "bytes")}; expected {d.Size} {(d.Size == 1 ? "byte" : "bytes")} under GPU layout rules");
     }
 
     /// <summary>Converts a scalar or vector PIR type to a layout type for push block validation.</summary>
@@ -96,7 +96,7 @@ public static class Verifier {
                 return;
             }
             if (state.GetValueOrDefault(name) == 1) {
-                throw new Refusal("PIR09", $"Call cycle detected involving @{name}: {string.Join(" -> ", path.Append(name).Select(n => "@" + n))}. Replace recursion with a bounded loop.");
+                throw new Refusal("PIR09", $"Call cycle detected involving `@{name}`: `{string.Join(" -> ", path.Append(name).Select(n => "@" + n))}`. Replace recursion with a bounded loop.");
             }
             state[name] = 1;
             path.Add(name);
@@ -135,19 +135,19 @@ public static class Verifier {
         }
 
         void Header() {
-            Require.That(f.ParamBindings.Count == f.Params.Count && f.ResultBindings.Count == f.Results.Count, "PIR10", $"Function @{f.Name}: binding count must match parameter and result counts.");
+            Require.That(f.ParamBindings.Count == f.Params.Count && f.ResultBindings.Count == f.Results.Count, "PIR10", $"Function `@{f.Name}`: binding count must match parameter and result counts");
             foreach (var t in f.Params.Select(p => p.Type).Concat(f.Results)) {
                 TypeAllowed(t, "a parameter or result");
             }
             if (f.Stage == Stage.None) {
-                Require.That(f.ParamBindings.All(b => b is null) && f.ResultBindings.All(b => b is null), "PIR10", $"Function @{f.Name}: only shader stage entries may bind parameters or results. Remove the bindings or declare a stage.");
-                Require.That(f.Push is null, "PIR10", $"Function @{f.Name}: only shader stage entries may declare a push block. Declare a stage or remove `push`.");
+                Require.That(f.ParamBindings.All(b => b is null) && f.ResultBindings.All(b => b is null), "PIR10", $"Function `@{f.Name}`: only shader stage entries may bind parameters or results. Remove the bindings or declare a stage.");
+                Require.That(f.Push is null, "PIR10", $"Function `@{f.Name}`: only shader stage entries may declare a push block. Declare a stage or remove `push`.");
                 return;
             }
-            Require.That(f.Effect == Effect.Gpu, "PIR10", $"Function @{f.Name}: shader stage entry must have effect `gpu`, found `{f.Effect.ToString().ToLowerInvariant()}`.");
-            Require.That(f.ParamBindings.All(b => b is not null) && f.ResultBindings.All(b => b is not null), "PIR10", $"Function @{f.Name}: every parameter and result of a shader stage entry must have a binding.");
+            Require.That(f.Effect == Effect.Gpu, "PIR10", $"Function `@{f.Name}`: shader stage entry must have effect `gpu`, found `{f.Effect.ToString().ToLowerInvariant()}`");
+            Require.That(f.ParamBindings.All(b => b is not null) && f.ResultBindings.All(b => b is not null), "PIR10", $"Function `@{f.Name}`: every parameter and result of a shader stage entry must have a binding");
             if (f.Push is { } push) {
-                Require.That(pushes.ContainsKey(push), "PIR10", $"Function @{f.Name}: push block '{push}' is not declared in this module.");
+                Require.That(pushes.ContainsKey(push), "PIR10", $"Function `@{f.Name}`: push block `{push}` is not declared in this module");
             }
             Require.That(f.Stage == Stage.Compute ? f.LocalSize.Count == 3 && f.LocalSize.All(n => n >= 1) : f.LocalSize.Count == 0, "PIR10", $"Function `@{f.Name}` has invalid local size. Compute entries require `local(x, y, z)` with three positive dimensions. Other stages omit it.");
             var locations = new HashSet<int>();
@@ -155,7 +155,7 @@ public static class Verifier {
             for (var i = 0; i < f.Params.Count; i++) {
                 var b = f.ParamBindings[i]!;
                 Require.That(b.Builtin == "location" || builtins.Add(b.Builtin), "PIR10",
-                    $"Function @{f.Name}: built-in binding @{b.Builtin} is used more than once. Reuse the existing parameter.");
+                    $"Function `@{f.Name}`: built-in binding `@{b.Builtin}` is used more than once. Reuse the existing parameter.");
                 var t = f.Params[i].Type;
                 // Each stage names its built-ins, an open set of words: a word that a stage does not have is refused.
                 var ok = f.Stage switch {
@@ -164,7 +164,7 @@ public static class Verifier {
                     Stage.Compute => b.Builtin is "global_id" or "local_id" or "group_id" && t == PType.Vec(Kind.U32, 3),
                     Stage.None => false,
                 };
-                Require.That(ok, "PIR10", $"Function @{f.Name}: parameter {f.Params[i]} binding {b} with type {t} is invalid or already used for stage `{f.Stage.ToString().ToLowerInvariant()}`.");
+                Require.That(ok, "PIR10", $"Function `@{f.Name}`: parameter `{f.Params[i]}` binding `{b}` with type `{t}` is invalid or already used for stage `{f.Stage.ToString().ToLowerInvariant()}`");
             }
             locations.Clear();
             var positions = 0;
@@ -176,41 +176,41 @@ public static class Verifier {
                     Stage.Fragment => b.Builtin switch { "frag_depth" => t == PType.Float32 && ++positions == 1, "location" => b.Location >= 0 && locations.Add(b.Location), _ => false },
                     Stage.Compute or Stage.None => false,
                 };
-                Require.That(ok, "PIR10", $"Function @{f.Name}: result {i} binding {b} with type {t} is invalid or already used for stage `{f.Stage.ToString().ToLowerInvariant()}`.");
+                Require.That(ok, "PIR10", $"Function `@{f.Name}`: result {i} binding `{b}` with type `{t}` is invalid or already used for stage `{f.Stage.ToString().ToLowerInvariant()}`");
             }
             if (f.Stage == Stage.Vertex) {
-                Require.That(positions == 1, "PIR10", $"Function @{f.Name}: vertex entry must return exactly one `float32x4` `@position` result.");
+                Require.That(positions == 1, "PIR10", $"Function `@{f.Name}`: vertex entry must return exactly one `float32x4` `@position` result");
             }
-            Require.That(f.Stage != Stage.Compute || f.Results.Count == 0, "PIR10", $"Function @{f.Name}: compute entry cannot return values. Remove its results.");
+            Require.That(f.Stage != Stage.Compute || f.Results.Count == 0, "PIR10", $"Function `@{f.Name}`: compute entry cannot return values. Remove its results.");
         }
 
         void TypeAllowed(PType t, string what) {
-            Require.That(!t.IsFloat || f.Effect.HasFlag(Effect.Floats), "PIR08", $"Function @{f.Name}: {what} has floating-point type {t}, disallowed under effect `{Named(f.Effect)}`. Use a type allowed by the effect.");
-            Require.That(f.Effect != Effect.Gpu || t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.Float16, "PIR11", $"Function @{f.Name}: {what} has type {t}, outside the GPU subset (`bool`, `i32`, `u32`, `float32`, `float16`, and their vectors). Convert on the CPU first.");
+            Require.That(!t.IsFloat || f.Effect.HasFlag(Effect.Floats), "PIR08", $"Function `@{f.Name}`: {what} has floating-point type `{t}`, disallowed under effect `{Named(f.Effect)}`. Use a type allowed by the effect.");
+            Require.That(f.Effect != Effect.Gpu || t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.Float16, "PIR11", $"Function `@{f.Name}`: {what} has type `{t}`, outside the GPU subset (`bool`, `i32`, `u32`, `float32`, `float16`, and their vectors). Convert on the CPU first.");
         }
 
         void Define(Value v) {
-            Require.That(names.TryAdd(v.Name, v.Type), "PIR02", $"Function @{f.Name}: SSA value {v} is defined more than once. Rename one definition.");
+            Require.That(names.TryAdd(v.Name, v.Type), "PIR02", $"Function `@{f.Name}`: SSA value `{v}` is defined more than once. Rename one definition.");
             scopes[^1].Add(v.Name);
             TypeAllowed(v.Type, v.ToString());
         }
 
         void Use(Value v) {
-            Require.That(scopes.Any(s => s.Contains(v.Name)), "PIR03", $"Function @{f.Name}: SSA value {v} is not defined on any enclosing path. Define it before use in this or an enclosing region.");
-            Require.That(names[v.Name] == v.Type, "PIR04", $"Function @{f.Name}: {v} was defined as {names[v.Name]}, used as {v.Type}. Use the defined type or insert a conversion.");
+            Require.That(scopes.Any(s => s.Contains(v.Name)), "PIR03", $"Function `@{f.Name}`: SSA value `{v}` is not defined on any enclosing path. Define it before use in this or an enclosing region.");
+            Require.That(names[v.Name] == v.Type, "PIR04", $"Function `@{f.Name}`: `{v}` was defined as `{names[v.Name]}`, used as `{v.Type}`. Use the defined type or insert a conversion.");
         }
 
         /// <summary>Validates a region and checks that its terminator matches <paramref name="kind"/>.</summary>
         Instr Region(Seq<Instr> body, string kind) {
-            Require.That(body.Count > 0 && body[^1].IsTerminator, "PIR05", $"Function @{f.Name}: `{kind}` region must end with `{(kind == "loop" ? "next" : kind == "if" ? "yield" : "return")}`.");
+            Require.That(body.Count > 0 && body[^1].IsTerminator, "PIR05", $"Function `@{f.Name}`: `{kind}` region must end with `{(kind == "loop" ? "next" : kind == "if" ? "yield" : "return")}`");
             for (var i = 0; i < body.Count; i++) {
                 var instr = body[i];
-                Require.That(i == body.Count - 1 || !instr.IsTerminator, "PIR05", $"Function @{f.Name}: terminator `{Name(instr)}` is followed by unreachable instructions. Move it last or remove trailing instructions.");
+                Require.That(i == body.Count - 1 || !instr.IsTerminator, "PIR05", $"Function `@{f.Name}`: terminator `{Name(instr)}` is followed by unreachable instructions. Move it last or remove trailing instructions.");
                 Instruction(instr);
             }
             var end = body[^1];
             var ok = kind switch { "function" => end is Return, "if" => end is Yield, "loop" => end is Next, _ => false };
-            Require.That(ok, "PIR05", $"Function @{f.Name}: `{kind}` region must end with `{(kind == "loop" ? "next" : kind == "if" ? "yield" : "return")}`, found `{Name(end)}`.");
+            Require.That(ok, "PIR05", $"Function `@{f.Name}`: `{kind}` region must end with `{(kind == "loop" ? "next" : kind == "if" ? "yield" : "return")}`, found `{Name(end)}`");
             return end;
         }
 
@@ -227,12 +227,12 @@ public static class Verifier {
             Facts(instr);
             switch (instr) {
                 case Discard:
-                    Require.That(discards, "PIR05", $"Function @{f.Name}: `discard` must appear alone before `yield` in the `then` branch of a result-free `if` without `else` in a fragment entry.");
+                    Require.That(discards, "PIR05", $"Function `@{f.Name}`: `discard` must appear alone before `yield` in the `then` branch of a result-free `if` without `else` in a fragment entry");
                     break;
                 case If i: {
                     discards = f.Stage == Stage.Fragment && i.Results.Count == 0 && i.Else is null && i.Then.Body is [Discard, Yield];
-                    Require.That(i.Cond.Type == PType.Bool, "PIR04", $"Function @{f.Name}: `if` condition {i.Cond} must have type `bool`, found {i.Cond.Type}.");
-                    Require.That(i.Else is not null || i.Results.Count == 0, "PIR05", $"Function @{f.Name}: `if` returning values requires an `else` region yielding matching values.");
+                    Require.That(i.Cond.Type == PType.Bool, "PIR04", $"Function `@{f.Name}`: `if` condition `{i.Cond}` must have type `bool`, found `{i.Cond.Type}`");
+                    Require.That(i.Else is not null || i.Results.Count == 0, "PIR05", $"Function `@{f.Name}`: `if` returning values requires an `else` region yielding matching values");
                     foreach (var r in i.Regions) {
                         scopes.Add([]);
                         var y = (Yield)Region(r.Body, "if");
@@ -242,20 +242,20 @@ public static class Verifier {
                     break;
                 }
                 case Loop l: {
-                    Require.That(l.Bound >= 1 && l.Bound <= uint.MaxValue + (l.Ends ? 1L : 0) || l.Bound == 0 && l.Ends && f.Effect == Effect.Node, "PIR07", $"Function @{f.Name}: loop iteration limit {l.Bound} is invalid; expected 1..=(2^32 - 1), 2^32 with `ends`, or 0 with `ends` in `node` code.");
+                    Require.That(l.Bound >= 1 && l.Bound <= uint.MaxValue + (l.Ends ? 1L : 0) || l.Bound == 0 && l.Ends && f.Effect == Effect.Node, "PIR07", $"Function `@{f.Name}`: loop iteration limit `{l.Bound}` is invalid; expected `1..=(2^32 - 1)`, `2^32` with `ends`, or `0` with `ends` in `node` code");
                     var carried = l.Body.Params.Skip(l.Index ? 1 : 0).ToList();
-                    Require.That(!l.Index || l.Body.Params[0].Type == PType.U32, "PIR04", $"Function @{f.Name}: loop index parameter must have type `u32`.");
+                    Require.That(!l.Index || l.Body.Params[0].Type == PType.U32, "PIR04", $"Function `@{f.Name}`: loop index parameter must have type `u32`");
                     Matches(l.Inits, carried.Select(c => c.Type), "the loop's initial values");
-                    Require.That(l.Results.Count == carried.Count, "PIR06", $"Function @{f.Name}: loop carries {carried.Count} {(carried.Count == 1 ? "value" : "values")} but declares {l.Results.Count} {(l.Results.Count == 1 ? "result" : "results")}. Match result count to carried values.");
+                    Require.That(l.Results.Count == carried.Count, "PIR06", $"Function `@{f.Name}`: loop carries {carried.Count} {(carried.Count == 1 ? "value" : "values")} but declares {l.Results.Count} {(l.Results.Count == 1 ? "result" : "results")}. Match result count to carried values.");
                     Matches(l.Results, carried.Select(c => c.Type), "the loop's results");
                     scopes.Add([]);
                     foreach (var p in l.Body.Params) {
                         Define(p);
                     }
                     var n = (Next)Region(l.Body.Body, "loop");
-                    Require.That(!l.Ends || n.While is not null, "PIR07", $"Function @{f.Name}: loop marked `ends` requires a `while` condition on `next`.");
+                    Require.That(!l.Ends || n.While is not null, "PIR07", $"Function `@{f.Name}`: loop marked `ends` requires a `while` condition on `next`");
                     Matches(n.Values, carried.Select(c => c.Type), "next's values");
-                    Require.That(n.While is null || n.While.Type == PType.Bool, "PIR04", $"Function @{f.Name}: `next while` condition must be `bool`, found {n.While?.Type}.");
+                    Require.That(n.While is null || n.While.Type == PType.Bool, "PIR04", $"Function `@{f.Name}`: `next while` condition must be `bool`, found `{n.While?.Type}`");
                     scopes.RemoveAt(scopes.Count - 1);
                     break;
                 }
@@ -278,37 +278,37 @@ public static class Verifier {
                     break;
                 }
                 case Prove p:
-                    Require.That(p.Low <= p.High, "PIR04", $"Function @{f.Name}: `prove` range {p.Low}..={p.High} for {p.A} is empty. Put the lower bound first.");
+                    Require.That(p.Low <= p.High, "PIR04", $"Function `@{f.Name}`: `prove` range `{p.Low}..={p.High}` for `{p.A}` is empty. Put the lower bound first.");
                     var (low0, high0, _) = Known(p.A);
                     var (least0, most0) = p.A.Type.IsFixed ? (-(BigInteger)Fixed.Max(p.A.Type.Kind) - 1, (BigInteger)Fixed.Max(p.A.Type.Kind)) : (Int.MinOf(p.A.Type.Kind), Int.MaxOf(p.A.Type.Kind));
-                    Require.That(p.Low >= least0 && p.High <= most0, "PIR04", $"Function @{f.Name}: `prove` range {p.Low}..={p.High} for {p.A} exceeds the raw storage range for {p.A.Type.Element} {least0}..={most0}.");
-                    Require.That(p.High >= low0 && p.Low <= high0 && !(p.NotZero && low0 == 0 && high0 == 0), "PIR13", $"Function @{f.Name}: `prove` asserts {p.A} in {p.Low}..={p.High}{(p.NotZero ? " (nonzero)" : "")}, contradicting known range {low0}..={high0}.");
+                    Require.That(p.Low >= least0 && p.High <= most0, "PIR04", $"Function `@{f.Name}`: `prove` range `{p.Low}..={p.High}` for `{p.A}` exceeds the raw storage range for `{p.A.Type.Element}` (`{least0}..={most0}`)");
+                    Require.That(p.High >= low0 && p.Low <= high0 && !(p.NotZero && low0 == 0 && high0 == 0), "PIR13", $"Function `@{f.Name}`: `prove` asserts `{p.A}` in `{p.Low}..={p.High}`{(p.NotZero ? " (nonzero)" : "")}, contradicting known range `{low0}..={high0}`");
                     facts[p.Result.Name] = (p.Low, p.High, p.NotZero || p.Low > 0 || p.High < 0);
                     break;
                 case Unary { Op: UnaryOp.Sqrt } u when u.A.Type.IsFixed:
-                    Require.That(Known(u.A).Low >= 0, "PIR13", $"Function @{f.Name}: `sqrt` operand {u.A} is not proved non-negative.");
+                    Require.That(Known(u.A).Low >= 0, "PIR13", $"Function `@{f.Name}`: `sqrt` operand `{u.A}` is not proved nonnegative");
                     break;
                 case Binary { Op: Arith.Div or Arith.Rem } b when !b.A.Type.IsFloat: {
                     var (low, high, notZero) = Known(b.B);
                     Require.That(f.Effect != Effect.Gpu || b.Op != Arith.Rem || !b.A.Type.IsSigned || low > 0 && Known(b.A).Low >= 0, "PIR11",
-                        $"Function @{f.Name}: signed `rem` on GPU requires proved non-negative dividend {b.A} and positive divisor {b.B} (negative remainder operands have produced wrong results on NVIDIA Vulkan drivers).");
-                    Require.That(notZero, "PIR13", $"Function @{f.Name}: `{Name(instr)}` {b.Result} divides by {b.B}, which is not proved non-zero. Prove `{b.B}` nonzero on this path.");
+                        $"Function `@{f.Name}`: signed `rem` on GPU requires proved nonnegative dividend `{b.A}` and positive divisor `{b.B}` (negative remainder operands have produced wrong results on NVIDIA Vulkan drivers)");
+                    Require.That(notZero, "PIR13", $"Function `@{f.Name}`: `{Name(instr)}` `{b.Result}` divides by `{b.B}`, which is not proved nonzero. Prove `{b.B}` nonzero on this path.");
                     if (b.A.Type.IsSigned) {
                         var least = Int.MinOf(b.A.Type.Kind);
-                        Require.That(low > -1 || high < -1 || Known(b.A).Low is var l && l > least, "PIR13", $"Function @{f.Name}: `{Name(instr)}` {b.Result} may overflow via {b.A.Type.Element} MIN / -1. Prove divisor != -1 or dividend > {least}.");
+                        Require.That(low > -1 || high < -1 || Known(b.A).Low is var l && l > least, "PIR13", $"Function `@{f.Name}`: `{Name(instr)}` `{b.Result}` may overflow via `{b.A.Type.Element}` `MIN / -1`. Prove divisor `!= -1` or dividend `> {least}`.");
                     }
                     break;
                 }
                 case Binary { Op: Arith.Shl or Arith.Shr } b: {
                     var (low, high, _) = Known(b.B);
                     var width = b.Result.Type.Width;
-                    Require.That(low >= 0 && high < width, "PIR13", $"Function @{f.Name}: `{Name(instr)}` {b.Result} shift count {b.B} is not proved within 0..={width - 1}. Establish that `{b.B}` lies between zero and `{width - 1}` inclusive.");
+                    Require.That(low >= 0 && high < width, "PIR13", $"Function `@{f.Name}`: `{Name(instr)}` `{b.Result}` shift count `{b.B}` is not proved within `0..={width - 1}`. Establish that `{b.B}` lies between `0` and `{width - 1}` inclusive.");
                     break;
                 }
                 case Lookup l: {
                     var (low, high, _) = Known(l.Index);
                     var count = tables[l.Table].Values.Count;
-                    Require.That(low >= 0 && high < count, "PIR13", $"Function @{f.Name}: `lookup` {l.Result} index {l.Index} into @{l.Table} is not proved within 0..={count - 1}. Check that `{l.Index}` lies between zero and `{count - 1}` inclusive.");
+                    Require.That(low >= 0 && high < count, "PIR13", $"Function `@{f.Name}`: `lookup` `{l.Result}` index `{l.Index}` into `@{l.Table}` is not proved within `0..={count - 1}`. Check that `{l.Index}` lies between `0` and `{count - 1}` inclusive.");
                     break;
                 }
             }
@@ -317,9 +317,9 @@ public static class Verifier {
         void Matches(IEnumerable<Value> values, IEnumerable<PType> types, string what) {
             var vs = values.ToList();
             var ts = types.ToList();
-            Require.That(vs.Count == ts.Count, "PIR06", $"Function @{f.Name}: {what} expect {ts.Count} {(ts.Count == 1 ? "value" : "values")}, found {vs.Count}.");
+            Require.That(vs.Count == ts.Count, "PIR06", $"Function `@{f.Name}`: {what} expect {ts.Count} {(ts.Count == 1 ? "value" : "values")}, found {vs.Count}");
             for (var i = 0; i < vs.Count; i++) {
-                Require.That(vs[i].Type == ts[i], "PIR06", $"Function @{f.Name}: {what} value {i} ({vs[i]}) has type {vs[i].Type}, expected {ts[i]}. Convert it first.");
+                Require.That(vs[i].Type == ts[i], "PIR06", $"Function `@{f.Name}`: {what} value {i} (`{vs[i]}`) has type `{vs[i].Type}`, expected `{ts[i]}`. Convert it first.");
             }
         }
 
@@ -344,9 +344,9 @@ public static class Verifier {
                 Require.That(f.Stage != Stage.None && shown.Index.Type == PType.U32 && shown.Result.Type == PType.U32, "PIR08", $"Function @{f.Name}: `shown` requires a shader stage entry, `u32` index, and `u32` result.");
             }
             if (instr is PushLoad p) {
-                Require.That(f.Push == p.Block, "PIR10", $"Function @{f.Name}: reads push block '{p.Block}', but entry declares {(f.Push is null ? "none" : $"'{f.Push}'")}.");
+                Require.That(f.Push == p.Block, "PIR10", $"Function `@{f.Name}`: reads push block `{p.Block}`, but entry declares {(f.Push is null ? "none" : $"`{f.Push}`")}");
                 var member = pushes[p.Block].Members.FirstOrDefault(x => x.Name == p.Member);
-                Require.That(member is not null && member.Type == p.Result.Type, "PIR10", $"Function @{f.Name}: push block '{p.Block}' has no member '{p.Member}' of type {p.Result.Type}.");
+                Require.That(member is not null && member.Type == p.Result.Type, "PIR10", $"Function `@{f.Name}`: push block `{p.Block}` has no member `{p.Member}` of type `{p.Result.Type}`");
             }
             if (instr is Call { } x && externals.TryGetValue(x.Callee, out var e)) {
                 Require.That(f.Effect.HasFlag(e.Effect) && (f.Effect != Effect.Gpu || e.Convention == Convention.Puck), "PIR09", $"Function @{f.Name} (`{Named(f.Effect)}`) cannot call external @{e.Name} (`{Named(e.Effect)}`, convention `{e.Convention}`).");
@@ -366,7 +366,7 @@ public static class Verifier {
         static string Named(Effect effect) => effect.ToString().ToLowerInvariant();
 
         void Typecheck(Instr instr) {
-            void Is(bool ok, string why) => Require.That(ok, "PIR04", $"Function @{f.Name}: `{Name(instr)}` {why}");
+            void Is(bool ok, string why) => Require.That(ok, "PIR04", $"Function `@{f.Name}`: `{Name(instr)}` {why}");
             switch (instr) {
                 case Const c:
                     Is(c.Lanes.Count == c.Result.Type.Lanes && (c.Result.Type.Kind != Kind.Ptr || c.Result.Type.Lanes == 1 && c.Lanes[0] == 0), $"has invalid literal data (lane count `{c.Lanes.Count}`, type `{c.Result.Type}`). Supply one literal per lane. Only scalar `null` is valid for `ptr`.");
