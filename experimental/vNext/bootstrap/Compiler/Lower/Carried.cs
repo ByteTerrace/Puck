@@ -96,6 +96,7 @@ public sealed class Carried {
                 for (var k = 0; k < given.Length; k++) {
                     made.Add(new Extract(given[k], init, k) { Mark = l.Mark });
                 }
+                lanes[init.Name] = given;  // Another slot, or a later loop, that starts from the same vector takes the same lanes.
             }
             inits.AddRange(given);
             var mine = Lanes(p);
