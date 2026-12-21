@@ -415,28 +415,29 @@ public sealed class Trials {
             var ((code, b), how) = (blocks[x.i], ended[x.i]);
             return (x.r.Key, how.How switch {
                 MachineTrials.Ending.Held => new Tested(null, how.Inputs, b.All),
-                MachineTrials.Ending.Failed => new(Explained(code, b, how.Whole ? Edges.Nth(b.Parts, how.At) : b.Input((int)how.At)), how.Inputs, b.All),
+                MachineTrials.Ending.Failed => new(Explained(code, b, how.Whole ? Edges.Nth(b.Parts, how.At) : b.Input((int)how.At), how.Isa), how.Inputs, b.All),
                 MachineTrials.Ending.NotRun => Interpreted(code, b),
-                MachineTrials.Ending.Stopped => Stopped(code, b, how.At),
+                MachineTrials.Ending.Stopped => Stopped(code, b, how.At, how.Isa),
                 MachineTrials.Ending.Endless => new(new(how.At < 0 ? null : b.Input((int)how.At), 0, "it did not end in 10 seconds of processor time", new byte[ExampleReport.Size]), b.Drawn, b.All),
             });
         })];
     }
 
-    const string Differs = "the machine code fails this test and the interpreter does not, a fault of puckc";
+    static string Code(uint isa) => $"the machine code{(isa == 0 ? "" : $" for ISA {isa}")}";
+    static string Differs(uint isa) => $"{Code(isa)} fails this test and the interpreter does not, a fault of puckc";
     /// <summary>What the interpreter says of an input that fails as machine code, made smaller.</summary>
-    static Found Explained(Module code, MachineTrials.Block b, BigInteger[][] input) {
+    static Found Explained(Module code, MachineTrials.Block b, BigInteger[][] input, uint isa) {
         var one = new Runner(code, b.Name, b.Takes);
-        return one.Fails(input) is null ? new(input, 0, Differs, new byte[ExampleReport.Size])
+        return one.Fails(input) is null ? new(input, 0, Differs(isa), new byte[ExampleReport.Size])
             : one.Fails(one.Smaller(b.Parts, input, now => one.Fails(now) is not null))!;
     }
 
     /// <summary>What the interpreter says of a block that ended its process, at the drawn case <paramref name="at"/> or, if that is -1, among all inputs.</summary>
-    static Tested Stopped(Module code, MachineTrials.Block b, long at) {
-        const string Fault = "the machine code stops and the interpreter does not, a fault of puckc";
-        if (at < 0) return Interpreted(code, b) is { Wrong: not null } found ? found : new(new(null, 0, Fault, new byte[ExampleReport.Size]), b.Drawn, b.All);
-        var said = Explained(code, b, b.Input((int)at));
-        return new(said.Line == 0 && said.Stops == Differs ? said with { Stops = Fault } : said, b.Drawn, b.All);
+    static Tested Stopped(Module code, MachineTrials.Block b, long at, uint isa) {
+        var fault = $"{Code(isa)} stops and the interpreter does not, a fault of puckc";
+        if (at < 0) return Interpreted(code, b) is { Wrong: not null } found ? found : new(new(null, 0, fault, new byte[ExampleReport.Size]), b.Drawn, b.All);
+        var said = Explained(code, b, b.Input((int)at), isa);
+        return new(said.Line == 0 && said.Stops == Differs(isa) ? said with { Stops = fault } : said, b.Drawn, b.All);
     }
 
     /// <summary>Tries a block in the interpreter, on the inputs that the machine code would be tried on.</summary>

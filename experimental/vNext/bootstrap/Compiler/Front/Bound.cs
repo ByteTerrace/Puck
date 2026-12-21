@@ -53,7 +53,7 @@ public sealed record Read(Place Place) : Expr(Place.Type) {
     public Span? At { get; init; }
 }
 /// <summary>Address of an enum variant's struct payload, invalidated when another variant may be written.</summary>
-public sealed record HeldPlace(Ty.Ref To, Expr Address, Ty.Enum Of, string Text, Span Span) : Expr(To) { public override bool Eager => Address.Eager; }
+public sealed record HeldPlace(Ty.Ref To, Expr Address, Ty Of, string Text, Span Span) : Expr(To) { public override bool Eager => Address.Eager; }
 /// <summary>Base address of an in-place state field in a tick block or either side of a migration.</summary>
 public sealed record StateAddress(Variable Field) : Expr(Ty.Ptr);
 /// <summary>Represents <c>&amp;state</c> passed from a tick to a helper function; scalar fields are spilled before the call and reloaded afterward.</summary>
@@ -96,6 +96,8 @@ public sealed record MemoryRead(Ty Type, Expr At) : Expr(Type) { public override
     public bool Viewed { get; init; }
     /// <summary>Value-numbering symbol for this location when no external code can mutate it; matching symbols share values.</summary>
     public Variable? Holds { get; init; }
+    /// <summary>The population in whose member this lies: a reference to it ends when a member is removed (<see cref="HeldPlaces"/>).</summary>
+    public Ty.Population? Of { get; init; }
 }
 /// <summary>Attaches proofs of <c>A + Plus &lt;= B</c> to an address. Only proof checking (<see cref="Lowering.Believed"/>) emits tests.</summary>
 public sealed record Vouched(Expr At, Seq<(Expr A, System.Numerics.BigInteger Plus, Expr B)> Facts) : Expr(At.Type) { public override bool Eager => At.Eager; }
@@ -152,9 +154,13 @@ public sealed record ShownPlace(Variable Field, int Offset, Seq<(Expr Index, int
     public UInt128[][]? Rows { get; init; }
     /// <summary>World-supplied constant parameter, if applicable.</summary>
     public Variable? Number { get; init; }
+    /// <summary>The population that this is a member of, as long as nothing has asked whether it lives. Its place is the last index.</summary>
+    public ShownPlace? Home { get; init; }
+    /// <summary>Whether a member of a population is the one that stood here a tick before. Else nothing lies between the two ticks.</summary>
+    public Expr? Stayed { get; init; }
 }
 /// <summary>Placeholder for a sampled struct whose members are read individually when accessed.</summary>
-public sealed record ShownStruct(ShownPlace Place) : Expr(new Ty.Record(((Ty.Record)Place.Type).Name, [], ((Ty.Record)Place.Type).Home)) { public override bool Eager => false; }
+public sealed record ShownStruct(ShownPlace Place) : Expr(Place.Type is Ty.Record r ? new Ty.Record(r.Name, [], r.Home) : new Ty.Record($"{Place.Type}", [], "")) { public override bool Eager => false; }
 /// <summary>Shader floating-point intrinsic identified by its source name.</summary>
 public sealed record Shading(Ty Type, string Name, Seq<Expr> Args) : Expr(Type) { public override bool Eager => Args.All(a => a.Eager); }
 public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result) {
@@ -412,6 +418,10 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
 
     /// <summary>Returns the byte offset of the <paramref name="leaf"/>-th scalar or vector within <paramref name="t"/>.</summary>
     public static int LeafOffset(LType t, int leaf, LayoutRule rule, out LType type) {
+        if (t is HandleType) {
+            type = LType.Of(Kind.U32);  // The place, and then the generation.
+            return leaf * 4;
+        }
         if (t is not StructType st) {
             type = t;
             return leaf * 8;  // Multi-word tagged enums store their words at 8-byte offsets.
@@ -426,5 +436,5 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
         }
     }
 
-    static int Leaves(LType t) => t is StructType st ? st.Fields.Sum(f => Leaves(f.Type)) : t is EnumType { Holds: true } e ? Math.Max(1, Measure.Named(e, LayoutRule.State).Size / 8) : 1;
+    static int Leaves(LType t) => t is StructType st ? st.Fields.Sum(f => Leaves(f.Type)) : t is EnumType { Holds: true } e ? Math.Max(1, Measure.Named(e, LayoutRule.State).Size / 8) : t is HandleType ? 2 : 1;
 }

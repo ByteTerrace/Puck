@@ -146,7 +146,7 @@ public sealed partial class Checker {
 
     /// <summary>Materializes an expression in source order when an enclosing <c>else</c> branch is active.</summary>
     Expr Settled(Expr e, Span span) {
-        if (e is Sampled { Place: not null }) {
+        if (e is Sampled { Place: not null } or ShownStruct) {
             return e;  // Handled directly by `match` or `let`.
         }
         if (e.Type is Ty.Maybe maybe) {

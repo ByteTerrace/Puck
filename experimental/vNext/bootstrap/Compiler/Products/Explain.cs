@@ -38,14 +38,15 @@ public static partial class Explain {
         }
         var session = new Session();
         foreach (var e in earlier) {
-            var ran = session.Compile([new Source(path, e)], true);
+            var ran = session.Compile(Files.Complete(new Source(path, e)), true);
             if (ran.Said.Count > 0) return new("compose", ran.Said);
             foreach (var w in ran.Worlds) session.Accept(w);
         }
-        var checkedOnce = session.Check([source]);
+        var sources = Files.Complete(source);
+        var checkedOnce = session.Check(sources);
         if (checkedOnce.All.Count > 0) return new("check", checkedOnce.Said);
         if (new Trials().Try(checkedOnce).Concat(checkedOnce.Remarks).ToList() is { Count: > 0 } wrong) return new("check", wrong);
-        var made = session.Compile([source], true);
+        var made = session.Compile(sources, true);
         if (made.Said.Count > 0) return new("compose", made.Said);
         return new("prices", [.. made.Modules.Values.SelectMany(m => Usuals.Price(made.Modules, m, X64.Zen2.Core, X64.Tier.Low)).Select(b => b.Refusal).OfType<Diagnostic>()]);
     }

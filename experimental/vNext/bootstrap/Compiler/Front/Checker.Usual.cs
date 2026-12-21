@@ -162,6 +162,10 @@ public static class Plants {
     public const string InSteps = "in steps", GuardShort = "guard short", FactShort = "fact short", RelationShort = "relation short", BreakUnseen = "break unseen", SelfUnseen = "self unseen", MemberShort = "member short", SumUnstopped = "sum unstopped", RoundedDown = "rounded down", CoefficientShort = "coefficient short", TurnShort = "turn short", WriteShort = "write short", HoleNamed = "a hole named";
     /// <summary>Machine code of trials that subtracts where the function adds (front/examples).</summary>
     public const string OtherCode = "other code";
+    /// <summary>A pass that asks for the target and does not note it, so that both targets get the code of one (x86/ends).</summary>
+    public const string Unasked = "unasked";
+    /// <summary>Deposits and extracts that take the mask for the bits, in code for ISA 2 alone (front/examples).</summary>
+    public const string Swapped = "swapped";
     static readonly AsyncLocal<string?> now = new();
     public static string? Now { get => now.Value; set => now.Value = value; }
     public static bool Has(string plant) => Now == plant;

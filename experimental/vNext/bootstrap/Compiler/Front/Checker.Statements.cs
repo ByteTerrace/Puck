@@ -255,6 +255,11 @@ public sealed partial class Checker {
                     Places = place.Span.Length > 0 ? [(place.Span, "bound here")] : [],
                     Help = "Separate the operations so the call does not receive both references.",
                 }
+                : place.Of is Ty.Population ? new($"{name} may be gone: a member of `{place.Text.TrimStart('&')}` may have been removed") {
+                    Note = "The check does not know which member goes.",
+                    Places = place.Span.Length > 0 ? [(place.Span, "bound here")] : [],
+                    Help = $"Use {name} before the member is removed, or `continue` or `return` after it.",
+                }
                 : new($"Reference {name} into `{place.Text}` may be invalid after a write") {
                     Note = "A write to the same enum or optional type can change the variant. The check ignores indices.",
                     Places = place.Span.Length > 0 ? [(place.Span, "bound here")] : [],
@@ -552,7 +557,7 @@ public sealed partial class Checker {
         if (said.Kind == SyntaxKind.Invoke && (said.Nodes[0].Text is "store" or "tick" or "begin" || Quietly(said, null).Type == Ty.None)) {
             return CallStatement(s);
         }
-        var holds = Fit(said, Ty.Bool);
+        var holds = Adds(said) ? Arrived(said) ?? UnknownValue : Fit(said, Ty.Bool);
         Narrow(holds, true);
         // Payload enums have no single scalar representation to print in the failure report.
         if (holds is Comparison { Op: Cmp.Eq, A: { Exact: null, Type: not Ty.Enum { Holds: true } }, B.Exact: null } eq) {
@@ -831,6 +836,16 @@ public sealed partial class Checker {
         }
         var steps = new List<Statement>();
         place = Steady(place, ahead ?? steps);
+        if (place.Home is not null) {
+            asked = true;
+            if (failing is null || ahead is null) {
+                Error("T048", value.Span, new($"`{value.Text}` may be gone") {
+                    Help = "Use `if let`, or add an `else` branch that exits.",
+                }, StandAt(value.Span.End, $" else {{ return {Zero(current.Result)} }}"));
+                return null;
+            }
+            place = Met(place, value.Span);
+        }
         if (place.Type is Ty.Enum { Optional: true } perhaps) {
             asked = true;
             if (failing is null) {
@@ -1500,6 +1515,9 @@ public sealed partial class Checker {
         if (s.Token(TokenKind.Name, 1) is not { } n || s.Nodes.Count == 0 || s.Nodes[^1] is not { Kind: SyntaxKind.Block } body) {
             return null;
         }
+        if (s.Nodes is [_, _] && s.Nodes[0].Kind != SyntaxKind.Block) {
+            return Each(s, s.Nodes[0], body, result);
+        }
         var nth = ++current.Loops;
         var typed = ResultNode(s);
         var parts = s.Nodes.Where(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block).ToList();
@@ -1818,6 +1836,9 @@ public sealed partial class Checker {
             return at.Type.IsUnknown || value.Type.IsUnknown ? null : new MemoryWrite(type!, at, value);
         }
         alone = call.Span;
+        if (call.Nodes[0] is { Kind: SyntaxKind.Select, Nodes.Count: > 0 } to && to.Token(TokenKind.Name) is { } named && Peopled(call, to, to.TextOf(named)) is { } done) {
+            return done is Sequence { First: var steps } ? new Do(new Sequence(steps, Constant(Ty.U32, 0))) : null;
+        }
         var bound = Bind(call, null);
         if (bound is Invoke { Type: var answer } && answer != Ty.None) {
             if (answer == current.Result && current.Syntax.Child(SyntaxKind.Block)?.Nodes is [.., var end] && end == s) {
