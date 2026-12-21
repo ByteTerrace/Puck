@@ -860,7 +860,8 @@ public sealed partial class Checker {
             }
             // Marked at the tick itself: a kept body moves all its places along with its own text.
             list.Skip(before).ToList().ForEach(x => x.Start = tick.Syntax.Span.Start);
-            tick.Calls.Add((s.Step, Span.At(tick.Syntax.Span.Start)));
+            // A script that was refused before its body was read has no step, and so nothing that the tick calls.
+            if (s.Step is not null) tick.Calls.Add((s.Step, Span.At(tick.Syntax.Span.Start)));
         }
         foreach (var f in module.Fields.Where(f => f.Variable.Type is Ty.Population p && Waiting(p.Element))) {
             list.Add(Settled((Ty.Population)f.Variable.Type, Past(new Read(Whole(self)), fields[f.Variable.Index])));

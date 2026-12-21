@@ -1,0 +1,6 @@
+// Missing: a call cannot take `&state` beside a block, even one that touches no field; with `of = flock` it can.
+module Each
+state { n: u32 = 0 }
+fn each(own: &State, do: fn(i: u32)) { for i in 0..3 { do(i = i) } }
+// says T036 placeholder
+tick { each(own = &state, do = (i) { let _ = i }) }

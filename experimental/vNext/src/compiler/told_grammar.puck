@@ -1,0 +1,811 @@
+/// The words of the mistakes that the parser reports.
+module ToldGrammar
+import Words
+import Grammar
+import Said
+import Views
+
+// What a message names where something is missing or does not belong, by the number of `Expected` in grammar.puck:
+// a thing whose name is wanted with an example of one, or what is expected with what an edit writes.
+struct Wanted {
+  said: [u8]
+  insert: [u8]
+  names: bool
+}
+
+const expected = [
+  Wanted(said = "", insert = "", names = false),
+  Wanted(said = "the module", insert = "Main", names = true),
+  Wanted(said = "the interface", insert = "Os", names = true),
+  Wanted(said = "the imported module", insert = "Other", names = true),
+  Wanted(said = "the input", insert = "stick", names = true),
+  Wanted(said = "the `workload` block", insert = "walking", names = true),
+  Wanted(said = "the script", insert = "knock", names = true),
+  Wanted(said = "the cell", insert = "context", names = true),
+  Wanted(said = "the random source", insert = "sea", names = true),
+  Wanted(said = "the constant", insert = "value", names = true),
+  Wanted(said = "the type parameter", insert = "T", names = true),
+  Wanted(said = "the struct", insert = "Record", names = true),
+  Wanted(said = "the field", insert = "field", names = true),
+  Wanted(said = "the member", insert = "member", names = true),
+  Wanted(said = "the enum", insert = "Kind", names = true),
+  Wanted(said = "the value", insert = "value", names = true),
+  Wanted(said = "the parameter", insert = "x", names = true),
+  Wanted(said = "the calling convention (`c`, `win64`, `sysv`, or `puck`)", insert = "win64", names = true),
+  Wanted(said = "the function", insert = "f", names = true),
+  Wanted(said = "the foreign function", insert = "Function", names = true),
+  Wanted(said = "the pass", insert = "draw", names = true),
+  Wanted(said = "the pass kind", insert = "graphics", names = true),
+  Wanted(said = "the vertex position output", insert = "position", names = true),
+  Wanted(said = "the interpolated output", insert = "ink", names = true),
+  Wanted(said = "the fragment color output", insert = "color0", names = true),
+  Wanted(said = "the fragment position output", insert = "position", names = true),
+  Wanted(said = "the stage output", insert = "position", names = true),
+  Wanted(said = "the stage output", insert = "color0", names = true),
+  Wanted(said = "the instance count label", insert = "instances", names = true),
+  Wanted(said = "the node", insert = "Main", names = true),
+  Wanted(said = "the world", insert = "Main", names = true),
+  Wanted(said = "the platform", insert = "windows", names = true),
+  Wanted(said = "the seat", insert = "pad", names = true),
+  Wanted(said = "the port", insert = "link", names = true),
+  Wanted(said = "the sending world", insert = "World", names = true),
+  Wanted(said = "its export", insert = "intent", names = true),
+  Wanted(said = "the export", insert = "drive", names = true),
+  Wanted(said = "the instance", insert = "Module", names = true),
+  Wanted(said = "the module", insert = "Module", names = true),
+  Wanted(said = "the budget name", insert = "cpu", names = true),
+  Wanted(said = "the device profile", insert = "deck", names = true),
+  Wanted(said = "the module's type", insert = "Type", names = true),
+  Wanted(said = "the type of a member's name", insert = "Id", names = true),
+  Wanted(said = "the value", insert = "x", names = true),
+  Wanted(said = "the member's name", insert = "id", names = true),
+  Wanted(said = "the loop's counter", insert = "i", names = true),
+  Wanted(said = "the payload binding", insert = "value", names = true),
+  Wanted(said = "a raw module", insert = "name", names = true),
+  Wanted(said = "a type or type group", insert = "name", names = true),
+  Wanted(said = "a lane", insert = "name", names = true),
+  Wanted(said = "an enum variant", insert = "name", names = true),
+  Wanted(said = "a retired field", insert = "name", names = true),
+  Wanted(said = "a retired member", insert = "name", names = true),
+  Wanted(said = "the script's earlier name", insert = "name", names = true),
+  Wanted(said = "the source's earlier name", insert = "name", names = true),
+  Wanted(said = "the field's earlier name", insert = "name", names = true),
+  Wanted(said = "the member's earlier name", insert = "name", names = true),
+  Wanted(said = "the value's earlier name", insert = "name", names = true),
+  Wanted(said = "the export's earlier name", insert = "name", names = true),
+  Wanted(said = "the instance's earlier name", insert = "name", names = true),
+  Wanted(said = "a type", insert = "fixed64", names = false),
+  Wanted(said = "a value", insert = "0", names = false),
+  Wanted(said = "a member name", insert = "x", names = false),
+  Wanted(said = "'..='", insert = "..=", names = false),
+  Wanted(said = "'\"symbol\"'", insert = "\"symbol\"", names = false),
+  Wanted(said = "'\"GLIBC_2.34\"'", insert = "\"GLIBC_2.34\"", names = false),
+  Wanted(said = "'60'", insert = "60", names = false),
+  Wanted(said = "'4'", insert = "4", names = false),
+  Wanted(said = "'1'", insert = "1", names = false),
+  Wanted(said = "a function declaration (`fn name(...) -> type`)", insert = "", names = false),
+  Wanted(said = "a module item", insert = "", names = false),
+  Wanted(said = "a state field (`name: type = default`)", insert = "", names = false),
+  Wanted(said = "a struct member (`name: type` or `name: type = default`)", insert = "", names = false),
+  Wanted(said = "an enum variant (`name` or `name = number`)", insert = "", names = false),
+  Wanted(said = "a parameter (`name: type`)", insert = "", names = false),
+  Wanted(said = "a foreign function (`fn Name(...) -> type`)", insert = "", names = false),
+  Wanted(said = "a budget entry (`name amount unit`)", insert = "", names = false),
+  Wanted(said = "a statement", insert = "", names = false),
+  Wanted(said = "a variant name or `else`", insert = "", names = false),
+  Wanted(said = "a value", insert = "", names = false),
+  Wanted(said = "`module`, `interface`, `world`, or `node`", insert = "", names = false),
+  Wanted(said = "a module item or top-level declaration", insert = "", names = false),
+  Wanted(said = "an exportable declaration", insert = "", names = false),
+  Wanted(said = "`vertex`, `fragment`, `kernel` or `draw`", insert = "", names = false),
+  Wanted(said = "a declaration or instance", insert = "", names = false),
+  Wanted(said = "an operator", insert = "", names = false),
+  Wanted(said = "'from'", insert = "from", names = false)
+]
+const expected_count: u32 = length(expected)
+
+// How a token of each kind is written, for a message that expects one, by the number of the kind.
+struct Spelt { text: [u8] }
+
+const spellings = [
+  Spelt(text = ""),
+  Spelt(text = "name"),
+  Spelt(text = "0"),
+  Spelt(text = "\"\""),
+  Spelt(text = ""),
+  Spelt(text = "("),
+  Spelt(text = ")"),
+  Spelt(text = "{"),
+  Spelt(text = "}"),
+  Spelt(text = "["),
+  Spelt(text = "]"),
+  Spelt(text = ","),
+  Spelt(text = ":"),
+  Spelt(text = ";"),
+  Spelt(text = "."),
+  Spelt(text = ".."),
+  Spelt(text = "..="),
+  Spelt(text = "..."),
+  Spelt(text = "->"),
+  Spelt(text = "@"),
+  Spelt(text = "?"),
+  Spelt(text = "="),
+  Spelt(text = "=="),
+  Spelt(text = "!="),
+  Spelt(text = "<"),
+  Spelt(text = "<="),
+  Spelt(text = ">"),
+  Spelt(text = ">="),
+  Spelt(text = "<<"),
+  Spelt(text = ">>"),
+  Spelt(text = "+"),
+  Spelt(text = "-"),
+  Spelt(text = "*"),
+  Spelt(text = "/"),
+  Spelt(text = "%"),
+  Spelt(text = "&"),
+  Spelt(text = "|"),
+  Spelt(text = "^"),
+  Spelt(text = "~")
+]
+const spelling_count: u32 = length(spellings)
+
+// The codes of the mistakes, by the number of `Words.DiagCode`: a mistake without words of its own says its code.
+const codes = [
+  Spelt(text = "L001"),
+  Spelt(text = "L002"),
+  Spelt(text = "L003"),
+  Spelt(text = "L004"),
+  Spelt(text = "L005"),
+  Spelt(text = "L006"),
+  Spelt(text = "L007"),
+  Spelt(text = "L008"),
+  Spelt(text = "L009"),
+  Spelt(text = "L010"),
+  Spelt(text = "L011"),
+  Spelt(text = "S001"),
+  Spelt(text = "S002"),
+  Spelt(text = "S003"),
+  Spelt(text = "S004"),
+  Spelt(text = "S005"),
+  Spelt(text = "S006"),
+  Spelt(text = "S007"),
+  Spelt(text = "S008"),
+  Spelt(text = "S010")
+]
+const code_count: u32 = length(codes)
+
+positional fn eq(a: [u8], b: [u8]) -> bool { return Views.equal(a = a, b = b) }
+
+positional fn wanted_said(a: u32) -> [u8] {
+  if a >= expected_count { return "" }
+  return expected[a].said
+}
+
+positional fn wanted_insert(a: u32) -> [u8] {
+  if a >= expected_count { return "" }
+  return expected[a].insert
+}
+
+positional fn wanted_names(a: u32) -> bool {
+  if a >= expected_count { return false }
+  return expected[a].names
+}
+
+positional fn spelling(kind: u32) -> [u8] {
+  if kind >= spelling_count { return "" }
+  return spellings[kind].text
+}
+
+positional fn count(tokens: [Words.Token]) -> u32 {
+  let n: u32 = u32(length(tokens)) else { return 0 }
+  return n
+}
+
+positional fn no_token() -> Words.Token {
+  return Words.Token(
+    kind = .End,
+    start = 0,
+    length = 0,
+    trivia = 0,
+    value_start = 0,
+    value_length = 0,
+    has_value = false,
+  )
+}
+
+// The token with the number `i`, or the last one, which ends the file, for a number past it.
+positional fn token(tokens: [Words.Token], i: u32) -> Words.Token {
+  let n = count(tokens)
+  if n == 0 { return no_token() }
+  let at = if i < n then i else n - 1
+  return tokens[at] else no_token()
+}
+
+positional fn end_of(t: Words.Token) -> u32 { return wrap(t.start + t.length) }
+
+// Where the token before `i` ends.
+positional fn after(tokens: [Words.Token], i: u32) -> u32 {
+  if i == 0 { return 0 }
+  return end_of(token(tokens, i - 1))
+}
+
+positional fn kind_at(tokens: [Words.Token], i: u32) -> Words.TokenKind {
+  if i >= count(tokens) { return .End }
+  return token(tokens, i).kind
+}
+
+positional fn slice(source: [u8], start: u32, end: u32) -> [u8] { return source[start..end] else "" }
+
+positional fn text_of(source: [u8], t: Words.Token) -> [u8] { return slice(source, t.start, end_of(t)) }
+
+// The token that begins at byte `start`, or the last one, which ends the file, if none does.
+positional fn token_at(tokens: [Words.Token], start: u32) -> u32 {
+  let n = count(tokens)
+  if n == 0 { return 0 }
+  var low: u32 = 0
+  var high: u32 = n - 1
+  while low < high bound 40 {
+    let middle = wrap(low + wrap(high - low) / 2)
+    if token(tokens, middle).start < start { low = wrap(middle + 1) } else { high = middle }
+  }
+  return if token(tokens, low).start == start then low else n - 1
+}
+
+positional fn opens(kind: Words.TokenKind) -> bool {
+  return kind == .OpenParen or kind == .OpenBracket or kind == .OpenBrace
+}
+
+positional fn closes(kind: Words.TokenKind) -> bool {
+  return kind == .CloseParen or kind == .CloseBracket or kind == .CloseBrace
+}
+
+// Whether a compound assignment such as `+=` begins at token `i`.
+positional fn compounds(tokens: [Words.Token], i: u32) -> bool {
+  let k = token(tokens, i).kind
+  let sign = k == .Plus
+      or k == .Minus
+      or k == .Star
+      or k == .Slash
+      or k == .Percent
+      or k == .Ampersand
+      or k == .Pipe
+      or k == .Caret
+      or k == .ShiftLeft
+      or k == .ShiftRight
+  if not sign or wrap(i + 1) >= count(tokens) { return false }
+  let next = token(tokens, wrap(i + 1))
+  return next.kind == .Assign and next.trivia == 0
+}
+
+positional fn has_dot(text: [u8]) -> bool {
+  for i in 0..length(text) { if text[i] == '.' { return true } }
+  return false
+}
+
+// Whether `text` stands between two single quotes.
+positional fn in_quotes(text: [u8]) -> bool {
+  let n = length(text)
+  if n < 2 { return false }
+  let first = text[0..1]
+  let last = text[n - 1..n]
+  return eq(first, "'") and eq(last, "'")
+}
+
+// `text` without its first and last byte, which are its quotes.
+positional fn unquoted(text: [u8]) -> [u8] {
+  let n = length(text)
+  if n < 2 { return text }
+  return text[1..n - 1]
+}
+
+positional fn put_slice(b: &Said.Book, source: [u8], start: u32, end: u32) { Said.put(&b, slice(source, start, end)) }
+
+// What stands at token `i`, as a message names it.
+positional fn put_found(b: &Said.Book, source: [u8], tokens: [Words.Token], i: u32) {
+  let t = token(tokens, i)
+  if t.kind == .End {
+    Said.put(&b, "end of file")
+    return
+  }
+  Said.put(&b, "`")
+  Said.put(&b, text_of(source, t))
+  Said.put(&b, "`")
+}
+
+// The token that stands where a message is, with or without the words "at end of file".
+positional fn put_unexpected(b: &Said.Book, source: [u8], tokens: [Words.Token], at: u32, d: Words.Diag) {
+  if token(tokens, at).kind == .End {
+    Said.put(&b, "at end of file")
+    return
+  }
+  Said.put(&b, "`")
+  put_slice(&b, source, d.start, d.end)
+  Said.put(&b, "`")
+}
+
+// A missing token or name: what is expected, and the text that an edit writes after the token before. `prefix`
+// stands before `said`; `quoted` puts `said` in backticks, as its own quotes do.
+positional fn missing(
+  b: &Said.Book,
+  source: [u8],
+  tokens: [Words.Token],
+  at: u32,
+  prefix: [u8],
+  said: [u8],
+  quoted: bool,
+  insert: [u8],
+) {
+  Said.put(&b, "Expected ")
+  Said.put(&b, prefix)
+  if quoted {
+    Said.put(&b, "`")
+    Said.put(&b, said)
+    Said.put(&b, "`")
+  } else if length(prefix) == 0 and in_quotes(said) {
+    Said.put(&b, "`")
+    Said.put(&b, unquoted(said))
+    Said.put(&b, "`")
+  } else {
+    Said.put(&b, said)
+  }
+  Said.put(&b, ", found ")
+  put_found(&b, source, tokens, at)
+  let tight = eq(insert, ")")
+      or eq(insert, "]")
+      or eq(insert, ",")
+      or eq(insert, ":")
+      or eq(insert, ">")
+      or eq(insert, ".")
+  let place = after(tokens, at)
+  // Which operand a missing `)` should follow cannot be told where an operator stands since its `(`.
+  var unsure = false
+  if eq(insert, ")") {
+    var level: i32 = 0
+    var i = at
+    var open = at
+    var found = false
+    while i > 0 bound Views.most {
+      i = i - 1
+      let k = token(tokens, i).kind
+      if level <= 0 and opens(k) {
+        found = true
+        open = i
+        break
+      }
+      let step: i32 = if closes(k) then 1 else if opens(k) then -1 else 0
+      level = wrap(level + step)
+    }
+    if found {
+      var j = open
+      while j < at bound Views.most {
+        let t = token(tokens, j)
+        if Grammar.precedence(kind = t.kind, word = text_of(source, t)) > 0 {
+          unsure = true
+          break
+        }
+        j = wrap(j + 1)
+      }
+    }
+  }
+  let sure = tight
+      or eq(insert, "(")
+      or eq(insert, "[")
+      or eq(insert, "{")
+      or eq(insert, "}")
+      or eq(insert, "=")
+      or eq(insert, "->")
+      or eq(insert, ";")
+  Said.edit(&b, place, place, if unsure or not sure then .suggestion else .fix)
+  if not tight { Said.put(&b, " ") }
+  Said.put(&b, insert)
+}
+
+// Where the value of a compound assignment begins, whose sign is token `sign` and whose value ends at byte `end`.
+positional fn right_start(tokens: [Words.Token], sign: u32, end: u32) -> u32 {
+  let n = count(tokens)
+  let last = if n > 0 then n - 1 else 0
+  return min(token(tokens, min(wrap(sign + 2), last)).start, end)
+}
+
+// The long form of a compound assignment: `x = x + value`, of a statement that begins at byte `unit`, whose sign is
+// token `sign` and whose value ends at byte `end`. The value stands in brackets where it is `grouped`.
+positional fn put_long(
+  b: &Said.Book,
+  source: [u8],
+  tokens: [Words.Token],
+  sign: u32,
+  unit: u32,
+  end: u32,
+  grouped: bool,
+) {
+  let target_end = after(tokens, sign)
+  put_slice(&b, source, unit, target_end)
+  Said.put(&b, " = ")
+  put_slice(&b, source, unit, target_end)
+  Said.put(&b, " ")
+  Said.put(&b, text_of(source, token(tokens, sign)))
+  Said.put(&b, " ")
+  if grouped { Said.put(&b, "(") }
+  put_slice(&b, source, right_start(tokens, sign, end), end)
+  if grouped { Said.put(&b, ")") }
+}
+
+positional fn s001(b: &Said.Book, source: [u8], tokens: [Words.Token], d: Words.Diag, at: u32) {
+  if d.what == 0 {
+    // A is the kind of the token that is missing.
+    missing(&b, source, tokens, at, "", spelling(d.a), true, spelling(d.a))
+  } else if d.what == 1 {
+    // A is the `Expected` that is missing.
+    missing(
+      &b,
+      source,
+      tokens,
+      at,
+      if wanted_names(d.a) then "a name for " else "",
+      wanted_said(d.a),
+      false,
+      wanted_insert(d.a),
+    )
+  } else if d.what == 2 {
+    // A value where a type stands: A is 0 for a field of state and 1 for a member of a struct. The span is the `=`.
+    let colon: u32 = if at > 0 and token(tokens, at - 1).kind == .Colon then 1 else 0
+    let before = if at > colon then at - 1 - colon else 0
+    let name = text_of(source, token(tokens, before))
+    let minus = kind_at(tokens, wrap(at + 1)) == .Minus
+    let i = wrap(at + (if minus then 2 else 1))
+    let valued = i < count(tokens)
+    let value_token = token(tokens, i)
+    let raw = if valued then text_of(source, value_token) else ""
+    // A text between quotes says what its letters say.
+    let inner = if value_token.kind == .String then unquoted(raw) else raw
+    let numbered = kind_at(tokens, i) == .Number
+    // A letter between quotes is a number without a fraction, whatever the letter.
+    let dotted = has_dot(raw) and not value_token.has_value
+    let truth = eq(inner, "true") or eq(inner, "false")
+    let known = numbered or truth
+    Said.put(&b, "Expected a type for ")
+    Said.put(&b, if d.a == 0 then "field" else "member")
+    Said.put(&b, " `")
+    Said.put(&b, name)
+    Said.put(&b, "`, found `=`")
+    Said.turn(&b, .help)
+    Said.put(&b, "Write the type between the name and the value, as in `")
+    Said.put(&b, name)
+    Said.put(&b, ": ")
+    if numbered {
+      Said.put(&b, if dotted then "fixed64" else if minus then "i32" else "u32")
+    } else if truth {
+      Said.put(&b, "bool")
+    } else {
+      Said.put(&b, "type")
+    }
+    Said.put(&b, " = ...`.")
+    let place = after(tokens, at)
+    Said.edit(&b, place, place, if known then .suggestion else .placeholder)
+    Said.put(&b, if colon > 0 then " " else ": ")
+    if numbered {
+      Said.put(&b, if dotted then "fixed64" else if minus then "i32" else "u32")
+    } else if truth {
+      Said.put(&b, "bool")
+    } else {
+      Said.put(&b, "fixed64")
+    }
+  } else if d.what == 3 {
+    // `++` or `--` where a value stands.
+    Said.put(&b, "There is no operator `")
+    put_slice(&b, source, d.start, d.end)
+    Said.put(&b, "`")
+    Said.turn(&b, .note)
+    Said.put(&b, "Changing a variable gives no value.")
+  } else if d.what == 4 {
+    // A compound assignment where a value stands: A is the byte where the value began.
+    Said.put(&b, "`")
+    put_slice(&b, source, d.start, d.end)
+    Said.put(&b, "` is a statement and has no value")
+    Said.turn(&b, .help)
+    Said.put(&b, "Assign on its own line, then use `")
+    put_slice(&b, source, d.a, after(tokens, at))
+    Said.put(&b, "`.")
+  } else if d.what == 5 {
+    // A is the number of the keyword that is missing.
+    let word = Grammar.keyword(id = clamp(d.a))
+    missing(&b, source, tokens, at, "", word, true, word)
+  } else {
+    put_code(&b, d)
+  }
+}
+
+positional fn s002(b: &Said.Book, source: [u8], tokens: [Words.Token], d: Words.Diag, at: u32) {
+  if d.what == 0 {
+    // A token written twice.
+    Said.put(&b, "Duplicate token ")
+    put_unexpected(&b, source, tokens, at, d)
+    Said.edit(&b, d.start, d.end, .suggestion)
+  } else if d.what == 1 or d.what == 2 {
+    // One token too many before the kind of token in A, or before the example that the `Expected` in A gives.
+    Said.put(&b, "Unexpected token ")
+    put_unexpected(&b, source, tokens, at, d)
+    Said.put(&b, " before `")
+    Said.put(&b, if d.what == 1 then spelling(d.a) else wanted_insert(d.a))
+    Said.put(&b, "`")
+    Said.edit(&b, d.start, d.end, .suggestion)
+  } else if d.what == 3 {
+    // A token in place of the `Expected` in A.
+    Said.put(&b, "Expected ")
+    Said.put(&b, wanted_said(d.a))
+    Said.put(&b, ", found ")
+    put_found(&b, source, tokens, at)
+    Said.edit(&b, d.start, d.end, .suggestion)
+  } else if d.what == 4 {
+    Said.put(&b, "Unexpected `}` before the next indented line")
+    Said.edit(&b, d.start, d.end, .suggestion)
+  } else if d.what == 5 {
+    // The span holds all the values.
+    Said.put(&b, "Values separated by commas need parentheses")
+    Said.turn(&b, .help)
+    Said.put(&b, "Enclose all of them in one pair of parentheses.")
+    Said.edit(&b, d.start, d.start, .suggestion)
+    Said.put(&b, "(")
+    Said.edit(&b, d.end, d.end, .suggestion)
+    Said.put(&b, ")")
+  } else if d.what >= 6 and d.what <= 9 {
+    // A compound assignment with an operator that has none: A is the byte where the statement begins and B where
+    // its value ends. From 6, 1 more where the value is itself an operation and 2 more where the place holds a
+    // call, which the long form would run twice.
+    let grouped = (d.what - 6) & 1 != 0
+    let twice = (d.what - 6) & 2 != 0
+    Said.put(&b, "Compound assignment `")
+    put_slice(&b, source, d.start, d.end)
+    Said.put(&b, "` is not supported")
+    Said.turn(&b, .help)
+    Said.put(&b, "Write `")
+    put_long(&b, source, tokens, at, d.a, d.b, grouped)
+    Said.put(&b, "`.")
+    Said.edit(&b, d.a, d.b, if twice then .suggestion else .fix)
+    put_long(&b, source, tokens, at, d.a, d.b, grouped)
+  } else if d.what == 10 {
+    // `++` or `--` as a statement: A is the byte where the statement begins.
+    let by = text_of(source, token(tokens, at))
+    Said.put(&b, "There is no operator `")
+    put_slice(&b, source, d.start, d.end)
+    Said.put(&b, "`")
+    Said.turn(&b, .help)
+    Said.put(&b, "Write `")
+    put_slice(&b, source, d.a, after(tokens, at))
+    Said.put(&b, " ")
+    Said.put(&b, by)
+    Said.put(&b, "= 1`.")
+    Said.edit(&b, after(tokens, at), d.end, .fix)
+    Said.put(&b, " ")
+    Said.put(&b, by)
+    Said.put(&b, "= 1")
+  } else if d.what == 11 {
+    Said.put(&b, "`match` is a statement and has no value")
+    Said.turn(&b, .help)
+    Said.put(&b, "Declare a `var` before the `match` and assign it in each match arm.")
+    Said.edit(&b, d.start, d.end, .placeholder)
+    Said.put(&b, "0")
+  } else if d.what == 12 {
+    // A type on what takes its type from an input: A is 0 for a seat, 1 for a port and 2 for an export.
+    Said.put(&b, if d.a == 0 then "A seat" else if d.a == 1 then "A port" else "An export")
+    Said.put(&b, " cannot have a type annotation")
+    Said.turn(&b, .note)
+    Said.put(&b, "Its type is inferred from the bound input.")
+    Said.turn(&b, .help)
+    Said.put(&b, "Remove the type annotation.")
+    Said.edit(&b, d.start, d.end, .suggestion)
+  } else {
+    put_code(&b, d)
+  }
+}
+
+positional fn s004(b: &Said.Book, source: [u8], tokens: [Words.Token], d: Words.Diag, at: u32) {
+  if d.what == 0 {
+    // A misspelt keyword: A is the `Expected` that stands here and B the number of the keyword that was meant.
+    let meant = Grammar.keyword(id = clamp(d.b))
+    Said.put(&b, "Expected ")
+    Said.put(&b, wanted_said(d.a))
+    Said.put(&b, ", found `")
+    put_slice(&b, source, d.start, d.end)
+    Said.put(&b, "`")
+    Said.turn(&b, .help)
+    Said.put(&b, "Did you mean `")
+    Said.put(&b, meant)
+    Said.put(&b, "`?")
+    Said.edit(&b, d.start, d.end, .suggestion)
+    Said.put(&b, meant)
+  } else if d.what == 1 {
+    Said.put(&b, "Declaration `")
+    put_slice(&b, source, d.start, d.end)
+    Said.put(&b, "` must appear inside a `module`")
+    Said.edit(&b, d.start, d.start, .suggestion)
+    Said.put(&b, "module Main\n")
+  } else if d.what == 2 {
+    // Text that was skipped: A says where (0 a file, 1 a module, 2 a pass, 3 a world, 4 a node) and B is the byte
+    // where it ends.
+    let near: u8 = if token(tokens, at).kind == .Name
+        then Grammar.nearest_item(word = slice(source, d.start, d.end), place = d.a)
+        else 0
+    Said.put(&b, "Expected ")
+    if d.a == 0 {
+      Said.put(&b, "`module`, `interface`, `world`, or `node`")
+    } else if d.a == 1 {
+      Said.put(&b, "a module item or top-level declaration")
+    } else if d.a == 2 {
+      Said.put(&b, "`vertex`, `fragment`, `kernel` or `draw`")
+    } else if d.a == 4 {
+      Said.put(&b, "`os`, `rate`, `worlds`, `retiring`, `entry`, `budget` or an instance")
+    } else {
+      Said.put(&b, "`rate`, `seat`, `port`, `export`, `budget` or an instance")
+    }
+    Said.put(&b, ", found ")
+    put_found(&b, source, tokens, at)
+    if near == 0 {
+      Said.edit(&b, d.start, d.b, .placeholder)
+    } else {
+      Said.turn(&b, .help)
+      Said.put(&b, "Did you mean `")
+      Said.put(&b, Grammar.keyword(id = near))
+      Said.put(&b, "`?")
+      Said.edit(&b, d.start, d.end, .suggestion)
+      Said.put(&b, Grammar.keyword(id = near))
+    }
+  } else {
+    Said.put(&b, "Expected a module item, found `")
+    put_slice(&b, source, d.start, d.end)
+    Said.put(&b, "`")
+    Said.turn(&b, .help)
+    Said.put(&b, "Did you mean `workload`?")
+    Said.edit(&b, d.start, d.end, .suggestion)
+    Said.put(&b, "workload")
+  }
+}
+
+// Nesting too deep: with `what` 1 an expression had begun, at byte A, and the edit puts `0` in its place.
+positional fn s006(b: &Said.Book, source: [u8], tokens: [Words.Token], d: Words.Diag, at: u32) {
+  let from = if d.what == 0 then at else token_at(tokens, d.a)
+  var end = from
+  var level: i32 = 0
+  if token(tokens, end).kind != .End {
+    while true bound Views.most {
+      let k = token(tokens, end).kind
+      let step: i32 = if opens(k) then 1 else if closes(k) then -1 else 0
+      level = wrap(level + step)
+      end = wrap(end + 1)
+      let next = token(tokens, end).kind
+      if next == .End or not (level > 0 or not (closes(next) or next == .Comma)) { break }
+    }
+  }
+  Said.put(&b, "Type, expression or statement nesting exceeds the limit of `")
+  Said.put_number(&b, u64(Grammar.max_depth))
+  Said.put(&b, "` levels")
+  Said.edit(&b, token(tokens, from).start, end_of(token(tokens, if end > 0 then end - 1 else 0)), .suggestion)
+  if d.what != 0 { Said.put(&b, "0") }
+}
+
+// `else` after a compound assignment: A is the byte where the statement begins and B where the value after `else`
+// ends. `what` is 2 where the value before `else` is itself an operation.
+positional fn s010_else(b: &Said.Book, source: [u8], tokens: [Words.Token], d: Words.Diag, at: u32) {
+  var sign = token_at(tokens, d.a)
+  while sign < at and not compounds(tokens, sign) bound Views.most { sign = wrap(sign + 1) }
+  let n = count(tokens)
+  let last = if n > 0 then n - 1 else 0
+  let end = after(tokens, at)
+  let grouped = d.what == 2
+  let other = min(token(tokens, min(wrap(at + 1), last)).start, d.b)
+  Said.put(&b, "`else` after `")
+  put_slice(&b, source, token(tokens, sign).start, end_of(token(tokens, wrap(sign + 1))))
+  Said.put(&b, "` can be read in two ways")
+  Said.turn(&b, .help)
+  Said.put(&b, "Write `")
+  put_slice(&b, source, d.a, after(tokens, sign))
+  Said.put(&b, " = (")
+  put_slice(&b, source, d.a, after(tokens, sign))
+  Said.put(&b, " ")
+  Said.put(&b, text_of(source, token(tokens, sign)))
+  Said.put(&b, " ")
+  if grouped { Said.put(&b, "(") }
+  put_slice(&b, source, right_start(tokens, sign, end), end)
+  if grouped { Said.put(&b, ")") }
+  Said.put(&b, ") else ")
+  put_slice(&b, source, other, d.b)
+  Said.put(&b, "` or `")
+  put_slice(&b, source, d.a, after(tokens, sign))
+  Said.put(&b, " = ")
+  put_slice(&b, source, d.a, after(tokens, sign))
+  Said.put(&b, " ")
+  Said.put(&b, text_of(source, token(tokens, sign)))
+  Said.put(&b, " (")
+  put_slice(&b, source, right_start(tokens, sign, end), end)
+  Said.put(&b, " else ")
+  put_slice(&b, source, other, d.b)
+  Said.put(&b, ")`.")
+}
+
+// A mistake without words of its own says its code.
+positional fn put_code(b: &Said.Book, d: Words.Diag) {
+  let number: u32 = u8(d.code)
+  if number < code_count { Said.put(&b, codes[number].text) }
+}
+
+/// Writes what the mistake `d` of the parser says into the message that is open in `b`: its problem, note and help, and
+/// its edits. `source` is the text that was parsed and `tokens` are its tokens. Each case says what the numbers of its
+/// mistake are; a span that is empty stands at the end of the file, where a token is missing.
+export fn say(b: &Said.Book, source: [u8], tokens: [Words.Token], d: Words.Diag) {
+  let n = count(tokens)
+  // The token that the message stands at. Only a missing token at the end of the file has an empty span.
+  let at = if d.start == d.end then (if n > 0 then n - 1 else 0) else token_at(tokens, d.start)
+  if d.code == .S001 {
+    s001(&b, source, tokens, d, at)
+  } else if d.code == .S002 {
+    s002(&b, source, tokens, d, at)
+  } else if d.code == .S003 {
+    // A is the `Expected` whose name a keyword cannot be.
+    Said.put(&b, "Keyword `")
+    put_slice(&b, source, d.start, d.end)
+    Said.put(&b, "` cannot name ")
+    Said.put(&b, wanted_said(d.a))
+    Said.edit(&b, d.start, d.end, .suggestion)
+    put_slice(&b, source, d.start, d.end)
+    Said.put(&b, "_")
+  } else if d.code == .S004 {
+    s004(&b, source, tokens, d, at)
+  } else if d.code == .S005 {
+    let place = after(tokens, at)
+    Said.put(&b, "`while` loop requires `bound N` (or `unbounded` in node code)")
+    Said.edit(&b, place, place, .suggestion)
+    Said.put(&b, " bound 64")
+  } else if d.code == .S006 {
+    s006(&b, source, tokens, d, at)
+  } else if d.code == .S007 {
+    let here = slice(source, d.start, d.end)
+    let first = here[0..1] else ""
+    let word = if eq(first, "&") then "and" else "or"
+    Said.put(&b, "Use `")
+    Said.put(&b, word)
+    Said.put(&b, "` instead of `")
+    Said.put(&b, here)
+    Said.put(&b, "`")
+    Said.turn(&b, .help)
+    Said.put(&b, "Replace `")
+    Said.put(&b, here)
+    Said.put(&b, "` with `")
+    Said.put(&b, word)
+    Said.put(&b, "`.")
+    Said.edit(&b, d.start, d.end, .fix)
+    Said.put(&b, " ")
+    Said.put(&b, word)
+    Said.put(&b, " ")
+  } else if d.code == .S008 {
+    // A second comparison: A and B are the bytes where the operand before it begins and ends.
+    Said.put(&b, "Chained comparisons are not allowed; join separate comparisons with `and`")
+    Said.edit(&b, d.start, d.start, .suggestion)
+    Said.put(&b, "and ")
+    put_slice(&b, source, d.a, d.b)
+    Said.put(&b, " ")
+  } else if d.code == .S010 {
+    if d.what == 0 {
+      // The span is the operand that needs brackets.
+      Said.put(&b, "Parentheses are required to clarify operator precedence")
+      Said.turn(&b, .help)
+      Said.put(&b, "Parenthesize the subexpression you intend to evaluate first.")
+      Said.edit(&b, d.start, d.start, .fix)
+      Said.put(&b, "(")
+      Said.edit(&b, d.end, d.end, .fix)
+      Said.put(&b, ")")
+    } else {
+      s010_else(&b, source, tokens, d, at)
+    }
+  } else if d.code == .L002 {
+    // A number that takes no type suffix: the span is the suffix.
+    Said.put(&b, "Type suffix `")
+    put_slice(&b, source, d.start, d.end)
+    Said.put(&b, "` is not allowed on this integer")
+    Said.turn(&b, .help)
+    Said.put(&b, "Remove the type suffix.")
+    Said.edit(&b, d.start, d.end, .suggestion)
+  } else {
+    put_code(&b, d)
+  }
+}

@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R011 placeholder
+export fn f(p: ptr) -> u64 { return length(view_from_pointer([u32], p, 1073741824)) }

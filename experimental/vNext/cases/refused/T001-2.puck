@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says T001 placeholder
+fn f(b: i32 in 0..9) -> i32 { var n: i32 = 0 for i in 0..2 { let m = b + i n = m } return n }

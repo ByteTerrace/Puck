@@ -1,0 +1,10 @@
+// edits mend it
+module Main
+import Kinds
+enum Phase { idle busy from working }
+struct Row { phase: Phase shape: Kinds.Shape uses: Kinds.Use size2: u64 from width retired old_size }
+// says T033 fix
+state { row: Row = Row(phase = .idle, shape = Kinds.Shape(side = 1), size2 = 0, uses = .read) count: u32 = 0 }
+raw module Kinds
+export struct Shape { side: u32 }
+export flags Use: u32 { read = 1 write = 2 }

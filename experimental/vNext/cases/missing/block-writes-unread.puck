@@ -1,0 +1,8 @@
+// Missing: returning a call whose block writes a variable fails even when nothing reads it later: bind the result first.
+module Blocks
+fn test(do: fn(i: u32) -> bool) -> bool { return do(i = 1) }
+fn f() -> bool {
+  var x: u32 = 0
+  // says T036 placeholder
+  return test(do = (i) { x = i i > 0 })
+}

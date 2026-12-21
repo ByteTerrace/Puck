@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R001 placeholder
+fn f(a: u128, b: u128) -> u128 { return wrap((a * b) / 3) }

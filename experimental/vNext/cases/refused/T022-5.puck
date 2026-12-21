@@ -1,0 +1,9 @@
+// edits mend it
+raw module Main
+const table: [u32; 4] = [1, 2, 3, 4]
+entry(start: ptr) -> u32 {
+  var sum: u32 = 0
+  // says T022 placeholder
+  for i in 0..4 { sum = wrap(sum + table[i]) sum }
+}
+module Math

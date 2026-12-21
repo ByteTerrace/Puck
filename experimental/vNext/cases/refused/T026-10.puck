@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Box { view: [u8] }
+// says T026 placeholder
+struct All { boxes: &[Box] }

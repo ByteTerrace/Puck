@@ -1,0 +1,5 @@
+// edits mend it
+module Lift
+random luck
+// says E005 placeholder
+fn twice(x: fixed64) -> fixed64 { return x * fixed64(next_random(luck) >> 31) }

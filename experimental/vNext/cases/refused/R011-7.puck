@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R011 placeholder
+export fn f(v: [u8], a: u64, b: u64) -> u8 { if sat(a + 1) <= b and b <= a { return v[999999] } return 0 }

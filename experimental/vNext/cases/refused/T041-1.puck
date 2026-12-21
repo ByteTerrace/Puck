@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+fn f(a: T) -> T where T in integer { return a }
+// says T041 placeholder "u8('0')"
+fn g() { let x = f(a = '0') }

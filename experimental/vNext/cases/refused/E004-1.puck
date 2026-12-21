@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says E004 placeholder
+fn f(a: T) -> T where T in integer { return f(a = a) }

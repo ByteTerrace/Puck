@@ -1,0 +1,10 @@
+// edits mend it
+module Lift
+state {
+  count: i32 = 0
+}
+random luck
+tick {
+  // says R019 placeholder
+  for k in 0..2 { count = i32(random_at(luck, 3) >> 2) }
+}

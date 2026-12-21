@@ -113,7 +113,7 @@ export struct Node {
 }
 
 // What a message of the parser names where something is missing or does not belong: the thing whose name is
-// wanted, an example to write, or a kind of declaration. `Told.Parser.cs` holds the words of each, in this order.
+// wanted, an example to write, or a kind of declaration. `told_grammar.puck` holds the words of each, in this order.
 enum Expected: u8 {
   token = 0
   n_module = 1
@@ -493,6 +493,17 @@ positional fn nearest_match(word: [u8], role: Role, skip_id: u8) -> u8 {
 }
 
 positional fn nearest_in(word: [u8], role: Role) -> u8 { return nearest_match(word, role, 0) }
+
+/// The number of the keyword that `word` is nearest to among those that may begin what stands in `place` (0 a file, 1 a
+/// module, 2 a pass, 4 a node and any other number a world), or 0 if none is near.
+export fn nearest_item(word: [u8], place: u32) -> u8 {
+  let role: Role = if place == 0 then .top
+      else if place == 1 then .item | .top
+      else if place == 2 then .pass_item
+      else if place == 4 then .node_item
+      else .world_item
+  return nearest_match(word, role, 0)
+}
 
 // ---- small primitives on &Parser
 
@@ -1380,6 +1391,10 @@ positional fn postfix(p: &Parser) {
     callable = true
   } else if k == .OpenBracket {
     list(&p, mark)
+  } else if k == .OpenBrace and gives_block(&p) {
+    // A block whose last expression is its value, as a constant or an element of a table takes it.
+    block(&p)
+    return
   } else if k == .Name and is_at(&p, "match") and not nl(&p, p.at) {
     tell_of(&p, .S002, 11, tok(&p, p.at).start, span_end(tok(&p, p.at)), 0, 0)
     match_statement(&p, mark)
@@ -1414,6 +1429,16 @@ positional fn postfix(p: &Parser) {
       return
     }
   }
+}
+
+// Whether a block can stand here as a value: after the `=` of a constant, or as an element of a list.
+positional fn gives_block(p: &Parser) -> bool {
+  if p.at == 0 { return false }
+  let before = tkind(&p, p.at - 1)
+  // After `=` only in a constant, so that a block in a function stays one of its statements.
+  return (before == .Assign and (is_w(&p, p.item, "const") or is_w(&p, wrap(p.item + 1), "const")))
+      or before == .OpenBracket
+      or before == .Comma
 }
 
 // Parses the elements of a list, or the loop that makes them.

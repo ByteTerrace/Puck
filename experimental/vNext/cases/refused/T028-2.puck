@@ -1,0 +1,5 @@
+// edits mend it
+module Main
+// says T028 placeholder
+enum Phase { idle = 0 busy from working }
+raw module Kinds

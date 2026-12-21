@@ -1,0 +1,5 @@
+// Missing: `g(s = s[i..] else "")` needs a binding of its own.
+module Slices
+fn g(s: [u8]) -> u64 { return length(s) }
+// says S001 placeholder
+fn f(s: [u8], i: u64) -> u64 { return g(s = s[i..] else "") }

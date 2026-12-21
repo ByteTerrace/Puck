@@ -1,0 +1,20 @@
+/// A constant that is made of another stands for it under a second name: one definition, and the name says what it is
+/// there. Asking for `page` counts the uses that reach it through `stub_block` and `in_page`.
+module Aliases
+
+/// The size of a page of memory.
+export const page: u64 = 4096
+/// What a stub maps at once: one page.
+export const stub_block = page
+/// The bits of an address inside a page.
+export const in_page = page - 1
+/// The letters of a label, which only happen to be as many.
+export const label_letters: u64 = 4096
+
+/// Where `at` lies inside its page.
+export fn offset(at: u64) -> u64 { return at & in_page }
+
+/// How many whole blocks `bytes` fill.
+export fn blocks(bytes: u64) -> u64 { return bytes / stub_block }
+
+example { offset(at = 4097) == 1 and blocks(bytes = 8192) == 2 }

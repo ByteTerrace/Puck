@@ -21,7 +21,9 @@ public static unsafe class Front {
     /// <summary>The most elements that <c>Front.read</c> takes for a buffer.</summary>
     const int MostRoom = 3_000_000;
     /// <summary>The bytes of the table that goes in.</summary>
-    const int Table = 320;
+    const int Table = 352;
+    /// <summary>The room for what the mistakes of one source say: bytes of words, edits, and the bytes of a <c>Said.Message</c> and a <c>Said.Edit</c>.</summary>
+    const int SaidRoom = 1 << 18, EditRoom = 2048, SaidMessage = 40, SaidEdit = 20;
     /// <summary>The bytes of one element of each buffer whose length is the room, by its place in the table from byte 16 on; 0 for the three that have a fixed length.</summary>
     static readonly int[] Strides = [28, 1, 0, 20, 4, 0, 4, 8, 4, 8, 1, 48, 4, 48, 48, 48, 4, 48, 0, 0, 8];
     /// <summary>How many of them only the formatter writes, and the first of those.</summary>
@@ -125,9 +127,6 @@ public static unsafe class Front {
 
     /// <summary>The keywords of <c>src/compiler/grammar.puck</c> that have one of the roles in <paramref name="role"/> (the bits of its <c>Role</c>), in the table's order.</summary>
     public static string[] Keywords(uint role) => [.. made.Value.Keywords.Where((_, id) => (made.Value.Roles[id] & role) != 0)];
-
-    /// <summary>The spelling of the keyword with the number <paramref name="id"/> in that table.</summary>
-    public static string Keyword(uint id) => made.Value.Keywords[id];
 
     /// <summary>One value that sources write: how often, and each spelling of it with how often that one is written.</summary>
     public sealed record Number(ulong Value, int Count, IReadOnlyList<(string Spelling, int Count)> Ways);
@@ -238,6 +237,8 @@ public static unsafe class Front {
                 var count = k is 2 or 5 ? MostTold * Diag : k == 18 ? MostMeant * 4 : k == 19 ? MostMeant : formats && !format || tokensOnly && k > 2 ? 0 : (long)Strides[k] * room;
                 total += count + 64 & ~63L;
             }
+            var (words, messages, edits) = (total, total + SaidRoom, total + SaidRoom + 2L * MostTold * SaidMessage);
+            total = edits + (long)EditRoom * SaidEdit + 64;
             var memory = (byte*)NativeMemory.AllocZeroed((nuint)total);
             try {
                 var table = memory;
@@ -247,6 +248,8 @@ public static unsafe class Front {
                 *(nint*)(table + 8) = (nint)(memory + Table);
                 for (var k = 0; k < Strides.Length; k++) *(nint*)(table + 16 + 8 * k) = (nint)(memory + places[k]);
                 *(uint*)(table + 208) = tokensOnly ? 2u : format ? 1u : 0u;
+                (*(nint*)(table + 296), *(nint*)(table + 304), *(nint*)(table + 312)) = ((nint)(memory + words), (nint)(memory + messages), (nint)(memory + edits));
+                (*(uint*)(table + 320), *(uint*)(table + 324)) = (SaidRoom, EditRoom);
                 var answer = ((delegate* unmanaged<nint, long>)made.Value.Read)((nint)table);
                 if (answer is -3 or -4 && room < MostRoom) continue;
                 if (answer < 0) {
@@ -276,12 +279,20 @@ public static unsafe class Front {
                 for (var i = 0; i < Count(240); i++) tree.Meant[At(*(uint*)(Buffer(18) + 4 * i))] = made.Value.Keywords[Buffer(19)[i]];
                 for (var i = 0; i < Count(244); i++) tree.Muddled.Add(new(At(*(uint*)(Buffer(20) + 8 * i)), At(*(uint*)(Buffer(20) + 8 * i + 4))));
 
+                string? Words(byte* message, int part) => *(uint*)(message + 8 * part + 4) is > 0 and var length ? Encoding.UTF8.GetString(memory + words + *(uint*)(message + 8 * part), (int)length) : null;
                 void Tell(byte* list, uint count, bool lexer) {
                     for (var i = 0; i < count; i++) {
                         var d = list + Diag * i;
-                        var told = new Reported(source, tokens, Codes[d[0]], d[1], new(At(*(uint*)(d + 4)), At(*(uint*)(d + 8))), *(uint*)(d + 12), *(uint*)(d + 16), At);
-                        var (problem, fix) = lexer ? Told.Lexer(told) : Told.Parser(told);
-                        diagnostics.Add(told.Code, source, told.Span, problem, fix);
+                        var (code, span) = (Codes[d[0]], new Span(At(*(uint*)(d + 4)), At(*(uint*)(d + 8))));
+                        // What the mistake says is written in Puck (Said.Message): the lexer's messages first, then the parser's.
+                        var said = memory + messages + SaidMessage * ((lexer ? 0 : Count(204)) + i);
+                        var problem = new Message(Words(said, 0) ?? throw new InvalidOperationException($"the front end has no words for {code}.{d[1]}")) { Note = Words(said, 1), Help = Words(said, 2), Name = Words(said, 3) };
+                        var fix = new Edit[*(uint*)(said + 36)];
+                        for (var k = 0; k < fix.Length; k++) {
+                            var e = memory + edits + SaidEdit * (*(uint*)(said + 32) + k);
+                            fix[k] = new(new(At(*(uint*)e), At(*(uint*)(e + 4))), Encoding.UTF8.GetString(memory + words + *(uint*)(e + 8), (int)*(uint*)(e + 12)), (Trust)e[16]);
+                        }
+                        diagnostics.Add(code, source, span, problem, fix);
                     }
                 }
                 Tell(Buffer(2), Count(204), true);

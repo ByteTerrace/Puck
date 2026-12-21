@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R015 placeholder
+fn f(v: u64x4) -> u64x4 in 0..=9 { return v }

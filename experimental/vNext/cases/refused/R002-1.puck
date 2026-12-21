@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R002 placeholder
+fn f(x: fixed64) -> fixed64 { if x <= from_raw(1) * 0.5 { return 1 / x } return 0 }

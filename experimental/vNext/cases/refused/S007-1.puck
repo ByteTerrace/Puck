@@ -1,0 +1,13 @@
+// edits mend it
+module Lift
+input lever: Lever
+state {
+  height: fixed64 = 0
+  on: bool = false
+}
+const stride: fixed64 = 0.01
+tick {
+  let step = lever.dir.y * stride
+  // says S007 suggestion
+  on = on && true height = clamp(height + step, -1, 1)
+}

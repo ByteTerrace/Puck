@@ -1,0 +1,10 @@
+// edits mend it
+raw module Main
+entry(start: ptr) -> u32 {
+  let buffer = stack(64)
+  var sum: u32 = 0
+  // says R009 placeholder
+  for i in 0..load(u64, buffer) { sum = wrap(sum + u32(i & 1)) }
+  return sum & 255
+}
+module Math

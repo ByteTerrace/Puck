@@ -1,0 +1,9 @@
+// edits mend it
+raw module Main
+foreign win64 "kernel32.dll" {
+}
+foreign c {
+  // says E008 placeholder
+  fn window(handle: ptr, message: u32) -> i64 { return 0 }
+}
+module Math

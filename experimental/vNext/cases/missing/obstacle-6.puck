@@ -1,0 +1,10 @@
+// Missing: Fixed-point `all(abs(q) <= c)` not narrowed (`R015`). (design/primitives, obstacle 6)
+module Obstacle
+fn use_small(p: fixed64x3 in -10..=10) -> bool { return true }
+fn f(p: fixed64x3) -> fixed64x3 { return p }
+property(p: fixed64x3) {
+  let q = f(p = p)
+  all(abs(q) <= 10)
+  // says R015 placeholder
+  use_small(p = q)  // R015
+}

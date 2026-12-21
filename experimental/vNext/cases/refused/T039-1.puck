@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says T039 placeholder "u8('0')"
+fn f() -> u8 { return ~'0' }

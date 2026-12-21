@@ -1,0 +1,4 @@
+// Missing: `Pair(T, U)` cannot leave both types open.
+module Open
+// says T040 placeholder
+struct Pair { a: T b: U } where T in any, U in any

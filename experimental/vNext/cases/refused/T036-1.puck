@@ -1,0 +1,6 @@
+// edits mend it
+raw module Wrong
+state { a: u32 = 0 }
+fn run(own: &State, do: fn(i: u32)) { do(i = own.a) }
+// says T036 placeholder
+tick { run(own = &state, do = (i) { a = i }) }

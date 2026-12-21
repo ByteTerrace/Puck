@@ -1,0 +1,5 @@
+// edits mend it
+module Doors
+// says T047 placeholder
+script knock(at: u32 in 0..4) where at > 5 {
+}

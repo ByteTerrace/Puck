@@ -1,0 +1,9 @@
+// Missing: a script for each element cannot run on the optional elements of `[Car?; 4]`.
+module Lots
+struct Car { floor: u32 = 0 }
+// says T026 placeholder
+state { cars: [Car?; 4] }
+script ride(car: &Car) {
+  wait 1
+  car.floor = 1
+}

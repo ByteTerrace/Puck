@@ -1,0 +1,8 @@
+// edits mend it
+module Doors
+script knock(at: u32 in 0..4) {
+}
+tick {
+  // says T022 placeholder
+  let r = knock(at = 1)
+}

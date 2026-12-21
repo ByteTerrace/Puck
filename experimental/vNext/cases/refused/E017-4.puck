@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says E017 placeholder
+fn f(n: u32) -> u32 depth 70000 { return if n == 0 then 0 else f(n = n - 1) }

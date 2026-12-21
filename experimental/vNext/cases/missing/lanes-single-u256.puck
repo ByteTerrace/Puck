@@ -1,0 +1,5 @@
+// Missing: a function over `TxN` with `N in 1..=4` does not take a single `u256`.
+module Lanes
+fn same(v: TxN) -> TxN where T in integer, N in 1..=4 { return v }
+// says T041 placeholder
+fn f(x: u256) -> u256 { return same(v = x) }

@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R008 placeholder
+struct Giant { a: [[u8; 65536]; 65536] }

@@ -1,0 +1,15 @@
+// Missing: a function cannot take `&local` for a local struct, or `&bool` for a flag.
+module Refs
+struct Pair { a: u32 = 0 b: u32 = 0 }
+fn set(p: &Pair) { p.a = 1 }
+// says T026 placeholder
+fn flag(on: &bool) { on = true }
+fn f() -> u32 {
+  var p = Pair()
+  // says T026 placeholder
+  set(p = &p)
+  var on = false
+  // says T026 placeholder
+  flag(on = &on)
+  return p.a
+}

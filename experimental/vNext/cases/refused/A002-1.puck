@@ -1,0 +1,7 @@
+// edits mend it
+module Lift
+state {
+  height: fixed64 = 0
+}
+// says A002 placeholder
+migrate { height = old.height height = old.height }

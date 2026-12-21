@@ -1,0 +1,9 @@
+// edits mend it
+module Doors
+script open() { wait 1 }
+// says N002 placeholder
+fn open(own: &State) { own.knock(at = 1) }
+tick {
+  // says T033 placeholder
+  open(own = &state)
+}

@@ -1,0 +1,6 @@
+// edits mend it
+module Doors
+script knock(at: u32 in 0..4) {
+}
+// says N009 placeholder
+fn close(own: &State) { knock.stop() }

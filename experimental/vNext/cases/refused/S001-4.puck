@@ -1,0 +1,7 @@
+raw module Wrong
+struct Box { view: [u8] }
+fn f() -> u32 {
+  // says S001 placeholder
+  let x = { 3 }
+  return x
+}

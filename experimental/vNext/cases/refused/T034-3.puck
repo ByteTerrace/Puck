@@ -1,0 +1,14 @@
+// edits mend it
+module Lift
+input lever: Lever
+state {
+  height: fixed64 = 0
+}
+const stride: fixed64 = 0.01
+tick {
+  let step = lever.dir.y * stride
+  let four = (u64(1), 2, 3, 4)
+  // says T034 placeholder
+  let most = max(four, (4, 3, 2, 1))
+  height = clamp(height + step, -1, 1)
+}

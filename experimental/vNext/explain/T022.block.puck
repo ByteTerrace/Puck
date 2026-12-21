@@ -1,0 +1,1 @@
+module Cube const cube = { let n: u32 = 3 n * n * n }

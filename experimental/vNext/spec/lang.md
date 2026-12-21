@@ -346,6 +346,10 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
   64 bits, times constants, and the lengths of views, with `<`, `<=`, `==`,
   `>=` or `>`. Join several with `and`. `all(least <= greatest)` says it of each
   lane of two vectors (`T047`).
+- Comparisons that no arguments can meet together are refused where they stand,
+  as `where x < y and y < x` is, with each comparison that takes part (`T047`).
+  The checker finds those that leave a parameter no number in its range, and
+  those of which one is the opposite of what the others prove.
 - A struct says facts of its own members in a `where` after its `}`, as in
   `struct Span { low: i32 = 0 high: i32 = 0 } where low <= high`. They hold in
   every value of it: proved where one is made and at each write to a member
@@ -661,7 +665,24 @@ For vectors the same three built-ins read all the lanes.
 
 A constant table takes the same lists: `[[u8; wide]; tall]` is a list of rows,
 `[u8; 4]` may be `"WASD"`, and `[for y in 0..3 { [for x in 0..5 { y * x }] }]`
-works out rows. `cave[y][x]` reads one element, in shaders too, and `cave[y]`
+works out rows. A block is a value where a constant takes one, in a table formula, as an element of a list and as the
+whole of a typed constant: its statements run, and its last expression on each way is the value.
+
+```puck
+const squares: [u32; 4] = [for i in 0..4 {
+  let p = primes[i]
+  p * p
+}]
+const largest: u32 = {
+  var most: u32 = 0
+  for i in 0..4 { most = max(most, primes[i]) }
+  most
+}
+```
+
+The compiler runs it as a function of its own, with the counters of the formulas around it as parameters, so a function
+that serves one constant is written in its place. Outside a constant a block has no value (`S001`), and a constant
+without a type is no block (`T022`). `cave[y][x]` reads one element, in shaders too, and `cave[y]`
 is a view of a row where the elements are single values.
 
 A constant table may leave its count to its list, and other constants can take
@@ -1447,3 +1468,9 @@ example such as `puckc explain R001`, to see the compiler’s message.
 The examples are files in [explain](../explain/says.txt), built into `puckc`: `says.txt` says what each code
 means, `CODE.puck` is refused and `CODE.fixed.puck` corrects it. `front/explained` checks that each example
 reports only its own code, that the correction passes, and that each file there belongs to an entry.
+
+A file whose comments say what the check says of it is a [case](../cases/README.md): `// says R001` beside a line expects
+that diagnostic there, with how its edit is trusted and texts that it holds, and `// edits mend it` that its edits make a
+program that checks. `puckc check` of a case passes when the check says what the case says, and `--fix` leaves the case as
+it is. `puckc check --each cases` checks each file there as a program of its own, and `puckc check --say <path>` writes what
+the check says into a file.

@@ -1,0 +1,6 @@
+// edits mend it
+module Lift
+state {
+  // says T008 placeholder
+  count: ptr = 0
+}

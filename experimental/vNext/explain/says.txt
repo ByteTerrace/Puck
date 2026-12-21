@@ -123,7 +123,8 @@ T018.clamp Use `clamp` with a bounded destination or give both limits.
 T019 `sat` takes one integer operation, `wrap` an integer or `unit64` operation, and `abs` a signed value.
 T020 Only arrays, views and vectors are indexed or sliced.
 T021 A struct value names every member without a default, and a world binds each input once.
-T022 An expression with no value cannot be used where a value is required.
+T022.value An expression with no value cannot be used where a value is required.
+T022.block A constant whose value is a block says its type: its last expression gives the value.
 T024 Atomic operations work on `u32` and `u64`, or an enum or flag set backed by either; `add` only on the integers.
 T025 Each function in an interface implementation must match the interface's parameters and return type.
 T026 A reference `&T` is to a struct, an array or a view, and is passed, never stored where it could outlive what it names.
@@ -151,7 +152,8 @@ T043 `==` and `!=` compare whole vectors by themselves, so `all` around `==` and
 T044 A block handed to a function ends at its end: it cannot return from the function around it, nor leave the one that runs it.
 T045 Behaviour of type `fn(...)` exists while compiling: a function calls it or hands it on, and no variable, member, result or array holds it.
 T046 A parameter of type `fn(...)` is given a block with a name for each of its parameters, or the name of a function or behaviour that takes and gives the same.
-T047 A `where` that says facts compares sums of names and numbers; `where T in ...` limits a type.
+T047.sums A `where` that says facts compares sums of names and numbers; `where T in ...` limits a type.
+T047.never Comparisons in a `where` that cannot hold together leave a function that nothing can call.
 T048 A population `[T; ..=N]` lies in the state, by itself or in a struct, and a member is reached by its name, which may lead to nobody.
 T049 Code that leaves a type open with `where T in any` can move a `T`, keep it, hand it on and compare it with `==`. It knows no member, no order and no size.
 W001 A world or node states its tick rate with `rate`.

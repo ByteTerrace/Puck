@@ -1,0 +1,7 @@
+// edits mend it
+raw module Wrong
+fn fill(all: &[[u8]]) { if length(all) > 0 { all[0] = "constant" } }
+export fn f(all: &[&[u8]]) {
+  // says T001 placeholder
+  if length(all) > 0 { fill(all = &all) let line = all[0] if length(line) > 0 { line[0] = 1 } }
+}
