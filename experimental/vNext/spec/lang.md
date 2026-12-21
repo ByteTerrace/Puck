@@ -745,11 +745,15 @@ modules in the same sources. They exclude host, foreign code, cells,
 interface bindings and optional CPU instructions.
 
 `every` accepts numbers, vectors, booleans, enums, structs, optional
-values of these types and views of numbers. For a single number it tries
-[edges](../bootstrap/Compiler/Products/Trials.cs) first, exhausting ranges
-up to 400 values. Sampling uses 400 repeatable cases.
+values of these types and views of numbers. It tries all inputs where the
+product of their ranges is at most 65,536, as for two `u8`, unless that takes
+more than [2²⁵ steps](../bootstrap/Compiler/Products/Trials.cs) of the
+interpreter. Otherwise it draws 400 repeatable cases, and for a single number
+tries edges first.
 
-`check` runs `every` and `example`. `build`, `compose` and `link` check without running.
+`check` runs `every` and `example`. After new or changed `every` blocks hold it
+says which were tried on all inputs and which on drawn ones, as `serve` and
+`run` do. `build`, `compose` and `link` check without running.
 `serve` and `run` try affected cases after publication. With `--ticks`,
 `run` tries them at the end and exits with 1 if one fails.
 Errors confined to documentation, examples, properties or `usual` blocks leave
