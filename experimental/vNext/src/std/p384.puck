@@ -5,9 +5,9 @@ import Sha384
 
 /// Structural validity of a signature before curve verification.
 export enum Signature {
-  good
-  outside          /// r or s is zero, or >= curve order n
-  high             /// s > n / 2 (malleable high-S twin)
+  valid
+  out_of_range          /// r or s is zero, or >= curve order n
+  high_s             /// s > n / 2 (malleable high-S twin)
 }
 
 // The curve y^2 = x^3 - 3x + b modulo the prime p, and its base point, which has the prime order n (NIST SP 800-186,
@@ -325,23 +325,23 @@ fn point(key: [u8; 97], out: &Point) -> bool {
 /// Returns `true` if `key` is a valid 97-byte SEC1 uncompressed point on P-384.
 export fn on_curve(key: [u8; 97]) -> bool { return point(key = key, out = stack(Point)) }
 
-/// Returns `Signature.outside` if either scalar is zero or at least the curve order. Otherwise returns `Signature.high`
-/// if the second scalar exceeds half the order, or `Signature.good`.
+/// Returns `Signature.out_of_range` if either scalar is zero or at least the curve order. Otherwise returns
+/// `Signature.high_s` if the second scalar exceeds half the order, or `Signature.valid`.
 export fn check_signature(signature: [u8; 96]) -> Signature {
   let r = stack([u64; 6])
   let s = stack([u64; 6])
   read(bytes = signature[0..48], out = r)
   read(bytes = signature[48..96], out = s)
   if zero(a = r) or zero(a = s) or not below(a = r, b = n_words) or not below(a = s, b = n_words) {
-    return .outside
+    return .out_of_range
   }
-  return if below(a = n_half, b = s) then .high else .good
+  return if below(a = n_half, b = s) then .high_s else .valid
 }
 
 /// Verifies a low-S P-384 signature of `message` with SHA-384. Returns `false` for an invalid key or signature.
 export fn verify(message: [u8], signature: [u8; 96], key: [u8; 97]) -> bool {
   let q = stack(Point)
-  if check_signature(signature = signature) != .good or not point(key = key, out = &q) { return false }
+  if check_signature(signature = signature) != .valid or not point(key = key, out = &q) { return false }
   let digest = stack([u8; 48])
   Sha384.hash(data = message, out = digest)
   let e = stack([u64; 6])

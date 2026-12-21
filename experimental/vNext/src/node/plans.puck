@@ -372,7 +372,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
         return .migration
       }
     }
-    if i > 0 and not Views.before(a = last, b = origin) { return .unsorted }
+    if i > 0 and not Views.is_less(a = last, b = origin) { return .unsorted }
     last = origin
   }
   return .none
@@ -386,7 +386,7 @@ fn budget(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   for i in 0..Reader.entries(r = &r) {
     let profile = Reader.string(r = &r)
     Reader.skip(r = &r, count = 16)
-    if i > 0 and not Views.before(a = last, b = profile) { return .unsorted }
+    if i > 0 and not Views.is_less(a = last, b = profile) { return .unsorted }
     last = profile
   }
   p.worlds = Reader.word(r = &r)
@@ -396,7 +396,7 @@ fn budget(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
   for i in 0..p.pool_count {
     let key = Reader.string(r = &r)
     Reader.skip(r = &r, count = 8)
-    if i > 0 and not Views.before(a = last, b = key) { return .unsorted }
+    if i > 0 and not Views.is_less(a = last, b = key) { return .unsorted }
     last = key
   }
   return .none
@@ -534,7 +534,7 @@ fn placed(p: &Plan) -> Refusals.Why {
     if seats[i].offset >= world { return .outside }
     if i > 0 {
       let key = text(p = &p, at = seats[i].key)
-      if not Views.before(a = text(p = &p, at = seats[i - 1].key), b = key) { return .unsorted }
+      if not Views.is_less(a = text(p = &p, at = seats[i - 1].key), b = key) { return .unsorted }
     }
   }
   Reader.open(r = &r, from = p.shown)
@@ -550,7 +550,7 @@ fn placed(p: &Plan) -> Refusals.Why {
     if u64(ports[i].offset) + 41 + u64(ports[i].bytes) > u64(world) { return .outside }
     if i > 0 {
       let key = text(p = &p, at = ports[i].key)
-      if not Views.before(a = text(p = &p, at = ports[i - 1].key), b = key) { return .unsorted }
+      if not Views.is_less(a = text(p = &p, at = ports[i - 1].key), b = key) { return .unsorted }
     }
   }
   let exports = p.exports
@@ -558,7 +558,7 @@ fn placed(p: &Plan) -> Refusals.Why {
     if u64(exports[i].offset) + u64(exports[i].bytes) > u64(p.arena) { return .outside }
     if i > 0 {
       let key = text(p = &p, at = exports[i].key)
-      if not Views.before(a = text(p = &p, at = exports[i - 1].key), b = key) { return .unsorted }
+      if not Views.is_less(a = text(p = &p, at = exports[i - 1].key), b = key) { return .unsorted }
     }
   }
   let asks = p.asks
@@ -570,7 +570,7 @@ fn placed(p: &Plan) -> Refusals.Why {
     if u64(one.offset) + record_at + u64(one.places) * one.stride > world { return .outside }
     if i > 0 {
       let key = text(p = &p, at = asks[i].key)
-      if not Views.before(a = text(p = &p, at = asks[i - 1].key), b = key) { return .unsorted }
+      if not Views.is_less(a = text(p = &p, at = asks[i - 1].key), b = key) { return .unsorted }
     }
   }
   let answers = p.answers
@@ -583,7 +583,7 @@ fn placed(p: &Plan) -> Refusals.Why {
     if u64(one.offset) + u64(one.askers) * u64(one.stride) > u64(world) { return .outside }
     if i > 0 {
       let key = text(p = &p, at = one.key)
-      if not Views.before(a = text(p = &p, at = answers[i - 1].key), b = key) { return .unsorted }
+      if not Views.is_less(a = text(p = &p, at = answers[i - 1].key), b = key) { return .unsorted }
     }
   }
   if max(places, askers) > 65535 { return .port }      // A tick's input counts its lists in 16 bits.
@@ -702,7 +702,7 @@ export fn free_row(answer: &Answer, state: [u8]) -> u32? {
   for i in 0..answer.askers bound 65535 {
     let row = state[row_at(answer = &answer, row = i)..] else { return none }
     let id = row[0..32] else { return none }
-    if Views.blank(of = id) { return i }
+    if Views.is_zero(of = id) { return i }
   }
   return none
 }
@@ -712,7 +712,7 @@ export fn join(answer: &Answer, state: &[u8], asker: u32, world: [u8; 32], place
   if asker >= answer.askers { return }
   let rest = state[row_at(answer = &answer, row = asker)..] else { return }
   let head = rest[0..row_head] else { return }
-  if not Views.blank(of = head[0..32]) { return }
+  if not Views.is_zero(of = head[0..32]) { return }
   Views.copy(to = head, from = world)
   store(u32, head[place_at..], place)
 }
@@ -906,7 +906,7 @@ export fn answer(p: &Plan, i: u32, asker: u32, number: u64, question: [u8], room
   let rest = state[row_at(answer = &one, row = asker)..] else { return }
   let row = rest[0..one.stride] else { return }
   if length(row) < row_head or length(room) < length(question) { return }
-  if load(u64, row[decided_at..]) >= number or Views.blank(of = row[0..32]) { return }
+  if load(u64, row[decided_at..]) >= number or Views.is_zero(of = row[0..32]) { return }
   store(u64, row[decided_at..], number)
   Views.copy(to = room, from = question)
   let place = row[one.answer_at..] else { return }

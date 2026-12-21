@@ -147,7 +147,7 @@ every(a: T, b: T) {
 
 /// Returns the inverse of odd `n` modulo `2^bits(T)`. Wrapping multiplication of a multiple of `n` by this inverse
 /// returns the exact quotient.
-export fn inverse(n: T) -> T where T in unsigned {
+export fn inverse_mod_power_of_two(n: T) -> T where T in unsigned {
   // Seed is accurate to 5 bits (Montgomery); each Newton-Hurchalla step doubles the accurate bits by squaring the error
   // term (Hurchalla, 2022).
   var x: T = wrap(3 * n) ^ 2
@@ -159,4 +159,4 @@ export fn inverse(n: T) -> T where T in unsigned {
   return x
 }
 
-every(n: T) { n % 2 == 0 or wrap(n * inverse(n = n)) == 1 }
+every(n: T) { n % 2 == 0 or wrap(n * inverse_mod_power_of_two(n = n)) == 1 }

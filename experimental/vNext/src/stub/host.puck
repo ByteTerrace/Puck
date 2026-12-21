@@ -138,7 +138,7 @@ fn store_root() -> ptr { return State(address(state)).root }
 /// Opens object `name` from `root`, fetching it from the configured channel if missing or corrupt and a channel server
 /// is set (`Http.open`).
 export fn open(root: ptr, name: [u8; 32], to: &Texts.Cursor) -> Http.Code {
-  let server = Bytes.given(p = State(address(state)).server)
+  let server = Bytes.borrow_c_string(p = State(address(state)).server)
   return Http.open(server = server, root = root, name = name, most = Http.object_most, to = &to)
 }
 
@@ -541,10 +541,10 @@ fn attempt(plan: u64, target: ptr, context: ptr, text: ptr) -> u32 {
   Faults.describe(w = &w, cause = ended.cause, text = ended.text, address = ended.address)
   // The name of the image and the offset lead to the source line of an exception. The text of a `fault` names its place.
   if ended.cause != .program {
-    Texts.put(w = &w, text = ", at byte ")
-    Texts.put_number(w = &w, value = place.offset)
-    Texts.put(w = &w, text = " of image ")
-    Texts.put_hex(w = &w, bytes = place.image)
+    Texts.write(w = &w, text = ", at byte ")
+    Texts.write_u64(w = &w, value = place.offset)
+    Texts.write(w = &w, text = " of image ")
+    Texts.write_hex(w = &w, bytes = place.image)
   }
   return u32(min(w.used, fault_text_most))
 }

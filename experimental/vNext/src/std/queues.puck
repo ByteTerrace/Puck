@@ -6,23 +6,23 @@
 module Queues
 
 /// How many things a queue holds.
-export const most: u32 = 32
+export const capacity: u32 = 32
 
-/// Things that wait, the first at `items[first]` and each next one place on, around the end.
+/// Things that wait, the first at `items[head]` and each next one place on, around the end.
 export struct Queue {
-  /// The room. Only `count` of them from `first` on wait.
-  items: [T; most]
+  /// The room. Only `count` of them from `head` on wait.
+  items: [T; capacity]
   /// Place of the one that waits longest.
-  first: u32 in 0..most = 0
+  head: u32 in 0..capacity = 0
   /// How many wait.
-  count: u32 in 0..=most = 0
+  count: u32 in 0..=capacity = 0
 } where T in any
 
-/// Puts `it` at the end. Returns `false`, and changes nothing, if the queue is full.
-export fn push(to: &Queue(T), it: T) -> bool where T in any {
+/// Puts `item` at the end. Returns `false`, and changes nothing, if the queue is full.
+export fn push(to: &Queue(T), item: T) -> bool where T in any {
   let count = to.count
-  if count >= most { return false }
-  to.items[(to.first + count) % most] = it
+  if count >= capacity { return false }
+  to.items[(to.head + count) % capacity] = item
   to.count = count + 1
   return true
 }
@@ -31,21 +31,21 @@ export fn push(to: &Queue(T), it: T) -> bool where T in any {
 export fn pop(from: &Queue(T)) -> T? where T in any {
   let count = from.count
   if count == 0 { return none }
-  let it = from.items[from.first]
-  from.first = (from.first + 1) % most
+  let it = from.items[from.head]
+  from.head = (from.head + 1) % capacity
   from.count = count - 1
   return it
 }
 
-/// Returns the one that is `nth` in line, `0` for the next to be served, or `none`.
-export fn peek(of: &Queue(T), nth: u32) -> T? where T in any {
-  if nth >= of.count { return none }
-  return of.items[(of.first + nth) % most]
+/// Returns the one that is `index` in line, `0` for the next to be served, or `none`.
+export fn peek(of: &Queue(T), index: u32) -> T? where T in any {
+  if index >= of.count { return none }
+  return of.items[(of.head + index) % capacity]
 }
 
 /// Sends everything away.
 export fn clear(of: &Queue(T)) where T in any {
-  of.first = 0
+  of.head = 0
   of.count = 0
 }
 
@@ -55,7 +55,7 @@ fn in_line(all: [u32]) -> bool {
   var into: u32 = 0
   var out: u32 = 0
   for i in 0..min(length(all), 90) {
-    if not push(to = &q, it = all[i]) { return wrap(into - out) == most }
+    if not push(to = &q, item = all[i]) { return wrap(into - out) == capacity }
     into = wrap(into + 1)
     if i % 3 == 2 {
       let it = pop(from = &q) else { return false }
@@ -65,7 +65,7 @@ fn in_line(all: [u32]) -> bool {
     }
   }
   for k in 0..q.count {
-    let it = peek(of = &q, nth = k) else { return false }
+    let it = peek(of = &q, index = k) else { return false }
     let was = all[out + k] else { return false }
     if it != was { return false }
   }
@@ -83,11 +83,11 @@ example {
 
 example {
   let q = stack(Queue(u8))
-  for i in 0..32 { push(to = &q, it = i) }
-  not push(to = &q, it = 99)
+  for i in 0..32 { push(to = &q, item = i) }
+  not push(to = &q, item = 99)
   let it = pop(from = &q) else { return }
   it == 0
-  push(to = &q, it = 32)
-  let last = peek(of = &q, nth = 31) else { return }
+  push(to = &q, item = 32)
+  let last = peek(of = &q, index = 31) else { return }
   last == 32
 }

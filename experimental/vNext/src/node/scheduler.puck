@@ -361,16 +361,16 @@ fn log_refusal(host: Host, w: &World, why: Refusals.Why) {
 fn report_tick(host: Host, w: &World, plan: [u8; 32], good: bool, t: u64) {
   let outcome = stack(Texts.Writer)
   outcome.to = stack([u8; 512])
-  Texts.put(w = &outcome, text = if good then "accepted " else "refused ")
-  Texts.put_number(w = &outcome, value = t)
+  Texts.write(w = &outcome, text = if good then "accepted " else "refused ")
+  Texts.write_u64(w = &outcome, value = t)
   if not good {
-    Texts.put(w = &outcome, text = " ")
+    Texts.write(w = &outcome, text = " ")
     // Restrict to printable ASCII, at least 1 byte (INP12).
     let count = min(w.candidate.reason_length, 256)
-    if count == 0 { Texts.put(w = &outcome, text = "its state could not be carried") }
+    if count == 0 { Texts.write(w = &outcome, text = "its state could not be carried") }
     for i in 0..count {
       let c = w.candidate.reason[i]
-      Texts.put_low(w = &outcome, value = if c >= ' ' and c <= '~' then u64(c) else '?', count = 1)
+      Texts.write_low_bytes(w = &outcome, value = if c >= ' ' and c <= '~' then u64(c) else '?', count = 1)
     }
   }
   write_report(host = host, w = &w, plan = plan, outcome = text_of(w = &outcome))
@@ -381,7 +381,7 @@ fn log_notes(host: Host, w: &World) {
   let r = stack(Texts.Cursor)
   r.rest = w.candidate.reason[0..min(w.candidate.reason_length, 256)]
   while length(r.rest) > 0 bound 257 else { return } {
-    let line = Texts.until(r = &r, stop = '\n') else {
+    let line = Texts.read_until(r = &r, delimiter = '\n') else {
       log_world(host = host, w = &w, text = r.rest)
       return
     }
@@ -393,12 +393,12 @@ fn log_notes(host: Host, w: &World) {
 fn log_world(host: Host, w: &World, text: [u8]) {
   let line = stack(Texts.Writer)
   line.to = stack([u8; 1024])
-  Texts.put(w = &line, text = "world ")
-  Texts.put(w = &line, text = Identities.family(of = &w.identity))
-  Texts.put(w = &line, text = " ")
-  Texts.put_hex(w = &line, bytes = w.id[0..4])
-  Texts.put(w = &line, text = ": ")
-  Texts.put(w = &line, text = text)
+  Texts.write(w = &line, text = "world ")
+  Texts.write(w = &line, text = Identities.family(of = &w.identity))
+  Texts.write(w = &line, text = " ")
+  Texts.write_hex(w = &line, bytes = w.id[0..4])
+  Texts.write(w = &line, text = ": ")
+  Texts.write(w = &line, text = text)
   log(host = host, text = text_of(w = &line))
 }
 
@@ -470,7 +470,7 @@ fn prepare(host: Host, node: &State, w: &World, g: &Generation, name: [u8; 32], 
   g.bytes = u64(address(bytes))
   why = assemble(host = host, node = &node, w = &w, g = &g, bytes = bytes, before = before)
   if why == .none {
-    if Views.blank(of = w.recording) { saves_room(host = host, node = &node, w = &w, arena_bytes = g.arena) }
+    if Views.is_zero(of = w.recording) { saves_room(host = host, node = &node, w = &w, arena_bytes = g.arena) }
     g.state = .made
     return .none
   }
@@ -550,7 +550,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
   if code != .none { return code }
 
   // Check device coverage only for live device input (not recordings or headless tick-counted runs).
-  if Views.blank(of = w.recording) and counted() == 0 {
+  if Views.is_zero(of = w.recording) and counted() == 0 {
     code = Devices.reaches(p = &p)
     if code != .none { return code }
   }
@@ -938,7 +938,7 @@ fn exported(w: &World, key: [u8], layout: [u8]) -> [u8]? {
 fn world_of(node: &State, source: [u8]) -> u32 in 0..worlds_most? {
   let r = stack(Texts.Cursor)
   r.rest = source
-  let family = Texts.until(r = &r, stop = '.') else { return none }
+  let family = Texts.read_until(r = &r, delimiter = '.') else { return none }
   for i in 0..worlds_most {
     let w = &node.worlds[i]
     if w.state != .none and Views.equal(a = Identities.family(of = &w.identity), b = family) { return i }
@@ -950,7 +950,7 @@ fn world_of(node: &State, source: [u8]) -> u32 in 0..worlds_most? {
 fn export_of(source: [u8]) -> [u8] {
   let r = stack(Texts.Cursor)
   r.rest = source
-  let _ = Texts.until(r = &r, stop = '.') else { return "" }
+  let _ = Texts.read_until(r = &r, delimiter = '.') else { return "" }
   return r.rest
 }
 
@@ -1012,7 +1012,7 @@ fn is_absent(node: &State, source: [u8]) -> bool {
 // has stopped is bound to none, which clears its value. An ask stays bound, and its question waits.
 fn put_routes(line: &Texts.Writer, node: &State, p: &Plans.Plan, state: [u8]) {
   let before = line.used
-  Texts.put_low(w = &line, value = 0, count = 2)
+  Texts.write_low_bytes(w = &line, value = 0, count = 2)
   var count: u16 = 0
   let ports = p.ports
   for i in 0..length(ports) bound 65535 {
@@ -1026,8 +1026,8 @@ fn put_routes(line: &Texts.Writer, node: &State, p: &Plans.Plan, state: [u8]) {
     let held = rest[0..32] else { return }
     if Views.equal(a = held, b = id) { continue }
     count = wrap(count + 1)
-    Texts.put_low(w = &line, value = i, count = 2)
-    Texts.put(w = &line, text = id)
+    Texts.write_low_bytes(w = &line, value = i, count = 2)
+    Texts.write(w = &line, text = id)
   }
   let asks = p.asks
   for i in 0..length(asks) bound 65535 {
@@ -1036,8 +1036,8 @@ fn put_routes(line: &Texts.Writer, node: &State, p: &Plans.Plan, state: [u8]) {
     let held = rest[0..32] else { return }
     if Views.equal(a = held, b = node.worlds[to].id) { continue }
     count = wrap(count + 1)
-    Texts.put_low(w = &line, value = length(ports) + i, count = 2)
-    Texts.put(w = &line, text = node.worlds[to].id)
+    Texts.write_low_bytes(w = &line, value = length(ports) + i, count = 2)
+    Texts.write(w = &line, text = node.worlds[to].id)
   }
   put_count(line = &line, at = before, count = count)
 }
@@ -1045,7 +1045,7 @@ fn put_routes(line: &Texts.Writer, node: &State, p: &Plans.Plan, state: [u8]) {
 // Appends a sample of each port's world, except of a tick that state holds already.
 fn put_samples(line: &Texts.Writer, node: &State, p: &Plans.Plan, state: [u8]) {
   let before = line.used
-  Texts.put_low(w = &line, value = 0, count = 2)
+  Texts.write_low_bytes(w = &line, value = 0, count = 2)
   var count: u16 = 0
   let ports = p.ports
   for i in 0..length(ports) bound 65535 {
@@ -1057,10 +1057,10 @@ fn put_samples(line: &Texts.Writer, node: &State, p: &Plans.Plan, state: [u8]) {
     let key = export_of(source = Plans.text(p = &p, at = ports[i].source))
     let record = exported(w = &w, key = key, layout = Plans.name(p = &p, at = ports[i].layout)) else { continue }
     count = wrap(count + 1)
-    Texts.put_low(w = &line, value = i, count = 2)
-    Texts.put_low(w = &line, value = w.tick, count = 8)
-    Texts.put_low(w = &line, value = length(record), count = 4)
-    Texts.put(w = &line, text = record)
+    Texts.write_low_bytes(w = &line, value = i, count = 2)
+    Texts.write_low_bytes(w = &line, value = w.tick, count = 8)
+    Texts.write_low_bytes(w = &line, value = length(record), count = 4)
+    Texts.write(w = &line, text = record)
   }
   put_count(line = &line, at = before, count = count)
 }
@@ -1130,15 +1130,15 @@ fn waiting(node: &State, w: &World, p: &Plans.Plan, state: [u8], t: u64, picks: 
 // Appends the askers that picks give a row, sorted because rows are given in order.
 fn put_joins(line: &Texts.Writer, node: &State, picks: [Pick]) {
   let before = line.used
-  Texts.put_low(w = &line, value = 0, count = 2)
+  Texts.write_low_bytes(w = &line, value = 0, count = 2)
   var count: u16 = 0
   for i in 0..length(picks) {
     if picks[i].joins == 0 { continue }
     count = wrap(count + 1)
-    Texts.put_low(w = &line, value = picks[i].answer, count = 2)
-    Texts.put_low(w = &line, value = picks[i].asker, count = 4)
-    Texts.put(w = &line, text = node.worlds[min(picks[i].world, worlds_most - 1)].id)
-    Texts.put_low(w = &line, value = picks[i].place, count = 4)
+    Texts.write_low_bytes(w = &line, value = picks[i].answer, count = 2)
+    Texts.write_low_bytes(w = &line, value = picks[i].asker, count = 4)
+    Texts.write(w = &line, text = node.worlds[min(picks[i].world, worlds_most - 1)].id)
+    Texts.write_low_bytes(w = &line, value = picks[i].place, count = 4)
   }
   put_count(line = &line, at = before, count = count)
 }
@@ -1169,7 +1169,7 @@ fn lot(id: [u8; 32], t: u64, n: u64) -> u64 {
 // Appends the questions of picks in the order in which they are to be decided.
 fn put_questions(line: &Texts.Writer, node: &State, p: &Plans.Plan, picks: [Pick]) {
   let before = line.used
-  Texts.put_low(w = &line, value = 0, count = 2)
+  Texts.write_low_bytes(w = &line, value = 0, count = 2)
   var count: u16 = 0
   for i in 0..length(picks) {
     let one = &p.answers[picks[i].answer] else { continue }
@@ -1180,11 +1180,11 @@ fn put_questions(line: &Texts.Writer, node: &State, p: &Plans.Plan, picks: [Pick
     let question = rest[0..one.question_bytes] else { continue }
     if length(record) < Plans.ask_head { continue }
     count = wrap(count + 1)
-    Texts.put_low(w = &line, value = picks[i].answer, count = 2)
-    Texts.put_low(w = &line, value = picks[i].asker, count = 4)
-    Texts.put_low(w = &line, value = load(u64, record), count = 8)
-    Texts.put_low(w = &line, value = length(question), count = 4)
-    Texts.put(w = &line, text = question)
+    Texts.write_low_bytes(w = &line, value = picks[i].answer, count = 2)
+    Texts.write_low_bytes(w = &line, value = picks[i].asker, count = 4)
+    Texts.write_low_bytes(w = &line, value = load(u64, record), count = 8)
+    Texts.write_low_bytes(w = &line, value = length(question), count = 4)
+    Texts.write(w = &line, text = question)
   }
   put_count(line = &line, at = before, count = count)
 }
@@ -1221,7 +1221,7 @@ fn answer_to(node: &State, w: &World, p: &Plans.Plan, ask: &Plans.Ask, place: u3
 // Appends the answers to w's open questions that their worlds have decided.
 fn put_answers(line: &Texts.Writer, node: &State, w: &World, p: &Plans.Plan, state: [u8]) {
   let before = line.used
-  Texts.put_low(w = &line, value = 0, count = 2)
+  Texts.write_low_bytes(w = &line, value = 0, count = 2)
   var count: u16 = 0
   let found = stack(Found)
   let asks = p.asks
@@ -1233,11 +1233,11 @@ fn put_answers(line: &Texts.Writer, node: &State, w: &World, p: &Plans.Plan, sta
       let record = record_of(ask = &asks[i], place = s, state = state)
       if length(record) < Plans.ask_head { continue }
       count = wrap(count + 1)
-      Texts.put_low(w = &line, value = i, count = 2)
-      Texts.put_low(w = &line, value = s, count = 4)
-      Texts.put_low(w = &line, value = load(u64, record), count = 8)
-      Texts.put_low(w = &line, value = length(found.answer), count = 4)
-      Texts.put(w = &line, text = found.answer)
+      Texts.write_low_bytes(w = &line, value = i, count = 2)
+      Texts.write_low_bytes(w = &line, value = s, count = 4)
+      Texts.write_low_bytes(w = &line, value = load(u64, record), count = 8)
+      Texts.write_low_bytes(w = &line, value = length(found.answer), count = 4)
+      Texts.write(w = &line, text = found.answer)
     }
   }
   put_count(line = &line, at = before, count = count)
@@ -1259,7 +1259,7 @@ fn seal(node: &State, w: &World, g: &Generation, out: &[u8], t: u64, switched: b
     let lists = Inputs.lists(tape = record)
     let l = claim(&[Live], live(w = &w, node = &node), 1)
     l[0].fails = Inputs.has_failed(record = record)
-    Texts.put(w = &line, text = lists)
+    Texts.write(w = &line, text = lists)
     w.played = wrap(w.played + length(lists) + Inputs.head)
   } else {
     let p = &k[0].plan
@@ -1293,7 +1293,7 @@ fn keep_lists(r: &Kept, t: u64, lists: [u8]) {
   let from = if r.ticks == t then r.last else r.length
   line.used = from
   Inputs.begin(w = &line, t = t, plan = "")
-  Texts.put(w = &line, text = lists)
+  Texts.write(w = &line, text = lists)
   if line.full {
     r.full = 1
     return
@@ -1343,12 +1343,12 @@ fn keep_recording(host: Host, w: &World) {
   }
   let line = stack(Texts.Writer)
   line.to = stack([u8; 256])
-  Texts.put(w = &line, text = "recorded ")
-  Texts.put_number(w = &line, value = w.kept.ticks)
-  Texts.put(w = &line, text = " ticks as ")
-  Texts.put_hex(w = &line, bytes = name)
-  if w.state == .stopped and w.kept.ticks > w.tick { Texts.put(w = &line, text = ", and the last one failed") }
-  if w.kept.full != 0 { Texts.put(w = &line, text = ", as many as a recording holds") }
+  Texts.write(w = &line, text = "recorded ")
+  Texts.write_u64(w = &line, value = w.kept.ticks)
+  Texts.write(w = &line, text = " ticks as ")
+  Texts.write_hex(w = &line, bytes = name)
+  if w.state == .stopped and w.kept.ticks > w.tick { Texts.write(w = &line, text = ", and the last one failed") }
+  if w.kept.full != 0 { Texts.write(w = &line, text = ", as many as a recording holds") }
   log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
@@ -1411,7 +1411,10 @@ fn compute(
   if fails {
     let line = stack(Texts.Writer)
     line.to = fault
-    Texts.put(w = &line, text = "it failed when it was recorded, and completes here. The fault depends on the machine")
+    Texts.write(
+      w = &line,
+      text = "it failed when it was recorded, and completes here. The fault depends on the machine",
+    )
     return u32(min(line.used, fault_text))
   }
   if began != 0 {
@@ -1507,12 +1510,12 @@ fn published(host: Host, node: &State, w: &World, t: u64) {
   if length(tape(w = &w, node = &node)) == 0 { return }
   let line = stack(Texts.Writer)
   line.to = stack([u8; 256])
-  Texts.put(w = &line, text = "tick ")
-  Texts.put_number(w = &line, value = t)
-  Texts.put(w = &line, text = " chain ")
-  Texts.put_hex(w = &line, bytes = w.chain)
-  Texts.put(w = &line, text = " state ")
-  Texts.put_hex(w = &line, bytes = w.hash)
+  Texts.write(w = &line, text = "tick ")
+  Texts.write_u64(w = &line, value = t)
+  Texts.write(w = &line, text = " chain ")
+  Texts.write_hex(w = &line, bytes = w.chain)
+  Texts.write(w = &line, text = " state ")
+  Texts.write_hex(w = &line, bytes = w.hash)
   log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
@@ -1550,27 +1553,27 @@ fn report_stop(host: Host, node: &State, w: &World) {
   let line = stack(Texts.Writer)
   line.to = stack([u8; 1024])
   // `puckc` reads this line (bootstrap/Compiler/Products/Why.Stop.cs).
-  Texts.put(w = &line, text = "stopped after tick ")
-  Texts.put_number(w = &line, value = w.tick)
-  Texts.put(w = &line, text = ": tick ")
-  Texts.put_number(w = &line, value = wrap(w.tick + 1))
-  Texts.put(w = &line, text = " of plan ")
-  Texts.put_hex(w = &line, bytes = w.generations[w.failed].plan[0..4])
-  Texts.put(w = &line, text = " failed: ")
-  Texts.put(w = &line, text = w.failure[0..min(w.failure_length, fault_text)])
+  Texts.write(w = &line, text = "stopped after tick ")
+  Texts.write_u64(w = &line, value = w.tick)
+  Texts.write(w = &line, text = ": tick ")
+  Texts.write_u64(w = &line, value = wrap(w.tick + 1))
+  Texts.write(w = &line, text = " of plan ")
+  Texts.write_hex(w = &line, bytes = w.generations[w.failed].plan[0..4])
+  Texts.write(w = &line, text = " failed: ")
+  Texts.write(w = &line, text = w.failure[0..min(w.failure_length, fault_text)])
   let input = claim(&[Live], live(w = &w, node = &node), 1)[0].input
   let name = stack([u8; 32])
   if length(input) != 0 and host.store(bytes = address(input), length = length(input), digest = address(name)) == 0 {
-    Texts.put(w = &line, text = "; its input is ")
-    Texts.put_hex(w = &line, bytes = name)
+    Texts.write(w = &line, text = "; its input is ")
+    Texts.write_hex(w = &line, bytes = name)
   }
   log_world(host = host, w = &w, text = text_of(w = &line))
   if w.candidate.state == .moved {
     // The tick thread has gone back to the plan before. Refuse this one, now that its input is stored.
     let reason = stack(Texts.Writer)
     reason.to = w.candidate.reason
-    Texts.put(w = &reason, text = "its first tick failed: ")
-    Texts.put(w = &reason, text = w.failure[0..min(w.failure_length, fault_text)])
+    Texts.write(w = &reason, text = "its first tick failed: ")
+    Texts.write(w = &reason, text = w.failure[0..min(w.failure_length, fault_text)])
     w.candidate.reason_length = u32(min(reason.used, 256))
     w.candidate.at = wrap(w.tick + 1)
     w.candidate.state = .refused
@@ -1669,18 +1672,18 @@ fn restore_states(host: Host, node: &State, w: &World) {
     line.to = stack([u8; 512])
     if let changed = States.restore(arena = arena(g = &g), last = last_state(g = &g), digests = page_digests(g = &g)) {
       if changed == 0 or own { continue }
-      Texts.put(w = &line, text = "NOD31 its state was restored: the code of world ")
-      Texts.put(w = &line, text = Identities.family(of = &w.identity))
-      Texts.put(
+      Texts.write(w = &line, text = "NOD31 its state was restored: the code of world ")
+      Texts.write(w = &line, text = Identities.family(of = &w.identity))
+      Texts.write(
         w = &line,
         text = " wrote to it. A proof of the compiler does not hold; report this log and the sources of ",
       )
-      Texts.put(w = &line, text = Identities.family(of = &w.identity))
+      Texts.write(w = &line, text = Identities.family(of = &w.identity))
     } else {
       x.damaged = 1
-      Texts.put(w = &line, text = "NOD31 its state is lost: the fault of world ")
-      Texts.put(w = &line, text = Identities.family(of = &w.identity))
-      Texts.put(
+      Texts.write(w = &line, text = "NOD31 its state is lost: the fault of world ")
+      Texts.write(w = &line, text = Identities.family(of = &w.identity))
+      Texts.write(
         w = &line,
         text = " overwrote the state and its copy. It continues from its last save at the next start",
       )
@@ -1754,9 +1757,9 @@ fn switch_together(host: Host, node: &State, now: u64) {
     if i != bad {
       let line = stack(Texts.Writer)
       line.to = w.candidate.reason
-      Texts.put(w = &line, text = "its part of the edit fits, but that of world ")
-      Texts.put(w = &line, text = Identities.family(of = &node.worlds[min(bad, worlds_most - 1)].identity))
-      Texts.put(w = &line, text = " was refused, and the worlds of an edit switch together")
+      Texts.write(w = &line, text = "its part of the edit fits, but that of world ")
+      Texts.write(w = &line, text = Identities.family(of = &node.worlds[min(bad, worlds_most - 1)].identity))
+      Texts.write(w = &line, text = " was refused, and the worlds of an edit switch together")
       w.candidate.reason_length = u32(min(line.used, 256))
     }
     refused(host = host, node = &node, w = &w)
@@ -1812,7 +1815,7 @@ fn carried(host: Host, node: &State, w: &World) -> bool {
   line.to = w.candidate.reason
   w.candidate.reason_length = 0
   if has_ended(w = &w) {
-    Texts.put(w = &line, text = "the world is dormant and ticks no more")
+    Texts.write(w = &line, text = "the world is dormant and ticks no more")
     w.candidate.reason_length = u32(min(line.used, 256))
     return false
   }
@@ -1838,8 +1841,8 @@ fn carried(host: Host, node: &State, w: &World) -> bool {
     )
     if length != 0 {
       restore_states(host = host, node = &node, w = &w)
-      Texts.put(w = &line, text = "its `migrate` failed: ")
-      Texts.put(w = &line, text = fault[0..min(length, fault_text)])
+      Texts.write(w = &line, text = "its `migrate` failed: ")
+      Texts.write(w = &line, text = fault[0..min(length, fault_text)])
       w.candidate.reason_length = u32(min(line.used, 256))
       return false
     }
@@ -1847,7 +1850,7 @@ fn carried(host: Host, node: &State, w: &World) -> bool {
     if not moves.done { return false }
   }
   if valid_state(g = &b) and shadows(g = &b) { return true }
-  Texts.put(
+  Texts.write(
     w = &line,
     text = "the carried state does not fit the types of the plan; write a migrate block for the module",
   )
@@ -2040,11 +2043,11 @@ fn tell_time(host: Host, w: &World) {
   if w.state != .active or ticks == 0 { return }
   let line = stack(Texts.Writer)
   line.to = stack([u8; 256])
-  Texts.put_number(w = &line, value = ticks)
-  Texts.put(w = &line, text = " ticks took ")
-  Texts.put_number(w = &line, value = w.spent / ticks)
-  Texts.put(w = &line, text = " ns each, and the slowest ")
-  Texts.put_number(w = &line, value = w.slowest)
+  Texts.write_u64(w = &line, value = ticks)
+  Texts.write(w = &line, text = " ticks took ")
+  Texts.write_u64(w = &line, value = w.spent / ticks)
+  Texts.write(w = &line, text = " ns each, and the slowest ")
+  Texts.write_u64(w = &line, value = w.slowest)
   log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
@@ -2211,7 +2214,7 @@ fn consider(host: Host, node: &State, w: &World) -> bool {
 fn refuse_prepare(host: Host, w: &World, plan: [u8; 32], why: Refusals.Why) {
   let outcome = stack(Texts.Writer)
   outcome.to = stack([u8; 512])
-  Texts.put(w = &outcome, text = "refused prepare ")
+  Texts.write(w = &outcome, text = "refused prepare ")
   Refusals.explain(w = &outcome, why = why)
   write_report(host = host, w = &w, plan = plan, outcome = text_of(w = &outcome))
 }
@@ -2234,7 +2237,7 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
   checkpoint = entry.newer
   if w.older != 0 { checkpoint = entry.older }
   // The first save of a world has no older one. Before it was genesis.
-  let resumes = not Views.blank(of = checkpoint)
+  let resumes = not Views.is_zero(of = checkpoint)
   w.unwhole = 0
   let why = started(
     host = host,
@@ -2282,7 +2285,7 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
       why = why,
       after = "",
     )
-  } else if w.older == 0 and not Views.blank(of = entry.older) {
+  } else if w.older == 0 and not Views.is_zero(of = entry.older) {
     say_start(
       host = host,
       w = &w,
@@ -2320,11 +2323,11 @@ fn first_plan(host: Host, node: &State, w: &World, i: u32) {
 fn say_start(host: Host, w: &World, before: [u8], name: [u8], between: [u8], why: Refusals.Why, after: [u8]) {
   let line = stack(Texts.Writer)
   line.to = stack([u8; 1024])
-  Texts.put(w = &line, text = before)
-  Texts.put_hex(w = &line, bytes = name)
-  Texts.put(w = &line, text = between)
+  Texts.write(w = &line, text = before)
+  Texts.write_hex(w = &line, bytes = name)
+  Texts.write(w = &line, text = between)
   Refusals.explain(w = &line, why = why)
-  Texts.put(w = &line, text = after)
+  Texts.write(w = &line, text = after)
   log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
@@ -2352,7 +2355,7 @@ fn started(
   var why = prepare(host = host, node = &node, w = &w, g = &g, name = name, before = w.generations[0..0])
   let k = claim(&[Kit], kit(g = &g), 1)
   let lives = claim(&[Live], live(w = &w, node = &node), 1)
-  let played = not Views.blank(of = w.recording)
+  let played = not Views.is_zero(of = w.recording)
   if why == .none and played {
     let opened = stack(Texts.Cursor)
     why = saved(host = host, w = &w, name = w.recording, to = &opened)
@@ -2420,10 +2423,10 @@ fn started(
   if resumes {
     let line = stack(Texts.Writer)
     line.to = stack([u8; 256])
-    Texts.put(w = &line, text = "resumes after tick ")
-    Texts.put_number(w = &line, value = t)
-    Texts.put(w = &line, text = " from checkpoint ")
-    Texts.put_hex(w = &line, bytes = checkpoint)
+    Texts.write(w = &line, text = "resumes after tick ")
+    Texts.write_u64(w = &line, value = t)
+    Texts.write(w = &line, text = " from checkpoint ")
+    Texts.write_hex(w = &line, bytes = checkpoint)
     log_world(host = host, w = &w, text = text_of(w = &line))
   }
   w.candidate.generation = 0
@@ -2453,7 +2456,7 @@ fn restored(host: Host, w: &World, g: &Generation, held: &Identities.Checkpoint)
   let bytes = r.rest
   // Strip the 53-byte puck.save.v1 header present on periodic saves.
   var image = bytes
-  if Texts.follows(r = &r, start = "puck.save.v1\0") and Texts.follows(r = &r, start = w.id) {
+  if Texts.consume_prefix(r = &r, prefix = "puck.save.v1\0") and Texts.consume_prefix(r = &r, prefix = w.id) {
     let rest = r.rest
     if length(rest) >= 8 and load(u64, rest) == held.tick { image = rest[8..] }
   }
@@ -2489,14 +2492,14 @@ fn valid_state(g: &Generation) -> bool {
   for i in 0..length(blocks) bound 1048576 {
     let between = state[covered..blocks[i].offset] else { return false }
     let layout = claim(&[Layouts.Layout], blocks[i].view, 1)
-    if not Views.blank(of = between)
+    if not Views.is_zero(of = between)
         or not Layouts.holds(v = &layout[0], block = part_of(all = state, block = &blocks[i])) {
       return false
     }
     covered = u64(blocks[i].offset) + u64(blocks[i].bytes)
   }
   let rest = state[covered..] else { return false }
-  return Views.blank(of = rest)
+  return Views.is_zero(of = rest)
 }
 
 // Prepares w.offer.plan in generation k alongside running, writes its prepare acknowledgement, and hands it over.
@@ -2566,13 +2569,13 @@ fn acknowledge(host: Host, w: &World, g: &Generation, before: [u8; 32]) -> bool 
   let bytes = stack([u8; 154])
   let body = stack(Texts.Writer)
   body.to = bytes
-  Texts.put(w = &body, text = "puck.prepare.v1\0")
-  Texts.put(w = &body, text = w.id)
-  Texts.put_low(w = &body, value = u64(w.epoch), count = 4)
+  Texts.write(w = &body, text = "puck.prepare.v1\0")
+  Texts.write(w = &body, text = w.id)
+  Texts.write_low_bytes(w = &body, value = u64(w.epoch), count = 4)
   body.used = 84       // Leave node ID zeroed until node signing keys exist.
-  Texts.put(w = &body, text = before)
-  Texts.put(w = &body, text = g.plan)
-  Texts.put_low(w = &body, value = 1, count = 4)
+  Texts.write(w = &body, text = before)
+  Texts.write(w = &body, text = g.plan)
+  Texts.write_low_bytes(w = &body, value = 1, count = 4)
   return host.store(bytes = address(bytes), length = length(bytes), digest = address(w.prepared)) == 0
 }
 
@@ -2580,19 +2583,19 @@ fn acknowledge(host: Host, w: &World, g: &Generation, before: [u8; 32]) -> bool 
 fn write_report(host: Host, w: &World, plan: [u8; 32], outcome: [u8]) {
   let report = stack(Texts.Writer)
   report.to = stack([u8; 1024])
-  Texts.put(w = &report, text = "puck-report 1\nworld ")
-  Texts.put_hex(w = &report, bytes = w.id)
-  Texts.put(w = &report, text = "\nnode ")
-  Texts.put_hex(w = &report, bytes = stack([u8; 32]))
-  Texts.put(w = &report, text = "\nepoch ")
-  Texts.put_number(w = &report, value = u64(w.epoch))
-  Texts.put(w = &report, text = "\nrelease ")
-  Texts.put_hex(w = &report, bytes = w.release)
-  Texts.put(w = &report, text = "\nplan ")
-  Texts.put_hex(w = &report, bytes = plan)
-  Texts.put(w = &report, text = "\noutcome ")
-  Texts.put(w = &report, text = outcome)
-  Texts.put(w = &report, text = "\n")
+  Texts.write(w = &report, text = "puck-report 1\nworld ")
+  Texts.write_hex(w = &report, bytes = w.id)
+  Texts.write(w = &report, text = "\nnode ")
+  Texts.write_hex(w = &report, bytes = stack([u8; 32]))
+  Texts.write(w = &report, text = "\nepoch ")
+  Texts.write_u64(w = &report, value = u64(w.epoch))
+  Texts.write(w = &report, text = "\nrelease ")
+  Texts.write_hex(w = &report, bytes = w.release)
+  Texts.write(w = &report, text = "\nplan ")
+  Texts.write_hex(w = &report, bytes = plan)
+  Texts.write(w = &report, text = "\noutcome ")
+  Texts.write(w = &report, text = outcome)
+  Texts.write(w = &report, text = "\n")
   let text = text_of(w = &report)
   // Nothing sends reports yet, so a failed store loses nothing absent from the log. Whoever sends reports must check
   // this result: after a failure, w.report names a missing object.
@@ -2601,10 +2604,10 @@ fn write_report(host: Host, w: &World, plan: [u8; 32], outcome: [u8]) {
   // The composer reads this line (bootstrap/Compiler/Products/Runs.cs) to compose the next edit for what runs.
   let line = stack(Texts.Writer)
   line.to = stack([u8; 1024])
-  Texts.put(w = &line, text = "plan ")
-  Texts.put_hex(w = &line, bytes = plan[0..4])
-  Texts.put(w = &line, text = " ")
-  Texts.put(w = &line, text = outcome)
+  Texts.write(w = &line, text = "plan ")
+  Texts.write_hex(w = &line, bytes = plan[0..4])
+  Texts.write(w = &line, text = " ")
+  Texts.write(w = &line, text = outcome)
   log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
@@ -2912,14 +2915,14 @@ fn checkpointed(host: Host, w: &World, g: &Generation) {
   }
   let line = stack(Texts.Writer)
   line.to = stack([u8; 256])
-  Texts.put(w = &line, text = "checkpoint ")
-  Texts.put_hex(w = &line, bytes = name)
-  Texts.put(w = &line, text = " after tick ")
-  Texts.put_number(w = &line, value = w.tick)
-  let answer = if Views.blank(of = w.recording)
+  Texts.write(w = &line, text = "checkpoint ")
+  Texts.write_hex(w = &line, bytes = name)
+  Texts.write(w = &line, text = " after tick ")
+  Texts.write_u64(w = &line, value = w.tick)
+  let answer = if Views.is_zero(of = w.recording)
       then host.checkpoint(world = address(w.id), from = address(w.from), to = address(name))
       else 0
-  if answer != 0 { Texts.put(w = &line, text = ", which the install record could not keep") }
+  if answer != 0 { Texts.write(w = &line, text = ", which the install record could not keep") }
   log_world(host = host, w = &w, text = text_of(w = &line))
   if answer == 3 { log_refusal(host = host, w = &w, why = .unfollowed) }
 }
@@ -2939,7 +2942,7 @@ fn savable(w: &World) -> bool {
       and w.damaged == 0
       and w.unsaved == 0
       and w.tick > max(w.resumed, w.saved)
-      and Views.blank(of = w.recording)
+      and Views.is_zero(of = w.recording)
       and u64(w.generations[w.current].arena) + saved_first <= w.save_room
 }
 
@@ -2977,9 +2980,9 @@ fn copy_arena(w: &World, copy: &Copy) {
   // 53-byte puck.save.v1 header ends at offset 64 where the arena copy starts.
   let head = stack(Texts.Writer)
   head.to = claim(&[u8], to + 11, 53)
-  Texts.put(w = &head, text = "puck.save.v1\0")
-  Texts.put(w = &head, text = w.id)
-  Texts.put_low(w = &head, value = w.tick, count = 8)
+  Texts.write(w = &head, text = "puck.save.v1\0")
+  Texts.write(w = &head, text = w.id)
+  Texts.write_low_bytes(w = &head, value = w.tick, count = 8)
   Bytes.copy(to = to + saved_first, from = address(state), count = length(state))
   compose(w = &w, g = &g, body = &copy.body)
   copy.count = length(state) + 53
@@ -3055,9 +3058,9 @@ fn agree_on(x: &World, ask: u32, w: &World) -> i32 in -1..=1 {
   // A world that has not ticked is bound to no other yet, and asks the world that its port names.
   let r = stack(Texts.Cursor)
   r.rest = Plans.text(p = &p, at = one.source)
-  let named = Views.blank(of = id)
-      and Texts.follows(r = &r, start = Identities.family(of = &w.identity))
-      and Texts.follows(r = &r, start = ".")
+  let named = Views.is_zero(of = id)
+      and Texts.consume_prefix(r = &r, prefix = Identities.family(of = &w.identity))
+      and Texts.consume_prefix(r = &r, prefix = ".")
   if not named and not Views.equal(a = id, b = w.id) { return 0 }
   let i = answer_of(w = &w, p = &p, ask = &one) else { return 0 }
   let to = &w.generations[0]
@@ -3115,24 +3118,24 @@ fn go_back(host: Host, node: &State, i: u32 in 0..worlds_most, to: &World) -> bo
   let w = &node.worlds[i]
   let line = stack(Texts.Writer)
   line.to = stack([u8; 512])
-  if w.older != 0 or Views.blank(of = w.from) {
-    Texts.put(w = &line, text = "its save does not fit the save of world ")
-    Texts.put(w = &line, text = Identities.family(of = &to.identity))
-    Texts.put(
+  if w.older != 0 or Views.is_zero(of = w.from) {
+    Texts.write(w = &line, text = "its save does not fit the save of world ")
+    Texts.write(w = &line, text = Identities.family(of = &to.identity))
+    Texts.write(
       w = &line,
       text = ", and it has no other that does; what the two did for each other since then can be doubled or lost",
     )
     log_world(host = host, w = &w, text = text_of(w = &line))
     return false
   }
-  Texts.put(w = &line, text = "checkpoint ")
-  Texts.put_hex(w = &line, bytes = w.from)
-  Texts.put(w = &line, text = " is newer than the save of world ")
-  Texts.put(w = &line, text = Identities.family(of = &to.identity))
+  Texts.write(w = &line, text = "checkpoint ")
+  Texts.write_hex(w = &line, bytes = w.from)
+  Texts.write(w = &line, text = " is newer than the save of world ")
+  Texts.write(w = &line, text = Identities.family(of = &to.identity))
   let entry = &Boots.entries(boot = &Boots.Boot(Pools(address(pools)).boot))[i] else { return false }
-  Texts.put(
+  Texts.write(
     w = &line,
-    text = if Views.blank(of = entry.older) then "; it has no other and starts again from its beginning"
+    text = if Views.is_zero(of = entry.older) then "; it has no other and starts again from its beginning"
         else "; it goes on from the one before, and what was played after that is lost",
   )
   log_world(host = host, w = &w, text = text_of(w = &line))
@@ -3210,7 +3213,7 @@ fn follow(host: Host, node: &State) {
 // Returns true if world i plays from devices, so that it takes edits.
 fn live_world(node: &State, i: u32 in 0..worlds_most) -> bool {
   let w = &node.worlds[i]
-  return has_state(w = &w) and w.scheduled == 0 and Views.blank(of = w.recording)
+  return has_state(w = &w) and w.scheduled == 0 and Views.is_zero(of = w.recording)
 }
 
 // Stores the digest of the plan that a line "<family> <plan>" of the edit names for w in out. Returns false without one.
@@ -3218,10 +3221,10 @@ fn plan_in(edit: [u8], w: &World, out: &[u8; 32]) -> bool {
   let r = stack(Texts.Cursor)
   r.rest = edit
   for k in 0..64 {
-    let family = Texts.until(r = &r, stop = ' ') else { return false }
-    let plan = Texts.until(r = &r, stop = '\n') else { return false }
+    let family = Texts.read_until(r = &r, delimiter = ' ') else { return false }
+    let plan = Texts.read_until(r = &r, delimiter = '\n') else { return false }
     if not Views.equal(a = family, b = Identities.family(of = &w.identity)) { continue }
-    return length(plan) == 64 and Bytes.unhex(to = address(out), from = address(plan), count = 32)
+    return length(plan) == 64 and Bytes.decode_hex(to = address(out), from = address(plan), count = 32)
   }
   return false
 }
@@ -3261,11 +3264,11 @@ fn log_unmet(host: Host, node: &State, i: u32 in 0..worlds_most) {
 fn log_port(host: Host, w: &World, key: [u8], source: [u8]) {
   let line = stack(Texts.Writer)
   line.to = stack([u8; 512])
-  Texts.put(w = &line, text = "NOD30 its port ")
-  Texts.put(w = &line, text = key)
-  Texts.put(w = &line, text = " gets nothing: ")
-  Texts.put(w = &line, text = source)
-  Texts.put(
+  Texts.write(w = &line, text = "NOD30 its port ")
+  Texts.write(w = &line, text = key)
+  Texts.write(w = &line, text = " gets nothing: ")
+  Texts.write(w = &line, text = source)
+  Texts.write(
     w = &line,
     text = " is not exported with the type that this plan was composed for; compose both worlds together",
   )

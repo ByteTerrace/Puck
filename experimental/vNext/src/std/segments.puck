@@ -115,14 +115,14 @@ export fn nearest_box(
 // Small ranges hit interior segments between face crossings frequently; declared ranges cover large inputs.
 every(half: fixed64x3 in 0..=4, from: fixed64x3 in -8..=8, by: fixed64x3 in -16..=16, t: fixed64 in 0..=1) {
   let n = nearest_box(half = half, from = from, by = by)
-  let box = Boxes.Box(least = -half, greatest = half)
+  let box = Boxes.Box(minimum = -half, maximum = half)
   n.gap == n.on - clamp(n.on, -half, half)
   // Check `n.on` lies on the segment within rounding slack.
-  Boxes.holds(
-    of = Boxes.grown(
-      of = Boxes.joined(
-        a = Boxes.Box(least = from, greatest = from),
-        b = Boxes.Box(least = from + by, greatest = from + by),
+  Boxes.contains(
+    of = Boxes.expanded(
+      of = Boxes.union(
+        a = Boxes.Box(minimum = from, maximum = from),
+        b = Boxes.Box(minimum = from + by, maximum = from + by),
       ),
       by = fixed64x3(0.0001),
     ),
@@ -143,7 +143,7 @@ every(half: fixed64x3 in 0..=4, from: fixed64x3 in -8..=8, by: fixed64x3 in -16.
   let q = p - clamp(p, -half, half)
   sum(q * q) + sum(abs(n.gap)) / 8192 + 0.0001 >= sum(n.gap * n.gap)
   // Verify zero gap when the segment intersects the box.
-  let _ = Boxes.crossed3(of = box, from = from, by = by) else { return true }
+  let _ = Boxes.clip_segment3(of = box, from = from, by = by) else { return true }
   n.gap == 0
 }
 
@@ -297,10 +297,10 @@ every(
   let n = nearest(a = a, a_by = a_by, b = b, b_by = b_by)
   let other = n.on - n.gap
   // Check each closest point lies on its segment within rounding slack.
-  let first = Boxes.Box(least = min(a, a + a_by), greatest = max(a, a + a_by))
-  let second = Boxes.Box(least = min(b, b + b_by), greatest = max(b, b + b_by))
-  Boxes.holds(of = Boxes.grown(of = first, by = fixed64x3(0.00002)), point = n.on)
-  Boxes.holds(of = Boxes.grown(of = second, by = fixed64x3(0.00004)), point = other)
+  let first = Boxes.Box(minimum = min(a, a + a_by), maximum = max(a, a + a_by))
+  let second = Boxes.Box(minimum = min(b, b + b_by), maximum = max(b, b + b_by))
+  Boxes.contains(of = Boxes.expanded(of = first, by = fixed64x3(0.00002)), point = n.on)
+  Boxes.contains(of = Boxes.expanded(of = second, by = fixed64x3(0.00004)), point = other)
   // By convexity, directional derivatives vanish in the interior or point outward at endpoints.
   let along = sum(a_by * n.gap)
   let back = sum(b_by * n.gap)
@@ -543,11 +543,11 @@ every(
   all(abs(n.on) <= 2 * about)
   n.gap == n.on - Cylinders.nearest(radius = radius, half = half, point = clamp(n.on, -2 * about, 2 * about))
   // Check `n.on` lies on the segment within rounding slack.
-  Boxes.holds(
-    of = Boxes.grown(
-      of = Boxes.joined(
-        a = Boxes.Box(least = from, greatest = from),
-        b = Boxes.Box(least = from + by, greatest = from + by),
+  Boxes.contains(
+    of = Boxes.expanded(
+      of = Boxes.union(
+        a = Boxes.Box(minimum = from, maximum = from),
+        b = Boxes.Box(minimum = from + by, maximum = from + by),
       ),
       by = fixed64x3(0.0001),
     ),
@@ -706,7 +706,7 @@ fn across_normal(cu: i64 in -about_raw..=about_raw, cv: i64 in -about_raw..=abou
 ///
 /// Tests the 3 face axes and 3 segment-edge cross-product axes. Ties prefer faces over edge axes, then x, y, z, and on
 /// a single axis prefer the direction whose first nonzero lane is positive. A zero-length segment matches
-/// `Boxes.inside`.
+/// `Boxes.shortest_exit`.
 export fn inside_box(
   half: fixed64x3 in 0..=about,
   from: fixed64x3 in -about..=about,
@@ -787,7 +787,7 @@ every(
   still: bool,
 ) {
   let move = if still then fixed64x3(0) else by
-  let box = Boxes.Box(least = -half, greatest = half)
+  let box = Boxes.Box(minimum = -half, maximum = half)
   let e = inside_box(half = half, from = from, by = move) else { return not meets(of = box, from = from, by = move) }
   meets(of = box, from = from, by = move)
   not still or leaves_as_point(of = box, point = from, e = e)
@@ -817,7 +817,7 @@ example {
   m.depth == from_raw(92682) and m.normal == (from_raw(46341), from_raw(46341), 0)
   let r = inside_box(half = (1, 1, 2), from = (-1, 1, 0), by = (2, -2, 0)) else { return }
   r.normal == m.normal
-  // Zero-length segment at origin matches `Boxes.inside` (+x face).
+  // Zero-length segment at origin matches `Boxes.shortest_exit` (+x face).
   let p = inside_box(half = (1, 1, 1), from = (0, 0, 0), by = (0, 0, 0)) else { return }
   p.depth == 1 and p.normal == (1, 0, 0)
   // Vertical segment through origin breaks tie in favor of face axis (+x).
@@ -836,11 +836,11 @@ usual(half: fixed64x3 in 0.25..=4, from: fixed64x3 in -4..=4, by: fixed64x3 in -
 
 // Returns whether the segment intersects `of` (including faces).
 fn meets(of: Boxes.Box(3), from: fixed64x3, by: fixed64x3) -> bool {
-  let _ = Boxes.crossed3(of = of, from = from, by = by) else { return false }
+  let _ = Boxes.clip_segment3(of = of, from = from, by = by) else { return false }
   return true
 }
 
 fn leaves_as_point(of: Boxes.Box(3), point: fixed64x3, e: Boxes.Exit) -> bool {
-  let i = Boxes.inside(of = of, point = point) else { return false }
+  let i = Boxes.shortest_exit(of = of, point = point) else { return false }
   return i.depth == e.depth and i.normal == e.normal
 }

@@ -61,7 +61,7 @@ every(n: u32 in 0..=140) {
   }
 }
 
-// Recorded worlds call `copy` 17 to 23 times per tick: mostly sealed-input pieces, `Texts.put` text, and shown fields
+// Recorded worlds call `copy` 17 to 23 times per tick: mostly sealed-input pieces, `Texts.write` text, and shown fields
 // (10,240 bytes in cells, 256 in shoal). `copy` transfers the shorter view's length, so this block draws that length.
 usual(which: u32 in 0..62) {
   let n = ticked[which]
@@ -137,7 +137,7 @@ example {
   clear(of = some[1..99])
   some[0] == 1
   some[99] == 1
-  blank(of = some[1..99])
+  is_zero(of = some[1..99])
 }
 
 /// Returns `true` if `a` and `b` have equal length and identical bytes.
@@ -209,7 +209,7 @@ fn differ(a: [u8; 64], b: [u8; 64]) -> bool {
 }
 
 /// Returns `true` if `a` precedes `b` lexicographically by unsigned byte (shorter prefix first).
-export fn before(a: [u8], b: [u8]) -> bool {
+export fn is_less(a: [u8], b: [u8]) -> bool {
   let n = min(length(a), length(b))
   if n >= 8 {
     let p = load(u64, a)
@@ -240,23 +240,23 @@ export fn before(a: [u8], b: [u8]) -> bool {
 every(n: u32 in 0..=150) {
   let a = stack([u8; 150])
   let b = stack([u8; 150])
-  before(a = a[0..n], b = b) == (n < 150)
+  is_less(a = a[0..n], b = b) == (n < 150)
   for k in 0..150 {
     let i = 149 - k
     a[i] = 127
     b[i] = 128
-    before(a = a[0..n], b = b[0..n]) == (i < n)
-    not before(a = b[0..n], b = a[0..n])
-    before(a = a[0..n], b = b) and not before(a = b, b = a[0..n])
-    before(a = b[0..n], b = a) == (i >= n and n < 150)
+    is_less(a = a[0..n], b = b[0..n]) == (i < n)
+    not is_less(a = b[0..n], b = a[0..n])
+    is_less(a = a[0..n], b = b) and not is_less(a = b, b = a[0..n])
+    is_less(a = b[0..n], b = a) == (i >= n and n < 150)
     a[i] = 255
     b[i] = 0
   }
 }
 
 example {
-  before(a = "ab", b = "b")
-  before(a = "a", b = "ab")
+  is_less(a = "ab", b = "b")
+  is_less(a = "a", b = "ab")
 }
 
 // For > 64 bytes: skip matching 64-byte chunks, then scan up to eight 8-byte words.
@@ -291,7 +291,7 @@ fn last_before(a: [u8], b: [u8]) -> bool {
 fn first_less(a: u64, b: u64) -> bool { return bswap(a) < bswap(b) }
 
 /// Returns `true` if every byte of `of` is zero (including empty views).
-export fn blank(of: [u8]) -> bool {
+export fn is_zero(of: [u8]) -> bool {
   let n = length(of)
   if n > 32 {
     for k in 0..(n - 1) / 64 {
@@ -312,11 +312,11 @@ export fn blank(of: [u8]) -> bool {
 // Checks that a single set bit returns `false` inside `0..n` and `true` at offset `n`.
 every(n: u32 in 0..=140) {
   let of = stack([u8; 141])
-  blank(of = of[0..n])
+  is_zero(of = of[0..n])
   for i in 0..n + 1 bound 141 {
     for bit in 0..8 {
       of[i] = 1 << bit
-      blank(of = of[0..n]) == (i >= n)
+      is_zero(of = of[0..n]) == (i >= n)
     }
     of[i] = 0
   }

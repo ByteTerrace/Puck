@@ -4,12 +4,12 @@ module Bits
 const all: u64 = greatest(u64)
 const halves: [u64; 6] = [for k in 0..6 { all / ((1 << (1 << k)) | 1) }]
 
-/// Returns a 64-bit mask selecting alternating blocks of 2^k bits starting at bit 0, for `k` in `0..=5`.
-export fn fermat(k: u32 in 0..=5) -> u64 { return halves[k] }
+/// Returns a 64-bit mask selecting alternating blocks of 2^k bits starting at bit 0, for `block_log2` in `0..=5`.
+export fn alternating_mask(block_log2: u32 in 0..=5) -> u64 { return halves[block_log2] }
 
 example {
-  fermat(k = 2) == 0x0F0F0F0F0F0F0F0F
-  fermat(k = 5) == 0xFFFFFFFF
+  alternating_mask(block_log2 = 2) == 0x0F0F0F0F0F0F0F0F
+  alternating_mask(block_log2 = 5) == 0xFFFFFFFF
 }
 
 // A word holds a whole number of blocks, but the last group of three is incomplete.
@@ -20,16 +20,16 @@ fn third(k: u32 in 0..=5) -> u64 {
 }
 const thirds: [u64; 6] = [for k in 0..6 { third(k = k) }]
 
-/// Returns a 64-bit mask selecting every third block of 2^k bits starting at bit 0, for `k` in `0..=5`.
-export fn triad(k: u32 in 0..=5) -> u64 { return thirds[k] }
+/// Returns a 64-bit mask selecting every third block of 2^k bits starting at bit 0, for `block_log2` in `0..=5`.
+export fn every_third_mask(block_log2: u32 in 0..=5) -> u64 { return thirds[block_log2] }
 
 example {
-  triad(k = 0) == 0x9249249249249249
-  triad(k = 4) == 0xFFFF00000000FFFF
+  every_third_mask(block_log2 = 0) == 0x9249249249249249
+  every_third_mask(block_log2 = 4) == 0xFFFF00000000FFFF
 }
 
-const evens: u64 = fermat(k = 0)          // bits 0, 2, 4, ..., 62
-const each_third: u64 = triad(k = 0) >> 3  // bits 0, 3, 6, ..., 60
+const evens: u64 = alternating_mask(block_log2 = 0)          // bits 0, 2, 4, ..., 62
+const each_third: u64 = every_third_mask(block_log2 = 0) >> 3  // bits 0, 3, 6, ..., 60
 
 /// Spreads the 32 bits of `x` into the even bits of a `u64`.
 export fn spread2(x: u32) -> u64 { return deposit(u64(x), evens) }
@@ -86,23 +86,23 @@ export fn gather3(x: u64) -> u32 in 0..1 << 21 { return u32(extract(x, each_thir
 
 every(x: u64) { spread3(x = gather3(x = x)) == x & each_third }
 
-/// Returns `true` if `y` has a higher most-significant set bit than `x` (`lzcnt(y) < lzcnt(x)`).
-export fn above(x: u64, y: u64) -> bool { return (y & ~x) > x }
+/// Returns `true` if `b` has a higher most-significant set bit than `a` (`lzcnt(b) < lzcnt(a)`).
+export fn has_lower_top_bit(a: u64, b: u64) -> bool { return (b & ~a) > a }
 
-every(x: u64, y: u64) { above(x = x, y = y) == (lzcnt(y) < lzcnt(x)) }
+every(x: u64, y: u64) { has_lower_top_bit(a = x, b = y) == (lzcnt(y) < lzcnt(x)) }
 
 /// Fills alternating spans between set bits from bit 0 upward, including each opening bit and excluding its closing
 /// bit. An unpaired opening bit fills through bit 63.
-export fn between(marks: u64) -> u64 { return wrap(clmul(marks, all)) }
+export fn prefix_xor(marks: u64) -> u64 { return wrap(clmul(marks, all)) }
 
 every(marks: u64) {
-  let spans = between(marks = marks)
+  let spans = prefix_xor(marks = marks)
   spans ^ (spans << 1) == marks
 }
 
 // Gallery model, not recorded: the board computers slide rays over masks of 64 squares while they search, six
 // candidates a tick for checkers (worlds/gallery/game-station.md:620).
-usual board(marks: u64) { between(marks = marks) }
+usual board(marks: u64) { prefix_xor(marks = marks) }
 /// Returns a mask with the lowest `count` bits set (`0` when `count` is `0`; all bits set at `bits(T)`).
 export fn low_mask(count: u32 in 0..=bits(T)) -> T where T in unsigned {
   return if count == 0 then 0 else ~T(0) >> T(bits(T) - count)
@@ -141,14 +141,14 @@ every(x: T) {
 }
 
 /// Returns the smallest power of two >= `x`, or `0` if `x` is `0` or the result overflows `T`.
-export fn ceil_power(x: T) -> T where T in unsigned {
+export fn ceil_power_of_two(x: T) -> T where T in unsigned {
   let most = T(1) << T(bits(T) - 1)
   if x == 0 or x > most { return 0 }
   return 1 << T(bit_length(x = x - 1) & (bits(T) - 1))
 }
 
 every(x: T) {
-  let p = ceil_power(x = x)
+  let p = ceil_power_of_two(x = x)
   (p == 0) == (x == 0 or x > T(1) << T(bits(T) - 1))
   p == 0 or (popcount(p) == 1 and p >= x and p / 2 < x)
 }
@@ -157,7 +157,7 @@ every(x: T) {
 export fn reverse(x: u64) -> u64 {
   var v = x
   for i in 0..3 {
-    let m = fermat(k = i)
+    let m = alternating_mask(block_log2 = i)
     let n = 1 << i
     v = ((v & m) << n) | ((v >> n) & m)
   }

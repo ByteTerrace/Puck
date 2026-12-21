@@ -52,8 +52,8 @@ cell failed
 /// Records the OS error for `what` on `path` before subsequent calls overwrite it. Always returns `false`.
 export fn note(what: [u8], path: ptr) -> bool {
   let number = stack(32)
-  let _ = Bytes.decimal(to = number, value = Os.last_error())
-  note_why(what = what, path = path, why = ": OS error ", more = Bytes.given(p = number))
+  let _ = Bytes.write_decimal(to = number, value = Os.last_error())
+  note_why(what = what, path = path, why = ": OS error ", more = Bytes.borrow_c_string(p = number))
   return false
 }
 
@@ -67,11 +67,11 @@ fn note_why(what: [u8], path: ptr, why: [u8], more: [u8]) {
   Bytes.fill(to = page, value = 0, count = 4096)
   let w = stack(Texts.Writer)
   w.to = claim(&[u8], page, 4095)
-  Texts.put(w = &w, text = what)
-  Texts.put(w = &w, text = " ")
-  Texts.put(w = &w, text = Bytes.given(p = path))
-  Texts.put(w = &w, text = why)
-  Texts.put(w = &w, text = more)
+  Texts.write(w = &w, text = what)
+  Texts.write(w = &w, text = " ")
+  Texts.write(w = &w, text = Bytes.borrow_c_string(p = path))
+  Texts.write(w = &w, text = why)
+  Texts.write(w = &w, text = more)
 }
 
 /// Returns the NUL-terminated text of the last error recorded by `note` or `may_follow`, or an empty string.
@@ -85,16 +85,16 @@ export fn failure() -> ptr {
 export fn path_of(root: ptr, after: [u8], name: [u8], out: &[u8; 1024]) -> ptr {
   let w = stack(Texts.Writer)
   w.to = out
-  Texts.put(w = &w, text = Bytes.given(p = root))
-  Texts.put(w = &w, text = after)
-  Texts.put_hex(w = &w, bytes = name)
+  Texts.write(w = &w, text = Bytes.borrow_c_string(p = root))
+  Texts.write(w = &w, text = after)
+  Texts.write_hex(w = &w, bytes = name)
   out[min(w.used, 1023)] = '\0'
   return address(out)
 }
 
 fn object_path(root: ptr, folder: Folder, name: [u8; 32], out: &[u8; 1024]) -> ptr {
   let after: ptr = if folder == .saves then "/saves/" else "/objects/"
-  return path_of(root = root, after = Bytes.given(p = after), name = name, out = &out)
+  return path_of(root = root, after = Bytes.borrow_c_string(p = after), name = name, out = &out)
 }
 
 // Duration (500 ms) to retry while another program, such as a scanner or a backup, holds a file (`spec/release.md` §4).
@@ -136,12 +136,12 @@ fn make_folder(root: ptr, after: [u8], name: [u8]) -> bool {
 // not delete other files.
 fn temporary_name(name: ptr) -> bool {
   if not Bytes.equal(a = name, b = "puck-", count = 5) { return false }
-  let length = Bytes.length(text = name, limit = 74)
+  let length = Bytes.c_string_length(text = name, limit = 74)
   let scratch = stack(32)
-  if length == 37 { return Bytes.unhex(to = scratch, from = name + 5, count = 16) }
+  if length == 37 { return Bytes.decode_hex(to = scratch, from = name + 5, count = 16) }
   let program = if Os.platform() == .linux then length == 69
       else length == 73 and Bytes.equal(a = name + 69, b = ".exe", count = 4)
-  return program and Bytes.unhex(to = scratch, from = name + 5, count = 32)
+  return program and Bytes.decode_hex(to = scratch, from = name + 5, count = 32)
 }
 
 /// Outcome of joining a local store: success, unsupported directory sync, or unsupported file locking.
@@ -351,8 +351,8 @@ export fn may_follow(root: ptr, name: [u8; 32]) -> bool {
   for i in 0..4 { code[i] = (status >> (24 - i * 8)) & 0xFF }
   let w = stack(Texts.Writer)
   w.to = stack([u8; 64])
-  Texts.put_hex(w = &w, bytes = code)
-  Texts.put(w = &w, text = " of its signature")
+  Texts.write_hex(w = &w, bytes = code)
+  Texts.write(w = &w, text = " of its signature")
   let more = Texts.written(w = &w) else { return false }
   note_why(what = "verify", path = path, why = ": Windows says 0x", more = more)
   return false
@@ -431,8 +431,8 @@ fn install(w: &Writer, root: ptr, folder: Folder, name: [u8; 32]) -> Result {
 fn sync_move(root: ptr, path: ptr) -> bool {
   let tmp = path_of(root = root, after = "/tmp", name = "", out = stack([u8; 1024]))
   if not Os.sync_dir(path = tmp) { return note(what = "fsync directory", path = tmp) }
-  let n = Bytes.length(text = root, limit = 513)
-  var at = Bytes.length(text = path, limit = 1024)
+  let n = Bytes.c_string_length(text = root, limit = 513)
+  var at = Bytes.c_string_length(text = path, limit = 1024)
   while at > n bound 1024 {
     at -= 1
     if load(u8, path + at) == '/' {
@@ -501,7 +501,11 @@ export fn write_program(root: ptr, path: ptr, program: [u8]) -> bool {
 export fn stub_path(root: ptr, name: [u8; 32], out: &[u8; 1024]) -> ptr {
   let path = path_of(root = root, after = "/stubs/", name = name, out = &out)
   let program: ptr = if Os.platform() == .linux then "/puck" else "/puck.exe"
-  let _ = Bytes.append(to = path, at = u32(min(Bytes.length(text = path, limit = 1000), 1000)), text = program)
+  let _ = Bytes.append_c_string(
+    to = path,
+    at = u32(min(Bytes.c_string_length(text = path, limit = 1000), 1000)),
+    text = program,
+  )
   return path
 }
 

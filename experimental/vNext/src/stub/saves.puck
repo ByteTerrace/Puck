@@ -153,14 +153,14 @@ fn promote_once() -> Records.Replaced {
   let r = stack(Records.Record)
   if not Records.read(root = root, to = &r) { return .refused }
   // Do not promote if this trial already settled or was replaced by a different staged trial.
-  if Views.blank(of = r.trial) or r.trial != mine.stub or r.tried != mine.release {
+  if Views.is_zero(of = r.trial) or r.trial != mine.stub or r.tried != mine.release {
     return .kept
   }
   r.previous = r.active
   r.active = r.trial
   Bytes.fill(to = address(r.trial), value = 0, count = 32)
   r.attempts = 0
-  if not Views.blank(of = r.tried) {
+  if not Views.is_zero(of = r.tried) {
     r.manifest = r.tried
     r.sequence = r.tried_sequence
     Bytes.fill(to = address(r.tried), value = 0, count = 32)
@@ -358,7 +358,7 @@ fn keep_checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping
   if how == .asked { return .kept }
   now.newer = name
   now.older = from
-  let set_aside = not Views.blank(of = dropped)
+  let set_aside = not Views.is_zero(of = dropped)
   let whole = set_aside and is_whole(name = dropped, world = world)
   let code = Records.replace(root = root, r = &r)
   if code == .changed { return .changed }
@@ -404,10 +404,10 @@ export fn open(name: [u8; 32], to: &Texts.Cursor) -> Cas.Result {
 fn say_checkpoint(before: [u8], name: [u8; 32], world: [u8; 32], after: [u8]) {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 512])
-  Texts.put(w = &w, text = before)
-  Texts.put_hex(w = &w, bytes = name)
-  Texts.put(w = &w, text = " of world ")
-  Texts.put_hex(w = &w, bytes = world[0..4])
-  Texts.put(w = &w, text = after)
+  Texts.write(w = &w, text = before)
+  Texts.write_hex(w = &w, bytes = name)
+  Texts.write(w = &w, text = " of world ")
+  Texts.write_hex(w = &w, bytes = world[0..4])
+  Texts.write(w = &w, text = after)
   Terminal.say_written(w = &w)
 }

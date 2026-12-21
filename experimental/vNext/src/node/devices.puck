@@ -140,7 +140,7 @@ export fn reaches(p: &Plans.Plan) -> Refusals.Why {
 export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
   let seats = p.seats
   let before = w.used
-  Texts.put_low(w = &w, value = 0, count = 2)
+  Texts.write_low_bytes(w = &w, value = 0, count = 2)
   var count: u64 = 0
   var first: u32 = 0
   for i in 0..length(seats) {
@@ -154,17 +154,17 @@ export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
     }
     if told {
       count += 1
-      Texts.put_low(w = &w, value = i, count = 2)
+      Texts.write_low_bytes(w = &w, value = i, count = 2)
       let bytes = if has == 0 then size(Pads.Stick) else size([Pads.Stick?; 1]) * has
-      Texts.put_low(w = &w, value = bytes, count = 2)
+      Texts.write_low_bytes(w = &w, value = bytes, count = 2)
       for k in 0..max(has, 1) bound 4 {
         let pad = &state.entries[min(first + k, 3)]
         let there = pad.assigned != 0 and first + k < 4
         // Optional Stick slot layout: 8-byte presence tag (0 or 1) followed by the Stick fields.
-        if has != 0 { Texts.put_low(w = &w, value = if there then 1 else 0, count = 8) }
-        Texts.put_low(w = &w, value = if there then pushed(axis = pad.x) else 0, count = 8)
-        Texts.put_low(w = &w, value = if there then pushed(axis = pad.y) else 0, count = 8)
-        Texts.put_low(w = &w, value = if there then pad.buttons else 0, count = 8)
+        if has != 0 { Texts.write_low_bytes(w = &w, value = if there then 1 else 0, count = 8) }
+        Texts.write_low_bytes(w = &w, value = if there then pushed(axis = pad.x) else 0, count = 8)
+        Texts.write_low_bytes(w = &w, value = if there then pushed(axis = pad.y) else 0, count = 8)
+        Texts.write_low_bytes(w = &w, value = if there then pad.buttons else 0, count = 8)
       }
     }
     first = end

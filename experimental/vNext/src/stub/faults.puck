@@ -215,24 +215,24 @@ export fn describe(w: &Texts.Writer, cause: Cause, text: ptr, address: ptr) {
   match cause {
     none { }
     program {
-      let name = claim([u8], text, Bytes.length(text = text, limit = text_most))
-      Texts.put(w = &w, text = name)
-      Texts.put(
+      let name = claim([u8], text, Bytes.c_string_length(text = text, limit = text_most))
+      Texts.write(w = &w, text = name)
+      Texts.write(
         w = &w,
         text = if draws(name = name) then " more often in one tick than a random source allows"
             else " reached its iteration limit",
       )
     }
     memory {
-      Texts.put(w = &w, text = "an access to memory at address 0x")
+      Texts.write(w = &w, text = "an access to memory at address 0x")
       let bytes = stack([u8; 8])
       for i in 0..8 { bytes[i] = u8((u64(address) >> (56 - 8 * i)) & 255) }
-      Texts.put_hex(w = &w, bytes = bytes)
-      Texts.put(w = &w, text = ", which the process cannot use in this way")
+      Texts.write_hex(w = &w, bytes = bytes)
+      Texts.write(w = &w, text = ", which the process cannot use in this way")
     }
-    division { Texts.put(w = &w, text = "a division by zero, or one whose quotient does not fit its type") }
-    instruction { Texts.put(w = &w, text = "an instruction that this processor does not run") }
-    thread { Texts.put(w = &w, text = "another thread ended it") }
+    division { Texts.write(w = &w, text = "a division by zero, or one whose quotient does not fit its type") }
+    instruction { Texts.write(w = &w, text = "an instruction that this processor does not run") }
+    thread { Texts.write(w = &w, text = "another thread ended it") }
   }
 }
 
@@ -240,6 +240,6 @@ export fn describe(w: &Texts.Writer, cause: Cause, text: ptr, address: ptr) {
 fn draws(name: [u8]) -> bool {
   let r = stack(Texts.Cursor)
   r.rest = name
-  let _ = Texts.until(r = &r, stop = ' ') else { return false }
-  return Texts.follows(r = &r, start = "draws ")
+  let _ = Texts.read_until(r = &r, delimiter = ' ') else { return false }
+  return Texts.consume_prefix(r = &r, prefix = "draws ")
 }

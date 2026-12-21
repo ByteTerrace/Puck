@@ -1,6 +1,6 @@
 /// Spatial grid for bounded local perception: `rebuild` places points into uniform cells ordered by cell and slot, and
 /// `query` samples the 27 neighboring cells under an inspection budget and retains the nearest points. Matches the old
-/// engine's FixedSpatialNeighborhood over `Sorts.by_key`.
+/// engine's FixedSpatialNeighborhood over `Sorts.sort_by_key`.
 module Neighborhoods
 import Chance
 import Sorts
@@ -122,7 +122,7 @@ export fn rebuild(
     keys[i] = p.index | (z << (z_at & 63)) | (y << (y_at & 63)) | (x << (x_at & 63))
     ids[i] = i
   }
-  if not Sorts.by_key(keys = keys, ids = ids, room = stack([u64; n]), room_ids = stack([u32; n])) { return none }
+  if not Sorts.sort_by_key(keys = keys, ids = ids, room = stack([u64; n]), room_ids = stack([u32; n])) { return none }
   // Write `placed` in sorted key order, decoding each cell coordinate from its key.
   let z_mask = (1 << (z_bits & 63)) - 1
   let y_mask = (1 << (y_bits & 63)) - 1

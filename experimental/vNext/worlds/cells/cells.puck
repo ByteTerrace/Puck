@@ -35,10 +35,10 @@ tick {
     if abs(at.x) > 1 { motes[i].way.x = -motes[i].way.x }
     if abs(at.y) > 1 { motes[i].way.y = -motes[i].way.y }
     motes[i].pos = clamp(at, -1, 1)
-    keys[i] = Zorder.key2(cell = (cell_at(x = motes[i].pos.x), cell_at(x = motes[i].pos.y)))
+    keys[i] = Zorder.encode2(cell = (cell_at(x = motes[i].pos.x), cell_at(x = motes[i].pos.y)))
     ids[i] = i
   }
-  let sorted = Sorts.by_key(keys = keys[..], ids = ids[..], room = room[..], room_ids = room_ids[..])
+  let sorted = Sorts.sort_by_key(keys = keys[..], ids = ids[..], room = room[..], room_ids = room_ids[..])
   for i in 0..count { motes[ids[i] & (count - 1)].rank = i }
 }
 

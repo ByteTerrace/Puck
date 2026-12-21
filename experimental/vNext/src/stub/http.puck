@@ -36,15 +36,15 @@ const silence: u64 = 10000000000
 struct Connection { socket: u64 filled: u64 at: u64 patience: Os.Patience buffer: [u8; 16384] }
 
 fn host(w: &Texts.Writer, server: [u8]) {
-  Texts.put(w = &w, text = " HTTP/1.1\r\nHost: ")
-  Texts.put(w = &w, text = server)
-  Texts.put(w = &w, text = "\r\n")
+  Texts.write(w = &w, text = " HTTP/1.1\r\nHost: ")
+  Texts.write(w = &w, text = server)
+  Texts.write(w = &w, text = "\r\n")
 }
 
 fn request(c: &Connection, server: [u8], w: &Texts.Writer) -> bool {
   let to = stack(Endpoint)
   if not endpoint(server = server, to = &to) { return false }
-  Texts.put(w = &w, text = "\r\n")
+  Texts.write(w = &w, text = "\r\n")
   let all = Texts.written(w = &w) else { return false }
   c.patience.left = silence
   let s = Os.connect_tcp(ipv4 = to.ipv4, port = to.port, patience = &c.patience)
@@ -62,8 +62,8 @@ fn request(c: &Connection, server: [u8], w: &Texts.Writer) -> bool {
 fn ask(c: &Connection, server: [u8], name: [u8; 32]) -> bool {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 4096])
-  Texts.put(w = &w, text = "GET /o/")
-  Texts.put_hex(w = &w, bytes = name)
+  Texts.write(w = &w, text = "GET /o/")
+  Texts.write_hex(w = &w, bytes = name)
   host(w = &w, server = server)
   return request(c = &c, server = server, w = &w)
 }
@@ -97,12 +97,12 @@ fn named(text: [u8], name: [u8]) -> bool {
   return true
 }
 
-// Parses an unsigned decimal integer at the cursor (up to 20 digits, as `Texts.number`).
+// Parses an unsigned decimal integer at the cursor (up to 20 digits, as `Texts.parse_u64`).
 fn digits(r: &Texts.Cursor) -> u64? {
   let text = r.rest
   var n: u64 = 0
   while n < min(length(text), 20) and text[n] >= '0' and text[n] <= '9' bound 20 { n += 1 }
-  let value = Texts.number(text = text[0..n]) else { return none }
+  let value = Texts.parse_u64(text = text[0..n]) else { return none }
   r.rest = text[n..]
   return value
 }
@@ -118,7 +118,7 @@ fn parse(data: [u8], to: &Response) -> Code {
   let r = stack(Texts.Cursor)
   r.rest = data
   // Status line: "HTTP/1.1 <3-digit code>..." followed by space or CR.
-  if not Texts.follows(r = &r, start = "HTTP/1.1 ") { return .no_status }
+  if not Texts.consume_prefix(r = &r, prefix = "HTTP/1.1 ") { return .no_status }
   let s = r.rest
   if length(s) < 5 { return .no_status }
   let a = s[0]
@@ -128,11 +128,11 @@ fn parse(data: [u8], to: &Response) -> Code {
     return .no_status
   }
   to.status = u32(a - '0') * 100 + u32(b - '0') * 10 + u32(d - '0')
-  let reason = Texts.until(r = &r, stop = '\n') else { return .no_status }
+  let reason = Texts.read_until(r = &r, delimiter = '\n') else { return .no_status }
   while length(r.rest) > 2 bound 8192 {
     let field = stack(Texts.Cursor)
-    field.rest = Texts.until(r = &r, stop = '\r') else { return .no_header }
-    let name = Texts.until(r = &field, stop = ':') else { return .no_header }
+    field.rest = Texts.read_until(r = &r, delimiter = '\r') else { return .no_header }
+    let name = Texts.read_until(r = &field, delimiter = ':') else { return .no_header }
     if length(name) == 0 { return .no_header }
     let value = trimmed(text = field.rest)
     if named(text = name, name = "content-length") {
@@ -239,14 +239,14 @@ fn download(server: [u8], name: [u8; 32], most: u64, w: &Cas.Writer) -> Code {
 export fn head_of(server: [u8], channel: [u8], known: [u8], room: &[u8], head: &Texts.Cursor) -> Code {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 4096])
-  Texts.put(w = &w, text = "GET /c/")
-  Texts.put(w = &w, text = channel)
-  Texts.put(w = &w, text = "/head")
+  Texts.write(w = &w, text = "GET /c/")
+  Texts.write(w = &w, text = channel)
+  Texts.write(w = &w, text = "/head")
   host(w = &w, server = server)
   if length(known) != 0 {
-    Texts.put(w = &w, text = "If-None-Match: \"")
-    Texts.put_hex(w = &w, bytes = known)
-    Texts.put(w = &w, text = "\"\r\n")
+    Texts.write(w = &w, text = "If-None-Match: \"")
+    Texts.write_hex(w = &w, bytes = known)
+    Texts.write(w = &w, text = "\"\r\n")
   }
   let c = stack(Connection)
   if not request(c = &c, server = server, w = &w) { return .unsent }
@@ -313,12 +313,12 @@ fn endpoint(server: [u8], to: &Endpoint) -> bool {
   r.rest = server
   var ip: u32 = 0
   for i in 0..4 {
-    let octet = Texts.until(r = &r, stop = if i < 3 then '.' else ':') else { return false }
-    let n = Texts.number(text = octet) else { return false }
+    let octet = Texts.read_until(r = &r, delimiter = if i < 3 then '.' else ':') else { return false }
+    let n = Texts.parse_u64(text = octet) else { return false }
     if n > 255 { return false }
     ip = (ip << 8) | u32(n)
   }
-  let port = Texts.number(text = r.rest) else { return false }
+  let port = Texts.parse_u64(text = r.rest) else { return false }
   if port == 0 or port > 65535 { return false }
   to.ipv4 = ip
   to.port = port

@@ -99,7 +99,7 @@ fn playable(root: ptr, text: [u8], play: &Play, tape: [u8], plan: &[u8; 32]) -> 
     Terminal.say_name(before = " names plan ", name = next.plan, after = ", which is not in the store\n")
     return false
   }
-  return Views.blank(of = play.from) or resumable(root = root, checkpoint = play.from, of = &identity)
+  return Views.is_zero(of = play.from) or resumable(root = root, checkpoint = play.from, of = &identity)
 }
 
 fn resumable(root: ptr, checkpoint: [u8; 32], of: &Identities.Identity) -> bool {
@@ -150,18 +150,18 @@ fn walk(ticks: [u8]) -> Walk {
   let r = stack(Texts.Cursor)
   r.rest = ticks
   while length(r.rest) > 0 bound 4294967295 {
-    let head = Texts.take(r = &r, count = 9) else { return .cut }
+    let head = Texts.read_bytes(r = &r, count = 9) else { return .cut }
     let flags = head[8] else { return .cut }
     if flags & ~Identities.tick_failed != 0 { return .more }
     // Lists in order: routes, commands, samples, new askers, questions, and answers, each prefixed by u16 count.
     for part in 0..6 {
       let count = half(r = &r) else { return .cut }
       for i in 0..count bound 65536 {
-        let fixed = Texts.take(r = &r, count = entry_bytes[part]) else { return .cut }
+        let fixed = Texts.read_bytes(r = &r, count = entry_bytes[part]) else { return .cut }
         var length: u32 = 0
         if part == 1 { length = half(r = &r) else { return .cut } }
-        if part == 2 or part > 3 { length = Texts.word(r = &r) else { return .cut } }
-        let bytes = Texts.take(r = &r, count = length) else { return .cut }
+        if part == 2 or part > 3 { length = Texts.read_u32(r = &r) else { return .cut } }
+        let bytes = Texts.read_bytes(r = &r, count = length) else { return .cut }
       }
     }
     if flags & Identities.tick_failed != 0 and length(r.rest) != 0 { return .late }

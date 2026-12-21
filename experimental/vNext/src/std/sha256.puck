@@ -20,12 +20,12 @@ const initial: [u32; 8] = [for i in 0..8 { Primes.root_fraction(rank = i, cube =
 /// Compresses complete 64-byte blocks of `data` into `words` and returns the tail (< 64 bytes). Uses SHA extensions if
 /// present.
 export fn compress(words: &[u32; 8], data: [u8]) -> [u8] {
-  if Cpu.features() & .sha != .none { return by_instruction(words = words, data = data) }
-  return by_word(words = words, data = data)
+  if Cpu.features() & .sha != .none { return compress_sha_ni(words = words, data = data) }
+  return compress_software(words = words, data = data)
 }
 
 /// Compresses complete 64-byte blocks of `data` into `words` in software and returns the tail (< 64 bytes).
-export fn by_word(words: &[u32; 8], data: [u8]) -> [u8] {
+export fn compress_software(words: &[u32; 8], data: [u8]) -> [u8] {
   let w = stack([u32; 64])
   var rest = data
   while length(rest) >= 64 bound Views.most {
@@ -84,8 +84,8 @@ example {
   data[56] = 0x80
   data[126] = 0x01
   data[127] = 0xc0
-  length(by_word(words = &one, data = abc)) == 0
-  length(by_word(words = &two, data = data)) == 3
+  length(compress_software(words = &one, data = abc)) == 0
+  length(compress_software(words = &two, data = data)) == 3
   one[0] == 0xba7816bf
   one[1] == 0x8f01cfea
   one[2] == 0x414140de
@@ -117,7 +117,7 @@ fn round(s: Working, root: u32, word: u32) -> Working {
 
 /// Returns the remaining 0 to 63 bytes of `data` after compressing complete blocks into `words` with x86 SHA
 /// instructions. Check `Cpu.Features.sha` first. Executing a SHA instruction on an unsupported CPU faults.
-export fn by_instruction(words: &[u32; 8], data: [u8]) -> [u8] {
+export fn compress_sha_ni(words: &[u32; 8], data: [u8]) -> [u8] {
   // State (f, e, b, a) and (h, g, d, c). Two rounds per rnds2, four per iteration with four schedule words
   // (Gulley et al., Intel SHA Extensions, 2013).
   var feba: u32x4 = (words[5], words[4], words[1], words[0])

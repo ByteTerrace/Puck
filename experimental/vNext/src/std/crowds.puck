@@ -155,7 +155,7 @@ export fn build(
     sweep[k] = (least_x(b = b) << 24) | slot
   }
   let keys = sweep[0..n]
-  if not Sorts.by_key(keys = keys, ids = members[0..n], room = room, room_ids = room_ids) { return none }
+  if not Sorts.sort_by_key(keys = keys, ids = members[0..n], room = room, room_ids = room_ids) { return none }
   // Duplicate slots produce adjacent equal keys after sorting; rejecting duplicates guarantees every slot appears once.
   for k in 1..n bound most_balls {
     if keys[k] == keys[k - 1] { return none }
@@ -166,7 +166,7 @@ export fn build(
     cells[k] = cell_key(y = cell(at = b.center.y, width = width), z = cell(at = b.center.z, width = width))
     members[k] = k
   }
-  if not Sorts.by_key(keys = cells[0..n], ids = members[0..n], room = room, room_ids = room_ids) { return none }
+  if not Sorts.sort_by_key(keys = cells[0..n], ids = members[0..n], room = room, room_ids = room_ids) { return none }
   return Grid(width = width, most = most, count = n)
 }
 
@@ -317,10 +317,10 @@ export fn query(
   if Boxes.is_empty(of = box) { return 0 }
   // Overlapping spheres have centers within `most` of `box`, and all centers stay within `reach`.
   let most = from_raw(grid.most)
-  let low_y = cell(at = clamp(box.least.y - most, -reach, reach), width = grid.width)
-  let high_y = cell(at = clamp(box.greatest.y + most, -reach, reach), width = grid.width)
-  let low_z = cell(at = clamp(box.least.z - most, -reach, reach), width = grid.width)
-  let high_z = cell(at = clamp(box.greatest.z + most, -reach, reach), width = grid.width)
+  let low_y = cell(at = clamp(box.minimum.y - most, -reach, reach), width = grid.width)
+  let high_y = cell(at = clamp(box.maximum.y + most, -reach, reach), width = grid.width)
+  let low_z = cell(at = clamp(box.minimum.z - most, -reach, reach), width = grid.width)
+  let high_z = cell(at = clamp(box.maximum.z + most, -reach, reach), width = grid.width)
   var count: u64 = 0
   // When the query spans more cells than spheres, scanning members directly preserves the same output order in fewer steps.
   if (i128(high_y) - low_y + 1) * (high_z - low_z + 1) > n {
@@ -336,8 +336,8 @@ export fn query(
     return count
   }
   // Skip spheres whose minimum x is more than twice the largest radius before the box's minimum x.
-  let lowest = i128(raw(box.least.x)) + (1 << 37) - 2 * i128(grid.most)
-  let highest = i128(raw(box.greatest.x)) + (1 << 37)
+  let lowest = i128(raw(box.minimum.x)) + (1 << 37) - 2 * i128(grid.most)
+  let highest = i128(raw(box.maximum.x)) + (1 << 37)
   for y in low_y..high_y + 1 bound most_balls {
     for z in low_z..high_z + 1 bound most_balls {
       let near = cell_key(y = y, z = z)
@@ -665,7 +665,7 @@ fn agrees(
     sweep = sweep,
     cells = cells,
     members = members,
-    box = Boxes.Box(least = look, greatest = look - (1, 1, 1)),
+    box = Boxes.Box(minimum = look, maximum = look - (1, 1, 1)),
     out = met,
   ) else {
     return false

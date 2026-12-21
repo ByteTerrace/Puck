@@ -426,14 +426,14 @@ fn sample(
 // Support point of `solid.core` along world-space `toward`, transformed into local space and back.
 fn placed(solid: Solid, toward: fixed64x3 in -8192..=8192) -> fixed64x3 in -1024..=1024 {
   // Rotation preserves length, keeping `local` within 8192 * sqrt(3) m and `out` within 512 * sqrt(3) m.
-  let local: fixed64x3 in -16384..=16384 = Rotations.turn(
+  let local: fixed64x3 in -16384..=16384 = Rotations.rotate_vector(
     q = Rotations.inverse(q = solid.place.turn),
     v = toward,
   ) else {
     return (0, 0, 0)
   }
   let s = Supports.support(core = solid.core, toward = local)
-  let out: fixed64x3 in -1024..=1024 = Rotations.turn(q = solid.place.turn, v = s) else { return (0, 0, 0) }
+  let out: fixed64x3 in -1024..=1024 = Rotations.rotate_vector(q = solid.place.turn, v = s) else { return (0, 0, 0) }
   return out
 }
 
@@ -718,7 +718,7 @@ fn built(
   if kind == 2 { core = .rod(size.y) }
   if kind == 3 { core = .cylinder(Supports.Cylinder(radius = size.x, half = size.y)) }
   if kind == 4 { core = .superellipsoid(Supports.Superellipsoid(extent = size, exponent = exponent, along = 0)) }
-  let turn = Rotations.about(axis = axis, turns = turns) else {
+  let turn = Rotations.from_axis_angle(axis = axis, turns = turns) else {
     return Solid(core = core, radius = radius, place = Places.Place(at = at, turn = (0, 0, 0, 1)))
   }
   return Solid(core = core, radius = radius, place = Places.Place(at = at, turn = turn))

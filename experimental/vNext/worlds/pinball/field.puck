@@ -78,7 +78,7 @@ export fn flip(before: Springs.Spring(1), right: bool, down: bool) -> Bat {
 fn arm(place: fixed64, right: bool) -> Places.Place {
   // 27 degrees below horizontal to 27 above it.
   let turn = unit64(0.075 - 0.15 * clamp(place, 0, 1))
-  let out = Rotations.about(axis = (0, 0, 1), turns = if right then 0.5 - turn else turn) else (0, 0, 0, 1)
+  let out = Rotations.from_axis_angle(axis = (0, 0, 1), turns = if right then 0.5 - turn else turn) else (0, 0, 0, 1)
   return Places.Place(at = (if right then pivot.x else -pivot.x, pivot.y, 0), turn = out)
 }
 
@@ -279,7 +279,7 @@ example {
   let press = flip(before = Springs.Spring(), right = false, down = true)
   let left = flip(before = press.spring, right = false, down = true)
   let right = flip(before = press.spring, right = true, down = true)
-  let b = Ball(p = (-7.99016, 15.69583), v = (0.23315, 0.21196), fall = Rates.Rate(rest = 30), serving = false)
+  let b = Ball(p = (-7.99016, 15.69583), v = (0.23315, 0.21196), fall = Rates.Rate(remainder = 30), serving = false)
   let moved = roll(ball = b, left = left, right = right)
   moved.spent == 0
 }

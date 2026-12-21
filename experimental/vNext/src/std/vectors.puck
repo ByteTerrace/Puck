@@ -60,36 +60,40 @@ example {
   distance(a = (1, 2, 3), b = (3, 5, 9)) == 7
 }
 
-/// Returns `true` if points `a` and `b` are at most `r` apart, without taking a square root.
-export fn within(a: TxN, b: TxN, r: T) -> bool where T in fraction, N in 2..=4 {
+/// Returns `true` if points `a` and `b` are at most `radius` apart, without taking a square root.
+export fn within_distance(a: TxN, b: TxN, radius: T) -> bool where T in fraction, N in 2..=4 {
   // Reject negative r and components exceeding r before binding d so b - a stays within its type.
-  if any(abs(b - a) > r) { return false }
+  if any(abs(b - a) > radius) { return false }
   let d = b - a
-  return sum(d * d) <= r * r
+  return sum(d * d) <= radius * radius
 }
 
 every(v: fixed64x3) {
   let m = magnitude(v = v)
-  m > 100000000000000 or within(a = (0, 0, 0), b = v, r = m + 0.00001)
-  m == 0 or not within(a = (0, 0, 0), b = v, r = m - 0.00001)
+  m > 100000000000000 or within_distance(a = (0, 0, 0), b = v, radius = m + 0.00001)
+  m == 0 or not within_distance(a = (0, 0, 0), b = v, radius = m - 0.00001)
 }
 
 example {
-  within(a = (1, 2), b = (4, 6), r = 5)
-  not within(a = (1, 2), b = (4, 6), r = 4)
-  within(a = (1, 2), b = (1, 2), r = 0)
+  within_distance(a = (1, 2), b = (4, 6), radius = 5)
+  not within_distance(a = (1, 2), b = (4, 6), radius = 4)
+  within_distance(a = (1, 2), b = (1, 2), radius = 0)
   // The difference of `y` is past the greatest `fixed64`.
-  not within(a = (0, -1), b = (0, 140737488355327.99998), r = 140737488355327.99998)
-  within(a = (0, 0, 0), b = (2, 3, 6), r = 7)
+  not within_distance(a = (0, -1), b = (0, 140737488355327.99998), radius = 140737488355327.99998)
+  within_distance(a = (0, 0, 0), b = (2, 3, 6), radius = 7)
 }
 
 // Gallery model, not recorded: each tick, each of the 12 toybox decks checks whether each occupied body is within 60 m
 // (worlds/gallery/building/toybox.puck:52) across grounds of about 113 by 82 m; most bodies are within range.
-usual attention(body: fixed64x3 in -28..=86, deck: fixed64x3 in 0..=47) { within(a = body, b = deck, r = 60) }
+usual attention(body: fixed64x3 in -28..=86, deck: fixed64x3 in 0..=47) {
+  within_distance(a = body, b = deck, radius = 60)
+}
 
 // Gallery model, not recorded: each of up to 8 time fields (radius 3 m) checks whether each body is inside it
 // (worlds/standard/time-field.puck:18, 27); most bodies are not.
-usual fields(body: fixed64x3 in -28..=86, field: fixed64x3 in -28..=86) { within(a = body, b = field, r = 3) }
+usual fields(body: fixed64x3 in -28..=86, field: fixed64x3 in -28..=86) {
+  within_distance(a = body, b = field, radius = 3)
+}
 /// Returns a unit vector along `v`, or `none` if `v` is zero.
 export fn unit(v: TxN) -> unit64xN? where T in fixed64, unit64, N in 2..=4 {
   if v == 0 { return none }

@@ -39,8 +39,8 @@ fn seek(glow: [[u8 in 0..=Light.power; width]; height], p: fixed64x3, roll: u32)
   let x = at.x
   let y = at.y
   if glow[y][x] == 0 {
-    let dx = Chance.between(draw = roll, low = -10, high = 11)
-    let dy = Chance.between(draw = wrap(roll * 2654435761), low = -10, high = 11)
+    let dx = Chance.uniform(draw = roll, low = -10, high = 11)
+    let dy = Chance.uniform(draw = wrap(roll * 2654435761), low = -10, high = 11)
     return (dx, dy, 0)
   }
   if glow[y][x] == Light.power {

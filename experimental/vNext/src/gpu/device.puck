@@ -219,7 +219,7 @@ fn choose(host: Host, d: &Block, a: &Candidates) -> bool {
     for b in 0..256 { d.name[b] = a.properties.deviceName[b] }
   }
   if fit == 0 { return false }
-  host.log(text = address(d.name), length = Bytes.length(text = address(d.name), limit = 255))
+  host.log(text = address(d.name), length = Bytes.c_string_length(text = address(d.name), limit = 255))
   if fit > 1 {
     let more = "several cards can show the window, and this is the first of the fastest kind"
     host.log(text = address(more), length = length(more))

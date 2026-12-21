@@ -34,14 +34,14 @@ fn text(r: &Texts.Cursor) -> [u8]? {
   let rest = r.rest
   let count = load(u16, rest) else { return none }
   r.rest = rest[2..]
-  return Texts.take(r = &r, count = count)
+  return Texts.read_bytes(r = &r, count = count)
 }
 
 /// Reads the next code entry from `r` into `code`, with its image for the greatest ISA up to `isa`. Returns `false` if
 /// there is no entry or it is truncated. Leaves `code.image` empty when no image of the entry runs here.
 export fn next_code(r: &Texts.Cursor, isa: u32, code: &Code) -> bool {
-  let images = Texts.word(r = &r) else { return false }
-  var rest = Texts.take(r = &r, count = images * 36) else { return false }
+  let images = Texts.read_u32(r = &r) else { return false }
+  var rest = Texts.read_bytes(r = &r, count = images * 36) else { return false }
   code.image = ""
   code.isa = 0
   while length(rest) > 0 bound 4294967295 {
@@ -53,8 +53,8 @@ export fn next_code(r: &Texts.Cursor, isa: u32, code: &Code) -> bool {
     }
     rest = rest[36..]
   }
-  let slots = Texts.word(r = &r) else { return false }
-  code.slots = Texts.take(r = &r, count = slots * 8) else { return false }
+  let slots = Texts.read_u32(r = &r) else { return false }
+  code.slots = Texts.read_bytes(r = &r, count = slots * 8) else { return false }
   return true
 }
 
@@ -67,18 +67,18 @@ fn next_block(r: &Texts.Cursor, block: &Block) -> bool {
   for i in 0..had {
     let old_key = text(r = &r) else { return false }
   }
-  let fixed = Texts.take(r = &r, count = 52) else { return false }
+  let fixed = Texts.read_bytes(r = &r, count = 52) else { return false }
   block.at = load(u32, fixed[32..]) else { return false }
   block.count = load(u32, fixed[36..]) else { return false }
   block.code = load(u32, fixed[40..]) else { return false }
-  let count = Texts.word(r = &r) else { return false }
-  let places = Texts.take(r = &r, count = count * 4) else { return false }
+  let count = Texts.read_u32(r = &r) else { return false }
+  let places = Texts.read_bytes(r = &r, count = count * 4) else { return false }
   return true
 }
 
 fn next_pool(r: &Texts.Cursor, pool: &Pool) -> bool {
   pool.name = text(r = &r) else { return false }
-  let bytes = Texts.take(r = &r, count = 8) else { return false }
+  let bytes = Texts.read_bytes(r = &r, count = 8) else { return false }
   pool.bytes = load(u64, bytes) else { return false }
   return true
 }
@@ -94,9 +94,9 @@ export fn read(file: [u8], platform: u32, plan: &Plan) -> Read {
   let sections = stack(Texts.Cursor)
   sections.rest = file[32..]
   let r = stack(Texts.Cursor)
-  r.rest = Texts.take(r = &sections, count = load(u32, head[16..])) else { return .damaged }
-  let shown = Texts.take(r = &sections, count = load(u32, head[20..])) else { return .damaged }
-  let budget = Texts.take(r = &sections, count = load(u32, head[24..])) else { return .damaged }
+  r.rest = Texts.read_bytes(r = &sections, count = load(u32, head[16..])) else { return .damaged }
+  let shown = Texts.read_bytes(r = &sections, count = load(u32, head[20..])) else { return .damaged }
+  let budget = Texts.read_bytes(r = &sections, count = load(u32, head[24..])) else { return .damaged }
   let family = text(r = &r) else { return .damaged }
   let rest = r.rest
   let fixed = rest[0..20] else { return .damaged }
@@ -111,7 +111,7 @@ export fn read(file: [u8], platform: u32, plan: &Plan) -> Read {
   for i in 0..plan.codes bound 4096 {
     if not next_code(r = &r, isa = 1, code = &code) { return .damaged }
   }
-  let blocks = Texts.word(r = &r) else { return .damaged }
+  let blocks = Texts.read_u32(r = &r) else { return .damaged }
   if blocks > 65536 { return .damaged }
   plan.blocks = r.rest
   plan.block_count = blocks
@@ -135,14 +135,14 @@ export fn read(file: [u8], platform: u32, plan: &Plan) -> Read {
 fn pools(budget: [u8], plan: &Plan) -> bool {
   let r = stack(Texts.Cursor)
   r.rest = budget[56..] else { return false }
-  let targets = Texts.word(r = &r) else { return false }
+  let targets = Texts.read_u32(r = &r) else { return false }
   if targets > 256 { return false }
   for i in 0..targets bound 256 {
     let profile = text(r = &r) else { return false }
-    let times = Texts.take(r = &r, count = 16) else { return false }
+    let times = Texts.read_bytes(r = &r, count = 16) else { return false }
   }
-  let most = Texts.take(r = &r, count = 8) else { return false }
-  let count = Texts.word(r = &r) else { return false }
+  let most = Texts.read_bytes(r = &r, count = 8) else { return false }
+  let count = Texts.read_u32(r = &r) else { return false }
   if count > 64 { return false }
   plan.pools = r.rest
   plan.pool_count = count

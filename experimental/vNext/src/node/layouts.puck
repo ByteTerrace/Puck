@@ -570,7 +570,7 @@ export fn holds(v: &Layout, block: [u8]) -> bool {
     covered = w.at
         + (if one.held != 0 then 1 else if pool then heads(slots = min(one.count, most_slots)) else one.bytes)
     let value = block[w.at..covered] else { return false }
-    if not Views.blank(of = between) { return false }
+    if not Views.is_zero(of = between) { return false }
     if pool {
       if not peopled(pool = value, slots = one.count) { return false }
       continue
@@ -599,7 +599,7 @@ export fn holds(v: &Layout, block: [u8]) -> bool {
     }
   }
   let rest = block[covered..v.bytes] else { return false }
-  return Views.blank(of = rest) and not w.broken
+  return Views.is_zero(of = rest) and not w.broken
 }
 
 // Returns true if value matches an active or retired variant discriminant, or if the type is a flag set.
@@ -644,5 +644,5 @@ fn allowed(kind: Kind, number: [u8]) -> bool {
   let highest = number[last] else { return false }
   if kind == .truth { return highest <= 1 }
   if kind != .fixed64 and kind != .fixed32 and kind != .snorm16 { return true }
-  return highest != 0x80 or not Views.blank(of = number[0..last])
+  return highest != 0x80 or not Views.is_zero(of = number[0..last])
 }

@@ -313,8 +313,8 @@ foreign puck { fn owned_file(name: ptr) -> bool }
 /// Deletes non-directory entries in `path` (up to 700 bytes) for which callback `owned` returns `true`.
 export fn remove_files(path: ptr, owned: ptr) {
   let name = stack(1024)
-  let n = min(Bytes.append(to = name, at = 0, text = path), 700)
-  let _ = Bytes.append(to = name, at = n, text = "/*")
+  let n = min(Bytes.append_c_string(to = name, at = 0, text = path), 700)
+  let _ = Bytes.append_c_string(to = name, at = n, text = "/*")
   let found = stack(592)      // WIN32_FIND_DATAW: dwFileAttributes at 0, cFileName at 44.
   let pattern = stack(2048)
   if path_units(text = name, to = pattern) == 0 { return }
@@ -669,7 +669,7 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
   while length(rest) > 0 and at < 32766 bound 32768 {
     store(u8, line + at, ' ')
     at = quote(line = line, from = at + 1, text = address(rest))
-    rest = rest[min(Bytes.length(text = address(rest), limit = 4096), 4096) + 1..] else { break }
+    rest = rest[min(Bytes.c_string_length(text = address(rest), limit = 4096), 4096) + 1..] else { break }
   }
   if at >= 32766 {
     release(at = line)
@@ -717,7 +717,7 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
 
 // Double backslashes before a quote (including the closing one), then escape each literal quote.
 fn quote(line: ptr, from: u64, text: ptr) -> u64 {
-  let n = min(Bytes.length(text = text, limit = 4096), 4096)
+  let n = min(Bytes.c_string_length(text = text, limit = 4096), 4096)
   if n == 4096 or from > 32765 or from + 2 * n + 2 >= 32766 { return 32766 }
   store(u8, line + from, '"')
   var at = from + 1
@@ -990,9 +990,9 @@ fn watch_session(given: ptr) -> u32 {
 fn report_fault(cause: Faults.Cause, text: ptr, accessed: ptr) {
   let line = stack(Texts.Writer)
   line.to = stack([u8; 512])
-  Texts.put(w = &line, text = "fault: ")
+  Texts.write(w = &line, text = "fault: ")
   Faults.describe(w = &line, cause = cause, text = text, address = accessed)
-  Texts.put(w = &line, text = "\n")
+  Texts.write(w = &line, text = "\n")
   let all = Texts.written(w = &line) else { return }
   let _ = write_all(handle = GetStdHandle(which = 4294967284), bytes = all)
 }
@@ -1023,8 +1023,8 @@ export fn listen_quit() {
   SetConsoleCtrlHandler(handler = address(console_quit), add = 1)
   hear_faults()
   let name = stack(64)
-  let at = Bytes.append(to = name, at = 0, text = "Local\\puck-quit-")
-  let _ = Bytes.decimal(to = name + min(at, 32), value = GetCurrentProcessId())
+  let at = Bytes.append_c_string(to = name, at = 0, text = "Local\\puck-quit-")
+  let _ = Bytes.write_decimal(to = name + min(at, 32), value = GetCurrentProcessId())
   let event = CreateEventW(
     security = null,
     manual = 1,

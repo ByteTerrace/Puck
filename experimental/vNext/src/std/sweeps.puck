@@ -88,15 +88,15 @@ export fn until(of: Swept) -> unit64 in 0..=1 {
 // Axis-aligned bounding box enclosing the solid.
 fn bounds(solid: Solid) -> Boxes.Box(3) {
   match solid {
-    box(half) { return Boxes.Box(least = -half, greatest = half) }
+    box(half) { return Boxes.Box(minimum = -half, maximum = half) }
     cylinder(c) {
-      return Boxes.Box(least = -(c.radius, c.half, c.radius), greatest = (c.radius, c.half, c.radius))
+      return Boxes.Box(minimum = -(c.radius, c.half, c.radius), maximum = (c.radius, c.half, c.radius))
     }
     capsule(r) {
       let end = r.from + r.by
       return Boxes.Box(
-        least = min(r.from, end) - fixed64x3(r.radius),
-        greatest = max(r.from, end) + fixed64x3(r.radius),
+        minimum = min(r.from, end) - fixed64x3(r.radius),
+        maximum = max(r.from, end) + fixed64x3(r.radius),
       )
     }
   }
@@ -189,12 +189,12 @@ export fn sweep(
 ) -> Swept {
   // Bounding boxes first: the body's least corner moves through the solid's box expanded by the body's size.
   let end = at + core
-  let body = Boxes.Box(least = min(at, end) - fixed64x3(radius), greatest = max(at, end) + fixed64x3(radius))
+  let body = Boxes.Box(minimum = min(at, end) - fixed64x3(radius), maximum = max(at, end) + fixed64x3(radius))
   let held = bounds(solid = solid)
-  let grown = Boxes.Box(least = held.least - (body.greatest - body.least), greatest = held.greatest)
-  let span = Boxes.crossed3(of = grown, from = body.least, by = by) else { return .clear }
+  let grown = Boxes.Box(minimum = held.minimum - (body.maximum - body.minimum), maximum = held.maximum)
+  let span = Boxes.clip_segment3(of = grown, from = body.minimum, by = by) else { return .clear }
   // `Boxes.Span` guarantees `0..=1` by contract rather than refinement type.
-  let enters: i64 in 0..=whole = clamp(raw(span.enters), 0, whole)
+  let enters: i64 in 0..=whole = clamp(raw(span.entry), 0, whole)
   var s: i64 in 0..=whole = enters
   let thick = raw(radius) + padding(solid = solid)
   let within = max(thick - skin, 0)
@@ -370,13 +370,13 @@ fn axes(q: unit64x4) -> Axes {
 }
 
 every(axis: fixed64x3, turns: unit64) {
-  let q = Rotations.about(axis = axis, turns = turns) else { return axis == 0 }
+  let q = Rotations.from_axis_angle(axis = axis, turns = turns) else { return axis == 0 }
   let a = axes(q = q)
   // As exact as a direction of that length.
   let one = from_raw(steep)
-  all(abs(a.x - raw(Rotations.turn(q = q, v = (one, 0, 0)))) <= i64x3(8))
-  all(abs(a.y - raw(Rotations.turn(q = q, v = (0, one, 0)))) <= i64x3(8))
-  all(abs(a.z - raw(Rotations.turn(q = q, v = (0, 0, one)))) <= i64x3(8))
+  all(abs(a.x - raw(Rotations.rotate_vector(q = q, v = (one, 0, 0)))) <= i64x3(8))
+  all(abs(a.y - raw(Rotations.rotate_vector(q = q, v = (0, one, 0)))) <= i64x3(8))
+  all(abs(a.z - raw(Rotations.rotate_vector(q = q, v = (0, 0, one)))) <= i64x3(8))
 }
 
 // The axes at `s / 2^30` of the way from `a` to `b`.
@@ -543,8 +543,8 @@ export fn sweep_moving(
   // The body's box moves past a box around the solid that holds it however it turns.
   let half = from_raw(extent(solid = solid))
   let size = abs(core) + fixed64x3(2 * radius)
-  let span = Boxes.crossed3(
-    of = Boxes.Box(least = -fixed64x3(half) - size, greatest = fixed64x3(half)),
+  let span = Boxes.clip_segment3(
+    of = Boxes.Box(minimum = -fixed64x3(half) - size, maximum = fixed64x3(half)),
     from = min(begins, begins + core) - fixed64x3(radius),
     by = by - (to.at - from.at),
   ) else { return .clear }
@@ -552,7 +552,7 @@ export fn sweep_moving(
   let last: fixed64x3 in -4 * reach..=4 * reach = begins + by - (to.at - from.at) else { return .spent(since) }
   let opens = axes(q = from.turn)
   let closes = axes(q = to.turn)
-  let enters: i64 in 0..=whole = clamp(raw(max(span.enters, since)), 0, whole)
+  let enters: i64 in 0..=whole = clamp(raw(max(span.entry, since)), 0, whole)
   var s: i64 in 0..=whole = enters
   var thick: i64 in 0..=1 << 24 = raw(radius) + padding(solid = solid)
   var within: i64 in 0..=1 << 24 = max(thick - skin, 0)
@@ -567,7 +567,7 @@ export fn sweep_moving(
       // Toward where the body comes from, until a gap says better.
       let point = now.near.on
       let away = Places.point_out(p = to, v = point) - Places.point_out(p = from, v = point) - by
-      n = scaled(v = raw(Rotations.turn(q = Rotations.inverse(q = from.turn), v = away))) else (0, 0, 0)
+      n = scaled(v = raw(Rotations.rotate_vector(q = Rotations.inverse(q = from.turn), v = away))) else (0, 0, 0)
     }
     if i == 0 {
       // A body that starts within the solid sinks in no farther.
@@ -631,10 +631,10 @@ every(
 ) {
   let solid = made(kind = kind, size = size)
   let c = if sphere then fixed64x3(0) else core
-  let first = Rotations.about(axis = stands, turns = leans) else { return stands == 0 }
-  let turn = Rotations.about(axis = axis, turns = turns) else { return axis == 0 }
+  let first = Rotations.from_axis_angle(axis = stands, turns = leans) else { return stands == 0 }
+  let turn = Rotations.from_axis_angle(axis = axis, turns = turns) else { return axis == 0 }
   let from = Places.Place(at = base, turn = first)
-  let to = Places.Place(at = base + slide, turn = Rotations.join(a = first, b = turn))
+  let to = Places.Place(at = base + slide, turn = Rotations.compose(a = first, b = turn))
   let found = sweep_moving(
     solid = solid,
     from = from,
@@ -749,7 +749,7 @@ example {
 // Gallery model, not recorded: a lift's platform goes 1/16 m a tick, turned with its car, under a body that walks at up to
 // 15 m/s at 30 Hz (worlds/gallery/building/lifts.puck:67, 319; the capsule as above).
 usual lift(turns: unit64 in -1..=1, down: bool, at: fixed64x3 in -2..=2, by: fixed64x3 in -0.5..=0.5) {
-  let turn = Rotations.about(axis = (0, 1, 0), turns = turns) else { return }
+  let turn = Rotations.from_axis_angle(axis = (0, 1, 0), turns = turns) else { return }
   let from = Places.Place(at = (0, 0, 0), turn = turn)
   let to = Places.Place(at = (0, if down then -0.0625 else 0.0625, 0), turn = turn)
   sweep_moving(
@@ -779,7 +779,7 @@ fn passed(
   let near = nearest(
     solid = solid,
     at = Places.point_in(p = place, v = at + by * t),
-    core = Rotations.turn(q = Rotations.inverse(q = place.turn), v = core),
+    core = Rotations.rotate_vector(q = Rotations.inverse(q = place.turn), v = core),
   ) else { return 1 << 64 }
   let point = near.on - from_raw(near.gap)
   let begins = Places.point_out(p = from, v = point)
@@ -840,7 +840,7 @@ fn length_of(gap: fixed64x3) -> i128 in 0..=1 << 64 {
 fn point_apart(solid: Solid, point: fixed64x3 in -reach..=reach) -> i128 in 0..=1 << 64 {
   var gap = fixed64x3(0)
   match solid {
-    box(half) { gap = point - Boxes.nearest(of = Boxes.Box(least = -half, greatest = half), point = point) }
+    box(half) { gap = point - Boxes.closest_point(of = Boxes.Box(minimum = -half, maximum = half), point = point) }
     cylinder(c) { gap = point - Cylinders.nearest(radius = c.radius, half = c.half, point = point) }
     capsule(r) { gap = Segments.nearest(a = point, a_by = fixed64x3(0), b = r.from, b_by = r.by).gap }
   }
@@ -851,7 +851,7 @@ fn point_apart(solid: Solid, point: fixed64x3 in -reach..=reach) -> i128 in 0..=
 // lift.
 const ten_degrees: unit64 = 1.0 / 36  // of a turn
 fn batted(at: fixed64x3, by: fixed64x3 in -1..=1, since: unit64 in 0..=1, down: bool) -> Swept {
-  let turn = Rotations.about(axis = (0, 0, 1), turns = ten_degrees) else { return .clear }
+  let turn = Rotations.from_axis_angle(axis = (0, 0, 1), turns = ten_degrees) else { return .clear }
   let rest = Places.Place(at = (0, 5, 0))
   let raised = Places.Place(at = (0, 5, 0), turn = turn)
   return sweep_moving(
@@ -866,7 +866,7 @@ fn batted(at: fixed64x3, by: fixed64x3 in -1..=1, since: unit64 in 0..=1, down: 
   )
 }
 fn opened(at: fixed64x3, core: fixed64x3 in -2..=2) -> Swept {
-  let turn = Rotations.about(axis = (0, 1, 0), turns = ten_degrees) else { return .clear }
+  let turn = Rotations.from_axis_angle(axis = (0, 1, 0), turns = ten_degrees) else { return .clear }
   let shut = Places.Place(at = (0.5, 0, 0))
   return sweep_moving(
     solid = .box((0.5, 1, 0.05)),

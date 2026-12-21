@@ -1,4 +1,4 @@
-/// Two stable sorts. `order` puts anything in the order of a rule, such as units by their distance. `by_key` sorts
+/// Two stable sorts. `sort` puts anything in the order of a rule, such as units by their distance. `sort_by_key` sorts
 /// `u64` keys with parallel `u32` indices, and is the faster one where the rule is a number: insertion sort for nearly
 /// sorted input, rank sort for few keys, LSD radix sort for the rest.
 module Sorts
@@ -164,7 +164,7 @@ fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], first: u64 in 0.
 /// Nearly sorted input costs about half as much as random input, so keep the order of the last tick if you have it.
 /// Other input uses rank sort through max(24, 18 + k) keys (where k is the count of deciding bits), then radix sort.
 /// Each radix pass counts then scatters on 8 bits starting at the lowest remaining deciding bit.
-export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
+export fn sort_by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
   let n = length(keys)
   if n != length(ids) { return false }
   if n > few and min(length(room), length(room_ids)) < n { return false }
@@ -204,11 +204,11 @@ every(keys: [u64]) {
     sorted[i] = keys[i]
     ids[i] = i
   }
-  not by_key(keys = sorted[0..n], ids = ids[0..n + 1], room = room, room_ids = room_ids)
-  by_key(keys = sorted[0..n], ids = ids[0..n], room = room[0..0], room_ids = room_ids) == (n <= few)
-  by_key(keys = sorted[0..n], ids = ids[0..n], room = room, room_ids = room_ids[0..0]) == (n <= few)
+  not sort_by_key(keys = sorted[0..n], ids = ids[0..n + 1], room = room, room_ids = room_ids)
+  sort_by_key(keys = sorted[0..n], ids = ids[0..n], room = room[0..0], room_ids = room_ids) == (n <= few)
+  sort_by_key(keys = sorted[0..n], ids = ids[0..n], room = room, room_ids = room_ids[0..0]) == (n <= few)
   for i in 0..n { n <= few or (sorted[i] == keys[i] and ids[i] == i) }
-  by_key(keys = sorted[0..n], ids = ids[0..n], room = room, room_ids = room_ids)
+  sort_by_key(keys = sorted[0..n], ids = ids[0..n], room = room, room_ids = room_ids)
   for i in 0..n {
     let key = keys[ids[i]] else { return false }
     sorted[i] == key
@@ -227,7 +227,9 @@ fn over_and_over(values: u32 in 1..=8, count: u32 in 0..=80) -> bool {
     keys[i] = twice(value = i % values, more = count > 40)
     ids[i] = i
   }
-  if not by_key(keys = keys[0..u64(count)], ids = ids[0..u64(count)], room = room, room_ids = room_ids) { return false }
+  if not sort_by_key(keys = keys[0..u64(count)], ids = ids[0..u64(count)], room = room, room_ids = room_ids) {
+    return false
+  }
   let each = max(count / values, 1)
   for i in 0..count {
     if keys[i] != twice(value = i / each, more = count > 40) or ids[i] != i % each * values + i / each { return false }
@@ -251,8 +253,8 @@ example {
 
 // Runs this short are sorted on the elements themselves. Their pairs are no more than the calls promised below.
 const short: u64 = 7
-/// The most elements that `order` takes.
-export const most_ordered: u64 = 4096
+/// The most elements that `sort` takes.
+export const max_length_without_scratch: u64 = 4096
 
 // Insertion sort. Equal elements never pass one another.
 fn settle(of: &[T], before: fn(a: T, b: T) -> bool) where T in any {
@@ -323,38 +325,41 @@ fn placed(of: &[T], from: &[u32]) -> bool where T in any {
   return true
 }
 
-/// Does what `order` does for any number of elements. `room` holds two numbers for each element. Returns `false`, and
+/// Does what `sort` does for any number of elements. `scratch` holds two numbers for each element. Returns `false`, and
 /// changes nothing, if it is shorter.
-export fn order_in(of: &[T], room: &[u32], before: fn(a: T, b: T) -> bool) -> bool where T in any {
-  let n = length(of)
+export fn sort_with_scratch(items: &[T], scratch: &[u32], less: fn(a: T, b: T) -> bool) -> bool where T in any {
+  let n = length(items)
   if n <= short {
-    settle(of = of, before = before)
+    settle(of = items, before = less)
     return true
   }
-  let here = &room[0..n] else { return false }
-  let there = &room[n..n * 2] else { return false }
+  let here = &scratch[0..n] else { return false }
+  let there = &scratch[n..n * 2] else { return false }
   for i in 0..n { here[i] = i }
   var away = false
   for step in 0..32 {
     let width: u64 = 1 << step
     if width >= n { break }
     if away {
-      if not merged(of = of, from = there, to = here, width = width, before = before) { return false }
+      if not merged(of = items, from = there, to = here, width = width, before = less) { return false }
     } else {
-      if not merged(of = of, from = here, to = there, width = width, before = before) { return false }
+      if not merged(of = items, from = here, to = there, width = width, before = less) { return false }
     }
     away = not away
   }
-  return placed(of = of, from = if away then there else here)
+  return placed(of = items, from = if away then there else here)
 }
 
-/// Puts the elements in the order of the rule `before`, asking it at most n log2 n times (the logarithm rounded up) for
-/// n elements. Equal elements keep their order. The rule says whether the first of two elements comes before the
-/// second. Above 7 elements each of them moves once. For more than 4,096 use `order_in`, and hand over room.
+/// Puts the elements in the order of the rule `less`, asking it at most n log2 n times (the logarithm rounded up) for n
+/// elements. Equal elements keep their order. The rule says whether the first of two elements comes before the second.
+/// Above 7 elements each of them moves once. For more than 4,096 use `sort_with_scratch`, and hand over room.
 ///
 ///     Sorts.order(of = hand, before = (a, b) { a.rank < b.rank })
-export fn order(of: &[T], before: fn(a: T, b: T) -> bool) where T in any where length(of) <= most_ordered {
-  let _ = order_in(of = of, room = stack([u32; length(of) * 2]), before = before)
+export fn sort(
+  items: &[T],
+  less: fn(a: T, b: T) -> bool,
+) where T in any where length(items) <= max_length_without_scratch {
+  let _ = sort_with_scratch(items = items, scratch = stack([u32; length(items) * 2]), less = less)
 }
 
 // Each element is still there, none stands before one that belongs before it, and equals keep the order that they came in.
@@ -362,7 +367,7 @@ every(all: [u8x2]) {
   let n = min(length(all), 64)
   let sorted = stack([u8x2; 64])
   for i in 0..n { sorted[i] = (all[i].x % 5, i) }
-  order(of = sorted[0..n], before = (a, b) { a.x < b.x })
+  sort(items = sorted[0..n], less = (a, b) { a.x < b.x })
   for i in 1..n { sorted[i - 1].x < sorted[i].x or (sorted[i - 1].x == sorted[i].x and sorted[i - 1].y < sorted[i].y) }
   for i in 0..n {
     let was = all[sorted[i].y] else { return false }
@@ -373,10 +378,10 @@ every(all: [u8x2]) {
 example {
   let many = stack([u32; 4097])
   // Room for one too few changes nothing.
-  not order_in(of = many, room = stack([u32; 8193]), before = (a, b) { a < b })
+  not sort_with_scratch(items = many, scratch = stack([u32; 8193]), less = (a, b) { a < b })
   // Falling numbers: each merge has all its work to do.
   for i in 0..4096 { many[i] = 4096 - i }
-  order(of = many[0..4096], before = (a, b) { a < b })
+  sort(items = many[0..4096], less = (a, b) { a < b })
   for i in 0..4096 { many[i] == i + 1 }
 }
 
@@ -384,7 +389,7 @@ example {
 usual(seed: u32) {
   let units = stack([u8x4; 32])
   for i in 0..32 { units[i] = (wrap((seed ^ i) * 2654435761) >> 24, i, 0, 0) }
-  order(of = units, before = (a, b) { a.x < b.x })
+  sort(items = units, less = (a, b) { a.x < b.x })
 }
 
 // Sorts `n` mixed numbers by their tens, and returns how often the rule was asked, or `none` if two stand wrong.
@@ -392,7 +397,7 @@ fn questions(n: u32 in 0..=300) -> u32? {
   let numbers = stack([u32; 300])
   for i in 0..n { numbers[i] = i * 7919 % 211 }
   var asked: u32 = 0
-  order(of = numbers[0..n], before = (a, b) {
+  sort(items = numbers[0..n], less = (a, b) {
     asked = wrap(asked + 1)
     a / 10 < b / 10
   })

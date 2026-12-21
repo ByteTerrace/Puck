@@ -51,7 +51,13 @@ fn ready_stub(root: ptr, server: ptr, r: &Records.Record, name: [u8; 32]) -> boo
   }
   let from = if server == null then address(r.server) else server
   let program = stack(Texts.Cursor)
-  if Http.open(server = Bytes.given(p = from), root = root, name = name, most = program_most, to = &program) != .got {
+  if Http.open(
+    server = Bytes.borrow_c_string(p = from),
+    root = root,
+    name = name,
+    most = program_most,
+    to = &program,
+  ) != .got {
     return false
   }
   let placed = Cas.place(root = root, name = name, program = program.rest)
@@ -64,8 +70,8 @@ fn ready_stub(root: ptr, server: ptr, r: &Records.Record, name: [u8; 32]) -> boo
 // Appends a NUL-terminated argument; callers size the buffer for 512-byte roots and 1,023-byte arguments.
 const zero: [u8] = [0]
 fn put_argument(w: &Texts.Writer, text: ptr) {
-  Texts.put(w = &w, text = Bytes.given(p = text))
-  Texts.put(w = &w, text = zero)
+  Texts.write(w = &w, text = Bytes.borrow_c_string(p = text))
+  Texts.write(w = &w, text = zero)
 }
 
 // Starts stub `program` with `run <store> [<server>] [--trial] --selected <name>`. Returns true if spawned and writes
@@ -81,13 +87,13 @@ fn run_stub(root: ptr, server: ptr, trial: bool, program: [u8; 32], name: [u8; 3
   if trial { put_argument(w = &w, text = "--trial") }
   // Guards against another selector promoting between this read and the child's own read.
   put_argument(w = &w, text = "--selected")
-  Texts.put_hex(w = &w, bytes = name)
-  Texts.put(w = &w, text = zero)
+  Texts.write_hex(w = &w, bytes = name)
+  Texts.write(w = &w, text = zero)
   code[0] = 0xFFFFFFFF
   let arguments = Texts.written(w = &w) else { return false }
   code[0] = Os.run_program(path = path, arguments = arguments) else {
     Terminal.say(text = "refused: could not start stub ")
-    Terminal.say(text = Bytes.given(p = path))
+    Terminal.say(text = Bytes.borrow_c_string(p = path))
     Terminal.say(
       text = if Os.platform() == .linux then "; its disk may be mounted noexec, or keep no program's mode\n" else "\n",
     )
@@ -100,9 +106,9 @@ fn run_stub(root: ptr, server: ptr, trial: bool, program: [u8; 32], name: [u8; 3
   Terminal.forget()
   let ended = stack(Texts.Writer)
   ended.to = stack([u8; 64])
-  Texts.put(w = &ended, text = "the launcher ended with ")
-  Texts.put_number(w = &ended, value = u64(code[0]))
-  Texts.put(w = &ended, text = "\n")
+  Texts.write(w = &ended, text = "the launcher ended with ")
+  Texts.write_u64(w = &ended, value = u64(code[0]))
+  Texts.write(w = &ended, text = "\n")
   let line = ended.to[0..ended.used] else { return true }
   Terminal.note(text = line)
   return true
@@ -123,7 +129,9 @@ fn begin(start: ptr) -> u32 {
       Terminal.say(text = "refused: the selector cannot find its own directory\n")
       return 1
     }
-    return if Terminal.fits(root = Bytes.given(p = address(own))) then launch(root = address(own), server = null) else 1
+    return if Terminal.fits(root = Bytes.borrow_c_string(p = address(own)))
+        then launch(root = address(own), server = null)
+        else 1
   }
   let one = stack([u8; 1024])
   let two = stack([u8; 1024])
@@ -297,7 +305,7 @@ fn launch(root: ptr, server: ptr) -> u32 {
   let code = stack([u32; 1])
   for round in 0..16 {
     if not Records.read(root = root, to = &r) { return Records.refuse(root = root) }
-    if not Views.blank(of = r.trial) {
+    if not Views.is_zero(of = r.trial) {
       code[0] = 1
       let next = try_alone(root = root, server = server, r = &r, code = &code)
       if next == .ended {
@@ -311,7 +319,8 @@ fn launch(root: ptr, server: ptr) -> u32 {
     program = r.active
     if not ready_stub(root = root, server = server, r = &r, name = program) {
       program = r.previous
-      let other = not Views.blank(of = r.previous) and ready_stub(root = root, server = server, r = &r, name = program)
+      let other = not Views.is_zero(of = r.previous)
+          and ready_stub(root = root, server = server, r = &r, name = program)
       Terminal.say_name(
         before = if other then "the active stub " else "refused: the active stub ",
         name = r.active,
@@ -342,7 +351,7 @@ fn not_accepted(path: ptr) -> u32 {
 // Initial install: fetches and verifies the pinned stub, runs it once from <store>/tmp to accept the channel head and
 // write the record, and places it under stubs/<digest>/ only after exit 0. Refusal leaves no record or stub.
 fn install(root: ptr, server: ptr, channel: ptr, name: [u8; 32]) -> u32 {
-  let code = Http.object(server = Bytes.given(p = server), root = root, name = name, most = program_most)
+  let code = Http.object(server = Bytes.borrow_c_string(p = server), root = root, name = name, most = program_most)
   if code == .wrong {
     Terminal.say(text = "refused: the channel's bytes for the pinned digest do not hash to it\n")
     Terminal.explain(text = Terminal.no_files())
@@ -364,8 +373,12 @@ fn install(root: ptr, server: ptr, channel: ptr, name: [u8; 32]) -> u32 {
     return refused(text = "refused REL27: the stub's signature is not as good as the selector's")
   }
   let full = Cas.path_of(root = root, after = "/tmp/puck-", name = name, out = stack([u8; 1024]))
-  let end = Bytes.length(text = full, limit = 1000)
-  let _ = Bytes.append(to = full, at = u32(min(end, 1000)), text = if Os.platform() == .linux then "" else ".exe")
+  let end = Bytes.c_string_length(text = full, limit = 1000)
+  let _ = Bytes.append_c_string(
+    to = full,
+    at = u32(min(end, 1000)),
+    text = if Os.platform() == .linux then "" else ".exe",
+  )
   if not Cas.write_program(root = root, path = full, program = program.rest) {
     return refused(text = "refused: the stub could not be written")
   }
@@ -375,8 +388,8 @@ fn install(root: ptr, server: ptr, channel: ptr, name: [u8; 32]) -> u32 {
   put_argument(w = &w, text = root)
   put_argument(w = &w, text = server)
   put_argument(w = &w, text = channel)
-  Texts.put_hex(w = &w, bytes = name)
-  Texts.put(w = &w, text = zero)
+  Texts.write_hex(w = &w, bytes = name)
+  Texts.write(w = &w, text = zero)
   let arguments = Texts.written(w = &w) else { return not_accepted(path = full) }
   let accepted = Os.run_program(path = full, arguments = arguments) else { return not_accepted(path = full) }
   if accepted != 0 { return not_accepted(path = full) }

@@ -128,39 +128,39 @@ example {
 
 // Lemire's multiply-high scaling without rejection; bucket counts differ by at most 1.
 /// Scales `draw` into `low..high` with bucket counts differing by at most one. Returns `low` if `high <= low`.
-export fn between(draw: u32, low: i32, high: i32) -> i32 {
+export fn uniform(draw: u32, low: i32, high: i32) -> i32 {
   let width = if high <= low then 0 else wrap(u32(high - low))
   let offset = (draw * u64(width)) >> 32
   return wrap(low + offset)
 }
 
 every(draw: u32, low: i32, high: i32) {
-  let n = between(draw = draw, low = low, high = high)
+  let n = uniform(draw = draw, low = low, high = high)
   n == low or (n > low and n < high)
   // From the first draw to the last, the numbers go from low to high - 1 and skip none.
-  between(draw = 0, low = low, high = high) == low
-  between(draw = 0xFFFFFFFF, low = low, high = high) == (if high > low then (high - 1) else low)
-  let next = between(draw = sat(draw + 1), low = low, high = high)
+  uniform(draw = 0, low = low, high = high) == low
+  uniform(draw = 0xFFFFFFFF, low = low, high = high) == (if high > low then (high - 1) else low)
+  let next = uniform(draw = sat(draw + 1), low = low, high = high)
   next == n or (next > n and next == (n + 1))
 }
 
 example {
-  between(draw = 0, low = -2, high = 3) == -2
-  between(draw = 0xFFFFFFFF, low = -2, high = 3) == 2
+  uniform(draw = 0, low = -2, high = 3) == -2
+  uniform(draw = 0xFFFFFFFF, low = -2, high = 3) == 2
 }
 
 const sixteen_bits: fixed64 = 65536
 
 // Inverse transform for a Bernoulli draw. The high 16 bits cover every Q48.16 fraction equally often.
-/// Returns `true` with probability `p` (effectively clamped to `0..=1`) for a uniform `draw`.
-export fn chance(draw: u32, p: fixed64) -> bool {
-  return fixed64(draw >> 16) < p * sixteen_bits
+/// Returns `true` with probability `probability` (effectively clamped to `0..=1`) for a uniform `draw`.
+export fn bernoulli(draw: u32, probability: fixed64) -> bool {
+  return fixed64(draw >> 16) < probability * sixteen_bits
 }
 
 example {
-  chance(draw = 0x7FFFFFFF, p = 0.5)
-  not chance(draw = 0x80000000, p = 0.5)
-  chance(draw = 0xFFFFFFFF, p = 1)
+  bernoulli(draw = 0x7FFFFFFF, probability = 0.5)
+  not bernoulli(draw = 0x80000000, probability = 0.5)
+  bernoulli(draw = 0xFFFFFFFF, probability = 1)
 }
 
 // Mixed into the seed so that equal coordinates on different axes hash differently.

@@ -97,7 +97,7 @@ export struct Block {
 // Appends NUL-terminated text to 512-byte buffer line at offset n; returns new length (capped at 511).
 fn put(line: ptr, n: u64, text: ptr) -> u64 {
   let at = min(n, 511)
-  let count = min(Bytes.length(text = text, limit = 256), 511 - at)
+  let count = min(Bytes.c_string_length(text = text, limit = 256), 511 - at)
   Bytes.copy(to = line + at, from = text, count = count)
   return at + count
 }
@@ -105,7 +105,7 @@ fn put(line: ptr, n: u64, text: ptr) -> u64 {
 // Appends decimal v to 512-byte buffer line at offset n; returns new length (capped at 511).
 fn put_decimal(line: ptr, n: u64, v: u64) -> u64 {
   let digits = stack(24)
-  let _ = Bytes.decimal(to = digits, value = v)
+  let _ = Bytes.write_decimal(to = digits, value = v)
   return put(line = line, n = n, text = digits)
 }
 
@@ -374,7 +374,7 @@ fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
       and load(u32, code + 32) == 11 {
     host.release(object = code)
     let line: ptr = "FRM10: this pass needs 64-bit shader integers. Choose a device with shaderInt64 or run headless."
-    host.log(text = line, length = Bytes.length(text = line, limit = 512))
+    host.log(text = line, length = Bytes.c_string_length(text = line, limit = 512))
     return false
   }
   Vk.startShaderModuleCreateInfo(s = &Vk.ShaderModuleCreateInfo(info))
@@ -957,7 +957,7 @@ fn record(
   if a.copy.read == .mismatched {
     if w.mismatched == 0 {
       let text: ptr = "FRM09: the present slot's schema is not the frame program's plan's; this frame draws no present fields: publish with the plan's present schema, or switch to its plan"
-      host.log(text = text, length = Bytes.length(text = text, limit = 255))
+      host.log(text = text, length = Bytes.c_string_length(text = text, limit = 255))
     }
     w.mismatched = wrap(w.mismatched + 1)
   }

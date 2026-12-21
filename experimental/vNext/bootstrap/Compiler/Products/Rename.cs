@@ -16,45 +16,78 @@ public sealed partial class ReferencePages {
         c.Edits.Add((at, text));
     }
 
-    /// <summary>Renames the symbol identified by <paramref name="asked"/> (dotted suffix, parameter, or <c>File.puck:line:column</c>) to <paramref name="now"/>.</summary>
+    /// <summary>
+    /// Renames the symbol identified by <paramref name="asked"/> (dotted suffix, parameter, or <c>File.puck:line:column</c>) to <paramref name="now"/>.
+    /// <c>all @file</c> reads many renames, one <c>name new</c> on each line, all as the names stand before the first of them. <c>anyway @file</c>
+    /// writes them even where a program no longer checks, and says where, so that the rest can be mended by hand.
+    /// </summary>
     public static int Rename(IReadOnlyList<IReadOnlyList<string>> programs, string asked, string now, Action<string> say) {
         var made = new ReferencePages();
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) {
             foreach (var d in wrong) say($"{d}");
             return 1;
         }
-        var path = asked.Split('.');
+        var wanted = new List<(string Asked, string Now)>();
+        if (now.StartsWith('@')) {
+            foreach (var line in File.ReadLines(now[1..])) {
+                var words = line.Split('#')[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (words.Length == 2) wanted.Add((words[0], words[1]));
+                else if (words.Length > 0) say($"`{line}` is not a name and its new name");
+            }
+        } else {
+            wanted.Add((asked, now));
+        }
         var every = made.Names(parameters: true).ToList();
+        var (done, failed) = (new List<(Named Of, string Now)>(), false);
+        foreach (var (name, next) in wanted) {
+            var answer = made.Prepared(every, name, next, say);
+            if (answer is { } of) done.Add((of, next));
+            failed |= answer is null && (wanted.Count > 1 || !made.present);
+        }
+        if (failed || done.Count == 0) {
+            if (wanted.Count > 1) say($"No files changed: {wanted.Count - done.Count} of {wanted.Count} names were not found or not clear");
+            return failed ? 1 : 0;
+        }
+        if (!made.Written(root, done.Count == 1 ? $"{done[0].Of.Text} -> {done[0].Now}" : $"{done.Count} names", done, asked == "anyway", say)) return 1;
+        say(done.Count == 1 ? $"Refactoring (paths omitted): puckc rename {(made.Placed(asked) is null ? done[0].Of.Text : asked)} {now}" : $"Refactoring (paths omitted): puckc rename {now}");
+        return 0;
+    }
+
+    /// <summary>Whether the last name that was not found has its new name already.</summary>
+    bool present;
+
+    /// <summary>Finds one symbol and collects the edits of its rename. Null, with the reason said, where there is none or more than one.</summary>
+    Named? Prepared(List<Named> every, string asked, string now, Action<string> say) {
+        var path = asked.Split('.');
         List<Named> Ending(string[] path) => [.. every.Where(n => n.Ends(path))];
-        var found = made.Placed(asked) is { } placed ? [placed] : Ending(path);
+        var found = Placed(asked) is { } placed ? [placed] : Ending(path);
         if (path.Length == 1 && found.Any(n => n.Path.Length < 4)) found.RemoveAll(n => n.Path.Length == 4);
-        if (found.Count == 0 && Ending([.. path[..^1], now]).Count > 0) {
+        present = found.Count == 0 && Ending([.. path[..^1], now]).Count > 0;
+        if (present) {
             say($"`{asked}` is not present; `{string.Join('.', (string[])[.. path[..^1], now])}` already exists, so no files changed");
-            return 0;
+            return null;
         }
         // Treat a fixed-point function and its float overload as one symbol.
         if (found.Count == 0 || found.Any(n => n.Text != found[0].Text || n.Page != found[0].Page)) {
-            say(found.Count == 0 ? $"No declaration matches `{asked}`" : $"`{asked}` matches {found.Count} declarations; matches include {string.Join(", ", found.Take(12).Select(n => $"`{n.Text}` ({made.Line(n.Page, n.Item.Span)})"))}");
-            return 1;
+            say(found.Count == 0 ? $"No declaration matches `{asked}`" : $"`{asked}` matches {found.Count} declarations; matches include {string.Join(", ", found.Take(12).Select(n => $"`{n.Text}` ({Line(n.Page, n.Item.Span)})"))}");
+            return null;
         }
         var of = found[0];
         if (!Regex.IsMatch(now, "^[A-Za-z_][A-Za-z0-9_]*$")) {
             say($"`{now}` must be a single identifier; use `puckc move` to move declarations between modules");
-            return 1;
+            return null;
         }
         // Rename matching module items in the interface and its implementations together.
-        var also = of.Path.Length < 2 ? [] : made.pages.Values.Where(p => p != of.Page && (p.Symbol?.Implements is { } i && (i == of.Page.Name || i == of.Page.Symbol?.Implements) || p.Name == of.Page.Symbol?.Implements)).ToList();
-        if (of.Path.Length == 3 && made.Saved(of) && of.Page.In.Any(u => Is(of, u.Name) && u.From.Syntax.Child(SyntaxKind.Migrate) is { } m && m.Span.Start <= u.Name.At.Start && u.Name.At.End <= m.Span.End)) {
+        var also = of.Path.Length < 2 ? [] : pages.Values.Where(p => p != of.Page && (p.Symbol?.Implements is { } i && (i == of.Page.Name || i == of.Page.Symbol?.Implements) || p.Name == of.Page.Symbol?.Implements)).ToList();
+        if (of.Path.Length == 3 && Saved(of) && of.Page.In.Any(u => Is(of, u.Name) && u.From.Syntax.Child(SyntaxKind.Migrate) is { } m && m.Span.Start <= u.Name.At.Start && u.Name.At.End <= m.Span.End)) {
             say($"Rename canceled. Changing `{of.Text}` would alter a `migrate` block and could rerun it on upgraded saves. Keep the migration unchanged while older saves still need it.");
-            return 1;
+            return null;
         }
-        foreach (var n in found) made.Renamed(n, now);
+        foreach (var n in found) Renamed(n, now);
         if (of.Path.Length == 2) {
-            foreach (var n in made.Names().Where(n => also.Contains(n.Page) && n.Path.Length == 2 && n.Path[1] == of.Path[1]).ToList()) made.Renamed(n, now);
+            foreach (var n in Names().Where(n => also.Contains(n.Page) && n.Path.Length == 2 && n.Path[1] == of.Path[1]).ToList()) Renamed(n, now);
         }
-        if (!made.Written(root, $"{of.Text} -> {now}", of, now, say)) return 1;
-        say($"Refactoring (paths omitted): puckc rename {(made.Placed(asked) is null ? of.Text : asked)} {now}");
-        return 0;
+        return of;
     }
 
     /// <summary>Resolves a <c>File.puck:line:column</c> location to its local, parameter, or referenced declaration.</summary>
@@ -112,6 +145,10 @@ public sealed partial class ReferencePages {
                 if (part == old) Edit(from.Syntax.Tree.Source, new(at, at + old.Length), now);
                 at += part.Length + 1;
             }
+        }
+        if (n.Path.Length == 3) {
+            // The member's name is a label where the struct is made, which has no reference of its own in a struct open in its lanes.
+            foreach (var (from, r) in n.Page.In.Where(u => u.Name.Name == n.Path[1])) Named_(from, r.At, old, now);
         }
         if (n.Path.Length == 1) {
             foreach (var p in pages.Values) {
@@ -222,23 +259,24 @@ public sealed partial class ReferencePages {
     }
 
     /// <summary>Checks affected programs and compares available code digests before writing. A later I/O failure can leave partial changes.</summary>
-    bool Written(string root, string what, Named of, string now, Action<string> say) {
+    bool Written(string root, string what, List<(Named Of, string Now)> done, bool anyway, Action<string> say) {
         var next = Edited();
         var touched = loaded.Where(p => p.Any(s => next.ContainsKey(s.Path))).ToList();
         var why = new string?[touched.Count];
         Checker.Nameless.Value = true;
-        Parallel.For(0, touched.Count, i => {
+        // Each step compiles a whole program twice, so few of them stand in memory beside each other.
+        Parallel.For(0, touched.Count, new ParallelOptions { MaxDegreeOfParallelism = 3 }, i => {
             var now = new Session().Compile([.. touched[i].Select(s => next.GetValueOrDefault(s.Path, s))], false);
-            why[i] = now.All.Count > 0 ? string.Join('\n', now.All.OrderBy(d => d.Code != "N002").Take(6)) : Codes(new Session().Compile(touched[i], false)).Zip(Codes(now)).FirstOrDefault(c => c.First.Code != c.Second.Code) is { First.Name: { } name } ? $"compiled bytes changed for `{name}`" : null;
+            why[i] = now.All.Count > 0 ? string.Join('\n', now.All.OrderBy(d => d.Code != "N002").Take(done.Count > 1 ? 60 : 6)) : Codes(new Session().Compile(touched[i], false)).Zip(Codes(now)).FirstOrDefault(c => c.First.Code != c.Second.Code) is { First.Name: { } name } ? $"This rename would change `{name}` code or shader bytes. Check for name capture or name-dependent output." : null;
         });
-        if (why.FirstOrDefault(w => w is not null) is { } no) {
-            say($"Refused (no files written): {what}\n{no}");
-            return false;
+        if (why.Any(w => w is not null)) {
+            say($"{(anyway ? "Written, and to be mended" : "Refused (no files written)")}: {what}\n{string.Join('\n', why.OfType<string>().SelectMany(w => w.Split('\n')).Distinct())}");
+            if (!anyway) return false;
         }
-        var (file, named) = (of.Page.File, $"{of.Page.Name.ToLowerInvariant()}.puck");
-        var moved = Path.Combine(Path.GetDirectoryName(file)!, $"{now.ToLowerInvariant()}.puck").Replace('\\', '/');
-        if (of.Path.Length == 1 && file != moved && Path.GetFileName(file) == named
-            && tops.Where(t => t.Tree.Source.Path == file).Select(t => t.Span).Distinct().Count() == 1) {
+        foreach (var (of, now) in done.Where(d => d.Of.Path.Length == 1)) {
+            var file = of.Page.File;
+            var moved = Path.Combine(Path.GetDirectoryName(file)!, $"{now.ToLowerInvariant()}.puck").Replace('\\', '/');
+            if (file == moved || Path.GetFileName(file) != $"{of.Page.Name.ToLowerInvariant()}.puck" || tops.Where(t => t.Tree.Source.Path == file).Select(t => t.Span).Distinct().Count() != 1) continue;
             if (Path.Exists(Path.Combine(root, moved))) {
                 say($"`{moved}` already exists; choose a different module name or move that file first");
                 return false;
@@ -249,14 +287,14 @@ public sealed partial class ReferencePages {
             say($"  renamed {file} to {moved}");
         }
         Save(root, next);
-        say($"{what}: updated {changed.Values.Sum(c => c.Edits.Count)} {(changed.Values.Sum(c => c.Edits.Count) == 1 ? "place" : "places")} in {changed.Count} {(changed.Count == 1 ? "file" : "files")} under {root}: {string.Join(", ", next.Keys)}. No difference in compared code or shader bytes across {touched.Count} {(touched.Count == 1 ? "program" : "programs")}");
+        say($"{what}: updated {changed.Values.Sum(c => c.Edits.Count)} {(changed.Values.Sum(c => c.Edits.Count) == 1 ? "place" : "places")} in {changed.Count} {(changed.Count == 1 ? "file" : "files")} under {root}");
         // Report textual occurrences in docs and tests for manual review.
-        var old = of.Path.Length is 2 or 1 ? of.Path[^1] : null;
-        foreach (var page in old is null ? [] : new[] { "spec", "design", "src", "worlds", "bootstrap" }.Select(d => Path.Combine(root, d)).Where(Directory.Exists).SelectMany(d => Directory.EnumerateFiles(d, "*.*", SearchOption.AllDirectories)).Where(f => f.EndsWith(".md", StringComparison.Ordinal) || f.EndsWith(".cs", StringComparison.Ordinal) && f.Contains("Laws") && !f.Contains("obj"))) {
+        var patterns = done.Where(d => d.Of.Path.Length is 1 or 2).Select(d => (Old: d.Of.Path[^1], d.Of)).Select(d => new Regex(d.Of.Path.Length == 2 ? $@"\b{d.Of.Page.Name}\.{d.Old}\b|`{d.Old}`" : $@"\b{d.Old}\b(?=[.`""])|\b{Regex.Escape($"{d.Of.Page.Name.ToLowerInvariant()}.puck")}")).ToList();
+        foreach (var page in patterns.Count == 0 ? [] : new[] { "spec", "design", "src", "worlds", "bootstrap" }.Select(d => Path.Combine(root, d)).Where(Directory.Exists).SelectMany(d => Directory.EnumerateFiles(d, "*.*", SearchOption.AllDirectories)).Where(f => f.EndsWith(".md", StringComparison.Ordinal) || f.EndsWith(".cs", StringComparison.Ordinal) && f.Contains("Laws") && !f.Contains("obj"))) {
             var line = 0;
             foreach (var l in File.ReadLines(page)) {
                 line++;
-                if (Regex.IsMatch(l, of.Path.Length == 2 ? $@"\b{of.Page.Name}\.{old}\b|`{old}`" : $@"\b{old}\b(?=[.`""])|\b{Regex.Escape(named)}")) say($"  look at {Path.GetRelativePath(root, page).Replace('\\', '/')}:{line}");
+                if (patterns.Exists(p => p.IsMatch(l))) say($"  look at {Path.GetRelativePath(root, page).Replace('\\', '/')}:{line}");
             }
         }
         return true;

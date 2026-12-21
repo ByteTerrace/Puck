@@ -103,14 +103,14 @@ export fn read(file: [u8], image: &Image) -> Refusal {
   image.unwind = load(u32, head[84..])
   let r = stack(Texts.Cursor)
   r.rest = file[96..]
-  image.imports = Texts.take(r = &r, count = slots * 80) else { return .short }
-  image.exports = Texts.take(r = &r, count = load(u32, head[76..]) * 48) else { return .short }
+  image.imports = Texts.read_bytes(r = &r, count = slots * 80) else { return .short }
+  image.exports = Texts.read_bytes(r = &r, count = load(u32, head[76..]) * 48) else { return .short }
   let refused = tables(image = &image, text = text)
   if refused != .none { return refused }
-  image.text = Texts.take(r = &r, count = text) else { return .short }
-  let padding = Texts.take(r = &r, count = (16 - text % 16) % 16) else { return .short }
-  if not Views.blank(of = padding) { return .padding }
-  image.constants = Texts.take(r = &r, count = constants) else { return .short }
+  image.text = Texts.read_bytes(r = &r, count = text) else { return .short }
+  let padding = Texts.read_bytes(r = &r, count = (16 - text % 16) % 16) else { return .short }
+  if not Views.is_zero(of = padding) { return .padding }
+  image.constants = Texts.read_bytes(r = &r, count = constants) else { return .short }
   if length(r.rest) > 0 { return .trailing }
   return if unwinds(image = &image) then .none else .unwind
 }
@@ -124,8 +124,8 @@ fn tables(image: &Image, text: u64) -> Refusal {
     if last != 0 { return .padding }
     let import = stack(Import)
     if not next_import(r = &r, import = &import) { break }
-    let unnamed = Views.blank(of = import.interface)
-    let unsigned = Views.blank(of = import.signature)
+    let unnamed = Views.is_zero(of = import.interface)
+    let unsigned = Views.is_zero(of = import.signature)
     let first = u64(import.ordinal)
     let second = u64(import.win64)
     match import.kind {

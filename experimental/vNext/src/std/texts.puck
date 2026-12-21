@@ -17,11 +17,11 @@ export struct Writer {
   full: bool           /// `true` after an append failed to fit
 }
 
-/// Advances `r` past the next `stop` byte and returns the slice before it, or `none` without advancing.
-export fn until(r: &Cursor, stop: u8) -> [u8]? {
+/// Advances `r` past the next `delimiter` byte and returns the slice before it, or `none` without advancing.
+export fn read_until(r: &Cursor, delimiter: u8) -> [u8]? {
   let text = r.rest
   for i in 0..length(text) {
-    if text[i] == stop {
+    if text[i] == delimiter {
       r.rest = text[i + 1..]
       return text[0..i]
     }
@@ -37,16 +37,16 @@ every(which: u32 in 0..400) {
   for i in 0..20 { text[i] = if i < place then i + 100 else i }
   let r = stack(Cursor)
   r.rest = text[0..n]
-  let part = until(r = &r, stop = place) else { return place >= n and length(r.rest) == n }
+  let part = read_until(r = &r, delimiter = place) else { return place >= n and length(r.rest) == n }
   Views.equal(a = part, b = text[0..place])
   place + 1 <= n and Views.equal(a = r.rest, b = text[place + 1..n])
 }
 
-/// Returns `true` and skips `start` if it matches the prefix of `r.rest`, otherwise `false` without advancing.
-export fn follows(r: &Cursor, start: [u8]) -> bool {
+/// Returns `true` and skips `prefix` if it matches the prefix of `r.rest`, otherwise `false` without advancing.
+export fn consume_prefix(r: &Cursor, prefix: [u8]) -> bool {
   let rest = r.rest
-  if length(start) > length(rest) or not Views.equal(a = rest[0..length(start)], b = start) { return false }
-  r.rest = rest[length(start)..]
+  if length(prefix) > length(rest) or not Views.equal(a = rest[0..length(prefix)], b = prefix) { return false }
+  r.rest = rest[length(prefix)..]
   return true
 }
 
@@ -58,9 +58,9 @@ every(n: u32 in 0..=20) {
     let r = stack(Cursor)
     r.rest = text[0..n]
     // A prefix mismatch in the last byte leaves the cursor unchanged.
-    count == 20 or not follows(r = &r, start = start[0..count + 1])
+    count == 20 or not consume_prefix(r = &r, prefix = start[0..count + 1])
     length(r.rest) == n
-    follows(r = &r, start = start[0..count]) == (count <= n)
+    consume_prefix(r = &r, prefix = start[0..count]) == (count <= n)
     let at = if count <= n then count else 0
     at <= n and Views.equal(a = r.rest, b = text[at..n])
     start[min(count, 19)] = min(count, 19) + 1
@@ -68,7 +68,7 @@ every(n: u32 in 0..=20) {
 }
 
 /// Advances `r` by `count` bytes and returns that slice, or `none` without advancing if fewer remain.
-export fn take(r: &Cursor, count: u64) -> [u8]? {
+export fn read_bytes(r: &Cursor, count: u64) -> [u8]? {
   let rest = r.rest
   let part = rest[0..count] else { return none }
   r.rest = rest[count..]
@@ -83,13 +83,13 @@ every(which: u32 in 0..400) {
   for i in 0..20 { text[i] = i + 1 }
   let r = stack(Cursor)
   r.rest = text[0..n]
-  let part = take(r = &r, count = count) else { return count > n and length(r.rest) == n }
+  let part = read_bytes(r = &r, count = count) else { return count > n and length(r.rest) == n }
   Views.equal(a = part, b = text[0..count])
   count <= n and Views.equal(a = r.rest, b = text[count..n])
 }
 
 /// Reads and advances `r` past a little-endian `u32`, or returns `none` without advancing if fewer than 4 bytes remain.
-export fn word(r: &Cursor) -> u32? {
+export fn read_u32(r: &Cursor) -> u32? {
   let rest = r.rest
   let next = load(u32, rest) else { return none }
   r.rest = rest[4..]
@@ -102,14 +102,14 @@ every(n: u32 in 0..=8, value: u32) {
   for i in 4..8 { text[i] = i }
   let r = stack(Cursor)
   r.rest = text[0..n]
-  let next = word(r = &r) else { return n < 4 and length(r.rest) == n }
+  let next = read_u32(r = &r) else { return n < 4 and length(r.rest) == n }
   next == value
   n >= 4 and Views.equal(a = r.rest, b = text[4..n])
 }
 
 /// Parses `text` as an unsigned decimal integer of 1 to 20 digits without leading zeros (except `"0"`), or returns
 /// `none` if it is not one or exceeds `u64`.
-export fn number(text: [u8]) -> u64? {
+export fn parse_u64(text: [u8]) -> u64? {
   if length(text) == 0 or length(text) > 20 { return none }
   if length(text) > 1 and text[0] == '0' { return none }
   var v: u64 = 0
@@ -124,38 +124,38 @@ export fn number(text: [u8]) -> u64? {
 every(n: u64, digit: u8 in 0..10, text: [u8]) {
   let w = stack(Writer)
   w.to = stack([u8; 24])
-  put_number(w = &w, value = n)
+  write_u64(w = &w, value = n)
   let wrote = written(w = &w) else { return false }
-  let back = number(text = wrote) else { return false }
+  let back = parse_u64(text = wrote) else { return false }
   back == n
   // One extra digit parses only when it fits in u64 and does not follow a leading zero.
   let one = stack([u8; 1])
   one[0] = '0' + digit
-  put(w = &w, text = one)
+  write(w = &w, text = one)
   let longer = written(w = &w) else { return false }
-  let more = number(text = longer) else { return n == 0 or n * 10 + digit > greatest(u64) }
+  let more = parse_u64(text = longer) else { return n == 0 or n * 10 + digit > greatest(u64) }
   more == n * 10 + digit
-  let read = number(text = text) else { return true }
+  let read = parse_u64(text = text) else { return true }
   length(text) <= 20
   w.used = 0
-  put_number(w = &w, value = read)
+  write_u64(w = &w, value = read)
   let same = written(w = &w) else { return false }
   Views.equal(a = same, b = text)
 }
 
 example {
-  let most = number(text = "18446744073709551615") else { return }
+  let most = parse_u64(text = "18446744073709551615") else { return }
   most == greatest(u64)
-  let _ = number(text = "03") else { return true }
+  let _ = parse_u64(text = "03") else { return true }
   false
 }
 
-// The pieces of a sealed input, for the usual block after `put`.
+// The pieces of a sealed input, for the usual block after `write`.
 const sealed: [u64] = [8, 1, 0, 2, 2, 2, 2, 2, 2]
 
 /// Appends all of `text` to `w`, or sets `w.full` and writes nothing if it does not fit. The overlap rule of
 /// `Views.copy` applies.
-export fn put(w: &Writer, text: [u8]) {
+export fn write(w: &Writer, text: [u8]) {
   let to = w.to
   let used = w.used
   let room = to[used..] else {
@@ -178,7 +178,7 @@ every(n: u32 in 0..=20) {
     let w = stack(Writer)
     w.to = &to[0..20]
     w.used = used
-    put(w = &w, text = text[0..n])
+    write(w = &w, text = text[0..n])
     let fits = used + n <= 20
     w.full == not fits
     w.used == u64(if fits then used + n else used)
@@ -186,7 +186,7 @@ every(n: u32 in 0..=20) {
   }
 }
 
-// Each tick writes a sealed input via `put_low`: tick (8 bytes), plan-switch flag (1), empty plan (0), and the counts of
+// Each tick writes a sealed input via `write_low_bytes`: tick (8 bytes), plan-switch flag (1), empty plan (0), and the counts of
 // routes, seat commands, samples, new askers, questions and answers (2 each) (src/node/inputs.puck). Frame-report text
 // (every 300 frames in src/node/frames.puck) is under 2% of calls.
 usual(which: u32 in 0..9) {
@@ -194,14 +194,14 @@ usual(which: u32 in 0..9) {
   let text = stack([u8; 8])
   let w = stack(Writer)
   w.to = room
-  put(w = &w, text = text[0..sealed[which]])
+  write(w = &w, text = text[0..sealed[which]])
 }
 
 /// Appends the low `min(count, 8)` little-endian bytes of `value` to `w`, setting `w.full` if they do not fit.
-export fn put_low(w: &Writer, value: u64, count: u32) {
+export fn write_low_bytes(w: &Writer, value: u64, count: u32) {
   let bytes = stack([u8; 8])
   store(u64, bytes, value)
-  put(w = &w, text = bytes[0..min(count, 8)])
+  write(w = &w, text = bytes[0..min(count, 8)])
 }
 
 every(value: u64) {
@@ -209,14 +209,14 @@ every(value: u64) {
     let to = stack([u8; 10])
     let w = stack(Writer)
     w.to = to
-    put_low(w = &w, value = value, count = count)
+    write_low_bytes(w = &w, value = value, count = count)
     w.used == min(count, 8) and not w.full
     for i in 0..10 { to[i] == (if i < min(count, 8) then (value >> (i * 8)) & 255 else 0) }
   }
 }
 
 /// Appends `value` in ASCII decimal to `w`, setting `w.full` if it does not fit.
-export fn put_number(w: &Writer, value: u64) {
+export fn write_u64(w: &Writer, value: u64) {
   let text = stack([u8; 20])
   var rest = value
   var first: u32 in 0..20 = 0
@@ -226,13 +226,13 @@ export fn put_number(w: &Writer, value: u64) {
     rest /= 10
     if rest == 0 { break }
   }
-  put(w = &w, text = text[first..])
+  write(w = &w, text = text[first..])
 }
 
 example {
   let w = stack(Writer)
   w.to = stack([u8; 20])
-  put_number(w = &w, value = 12345)
+  write_u64(w = &w, value = 12345)
   let text = written(w = &w) else { return }
   Views.equal(a = text, b = "12345")
 }
@@ -302,7 +302,7 @@ every(part: u64 in 0..one_raw) { fewest(part = part) }
 /// Appends the shortest decimal that rounds back to `value` as a literal does, with `-` for negative values and at most
 /// 5 fractional digits (omitting the point when whole; nearest value, ties to even). Sets `w.full` and writes nothing
 /// if it does not fit.
-export fn put_fixed(w: &Writer, value: fixed64) {
+export fn write_fixed64(w: &Writer, value: fixed64) {
   let r = raw(value)
   let size = u64(abs(r))
   let fraction = shortest(part = size % one_raw)
@@ -325,24 +325,24 @@ export fn put_fixed(w: &Writer, value: fixed64) {
   }
   let start = if r < 0 then first - 1 else first
   if r < 0 { text[start] = '-' }
-  put(w = &w, text = text[start..])
+  write(w = &w, text = text[start..])
 }
 
 fn prints(value: fixed64, text: [u8]) -> bool {
   let w = stack(Writer)
   w.to = stack([u8; 24])
-  put_fixed(w = &w, value = value)
+  write_fixed64(w = &w, value = value)
   let wrote = written(w = &w) else { return false }
   return Views.equal(a = wrote, b = text)
 }
 
-// Checks that `put_fixed` round-trips through `fixed` using `shortest`'s fractional digits (no point when whole).
+// Checks that `write_fixed64` round-trips through `parse_fixed64` using `shortest`'s fractional digits (no point when whole).
 fn reads_back(value: fixed64) -> bool {
   let w = stack(Writer)
   w.to = stack([u8; 24])
-  put_fixed(w = &w, value = value)
+  write_fixed64(w = &w, value = value)
   let text = written(w = &w) else { return false }
-  let back = fixed(text = text) else { return false }
+  let back = parse_fixed64(text = text) else { return false }
   let d = shortest(part = (abs(raw(value))) % one_raw)
   var after: u32 in 0..=5 = 0
   var digits: u64 = 0
@@ -381,7 +381,7 @@ example {
 
 /// Parses `text` as an optional `-`, 1 to 15 whole digits, and an optional `.` with 1 to 9 fractional digits, rounded
 /// to the nearest `fixed64`. Returns `none` for invalid syntax or a value outside `fixed64`.
-export fn fixed(text: [u8]) -> fixed64? {
+export fn parse_fixed64(text: [u8]) -> fixed64? {
   if length(text) > 26 { return none }
   let negative = length(text) > 0 and text[0] == '-'
   var whole: u64 = 0
@@ -418,7 +418,7 @@ export fn fixed(text: [u8]) -> fixed64? {
 }
 
 fn unread(text: [u8]) -> bool {
-  let read = fixed(text = text) else { return true }
+  let read = parse_fixed64(text = text) else { return true }
   return false
 }
 
@@ -426,30 +426,30 @@ fn unread(text: [u8]) -> bool {
 every(whole: u32 in 0..=1000000, digits: u32 in 0..100000, negative: bool) {
   let w = stack(Writer)
   w.to = stack([u8; 24])
-  put(w = &w, text = if negative then "-" else "")
-  put_number(w = &w, value = whole)
-  put(w = &w, text = ".")
+  write(w = &w, text = if negative then "-" else "")
+  write_u64(w = &w, value = whole)
+  write(w = &w, text = ".")
   let five = stack(Writer)
   five.to = stack([u8; 6])
-  put_number(w = &five, value = digits + 100000)
+  write_u64(w = &five, value = digits + 100000)
   let six = written(w = &five) else { return false }
   let tail = six[1..] else { return false }
-  put(w = &w, text = tail)
+  write(w = &w, text = tail)
   let text = written(w = &w) else { return false }
-  let back = fixed(text = text) else { return false }
+  let back = parse_fixed64(text = text) else { return false }
   let exact: fixed64 = fixed64(whole) + fixed64(digits) / 100000
   back == (if negative then -exact else exact)
 }
 
 example {
-  let one = fixed(text = "1") else { return }
+  let one = parse_fixed64(text = "1") else { return }
   one == 1
-  let step = fixed(text = "-0.00002") else { return }
+  let step = parse_fixed64(text = "-0.00002") else { return }
   step == from_raw(-1)
-  let nine = fixed(text = "0.123456789") else { return }
+  let nine = parse_fixed64(text = "0.123456789") else { return }
   let want: fixed64 = 0.123456789
   nine == want
-  let most = fixed(text = "140737488355327.99999") else { return }
+  let most = parse_fixed64(text = "140737488355327.99999") else { return }
   most == from_raw(9223372036854775807)
   unread(text = "140737488355327.999995")
   unread(text = "0.1234567891")
@@ -464,7 +464,7 @@ example {
 
 /// Appends `bytes` to `w` as pairs of lowercase hexadecimal digits, or sets `w.full` and writes nothing if they do not
 /// all fit.
-export fn put_hex(w: &Writer, bytes: [u8]) {
+export fn write_hex(w: &Writer, bytes: [u8]) {
   let digits = "0123456789abcdef"
   let to = w.to
   let used = w.used
@@ -491,7 +491,7 @@ every(b: u8) {
   bytes[1] = ~b
   let w = stack(Writer)
   w.to = stack([u8; 4])
-  put_hex(w = &w, bytes = bytes)
+  write_hex(w = &w, bytes = bytes)
   let text = written(w = &w) else { return false }
   length(text) == 4
   for i in 0..4 {
@@ -505,7 +505,7 @@ every(b: u8) {
       let short = stack(Writer)
       short.to = &room[0..5]
       short.used = used
-      put_hex(w = &short, bytes = bytes[0..n])
+      write_hex(w = &short, bytes = bytes[0..n])
       let fits = used + 2 * n <= 5
       short.full == not fits
       short.used == u64(if fits then used + 2 * n else used)

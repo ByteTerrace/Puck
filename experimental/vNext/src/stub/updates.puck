@@ -37,16 +37,16 @@ export fn update(root: ptr, server: [u8], selected: &[u8; 32]) -> bool {
 
 fn trial_waits(root: ptr) -> bool {
   let r = stack(Records.Record)
-  return Records.read(root = root, to = &r) and not Views.blank(of = r.trial)
+  return Records.read(root = root, to = &r) and not Views.is_zero(of = r.trial)
 }
 
 // waiting is true when this process holds the trial lock and may replace an unstarted pending trial.
 fn update_alone(root: ptr, server: [u8], selected: &[u8; 32], waiting: bool) -> bool {
   let r = stack(Records.Record)
   if not Records.read(root = root, to = &r) { return true }
-  if not Views.blank(of = selected) and selected != r.active { return false }
+  if not Views.is_zero(of = selected) and selected != r.active { return false }
   selected = r.active
-  if not waiting and not Views.blank(of = r.trial) { return true }
+  if not waiting and not Views.is_zero(of = r.trial) { return true }
   let head = stack(Texts.Cursor)
   let m = stack(Release.Manifest)
   let name = stack([u8; 32])
@@ -76,7 +76,7 @@ fn next_release(
   m: &Release.Manifest,
   name: &[u8; 32],
 ) -> bool {
-  let channel = Bytes.given(p = address(r.channel))
+  let channel = Bytes.borrow_c_string(p = address(r.channel))
   let code = get_head(server = server, channel = channel, known = r.manifest, head = &head)
   if code == .unchanged { return false }
   if code != .got {
@@ -89,12 +89,12 @@ fn next_release(
   }
   Sha256.hash(data = head.rest, out = name)
   // Continue lineage from the last accepted head (tried after a rollback or while a trial awaits launch).
-  let tried = not Views.blank(of = r.tried)
+  let tried = not Views.is_zero(of = r.tried)
   if tried and r.tried == name {
     Terminal.say_number(
       before = "head ",
       number = r.tried_sequence,
-      after = if Views.blank(of = r.trial) then " was tried and rolled back; running the installed release\n"
+      after = if Views.is_zero(of = r.trial) then " was tried and rolled back; running the installed release\n"
           else " waits to be tried; running the installed release\n",
     )
     return false

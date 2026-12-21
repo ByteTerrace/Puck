@@ -30,9 +30,9 @@ export fn mark_failed(record: &[u8]) {
 /// Writes the header for tick `t` into `w`, optionally carrying a 32-byte switch `plan` digest (or empty for none). The
 /// lists follow: routes, seat commands, samples, new askers, questions and answers, each with its count prefixed.
 export fn begin(w: &Texts.Writer, t: u64, plan: [u8]) {
-  Texts.put_low(w = &w, value = t, count = 8)
-  Texts.put_low(w = &w, value = if length(plan) == 0 then 0 else Identities.tick_switches, count = 1)
-  Texts.put(w = &w, text = plan)
+  Texts.write_low_bytes(w = &w, value = t, count = 8)
+  Texts.write_low_bytes(w = &w, value = if length(plan) == 0 then 0 else Identities.tick_switches, count = 1)
+  Texts.write(w = &w, text = plan)
 }
 
 /// Validates the TickInput for tick `t` at `r` against `p`'s seats and ports (`spec/input.md`). When `alone` is `true`
@@ -61,7 +61,7 @@ export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusa
     let command = Reader.take(r = &r, count = u64(Reader.half(r = &r)))
     if r.cut { return .input_cut }
     if seat < next { return .command_order }
-    if Views.blank(of = command) { return .command_blank }
+    if Views.is_zero(of = command) { return .command_blank }
     let why = Plans.accepts(p = &p, seat = seat, command = command)
     if why != .none { return why }
     next = wrap(seat + 1)

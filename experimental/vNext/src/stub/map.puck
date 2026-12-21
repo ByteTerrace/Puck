@@ -94,8 +94,8 @@ fn paired(e: &Entry, codes: u64) -> bool {
   slots.rest = e.slots
   let import = stack(Pkm.Import)
   while Pkm.next_import(r = &imports, import = &import) bound 4294967295 {
-    let code = Texts.word(r = &slots) else { return false }
-    let ordinal = Texts.word(r = &slots) else { return false }
+    let code = Texts.read_u32(r = &slots) else { return false }
+    let ordinal = Texts.read_u32(r = &slots) else { return false }
     match import.kind {
       none { return false }
       function {
@@ -161,8 +161,8 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Refusal {
   let to = claim(&[u64], e.at + e.image.slots_at, min(count, 268435456))
   for i in 0..length(to) bound 268435456 {
     if not Pkm.next_import(r = &imports, import = &import) { return .slot }
-    let code = Texts.word(r = &slots) else { return .slot }
-    let ordinal = Texts.word(r = &slots) else { return .slot }
+    let code = Texts.read_u32(r = &slots) else { return .slot }
+    let ordinal = Texts.read_u32(r = &slots) else { return .slot }
     match import.kind {
       none { return .kind }
       function {

@@ -580,8 +580,8 @@ fn open_device(w: &Block, kind: [u8], n: u32, flags: i32) -> i32 {
   let path = stack([u8; 32])
   let text = stack(Texts.Writer)
   text.to = path[0..31]
-  Texts.put(w = &text, text = kind)
-  Texts.put_number(w = &text, value = n)
+  Texts.write(w = &text, text = kind)
+  Texts.write_u64(w = &text, value = n)
   return libc_open(at = w.fn_open, path = address(path), flags = flags)
 }
 
@@ -840,11 +840,11 @@ fn connector(w: &Block, card: u32, called: [u8]) -> u32 {
   let path = stack([u8; 128])
   let text = stack(Texts.Writer)
   text.to = path[0..127]
-  Texts.put(w = &text, text = "/sys/class/drm/card")
-  Texts.put_number(w = &text, value = card)
-  Texts.put(w = &text, text = "-")
-  Texts.put(w = &text, text = called)
-  Texts.put(w = &text, text = "/connector_id")
+  Texts.write(w = &text, text = "/sys/class/drm/card")
+  Texts.write_u64(w = &text, value = card)
+  Texts.write(w = &text, text = "-")
+  Texts.write(w = &text, text = called)
+  Texts.write(w = &text, text = "/connector_id")
   let fd = libc_open(at = w.fn_open, path = address(path), flags = 0x80000)      // O_RDONLY | O_CLOEXEC
   if fd < 0 { return 0 }
   let said = stack([u8; 16])
@@ -861,7 +861,7 @@ fn text_at(p: ptr) -> [u8] {
 }
 
 // Parses up to 20 leading ASCII digits as a u64 (wrapping on overflow) and stops at the first other byte, because
-// `Texts.number` rejects trailing characters.
+// `Texts.parse_u64` rejects trailing characters.
 fn decimal(text: [u8]) -> u64 {
   var v: u64 = 0
   for i in 0..min(length(text), 20) bound 20 {

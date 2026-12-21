@@ -199,50 +199,50 @@ fn told(env: &Env, notes: &Notes) {
     let one = &notes.of[i]
     let line = stack(Texts.Writer)
     line.to = stack([u8; 240])
-    if w.used > 0 { Texts.put(w = &line, text = "\n") }
-    Texts.put(w = &line, text = one.path)
-    Texts.put(w = &line, text = ": ")
+    if w.used > 0 { Texts.write(w = &line, text = "\n") }
+    Texts.write(w = &line, text = one.path)
+    Texts.write(w = &line, text = ": ")
     if one.act == .gone and one.kept == 0 {
       // A script that stood at a `wait` which the new plan no longer has.
-      Texts.put_number(w = &line, value = one.count)
-      Texts.put(w = &line, text = " stopped, since the wait is gone")
+      Texts.write_u64(w = &line, value = one.count)
+      Texts.write(w = &line, text = " stopped, since the wait is gone")
     } else if one.act == .gone {
-      Texts.put_number(w = &line, value = one.count)
-      Texts.put(w = &line, text = " behind the first ")
-      Texts.put_number(w = &line, value = one.kept)
-      Texts.put(w = &line, text = if one.count == 1 then " is gone" else " are gone")
+      Texts.write_u64(w = &line, value = one.count)
+      Texts.write(w = &line, text = " behind the first ")
+      Texts.write_u64(w = &line, value = one.kept)
+      Texts.write(w = &line, text = if one.count == 1 then " is gone" else " are gone")
     } else if one.act == .mend {
-      Texts.put_number(w = &line, value = one.count)
-      Texts.put(w = &line, text = " started over, breaking ")
-      Texts.put(w = &line, text = one.within)
+      Texts.write_u64(w = &line, value = one.count)
+      Texts.write(w = &line, text = " started over, breaking ")
+      Texts.write(w = &line, text = one.within)
     } else if one.count == 1 and one.plain {
       put_whole(w = &line, value = one.was, signed = one.signed)
-      Texts.put(w = &line, text = " held at ")
+      Texts.write(w = &line, text = " held at ")
       put_whole(w = &line, value = one.now, signed = one.signed)
     } else {
-      Texts.put_number(w = &line, value = one.count)
-      Texts.put(w = &line, text = " held in ")
-      Texts.put(w = &line, text = one.within)
+      Texts.write_u64(w = &line, value = one.count)
+      Texts.write(w = &line, text = " held in ")
+      Texts.write(w = &line, text = one.within)
     }
     let text = Texts.written(w = &line) else {
       notes.others = true
       continue
     }
-    Texts.put(w = &w, text = text)
+    Texts.write(w = &w, text = text)
   }
   if w.full { notes.others = true }
   if notes.others {
     w.full = false
     w.to = claim(&[u8], env.reason, reason_most)
-    Texts.put(w = &w, text = "\nand others")
+    Texts.write(w = &w, text = "\nand others")
   }
   env.length = wrap(w.used)
 }
 
 fn put_whole(w: &Texts.Writer, value: u64, signed: bool) {
   let below = signed and value >> 63 == 1
-  if below { Texts.put(w = &w, text = "-") }
-  Texts.put_number(w = &w, value = if below then wrap(0 - value) else value)
+  if below { Texts.write(w = &w, text = "-") }
+  Texts.write_u64(w = &w, value = if below then wrap(0 - value) else value)
 }
 
 // Reads a little-endian integer of count bytes (up to 8) from of.
@@ -273,10 +273,10 @@ fn widen(to: &[u8], from: [u8], op: &Programs.Op) {
 fn shrunk(env: &Env, op: &Programs.Op, slot: u32) {
   let w = stack(Texts.Writer)
   w.to = claim(&[u8], env.reason, reason_most)
-  Texts.put(w = &w, text = op.path)
-  Texts.put(w = &w, text = " has room for ")
-  Texts.put_number(w = &w, value = op.limit)
-  Texts.put(w = &w, text = " now, and a member lives at place ")
-  Texts.put_number(w = &w, value = slot)
+  Texts.write(w = &w, text = op.path)
+  Texts.write(w = &w, text = " has room for ")
+  Texts.write_u64(w = &w, value = op.limit)
+  Texts.write(w = &w, text = " now, and a member lives at place ")
+  Texts.write_u64(w = &w, value = slot)
   env.length = wrap(u32(w.used))
 }

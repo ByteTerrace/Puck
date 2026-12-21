@@ -53,8 +53,8 @@ export fn family(of: &Identity) -> [u8] {
 
 /// Returns `true` if `a` sorts before `b` by `a.family`, then `a.nonce`.
 export fn before(a: &Identity, b: &Identity) -> bool {
-  return if a.family == b.family then Views.before(a = a.nonce, b = b.nonce)
-      else Views.before(a = a.family, b = b.family)
+  return if a.family == b.family then Views.is_less(a = a.nonce, b = b.nonce)
+      else Views.is_less(a = a.family, b = b.family)
 }
 
 /// Sets the v3 checkpoint tag and copies `of` to `to.identity`. The caller fills the other fields.
