@@ -526,8 +526,8 @@ usual(at: u32 in 0..256, ordinal: u64 in 0..65536) {
   )
 }
 
-/// Fixture of 256 points on a 16x16 grid spaced 1 m apart, each jittered up to 0.5 m in x and z so all lie in cell
-/// (0, 0, 0) for cell width 20 m.
+/// Fixture of 256 points on a 16x16 grid spaced 1 m apart, each jittered up to 0.5 m in x and z so all lie in cell (0,
+/// 0, 0) for cell width 20 m.
 export const stress: [Point; 256] = [for i in 0..256 { knot(i = i) }]
 
 /// Precomputed `rebuild` output for `stress`, in slot order inside cell (0, 0, 0).

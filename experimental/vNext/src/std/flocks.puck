@@ -196,8 +196,8 @@ usual(v: fixed64x3 in -4..=4) { planar(v = v, normal = (0, 1, 0)) }
 // Matches FixedFlockSteering.IndexPhase truncated to u32 with generation and ordinal set to 0.
 fn phase(key: u32, index: u32) -> u32 { return wrap(key * 0x9E3779B9 + index * 0x85EBCA6B) }
 
-/// Returns the antisymmetric separation direction for coincident slots `own` and `other` within the plane
-/// perpendicular to unit `normal`, selecting a coordinate axis from the unordered pair.
+/// Returns the antisymmetric separation direction for coincident slots `own` and `other` within the plane perpendicular
+/// to unit `normal`, selecting a coordinate axis from the unordered pair.
 export fn coincident(own: u32, other: u32, normal: fixed64x3 in -1..=1) -> fixed64x3 in -1..=1 {
   let lower = min(own, other)
   let upper = max(own, other)

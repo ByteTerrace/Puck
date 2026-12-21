@@ -63,8 +63,8 @@ example {
   s.y == 0 and s.z == 0
 }
 
-/// Returns 2D lattice noise in `-1..=1` at `cell` + `at` for `seed`.
-/// In shaders, keep `at` small for precision; floating-point rounding may exceed `-1..=1`.
+/// Returns 2D lattice noise in `-1..=1` at `cell` + `at` for `seed`. In shaders, keep `at` small for precision;
+/// floating-point rounding may exceed `-1..=1`.
 export fn value(seed: u32, cell: i32x2, at: Tx2) -> T where T in fixed64, float32 {
   return slope(seed = seed, cell = cell, at = at).x
 }
@@ -109,8 +109,8 @@ example {
   s.y == 0 and s.z == 0 and s.w == 0
 }
 
-/// Returns 3D lattice noise in `-1..=1` at `cell` + `at` for `seed`.
-/// In shaders, keep `at` small for precision; floating-point rounding may exceed `-1..=1`.
+/// Returns 3D lattice noise in `-1..=1` at `cell` + `at` for `seed`. In shaders, keep `at` small for precision;
+/// floating-point rounding may exceed `-1..=1`.
 export fn value3(seed: u32, cell: i32x3, at: Tx3) -> T where T in fixed64, float32 {
   return slope3(seed = seed, cell = cell, at = at).x
 }

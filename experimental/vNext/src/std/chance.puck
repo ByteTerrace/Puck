@@ -15,8 +15,8 @@ const m1: u64 = 0xCD9E8D57
 const w0: u32 = 0x9E3779B9
 const w1: u32 = 0xBB67AE85
 
-/// Returns the four words of Philox4x32-10 for `counter` under `key`. A random draw takes one word from a
-/// Philox4x32-10 block (`spec/arithmetic.md` §4).
+/// Returns the four words of Philox4x32-10 for `counter` under `key`. A random draw takes one word from a Philox4x32-10
+/// block (`spec/arithmetic.md` §4).
 export fn philox(counter: u32x4, key: u32x2) -> u32x4 {
   var c = counter
   var k = key

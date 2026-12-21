@@ -295,8 +295,8 @@ usual(seed: u32) {
   ) else { return }
   pairs(balls = balls[0..32], grid = grid, sweep = sweep, cells = cells, members = members, budget = 32, out = out)
 }
-/// Writes slot indices of spheres whose bounding boxes intersect `box` (faces included) to `out`, ordered by cell
-/// (y then z) and sweep order within each cell. Returns the count written, or `none` if `out` or another view is too
+/// Writes slot indices of spheres whose bounding boxes intersect `box` (faces included) to `out`, ordered by cell (y
+/// then z) and sweep order within each cell. Returns the count written, or `none` if `out` or another view is too
 /// short.
 export fn query(
   balls: [Ball],
