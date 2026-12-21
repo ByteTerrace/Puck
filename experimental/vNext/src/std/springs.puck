@@ -21,15 +21,15 @@ struct Tick { way: unit64 cross: unit64 motion: unit64 way_share: unit64 motion_
 const finer: fixed64 = 65536  // 2^16
 // 2*pi scaled by 2^46 so raw(speed) * (radians / hz) yields angle in unit64 (2^62 scale).
 const cut: i128 = Angles.pi_bits - 46
-const radians: i64 = i64((2 * Angles.pi + (1 << (cut - 1))) >> cut)
+const radians: i64 = (2 * Angles.pi + (1 << (cut - 1))) >> cut
 
 // High 64 bits of a * b: multiplying 2^-m and 2^-n scales yields 2^-(m + n - 64).
-fn upper(a: u64, b: u64) -> u64 { return u64(mul_wide(a, b) >> 64) }
+fn upper(a: u64, b: u64) -> u64 { return mul_wide(a, b) >> 64 }
 // Returns 1 / n! scaled by 2^64.
 fn part(n: u32 in 2..=17) -> u64 {
   var product: u128 = 1
   for i in 2..n + 1 { product = wrap(product * u128(i)) }
-  return wrap(u64((u128(1) << 64) / max(product, 1)))
+  return wrap(u64((1 << 64) / max(product, 1)))
 }
 // Horner coefficients 1/12! .. 1/2! for e^-u (u <= 1/4). What is left out adds less than 2^-54, and the doublings of `bend`
 // leave less than 2^-59 of it.
@@ -101,14 +101,14 @@ fn swung(t: u64) -> Swing {
 
 // With w the square of v / 2, the squares of sin(v) and cos(v) add up to 1, and both ways to sin(v) / v agree.
 every(w: unit64 in 0..1) {
-  let s = swung(t = u64(raw(w)))
+  let s = swung(t = raw(w))
   let cosine: unit64 = 1 - 4 * w * s.even
   abs(4 * w * s.sine * s.sine + cosine * cosine - 1) < tiny
   abs(1 - 4 * w * s.odd - s.sine) < tiny
 }
 
 example {
-  abs(swung(t = u64(raw(eighth))).sine - quarter) < tiny
+  abs(swung(t = raw(eighth)).sine - quarter) < tiny
 }
 
 // For position error x and motion y per radian, x' = y and y' = -x - 2*calm*y. Over angle a the response
@@ -127,7 +127,7 @@ fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1
   let w2 = 1 - calm2
   // (w*a)^2 / 16 scaled by 2^64, with a and w^2 scaled by 2^63.
   let angle = u64(raw(a)) << 1
-  let turned = swung(t = upper(a = u64(raw(w2)) << 1, b = upper(a = angle, b = angle)) >> 1)
+  let turned = swung(t = upper(a = raw(w2) << 1, b = upper(a = angle, b = angle)) >> 1)
   // exp(-x)*(1+x) = 1 - x^2*(near-q). Oscillation subtracts fade*w^2*a^2*(even + x*odd).
   let both = turned.even + x * turned.odd
   let shared = w2 * fade

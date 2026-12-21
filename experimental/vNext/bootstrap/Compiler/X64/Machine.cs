@@ -207,7 +207,7 @@ public sealed partial class Selector {
     readonly Dictionary<string, Value> squares = new(StringComparer.Ordinal);
     /// <summary>Single-use right shifts (2..=63) of <c>i128</c> fused into their narrowing conversion to <c>i64</c>.</summary>
     readonly Dictionary<string, Binary> cuts = new(StringComparer.Ordinal);
-    /// <summary>Operations on 64 bits of which only the low 32 are read, by one conversion: it does them in 32 bits, which clears the rest.</summary>
+    /// <summary>Operations of which only the low bits are read, by one conversion: 32 of 64 or 128 bits, or 64 of 128. It does them in as many, and what lies above is never made.</summary>
     readonly Dictionary<string, Binary> lows = new(StringComparer.Ordinal);
     readonly Dictionary<string, Range> ranges = new(StringComparer.Ordinal);
     readonly Dictionary<string, BigInteger[]> constants = new(StringComparer.Ordinal);
@@ -481,11 +481,16 @@ public sealed partial class Selector {
                     shifts[b.Result.Name] = b;
                     break;
                 case Binary { Op: Arith.Add or Arith.Sub or Arith.Mul or Arith.And or Arith.Or or Arith.Xor, Mode: Mode.Proved or Mode.Wrap,
-                    Result.Type: { Kind: Kind.U64 or Kind.I64, IsVector: false } } b when useCounts.GetValueOrDefault(b.Result.Name) == 1:
+                    Result.Type: { Kind: Kind.U64 or Kind.I64 or Kind.U128 or Kind.I128, IsVector: false } } b when useCounts.GetValueOrDefault(b.Result.Name) == 1:
                     words[b.Result.Name] = b;
                     break;
-                case Conversion { Op: ConvertOp.Wrap, Result.Type: { Kind: Kind.U32, IsVector: false } } c when words.TryGetValue(c.A.Name, out var word):
-                    lows[c.A.Name] = word;
+                // A wide number proved to fit is still made wide unless its reader is seen through the proof.
+                case Prove p when Wide(p.Result.Type.Kind) && words.TryGetValue(p.A.Name, out var proved) && useCounts.GetValueOrDefault(p.Result.Name) == 1:
+                    words[p.Result.Name] = proved;
+                    break;
+                case Conversion { Op: ConvertOp.Wrap, Result.Type: { Kind: Kind.U32 or Kind.U64 or Kind.I64, IsVector: false } } c
+                    when words.TryGetValue(c.A.Name, out var word) && c.Result.Type.Width < c.A.Type.Width:
+                    lows[c.A.Name] = lows[word.Result.Name] = word;
                     break;
                 case Conversion { Op: ConvertOp.Narrow, Result.Type.Kind: Kind.I64 } c when shifts.TryGetValue(c.A.Name, out var shift):
                     cuts[c.A.Name] = shift;
@@ -663,6 +668,8 @@ public sealed partial class Selector {
             case Const c:
                 values[c.Result.Name] = Wide(c.Result.Type.Kind) ? [.. c.Lanes.SelectMany(WideSelector.Constant)] : [.. c.Lanes.Select(l => Operand.Const(Extended(c.Result.Type.Element, l)))];
                 break;
+            case Prove p when lows.ContainsKey(p.Result.Name):
+                break;
             case Prove p:
                 ranges[p.Result.Name] = new(p.Low, p.High);
                 values[p.Result.Name] = Of(p.A);
@@ -680,8 +687,9 @@ public sealed partial class Selector {
             case Binary b when cuts.ContainsKey(b.Result.Name) || lows.ContainsKey(b.Result.Name):
                 break;  // Folded into its narrowing conversion.
             case Conversion c when lows.TryGetValue(c.A.Name, out var low): {
-                Operand Low(Value v) => One(v) is { IsConstant: true } n ? Operand.Const((uint)n.Constant) : One(v);
-                Add(new Operation(Code.Arith, [Define(c.Result)[0].Register], [Low(low.A), Low(low.B)]) { Arith = low.Op, Mode = Mode.Wrap, Kind = Kind.U32 });
+                var kind = c.Result.Type.Kind;
+                Operand Low(Value v) => (Wide(v.Type.Kind) ? WideLane(v, 0)[0] : One(v)) is var word && word.IsConstant && kind == Kind.U32 ? Operand.Const((uint)word.Constant) : word;
+                Add(new Operation(Code.Arith, [Define(c.Result)[0].Register], [Low(low.A), Low(low.B)]) { Arith = low.Op, Mode = Mode.Wrap, Kind = kind });
                 break;
             }
             case Conversion c when cuts.TryGetValue(c.A.Name, out var cut):

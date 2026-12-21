@@ -53,7 +53,7 @@ fn words(seed: u32, x: i32, y: i32) -> u32x4 {
 
 // Splits a coordinate into its integer floor and fractional part in 0..1. The floor of a `fixed64` wraps to `i32`, and
 // that of a `float32` saturates.
-fn whole(x: fixed64) -> i32 { return wrap(i32(floor(x))) }
+fn whole(x: fixed64) -> i32 { return wrap(floor(x)) }
 fn whole(x: float32) -> i32 { return sat(floor(x)) }
 fn part(x: fixed64) -> fixed64 in 0..1 { return from_raw(raw(x) & 0xFFFF) }
 fn part(x: float32) -> float32 { return fract(x) }

@@ -97,7 +97,7 @@ export fn unit(v: TxN) -> unit64xN? where T in fixed64, unit64, N in 2..=4 {
 }
 
 every(v: fixed64x3) {
-  let d = unit(v = v) else { return all(v == 0) }
+  let d = unit(v = v) else { return v == 0 }
   let m = magnitude(v = v)
   let again: fixed64x3 = d * m
   abs(sum(d * d) - 1) < tolerance
