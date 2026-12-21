@@ -1183,7 +1183,8 @@ Views cannot occur in state, inputs, constants, cells or foreign calls.
 `if let b = &brick[i]` and `match &key[k].at` bind a struct payload in place
 inside an array or behind a reference. The reference expires on any
 possible write to the enclosing enum or optional value, even at another
-index. This includes passing writable storage containing that type.
+index. This includes passing writable storage containing that type, and
+running or passing on behaviour that this function was given (`E014`).
 A call cannot take both that storage and the reference. An assignment
 through the reference must keep it valid until the store.
 
