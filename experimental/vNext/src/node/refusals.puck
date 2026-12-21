@@ -15,10 +15,10 @@ export enum Why: u32 {
   input_cut = 3001 flags = 3002 command_order = 3003 command_size = 3004 command_blank = 3005 absent = 3006
   record_size = 3007 input_rest = 3010 tick = 3011 command_value = 3014 not_recorded = 3021
   // BUD, spec/budget.md, and PKM, spec/image.md
-  room = 4004 budget = 4006
+  room = 4004 budget = 4006 deep = 4007
   image_short = 5001 image_magic = 5002 image_header = 5003 image_layout = 5004 image_ordinal = 5005
   image_function = 5006 image_kind = 5007 image_cell = 5008 image_unwind = 5009 image_padding = 5010
-  image_trailing = 5011 image_extent = 5012 image_thunk = 5013 unverified = 5020 image_slot = 5021
+  image_trailing = 5011 image_extent = 5012 image_thunk = 5013 image_split = 5014 unverified = 5020 image_slot = 5021
   image_interface = 5022 image_signature = 5023 image_raw = 5024
   // NOD: node-specific refusals and fatal display errors.
   apart = 6001 pools = 6002 seat = 6003 recording = 6004 unpublished = 6005 network = 6006 family = 6007 exports = 6008
@@ -54,6 +54,9 @@ fn said(why: Why) -> [u8] {
     migration { return " a migration operation reaches outside an arena; recompose the plan against the running plan" }
     room {
       return " a node pool is too small for this plan; retire a plan, or raise the size of the pool for the next start"
+    }
+    deep {
+      return " a function of this plan needs more stack than the threads that run it have; keep its largest `stack` buffers in state"
     }
     unverified {
       return " a required file does not match its content digest; fetch an artifact again, or restore a save from a backup"
@@ -107,7 +110,7 @@ fn said(why: Why) -> [u8] {
     gpu_lost {
       return " the graphics device stopped working. Progress since the last successful save may be lost; start the game again"
     }
-    image_short, image_magic, image_header, image_layout, image_ordinal, image_function, image_kind, image_cell, image_unwind, image_padding, image_trailing, image_extent, image_thunk, image_slot, image_interface, image_signature, image_raw {
+    image_short, image_magic, image_header, image_layout, image_ordinal, image_function, image_kind, image_cell, image_unwind, image_padding, image_trailing, image_extent, image_thunk, image_split, image_slot, image_interface, image_signature, image_raw {
       return " the launcher rejected the plan's code (spec/image.md); recompose the plan"
     }
   }

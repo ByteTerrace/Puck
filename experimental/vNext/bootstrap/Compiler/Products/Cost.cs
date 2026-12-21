@@ -481,7 +481,12 @@ public sealed class Cost(MachineCode code, Core core) {
             return Into(step.Target, way, line);
         }
         // Import slot: inline Puck functions; charge foreign calls for the call alone.
-        var import = slots.TryGetValue(step.Next, out var slot) ? code.Imports.FirstOrDefault(e => e.Name == slot.Target.Name) : null;
+        var known = slots.TryGetValue(step.Next, out var slot);
+        // One core runs all steps, as it may have to. They are where the function of a range takes its own.
+        if (known && Selector.SplitBody(slot!.Target) is { } steps) {
+            return Into(Function(steps).Offset, way, line);
+        }
+        var import = known ? code.Imports.FirstOrDefault(e => e.Name == slot.Target.Name) : null;
         if (import is { Convention: Convention.Puck } && Resolved(import) is { } other) {
             if (other.Core != Core) {
                 throw new InvalidOperationException($"`{import.Name}` is estimated on {other.Core.Name}, but its caller is estimated on {Core.Name}");

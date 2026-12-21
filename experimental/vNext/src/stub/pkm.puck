@@ -20,10 +20,11 @@ export enum Refusal: u32 {
   trailing = 11
   extent = 12
   thunk = 13
+  split = 14
 }
 
 /// Import slot kind requested by a module image.
-export enum Kind: u32 { none = 0 function = 1 cell = 2 platform = 3 }
+export enum Kind: u32 { none = 0 function = 1 cell = 2 platform = 3 split = 4 }
 
 /// Parsed PKM v2 image. Views borrow from the input file buffer; offsets are relative to the mapped base address.
 export struct Image {
@@ -41,7 +42,8 @@ export struct Image {
   raw: bool            /// true if the image is a raw module (disallowed in worlds)
 }
 
-/// Decoded import entry: function target, data cell, or offsets of System V (`ordinal`) and Win64 (`win64`) thunks.
+/// Decoded import entry: function target, data cell, offsets of System V (`ordinal`) and Win64 (`win64`) thunks, or the
+/// function that runs a loop on several cores.
 export struct Import { kind: Kind interface: [u8] signature: [u8] ordinal: u32 win64: u32 }
 
 /// Decoded export entry: mapped code offset and 32-byte signature digest.
@@ -144,6 +146,9 @@ fn tables(image: &Image, text: u64) -> Refusal {
             or first == second {
           return .thunk
         }
+      }
+      split {
+        if not unnamed or unsigned or first != 0 or second != 0 { return .split }
       }
       none { return .kind }
     }

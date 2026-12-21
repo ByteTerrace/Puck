@@ -1,0 +1,193 @@
+/// Runs the steps of a loop on several threads (`spec/pir.md` §3.7, `spec/abi.md` §8). The thread that comes to the
+/// loop works too, and one loop is worked on at a time: whoever comes to a loop meanwhile runs all of its steps alone,
+/// and so does a loop inside a loop. This module is `raw` because it calls mapped code and shares memory between
+/// threads.
+raw module Team
+import Os
+import Cpu
+import Faults
+
+// Threads that work on one loop, at most (Pir.Split.Places): the one that came to it at place 0, and the helpers.
+const places = 16
+
+// Cores that a tick takes unless the launcher was told a number. More would leave less to the frames for little gain.
+const usual_cores: u32 = 8
+
+// Nanoseconds that a helper looks out for the next loop before it sleeps. Waking takes the OS about 10 µs, and the loops of one
+// tick follow each other within that.
+const patience: u64 = 50000
+
+// SHA-256 of the signature fn(ptr,u32,u32,u32,ptr)->u32 of split (spec/abi.md §4).
+const split_signature: [u8; 32] = [
+  249, 94, 235, 73, 1, 5, 226, 211, 116, 6, 6, 191, 13, 176, 195, 131, 117, 29, 163, 228, 218, 195, 19, 72, 208, 152,
+  56, 207, 16, 71, 36, 6
+]
+
+// What happened first, by step: `2 * step` for a step that left the loop, `2 * step + 1` for a range from `step` that faulted.
+const nothing: u64 = 0xFFFFFFFFFFFFFFFF
+
+// Each cell is a cache line of its own, so that a claim does not slow a reader of the rest.
+struct Loop { body: ptr context: ptr grain: u64 to: u64 helpers: u32 taken: u32 limit: u32 }
+cell loop
+struct Round { open: u32 asleep: u32 }      // `open` is odd while a loop can be worked on, and grows as it opens and shuts.
+cell round
+cell next                                   // u64: the first step that nobody has claimed
+cell inside                                 // u32: helpers that may be reading the loop or running steps
+cell first                                  // u64: what happened first
+cell begun                                  // u32 for each place: the first step of its range that faulted
+
+foreign puck { fn steps(context: ptr, from: u32, to: u32, place: u32) -> u32 }
+
+/// Sets the cores that a tick may use with the calling thread, 0 for as many as this machine gives. Call it before
+/// `begin`.
+export fn limit(cores: u32) { Loop(address(loop)).limit = cores }
+
+/// Starts up to `helpers` threads with a stack of `stack` bytes each, and returns how many help. A second call starts
+/// none.
+export fn begin(helpers: u32, stack: u64) -> u32 {
+  let l = &Loop(address(loop))
+  if l.helpers != 0 { return l.helpers }
+  let cores = if l.limit != 0 then l.limit else min(Cpu.cores(threads = Os.processors()), usual_cores)
+  let wanted = min(min(helpers, sat(cores - 1)), places - 1)
+  if wanted == 0 { return 0 }
+  let memory = Os.reserve(bytes = Faults.room)
+  if memory == null { return 0 }
+  Faults.begin(memory = memory)
+  if not Os.protect(at = memory, bytes = 4096, executable = true) { return 0 }
+  var made: u32 = 0
+  for place in 1..wanted + 1 bound 15 {
+    if not Os.thread(start = address(help), given = ptr(u64(place)), stack = stack) { break }
+    made = place
+  }
+  l.helpers = made
+  return made
+}
+
+/// Returns the address of the function that runs the steps of a loop, for the slot of an image that asks for one with
+/// `signature`, or null if this is another.
+export fn entry_point(signature: [u8]) -> ptr {
+  for i in 0..32 {
+    if (signature[i] else 0) != split_signature[i] { return null }
+  }
+  return address(split)
+}
+
+// Runs the steps from..to of a loop with `body`, about `grain` at a time. Returns the first step that left the loop, or `to`.
+// All ranges have ended by then, so that nobody finds half a loop done: not a save, a hash, or the next world.
+fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
+  let l = &Loop(address(loop))
+  if l.helpers == 0 or sat(to - from) / 2 <= grain or exchange(u32, address(l.taken), 1) != 0 {
+    return steps(at = body, context = context, from = from, to = to, place = 0)
+  }
+  l.body = body
+  l.context = context
+  l.grain = max(grain, 1)
+  l.to = to
+  store(u64, address(next), from)
+  store(u64, address(first), nothing)
+  let r = &Round(address(round))
+  add(u32, address(r.open), 1)
+  // A helper counts itself in `asleep` before it looks at `open` for the last time.
+  if add(u32, address(r.asleep), 0) != 0 { Os.wake(at = address(r.open), count = 0xFFFFFFFF) }
+  work(place = 0, thread = Os.thread_id())
+  add(u32, address(r.open), 1)
+  // A helper that comes in after this finds the loop shut. One that came in before has ended its last range as it goes.
+  var turns: u32 = 0
+  while add(u32, address(inside), 0) != 0 unbounded {
+    turns = sat(turns + 1)
+    if turns < 1000 { rest() } else { Os.sleep_ms(milliseconds = 0) }
+  }
+  let event = load(u64, address(first))
+  var fault = null
+  if event != nothing and event & 1 == 1 {
+    for place in 0..places {
+      if u64(load(u32, address(begun) + place * 4)) == event / 2 and Faults.text(place = place) != null {
+        fault = Faults.text(place = place)
+      }
+    }
+  }
+  exchange(u32, address(l.taken), 0)
+  if fault != null { Os.fault(text = fault) }
+  return if event == nothing then to else u32(min(event / 2, to))
+}
+
+// Claims ranges and runs them until none is left or something happened. Ranges are claimed in order, so every range that is
+// not claimed yet lies after the one in which it happened.
+fn work(place: u32 in 0..places, thread: u64) {
+  let l = &Loop(address(loop))
+  while load(u64, address(first)) == nothing unbounded {
+    let from = add(u64, address(next), l.grain)
+    if from >= l.to { return }
+    let to = min(wrap(from + l.grain), l.to)
+    let left = Faults.run(
+      place = place,
+      thread = thread,
+      target = l.body,
+      context = l.context,
+      from = wrap(u32(from)),
+      to = wrap(u32(to)),
+    ) else {
+      store(u32, address(begun) + place * 4, wrap(u32(from)))
+      happened(event = wrap(from * 2 + 1))
+      return
+    }
+    if left < to { happened(event = wrap(u64(left) * 2)) }
+  }
+}
+
+// Keeps the least event.
+fn happened(event: u64) {
+  var was = load(u64, address(first))
+  while event < was unbounded {
+    let now = swap_if(u64, at = address(first), expected = was, value = event)
+    if now == was { return }
+    was = now
+  }
+}
+
+// A helper's thread, for the life of the process. `given` is its place.
+fn help(given: ptr) -> u32 {
+  let place: u32 in 0..places = u64(given) & 15
+  let thread = Os.thread_id()
+  let open = address(Round(address(round)).open)
+  var seen: u32 = 0
+  while true unbounded {
+    seen = opened(word = open, seen = seen)
+    if seen & 1 == 0 { continue }
+    // The loop cannot shut for good while a helper is inside. It may have before, and another may be open.
+    add(u32, address(inside), 1)
+    seen = add(u32, open, 0)
+    if seen & 1 == 1 { work(place = place, thread = thread) }
+    add(u32, address(inside), 0xFFFFFFFF)
+  }
+  return 0
+}
+
+// Waits until the word is not `seen` any more, and returns it.
+fn opened(word: ptr, seen: u32) -> u32 {
+  let asleep = address(Round(address(round)).asleep)
+  let until = wrap(Os.now_ns() + patience)
+  while load(u32, word) == seen unbounded {
+    if Os.now_ns() < until {
+      for turn in 0..16 {
+        if load(u32, word) != seen { break }
+        rest()
+      }
+      continue
+    }
+    add(u32, asleep, 1)
+    let _ = Os.wait_u32(at = word, expected = seen, timeout = 0xFFFFFFFFFFFFFFFF)
+    add(u32, asleep, 0xFFFFFFFF)
+  }
+  return load(u32, word)
+}
+
+// Lets some 50 ns pass without touching memory that others write: divisions that each wait for the one before.
+fn rest() {
+  let own = stack(16)
+  store(u64, own, 3)
+  let by = max(load(u64, own), 1)
+  var left: u64 = 0xFFFFFFFFFFFFFFFF
+  for turn in 0..8 { left = (left / by) | 0x8000000000000000 }
+  store(u64, own + 8, left)
+}

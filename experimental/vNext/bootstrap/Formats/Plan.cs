@@ -15,8 +15,13 @@ public sealed record CodeSlot(uint Target, uint Ordinal) {
     public const uint Cell = 0xFFFFFFFF;
     /// <summary>Sentinel target for a platform import, resolved to the image's own thunk for the host calling convention.</summary>
     public const uint Platform = 0xFFFFFFFE;
+    /// <summary>Sentinel target for the stub's <c>split</c> (<see cref="ImportKind.Split"/>).</summary>
+    public const uint Split = 0xFFFFFFFD;
     public static CodeSlot DataCell { get; } = new(Cell, 0);
     public static CodeSlot PlatformThunk { get; } = new(Platform, 0);
+    public static CodeSlot Splits { get; } = new(Split, 0);
+    /// <summary>Whether the slot names an export of another code entry.</summary>
+    public bool Binds => Target < Split;
 }
 
 /// <summary>Maps one code entry to its ISA-sorted images and shared binding slots.</summary>
@@ -423,7 +428,7 @@ public sealed record Plan(
                 $"Code entry {i} lists ISAs [{string.Join(", ", isas)}]; expected exactly one image for ISA `{Isa.X64}` (x86-64-v3). Compose the plan again.");
             for (var s = 0; s < Code[i].Slots.Count; s++) {
                 var t = Code[i].Slots[s].Target;
-                Require.That(t is CodeSlot.Cell or CodeSlot.Platform || (t < Code.Count && t != i), "PLN06", $"Code entry {i} slot {s} targets invalid entry {t} (out of range or self-reference). Compose the plan again.");
+                Require.That(!Code[i].Slots[s].Binds || (t < Code.Count && t != i), "PLN06", $"Code entry {i} slot {s} targets invalid entry {t} (out of range or self-reference). Compose the plan again.");
             }
         }
         Acyclic();
@@ -528,7 +533,7 @@ public sealed record Plan(
             }
             state[i] = 1;
             foreach (var s in Code[i].Slots) {
-                if (s.Target is not (CodeSlot.Cell or CodeSlot.Platform)) {
+                if (s.Binds) {
                     Visit((int)s.Target);
                 }
             }

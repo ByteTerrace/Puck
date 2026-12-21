@@ -1,5 +1,7 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Puck.Compiler;
+using Puck.Compiler.X64;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -10,8 +12,9 @@ namespace Puck.Laws;
 /// </summary>
 /// <remarks>
 /// <see cref="Ranges"/> interprets each loop as written, then its ranges with a drawn number of steps, in a drawn order and at drawn places, over drawn numbers.
+/// <see cref="Machine"/> runs the machine code of the ranges with the stub's own team on one, two, four and eight cores, where now and then a helper takes its time.
 /// </remarks>
-public static class CoresLaws {
+public static unsafe class CoresLaws {
     const string Source = """
         module Loops
 
@@ -111,6 +114,14 @@ public static class CoresLaws {
         return c.Modules["Loops"].Pir!;
     }
 
+    /// <summary>Two arrays of 200 numbers, of which some leave a loop and some let a step fault.</summary>
+    static byte[] Drawn(Random rng) {
+        var memory = new byte[1600];
+        var often = rng.Next(2, 60);
+        for (var i = 0; i < 400; i++) BitConverter.GetBytes((uint)(rng.Next(often) == 0 ? rng.NextInt64(1L << 32) : rng.Next(1000) * 2240)).CopyTo(memory, 4 * i);
+        return memory;
+    }
+
     /// <summary>Runs <paramref name="name"/> as written and in ranges, and returns what differs, or <see langword="null"/>.</summary>
     static string? Differs(string source, string name, Random rng, int runs) {
         var written = Compiled(source);
@@ -120,8 +131,7 @@ public static class CoresLaws {
         Assert.Equal(Printer.Print(split), Printer.Print(Pir.Parser.Parse(Printer.Print(split))), $"`{name}` printed and parsed again");
         var takes = written.Functions.First(f => f.Name == name).Params;
         for (var run = 0; run < runs; run++) {
-            var memory = new byte[1600];
-            for (var i = 0; i < 400; i++) BitConverter.GetBytes((uint)(rng.Next(4) == 0 ? rng.Next(100) * 64 : rng.NextInt64(1L << 32))).CopyTo(memory, 4 * i);
+            var memory = Drawn(rng);
             var pointers = 0;
             BigInteger[][] args = [.. takes.Select(p => new BigInteger[] { p.Type == PType.Ptr ? 800 * pointers++ + 16 : rng.Next(201) })];
             var grain = rng.Next(1, rng.Next(2, 220));
@@ -180,5 +190,122 @@ public static class CoresLaws {
 
         bool Inside(Value v) => l.Body.Params.Contains(v) || Rewrite.All(l.Body).Any(i => i.Defines.Contains(v));
         Value Base(Value v) => makers.GetValueOrDefault(v.Name) switch { Offset o => Base(o.Address), Indexed x => Base(x.Address), _ => v };
+    }
+
+    // ---- on the machine
+
+    /// <summary>A stub whose helpers are late with one range in eight, with <paramref name="planted"/> in place of a line of <c>team.puck</c>.</summary>
+    static Func<Native> Stub((string From, string To)? planted = null) {
+        string Read(string file) {
+            var text = File.ReadAllText(file).ReplaceLineEndings("\n");
+            if (Path.GetFileName(file) != "team.puck") return text;
+            text = Once(text, "    let left = Faults.run(", "    if place > 0 and from / l.grain % 8 == 5 { Os.sleep_ms(milliseconds = 1) }\n    let left = Faults.run(");
+            // The process goes on, and the text of the fault stands where no place writes with eight cores.
+            text = Once(text, "Os.fault(text = fault)", "store(ptr, address(begun) + 56, fault)");
+            return planted is var (from, to) ? Once(text, from, to) : text;
+        }
+        static string Once(string text, string from, string to) {
+            Assert.Equal(2, text.Split(from).Length, $"expected `{from}` once in team.puck");
+            return text.Replace(from, to, StringComparison.Ordinal);
+        }
+        var c = new Session().Compile([.. StubLaws.Sources.Select(f => new Source(Path.GetFileName(f), Read(f)))], false);
+        Assert.True(c.Succeeded, string.Join('\n', c.Diagnostics));
+        return Native.Linked([c.Modules["Team"].Pir!, .. c.Modules.Values.Where(m => m.Name is not ("Team" or "Stub") && m.Pir is not null).Select(m => m.Pir!)], ["limit", "begin", "entry_point", "Os.hear_faults"]);
+    }
+
+    // Helpers live as long as the process, so no stub that has some may be unmapped.
+    static readonly List<Native> kept = [];
+
+    public static void Machine() {
+        var stub = Stub();
+        if (Wrong(stub, 1, 400) is { } wrong) throw new LawFailure(wrong);
+        Assert.True(Ended(stub), "a loop on several cores returned before all of its ranges had ended");
+        // Plants: the loop returns when its ranges are claimed, and the first step that leaves wins and not the least.
+        Assert.True(!Ended(Stub(("add(u32, address(inside), 0) != 0 unbounded", "add(u32, address(inside), 0) == 77 unbounded"))), "a loop that does not wait for the ranges of its helpers was not noticed");
+        Assert.True(Wrong(Stub(("while event < was unbounded", "while was == nothing unbounded")), 1, 4000) is not null, "a loop that takes the first step to leave and not the least was not noticed");
+    }
+
+    /// <summary>Whether each of 200 steps has written its number once the loop returns. What the steps use stays, as a late helper may still read it.</summary>
+    static bool Ended(Func<Native> stub) {
+        var steps = Native.Load("""
+            module late
+            fn @steps(%to: ptr, %from: u32, %end: u32, %place: u32) -> (u32) effect sim {
+              %one = const u32 1
+              %last = loop bound 200 ends carry(%i: u32 = %from) -> (u32) {
+                %p = index %to, %i, 4
+                store %one, %p + 0
+                %next = add %i, %one
+                %more = lt %next, %end
+                next %next while %more
+              }
+              return %end
+            }
+            """, ["steps"]);
+        kept.Add(steps);
+        var team = Team(stub, 4);
+        for (var run = 0; run < 20; run++) {
+            var to = Marshal.AllocHGlobal(800);
+            new Span<byte>((void*)to, 800).Clear();
+            Enter.Puck(Entry(team), to, 0, 200, 1, steps.Body("steps"));
+            if (new Span<uint>((void*)to, 200).Contains(0u)) return false;
+        }
+        return true;
+    }
+
+    static nint Entry(Native team) {
+        fixed (byte* signature = Abi.Split.Hash.Bytes) return (nint)team.Puck("entry_point", (nint)signature, 32);
+    }
+
+    /// <summary>Starts a stub's team with as many helpers as <paramref name="cores"/> leave.</summary>
+    static Native Team(Func<Native> stub, int cores) {
+        var team = stub();
+        kept.Add(team);
+        team.Puck("Os.hear_faults");
+        team.Puck("limit", cores);
+        Assert.Equal(cores - 1, (int)team.Puck("begin", 15, 1 << 20), "threads that help");
+        return team;
+    }
+
+    /// <summary>Returns the first difference between the loops as written, interpreted, and their ranges on several cores.</summary>
+    static string? Wrong(Func<Native> stub, int seed, int runs) {
+        var rng = new Random(seed);
+        var written = Compiled(Source);
+        string[] names = ["fill", "sums", "counted", "scratch", "left", "found", "wrong"];
+        foreach (var cores in new[] { 1, 2, 4, 8 }) {
+            var team = Team(stub, cores);
+            foreach (var grain in new[] { 1, 13 }) {
+                var split = Compiler.Split.Run(written, (f, l) => l.Bound == 200 ? (Trusted(f, l), grain) : null);
+                using var code = Native.Load(Inliner.Run(split, names), names, split: Entry(team));
+                for (var run = 0; run < runs / 8; run++) {
+                    var name = names[run % names.Length];
+                    var takes = written.Functions.First(f => f.Name == name).Params;
+                    var memory = Drawn(rng);
+                    var (at, pointers) = (Marshal.AllocHGlobal(1600), 0);
+                    try {
+                        Marshal.Copy(memory, 0, at, memory.Length);
+                        long[] numbers = [.. takes.Select(p => p.Type == PType.Ptr ? 800 * pointers++ : rng.Next(201))];
+                        *(nint*)(team.Cell("begun") + 56) = 0;
+                        var got = code.Call(name, [.. takes.Select((p, k) => p.Type == PType.Ptr ? at + (nint)numbers[k] : numbers[k])]);
+                        var fault = *(nint*)(team.Cell("begun") + 56);
+                        var want = new Interpreter(written, memory);
+                        var said = "";
+                        try {
+                            var results = want.Call(name, [.. numbers.Select(n => new BigInteger[] { n })]);
+                            if (results is [[var one]] && (ulong)one != (ulong)got) said = $"returned {(ulong)got} and not {one}";
+                            if (fault != 0) said = $"reported the fault `{Marshal.PtrToStringUTF8(fault)}`";
+                            var now = new byte[1600];
+                            Marshal.Copy(at, now, 0, now.Length);
+                            if (now.AsSpan().CommonPrefixLength(want.Memory) is < 1600 and var byteAt) said = $"left byte {byteAt} as {now[byteAt]} and not {want.Memory[byteAt]}";
+                        } catch (Refusal r) when (r.Code == "fault") {
+                            if (fault == 0 || Marshal.PtrToStringUTF8(fault) != r.Text) said = $"did not report the fault `{r.Text}`";
+                        }
+                        if (said != "") return $"`{name}` on {cores} cores with {grain} steps in a range, run {run}: {said}";
+                    } finally {
+                        Marshal.FreeHGlobal(at);
+                    }
+                }
+            }
+        }
+        return null;
     }
 }

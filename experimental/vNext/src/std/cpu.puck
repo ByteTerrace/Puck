@@ -36,6 +36,12 @@ export fn lacks() -> ptr {
   return null
 }
 
+/// Returns the cores behind `threads` hardware threads, at least 1: those that one core runs come from CPUID leaf 11.
+export fn cores(threads: u32) -> u32 in 1.. {
+  let in_core = if cpuid(leaf = 0, subleaf = 0).x >= 11 then max(cpuid(leaf = 11, subleaf = 0).y & 0xFFFF, 1) else 1
+  return max(threads / in_core, 1)
+}
+
 // CPUID leaf 1 ECX, leaf 7 EBX, and leaf 0x80000001 ECX (Intel SDM, Volume 2).
 fn missing(one: u32, seven: u32, extended: u32) -> ptr {
   if one & (1 << 1) == 0 { return "PCLMULQDQ" }

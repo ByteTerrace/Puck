@@ -1,4 +1,4 @@
-/// Implements the 30-entry host function table handed to the node (`spec/abi.md` §5), plus shared state for mapped
+/// Implements the 31-entry host function table handed to the node (`spec/abi.md` §5), plus shared state for mapped
 /// code, worker threads, and deferred plan reclamation. Unimplemented entries return their contract's failure value.
 /// This module is `raw` because calls exchange addresses across the launcher-node boundary.
 raw module Host
@@ -11,13 +11,14 @@ import Bytes
 import Http
 import Gates
 import Saves
+import Team
 import Terminal
 import Texts
 
 // SHA-256(tag("puck.host.v1") || table text), spec/abi.md §5.
 const interface: [u8; 32] = [
-  119, 180, 10, 174, 43, 19, 163, 114, 164, 91, 191, 145, 146, 105, 51, 202, 249, 95, 49, 185, 188, 73, 23, 73, 18, 241,
-  95, 140, 175, 143, 237, 116
+  113, 12, 129, 224, 179, 1, 178, 114, 166, 71, 160, 56, 119, 226, 44, 1, 143, 122, 127, 147, 149, 79, 235, 73, 233,
+  198, 120, 55, 211, 100, 126, 152
 ]
 
 struct State {
@@ -66,8 +67,8 @@ export fn table(directory: ptr) -> ptr {
   store(u32, t + 40, 1)
   store(u32, t + 44, 4096)
   store(u32, t + 48, 1)
-  store(u32, t + 52, 30)
-  let entries = claim(&[ptr], t + 56, 30)
+  store(u32, t + 52, 31)
+  let entries = claim(&[ptr], t + 56, 31)
   entries[0] = address(log)
   entries[1] = address(now_ns)
   entries[2] = address(sym)
@@ -98,6 +99,7 @@ export fn table(directory: ptr) -> ptr {
   entries[27] = address(save)
   entries[28] = address(saved)
   entries[29] = address(edit)
+  entries[30] = address(team)
   if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
   let s = &State(address(state))
   s.root = directory
@@ -501,4 +503,10 @@ fn edit(view: ptr, length: ptr) -> u32 {
     absent { return 1 }
     wrong, refused, cut { return 4 }
   }
+}
+
+// team: starts up to helpers threads that run the steps of a loop with the tick thread. Returns how many help, 0 after seal.
+fn team(helpers: u32, stack: u64) -> u32 {
+  if State(address(state)).sealed { return 0 }
+  return Team.begin(helpers = helpers, stack = stack)
 }

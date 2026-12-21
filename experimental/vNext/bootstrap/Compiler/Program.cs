@@ -7,11 +7,13 @@ namespace Puck.Compiler;
 /// <summary>Command-line entry point for <c>puckc</c>.</summary>
 public static class Program {
     const string Usage = """
-        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--dice d] [--frames]
+        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--cores k] [--dice d] [--frames]
                                                   Play the worlds of these paths together and watch edits. --headless
                                                   plays without a window until Ctrl+C. --ticks n advances the fastest
                                                   world by n more ticks as fast as they compute, without a window or
                                                   edits (n > 0). Both save and print the state at the end.
+                                                  --cores k lets a tick use at most k cores (1 to 64). They change its
+                                                  time and never its result.
                                                   Resume from <dir>/run/<world>[+<world>...].
                                                   --fresh replaces that save. Use --fresh --dice d to repeat a seed
                                                   (1 to 32 hex digits). --frames includes healthy 300-frame reports.
@@ -87,6 +89,7 @@ public static class Program {
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         ulong ticks = 0;
+        uint cores = 0;
         string? only = null;
         var runs = Times.Runs;
         var (fresh, frames, headless, dice, listing, upper, weave) = (false, false, false, (string?)null, false, false, false);
@@ -101,6 +104,12 @@ public static class Program {
                         return 2;
                     }
                     dice = args[i].ToLowerInvariant();
+                    break;
+                case "--cores" when args[0] == "run":
+                    if (++i >= args.Length || !uint.TryParse(args[i], out cores) || cores is 0 or > 64) {
+                        Console.Error.WriteLine("puckc: --cores requires a number from 1 to 64");
+                        return 2;
+                    }
                     break;
                 case "--ticks" when args[0] == "run":
                     if (++i >= args.Length || !ulong.TryParse(args[i], out ticks) || ticks == 0) {
@@ -168,7 +177,7 @@ public static class Program {
         var shelf = Shelf.Of(output);
         try {
             if (args[0] == "plant") return Plant(paths, only, weave);
-            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, headless || ticks != 0, frames, shelf);
+            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, cores, headless || ticks != 0, frames, shelf);
             if (args[0] == "ask" && listing) {
                 return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
             }

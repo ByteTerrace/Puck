@@ -194,6 +194,10 @@ const start_patience: u64 = 15000000000
 const start_pause: u64 = 250000000
 // How often a node that follows edits looks for one, 5 ms: an edit waits for half of that on average.
 const follow_every: u64 = 5000000
+// Stack bytes that a world's code may need. `run` is on the launcher's first thread, which has 1 MiB on Windows, and the
+// frames of the launcher and the node below a tick take well under a quarter of that. A tick's helpers get as much.
+const world_stack: u64 = 786432
+const helper_stack: u64 = 1048576
 // Interval between periodic saves (ns): the most play that a crash can cost.
 const save_every: u64 = 60000000000
 const saved_first: u64 = 64          // Arena offset in the saves pool, after the 53-byte save header (aligned to 64 B).
@@ -512,6 +516,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
       or not Views.equal(a = first[0].plan.family, b = Identities.family(of = &w.identity)) {
     return .family
   }
+  if first[0].plan.deepest > world_stack { return .deep }
   code = gathered(host = host, k = &first[0])
   if code != .none { return code }
   let more = first[0].beside
@@ -2346,6 +2351,8 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
     )
     SavePool(address(save_pool)).at = null
   }
+  // As many as the launcher sees fit. Without any, a tick runs its loops alone.
+  let _ = host.team(helpers = 15, stack = helper_stack)
   host.seal()
   let record = &Boots.Boot(boot)
   for i in 0..min(record.worlds, worlds_most) {

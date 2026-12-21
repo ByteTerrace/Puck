@@ -22,6 +22,8 @@ wait up to ten seconds for the node to return.
 
 On Linux and Windows it also hears a loop that has more to do than its bound allows, in its own code and in the node's: it writes
 `fault: a loop has more to do than its bound allows: ...` to standard error, and the process ends (SIGILL on Linux; illegal instruction on Windows).
+Code that runs in a call of [Faults](faults.puck) does not end the process: the call returns `none` and the caller decides.
+[Team](team.puck) runs the ranges of a loop so ([ABI §8](../../spec/abi.md#8-a-loop-on-several-cores)).
 
 A kill (SIGKILL, `TerminateProcess`) starts no checkpoint. If it interrupts a quit, the newest whole copy of the
 install record decides which checkpoint the next launch sees.

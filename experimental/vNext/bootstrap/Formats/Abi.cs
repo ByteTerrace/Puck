@@ -109,6 +109,13 @@ public static class Abi {
     /// <summary>Gets the general registers a Puck function preserves.</summary>
     public static IReadOnlyList<string> Preserved { get; } = ["rbx", "rbp", "r12", "r13", "r14", "r15"];
 
+    /// <summary>
+    /// The stub's function behind a <see cref="ImportKind.Split"/> slot: context, first step, step after the last, steps in a range, and the function that runs a range.
+    /// It returns the first step that left the loop, or the step after the last.
+    /// </summary>
+    /// <remarks>The function of a range takes its context and steps in the same registers, and its place in that of the steps in a range.</remarks>
+    public static Signature Split { get; } = Signature.Parse("fn(ptr,u32,u32,u32,ptr)->u32");
+
     /// <summary>Returns argument and result locations: a register, or <c>[rsp+N]</c> on callee entry with the return address at <c>[rsp]</c>.</summary>
     /// <remarks>Puck results past the registers use caller-allocated slots above the stack arguments. Foreign conventions return at most one value.</remarks>
     public static (string[] Args, string[] Results) Locate(Convention c, IReadOnlyList<Kind> args, IReadOnlyList<Kind> results) {
@@ -192,6 +199,7 @@ public static class HostTable {
         ("save", "fn(ptr,ptr,ptr,u64,ptr,ptr)->u32", "checkpoint from snapshot length wanted out"),
         ("saved", "fn(ptr,ptr,ptr)->u32", "digest view length"),
         ("edit", "fn(ptr,ptr)->u32", "view length"),
+        ("team", "fn(u32,u64)->u32", "helpers stack"),
     ];
 
     public static string Text => string.Concat(Entries.Select((e, i) => $"{i} {e.Name} {e.Signature}\n"));

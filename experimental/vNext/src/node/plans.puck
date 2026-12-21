@@ -467,7 +467,7 @@ fn sealable(p: &Plan) -> bool {
       var ready = true
       for s in 0..codes[i].slot_count bound 4294967295 {
         let target = word(p = &p, list = codes[i].slots, i = wrap(s * 2))
-        if target >= 0xfffffffe { continue }  // Data cell or platform thunk sentinel.
+        if target >= 0xfffffffd { continue }  // The sentinels of a data cell, a platform thunk and split.
         let other = &codes[target] else { return false }
         if other.sealed == 0 { ready = false }
       }

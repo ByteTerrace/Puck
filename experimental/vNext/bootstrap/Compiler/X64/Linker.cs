@@ -24,6 +24,8 @@ public sealed record PlacedFunction(string Name, int Offset, int Size, byte[]? U
 public sealed record MachineCode(byte[] Text, byte[] Tables, IReadOnlyList<PlacedFunction> Functions, IReadOnlyList<Fixup> Fixups,
     IReadOnlyDictionary<string, int> TableOffsets, IReadOnlyList<External> Imports, IReadOnlyList<string> Cells, IReadOnlyList<Signature>? Platforms = null) {
     public PlacedFunction Function(string name) => Functions.First(f => f.Name == name);
+    /// <summary>Whether a loop here runs on several cores, through the slot after the platform slots.</summary>
+    public bool Splits => Fixups.Any(f => Selector.SplitBody(f.Target) is not null);
 }
 
 public static class Linker {
@@ -32,6 +34,9 @@ public static class Linker {
     /// The 8 MiB allowance reflects a common Linux stack limit (<c>ulimit -s</c>). Windows commonly reserves 1 MiB.
     /// </summary>
     public const ulong ForeignStack = 8 * 1024 * 1024;
+
+    /// <summary>Stack allowance for the stub's <c>split</c> under the ranges of a loop that it runs for its caller.</summary>
+    public const ulong SplitStack = 4096;
 
     /// <summary>Modules as <see cref="Merge"/> links them, without and with their shader stages. A <see cref="Module"/> never changes.</summary>
     static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Module, Module>[] Owned = [[], []];
@@ -196,10 +201,12 @@ public static class Linker {
             }
             var code = made[name];
             var (frame, deepest, outside) = ((ulong)code.FrameBytes, 0UL, new Dictionary<External, ulong>());
-            foreach (var (own, theirs) in code.Callees.Where(made.ContainsKey).Select(StackOf)) {
-                deepest = Math.Max(deepest, own);
+            var split = code.Fixups.Select(x => Selector.SplitBody(x.Target)).OfType<string>().Select(b => (b, SplitStack));
+            foreach (var (callee, above) in code.Callees.Where(made.ContainsKey).Select(c => (c, 0UL)).Concat(split)) {
+                var (own, theirs) = StackOf(callee);
+                deepest = Math.Max(deepest, above + own);
                 foreach (var (e, before) in theirs) {
-                    outside[e] = Math.Max(outside.GetValueOrDefault(e), frame + before);
+                    outside[e] = Math.Max(outside.GetValueOrDefault(e), frame + above + before);
                 }
             }
             if (functions.TryGetValue(name, out var f)) {
@@ -241,7 +248,7 @@ public static class Linker {
 
     /// <summary>
     /// Builds a module PKM image (spec/image.md §2) containing machine code, constant tables, <c>UNWIND_INFO</c>,
-    /// <c>RUNTIME_FUNCTION</c> entries, and binding slots (imports, platform thunks, then data cells).
+    /// <c>RUNTIME_FUNCTION</c> entries, and binding slots (imports, platform thunks, <c>split</c>, then data cells).
     /// </summary>
     public static Pkm Image(MachineCode code, Digest interfaceHash, IEnumerable<(string Name, Signature Signature)> exports, Func<External, (Digest Interface, uint Ordinal)> resolve) {
         var constants = new ByteWriter().Bytes(code.Tables).AlignTo(4);
@@ -260,16 +267,18 @@ public static class Linker {
             var (target, ordinal) = resolve(e);
             return PkmImport.Function(target, SignatureOf(e.Params, e.Results).Hash, ordinal);
         }).Concat((code.Platforms ?? []).Select(c => PkmImport.Platform(c.Hash, (uint)code.Function(Thunks.Outbound(c.On(Convention.SysV)).Name).Offset, (uint)code.Function(Thunks.Outbound(c.On(Convention.Win64)).Name).Offset)))
-          .Concat(code.Cells.Select(_ => PkmImport.Cell())).ToArray();
+          .Concat(code.Splits ? [PkmImport.Split()] : []).Concat(code.Cells.Select(_ => PkmImport.Cell())).ToArray();
         var platformSlots = (code.Platforms ?? []).Select(c => c.Text).ToList();
+        var split = code.Imports.Count + platformSlots.Count;
         var bindingRva = constRva + (uint)((constants.Length + Pkm.Page - 1) / Pkm.Page * Pkm.Page);
         var text = (byte[])code.Text.Clone();
         foreach (var x in code.Fixups) {
             var target = x.Target.Kind switch {
                 SymbolKind.Table => constRva + (uint)code.TableOffsets[x.Target.Name],
                 SymbolKind.Import when platformSlots.IndexOf(x.Target.Name) is >= 0 and var p => bindingRva + 8 * (uint)(code.Imports.Count + p),
+                SymbolKind.Import when Selector.SplitBody(x.Target) is not null => bindingRva + 8 * (uint)split,
                 SymbolKind.Import => bindingRva + 8 * (uint)code.Imports.ToList().FindIndex(e => e.Name == x.Target.Name),
-                SymbolKind.Cell => bindingRva + 8 * (uint)(code.Imports.Count + platformSlots.Count + code.Cells.ToList().IndexOf(x.Target.Name)),
+                SymbolKind.Cell => bindingRva + 8 * (uint)(split + (code.Splits ? 1 : 0) + code.Cells.ToList().IndexOf(x.Target.Name)),
                 SymbolKind.Function => throw new UnreachableException("a call is placed when the module links"),
             };
             BinaryPrimitives.WriteInt32LittleEndian(text.AsSpan(x.At), (int)((long)target + x.Past - x.Next));

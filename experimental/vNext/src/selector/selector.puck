@@ -14,7 +14,7 @@
 ///     selector setup <dir> <server> <channel> <digest>
 ///
 /// Copies this selector into <dir>, then performs an initial install there.
-raw module Selector takes Bytes, Cas, Cpu, Gates, Http, Identities, Os, Records, Terminal
+raw module Selector takes Bytes, Cas, Cpu, Faults, Gates, Http, Identities, Os, Records, Terminal
 import Os
 import Bytes
 import Cas

@@ -30,6 +30,7 @@ public static class Runner {
         new("abi/calls", AbiLaws.Calls),
         new("abi/results", AbiResults.Results, seed => AbiResults.Run(seed, 30, 10)),
         new("cores/ranges", CoresLaws.Ranges, seed => CoresLaws.Run(seed, 60)),
+        new("cores/machine", CoresLaws.Machine),
         new("x86/unbounded", UnboundedLaws.Kept),
         new("x86/faults", X64Faults.Faults),
         new("x86/pure", PureLaws.Emission, Within: 180),  // emits and estimates every std function twice across all dispatch slots: 15 s alone, exceeds 60 s in parallel

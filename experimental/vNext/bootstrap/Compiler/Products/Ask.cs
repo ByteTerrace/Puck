@@ -9,7 +9,7 @@ public static class Programs {
         "src/node src/std src/os src/gpu",
         "src/stub/*.puck src/stub/win src/stub/test-root src/std",
         "src/stub/*.puck src/stub/linux src/stub/test-root src/std",
-        "src/selector src/std src/stub/gates.puck src/stub/cas.puck src/stub/http.puck src/stub/records.puck src/stub/terminal.puck src/stub/win",
+        "src/selector src/std src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/http.puck src/stub/records.puck src/stub/terminal.puck src/stub/win",
     ];
 
     /// <summary>Finds the vNext root or null, searching upward from <paramref name="start"/> (default cwd).</summary>

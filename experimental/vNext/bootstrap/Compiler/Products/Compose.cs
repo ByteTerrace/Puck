@@ -168,7 +168,7 @@ public static class Composer {
             if (entered.TryGetValue(m, out var known)) {
                 return known;
             }
-            var slots = m.Code!.Imports.Select(i => i.Kind == ImportKind.DataCell ? CodeSlot.DataCell : i.Kind == ImportKind.Platform ? CodeSlot.PlatformThunk
+            var slots = m.Code!.Imports.Select(i => i.Kind == ImportKind.DataCell ? CodeSlot.DataCell : i.Kind == ImportKind.Platform ? CodeSlot.PlatformThunk : i.Kind == ImportKind.Split ? CodeSlot.Splits
                 : new CodeSlot(Entry(Target(m, i.Interface)), i.Ordinal)).ToArray();
             var entry = new CodeEntry(m.Image, slots);
             var at = code.IndexOf(entry);
