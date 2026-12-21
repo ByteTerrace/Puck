@@ -314,7 +314,8 @@ public sealed partial class Checker {
         var mine = new List<Variable>();
         var told = false;
         var previous = 0;
-        foreach (var s in block.Nodes) {
+        foreach (var original in block.Nodes) {
+            var s = Reduced(original);
             var first = list.Count;
             if (showing) {
                 if (source.Position(s.Span.Start).Line == previous) {
@@ -827,9 +828,27 @@ public sealed partial class Checker {
                 Become(length, given);
             }
         } else {
-            flow.Forget(p.Root);
+            for (var leaf = p.Leaf; leaf < p.Leaf + p.Count; leaf++) {
+                flow.Forget(p with { Leaf = leaf, Count = 1 });
+            }
+            Filled(p, Unled(value));
         }
         return new Store(p, value);
+
+        // A struct written whole tells the range of each member, and no more: what a member is made from may be overwritten by the same assignment.
+        void Filled(Place to, Expr made) {
+            if (to.Type is not Ty.Record r || made is not Build { Parts: var parts } || parts.Count != r.Members.Count) {
+                return;
+            }
+            for (var i = 0; i < parts.Count; i++) {
+                var member = Member(to, r, i);
+                if (member.Type.Pir is { IsFloat: false }) {
+                    flow.Become(member, parts[i].Range);
+                } else {
+                    Filled(member, Unled(parts[i]));
+                }
+            }
+        }
     }
 
     // The state name being assigned or borrowed for writing.
@@ -921,7 +940,7 @@ public sealed partial class Checker {
             return null;
         }
         value = Coerce(value, p.Type, right.Span);
-        Paced(p.Root, said);
+        Paced(p, left.Text, said);
         if (where == Where.Migrate && p.Root.Kind == VariableKind.State) {
             if (flow.Assigned(p.Root) || loops > 0 || p.Type != p.Root.Type) {
                 Error("A002", s.Nodes[0].Span, new(flow.Assigned(p.Root) ? $"`migrate` assigns state field `{p.Root.Name}` more than once"
@@ -1049,7 +1068,7 @@ public sealed partial class Checker {
             var part = s.TextOf(m);
             if (place.Type is Ty.Record r && r.Find(part) is >= 0 and var i) {
                 Noted(m.Span, r, part, Uses.Reads);
-                place = new Place(v, place.Leaf + r.Members.Take(i).Sum(x => x.Type.Leaves.Count()), r.Members[i].Type.Leaves.Count(), -1, r.Members[i].Type);
+                place = Member(place, r, i);
             } else if (place.Type.Pir is { IsVector: true } vec && part.Length == 1 && "xyzw".IndexOf(part[0]) is >= 0 and var lane && lane < vec.Lanes) {
                 place = new Place(v, place.Leaf, 1, lane, ((Ty.Plain)place.Type).Lane);
             } else {
@@ -1329,8 +1348,10 @@ public sealed partial class Checker {
                 while (root.Kind == SyntaxKind.Select && root.Nodes.Count > 0) {
                     root = root.Nodes[0];
                 }
-                if (Find(root.Text) is { } v) {
-                    flow.Forget(v, step: Steps(n) is not null);
+                if (Spot(n.Nodes[0]) is { Count: 1 } p) {
+                    flow.Forget(p, step: Steps(n) is not null);
+                } else if (Find(root.Text) is { } v) {
+                    flow.Forget(v);
                 }
                 if (Find(root.Text) is not { Type: Ty.Plain }) {
                     flow.Wrote();
@@ -1346,12 +1367,12 @@ public sealed partial class Checker {
         }
     }
 
-    Seq<Statement> Loop(Syntax body, Ty result, IEnumerable<(Variable Of, Range Start)> all, BigInteger turns) {
+    Seq<Statement> Loop(Syntax body, Ty result, IEnumerable<(Place Of, Range Start)> all, BigInteger turns) {
         var (before, outer) = (flow, (turn, following, around));
         around = (body.Span.Start, all, turns);
         flow = before.Clone();
         turn = flow.Gains = Flow.None;
-        HashSet<Variable>? changed = following is null ? null : [];
+        HashSet<(Variable Root, int? Leaf)>? changed = following is null ? null : [];
         flow.Changed = changed;
         following = following is null ? null : [.. following, .. all.Select(a => a.Of)];
         loops++;
@@ -1359,7 +1380,7 @@ public sealed partial class Checker {
         loops--;
         if (changed is not null) {
             before.Changed?.UnionWith(changed);
-            gains[(chosen, body.Span.Start)] = (flow.Dead ? turn : Flow.Either(turn, flow.Gains)).Where(g => !changed.Contains(g.Key)).ToDictionary(g => g.Key.Name, g => g.Value, StringComparer.Ordinal);
+            gains[(chosen, body.Span.Start)] = (flow.Dead ? turn : Flow.Either(turn, flow.Gains)).Where(g => !Flow.Holds(changed, g.Key)).ToDictionary(g => KeyOf(g.Key), g => g.Value, StringComparer.Ordinal);
         }
         (turn, following, around) = outer;
         before.InDoubt.UnionWith(flow.InDoubt);
@@ -1511,8 +1532,8 @@ public sealed partial class Checker {
         var gained = Gains(body, result, all);
         Reach(flow, all, gained, BigInteger.Max(0, turns - 1));
         // A whole number that gains at most one in a turn keeps its distance to the counter.
-        var paced = all.Where(a => a.Of.Type.Pir is { IsInt: true, IsVector: false } && gained.TryGetValue(a.Of.Name, out var gain) && gain.High <= 1 && !a.Start.IsEmpty).ToList();
-        paced.ForEach(a => flow.Learn(new Term(a.Of, 0), first.Range.Low - a.Start.High, new Term(counter, 0)));
+        var paced = all.Where(a => a.Of.Type.Pir is { IsInt: true, IsVector: false } && gained.TryGetValue(KeyOf(a.Of), out var gain) && gain.High <= 1 && !a.Start.IsEmpty).ToList();
+        paced.ForEach(a => flow.Learn(new Term(a.Of.Root, a.Of.Leaf), first.Range.Low - a.Start.High, new Term(counter, 0)));
         var statements = Loop(body, result, all, turns);
         if (showing && current.Lets.Count < ExampleReport.MostLets) {
             statements = new Seq<Statement>(statements.Prepend(Report(ExampleReport.Lets + ExampleReport.Let * current.Lets.Count, new Read(Whole(counter)))));
@@ -1521,7 +1542,7 @@ public sealed partial class Checker {
         flow = before;
         Reached(body, all, turns);
         if (first.Range.High <= end.Range.Low + extra) {
-            paced.ForEach(a => flow.Learn(new Term(a.Of, 0), first.Range.Low - extra - a.Start.High, new Term(stop, 0)));
+            paced.ForEach(a => flow.Learn(new Term(a.Of.Root, a.Of.Leaf), first.Range.Low - extra - a.Start.High, new Term(stop, 0)));
         }
         Retire(counter);
         turning.Remove(counter);

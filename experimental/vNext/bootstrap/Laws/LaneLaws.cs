@@ -10,7 +10,7 @@ namespace Puck.Laws;
 /// </summary>
 /// <remarks>
 /// Generates bodies over <c>TxN</c> with <c>sum</c>, <c>all</c>, and <c>any</c> for <c>fraction</c>, <c>signed</c>, or listed types
-/// and random <c>N</c> bounds. For one lane, removes <c>sum</c>, <c>all</c>, and <c>any</c>, which require vectors there.
+/// and random <c>N</c> bounds. For one lane, the reference writes the reduced expression in parentheses.
 /// Compares refused versions, same-module PIR, and cross-module caller image digests.
 /// <see cref="Single"/> compares <c>T</c> against <c>TxN</c> with <c>N = 1</c> (including a user-defined <c>sum</c> in one-third of modules).
 /// </remarks>
@@ -172,7 +172,7 @@ static partial class LaneLaws {
             string Module(bool lanes) {
                 string Text(string text) {
                     if (lanes) return text;
-                    // `sum`, `all` and `any` ask for a vector, unless the module has a function of the name.
+                    // Keep calls to the module's own function named `sum`.
                     text = Regex.Replace(Vectors().Replace(Units().Replace(text, "unit(T)"), m => m.Groups[1].Value), @"\bN\b", "1");
                     return Regex.Replace(text, own ? @"\b(all|any)\(" : @"\b(sum|all|any)\(", "(");
                 }
