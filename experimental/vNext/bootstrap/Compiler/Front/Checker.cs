@@ -1506,9 +1506,9 @@ public sealed partial class Checker {
             return StandingBeside(name, Type(beside), s.Token(TokenKind.Name, 1) is { } more ? s.TextOf(more) : "", s.Span);
         }
         if (s.Token(TokenKind.Dot) is not null) {
-            if (PopulationIn(module.Syntax, name) is not null && s.Token(TokenKind.Name, 1) is { } id && s.TextOf(id) == MemberName) {
+            if (PopulationIn(module.Syntax, name) is { } field && s.Token(TokenKind.Name, 1) is { } id && s.TextOf(id) == MemberName) {
                 Noted(n.Span, "", "state", name, Uses.Types);
-                return Ty.Population.Id(name);
+                return MostOf(field.Nodes[0], Quiet()) is { } count ? Ty.Population.Id(name, count) : Ty.Unknown;
             }
             if (Imported(name, n.Span, Stand(s.Span, "ptr")) is not { } face || s.Token(TokenKind.Name, 1) is not { } member) {
                 return Ty.Unknown;

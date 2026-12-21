@@ -1,5 +1,5 @@
 /// Opens layout descriptors (`spec/layout.md` §4), writes default images, and validates external or restored bytes
-/// (§8). Pools and handles are rejected (`Refusals.Why.pools`).
+/// (§8).
 module Layouts
 import Reader
 import Refusals
@@ -21,11 +21,11 @@ export struct Layout {
 export struct Type {
   kind: Kind bytes: u32 align: u32
   bounds: u32          // Descriptor offset of inclusive (low, high) byte ends, or 0 if unbounded.
-  names: u32           // Descriptor offset of enum variant lists when discriminants are non-contiguous, or 0.
+  names: u32           // Descriptor offset of enum variant lists when discriminants are non-contiguous, or 0. For a handle, of its pool's path.
   held: u32            // Descriptor offset of enum variant lists when any variant carries a payload, or 0.
-  room: u32            // Payload byte offset after the 1-byte discriminant.
+  room: u32            // Payload byte offset after the 1-byte discriminant, or of a pool's first slot.
   depth: u32           // Nesting depth of arrays, structs, and payload enums.
-  count: u32           // Lane count (vector), element count (array), field count (struct), or total enum variants.
+  count: u32           // Lane count (vector), element count (array), slot count (pool or handle), field count (struct), or total enum variants.
   of: u32              // Element/underlying type index, or descriptor offset of struct field definitions.
 }
 /// Layout descriptor type tag. Unsigned integers use an "n" prefix, signed integers an "s" prefix, then bit width.
@@ -46,6 +46,9 @@ export fn room(length: u64 in 0..=4294967295) -> u64 {
   return Wholes.align_down(x = size(Layout) + length / 4 * size(Type) + 7, to = 8)
 }
 
+const most_slots: u32 = 1048576
+// Bytes of a pool before its slots: a bit for each slot, in whole words, then a generation for each.
+fn heads(slots: u32 in 0..=most_slots) -> u32 { return slots / 64 * 8 + (if slots % 64 != 0 then 8 else 0) + slots * 4 }
 fn width(kind: u32) -> u32 { return if kind < 26 then widths[kind] else 0 }
 fn rounded(n: u64, align: u32) -> u64 { return wrap((n + align - 1) / max(align, 1) * align) }
 
@@ -178,7 +181,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     if one.count == 0 or total > 0x7fffffff { return .type_size }
     one.bytes = total
     one.align = of.align
-    return if one.depth > deepest then .pools else .none
+    return if one.depth > deepest then .nested else .none
   }
   if one.kind == .named {
     // Underlying integer type, followed by active and retired variant lists.
@@ -228,9 +231,32 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
       one.align = max(align, if end > 4 then 8 else if end > 2 then 4 else 2)
       one.bytes = wrap(u32(rounded(n = end, align = one.align)))
     }
-    return if one.depth > deepest then .pools else .none
+    return if one.depth > deepest then .nested else .none
   }
-  if one.kind == .pool or one.kind == .handle { return .pools }
+  if one.kind == .handle {
+    one.names = wrap(u32(length(v.text) - length(r.rest)))
+    Reader.skip_string(r = &r)
+    one.count = Reader.word(r = &r)
+    one.bytes = 8
+    one.align = 4
+    return .none
+  }
+  if one.kind == .pool {
+    one.of = Reader.word(r = &r)
+    one.count = Reader.word(r = &r)
+    Reader.skip(r = &r, count = Reader.word(r = &r))
+    if one.of >= i { return .type_index }
+    let of = &types[one.of]
+    if one.count == 0 or one.count > most_slots { return .type_size }
+    let first = rounded(n = heads(slots = one.count), align = of.align)
+    one.align = max(of.align, 8)
+    let end = rounded(n = wrap(first + one.count * rounded(n = of.bytes, align = of.align)), align = one.align)
+    if end > 0x7fffffff { return .type_size }
+    one.room = wrap(u32(first))
+    one.bytes = wrap(u32(end))
+    one.depth = wrap(of.depth + 1)
+    return if one.depth > deepest then .nested else .none
+  }
   if kind == 13 or kind == 14 { return .type_kind }
   if one.kind != .record { return .type_index }
   one.count = Reader.entries(r = &r)
@@ -252,17 +278,18 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
   one.bytes = wrap(u32(rounded(n = end, align = align)))
   one.align = align
   one.depth = wrap(one.depth + 1)
-  return if one.depth > deepest then .pools else .none
+  return if one.depth > deepest then .nested else .none
 }
 
 // Stack frame for iterative traversal of nested arrays, structs, and payload enums.
 struct Level { fields: Reader.Cursor key: [u8] type: u32 at: u32 left: u32 inner: u32 }
-// Walk over the leaves of a block. A payload enum yields its discriminant first and then its payload.
+// Walk over the leaves of a block. A payload enum yields its discriminant first and then its payload, a pool what stands
+// before its slots and then those that are taken.
 struct Walk {
   types: [Type] text: [u8] block: [u8]
   levels: [Level; 17]
   depth: u32 in 0..=16
-  type: u32 at: u32    // Current leaf or payload-enum discriminant.
+  type: u32 at: u32    // Current leaf, payload-enum discriminant or pool.
 }
 
 fn enter(w: &Walk, type: u32, at: u32) {
@@ -274,6 +301,10 @@ fn enter(w: &Walk, type: u32, at: u32) {
   if one.kind == .record {
     let fields = w.text[one.of..] else { return }
     Reader.open(r = &level.fields, from = fields)
+  }
+  if one.kind == .pool {
+    level.inner = at
+    level.at = wrap(at + one.room)
   }
   if one.kind == .named {
     level.inner = holding(w = &w, lists = one.held, at = at)
@@ -323,17 +354,60 @@ fn advance(w: &Walk) -> bool {
       at = wrap(at + whole.room)
     }
     let one = types[type] else { return false }
-    if whole.kind == .array { level.at = wrap(at + u32(rounded(n = one.bytes, align = one.align))) }
+    if whole.kind == .array or whole.kind == .pool {
+      level.at = wrap(at + u32(rounded(n = one.bytes, align = one.align)))
+    }
+    if whole.kind == .pool {
+      let bits = w.block[level.inner..] else { return false }
+      if not taken(bits = bits, slot = wrap(whole.count - level.left - 1)) { continue }
+    }
+    let own = one.held != 0 or one.kind == .pool  // Is given out itself, before what it holds.
     if one.kind != .record and one.kind != .array {
       w.type = type
       w.at = at
-      if one.held == 0 { return true }
+      if not own { return true }
     }
     w.depth = depth + 1 else { return false }
     enter(w = &w, type = type, at = at)
-    if one.held != 0 { return true }
+    if own { return true }
   }
   return false
+}
+
+fn taken(bits: [u8], slot: u32) -> bool {
+  let part = bits[slot / 8] else { return false }
+  return (part >> (slot & 7)) & 1 != 0
+}
+
+// Returns true if no slot past the last is taken, and each that is has a generation.
+fn peopled(pool: [u8], slots: u32) -> bool {
+  let all = u32(min(rounded(n = slots, align = 64), most_slots))
+  for slot in 0..all {
+    if not taken(bits = pool, slot = slot) { continue }
+    let at = all / 8 + slot * 4
+    let age = pool[at..at + 4] else { return false }
+    if slot >= slots or load(u32, age) == 0 { return false }
+  }
+  return true
+}
+
+/// Clears each name in `block`, a value of the last of `types`, of a member of the pool at `path` that stood at place
+/// `limit` or behind it. `text` is the descriptor of the types.
+export fn forget(types: [Type], text: [u8], block: &[u8], path: [u8], limit: u32) {
+  let w = stack(Walk)
+  w.types = types
+  w.text = text
+  w.block = block
+  enter(w = &w, type = wrap(u32(length(types)) - 1), at = 0)
+  while advance(w = &w) bound 4294967295 {
+    let one = types[w.type] else { return }
+    if one.kind != .handle { continue }
+    let rest = text[one.names..] else { return }
+    let r = stack(Reader.Cursor)
+    Reader.open(r = &r, from = rest)
+    let name = &block[w.at..w.at + 8] else { return }
+    if load(u32, name) >= limit and Views.equal(a = Reader.string(r = &r), b = path) { Views.clear(of = name) }
+  }
 }
 
 /// Applies the layout's non-zero default runs over a zeroed `block`. Returns `false` if the result does not hold a
@@ -365,9 +439,20 @@ export fn holds(v: &Layout, block: [u8]) -> bool {
   while advance(w = &w) bound 4294967295 {
     let one = &types[w.type] else { return false }
     let between = block[covered..w.at] else { return false }
-    covered = w.at + (if one.held != 0 then 1 else one.bytes)
+    let pool = one.kind == .pool
+    covered = w.at
+        + (if one.held != 0 then 1 else if pool then heads(slots = min(one.count, most_slots)) else one.bytes)
     let value = block[w.at..covered] else { return false }
     if not Views.blank(of = between) { return false }
+    if pool {
+      if not peopled(pool = value, slots = one.count) { return false }
+      continue
+    }
+    if one.kind == .handle {
+      let place = value[0..4] else { return false }
+      if load(u32, place) >= one.count { return false }
+      continue
+    }
     let vector = one.kind == .vector
     let part = &types[if vector then one.of else w.type] else { return false }
     for lane in 0..(if vector then one.count else 1) bound 4 {

@@ -1,8 +1,8 @@
 /// Which places of a population are taken. The language calls these functions where a field of `state` says how many
 /// members it holds at most; an author has no need of them.
 ///
-/// A place has a bit that is 1 while it is taken, and a generation that counts how often it was given. A member's name is
-/// its place with the generation that it was given at, so the name of one that is gone never means who came after.
+/// A place has a bit that is 1 while it is taken, and a generation that counts how often it was given. A member's name
+/// is its place with the generation that it was given at, so the name of one that is gone never means who came after.
 module Populations
 import Views
 
@@ -11,12 +11,12 @@ const spent: u32 = 0xFFFFFFFF
 
 /// Takes the lowest free place and returns it, or `none` if there is none. `occupancy` has a bit for each place of
 /// `generation`, and may have more.
-export fn take(occupancy: &[u64], generation: &[u32]) -> u32? {
+export fn take(occupancy: &[u64], generation: &[u32]) -> u64 in 0..length(generation)? {
   for word in 0..length(occupancy) bound 67108864 {
     var free = ~occupancy[word]
     while free != 0 bound 64 {
       let bit = tzcnt(free)
-      let place = u32(wrap(word * 64 + bit))
+      let place = wrap(word * 64 + bit)
       let before = generation[place] else { return none }      // Bits past the last place are never set.
       if before != spent {
         generation[place] = before + 1
@@ -57,8 +57,8 @@ export fn clear(occupancy: &[u64], bytes: &[u8], size: u64 in 1..=1 << 30) {
   }
 }
 
-/// Writes down the name of each member, its place and then its generation, for a loop that adds others while it goes. `to`
-/// has room for two numbers a member.
+/// Writes down the name of each member, its place and then its generation, for a loop that adds others while it goes.
+/// `to` has room for two numbers a member.
 export fn names(to: &[u32], occupancy: [u64], generation: [u32]) {
   var at: u64 = 0
   for word in 0..length(occupancy) bound 67108864 {

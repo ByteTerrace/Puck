@@ -36,8 +36,7 @@ public sealed partial class Checker {
             return Ty.Unknown;
         }
         var element = Stored(s.Nodes[0], field: true);
-        var count = Whole(s.Nodes[1], "the number of members");
-        if (element.IsUnknown || element.IsBroken || count is not { } most) {
+        if (element.IsUnknown || element.IsBroken || MostOf(s, this) is not { } most) {
             return Ty.Unknown;
         }
         if (!element.IsKept) {
@@ -47,11 +46,19 @@ public sealed partial class Checker {
             }, Stand(s.Nodes[0].Span, "u32"));
             return Ty.Unknown;
         }
-        if (most > MostMembers) {
-            Error("R008", s.Nodes[1].Span, new($"A population has at most {MostMembers} members") { Help = $"Use `..={MostMembers}` or less." }, Stand(s.Nodes[1].Span, $"{MostMembers}"));
-            return Ty.Unknown;
+        return new Ty.Population(name, element, most);
+    }
+
+    /// <summary>The number behind `..=` in the type of a population, or null after <paramref name="says"/> has said what is wrong with it.</summary>
+    static int? MostOf(Syntax s, Checker says) {
+        if (says.Whole(s.Nodes[1], "the number of members") is not { } most) {
+            return null;
         }
-        return new Ty.Population(name, element, (int)most);
+        if (most <= MostMembers) {
+            return (int)most;
+        }
+        says.Error("R008", s.Nodes[1].Span, new($"A population has at most {MostMembers} members") { Help = $"Use `..={MostMembers}` or less." }, Stand(s.Nodes[1].Span, $"{MostMembers}"));
+        return null;
     }
 
     /// <summary>The largest population: the names of all its members fill the largest buffer, 1 MiB.</summary>
@@ -83,7 +90,7 @@ public sealed partial class Checker {
     /// <summary>The member of a population that a name names, as a place. It may be gone, so this takes the enclosing `else` where it is.</summary>
     Expr MemberOf(Syntax s, MemoryRead at, Ty.Population p) {
         asked = true;
-        var id = Fit(s.Nodes[1], Ty.Population.Id(p.Field));
+        var id = Fit(s.Nodes[1], p.Name);
         if (id.Type.IsUnknown) {
             return UnknownValue;
         }
@@ -95,8 +102,7 @@ public sealed partial class Checker {
         }
         var (store, name) = Keep(id);
         ahead.Add(store);
-        var place = Part(name, Ty.U32, 0, 1, -1);
-        Fail(new Comparison(Cmp.Lt, place, Constant(Ty.U32, p.Count)));
+        var place = Part(name, p.Name.Members[0].Type, 0, 1, -1);
         Fail(Placing("lives", s, Occupancy(at, p, false), Generation(at, p, false), place, Part(name, Ty.U32, 1, 1, -1)));
         return Through(p.Element, MemberAt(at, p, place), at.Only) is MemoryRead member ? member with { Of = p } : UnknownValue;
     }
@@ -128,7 +134,7 @@ public sealed partial class Checker {
             var clear = Placing("clear", s, Occupancy(at, p, true), View(new Ty.View(Byte, true), Past(at.At, OffsetIn(p, 2)), Constant(Ty.U64, (long)p.Count * stride)), Constant(Ty.U64, stride));
             return new Sequence(new Statement[] { new Do(clear) { Overwrites = p } }, Constant(Ty.U32, 0));
         }
-        var given = Unwrapped(() => Fit(ArgumentsOf(s)[0].Value, name == "add" ? p.Element : Ty.Population.Id(p.Field)));
+        var given = Unwrapped(() => Fit(ArgumentsOf(s)[0].Value, name == "add" ? p.Element : p.Name));
         if (given.Type.IsUnknown) {
             return UnknownValue;
         }
@@ -139,7 +145,8 @@ public sealed partial class Checker {
     Expr Added(Syntax s, MemoryRead at, Ty.Population p, Statement first, Read member) {
         adds.Add(p);
         var (take, taken) = Keep(Placing("take", s, Occupancy(at, p, true), Generation(at, p, true)));
-        var (there, place) = Answer(taken, (Ty.Maybe)taken.Type);
+        var (there, answer) = Answer(taken, (Ty.Maybe)taken.Type);
+        var place = new Cast(p.Name.Members[0].Type, ConvertOp.Wrap, answer) { Range = new(0, p.Count - 1) };  // `take` promises a place of `generation`.
         var (none, generation) = Keep(Constant(Ty.U32, 0));
         Statement[] steps = [
             first, take, none,
@@ -147,12 +154,12 @@ public sealed partial class Checker {
         ];
         flow.Wrote();
         flow.Know(generation.Place, Range.Of(PType.U32));
-        return new Sequence(steps, new Build(new Ty.Maybe(Ty.Population.Id(p.Field)), new Expr[] { place, generation, there }));
+        return new Sequence(steps, new Build(new Ty.Maybe(p.Name), new Expr[] { place, generation, there }));
     }
 
     Expr Removed(Syntax s, MemoryRead at, Ty.Population p, Statement first, Read id) {
         removes.Add(p);
-        var (place, of) = (Part(id, Ty.U32, 0, 1, -1), Part(id, Ty.U32, 1, 1, -1));
+        var (place, of) = (Part(id, p.Name.Members[0].Type, 0, 1, -1), Part(id, Ty.U32, 1, 1, -1));
         var stride = new Ty.View(p.Element, false).Stride;
         var (ask, there) = Keep(Placing("lives", s, Occupancy(at, p, false), Generation(at, p, false), place, of));
         var leave = Placing("leave", s, Occupancy(at, p, true), place, View(new Ty.View(Byte, true), MemberAt(at, p, place), Constant(Ty.U64, stride)));
@@ -219,7 +226,7 @@ public sealed partial class Checker {
         var all = Accumulators(body);
         Havoc(body);
         var (adding, removing, calling) = (adds.Count, removes.Count, stirred.Count);
-        var id = new Variable(idName is { } i ? s.TextOf(i) : "member", Ty.Population.Id(p.Field), VariableKind.Local, idName?.Span ?? default);
+        var id = new Variable(idName is { } i ? s.TextOf(i) : "member", p.Name, VariableKind.Local, idName?.Span ?? default);
         var member = new Variable(s.TextOf(m), writes ? new Ty.Ref((Ty.Record)p.Element) : p.Element, VariableKind.Local, m.Span);
         if (idName is not null) Introduce(id);
         Introduce(member);
@@ -277,10 +284,6 @@ public sealed partial class Checker {
             var bit = new Cast(Ty.U32, ConvertOp.Wrap, new Apply(Ty.U64, UnaryOp.Tzcnt, left) { Range = new(0, 63) }) { Range = new(0, 63) };
             turn.Add(new Store(place.Place, several ? Op(Ty.U32, Arith.Add, Op(Ty.U32, Arith.Mul, word, Constant(Ty.U32, 64), new(0, 64 * (p.Rows - 1))), bit, new(0, (64 * p.Rows) - 1)) : bit));
             turn.Add(new Store(left.Place, Op(Ty.U64, Arith.And, left, new Operate(Ty.U64, Arith.Sub, Mode.Wrap, left, Constant(Ty.U64, 1)) { Range = u64 }, u64)));
-        }
-        // No save is trusted with a bit past the last place.
-        if (adding || p.Count % 64 != 0) {
-            turn.Add(new Branch(new Comparison(Cmp.Ge, place with { Range = Range.Of(PType.U32) }, Constant(Ty.U32, p.Count)), new Statement[] { new Break() }, Seq<Statement>.Empty));
         }
         if (!adding) turn.Add(new Store(age.Place, GenerationOf(at, p, place)));
         if (removing) {

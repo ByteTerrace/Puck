@@ -197,11 +197,97 @@ static class PopulationLaws {
         // Each fault in how places are kept shows in one of three ways.
         foreach (var (what, was, now) in new[] {
             ("a name is asked for its place alone", "!= 0 and now == of", "!= 0"),
-            ("the search goes one place past the last", "let before = generation[place] else { return none }", "let before = generation[place] else { if place > 65 { return none } return place }"),
+            ("a place is given again under the same name", "generation[place] = before + 1", "generation[place] = max(before, 1)"),
             ("who leaves stays in the bytes", "  Views.clear(of = bytes)\n", ""),
         }) {
             string Planted(string text) => text.Contains(was, StringComparison.Ordinal) ? text.Replace(was, now, StringComparison.Ordinal) : throw new InvalidOperationException($"`{was}` is not in populations.puck");
             Assert.True(Sizes.Any(size => Differs(size, seed * 100 + size, 24, Planted) is not null), $"nobody notices that {what}");
+        }
+    }
+
+    // ---- in the node
+
+    const int Few = 66, Many = 130, Leg = 150;
+
+    /// <summary>
+    /// A flock that fills in the first half of each leg and loses a part in the second, down to some with the first places. Some sheep like the leader of their time,
+    /// who is long gone when the flock has shrunk and grown again.
+    /// </summary>
+    static string Herd(string flock, int size, string wool, string from) => $$"""
+        module Herd
+        struct Sheep { mark: u32 {{wool}}likes: {{flock}}.Id? }
+        state {
+          {{flock}}: [Sheep; ..={{size}}]{{from}}
+          leader: {{flock}}.Id
+          turn: u32 = 0
+          likings: u32 = 0
+        }
+        tick {
+          let phase = turn % {{Leg}}
+          turn = wrap(turn + 1)
+          if phase < {{Leg / 2}} {
+            for k in 0..2 { if let id = {{flock}}.add(Sheep(mark = turn, likes = leader)) { leader = id } }
+          } else {
+            for (id, s) in &{{flock}} {
+              if id.place >= {{Few}} or id.place % 5 == 0 or s.mark % 4 == 0 {
+                {{flock}}.remove(id)
+                continue
+              }
+              s.mark = wrap(s.mark * 5 + 4)
+            }
+          }
+          for s in {{flock}} { if let likes = s.likes { if let loved = {{flock}}[likes] { likings = wrap(likings * 31 + loved.mark) } } }
+        }
+        world slice {
+          rate 2520
+          Herd()
+          budget { cpu 1 MiB, gpu 1 MiB }
+        }
+        """;
+
+    /// <summary>
+    /// The node plays a world whose population is renamed and grows while its members gain a part, then shrinks, then grows again. After each tick its state is
+    /// the one that the interpreter and the reference migration have.
+    /// </summary>
+    public static void Moves() {
+        var session = new Session();
+        using var store = new StoreDirectory();
+        var (node, stub) = MappedModules.Headless.Value;
+        store.Put(node.Products);
+        var legs = new[] {
+            Herd("flock", Few, "", ""), Herd("herd", Many, "wool: u32 in 1..=4 = 2 ", " from flock"), Herd("herd", Few, "wool: u32 in 1..=4 = 2 ", " from flock"),
+            Herd("herd", Many, "wool: u32 in 1..=4 = 2 ", " from flock"),
+        }.Select(text => {
+            var c = session.Compile([new Source("herd.puck", text), Standard("populations"), Standard("views")], true);
+            Assert.True(c.Succeeded, $"the herd is refused:\n{string.Join('\n', c.Diagnostics)}");
+            var world = c.Worlds.Single();
+            session.Accept(world);
+            store.Put(c.Products);
+            store.Put(world.Plan.Encode());
+            return (World: world, Tick: c.Linked(c.Modules["Herd"].Pir!, ["tick"]));
+        }).ToArray();
+        StubLaws.Install(store.Path, stub.Plan, legs[0].World.Plan);
+        var tape = store.Save(new Recording(Slice.Of, Enumerable.Range(1, legs.Length * Leg).Select(t => TickInput.Empty((ulong)t)).ToArray()).Encode());
+        var id = Slice.World.ToString()[..8];
+        var (lines, said) = StubLaws.Played(store.Path, id, [tape.ToString(), .. legs.Skip(1).SelectMany((l, k) => new[] { "--switch", $"{((k + 1) * Leg) + 1}", l.World.Plan.Hash.ToString() })]);
+
+        var layouts = legs.SelectMany(l => l.World.Layouts).DistinctBy(l => l.Key).ToDictionary(l => l.Key, l => l.Value);
+        var arena = Arena.Genesis(legs[0].World.Plan, d => layouts[d]);
+        for (var t = 1; t <= legs.Length * Leg; t++) {
+            var (plan, tick) = (legs[(t - 1) / Leg].World.Plan, legs[(t - 1) / Leg].Tick);
+            if (t > 1 && (t - 1) % Leg == 0) {
+                var before = legs[((t - 1) / Leg) - 1].World.Plan;
+                Assert.True(BitOperations.PopCount(BitConverter.ToUInt64(arena, (int)before.Blocks[1].Offset)) is > 0 and < 64, "a flock that moves has both taken and free places");
+                arena = Arena.Migrate(plan.MigrationFrom(before.ArenaDigest)!, arena, plan, d => layouts[d], (ulong)t);
+            }
+            var block = plan.Blocks[1];
+            var memory = new byte[Measure.Round((int)block.Size, 8) + 40];
+            arena.AsSpan((int)block.Offset, (int)block.Size).CopyTo(memory);
+            NodeLaws.TickEnv(memory.AsSpan(memory.Length - 40), Slice.World, block.Key, (ulong)t);
+            new Interpreter(tick, memory).Call("tick", [0], [memory.Length - 40]);
+            memory.AsSpan(0, (int)block.Size).CopyTo(arena.AsSpan((int)block.Offset));
+            var want = $"state {StateHash.Compute(Slice.World, (ulong)t, plan.SimPlan, arena)}";
+            Assert.True(lines.Count >= t && lines[t - 1].EndsWith(want, StringComparison.Ordinal), $"tick {t}: the node has `{lines.ElementAtOrDefault(t - 1)}` and not `{want}`; it said {said}");
         }
     }
 }

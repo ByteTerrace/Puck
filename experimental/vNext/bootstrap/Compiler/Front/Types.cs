@@ -68,7 +68,9 @@ public abstract record Ty {
         /// <summary>One bit for each place that is taken, how often each was given, and the members.</summary>
         public Record Places => new("Population", [("occupancy", new Array(U64, Rows)), ("generation", new Array(U32, Count)), ("member", new Array(Element, Count))]);
         /// <summary>What names one of its members: its place and the generation at which it was given that.</summary>
-        public static Record Id(string field) => new($"{field}.Id", [("place", U32), ("generation", U32)], "") { Names = field };
+        public static Record Id(string field, int count) => new($"{field}.Id", [("place", new Plain(PType.U32, new Bounds(0, count - 1))), ("generation", U32)], "") { Names = (field, count) };
+        /// <summary>Gets the type of a name of one of these members.</summary>
+        public Record Name => Id(Field, Count);
     }
     /// <summary>Borrowed reference to a struct in memory, passed as a pointer in PIR and the ABI.</summary>
     public sealed record Ref(Record Target) : Ty { public override string ToString() => $"&{Target}"; }
@@ -98,8 +100,8 @@ public abstract record Ty {
     public sealed record Record(string Name, Seq<Member> Members, Seq<string> Retired, string? Home) : Ty {
         /// <summary>Gets whether this is the record of an input that asks another world (<c>spec/lang.md §8</c>). It is named after the function and stays in place.</summary>
         public bool Asks { get; init; }
-        /// <summary>The field of the population whose members this names, or null (<see cref="Population.Id"/>).</summary>
-        public string? Names { get; init; }
+        /// <summary>The field of the population whose members this names and the most it holds, or null (<see cref="Population.Id"/>).</summary>
+        public (string Field, int Count)? Names { get; init; }
         public Record(string name, (string Name, Ty Type)[] members, string? home = null)
             : this(name, members.Select(m => new Member(m.Name, m.Type, Seq<string>.Empty)).ToArray(), Seq<string>.Empty, home) { }
         public override string ToString() => Spell(Home, Name);
@@ -266,8 +268,8 @@ public abstract record Ty {
         Plain { Limits: { } b } p => p.Type.IsVector ? new VecType(p.Type.Kind, p.Type.Lanes, b with { Written = null }) : new ScalarType(p.Type.Kind, b with { Written = null }),
         Plain p => Verifier.ToLayout(p.Type),
         Enum e => new EnumType(e.Whole.Kind, e.Set, Laid(e.Values), Laid(e.Retired)) { Optional = e.Optional },
-        Record { Names: { } field } => new HandleType(field),
-        Population p => new PoolType(p.Element.ToLayout(), p.Count),
+        Record { Names: var (field, count) } => new HandleType(field, count),
+        Population p => new PoolType(p.Element.ToLayout(), p.Count, Image(p.Element, p.Element.Starts.ToArray())),
         Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.IsBroken ? LType.Of(Kind.U8) : m.Type.ToLayout(), m.Was)).ToArray(), r.Retired),
         Array a => new ArrayType(a.Element.ToLayout(), a.Count),
         _ => throw new InvalidOperationException($"{this} has no state layout"),

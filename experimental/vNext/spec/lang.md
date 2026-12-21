@@ -592,6 +592,46 @@ Across module boundaries use `&Seat` for an exported struct and `ptr`
 for a private one, including the module’s own `&State`.
 See [owner calls](#8-worlds) and [lifetimes](#proofs-and-lifetimes).
 
+### Populations
+
+A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` has room for 200 sheep and begins with none.
+
+| Form | Meaning |
+|---|---|
+| `flock.Id` | the type of a member's name: an ordinary value for fields, parameters, structs and answers within the module |
+| `flock.add(Sheep(mark = 1))` | `flock.Id?`, or `none` if there is no room |
+| `flock.remove(id)` | whether it was there |
+| `flock.clear()` | removes all |
+| `flock.count` | how many there are |
+| `flock[id]`, `&flock[id]` | the member, or the way of failure (`else`, `if let`) if it is gone |
+| `for sheep in flock` | each member |
+| `for (id, sheep) in &flock` | each with its name, to change it |
+
+- A name is of one member for good. When that member is removed, the name leads to nobody, also when another takes its
+  place. A name begins as nobody's, and it can be compared, stored and saved. `id.place` is below the
+  size of the population, so that an array beside it needs no `else`: `beyond[id.place]`.
+- A member is added at the lowest free place, and a loop goes in the order of places. It visits the members that lived
+  when it began and still do when their turn comes. What the body adds is not visited.
+- A loop costs what the living cost, and a look at one word for each 64 places. A loop that adds members notes their names first.
+- After a removal no reference to a member of that population is used any more (`E014`), since it can be the one that went.
+- An element has no arrays or views, and a population has at most 131,072 members. It cannot yet be a local, a parameter
+  or a part of a struct: pass `own: &State`.
+- A place serves 4,294,967,295 members and then no more, so no name ever comes to mean another.
+
+An edit can rename the field with `from`, give more room and change the element. Less room is refused while a member
+lives beyond it.
+
+```puck
+state { flock: [Sheep; ..=200] leader: flock.Id }
+tick {
+  for (id, sheep) in &flock {
+    sheep.at += sheep.pace
+    if sheep.at > width { flock.remove(id) }
+  }
+  let first = flock[leader] else { return }
+}
+```
+
 ## 7. Nodes
 
 A [node](../src/node/scheduler.puck) declares `os` (`windows` or `linux`),

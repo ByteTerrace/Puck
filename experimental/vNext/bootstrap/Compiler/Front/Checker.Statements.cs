@@ -254,6 +254,11 @@ public sealed partial class Checker {
                     Places = place.Span.Length > 0 ? [(place.Span, "bound here")] : [],
                     Help = "Separate the operations so the call does not receive both references.",
                 }
+                : place.Of is Ty.Population ? new($"{name} may be gone: a member of `{place.Text.TrimStart('&')}` may have been removed") {
+                    Note = "The check does not know which member goes.",
+                    Places = place.Span.Length > 0 ? [(place.Span, "bound here")] : [],
+                    Help = $"Use {name} before the member is removed, or `continue` or `return` after it.",
+                }
                 : new($"Reference {name} into `{place.Text}` may be invalid after a write") {
                     Note = "A write to the same enum or optional type can change the variant. The check ignores indices.",
                     Places = place.Span.Length > 0 ? [(place.Span, "bound here")] : [],
