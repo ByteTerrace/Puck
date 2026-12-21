@@ -29,17 +29,17 @@ public sealed partial class ReferencePages {
         var found = made.Placed(asked) is { } placed ? [placed] : Ending(path);
         if (path.Length == 1 && found.Any(n => n.Path.Length < 4)) found.RemoveAll(n => n.Path.Length == 4);
         if (found.Count == 0 && Ending([.. path[..^1], now]).Count > 0) {
-            say($"'{asked}' is not present; '{string.Join('.', (string[])[.. path[..^1], now])}' already exists, so nothing was changed");
+            say($"`{asked}` is not present; `{string.Join('.', (string[])[.. path[..^1], now])}` already exists, so no files changed");
             return 0;
         }
         // Treat a fixed-point function and its float overload as one symbol.
         if (found.Count == 0 || found.Any(n => n.Text != found[0].Text || n.Page != found[0].Page)) {
-            say(found.Count == 0 ? $"No declaration matches `{asked}`" : $"`{asked}` matches {found.Count} declarations. Matches include {string.Join(", ", found.Take(12).Select(n => $"{n.Text} ({made.Line(n.Page, n.Item.Span)})"))}");
+            say(found.Count == 0 ? $"No declaration matches `{asked}`" : $"`{asked}` matches {found.Count} declarations; matches include {string.Join(", ", found.Take(12).Select(n => $"`{n.Text}` ({made.Line(n.Page, n.Item.Span)})"))}");
             return 1;
         }
         var of = found[0];
         if (!Regex.IsMatch(now, "^[A-Za-z_][A-Za-z0-9_]*$")) {
-            say($"`{now}` must be a single identifier. Use `puckc move` to move declarations between modules");
+            say($"`{now}` must be a single identifier; use `puckc move` to move declarations between modules");
             return 1;
         }
         // Rename matching module items in the interface and its implementations together.
@@ -215,7 +215,7 @@ public sealed partial class ReferencePages {
         Checker.Nameless.Value = true;
         Parallel.For(0, touched.Count, i => {
             var now = new Session().Compile([.. touched[i].Select(s => next.GetValueOrDefault(s.Path, s))], false);
-            why[i] = now.All.Count > 0 ? string.Join('\n', now.All.OrderBy(d => d.Code != "N002").Take(6)) : Codes(new Session().Compile(touched[i], false)).Zip(Codes(now)).FirstOrDefault(c => c.First.Code != c.Second.Code) is { First.Name: { } name } ? $"compiled bytes changed for '{name}'" : null;
+            why[i] = now.All.Count > 0 ? string.Join('\n', now.All.OrderBy(d => d.Code != "N002").Take(6)) : Codes(new Session().Compile(touched[i], false)).Zip(Codes(now)).FirstOrDefault(c => c.First.Code != c.Second.Code) is { First.Name: { } name } ? $"compiled bytes changed for `{name}`" : null;
         });
         if (why.FirstOrDefault(w => w is not null) is { } no) {
             say($"Refused (no files written): {what}\n{no}");
@@ -226,7 +226,7 @@ public sealed partial class ReferencePages {
         if (of.Path.Length == 1 && file != moved && Path.GetFileName(file) == named
             && tops.Where(t => t.Tree.Source.Path == file).Select(t => t.Span).Distinct().Count() == 1) {
             if (Path.Exists(Path.Combine(root, moved))) {
-                say($"'{moved}' already exists. Choose a different module name or move that file first");
+                say($"`{moved}` already exists; choose a different module name or move that file first");
                 return false;
             }
             File.Move(Path.Combine(root, file), Path.Combine(root, moved));
@@ -236,7 +236,7 @@ public sealed partial class ReferencePages {
         }
         Save(root, next);
         say($"{what}: updated {changed.Values.Sum(c => c.Edits.Count)} {(changed.Values.Sum(c => c.Edits.Count) == 1 ? "place" : "places")} in {changed.Count} {(changed.Count == 1 ? "file" : "files")} under {root}: {string.Join(", ", next.Keys)}. No difference in compared code or shader bytes across {touched.Count} {(touched.Count == 1 ? "program" : "programs")}");
-        // Report textual occurrences in docs and laws for manual review.
+        // Report textual occurrences in docs and tests for manual review.
         var old = of.Path.Length is 2 or 1 ? of.Path[^1] : null;
         foreach (var page in old is null ? [] : new[] { "spec", "design", "src", "worlds", "bootstrap" }.Select(d => Path.Combine(root, d)).Where(Directory.Exists).SelectMany(d => Directory.EnumerateFiles(d, "*.*", SearchOption.AllDirectories)).Where(f => f.EndsWith(".md", StringComparison.Ordinal) || f.EndsWith(".cs", StringComparison.Ordinal) && f.Contains("Laws") && !f.Contains("obj"))) {
             var line = 0;

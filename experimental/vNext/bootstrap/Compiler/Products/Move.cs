@@ -17,7 +17,7 @@ public sealed partial class ReferencePages {
     Named? Only(string asked, Action<string> say) {
         var found = Names().Where(n => n.Path.Length == 2 && n.Ends(asked.Split('.'))).ToList();
         if (found.Count > 0 && found.All(n => n.Page == found[0].Page && n.Text == found[0].Text)) return found[0];  // Float overload shares the same symbol.
-        say(found.Count == 0 ? $"No module-level declaration matches `{asked}`" : $"`{asked}` matches {found.Count} declarations. Specify one of {string.Join(", ", found.Select(n => n.Text))}");
+        say(found.Count == 0 ? $"No module-level declaration matches `{asked}`" : $"`{asked}` matches {found.Count} declarations; specify one of {string.Join(", ", found.Select(n => $"`{n.Text}`"))}");
         return null;
     }
 
@@ -39,7 +39,7 @@ public sealed partial class ReferencePages {
         var pages = made.pages.Values.Where(p => p == f.Page || p.Symbol?.Implements is { } i && (i == f.Page.Name || i == f.Page.Symbol?.Implements) || p.Name == f.Page.Symbol?.Implements).ToList();
         var was = f.Item.Child(SyntaxKind.Parameters)!.Value.All(SyntaxKind.Parameter).Select(p => Checker.NameOf(p, 0)!).ToList();
         if (made.Head(f.Item).SequenceEqual(now.Select(n => n.Head))) {
-            say($"{f.Text} already has these parameters; nothing was changed");
+            say($"`{f.Text}` already has these parameters; no files changed");
             return 0;
         }
         if (now.Where(n => n.Value is null && !was.Contains(n.Name)).Select(n => n.Name).ToList() is { Count: > 0 } bare) {
@@ -134,12 +134,12 @@ public sealed partial class ReferencePages {
             return 1;
         }
         if (made.pages.Values.Where(p => p.Name == into).ToList() is not [var to]) {
-            say($"Expected a single destination module named `{into}`");
+            say($"Expected a single destination module named `{into}`; no files changed");
             return 1;
         }
         var all = asked.Split(' ');
         if (all.All(a => made.Names().Any(n => n.Page == to && n.Path.Length == 2 && n.Path[1] == a.Split('.')[^1]) && !made.Names().Any(n => n.Page != to && n.Path.Length == 2 && n.Ends(a.Split('.'))))) {
-            say($"Module `{into}` already declares {string.Join(", ", all.Select(a => a.Split('.')[^1]))}; nothing was changed");
+            say($"Module `{into}` already declares {string.Join(", ", all.Select(a => $"`{a.Split('.')[^1]}`"))}; no files changed");
             return 0;
         }
         var chosen = new List<Named>();
@@ -149,7 +149,7 @@ public sealed partial class ReferencePages {
         }
         var from = chosen[0].Page;
         if (chosen.Any(c => c.Page != from)) {
-            say("Declarations belong to different modules; move one module's declarations at a time");
+            say("Selected declarations belong to different modules; move one module's declarations at a time");
             return 1;
         }
         var own = made.Names().Where(n => n.Page == from && n.Path.Length == 2).ToLookup(n => n.Path[1], n => n.Item);
@@ -163,7 +163,7 @@ public sealed partial class ReferencePages {
         var (needs, look) = (new HashSet<(Page, string)>(), new List<string>());
         foreach (var r in from.Notes.Concat(from.Out.Select(o => o.Name)).Distinct().Where(r => Inside(from, r) && r.Module is not ("local" or "host") && (r.Member is null || r.Use == Uses.Mentions)).ToList()) {
             if (r.Module.Length == 0 && !moved.Contains(r.Name) && own[r.Name].Any()) {
-                if (!own[r.Name].First().Exported) look.Add($"{made.Line(from, r.At)}: uses private `{from.Name}.{r.Name}`, which is outside the move. Move it too or review its visibility first");
+                if (!own[r.Name].First().Exported) look.Add($"{made.Line(from, r.At)}: uses private `{from.Name}.{r.Name}`, which is outside the move; move it too or export it first");
                 made.Edit(from.Syntax.Tree.Source, Span.At(r.At.Start), $"{from.Name}.");
                 needs.Add((to, from.Name));
             } else if (r.Module == to.Name) {
