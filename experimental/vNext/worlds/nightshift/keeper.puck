@@ -14,11 +14,11 @@ input pads: [Pads.Stick?; 1]
 const exit_x = 2
 const exit_y = 15
 const warmth = 900
-const stops = 22
+const stops = 23
 const route: [fixed64x2; stops] = [
-  (6.5, 5.5), (13.5, 5.5), (13.5, 3.5), (18.5, 3.5), (18.5, 5.5), (33.5, 5.5), (30.5, 5.5), (27.5, 5.5), (27.5, 9.5),
-  (30.5, 9.5), (30.5, 11.5), (27.5, 11.5), (27.5, 15.5), (30.5, 15.5), (23.5, 15.5), (23.5, 13.5), (18.5, 13.5),
-  (18.5, 15.5), (14.5, 15.5), (18.5, 15.5), (6.5, 15.5), (2.5, 15.5)
+  (2.5, 5.5), (6.5, 5.5), (13.5, 5.5), (13.5, 3.5), (18.5, 3.5), (18.5, 5.5), (33.5, 5.5), (30.5, 5.5), (27.5, 5.5),
+  (27.5, 9.5), (30.5, 9.5), (30.5, 11.5), (27.5, 11.5), (27.5, 15.5), (30.5, 15.5), (23.5, 15.5), (23.5, 13.5),
+  (18.5, 13.5), (18.5, 15.5), (14.5, 15.5), (18.5, 15.5), (6.5, 15.5), (2.5, 15.5)
 ]
 
 state {
@@ -37,7 +37,7 @@ state {
 }
 
 // The first route crosses both rows and stops at the exit. The next walks into a beetle patrol.
-fn pilot(own: &State, rounds: u32, lit: bool) -> Pads.Stick {
+fn pilot(own: &State, rounds: u32, lit: bool, north_out: bool) -> Pads.Stick {
   let idle = Pads.Stick(dir = (0, 0), buttons = 0)
   if rounds % 2 == 1 {
     if own.pos.x >= 13.45 and own.pos.y > 3.55 { return Pads.Stick(dir = (0, -1), buttons = 0) }
@@ -55,10 +55,18 @@ fn pilot(own: &State, rounds: u32, lit: bool) -> Pads.Stick {
   if abs(delta.y) > 0.06 {
     return Pads.Stick(dir = (0, if delta.y > 0 then 1 else -1), buttons = guard)
   }
-  // Backtrack from the exit to repair a lamp, then retrace the same aisles.
-  if own.stop == stops - 1 and not lit { own.returning = true }
-  if lit or own.stop == 0 { own.returning = false }
-  if own.returning and own.stop > 0 { own.stop -= 1 } else if own.stop < stops - 1 { own.stop += 1 }
+  // At the exit choose a passage. Once the lamps are lit, head home by the nearer end.
+  if own.stop == stops - 1 {
+    if lit { return idle }
+    own.returning = not north_out
+  } else if lit {
+    own.returning = own.stop < stops / 2
+  }
+  if own.returning {
+    own.stop = if own.stop == 0 then stops - 1 else own.stop - 1
+  } else {
+    own.stop = (own.stop + 1) % stops
+  }
   return idle
 }
 
@@ -94,7 +102,8 @@ tick {
     manual = true
     stick = pad
   } else if not manual {
-    stick = pilot(own = &state, rounds = shift.rounds, lit = lamps.ready())
+    let north_out = lamps.fuel[0] + lamps.fuel[1] + lamps.fuel[2] < 6
+    stick = pilot(own = &state, rounds = shift.rounds, lit = lamps.ready(), north_out = north_out)
   }
   shield = (stick.buttons & 1) != 0
   let burn = (stick.buttons & 2) != 0
