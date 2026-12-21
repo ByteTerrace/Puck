@@ -227,9 +227,11 @@ public static class GpuValueLaws {
             Console.WriteLine("spirv/values: spirv-val unavailable; skipping validation");
             return;
         }
-        // Validate generated shaders and shaders emitted for worlds/slice and worlds/shoal.
+        // Night Shift exercises both storage bindings in the same stage.
         var worlds = new Puck.Compiler.Session().Compile([.. MappedModules.Sources("worlds/slice"), .. MappedModules.Sources("worlds/shoal")], true).Products.Select(p => p.Value);
-        byte[][] shaders = [.. trials.SelectMany(t => new[] { t.Vertex, t.Fragment }), .. worlds.Where(b => b.AsSpan().StartsWith("\x03\x02\x23\x07"u8))];
+        var night = new Puck.Compiler.Session().Compile(MappedModules.Sources("worlds/nightshift"), true);
+        Assert.True(night.Succeeded, string.Join('\n', night.Diagnostics));
+        byte[][] shaders = [.. trials.SelectMany(t => new[] { t.Vertex, t.Fragment }), .. worlds.Concat(night.Products.Select(p => p.Value)).Where(b => b.AsSpan().StartsWith("\x03\x02\x23\x07"u8))];
         Parallel.ForEach(shaders, b => SpirvVal.Check(b));
         Console.WriteLine($"spirv/values: {shaders.Length} shaders passed spirv-val");
     }
