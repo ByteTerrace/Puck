@@ -1,0 +1,1 @@
+module M fn f(x: i32) -> i32 { return clamp(x, -1) }

@@ -1,0 +1,2 @@
+module Root
+fn root(x: fixed64 in 0..) -> fixed64 { return sqrt(x) }

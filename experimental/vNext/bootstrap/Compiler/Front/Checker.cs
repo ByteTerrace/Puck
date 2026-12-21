@@ -1060,6 +1060,12 @@ public sealed partial class Checker {
                 module.Constants[name] = new InterfaceConstant(name, type.Homed(module.Name), values);
             }
         }
+        foreach (var (name, value) in constantValues) {
+            if (value is { Type: { IsUnknown: false, HoldsView: false } type } known && IsConstant(known) && type.Pir is { IsVector: false, IsWide: false } scalar
+                && Constants(known, type) is { Length: 1 } lanes && lanes[0] is { Count: 1 } words) {
+                module.Worth[name] = Pir.Literals.Print(scalar, words[0]);
+            }
+        }
         foreach (var f in module.Functions.Where(Crosses)) {
             foreach (var p in f.Parameters.Where(p => p.Type is not Ty.Ref)) {
                 Rests(p.Type, p.Span, $"parameter `{p.Name}` of {FunctionSymbol.Said(f.Of?.Name ?? f.Name)}");
@@ -2116,6 +2122,7 @@ public sealed partial class Checker {
         foreach (var f in blocks.Take(1).SelectMany(b => b.All(SyntaxKind.Field))) {
             Field(f);
         }
+        if (blocks.Count > 0) FactsOfState(blocks[0]);
         Shapes();
         foreach (var s in scripts.Values) {
             var at = s.Syntax.Declared!.Value.Span;
@@ -2269,6 +2276,13 @@ public sealed partial class Checker {
 
     LayoutDescriptor Layout() {
         var root = new StructType(module.Fields.Select(f => new Field(f.Variable.Name, f.Variable.Name, f.Variable.Type.ToLayout(), f.Was)).ToArray(), module.Retired.Select(r => r.Name).ToArray());
+        // What the state says of its fields is part of its layout, as what a struct says of its members is: a save from
+        // before the sentence does not fit by itself, and has to be brought over as for any other change of the layout.
+        if (module.StateFacts.Count > 0 && module.StateFacts.All(f => f.Names.All(n => module.Fields[n.Of].Variable.Type is Ty.Plain))) {
+            var at = Measure.Struct(root, LayoutRule.State).Offsets;
+            LayoutTerm Term(FactName n) => ((Ty.Plain)module.Fields[n.Of].Variable.Type).Type.Element.Kind is var kind ? new((uint)(at[n.Of] + Math.Max(n.Lane, 0) * kind.Size), kind, n.Times) : null!;
+            root = root with { Facts = module.StateFacts.Select(f => new LayoutFact(f.Names.Select(Term).OrderBy(x => x.At).ToArray(), (Int128)f.Plus)).ToArray() };
+        }
         var bare = new LayoutDescriptor(LayoutRule.State, root);
         var image = new byte[bare.Size];
         var starts = Measure.Struct(root, LayoutRule.State).Offsets;

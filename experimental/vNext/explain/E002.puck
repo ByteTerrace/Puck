@@ -1,0 +1,3 @@
+raw module Count
+state { n: u32 = 0 }
+tick { atomic_add(u32, null, 1) }

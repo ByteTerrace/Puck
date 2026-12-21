@@ -1,0 +1,4 @@
+module Meadow
+struct Sheep { mark: u32 }
+state { flock: [Sheep; ..=8] leader: flock.Id mark: u32 = 0 }
+tick { mark = flock[leader].mark }

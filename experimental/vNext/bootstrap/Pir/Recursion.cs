@@ -20,7 +20,7 @@ public sealed class Recursion {
 
     public static Recursion Of(Module m) {
         var functions = m.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
-        return new(functions.Keys, f => Verifier.NamesIn(functions[f]), f => functions[f].Counted);
+        return new(functions.Keys, f => Verifier.Callees(functions[f]), f => functions[f].Counted);
     }
 
     public bool IsEmpty => cycles.Count == 0;

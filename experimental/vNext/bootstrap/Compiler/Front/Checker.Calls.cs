@@ -95,6 +95,7 @@ public sealed partial class Checker {
     IEnumerable<string> Callable => functions.Keys.Where(k => !k.Contains('.')).Concat(generics.Keys).Concat(externals.Keys).Concat(BuiltInCalls.Select(call => call.Key)).Concat(Conversions).Concat(module.Declarations.Keys);
 
     Expr Call(Syntax s, Ty? want) {
+        if (Query(s) is { } answer) return answer;
         var callee = s.Nodes[0];
         if (callee.Kind == SyntaxKind.Dotted) {
             return want is Ty.Enum known ? Filling(s, known, callee.Token(TokenKind.Name)!.Value.Span, want) : Dotted(callee, want);
@@ -631,8 +632,12 @@ public sealed partial class Checker {
     /// <param name="within">The place that the call writes nothing outside of, if that is known.</param>
     Invoke Told(Invoke call, Syntax s, MemoryRead? within = null) {
         stirred.AddRange(call.Args.Select(a => a.Type switch { Ty.Ref r => (Ty)r.Target, Ty.View { Writes: true, Element: Ty.Population p } => p, Ty.Owner o => o, _ => Ty.None }));
+        // Whoever hands a state to a function gives it as the module says it is, and gets it back so: a function its own, a test one that it made.
+        var handed = module.StateFacts.Count == 0 ? null : call.Args.FirstOrDefault(a => a is not global::Puck.Compiler.OwnState && module.IsState(a.Type));
+        if (handed is not null) StateKept(s.Span, "before this call", handed);
         if (call.Args.Any(a => a.Type is Ty.Ref || Writable(a.Type))) {
             flow.Wrote(within is null ? null : SpotOf(within.At), within?.Type);
+            if (handed is not null) StateKnown(handed);
         } else if (call.Args.Any(a => a.Type is Ty.Owner)) {
             flow.End(p => p.Root.Kind != VariableKind.State && !(p.Root.Type is Ty.Ref { Target: var target } && target == OwnState()));
         }
@@ -675,7 +680,10 @@ public sealed partial class Checker {
                     Help = "Use it as a statement, an `if` condition, or the whole right-hand side of `let` or an assignment.",
                 }, Stand(s.Span, Zero(want)));
         }
+        // The function that gets the state is told what the module says of it, and gives it back so. A script has left it so.
+        if (scripting is null) StateKept(call.Span, "before this call");
         FieldsEnd(flow);
+        StateKnown((Expr?)null);
         return new OwnState(want);
     }
 
@@ -1619,11 +1627,21 @@ public sealed partial class Checker {
         return value with { Range = a.Range.IsEmpty ? Range.Nothing : new Range(a.Range.Low <= 0 && a.Range.High >= 0 ? 0 : BigInteger.Min(low, high), BigInteger.Max(low, high), a.Range.ExcludesZero).Saturate(full) };
     }
 
+    /// <summary>The place of 256 bits that a rounding is on its way into while it is rounded to 128 bits, or <see langword="null"/>.</summary>
+    Ty? throughWide;
+
     /// <summary>Checks <c>round</c> and <c>floor</c>. Fixed-point inputs default to <c>i64</c>, floating-point inputs to <c>i32</c>.</summary>
     Expr Rounded(Syntax s, string name, Syntax inner, Ty? want, Mode mode) {
         if (want is Ty.Plain { Type.IsWide: true } place) {
             // Rounded to 128 bits, which it has to fit, and then taken into the place.
-            var (all, made) = (Range.Of(place.Type), WithWrapping(false, () => Rounded(s, name, inner, Ty.I128, Mode.Proved)));
+            var all = Range.Of(place.Type);
+            throughWide = place.Bare;
+            Expr made;
+            try {
+                made = WithWrapping(false, () => Rounded(s, name, inner, Ty.I128, Mode.Proved));
+            } finally {
+                throughWide = null;
+            }
             if (made.Type.IsUnknown || made.Type.Pir!.IsVector || made.Range.Within(all)) return made.Type.IsUnknown || made.Type.Pir!.IsVector ? made : In(made, place.Bare);
             if (mode == Mode.Proved && !wrapping) {
                 return Bad("R007", s.Span, new($"Cannot prove that `{name}` result fits `{place.Bare}`") {
@@ -1661,6 +1679,13 @@ public sealed partial class Checker {
             return new Cast(new Ty.Plain(target with { Lanes = t.Lanes }), op, a) { Range = range };
         }
         mode = mode == Mode.Proved && wrapping ? Mode.Wrap : mode;
+        if (mode == Mode.Proved && throughWide is { } wider) {
+            // `sat` would stop at the ends of 128 bits and not at those of the place, so it is not offered.
+            return Bad("R007", s.Span, new($"Cannot prove that `{name}` result fits `{target}`, through which it goes into `{wider}`") {
+                Note = $"The inferred range is `{range.Low}..={range.High}`, and `{target}` holds `{Range.Of(target).Low}..={Range.Of(target).High}`.",
+                Help = "Narrow the input range.",
+            });
+        }
         if (mode == Mode.Proved) {
             return Bad("R007", s.Span, new(range.Low > Range.Of(target).High || range.High < Range.Of(target).Low ? $"`{name}` result is outside `{target}` range" : $"Cannot prove that `{name}` result fits `{target}`") {
                 Note = $"The inferred range is `{range.Low}..={range.High}`, and `{target}` holds `{Range.Of(target).Low}..={Range.Of(target).High}`.",

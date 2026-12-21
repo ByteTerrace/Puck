@@ -1,0 +1,10 @@
+module Count
+enum Phase { idle busy }
+fn f(p: Phase) -> u32 {
+  var n: u32 = 0
+  match p {
+    idle { n = 0 }
+    busy { n = 1 }
+  }
+  return n
+}

@@ -1,0 +1,2 @@
+module Big
+// A file of at most 1048576 UTF-16 code units.

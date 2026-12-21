@@ -1,0 +1,2 @@
+module Bits
+fn down(a: u32, n: u32) -> u32 { return a >> n }

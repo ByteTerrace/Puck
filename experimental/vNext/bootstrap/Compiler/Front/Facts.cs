@@ -179,6 +179,34 @@ sealed partial class Flow {
         foreach (var (k, most) in whole) Know(k, most + k.Names[name] * by);
     }
 
+    /// <summary>The name that a spot in memory has now, or null where nothing follows it.</summary>
+    public Variable? Held(Spot s, Ty type) => places.TryGetValue(s, out var known) && known.Type == type ? known : null;
+
+    /// <summary>The most names of a sum that <see cref="Shifted"/> makes.</summary>
+    const int MostShifted = 5;
+
+    /// <summary>
+    /// A name takes exactly what a name was, plus other names and a number: <c>vault = vault - pay</c>, or the value that follows <c>own.vault</c> in memory.
+    /// What is known of sums and pairs with the old value is then known with the new one in its place: of <c>vault + escrow &lt;= 9</c> follows
+    /// <c>vault + pay + escrow &lt;= 9</c>, and a second write of <c>escrow = escrow + pay</c> gives the first sum back. Gives what follows, for the caller
+    /// to <see cref="Know"/> once the write itself is told, which forgets the old value where both go by one name.
+    /// </summary>
+    /// <param name="rest">The other names of the new value, each times a number. None of them is the name itself.</param>
+    public List<(Sum Of, BigInteger Most)> Shifted(Term old, Term now, IReadOnlyList<(Term Of, BigInteger Times)> rest, BigInteger plus) {
+        var made = new List<(Sum, BigInteger)>();
+        void Take(Sum known, BigInteger most) {
+            if (!known.Names.TryGetValue(old, out var times)) return;
+            // times * old + others <= most, and old is now less the rest and the number.
+            var moved = Sum.Of(known.Names.Where(n => n.Key != old).Select(n => (n.Key, n.Value)).Append((now, times)).Concat(rest.Select(r => (r.Of, -times * r.Times))));
+            if (moved.Names.Count is > 0 and <= MostShifted) made.Add((moved, most + times * plus));
+        }
+        foreach (var (known, most) in sums) Take(known, most);
+        foreach (var ((a, b), k) in facts) {
+            if (a.Root is not null && b.Root is not null && (a == old || b == old)) Take(Sum.Of(a) - Sum.Of(b), -k);
+        }
+        return made;
+    }
+
     /// <summary>
     /// Returns whether the constraints prove <c>a + k &lt;= b</c>.
     /// </summary>

@@ -1,0 +1,2 @@
+module Step
+const stride: ptr = 0.01

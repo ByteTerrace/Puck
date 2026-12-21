@@ -1,0 +1,8 @@
+module Dice
+random luck
+state { total: u32 = 0 }
+tick {
+  for k in 0..2 {
+    total = wrap(total + random_at(luck, k) + random_at(luck, k + 1))
+  }
+}

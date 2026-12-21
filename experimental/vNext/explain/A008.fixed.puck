@@ -1,0 +1,6 @@
+module Bind
+fn f() -> u32 {
+  var n: u32 = 0
+  n = 1
+  return n
+}

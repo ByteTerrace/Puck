@@ -1,0 +1,11 @@
+module Keys
+export state { held: u8 = 0 }
+module Ferry
+input keys: Keys
+state { x: u8 = 0 }
+world Bay {
+  rate 60
+  Keys()
+  Ferry(keys = Ferry)
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

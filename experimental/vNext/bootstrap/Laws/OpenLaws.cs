@@ -87,9 +87,12 @@ static partial class OpenLaws {
     static readonly string[] Structs = [
         "struct Queue<> { items: [T; 5] first: u8 in 0..5 = 0 count: u32 in 0..=5 = 0 last: Pair<T> }",
         "struct Pair<> { a: T n: u16 b: T }",
+        // A view lies alike whatever it holds: its address and its length are read and written through a reference.
+        "struct Held<> { count: u64 = 0 room: &[T] }",
     ];
 
     static readonly string[] Functions = [
+        "fn held@(to: &Held<T>, room: &[T], it: T) -> u64 { to.room = room let n = to.count let at = to.room if n >= length(at) { return 1000 } at[n] = it to.count = n + 1 return length(to.room) }",
         "fn place@(of: [T], that: fn(it: T) -> bool) -> u32? { for i in 0..length(of) { if that(it = of[i]) { return i } } return none }",
         "fn best@(of: [T], that: fn(it: T) -> bool, before: fn(a: T, b: T) -> bool) -> T? { let at = place@(of = of, that = that) else { return none } var found = of[at] else { return none } for i in u64(at) + 1..length(of) { let it = of[i] if that(it = it) and before(a = it, b = found) { found = it } } return found }",
         "fn reverse@(of: &[T]) { let n = length(of) for i in 0..n / 2 bound 4294967295 { let one = of[i] else { return } of[i] = of[n - 1 - i] else { return } of[n - 1 - i] = one else { return } } }",
@@ -126,13 +129,16 @@ static partial class OpenLaws {
           if joined@(of = two[1..4], to = &two[0]) { h = wrap(h * 31 + two[0].n) }
           h = wrap(h * 31 + code(x = two[0].b))
           h = wrap(h * 31 + code(x = fourth@(of = v, it = v[n])))
+          let held = stack(Held<X>)
+          for i in 0..3 { h = wrap(h * 31 + held@(to = &held, room = &v[n / 2..10], it = v[i])) }
+          h = wrap(h * 31 + held.count)
           order@(of = v, before = (a, b) { code(x = a) % 5 < code(x = b) % 5 })
           for i in 0..10 { h = wrap(h * 31 + code(x = v[i])) }
           return h
         }
         """;
 
-    [GeneratedRegex(@"(Queue|Pair)<(T|X)?>")]
+    [GeneratedRegex(@"(Queue|Pair|Held)<(T|X)?>")]
     private static partial Regex Named();
 
     /// <summary>The program for a drawn type, once with the type left open and once written by hand.</summary>

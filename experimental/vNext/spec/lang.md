@@ -346,6 +346,10 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
   64 bits, times constants, and the lengths of views, with `<`, `<=`, `==`,
   `>=` or `>`. Join several with `and`. `all(least <= greatest)` says it of each
   lane of two vectors (`T047`).
+- Comparisons that no arguments can meet together are refused where they stand,
+  as `where x < y and y < x` is, with each comparison that takes part (`T047`).
+  The checker finds those that leave a parameter no number in its range, and
+  those of which one is the opposite of what the others prove.
 - A struct says facts of its own members in a `where` after its `}`, as in
   `struct Span { low: i32 = 0 high: i32 = 0 } where low <= high`. They hold in
   every value of it: proved where one is made and at each write to a member
@@ -363,6 +367,37 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
 - Facts belong to the signature: other modules see them. A function that is
   called from outside, by a question or by foreign code, cannot have them.
 - `where T in ...` limits a type and comes first, in a `where` of its own.
+
+A module says what always holds between the fields of its state after the `}` of its `state`:
+
+```puck
+state {
+  vault: u32 in 0..=10000 = 10000
+  escrow: u32 in 0..=10000 = 0
+  purse: u32 in 0..=10000 = 0
+} where vault + escrow + purse == 10000
+
+export fn lock(own: &State, pay: u32 in 0..=10000) -> bool {
+  if pay > own.vault or pay > 10000 - own.escrow { return false }
+  own.vault = own.vault - pay
+  own.escrow = own.escrow + pay
+  return true
+}
+```
+
+- It names fields that are whole or fixed-point numbers, as a fact of a struct names its members. The start values
+  satisfy it (`R021`).
+- It is known where `begin`, `tick` and a function that takes `&State` begin, and after a call that was handed the state.
+  It is proved where they and `migrate` end, at each `return`, and before the state is handed to a function (`R021`).
+  Between those places the fields are written one after the other, as in `lock`.
+- A write of a whole-number field as itself plus or minus other names, such as `own.vault = own.vault - pay`, moves
+  what is known of a sum along: the two writes of `lock` give the sum back. The formula has to be exact, so `sat` and
+  `wrap` end it, and so does a fixed-point field.
+- After an `if` it holds if it held where both sides end. A loop that writes one of the fields loses it: the check
+  cannot yet say that it holds at each turn.
+- A script cannot write a field that it names; it calls a function that takes `&State`. A test that sets such a field
+  of a `stack(State)` restores what the state says before it calls a function with it.
+- A `raw` module's state says nothing of its fields (`T047`), since other code may write its memory.
 
 ### Functions that call themselves
 
@@ -557,6 +592,27 @@ state { orders: Queues.Queue(Order) }
 `Queue(Order)` is as any other struct in state, saves, edits and exports. Written as
 `Queue(count = 1, ...)` it takes its type from the place it goes into, or
 from its members. A `raw` module cannot export functions that leave a type open.
+
+### Queries
+
+`count`, `sum`, `any`, `all`, `min` and `max` take a loop and give one answer: what the loop goes over, a `where` that
+picks the steps, and a block whose one value is that of each step.
+
+```puck
+let moored = count(for b in boats where b.moored)
+let tonnage = sum(for b in boats where b.moored { b.cargo })
+let alert = any(for b in boats where b.distress)
+let open = all(for i in 0..8 { depths[i] >= 4 })
+let deepest = max(for (id, b) in boats where not b.moored { b.draft }) else 0
+```
+
+- The loop goes over a range or the members of a population, as `for` does. Without a block, the value of a step is
+  what it goes over: `sum(for i in 0..8)` is 28.
+- `count` gives a `u32` up to the most steps, and takes no block (`T018`). `any` is `false` and `all` is `true` where no
+  step is picked; `all` needs a block. `sum` takes numbers whose sum over the most steps fits their type (`R001`
+  otherwise: give the block a wider type). `min` and `max` give `T?`, `none` where no step is picked.
+- What the `where` says holds in the block, as `where d > 0 { 100 / d }` needs.
+- A query runs where a loop does, in a function or a tick, and not in a constant or a shader (`E002`).
 
 ### Operators and loops
 
@@ -994,6 +1050,32 @@ tick { if pressed and not knock.running { knock(at = 2) } }
   function, is refused (`E016`), but for the members of a population.
 - `knock.running` says whether it runs. `knock.ticks_left` is the number of ticks until it goes on, or 0. A function can ask only `running`,
   since `ticks_left` needs the world's tick. A pass reads `shown(knock.running)` and `shown(knock.ticks_left)`.
+
+**A part that something can end.** `until c { ... } else { ... }` runs its block until `c` holds, and
+`until 3 seconds { ... }` (or `ticks`) until that time is over. The `else` can be left out.
+
+```puck
+script cast() {
+  let before: u32 = pulses
+  until staggered {
+    for i: u32 in 0..4 {
+      wait 0.5 seconds
+      pulses = sat(pulses + 1)
+    }
+  } else {
+    pulses = before
+  }
+}
+```
+
+- The end is asked where the script enters the block, and in every tick in which it waits inside. When it has come,
+  the script leaves the block from wherever it waits, also out of loops and branches, and runs the `else` in that tick.
+  A block that ends by itself skips the `else`.
+- Of several `until` around one `wait`, the outermost is asked first. If it ends, the inner ones and their `else` do not run.
+- The condition is asked again after each `wait`, so a local that it reads is kept like one that code after the `wait`
+  reads, and declares its type (`A013`). A local of the block is gone in the `else`.
+- While a script waits inside an `until`, it goes on every tick to ask, so its `ticks_left` is 1 there.
+- `until` stands only in a script (`E015`).
 
 **One for each.** With a first parameter `car: &Car`, each `Car` in an array of the state has a script of its own.
 
@@ -1461,8 +1543,9 @@ a correction because the checker suppresses dependent diagnostics.
 `puckc explain T011` shows each rejected program and its correction on one
 line. Choose a case such as `puckc explain T011.stack`, or a code with one
 example such as `puckc explain R001`, to see the compiler’s message.
-`front/explained` checks that each [example](../bootstrap/Compiler/Products/Explain.Codes.cs)
-reports only its own code and that the correction passes.
+The examples are files in [explain](../explain/says.txt), built into `puckc`: `says.txt` says what each code
+means, `CODE.puck` is refused and `CODE.fixed.puck` corrects it. `front/explained` checks that each example
+reports only its own code, that the correction passes, and that each file there belongs to an entry.
 
 A file whose comments say what the check says of it is a [case](../cases/README.md): `// says R001` beside a line expects
 that diagnostic there, with how its edit is trusted and texts that it holds, and `// edits mend it` that its edits make a

@@ -1,0 +1,2 @@
+module Handed
+fn both(a: u32, b: u32, test: fn(v: u32) -> bool) -> bool { return test(v = a) and test(v = b) }

@@ -100,6 +100,7 @@ export enum SyntaxKind: u8 {
   BehaviourType = 92
   Missing = 93
   Error = 94
+  Until = 95
 }
 
 /// One node in the flat syntax tree. Child entries are non-negative token indices or the bitwise complement of a node
@@ -113,7 +114,7 @@ export struct Node {
 }
 
 // What a message of the parser names where something is missing or does not belong: the thing whose name is
-// wanted, an example to write, or a kind of declaration. `Told.Parser.cs` holds the words of each, in this order.
+// wanted, an example to write, or a kind of declaration. `told_grammar.puck` holds the words of each, in this order.
 enum Expected: u8 {
   token = 0
   n_module = 1
@@ -493,6 +494,17 @@ positional fn nearest_match(word: [u8], role: Role, skip_id: u8) -> u8 {
 }
 
 positional fn nearest_in(word: [u8], role: Role) -> u8 { return nearest_match(word, role, 0) }
+
+/// The number of the keyword that `word` is nearest to among those that may begin what stands in `place` (0 a file, 1 a
+/// module, 2 a pass, 4 a node and any other number a world), or 0 if none is near.
+export fn nearest_item(word: [u8], place: u32) -> u8 {
+  let role: Role = if place == 0 then .top
+      else if place == 1 then .item | .top
+      else if place == 2 then .pass_item
+      else if place == 4 then .node_item
+      else .world_item
+  return nearest_match(word, role, 0)
+}
 
 // ---- small primitives on &Parser
 
@@ -1006,7 +1018,7 @@ positional fn is_alone(p: &Parser, idx: u32) -> bool {
 positional fn misspelt(p: &Parser) {
   if cur_k(&p) != .Name { return }
   let w = cw(&p)
-  if kw_has(w, .reserved) { return }
+  if kw_has(w, .reserved) or starts_until(&p) { return }
   let k1 = peek(&p, 1)
   if k1 == .CloseBrace or k1 == .End or nl(&p, wrap(p.at + 1)) {
     if nearest_in(w, .stops) != 0 and is_alone(&p, p.at) { let _ = slip(&p, .stops, .s_statement) }
@@ -1465,6 +1477,11 @@ positional fn arguments(p: &Parser, claims: bool) {
       take(&p)
       need(&p, .Assign)
     }
+    if is_at(&p, "for") {
+      query(&p)
+      close(&p, one, .Argument)
+      break
+    }
     if not starts_expr(&p) {
       stray_for(&p, .s_value)
       close(&p, one, .Error)
@@ -1482,6 +1499,22 @@ positional fn arguments(p: &Parser, claims: bool) {
 positional fn ends_arguments(p: &Parser) -> bool {
   let k = cur_k(&p)
   return k == .End or k == .CloseParen or k == .CloseBrace or k == .OpenBrace
+}
+
+// Parses the loop that a reducer such as `count` or `sum` takes: what it goes over, a `where` that picks, and a block for
+// the value of each, which may be left out.
+positional fn query(p: &Parser) {
+  let mark = p.pending_count
+  counted(&p)
+  if is_at(&p, "where") {
+    let picks = p.pending_count
+    take(&p)
+    expression(&p)
+    close(&p, picks, .Where)
+  }
+  let each = p.pending_count
+  if cur_k(&p) == .OpenBrace { block(&p) } else { close(&p, each, .Block) }
+  close(&p, mark, .For)
 }
 
 // Parses the block given for a parameter of type `fn(...)`.
@@ -1690,6 +1723,8 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
   } else if eq(w, "discard") and peek(&p, 1) != .OpenParen {
     take(&p)
     close(&p, mark, .Discard)
+  } else if starts_until(&p) {
+    until_statement(&p, mark)
   } else if eq(w, "wait") and starts_wait(&p) {
     wait_statement(&p, mark)
   } else if eq(w, "break") or eq(w, "continue") {
@@ -1765,6 +1800,30 @@ positional fn while_statement(p: &Parser, mark: u32) {
   }
   block(&p)
   close(&p, mark, .While)
+}
+
+// Whether `until` begins a part of a script that a condition or a time ends: one of them follows on its line. A name
+// `until` that is assigned or called is no such beginning.
+positional fn starts_until(p: &Parser) -> bool {
+  if not is_at(&p, "until") or nl(&p, wrap(p.at + 1)) { return false }
+  let k1 = peek(&p, 1)
+  return k1 == .Name or k1 == .Number or (p.scripted and k1 == .OpenParen)
+}
+
+// Parses `until cond { } else { }` and `until 3 seconds { }`.
+positional fn until_statement(p: &Parser, mark: u32) {
+  take(&p)
+  expression(&p)
+  let unit = cw(&p)
+  if not nl(&p, p.at) and (eq(unit, "second") or eq(unit, "seconds") or eq(unit, "tick") or eq(unit, "ticks")) {
+    take(&p)
+  }
+  block(&p)
+  if is_at(&p, "else") {
+    take(&p)
+    block(&p)
+  }
+  close(&p, mark, .Until)
 }
 
 positional fn wait_statement(p: &Parser, mark: u32) {
@@ -1882,7 +1941,7 @@ positional fn counted(p: &Parser) {
   kw(&p, "in")
   let all = cur_k(&p) == .Ampersand
   expression(&p)
-  let visits = pair or all or cur_k(&p) == .OpenBrace
+  let visits = pair or all or cur_k(&p) == .OpenBrace or cur_k(&p) == .CloseParen or is_at(&p, "where")
   if visits and cur_k(&p) != .Range and cur_k(&p) != .Inclusive { return }
   if not accept(&p, .Inclusive) { need(&p, .Range) }
   expression(&p)
@@ -2173,7 +2232,8 @@ positional fn p_fields(p: &Parser, m: u32, is_state: bool) {
     close(&p, fm, if is_state then .Field else .Member)
   }
   need(&p, .CloseBrace)
-  if not is_state { p_wheres(&p) }
+  // A struct may leave a type open and say facts of its members; a state says facts of its fields.
+  if is_state { p_facts(&p) } else { p_wheres(&p) }
   close(&p, m, if is_state then .State else .Struct)
 }
 

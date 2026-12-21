@@ -1,0 +1,80 @@
+/// A harbor that asks of its boats and soundings how many, how much, whether any, whether all, and the least and the
+/// most, each in one line: a query is a loop that gives one answer.
+module Shore
+
+/// A vessel that the harbormaster tracks.
+export struct Boat {
+  draft: fixed64 in 0..=20 = 2
+  cargo: u32 in 0..=500 = 0
+  moored: bool = false
+  distress: bool = false
+}
+
+export state {
+  boats: [Boat; ..=32]
+  channel: [fixed64 in 0..=30; 8] = 8
+  moored_count: u32 in 0..=32 = 0
+  moored_cargo: u32 in 0..=16000 = 0
+  alert: bool = false
+  channel_open: bool = false
+  shallowest: fixed64 = 0
+  deepest_underway: fixed64 = 0
+}
+
+/// Whether every sounding of `depths` reaches `required`.
+export fn clears(depths: [fixed64 in 0..=30; 8], required: fixed64 in 0..=20) -> bool {
+  return all(for i in 0..8 { depths[i] >= required })
+}
+
+/// The shallowest of `depths`, or `none` where the view is empty.
+export fn lowest_sounding(depths: [fixed64 in 0..=30]) -> fixed64? {
+  return min(for i in 0..length(depths) { depths[i] })
+}
+
+/// The sum of the soundings that are not zero: what the test after where says holds in the block too.
+export fn positive_depth_sum(depths: [fixed64 in 0..=30; 8]) -> fixed64 {
+  return sum(for i in 0..8 where depths[i] > 0 { depths[i] })
+}
+
+/// Without a block, the value of each step is what the loop goes over: 0 + 1 + ... + 7.
+export fn triangular_eight() -> u32 {
+  return sum(for i in 0..8)
+}
+
+tick {
+  moored_count = count(for b in boats where b.moored)
+  moored_cargo = sum(for b in boats where b.moored { b.cargo })
+  alert = any(for b in boats where b.distress)
+  channel_open = clears(depths = channel, required = 4)
+  shallowest = lowest_sounding(depths = channel) else 0
+  deepest_underway = max(for (id, b) in boats where not b.moored { b.draft }) else 0
+}
+
+example {
+  let own = stack(State)
+  lowest_sounding(depths = own.channel[0..0]) == none
+  max(for (id, b) in own.boats where not b.moored { b.draft }) == none
+  count(for b in own.boats) == 0
+  sum(for b in own.boats { b.cargo }) == 0
+  not any(for b in own.boats where b.distress)
+  all(for b in own.boats { b.moored })
+  triangular_eight() == 28
+}
+
+example {
+  let own = stack(State)
+  own.boats.add(Boat(draft = 3, cargo = 120, moored = true, distress = false))
+  own.boats.add(Boat(draft = 7, cargo = 200, moored = false, distress = true))
+  own.boats.add(Boat(draft = 2, cargo = 80, moored = true, distress = false))
+  count(for b in own.boats where b.moored) == 2
+  sum(for b in own.boats where b.moored { b.cargo }) == 200
+  any(for b in own.boats where b.distress)
+  all(for b in own.boats where b.moored { b.draft <= 4 })
+  let deepest = max(for (id, b) in own.boats where not b.moored { b.draft }) else 0
+  deepest == 7
+  own.channel[3] = 2
+  not clears(depths = own.channel, required = 4)
+  let low = lowest_sounding(depths = own.channel) else 0
+  low == 2
+  positive_depth_sum(depths = own.channel) == 58
+}

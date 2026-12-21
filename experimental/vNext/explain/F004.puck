@@ -1,0 +1,8 @@
+module Tank
+state { millilitres: u64 = 0 }
+migrate { millilitres = 5 }
+world Bay {
+  rate 60
+  Tank()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

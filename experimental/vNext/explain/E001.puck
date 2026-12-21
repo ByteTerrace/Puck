@@ -1,0 +1,2 @@
+module Glow
+state { level: float32 = 0 }

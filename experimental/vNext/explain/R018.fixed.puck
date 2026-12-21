@@ -1,0 +1,4 @@
+module Bound
+fn f(x: i32) {
+  let n = clamp(x, -10, 10)
+}

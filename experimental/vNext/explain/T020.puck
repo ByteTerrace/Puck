@@ -1,0 +1,2 @@
+module Lift
+fn first(height: fixed64) -> fixed64 { return height[0] }

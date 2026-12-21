@@ -1,0 +1,4 @@
+raw module Far
+cell box
+fn far() -> ptr { return address(box) }
+example { far() == null }

@@ -1,0 +1,4 @@
+module Sign
+fn positive(x: i32) -> i32 {
+  if x > 0 { return x }
+}

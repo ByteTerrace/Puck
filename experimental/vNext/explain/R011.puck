@@ -1,0 +1,2 @@
+raw module Bytes
+export fn at(v: [u8], i: u64) -> u8 { return v[i] }

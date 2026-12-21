@@ -1,0 +1,2 @@
+module Lift
+state { height: fixed64 = 0 }

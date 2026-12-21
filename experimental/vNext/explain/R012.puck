@@ -1,0 +1,5 @@
+raw module Bytes
+export fn part(v: [u8], a: u64, b: u64) -> u64 {
+  if a <= length(v) and b <= length(v) { return length(v[a..b]) }
+  return 0
+}

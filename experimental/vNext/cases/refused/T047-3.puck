@@ -1,0 +1,7 @@
+module Yard
+struct Span { low: i32 in 0..=100 = 0 high: i32 in 0..=100 = 10 }
+state {
+  span: Span
+  most: i32 in 0..=100 = 50
+  // says T047 placeholder
+} where span.high <= most

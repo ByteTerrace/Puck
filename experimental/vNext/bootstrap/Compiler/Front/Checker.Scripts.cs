@@ -20,6 +20,9 @@ public sealed partial class Checker {
     /// <summary>The member of a population whose script is being checked, and its name. They are found again whenever the script goes on, so nothing keeps them.</summary>
     readonly List<Variable> whose = [];
 
+    /// <summary>How many <c>until</c>s stand around the statement being checked with it in their body. A <c>wait</c> there is asked every tick.</summary>
+    int untils;
+
     static readonly Ty.Plain PlaceType = new(PType.Of(Kind.U8));
 
     /// <summary>Checks the body of a script as code of a tick, and makes the function that goes on with it from any place.</summary>
@@ -222,6 +225,7 @@ public sealed partial class Checker {
             return;
         }
         var stand = script.Stands[number];
+        var wake = untils > 0 ? locals.GetValueOrDefault(ScriptSymbol.Wake) : null;
         var until = s.Has("until");
         var lasts = until ? Constant(Ty.U32, 1) : Lasting(s);
         if (before is { } checks) {
@@ -246,6 +250,11 @@ public sealed partial class Checker {
         if (!flow.Dead) {
             Expr due = new Operate(Ty.U64, Arith.Add, Mode.Wrap, Clock(script), new Cast(Ty.U64, ConvertOp.Convert, lasts));
             if (Plants.Has(Plants.WaitShort)) due = new Operate(Ty.U64, Arith.Sub, Mode.Wrap, due, Constant(Ty.U64, 1));
+            if (wake is not null) {
+                // Inside an `until` the script goes on in the next tick to be asked, and keeps the tick at which this wait is over.
+                list.Add(new Store(Whole(wake), due) { Start = s.Span.Start });
+                due = new Operate(Ty.U64, Arith.Add, Mode.Wrap, Clock(script), Constant(Ty.U64, 1));
+            }
             var stands = Set(script, new Build(script.Type!, new[] { due, holds }));
             stands.Start = s.Span.Start;
             list.Add(stands);
@@ -255,6 +264,14 @@ public sealed partial class Checker {
         flow = Resumed(kept.Where(k => k.Assigned).Select(k => k.Local));
         hoisted.UnionWith(kept.Select(k => k.Local));
         var goes = Taking(script, variant, kept.Select(k => (k.Local, k.Member))).ToList();
+        if (wake is not null && variant.Of is Ty.Record again) {
+            // The `until` around it did not end it, and its own time is not over: it stands here again, with what it kept, for one more tick.
+            var still = new Filled(script.Places, variant, new Build(again, again.Members.Select(m => kept.FirstOrDefault(k => k.Member == m.Name) is { Local: { } v, Assigned: true } && v.Type.Leaves.SequenceEqual(m.Type.Leaves)
+                ? new Read(Whole(v)) : Zeroed(m.Type)).ToArray()));
+            var next = new Operate(Ty.U64, Arith.Add, Mode.Wrap, Clock(script), Constant(Ty.U64, 1));
+            goes.AddRange(Marks(script));
+            goes.Add(new Branch(new Comparison(Cmp.Lt, Clock(script), new Read(Whole(wake))), new Statement[] { Set(script, new Build(script.Type!, new Expr[] { next, still })), new Leave(null) }, Seq<Statement>.Empty));
+        }
         var writes = until && Changes(s.Nodes[0]);
         if (!until || writes) goes.AddRange(Marks(script));
         if (until) {
@@ -303,7 +320,7 @@ public sealed partial class Checker {
         }
     }
 
-    static bool Seconds(Syntax s) => s.Kind == SyntaxKind.Wait && (s.Has("seconds") || s.Has("second")) || s.Nodes.Any(Seconds);
+    static bool Seconds(Syntax s) => s.Kind is SyntaxKind.Wait or SyntaxKind.Until && (s.Has("seconds") || s.Has("second")) || s.Nodes.Any(Seconds);
 
     /// <summary>The number of ticks of <c>wait n seconds</c>: the nearest to it at the world's rate, half of one counting as one, and at least one.</summary>
     Expr InSeconds(Syntax n) {
@@ -347,14 +364,16 @@ public sealed partial class Checker {
     }
 
     /// <summary>The number of ticks of <c>wait n</c>, at least one.</summary>
-    Expr Lasting(Syntax s) {
-        var n = s.Nodes[0];
-        if (Seconds(s)) {
+    Expr Lasting(Syntax s) => Lasts(s.Nodes[0], s.Has("seconds") || s.Has("second"), "wait");
+
+    /// <summary>The number of ticks that <paramref name="n"/> says, in seconds or in ticks, for a <c>wait</c> or an <c>until</c>.</summary>
+    Expr Lasts(Syntax n, bool seconds, string what) {
+        if (seconds) {
             return InSeconds(n);
         }
         var ticks = Fit(n, Ty.U32);
         if (!ticks.Type.IsUnknown && ticks.Range.Low < 1) {
-            Error("R015", n.Span, new("A `wait` lasts at least one tick") {
+            Error("R015", n.Span, new($"A `{what}` lasts at least one tick") {
                 Note = $"The inferred range of {Quoted(n.Text, "this number")} is {Said(ticks)}.",
                 Help = "Declare a range that starts at 1, or wait only if the number is above zero.",
             }, Stand(n.Span, "1"));
@@ -438,6 +457,99 @@ public sealed partial class Checker {
         var goes = Whole(new Variable("goes", Ty.Bool, VariableKind.Local, s.Span));
         before = [new Store(goes, StandsIn(s.Nodes[1])), new Branch(Running, new Statement[] { new Store(goes, condition) }, Seq<Statement>.Empty)];
         return new Branch(new Read(goes), then, otherwise) { Guessed = Branch.ByData(condition, turning.Contains) };
+    }
+
+    /// <summary>
+    /// Checks <c>until cond { } else { }</c> and <c>until n seconds { }</c>: a part of a script that ends when the condition holds or the time is over, asked
+    /// where the script enters it and in every tick in which it waits inside. It then leaves the body from wherever it stood and runs the <c>else</c> in the same tick.
+    /// </summary>
+    /// <remarks>
+    /// A script that goes on looks for the place where it stood from the top of its body, so it passes this statement on the way to any <c>wait</c> inside.
+    /// There it reads the locals from before the body out of the place where it stood, and asks. If the answer ends the body it runs from here, as after a
+    /// <c>wait</c>, and takes the <c>else</c>. So an outer <c>until</c> is asked before an inner one, and nothing has to unwind.
+    /// </remarks>
+    Statement? Until(Syntax s, Ty result) {
+        if (s.Nodes.Count < 2 || s.Nodes[1].Kind != SyntaxKind.Block) {
+            return null;
+        }
+        if (scripting is not { } script || handing is not null) {
+            var word = tree.TokenAt(s.First).Span;
+            Error("E015", word, new("`until` can stand only in a script") {
+                Note = "It ends a part of a script at one of its `wait`s, and only a script waits.",
+                Help = where == Where.Tick ? "Move this code into a `script` and start it here." : "Ask with `if`, or make this a script.",
+            }, Stand(word, "if not"));
+            return null;
+        }
+        var (body, timed) = (s.Nodes[1], ScriptSymbol.Timed(s));
+        untils++;
+        var mine = new List<Variable>();
+        Variable Hidden(string name) {
+            if (locals.GetValueOrDefault(name) is { } there) return there;
+            var v = new Variable(name, Ty.U64, VariableKind.Local, s.Span) { Mutable = true };
+            Introduce(v);
+            flow.Assign(v);
+            hoisted.Add(v);
+            mine.Add(v);
+            return v;
+        }
+        Hidden(ScriptSymbol.Wake);
+        Expr ended;
+        Statement? begins = null;
+        if (timed) {
+            var deadline = Hidden(ScriptSymbol.Ends + untils);
+            var lasts = Lasts(s.Nodes[0], s.Has("seconds") || s.Has("second"), "until");
+            begins = new Store(Whole(deadline), new Operate(Ty.U64, Arith.Add, Mode.Wrap, Clock(script), new Cast(Ty.U64, ConvertOp.Convert, lasts)));
+            ended = new Comparison(Cmp.Ge, Clock(script), new Read(Whole(deadline)));
+        } else {
+            alone = s.Nodes[0].Span;
+            ended = Fit(s.Nodes[0], Ty.Bool);
+            Doubt(s.Nodes[0]);
+        }
+        // What each place in the body keeps of the locals from before it: the condition and the `else` read them.
+        var (taken, held) = (new List<Statement>(), new List<Variable>());
+        if (Numbered(body) is var (first, last)) {
+            for (var k = first; k <= last && k - ScriptSymbol.First < script.Stands.Count; k++) {
+                var from = script.Stands[k - ScriptSymbol.First].Locals.Where(l => l.Declared.Start < body.Span.Start)
+                    .Select(l => (Local: l.Loop < 0 ? locals.GetValueOrDefault(l.Name) : turned.GetValueOrDefault(l.Loop).Stop, l.Member)).Where(x => x.Local is { Type.IsUnknown: false }).Select(x => (x.Local!, x.Member)).ToList();
+                held.AddRange(from.Select(x => x.Item1));
+                taken.Add(new Branch(Stands(k, k), Taking(script, script.Places.Values[k], from).ToArray(), Seq<Statement>.Empty));
+            }
+        }
+        var outside = flow;
+        flow = outside.Clone();
+        if (!timed) Narrow(ended, false);
+        var then = Statements(body, result);
+        var afterThen = flow;
+        untils--;
+        // The `else` begins where the script entered and the end had come already, or where it went on inside and was asked.
+        flow = outside.Clone();
+        if (!timed) Narrow(ended, true);
+        if (taken.Count > 0) {
+            var entered = flow;
+            flow = Resumed(held.Distinct().Where(outside.Assigned));
+            if (!timed) Narrow(ended, true);
+            flow = Flow.Join(entered, flow);
+        }
+        var otherwise = s.Nodes.Count > 2 ? Statements(s.Nodes[2], result) : Seq<Statement>.Empty;
+        flow = Flow.Join(afterThen, flow);
+        mine.ForEach(Retire);
+        if (ended.Type.IsUnknown) {
+            return null;
+        }
+        var goes = Whole(new Variable("goes", Ty.Bool, VariableKind.Local, s.Span));
+        // It is in the body if it stood there, or enters it now. Then the end is asked, once: a script that stood inside and is ended runs from here on.
+        var enters = new List<Statement>();
+        if (begins is not null) enters.Add(begins);
+        enters.Add(new Store(goes, Constant(Ty.Bool, 1)));
+        Statement[] runs = [.. Marks(script), Going];
+        Statement[] over = [new Branch(Running, Seq<Statement>.Empty, runs), new Store(goes, Constant(Ty.Bool, 0))];
+        Expr asks = Plants.Has(Plants.UntilUnasked) ? new Logic(true, new Read(goes), Running) : new Read(goes);
+        before = [
+            new Store(goes, StandsIn(body)),
+            new Branch(Running, enters.ToArray(), new Statement[] { new Branch(new Read(goes), taken.ToArray(), Seq<Statement>.Empty) }),
+            new Branch(asks, new Statement[] { new Branch(ended, over, Seq<Statement>.Empty) }, Seq<Statement>.Empty),
+        ];
+        return new Branch(new Read(goes), then, otherwise);
     }
 
     /// <summary>Checks a <c>while</c> that holds a <c>wait</c>. If each turn waits it needs no bound; else its bound counts the turns of one tick.</summary>

@@ -1,0 +1,4 @@
+raw module Main
+foreign puck {
+  fn pointer(x: u32, ...) -> u32
+}

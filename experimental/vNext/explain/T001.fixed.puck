@@ -1,0 +1,2 @@
+module Lamp
+fn lit(level: u32) -> bool { return level != 0 }

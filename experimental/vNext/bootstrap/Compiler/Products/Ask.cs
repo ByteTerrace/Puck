@@ -159,6 +159,13 @@ public sealed partial class ReferencePages {
         return [.. told.OrderBy(t => !t.Opens).Take(2).Select(t => t.Text)];
     }
 
+    /// <summary>Every constant of one number in <paramref name="programs"/>, as <c>Module.name</c>, with what it is worth. Nothing where a program has a mistake.</summary>
+    public static List<(string Name, string Worth)> Worths(IReadOnlyList<IReadOnlyList<string>> programs) {
+        var made = new ReferencePages();
+        if (made.Load(programs, out _) is { Count: > 0 }) return [];
+        return [.. made.pages.Values.Where(p => p.Symbol is not null).SelectMany(p => p.Symbol!.Worth.Select(w => (Name: $"{p.Name}.{w.Key}", Worth: w.Value))).Distinct().OrderBy(w => w.Name, StringComparer.Ordinal)];
+    }
+
     /// <summary>Lists locations matching the name suffix <paramref name="asked"/>. Above 12 matches, omits docs, uses, call and timing details.</summary>
     public static IReadOnlyList<Diagnostic> Ask(IReadOnlyList<IReadOnlyList<string>> programs, string asked, Action<string> say) {
         var made = new ReferencePages();
@@ -202,6 +209,10 @@ public sealed partial class ReferencePages {
             foreach (var form in forms.Skip(1)) say($"  {Where(form.Page, form.Item.Span.Start)}  shader overload: {Words.Said(form.Item)}");
             say($"  {head.TrimEnd().ReplaceLineEndings("\n  ")}");
             if (Words.Said(n.Item) is { Length: > 0 } words) say($"  {words.ReplaceLineEndings("\n  ")}");
+            // A constant that is a formula says what the formula gives.
+            if (n.Path.Length == 2 && n.Item.Kind == SyntaxKind.Constant && n.Page.Symbol?.Worth.GetValueOrDefault(n.Path[1]) is { } worth && n.Item.Nodes is [.., var formula] && formula.Text.Trim() != worth) {
+                say($"  It is worth `{worth}`.");
+            }
             if (n.Path.Length == 1) {
                 var exports = Words.Seen(n.Item).ToList();
                 if (exports.Count == 0) say("  This module has no exports.");
@@ -246,6 +257,28 @@ public sealed partial class ReferencePages {
                 say($"  {by.Key.ToString().ToLowerInvariant()}");
                 foreach (var m in by.GroupBy(u => u.From).OrderBy(g => g.Key.File, StringComparer.Ordinal)) {
                     say($"    {Where(m.Key, m.Min(u => u.Name.At.Start))}  " + string.Join("; ", m.OrderBy(u => u.Name.At.Start).GroupBy(u => u.Name.Owner).Select(o => $"{(o.Key.Length == 0 ? m.Key.Name : o.Key)} {string.Join(' ', o.Select(u => m.Key.Syntax.Tree.Source.Position(u.Name.At.Start).Line).Distinct())}")));
+                }
+            }
+            // A constant that is made of this one stands for it under another name: what uses that constant uses this one too.
+            if (n.Path.Length == 2 && n.Item.Kind == SyntaxKind.Constant) {
+                var through = new List<(Named Made, List<(Page From, Reference Name)> Uses)>();
+                var seen = new HashSet<(Page, string)> { (n.Page, n.Path[1]) };
+                void Follow(Named of) {
+                    var made = of.Page.In.Where(u => Is(of, u.Name) && u.Name.Use == Uses.Reads)
+                        .SelectMany(u => all.Where(x => x.Page == u.From && x.Path.Length == 2 && x.Path[1] == u.Name.Owner && x.Item.Kind == SyntaxKind.Constant).Take(1)).ToList();
+                    foreach (var constant in made) {
+                        if (!seen.Add((constant.Page, constant.Path[1]))) continue;
+                        through.Add((constant, [.. constant.Page.In.Where(u => Is(constant, u.Name) && u.Name.Use != Uses.Mentions && !all.Any(x => x.Page == u.From && x.Path.Length == 2 && x.Path[1] == u.Name.Owner && x.Item.Kind == SyntaxKind.Constant))]));
+                        Follow(constant);
+                    }
+                }
+                Follow(n);
+                if (through.Sum(t => t.Uses.Count) is > 0 and var more) {
+                    say($"  {more} more {(more == 1 ? "use" : "uses")} through constants that are made of it:");
+                    foreach (var (constant, of) in through.Where(t => t.Uses.Count > 0)) {
+                        say($"    {constant.Text}{(constant.Page.Symbol?.Worth.GetValueOrDefault(constant.Path[1]) is { } value ? $" = {value}" : "")}  " + string.Join("; ", of.GroupBy(u => u.From).OrderBy(g => g.Key.File, StringComparer.Ordinal)
+                            .Select(m => $"{Where(m.Key, m.Min(u => u.Name.At.Start))} " + string.Join(", ", m.GroupBy(u => u.Name.Owner).Select(o => $"{(o.Key.Length == 0 ? m.Key.Name : o.Key)} {string.Join(' ', o.Select(u => m.Key.Syntax.Tree.Source.Position(u.Name.At.Start).Line).Distinct())}")))));
+                    }
                 }
             }
         }
