@@ -1292,15 +1292,15 @@ public static partial class Explain {
             export struct Two { a: [u8] b: [u8] }
             fn f(v: [u8]) -> Two { return Two(a = v, b = v) }
             """),
-        new("T018", "A call must pass the exact number of arguments the function expects.",
-            """
-            module Bound
-            fn f(x: i32) -> i32 { return clamp(x, -1) }
-            """,
-            """
-            module Bound
-            fn f(x: i32) -> i32 { return clamp(x, -1, 1) }
-            """),
+        new("T018", "Supply each missing argument in declaration order.",
+            "module M fn f(x: u8) {} example { f() }",
+            "module M fn f(x: u8) {} example { f(x = 1) }", "missing"),
+        new("T018", "Remove extra arguments.",
+            "module M fn f() {} example { f(1) }",
+            "module M fn f() {} example { f() }", "extra"),
+        new("T018", "Use `clamp` with a bounded destination or give both limits.",
+            "module M fn f(x: i32) -> i32 { return clamp(x, -1) }",
+            "module M fn f(x: i32) -> i32 { return clamp(x, -1, 1) }", "clamp"),
         new("T019", "`sat` takes one integer operation, `wrap` an integer or `unit64` operation, and `abs` a signed value.",
             """
             module Size
@@ -1460,17 +1460,21 @@ public static partial class Explain {
               return m
             }
             """),
-        new("T033", "Arguments and struct members are named, in the order they are declared; only a `positional fn` takes them by place.",
-            """
-            module Lift
-            fn twice(x: fixed64) -> fixed64 { return x * 2 }
-            fn up(step: fixed64) -> fixed64 { return twice(step) }
-            """,
-            """
-            module Lift
-            fn twice(x: fixed64) -> fixed64 { return x * 2 }
-            fn up(step: fixed64) -> fixed64 { return twice(x = step) }
-            """),
+        new("T033", "Name each unnamed argument.",
+            "module M fn f(x: u8) {} example { f(1) }",
+            "module M fn f(x: u8) {} example { f(x = 1) }", "names"),
+        new("T033", "Pass named arguments in declaration order.",
+            "module M fn f(x: u8, y: u8) {} example { f(y = 1, x = 2) }",
+            "module M fn f(x: u8, y: u8) {} example { f(x = 2, y = 1) }", "order"),
+        new("T033", "Use the declared parameter name.",
+            "module M fn f(x: u8) {} example { f(y = 1) }",
+            "module M fn f(x: u8) {} example { f(x = 1) }", "unknown"),
+        new("T033", "Omit argument names for a `positional fn`.",
+            "module M positional fn f(x: u8) {} example { f(x = 1) }",
+            "module M positional fn f(x: u8) {} example { f(1) }", "positional"),
+        new("T033", "Initialize struct members in declaration order.",
+            "module M struct S { x: u8 y: u8 } fn f() { let s = S(y = 1, x = 2) }",
+            "module M struct S { x: u8 y: u8 } fn f() { let s = S(x = 2, y = 1) }", "member"),
         new("T034", "A `u64x4` operation runs as four lanes or two halves only where each step can be split that way.",
             """
             raw module Four

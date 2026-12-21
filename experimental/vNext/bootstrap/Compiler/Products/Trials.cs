@@ -356,9 +356,10 @@ public sealed class Trials {
             why = $"{why} `stack(State)` has run `begin`.".TrimStart();
         var input = found.Input is { } failing ? Edges.Said(f.Parameters.SkipLast(1), failing, f.Chosen?.Kind) : "";
         var chose = f.Chosen is { } chosen ? $" (with {string.Join(" and ", new[] { (chosen.Name, chosen.Kind.Name), (chosen.Span, $"{chosen.Lanes}") }.Where(p => p.Item1.Length > 0).Select(p => $"`{p.Item1} = {p.Item2}`"))})" : "";
-        wrong.Add("X004", source, at, input == ""
-            ? new(f.Parameters.Count > 1 ? $"`every` test failed{chose}" : "Example failed") { Note = why.Length > 0 ? why : null }
-            : new($"`every` test failed{chose}") { Note = $"Failing input: `{input}`. {why}", Help = "Add an `example` after `every` with these inputs, spelling any `\\xNN` escapes as byte values." });
+        wrong.Add("X004", source, at, new(f.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) ? $"`every` test failed{chose}" : "Example failed") {
+            Note = input.Length > 0 ? $"Failing input: `{input}`. {why}".TrimEnd() : why.Length > 0 ? why : null,
+            Help = input.Length > 0 ? "Check the result for this input against the condition in `every`." : null,
+        });
     }
 
     /// <summary>Per-thread interpreter runner for a single example or property function.</summary>
