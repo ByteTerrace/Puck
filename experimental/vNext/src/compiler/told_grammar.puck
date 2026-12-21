@@ -1,0 +1,9 @@
+/// The words of the mistakes that the parser reports.
+module ToldGrammar
+import Words
+import Said
+
+/// Writes what the mistake `d` of the parser says into the message that is open in `b`: its problem, note, help and
+/// name, and its edits. `source` is the text that was parsed and `tokens` are its tokens.
+export fn say(b: &Said.Book, source: [u8], tokens: [Words.Token], d: Words.Diag) {
+}
