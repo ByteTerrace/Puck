@@ -1,9 +1,11 @@
 /// Conservative-advancement sweeps of a capsule or sphere along a straight move against a box, cylinder, or capsule.
 /// Every fraction of the move up to the returned fraction is proved free of overlap, regardless of speed or thickness.
 module Sweeps
+import Bits
 import Boxes
 import Cylinders
 import Segments
+import Vectors
 
 // Body start and move are each within 64 m of the solid's center, keeping all queries within 128 m where closest points
 // are exact.
@@ -12,6 +14,13 @@ const whole = 4611686018427387904  // unit64 value 1.0 (2^62 raw steps)
 
 // Upper bound in raw steps by which a measured gap can exceed the true gap (3 * sqrt(3) / 2 <= 3 across three points).
 const slack = 3
+
+// A body may sink in by this many raw steps, an eighth of a millimeter. So one that lies on a row of solids slides along
+// them and does not catch where they meet.
+const skin = 8
+
+// Nearly all sweeps end within 6 steps.
+const most_steps = 32
 
 /// An upright cylinder centered on the y axis, from `-half` to `half`.
 export struct Upright {
@@ -38,16 +47,25 @@ export enum Solid {
   capsule(Rod)                 /// Capsule.
 }
 
-/// Why a sweep stopped.
-export enum Stop {
-  clear    /// The whole move is clear.
-  contact  /// Body is (or may be) within the tolerance of the solid.
-  spent    /// Iteration budget ran out before clearing or contacting.
+/// Where a moving body meets a solid.
+export struct Touch {
+  /// The fraction of the move up to which the body is clear, 0 if it starts within the solid.
+  share: unit64 in 0..=1
+  /// Unit direction from the solid to the body.
+  normal: unit64x3
+  /// The point of the solid that the body meets.
+  on: fixed64x3
 }
 
-/// Result of a sweep. Every fraction of the move up to `share` is clear unless the body starts inside the solid
-/// (`share` is 0 with `stop` set to `Stop.contact`). `steps` is the number of gap queries evaluated.
-export struct Swept { share: unit64 stop: Stop steps: u32 }
+/// What a sweep found.
+export enum Swept {
+  /// The body meets nothing in the whole move.
+  clear
+  /// The body meets the solid.
+  contact(Touch)
+  /// The steps ran out. The body is clear up to this fraction, and of the rest nothing is known.
+  spent(unit64 in 0..=1)
+}
 
 // Axis-aligned bounding box enclosing the solid.
 fn bounds(solid: Solid) -> Boxes.Box(3) {
@@ -66,16 +84,13 @@ fn bounds(solid: Solid) -> Boxes.Box(3) {
   }
 }
 
-// Measured distance in raw steps between the solid's core and the segment `at` to `at + core` (length rounded down).
-// Subtracting `slack` yields a lower bound on the true distance.
-fn apart(solid: Solid, at: fixed64x3 in -2 * reach..=2 * reach, core: fixed64x3 in -16..=16) -> i128 in 0..=1 << 64 {
-  var gap = fixed64x3(0)
+// The point of the segment `at` to `at + core` that is nearest to the solid's core, and the gap from there.
+fn nearest(solid: Solid, at: fixed64x3 in -2 * reach..=2 * reach, core: fixed64x3 in -16..=16) -> Segments.Near {
   match solid {
-    box(half) { gap = Segments.nearest_box(half = half, from = at, by = core).gap }
-    cylinder(c) { gap = Segments.nearest_cylinder(radius = c.radius, half = c.half, from = at, by = core).gap }
-    capsule(r) { gap = Segments.nearest(a = at, a_by = core, b = r.from, b_by = r.by).gap }
+    box(half) { return Segments.nearest_box(half = half, from = at, by = core) }
+    cylinder(c) { return Segments.nearest_cylinder(radius = c.radius, half = c.half, from = at, by = core) }
+    capsule(r) { return Segments.nearest(a = at, a_by = core, b = r.from, b_by = r.by) }
   }
-  return length_of(gap = gap)
 }
 
 // Radius added around the solid's core (nonzero only for capsules).
@@ -87,54 +102,106 @@ fn padding(solid: Solid) -> i64 in 0..=1 << 20 {
   }
 }
 
-/// Sweeps a capsule (core from `at` to `at + core`, radius `radius`) along `by` against `solid`, returning how much of
-/// the move is clear before contact may occur. A zero `core` represents a sphere.
+// A direction with its largest lane between 2^29 and 2^30, so that its length is known to one part in 2^29.
+const steep = 1073741824
+fn scaled(v: i64x3 in -(1 << 32)..=1 << 32) -> i64x3 in -steep..=steep {
+  let top = max(abs(v.x), max(abs(v.y), abs(v.z)))
+  let up = i64(sat(30 - Bits.bit_length(x = u64(top))))
+  let out: i64x3 in -steep..=steep = v << up else { return (0, 0, 0) }
+  return out
+}
+
+// How far the solid's core reaches along `n`, rounded up, in raw steps times the length of `n`.
+fn reaches(solid: Solid, n: i64x3 in -steep..=steep) -> i64 in -(1 << 57)..=1 << 57 {
+  match solid {
+    box(half) { return abs(n.x) * raw(half.x) + abs(n.y) * raw(half.y) + abs(n.z) * raw(half.z) }
+    cylinder(c) { return length_up(v = (n.x, 0, n.z)) * raw(c.radius) + abs(n.y) * raw(c.half) }
+    capsule(r) { return dot(n = n, v = r.from) + max(dot(n = n, v = r.by), 0) }
+  }
+}
+fn dot(n: i64x3 in -steep..=steep, v: fixed64x3 in -reach..=reach) -> i64 in -(1 << 54)..=1 << 54 {
+  return n.x * raw(v.x) + n.y * raw(v.y) + n.z * raw(v.z)
+}
+fn length_down(v: i64x3 in -steep..=steep) -> i64 in 0..=1 << 31 {
+  return i64(isqrt(u64(v.x * v.x + v.y * v.y + v.z * v.z)))
+}
+fn length_up(v: i64x3 in -steep..=steep) -> i64 in 0..=1 << 31 {
+  let square = u64(v.x * v.x + v.y * v.y + v.z * v.z)
+  let root = isqrt(square)
+  return if root * root < square then root + 1 else root
+}
+
+/// Sweeps a capsule (core from `at` to `at + core`, radius `radius`) along `by` against `solid`. A zero `core` is a
+/// sphere.
 ///
-/// Bounding boxes are tested first: if they never overlap, the move clears in 0 steps; otherwise the sweep starts at
-/// box entry and clears past box exit. Each iteration queries the closest-point gap, subtracts both radii and rounding
-/// slack, and advances by that conservative distance. Stops with `Stop.contact` when remaining clearance is at most
-/// `tolerance`, or with `Stop.spent` after `budget` iterations. A smaller `budget` yields a prefix of a larger one.
+/// A body that starts within the solid meets it at once if it moves farther in, and is clear if it moves out or along.
+/// One that would sink in by less than an eighth of a millimeter is clear too.
+///
+/// Each step takes the plane between the body and the solid where they are nearest, and goes on to where the body
+/// reaches it. Up to there nothing touches, whatever the speed and however thin the solid, and rounding only shortens
+/// it.
 export fn sweep(
   solid: Solid,
   at: fixed64x3 in -reach..=reach,
   core: fixed64x3 in -16..=16,
   radius: fixed64 in 0..=16,
   by: fixed64x3 in -reach..=reach,
-  tolerance: fixed64 in 0..=16,
-  budget: u32 in 1..=65536,
 ) -> Swept {
-  // Minkowski difference: test the body's least corner moving through the solid's box expanded by the body's size.
+  // Bounding boxes first: the body's least corner moves through the solid's box expanded by the body's size.
   let end = at + core
   let body = Boxes.Box(least = min(at, end) - fixed64x3(radius), greatest = max(at, end) + fixed64x3(radius))
   let held = bounds(solid = solid)
   let grown = Boxes.Box(least = held.least - (body.greatest - body.least), greatest = held.greatest)
-  let span = Boxes.crossed3(of = grown, from = body.least, by = by) else {
-    return Swept(share = 1, stop = .clear, steps = 0)
-  }
-  // Both fractions round down: boxes are separate before `enters` and permanently separate starting at `leaves + 1` raw steps.
+  let span = Boxes.crossed3(of = grown, from = body.least, by = by) else { return .clear }
   // `Boxes.Span` guarantees `0..=1` by contract rather than refinement type.
-  var s: i128 in 0..=whole = clamp(i128(raw(span.enters)), 0, whole)
-  let leaves = raw(span.leaves)
-  let past = leaves + 1
-  // Move length in raw steps, rounded up (at least 1 so a stationary body clears on any positive gap).
-  let bx = u128(abs(i128(raw(by.x))))
-  let by_y = u128(abs(i128(raw(by.y))))
-  let bz = u128(abs(i128(raw(by.z))))
-  let square = bx * bx + by_y * by_y + bz * bz
-  let root = isqrt(square)
-  let length = max(i128(if root * root < square then root + 1 else root), 1)
-  let other = raw(radius) + i128(padding(solid = solid))
-  var steps: u32 = 0
-  for _ in 0..budget {
-    if s >= past { return Swept(share = 1, stop = .clear, steps = steps) }
-    let room = apart(solid = solid, at = at + by * unit_raw(i64(s)), core = core) - slack - other
-    steps += 1
-    if room <= raw(tolerance) { return Swept(share = unit_raw(i64(s)), stop = .contact, steps = steps) }
-    let ahead = (room << 62) / length
-    let next: i128 in 0..whole = s + ahead else { return Swept(share = 1, stop = .clear, steps = steps) }
-    s = next
+  let enters: i64 in 0..=whole = clamp(raw(span.enters), 0, whole)
+  var s: i64 in 0..=whole = enters
+  let longest = max(abs(raw(by.x)), max(abs(raw(by.y)), abs(raw(by.z))))
+  // The fraction in which no lane moves by more than a raw step.
+  let step = whole / max(longest, 1)
+  let far = max(length_up(v = (raw(by.x), raw(by.y), raw(by.z))), 1)
+  let thick = raw(radius) + padding(solid = solid)
+  let within = max(thick - skin, 0)
+  // Toward where the body comes from, until a gap says better.
+  var n: i64x3 in -steep..=steep = scaled(v = (-raw(by.x), -raw(by.y), -raw(by.z)))
+  for _ in 0..most_steps {
+    let near = nearest(solid = solid, at = at + by * unit_raw(s), core = core)
+    // Both lie within 192 m of the solid's center.
+    let gap: fixed64x3 in -4 * reach..=4 * reach = near.gap else { return .spent(unit_raw(s)) }
+    if gap != (0, 0, 0) { n = scaled(v = (raw(gap.x), raw(gap.y), raw(gap.z))) }
+    // Along `n` the body is `room + pace * s` away from the solid at the fraction `s`.
+    let pace = dot(n = n, v = by)
+    if pace >= 0 { return .clear }
+    let room = dot(n = n, v = at)
+        + min(dot(n = n, v = core), 0)
+        - reaches(solid = solid, n = n)
+        - length_up(v = n) * within
+    let next: i128 in -(1 << 120)..=1 << 120 = (i128(room) << 62) / -i128(pace)
+    if next >= whole { return .clear }
+    var ahead: i64 in 0..=whole = max(next, s) else { return .spent(unit_raw(s)) }
+    if ahead <= s + step {
+      // Near a curved solid a short gap says little of the direction. No way is quicker than straight across the gap.
+      let free = length_down(v = (raw(gap.x), raw(gap.y), raw(gap.z))) - slack - within
+      let across = s + (i128(free) << 62) / far
+      if across >= whole { return .clear }
+      ahead = max(across, ahead) else { return .spent(unit_raw(s)) }
+    }
+    if ahead <= s + step {
+      // Back to where the body is a full radius away. Before this place the distance fell at least as fast as here.
+      let short = max(thick - length_down(v = (raw(gap.x), raw(gap.y), raw(gap.z))), 0)
+      let back = (i128(short * length_up(v = n)) << 62) / -i128(pace)
+      let share = i64(max(if short == 0 then i128(ahead) else s - back, enters))
+      let there = nearest(solid = solid, at = at + by * unit_raw(share), core = core)
+      let apart: fixed64x3 in -4 * reach..=4 * reach = there.gap else { return .spent(unit_raw(s)) }
+      if apart != (0, 0, 0) { n = scaled(v = (raw(apart.x), raw(apart.y), raw(apart.z))) }
+      let normal = Vectors.unit(v = (from_raw(n.x), from_raw(n.y), from_raw(n.z))) else { return .spent(unit_raw(s)) }
+      // Where the middle lines cross they meet within the solid, and else on its surface.
+      let out = if apart == (0, 0, 0) then fixed64x3(0) else normal * from_raw(padding(solid = solid))
+      return .contact(Touch(share = unit_raw(share), normal = normal, on = there.on - apart + out))
+    }
+    s = ahead
   }
-  return Swept(share = unit_raw(i64(s)), stop = .spent, steps = steps)
+  return .spent(unit_raw(s))
 }
 
 every(
@@ -144,134 +211,100 @@ every(
   core: fixed64x3 in -2..=2,
   radius: fixed64 in 0..=1,
   by: fixed64x3 in -16..=16,
-  tolerance: fixed64 in 0..=0.25,
   u: unit64 in 0..=1,
   v: unit64 in 0..=1,
-  budget: u32 in 1..=48,
   sphere: bool,
 ) {
   let solid = made(kind = kind, size = size)
   let c = if sphere then fixed64x3(0) else core
-  let w = sweep(solid = solid, at = at, core = c, radius = radius, by = by, tolerance = tolerance, budget = budget)
-  w.steps <= budget
-  (w.share == 1) == (w.stop == .clear)
-  w.stop != .spent or w.steps == budget
-  w.steps > 0 or w.stop == .clear
-  // Clear up to `w.share` (within rounding) unless starting inside: earlier fractions stay separated.
+  let found = sweep(solid = solid, at = at, core = c, radius = radius, by = by)
+  let share = until(of = found)
   let other = raw(radius) + padding(solid = solid)
-  w.share == 0 or apart(solid = solid, at = at + by * (w.share * u), core = c) + slack + 1 >= other
-  // Every point along the core is likewise clear, checked with each solid's point distance.
-  w.share == 0 or point_apart(solid = solid, point = at + by * (w.share * u) + c * v) + slack + 1 >= other
-  w.share == 0 or point_apart(solid = solid, point = at + by * w.share) + slack + 1 >= other
-  w.share == 0 or point_apart(solid = solid, point = at + by * w.share + c) + slack + 1 >= other
-  // A sphere's exact center at any 2^-30-grid fraction before `w.share` stays at least `radius` outside a box.
-  // `Boxes.Span` guarantees `0..=1` by contract rather than refinement type.
-  let k = clamp(raw(w.share * u) >> 32, 0, 1 << 30)
-  kind != 0 or not sphere or w.share == 0 or sphere_out(half = size, at = at, by = by, k = k, radius = radius)
-  // On contact, the conservative gap is at most `tolerance`.
-  w.stop != .contact or apart(solid = solid, at = at + by * w.share, core = c) - slack - other <= raw(tolerance)
-  // Increasing the budget continues from where a smaller budget stopped and matches finished results.
-  let more = sweep(
-    solid = solid,
-    at = at,
-    core = c,
-    radius = radius,
-    by = by,
-    tolerance = tolerance,
-    budget = budget + 7,
-  )
-  more.share >= w.share
-  w.stop == .spent or (more.share == w.share and more.stop == w.stop and more.steps == w.steps)
+  // Up to there it is nowhere nearer than the radii, or than it was at the start: at its middle line and at each point of it.
+  // Where the middle lines all but cross at the start, there is no saying which way is out.
+  let start = measured(solid = solid, at = at, core = c)
+  let near = if start < 512 then min(other, 0) else min(other, start)
+  measured(solid = solid, at = at + by * (share * u), core = c) + slack + skin + 1 >= near
+  point_apart(solid = solid, point = at + by * (share * u) + c * v) + slack + skin + 1 >= near
+  let last = measured(solid = solid, at = at + by * share, core = c)
+  last + slack + skin + 1 >= near
+  // Only bodies and solids of less than 16 mm run out of steps, sliding along each other, and meet at a rough angle.
+  let fine = other >= 1024
+  let hit = met(of = found) else { return share == 1 or not fine }
+  // It is there, to a millimeter, and moves farther in.
+  last <= other + close
+  abs(sum(hit.normal * hit.normal) - 1) < 0.000001 and (not fine or sum(hit.normal * by) < 0)
+  // The point met lies in the solid. If the body did not start there, it is on both surfaces.
+  let on: fixed64x3 in -reach..=reach = hit.on else { return false }
+  let deep = padding(solid = solid) - point_apart(solid = solid, point = on)
+  let off = from_body(at = at + by * share, core = c, on = on) - raw(radius)
+  deep >= -close and (share == 0 or (deep <= close and (not fine or abs(off) <= close)))
 }
 
 example {
   let cube = Solid.box((1, 1, 1))
-  // Head on into a face: the sphere touches it at 0.35 of the move, measured once.
-  let face = sweep(
-    solid = cube,
-    at = (-5, 0, 0),
-    core = (0, 0, 0),
-    radius = 0.5,
-    by = (10, 0, 0),
-    tolerance = 0,
-    budget = 64,
-  )
-  face.stop == .contact and face.steps == 1 and face.share <= 0.35 and face.share > 0.3499
-  // Passes over an edge (boxes overlap, shapes do not): clears after advancing along the top.
-  let edge = sweep(
-    solid = cube,
-    at = (-5, 1.4, 1.4),
-    core = (0, 0, 0),
-    radius = 0.5,
-    by = (10, 0, 0),
-    tolerance = 0,
-    budget = 64,
-  )
-  edge.stop == .clear and edge.share == 1 and edge.steps > 20
-  // Grazes an edge at exactly the tolerance distance: reports contact instead of creeping along the top.
-  let rim = sweep(
-    solid = cube,
-    at = (-5, 1.45, 1.45),
-    core = (0, 0, 0),
-    radius = 0.5,
-    by = (10, 0, 0),
-    tolerance = from_raw(8935),
-    budget = 64,
-  )
-  rim.stop == .contact and rim.share >= 0.4 and rim.share <= 0.6
+  let still: fixed64x3 = (0, 0, 0)
+  // Head on into a face: the sphere touches it at 0.35 of the move.
+  let face = met(of = sweep(solid = cube, at = (-5, 0, 0), core = still, radius = 0.5, by = (10, 0, 0))) else {
+    return false
+  }
+  face.share <= 0.35 and face.share > 0.34999 and face.normal == (-1, 0, 0) and face.on == (-1, 0, 0)
+  // Passes over an edge: the boxes overlap and the shapes do not.
+  until(of = sweep(solid = cube, at = (-5, 1.4, 1.4), core = still, radius = 0.5, by = (10, 0, 0))) == 1
   // A capsule lying along the move meets a face by its front end, at 0.275 of the move.
-  let lying = sweep(
-    solid = cube,
-    at = (-6, 0, 0),
-    core = (2, 0, 0),
-    radius = 0.25,
-    by = (10, 0, 0),
-    tolerance = 0,
-    budget = 64,
-  )
-  lying.stop == .contact and lying.share <= 0.275 and lying.share > 0.2749
-  // Bounding boxes do not overlap: clears in 0 steps.
-  let wide = sweep(
-    solid = cube,
-    at = (-5, 3, 0),
-    core = (0, 0, 0),
-    radius = 0.5,
-    by = (10, 0, 0),
-    tolerance = 0,
-    budget = 64,
-  )
-  wide.stop == .clear and wide.steps == 0
+  let lying = until(of = sweep(solid = cube, at = (-6, 0, 0), core = (2, 0, 0), radius = 0.25, by = (10, 0, 0)))
+  lying <= 0.275 and lying > 0.27499
   // Two upright capsules meet side on at 0.45 of the move.
   let post = Solid.capsule(Rod(from = (0, -1, 0), by = (0, 2, 0), radius = 0.25))
-  let side = sweep(
-    solid = post,
-    at = (-5, -1, 0),
-    core = (0, 2, 0),
-    radius = 0.25,
-    by = (10, 0, 0),
-    tolerance = 0,
-    budget = 64,
-  )
-  side.stop == .contact and side.share <= 0.45 and side.share > 0.4499
+  let side = until(of = sweep(solid = post, at = (-5, -1, 0), core = (0, 2, 0), radius = 0.25, by = (10, 0, 0)))
+  side <= 0.45 and side > 0.44999
   // A sphere beside a cylinder's middle meets its wall where `x^2 + 1.2^2 = 1.5^2`, at 0.41 of the move.
   let pillar = Solid.cylinder(Upright(radius = 1, half = 1))
-  let wall = sweep(
-    solid = pillar,
-    at = (-5, 0, 1.2),
-    core = (0, 0, 0),
-    radius = 0.5,
-    by = (10, 0, 0),
-    tolerance = 0.001,
-    budget = 64,
-  )
-  wall.stop == .contact and wall.share <= 0.41 and wall.share > 0.409
+  let wall = until(of = sweep(solid = pillar, at = (-5, 0, 1.2), core = still, radius = 0.5, by = (10, 0, 0)))
+  wall <= 0.41 and wall > 0.40999
+  // One that lies on a row of cubes passes from one to the next.
+  until(of = sweep(solid = cube, at = (-5, 1.5, 0), core = still, radius = 0.5, by = (10, 0, 0))) == 1
+  // A body that touches a face moves along it and away from it, and not into it.
+  until(of = sweep(solid = cube, at = (-1.5, 0, 0), core = still, radius = 0.5, by = (0, 0.5, 0))) == 1
+  until(of = sweep(solid = cube, at = (-1.25, 0, 0), core = still, radius = 0.5, by = (-1, 0.5, 0))) == 1
+  until(of = sweep(solid = cube, at = (-1.5, 0, 0), core = still, radius = 0.5, by = (0.125, 0.5, 0))) == 0
 }
 
 // Gallery model, not recorded: a moving body sweeps a tick's move, 5 to 15 m/s at 30 Hz, against the box colliders near
 // it (docs/reference/physics.md:484). The capsule is 0.35 m round and 2.06 m tall, a core of 1.36 m
-// (worlds/gallery/building/layout.puck:644). The tolerance of 1 mm is this module's choice, not the gallery's.
+// (worlds/gallery/building/layout.puck:644).
 usual(half: fixed64x3 in 0.25..=4, at: fixed64x3 in -6..=6, by: fixed64x3 in -0.5..=0.5) {
-  sweep(solid = .box(half), at = at, core = (0, 1.36, 0), radius = 0.35, by = by, tolerance = 0.001, budget = 64)
+  sweep(solid = .box(half), at = at, core = (0, 1.36, 0), radius = 0.35, by = by)
+}
+
+// How close to the solid a body is where it meets it, in raw steps, and how exact the point is: a millimeter.
+const close = 64
+
+fn until(of: Swept) -> unit64 in 0..=1 {
+  match of {
+    clear { return 1 }
+    contact(t) { return t.share }
+    spent(share) { return share }
+  }
+}
+fn met(of: Swept) -> Touch? {
+  match of {
+    clear { return none }
+    spent(_) { return none }
+    contact(t) { return t }
+  }
+}
+
+// Measured distance in raw steps between the solid's core and the segment `at` to `at + core`, rounded down.
+fn measured(solid: Solid, at: fixed64x3 in -2 * reach..=2 * reach, core: fixed64x3 in -16..=16) -> i128 in 0..=1 << 64 {
+  return length_of(gap = nearest(solid = solid, at = at, core = core).gap)
+}
+fn from_body(
+  at: fixed64x3 in -2 * reach..=2 * reach,
+  core: fixed64x3 in -16..=16,
+  on: fixed64x3 in -reach..=reach,
+) -> i128 in 0..=1 << 64 {
+  return length_of(gap = Segments.nearest(a = on, a_by = fixed64x3(0), b = at, b_by = core).gap)
 }
 
 // Test helper returning one of the three solid variants from `size`.

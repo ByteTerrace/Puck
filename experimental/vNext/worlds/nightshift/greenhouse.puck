@@ -75,7 +75,6 @@ every(x: i32 in 0..width, y: i32 in 0..height) {
 }
 
 // Only the eight surrounding tiles can meet the body in a step of at most half a metre.
-// Skip receding faces so a body touching a wall can move along it or away.
 fn slide(
   walls: [[bool; width]; height],
   at: fixed64x2 in 0..=width,
@@ -90,18 +89,18 @@ fn slide(
       let solid = walls[y][x] else false
       if not solid { continue }
       let offset = at - (x + 0.5, y + 0.5)
-      let face = Boxes.nearest(of = Boxes.around(center = (0, 0), half = (0.5, 0.5)), point = offset)
-      if sum((offset - face) * by) >= 0 { continue }
-      let hit = Sweeps.sweep(
+      let found = Sweeps.sweep(
         solid = .box((0.5, 0.5, 0.5)),
         at = (offset.x, 0, offset.y),
         core = (0, 0, 0),
         radius = radius,
         by = (by.x, 0, by.y),
-        tolerance = 0,
-        budget = 12,
       )
-      share = min(share, hit.share)
+      match found {
+        clear { }
+        contact(touch) { share = min(share, touch.share) }
+        spent(far) { share = min(share, far) }
+      }
     }
   }
   return clamp(at + by * share, fixed64x2(1 + radius), (width - 1 - radius, height - 1 - radius))
