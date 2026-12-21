@@ -704,7 +704,7 @@ public sealed partial class Emitter {
         // Copies, calls, returns and parameters stage through what the allocator left free (Allocator.Result.Free), the forms below through
         // their temps (Fresh); the rest still use Scratch.
         return o.Code is Code.Label or Code.Jump or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call or Code.Carry or Code.MultiplyWide
-            or Code.Accumulate || Plain(o) || Compares(o) ? d : d with { Clobbered = d.Clobbered | Scratch };
+            or Code.Accumulate or Code.Load or Code.Store or Code.Update or Code.Address || Plain(o) || Compares(o) ? d : d with { Clobbered = d.Clobbered | Scratch };
     }
 
     /// <summary>Integer comparisons and branches on them that <see cref="Compared"/> emits with temps (<see cref="Comparison"/>).</summary>
@@ -823,6 +823,16 @@ public sealed partial class Emitter {
     static bool Staged(Operand u) => u.IsConstant ? !Small(u.Constant) : !u.IsRegister && !u.IsMemory;
 
     /// <summary>
+    /// What a store or an update of memory takes: its address's registers, and the value it writes in a register unless the instruction
+    /// takes it as an immediate; a temp for one that is no value. A spilled value is loaded first, as no instruction moves memory to memory.
+    /// </summary>
+    static Demand Stored(Operation o) {
+        var (v, size) = (o.Uses[1], o.Kind.Size);
+        var immediate = v.IsConstant && (o.Code == Code.Update ? size < 8 || Small(v.Constant) : !o.Swapped && size >= 4 && (size == 4 || Small(v.Constant)));
+        return new(Temps: AddressTemps(o) + (!immediate && !v.IsRegister ? 1 : 0), Inputs: Addressed(o) | (!immediate && v.IsRegister ? 2UL : 0));
+    }
+
+    /// <summary>
     /// What <see cref="Carry"/> takes: its word, and its carry out where it has one, in registers; a carry in that is a value in a register;
     /// a temp for a second operand it cannot take as it is; and for a subtract, the second operand apart from the word, which is written first.
     /// An add needs no such rule: it swaps its operands when the second shares the word's register.
@@ -871,6 +881,8 @@ public sealed partial class Emitter {
             return Comparison(o);
         }
         switch (o.Code) {
+            case Code.Load or Code.Address: return new(Temps: AddressTemps(o), Inputs: Addressed(o), Outputs: 1UL);
+            case Code.Store or Code.Update: return Stored(o);
             case Code.Carry: return Carrying(o);
             case Code.MultiplyWide: return Multiplying(o);
             case Code.Accumulate: return Accumulating(o);
