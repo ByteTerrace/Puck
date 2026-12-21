@@ -483,7 +483,7 @@ public sealed partial class Checker {
         for (var c = counting; c is not null; c = c.Outer) {
             if (f.Parameters.Any(p => p.Name == c.Name)) continue;
             f.Parameters.Add(new Variable(c.Name, new Ty.Plain(PType.U32, new Bounds(c.Turns.Low, c.Turns.High)), VariableKind.Parameter, block.Span, f.Parameters.Count));
-            numbers.Add(Constant(Ty.U32, c.Now));
+            numbers.Add(Constant(Ty.U32, Plants.Has(Plants.FirstTurn) ? c.Turns.Low : c.Now));
         }
         var outer = (current, where, flow, counting, handing);
         // As in a block handed to a function, its last expression on each way is its value.

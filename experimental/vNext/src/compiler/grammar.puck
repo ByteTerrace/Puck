@@ -1380,6 +1380,10 @@ positional fn postfix(p: &Parser) {
     callable = true
   } else if k == .OpenBracket {
     list(&p, mark)
+  } else if k == .OpenBrace and gives_block(&p) {
+    // A block whose last expression is its value, as a constant or an element of a table takes it.
+    block(&p)
+    return
   } else if k == .Name and is_at(&p, "match") and not nl(&p, p.at) {
     tell_of(&p, .S002, 11, tok(&p, p.at).start, span_end(tok(&p, p.at)), 0, 0)
     match_statement(&p, mark)
@@ -1414,6 +1418,16 @@ positional fn postfix(p: &Parser) {
       return
     }
   }
+}
+
+// Whether a block can stand here as a value: after the `=` of a constant, or as an element of a list.
+positional fn gives_block(p: &Parser) -> bool {
+  if p.at == 0 { return false }
+  let before = tkind(&p, p.at - 1)
+  // After `=` only in a constant, so that a block in a function stays one of its statements.
+  return (before == .Assign and (is_w(&p, p.item, "const") or is_w(&p, wrap(p.item + 1), "const")))
+      or before == .OpenBracket
+      or before == .Comma
 }
 
 // Parses the elements of a list, or the loop that makes them.

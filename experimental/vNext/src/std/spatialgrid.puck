@@ -640,15 +640,13 @@ workload(at: u32 in 0..256, ordinal: u64 in 0..65536) {
 export const stress: [Point; 256] = [for i in 0..256 { knot(i = i) }]
 
 /// Precomputed `rebuild` output for `stress`, in slot order inside cell (0, 0, 0).
-export const stress_placed: [CellEntry; 256] = [for i in 0..256 { placed_knot(i = i) }]
+export const stress_placed: [CellEntry; 256] = [for i in 0..256 {
+    let k = knot(i = i)
+    CellEntry(cell = (0, 0, 0), index = k.index, position = k.position)
+  }]
 
 /// Single occupied cell covering all 256 entries of `stress_placed`.
 export const stress_cells: [Cell] = [Cell(key = (0, 0, 0), start = 0, count = 256)]
-
-fn placed_knot(i: u32 in 0..256) -> CellEntry {
-  let k = knot(i = i)
-  return CellEntry(cell = (0, 0, 0), index = k.index, position = k.position)
-}
 
 // Places point `i` on a 16x16 grid with deterministic 0..=0.5 m jitter in x and z.
 fn knot(i: u32 in 0..256) -> Point {
