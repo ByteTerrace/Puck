@@ -199,12 +199,22 @@ sealed partial class Lowering {
         }
     }
     Val Change(Val a, PType from, PType to, ConvertOp op) {
-        if (to.Width == 128) return Wider(to, a);
+        if (to.Width == 128) {
+            if (from.IsFixed) a = FixedConvert(op, from, I64, a);
+            if (op == ConvertOp.Narrow) {
+                // Saturate in the input domain before the words change signedness.
+                if (from.IsSigned) a = from.Width == 128 ? PairOp(Arith.Max, a, Pack(from, U(0), U(0))) : Max(a, Word(from, 0));
+                else if (from.Width == 128) a = PairOp(Arith.Min, a, Pack(from, U(ulong.MaxValue), U(long.MaxValue)));
+            }
+            return Wider(to, a);
+        }
         if (from.Width == 128) {
             if (op == ConvertOp.Narrow || to.IsFixed) {
                 var min = from.IsSigned && (to.IsSigned || to.IsFixed) ? to.Width == 32 ? I(int.MinValue) : I(long.MinValue) : I(0);
                 var max = to.IsFixed || to.IsSigned ? I(to.Width == 32 ? int.MaxValue : long.MaxValue) : U(to.Width == 32 ? uint.MaxValue : ulong.MaxValue);
                 a = PairOp(Arith.Max, Wider(from, min), PairOp(Arith.Min, Wider(from, max), a));
+                // The low word already fits. Reading it as signed would clamp the upper half of u64 to zero.
+                if (op == ConvertOp.Narrow) return Resize(Lo(a), to);
             }
             a = Bit(Lo(a), from.IsSigned ? I64 : U64);
             from = a.Type;
