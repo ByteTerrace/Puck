@@ -2,7 +2,8 @@ using Puck.Formats;
 
 namespace Puck.Compiler;
 
-/// <summary>Queries and refactorings default to the built-in programs and each world. <c>*.puck</c> selects files in one directory.</summary>
+/// <summary>Locates the vNext checkout and default program file sets for queries and refactorings.</summary>
+/// <remarks>Patterns using <c>*.puck</c> select files in one directory.</remarks>
 public static class Programs {
     static readonly string[] Ours = [
         "src/node src/std src/os src/gpu",
@@ -22,10 +23,10 @@ public static class Programs {
         return null;
     }
 
-    /// <summary>Path to <c>src/std</c> found from the working directory or application base, else null.</summary>
+    /// <summary>Gets the path to <c>src/std</c> found from the working directory or application base, or null.</summary>
     public static string? Standard { get; } = (Home() ?? Home(AppContext.BaseDirectory)) is { } home ? Path.Combine(home, "src", "std") : null;
 
-    /// <summary>Suggested module names from <c>src/std</c> filenames with the first letter capitalized.</summary>
+    /// <summary>Gets suggested module names from <c>src/std</c> filenames with the first letter capitalized.</summary>
     public static IEnumerable<string> StandardNames => Standard is null ? [] : Directory.EnumerateFiles(Standard, "*.puck").Select(f => Path.GetFileNameWithoutExtension(f)).Select(n => char.ToUpperInvariant(n[0]) + n[1..]);
 
     public static List<IReadOnlyList<string>> All(string home) {
@@ -39,7 +40,7 @@ public sealed partial class ReferencePages {
     /// <summary>Declared symbol, its page, qualified path, and syntax node.</summary>
     readonly record struct Named(Page Page, string[] Path, Syntax Item) {
         public string Text => string.Join('.', Path.Where(p => p.Length > 0));
-        /// <summary>True if this path ends with <paramref name="path"/>; <c>state</c> may be omitted.</summary>
+        /// <summary>Returns whether this path ends with <paramref name="path"/>; <c>state</c> may be omitted.</summary>
         public bool Ends(string[] path) => new[] { Path.Where(p => p.Length > 0), Path.Where(p => p is not ("" or "state")) }.Any(all => all.TakeLast(path.Length).SequenceEqual(path));
     }
 
@@ -123,10 +124,10 @@ public sealed partial class ReferencePages {
 
     static string Told(ulong picoseconds) => picoseconds switch { ulong.MaxValue => "unbounded time", < 1_000_000 => $"{picoseconds / 1e3:0.#} ns", < 1_000_000_000 => $"{picoseconds / 1e6:0.#} us", < 1_000_000_000_000 => $"{picoseconds / 1e9:0.#} ms", _ => $"{picoseconds / 1e12:0.#} s" };
 
-    /// <summary>Most standard names described by a word that <see cref="Ask"/> tells.</summary>
+    /// <summary>Maximum number of standard-library doc matches printed by <see cref="Ask"/>.</summary>
     const int MostTold = 6;
 
-    /// <summary>Returns sentences of the language specification that show the built-in <paramref name="word"/> in code or as a link, with their lines.</summary>
+    /// <summary>Returns up to two sentences from <c>spec/lang.md</c> and <c>spec/arithmetic.md</c> mentioning built-in <paramref name="word"/>, with file and line prefixes.</summary>
     static List<string> Described(string word) {
         var told = new List<(bool Opens, string Text)>();
         if (!Checker.IsWord(word) || Programs.Home() is not { } home) {
@@ -154,7 +155,7 @@ public sealed partial class ReferencePages {
                 told.Add((match.Index <= from + 12, $"{Path.GetRelativePath(Environment.CurrentDirectory, path).Replace('\\', '/')}:{line0}  {word}\n  {text[from..to].ReplaceLineEndings(" ")}"));
             }
         }
-        // A sentence that begins with the word explains it best.
+        // Prefer sentences that introduce the word near the start.
         return [.. told.OrderBy(t => !t.Opens).Take(2).Select(t => t.Text)];
     }
 
@@ -163,7 +164,7 @@ public sealed partial class ReferencePages {
         var made = new ReferencePages();
         if (made.Load(programs, out var root) is { Count: > 0 } wrong) return wrong;
         var (all, path) = (made.Names().Concat(made.pages.Values.SelectMany(p => p.Syntax.Nodes.Where(n => n.Kind is SyntaxKind.Begin or SyntaxKind.Tick).Select(t => new Named(p, [p.Name, t.Kind == SyntaxKind.Tick ? "tick" : "begin"], t)))).ToList(), asked.Split('.'));
-        // What worlds can import comes before the node, the stub and other worlds.
+        // List exported standard-library symbols before node, launcher, and world declarations.
         static bool IsStandard(Named n) => n.Page.Syntax.Tree.Source.Standard && (n.Path.Length != 2 || n.Item.Exported);
         var found = all.Where(n => n.Ends(path)).OrderBy(n => !IsStandard(n)).ToList();
         var told = path.Length == 1 ? Described(path[0]) : [];
