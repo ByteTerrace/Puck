@@ -1,8 +1,9 @@
 using System.Diagnostics; using System.Numerics; using Puck.Compiler; using Puck.Compiler.X64;
-// bits [plants] [list] [part of a name ...] | bits leaves [std [part of a name]] | bits marks [check [plant=bytes|relied|model|pir]] | bits views ...
+// bits [plants] [list] [part of a name ...] | bits deposits [plants] [caller] | bits leaves [std [part of a name]] | bits marks [check [plant=bytes|relied|model|pir]] | bits views ...
 ViewsJudge.Front = args.FirstOrDefault(a => a.StartsWith("front="))?[6..]; var dir = args.FirstOrDefault(a => a.StartsWith("dir="))?[4..] ?? "src/std";
 var plant = args.Contains("plants"); Machine.DropOne = args.Contains("drop"); Judged.Nothing = args.Contains("nothing"); var wanted = args.Where(a => a is not ("plants" or "list" or "drop" or "nothing")).ToArray();
 if (args.Length > 0 && args[0] == "marks") return args.Length > 1 && args[1] == "check" ? (Marks.Check(dir, args.FirstOrDefault(a => a.StartsWith("plant="))?[6..]) == 0 ? 0 : 1) : Marks.Write(dir);
+if (args.Length > 0 && args[0] == "deposits") return Kernels.Run(dir, args.Contains("plants"), args.Contains("caller"));
 if (args.Length > 0 && args[0] == "leaves") return args.Length > 1 && args[1] == "std" ? Pilot.Std(dir, args.Skip(2).FirstOrDefault(a => !a.Contains('=') && a != "plants"), args.Contains("plants")) : Pilot.Run(dir);
 if (args.Length > 1 && args[0] == "views" && args[1] == "map") { ViewsJudge.Compile(dir); foreach (var (n, a, z) in ViewsJudge.Map) Console.WriteLine($"{a,5} {a + z,5} {n}"); return 0; }
 if (args.Length > 3 && args[0] == "views" && args[1] == "hex") { var (text, _, _) = ViewsJudge.Compile(dir); var (from, to) = (int.Parse(args[2]), int.Parse(args[3])); Console.WriteLine(Convert.ToHexString(text, from, to - from)); return 0; }

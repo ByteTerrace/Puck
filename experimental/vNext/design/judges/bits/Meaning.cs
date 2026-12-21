@@ -120,6 +120,7 @@ public sealed class Meaning(Bdd b, Func<string, string, (Function F, string Modu
                     default: throw new Unknown($"{x.Op} of {from} to {to}");
                 }
             }
+            case Deposit d: return [(d.Result.Name, Scatter(Get(v, d.Bits), Get(v, d.Mask), d.Extracts), T(d.Result))];
             case Call c: {
                 var (f, there) = callee(here, c.Callee) ?? throw new Unknown($"a call of @{c.Callee}, whose PIR is not at hand");
                 var was = here; here = there;
@@ -127,6 +128,26 @@ public sealed class Meaning(Bdd b, Func<string, string, (Function F, string Modu
             }
             default: throw new Unknown($"{i.GetType().Name} is not modelled");
         }
+    }
+
+    /// A plant in the meaning: each set bit of the mask takes the source bit one place too high.
+    public static bool Shifted = Environment.GetEnvironmentVariable("MEANING_SHIFTED") is not null;
+    // `bits.deposit` and `bits.extract` (spec/pir.md §3): the low bits of `a` placed at the set bits of `m`, or the bits of
+    // `a` under `m` gathered low, lowest first. `exactly[k]` holds where exactly k of the mask's bits below bit i are set,
+    // so that bit i, if set, is the (k + 1)th. Machine.cs counts in binary instead.
+    int[] Scatter(int[] a, int[] m, bool extracts) {
+        var w = a.Length; var r = Enumerable.Repeat(Bdd.False, w).ToArray();
+        var exactly = Enumerable.Repeat(Bdd.False, w + 1).ToArray(); exactly[0] = Bdd.True;
+        for (var i = 0; i < w; i++) {
+            for (var k = 0; k <= i; k++) {
+                var here = b.And(m[i], exactly[k]); var from = Shifted ? Math.Min(k + 1, w - 1) : k;
+                if (extracts) r[k] = b.Or(r[k], b.And(here, a[i]));
+                else r[i] = b.Or(r[i], b.And(here, a[from]));
+            }
+            for (var k = i + 1; k > 0; k--) exactly[k] = b.Or(b.And(exactly[k], m[i] ^ 1), b.And(exactly[k - 1], m[i]));
+            exactly[0] = b.And(exactly[0], m[i] ^ 1);
+        }
+        return r;
     }
 
     int[] Arith(Binary x, Dictionary<string, (int[] Bits, PType Type)> v, int path) {

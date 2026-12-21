@@ -117,6 +117,32 @@ public sealed class Machine(Bdd b, Func<int[], int[], bool, int[]> product) {
         for (var i = v.Length - 1; i >= 0; i--) { var k = Const((ulong)i, v.Length); var c = v[zeros[i]]; r = [.. r.Select((p, j) => b.Pick(c, k[j], p))]; }
         return r;
     }
+    /// A plant in the model: PDEP read as PEXT. The processor comparison must catch it.
+    public static bool SwapScatter = Environment.GetEnvironmentVariable("SWAPPDEP") is not null;
+    // PDEP and PEXT as the SDM writes them (Vol. 2B): m walks the mask, and k, a binary number, counts its set bits so far.
+    // PDEP: if MASK[m] then DEST[m] := TEMP[k], k := k + 1. PEXT: if MASK[m] then DEST[k] := TEMP[m], k := k + 1.
+    // Meaning.cs counts with one bit for each possible count instead, so that one mistake cannot be in both.
+    int[] Scatter(int[] temp, int[] mask, bool deposit) {
+        if (SwapScatter) deposit = !deposit;
+        var n = temp.Length; var k = Const(0, 7); var dest = Const(0, n);
+        for (var m = 0; m < n; m++) {
+            if (deposit) dest[m] = b.And(mask[m], Indexed(temp, k));
+            else for (var j = 0; j <= m; j++) dest[j] = b.Pick(b.And(mask[m], Equals(k, j)), temp[m], dest[j]);
+            var carry = mask[m]; for (var i = 0; i < k.Length; i++) (k[i], carry) = (b.Xor(k[i], carry), b.And(k[i], carry));
+        }
+        return dest;
+    }
+    // TEMP[k]: halve the candidates by each bit of k, the highest first.
+    int Indexed(int[] v, int[] k) {
+        var level = Enumerable.Range(0, 1 << k.Length).Select(j => j < v.Length ? v[j] : Bdd.False).ToArray();
+        for (var i = k.Length - 1; i >= 0; i--) {
+            var half = level.Length / 2; var next = new int[half];
+            for (var j = 0; j < half; j++) next[j] = b.Pick(k[i], level[j + half], level[j]);
+            level = next;
+        }
+        return level[0];
+    }
+    int Equals(int[] k, int j) => Enumerable.Range(0, k.Length).Aggregate(Bdd.True, (all, i) => b.And(all, (j >> i & 1) == 1 ? k[i] : k[i] ^ 1));
 
     /// Runs the instruction at `at` and gives where the next one stands, the place of a jump with its condition, or that it returns.
     public (int Next, int? Jump, int Condition, bool Returns) Step(byte[] code, int at, State s, bool mark = false) {
@@ -175,7 +201,8 @@ public sealed class Machine(Bdd b, Func<int[], int[], bool, int[]> product) {
         var vector = op is 0x1010 or 0x1011 or 0x10EF or 0x10EB or 0x1117;
         if (op >= 0x1000 && flat && (vector || op == 0x1077)) throw new Refused($"a vector at {start}");
         if (prefix != 0 && op < 0x1000 && !(prefix == 0xF3 && op is 0x1B8 or 0x1BC or 0x1BD || prefix == 0x66 && op == 0x89)
-            || op >= 0x1000 && prefix != 0 && !(op is 0x11F7 or 0x11F6 || op == 0x12F0 && prefix == 0xF2 || vector && prefix == 0x66)
+            || op >= 0x1000 && prefix != 0 && !(op is 0x11F7 or 0x11F6 || op == 0x12F0 && prefix == 0xF2 || vector && prefix == 0x66 || op == 0x11F5 && prefix is 0xF2 or 0xF3)
+            || op == 0x11F5 && (prefix is not (0xF2 or 0xF3) || wide != 128)
             || op == 0x1077 && (prefix != 0 || wide != 128) || op is 0x110 or 0x111 && flat) throw new Refused($"the prefix {prefix:X2} before {op:X} at {start}");
         switch (op) {
             case 0x03 or 0x0B or 0x13 or 0x1B or 0x23 or 0x2B or 0x33 or 0x3B: {
@@ -254,6 +281,8 @@ public sealed class Machine(Bdd b, Func<int[], int[], bool, int[]> product) {
             case 0x11F2: { if (prefix != 0) throw new Refused($"the prefix {prefix:X2} before andn at {start}"); Mod(); var (x, y) = (Get(vex), Get(rm)); Set(reg, Alu(s, 4, [.. x.Select(Bdd.Not)], y)); return Done(); }
             case 0x11F7: { if (prefix == 0) throw new Refused($"bextr at {start}"); Mod(); Set(reg, ShiftBy(Get(rm), prefix == 0x66 ? 4 : prefix == 0xF2 ? 5 : 7, Get(vex))); return Done(); }
             case 0x12F0: { Mod(); var x = Get(rm); var n = (int)Imm(1, "count") & w - 1; Set(reg, [.. Enumerable.Range(0, w).Select(i => x[(i + n) % w])]); return Done(); }
+            // pdep (F2) and pext (F3): reg from vvvv under the mask in r/m. No flag changes.
+            case 0x11F5: { Mod(); var (temp, mask) = (Get(vex), Get(rm)); Set(reg, Scatter(temp, mask, prefix == 0xF2)); return Done(); }
             case 0x11F6 when prefix == 0xF2 && w == 64: { Mod(); var p = product(Get(2), Get(rm), false); Set(vex, p[..64]); Set(reg, p[64..]); return Done(); }
             case 0xC3: { if (flat) return (at, null, 0, true); var to = Number(Pop(s), "a return address"); return to == Back ? (at, null, 0, true) : ((int)to, null, 0, false); }
             case 0xEB: { var d = (sbyte)code[at++]; return (at, at + d, Bdd.True, false); }
