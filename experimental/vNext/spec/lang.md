@@ -445,8 +445,8 @@ tick { die = Chance.below(draw = next(sea), n = 6) + 1 }
 
 The compiler refuses two `draw`s of one source in one block that can take
 the same index, and a `draw` whose index repeats in a loop (`R019`). It
-reads an index as a whole constant plus whole multiples of `for` counters,
-each over its range, and ignores conditions. `draw(sea, 4 * i)` beside
+reads an index, through `let` names, as a whole constant plus whole multiples
+of `for` counters, each over its range, and ignores conditions. `draw(sea, 4 * i)` beside
 `draw(sea, 4 * i + 1)` is accepted. `draw(sea, i)` beside `draw(sea, i + 1)`
 is refused, since both take index 1, at `i = 1` and at `i = 0`. An index of
 another form is the author’s to keep apart.
