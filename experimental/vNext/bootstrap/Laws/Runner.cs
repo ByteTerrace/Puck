@@ -21,6 +21,7 @@ public static class Runner {
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),
         new("front/accepted", AcceptedLaws.Kept),
         new("prices/keep", PriceLaws.Keep),
+        new("times/keep", TimesLaws.Keep),
         new("front/usual", UsualLaws.Usual, Within: 180),
         new("front/decimals", DecimalLaws.Kept, Within: 180),  // 22-28 s alone, past 60 s beside the fast set in a landing (12-21)
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),
@@ -40,6 +41,7 @@ public static class Runner {
         new("x86/cores", CoreLaws.Rows, Within: 180),  // prices every row on both cores at every dispatch slot: 10 s alone, past 60 s beside the fast set in landings (12-20)
         new("build/callee-edits", EditLaws.Callees, Within: 180),
         new("build/relied", ReliedLaws.Kept),
+        new("build/one-function", PiecesLaws.Kept, Within: 180),
         new("x86/programs", X64Programs.Programs, seed => X64Programs.Differ(40, seed), Within: 180),
         new("x86/forms", X64Forms.Forms, seed => X64Forms.Run(seed, 2), Within: 180),
         new("x86/members", MemberLaws.Members, MemberLaws.Run, Within: 180),

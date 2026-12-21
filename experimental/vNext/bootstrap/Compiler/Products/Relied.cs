@@ -15,10 +15,13 @@ namespace Puck.Compiler;
 /// <c>every</c> sentences are sampled, never facts, so no question names them.
 /// </remarks>
 public static class Relied {
+    // A law's plant reaches only the compiles of its own flow, never a law beside it.
+    static readonly AsyncLocal<IReadOnlySet<string>?> forgotten = new(), unkeyed = new();
+    static readonly IReadOnlySet<string> None = new HashSet<string>();
     /// <summary>For laws only: questions left out of each function's record, so that emission must refuse what relies on them.</summary>
-    public static IReadOnlySet<string> Forgotten { get; set; } = new HashSet<string>();
+    public static IReadOnlySet<string> Forgotten { get => forgotten.Value ?? None; set => forgotten.Value = value; }
     /// <summary>For laws only: questions left out of the build key and its reuse checks while the records keep them, as a key that forgot them would.</summary>
-    public static IReadOnlySet<string> Unkeyed { get; set; } = new HashSet<string>();
+    public static IReadOnlySet<string> Unkeyed { get => unkeyed.Value ?? None; set => unkeyed.Value = value; }
 
     /// <summary>Returns each function's questions and their answers, sorted by question, for the module's functions, tick, begin, migrate, entry and shader stages.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>> Of(ModuleSymbol m, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct> below) {
