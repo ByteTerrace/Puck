@@ -1215,7 +1215,7 @@ and exported types’ members, variants and state fields. Backtick names
 must resolve locally, in an import or in the language. Use backticks for
 names containing underscores. Capitals are exempt.
 
-Any number of `every` and `example` blocks may follow a function, `script`, `begin` or `tick`
+Any number of `every` and `example` blocks may follow a function, constant, `script`, `begin` or `tick`
 in any order, with a function’s `usual` blocks last.
 Each test runs alone. In an `example`, `every(...)` calls the nearest preceding
 `every` of the same declaration. Write one condition, assignment, void call, `let` or `for` per line.
