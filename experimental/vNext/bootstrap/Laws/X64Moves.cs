@@ -208,9 +208,9 @@ public static unsafe class X64Moves {
         a.Return();
         var (bytes, fixups, _) = a.Finish();
         Assert.True(fixups.Count == 0 && bytes.Length < 1 << 16, $"{which}: the harness must be plain code");
-        var code = Native.Memory.Allocate(1 << 16);
+        var code = CodePages.Allocate(1 << 16);
         Marshal.Copy(bytes, 0, code, bytes.Length);
-        Native.Memory.Protect(code, 1 << 16, true);
+        CodePages.Protect(code, 1 << 16, true);
 
         var rng = new Random(which.GetHashCode());
         var block = new byte[BlockBytes];
@@ -219,7 +219,7 @@ public static unsafe class X64Moves {
         fixed (byte* b = got) {
             Native.Call(code, [(long)(nint)b]);
         }
-        Native.Memory.Free(code, 1 << 16);
+        CodePages.Free(code, 1 << 16);
         var rsp = BitConverter.ToUInt64(got, RspAt);
         var want = Model(block, moves, rsp);
         bool Named(Spot s) => moves.Any(m => m.To == s || m.From == s);

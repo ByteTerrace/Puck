@@ -252,15 +252,18 @@ static class WitnessLaws {
             string Limits() => rng.Next(-20, 5) is var low ? $"{term} in {low}..={low + rng.Next(1, 30)}" : "";
             string Term() => whole ? Any("i64(a)", "i64(b)", "i64(a) * i64(b)", "1", "3", "i64(max(a, b))") : Any("a", "b", "a * b", "a * 0.3", "b / 3", "a * a", "0.1");
             string Step(string of) => $"{of} {Any("+=", "+=", "-=")} {Term()} ";
-            string Body(string of, string leave) => $"let l{of} = {of} {(rng.Next(3) == 0 ? $"if a {Any("<", ">")} b {{ {Step(of)}}} " : "")}{Step(of)}{(rng.Next(4) == 0 ? leave : "")}";
+            string Body(string of, string leave) => $"let l{of[^1]} = {of} {(rng.Next(3) == 0 ? $"if a {Any("<", ">")} b {{ {Step(of)}}} " : "")}{Step(of)}{(rng.Next(4) == 0 ? leave : "")}";
             string Loop(string of, int depth) => (rng.Next(3), Any("n", "m", $"{rng.Next(1, 9)}")) switch {
                 (0, var end) => $"var k{depth}: u32 = 0 while k{depth} < {end} bound {rng.Next(8, 20)} {{ k{depth} += 1 {Body(of, "if a == b { break } ")}}} ",
                 (1, var end) when depth < 2 => $"for i{depth} in 0..{end} {{ {Loop(of, depth + 1)}{Step(of)}}} ",
                 (_, var end) => $"for i{depth} in {rng.Next(2)}..{end} {{ {Body(of, "if a > b { continue } ")}}} ",
             };
-            return $"fn c{n}(a: {Limits()}, b: {Limits()}, n: u32 in 0..=8, m: u32 in 1..=5) {{ var s: {type} = {rng.Next(-3, 4)} {Loop("s", 0)}let e = s }}";
+            // Half of them count in a member of a struct, beside a member that another loop counts or that is only written.
+            var (made, name) = rng.Next(2) == 0 ? ($"var s: {type} = {rng.Next(-3, 4)}", "s") : ($"var t = {(whole ? "Wholes" : "Parts")}(o = {rng.Next(-3, 4)}, s = {rng.Next(-3, 4)})", "t.s");
+            var beside = name == "s" ? "" : Any("", "for j in 0..3 { t.o += 1 } ", "for j in 0..n { t.o = 2 } ", $"t = {(whole ? "Wholes" : "Parts")}(o = t.s, s = t.o) ");
+            return $"fn c{n}(a: {Limits()}, b: {Limits()}, n: u32 in 0..=8, m: u32 in 1..=5) {{ {made} {beside}{Loop(name, 0)}let e = {name} {(name == "s" ? "" : "let o = t.o ")}}}";
         }
-        return ["module Counting", .. Enumerable.Range(0, 40).Select(Function)];
+        return ["module Counting struct Wholes { o: i64 s: i64 } struct Parts { o: fixed64 s: fixed64 }", .. Enumerable.Range(0, 40).Select(Function)];
     }
 
     static Tally Round(int kind, int seed, int round) =>
