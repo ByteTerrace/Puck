@@ -1164,7 +1164,23 @@ public sealed partial class Checker {
             return new Literal(type, new[] { l.Lanes[lane] }) { Range = Known(type, l.Lanes[lane]) };
         }
         var pick = new Pick(type, from, leaf, count, lane);
-        return lane >= 0 ? pick with { Range = from.Range } : pick;
+        return (lane >= 0 ? pick with { Range = from.Range } : pick) is var made && type.Scalar is { IsFloat: false } && Inside(made) is { } part && part.Type == type ? made with { Range = part.Range } : made;
+
+        // What a value that is built where it is read holds at this part: `shapes[k].at.y` has the range of the numbers written there.
+        static Expr? Inside(Expr e) {
+            if (Unled(e) is not Pick p) return Unled(e);
+            if (Inside(p.From) is not Build { Parts: var parts } of) return null;
+            if (of.Type.Pir is { IsVector: true } v) return p.Lane >= 0 && parts.Count == v.Lanes ? parts[p.Lane] : null;
+            var before = 0;
+            foreach (var one in parts) {
+                var leaves = one.Type.Leaves.Count();
+                if (p.Leaf < before + leaves) {
+                    return p.Leaf == before && p.Count == leaves && p.Lane < 0 ? Inside(one) : Inside(new Pick(p.Type, one, p.Leaf - before, p.Count, p.Lane));
+                }
+                before += leaves;
+            }
+            return null;
+        }
     }
 
     static Range Known(Ty type, UInt128 bits) => type.Scalar is { IsFloat: false } t ? Range.Exactly(Literals.Value(t, bits)) : default;
@@ -1610,6 +1626,8 @@ public sealed partial class Checker {
                 (l, r) = (r, l);  // Text takes its length from what stands on the other side.
                 cmp = cmp.Mirrored;
             }
+            // Two vectors are equal if every lane is, and differ if any lane does.
+            if (cmp is Cmp.Eq or Cmp.Ne && (Laned(l) || Laned(r))) return AskedOfLanes(s, cmp == Cmp.Eq ? "all" : "any", s, cmp == Cmp.Eq);
             // Compare optional values, including comparisons against `none`, directly.
             if (where != Where.Shader) {
                 Spine(l);
@@ -1806,7 +1824,8 @@ public sealed partial class Checker {
     readonly Dictionary<Variable, Standing> stands = [];
 
     /// <summary>
-    /// Returns deferred-binding info if <paramref name="init"/> is an arithmetic expression over literals and names whose value may overflow its type.
+    /// Returns deferred-binding info if <paramref name="init"/> is an arithmetic expression over literals and names, with their lanes, members and
+    /// elements, whose value may overflow its type.
     /// </summary>
     /// <remarks>Returns null when other diagnostics also apply so those errors stay reported at the binding.</remarks>
     Standing? Stands(Syntax init) {
@@ -1848,6 +1867,13 @@ public sealed partial class Checker {
                 case SyntaxKind.Name when Find(n.Text) is null:
                     // A name of one known number (a constant, or a generic's number of lanes) is a literal.
                     return Literal(n) is { } known ? Range.Exactly(known) : null;
+                case SyntaxKind.Select when Flexible(n):
+                    return Literal(n) is { } other ? Range.Exactly(other) : null;
+                case SyntaxKind.Select or SyntaxKind.Element when Quiet() is var quiet && quiet.Bind(n, null) is { Type: Ty.Plain { IsWhole: true } read } part
+                    && !quiet.diagnostics.Any && Joined(read.Bare) is { } both:
+                    // A lane, a member or an element is read where the `let` is made, as a name is.
+                    type = both;
+                    return part.Range;
                 default:
                     return null;
             }
@@ -1861,7 +1887,7 @@ public sealed partial class Checker {
         return new(init, type, bounds);
 
         BigInteger? Literal(Syntax n) => (literals ??= Quiet()).Bind(n, type ?? Ty.I64) is Literal { Range: var r } && r.Low == r.High ? r.Low : null;
-        IEnumerable<BigInteger> Literals(Syntax n) => n.Kind == SyntaxKind.Number && Literal(n) is { } k ? [k] : n.Nodes.SelectMany(Literals);
+        IEnumerable<BigInteger> Literals(Syntax n) => (n.Kind == SyntaxKind.Number || n.Kind == SyntaxKind.Select && Flexible(n)) && Literal(n) is { } k ? [k] : n.Nodes.SelectMany(Literals);
     }
 
     /// <summary>
@@ -2004,13 +2030,18 @@ public sealed partial class Checker {
             }
             return !showing && !e.Holds && a is Literal x1 && b is Literal y1 ? Constant(Ty.Bool, x1.Lanes[0] == y1.Lanes[0] == (cmp == Cmp.Eq) ? 1 : 0) : new Comparison(cmp, a, b);
         }
+        if (a.Type is Ty.Record { HoldsView: false } record && cmp is Cmp.Eq or Cmp.Ne) {
+            // Two structs are equal if every member is, a vector's lanes and a struct's members included.
+            var equal = Once(a, x => Once(b, y => Members(record, x, y)));
+            return cmp == Cmp.Eq || equal.Type.IsUnknown ? equal : new Apply(Ty.Bool, UnaryOp.Not, equal);
+        }
         if (a.Type.Pir is not { IsVector: false } t) {
             return Bad("T007", s.Span, a.Type is Ty.View ? new($"Cannot compare views of type `{a.Type}` directly") {
                     Note = "Views can only be compared whole when both have the same fixed length.",
                     Help = "Compare their lengths and then their elements.",
                 }
                 : new($"Cannot compare `{a.Type}` values directly") {
-                    Help = a.Type.Pir is { IsVector: true } ? "Use `all(...)` if the comparison must hold in every lane, or `any(...)` if one lane is enough." : "Compare individual members.",
+                    Help = a.Type.Pir is { IsVector: true } ? "Use `all(...)` if the comparison must hold in every lane, or `any(...)` if one lane is enough. Only `==` and `!=` compare whole vectors." : "Compare individual members.",
                 }, a.Type.Pir is null ? Stand(s.Span, "false") : Stand(s.Span, $"all({s.Text})"));
         }
         if (t.Kind is Kind.Bool or Kind.Ptr && cmp is not (Cmp.Eq or Cmp.Ne)) {
@@ -2046,6 +2077,23 @@ public sealed partial class Checker {
             return CompareNumbers(Literals.Value(t, x.Lanes[0]), Literals.Value(t, y.Lanes[0]));
         }
         return new Comparison(cmp, a, b);
+
+        Expr Members(Ty.Record of, Expr x, Expr y) {
+            Expr? all = null;
+            var leaf = 0;
+            foreach (var m in of.Members) {
+                var count = m.Type.Leaves.Count();
+                for (var lane = m.Type.Pir is { IsVector: true } v ? v.Lanes - 1 : -1; ; lane--) {
+                    var type = lane < 0 ? m.Type : ((Ty.Plain)m.Type).Lane;
+                    var one = Compared(Cmp.Eq, Part(x, type, leaf, count, lane), Part(y, type, leaf, count, lane), l, r, s);
+                    if (one.Type.IsUnknown) return one;
+                    all = all is null ? one : new Logic(true, all, one);
+                    if (lane <= 0) break;
+                }
+                leaf += count;
+            }
+            return all ?? Constant(Ty.Bool, 1);
+        }
 
         // A fixed-point value that no formula describes: a name, a member, an element, a lane, a call's result, a conversion.
         static bool IsStored(Expr e) => e is not Literal && e.Exact is null && e.Type.Pir is { IsFixed: true };
@@ -2805,7 +2853,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Whether a place of this type takes a single whole number of any whole type that is proved to fit.</summary>
-    bool TakesWhole(Ty type) => type is Ty.Plain { IsWhole: true, Type.IsVector: false } && where is not (Where.Shader or Where.Constant) && !wrapping && !lanesLater;
+    bool TakesWhole(Ty type) => type is Ty.Plain { IsWhole: true, Type.IsVector: false } && where != Where.Shader && !wrapping && !lanesLater;
 
     /// <summary>
     /// Binds a value for a place of type <paramref name="type"/>. A whole number is worked out exactly there, as in a comparison, and goes in if it is
@@ -2836,14 +2884,19 @@ public sealed partial class Checker {
             if (failing is not null) return Coerce(Held(made, to.Bare), type, s.Span);
             if (made.Range.Within(Range.Of(to.Type))) return Coerce(In(made, to.Bare), type, s.Span);
             // What does not fit is told of the operation that first leaves the type.
-            if (said is { } before) {
-                // Operands of different types are told of as that only where no value could go in.
+            // Mismatched operand types are reported only if the value itself could go in.
+            if (said is { } before && diagnostics.All.Count == before) {
                 var quiet = Quiet();
                 quiet.Bind(s, type);
-                if (diagnostics.All.Count == before && quiet.diagnostics.All.All(d => d.Code != "T001")) made = Bind(s, type);
+                if (quiet.diagnostics.All.All(d => d.Code != "T001")) made = Bind(s, type);
             }
             if (Other(made)) {
                 var text = Text(s.Span);
+                if (made.Range.Low == made.Range.High) {
+                    var full = Range.Of(to.Type);
+                    return Bad("R001", s.Span, new($"{Quoted(text, "This value")} is {Show(made)}, which does not fit `{to.Bare}`") { Note = $"`{to.Bare}` holds `{full.Low}..={full.High}`." },
+                        Stand(s.Span, $"sat({to.Bare}({text}))"));
+                }
                 return Bad("R001", s.Span, new($"Cannot prove that {Quoted(text, "this value")} fits `{to.Bare}`") {
                     Note = $"It can be {Show(made)}.",
                     Help = $"Check the value first, give it an `else` (`let x: {to.Bare} = {text} else {{ ... }}`), or use `sat({to.Bare}(...))` to stop at the ends of `{to.Bare}`.",
