@@ -303,6 +303,12 @@ every(seed: u64, x: u32 in 0..5, y: u32 in 0..5, z: u32 in 0..5) {
   as_singles(cells = cells[0..count], center = center, near = near, got = got)
 }
 
+// The place after `at` among the first `seen`, around from the last to the first.
+fn following(at: u32 in 0..27, seen: u32 in 0..=27) -> u32 in 0..27 {
+  let next = at + 1
+  return if next < seen then next else 0
+}
+
 /// Samples up to `budget` points across the 27 cells around `origin` and writes the nearest within `radius` into
 /// `found` (ascending squared distance, then slot), skipping `excluded`. Expects `placed` and `cells` from `rebuild`
 /// for cell size `width`. `ordinal` rotates the scan: its remainder by the occupied cell count selects the starting
@@ -342,16 +348,16 @@ export fn query(
     // On to the next cell that has points left: there is one while fewer than `available` are looked at.
     for _ in 0..27 {
       if done < c.count { break }
-      cursor = if cursor + 1 >= seen then 0 else cursor + 1
+      cursor = following(at = cursor, seen = seen)
       c = near[cursor]
       done = taken[cursor]
     }
     let begin = begins[cursor]
     // From `begin` on, and around past the cell's last.
-    let past = c.count - done else { return none }
+    let past: u32 = c.count - done else { return none }
     let offset = if begin < past then u64(begin) + u64(done) else u64(begin - past)
     taken[cursor] = done + 1 else { return none }
-    cursor = if cursor + 1 >= seen then 0 else cursor + 1
+    cursor = following(at = cursor, seen = seen)
     let p = placed[u64(c.start) + offset] else { return none }
     if p.index != excluded {
       if let squared = within(a = origin, b = p.position, r = r) {
