@@ -230,8 +230,8 @@ fn make_window(host: Host, w: &Block) {
     parent = w.root,
     x = 0,
     y = 0,
-    w = u16(min(w.width, 16384)),
-    h = u16(min(w.height, 16384)),
+    w = min(w.width, 16384),
+    h = min(w.height, 16384),
     border = 0,
     class = 1,
     visual = XScreen(screen).visual,
@@ -251,7 +251,7 @@ fn describe_window(host: Host, w: &Block, title: [u8]) {
     property = u32(Atom.wm_name),
     type = u32(Atom.string),
     format = 8,
-    length = wrap(u32(length(title))),
+    length = wrap(length(title)),
     data = address(title),
   )
   w.delete_atom = atom(host = host, w = &w, name = "WM_DELETE_WINDOW")
@@ -291,7 +291,7 @@ fn set_number(w: &Block, change: ptr, property: u32, type: Atom, value: u32) {
 // Extracts the 32-bit app id from Steam's 64-bit game id: low 24 bits normally, or upper 32 bits for non-Steam
 // shortcuts (type 2 in bits 24..=31), which share the same low half.
 fn app_of(game: u64) -> u32 {
-  return wrap(u32(if (game >> 24) & 0xFF == 2 then game >> 32 else game & 0xFFFFFF))
+  return wrap(if (game >> 24) & 0xFF == 2 then game >> 32 else game & 0xFFFFFF)
 }
 
 example {
@@ -360,7 +360,7 @@ fn pump_window(host: Host, w: &Block) {
     }
     let code = load(u8, e) & 0x7F                // strip SendEvent bit
     // RandR ScreenChangeNotify or RRNotify (screen/CRTC/output change); refresh display selection after polling.
-    let screen = u32(code) == w.randr_event or u32(code) == wrap(w.randr_event + 1)
+    let screen = code == w.randr_event or code == wrap(w.randr_event + 1)
     if w.randr_event != 0 and screen { w.display_dirty = true }
     if let notice = Notice(code) {
       match notice {
@@ -378,11 +378,11 @@ fn pump_window(host: Host, w: &Block) {
 
 fn resized(host: Host, w: &Block, to: &Configured) {
   let width = u32(to.width)
-  let height = u32(to.height)
+  let height = to.height
   if width == w.width and height == w.height { return }
   w.width = width
   w.height = height
-  let value = i32(((width & 0x7FFF) << 16) | height)
+  let value = ((width & 0x7FFF) << 16) | height
   let told = put(host = host, w = &w, kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
 }
 
@@ -446,11 +446,11 @@ fn pump_pad(host: Host, w: &Block, pad: &PadFile) {
     let code = events[i].code
     let value = events[i].value
     if events[i].type == u16(Input.absolute) and code < 5 and code != 2 {
-      let slot = u32(if code >= 3 then code - 1 else code)
+      let slot = if code >= 3 then code - 1 else code
       let centred = normalize(value = value, low = pad.axes[slot].low, high = pad.axes[slot].high)
       let _ = put(host = host, w = &w, kind = .axis, code = code, device = pad.device, value = centred)
     }
-    if events[i].type == u16(Input.key) and u32(code) >= south and u32(code) < south + 16 {
+    if events[i].type == u16(Input.key) and code >= south and code < south + 16 {
       let _ = put(host = host, w = &w, kind = .button, code = code, device = pad.device, value = value)
     }
   }
@@ -500,9 +500,9 @@ example {
 // Maps a raw axis value over [low, high] linearly to -32767..=32767 (Vulkan SNORM rule, spec/arithmetic.md §2).
 fn normalize(value: i32, low: i32, high: i32) -> i32 {
   if high <= low { return 0 }
-  let v = min(max(i64(value), i64(low)), i64(high))
-  let scaled = (v - i64(low)) * 65534 / max(i64(high) - i64(low), 1) - 32767
-  return i32(clamp(scaled, -32767, 32767))
+  let v = min(max(value, low), high)
+  let scaled = (v - i64(low)) * 65534 / max(high - i64(low), 1) - 32767
+  return clamp(scaled, -32767, 32767)
 }
 
 example {
@@ -524,7 +524,7 @@ fn open_pads(host: Host, w: &Block) {
   find_pads(w = &w)
 }
 
-fn find_pads(w: &Block) { for i in 0..64 { find_pad(w = &w, device = u32(i)) } }
+fn find_pads(w: &Block) { for i in 0..64 { find_pad(w = &w, device = i) } }
 
 // Opens a gamepad event device if a slot is free. Steam Input virtual pads (28de:11ff) replace all other devices so
 // physical hidraw/evdev nodes are not reported twice; without Steam, any device with gamepad capabilities is opened.
@@ -569,7 +569,7 @@ fn ask_axes(w: &Block, pad: &PadFile) {
     let _ = libc_ioctl(
       at = w.fn_ioctl,
       fd = pad.file,
-      request = get_axis + u64(if a >= 2 then a + 1 else a),
+      request = get_axis + (if a >= 2 then a + 1 else a),
       arg = address(axis),
     )
     pad.axes[a] = Range(low = axis.low, high = axis.high)
@@ -581,7 +581,7 @@ fn open_device(w: &Block, kind: [u8], n: u32, flags: i32) -> i32 {
   let text = stack(Texts.Writer)
   text.to = path[0..31]
   Texts.put(w = &text, text = kind)
-  Texts.put_number(w = &text, value = u64(n))
+  Texts.put_number(w = &text, value = n)
   return libc_open(at = w.fn_open, path = address(path), flags = flags)
 }
 
@@ -595,7 +595,7 @@ fn is_pad(w: &Block, fd: i32) -> bool {
   if bits[0] & 0x3 != 0x3 { return false }       // ABS_X and ABS_Y
   bits[0] = 0
   let _ = libc_ioctl(at = w.fn_ioctl, fd = fd, request = get_keys, arg = address(bits))
-  return (bits[south / 64] >> u64(south % 64)) & 1 == 1
+  return (bits[south / 64] >> (south % 64)) & 1 == 1
 }
 
 fn is_steam(w: &Block, fd: i32) -> bool {
@@ -605,7 +605,7 @@ fn is_steam(w: &Block, fd: i32) -> bool {
 }
 
 export fn size(os: [u8; 4096]) -> u64 {
-  return (u64(Block(address(os)).width) << 32) | u64(Block(address(os)).height)
+  return (u64(Block(address(os)).width) << 32) | (Block(address(os)).height)
 }
 
 export fn close(host: Host, os: &[u8; 4096]) {
@@ -647,7 +647,7 @@ fn watch_display(host: Host, w: &Block) {
     let get = xcb(host = host, symbol = "xcb_get_extension_data")
     let extension = xcb_get_extension_data(at = get, c = w.conn, extension = id)
     if extension != null and Extension(extension).present != 0 {
-      w.randr_event = u32(Extension(extension).first_event)         // ScreenChangeNotify, then RRNotify
+      w.randr_event = (Extension(extension).first_event)         // ScreenChangeNotify, then RRNotify
       xcb_randr_select_input(
         at = randr(host = host, symbol = "xcb_randr_select_input"),
         c = w.conn,
@@ -657,7 +657,7 @@ fn watch_display(host: Host, w: &Block) {
     }
   }
   for i in 0..4 {
-    w.cards[i] = open_device(w = &w, kind = "/dev/dri/card", n = u32(i), flags = 0x80002)        // O_RDWR | O_CLOEXEC
+    w.cards[i] = open_device(w = &w, kind = "/dev/dri/card", n = i, flags = 0x80002)        // O_RDWR | O_CLOEXEC
   }
   read_display(host = host, w = &w)
 }
@@ -675,7 +675,7 @@ fn read_display(host: Host, w: &Block) {
   for card in 0..4 {
     let fd = w.cards[card]
     if fd < 0 { continue }
-    let want = crtc_of(w = &w, fd = fd, plug = connector(w = &w, card = u32(card), called = name))
+    let want = crtc_of(w = &w, fd = fd, plug = connector(w = &w, card = card, called = name))
     let crtcs = stack([u32; 32])
     let count = list_crtcs(w = &w, fd = fd, crtcs = crtcs)
     for i in 0..count bound 32 {
@@ -684,7 +684,7 @@ fn read_display(host: Host, w: &Block) {
       if crtcs[i] != want and (named or active != 1) { continue }
       named = named or crtcs[i] == want
       cycle = found
-      w.card = u32(card)
+      w.card = card
       w.crtc = crtcs[i]
       w.pipe = i
     }
@@ -732,10 +732,10 @@ fn mode_cycle(w: &Block, fd: i32, crtc: u32) -> u64? {
 
 fn cycle_of(khz: u32, across: u16, down: u16, scans: u16, flags: u32) -> u64 {
   if khz == 0 { return 0 }
-  var dots = u64(across) * u64(down) * u64(max(scans, 1))
+  var dots = across * u64(down) * max(scans, 1)
   if flags & doubled != 0 { dots *= 2 }           // each line twice
   if flags & interlaced != 0 { dots /= 2 }        // two fields a frame
-  return wrap(dots * 1000000) / u64(khz)
+  return wrap(dots * 1000000) / khz
 }
 
 example {
@@ -768,8 +768,8 @@ fn varies(w: &Block, fd: i32, crtc: u32) -> u64 {
 // XWayland match DRM connector names; nested gamescope reports its own name. Returns empty without RandR.
 fn monitor_name(host: Host, w: &Block, room: &[u8; 32]) -> [u8] {
   if w.randr_event == 0 { return "" }
-  var x: i64 = i64(w.width / 2)
-  var y: i64 = i64(w.height / 2)
+  var x: i64 = w.width / 2
+  var y: i64 = w.height / 2
   let asked = xcb_translate_coordinates(
     at = xcb(host = host, symbol = "xcb_translate_coordinates"),
     c = w.conn,
@@ -785,8 +785,8 @@ fn monitor_name(host: Host, w: &Block, room: &[u8; 32]) -> [u8] {
     e = null,
   )
   if place != null {
-    x += i64(PlaceReply(place).x)
-    y += i64(PlaceReply(place).y)
+    x += PlaceReply(place).x
+    y += PlaceReply(place).y
     libc_free(at = w.fn_free, p = place)
   }
   let wanted = xcb_randr_get_monitors(
@@ -824,9 +824,9 @@ fn monitor_at(monitors: ptr, count: u32, x: i64, y: i64) -> u32 {
   var first: u32 = 0
   var at = monitors
   for i in 0..min(count, 16) bound 16 {
-    let left = i64(Monitor(at).x)
-    let top = i64(Monitor(at).y)
-    let inside = x >= left and x < left + i64(Monitor(at).width) and y >= top and y < top + i64(Monitor(at).height)
+    let left = Monitor(at).x
+    let top = Monitor(at).y
+    let inside = x >= left and x < left + (Monitor(at).width) and y >= top and y < top + (Monitor(at).height)
     if inside { return Monitor(at).name }
     if first == 0 { first = Monitor(at).name }
     at = at + 24 + u64(Monitor(at).outputs) * 4
@@ -841,7 +841,7 @@ fn connector(w: &Block, card: u32, called: [u8]) -> u32 {
   let text = stack(Texts.Writer)
   text.to = path[0..127]
   Texts.put(w = &text, text = "/sys/class/drm/card")
-  Texts.put_number(w = &text, value = u64(card))
+  Texts.put_number(w = &text, value = card)
   Texts.put(w = &text, text = "-")
   Texts.put(w = &text, text = called)
   Texts.put(w = &text, text = "/connector_id")
@@ -866,7 +866,7 @@ fn decimal(text: [u8]) -> u64 {
   var v: u64 = 0
   for i in 0..min(length(text), 20) bound 20 {
     if text[i] < '0' or text[i] > '9' { break }
-    v = wrap(v * 10 + u64(text[i] - '0'))
+    v = wrap(v * 10 + (text[i] - '0'))
   }
   return v
 }

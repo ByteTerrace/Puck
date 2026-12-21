@@ -342,8 +342,8 @@ fn sort(rows: &[Boots.Entry; 48], count: u32) {
   let held = stack(Boots.Entry)
   for i in 1..min(count, 48) {
     for k in 0..i {
-      let high = &rows[wrap(i - k)] else { break }
-      let low = &rows[wrap(i - k - 1)] else { break }
+      let high = &rows[wrap(i - k)]
+      let low = &rows[wrap(i - k - 1)]
       if not Identities.before(a = &high.identity, b = &low.identity) { break }
       held = high
       high = low
@@ -361,12 +361,12 @@ fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
     l.rows[i].first = switches
     switches += min(l.rows[i].switches, 16)
   }
-  let bytes = size(Boots.Boot) + u64(count) * size(Boots.Entry) + u64(min(switches, 768)) * size(Boots.Scheduled)
+  let bytes = size(Boots.Boot) + count * size(Boots.Entry) + min(switches, 768) * size(Boots.Scheduled)
   let record = Os.reserve(bytes = bytes)
   if record == null { return null }
   let b = &Boots.Boot(record)
   b.version = Boots.version
-  b.bytes = u32(bytes)
+  b.bytes = bytes
   b.reason = l.reason
   b.ordinal = ordinal
   b.sequence = l.sequence
@@ -408,7 +408,7 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
     if mapping == null { return u32(Exit.refused) }
     if arena == null {
       arena_bytes = max(plan.arena, 64)
-      arena = Os.reserve(bytes = u64(arena_bytes))
+      arena = Os.reserve(bytes = arena_bytes)
       if arena == null {
         Terminal.say(text = "refused: the OS refused the arena's pages\n")
         Terminal.explain(text = Terminal.no_memory())
@@ -416,14 +416,10 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
       }
     }
     if plan.arena > arena_bytes {
-      Terminal.say_number(
-        before = "refused: the next node plan's arena is ",
-        number = u64(plan.arena),
-        after = " bytes",
-      )
+      Terminal.say_number(before = "refused: the next node plan's arena is ", number = plan.arena, after = " bytes")
       Terminal.say_number(
         before = " and this process has ",
-        number = u64(arena_bytes),
+        number = arena_bytes,
         after = " for it; restart the stub into that plan\n",
       )
       return u32(Exit.refused)
@@ -433,7 +429,7 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
       Terminal.say(text = "refused: the entry block's image has no run export\n")
       return u32(Exit.refused)
     }
-    let block = arena + u64(plan.entry_at)
+    let block = arena + plan.entry_at
     if retiring == null {
       Host.begin(mapping = mapping, code = plan.entry, block = block)
     } else {
@@ -475,7 +471,7 @@ fn explain_node(line: [u8]) {
   Texts.put(w = &w, text = ".\n")
   let plain = &w.to[0..w.used] else { return }
   let c = plain[0] else { return }
-  if c >= 'a' and c <= 'z' { plain[0] = c - ('a' - 'A') else { return } }
+  if c >= 'a' and c <= 'z' { plain[0] = c - ('a' - 'A') }
   Terminal.because(plain = plain, line = code)
 }
 
@@ -496,7 +492,7 @@ fn map_node(l: &Launch, plan: &Plan.Plan) -> ptr {
   if read != .good {
     Terminal.say_number(
       before = "refused: the node plan is not one this platform runs (",
-      number = u64(u32(read)),
+      number = u32(read),
       after = ")\n",
     )
     return null
@@ -529,7 +525,7 @@ fn map_node(l: &Launch, plan: &Plan.Plan) -> ptr {
     short, magic, header, layout, ordinal, function, kind, cell, unwind, padding, trailing, extent, thunk, unverified, slot, interface, signature, raw {
       Terminal.say_number(
         before = if u32(refused) < 10 then "refused PKM0" else "refused PKM",
-        number = u64(u32(refused)),
+        number = u32(refused),
         after = "\n",
       )
     }

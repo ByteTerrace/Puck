@@ -77,7 +77,7 @@ fn sorted(a: [u8], b: [u8]) -> bool {
 // Decodes hex digits into to; requires exact length 2 * length(to) (at most 97 bytes).
 fn unhex(text: [u8], to: &[u8]) -> bool {
   let n = length(to)
-  return n <= 97 and length(text) == n * 2 and Bytes.unhex(to = address(to), from = address(text), count = u32(n))
+  return n <= 97 and length(text) == n * 2 and Bytes.unhex(to = address(to), from = address(text), count = n)
 }
 
 fn signing(fields: &Texts.Cursor, to: &[u8]) -> Refusal {

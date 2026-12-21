@@ -82,7 +82,7 @@ fn next_release(
   if code != .got {
     Terminal.say_number(
       before = "the channel gave no head (",
-      number = u64(u32(code)),
+      number = u32(code),
       after = "); running the installed release\n",
     )
     return false
@@ -140,11 +140,7 @@ fn say_verdict(verdict: Heads.Verdict, after: [u8]) {
     accepted, known { }
     form, ended, hash, number, channel, unsorted, platform, parent, byte, scheme, high, range, key, worlds, other_root, no_signer, expired, unsigned, unfollowed, older, other_channel {
       let code = u32(verdict)
-      Terminal.say_number(
-        before = if code < 10 then "refused REL0" else "refused REL",
-        number = u64(code),
-        after = after,
-      )
+      Terminal.say_number(before = if code < 10 then "refused REL0" else "refused REL", number = code, after = after)
     }
   }
 }
@@ -265,7 +261,7 @@ export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool
   let head = stack(Texts.Cursor)
   let code = get_head(server = server, channel = channel, known = "", head = &head)
   if code != .got {
-    Terminal.say_number(before = "refused: the channel gave no head (", number = u64(u32(code)), after = ")\n")
+    Terminal.say_number(before = "refused: the channel gave no head (", number = u32(code), after = ")\n")
     Terminal.explain(text = Terminal.no_files())
     return false
   }

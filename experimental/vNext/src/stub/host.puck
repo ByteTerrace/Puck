@@ -278,7 +278,7 @@ fn all_saw(epoch: u64) -> bool {
 
 fn workers() -> u32 in 0..=64 { return min(add(u32, address(Run(address(run)).count), 0), 64) }
 
-fn worker_at(i: u32 in 0..64) -> ptr { return Run(address(run)).workers + u64(i) * size(Worker) }
+fn worker_at(i: u32 in 0..64) -> ptr { return Run(address(run)).workers + i * size(Worker) }
 
 // Returns the calling worker thread's Worker record, or null for the thread executing run().
 fn me() -> ptr {
@@ -313,7 +313,7 @@ fn reserve(pool: u32, bytes: u64) -> ptr {
   let running = Run(address(run)).mapping
   if s.sealed or running == null { return null }
   let most = Map.pool_bytes(mapping = running, pool = pool) else { return null }
-  let bit = u64(1) << u64(pool & 63)
+  let bit = 1 << u64(pool & 63)
   if bytes > most or s.pools & bit != 0 { return null }
   s.pools = s.pools | bit
   return Os.reserve_space(bytes = bytes)

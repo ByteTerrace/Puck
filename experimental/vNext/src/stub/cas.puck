@@ -52,7 +52,7 @@ cell failed
 /// Records the OS error for `what` on `path` before subsequent calls overwrite it. Always returns `false`.
 export fn note(what: [u8], path: ptr) -> bool {
   let number = stack(32)
-  let _ = Bytes.decimal(to = number, value = u64(Os.last_error()))
+  let _ = Bytes.decimal(to = number, value = Os.last_error())
   note_why(what = what, path = path, why = ": OS error ", more = Bytes.given(p = number))
   return false
 }
@@ -348,7 +348,7 @@ export fn may_follow(root: ptr, name: [u8; 32]) -> bool {
   let path = object_path(root = root, folder = .objects, name = name, out = stack([u8; 1024]))
   let status = Os.unfit_to_follow(path = path) else { return true }
   let code = stack([u8; 4])
-  for i in 0..4 { code[i] = u8((status >> (24 - u32(i) * 8)) & 0xFF) }
+  for i in 0..4 { code[i] = (status >> (24 - i * 8)) & 0xFF }
   let w = stack(Texts.Writer)
   w.to = stack([u8; 64])
   Texts.put_hex(w = &w, bytes = code)
