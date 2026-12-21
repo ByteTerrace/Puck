@@ -10,7 +10,9 @@ public static class WhyLaws {
         return folder;
     }
 
-    static string Ask(string folder, string field, int tick, params string[] options) {
+    static string Ask(string folder, string field, int tick, params string[] options) => Query(0, folder, field, tick, options);
+
+    static string Query(int status, string folder, string field, int tick, params string[] options) {
         using var process = Process.Start(new ProcessStartInfo("dotnet",
             [typeof(Compiler.Program).Assembly.Location, "why", folder, field, "--tick", tick.ToString(), .. options]) {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
@@ -18,8 +20,8 @@ public static class WhyLaws {
         var errors = process.StandardError.ReadToEndAsync();
         var output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
-        Assert.Equal(0, process.ExitCode, errors.Result);
-        return output;
+        Assert.Equal(status, process.ExitCode, errors.Result);
+        return status == 0 ? output : errors.Result;
     }
 
     static void Includes(string output, params string[] expected) {
@@ -448,6 +450,59 @@ public static class WhyLaws {
         var later = World(File.ReadAllText(Path.Combine(lift, "case.puck")).Replace("wait 2", "wait 3", StringComparison.Ordinal));
         Includes(Ask(lift, "Lift.ride.left", 4, "--against", later), "first difference at tick 1", "left = 2", "left = 3");
         Includes(Ask(lift, "Lift.ride.running", 4, "--against", later), "no difference through tick 4");
+    }
+
+    public static void Compute() {
+        var lamps = World("""
+            module Lamps
+            state { glow: fixed64 = 0 }
+            tick { glow = 2.5 }
+            pass light: compute(3) {
+              kernel(i: element_index) -> fixed64 { latest(glow) }
+            }
+            pass bloom: compute(3) {
+              kernel(i: element_index) -> fixed64 { light[i] + 1 }
+            }
+            world lamps { rate 30 Lamps() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        Includes(Ask(lamps, "Lamps.glow", 1), "glow = 2.5");
+        Includes(Query(1, lamps, "Lamps.bloom[0]", 1), "compute pass", "bloom", "case.puck:8", "frame", "tick");
+        Includes(Query(1, lamps, "Lamps.light[1]", 1), "Lamps.glow", "case.puck:5");
+    }
+
+    public static void Resume() {
+        var gate = World("""
+            module Gate
+            state { open: bool = false age: u32 = 0 }
+            script knock() {
+              if age == 1 {
+                wait until age == 3
+                open = true
+              }
+            }
+            begin { knock() }
+            tick { age = sat(age + 1) }
+            world hall { rate 30 Gate() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        var opened = Ask(gate, "Gate.open", 3);
+        Includes(opened, "Gate.open = true", "3 == 3 was true", "age = 1 (was 0, tick 1)");
+        Assert.True(!opened[..opened.IndexOf("3 == 3 was true", StringComparison.Ordinal)].Contains("age == 1", StringComparison.Ordinal), opened);
+
+        var round = World("""
+            module Lift
+            state { floor: u32 = 0 }
+            script ride() {
+              for n in 0..3 {
+                wait 2
+                floor = n
+              }
+            }
+            begin { ride() }
+            world hall { rate 30 Lift() budget { cpu 64 KiB, gpu 1 MiB } }
+            """);
+        var floor = Ask(round, "Lift.floor", 5);
+        Includes(floor, "Lift.floor = 1", "n = 1", "since tick 3");
+        Assert.True(!floor.Contains("begun =", StringComparison.Ordinal) && !floor.Contains("for n in 0..3 {  was false", StringComparison.Ordinal), floor);
     }
 
     public static void Scalar() {

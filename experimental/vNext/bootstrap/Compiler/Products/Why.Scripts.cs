@@ -29,6 +29,15 @@ internal static partial class Why {
         public static ScriptPlace Of(ScriptSymbol script) =>
             new(script, Measure.Struct((StructType)script.Type!.ToLayout(), LayoutRule.State).Offsets[1]);
 
+        // A for that can wait is implemented by a loop with explicit tests for
+        // its first turn and its saved end. Neither is an authored condition.
+        public HashSet<int> Counters { get; } = [.. CountersIn(Script.Syntax)];
+        static IEnumerable<int> CountersIn(Syntax s) {
+            if (s.Kind == SyntaxKind.For && s.Holds(SyntaxKind.Wait)) yield return s.Span.Start;
+            foreach (var child in s.Nodes)
+                foreach (var counter in CountersIn(child)) yield return counter;
+        }
+
         public static Site SiteOf(Syntax wait, string name) {
             var source = wait.Tree.Source;
             return new(source, source.Position(wait.Span.Start).Line, name, typeof(ScriptSymbol));
@@ -53,12 +62,15 @@ internal static partial class Why {
             }
             var at = owner + field.Offset;
             frame.ScriptAt = at;
+            frame.Script = field.Place;
+            var resume = field.Place.Wait(run.Memory, at);
+            frame.Seeking = resume?.Span.Start;
             frame.Invoked = null;
             var prior = last[at];
             // Replace compiler-generated dispatch tests with the actual start or deadline.
             if (Writes.TryGetValue(CallRecords.Begins + at, out var start)) {
                 guard = start;
-            } else if (field.Place.Wait(run.Memory, at) is { } wait) {
+            } else if (resume is { } wait) {
                 var site = ScriptPlace.SiteOf(wait, script.Name);
                 var since = prior > 0 ? $"since tick {prior}" : $"already waiting at the save at tick {startTick}";
                 var due = wait.Has("until") ? $"checked at tick {tick}" : $"due at tick {field.Place.Due(run.Memory, at)}";

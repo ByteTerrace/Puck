@@ -182,6 +182,7 @@ public static partial class FrontLaws {
         ("R021", View, "BODY", "struct Span { low: u32 = 5 high: u32 = 3 row: [u8; 3] } where low <= high\nfn f(s: &Span) { s = Span() }"),
         ("R021", View, "BODY", "struct Span { low: u32 = 0 high: u32 = 1 } where low < high\nenum Met { full(Span) never }\nfn f() { let v = stack([Met; 2]) v[0] = Met.never }"),
         ("R021", View, "BODY", "struct Ends { of: i32x2 = (0, 0) } where of.x <= of.y\nfn f(e: Ends, to: i32) -> Ends { var c = e c.of.x = to return c }"),
+        ("R021", View, "BODY", "struct Span { low: u32 = 0 high: u32 = 0 } where low <= high\nfn f(s: &Span) { s.low = 9 }"),
         ("R021", View, "BODY", "struct Bounds { least: fixed64x2 greatest: fixed64x2 } where all(least <= greatest)\nfn f(b: &Bounds, to: fixed64) { if to <= b.greatest.y { b.least.x = to } }"),
         ("E015", Waiting, "own.knock(at = 1)", "wait 1"), ("E015", Waiting, "  // more", "  wait until shut > 1"), ("E015", Waiting, "let far: u32 = stock", "let far: u32 = stock - 1 else { wait 1 return }"),
         ("E015", Waiting, "  shut = sat(shut + far)\n", "  each(do = (i) { shut = i wait 1 })\n  shut = sat(shut + far)\n"),
@@ -463,6 +464,12 @@ public static partial class FrontLaws {
             struct Light { ink: u32x3 power: fixed64 }
             state { lights: [Light; 2] }
             fn same(a: T, b: T) -> bool where T in any { return a == b }
+            pass ink: compute(2) { kernel(i: element_index) -> u32x3 { shown(lights[i].ink) } }
+            pass repeated: compute(2) {
+              kernel(i: element_index) -> u32 {
+                return if same(a = ink[i], b = ink[0]) and ink[i] == ink[0] then 1 else 0
+              }
+            }
             pass matches: compute(2) {
               kernel(i: element_index) -> u32 {
                 let other = if i == 0 then latest(lights[1]) else latest(lights[0])

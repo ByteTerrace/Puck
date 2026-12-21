@@ -778,6 +778,8 @@ public sealed partial class Checker {
         quiet.module.Fields.AddRange(module.Fields);
         quiet.module.Inputs.AddRange(module.Inputs);
         quiet.module.Numbers.AddRange(module.Numbers);
+        // Inference needs earlier kernel result types. Leave drawn null so a trial records no snapshot reads.
+        if (where == Where.Shader) quiet.module.Passes.AddRange(module.Passes.Where(p => p.Kernel is not null && p != drawn));
         quiet.module.Cells.AddRange(module.Cells);
         quiet.module.Imports.AddRange(module.Imports);
         return quiet;
