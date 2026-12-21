@@ -56,13 +56,19 @@ export fn support(core: Core, toward: fixed64x3 in -way..=way) -> fixed64x3 in -
   var out: fixed64x3 in -reach..=reach = (0, 0, 0)
   match core {
     point { out = (0, 0, 0) }
-    box(half) { out = (signed(of = half.x, by = toward.x), signed(of = half.y, by = toward.y), signed(of = half.z, by = toward.z)) }
+    box(half) {
+      out = (signed(of = half.x, by = toward.x), signed(of = half.y, by = toward.y), signed(of = half.z, by = toward.z))
+    }
     rod(half) { out = (0, signed(of = half, by = toward.y), 0) }
     cylinder(c) {
       let r = raw(c.radius)
       // A lane carried onto the rim never passes the radius.
-      let x: i64 in -reach_raw..=reach_raw = Cylinders.onto(a = raw(toward.x), b = raw(toward.z), r = r) else { return (0, 0, 0) }
-      let z: i64 in -reach_raw..=reach_raw = Cylinders.onto(a = raw(toward.z), b = raw(toward.x), r = r) else { return (0, 0, 0) }
+      let x: i64 in -reach_raw..=reach_raw = Cylinders.onto(a = raw(toward.x), b = raw(toward.z), r = r) else {
+        return (0, 0, 0)
+      }
+      let z: i64 in -reach_raw..=reach_raw = Cylinders.onto(a = raw(toward.z), b = raw(toward.x), r = r) else {
+        return (0, 0, 0)
+      }
       out = (from_raw(x), signed(of = c.half, by = toward.y), from_raw(z))
     }
     superellipsoid(s) {
@@ -100,7 +106,10 @@ every(
   t.x == s.z and t.y == s.y and t.z == s.x
   // An ellipse, exactly: its support is the circle's carried by its extents.
   let e = (size.x, size.y, 0)
-  let flat = support(core = .superellipsoid(Superellipsoid(extent = e, exponent = 2, along = 0)), toward = (from_raw(dx), from_raw(dy), 0))
+  let flat = support(
+    core = .superellipsoid(Superellipsoid(extent = e, exponent = 2, along = 0)),
+    toward = (from_raw(dx), from_raw(dy), 0),
+  )
   let ax = Cylinders.onto(a = raw(e.x) * dx, b = raw(e.y) * dy, r = raw(e.x))
   let ay = Cylinders.onto(a = raw(e.y) * dy, b = raw(e.x) * dx, r = raw(e.y))
   abs(raw(flat.x) - ax) <= 1 and abs(raw(flat.y) - ay) <= 1 and flat.z == 0
@@ -110,7 +119,11 @@ example {
   let box = Core.box((1, 2, 3))
   all(support(core = box, toward = (1, -1, 0)) == (1, -2, 0))
   all(support(core = .rod(2), toward = (5, 1, 5)) == (0, 2, 0))
-  all(support(core = .cylinder(Cylinder(radius = 1, half = 2)), toward = (3, 1, 4)) == (from_raw(39322), 2, from_raw(52429)))
+  all(support(core = .cylinder(Cylinder(radius = 1, half = 2)), toward = (3, 1, 4)) == (
+        from_raw(39322),
+        2,
+        from_raw(52429)
+      ))
   all(support(core = .point, toward = (1, 2, 3)) == (0, 0, 0))
   let ball = Core.superellipsoid(Superellipsoid(extent = (1, 1, 1), exponent = 2, along = 0.5))
   all(support(core = ball, toward = (0, 3, 0)) == (0, 1.5, 0))
@@ -125,7 +138,10 @@ example {
 // (worlds/gallery/shapes.md:308), met along any way.
 usual(toward: fixed64x3 in -1..=1, e: u32 in 0..=3) {
   let exponent = from_raw(i64(if e == 3 then 8 else e + 2) * 65536)
-  support(core = .superellipsoid(Superellipsoid(extent = (0.5, 0.25, 0.4), exponent = exponent, along = 0)), toward = toward)
+  support(
+    core = .superellipsoid(Superellipsoid(extent = (0.5, 0.25, 0.4), exponent = exponent, along = 0)),
+    toward = toward,
+  )
 }
 
 // `of` with the sign of `by`, and 0 where `by` is 0.
@@ -159,7 +175,7 @@ fn lobe(
   return (
     lane(e = extent.x, l = lx, p = p, scale = scale, t = toward.x),
     lane(e = extent.y, l = ly, p = p, scale = scale, t = toward.y),
-    lane(e = extent.z, l = lz, p = p, scale = scale, t = toward.z),
+    lane(e = extent.z, l = lz, p = p, scale = scale, t = toward.z)
   )
 }
 
@@ -201,7 +217,12 @@ fn lane(
 }
 
 // A core of each kind from one set of sizes.
-fn made(kind: u32 in 0..=4, size: fixed64x3 in 0..=256, exponent: fixed64 in 2..=64, along: fixed64 in 0..=256) -> Core {
+fn made(
+  kind: u32 in 0..=4,
+  size: fixed64x3 in 0..=256,
+  exponent: fixed64 in 2..=64,
+  along: fixed64 in 0..=256,
+) -> Core {
   if kind == 0 { return .point }
   if kind == 1 { return .box(size) }
   if kind == 2 { return .rod(size.y) }

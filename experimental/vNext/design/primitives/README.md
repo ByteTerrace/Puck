@@ -11,7 +11,7 @@ fits, with an `every` sentence, and is timed on the Steam Deck against the best 
 | 1. Closest points: box, capsule, cylinder | about 25 % | box, segment and cylinder done, and a point inside each |
 | 2. Sliced sweeps by conservative advancement, `Boxes.crossed3` as the pre-test | | a capsule or sphere against a box, cylinder or capsule; a core's way out of a box |
 | 3. A sorted-sweep broad phase: X sorted, a Y/Z hash grid, small nearly sorted sorts | | pairs and a box's balls over a sorted grid, built again from the last order |
-| 4. GJK and EPA, with fixed `log2` and `exp2` for superellipsoid supports | | `log2`, `exp2` and a share's power; GJK and EPA next |
+| 4. GJK and EPA, with fixed `log2` and `exp2` for superellipsoid supports | | `log2`, `exp2` and powers; supports; GJK and EPA, with a certificate sentence |
 | 5. The 15-axis box-box test | | |
 | 6. Inertia: a symmetric 3x3 inverse, the parallel axis, the gyroscopic step | | |
 | 7. Sequential impulses with islands (a union-find) | | |
@@ -330,6 +330,59 @@ contract's slack takes in.
 Not timed: this machine does no timing. The `usual` block models the gallery's superellipsoids, of exponents 2, 3, 4
 and 8, so `puckc prices` can price the plain `power`.
 
+### Supports
+
+[`Supports`](../../src/std/supports.puck) gives the farthest point of a core along a way: a point, a box, a rod along
+y, a cylinder upright on y, or a superellipsoid swept along y. The old engine's `FixedConvexGeometry` gives the same
+supports on the Q16 grid. A lane whose way is 0 answers the middle of that lane, so a box's support along an axis is
+the middle of a face, not a corner. The superellipsoid's support takes each lane's weight `|t e|` to the power
+`q = p / (p - 1)`. It works in logs from `Powers`, so the point is the exact one within a relative 2^-50 and a step.
+
+The sentence: the support lies on the core and no point of it is farther along the way, against points drawn on the
+core near and far; the support of the reverse way is the reverse point; mirroring x or z mirrors the point; and an
+upright ellipse at exponent 2 meets an exact oracle, `Cylinders.onto`, within a step. Planted mistakes, 14, of which
+13 are caught. The sum's quarter truncated passes: it moves the scale by a relative 2^-61.
+
+### GJK and EPA
+
+[`Contacts`](../../src/std/contacts.puck) gives `gap`: how far apart two solids are, or how deep they overlap, the way
+between them and their nearest or deepest points. A solid is a core of `Supports` grown by a radius and placed by a
+`Places.Place`. The old engine's `FixedConvexContact` pushes one body out of one collider, with a skin and a cap on its
+steps.
+
+- **Exact steering.** Places within 1024 m a lane and cores within 512 m keep every point of the difference of the
+  cores within 2^28 raw steps. Every test that steers a search is then exact in `i128`: which vertex, edge or triangle
+  of the simplex is nearest the origin (its shares as triple products, at most 2^118), whether a tetrahedron holds the
+  origin, and which faces of the polytope a new point sees. Only the points are rounded, once a lane.
+- **Cores first, radii after.** GJK meets the cores. Where they are apart, the radii come off their gap, so a rounded
+  solid that overlaps within its radius needs no EPA. EPA runs only where the cores meet.
+- **Finer than a step.** The nearest point of the simplex is kept 2^16 times finer than a raw step. On the raw grid,
+  two segments a step apart gave a way off by 60 degrees; the sentence found it.
+- **The least depth seen.** Each support EPA takes bounds the depth from above along its way. EPA answers the least of
+  them, not the last. On a cylinder's curved side the last overshot by more than 16 steps; the sentence found it.
+
+The sentence is a certificate, with no oracle: over two solids of each kind, turned and placed at random, the answer's
+normal parts them by the answer within 16 steps, neither a drawn way nor one near the normal parts them by more, and
+the nearest points stand apart along the normal by the answer within 8 steps. Examples: cubes apart and overlapping,
+balls, and a rod within its radius of a cube.
+
+Planted mistakes, 18, of which 14 are caught: the search turned toward `v`, its stop at once, no tetrahedron test,
+a radius left out three ways, EPA stopping at once or keeping its last depth, the second solid not mirrored,
+`sees` reversed, the horizon never cancelling, faces not wound, and a vertex or a triangle never nearest. Four
+pass. The first way toward the offset, not away, and an edge that takes its own ends, change only the steps. A
+flat tetrahedron held, and the origin on a face taken as outside, come only where four points of the difference
+are coplanar or the cores touch to the step, which 400 draws do not meet. The last depth kept passed until the
+cylinder case the sentence found joined the examples.
+
+Where it stopped, and what is next:
+
+- Built and holding: `Powers`, `Supports` and `Contacts` (`gap`), each with its sentence, examples and a gallery
+  `usual`. Not timed: this machine does no timing.
+- Next in piece 4: oracle sentences beside the certificate, `gap` of two boxes against `Boxes.nearest` and a segment
+  against a box against `Segments.nearest_box`; a check that each nearest point lies on its solid; and the plants the
+  certificate lets pass, in the list above.
+- Then the fast versions, once the desktop has priced `gap`, and piece 5.
+
 ## Where the language got in the way
 
 Each line names the code that showed it.
@@ -400,3 +453,9 @@ Each line names the code that showed it.
   block, with the second's locals renamed `at_p` and `at_q` away from the first's parameters.
 - A `<<` of an unbounded value is any `u64`. Setting a bit in `log2` needs `bits | (u64(1) << (56 - i))` and a ranged
   `let` after the loop, because the checker cannot count the 57 passes.
+- `every` cannot draw a variant of an enum. The sentence of `Contacts.gap` draws `kind: u32 in 0..=4` and builds the
+  core in `built`, one `if` a kind.
+- `match` arms name a variant bare, `box(half) { ... }`, but a value names it with a dot, `.box(half)`, or by its enum,
+  `Core.box(...)`. `Supports.support` was refused for `.box(half) {` in its arms.
+- A shift by an amount found from the value's own size is not bounded by it. `Contacts.scaled` shifts each lane so the
+  greatest comes to 29 bits, then needs a ranged binding a lane to say the lanes fit: `let x: i128 in -edge..=edge`.
