@@ -1,0 +1,53 @@
+using System.Buffers.Binary;
+using Puck.Formats;
+
+namespace Puck.Compiler;
+
+internal static partial class Why {
+    // The tag can share a word with kept locals. Only its first byte selects a wait.
+    sealed record ScriptPlace(ScriptSymbol Script, int Tag) {
+        public ulong Due(byte[] memory, int at) => BinaryPrimitives.ReadUInt64LittleEndian(memory.AsSpan(at));
+        public Syntax? Wait(byte[] memory, int at) {
+            var nth = memory[at + Tag] - ScriptSymbol.First;
+            return (uint)nth < Script.Stands.Count ? Script.Stands[nth].Wait : null;
+        }
+
+        public static ScriptPlace Of(ScriptSymbol script) =>
+            new(script, Measure.Struct((StructType)script.Type!.ToLayout(), LayoutRule.State).Offsets[1]);
+
+        public static Site SiteOf(Syntax wait, string name) {
+            var source = wait.Tree.Source;
+            return new(source, source.Position(wait.Span.Start).Line, name, typeof(ScriptSymbol));
+        }
+    }
+
+    sealed partial class Slice {
+        public readonly Dictionary<int, Cause> WaitTests = [];
+        readonly Dictionary<ScriptSymbol, (ScriptPlace Place, int Offset)> scripts = [];
+
+        void Start(ScriptSymbol script, int owner) {
+            if (!scripts.TryGetValue(script, out var field)) {
+                var record = script.Of is null ? made.Modules[module].State.Root
+                    : (StructType)((Ty.Ref)script.Step.Parameters[0].Type).Target.ToLayout();
+                int member = record.Fields.ToList().FindIndex(f => f.Name == script.Name);
+                field = (ScriptPlace.Of(script), Measure.Struct(record, LayoutRule.State).Offsets[member]);
+                scripts.Add(script, field);
+            }
+            var at = owner + field.Offset;
+            frame.ScriptAt = at;
+            frame.Invoked = null;
+            var prior = last[at];
+            // Replace compiler-generated dispatch tests with the actual start or deadline.
+            if (Writes.TryGetValue(CallRecords.Begins + at, out var start)) {
+                guard = start;
+            } else if (field.Place.Wait(run.Memory, at) is { } wait) {
+                var site = ScriptPlace.SiteOf(wait, script.Name);
+                var since = prior > 0 ? $"since tick {prior}" : $"already waiting at the save at tick {startTick}";
+                var due = wait.Has("until") ? $"checked at tick {tick}" : $"due at tick {field.Place.Due(run.Memory, at)}";
+                guard = new Cause($"{site}  {since}, {due}", []) {
+                    Where = site, Earlier = prior > 0 ? (prior, at) : null,
+                };
+            }
+        }
+    }
+}

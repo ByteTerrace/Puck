@@ -53,12 +53,13 @@ internal static partial class Why {
         public Origin(Function f) : this(f.Name, f.Results.Count, null, null) { }
     }
 
-    sealed class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick, Population? removed, Dictionary<Function, Origin> origins) {
+    sealed partial class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick, Population? removed, Dictionary<Function, Origin> origins) {
         public Cause? Removal { get; private set; }
         sealed class Frame(Source source, string name, string[] results, Function body) {
             public Function Body { get; } = body;
             public Site? Invoked { get; set; }
             public FunctionSymbol? Declared { get; init; }
+            public int? ScriptAt { get; set; }
             public Origin Origin { get; init; }
             public int Returns => Origin.Returns;
             public bool Adapter => Origin.Name is null;
@@ -267,6 +268,10 @@ internal static partial class Why {
                         frame = NewFrame(c.Callee);
                         frame.Invoked = site;
                         frame.Bind(current[c.Callee].Params, args);
+                        if (frame.Declared?.Script is { } script) {
+                            // The scheduler passes self, env, then the individual struct if there is one.
+                            Start(script, Address(c.Args[script.Of is null ? 0 : 2], 0) - CallRecords.Begins);
+                        }
                         break;
                     case If b:
                         scopes.Push(new(frame, guard));
@@ -280,6 +285,9 @@ internal static partial class Why {
                         }
                         guard = Note(i, $"{numbers}was {(held ? "true" : "false")}{Turn}", frame.Of(b.Cond), guard);
                         guard.Held = held;
+                        if (frame.ScriptAt is { } at && b.Cond.Name.StartsWith("'until", StringComparison.Ordinal)) {
+                            WaitTests[at] = guard;
+                        }
                         if (loops.TryPeek(out var turns)) {
                             if (!turns.Conditions.TryGetValue(b, out var branches)) turns.Conditions.Add(b, branches = new());
                             if (held) { branches.Yes++; branches.FirstYes ??= guard; }
@@ -363,6 +371,10 @@ internal static partial class Why {
                     frame.Values[s.Result.Name] = null;
                     break;
                 }
+                case Select s when s.Result.Name.StartsWith("'until", StringComparison.Ordinal):
+                    frame.Comparisons[s.Result.Name] = frame.Comparisons.GetValueOrDefault(s.Cond.Name, "");
+                    frame.Values[s.Result.Name] = frame.Of(s.Cond);
+                    break;
                 case Select s when s.Result.Name.StartsWith("'why'", StringComparison.Ordinal):
                     const string prefix = "'why'return'";
                     var member = s.Result.Name.StartsWith(prefix, StringComparison.Ordinal)

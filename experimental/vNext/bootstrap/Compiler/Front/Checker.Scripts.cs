@@ -222,7 +222,7 @@ public sealed partial class Checker {
             Doubt(s.Nodes[0]);
             Narrow(condition, true);
             if (!condition.Type.IsUnknown) {
-                goes.Add(new Branch(condition, Seq<Statement>.Empty, new Statement[] { new Leave(null) }) { Guessed = true });
+                goes.Add(new Branch(condition, Seq<Statement>.Empty, new Statement[] { new Leave(null) }) { Guessed = true, ChecksWait = true });
             }
         }
         if (until && !writes) goes.AddRange(Marks(script));
@@ -808,7 +808,7 @@ public sealed partial class Checker {
             Error("T026", p.Nodes[^1].Span, new($"No array of the state holds a `{of}`, so script `{script.Name}` never runs") { Help = $"Declare a state field such as `all: [{of}; 4]`." }, Stand(p.Span, ""));
             return;
         }
-        script.Step = new FunctionSymbol(script.Name, script.Syntax) { Effect = Effect.Sim, Steps = true };
+        script.Step = new FunctionSymbol(script.Name, script.Syntax) { Effect = Effect.Sim, Script = script };
         script.Step.Parameters.Add(new Variable(script.Each!, type, VariableKind.Parameter, p.Token(TokenKind.Name)!.Value.Span, 0));
         script.Step.Parameters.Add(new Variable(Nth, Ty.U32, VariableKind.Parameter, default, 1));
         module.Functions.Add(script.Step);

@@ -214,6 +214,8 @@ public abstract record Statement {
 public sealed record Declare(Variable Variable) : Statement;
 public sealed record Store(Place Place, Expr Value) : Statement;
 public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> Else) : Statement {
+    /// <summary>The author's test in a wait, distinct from the dispatch to that wait.</summary>
+    public bool ChecksWait { get; init; }
     /// <summary>Gets whether the branch condition depends on program data and may mispredict; bounds checks and optional checks are treated as predictable.</summary>
     public bool Guessed { get; init; }
     /// <summary>
@@ -312,7 +314,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public (Variable Self, Variable Env)? Given { get; set; }
     public Variable? Clock { get; set; }
     /// <summary>Gets whether this is the function of a <c>script</c>, which takes what a <c>tick</c> takes. One of a struct also takes the struct and its number.</summary>
-    public bool Steps { get; init; }
+    public bool Steps => Script is not null;
+    public ScriptSymbol? Script { get; init; }
     /// <summary>Scripts that this body starts or stops, and where.</summary>
     public List<(string Script, Span At)> Starts { get; } = [];
     /// <summary>What the session keeps of this body, also where it was checked just now. Null for a body that the compiler writes.</summary>
