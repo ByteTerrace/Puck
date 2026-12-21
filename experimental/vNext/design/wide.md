@@ -113,7 +113,14 @@ one.
     - As `imul`, two or four chains go from 14.0 to 10.0 cycles a chain. A single chain gains only 5%, because it waits on latency.
     - `imul` writes CF and OF, so it goes before a row's carries start, as in the measured kernel. It costs one more register.
     - On the Deck a single multiplier sets a floor of about 10 cycles for ten products, so it can gain at most about a cycle there.
-      `mul256i.py` runs unchanged on the Deck, and its run decides whether the rule is for Zen 4 only.
+      The Deck's run of `mul256i.py`, unchanged, in cycles a chain, mulx against imul for the top limb: 13.60 against 14.64 at one
+      chain, 11.00 against 9.99 at two, 11.32 against 11.34 at four, 11.62 against 11.06 at eight (inside the noise). Its multiplier
+      is the limit, and `imul`'s latency costs a cycle at one chain.
+    - **Where it stands.** Since the k-word form (pair-desktop-4070 826e8bf580), a top-limb product is a low-half multiply, which the
+      selector makes as `imul` at both tiers: Zen 4's choice is built. The Deck's choice would make it a full multiply at the low tier.
+      That waits for a user: with every top-limb product made a full multiply, all 55 module images of std and the worlds and all
+      228 of the Deck's probes are byte-identical (at 713b607b80), so no code today has a product past 128 bits with a top limb.
+      When one comes, the low tier's choice is by chain count, which the Deck's run says is worth a cycle either way.
   - **ADX waits.**
     - The Deck's mul256 uses `adcx` and `adox` for two carry chains, but no plain `add`/`adc` mul256 exists on either core to say what
       ADX buys.
