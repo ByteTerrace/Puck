@@ -333,9 +333,12 @@ bitwise operators with arithmetic or one another. `and`, `or` and
 `if c then a else b` evaluate only the operands needed.
 
 **Exact width.** Where an integer is compared, is an index or the end of a
-slice, or stands before an `else`, `+ - * / % & >>`, `sum`, `min`, `max`,
-`clamp`, `abs` and `if` are exact up to 128 bits, in parentheses and inside one
-another too. Any other operator or call needs operands that fit their types. Shaders have no exact width.
+slice, or stands before an `else`, `+ - * / % & >>`, unary `-`, `sum`, `min`,
+`max`, `clamp`, `abs` and `if` are exact up to 128 bits, in parentheses and
+inside one another too, on single numbers and over lanes alike. The sum of one
+number is that number. A function's argument, of a generic one too, is a place:
+it must fit its parameter, or take the `else`, and the call's result has the
+type it declares. Any other operator or call needs operands that fit their types. Shaders have no exact width.
 
 - `sat` holds the result of the one operation or `sum` directly inside it at
   the ends of its type. The operands of that operation must fit.

@@ -914,6 +914,10 @@ public sealed partial class Checker {
             case "abs":
                 var (inside, wraps) = (Carried(() => Bind(first, want)), wrapping);
                 (inside, _) = Met(s, first, first, inside, inside);
+                // At exact width a value that is never negative may be worked out as unsigned, though it says a signed type: its magnitude is itself.
+                if (asItIs.ContainsKey(s) && inside.Type.Pir is { IsInt: true, IsSigned: false } && Said(first, inside) is not Ty.Plain { Type.IsSigned: false }) {
+                    return inside;
+                }
                 // Under `wrap`, negating the minimum signed integer wraps to itself.
                 return wraps && inside.Type.Pir is { IsInt: true, IsSigned: true } sign && inside.Range.Low == Range.Of(sign.Element).Low
                     ? Once(inside, x => Least(s, Arith.Max, x, IntegerArithmetic(Arith.Sub, (Ty.Plain)x.Type, Constant(new Ty.Plain(sign.Element), 0), x, first.Span, first.Span, s.Span, Mode.Wrap), first, first))
