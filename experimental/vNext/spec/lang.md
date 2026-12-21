@@ -749,7 +749,7 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 | `for sheep in flock` | each member |
 | `for (id, sheep) in &flock` | each with its name, to change it |
 
-- A name is of one member for good. When that member is removed, the name leads to nobody, also when another takes its
+- A name is of one member of one population for good, also where two instances of a module each have a `flock`. When that member is removed, the name leads to nobody, also when another takes its
   place. A name begins as nobody's, which `leader = none` and `leader == none` say too, and it can be compared, stored and saved.
   Only `add` and loops give names. `id.place` is below the
   size of the population, so that an array beside it needs no `else`: `beyond[id.place]`.
@@ -765,7 +765,7 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
   `fn cull(of: &flock)` to change it, called with `of = flock` and `of = &flock`. A member at hand stays at hand beside a
   function that only reads. A block handed to a function neither adds to a population that the call passes nor removes from
   it (`T036`): let it answer, as in `cull(of = &flock, goes = (s) { s.at > width })`.
-- Names mean something in their own world, in every module of it. A value that a world [asks with](#ports) goes with names
+- Names mean something in their own world, in every module of it. Another module writes their type `Pond.fish.Id`. A value that a world [asks with](#ports) goes with names
   that are nobody's, and no answer or export of a world has one. *Next:* the name that the receiver gave comes back in the answer.
 - A place serves 4,294,967,295 members and then no more, so no name ever comes to mean another.
 

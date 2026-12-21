@@ -369,11 +369,37 @@ static class PopulationLaws {
         }
         """;
 
+    /// <summary>A world with two rooms of one kind, one of which is taken out and comes back: its population has another number then, and the other room keeps its own.</summary>
+    static void ComesBack() {
+        const string Pond = "module Pond struct Fish { hp: u32 = 0 } state { fish: [Fish; ..=70] first: fish.Id } begin { first = fish.add(Fish()) else { return } } tick { }\n";
+        var session = new Session();
+        WorldProduct? before = null;
+        byte[] arena = [];
+        var layouts = new Dictionary<Digest, LayoutDescriptor>();
+        var seen = new List<(uint? Left, uint Right)>();
+        foreach (var (rooms, k) in new[] { "left: Pond() right: Pond()", "right: Pond()", "left: Pond() right: Pond()" }.Select((r, k) => (r, k))) {
+            var made = session.Compile([new Source("ponds.puck", $"{Pond}world ponds {{ rate 60 {rooms} budget {{ cpu 64 KiB, gpu 1 MiB }} }}\n"), Standard("populations"), Standard("views")], true);
+            Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics));
+            var world = made.Worlds.Single();
+            session.Accept(world);
+            foreach (var l in world.Layouts) layouts[l.Key] = l.Value;
+            arena = k == 0 ? Arena.Genesis(world.Plan, d => layouts[d]) : Arena.Migrate(world.Plan.MigrationFrom(before!.Plan.ArenaDigest)!, arena, world.Plan, d => layouts[d], (ulong)(10 * k));
+            before = world;
+            uint? Of(string room) => world.Plan.Blocks.FirstOrDefault(b => b.Key == room) is { } b && layouts[b.Layout].Locate("fish") is (var at, PoolType pool)
+                ? BitConverter.ToUInt32(arena, (int)b.Offset + at + Measure.Number(pool, LayoutRule.State)) : null;
+            seen.Add((Of("left"), Of("right")!.Value));
+        }
+        Assert.True(seen[0].Left != seen[0].Right, "two rooms of one kind have one number");
+        Assert.True(seen[1].Left is null && seen.All(s => s.Right == seen[0].Right), "a room that stays has another number");
+        Assert.True(seen[2].Left is { } back && back != seen[0].Left && back != seen[0].Right, "a room that comes back is taken for the one that went");
+    }
+
     /// <summary>
     /// The node plays a world whose population is renamed and grows while its members gain a part, then shrinks, then grows again. After each tick its state is
     /// the one that the interpreter and the reference migration have.
     /// </summary>
     public static void Moves() {
+        ComesBack();
         var session = new Session();
         using var store = new StoreDirectory();
         var (node, stub) = MappedModules.Headless.Value;

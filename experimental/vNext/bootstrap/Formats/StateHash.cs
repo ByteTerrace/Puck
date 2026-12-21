@@ -42,7 +42,7 @@ public static class Restore {
     public static void Forget(LayoutDescriptor d, Span<byte> block) {
         var beyond = new List<int>();
         Walk(d.Rule, d.Root, block, 0, new bool[block.Length], beyond);
-        foreach (var at in beyond) block.Slice(at, 8).Clear();
+        foreach (var at in beyond) block.Slice(at, Measure.Handle).Clear();
     }
 
     /// <summary>Returns whether <paramref name="bytes"/> are a value of <paramref name="type"/>.</summary>
@@ -91,7 +91,7 @@ public static class Restore {
             case PoolType p: {
                 var (words, gens, slots, stride, _) = Measure.Pool(p, rule);
                 Cover(covered, at, 8 * words);
-                Cover(covered, at + gens, 4 * p.Capacity);
+                Cover(covered, at + gens, 4 * p.Capacity + 4);  // And the number of the pool.
                 for (var i = 0; i < p.Capacity; i++) {
                     var word = BinaryPrimitives.ReadUInt64LittleEndian(b[(at + 8 * (i / 64))..]);
                     var slot = at + slots + i * stride;
@@ -135,7 +135,7 @@ public static class Restore {
                     if (beyond is null) Fail(at, $"a name of place `{place}`, but `{h.Pool}` has {h.Capacity} places");
                     beyond!.Add(at);
                 }
-                Cover(covered, at, 8);
+                Cover(covered, at, Measure.Handle);
                 break;
         }
     }
