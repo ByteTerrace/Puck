@@ -297,19 +297,34 @@ public sealed class Trials {
     public int Tried { get; private set; }
 
     /// <summary>The `every` blocks that the last run tried and that held: the function, its version's name, on how many inputs and out of how many.</summary>
-    readonly List<(string Function, string Version, long Inputs, BigInteger? Of)> held = [];
+    readonly List<(string Function, int Number, string Version, long Inputs, BigInteger? Of)> held = [];
+
+    /// <summary>Summarizes successful checks, including modules whose tests came from the cache.</summary>
+    internal string Passed(Compiled result) {
+        var examples = Tried - held.Count;
+        var cached = result.Modules.Values.Count(m => m.TestsCached);
+        var parts = new List<string>();
+        if (examples > 0) parts.Add($"ran {examples} {(examples == 1 ? "example" : "examples")}");
+        if (Said() is { } tried) parts.Add(tried);
+        if (cached > 0) parts.Add($"reused cached tests for {cached} {(cached == 1 ? "module" : "modules")}");
+        if (parts.Count == 0) return "All checks passed. No tests to run.";
+        var line = string.Join(", ", parts);
+        return $"All checks passed. {char.ToUpperInvariant(line[0])}{line[1..]}.";
+    }
 
     /// <summary>What the last run tried its `every` blocks on, or null if it tried none: each function up to <see cref="Named"/>, and counts past that.</summary>
     public string? Said() {
         const int Named = 4;
         static string Many(BigInteger n) => n < 1_000_000_000 ? n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) : $"about 2^{Math.Round(BigInteger.Log(n, 2))}";
-        static bool Whole((string, string, long Inputs, BigInteger? Of) e) => e.Of == e.Inputs;
+        static bool Whole((string, int, string, long Inputs, BigInteger? Of) e) => e.Of == e.Inputs;
         static string Drawn(BigInteger? of) => of is { } n ? $"of {Many(n)} inputs" : "inputs with views of any length";
         if (held.Count == 0) return null;
         var each = held.GroupBy(e => e.Function).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
-        if (each.Count > Named) {
+        if (each.Count > Named || held.Count > 1 && held.Any(e => e.Number > 1)) {
             var all = held.Count(Whole);
-            return $"tried {held.Count} `every` tests, {(all == held.Count ? "each on all its inputs" : $"{all} on all their inputs and {held.Count - all} on drawn ones")}";
+            var target = each.Count == 1 ? $" for `{each[0].Key}`" : "";
+            var coverage = all == held.Count ? "all inputs" : all == 0 ? "drawn inputs" : $"all inputs for {all}, drawn inputs for {held.Count - all}";
+            return $"tried {held.Count} `every` tests{target} ({coverage}, {Many(held.Sum(e => e.Inputs))} total)";
         }
         return "tried " + string.Join(", ", each.Select(g => {
             var (all, some) = (g.Where(Whole).ToList(), g.Where(e => !Whole(e)).ToList());
@@ -338,15 +353,17 @@ public sealed class Trials {
             if (stands && had.Below == below) return (Module: m, Pir: pir, Below: below, Roots: []);
             var bodies = Bodies.Of(pir, Body);
             // Hash parameter types alongside the body because declared ranges affect generated inputs.
-            var roots = m.Examples!.Functions.Where(f => f.Name.EndsWith(FunctionSymbol.Example, StringComparison.Ordinal) || f.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal));
+            var roots = m.Examples!.Functions.Where(f => f.Test is not null);
             return (Module: m, Pir: pir, Below: below, Roots: roots.Select(f => (Function: f, Pir: pir, Key: Hash($"{bodies[f.Name]} {ModuleInterface.HashOf(f.Parameters.Select(p => p.Type))}"))).ToArray());
         }).ToList();
         var found = Look(c, [.. linked.SelectMany(l => l.Roots).DistinctBy(r => r.Key).Where(r => !known.ContainsKey(r.Key))]);
         foreach (var (key, how) in found) known.Add(key, how);
         held.Clear();
         foreach (var (l, r) in linked.SelectMany(l => l.Roots.Select(r => (l, r))).DistinctBy(x => x.r.Key).IntersectBy(found.Select(f => f.Key), x => x.r.Key)) {
-            if (r.Function.Name.Split(FunctionSymbol.Made) is [var name, .. var version, "every"] && known[r.Key] is { Wrong: null } tested) {
-                held.Add(($"{l.Module.Name}.{name}", string.Join(FunctionSymbol.Made, version), tested.Inputs, tested.Of));
+            if (r.Function.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) && known[r.Key] is { Wrong: null } tested) {
+                var (function, number) = r.Function.Test!.Value;
+                var parts = function.Split(FunctionSymbol.Made, 2);
+                held.Add(($"{l.Module.Name}.{parts[0]}", number, parts.Length == 2 ? parts[1] : "", tested.Inputs, tested.Of));
             }
         }
         Tried = found.Count;
@@ -457,9 +474,10 @@ public sealed class Trials {
             why = $"{why} `stack(State)` has run `begin`.".TrimStart();
         var input = found.Input is { } failing ? Edges.Said(f.Parameters.SkipLast(1), failing, f.Chosen?.Kind) : "";
         var chose = f.Chosen is { } chosen ? $" (with {string.Join(" and ", new[] { (chosen.Name, chosen.Kind.Name), (chosen.Span, $"{chosen.Lanes}") }.Where(p => p.Item1.Length > 0).Select(p => $"`{p.Item1} = {p.Item2}`"))})" : "";
-        wrong.Add("X004", source, at, input == ""
-            ? new(f.Parameters.Count > 1 ? $"`every` test failed{chose}" : "Example failed") { Note = why.Length > 0 ? why : null }
-            : new($"`every` test failed{chose}") { Note = $"Failing input: `{input}`. {why}", Help = "Add an `example` after `every` with these inputs, spelling any `\\xNN` escapes as byte values." });
+        wrong.Add("X004", source, at, new(f.Name.EndsWith(FunctionSymbol.Every, StringComparison.Ordinal) ? $"`every` test failed{chose}" : "Example failed") {
+            Note = input.Length > 0 ? $"Failing input: `{input}`. {why}".TrimEnd() : why.Length > 0 ? why : null,
+            Help = input.Length > 0 ? "Check the result for this input against the condition in `every`." : null,
+        });
     }
 
     /// <summary>Per-thread interpreter runner for a single example or property function.</summary>

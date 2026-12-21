@@ -41,15 +41,6 @@ export fn copy(to: &[u8], from: [u8]) {
   }
 }
 
-// Recorded worlds call `copy` 17 to 23 times per tick: mostly sealed-input pieces, `Texts.put` text, and shown fields
-// (10,240 bytes in cells, 256 in shoal). `copy` transfers the shorter view's length, so this block draws that length.
-usual(which: u32 in 0..62) {
-  let n = ticked[which]
-  let from = stack([u8; 10240])
-  let to = stack([u8; 10240])
-  copy(to = to[0..n], from = from[0..n])
-}
-
 // Checks lengths past two 64-byte iterations, copying each byte both as-is and bitwise inverted.
 every(n: u32 in 0..=140) {
   let from = stack([u8; 140])
@@ -68,6 +59,15 @@ every(n: u32 in 0..=140) {
     copy(to = &some[0..n], from = above[0..n])
     for i in 0..206 { some[i] == (if i < n then i + down else i) }
   }
+}
+
+// Recorded worlds call `copy` 17 to 23 times per tick: mostly sealed-input pieces, `Texts.put` text, and shown fields
+// (10,240 bytes in cells, 256 in shoal). `copy` transfers the shorter view's length, so this block draws that length.
+usual(which: u32 in 0..62) {
+  let n = ticked[which]
+  let from = stack([u8; 10240])
+  let to = stack([u8; 10240])
+  copy(to = to[0..n], from = from[0..n])
 }
 
 // For > 32 bytes; loads trailing chunks first to preserve overlaps.
@@ -157,16 +157,6 @@ export fn equal(a: [u8], b: [u8]) -> bool {
   return n == 0 or a[0] == b[0]
 }
 
-// Two calls in three compare a 32-byte digest: worlds with a seat compare its layout once per tick
-// (src/node/devices.puck). The third compares the names of two worlds of unlike length: a world with a port looks for
-// the one it reads (src/node/scheduler.puck). Recorded worlds make no other steady-state calls to `equal`.
-usual(which: u32 in 0..3) {
-  let a = stack([u8; 32])
-  let b = stack([u8; 32])
-  let names = which == 0
-  equal(a = a[0..(if names then 5 else 32)], b = b[0..(if names then 4 else 32)])
-}
-
 // Checks that a single differing bit returns `false` inside `0..n` and `true` at offset `n`.
 every(n: u32 in 0..=140) {
   let a = stack([u8; 141])
@@ -189,6 +179,16 @@ example {
   equal(a = "a name of 15 b.", b = "a name of 15 b.")
   not equal(a = "a name of 15 b.", b = "a name of 15 c.")
   not equal(a = "a", b = "ab")
+}
+
+// Two calls in three compare a 32-byte digest: worlds with a seat compare its layout once per tick
+// (src/node/devices.puck). The third compares the names of two worlds of unlike length: a world with a port looks for
+// the one it reads (src/node/scheduler.puck). Recorded worlds make no other steady-state calls to `equal`.
+usual(which: u32 in 0..3) {
+  let a = stack([u8; 32])
+  let b = stack([u8; 32])
+  let names = which == 0
+  equal(a = a[0..(if names then 5 else 32)], b = b[0..(if names then 4 else 32)])
 }
 
 // For equal lengths above 32, finish with 64 bytes or two 32-byte chunks that can overlap.

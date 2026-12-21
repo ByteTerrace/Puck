@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 // `usual` blocks (spec/lang.md §Documentation): representative inputs used to estimate a function's execution time.
 sealed partial class Checker {
     /// <summary>Returns whether <paramref name="s"/> is a <c>usual</c> block (including parser-corrected aliases).</summary>
-    static bool IsUsual(Syntax s) => s.Kind == SyntaxKind.Example && s.Child(SyntaxKind.Parameters) is not null && s.Text.Split('(', ' ')[0] is "usual" or "bench" or "benchmark" or "workload" or "typical" or "profile";
+    internal static bool IsUsual(Syntax s) => s.Kind == SyntaxKind.Example && s.Operator is { } keyword && s.TextOf(keyword) == "usual";
 
     /// <summary>True while binding the final call of a <c>usual</c> block so its result stays unnamed.</summary>
     bool bare;
