@@ -201,8 +201,17 @@ facts survive. An empty range makes a path unreachable and proves everything the
 - Comparing `a - b` or `abs(a - b)` for two names bounds both `a - b`
   and `b - a`. The bound holds for vectors once proved for each lane.
 
+- A comparison of a sum of names, each times a constant, holds for the same
+  sum in the same order wherever it stands, with any constant added.
+  `y * 16 + x + 1 < 256` proves `v[y * 16 + x + 1]`, until a name changes.
+- For `n` never negative and a constant `k`, a comparison of `n % k` also
+  bounds `n`: with `i in 0..256`, `i % 16 < 15` gives `i <= 254`.
+- What is learned of a `let` that cannot change is learned of the names it
+  was made from, if they cannot change either.
+
 **Writes.** Assignment cancels prior facts about a name. Repeated reads
-of a number in memory written the same way (`own.coins`, `v[i]`) count
+of a number in memory written the same way (`own.coins`, `v[i]`,
+`v[y * 16 + x]`) count
 as one name until a store to that place or through another reference or
 view, a call with a writable argument, or a change to `i`. Writing another
 member preserves the facts. Raw modules know nothing about repeated reads
@@ -408,6 +417,11 @@ For vectors the same three built-ins read all the lanes.
   if it holds in at least one. A single number stands for each lane, as in
   `any(v != 0)`. A comparison of vectors is allowed only here.
 
+A constant table takes the same lists: `[[u8; wide]; tall]` is a list of rows,
+`[u8; 4]` may be `"WASD"`, and `[for y in 0..3 { [for x in 0..5 { y * x }] }]`
+works out rows. `cave[y][x]` reads one element, in shaders too, and `cave[y]`
+is a view of a row where the elements are single values.
+
 Constants can call local simulation functions and imports whose
 [bodies travel](plan.md#1-products-and-their-keys). Each call allows
 4,194,304 steps. Tables and constants may hold vectors or structs.
@@ -525,7 +539,8 @@ with a body. Match scalar arguments and results exactly. See [ABI §2](abi.md).
 ## 6. Arrays and references
 
 State arrays `[T; N]` can nest and hold structs. Arrays and structs
-containing them stay in place.
+containing them stay in place. A map is an array of rows, `[[u8; wide]; tall]`,
+read as `map[y][x]`. See [a map](author.md#a-map).
 
 - Use member defaults, otherwise zero. Ranges excluding zero need a
   valid default. Constructors may omit defaulted members. State may
@@ -533,7 +548,9 @@ containing them stay in place.
   requires zero-compatible types.
 - For elements without arrays, a table initializer in a state field
   or member supplies all N elements in order unless every member
-  has a default. See [enum defaults](#10-exports-enums-and-flag-sets).
+  has a default. An array of arrays takes a list of rows, and a row of `u8`
+  may be text of exactly its length. The name of a constant table of the
+  same shape starts the field with its elements. See [enum defaults](#10-exports-enums-and-flag-sets).
 - Assignment copies like-typed arrays, fixed-length views and structs
   containing arrays, even through references. Embedded views prevent
   copying. Equality also excludes floating-point numbers, vectors,
@@ -593,12 +610,14 @@ the next plan and leaves existing state intact.
 
 ### Ports
 
-`export level = Tide.level` in a world lets other worlds read a state field of
-one of its instances. The module must `export state`. `port sea from tide.level`
-reads it in another world and binds like a seat.
+A world changes only its own state. It sees another world through what that one
+exports, and asks it for the rest. `export` names a state field or a function of an
+instance, and `port` connects it to an input in another world. `puckc run` starts both.
+
+**Read.** `export level = Tide.level` shows a state field. The module must `export state`.
 
 ```puck
-input sea: fixed64?
+input sea: fixed64?                         // port sea from tide.level
 tick {
   let level = sea else { return }
   height = max(level, bed)
@@ -610,9 +629,59 @@ vector, `bool`, enum or a struct of them without an array. It is `none` until th
 other world has run and its export has arrived. Then it holds that world's state
 after its last completed tick, never one of the same instant, and keeps it if the
 other world stops. A slower world gives the same value several times, and a faster
-one skips some. See [what a sample holds](input.md#5-ports).
+one skips some.
 
-`puckc run` plays the worlds of its paths [side by side](../bootstrap/Compiler/README.md#playing-worlds).
+**Ask.** `export cast = Tide.cast` lets other worlds ask for a function that takes
+`&State` first and an `asker`. The world that exports it decides. It runs the function
+on its own state, like any other caller.
+
+```puck
+export fn cast(own: &State, crew: asker in 0..4, size: u32) -> u32 {
+  let caught = min(size, own.fish)
+  own.fish = own.fish - caught
+  return caught
+}
+```
+
+`crew` is the number of the asking world. That world cannot choose it and keeps it for
+good. Its range says how many worlds can ask. For a caller in the same world `asker` is
+a plain `u32`. In the asking world, the input has the function as its type.
+
+```puck
+input net: Tide.cast                        // port net from tide.cast
+tick {
+  if let caught = net.answer { hold = sat(hold + caught) }
+  if lowered and net.ask(size = 20) { casts = wrap(casts + 1) }
+}
+```
+
+- `net.ask(...)` takes the other parameters by name. It returns `false` and asks nothing
+  while the last question has no answer. Nothing else is lost or refused.
+- `net.answer` is `none` except in the one tick in which the answer arrives.
+- `net.waits` is true while a question has no answer. `net.question` keeps the last one.
+
+What both worlds can count on:
+
+- A question is decided once, and its answer arrives once. At equal rates it arrives two
+  ticks after the question. Do not count on the number of ticks: another world can be
+  slower, or on another machine.
+- The deciding world takes every question that has arrived, one after another, before
+  its own modules tick. When several worlds ask in the same tick, a draw decides which
+  comes first.
+- Worlds that run together are saved together. After a crash both go on from one instant,
+  so that neither keeps what the other has not given.
+- A question to a world that is stopped or absent waits until that world runs again. If
+  more worlds ask than the range of `asker` has numbers, the last ones wait too.
+
+A function that can refuse says so in its result. For `take(...) -> Card?` the answer
+holds a `Card?`, which is `none` if the table keeps the card:
+`if let answer = table.answer { if let card = answer { ... } else { ... } }`.
+
+A world has one open question for each function. To try both sides in an
+[`example`](#documentation), take `let net = stack(Tide.cast)` and pass `net = &net`.
+See [what crosses between worlds](input.md#5-ports).
+
+`puckc run` plays the worlds of its paths [together](../bootstrap/Compiler/README.md#playing-worlds).
 
 ## 9. Interfaces
 
@@ -705,8 +774,10 @@ Lanes of a vector still require proof, except inside `sum`.
   The default is `none`. Assign a value or `none` and test with `== none`.
 - `if let x = v[i]` binds only on success and permits an `else` block.
   Stored optional values and calls returning them work likewise.
-  In a binding, assignment or return, `find(k = a) else find(k = b) else 0`
-  tries each alternative only if the preceding one gave no value.
+- In a binding, assignment or return, `a else b` gives `b` where a check of
+  `a` fails that a block would guard: `map[y][x - 1] else 0`,
+  `coins - price else 0`, `find(k = a) else find(k = b) else 0`. Each is
+  worked out only if the one before it gave no value.
 
 ### Proofs and lifetimes
 
@@ -746,9 +817,9 @@ through the reference must keep it valid until the store.
 ## Form
 
 `puckc format` is idempotent. It preserves open blocks, member grouping,
-single blank lines and four-space-indented documentation. It breaks outer
-constructs first and formats `if` branches alike. Indentation is two spaces
-per level. Only indivisible literals and line comments exceed 120 columns.
+the rows of a list written one below the other, single blank lines and
+four-space-indented documentation. It breaks outer constructs first and
+formats `if` branches alike. Indentation is two spaces per level. Only indivisible literals and line comments exceed 120 columns.
 
 ## Documentation
 

@@ -14,7 +14,7 @@ if (made.All.Count > 0) throw new InvalidOperationException(string.Join("\n", ma
 
 var z = Zen2.Core;
 Core With(int? dispatch = null, (int, int)? high = null, Row? rows = null) => new() {
-    Name = z.Name, Clock = z.Clock, Dispatch = dispatch ?? z.Dispatch, Reorder = z.Reorder, Renames = z.Renames, Queues = z.Queues, Depth = z.Depth,
+    Name = z.Name, Clock = z.Clock, Dispatch = dispatch ?? z.Dispatch, Operations = z.Operations, Reorder = z.Reorder, Renames = z.Renames, Queues = z.Queues, Depth = z.Depth,
     Loads = z.Loads, Stores = z.Stores, Jumps = z.Jumps, Kept = z.Kept, Load = z.Load, Forward = z.Forward, Divide = z.Divide,
     High = high ?? z.High, Scatter = z.Scatter, Miss = z.Miss, Rows = rows ?? z.Rows, Fuses = z.Fuses,
 };

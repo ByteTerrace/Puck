@@ -1,3 +1,5 @@
+// reach <dir>: lists `every` blocks and functions with at most 40 input bits; `uses` scans callers in src/ and worlds/.
+// `run` / `small` runs exhaustive native `every` checks up to 32 / 16 bits; `spoken` reports `every` coverage of exports.
 using System.Numerics; using Puck.Compiler; using Puck.Formats; using Puck.Pir;
 var dir = args[0]; var files = Directory.GetFiles(dir, "*.puck").Order().Select(f => new Source(Path.GetFileName(f), File.ReadAllText(f).Replace("\r\n", "\n")) ).ToList();
 var c = new Session().Compile(files, true);

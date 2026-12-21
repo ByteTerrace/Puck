@@ -84,7 +84,8 @@ Log `world <family> <id>: checkpoint <hash> after tick <t>`.
 For replay use that hash with `--from`. Only device worlds update the install record.
 
 For [periodic saves](../../spec/release.md#installed-worlds-and-replays)
-the worker commits space for the largest playing arena. The save thread
+the worker commits space for a copy of every playing arena, and `save_play` copies them between two instants.
+`agree` holds the first tick back until the resumed worlds are of one instant. The save thread
 alone reports failures. Update the parent and saved tick on success
 before releasing the copy. On quit follow the [save protocol](../../spec/abi.md#5-the-hosttable-v1)
 before writing the final checkpoint, even at the same tick.

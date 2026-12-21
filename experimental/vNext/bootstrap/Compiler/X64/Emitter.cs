@@ -730,7 +730,7 @@ public sealed partial class Emitter {
         // Copies, calls, returns and parameters stage through what the allocator left free (Allocator.Result.Free), the forms below through
         // their temps (Fresh); the rest still use Scratch.
         return o.Code is Code.Label or Code.Jump or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call or Code.Carry or Code.MultiplyWide
-            or Code.Accumulate or Code.Load or Code.Store or Code.Update or Code.Address or Code.MultiplyCarryless or Code.Deposit or Code.Extract or Code.Checksum
+            or Code.Accumulate or Code.Load or Code.Store or Code.Update or Code.Address or Code.MultiplyCarryless or Code.Deposit or Code.Extract or Code.Checksum or Code.Packed
             || Plain(o) || Compares(o) || Counted(o) || Summed(o) || Narrowed(o) || Chosen(o) ? d : d with { Clobbered = d.Clobbered | Scratch };
     }
 
@@ -962,6 +962,40 @@ public sealed partial class Emitter {
     /// <summary>Which operands of <paramref name="o"/> are values.</summary>
     static ulong Values(Operation o) => Enumerable.Range(0, o.Uses.Length).Where(k => o.Uses[k].IsRegister).Aggregate(0UL, (bits, k) => bits | 1UL << k);
 
+    /// <summary>
+    /// What a <see cref="Packed(Operation)"/> or <see cref="PackedWords"/> takes: its values and its result in registers, a temp for a scalar
+    /// that is no value, and a vector temp where the form builds a second vector. The two-operand forms write the first operand into the
+    /// result before they read the second, so the second stays apart from it, unless the operation commutes (<see cref="InPlace"/>). A first
+    /// operand that only goes into the result comes from its slot if spilled.
+    /// </summary>
+    static Demand Vectoring(Operation o) {
+        var values = Values(o);
+        var scalar = o.Uses.Any(u => !u.IsRegister && !u.IsMemory) ? 1 : 0;
+        var d = new Demand(Inputs: values, Outputs: 1);
+        return o.PackedOp switch {
+            PackedOp.Load or PackedOp.Constant => new(Temps: AddressTemps(o), Inputs: Addressed(o), Outputs: 1),
+            PackedOp.Store => new(Temps: AddressTemps(o), Inputs: values),
+            // cpuid writes eax, ebx, ecx and edx; rbx is callee-saved, so the function saves it.
+            PackedOp.CpuId => new(Clobbered: Demand.Of(Gpr.Rax, Gpr.Rbx, Gpr.Rcx, Gpr.Rdx), VectorTemps: 1, Outputs: 1),
+            // sha256rnds2 reads its third operand from xmm0.
+            PackedOp.Rnds2 => new(Clobbered: Demand.Bit(Xmm.X0), Late: [2], Inputs: 2, Outputs: 1),
+            PackedOp.CpuLane => d with { VectorTemps = 1 },
+            PackedOp.Lane => d with { VectorTemps = o.Kind == Kind.U64 && o.Number > 1 ? 1 : 0 },
+            PackedOp.Build => d with { Temps = scalar, VectorTemps = o.Kind == Kind.U64 ? 1 : 0 },
+            PackedOp.Broadcast => d with { Temps = scalar },
+            PackedOp.Select => d with { Temps = o.Uses[0].IsRegister ? 0 : 1, Inputs = values & 1 },
+            PackedOp.Shuffle => d,
+            _ when o.Kind == Kind.U64 => d,
+            PackedOp.Add or PackedOp.Mul or PackedOp.And or PackedOp.Or or PackedOp.Xor or PackedOp.Min or PackedOp.Max => d,
+            PackedOp.ShiftLeft or PackedOp.ShiftRight => d with { Inputs = 0 },
+            PackedOp.Not => d with { VectorTemps = 1, Inputs = 0 },
+            PackedOp.Insert => d with { Temps = o.Uses[1].IsRegister ? 0 : 1, Inputs = values & 2 },
+            PackedOp.Align => d with { Late = [1], Inputs = 1 },
+            PackedOp.Sub or PackedOp.SwapBytes or PackedOp.Msg1 or PackedOp.Msg2 or PackedOp.Halves => d with { Late = [2], Inputs = 2 },
+            _ => throw new UnreachableException($"`{o.PackedOp}` names no packed operation"),
+        };
+    }
+
     static Demand Formed(Operation o) {
         if (Plain(o)) {
             return Arithmetic(o);
@@ -987,6 +1021,7 @@ public sealed partial class Emitter {
             case Code.Carry: return Carrying(o);
             case Code.MultiplyWide: return Multiplying(o);
             case Code.Accumulate: return Accumulating(o);
+            case Code.Packed: return Vectoring(o);
             // Both factors go into vector temps, one if they are the same; the words come out after both are read.
             case Code.MultiplyCarryless: return new(Temps: o.Uses.Any(u => !u.IsRegister) ? 1 : 0, VectorTemps: o.Uses[0] == o.Uses[1] ? 1 : 2, Inputs: Values(o), Outputs: (1UL << o.Defines.Length) - 1);
             case Code.Deposit or Code.Extract: return new(Temps: o.Uses.Count(u => !u.IsRegister), Inputs: Values(o), Outputs: 1UL);
@@ -996,10 +1031,6 @@ public sealed partial class Emitter {
         }
         var rdx = TakesRdx(o) ? Demand.Bit(Gpr.Rdx) : 0;
         return o.Code switch {
-            // cpuid writes eax, ebx, ecx and edx; rbx is callee-saved, so the function saves it.
-            Code.Packed when o.PackedOp == PackedOp.CpuId => new(Clobbered: Demand.Of(Gpr.Rax, Gpr.Rbx, Gpr.Rcx, Gpr.Rdx), VectorTemps: 1),
-            // sha256rnds2 reads its third operand from xmm0.
-            Code.Packed when o.PackedOp == PackedOp.Rnds2 => new(Clobbered: Demand.Bit(Xmm.X0)),
             // xgetbv reads ecx and writes edx:eax.
             Code.Xcr0 => new(Clobbered: Demand.Of(Gpr.Rax, Gpr.Rcx, Gpr.Rdx)),
             // A rotate by a variable count takes it in cl.
@@ -1014,11 +1045,10 @@ public sealed partial class Emitter {
     static bool TakesRdx(Operation o) => o.Code switch {
         Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call => false,
         Code.Unary when o.UnaryOp == UnaryOp.Sqrt && (o.Kind == Kind.Unit64 || o.From == Kind.U128 && o.Uses.Length == 2) => true,
-        Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry or Code.MultiplyCarryless or Code.Checksum or Code.Deposit or Code.Extract or Code.Fault => false,
+        Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry or Code.MultiplyCarryless or Code.Checksum or Code.Deposit or Code.Extract or Code.Packed or Code.Fault => false,
         Code.Arith when !Selector.Wide(o.Kind) => o.Arith is Arith.Div or Arith.Rem || o.Arith == Arith.Mul && (o.Mode == Mode.Sat || o.Kind.IsFixed),
         Code.Compare => o.Kind == Kind.Float32,
         Code.Convert => o.ConvertOp is ConvertOp.Convert or ConvertOp.Round,
-        Code.Packed => o.PackedOp == PackedOp.CpuId,
         Code.Arith or Code.Atomic or Code.Divide or Code.MultiplyWide or Code.Xcr0 or Code.Accumulate => true,
     };
 
@@ -1111,9 +1141,10 @@ public sealed partial class Emitter {
             return r;
         }
         var asked = freshened.TryGetValue(doing, out var list) ? list : freshened[doing] = [];
-        var k = asked.IndexOf((r, vector));
-        if (k < 0) {
-            k = asked.Count(x => x.Vector == vector);
+        // Its place among the temps of its class: general and vector temps are counted apart.
+        var known = asked.IndexOf((r, vector));
+        var k = asked.Take(known < 0 ? asked.Count : known).Count(x => x.Vector == vector);
+        if (known < 0) {
             if (k >= (vector ? d.VectorTemps : d.Temps)) {
                 throw new InvalidOperationException($"{f.Name} op {doing} ({o.Code} {o.Kind} {o.Arith}): its form takes {(vector ? "xmm" : "")}{(vector ? r.ToString() : ((Gpr)r).ToString())} and declares {(vector ? d.VectorTemps : d.Temps)} temps, taken already by {string.Join(", ", asked.Select(x => x.Vector ? $"xmm{x.Register}" : ((Gpr)x.Register).ToString()))}; uses {string.Join(", ", o.Uses)}");
             }

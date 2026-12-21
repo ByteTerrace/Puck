@@ -167,8 +167,9 @@ public static class Builder {
         }
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
-        // Keep `begin` and `migrate` after public exports so only plan operations refer to those ordinals.
-        string[] hidden = [.. symbol.Begin is null ? Array.Empty<string>() : ["begin"], .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
+        // Keep `begin` and `migrate` after public exports so only plan operations refer to those ordinals. The entries of askable functions come before them.
+        string[] asked = [.. symbol.Functions.Where(f => f.Asker is not null).Select(f => f.Name + FunctionSymbol.Asked)];
+        string[] hidden = [.. asked, .. symbol.Begin is null ? Array.Empty<string>() : ["begin"], .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
         string[] roots = [.. exported, .. hidden];
         var hollow = Hollowed(pir);
         // Non-traveling modules stay behind call slots, so their bodies do not affect this module's machine key.
@@ -215,7 +216,7 @@ public static class Builder {
             var last = (uint)(exports.Count - 1);
             return new ModuleProduct(symbol.Name, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, passes,
                 symbol.Imports.ToArray()) {
-                Begin = symbol.Begin is null ? Block.None : (uint)exported.Count,
+                Begin = symbol.Begin is null ? Block.None : (uint)(exported.Count + asked.Length),
                 Bytes = bytes, Pir = pir, Code = image, Machine = code, MachineKey = machineKey, Roots = roots, Shaders = shaders, Bodies = bodies, Symbol = symbol, Relied = relied,
                 Travels = travels, Implements = implemented?.Name,
                 Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
@@ -261,7 +262,7 @@ public static class Builder {
         };
 
         InterfaceExport Shown(FunctionSymbol f, Signature signature) => new(f.Name, signature, f.Parameters.Select(p => symbol.Outward(p.Type)).ToArray(), symbol.Outward(f.Result), f.Effect) {
-            Names = f.Names, End = f.End, OutsideGpu = f.OutsideGpu?.Type,
+            Names = f.Names, End = f.End, OutsideGpu = f.OutsideGpu?.Type, Asker = f.Asker,
         };
     }
 
