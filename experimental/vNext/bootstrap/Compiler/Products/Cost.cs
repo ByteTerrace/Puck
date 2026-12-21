@@ -43,7 +43,7 @@ public sealed class Cost(MachineCode code, Core core) {
     sealed record Spent(Spent? Before, int Line, ulong Cycles, Spent? Since = null, ulong Again = 0);
 
     readonly Dictionary<int, Graph> graphs = [];
-    readonly Dictionary<(int, bool, bool, int, (Past, Past, Past, Past, Past, Past)), ulong> known = [];
+    readonly Dictionary<(int, int, bool, bool, int, (Past, Past, Past, Past, Past, Past)), ulong> known = [];
     /// <summary>A jump with a share from a `usual` block's cases that this run sends the less usual way, or -1.</summary>
     int flipped = -1;
     readonly Dictionary<int, Fixup> slots = code.Fixups.Where(f => f.Target.Kind == SymbolKind.Import).ToDictionary(f => f.Next);
@@ -69,9 +69,32 @@ public sealed class Cost(MachineCode code, Core core) {
     /// <remarks>Repeated identical inputs are learned; the core's share is of fresh ones (<see cref="Core.Miss"/>).</remarks>
     uint Wrong => (uint)Core.Miss.Wrong;
 
+    /// <summary>The slot of the first dispatch group that the run being made begins at (<see cref="Pipeline"/>).</summary>
+    int slot;
+
     /// <summary>Returns estimated picoseconds at the core's clock, or <c>ulong.MaxValue</c> on conversion overflow.</summary>
-    /// <remarks>Adds <see cref="Wrong"/>% of any extra cycles with all guesses wrong. Both that share and the clock's ratio truncate.</remarks>
+    /// <remarks>
+    /// A core begins code at any slot of a dispatch group, as the code before it leaves the group, and the start can cascade through a unit that
+    /// many instructions share: Zen 2's one multiplier priced <c>Rotations.turn</c> 78 cycles from one slot and 84 from another. So the price is
+    /// the mean over every slot, each run whole. Adds <see cref="Wrong"/>% of any extra cycles with all guesses wrong. That share, the clock's
+    /// ratio and the mean truncate.
+    /// </remarks>
     public ulong Time(string function, bool longest) {
+        var sum = UInt128.Zero;
+        try {
+            for (slot = 0; slot < Core.Dispatch; slot++) {
+                var once = Once(function, longest);
+                if (once == ulong.MaxValue) return ulong.MaxValue;
+                sum += once;
+            }
+        } finally {
+            slot = 0;
+        }
+        return (ulong)(sum / (uint)Core.Dispatch);
+    }
+
+    /// <summary>The picoseconds of one run from <see cref="slot"/>.</summary>
+    ulong Once(string function, bool longest) {
         var (right, wrong) = (Run(function, longest, false).At.Cycles, Run(function, longest, true).At.Cycles);
         var usual = wrong <= right ? right : Pipeline.Saturated(right, (ulong)((UInt128)(wrong - right) * Wrong / 100));
         if (longest) return Core.Picoseconds(usual);
@@ -87,9 +110,10 @@ public sealed class Cost(MachineCode code, Core core) {
     }
     PlacedFunction Function(string name) => code.Function(name);
 
-    Way Run(string function, bool longest, bool fooled) => Run(GraphOf(Function(function).Offset), new(new(Core) { Fooled = fooled }, null, longest), null);
+    Way Run(string function, bool longest, bool fooled) => Run(GraphOf(Function(function).Offset), new(new(Core, slot) { Fooled = fooled }, null, longest), null);
 
-    /// <summary>Returns usual estimated cycles by UTF-16 source offset (0 before the first mark), charging calls to their callers.</summary>
+    /// <summary>Returns usual estimated cycles by UTF-16 source offset (0 before the first mark), charging calls to their callers: the mean over
+    /// every slot of the first dispatch group, as <see cref="Time"/> takes.</summary>
     public Dictionary<int, double> Lines(string function) {
         var lines = new Dictionary<int, double>();
         void Sum(Spent? s, Spent? until, double times) {
@@ -101,8 +125,14 @@ public sealed class Cost(MachineCode code, Core core) {
                 }
             }
         }
-        Sum(Run(function, false, false).Spent, null, 1 - Wrong / 100.0);
-        Sum(Run(function, false, true).Spent, null, Wrong / 100.0);
+        try {
+            for (slot = 0; slot < Core.Dispatch; slot++) {
+                Sum(Run(function, false, false).Spent, null, (1 - Wrong / 100.0) / Core.Dispatch);
+                Sum(Run(function, false, true).Spent, null, Wrong / 100.0 / Core.Dispatch);
+            }
+        } finally {
+            slot = 0;
+        }
         return lines;
     }
 
@@ -367,7 +397,7 @@ public sealed class Cost(MachineCode code, Core core) {
     }
 
     Way Into(int offset, Way way, int line) {
-        var key = (offset, way.Longest, way.At.Fooled, flipped, way.At.Known.Arguments);
+        var key = (offset, way.At.Slot, way.Longest, way.At.Fooled, flipped, way.At.Known.Arguments);
         if (known.TryGetValue(key, out var time)) {
             way.At.Wait(time);
             return way;

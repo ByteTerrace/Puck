@@ -347,6 +347,10 @@ number is that number. A function's argument, of a generic one too, is a place:
 it must fit its parameter, or take the `else`, and the call's result has the
 type it declares. Any other operator or call needs operands that fit their types. Shaders have no exact width.
 
+A comparison's operands are exact further: through `+`, `-` and `*` and parentheses, a sum, difference or product
+may pass 128 bits, to 256 (`R001` past that), and two integers of types that no 128-bit type holds together
+compare by value. Such a value stands only there: anywhere else past 128 bits it is refused, as before.
+
 - `sat` holds the result of the one operation directly inside it at the ends
   of its type: `+`, `-`, `*`, `sum`, unary `-`, `abs`, a conversion such as
   `i8(x)`, `round` or `floor`. The operands of that operation must fit.
@@ -738,3 +742,9 @@ format error codes.
 
 `also` groups uses of a missing name. Further errors can surface after
 a correction because the checker suppresses dependent diagnostics.
+
+`puckc explain R001` says what a code means, runs a program refused with
+exactly that code to show its message, and shows the program accepted once
+mended. `puckc explain` lists every code. The law `front/explained` holds
+one [entry](../bootstrap/Compiler/Products/Explain.Codes.cs) for each code
+the compiler names, and runs both programs of each.

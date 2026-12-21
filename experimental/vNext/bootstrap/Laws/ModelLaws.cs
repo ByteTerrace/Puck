@@ -76,7 +76,7 @@ public static class ModelLaws {
             cmovRcx = [0x49, 0x0F, 0x46, 0xC8], cmovR11 = [0x4D, 0x0F, 0x46, 0xD8], shlRcx = [0x48, 0xC1, 0xE1, 0x03], shlR11 = [0x49, 0xC1, 0xE3, 0x03];
         static double Group(Core core, params byte[][] group) {
             ulong Run(int n) {
-                var pipeline = new Pipeline(core);
+                var pipeline = new Pipeline(core, 0);  // a long run of groups: where the first one starts in the dispatch group does not move the rate
                 for (var k = 0; k < n; k++) {
                     foreach (var bytes in group) {
                         var i = Instruction.Read(bytes, 0);

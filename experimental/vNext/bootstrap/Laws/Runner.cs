@@ -12,6 +12,8 @@ public static class Runner {
     static readonly Law[] Quick = [
         new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),
+        new("front/formulas-wide", FormulaLaws.Wide, seed => FormulaLaws.Check(seed, 10, 192), Within: 180),
+        new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
         new("front/ranges", RangeLaws.Promises, seed => RangeLaws.Check(seed, 40), Within: 180),
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),
         new("front/accepted", AcceptedLaws.Kept),
@@ -23,13 +25,14 @@ public static class Runner {
         new("abi/results", AbiResults.Results, seed => AbiResults.Run(seed, 30, 10)),
         new("x86/unbounded", UnboundedLaws.Kept),
         new("x86/faults", X64Faults.Faults),
-        new("x86/pure", PureLaws.Emission),
+        new("x86/pure", PureLaws.Emission, Within: 180),  // emits and prices every std function twice; pricing every dispatch slot made it 15 s alone, past 60 s beside the fast set in landings (12-20)
         new("x86/lengths", DecodeLaws.Lengths),
         new("x86/printed", PrintLaws.Printed, Within: 180),  // drives the assembler through every family member: 18 to 48 s in landings (12-20)
         new("x86/model", ModelLaws.Model),
         new("x86/products", ModelLaws.Products),
         new("x86/deposits", DepositLaws.Deposits, DepositLaws.Sample),
-        new("x86/cores", CoreLaws.Rows),
+        new("x86/carries", CarryLaws.Chains),
+        new("x86/cores", CoreLaws.Rows, Within: 180),  // prices every row on both cores at every dispatch slot: 10 s alone, past 60 s beside the fast set in landings (12-20)
         new("build/callee-edits", EditLaws.Callees, Within: 180),
         new("build/relied", ReliedLaws.Kept),
         new("x86/programs", X64Programs.Programs, seed => X64Programs.Differ(40, seed), Within: 180),
@@ -50,11 +53,13 @@ public static class Runner {
         Law[] laws = [
             .. Quick,
             new("front/refused", FrontLaws.Refused),
+            new("front/explained", ExplainLaws.Explained),
             new("front/examples", ExampleLaws.Hold),
             // Not in the fast set: a change that moves a price fails it until the landing keeps the board, and the landing runs the fast set before
             // it keeps the board (12-20, 21:3x). The landing runs it after keeping, where it says the board kept is the board priced again.
-            new("prices/board", PriceLaws.Board, Within: 180),
+            new("prices/board", PriceLaws.Board, Within: 600),  // prices the board twice side by side at every dispatch slot: past 180 s alone in a quiet landing (12-21)
             new("usual/records", CallRecordLaws.Hold, Within: 180),
+            new("prices/measured", MeasuredLaws.Measured, Within: 300),
             new("stub/copies-record", StubLaws.CopiesRecord),
             new("stub/way-back", StubLaws.WayBack),
             new("stub/record-every-byte", StubLaws.RecordEveryByte, Within: 180),

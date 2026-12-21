@@ -21,6 +21,13 @@ public static class Usuals {
     /// <param name="Turns">The turns that each loop of the copy took on average.</param>
     public sealed record Priced(string Function, string? Name, ulong Usual, ulong Longest, double Redraws, double? None, IReadOnlyList<double> Jumps, IReadOnlyList<double> Turns,
         FunctionSymbol Block, string? Refused = null) {
+        /// <summary>The <c>X010</c> refusal of a block that rejects most of its draws, or null if it is priced.</summary>
+        public Diagnostic? Refusal => Refused is { } why
+            ? new("X010", Block.Syntax.Tree.Source, Block.Syntax.Span, new($"`usual` block of `{Function}` is refused because {why}") {
+                Help = "Draw from narrower ranges, so that fewer cases are returned from.",
+            }, [])
+            : null;
+
         /// <summary>Runs recorded calls through this block's copy, given the record's names for the arguments and its tuples.</summary>
         public Func<IReadOnlyList<string>, IEnumerable<(string Values, ulong Count)>, Replay>? Again { get; init; }
 
