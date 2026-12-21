@@ -1,3 +1,4 @@
+using System.Runtime.Intrinsics.X86;
 using Puck.Formats;
 
 namespace Puck.Compiler.X64;
@@ -13,6 +14,10 @@ public sealed record Tier(uint Isa, bool Scatters) {
     public static readonly Tier Low = new(Formats.Isa.Low, Scatters: false);
     /// <summary>The upper target: processors with AVX-512 and the instructions beside it, tuned for Zen 4.</summary>
     public static readonly Tier Upper = new(Formats.Isa.Upper, Scatters: true);
+
+    /// <summary>Whether this process can run code for <see cref="Upper"/>. The launcher asks the same (<c>src/std/cpu.puck</c>), and the law stub/ends compares the two.</summary>
+    /// <remarks>.NET says that it supports VBMI only where F, BW, CD, DQ and VL are there and the system saves the registers. The rest are IFMA, VBMI2, GFNI and VPCLMULQDQ.</remarks>
+    public static bool UpperRuns { get; } = Avx512Vbmi.VL.IsSupported && X86Base.CpuId(7, 0) is var (_, ebx, ecx, _) && (ebx >> 21 & 1) == 1 && (ecx >> 6 & ecx >> 8 & ecx >> 10 & 1) == 1;
 }
 
 /// <summary>
@@ -25,7 +30,7 @@ public sealed class Asking(Tier tier) {
     /// <summary><see cref="Tier.Scatters"/>. Ask only where the function deposits or extracts.</summary>
     public bool Scatters {
         get {
-            Asked = true;
+            Asked = !Plants.Has(Plants.Unasked);
             return tier.Scatters;
         }
     }

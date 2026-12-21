@@ -144,7 +144,14 @@ Modules are checked and lowered in the order of their imports. The machine code,
 Checking, lowering and inlining are done once. The passes over a function's PIR then [ask the target](../bootstrap/Compiler/X64/Tier.cs)
 where it matters. A function that did not ask is made once and serves both. One that asked is made for both side by side.
 Where the two images have the same bytes, the plan lists only the one for ISA 1. So a plan, its hash and every hash made from it say
-nothing about the machine that composed it, and a save goes on at any machine.
+nothing about the machine that composed it, and a save goes on at any machine. The [launcher chooses](abi.md#1-the-puck-abi) for each
+processor, and nothing in state, input or a recording says what it chose. Reference data for prices and call records is that of ISA 1.
+
+| Law | What it holds |
+|---|---|
+| [`x86/ends`](../bootstrap/Laws/EndLaws.cs) | Both codes of a function give what the interpreter gives. The pair made for each module of std, the node and the worlds is what a build for each target alone makes. Plants: a mask that loses its top bit at ISA 2, and a pass that asks and does not say so |
+| [`stub/ends`](../bootstrap/Laws/EndLaws.cs) | The launcher's choice for [ten processors](vectors/cpuid.txt), and for each with one bit less. The bytes that it maps, held to ISA 1 too. Plants: three bits or states that it forgets |
+| [`node/ends`](../bootstrap/Laws/NodeEndLaws.cs) | What was recorded at one instruction set replays at the other to the same checkpoint, and a save made at one goes on at the other. Plant: an image for ISA 2 that is wrong in one bit |
 
 A module's checked bodies are dropped once its last 8 builds did not take them. A session keeps at most 32,768 of each
 other piece, then drops that kind.

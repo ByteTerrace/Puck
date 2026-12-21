@@ -2304,6 +2304,8 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
     log(host = host, text = "PLN03 the node's own plan is not a node plan this node reads; recompose it")
     return false
   }
+  let upper = (host.cpu() >> 32) & 0xFF == 2
+  log(host = host, text = if upper then "runs code for ISA 2 where a module has it" else "runs code for ISA 1")
   let all = &Pools(address(pools))
   reserve(host = host, p = &own, key = "worlds", at = address(all.worlds))
   reserve(host = host, p = &own, key = "scratch", at = address(all.scratch))

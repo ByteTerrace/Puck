@@ -68,7 +68,8 @@ slots and cells even when another names the same image. The same code can thus c
 ## 5. The two-phase map (`host.map`)
 
 `host.map` opens and verifies the plan by digest. If mapping lacks a verified image, the stub tries to fetch the images and retries mapping once.
-1. **Check:** read the plan and each entry's ISA-matching image. Refuse a raw image in a world (`PKM24`). Verify one slot per import in order (`0xFFFFFFFF`/0
+1. **Check:** read the plan and from each entry the image for this processor ([choice](abi.md#1-the-puck-abi)). Refuse one made
+   for another instruction set than the plan says (`PKM03`) and a raw image in a world (`PKM24`). Verify one slot per import in order (`0xFFFFFFFF`/0
    for kind 2, `0xFFFFFFFE`/0 for kind 3, valid code entry and matching ordinal for kind 1; else `PKM21`).
 2. **Assign bases:** allocate page-aligned `extent` bytes per entry from the image pool, commit RW, and copy text and
    const.
