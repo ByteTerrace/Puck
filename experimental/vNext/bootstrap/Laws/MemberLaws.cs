@@ -35,8 +35,14 @@ static class MemberLaws {
         try {
             foreach (var op in Enum.GetValues<Arith>().Cast<Enum>().Concat(Enum.GetValues<UnaryOp>().Cast<Enum>())) {
                 var word = op.ToString().ToLowerInvariant();
-                var (some, _, ran) = X64Forms.Ran(seed, 1, w => w == word);
-                Assert.True(some > 0, $"`{word}` ({op.GetType().Name}.{op}): the verifier accepts it on no type, so nothing runs it");
+                int some, ran;
+                try {
+                    (some, _, ran) = X64Forms.Ran(seed, 1, w => w == word);
+                } catch (Exception e) when (e is not LawFailure) {
+                    var at = new System.Diagnostics.StackTrace(e).GetFrame(0)?.GetMethod();
+                    throw new LawFailure($"`{word}` ({op.GetType().Name}.{op}): {at?.DeclaringType?.Name}.{at?.Name} threw {e.GetType().Name}: {e.Message}");
+                }
+                Assert.True(some > 0, $"`{word}` ({op.GetType().Name}.{op}): no form of it parses and verifies, so nothing runs it");
                 Assert.True(ran > 0, $"`{word}` ({op.GetType().Name}.{op}): {some} forms are accepted but no case ran through the interpreter and native code");
                 (forms, cases) = (forms + some, cases + ran);
             }
