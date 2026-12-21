@@ -34,6 +34,19 @@ public static class PiecesLaws {
         /// A number the checker may work out where it is called.
         fn base() -> u32 in 0..=100 { return 7 }
 
+        /// A number that takes a loop too long to unroll.
+        fn stirred(n: u64 in 0..=4000) -> u64 {
+          var s: u64 = 5
+          for i in 0..n { s = wrap(s * 5 + i) ^ (s >> 9) }
+          return s
+        }
+
+        /// A product with that number.
+        fn times(x: u64, n: u64 in 0..=4000) -> u64 { return wrap(x * stirred(n = n)) }
+
+        /// With `n` known, the loop in `times` becomes a number.
+        export fn known(x: u64) -> u64 { return times(x = x, n = 1000) }
+
         /// Twice `base`.
         export fn uses() -> u32 { return base() * 2 }
 
@@ -44,8 +57,8 @@ public static class PiecesLaws {
         module Tells
         import Grows
 
-        /// Calls `Grows.one`.
-        export fn told(x: u64) -> u64 { return Grows.one(x = x) }
+        /// Calls `Grows.one` and `Grows.known`.
+        export fn told(x: u64) -> u64 { return wrap(Grows.one(x = x) + Grows.known(x = x) + 1) }
 
         """;
 
@@ -54,6 +67,7 @@ public static class PiecesLaws {
         ("one std function's body", "segments.puck", "return a.p * b.q > b.p * a.q", "return a.p * b.q >= b.p * a.q"),
         ("a second call of `mid`, in another function", "grows.puck", "export fn two(x: u64) -> u64 { return x }", "export fn two(x: u64) -> u64 { return wrap(mid(x = x, n = 3) + x) }"),
         ("`small` says less of its result and keeps its body", "grows.puck", "-> u32 in 0..20 {", "-> u32 in 0..30 {"),
+        ("the body of a function that calls another module", "tells.puck", "Grows.known(x = x) + 1", "Grows.known(x = x) + 2"),
         ("text moves above every function of a std module", "segments.puck", "fn past(", "\n\nfn past("),
         ("a std function the checker runs to fill Sha256's tables", "primes.puck", "if rank == 0 { return 2 }", "if rank == 0 { return 3 }"),
         ("the body of a function called with nothing unknown", "grows.puck", "fn base() -> u32 in 0..=100 { return 7 }", "fn base() -> u32 in 0..=100 { return 8 }"),
@@ -80,6 +94,7 @@ public static class PiecesLaws {
             ("the inliner takes a kept body without asking how often each callee is called", on => Pieces.Unsited = on),
             ("the emitter's key forgets a table's values", on => Pieces.Tableless = on),
             ("the key of a checked body holds its text and not what the names in it mean", on => Pieces.Alone = on),
+            ("a function is looked at once for calls that fold", on => Pieces.Unfolded = on),
             ("what is said of comments stays, whatever the imported modules offer", on => Pieces.Faceless = on),
         ];
         Reverified();

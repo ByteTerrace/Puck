@@ -42,7 +42,7 @@ public sealed class WorkedOut {
             if (known.Unknowing) return f;
             var body = new Body(all);
             var run = body.Run(f);
-            known.Unknowing = !body.Asked;
+            known.Unknowing = !body.Asked || Pieces.Unfolded;
             return run;
         }).ToArray();
         return (m with { Functions = own.Concat(all.made).ToArray() }, all.folded);

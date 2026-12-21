@@ -67,7 +67,7 @@ public sealed partial class Lowering {
     }
 
     /// <summary>A function of this module as its callers call it. Its effect follows from its callees, so a kept body does not hold it.</summary>
-    Function Called(FunctionSymbol f) => Of(f, (l, g) => l.Plain(g)) with { Effect = f.Effect, Inbound = f.Inbound };
+    Function Called(FunctionSymbol f) => Of(f, (l, g) => l.Plain(g)) is var made && made.Effect == f.Effect && made.Inbound == f.Inbound ? made : made with { Effect = f.Effect, Inbound = f.Inbound };
 
     Module Module() {
         var all = new List<Function>();

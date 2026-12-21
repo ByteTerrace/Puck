@@ -145,7 +145,7 @@ other piece, then drops that kind.
 
 | Law | What it holds |
 |---|---|
-| [`build/one-function`](../bootstrap/Laws/PiecesLaws.cs) | After each of a row of edits in one session, every message, key and image is what a build from nothing gives that generates code in order. The session begins with the pieces of another one. Four plants must each fail it: inlining replayed without call counts, an emission key without table values, the key of a checked body without what its names mean, and comments kept whatever the imports offer |
+| [`build/one-function`](../bootstrap/Laws/PiecesLaws.cs) | After each of a row of edits in one session, every message, key and image is what a build from nothing gives that generates code in order. The session begins with the pieces of another one. Five plants must each fail it: inlining replayed without call counts, an emission key without table values, the key of a checked body without what its names mean, a function looked at only once for calls that fold, and comments kept whatever the imports offer |
 | [`front/one-declaration`](../bootstrap/Laws/PiecesLaws.cs) | With each body of std and the worlds touched, each declaration removed and each declared number raised in turn, the check says and makes what a check from nothing does |
 
 ## 2. The plan's bytes
