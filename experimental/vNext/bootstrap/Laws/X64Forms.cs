@@ -247,8 +247,11 @@ public static unsafe class X64Forms {
         Console.WriteLine($"x86/forms: {standing} forms ({forms} with constant variants), {shown} cases (seed {seed})");
     }
 
-    /// <summary>Runs the accepted forms whose first word <paramref name="which"/> picks, such as <c>add</c> or <c>popcount</c>, and counts the forms, their variants and the cases run.</summary>
-    internal static (int Forms, int Variants, int Cases) Ran(int seed, int cases, Func<string, bool> which) {
+    /// <summary>
+    /// Runs the accepted forms whose first word <paramref name="which"/> picks, such as <c>add</c> or <c>popcount</c>, and counts the forms,
+    /// their variants and the cases run. <paramref name="ran"/> hears the name, result type and operand types of each case that runs.
+    /// </summary>
+    internal static (int Forms, int Variants, int Cases) Ran(int seed, int cases, Func<string, bool> which, Action<string, PType, PType[]>? ran = null) {
         var rng = new Random(seed);
         var picked = Standing.Value.Where(f => which(f.Name.Split(' ', '.')[0])).ToList();
         var forms = picked.SelectMany(f => Enumerable.Range(-1, 1 + f.Operands.Length).Select(i => f with { Fixed = i })).ToList();
@@ -284,6 +287,7 @@ public static unsafe class X64Forms {
                     }
                     var want = Read(memory, f.Type);
                     shown++;
+                    ran?.Invoke(f.Name, f.Type, f.Operands);
                     fixed (byte* m = machine) {
                         native.Call($"f{i}", (nint)m);
                     }
