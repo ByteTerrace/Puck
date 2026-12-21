@@ -140,8 +140,8 @@ sealed class Steps {
         var carried = Carried(l);
         var sums = new List<Apart.Gathered>();
         for (var k = 0; k < carried.Count; k++) {
-            // A count is known at every step, so no partial sums need to meet.
-            if (CountOf(carried[k].Name) is null && Gathers(l, k) is { } sum) sums.Add(sum);
+            // A count is known at every step, so no partial sums need to meet. One that takes the same constant at each step is a count that may wrap.
+            if (CountOf(carried[k].Name) is null && Gathers(l, k) is { } sum && !(sum is { Op: Arith.Add, Through: [Binary x] } && (One(x.A) ?? One(x.B)) is not null)) sums.Add(sum);
         }
         var plain = Enumerable.Range(0, carried.Count).Where(k => !sums.Exists(s => s.Carry == k)).ToList();
         var leaves = false;
@@ -778,16 +778,18 @@ sealed class Steps {
             var room = new Line(null, Line.None, h.Holds.Times is null ? h.Holds.Bytes : 0);
             if (h.Holds.Times is { } times) room = room.Add(Whole(times), h.Holds.Bytes);
             var left = room.Add(past, -1) is var all ? all with { Plus = all.Plus - offset - size } : null;
-            bool Fits(Line room) => Positive(room, Around(), All);
-            return Fits(left!) || past.Terms.TryGetValue(Turn, out var turn) && turn.By.Sign > 0 && final is not null && Fits(left!.Add(Term(Turn, new(0, 0), false), turn.By).Add(final, -turn.By));
+            var step = past.Terms.GetValueOrDefault(Turn).By;
+            // The conditions around the loop compare numbers of elements, and each has as many bytes as a step moves on by.
+            bool Fits(Line room) => Positive(room, Around(), All, BigInteger.Max(1, step));
+            return Fits(left!) || step.Sign > 0 && final is not null && Fits(left!.Add(Term(Turn, new(0, 0), false), step).Add(final, -step));
         });
     }
 
     Line? final;
     List<Line>? around;
 
-    /// <summary>Whether <paramref name="sum"/>, of values from before the loop, is never below zero: by their ranges, or because one that is <paramref name="known"/> not to be is no greater.</summary>
-    static bool Positive(Line sum, IReadOnlyList<Line> known, Func<Line, Ends> range) => range(sum).Low >= 0 || known.Any(k => range(sum.Add(k, -1)).Low >= 0);
+    /// <summary>Whether <paramref name="sum"/>, of values from before the loop, is never below zero: by their ranges, or because one that is <paramref name="known"/> not to be is no greater, taken <paramref name="by"/> times.</summary>
+    static bool Positive(Line sum, IReadOnlyList<Line> known, Func<Line, Ends> range, BigInteger by) => range(sum).Low >= 0 || known.Any(k => range(sum.Add(k, -by)).Low >= 0);
 
     /// <summary>What the conditions around the loop say: sums that are never below zero there.</summary>
     IReadOnlyList<Line> Around() {
@@ -812,7 +814,7 @@ sealed class Steps {
             var (of, types) = (v, new List<PType> { v.Type });
             for (; made.GetValueOrDefault(of.Name) is Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type.IsInt: true } c; types.Add(of.Type)) of = c.A;
             return made.GetValueOrDefault(of.Name) is Binary { Op: Arith.Sub, Mode: Mode.Wrap, Result.Type: { IsSigned: false, Lanes: 1 } } b && types.TrueForAll(t => RangeOf(b.A).Within(Fits(t)))
-                && Whole(b.A).Add(Whole(b.B), -1) is var gap && Positive(gap, all, x => Reach(x)) ? gap : Whole(v);
+                && Whole(b.A).Add(Whole(b.B), -1) is var gap && Positive(gap, all, x => Reach(x), 1) ? gap : Whole(v);
         }
 
         void Learn(Value condition, bool holds) {

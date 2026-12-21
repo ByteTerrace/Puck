@@ -259,8 +259,8 @@ public sealed class Parser {
 
     PType Type() {
         var t = Take(T.Word, "a type");
-        if (t.Text == "u8x32") {
-            return PType.Vec(Kind.U8, 32);
+        if (t.Text is "u8x32" or "u16x16" or "u32x8") {
+            return PType.Full(t.Text switch { "u8x32" => Kind.U8, "u16x16" => Kind.U16, _ => Kind.U32 });
         }
         if (t.Text.StartsWith("open", StringComparison.Ordinal) && int.TryParse(t.Text.AsSpan(4), NumberStyles.None, CultureInfo.InvariantCulture, out var open)) return PType.Open(open);
         return Kinds.Parse(t.Text) is var (kind, lanes) ? new PType(kind, lanes) : throw Bad(t.Line, t.Column, $"a scalar ({string.Join(", ", Enum.GetValues<Kind>().Select(k => k.Name))}) or a non-pointer vector (`x2`, `x3`, `x4`)", t.Text);
@@ -467,7 +467,7 @@ public sealed class Parser {
                 var x = Use();
                 if (m.Text is "sum" or "bits" or "least") {
                     var how = m.Text switch { "sum" => Gather.Sum, "bits" => Gather.Bits, _ => Gather.Least };
-                    return new GatherLanes(One(GatherLanes.Of(how)), how, x);
+                    return new GatherLanes(One(GatherLanes.Of(how, x.Type)), how, x);
                 }
                 Expect(",");
                 var y = Use();

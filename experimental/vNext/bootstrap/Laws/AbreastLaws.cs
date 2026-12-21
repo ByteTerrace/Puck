@@ -6,15 +6,26 @@ using Puck.Pir;
 
 namespace Puck.Laws;
 
-/// <summary>x86/abreast: a loop that <see cref="Abreast"/> runs 32 steps at a time leaves the same bytes as before, and is not dearer.</summary>
+/// <summary>x86/abreast: a loop over numbers of 8, 16 or 32 bits that <see cref="Abreast"/> runs in blocks leaves the same bytes as before, and is not dearer.</summary>
 /// <remarks>
 /// Each program reads <c>a</c> and leaves its result there. The interpreter runs it after every pass and the machine code runs it natively. <c>a</c> lies at the
 /// very beginning and at the very end of the interpreter's memory, so a lane that reads past it stops the run.
 /// </remarks>
 static class AbreastLaws {
-    /// <summary>Bytes of <c>a</c>, and of the interpreter's memory behind or before it that stack buffers need.</summary>
+    /// <summary>Numbers in <c>a</c>, and bytes of the interpreter's memory behind or before it that stack buffers need.</summary>
     const int Size = 200, Room = 4096;
     const int Drawn = 160;
+
+    /// <summary>Loops that only wider numbers than bytes turn, written for <c>u8</c> as the others are.</summary>
+    static readonly string[] Wider = [
+        "for i in 0..100 { own[i] = wrap(a[i] * a[i + 1]) }",
+        "for i in 0..k { own[i] = wrap(a[i] * 5 + 3) }",
+        "for i in 0..100 { own[i] = (a[i] >> 3) ^ wrap(a[i] << 2) }",
+        "for i in 0..k { own[i] = a[i] / 8 }",
+        "for i in 0..31 { own[i] = a[i] }",
+        "for i in 0..k { own[i] = wrap((a[i] & b[i]) + ((a[i] ^ b[i]) >> 1)) }",
+        "for i in 0..k { let low: u8' = wrap(a[i]) own[i] = if low < 9 then u8(low) else b[i] }",
+    ];
 
     /// <summary>Loops and whether they are turned. <c>a</c> is <see cref="Size"/> bytes, <c>own</c> a buffer as large, <c>n</c> any byte and <c>m</c> a number up to 8.</summary>
     static readonly (bool Turned, string Text)[] Fixed = [
@@ -57,7 +68,7 @@ static class AbreastLaws {
         (false, "for i in 0..200 { if a[i] > 5 { own[i] = b[i] if b[i] < 9 { let z = own[i] a[i] = z } } }"),
         // Sums: how many, how much, the brightest and the darkest.
         (true, "var s: u32 = 0 for i in 0..200 { if a[i] == n { s += 1 } } own[0] = wrap(s) own[1] = wrap(s / 256)"),
-        (true, "var s: u32 = 0 for i in 0..k { s += u32(a[i]) } own[0] = wrap(s) own[1] = wrap(s / 256)"),
+        (true, "var s: u32 = 0 for i in 0..k { s = wrap(s + u32(a[i])) } own[0] = wrap(s) own[1] = wrap(s / 256)"),
         (true, "var s: u32 = n for i in 0..k { if a[i] > b[i] { s = wrap(s + 1) } else { s = wrap(s - u32(b[i])) } } own[0] = wrap(s) own[1] = wrap(s / 256)"),
         (true, "var s: u8 = n for i in 0..200 { s = max(s, a[i]) } own[0] = s"),
         (true, "var s: u8 = n for i in 0..k { if b[i] != 0 { s = min(s, a[i]) } } own[0] = s"),
@@ -65,6 +76,7 @@ static class AbreastLaws {
         (true, "var s: u32 = 0 for i in 0..k { if a[i] < 9 { s = max(s, u32(a[i])) } } own[0] = wrap(s) own[1] = wrap(s / 256)"),
         (false, "var s: u32 = 700 for i in 0..k { if a[i] < 9 { s = min(s, u32(a[i])) } } own[0] = wrap(s) own[1] = wrap(s / 256)"),
         (true, "var s: u8 = 0 for i in 0..199 { s = wrap(s + a[i]) } own[0] = s"),
+        (true, "var s: u32 = n for i in 0..k { own[i] = a[i] s = wrap(s - 1000000007) } own[0] = wrap(s) own[1] = wrap(s / 256)"),
         (true, "var s: u32 = 0 var most: u8 = 0 for i in 0..k { own[i] = max(a[i], n) if a[i] > n { s += 1 } most = max(most, a[i]) } own[0] = most own[1] = wrap(s)"),
         (true, "var last: u8 = n for i in 0..k { last = a[i] own[i] = b[i] } own[0] = last"),
         // The first of them, and whether there is one.
@@ -115,19 +127,27 @@ static class AbreastLaws {
         // A view that gets shorter, and places and lengths that a step reads.
         (false, "var rest = w for i in 0..200 { let x = rest[0] else { break } if x == n { return i } rest = rest[1..] } return 999"),
         (false, "for i in 0..length(v) { let at = v[i] let x = w[at] else { break } if x == n { return i } } return 999"),
-        (true, "for i in 0..min(k, length(v)) { let few = v[i] if few > length(w) { return 7 } for j in 0..few { if w[j] == n { return i * 256 + j } } } return 999"),
+        (true, "for i in 0..min(k, length(v)) { let few = v[i] if few > 200 or few > length(w) { return 7 } for j in 0..few { if w[j] == n { return i * 256 + j } } } return 999"),
         // The check that `i` lies in `w` is made at each step, and the loop goes on behind it.
         (false, "for i in 0..length(v) { if i < length(w) { if w[i] == n { return i } } } return 999"),
         (false, "if k > length(v) + 1 { return 9 } for i in 0..k { let x = v[i] else { return 7 } if x == n { return i } } return 999"),
     ];
 
+    static uint Number(Random rng, uint top, int kind) => kind switch { 0 => (uint)rng.Next(12), 1 => (uint)rng.NextInt64(top + 1L), _ => rng.Next(2) == 0 ? (uint)rng.Next(4) : top - (uint)rng.Next(4) };
+
+    /// <summary>Some numbers of <paramref name="size"/> bytes, one after the other: small ones, any, or any at either end.</summary>
+    static void Fill(Random rng, Span<byte> into, int size, int kind) {
+        var top = uint.MaxValue >> (32 - 8 * size);
+        for (var i = 0; i < into.Length; i += size) BitConverter.GetBytes(Number(rng, top, kind)).AsSpan(0, size).CopyTo(into[i..]);
+    }
+
     /// <summary>Runs <see cref="Views"/> where nothing lies behind a view, or nothing before it.</summary>
-    static int OfAnyLength(Random rng) {
+    static int OfAnyLength(Random rng, string each, int size) {
         var made = new Session().Compile([new Source("views.puck", $$"""
             raw module V
-            {{string.Concat(new[] { "first", "first_from", "first_part" }.Select(f => $"fn {f}(of: [u8], that: u8) -> u32 {{ for i in 0..length(of) {{ if of[i] == that {{ return i }} }} return 999 }}\n"))}}
+            {{string.Concat(new[] { "first", "first_from", "first_part" }.Select(f => $"fn {f}(of: [{each}], that: {each}) -> u32 {{ for i in 0..length(of) {{ if of[i] == that {{ return i }} }} return 999 }}\n"))}}
             fn any_first(of: [T], that: T) -> u32 where T in any { for i in 0..length(of) { if of[i] == that { return i } } return 999 }
-            {{string.Concat(Views.Select((p, k) => $"export fn f{k}(v: &[u8], w: [u8], n: u8, m: u32 in 0..={Size}, k: u32 in 0..={Size}) -> u32 {{ {p.Text} }}\n"))}}
+            {{string.Concat(Views.Select((p, k) => $"export fn f{k}(v: &[{each}], w: [{each}], n: {each}, m: u32 in 0..={Size}, k: u32 in 0..={Size}) -> u32 {{ {p.Text} }}\n"))}}
             """)], false);
         Assert.True(made.Succeeded, string.Join('\n', made.All.Take(3)));
         // Each is called once, so it stands in the function that calls it.
@@ -138,19 +158,19 @@ static class AbreastLaws {
         foreach (var ((turned, body), root) in Views.Zip(roots)) {
             var alone = module with { Functions = new[] { module.Functions.First(f => f.Name == root) } };
             var ready = Selector.Passes.TakeWhile(p => p.Name != "Abreast").Aggregate(alone.Functions[0], (f, p) => p.Run(module, f, new Asking(Tier.Low)));
-            Assert.True(turned != ReferenceEquals(Abreast.Run(module, ready), ready), $"`{body}` is {(turned ? "not " : "")}turned\n{Printer.Print(alone)}");
+            Assert.True(turned != ReferenceEquals(Abreast.Run(module, ready), ready), $"`{body}` is {(turned ? "not " : "")}turned for {each}\n{Printer.Print(alone)}");
             var passes = new Passes(alone);
             foreach (var length in new[] { 0, 1, 31, 32, 33, 64, 65, rng.Next(Size), Size }) {
                 foreach (var last in new[] { true, false }) {
                     var other = rng.Next(3) == 0 ? rng.Next(Size) : length;
-                    var (v, w) = last ? (Room - length, 0) : (0, Room - other);
+                    var (v, w) = last ? (Room - length * size, 0) : (0, Room - other * size);
                     var memory = new byte[Room];
-                    var few = rng.Next(2) == 0 ? 256 : 12;
-                    for (var i = 0; i < Size; i++) (memory[i], memory[^(i + 1)]) = ((byte)rng.Next(few), (byte)rng.Next(few));
-                    var (n, m, k) = (rng.Next(few), rng.Next(length + 1), rng.Next(3) == 0 ? rng.Next(Size) : rng.Next(length + 1));
+                    var kind = rng.Next(3);
+                    Fill(rng, memory, size, kind);
+                    var (n, m, k) = (Number(rng, uint.MaxValue >> (32 - 8 * size), kind), rng.Next(length + 1), rng.Next(3) == 0 ? rng.Next(Size) : rng.Next(length + 1));
                     var after = (byte[])memory.Clone();
                     BigInteger[][] args = [[v], [length], [w], [other], [n], [m], [k]];
-                    var where = $"`{body}`, v at {v} of {length}, w at {w} of {other}, n = {n}, m = {m}, k = {k}";
+                    var where = $"{each}: `{body}`, v at {v} of {length}, w at {w} of {other}, n = {n}, m = {m}, k = {k}";
                     var result = new Interpreter(alone, after).Call(root, args)[0][0];
                     if (passes.Differs(root, memory, args, after, result) is { } wrong) throw new LawFailure($"{where}: {wrong}");
                     long got;
@@ -269,22 +289,32 @@ static class AbreastLaws {
     public static void Check(int seed) {
         AtTheEdge();
         UnderAMask();
+        Check(seed, "u8", 1, Drawn);
+        Check(seed, "u16", 2, Drawn / 2);
+        Check(seed, "u32", 4, Drawn / 2);
+    }
+
+    static void Check(int seed, string each, int size, int drawn) {
         var rng = new Random(seed);
-        var ofViews = OfAnyLength(rng);
+        var ofViews = OfAnyLength(rng, each, size);
         string Of(string body, int k) => $$"""
-            export fn f{{k}}(a: &[u8; {{Size}}], b: [u8; {{Size}}], n: u8, m: u32 in 0..=8, k: u32 in 0..={{Size}}) -> u32 {
-              let own = stack([u8; {{Size}}])
+            export fn f{{k}}(a: &[{{each}}; {{Size}}], b: [{{each}}; {{Size}}], n: {{each}}, m: u32 in 0..=8, k: u32 in 0..={{Size}}) -> u32 {
+              let own = stack([{{each}}; {{Size}}])
               {{body}}
               var t: u32 = m
-              for i in 0..{{Size}} { t = wrap(t * 31 + own[i]) }
+              for i in 0..{{Size}} { t = wrap(t * 31 + u32(own[i])) }
               return t
             }
 
             """;
-        var programs = Fixed.Select(p => (Turned: (bool?)p.Turned, p.Text)).ToList();
-        while (programs.Count < Fixed.Length + Drawn) {
+        // The loops are written for bytes. Which of them wider numbers turn is another question, but each has to leave what it did.
+        string Typed(string text) => size == 1 ? text : text.Replace("u8'", "byte").Replace("u8", each).Replace("byte", "u8");
+        var programs = Fixed.Select(p => (Turned: size == 1 ? (bool?)p.Turned : null, Text: Typed(p.Text))).ToList();
+        if (size > 1) programs.AddRange(Wider.Select(text => ((bool?)true, Typed(text))));
+        var written = programs.Count;
+        while (programs.Count < written + drawn) {
             // A read with `else` that always lies in `a` is an error of its own (T032). Such a loop is drawn again.
-            var body = Loop(rng);
+            var body = Typed(Loop(rng));
             var alone = new Session().Compile([new Source("abreast.puck", $"raw module A\nconst side: [i32x2; 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)]\n{Of(body, 0)}")], false);
             Assert.True(alone.Succeeded || alone.All.All(d => d.ToString()!.Contains("T032")), $"seed {seed}: `{body}`\n{string.Join('\n', alone.All.Take(3))}");
             if (alone.Succeeded) programs.Add((null, body));
@@ -309,7 +339,7 @@ static class AbreastLaws {
         var (turned, runs, was, isNow) = (0, 0, 0UL, 0UL);
         for (var k = 0; k < programs.Count; k++) {
             var (want, body) = programs[k];
-            var what = $"seed {seed}: `{body}`";
+            var what = $"seed {seed}, {each}: `{body}`";
             var f = module.Functions.First(x => x.Name == roots[k]);
             var alone = module with { Functions = new[] { f } };
             var ready = f;
@@ -318,7 +348,9 @@ static class AbreastLaws {
             Assert.True(want is null || want == turns, $"{what} is {(turns ? "" : "not ")}turned\n{Printer.Print(alone)}");
             if (turns) {
                 turned++;
-                var (old, one) = (before.Time(roots[k], false), now.Time(roots[k], false));
+                // A search that finds something at its first steps began the lanes for nothing. It is held to the one that finds nothing.
+                var all = body.Contains("break") || body.Contains("return i");
+                var (old, one) = (before.Time(roots[k], all), now.Time(roots[k], all));
                 Assert.True(one <= old, $"{what} takes {one} ps in lanes, and {old} ps step by step");
                 (was, isNow) = (was + old, isNow + one);
             }
@@ -327,13 +359,13 @@ static class AbreastLaws {
             // `b` lies at the other end of memory, or it starts at, before or behind `a`.
             // A drawn program runs with some of them, the written ones with all.
             T[] Some<T>(T[] all, int count) => want is null ? rng.GetItems(all, count) : all;
-            foreach (var (at, second) in new[] { (0, Room - Size), (Room - Size, 0) }.Concat(views ? new[] { 0, 1, -1, 31, 32, 33, -32, rng.Next(-220, 220) }.Select(s => (1000, 1000 + s)).ToArray() is var all ? Some(all, 2) : [] : [])) {
+            foreach (var (at, second) in new[] { (0, Room - Size * size), (Room - Size * size, 0) }.Concat(views ? new[] { 0, 1, -1, 31, 32, 33, -32, rng.Next(-220, 220) }.Select(s => (1000, 1000 + s * size)).ToArray() is var all ? Some(all, 2) : [] : [])) {
                 foreach (var length in lengths ? Some([0, 1, 31, 32, 33, 64, rng.Next(Size), Size], 3) : [rng.Next(Size)]) {
                     var m = rng.Next(2) * 8;
                     var memory = new byte[Room];
-                    var small = rng.Next(2) == 0;
-                    foreach (var from in new[] { at, second }) for (var i = 0; i < Size; i++) memory[from + i] = (byte)(small ? rng.Next(12) : rng.Next(256));
-                    var n = small ? rng.Next(12) : rng.Next(256);
+                    var kind = rng.Next(3);
+                    Fill(rng, memory, size, kind);
+                    var n = Number(rng, uint.MaxValue >> (32 - 8 * size), kind);
                     var after = (byte[])memory.Clone();
                     BigInteger[][] args = [[at], [second], [n], [m], [length]];
                     var where = $"{what}, a at {at}, b at {second}, n = {n}, m = {m}, k = {length}";
@@ -349,8 +381,8 @@ static class AbreastLaws {
                 }
             }
         }
-        Assert.True(turned > Drawn / 3, $"seed {seed}: only {turned} loops are turned");
-        Console.WriteLine($"x86/abreast: seed {seed}, {turned} of {programs.Count} loops turned, {runs} runs and {ofViews} over views; together they take {isNow / 1000} ns, and {was / 1000} ns step by step");
+        Assert.True(turned > programs.Count / 4, $"seed {seed}: only {turned} loops over {each} are turned");
+        Console.WriteLine($"x86/abreast: seed {seed}, {each}: {turned} of {programs.Count} loops turned, {runs} runs and {ofViews} over views; together they take {isNow / 1000} ns, and {was / 1000} ns step by step");
     }
 
     /// <summary>A loop of up to 70 steps or over rows, whose steps work out a byte in a way that lanes may follow.</summary>

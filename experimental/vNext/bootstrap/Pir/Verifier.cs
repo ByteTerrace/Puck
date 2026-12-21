@@ -500,13 +500,13 @@ public static class Verifier {
                     Must(f.Effect != Effect.Gpu, "cannot deposit or extract bits in `gpu` code");
                     break;
                 case MatchLanes m:
-                    Is(m.A.Type == PType.Vec(Kind.U8, 32) && m.B.Type == m.A.Type && m.Result.Type == m.A.Type, $"expects two `u8x32` and gives one, found `({m.A.Type}, {m.B.Type}) -> {m.Result.Type}`");
+                    Is(m.A.Type.IsFull && m.B.Type == m.A.Type && m.Result.Type == m.A.Type, $"expects two vectors of 32 bytes and gives one, found `({m.A.Type}, {m.B.Type}) -> {m.Result.Type}`");
                     break;
                 case BlendLanes b:
-                    Is(b.Uses.Append(b.Result).All(v => v.Type == PType.Vec(Kind.U8, 32)), $"expects three `u8x32` and gives one, found `({b.Mask.Type}, {b.A.Type}, {b.B.Type}) -> {b.Result.Type}`");
+                    Is(b.Result.Type.IsFull && b.Uses.All(v => v.Type == b.Result.Type), $"expects three vectors of 32 bytes and gives one, found `({b.Mask.Type}, {b.A.Type}, {b.B.Type}) -> {b.Result.Type}`");
                     break;
                 case GatherLanes g:
-                    Is(g.A.Type == PType.Vec(Kind.U8, 32) && g.Result.Type == GatherLanes.Of(g.How), $"expects a `u8x32` and gives `{GatherLanes.Of(g.How)}`, found `({g.A.Type}) -> {g.Result.Type}`");
+                    Is(g.A.Type.IsFull && g.Result.Type == GatherLanes.Of(g.How, g.A.Type), $"expects a vector of 32 bytes and gives `{GatherLanes.Of(g.How, g.A.Type)}`, found `({g.A.Type}) -> {g.Result.Type}`");
                     break;
                 case Disjoint d:
                     Is(d.A.Type == PType.Ptr && d.B.Type == PType.Ptr && d.SizeA.Type == PType.Of(Kind.U64) && d.SizeB.Type == d.SizeA.Type && d.Result.Type == PType.Bool, $"expects `(ptr, u64, ptr, u64) -> bool`, found `({d.A.Type}, {d.SizeA.Type}, {d.B.Type}, {d.SizeB.Type}) -> {d.Result.Type}`");
