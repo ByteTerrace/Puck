@@ -7,7 +7,7 @@ Paths below are relative to `experimental/vNext/`. Commands run from `experiment
 Before writing code, write down:
 
 - **What is exact** (for example: exact integer arithmetic up to 128 bits, rounded once per lane with RNE as in `experimental/vNext/src/std/segments.puck`) and what tolerates bounded error (such as `Angles.sin` within two `unit64` steps, `experimental/vNext/spec/arithmetic.md` §2).
-- **Declared ranges** on parameters and results that keep intermediates inside `i128` or 192-bit fixed formulas without needing silent clamps (`experimental/vNext/spec/lang.md` §4, `experimental/vNext/spec/arithmetic.md` §2).
+- **Declared ranges** on parameters and results that keep intermediates inside `i128` or 256-bit exact formulas without needing silent clamps (`experimental/vNext/spec/lang.md` §4, `experimental/vNext/spec/arithmetic.md` §2).
 - **Tie-breaking** so every machine agrees bit for bit (for example, `Rotations.between` chooses the least-aligned axis breaking ties x, y, z; `Segments.nearest_box` picks the point nearest the segment start).
 - **Failure mode:** return `T?` for real misses or overflows (`Boxes.cut`, `Wholes.align_up`, `Vectors.unit`), never a magic sentinel.
 
@@ -57,10 +57,10 @@ Without `'type`, a generic function prints its widest specialization fitting 64 
 
 What the output shows (`experimental/vNext/design/code/README.md`, `CodeListing.cs`):
 
-1. **Header:** tier (currently always Zen 2 / Steam Deck), byte size, instruction count, usual and longest Deck ns (`Prices.Priced`).
+1. **Header:** target (Zen 2, the Steam Deck, or Zen 4 with `--upper`), byte size, instruction count, usual and longest estimated ns (`Prices.Priced`).
 2. **Recorded calls** (when world records call the function): calls per tick, ns per call by replayed calls, and total ns/tick—or a notice explaining why replay departed from the run.
 3. **Per-statement blocks:** source line, usual cycles, recorded `asked`/`held` branch ratios, and `turns a run` for loops. Unknown-length loops take 100 turns in the statement cycles.
-4. **Per-instruction lines:** Intel syntax with Zen 2 latency, uops, and holding cycles.
+4. **Per-instruction lines:** Intel syntax with latency, µops and holding cycles on that target.
 
 What to look for when reading the listing (examples from `experimental/vNext/spec/best.txt`):
 
