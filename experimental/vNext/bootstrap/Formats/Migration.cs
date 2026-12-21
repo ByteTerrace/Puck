@@ -7,9 +7,9 @@ namespace Puck.Formats;
 public abstract record MigrationOp {
     public sealed record CopyBytes(uint From, uint To, uint Length) : MigrationOp;
     public sealed record Extend(bool Signed, uint From, uint To, uint Count, byte FromSize, byte ToSize) : MigrationOp;
-    public sealed record Shrink(uint Pool, uint OldCapacity, uint NewCapacity) : MigrationOp;
-    /// <summary>Clears every name in the new block <see cref="Block"/> of a member of <see cref="Pool"/> at place <see cref="Limit"/> or behind, wherever its type holds one.</summary>
-    public sealed record NullHandles(uint Block, string Pool, uint Limit) : MigrationOp;
+    public sealed record Shrink(uint Pool, uint OldCapacity, uint NewCapacity, string Path) : MigrationOp;
+    /// <summary>Clears every name in the new block <see cref="Block"/> whose place its pool has no more, wherever the block's types hold one.</summary>
+    public sealed record NullHandles(uint Block) : MigrationOp;
     public sealed record Call(uint Block, uint OldOffset, uint OldSize) : MigrationOp;
     /// <summary>Names the initializer the node runs at <see cref="Ordinal"/> before its first tick.</summary>
     public sealed record Begin(uint Block, uint Ordinal) : MigrationOp;
@@ -40,8 +40,8 @@ public abstract record MigrationOp {
             switch (op) {
                 case CopyBytes c: w.U8(1).Zeros(3).U32(c.From).U32(c.To).U32(c.Length); break;
                 case Extend e: w.U8(e.Signed ? 2 : 3).Zeros(3).U32(e.From).U32(e.To).U32(e.Count).U8(e.FromSize).U8(e.ToSize).U16(0); break;
-                case Shrink s: w.U8(4).Zeros(3).U32(s.Pool).U32(s.OldCapacity).U32(s.NewCapacity); break;
-                case NullHandles n: w.U8(5).Zeros(3).U32(n.Block).Str(n.Pool).U32(n.Limit); break;
+                case Shrink s: w.U8(4).Zeros(3).U32(s.Pool).U32(s.OldCapacity).U32(s.NewCapacity).Str(s.Path); break;
+                case NullHandles n: w.U8(5).Zeros(3).U32(n.Block); break;
                 case Unless u: w.U8(9).Zeros(3).U32(u.From).U32(u.Size).U64(u.Number).U32(u.Skip); break;
                 case Put p: w.U8(10).Zeros(3).U32(p.To).U32(p.Bytes.Count).Bytes(p.Bytes.ToArray()); break;
                 case Repeat a: w.U8(11).Zeros(3).U32(a.Count).U32(a.FromStride).U32(a.ToStride).U32(a.Ops).U32(a.Living); break;
@@ -67,8 +67,8 @@ public abstract record MigrationOp {
             ops.Add(code switch {
                 1 => new CopyBytes(r.U32("copy from"), r.U32("copy to"), r.U32("copy length")),
                 2 or 3 => ReadExtend(ref r, code == 2),
-                4 => new Shrink(r.U32("shrink pool"), r.U32("old capacity"), r.U32("new capacity")),
-                5 => new NullHandles(r.U32("nullh block"), r.Str("nullh pool", "PLN11"), r.U32("nullh limit")),
+                4 => new Shrink(r.U32("shrink pool"), r.U32("old capacity"), r.U32("new capacity"), r.Str("shrink path", "PLN11")),
+                5 => new NullHandles(r.U32("nullh block")),
                 7 => new Call(r.U32("call block"), r.U32("call old offset"), r.U32("call old size")),
                 9 => new Unless(r.U32("unless from"), r.U32("unless size"), r.U64("unless number"), r.U32("unless skip")),
                 10 => new Put(r.U32("put to"), r.Bytes(checked((int)Math.Min(r.U32("put length"), int.MaxValue)), "put bytes").ToArray()),
@@ -160,8 +160,25 @@ public static class Arena {
     /// <summary>Creates the tick-0 arena from each block's defaults.</summary>
     public static byte[] Genesis(Plan plan, Func<Digest, LayoutDescriptor> layouts) {
         var arena = Defaults(plan, layouts);
+        Number(plan, layouts, arena, 0);
         CheckRestore(plan, layouts, arena);
         return arena;
+    }
+
+    /// <summary>
+    /// Gives each pool of a default arena the number that its members' names carry, made from the oldest key of the instance, the pool's field and the tick at which the pool begins. A pool that
+    /// a migration carries over keeps the number that it had.
+    /// </summary>
+    static void Number(Plan plan, Func<Digest, LayoutDescriptor> layouts, byte[] arena, ulong tick) {
+        foreach (var b in plan.Blocks) {
+            var d = layouts(b.Layout);
+            var offsets = Measure.Struct(d.Root, d.Rule).Offsets;
+            foreach (var (f, i) in d.Root.Fields.Select((f, i) => (f, i))) {
+                if (f.Type is not PoolType pool) continue;
+                var made = Hash.Tagged("puck.population.v1", new ByteWriter().Str(b.Was.Count > 0 ? b.Was[0] : b.Key).Str(f.Key).U64(tick).ToArray());
+                made.Bytes[..4].CopyTo(arena.AsSpan((int)b.Offset + offsets[i] + Measure.Number(pool, d.Rule)));
+            }
+        }
     }
 
     /// <summary>
@@ -189,6 +206,7 @@ public static class Arena {
             }
         }
         var arena = Defaults(next, layouts);
+        Number(next, layouts, arena, tick);
         // Track the active repeat block: first instruction index, exclusive end index, remaining iterations, and accumulated strides.
         var (first, last, count, turns, from, to) = (0, -1, 0u, 0u, 0, 0);
         var (fromStride, toStride, living) = (0, 0, MigrationOp.Repeat.All);
@@ -244,13 +262,13 @@ public static class Arena {
                     for (var i = s.NewCapacity; i < s.OldCapacity; i++) {
                         var word = BinaryPrimitives.ReadUInt64LittleEndian(old[(int)(s.Pool + 8 * (i / 64))..]);
                         if ((word >> (int)(i % 64) & 1) != 0) {
-                            throw new Refusal("PLN20", $"Switch to plan {next.Hash} refused at tick {tick}: pool at offset {s.Pool} cannot shrink to {s.NewCapacity} while slot {i} is occupied. The old arena is unchanged.");
+                            throw new Refusal("PLN20", $"Switch to plan {next.Hash} refused at tick {tick}: `{s.Path}` has room for {s.NewCapacity} now, and a member lives at place {i}. The old arena is unchanged.");
                         }
                     }
                     break;
                 case MigrationOp.NullHandles n: {
                     var within = next.Blocks[(int)n.Block];
-                    Restore.Forget(layouts(within.Layout), arena.AsSpan((int)within.Offset, (int)within.Size), n.Pool, n.Limit);
+                    Restore.Forget(layouts(within.Layout), arena.AsSpan((int)within.Offset, (int)within.Size));
                     break;
                 }
                 case MigrationOp.Call c:
@@ -276,6 +294,25 @@ public static class Arena {
 }
 
 /// <summary>Derives a migration program by comparing the layouts of two plans.</summary>
+/// <summary>The state field of a script (<c>spec/layout.md §7</c>), known by its members and by the keys of its places.</summary>
+public static partial class Scripts {
+    public const string Due = "due", At = "at", Idle = "none", Begins = "start";
+    /// <summary>The field in which a module keeps the tick for its passes, if one of them shows how long a script still waits. It comes and goes with that pass.</summary>
+    public const string Clock = "_clock";
+    /// <summary>What <see cref="Refusal.Key"/> says of a script that can stand at a place that is gone.</summary>
+    public const string Stops = "stop()";
+
+    [System.Text.RegularExpressions.GeneratedRegex("^(until|seconds|ticks)(_.*)?_[0-9]+_of_[0-9]+$")]
+    private static partial System.Text.RegularExpressions.Regex Place { get; }
+
+    /// <summary>Returns whether both are the state field of a script. One without any <c>wait</c> left has no key that says so.</summary>
+    public static bool Are(StructType a, StructType b) => Places(a) is { } x && Places(b) is { } y && x + y > 0;
+
+    /// <summary>Counts the <c>wait</c>s of what has the shape of a script, or returns null for any other struct.</summary>
+    static int? Places(StructType t) => t.Fields is [{ Key: Due }, { Key: At, Type: EnumType { Optional: false, Set: false } at }] && at.Values.Count >= 2
+        && at.Values[0].Key == Idle && at.Values[1].Key == Begins && at.Values.Skip(2).All(v => Place.IsMatch(v.Key)) ? at.Values.Count - 2 : null;
+}
+
 public static class Derive {
     public sealed record Result(Seq<MigrationOp> Program, Seq<string> Dropped);
 
@@ -293,6 +330,7 @@ public static class Derive {
         var ops = new List<MigrationOp>();
         var dropped = new List<string>();
         var matched = new HashSet<int>();
+        var pools = next.Blocks.Select(b => layouts(b.Layout).Root).ToList();
         for (var bi = 0; bi < next.Blocks.Count; bi++) {
             var nb = next.Blocks[bi];
             var oi = Enumerable.Range(0, old.Blocks.Count).FirstOrDefault(i => old.Blocks[i].Key == nb.Key || nb.Was.Contains(old.Blocks[i].Key), -1);
@@ -310,11 +348,11 @@ public static class Derive {
                 continue;
             }
             var od = layouts(ob.Layout);
-            var ctx = new Ctx(ops, nb.Key, nb.Migrate != Block.None, nd.Rule, bi == 0) { Next = nd.Root, Cuts = cuts && nb.Migrate == Block.None, Begins = (od.Defaults, (int)ob.Offset) };
+            var ctx = new Ctx(ops, nb.Key, nb.Migrate != Block.None, nd.Rule, bi == 0) { Pools = pools, Cuts = cuts && nb.Migrate == Block.None, Begins = (od.Defaults, (int)ob.Offset) };
             // World-block fields represent seats, ports, and prev shadows; removed ones are retired automatically.
             var mine = bi == 0 ? nd.Root with { Retired = od.Root.Fields.SelectMany(f => f.Was.Prepend(f.Key)).Except(nd.Root.Fields.SelectMany(f => f.Was.Prepend(f.Key))).ToArray() } : nd.Root;
             ctx.Struct(od.Root, (int)ob.Offset, mine, (int)nb.Offset, "", dropped);
-            ops.AddRange(ctx.Shrunk.Select(s => new MigrationOp.NullHandles((uint)bi, s.Pool, s.Limit)));
+            if (ctx.Beyond) ops.Add(new MigrationOp.NullHandles((uint)bi));
             if (nb.Migrate != Block.None) {
                 ops.Add(new MigrationOp.Call((uint)bi, ob.Offset, ob.Size));  // Runs after derived field copies.
             }
@@ -329,7 +367,7 @@ public static class Derive {
 
     /// <summary>Returns top-level fields requiring an authored assignment, up to the first refusal.</summary>
     public static IReadOnlySet<string> Open(LayoutDescriptor old, LayoutDescriptor next) {
-        var ctx = new Ctx([], "", true, next.Rule, false) { Next = next.Root };
+        var ctx = new Ctx([], "", true, next.Rule, false) { Pools = [next.Root] };
         try {
             ctx.Struct(old.Root, 0, next.Root, 0, "", []);
         } catch (Refusal) {
@@ -346,8 +384,10 @@ public static class Derive {
         public (Seq<byte> Bytes, int At) Begins { get; set; } = (Seq<byte>.Empty, 0);
         /// <summary>Gets the start value of the member of a pool that is migrated, and its offset in the new arena.</summary>
         (Seq<byte> Bytes, int At)? Starts { get; set; }
-        public List<(string Pool, uint Limit)> Shrunk { get; } = [];
-        public required StructType Next { get; init; }
+        /// <summary>Gets whether a name can lie beyond its pool now.</summary>
+        public bool Beyond { get; private set; }
+        /// <summary>Gets the new blocks, whose fields say what a pool was called.</summary>
+        public required IReadOnlyList<StructType> Pools { get; init; }
 
         static string Join(string path, string key) => path.Length == 0 ? key : $"{path}/{key}";
 
@@ -381,10 +421,10 @@ public static class Derive {
                 Value(o.Fields[j].Type, oAt + oOff[j], f.Type, nAt + nOff[i], Join(path, f.Key), dropped);
             }
             for (var j = 0; j < o.Fields.Count; j++) {
-                if (used.Contains(j)) {
+                var key = o.Fields[j].Key;
+                if (used.Contains(j) || key == Scripts.Clock) {
                     continue;
                 }
-                var key = o.Fields[j].Key;
                 foreach (var k in o.Fields[j].Was.Prepend(key))
                     Lineage(n.Retired.Contains(k) || k != key && Again(k), $"{instance}/{Join(path, k)}", k, $"Removed field key `{Join(path, k)}` is unaccounted for. Keep the field or mark `{k}` as retired.");
                 var removed = world && path.Length == 0 ? $"{(key.StartsWith("answer_", StringComparison.Ordinal) ? "export" : key.StartsWith("seat_", StringComparison.Ordinal) ? "seat" : "port")} `{o.Fields[j].Name}`" : $"{instance}/{Join(path, key)}";
@@ -496,21 +536,25 @@ public static class Derive {
                     }
                     return;
                 }
+                case (StructType ost, StructType nst) when Scripts.Are(ost, nst):
+                    Script(ost, oAt, nst, nAt, path, dropped);
+                    return;
                 case (StructType ost, StructType nst):
                     Struct(ost, oAt, nst, nAt, path, dropped);
                     return;
-                case (HandleType oh, HandleType nh) when Next.Fields.Any(f => f.Key == nh.Pool && f.Was.Prepend(f.Key).Contains(oh.Pool)):
-                    ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)Measure.Of(n, rule).Size));  // Names beyond a smaller pool are cleared at the end.
+                case (HandleType oh, HandleType nh) when oh.Pool == nh.Pool || Pools.Any(r => r.Fields.Any(f => f.Key == nh.Pool && f.Was.Contains(oh.Pool))):
+                    ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)Measure.Of(n, rule).Size));
+                    Beyond |= nh.Capacity < oh.Capacity;
                     return;
                 case (PoolType op, PoolType np): {
                     var o1 = Measure.Pool(op, rule);
                     var n1 = Measure.Pool(np, rule);
                     var keep = Math.Min(op.Capacity, np.Capacity);
                     if (np.Capacity < op.Capacity) {
-                        ops.Add(new MigrationOp.Shrink((uint)oAt, (uint)op.Capacity, (uint)np.Capacity));
-                        Shrunk.Add((path, (uint)np.Capacity));
+                        ops.Add(new MigrationOp.Shrink((uint)oAt, (uint)op.Capacity, (uint)np.Capacity, $"{instance}/{path}"));
                     }
                     ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(8 * Math.Min(o1.Words, n1.Words))));
+                    ops.Add(new MigrationOp.CopyBytes((uint)(oAt + Measure.Number(op, rule)), (uint)(nAt + Measure.Number(np, rule)), 4));
                     // In the last copied occupancy word, the shrink check clears no bits. It refuses any occupied slot being removed.
                     ops.Add(new MigrationOp.CopyBytes((uint)(oAt + o1.Generations), (uint)(nAt + n1.Generations), (uint)(4 * keep)));
                     if (op.Element == np.Element) {
@@ -524,6 +568,7 @@ public static class Derive {
                         Value(op.Element, oAt + o1.Slots, np.Element, nAt + n1.Slots, path, dropped);
                         ((Begins, repeating), Starts) = (around, null);
                         ops[start] = new MigrationOp.Repeat((uint)keep, (uint)o1.Stride, (uint)n1.Stride, (uint)(ops.Count - start - 1), (uint)oAt);
+                        if (ops.Count == start + 1) ops.RemoveAt(start);  // `migrate` sets all there is.
                     }
                     return;
                 }
@@ -534,6 +579,51 @@ public static class Derive {
             }
             var whole = $"{instance}/{path}";
             throw new Refusal("LAY08", $"Field `{whole}` changed from `{o}` to `{n}`, which cannot be migrated automatically. Keep the type or add a `migrate` block.") { Path = whole };
+        }
+
+        /// <summary>
+        /// Moves a script (<c>spec/lang.md §8</c>). It goes on where it stood if that <c>wait</c> is still there and keeps no more than before. Else it stops: an
+        /// author's run says so for each script that stood there, and any other plan is refused until a <c>migrate</c> block stops the script itself.
+        /// </summary>
+        void Script(StructType o, int oAt, StructType n, int nAt, string path, List<string> dropped) {
+            var (from, to) = (Measure.Struct(o, rule).Offsets, Measure.Struct(n, rule).Offsets);
+            var (was, now) = ((EnumType)o.Fields[1].Type, (EnumType)n.Fields[1].Type);
+            // Holds what a place holds now, each of the same kind of number or the same type, so that no local begins from nothing.
+            // A narrower range is held in an author's run alone.
+            bool Goes(EnumValue v, EnumValue heir) => heir.Of is not StructType holds || v.Of is StructType held && holds.Fields.All(f => held.Fields.FirstOrDefault(x => x.Key == f.Key) is { } x
+                && (x.Type == f.Type || (x.Type, f.Type) is (ScalarType a, ScalarType b) && a.Kind == b.Kind && (Cuts || (b.Limits ?? Bounds.Full(b.Kind)).Contains(a.Limits ?? Bounds.Full(a.Kind)))));
+            EnumValue? Heir(EnumValue v) => now.Values.FirstOrDefault(x => x.Key == v.Key) is { } x && Goes(v, x) ? x : null;
+            if (!Cuts && was.Values.FirstOrDefault(v => Heir(v) is null) is { } gone) {
+                if (authored) {
+                    Open.Add(path.Split('/')[0]);
+                    return;
+                }
+                throw new Refusal("LAY07", $"A save can hold script `{path}` at `{gone.Key}`, which is gone or keeps other locals now. Stop the script in a `migrate` block, or keep that `wait` as it was.") { Path = $"{instance}/{path}", Key = Scripts.Stops };
+            }
+            var ((_, _, held), (size, _, room)) = (Measure.Named(was, rule), Measure.Named(now, rule));
+            ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, 8));
+            foreach (var v in was.Values) {
+                var start = ops.Count;
+                ops.Add(null!);
+                if (Heir(v) is { } heir) {
+                    var all = new byte[size];
+                    all[0] = (byte)heir.Number;
+                    heir.Start.ToArray().CopyTo(all, room);
+                    ops.Add(new MigrationOp.Put((uint)(nAt + to[1]), all));
+                    if (heir.Of is StructType holds && v.Of is StructType old) {
+                        var (inOld, inNew) = (Measure.Struct(old, rule).Offsets, Measure.Struct(holds, rule).Offsets);
+                        for (var i = 0; i < holds.Fields.Count; i++) {
+                            var j = Enumerable.Range(0, old.Fields.Count).First(k => old.Fields[k].Key == holds.Fields[i].Key);
+                            Value(old.Fields[j].Type, oAt + from[1] + held + inOld[j], holds.Fields[i].Type, nAt + to[1] + room + inNew[i], $"{path}/{heir.Key}/{holds.Fields[i].Key}", dropped);
+                        }
+                    }
+                } else {
+                    ops.Add(new MigrationOp.Put((uint)nAt, new byte[to[1] + size]));
+                    ops.Add(new MigrationOp.Gone((uint)(oAt + from[1]), 1, 0, $"{instance}/{path}/{v.Key}", new byte[1]));
+                    if ($"{instance}/{path}/{v.Key}" is var stopped && !dropped.Contains(stopped)) dropped.Add(stopped);
+                }
+                ops[start] = new MigrationOp.Unless((uint)(oAt + from[1]), 1, (ulong)v.Number, (uint)(ops.Count - start - 1));
+            }
         }
 
         /// <summary>Guards against nesting <see cref="MigrationOp.Repeat"/> instructions while emitting array element migrations.</summary>

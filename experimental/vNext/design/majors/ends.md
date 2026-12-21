@@ -1,17 +1,14 @@
 # Code for the processor that runs it
 
-**This page ends** when it stands in [`spec/plan.md`](../../spec/plan.md). It decides between [versions](../versions/README.md) and its rival (`codex-versions`, 4c48f4e1ad).
+**This page ends** when vectors of 64 bytes are made for ISA 2 or found not to pay.
 
-All code is made for the weakest processor that Puck supports. `Tier.Low` and `Tier.Upper` exist in the emitter, and only `puckc ask --code --upper` uses the second.
+Every module is made for two instruction sets, on a save as in a release, and the launcher takes what its processor runs. What that is and how it is held stands in the specification: the
+[instruction sets and the choice](../../spec/abi.md#1-the-puck-abi), [both targets in a build](../../spec/plan.md#pieces-of-a-function), [the image](../../spec/image.md). An author writes nothing. [The paper](ends-paper.md) has the
+measurements that decided it.
 
-**Decided:** neither proposal's words. An author writes nothing. Every module has two images, one for each end; where they are the same bytes there is one. The one who loads chooses, once, before anything is mapped.
-- On a save only the end of the machine that plays is made, so that the 27 ms stay. A release has both.
-- The plan lists both images of a module (`Images` is a list already); the stub's `Cpu` reads the processor once; the node says in its log what it chose. A plan hash, a state hash and a recording do not depend on it.
-- Both ends are run by the laws on a machine that has both: this PC and the Steam Machine. `every` tries the image of the machine's own end, and the other where it can.
-- A body of its own for the upper end (`upper fn`) is not part of this; the text for it is there if a game ever needs it.
+**Not built, on purpose:** a word in the source for such modules, a body of its own for ISA 2 (`upper fn`), a table that tells a processor to skip ISA 2. The two proposals that had them are in Git: `design/versions` before 12-21, and 4c48f4e1ad.
 
-**Take from the two papers:** which question is asked by whom (can it run, does it pay, is it the same), the tuning table by vendor, family and model, Zen 2's slow `pdep`, what a wrong bit would do.
-
-**Take care of:** `src/std/cpu.puck` and the code that asks it by hand (SHA); the interpreter, which has no end; prices and records, which are for the Deck; a save that moves from one machine to another.
-
-**Measure:** Night Shift and the pinball table at both ends on this PC, on the machine and by the model.
+**Open:**
+- **64 bytes.** `Tier.Upper` says 32 as `Tier.Low` does, because the emitter writes few forms with an EVEX prefix: `vpternlogd` and `vpternlogq`, and moves of 64 bytes. [Lanes](lanes.md) ask `Asking.Width`. When their loops stand, the forms for 64 bytes come here, and then the number changes.
+- **Folding spilled values on Zen 4.** Both targets fold ([why](../allocator/README.md)). A measurement on the Steam Machine can change it.
+- **Zen 3 and Intel without AVX-512** run ISA 1 and with it a loop where their `pdep` would take one µop. A third instruction set would be a row more; it waits for a program that needs it.

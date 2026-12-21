@@ -101,3 +101,5 @@ And drawn programs: random bodies of the shapes above, each run before and after
 3. **Night Shift will not show lanes.** Measure by the light, `Sorts`, `Bytes` and `Views`, not by its tick. If the hour is short, *cores* has the larger win, so `Apart` comes first:
    I hand that over alone, with its laws, before `Abreast`.
 4. **"Eight u32, four u64" leaves out the best case.** Bytes are 32 at once, and tiles and grids are bytes.
+
+**This page ends** when its part is built; what is true then stands in `spec/`.

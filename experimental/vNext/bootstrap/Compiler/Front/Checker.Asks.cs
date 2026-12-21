@@ -43,6 +43,14 @@ public sealed partial class Checker {
     /// <summary>Checks that the module exports <paramref name="f"/>, that it takes the module's state first, and that its other types can cross between worlds.</summary>
     void Askable(FunctionSymbol f) {
         var at = f.Parameters[f.Asker!.Value].Span;
+        if (f.Parameters.Skip(1).FirstOrDefault(p => Waiting(p.Type)) is { } waits || Waiting(f.Result)) {
+            Error("T036", at, new($"{FunctionSymbol.Said(f.Name)} cannot pass a struct with a script to another world") {
+                Note = "A script waits for a tick of its own world.",
+                Help = "Pass what the other world needs as members, and start a script there.",
+            }, Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
+            f.Asker = null;
+            return;
+        }
         if (!f.Exported || f.Names is null || f.Asker == 0 || f.Parameters[0].Type != (OwnState() is { } own ? new Ty.Ref(own) : null)) {
             Error("T036", at, new($"{FunctionSymbol.Said(f.Name)} has an `asker` parameter but cannot be asked for") {
                 Note = "Another world asks for an exported function that takes the module's `&State` first and its other arguments by name.",
@@ -51,13 +59,26 @@ public sealed partial class Checker {
             f.Asker = null;
             return;
         }
-        var wrong = f.Parameters.Where((p, i) => i != 0 && i != f.Asker && !p.Type.IsUnknown && !p.Type.IsKept).Select(p => (p.Type, p.Span, What: $"Parameter `{p.Name}`"))
-            .Concat(f.Result != Ty.None && !f.Result.IsBroken && !ModuleInterface.Stored(f.Result).IsKept ? [(f.Result, ResultNode(f.Syntax)!.Value.Span, "Result")] : []).ToList();
+        var wrong = f.Parameters.Where((p, i) => i != 0 && i != f.Asker && !p.Type.IsUnknown && (!p.Type.IsKept || HoldsFacts(p.Type))).Select(p => (p.Type, p.Span, What: $"Parameter `{p.Name}`"))
+            .Concat(f.Result != Ty.None && !f.Result.IsBroken && (!ModuleInterface.Stored(f.Result).IsKept || HoldsFacts(f.Result)) ? [(f.Result, ResultNode(f.Syntax)!.Value.Span, "Result")] : []).ToList();
         foreach (var (type, span, what) in wrong) {
             Error("T036", span, new($"{what} of type `{type}` cannot cross between worlds") {
-                Note = $"{FunctionSymbol.Said(f.Name)} has an `asker` parameter, so other worlds can ask for it.",
+                Note = $"{FunctionSymbol.Said(f.Name)} has an `asker` parameter, so other worlds can ask for it.{(HoldsFacts(type) ? " A struct that says facts of its members cannot cross yet: nothing here proves what the other world sends." : "")}",
                 Help = "Use a number, vector, `bool`, enum or a struct of them without an array.",
             }, Stand(span, "u32"));
+        }
+        foreach (var p in f.Parameters.Where((p, i) => i != 0 && i != f.Asker && !GoesNameless(p.Type))) {
+            Error("T048", p.Span, new($"Parameter `{p.Name}` of type `{p.Type}` cannot cross between worlds without the name that a variant in it holds") {
+                Help = "Give the variant a value without a name.",
+            }, Stand(p.Span, "u32"));
+            f.Asker = null;
+        }
+        if (f.Result.HoldsName) {
+            Error("T048", ResultNode(f.Syntax)!.Value.Span, new($"An answer to another world cannot hold the name of a member, as `{f.Result}` does") {
+                Note = "It names a member of a population in this world, and there it would name another or nobody.",
+                Help = "Answer whether it was done, or with a number that this world knows it by.",
+            }, Stand(ResultNode(f.Syntax)!.Value.Span, "bool"));
+            f.Asker = null;
         }
         if (wrong.Count > 0) f.Asker = null;
     }
@@ -149,7 +170,7 @@ public sealed partial class Checker {
         var ask = Asking(line);
         current.Calls.Add((ask, s.Span));
         flow.Wrote();
-        return new Invoke(new Callee.Local(ask), args.Prepend(new Retyped(Ty.Ptr, at)).ToArray());
+        return new Invoke(new Callee.Local(ask), args.Select(Abroad).Prepend(new Retyped(Ty.Ptr, at)).ToArray());
     }
 
     /// <summary>The record of what an ask passes, or null if the function takes nothing.</summary>

@@ -7,16 +7,24 @@ namespace Puck.Compiler;
 /// <summary>Command-line entry point for <c>puckc</c>.</summary>
 public static class Program {
     const string Usage = """
-        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--dice d] [--frames] [--end low]
+        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--cores k] [--dice d] [--frames]
+                                                  [--end low]
                                                   Play the worlds of these paths together and watch edits. --headless
                                                   plays without a window until Ctrl+C. --ticks n advances the fastest
                                                   world by n more ticks as fast as they compute, without a window or
                                                   edits (n > 0). Both save and print the state at the end.
+                                                  --cores k lets a tick use at most k cores (1 to 64). They change its
+                                                  time and never its result.
                                                   Resume from <dir>/run/<world>[+<world>...].
                                                   --fresh replaces that save. Use --fresh --dice d to repeat a seed
                                                   (1 to 32 hex digits). --frames includes healthy 300-frame reports.
                                                   --end low runs the code that every processor can run,
                                                   also where this one has code of its own.
+        puckc why <path> <instance.field> --tick n [--dice d] [--deeper] [--against <dice|path>]
+                  [--recording <file>] [--world <name>] [--out <dir>]
+                                                  Explain the last assignment and the values that led to it.
+                                                  Play from a save, from the start with --dice, or with recorded inputs.
+                                                  --against finds the first difference in that field through tick n.
         puckc check <path>... [--fix] [--json]    Check sources and run examples and `every` tests. --fix applies
                                                   edits marked as fixes in place, even if errors remain.
                                                   --json prints diagnostics as JSON Lines and omits file update notices.
@@ -71,15 +79,36 @@ public static class Program {
         A path is a .puck file or directory. The default output directory is out. Standard imports load automatically.
         For ask, rename, change, move and reference, separate complete programs with --and. Omitting paths selects
         the checkout's engine programs and worlds. Refactorings can edit those sources, including imported modules.
+        A command that compiles leaves a process ready that answers the next ones sooner. It ends after 5 minutes
+        without a command. Set PUCK_ALONE=1 to do without it.
         """;
 
     public static int Main(string[] args) {
+        if (args is [MachineTrials.Verb]) {
+            return MachineTrials.Serve();
+        }
+        if (args is [Standby.Verb, var original, var at, .. var checkedThere]) {
+            return Standby.Stay(original, at, checkedThere);
+        }
+        var directory = Environment.CurrentDirectory;
+        if (Standby.Answer(args, directory, Console.Out, Console.Error) is { } answered) {
+            return answered;
+        }
+        if (args is [not ("format" or "explain" or "times" or "prices"), _, ..]) Ahead.Start();
+        var exit = Run(args);
+        if (exit != Misused) Standby.Leave(args, directory);
+        return exit;
+    }
+
+    /// <summary>The exit code for a command line that means nothing.</summary>
+    const int Misused = 2;
+
+    /// <summary>Does what a command line says in this process and returns the exit code.</summary>
+    /// <param name="pieces">What is known of single functions from the commands before, and where this one leaves what it learns.</param>
+    internal static int Run(string[] args, Pieces? pieces = null) {
         if (args is ["--help" or "-h" or "help"]) {
             Console.WriteLine(Usage);
             return 0;
-        }
-        if (args is [MachineTrials.Verb]) {
-            return MachineTrials.Serve();
         }
         if (args is ["explain", .. var code] && code.Length <= 1) {
             return Explain.Say(code.FirstOrDefault(), Console.WriteLine);
@@ -89,6 +118,10 @@ public static class Program {
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         ulong ticks = 0;
+        uint cores = 0;
+        bool deeper = false;
+        string? against = null;
+        string? recording = null, worldName = null;
         string? only = null;
         var runs = Times.Runs;
         var (fresh, frames, headless, dice, listing, upper, weave, low) = (false, false, false, (string?)null, false, false, false, false);
@@ -97,6 +130,16 @@ public static class Program {
                 case "--fresh" when args[0] == "run": fresh = true; break;
                 case "--frames" when args[0] == "run": frames = true; break;
                 case "--headless" when args[0] == "run": headless = true; break;
+                case "--deeper" when args[0] == "why": deeper = true; break;
+                case "--against" when args[0] == "why" && i + 1 < args.Length: against = args[++i]; break;
+                case "--recording" when args[0] == "why" && i + 1 < args.Length: recording = args[++i]; break;
+                case "--world" when args[0] == "why" && i + 1 < args.Length: worldName = args[++i]; break;
+                case "--tick" when args[0] == "why":
+                    if (++i >= args.Length || !ulong.TryParse(args[i], out ticks) || ticks == 0) {
+                        Console.Error.WriteLine("puckc: --tick requires a positive integer");
+                        return 2;
+                    }
+                    break;
                 case "--end" when args[0] == "run":
                     if (++i >= args.Length || args[i] != "low") {
                         Console.Error.WriteLine("puckc: --end takes `low`. Without it, the launcher takes the code made for this processor.");
@@ -104,12 +147,18 @@ public static class Program {
                     }
                     low = true;
                     break;
-                case "--dice" when args[0] == "run":
+                case "--dice" when args[0] is "run" or "why":
                     if (++i >= args.Length || args[i].Length is 0 or > 32 || !args[i].All(char.IsAsciiHexDigit)) {
                         Console.Error.WriteLine("puckc: --dice requires 1 to 32 hexadecimal digits (0-9, a-f)");
                         return 2;
                     }
                     dice = args[i].ToLowerInvariant();
+                    break;
+                case "--cores" when args[0] == "run":
+                    if (++i >= args.Length || !uint.TryParse(args[i], out cores) || cores is 0 or > 64) {
+                        Console.Error.WriteLine("puckc: --cores requires a number from 1 to 64");
+                        return 2;
+                    }
                     break;
                 case "--ticks" when args[0] == "run":
                     if (++i >= args.Length || !ulong.TryParse(args[i], out ticks) || ticks == 0) {
@@ -136,6 +185,19 @@ public static class Program {
                     Console.Error.WriteLine($"puckc: unknown or incomplete option `{option}` for `{args[0]}`\n{Usage}");
                     return 2;
                 default: paths.Add(args[i]); break;
+            }
+        }
+        if (args is ["why", ..]) {
+            if (paths.Count != 2 || ticks == 0) {
+                Console.Error.WriteLine("puckc: give a world, a field and a tick, for example `puckc why worlds/nightshift Keeper.heat --tick 1 --dice 1234`");
+                return 2;
+            }
+            try {
+                Why.Say(paths[0], paths[1], ticks, dice, deeper, against, Console.WriteLine, recording, worldName, output);
+                return 0;
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException or Formats.Refusal) {
+                Console.Error.WriteLine($"puckc: {e.Message}");
+                return 1;
             }
         }
         var asked = args is ["ask", ..] && programs[0].Count > 0 || args is ["rename" or "change" or "move", ..] && programs[0].Count > 1 ? programs[0][..(args[0] switch { "ask" => 1, "move" => programs[0].TakeWhile(p => !Directory.Exists(p) && !File.Exists(p)).Count(), _ => 2 })] : [];
@@ -173,11 +235,10 @@ public static class Program {
             Console.Error.WriteLine($"puckc: path not found: `{missing}`");
             return 2;
         }
-        if (args[0] != "format") Ahead.Start();
         var shelf = Shelf.Of(output);
         try {
             if (args[0] == "plant") return Plant(paths, only, weave);
-            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, headless || ticks != 0, frames, low, shelf);
+            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, cores, headless || ticks != 0, frames, low, shelf);
             if (args[0] == "ask" && listing) {
                 return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
             }
@@ -199,7 +260,7 @@ public static class Program {
                 new Serve(paths, output, Console.WriteLine, shelf).Run(stop.Token);
                 return 0;
             }
-            return Compile(args[0], paths, output, platform, subsystem == "gui" ? PeSubsystem.WindowsGui : PeSubsystem.WindowsConsole, identity, fix, json, shelf);
+            return Compile(args[0], paths, output, platform, subsystem == "gui" ? PeSubsystem.WindowsGui : PeSubsystem.WindowsConsole, identity, fix, json, shelf, pieces);
         } catch (Exception r) when (r is Formats.Refusal or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) {
             Console.Error.WriteLine($"puckc: {r.Message}");
             return 1;
@@ -208,12 +269,12 @@ public static class Program {
         }
     }
 
-    static int Compile(string verb, List<string> paths, string output, string platform, PeSubsystem subsystem, Dictionary<string, string> identity, bool fix, bool json, Shelf shelf) {
+    static int Compile(string verb, List<string> paths, string output, string platform, PeSubsystem subsystem, Dictionary<string, string> identity, bool fix, bool json, Shelf shelf, Pieces? pieces) {
         var files = verb == "format" ? Files.Given(paths) : Files.Find(paths);
         var root = Files.Root(files);
         var sources = files.Select(f => Files.Read(root, f)).ToList();
         if (verb == "check") {
-            return Check(sources, root, fix, json, shelf);
+            return Check(sources, root, fix, json, shelf, pieces);
         }
         if (verb == "format") {
             var (wrong, other) = (new List<Diagnostic>(), false);
@@ -234,7 +295,7 @@ public static class Program {
         if (verb == "link") {
             return Link(sources, platform == "windows" ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, subsystem, identity, output == "out" ? null : output);
         }
-        var session = Files.Resume(output, shelf);
+        var session = Files.Resume(output, shelf, pieces);
         var result = session.Compile(sources, verb == "compose");
         Report(result.Said, json);
         if (result.All.Count > 0) {
@@ -246,7 +307,7 @@ public static class Program {
         }
         foreach (var w in result.Worlds) {
             Console.WriteLine(w.Plan.Kind == Formats.PlanKind.Node ? $"node {w.World} plan {w.Plan.Hash} (digest in {Path.Combine(output, "w", w.World)}) os {w.Plan.Os.ToString().ToLowerInvariant()}, stack {w.Plan.Budget.StackBytes} bytes, pools (bytes) {string.Join(", ", w.Plan.Budget.Pools.Select(p => $"{p.Name} {p.Bytes}"))}"
-                : $"world {w.World} plan {w.Plan.Hash} (digest in {Path.Combine(output, "w", w.World)}) sim {w.Plan.SimPlan} cpu {w.Plan.Budget.CpuNeed} of {w.Plan.Budget.CpuDeclared} bytes, longest estimated tick {w.Longest(X64.Zen2.Core) / 1000} ns, stack {w.Plan.Budget.StackBytes} bytes");
+                : $"world {w.World} plan {w.Plan.Hash} (digest in {Path.Combine(output, "w", w.World)}) sim {w.Plan.SimPlan} cpu {w.Plan.Budget.CpuNeed} of {w.Plan.Budget.CpuDeclared} bytes, longest estimated tick {w.Longest(X64.Zen2.Core, 1) / 1000} ns, stack {w.Plan.Budget.StackBytes} bytes");
             foreach (var (key, module, time) in w.Ticks()) {
                 Console.WriteLine($"  {module}{(key == module ? "" : $" of {key}")}: longest estimated tick {time / 1000.0:0.0} ns");
             }
@@ -300,7 +361,7 @@ public static class Program {
         return found == 0 ? 0 : 1;
     }
 
-    static int Check(List<Source> sources, string root, bool fix, bool json, Shelf shelf) {
+    static int Check(List<Source> sources, string root, bool fix, bool json, Shelf shelf, Pieces? pieces) {
         var all = Shelf.Of(sources);
         if (shelf.Take("clean", all) is not null) {
             if (!json) Console.WriteLine("All checks passed. Reused cached results.");
@@ -308,7 +369,7 @@ public static class Program {
         }
         // What trials need once is made while the sources are checked.
         if (sources.Any(s => s.Text.Contains("example", StringComparison.Ordinal) || s.Text.Contains("every", StringComparison.Ordinal))) MachineTrials.Expect();
-        var session = new Session(shelf);
+        var session = new Session(shelf, pieces);
         var result = session.Check(sources);
         // Run examples and property tests once the sources type-check.
         var trials = new Trials();

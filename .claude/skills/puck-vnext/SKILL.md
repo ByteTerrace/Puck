@@ -107,13 +107,20 @@ Use `puckc ask Chance` for signatures and summaries in file order. A lowercase q
 | Positional or reordered call args | Name arguments and struct members in declaration order: `f(a = x, b = y)` (`T033`, `T021`). |
 | Assuming silent wrap or unchecked math | Math is proved in range. Exact width applies in comparisons, indices, slice ends, before `else`, and in every place that says its type: only the result must be proved to fit (`R001`). |
 | Converting integers at a place, `take(i = i32(i))` | Write `take(i = i)`. A result, argument, member, assignment or typed `let` takes an integer of any type that is proved to fit. |
+| An `else` that cannot happen, or a check asked again inside | Say it in the signature: `fn left(bag: u32, taken: u32) -> u32 where taken <= bag`, `where result <= length(v)`, `struct Span { low: i32 = 0 high: i32 = 0 } where low <= high`. The caller proves it, or its call takes an `else` (`R020`, `R021`). Not in `state` or `input` yet (`T047`). |
+| Writing two members of such a struct one after the other | Write it whole: `s = Span(low = a, high = b)`. |
 | Expecting `wrap` to cut each step | `wrap` cuts only its result; what stands in it is exact. To cut in the middle, write a second `wrap` or a conversion there: `wrap(wrap(a + b) / 2)`. |
 | Using `sat` on `fixed64` or compound ops | `sat` takes one integer op only (`T019`). `wrap` takes integers or `unit64`. Fixed ops saturate after rounding. |
 | Relying on `let` to stay exact or linked | `let` rounds fixed formulas and breaks ties to inputs (`R017`). `let (p, q) = (a, b)` joins lane ranges. |
 | Using floats in simulation | `float32` is forbidden in `state`/`tick`/`begin`/`every`/`example` (`E001`). Use `fixed64` or `unit64`. |
 | Writing `&&`, `||`, `!`, `a < b < c` | Use `and`, `or`, `not`, and join comparisons with `and` (`S007`, `S008`). |
 | Implicit vector broadcast or `v < w` | Construct explicitly (`fixed64x3(x)`). `v == w` and `v != w` compare whole vectors; ask about an order with `all(...)` or `any(...)` (`T007`). |
+| A callback, a closure in a variable, `return` from a block | A parameter `do: fn(i: u32)` takes a block, `do = (i) { ... }`, or a function's name. It exists while compiling: call it or hand it on (`T045`). The block's last expression is its value, and nothing leaves it early (`T044`). |
+| `fn first<T>(items)`, an interface for `T`, a copy for each struct | `fn first(of: [T], that: fn(it: T) -> bool) -> T? where T in any`. The rule is a block of the caller (`T049`). See `Lists`, `Queues`, `Sorts.order`. |
 | `match` with `else` or on `T?`, recursion | Cover every variant with no `else` (`A010`, `A012`). Unwrap `T?` with `else`/`if let` (`T032`). No recursion (`E004`). |
+| Counting a timer down, flags for what comes next | `script knock(at: u32 in 0..4) { ... wait 2 seconds ... wait until c }` (or per-element `cars[i].ride(...)`); ask `knock.running`/`knock.left`. Traps: locals read after `wait` must declare their type (`A013`), state facts do not survive `wait`, only a `script` may `wait` (`E015`) and cannot start/stop itself (`E016`). See `experimental/vNext/spec/lang.md` §Scripts. |
+| Fixed array with alive flags for things that come and go | `flock: [Sheep; ..=200]`, `flock.add(s)` -> `flock.Id?`, `flock.remove(id)`, `for (id, s) in &flock`, `flock[id]` (missing once removed, even after slot reuse); in passes use `if let s = shown(flock[n])`. Traps: no member ref after removal (`E014`), no arrays/views in elements, handed blocks cannot add/remove (`T036`). See `experimental/vNext/spec/lang.md` §Populations. |
+| Doing per-element frame work on CPU or in state | `pass scaled: compute(777) { kernel(i: element_index) -> u32 { ... } }`, read later as `scaled[n]` with `n` proved in range. Traps: constant count `1..=4,194,240`, 32/64-bit number or vector return only, frame-only (never enters simulation state). See `experimental/vNext/spec/lang.md` §Passes. |
 
 Full table and active checker gaps (including what `raw`/`from_raw` *do* now support): [references/habits.md](references/habits.md).
 
@@ -146,9 +153,11 @@ All codes, `R011`/`R012`/`R017`/`T002`/`T019`, `X001`–`X010`, and source citat
 | Exact `i128` geometry, symmetry `every` sentences | `segments.puck` |
 | Quaternions, `unit64x4`, exact tie-breaking | `rotations.puck` |
 | Bounds-checked view copy/clear/equal, `u64x4` loops | `views.puck` |
+| Search, count, shuffle and sort anything by a rule | `lists.puck`, `sorts.puck` (`order`) |
+| A queue of any struct in state | `queues.puck` |
 | Stable sort over parallel `keys`/`ids` views | `sorts.puck` |
 
-All 34 `experimental/vNext/src/std/` modules and language-pattern index: [references/std-index.md](references/std-index.md).
+All 36 `experimental/vNext/src/std/` modules and language-pattern index: [references/std-index.md](references/std-index.md).
 
 ## Where to read more
 
@@ -156,7 +165,8 @@ All 34 `experimental/vNext/src/std/` modules and language-pattern index: [refere
 |---|---|
 | Full C#/Rust/Lean habits table, ranges, formulas, generics, `every`/`usual` | [references/habits.md](references/habits.md) |
 | Full diagnostic-to-fix table ordered by frequency | [references/diagnostics.md](references/diagnostics.md) |
+| Trace a field, a script's current wait, `.running` or `.left` with `puckc why`. For compute passes, follow the sampled state at a tick. | `experimental/vNext/bootstrap/Compiler/README.md` §Asking why |
 | Plain→plant→fast loop, `puckc ask --code`, `puckc prices`, Zen 2 vs Zen 4 | [references/loop.md](references/loop.md) |
-| Complete index of all 34 `experimental/vNext/src/std/*.puck` modules | [references/std-index.md](references/std-index.md) |
+| Complete index of all 36 `experimental/vNext/src/std/*.puck` modules | [references/std-index.md](references/std-index.md) |
 | Language, arithmetic, budget, and world tutorial | `experimental/vNext/spec/lang.md`, `experimental/vNext/spec/arithmetic.md`, `experimental/vNext/spec/budget.md`, `experimental/vNext/spec/author.md` |
 | Doc/message wording and hardware comparison table | `experimental/vNext/spec/words.md`, `experimental/vNext/spec/best.txt`, `experimental/vNext/spec/budget.md` |

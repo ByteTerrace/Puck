@@ -8,7 +8,7 @@ namespace Puck.Laws;
 // Links src/std modules into small native executables via puckc and verifies them against external references.
 public static class StdLaws {
     const string Sha384Check = """
-        raw module Sha384Check takes Bytes, Gates, Os
+        raw module Sha384Check takes Bytes, Faults, Gates, Os
         import Os
         import Bytes
         import Sha384
@@ -95,7 +95,7 @@ public static class StdLaws {
     }
 
     const string P384Check = """
-        raw module P384Check takes Bytes, Gates, Os
+        raw module P384Check takes Bytes, Faults, Gates, Os
         import Os
         import P384
         entry(start: ptr) -> u32 {

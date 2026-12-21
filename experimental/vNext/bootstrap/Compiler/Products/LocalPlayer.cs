@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Numerics;
 using System.Text;
@@ -11,6 +12,9 @@ namespace Puck.Compiler;
 /// <summary>Manages a local installation of the worlds that one <c>puckc run</c> plays together. Only the launcher writes saves.</summary>
 public static partial class LocalPlayer {
     static bool Windows => OperatingSystem.IsWindows();
+
+    internal static Identity IdentityOf(string family, string dice) =>
+        new(Digest.Of(EcdsaP384.TestRoot), default, family, dice.PadRight(32, '0'));
 
     public static IEnumerable<string> StubSources(string home) {
         var src = Path.Combine(home, "src");
@@ -48,13 +52,13 @@ public static partial class LocalPlayer {
         foreach (var file in InstallRecord.Files(root)) Files.Whole(file, bytes);
     }
 
-    static byte[] Save(string root, Digest name) {
+    internal static byte[] Save(string root, Digest name) {
         var bytes = File.ReadAllBytes(Path.Combine(root, "saves", name.ToString()));
         Require.That(Digest.Of(bytes) == name, "REL17", $"Damaged save file `{name}`; restore from backup or restart with `--fresh`");
         return bytes;
     }
 
-    static Checkpoint? Last(string root, InstallRecord record, string family) {
+    internal static Checkpoint? Last(string root, InstallRecord record, string family) {
         var row = record.Worlds.SingleOrDefault(w => w.Of.Family == family);
         if (row == null || row.Newer == default) return null;
         // Prefer the newer checkpoint. With a fallback, check its snapshot digest too. Leave both pointers for the node.
@@ -97,9 +101,10 @@ public static partial class LocalPlayer {
     /// </summary>
     /// <param name="headless">Whether to play without a window. <paramref name="ticks"/> requires it.</param>
     /// <param name="dice">Hex nonce prefix padded on the right with zeros. Null draws eight digits for a new world. On resume, any supplied prefix must reproduce the saved nonce.</param>
+    /// <param name="cores">The most cores that a tick may use, or 0 for as many as the launcher takes. They change the time and not the state.</param>
     /// <param name="frames">Whether to print all periodic frame reports instead of only degraded ones.</param>
     /// <param name="low">Whether to run the images that every processor can run, also where this one has images of its own.</param>
-    public static int Run(List<string> paths, string output, bool fresh, string? dice, ulong ticks, bool headless, bool frames, bool low, Shelf shelf) {
+    public static int Run(List<string> paths, string output, bool fresh, string? dice, ulong ticks, uint cores, bool headless, bool frames, bool low, Shelf shelf) {
         var home = Programs.Home() ?? Programs.Home(AppContext.BaseDirectory) ?? throw new IOException("Cannot locate the vNext checkout for the launcher and node. Run `puckc run` from the checkout.");
         var files = Files.Find(paths);
         var sourceRoot = Files.Root(files);
@@ -124,7 +129,7 @@ public static partial class LocalPlayer {
         if (fresh || record.Worlds.Count == 0) {
             // Eight hex digits keep the starting seed short enough to repeat with --fresh --dice.
             dice ??= System.Security.Cryptography.RandomNumberGenerator.GetHexString(8, true);
-            record = record with { Worlds = families.Select(f => new InstallRecord.World(new Identity(Digest.Of(EcdsaP384.TestRoot), default, f, dice.PadRight(32, '0')))).ToArray() };
+            record = record with { Worlds = families.Select(f => new InstallRecord.World(IdentityOf(f, dice))).ToArray() };
         }
         var rolled = record.Worlds[0].Of.Nonce.TrimEnd('0').PadLeft(1, '0');
         if (dice is not null && dice.TrimEnd('0').PadLeft(1, '0') != rolled) throw new IOException($"Existing world uses dice `{rolled}`; pass `--fresh --dice {dice}` to start a new world");
@@ -166,7 +171,7 @@ public static partial class LocalPlayer {
         });
         using var stop = new CancellationTokenSource();
         using var process = new Process {
-            StartInfo = new ProcessStartInfo(launcher, ["run", root, "--follow", .. ticks == 0 ? Array.Empty<string>() : ["--ticks", $"{ticks}"], .. low ? ["--end", "low"] : Array.Empty<string>()]) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true },
+            StartInfo = new ProcessStartInfo(launcher, ["run", root, "--follow", .. ticks == 0 ? Array.Empty<string>() : ["--ticks", $"{ticks}"], .. cores == 0 ? Array.Empty<string>() : ["--cores", $"{cores}"], .. low ? ["--end", "low"] : Array.Empty<string>()]) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true },
             EnableRaisingEvents = true
         };
         process.Exited += (_, _) => stop.Cancel();
@@ -212,6 +217,7 @@ public static partial class LocalPlayer {
             var played = Files.LoadPlan(objects, world.World, end.Plan.ToString());
             var arena = PlaySnapshot.Arena(end, Save(root, end.Snapshot));
             Require.That(StateHash.Compute(end.Of.World, end.Tick, played.Plan.SimPlan, arena) == end.State, "NOD17", "Saved state digest does not match checkpoint");
+            Arena.CheckRestore(played.Plan, d => played.Layouts[d], arena);  // As the next start does.
             Console.WriteLine($"{world.World} tick {end.Tick}, state {end.State}, verified checkpoint in {root}");
             foreach (var b in played.Plan.Blocks.Skip(1))
                 Print(b.Key, played.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size));
@@ -229,7 +235,7 @@ public static partial class LocalPlayer {
         return failed.Count == 0 ? 0 : 1;
     }
 
-    static string Number(Kind kind, ReadOnlySpan<byte> bytes) {
+    internal static string Number(Kind kind, ReadOnlySpan<byte> bytes) {
         var n = new BigInteger(bytes[..kind.Size], !Int.Signed(kind));
         return kind == Kind.Bool ? n.IsZero ? "false" : "true" : Bounds.Spell(kind, n);
     }
@@ -247,6 +253,19 @@ public static partial class LocalPlayer {
                 var (size, align) = Measure.Of(a.Element, LayoutRule.State);
                 var stride = Measure.Round(size, align);
                 for (var i = 0; i < a.Count; i++) Print($"{name}[{i}]", a.Element, bytes[(i * stride)..]);
+                break;
+            case PoolType p:
+                var pool = Measure.Pool(p, LayoutRule.State);
+                var living = new List<int>();
+                for (var i = 0; i < p.Capacity; i++) {
+                    if ((bytes[i / 8] >> (i % 8) & 1) != 0) living.Add(i);
+                }
+                Console.WriteLine($"{name}.count = {living.Count}");
+                foreach (var i in living) Print($"{name}[{i}]", p.Element, bytes[(pool.Slots + (i * pool.Stride))..]);
+                break;
+            case HandleType h:
+                var (place, generation) = (BinaryPrimitives.ReadUInt32LittleEndian(bytes), BinaryPrimitives.ReadUInt32LittleEndian(bytes[4..]));
+                Console.WriteLine($"{name} = {(generation == 0 ? "nobody" : $"{h.Pool}[{place}], generation {generation}")}");
                 break;
             case VecType v:
                 var lanes = new string[v.Count];

@@ -28,10 +28,10 @@ public sealed record Compiled(IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDi
 }
 
 /// <summary>Incremental compilation session shared by the CLI, <c>serve</c>, and tests.</summary>
-/// <remarks>Caches module products by text key, revalidating cross-module queries and transitive callee hashes, and tracks running plans for migration. When given a <paramref name="shelf"/> build cache, reuses and persists artifacts across processes.</remarks>
-public sealed class Session(Shelf? shelf = null) {
+/// <remarks>Caches module products by text key, revalidating cross-module queries and transitive callee hashes, and tracks running plans for migration. When given a <paramref name="shelf"/> build cache, reuses and persists artifacts across processes. <paramref name="pieces"/> are those that an earlier session made and no other uses now.</remarks>
+public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
     /// <summary>Caches each function's checked body, post-inlining body, and machine code across builds in this session (<see cref="Compiler.Pieces"/>).</summary>
-    public Pieces FunctionPieces { get; } = new();
+    public Pieces FunctionPieces { get; } = pieces ?? new();
     /// <summary>Optional subdivision count for range proofs (used by tests; 1 also disables the polynomial rule of <c>spec/lang.md §4</c>).</summary>
     public int? Pieces { get; init; }
 
@@ -123,11 +123,17 @@ public sealed class Session(Shelf? shelf = null) {
         foreach (var stale in parsed.Keys.Where(k => !live.Contains(k)).ToList()) {
             parsed.Remove(stale);
         }
+        stages.Run("parse", () => {
+            Source[] unread = [.. live.Where(s => !parsed.ContainsKey(s))];
+            var read = new Parsed[unread.Length];
+            Parallel.For(0, unread.Length, i => read[i] = Parse(unread[i]));
+            foreach (var (s, known) in unread.Zip(read)) parsed.Add(s, known);
+        });
         foreach (var s in sources.OrderBy(s => !s.Standard).ThenBy(s => s.Path, StringComparer.Ordinal)) {
             if (errors.Full) {
                 break;
             }
-            var (tree, found) = stages.Run("parse", () => Parse(s)) is var known ? (known.Tree, known.Errors) : default;
+            var (tree, found) = (parsed[s].Tree, parsed[s].Errors);
             // A complete example has no part in the program. A missing boundary still makes the draft unsafe to publish.
             if (found.Count > 0) {
                 var blocks = tree.Root.All(SyntaxKind.Module).SelectMany(m => m.All(SyntaxKind.Example))
@@ -215,8 +221,10 @@ public sealed class Session(Shelf? shelf = null) {
             faces.TryAdd(name, i.Face);
         }
         stages.Run("words", () => {
+            // Each file is checked by itself against interfaces that change no more. A caller that is told of each reference is told in order.
+            if (CheckedTree is null) Parallel.ForEach(trees, tree => Comments(tree));
             foreach (var tree in trees) {
-                Comments(tree);
+                words.AddRange(Comments(tree));
             }
             foreach (var p in products.Values) {
                 words.AddRange(p.Aside);
@@ -250,10 +258,11 @@ public sealed class Session(Shelf? shelf = null) {
         }
 
         // Checks the comments of a tree, or says again what was found while its imports offered the same. A comment can name nothing else elsewhere.
-        void Comments(Tree tree) {
+        IReadOnlyList<Diagnostic> Comments(Tree tree) {
             if (CheckedTree?.Invoke(tree, faces) is { } mention) {
-                Words.Check(tree, faces, words, mention);
-                return;
+                var told = new Diagnostics();
+                Words.Check(tree, faces, told, mention);
+                return told.All;
             }
             var known = parsed[tree.Source];
             var offered = Compiler.Pieces.Faceless ? "" : string.Join('\n', tree.Root.Nodes.SelectMany(Checker.ImportsOf).Select(i => i.Name).Distinct()
@@ -263,7 +272,7 @@ public sealed class Session(Shelf? shelf = null) {
                 Words.Check(tree, faces, said);
                 known.Comments = comments = (offered, said.All);
             }
-            words.AddRange(comments.Said);
+            return comments.Said;
         }
 
         // Calls an edit a fix, or shows it after a syntax error, only if the edited source brings no new message.
@@ -354,13 +363,9 @@ public sealed class Session(Shelf? shelf = null) {
         return numbers.SequenceEqual(p.Interface.Numbers.Select(n => n.Values)) ? p : versions[p.Name](p, numbers, i.Key);
     }
 
-    Parsed Parse(Source s) {
-        if (!parsed.TryGetValue(s, out var known)) {
-            var d = new Diagnostics();
-            known = new(Parser.Parse(s, d), d.All);
-            parsed.Add(s, known);
-        }
-        return known;
+    static Parsed Parse(Source s) {
+        var d = new Diagnostics();
+        return new(Parser.Parse(s, d), d.All);
     }
 
     /// <summary>Returns modules in topological dependency order and reports import cycles.</summary>

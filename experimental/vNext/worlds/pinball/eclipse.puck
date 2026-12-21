@@ -44,8 +44,6 @@ state {
   stock: u32 in 0..=3 = 3
   lamps: u32 = 0
   flash: [u32 in 0..=12; 3]
-  bonus: u32 in 0..=duration = 0
-  pause: u32 in 0..=120 = 0
   age: u32 = 0
   player: u32 in 0..2 = 0
   totals: [Totals; 2]
@@ -118,7 +116,7 @@ fn collect(own: &State, ball: Field.Ball, gold: bool) -> Field.Ball {
   let t = &own.totals[own.player]
   t.spent = sat(t.spent + ball.spent)
   if ball.struck { t.strokes = sat(t.strokes + 1) }
-  let multiplier: u32 = if own.bonus > 0 then 3 else 1
+  let multiplier: u32 = if own.multiball.running then 3 else 1
   var award: u32 = 0
   for i in 0..3 {
     let bit = 1u32 << i
@@ -126,19 +124,18 @@ fn collect(own: &State, ball: Field.Ball, gold: bool) -> Field.Ball {
     t.switches = sat(t.switches + 1)
     own.flash[i] = 12
     award += if i == 2 then 250 else 100
-    if i < 2 and own.bonus == 0 { own.lamps = own.lamps | bit }
+    if i < 2 and not own.multiball.running { own.lamps = own.lamps | bit }
   }
   own.score = sat(own.score + award * multiplier)
   if not ball.sunk { return ball }
   t.scoops = sat(t.scoops + 1)
-  if own.bonus > 0 {
+  if own.multiball.running {
     own.score = sat(own.score + 5000)
     t.jackpots = sat(t.jackpots + 1)
   } else if own.lamps == 3 {
     own.score = sat(own.score + 2000)
     own.lamps = 0
-    own.bonus = duration
-    own.balls.add(Marble(ball = eject(right = true), gold = true))
+    own.multiball()
     t.eclipses = sat(t.eclipses + 1)
   } else {
     own.score = sat(own.score + 150)
@@ -154,9 +151,8 @@ example {
   let _ = collect(own = &own, ball = Field.Ball(hits = 2), gold = false)
   own.lamps == 3 and own.score == 200
   let back = collect(own = &own, ball = Field.Ball(sunk = true), gold = false)
-  own.bonus == duration and own.lamps == 0 and own.score == 2200
-  back.p.x < 0 and own.balls.count == 1
-  for m in own.balls { m.gold and m.ball.p.x > 0 }
+  own.multiball.running and own.lamps == 0 and own.score == 2200
+  back.p.x < 0
   let _ = collect(own = &own, ball = Field.Ball(hits = 4, sunk = true), gold = true)
   own.score == 7950
   own.totals[0].eclipses == 1 and own.totals[0].jackpots == 1 and own.totals[0].scoops == 2
@@ -168,7 +164,7 @@ example {
   let _ = collect(own = &own, ball = Field.Ball(hits = 4, sunk = true, struck = true, spent = 2), gold = false)
   own.score == 400 and own.lamps == 0 and own.flash[2] == 12
   own.totals[0].strokes == 1 and own.totals[0].spent == 2 and own.totals[0].switches == 1
-  own.bonus = 1
+  own.multiball()
   let _ = collect(own = &own, ball = Field.Ball(hits = 3, sunk = true), gold = false)
   own.score == 6000 and own.lamps == 0 and own.totals[0].scoops == 2
 }
@@ -183,28 +179,49 @@ fn drain(own: &State) {
   own.age = 0
   own.aim = 0
   own.stock = max(own.stock - 1, 0)
-  own.pause = 24
   if own.stock == 0 {
     own.best = max(own.score, own.best)
     t.rounds = sat(t.rounds + 1)
     t.points = sat(t.points + own.score)
-    own.pause = 120
   }
+  own.serve()
+}
+
+// The gold ball leaves the scoop, and both play until the time is over or one is lost.
+script multiball() {
+  balls.add(Marble(ball = eject(right = true), gold = true))
+  wait duration
+  settle(own = &state)
+}
+
+example {
+  let own = stack(State)
+  own.multiball()
+  tick(own = &own)
+  own.multiball.left == duration and own.balls.count == 1
+  for m in own.balls { m.gold and m.ball.p.x > 0 }
+}
+
+// The gold ball goes. If it is the only one left, it plays on as an ordinary ball.
+fn settle(own: &State) {
+  for (id, m) in &own.balls { if m.gold and own.balls.count == 2 { own.balls.remove(id) } else { m.gold = false } }
+}
+
+// The next ball, or after the last one the next player's round.
+script serve() {
+  wait 0.4 seconds
+  if stock > 0 { return }
+  wait 1.6 seconds
+  score = 0
+  stock = 3
+  lamps = 0
+  player = 1 - player
 }
 
 tick {
   if let pad = pads[0] { manual = true }
   for i in 0..3 { flash[i] = max(flash[i] - 1, 0) }
-  if pause > 0 {
-    pause -= 1
-    if pause == 0 and stock == 0 {
-      score = 0
-      stock = 3
-      lamps = 0
-      player = 1 - player
-    }
-    return
-  }
+  if serve.running { return }
   if aim == 0 { aim = 10 + Chance.below(draw = next(plunge), n = 51) }
   var buttons: u16 = 0
   if let stick = pads[0] {
@@ -225,7 +242,7 @@ tick {
     live = true
   }
   age = sat(age + 1)
-  let pair = bonus > 0
+  let pair = multiball.running
   for (id, m) in &balls {
     let gold = m.gold
     let rolled = Field.roll(ball = m.ball, left = left, right = right)
@@ -239,9 +256,9 @@ tick {
       balls[id] = Marble(ball = ball, gold = gold) else { continue }
     }
   }
-  if pair { bonus = if balls.count == 2 then max(bonus - 1, 0) else 0 }
-  if bonus == 0 {
-    for (id, m) in &balls { if m.gold and balls.count == 2 { balls.remove(id) } else { m.gold = false } }
+  if pair and balls.count < 2 {
+    multiball.stop()
+    settle(own = &state)
   }
   if balls.count > 0 { return }
   if age < 90 { balls.add(Marble(ball = Field.Ball(v = (0, -3)))) } else { drain(own = &state) }
@@ -260,11 +277,11 @@ example {
   for m in own.balls { m.ball.v.y < -3.8 }
   own.balls.clear()
   own.age = 90
-  own.bonus = 2
+  own.multiball()
   own.balls.add(Marble(ball = Field.Ball(p = (0, 24), v = (0, 2))))
   own.balls.add(Marble(ball = eject(right = true), gold = true))
   tick(own = &own)
-  own.stock == 3 and own.live and own.bonus == 0 and own.balls.count == 1
+  own.stock == 3 and own.live and not own.multiball.running and own.balls.count == 1
   for m in own.balls { m.ball.p.x > 0 and not m.gold }
   own.balls.clear()
   own.balls.add(Marble(ball = Field.Ball(p = (0, 24), v = (0, 2))))
@@ -324,12 +341,13 @@ pass sky: graphics(screen, clear = (0.003, 0.004, 0.016, 1)) {
       if p.y > 21 - 36 * full { c += (0.55, 0.12, 0.02) }
       if p.y > 23 + full * 2 { c = (0.6, 0.85, 1) }
     }
-    let time = float32(shown(bonus)) / duration
+    let time = float32(shown(multiball.left)) / duration
     if shown(live) and shown(age) < 90 and abs(p.x) < 3 and abs(p.y - 23) < 0.18 { c = (0.1, 1, 0.6) }
     if abs(p.y - 24) < 0.36 and abs(p.x) < 11 * time { c = (1, 0.55, 0.04) }
     if abs(p.x) < 2.5 and p.y > -3 and p.y < 5 {
       let line = abs(fract((p.y - abs(p.x) * 0.55) / 2) - 0.5)
-      let guide: float32x3 = if shown(lamps) == 3 or shown(bonus) > 0 then (1, 0.55, 0.08) else (0.035, 0.08, 0.13)
+      let guide: float32x3 = if shown(lamps) == 3 or shown(multiball.running) then (1, 0.55, 0.08)
+          else (0.035, 0.08, 0.13)
       c += guide * (1 - smoothstep(0.0, 0.12, line))
     }
     (c, 1)
@@ -382,12 +400,12 @@ pass suns: graphics(screen) {
     var at = rail.a
     var size = rail.radius
     var ink: float32x3 = if n == 2 then (0.15, 0.92, 1) else (1, 0.16, 0.12)
-    if (shown(lamps) & (1u32 << j)) != 0 or shown(bonus) > 0 { ink = (1, 0.67, 0.065) }
+    if (shown(lamps) & (1u32 << j)) != 0 or shown(multiball.running) { ink = (1, 0.67, 0.065) }
     var pulse = float32(shown(flash[j])) / 12
     if n == 3 {
       at = shown(Field.scoop).a
       size = shown(Field.scoop).radius
-      ink = if shown(lamps) == 3 or shown(bonus) > 0 then (1, 0.54, 0.04) else (0.52, 0.19, 0.95)
+      ink = if shown(lamps) == 3 or shown(multiball.running) then (1, 0.54, 0.04) else (0.52, 0.19, 0.95)
       pulse = 0
     }
     let p = square(i = i) * 1.4
@@ -474,7 +492,7 @@ pass cabinet: graphics(screen) {
     var scale: float32 = 0.25
     var ink: float32x3 = (0.36, 0.76, 0.92)
     let amber: float32x3 = (1, 0.59, 0.09)
-    let paired = shown(bonus) > 0
+    let paired = shown(multiball.running)
     let ready = shown(lamps) == 3
     if row == 0 { scale = 0.43 ink = amber }
     if row == 1 { y = -10 }

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Puck.Formats;
 
 namespace Puck.Laws;
 
@@ -12,10 +13,12 @@ public static unsafe partial class GpuLaws {
     internal const int Stride = 64, Texel = 16;
 
     // Returns per-batch pixel buffers for the three render targets in instance order, plus the device name.
-    internal static (byte[][][] Pixels, string Device) Values(IReadOnlyList<Batch> batches, int columns, int rows) {
+    internal static (byte[][][] Pixels, string Device, ulong[]? Computed) Values(IReadOnlyList<Batch> batches, int columns, int rows, bool checkKernels = false) {
         uint[] formats = [107, 108, 109];       // R32G32B32A32_UINT, _SINT, _SFLOAT: mandatory color attachments (Vulkan "Required Format Support")
         var (width, height) = (columns, rows * batches.Count);
         using var gpu = Gpu.Open();
+        if (!gpu.Int64Shaders && batches.Any(b => new[] { b.Vertex, b.Fragment }.Any(shader => BitConverter.ToUInt32(shader, 28) == 0x00020011)))
+            throw new LawFailure("not run: this device lacks shaderInt64 for 64-bit arithmetic");
         var dev = gpu.Device;
 
         ulong Buffer(int size, uint usage, out ulong memory) {
@@ -35,6 +38,27 @@ public static unsafe partial class GpuLaws {
             Gpu.Check(((delegate* unmanaged<nint, ulong, ulong, ulong, uint, void**, int>)gpu.D("vkMapMemory"))(dev, memory, 0, (ulong)size, 0, &at), "vkMapMemory");
             use((nint)at);
             ((delegate* unmanaged<nint, ulong, void>)gpu.D("vkUnmapMemory"))(dev, memory);
+        }
+
+        ulong[]? computed = null;
+        if (checkKernels) {
+            const int bytes = ResultBytes;
+            var results = Buffer(bytes, 0x20, out var memory);
+            Mapped(memory, bytes, at => new Span<byte>((void*)at, bytes).Fill(0xA5));
+            ComputeValues(gpu, results);
+            Mapped(memory, bytes, at => computed = new ReadOnlySpan<ulong>((void*)at, bytes / sizeof(ulong)).ToArray());
+
+            // Send the actual Night Shift kernel the snapshot layout the compiler gave it.
+            var (module, pass, fields, expected) = Light();
+            var present = Buffer(fields.Length, 0x20, out var snapshot);
+            Mapped(snapshot, fields.Length, at => fields.CopyTo(new Span<byte>((void*)at, fields.Length)));
+            Mapped(memory, bytes, at => new Span<byte>((void*)at, bytes).Fill(0xA5));
+            ComputeValues(gpu, results, present, module, pass);
+            Mapped(memory, bytes, at => {
+                var actual = new ReadOnlySpan<uint>((void*)at, expected.Length + FramePass.Group);
+                for (var i = 0; i < actual.Length; i++)
+                    Assert.Equal(i < expected.Length ? expected[i] : 0xA5A5A5A5u, actual[i], $"Night Shift light at tile {i} including tail sentinel");
+            });
         }
 
         var starts = new int[batches.Count + 1];
@@ -114,7 +138,7 @@ public static unsafe partial class GpuLaws {
                 }
             }
         });
-        return (pixels, gpu.DeviceName);
+        return (pixels, gpu.DeviceName, computed);
     }
 
     static ulong Pipeline(Gpu gpu, Batch batch, uint[] formats, ulong layout, Viewport place) {

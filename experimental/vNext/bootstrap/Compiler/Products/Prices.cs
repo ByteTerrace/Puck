@@ -35,6 +35,8 @@ public static class Prices {
 
     const string Head = "# nanoseconds on the Steam Deck: usually, then at the longest";
     const string Board = "spec/prices.txt";
+    /// <summary>The cores of a Steam Deck, for the second line of a world that has loops for several.</summary>
+    const int Several = 4;
     /// <summary>Element count used when comparing linear estimates.</summary>
     const int Compared = 100;
 
@@ -127,9 +129,9 @@ public static class Prices {
         var withdrawn = new List<(string Line, string Why)>();
         // A world's usual tick is what its play says: one that cannot be played alone has no line, and the reason in its place.
         var playing = new List<(string Line, double Longest, Task<(double Usual, string? Why)> Play)>();
-        (double, string?) Played(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world) {
+        (double, string?) Played(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, int cores) {
             try {
-                return (Nanoseconds(Usuals.Ticked(modules, world, CallRecords.Ticks, core, X64.Tier.Low)), null);
+                return (Nanoseconds(Usuals.Ticked(modules, world, CallRecords.Ticks, core, X64.Tier.Low, cores)), null);
             } catch (Exception e) when (e is not OutOfMemoryException) {
                 return (0, $"cannot be played alone: {e.Message}");
             }
@@ -140,7 +142,11 @@ public static class Prices {
             // Force lazy machine code, PIR, and symbol initialization before estimating modules in parallel.
             var modules = made.Modules.Values.ToArray();
             foreach (var m in modules) _ = (m.Machine, m.Pir, m.Symbol);
-            foreach (var w in made.Worlds) playing.Add(($"world {w.World}", Nanoseconds(w.Longest(core)), Task.Run(() => Played(made.Modules, w))));
+            foreach (var w in made.Worlds) {
+                playing.Add(($"world {w.World}", Nanoseconds(w.Longest(core, 1)), Task.Run(() => Played(made.Modules, w, 1))));
+                // What several cores share is said beside it, and what a plan is admitted by stays the line above.
+                if (w.Made.Values.Any(m => m.Machine!.Splits)) playing.Add(($"world {w.World} on {Several} cores", Nanoseconds(w.Longest(core, Several)), Task.Run(() => Played(made.Modules, w, Several))));
+            }
             if (directory != Programs.Standard) continue;
             var lots = new (SortedDictionary<string, Price> Now, Dictionary<string, string> Shares, Diagnostics Refused)[modules.Length];
             Parallel.For(0, modules.Length, k => lots[k] = Lot(modules[k]));
@@ -153,9 +159,9 @@ public static class Prices {
                 var (board, told, refusals) = (new SortedDictionary<string, Price>(StringComparer.Ordinal), new Dictionary<string, string>(StringComparer.Ordinal), new Diagnostics());
                 // Estimate each function and each generic's widest versions once in parallel, then record world-call estimates alongside `usual` blocks.
                 string Line(InterfaceGeneric g, Choice choice) => $"{m.Name}.{g.Name} for {(g.Type.Length > 0 ? choice.Name : $"{choice.Lanes} lanes")}";
-                var functions = m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu)).ToArray();
+                var functions = m.Symbol!.Functions.Where(f => f.Exported && !f.Effect.HasFlag(Pir.Effect.Gpu) && !Handed(f)).ToArray();
                 // Price each generic standalone using its widest 64-bit-fitting type (or first), for each number of lanes.
-                var widest = m.Interface.Generics.SelectMany(g => g.Versions.Where(v => v.Choice.Kind == g.Versions.Where(v => Pir.PType.Of(v.Choice.Kind).Width <= 64)
+                var widest = m.Interface.Generics.Where(g => !g.Versions[0].As.Parameters.Any(p => p is Ty.Behaviour)).SelectMany(g => g.Versions.Where(v => v.Choice.Kind == g.Versions.Where(v => Pir.PType.Of(v.Choice.Kind).Width <= 64)
                     .DefaultIfEmpty(g.Versions[0]).MaxBy(v => Pir.PType.Of(v.Choice.Kind).Width).Choice.Kind).Select(v => (Line: Line(g, v.Choice), Export: v.As))).ToArray();
                 var lines = functions.Select(f => $"{m.Name}.{f.Name}").Concat(widest.Select(w => w.Line)).ToArray();
                 var prices = new Price[lines.Length];
@@ -198,7 +204,7 @@ public static class Prices {
                     // The cases say what a caller usually gives, not how long the longest call takes: a function over a view keeps its own
                     // longest, so much for each element, where the copy's longest would run to the bound of a view.
                     var longest = new Time(Nanoseconds(Math.Max(b.Usual, b.Longest)), 0);
-                    if (m.Symbol!.Functions.Any(f => f.Name == b.Function && f.Exported && f.Of is null)
+                    if (m.Symbol!.Functions.Any(f => f.Name == b.Function && f.Exported && f.Of is null && !Handed(f))
                         && (board.TryGetValue($"{m.Name}.{b.Function}", out var own) ? own : Of(made.Modules, m, m.Machine!, b.Function, core)).Longest is { Each: > 0 } each) {
                         longest = each;
                     }
@@ -219,6 +225,9 @@ public static class Prices {
         }
         return new(now, shares, withdrawn, refused.All, []);
     }
+
+    /// <summary>Returns whether <paramref name="f"/> takes behaviour. It then has no time of its own: its `usual` blocks give it some, and so does each caller.</summary>
+    static bool Handed(FunctionSymbol f) => f.Parameters.Any(p => p.Type is Ty.Behaviour);
 
     /// <summary>Parses baseline lines by entry name, mapping each name to its formatted times and workload notes.</summary>
     public static Dictionary<string, string> Lines(IEnumerable<string> board) =>

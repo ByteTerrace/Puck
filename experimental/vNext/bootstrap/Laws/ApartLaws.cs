@@ -85,6 +85,14 @@ static class ApartLaws {
         ("free", "call @look(%s, %b) -> ()\nstore %a, %b + 0\n%q = load ptr, %b + 0"),
     ];
 
+    /// <summary>Each of 4 steps touches the bytes of its row of 32, and what <c>%q</c> says of the place in the row holds only under a condition.</summary>
+    static readonly (string Answer, string Text)[] Proofs = [
+        // In lanes a step writes back what stands where it does not store (Abreast), so a proof does not keep two writes apart.
+        ("two steps may write the same place", "store %v, %y + 0"),
+        // It does keep a read from a write.
+        ("free", "%z = load u8, %y + 0\nstore %z, %o + 128"),
+    ];
+
     const string Header = """
         raw module X
         fn put(to: &[u32; 1], v: u32) { to[0] = wrap(v * 7) }
@@ -122,6 +130,37 @@ static class ApartLaws {
                     }
                 }
             }
+        }
+        foreach (var (answer, body) in Proofs) {
+            var module = Pir.Parser.Parse($$"""
+                module X
+
+                fn @f(%a: ptr 400) -> () effect sim {
+                  %row = const u64 32
+                  loop %i bound 4 {
+                    %wide = convert u64, %i
+                    %r = index %a, %wide, 32
+                    %o = index %a, %wide, 1
+                    loop %k bound 40 {
+                      %w = convert u64, %k
+                      %in = lt %w, %row
+                      if %in {
+                        %q = prove %w, 0, 31
+                        %y = index %r, %q, 1
+                        %v = const u8 1
+                        {{body.Replace("%o + 128", "%o + 128")}}
+                        yield
+                      }
+                      next
+                    }
+                    next
+                  }
+                  return
+                }
+                """);
+            var f = module.Functions[0];
+            var said = Said(Apart.Of(module, f, Rewrite.All(f.Body).OfType<Loop>().First()));
+            Assert.True(said == answer, $"`{body}` under a proof is `{answer}`, and the answer is `{said}`");
         }
         foreach (var (answer, body) in Pointers) {
             var module = Pir.Parser.Parse($$"""
@@ -180,7 +219,7 @@ static class ApartLaws {
         _ => "",
     };
 
-    static byte[] Memory(Random rng) {
+    internal static byte[] Memory(Random rng) {
         var memory = new byte[Room];
         // Small numbers, so that a test for one of them holds now and then.
         for (var k = 0; k < Room; k += 4) memory[k] = (byte)rng.Next(rng.Next(2) == 0 ? 12 : 90);
@@ -188,7 +227,7 @@ static class ApartLaws {
     }
 
     /// <summary>A loop over the views <c>a</c> and <c>b</c> and one buffer, in PIR, with indices of any kind.</summary>
-    static string Drawn(Random rng) {
+    internal static string Drawn(Random rng) {
         var (text, names) = (new StringBuilder(), 0);
         var turns = rng.Next(1, 12);
         var carries = rng.Next(3);

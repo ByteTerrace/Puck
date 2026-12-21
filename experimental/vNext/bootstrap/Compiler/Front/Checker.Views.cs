@@ -44,7 +44,7 @@ public sealed partial class Checker {
     /// <summary>Splits a view into address and length, running <see cref="First"/> before either.</summary>
     readonly record struct Seen(Ty.View Type, Expr At, Expr Length, Statement? First);
 
-    static bool IsType(SyntaxKind k) => k is SyntaxKind.RangedType or SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ViewType or SyntaxKind.ReferenceType or SyntaxKind.MaybeType;
+    static bool IsType(SyntaxKind k) => k is SyntaxKind.RangedType or SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ViewType or SyntaxKind.ReferenceType or SyntaxKind.MaybeType or SyntaxKind.BehaviourType;
 
     // ---- View types
 
@@ -84,7 +84,7 @@ public sealed partial class Checker {
 
     /// <summary>Parses the element type and optional length expression of <c>[T]</c> or <c>[T; N]</c>.</summary>
     (Ty Element, Syntax? Count)? Made(Syntax s) {
-        if (s.Kind is not (SyntaxKind.ViewType or SyntaxKind.ArrayType) || s.Nodes.Count == 0) {
+        if (s.Kind is not (SyntaxKind.ViewType or SyntaxKind.ArrayType) || s.Nodes.Count == 0 || Elsewhere(s)) {
             return null;
         }
         var element = Stored(s.Nodes[0]);
@@ -165,7 +165,7 @@ public sealed partial class Checker {
             var (there, answer) = Answer(name, maybe);
             Fail(there);
             if (ending.TryGetValue(e, out var end)) {
-                answer = EndsAt(answer, end.More, end.End);
+                answer = Known(answer, end.Facts, end.Of);
             }
             return answer;
         }
@@ -254,6 +254,8 @@ public sealed partial class Checker {
     static Term? TermOf(Expr e, int lane = -1) => Unled(e) switch {
         Read { Place: { Count: 1, Root: { Kind: not VariableKind.Old } root } p } r when r.Type.Pir is { IsVector: var several } && several == lane >= 0 => new(root, p.Leaf, several ? lane : p.Lane),
         MemoryRead { Holds: { } held } => new(held, 0),
+        // The steps of a fixed-point number go by its name.
+        Cast { Op: ConvertOp.Raw, A: { Type.Pir: { IsFixed: true, IsVector: false } } of } when lane < 0 => TermOf(of),
         _ => null,
     };
 
@@ -279,7 +281,7 @@ public sealed partial class Checker {
     /// <summary>Extracts <c>term + constant</c> from a checked (non-wrapping, non-saturating) integer expression.</summary>
     static (Term Name, BigInteger Plus)? Linear(Expr e) => e.Type is not Ty.Plain { IsWhole: true } ? null : Unled(e) switch {
         Literal l => (default, l.Range.Low),
-        Read or MemoryRead => TermOf(e) is { } name ? (name, 0) : null,
+        Read or MemoryRead or Cast { Op: ConvertOp.Raw } => TermOf(e) is { } name ? (name, 0) : null,
         Cast { Op: ConvertOp.Convert or ConvertOp.Wrap } c when c.A.Range.Within(Range.Of(c.Type.Pir!)) => Linear(c.A),
         Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.A) is Read { Place: { Lane: < 0, Leaf: 0, Count: 1, Root: { Kind: not VariableKind.Old } root } } && Unled(m.B) is Literal by && by.Range.Low > 1 && by.Range.Low <= int.MaxValue => (new Term(root, -(int)by.Range.Low), 0),
         Operate { Mode: Mode.Proved, Op: Arith.Add or Arith.Sub } o when Unled(o.B) is Literal by && Linear(o.A) is var (x, p) => (x, o.Op == Arith.Add ? p + by.Range.Low : p - by.Range.Low),
@@ -295,16 +297,20 @@ public sealed partial class Checker {
         if (e is Cast { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type: Ty.Plain { IsWhole: true } } c && c.A.Range.Within(Range.Of(c.Type.Pir!))) {
             return Over(c.A);
         }
+        if (e is Limit { Type: Ty.Plain { IsWhole: true } } l) {
+            return [.. all, .. Over(l.High)];
+        }
         if (e is not Operate { Type: Ty.Plain { IsWhole: true } } o) {
             return all;
         }
         var (a, b) = (o.A.Range, o.B.Range);
         return o.Op switch {
             Arith.Min => [.. all, .. Over(o.A), .. Over(o.B)],
-            Arith.Div when a.Low >= 0 && b.Low >= 1 => [.. all, .. Over(o.A)],
-            Arith.Shr when a.Low >= 0 => [.. all, .. Over(o.A), .. Scaled(o)],
+            Arith.Div when a.Low >= 0 && b.Low >= 1 => [.. all, .. Less(o.A, a.Low >= 1 && b.Low >= 2 ? 1 : 0)],  // A part of 1 or more is less than the whole.
+            Arith.Shr when a.Low >= 0 => [.. all, .. Less(o.A, a.Low >= 1 && b.Low >= 1 ? 1 : 0), .. Scaled(o)],
             Arith.Rem when b.Low >= 1 => [.. all, .. Less(o.B, 1), .. a.Low >= 0 ? Over(o.A) : []],
             Arith.And => [.. all, .. a.Low >= 0 ? Over(o.A) : [], .. b.Low >= 0 ? Over(o.B) : []],
+            Arith.Sub when o.Mode == Mode.Sat && b.Low >= 0 => [.. all, .. Over(o.A)],
             Arith.Sub when o.Mode == Mode.Proved && b.Low >= 0 => [.. all, .. Less(o.A, b.Low)],
             Arith.Add when o.Mode == Mode.Proved => [.. all, .. b.High <= 0 || Unled(o.B) is Literal ? Less(o.A, -b.High) : [], .. a.High <= 0 || Unled(o.A) is Literal ? Less(o.B, -a.High) : []],
             Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.Max or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr => all,
@@ -324,6 +330,10 @@ public sealed partial class Checker {
     /// <summary>Enumerates <c>(expr, delta)</c> pairs where <paramref name="e"/> is at least <c>expr + delta</c>.</summary>
     static IEnumerable<(Expr At, BigInteger More)> Under(Expr e) => Unled(e) switch {
         Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Proved, Op: Arith.Add } o => [(o, 0), (o.A, o.B.Range.Low), (o.B, o.A.Range.Low)],
+        // What is added and stopped at the end of the type is at least what it was added to.
+        Operate { Type: Ty.Plain { IsWhole: true }, Mode: Mode.Sat, Op: Arith.Add } o => [(o, 0), .. o.B.Range.Low >= 0 ? new[] { (o.A, BigInteger.Zero) } : [], .. o.A.Range.Low >= 0 ? new[] { (o.B, BigInteger.Zero) } : []],
+        Operate { Type: Ty.Plain { IsWhole: true }, Op: Arith.Max } o => [(o, 0), .. Under(o.A), .. Under(o.B)],
+        Limit { Type: Ty.Plain { IsWhole: true } } l => [(l, 0), .. Under(l.Low)],  // Its lower end is proved to be at most its upper one.
         _ => [(e, 0)],
     };
 
@@ -336,28 +346,36 @@ public sealed partial class Checker {
         if (Unled(a) is Operate { Op: Arith.Max } m) {
             return Proves(m.A, k, b) && Proves(m.B, k, b);
         }
+        // What lies under both sides lies under the lesser, and what lies under a number and its upper stop lies under it once it is stopped there.
+        if (Unled(b) is Operate { Op: Arith.Min } n && Proves(a, k, n.A) && Proves(a, k, n.B) || Unled(b) is Limit stopped && Proves(a, k, stopped.X) && Proves(a, k, stopped.High)) {
+            return true;
+        }
+        if (Middle(a) is var (_, high, less) && Proves(high, k - less, b) || Middle(b) is var (low, _, _) && Proves(a, k, low)) {
+            return true;
+        }
+        // Names that stand on both sides fall out, as in `bag - taken + taken <= bag`.
+        if (Terms(a) is var (few, plus) && Terms(b) is var (more, added) && Sum.Of([.. few, .. more.Select(n => (n.Of, -n.Times))]) is var sum
+            && (flow.KnowsSums || sum.Names.Count < few.Length + more.Length) && flow.Total(sum).High + plus + k <= added) {
+            return true;
+        }
         return Under(b).Any(u => (Linear(u.At) ?? (default, u.At.Range.Low)) is var (y, q)
             && Over(a).Any(o => (Linear(o.At) ?? (default, o.At.Range.High)) is var (x, p) && flow.Proves(x, k + p - q - o.Less - u.More, y)));
     }
 
     /// <summary>Records <c>a + k &lt;= b</c> into the current flow from a satisfied condition.</summary>
     void Learn(Expr a, BigInteger k, Expr b) {
+        if (Middle(b) is var (_, high, less)) Learn(a, k + less, high);
+        if (Middle(a) is var (low, _, _)) Learn(low, k, b);
         foreach (var u in Under(a)) {
             foreach (var o in Over(b)) {
                 if (Linear(u.At) is var (x, p) && Linear(o.At) is var (y, q)) {
                     flow.Learn(x, k + p - q + o.Less + u.More, y);
                 } else if (Terms(u.At) is var (few, plus) && Terms(o.At) is var (more, added)) {
-                    // `taken <= 4 - bag` bounds the sum of the two names.
-                    Total([.. few, .. more.Select(n => (n.Of, -n.Times))], added - plus - k - o.Less - u.More);
+                    // `taken <= 4 - bag` bounds the sum of the two names, and `start + count <= length(v)` a sum of three.
+                    flow.Know(Sum.Of([.. few, .. more.Select(n => (n.Of, -n.Times))]), added - plus - k - o.Less - u.More);
                 }
             }
         }
-    }
-
-    /// <summary>Records that a sum of two names, or its negation, is at most <paramref name="most"/>.</summary>
-    void Total((Term Of, BigInteger Times)[] names, BigInteger most) {
-        if (names is not [var (x, times), var (y, same)] || x == y || times != same || !BigInteger.Abs(times).IsOne) return;
-        flow.Know(new (Term, BigInteger)[] { (x, 1), (y, 1) }, times.Sign > 0 ? new(Range.Any.Low, most) : new(-most, Range.Any.High));
     }
 
     /// <summary>Records difference constraints implied by a satisfied comparison <paramref name="op"/>.</summary>
@@ -367,6 +385,11 @@ public sealed partial class Checker {
         }
         if (op is Cmp.Gt or Cmp.Ge or Cmp.Eq) {
             Learn(b, op == Cmp.Gt ? 1 : 0, a);
+        }
+        // What is at most a number and is not that number is less.
+        if (op == Cmp.Ne) {
+            if (Proves(a, 0, b)) Learn(a, 1, b);
+            else if (Proves(b, 0, a)) Learn(b, 1, a);
         }
     }
 
@@ -495,8 +518,15 @@ public sealed partial class Checker {
             || !Inside(i, 1, v.Length, "R011", s.Nodes[1].Span, () => Outside("Index", i, s.Nodes[1].Text, 1, v.Length, s.Nodes[0].Text), fix)) {
             return UnknownValue;
         }
-        return Through(v.Type.Element, After(v.First, Vouch(new Advance(v.At, i, v.Type.Stride))), !v.Type.Writes);
+        if (v.Type.Element is { Packs: true, InPlace: false }) {
+            Packed(v.Type.Element, s.Span);
+            return UnknownValue;
+        }
+        return Through(v.Type.Element, After(v.First, Vouch(Stepped(v.At, i, v.Type))), !v.Type.Writes);
     }
+
+    /// <summary>The address of element <paramref name="nth"/> of a view at <paramref name="at"/>.</summary>
+    static Advance Stepped(Expr at, Expr nth, Ty.View view) => new(at, nth, view.Stride) { Over = view.Element.IsOpen ? view.Element : null };
 
     /// <summary>Returns <paramref name="type"/> with write permission removed from all nested views.</summary>
     static Ty ReadOnly(Ty type) => type switch {
@@ -546,7 +576,7 @@ public sealed partial class Checker {
     /// <summary>Reads an index as a sum of names, each times a constant, and a constant, in the order written: <c>y * 16 + x + 1</c>.</summary>
     static ((Term Of, BigInteger Times)[] Names, BigInteger Plus)? Terms(Expr e) => e.Type is not Ty.Plain { IsWhole: true } ? null : Unled(e) switch {
         Literal l => ([], l.Range.Low),
-        Read or MemoryRead => TermOf(e) is { } name ? ([(name, 1)], 0) : null,
+        Read or MemoryRead or Cast { Op: ConvertOp.Raw } => TermOf(e) is { } name ? ([(name, 1)], 0) : null,
         Cast { Op: ConvertOp.Convert or ConvertOp.Wrap } c when c.A.Range.Within(Range.Of(c.Type.Pir!)) => Terms(c.A),
         Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.B) is Literal by && Terms(m.A) is var (names, plus) => ([.. names.Select(n => (n.Of, n.Times * by.Range.Low))], plus * by.Range.Low),
         Operate { Mode: Mode.Proved, Op: Arith.Mul } m when Unled(m.A) is Literal by && Terms(m.B) is var (names, plus) => ([.. names.Select(n => (n.Of, n.Times * by.Range.Low))], plus * by.Range.Low),
@@ -616,7 +646,7 @@ public sealed partial class Checker {
         var length = many ?? (none ? (b.Range.High <= high ? b : b with { Range = new(b.Range.Low, BigInteger.Max(b.Range.Low, high), b.Range.NotZero) })
             : a is Literal from && b is Literal to ? Number(BigInteger.Max(0, to.Range.Low - from.Range.Low))
             : new Operate(Ty.U64, Arith.Sub, Mode.Proved, b, a) { Range = new(low, BigInteger.Max(low, high - a.Range.Low)) });
-        var part = View(v.Type with { Count = null }, Vouch(none ? v.At : new Advance(v.At, a, v.Type.Stride)), length);
+        var part = View(v.Type with { Count = null }, Vouch(none ? v.At : Stepped(v.At, a, v.Type)), length);
         return After(before, After(start, part));
     }
 
@@ -667,6 +697,9 @@ public sealed partial class Checker {
         if (Made(writes ? type.Nodes[0] : type) is not (var element, null)) {
             return Bad("T001", type.Span, new("`claim` requires a view type `[T]` or `&[T]` as its first argument") { Help = "Write `[T]` for a read-only view or `&[T]` for a writable view, such as `claim([u8], p, n)`." }, Stand(type.Span, "[u8]"));
         }
+        if (element.IsOpen) {
+            return Unsized(element, type.Span, s.Span);
+        }
         Node(s.Span, "it constructs a view from a raw address");
         var at = Unwrapped(() => Fit(args[1].Value, Ty.Ptr));
         if (at.Type.IsUnknown || AsCount(args[2].Value, Stand(args[2].Value.Span, "0")) is not { } n) {
@@ -688,7 +721,7 @@ public sealed partial class Checker {
     /// <summary>Checks zeroed storage local to the function for <c>stack([T; N])</c> and <c>stack(Struct)</c>. Returns null for untyped byte buffers.</summary>
     Expr? Buffered(Syntax s, Syntax first) {
         var asks = AsksFor(first);
-        var named = first.Kind is SyntaxKind.Name or SyntaxKind.Select ? TypeNamed(first) as Ty.Record ?? asks as Ty.Record : null;
+        var named = first.Kind is SyntaxKind.Name or SyntaxKind.Select ? TypeNamed(first) as Ty.Record ?? asks as Ty.Record : first.Kind == SyntaxKind.Invoke ? GivenStruct(first) as Ty.Record : null;
         if (named is null && first.Kind is not (SyntaxKind.ViewType or SyntaxKind.ArrayType)) {
             return null;
         }
@@ -717,10 +750,22 @@ public sealed partial class Checker {
         if (element!.IsBroken) {
             return UnknownValue;
         }
-        if (!element.CanStart || element is { BeginsApart: true, InPlace: true }) {
+        if (element.IsOpen) {
+            return Bad("T049", first.Span, new($"Cannot make room for `{element}` here") {
+                Note = $"`{Letter([element])}` stands for every type, and not each one has a value to start with.",
+                Help = "Take the room as a parameter, such as `room: &[T]`, or keep indices.",
+            }, Stand(s.Span, "0"));
+        }
+        if (Unmet(element) is var (told, wrong, carrier)) {
+            return Bad("R021", first.Span, new($"The start values of `{told}` do not satisfy `{wrong.Said}`") {
+                Note = carrier is null ? "`stack` starts every member with its default, or with zero." : $"An enum starts with its first value, and `{carrier}` carries zeros then.",
+                Help = carrier is null ? $"Give the members of `{told}` defaults that do." : "Put a value first that carries nothing.",
+            }, Stand(s.Span, "0"));
+        }
+        if (!element.CanStart) {
             return Bad("A003", first.Span, new($"Stack buffer element type `{element}` has nothing to start with") {
                 Note = "`stack` starts every member with its default, or with zero.",
-                Help = element.InPlace ? "Use elements whose arrays start with zeros." : "Give each member that cannot be zero a default.",
+                Help = "Give each member that cannot be zero a default.",
             }, Stand(s.Span, "0"));
         }
         // Arrays without addresses or floats can stay in simulation. A struct buffer yields a reference.
@@ -760,10 +805,7 @@ public sealed partial class Checker {
         var i = new Variable("i", Ty.U64, VariableKind.Local, default);
         var most = (long)count.Range.High;
         var nth = new Read(Whole(i)) { Range = new(0, Math.Max(most - 1, 0)) };
-        var each = new MemoryWrite(element, new Advance(at, nth, new Ty.View(element, true).Stride), Rebuilt(element, new(Begins(element).SelectMany(x => x))));
-        return new Sequence(new[] { store, new Count(i, Constant(Ty.U64, 0), count, most, new Statement[] { each }) }, As(at));
-
-        static IEnumerable<Seq<UInt128>> Begins(Ty t) => t is Ty.Record r ? r.Members.SelectMany(m => m.Start ?? Begins(m.Type)) : t.Leaves.Select(l => new Seq<UInt128>(new UInt128[l.Lanes]));
+        return new Sequence(new[] { store, new Count(i, Constant(Ty.U64, 0), count, most, Beginning(element, null)(Stepped(at, nth, new Ty.View(element, true))).ToArray()) }, As(at));
     }
 
     // ---- Whole-array copy and compare
@@ -783,23 +825,30 @@ public sealed partial class Checker {
     static long Bytes(Ty type) => Measure.Of(type.InMemory(), LayoutRule.State).Size;
 
     /// <summary>Rejects byte copies of views, which may outlive their buffers.</summary>
-    static bool Copies(Ty type) => type switch { Ty.Array a => Copies(a.Element), Ty.Record r => r.Members.All(m => Copies(m.Type)), Ty.Enum => true, _ => type.Held is not null };
+    static bool Copies(Ty type) => type switch { Ty.Array a => Copies(a.Element), Ty.Record r => r.Members.All(m => Copies(m.Type)), Ty.Enum or Ty.Population => true, _ => type.Held is not null };
 
     /// <summary>Returns whether <paramref name="e"/> is copied or compared in place as an array or array-containing struct.</summary>
-    static bool Lies(Expr e) => Entire(e) is not null || e is MemoryRead { Type: Ty.Record { InPlace: true } };
+    static bool Lies(Expr e) => Entire(e) is not null || e is MemoryRead { Type: Ty.Record { InPlace: true } or Ty.Population };
 
     /// <summary>Checks the right-hand side of a whole-array copy or comparison.</summary>
     Expr Like(Expr b, Ty type, Span at, Edit stand) =>
-        type is Ty.Record && b.Type.Held is not null ? Bad("T001", at, $"Expected `{type}`, but {Quoted(Text(at), "the right operand")} has type `{b.Type}`", stand) : Coerce(b, type, at);
+        type is Ty.Record or Ty.Population && b.Type.Held is not null ? Bad("T001", at, $"Expected `{type}`, but {Quoted(Text(at), "the right operand")} has type `{b.Type}`", stand) : Coerce(b, type, at);
 
     /// <summary>Byte size threshold above which copies and comparisons emit a loop instead of unrolled operations.</summary>
     const int Unrolled = 128;
 
     /// <summary>Validates and evaluates both operands of a whole-array copy or comparison once in source order.</summary>
     (List<Statement> First, Expr A, Expr B, long Bytes)? Arrays(Expr a, Func<Ty, Expr> other, Span span, bool compared) {
-        var record = a.Type as Ty.Record;
+        var record = a.Type is Ty.Record or Ty.Population ? a.Type : null;
         var type = record ?? (Ty)(Entire(a)! with { Writes = false });
         var held = record ?? ((Ty.View)type).Element;
+        if (held.IsOpen) {
+            Error("T049", span, new($"Cannot {(compared ? "compare" : "copy")} `{held}` whole here") {
+                Note = $"The size of `{Letter([held])}` is not known in this function.",
+                Help = $"{(compared ? "Compare" : "Assign")} the elements in a loop.",
+            }, Stand(span, compared ? "false" : ""));
+            return null;
+        }
         if (compared ? !Bitwise(held) : !Copies(held)) {
             Error("T011", span, compared ? new($"Cannot compare `{held}` whole") {
                     Note = "Whole comparisons exclude views, floating-point numbers, pointers, vectors and padding outside enum storage.",
@@ -849,7 +898,7 @@ public sealed partial class Checker {
             }, Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
-        if (target is not MemoryRead { Type: Ty.Record } && Entire(target) is null) {
+        if (target is not MemoryRead { Type: Ty.Record or Ty.Population } && Entire(target) is null) {
             Error("T011", left.Span, new($"Cannot assign directly to `{left.Text}` of type `{target.Type}`") {
                 Help = "Assign its members or elements individually.",
             }, Stand(new Span(left.Span.Start, right.Span.End), ""));
@@ -865,6 +914,10 @@ public sealed partial class Checker {
             code.Add(new Count(at.Root, Constant(Ty.U32, 0), Constant(Ty.U32, looped / 16), looped / 16, new[] { new MemoryWrite(Ty.Words, new Advance(to, new Read(at), 16), new MemoryRead(Ty.Words, new Advance(from, new Read(at), 16))) }));
         }
         code.AddRange(Words(looped, bytes, 16).Select(w => new MemoryWrite(w.Type, Past(to, w.At), new MemoryRead(w.Type, Past(from, w.At)))));
+        if (((target as MemoryRead)?.Type ?? Entire(target)) is { } copied) {
+            adds.Add(copied);  // Another population may come with it, in the middle of a loop over this one.
+            removes.Add(copied);
+        }
         return new Do(new Sequence(code.ToArray(), Constant(Ty.U32, 0))) { Overwrites = (target as MemoryRead)?.Type ?? Entire(target) };
     }
 
@@ -934,6 +987,7 @@ public sealed partial class Checker {
 
     /// <summary>Converts a view, array, or table to expected view type <paramref name="want"/>; returns null if not applicable.</summary>
     Expr? Fitted(Expr e, Ty want, Span span) {
+        if (want is Ty.View { Element: Ty.Population } && e is MemoryRead { Type: Ty.Population } crowd) e = OneOf(crowd);
         if (e.Type is Ty.Record rx && want is Ty.Record ry && (rx.Home, rx.Name) == (ry.Home, ry.Name) && rx != ry) {
             return Writable(ry) ? Bad("N011", span, new($"Cannot pass read-only `{rx}` as writable `{ry}`") { Help = "Pass writable storage, or change the parameter to a read-only type." }, Stand(span, Zero(ry))) : new Retyped(ry, e);
         }

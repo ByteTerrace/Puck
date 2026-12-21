@@ -1,0 +1,406 @@
+using System.Numerics;
+using Puck.Formats;
+using Puck.Pir;
+using ValuesAt = System.Collections.Generic.IReadOnlyDictionary<string, System.Numerics.BigInteger[]>;
+
+namespace Puck.Compiler;
+
+internal static partial class Why {
+    readonly record struct Site(Source Source, int Line, string Function, Type Operation) {
+        public string Code => Source.Line(Line).Trim();
+        public override string ToString() => $"{Path.GetFileName(Source.Path)}:{Line}  {Code}";
+    }
+
+    // A dynamic dependence graph (Agrawal and Horgan, PLDI 1990). Nodes describe occurrences,
+    // not instructions. A loop can give the very same SSA name a different parent on each turn.
+    sealed class Cause(string? text, Cause[] parents) {
+        public string? Text { get; } = text;
+        public Cause[] Parents { get; } = parents;
+        public (ulong Tick, int Offset)? Earlier { get; init; }
+        public Series? Group { get; init; }
+        public long Ordinal { get; init; }
+        public If? Test { get; set; }
+        public Site? Where { get; init; }
+        public bool? Held { get; set; }
+        public bool FromPeer { get; init; }
+        public Cause?[]? Parts { get; init; }
+    }
+
+    sealed class Branches {
+        public long Yes, No;
+        public Cause? FirstYes, FirstNo;
+    }
+
+    // Group only one destination of one store during one invocation of one loop. Each member
+    // still has its own value and dependencies. The grouping only changes how they are printed.
+    sealed class Series(Cause? before) {
+        public long Count;
+        public Cause? Before { get; } = before;
+        public Branches? Conditions;
+        public bool OnTrue;
+        public Cause? Skipped => OnTrue ? Conditions?.FirstNo : Conditions?.FirstYes;
+    }
+
+    sealed class Turns(Loop loop, Function body) {
+        public Loop Loop { get; } = loop;
+        public Function Body { get; } = body;
+        public long Turn;
+        public readonly Dictionary<If, Branches> Conditions = new(ReferenceEqualityComparer.Instance);
+        public readonly Dictionary<Pir.Store, Dictionary<int, Series>> Writes = new(ReferenceEqualityComparer.Instance);
+    }
+
+    readonly record struct Origin(string? Name, int Returns, int[]? Arguments, int[]? Results) {
+        public Origin(Function f) : this(f.Name, f.Results.Count, null, null) { }
+    }
+
+    sealed partial class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick, Population? removed, Dictionary<Function, Origin> origins) {
+        public Cause? Removal { get; private set; }
+        sealed class Frame(Source source, string name, string[] results, Function body) {
+            public Function Body { get; } = body;
+            public Site? Invoked { get; set; }
+            public FunctionSymbol? Declared { get; init; }
+            public int? ScriptAt { get; set; }
+            public ScriptPlace? Script { get; set; }
+            public int? Seeking { get; set; }
+            public Origin Origin { get; init; }
+            public int Returns => Origin.Returns;
+            public bool Adapter => Origin.Name is null;
+            public Source Source { get; } = source;
+            public string Function { get; } = name;
+            public string Result(int k) => k < results.Length && results[k] != "" ? $"{results[k]} = " : "";
+            public readonly Dictionary<string, Cause?> Values = new(StringComparer.Ordinal);
+            public readonly Dictionary<string, string> Comparisons = new(StringComparer.Ordinal);
+            public Cause? Of(Value v) => Values.GetValueOrDefault(v.Name);
+            public void Bind(Seq<Value> names, Cause?[] inputs, int skip = 0) {
+                for (var i = 0; i < inputs.Length; i++) Values[names[skip + i].Name] = inputs[i];
+            }
+        }
+
+        sealed class Scope(Frame frame, Cause? guard) {
+            public Frame Frame { get; } = frame;
+            public Cause? Guard { get; } = guard;
+            public Cause?[] Outputs = [];
+        }
+
+        readonly Stack<Scope> scopes = [];
+        readonly Stack<Turns> loops = [];
+        readonly Dictionary<Module, Dictionary<string, Function>> functions = new(ReferenceEqualityComparer.Instance);
+        readonly Dictionary<(string, string), (string[] Names, FunctionSymbol? Symbol)> members = [];
+        Dictionary<string, Function> current = null!;
+        Interpreter run = null!;
+        string module = "";
+        Frame frame = null!;
+        Cause? guard;
+        public Dictionary<int, Cause> Writes { get; } = [];
+
+        public void Enter(Interpreter interpreter, Module linked, string name) {
+            // Each block has its own interpreter stack. Only arena memory crosses the boundary.
+            foreach (var at in Writes.Keys.Where(a => !InArena(a)).ToArray()) Writes.Remove(at);
+            run = interpreter;
+            module = linked.Name;
+            if (!functions.TryGetValue(linked, out current!))
+                functions.Add(linked, current = linked.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal));
+            frame = NewFrame(name);
+            guard = null;
+        }
+
+        Frame NewFrame(string name) {
+            // Only the original name carries a module qualifier. A version can also
+            // contain names of other modules and dots in the names of adapters.
+            var called = current[name];
+            var original = origins.GetValueOrDefault(called, new Origin(called));
+            if (original.Name is null) return new(frame.Source, "block", [], called);
+            name = original.Name;
+            int dot = name.IndexOf('.');
+            var owner = dot > 0 ? name[..dot] : module;
+            var product = made.Modules[owner];
+            if (!members.TryGetValue((owner, name), out var info)) {
+                var local = name[(dot + 1)..];
+                var symbol = product.Symbol?.Functions.FirstOrDefault(f => f.Name == local);
+                info = (symbol?.Result is Ty.Record r ? [.. Labels(r, "")] : [], symbol);
+                members.Add((owner, name), info);
+            }
+            return new(product.Source!, name, info.Names, called) { Declared = info.Symbol, Origin = original };
+        }
+
+        static IEnumerable<string> Labels(Ty type, string prefix) => type is Ty.Record record
+            ? record.Members.SelectMany(m => Labels(m.Type, prefix == "" ? m.Name : $"{prefix}.{m.Name}"))
+            : type.Leaves.Select(_ => prefix);
+
+        Site At(Instr i) => new(frame.Source, frame.Source.Position(i.Mark.At).Line, frame.Function, i.GetType());
+
+        static Cause? Join(params IEnumerable<Cause?> links) {
+            Cause? first = null;
+            List<Cause>? many = null;
+            foreach (var link in links) {
+                if (link is null || link == first) continue;
+                if (first is null) first = link;
+                else (many ??= [first]).Add(link);
+            }
+            return many is null ? first : new Cause(null, [.. many]);
+        }
+
+        Cause Note(Instr i, string text, params Cause?[] why) {
+            var site = At(i);
+            return new($"{site}  {text}", [.. why.OfType<Cause>().Distinct()]) { Where = site };
+        }
+        string Turn => loops.TryPeek(out var loop) && frame.Script?.Counters.Contains(loop.Loop.Mark.At) != true ? $", iteration {loop.Turn}" : "";
+        bool InArena(int at) => (uint)(at - CallRecords.Begins) < last.Length;
+
+        static string Show(PType type, BigInteger[] values) {
+            string One(BigInteger n) => type.Kind == Kind.Bool ? n.IsZero ? "false" : "true" : Bounds.Spell(type.Kind, n);
+            string Lanes(IEnumerable<string> items) => values.Length == 1 ? items.First() : $"({string.Join(", ", items)})";
+            return Lanes(values.Select(One)) + (type.IsFixed ? $" (raw {Lanes(values.Select(n => n.ToString()))})" : "");
+        }
+
+        static Cause? Vector(Cause?[] parts) => parts.All(v => v == parts[0]) ? parts[0] :
+            new Cause(null, [.. parts.OfType<Cause>().Distinct()]) { Parts = parts };
+
+        static Cause? WithGuard(Cause? value, Cause? condition) => value?.Parts is { } parts
+            ? Vector([.. parts.Select(part => Join(part, condition))]) : Join(value, condition);
+
+        Cause? Read(Load load, int at, BigInteger[] value) {
+            var type = load.Result.Type;
+            if (type.Kind == Kind.Ptr) return null;
+            var from = frame.Of(load.Address);
+            // A vector load can cover several independent assignments. Its first lane cannot
+            // tell us who supplied the rest, even if all of them were written on the same tick.
+            if (type.Lanes > 1) {
+                var parts = new Cause?[type.Lanes];
+                for (int i = 0; i < parts.Length; i++)
+                    parts[i] = ReadOne(type.Element, at + i * type.Kind.Size, [value[i]], from);
+                return Vector(parts);
+            }
+            return ReadOne(type, at, value, from);
+        }
+
+        Cause? ReadOne(PType type, int at, BigInteger[] value, Cause? from) {
+            var offset = at - CallRecords.Begins;
+            if (Writes.TryGetValue(at, out var write)) return Join(write, from);
+            if (!InArena(at)) return from;
+            var prior = last[offset];
+            var when = prior != 0 ? $" from tick {prior}" : startTick != 0 ? $" in the save at tick {startTick}" : " at the start";
+            var name = Name(world, offset, scalar: true, out var kept);
+            return new Cause((kept ? $"{name} position and locals" : $"{name} was {Show(type, value)}") + when,
+                from is null ? [] : [from]) { Earlier = prior > 0 && prior < tick ? (prior, offset) : null };
+        }
+
+        void Write(Pir.Store s, int address, BigInteger[] value) {
+            var type = s.Stored.Type;
+            var old = run.Peek(type, (ulong)address);
+            Series? group = null;
+            if (InArena(address) && loops.TryPeek(out var loop)) {
+                if (!loop.Writes.TryGetValue(s, out var byAddress)) loop.Writes.Add(s, byAddress = []);
+                if (!byAddress.TryGetValue(address, out group))
+                    byAddress.Add(address, group = new Series(Writes.GetValueOrDefault(address)));
+                group.Count++;
+                // A surrounding loop can guard the whole invocation. Its individual
+                // decision still led here, but its other turns are not this loop's misses.
+                // On skipped turns there is no address to inspect. Only a fixed offset
+                // from this function's parameter is known to address the same destination.
+                group.Conditions = guard?.Test is { } test && ReferenceEquals(loop.Body, frame.Body) && frame.Body.Params.Contains(s.Address)
+                    ? loop.Conditions.GetValueOrDefault(test) : null;
+                group.OnTrue = guard?.Held == true;
+            }
+            var kept = false;
+            var name = InArena(address) ? Name(world, address - CallRecords.Begins, type.Lanes == 1, out kept) + " " : "";
+            var label = kept ? $"{At(s)}  {name}position and locals (tick {tick}{Turn})"
+                : $"{At(s)}  {name}= {Show(type, value)} (was {Show(type, old)}, tick {tick}{Turn})";
+            // In a reduction the carried value includes the preceding turn's guard. Show
+            // the current one first so grouping keeps the test of the displayed increment.
+            var stored = frame.Of(s.Stored);
+            Cause?[] links = group is null ? [stored, guard, frame.Of(s.Address)] : [guard, stored, frame.Of(s.Address)];
+            var caller = frame.Invoked is { } site && InArena(address)
+                ? new Cause(site.ToString(), []) { Where = site } : null;
+            var node = new Cause(label, [.. links.Prepend(caller).OfType<Cause>()]) {
+                Group = group, Ordinal = group?.Count ?? 0, Where = At(s),
+            };
+            // A later add can reuse this very place (and word) in the same tick.
+            if (removed is { } p && address == CallRecords.Begins + p.Word &&
+                ((ulong)old[0] & p.Bit) != 0 && ((ulong)value[0] & p.Bit) == 0 &&
+                run.Peek(PType.U32, (ulong)(CallRecords.Begins + p.Offset + p.Layout.Generations + sizeof(uint) * p.Place))[0] == p.Generation)
+                Removal = node;
+            for (int k = 0; k < type.Kind.Size * type.Lanes; k++) Writes[address + k] = node;
+        }
+
+        // A declared relation can justify arithmetic without generating a branch. Give the
+        // actual operands at the call, and distinguish this from a test that ran.
+        static Cause? Facts(Frame callee, Pir.Call call, ValuesAt env) {
+            if (callee.Declared is not { Facts.Count: > 0 } function) return null;
+            var facts = new List<Cause>();
+            // Versions append the captured variables after the declared results.
+            var absent = function.Result is Ty.Maybe maybe && (maybe.Of is Ty.View { Count: null }
+                ? env[call.Results[callee.Returns - 1].Name][0] == ulong.MaxValue : env[call.Results[callee.Returns - 1].Name][0].IsZero);
+            foreach (var clause in function.Facts.Where(f => !absent || !f.OfResult).GroupBy(f => f.Said)) {
+                var inputs = new List<string>();
+                foreach (var term in clause.SelectMany(f => f.Names).DistinctBy(n => (n.Of, n.Leaf, n.Lane))) {
+                    var result = term.Of < 0;
+                    var values = result ? call.Results : call.Args;
+                    var index = term.Leaf + (result ? 0 : function.Parameters.Take(term.Of).Sum(p => p.Type.Leaves.Count()));
+                    if ((result ? callee.Origin.Results : callee.Origin.Arguments) is { } map) index = Array.IndexOf(map, index);
+                    if ((uint)index >= values.Count) continue;
+                    var v = values[index];
+                    if (v.Type.Kind == Kind.Ptr) continue;
+                    var name = result ? "result" : function.Parameters[term.Of].Name;
+                    var type = result ? function.Result : function.Parameters[term.Of].Type;
+                    if (type is Ty.Maybe maybeResult) type = maybeResult.Of;
+                    if (type is Ty.Record) name = Labels(type, name).ElementAt(term.Leaf);
+                    if (type is Ty.View { Count: null } && term.Leaf == 1) name = $"length({name})";
+                    inputs.Add(term.Lane < 0 ? $"{name} = {Show(v.Type, env[v.Name])}"
+                        : $"{name}.{Lanes[term.Lane]} = {Show(v.Type.Element, [env[v.Name][term.Lane]])}");
+                }
+                var at = function.Syntax.All(SyntaxKind.Fact).Where(s => s.Text.Contains(clause.Key, StringComparison.Ordinal))
+                    .Select(s => s.Span.Start).FirstOrDefault(function.Syntax.Span.Start);
+                var line = callee.Source.Position(at).Line;
+                // An else can have checked this relation dynamically. Only the trace says which tests ran.
+                facts.Add(new Cause($"{Path.GetFileName(callee.Source.Path)}:{line}  where {clause.Key}  {string.Join(", ", inputs)}", []));
+            }
+            return Join(facts);
+        }
+
+        public void Observe(Instr i, ValuesAt env, bool entering) {
+            BigInteger[] Get(Value v) => env[v.Name];
+            int Address(Value v, int offset) => (int)Get(v)[0] + offset;
+            if (entering) {
+                switch (i) {
+                    case Pir.Store s:
+                        Write(s, Address(s.Address, s.Offset), Get(s.Stored));
+                        break;
+                    case Pir.Call c:
+                        scopes.Push(new(frame, guard));
+                        var args = c.Args.Select(frame.Of).ToArray();
+                        var site = frame.Adapter ? frame.Invoked : At(i);
+                        frame = NewFrame(c.Callee);
+                        frame.Invoked = site;
+                        frame.Bind(current[c.Callee].Params, args);
+                        if (frame.Declared?.Script is { } script) {
+                            // The scheduler passes self, env, then the individual struct if there is one.
+                            Start(script, Address(c.Args[script.Of is null ? 0 : 2], 0) - CallRecords.Begins);
+                        }
+                        break;
+                    case If b:
+                        scopes.Push(new(frame, guard));
+                        var held = Get(b.Cond)[0] != 0;
+                        var numbers = frame.Comparisons.GetValueOrDefault(b.Cond.Name, "");
+                        // Re-entering the saved branch skips its original condition.
+                        // The successful dispatch to this wait precedes its actual until test.
+                        if (frame.Seeking is { } wait) {
+                            if (held && i.Mark.At == wait) frame.Seeking = null;
+                            guard = Join(frame.Of(b.Cond), guard);
+                            break;
+                        }
+                        // Follow internal flags without describing them as a second source test.
+                        if (b.Cond.Name.StartsWith("'here", StringComparison.Ordinal) || frame.Script?.Counters.Contains(i.Mark.At) == true) {
+                            guard = Join(frame.Of(b.Cond), guard);
+                            break;
+                        }
+                        guard = Note(i, $"{numbers}was {(held ? "true" : "false")}{Turn}", frame.Of(b.Cond), guard);
+                        guard.Held = held;
+                        if (frame.ScriptAt is { } at && b.Cond.Name.StartsWith("'until", StringComparison.Ordinal)) {
+                            WaitTests[at] = guard;
+                        }
+                        if (loops.TryPeek(out var turns)) {
+                            if (!turns.Conditions.TryGetValue(b, out var branches)) turns.Conditions.Add(b, branches = new());
+                            if (held) { branches.Yes++; branches.FirstYes ??= guard; }
+                            else { branches.No++; branches.FirstNo ??= guard; }
+                            guard.Test = b;
+                        }
+                        break;
+                    case Loop l:
+                        scopes.Push(new(frame, guard));
+                        loops.Push(new(l, frame.Body));
+                        frame.Bind(l.Body.Params, l.Inits.Select(frame.Of).ToArray(), l.Index ? 1 : 0);
+                        break;
+                    case Next n:
+                        var loop = loops.Peek().Loop;
+                        loops.Peek().Turn++;
+                        var carried = n.Values.Select(frame.Of).ToArray();
+                        scopes.Peek().Outputs = carried;
+                        frame.Bind(loop.Body.Params, carried, loop.Index ? 1 : 0);
+                        break;
+                    case Yield y:
+                        scopes.Peek().Outputs = y.Values.Select(v => WithGuard(frame.Of(v), guard)).ToArray();
+                        break;
+                    case Return r when scopes.Count != 0:
+                        scopes.Peek().Outputs = r.Values.Select(frame.Of).ToArray();
+                        break;
+                }
+                return;
+            }
+            switch (i) {
+                case Pir.Call or If or Loop: {
+                    if (i is Loop) loops.Pop();
+                    var scope = scopes.Pop();
+                    var callee = frame;
+                    (frame, guard) = (scope.Frame, scope.Guard);
+                    if (i is Pir.Call call) {
+                        if (frame.Adapter) {
+                            frame.Bind(call.Results, scope.Outputs);
+                            break;
+                        }
+                        var facts = Facts(callee, call, env);
+                        for (var k = 0; k < call.Results.Count; k++) {
+                            var result = call.Results[k];
+                            var optional = callee.Declared?.Result is Ty.Maybe { Of: not Ty.View { Count: null } } && k == callee.Returns - 1;
+                            var label = k < callee.Returns ? callee.Result(callee.Origin.Results?[k] ?? k) : "";
+                            var what = optional ? (Get(result)[0].IsZero ? "none" : "a value") : label + Show(result.Type, Get(result));
+                            var action = k < callee.Returns ? "returned" : "passed back";
+                            frame.Values[result.Name] = Note(i, $"{callee.Function} {action} {what}", facts, scope.Outputs[k]);
+                        }
+                    } else frame.Bind(i is If b ? b.Results : ((Loop)i).Results, scope.Outputs);
+                    break;
+                }
+                case Pir.Store: break;
+                case Compare c:
+                    var op = c.Op switch {
+                        Cmp.Lt => "<", Cmp.Le => "<=", Cmp.Gt => ">", Cmp.Ge => ">=", Cmp.Eq => "==", Cmp.Ne => "!=",
+                    };
+                    frame.Comparisons[c.Result.Name] = $"{Show(c.A.Type, Get(c.A))} {op} {Show(c.B.Type, Get(c.B))} ";
+                    frame.Values[c.Result.Name] = Join(frame.Of(c.A), frame.Of(c.B));
+                    break;
+                case Load l:
+                    frame.Values[l.Result.Name] = Read(l, Address(l.Address, l.Offset), Get(l.Result));
+                    break;
+                case Extract e: {
+                    var vector = frame.Of(e.Vector);
+                    frame.Values[e.Result.Name] = vector?.Parts is { } parts ? parts[e.Lane] : vector;
+                    break;
+                }
+                case Insert insert: {
+                    var vector = frame.Of(insert.Vector);
+                    var parts = vector?.Parts is { } lanes ? (Cause?[])lanes.Clone() : Enumerable.Repeat(vector, insert.Result.Type.Lanes).ToArray();
+                    parts[insert.Lane] = frame.Of(insert.Part);
+                    frame.Values[insert.Result.Name] = Vector(parts);
+                    break;
+                }
+                case Construct c when c.Parts.Count == c.Result.Type.Lanes:
+                    frame.Values[c.Result.Name] = Vector([.. c.Parts.Select(frame.Of)]);
+                    break;
+                case Pir.Stack s: {
+                    int at = Address(s.Result, 0);
+                    for (var j = 0; j < s.Bytes; j++) Writes.Remove(at + j);
+                    frame.Values[s.Result.Name] = null;
+                    break;
+                }
+                case Select s when s.Result.Name.StartsWith("'until", StringComparison.Ordinal):
+                    frame.Comparisons[s.Result.Name] = frame.Comparisons.GetValueOrDefault(s.Cond.Name, "");
+                    frame.Values[s.Result.Name] = frame.Of(s.Cond);
+                    break;
+                case Select s when s.Result.Name.StartsWith("'why'", StringComparison.Ordinal):
+                    const string prefix = "'why'return'";
+                    var member = s.Result.Name.StartsWith(prefix, StringComparison.Ordinal)
+                        ? frame.Result(int.Parse(s.Result.Name[prefix.Length..].Split('.')[0], System.Globalization.CultureInfo.InvariantCulture)) : "";
+                    if (frame.ScriptAt is not null) member = s.Result.Name["'why'".Length..].Split('.')[0] + " = ";
+                    frame.Values[s.Result.Name] = Note(i, $"{(member == "" ? "= " : member)}{Show(s.Result.Type, Get(s.Result))}", frame.Of(s.A), guard);
+                    break;
+                case Select s:
+                    frame.Values[s.Result.Name] = Join(frame.Of(s.Cond), frame.Of(Get(s.Cond)[0].IsZero ? s.B : s.A));
+                    break;
+                default:
+                    var links = Join(i.Uses.Select(frame.Of));
+                    foreach (var result in i.Defines) frame.Values[result.Name] = links;
+                    break;
+            }
+        }
+    }
+}

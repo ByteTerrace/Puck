@@ -21,6 +21,7 @@ Each region ends in one terminator, `return` for functions, `yield` for
 | `float16 float32` | IEEE floating-point numbers subject to §4. `float16` is unavailable in the interpreter, x86-64 ABI (`PIR04`) and target 1 (`PIR11`). |
 | `ptr` | CPU address. Memory access follows §4 and [layout](layout.md#2-sizes-and-alignment). |
 | `Tx2 Tx3 Tx4` | 2-, 3- or 4-lane vectors of scalars other than `ptr` |
+| `u8x32` | 32 bytes of CPU code that run through one operation: `const`, `load`, `store`, `add.wrap`, `sub.wrap`, `add.sat`, `sub.sat`, `min`, `max`, `and`, `or`, `xor`, `lanes.eq` and `lanes.blend`. Only the compiler makes it |
 
 ## 3. Instructions and the text form
 
@@ -29,8 +30,10 @@ Begin with `module name` without braces, then push blocks, module items
 member as a byte offset followed by `name: type`, without separators.
 
 Write `fn @name`, parenthesized parameters, `->`, parenthesized results,
-then `effect`, optional `stage` (including `local(x, y, z)` for compute)
-and optional `push`. Name parameters. Results are positional.
+then `effect`, optional `stage` (including `local(x, y, z)` for compute),
+optional `push` and optional `takes` (§3.7). Name parameters. Results are positional.
+A number after a parameter's `ptr` says how many bytes lie behind it: `%own: ptr 777`. So does one after the `ptr` that a `load` gives: `load ptr 777, %c + 8`.
+In the function of a `split`, `load ptr 777 buffer 2, %c + 8` also says that what the function writes through it, and through pointers into other numbered buffers, does not overlap.
 Bindings follow types. Enclose the body in braces.
 
 Write values as `%name`, functions as `@name` and comments from `#` to newline.
@@ -57,6 +60,9 @@ fixed-point and floating-point literals recovering the exact bits.
 | `%x = bswap %a`, `popcount`, `lzcnt`, `tzcnt` | byte swap (`u16`, `u32`, `u64`, and CPU `u32x4` by lane) and bit counts (`u32`, `u64`) (`spec/arithmetic.md` §3) |
 | `%c = eq %a, %b` (`ne lt le gt ge`) | scalar comparison returning `bool` (excluding `ptr`; SPIR-V target 1 refuses ordering on `bool`, `PIR11`) |
 | `%x = select %c, %a, %b` | `%a` if scalar `bool` `%c`, else `%b` |
+| `%m = lanes.eq %a, %b` | CPU `u8x32`: every bit of a lane set where the two lanes are equal, else none |
+| `%x = lanes.blend %m, %a, %b` | CPU `u8x32`: the lane of `%a` where the top bit of the lane of `%m` is set, else that of `%b` |
+| `%c = disjoint %a, %n, %b, %m` | CPU: whether the `%n` bytes at `%a` and the `%m` bytes at `%b` share none. The sizes are `u64`. Only the compiler asks this, to choose between two bodies that leave the same results |
 | `%x = clamp %v, %lo, %hi` | `min(max(v, lo), hi)` per lane |
 | `%x = convert T, %a` | integer widening, `fixed32 → fixed64`, `fixed64 ↔ unit64` (saturate on overflow), `snorm16 → fixed64`, saturating integer → fixed-point, numeric or `snorm16` → floating-point (including between floating-point types) |
 | `%x = raw T, %a` | `fixed64` or `unit64` to `i64` or the reverse, clipping MIN only on entry to `fixed64`, by lane |
@@ -67,6 +73,7 @@ fixed-point and floating-point literals recovering the exact bits.
 | `%x = extract %v, k` / `%w = insert %v, k, %x` | read or replace lane `k` |
 | `%x = load T, %p + off` / `store %x, %p + off` / `%q = offset %p + off` | CPU memory at constant byte offset |
 | `%x = push block.member : T` | load member of the entry's push block |
+| `%x = computed T, %i` | read one element of type `T` starting at word `%i` (`u32`) of binding 1 |
 | `%x = shown %i` | word `%i` (`u32`) of the [snapshot](frame.md#3-what-a-shader-reads) in a stage entry |
 | `%r = call @f(%a) -> (T)` | function call ([GPU restrictions](frame.md#2-the-gpu-subset)) |
 | `%r = if %c -> (T) { … yield %a } else { … yield %b }` | The chosen branch yields the results. Only a resultless `if` can omit `else`. For [timing](budget.md#2-the-plans-budget-section) alone, `if guessed %c` marks a data-dependent choice and `if mostly %c` a rare second branch. |
@@ -107,8 +114,10 @@ Module items appear after push blocks and before functions in this order:
 | `%p = stack N` | memory effects | `N` zeroed bytes in the frame, 16-aligned, cleared on each execution |
 | `%p = stack N, %u` | memory effects | the same with only the first `%u` bytes cleared (`u64`, proved at most `N`), the rest never read |
 | `fault %p` | memory effects | terminates execution. `%p` points to the zero-terminated fault location, addressed by `ud1` on x86-64 |
-| `%n = convert u64, %p` / `%p = convert ptr, %n` | `node` | pointer-to-`u64` bit identity and back |
+| `%n = convert u64, %p` | memory effects | the address as a number. World code has it only from the compiler, to ask whether two buffers overlap (§3.9) |
+| `%p = convert ptr, %n` | `node` | the address back |
 | `%w = atomic.exchange u64, %p + off, %x`, `atomic.add`, `atomic.swap_if u64, %p + off, %e, %x` | `node` | atomic read-modify-write (§3.4) |
+| `%s = split @f, %c, %n, g` | `sim`, `present` | runs the steps `0..%n` of a loop in ranges on several cores (§3.9) |
 | `%r = callptr win64 [variadic] %f(%a) -> (u32)` | `node` | indirect call by convention (`puck`, `c`, `sysv`, `win64`) |
 
 ### 3.3 Proved facts
@@ -149,7 +158,8 @@ consistent (`xchg`, `lock xadd`, `lock cmpxchg` on ISA 1).
 In `node` code, plain `load` and `store` of 1, 2, 4 or 8 bytes at natural alignment are atomic and preserve x86-TSO
 ordering: loads are not reordered with loads, stores with stores, or stores before earlier loads, so aligned plain
 stores release and aligned plain loads acquire. Only a load may pass an earlier store to a different address,
-never across an atomic. The compiler keeps source order and may drop unused loads. One thread runs a world's tick.
+never across an atomic. The compiler keeps source order and may drop unused loads. One thread runs a world's tick,
+except the ranges of a `split` (§3.9), which share no memory that one of them writes.
 Lanes are the exception: four `u32` or `u64` loads of adjacent words whose values only build `u32x4` or `u64x4`
 vectors, or four stores of lanes of such vectors to adjacent words, with no access between them but other such lanes,
 may become one access of the four words, in no order among themselves ([Lanes](../bootstrap/Compiler/Lower/Lanes.cs)).
@@ -161,7 +171,14 @@ Code that needs such words in order uses them as something besides vector lanes.
 ISA 1 runs `bits.deposit` and `bits.extract` as `pdep` and `pext`, and the upper target compiles them so. Zen 1 and 2 run those in microcode,
 so for the baseline target the compiler turns one under a constant mask into plain operations, and one under any other mask into a loop over its
 set bits with no branch on the bits ([Deposits](../bootstrap/Compiler/Lower/Deposits.cs)). See
-[integer results](arithmetic.md#3-integers). Preserve the carry as a
+[integer results](arithmetic.md#3-integers).
+
+For ISA 2 the back end makes one more instruction, which no text of a module holds: `%x = bits.table t, %a, %b, %c` on `u32x4`, `u64x4` or `u8x32`
+is any bitwise function of three vectors, bit `4a + 2b + c` of the byte `t` at each place, and becomes one `vpternlog`.
+[Tables](../bootstrap/Compiler/Lower/Tables.cs) covers expressions of `and`, `or`, `xor`, `not` and `lanes.blend` over vectors with as few of them as it finds. The law
+[`x86/tables`](../bootstrap/Laws/TableLaws.cs) holds all 256 bytes, drawn programs, and the count against an exhaustive search.
+
+Preserve the carry as a
 `bool` across operations that overwrite flags.
 
 ### 3.6 Steps not every processor has
@@ -178,6 +195,66 @@ set bits with no branch on the bits ([Deposits](../bootstrap/Compiler/Lower/Depo
 
 Callers guard `sha256.*` with CPUID leaf 7, `ebx` bit 29. All operands and results are `u32x4` (`bootstrap/Formats/Sha256Words.cs`).
 
+### 3.7 What a call hands over
+
+A function can leave things open, which each call fills:
+
+```
+fn @each(%count: u32) -> () effect pure takes call @each'takes'do(u32) -> () { … call @each'takes'do(%i) … }
+
+%sum2 = call @each(%n) with call @total'block1 carried(%sum) shared(%step) -> (u32)
+```
+
+- `takes` lists what is open, `with` what fills it, in the same order. There are two kinds:
+  `call`, a function that the body calls by the name given there, and `type` (§3.8).
+- What fills it is a function of this module, or what the caller itself leaves open. Such a function takes the
+  open one's parameters, then the `carried` values, then the `shared` ones, and returns the open one's results, then the carried
+  values as it leaves them. All functions of one call take the same carried and shared values.
+- The call returns the callee's results and then the last carried values.
+
+After linking, [Versions](../bootstrap/Pir/Versions.cs) copies the callee for each such call: it calls
+the given function directly, and carries the values through each `if` and `loop` around such a call.
+What is left of the callee is an empty function in its place among the exports. So machine code, shaders and the
+interpreter see only plain calls. The verifier holds both forms to the types above (`PIR04`, `PIR09`).
+
+### 3.8 Types left open
+
+```
+fn @swap(%of: ptr, %n: u64) -> () effect sim takes type @swap'of'T {
+  %a = load open0, %of + 0
+  %b = load open0, %of + 0 past 1 of open0
+  …
+}
+call @swap(%v, %n) with type {u32, u8} carried() shared()
+```
+
+- `open0` is the type of the first `takes type`, `open1` of the second. Its values only move: `const` (zero), `load`,
+  `store`, `select`, `eq`, `ne`, calls, results and what regions carry (`PIR04`).
+- A *shape* says how a type lies in memory, without its names: a scalar or vector, `[S, n]` for n elements, `{S, S}`
+  for parts each at its own alignment, with `align n` where the whole needs more.
+- A distance that depends on an open type is `past n of S`, over n elements, or `past part n of S`, to a part. It adds to
+  the byte offset of `load`, `store` and `offset`, which take any number of them. `index %p, %i, of S` steps over elements.
+
+After linking and before functions are put in, [Closed](../bootstrap/Pir/Closed.cs) copies the callee for each shape:
+an open value becomes the values that hold one, and each distance a number. A copy is named after what its
+values are and where they lie, as `@swap'u32.u8`, so types of one shape share it.
+
+### 3.9 Steps on several cores
+
+`%s = split @f, %c, %n, g` runs the steps `0..%n` of a loop whose steps do not depend on each other. `@f` is
+`(ptr, u32, u32, u32) -> (u32)` and takes the context `%c`, the first step of a range, the step after its last, and a place below 16.
+It runs the steps of that range in order. It returns the first step that left the loop, or the end of the range if none did.
+The ranges cover all steps, hold at least one, and may run in any order and side by side. Two that run at one time have different places,
+so `@f` can keep a sum for each place. `g`, at least 1, is how many steps are worth handing to another core.
+
+`%s` is the least step that left, or `%n`. Every range before that step has run. A range after it may have run or not. When the instruction
+ends, no range is running. A fault in a range ends the world only if no step before that range left.
+
+Only a pass of the compiler ([Split](../bootstrap/Compiler/Lower/Split.cs)) makes `split`, for machine code, of a loop whose steps
+[Apart](../bootstrap/Compiler/Lower/Apart.cs) finds free of each other. Where only the addresses can say whether two buffers overlap, the code asks them, and runs the loop as written if they do. A step reads what was there before the loop,
+or what it wrote itself, so the ranges give the bits that the loop as written gives, whatever their size and the number of cores. The law
+`cores/ranges` interprets both.
+
 ## 4. Effects and the verifier
 
 Each inferred effect includes all callees’ effects, even across imports.
@@ -190,7 +267,7 @@ The interface records exported functions’ effects.
 | `floats` | floating-point operations | all | `lookup` only |
 | `present` | memory and floating-point operations | all | as `sim` |
 | `node` | all CPU operations | all | all |
-| `gpu` | floating-point and GPU operations | `bool i32 u32 float32 float16` and their vectors | only push blocks and `shown` in stage entries |
+| `gpu` | floating-point and GPU operations | `bool i32 u32 float32 float16 i64 u64 fixed64 unit64` and their vectors, scalar `i128 u128` intermediates | push blocks, `shown` and `computed` in stage entries and the blocks written in them |
 
 Foreign externals require `node`. All code reachable from `gpu` must satisfy the GPU restrictions after inlining.
 
@@ -206,7 +283,7 @@ functions share another.
 |---|---|---|
 | `vertex` | `i32 @vertex_index`, `i32 @instance_index`, `T @location(n)` | one `float32x4 @position`, `T @location(n)` |
 | `fragment` | `float32x4 @frag_coord`, `T @location(n)` | `T @location(n)`, at most one `float32 @frag_depth`, which must be at most `@frag_coord`'s z |
-| `compute local(x, y, z)` | `u32x3 @global_id`, `@local_id`, `@group_id` | none |
+| `compute local(x, y, z)` | `u32x3 @global_id`, `@local_id`, `@group_id` | none, or `T @element(n)` for `local(64, 1, 1)` with `@global_id` and push member `work: u32` |
 
 Every parameter and result has a binding. Builtins and nonnegative location numbers are unique per direction (`PIR10`).
 Inputs and outputs may reuse a location. Compute workgroup dimensions must each be at least one.
@@ -215,20 +292,21 @@ Push blocks use [std430](layout.md#2-sizes-and-alignment). `puckc` emits the [fr
 ## 6. Lowering to SPIR-V
 
 [Target 1](frame.md#2-the-gpu-subset) requires numeric entry interfaces
-and push blocks. It rejects `float16`, saturating integer arithmetic and
-`bool` ordering (`PIR11`). Signed divisors must stay on one side of zero.
+and push blocks with 32-bit lanes. It rejects `float16` and `bool` ordering (`PIR11`). Signed divisors must stay on one side of zero.
 
 | PIR | SPIR-V |
 |---|---|
 | `if` | `OpSelectionMerge` and `OpBranchConditional` select a branch. `OpPhi` joins results at the merge. |
 | `loop` | The header carries index and values through `OpPhi` with `OpLoopMerge`. Continue tests `i + 1 < N && c` before returning to the header. |
 | `add sub mul div min max` / `rem` | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `*Min`/`*Max`; `OpUMod` (`PIR11` on a `rem` that may lie below zero) |
-| `rotl`, `rotr`, `bswap` | Mask counts by 31 and OR two shifts. For byte swap, mask and combine left rotations by 8 and 24. |
+| `fixed64` and `unit64` product | `OpSMulExtended` yields low and high signed 64-bit words. For a shift of s = 16 or 62, add 2^(s−1) − 1 and bit s to the low word, carry into the high word, then shift and saturate. This rounds both signs to nearest even. |
+| `rotl`, `rotr`, `bswap` | Mask counts by the width minus one and OR two shifts. For byte swap, mask and combine left rotations by 8 and 24. |
 | `popcount`, `lzcnt`, `tzcnt` | Use `OpBitCount`, `31 − FindUMsb`, `UMin(FindILsb, 32)` respectively. Both finds return −1 for zero. |
 | `eq lt …` / `select` / `clamp` | `OpFOrd*`, `OpSLessThan`, `OpULessThan`, …; `OpSelect`; `GLSL.std.450` max then min (avoiding `Clamp` poison when `lo > hi`) |
 | `convert`, `vec`, `extract`, `insert` / `call` | `OpConvert*`, `OpComposite*`; calls inlined (`OpFunctionCall` never emitted) |
 | `wrap`, `narrow` between `i32` and `u32` | Bitcast for `wrap`. Before bitcasting for `narrow`, clamp signed inputs below zero or unsigned inputs above `i32.MAX`. |
 | entry bindings / `push block.member` | `Input`/`Output` variables on `OpEntryPoint`; `OpAccessChain` into `Block`-decorated `PushConstant` |
+| `@element(n)` | Guard `global_id.x < n`, then store the result at `work + global_id.x × words(T)` in the `StorageBuffer` at set 0, binding 1. `computed` reads the same layout. |
 | `shown` | `OpAccessChain` into a `NonWritable` runtime array of `u32` in a `StorageBuffer` at set 0, binding 0 |
 
 **Floating-point precision.** On the GPU, `float32` operations `+ - ×` and conversions from integers are correctly

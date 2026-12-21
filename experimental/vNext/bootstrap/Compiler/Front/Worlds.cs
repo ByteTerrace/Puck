@@ -230,6 +230,10 @@ public sealed partial class WorldChecker {
             if (report) Error("N010", member.Span, new($"`{module}` has no state field or exported function `{name}`") { Name = name, Help = near is null ? null : $"Did you mean `{near}`?" }, near is null ? Stand(export.Span, "") : Replace(member.Span, near));
             return null;
         }
+        if (state.Members[at].Type.HoldsName) {
+            if (report) Error("T048", value.Span, new($"A world cannot export `{state.Members[at].Type}`") { Note = "The name of a member of a population means nothing in another world.", Help = "Export what the other world needs to know of the member." }, Stand(value.Span, ""));
+            return null;
+        }
         if (state.Members[at].Type is var type && !type.IsKept && type is not Ty.Array) {
             if (report) Error("T009", value.Span, new($"A world cannot export `{type}`") { Note = $"The other world reads it as an optional value, and `{type}` cannot be one.", Help = "Export a number, vector, `bool`, enum, a struct of them, or an array. Make an array inside a struct its own state field." }, Stand(export.Span, ""));
             return null;
@@ -299,7 +303,7 @@ public sealed partial class WorldChecker {
         }
         var bound = new Dictionary<string, string>(StringComparer.Ordinal);
         var numbers = new Dictionary<string, Seq<UInt128>?>(StringComparer.Ordinal);
-        string[] takes = [.. face.Inputs.Select(x => x.Name), .. face.Numbers.Select(x => x.Name)];
+        string[] takes = [.. face.Inputs.Select(x => x.Name), .. face.Numbers.Select(x => x.Name).Where(x => x != ScriptSymbol.Rate)];
         var sources = world.Seats.Select(s => s.Name).Concat(world.Ports.Select(p => p.Name)).Concat(world.Asks.Select(a => a.Name)).ToList();
         var list = i.Child(SyntaxKind.Arguments);
         foreach (var a in list?.All(SyntaxKind.Argument) ?? []) {
@@ -380,7 +384,7 @@ public sealed partial class WorldChecker {
         foreach (var w in was.Where(w => declared.TryGetValue(w, out _))) {
             Error("F001", i.Child(SyntaxKind.Lineage)!.Value.Span, new($"Previous name `{w}` already declares {declared[w]} in this {What}") { Help = $"Remove `from {w}` or rename the conflicting declaration." }, Stand(i.Child(SyntaxKind.Lineage)!.Value.Span, ""));
         }
-        world.Instances.Add(new InstanceSymbol(i.TextOf(key), module, was, face.Inputs.Select(x => bound[x.Name]).ToArray(), face.Numbers.Select(x => numbers.GetValueOrDefault(x.Name)).ToArray(), key.Span));
+        world.Instances.Add(new InstanceSymbol(i.TextOf(key), module, was, face.Inputs.Select(x => bound[x.Name]).ToArray(), face.Numbers.Select(x => x.Name == ScriptSymbol.Rate ? new UInt128[] { world.Rate } : numbers.GetValueOrDefault(x.Name)).ToArray(), key.Span));
     }
 
     /// <summary>Checks that an owner input names an earlier instance of the required module because instances tick in declaration order.</summary>

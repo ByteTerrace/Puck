@@ -10,8 +10,26 @@ public sealed class LawFailure(string message) : Exception(message) {
 
 public static class Runner {
     static readonly Law[] Quick = [
+        // First, while the threads are free: it runs four programs at once and takes the longest of all beside others.
+        new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),  // whole random programs: 41 s alone on a busy machine
+        new("why/scalar", WhyLaws.Scalar),
+        new("why/crossing", WhyLaws.Crossing),
+        new("why/decision", WhyLaws.Decision),
+        new("why/save", WhyLaws.Save),
+        new("why/against", WhyLaws.Against),
+        new("why/scoop", WhyLaws.Scoop),
+        new("why/loops", WhyLaws.Loops),
+        new("why/nested", WhyLaws.Nested),
+        new("why/lanes", WhyLaws.Lanes),
+        new("why/population", WhyLaws.Population),
+        new("why/facts", WhyLaws.Facts),
+        new("why/resume", WhyLaws.Resume),
+        new("why/compute", WhyLaws.Compute),
+        new("why/scripts", WhyLaws.Scripts),
+        new("why/closed", WhyLaws.Closed),
+        new("why/operands", WhyLaws.Operands),
+        new("why/rebound", WhyLaws.Rebound),
         new("front/one-lane", OneLaneLaws.Check),
-        new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),  // whole random programs: 23 s alone
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),
         new("front/formulas-wide", FormulaLaws.Wide, seed => FormulaLaws.Check(seed, 10, 192), Within: 180),
         new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
@@ -20,8 +38,15 @@ public static class Runner {
         new("front/lets-chains", LetsLaws.Chained),
         new("front/ranges", RangeLaws.Promises, seed => RangeLaws.Check(seed, 40), Within: 180),
         new("front/populations", PopulationLaws.Hold, PopulationLaws.Hold, Within: 60),
+        new("front/cases", CaseLaws.Hold, Within: 60),
         new("front/ranges-hold", WitnessLaws.Hold, seed => WitnessLaws.Hold(seed, 20, 20, 10_000), Within: 180),
         new("front/ranges-plants", WitnessLaws.Planted, Within: 180),
+        new("front/scripts", ScriptLaws.Hold, seed => ScriptLaws.Hold(seed, 400), Within: 180),
+        new("front/scripts-edited", ScriptLaws.Edits),
+        new("front/scripts-plants", ScriptLaws.Planted, Within: 180),
+        new("front/restart", RestartLaws.Hold, RestartLaws.Hold, Within: 60),
+        new("front/any-type", OpenLaws.Check, OpenLaws.Check, Within: 180),
+        new("front/any-type-plants", OpenLaws.Planted, Within: 180),
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),
         new("prices/keep", PriceLaws.Keep),
         new("times/keep", TimesLaws.Keep),
@@ -30,6 +55,8 @@ public static class Runner {
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),
         new("abi/calls", AbiLaws.Calls),
         new("abi/results", AbiResults.Results, seed => AbiResults.Run(seed, 30, 10)),
+        new("cores/ranges", CoresLaws.Ranges, seed => CoresLaws.Run(seed, 60)),
+        new("cores/machine", CoresLaws.Machine, Within: 180),  // compiles the stub three times and runs up to eight threads: 29 s beside others
         new("x86/unbounded", UnboundedLaws.Kept),
         new("x86/faults", X64Faults.Faults),
         new("x86/pure", PureLaws.Emission, Within: 180),  // emits and estimates every std function twice across all dispatch slots: 15 s alone, exceeds 60 s in parallel
@@ -40,10 +67,12 @@ public static class Runner {
         new("x86/reloads", ModelLaws.Reloads),
         new("x86/deposits", DepositLaws.Deposits, DepositLaws.Sample),
         new("x86/ends", EndLaws.Code, EndLaws.Sample, Within: 180),  // compiles std, the node and every world: 24 s alone
+        new("x86/tables", TableLaws.Tables, TableLaws.Sample),
         new("stub/ends", EndLaws.Choice),
         new("node/ends", NodeLaws.Ends),
         new("x86/carries", CarryLaws.Chains),
-        new("front/apart", ApartLaws.Check, ApartLaws.Check),
+        new("front/apart", ApartLaws.Check, ApartLaws.Check),  // 6 s alone
+        new("x86/abreast", AbreastLaws.Check, AbreastLaws.Check, Within: 180),  // compiles every loop of its programs with and without lanes, on both cores: 20 s alone
         new("x86/divisible", DivisibleLaws.Check, DivisibleLaws.Check),
         new("x86/cores", CoreLaws.Rows, Within: 180),  // estimates every row on both cores at every dispatch slot: 10 s alone, exceeds 60 s in parallel
         new("build/callee-edits", EditLaws.Callees, Within: 180),
@@ -65,6 +94,7 @@ public static class Runner {
         new("node/save-life", NodeLaws.SaveLife, seed => NodeLaws.SaveLife(seed, 1), Within: 180),
         new("random/replay", NodeLaws.Draws),
         new("serve/saves", ServeLaws.Saves),
+        new("serve/standby", ServeLaws.Standing),
     ];
 
     static IEnumerable<Law> All() {
@@ -72,6 +102,7 @@ public static class Runner {
             .. Quick,
             new("front/refused", FrontLaws.Refused),
             new("front/explained", ExplainLaws.Explained),
+            new("compiler/same", CompilerLaws.Same, CompilerLaws.Same, Within: 180),  // every source file and 1,500 drawn texts through both front ends: 25 s alone
             new("front/examples", ExampleLaws.Hold, Within: 180),  // spawns one process per example: 67 s alone on the Steam Deck
             // Excluded from the fast set: timing changes fail this test until the baseline is updated after the fast set passes.
             new("prices/board", PriceLaws.Board, Within: 600),  // estimates the timing baseline twice in parallel across all dispatch slots: exceeds 180 s alone

@@ -101,6 +101,8 @@ struct World {
   resumed: u64     // Tick at which this run started (0 for genesis, or checkpoint tick).
   from: [u8; 32]   // Parent checkpoint digest, or all zeros at genesis.
   older: u32       // 1 after the newer checkpoint failed to restore and startup fell back to the older one.
+  spent: u64       // Nanoseconds that the ticks of a counted run took in the world's own code, and the most of one.
+  slowest: u64
   unwhole: u32     // 1 when a required local save file was missing or failed digest verification.
   refused: u32     // 1 when startup failed for a reason other than a missing or corrupt save.
   lost: u32        // 1 when no valid save exists for this world, independent of the current release.
@@ -194,6 +196,10 @@ const start_patience: u64 = 15000000000
 const start_pause: u64 = 250000000
 // How often a node that follows edits looks for one, 5 ms: an edit waits for half of that on average.
 const follow_every: u64 = 5000000
+// Stack bytes that a world's code may need. `run` is on the launcher's first thread, which has 1 MiB on Windows, and the
+// frames of the launcher and the node below a tick take well under a quarter of that. A tick's helpers get as much.
+const world_stack: u64 = 786432
+const helper_stack: u64 = 1048576
 // Interval between periodic saves (ns): the most play that a crash can cost.
 const save_every: u64 = 60000000000
 const saved_first: u64 = 64          // Arena offset in the saves pool, after the 53-byte save header (aligned to 64 B).
@@ -512,6 +518,7 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
       or not Views.equal(a = first[0].plan.family, b = Identities.family(of = &w.identity)) {
     return .family
   }
+  if first[0].plan.deepest > world_stack { return .deep }
   code = gathered(host = host, k = &first[0])
   if code != .none { return code }
   let more = first[0].beside
@@ -1297,7 +1304,7 @@ fn shadows(g: &Generation) -> bool {
 
 // Copies previous-tick state, applies input, runs tick schedule, hashes, and publishes presentation slot.
 // flags bit 0 marks whether the slot's before-tick half is valid.
-fn compute(w: &World, g: &Generation, t: u64, input: [u8], flags: u32) {
+fn compute(host: Host, w: &World, g: &Generation, t: u64, input: [u8], flags: u32) {
   let k = claim(&[Kit], kit(g = &g), 1)
   let p = &k[0].plan
   let state = arena(g = &g)
@@ -1311,7 +1318,13 @@ fn compute(w: &World, g: &Generation, t: u64, input: [u8], flags: u32) {
   Inputs.apply(input = input, p = &p, arena = state)
   Plans.start(p = &p, t = t)
   Inputs.decide(input = input, p = &p, arena = state, room = k[0].question)
+  let began = if counted() == 0 then 0 else host.now_ns()
   Plans.advance(p = &p, t = t)
+  if began != 0 {
+    let took = sat(host.now_ns() - began)
+    w.spent = sat(w.spent + took)
+    w.slowest = max(w.slowest, took)
+  }
   Plans.number(p = &p, t = t, state = state)
   hash_state(w = &w, g = &g, t = t, out = w.hash)
   chain_next(w = &w, g = &g, t = t, input = input)
@@ -1360,14 +1373,14 @@ fn advance(host: Host, node: &State, w: &World) {
     return
   }
   if w.candidate.state != .moved {
-    compute(w = &w, g = &g, t = t, input = input, flags = 1)
+    compute(host = host, w = &w, g = &g, t = t, input = input, flags = 1)
     published(host = host, node = &node, w = &w, t = t)
     // Wake the worker so a deadline held behind a busy frame still reports and lets the next offer proceed.
     if w.scheduled != 0 and t == w.offer.at { ring_worker(host = host, node = &node) }
     return
   }
   let a = &w.generations[w.candidate.left]
-  compute(w = &w, g = &g, t = t, input = input, flags = if a.schema == g.schema then 1 else 0)
+  compute(host = host, w = &w, g = &g, t = t, input = input, flags = if a.schema == g.schema then 1 else 0)
   published(host = host, node = &node, w = &w, t = t)
   if a.rate != g.rate { paced(w = &w, g = &g, at = due(w = &w, g = &g), t = t) }
   // Publish the new scene to the frame thread; the plan that was left is freed once frames release it.
@@ -1507,6 +1520,7 @@ fn carried(w: &World) -> bool {
   if length(k[0].program) == 0 {
     Views.copy(to = arena(g = &b), from = arena(g = &a))
   } else {
+    number_pools(g = &b, tick = wrap(w.tick + 1))      // A population that is carried over keeps the one that it has.
     let env = stack(Migrations.Env)
     env.tick = wrap(w.tick + 1)
     env.world = address(w.id)
@@ -1640,6 +1654,7 @@ fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
       if ticks != 0 and wrap(w.tick - w.resumed) >= ticks { ended = true }
     }
     if ended {
+      for i in 0..worlds_most { tell_time(host = host, w = &node.worlds[i]) }
       stop(host = host, node = &node)
       return 0
     }
@@ -1653,6 +1668,20 @@ fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
     }
   }
   return next_instant(node = &node)
+}
+
+// Logs what the ticks of a counted run took. Nothing else says it: a run with a clock waits for each tick's time.
+fn tell_time(host: Host, w: &World) {
+  let ticks = sat(w.tick - w.resumed)
+  if w.state != .active or ticks == 0 { return }
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 256])
+  Texts.put_number(w = &line, value = ticks)
+  Texts.put(w = &line, text = " ticks took ")
+  Texts.put_number(w = &line, value = w.spent / ticks)
+  Texts.put(w = &line, text = " ns each, and the slowest ")
+  Texts.put_number(w = &line, value = w.slowest)
+  log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
 // Returns true if the next tick must wait for a pending switch (follow startup, boot initial tick, or any replay tick,
@@ -1970,7 +1999,10 @@ fn started(
       why = Inputs.recorded(tape = opened.rest, world = w.id, p = &k[0].plan, after = after, until = until)
     }
   }
-  if why == .none and not resumes and not valid_state(g = &g) { why = .restored }
+  if why == .none and not resumes {
+    number_pools(g = &g, tick = 0)
+    if not valid_state(g = &g) { why = .restored }
+  }
   if why == .none and resumes { why = restored(host = host, w = &w, g = &g, held = &held) }
   if why != .none {
     if g.state != .free { release(host = host, node = &node, g = &g) }
@@ -2066,6 +2098,19 @@ fn restored(host: Host, w: &World, g: &Generation, held: &Identities.Checkpoint)
   let hash = stack([u8; 16])
   hash_state(w = &w, g = &g, t = held.tick, out = hash)
   return if hash == held.state then .none else .snapshot
+}
+
+// Gives the populations of an arena of defaults the numbers that their members' names carry.
+fn number_pools(g: &Generation, tick: u64) {
+  let state = arena(g = &g)
+  let p = &claim(&[Kit], kit(g = &g), 1)[0].plan
+  let blocks = p.blocks
+  for i in 0..length(blocks) bound 1048576 {
+    let layout = claim(&[Layouts.Layout], blocks[i].view, 1)
+    let own = part_of(all = state, block = &blocks[i])
+    let instance = Plans.text(p = &p, at = blocks[i].root)
+    Layouts.number(types = layout[0].types, text = layout[0].text, block = own, instance = instance, tick = tick)
+  }
 }
 
 // Verifies all block layouts and zeroed padding bytes before executing the first tick on a new arena.
@@ -2356,6 +2401,8 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
     )
     SavePool(address(save_pool)).at = null
   }
+  // As many as the launcher sees fit. Without any, a tick runs its loops alone.
+  let _ = host.team(helpers = 15, stack = helper_stack)
   host.seal()
   let record = &Boots.Boot(boot)
   for i in 0..min(record.worlds, worlds_most) {

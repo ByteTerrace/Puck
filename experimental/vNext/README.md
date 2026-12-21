@@ -33,11 +33,15 @@ to select laws or groups, and `--require gpu/` to require a device.
 | What an `every` or `example` would miss | `puckc plant <path>`, which is no law |
 | Checker diagnostics and fixes | `front/refused` and `front/explained` |
 | A rule that gives or narrows a range | `front/ranges-hold` and `front/ranges-plants` |
+| A whole state started over (`own = State()`) | `front/restart` |
+| Functions and structs that leave a type open (`where T in any`) | `front/any-type` and `front/any-type-plants` |
 | Copying saves and recovering a damaged record | `stub/copies-record` and `stub/record-every-byte` |
 | Build keys and what each function [relies on](spec/plan.md#what-a-function-relies-on) | `build/relied` and `build/callee-edits` |
 | What a session keeps of each [function](spec/plan.md#pieces-of-a-function) between builds | `build/one-function` and `front/one-declaration` |
 | What a running `serve` or `run` does with a save | `serve/saves` |
+| What a command says when the process that an earlier one left answers it | `serve/standby` |
 | How long each compiler stage takes | `puckc times`, which compares with [spec/times.txt](spec/times.txt) and flags a stage slower beyond noise; `--keep` replaces it (`times/keep`) |
+| Loops on several cores: which are free, their ranges, and the team that runs them | `front/apart`, `cores/ranges` and `cores/machine` |
 | GPU executor and shader results | `gpu/edits` and `gpu/values` |
 | A new member of `Arith`, `UnaryOp`, `Cmp`, `ConvertOp`, `Mode`, `Kind`, the machine `Code` or `PackedOp` | the build, then `x86/members` |
 | Window, stick, refresh, quit and resume | `played/run` (opens a window) |

@@ -9,8 +9,8 @@ namespace Puck.Compiler;
 public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> Parameters, Ty Result, Effect Effect) {
     /// <summary>Parameter names in declaration order for named calls, or null for positional functions.</summary>
     public Seq<string>? Names { get; init; }
-    /// <summary>Symbolic upper bound on the return value relative to a parameter, if declared.</summary>
-    public ResultEnd? End { get; init; }
+    /// <summary>What the function says of its parameters and its result beside each other.</summary>
+    public Seq<Fact> Facts { get; init; } = Seq<Fact>.Empty;
     /// <summary>Reason this function cannot be called from shaders, or null.</summary>
     public string? OutsideGpu { get; init; }
     /// <summary>Index of the <c>asker</c> parameter, which lets other worlds ask for this function, or null.</summary>
@@ -46,6 +46,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     internal ModuleInterface ForImplementation(bool usesRaw, Seq<(string Name, Ty Type)> own, Seq<InterfaceConstant> numbers) => raw == usesRaw && own.Count == 0 && numbers.Count == 0 ? this
         : new ModuleInterface(module, own, exports, types, constants, usesRaw) { contract = this, Generics = Generics, Numbers = numbers };
     /// <summary>Header flag bits describing rawness, interface implementation, contract rawness, numeric parameters, lane parameters, and <c>asker</c> parameters.</summary>
+    /// <summary>Set in the code of a struct that says facts of its members, which follow it.</summary>
+    const int WithFacts = 128;
     const int IsRaw = 1, Implements = 2, OfRaw = 4, HasNumbers = 8, HasLanes = 16, HasAskers = 32;
     bool Asked => exports.Any(e => e.Asker is not null);
     bool Laned => Generics.Any(g => g.Span.Length > 0);
@@ -126,10 +128,18 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 case Ty.Plain { Limits: { } b } p: b.Write(table.U8(11).U8((int)p.Type.Kind).U8(p.Type.Lanes), p.Type.Kind); break;
                 case Ty.Plain p: table.U8(1).U8((int)p.Type.Kind).U8(p.Type.Lanes); break;
                 case Ty.Special s: table.U8(2).Str(s.Name); break;
+                case Ty.Open o: table.U8(18).Str(o.Name); break;
+                case Ty.Record { Of: { } given } r: {
+                    var (bare, of) = (Of(r with { Of = null }), Of(given));
+                    table.U8(19).U32(bare).U32(of);
+                    break;
+                }
+                case Ty.Population p: With(15, p.Element).Str(p.Home).Str(p.Field).U32(p.Count); break;
+                case Ty.Record { Names: var (field, count) } r: table.U8(16).Str(r.Home ?? "").Str(field).U32(count); break;
                 case Ty.Record r: {
                     var members = r.Members.Select(m => Of(m.Type)).ToList();
                     var begins = r.Members.Any(m => m.Start is not null);
-                    table.U8(r.Asks ? 14 : begins ? 10 : 3).Str(r.Home ?? "").Str(r.Name).U32(members.Count);
+                    table.U8((r.Asks ? 14 : begins ? 10 : 3) | (r.Facts.Count > 0 ? WithFacts : 0)).Str(r.Home ?? "").Str(r.Name).U32(members.Count);
                     foreach (var (m, type) in r.Members.Zip(members)) {
                         WriteNames(table.Str(m.Name).U32(type), m.Was);
                         if (begins) {
@@ -140,6 +150,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                         }
                     }
                     WriteNames(table, r.Retired);
+                    if (r.Facts.Count > 0) WriteFacts(table, r.Facts);
                     break;
                 }
                 case Ty.Enum e:
@@ -165,6 +176,13 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 case Ty.View v: With(8, v.Element).U8(v.Writes ? 1 : 0).U32(v.Count ?? 0); break;
                 case Ty.Maybe m: With(9, m.Of); break;
                 case Ty.Owner o: table.U8(12).Str(o.Module); break;
+                case Ty.Behaviour b: {
+                    var (takes, gives) = (b.Takes.Select(x => (x.Name, Of: Of(x.Type))).ToList(), Of(b.Gives));
+                    table.U8(17).U32(takes.Count);
+                    foreach (var (name, of) in takes) table.Str(name).U32(of);
+                    table.U32(gives);
+                    break;
+                }
                 case Ty.Exact n: table.U8(13).Str(n.Over.ToString(CultureInfo.InvariantCulture)).Str(n.Under.ToString(CultureInfo.InvariantCulture)).U8((n.Whole ? 1 : 0) | (n.Long ? 2 : 0)).Str(n.Text).Str(n.Cure); break;
             }
             index.Add(t, index.Count);
@@ -181,10 +199,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             }
             rest.U32(Of(e.Result)).U8((int)e.Effect).U8(e.Names is null ? 1 : 0);
             WriteNames(rest, e.Names ?? Seq<string>.Empty);
-            rest.Str(e.OutsideGpu ?? "").U8(e.End is null ? 0 : 1);
-            if (e.End is { } end) {
-                rest.U8(end.Parameter).U8(end.Length ? 1 : 0).U8(end.More);
-            }
+            rest.Str(e.OutsideGpu ?? "");
+            WriteFacts(rest, e.Facts);
             if (Asked) rest.U8(e.Asker is { } at ? at + 1 : 0);
         }
         rest.U32(exports.Count);
@@ -216,6 +232,26 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             }
         }
         return new ByteWriter().Bytes(Magic).Str(module).U8((byte)((raw ? IsRaw : 0) | (contract is null ? 0 : contract.Raw ? Implements | OfRaw : Implements) | (Numbers.Count > 0 ? HasNumbers : 0) | (Laned ? HasLanes : 0) | (Asked ? HasAskers : 0))).U32(index.Count).Bytes(table.ToArray()).Bytes(rest.ToArray()).ToArray();
+    }
+
+    /// <summary>Facts: how each is written, what is added, and its names with their leaves and factors.</summary>
+    static void WriteFacts(ByteWriter w, Seq<Fact> facts) {
+        w.U8(facts.Count);
+        foreach (var fact in facts) {
+            w.Str(fact.Said).Str(fact.Plus.ToString(CultureInfo.InvariantCulture)).U8(fact.Names.Count);
+            foreach (var n in fact.Names) w.U8(n.Of + 1).U32((uint)n.Leaf).Str(n.Times.ToString(CultureInfo.InvariantCulture)).U8(n.Lane + 1);
+        }
+    }
+
+    static Seq<Fact> ReadFacts(ref ByteReader r) {
+        var facts = new Fact[r.U8("fact count")];
+        for (var k = 0; k < facts.Length; k++) {
+            var (said, plus) = (r.Str("fact", "PLN99"), BigInteger.Parse(r.Str("fact", "PLN99"), CultureInfo.InvariantCulture));
+            var of = new FactName[r.U8("fact name count")];
+            for (var i = 0; i < of.Length; i++) of[i] = new(r.U8("fact name") - 1, (int)r.U32("fact leaf"), long.Parse(r.Str("fact factor", "PLN99"), CultureInfo.InvariantCulture), r.U8("fact lane") - 1);
+            facts[k] = new(of, plus, said);
+        }
+        return facts;
     }
 
     static void WriteNames(ByteWriter w, Seq<string> names) {
@@ -255,7 +291,7 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             var export = new InterfaceExport(name, signature, parameters.ToArray(), At(ref r, table), (Effect)r.U8("effect"));
             var positional = r.U8("positional flag") == 1;
             export = export with { Names = ReadNames(ref r) is var names && positional ? null : names, OutsideGpu = r.Str("non-GPU reason", "PLN99") is { Length: > 0 } outside ? outside : null };
-            export = r.U8("result bound flag") == 1 ? export with { End = new(r.U8("parameter"), r.U8("length bound flag") == 1, r.U8("bound margin")) } : export;
+            export = export with { Facts = ReadFacts(ref r) };
             return (flags & HasAskers) != 0 && r.U8("asker") is > 0 and var asker ? export with { Asker = asker - 1 } : export;
         }
         var exports = new List<InterfaceExport>();
@@ -318,18 +354,21 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
                 return new Ty.Plain(lanes == 1 ? PType.Of(kind) : PType.Vec(kind, lanes), tag == 11 ? Bounds.Read(ref r, kind) : null);
             }
             case 2: return new Ty.Special(r.Str("special type", "PLN99"));
-            case var form and (3 or 10 or 14): {
+            case 18: return new Ty.Open(r.Str("type parameter name", "PLN99"));
+            case 19: return At(ref r, table) is Ty.Record bare ? bare with { Of = At(ref r, table) } : throw new Refusal("PLN99", $"Type given before byte {r.Position} does not go into a struct; recompile the module");
+            case var said and (3 or 10 or 14 or 3 | WithFacts or 10 | WithFacts or 14 | WithFacts): {
+                var form = said & ~WithFacts;
                 var (home, name) = (Home(r.Str("struct module", "PLN99")), r.Str("struct name", "PLN99"));
                 var members = new List<Ty.Member>();
                 for (var n = r.U32("member count"); n > 0; n--) {
                     var member = new Ty.Member(r.Str("member name", "PLN99"), At(ref r, table), ReadNames(ref r));
-                    if (form == 10 && r.U8("member default flag") is > 0 and var said) {
+                    if (form == 10 && r.U8("member default flag") is > 0 and var given) {
                         var of = member.Type as Ty.Array;
-                        member = member with { Start = ReadLeaves(ref r, of?.Flat.Element ?? member.Type, said == 2 ? of?.Flat.Count ?? 1 : 1) };
+                        member = member with { Start = ReadLeaves(ref r, of?.Flat.Element ?? member.Type, given == 2 ? of?.Flat.Count ?? 1 : 1) };
                     }
                     members.Add(member);
                 }
-                return new Ty.Record(name, members.ToArray(), ReadNames(ref r), home) { Asks = form == 14 };
+                return new Ty.Record(name, members.ToArray(), ReadNames(ref r), home) { Asks = form == 14, Facts = said == form ? Seq<Fact>.Empty : ReadFacts(ref r) };
             }
             case 4: {
                 var (home, name) = (Home(r.Str("enum module", "PLN99")), r.Str("enum name", "PLN99"));
@@ -342,11 +381,23 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             case 8: return new Ty.View(At(ref r, table), r.U8("view write flag") != 0, r.U32("view length") is var many and > 0 ? many : null);
             case 9: return new Ty.Maybe(At(ref r, table));
             case 12: return new Ty.Owner(r.Str("owner module", "PLN99"));
+            case 17: {
+                var takes = new List<(string, Ty)>();
+                for (var n = r.U32("parameter count"); n > 0; n--) {
+                    takes.Add((r.Str("parameter name", "PLN99"), At(ref r, table)));
+                }
+                return new Ty.Behaviour(takes.ToArray(), At(ref r, table));
+            }
             case 13: {
                 var (over, under, form) = (r.Str("numerator", "PLN99"), r.Str("denominator", "PLN99"), r.U8("number form"));
                 Require.That(BigInteger.TryParse(over, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) & BigInteger.TryParse(under, NumberStyles.None, CultureInfo.InvariantCulture, out var d) && d.Sign > 0 && form < 4,
                     "PLN99", "Invalid constant value; recompile the module");
                 return new Ty.Exact(n, d, (form & 1) != 0, (form & 2) != 0, r.Str("constant text", "PLN99"), r.Str("constant text", "PLN99"));
+            }
+            case 15: return At(ref r, table) is var element && r.Str("population module", "PLN99") is var from ? new Ty.Population(r.Str("population field", "PLN99"), element, (int)r.U32("population size")) { Home = from } : Ty.Unknown;
+            case 16: {
+                var home = Home(r.Str("population module", "PLN99"));
+                return Ty.Population.Id(r.Str("population field", "PLN99"), (int)r.U32("population size")) with { Home = home };
             }
             case 7: return At(ref r, table) is Ty.Record target ? new Ty.Ref(target) : throw new Refusal("PLN99", $"Reference type before byte {r.Position} does not target a struct; recompile the module");
             case var form: throw new Refusal("PLN99", $"Unknown type form {form} at byte {r.Position - 1}; recompile the module");

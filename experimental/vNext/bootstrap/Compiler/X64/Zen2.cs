@@ -116,7 +116,7 @@ public static class Zen2 {
         // DIVSD on Zen 2: https://uops.info/html-instr/DIVSD_XMM_XMM.html
         (1, 0x5E) => i.Prefix == 0xF2 ? new(13, Roots, Packs, 5) : new(10, Roots, Packs, 4),
         (1, 0x57 or 0xDB or 0xEB or 0xEF) => new(1, Float, Packs),
-        (1, 0xD4 or 0xFA or 0xFE or 0x76) => new(1, F013, Packs),
+        (1, 0xD4 or 0xFA or 0xFE or 0x76 or 0x74 or 0xFC or 0xF8 or 0xDC or 0xD8 or 0xDA or 0xDE) => new(1, F013, Packs),
         (1, 0xF4) => new(3, F0, Packs),
         (1, 0x62 or 0x6C or 0xC6) => new(1, F12, Packs),
         (1, 0x70) => new(1, F12, Into | Uses.Vectors),
@@ -137,7 +137,7 @@ public static class Zen2 {
         (2, 0x00) => new(1, F12, Packs),
         (2, 0x40) => new(4, F0, Packs, 2),
         (2, 0x38 or 0x3A or 0x3B or 0x3C or 0x3E or 0x3F or 0x39 or 0x3D) => new(1, F013, Packs),
-        (2, 0x59) => new(1, F2, Into | Uses.Vectors),
+        (2, 0x59 or 0x78) => new(1, F2, Into | Uses.Vectors),
         (2, 0xCB) => new(4, F01, Packs | Uses.FirstIn, 4),  // sha256rnds2 also reads xmm0: First is 0 without VEX.
         (2, 0xCC) => new(2, F01, Packs, 1, 2),
         (2, 0xCD) => new(3, F01, Packs, 4, 4),
@@ -148,6 +148,7 @@ public static class Zen2 {
         (3, 0x22) => new(4, F12, Both | Uses.RegVector, 2, 2),
         (3, 0x38) => new(1, F2, Packs),
         (3, 0x39) => new(3, F2, Uses.RegIn | Uses.RmOut | Uses.Vectors),
+        (3, 0x4C) => new(1, F01, Packs),  // vpblendvb also reads the mask that its immediate names, which no row can say.
         (3, 0x44) => new(4, F01, Packs, 6, 4),
         (3, 0xF0) => new(1, Alu, Into),
         _ => throw new InvalidOperationException($"Missing Zen 2 timing entry for opcode {i.Map}/0x{i.Opcode:x2}; add a case to {nameof(Zen2)}.{nameof(Rows)}."),

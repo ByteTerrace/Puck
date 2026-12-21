@@ -3,14 +3,14 @@ using System.Runtime.InteropServices;
 namespace Puck.Compiler;
 
 public enum SyntaxKind : byte {
-    File, Module, Raw, Takes, Import, Input, State, Field, Lineage, Retired, Constant, Struct, Member, Enum, EnumValue, Dotted, Begin, Tick, Migrate,
+    File, Module, Raw, Takes, Import, Input, State, Field, Lineage, Retired, Constant, Struct, Member, Enum, EnumValue, Dotted, Begin, Tick, Migrate, Script,
     Function, Parameters, Parameter, Foreign, ForeignFunction, Cell, Entry, Random,
-    Pass, Vertex, Fragment, Draw,
+    Pass, Vertex, Fragment, Draw, Kernel,
     World, Rate, Seat, Port, Export, Instance, Budget, BudgetItem, Node, Platform, Limit, NodeEntry,
-    Interface, InterfaceFunction, Where,
-    Example, Block, Let, Var, Bindings, Assign, If, For, While, Match, Arm, Otherwise, Return, Break, Continue, Discard, Call, Value,
-    Name, Number, Text, Unary, Binary, Conditional, Instead, Invoke, Arguments, Argument, Select, Element, Part, Group, List,
-    NamedType, RangedType, ArrayType, ViewType, ReferenceType, MaybeType,
+    Interface, InterfaceFunction, Where, Fact,
+    Example, Block, Let, Var, Bindings, Assign, If, For, While, Match, Arm, Otherwise, Return, Break, Continue, Discard, Wait, Call, Value,
+    Name, Number, Text, Unary, Binary, Conditional, Instead, Invoke, Arguments, Argument, Select, Element, Part, Group, List, Handed,
+    NamedType, RangedType, ArrayType, ViewType, ReferenceType, MaybeType, BehaviourType,
     Missing, Error,
 }
 

@@ -87,14 +87,7 @@ public sealed partial class Checker {
                 }, Stand(clause.Span, ""));
                 return;
             }
-            var named = clause.TextOf(typed);
-            if (Language.Contains(named) || declared.ContainsKey(named) || group is { } other1 && other1.TextOf(ParameterOf(other1)!.Value) == named) {
-                var free = (lanes is null ? new[] { "T", "U", "V" } : ["N", "M"]).FirstOrDefault(n => !declared.ContainsKey(n)) ?? Fresh(lanes is null ? "T" : "N");
-                Error("N002", typed.Span, new($"{(lanes is null ? "Type" : "Lane")} parameter `{named}` conflicts with an existing name") {
-                    Note = declared.TryGetValue(named, out var other) ? $"`{named}` already names {other.What}." : $"`{named}` is a built-in language name.",
-                    Places = declared.TryGetValue(named, out var before) && before.Span.Length > 0 ? [(before.Span, "first declared here")] : [],
-                    Help = $"Rename the parameter, for example to `{free}`.",
-                }, Stand(typed.Span, free));
+            if (Conflicts(clause, lanes is not null, group is { } other1 ? other1.TextOf(ParameterOf(other1)!.Value) : null)) {
                 return;
             }
             if (lanes is null) {
@@ -145,6 +138,22 @@ public sealed partial class Checker {
         }
     }
 
+    /// <summary>Refuses a parameter of a <c>where</c> clause whose name means something else already.</summary>
+    bool Conflicts(Syntax clause, bool lanes, string? beside = null) {
+        var typed = ParameterOf(clause)!.Value;
+        var named = clause.TextOf(typed);
+        if (!Language.Contains(named) && !declared.ContainsKey(named) && beside != named) {
+            return false;
+        }
+        var free = (lanes ? new[] { "N", "M" } : ["T", "U", "V"]).FirstOrDefault(n => !declared.ContainsKey(n)) ?? Fresh(lanes ? "N" : "T");
+        Error("N002", typed.Span, new($"{(lanes ? "Lane" : "Type")} parameter `{named}` conflicts with an existing name") {
+            Note = declared.TryGetValue(named, out var other) ? $"`{named}` already names {other.What}." : $"`{named}` is a built-in language name.",
+            Places = declared.TryGetValue(named, out var before) && before.Span.Length > 0 ? [(before.Span, "first declared here")] : [],
+            Help = $"Rename the parameter, for example to `{free}`.",
+        }, Stand(typed.Span, free));
+        return true;
+    }
+
     /// <summary>Returns the name that a <c>where</c> clause declares. Clauses after the first begin with a comma.</summary>
     static Token? ParameterOf(Syntax clause) => clause.Token(TokenKind.Name, clause.Token(TokenKind.Comma) is { } comma && comma.Start == clause.Span.Start ? 0 : 1);
 
@@ -180,7 +189,7 @@ public sealed partial class Checker {
                     Error("T040", n.Span, at >= 0 ? new($"Duplicate type `{n.Text}` in `where` clause") { Help = $"Remove the duplicate `{n.Text}`." }
                         : Groups.ContainsKey(n.Text) ? new($"Type group `{n.Text}` cannot be combined with other types in `where`") { Help = "Use a single group name or list individual numeric types." }
                         : new($"Unknown type or group `{n.Text}` in `where` clause") {
-                            Help = near is null ? "Use `whole`, `unsigned`, `signed`, `fraction`, `number`, or a list of supported numeric types." : $"Did you mean `{near}`?",
+                            Help = near is null ? "Use `any`, `whole`, `unsigned`, `signed`, `fraction`, `number`, or a list of supported numeric types." : $"Did you mean `{near}`?",
                             Note = near is null ? $"Supported numeric types are {string.Join(", ", Choosable.Select(k => $"`{k.Name}`"))}." : null,
                         },
                         at >= 0 || near is null || Groups.ContainsKey(n.Text) ? Stand(group.Nodes.Count == 1 ? n.Span : group.Nodes[0] == n ? new Span(n.Span.Start, group.Nodes[1].Span.Start) : new Span(group.Nodes[group.Nodes.IndexOf(n) - 1].Span.End, n.Span.End), group.Nodes.Count == 1 ? "whole" : "")
@@ -362,7 +371,7 @@ public sealed partial class Checker {
     /// <summary>Creates a checker sharing this module's declarations with a fresh flow and no enclosing locals.</summary>
     Checker Apart(Diagnostics to) {
         var apart = Quiet(to);
-        (apart.where, apart.flow, apart.wrapping, apart.tried, apart.chosen, apart.ahead, apart.failing) = (Where.Constant, new Flow(), false, false, null, null, null);
+        (apart.where, apart.flow, apart.wrapping, apart.tried, apart.chosen, apart.leftOpen, apart.ahead, apart.failing) = (Where.Constant, new Flow(), false, false, null, null, null, null);
         (apart.pieces, apart.meanings, apart.recorder) = (pieces, meanings, null);
         foreach (var name in locals.Keys) {
             apart.locals.Remove(name);
@@ -512,9 +521,9 @@ public sealed partial class Checker {
         }
     }
 
-    /// <summary>Returns whether values of <paramref name="k"/> can occur here: no fixed-point ones in a shader, and no <c>float32</c> in simulation code.</summary>
+    /// <summary>Returns whether values of <paramref name="k"/> can occur here: no <c>float32</c> in simulation code.</summary>
     bool Stands(Choice k) => where switch {
-        Where.Shader => !k.Kind.IsFixed,
+        Where.Shader => true,
         Where.Function when !(showing || tried) => true,
         Where.Function or Where.Constant or Where.Tick or Where.Migrate => k.Kind != Kind.Float32,
     };

@@ -14,6 +14,8 @@ public sealed partial class ReferencePages {
         public ModuleInterface? Face { get; set; }
         public ModuleSymbol? Symbol { get; set; }
         public X64.MachineCode? Machine { get; set; }
+        /// <summary>What is decided about the long loops of the module's tick, worked out when it is asked for.</summary>
+        public Lazy<IReadOnlyList<Splitting.Decision>>? Loops { get; set; }
         /// <summary>All resolved references in this module, including locals.</summary>
         public HashSet<Reference> Notes { get; } = [];
         /// <summary>Outgoing and incoming cross-item references across loaded programs.</summary>
@@ -86,6 +88,7 @@ public sealed partial class ReferencePages {
                 if (c.Modules.GetValueOrDefault(page.Name)?.Symbol is { } symbol) {
                     page.Symbol ??= symbol;
                     page.Machine ??= c.Modules[page.Name].Machine;
+                    page.Loops ??= new(() => Builder.Loops(c.Modules[page.Name], c.Modules));
                     var notes = symbol.References.Concat(c.Modules[page.Name].Examples?.References ?? []).Select(r => r.Name.EndsWith(FunctionSymbol.Float, StringComparison.Ordinal) ? r with { Name = r.Name[..^FunctionSymbol.Float.Length] } : r).ToHashSet();
                     page.Notes.UnionWith(notes);
                     told.AddRange(notes.Where(r => r.Module != "local").Select(r => (page, r, names)));

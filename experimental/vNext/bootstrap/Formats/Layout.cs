@@ -4,7 +4,13 @@ using System.Text.RegularExpressions;
 
 namespace Puck.Formats;
 
+/// <summary>Makes a <see cref="Seq{T}"/> of a collection expression.</summary>
+public static class Seqs {
+    public static Seq<T> Of<T>(ReadOnlySpan<T> items) => new(items.ToArray());
+}
+
 /// <summary>Represents a sequence compared element-by-element for structural record equality.</summary>
+[System.Runtime.CompilerServices.CollectionBuilder(typeof(Seqs), nameof(Seqs.Of))]
 public sealed class Seq<T> : IEquatable<Seq<T>>, IReadOnlyList<T> {
     readonly T[] items;
     public Seq(IEnumerable<T> items) => this.items = [.. items];
@@ -109,12 +115,12 @@ public sealed record EnumType(Kind Whole, bool Set, Seq<EnumValue> Values, Seq<E
 
 /// <summary>Represents the members of a population. <see cref="Start"/> gives a member that a migration adds to the element its value: the block's default image has no members.</summary>
 public sealed record PoolType(LType Element, int Capacity, Seq<byte> Start) : LType {
-    public override string ToString() => $"pool<{Element}, {Capacity}>";
+    public override string ToString() => $"[{Element}; ..={Capacity}]";
 }
 
-/// <summary>Represents the name of a member of the pool at the key path <see cref="Pool"/>, whose place is below <see cref="Capacity"/>.</summary>
+/// <summary>Represents the name of a member of the pool with the key <see cref="Pool"/>, in this block or another, whose place is below <see cref="Capacity"/>.</summary>
 public sealed record HandleType(string Pool, int Capacity) : LType {
-    public override string ToString() => $"handle<{Pool}, {Capacity}>";
+    public override string ToString() => $"{Pool}.Id";
 }
 
 /// <summary>Computes sizes, alignments, and field offsets under <see cref="LayoutRule.State"/> and <see cref="LayoutRule.Gpu"/>.</summary>
@@ -128,7 +134,7 @@ public static class Measure {
         EnumType e => Named(e, rule) is var (size, align, _) ? (size, align) : default,
         StructType st => StructSize(st, rule),
         PoolType p => (Pool(p, rule).Size, Math.Max(8, Of(p.Element, rule).Align)),
-        HandleType => (8, 4),
+        HandleType => (Handle, 4),
         _ => throw new ArgumentException($"Unknown layout type `{t}`"),
     };
 
@@ -184,13 +190,19 @@ public static class Measure {
         return (Round(end, align), align, offsets);
     }
 
+    /// <summary>The bytes of a handle: the slot, its generation and the number of the pool.</summary>
+    public const int Handle = 12;
+
+    /// <summary>Returns where a pool keeps its number, behind the generations.</summary>
+    public static int Number(PoolType p, LayoutRule rule) => Pool(p, rule).Generations + (4 * p.Capacity);
+
     /// <summary>Returns the pool layout metrics: occupancy word count, generation array offset, slot array offset, slot stride, and total size in bytes.</summary>
     public static (int Words, int Generations, int Slots, int Stride, int Size) Pool(PoolType p, LayoutRule rule) {
         var words = (p.Capacity + 63) / 64;
         var (s, a) = Of(p.Element, rule);
         var stride = Round(s, a);
         var gens = 8 * words;
-        var slots = Round(gens + 4 * p.Capacity, a);
+        var slots = Round(gens + 4 * p.Capacity + 4, a);
         return (words, gens, slots, stride, Round(checked(slots + p.Capacity * stride), Math.Max(8, a)));
     }
 }
@@ -219,7 +231,6 @@ public sealed class LayoutDescriptor {
             throw new ArgumentException($"Default image size `{Defaults.Length}` differs from block size `{Size}` in bytes");
         }
         LayoutCheck.Types(rule, root);
-        Handles(root);
         if (defaults is not null && rule == LayoutRule.State) {
             Restore.Check(this, Defaults);
         }
@@ -227,30 +238,6 @@ public sealed class LayoutDescriptor {
 
     /// <summary>Gets the default image encoded as nonzero byte runs, maximal within each plain or repeated region.</summary>
     public IReadOnlyList<DefaultRun> DefaultRuns => LayoutCodec.Runs(Root, Rule, Defaults);
-
-    void Handles(LType t) {
-        switch (t) {
-            case HandleType h:
-                LType? target = null;
-                try {
-                    target = Locate(h.Pool).Type;
-                } catch (ArgumentException) {
-                }
-                Require.That(target is PoolType { Capacity: var most } && most == h.Capacity, "LAY13", $"Handle target `{h.Pool}` is not a pool with {h.Capacity} slots in this block. Specify the field path of a pool in the same block.");
-                break;
-            case StructType st:
-                foreach (var f in st.Fields) {
-                    Handles(f.Type);
-                }
-                break;
-            case ArrayType a:
-                Handles(a.Element);
-                break;
-            case PoolType p:
-                Handles(p.Element);
-                break;
-        }
-    }
 
     public byte[] Encode() => LayoutCodec.Encode(Rule, Root, Size, Align, Defaults);
     public Digest Hash => Digest.Of(Encode());
@@ -346,7 +333,7 @@ static partial class LayoutCheck {
             Kind.I8 => ((Int128)sbyte.MinValue, (Int128)sbyte.MaxValue), Kind.I16 => (short.MinValue, short.MaxValue), Kind.I32 => (int.MinValue, int.MaxValue), Kind.I64 => (long.MinValue, long.MaxValue),
             Kind.U8 => (0, byte.MaxValue), Kind.U16 => (0, ushort.MaxValue), Kind.U32 => (0, uint.MaxValue), Kind.U64 => (0, ulong.MaxValue),
             // Only an integer word backs an enum: no number fits any other.
-            Kind.Bool or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Ptr => (1, 0),
+            Kind.Bool or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16 or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Open or Kind.Ptr => (1, 0),
         };
         var (keys, numbers) = (new HashSet<string>(StringComparer.Ordinal), new HashSet<Int128>());
         foreach (var v in e.Values.Concat(e.Retired)) {

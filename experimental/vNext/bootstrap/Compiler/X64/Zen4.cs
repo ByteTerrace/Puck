@@ -136,7 +136,7 @@ public static class Zen4 {
         (1, 0x5E) => i.Prefix == 0xF2 ? new(13, Roots, Packs, 5) : new(11, Roots, Packs, 3),
         (1, 0x57 or 0xDB or 0xEB or 0xEF) => new(1, Float, Packs),
         // uops.info: integer vector additions, subtractions and compares run on all four pipes.
-        (1, 0xD4 or 0xFA or 0xFE or 0x76) => new(1, Float, Packs),
+        (1, 0xD4 or 0xFA or 0xFE or 0x76 or 0x74 or 0xFC or 0xF8 or 0xDC or 0xD8 or 0xDA or 0xDE) => new(1, Float, Packs),
         // uops.info: pmuludq on FP0 or FP3, one each half cycle.
         (1, 0xF4) => new(3, F03, Packs),
         (1, 0x62 or 0x6C or 0xC6) => new(1, F12, Packs),
@@ -162,7 +162,7 @@ public static class Zen4 {
         // uops.info: pmulld 3 cycles on FP0 or FP3, one each half cycle.
         (2, 0x40) => new(3, F03, Packs),
         (2, 0x38 or 0x3A or 0x3B or 0x3C or 0x3E or 0x3F or 0x39 or 0x3D) => new(1, Float, Packs),
-        (2, 0x59) => new(1, F12, Into | Uses.Vectors),
+        (2, 0x59 or 0x78) => new(1, F12, Into | Uses.Vectors),
         // uops.info: sha256rnds2 one each cycle, against 2 on Zen 2; sha256msg1 3 cycles, sha256msg2 4 (the Steam Machine; uops.info 5).
         (2, 0xCB) => new(4, F01, Packs | Uses.FirstIn, 2),  // sha256rnds2 also reads xmm0: First is 0 without VEX.
         (2, 0xCC) => new(3, F01, Packs, 1, 2),
@@ -176,6 +176,9 @@ public static class Zen4 {
         // uops.info: vinserti128 and vextracti128 a cycle, more than one a cycle.
         (3, 0x38) => new(1, F12, Packs),
         (3, 0x39) => new(1, F12, Uses.RegIn | Uses.RmOut | Uses.Vectors),
+        // Measured here (design/zen4/evex): vpternlogd and vpternlogq take a cycle through each input, four each cycle, and two of 64 bytes.
+        (3, 0x25) => new(1, Float, Both | Uses.FirstIn | Uses.Vectors, i.Size == 64 ? 2 : 1),
+        (3, 0x4C) => new(1, F01, Packs),  // vpblendvb also reads the mask that its immediate names, which no row can say.
         (3, 0x44) => new(4, F01, Packs, 6, 4),
         // uops.info: rorx on ALU1 or ALU2.
         (3, 0xF0) => new(1, One | Two, Into),

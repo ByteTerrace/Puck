@@ -13,7 +13,7 @@ public sealed class Parser {
         "true", "false", "null", "not", "and", "or", "old", "match",
     };
 
-    internal static readonly string[] Items = ["import", "input", "state", "random", "const", "struct", "enum", "set", "begin", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example", "every", "usual"];
+    internal static readonly string[] Items = ["import", "input", "state", "random", "const", "struct", "enum", "set", "begin", "tick", "migrate", "script", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example", "every", "usual"];
     /// <summary>Keywords that authors commonly write instead of <c>usual</c>.</summary>
     static readonly string[] Usuals = ["bench", "benchmark", "workload", "typical", "profile"];
     static readonly string[] Tops = ["module", "interface", "world", "node"];
@@ -504,6 +504,16 @@ public sealed class Parser {
                     Block();
                     Close(m, block);
                     break;
+                case "script":
+                    Take();
+                    DeclaredName("the script", "knock");
+                    Parameters();
+                    Lineage("the script's earlier name");
+                    scripted = true;
+                    Block();
+                    scripted = false;
+                    Close(m, SyntaxKind.Script);
+                    break;
                 case "foreign":
                     Foreign();
                     break;
@@ -580,17 +590,23 @@ public sealed class Parser {
                 Fn("the function", "f");
                 Parameters();
                 Result();
-                if (StartsWhere) {
-                    Where();
-                }
+                Wheres();
                 Block();
                 Close(m, SyntaxKind.Function);
                 break;
         }
     }
 
-    /// <summary>Recognize contextual <c>where</c> before a name, including after a parameter list with no result type.</summary>
-    bool StartsWhere => Is("where") && KindAt(1) == TokenKind.Name;
+    /// <summary>Parses the clauses after a header: one for the type and the lanes, then one that says facts, such as <c>where taken &lt;= bag and result &lt; n</c>.</summary>
+    void Wheres() {
+        if (Is("where") && KindAt(1) == TokenKind.Name && (KindAt(2) == TokenKind.Name && source.Slice(tokens[at + 2].Span) == "in" || KindAt(2) is TokenKind.OpenBrace or TokenKind.End)) Where();
+        if (Is("where")) {
+            var m = Mark();
+            Take();
+            Expression();
+            Close(m, SyntaxKind.Fact);
+        }
+    }
 
     /// <summary>Parses the constraints of a generic function, such as <c>where T in whole</c>, <c>where T in u32, u64</c> or <c>where T in fraction, N in 1..=4</c>.</summary>
     void Where() {
@@ -693,9 +709,7 @@ public sealed class Parser {
             Close(f, state ? SyntaxKind.Field : SyntaxKind.Member);
         }
         Expect(TokenKind.CloseBrace, "}");
-        if (!state && StartsWhere) {
-            Where();  // Lane-parameterized struct clause, such as `struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3`.
-        }
+        if (!state) Wheres();  // `struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3`, `struct Span { low: i32 high: i32 } where low <= high`.
         Close(m, state ? SyntaxKind.State : SyntaxKind.Struct);
     }
 
@@ -739,7 +753,8 @@ public sealed class Parser {
         Close(m, SyntaxKind.Enum);
     }
 
-    void Parameters() {
+    /// <param name="within">Whether they stand in the type of a parameter, whose own list may close right after.</param>
+    void Parameters(bool within = false) {
         var m = Mark();
         if (!Expect(TokenKind.OpenParen, "(")) {
             if (Kind != TokenKind.Colon) {
@@ -769,7 +784,7 @@ public sealed class Parser {
             }
         }
         Expect(TokenKind.CloseParen, ")");
-        if (Kind == TokenKind.CloseParen && Again(at)) {
+        if (!within && Kind == TokenKind.CloseParen && Again(at)) {
             Drop(sure: true);
         }
         Close(m, SyntaxKind.Parameters);
@@ -834,10 +849,19 @@ public sealed class Parser {
             var p = Mark();
             Resume(column = 2);
             Once();
-            if (Word is not ("vertex" or "fragment" or "draw") && KindAt(1) is TokenKind.OpenParen or TokenKind.Arrow or TokenKind.Number) {
-                Slip("`vertex`, `fragment`, or `draw`", "vertex", "fragment", "draw");
+            if (Word is not ("vertex" or "fragment" or "draw" or "kernel") && KindAt(1) is TokenKind.OpenParen or TokenKind.Arrow or TokenKind.Number) {
+                Slip("`vertex`, `fragment`, `kernel` or `draw`", "vertex", "fragment", "kernel", "draw");
             }
             switch (Word) {
+                case "kernel":
+                    Take();
+                    Parameters();
+                    Expect(TokenKind.Arrow, "->");
+                    Type();
+                    Block();
+                    Close(p, SyntaxKind.Kernel);
+                    Extra();
+                    break;
                 case "vertex" or "fragment":
                     var kind = Is("vertex") ? SyntaxKind.Vertex : SyntaxKind.Fragment;
                     Take();
@@ -878,7 +902,7 @@ public sealed class Parser {
                     Close(p, SyntaxKind.Draw);
                     break;
                 default:
-                    Skip("`vertex`, `fragment`, or `draw`", ["vertex", "fragment", "draw"], () => Word is "vertex" or "fragment" or "draw" || StartsItem());
+                    Skip("`vertex`, `fragment`, `kernel` or `draw`", ["vertex", "fragment", "kernel", "draw"], () => Word is "vertex" or "fragment" or "draw" or "kernel" || StartsItem());
                     break;
             }
         }
@@ -1032,6 +1056,15 @@ public sealed class Parser {
         } else if (Accept(TokenKind.Ampersand)) {
             Type();
             Close(m, SyntaxKind.ReferenceType);
+        } else if (Is("fn") && KindAt(1) == TokenKind.OpenParen) {
+            Take();
+            Parameters(within: true);
+            if (Accept(TokenKind.Arrow)) {
+                Type();
+            }
+            Close(m, SyntaxKind.BehaviourType);
+            depth--;
+            return;
         } else if (Kind != TokenKind.Name || Reserved.Contains(Word)) {
             Missing("a type", "fixed64");
             Close(m, SyntaxKind.Missing);
@@ -1046,7 +1079,10 @@ public sealed class Parser {
                     Take();
                 }
             } else {
-                if (Accept(TokenKind.Dot)) DeclaredName("the module's type", "Type");
+                if (Accept(TokenKind.Dot)) {
+                    DeclaredName("the module's type", "Type");
+                    if (Accept(TokenKind.Dot)) DeclaredName("the type of a member's name", "Id");  // `Pond.fish.Id`
+                }
                 Laned();
             }
             Close(m, SyntaxKind.NamedType);
@@ -1056,7 +1092,7 @@ public sealed class Parser {
                 if (lower) Expression();
                 var inclusive = Accept(TokenKind.Inclusive);
                 if (!inclusive) Expect(TokenKind.Range, "..");
-                if (!lower || inclusive || StartsExpression && !StartsWhere && !(Kind == TokenKind.Name && KindAt(1) == TokenKind.Colon)) Expression();
+                if (!lower || inclusive || StartsExpression && !Is("where") && !(Kind == TokenKind.Name && KindAt(1) == TokenKind.Colon)) Expression();
                 Close(m, SyntaxKind.RangedType);
             }
         }
@@ -1241,6 +1277,8 @@ public sealed class Parser {
                     var word = Mark();
                     Take();
                     Close(word, SyntaxKind.Name);
+                } else if (WaitsWithin()) {
+                    Close(Mark(), SyntaxKind.Missing);  // A turn that waits needs no bound (spec/lang.md §8). The checker looks at each path.
                 } else {
                     Report("S005", tokens[at].Span, "`while` loop requires `bound N` (or `unbounded` in node code)", new Edit(Span.At(AfterPrevious), " bound 64"));
                     Close(Mark(), SyntaxKind.Missing);
@@ -1268,6 +1306,19 @@ public sealed class Parser {
                 Take();
                 Close(m, SyntaxKind.Discard);
                 break;
+            case "wait" when StartsWait:
+                Take();
+                if (Is("until")) {
+                    Take();
+                    Expression();
+                } else {
+                    Expression();
+                    if (!BeginsLine(at) && Word is "second" or "seconds" or "tick" or "ticks") {
+                        Take();
+                    }
+                }
+                Close(m, SyntaxKind.Wait);
+                break;
             case "break" or "continue":
                 var kind = Is("break") ? SyntaxKind.Break : SyntaxKind.Continue;
                 Take();
@@ -1292,6 +1343,32 @@ public sealed class Parser {
             Muddle(began);
         }
         depth--;
+    }
+
+    /// <summary>True inside the block of a <c>script</c>.</summary>
+    bool scripted;
+
+    /// <summary>
+    /// Recognizes <c>wait</c> as a statement by what follows it, since fields and functions may have that name too. In a script,
+    /// <c>wait (a + b) seconds</c> waits; elsewhere <c>wait (</c> calls a function.
+    /// </summary>
+    bool StartsWait => Is("wait") && !BeginsLine(at + 1) && (KindAt(1) is TokenKind.Name or TokenKind.Number || scripted && KindAt(1) == TokenKind.OpenParen);
+
+    /// <summary>Returns whether the block that begins here holds a <c>wait</c>.</summary>
+    bool WaitsWithin() {
+        if (!scripted || Kind != TokenKind.OpenBrace) {
+            return false;
+        }
+        for (var (i, depth) = (at, 0); i + 1 < tokens.Length; i++) {
+            depth += tokens[i].Kind == TokenKind.OpenBrace ? 1 : tokens[i].Kind == TokenKind.CloseBrace ? -1 : 0;
+            if (depth == 0) {
+                return false;
+            }
+            if (tokens[i].Kind == TokenKind.Name && source.Slice(tokens[i].Span) == "wait" && !BeginsLine(i + 1) && tokens[i + 1].Kind is TokenKind.Name or TokenKind.Number or TokenKind.OpenParen) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>Parses a comma-separated sequence <c>a, b</c> to end of line as a tuple and reports missing parentheses.</summary>
@@ -1851,6 +1928,27 @@ public sealed class Parser {
         }
     }
 
+    /// <summary>Whether a block for a parameter of type <c>fn(...)</c> follows: names in brackets, and a brace.</summary>
+    bool StartsHanded {
+        get {
+            var i = 0;
+            if (KindAt(i++) != TokenKind.OpenParen) return false;
+            while (KindAt(i) == TokenKind.Name && KindAt(i + 1) == TokenKind.Comma) i += 2;
+            if (KindAt(i) == TokenKind.Name) i++;
+            return KindAt(i) == TokenKind.CloseParen && KindAt(i + 1) == TokenKind.OpenBrace;
+        }
+    }
+
+    /// <summary>Parses the block given for a parameter of type <c>fn(...)</c>, as in <c>before = (a, b) { a &lt; b }</c>.</summary>
+    void Handed() {
+        var m = Mark();
+        while (Kind != TokenKind.OpenBrace) {
+            Take();
+        }
+        Block();
+        Close(m, SyntaxKind.Handed);
+    }
+
     /// <summary>Parses an argument list <c>(a, name = b)</c> for calls, struct literals, instances, and pass settings.</summary>
     void Arguments(bool claim = false) {
         var m = Mark();
@@ -1875,7 +1973,11 @@ public sealed class Parser {
                 Close(a, SyntaxKind.Error);
                 continue;
             }
-            Expression();
+            if (KindAt(-1) == TokenKind.Assign && StartsHanded) {
+                Handed();
+            } else {
+                Expression();
+            }
             Close(a, SyntaxKind.Argument);
             if (Kind is TokenKind.CloseParen or TokenKind.CloseBrace or TokenKind.OpenBrace or TokenKind.End) {
                 break;

@@ -27,6 +27,48 @@ Ctrl+C: it saves, checks the saves and prints the state. It exits with 1 if a wo
 does not run the last edit. `--ticks n` instead computes n ticks as fast as it can and
 takes no edits.
 
+## Asking why
+
+Run `puckc why worlds/nightshift Keeper.heat --tick 2 --dice 1234` to see the last
+assignment, its conditions and the values they used. The tick is absolute, starting
+at 1. An assignment counts even when it writes the same value. An unexecuted
+assignment does not count. Use `--deeper` for more of the chain.
+
+- Ask about a scalar, a vector or one lane, a record, or a member of an array element
+  such as `Eclipse.totals[0].scoops`. A missing optional record gives `none` for
+  its members. Loop iterations start at zero. When one statement
+  writes the same place repeatedly, the answer gives the count and shows an example.
+- For a population ask for `Meadow.flock.count` or `Meadow.flock[3].at`. A number
+  selects the current occupant of a place. Use `Meadow.flock[3:1].at` to follow
+  generation 1 of place 3, or `Grove.flock[id].at` if `id` is a saved `flock.Id`
+  in that instance. A removed ID gives `none`, even after its place is taken again.
+- Ask about a script, its `running` flag or its time `left`, including on an array
+  element such as `Lifts.cars[1].ride.left`. The answer names the wait and its
+  deadline or shows the condition tested at that tick. A write after a wait
+  leads back to the tick when the script reached it.
+- A function's declared `where` facts appear with the member or lane values at
+  the call, including in functions with `where T in any`. An `else` can check
+  the relation during play. The answer shows the tests that ran.
+- Compute results live for a frame. Asking about a pass names its kernel
+  location and the local state fields it samples. Ask about those fields to
+  follow their writes at a tick.
+- Give `--against` a second dice value or a directory of edited sources. Comparison
+  begins at the initial state and stops at the first tick when the selected values
+  differ, even if they agree again later. Prefix a directory named in hex with `./`.
+  For edited sources the compiler also looks for an executed line in the chain that
+  is missing from the other version. It searches up to 16 ticks on that path, or
+  64 with `--deeper`. A comparison from the start needs dice or recorded inputs
+  if there is a save.
+- Use `--dice` to start fresh. Without it the command reads the last local save under
+  `--out` (default `out`), or starts with dice `0` if there is none. It leaves the
+  save alone. A value already present in a save can only be traced back to the save.
+  Replaying an edit across a migration needs the old sources and the switch tick.
+- `--recording file` plays [recorded inputs](../../spec/input.md) with their own
+  identity. Otherwise seats are vacant and other worlds send nothing. Use `--world`
+  to select a world if several share the directory. For a reply you see the other
+  world's export, the question tick and the local delivery tick. The recording
+  does not contain the tick of the remote decision.
+
 ## Changing several files
 
 Include the `rename` command in the commit
@@ -59,6 +101,16 @@ Name entries by `SHA-256(tag("puck.kept.v1") ‖ D running ‖ D key ‖ str kin
 using the [running compiler identity](Products/Identity.cs). Prefix the
 payload with `SHA-256(str filename ‖ payload)`. Rebuild missing or damaged
 entries silently. Above 256 MiB, evict the oldest entries down to 128 MiB.
+
+`check`, `build`, `compose`, `link`, `ask`, `reference` and the refactorings leave
+[a process](Products/Standby.cs) behind, one for each checkout and build of the compiler.
+It answers the next of these commands as a process of its own would, but .NET has already
+compiled the compiler there, and like a session it keeps the [pieces](../../spec/plan.md#pieces-of-a-function)
+of single functions. It takes one command at a time; a command that finds it at work
+does its own work. It ends after 5 minutes without a command, and within seconds after the
+compiler is built again or the checkout is deleted. It runs from a copy of the compiler in
+the user's local application data, so it holds no file of the checkout. Set `PUCK_ALONE=1`
+for commands that neither ask it nor leave one, as when you time a command.
 
 ## Native code
 
@@ -99,6 +151,10 @@ The source limit is 1,048,576 UTF-16 units. A compile reports at most
   ordered relations are both false for NaN.
 - **Constants.** Restrict [constant folding](Lower/WorkedOut.cs) to
   simulation calls. Node code can query the processor.
+- **Several cores.** [Split](Lower/Split.cs) runs before inlining, so the
+  function of a range is inlined, priced and kept like any other. A pass that
+  follows it may not assume that a `stack` buffer is untouched by a call that
+  does not get its address: the context hands addresses on.
 - **Addresses.** Fold narrower arithmetic into a 64-bit address only
   when it cannot wrap. Views may overlap. Preserve [load order](X64/Joins.cs)
   and the width of each read, but for the vector lanes that

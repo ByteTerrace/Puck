@@ -62,8 +62,6 @@ fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32)
   let used = Neighborhoods.rebuild(points = own.swarm[..], width = sight, placed = placed, cells = cells) else {
     return false
   }
-  let found = stack([Neighborhoods.Near; kept])
-  let neighbors = stack([Flocks.Neighbor; kept])
   let next = stack([fixed64x3; count])
   let weights = Flocks.Weights(
     radius = 0.7,
@@ -74,8 +72,10 @@ fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32)
     inertia = 0.4,
   )
   for i in 0..count {
+    let neighbors = stack([Flocks.Neighbor; kept])
     let p = own.swarm[i].position
-    let work = Neighborhoods.query(
+    var n: u32 in 0..=kept = 0
+    let work = Neighborhoods.nearest(
       origin = p,
       radius = sight,
       width = sight,
@@ -84,19 +84,20 @@ fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32)
       ordinal = own.turns + i,
       placed = placed,
       cells = cells[0..used],
-      found = found,
+      kept = kept,
+      each = (j, _) {
+        if j < count and n < kept {
+          neighbors[n] = Flocks.Neighbor(
+            index = j,
+            offset = own.swarm[j].position - p,
+            velocity = own.velocity[j],
+            cohesion = 1,
+            alignment = 1,
+          )
+          n += 1
+        }
+      },
     ) else { return false }
-    let n: u32 in 0..=kept = work.written else { return false }
-    for k in 0..n {
-      let j: u32 in 0..count = found[k].index else { return false }
-      neighbors[k] = Flocks.Neighbor(
-        index = j,
-        offset = own.swarm[j].position - p,
-        velocity = own.velocity[j],
-        cohesion = 1,
-        alignment = 1,
-      )
-    }
     let target = seek(glow = glow, p = p, roll = Chance.hash2(seed = seed, x = i32(i), y = 0))
     let steering = Flocks.evaluate(
       own = i,

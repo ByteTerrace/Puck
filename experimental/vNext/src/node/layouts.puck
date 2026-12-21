@@ -1,6 +1,7 @@
 /// Opens layout descriptors (`spec/layout.md` §4), writes default images, and validates external or restored bytes
 /// (§8).
 module Layouts
+import Programs
 import Reader
 import Refusals
 import Views
@@ -21,7 +22,7 @@ export struct Layout {
 export struct Type {
   kind: Kind bytes: u32 align: u32
   bounds: u32          // Descriptor offset of inclusive (low, high) byte ends, or 0 if unbounded.
-  names: u32           // Descriptor offset of enum variant lists when discriminants are non-contiguous, or 0. For a handle, of its pool's path.
+  names: u32           // Descriptor offset of enum variant lists when discriminants are non-contiguous, or 0.
   held: u32            // Descriptor offset of enum variant lists when any variant carries a payload, or 0.
   room: u32            // Payload byte offset after the 1-byte discriminant, or of a pool's first slot.
   depth: u32           // Nesting depth of arrays, structs, and payload enums.
@@ -47,8 +48,13 @@ export fn room(length: u64 in 0..=4294967295) -> u64 {
 }
 
 const most_slots: u32 = 1048576
-// Bytes of a pool before its slots: a bit for each slot, in whole words, then a generation for each.
-fn heads(slots: u32 in 0..=most_slots) -> u32 { return slots / 64 * 8 + (if slots % 64 != 0 then 8 else 0) + slots * 4 }
+// Bytes of a pool before its number: a bit for each slot, in whole words, then a generation for each.
+fn ages(slots: u32 in 0..=most_slots) -> u32 in 0..=1 << 23 {
+  return slots / 64 * 8 + (if slots % 64 != 0 then 8 else 0) + slots * 4
+}
+// Bytes of a pool before its slots.
+fn heads(slots: u32 in 0..=most_slots) -> u32 { return ages(slots = slots) + 4 }
+const handle_bytes: u32 = 12       // Slot, generation, and the number of the pool.
 fn width(kind: u32) -> u32 { return if kind < 26 then widths[kind] else 0 }
 fn rounded(n: u64, align: u32) -> u64 { return wrap(wrap(n + align - 1) / max(align, 1) * align) }
 
@@ -234,10 +240,9 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     return if one.depth > deepest then .nested else .none
   }
   if one.kind == .handle {
-    one.names = wrap(u32(length(v.text) - length(r.rest)))
     Reader.skip_string(r = &r)
     one.count = Reader.word(r = &r)
-    one.bytes = 8
+    one.bytes = handle_bytes
     one.align = 4
     return .none
   }
@@ -391,9 +396,9 @@ fn peopled(pool: [u8], slots: u32) -> bool {
   return true
 }
 
-/// Clears each name in `block`, a value of the last of `types`, of a member of the pool at `path` that stood at place
-/// `limit` or behind it. `text` is the descriptor of the types.
-export fn forget(types: [Type], text: [u8], block: &[u8], path: [u8], limit: u32) {
+/// Clears each name in `block`, a value of the last of `types`, whose place lies beyond its pool. `text` is the
+/// descriptor of the types.
+export fn forget(types: [Type], text: [u8], block: &[u8]) {
   let w = stack(Walk)
   w.types = types
   w.text = text
@@ -402,11 +407,26 @@ export fn forget(types: [Type], text: [u8], block: &[u8], path: [u8], limit: u32
   while advance(w = &w) bound 4294967295 {
     let one = types[w.type] else { return }
     if one.kind != .handle { continue }
-    let rest = text[one.names..] else { return }
-    let r = stack(Reader.Cursor)
-    Reader.open(r = &r, from = rest)
-    let name = &block[w.at..w.at + 8] else { return }
-    if load(u32, name) >= limit and Views.equal(a = Reader.string(r = &r), b = path) { Views.clear(of = name) }
+    let name = &block[w.at..w.at + handle_bytes] else { return }
+    if load(u32, name) >= one.count { Views.clear(of = name) }
+  }
+}
+
+/// Gives each pool in the defaults `block` its number: the first bytes of a digest of `instance`, the instance's oldest
+/// key, the pool's field and the `tick` at which it begins (`spec/layout.md` §3).
+export fn number(types: [Type], text: [u8], block: &[u8], instance: [u8], tick: u64) {
+  let w = stack(Walk)
+  w.types = types
+  w.text = text
+  w.block = block
+  enter(w = &w, type = wrap(u32(length(types)) - 1), at = 0)
+  while advance(w = &w) bound 4294967295 {
+    let one = types[w.type] else { return }
+    if one.kind != .pool { continue }
+    let at = u64(w.at) + ages(slots = min(one.count, most_slots))
+    let place = &block[at..at + 4] else { return }
+    let field = w.levels[max(w.depth, 1) - 1].key
+    Programs.population(out = place, instance = instance, field = field, tick = tick)
   }
 }
 

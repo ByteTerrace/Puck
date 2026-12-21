@@ -24,7 +24,7 @@ Scalar size and alignment are 1 (`bool` `0` or `1`, `u8`, `i8`),
 | `[T; N]` (`N ≥ 1`) | `N × round(s, a)` | `a` |
 | struct | members in declaration order at `round(previous end, member alignment)`, size `round(end, alignment)` | largest member alignment (1 if empty) |
 | `pool<T, N>` (state format only) | [§3](#3-pools-handles-generations) | `max(8, a)` |
-| `handle<pool>` (state format only) | 8 (`u32 index`, `u32 generation`) | 4 |
+| `handle<pool>` (state format only) | 12 (`u32 index`, `u32 generation`, `u32 number`) | 4 |
 | enum with payloads or optional value `T?` (state only) | below | below |
 | payload-free enum or flag set (state only) | its underlying integer type (`u8`..`i64`) | its underlying integer type |
 
@@ -43,7 +43,8 @@ The [layout format](../bootstrap/Formats/Layout.cs) defines `pool<T, N>` with `W
 |---|---|
 | `0` | `occupancy: [u64; W]`: bit `i % 64` of word `i / 64` is 1 while slot `i` is live; bits `≥ N` are zero |
 | `8W` | `generation: [u32; N]` |
-| `round(8W + 4N, a)` | `slot: [T; N]` at `slots`. Total pool size is `round(slots + N × stride, max(8, a))` |
+| `8W + 4N` | `number: u32`: tells the pool from all others of its world |
+| `round(8W + 4N + 4, a)` | `slot: [T; N]` at `slots`. Total pool size is `round(slots + N × stride, max(8, a))` |
 
 Generations start at zero. The allocation rule picks the lowest free slot
 below generation `0xFFFFFFFF`, sets its bit, increments its generation
@@ -51,9 +52,12 @@ and returns the index and new generation. With no eligible slot it returns
 `none`. Removal clears the bit and slot bytes but keeps the generation,
 retiring the slot at `0xFFFFFFFF`.
 
-A live handle `(i, g)` names an occupied slot `i` of generation `g ≠ 0`
-in its own pool. `(0, 0)` is null. The pool path resolves within the
-block (`LAY13`). Ports and exports exclude handles (`LAY09`).
+A live handle `(i, g, n)` names the occupied slot `i` of generation `g ≠ 0`
+in the pool of number `n`. `(0, 0, 0)` is null. A pool gets its number when it begins: the first four bytes of
+`SHA-256("puck.population.v1" ‖ 0 ‖ str instance ‖ str field ‖ u64 tick)`, with the oldest key of its module instance and
+the tick whose plan brought it, 0 at genesis. A migration carries the number over with the pool. So instances of one
+module tell their members apart, and one that was taken out and comes back is another. In examples the number is 0. The pool can be one of another
+block of the same world. Worlds exchange no handles: [a name](lang.md#populations) means nothing in another world.
 
 Growth zero-extends the pool. [Migration](plan.md#6-migration-programs)
 refuses to discard live slots (`shrink`) and clears handles into the
@@ -81,7 +85,7 @@ Each type record begins with `u8 kind` and three zero bytes except for kind 26 (
 - `19` `pool<T, N>`: `u32 element`, `u32 N`, `u32 length`, `bytes[length]`: what a member begins as, length 0 for all
   zeros. The default runs know no members, and a migration that adds a part to those that live takes its value from here.
 - `18` struct: `u32 F`, `F` members `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.
-- `20` `handle`: `str pool` (field path in this block), `u32 N` (the slots of that pool). An index is below `N`, also in a save (`LAY10`).
+- `20` `handle`: `str pool` (its field), `u32 N` (the slots of that pool). An index is below `N`, also in a save (`LAY10`).
 - `24` enum, flag set or optional value has `u32 element` (type index for `u8` through `i64`), then
   `u32 form` (0 enum, 1 flag set, 2 enum with payloads, 3 `T?`). Implicit numbers
   count from zero in declaration order as `u8`.
@@ -174,6 +178,10 @@ instances, state fields and members by key or `was`.
   Several may map to one. A missing variant gives `LAY07`. Initialize
   the new payload, then migrate the old one recursively unless its key
   is in `bare`. Enum–integer changes require an authored migration (`LAY08`).
+- A [script](lang.md#scripts) is a field of `due: u64` and an enum `at` of `none`, `start` and one variant for each `wait`, named
+  `<text>_<nth>_of_<count>`. Its variants need no successor. A script goes on where its key is still there and holds no new local.
+  Else it stops, which a `gone` op with `kept` 0 reports in `puckc run`, and other plans refuse with `LAY07`. The field `_clock` of a
+  module whose passes show `left` comes and goes.
 - Direct upgrades must agree with every intermediate edit. Reject
   these changes with `LAY08`.
   - A variant loses its payload without changing key or without a bare alias.

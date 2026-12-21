@@ -121,3 +121,5 @@ All of it in the checker, with no new Bound form.
 **With part 4:** a block may have facts on its parameters through its type, `fn(j: u32) where j < length(v)`. Not in the first hour; the encoding leaves room.
 
 **Order:** parameters and results (which replaces `ResultEnd`), then calls across modules, structs in locals, structs in memory, migration, fixed point. The first two are useful alone.
+
+**This page ends** when its part is built; what is true then stands in `spec/`.

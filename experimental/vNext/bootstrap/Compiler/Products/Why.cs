@@ -1,0 +1,508 @@
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler;
+
+/// <summary>Answers questions about the state after a tick by replaying the checked source.</summary>
+internal static partial class Why {
+    static Compiled Compile(string path) {
+        var files = Files.Find([path]);
+        var root = Files.Root(files);
+        var made = new Session().Compile([.. files.Select(file => Files.Read(root, file))], true);
+        if (!made.Succeeded) throw new IOException(string.Join('\n', made.Diagnostics));
+        return made;
+    }
+
+    static WorldProduct Choose(Compiled made, string? family) {
+        if (family == null && made.Worlds.Count == 1) return made.Worlds.Single();
+        return made.Worlds.FirstOrDefault(w => w.World == family) ?? throw new IOException(
+            made.Worlds.Count == 0 ? "No world found. Give a source directory with a world." :
+            $"Choose a world with --world. The sources declare {string.Join(", ", made.Worlds.Select(w => w.World))}.");
+    }
+
+    static Checkpoint? Save(Compiled made, WorldProduct world, string output, ulong tick, out string root) {
+        root = Path.Combine(output, "run", string.Join('+', made.Worlds.Select(w => w.World).Order(StringComparer.Ordinal)));
+        if (!InstallRecord.Files(root).Any(File.Exists)) return null;
+        var record = InstallRecord.Of(root);
+        var last = LocalPlayer.Last(root, record, world.World);
+        if (last is null) return null;
+        if (last.Tick > tick) throw new IOException($"The save is at tick {last.Tick}. Give --dice {last.Of.Nonce} or a recording to start earlier.");
+        if (last.Plan != world.Plan.Hash)
+            throw new IOException($"The save at tick {last.Tick} belongs to another plan. Give the sources at that save. A migration needs its plans and switch tick.");
+        if (last.Of != record.Worlds.Single(w => w.Of.Family == world.World).Of)
+            throw new IOException("The checkpoint belongs to another world. Restore the save or use --dice.");
+        return last;
+    }
+
+    internal static void Say(string path, string field, ulong tick, string? dice, bool deeper, string? against, Action<string> say,
+        string? tape, string? family, string output) {
+        var made = Compile(path);
+        var recording = tape is null ? null : Recording.Decode(File.ReadAllBytes(tape));
+        var world = Choose(made, family ?? recording?.Of.Family);
+        var place = Find(world, field);
+        if (recording != null && dice != null) throw new IOException("The recording supplies the world identity. Omit --dice.");
+        string root = "";
+        var saved = dice == null && recording == null ? Save(made, world, output, tick, out root) : null;
+        if (saved != null && against != null)
+            throw new IOException($"A comparison needs both histories. Give --dice {saved.Of.Nonce} to compare from the start.");
+        var identity = saved?.Of ?? recording?.Of ?? LocalPlayer.IdentityOf(world.World, dice ?? "0");
+        dice ??= identity.Nonce.TrimEnd('0').PadLeft(1, '0');
+        if (saved == null && recording == null && (world.Plan.Ports.Count + world.Plan.Asks.Count + world.Plan.Answers.Count > 0))
+            say($"Playing {world.World} without other worlds. Give --recording for delivered samples, questions and answers.");
+        var history = new History(made, world, identity, tick, recording);
+        if (saved != null) history.Restore(saved, root);
+        void Answer(History replay, Location location, ulong when, Compiled? compared = null) {
+            location = location.Resolve(replay.Memory);
+            if (location.Pool is { Counted: false } pool && !pool.Present(replay.Memory)) {
+                var generation = pool.Generation ?? pool.Given(replay.Memory);
+                if (generation == 0 || generation > pool.Given(replay.Memory)) {
+                    say($"{field} = none after tick {when} (no such member yet)");
+                    return;
+                }
+                var gone = pool with { Generation = generation };
+                var removed = replay.Removal(gone);
+                var detail = removed == 0 ? $"already gone at the save at tick {saved?.Tick}" : $"gone, removed at tick {removed}";
+                say($"{field} = none after tick {when} (member {pool.Place}:{generation} {detail})");
+                if (removed != 0) replay.Explain(removed, pool.Word, deeper, say, compared, gone);
+                return;
+            }
+            var (time, offset) = location.Writer(replay.Memory, replay.Last);
+            if (location.Script is { } script) {
+                var at = location.Offset;
+                var since = time > 0 ? $"since tick {time}" : saved != null ? $"already in the save at tick {saved.Tick}" : "never started";
+                say($"{field} = {script.Value(replay.Memory, at, when)} after tick {when} (script state here {since})");
+                if (script.Wait(replay.Memory, at) is { } wait) {
+                    var due = script.Due(replay.Memory, at);
+                    var until = wait.Has("until");
+                    say($"  {ScriptPlace.SiteOf(wait, script.Script.Name)}  {(until ? "first check" : "due")} at tick {due}");
+                    // An unsuccessful test leaves the deadline and tag untouched. Trace
+                    // this tick's decision instead of inferring it from end-of-tick state.
+                    if (until && when >= due && when > time && when > (saved?.Tick ?? 0)) {
+                        replay.Explain(when, at, deeper, say, compared, waiting: true);
+                        return;
+                    }
+                }
+                if (time != 0) replay.Explain(time, at, deeper, say, compared);
+                return;
+            }
+            var value = location.Read(replay.Memory);
+            var origin = time > 0 ? $"last written at tick {time}" : saved != null ? $"already in the save at tick {saved.Tick}" : "never written";
+            say($"{field} = {value} after tick {when} ({origin})");
+            if (time != 0) replay.Explain(time, offset, deeper, say, compared);
+        }
+        if (against is null) {
+            history.PlayTo(tick);
+            Answer(history, place, tick);
+            return;
+        }
+
+        bool seed = against.Length is > 0 and <= 32 && against.All(char.IsAsciiHexDigit);
+        var edited = seed ? made : Compile(against);
+        var other = Choose(edited, world.World);
+        if (world.World != other.World) throw new IOException($"Compare two versions of `{world.World}`. The second world is `{other.World}`.");
+        var target = Find(other, field);
+        if ((target.Type != place.Type && place.Script?.Member is not (".left" or ".running")) || target.Script?.Member != place.Script?.Member ||
+            (place.Pool?.Counted == true) != (target.Pool?.Counted == true))
+            throw new IOException($"The type of `{field}` changed. Select a field with the same type in both worlds.");
+        if (seed && recording != null) throw new IOException("A recording fixes the dice. Give edited sources to --against.");
+        var second = new History(edited, other, seed ? LocalPlayer.IdentityOf(other.World, against.ToLowerInvariant()) : identity, tick, recording);
+
+        // A difference can disappear again. Stop at the first unequal pair, even if the final values match.
+        for (ulong t = 0; ; t++) {
+            history.PlayTo(t);
+            second.PlayTo(t);
+            if (!place.Same(history.Memory, target, second.Memory, t)) {
+                say($"{field} first difference at tick {t}");
+                say($"In {path} with dice {dice}");
+                Answer(history, place, t, seed ? null : edited);
+                say(seed ? $"With dice {against}" : $"In {against} with dice {dice}");
+                Answer(second, target, t, seed ? null : made);
+                return;
+            }
+            if (t == tick) break;
+        }
+        say($"{field} has no difference through tick {tick}.");
+    }
+
+    sealed partial record Location(int Offset, LType Type, List<int>? Tags = null, Population? Pool = null) {
+        int Size => Pool is { Counted: true } p ? p.Layout.Words * sizeof(ulong) : Measure.Of(Type, LayoutRule.State).Size;
+        int Absent(byte[] arena) => Pool?.Present(arena) == false ? Pool.Word : Tags?.FirstOrDefault(at => arena[at] == 0, -1) ?? -1;
+        public ReadOnlySpan<byte> Value(byte[] arena) => Absent(arena) >= 0 ? [] : arena.AsSpan(Offset, Size);
+        public (ulong Tick, int Offset) Writer(byte[] arena, ulong[] times) {
+            if (Absent(arena) is >= 0 and var tag) return (times[tag], tag);
+            var latest = Offset;
+            var end = Offset + Size;
+            for (var at = Offset + 1; at < end; at++)
+                if (times[at] > times[latest]) latest = at;
+            return (times[latest], latest);
+        }
+
+        public string Read(byte[] arena) {
+            if (Pool is { Counted: true } pool) return pool.Count(arena).ToString();
+            if (Absent(arena) >= 0) return "none";
+            string One(Kind kind, int at) => LocalPlayer.Number(kind, arena.AsSpan(at));
+            switch (Type) {
+                case ScalarType s: return One(s.Kind, Offset);
+                case HandleType: return $"{One(Kind.U32, Offset)}:{One(Kind.U32, Offset + sizeof(uint))}";
+                case StructType record:
+                    var offsets = Measure.Struct(record, LayoutRule.State).Offsets;
+                    var members = record.Fields.Select((f, i) => $"{f.Name} = {new Location(Offset + offsets[i], f.Type).Read(arena)}");
+                    return $"{{{string.Join(", ", members)}}}";
+                case ArrayType a:
+                    const int preview = 8;
+                    var stride = Stride(a);
+                    var values = Enumerable.Range(0, Math.Min(a.Count, preview)).Select(i => new Location(Offset + i * stride, a.Element).Read(arena));
+                    return $"[{string.Join(", ", values)}{(a.Count > preview ? ", ..." : "")}]";
+                case VecType v:
+                    var items = Enumerable.Range(0, v.Count).Select(i => One(v.Element, Offset + i * v.Element.Size));
+                    return $"({string.Join(", ", items)})";
+                case EnumType e:
+                    var tag = One(e.Whole, Offset);
+                    var value = e.Values.FirstOrDefault(v => v.Number.ToString() == tag);
+                    if (value?.Of is { } payload) {
+                        var inside = new Location(Offset + Measure.Named(e, LayoutRule.State).Room, payload);
+                        return e.Optional ? inside.Read(arena) : $"{value.Key}({inside.Read(arena)})";
+                    }
+                    return value?.Key ?? tag;
+                default: return Type.ToString()!;
+            }
+        }
+    }
+
+    static int Stride(ArrayType array) {
+        var (size, align) = Measure.Of(array.Element, LayoutRule.State);
+        return Measure.Round(size, align);
+    }
+
+    const string Lanes = "xyzw";
+
+    static Location Find(WorldProduct world, string field) {
+        var dot = field.IndexOf('.');
+        if (dot <= 0) throw new IOException("Give a field as `instance.field`.");
+        var block = world.Plan.Blocks.FirstOrDefault(b => b.Key == field[..dot])
+            ?? throw new IOException($"World `{world.World}` has no instance `{field[..dot]}`.");
+        LType type = world.Layout(block.Layout).Root;
+        int offset = (int)block.Offset;
+        List<int>? tags = null;
+        Population? population = null;
+        for (int at = dot; at < field.Length;) {
+            while (type is EnumType { Optional: true } optional) {
+                (tags ??= []).Add(offset);
+                offset += Measure.Named(optional, LayoutRule.State).Room;
+                type = optional.Values[1].Of!;
+            }
+            var prefix = field[..at];
+            if (type is PoolType pool) {
+                if (field[at..] == ".count") return new(offset, LType.Of(Kind.U32), Pool: new(pool, offset, -1));
+                if (field[at] != '[' || field.IndexOf(']', at + 1) is not (>= 0 and var close))
+                    throw new IOException($"Give a member such as `{prefix}[0]`, or ask for `{prefix}.count`.");
+                population = Member(world, block, pool, offset, prefix, field[(at + 1)..close]);
+                type = pool.Element;
+                offset = population.Slot;
+                at = close + 1;
+                continue;
+            }
+            if (field[at] == '[') {
+                var end = field.IndexOf(']', at + 1);
+                if (type is not ArrayType array) throw new IOException($"`{prefix}` is not an array. Remove the index.");
+                if (end < 0 || !int.TryParse(field.AsSpan(at + 1, end - at - 1), out var index))
+                    throw new IOException($"Give an integer index after `{prefix}`, for example `{prefix}[0]`.");
+                if ((uint)index >= array.Count) throw new IOException($"Index `{index}` is outside `{prefix}`. Use `0..{array.Count}`.");
+                offset += index * Stride(array);
+                type = array.Element;
+                at = end + 1;
+                continue;
+            }
+            if (field[at++] != '.') throw new IOException($"Expected a member or index after `{prefix}`.");
+            int start = at;
+            while (at < field.Length && field[at] is not ('.' or '[')) at++;
+            var name = field[start..at];
+            if (type is VecType v && name.Length == 1 && Lanes.IndexOf(name[0]) is >= 0 and var lane && lane < v.Count) {
+                offset += lane * v.Element.Size;
+                type = v.Lane;
+            } else if (type is StructType s && Enumerable.Range(0, s.Fields.Count).FirstOrDefault(i => s.Fields[i].Name == name, -1) is >= 0 and var j) {
+                offset += Measure.Struct(s, LayoutRule.State).Offsets[j];
+                type = s.Fields[j].Type;
+                if (type is StructType record && field[at..] is "" or ".running" or ".left" && ScriptPlace.Named(world, block, name, record) is { } script)
+                    return new(offset, type) { Script = ScriptPlace.Of(script) with { Member = field[at..] } };
+            } else if (prefix == block.Key && world.Made.GetValueOrDefault(block.Key)?.Symbol?.Passes
+                .FirstOrDefault(p => p.Name == name) is { Kernel: { } kernel } pass) {
+                var source = kernel.Syntax.Tree.Source;
+                var line = source.Position(kernel.Syntax.Span.Start).Line;
+                var reads = pass.Samples.Select(s => s.Field).Where(f => f.Of is null && f.Name != Scripts.Clock)
+                    .Select(f => $"{block.Key}.{f.Name}").Distinct().ToList();
+                var hint = reads.Count == 0 ? "" : $" The kernel reads {string.Join(", ", reads)}.";
+                throw new IOException($"`{prefix}.{name}` is a compute pass at {Path.GetFileName(source.Path)}:{line}. " +
+                    $"Its results belong to a frame and have no value at a simulation tick.{hint}");
+            } else {
+                var other = world.Plan.Blocks.FirstOrDefault(b => world.Layout(b.Layout).Root.Fields.Any(f => f.Name == name));
+                throw new IOException($"`{prefix}` has no field `{name}`." + (other is null ? "" : $" Try `{other.Key}.{name}`."));
+            }
+        }
+        if (type is ArrayType or PoolType) throw new IOException($"Choose an element of `{field}`, for example `{field}[0]`.");
+        return new(offset, type, tags, population);
+    }
+
+    static string Name(WorldProduct world, int offset, bool scalar, out bool kept) {
+        kept = false;
+        foreach (var b in world.Plan.Blocks) {
+            if (offset < b.Offset || offset >= b.Offset + b.Size) continue;
+            var name = b.Key;
+            offset -= (int)b.Offset;
+            LType type = world.Layout(b.Layout).Root;
+            while (true) {
+                if (type is StructType s) {
+                    var offsets = Measure.Struct(s, LayoutRule.State).Offsets;
+                    var j = Array.FindLastIndex(offsets, n => n <= offset);
+                    if (j < 0) break;
+                    name += "." + s.Fields[j].Name;
+                    offset -= offsets[j];
+                    type = s.Fields[j].Type;
+                    if (type is StructType record && ScriptPlace.Named(world, b, s.Fields[j].Name, record) is not null &&
+                        offset >= Measure.Struct(record, LayoutRule.State).Offsets[1]) {
+                        kept = true;
+                        return name;
+                    }
+                } else if (type is ArrayType a) {
+                    var stride = Stride(a);
+                    name += $"[{offset / stride}]";
+                    offset %= stride;
+                    type = a.Element;
+                } else if (type is PoolType pool) {
+                    var layout = Measure.Pool(pool, LayoutRule.State);
+                    if (offset < layout.Generations) return $"{name} (occupancy word {offset / sizeof(ulong)})";
+                    if (offset < Measure.Number(pool, LayoutRule.State)) return $"{name}[{(offset - layout.Generations) / sizeof(uint)}] (generation)";
+                    if (offset < layout.Slots) return $"{name} (its number)";
+                    offset -= layout.Slots;
+                    name += $"[{offset / layout.Stride}]";
+                    offset %= layout.Stride;
+                    type = pool.Element;
+                } else if (type is EnumType { Optional: true } optional) {
+                    var room = Measure.Named(optional, LayoutRule.State).Room;
+                    if (offset < room) return name + " (tag)";
+                    offset -= room;
+                    type = optional.Values[1].Of!;
+                } else if (type is HandleType) return name + (offset == 0 ? ".place" : offset == sizeof(uint) ? ".generation" : ".population");
+                else break;
+            }
+            if (scalar && type is VecType vector && offset / vector.Element.Size is var lane && lane < Lanes.Length)
+                name += "." + Lanes[lane];
+            return name;
+        }
+        return "input";
+    }
+
+    // Keep only the last writer of each byte during play. A sparse set of restart points also keeps
+    // those times, so that an equal assignment and a skipped assignment are distinguishable on replay.
+    sealed partial class History {
+        const long CheckpointBytes = 32L << 20;
+        readonly record struct Point(ulong Tick, byte[] Bytes, ulong[] Times);
+        readonly List<Point> points = [];
+        readonly ulong interval;
+        readonly Compiled made;
+        readonly WorldProduct world;
+        readonly Recording? recording;
+        ulong startTick;
+        readonly CallRecords.Playback play;
+        readonly Dictionary<Interpreter, Module> linked = [];
+        readonly Dictionary<Function, Origin> origins = new(ReferenceEqualityComparer.Instance);
+
+        // Closing T can turn one source leaf into a whole record. Closing behaviour then
+        // appends captures. Keep both the original numbering and the end of the real results.
+        void Track(Function version, Function? source, Seq<Shape> types) {
+            if (source is null) origins[version] = default;
+            else if (types.Count == 0) origins[version] = origins.GetValueOrDefault(source, new Origin(source));
+            else {
+                var widths = types.Select(t => t.Leaves.Count()).ToArray();
+                int[] Map(IEnumerable<PType> leaves) => [.. leaves.SelectMany((t, k) => Enumerable.Repeat(k, t.IsOpen ? widths[t.At] : 1))];
+                origins[version] = new(source.Name, version.Results.Count, Map(source.Params.Select(v => v.Type)), Map(source.Results));
+            }
+        }
+        ulong now;
+        Slice? slice;
+        public byte[] Memory => play.Memory;
+        public ulong[] Last { get; }
+
+        public History(Compiled made, WorldProduct world, Identity identity, ulong until, Recording? recording) {
+            (this.made, this.world) = (made, world);
+            this.recording = recording;
+            if (recording != null) {
+                if (recording.Of.Family != world.World) throw new IOException($"The recording is for {recording.Of.Family}. Select that world.");
+                if ((ulong)recording.Inputs.Count < until)
+                    throw new IOException($"The recording ends at tick {recording.Inputs.Count}. Choose an earlier tick.");
+                foreach (var input in recording.Inputs.Take((int)until)) input.Check(world.Plan, world.Layout);
+            }
+            Last = new ulong[world.Plan.ArenaSize];
+            var capacity = Math.Max(1, CheckpointBytes / Math.Max(1, Last.LongLength * (1 + sizeof(ulong))));
+            interval = 1 + (until - 1) / (ulong)capacity;
+            var bodies = new Dictionary<ModuleProduct, Module>(ReferenceEqualityComparer.Instance);
+            Module Body(ModuleProduct product) {
+                if (!bodies.TryGetValue(product, out var body))
+                    bodies.Add(product, body = Lowering.Explained(product.Symbol!, product.Given));
+                return body;
+            }
+            play = CallRecords.Wire(made.Modules, world, identity.World, (block, m, roots, memory) => {
+                var code = Bodies.Linked(Body(m), roots, n => made.Modules.TryGetValue(n, out var p) ? Body(p) : null, origin: Track);
+                var interpreter = new Interpreter(code, memory) {
+                    MemoryBase = CallRecords.Begins,
+                    Reached = (i, address, size) => { if (i is Pir.Store) Written((int)address, size); },
+                };
+                linked.Add(interpreter, code);
+                return interpreter;
+            }, decisions: recording is not null);
+        }
+
+        public void Restore(Checkpoint saved, string root) {
+            var arena = PlaySnapshot.Arena(saved, LocalPlayer.Save(root, saved.Snapshot));
+            Arena.CheckRestore(world.Plan, world.Layout, arena);
+            if (StateHash.Compute(saved.Of.World, saved.Tick, world.Plan.SimPlan, arena) != saved.State)
+                throw new IOException("The saved state does not match its checkpoint. Restore the save or use --dice.");
+            arena.CopyTo(Memory);
+            now = startTick = saved.Tick;
+        }
+
+        void Written(int address, int size) {
+            var offset = address - CallRecords.Begins;
+            if ((uint)offset < Last.Length) Last.AsSpan(offset, size).Fill(now);
+        }
+
+        public void PlayTo(ulong tick) {
+            while (now < tick) {
+                if ((now - startTick) % interval == 0) points.Add(new(now, Memory[..Last.Length], (ulong[])Last.Clone()));
+                Advance();
+            }
+        }
+
+        void Advance() {
+            now++;
+            if (world.Plan.PrevCopies.Count != 0) {
+                var old = Memory[..Last.Length];
+                foreach (var copy in world.Plan.PrevCopies) {
+                    Array.Copy(old, copy.From, Memory, copy.To, copy.Length);
+                    Written(CallRecords.Begins + (int)copy.To, (int)copy.Length);
+                }
+            }
+            var input = recording?.Inputs[(int)now - 1];
+            if (input != null || world.Plan.Seats.Count > 0 || world.Plan.Asks.Count > 0) Input(input ?? TickInput.Empty(now));
+            play.Advance(now, slice is null ? null : Enter, input?.Questions.Count > 0 ? Decide : null);
+        }
+
+        void Enter(CallRecords.Step step, string name) {
+            slice!.Enter(step.Run, linked[step.Run], name);
+            step.Run.Observe = slice.Observe;
+        }
+
+        Slice Trace(ulong tick, Population? removed = null) {
+            var start = points.Last(p => p.Tick < tick);
+            Restart(start);
+            while (now + 1 < tick) Advance();
+            slice = new Slice(made, world, Last, tick, startTick, removed, origins);
+            Advance();
+            foreach (var run in linked.Keys) run.Observe = null;
+            var result = slice;
+            slice = null;
+            return result;
+        }
+
+        // Search the dependencies of this particular write for a line absent from the
+        // other source. A line can move. An unrelated edit elsewhere is not evidence.
+        // Visit each tick once, newest first, so all its wanted locations are known.
+        void Edited(Compiled other, Slice first, ulong tick, int offset, int limit, Action<string> say) {
+            var alternatives = new Dictionary<Source, HashSet<string>>();
+            foreach (var (name, module) in made.Modules) {
+                var then = other.Modules.GetValueOrDefault(name)?.Source;
+                if (module.Source is { } source && source != then)
+                    alternatives[source] = (then?.Text ?? "").Split('\n').Select(line => line.Trim()).ToHashSet(StringComparer.Ordinal);
+            }
+            if (alternatives.Count == 0) return;
+            var wanted = new SortedDictionary<ulong, HashSet<int>> { [tick] = [offset] };
+            while (limit-- > 0 && wanted.Count != 0) {
+                var (when, places) = wanted.Last();
+                wanted.Remove(when);
+                var trace = when == tick ? first : Trace(when);
+                var seen = new HashSet<Cause>();
+                var stack = new Stack<Cause>();
+                if (trace.Removal is { } removal) stack.Push(removal);
+                else foreach (var at in places)
+                    if (trace.Writes.TryGetValue(CallRecords.Begins + at, out var value)) stack.Push(value);
+                while (stack.TryPop(out var item)) {
+                    if (!seen.Add(item)) continue;
+                    if (item.Where is { } site && alternatives.TryGetValue(site.Source, out var lines) && !lines.Contains(site.Code)) {
+                        say($"  Different source on this path at tick {when} in {site.Function}");
+                        say($"    {site}");
+                        return;
+                    }
+                    if (item.Earlier is { } earlier) {
+                        if (!wanted.TryGetValue(earlier.Tick, out var prior)) wanted.Add(earlier.Tick, prior = []);
+                        prior.Add(earlier.Offset);
+                    }
+                    foreach (var parent in item.Parents) stack.Push(parent);
+                }
+            }
+        }
+
+        public void Explain(ulong time, int offset, bool deeper, Action<string> say, Compiled? compared, Population? removed = null, bool waiting = false) {
+            var pending = new Queue<(ulong Tick, int Offset)>();
+            var visited = new HashSet<(ulong, int)>();
+            var lines = deeper ? 80 : 18;
+            var remaining = deeper ? 12 : 4;
+            pending.Enqueue((time, offset));
+            while (lines > 0 && remaining > 0 && pending.TryDequeue(out var key)) {
+                if (!visited.Add(key)) continue;
+                var trace = Trace(key.Tick, key.Tick == time ? removed : null);
+                if (compared != null && key.Tick == time)
+                    Edited(compared, trace, time, offset, deeper ? 64 : 16, say);
+                remaining--;
+                var cause = waiting && key.Tick == time ? trace.WaitTests.GetValueOrDefault(key.Offset)
+                    : trace.Removal ?? trace.Writes.GetValueOrDefault(key.Offset + CallRecords.Begins);
+                if (cause is null)
+                    throw new IOException($"Could not recover the write at tick {key.Tick}.");
+                var seen = new HashSet<Cause>();
+                var groups = new HashSet<Series>();
+                // A loop can do substantial work before reaching the member that got an
+                // answer. Keep the peer and both ticks visible, even on a short screen.
+                if (recording != null) {
+                    var search = new Stack<Cause>();
+                    var visitedHere = new HashSet<Cause>();
+                    var peers = new HashSet<string>();
+                    search.Push(cause);
+                    while (search.TryPop(out var link)) {
+                        if (!visitedHere.Add(link)) continue;
+                        if (link.FromPeer && link.Text is { } text && lines > 1) {
+                            if (peers.Add(text)) { say($"  {text}"); lines--; }
+                            seen.Add(link);
+                        }
+                        foreach (var parent in link.Parents) search.Push(parent);
+                    }
+                }
+                var shown = new HashSet<(Site Site, bool? Held)>();
+                var stack = new Stack<(Cause Cause, int Depth)>();
+                stack.Push((cause, 1));
+                while (lines > 0 && stack.TryPop(out var item)) {
+                    var (node, depth) = item;
+                    if (!seen.Add(node)) continue;
+                    // Only a final value can depend on the whole loop. An intermediate
+                    // read sees a prefix ending at the write from which it took its value.
+                    if (node.Group is { } series && !groups.Add(series)) continue;
+                    if (node.Ordinal > 1) {
+                        var counts = node == cause && node.Group?.Conditions is { } c ? $", condition true {c.Yes} times and false {c.No} times" : "";
+                        say($"  {node.Ordinal} writes{counts}. Showing the last write.");
+                        lines--;
+                    }
+                    if (node.Text is not null && (node.Where is not { } site || shown.Add((site, node.Held)))) {
+                        say(new string(' ', Math.Min(12, depth * 2)) + node.Text);
+                        lines--;
+                        depth++;
+                    }
+                    if (node.Earlier is { } previous) pending.Enqueue(previous);
+                    foreach (var parent in node.Parents.Reverse()) stack.Push((parent, depth));
+                    if (node.Ordinal > 1 && node.Group is { } group) {
+                        if (node == cause && group.Skipped is { } missed) stack.Push((missed, depth));
+                        if (group.Before is { } start) stack.Push((start, depth));
+                    }
+                }
+            }
+            if (!deeper && (lines == 0 || remaining == 0 && pending.Count != 0)) say("  Use --deeper for more.");
+        }
+    }
+}

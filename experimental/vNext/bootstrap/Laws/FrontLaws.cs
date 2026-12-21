@@ -114,11 +114,86 @@ public static partial class FrontLaws {
 
         """;
 
+    const string Waiting = """
+        module Doors
+        state { stock: u32 in 0..=9 = 9 shut: u32 = 0 items: [u32; 4] }
+        script knock(at: u32 in 0..4) {
+          if stock == 0 { return }
+          let far: u32 = stock
+          stock -= 1
+          for i in 0..at {
+            wait 2 seconds
+            if i > 2 { continue }
+            wait 1
+          }
+          shut = sat(shut + far)
+          while true { wait 1 if shut > 5 { return } }
+        }
+        fn each(do: fn(i: u32 in 0..3)) { for i in 0..3 { do(i = i) } }
+        fn open(own: &State) { own.knock(at = 1) }
+        fn close(own: &State) { own.knock.stop() }
+        tick {
+          if not knock.running and knock.left == 0 { knock(at = 2) }
+          open(own = &state)
+          // more
+        }
+
+        """;
+
+    const string Riding = """
+        module Lifts
+        random noise
+        struct Car { floor: u32 = 0 hum: u32 = 0 }
+        state {
+          cars: [Car; 2]
+          any: u32 = 0
+        }
+        script ride(car: &Car, to: u32 in 0..4) {
+          car.hum = next(noise)
+          wait 2 seconds
+          car.floor = to
+        }
+        tick {
+          any = 0
+          if any == 1 { cars[1].ride(to = 2) }
+        }
+
+        """;
+
     const string View = "raw module Wrong\nstruct Box { view: [u8] }\nBODY\n";
     static readonly string Node = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", "node", "node.puck")).ReplaceLineEndings("\n");
 
     static readonly (string Code, string Base, string From, string To)[] Cases = [
         ("L003", View, "BODY", "const x = 'a\nconst y = 1\nfn f() -> u8 { return y }"),
+        // Scripts. A fact about state does not outlive a `wait`, not even of a field that the script never writes.
+        ("R001", Waiting, "  shut = sat(shut + far)", "  if shut > 5 { return }\n  wait 1\n  shut += 1"), ("R001", Waiting, "  stock -= 1", "  wait 1\n  stock -= 1"),
+        ("R011", Waiting, "  shut = sat(shut + far)", "  if shut > 3 { return }\n  items[shut] = 1\n  wait 1\n  items[shut] = 0"),
+        ("N009", Riding, "cars[1].ride(to = 2)", "ride(to = 2)"), ("T026", Riding, "cars: [Car; 2]", "cars: [Car?; 2]"), ("T026", Riding, "cars: [Car; 2]", "cars: Car"), ("T026", Riding, "  cars: [Car; 2]\n", ""),
+        ("T026", Riding, "car: &Car", "car: &State"), ("N002", Riding, "floor: u32 = 0", "ride: u32 = 0"), ("E005", Riding, "next(noise)", "draw(noise, 1)"), ("E005", Riding, "[Car; 2]", "[Car; 70000]"),
+        ("E016", Riding, "  car.floor = to", "  cars[0].ride(to = 1)\n  car.floor = to"), ("A013", Riding, "  wait 2 seconds", "  let other = &cars[0]\n  wait 2 seconds\n  other.floor = 1"),
+        ("A013", Waiting, "let far: u32 = stock", "let far = stock"), ("A013", Waiting, "let far: u32 = stock", "let far: u32 = stock\n  let v = &items\n  wait 1\n  v[0] = 0"),
+        ("A013", Waiting, "for i in 0..at", "for i in 0..u64(at)"),
+        ("A013", View, "BODY", "struct Span { low: u32 = 0 high: u32 = 0 } where low <= high\nstate { met: u32 = 0 }\nscript kept() {\n  let k: Span = Span(low = 1, high = 2)\n  wait 1\n  met = k.high\n}\nbegin { kept() }"),
+        ("T047", View, "BODY", "struct Span { low: u32 = 0 high: u32 = 0 } where low <= high\nstate { met: u32 = 0 }\nscript kept(k: Span) {\n  met = k.high\n  wait 1\n}\nbegin { kept(k = Span()) }"),
+        ("T047", View, "BODY", "struct Span { low: u32 = 0 high: u32 = 0 } where low <= high\nstate { met: [Span; 3] }"),
+        // What a struct says holds of its start values wherever it begins with them, and after a write of one lane.
+        ("R021", View, "BODY", "struct Span { low: u32 = 5 high: u32 } where low <= high\nfn f() -> u32 { let v = stack([Span; 2]) return v[0].high - v[0].low }"),
+        ("R021", View, "BODY", "struct Span { low: u32 = 5 high: u32 = 3 row: [u8; 3] } where low <= high\nfn f() -> u32 { let s = stack(Span) return s.high - s.low }"),
+        ("R021", View, "BODY", "struct Span { low: u32 = 5 high: u32 = 3 row: [u8; 3] } where low <= high\nfn f(s: &Span) { s = Span() }"),
+        ("R021", View, "BODY", "struct Span { low: u32 = 0 high: u32 = 1 } where low < high\nenum Met { full(Span) never }\nfn f() { let v = stack([Met; 2]) v[0] = Met.never }"),
+        ("R021", View, "BODY", "struct Ends { of: i32x2 = (0, 0) } where of.x <= of.y\nfn f(e: Ends, to: i32) -> Ends { var c = e c.of.x = to return c }"),
+        ("R021", View, "BODY", "struct Span { low: u32 = 0 high: u32 = 0 } where low <= high\nfn f(s: &Span) { s.low = 9 }"),
+        // A state is started over where it lies, and only by its own name.
+        ("N001", Waiting, "  stock -= 1", "  let s = State()"), ("N001", Waiting, "  stock -= 1", "  own = State()"), ("T001", Waiting, "  stock -= 1", "  stock = State()"),
+        ("N011", Waiting, "  stock -= 1", "  state = State(knock = 1)"),
+        ("R021", View, "BODY", "struct Bounds { least: fixed64x2 greatest: fixed64x2 } where all(least <= greatest)\nfn f(b: &Bounds, to: fixed64) { if to <= b.greatest.y { b.least.x = to } }"),
+        ("E015", Waiting, "own.knock(at = 1)", "wait 1"), ("E015", Waiting, "  // more", "  wait until shut > 1"), ("E015", Waiting, "let far: u32 = stock", "let far: u32 = stock - 1 else { wait 1 return }"),
+        ("E015", Waiting, "  shut = sat(shut + far)\n", "  each(do = (i) { shut = i wait 1 })\n  shut = sat(shut + far)\n"),
+        ("E016", Waiting, "  shut = sat", "  knock.stop()\n  shut = sat"), ("E016", Waiting, "  shut = sat", "  close(own = &state)\n  shut = sat"),
+        ("R009", Waiting, "while true { wait 1 if", "while true { if shut == 3 { continue } wait 1 if"), ("R009", Waiting, "while true { wait 1 if", "while shut < 9 { if shut == 3 { wait 1 } if"),
+        ("T022", Waiting, "  // more", "  let r = knock(at = 1)\n  shut = r"), ("N010", Waiting, "knock.left == 0", "knock.lefts == 0"), ("N011", Waiting, "  // more", "  knock.due = 3"),
+        ("N009", Waiting, "own.knock.stop()", "knock.stop()"), ("N009", Waiting, "own.knock(at = 1)", "own.shut = own.knock.left"), ("N011", Waiting, "  // more", "  knock = 3"), ("T011", Waiting, "  // more", "  let k = knock"),
+        ("T011", Waiting, "at: u32 in 0..4", "at: [u32]"), ("T033", Waiting, "knock(at = 2)", "knock(2)"), ("T018", Waiting, "knock(at = 2)", "knock()"), ("N002", Waiting, "script knock", "script open() { wait 1 }\nscript knock"),
         ("L003", View, "BODY", "const x = '\\"),
         ("L008", View, "BODY", "const x = '\\\"'"),
         ("L008", View, "BODY", "fn f() -> [u8] { return \"don\\'t\" }"),
@@ -138,6 +213,8 @@ public static partial class FrontLaws {
         ("R016", View, "BODY", "fn f(x: fixed64) -> fixed64 { return x * x * x * x * x }"),
         ("R011", View, "BODY", "fn f(v: [u8; 256], i: u32 in 0..256) -> u8 { return if i % 16 < 15 then v[i + 2] else 0 }"),
         ("R011", View, "BODY", "fn f(v: [u8; 16], a: u32 in 0..16, b: u32 in 0..16) -> u8 { return if a + b < 16 then v[a + b + 1] else 0 }"),
+        ("T036", View, "BODY", "state { a: u32 = 0 } fn run(own: &State, do: fn(i: u32)) { do(i = own.a) } tick { run(own = &state, do = (i) { a = i }) }"),
+        ("T036", View, "BODY", "fn run(do: fn(i: u32) -> u32) -> u32 { return do(i = 1) } fn f() -> u32 { var x: u32 = 0 return x + run(do = (i) { x = i i }) }"),
         ("R001", View, "BODY", "fn f(v: [u8; 256], x: u32 in 0..16, y: u32 in 0..16) -> u8 { return if v[y * 16 + x] >= 4 then v[x * 16 + y] - 4 else 0 }"),
         ("T032", View, "BODY", "fn f(v: [u8; 256], i: u32 in 0..256) -> u8 { return v[i] else 0 }"),
         ("T001", View, "BODY", "fn f(b: i32 in 0..9) -> i32 { var n: i32 = 0 for i in 0..2 { let m = b + i n = m } return n }"),
@@ -290,7 +367,7 @@ public static partial class FrontLaws {
         ("D001", Kinds, "enum Phase {", "/// What a row does.\nenum Phase {"), ("D002", Kinds, "export fn grow(s:", "/// The side of `t`.\nexport fn grow(s:"),
         ("D002", Kinds, "export fn grow(s:", "/// What `Shape.sid` has, or `s.side`.\nexport fn grow(s:"), ("D003", Kinds, "export const most", "/// As old_size had it.\nexport const most"),
         ("E002", Lift, "height = clamp", "add(u32, null, 1) height = clamp"), ("E004", Lift, "return x * 2", "return twice(x)"),
-        ("E003", Lift, "shown(height)), 0, 1)", "shown(height)), float32((i - 5) % 3), 1)"), ("E003", Lift, "shown(height)), 0, 1)", "shown(height)), float32(sat(i * 2147483647)), 1)"),
+        ("E003", Lift, "shown(height)), 0, 1)", "shown(height)), float32((i - 5) % 3), 1)"),
         ("E005", Lift, "(corner(i) + (", "(corner(i) * height + ("), ("E005", Lift, "fn twice(x: fixed64) -> fixed64 { return x * 2 }", "random luck\nfn twice(x: fixed64) -> fixed64 { return x * fixed64(next(luck) >> 31) }"),
         ("T042", Lift, "tick {\n  let step", "random luck timeless\ntick {\n  count = i32(next(luck) >> 2)\n  let step"),
         ("T042", Lift, "tick {\n  let step", "random luck\ntick {\n  count = i32(next(luck) >> 2)\n  on = draw(luck, 7) > 5\n  let step"),
@@ -305,7 +382,7 @@ public static partial class FrontLaws {
         ("F001", Lift, "offset: fixed64 = 0.1", "offset: fixed64 = 0.1 from height"), ("F002", Lift, "offset: fixed64 = 0.1", "offset: fixed64 = 0.1 retired height"), ("F003", Lift, "on: bool", $"{new string('a', 70)}: bool"),
         ("W001", Lift, "  rate 60\n", ""), ("W002", Lift, "rate 60", "rate 11"), ("W003", Lift, "lever = pad", "lever = pda"), ("W004", Lift, "lever = pad", "levre = pad"), ("W005", Lift, "lever = pad", ""),
         ("W006", Lift, "  budget { cpu 64 KiB, gpu 1 MiB }\n", ""), ("W007", Lift, "64 KiB", "64 kilobytes"),
-        ("T034", Stub, "module Math\n", "module Math\nfn f(a: u64x4, b: u64x4) -> u64x4 { return wrap(a * (b >> 32)) }\n"), ("T034", Stub, "module Math\n", "module Math\nfn f(a: u64x4) -> u64x4 { return ~a }\n"),
+        ("T034", Stub, "module Math\n", "module Math\nfn f(a: u64x4, b: u64x4) -> u64x4 { return wrap(a * (b >> 32)) }\n"), ("T034", Stub, "module Math\n", "module Math\nfn f(a: u64x4) -> u64x4 { return wrap(a - (a >> 1)) }\n"),
         ("T034", Lift, "height = clamp", "let four = (u64(1), 2, 3, 4) let most = max(four, (4, 3, 2, 1)) height = clamp"),
         // View diagnostics must report only the expected code.
         // Unprovable or unsound bounds conditions.
@@ -382,6 +459,53 @@ public static partial class FrontLaws {
         foreach (var gap in new[] { "", "\t" }) {
             var order = Compile("module Test\nfn f(x: u8) -> u8 { return x }\nusual" + gap + "(x: u8) { f(x = x) }\nexample { true }\n");
             Assert.True(order.All is [{ Code: "X001", Message.Help: { } move }] && move.Contains("`usual`"), $"A test after `usual` needs a placement error.\n{string.Join('\n', order.All)}");
+        }
+        var kernels = Compile(GpuLaws.Kernels);
+        Assert.True(kernels.Succeeded, string.Join('\n', kernels.Diagnostics));
+        const string beacons = """
+            module Court
+            struct Light { ink: u32x3 power: fixed64 }
+            state { lights: [Light; 2] }
+            fn same(a: T, b: T) -> bool where T in any { return a == b }
+            pass ink: compute(2) { kernel(i: element_index) -> u32x3 { shown(lights[i].ink) } }
+            pass repeated: compute(2) {
+              kernel(i: element_index) -> u32 {
+                return if same(a = ink[i], b = ink[0]) and ink[i] == ink[0] then 1 else 0
+              }
+            }
+            pass matches: compute(2) {
+              kernel(i: element_index) -> u32 {
+                let other = if i == 0 then latest(lights[1]) else latest(lights[0])
+                let equal = same(a = latest(lights[i]), b = other)
+                return if equal and latest(lights[i]) == other then 1 else 0
+              }
+            }
+            """;
+        var same = Compile(beacons);
+        Assert.True(same.Succeeded, string.Join('\n', same.Diagnostics));
+        var blended = Compile(beacons.Replace("latest", "shown", StringComparison.Ordinal));
+        Assert.True(blended.Diagnostics.Any(d => d.Code == "E007"), "An interpolated float cannot stand for a fixed-point member.");
+        foreach (var (access, code) in new[] { ("series[777]", "R005"), ("following[i]", "E003") }) {
+            var bad = Compile(GpuLaws.Kernels.Replace("series[i]", access, StringComparison.Ordinal));
+            Assert.True(bad.Diagnostics.Any(d => d.Code == code), $"{access} should produce {code}: {string.Join('\n', bad.Diagnostics)}");
+        }
+        // What one block of a call changes, another may not take for what it was, also as the number of an element that an earlier pass made, and in either order.
+        const string reads = "read = () { cells[x] }", moves = "move = () { x = 2 }";
+        foreach (var (call, last, code) in new[] { ($"after({reads}, {moves})", 2, "R005"), ($"turned({moves}, {reads})", 2, "R005"), ($"after({reads}, {moves})", 1, (string?)null) }) {
+            var asked = Compile($$"""
+                module Test
+                fn after(read: fn() -> i32, move: fn()) -> i32 { move() return read() }
+                fn turned(move: fn(), read: fn() -> i32) -> i32 { move() return read() }
+                pass cells: compute(2) { kernel(i: element_index) -> i32 { return i } }
+                pass seen: compute(2) {
+                  kernel(i: element_index) -> i32 {
+                    var x: i32 in 0..={{last}} = 0
+                    let n = {{call.Replace("x = 2", $"x = {last}", StringComparison.Ordinal)}}
+                    return n
+                  }
+                }
+                """);
+            Assert.Equal(code ?? "", string.Join(' ', asked.Diagnostics.Where(d => !d.Remark).Select(d => d.Code).Distinct()), $"{call} up to {last}: {string.Join('\n', asked.Diagnostics)}");
         }
         var sampled = Lift.Replace("state {", "struct Dot { pos: fixed64x2 mark: u8 }\nstate { dots: [Dot; 3]", StringComparison.Ordinal)
             .Replace("(corner(i) + (shown(offset), shown(height))", "let mark = shown(dots[i].mark)\n    (corner(i) + shown(dots[i].pos)", StringComparison.Ordinal);

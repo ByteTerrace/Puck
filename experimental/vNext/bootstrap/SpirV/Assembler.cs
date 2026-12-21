@@ -71,6 +71,7 @@ public sealed class Assembler {
     }
 
     public uint Constant(uint type, uint bits) => Unique($"const {type} {bits}", Section.Global, Ops.Constant, id => [type, id, bits]);
+    public uint Constant64(uint type, ulong bits) => Unique($"const {type} {bits}", Section.Global, Ops.Constant, id => [type, id, (uint)bits, (uint)(bits >> 32)]);
     public uint ConstantBool(uint type, bool value) => Unique($"bool {type} {value}", Section.Global, value ? Ops.ConstantTrue : Ops.ConstantFalse, id => [type, id]);
     public uint ConstantComposite(uint type, params uint[] parts) => Unique($"composite {type} ({string.Join(',', parts)})", Section.Global, Ops.ConstantComposite, id => [type, id, .. parts]);
 
