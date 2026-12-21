@@ -1771,8 +1771,8 @@ public sealed partial class Checker {
                 if (y1.Op == Form.Read && x1.BetweenSteps(scale)) return NamePart(l.Span, a.Type, why, "R017");
             }
             var step = x1.With(y1);
-            if (Formula.Width(x1.At(step)) > 192 || Formula.Width(y1.At(step)) > 192)
-                return NamePart(a.Exact is null ? r.Span : l.Span, a.Type, "this comparison needs more than 192 bits");
+            if (Formula.Width(x1.At(step)) > Formula.MostBits || Formula.Width(y1.At(step)) > Formula.MostBits)
+                return NamePart(a.Exact is null ? r.Span : l.Span, a.Type, "this comparison");
             if (where == Where.Constant && a is Literal && b is Literal)
                 return CompareNumbers(x1.At(step).Low, y1.At(step).Low);
             if (a.Exact is not null || b.Exact is not null) return new Comparison(cmp, a, b);

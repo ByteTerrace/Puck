@@ -7,10 +7,15 @@ namespace Puck.Compiler;
 
 public sealed partial class Lowering {
     sealed partial class Body {
-        // Integer held in 64, 128 or 192 bits. The 192-bit form combines a u64 low word with a signed i128 high pair.
-        readonly record struct Number(Value Low, Value? High = null) {
-            public int Bits => High is null ? Low.Type.Width : 192;
-            public Value[] Words => High is null ? [Low] : [Low, High];
+        // Integer held in 64, 128, 192 or 256 bits. The 192-bit form combines a u64 low word with a signed i128 high pair; the 256-bit
+        // form puts a second u64 word, Mid, between them.
+        readonly record struct Number(Value Low, Value? High = null, Value? Mid = null) {
+            public int Bits => High is null ? Low.Type.Width : Mid is null ? 192 : 256;
+            public Value[] Words => High is null ? [Low] : Mid is null ? [Low, High] : [Low, Mid, High];
+            /// <summary>A number from the values of <see cref="Words"/>.</summary>
+            public static Number Of(Value[] w) => w.Length switch { 1 => new(w[0]), 2 => new(w[0], w[1]), _ => new(w[0], w[2], w[1]) };
+            /// <summary>The four words of a 256-bit number, low first, each a u64.</summary>
+            public bool Wider => Mid is not null;
         }
         static readonly PType I64 = PType.Of(Kind.I64), U64 = PType.Of(Kind.U64),
             I128 = PType.Of(Kind.I128), U128 = PType.Of(Kind.U128);
@@ -26,22 +31,41 @@ public sealed partial class Lowering {
         Value Bit(Value b, PType type) => Take(b, Integer(type, 1), Integer(type, 0));
         Value Wide(Value a, Value b) => Emit(v => new MultiplyWide(v, a, b, false), "product", a.Type == U64 ? U128 : I128);
 
-        static int Size(int bits) => bits <= 64 ? 64 : bits <= 128 ? 128 : 192;
-        Number Num(BigInteger n, int bits) => bits > 128 ? new(Integer(U64, n), Integer(I128, n >> 64))
+        /// <summary>The widest a formula may need.</summary>
+        const int MostBits = Formula.MostBits;
+        static int Size(int bits) => bits <= 64 ? 64 : bits <= 128 ? 128 : bits <= 192 ? 192 : bits <= MostBits ? MostBits
+            : throw new UnreachableException($"a formula of {bits} bits passed the checker's limit");
+        Number Num(BigInteger n, int bits) => bits > 192 ? new(Integer(U64, n), Integer(I128, n >> 128), Integer(U64, n >> 64))
+            : bits > 128 ? new(Integer(U64, n), Integer(I128, n >> 64))
             : new(Integer(bits > 64 ? I128 : I64, n));
+        Value Top(Value pair) => As(Op(Arith.Shr, pair, 64), U64);
+        Value Joined(Value low, Value high, PType pair) => Op(Arith.Or, As(low, pair), Op(Arith.Shl, As(high, pair), 64));
+        /// <summary>The four u64 words of a 256-bit number, low first.</summary>
+        Value[] Words4(Number x) => [x.Low, x.Mid!, As(x.High!, U64), Top(x.High!)];
+        Number Of4(Value[] w) => new(w[0], Joined(w[2], w[3], I128), w[1]);
         Number Resize(Number x, int bits) {
             if (Size(bits) == x.Bits) return x;
             if (bits <= 64) return new(As(x.Low, I64));
             if (bits <= 128) return new(x.High is null ? As(x.Low, I128)
-                : Op(Arith.Or, As(x.Low, I128), Op(Arith.Shl, x.High, 64)));
-            return new(As(x.Low, U64), x.Bits == 64 ? As(Op(Arith.Shr, x.Low, 63), I128) : Op(Arith.Shr, x.Low, 64));
+                : x.Wider ? Joined(x.Low, x.Mid!, I128) : Op(Arith.Or, As(x.Low, I128), Op(Arith.Shl, x.High, 64)));
+            if (Size(bits) == 192) {
+                if (x.Wider) return new(x.Low, Op(Arith.Or, As(x.Mid!, I128), Op(Arith.Shl, x.High!, 64)));
+                return new(As(x.Low, U64), x.Bits == 64 ? As(Op(Arith.Shr, x.Low, 63), I128) : Op(Arith.Shr, x.Low, 64));
+            }
+            // To 256 bits: the words below keep their bits, and the high pair takes the sign, or zero for an unsigned value.
+            if (x.High is not null) return new(x.Low, Op(Arith.Shr, x.High, 64), As(x.High, U64));
+            if (x.Bits == 64) {
+                var sign = Op(Arith.Shr, As(x.Low, I64), 63);
+                return new(As(x.Low, U64), x.Low.Type.Kind == Kind.U64 ? Integer(I128, 0) : As(sign, I128), x.Low.Type.Kind == Kind.U64 ? Integer(U64, 0) : As(sign, U64));
+            }
+            return new(As(x.Low, U64), x.Low.Type.Kind == Kind.U128 ? Integer(I128, 0) : Op(Arith.Shr, As(x.Low, I128), 127), Top(x.Low));
         }
 
         Number Sum(Number a, Number b, bool sub = false, Mode mode = Mode.Wrap) {
             var op = sub ? Arith.Sub : Arith.Add;
             if (a.High is null) return new(Op(op, a.Low, b.Low, mode));
+            if (a.Wider || b.Wider) return Of4(Chain(Words4(Resize(a, 256)), Words4(Resize(b, 256)), sub));
             // Emit a three-word carry chain so Flags can pass both carries in CF.
-            Value Top(Value pair) => As(Op(Arith.Shr, pair, 64), U64);
             var (x, y) = (a.High, b.High!);
             var (xm, ym, xh, yh) = (As(x, U64), As(y, U64), Top(x), Top(y));
             var carry = Constant(PType.Bool, 0);
@@ -56,11 +80,84 @@ public sealed partial class Lowering {
             return new(lo, Op(Arith.Or, As(mid, I128), Op(Arith.Shl, As(hi, I128), 64)));
         }
 
+        /// <summary>Adds or subtracts word lists of one length, carrying from the lowest word up. A null word of either is zero:
+        /// below the first word that moves, nothing is emitted.</summary>
+        Value[] Chain(Value?[] x, Value?[] y, bool sub) {
+            var carry = Constant(PType.Bool, 0);
+            var words = new Value[x.Length];
+            var still = true;
+            for (var i = 0; i < x.Length; i++) {
+                if (still && y[i] is null || still && x[i] is null && !sub) {
+                    words[i] = x[i] ?? y[i] ?? Integer(U64, 0);
+                    continue;
+                }
+                still = false;
+                var word = new Value(Fresh("word"), U64);
+                var next = new Value(Fresh(sub ? "borrow" : "carry"), PType.Bool);
+                Add(new Carry(word, next, sub, x[i] ?? Integer(U64, 0), y[i] ?? Integer(U64, 0), carry));
+                (carry, words[i]) = (next, word);
+            }
+            return words;
+        }
+
+        /// <summary>The unsigned words of a number below 256 bits and whether its top word is signed.</summary>
+        (Value[] Words, bool Signed) Unsigned(Number x) => x.High is not null ? (x.Wider ? Words4(x) : [x.Low, As(x.High, U64), Top(x.High)], true)
+            : x.Low.Type.Width == 64 ? ([As(x.Low, U64)], x.Low.Type.Kind != Kind.U64)
+            : ([As(x.Low, U64), Top(x.Low)], x.Low.Type.Kind != Kind.U128);
+
+        // Schoolbook modulo 2^256 over each operand's own words. A signed operand's top word is signed and the words below unsigned.
+        // Two signed top words make one signed product. A signed top word s beside an unsigned word u gives U(s)u less 2^64 u when
+        // s < 0, so u is taken off one word up under s's sign. Products whose high half falls past the top keep their low half.
+        Number Product256(Number a, Number b) {
+            var (x, xs) = Unsigned(a);
+            var (y, ys) = Unsigned(b);
+            const int k = 4;
+            var (xTop, yTop) = (xs ? x.Length - 1 : -1, ys ? y.Length - 1 : -1);
+            Value Sign(Value[] words) => As(Op(Arith.Shr, As(words[^1], I64), 63), U64);
+            var acc = new Value?[k];
+            void Place(Value?[] row, int at) {
+                if (acc[at..].All(w => w is null)) {
+                    for (var i = 0; i < row.Length; i++) acc[at + i] = row[i];
+                    return;
+                }
+                var sum = Chain([.. acc[at..]], [.. row, .. new Value?[k - at - row.Length]], false);
+                for (var i = 0; i < sum.Length; i++) acc[at + i] = sum[i];
+            }
+            var less = new List<(Value Word, int At)>();
+            for (var i = 0; i < x.Length; i++) {
+                var lows = new List<Value>();
+                var highs = new List<Value>();
+                for (var j = 0; j < y.Length && i + j < k; j++) {
+                    if (i + j == k - 1) {
+                        lows.Add(Op(Arith.Mul, x[i], y[j]));
+                        continue;
+                    }
+                    var both = i == xTop && j == yTop;
+                    var p = both ? Wide(As(x[i], I64), As(y[j], I64)) : Wide(x[i], y[j]);
+                    lows.Add(As(p, U64));
+                    highs.Add(Top(p));
+                    if (!both && j == yTop) less.Add((Op(Arith.And, x[i], Sign(y)), i + j + 1));
+                    if (!both && i == xTop) less.Add((Op(Arith.And, y[j], Sign(x)), i + j + 1));
+                }
+                var width = Math.Min(lows.Count + (highs.Count > 0 ? 1 : 0), k - i);
+                Value?[] row = [.. lows, .. new Value?[width - lows.Count]];
+                if (highs.Count > 0) row = Chain(row, [null, .. highs.Take(width - 1), .. new Value?[Math.Max(0, width - 1 - highs.Count)]], false);
+                Place(row, i);
+            }
+            Value[] whole = [.. acc.Select(w => w ?? Integer(U64, 0))];
+            foreach (var (word, at) in less.Where(l => l.At < k)) {
+                whole = [.. whole[..at], .. Chain(whole[at..], [word, .. new Value?[k - at - 1]], true)];
+            }
+            if (x.Length + y.Length < k) return Resize(Number.Of(x.Length + y.Length == 2 ? [Joined(whole[0], whole[1], I128)] : [whole[0], Joined(whole[1], whole[2], I128)]), 256);
+            return Of4(whole);
+        }
+
         Number Product(Number a, Number b, int bits) {
             if (bits <= 128) {
                 if (bits > 64 && a.Bits == 64 && b.Bits == 64) return new(Wide(a.Low, b.Low));
                 return new(Op(Arith.Mul, Resize(a, bits).Low, Resize(b, bits).Low));
             }
+            if (bits > 192) return Product256(a, b);
             if (a.Bits < b.Bits) (a, b) = (b, a);
             if (a.Bits <= 128 && b.Bits == 64) {
                 // (h B + l) s, B = 2^64. Unsigned low product adds an extra l B when s < 0; subtract l from the upper pair.
@@ -83,20 +180,39 @@ public sealed partial class Lowering {
             if (n.IsOne) return Resize(a, bits);
             if (n.IsPowerOfTwo && bits <= 128 && n.GetBitLength() <= bits) return new(Op(Arith.Shl, Resize(a, bits).Low, (int)n.GetBitLength() - 1));
             // Shifting a 128-bit value left by 64..191 bits leaves zero in the low u64 word.
-            if (n.IsPowerOfTwo && bits == 192 && n.GetBitLength() is > 64 and <= 192) {
+            if (n.IsPowerOfTwo && Size(bits) == 192 && n.GetBitLength() is > 64 and <= 192) {
                 return new(Integer(U64, 0), Op(Arith.Shl, Resize(a, 128).Low, (int)n.GetBitLength() - 65));
             }
+            if (n.IsPowerOfTwo && Size(bits) == 256) return Left(Resize(a, 256), (int)n.GetBitLength() - 1);
             return Product(a, Num(n, (int)n.GetBitLength() + 1), bits);
         }
 
         Value CompareNumbers(Cmp op, Number a, Number b) {
             if (a.High is null) return Test(op, a.Low, b.Low);
-            var equal = Test(Cmp.Eq, a.High, b.High!);
-            var low = Test(op, a.Low, b.Low);
-            return Take(equal, low, Test(op, a.High, b.High!));
+            if (a.Wider || b.Wider) (a, b) = (Resize(a, 256), Resize(b, 256));
+            var equal = Test(Cmp.Eq, a.High!, b.High!);
+            // Below a 256-bit number's high pair, its two low words compare as one unsigned pair.
+            var low = a.Wider ? Test(op, Joined(a.Low, a.Mid!, U128), Joined(b.Low, b.Mid!, U128)) : Test(op, a.Low, b.Low);
+            return Take(equal, low, Test(op, a.High!, b.High!));
         }
-        Number SelectNumber(Value p, Number a, Number b) => new(Take(p, a.Low, b.Low),
-            a.High is null ? null : Take(p, a.High, b.High!));
+        Number SelectNumber(Value p, Number a, Number b) {
+            if (a.Wider || b.Wider) (a, b) = (Resize(a, 256), Resize(b, 256));
+            return new(Take(p, a.Low, b.Low), a.High is null ? null : Take(p, a.High, b.High!), a.Mid is null ? null : Take(p, a.Mid, b.Mid!));
+        }
+
+        /// <summary>A 256-bit number shifted left by <paramref name="by"/> bits, the low ones zero.</summary>
+        Number Left(Number a, int by) {
+            var w = Words4(a);
+            var (words, bits) = (by / 64, by % 64);
+            var moved = new Value[4];
+            for (var i = 3; i >= 0; i--) {
+                var from = i - words;
+                if (from < 0) moved[i] = Integer(U64, 0);
+                else if (bits == 0) moved[i] = w[from];
+                else moved[i] = from == 0 ? Op(Arith.Shl, w[from], bits) : Op(Arith.Or, Op(Arith.Shl, w[from], bits), Op(Arith.Shr, w[from - 1], 64 - bits));
+            }
+            return Of4(moved);
+        }
         Number Negative(Number a) => Sum(Num(0, a.Bits), a, true);
         Number Magnitude(Number a, Value negative) => SelectNumber(negative, Negative(a), a);
         Value BelowZero(Number a) => Test(Cmp.Lt, a.High ?? a.Low, Integer((a.High ?? a.Low).Type, 0));
@@ -108,7 +224,7 @@ public sealed partial class Lowering {
             // When only the low `modulo` bits are needed, sums and products truncate inputs to that width.
             var truncate = modulo > 0 && bits > modulo && f.Op is Form.Add or Form.Sub or Form.Product;
             if (truncate) bits = modulo;
-            if (finalAdd && bits == 192 && f is { Op: Form.Add or Form.Sub, Lanes: 1,
+            if (finalAdd && bits > 128 && f is { Op: Form.Add or Form.Sub, Lanes: 1,
                     A: { Op: Form.Add or Form.Sub, A.Op: Form.Add or Form.Sub } }
                 && Balanced(f) is { } sum) return [sum];
             switch (f.Op) {
@@ -146,11 +262,12 @@ public sealed partial class Lowering {
                     Either(condition, [result], () => Arm(f.A), () => Arm(f.B));
                     var words = now[result];
                     now.Remove(result);
-                    return [.. Enumerable.Range(0, lanes).Select(i => bits == 192 ? new Number(words[2*i], words[2*i+1]) : new Number(words[i]))];
+                    var each = Num(0, bits).Words.Length;
+                    return [.. Enumerable.Range(0, lanes).Select(i => Number.Of(words[(each * i)..(each * i + each)]))];
                 }
             }
             // Only the final add or subtract may saturate to i128. Overflow still selects the same endpoint after the shift.
-            var overflow = finalAdd && bits == 192 && f.Op is Form.Add or Form.Sub
+            var overflow = finalAdd && bits > 128 && f.Op is Form.Add or Form.Sub
                 && Formula.Width(f.A.At(f.Unit)) <= 128 && Formula.Width(f.B.At(f.Unit)) <= 128;
             if (overflow) bits = 128;
             return Pairs(Aligned(f.A), Aligned(f.B), (a, b) => f.Op is Form.Add or Form.Sub
@@ -204,7 +321,7 @@ public sealed partial class Lowering {
                 return c.Op == Cmp.Gt ? outside : Test(Cmp.Eq, outside, Integer(PType.Bool, 0));
             }
             var bits = Size(Math.Max(Formula.Width(x.At(unit)), Formula.Width(y.At(unit))));
-            if (bits == 192 && Unsigned(x.At(unit)) && Unsigned(y.At(unit))) {
+            if (bits > 128 && Unsigned(x.At(unit)) && Unsigned(y.At(unit))) {
                 Value Pair(Formula f) => As(Scale(Numerators(f, unsignedPair: true)[0], f.Count(unit), 128).Low, U128);
                 return Test(c.Op, Pair(x), Pair(y));
             }
@@ -247,6 +364,14 @@ public sealed partial class Lowering {
                 var (q, r) = Of(As(n.Low, type), By(type, (BigInteger.One << type.Width) - 1));
                 return (new(As(q, n.Low.Type)), new(As(r, n.Low.Type)));
             }
+            if (most <= ulong.MaxValue && n.Wider) {
+                // The high pair first, then each word below with the remainder carried into it.
+                var b = By(U128, ulong.MaxValue);
+                var (high, over) = Of(As(n.High, U128), b);
+                var (mid, more) = Of(Op(Arith.Or, Op(Arith.Shl, over, 64), As(n.Mid!, U128)), b);
+                var (low, rest) = Of(Op(Arith.Or, Op(Arith.Shl, more, 64), As(n.Low, U128)), b);
+                return (new(As(low, U64), As(high, I128), As(mid, U64)), new(As(rest, U64), Integer(I128, 0), Integer(U64, 0)));
+            }
             if (most <= ulong.MaxValue) {
                 var b = By(U128, ulong.MaxValue);
                 var (high, over) = Of(As(n.High, U128), b);
@@ -254,16 +379,19 @@ public sealed partial class Lowering {
                 return (new(As(low, U64), As(high, I128)), new(As(rest, U64), Integer(I128, 0)));
             }
             var work = new Variable("division", Ty.I64, VariableKind.Local, default);
-            now[work] = [.. n.Words, .. Num(0, 192).Words];
+            var (bits, each) = (n.Bits, n.Words.Length);
+            d = Resize(d, bits);
+            now[work] = [.. n.Words, .. Num(0, bits).Words];
             (Number, Number) Read() {
                 var w = now[work];
-                return (new(w[0], w[1]), new(w[2], w[3]));
+                return (Number.Of(w[..each]), Number.Of(w[each..]));
             }
-            Loop([work], 192, _ => { }, () => {
+            Number One(Value bit) => n.Wider ? new(bit, Integer(I128, 0), Integer(U64, 0)) : new(bit, Integer(I128, 0));
+            Loop([work], bits, _ => { }, () => {
                 var (q, r) = Read();
-                var moved = Sum(Sum(r, r), new(Bit(BelowZero(q), U64), Integer(I128, 0)));
+                var moved = Sum(Sum(r, r), One(Bit(BelowZero(q), U64)));
                 var enough = Op(Arith.Or, BelowZero(moved), CompareNumbers(Cmp.Ge, moved, d));
-                var next = Sum(Sum(q, q), new(Bit(enough, U64), Integer(I128, 0)));
+                var next = Sum(Sum(q, q), One(Bit(enough, U64)));
                 now[work] = [.. next.Words, .. SelectNumber(enough, Sum(moved, d, true), moved).Words];
             }, false, null);
             var answer = Read();
@@ -273,6 +401,7 @@ public sealed partial class Lowering {
 
         Number Shift(Number n, int shift, bool floor) {
             if (shift == 0) return n;
+            if (n.Wider) return Right(n, shift, floor);
             if (!floor) {
                 var word = shift < 64 || n.High is null ? n.Low : n.High;
                 var odd = Op(Arith.And, Op(Arith.Shr, word, shift - (word == n.Low ? 0 : 64)), 1);
@@ -282,6 +411,22 @@ public sealed partial class Lowering {
             if (shift >= 64) return new(Op(Arith.Shr, n.High, shift - 64));
             var low = Op(Arith.Or, Op(Arith.Shr, n.Low, shift), Op(Arith.Shl, As(n.High, U64), 64 - shift));
             return new(low, Op(Arith.Shr, n.High, shift));
+        }
+
+        /// <summary>A 256-bit number shifted right by <paramref name="shift"/> bits, to the nearest with ties to even unless <paramref name="floor"/>,
+        /// held in the fewest words that the shifted value needs.</summary>
+        Number Right(Number n, int shift, bool floor) {
+            if (!floor) {
+                var odd = Op(Arith.And, Op(Arith.Shr, Words4(n)[shift / 64], shift % 64), 1);
+                n = Sum(Sum(n, Num((BigInteger.One << (shift - 1)) - 1, 256)), Resize(new(As(odd, I64)), 256));
+            }
+            var w = Words4(n);
+            var (words, bits) = (shift / 64, shift % 64);
+            var high = Op(Arith.Shr, n.High!, shift >= 128 ? shift - 128 : shift >= 64 ? shift - 64 : shift);
+            if (shift >= 128) return new(high);
+            Value Funnel(Value low, Value above) => bits == 0 ? low : Op(Arith.Or, Op(Arith.Shr, low, bits), Op(Arith.Shl, above, 64 - bits));
+            if (words == 1) return new(Funnel(w[1], w[2]), high);
+            return new(Funnel(w[0], w[1]), high, Funnel(w[1], w[2]));
         }
 
         // Compute floor or nearest-even n*N/D for N < D, or return null. For 0 <= n - least < 2^64 use N/D rounded up to 64 or 128 fractional bits
@@ -412,7 +557,9 @@ public sealed partial class Lowering {
                 var pair = square;
                 square = Emit(v => new Prove(v, pair, 0, most, false), "square", U128);
             } else if (whole.High is not null && most > UInt128.MaxValue) {
-                square = Take(Test(Cmp.Gt, whole.High, Integer(I128, ulong.MaxValue)), Integer(U128, UInt128.MaxValue), square);
+                // Nonnegative: at least 2^128 when the high pair holds more than its low word (192 bits) or anything at all (256).
+                var past = whole.Wider ? Test(Cmp.Ne, whole.High, Integer(I128, 0)) : Test(Cmp.Gt, whole.High, Integer(I128, ulong.MaxValue));
+                square = Take(past, Integer(U128, UInt128.MaxValue), square);
             }
             var q = Emit(v => new Pir.Unary(v, UnaryOp.Sqrt, square), "root", I64);
             if (divisor.IsOne) return new(q);
@@ -496,7 +643,7 @@ public sealed partial class Lowering {
                     return FixedWord(As(Op(Arith.Shr, Op(Arith.Add, Op(Arith.Add, word, step.D / 2 - 1), odd), places), I64));
                 }
                 if (moduloPair) return FixedWord(RoundedPair(Resize(n, 128).Low, shift, false, false));
-                if (!root && divisor is null && !floor && t.IsFixed && shift is > 64 and < 127 && n.High is not null) {
+                if (!root && divisor is null && !floor && t.IsFixed && shift is > 64 and < 127 && n.High is not null && !n.Wider) {
                     // Any nonzero discarded low word acts purely as a sticky bit for tie breaking.
                     return FixedWord(RoundedPair(n.High, shift - 64, !wrap && !f.Rounded(scale).Within(Range.Of(t)), false, sticky: n.Low));
                 }
@@ -537,7 +684,9 @@ public sealed partial class Lowering {
                 if (result.High is not null) {
                     var small = Resize(result, 64).Low;
                     var held = Take(BelowZero(result), Integer(I64, Fixed.Least(t.Kind)), Integer(I64, Fixed.Max(t.Kind)));
-                    return FixedWord(Take(Test(Cmp.Eq, result.High, As(Op(Arith.Shr, small, 63), I128)), small, held));
+                    var fits = Test(Cmp.Eq, result.High, As(Op(Arith.Shr, small, 63), I128));
+                    if (result.Wider) fits = Op(Arith.And, fits, Test(Cmp.Eq, result.Mid!, As(Op(Arith.Shr, small, 63), U64)));
+                    return FixedWord(Take(fits, small, held));
                 }
                 var known = !root && divisor is null && f.Rounded(scale).Within(Range.Of(t));
                 return FixedWord(As(result.Low, I64, known ? ConvertOp.Wrap : ConvertOp.Narrow));
