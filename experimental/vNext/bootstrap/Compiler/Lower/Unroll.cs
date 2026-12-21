@@ -92,7 +92,7 @@ public sealed class Unroll {
     }
 
     /// <summary>Returns the operation cost of one iteration, or <see langword="null"/> if it contains a nested loop, call, or stack buffer.</summary>
-    static int? Size(Region r) => Rewrite.All(r).Any(i => i is Loop or Call or CallPointer or Stack) ? null : Rewrite.All(r).Sum(i => i switch {
+    static int? Size(Region r) => Rewrite.All(r).Any(i => i is Loop or Call or CallPointer or Pir.Split or Stack) ? null : Rewrite.All(r).Sum(i => i switch {
         If => 1,
         Conversion { Op: ConvertOp.Convert, A.Type.IsInt: true, Result.Type.IsInt: true } or Offset or Indexed => 0,  // Assume a free widening and foldable addressing for this estimate.
         _ => (int)Cost.Own(i),

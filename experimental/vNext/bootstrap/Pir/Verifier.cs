@@ -80,7 +80,7 @@ public static class Verifier {
     static readonly ConditionalWeakTable<Function, string> right = [];
     /// <summary>The symbols that each function names.</summary>
     static readonly ConditionalWeakTable<Function, string[]> Named = [];
-    static string[] NamesIn(Function f) => [.. Rewrite.All(f.Body).Select(i => i switch { Call c => c.Callee, Lookup l => l.Table, AddressOf a => a.Symbol, _ => null }).OfType<string>().Distinct()];
+    static string[] NamesIn(Function f) => [.. Rewrite.All(f.Body).Select(i => i switch { Call c => c.Callee, Lookup l => l.Table, AddressOf a => a.Symbol, Split s => s.Body, _ => null }).OfType<string>().Distinct()];
 
     static void CheckPushLayout(PushBlock p) {
         var fields = p.Members.Select(x => new Field(x.Name, ToLayout(x.Type))).ToArray();
@@ -107,6 +107,9 @@ public static class Verifier {
         foreach (var i in r.Body) {
             if (i is Call c) {
                 yield return c.Callee;
+            }
+            if (i is Split s) {
+                yield return s.Body;
             }
             foreach (var sub in i.Regions) {
                 foreach (var x in Calls(sub)) {
@@ -375,6 +378,12 @@ public static class Verifier {
                 var member = pushes[p.Block].Members.FirstOrDefault(x => x.Name == p.Member);
                 Require.That(member is not null && member.Type == p.Result.Type, "PIR10", $"Function `@{f.Name}`: push block `{p.Block}` has no member `{p.Member}` of type `{p.Result.Type}`");
             }
+            if (instr is Split s) {
+                Require.That(f.Effect is Effect.Sim or Effect.Present, "PIR08", $"Function @{f.Name}: `split` is allowed only under effect `sim` or `present`, found `{Named(f.Effect)}`. Keep the loop as it is.");
+                Require.That(functions.TryGetValue(s.Body, out var steps), "PIR09", $"Function @{f.Name}: `split` body @{s.Body} is not defined in this module.");
+                Require.That(steps!.Stage == Stage.None && steps.Inbound == Convention.Puck && f.Effect.HasFlag(steps.Effect), "PIR09", $"Function @{f.Name} (`{Named(f.Effect)}`) cannot split its steps into @{steps.Name} (`{Named(steps.Effect)}`).");
+                Require.That(steps.Params.Select(p => p.Type).SequenceEqual(Split.Params) && steps.Results.SequenceEqual(Split.Results), "PIR06", $"Function @{f.Name}: `split` body @{s.Body} must be `({string.Join(", ", Split.Params)}) -> ({string.Join(", ", Split.Results)})`.");
+            }
             if (instr is Call { } x && externals.TryGetValue(x.Callee, out var e)) {
                 Require.That(f.Effect.HasFlag(e.Effect) && (f.Effect != Effect.Gpu || e.Convention == Convention.Puck), "PIR09", $"Function @{f.Name} (`{Named(f.Effect)}`) cannot call external @{e.Name} (`{Named(e.Effect)}`, convention `{e.Convention}`).");
                 Matches(x.Args.Take(e.Params.Count), e.Params, $"@{e.Name}'s arguments");
@@ -541,6 +550,9 @@ public static class Verifier {
                 case CallPointer c:
                     Must(c.Target.Type == PType.Ptr && c.Args.Concat(c.Results).All(v => !v.Type.IsVector) && c.Results.Count <= 1, "requires a `ptr` target, scalar arguments and at most one scalar result");
                     Must(c.Convention != Convention.Puck || !c.Variadic, "cannot use variadic arguments with the Puck calling convention");
+                    break;
+                case Split s:
+                    Is(s.Context.Type == PType.Ptr && s.Count.Type == PType.U32 && s.Result.Type == PType.U32 && s.Grain >= 1, $"requires a `ptr` context, a `u32` number of steps, a `u32` result and at least one step in a range, found `{s.Context.Type}`, `{s.Count.Type}`, `{s.Result.Type}` and `{s.Grain}`");
                     break;
                 case Yield or Next or Return or Call or If or Loop or PushLoad or ShownLoad:
                     break;

@@ -61,7 +61,7 @@ public static class Linker {
             string Symbol(string name) => exports.GetValueOrDefault(name) ?? Named(name);
             Region Renamed(Region r) => r with {
                 Body = r.Body.Select(i => Rewrite.Map(i, v => v, v => v, Renamed) switch {
-                    Call c => c with { Callee = Symbol(c.Callee) }, Lookup l => l with { Table = Shared(l.Table) }, AddressOf a => a with { Symbol = Shared(a.Symbol) }, var same => same,
+                    Call c => c with { Callee = Symbol(c.Callee) }, Lookup l => l with { Table = Shared(l.Table) }, AddressOf a => a with { Symbol = Shared(a.Symbol) }, Pir.Split s => s with { Body = Symbol(s.Body) }, var same => same,
                 }).ToArray(),
             };
             return m with {

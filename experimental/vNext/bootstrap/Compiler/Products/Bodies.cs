@@ -19,12 +19,12 @@ public static class Bodies {
         static readonly ConditionalWeakTable<Function, Own> all = [];
         public static Own Of(Function f) => all.GetValue(f, static f => new(f));
 
-        public string[] Uses => field ??= [.. Rewrite.All(f.Body).Select(i => i switch { Call c => c.Callee, Lookup l => l.Table, AddressOf a => a.Symbol, _ => null }).OfType<string>().Distinct()];
+        public string[] Uses => field ??= [.. Rewrite.All(f.Body).Select(i => i switch { Call c => c.Callee, Lookup l => l.Table, AddressOf a => a.Symbol, Pir.Split s => s.Body, _ => null }).OfType<string>().Distinct()];
         public Digest Text => (text ??= new(Hash(Printer.Print(new Module("", Seq<PushBlock>.Empty, new[] { f }))))).Value;
         StrongBox<Digest>? text;
         /// <summary>How often it calls each function, and the symbols whose address it takes.</summary>
         public (IReadOnlyList<(string Callee, int Sites)> Calls, string[] Addressed) Sites => (sites ??= new(([.. Rewrite.All(f.Body).OfType<Call>().GroupBy(c => c.Callee, StringComparer.Ordinal).Select(g => (g.Key, g.Count()))],
-            [.. Rewrite.All(f.Body).OfType<AddressOf>().Select(a => a.Symbol)]))).Value;
+            [.. Rewrite.All(f.Body).Select(i => i switch { AddressOf a => a.Symbol, Pir.Split s => s.Body, _ => null }).OfType<string>()]))).Value;
         StrongBox<(IReadOnlyList<(string, int)>, string[])>? sites;
         /// <summary>True once <see cref="WorkedOut"/> found no call in it with an argument that is a constant, so that no callee can change what it makes of it.</summary>
         public bool Unknowing { get; set; }
