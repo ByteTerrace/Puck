@@ -12,7 +12,7 @@ import Vk
 const none: u32 = 0xFFFFFFFF
 
 /// Lifecycle state of the current frame slot.
-// A submit returning device-lost counts as submitted so shutdown does not resubmit it.
+// A submit returning VK_ERROR_DEVICE_LOST counts as submitted so shutdown does not resubmit it.
 export enum SlotState { submitted acquired reset }
 
 /// Per-frame-in-flight command buffer and synchronization objects.
@@ -38,16 +38,17 @@ export struct Block {
   view: Drawing.View                 // Render target view populated by begin_frame.
   part_began: u64                    // Start timestamp of the stage currently being timed, ns.
   frames: u64                        // Total frames presented.
-  skipped: u32                       // Frames skipped due to timeout or missing image.
+  skipped: u32                       // Frames skipped due to gate timeout or failed acquire.
   handovers: u32                     // Swapchain worker handovers performed.
   suboptimal_acquires: u32           // Suboptimal results returned by acquire.
   suboptimal_presents: u32           // Suboptimal results returned by present.
   lost_presents: u32                 // Out-of-date results returned by present.
 }
 
-// Initialization and teardown (creating window thread only).
+// Initialization and teardown (window thread only).
 
-/// Opens Vulkan on platform window `os` and builds the first swapchain unless the window is zero-sized.
+/// Opens Vulkan on platform window `os` and builds the initial swapchain unless the window is zero-sized or the surface
+/// is lost. Returns `Device.Opened.ready` on success, or the failed initialization stage after cleaning up.
 export fn open(host: Host, g: &Block, os: &[u8; 4096]) -> Device.Opened {
   let opened = Device.open(host = host, d = &g.device, os = os)
   if opened != .ready {
@@ -75,7 +76,7 @@ export fn open(host: Host, g: &Block, os: &[u8; 4096]) -> Device.Opened {
 
 struct Commands { buffers: [ptr; 2] }
 
-// The command pool, two frame slots (a command buffer, an acquire semaphore, a fence).
+// Creates the command pool and two frame slots (each with a command buffer, acquire semaphore, and signaled fence).
 fn frame_objects(g: &Block, d: &Device.Block, commands: &Commands) -> bool {
   let info = stack(size(Vk.CommandPoolCreateInfo))
   Vk.startCommandPoolCreateInfo(s = &Vk.CommandPoolCreateInfo(info))
@@ -129,8 +130,8 @@ fn make_fence(d: &Device.Block, out: ptr) -> bool {
   )
 }
 
-/// Drains the GPU and destroys all Vulkan resources after helper threads exit. Returns `false` if the device is not yet
-/// idle; retry later.
+/// Drains the GPU and destroys all Vulkan resources after helper threads exit. Returns `false` if draining fails
+/// (other than device loss); keep resources and retry later.
 export fn close(g: &Block) -> bool {
   if g.device.vk.handle == null { return true }
   if not drained(g = &g) { return false }
@@ -210,7 +211,7 @@ export fn pace(host: Host, g: &Block) -> u64 {
   return at
 }
 
-// Whether the oldest present not known to have taken effect has, after so long at most.
+// Returns true if the oldest unconfirmed present completes within ns nanoseconds.
 fn seen_next(host: Host, g: &Block, ns: u64) -> bool {
   return g.pacer.waits
       and g.device.health == .well
@@ -219,8 +220,7 @@ fn seen_next(host: Host, g: &Block, ns: u64) -> bool {
       and wait_seen(host = host, g = &g, id = wrap(g.pacer.seen + 1), ns = ns) == .success
 }
 
-// Waits so long at most for a present of the current swapchain to take effect (vkWaitForPresent2KHR), and tells the
-// pacer.
+// Waits up to ns nanoseconds for present id on the current swapchain via vkWaitForPresent2KHR and updates Pacer.
 fn wait_seen(host: Host, g: &Block, id: u64, ns: u64) -> Vk.Result {
   let info = stack(size(Vk.PresentWait2InfoKHR))
   Vk.startPresentWait2InfoKHR(s = &Vk.PresentWait2InfoKHR(info))
@@ -339,7 +339,7 @@ fn acquire(host: Host, g: &Block, r: &Pacer.Record, s: &Slot) -> bool {
   return begin_view(g = &g, c = &g.swapchains.chains[k], s = &s)
 }
 
-// The acquired image as a view being recorded.
+// Resets the slot fence, begins command recording, populates g.view, and transitions the image for color writes.
 fn begin_view(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
   if g.state == .acquired {
     if Vk.resetFences(d = &g.device.vk, fenceCount = 1, pFences = address(s.done)) != .success { return false }
@@ -430,7 +430,7 @@ struct Submission {
 fn submit(g: &Block, c: &Swapchains.Chain, s: &Slot, a: &Submission) -> bool {
   let output = Vk.PipelineStageFlags2.color_attachment_output
   semaphore_at(i = &a.wait, semaphore = s.acquired, stages = output)
-  semaphore_at(i = &a.signal, semaphore = c.semaphores[g.image & 7], stages = .all_commands)      // after the image's transition to PRESENT_SRC
+  semaphore_at(i = &a.signal, semaphore = c.semaphores[g.image & 7], stages = .all_commands)      // After the transition to PRESENT_SRC_KHR.
   Vk.startCommandBufferSubmitInfo(s = &a.commands)
   a.commands.commandBuffer = g.view.commands
   Vk.startSubmitInfo2(s = &a.submit)
@@ -465,7 +465,7 @@ struct Presentation {
   index: u32
 }
 
-// Presents the image, with its id where that can be waited for. Whether it was presented.
+// Calls vkQueuePresentKHR (with a present ID when supported) and returns true if accepted or suboptimal.
 fn present_image(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, id: u64, a: &Presentation) -> bool {
   Vk.startPresentInfoKHR(s = &a.info)
   if g.pacer.waits {
@@ -489,7 +489,7 @@ fn present_image(host: Host, g: &Block, r: &Pacer.Record, c: &Swapchains.Chain, 
   return presented(g = &g, said = Device.observed(d = &g.device, result = said))
 }
 
-// Counts a present and what the driver said of it. Whether the image is presented.
+// Updates frame and present counters and rebuild state for result said; returns true if accepted or suboptimal.
 fn presented(g: &Block, said: Vk.Result) -> bool {
   g.frames = wrap(g.frames + 1)
   let shown = said == .success or said == .suboptimal_khr
@@ -504,7 +504,7 @@ fn presented(g: &Block, said: Vk.Result) -> bool {
   return shown
 }
 
-// Acquire, present and the pacer's waits can all be the first to report a lost surface or an obsolete chain.
+// Acquire, present, and present waits can all be the first to report a lost surface or an out-of-date swapchain.
 fn block(g: &Block, said: Vk.Result) {
   g.swapchains.chains[g.swapchains.current & 3].blocked = true
   if said == .error_surface_lost_khr {
@@ -514,6 +514,7 @@ fn block(g: &Block, said: Vk.Result) {
   }
 }
 
-/// Returns the worst-case wait duration (ns) for one frame from `pace` through `present`: four pacing waits, one 100 ms
-/// destruction gate wait, fence/acquire/present-wait (one timeout each), and a handover (ten timeouts).
+/// Returns the worst-case wait budget (ns) for one frame from `pace` through `present`: 100 ms for the destruction gate
+/// plus 17 `Pacer.timeout` intervals (four for pacing, one each for fence, acquire, and present-wait, and ten for a
+/// handover).
 export fn frame_bound_ns() -> u64 { return 100000000 + 17 * Pacer.timeout }

@@ -470,7 +470,8 @@ fn make_pipeline(
   Vk.startPipelineRenderingCreateInfo(s = &a.rendering)
   a.rendering.colorAttachmentCount = 1
   a.rendering.pColorAttachmentFormats = address(a.format)
-  // Dynamic rendering requires every pipeline to declare depthAttachmentFormat even when depth testing is disabled.
+  // Dynamic rendering requires every pipeline in a depth-attached pass to declare depthAttachmentFormat even when depth
+  // testing is disabled.
   if deep { a.rendering.depthAttachmentFormat = Device.depth_format }
   Vk.startGraphicsPipelineCreateInfo(s = &a.info)
   a.info.pNext = address(a.rendering)
@@ -639,10 +640,10 @@ fn spill_statistic(name: ptr) -> bool {
       or Device.same(a = name, b = "Stack Size")
 }
 
-// ---- prepare: a program
+// Program preparation.
 
-/// Prepares frame program bytes at `program` (`length` bytes) into inactive slot `which` (`0` or `1`) using `present`
-/// bytes and `schema` digest. Leaves the slot empty and logs FRM10 on failure.
+/// Prepares frame program bytes at `program` (`length` bytes) into inactive slot `which` (`0` or `1`) for a
+/// presentation block of `present` bytes and 32-byte `schema` digest. Leaves the slot empty and logs FRM10 on failure.
 export fn prepare(
   host: Host,
   d: &Device.Block,
@@ -810,7 +811,7 @@ export enum Drawn {
   no_program
 }
 
-// Scratch structs used during vkCmdBeginRendering.
+// Scratch structures for one frame record.
 struct FrameCall {
   rendering: Vk.RenderingInfo
   color: Vk.RenderingAttachmentInfo
@@ -822,7 +823,8 @@ struct FrameCall {
 }
 
 /// Records frame program slot `which` into `v`, clearing the color image and sampling `region` at world time `at`
-/// (1/65,536-tick units). Passes that read present fields are skipped until a matching tick slot is published.
+/// (1/65,536-tick units). Skips passes that read present fields until a matching tick slot is published. Returns
+/// `Drawn.mismatched` on schema mismatch (FRM09) or `Drawn.no_program` if the slot is empty or lacks depth.
 export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32, region: ptr, at: u64) -> Drawn {
   if v.commands == null { return .no_commands }
   if w.programs[which & 1].program == null { return .no_program }
@@ -965,7 +967,7 @@ fn draw(d: &Device.Block, w: &Block, commands: ptr, pass: &Pass, through: &Pipel
   )
 }
 
-/// Resets `commands` and begins recording for one-time submission.
+/// Resets `commands` and begins recording for one-time submission. Returns `false` on failure.
 export fn begin_commands(d: &Device.Block, commands: ptr) -> bool {
   let info = stack(size(Vk.CommandBufferBeginInfo))
   if Vk.resetCommandBuffer(d = &d.vk, commandBuffer = commands, flags = 0) != .success { return false }

@@ -30,7 +30,7 @@ export struct Record {
   wait: u32              // Wait for earlier present completion, ns.
   release: u32           // Swapchain retirement release check, ns.
   handover: u32          // Swapchain worker handover duration, ns.
-  waited: i32            // Present-wait VkResult (0 when completed).
+  waited: i32            // Present-wait VkResult (0 for success or no wait).
   gate: u32              // Wait for swapchain destruction gate, ns.
   start: u64             // Target frame start timestamp, ns.
   holds: u64             // Predicted display refresh timestamp (ns), or 0 if unknown.
@@ -62,12 +62,13 @@ export struct Block {
   between: u64           // Accumulated idle/caller time since the prior present, ns.
   lost: u64              // Accumulated failed acquire time since the prior present, ns.
   tries: u32             // Failed acquire attempts since the prior present.
-  quiet: u32             // Always 0; futex word used for pacing sleeps.
+  quiet: u32             // Always 0; host wait word used for pacing sleeps.
   waits: bool            // True when present-wait2 is supported (set at open).
   records: [Record; 64]  // Ring buffer indexed by present ID mod 64.
 }
 
-/// Resets pacing and lag-tracking state when switching to a new swapchain.
+/// Resets present-ID window and lag-tracking state when switching to a new swapchain (retains `Block.lead` and frame
+/// timing accumulators).
 export fn switch_to(p: &Block) {
   p.first = wrap(p.presented + 1)
   p.seen = p.presented
@@ -113,8 +114,8 @@ export fn end_record(p: &Block, now: u64) {
 // Next-frame scheduling.
 
 /// Returns the target start timestamp (ns) for the next frame, placed `Block.lead` before the earliest unclaimed
-/// refresh. On variable-refresh displays, targets `Refresh.cycle` + `behind_panel` after the previous start. Returns
-/// `now` when the refresh cycle is unknown. Clamps total wait to at most two refresh cycles.
+/// refresh. On variable-refresh displays, targets `Refresh.cycle` plus 0.3 ms (`behind_panel`) after the previous
+/// start. Returns `now` when the refresh cycle is unknown. Clamps wait to at most two refresh cycles.
 export fn next_start(p: &Block, now: u64) -> u64 {
   let cycle = p.display.cycle
   // Anchor to the last failed retry when tries != 0 so start timestamps advance past skipped attempts.
@@ -133,7 +134,7 @@ export fn next_start(p: &Block, now: u64) -> u64 {
   p.lead = min(max(p.lead, cycle / 2), cycle)
   let made = wrap(now + p.lead)
   let next = refresh_after(refreshed = p.display.at, cycle = cycle, at = made)
-  // Advance at most one refresh ahead (queue depth is bounded to two presents by waits_for).
+  // Advance at most one refresh ahead to avoid skipping refreshes when already ahead.
   p.holds = if wrap(holds + cycle / 2) > next then wrap(next + cycle) else next
   p.start = wrap(p.holds - p.lead)
   return p.start
@@ -164,8 +165,8 @@ export fn waited(p: &Block, id: u64, from: u64, now: u64, done: bool) {
   p.asked = 0
 }
 
-// Ignore completions reported before the target refresh: KWin XWayland reports this intermittently and DWM did so on
-// every frame on an RTX 2060. Reporting lag varies by compositor (KWin: 10.7 ms of 16.7 ms), so judge slips relative
+// Ignore completions reported before the target refresh (observed intermittently on KWin XWayland and on every frame
+// under DWM on an RTX 2060). Reporting lag varies by compositor (KWin: 10.7 ms of 16.7 ms), so detect slips relative
 // to the recent minimum; deviations of 2/3 cycle or more count as slipped refreshes.
 fn took_effect(p: &Block, id: u64, since: u64, at: u64) {
   let cycle = p.display.cycle
@@ -213,7 +214,8 @@ fn move(r: &Record, holds: u64) {
   r.moved = true
 }
 
-/// Records present `id` submitted at `now` (ns), adjusting lead and predicted refresh if it missed its target.
+/// Records present `id` submitted at `now` (ns), shifting `Block.holds` and raising `Block.lead` if `now` is past the
+/// target refresh, decaying excess lead, and rotating the lag window every 64 presents.
 export fn presented(p: &Block, id: u64, now: u64) {
   p.presented = id
   p.records[id & 63].presented = now
@@ -232,10 +234,10 @@ export fn presented(p: &Block, id: u64, now: u64) {
   }
 }
 
-/// Returns the earlier present ID to wait on to bound the queue, or `0` if no wait is required. The first four presents
-/// of a swapchain are waited for themselves, so the queue is empty and the lag observed is not that of a late frame.
-/// After that it is the present 2 before the last plus the lag in whole cycles (at most 4), or the one before the last
-/// when the display cycle is unknown.
+/// Returns the earlier present ID to wait on to bound queue depth, or `0` if no wait is needed. Waits directly on each
+/// of the first four presents of a swapchain to measure lag on an empty queue. Thereafter returns the present 2 to 6
+/// behind `Block.presented` (adding whole cycles of `Block.least`, capped at 4), or 1 behind when `Refresh.cycle` is
+/// zero.
 export fn waits_for(p: &Block) -> u64 {
   let back: u64 = if p.presented < wrap(p.first + 4) then 0
       else if p.display.cycle == 0 then 1
@@ -244,7 +246,7 @@ export fn waits_for(p: &Block) -> u64 {
   return if p.waits and id >= p.first then id else 0
 }
 
-/// Sleeps until `wait_slack` before timestamp `at` (ns) using the host wait primitive.
+/// Sleeps until `wait_slack` before timestamp `at` (ns) using up to four host waits, each capped at `timeout`.
 export fn sleep(host: Host, p: &Block, at: u64) {
   for i in 0..4 {
     let left = sat(at - host.now_ns())
