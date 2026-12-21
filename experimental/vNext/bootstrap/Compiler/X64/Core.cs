@@ -56,6 +56,13 @@ public sealed class Core {
     public required (int Split, int Reach, int Plain, int Vector) Forward { get; init; }
     /// <summary>A division's latency is <c>Least</c> plus one cycle every <c>Bits</c> bits of quotient; it holds its unit <c>Held</c> cycles longer (shorter, if negative).</summary>
     public required (int Least, int Bits, int Held) Divide { get; init; }
+    /// <summary>Where the high half of a widening product (<see cref="Uses.Later"/>) takes its second unit when the low half is done, and for how many cycles.</summary>
+    public required (int Places, int Holds) High { get; init; }
+    /// <summary>
+    /// A <c>pdep</c> or <c>pext</c> takes <c>Least</c> cycles and <c>Each</c> more a set bit of its mask, and holds its unit <c>Held</c> cycles
+    /// longer (shorter, if negative).
+    /// </summary>
+    public required (int Least, int Each, int Held) Scatter { get; init; }
     /// <summary>
     /// A wrong guess: dispatch stalls until <c>Again</c> cycles after the jump resolves, which charges <c>Penalty</c> cycles in all, and the
     /// share in percent of unresolved data jumps that fresh inputs make it guess wrong.
@@ -92,6 +99,15 @@ public sealed class Core {
 
     /// <summary>A division's row for a quotient of <paramref name="bits"/> bits, whatever its sign, operand width or divisor.</summary>
     public Timing Divided(in Timing f, int bits) => f with { Latency = Divide.Least + bits / Divide.Bits, Holds = Divide.Least + bits / Divide.Bits + Divide.Held };
+
+    /// <summary>A <c>pdep</c> or <c>pext</c> row for a mask of <paramref name="ones"/> set bits.</summary>
+    public Timing Deposited(in Timing f, int ones) => f with { Latency = Scatter.Least + Scatter.Each * ones, Holds = Scatter.Least + Scatter.Each * ones + Scatter.Held };
+
+    /// <summary>
+    /// The row of <paramref name="i"/> for the usual bits that set its time (<see cref="Hints.Widths"/>): a deposit's or extract's set mask bits,
+    /// or a division's quotient bits.
+    /// </summary>
+    public Timing Sized(in Instruction i, in Timing f, int bits) => i is { Map: 2, Opcode: 0xF5 } ? Deposited(f, bits) : Divided(f, bits);
 
     /// <summary>Picoseconds that <paramref name="cycles"/> take, truncated, or <c>ulong.MaxValue</c> where the product would not fit.</summary>
     public ulong Picoseconds(ulong cycles) => cycles > ulong.MaxValue / Clock.Picoseconds ? ulong.MaxValue : cycles * Clock.Picoseconds / Clock.Cycles;

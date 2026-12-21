@@ -158,6 +158,9 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case MultiplyWide m:
                 Set(m.Result, [m.Carryless ? Int.Carryless(V(m.A)[0], V(m.B)[0]) : V(m.A)[0] * V(m.B)[0]]);
                 break;
+            case Deposit d:
+                Set(d.Result, [d.Extracts ? Int.Extract(d.Result.Type.Kind, V(d.Bits)[0], V(d.Mask)[0]) : Int.Deposit(d.Result.Type.Kind, V(d.Bits)[0], V(d.Mask)[0])]);
+                break;
             case Checksum c:
                 Set(c.Result, [Int.Crc32(V(c.State)[0], V(c.Word)[0])]);
                 break;

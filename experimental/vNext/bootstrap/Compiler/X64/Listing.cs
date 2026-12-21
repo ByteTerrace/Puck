@@ -246,6 +246,10 @@ public static class Listing {
         2 F1 F2 1 0 0 *|crc32|r8, m8
         2 F2 00 0 1 0 *|andn|r4, v4, m4
         2 F2 00 1 1 0 *|andn|r8, v8, m8
+        2 F5 F2 0 1 0 *|pdep|r4, v4, m4
+        2 F5 F2 1 1 0 *|pdep|r8, v8, m8
+        2 F5 F3 0 1 0 *|pext|r4, v4, m4
+        2 F5 F3 1 1 0 *|pext|r8, v8, m8
         2 F6 F2 1 1 0 *|mulx|r8, v8, m8
         2 F6 F2 1 1 1 *|mulx|r8, v8, qword m
         2 F7 66 0 1 0 *|shlx|r4, m4, v4
