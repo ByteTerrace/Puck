@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 /// <summary>Command-line entry point for <c>puckc</c>.</summary>
 public static class Program {
     const string Usage = """
-        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--dice d] [--frames]
+        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--dice d] [--frames] [--end low]
                                                   Play the worlds of these paths together and watch edits. --headless
                                                   plays without a window until Ctrl+C. --ticks n advances the fastest
                                                   world by n more ticks as fast as they compute, without a window or
@@ -15,6 +15,8 @@ public static class Program {
                                                   Resume from <dir>/run/<world>[+<world>...].
                                                   --fresh replaces that save. Use --fresh --dice d to repeat a seed
                                                   (1 to 32 hex digits). --frames includes healthy 300-frame reports.
+                                                  --end low runs the code that every processor can run,
+                                                  also where this one has code of its own.
         puckc why <path> <instance.field> --tick n [--dice d] [--deeper] [--against <dice|path>]
                   [--recording <file>] [--world <name>] [--out <dir>]
                                                   Explain the last assignment and the values that led to it.
@@ -97,7 +99,7 @@ public static class Program {
         string? recording = null, worldName = null;
         string? only = null;
         var runs = Times.Runs;
-        var (fresh, frames, headless, dice, listing, upper, weave) = (false, false, false, (string?)null, false, false, false);
+        var (fresh, frames, headless, dice, listing, upper, weave, low) = (false, false, false, (string?)null, false, false, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--fresh" when args[0] == "run": fresh = true; break;
@@ -112,6 +114,13 @@ public static class Program {
                         Console.Error.WriteLine("puckc: --tick requires a positive integer");
                         return 2;
                     }
+                    break;
+                case "--end" when args[0] == "run":
+                    if (++i >= args.Length || args[i] != "low") {
+                        Console.Error.WriteLine("puckc: --end takes `low`. Without it, the launcher takes the code made for this processor.");
+                        return 2;
+                    }
+                    low = true;
                     break;
                 case "--dice" when args[0] is "run" or "why":
                     if (++i >= args.Length || args[i].Length is 0 or > 32 || !args[i].All(char.IsAsciiHexDigit)) {
@@ -199,7 +208,7 @@ public static class Program {
         var shelf = Shelf.Of(output);
         try {
             if (args[0] == "plant") return Plant(paths, only, weave);
-            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, headless || ticks != 0, frames, shelf);
+            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, headless || ticks != 0, frames, low, shelf);
             if (args[0] == "ask" && listing) {
                 return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
             }
@@ -264,7 +273,7 @@ public static class Program {
         }
         Files.Write(output, result);
         foreach (var m in result.Modules.Values) {
-            Console.WriteLine($"module {m.Name} {(m.Code is null ? "no image (non-Puck imports require executable linking)" : $"image {m.Image}")} interface {m.Interface.Hash} build {m.BuildKey}");
+            Console.WriteLine($"module {m.Name} {(m.Code is null ? "no image (non-Puck imports require executable linking)" : $"image {m.Image}{(m.UpperImage == m.Image ? "" : $" upper image {m.UpperImage}")}")} interface {m.Interface.Hash} build {m.BuildKey}");
         }
         foreach (var w in result.Worlds) {
             Console.WriteLine(w.Plan.Kind == Formats.PlanKind.Node ? $"node {w.World} plan {w.Plan.Hash} (digest in {Path.Combine(output, "w", w.World)}) os {w.Plan.Os.ToString().ToLowerInvariant()}, stack {w.Plan.Budget.StackBytes} bytes, pools (bytes) {string.Join(", ", w.Plan.Budget.Pools.Select(p => $"{p.Name} {p.Bytes}"))}"

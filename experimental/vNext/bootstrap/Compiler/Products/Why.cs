@@ -256,7 +256,10 @@ internal static partial class Why {
             }
             play = CallRecords.Wire(made.Modules, world, identity.World, (block, m, roots, memory) => {
                 var code = Bodies.Linked(Body(m), roots, n => made.Modules.TryGetValue(n, out var p) ? Body(p) : null);
-                var interpreter = new Interpreter(code, memory) { MemoryBase = CallRecords.Begins, Writing = Written };
+                var interpreter = new Interpreter(code, memory) {
+                    MemoryBase = CallRecords.Begins,
+                    Reached = (i, address, size) => { if (i is Pir.Store) Written((int)address, size); },
+                };
                 linked.Add(interpreter, code);
                 return interpreter;
             }, decisions: recording is not null);

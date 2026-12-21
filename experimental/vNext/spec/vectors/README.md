@@ -4,6 +4,7 @@ Select these [laws](../../README.md#build-and-laws) by the answers you need.
 
 | Answers | Laws |
 |---|---|
+| [Processors](cpuid.txt) and the instruction set whose code they run | `stub/ends` |
 | [Argument and result places](abi/locate.txt), [signature hashes](abi/signatures.txt) and refused links | `abi/calls` |
 | [Fixed-point conversions, literals and refusals](fixed/) | `fixed/` |
 | [Fixed formulas](../arithmetic.md#fixed-formulas) evaluated with big integers | `front/formulas` |

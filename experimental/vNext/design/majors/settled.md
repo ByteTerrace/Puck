@@ -9,7 +9,9 @@
 **2 Time.** All five points of the paper, yes: each `wait` ends the tick; starting again starts over, a script that starts or stops itself is refused; `left` is public; locals kept over a `wait` declare their type; a wait's key is its text without numbers and its count, and the author is told
 of a script that stops by an edit. A start marks, and the first part runs after the tick's block. `seconds` by a hidden number that the world fills. And two things for the gallery:
 - One script for each member of a population or an array (two lifts, four fighters, every flower) is the second step, not a far one: the record in the member's struct, as the paper says. Choose the form now, so that the first step does not stand in its way.
-- The counting down stands in one place, so that a pace can join it later: in the time field everything but its caster runs at a tenth of its speed.
+- **A deadline, not a countdown.** The old engine counted down each tick and had to replace it: thousands that wait would write, hash and send something in every tick. A script keeps the value of its clock at which it is due; `left` is worked out from it. The clock is the world's tick, and later one that the author names, a
+  field that runs at its own pace: so the time field and the hit that slows two fighters need nothing else.
+- A group of state that is given its start values stops its scripts, empties its populations and voids their names (a new match).
 
 **3 Facts.** Facts are data, `ResultEnd` goes. `where` with a name and `in` is a clause for types, any other a fact in a `where` of its own. The layout format changes for structs with facts: a migration that breaks one gives the members that it names their start values, the node counts them, and `puckc run` says so. Fixed-point
 relations second, but in this push: `Box(least <= greatest)` is what authors write first. Two parameters that do not overlap (`apart(a, b)`) as a fact, for (5): third, if it falls out.
@@ -19,7 +21,8 @@ what the gallery draws.
 
 **5 Lanes, 6 Cores.** `Apart.Free(Sums, Unless, Writes, Leaves)` or `Not(Because, Why)`; a sum names what it runs through, a pair to compare carries start, step and length for each side. `Apart` first. For (6), after loops: instances of a world that touch nothing of each other (twelve hosted consoles) are free as a whole.
 
-**7 Ends.** Its paper is still being written. Settled for the others: a width that `Tier` gives, 32 or 64 bytes.
+**7 Ends.** As the paper, which was right against the page: both ends are made on every save, side by side, for that costs nothing that can be measured (23.8 ms for 24.6), and a hash and a save that moves to another machine need both. One image where the bytes are equal. Folds at both ends until a machine shows otherwise. No tuning table. The bits of the
+upper end are fixed now, with IFMA: it multiplies eight lanes of 52 bits exactly, which is where `fixed64` products, the largest part of Night Shift's tick, may one day find their lanes. For the others: a width that `Tier` gives, 32 or 64 bytes; the same exports and imports in the same order at both ends.
 
 **8 The card.** As the paper, with one name changed: `latest(x)` for the value as it is stored, beside `shown(x)`, which blends. `compute(n)` with a `kernel(i: element_index)` that returns the element; a later pass reads `name[i]`. First the arithmetic, landed alone; then the pass. No way back into state now; the paper says what
 that would need. What it is for is less a game's logic than light, distance and water: say what a grid of two and three dimensions would need, and do not close the door.
@@ -28,4 +31,4 @@ that would need. What it is for is less a game's logic than light, distance and 
 
 **10 The compiler in Puck.** `Words`, `Grammar`, `Form`, in this order, each compared with the C# by the lead.
 
-**Merging:** 3, 1, 2, 4, 5, 7, 8, 9, 10, 6. `Types.cs` gets one case from 1 (population and its name), one member from 3 (`Record.Facts`), one case from 4 (`Behaviour`); `Interface.cs` is 3's, with a type code for 1 and one for 4: 5 is the last one in use; 3 takes a flag, 1 takes 6 and 7, 4 takes 8.
+**Merging:** 3, 1, 2, 4, 5, 7, 8, 9, 10, 6. `Types.cs` gets one case from 1 (population and its name), one member from 3 (`Record.Facts`), one case from 4 (`Behaviour`); `Interface.cs` is 3's: its type codes 1 to 14 are in use, so 1 takes 15 and 16, 4 takes 17, and 3 a flag.

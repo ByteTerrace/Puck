@@ -28,6 +28,7 @@ public abstract record Ty {
     public bool CanStart => this switch {
         Record r => r.Members.All(m => m.Start is not null || m.Type.CanStart),
         Array a => a.Element.CanStart,
+        Population => true,
         _ => HasZero,
     };
     /// <summary>Gets whether all-zero bytes form a valid value of this type (for enums, checks the payload of variant 0).</summary>
@@ -35,6 +36,7 @@ public abstract record Ty {
         Plain { Limits: not null } => !Domain.ExcludesZero,
         Record r => r.Members.All(m => m.Type.HasZero),
         Array a => a.Element.HasZero,
+        Population => true,
         Enum { Set: false } e => e.Values.Any(v => v.Number.IsZero && v.Of?.HasZero != false),
         _ => true,
     };
@@ -54,6 +56,21 @@ public abstract record Ty {
         public override string ToString() => $"[{Element}; {Count}]";
         /// <summary>Gets the innermost element type and flattened contiguous element count.</summary>
         public (Ty Element, int Count) Flat => Element is Array inner && inner.Flat is var (element, count) ? (element, checked(count * Count)) : (Element, Count);
+    }
+    /// <summary>
+    /// At most <paramref name="Count"/> members that come and go, in the state field <paramref name="Field"/> (<c>spec/layout.md §3</c>). In memory it is
+    /// a struct of <see cref="Places"/>, with the offsets of <see cref="Measure.Pool"/>.
+    /// </summary>
+    public sealed record Population(string Field, Ty Element, int Count) : Ty {
+        public override string ToString() => $"[{Element}; ..={Count}]";
+        /// <summary>How many words hold a bit for each place.</summary>
+        public int Rows => (Count + 63) / 64;
+        /// <summary>One bit for each place that is taken, how often each was given, and the members.</summary>
+        public Record Places => new("Population", [("occupancy", new Array(U64, Rows)), ("generation", new Array(U32, Count)), ("member", new Array(Element, Count))]);
+        /// <summary>What names one of its members: its place and the generation at which it was given that.</summary>
+        public static Record Id(string field, int count) => new($"{field}.Id", [("place", new Plain(PType.U32, new Bounds(0, count - 1))), ("generation", U32)], "") { Names = (field, count) };
+        /// <summary>Gets the type of a name of one of these members.</summary>
+        public Record Name => Id(Field, Count);
     }
     /// <summary>Borrowed reference to a struct in memory, passed as a pointer in PIR and the ABI.</summary>
     public sealed record Ref(Record Target) : Ty { public override string ToString() => $"&{Target}"; }
@@ -83,6 +100,10 @@ public abstract record Ty {
     public sealed record Record(string Name, Seq<Member> Members, Seq<string> Retired, string? Home) : Ty {
         /// <summary>Gets whether this is the record of an input that asks another world (<c>spec/lang.md §8</c>). It is named after the function and stays in place.</summary>
         public bool Asks { get; init; }
+        /// <summary>The field of the population whose members this names and the most it holds, or null (<see cref="Population.Id"/>).</summary>
+        public (string Field, int Count)? Names { get; init; }
+        /// <summary>What holds between its own members in every value of it. A name counts the members.</summary>
+        public Seq<Fact> Facts { get; init; } = Seq<Fact>.Empty;
         public Record(string name, (string Name, Ty Type)[] members, string? home = null)
             : this(name, members.Select(m => new Member(m.Name, m.Type, Seq<string>.Empty)).ToArray(), Seq<string>.Empty, home) { }
         public override string ToString() => Spell(Home, Name);
@@ -157,6 +178,7 @@ public abstract record Ty {
         Enum { Optional: true } e => Enum.Perhaps(e.Some.Of!.Homed(module)),
         Enum { Home: "" } e => e with { Home = module, Values = e.Values.Select(v => v with { Of = v.Of?.Homed(module) }).ToArray() },
         Array a => a with { Element = a.Element.Homed(module) },
+        Population p => p with { Element = p.Element.Homed(module) },
         Table t => t with { Element = t.Element.Homed(module) },
         Ref r => new Ref((Record)r.Target.Homed(module)),
         View v => v with { Element = v.Element.Homed(module) },
@@ -204,14 +226,14 @@ public abstract record Ty {
     };
 
     /// <summary>Gets whether an initializer may be omitted because every part has a default.</summary>
-    public bool Begins => this is Plain { Limits: not null } ? CanStart : this is Enum { Optional: true } || this is Record r && r.Members.All(m => m.Start is not null || m.Type.Begins);
+    public bool Begins => this is Plain { Limits: not null } ? CanStart : this is Enum { Optional: true } or Record { Names: not null } || this is Record r && r.Members.All(m => m.Start is not null || m.Type.Begins);
     /// <summary>Gets whether any default value in this type is nonzero.</summary>
     public bool BeginsApart => this is Record r ? r.Members.Any(m => m.Start is { } s ? s.Any(l => l.Any(x => x != 0)) : m.Type.BeginsApart) : this is Array a && a.Element.BeginsApart;
     /// <summary>Gets default leaf values in order, using zero where unspecified.</summary>
     public IEnumerable<Seq<UInt128>> Starts => this is Record r ? r.Members.SelectMany(m => m.Start ?? m.Type.Starts) : Leaves.Select(l => new Seq<UInt128>(new UInt128[l.Lanes]));
 
     /// <summary>Gets whether values of this type are read where they lie instead of copied: arrays, structs with arrays, and the optional array of a port.</summary>
-    public bool InPlace => this is Array || (this is Record r && (r.Asks || r.Members.Any(m => m.Type.InPlace))) || (this is Enum { Optional: true } e && e.Some.Of is Array);
+    public bool InPlace => this is Array or Population || (this is Record r && (r.Asks || r.Members.Any(m => m.Type.InPlace))) || (this is Enum { Optional: true } e && e.Some.Of is Array);
 
     /// <summary>Gets the record of one question if an input of this type asks another world, and how many places the input has, each with its own question.</summary>
     public (Record Record, int Places)? Asking => this switch {
@@ -232,11 +254,12 @@ public abstract record Ty {
     };
 
     /// <summary>Checks for <c>Unknown</c> directly or through arrays, views, optional results and struct members.</summary>
-    public bool IsBroken => IsUnknown || (this is Array a && a.Element.IsBroken) || (this is View v && v.Element.IsBroken) || (this is Maybe m && m.Of.IsBroken) || (this is Record r && r.Members.Any(m => m.Type.IsBroken));
+    public bool IsBroken => IsUnknown || (this is Array a && a.Element.IsBroken) || (this is Population p && p.Element.IsBroken) || (this is View v && v.Element.IsBroken) || (this is Maybe m && m.Of.IsBroken) || (this is Record r && r.Members.Any(m => m.Type.IsBroken));
 
     /// <summary>Gets all scalar and vector types nested within this type, descending through arrays.</summary>
     public IEnumerable<PType> Parts => this switch {
         Array a => a.Element.Parts,
+        Population p => p.Element.Parts,
         Record r => r.Members.SelectMany(m => m.Type.Parts),
         _ => Leaves,
     };
@@ -247,6 +270,8 @@ public abstract record Ty {
         Plain { Limits: { } b } p => p.Type.IsVector ? new VecType(p.Type.Kind, p.Type.Lanes, b with { Written = null }) : new ScalarType(p.Type.Kind, b with { Written = null }),
         Plain p => Verifier.ToLayout(p.Type),
         Enum e => new EnumType(e.Whole.Kind, e.Set, Laid(e.Values), Laid(e.Retired)) { Optional = e.Optional },
+        Record { Names: var (field, count) } => new HandleType(field, count),
+        Population p => new PoolType(p.Element.ToLayout(), p.Count, Image(p.Element, p.Element.Starts.ToArray())),
         Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.IsBroken ? LType.Of(Kind.U8) : m.Type.ToLayout(), m.Was)).ToArray(), r.Retired),
         Array a => new ArrayType(a.Element.ToLayout(), a.Count),
         _ => throw new InvalidOperationException($"{this} has no state layout"),
@@ -262,6 +287,7 @@ public abstract record Ty {
         View { Count: null } => new StructType([new Field("at", LType.Of(Kind.U64)), new Field("length", LType.Of(Kind.U64))]),
         Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Type.IsBroken ? LType.Of(Kind.U8) : m.Type.InMemory())).ToArray()),
         Array a => new ArrayType(a.Element.InMemory(), a.Count),
+        Population p => p.Places.InMemory(),
         _ => ToLayout(),
     };
 

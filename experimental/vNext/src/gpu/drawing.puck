@@ -378,7 +378,7 @@ fn pipeline_for(
   number: u32,
   out: &Pipeline,
 ) -> Outcome {
-  let how = if not deep then u32(pass.blend) else u64(u32(pass.blend)) | 4 | (u64(pass.depth & 1) << 3)
+  let how = if not deep then u32(pass.blend) else u64(pass.blend) | 4 | (u64(pass.depth & 1) << 3)
   if find(among = &w.made, pass = &pass, how = how, out = &out)
       or find(among = &w.programs[0].uses, pass = &pass, how = how, out = &out)
       or find(among = &w.programs[1].uses, pass = &pass, how = how, out = &out) {
@@ -892,8 +892,8 @@ fn record(
     if Pass(pass).shown != nothing {
       if a.copy.read != .whole { continue }
       let now = wrap(room + Presents.half(count = s.fields) + (Pass(pass).shown))
-      a.push.now = wrap(u32(now / 4))
-      a.push.before = wrap(u32(wrap(now - half) / 4))
+      a.push.now = wrap(now / 4)
+      a.push.before = wrap(wrap(now - half) / 4)
       a.push.between = float32(alpha) / 65536.0
     }
     draw(d = &d, w = &w, commands = v.commands, pass = &Pass(pass), through = &s.uses.of[i], a = &a)

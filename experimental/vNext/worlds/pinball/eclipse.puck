@@ -28,11 +28,13 @@ struct Totals {
   spent: u32
 }
 
+// The second ball of a pair is gold, and leaves the scoop on the other side.
+struct Marble { ball: Field.Ball gold: bool = false }
+
 state {
   left: Field.Bat
   right: Field.Bat
-  silver: Field.Ball
-  gold: Field.Ball
+  balls: [Marble; ..=2]
   live: bool = false
   manual: bool = false
   charge: u32 in 0..=pull = 0
@@ -84,8 +86,9 @@ example {
 fn script(own: &State) -> u16 {
   if not own.live { return if own.charge < own.aim then 1 else 0 }
   if own.player == 1 { return if own.age % 24 < 8 then both else 0 }
-  let second = if own.bonus > 0 then watch(ball = own.gold) else 0
-  return watch(ball = own.silver) | second
+  var hands: u16 = 0
+  for m in own.balls { hands = hands | watch(ball = m.ball) }
+  return hands
 }
 
 // A scoop returns the ball behind the top bank. Gold emerges on the opposite side.
@@ -100,17 +103,18 @@ every(right: bool) {
   let own = stack(State)
   own.manual = true
   own.live = true
-  own.silver = eject(right = right)
-  own.silver.p == (if right then 10.25 else -10.25, -18)
+  let ball = eject(right = right)
+  ball.p == (if right then 10.25 else -10.25, -18)
   let expected: fixed64x2 = (if right then 0.16 else -0.16, 0.8)
-  own.silver.v == expected and not own.silver.serving
+  ball.v == expected and not ball.serving
+  own.balls.add(Marble(ball = ball))
   for i in 0..18 {
     tick(own = &own)
     own.totals[0].scoops == 0
   }
 }
 
-fn collect(own: &State, ball: Field.Ball, second: bool) -> Field.Ball {
+fn collect(own: &State, ball: Field.Ball, gold: bool) -> Field.Ball {
   let t = &own.totals[own.player]
   t.spent = sat(t.spent + ball.spent)
   if ball.struck { t.strokes = sat(t.strokes + 1) }
@@ -134,25 +138,26 @@ fn collect(own: &State, ball: Field.Ball, second: bool) -> Field.Ball {
     own.score = sat(own.score + 2000)
     own.lamps = 0
     own.bonus = duration
-    own.gold = eject(right = true)
+    own.balls.add(Marble(ball = eject(right = true), gold = true))
     t.eclipses = sat(t.eclipses + 1)
   } else {
     own.score = sat(own.score + 150)
   }
-  var exit = eject(right = second)
+  var exit = eject(right = gold)
   exit.v = (exit.v.x, 0.8 + abs(ball.v.y) * 0.125)
   return exit
 }
 
 example {
   let own = stack(State)
-  let _ = collect(own = &own, ball = Field.Ball(hits = 1), second = false)
-  let _ = collect(own = &own, ball = Field.Ball(hits = 2), second = false)
+  let _ = collect(own = &own, ball = Field.Ball(hits = 1), gold = false)
+  let _ = collect(own = &own, ball = Field.Ball(hits = 2), gold = false)
   own.lamps == 3 and own.score == 200
-  let back = collect(own = &own, ball = Field.Ball(sunk = true), second = false)
+  let back = collect(own = &own, ball = Field.Ball(sunk = true), gold = false)
   own.bonus == duration and own.lamps == 0 and own.score == 2200
-  back.p.x < 0 and own.gold.p.x > 0
-  let _ = collect(own = &own, ball = Field.Ball(hits = 4, sunk = true), second = true)
+  back.p.x < 0 and own.balls.count == 1
+  for m in own.balls { m.gold and m.ball.p.x > 0 }
+  let _ = collect(own = &own, ball = Field.Ball(hits = 4, sunk = true), gold = true)
   own.score == 7950
   own.totals[0].eclipses == 1 and own.totals[0].jackpots == 1 and own.totals[0].scoops == 2
   own.totals[0].switches == 3 and own.lamps == 0 and own.totals[0].strokes == 0
@@ -160,11 +165,11 @@ example {
 
 example {
   let own = stack(State)
-  let _ = collect(own = &own, ball = Field.Ball(hits = 4, sunk = true, struck = true, spent = 2), second = false)
+  let _ = collect(own = &own, ball = Field.Ball(hits = 4, sunk = true, struck = true, spent = 2), gold = false)
   own.score == 400 and own.lamps == 0 and own.flash[2] == 12
   own.totals[0].strokes == 1 and own.totals[0].spent == 2 and own.totals[0].switches == 1
   own.bonus = 1
-  let _ = collect(own = &own, ball = Field.Ball(hits = 3, sunk = true), second = false)
+  let _ = collect(own = &own, ball = Field.Ball(hits = 3, sunk = true), gold = false)
   own.score == 6000 and own.lamps == 0 and own.totals[0].scoops == 2
 }
 
@@ -175,7 +180,6 @@ fn drain(own: &State) {
   t.shortest = if t.shortest == 0 then own.age else min(t.shortest, own.age)
   t.longest = max(t.longest, own.age)
   own.live = false
-  own.silver = Field.Ball()
   own.age = 0
   own.aim = 0
   own.stock = max(own.stock - 1, 0)
@@ -216,32 +220,31 @@ tick {
       return
     }
     if charge == 0 { return }
-    silver = Field.Ball(v = (0, -2.1 - charge * 0.03))
+    balls.add(Marble(ball = Field.Ball(v = (0, -2.1 - charge * 0.03))))
     charge = 0
     live = true
   }
   age = sat(age + 1)
   let pair = bonus > 0
-  let b = Field.roll(ball = silver, left = left, right = right)
-  silver = collect(own = &state, ball = b, second = false)
-  if pair {
-    let g = Field.roll(ball = gold, left = left, right = right)
-    gold = collect(own = &state, ball = g, second = true)
-    bonus = max(bonus - 1, 0)
-    if gold.p.y >= 25 {
-      bonus = 0
-    } else if silver.p.y >= 25 {
-      silver = gold
-      bonus = 0
-    }
-  }
-  if silver.p.y >= 25 {
-    if age < 90 {
-      silver = Field.Ball(v = (0, -3))
+  for (id, m) in &balls {
+    let gold = m.gold
+    let rolled = Field.roll(ball = m.ball, left = left, right = right)
+    let ball = collect(own = &state, ball = rolled, gold = gold)
+    if rolled.sunk {
+      balls.remove(id)       // What leaves the scoop is another ball to the eye: no pass draws a way between.
+      balls.add(Marble(ball = ball, gold = gold))
+    } else if ball.p.y >= 25 {
+      balls.remove(id)
     } else {
-      drain(own = &state)
+      balls[id] = Marble(ball = ball, gold = gold) else { continue }
     }
   }
+  if pair { bonus = if balls.count == 2 then max(bonus - 1, 0) else 0 }
+  if bonus == 0 {
+    for (id, m) in &balls { if m.gold and balls.count == 2 { balls.remove(id) } else { m.gold = false } }
+  }
+  if balls.count > 0 { return }
+  if age < 90 { balls.add(Marble(ball = Field.Ball(v = (0, -3)))) } else { drain(own = &state) }
 }
 
 example {
@@ -249,26 +252,30 @@ example {
   own.manual = true
   for i in 0..60 {
     tick(own = &own)
-    own.silver.p == (15, 22) and own.silver.v == 0 and not own.live
+    own.balls.count == 0 and not own.live
   }
   own.charge = 60
   tick(own = &own)
-  own.live and own.silver.v.y < -3.8 and own.charge == 0
+  own.live and own.charge == 0 and own.balls.count == 1
+  for m in own.balls { m.ball.v.y < -3.8 }
+  own.balls.clear()
   own.age = 90
   own.bonus = 2
-  own.gold = eject(right = true)
-  own.silver = Field.Ball(p = (0, 24), v = (0, 2))
+  own.balls.add(Marble(ball = Field.Ball(p = (0, 24), v = (0, 2))))
+  own.balls.add(Marble(ball = eject(right = true), gold = true))
   tick(own = &own)
-  own.stock == 3 and own.live and own.bonus == 0 and own.silver.p.x > 0
-  own.silver = Field.Ball(p = (0, 24), v = (0, 2))
+  own.stock == 3 and own.live and own.bonus == 0 and own.balls.count == 1
+  for m in own.balls { m.ball.p.x > 0 and not m.gold }
+  own.balls.clear()
+  own.balls.add(Marble(ball = Field.Ball(p = (0, 24), v = (0, 2))))
   tick(own = &own)
   own.stock == 2 and not own.live
 }
 
 example {
   let own = stack(State)
-  let a = collect(own = &own, ball = Field.Ball(v = (0, -1), sunk = true), second = false)
-  let b = collect(own = &own, ball = Field.Ball(v = (0, -3), sunk = true), second = false)
+  let a = collect(own = &own, ball = Field.Ball(v = (0, -1), sunk = true), gold = false)
+  let b = collect(own = &own, ball = Field.Ball(v = (0, -3), sunk = true), gold = false)
   b.v.y > a.v.y and a.v.y == 0.925 and b.v.y == 1.175
 }
 
@@ -276,9 +283,10 @@ example {
   let own = stack(State)
   own.live = true
   own.age = 52
-  own.silver = Field.Ball(p = (0, 24), v = (0, 2))
+  own.balls.add(Marble(ball = Field.Ball(p = (0, 24), v = (0, 2))))
   tick(own = &own)
-  own.live and own.stock == 3 and own.silver.serving and own.silver.v.y < 0
+  own.live and own.stock == 3 and own.balls.count == 1
+  for m in own.balls { m.ball.serving and m.ball.v.y < 0 }
 }
 
 fn square(i: i32) -> float32x2 {
@@ -346,8 +354,10 @@ pass rubber: graphics(screen) {
       ink = (1, 0.21, 0.17)
     } else if n < 7 {
       ink = (0.94, 0.44, 0.083)
-    } else if n == Field.arms - 1 and (not shown(live) or shown(silver.serving)) {
-      ink = (0.04, 0.12, 0.17)
+    } else if n == Field.arms - 1 {
+      var open = not shown(live)
+      if let m = shown(balls[0]) { open = m.ball.serving }
+      if open { ink = (0.04, 0.12, 0.17) }
     }
     let d = b - a
     let offset = d * 0.5 + square(i = i) * (abs(d) * 0.5 + float32x2(width + 0.3))
@@ -400,28 +410,18 @@ pass suns: graphics(screen) {
   draw 6, instances = 4
 }
 
-pass balls: graphics(screen) {
+pass marbles: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, ink: float32x3) {
     let p = square(i = i)
-    var pos = shown(silver.p)
+    var pos: float32x2 = (100, 100)
     var ink: float32x3 = (0.65, 0.85, 1)
-    if not shown(live) { pos = (15, 22 + 2 * float32(shown(charge)) / pull) }
-    // Interpolate only on the same path. A scoop, save or change of ball
-    // can move the centre farther than a whole tick of free flight.
-    if shown(live) and (not shown_before(live) or length2(p = shown_now(silver.p) - shown_before(silver.p)) > 5) {
-      pos = shown_now(silver.p)
-    }
-    if n == 1 {
-      pos = shown(gold.p)
-      if shown_before(bonus) == 0 or length2(p = shown_now(gold.p) - shown_before(gold.p)) > 5 {
-        pos = shown_now(gold.p)
-      }
-      ink = (1, 0.53, 0.05)
-      if shown(bonus) == 0 { pos = (100, 100) }
-    }
-    if n >= 2 {
+    if let m = shown(balls[n]) {
+      pos = m.ball.p
+      if m.gold { ink = (1, 0.53, 0.05) }
+    } else if n == 0 and not shown(live) {
+      pos = (15, 22 + 2 * float32(shown(charge)) / pull)
+    } else if n >= 2 and u32(n - 2) < shown(stock) {
       pos = (-34 + 3 * float32(n - 2), 10)
-      if u32(n - 2) >= shown(stock) { pos = (100, 100) }
     }
     (position_of(p = pos + p * Field.radius, size = screen_size), p, ink)
   }

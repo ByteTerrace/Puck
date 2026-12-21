@@ -34,6 +34,9 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
   var to_step: u64 = 0
   var from_past: u64 = 0
   var to_past: u64 = 0
+  // The place that the turn at hand stands for, and where the bits are that say whether it is taken.
+  var place: u32 = 0
+  var living = Programs.every
   let notes = stack(Notes)
   while left > 0 or inside > 0 or turns > 0 bound 4294967295 {
     if inside == 0 and turns > 0 {
@@ -42,6 +45,8 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
       inside = ops
       from_past = wrap(from_past + from_step)
       to_past = wrap(to_past + to_step)
+      place = wrap(place + 1)
+      if vacant(before = before, living = living, place = place) { skipped = ops }
     }
     if inside > 0 {
       inside -= 1
@@ -69,6 +74,9 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
         turns = sat(op.count - 1)
         from_step = op.from_step
         to_step = op.to_step
+        place = 0
+        living = op.living
+        if vacant(before = before, living = living, place = 0) { skipped = ops }
       }
       copy {
         let part = from[0..op.count] else { return false }
@@ -85,11 +93,10 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
         }
       }
       nullh {
-        for k in 0..op.count bound 4294967295 {
-          let rest = to[wrap(k * u64(op.stride))..] else { return false }
-          let handle = rest[0..8] else { return false }
-          if load(u32, handle) >= op.limit { store(u64, handle, 0) }
-        }
+        let block = &p.blocks[op.block] else { return false }
+        let own = &after[block.offset..block.offset + u64(block.bytes)] else { return false }
+        let layout = claim(&[Layouts.Layout], block.view, 1)
+        Layouts.forget(types = layout[0].types, text = layout[0].text, block = own, path = op.path, limit = op.limit)
       }
       begin {
         let step = Plans.step_of(p = &p, block = op.block) else { return false }
@@ -126,6 +133,13 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
   }
   told(env = &env, notes = &notes)
   return true
+}
+
+// Returns true if a turn is for a slot of a pool that nobody has.
+fn vacant(before: [u8], living: u32, place: u32) -> bool {
+  if living == Programs.every { return false }
+  let part = before[living + u64(place / 8)] else { return true }
+  return (part >> (place & 7)) & 1 == 0
 }
 
 // Summary of values clamped or array elements dropped for one narrowed field.
@@ -207,7 +221,7 @@ fn told(env: &Env, notes: &Notes) {
     w.to = claim(&[u8], env.reason, reason_most)
     Texts.put(w = &w, text = "\nand others")
   }
-  env.length = wrap(u32(w.used))
+  env.length = wrap(w.used)
 }
 
 fn put_whole(w: &Texts.Writer, value: u64, signed: bool) {
@@ -252,5 +266,5 @@ fn shrunk(env: &Env, op: &Programs.Op, slot: u32) {
   Texts.put(w = &w, text = " but slot ")
   Texts.put_number(w = &w, value = slot)
   Texts.put(w = &w, text = " is live")
-  env.length = wrap(u32(w.used))
+  env.length = wrap(w.used)
 }

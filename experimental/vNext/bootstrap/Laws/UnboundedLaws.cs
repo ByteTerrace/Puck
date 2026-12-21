@@ -51,7 +51,7 @@ public static class UnboundedLaws {
         foreach (var (name, module) in Modules()) {
             var f = module.Functions.First(x => x.Name == "spin");
             foreach (var (pass, run) in Selector.Passes) {
-                f = run(module, f);
+                f = run(module, f, new(Tier.Low));
             }
             var loop = Rewrite.All(f.Body).OfType<Loop>().Single();
             var guard = ((Next)loop.Body.Body[^1]).While;
