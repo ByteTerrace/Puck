@@ -176,6 +176,10 @@ static class ExtractionLaws {
         ("fn f(n: u32 in 0..=9) -> u32 { let d = n - 9 else { return 7 } return wrap(d) }", null),
         // Behaviour handed to a function: what a block writes, from both arms of a branch, from a block in a block, and by a behaviour that is handed on.
         (Handing + "fn f(n: u32 in 0..=9) -> u32 { var all: u32 = 1 each(count = n, do = (i) { all = wrap(all * 3 + i) }) return all }", n => Turns(n, (all, i) => all * 3 + i, 1)),
+        // What one block of a call changes, another may not take for what it was before the call, in whatever order they stand.
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { let v = stack([u32; 2]) var at: u32 = 0 var got: u32 = 0 both(count = n, first = (i) { got = v[at] }, second = (i) { at = 2000000 }) return got }", null),
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { let v = stack([u32; 2]) var at: u32 = 0 var got: u32 = 0 both(count = n, first = (i) { at = 2000000 }, second = (i) { got = v[at] }) return got }", null),
+        (Handing + "fn f(n: u32 in 0..=9) -> u32 { var at: u32 = 1 var got: u32 = 0 both(count = n, first = (i) { got = wrap(got * 7 + at) }, second = (i) { at = wrap(at * 3 + i) }) return got }", n => { long at = 1, got = 0; for (var i = 0; i < n; i++) { if (i % 2 == 0) got = (uint)(got * 7 + at); else at = (uint)(at * 3 + i); } return got; }),
         (Handing + "fn f(n: u32 in 0..=9) -> u32 { var all: u32 = 1 both(count = n, first = (i) { all = wrap(all * 3 + i) }, second = (i) { all = wrap(all * 5 + i) }) return all }", n => Turns(n, (all, i) => all * (i % 2 == 0 ? 3 : 5) + i, 1)),
         (Handing + "fn f(n: u32 in 0..=9) -> u32 { var all: u32 = 0 var rows: u32 = 0 each(count = n, do = (y) { rows = wrap(rows + 1) each(count = n, do = (x) { all = wrap(all + x * y + rows) }) }) return wrap(all * 7 + rows) }", n => Turns(n, (all, y) => all + n * (n - 1) / 2 * y + n * (y + 1)) * 7 + n),
         (Handing + "fn f(n: u32 in 0..=9) -> u32 { var all: u32 = 0 grid(count = n, do = (x, y) { all = wrap(all * 3 + x * 10 + y) }) return all }", n => Turns(n * n, (all, i) => all * 3 + i % n * 10 + i / n)),

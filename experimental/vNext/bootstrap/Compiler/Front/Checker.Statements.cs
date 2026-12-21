@@ -276,7 +276,11 @@ public sealed partial class Checker {
             }, Stand(said.TryGetValue(at, out var where) ? where : block.Span, "")));
         }
         if (ends) {
-            HeldPlaces.Check(f, (span, place, name) => Error("E014", span, name.Length == 0 ? new($"Call may alias payload reference from `{place.Text}` with a writable argument") {
+            HeldPlaces.Check(f, (span, place, name) => Error("E014", span, name.Length == 0 && place.Of is Ty.Population ? new($"`{place.Text.TrimStart('&')}` may be gone when the call runs: what else it is given may remove members") {
+                    Note = "The check does not know which member goes.",
+                    Help = "Work the other argument out first, with a `let`, and take the reference then.",
+                }
+                : name.Length == 0 ? new($"Call may alias payload reference from `{place.Text}` with a writable argument") {
                     Note = "The checker treats writes to the same enum or optional type as possible changes of variant.",
                     Places = place.Span.Length > 0 ? [(place.Span, "bound here")] : [],
                     Help = "Separate the operations so the call does not receive both references.",
@@ -687,7 +691,7 @@ public sealed partial class Checker {
                 flow.Dead = true;
                 return new Leave(null);
             case SyntaxKind.Return: return Give(s, result);
-            case SyntaxKind.Value: return where == Where.Shader ? Give(s, result) : Last(s, result);
+            case SyntaxKind.Value: return where == Where.Shader && result != Ty.None ? Give(s, result) : Last(s, result);
             case SyntaxKind.Discard:
                 if (current != drawn?.Fragment) {
                     Error("E013", s.Span, new("Cannot use `discard` outside a `fragment` block") {
@@ -1070,6 +1074,9 @@ public sealed partial class Checker {
         }
         var (left, right) = (s.Nodes[0], s.Nodes[1]);
         alone = right.Span;
+        if (StartsOver(s)) {
+            return Restarted(s);
+        }
         if (Follows(s)) {
             return null;
         }
@@ -1120,7 +1127,7 @@ public sealed partial class Checker {
             }, StandAt(p.Root.Span.End + DeclaredTypeLength(p.Root), $" = {Zero(p.Root.Type)}"));
             return null;
         }
-        return value.Type.IsUnknown || !Keeps(s, value) ? null : Written(p, value);
+        return value.Type.IsUnknown || !Keeps(left, right, value) ? null : Written(p, value);
     }
 
     /// <summary>Checks an assignment to memory through a view, reference, or pointer-backed struct.</summary>
@@ -1137,12 +1144,20 @@ public sealed partial class Checker {
         }
         if (!place.Viewed) Node(left.Span, "it writes memory");
         if (Lies(place)) {
-            return Copied(place, left, right);
+            return Afresh(place, left, right) is (true, var made) ? made : Copied(place, left, right);
         }
         var spot = SpotOf(place.At);  // Capture spot before RHS evaluation can invalidate it.
+        var (member, since) = (place.Of is null ? null : sought, Moves);
         var value = Fit(right, place.Type);
-        if (value.Type.IsUnknown || !Keeps(left, value)) {
+        if (value.Type.IsUnknown || !Keeps(left, right, value)) {
             return null;
+        }
+        if (member is var (asked, population, of, id) && Changed(of, since)) {
+            // Working out the value may have removed the member, or given its place to another.
+            var (store, kept) = Keep(value);
+            ahead!.Add(store);
+            value = kept;
+            Fail(Lives(asked, population, of, id));
         }
         flow.Wrote(spot, place.Type);
         var held = spot is { } at && Counts(place.Type) && !GivesState(right) ? flow.In(at, place.Type) : null;
@@ -1552,7 +1567,10 @@ public sealed partial class Checker {
             if (n.Kind == SyntaxKind.Invoke && !(n.Nodes[0].Kind == SyntaxKind.Name && (TypeCalled(n.Nodes[0]) is Ty.Plain || n.Nodes[0].Text is "min" or "max" or "clamp" or "abs" or "wrap" or "sat" or "length"))) {
                 flow.Wrote();
             }
-            if (IsOwnState(n)) {
+            if (scripts.Count > 0 && n.Kind == SyntaxKind.Invoke && Started(n) is var (_, at, _) && Find(RootOf(at).Text) is { Kind: VariableKind.State } own) {
+                flow.Forget(own);
+            }
+            if (IsOwnState(n) || StartsFields(n)) {
                 module.Fields.ForEach(f => flow.Forget(f.Variable));
             }
             Havoc(n);
@@ -1861,7 +1879,16 @@ public sealed partial class Checker {
                 }, Stand(node.Span, ""));
                 return null;
             }
-            value = Fit(node, result);
+            // A call just before a shader's closing brace may finish a branch or loop
+            // without giving the stage output. Bind once, with the output type for inference.
+            if (where == Where.Shader && s.Kind == SyntaxKind.Value && node.Kind == SyntaxKind.Invoke) {
+                alone = node.Span;
+                var call = Bind(node, result);
+                if (call.Type == Ty.None) return new Do(call);
+                value = Coerce(call, result, node.Span);
+            } else {
+                value = Fit(node, result);
+            }
             value = AtEnd(value, result, node);
         } else if (result != Ty.None && !result.IsUnknown) {
             Error("A007", s.Span, new($"`return` is missing a value of type `{result}`") {

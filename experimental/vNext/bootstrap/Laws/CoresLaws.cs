@@ -107,6 +107,22 @@ public static unsafe class CoresLaws {
           return at
         }
 
+        export fn flood(to: &[[u8; 40]; 20], from: [[u8; 40]; 20]) {
+          for y in 0..20 {
+            for x in 0..40 {
+              let own = from[y][x]
+              let up = if y > 0 and own & 1 == 1 then from[y - 1][x] else 0
+              let down = from[y + 1][x] else 0
+              let left = from[y][x - 1] else 0
+              to[y][x] = if own > 250 then 7 else max(own / 2, max(min(up, down), sat(left - 1)))
+            }
+          }
+        }
+
+        export fn smoke(to: &[u8; 800], from: [u8; 800]) {
+          for i in 0..800 { to[i] = if from[i] > to[i] then sat(to[i] + 3) else min(from[i], 200) ^ 1 }
+        }
+
         export fn wrong(to: &[u32; 200], from: [u32; 200]) -> u32 {
           for i in 0..200 {
             if from[i] % 64 == 9 { return i }
@@ -172,9 +188,92 @@ public static unsafe class CoresLaws {
 
     public static void Run(int seed, int runs) {
         var rng = new Random(seed);
-        foreach (var name in new[] { "fill", "sums", "lanes", "counted", "later", "numbered", "scratch", "left", "found", "wrong" }) {
+        Kept();
+        Drawn(rng, 25 * runs);
+        foreach (var name in new[] { "fill", "sums", "lanes", "counted", "later", "numbered", "scratch", "left", "found", "flood", "smoke", "wrong" }) {
             Assert.True(Differs(Source, name, rng, runs) is null, Differs(Source, name, new Random(seed), runs) ?? $"`{name}` differs in some run of seed {seed}");
         }
+    }
+
+    /// <summary>
+    /// Whether a session that keeps what it decided about a function makes the image that a build from nothing makes, when another function calls the same ones more or less often: then they are
+    /// put in or not. With twenty turns inside, that alone decided whether the loop was worth several cores.
+    /// </summary>
+    static void Kept() {
+        static Source Text(int calls) => new("pair.puck", $$"""
+            module Pair
+
+            export state { a: [u64; 512] b: [u64; 512] c: u64 = 0 }
+
+            fn mix(x: u64, k: u64) -> u64 {
+              var y = wrap(x * 6364136223846793005 + k)
+              y = y ^ (y >> 29)
+              y = wrap(y * 1442695040888963407 + k)
+              y = y ^ (y >> 31)
+              y = wrap(y * 2862933555777941757 + k)
+              y = y ^ (y >> 27)
+              y = wrap(y * 3202034522624059733 + k)
+              y = y ^ (y >> 33)
+              y = wrap(y * 3935559000370003845 + k)
+              return y ^ (y >> 28)
+            }
+
+            fn all(from: [u64; 512], to: &[u64; 512]) {
+              for i in 0..512 {
+                var y = mix(x = from[i] | 1, k = 1)
+                for k in 0..20 { y = wrap(y * 6364136223846793005 + k) ^ 5 }
+                y = mix(x = y, k = 2)
+                for k in 0..20 { y = wrap(y * 6364136223846793005 + k) ^ 9 }
+                to[i] = mix(x = y, k = 3)
+              }
+            }
+
+            tick {
+              all(from = a, to = b)
+              {{string.Join("\n  ", Enumerable.Range(0, calls).Select(k => $"c = mix(x = c, k = {k + 3})"))}}
+            }
+
+            """.ReplaceLineEndings("\n"));
+        static Digest Image(Session s, int calls) {
+            var c = s.Compile([Text(calls)], false);
+            Assert.True(c.Succeeded, string.Join('\n', c.Diagnostics));
+            return c.Modules["Pair"].Image;
+        }
+        var kept = new Session();
+        foreach (var calls in new[] { 1, 14, 20, 0, 5 }) Assert.Equal(Image(new Session(), calls), Image(kept, calls), $"with {calls} calls beside the loop, the image from nothing and that of a session");
+    }
+
+    /// <summary>
+    /// Splits each loop of <c>front/apart</c>'s that is free, drawn with indices of any kind, carried values, early ends and views that overlap now and then, and runs its ranges in a drawn order
+    /// against the loop as written. Where the views do overlap, the check in front has to find it.
+    /// </summary>
+    static void Drawn(Random rng, int loops) {
+        var split = 0;
+        for (var k = 0; k < loops; k++) {
+            var text = ApartLaws.Drawn(rng);
+            var written = Pir.Parser.Parse(text);
+            var (ranged, all) = Compiler.Split.Run(written, (f, l) => Apart.Of(written, f, l, faults: true) is Apart.Free free ? (free, 1) : null);
+            if (!all.Any(l => l.Steps is not null)) continue;
+            Verifier.Verify(ranged);
+            split++;
+            foreach (var shift in new[] { 0, rng.Next(-40, 41), 200 }) {
+                BigInteger[][] args = [[1024], [1024 + 4 * shift]];
+                var memory = ApartLaws.Memory(rng);
+                var (plain, parted) = ((byte[])memory.Clone(), (byte[])memory.Clone());
+                var want = new Interpreter(written, plain).Call("f", args);
+                var grain = rng.Next(1, 5);
+                var got = new Interpreter(ranged, parted) { Ranges = (count, _) => Shuffled(rng, count, grain) }.Call("f", args);
+                Assert.True(want[0][0] == got[0][0] && plain.AsSpan().SequenceEqual(parted), $"with b {shift} numbers from a and {grain} steps in a range the loop gives {want[0][0]}, and its ranges {got[0][0]}:\n{text}\n{Printer.Print(ranged)}");
+            }
+        }
+        Assert.True(split > loops / 10, $"only {split} of {loops} drawn loops were split");
+        Console.WriteLine($"cores/ranges: {split} of {loops} drawn loops split, each run on three memories");
+    }
+
+    static IEnumerable<(uint, uint, uint)> Shuffled(Random rng, uint count, int grain) {
+        var ranges = Enumerable.Range(0, (int)(count + grain - 1) / grain).Select(k => ((uint)(k * grain), (uint)Math.Min(count, (k + 1) * grain), (uint)rng.Next(Pir.Split.Places))).ToArray();
+        rng.Shuffle(ranges);
+        return ranges;
     }
 
     internal static Module Compiled(string source) {
@@ -194,7 +293,7 @@ public static unsafe class CoresLaws {
     /// <summary>Runs <paramref name="name"/> as written and in ranges, and returns what differs, or <see langword="null"/>. <paramref name="free"/> stands for what <see cref="Apart"/> says.</summary>
     static string? Differs(string source, string name, Random rng, int runs, Apart.Free? free = null) {
         var written = Compiled(source);
-        var split = Compiler.Split.Run(written, (f, l) => f.Name == name && l.Bound == 200 ? (free ?? Asked(written, f, l), 1) : null).Made;
+        var split = Compiler.Split.Run(written, (f, l) => f.Name == name && l.Bound is 200 or 20 or 800 ? (free ?? Asked(written, f, l), 1) : null).Made;
         Verifier.Verify(split);
         Assert.True(split.Functions.Count > written.Functions.Count, $"no loop of `{name}` was split");
         Assert.Equal(Printer.Print(split), Printer.Print(Pir.Parser.Parse(Printer.Print(split))), $"`{name}` printed and parsed again");
@@ -204,12 +303,7 @@ public static unsafe class CoresLaws {
             var pointers = 0;
             BigInteger[][] args = [.. takes.Select(p => new BigInteger[] { p.Type == PType.Ptr ? 800 * pointers++ + 16 : rng.Next(201) })];
             var grain = rng.Next(1, rng.Next(2, 220));
-            IEnumerable<(uint, uint, uint)> Drawn(uint count, int _) {
-                var ranges = Enumerable.Range(0, (int)(count + grain - 1) / grain).Select(k => ((uint)(k * grain), (uint)Math.Min(count, (k + 1) * grain), (uint)rng.Next(Pir.Split.Places))).ToArray();
-                rng.Shuffle(ranges);
-                return ranges;
-            }
-            var (want, got) = (Said(new Interpreter(written, (byte[])memory.Clone()) { MemoryBase = 16 }), Said(new Interpreter(split, (byte[])memory.Clone()) { MemoryBase = 16, Ranges = Drawn }));
+            var (want, got) = (Said(new Interpreter(written, (byte[])memory.Clone()) { MemoryBase = 16 }), Said(new Interpreter(split, (byte[])memory.Clone()) { MemoryBase = 16, Ranges = (count, _) => Shuffled(rng, count, grain) }));
             if (want.Said != got.Said) return $"`{name}`, run {run} with {grain} steps in a range: as written {want.Said}, in ranges {got.Said}\n{Printer.Print(split)}";
             // A fault ends the world, so nobody reads what the steps before it wrote.
             if (!want.Said.StartsWith("fault", StringComparison.Ordinal) && want.Memory.AsSpan().CommonPrefixLength(got.Memory) is var at && at < memory.Length) return $"`{name}`, run {run} with {grain} steps in a range: byte {at} is {want.Memory[at]} as written and {got.Memory[at]} in ranges\n{Printer.Print(split)}";
@@ -332,11 +426,11 @@ public static unsafe class CoresLaws {
     static string? Wrong(Func<Native> stub, int seed, int runs) {
         var rng = new Random(seed);
         var written = Compiled(Source);
-        string[] names = ["fill", "sums", "lanes", "counted", "later", "numbered", "scratch", "left", "found", "wrong"];
+        string[] names = ["fill", "sums", "lanes", "counted", "later", "numbered", "scratch", "left", "found", "flood", "smoke", "wrong"];
         foreach (var cores in new[] { 1, 2, 4, 8 }) {
             var team = Team(stub, cores);
             foreach (var grain in new[] { 1, 13 }) {
-                var split = Compiler.Split.Run(written, (f, l) => l.Bound == 200 ? (Asked(written, f, l), grain) : null).Made;
+                var split = Compiler.Split.Run(written, (f, l) => l.Bound is 200 or 20 or 800 ? (Asked(written, f, l), grain) : null).Made;
                 using var code = Native.Load(Inliner.Run(split, names), names, split: Entry(team));
                 for (var run = 0; run < runs / 8; run++) {
                     var name = names[run % names.Length];

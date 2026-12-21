@@ -504,6 +504,10 @@ public sealed partial class Lowering {
                     break;
                 case Branch b: {
                     var condition = One(b.Condition);
+                    if (owner.explaining && b.ChecksWait) {
+                        var test = condition;
+                        condition = Emit(v => new Select(v, test, test, test), "'until", PType.Bool);
+                    }
                     Either(condition, Merged(b.Then.Concat(b.Else)), () => Run(b.Then), () => Run(b.Else), b.Guessed ? Answers.Guessed : default);
                     break;
                 }
@@ -575,7 +579,8 @@ public sealed partial class Lowering {
         void Store(Place p, Value[] values) {
             var all = now.TryGetValue(p.Root, out var known) ? (Value[])known.Clone() : Zeros(p.Root.Type);
             if (owner.explaining && values.Length == 1 && p.Root is { Kind: VariableKind.Local, Span.Length: > 0 }
-                && p.Root.Span != function.Syntax.Span && !p.Root.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal))
+                && p.Root.Span != function.Syntax.Span && !p.Root.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal)
+                && (!function.Steps || owner.module.Source.Slice(p.Root.Span) == p.Root.Name))
                 values = Named(values, p.Root.Name);
             if (owner.explaining && p.Root.Kind == VariableKind.State) {
                 // A borrowed &state sees the same bytes. Reload so a later read follows this assignment,
@@ -806,8 +811,8 @@ public sealed partial class Lowering {
                         if (o.Mode == Mode.Sat || t.IsFixed && o.Op is Arith.Add or Arith.Sub or Arith.Mul) {
                             (a, b) = (Proved(a, o.A, false), Proved(b, o.B, false));
                         }
-                        if (o.Op == Arith.Mul && t is { Kind: Kind.U64, Lanes: 4 }) {
-                            // Masks tell the backend both operands fit 32 bits per lane, so vpmuludq can bypass them.
+                        if (o.Op == Arith.Mul && t is { Kind: Kind.U64, Lanes: 4 } && o.A.Range.High <= uint.MaxValue && o.B.Range.High <= uint.MaxValue) {
+                            // Only proved half-width operands can use vpmuludq. Shader lanes may need all 64 bits.
                             Value Half(Value of) => Emit(v => new Binary(v, Arith.And, Mode.Proved, of, Constant(PType.Of(Kind.U64), uint.MaxValue)), "half", of.Type);
                             (a, b) = (Half(a), Half(b));
                         }
@@ -835,7 +840,9 @@ public sealed partial class Lowering {
                 }
                 case Comparison c: {
                     // Compare all leaves to avoid a branch per test.
-                    var all = Eval(c.A).Zip(Eval(c.B)).ToList().Select(x => Emit(v => new Compare(v, c.Op, x.First, x.Second), "t", PType.Bool)).ToList();
+                    // The script's internal place and entry tag are declared at the script itself.
+                    var name = owner.explaining && function.Steps && c.A is Read { Place.Root: { Kind: VariableKind.Local } v } && v.Span == function.Syntax.Span ? "'here" : "t";
+                    var all = Eval(c.A).Zip(Eval(c.B)).ToList().Select(x => Emit(v => new Compare(v, c.Op, x.First, x.Second), name, PType.Bool)).ToList();
                     return [all.Aggregate((x, y) => Emit(v => new Binary(v, c.Op == Cmp.Eq ? Arith.And : Arith.Or, Mode.Proved, x, y), "t", PType.Bool))];
                 }
                 case Lanewise l:

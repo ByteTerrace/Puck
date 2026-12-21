@@ -117,8 +117,10 @@ sealed class HeldPlaces {
     void Look(Expr e) {
         switch (e) {
             case Read { Place.Root: var v, At: var at } when ended?.Contains(v) == true:
-                if (told.Add(at ?? default)) {
-                    refuse(at ?? default, holds[v].First(), $"`{v.Name}`");
+                // A name that the compiler keeps something under stands nowhere in the source.
+                var held = holds[v].First();
+                if (told.Add(at ?? held.Span)) {
+                    refuse(at ?? held.Span, held, at is null ? "" : $"`{v.Name}`");
                 }
                 return;
             case Sequence q:
@@ -154,11 +156,18 @@ sealed class HeldPlaces {
         foreach (var (_, type) in writable) {
             Written(type!);
         }
-        foreach (var h in call.Args.OfType<Handed>()) {
+        if (call.Args.OfType<Handed>().ToList() is { Count: > 0 } blocks) {
+            // The function runs its blocks as often and in the order that it likes, so they are one loop together.
             var outer = again;
             Turns(() => {
                 again = loop.Next;
-                All(h.Body);
+                var begun = ended!;
+                foreach (var h in blocks) {
+                    ended = [.. begun];
+                    All(h.Body);
+                    if (ended is not null) loop.Next.Add(ended);
+                }
+                ended = null;  // Where each block ends, the next turn begins.
             });
             again = outer;
         }

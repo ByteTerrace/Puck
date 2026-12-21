@@ -726,7 +726,8 @@ public sealed partial class Checker {
     Ty? Own(Syntax s) {
         if (Flexible(s)) return null;
         var quiet = Quiet();
-        var type = quiet.Bind(s, null).Type;
+        var value = quiet.Bind(s, null);
+        var type = value is ShownStruct seen ? seen.Place.Type : value.Type;
         return quiet.open ? null : type;
     }
 
@@ -777,6 +778,8 @@ public sealed partial class Checker {
         quiet.module.Fields.AddRange(module.Fields);
         quiet.module.Inputs.AddRange(module.Inputs);
         quiet.module.Numbers.AddRange(module.Numbers);
+        // Inference needs earlier kernel result types. Leave drawn null so a trial records no snapshot reads.
+        if (where == Where.Shader) quiet.module.Passes.AddRange(module.Passes.Where(p => p.Kernel is not null && p != drawn));
         quiet.module.Cells.AddRange(module.Cells);
         quiet.module.Imports.AddRange(module.Imports);
         return quiet;
@@ -1323,9 +1326,27 @@ public sealed partial class Checker {
         return table.Element.IsFloat ? read : read with { Range = table.Values.Select(v => Range.Exactly(Literals.Value(table.Element, v))).Aggregate((a, b) => a.Join(b)) };
     }
 
-    /// <summary>Materializes a <c>shown</c> struct by reading each of its members individually.</summary>
-    Expr Whole(Span span, ShownPlace place) => place.Type is not Ty.Record r ? ShownAt(span, span, place)
-        : new Build(r, r.Members.Select(m => Whole(span, Inside(place, m.Name, span)!)).ToArray());
+    /// <summary>A binding can defer member reads. A comparison or choice needs a value of the actual struct type.</summary>
+    Expr SampleValue(Expr e, Span span) => e is ShownStruct seen ? Coerce(e, seen.Place.Type, span) : e;
+
+    /// <summary>Read the index once and keep the struct only if each member keeps its stored type.</summary>
+    Expr Whole(Span span, ShownPlace place) {
+        var steps = new List<Statement>();
+        var value = ReadMembers(Steady(place, steps));
+        return steps.Count == 0 || value.Type.IsUnknown ? value : new Sequence(steps.ToArray(), value);
+
+        Expr ReadMembers(ShownPlace at) {
+            if (at.Type is Ty.Record r) {
+                var members = r.Members.Select(m => ReadMembers(Inside(at, m.Name, span)!)).ToArray();
+                return members.Any(m => m.Type.IsUnknown) ? UnknownValue : new Build(r, members);
+            }
+            var read = ShownAt(span, span, at);
+            if (read.Type.IsUnknown || read.Type.Bare == at.Type.Bare) return read;
+            return Bad("E007", span, new($"Reading `{place.Type}` changes a member from `{at.Type}` to `{read.Type}`") {
+                Help = "Use `latest` to keep 64-bit values exact, or read the members separately.",
+            }, Stand(span, Zero(place.Type)));
+        }
+    }
 
     /// <summary>Tests for a non-enum type with only shader-compatible leaves.</summary>
     static bool Fits(Ty type) => type is not Ty.Enum && type.Leaves.All(l => l.OnGpu);
@@ -2097,6 +2118,7 @@ public sealed partial class Checker {
     static bool Doubled(Syntax s) => s.Token(TokenKind.Ampersand, 1) is not null || s.Token(TokenKind.Pipe, 1) is not null;
 
     Expr Compared(Cmp cmp, Expr a, Expr b, Syntax l, Syntax r, Syntax s) {
+        (a, b) = (SampleValue(a, l.Span), SampleValue(b, r.Span));
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
@@ -2585,7 +2607,7 @@ public sealed partial class Checker {
             var saved = flow;
             flow = flow.Clone();
             Narrow(condition, truth);
-            var value = Behind(() => low is null ? Bind(arm, type) : Low(arm, low), truth ? ifTrue : ifFalse);
+            var value = Behind(() => SampleValue(low is null ? Bind(arm, type) : Low(arm, low), arm.Span), truth ? ifTrue : ifFalse);
             flow = saved.Past(flow);
             return value;
         }

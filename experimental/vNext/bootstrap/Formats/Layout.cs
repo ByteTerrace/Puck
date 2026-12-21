@@ -134,7 +134,7 @@ public static class Measure {
         EnumType e => Named(e, rule) is var (size, align, _) ? (size, align) : default,
         StructType st => StructSize(st, rule),
         PoolType p => (Pool(p, rule).Size, Math.Max(8, Of(p.Element, rule).Align)),
-        HandleType => (8, 4),
+        HandleType => (Handle, 4),
         _ => throw new ArgumentException($"Unknown layout type `{t}`"),
     };
 
@@ -190,13 +190,19 @@ public static class Measure {
         return (Round(end, align), align, offsets);
     }
 
+    /// <summary>The bytes of a handle: the slot, its generation and the number of the pool.</summary>
+    public const int Handle = 12;
+
+    /// <summary>Returns where a pool keeps its number, behind the generations.</summary>
+    public static int Number(PoolType p, LayoutRule rule) => Pool(p, rule).Generations + (4 * p.Capacity);
+
     /// <summary>Returns the pool layout metrics: occupancy word count, generation array offset, slot array offset, slot stride, and total size in bytes.</summary>
     public static (int Words, int Generations, int Slots, int Stride, int Size) Pool(PoolType p, LayoutRule rule) {
         var words = (p.Capacity + 63) / 64;
         var (s, a) = Of(p.Element, rule);
         var stride = Round(s, a);
         var gens = 8 * words;
-        var slots = Round(gens + 4 * p.Capacity, a);
+        var slots = Round(gens + 4 * p.Capacity + 4, a);
         return (words, gens, slots, stride, Round(checked(slots + p.Capacity * stride), Math.Max(8, a)));
     }
 }

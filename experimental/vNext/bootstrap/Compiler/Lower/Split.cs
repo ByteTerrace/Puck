@@ -16,19 +16,25 @@ namespace Puck.Compiler;
 public sealed class Split {
     /// <summary>Stands between the name of a function and the number of its loop in the name of the function of that loop's steps.</summary>
     public const string Suffix = FunctionSymbol.Made + "steps";
+    /// <summary>Stands after the name of the function of a loop's steps in that of a function that runs the loop as written.</summary>
+    public const string Written = FunctionSymbol.Made + "written";
     /// <summary>The bytes that one core writes at a time without taking them from another.</summary>
     const int Line = 64;
 
     readonly Function function;
+    /// <summary>Says which buffer an address lies in.</summary>
+    readonly Lazy<Steps> addresses;
+    readonly List<string> buffers = [];
     readonly Func<Function, Loop, (Apart.Free Free, int Grain)?> which;
+    readonly Func<Loop, bool>? written;
     readonly HashSet<string> names;
     readonly Dictionary<string, Instr> makers = new(StringComparer.Ordinal);
     readonly List<Function> made = [];
     readonly List<(Loop Loop, string? Steps, string? Why)> loops = [];
     int fresh;
 
-    Split(Function f, Func<Function, Loop, (Apart.Free Free, int Grain)?> which) {
-        (function, this.which) = (f, which);
+    Split(Module m, Function f, Func<Function, Loop, (Apart.Free Free, int Grain)?> which, Func<Loop, bool>? written = null) {
+        (function, this.which, this.written, addresses) = (f, which, written, new(() => new Steps(m, f, null)));
         names = [.. f.Params.Select(p => p.Name)];
         foreach (var i in Rewrite.All(f.Body)) {
             foreach (var d in i.Defines) {
@@ -43,11 +49,12 @@ public sealed class Split {
     /// Splits the loops for which <paramref name="which"/> gives the steps in a range, outermost first. A loop inside a split one is left as it is. Returns with each of them the function of
     /// its steps, or why it cannot be split.
     /// </summary>
-    public static (Module Made, IReadOnlyList<(Loop Loop, string? Steps, string? Why)> Loops) Run(Module m, Func<Function, Loop, (Apart.Free Free, int Grain)?> which) {
+    /// <param name="written">The loops that get a function besides that runs them as they are written, from the same context, for whoever wants to compare the two.</param>
+    public static (Module Made, IReadOnlyList<(Loop Loop, string? Steps, string? Why)> Loops) Run(Module m, Func<Function, Loop, (Apart.Free Free, int Grain)?> which, Func<Loop, bool>? written = null) {
         var (added, loops) = (new List<Function>(), new List<(Loop, string?, string?)>());
         var functions = m.Functions.Select(f => {
             if (f.Effect is not (Effect.Sim or Effect.Present) || f.Stage != Stage.None || !Rewrite.All(f.Body).Any(i => i is Loop)) return f;
-            var split = new Split(f, which);
+            var split = new Split(m, f, which, written);
             var body = split.Of(f.Body, []);
             added.AddRange(split.made);
             loops.AddRange(split.loops);
@@ -124,11 +131,28 @@ public sealed class Split {
     }
 
     /// <summary>Returns which loops of a function count their steps as <c>for</c> does. No other can be split.</summary>
-    public static Func<Loop, bool> Counts(Function f) => new Split(f, (_, _) => null) is var split ? l => split.Counted(l) is not null : _ => false;
+    public static Func<Loop, bool> Counts(Module m, Function f) => new Split(m, f, (_, _) => null) is var split ? l => split.Counted(l) is not null : _ => false;
 
     static int At(Seq<Value> all, Value v) => all.ToList().IndexOf(v);
     Instr? Maker(Value v) => makers.GetValueOrDefault(v.Name);
     BigInteger? Constant(Value v) => Maker(v) is Const { Result.Type: { IsVector: false, IsFloat: false } } c ? Literals.Value(c.Result.Type, c.Lanes[0]) : null;
+    /// <summary>The bytes that can be read through a pointer of this function, or 0 where nothing says how many: what the steps know of it they know from the context.</summary>
+    int Behind(Value v) => v.Type != PType.Ptr ? 0 : Maker(v) switch {
+        Pir.Stack { Used: null } s => s.Bytes,
+        Offset { Bytes: >= 0, Past.Count: 0 } o => Math.Max(0, Behind(o.Address) - o.Bytes),
+        Load l => l.Holds,
+        null => function.Params.ToList().IndexOf(v) is >= 0 and var k && k < function.Holds.Count ? function.Holds[k] : 0,
+        _ => 0,
+    };
+    /// <summary>
+    /// The number of the buffer that a pointer of this function lies in, from 1 on, or 0 if nothing says which. The steps are free of each other, so what they write through a pointer into one overlaps
+    /// nothing that they reach through a pointer into another: <see cref="Compiler.Apart"/> found that, or the code asks it before.
+    /// </summary>
+    int Buffer(Value v) {
+        if (v.Type != PType.Ptr || addresses.Value.Buffer(v) is not { } buffer) return 0;
+        if (!buffers.Contains(buffer.Name)) buffers.Add(buffer.Name);
+        return buffers.IndexOf(buffer.Name) + 1;
+    }
     /// <summary>The names that a loop defines.</summary>
     static HashSet<string> Within(Loop l) => new(l.Body.Params.Concat(Rewrite.All(l.Body).SelectMany(i => i.Defines.Concat(i.Regions.SelectMany(r => r.Params)))).Select(v => v.Name), StringComparer.Ordinal);
 
@@ -166,10 +190,14 @@ public sealed class Split {
             return null;
         }
         if (Counted(l) is not { } steps) return Not("it does not count its steps as `for` does");
+        // The loop's own number stays below its limit in every step. A count beside it is proved to stay in its range only because an earlier step would have left.
+        if (free.Leaves && free.Counts.Any(c => c.Step != 0 && c.Carry != steps.Counter)) return Not("a step can leave it, and a value counts on beside the number of the step");
+        // A loop with an index can end by a second condition on it, which is no step's leaving: then its limit is not the number of its steps.
+        if (steps.Counter < 0 && next.While is not null && !free.Leaves) return Not("it ends by another condition on its count than its limit");
         // The ranges after the step that left have added to the sums, and may have written.
         if (free.Leaves && free.Sums.Count > 0) return Not("a step can leave the loop, and the steps after it would have been added up");
         if (free.Leaves && !Unread(l, steps, free.Writes, here)) return Not("a step can leave the loop, and what the steps after it write can still be read. Write into a `stack` buffer, and copy that after the loop");
-        var name = $"{function.Name}{Suffix}{made.Count + 1}";
+        var name = $"{function.Name}{Suffix}{loops.Count(l => l.Steps is not null) + 1}";
         var counts = free.Counts.ToDictionary(c => c.Carry, c => c.Step);
         if (steps.Counter >= 0 && counts.GetValueOrDefault(steps.Counter) != 1) return Not("a step changes the count");
         if (free.Leaves && ByCount(l, steps, counts, carries)) return Not("a step can leave the loop because of what it counts, and the steps after it would count on");
@@ -199,6 +227,7 @@ public sealed class Split {
         room += 16;
 
         made.Add(Ranged());
+        if (written?.Invoke(l) == true) made.Add(AsWritten());
         loops.Add((l, name, null));
         var code = new Code(this, l.Mark);
         var many = Count(code);
@@ -316,10 +345,8 @@ public sealed class Split {
         Value[] Last(Code c, Value context, IEnumerable<Value> ends) =>
             [.. ends.Select((v, k) => counts.ContainsKey(k) ? At(c, k, many) : summed.Contains(k) ? v : c.New("last", v.Type, w => new Load(w, context, left[Array.IndexOf(lasts, k)])))];
 
-        // The function that runs the steps of a range.
-        Function Ranged() {
-            Value context = Fresh("context", PType.Ptr), from = Fresh("from", PType.U32), to = Fresh("to", PType.U32), place = Fresh("place", PType.U32), step = Fresh("step", PType.U32);
-            var c = new Code(this, l.Mark);
+        // Takes the values that the steps read out of the context.
+        void Read(Code c, Value context) {
             foreach (var v in read) {
                 if (Maker(v) is Const known) c.Made.Add(known);
             }
@@ -329,16 +356,34 @@ public sealed class Split {
                     var loaded = c.New("held", v.Type, w => new Load(w, context, at));
                     c.Add(p with { A = loaded });
                 } else {
-                    c.Add(new Load(v, context, at));
+                    c.Add(new Load(v, context, at) { Holds = Behind(v), Buffer = Buffer(v) });
                 }
             }
+        }
+
+        Function AsWritten() {
+            var context = Fresh("context", PType.Ptr);
+            var c = new Code(this, l.Mark);
+            Read(c, context);
+            c.Made.Add(l);
+            c.Add(new Return(Seq<Value>.Empty));
+            return new(name + Written, new Pir.Binding?[] { null }, Seq<PType>.Empty, Seq<Pir.Binding?>.Empty, function.Effect, Stage.None, null, new(new[] { context }, c.Made.ToArray()), Seq<int>.Empty);
+        }
+
+        // The function that runs the steps of a range.
+        Function Ranged() {
+            Value context = Fresh("context", PType.Ptr), from = Fresh("from", PType.U32), to = Fresh("to", PType.U32), place = Fresh("place", PType.U32), step = Fresh("step", PType.U32);
+            var c = new Code(this, l.Mark);
+            Read(c, context);
             var through = new HashSet<Instr>(free.Sums.SelectMany(s => s.Through), ReferenceEqualityComparer.Instance);
             Value stood = Fresh("ended", PType.U32), found = Fresh("ended", PType.U32);
             Value[] own = [.. lasts.Select(k => Fresh("last", carries[k].Type))], owns = [.. own.Select(v => Fresh("last", v.Type))];
             Value[] given = [.. free.Sums.Select(s => carries[s.Carry])], gathered = [.. given.Select(v => Fresh("part", v.Type))];
             Value[] zeros = [.. free.Sums.Select(s => c.Number(carries[s.Carry].Type, Neutral(carries[s.Carry].Type, s.Op)))];
             var body = c.Region((Value[])[step, .. free.Leaves ? [stood] : Array.Empty<Value>(), .. given, .. own], c => {
-                var now = Given(c, step);
+                // Which steps a range has is not known, only that none lies past the last. A loop inside a step finds that in the number, as it does in the index of the loop as written.
+                var inner = Rewrite.All(l.Body).Any(i => i is Loop or Pir.Call);
+                var now = Given(c, inner ? c.New("step", PType.U32, v => new Binary(v, Arith.Min, Mode.Proved, step, c.Number(PType.U32, l.Bound - 1))) : step);
                 Value Use(Value v) => now.GetValueOrDefault(v.Name, v);
                 foreach (var i in l.Body.Body.Take(l.Body.Body.Count - 1)) Copy(i, c.Made);
                 var after = c.New("step", PType.U32, v => new Binary(v, Arith.Add, Mode.Proved, step, c.Number(PType.U32, 1)));

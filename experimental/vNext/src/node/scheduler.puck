@@ -1520,6 +1520,7 @@ fn carried(w: &World) -> bool {
   if length(k[0].program) == 0 {
     Views.copy(to = arena(g = &b), from = arena(g = &a))
   } else {
+    number_pools(g = &b, tick = wrap(w.tick + 1))      // A population that is carried over keeps the one that it has.
     let env = stack(Migrations.Env)
     env.tick = wrap(w.tick + 1)
     env.world = address(w.id)
@@ -1998,7 +1999,10 @@ fn started(
       why = Inputs.recorded(tape = opened.rest, world = w.id, p = &k[0].plan, after = after, until = until)
     }
   }
-  if why == .none and not resumes and not valid_state(g = &g) { why = .restored }
+  if why == .none and not resumes {
+    number_pools(g = &g, tick = 0)
+    if not valid_state(g = &g) { why = .restored }
+  }
   if why == .none and resumes { why = restored(host = host, w = &w, g = &g, held = &held) }
   if why != .none {
     if g.state != .free { release(host = host, node = &node, g = &g) }
@@ -2094,6 +2098,19 @@ fn restored(host: Host, w: &World, g: &Generation, held: &Identities.Checkpoint)
   let hash = stack([u8; 16])
   hash_state(w = &w, g = &g, t = held.tick, out = hash)
   return if hash == held.state then .none else .snapshot
+}
+
+// Gives the populations of an arena of defaults the numbers that their members' names carry.
+fn number_pools(g: &Generation, tick: u64) {
+  let state = arena(g = &g)
+  let p = &claim(&[Kit], kit(g = &g), 1)[0].plan
+  let blocks = p.blocks
+  for i in 0..length(blocks) bound 1048576 {
+    let layout = claim(&[Layouts.Layout], blocks[i].view, 1)
+    let own = part_of(all = state, block = &blocks[i])
+    let instance = Plans.text(p = &p, at = blocks[i].root)
+    Layouts.number(types = layout[0].types, text = layout[0].text, block = own, instance = instance, tick = tick)
+  }
 }
 
 // Verifies all block layouts and zeroed padding bytes before executing the first tick on a new arena.

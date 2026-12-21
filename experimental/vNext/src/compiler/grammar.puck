@@ -24,74 +24,80 @@ export enum SyntaxKind: u8 {
   Begin = 16
   Tick = 17
   Migrate = 18
-  Function = 19
-  Parameters = 20
-  Parameter = 21
-  Foreign = 22
-  ForeignFunction = 23
-  Cell = 24
-  Entry = 25
-  Random = 26
-  Pass = 27
-  Vertex = 28
-  Fragment = 29
-  Draw = 30
-  World = 31
-  Rate = 32
-  Seat = 33
-  Port = 34
-  Export = 35
-  Instance = 36
-  Budget = 37
-  BudgetItem = 38
-  Node = 39
-  Platform = 40
-  Limit = 41
-  NodeEntry = 42
-  Interface = 43
-  InterfaceFunction = 44
-  Where = 45
-  Example = 46
-  Block = 47
-  Let = 48
-  Var = 49
-  Bindings = 50
-  Assign = 51
-  If = 52
-  For = 53
-  While = 54
-  Match = 55
-  Arm = 56
-  Otherwise = 57
-  Return = 58
-  Break = 59
-  Continue = 60
-  Discard = 61
-  Call = 62
-  Value = 63
-  Name = 64
-  Number = 65
-  Text = 66
-  Unary = 67
-  Binary = 68
-  Conditional = 69
-  Instead = 70
-  Invoke = 71
-  Arguments = 72
-  Argument = 73
-  Select = 74
-  Element = 75
-  Part = 76
-  Group = 77
-  List = 78
-  NamedType = 79
-  RangedType = 80
-  ArrayType = 81
-  ViewType = 82
-  ReferenceType = 83
-  MaybeType = 84
-  Missing = 85
-  Error = 86
+  Script = 19
+  Function = 20
+  Parameters = 21
+  Parameter = 22
+  Foreign = 23
+  ForeignFunction = 24
+  Cell = 25
+  Entry = 26
+  Random = 27
+  Pass = 28
+  Vertex = 29
+  Fragment = 30
+  Draw = 31
+  Kernel = 32
+  World = 33
+  Rate = 34
+  Seat = 35
+  Port = 36
+  Export = 37
+  Instance = 38
+  Budget = 39
+  BudgetItem = 40
+  Node = 41
+  Platform = 42
+  Limit = 43
+  NodeEntry = 44
+  Interface = 45
+  InterfaceFunction = 46
+  Where = 47
+  Fact = 48
+  Example = 49
+  Block = 50
+  Let = 51
+  Var = 52
+  Bindings = 53
+  Assign = 54
+  If = 55
+  For = 56
+  While = 57
+  Match = 58
+  Arm = 59
+  Otherwise = 60
+  Return = 61
+  Break = 62
+  Continue = 63
+  Discard = 64
+  Wait = 65
+  Call = 66
+  Value = 67
+  Name = 68
+  Number = 69
+  Text = 70
+  Unary = 71
+  Binary = 72
+  Conditional = 73
+  Instead = 74
+  Invoke = 75
+  Arguments = 76
+  Argument = 77
+  Select = 78
+  Element = 79
+  Part = 80
+  Group = 81
+  List = 82
+  Handed = 83
+  NamedType = 84
+  RangedType = 85
+  ArrayType = 86
+  ViewType = 87
+  ReferenceType = 88
+  MaybeType = 89
+  BehaviourType = 90
+  Missing = 91
+  Error = 92
 }
 
 /// One node in the flat syntax tree. Child entries are non-negative token indices or the bitwise complement of a node
@@ -180,6 +186,7 @@ export struct Parser {
   wrong_count: u32
   unclear_count: u32
   meant_count: u32
+  scripted: bool
   overflow: bool
 }
 
@@ -216,6 +223,8 @@ const fk_failing: u8 = 18
 const fk_grouped: u8 = 19
 const fk_rest: u8 = 20
 const fk_list: u8 = 21
+const fk_params: u8 = 22
+const fk_handed: u8 = 23
 
 /// Returns the binary operator precedence for `kind` and `word`, or `0` if not a binary operator.
 export fn precedence(kind: Words.TokenKind, word: [u8]) -> u32 {
@@ -231,7 +240,7 @@ export fn precedence(kind: Words.TokenKind, word: [u8]) -> u32 {
 
 // ---- packed keyword table & nearest-keyword recovery
 
-const kw_count: u8 = 66
+const kw_count: u8 = 68
 const fl_res: u16 = 1
 const fl_item: u16 = 2
 const fl_top: u16 = 4
@@ -248,14 +257,14 @@ const fl_plan_kw: u16 = 4096
 const fl_stop_given: u16 = 8192
 
 positional fn kw_pool() -> [u8] {
-  return "letvarifthenelseforinwhileboundunboundedreturnbreakcontinuetruefalsenullnotandoroldmatchmoduleinterfaceworldnoderawimportinputstaterandomconststructenumsetbegintickmigratefnpositionalexportforeigncellentrypassexampleeveryusualrateseatportbudgetosworldsretiringvertexfragmentdrawunsignedsignedwideunitbenchbenchmarkworkloadtypicalprofile"
+  return "letvarifthenelseforinwhileboundunboundedreturnbreakcontinuetruefalsenullnotandoroldmatchmoduleinterfaceworldnoderawimportinputstaterandomconststructenumsetbegintickmigratefnpositionalexportforeigncellentrypassexampleeveryusualrateseatportbudgetosworldsretiringvertexfragmentdrawunsignedsignedwideunitbenchbenchmarkworkloadtypicalprofilescriptkernel"
 }
-const kw_off: [u16; 67] = [
+const kw_off: [u16; 69] = [
   0, 3, 6, 8, 12, 16, 19, 21, 26, 31, 40, 46, 51, 59, 63, 68, 72, 75, 78, 80, 83, 88, 94, 103, 108, 112, 115, 121, 126,
   131, 137, 142, 148, 152, 155, 160, 164, 171, 173, 183, 189, 196, 200, 205, 209, 216, 221, 226, 230, 234, 238, 244,
-  246, 252, 260, 266, 274, 278, 286, 292, 296, 300, 305, 314, 322, 329, 336
+  246, 252, 260, 266, 274, 278, 286, 292, 296, 300, 305, 314, 322, 329, 336, 342, 348
 ]
-const kw_flags: [u16; 67] = [
+const kw_flags: [u16; 69] = [
   0, fl_res, fl_res, fl_res | fl_expr_kw, fl_res, fl_res, fl_res, fl_res, fl_res, fl_res, fl_res,
   fl_res | fl_stop_given, fl_res | fl_stop_given, fl_res | fl_stop_given, fl_res | fl_expr_kw, fl_res | fl_expr_kw,
   fl_res | fl_expr_kw, fl_res | fl_expr_kw, fl_res, fl_res, fl_res | fl_expr_kw, fl_res, fl_top, fl_top, fl_top, fl_top,
@@ -265,14 +274,14 @@ const kw_flags: [u16; 67] = [
   fl_item, fl_item | fl_node, fl_item, fl_item | fl_brace_item | fl_block_item, fl_item | fl_block_item,
   fl_item | fl_block_item, fl_world | fl_node, fl_world | fl_plan_kw, fl_world | fl_plan_kw, fl_world | fl_node,
   fl_node, fl_node, fl_node, fl_pass_kw, fl_pass_kw, fl_pass_kw, fl_beside, fl_beside, fl_beside, fl_beside, fl_usual,
-  fl_usual, fl_usual, fl_usual, fl_usual
+  fl_usual, fl_usual, fl_usual, fl_usual, fl_item, fl_pass_kw
 ]
 
 const kw_tops: [u8; 4] = [22, 23, 24, 25]
 const kw_tops_raw: [u8; 5] = [22, 23, 24, 25, 26]
 const kw_exp: [u8; 7] = [31, 32, 33, 34, 29, 38, 39]
 const kw_foreign: [u8; 2] = [38, 39]
-const kw_pass: [u8; 3] = [55, 56, 57]
+const kw_pass: [u8; 4] = [55, 56, 57, 68]
 const kw_world: [u8; 5] = [48, 49, 50, 40, 51]
 const kw_node: [u8; 6] = [52, 48, 53, 54, 43, 51]
 const kw_and_or: [u8; 2] = [18, 19]
@@ -291,7 +300,7 @@ positional fn kw_text(id: u8) -> [u8] {
 }
 positional fn kw_id(w: [u8]) -> u8 {
   if length(w) == 0 or length(w) > 12 { return 0 }
-  for i: u8 in 1..=kw_count bound 66 { if eq(w, kw_text(i)) { return i } }
+  for i: u8 in 1..=kw_count bound 68 { if eq(w, kw_text(i)) { return i } }
   return 0
 }
 positional fn kw_has(w: [u8], flag: u16) -> bool {
@@ -346,7 +355,7 @@ positional fn nearest_match(word: [u8], cands: [u8], flag_mask: u16, skip_id: u8
   var bid: u8 = 0
   var bd: u32 = 255
   var bpre: u32 = 0
-  for i in 0..limit_n bound 66 {
+  for i in 0..limit_n bound 68 {
     var cid: u8 = u8(i + 1)
     if flag_mask == 0 {
       cid = cands[i] else { break }
@@ -569,7 +578,36 @@ positional fn again(p: &Parser, i: u32) -> bool {
   if i == 0 or i >= length(p.tokens) or tkind(&p, i) != tkind(&p, i - 1) or nl(&p, i) { return false }
   return eq(slice(&p, i), slice(&p, i - 1))
 }
-positional fn starts_where(p: &Parser) -> bool { return is_at(&p, "where") and peek(&p, 1) == .Name }
+positional fn starts_wait(p: &Parser) -> bool {
+  if not is_at(&p, "wait") or nl(&p, wrap(p.at + 1)) { return false }
+  let k1 = peek(&p, 1)
+  return k1 == .Name or k1 == .Number or (p.scripted and k1 == .OpenParen)
+}
+positional fn waits_within(p: &Parser) -> bool {
+  if not p.scripted or cur_k(&p) != .OpenBrace { return false }
+  var i = p.at
+  var depth: i32 = 0
+  let n = u32(length(p.tokens))
+  while wrap(i + 1) < n bound Views.most {
+    let k = tkind(&p, i)
+    if k == .OpenBrace { depth = wrap(depth + 1) } else if k == .CloseBrace { depth = wrap(depth - 1) }
+    if depth == 0 { return false }
+    if k == .Name and eq(slice(&p, i), "wait") and not nl(&p, wrap(i + 1)) {
+      let k1 = tkind(&p, wrap(i + 1))
+      if k1 == .Name or k1 == .Number or k1 == .OpenParen { return true }
+    }
+    i = wrap(i + 1)
+  }
+  return false
+}
+positional fn starts_handed(p: &Parser) -> bool {
+  var i: u32 = 0
+  if peek(&p, i) != .OpenParen { return false }
+  i = 1
+  while peek(&p, i) == .Name and peek(&p, wrap(i + 1)) == .Comma bound Views.most { i = wrap(i + 2) }
+  if peek(&p, i) == .Name { i = wrap(i + 1) }
+  return peek(&p, i) == .CloseParen and peek(&p, wrap(i + 1)) == .OpenBrace
+}
 positional fn constrains(p: &Parser) -> bool {
   return cur_k(&p) == .Comma and peek(&p, 1) == .Name and is_w(&p, wrap(p.at + 2), "in")
 }
@@ -1401,7 +1439,8 @@ positional fn step_arguments(p: &Parser, f: Frame) {
       return
     }
     cur.aux = am
-    call_at(&p, cur, 2, fk_expr)
+    let is_h = p.at > 0 and tkind(&p, p.at - 1) == .Assign and starts_handed(&p)
+    call_at(&p, cur, 2, if is_h then fk_handed else fk_expr)
   } else {
     close(&p, cur.aux, .Argument)
     let k = cur_k(&p)
@@ -1427,6 +1466,9 @@ positional fn step_type_start(p: &Parser, f: Frame) {
     call_at(&p, f, 1, fk_type)
   } else if accept(&p, .Ampersand) {
     call_at(&p, f, 3, fk_type)
+  } else if is_at(&p, "fn") and peek(&p, 1) == .OpenParen {
+    take(&p)
+    call_a(&p, f, 10, fk_params, p.pending_count, 0, true)
   } else if cur_k(&p) != .Name or kw_has(cw(&p), fl_res) {
     missing(&p)
     close(&p, f.mark, .Missing)
@@ -1460,6 +1502,7 @@ positional fn step_type(p: &Parser, f: Frame) {
       phase(&p, cur, 9)
     } else {
       need(&p, .Semicolon)
+      if cur_k(&p) == .Range or cur_k(&p) == .Inclusive { take(&p) }
       call_at(&p, cur, 2, fk_expr)
     }
   } else if cur.phase <= 5 {
@@ -1497,12 +1540,24 @@ positional fn step_type(p: &Parser, f: Frame) {
     phase(&p, cur, 8)
     if not cur.flag2
         or incl
-        or (starts_expr(&p) and not starts_where(&p) and not (cur_k(&p) == .Name and peek(&p, 1) == .Colon)) {
+        or (starts_expr(&p) and not is_at(&p, "where") and not (cur_k(&p) == .Name and peek(&p, 1) == .Colon)) {
       push_k(&p, fk_expr, p.pending_count)
     }
   } else if cur.phase == 8 {
     close(&p, cur.mark, .RangedType)
     phase(&p, cur, 9)
+  } else if cur.phase == 10 {
+    if accept(&p, .Arrow) {
+      call_at(&p, cur, 11, fk_type)
+    } else {
+      close(&p, cur.mark, .BehaviourType)
+      if p.depth > 0 { p.depth = p.depth - 1 }
+      pop(&p)
+    }
+  } else if cur.phase == 11 {
+    close(&p, cur.mark, .BehaviourType)
+    if p.depth > 0 { p.depth = p.depth - 1 }
+    pop(&p)
   } else {
     if accept(&p, .Question) { close(&p, cur.mark, .MaybeType) }
     if p.depth > 0 { p.depth = p.depth - 1 }
@@ -1605,9 +1660,18 @@ positional fn step_stmt_start(p: &Parser, f: Frame) {
       close(&p, cur.mark, .Return)
       phase(&p, cur, 9)
     }
-  } else if (eq(w, "discard") and peek(&p, 1) != .OpenParen) or eq(w, "break") or eq(w, "continue") {
+  } else if eq(w, "discard") and peek(&p, 1) != .OpenParen {
     take(&p)
-    close(&p, cur.mark, if eq(w, "discard") then .Discard else if eq(w, "break") then .Break else .Continue)
+    close(&p, cur.mark, .Discard)
+    phase(&p, cur, 9)
+  } else if eq(w, "wait") and starts_wait(&p) {
+    take(&p)
+    cur.flag = is_at(&p, "until")
+    if cur.flag { take(&p) }
+    call_at(&p, cur, 10, fk_expr)
+  } else if eq(w, "break") or eq(w, "continue") {
+    take(&p)
+    close(&p, cur.mark, if eq(w, "break") then .Break else .Continue)
     phase(&p, cur, 9)
   } else if not starts_expr(&p) {
     stray(&p)
@@ -1629,10 +1693,19 @@ positional fn step_statement(p: &Parser, f: Frame) {
       let wm = p.pending_count
       take(&p)
       close(&p, wm, .Name)
+    } else if not is_for and waits_within(&p) {
+      close(&p, p.pending_count, .Missing)
     } else if not is_for {
       report_cur(&p, .S005)
       close(&p, p.pending_count, .Missing)
     }
+  } else if f.phase == 10 {
+    let u = cw(&p)
+    if not f.flag and not nl(&p, p.at) and (eq(u, "second") or eq(u, "seconds") or eq(u, "tick") or eq(u, "ticks")) {
+      take(&p)
+    }
+    close(&p, f.mark, .Wait)
+    phase(&p, f, 9)
   } else if f.phase == 2 or f.phase == 4 {
     call_at(&p, f, if f.phase == 2 then 21 else 41, fk_block)
   } else if f.phase == 21 or f.phase == 41 or f.phase == 6 {
@@ -1736,19 +1809,82 @@ positional fn step_local(p: &Parser, f: Frame) {
 }
 
 positional fn step_counted(p: &Parser, f: Frame) {
-  if f.phase == 0 {
+  var cur = f
+  if cur.phase == 0 {
     take(&p)
+    cur.flag = accept(&p, .OpenParen)
     name(&p)
-    phase(&p, f, 1)
-    if accept(&p, .Colon) { push_a(&p, fk_type, p.pending_count, 0, true) }
-  } else if f.phase == 1 {
+    if cur.flag {
+      need(&p, .Comma)
+      name(&p)
+      need(&p, .CloseParen)
+      phase(&p, cur, 1)
+    } else {
+      phase(&p, cur, 1)
+      if accept(&p, .Colon) { push_a(&p, fk_type, p.pending_count, 0, true) }
+    }
+  } else if cur.phase == 1 {
     kw(&p, "in")
-    call_at(&p, f, 2, fk_expr)
-  } else if f.phase == 2 {
+    cur.flag2 = cur_k(&p) == .Ampersand
+    call_at(&p, cur, 2, fk_expr)
+  } else if cur.phase == 2 {
+    if (cur.flag or cur.flag2 or cur_k(&p) == .OpenBrace) and cur_k(&p) != .Range and cur_k(&p) != .Inclusive {
+      pop(&p)
+      return
+    }
     if not accept(&p, .Inclusive) { need(&p, .Range) }
-    call_at(&p, f, 3, fk_expr)
+    call_at(&p, cur, 3, fk_expr)
   } else {
     pop(&p)
+  }
+}
+
+positional fn step_params(p: &Parser, f: Frame) {
+  var cur = f
+  if cur.phase == 0 {
+    if expect(&p, .OpenParen) {
+      phase(&p, cur, 2)
+    } else if cur_k(&p) != .Colon {
+      finish(&p, cur.mark, .Parameters)
+    } else {
+      take(&p)
+      call_at(&p, cur, 1, fk_type)
+    }
+  } else if cur.phase == 1 {
+    let _ = accept(&p, .Comma)
+    phase(&p, cur, 2)
+  } else if cur.phase == 2 {
+    let k = cur_k(&p)
+    if k == .End or k == .CloseParen or k == .OpenBrace {
+      phase(&p, cur, 4)
+    } else if accept(&p, .Ellipsis) {
+      phase(&p, cur, 4)
+    } else if k != .Name {
+      stray(&p)
+    } else {
+      cur.aux = p.pending_count
+      name(&p)
+      need(&p, .Colon)
+      call_at(&p, cur, 3, fk_type)
+    }
+  } else if cur.phase == 3 {
+    close(&p, cur.aux, .Parameter)
+    let k = cur_k(&p)
+    if k != .CloseParen and k != .OpenBrace and k != .End { need(&p, .Comma) }
+    phase(&p, cur, 2)
+  } else {
+    need(&p, .CloseParen)
+    if not cur.flag and cur_k(&p) == .CloseParen and again(&p, p.at) { drop_tok(&p, true) }
+    finish(&p, cur.mark, .Parameters)
+  }
+}
+
+positional fn step_handed(p: &Parser, f: Frame) {
+  if f.phase == 0 {
+    while cur_k(&p) != .OpenBrace and cur_k(&p) != .End bound Views.most { take(&p) }
+    call_at(&p, f, 1, fk_block)
+  } else {
+    finish(&p, f.mark, .Handed)
   }
 }
 
@@ -1965,6 +2101,10 @@ positional fn run(p: &Parser, kind: u8, mark: u32) {
       step_arms(&p, f)
     } else if f.kind == fk_list {
       step_list(&p, f)
+    } else if f.kind == fk_params {
+      step_params(&p, f)
+    } else if f.kind == fk_handed {
+      step_handed(&p, f)
     } else {
       step_small(&p, f)
     }
@@ -2009,34 +2149,19 @@ positional fn p_result(p: &Parser) {
   if accept(&p, .Arrow) { run_at(&p, fk_type) }
 }
 
-positional fn p_params(p: &Parser) {
-  let m = p.pending_count
-  if not expect(&p, .OpenParen) {
-    if cur_k(&p) != .Colon {
-      close(&p, m, .Parameters)
-      return
-    }
+positional fn p_params(p: &Parser) { run_at(&p, fk_params) }
+
+positional fn p_wheres(p: &Parser) {
+  if is_at(&p, "where") and peek(&p, 1) == .Name {
+    let k2 = peek(&p, 2)
+    if (k2 == .Name and eq(slice(&p, wrap(p.at + 2)), "in")) or k2 == .OpenBrace or k2 == .End { p_where(&p) }
+  }
+  if is_at(&p, "where") {
+    let m = p.pending_count
     take(&p)
-    run_at(&p, fk_type)
-    let _ = accept(&p, .Comma)
+    run_at(&p, fk_expr)
+    close(&p, m, .Fact)
   }
-  while cur_k(&p) != .End and cur_k(&p) != .CloseParen and cur_k(&p) != .OpenBrace bound Views.most {
-    if accept(&p, .Ellipsis) { break }
-    if cur_k(&p) != .Name {
-      stray(&p)
-      continue
-    }
-    let pm = p.pending_count
-    name(&p)
-    need(&p, .Colon)
-    run_at(&p, fk_type)
-    close(&p, pm, .Parameter)
-    let k = cur_k(&p)
-    if k != .CloseParen and k != .OpenBrace and k != .End { need(&p, .Comma) }
-  }
-  need(&p, .CloseParen)
-  if cur_k(&p) == .CloseParen and again(&p, p.at) { drop_tok(&p, true) }
-  close(&p, m, .Parameters)
 }
 
 positional fn p_where(p: &Parser) {
@@ -2082,7 +2207,7 @@ positional fn p_fields(p: &Parser, m: u32, is_state: bool) {
     close(&p, fm, if is_state then .Field else .Member)
   }
   need(&p, .CloseBrace)
-  if not is_state and starts_where(&p) { p_where(&p) }
+  if not is_state { p_wheres(&p) }
   close(&p, m, if is_state then .State else .Struct)
 }
 
@@ -2173,7 +2298,15 @@ positional fn p_pass(p: &Parser) {
       let _ = slip(&p, kw_pass)
       w = cw(&p)
     }
-    if eq(w, "vertex") or eq(w, "fragment") {
+    if eq(w, "kernel") {
+      take(&p)
+      p_params(&p)
+      need(&p, .Arrow)
+      run_at(&p, fk_type)
+      run_at(&p, fk_block)
+      close(&p, pm, .Kernel)
+      extra_rb(&p)
+    } else if eq(w, "vertex") or eq(w, "fragment") {
       let is_vert = eq(w, "vertex")
       take(&p)
       if cur_k(&p) == .OpenParen or is_vert { p_params(&p) }
@@ -2330,7 +2463,7 @@ positional fn p_exp(p: &Parser, m: u32) {
     p_fn_hdr(&p)
     p_params(&p)
     p_result(&p)
-    if starts_where(&p) { p_where(&p) }
+    p_wheres(&p)
     run_at(&p, fk_block)
     close(&p, m, .Function)
   }
@@ -2394,6 +2527,15 @@ positional fn p_items(p: &Parser) {
             else if eq(w, "migrate") then .Migrate
             else .Example,
       )
+    } else if eq(w, "script") {
+      take(&p)
+      name(&p)
+      p_params(&p)
+      p_lineage(&p, false)
+      p.scripted = true
+      run_at(&p, fk_block)
+      p.scripted = false
+      close(&p, m, .Script)
     } else if eq(w, "foreign") {
       p_foreign(&p)
     } else if eq(w, "entry") {
@@ -2772,4 +2914,21 @@ example {
   d1("module M\nbench walk() { }\n", .S004, 9)
   d1("module M\nfn f() -> u32 {\n  retrun 1\n}\n", .S004, 27)
   d1("module M\nfn f(a: bool, b: bool) -> bool {\n  return a an b\n}\n", .S004, 53)
+}
+
+example {
+  let tokens = stack([Words.Token; 256])
+  let nodes = stack([Node; 256])
+  let children = stack([i32; 512])
+  let compounds = stack([Compound; 8])
+  let diags = stack([Words.Diag; 16])
+  let src = "module M\nstruct Span { lo: i32\n  hi: i32 } where lo <= hi\nstate { flock: [Sheep; ..=room] }\nfn f(of: [T], each: fn(at: float32x3) -> float32, q: Queue(Order)) where T in any where length(of) <= 8 {\n  for (id, s) in &flock { call(each = (j, _) { return j }) }\n}\nscript rest() {\n  wait 3 seconds\n  while true {\n    wait until ready\n  }\n}\npass spreading: compute(n) {\n  kernel(n: element_index) -> u32 { return n }\n}\n"
+  let res = run_parse(src, tokens, nodes, children, compounds, diags)
+  not res.overflow and res.diags == 0
+  has_kind(nodes, res.nodes, .Script)
+      and has_kind(nodes, res.nodes, .Kernel)
+      and has_kind(nodes, res.nodes, .Fact)
+      and has_kind(nodes, res.nodes, .Wait)
+      and has_kind(nodes, res.nodes, .Handed)
+      and has_kind(nodes, res.nodes, .BehaviourType)
 }

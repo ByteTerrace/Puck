@@ -49,14 +49,22 @@ internal static partial class Why {
         public readonly Dictionary<Pir.Store, Dictionary<int, Series>> Writes = new(ReferenceEqualityComparer.Instance);
     }
 
-    sealed class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick, Population? removed, Dictionary<Function, Function?> origins) {
+    readonly record struct Origin(string? Name, int Returns, int[]? Arguments, int[]? Results) {
+        public Origin(Function f) : this(f.Name, f.Results.Count, null, null) { }
+    }
+
+    sealed partial class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick, Population? removed, Dictionary<Function, Origin> origins) {
         public Cause? Removal { get; private set; }
         sealed class Frame(Source source, string name, string[] results, Function body) {
             public Function Body { get; } = body;
             public Site? Invoked { get; set; }
             public FunctionSymbol? Declared { get; init; }
-            public int Returns { get; init; }
-            public bool Adapter { get; init; }
+            public int? ScriptAt { get; set; }
+            public ScriptPlace? Script { get; set; }
+            public int? Seeking { get; set; }
+            public Origin Origin { get; init; }
+            public int Returns => Origin.Returns;
+            public bool Adapter => Origin.Name is null;
             public Source Source { get; } = source;
             public string Function { get; } = name;
             public string Result(int k) => k < results.Length && results[k] != "" ? $"{results[k]} = " : "";
@@ -100,8 +108,8 @@ internal static partial class Why {
             // Only the original name carries a module qualifier. A version can also
             // contain names of other modules and dots in the names of adapters.
             var called = current[name];
-            var original = origins.GetValueOrDefault(called, called);
-            if (original is null) return new(frame.Source, "block", [], called) { Adapter = true };
+            var original = origins.GetValueOrDefault(called, new Origin(called));
+            if (original.Name is null) return new(frame.Source, "block", [], called);
             name = original.Name;
             int dot = name.IndexOf('.');
             var owner = dot > 0 ? name[..dot] : module;
@@ -112,12 +120,12 @@ internal static partial class Why {
                 info = (symbol?.Result is Ty.Record r ? [.. Labels(r, "")] : [], symbol);
                 members.Add((owner, name), info);
             }
-            return new(product.Source!, name, info.Names, called) { Declared = info.Symbol, Returns = original.Results.Count };
-
-            static IEnumerable<string> Labels(Ty type, string prefix) => type is Ty.Record record
-                ? record.Members.SelectMany(m => Labels(m.Type, prefix == "" ? m.Name : $"{prefix}.{m.Name}"))
-                : type.Leaves.Select(_ => prefix);
+            return new(product.Source!, name, info.Names, called) { Declared = info.Symbol, Origin = original };
         }
+
+        static IEnumerable<string> Labels(Ty type, string prefix) => type is Ty.Record record
+            ? record.Members.SelectMany(m => Labels(m.Type, prefix == "" ? m.Name : $"{prefix}.{m.Name}"))
+            : type.Leaves.Select(_ => prefix);
 
         Site At(Instr i) => new(frame.Source, frame.Source.Position(i.Mark.At).Line, frame.Function, i.GetType());
 
@@ -136,7 +144,7 @@ internal static partial class Why {
             var site = At(i);
             return new($"{site}  {text}", [.. why.OfType<Cause>().Distinct()]) { Where = site };
         }
-        string Turn => loops.TryPeek(out var loop) ? $", iteration {loop.Turn}" : "";
+        string Turn => loops.TryPeek(out var loop) && frame.Script?.Counters.Contains(loop.Loop.Mark.At) != true ? $", iteration {loop.Turn}" : "";
         bool InArena(int at) => (uint)(at - CallRecords.Begins) < last.Length;
 
         static string Show(PType type, BigInteger[] values) {
@@ -172,7 +180,8 @@ internal static partial class Why {
             if (!InArena(at)) return from;
             var prior = last[offset];
             var when = prior != 0 ? $" from tick {prior}" : startTick != 0 ? $" in the save at tick {startTick}" : " at the start";
-            return new Cause($"{Name(world, offset, scalar: true)} was {Show(type, value)}" + when,
+            var name = Name(world, offset, scalar: true, out var kept);
+            return new Cause((kept ? $"{name} position and locals" : $"{name} was {Show(type, value)}") + when,
                 from is null ? [] : [from]) { Earlier = prior > 0 && prior < tick ? (prior, offset) : null };
         }
 
@@ -193,8 +202,10 @@ internal static partial class Why {
                     ? loop.Conditions.GetValueOrDefault(test) : null;
                 group.OnTrue = guard?.Held == true;
             }
-            var name = InArena(address) ? Name(world, address - CallRecords.Begins, type.Lanes == 1) + " " : "";
-            var label = $"{At(s)}  {name}= {Show(type, value)} (was {Show(type, old)}, tick {tick}{Turn})";
+            var kept = false;
+            var name = InArena(address) ? Name(world, address - CallRecords.Begins, type.Lanes == 1, out kept) + " " : "";
+            var label = kept ? $"{At(s)}  {name}position and locals (tick {tick}{Turn})"
+                : $"{At(s)}  {name}= {Show(type, value)} (was {Show(type, old)}, tick {tick}{Turn})";
             // In a reduction the carried value includes the preceding turn's guard. Show
             // the current one first so grouping keeps the test of the displayed increment.
             var stored = frame.Of(s.Stored);
@@ -220,25 +231,29 @@ internal static partial class Why {
             // Versions append the captured variables after the declared results.
             var absent = function.Result is Ty.Maybe maybe && (maybe.Of is Ty.View { Count: null }
                 ? env[call.Results[callee.Returns - 1].Name][0] == ulong.MaxValue : env[call.Results[callee.Returns - 1].Name][0].IsZero);
-            foreach (var fact in function.Facts.DistinctBy(f => f.Said)) {
-                if (absent && fact.OfResult) continue;
+            foreach (var clause in function.Facts.Where(f => !absent || !f.OfResult).GroupBy(f => f.Said)) {
                 var inputs = new List<string>();
-                foreach (var term in fact.Names) {
+                foreach (var term in clause.SelectMany(f => f.Names).DistinctBy(n => (n.Of, n.Leaf, n.Lane))) {
                     var result = term.Of < 0;
                     var values = result ? call.Results : call.Args;
                     var index = term.Leaf + (result ? 0 : function.Parameters.Take(term.Of).Sum(p => p.Type.Leaves.Count()));
+                    if ((result ? callee.Origin.Results : callee.Origin.Arguments) is { } map) index = Array.IndexOf(map, index);
                     if ((uint)index >= values.Count) continue;
                     var v = values[index];
                     if (v.Type.Kind == Kind.Ptr) continue;
                     var name = result ? "result" : function.Parameters[term.Of].Name;
                     var type = result ? function.Result : function.Parameters[term.Of].Type;
+                    if (type is Ty.Maybe maybeResult) type = maybeResult.Of;
+                    if (type is Ty.Record) name = Labels(type, name).ElementAt(term.Leaf);
                     if (type is Ty.View { Count: null } && term.Leaf == 1) name = $"length({name})";
-                    inputs.Add($"{name} = {Show(v.Type, env[v.Name])}");
+                    inputs.Add(term.Lane < 0 ? $"{name} = {Show(v.Type, env[v.Name])}"
+                        : $"{name}.{Lanes[term.Lane]} = {Show(v.Type.Element, [env[v.Name][term.Lane]])}");
                 }
-                var at = function.Syntax.All(SyntaxKind.Fact).Where(s => s.Text.Contains(fact.Said, StringComparison.Ordinal))
+                var at = function.Syntax.All(SyntaxKind.Fact).Where(s => s.Text.Contains(clause.Key, StringComparison.Ordinal))
                     .Select(s => s.Span.Start).FirstOrDefault(function.Syntax.Span.Start);
                 var line = callee.Source.Position(at).Line;
-                facts.Add(new Cause($"{Path.GetFileName(callee.Source.Path)}:{line}  where {fact.Said} (proved at compile time)  {string.Join(", ", inputs)}", []));
+                // An else can have checked this relation dynamically. Only the trace says which tests ran.
+                facts.Add(new Cause($"{Path.GetFileName(callee.Source.Path)}:{line}  where {clause.Key}  {string.Join(", ", inputs)}", []));
             }
             return Join(facts);
         }
@@ -258,19 +273,32 @@ internal static partial class Why {
                         frame = NewFrame(c.Callee);
                         frame.Invoked = site;
                         frame.Bind(current[c.Callee].Params, args);
+                        if (frame.Declared?.Script is { } script) {
+                            // The scheduler passes self, env, then the individual struct if there is one.
+                            Start(script, Address(c.Args[script.Of is null ? 0 : 2], 0) - CallRecords.Begins);
+                        }
                         break;
                     case If b:
                         scopes.Push(new(frame, guard));
                         var held = Get(b.Cond)[0] != 0;
                         var numbers = frame.Comparisons.GetValueOrDefault(b.Cond.Name, "");
-                        // The compiler tests its own flag after a conditional return, break or continue.
-                        // Follow the branch that set that flag without describing it as a second source test.
-                        if (b.Cond.Name.StartsWith("'here", StringComparison.Ordinal)) {
+                        // Re-entering the saved branch skips its original condition.
+                        // The successful dispatch to this wait precedes its actual until test.
+                        if (frame.Seeking is { } wait) {
+                            if (held && i.Mark.At == wait) frame.Seeking = null;
+                            guard = Join(frame.Of(b.Cond), guard);
+                            break;
+                        }
+                        // Follow internal flags without describing them as a second source test.
+                        if (b.Cond.Name.StartsWith("'here", StringComparison.Ordinal) || frame.Script?.Counters.Contains(i.Mark.At) == true) {
                             guard = Join(frame.Of(b.Cond), guard);
                             break;
                         }
                         guard = Note(i, $"{numbers}was {(held ? "true" : "false")}{Turn}", frame.Of(b.Cond), guard);
                         guard.Held = held;
+                        if (frame.ScriptAt is { } at && b.Cond.Name.StartsWith("'until", StringComparison.Ordinal)) {
+                            WaitTests[at] = guard;
+                        }
                         if (loops.TryPeek(out var turns)) {
                             if (!turns.Conditions.TryGetValue(b, out var branches)) turns.Conditions.Add(b, branches = new());
                             if (held) { branches.Yes++; branches.FirstYes ??= guard; }
@@ -314,7 +342,8 @@ internal static partial class Why {
                         for (var k = 0; k < call.Results.Count; k++) {
                             var result = call.Results[k];
                             var optional = callee.Declared?.Result is Ty.Maybe { Of: not Ty.View { Count: null } } && k == callee.Returns - 1;
-                            var what = optional ? (Get(result)[0].IsZero ? "none" : "a value") : callee.Result(k) + Show(result.Type, Get(result));
+                            var label = k < callee.Returns ? callee.Result(callee.Origin.Results?[k] ?? k) : "";
+                            var what = optional ? (Get(result)[0].IsZero ? "none" : "a value") : label + Show(result.Type, Get(result));
                             var action = k < callee.Returns ? "returned" : "passed back";
                             frame.Values[result.Name] = Note(i, $"{callee.Function} {action} {what}", facts, scope.Outputs[k]);
                         }
@@ -353,10 +382,15 @@ internal static partial class Why {
                     frame.Values[s.Result.Name] = null;
                     break;
                 }
+                case Select s when s.Result.Name.StartsWith("'until", StringComparison.Ordinal):
+                    frame.Comparisons[s.Result.Name] = frame.Comparisons.GetValueOrDefault(s.Cond.Name, "");
+                    frame.Values[s.Result.Name] = frame.Of(s.Cond);
+                    break;
                 case Select s when s.Result.Name.StartsWith("'why'", StringComparison.Ordinal):
                     const string prefix = "'why'return'";
                     var member = s.Result.Name.StartsWith(prefix, StringComparison.Ordinal)
                         ? frame.Result(int.Parse(s.Result.Name[prefix.Length..].Split('.')[0], System.Globalization.CultureInfo.InvariantCulture)) : "";
+                    if (frame.ScriptAt is not null) member = s.Result.Name["'why'".Length..].Split('.')[0] + " = ";
                     frame.Values[s.Result.Name] = Note(i, $"{(member == "" ? "= " : member)}{Show(s.Result.Type, Get(s.Result))}", frame.Of(s.A), guard);
                     break;
                 case Select s:

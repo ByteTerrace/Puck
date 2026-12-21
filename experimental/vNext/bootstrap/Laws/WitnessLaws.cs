@@ -489,7 +489,8 @@ static class WitnessLaws {
             string Reads(string mark, string s) => $"let {mark}1 = {s}.high - {s}.low let {mark}2 = {s}.low - {s}.high let {mark}3 = {s}.top - {s}.high let {mark}4 = {s}.low + {s}.top - {s}.high let {mark}5 = length({s}.room) let {mark}6 = i64({mark}5) - i64({s}.used) ";
             string Held(string value) => type.Contains(" in ", StringComparison.Ordinal) ? $"clamp({value})" : value;
             string Value(string s) => Any(Of(s), "x", Held($"{Of(s)} + {rng.Next(-2, 3)}"), Held($"{Of(s)} + x"), Held($"{Of(s)} - {Of(s)}"), $"min({Of(s)}, {Of(s)})", $"max({Of(s)}, x)");
-            string Write(string s) => rng.Next(5) == 0 ? $"{s}.used = {Any("0", $"min({s}.used + 1, 9)", $"{s}.used / 2")} " : $"{Of(s)} = {Value(s)} ";
+            string Lane(string s) => $"{s}.{Any("x", "y")}";
+            string Write(string s) => type.StartsWith("fixed64x2", StringComparison.Ordinal) && rng.Next(3) == 0 ? $"{Lane(Of(s))} = {Lane(Any(Of(s), "x"))} " : rng.Next(5) == 0 ? $"{s}.used = {Any("0", $"min({s}.used + 1, 9)", $"{s}.used / 2")} " : $"{Of(s)} = {Value(s)} ";
             string Some(string s) => rng.Next(3) == 0 ? $"if {Each($"{Of(s)} {Any("<", "<=", "==")} {Any(Of(s), "x")}")} {{ {Write(s)}}} " : Write(s);
             // Moved as a whole, the members keep their distance, unless one of them stops at the end of the type.
             var parts = rng.Next(3) == 0 && !type.Contains(" in ", StringComparison.Ordinal) ? "low = v.low + x, high = v.high + x, top = v.top + x" : $"low = {Value("w")}, high = {Value("v")}, top = {Value("v")}";

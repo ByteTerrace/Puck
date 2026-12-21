@@ -484,6 +484,8 @@ static unsafe class ScriptLaws {
             ("wait until n == 4", "wait until n == 5", "until_n_1_of_1"),
             ("let k: u32 = n\n  wait 60\n  n = k", "let k: u32 = n\n  let j: u32 = 7\n  wait 60\n  n = max(k, j)", null),
             ("let k: u32 = n\n  let j: u32 = 7\n  wait 60\n  n = max(k, j)", "let k: u32 = n\n  wait 60\n  n = k", "ticks_1_of_1"),
+            // The end of the loop counts before the edit and not after it, and a counter that stands at it would be past its loop.
+            ("let m: u32 = n\n  for i in 0..=m { wait 60 }", "let m: u32 = n\n  for i in 0..m { wait 60 }", null),
             ("let k: u32 = n\n  wait 60\n  n = k", "let k: u64 = n\n  wait 60\n  n = min(k, 9)", null),
         ];
         foreach (var ((before0, after0, at), each) in edits.SelectMany(e => new[] { (e, false), (e, true) })) {
@@ -542,9 +544,52 @@ static unsafe class ScriptLaws {
         Console.WriteLine($"front/scripts-edited: {2 * edits.Length} edits of a script that waits");
     }
 
+    /// <summary>
+    /// A struct that takes the value of another one while its own script runs, with the same script at the same place, and one that is copied out of a run: a copy
+    /// goes on where the first one stood.
+    /// </summary>
+    const string Copied = """
+        /// Rides.
+        module Rides
+        struct Car { n: u32 = 0 }
+        state { cars: [Car; 2] twin: [Car; 2] t: u32 = 0 }
+        script ride(car: &Car, me: u32 in 0..2, to: u32) {
+          while true {
+            wait 2
+            car.n = to
+            if me == 0 and t == 3 { cars[0] = cars[1] }
+            if me == 1 and t == 7 { twin[0] = cars[1] }
+          }
+        }
+        begin {
+          cars[0].ride(me = 0, to = 5)
+          cars[1].ride(me = 1, to = 7)
+        }
+        tick { t = min(t + 1, 99) }
+        example {
+          let own = stack(State)
+          for i in 0..8 { tick(own = &own) }
+          own.cars[0].n == 7 and own.cars[1].n == 7
+          own.twin[0].ride.running
+          own.twin[0].n = 1
+          for i in 0..3 { tick(own = &own) }
+          own.twin[0].n == 7 and own.twin[0].ride.left > 0
+        }
+
+        """;
+
+    static void Copies() {
+        var made = new Session().Compile([new Source("rides.puck", Copied)], false);
+        Assert.True(made.All.Count == 0, string.Join('\n', made.All.Take(3)));
+        var pir = made.ExampleCode(made.Modules["Rides"].Examples!, out var names);
+        var report = new byte[ExampleReport.Size];
+        Assert.True(names.Length == 1 && new Interpreter(pir, report) { MemoryBase = CallRecords.Begins }.Call(names[0], [CallRecords.Begins])[0][0].IsZero, $"a copy of a struct goes on where the first one stood: line {BinaryPrimitives.ReadUInt32LittleEndian(report)} of the example fails");
+    }
+
     public static void Hold() => Hold(Random.Shared.Next(1_000_000), 60);
 
     public static void Hold(int seed, int programs) {
+        Copies();
         var waits = 0;
         Parallel.For(0, programs, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, i => Interlocked.Add(ref waits, Play(seed, i)));
         Assert.True(waits > 2 * programs, $"seed {seed}: only {waits} waits in {programs} programs");
