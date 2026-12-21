@@ -410,9 +410,11 @@ public static unsafe class CoresLaws {
         if (Wrong(stub, 1, 400) is { } wrong) throw new LawFailure(wrong);
         Assert.True(Ended(stub), "a loop on several cores returned before all of its ranges had ended");
         Named(stub);
+        Assert.True(Least(stub), "a loop took a later step that left it and not the first");
+        Stopped(stub);
         // Plants: the loop returns when its ranges are claimed, and the first step that leaves wins and not the least.
         Assert.True(!Ended(Stub(("add(u32, address(inside), 0) != 0 unbounded", "add(u32, address(inside), 0) == 77 unbounded"))), "a loop that does not wait for the ranges of its helpers was not noticed");
-        Assert.True(Wrong(Stub(("while event < was unbounded", "while was == nothing unbounded")), 1, 4000) is not null, "a loop that takes the first step to leave and not the least was not noticed");
+        Assert.True(!Least(Stub(("while event < was unbounded", "while was == nothing unbounded"))), "a loop that takes the first step to leave and not the least was not noticed");
     }
 
     /// <summary>
@@ -469,54 +471,107 @@ public static unsafe class CoresLaws {
     /// helper, which slept, has run nothing since.
     /// </summary>
     static void Named(Func<Native> stub) {
-        static string Body(string name, int turns, string result) => $$"""
+        var steps = Paired(("hidden", [Long, 1, 1], 1, 0b1), ("shown", [1, 1, 1], 1, 0));
+        var team = Team(stub, 2);
+        for (var (run, met) = (0, 0); met < 20; run++) {
+            Assert.True(run < 2000, "a helper did not fault before the caller in 2000 runs");
+            var hidden = Ran(team, steps, "hidden");
+            Assert.Equal((0u, ""), (hidden.Left, hidden.Fault), "a loop that step 0 leaves, with a fault after it");
+            Thread.Sleep(1);
+            var shown = Ran(team, steps, "shown");
+            Assert.True(shown.Fault == "shown", $"a fault in `shown` says `{shown.Fault}`");
+            if (hidden.Places[1] == 2 && shown.Places[1] == 1) met++;
+        }
+    }
+
+    /// <summary>Whether the least step that leaves is the one that counts, in twenty runs in which a helper left at step 1 while the caller was still at step 0, which leaves as well.</summary>
+    static bool Least(Func<Native> stub) {
+        var steps = Paired(("both", [Long, 1, 1], null, 0b11));
+        var team = Team(stub, 2);
+        for (var (run, met) = (0, 0); met < 20; run++) {
+            Assert.True(run < 2000, "a helper did not leave beside the caller in 2000 runs");
+            var both = Ran(team, steps, "both");
+            if (both.Left != 0) return false;
+            if (both.Places[1] == 2) met++;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Holds a loop that a step has left to its end, however long the steps behind that one go on: here some ten seconds. In the first loop a helper has begun such a step, in the second the caller.
+    /// </summary>
+    static void Stopped(Func<Native> stub) {
+        var steps = Paired(("helper", [Long, uint.MaxValue, uint.MaxValue], null, 0b01), ("caller", [Long, 3 * Long, uint.MaxValue], null, 0b10));
+        var team = Team(stub, 2);
+        foreach (var (name, left, step, place) in new[] { ("helper", 0u, 1, 2u), ("caller", 1u, 2, 1u) }) {
+            for (var (run, met) = (0, 0); met < 20; run++) {
+                Assert.True(run < 2000, $"no step went on behind the one that left in 2000 runs of `{name}`");
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                var ran = Ran(team, steps, name);
+                Assert.Equal((left, ""), (ran.Left, ran.Fault), $"what `{name}` returned");
+                Assert.True(watch.ElapsedMilliseconds < 3000, $"`{name}` waited {watch.ElapsedMilliseconds} ms for a step behind the one that left it");
+                if (ran.Places[step] == place) met++;
+            }
+        }
+    }
+
+    /// <summary>Turns that take a step some 0.3 ms, in which a helper comes to the next.</summary>
+    const uint Long = 200000;
+
+    /// <summary>Runs eight steps, one in a range, and returns for each one more than the place that ran it, or 0, with what the loop returned and the text of its fault.</summary>
+    static (uint[] Places, uint Left, string Fault) Ran(Native team, Native steps, string name) {
+        // What the steps use stays, as a late helper may still read it.
+        var to = Marshal.AllocHGlobal(1600);
+        new Span<byte>((void*)to, 1600).Clear();
+        *(nint*)(team.Cell("inside") + 56) = 0;
+        var left = (uint)Enter.Puck(Entry(team), to, 0, 8, 1, steps.Body(name));
+        return (new Span<uint>((void*)to, 8).ToArray(), left, *(nint*)(team.Cell("inside") + 56) is not 0 and var text ? Marshal.PtrToStringUTF8(text)! : "");
+    }
+
+    /// <summary>Bodies of loops that note who ran a step: the turns of step 0, of step 1 and of any other, the step that faults, and those of the first two that leave, a bit for each.</summary>
+    static Native Paired(params (string Name, uint[] Turns, int? Faults, int Leaves)[] all) {
+        static string Text(string name) => $"table @{name}_text u8 [{string.Join(", ", Encoding.UTF8.GetBytes(name))}, 0]";
+        static string Body(string name, uint[] turns, int? faults, int leaves) => $$"""
             fn @{{name}}(%to: ptr, %from: u32, %end: u32, %place: u32) -> (u32) effect sim {
               %zero = const u32 0
               %one = const u32 1
-              %many = const u32 {{turns}}
+              %many = const u32 {{turns[0]}}
+              %more = const u32 {{turns[1]}}
+              %most = const u32 {{turns[2]}}
               %mine = index %to, %from, 4
               %who = add.wrap %place, %one
               store %who, %mine + 0
               %least = eq %from, %zero
-              %turns = select %least, %many, %one
-              %rest, %taken = loop bound {{turns}} ends carry(%n: u32 = %turns, %x: u32 = %one) -> (u32, u32) {
-                %y = mul.wrap %x, %many
+              %second = eq %from, %one
+              %later = select %second, %more, %most
+              %turns = select %least, %many, %later
+              %rest, %taken = loop bound 4294967295 ends carry(%n: u32 = %turns, %x: u32 = %one) -> (u32, u32) {
+                %y = mul.wrap %x, %turns
                 %z = xor %y, %n
                 %m = sub.wrap %n, %one
                 %on = ne %m, %zero
                 next %m, %z while %on
               }
               store %taken, %to + 800
-              %bad = eq %from, %one
+              %faults = const u32 {{faults ?? 99}}
+              %bad = eq %from, %faults
               %text = address @{{name}}_text
               if %bad {
                 fault %text
                 yield
               }
-              %left = select %least, {{result}}, %end
+              %leave0 = const u32 {{leaves & 1}}
+              %leave1 = const u32 {{leaves >> 1}}
+              %leave = select %second, %leave1, %zero
+              %leaves = select %least, %leave0, %leave
+              %goes = eq %leaves, %one
+              %left = select %goes, %from, %end
               return %left
             }
             """;
-        static string Text(string name) => $"table @{name}_text u8 [{string.Join(", ", Encoding.UTF8.GetBytes(name))}, 0]";
-        var steps = Native.Load($"module named\n{Text("hidden")}\n{Text("shown")}\n{Body("hidden", 200000, "%from")}\n{Body("shown", 1, "%end")}\n", ["hidden", "shown"]);
+        var steps = Native.Load($"module paired\n{string.Join('\n', all.Select(b => $"{Text(b.Name)}\n{Body(b.Name, b.Turns, b.Faults, b.Leaves)}"))}\n", [.. all.Select(b => b.Name)]);
         kept.Add(steps);
-        var team = Team(stub, 2);
-        for (var (run, met) = (0, 0); met < 20; run++) {
-            Assert.True(run < 2000, "a helper did not fault before the caller in 2000 runs");
-            var to = Marshal.AllocHGlobal(1600);
-            (uint Place, uint Left, string Fault) Ran(string name) {
-                new Span<byte>((void*)to, 1600).Clear();
-                *(nint*)(team.Cell("inside") + 56) = 0;
-                var left = (uint)Enter.Puck(Entry(team), to, 0, 8, 1, steps.Body(name));
-                return (((uint*)to)[1], left, *(nint*)(team.Cell("inside") + 56) is not 0 and var text ? Marshal.PtrToStringUTF8(text)! : "");
-            }
-            var hidden = Ran("hidden");
-            Assert.Equal((0u, ""), (hidden.Left, hidden.Fault), "a loop that step 0 leaves, with a fault after it");
-            Thread.Sleep(1);
-            var shown = Ran("shown");
-            Assert.True(shown.Fault == "shown", $"a fault in `shown` says `{shown.Fault}`");
-            if (hidden.Place == 2 && shown.Place == 1) met++;
-        }
+        return steps;
     }
 
     static nint Entry(Native team) {
