@@ -43,6 +43,14 @@ public sealed partial class Checker {
     /// <summary>Checks that the module exports <paramref name="f"/>, that it takes the module's state first, and that its other types can cross between worlds.</summary>
     void Askable(FunctionSymbol f) {
         var at = f.Parameters[f.Asker!.Value].Span;
+        if (f.Parameters.Skip(1).FirstOrDefault(p => Waiting(p.Type)) is { } waits || Waiting(f.Result)) {
+            Error("T036", at, new($"{FunctionSymbol.Said(f.Name)} cannot pass a struct with a script to another world") {
+                Note = "A script waits for a tick of its own world.",
+                Help = "Pass what the other world needs as members, and start a script there.",
+            }, Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
+            f.Asker = null;
+            return;
+        }
         if (!f.Exported || f.Names is null || f.Asker == 0 || f.Parameters[0].Type != (OwnState() is { } own ? new Ty.Ref(own) : null)) {
             Error("T036", at, new($"{FunctionSymbol.Said(f.Name)} has an `asker` parameter but cannot be asked for") {
                 Note = "Another world asks for an exported function that takes the module's `&State` first and its other arguments by name.",

@@ -13,7 +13,7 @@ public sealed class Parser {
         "true", "false", "null", "not", "and", "or", "old", "match",
     };
 
-    internal static readonly string[] Items = ["import", "input", "state", "random", "const", "struct", "enum", "set", "begin", "tick", "migrate", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example", "every", "usual"];
+    internal static readonly string[] Items = ["import", "input", "state", "random", "const", "struct", "enum", "set", "begin", "tick", "migrate", "script", "fn", "positional", "export", "foreign", "cell", "entry", "pass", "example", "every", "usual"];
     /// <summary>Keywords that authors commonly write instead of <c>usual</c>.</summary>
     static readonly string[] Usuals = ["bench", "benchmark", "workload", "typical", "profile"];
     static readonly string[] Tops = ["module", "interface", "world", "node"];
@@ -503,6 +503,16 @@ public sealed class Parser {
                     }
                     Block();
                     Close(m, block);
+                    break;
+                case "script":
+                    Take();
+                    DeclaredName("the script", "knock");
+                    Parameters();
+                    Lineage("the script's earlier name");
+                    scripted = true;
+                    Block();
+                    scripted = false;
+                    Close(m, SyntaxKind.Script);
                     break;
                 case "foreign":
                     Foreign();
@@ -1264,6 +1274,8 @@ public sealed class Parser {
                     var word = Mark();
                     Take();
                     Close(word, SyntaxKind.Name);
+                } else if (WaitsWithin()) {
+                    Close(Mark(), SyntaxKind.Missing);  // A turn that waits needs no bound (spec/lang.md §8). The checker looks at each path.
                 } else {
                     Report("S005", tokens[at].Span, "`while` loop requires `bound N` (or `unbounded` in node code)", new Edit(Span.At(AfterPrevious), " bound 64"));
                     Close(Mark(), SyntaxKind.Missing);
@@ -1291,6 +1303,19 @@ public sealed class Parser {
                 Take();
                 Close(m, SyntaxKind.Discard);
                 break;
+            case "wait" when StartsWait:
+                Take();
+                if (Is("until")) {
+                    Take();
+                    Expression();
+                } else {
+                    Expression();
+                    if (!BeginsLine(at) && Word is "second" or "seconds" or "tick" or "ticks") {
+                        Take();
+                    }
+                }
+                Close(m, SyntaxKind.Wait);
+                break;
             case "break" or "continue":
                 var kind = Is("break") ? SyntaxKind.Break : SyntaxKind.Continue;
                 Take();
@@ -1315,6 +1340,32 @@ public sealed class Parser {
             Muddle(began);
         }
         depth--;
+    }
+
+    /// <summary>True inside the block of a <c>script</c>.</summary>
+    bool scripted;
+
+    /// <summary>
+    /// Recognizes <c>wait</c> as a statement by what follows it, since fields and functions may have that name too. In a script,
+    /// <c>wait (a + b) seconds</c> waits; elsewhere <c>wait (</c> calls a function.
+    /// </summary>
+    bool StartsWait => Is("wait") && !BeginsLine(at + 1) && (KindAt(1) is TokenKind.Name or TokenKind.Number || scripted && KindAt(1) == TokenKind.OpenParen);
+
+    /// <summary>Returns whether the block that begins here holds a <c>wait</c>.</summary>
+    bool WaitsWithin() {
+        if (!scripted || Kind != TokenKind.OpenBrace) {
+            return false;
+        }
+        for (var (i, depth) = (at, 0); i + 1 < tokens.Length; i++) {
+            depth += tokens[i].Kind == TokenKind.OpenBrace ? 1 : tokens[i].Kind == TokenKind.CloseBrace ? -1 : 0;
+            if (depth == 0) {
+                return false;
+            }
+            if (tokens[i].Kind == TokenKind.Name && source.Slice(tokens[i].Span) == "wait" && !BeginsLine(i + 1) && tokens[i + 1].Kind is TokenKind.Name or TokenKind.Number or TokenKind.OpenParen) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>Parses a comma-separated sequence <c>a, b</c> to end of line as a tuple and reports missing parentheses.</summary>

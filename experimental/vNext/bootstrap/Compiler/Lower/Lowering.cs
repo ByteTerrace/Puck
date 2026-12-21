@@ -75,7 +75,7 @@ public sealed partial class Lowering {
     }
 
     /// <summary>A function of this module as its callers call it. Its effect follows from its callees, so a kept body does not hold it.</summary>
-    Function Called(FunctionSymbol f) => Of(f, (l, g) => l.Plain(g)) is var made && made.Effect == f.Effect && made.Inbound == f.Inbound ? made : made with { Effect = f.Effect, Inbound = f.Inbound };
+    Function Called(FunctionSymbol f) => Of(f, (l, g) => g.Steps ? l.Simulation(g) : l.Plain(g)) is var made && made.Effect == f.Effect && made.Inbound == f.Inbound ? made : made with { Effect = f.Effect, Inbound = f.Inbound };
 
     Module Module() {
         var all = new List<Function>();
@@ -139,11 +139,23 @@ public sealed partial class Lowering {
             var at = b.Emit(v => new Load(v, env, 40 + 8 * input.Index), input.Name, PType.Ptr);
             b.Set(input, input.Type is Ty.Owner or { InPlace: true } ? [at] : b.LoadAll(input.Type.InputLayout, input.Type is Ty.Record ? -1 : 0, input.Type, at));
         }
+        foreach (var p in f.Parameters) {
+            b.Set(p, [b.Parameter(p.Name, p.Type.Leaves.Single())]);
+        }
+        if (f.Clock is { } clock) {
+            b.Set(clock, [b.Emit(v => new Load(v, env, 0), "clock", PType.Of(Kind.U64))]);
+        }
         b.Run(f.Body);
         foreach (var field in module.Fields.Where(x => b.Writes(f.Body, x.Variable))) {
             b.StoreAll(layout!, field.Variable.Index, b.Get(field.Variable), self);
         }
-        return b.Finish(f.Name, Seq<PType>.Empty, Effect.Sim, []) with { Holds = layout is null ? Seq<int>.Empty : new[] { Formats.Measure.Of(layout.Root, layout.Rule).Size, 0 } };
+        if (f.Given is var (state, given)) {
+            b.Set(state, [self]);
+            b.Set(given, [env]);
+            b.Run(f.After);
+        }
+        return b.Finish(f.Name, Seq<PType>.Empty, Effect.Sim, []) with { Holds = layout is null ? Seq<int>.Empty
+            : new[] { Formats.Measure.Of(layout.Root, layout.Rule).Size, 0 }.Concat(f.Parameters.Select(p => p.Type is Ty.Ref of ? Formats.Measure.Of(of.Target.InMemory(), LayoutRule.State).Size : 0)).ToArray() };
     }
 
     /// <summary>Lowers <c>migrate(old, new, env) -&gt; u32</c> to update the initialized <c>new</c> block and return 0 to accept.</summary>

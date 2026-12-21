@@ -228,7 +228,10 @@ public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> 
 /// <summary>Counts from <c>First</c> to <c>Last</c> (exclusive unless <c>Inclusive</c>). The iteration limit is proved or checked before entry.</summary>
 public sealed record Count(Variable Counter, Expr First, Expr Last, long Bound, Seq<Statement> Body, bool Inclusive = false) : Statement;
 /// <summary>Conditional loop. A source <c>while</c> reserves one extra iteration in <c>Bound</c> to detect exceeding its limit. Zero means unbounded.</summary>
-public sealed record Repeat(Expr Condition, long Bound, Seq<Statement> Body) : Statement;
+public sealed record Repeat(Expr Condition, long Bound, Seq<Statement> Body) : Statement {
+    /// <summary>Gets whether each turn holds a <c>wait</c>, so that no statement of the body runs twice in one tick.</summary>
+    public bool Waits { get; init; }
+}
 public sealed record Leave(Expr? Value) : Statement {
     /// <summary>Gets whether a fragment shader exits via <c>discard</c> without writing color.</summary>
     public bool Discards { get; init; }
@@ -289,6 +292,15 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     public Convention Inbound { get; set; } = Convention.Puck;
     /// <summary>The checked body. One taken from <see cref="Kept"/> names the parameters of <see cref="KeptBody.Symbol"/> and holds the places of its source.</summary>
     public Seq<Statement> Body { get; set; } = Seq<Statement>.Empty;
+    /// <summary>For a <c>tick</c>: goes on with the scripts that are due after the body, whichever way that ended.</summary>
+    public Seq<Statement> After { get; set; } = Seq<Statement>.Empty;
+    /// <summary>The locals that hold the addresses of the state and of the <c>TickEnv</c> in <see cref="After"/>, and the clock of the scripts where it is asked.</summary>
+    public (Variable Self, Variable Env)? Given { get; set; }
+    public Variable? Clock { get; set; }
+    /// <summary>Gets whether this is the function of a <c>script</c>, which takes what a <c>tick</c> takes. One of a struct also takes the struct and its number.</summary>
+    public bool Steps { get; init; }
+    /// <summary>Scripts that this body starts or stops, and where.</summary>
+    public List<(string Script, Span At)> Starts { get; } = [];
     /// <summary>What the session keeps of this body, also where it was checked just now. Null for a body that the compiler writes.</summary>
     internal KeptBody? Kept { get; set; }
     /// <summary>Number of loops parsed in this function, used to label loops uniquely.</summary>

@@ -117,6 +117,7 @@ Use `puckc ask Chance` for signatures and summaries in file order. A lowercase q
 | Implicit vector broadcast or `v < w` | Construct explicitly (`fixed64x3(x)`). `v == w` and `v != w` compare whole vectors; ask about an order with `all(...)` or `any(...)` (`T007`). |
 | A callback, a closure in a variable, `return` from a block | A parameter `do: fn(i: u32)` takes a block, `do = (i) { ... }`, or a function's name. It exists while compiling: call it or hand it on (`T045`). The block's last expression is its value, and nothing leaves it early (`T044`). |
 | `match` with `else` or on `T?`, recursion | Cover every variant with no `else` (`A010`, `A012`). Unwrap `T?` with `else`/`if let` (`T032`). No recursion (`E004`). |
+| Counting a timer down, flags for what comes next | Write a `script` with `wait 2 seconds` or `wait until c` (`experimental/vNext/spec/lang.md` §Scripts). A local read after a `wait` declares its type (`A013`), and nothing checked of the state before it still holds. |
 
 Full table and active checker gaps (including what `raw`/`from_raw` *do* now support): [references/habits.md](references/habits.md).
 

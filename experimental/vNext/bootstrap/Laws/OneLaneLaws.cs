@@ -29,7 +29,7 @@ static class OneLaneLaws {
         syntax.ExceptWith([
             SyntaxKind.File, SyntaxKind.Module, SyntaxKind.Raw, SyntaxKind.Takes, SyntaxKind.Import, SyntaxKind.Input, SyntaxKind.State,
             SyntaxKind.Field, SyntaxKind.Lineage, SyntaxKind.Retired, SyntaxKind.Constant, SyntaxKind.Struct, SyntaxKind.Member, SyntaxKind.Enum,
-            SyntaxKind.EnumValue, SyntaxKind.Begin, SyntaxKind.Tick, SyntaxKind.Migrate, SyntaxKind.Function, SyntaxKind.Parameters, SyntaxKind.Parameter,
+            SyntaxKind.EnumValue, SyntaxKind.Begin, SyntaxKind.Tick, SyntaxKind.Migrate, SyntaxKind.Script, SyntaxKind.Wait, SyntaxKind.Function, SyntaxKind.Parameters, SyntaxKind.Parameter,
             SyntaxKind.Foreign, SyntaxKind.ForeignFunction, SyntaxKind.Cell, SyntaxKind.Entry, SyntaxKind.Random, SyntaxKind.Pass, SyntaxKind.Vertex,
             SyntaxKind.Fragment, SyntaxKind.Draw, SyntaxKind.World, SyntaxKind.Rate, SyntaxKind.Seat, SyntaxKind.Port, SyntaxKind.Export,
             SyntaxKind.Instance, SyntaxKind.Budget, SyntaxKind.BudgetItem, SyntaxKind.Node, SyntaxKind.Platform, SyntaxKind.Limit, SyntaxKind.NodeEntry,

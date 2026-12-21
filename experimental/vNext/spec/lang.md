@@ -585,7 +585,7 @@ tick { die = Chance.below(draw = next(sea), n = 6) + 1 }
   word in every tick, in `begin` and in `tick`. Use it for content and for
   the nth event.
 - A module draws from each source either by `next` or by `draw` (`T042`).
-- Draws stand only in `begin` and `tick` (`E005`). Functions take drawn
+- Draws stand only in `begin`, `tick` and [scripts](#scripts) (`E005`), each of which counts its own. Functions take drawn
   words as arguments, as `Chance.below` does. `migrate` draws nothing.
 - Rename a source with `from`, oldest name first. Its draws use the oldest
   name, so a rename keeps every word. Adding, removing or reordering one
@@ -770,6 +770,73 @@ enums without payloads.
 as an argument. Checking covers the full declared range, so lengths,
 ranges and constants cannot depend on it. A change takes effect with
 the next plan and leaves existing state intact.
+
+### Scripts
+
+A `script` is code of the module that can wait. It reads and writes state, draws and calls like a `tick` block.
+
+```puck
+script knock(at: u32 in 0..4) {
+  open[at] = true
+  wait 2 seconds
+  open[at] = false
+  wait until far
+  shut = sat(shut + 1)
+}
+tick { if pressed and not knock.running { knock(at = 2) } }
+```
+
+- `wait n` goes on `n` ticks later, for `n` proved at least 1. `wait n seconds` takes the nearest number of ticks at the world's
+  rate, at least one. `n` may be a fraction. In an `example`, which has no world, a second has 60 ticks.
+- `wait until c` asks `c` in the next tick for the first time, and then in each tick until it holds. Every `wait` ends the tick.
+- `knock(at = 2)` starts the script. In a function, write `own.knock(at = 2)` with a parameter `own: &State`. A start only marks the
+  script: its first part runs after the `tick` block of the same tick, or of the next tick if another module starts it later.
+  Starting a script that runs starts it over. `begin` can start one too.
+- After the `tick` block, even if that returned early, the scripts that are due go on, in the order of their declaration. A script that
+  starts one declared before it starts it in the next tick.
+- `knock.stop()` ends it where it stands, and `return` ends it from within. A script that starts or stops itself, also through a
+  function, is refused (`E016`).
+- `knock.running` says whether it runs. `knock.left` is the number of ticks until it goes on, or 0. A function can ask only `running`,
+  since `left` needs the world's tick. A pass reads `shown(knock.running)` and `shown(knock.left)`.
+
+**One for each.** With a first parameter `car: &Car`, each `Car` in an array of the state has a script of its own.
+
+```puck
+struct Car { floor: u32 in 0..4 = 0 open: bool = false }
+state { cars: [Car; 2] }
+script ride(car: &Car, to: u32 in 0..4) {
+  while car.floor != to {
+    wait 0.5 seconds
+    car.floor = if car.floor < to then min(car.floor + 1, 3) else max(car.floor - 1, 0)
+  }
+  car.open = true
+  wait 2 seconds
+  car.open = false
+}
+tick { if not cars[0].ride.running { cars[0].ride(to = 3) } }
+```
+
+Start it, stop it and ask it on the struct that is meant: `cars[i].ride.left`, or `car.ride(to = 1)` in a function with `car: &Car`. They
+go on in the order of the array. Each draws words of its own with `next`. The script is part of its struct: writing a new
+value, as in `cars[i] = Car()`, stops it, and a copy goes on where the first one stood. The struct lies in arrays of its own module, not in an
+optional value, an enum or a population, and cannot be passed to another world.
+
+**What is kept.** One script runs once at a time. The tick at which it goes on, the `wait` at which it stands and the locals that it reads
+later are state: saved, hashed and replayed. So a local that is read after a `wait` declares its type (`A013`), and it cannot be a view
+or a reference. A counter takes the range of its ends if they are constants, typed locals or state fields, and else declares its type.
+Nothing is written while a script waits for a time.
+
+**What is known after a `wait`.** Other code has run, so nothing that was checked of the state before it holds any more. Locals keep the
+ranges that they declare.
+
+**Loops.** A `while` in which each path waits needs no `bound`, so `while true { ... wait 1 second }` stands. Otherwise `bound N`
+counts the turns of one tick (`R009`). Only a script can wait, not a function that it calls, not the `else` of a `let`, not a loop
+over the members of a population and not a block handed to a function (`E015`).
+
+**Edits.** A script goes on at the same `wait` after an edit. A `wait` is known by its text without numbers and by its place among those
+of the same text, so another time keeps it. Adding or removing one of the same text, or keeping another local over it, makes it a new one.
+A script that stood there stops, and `puckc run` says which. In a plan for players such an edit needs `migrate { knock.stop() }`
+(`LAY07`). A `wait` that has begun keeps its tick, also if the time or the world's rate changes.
 
 ### Ports
 
@@ -1061,7 +1128,7 @@ and exported types’ members, variants and state fields. Backtick names
 must resolve locally, in an import or in the language. Use backticks for
 names containing underscores. Capitals are exempt.
 
-Any number of `every` and `example` blocks may follow a function, `begin` or `tick`
+Any number of `every` and `example` blocks may follow a function, `script`, `begin` or `tick`
 in any order, with a function’s `usual` blocks last.
 Each test runs alone. In an `example`, `every(...)` calls the nearest preceding
 `every` of the same declaration. Write one condition, assignment, void call, `let` or `for` per line.

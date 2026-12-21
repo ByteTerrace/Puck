@@ -267,7 +267,7 @@ Use the running plan’s schedule for each tick, including replay.
 4. In schedule order call `begin(self, env)` for the module instances named by §6
    at tick 1 or on a successful switch. Decide the questions of the input. Then call
    each available `tick(self, env)` in schedule order. The schedule follows world
-   declaration order.
+   declaration order. A `tick` goes on with the module's [scripts](lang.md#scripts) that are due after its block.
 5. [Number](input.md#asking-for-a-function) the new questions. Hash the arena and extend the chain with the plan that ran and the sealed input.
 6. Publish the current present half with the previous half (`layout.md` §10).
 
@@ -294,7 +294,7 @@ Each op begins with a `u8` opcode and three zero bytes.
 | 10 `put` | `u32 to, u32 length, bytes` | writes the bytes into the new arena |
 | 11 `repeat` | `u32 count, u32 from_stride, u32 to_stride, u32 ops, u32 living` | runs the next `ops` ops `count` times, each a stride further in both arenas. Unless `living` is `0xFFFFFFFF`, it is where the old arena has the occupancy of a pool, and only live slots take part. None of them is a `repeat`, and no `unless` skips past its end |
 | 12 `hold` | `u32 to, u32 count, u8 size, u8 flags (1 signed, 2 integer), u8 kind, u8 0, bytes[size] low, bytes[size] high, str path, str range` | clamps `count` new values to `low..=high` |
-| 13 `gone` | `u32 from, u32 count, u32 kept, str path, u32 length, bytes` | counts discarded elements differing from their initial `bytes`, without writing |
+| 13 `gone` | `u32 from, u32 count, u32 kept, str path, u32 length, bytes` | counts discarded elements differing from their initial `bytes`, without writing. `kept` is 0 for a script that stops |
 
 Opcode 6 is unused. Only `puckc run` emits `hold` and `gone`. After a switch, log each path
 with clamped values or discarded nondefault elements. `puck-channel release`

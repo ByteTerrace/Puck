@@ -139,6 +139,7 @@ public sealed partial class Checker {
                 Help = "Move this logic into a helper function and call it instead.",
             }, Stand(s.Span, "0"));
             // Type calls and unknown names are handled below.
+            case Called.Unknown when Started(s) is not null: return NoValue(s, callee);
             case Called.Type or Called.Unknown: break;
             default: throw new UnreachableException($"`{kind}` names no callee");
         }
@@ -671,6 +672,9 @@ public sealed partial class Checker {
                 return UnknownValue;
             }
             return Elsewhere(s, callee, member, import, left.Text, null, want);
+        }
+        if (Started(s) is not null) {
+            return NoValue(s, callee);
         }
         if (Peopled(s, callee, name) is { } done) {
             return done;
@@ -1917,6 +1921,14 @@ public sealed partial class Checker {
             }, Stand(s.Span, inner.Text));
         }
         var moment = name switch { "latest" => Moment.Latest, "shown_now" => Moment.Now, "shown_before" => Moment.Before, _ => Moment.Between };
+        // `shown(serve.left)` and `shown(doors.knock.running)` are worked out from where the script stands.
+        if (inner is { Kind: SyntaxKind.Select, Nodes: [var script] } && inner.Token(TokenKind.Name) is { } asked && inner.TextOf(asked) is "left" or "running" && NamesScript(script)) {
+            var of = script;
+            while (of.Kind is SyntaxKind.Select or SyntaxKind.Element && Asking(of.Nodes[0]) is null && of.Nodes[0].Kind != SyntaxKind.Name) of = of.Nodes[0];
+            var root0 = of.Kind != SyntaxKind.Name && Asking(of.Nodes[0]) is { } input ? Owned(of, input, moment)
+                : Find(RootOf(script).Text) is { Kind: VariableKind.State } field0 ? new ShownPlace(field0, 0, Seq<(Expr, int)>.Empty, field0.Type, moment) : null;
+            return root0 is not null && Sample(s, script, root0, root0.Field.Of is null ? null : of) is { } at && ScriptSymbol.Is(at.Type) ? ScriptShown(s, inner, at, inner.TextOf(asked)) : UnknownValue;
+        }
         Expr One(Syntax place) => RootOf(place) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field
             ? Sample(s, place, new ShownPlace(field, 0, Seq<(Expr, int)>.Empty, field.Type, moment)) is { } found ? ShownAt(s.Span, place.Span, found) : UnknownValue
             : Held(place);
