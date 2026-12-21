@@ -16,7 +16,7 @@ public sealed class Passes {
     public Passes(Module module) {
         var functions = module.Functions.ToArray();
         foreach (var (name, pass) in Selector.Passes) {
-            functions = [.. functions.Select(f => pass(module, f))];
+            functions = [.. functions.Select(f => pass(module, f, new(Tier.Low)))];
             stages.Add((name, module with { Functions = functions }));
         }
     }

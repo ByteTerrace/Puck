@@ -18,7 +18,7 @@ off  size  field
 0    8     magic 50 55 43 4B 50 4B 4D 02 ("PUCKPKM", version 2)
 8    4     header size = 96
 12   4     flags = 1 for a raw module, 0 otherwise
-16   4     isa = 1 (spec/abi.md §1)
+16   4     isa: 1 or 2 (spec/abi.md §1)
 20   4     page = 4096
 24   32    binding interface hash (plan.md §1)
 56   4     text size, bytes (text is at RVA 0)

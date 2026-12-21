@@ -9,6 +9,10 @@ Calls across modules or from the stub or node into a module use the Puck ABI. IS
 They check basic and extended CPUID maxima, cumulative v2 and v3 features, `PCLMULQDQ`, `OSXSAVE` with `AVX` and
 `XGETBV(0)` bits 1 and 2 ([CPU checks](../src/std/cpu.puck)). On failure they name the first missing feature and exit 1.
 
+**ISA 2** is ISA 1 with x86-64-v4 (AVX-512 `F`, `BW`, `CD`, `DQ` and `VL`) and `IFMA`, `VBMI`, `VBMI2`, `GFNI` and `VPCLMULQDQ`,
+on a system that saves the opmask and `zmm` registers (`XGETBV(0)` bits 1, 2, 5, 6 and 7). Code for ISA 2 may use exactly these. No
+processor with all of them is known to run `pdep` or `pext` in microcode, so none is told to skip ISA 2. The ABI is the same at both.
+
 | Rule | Puck ABI |
 |---|---|
 | Integer and pointer arguments | `rdi rsi rdx rcx r8 r9` in order |

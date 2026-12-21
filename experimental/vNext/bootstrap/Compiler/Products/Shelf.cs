@@ -145,7 +145,7 @@ static class Records {
 
     /// <summary>Serializes queries, artifacts and PIR text for lazy parsing. Machine code has its own key and checked symbols require a fresh check.</summary>
     public static byte[] Of(ModuleProduct p) => new ByteWriter().Questions(p.Asked).Questions(p.Calls)
-        .Text(p.Name).Part(p.Interface.Encode()).D(p.Image).Part(p.State.Encode()).U32(p.Tick).U32(p.Migrate).U32(p.Begin)
+        .Text(p.Name).Part(p.Interface.Encode()).D(p.Image).D(p.UpperImage).Part(p.State.Encode()).U32(p.Tick).U32(p.Migrate).U32(p.Begin)
         .Each(p.Passes, static (w, x) => w.Text(x.Name).U8(x.Clear is null ? 0 : 1).Each(x.Clear ?? [], static (w, c) => w.F32(c)).U8(x.Depth ? 1 : 0).U32((uint)x.Blend)
             .Each(x.Fields, static (w, f) => w.I32(f.Input).I32(f.Field).I32(f.Offset).I32(f.Size)).I32(x.Size).U32(x.Vertices).U32(x.Instances).D(x.Vertex).D(x.Fragment))
         .Each(p.Imports, static (w, x) => w.Text(x)).D(p.BuildKey).D(p.MachineKey).Each(p.Roots, static (w, x) => w.Text(x))
@@ -159,9 +159,9 @@ static class Records {
         if (!holds(asked) || !holds(calls)) {
             return null;
         }
-        var (name, face, image) = (r.Text(), ModuleInterface.Decode(r.Part()), r.D("image"));
+        var (name, face, image, upper) = (r.Text(), ModuleInterface.Decode(r.Part()), r.D("image"), r.D("upper image"));
         var p = new ModuleProduct(name, face, LayoutDescriptor.Decode(r.Part()), r.U32("tick"), 0, Seq<string>.Empty) {
-            Image = image,
+            Image = image, UpperImage = upper,
             Asked = asked, Calls = calls, Migrate = r.U32("migrate"), Begin = r.U32("begin"),
             Passes = r.Each(static (ref ByteReader r) => {
                 var (pass, clears, clear) = (r.Text(), r.U8("clear color flag") != 0, r.Each(static (ref ByteReader r) => r.F32("colour")));
@@ -176,11 +176,19 @@ static class Records {
             Relied = r.Each(static (ref ByteReader r) => (r.Text(), (IReadOnlyList<(string, Digest)>)r.Questions())).ToDictionary(StringComparer.Ordinal),
         };
         var pir = r.Part().ToArray();
-        return p with { LatePir = Builder.Once(() => Pir.Parser.Parse(Encoding.UTF8.GetString(pir))), LateCode = p.Image.IsZero ? null : Builder.Once(() => Pkm.Decode(p.Bytes[p.Image])) };
+        return p with { LatePir = Builder.Once(() => Pir.Parser.Parse(Encoding.UTF8.GetString(pir))), LateCode = Late(p.Image), LateUpperCode = Late(p.UpperImage) };
+        Func<Pkm>? Late(Digest name) => name.IsZero ? null : Builder.Once(() => Pkm.Decode(p.Bytes[name]));
     }
 
-    /// <summary>Serializes assembled <see cref="MachineCode"/> without source-line mappings (used only by <c>ask</c>).</summary>
-    public static byte[] Of(MachineCode c) {
+    /// <summary>Serializes machine code for both targets, or once where they share it, without source-line mappings (used only by <c>ask</c>).</summary>
+    public static byte[] Of(Tiered<MachineCode> c) => new ByteWriter().Each<MachineCode>(c.Alike ? [c.Low] : [c.Low, c.Upper], static (w, x) => w.Part(Of(x))).ToArray();
+
+    public static Tiered<MachineCode> Machines(byte[] bytes) {
+        var r = Reader(bytes);
+        return r.Each(static (ref ByteReader r) => Machine(r.Part().ToArray())) is var all && all.Length == 1 ? new(all[0]) : new(all[0], all[1]);
+    }
+
+    static byte[] Of(MachineCode c) {
         var externals = c.Imports.Concat(c.Functions.SelectMany(f => f.Outside.Keys)).Distinct().ToList();
         return new ByteWriter().Part(c.Text).Part(c.Tables)
             .Each(externals, static (w, e) => w.Text(e.Name).U8((int)e.Convention).Text(e.Library).Text(e.Symbol).Maybe(e.Version).Each(e.Params, static (w, t) => w.Type(t)).Each(e.Results, static (w, t) => w.Type(t))
@@ -191,7 +199,7 @@ static class Records {
             .Each(c.Imports, (w, e) => w.I32(externals.IndexOf(e))).Each(c.Cells, static (w, x) => w.Text(x)).U8(c.Platforms is null ? 0 : 1).Each(c.Platforms ?? [], static (w, s) => w.Text(s.Text)).ToArray();
     }
 
-    public static MachineCode Machine(byte[] bytes) {
+    static MachineCode Machine(byte[] bytes) {
         var r = Reader(bytes);
         var (text, tables) = (r.Part().ToArray(), r.Part().ToArray());
         var externals = r.Each(static (ref ByteReader r) => new External(r.Text(), (Convention)r.U8("convention"), r.Text(), r.Text(), r.Maybe(), r.Each(static (ref ByteReader r) => r.Type()), r.Each(static (ref ByteReader r) => r.Type()),
