@@ -78,6 +78,13 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         var callee = call.Nodes[0].Text;
+        if (s.Kind == SyntaxKind.Name && BehaviourIn(s.Text) is var (own, has)) {
+            Local(own, s.Span);
+            return has.IsBroken ? UnknownValue : Stands(has, type) ? new Handed(type, [], [], own) : Bad("T046", s.Span, new($"`{s.Text}` cannot stand for `{name}` of `{callee}`") {
+                Note = $"`{s.Text}` is `{has}`, and `{name}` is `{type}`.",
+                Help = "Give a block that calls it with what it needs.",
+            }, Stand(s.Span, Block()));
+        }
         if (s.Kind != SyntaxKind.Handed || s.Child(SyntaxKind.Block) is not { } block) {
             return Bad("T046", s.Span, new($"`{name}` of `{callee}` needs a block") {
                 Note = $"Its type is `{type}`.",
@@ -109,6 +116,7 @@ public sealed partial class Checker {
         (wrapping, alone, statementStart, compound, reached, summing, bare, usual, handing, current.End, asItIs) = (false, null, null, null, null, false, false, null, loops + 1, null, []);
         var flowBefore = flow;
         flow = flowBefore.Clone();
+        flow.Dead = false;  // A `return` counts as left while its value is checked.
         foreach (var v in given.Where(v => v.Name != "_")) {
             Introduce(v);
         }
@@ -139,6 +147,12 @@ public sealed partial class Checker {
         return new Handed(type, given, body);
 
         string Block() => $"({string.Join(", ", type.Takes.Select(t => t.Name))}) {{{(type.Gives == Ty.None ? "" : $" {Zero(type.Gives)}")} }}";
+    }
+
+    /// <summary>Whether a behaviour of type <paramref name="has"/> can be called where <paramref name="needs"/> is: it takes all that it can be given, and gives no more than is expected.</summary>
+    static bool Stands(Ty.Behaviour has, Ty.Behaviour needs) {
+        static bool Into(Ty from, Ty to) => from is Ty.Plain a && to is Ty.Plain b ? a.Type == b.Type && a.Domain.Within(b.Domain) : from == to;
+        return has.Takes.Count == needs.Takes.Count && needs.Takes.Zip(has.Takes).All(t => Into(t.First.Type, t.Second.Type)) && Into(has.Gives, needs.Gives);
     }
 
     /// <summary>The first statement in <paramref name="s"/> that would leave the block around it, or null. A block in it is asked for itself.</summary>
