@@ -24,6 +24,7 @@ public static class Runner {
         new("x86/faults", X64Faults.Faults),
         new("x86/pure", PureLaws.Emission),
         new("x86/lengths", DecodeLaws.Lengths),
+        new("x86/printed", PrintLaws.Printed),
         new("x86/model", ModelLaws.Model),
         new("build/callee-edits", EditLaws.Callees, Within: 180),
         new("x86/programs", X64Programs.Programs, seed => X64Programs.Differ(40, seed), Within: 180),
