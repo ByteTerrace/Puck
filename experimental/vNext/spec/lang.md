@@ -307,9 +307,10 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
 - What is said of `result` is proved at each `return` and known after the call.
   For `T?` it speaks of the value that is there. `-> u32 in 0..n` is the short
   way to say `result < n`.
-- A fact compares sums and differences of whole numbers up to 64 bits, times
-  constants, and the lengths of views, with `<`, `<=`, `==`, `>=` or `>`. Join
-  several with `and` (`T047`).
+- A fact compares sums and differences of whole or fixed-point numbers up to
+  64 bits, times constants, and the lengths of views, with `<`, `<=`, `==`,
+  `>=` or `>`. Join several with `and`. `all(least <= greatest)` says it of each
+  lane of two vectors (`T047`).
 - A struct says facts of its own members in a `where` after its `}`, as in
   `struct Span { low: i32 = 0 high: i32 = 0 } where low <= high`. They hold in
   every value of it: proved where one is made and at each write to a member
