@@ -27,6 +27,40 @@ Ctrl+C: it saves, checks the saves and prints the state. It exits with 1 if a wo
 does not run the last edit. `--ticks n` instead computes n ticks as fast as it can and
 takes no edits.
 
+## Asking why
+
+Run `puckc why worlds/nightshift Keeper.heat --tick 2 --dice 1234` to see the last
+assignment, its conditions and the values they used. The tick is absolute, starting
+at 1. An assignment counts even when it writes the same value. An unexecuted
+assignment does not count. Use `--deeper` for more of the chain.
+
+- Ask about a scalar, a vector or one lane, a record, or a member of an array element
+  such as `Eclipse.totals[0].scoops`. A missing optional record gives `none` for
+  its members. Loop iterations start at zero. When one statement
+  writes the same place repeatedly, the answer gives the count and shows an example.
+- For a population ask for `Meadow.flock.count` or `Meadow.flock[3].at`. A number
+  selects the current occupant of a place. Use `Meadow.flock[3:1].at` to follow
+  generation 1 of place 3, or `Grove.flock[id].at` if `id` is a saved `flock.Id`
+  in that instance. A removed ID gives `none`, even after its place is taken again.
+- A function's declared `where` facts appear with their values at the call. A fact
+  proved at compile time can justify an operation without a test during play.
+- Give `--against` a second dice value or a directory of edited sources. Comparison
+  begins at the initial state and stops at the first tick when the selected values
+  differ, even if they agree again later. Prefix a directory named in hex with `./`.
+  For edited sources the compiler also looks for an executed line in the chain that
+  is missing from the other version. It searches up to 16 ticks on that path, or
+  64 with `--deeper`. A comparison from the start needs dice or recorded inputs
+  if there is a save.
+- Use `--dice` to start fresh. Without it the command reads the last local save under
+  `--out` (default `out`), or starts with dice `0` if there is none. It leaves the
+  save alone. A value already present in a save can only be traced back to the save.
+  Replaying an edit across a migration needs the old sources and the switch tick.
+- `--recording file` plays [recorded inputs](../../spec/input.md) with their own
+  identity. Otherwise seats are vacant and other worlds send nothing. Use `--world`
+  to select a world if several share the directory. For a reply you see the other
+  world's export, the question tick and the local delivery tick. The recording
+  does not contain the tick of the remote decision.
+
 ## Changing several files
 
 Include the `rename` command in the commit

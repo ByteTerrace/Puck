@@ -20,6 +20,14 @@ public sealed partial class Lowering {
 
     /// <summary>Maps the extra <see cref="Prove"/> observations in <see cref="Believed"/> to expressions. Null in ordinary lowering.</summary>
     Dictionary<Prove, Expr>? beliefs;
+    bool explaining;
+
+    /// <summary>Keep each source assignment visible to the interpreter, including equal and repeated writes.</summary>
+    internal static Module Explained(ModuleSymbol module, Seq<Seq<UInt128>>? given) {
+        var made = new Lowering(module, given) { explaining = true }.Module();
+        Verifier.Verify(made);
+        return made;
+    }
 
     /// <summary>Lowers without optimization so interpreter tests can check inferred integer and fixed-point ranges (<c>spec/pir.md</c> §3.3).</summary>
     /// <remarks>Keeps unused values and disables speculation because a range can depend on its guard. Skips literals and contradictory constants.</remarks>
@@ -59,8 +67,8 @@ public sealed partial class Lowering {
             return lower(this, f);
         }
         // The body names the variables of the module it was checked in.
-        Function There() => lower(kept.Module == module ? this : new Lowering(kept.Module, numbers) { beliefs = beliefs }, kept.Symbol);
-        var made = beliefs is null ? kept.Lowered(numbers, There) : There();
+        Function There() => lower(kept.Module == module ? this : new Lowering(kept.Module, numbers) { beliefs = beliefs, explaining = explaining }, kept.Symbol);
+        var made = beliefs is null && !explaining ? kept.Lowered(numbers, There) : There();
         var by = f.Syntax.Span.Start - kept.Symbol.Syntax.Span.Start;
         return by == 0 ? made : made with { Body = Moved(made.Body), Blocks = made.Blocks.Select(b => b with { Body = Moved(b.Body) }).ToArray() };
         Region Moved(Region r) => r with { Body = r.Body.Select(i => Rewrite.Map(i, v => v, v => v, Moved) with { Mark = i.Mark.At > 0 ? new(i.Mark.At + by) : i.Mark }).ToArray() };
@@ -292,6 +300,7 @@ public sealed partial class Lowering {
 
 
         public void StoreAll(LayoutDescriptor layout, int field, Value[] values, Value at) {
+            if (owner.explaining) return; // Already stored at the source assignment.
             for (var i = 0; i < values.Length; i++) {
                 Add(new Pir.Store(values[i], at, ModuleSymbol.OffsetOf(layout, field, i)));
             }
@@ -428,7 +437,7 @@ public sealed partial class Lowering {
                 at = outside;
                 if (i + 1 < list.Count && MayLeave(list[i])) {
                     var rest = list.Skip(i + 1).ToArray();
-                    var here = Emit(v => new Compare(v, Cmp.Eq, now[left][0], Constant(PType.U32, 0)), "here", PType.Bool);
+                    var here = Emit(v => new Compare(v, Cmp.Eq, now[left][0], Constant(PType.U32, 0)), owner.explaining ? "'here" : "here", PType.Bool);
                     Either(here, Merged(rest), () => Run(rest, 0), () => { });
                     return;
                 }
@@ -483,7 +492,7 @@ public sealed partial class Lowering {
                         now[discarded] = [Constant(PType.Bool, 1)];
                     }
                     if (l.Value is { } value) {
-                        now[result] = Eval(value);
+                        now[result] = Named(Eval(value), "return");
                     }
                     Flag(Returns);
                     break;
@@ -519,8 +528,36 @@ public sealed partial class Lowering {
             }
         }
 
+        // A binding or return can reuse a constant, a load or a parameter without emitting any
+        // instruction. Give its value a name and the source mark in the explanation copy alone.
+        Value[] Named(Value[] values, string name) {
+            if (!owner.explaining) return values;
+            var bound = (Value[])values.Clone();
+            for (var i = 0; i < values.Length; i++) {
+                var value = values[i];
+                if (value.Type.Kind == Kind.Ptr) continue;
+                var yes = Constant(PType.Bool, 1);
+                var label = values.Length == 1 ? name : $"{name}'{i}";
+                bound[i] = Emit(v => new Select(v, yes, value, value), "'why'" + label, value.Type);
+            }
+            return bound;
+        }
+
         void Store(Place p, Value[] values) {
             var all = now.TryGetValue(p.Root, out var known) ? (Value[])known.Clone() : Zeros(p.Root.Type);
+            if (owner.explaining && values.Length == 1 && p.Root is { Kind: VariableKind.Local, Span.Length: > 0 }
+                && p.Root.Span != function.Syntax.Span && !p.Root.Name.Contains(FunctionSymbol.Made, StringComparison.Ordinal))
+                values = Named(values, p.Root.Name);
+            if (owner.explaining && p.Root.Kind == VariableKind.State) {
+                // A borrowed &state sees the same bytes. Reload so a later read follows this assignment,
+                // even when the assigned value was a constant shared by several statements.
+                values = (Value[])values.Clone();
+                for (var i = 0; i < values.Length; i++) {
+                    int offset = ModuleSymbol.OffsetOf(owner.module.State!, p.Root.Index, p.Leaf + i, p.Lane);
+                    Add(new Pir.Store(values[i], State!, offset));
+                    values[i] = Emit(v => new Load(v, State!, offset), p.Root.Name, values[i].Type);
+                }
+            }
             if (p.Lane >= 0) {
                 all[p.Leaf] = Emit(v => new Insert(v, all[p.Leaf], p.Lane, values[0]), p.Root.Name, all[p.Leaf].Type);
             } else {
@@ -634,7 +671,7 @@ public sealed partial class Lowering {
         public Value One(Expr e) => Eval(e)[0];
 
         /// <summary>Gets whether <paramref name="e"/> may be evaluated speculatively before its guard (disabled during <c>Believed</c>).</summary>
-        bool Early(Expr e) => owner.beliefs is null && Ready(e);
+        bool Early(Expr e) => owner.beliefs is null && !owner.explaining && Ready(e);
 
         /// <summary>Accepts eager expressions. Recurses through proved integer add/sub/min/max, integer convert/wrap, comparisons and choices.</summary>
         static bool Ready(Expr e) => e.Eager || e switch {
