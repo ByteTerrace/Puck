@@ -3,7 +3,7 @@
 module Noise
 import Chance
 
-// `fade`, `rise` and `blend` have two bodies, since only fixed-point numbers have ranges to declare and to keep short.
+// `fade`, `rise`, and `blend` have separate overloads because only `fixed64` requires declared, clamped ranges.
 // Perlin's quintic fade 6t^5 - 15t^4 + 10t^3 and its derivative.
 fn fade(t: fixed64 in 0..=1) -> fixed64 in 0..=1 { return clamp(t * t * t * (t * (t * 6 - 15) + 10)) }
 fn fade(t: float32) -> float32 { return t * t * t * (t * (t * 6 - 15) + 10) }
@@ -13,7 +13,7 @@ fn rise(t: float32) -> float32 {
   return p * p * 30
 }
 
-// Blend corners (0,0), (1,0), (0,1), (1,1) bilinearly in the faded coordinates. Return (value, d/dx, d/dy).
+// Bilinearly blends corners (0,0), (1,0), (0,1), and (1,1) in faded coordinates; returns (value, d/dx, d/dy).
 fn blend(of: fixed64x4 in -1..=1, t: fixed64x2 in 0..=1) -> fixed64x3 in -16..=16 {
   let u = fade(t = t.x)
   let v = fade(t = t.y)
@@ -63,8 +63,8 @@ example {
   s.y == 0 and s.z == 0
 }
 
-/// Returns 2D lattice noise in `-1..=1` at `cell` + `at` for `seed`. In shaders keep `at` small, and expect rounding to
-/// pass the ends.
+/// Returns 2D lattice noise in `-1..=1` at `cell` + `at` for `seed`.
+/// In shaders, keep `at` small for precision; floating-point rounding may exceed `-1..=1`.
 export fn value(seed: u32, cell: i32x2, at: Tx2) -> T where T in fixed64, float32 {
   return slope(seed = seed, cell = cell, at = at).x
 }
@@ -73,7 +73,6 @@ every(seed: u32, cell: i32x2, at: fixed64x2) {
   abs(value(seed = seed, cell = cell, at = at)) <= 1
   let corner = Chance.hash2(seed = seed, x = cell.x, y = cell.y) >> 16
   value(seed = seed, cell = cell, at = (0, 0)) == fixed64(corner) / 32768 - 1
-  // The last step before a corner comes close to it.
   let end = from_raw(0xFFFF)
   abs(value(seed = seed, cell = cell, at = (end, 0)) - value(seed = seed, cell = cell, at = (1, 0))) < 0.001
   abs(value(seed = seed, cell = cell, at = (0, end)) - value(seed = seed, cell = cell, at = (0, 1))) < 0.001
@@ -110,8 +109,8 @@ example {
   s.y == 0 and s.z == 0 and s.w == 0
 }
 
-/// Returns 3D lattice noise in `-1..=1` at `cell` + `at` for `seed`. In shaders keep `at` small, and expect rounding to
-/// pass the ends.
+/// Returns 3D lattice noise in `-1..=1` at `cell` + `at` for `seed`.
+/// In shaders, keep `at` small for precision; floating-point rounding may exceed `-1..=1`.
 export fn value3(seed: u32, cell: i32x3, at: Tx3) -> T where T in fixed64, float32 {
   return slope3(seed = seed, cell = cell, at = at).x
 }
