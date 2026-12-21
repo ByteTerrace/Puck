@@ -29,7 +29,7 @@ import Xxh3
 // Lifecycle states documented in src/node/README.md.
 enum GenerationState { free made running retiring }
 enum CandidateState: u32 { none = 0 made = 1 ready = 2 moved = 3 switched = 4 refused = 5 missed = 6 }
-enum WorldState: u32 { none = 0 preparing = 1 active = 2 dormant = 3 retiring = 4 }
+enum WorldState: u32 { none = 0 preparing = 1 active = 2 dormant = 3 stopped = 4 }
 enum Control { run stop }
 
 // One plan generation and its pool extents, held until released.
@@ -113,6 +113,7 @@ struct World {
   saved: u64       // Tick of the last completed periodic save in this run, or 0.
   unsaved: u32     // 1 once the install record permanently rejects saves for this world.
   save_failed: u32  // 1 while the latest save failed and has already been logged.
+  damaged: u32     // 1 once a fault overwrote the state and its copy, so that neither can be saved.
 }
 
 // Copy of one world in the saves pool.
@@ -225,6 +226,13 @@ fn fixed_scratch() -> u64 in 0..=8589934592 {
 fn kit(g: &Generation) -> ptr { return scratch(offset = g.kit) }
 fn arena(g: &Generation) -> &[u8] { return claim(&[u8], world_memory(offset = g.memory), u64(g.arena)) }
 fn region(g: &Generation) -> ptr { return world_memory(offset = g.memory) + g.arena }
+// The last hashed state, and the digest of each of its pages (States.hash), behind the presentation region.
+fn last_state(g: &Generation) -> &[u8] {
+  return claim(&[u8], region(g = &g) + Presents.room(count = g.present), u64(g.arena))
+}
+fn page_digests(g: &Generation) -> &[u8] {
+  return claim(&[u8], address(last_state(g = &g)) + g.arena, States.digests_room(arena = g.arena))
+}
 fn envs(r: &Ring) -> ptr { return world_memory(offset = r.memory) }
 // Sealed input slot for tick t, wrapping modulo r.kept.
 fn kept(r: &Ring, t: u64) -> &[u8] {
@@ -612,11 +620,11 @@ fn assemble(host: Host, node: &State, w: &World, g: &Generation, bytes: [u8], be
     if not good { return .outside }
     at += Layouts.room(length = length(text))
   }
-  // Allocate arena immediately followed by its presentation region, initialized to defaults.
+  // Allocate the arena, followed by its presentation region and its last hashed state, initialized to defaults.
   g.arena = p.arena
   g.present = p.present
   g.rate = p.rate
-  let memory = wrap(u64(g.arena) + Presents.room(count = g.present))
+  let memory = wrap(u64(g.arena) + Presents.room(count = g.present) + States.room(arena = g.arena))
   let offset = gap(node = &node, scratched = false, count = memory)
   if offset == nowhere { return .room }
   g.memory = offset
@@ -855,9 +863,24 @@ fn mapped(host: Host, g: &Generation, p: &Plans.Plan) -> Refusals.Why {
 
 // State fingerprints and input hash chain (`spec/layout.md` §9, `spec/input.md` §3).
 
+// Also makes this state the one that a fault in the next tick brings back.
 fn hash_state(w: &World, g: &Generation, t: u64, out: &[u8; 16]) {
-  States.hash(world = w.id, t = t, simulation = g.simulation, arena = arena(g = &g), out = out)
+  States.hash(
+    world = w.id,
+    t = t,
+    simulation = g.simulation,
+    arena = arena(g = &g),
+    last = last_state(g = &g),
+    digests = page_digests(g = &g),
+    out = out,
+  )
 }
+
+// Returns true if w has a plan and a state, whether it ticks or not.
+fn has_state(w: &World) -> bool { return w.state == .active or w.state == .dormant or w.state == .stopped }
+
+// Returns true if w ticks no more: its recording is played, or a fault stopped it.
+fn has_ended(w: &World) -> bool { return w.state == .dormant or w.state == .stopped }
 
 fn chain_first(w: &World, g: &Generation) {
   let h = stack(Sha256.Hash)
@@ -1304,9 +1327,27 @@ fn shadows(g: &Generation) -> bool {
   return Plans.shadows(list = p.previous, state = arena(g = &g), world = &layout[0], to = k[0].shadows)
 }
 
+// The world code of a tick and what it works on. A protected call passes a single address on (`host.attempt`).
+struct Step { kit: ptr input: [u8] state: &[u8] tick: u64 }
+
+// Runs the world code of a tick: `begin` where it is due, the questions of the input, and the modules in plan order.
+fn run_step(context: ptr) {
+  let steps = claim(&[Step], context, 1)
+  let s = &steps[0]
+  let k = claim(&[Kit], s.kit, 1)
+  let p = &k[0].plan
+  Plans.start(p = &p, t = s.tick)
+  Inputs.decide(input = s.input, p = &p, arena = s.state, room = k[0].question)
+  Plans.advance(p = &p, t = s.tick)
+}
+
+// Bytes for the text with which `host.attempt` describes a fault.
+const fault_text = 256
+
 // Copies previous-tick state, applies input, runs tick schedule, hashes, and publishes presentation slot.
-// flags bit 0 marks whether the slot's before-tick half is valid.
-fn compute(host: Host, w: &World, g: &Generation, t: u64, input: [u8], flags: u32) {
+// flags bit 0 marks whether the slot's before-tick half is valid. After a fault in the world's code, only the arena has
+// changed: writes what happened to fault, and returns the length of that text. Returns 0 after a completed tick.
+fn compute(host: Host, w: &World, g: &Generation, t: u64, input: [u8], flags: u32, fault: &[u8; fault_text]) -> u32 {
   let k = claim(&[Kit], kit(g = &g), 1)
   let p = &k[0].plan
   let state = arena(g = &g)
@@ -1318,10 +1359,14 @@ fn compute(host: Host, w: &World, g: &Generation, t: u64, input: [u8], flags: u3
   }
   if length(p.previous) != 0 { Views.copy(to = state, from = k[0].shadows) }
   Inputs.apply(input = input, p = &p, arena = state)
-  Plans.start(p = &p, t = t)
-  Inputs.decide(input = input, p = &p, arena = state, room = k[0].question)
+  let step = stack(Step)
+  step.kit = kit(g = &g)
+  step.input = input
+  step.state = state
+  step.tick = t
   let began = if counted() == 0 then 0 else host.now_ns()
-  Plans.advance(p = &p, t = t)
+  let length = host.attempt(plan = g.mapped, target = address(run_step), context = address(step), text = address(fault))
+  if length != 0 { return length }
   if began != 0 {
     let took = sat(host.now_ns() - began)
     w.spent = sat(w.spent + took)
@@ -1336,6 +1381,7 @@ fn compute(host: Host, w: &World, g: &Generation, t: u64, input: [u8], flags: u3
   }
   mark(m = &w.marks[t & 63], w = &w, t = t)
   w.tick = t
+  return 0
 }
 
 // Records tick hash chain and state fingerprint in the 64-entry ring visible once w.tick advances
@@ -1371,18 +1417,25 @@ fn advance(host: Host, node: &State, w: &World) {
   let t = wrap(w.tick + 1)
   let g = &w.generations[w.current]
   if length(input) == 0 or not shadows(g = &g) {
-    halt(host = host, node = &node, w = &w)
+    stop_world(host = host, node = &node, w = &w, why = "its input or `prev` copies do not fit its plan")
+    return
+  }
+  // The generation that frames show. Only its presentation can be the first half of this tick's.
+  let a = &w.generations[if w.candidate.state == .moved then w.candidate.left else w.current]
+  let fault = stack([u8; fault_text])
+  let flags: u32 = if a.schema == g.schema then 1 else 0
+  let length = compute(host = host, w = &w, g = &g, t = t, input = input, flags = flags, fault = fault)
+  if length != 0 {
+    restore_states(host = host, node = &node, w = &w)
+    stop_world(host = host, node = &node, w = &w, why = fault[0..min(length, fault_text)])
     return
   }
   if w.candidate.state != .moved {
-    compute(host = host, w = &w, g = &g, t = t, input = input, flags = 1)
     published(host = host, node = &node, w = &w, t = t)
     // Wake the worker so a deadline held behind a busy frame still reports and lets the next offer proceed.
     if w.scheduled != 0 and t == w.offer.at { ring_worker(host = host, node = &node) }
     return
   }
-  let a = &w.generations[w.candidate.left]
-  compute(host = host, w = &w, g = &g, t = t, input = input, flags = if a.schema == g.schema then 1 else 0)
   published(host = host, node = &node, w = &w, t = t)
   if a.rate != g.rate { paced(w = &w, g = &g, at = due(w = &w, g = &g), t = t) }
   // Publish the new scene to the frame thread; the plan that was left is freed once frames release it.
@@ -1407,12 +1460,52 @@ fn published(host: Host, node: &State, w: &World, t: u64) {
   log_world(host = host, w = &w, text = text_of(w = &line))
 }
 
-// Halts a world cleanly as dormant without modifying its arena state.
-fn halt(host: Host, node: &State, w: &World) {
-  w.state = .dormant
+// Stops w after its last completed tick, whose state it has. why says what kept the next one from completing.
+fn stop_world(host: Host, node: &State, w: &World, why: [u8]) {
+  w.state = .stopped
   if w.candidate.state == .moved { w.candidate.state = .switched }
   ring_worker(host = host, node = &node)
-  log_world(host = host, w = &w, text = "its input or prev copies do not fit its plan, and it is dormant")
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 512])
+  Texts.put(w = &line, text = "stopped after tick ")
+  Texts.put_number(w = &line, value = w.tick)
+  Texts.put(w = &line, text = ", because the next one failed: ")
+  Texts.put(w = &line, text = why)
+  log_world(host = host, w = &w, text = text_of(w = &line))
+}
+
+// Restores every state of the node to that of its last completed tick after a fault in the code of w. Only the state of
+// w should have changed since. A change in another one means that the code of w wrote outside of its own state, which
+// the compiler had proved impossible.
+fn restore_states(host: Host, node: &State, w: &World) {
+  for i in 0..worlds_most {
+    let x = &node.worlds[i]
+    if not has_state(w = &x) { continue }
+    let g = &x.generations[x.current]
+    let own = address(x) == address(w)
+    let line = stack(Texts.Writer)
+    line.to = stack([u8; 512])
+    if let changed = States.restore(arena = arena(g = &g), last = last_state(g = &g), digests = page_digests(g = &g)) {
+      if changed == 0 or own { continue }
+      Texts.put(w = &line, text = "NOD31 its state was restored: the code of world ")
+      Texts.put(w = &line, text = Identities.family(of = &w.identity))
+      Texts.put(
+        w = &line,
+        text = " wrote to it. A proof of the compiler does not hold; report this log and the sources of ",
+      )
+      Texts.put(w = &line, text = Identities.family(of = &w.identity))
+    } else {
+      x.damaged = 1
+      Texts.put(w = &line, text = "NOD31 its state is lost: the fault of world ")
+      Texts.put(w = &line, text = Identities.family(of = &w.identity))
+      Texts.put(
+        w = &line,
+        text = " overwrote the state and its copy. It continues from its last save at the next start",
+      )
+    }
+    log_world(host = host, w = &x, text = text_of(w = &line))
+    if x.damaged != 0 and x.state == .active { x.state = .stopped }
+  }
 }
 
 // Switches of plan between two instants (`spec/plan.md` §4). Until a world ticks again, its state is the migrated one of
@@ -1702,6 +1795,7 @@ fn activate(host: Host, node: &State, w: &World, now: u64) {
   let first = w.candidate.generation
   w.current = first
   w.generations[first].state = .running
+  hash_state(w = &w, g = &w.generations[first], t = w.tick, out = w.hash)      // For a fault in the first tick.
   paced(w = &w, g = &w.generations[first], at = now, t = w.tick)
   let was = exchange(u64, address(w.shown), (w.generations[first].number << 2) | u64(first))
   w.save_at = sat(now + save_every)
@@ -1727,8 +1821,8 @@ fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
   let w = &node.worlds[i]
   if w.state == .none { return }
   let g = &w.generations[w.candidate.generation]
-  // Dormancy reclaims even a ready candidate of the boot schedule since its tick will not come.
-  let never_due = w.state == .dormant and w.candidate.state == .ready and w.candidate.exact != 0
+  // A world that has ended releases even a ready candidate of the boot schedule, because its tick will not come.
+  let never_due = has_ended(w = &w) and w.candidate.state == .ready and w.candidate.exact != 0
   if w.candidate.state == .missed or never_due {
     refuse_prepare(host = host, w = &w, plan = g.plan, why = if w.candidate.state == .missed then .missed else .dormant)
     discard(host = host, node = &node, w = &w, g = &g)
@@ -1827,7 +1921,7 @@ fn consider(host: Host, node: &State, w: &World) -> bool {
     refuse_prepare(host = host, w = &w, plan = w.offer.plan, why = .missed)
     return true
   }
-  if w.state == .dormant {
+  if has_ended(w = &w) {
     refuse_prepare(host = host, w = &w, plan = w.offer.plan, why = .dormant)
     if w.scheduled == 0 { node.unmade = 1 }
     return true
@@ -2382,6 +2476,12 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
     )
     return false
   }
+  // The worker starts the worlds that it finds together, so all of them have to be in the table first.
+  let record = &Boots.Boot(boot)
+  for i in 0..min(record.worlds, worlds_most) {
+    let entry = &Boots.entries(boot = &record)[i] else { break }
+    enter(w = &node.worlds[i], entry = &entry, from_release = record.manifest)
+  }
   if host.thread(ordinal = wrap(Boots.Boot(boot).ordinal + 1), argument = 0, stack = deepest) == 0 {
     log(host = host, text = "NOD11 the stub gave no thread for the node's worker")
     return false
@@ -2406,11 +2506,6 @@ fn begin(host: Host, node: &State, boot: ptr) -> bool {
   // As many as the launcher sees fit. Without any, a tick runs its loops alone.
   let _ = host.team(helpers = 15, stack = helper_stack)
   host.seal()
-  let record = &Boots.Boot(boot)
-  for i in 0..min(record.worlds, worlds_most) {
-    let entry = &Boots.entries(boot = &record)[i] else { break }
-    enter(w = &node.worlds[i], entry = &entry, from_release = record.manifest)
-  }
   ring_worker(host = host, node = &node)
   return true
 }
@@ -2433,7 +2528,8 @@ fn judged(node: &State, count: u32, now: u64) -> u64 {
   for i in 0..min(count, worlds_most) {
     let none = node.worlds[i].state == .none
     if none and node.worlds[i].lost != 0 { continue }
-    if u32(node.worlds[i].state) < u32(WorldState.active) or node.worlds[i].tick <= node.worlds[i].resumed {
+    let runs = node.worlds[i].state == .active or node.worlds[i].state == .dormant
+    if not runs or node.worlds[i].tick <= node.worlds[i].resumed {
       return never
     }
     ticked = true
@@ -2517,10 +2613,10 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   return 4
 }
 
-// Checkpoints each active or dormant world that advanced at least one tick during this run (`spec/input.md` §4).
+// Checkpoints each world that advanced at least one tick during this run (`spec/input.md` §4).
 // Live worlds update the install record; replay worlds only log their checkpoint digest.
 fn keep_world(host: Host, w: &World) {
-  if (w.state != .active and w.state != .dormant) or w.tick <= w.resumed { return }
+  if not has_state(w = &w) or w.damaged != 0 or w.tick <= w.resumed { return }
   checkpointed(host = host, w = &w, g = &w.generations[w.current])
 }
 
@@ -2569,7 +2665,8 @@ fn ring_saver(host: Host, node: &State) {
 
 // Returns true if w has play that is not saved and its copy fits the saves pool.
 fn savable(w: &World) -> bool {
-  return (w.state == .active or w.state == .dormant)
+  return has_state(w = &w)
+      and w.damaged == 0
       and w.unsaved == 0
       and w.tick > max(w.resumed, w.saved)
       and Views.blank(of = w.recording)
@@ -2836,7 +2933,7 @@ fn follow(host: Host, node: &State) {
 // Returns true if world i plays from devices, so that it takes edits.
 fn live_world(node: &State, i: u32 in 0..worlds_most) -> bool {
   let w = &node.worlds[i]
-  return (w.state == .active or w.state == .dormant) and w.scheduled == 0 and Views.blank(of = w.recording)
+  return has_state(w = &w) and w.scheduled == 0 and Views.blank(of = w.recording)
 }
 
 // Stores the digest of the plan that a line "<family> <plan>" of the edit names for w in out. Returns false without one.
@@ -2857,7 +2954,7 @@ fn plan_in(edit: [u8], w: &World, out: &[u8; 32]) -> bool {
 fn log_unmet(host: Host, node: &State, i: u32 in 0..worlds_most) {
   for k in 0..worlds_most {
     let w = &node.worlds[k]
-    if w.state != .active and w.state != .dormant { continue }
+    if not has_state(w = &w) { continue }
     let p = &claim(&[Kit], kit_of(w = &w), 1)[0].plan
     let ports = p.ports
     for n in 0..length(ports) bound 65535 {

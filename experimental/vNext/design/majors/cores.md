@@ -5,8 +5,6 @@
 
 ## Open
 
-- **A fault that stays in its world.** `Faults` in the stub already ends a call without ending the process, for each range of a loop. The tick of a world becomes such a
-  call as well, and `Team.split` then hands the fault of its earliest range to that call instead of ending the process.
 - **Whole instances.** Two module instances whose ticks touch nothing of each other are free as a whole. The schedule would hand them out as it does ranges.
 
 ## All decide, then it is applied

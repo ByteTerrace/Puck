@@ -5,6 +5,7 @@ raw module Os
 import Bytes
 import Faults
 import Gates
+import Texts
 
 cell network
 
@@ -792,24 +793,53 @@ fn raise_quit() {
   }
 }
 
+// Exception codes (winnt.h).
+const access_violation: u32 = 0xC0000005
+const in_page_error: u32 = 0xC0000006
+const illegal_instruction: u32 = 0xC000001D
+const integer_divide_by_zero: u32 = 0xC0000094
+const integer_overflow: u32 = 0xC0000095
+const privileged_instruction: u32 = 0xC0000096
+
 foreign win64 {
-  // Hears loop-bound traps (ud1 eax, [rip + text]; bytes 0F B9 05) on EXCEPTION_ILLEGAL_INSTRUCTION (0xC000001D). If the
-  // code runs in a call of `Faults`, the thread goes on after that call: Rsp is at CONTEXT+152 and Rip at +248. Otherwise
-  // the process ends once the fault is reported.
-  fn fault_raised(given: ptr) -> i32 {
+  // Hears the exceptions of the processor (winnt.h). A `fault` of a Puck program is `ud1 eax, [rip + text]`, bytes
+  // 0F B9 05, which raises an illegal instruction. In a protected call (`Faults`) the thread continues behind that call:
+  // Rsp is at CONTEXT+152 and Rip at +248. Otherwise Windows ends the process.
+  fn exception_raised(given: ptr) -> i32 {
     let record = load(ptr, given)
-    if load(u32, record) != 0xC000001D { return 0 }
-    let at = load(ptr, record + 16)
-    if load(u16, at) != 0xB90F or load(u8, at + 2) != 5 { return 0 }
-    let text = at + 7 + load(i32, at + 3)
-    let call = Faults.raised(thread = thread_id(), text = text)
+    let code = load(u32, record)
+    let instruction = load(ptr, record + 16)
+    var cause = Faults.Cause.none
+    var text = null
+    var accessed = null
+    if code == illegal_instruction {
+      let program = load(u16, instruction) == 0xB90F and load(u8, instruction + 2) == 5
+      cause = if program then .program else .instruction
+      if program { text = instruction + 7 + load(i32, instruction + 3) }
+    } else if code == access_violation or code == in_page_error {
+      cause = .memory
+      accessed = load(ptr, record + 40)
+    } else if code == integer_divide_by_zero or code == integer_overflow {
+      cause = .division
+    } else if code == privileged_instruction {
+      cause = .instruction
+    } else {
+      return 0
+    }
+    let call = Faults.raised(
+      thread = thread_id(),
+      cause = cause,
+      text = text,
+      instruction = instruction,
+      address = accessed,
+    )
     if call != null {
       let registers = load(ptr, given + 8)
       store(ptr, registers + 152, Faults.Call(call).stack)
       store(ptr, registers + 248, Faults.Call(call).resume)
       return -1
     }
-    report_fault(text = text)
+    if cause == .program { report_fault(cause = cause, text = text, accessed = null) }
     return 0
   }
   // Wait up to 10 s for quit_ended() because Windows terminates the process when close/logoff handlers return.
@@ -898,23 +928,27 @@ fn watch_session(given: ptr) -> u32 {
   return 0
 }
 
-fn report_fault(text: ptr) {
-  say_fault(text = "fault: a loop has more to do than its bound allows: ")
-  say_fault(text = text)
-  say_fault(text = "\n")
-}
-
-/// Reports a fault that a call of `Faults` ended with, and ends the process as that fault would have.
-export fn fault(text: ptr) {
-  report_fault(text = text)
-  RaiseException(code = 0xC000001D, flags = 1, count = 0, values = null)
-}
-
-fn say_fault(text: ptr) {
-  let all = claim([u8], text, min(Bytes.length(text = text, limit = 300), 300))
+// Writes "fault: " and what happened to standard error.
+fn report_fault(cause: Faults.Cause, text: ptr, accessed: ptr) {
+  let line = stack(Texts.Writer)
+  line.to = stack([u8; 512])
+  Texts.put(w = &line, text = "fault: ")
+  Faults.describe(w = &line, cause = cause, text = text, address = accessed)
+  Texts.put(w = &line, text = "\n")
+  let all = Texts.written(w = &line) else { return }
   let _ = write_all(handle = GetStdHandle(which = 4294967284), bytes = all)
 }
 
+/// Reports the fault that ended the protected call `call` (`Faults.Call`), and ends the process.
+export fn end_by_fault(call: ptr) {
+  let ended = &Faults.Call(call)
+  report_fault(cause = ended.cause, text = ended.text, accessed = ended.address)
+  var code = illegal_instruction
+  if ended.cause == .memory { code = access_violation }
+  if ended.cause == .division { code = integer_divide_by_zero }
+  // The flag says that the program cannot continue (EXCEPTION_NONCONTINUABLE).
+  RaiseException(code = code, flags = 1, count = 0, values = null)
+}
 // Waits on Local\puck-quit-<pid> event to trigger graceful shutdown.
 fn watch_quit(event: ptr) -> u32 {
   if WaitForSingleObject(handle = event, milliseconds = 0xFFFFFFFF) == 0 { raise_quit() }
@@ -922,9 +956,10 @@ fn watch_quit(event: ptr) -> u32 {
 }
 
 /// Installs the handler that hears faults (once per process).
-export fn hear_faults() { AddVectoredExceptionHandler(first = 1, handler = address(fault_raised)) }
+export fn hear_faults() { AddVectoredExceptionHandler(first = 1, handler = address(exception_raised)) }
 
-/// Installs console control, loop-bound VEH, named quit event, and hidden session-window listeners (once per process).
+/// Installs console control, exception handler, named quit event, and hidden session-window listeners (once per
+/// process).
 export fn listen_quit() {
   if exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return }
   SetConsoleCtrlHandler(handler = address(console_quit), add = 1)

@@ -6,7 +6,7 @@ public static partial class Explain {
         world Bay {
           rate 60
           Tank()
-          budget { cpu 16 KiB, gpu 1 MiB }
+          budget { cpu 32 KiB, gpu 1 MiB }
         }
         """;
 
@@ -560,12 +560,12 @@ public static partial class Explain {
             world A {
               rate 60
               Tank()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             world B {
               rate 60
               Tank()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             """
@@ -578,17 +578,17 @@ public static partial class Explain {
             world A {
               rate 60
               Tank()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             world B {
               rate 60
               Tank()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """) {
             Earlier = [
-                "module Tank\nstate { litres: u32 = 0 }\nworld A {\n  rate 60\n  Tank()\n  budget { cpu 16 KiB, gpu 1 MiB }\n}\n",
-                "module Tank\nstate {\n  litres: u32 = 0\n  level: u8 = 0\n}\nworld B {\n  rate 60\n  Tank()\n  budget { cpu 16 KiB, gpu 1 MiB }\n}\n",
+                "module Tank\nstate { litres: u32 = 0 }\nworld A {\n  rate 60\n  Tank()\n  budget { cpu 32 KiB, gpu 1 MiB }\n}\n",
+                "module Tank\nstate {\n  litres: u32 = 0\n  level: u8 = 0\n}\nworld B {\n  rate 60\n  Tank()\n  budget { cpu 32 KiB, gpu 1 MiB }\n}\n",
             ],
         },
         new("L001", "A character that the language does not use stands outside a string or comment.",
@@ -1769,7 +1769,7 @@ public static partial class Explain {
             state { level: u8 = 0 }
             world Bay {
               Tank()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             $$"""
@@ -1784,7 +1784,7 @@ public static partial class Explain {
             world Bay {
               rate 11
               Tank()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             $$"""
@@ -1801,7 +1801,7 @@ public static partial class Explain {
               rate 60
               seat pad
               Lift(lever = pda)
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             """
@@ -1812,7 +1812,7 @@ public static partial class Explain {
               rate 60
               seat pad
               Lift(lever = pad)
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """),
         new("W004", "An instance binds its module's inputs by their names.",
@@ -1824,7 +1824,7 @@ public static partial class Explain {
               rate 60
               seat pad
               Lift(levre = pad)
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             """
@@ -1835,7 +1835,7 @@ public static partial class Explain {
               rate 60
               seat pad
               Lift(lever = pad)
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """),
         new("W005", "An instance binds every input of its module that has no default.",
@@ -1847,7 +1847,7 @@ public static partial class Explain {
               rate 60
               seat pad
               Lift()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             """
@@ -1858,7 +1858,7 @@ public static partial class Explain {
               rate 60
               seat pad
               Lift(lever = pad)
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """),
         new("W006", "A world states its `cpu` and `gpu` budget, and a node a size for each of its pools.",
@@ -1868,7 +1868,7 @@ public static partial class Explain {
             world Bay {
               rate 60
               Tank()
-              budget { cpu 16 KiB }
+              budget { cpu 32 KiB }
             }
             """,
             $$"""
@@ -2021,7 +2021,7 @@ public static partial class Explain {
             world Bay {
               rate 60
               Table()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             """
@@ -2038,7 +2038,7 @@ public static partial class Explain {
               rate 60
               Fair()
               Table()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """),
         new("W013", "A world runs no `raw` module, and a node entry runs only the raw modules it allows.",
@@ -2051,7 +2051,7 @@ public static partial class Explain {
             world Bay {
               rate 60
               Tank()
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             $$"""
@@ -2070,7 +2070,7 @@ public static partial class Explain {
               rate 60
               Keys()
               Ferry(keys = Ferry)
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """,
             """
@@ -2083,7 +2083,7 @@ public static partial class Explain {
               rate 60
               Keys()
               Ferry(keys = Keys)
-              budget { cpu 16 KiB, gpu 1 MiB }
+              budget { cpu 32 KiB, gpu 1 MiB }
             }
             """),
         new("X001", "Put `every` and `example` in any order before `usual`.",

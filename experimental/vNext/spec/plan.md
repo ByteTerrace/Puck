@@ -291,8 +291,20 @@ bit for bit, whatever the number of cores.
 `puckc ask Module.function` says of each loop of a tick that may be long enough how many steps a core takes at a time, or the line that keeps
 the loop on one core and why. `puckc run --ticks n --cores k` runs `n` ticks on at most `k` cores and says how long they took.
 
-## 5. Present fields
+### A tick that fails
 
+A tick fails if a [fault](abi.md#9-a-fault-in-the-code-of-a-world) ends the code of the world, or if its sealed input or its `prev` copies do not fit
+the plan. The world then stops after its last completed tick. The other worlds of the node complete the tick and go on.
+
+- **The state** after each tick is kept beside the arena, with the digest of each page. The [state hash](layout.md#9-the-state-hash) computes these digests anyway, and
+  only pages whose digest has changed are copied. After a fault, the pages of the arena that differ from their digest are copied back.
+- **Nobody reads the state in between.** All worlds of an instant seal their input before any of them ticks, saves copy the arenas between two
+  instants, and a frame reads only what a completed tick published. Chain, state hash and tick number change after the code of the tick has run.
+- **Other worlds.** A fault can follow from a proof that does not hold. The code may then have written to the state of another world. After each
+  fault the node therefore checks and restores the arena of every world. It logs `NOD31` for each one that had changed. A write to memory
+  outside of the arenas, or one without a fault, is not noticed.
+
+## 5. Present fields
 Each field that a pass shows copies `length` bytes from arena offset `from` to present offset `to`. Both ranges must fit (`PLN08`).
 
 ## 6. Migration programs
