@@ -35,6 +35,8 @@ internal static partial class Why {
         public long Count;
         public Cause? Before { get; } = before;
         public Branches? Conditions;
+        public bool OnTrue;
+        public Cause? Skipped => OnTrue ? Conditions?.FirstNo : Conditions?.FirstYes;
     }
 
     sealed class Turns(Loop loop) {
@@ -128,7 +130,6 @@ internal static partial class Why {
             return Lanes(values.Select(One)) + (type.IsFixed ? $" (raw {Lanes(values.Select(n => n.ToString()))})" : "");
         }
 
-
         static Cause? Vector(Cause?[] parts) => parts.All(v => v == parts[0]) ? parts[0] :
             new Cause(null, [.. parts.OfType<Cause>().Distinct()]) { Parts = parts };
 
@@ -170,6 +171,7 @@ internal static partial class Why {
                     byAddress.Add(address, group = new Series(Writes.GetValueOrDefault(address)));
                 group.Count++;
                 group.Conditions = guard?.Tests;
+                group.OnTrue = guard?.Held == true;
             }
             var name = InArena(address) ? Name(world, address - CallRecords.Begins, type.Lanes == 1) + " " : "";
             var label = $"{At(s)}  {name}= {Show(type, value)} (was {Show(type, old)}, tick {tick}{Turn})";

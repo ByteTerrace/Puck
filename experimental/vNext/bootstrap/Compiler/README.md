@@ -34,12 +34,17 @@ assignment, its conditions and the values they used. The tick is absolute, start
 at 1. An assignment counts even when it writes the same value. An unexecuted
 assignment does not count. Use `--deeper` for more of the chain.
 
-- Ask about a scalar, a vector or one lane, or a member of an array element such as
-  `Eclipse.totals[0].scoops`. Loop iterations start at zero. When one statement
+- Ask about a scalar, a vector or one lane, a record, or a member of an array element
+  such as `Eclipse.totals[0].scoops`. A missing optional record gives `none` for
+  its members. Loop iterations start at zero. When one statement
   writes the same place repeatedly, the answer gives the count and shows an example.
 - Give `--against` a second dice value or a directory of edited sources. Comparison
   begins at the initial state and stops at the first tick when the selected values
   differ, even if they agree again later. Prefix a directory named in hex with `./`.
+  For edited sources the compiler also looks for an executed line in the chain that
+  is missing from the other version. It searches up to 16 ticks on that path, or
+  64 with `--deeper`. A comparison from the start needs dice or recorded inputs
+  if there is a save.
 - Use `--dice` to start fresh. Without it the command reads the last local save under
   `--out` (default `out`), or starts with dice `0` if there is none. It leaves the
   save alone. A value already present in a save can only be traced back to the save.

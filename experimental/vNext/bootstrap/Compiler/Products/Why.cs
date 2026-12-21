@@ -388,7 +388,7 @@ internal static partial class Why {
                     if (node.Earlier is { } previous) pending.Enqueue(previous);
                     foreach (var parent in node.Parents.Reverse()) stack.Push((parent, depth));
                     if (node.Group is { Count: > 1 } group) {
-                        if (group.Conditions?.FirstNo is { } missed) stack.Push((missed, depth));
+                        if (group.Skipped is { } missed) stack.Push((missed, depth));
                         if (group.Before is { } start) stack.Push((start, depth));
                     }
                 }

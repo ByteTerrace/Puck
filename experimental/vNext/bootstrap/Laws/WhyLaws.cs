@@ -27,7 +27,7 @@ public static class WhyLaws {
     }
 
     public static void Loops() {
-        var game = World("""
+        const string source = """
             module Moths
             struct Lamp { on: bool heat: u32 }
             state {
@@ -51,8 +51,12 @@ public static class WhyLaws {
               Moths()
               budget { cpu 64 KiB, gpu 1 MiB }
             }
-            """);
-        Includes(Ask(game, "Moths.safe", 2), "Moths.safe = 68", "was 256", "iteration 67", "68 writes", "188", "glow[1].heat", "case.puck:10");
+            """;
+        var game = World(source);
+        Includes(Ask(game, "Moths.safe", 2), "Moths.safe = 68 (was 67, tick 2, iteration 67)", "was 256",
+            "68 writes", "false 188 times", "0 >= 6 was false, iteration 68", "glow[1].heat", "case.puck:10");
+        var reversed = World(source.Replace(">= 6 { safe", "< 6 { outage = true } else { safe", StringComparison.Ordinal));
+        Includes(Ask(reversed, "Moths.safe", 2), "68 writes", "true 188 times", "0 < 6 was true, iteration 68", "glow[1].heat");
         Includes(Ask(game, "Moths.glow[1].heat", 2), "was 11", "iteration 1", "case.puck:10", "outage = true");
         Includes(Ask(game, "Moths.glow[0].heat", 2), "was 0", "case.puck:11");
         Includes(Ask(game, "Moths.glow[1].on", 2), "never written");
