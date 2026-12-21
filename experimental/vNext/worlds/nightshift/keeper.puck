@@ -26,7 +26,6 @@ state {
   pace: Rates.Rate2
   bag: u8 in 0..=4 = 0
   heat: u16 in 0..=warmth = warmth
-  stun: u8 in 0..=30 = 0
   returning: bool = false
   stop: u32 in 0..stops = 0
   shield: bool = false
@@ -81,6 +80,9 @@ every(heat: u16 in 0..=warmth) {
   temperature(heat = heat, glow = Light.power, guarding = true) == max(heat - 2, 0)
 }
 
+// The keeper stands still for a second after a bite.
+script stun() { wait 1 second }
+
 tick {
   if shift.phase != .working { return }
   if shift.age == 0 {
@@ -88,7 +90,7 @@ tick {
     pace = Rates.Rate2()
     bag = 0
     heat = warmth
-    stun = 0
+    stun.stop()
     shield = false
     ready = false
     broken = 0
@@ -113,9 +115,7 @@ tick {
   }
   burns = burn
   let from = pos
-  if stun > 0 {
-    stun -= 1
-  } else {
+  if not stun.running {
     pace = Rates.step2(rate = pace, per_second = stick.dir * 3, hz = 30)
     let step: fixed64x2 in -0.5..=0.5 = pace.step else { return }
     pos = house.walk(at = pos, by = step)
@@ -125,7 +125,7 @@ tick {
         broken = sat(broken + 1)
       }
       heat = max(heat - 180, 0)
-      stun = 30
+      stun()
     }
   }
   if bag < 4 {
