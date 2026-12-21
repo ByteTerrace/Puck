@@ -281,7 +281,16 @@ public sealed partial class Checker {
         var missing = Enumerable.Range(0, need).Where(i => names?[i] is not { Length: > 0 } label ? i >= args.Count : args.All(a => a.Name != label)).TakeLast(Math.Max(0, need - args.Count));
         var kept = args.Take(need).Select(a => a.Node.Text).Concat(missing.Select(i => (names?[i] is { Length: > 0 } label ? $"{label} = " : "") + (names is not null && names[i] is null ? "u32" : types is null ? "0" : Zero(types[i]))));
         var count = name switch { "clamp" => "one or three", "min" or "max" => "two or more", _ => need.ToString() };
-        Error("T018", s.Span, new($"`{name}` expects {(more && name is not ("min" or "max") ? "at least " : "")}{count} argument{(need == 1 && name != "clamp" ? "" : "s")}, but {args.Count} {(args.Count == 1 ? "was" : "were")} given"), Stand(list.Span, $"({string.Join(", ", kept)})"));
+        string? help = null;
+        if (names is { Count: > 0 } && names.All(n => !string.IsNullOrEmpty(n))) {
+            static string Labels(IEnumerable<string?> labels) => string.Join(", ", labels.Select(l => $"`{l}`"));
+            var absent = names.Except(args.Select(a => a.Name)).ToList();
+            var add = absent.Count > 0 && absent.Count == need - args.Count ? $"Supply {Labels(absent)}. " : "";
+            help = $"{add}Pass arguments in this order: {Labels(names)}.";
+        }
+        Error("T018", s.Span, new($"`{name}` expects {(more && name is not ("min" or "max") ? "at least " : "")}{count} argument{(need == 1 && name != "clamp" ? "" : "s")}, but {args.Count} {(args.Count == 1 ? "was" : "were")} given") {
+            Help = help,
+        }, Stand(list.Span, $"({string.Join(", ", kept)})"));
         return false;
     }
 
@@ -290,6 +299,7 @@ public sealed partial class Checker {
         var args = ArgumentsOf(s);
         var right = true;
         var each = args.Skip(skip).ToLookup(x => x.Name);
+        List<Edit>? missing = null;
         if (names is not null && unlike.ContainsKey(callee.Split(FunctionSymbol.Float)[0])) {
             return false;  // Parameter mismatch between overloads was already reported.
         }
@@ -317,9 +327,7 @@ public sealed partial class Checker {
                     right = false;
                     break;
                 }
-                diagnostics.Fix("T033", source, a.Node.Span, new($"Missing argument name for `{callee}`") {
-                    Help = $"Write `{names[i]} = ...`.",
-                }, Insert(a.Node.Span.Start, $"{names[i]} = "));
+                (missing ??= []).Add(Insert(a.Node.Span.Start, $"{names[i]} = "));
             } else if (a.Name != names[i]) {
                 var twice = each[a.Name].Count() > 1;
                 var problem = !names.Contains(a.Name) ? $"Argument {i + 1} should be named `{names[i]}`."
@@ -339,6 +347,12 @@ public sealed partial class Checker {
                 right = false;
                 break;
             }
+        }
+        if (missing is not null) {
+            var first = args.First(a => a.Node.Span.Start == missing[0].Span.Start);
+            diagnostics.Fix("T033", source, first.Node.Span, new($"Missing argument {(missing.Count == 1 ? "name" : "names")} for `{callee}`") {
+                Help = $"Name the arguments in declaration order: {string.Join(", ", names!.Select(n => $"`{n}`"))}.",
+            }, [.. missing]);
         }
         return right;
     }

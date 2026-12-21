@@ -890,8 +890,10 @@ and exported types’ members, variants and state fields. Backtick names
 must resolve locally, in an import or in the language. Use backticks for
 names containing underscores. Capitals are exempt.
 
-After a function, `begin` or `tick`, put `every` before `example`. Each runs
-alone. Write one condition, assignment, void call, `let` or `for` per line.
+Any number of `every` and `example` blocks may follow a function, `begin` or `tick`
+in any order, with a function’s `usual` blocks last.
+Each test runs alone. In an `example`, `every(...)` calls the nearest preceding
+`every` of the same declaration. Write one condition, assignment, void call, `let` or `for` per line.
 Continue inside brackets or before `and` or `or`. On failure, `else { return }`
 fails the example and `else { return x == 0 }` tests that condition instead.
 
@@ -920,9 +922,10 @@ inputs and gets the same answer on every machine that runs Puck code, however
 busy. The clock decides one thing: a block that takes ten seconds of processor
 time without an end fails.
 
-`check` runs `every` and `example`. After new or changed `every` blocks hold it
-says which were tried on all inputs and which on drawn ones, as `serve` and
-`run` do. `build`, `compose` and `link` check without running.
+`check` runs `every` and `example`. On success it reports what ran or came
+from the cache, unless `--json` was requested. Like `serve` and `run`, it
+distinguishes `every` tests tried on all inputs from those tried on drawn
+inputs. `build`, `compose` and `link` check without running.
 
 `puckc plant` asks what the blocks would miss. It plants one simple mistake at a
 time in the functions they reach: a comparison moved by one or turned, a sum for
@@ -980,8 +983,9 @@ format error codes.
 `also` groups uses of a missing name. Further errors can surface after
 a correction because the checker suppresses dependent diagnostics.
 
-`puckc explain R001` says what a code means, runs a program refused with
-exactly that code to show its message, and shows the program accepted once
-mended. `puckc explain` lists every code. The law `front/explained` holds
-one [entry](../bootstrap/Compiler/Products/Explain.Codes.cs) for each code
-the compiler names, and runs both programs of each.
+`puckc explain` lists diagnostic codes. For a code with several examples,
+`puckc explain T011` shows each rejected program and its correction on one
+line. Choose a case such as `puckc explain T011.stack`, or a code with one
+example such as `puckc explain R001`, to see the compiler’s message.
+`front/explained` checks that each [example](../bootstrap/Compiler/Products/Explain.Codes.cs)
+reports only its own code and that the correction passes.

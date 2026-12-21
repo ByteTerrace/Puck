@@ -294,7 +294,7 @@ sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> lo
         var tried = Stopwatch.GetTimestamp();
         var wrong = result.Words.Count == 0 ? trials.Try(result) : [];
         foreach (var d in wrong) log(d.ToString());
-        if (result.Words.Count == 0 && trials.Tried > 0) log($"  ran {trials.Tried} {(trials.Tried == 1 ? "example" : "examples")} in {Ms(Stopwatch.GetElapsedTime(tried).TotalMilliseconds)} ms{(trials.Said() is { } said ? $", {said}" : "")}");
+        if (result.Words.Count == 0 && trials.Tried > 0) log($"  ran {trials.Tried} {(trials.Tried == 1 ? "test" : "tests")} in {Ms(Stopwatch.GetElapsedTime(tried).TotalMilliseconds)} ms{(trials.Said() is { } said ? $", {said}" : "")}");
         shelf?.Write();
     }
 }

@@ -366,6 +366,21 @@ public static partial class FrontLaws {
     }
 
     public static void Refused() {
+        const string function = "module M\nfn f(heat: u8, glow: u8, shield: bool) {}\n";
+        var omitted = Compile(function + "example { f(heat = 2, shield = true) }");
+        Assert.True(omitted.All is [{ Code: "T018", Message.Help: { } add }] && add.Contains("`glow`"), $"Name the missing argument.\n{string.Join('\n', omitted.All)}");
+        var unnamed = Compile(function + "example { f(2, 0, true) }");
+        Assert.True(unnamed.All is [{ Code: "T033", Trust: Trust.Fix } first] && Compile(Diagnostics.Apply(first.Source, [first], false)).All.Count == 0,
+            $"The first edit must name all arguments.\n{string.Join('\n', unnamed.All)}");
+        const string table = "module Game\nfn fill() { var a: [[u8; 2]; 2] = stack([[u8; 2]; 2]) a[0][0] = 1 }\n";
+        var local = Compile(table);
+        Assert.True(local.All is [{ Code: "T011", Trust: Trust.Fix or Trust.Suggestion }], string.Join('\n', local.All));
+        var edited = Diagnostics.Apply(local.All[0].Source, local.All);
+        Assert.True(edited.Contains("let a = stack([[u8; 2]; 2])") && Compile(edited).All.Count == 0, $"The suggested buffer must check.\n{edited}");
+        foreach (var gap in new[] { "", "\t" }) {
+            var order = Compile("module Test\nfn f(x: u8) -> u8 { return x }\nusual" + gap + "(x: u8) { f(x = x) }\nexample { true }\n");
+            Assert.True(order.All is [{ Code: "X001", Message.Help: { } move }] && move.Contains("`usual`"), $"A test after `usual` needs a placement error.\n{string.Join('\n', order.All)}");
+        }
         var sampled = Lift.Replace("state {", "struct Dot { pos: fixed64x2 mark: u8 }\nstate { dots: [Dot; 3]", StringComparison.Ordinal)
             .Replace("(corner(i) + (shown(offset), shown(height))", "let mark = shown(dots[i].mark)\n    (corner(i) + shown(dots[i].pos)", StringComparison.Ordinal);
         var read = Compile(sampled);

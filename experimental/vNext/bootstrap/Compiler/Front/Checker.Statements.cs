@@ -435,60 +435,71 @@ public sealed partial class Checker {
     /// Checks examples and properties for operations that need a host, special hardware or other unavailable code, following local calls.
     /// </summary>
     void Examples(List<Syntax> items) {
-        static bool Asks(Syntax s) => s.Kind == SyntaxKind.Example && s.Child(SyntaxKind.Parameters) is not null && !IsUsual(s);
         Usuals(items);
-        // `usual` blocks appear among a function's test blocks; match `every` and `example` past them.
-        int Back(int k) { while (k >= 0 && IsUsual(items[k])) k--; return k; }
-        foreach (var (s, i) in items.Select((s, i) => (s, i)).Where(x => x.s.Kind == SyntaxKind.Example && !IsUsual(x.s))) {
-            var every = Asks(s);
-            // An `example` may invoke the `every` block immediately preceding it.
-            var before = Back(i - 1);
-            var of = !every && before >= 1 && Asks(items[before]) ? Back(before - 1) : before;
+        Syntax? owner = null;
+        var (properties, examples, last) = (0, 0, false);
+        foreach (var s in items) {
+            if (s.Kind != SyntaxKind.Example) {
+                owner = s;
+                (properties, examples, last) = (0, 0, false);
+                (preceding, versions) = (null, null);
+                continue;
+            }
+            if (IsUsual(s)) {
+                last = true;
+                continue;
+            }
+            var every = s.Child(SyntaxKind.Parameters) is not null;
+            var kind = every ? "every" : "example";
+            if (last) {
+                Error("X001", s.Operator!.Value.Span, new($"`{kind}` cannot follow `usual`") {
+                    Help = $"Move this `{kind}` block before the first `usual` block of the function.",
+                }, Stand(s.Span, ""));
+                continue;
+            }
+            var number = every ? ++properties : ++examples;
             var block = s.Child(SyntaxKind.Block);
-            if (of >= 0 && items[of].Kind is SyntaxKind.Tick or SyntaxKind.Begin && block is { } played) {
-                Sentences(s, items[of].Kind == SyntaxKind.Tick ? "tick" : "begin", every, played);
+            if (owner is { Kind: SyntaxKind.Tick or SyntaxKind.Begin } played && block is { } body) {
+                Sentences(s, played.Kind == SyntaxKind.Tick ? "tick" : "begin", every, number, body);
                 continue;
             }
-            if (of < 0 || items[of].Kind != SyntaxKind.Function || items[of].Declared is not { } n || block is null) {
-                if (of >= 0 && Lost(new Span(items[of].Span.Start, s.Span.Start))) {
-                    continue;  // Preceding item failed to parse.
-                }
-                Error("X001", s.Operator!.Value.Span, every ? new("`every` block must directly follow its function, `tick`, or `begin` (before `example`)") {
-                        Help = "Move the `every` block immediately after the declaration, before any `example` block.",
-                    }
-                    : new("`example` block must follow its function, `tick`, `begin` or their `every` block") {
-                        Help = "Move the `example` block after the declaration or its `every` block.",
-                    }, Stand(s.Span, ""));
+            if (owner is not { Kind: SyntaxKind.Function, Declared: { } n } fn || block is null) {
+                if (owner is { } before && Lost(new Span(before.Span.Start, s.Span.Start))) continue;
+                Error("X001", s.Operator!.Value.Span, new($"`{kind}` needs a preceding function, `tick` or `begin`") {
+                    Help = $"Move this `{kind}` block after the declaration or its other tests.",
+                }, Stand(s.Span, ""));
                 continue;
             }
-            if (every && generics.TryGetValue(s.TextOf(n), out var several)) {
-                Everies(s, several, block.Value);
-            } else if (!every || items[of].Child(SyntaxKind.Where) is null) {
+            if (every && generics.TryGetValue(fn.TextOf(n), out var several)) {
+                Everies(s, several, number, block.Value);
+            } else if (!every || fn.Child(SyntaxKind.Where) is null) {
                 // Match overloaded declarations by syntax node rather than by name alone.
-                Sentences(s, module.Functions.FirstOrDefault(x => x.Syntax == items[of])?.Name ?? s.TextOf(n), every, block.Value);
+                Sentences(s, module.Functions.FirstOrDefault(x => x.Syntax == fn && x.Of is null)?.Name ?? fn.TextOf(n), every, number, block.Value);
             }
         }
     }
 
+    // An `every(...)` call in an example selects the nearest preceding property of this declaration.
+    FunctionSymbol? preceding;
+    Dictionary<Choice, FunctionSymbol>? versions;
+
     /// <summary>Checks an <c>every</c> block for each valid non-<c>float32</c> version of a generic function (floats differ across drivers).</summary>
-    void Everies(Syntax s, GenericSymbol g, Syntax block) {
+    void Everies(Syntax s, GenericSymbol g, int number, Syntax block) {
         var form = g.Forms[0];
         var choices = form.Choices.Where(k => g.Fit.Contains(k) && k.Kind != Kind.Float32).ToList();
         var fit = Fitting(s, g, choices, () => {
             var all = choices.Select(k => (Choice: k, By: Apart(new Diagnostics()), Version: (FunctionSymbol)null!)).ToList();
-            diagnostics.AddRange(Together(s, form, all, f => f.By.Sentences(s, g.NameOf(f.Choice), true, block, form.Of(f.Choice)), out var held));
+            diagnostics.AddRange(Together(s, form, all, f => f.By.Sentences(s, g.NameOf(f.Choice), true, number, block, form.Of(f.Choice)), out var held));
             return held;
         });
-        everies[g.Name] = fit.ToDictionary(k => k, k => Sentences(s, g.NameOf(k), true, block, form.Of(k)));
+        versions = fit.ToDictionary(k => k, k => Sentences(s, g.NameOf(k), true, number, block, form.Of(k)));
     }
 
-    /// <summary>Maps each generic function name to its checked <c>every</c> blocks by choice.</summary>
-    readonly Dictionary<string, Dictionary<Choice, FunctionSymbol>> everies = new(StringComparer.Ordinal);
-
-    FunctionSymbol Sentences(Syntax s, string name, bool every, Syntax block, Chosen? type = null) {
+    FunctionSymbol Sentences(Syntax s, string name, bool every, int number, Syntax block, Chosen? type = null) {
         var saved = chosen;
         chosen = type;
-        var f = new FunctionSymbol(name + (every ? FunctionSymbol.Every : FunctionSymbol.Example), s) { Node = "it writes an example report", Chosen = type };
+        var suffix = (number == 1 ? "" : FunctionSymbol.Made + number) + (every ? FunctionSymbol.Every : FunctionSymbol.Example);
+        var f = new FunctionSymbol(name + suffix, s) { Node = "it writes an example report", Chosen = type, Test = (name, number) };
         if (every) {
             Header(f);
             foreach (var (p, at) in f.Parameters.Select((p, at) => (p, at)).Where(x => !x.p.Type.IsUnknown && !Edges.Makes(x.p.Type)).ToList()) {
@@ -498,7 +509,7 @@ public sealed partial class Checker {
                 }, Stand(s.Span, ""));
                 f.Parameters[at] = new Variable(p.Name, Ty.Unknown, VariableKind.Parameter, p.Span, at);
             }
-            functions[f.Name] = f;
+            if (type is null) preceding = f;
         } else {
             module.Functions.Add(f);
         }
@@ -556,16 +567,16 @@ public sealed partial class Checker {
 
     /// <summary>Checks an <c>every(...)</c> call inside an <c>example</c> block against the preceding <c>every</c> declaration.</summary>
     Statement? Asked(Syntax s, Syntax call) {
-        var name = current.Name[..^FunctionSymbol.Example.Length];
+        var name = current.Test!.Value.Function;
         FunctionSymbol? f;
-        if (everies.TryGetValue(name, out var several)) {
+        if (versions is { } several) {
             static (Ty[], Ty) Head(FunctionSymbol f) => ([.. f.Parameters.SkipLast(1).Select(p => p.Type)], f.Result);
             if (several.Count == 0 || !Counted(call, "every", several.First().Value.Parameters.Count - 1)
                 || Found(call, "every", (generics[name].Type, generics[name].Span), several.ToDictionary(e => e.Key, e => Head(e.Value)), null) is not { } kind) {
                 return null;
             }
             f = several[kind];
-        } else if (!functions.TryGetValue(name + FunctionSymbol.Every, out f)) {
+        } else if ((f = preceding) is null) {
             Error("X001", call.Span, new("No `every` block precedes this `example`") {
                 Help = "Add an `every` block before this `example`, or remove the `every(...)` call.",
             }, Stand(s.Span, ""));
@@ -690,10 +701,23 @@ public sealed partial class Checker {
     Statement? Local(Syntax s, List<Variable> mine) {
         var typed = ResultNode(s);
         var type = typed is { } t ? Type(t) : null;
+        Syntax? valueNode = s.Nodes.Where(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block).Select(x => (Syntax?)x).LastOrDefault();
         if (type is Ty.Table) {
-            Error("T011", typed!.Value.Span, new("Cannot bind a table as a local variable") {
-                Help = "For a constant table use module-level `const`. For a view use `[T]`.",
-            }, Stand(typed!.Value.Span, "u32"));
+            var table = typed!.Value;
+            var message = new Message("Cannot bind a table as a local variable") {
+                Note = "A table is a module constant.",
+                Help = "Use `const` at module level for a table or `let` with `stack` for a local buffer.",
+            };
+            if (valueNode is { Kind: SyntaxKind.Invoke } call && call.Nodes[0].Text == "stack" && ArgumentsOf(call) is [{ Value.Kind: SyntaxKind.ArrayType } arg]
+                && s.Token(TokenKind.Name, 1) is { } local && s.Child(SyntaxKind.Bindings) is null) {
+                var head = new Span(s.Span.Start, table.Span.End);
+                var trust = table.Text == arg.Value.Text && !source.Slice(head).Contains("//") ? Trust.Fix : Trust.Suggestion;
+                message = message with {
+                    Untried = ("`stack` returns a writable view.", "Use `let` and omit the type before `=`. See `puckc explain T011.stack`.",
+                        [new Edit(head, $"let {s.TextOf(local)}", trust)]),
+                };
+            }
+            Error("T011", table.Span, message, Stand(table.Span, "u32"));
             type = Ty.Unknown;
         } else if (type is { InPlace: true }) {
             Error("T011", typed!.Value.Span, new($"`{type}` cannot be bound by value") {
@@ -702,7 +726,6 @@ public sealed partial class Checker {
             }, Stand(typed!.Value.Span, "u32"));
             type = Ty.Unknown;
         }
-        Syntax? valueNode = s.Nodes.Where(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block).Select(x => (Syntax?)x).LastOrDefault();
         Expr? value = null;
         // An untyped `let` with `else` whose arithmetic expression may overflow its type must declare the guarded type;
         // without `else` it would become a deferred binding, so adding `else` must not silently change its semantics.

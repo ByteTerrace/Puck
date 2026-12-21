@@ -22,12 +22,13 @@ public static class Program {
                                                   Plant simple mistakes in the functions that `every` and `example` reach, one at a time, and tell
                                                   which ones no block notices, each with an input that shows it. Exits with 1 if there are any.
                                                   --all adds those for which no input that shows a difference was found.
-        puckc explain [<code>]                    Explain a diagnostic such as R001: a rejected program, its diagnostic output,
-                                                  and a fixed example. Without a code, list every code.
+        puckc explain [<code>[.<case>]]           Show a rejected program and its correction. For a code with several cases,
+                                                  choose one for details, as in puckc explain T011.stack. Omit the code to list all.
         puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting
                                                   and exits with 1 if any need changes. It writes nothing.
         puckc ask <name> [<path>... [--and <path>...]...]
                                                   Look up a name such as Bytes.copy or copy, its docs, calls and uses.
+                                                  Use a module name such as Chance to list its exports in source order.
         puckc ask <Module.function> --code [--upper]
                                                   Print a standard function's machine code as compiled for the baseline target
                                                   (Zen 2), each instruction with its Steam Deck latency and uops under its source
@@ -293,6 +294,7 @@ public static class Program {
     static int Check(List<Source> sources, string root, bool fix, bool json, Shelf shelf) {
         var all = Shelf.Of(sources);
         if (shelf.Take("clean", all) is not null) {
+            if (!json) Console.WriteLine("All checks passed. Reused cached results.");
             return 0;
         }
         // What trials need once is made while the sources are checked.
@@ -304,7 +306,8 @@ public static class Program {
         Diagnostic[] Wrong() => [.. result.All.Count > 0 ? result.All : trials.Try(result), .. result.Remarks];
         int Told(Diagnostic[] wrong) {
             var exit = Report(wrong, json);
-            if (!json && trials.Said() is { } said) Console.WriteLine(said);
+            if (!json && exit == 0) Console.WriteLine(trials.Passed(result));
+            else if (!json && trials.Said() is { } said) Console.WriteLine(said);
             return exit;
         }
         if (!fix) {
@@ -316,7 +319,7 @@ public static class Program {
         }
         // Re-check until fixed point or round limit because one fix can expose another.
         for (var round = 0; round < 20 && result.Said.Count > 0; round++) {
-            var next = sources.Select(s => new Source(s.Path, Diagnostics.Apply(s, result.Said, false))).ToList();
+            var next = sources.Select(s => s.WithText(Diagnostics.Apply(s, result.Said, false))).ToList();
             if (next.Zip(sources).All(p => p.First.Text == p.Second.Text)) {
                 break;
             }
