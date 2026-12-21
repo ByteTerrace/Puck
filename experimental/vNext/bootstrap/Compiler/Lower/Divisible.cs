@@ -5,8 +5,7 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Tests <c>x % c == 0</c> and <c>x % c != 0</c> for a constant <c>c</c> without the remainder, where the remainder is used by that
-/// comparison alone (design/divisors.md, proposal 1).
+/// Rewrites <c>x % c == 0</c> and <c>x % c != 0</c> for constant <c>c</c> without division when the remainder has no other use.
 /// </summary>
 /// <remarks>
 /// <list type="bullet">
@@ -18,7 +17,7 @@ namespace Puck.Compiler;
 /// <item><description>An even |c| = 2^k o needs the low k bits zero and <c>x &gt;&gt; k</c> divisible by o: a rotate is not enough for a
 /// negative x.</description></item>
 /// </list>
-/// 128-bit remainders keep their path until the test is measured there.
+/// 128-bit remainders are left unchanged until measured.
 /// </remarks>
 public static class Divisible {
     public static Function Run(Function f) {

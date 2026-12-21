@@ -9,10 +9,10 @@ namespace Puck.Compiler;
 /// </summary>
 /// <remarks>
 /// <c>(p ^ a) ^ b</c> with <c>p</c> a product waits on two operations after the product; <c>p ^ (a ^ b)</c> waits on one, since
-/// <c>a ^ b</c> is ready before it. Only bitwise <c>and</c>, <c>or</c> and <c>xor</c> on whole numbers regroup, so every value
-/// is the same. Booleans are left to the selector, which combines their tests in flags; wrapping sums are left alone, since
-/// regrouping SHA-256's raised its estimated time on short messages. The inner link must have this one use, so nothing is
-/// computed twice. Depths are estimated in cycles from the start of each region; a value from outside the region counts as ready.
+/// <c>a ^ b</c> is ready before it. Only bitwise <c>and</c>, <c>or</c>, and <c>xor</c> on integers regroup, preserving every value.
+/// Booleans are left to the selector, which combines their tests in flags; wrapping sums are left alone because
+/// regrouping SHA-256's raised its estimated time on short messages. The inner link must have this single use so nothing is
+/// computed twice. Depths are estimated in cycles from the start of each region; values from outside the region count as ready.
 /// </remarks>
 public sealed class Height {
     int copies;
@@ -29,8 +29,7 @@ public sealed class Height {
         return uses;
     }
 
-    // Booleans keep their shape: the selector combines their tests in flags.
-    /// <summary>The cycles by which the deepest operand must trail the others, as after a product or a load. A nearer one gains a cycle at most and costs moves.</summary>
+    /// <summary>Minimum cycle lead for the deepest operand (for example after a product or load); a smaller lead gains at most one cycle and adds moves.</summary>
     const int Gap = 2;
 
     static bool Regroups(Binary b) => b.Result.Type is { IsInt: true, Kind: not Kind.Bool } && b.Op is Arith.Xor or Arith.Or or Arith.And;
@@ -40,7 +39,7 @@ public sealed class Height {
         Binary { Op: Arith.Mul } => 3,
         Binary { Op: Arith.Div or Arith.Rem } => 20,
         MultiplyWide => 4,
-        // A load counts as ready: the selector folds it into the operation that takes it, which a regrouping would undo.
+        // A load counts as ready so the selector can fold it into its consumer without regrouping undoing the fold.
         Conversion or Construct or Extract or Const or Load => 0,
         _ => 1,
     };
