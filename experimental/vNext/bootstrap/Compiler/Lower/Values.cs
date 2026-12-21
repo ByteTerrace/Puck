@@ -821,6 +821,10 @@ public static class Optimizer {
         Body = new Seq<Instr>([.. r.Body.Take(r.Body.Count - 1), r.Body[^1] switch { Yield y => new Yield(Pick(y.Values, which)), Next n => n with { Values = Pick(n.Values, which) }, var other => other }]),
     };
 
-    /// <summary>Returns whether <paramref name="i"/> has no observable side effects (atomics order memory, and proved divisions cannot trap).</summary>
-    static bool Pure(Instr i) => !i.IsTerminator && i is not (Pir.Store or Atomic or Pir.Call or CallPointer or Pir.Split or Discard or Pir.Fault) && i.Regions.All(r => r.Body.All(x => x.IsTerminator || Pure(x)));
+    /// <summary>
+    /// Returns whether <paramref name="i"/> can be removed when nothing reads its results: it writes nothing, cannot fault, and is sure to end.
+    /// Atomics order memory, and proved divisions cannot trap. A loop without a bound may run for ever, which its caller can observe
+    /// by never getting its turn, so it stays even when its results are unused.
+    /// </summary>
+    static bool Pure(Instr i) => !i.IsTerminator && i is not (Pir.Store or Atomic or Pir.Call or CallPointer or Pir.Split or Discard or Pir.Fault or Loop { Bound: 0 }) && i.Regions.All(r => r.Body.All(x => x.IsTerminator || Pure(x)));
 }
