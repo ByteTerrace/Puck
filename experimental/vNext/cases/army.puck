@@ -1,0 +1,76 @@
+/// An army whose units each carry a queue of orders and the way they have come. A unit is made in its place, and read
+/// and written there, so nothing of that size is ever copied.
+module Army
+import Queues
+
+/// Go to a place, or wait there.
+export struct Order {
+  at: fixed64x2 in -64..=64 = (0, 0)      /// where
+  wait: u32 in 0..=600 = 0                /// ticks to stay there
+}
+
+/// One unit.
+export struct Unit {
+  side: u8 = 0                            /// whose
+  at: fixed64x2 in -64..=64 = (0, 0)      /// where
+  orders: Queues.Queue(Order)             /// what it is to do, in turn
+  stays: u32 in 0..=600 = 0               /// ticks until its next order
+  trail: [fixed64x2 in -64..=64; 8]       /// where it was, the last first
+}
+
+state {
+  units: [Unit; ..=200]
+  told: u32 = 0                           // orders that found no room
+}
+
+/// Gives each unit of a side one more order.
+export fn tell(own: &State, side: u8, order: Order) {
+  for u in &own.units {
+    if u.side == side and not Queues.push(to = &u.orders, it = order) { own.told = wrap(own.told + 1) }
+  }
+}
+
+fn idle(u: Unit) -> bool { return u.orders.count == 0 and u.stays == 0 }
+
+fn count(of: units, which: fn(u: Unit) -> bool) -> u32 {
+  var n: u32 = 0
+  for u in of { if which(u = u) { n = wrap(n + 1) } }
+  return n
+}
+
+fn step(u: &Unit) {
+  if u.stays > 0 {
+    u.stays = u.stays - 1
+    return
+  }
+  let next = Queues.peek(of = &u.orders, nth = 0) else { return }
+  for i in 0..7 { u.trail[7 - i] = u.trail[6 - i] }
+  u.trail[0] = u.at
+  u.at = clamp(u.at + clamp(next.at - u.at, (-0.5, -0.5), (0.5, 0.5)))
+  if u.at != next.at { return }
+  u.stays = next.wait
+  let done = Queues.pop(from = &u.orders) else { return }
+}
+
+tick { for u in &units { step(u = &u) } }
+
+example {
+  let own = stack(State)
+  for i in 0..6 { own.units.add(Unit(side = i % 2, at = (i, 0))) }
+  tell(own = &own, side = 1, order = Order(at = (3, 4)))
+  tell(own = &own, side = 1, order = Order(at = (0, 0), wait = 5))
+  count(of = own.units, which = (u) { idle(u = u) }) == 3
+  for i in 0..60 { tick(own = &own) }
+  count(of = own.units, which = (u) { idle(u = u) }) == 6
+  count(of = own.units, which = (u) { u.side == 1 and u.at == (0, 0) and u.trail[0] == (0, 0.5) }) == 3
+}
+
+// Who comes in the place of one that fell has none of its orders.
+example {
+  let own = stack(State)
+  let first = own.units.add(Unit()) else { return false }
+  tell(own = &own, side = 0, order = Order(at = (9, 9)))
+  own.units.remove(first)
+  own.units.add(Unit(side = 0))
+  for u in own.units { idle(u = u) and u.trail[7] == (0, 0) }
+}

@@ -152,18 +152,6 @@ public sealed partial class Checker {
         _ => null,
     };
 
-    static bool HoldsFacts(Ty t) => t switch {
-        Ty.Record r => r.Facts.Count > 0 || r.Members.Any(m => HoldsFacts(m.Type)), Ty.Array a => HoldsFacts(a.Element), Ty.Population p => HoldsFacts(p.Element), Ty.Maybe m => HoldsFacts(m.Of),
-        Ty.Enum e => e.Values.Any(v => v.Of is { } of && HoldsFacts(of)),
-        Ty.Plain or Ty.Special or Ty.Exact or Ty.Table or Ty.Ref or Ty.Owner or Ty.View or Ty.Behaviour or Ty.Open => false, _ => throw new UnreachableException($"nothing says whether `{t}` holds facts"),
-    };
-
-    /// <summary>Refuses to keep a struct that says facts where a save, a migration or another world could bring a value that nothing has proved.</summary>
-    Ty NotKept(Ty type, Span at, Edit? fix = null) {
-        Error("T047", at, new($"`{type}` says facts of its members, and cannot stand in `state`, an `input` or a script's parameter yet") { Help = "Keep the members apart there, and make the struct where it is used." }, fix ?? Stand(at, "u32"));
-        return Ty.Unknown;
-    }
-
     Expr Broken(Span at, Ty.Record r, Fact fact, string? member, Edit fix) => Bad("R021", at, new($"Cannot prove `{fact.Said}` of `{r.Name}`{(member is null ? "" : $" after `{member}` is written")}") {
         Note = member is null ? null : $"It has to hold after each write. To change more than one member, write them together.",
         Help = member is null ? "Ask for it first with an `if`, or give the value an `else`." : $"Assign the whole struct, as `{r.Name}({string.Join(", ", r.Members.Select(m => $"{m.Name} = ..."))})`, or ask for it first with an `if`.",

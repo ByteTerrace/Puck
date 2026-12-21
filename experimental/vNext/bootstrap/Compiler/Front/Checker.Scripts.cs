@@ -79,14 +79,16 @@ public sealed partial class Checker {
     /// <summary>Writes where the running script stands.</summary>
     /// <remarks>
     /// A struct that was given a new value meanwhile, as in <c>cars[i] = Car()</c>, has another script or none, and this run writes over neither. It is known by
-    /// what <see cref="Marks"/> wrote, which no other value holds.
+    /// what <see cref="Marks"/> wrote, which no other value holds. So does a script of the module where some code starts the whole state over.
     /// </remarks>
-    Statement Set(ScriptSymbol script, Expr value) => script.Of is null ? new Store(Field(script), value)
+    Statement Set(ScriptSymbol script, Expr value) => script.Of is null
+        ? Restarts ? new Branch(new Comparison(Cmp.Eq, new Read(Member(Field(script), script.Type!, 0)), Constant(Ty.U64, ScriptSymbol.Runs)), new Statement[] { new Store(Field(script), value) }, Seq<Statement>.Empty)
+            : new Store(Field(script), value)
         : new Branch(new Comparison(Cmp.Eq, new MemoryRead(Ty.U64, Itself(script, 0)) { Viewed = true }, Constant(Ty.U64, ScriptSymbol.Runs)), new Statement[] { new MemoryWrite(script.Type!, Itself(script, 0), value) }, Seq<Statement>.Empty);
 
     static Expr Rested(ScriptSymbol script) => new Build(script.Type!, new[] { Constant(Ty.U64, 0), Worded(script.Places, script.Places.Worded(script.Places.Values[0], [])) });
-    /// <summary>Marks the script of a struct as this run's own, once it goes on. A script that only waits, or asks in vain, writes nothing.</summary>
-    IEnumerable<Statement> Marks(ScriptSymbol script) => script.Of is null ? [] : [new MemoryWrite(Ty.U64, Itself(script, 0), Constant(Ty.U64, ScriptSymbol.Runs))];
+    /// <summary>Marks a script that can be started over while it runs as this run's own, once it goes on. A script that only waits, or asks in vain, writes nothing.</summary>
+    IEnumerable<Statement> Marks(ScriptSymbol script) => script.Of is null ? Restarts ? [new Store(Member(Field(script), script.Type!, 0), Constant(Ty.U64, ScriptSymbol.Runs))] : [] : [new MemoryWrite(Ty.U64, Itself(script, 0), Constant(Ty.U64, ScriptSymbol.Runs))];
 
     /// <summary>Writes that a script no longer runs.</summary>
     Statement Rests(ScriptSymbol script) => Set(script, Rested(script));
@@ -329,8 +331,8 @@ public sealed partial class Checker {
         var line = source.Position(wait.Span.Start).Line;
         if (local.Type.IsKept && !Keeps(local.Type)) {
             Error("A013", l.Declared, new($"`{l.Name}` cannot be kept over the `wait` on line {line}") {
-                Note = $"While a script waits, its locals are part of the saved state, and nothing would prove there what `{local.Type}` says of its members.",
-                Help = "Keep the members in locals of their own, and make the struct again after the `wait`.",
+                Note = $"Until it has a value, it is kept as `{local.Type}` begins, and that breaks what the struct says of its members.",
+                Help = "Give the members of the struct start values that satisfy it.",
             }, Stand(wait.Span, ""));
             return;
         }
@@ -592,9 +594,9 @@ public sealed partial class Checker {
         return Quiet().Lying(at).Type is Ty.Record r && ScriptSymbol.Is(r) && scripts.TryGetValue(ScriptSymbol.NameOf(r), out var script) ? (script, at, stops) : null;
     }
 
-    void NotWritten(string name, Syntax at) => Error("N011", at.Span, new($"Cannot assign to script `{name}`") {
+    void NotWritten(string name, Syntax at, Edit? instead = null) => Error("N011", at.Span, new($"Cannot assign to script `{name}`") {
         Help = $"Start it with `{name}(...)`, or stop it with `{name}.stop()`.",
-    }, Stand(at.Span, ""));
+    }, instead ?? Stand(at.Span, ""));
 
     Expr NoValue(Syntax call, Syntax callee) => Bad("T022", call.Span, new($"`{callee.Text}(...)` starts or stops a script and gives no value") {
         Help = "Write it as a statement of its own, and ask `running` for the state of the script.",

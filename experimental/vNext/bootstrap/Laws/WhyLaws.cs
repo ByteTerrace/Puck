@@ -122,9 +122,23 @@ public static class WhyLaws {
               budget { cpu 64 KiB, gpu 1 MiB }
             }
             """);
-        File.Copy(Path.Combine(Paths.Root, "worlds", "pinball", "cushions.puck"), Path.Combine(game, "cushions.puck"));
-        Includes(Ask(game, "Ball.v", 1, "--dice", "1", "--deeper"), "case.puck:5", "raw (0, -1)", "cushions.puck:131",
-            "cushions.puck:127", "5 <= 4 was false", "cushions.puck:126", "raw (1, -2)");
+        File.WriteAllText(Path.Combine(game, "cushions.puck"), """
+            /// Rebounds.
+            module Cushions
+            import Vectors
+            /// Turns `v` back at a surface with this normal, and never adds speed by rounding.
+            export fn bounce(v: fixed64x2 in -64..=64, normal: fixed64x2, restitution: fixed64 in 0..=1) -> fixed64x2 {
+              let n = Vectors.unit(v = normal) else { return v }
+              if sum(n * v) >= 0 { return v }
+              let w = v - n * ((1 + restitution) * sum(n * v))
+              if sum(w * w) <= sum(v * v) { return w }
+              let step = fixed64x2(from_raw(1))
+              return w - clamp(w, -step, step)
+            }
+
+            """);
+        Includes(Ask(game, "Ball.v", 1, "--dice", "1", "--deeper"), "case.puck:5", "raw (0, -1)", "cushions.puck:11",
+            "cushions.puck:9", "5 <= 4 was false", "cushions.puck:8", "raw (1, -2)");
     }
 
     public static void Against() {

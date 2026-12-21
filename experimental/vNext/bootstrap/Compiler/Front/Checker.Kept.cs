@@ -57,6 +57,8 @@ internal sealed class KeptBody {
         public sealed record Questioned(string Home, string Function) : Deed;
         /// <summary>Asked for the function that fills a buffer with a module's first state.</summary>
         public sealed record Begun(string Of, bool Begins) : Deed;
+        /// <summary>Asked for the function that starts this module's state over.</summary>
+        public sealed record Restarted : Deed;
         /// <summary>Made the copy of a call that a <c>usual</c> block prices.</summary>
         public sealed record Copied(KeptBody Copy) : Deed;
         /// <summary>Drew from a random source for the first time in the module.</summary>
@@ -143,6 +145,7 @@ public sealed partial class Checker {
                 case KeptBody.Deed.Versioned x: Checked(generics[x.Generic]); Version(generics[x.Generic], x.Choice); break;
                 case KeptBody.Deed.Questioned x: Asking(x.Home.Length == 0 ? Line(functions[x.Function]) : doors.To(x.Home)!.Asks(x.Function)!); break;
                 case KeptBody.Deed.Begun x: Begun(x.Of, StartOf(x.Of)!.Value, x.Begins); break;
+                case KeptBody.Deed.Restarted: Again(module.State!, OwnState()!); break;
                 case KeptBody.Deed.Drew x: drawnBy.TryAdd(module.Sources.First(s => s.Name == x.Source), (x.Counted, Moved(x.At))); break;
                 case KeptBody.Deed.Copied { Copy: var c }: {
                     var copy = new FunctionSymbol(c.Symbol.Name, f.Syntax) { Node = c.Node, Result = c.Symbol.Result, Body = c.Symbol.Body, Kept = c };
@@ -248,7 +251,7 @@ public sealed partial class Checker {
             foreach (var s in module.Syntax.Nodes.Where(n => n.Kind is SyntaxKind.State or SyntaxKind.Input or SyntaxKind.Random || kind == "tick" && n.Kind == SyntaxKind.Begin && module.Sources.Count > 0)) {
                 Read(s);
             }
-            key.Append(module.State?.Hash).Append(' ').Append(module.Previous?.Hash).Append(' ').AppendJoin(' ', scripts.Keys).Append(ShowsLeft).Append('\n');
+            key.Append(module.State?.Hash).Append(' ').Append(module.Previous?.Hash).Append(' ').AppendJoin(' ', scripts.Keys).Append(ShowsLeft).Append(scripts.Count > 0 && Restarts).Append('\n');
         }
         if (kind == "script" && text.Any(Seconds) && !Means(key, ScriptSymbol.Rate)) {
             return null;
@@ -418,7 +421,7 @@ public sealed partial class Checker {
             case Ty.Owner o:
                 to.Append("owner ").Append(o.Module);
                 return true;
-            case Ty.View v: return Spell(to.Append(v.Writes ? "&[" : "[").Append(v.Count).Append(']'), v.Element);
+            case Ty.View v: return Spell(to.Append(v.Writes ? "&[" : "[").Append(v.One ? "one " : "").Append(v.Count).Append(']'), v.Element);
             case Ty.Maybe m: return Spell(to.Append('?'), m.Of);
             case Ty.Behaviour h:
                 to.Append("fn ");

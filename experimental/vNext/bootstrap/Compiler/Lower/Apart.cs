@@ -14,7 +14,10 @@ namespace Puck.Compiler;
 /// </remarks>
 public abstract record Apart {
     /// <summary>The steps are free of each other, once the pairs in <paramref name="Unless"/> are found not to overlap.</summary>
-    /// <param name="Counts">The carried values that each step finds without the steps before it.</param>
+    /// <param name="Counts">
+    /// The carried values that each step finds without the steps before it. Where a step can leave, what is proved of them holds only for the steps that are reached: one that is run
+    /// ahead would count on past the end.
+    /// </param>
     /// <param name="Sums">The carried values that gather over the steps. One that is in neither list is read by no step after: it is what the last step says.</param>
     /// <param name="Unless">Bytes of two buffers of which it is only known when the loop runs whether they overlap.</param>
     /// <param name="Writes">The buffers that the steps write and that outlive a step: a parameter, a <c>stack</c>, a loaded pointer.</param>

@@ -171,6 +171,8 @@ public sealed class Split {
             return null;
         }
         if (Counted(l) is not { } steps) return Not("it does not count its steps as `for` does");
+        // The loop's own number stays below its limit in every step. A count beside it may be proved to stay in its range only because an earlier step would have left.
+        if (free.Leaves && free.Counts.Any(c => c.Step != 0 && c.Carry != steps.Counter)) return Not("a step can leave it, and a value counts on beside the number of the step");
         // A loop with an index can end by a second condition on it, which is no step's leaving: then its limit is not the number of its steps.
         if (steps.Counter < 0 && next.While is not null && !free.Leaves) return Not("it ends by another condition on its count than its limit");
         // The ranges after the step that left have added to the sums, and may have written.
@@ -211,6 +213,12 @@ public sealed class Split {
         var many = Count(code);
         // A loop that turns out to have few steps runs as written. If the number is known, whoever splits it has seen that they are enough.
         var apart = steps.Start is null ? code.Number(PType.Bool, 1) : code.New("enough", PType.Bool, v => new Compare(v, Cmp.Gt, many, code.Number(PType.U32, 2L * grain)));
+        if (steps.Start is { } first) {
+            // A `while` may have asked another value than the one that counts. If that one starts past its limit, there is one step and no number of them to work out.
+            var below = code.New("below", PType.Bool, v => new Compare(v, steps.Inclusive ? Cmp.Le : Cmp.Lt, first, steps.End!));
+            var enough = apart;
+            apart = code.New("apart", PType.Bool, v => new Binary(v, Arith.And, Mode.Proved, below, enough));
+        }
         foreach (var meeting in free.Unless) {
             var (a, b) = (All(code, meeting.A), All(code, meeting.B));
             var before = code.New("before", PType.Bool, v => new Compare(v, Cmp.Le, a.End, b.Start));
@@ -232,12 +240,15 @@ public sealed class Split {
             c.Add(new If(l.Results, goes, then, new(Seq<Value>.Empty, new Instr[] { before, new Yield(before.Results) })) { Answers = Answers.Mostly });
         }
 
-        // The number of steps, which is at least one.
+        // The number of steps, which is at least one. A `while` that has more to do than its bound allows says so in the step at the bound, and nothing is proved of those after it.
         Value Count(Code c) {
             if (steps.Start is not { } start) return c.Number(PType.U32, l.Bound);
             var many = c.New("many", start.Type, v => new Binary(v, Arith.Sub, Mode.Wrap, steps.End!, start));
             if (steps.Inclusive) many = c.New("many", start.Type, v => new Binary(v, Arith.Add, Mode.Wrap, many, c.Number(start.Type, 1)));
-            return start.Type == PType.U32 ? many : c.New("many", PType.U32, v => new Conversion(v, ConvertOp.Wrap, many));
+            var plain = PType.Of(start.Type.Width > 32 ? Kind.U64 : Kind.U32);
+            if (start.Type != plain) many = c.New("many", plain, v => new Conversion(v, ConvertOp.Wrap, many));
+            many = c.New("many", plain, v => new Binary(v, Arith.Min, Mode.Proved, many, c.Number(plain, l.Bound)));
+            return plain == PType.U32 ? many : c.New("many", PType.U32, v => new Conversion(v, ConvertOp.Wrap, many));
         }
 
         // The addresses that all steps touch, for steps up or down.

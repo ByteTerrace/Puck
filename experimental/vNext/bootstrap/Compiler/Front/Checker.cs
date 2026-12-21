@@ -585,7 +585,6 @@ public sealed partial class Checker {
                         Help = "Remove the default value.",
                     }, Stand(new Span(s.Nodes[0].Span.End, s.Span.End), ""));
                 }
-                if (HoldsFacts(type)) type = NotKept(type, s.Nodes[0].Span);
                 if (type is Ty.Owner) {
                 } else if (!type.IsUnknown && !type.IsSeat && !type.IsPort && type.Asking is null) {
                     Error("T009", s.Nodes[0].Span, type is Ty.Array ? new($"Invalid input type `{type}`") {
@@ -1131,6 +1130,8 @@ public sealed partial class Checker {
                         Help = "Pass a single element, or read the table directly inside the function.",
                     }, Stand(p.Nodes[^1].Span, "u32"));
                     type = Ty.Unknown;
+                } else if (type is Ty.Record { InPlace: true, HoldsView: false, Asks: false } placed) {
+                    type = Ty.View.Of(placed);  // Read where it lies.
                 } else if (type.InPlace) {
                     Error("T011", p.Nodes[^1].Span, new($"Parameter cannot take `{type}` by value because it contains an array") {
                         Help = "Pass the struct by reference or pass a view of its array elements. See `puckc explain T011.struct`.",
@@ -2063,6 +2064,10 @@ public sealed partial class Checker {
         } else if (type is Ty.Array outside && !filled && !type.CanStart && value is null or { Text: "0" }) {
             if (Begins(outside) is null) {
                 Error("A003", typeNode.Span, AsElements(outside), Stand(typeNode.Span, "u32"));
+            } else if (Unmet(outside) is var (says, unmet, _)) {
+                Error("A003", typeNode.Span, new($"Array `{type}` would start with values that break `{unmet.Said}` of `{says.Name}`") {
+                    Help = $"Give the members of `{says.Name}` defaults that satisfy it, or list the elements.",
+                }, Stand(typeNode.Span, "u32"));
             } else Error("A003", typeNode.Span, new($"Array `{type}` would start outside its declared range") {
                 Help = "Include zero in the range or specify element defaults.",
             }, value is { } wrong ? Stand(wrong.Span, Listing(outside)) : StandAt(typeNode.Span.End, $" = {Listing(outside)}"));
@@ -2071,8 +2076,8 @@ public sealed partial class Checker {
             if (!type.IsBroken && !type.InPlace && !type.Begins) {
                 Error("A003", n.Span, new($"State field `{name}` requires a default value") {
                     Note = "New worlds and newly added fields start from this value.",
-                    Help = $"Add a default value after the type, such as `= {Zero(type)}`.",
-                }, StandAt(typeNode.Span.End, $" = {Zero(type)}"));
+                    Help = Unmet(type) is var (says, unmet, _) ? $"Add a default value after the type, one with `{unmet.Said}` in its `{says.Name}`." : $"Add a default value after the type, such as `= {Zero(type)}`.",
+                }, Unmet(type) is null ? StandAt(typeNode.Span.End, $" = {Zero(type)}") : Stand(typeNode.Span, "u32"));
             }
             defaults = [.. type.Starts];
         } else if (type.InPlace) {
@@ -2094,7 +2099,6 @@ public sealed partial class Checker {
         } else {
             defaults = Constants(ConstantExpression(v, type, $"the default of `{name}`"), type);
         }
-        if (HoldsFacts(type)) NotKept(type, typeNode.Span);
         if (Foreign(type) is { } elsewhere) {
             Error("T026", typeNode.Span, new($"`{elsewhere}` is a script of another module, which this state cannot run") {
                 Note = "The scripts of a struct go on in the state of the module that declares it.",
@@ -2129,46 +2133,13 @@ public sealed partial class Checker {
         var root = new StructType(module.Fields.Select(f => new Field(f.Variable.Name, f.Variable.Name, f.Variable.Type.ToLayout(), f.Was)).ToArray(), module.Retired.Select(r => r.Name).ToArray());
         var bare = new LayoutDescriptor(LayoutRule.State, root);
         var image = new byte[bare.Size];
-        // Nested arrays lie flat in element order.
-        void Fill(Ty.Array array, Seq<Seq<UInt128>> begins, int at) {
-            var (element, count) = array.Flat;
-            var ((size, align), leaves, all) = (Measure.Of(element.ToLayout(), LayoutRule.State), element.Leaves.Count(), begins.ToArray());
-            for (var k = 0; k < count; k++) {
-                Ty.Image(element, all.AsSpan(all.Length == leaves ? 0 : k * leaves, leaves).ToArray()).CopyTo(image, at + (k * Measure.Round(size, align)));
-            }
-        }
-        // In-place arrays initialize each element from its struct defaults.
-        void Begin(Ty type, int at) {
-            if (type is Ty.Array a && a.BeginsApart) {
-                var (size, align) = Measure.Of(a.Element.ToLayout(), LayoutRule.State);
-                for (var i = 0; i < a.Count; i++) {
-                    Begin(a.Element, at + (i * Measure.Round(size, align)));
-                }
-            } else if (type is Ty.Record r && r.BeginsApart) {
-                var (_, _, offsets) = Measure.Struct((StructType)r.ToLayout(), LayoutRule.State);
-                for (var i = 0; i < r.Members.Count; i++) {
-                    var (member, from) = (r.Members[i], at + offsets[i]);
-                    if (member is { Start: { } each, Type: Ty.Array many }) {
-                        Fill(many, each, from);
-                    } else if (member.Start is { } start && member.Type is not Ty.Record) {
-                        Ty.Image(member.Type, start).CopyTo(image, from);
-                    } else {
-                        Begin(member.Start is { } given ? Said((Ty.Record)member.Type, new(given)) : member.Type, from);
-                    }
-                }
-            }
-        }
-        // Applies member-level overrides to a nested struct record.
-        static Ty.Record Said(Ty.Record r, Queue<Seq<UInt128>> given) => r with {
-            Members = r.Members.Select(m => m.Type is Ty.Record inner ? m with { Type = Said(inner, given), Start = null } : m with { Start = m.Type.Leaves.Select(_ => given.Dequeue()).ToArray() }).ToArray(),
-        };
         var starts = Measure.Struct(root, LayoutRule.State).Offsets;
         for (var i = 0; i < module.Fields.Count; i++) {
             if (module.Fields[i].Variable.Type is { InPlace: true, BeginsApart: true } placed) {
-                Begin(placed, starts[i]);
+                placed.Begun().CopyTo(image, starts[i]);
             }
             if (module.Fields[i] is { Elements: { } elements, Variable.Type: Ty.Array array }) {
-                Fill(array, elements, starts[i]);
+                Ty.Listed(array, elements).CopyTo(image, starts[i]);
             }
             if (module.Fields[i].Variable.Type is { InPlace: false } type) {
                 Ty.Image(type, module.Fields[i].Default).CopyTo(image, starts[i]);

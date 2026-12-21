@@ -140,3 +140,51 @@ example {
   let p = mix(a = (-2, 1), b = (2, 5), t = 0.25)
   p.x == -1 and p.y == 2
 }
+
+// The fastest move that `rebound` takes, in meters: with it the whole formula fits in 192 bits.
+const fastest = 1000000
+
+/// Returns the velocity `v` of a body once it has met a surface with the velocity `surface`. `normal` is the unit
+/// direction from the surface to the body, and `bounce` is how much of the speed into the surface comes back, 0 for
+/// none and 1 for all of it.
+///
+/// A body that does not move into the surface keeps its velocity. Rounding never adds energy: seen from the surface,
+/// the body is no faster than before.
+export fn rebound(
+  v: fixed64xN in -fastest..=fastest,
+  surface: fixed64xN in -fastest..=fastest,
+  normal: unit64xN,
+  bounce: fixed64 in 0..=1,
+) -> fixed64xN where N in 2..=3 {
+  let before = v - surface
+  if sum(normal * before) >= 0 { return v }
+  let after = before - normal * ((1 + bounce) * sum(normal * before))
+  if sum(after * after) <= sum(before * before) { return after + surface }
+  // Each lane is rounded to the nearest, so by at most half a raw step. A whole step toward zero makes up for that.
+  let step = fixed64xN(from_raw(1))
+  return after - clamp(after, -step, step) + surface
+}
+
+every(v: fixed64xN in -64..=64, surface: fixed64xN in -64..=64, toward: fixed64xN in -1..=1, bounce: fixed64 in 0..=1) {
+  let normal = unit(v = toward) else { return toward == 0 }
+  let out = rebound(v = v, surface = surface, normal = normal, bounce = bounce)
+  let before = v - surface
+  let after = out - surface
+  sum(after * after) <= sum(before * before)
+  sum(normal * before) < 0 or out == v
+  // The speed into the surface comes back by `bounce`, and the speed along it stays.
+  let push = after - before
+  abs(sum(normal * after) - max(sum(normal * before), -bounce * sum(normal * before))) < 0.0001
+  all(abs(push - normal * sum(normal * push)) < fixed64xN(0.0001))
+}
+
+example {
+  rebound(v = (2, 3), surface = (0, 0), normal = (0, -1), bounce = 0.5) == (2, -1.5)
+  // It falls onto a surface that comes up as fast. Seen from there it comes with 4 and leaves with 4.
+  rebound(v = (1, -2, 0), surface = (0, 2, 0), normal = (0, 1, 0), bounce = 1) == (1, 6, 0)
+  // It follows a surface that draws back faster.
+  rebound(v = (0, -1), surface = (0, -2), normal = (0, 1), bounce = 1) == (0, -1)
+  // To the nearest raw step each, the two lanes would be 1 and -2: faster than before.
+  let slope = unit(v = (2, 1)) else { return }
+  rebound(v = (0, from_raw(-2)), surface = (0, 0), normal = slope, bounce = 0) == (0, from_raw(-1))
+}

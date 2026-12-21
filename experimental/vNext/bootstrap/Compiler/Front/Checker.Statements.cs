@@ -327,13 +327,14 @@ public sealed partial class Checker {
         if (!Declare(v.Name, v.Kind == VariableKind.Parameter ? What.Parameter : What.Local, v.Span)) {
             misnamed.Add(v.Span);
         }
-        locals[v.Name] = v;  // Bind the shadowing variable even if N002 was reported once.
+        locals[v.Name] = filled.GetValueOrDefault(v) ?? v;  // Bind the shadowing variable even if N002 was reported once.
+        if (locals[v.Name] != v) flow.Assign(locals[v.Name]);
         Held(v.Type, v.Span, declaredTypes.TryGetValue(v, out var end) ? new Span(v.Span.End, end) : Span.At(v.Span.End),
             leaf => where != Where.Shader ? $": {FixedFor(v.Type)}" : leaf.IsVector ? $": float32x{leaf.Lanes}" : ": float32");
     }
 
     void Retire(Variable v) {
-        if (locals.GetValueOrDefault(v.Name) == v) {
+        if (locals.GetValueOrDefault(v.Name) is { } named && (named == v || named == filled.GetValueOrDefault(v))) {
             locals.Remove(v.Name);
         }
         if (declared.TryGetValue(v.Name, out var d) && d.Span == v.Span) {
@@ -563,6 +564,7 @@ public sealed partial class Checker {
         var f = new FunctionSymbol(name + suffix, s) { Node = "it writes an example report", Chosen = type, Test = (name, number) };
         if (every) {
             Header(f);
+            DrawnFor(f);
             foreach (var (p, at) in f.Parameters.Select((p, at) => (p, at)).Where(x => !x.p.Type.IsUnknown && !Edges.Makes(x.p.Type)).ToList()) {
                 Error("X003", p.Span, new($"`every` cannot generate `{p.Type}` values for parameter `{p.Name}`") {
                     Note = "It draws numbers, `bool`, enums, vectors, structs, optional values of these and read-only views of them.",
@@ -579,6 +581,7 @@ public sealed partial class Checker {
             showing = true;
             ticks = null;
             Code(f, block, Where.Function);
+            f.Body = FilledFrom(f).Concat(f.Body).ToArray();
             if (ticks is { } count) {
                 f.Body = f.Body.Prepend(new Store(Whole(count), Constant(Ty.U64, 1))).ToArray();
                 ticks = null;
@@ -828,10 +831,14 @@ public sealed partial class Checker {
         if (value is ShownStruct { Place: var struct_ }) {
             return NameShown(s, valueNode!.Value, null, struct_, mine);
         }
+        // As in a loop, a member with arrays is read where it lies, and one without is a value.
+        if (value is MemoryRead { Of: not null, Type: Ty.Record { InPlace: true } } member) {
+            value = OneOf(member, false, valueNode!.Value.Span);
+        }
         if (value is { Type: { InPlace: true } whole }) {
             Error("T011", valueNode!.Value.Span, new($"`{whole}` cannot be copied by value") {
                 Note = "An array must stay in place.",
-                Help = "Access the members or elements directly.",
+                Help = whole is Ty.Record && s.Kind == SyntaxKind.Let ? $"Write `&{valueNode!.Value.Text}` for a name to reach it by where it lies." : "Access the members or elements directly.",
             }, Stand(valueNode!.Value.Span, "0"));
             value = UnknownValue;
         } else if (value is { Type: { IsPlace: true } place } && s.Kind == SyntaxKind.Var && !(type is Ty.View { IsPlace: false })) {
@@ -1074,6 +1081,9 @@ public sealed partial class Checker {
         }
         var (left, right) = (s.Nodes[0], s.Nodes[1]);
         alone = right.Span;
+        if (StartsOver(s)) {
+            return Restarted(s);
+        }
         if (Follows(s)) {
             return null;
         }
@@ -1130,8 +1140,9 @@ public sealed partial class Checker {
     /// <summary>Checks an assignment to memory through a view, reference, or pointer-backed struct.</summary>
     Statement? Remember(MemoryRead place, Syntax left, Syntax right) {
         if (place.Only) {
-            Error("N011", left.Span, new($"Cannot assign to `{left.Text}` through a read-only view") {
-                Help = "Use a writable view (`&[T]`) if you intend to modify this value.",
+            var one = RootOf(left) is { Kind: SyntaxKind.Name } root && locals.TryGetValue(root.Text, out var v) && v.Type is Ty.View { One: true } o ? $"{Ty.View.Of(o.Element, true)}" : null;
+            Error("N011", left.Span, new(one is null ? $"Cannot assign to `{left.Text}` through a read-only view" : $"Cannot assign to `{left.Text}`, which is only read here") {
+                Help = one is null ? "Use a writable view (`&[T]`) if you intend to modify this value." : $"Give the parameter the type `{one}`, or go over the members with `&`.",
             }, Stand(new Span(left.Span.Start, right.Span.End), ""));
             return null;
         }
@@ -1141,7 +1152,14 @@ public sealed partial class Checker {
         }
         if (!place.Viewed) Node(left.Span, "it writes memory");
         if (Lies(place)) {
-            return Afresh(place, left, right) is (true, var made) ? made : Copied(place, left, right);
+            if (Afresh(place, left, right) is (true, var made)) return made;
+            var (within, moved) = (place.Of is null ? null : sought, Moves);
+            var copied = Copied(place, left, right);
+            if (within is not var (_, _, crowd, _) || copied is null || !Changed(crowd, moved)) return copied;
+            Error("E014", right.Span, new($"`{left.Text}` may be gone when this is copied into it: finding what to copy may remove members") {
+                Help = "Find it first, with a `let`, and copy it then.",
+            }, Stand(new Span(left.Span.Start, right.Span.End), ""));
+            return null;
         }
         var spot = SpotOf(place.At);  // Capture spot before RHS evaluation can invalidate it.
         var (member, since) = (place.Of is null ? null : sought, Moves);
@@ -1567,7 +1585,7 @@ public sealed partial class Checker {
             if (scripts.Count > 0 && n.Kind == SyntaxKind.Invoke && Started(n) is var (_, at, _) && Find(RootOf(at).Text) is { Kind: VariableKind.State } own) {
                 flow.Forget(own);
             }
-            if (IsOwnState(n)) {
+            if (IsOwnState(n) || StartsFields(n)) {
                 module.Fields.ForEach(f => flow.Forget(f.Variable));
             }
             Havoc(n);

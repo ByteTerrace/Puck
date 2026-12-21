@@ -347,8 +347,14 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
   that they name, or to one lane of it, known wherever such a member is read
   (`R021`). The start values have to satisfy them, also in `stack`, where a
   member without one begins with zero. To change two members, write the struct
-  whole: `s = Span(low = a, high = b)`. Such a struct cannot stand in `state`,
-  an `input` or a script's parameter yet, nor be kept over a `wait` (`A013`).
+  whole: `s = Span(low = a, high = b)`.
+- What a seat, a port, a question or an answer brings is held against the facts
+  of its type when it arrives, as against its ranges. A value that breaks one is
+  refused there, and never reaches a `tick`.
+- In `state` an edit can make a struct say more than it did. `puckc run` then
+  gives each one that breaks it its start values back, for all members that its
+  facts name, and says how many. A plan for players is refused until a
+  `migrate` block makes them (`LAY08`).
 - Facts belong to the signature: other modules see them. A function that is
   called from outside, by a question or by foreign code, cannot have them.
 - `where T in ...` limits a type and comes first, in a `where` of its own.
@@ -735,8 +741,14 @@ read as `map[y][x]`. See [a map](author.md#a-map).
   with zero, scripts in it stop, and names lead to nobody. Members can be given,
   as in `Camp(gold = 9)`, and are worked out before anything is written.
 - One value fills an array, as in `camps = Camp()` or `grid = 0`.
+- `own = State()` starts the whole state over, and so does `state = State()` in
+  `tick`, `begin` and scripts, where the fields go by their own names. Scripts
+  stop, one that writes this itself at its next `wait`. Populations are emptied:
+  names from before lead to nobody. Fields can be given, as in
+  `state = State(round = round + 1)`. `begin` does not run again.
 
-A parameter `w: &World` refers directly to a struct. A tick may pass a
+A parameter `w: World` of a struct that holds arrays reads it where it lies, without a copy, and `w: &World` can write
+it. A block handed to a function can take such a struct to read, too. A tick may pass a
 state struct by reference only if it contains an array or lies in one
 (`&cars[i]`). Otherwise pass it by value.
 References in raw modules require node effect.
@@ -760,6 +772,8 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
 | `for sheep in flock` | each member |
 | `for (id, sheep) in &flock` | each with its name, to change it |
 
+- `every(of: flock, id: flock.Id)` draws the members and a name. `of: &flock` lets the block change them. What failed reads
+  `of = [none, Sheep(mark = 3)], id = 1`: `none` is a place whose member has gone, and `id` the first who had place 1.
 - A name is of one member of one population for good, also where two instances of a module each have a `flock`. When that member is removed, the name leads to nobody, also when another takes its
   place. A name begins as nobody's, which `leader = none` and `leader == none` say too, and it can be compared, stored and saved.
   Only `add` and loops give names. `id.place` is below the
@@ -770,7 +784,10 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
   when it began and still do when their turn comes. What the body adds is not visited.
 - A loop costs what the living cost, and a look at one word for each 64 places. A loop that adds members notes their names first.
 - After a removal no reference to a member of that population is used any more (`E014`), since it can be the one that went.
-- An element has no arrays or views, and a population has at most 131,072 members. It cannot yet be a local
+- A member can hold arrays, such as `orders: Queues.Queue(Order)`. `add(Unit(side = 1))` makes it in its place, and
+  `add(other)` copies one that lies elsewhere. It is not a value then: `for u in units` and `if let u = units[id]` name it where
+  it lies, to read, and with `&` to write. So it ends with a removal like any reference.
+- A population has at most 131,072 members, and no views or populations in them. It cannot yet be a local
   or a part of a struct.
 - A function takes the population itself, by the name of its field: `fn nearest(of: flock) -> flock.Id?` to read, and
   `fn cull(of: &flock)` to change it, called with `of = flock` and `of = &flock`. A member at hand stays at hand beside a
@@ -1179,7 +1196,8 @@ Views cannot occur in state, inputs, constants, cells or foreign calls.
 `if let b = &brick[i]` and `match &key[k].at` bind a struct payload in place
 inside an array or behind a reference. The reference expires on any
 possible write to the enclosing enum or optional value, even at another
-index. This includes passing writable storage containing that type.
+index. This includes passing writable storage containing that type, and
+running or passing on behaviour that this function was given (`E014`).
 A call cannot take both that storage and the reference. An assignment
 through the reference must keep it valid until the store.
 
@@ -1214,7 +1232,7 @@ modules in the same sources. They exclude host, foreign code, cells,
 interface bindings and optional CPU instructions.
 
 `every` accepts numbers, vectors, booleans, enums, structs, optional
-values of these types and read-only views of them. It draws 400 repeatable cases,
+values of these types, read-only views of them and [populations](#populations). It draws 400 repeatable cases,
 for a single number after its edges, and then tries all inputs if there are at
 most 400 or if they take at most
 [2³⁰ interpreter steps](../bootstrap/Compiler/Products/Trials.cs), reckoned from
