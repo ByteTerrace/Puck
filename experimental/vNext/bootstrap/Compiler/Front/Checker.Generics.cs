@@ -212,15 +212,16 @@ public sealed partial class Checker {
         return Ungroup(inner) is { Kind: SyntaxKind.Binary, Operator: { } op, Nodes: [var a, var b] }
             && CompareOf(op.Kind) is not null && Number(a) && Number(b) ? inner : call;
 
-        // Arithmetic can exceed its type here. Only the surrounding expression determines whether it has to fit.
+        // Arithmetic and conversions preserve width. Their bounds depend on the enclosing expression,
+        // so use the operands alone to find the width. Resolve other calls and selections by their result type.
         bool Number(Syntax value) {
             if (value.Kind == SyntaxKind.Number) return true;
-            if (value.Kind == SyntaxKind.Name && Find(value.Text) is { } local) return local.Type.Pir is { IsNumeric: true, IsVector: false };
+            if (value.Kind == SyntaxKind.Name && Find(value.Text) is { } local) return local.Type.Scalar is { IsNumeric: true };
             if (value.Kind == SyntaxKind.Group) return value.Nodes is [var part] && Number(part);
-            if (Alike(value) is { } parts && parts.All(Number)) return true;
-            var probe = Quiet();
-            probe.lanesLater = true;
-            return probe.Bind(value, null).Type.Pir is { IsNumeric: true, IsVector: false };
+            if (value is { Kind: SyntaxKind.Binary, Operator: { } op } && ArithOf(op.Kind) is not null) return value.Nodes.All(Number);
+            if (Alike(value) is { } parts) return parts.All(Number);
+            if (value.Kind == SyntaxKind.Invoke && ConversionOf(value) is not null && ArgumentsOf(value) is [{ Value: var arg }] && Number(arg)) return true;
+            return Quietly(value, null).Type.Scalar is { IsNumeric: true };
         }
     });
 
