@@ -175,7 +175,8 @@ public sealed partial class Checker {
                     Sites(c.Body, [.. loops, new Turn(c.Counter, c.First.Range.Low, high)], sites, lets);
                     break;
                 case Repeat r:
-                    List<Turn> turning = [.. loops, new Turn(null, 0, r.Bound == 0 ? uint.MaxValue : r.Bound - 1)];
+                    // Two turns of a loop that waits in each run in one tick, but no statement of them twice.
+                    List<Turn> turning = r.Waits ? [.. loops] : [.. loops, new Turn(null, 0, r.Bound == 0 ? uint.MaxValue : r.Bound - 1)];
                     Of(r.Condition, turning);
                     Sites(r.Body, turning, sites, lets);
                     break;

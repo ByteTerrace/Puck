@@ -17,6 +17,7 @@ internal sealed class KeptBody {
     internal IReadOnlyList<(string Module, string Name, Digest Answer)> Asked { get; init; } = [];
     internal IReadOnlyList<Deed> Deeds { get; init; } = [];
     internal IReadOnlyList<(string Callee, Span At)> Calls { get; init; } = [];
+    internal IReadOnlyList<(string Script, Span At)> Starts { get; init; } = [];
     internal IReadOnlyList<(ExternalSymbol Callee, Span At)> OutsideCalls { get; init; } = [];
     internal Effect Effect { get; init; }
     internal string? Node { get; init; }
@@ -101,7 +102,7 @@ public sealed partial class Checker {
         }
         var (made, asked) = Recorded(read);
         var body = new KeptBody {
-            Symbol = f, Module = module, Asked = asked, Deeds = made.Deeds, Calls = [.. f.Calls.Select(c => (c.Callee.Name, c.Span))], OutsideCalls = [.. f.OutsideCalls],
+            Symbol = f, Module = module, Asked = asked, Deeds = made.Deeds, Calls = [.. f.Calls.Select(c => (c.Callee.Name, c.Span))], Starts = [.. f.Starts], OutsideCalls = [.. f.OutsideCalls],
             Effect = f.Effect, Node = f.Node, Beyond = f.Beyond, Shades = f.Shades, OutsideGpu = f.OutsideGpu,
         };
         f.Kept = body;
@@ -160,6 +161,7 @@ public sealed partial class Checker {
         f.Lets.AddRange(kept.Symbol.Lets.Select(Placed));
         f.Calls.AddRange(kept.Calls.Select(c => (Named(c.Callee), Moved(c.At))));
         f.OutsideCalls.AddRange(kept.OutsideCalls.Select(c => (Own(c.Callee), Moved(c.At))));
+        f.Starts.AddRange(kept.Starts.Select(s => (s.Script, Moved(s.At))));
 
         FunctionSymbol Named(string name) => functions.GetValueOrDefault(name) ?? (name == "tick" ? module.Tick : name == "begin" ? module.Begin : null) ?? module.Functions.FirstOrDefault(g => g.Name == name)
             ?? throw new InvalidOperationException($"`{f.Name}` of `{module.Name}` was kept with a call of `{name}`, which is not there");
@@ -225,7 +227,7 @@ public sealed partial class Checker {
         if (pieces is null || tree.Meant.Count > 0 || text.Any(s => Lost(s.Span) || untold.Any(u => s.Span.Start <= u.End && u.Start <= s.Span.End))) {
             return null;
         }
-        var simulates = kind is "tick" or "begin";
+        var simulates = kind is "tick" or "begin" or "script";
         var shows = kind is "every" or "example" or "usual" || kind.StartsWith("versions", StringComparison.Ordinal);
         var key = new StringBuilder("puck.check.v1\n").Append(module.Name).Append(' ').Append(module.Raw).Append(' ').Append(reachesOs).Append(' ').Append(Plants.Now).Append(' ').Append(Nameless.Value)
             .Append('\n').Append(kind).Append(' ').Append(name).Append(' ').Append(chosen).Append('\n');
@@ -246,7 +248,10 @@ public sealed partial class Checker {
             foreach (var s in module.Syntax.Nodes.Where(n => n.Kind is SyntaxKind.State or SyntaxKind.Input or SyntaxKind.Random || kind == "tick" && n.Kind == SyntaxKind.Begin && module.Sources.Count > 0)) {
                 Read(s);
             }
-            key.Append(module.State?.Hash).Append(' ').Append(module.Previous?.Hash).Append('\n');
+            key.Append(module.State?.Hash).Append(' ').Append(module.Previous?.Hash).Append(' ').AppendJoin(' ', scripts.Keys).Append('\n');
+        }
+        if (kind == "script" && text.Any(Seconds) && !Means(key, ScriptSymbol.Rate)) {
+            return null;
         }
         if (Pieces.Alone) {
             return Bodies.Hash(key.ToString());
@@ -275,7 +280,7 @@ public sealed partial class Checker {
             foreach (var i in module.Inputs.Concat(module.Numbers.Select(x => x.Variable))) {
                 key.Append(i.Name).Append(' ');
                 if (!Spell(key, i.Type)) return null;
-                key.Append(module.Begin is { } b && Reads(b.Syntax, i.Name)).Append(module.Tick is { } t && Reads(t.Syntax, i.Name)).Append('\n');
+                key.Append(module.Begin is { } b && Reads(b.Syntax, i.Name)).Append(Played("tick").Any(t => Reads(t, i.Name))).Append('\n');
             }
             key.Append(module.State?.Hash).Append(' ').Append(module.Begin is null).Append(module.Tick is null).Append('\n');
         }

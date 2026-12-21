@@ -114,11 +114,47 @@ public static partial class FrontLaws {
 
         """;
 
+    const string Waiting = """
+        module Doors
+        state { stock: u32 in 0..=9 = 9 shut: u32 = 0 items: [u32; 4] }
+        script knock(at: u32 in 0..4) {
+          if stock == 0 { return }
+          let far: u32 = stock
+          stock -= 1
+          for i in 0..at {
+            wait 2 seconds
+            if i > 2 { continue }
+            wait 1
+          }
+          shut = sat(shut + far)
+          while true { wait 1 if shut > 5 { return } }
+        }
+        fn open(own: &State) { own.knock(at = 1) }
+        fn close(own: &State) { own.knock.stop() }
+        tick {
+          if not knock.running and knock.left == 0 { knock(at = 2) }
+          open(own = &state)
+          // more
+        }
+
+        """;
+
     const string View = "raw module Wrong\nstruct Box { view: [u8] }\nBODY\n";
     static readonly string Node = File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", "node", "node.puck")).ReplaceLineEndings("\n");
 
     static readonly (string Code, string Base, string From, string To)[] Cases = [
         ("L003", View, "BODY", "const x = 'a\nconst y = 1\nfn f() -> u8 { return y }"),
+        // Scripts. A fact about state does not outlive a `wait`, not even of a field that the script never writes.
+        ("R001", Waiting, "  shut = sat(shut + far)", "  if shut > 5 { return }\n  wait 1\n  shut += 1"), ("R001", Waiting, "  stock -= 1", "  wait 1\n  stock -= 1"),
+        ("R011", Waiting, "  shut = sat(shut + far)", "  if shut > 3 { return }\n  items[shut] = 1\n  wait 1\n  items[shut] = 0"),
+        ("A013", Waiting, "let far: u32 = stock", "let far = stock"), ("A013", Waiting, "let far: u32 = stock", "let far: u32 = stock\n  let v = &items\n  wait 1\n  v[0] = 0"),
+        ("A013", Waiting, "for i in 0..at", "for i in 0..u64(at)"),
+        ("E015", Waiting, "own.knock(at = 1)", "wait 1"), ("E015", Waiting, "  // more", "  wait until shut > 1"), ("E015", Waiting, "let far: u32 = stock", "let far: u32 = stock - 1 else { wait 1 return }"),
+        ("E016", Waiting, "  shut = sat", "  knock.stop()\n  shut = sat"), ("E016", Waiting, "  shut = sat", "  close(own = &state)\n  shut = sat"),
+        ("R009", Waiting, "while true { wait 1 if", "while true { if shut == 3 { continue } wait 1 if"), ("R009", Waiting, "while true { wait 1 if", "while shut < 9 { if shut == 3 { wait 1 } if"),
+        ("T022", Waiting, "  // more", "  let r = knock(at = 1)\n  shut = r"), ("N010", Waiting, "knock.left == 0", "knock.lefts == 0"), ("N011", Waiting, "  // more", "  knock.due = 3"),
+        ("N009", Waiting, "own.knock.stop()", "knock.stop()"), ("N009", Waiting, "own.knock(at = 1)", "own.shut = own.knock.left"), ("N011", Waiting, "  // more", "  knock = 3"), ("T011", Waiting, "  // more", "  let k = knock"),
+        ("T011", Waiting, "at: u32 in 0..4", "at: [u32]"), ("T033", Waiting, "knock(at = 2)", "knock(2)"), ("T018", Waiting, "knock(at = 2)", "knock()"), ("N002", Waiting, "script knock", "script open() { wait 1 }\nscript knock"),
         ("L003", View, "BODY", "const x = '\\"),
         ("L008", View, "BODY", "const x = '\\\"'"),
         ("L008", View, "BODY", "fn f() -> [u8] { return \"don\\'t\" }"),

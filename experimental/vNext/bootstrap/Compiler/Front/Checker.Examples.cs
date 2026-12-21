@@ -148,6 +148,9 @@ public sealed partial class Checker {
     /// <summary>Tick number for the next <c>tick</c> call in this example (starting at 1), or null before the first call.</summary>
     Variable? ticks;
 
+    /// <summary>The blocks that a call of <c>tick</c> or <c>begin</c> runs. A tick goes on with the scripts.</summary>
+    IEnumerable<Syntax> Played(string name) => name == "tick" ? module.Syntax.Nodes.Where(n => n.Kind is SyntaxKind.Tick or SyntaxKind.Script) : module.Syntax.All(SyntaxKind.Begin);
+
     /// <summary>Checks an example call to the module's own <c>tick</c> or <c>begin</c> block with named arguments.</summary>
     Expr Played(Syntax s, string name) {
         if ((name == "tick" ? module.Tick : module.Begin) is not { } f) {
@@ -188,12 +191,14 @@ public sealed partial class Checker {
             bad |= value.Type.IsUnknown;
             given[input.Name] = value;
         }
-        foreach (var i in module.Inputs.Where(i => i.Type is Ty.Owner && !given.ContainsKey(i.Name) && Reads(f.Syntax, i.Name))) {
+        foreach (var i in module.Inputs.Where(i => i.Type is Ty.Owner && !given.ContainsKey(i.Name) && Played(name).Any(b => Reads(b, i.Name)))) {
             var owner = ((Ty.Owner)i.Type).Module;
             return Bad("T018", s.Span, new($"Call to `{name}` is missing owner input `{i.Name}`") { Note = $"`{name}` reads `{i.Name}`.", Help = $"Declare `let {i.Name} = stack({owner}.State)` and pass `{i.Name} = &{i.Name}`." }, Stand(s.Span, ""));
         }
-        if (WithoutDefault(module.Name, [.. module.Numbers.Select(n => (n.Variable.Name, n.Start is not null))], f.Syntax, s.Span) is { } no) {
-            return no;
+        foreach (var b in Played(name)) {
+            if (WithoutDefault(module.Name, [.. module.Numbers.Select(n => (n.Variable.Name, n.Start is not null))], b, s.Span) is { } no) {
+                return no;
+            }
         }
         if (bad) {
             return UnknownValue;

@@ -1,0 +1,424 @@
+using System.Buffers.Binary;
+using Puck.Compiler;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// Holds scripts (<c>spec/lang.md §8</c>) to a judge that knows nothing of how they are compiled: each drawn program is also a C# iterator, which yields where
+/// the script waits. Both are played for a number of ticks beside a <c>tick</c> block and a second script, in the interpreter and as machine code, and every
+/// field is compared after every tick.
+/// </summary>
+static unsafe class ScriptLaws {
+    const int Ticks = 90;
+
+    // ---- the judge
+
+    /// <summary>A <c>wait</c>: for a number of ticks, or until a condition that is first asked in the next tick.</summary>
+    sealed record Pause(uint Ticks, Func<bool>? Until);
+    enum Exit { None, Break, Continue, Return }
+
+    /// <summary>The state of the module, as the judge keeps it.</summary>
+    sealed class World {
+        public uint Log, A, B, Time, Gate;
+        /// <summary>The number that <c>mode</c> holds, or null for <c>.idle</c>.</summary>
+        public uint? Mode;
+        public ulong Now;
+        public readonly Dictionary<string, Running> Scripts = [];
+    }
+
+    /// <summary>One script: the iterator that stands at a <c>wait</c>, and when it goes on.</summary>
+    sealed class Running(string name, World world) {
+        public string Name => name;
+        public Func<uint, IEnumerable<Pause>> Body = null!;
+        IEnumerator<Pause>? at;
+        ulong due;
+        Func<bool>? until;
+        /// <summary>Draws made since the script last went on.</summary>
+        public uint Drawn;
+        public bool Runs => at is not null;
+        public uint Left => due > world.Now ? (uint)(due - world.Now) : 0;
+        public void Start(uint p) => (at, due, until) = (Body(p).GetEnumerator(), 0, null);
+        public void Stop() => (at, due, until) = (null, 0, null);
+        public void Step() {
+            if (at is not { } mine || due > world.Now || until?.Invoke() == false) return;
+            until = null;
+            Drawn = 0;
+            if (mine.MoveNext()) (due, until) = (world.Now + mine.Current.Ticks, mine.Current.Until);
+            else Stop();
+        }
+    }
+
+    /// <summary>The locals of one run of a script, by name, and how the last statement ended.</summary>
+    sealed class Locals {
+        public readonly Dictionary<string, uint> Of = new(StringComparer.Ordinal);
+        public Exit Exit;
+    }
+
+    sealed record Value(string Text, Func<Locals, uint> Of);
+    sealed record Code(List<string> Lines, Func<Locals, IEnumerable<Pause>> Run);
+
+    // ---- drawing a program
+
+    sealed class Drawer(Random rng, World world) {
+        int names;
+        string script = "";
+        bool starts;
+        readonly (uint, uint, uint) instance = Philox.Instance(Philox.ExampleWorld.Bytes, "M");
+
+        static IEnumerable<Pause> Once(Action act) {
+            act();
+            yield break;
+        }
+        static Code Line(string text, Action<Locals> act) => new([text], l => Once(() => act(l)));
+        string Fresh(string stem) => $"{stem}{names++}";
+
+        Value Term(List<string> scope) {
+            switch (rng.Next(scope.Count > 0 ? 8 : 5)) {
+                case 0:
+                    var n = (uint)rng.Next(12);
+                    return new($"{n}u32", _ => n);
+                case 1: return new("a", _ => world.A);
+                case 2: return new("b", _ => world.B);
+                case 3: return new("gate", _ => world.Gate);
+                case 4: return new("time", _ => world.Time);
+                default:
+                    var name = scope[rng.Next(scope.Count)];
+                    return new(name, l => l.Of[name]);
+            }
+        }
+        /// <summary>A <c>u32</c> that wraps, in one pair of parentheses.</summary>
+        Value Number(List<string> scope) {
+            var (x, y) = (Term(scope), Term(scope));
+            return rng.Next(4) switch {
+                0 => new($"wrap({x.Text} * 5 + {y.Text})", l => unchecked(x.Of(l) * 5 + y.Of(l))),
+                1 => new($"wrap(1u32 * {x.Text} + {y.Text})", l => unchecked(x.Of(l) + y.Of(l))),
+                2 => new($"wrap(1u32 * {x.Text} - {y.Text})", l => unchecked(x.Of(l) - y.Of(l))),
+                _ => new($"wrap(1u32 * {x.Text})", x.Of),
+            };
+        }
+        (string Text, Func<Locals, bool> Of) Condition(List<string> scope) {
+            var (x, m) = (Number(scope), (uint)rng.Next(2, 5));
+            var r = (uint)rng.Next((int)m);
+            return rng.Next(3) == 0 ? ($"{x.Text} % {m} < {r + 1}", l => x.Of(l) % m <= r) : ($"{x.Text} % {m} == {r}", l => x.Of(l) % m == r);
+        }
+
+        /// <summary>A block, whose names end with it. Every program that it can draw ends or waits in each tick.</summary>
+        Code Block(List<string> outer, List<string> given, int depth, bool loops, int most = 5) {
+            var (scope, all) = (new List<string>([.. outer, .. given]), new List<Code>());
+            for (var i = rng.Next(1, most); i >= 0; i--) {
+                all.Add(Statement(scope, depth, loops));
+            }
+            return new([.. all.SelectMany(c => c.Lines)], Run);
+            IEnumerable<Pause> Run(Locals l) {
+                foreach (var c in all) {
+                    foreach (var p in c.Run(l)) yield return p;
+                    if (l.Exit != Exit.None) yield break;
+                }
+            }
+        }
+        static List<string> Braced(string head, Code body, string tail = "}") => [head + " {", .. body.Lines.Select(x => "  " + x), tail];
+
+        /// <summary>A name that is written: what is read of it after a <c>wait</c> must be kept, and so it declares its type.</summary>
+        readonly HashSet<string> written = [];
+
+        Code Statement(List<string> scope, int depth, bool loops) {
+            switch (rng.Next(depth > 0 ? 24 : 15)) {
+                case 0 or 1: {
+                    var x = Number(scope);
+                    return Line($"log = wrap(log * 31 + {x.Text})", l => world.Log = unchecked(world.Log * 31 + x.Of(l)));
+                }
+                case 2: {
+                    var x = Number(scope);
+                    return rng.Next(2) == 0 ? Line($"a = {x.Text}", l => world.A = x.Of(l)) : Line($"b = {x.Text} % 8", l => world.B = x.Of(l) % 8);
+                }
+                case 3 or 4: {
+                    var (x, name) = (Number(scope), Fresh("v"));
+                    var changes = rng.Next(2) == 0;
+                    if (changes) written.Add(name);
+                    scope.Add(name);
+                    return Line($"{(changes ? "var" : "let")} {name}: u32 = {x.Text}", l => l.Of[name] = x.Of(l));
+                }
+                case 5 or 6 when scope.Where(written.Contains).ToList() is { Count: > 0 } vars: {
+                    var (x, name) = (Number(scope), vars[rng.Next(vars.Count)]);
+                    return Line($"{name} = wrap({name} * 3 + {x.Text})", l => l.Of[name] = unchecked(l.Of[name] * 3 + x.Of(l)));
+                }
+                case 7: {
+                    // Without a type, since nothing after a wait reads it.
+                    var (x, name) = (Number(scope), Fresh("q"));
+                    return new([$"let {name} = {x.Text}", $"log = wrap(log + {name})"], l => Once(() => world.Log = unchecked(world.Log + x.Of(l))));
+                }
+                case 8: {
+                    var x = Number(scope);
+                    return Line($"bump(own = &state, by = {x.Text})", l => world.Log = unchecked(world.Log ^ x.Of(l) * 7));
+                }
+                case 9: {
+                    var name = script;
+                    return Line("log = wrap(log + next(sea))", l => world.Log = unchecked(world.Log + Philox.Draw(instance, Philox.Source("sea", name), false, world.Now, world.Scripts[name].Drawn++)));
+                }
+                case 10 when starts: {
+                    var x = Number(scope);
+                    return rng.Next(4) == 0 ? Line("second.stop()", _ => world.Scripts["second"].Stop()) : Line($"second(p = {x.Text} % 7)", l => world.Scripts["second"].Start(x.Of(l) % 7));
+                }
+                case 11 when loops: {
+                    var (c, exit) = (Condition(scope), rng.Next(2) == 0 ? Exit.Break : Exit.Continue);
+                    return Line($"if {c.Text} {{ {(exit == Exit.Break ? "break" : "continue")} }}", l => l.Exit = c.Of(l) ? exit : Exit.None);
+                }
+                case 12 when rng.Next(3) == 0: {
+                    var c = Condition(scope);
+                    return Line($"if {c.Text} {{ return }}", l => l.Exit = c.Of(l) ? Exit.Return : Exit.None);
+                }
+                case 15 or 16: return If(scope, depth, loops);
+                case 17 or 18: return For(scope, depth);
+                case 19 or 20: return While(scope, depth);
+                case 21: return Match(scope, depth, loops);
+                case 22: return IfLet(scope, depth, loops);
+                default: return Wait(scope);
+            }
+        }
+
+        Code Wait(List<string> scope) {
+            switch (rng.Next(4)) {
+                case 0 or 1:
+                    var n = (uint)rng.Next(1, 5);
+                    return new([$"wait {n}{(rng.Next(2) == 0 ? "" : n == 1 ? " tick" : " ticks")}"], _ => [new Pause(n, null)]);
+                case 2:
+                    var x = Number(scope);
+                    return new([$"wait {x.Text} % 3 + 1"], l => Lasting(x, l));
+                default:
+                    var c = Condition(scope);
+                    // The gate changes in every tick, so that it does not wait for ever.
+                    return new([$"wait until {c.Text} or gate % 5 == 0"], l => [new Pause(1, () => c.Of(l) || world.Gate % 5 == 0)]);
+            }
+            static IEnumerable<Pause> Lasting(Value x, Locals l) {
+                yield return new Pause(x.Of(l) % 3 + 1, null);
+            }
+        }
+
+        Code If(List<string> scope, int depth, bool loops) {
+            var (c, then) = (Condition(scope), Block(scope, [], depth - 1, loops, 3));
+            var way = rng.Next(3);
+            if (way == 0) return new(Braced($"if {c.Text}", then), l => c.Of(l) ? then.Run(l) : []);
+            if (way == 1) {
+                var other = Block(scope, [], depth - 1, loops, 3);
+                return new([.. Braced($"if {c.Text}", then, "} else {"), .. other.Lines.Select(x => "  " + x), "}"], l => c.Of(l) ? then.Run(l) : other.Run(l));
+            }
+            var (d, second, last) = (Condition(scope), Block(scope, [], depth - 1, loops, 3), Block(scope, [], depth - 1, loops, 2));
+            return new([.. Braced($"if {c.Text}", then, $"}} else if {d.Text} {{"), .. second.Lines.Select(x => "  " + x), "} else {", .. last.Lines.Select(x => "  " + x), "}"],
+                l => c.Of(l) ? then.Run(l) : d.Of(l) ? second.Run(l) : last.Run(l));
+        }
+
+        Code For(List<string> scope, int depth) {
+            var (i, inclusive, low) = (Fresh("i"), rng.Next(3) == 0, (uint)rng.Next(3));
+            List<string> before = [];
+            (string Text, Func<Locals, uint> Of) end;
+            Action<Locals> ready = _ => { };
+            switch (rng.Next(4)) {
+                case 0:
+                    var n = (uint)rng.Next(6);
+                    end = ($"{n}", _ => n);
+                    break;
+                case 1:
+                    end = ("b", _ => world.B);
+                    break;
+                default:
+                    var (x, name) = (Number(scope), Fresh("n"));
+                    before.Add($"let {name}: u32 in 0..=4 = {x.Text} % 5");
+                    ready = l => l.Of[name] = x.Of(l) % 5;
+                    end = (name, l => l.Of[name]);
+                    scope.Add(name);
+                    break;
+            }
+            var body = Block(scope, [i], depth - 1, true, 4);
+            return new([.. before, .. Braced($"for {i} in {low}..{(inclusive ? "=" : "")}{end.Text}", body)], Run);
+            IEnumerable<Pause> Run(Locals l) {
+                ready(l);
+                var last = end.Of(l) + (inclusive ? 1u : 0);
+                for (var k = low; k < last; k++) {
+                    l.Of[i] = k;
+                    foreach (var p in body.Run(l)) yield return p;
+                    if (Left(l)) yield break;
+                }
+            }
+        }
+        /// <summary>Whether a turn that ended in <paramref name="l"/> ends its loop.</summary>
+        static bool Left(Locals l) {
+            var exit = l.Exit;
+            if (exit != Exit.Return) l.Exit = Exit.None;
+            return exit is Exit.Break or Exit.Return;
+        }
+
+        Code While(List<string> scope, int depth) {
+            var (c, most) = (Fresh("c"), (uint)rng.Next(1, 6));
+            var (wait, body) = (Wait(scope), Block(scope, [c], depth - 1, true, 4));
+            // One that waits first in each turn needs no bound. Others turn at most `most` times.
+            var free = rng.Next(2) == 0;
+            var always = !free && rng.Next(2) == 0;
+            var head = always ? "while true" : $"while {c} < {most}{(free ? $" bound {most + 1}" : "")}";
+            return new([$"var {c}: u32 = 0", head + " {", $"  {c} = wrap({c} + 1)", .. free ? [] : wait.Lines.Select(x => "  " + x),
+                .. always ? [$"  if {c} > {most} {{ break }}"] : Array.Empty<string>(), .. body.Lines.Select(x => "  " + x), "}"], Run);
+            IEnumerable<Pause> Run(Locals l) {
+                for (l.Of[c] = 0; always || l.Of[c] < most;) {
+                    l.Of[c]++;
+                    if (!free) {
+                        foreach (var p in wait.Run(l)) yield return p;
+                    }
+                    if (always && l.Of[c] > most) break;
+                    foreach (var p in body.Run(l)) yield return p;
+                    if (Left(l)) yield break;
+                }
+            }
+        }
+
+        Code Match(List<string> scope, int depth, bool loops) {
+            var (name, held) = (Fresh("k"), Fresh("h"));
+            var (idle, deep) = (Block(scope, [], depth - 1, loops, 3), Block(scope, [held], depth - 1, loops, 3));
+            return new(["match mode {", "  idle {", .. idle.Lines.Select(x => "    " + x), "  }", $"  deep({name}) {{", $"    let {held}: u32 = {name}", .. deep.Lines.Select(x => "    " + x), "  }", "}"], Run);
+            IEnumerable<Pause> Run(Locals l) {
+                if (world.Mode is not { } n) return idle.Run(l);
+                l.Of[held] = n;
+                return deep.Run(l);
+            }
+        }
+
+        Code IfLet(List<string> scope, int depth, bool loops) {
+            var (x, name, held) = (Number(scope), Fresh("k"), Fresh("h"));
+            var (then, other) = (Block(scope, [held], depth - 1, loops, 3), Block(scope, [], depth - 1, loops, 2));
+            return new([$"if let {name} = odd(v = {x.Text}) {{", $"  let {held}: u32 = {name}", .. then.Lines.Select(t => "  " + t), "} else {", .. other.Lines.Select(t => "  " + t), "}"], Run);
+            IEnumerable<Pause> Run(Locals l) {
+                var v = x.Of(l);
+                if (v % 2 == 0) return other.Run(l);
+                l.Of[held] = v;
+                return then.Run(l);
+            }
+        }
+
+        /// <summary>Draws a script of one parameter, and gives the judge its body.</summary>
+        public List<string> Script(string name, bool starts, int depth) {
+            (script, this.starts) = (name, starts);
+            var body = Block([], ["p"], depth, false, 7);
+            world.Scripts[name] = new Running(name, world) { Body = Begun };
+            return Braced($"script {name}(p: u32 in 0..=6)", body);
+            IEnumerable<Pause> Begun(uint p) {
+                var l = new Locals();
+                l.Of["p"] = p;
+                foreach (var pause in body.Run(l)) yield return pause;
+            }
+        }
+    }
+
+    const string Head = """
+        /// Drawn.
+        module M
+        random sea
+        enum Mode { idle deep(u32 in 0..=9) }
+        state {
+          log: u32 = 0
+          a: u32 = 0
+          b: u32 in 0..=7 = 0
+          time: u32 = 0
+          gate: u32 = 0
+          mode: Mode = .idle
+        }
+        fn bump(own: &State, by: u32) { own.log = own.log ^ wrap(by * 7) }
+        fn odd(v: u32) -> u32? {
+          if v % 2 == 0 { return none }
+          return v
+        }
+
+        """;
+    const string Block = """
+
+        tick {
+          time = wrap(time + 1)
+          gate = wrap(time * 2654435761) >> 20
+          mode = if gate % 3 == 0 then .idle else .deep(gate % 10)
+          if gate % 11 == 3 { first(p = gate % 7) }
+          if gate % 13 == 5 and first.running { first.stop() }
+          log = wrap(log * 31 + first.left)
+          if second.running { log = wrap(log + 17) }
+          if gate % 17 == 4 { return }
+          a = wrap(a + 1)
+        }
+        """;
+
+    /// <summary>What <see cref="Block"/> does, and the scripts after it in the order of their declaration.</summary>
+    static void Tick(World w, IReadOnlyList<string> order) {
+        var (first, second) = (w.Scripts["first"], w.Scripts["second"]);
+        w.Now++;
+        w.Time++;
+        w.Gate = unchecked(w.Time * 2654435761) >> 20;
+        w.Mode = w.Gate % 3 == 0 ? null : w.Gate % 10;
+        if (w.Gate % 11 == 3) first.Start(w.Gate % 7);
+        if (w.Gate % 13 == 5 && first.Runs) first.Stop();
+        w.Log = unchecked(w.Log * 31 + first.Left);
+        if (second.Runs) w.Log = unchecked(w.Log + 17);
+        if (w.Gate % 17 != 4) w.A = unchecked(w.A + 1);
+        foreach (var name in order) w.Scripts[name].Step();
+    }
+
+    /// <summary>Plays one drawn program, and returns how many <c>wait</c>s it holds.</summary>
+    static int Play(int seed, int number) {
+        var (rng, world) = (new Random(seed * 100_003 + number), new World());
+        var drawer = new Drawer(rng, world);
+        var (first, second) = (drawer.Script("first", true, 3), drawer.Script("second", false, 2));
+        string[] order = rng.Next(2) == 0 ? ["first", "second"] : ["second", "first"];
+        var text = Head + string.Join("\n\n", order.Select(n => string.Join('\n', n == "first" ? first : second))) + "\n" + Block + "\n";
+        var which = $"program {number} of seed {seed}";
+        var made = new Session().Compile([new Source("scripts.puck", text)], false);
+        Assert.True(made.Succeeded, $"{which} is refused:\n{string.Join('\n', made.Diagnostics.Take(3))}\n{text}");
+        var product = made.Modules["M"];
+        var pir = Inliner.Run(product.Pir!, ["tick"]);
+        using var native = Native.Load(pir, ["tick"]);
+        const int Env = 48;
+        var size = (product.State.Size + 15) / 16 * 16;
+        var memory = new byte[size + Env];
+        product.State.Defaults.CopyTo(memory, 0);
+        var (d0, d1, d2) = Philox.Instance(Philox.ExampleWorld.Bytes, "M");
+        foreach (var (d, i) in new[] { d0, d1, d2 }.Select((d, i) => (d, i))) BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(size + 16 + 4 * i), d);
+        var machine = (byte[])memory.Clone();
+        for (var t = 1; t <= Ticks; t++) {
+            Tick(world, order);
+            foreach (var m in new[] { memory, machine }) BinaryPrimitives.WriteUInt64LittleEndian(m.AsSpan(size), (ulong)t);
+            new Interpreter(product.Pir!, memory).Call("tick", [[0], [size]]);
+            fixed (byte* at = machine) native.Call("tick", (nint)at, (nint)(at + size));
+            uint Field(string name) => BinaryPrimitives.ReadUInt32LittleEndian(memory.AsSpan((int)product.State.Locate(name).Offset));
+            foreach (var (name, value) in new[] { ("log", world.Log), ("a", world.A), ("b", world.B), ("gate", world.Gate) }) {
+                Assert.True(Field(name) == value, $"{which}, tick {t}: `{name}` is {Field(name)}, and the iterator says {value}\n{text}");
+            }
+            foreach (var s in world.Scripts.Values) {
+                Assert.True(memory[product.State.Locate($"{s.Name}/{ScriptSymbol.At}").Offset] != 0 == s.Runs, $"{which}, tick {t}: `{s.Name}` {(s.Runs ? "still runs in the iterator" : "has ended in the iterator")}\n{text}");
+            }
+            Assert.Bytes(memory, machine, $"{which}, tick {t}: the code's state against the interpreter's\n{text}");
+        }
+        return text.Split("wait ").Length - 1;
+    }
+
+    public static void Hold() => Hold(Random.Shared.Next(1_000_000), 60);
+
+    public static void Hold(int seed, int programs) {
+        var waits = 0;
+        Parallel.For(0, programs, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, i => Interlocked.Add(ref waits, Play(seed, i)));
+        Assert.True(waits > 2 * programs, $"seed {seed}: only {waits} waits in {programs} programs");
+        Console.WriteLine($"front/scripts: seed {seed}: {programs} programs with {waits} waits played {Ticks} ticks as their iterators do");
+    }
+
+    /// <summary>Checks that the law sees a wait that is one tick short, a local that is not kept for the next turn of a loop, and draws that repeat those of the tick.</summary>
+    public static void Planted() {
+        foreach (var plant in new[] { Plants.WaitShort, Plants.TurnUnkept }) {
+            var found = false;
+            for (var i = 0; i < 60 && !found; i++) {
+                Plants.Now = plant;
+                try {
+                    Play(7, i);
+                } catch (LawFailure) {
+                    found = true;
+                } finally {
+                    Plants.Now = null;
+                }
+            }
+            Assert.True(found, $"no program notices the plant `{plant}`");
+        }
+    }
+}

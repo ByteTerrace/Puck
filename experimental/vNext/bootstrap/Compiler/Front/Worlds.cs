@@ -299,7 +299,7 @@ public sealed partial class WorldChecker {
         }
         var bound = new Dictionary<string, string>(StringComparer.Ordinal);
         var numbers = new Dictionary<string, Seq<UInt128>?>(StringComparer.Ordinal);
-        string[] takes = [.. face.Inputs.Select(x => x.Name), .. face.Numbers.Select(x => x.Name)];
+        string[] takes = [.. face.Inputs.Select(x => x.Name), .. face.Numbers.Select(x => x.Name).Where(x => x != ScriptSymbol.Rate)];
         var sources = world.Seats.Select(s => s.Name).Concat(world.Ports.Select(p => p.Name)).Concat(world.Asks.Select(a => a.Name)).ToList();
         var list = i.Child(SyntaxKind.Arguments);
         foreach (var a in list?.All(SyntaxKind.Argument) ?? []) {
@@ -380,7 +380,7 @@ public sealed partial class WorldChecker {
         foreach (var w in was.Where(w => declared.TryGetValue(w, out _))) {
             Error("F001", i.Child(SyntaxKind.Lineage)!.Value.Span, new($"Previous name `{w}` already declares {declared[w]} in this {What}") { Help = $"Remove `from {w}` or rename the conflicting declaration." }, Stand(i.Child(SyntaxKind.Lineage)!.Value.Span, ""));
         }
-        world.Instances.Add(new InstanceSymbol(i.TextOf(key), module, was, face.Inputs.Select(x => bound[x.Name]).ToArray(), face.Numbers.Select(x => numbers.GetValueOrDefault(x.Name)).ToArray(), key.Span));
+        world.Instances.Add(new InstanceSymbol(i.TextOf(key), module, was, face.Inputs.Select(x => bound[x.Name]).ToArray(), face.Numbers.Select(x => x.Name == ScriptSymbol.Rate ? new UInt128[] { world.Rate } : numbers.GetValueOrDefault(x.Name)).ToArray(), key.Span));
     }
 
     /// <summary>Checks that an owner input names an earlier instance of the required module because instances tick in declaration order.</summary>

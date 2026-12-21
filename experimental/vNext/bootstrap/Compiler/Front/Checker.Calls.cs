@@ -138,6 +138,7 @@ public sealed partial class Checker {
                 Help = "Move this logic into a helper function and call it instead.",
             }, Stand(s.Span, "0"));
             // Type calls and unknown names are handled below.
+            case Called.Unknown when Started(s) is not null: return NoValue(s, callee);
             case Called.Type or Called.Unknown: break;
             default: throw new UnreachableException($"`{kind}` names no callee");
         }
@@ -696,6 +697,9 @@ public sealed partial class Checker {
                 return UnknownValue;
             }
             return Elsewhere(s, callee, member, import, left.Text, null, want);
+        }
+        if (Started(s) is not null) {
+            return NoValue(s, callee);
         }
         var host = Bind(left, null);
         if (host.Type is Ty.Owner owner) {

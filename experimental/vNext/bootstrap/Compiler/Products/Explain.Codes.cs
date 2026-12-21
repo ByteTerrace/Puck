@@ -209,6 +209,25 @@ public static partial class Explain {
               return n
             }
             """),
+        new("A013", "A local that a script reads after a `wait` is saved until then, so it declares its type, as a state field does.",
+            """
+            module Bell
+            state { rings: u32 = 0 }
+            script ring() {
+              let before = rings
+              wait 2 seconds
+              rings = before
+            }
+            """,
+            """
+            module Bell
+            state { rings: u32 = 0 }
+            script ring() {
+              let before: u32 = rings
+              wait 2 seconds
+              rings = before
+            }
+            """),
         new("D001", "A `///` comment documents only a module, an export, an interface or a member; anywhere else, write `//`.",
             """
             module Note
@@ -437,6 +456,45 @@ public static partial class Explain {
             fn f(v: &[Unit?; 2]) {
               if let u = &v[0] { u.n = 1 }
               v[1] = none
+            }
+            """),
+        new("E015", "Only a script can wait. A function, `begin` and `tick` end within the tick in which they began.",
+            """
+            module Bell
+            state { on: bool = false }
+            fn ring(own: &State) {
+              own.on = true
+              wait 2
+              own.on = false
+            }
+            """,
+            """
+            module Bell
+            state { on: bool = false }
+            script ring() {
+              on = true
+              wait 2
+              on = false
+            }
+            """),
+        new("E016", "A script that starts or stops itself would lose that at its next `wait`, so it is refused, also through a function.",
+            """
+            module Bell
+            state { rings: u32 = 0 }
+            script ring() {
+              rings = sat(rings + 1)
+              wait 2
+              ring()
+            }
+            """,
+            """
+            module Bell
+            state { rings: u32 = 0 }
+            script ring() {
+              while true {
+                rings = sat(rings + 1)
+                wait 2
+              }
             }
             """),
         new("F001", "A name after `from` is an earlier name of this one, so no other field, variant or instance may still use it.",

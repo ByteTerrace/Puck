@@ -120,6 +120,9 @@ public sealed partial class Checker {
 
     /// <summary>Turns a bound value or place into the value that an operand takes: opened if it is a stored optional, and settled in source order.</summary>
     Expr Finished(Expr e, Syntax s) {
+        if (ScriptSymbol.Is(e.Type)) {
+            return Bad("T011", s.Span, new($"Script `{s.Text}` is not a value") { Help = "Ask for `running` or `left`." }, Stand(s.Span, $"{s.Text}.running"));
+        }
         e = Opened(Quick(e, s));
         if (e is not (Read or MemoryRead { Type: Ty.Record })) {  // Locals are checked at declaration; memory structs are checked per member.
             Held(e.Type, s.Span, Flexible(s) ? null : s.Span, _ => "0");
@@ -717,7 +720,7 @@ public sealed partial class Checker {
     Checker Quiet(Diagnostics? to = null) {
         var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), doors, module.Previous, null, broken) {
             where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen,
-            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, ownState = ownState, tried = showing || tried, choosing = choosing,
+            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, ownState = ownState, tried = showing || tried, choosing = choosing, scripts = scripts,
         };
         // Share signature so decimal inference knows whether `float32` is in scope, but use a fresh function object to isolate calls and effects.
         quiet.current.Result = current.Result;
@@ -1116,6 +1119,9 @@ public sealed partial class Checker {
                 }, Stand(all, "0"));
         }
         if (from.Type is Ty.Record r) {
+            if (ScriptSymbol.Is(r)) {
+                return ScriptMember(from, r, name, span, all);
+            }
             if (r.Find(name) >= 0) {
                 Noted(span, r, name, Uses.Reads);
             }

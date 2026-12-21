@@ -413,6 +413,11 @@ public sealed partial class Checker {
                 constants.Add(s.TextOf(n), s);
             }
         }
+        foreach (var s in items.Where(i => i.Kind == SyntaxKind.Script)) {
+            if (s.Declared is { } n && Declare(s.TextOf(n), "a script", n.Span)) {
+                scripts.Add(s.TextOf(n), new ScriptSymbol(s.TextOf(n), s));
+            }
+        }
         foreach (var i in items) {
             Declaration(i);
         }
@@ -444,6 +449,14 @@ public sealed partial class Checker {
                 && ConstantExpression(start, v.Type, $"the default for input `{v.Name}`") is { Type.IsUnknown: false } known) {
                 module.Numbers[i] = (v, Lanes(known, v.Type));
             }
+        }
+        if (items.Any(i => i.Kind == SyntaxKind.Script && Seconds(i))) {
+            var rate = new Variable(ScriptSymbol.Rate, new Ty.Plain(PType.U32, new Bounds(1, ScriptSymbol.MostRate)), VariableKind.Number, default, module.Numbers.Count);
+            if (given is { } all) {
+                constants.Add(rate.Name, module.Syntax);
+                constantValues.Add(rate.Name, Literally(Ty.U32, all[module.Numbers.Count]));
+            }
+            module.Numbers.Add((rate, new UInt128[] { ScriptSymbol.UsualRate }));
         }
         State(items);
         meanings.Clear();  // A constant call can ask for them before the state and its inputs are read.
@@ -479,7 +492,14 @@ public sealed partial class Checker {
             }
             module.Begin = Simulated(s, "begin");
         });
+        foreach (var s in scripts.Values) {
+            Stepped(s);
+        }
         Once(items, SyntaxKind.Tick, "tick", s => module.Tick = Simulated(s, "tick"));
+        if (module.Tick is null && scripts.Count > 0) {
+            module.Tick = new FunctionSymbol("tick", scripts.GetAt(0).Value.Syntax) { Effect = Effect.Sim };
+            module.Tick.After = Pass(module.Tick);
+        }
         if (examples) {
             // Examples pass state and inputs explicitly. The state they create can run `begin`.
             var seen = declared.Where(d => module.Fields.Any(f => f.Variable.Name == d.Key) || module.Inputs.Any(i => i.Name == d.Key)).ToList();
@@ -1378,11 +1398,14 @@ public sealed partial class Checker {
 
     /// <summary>Builds a placeholder <see cref="Ty.Record"/> for this module's <c>state</c> block before field checks run.</summary>
     Ty.Record? OwnState() {
-        if (ownState is not null || module.Syntax.Child(SyntaxKind.State) is not { } block) {
+        var block = module.Syntax.Child(SyntaxKind.State);
+        if (ownState is not null || block is null && scripts.Count == 0) {
             return ownState;
         }
         var quiet = Quiet();
-        var members = block.All(SyntaxKind.Field).Where(f => f.Token(TokenKind.Name) is not null && f.Nodes.Count > 0).Select(f => (NameOf(f, 0)!, quiet.Stored(f.Nodes[0], field: true))).DistinctBy(m => m.Item1).ToArray();
+        Shapes();
+        var members = (block?.All(SyntaxKind.Field) ?? []).Where(f => f.Token(TokenKind.Name) is not null && f.Nodes.Count > 0).Select(f => (NameOf(f, 0)!, quiet.Stored(f.Nodes[0], field: true)))
+            .Concat(scripts.Values.Select(s => (s.Name, (Ty)s.Type!))).DistinctBy(m => m.Item1).ToArray();
         return ownState = new Ty.Record("State", members, "");
     }
 
@@ -1888,13 +1911,22 @@ public sealed partial class Checker {
                 Help = "Combine all state fields into a single `state` block.",
             }, Stand(extra.Span, ""));
         }
-        if (blocks.Count == 0) {
+        if (blocks.Count == 0 && scripts.Count == 0) {
             return;
         }
-        foreach (var f in blocks[0].All(SyntaxKind.Field)) {
+        foreach (var f in blocks.Take(1).SelectMany(b => b.All(SyntaxKind.Field))) {
             Field(f);
         }
-        module.Retired.AddRange(Lineages(blocks[0], SyntaxKind.Field, module.Fields.Select(f => f.Variable.Name), "a state field"));
+        Shapes();
+        foreach (var s in scripts.Values) {
+            var at = s.Syntax.Declared!.Value.Span;
+            foreach (var p in s.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter).Where(p => p.Nodes.Count > 0) ?? []) {
+                Stored(p.Nodes[^1], field: true);  // Says what is wrong with a type, which working out the scripts leaves out.
+            }
+            module.Fields.Add(new FieldSymbol(new Variable(s.Name, s.Type!, VariableKind.State, at, module.Fields.Count) { Mutable = true }, EarlierNames(s.Syntax), [.. s.Type!.Starts], at, at, at));
+            module.Functions.Add(s.Step = new FunctionSymbol(s.Name, s.Syntax) { Effect = Effect.Sim, Steps = true });
+        }
+        module.Retired.AddRange(blocks.Count == 0 ? [] : Lineages(blocks[0], SyntaxKind.Field, module.Fields.Select(f => f.Variable.Name), "a state field"));
         if (!diagnostics.Any && module.Fields.All(f => !f.Variable.Type.IsBroken)) {
             module.State = Layout();
         }
@@ -2085,7 +2117,7 @@ public sealed partial class Checker {
                 }
             }
         }
-        foreach (var f in new[] { module.Begin, module.Tick, module.Migrate }.OfType<FunctionSymbol>()) {
+        foreach (var f in new[] { module.Begin, module.Tick, module.Migrate }.OfType<FunctionSymbol>().Concat(module.Functions.Where(f => f.Steps))) {
             foreach (var (name, effect, result, node, span) in f.Calls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, c.Callee.Node, c.Span))
                 .Concat(f.OutsideCalls.Select(c => (c.Callee.Name, c.Callee.Effect, c.Callee.Result, Node: (string?)"it requires node code", c.Span)))) {
                 if (effect == Effect.Node) {
@@ -2134,6 +2166,7 @@ public sealed partial class Checker {
             }
         }
         Recursion();
+        Selves();
         foreach (var f in module.Functions.Where(Crosses)) {
             Exportable(f);
         }
