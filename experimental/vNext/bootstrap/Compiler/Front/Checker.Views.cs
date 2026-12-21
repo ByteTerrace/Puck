@@ -129,8 +129,7 @@ public sealed partial class Checker {
             return false;
         }
         var scale = held.IsFixed ? Fixed.Scale(held.Kind) : 1;
-        var each = BigInteger.DivRem(plan.Unit.N * scale, plan.Unit.D, out var rest);
-        return !rest.IsZero || !new Range(plan.Bounds.Low * each, plan.Bounds.High * each).Within(Range.Of(held.Element));
+        return !plan.To(scale).D.IsOne || !plan.At(scale).Within(Range.Of(held.Element));
     }
 
     /// <summary>Evaluates <paramref name="e"/> once into a temporary before calling <paramref name="use"/> unless it is already eager.</summary>

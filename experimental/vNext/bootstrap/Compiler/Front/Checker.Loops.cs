@@ -88,8 +88,7 @@ public sealed partial class Checker {
             return e.Range.IsEmpty ? Range.Exactly(0) : e.Range;
         }
         var exact = of.IsInt ? Formula.Whole(e) : Formula.Of(e);
-        var step = exact.To(Fixed.Scale(to.Type.Pir.Kind));
-        return new(step.Floor(exact.Bounds.Low), -step.Floor(-exact.Bounds.High));
+        return exact.At(Fixed.Scale(to.Type.Pir.Kind));
     }
 
     /// <summary>In a trial, records what an assignment adds to an accumulator and returns true.</summary>
