@@ -20,7 +20,7 @@ fn root_of_half(j: u32 in 0..=56) -> u64 {
     let n = u128(r) << 64
     let s = isqrt(n)
     // Round to nearest integer: n is integer, so n > s * (s + 1) iff sqrt(n) > s + 0.5. Every root is below 2^64.
-    r = u64(min(if n > s * (s + 1) then s + 1 else s, u128(~u64(0))))
+    r = u64(min(if n > s * (s + 1) then s + 1 else s, ~u64(0)))
   }
   return r
 }
