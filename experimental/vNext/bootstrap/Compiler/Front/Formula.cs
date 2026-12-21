@@ -442,7 +442,10 @@ public sealed partial class Checker {
     /// </summary>
     /// <param name="asItIs">Allows an active failure branch to handle scalar integers outside the open interval (−2^47, 2^47).</param>
     (Expr A, Expr B) Numbered(Expr a, Expr b, Span left, Span right, Ty? want = null, bool asItIs = false) {
-        if (where == Where.Shader || a.Type.Pir is not { } ta || b.Type.Pir is not { } tb || !(ta.IsInt && tb.IsFixed || ta.IsFixed && tb.IsInt)) {
+        if (a.Type.Pir is not { } ta || b.Type.Pir is not { } tb) return (a, b);
+        if (ta.IsInt && tb.IsFloat) return (AsNumber(a, tb, left), b);
+        if (ta.IsFloat && tb.IsInt) return (a, AsNumber(b, ta, right));
+        if (where == Where.Shader || !(ta.IsInt && tb.IsFixed || ta.IsFixed && tb.IsInt)) {
             return (a, b);
         }
         return ta.IsInt ? (One(a, tb, left), b) : (a, One(b, ta, right));
@@ -465,11 +468,21 @@ public sealed partial class Checker {
         }
     }
 
+    /// <summary>Up to here <c>float32</c>, with its 24 bits, holds every integer. A wider one could round, so it says <c>float32(...)</c>.</summary>
+    const int WholeFloats = 1 << 24;
+
     /// <summary>
-    /// Converts an integer to a fixed-point type when the full range fits without rounding.
+    /// Converts an integer to a fixed-point type or <c>float32</c> when the full range fits without rounding.
     /// Leaves operands unchanged if out of range or in shaders.
     /// </summary>
     Expr AsNumber(Expr e, PType to, Span at) {
+        if (to.IsFloat && e.Type.Pir is { IsInt: true } whole && e.Range.Within(new(-WholeFloats, WholeFloats))) {
+            return Remainderless(e, to.Element, at) ?? new Cast(new Ty.Plain(to.Element with { Lanes = whole.Lanes }), ConvertOp.Convert, e);
+        }
+        // Elsewhere a place takes a whole number of another type at exact width (`Fit`). Shaders have none, and take what fits as it is.
+        if (where == Where.Shader && to is { IsInt: true, IsVector: false } && e.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } from && from.Type != to && e.Range.Within(Range.Of(to))) {
+            return In(e, new Ty.Plain(to));
+        }
         if (where == Where.Shader || !to.IsFixed || e.Type.Pir is not { IsInt: true } t) return e;
         var (type, scale) = (new Ty.Plain(to.Element with { Lanes = t.Lanes }), Fixed.Scale(to.Kind));
         var range = e.Range.Through(n => n * scale, e.Range.ExcludesZero);

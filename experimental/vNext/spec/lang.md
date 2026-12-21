@@ -105,9 +105,10 @@ form arrays, including `[x]` for one element.
   beside an integer defaults to `fixed64`. In a product expected to give
   `fixed64`, a literal or integer paired with `unit64` takes `fixed64`.
 - An integer converts implicitly to a fixed-point destination if its
-  inferred range fits. Conversion to `float32` and conversions in shaders
-  require explicit syntax. An integer quotient also requires explicit
-  conversion. In a fixed-point or floating-point context, bare integer
+  inferred range fits, and to `float32` if it is within ±2²⁴, where
+  `float32` holds every integer: with `n` in `0..96`, a shader writes
+  `n * 0.15`. A wider one could round and says `float32(...)`. An integer
+  quotient also requires explicit conversion. In a fixed-point or floating-point context, bare integer
   division must have no remainder. `8 / 2` gives 4. Use `7.0 / 2` for 3.5.
 
 An untyped `const` stands for its parenthesized expression, typed at each
@@ -367,7 +368,8 @@ slice, stands before an `else` or goes into a place,
 `+ - * / % & >>`, unary `-`, `sum`, `min`, `max`, `clamp`, `abs` and `if` are
 exact up to 128 bits, in parentheses and inside one another too, on single
 numbers and over lanes alike. Any other operator needs operands that fit their
-types. Shaders have no exact width.
+types. Shaders have no exact width, but a place in them too takes a single
+integer of any integer type that is proved to fit.
 
 A place is a result, an argument, a member, the target of an assignment, a
 `let`, `var` or `const`, an element of a constant, a lane of a typed vector,

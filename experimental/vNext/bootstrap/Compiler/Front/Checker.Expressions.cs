@@ -639,14 +639,14 @@ public sealed partial class Checker {
             // Prefer a fixed-point lane over an integer lane outside floating-point contexts.
             foreach (var n in s.Nodes) {
                 var own = Own(n);
-                if (own?.Pir is { } p && (element is null || p.IsFixed)) {
+                if (own?.Pir is { } p && (element is null || !p.IsInt)) {
                     element = new Ty.Plain(p.Element);
-                    if (!p.IsInt || where == Where.Shader || InFloats) break;
+                    if (!p.IsInt) break;
                 }
                 // Propagate an earlier error to suppress cascading untyped-literal errors.
                 if (own is { IsUnknown: true }) want = own;
             }
-            if (element?.Pir is { IsInt: true } && where != Where.Shader && !InFloats && s.Nodes.Any(n => Flexible(n) && Divided(n))) element = (Ty.Plain)Ty.Fixed64;
+            if (element?.Pir is { IsInt: true } && s.Nodes.Any(n => Flexible(n) && Divided(n))) element = (Ty.Plain)(InFloats ? Ty.Float32 : Ty.Fixed64);
             var lone = element is not null ? element : want is null ? Unsettled(s.Nodes) : InFloats ? Ty.Float32 : Ty.Fixed64;
             if (lone.IsUnknown) {
                 return UnknownValue;
@@ -1563,6 +1563,7 @@ public sealed partial class Checker {
             // Use the expected fixed-point type beside an integer, defaulting to fixed64.
             if (hint.Pir is { IsInt: true } && Divided(s) && where != Where.Shader && !InFloats && (wanted is null || wanted.Pir is { IsFixed: true }))
                 hint = wanted is null ? Ty.Fixed64 : ElementOf(wanted);
+            else if (hint.Pir is { IsInt: true } && Divided(s) && InFloats) hint = Ty.Float32;
             // In exact-width contexts, untyped integer constants keep their exact mathematical value.
             if (asItIs && hint is Ty.Plain { IsWhole: true } whole && Exactly(s) is { } made) {
                 var exact = Range.Exactly(made);
@@ -2499,7 +2500,7 @@ public sealed partial class Checker {
         Ty? Own(Syntax bare, Ty t) => meets && t.Pir is { IsInt: true } it && (bare.Kind != SyntaxKind.Text) && !Divided(bare)
             && Quietly(bare, null) is { Type.IsUnknown: false } alone && !alone.Range.Within(Range.Of(it.Element)) ? null : Beside(bare, t);
         // A decimal arm beside an integer can take its type from a fixed-point result.
-        Ty Beside(Syntax bare, Ty t) => t.Pir is { IsInt: true } && where != Where.Shader && !InFloats && Divided(bare) ? want?.Pir is { IsFixed: true } ? want : Ty.Fixed64 : t;
+        Ty Beside(Syntax bare, Ty t) => t.Pir is { IsInt: true } && Divided(bare) ? InFloats ? Ty.Float32 : want?.Pir is { IsFixed: true } ? want : Ty.Fixed64 : t;
         if (condition.Type.IsUnknown || a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }

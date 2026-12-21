@@ -132,6 +132,9 @@ static class ExtractionLaws {
         ("fn f(n: u32 in 0..=9) -> u64 { let big: u64 = 4294967290 let s = big + n let x = s ^ n let y = (x >> n) << n return wrap(y * n + s) }", n => (long)(((((4294967290UL + (ulong)n) ^ (ulong)n) >> (int)n) << (int)n) * (ulong)n + 4294967290UL + (ulong)n)),
         ("fn f(n: u32 in 0..=9) -> i64 { let a: i64 = -5 let s = a * n - 7u8 return s }", n => -5 * n - 7),
         ("fn f(n: u32 in 0..=9) -> i64 { let a: i32 = -5 let s = a + n return s }", null),
+        // An integer that `float32` holds exactly goes into it by itself, in a formula, an argument, a lane and an arm of an `if`.
+        ("fn g(n: u32 in 0..=9) -> float32 { let half = n * 0.5 let two: float32x2 = (n, 0.25) return max(half, n) + two.x * two.y + (if n < 4.5 then n else 0.5) } fn f(n: u32 in 0..=9) -> bool { return g(n = n) == g(n = 9 - (9 - n)) and g(n = n) > 6 }", n => n * 1.25 + (n < 5 ? n : 0.5) > 6 ? 1 : 0),
+        ("fn h(x: float32) -> float32 { return x * 2 } fn f(n: u32 in 0..=9) -> bool { return h(x = n) > 9 }", n => n * 2 > 9 ? 1 : 0),
         // A `let` without a type is a place of the type of its operands: only its value has to fit there, however it is made.
         ("fn f(n: u32 in 0..=9) -> u32 { let apart = abs(n - 4) return apart }", n => Math.Abs(n - 4)),
         ("fn f(n: u32 in 0..=9) -> u8 { let heat: u8 = n * 20 let left = max(heat - 90, 0) var more = min(left - 5, 40) else { return 99 } more = more + 1 return more }", n => n * 20 - 95 < 0 ? 99 : Math.Min(n * 20 - 95, 40) + 1),
