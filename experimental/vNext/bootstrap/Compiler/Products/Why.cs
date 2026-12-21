@@ -111,7 +111,7 @@ internal static partial class Why {
         var other = Choose(edited, world.World);
         if (world.World != other.World) throw new IOException($"Compare two versions of `{world.World}`. The second world is `{other.World}`.");
         var target = Find(other, field);
-        if ((target.Type != place.Type && place.Script?.Member is not (".left" or ".running")) || target.Script?.Member != place.Script?.Member ||
+        if ((target.Type != place.Type && place.Script?.Member is not (".ticks_left" or ".running")) || target.Script?.Member != place.Script?.Member ||
             (place.Pool?.Counted == true) != (target.Pool?.Counted == true))
             throw new IOException($"The type of `{field}` changed. Select a field with the same type in both worlds.");
         if (seed && recording != null) throw new IOException("A recording fixes the dice. Give edited sources to --against.");
@@ -233,7 +233,7 @@ internal static partial class Why {
             } else if (type is StructType s && Enumerable.Range(0, s.Fields.Count).FirstOrDefault(i => s.Fields[i].Name == name, -1) is >= 0 and var j) {
                 offset += Measure.Struct(s, LayoutRule.State).Offsets[j];
                 type = s.Fields[j].Type;
-                if (type is StructType record && field[at..] is "" or ".running" or ".left" && ScriptPlace.Named(world, block, name, record) is { } script)
+                if (type is StructType record && field[at..] is "" or ".running" or ".ticks_left" && ScriptPlace.Named(world, block, name, record) is { } script)
                     return new(offset, type) { Script = ScriptPlace.Of(script) with { Member = field[at..] } };
             } else if (prefix == block.Key && world.Made.GetValueOrDefault(block.Key)?.Symbol?.Passes
                 .FirstOrDefault(p => p.Name == name) is { Kernel: { } kernel } pass) {
