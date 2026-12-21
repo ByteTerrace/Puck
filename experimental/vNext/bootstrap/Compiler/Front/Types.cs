@@ -120,6 +120,15 @@ public abstract record Ty {
             : this(name, members.Select(m => new Member(m.Name, m.Type, Seq<string>.Empty)).ToArray(), Seq<string>.Empty, home) { }
         public override string ToString() => Of is null ? Spell(Home, Name) : $"{Spell(Home, Name)}({Of})";
         public int Find(string name) => Enumerable.Range(0, Members.Count).FirstOrDefault(i => Members[i].Name == name, -1);
+        /// <summary>The layout with what the struct says of its numbers, by the bytes at which they lie.</summary>
+        internal StructType Told(StructType st) {
+            // Only numbers are kept in state: a view, whose length a fact can name, never is.
+            if (Facts.Count == 0 || Facts.Any(f => f.Names.Any(n => Members[n.Of].Type is not Plain))) return st;
+            var offsets = Measure.Struct(st, LayoutRule.State).Offsets;
+            LayoutTerm Term(FactName n) => ((Plain)Members[n.Of].Type).Type.Element.Kind is var kind ? new((uint)(offsets[n.Of] + Math.Max(n.Lane, 0) * kind.Size), kind, n.Times) : null!;
+            return st with { Facts = Facts.Select(f => new LayoutFact(f.Names.Select(Term).OrderBy(t => t.At).ToArray(), (Int128)f.Plus)).ToArray() };
+        }
+
         /// <summary>Finds what the struct says that is not so where each member begins with its default, or with zero where it has none.</summary>
         /// <param name="defaults">Whether the defaults count. Without them every member is zero.</param>
         public Fact? Failing(bool defaults) => Facts.FirstOrDefault(f => !f.Holds(n => defaults && Members[n.Of] is var m && m.Start is { } start
@@ -355,7 +364,7 @@ public abstract record Ty {
         Enum e => new EnumType(e.Whole.Kind, e.Set, Laid(e.Values), Laid(e.Retired)) { Optional = e.Optional },
         Record { Names: var (field, count) } => new HandleType(field, count),
         Population p => new PoolType(p.Element.ToLayout(), p.Count, Image(p.Element, p.Element.Starts.ToArray())),
-        Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.IsBroken ? LType.Of(Kind.U8) : m.Type.ToLayout(), m.Was)).ToArray(), r.Retired),
+        Record r => r.Told(new StructType(r.Members.Select(m => new Field(m.Name, m.Name, m.Type.IsBroken ? LType.Of(Kind.U8) : m.Type.ToLayout(), m.Was)).ToArray(), r.Retired)),
         Array a => new ArrayType(a.Element.ToLayout(), a.Count),
         Open => LType.Of(Kind.Open),
         _ => throw new InvalidOperationException($"{this} has no state layout"),

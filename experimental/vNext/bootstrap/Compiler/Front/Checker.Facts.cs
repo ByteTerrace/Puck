@@ -158,9 +158,9 @@ public sealed partial class Checker {
         Ty.Plain or Ty.Special or Ty.Exact or Ty.Table or Ty.Ref or Ty.Owner or Ty.View or Ty.Behaviour or Ty.Open => false, _ => throw new UnreachableException($"nothing says whether `{t}` holds facts"),
     };
 
-    /// <summary>Refuses to keep a struct that says facts where a save, a migration or another world could bring a value that nothing has proved.</summary>
-    Ty NotKept(Ty type, Span at, Edit? fix = null) {
-        Error("T047", at, new($"`{type}` says facts of its members, and cannot stand in `state`, an `input` or a script's parameter yet") { Help = "Keep the members apart there, and make the struct where it is used." }, fix ?? Stand(at, "u32"));
+    /// <summary>Refuses a struct that says facts as an input: what a seat or another world sends has been proved by nothing here.</summary>
+    Ty NotKept(Ty type, Span at) {
+        Error("T047", at, new($"`{type}` says facts of its members, and cannot stand in an `input` yet") { Note = "Nothing here proves what a seat or another world sends.", Help = "Take the members apart, and make the struct in the `tick`." }, Stand(at, "u32"));
         return Ty.Unknown;
     }
 
@@ -180,12 +180,15 @@ public sealed partial class Checker {
 
     /// <summary>Whether a write of <paramref name="value"/> to <paramref name="left"/>, or the target of that assignment, leaves standing what its struct says.</summary>
     bool Keeps(Syntax left, Expr value) {
+        var whole = left;
         if (left.Kind == SyntaxKind.Assign) left = left.Nodes[0];
+        // The write that surely keeps it gives the member what it has.
+        var still = whole == left ? Stand(left.Span, left.Text) : Stand(whole.Span, $"{left.Text} = {left.Text}");
         if (left is not { Kind: SyntaxKind.Select, Nodes.Count: > 0 } || left.Token(TokenKind.Name) is not { } name || Quietly(left.Nodes[0], null) is not { } owner) return true;
         // A write of one lane is a write of the member, with the other lanes as they are.
-        if (owner.Type is Ty.Plain { Type: { IsVector: true } vector } && left.Nodes[0] is { Kind: SyntaxKind.Select, Nodes.Count: > 0 } of && of.Token(TokenKind.Name) is { } whole && "xyzw".IndexOf(left.TextOf(name)[0]) is >= 0 and var lane && lane < vector.Lanes) {
+        if (owner.Type is Ty.Plain { Type: { IsVector: true } vector } && left.Nodes[0] is { Kind: SyntaxKind.Select, Nodes.Count: > 0 } of && of.Token(TokenKind.Name) is { } laned && "xyzw".IndexOf(left.TextOf(name)[0]) is >= 0 and var lane && lane < vector.Lanes) {
             value = new Build(owner.Type, Enumerable.Range(0, vector.Lanes).Select(i => i == lane ? value : LaneOf(owner, i) ?? UnknownValue).ToArray());
-            (left, name) = (of, whole);
+            (left, name) = (of, laned);
             owner = Quietly(of.Nodes[0], null);
         }
         if (owner is not { Type: Ty.Record { Facts.Count: > 0 } r }) return true;
@@ -195,7 +198,7 @@ public sealed partial class Checker {
         foreach (var fact in r.Facts) Learned(fact, Now);
         foreach (var fact in r.Facts.Where(f => f.Names.Any(n => n.Of == member))) {
             if (Holds(Plants.Has(Plants.MemberShort) ? fact with { Plus = fact.Plus - 1 } : fact, i => i == member ? value : Now(i))) continue;
-            Broken(left.Span, r, fact, left.Text, Stand(left.Span, left.Text));
+            Broken(left.Span, r, fact, left.Text, still);
             return false;
         }
         return true;

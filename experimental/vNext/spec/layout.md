@@ -85,6 +85,10 @@ Each type record begins with `u8 kind` and three zero bytes except for kind 26 (
 - `19` `pool<T, N>`: `u32 element`, `u32 N`, `u32 length`, `bytes[length]`: what a member begins as, length 0 for all
   zeros. The default runs know no members, and a migration that adds a part to those that live takes its value from here.
 - `18` struct: `u32 F`, `F` members `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.
+- `27` struct that says facts: as `18`, then `u16 count` and each fact as `bytes[16] plus` (`i128`), `u16 terms` and
+  that many `{u32 at, u8 size, u8 signed, u8 kind, u8 0, i64 times}`, in order of `at`: the number at byte `at` of the
+  struct, `times` over. The terms and `plus` add up to at most 0 in every value (`LAY10`). A fixed-point number
+  counts its steps. A struct without facts stays `18`.
 - `20` `handle`: `str pool` (its field), `u32 N` (the slots of that pool). An index is below `N`, also in a save (`LAY10`).
 - `24` enum, flag set or optional value has `u32 element` (type index for `u8` through `i64`), then
   `u32 form` (0 enum, 1 flag set, 2 enum with payloads, 3 `T?`). Implicit numbers

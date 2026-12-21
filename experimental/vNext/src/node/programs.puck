@@ -9,7 +9,7 @@ import Wholes
 /// Operation kind for a migration instruction.
 export enum Act: u32 {
   none = 0 copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 call = 7 begin = 8 unless = 9 put = 10 repeat = 11
-  hold = 12 gone = 13
+  hold = 12 gone = 13 mend = 14
 }
 
 /// Decoded migration instruction. `next` resets `from`, `to`, and (outside a repeat body) `turns`; other unused fields
@@ -24,11 +24,13 @@ export struct Op {
   rest: u32            // Reserved padding field; must be zero.
   limit: u32           /// new pool slot count (`Act.shrink`) or kept array length (`Act.gone`)
   number: u64          /// expected source value for `Act.unless` to execute following operations
-  bytes: [u8]          /// payload written by `Act.put`, or default element bytes checked by `Act.gone`
+  /// payload written by `Act.put`, default element bytes checked by `Act.gone`, or facts of `Act.mend`
+  bytes: [u8]
   signed: bool         /// true when `Act.hold` compares signed values
   whole: bool          /// true when `Act.hold` clamps integer values rather than fixed-point numbers
-  low: [u8] high: [u8]    /// inclusive little-endian clamp bounds for `Act.hold`
-  within: [u8]         /// human-readable range string logged for `Act.hold`
+  low: [u8]
+  high: [u8]    /// inclusive little-endian clamp bounds for `Act.hold`, or in `low` the start value for `Act.mend`
+  within: [u8]         /// human-readable range string logged for `Act.hold`, or the facts for `Act.mend`
   ops: u32             /// number of operations skipped by `Act.unless` or repeated by `Act.repeat`
   turns: u64           /// extra iterations (`count - 1`) of the enclosing `Act.repeat`
   under: u32           // Remaining operations inside the enclosing repeat body.
@@ -36,7 +38,7 @@ export struct Op {
   to_step: u32         /// byte offset added to the destination offset on each `Act.repeat` iteration
   living: u32          /// source offset of the bits of taken slots that `Act.repeat` goes by, or `every`
   block: u32           /// target block index for `Act.call` (`migrate`), `Act.begin` or `Act.nullh`
-  path: [u8]           /// field path for `Act.hold`, `Act.gone` or `Act.shrink`
+  path: [u8]           /// field path for `Act.hold`, `Act.gone`, `Act.mend` or `Act.shrink`
 }
 
 /// Says that a repeated part of a program is for every element, not only for the taken slots of a pool.
@@ -117,6 +119,13 @@ export fn next(r: &Reader.Cursor, op: &Op) {
       op.path = Reader.string(r = &r)
       op.bytes = Reader.take(r = &r, count = Reader.word(r = &r))
     }
+    mend {
+      op.to = Reader.word(r = &r)
+      op.path = Reader.string(r = &r)
+      op.within = Reader.string(r = &r)
+      op.low = Reader.take(r = &r, count = Reader.word(r = &r))
+      op.bytes = Reader.take(r = &r, count = Reader.word(r = &r))
+    }
     call {
       op.block = Reader.word(r = &r)
       op.from = Reader.word(r = &r)
@@ -152,6 +161,7 @@ export fn writes(op: &Op, arena: u32) -> bool {
       return (n == 1 or n == 2 or n == 4 or n == 8 or n == 16) and sat(to + count * n) <= arena
     }
     gone { return length(op.bytes) > 0 }
+    mend { return length(op.low) > 0 and length(op.bytes) > 2 and sat(to + length(op.low)) <= arena }
   }
 }
 
@@ -168,7 +178,7 @@ export fn reads(program: [u8], arena: u32) -> bool {
       sext, zext { bytes = wrap(op.count * op.narrow) }
       shrink { bytes = Wholes.ceil_divide(a = u64(op.count), b = 64) * 8 }
       gone { bytes = sat(op.count * length(op.bytes)) }
-      none, nullh, begin, put, hold { }
+      none, nullh, begin, put, hold, mend { }
       repeat {
         if op.living != every and op.living + Wholes.ceil_divide(a = u64(op.count), b = 64) * 8 > arena { return false }
       }

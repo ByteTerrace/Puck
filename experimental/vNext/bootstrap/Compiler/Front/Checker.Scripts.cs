@@ -329,8 +329,8 @@ public sealed partial class Checker {
         var line = source.Position(wait.Span.Start).Line;
         if (local.Type.IsKept && !Keeps(local.Type)) {
             Error("A013", l.Declared, new($"`{l.Name}` cannot be kept over the `wait` on line {line}") {
-                Note = $"While a script waits, its locals are part of the saved state, and nothing would prove there what `{local.Type}` says of its members.",
-                Help = "Keep the members in locals of their own, and make the struct again after the `wait`.",
+                Note = $"Until it has a value, it is kept as `{local.Type}` begins, and that breaks what the struct says of its members.",
+                Help = "Give the members of the struct start values that satisfy it.",
             }, Stand(wait.Span, ""));
             return;
         }
