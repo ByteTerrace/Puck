@@ -8,6 +8,8 @@ public sealed record WorldProduct(string World, Plan Plan, FrameProgram? Frame, 
     public IReadOnlyList<string> Dropped { get; init; } = [];
     /// <summary>Module name for each instance key when known (plans store image hashes, not module names).</summary>
     public IReadOnlyDictionary<string, string> Modules { get; init; } = new Dictionary<string, string>();
+    /// <summary>Compiled module of each instance key, specialized with the numbers that the world supplies. Empty for a plan that was loaded.</summary>
+    public IReadOnlyDictionary<string, ModuleProduct> Made { get; init; } = new Dictionary<string, ModuleProduct>();
     /// <summary>Estimated tick time in picoseconds for each ticking instance with number inputs, including defaults.</summary>
     public IReadOnlyList<(string Key, string Module, ulong Time)> Ticks { get; init; } = [];
     /// <summary>Gets the memoized estimated tick duration in picoseconds for a core (usual or longest); the plan stores Steam Deck longest.</summary>
@@ -254,6 +256,7 @@ public static class Composer {
         plan = predecessors.Select(p => p.Plan).FirstOrDefault(p => Alone(p).Hash == Alone(plan).Hash) ?? plan;
         bytes[plan.Hash] = plan.Encode();
         return new WorldProduct(world.Name, plan, frame, bytes, layouts) {
+            Made = made,
             Dropped = dropped, Modules = world.Instances.ToDictionary(i => i.Key, i => i.Module, StringComparer.Ordinal),
             Ticks = stages.Run("price", () => world.Instances.Where(i => made[i.Key] is { Tick: not Block.None, Interface.Numbers.Count: > 0 }).Select(i => (i.Key, i.Module, Timed(made[i.Key], X64.Zen2.Core).Time("tick", true))).ToArray()),
             Tick = Ticking,

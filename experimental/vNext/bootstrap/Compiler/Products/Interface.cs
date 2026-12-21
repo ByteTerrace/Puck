@@ -88,11 +88,16 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
         if (exports.FirstOrDefault(e => e.Name == function) is not { Asker: { } asker } f) {
             return null;
         }
-        var given = f.Parameters.Select((type, i) => (Name: f.Names?[i] ?? "", Type: type)).Where((_, i) => i != 0 && i != asker).ToArray();
+        return Asks(function, [.. f.Parameters.Select((type, i) => (f.Names?[i] ?? "", type))], asker, f.Result, module);
+    }
+
+    /// <summary>Returns the record of a function that <paramref name="home"/> declares, which is empty while that module itself is checked.</summary>
+    internal static Ty.Record Asks(string function, (string Name, Ty Type)[] parameters, int asker, Ty result, string home) {
+        var given = parameters.Where((_, i) => i != 0 && i != asker).ToArray();
         var members = new List<(string, Ty)> { ("asked", Ty.U64), ("answered", Ty.U64), ("waits", Ty.Bool) };
-        if (f.Result != Ty.None) members.Add(("answer", Ty.Enum.Perhaps(Stored(f.Result))));
-        if (given.Length > 0) members.Add(("question", Ty.Enum.Perhaps(new Ty.Record($"{function}.question", given, module))));
-        return new Ty.Record(function, [.. members], module) { Asks = true };
+        if (result != Ty.None) members.Add(("answer", Ty.Enum.Perhaps(Stored(result))));
+        if (given.Length > 0) members.Add(("question", Ty.Enum.Perhaps(new Ty.Record($"{function}.question", given, home))));
+        return new Ty.Record(function, [.. members], home) { Asks = true };
     }
 
     /// <summary>Returns how state holds a function's result: an optional result as an enum with a payload.</summary>

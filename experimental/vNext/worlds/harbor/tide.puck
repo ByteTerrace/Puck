@@ -39,7 +39,9 @@ example {
 
 world tide {
   rate 30
+  port heights from boats.heights
   Tide()
+  Gulls(heights = heights)
   export water = Tide.water
   export cast = Tide.cast
   budget { cpu 64 KiB, gpu 1 MiB }

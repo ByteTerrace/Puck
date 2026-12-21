@@ -100,47 +100,33 @@ static class WitnessLaws {
             _ => throw new RangeWitness.Uncovered($"an argument of type `{t}`"),
         };
 
-        static int Stride(Ty t) => Measure.Of(t.InMemory(), LayoutRule.State) is var (size, align) ? Math.Max(1, Measure.Round(size, align)) : 1;
-
         /// <summary>The address of <paramref name="count"/> drawn values one after the other.</summary>
         BigInteger Memory(Ty t, int count) {
-            var bytes = new byte[Math.Max(1, Stride(t) * count)];
-            for (var i = 0; i < count; i++) Fill(bytes, i * Stride(t), t);
+            var stride = new Ty.View(t, false).Stride;
+            var bytes = new byte[Math.Max(1, stride * count)];
+            for (var i = 0; i < count; i++) Fill(bytes.AsSpan(i * stride), t);
             return witness.Place(bytes);
         }
 
-        void Fill(byte[] bytes, int at, Ty t) {
-            switch (t) {
-                case Ty.Record r: {
-                    var (_, _, offsets) = Measure.Struct((StructType)r.InMemory(), LayoutRule.State);
-                    foreach (var (m, i) in r.Members.Select((m, i) => (m, i))) Fill(bytes, at + offsets[i], m.Type);
-                    break;
-                }
-                case Ty.Array a:
-                    for (var i = 0; i < a.Count; i++) Fill(bytes, at + i * Stride(a.Element), a.Element);
-                    break;
-                case Ty.Enum { Holds: true } e: {
-                    var v = e.Values[rng.Next(e.Values.Count)];
-                    bytes[at] = (byte)v.Number;
-                    if (v.Of is { } of) Fill(bytes, at + e.Placed.Room, of);
-                    break;
-                }
-                default:
-                    foreach (var lanes in Leaves(t)) {
-                        var size = t is Ty.Plain p ? p.Type.Kind.Size : t is Ty.Enum e ? e.Whole.Kind.Size : 8;
-                        foreach (var v in lanes) {
-                            for (var k = 0; k < size; k++) bytes[at + k] = (byte)(v >> (8 * k) & 255);
-                            at += size;
-                        }
-                    }
-                    break;
+        void Fill(Span<byte> bytes, Ty t) {
+            var spots = Arguments.Spots(t);
+            var numbers = new List<BigInteger>();
+            while (numbers.Count < spots.Count) {
+                var s = spots[numbers.Count];
+                numbers.AddRange(s.Of switch {
+                    Ty.View v => Leaves(v).Select(l => l[0]),
+                    Ty.Enum { Set: false } e => [e.Values[rng.Next(e.Values.Count)].Number],
+                    Ty.Enum => [Number(Compiler.Range.Of(s.Lane), 1)],
+                    _ => [Number(s.Of.Domain, s.Lane.IsFixed ? FormulaJudge.Steps(s.Lane.Kind).N : 1)],
+                });
             }
+            Arguments.Write(spots, numbers.ToArray(), bytes);
         }
 
         /// <summary>An enum with payloads as the words that hold it.</summary>
         IEnumerable<BigInteger[]> Words(Ty.Enum e) {
             var bytes = new byte[e.Placed.Size];
-            Fill(bytes, 0, e);
+            Fill(bytes, e);
             return e.WordTypes.Select((t, i) => new[] { new BigInteger(bytes.AsSpan(8 * i, t.Width / 8), true) }).ToList();
         }
     }
