@@ -46,8 +46,11 @@ internal static partial class Why {
         public readonly Dictionary<Pir.Store, Dictionary<int, Series>> Writes = new(ReferenceEqualityComparer.Instance);
     }
 
-    sealed class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick) {
+    sealed class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick, ulong startTick, Population? removed) {
+        public Cause? Removal { get; private set; }
         sealed class Frame(Source source, string name, string[] results) {
+            public Site? Invoked { get; set; }
+            public FunctionSymbol? Declared { get; init; }
             public Source Source { get; } = source;
             public string Function { get; } = name;
             public string Result(int k) => k < results.Length && results[k] != "" ? $"{results[k]} = " : "";
@@ -68,7 +71,7 @@ internal static partial class Why {
         readonly Stack<Scope> scopes = [];
         readonly Stack<Turns> loops = [];
         readonly Dictionary<Module, Dictionary<string, Function>> functions = new(ReferenceEqualityComparer.Instance);
-        readonly Dictionary<(string, string), string[]> members = [];
+        readonly Dictionary<(string, string), (string[] Names, FunctionSymbol? Symbol)> members = [];
         Dictionary<string, Function> current = null!;
         Interpreter run = null!;
         string module = "";
@@ -91,13 +94,13 @@ internal static partial class Why {
             int dot = name.IndexOf('.');
             var owner = dot > 0 ? name[..dot] : module;
             var product = made.Modules[owner];
-            if (!members.TryGetValue((owner, name), out var labels)) {
+            if (!members.TryGetValue((owner, name), out var info)) {
                 var local = name[(dot + 1)..];
-                var result = product.Symbol?.Functions.FirstOrDefault(f => f.Name == local)?.Result;
-                labels = result is Ty.Record r ? [.. Labels(r, "")] : [];
-                members.Add((owner, name), labels);
+                var symbol = product.Symbol?.Functions.FirstOrDefault(f => f.Name == local);
+                info = (symbol?.Result is Ty.Record r ? [.. Labels(r, "")] : [], symbol);
+                members.Add((owner, name), info);
             }
-            return new(product.Source!, name, labels);
+            return new(product.Source!, name, info.Names) { Declared = info.Symbol };
 
             static IEnumerable<string> Labels(Ty type, string prefix) => type is Ty.Record record
                 ? record.Members.SelectMany(m => Labels(m.Type, prefix == "" ? m.Name : $"{prefix}.{m.Name}"))
@@ -179,10 +182,42 @@ internal static partial class Why {
             // the current one first so grouping keeps the test of the displayed increment.
             var stored = frame.Of(s.Stored);
             Cause?[] links = group is null ? [stored, guard, frame.Of(s.Address)] : [guard, stored, frame.Of(s.Address)];
-            var node = new Cause(label, [.. links.OfType<Cause>()]) {
+            var caller = frame.Invoked is { } site && InArena(address)
+                ? new Cause(site.ToString(), []) { Where = site } : null;
+            var node = new Cause(label, [.. links.Prepend(caller).OfType<Cause>()]) {
                 Group = group, Where = At(s),
             };
+            // A later add can reuse this very place (and word) in the same tick.
+            if (removed is { } p && address == CallRecords.Begins + p.Word &&
+                ((ulong)old[0] & p.Bit) != 0 && ((ulong)value[0] & p.Bit) == 0 &&
+                run.Peek(PType.U32, (ulong)(CallRecords.Begins + p.Offset + p.Layout.Generations + sizeof(uint) * p.Place))[0] == p.Generation)
+                Removal = node;
             for (int k = 0; k < type.Kind.Size * type.Lanes; k++) Writes[address + k] = node;
+        }
+
+        // A declared relation can justify arithmetic without generating a branch. Give the
+        // actual operands at the call, and distinguish this from a test that ran.
+        static Cause? Facts(Frame callee, Pir.Call call, ValuesAt env) {
+            if (callee.Declared is not { Facts.Count: > 0 } function) return null;
+            var facts = new List<Cause>();
+            foreach (var fact in function.Facts.DistinctBy(f => f.Said)) {
+                var inputs = new List<string>();
+                foreach (var term in fact.Names) {
+                    var result = term.Of < 0;
+                    var values = result ? call.Results : call.Args;
+                    var index = term.Leaf + (result ? 0 : function.Parameters.Take(term.Of).Sum(p => p.Type.Leaves.Count()));
+                    if ((uint)index >= values.Count) continue;
+                    var v = values[index];
+                    if (v.Type.Kind == Kind.Ptr) continue;
+                    var name = result ? "result" : function.Parameters[term.Of].Name;
+                    inputs.Add($"{name} = {Show(v.Type, env[v.Name])}");
+                }
+                var at = function.Syntax.All(SyntaxKind.Fact).Where(s => s.Text.Contains(fact.Said, StringComparison.Ordinal))
+                    .Select(s => s.Span.Start).FirstOrDefault(function.Syntax.Span.Start);
+                var line = callee.Source.Position(at).Line;
+                facts.Add(new Cause($"{Path.GetFileName(callee.Source.Path)}:{line}  where {fact.Said} (proved at compile time)  {string.Join(", ", inputs)}", []));
+            }
+            return Join(facts);
         }
 
         public void Observe(Instr i, ValuesAt env, bool entering) {
@@ -196,7 +231,9 @@ internal static partial class Why {
                     case Pir.Call c:
                         scopes.Push(new(frame, guard));
                         var args = c.Args.Select(frame.Of).ToArray();
+                        var site = At(i);
                         frame = NewFrame(c.Callee);
+                        frame.Invoked = site;
                         frame.Bind(current[c.Callee].Params, args);
                         break;
                     case If b:
@@ -248,7 +285,8 @@ internal static partial class Why {
                     if (i is Pir.Call call) {
                         for (var k = 0; k < call.Results.Count; k++) {
                             var result = call.Results[k];
-                            frame.Values[result.Name] = Note(i, $"{call.Callee} returned {callee.Result(k)}{Show(result.Type, Get(result))}", scope.Outputs[k]);
+                            frame.Values[result.Name] = Note(i, $"{call.Callee} returned {callee.Result(k)}{Show(result.Type, Get(result))}",
+                                Facts(callee, call, env), scope.Outputs[k]);
                         }
                     } else frame.Bind(i is If b ? b.Results : ((Loop)i).Results, scope.Outputs);
                     break;

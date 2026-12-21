@@ -124,7 +124,7 @@ public static class WhyLaws {
             foreach (var file in Directory.GetFiles(Path.Combine(Paths.Root, "worlds", "pinball"), "*.puck")) {
                 var text = File.ReadAllText(file);
                 if (Path.GetFileName(file) == "eclipse.puck") {
-                    text = text.Replace("begin {", "begin {\n  manual = true\n  live = true\n  silver = eject(right = false)", StringComparison.Ordinal);
+                    text = text.Replace("begin {", "begin {\n  manual = true\n  live = true\n  balls.add(Marble(ball = eject(right = false)))", StringComparison.Ordinal);
                     if (old) text = text.Replace("p = (sign * 10.25, -18), v = (sign * 0.16, 0.8)",
                         "p = (sign * 8, -20), v = (-sign * 0.48, 0.85)", StringComparison.Ordinal);
                 }
@@ -170,7 +170,7 @@ public static class WhyLaws {
         var tape = Path.Combine(Scratch.Fresh("why"), "east.inputs");
         File.WriteAllBytes(tape, new Recording(east, new[] { input }).Encode());
         Includes(Ask(meadow, "Meadow.flock[0].mark", 1, "--recording", tape, "--deeper"),
-            "Meadow.flock[0].mark = 7", "own.flock[i] = sheep", $"question from world {west.World}", "at tick 134, decided at tick 1");
+            "Meadow.flock[0].mark = 7", "own.flock.add(sheep)", $"question from world {west.World}", "at tick 134, decided at tick 1");
     }
 
     public static void Save() {
@@ -225,6 +225,60 @@ public static class WhyLaws {
             """);
         Includes(Ask(game, "Pair.height", 2, "--dice", "1"), "Pair.v.y was 9", "from tick 1", "Pair.v.y = 9", "tick 1)");
         Includes(Ask(game, "Pair.v.x", 2, "--dice", "1"), "never written");
+    }
+
+    public static void Population() {
+        var game = World("""
+            module Grove
+            struct Bird { at: u32 }
+            state {
+              flock: [Bird; ..=65]
+              id: flock.Id
+              age: u32 = 0
+            }
+            begin {
+              let first = flock.add(Bird(at = 4)) else { return }
+              id = first
+            }
+            tick {
+              age = sat(age + 1)
+              if age == 2 {
+                flock.remove(id)
+                flock.add(Bird(at = 88))
+              }
+              if age == 3 { flock.add(Bird(at = 12)) }
+            }
+            world grove {
+              rate 60
+              Grove()
+              budget { cpu 64 KiB, gpu 1 MiB }
+            }
+            """);
+        Includes(Ask(game, "Grove.flock.count", 3), "Grove.flock.count = 2", "at tick 3", "flock.add(Bird(at = 12))");
+        Includes(Ask(game, "Grove.flock[id].at", 1), "Grove.flock[id].at = 4", "flock.add(Bird(at = 4))");
+        Includes(Ask(game, "Grove.flock[id].at", 3), "none", "gone", "removed at tick 2", "flock.remove(id)");
+        Includes(Ask(game, "Grove.flock[0:1].at", 2), "none", "removed at tick 2", "flock.remove(id)");
+        Includes(Ask(game, "Grove.flock[0].at", 3), "Grove.flock[0].at = 88", "flock.add(Bird(at = 88))");
+    }
+
+    public static void Facts() {
+        var game = World("""
+            module Purse
+            state { coins: u32 = 12 price: u32 = 7 balance: u32 = 0 }
+            fn left(bag: u32, taken: u32) -> u32 where taken <= bag {
+              return bag - taken
+            }
+            tick {
+              if price <= coins { balance = left(bag = coins, taken = price) }
+            }
+            world shop {
+              rate 60
+              Purse()
+              budget { cpu 64 KiB, gpu 1 MiB }
+            }
+            """);
+        Includes(Ask(game, "Purse.balance", 1), "Purse.balance = 5", "return bag - taken", "case.puck:3",
+            "where taken <= bag", "taken = 7", "bag = 12", "7 <= 12 was true");
     }
 
     public static void Scalar() {

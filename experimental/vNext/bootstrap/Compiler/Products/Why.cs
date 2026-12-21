@@ -52,6 +52,20 @@ internal static partial class Why {
         var history = new History(made, world, identity, tick, recording);
         if (saved != null) history.Restore(saved, root);
         void Answer(History replay, Location location, ulong when, Compiled? compared = null) {
+            location = location.Resolve(replay.Memory);
+            if (location.Pool is { Counted: false } pool && !pool.Present(replay.Memory)) {
+                var generation = pool.Generation ?? pool.Given(replay.Memory);
+                if (generation == 0 || generation > pool.Given(replay.Memory)) {
+                    say($"{field} = none after tick {when} (no such member yet)");
+                    return;
+                }
+                var gone = pool with { Generation = generation };
+                var removed = replay.Removal(gone);
+                var detail = removed == 0 ? $"already gone at the save at tick {saved?.Tick}" : $"gone, removed at tick {removed}";
+                say($"{field} = none after tick {when} (member {pool.Place}:{generation} {detail})");
+                if (removed != 0) replay.Explain(removed, pool.Word, deeper, say, compared, gone);
+                return;
+            }
             var (time, offset) = location.Writer(replay.Memory, replay.Last);
             var value = location.Read(replay.Memory);
             var origin = time > 0 ? $"last written at tick {time}" : saved != null ? $"already in the save at tick {saved.Tick}" : "never written";
@@ -77,7 +91,7 @@ internal static partial class Why {
         for (ulong t = 0; ; t++) {
             history.PlayTo(t);
             second.PlayTo(t);
-            if (!place.Value(history.Memory).SequenceEqual(target.Value(second.Memory))) {
+            if (!place.Same(history.Memory, target, second.Memory)) {
                 say($"{field} first difference at tick {t}");
                 say($"In {path} with dice {dice}");
                 Answer(history, place, t, seed ? null : edited);
@@ -90,9 +104,9 @@ internal static partial class Why {
         say($"{field} has no difference through tick {tick}.");
     }
 
-    sealed record Location(int Offset, LType Type, List<int>? Tags = null) {
-        int Size => Measure.Of(Type, LayoutRule.State).Size;
-        int Absent(byte[] arena) => Tags?.FirstOrDefault(at => arena[at] == 0, -1) ?? -1;
+    sealed partial record Location(int Offset, LType Type, List<int>? Tags = null, Population? Pool = null) {
+        int Size => Pool is { Counted: true } p ? p.Layout.Words * sizeof(ulong) : Measure.Of(Type, LayoutRule.State).Size;
+        int Absent(byte[] arena) => Pool?.Present(arena) == false ? Pool.Word : Tags?.FirstOrDefault(at => arena[at] == 0, -1) ?? -1;
         public ReadOnlySpan<byte> Value(byte[] arena) => Absent(arena) >= 0 ? [] : arena.AsSpan(Offset, Size);
         public (ulong Tick, int Offset) Writer(byte[] arena, ulong[] times) {
             if (Absent(arena) is >= 0 and var tag) return (times[tag], tag);
@@ -104,10 +118,12 @@ internal static partial class Why {
         }
 
         public string Read(byte[] arena) {
+            if (Pool is { Counted: true } pool) return pool.Count(arena).ToString();
             if (Absent(arena) >= 0) return "none";
             string One(Kind kind, int at) => LocalPlayer.Number(kind, arena.AsSpan(at));
             switch (Type) {
                 case ScalarType s: return One(s.Kind, Offset);
+                case HandleType: return $"{One(Kind.U32, Offset)}:{One(Kind.U32, Offset + sizeof(uint))}";
                 case StructType record:
                     var offsets = Measure.Struct(record, LayoutRule.State).Offsets;
                     var members = record.Fields.Select((f, i) => $"{f.Name} = {new Location(Offset + offsets[i], f.Type).Read(arena)}");
@@ -148,6 +164,7 @@ internal static partial class Why {
         LType type = world.Layout(block.Layout).Root;
         int offset = (int)block.Offset;
         List<int>? tags = null;
+        Population? population = null;
         for (int at = dot; at < field.Length;) {
             while (type is EnumType { Optional: true } optional) {
                 (tags ??= []).Add(offset);
@@ -155,6 +172,16 @@ internal static partial class Why {
                 type = optional.Values[1].Of!;
             }
             var prefix = field[..at];
+            if (type is PoolType pool) {
+                if (field[at..] == ".count") return new(offset, LType.Of(Kind.U32), Pool: new(pool, offset, -1));
+                if (field[at] != '[' || field.IndexOf(']', at + 1) is not (>= 0 and var close))
+                    throw new IOException($"Give a member such as `{prefix}[0]`, or ask for `{prefix}.count`.");
+                population = Member(world, block, pool, offset, prefix, field[(at + 1)..close]);
+                type = pool.Element;
+                offset = population.Slot;
+                at = close + 1;
+                continue;
+            }
             if (field[at] == '[') {
                 var end = field.IndexOf(']', at + 1);
                 if (type is not ArrayType array) throw new IOException($"`{prefix}` is not an array. Remove the index.");
@@ -181,8 +208,8 @@ internal static partial class Why {
                 throw new IOException($"`{prefix}` has no field `{name}`." + (other is null ? "" : $" Try `{other.Key}.{name}`."));
             }
         }
-        if (type is ArrayType) throw new IOException($"Choose an element of `{field}`, for example `{field}[0]`.");
-        return new(offset, type, tags);
+        if (type is ArrayType or PoolType) throw new IOException($"Choose an element of `{field}`, for example `{field}[0]`.");
+        return new(offset, type, tags, population);
     }
 
     static string Name(WorldProduct world, int offset, bool scalar) {
@@ -204,6 +231,14 @@ internal static partial class Why {
                     name += $"[{offset / stride}]";
                     offset %= stride;
                     type = a.Element;
+                } else if (type is PoolType pool) {
+                    var layout = Measure.Pool(pool, LayoutRule.State);
+                    if (offset < layout.Generations) return $"{name} (occupancy word {offset / sizeof(ulong)})";
+                    if (offset < layout.Slots) return $"{name}[{(offset - layout.Generations) / sizeof(uint)}] (generation)";
+                    offset -= layout.Slots;
+                    name += $"[{offset / layout.Stride}]";
+                    offset %= layout.Stride;
+                    type = pool.Element;
                 } else if (type is EnumType { Optional: true } optional) {
                     var room = Measure.Named(optional, LayoutRule.State).Room;
                     if (offset < room) return name + " (tag)";
@@ -305,13 +340,11 @@ internal static partial class Why {
             step.Run.Observe = slice.Observe;
         }
 
-        Slice Trace(ulong tick) {
+        Slice Trace(ulong tick, Population? removed = null) {
             var start = points.Last(p => p.Tick < tick);
-            start.Bytes.CopyTo(Memory, 0);
-            start.Times.CopyTo(Last, 0);
-            now = start.Tick;
+            Restart(start);
             while (now + 1 < tick) Advance();
-            slice = new Slice(made, world, Last, tick, startTick);
+            slice = new Slice(made, world, Last, tick, startTick, removed);
             Advance();
             foreach (var run in linked.Keys) run.Observe = null;
             var result = slice;
@@ -355,7 +388,7 @@ internal static partial class Why {
             }
         }
 
-        public void Explain(ulong time, int offset, bool deeper, Action<string> say, Compiled? compared) {
+        public void Explain(ulong time, int offset, bool deeper, Action<string> say, Compiled? compared, Population? removed = null) {
             var pending = new Queue<(ulong Tick, int Offset)>();
             var visited = new HashSet<(ulong, int)>();
             var lines = deeper ? 80 : 18;
@@ -363,11 +396,12 @@ internal static partial class Why {
             pending.Enqueue((time, offset));
             while (lines > 0 && remaining > 0 && pending.TryDequeue(out var key)) {
                 if (!visited.Add(key)) continue;
-                var trace = Trace(key.Tick);
+                var trace = Trace(key.Tick, key.Tick == time ? removed : null);
                 if (compared != null && key.Tick == time)
                     Edited(compared, trace, time, offset, deeper ? 64 : 16, say);
                 remaining--;
-                if (!trace.Writes.TryGetValue(key.Offset + CallRecords.Begins, out var cause))
+                var cause = trace.Removal ?? trace.Writes.GetValueOrDefault(key.Offset + CallRecords.Begins);
+                if (cause is null)
                     throw new IOException($"Could not recover the write at tick {key.Tick}.");
                 var seen = new HashSet<Cause>();
                 var groups = new HashSet<Series>();
