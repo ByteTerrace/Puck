@@ -41,8 +41,8 @@ export fn entries(boot: &Boot) -> &[Entry] {
 
 /// Returns the complete `Scheduled` records after the entries. Only the stub may write during setup.
 export fn switches(boot: &Boot) -> &[Scheduled] {
-  let at = size(Boot) + u64(boot.worlds) * size(Entry)
-  return claim(&[Scheduled], address(boot) + at, sat(u64(boot.bytes) - at) / size(Scheduled))
+  let at = size(Boot) + boot.worlds * size(Entry)
+  return claim(&[Scheduled], address(boot) + at, sat(boot.bytes - at) / size(Scheduled))
 }
 
 /// Returns the slice of `Scheduled` switches for `entry` in `boot`, or empty if out of bounds.

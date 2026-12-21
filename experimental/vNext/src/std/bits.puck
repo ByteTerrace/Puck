@@ -39,7 +39,7 @@ example {
 /// Packs the even bits of `x` into a `u32`, reversing `spread2`.
 export fn gather2(x: u64) -> u32 {
   var v = x & fermat(k = 0)
-  for i in 0..5 { v = (v | (v >> u64(1 << i))) & fermat(k = i + 1) }
+  for i in 0..5 { v = (v | (v >> (1 << i))) & fermat(k = i + 1) }
   return wrap(u32(v))
 }
 
@@ -51,7 +51,7 @@ fn deposited(x: u64, mask: u64) -> u64 {
   var k: u64 = 0
   for i in 0..64 {
     if (mask >> i) & 1 == 1 {
-      r = r | (((x >> (k & 63)) & 1) << u64(i))
+      r = r | (((x >> (k & 63)) & 1) << i)
       k = k + 1
     }
   }
@@ -65,7 +65,7 @@ fn extracted(x: u64, mask: u64) -> u64 {
   var k: u64 = 0
   for i in 0..64 {
     if (mask >> i) & 1 == 1 {
-      r = r | (((x >> u64(i)) & 1) << (k & 63))
+      r = r | (((x >> i) & 1) << (k & 63))
       k = k + 1
     }
   }
@@ -80,7 +80,7 @@ export fn spread3(x: u32) -> u64 {
   var v = u64(x)
   for i in 0..5 {
     let k = 4 - i
-    v = (v | (v << u64(2 << k))) & triad(k = k)
+    v = (v | (v << (2 << k))) & triad(k = k)
   }
   return v & (triad(k = 0) >> 3)
 }
@@ -93,7 +93,7 @@ example {
 /// Packs bits 0, 3, ..., 60 of `x` into the low 21 bits of a `u32`, reversing `spread3`.
 export fn gather3(x: u64) -> u32 {
   var v = x & (triad(k = 0) >> 3)
-  for i in 0..5 { v = (v | (v >> u64(2 << i))) & triad(k = i + 1) }
+  for i in 0..5 { v = (v | (v >> (2 << i))) & triad(k = i + 1) }
   return wrap(u32(v))
 }
 
@@ -171,7 +171,7 @@ export fn reverse(x: u64) -> u64 {
   var v = x
   for i in 0..3 {
     let m = fermat(k = i)
-    let n = u64(1 << i)
+    let n = 1 << i
     v = ((v & m) << n) | ((v >> n) & m)
   }
   return bswap(v)

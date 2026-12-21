@@ -128,6 +128,14 @@ static class ExtractionLaws {
         ("const t: [u8; 4] = [5, 6, 7, 8] fn f(n: u32 in 0..=9) -> i32 { let v: i32x2 = ((t[n] else 0), n) return v.x * v.y }", n => n < 4 ? (n + 5) * n : 0),
         // A parameter of one type whose lanes alone are open is a typed place.
         ("fn same(x: i32xN) -> i32xN where N in 1..=4 { return x } fn f(n: u32 in 0..=9) -> i32 { return same(x = n) }", n => n),
+        // Of two whole types the one that holds every value of the other is the type of an untyped `let` over both, and a shift counts in any.
+        ("fn f(n: u32 in 0..=9) -> u64 { let big: u64 = 4294967290 let s = big + n let x = s ^ n let y = (x >> n) << n return wrap(y * n + s) }", n => (long)(((((4294967290UL + (ulong)n) ^ (ulong)n) >> (int)n) << (int)n) * (ulong)n + 4294967290UL + (ulong)n)),
+        ("fn f(n: u32 in 0..=9) -> i64 { let a: i64 = -5 let s = a * n - 7u8 return s }", n => -5 * n - 7),
+        ("fn f(n: u32 in 0..=9) -> i64 { let a: i32 = -5 let s = a + n return s }", null),
+        // It never chooses a version: that is left to the arguments of one type, the expected result and bare numbers.
+        ("fn wide(a: T, b: T) -> u32 where T in whole { return bits(T) + (if a == b then 1 else 0) } fn f(n: u32 in 0..=9) -> u32 { let y: u64 = 1 return wide(a = n + y, b = 5u32) }", n => n == 4 ? 33 : 32),
+        ("fn low(a: T, b: T) -> T where T in whole { return min(a, b) } fn f(n: u32 in 0..=9) -> u32 { let y: u64 = 1 let r: u32 = low(a = n + y, b = 5) return r }", n => Math.Min(n + 1, 5)),
+        ("fn wide(a: T, b: T) -> u32 where T in whole { return bits(T) + (if a == b then 1 else 0) } fn f(n: u32 in 0..=9) -> u32 { let y: u64 = 1 return wide(a = n + y, b = 5) }", null),
         // `abs` over lanes is exact where it is compared or added, the least number of the type included.
         ("fn f(n: u32 in 0..=9) -> bool { let a: i32x2 = (if n == 3 then -2147483648 else -5, 4) let b: i32x2 = (n, n) return all(abs(a) + a >= b - 2) and sum(abs(a)) > 2147483650 }", n => 0),
         ("fn f(n: u32 in 0..=9) -> bool { let a: i32x2 = (if n == 3 then -2147483648 else -5, 4) return sum(abs(a)) > 2147483650 and any(abs(a) > 2147483647) }", n => n == 3 ? 1 : 0),

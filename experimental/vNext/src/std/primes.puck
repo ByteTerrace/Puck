@@ -63,7 +63,7 @@ const three_suffice: u64 = 4759123141
 fn passes(n: u64 in 2.., base: u64, inverse: u64) -> bool {
   let one = wrap(0 - n) % n
   let minus_one = n - one
-  let b = (u128(base) << 64) % u128(n)
+  let b = (u128(base) << 64) % n
   let power = n - 1
   let twos = tzcnt(power)
   var x = one
@@ -195,11 +195,11 @@ fn lehman(n: u64) -> u64 {
   // Above n^(1/6), as root^6 > cube^3 >= n.
   let root = isqrt(cube) + 1
   for k in 1..=cube bound 1 << 22 {
-    let four = 4 * u128(k) * u128(n)
+    let four = 4 * u128(k) * n
     let s = isqrt(four)
     // At least n^(1/6) / (4 * sqrt(k)), so a reaches its end above sqrt(4 * k * n) < s + 1.
     let reach = root / (4 * isqrt(k)) + 1
-    for a in s..=s + u128(reach) bound 512 {
+    for a in s..=s + reach bound 512 {
       // Only a == s can satisfy a^2 < four.
       let square: u128 = a * a - four else { continue }
       let b = isqrt(square)

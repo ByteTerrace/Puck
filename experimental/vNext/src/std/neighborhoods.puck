@@ -118,7 +118,7 @@ export fn rebuild(
     let z = wrap(u64(p.cell.z - least.z))
     let y = wrap(u64(p.cell.y - least.y))
     let x = wrap(u64(p.cell.x - least.x))
-    keys[i] = u64(p.index) | (z << (z_at & 63)) | (y << (y_at & 63)) | (x << (x_at & 63))
+    keys[i] = p.index | (z << (z_at & 63)) | (y << (y_at & 63)) | (x << (x_at & 63))
     ids[i] = i
   }
   if not Sorts.by_key(keys = keys, ids = ids, room = stack([u64; n]), room_ids = stack([u32; n])) { return none }
@@ -278,7 +278,7 @@ fn gather(cells: [Cell], center: i64x3, near: &[Cell; 27]) -> Gathered? {
       if (y < 0 and center.y == -9223372036854775808) or (y > 0 and center.y == 9223372036854775807) { continue }
       lookups += deep
       // Cells are ordered by x, y, then z: the three of one x and y lie side by side, and the next three after them.
-      let key: i64x3 = (wrap(center.x + i64(x)), wrap(center.y + i64(y)), low)
+      let key: i64x3 = (wrap(center.x + x), wrap(center.y + y), low)
       at = reach(cells = cells, from = at, key = key) else { return none }
       for _ in 0..3 {
         let c = cells[at] else { break }
@@ -336,10 +336,10 @@ export fn query(
   if seen == 0 or length(found) == 0 {
     return Work(lookups = about.lookups, examined = 0, available = available, written = 0)
   }
-  var cursor: u32 in 0..27 = u32(ordinal % u64(seen))
+  var cursor: u32 in 0..27 = ordinal % seen
   let r = u64(raw(radius))
-  let turned = ordinal / u64(seen)
-  for k in 0..seen { begins[k] = u32(turned % u64(max(near[k].count, 1))) }
+  let turned = ordinal / seen
+  for k in 0..seen { begins[k] = turned % max(near[k].count, 1) }
   var written: u32 = 0
   for looked in 0..budget bound 4294967295 else { return none } {
     if looked == available { break }
@@ -355,10 +355,10 @@ export fn query(
     let begin = begins[cursor]
     // From `begin` on, and around past the cell's last.
     let past: u32 = c.count - done else { return none }
-    let offset = if begin < past then u64(begin) + u64(done) else u64(begin - past)
+    let offset: u64 = if begin < past then begin + done else begin - past
     taken[cursor] = done + 1 else { return none }
     cursor = following(at = cursor, seen = seen)
-    let p = placed[u64(c.start) + offset] else { return none }
+    let p = placed[c.start + offset] else { return none }
     if p.index != excluded {
       if let squared = within(a = origin, b = p.position, r = r) {
         written = retain(kept = found, written = written, c = Near(index = p.index, squared = squared))
@@ -565,7 +565,7 @@ fn beside(center: i64x3, by: i64x3 in -2..=2) -> i64x3? {
 fn settled(cells: &[Cell; 125], center: i64x3, seed: u64) -> u32 in 0..=125 {
   var count: u32 in 0..=125 = 0
   for i in 0..125 {
-    let word = mixed(x = wrap(seed + u64(i / 5)))
+    let word = mixed(x = wrap(seed + (i / 5)))
     if word % 4 == 1 or (word % 4 != 0 and (word >> (i % 5 + 2)) % 2 == 0) { continue }
     let by: i64x3 = ((i / 25) - 2, (i / 5 % 5) - 2, (i % 5) - 2)
     let key = beside(center = center, by = by) else { continue }
@@ -689,9 +689,9 @@ fn nearest_of_all(points: [Point], me: Point, radius: fixed64 in 0..=widest, fou
   for j in 0..length(points) {
     let p = points[j]
     if p.index == me.index { continue }
-    let ax = abs(i128(raw(p.position.x)) - i128(raw(me.position.x)))
-    let ay = abs(i128(raw(p.position.y)) - i128(raw(me.position.y)))
-    let az = abs(i128(raw(p.position.z)) - i128(raw(me.position.z)))
+    let ax = abs(raw(p.position.x) - i128(raw(me.position.x)))
+    let ay = abs(raw(p.position.y) - i128(raw(me.position.y)))
+    let az = abs(raw(p.position.z) - i128(raw(me.position.z)))
     if ax > r or ay > r or az > r { continue }
     let d = ax * ax + ay * ay + az * az
     if d > r * r { continue }
@@ -711,7 +711,7 @@ fn any_kept(found: [Near], index: u32) -> bool {
 fn hashed(found: [Near]) -> u64 {
   var h: u64 = 0xCBF29CE484222325
   for k in 0..length(found) {
-    h = wrap((h ^ u64(found[k].index)) * 0x100000001B3)
+    h = wrap((h ^ (found[k].index)) * 0x100000001B3)
     h = wrap((h ^ found[k].squared) * 0x100000001B3)
   }
   return h

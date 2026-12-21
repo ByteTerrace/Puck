@@ -22,8 +22,8 @@ export fn philox(counter: u32x4, key: u32x2) -> u32x4 {
   var k = key
   for round in 0..10 {
     if round > 0 { k = (wrap(k.x + w0), wrap(k.y + w1)) }
-    let p0 = u64(c.x) * m0
-    let p1 = u64(c.z) * m1
+    let p0 = c.x * m0
+    let p1 = c.z * m1
     c = (u32(p1 >> 32) ^ c.y ^ k.x, wrap(u32(p1)), u32(p0 >> 32) ^ c.w ^ k.y, wrap(u32(p0)))
   }
   return c
@@ -69,7 +69,7 @@ example {
 /// Scales `draw` into `low..high` with bucket counts differing by at most one. Returns `low` if `high <= low`.
 export fn between(draw: u32, low: i32, high: i32) -> i32 {
   let width = if high <= low then 0 else wrap(u32(high - low))
-  let offset = (u64(draw) * u64(width)) >> 32
+  let offset = (draw * u64(width)) >> 32
   return wrap(low + i32(offset))
 }
 
