@@ -241,3 +241,27 @@ example {
   let bat = roll(ball = Ball(p = (-5, 16), v = (0, 4), serving = false), left = l, right = r)
   bat.v.y < 0 and bat.p.y < 18
 }
+
+// A ball can balance on the crown of a round post. The sweep clearance
+// and gravity remainder must not make it creep after it has settled.
+every(right: bool) {
+  let l = flip(before = Springs.Spring(), right = false, down = false)
+  let r = flip(before = Springs.Spring(), right = true, down = false)
+  let p: fixed64x2 = (if right then 9 else -9, 0.4)
+  let b = roll(ball = Ball(p = p, serving = false), left = l, right = r)
+  let c = roll(ball = b, left = l, right = r)
+  b.v == 0 and c.v == 0 and c.p == b.p and c.spent == 0
+}
+
+// Start a radius above the rest pose, including both ends. Try the full
+// speed range while the bat swings into the ball or remains at rest.
+every(t: fixed64 in 0..=1, speed: fixed64 in 0..=4, right: bool, down: bool) {
+  let rest = flip(before = Springs.Spring(), right = right, down = false)
+  let l = flip(before = Springs.Spring(), right = false, down = down)
+  let r = flip(before = Springs.Spring(), right = true, down = down)
+  let p = rest.rail.a + (rest.rail.b - rest.rail.a) * t - (0, 1.56)
+  let b = roll(ball = Ball(p = clamp(p), v = (0, speed), serving = false), left = l, right = r)
+  let rail = if right then r.rail else l.rail
+  let g = Cushions.offset(rail = rail, at = b.p)
+  g.y < 0 and sum(g * g) >= 1.374 * 1.374
+}
