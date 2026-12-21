@@ -27,6 +27,16 @@ Ctrl+C: it saves, checks the saves and prints the state. It exits with 1 if a wo
 does not run the last edit. `--ticks n` instead computes n ticks as fast as it can and
 takes no edits.
 
+## Asking why
+
+Run `puckc why worlds/nightshift Keeper.heat --tick 2 --dice 1234` to see the last
+assignment, its conditions and the values they used. The tick is absolute, starting
+at 1. Use `--deeper` for more of the chain. This plays from the start with vacant
+seats and no other worlds. The default dice are `0`. No save is written.
+
+The interpreter replays the source assignment even when it wrote the same
+value. A field that still holds its starting value can therefore have a writer.
+
 ## Changing several files
 
 Include the `rename` command in the commit

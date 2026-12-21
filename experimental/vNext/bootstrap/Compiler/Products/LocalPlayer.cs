@@ -12,6 +12,9 @@ namespace Puck.Compiler;
 public static partial class LocalPlayer {
     static bool Windows => OperatingSystem.IsWindows();
 
+    internal static Identity IdentityOf(string family, string dice) =>
+        new(Digest.Of(EcdsaP384.TestRoot), default, family, dice.PadRight(32, '0'));
+
     public static IEnumerable<string> StubSources(string home) {
         var src = Path.Combine(home, "src");
         var stub = Path.Combine(src, "stub");
@@ -123,7 +126,7 @@ public static partial class LocalPlayer {
         if (fresh || record.Worlds.Count == 0) {
             // Eight hex digits keep the starting seed short enough to repeat with --fresh --dice.
             dice ??= System.Security.Cryptography.RandomNumberGenerator.GetHexString(8, true);
-            record = record with { Worlds = families.Select(f => new InstallRecord.World(new Identity(Digest.Of(EcdsaP384.TestRoot), default, f, dice.PadRight(32, '0')))).ToArray() };
+            record = record with { Worlds = families.Select(f => new InstallRecord.World(IdentityOf(f, dice))).ToArray() };
         }
         var rolled = record.Worlds[0].Of.Nonce.TrimEnd('0').PadLeft(1, '0');
         if (dice is not null && dice.TrimEnd('0').PadLeft(1, '0') != rolled) throw new IOException($"Existing world uses dice `{rolled}`; pass `--fresh --dice {dice}` to start a new world");
@@ -228,7 +231,7 @@ public static partial class LocalPlayer {
         return failed.Count == 0 ? 0 : 1;
     }
 
-    static string Number(Kind kind, ReadOnlySpan<byte> bytes) {
+    internal static string Number(Kind kind, ReadOnlySpan<byte> bytes) {
         var n = new BigInteger(bytes[..kind.Size], !Int.Signed(kind));
         return kind == Kind.Bool ? n.IsZero ? "false" : "true" : Bounds.Spell(kind, n);
     }

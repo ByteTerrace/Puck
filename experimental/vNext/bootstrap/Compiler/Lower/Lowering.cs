@@ -20,6 +20,14 @@ public sealed partial class Lowering {
 
     /// <summary>Maps the extra <see cref="Prove"/> observations in <see cref="Believed"/> to expressions. Null in ordinary lowering.</summary>
     Dictionary<Prove, Expr>? beliefs;
+    bool explaining;
+
+    /// <summary>Keep each source assignment visible to the interpreter, including equal and repeated writes.</summary>
+    internal static Module Explained(ModuleSymbol module, Seq<Seq<UInt128>>? given) {
+        var made = new Lowering(module, given) { explaining = true }.Module();
+        Verifier.Verify(made);
+        return made;
+    }
 
     /// <summary>Lowers without optimization so interpreter tests can check inferred integer and fixed-point ranges (<c>spec/pir.md</c> §3.3).</summary>
     /// <remarks>Keeps unused values and disables speculation because a range can depend on its guard. Skips literals and contradictory constants.</remarks>
@@ -59,8 +67,8 @@ public sealed partial class Lowering {
             return lower(this, f);
         }
         // The body names the variables of the module it was checked in.
-        Function There() => lower(kept.Module == module ? this : new Lowering(kept.Module, numbers) { beliefs = beliefs }, kept.Symbol);
-        var made = beliefs is null ? kept.Lowered(numbers, There) : There();
+        Function There() => lower(kept.Module == module ? this : new Lowering(kept.Module, numbers) { beliefs = beliefs, explaining = explaining }, kept.Symbol);
+        var made = beliefs is null && !explaining ? kept.Lowered(numbers, There) : There();
         var by = f.Syntax.Span.Start - kept.Symbol.Syntax.Span.Start;
         return by == 0 ? made : made with { Body = Moved(made.Body) };
         Region Moved(Region r) => r with { Body = r.Body.Select(i => Rewrite.Map(i, v => v, v => v, Moved) with { Mark = i.Mark.At > 0 ? new(i.Mark.At + by) : i.Mark }).ToArray() };
@@ -285,6 +293,7 @@ public sealed partial class Lowering {
 
 
         public void StoreAll(LayoutDescriptor layout, int field, Value[] values, Value at) {
+            if (owner.explaining) return; // Already stored at the source assignment.
             for (var i = 0; i < values.Length; i++) {
                 Add(new Pir.Store(values[i], at, ModuleSymbol.OffsetOf(layout, field, i)));
             }
@@ -508,6 +517,16 @@ public sealed partial class Lowering {
 
         void Store(Place p, Value[] values) {
             var all = now.TryGetValue(p.Root, out var known) ? (Value[])known.Clone() : Zeros(p.Root.Type);
+            if (owner.explaining && p.Root.Kind == VariableKind.State) {
+                // A borrowed &state sees the same bytes. Reload so a later read follows this assignment,
+                // even when the assigned value was a constant shared by several statements.
+                values = (Value[])values.Clone();
+                for (var i = 0; i < values.Length; i++) {
+                    int offset = ModuleSymbol.OffsetOf(owner.module.State!, p.Root.Index, p.Leaf + i, p.Lane);
+                    Add(new Pir.Store(values[i], State!, offset));
+                    values[i] = Emit(v => new Load(v, State!, offset), p.Root.Name, values[i].Type);
+                }
+            }
             if (p.Lane >= 0) {
                 all[p.Leaf] = Emit(v => new Insert(v, all[p.Leaf], p.Lane, values[0]), p.Root.Name, all[p.Leaf].Type);
             } else {
@@ -621,7 +640,7 @@ public sealed partial class Lowering {
         public Value One(Expr e) => Eval(e)[0];
 
         /// <summary>Gets whether <paramref name="e"/> may be evaluated speculatively before its guard (disabled during <c>Believed</c>).</summary>
-        bool Early(Expr e) => owner.beliefs is null && Ready(e);
+        bool Early(Expr e) => owner.beliefs is null && !owner.explaining && Ready(e);
 
         /// <summary>Accepts eager expressions. Recurses through proved integer add/sub/min/max, integer convert/wrap, comparisons and choices.</summary>
         static bool Ready(Expr e) => e.Eager || e switch {

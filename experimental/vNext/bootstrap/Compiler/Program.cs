@@ -15,6 +15,8 @@ public static class Program {
                                                   Resume from <dir>/run/<world>[+<world>...].
                                                   --fresh replaces that save. Use --fresh --dice d to repeat a seed
                                                   (1 to 32 hex digits). --frames includes healthy 300-frame reports.
+        puckc why <path> <instance.field> --tick n [--dice d] [--deeper]
+                                                  Explain the last assignment and the values that led to it.
         puckc check <path>... [--fix] [--json]    Check sources and run examples and `every` tests. --fix applies
                                                   edits marked as fixes in place, even if errors remain.
                                                   --json prints diagnostics as JSON Lines and omits file update notices.
@@ -87,6 +89,7 @@ public static class Program {
         var (output, platform, subsystem, fix, json) = ("out", "", "", args is ["format", ..], false);
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         ulong ticks = 0;
+        bool deeper = false;
         string? only = null;
         var runs = Times.Runs;
         var (fresh, frames, headless, dice, listing, upper, weave) = (false, false, false, (string?)null, false, false, false);
@@ -95,7 +98,14 @@ public static class Program {
                 case "--fresh" when args[0] == "run": fresh = true; break;
                 case "--frames" when args[0] == "run": frames = true; break;
                 case "--headless" when args[0] == "run": headless = true; break;
-                case "--dice" when args[0] == "run":
+                case "--deeper" when args[0] == "why": deeper = true; break;
+                case "--tick" when args[0] == "why":
+                    if (++i >= args.Length || !ulong.TryParse(args[i], out ticks) || ticks == 0) {
+                        Console.Error.WriteLine("puckc: --tick requires a positive integer");
+                        return 2;
+                    }
+                    break;
+                case "--dice" when args[0] is "run" or "why":
                     if (++i >= args.Length || args[i].Length is 0 or > 32 || !args[i].All(char.IsAsciiHexDigit)) {
                         Console.Error.WriteLine("puckc: --dice requires 1 to 32 hexadecimal digits (0-9, a-f)");
                         return 2;
@@ -127,6 +137,19 @@ public static class Program {
                     Console.Error.WriteLine($"puckc: unknown or incomplete option `{option}` for `{args[0]}`\n{Usage}");
                     return 2;
                 default: paths.Add(args[i]); break;
+            }
+        }
+        if (args is ["why", ..]) {
+            if (paths.Count != 2 || ticks == 0) {
+                Console.Error.WriteLine("puckc: give a world, a field and a tick, for example `puckc why worlds/nightshift Keeper.heat --tick 1 --dice 1234`");
+                return 2;
+            }
+            try {
+                Why.Say(paths[0], paths[1], ticks, dice ?? "0", deeper, Console.WriteLine);
+                return 0;
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException or Formats.Refusal) {
+                Console.Error.WriteLine($"puckc: {e.Message}");
+                return 1;
             }
         }
         var asked = args is ["ask", ..] && programs[0].Count > 0 || args is ["rename" or "change" or "move", ..] && programs[0].Count > 1 ? programs[0][..(args[0] switch { "ask" => 1, "move" => programs[0].TakeWhile(p => !Directory.Exists(p) && !File.Exists(p)).Count(), _ => 2 })] : [];

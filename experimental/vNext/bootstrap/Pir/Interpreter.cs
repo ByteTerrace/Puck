@@ -33,6 +33,10 @@ public sealed class Interpreter(Module module, byte[] memory) {
     public Action<Loop, long>? Turned { get; init; }
     /// <summary>Reports the bytes in use of each buffer whose length is known only when the code runs.</summary>
     public Action<Stack, long>? Cleared { get; init; }
+    /// <summary>Reports the destination before each store, even when the bytes do not change.</summary>
+    public Action<int, int>? Writing { get; init; }
+    /// <summary>Observes instruction entry and completion with live SSA values. Terminators only enter.</summary>
+    public Action<Instr, IReadOnlyDictionary<string, BigInteger[]>, bool>? Observe { get; set; }
 
     /// <summary>Gets or sets the remaining instruction budget before throwing.</summary>
     public long Steps { get; set; } = long.MaxValue;
@@ -91,12 +95,19 @@ public sealed class Interpreter(Module module, byte[] memory) {
     }
 
     /// <summary>Executes a region. Because SSA names are unique per function, all regions share one environment table.</summary>
-    Instr Run(Seq<Instr> body, Dictionary<string, BigInteger[]> env, out BigInteger[][] values) {
+    Instr Run(Seq<Instr> body, Dictionary<string, BigInteger[]> env, out BigInteger[][] values) =>
+        Observe is null ? Run<Ordinary>(body, env, out values) : Run<Observed>(body, env, out values);
+
+    // Specialize once per region so an ordinary run has no per-instruction trace tests.
+    readonly struct Ordinary;
+    readonly struct Observed;
+    Instr Run<T>(Seq<Instr> body, Dictionary<string, BigInteger[]> env, out BigInteger[][] values) where T : struct {
         foreach (var i in body) {
             // Count terminators as well, so even a loop containing only next consumes its budget.
             if (--Steps < 0) {
                 throw new InvalidOperationException("PIR execution exceeded the instruction limit");
             }
+            if (typeof(T) == typeof(Observed)) Observe!(i, env, true);
             switch (i) {
                 case Yield y: values = [.. y.Values.Select(v => env[v.Name])]; return y;
                 case Next n: values = [.. n.Values.Select(v => env[v.Name]), .. (n.While is { } w ? [env[w.Name]] : Array.Empty<BigInteger[]>())]; return n;
@@ -108,6 +119,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     } else {
                         Step(i, env);
                     }
+                    if (typeof(T) == typeof(Observed)) Observe!(i, env, false);
                     break;
             }
         }
@@ -272,6 +284,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 var t = s.Stored.Type;
                 var size = Size(t.Element);
                 var v = V(s.Stored);
+                Writing?.Invoke(at, size * t.Lanes);
                 for (var k = 0; k < t.Lanes; k++) {
                     Write(t.Element, at + k * size, v[k]);
                 }

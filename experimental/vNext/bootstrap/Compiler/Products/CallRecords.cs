@@ -623,6 +623,15 @@ public static class CallRecords {
     /// </summary>
     internal static byte[] Play(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, Digest id, ulong ticks,
         Func<Block, ModuleProduct, IReadOnlyList<string>, byte[], Interpreter> run) {
+        var play = Wire(modules, world, id, run);
+        for (var t = 1UL; t <= ticks; t++) play.Advance(t);
+        return play.Memory[..(int)world.Plan.ArenaSize];
+    }
+
+    internal sealed record Step(Block Block, Interpreter Run, int Self, int Env, bool Begins, bool Ticks);
+
+    internal static Playback Wire(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, Digest id,
+        Func<Block, ModuleProduct, IReadOnlyList<string>, byte[], Interpreter> run) {
         var plan = world.Plan;
         var arena = Arena.Genesis(plan, d => world.Layouts[d]);
         // A module that only begins, such as one that draws a map, runs too.
@@ -632,7 +641,7 @@ public static class CallRecords {
         var envs = (arena.Length + 7) / 8 * 8;
         var memory = new byte[envs + code.Sum(c => 40 + 8 * c.Block.Inputs.Count)];
         arena.CopyTo(memory, 0);
-        var steps = new List<(Interpreter Run, int Self, int Env, bool Begins, bool Ticks)>();
+        var steps = new List<Step>();
         var at = envs;
         foreach (var (b, m) in code) {
             var roots = m.Pir!.Functions.Where(f => f.Name is "tick" or "begin").Select(f => f.Name).ToList();
@@ -647,18 +656,25 @@ public static class CallRecords {
                 list += 8;
             }
             var one = run(b, m, roots, memory);
-            steps.Add((one, Begins + (int)b.Offset, Begins + at, roots.Contains("begin"), roots.Contains("tick")));
+            steps.Add(new(b, one, Begins + (int)b.Offset, Begins + at, roots.Contains("begin"), roots.Contains("tick")));
             at = list;
         }
-        for (var t = 1UL; t <= ticks; t++) {
+        return new Playback(plan, memory, steps);
+    }
+
+    internal sealed class Playback(Plan plan, byte[] memory, List<Step> steps) {
+        internal byte[] Memory => memory;
+        internal void Advance(ulong t, Action<Step, string>? entering = null) {
             foreach (var s in steps) BinaryPrimitives.WriteUInt64LittleEndian(memory.AsSpan(s.Env - Begins), t);
             if (t == 1) {
                 foreach (var s in steps.Where(s => s.Begins)) {
+                    entering?.Invoke(s, "begin");
                     s.Run.Steps = 1_000_000_000;
                     s.Run.Call("begin", [[s.Self], [s.Env]]);
                 }
             }
             foreach (var s in steps.Where(s => s.Ticks)) {
+                entering?.Invoke(s, "tick");
                 s.Run.Steps = 1_000_000_000;
                 s.Run.Call("tick", [[s.Self], [s.Env]]);
             }
@@ -669,6 +685,5 @@ public static class CallRecords {
                     BinaryPrimitives.WriteUInt64LittleEndian(record[(int)Ask.AskedAt..], t);
             }
         }
-        return memory[..arena.Length];
     }
 }

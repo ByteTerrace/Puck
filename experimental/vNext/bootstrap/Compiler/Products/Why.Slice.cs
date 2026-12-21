@@ -1,0 +1,190 @@
+using System.Numerics;
+using Puck.Formats;
+using Puck.Pir;
+using ValuesAt = System.Collections.Generic.IReadOnlyDictionary<string, System.Numerics.BigInteger[]>;
+
+namespace Puck.Compiler;
+
+internal static partial class Why {
+    // A dynamic dependence graph (Agrawal and Horgan, PLDI 1990). Nodes describe occurrences,
+    // not instructions. A loop can give the very same SSA name a different parent on each turn.
+    sealed class Cause(string? text, Cause[] parents) {
+        public string? Text { get; } = text;
+        public Cause[] Parents { get; } = parents;
+        public (ulong Tick, int Offset)? Earlier { get; init; }
+    }
+
+    sealed class Slice(Compiled made, WorldProduct world, ulong[] last, ulong tick) {
+        sealed class Frame(Source source, string name) {
+            public Source Source { get; } = source;
+            public string Function { get; } = name;
+            public readonly Dictionary<string, Cause?> Values = new(StringComparer.Ordinal);
+            public Cause? Of(Value v) => Values.GetValueOrDefault(v.Name);
+            public void Bind(Seq<Value> names, Cause?[] inputs, int skip = 0) {
+                for (var i = 0; i < inputs.Length; i++) Values[names[skip + i].Name] = inputs[i];
+            }
+        }
+
+        sealed class Scope(Frame frame, Cause? guard) {
+            public Frame Frame { get; } = frame;
+            public Cause? Guard { get; } = guard;
+            public Cause?[] Outputs = [];
+        }
+
+        readonly Stack<Scope> scopes = [];
+        readonly Stack<(Loop Loop, long Turn)> loops = [];
+        readonly Dictionary<Module, Dictionary<string, Function>> functions = new(ReferenceEqualityComparer.Instance);
+        Dictionary<string, Function> current = null!;
+        Interpreter run = null!;
+        string module = "";
+        Frame frame = null!;
+        Cause? guard;
+        public Dictionary<int, Cause> Writes { get; } = [];
+
+        public void Enter(Interpreter interpreter, Module linked, string name) {
+            // Each block has its own interpreter stack. Only arena memory crosses the boundary.
+            foreach (var at in Writes.Keys.Where(a => !InArena(a)).ToArray()) Writes.Remove(at);
+            run = interpreter;
+            module = linked.Name;
+            if (!functions.TryGetValue(linked, out current!))
+                functions.Add(linked, current = linked.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal));
+            frame = NewFrame(name);
+            guard = null;
+        }
+
+        Frame NewFrame(string name) {
+            var owner = name.IndexOf('.') is > 0 and var dot ? name[..dot] : module;
+            return new(made.Modules[owner].Source!, name);
+        }
+
+        string At(Instr i) {
+            var line = frame.Source.Position(i.Mark.At).Line;
+            return $"{Path.GetFileName(frame.Source.Path)}:{line}  {frame.Source.Line(line).Trim()}";
+        }
+
+        static Cause? Join(params IEnumerable<Cause?> links) {
+            Cause? first = null;
+            List<Cause>? many = null;
+            foreach (var link in links) {
+                if (link is null || link == first) continue;
+                if (first is null) first = link;
+                else (many ??= [first]).Add(link);
+            }
+            return many is null ? first : new Cause(null, [.. many]);
+        }
+
+        static Cause Note(string text, params Cause?[] why) => new(text, [.. why.OfType<Cause>().Distinct()]);
+        string Turn => loops.TryPeek(out var loop) ? $", iteration {loop.Turn}" : "";
+        bool InArena(int at) => (uint)(at - CallRecords.Begins) < last.Length;
+
+        static string Show(PType type, BigInteger[] values) {
+            string One(BigInteger n) => type.Kind == Kind.Bool ? n.IsZero ? "false" : "true" : Bounds.Spell(type.Kind, n);
+            string Lanes(IEnumerable<string> items) => values.Length == 1 ? items.First() : $"({string.Join(", ", items)})";
+            return Lanes(values.Select(One)) + (type.IsFixed ? $" (raw {Lanes(values.Select(n => n.ToString()))})" : "");
+        }
+
+        string Name(int offset) {
+            foreach (var b in world.Plan.Blocks) {
+                if (offset < b.Offset || offset >= b.Offset + b.Size) continue;
+                var layout = world.Layout(b.Layout);
+                var offsets = Measure.Struct(layout.Root, LayoutRule.State).Offsets;
+                for (var j = offsets.Length - 1; j >= 0; j--)
+                    if (offset >= b.Offset + offsets[j]) return $"{b.Key}.{layout.Root.Fields[j].Name}";
+            }
+            return "input";
+        }
+
+        Cause? Read(Load load, int at, BigInteger[] value) {
+            var type = load.Result.Type;
+            if (type.Kind == Kind.Ptr) return null;
+            var from = frame.Of(load.Address);
+            var offset = at - CallRecords.Begins;
+            if (Writes.TryGetValue(at, out var write)) return Join(write, from);
+            if (!InArena(at)) return from;
+            var prior = last[offset];
+            return new Cause($"{Name(offset)} was {Show(type, value)}" + (prior == 0 ? " at the start" : $" from tick {prior}"),
+                from is null ? [] : [from]) { Earlier = prior > 0 && prior < tick ? (prior, offset) : null };
+        }
+
+        void Write(Pir.Store s, int address, BigInteger[] value) {
+            var type = s.Stored.Type;
+            var old = run.Peek(type, (ulong)address);
+            var node = Note($"{At(s)}  = {Show(type, value)} (was {Show(type, old)}, tick {tick}{Turn})",
+                frame.Of(s.Stored), guard, frame.Of(s.Address));
+            for (int k = 0; k < type.Kind.Size * type.Lanes; k++) Writes[address + k] = node;
+        }
+
+        public void Observe(Instr i, ValuesAt env, bool entering) {
+            BigInteger[] Get(Value v) => env[v.Name];
+            int Address(Value v, int offset) => (int)Get(v)[0] + offset;
+            if (entering) {
+                switch (i) {
+                    case Pir.Store s:
+                        Write(s, Address(s.Address, s.Offset), Get(s.Stored));
+                        break;
+                    case Pir.Call c:
+                        scopes.Push(new(frame, guard));
+                        var args = c.Args.Select(frame.Of).ToArray();
+                        frame = NewFrame(c.Callee);
+                        frame.Bind(current[c.Callee].Params, args);
+                        break;
+                    case If b:
+                        scopes.Push(new(frame, guard));
+                        var held = Get(b.Cond)[0] != 0;
+                        guard = Note($"{At(i)}  was {(held ? "true" : "false")}{Turn}", frame.Of(b.Cond), guard);
+                        break;
+                    case Loop l:
+                        scopes.Push(new(frame, guard));
+                        loops.Push((l, 0));
+                        frame.Bind(l.Body.Params, l.Inits.Select(frame.Of).ToArray(), l.Index ? 1 : 0);
+                        break;
+                    case Next n:
+                        var (loop, turn) = loops.Pop();
+                        loops.Push((loop, turn + 1));
+                        var carried = n.Values.Select(frame.Of).ToArray();
+                        scopes.Peek().Outputs = carried;
+                        frame.Bind(loop.Body.Params, carried, loop.Index ? 1 : 0);
+                        break;
+                    case Yield y:
+                        scopes.Peek().Outputs = y.Values.Select(v => Join(frame.Of(v), guard)).ToArray();
+                        break;
+                    case Return r when scopes.Count != 0:
+                        scopes.Peek().Outputs = r.Values.Select(frame.Of).ToArray();
+                        break;
+                }
+                return;
+            }
+            switch (i) {
+                case Pir.Call or If or Loop: {
+                    if (i is Loop) loops.Pop();
+                    var scope = scopes.Pop();
+                    (frame, guard) = (scope.Frame, scope.Guard);
+                    if (i is Pir.Call call) {
+                        for (var k = 0; k < call.Results.Count; k++) {
+                            var result = call.Results[k];
+                            frame.Values[result.Name] = Note($"{At(i)}  {call.Callee} returned {Show(result.Type, Get(result))}", scope.Outputs[k]);
+                        }
+                    } else frame.Bind(i is If b ? b.Results : ((Loop)i).Results, scope.Outputs);
+                    break;
+                }
+                case Pir.Store: break;
+                case Load l:
+                    frame.Values[l.Result.Name] = Read(l, Address(l.Address, l.Offset), Get(l.Result));
+                    break;
+                case Pir.Stack s: {
+                    int at = Address(s.Result, 0);
+                    for (var j = 0; j < s.Bytes; j++) Writes.Remove(at + j);
+                    frame.Values[s.Result.Name] = null;
+                    break;
+                }
+                case Select s:
+                    frame.Values[s.Result.Name] = Join(frame.Of(s.Cond), frame.Of(Get(s.Cond)[0].IsZero ? s.B : s.A));
+                    break;
+                default:
+                    var links = Join(i.Uses.Select(frame.Of));
+                    foreach (var result in i.Defines) frame.Values[result.Name] = links;
+                    break;
+            }
+        }
+    }
+}
