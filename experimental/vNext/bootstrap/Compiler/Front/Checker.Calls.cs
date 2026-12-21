@@ -58,8 +58,7 @@ public sealed partial class Checker {
         : name is "tick" or "begin" ? Called.Block : Called.Unknown;
 
     /// <summary>A vector type named as a conversion: <c>fixed64x3</c>, or <c>u32xN</c> and <c>TxN</c> in a version.</summary>
-    Ty.Plain? Filling(string name) => chosen is { Span.Length: > 0 } c && name.EndsWith("x" + c.Span, StringComparison.Ordinal) && ChosenBy(name) is Ty.Plain { Limits: null } lanes ? lanes
-        : Plains.GetValueOrDefault(name) is Ty.Plain { Limits: null, Type: { IsVector: true, IsNumeric: true } } plain ? plain : null;
+    Ty.Plain? Filling(string name) => (Plains.GetValueOrDefault(name) ?? ChosenBy(name)) is Ty.Plain { Limits: null, Type: { IsVector: true, IsNumeric: true } } vector ? vector : null;
 
     /// <summary>A single number given to each lane of a vector, as <c>fixed64x3(r)</c> asks. It is computed once.</summary>
     Expr EachLane(Syntax s, string name, Ty.Plain type) {
@@ -82,9 +81,6 @@ public sealed partial class Checker {
             return one;
         }
         var lanes = type.Type.Lanes;
-        if (lanes == 1) {
-            return one;  // `u32xN` in the version of one lane
-        }
         if (one is Literal l) {
             return new Literal(type, new Seq<UInt128>(Enumerable.Repeat(l.Lanes[0], lanes).ToArray())) { Range = l.Range };
         }
@@ -92,8 +88,11 @@ public sealed partial class Checker {
         return After(store, new Build(type, Enumerable.Repeat<Expr>(kept, lanes).ToArray()) { Range = one.Range });
     }
 
-    /// <summary>Names that a misspelled callee may have meant.</summary>
-    IEnumerable<string> Callable => functions.Keys.Where(k => !k.Contains('.')).Concat(generics.Keys).Concat(externals.Keys).Concat(BuiltIns.Keys).Concat(LaneWords.Keys).Concat(Conversions).Concat(module.Declarations.Keys);
+    /// <summary>Lists the built-in calls and their usual argument counts.</summary>
+    internal static IEnumerable<KeyValuePair<string, int>> BuiltInCalls => BuiltIns.Concat(LaneWords.Keys.Select(name => KeyValuePair.Create(name, 1)));
+
+    /// <summary>Lists candidate names for a misspelled call.</summary>
+    IEnumerable<string> Callable => functions.Keys.Where(k => !k.Contains('.')).Concat(generics.Keys).Concat(externals.Keys).Concat(BuiltInCalls.Select(call => call.Key)).Concat(Conversions).Concat(module.Declarations.Keys);
 
     Expr Call(Syntax s, Ty? want) {
         var callee = s.Nodes[0];
@@ -129,7 +128,7 @@ public sealed partial class Checker {
             case Called.Foreign: return ForeignCall(s, externals[name]);
             case Called.Conversion: return BuiltIn(s, ConversionOf(s)!, want);
             case Called.BuiltIn: return BuiltIn(s, name, want);
-            case Called.Sum or Called.All or Called.Any when !Counted(s, name, 1) || !ByName(s, name, null): return UnknownValue;
+            case Called.Sum or Called.All or Called.Any when !Counted(s, name, 1) || !ByName(s, name, null) || ArgumentsOf(s)[0].Name is not null: return UnknownValue;
             case Called.Fill: return EachLane(s, name, Filling(name)!);
             case Called.Sum: return Summed(s, ArgumentsOf(s)[0].Value, want);
             case Called.All or Called.Any: return AskedOfLanes(s, name, ArgumentsOf(s)[0].Value, kind == Called.All);
@@ -156,6 +155,7 @@ public sealed partial class Checker {
                 Note = $"`{name}` is {(other.What is null ? "a value" : other.What)}.",
             }, Stand(s.Span, name));
         }
+        if (MisspelledNumber(name, callee.Span)) return UnknownValue;
         var near = Nearest.To(name, Callable);
         return Bad("N001", callee.Span, new($"Cannot find function `{name}`") {
             Name = name,

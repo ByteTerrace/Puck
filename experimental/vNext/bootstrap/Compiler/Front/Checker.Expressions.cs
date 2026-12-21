@@ -1766,25 +1766,12 @@ public sealed partial class Checker {
     /// <summary>The sum, difference or product on a comparison's spine that is being bound, if one is.</summary>
     Span? widening;
 
-    /// <summary>Marks a comparison's operands as its spine, true for use in a condition.</summary>
-    bool Spined(Syntax l, Syntax r) {
-        if (where != Where.Shader) {
-            Spine(l);
-            Spine(r);
-        }
-        return true;
-    }
-
     void Spine(Syntax s) {
         if (s.Kind == SyntaxKind.Name && Find(s.Text) is { } v && stands.ContainsKey(v)) {
             // A `let` that stands for its expression hands the spine on to it where it is read.
             spine.Add(s.Span);
         } else if (s.Kind == SyntaxKind.Group && s.Nodes.Count == 1) {
             Spine(s.Nodes[0]);
-        } else if (s.Kind == SyntaxKind.Invoke && CalleeOf(s) == Called.Sum && ArgumentsOf(s) is [var only]) {
-            // The sum of one lane is that lane, so a version of one lane widens as a single number does; lanes past one stay refused.
-            spine.Add(s.Span);
-            Spine(only.Value);
         } else if (s.Kind == SyntaxKind.Binary && s.Nodes.Count >= 2 && s.Operator is { } op && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul
             && !(s.Has("and") || s.Has("or")) && !Doubled(s)) {
             spine.Add(s.Span);
@@ -1867,17 +1854,6 @@ public sealed partial class Checker {
                     && v.Type is Ty.Plain { IsWhole: true } && Joined(v.Type.Bare) is { } joined:
                     type = joined;
                     return stands.TryGetValue(v, out var inner) ? inner.Bounds : ReadOf(v, n.Span).Range;
-                case SyntaxKind.Invoke when CalleeOf(n) == Called.Sum && ArgumentsOf(n) is [var only] && LetsPlant.Value != 9: {
-                    // The sum of one lane is that lane, as on a comparison's spine (`Spine`): a version of one lane stands as a single number does.
-                    var outer = type;
-                    type = null;
-                    var lane = Of(only.Value);
-                    var laneType = type;
-                    type = outer;
-                    if (lane is null || laneType?.Pir is not { Lanes: 1 } || Joined(laneType) is not { } joined) return null;
-                    type = joined;
-                    return lane;
-                }
                 case SyntaxKind.Name when Find(n.Text) is null:
                     // A name of one known number (a constant, or a generic's number of lanes) is a literal.
                     return Literal(n) is { } known ? Range.Exactly(known) : null;
