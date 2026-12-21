@@ -3,7 +3,7 @@ name: puck-dsl
 description: >-
   Use when authoring, formatting, compiling, or debugging .puck files, or
   modifying Puck.*Transpiler, puck lsp, or editors/vscode. Not for 3D SDF shapes
-  (sdf-authoring) or World C# (puck-world).
+  (sdf-authoring), World C# (puck-world), or Puck vNext (puck-vnext).
 ---
 
 # The `.puck` authoring language
