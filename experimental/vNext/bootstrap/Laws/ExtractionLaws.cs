@@ -132,6 +132,11 @@ static class ExtractionLaws {
         ("fn f(n: u32 in 0..=9) -> u64 { let big: u64 = 4294967290 let s = big + n let x = s ^ n let y = (x >> n) << n return wrap(y * n + s) }", n => (long)(((((4294967290UL + (ulong)n) ^ (ulong)n) >> (int)n) << (int)n) * (ulong)n + 4294967290UL + (ulong)n)),
         ("fn f(n: u32 in 0..=9) -> i64 { let a: i64 = -5 let s = a * n - 7u8 return s }", n => -5 * n - 7),
         ("fn f(n: u32 in 0..=9) -> i64 { let a: i32 = -5 let s = a + n return s }", null),
+        // The arms of an `if` meet so, and what `min`, `max` and `clamp` take.
+        ("fn f(n: u32 in 0..=9) -> u64 { let big: u64 = 4294967296 let s = if n < 4 then big + n else n - 4 return s }", n => n < 4 ? 4294967296 + n : n - 4),
+        ("fn f(n: u32 in 0..=9) -> u64 { let big: u64 = 4294967296 let few: u8 = 6 let m = min(few, big, n) let w = max(few, big * n) return wrap(w * 10 + m) }", n => Math.Max(6, 4294967296 * n) * 10 + Math.Min(6, n)),
+        ("fn f(n: u32 in 0..=9) -> u64 { let x: u8 = 250 let top: u64 = 200 + n * 10 let m = clamp(x, n, top) return m }", n => Math.Min(250, 200 + n * 10)),
+        ("fn f(n: u32 in 0..=9) -> i64 { let a: i32 = -5 let s = if n < 4 then a else n return s }", null),
         // It never chooses a version: that is left to the arguments of one type, the expected result and bare numbers.
         ("fn wide(a: T, b: T) -> u32 where T in whole { return bits(T) + (if a == b then 1 else 0) } fn f(n: u32 in 0..=9) -> u32 { let y: u64 = 1 return wide(a = n + y, b = 5u32) }", n => n == 4 ? 33 : 32),
         ("fn low(a: T, b: T) -> T where T in whole { return min(a, b) } fn f(n: u32 in 0..=9) -> u32 { let y: u64 = 1 let r: u32 = low(a = n + y, b = 5) return r }", n => Math.Min(n + 1, 5)),

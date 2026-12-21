@@ -378,8 +378,9 @@ changes its value. A call's result has the type that it declares, and an
 untyped `let` the type of its operands.
 
 Everywhere else two integers of different types meet in the one whose type
-holds every value of the other: over a `u32` and a `u64`, an untyped `let` is
-a `u64`. Where neither does, as with `u32` and `i32`, convert one (`T001`). A
+holds every value of the other, operands as well as the arms of an `if` and
+what `min`, `max` and `clamp` take: over a `u32` and a `u64`, an untyped `let`
+is a `u64`. Where neither does, as with `u32` and `i32`, convert one (`T001`). A
 shift's count may be of any integer type.
 
 A comparison's operands are exact further: through `+`, `-` and `*` and parentheses, a sum, difference or product

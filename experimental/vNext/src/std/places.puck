@@ -118,5 +118,5 @@ example {
   let quarter = Rotations.about(axis = (0, 0, 1), turns = 0.25) else { return }
   let p = Place(at = (3, 0, 0), turn = quarter)
   let none_left = join(a = p, b = inverse(p = p))
-  all(none_left.at == (0, 0, 0)) and none_left.turn.w == 1
+  none_left.at == (0, 0, 0) and none_left.turn.w == 1
 }

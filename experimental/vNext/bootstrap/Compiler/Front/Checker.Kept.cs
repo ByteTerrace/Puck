@@ -26,7 +26,9 @@ internal sealed class KeptBody {
     /// <summary>For a generic function, the choices whose signature and whose body are right, instead of a body.</summary>
     internal (IReadOnlyList<Choice> Heads, IReadOnlyList<Choice> Fit)? Choices { get; init; }
 
-    (Seq<Seq<UInt128>> Numbers, Function Function)? lowered;
+    sealed record Made(Seq<Seq<UInt128>> Numbers, Function Function);
+    // One reference, since the blocks of a build are tried on another thread than the next build is made on.
+    Made? lowered;
 
     /// <summary>Returns the PIR of this body for the given module numbers, lowering it once.</summary>
     internal Function Lowered(Seq<Seq<UInt128>> numbers, Func<Function> lower) {
@@ -34,7 +36,7 @@ internal sealed class KeptBody {
             return known.Function;
         }
         var made = lower();
-        lowered = (numbers, made);
+        lowered = new(numbers, made);
         return made;
     }
 

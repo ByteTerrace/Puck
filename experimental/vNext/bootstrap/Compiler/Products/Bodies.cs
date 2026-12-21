@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using Puck.Formats;
 using Puck.Pir;
@@ -12,8 +13,18 @@ namespace Puck.Compiler;
 public static class Bodies {
     internal static Digest Hash(string text) => Digest.Of(Encoding.UTF8.GetBytes(text));
 
-    static IEnumerable<string> Uses(Function f) =>
-        Rewrite.All(f.Body).Select(i => i switch { Call c => c.Callee, Lookup l => l.Table, AddressOf a => a.Symbol, _ => null }).OfType<string>().Distinct();
+    /// <summary>What a function's own PIR says: the names it uses, in order of first use, and the digest of its text.</summary>
+    /// <remarks>A <see cref="Function"/> never changes, so this is worked out once for each object. An edit leaves most functions the same objects.</remarks>
+    internal sealed class Own(Function f) {
+        static readonly ConditionalWeakTable<Function, Own> all = [];
+        public static Own Of(Function f) => all.GetValue(f, static f => new(f));
+
+        public string[] Uses => field ??= [.. Rewrite.All(f.Body).Select(i => i switch { Call c => c.Callee, Lookup l => l.Table, AddressOf a => a.Symbol, _ => null }).OfType<string>().Distinct()];
+        public Digest Text => (text ??= new(Hash(Printer.Print(new Module("", Seq<PushBlock>.Empty, new[] { f }))))).Value;
+        StrongBox<Digest>? text;
+    }
+
+    static string[] Uses(Function f) => Own.Of(f).Uses;
 
     /// <summary>Computes the content digest of every function in <paramref name="m"/>.</summary>
     /// <param name="elsewhere">Returns the digest of an imported function, or null to fall back to its name and signature.</param>

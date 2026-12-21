@@ -11,7 +11,7 @@ namespace Puck.Compiler;
 /// </remarks>
 public static class Times {
     /// <summary>Baseline stage columns in build order.</summary>
-    public static readonly string[] Columns = ["parse", "check", "lower", "optimize", "emit", "link", "price", "total"];
+    public static readonly string[] Columns = ["parse", "check", "lower", "optimize", "emit", "link", "total"];
     /// <summary>Relative slowdown threshold; a line is flagged only when exceeding both this share and <see cref="Floor"/>.</summary>
     public const double Share = 0.5;
     /// <summary>Absolute slowdown threshold in milliseconds; suppresses noise on short stages.</summary>
