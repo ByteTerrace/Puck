@@ -53,7 +53,8 @@ static class MemberLaws {
         var modes = new ConcurrentDictionary<Mode, int>();
         var kinds = new ConcurrentDictionary<Kind, int>();
         void Ran(string name, PType type, PType[] operands) {
-            if (name.Split(' ')[0].Split('.') is [var op, .. var rest] && arith.Contains(op)) {
+            // `add.wrap` names its mode and `add` is proved; `mul.wide` is no mode of `mul`.
+            if (name.Split(' ')[0].Split('.') is [var op, .. var rest] && arith.Contains(op) && (rest is [] || Enum.TryParse<Mode>(rest[0], true, out _))) {
                 modes.AddOrUpdate(rest is [var mode] ? Enum.Parse<Mode>(mode, true) : Mode.Proved, 1, (_, n) => n + 1);
             }
             foreach (var t in operands.Append(type)) kinds.AddOrUpdate(t.Kind, 1, (_, n) => n + 1);
