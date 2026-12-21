@@ -704,7 +704,7 @@ public sealed partial class Emitter {
         // Copies, calls, returns and parameters stage through what the allocator left free (Allocator.Result.Free), the forms below through
         // their temps (Fresh); the rest still use Scratch.
         return o.Code is Code.Label or Code.Jump or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call or Code.Carry or Code.MultiplyWide
-            or Code.Accumulate or Code.Load or Code.Store or Code.Update or Code.Address || Plain(o) || Compares(o) ? d : d with { Clobbered = d.Clobbered | Scratch };
+            or Code.Accumulate or Code.Load or Code.Store or Code.Update or Code.Address || Plain(o) || Compares(o) || Counted(o) ? d : d with { Clobbered = d.Clobbered | Scratch };
     }
 
     /// <summary>Integer comparisons and branches on them that <see cref="Compared"/> emits with temps (<see cref="Comparison"/>).</summary>
@@ -822,6 +822,21 @@ public sealed partial class Emitter {
     /// <summary>An operand that is no value and that an instruction cannot take as it is: a constant wider than 32 bits, or an address.</summary>
     static bool Staged(Operand u) => u.IsConstant ? !Small(u.Constant) : !u.IsRegister && !u.IsMemory;
 
+    /// <summary>The integer unary operations <see cref="Unary"/> emits with temps (<see cref="Unaried"/>).</summary>
+    static bool Counted(Operation o) => o.Code == Code.Unary && o.Kind != Kind.Float32
+        && o.UnaryOp is UnaryOp.Neg or UnaryOp.Abs or UnaryOp.Not or UnaryOp.Bswap or UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt;
+
+    /// <summary>
+    /// What <see cref="Unary"/> takes for an integer: its result in a register; for popcnt, lzcnt and tzcnt, which read only a register,
+    /// the operand in one, or a temp for one that is no value; and a temp for abs's negation or unit64's bound.
+    /// </summary>
+    static Demand Unaried(Operation o) {
+        var counts = o.UnaryOp is UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt;
+        var x = o.Uses[0];
+        var temps = (o.UnaryOp == UnaryOp.Abs || o.Kind == Kind.Unit64 ? 1 : 0) + (counts && !x.IsRegister ? 1 : 0);
+        return new(Temps: temps, Inputs: counts && x.IsRegister ? 1UL : 0, Outputs: 1UL);
+    }
+
     /// <summary>
     /// What a store or an update of memory takes: its address's registers, and the value it writes in a register unless the instruction
     /// takes it as an immediate; a temp for one that is no value. A spilled value is loaded first, as no instruction moves memory to memory.
@@ -879,6 +894,9 @@ public sealed partial class Emitter {
         }
         if (Compares(o)) {
             return Comparison(o);
+        }
+        if (Counted(o)) {
+            return Unaried(o);
         }
         switch (o.Code) {
             case Code.Load or Code.Address: return new(Temps: AddressTemps(o), Inputs: Addressed(o), Outputs: 1UL);
@@ -1863,12 +1881,14 @@ public sealed partial class Emitter {
         }
         var d = Target(o.Defines[0], Rax);
         switch (o.UnaryOp) {
-            case UnaryOp.Abs:
+            case UnaryOp.Abs: {
+                var negated = Fresh(R10);
                 Into(d, o.Uses[0]);
-                a.Move(R10, d);
-                a.Negate(R10);
-                a.Select(Cc.NoSign, d, R10);
+                a.Move(negated, d);
+                a.Negate(negated);
+                a.Select(Cc.NoSign, d, negated);
                 break;
+            }
             case UnaryOp.Bswap:
                 Into(d, o.Uses[0]);
                 a.SwapBytes(d, Math.Max(4, o.Kind.Size));
@@ -1907,8 +1927,9 @@ public sealed partial class Emitter {
                 throw new UnreachableException($"`{o.UnaryOp}` has no arm");
         }
         if (o.Kind == Kind.Unit64) {
-            a.Move(R10, MaxFixed);
-            a.Select(Cc.Overflow, d, R10);
+            var most = Fresh(R10);
+            a.Move(most, MaxFixed);
+            a.Select(Cc.Overflow, d, most);
         }
         Write(o.Defines[0], d);
     }
