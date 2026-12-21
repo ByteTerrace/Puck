@@ -132,7 +132,7 @@ public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.Float32,
 /// <summary>Returns the target render size in pixels as <c>(width, height)</c>.</summary>
 public sealed record ScreenSize() : Expr(new Ty.Plain(PType.Vec(Kind.Float32, 2))) { public override bool Eager => false; }
 /// <summary>Selects which tick snapshot a shader reads: interpolated between the last two ticks, the current tick, or the previous tick.</summary>
-public enum Moment { Between, Now, Before }
+public enum Moment { Between, Now, Before, Latest }
 /// <summary>
 /// A state field or element sampled inside a shader at byte offset <c>Field + Offset + sum(Index * Stride)</c>.
 /// </summary>
@@ -146,6 +146,11 @@ public sealed record Sampled(Variable Field, int Offset, Seq<(Expr Index, int St
     /// <summary>Subtracted sampled value computed in exact integers before float conversion, or null.</summary>
     public Sampled? Less { get; init; }
     public Moment At { get; init; }
+    public override bool Eager => false;
+}
+
+/// <summary>A proved read from one earlier kernel in this module instance.</summary>
+public sealed record ElementRead(PassSymbol Source, Expr Index, Ty Type) : Expr(Type) {
     public override bool Eager => false;
 }
 /// <summary>Describes a state field, enum payload, or constant accessed by a shader.</summary>
@@ -330,6 +335,11 @@ public sealed class PassSymbol(string name) {
     public bool Sized { get; set; }
     /// <summary>Interpolated values passed from vertex stage to fragment stage, in order.</summary>
     public List<Variable> Between { get; } = [];
+    public FunctionSymbol? Kernel { get; set; }
+    public IEnumerable<FunctionSymbol> Stages => new[] { Kernel, Vertex, Fragment }.OfType<FunctionSymbol>();
+    public int FirstWord { get; set; }
+    public int Words => Kernel?.Result.Pir is { } t ? t.Lanes * (t.Width / 32) : 0;
+    public int Elements { get; set; }
     public FunctionSymbol? Vertex { get; set; }
     public FunctionSymbol? Fragment { get; set; }
     public int Draw { get; set; } = 3;

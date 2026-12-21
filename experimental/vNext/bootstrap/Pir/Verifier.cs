@@ -201,19 +201,22 @@ public static class Verifier {
                 var ok = f.Stage switch {
                     Stage.Vertex => b.Builtin switch { "position" => t == PType.Vec(Kind.Float32, 4) && ++positions == 1, "location" => b.Location >= 0 && locations.Add(b.Location), _ => false },
                     Stage.Fragment => b.Builtin switch { "frag_depth" => t == PType.Float32 && ++positions == 1, "location" => b.Location >= 0 && locations.Add(b.Location), _ => false },
-                    Stage.Compute or Stage.None => false,
+                    Stage.Compute => b.Builtin == "element" && b.Location is > 0 and <= 65535 * FramePass.Group &&
+                        t is { IsNumeric: true, OnGpu: true, Width: 32 or 64 } && builtins.Contains("global_id") &&
+                        f.LocalSize.SequenceEqual(new[] { FramePass.Group, 1, 1 }) && f.Push is { } frame && pushes[frame].Members.Any(m => m.Name == "work" && m.Type == PType.U32),
+                    Stage.None => false,
                 };
                 Require.That(ok, "PIR10", $"Function `@{f.Name}`: result {i} binding `{b}` with type `{t}` is invalid or already used for stage `{f.Stage.ToString().ToLowerInvariant()}`");
             }
             if (f.Stage == Stage.Vertex) {
                 Require.That(positions == 1, "PIR10", $"Function `@{f.Name}`: vertex entry must return exactly one `float32x4` `@position` result");
             }
-            Require.That(f.Stage != Stage.Compute || f.Results.Count == 0, "PIR10", $"Function `@{f.Name}`: compute entry cannot return values. Remove its results.");
+            Require.That(f.Stage != Stage.Compute || f.Results.Count <= 1, "PIR10", $"Function `@{f.Name}`: return at most one element per invocation.");
         }
 
         void TypeAllowed(PType t, string what) {
             Require.That(!t.IsFloat || f.Effect.HasFlag(Effect.Floats), "PIR08", $"Function `@{f.Name}`: {what} has floating-point type `{t}`, disallowed under effect `{Named(f.Effect)}`. Use a type allowed by the effect.");
-            Require.That(f.Effect != Effect.Gpu || t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.Float16, "PIR11", $"Function `@{f.Name}`: {what} has type `{t}`, outside the GPU subset (`bool`, `i32`, `u32`, `float32`, `float16`, and their vectors). Convert on the CPU first.");
+            Require.That(f.Effect != Effect.Gpu || t.OnGpu || t.Kind == Kind.Float16, "PIR11", $"Function `@{f.Name}`: {what} has type `{t}`, outside the GPU subset. Convert on the CPU first.");
         }
 
         void Define(Value v) {
@@ -368,7 +371,7 @@ public static class Verifier {
                     throw new Refusal("PIR08", $"Function @{f.Name}: effect {(int)f.Effect} names no effect");
             }
             if (instr is ShownLoad shown) {
-                Require.That(f.Stage != Stage.None && shown.Index.Type == PType.U32 && shown.Result.Type == PType.U32, "PIR08", $"Function @{f.Name}: `shown` requires a shader stage entry, `u32` index, and `u32` result.");
+                Require.That(f.Stage != Stage.None && shown.Index.Type == PType.U32 && (shown.Computed ? shown.Result.Type is { IsNumeric: true, OnGpu: true, Width: 32 or 64 } : shown.Result.Type == PType.U32), "PIR08", $"Function @{f.Name}: `shown` requires a shader stage entry, `u32` index, and `u32` result.");
             }
             if (instr is PushLoad p) {
                 Require.That(f.Push == p.Block, "PIR10", $"Function `@{f.Name}`: reads push block `{p.Block}`, but entry declares {(f.Push is null ? "none" : $"`{f.Push}`")}");

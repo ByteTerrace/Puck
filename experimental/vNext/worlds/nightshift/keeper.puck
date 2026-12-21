@@ -154,12 +154,26 @@ fn screen_point(at: float32x2, size: float32x2) -> float32x2 {
   return (at - (18.5, 11.5)) * min(size.x / 19, size.y / 12) / size
 }
 
+// Show one more step of the light between ticks. Repeating the centre at an edge leaves the maximum unchanged.
+pass spreading: compute(Greenhouse.area) {
+  kernel(n: element_index) -> u32 {
+    let x = n % Greenhouse.width
+    let y = n / Greenhouse.width
+    var b = shown(light.glow[y][x])
+    b = max(b, shown(light.glow[y][max(x - 1, 0)]))
+    b = max(b, shown(light.glow[y][min(x + 1, Greenhouse.width - 1)]))
+    b = max(b, shown(light.glow[max(y - 1, 0)][x]))
+    b = max(b, shown(light.glow[min(y + 1, Greenhouse.height - 1)][x]))
+    return if shown(house.walls[y][x]) then 0 else max(b, 1) - 1
+  }
+}
+
 pass floor: graphics(screen, clear = (0.01, 0.02, 0.03, 1)) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
     let x = n % Greenhouse.width
     let y = n / Greenhouse.width
     let at = (float32(x) + 0.5, float32(y) + 0.5)
-    let glow = float32(shown(light.glow[y][x])) / Light.power
+    let glow = float32(max(shown(light.glow[y][x]), spreading[n])) / Light.power
     var color: float32x3 = (0.04, 0.06, 0.09) + glow * (0.42, 0.28, 0.06)
     if shown(house.walls[y][x]) { color = (0.08, 0.29, 0.22) }
     if x == exit_x and y == exit_y { color = if shown(ready) then (0.1, 1, 0.3) else (0.5, 0.08, 0.08) }

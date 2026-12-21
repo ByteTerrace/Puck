@@ -25,6 +25,20 @@ convert: `u8('0')`.
 
 ### Passes
 
+A compute pass produces one value per element for the rest of this frame.
+
+```puck
+pass scaled: compute(777) {
+  kernel(i: element_index) -> u32 { u32(i) * 2 }
+}
+```
+
+The count is a constant from 1 through 4,194,240. The index is an `i32`
+in `0..777` here. Return a 32-bit or 64-bit number or vector. A later
+kernel, vertex or fragment in this module can read `scaled[n]` if it can
+prove that `n` is in range. Each module instance has its own results.
+Only the kernel writes them. They never enter simulation state.
+
 Only a module’s first graphics pass may set `clear`. Draw opaque passes
 first, then blended passes far to near. `blend = over` expects premultiplied
 colour. `blend = add` sums colours. See [drawing and blending](frame.md#3-what-a-shader-reads).
@@ -43,6 +57,11 @@ each struct member is read where used. Fixed-point lanes become `float32`,
 booleans stay boolean, and integers and flag sets through 32 bits become
 `i32` or `u32` by signedness. Constants and table elements follow the same
 rules but need no `shown` for shader types. Shader tables hold at most 256 elements.
+
+`latest(field)` takes the current snapshot without interpolation. It keeps
+`fixed64`, `unit64`, `i64` and `u64` lanes in their stored type. For example,
+`float32(latest(radius) * latest(zoom))` rounds and saturates the product
+before conversion. These operations need a card with `shaderInt64`.
 
 `shown(pos - eye)` subtracts matching `fixed64` scalars or vectors before
 conversion. Compare occupant IDs with `shown_before` and `shown_now` to
@@ -347,8 +366,8 @@ bare numbers, as in `ceil_divide(a = 10u32, b = 4)`. A range never does:
 arguments that say different types for `T` are refused (`T001`), and one that
 is made of two integer types says none.
 A bare decimal then rules out the integers.
-If they leave a choice, the place narrows it: shaders have no fixed-point
-types, and ticks, migrations, examples and constants no `float32`.
+Ticks, migrations, examples and constants rule out `float32`. A shader
+can also use fixed-point types when the arguments select one.
 Between `fixed64` and `unit64`, bare numbers alone take `fixed64`.
 In a plain function a call with only bare numbers needs an expected type, as in
 `if within(a = (1, 2), b = (4, 6), r = 5)`, and takes `fixed64` there too.

@@ -1171,7 +1171,7 @@ public sealed partial class Checker {
             if (leaf.Kind == Kind.Ptr && viewed is null && !refers) {
                 f.Node ??= "it holds an address";
             }
-            if (leaf.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.Float32 or Kind.Float16)) {
+            if (!leaf.OnGpu && leaf.Kind != Kind.Float16) {
                 f.OutsideGpu ??= (span, leaf.ToString());
             }
         }
@@ -2116,7 +2116,7 @@ public sealed partial class Checker {
                 }
             }
         }
-        foreach (var f in module.Passes.SelectMany(p => new[] { p.Vertex, p.Fragment }).OfType<FunctionSymbol>()) {
+        foreach (var f in module.Passes.SelectMany(p => p.Stages)) {
             foreach (var (callee, span) in f.Calls.Where(c => !Effect.Gpu.HasFlag(c.Callee.Effect) || c.Callee.OutsideGpu is not null)) {
                 var why = callee.Node ?? (callee.OutsideGpu is { } o ? NoShader(o.Type) : "it uses CPU memory");
                 Error("E003", span, new($"Shader cannot call {FunctionSymbol.Said(callee.Name)}") {
@@ -2155,7 +2155,7 @@ public sealed partial class Checker {
         }
     }
 
-    static string NoShader(string used) => $"it uses {used}, which shaders do not support{(used.StartsWith("fixed64", StringComparison.Ordinal) ? ". Give shader decimals a `float32` type" : "")}";
+    static string NoShader(string used) => $"it uses {used}, which shaders do not support";
 
     /// <summary>Reports E004 for any call cycle, because the checker does not bound recursive calls.</summary>
     void Recursion() {
