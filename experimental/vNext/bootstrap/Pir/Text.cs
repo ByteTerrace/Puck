@@ -105,6 +105,9 @@ public static class Printer {
                 sb.Append(", ");
             }
             sb.Append(f.Params[i]).Append(": ").Append(f.Params[i].Type);
+            if (f.Holds.Count > 0 && f.Holds[i] > 0) {
+                sb.Append(' ').Append(f.Holds[i]);
+            }
             if (f.ParamBindings[i] is { } b) {
                 sb.Append(' ').Append(b);
             }
@@ -169,6 +172,12 @@ public static class Printer {
                 break;
             case Deposit d:
                 sb.Append(d.Result).Append(d.Extracts ? " = bits.extract " : " = bits.deposit ").Append(d.Bits).Append(", ").Append(d.Mask);
+                break;
+            case MatchLanes c:
+                sb.Append(c.Result).Append(" = lanes.eq ").Append(c.A).Append(", ").Append(c.B);
+                break;
+            case BlendLanes c:
+                sb.Append(c.Result).Append(" = lanes.blend ").Append(c.Mask).Append(", ").Append(c.A).Append(", ").Append(c.B);
                 break;
             case Checksum c:
                 sb.Append(c.Result).Append(" = crc32 ").Append(c.State).Append(", ").Append(c.Word);

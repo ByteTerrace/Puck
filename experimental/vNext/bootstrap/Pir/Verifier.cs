@@ -457,6 +457,12 @@ public static class Verifier {
                     Is(d.Bits.Type == d.Mask.Type && d.Result.Type == d.Bits.Type && d.Bits.Type is { Kind: Kind.U32 or Kind.U64, IsVector: false }, $"expects one `u32` or `u64` type for bits, mask and result, found `({d.Bits.Type}, {d.Mask.Type}) -> {d.Result.Type}`");
                     Must(f.Effect != Effect.Gpu, "cannot deposit or extract bits in `gpu` code");
                     break;
+                case MatchLanes m:
+                    Is(m.A.Type == PType.Vec(Kind.U8, 32) && m.B.Type == m.A.Type && m.Result.Type == m.A.Type, $"expects two `u8x32` and gives one, found `({m.A.Type}, {m.B.Type}) -> {m.Result.Type}`");
+                    break;
+                case BlendLanes b:
+                    Is(b.Uses.Append(b.Result).All(v => v.Type == PType.Vec(Kind.U8, 32)), $"expects three `u8x32` and gives one, found `({b.Mask.Type}, {b.A.Type}, {b.B.Type}) -> {b.Result.Type}`");
+                    break;
                 case Checksum c:
                     Is(c.State.Type == PType.Of(Kind.U32) && c.Word.Type == PType.Of(Kind.U64) && c.Result.Type == c.State.Type, $"expects `(u32, u64) -> u32`, found `({c.State.Type}, {c.Word.Type}) -> {c.Result.Type}`");
                     break;

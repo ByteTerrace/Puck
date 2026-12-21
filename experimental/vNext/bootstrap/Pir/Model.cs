@@ -3,7 +3,7 @@ using Puck.Formats;
 
 namespace Puck.Pir;
 
-/// <summary>Represents a PIR scalar or vector (2–4 lanes) type. <c>ptr</c> is a CPU address valid only in simulation, present, and node code.</summary>
+/// <summary>Represents a PIR scalar or vector (2–4 lanes, or the 32 of <c>u8x32</c>, which only a pass of the back end makes) type. <c>ptr</c> is a CPU address valid only in simulation, present, and node code.</summary>
 public sealed record PType(Kind Kind, int Lanes = 1) {
     public bool IsVector => Lanes > 1;
     public PType Element => this with { Lanes = 1 };
@@ -108,6 +108,18 @@ public sealed record MultiplyWide(Value Result, Value A, Value B, bool Carryless
 public sealed record Deposit(Value Result, Value Bits, Value Mask, bool Extracts = false) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => [Bits, Mask];
+}
+
+/// <summary>Whether two <c>u8x32</c> are the same, lane by lane: every bit of the lane set, or none.</summary>
+public sealed record MatchLanes(Value Result, Value A, Value B) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [A, B];
+}
+
+/// <summary>Takes each lane of <c>A</c> where every bit of the mask's lane is set, and of <c>B</c> where none is.</summary>
+public sealed record BlendLanes(Value Result, Value Mask, Value A, Value B) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [Mask, A, B];
 }
 
 /// <summary>Updates CRC-32C state <see cref="State"/> (<c>u32</c>) with 8 little-endian bytes from <see cref="Word"/> (<c>u64</c>).</summary>
@@ -418,6 +430,8 @@ public sealed record Function(
     public bool IsOpen => Takes.Count > 0;
     /// <summary>Gets the blocks written in this function, until they stand beside it in their module.</summary>
     public Seq<Function> Blocks { get; init; } = Seq<Function>.Empty;
+    /// <summary>Gets the bytes that can be read through each parameter for the whole call, 0 where it is no pointer or nothing says how many. Empty is 0 for each.</summary>
+    public Seq<int> Holds { get; init; } = Seq<int>.Empty;
 }
 
 /// <summary>Defines a read-only table of bit patterns, one per element, placed in the image's <c>const</c> section.</summary>

@@ -54,7 +54,8 @@ public static class Runner {
         new("stub/ends", EndLaws.Choice),
         new("node/ends", NodeLaws.Ends),
         new("x86/carries", CarryLaws.Chains),
-        new("front/apart", ApartLaws.Check, ApartLaws.Check),
+        new("front/apart", ApartLaws.Check, ApartLaws.Check, Within: 180),
+        new("x86/abreast", AbreastLaws.Check, AbreastLaws.Check, Within: 180),
         new("x86/divisible", DivisibleLaws.Check, DivisibleLaws.Check),
         new("x86/cores", CoreLaws.Rows, Within: 180),  // estimates every row on both cores at every dispatch slot: 10 s alone, exceeds 60 s in parallel
         new("build/callee-edits", EditLaws.Callees, Within: 180),
