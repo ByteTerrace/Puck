@@ -178,7 +178,8 @@ internal static partial class Why {
             if (!InArena(at)) return from;
             var prior = last[offset];
             var when = prior != 0 ? $" from tick {prior}" : startTick != 0 ? $" in the save at tick {startTick}" : " at the start";
-            return new Cause($"{Name(world, offset, scalar: true)} was {Show(type, value)}" + when,
+            var name = Name(world, offset, scalar: true, out var kept);
+            return new Cause((kept ? $"{name} position and locals" : $"{name} was {Show(type, value)}") + when,
                 from is null ? [] : [from]) { Earlier = prior > 0 && prior < tick ? (prior, offset) : null };
         }
 
@@ -199,8 +200,10 @@ internal static partial class Why {
                     ? loop.Conditions.GetValueOrDefault(test) : null;
                 group.OnTrue = guard?.Held == true;
             }
-            var name = InArena(address) ? Name(world, address - CallRecords.Begins, type.Lanes == 1) + " " : "";
-            var label = $"{At(s)}  {name}= {Show(type, value)} (was {Show(type, old)}, tick {tick}{Turn})";
+            var kept = false;
+            var name = InArena(address) ? Name(world, address - CallRecords.Begins, type.Lanes == 1, out kept) + " " : "";
+            var label = kept ? $"{At(s)}  {name}position and locals (tick {tick}{Turn})"
+                : $"{At(s)}  {name}= {Show(type, value)} (was {Show(type, old)}, tick {tick}{Turn})";
             // In a reduction the carried value includes the preceding turn's guard. Show
             // the current one first so grouping keeps the test of the displayed increment.
             var stored = frame.Of(s.Stored);
@@ -379,6 +382,7 @@ internal static partial class Why {
                     const string prefix = "'why'return'";
                     var member = s.Result.Name.StartsWith(prefix, StringComparison.Ordinal)
                         ? frame.Result(int.Parse(s.Result.Name[prefix.Length..].Split('.')[0], System.Globalization.CultureInfo.InvariantCulture)) : "";
+                    if (frame.ScriptAt is not null) member = s.Result.Name["'why'".Length..].Split('.')[0] + " = ";
                     frame.Values[s.Result.Name] = Note(i, $"{(member == "" ? "= " : member)}{Show(s.Result.Type, Get(s.Result))}", frame.Of(s.A), guard);
                     break;
                 case Select s:

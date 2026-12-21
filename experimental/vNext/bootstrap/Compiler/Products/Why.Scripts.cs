@@ -5,8 +5,22 @@ namespace Puck.Compiler;
 
 internal static partial class Why {
     // The tag can share a word with kept locals. Only its first byte selects a wait.
-    sealed record ScriptPlace(ScriptSymbol Script, int Tag) {
+    sealed record ScriptPlace(ScriptSymbol Script, int Tag, string Member = "") {
+        public static ScriptSymbol? Named(WorldProduct world, Block block, string name, StructType type) =>
+            type.Fields is [{ Key: Scripts.Due }, { Key: Scripts.At }] &&
+            world.Made.GetValueOrDefault(block.Key)?.Symbol?.Functions.FirstOrDefault(f => f.Name == name)?.Script is { } script &&
+            script.Type!.ToLayout() == type ? script : null;
+
         public ulong Due(byte[] memory, int at) => BinaryPrimitives.ReadUInt64LittleEndian(memory.AsSpan(at));
+        public string Value(byte[] memory, int at, ulong tick) {
+            var tag = memory[at + Tag];
+            var due = Due(memory, at);
+            return Member switch {
+                ".running" => tag == 0 ? "false" : "true",
+                ".left" => (due > tick ? Math.Min(due - tick, uint.MaxValue) : 0).ToString(),
+                _ => tag switch { 0 => "idle", 1 => "started", _ => "waiting" },
+            };
+        }
         public Syntax? Wait(byte[] memory, int at) {
             var nth = memory[at + Tag] - ScriptSymbol.First;
             return (uint)nth < Script.Stands.Count ? Script.Stands[nth].Wait : null;
@@ -19,6 +33,10 @@ internal static partial class Why {
             var source = wait.Tree.Source;
             return new(source, source.Position(wait.Span.Start).Line, name, typeof(ScriptSymbol));
         }
+    }
+
+    sealed partial record Location {
+        public ScriptPlace? Script { get; init; }
     }
 
     sealed partial class Slice {
