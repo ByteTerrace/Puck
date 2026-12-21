@@ -32,6 +32,7 @@ public static class Runner {
         new("why/operands", WhyLaws.Operands),
         new("why/rebound", WhyLaws.Rebound),
         new("front/one-lane", OneLaneLaws.Check),
+        new("compiler/cycles", CycleLaws.Check, CycleLaws.Check),  // 400 drawn call graphs and one of 20,000 functions, in Puck and in C#
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),
         new("front/formulas-wide", FormulaLaws.Wide, seed => FormulaLaws.Check(seed, 10, 192), Within: 180),
         new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
