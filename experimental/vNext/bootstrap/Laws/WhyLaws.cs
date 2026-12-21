@@ -421,8 +421,13 @@ public static class WhyLaws {
             }
             world foyer { rate 30 Lift() budget { cpu 64 KiB, gpu 1 MiB } }
             """);
-        Includes(Ask(lift, "Lift.floor", 5), "Lift.floor = 7", "wait until age >= 5", "since tick 3", "5 >= 5 was true", "tick 5");
+        var floor = Ask(lift, "Lift.floor", 5);
+        Includes(floor, "Lift.floor = 7", "wait until age >= 5", "since tick 3", "5 >= 5 was true", "tick 5", "to = 7");
+        Assert.True(!floor.Contains("30064771075", StringComparison.Ordinal), floor); // tag and kept destination in one word
         Includes(Ask(lift, "Lift.light", 3), "wait 2", "since tick 1", "due at tick 3");
+        Includes(Ask(lift, "Lift.ride", 4), "waiting", "since tick 3", "4 >= 5 was false", "Lift.age = 4");
+        Includes(Ask(lift, "Lift.ride.left", 2), "Lift.ride.left = 1", "due at tick 3");
+        Includes(Ask(lift, "Lift.ride.running", 5), "Lift.ride.running = false");
 
         var pair = World("""
             module Lifts
@@ -438,6 +443,11 @@ public static class WhyLaws {
             world foyer { rate 30 Lifts() budget { cpu 64 KiB, gpu 1 MiB } }
             """);
         Includes(Ask(pair, "Lifts.cars[1].floor", 16), "Lifts.cars[1].floor = 7", "wait 0.5 seconds", "since tick 1", "due at tick 16");
+        Includes(Ask(pair, "Lifts.cars[1].ride.left", 17), "ride.left = 1", "wait 2", "since tick 16", "due at tick 18");
+        Includes(Ask(pair, "Lifts.cars[0].ride.running", 17), "ride.running = false", "never");
+        var later = World(File.ReadAllText(Path.Combine(lift, "case.puck")).Replace("wait 2", "wait 3", StringComparison.Ordinal));
+        Includes(Ask(lift, "Lift.ride.left", 4, "--against", later), "first difference at tick 1", "left = 2", "left = 3");
+        Includes(Ask(lift, "Lift.ride.running", 4, "--against", later), "no difference through tick 4");
     }
 
     public static void Scalar() {
