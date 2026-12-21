@@ -59,16 +59,28 @@ static class ExtractionLaws {
         ("end of a for", "u32", "var c: u32 = 0;for i in 0..n - 9 { c += 1 };return c"),
         ("start of a var", "fixed64", "var v = n - 9;return v * 0.5"),
         ("two types", "fixed64", "return (n - s) * 0.5"),
-        ("with an else", "u32", "let d = n - 9 else { return 7 };return d"),
+        ("with an else", "u32", "let d: u32 = n - 9 else { return 7 };return d"),
+        ("wrap through a choice", "u32", "return wrap(if n - 9 < 0 then 1u32 else 2u32)"),
+        ("wrap through an index", "u8", "return wrap(table[n - 9 + 9] + 1)"),
+        ("wrap through min", "u32", "return wrap(min(n - 9, 5) + 9)"),
+        ("wrap of a quotient plus one", "u32", "return wrap((n - 9) / 2 + 1)"),
+        ("wrap of a rest", "u32", "return wrap((n - 9) % 4 + 0)"),
+        ("negative one under wrap", "u32", "return wrap(n + (-1))"),
+        ("bit count of a sum", "u32", "return lzcnt(n + 1)"),
+        ("left shift of a sum", "bool", "return (n + 1) << 31 == 0"),
+        ("mixed widths", "bool", "return n + far < 5"),
+        ("a name of a name", "bool", "let d = n - 9;let q = d;return q == -6"),
+        ("a var that changes", "bool", "var m = n;let d = m - 9;m = 0;return d < 0"),
+        ("a sum past its type, compared", "bool", "return big + big > 4294967295"),
     ];
 
     /// <summary>The planted mistake, for a law's test of itself: a split `let` widened as a type rule might, without the refusal under `wrap`.</summary>
     internal static bool Widened { get; set; }
 
     public static void Check(Random rng, int seed, int modules) {
-        var (splits, same, refused) = (0, 0, 0);
+        var (splits, same, refused, grown) = (0, 0, 0, 0);
         // The twins, once a seed, with cases over n's whole range.
-        var twins = Twins.Select((t, i) => (Text: string.Format(TwinHeader, i, t.Type, t.Body.Replace(";", " ")), Cases: (Func<int, long[]>)(run => [run % 10, rng.Next(), (long)rng.NextInt64(), rng.Next(-9, 10), rng.NextInt64(-2L << 16, (2L << 16) + 1)]))).ToList();
+        var twins = Twins.Select((t, i) => (Text: string.Format(TwinHeader, i, t.Type, t.Body.Replace(";", " ")), Cases: (Func<int, long[]>)(run => [run % 10, rng.NextInt64(0, 1L << 32), rng.NextInt64() ^ ((long)rng.Next(2) << 63), rng.Next(-9, 10), rng.NextInt64(-2L << 16, (2L << 16) + 1)]))).ToList();
         Judge(twins, TwinHelpers, "twins");
         for (var m = 0; m < modules; m++) {
             var maker = new WidthLaws.Maker(rng);
@@ -76,14 +88,14 @@ static class ExtractionLaws {
             Judge([.. made.Select((f, i) => (System.Text.RegularExpressions.Regex.Replace(f.Text, @"^export fn f\d+\(", $"fn f{i}("), (Func<int, long[]>)(run => [.. f.Ends.Select(e => (long)Any(rng, e, run))])))], "", "width");
         }
         Assert.True(modules < 10 || splits > modules * 10 && same > modules, $"seed {seed}: {splits} splits and {same} accepted alike: too few to judge");
-        Console.WriteLine($"front/formulas: {splits} parts moved into a `let`, {same} gave the same values on every case and {refused} were refused");
+        Console.WriteLine($"front/formulas: {splits} parts moved into a `let`, {same} gave the same values on every case and {refused} were refused; ring parts grew by at most {grown} instructions");
 
         void Judge(List<(string Text, Func<int, long[]> Cases)> functions, string helpers, string from) {
-            var all = new List<(string Text, int Of)>();
+            var all = new List<(string Text, int Of, string Moved)>();
             foreach (var (text, _) in functions) {
                 var of = all.Count;
-                all.Add((text, -1));
-                foreach (var split in Splits(text, of)) all.Add((split, of));
+                all.Add((text, -1, ""));
+                foreach (var (split, moved) in Splits(text, of)) all.Add((split, of, moved));
             }
             // Name each function by its line, so that a refused one can be left out by its line.
             string[] lines = [.. all.Select((f, i) => System.Text.RegularExpressions.Regex.Replace(f.Text, @"^fn f\d+\(", $"fn g{i}("))];
@@ -103,9 +115,17 @@ static class ExtractionLaws {
             for (var i = 0; i < all.Count; i++) {
                 if (all[i].Of < 0) continue;
                 splits++;
-                if (!fit.Contains(i)) { refused++; continue; }
                 var of = all[i].Of;
+                // A ring part (+ - * over names and numbers) stands for itself in a `let`: where the one piece is accepted, so is the split.
+                var ring = Ring(all[i].Moved);
+                Assert.True(fit.Contains(i) || !fit.Contains(of) || !ring, $"seed {seed}: moved into a `let`, a ring part the one piece accepts is refused:\n{lines[of]}\n{lines[i]}");
+                if (!fit.Contains(i)) { refused++; continue; }
                 if (!fit.Contains(of)) continue;  // A split may answer where the one piece is refused: it adds an answer and changes none.
+                if (ring && native.Code is { } code && code.Functions.Any(f => f.Name == $"g{of}") && code.Functions.Any(f => f.Name == $"g{i}")) {
+                    var (a, b) = (Size(code, $"g{of}"), Size(code, $"g{i}"));
+                    Assert.True(b.Count <= a.Count + Slack && b.Spills <= a.Spills, $"seed {seed}: moved into a `let`, a ring part costs more: {b.Count} instructions and {b.Spills} stack accesses split, {a.Count} and {a.Spills} in one piece:\n{lines[of]}\n{lines[i]}");
+                    grown = Math.Max(grown, b.Count - a.Count);
+                }
                 var function = functions[all.Take(of + 1).Count(f => f.Of < 0) - 1];
                 var runs = cases.TryGetValue(of, out var known) ? known : cases[of] = [.. Enumerable.Range(0, Runs).Select(function.Cases)];
                 foreach (var args in runs) {
@@ -117,13 +137,33 @@ static class ExtractionLaws {
         }
     }
 
+    /// <summary>Instructions a split's code may add against its one piece: the `let` names a value, which may cost a move.</summary>
+    const int Slack = 2;
+
+    /// <summary>Whether the part a split moved is a ring tree: <c>+ - *</c> and parentheses over names and numbers, no call.</summary>
+    static bool Ring(string moved) => System.Text.RegularExpressions.Regex.IsMatch(moved, @"^[\sA-Za-z0-9_()+\-*]+$")
+        && !System.Text.RegularExpressions.Regex.IsMatch(moved, @"[A-Za-z0-9_]\s*\(") && System.Text.RegularExpressions.Regex.IsMatch(moved, @"[+\-*]");
+
+    /// <summary>The instruction count of a function's code and its accesses to the stack (spills and reloads).</summary>
+    static (int Count, int Spills) Size(Puck.Compiler.X64.MachineCode code, string name) {
+        var at = code.Function(name);
+        var (count, spills) = (0, 0);
+        for (var p = at.Offset; p < at.Offset + at.Size;) {
+            var i = Puck.Compiler.X64.Instruction.Read(code.Text, p);
+            count++;
+            spills += i.Memory && i.Base is 4 or 5 ? 1 : 0;
+            p = i.Next;
+        }
+        return (count, spills);
+    }
+
     /// <summary>Each whole-number part of each statement of <paramref name="text"/>, moved into a `let` of its own just before the statement.</summary>
-    static IEnumerable<string> Splits(string text, int n) {
+    static IEnumerable<(string Text, string Moved)> Splits(string text, int n) {
         var tree = Parser.Parse(new Source("one.puck", text), new Diagnostics());
         var block = Descendants(tree.Root).FirstOrDefault(s => s.Kind == SyntaxKind.Block);
         if (block.Tree is null) yield break;
         foreach (var statement in block.Nodes) {
-            foreach (var part in Descendants(statement).Where(Movable).Take(8)) {
+            foreach (var part in Descendants(statement).Where(Movable)) {
                 if (part.Span == statement.Span || Within(part, statement)) continue;
                 var (at, from, to) = (statement.Span.Start, part.Span.Start, part.Span.End);
                 var moved = text[from..to];
@@ -131,7 +171,7 @@ static class ExtractionLaws {
                 if (moved.Contains('.') || System.Text.RegularExpressions.Regex.IsMatch(moved, @"\bp\b")) continue;
                 var let = Widened && System.Text.RegularExpressions.Regex.IsMatch(moved, @"\bn\b") ? $"let split: i64 = {System.Text.RegularExpressions.Regex.Replace(moved, @"\bn\b", "i64(n)")} " : $"let split = {moved} ";
                 var use = Widened ? "u32(split)" : "split";
-                yield return text[..at] + let + text[at..from] + use + text[to..];
+                yield return (text[..at] + let + text[at..from] + use + text[to..], moved);
             }
         }
     }

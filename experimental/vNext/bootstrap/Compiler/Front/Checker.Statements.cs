@@ -669,6 +669,30 @@ public sealed partial class Checker {
         }
         Syntax? valueNode = s.Nodes.Where(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block).Select(x => (Syntax?)x).LastOrDefault();
         Expr? value = null;
+        // An untyped `let` of a ring tree with an `else`, whose value may leave its type, says the type the `else` guards: without the `else`
+        // it would stand for its expression, so adding one must not change what it means silently (design/lets.md).
+        if (type is null && s.Kind == SyntaxKind.Let && failing is not null && LetsPlant.Value != 8 && valueNode is { } guarded && s.Token(TokenKind.Name, 1) is { } guard
+            && s.Child(SyntaxKind.Bindings) is null && Ring(guarded) is { } held && !held.Bounds.Within(Range.Of(held.Type.Pir!))) {
+            Error("R001", guarded.Span, new($"An untyped `let` with an `else` whose value may leave `{held.Type}` must say its type") {
+                Note = "Without the `else` it would stand for its expression; with it, the `else` is taken where the value leaves the type.",
+                Help = $"Say the type the `else` guards: `let {s.TextOf(guard)}: {held.Type} = {Text(guarded.Span)} else {{ ... }}`.",
+            }, StandAt(guard.End, $": {held.Type}"));
+            var refused = new Variable(s.TextOf(guard), Ty.Unknown, VariableKind.Local, guard.Span);
+            Introduce(refused);
+            mine.Add(refused);
+            return null;
+        }
+        if (type is null && s.Kind == SyntaxKind.Let && (failing is null || LetsPlant.Value == 8) && valueNode is { } ring && s.Token(TokenKind.Assign) is not null && s.Child(SyntaxKind.Bindings) is null
+            && s.Token(TokenKind.Name, 1) is { } called0 && Stands(ring) is { } stood) {
+            // An untyped `let` of a ring tree whose value may leave its type stands for its expression (design/lets.md).
+            var standing = new Variable(s.TextOf(called0), stood.Type, VariableKind.Local, called0.Span);
+            if (standing.Name != "_") {
+                Introduce(standing);
+                mine.Add(standing);
+                stands[standing] = stood;
+            }
+            return null;
+        }
         if (valueNode is { } v && s.Token(TokenKind.Assign) is not null) {
             alone = v.Span;
             var around = nameless;
