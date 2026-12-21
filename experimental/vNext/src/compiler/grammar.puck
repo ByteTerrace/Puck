@@ -1932,7 +1932,7 @@ positional fn compound(p: &Parser, mark: u32) {
     close(&p, operand, .Instead)
   }
   failing(&p)
-  join_compound(&p, mark, sign, operand)
+  join_compound(&p, mark, sign, operand, joins)
 }
 
 // Returns whether the node `id` or one below it is a call. Nodes are numbered as they close, so those below one
@@ -1952,13 +1952,14 @@ positional fn holds_call(p: &Parser, id: u32) -> bool {
 }
 
 // Closes a compound assignment, and adds the operation that it stands for: `x + e` for `x += e`.
-positional fn join_compound(p: &Parser, mark: u32, sign: u32, operand: u32) {
+// Closes `x += e`, and where both sides are nodes also makes the sum `x + e` that the checker reads. Whether they
+// are (`joins`) is asked before an `else { }` after the value is read, which would else count as a third part.
+positional fn join_compound(p: &Parser, mark: u32, sign: u32, operand: u32, joins: bool) {
   let pending = p.pending
   let nodes = p.nodes
   let children = p.children
   let left = pending[mark] else 0
   let right = pending[operand] else 0
-  let joins = p.pending_count == operand + 1 and left < 0 and right < 0
   var sum: u32 = 0
   if joins {
     let from = nodes[to_u32(~left)] else Node(kind = .Error, children = 0, count = 0, first = 0, end = 0)
