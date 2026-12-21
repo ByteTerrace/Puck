@@ -142,6 +142,8 @@ every(n: u64, digit: u8 in 0..10, text: [u8]) {
 example {
   let most = number(text = "18446744073709551615") else { return }
   most == 18446744073709551615
+  let _ = number(text = "03") else { return true }
+  false
 }
 
 // The pieces of a sealed input, for the usual block after `put`.

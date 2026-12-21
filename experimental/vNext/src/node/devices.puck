@@ -59,7 +59,7 @@ fn turn(state: &Connected, event: &Event) {
   for i in 0..4 {
     let pad = &state.entries[i]
     if pad.assigned == 0 {
-      free = min(free, u32(i))
+      free = min(free, i)
     } else if pad.device == event.device {
       changed(pad = &pad, event = &event)
       return
@@ -98,14 +98,14 @@ fn changed(pad: &Pad, event: &Event) {
     pad = Pad(x = 0, y = 0, buttons = 0, assigned = 0, device = 0)
     return
   }
-  let code = u32(event.code)
+  let code = event.code
   if event.kind == .axis {
     // Clamp out -32768 so axis magnitudes stay symmetric (`spec/arithmetic.md` §2).
-    let axis = i16(clamp(event.value, -32767, 32767))
+    let axis = clamp(event.value, -32767, 32767)
     if code == 0 { pad.x = axis }
     if code == 1 { pad.y = axis }
   } else if event.kind == .button and code >= 0x130 and code < 0x140 and event.value <= 1 {
-    let bit = u16(1) << u16(code & 15)
+    let bit = 1 << (code & 15)
     pad.buttons = if event.value == 1 then pad.buttons | bit else pad.buttons & ~bit
   }
 }
@@ -155,7 +155,7 @@ export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
     if told {
       count += 1
       Texts.put_low(w = &w, value = i, count = 2)
-      let bytes = if has == 0 then size(Pads.Stick) else size([Pads.Stick?; 1]) * u64(has)
+      let bytes = if has == 0 then size(Pads.Stick) else size([Pads.Stick?; 1]) * has
       Texts.put_low(w = &w, value = bytes, count = 2)
       for k in 0..max(has, 1) bound 4 {
         let pad = &state.entries[min(first + k, 3)]
@@ -164,12 +164,12 @@ export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
         if has != 0 { Texts.put_low(w = &w, value = if there then 1 else 0, count = 8) }
         Texts.put_low(w = &w, value = if there then pushed(axis = pad.x) else 0, count = 8)
         Texts.put_low(w = &w, value = if there then pushed(axis = pad.y) else 0, count = 8)
-        Texts.put_low(w = &w, value = if there then u64(pad.buttons) else 0, count = 8)
+        Texts.put_low(w = &w, value = if there then pad.buttons else 0, count = 8)
       }
     }
     first = end
   }
-  w.to[before] = u8(min(count, 4)) else { return }
+  w.to[before] = min(count, 4) else { return }
 }
 
 // Maps signed axis (-32767..=32767) to raw fixed64 in -1..=1 (`spec/arithmetic.md` §2).

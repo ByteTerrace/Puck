@@ -7,7 +7,6 @@ const tolerance: unit64 = 0.000000000001
 
 // Use 80 fractional bits for intermediate arithmetic before rounding to the table's scale.
 const half: i128 = pi_bits / 2
-const spare: i128 = pi_bits - 62
 const fine: i128 = 1 << pi_bits
 
 // Apply the 80-bit scale in two 40-bit steps so the products fit in i128.
@@ -19,7 +18,6 @@ fn over(a: i128, b: i128 in 1..=8 * fine) -> i128 {
   let shifted = wrap(a * (1 << half))
   return wrap((shifted / b) * (1 << half) + ((shifted % b) * (1 << half)) / b)
 }
-fn rounded(x: i128) -> unit64 { return unit_raw(wrap(i64((x + (1 << (spare - 1))) >> spare))) }
 
 // Gregory's series for arctan(1/n) in radians. At n = 2 the tail after 40 terms is below 2^-80.
 fn arctan_of_one_over(n: i128 in 2..=239) -> i128 {
@@ -206,12 +204,18 @@ export fn of(v: fixed64x2) -> unit64? {
   return unit_raw(raw(if v.y < 0 then -c else c) & (turn - 1))
 }
 
-every(v: fixed64x2 in -1000000000..=1000000000) {
-  let a = of(v = v) else { return v.x == 0 and v.y == 0 }
+every(v: fixed64x2 in -100000000000000..=100000000000000) { leads(v = v) }
+
+example {
+  // Each slope of the table.
+  for k in 0..65 { leads(v = (64000000000000, fixed64(k) * 1000000000000)) }
+}
+
+// Whether the angle of `v` leads from the x axis to `v`. Far out it has to be right to a step or two of `unit64`.
+fn leads(v: fixed64x2 in -100000000000000..=100000000000000) -> bool {
+  let a = of(v = v) else { return v == (0, 0) }
   let (s, c) = sincos(turns = a)
-  a >= 0 and a < 1
-  v.x * c + v.y * s > 0
-  abs(v.x * s - v.y * c) < 0.001
+  return a >= 0 and a < 1 and v.x * c + v.y * s > 0 and abs(v.x * s - v.y * c) < 0.001
 }
 
 /// Returns the counterclockwise angle of `v` from positive x in `0..1` turns for shaders, or `none` if `v` is zero.
