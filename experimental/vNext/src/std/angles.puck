@@ -54,10 +54,10 @@ fn arc_sine(k: i128 in 0..=64) -> i64 {
 const arc: [i64; 65] = [for k in 0..65 { arc_sine(k = i128(k)) }]
 
 // Scale 1/3! through 1/7! for their product shifts. The full turn is 2*pi scaled by 2^60.
-const full: i64 = wrap(i64(pi >> (pi_bits - 61)))
-const third: u64 = wrap(u64((i128(1) << 66) / 6))
-const fourth: u64 = wrap(u64((i128(1) << 68) / 24))
-const fifth: u64 = wrap(u64((i128(1) << 70) / 120))
+const full: i64 = i64(pi >> (pi_bits - 61))
+const third: u64 = u64((i128(1) << 66) / 6)
+const fourth: u64 = u64((i128(1) << 68) / 24)
+const fifth: u64 = u64((i128(1) << 70) / 120)
 const sixth: u64 = (1 << 60) / 720
 const seventh: u64 = (1 << 62) / 5040
 
@@ -81,10 +81,10 @@ fn arc_angle(k: i128 in 0..=64) -> i64 {
 }
 const slope: [i64; 65] = [for k in 0..65 { arc_angle(k = i128(k)) }]
 // Approximate arctan(t) by t - t^3/3 + t^5/5 - t^7/7 and multiply by 1/(2*pi) for turns.
-const slope_third: u64 = wrap(u64((i128(1) << 65) / 3))
-const slope_fifth: u64 = wrap(u64((i128(1) << 66) / 5))
+const slope_third: u64 = u64((i128(1) << 65) / 3)
+const slope_fifth: u64 = u64((i128(1) << 66) / 5)
 const slope_seventh: u64 = (1 << 58) / 7
-const radian: u64 = wrap(u64(over(a = fine, b = 2 * pi) >> (pi_bits - 64)))
+const radian: u64 = u64(over(a = fine, b = 2 * pi) >> (pi_bits - 64))
 
 // ---- sine and cosine
 
@@ -105,17 +105,17 @@ fn circle(angle: u64) -> unit64x2 {
   let x = upper_signed(a = wrap(i64((part - (near << 56)) << 8)), b = full)
   let square = wrap(u64(upper_signed(a = x, b = x)))
   let bend = upper(a = square, b = wrap(fifth - upper(a = square, b = seventh))) >> 12
-  let sine = wrap(x - (upper_signed(a = x, b = wrap(i64(upper(a = square, b = wrap(third - bend))))) >> 10))
+  let sine = wrap(x - (upper_signed(a = x, b = wrap(i64(upper(a = square, b = third - bend)))) >> 10))
   let lift = upper(a = square, b = wrap(fourth - upper(a = square, b = sixth))) >> 12
   // 1 - cos(x).
-  let short = wrap(i64(upper(a = square, b = wrap((1 << 63) - lift))))
+  let short = wrap(i64(upper(a = square, b = (1 << 63) - lift)))
   let s = arc[near]
   let c = arc[64 - near]
   let up = wrap(u64(s - (upper_signed(a = s, b = short) >> 8) + (upper_signed(a = c, b = sine) >> 4) + 1) >> 1)
   let across = wrap(u64(c - (upper_signed(a = c, b = short) >> 8) - (upper_signed(a = s, b = sine) >> 4) + 1) >> 1)
-  let y = unit_raw(wrap(i64(up)))
-  let z = unit_raw(wrap(i64(across)))
-  return (if quarter & 2 == 0 then y else wrap(-y), if wrap(quarter + 1) & 2 == 0 then z else wrap(-z))
+  let y = unit_raw(i64(up))
+  let z = unit_raw(i64(across))
+  return (if quarter & 2 == 0 then y else wrap(-y), if (quarter + 1) & 2 == 0 then z else wrap(-z))
 }
 
 /// Returns the sine of `turns` (in full turns, counterclockwise from positive x).
@@ -145,7 +145,7 @@ every(turns: unit64) {
   let twice = sin(turns = wrap(turns + turns))
   abs(s * s + c * c - 1) < tolerance
   opposite.x == -s and opposite.y == -c
-  abs(twice - wrap(s * c + s * c)) < tolerance
+  abs(twice - (s * c + s * c)) < tolerance
 }
 
 example {
@@ -159,7 +159,7 @@ example {
 export fn sincos(turns: float32) -> float32x2 { return (shade_sin(turns), shade_cos(turns)) }
 
 /// Returns the sine and cosine of half the fractional part of `turns` (in `0..0.5` turns), retaining the low bit.
-export fn sincos_half(turns: unit64) -> unit64x2 { return circle(angle = wrap(u64(raw(turns) & (turn - 1))) << 1) }
+export fn sincos_half(turns: unit64) -> unit64x2 { return circle(angle = u64(raw(turns) & (turn - 1)) << 1) }
 
 every(turns: unit64) {
   let (s, c) = sincos_half(turns = turns)
@@ -188,12 +188,12 @@ fn octant(y: u64, x: u64) -> unit64 {
   let top = wrap(i64((wide << 6) - near * long))
   let bottom = ((long >> 8) << 6) + near * (wide >> 8)
   // t has 68 fractional bits; square has 72.
-  let t = wrap(u64((u128(wrap(u64(if top < 0 then -top else top))) << 60) / u128(max(bottom, 1))))
+  let t = wrap(u64((u128(u64(if top < 0 then -top else top)) << 60) / u128(max(bottom, 1))))
   let square = upper(a = t, b = t)
   let bend = upper(a = square, b = wrap(slope_fifth - upper(a = square, b = slope_seventh))) >> 9
-  let less = upper(a = t, b = upper(a = square, b = wrap(slope_third - bend))) >> 9
-  let rest = wrap(i64(upper(a = wrap(t - less), b = radian) >> 3))
-  return unit_raw(wrap(slope[near] + (if top < 0 then -rest else rest) + 4) >> 3)
+  let less = upper(a = t, b = upper(a = square, b = slope_third - bend)) >> 9
+  let rest = i64(upper(a = wrap(t - less), b = radian) >> 3)
+  return unit_raw((slope[near] + (if top < 0 then -rest else rest) + 4) >> 3)
 }
 
 /// Returns the counterclockwise angle of `v` from positive x in `0..1` turns, or `none` if `v` is `(0, 0)`.

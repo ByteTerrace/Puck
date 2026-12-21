@@ -35,7 +35,7 @@ export fn before(slot: ptr, count: u32) -> &[u8] { return claim(&[u8], slot + si
 /// Returns both `count`-byte halves of pinned `slot` with intervening padding, capped at 2^32 - 1 bytes total. Check
 /// the schema first. Release the pin after reading.
 export fn halves(slot: ptr, count: u32) -> [u8] {
-  return claim([u8], slot + size(Slot), min(wrap(half(count = count) + u64(count)), 0xFFFFFFFF))
+  return claim([u8], slot + size(Slot), min(half(count = count) + u64(count), 0xFFFFFFFF))
 }
 
 /// Returns `slot`'s `count` post-tick bytes. Write between `open` and `publish` on the tick thread. Pin for reading.
@@ -60,7 +60,7 @@ export fn open(region: ptr, count: u32) -> ptr {
 
 /// Publishes written `slot` in `region` as newest for tick `t`, `schema`, and `flags`.
 export fn publish(region: ptr, slot: ptr, count: u32, t: u64, schema: [u8; 32], flags: u32) {
-  let next = wrap((Region(region).latest >> 2) + 1)
+  let next = (Region(region).latest >> 2) + 1
   Slot(slot).tick = t
   Slot(slot).schema = schema
   Slot(slot).flags = flags
