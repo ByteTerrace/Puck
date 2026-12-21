@@ -29,7 +29,7 @@ public static class Runner {
         new("x86/model", ModelLaws.Model),
         new("x86/products", ModelLaws.Products),
         new("x86/deposits", DepositLaws.Deposits, DepositLaws.Sample),
-        new("x86/cores", CoreLaws.Rows),
+        new("x86/cores", CoreLaws.Rows, Within: 180),  // compiles the node, std, the forms and the families as x86/printed does: 12 s alone, past 60 s beside the fast set on a full host (12-21)
         new("build/callee-edits", EditLaws.Callees, Within: 180),
         new("build/relied", ReliedLaws.Kept),
         new("x86/programs", X64Programs.Programs, seed => X64Programs.Differ(40, seed), Within: 180),
