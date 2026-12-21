@@ -96,6 +96,7 @@ public static class Runner {
             .. Quick,
             new("front/refused", FrontLaws.Refused),
             new("front/explained", ExplainLaws.Explained),
+            new("compiler/same", CompilerLaws.Same, CompilerLaws.Same, Within: 180),
             new("front/examples", ExampleLaws.Hold, Within: 180),  // spawns one process per example: 67 s alone on the Steam Deck
             // Excluded from the fast set: timing changes fail this test until the baseline is updated after the fast set passes.
             new("prices/board", PriceLaws.Board, Within: 600),  // estimates the timing baseline twice in parallel across all dispatch slots: exceeds 180 s alone
