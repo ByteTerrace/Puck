@@ -201,6 +201,7 @@ static class WitnessLaws {
         ("counting loops", Counting, 24),
         ("indices", Indices, 60),
         ("places", Places, 40),
+        ("variants", Variants, 40),
     ];
 
     static Tally Standard(int seed, int runs, int most) {
@@ -303,6 +304,30 @@ static class WitnessLaws {
             .. Enumerable.Range(0, 40).Select(Function)];
     }
 
+    /// <summary>
+    /// Numbers taken for variants of enums whose numbers run on or leave holes, from below zero too. Where the checker is sure of a variant, the number
+    /// has to name one; where it is not, the value may be missing.
+    /// </summary>
+    static string[] Variants(Random rng) {
+        T Any<T>(params T[] of) => of[rng.Next(of.Length)];
+        var enums = Enumerable.Range(0, 8).Select(k => {
+            var held = Any("u8", "i8", "u16", "i32");
+            var number = held[0] == 'i' ? rng.Next(-3, 3) : rng.Next(3);
+            var words = Enumerable.Range(0, rng.Next(2, 6)).Select(v => {
+                var word = $"v{v} = {number}";
+                number += rng.Next(4) == 0 ? 2 : 1;
+                return word;
+            });
+            return $"enum E{k}: {held} {{ {string.Join(' ', words)} }}";
+        });
+        string Function(int n) {
+            var (low, of) = (rng.Next(-4, 4), $"E{rng.Next(8)}");
+            var number = Any("a", "a", $"a % {rng.Next(2, 6)}", $"a / {rng.Next(2, 4)}", $"a - {rng.Next(1, 4)}", $"a + {rng.Next(1, 4)}", $"min(a, {rng.Next(1, 5)})", $"clamp(a, {rng.Next(-2, 1)}, {rng.Next(1, 4)})", $"abs(a) % {rng.Next(2, 5)}");
+            return $"fn e{n}(a: i32 in {low}..={low + rng.Next(8)}) -> i32 {{ " + (rng.Next(3) == 0 ? $"let e = {of}({number}) else {{ return -99 }} return i32(e) }}" : $"return i32({of}({number})) }}");
+        }
+        return [$"module Variants {string.Join(' ', enums)}", .. Enumerable.Range(0, 40).Select(Function)];
+    }
+
     static Tally Round(int kind, int seed, int round) =>
         Asked(Drawn[kind].Lines(new Random((seed * 1009 + round) * Drawn.Length + kind)), Drawn[kind].Runs, seed + round, $"seed {seed}, {Drawn[kind].Name} {round}");
 
@@ -312,7 +337,7 @@ static class WitnessLaws {
     public static void Planted() {
         const int seed = 1, rounds = 6;
         foreach (var (plant, name) in new[] {
-            (Plants.InSteps, "wide integers"), (Plants.GuardShort, "guards and loops"), (Plants.RoundedDown, "formulas"), (Plants.CoefficientShort, "ranged formulas"), (Plants.TurnShort, "counting loops"), (Plants.WriteShort, "places"),
+            (Plants.InSteps, "wide integers"), (Plants.GuardShort, "guards and loops"), (Plants.RoundedDown, "formulas"), (Plants.CoefficientShort, "ranged formulas"), (Plants.TurnShort, "counting loops"), (Plants.WriteShort, "places"), (Plants.HoleNamed, "variants"),
         }) {
             Plants.Now = plant;
             try {
@@ -327,7 +352,7 @@ static class WitnessLaws {
                 Plants.Now = null;
             }
         }
-        Console.WriteLine("front/ranges-plants: six ranges that claim too little are each shown by a value outside");
+        Console.WriteLine("front/ranges-plants: seven claims that say too much are each shown by a value outside");
     }
 
     public static void Hold() => Hold(Random.Shared.Next(1_000_000), 2, 6, 2_000);

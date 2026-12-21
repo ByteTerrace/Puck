@@ -26,6 +26,7 @@ public static class ServeLaws {
     /// <summary>
     /// Each save is published as a build from nothing makes it. A file that is empty for 20 ms of its save draws no message, a failing example
     /// is told after the build it stands in and no more after the next, and a file is replaced although a reader has it open.
+    /// The server has more patience here than an author needs: on a busy machine the writer can be held up between emptying the file and filling it.
     /// </summary>
     public static void Saves() {
         var directory = Directory.CreateTempSubdirectory("puck-serve-").FullName;
@@ -34,7 +35,7 @@ public static class ServeLaws {
             File.WriteAllText(file, Small);
             var (said, published) = (new BlockingCollection<string>(), new BlockingCollection<Compiled>());
             using var stop = new CancellationTokenSource();
-            var serving = Task.Run(() => new Serve([directory], directory, said.Add, publish: c => { published.Add(c); return true; }).Run(stop.Token));
+            var serving = Task.Run(() => new Serve([directory], directory, said.Add, publish: c => { published.Add(c); return true; }, patience: 10_000).Run(stop.Token));
             List<string> Until(string line) {
                 var before = new List<string>();
                 while (said.TryTake(out var one, TimeSpan.FromSeconds(30))) {

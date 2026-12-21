@@ -250,7 +250,7 @@ fn slice(ball: Ball, left: Bat, right: Bat, dt: fixed64 in 0..=1) -> Ball {
         drift = clamp(b.v + n * (from_raw(2) - sum(n * b.v)))
       }
     }
-    time = time - time * clamp(first, 0, 1)
+    time = time * (1 - clamp(first, 0, 1))
   }
   // Keep the last safe position even at a seam with several simultaneous contacts.
   b.spent = sat(b.spent + 1)
