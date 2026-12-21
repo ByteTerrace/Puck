@@ -74,6 +74,9 @@ public static partial class LocalPlayer {
     [GeneratedRegex(@"^frames: (\d+) in \d+ ms, call-to-call mean (\d+) us, longest (\d+) us, (\d+) refreshes;")]
     private static partial Regex Report();
 
+    [GeneratedRegex(@"^world (\S+) [0-9a-f]{8}: resumes after tick \d+ from checkpoint ([0-9a-f]{64})")]
+    private static partial Regex Resumed();
+
     /// <summary>Returns whether a frame report meets health thresholds (mean &lt;= 25 ms, max &lt;= 100 ms, refreshes &lt;= 1.1x frames).</summary>
     static bool Smooth(string line) =>
         Report().Match(line) is { Success: true, Groups: var g } && (long.Parse(g[1].Value), long.Parse(g[2].Value), long.Parse(g[3].Value), long.Parse(g[4].Value)) is var (count, mean, longest, refreshes)
@@ -177,13 +180,36 @@ public static partial class LocalPlayer {
         process.Exited += (_, _) => stop.Cancel();
         // Ctrl+C reaches the launcher too, which saves the worlds and ends. Wait for that.
         Console.CancelKeyPress += (_, e) => e.Cancel = true;
+        // Explaining a stop waits for a save, and the lines that follow do not wait for it.
+        var explaining = new System.Collections.Concurrent.ConcurrentBag<Task>();
+        var stopped = new System.Collections.Concurrent.ConcurrentDictionary<string, ulong>(StringComparer.Ordinal);
+        // The save that each world went on from.
+        var resumed = new System.Collections.Concurrent.ConcurrentDictionary<string, Digest>(StringComparer.Ordinal);
+        void Explain(string line, Why.Stopped stop) {
+            stopped[stop.World] = stop.Tick;
+            string[] lines;
+            try {
+                lines = runs.BuildOf(stop.World, stop.Plan) is var (made, world) ? [.. Why.Explained(made, world, root, stop)] : [line];
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException or Refusal or InvalidOperationException) {
+                lines = [line, $"  puckc could not explain this: {e.Message}"];
+            }
+            var others = families.Length > 1 ? $"The other worlds go on without it. " : "";
+            var next = ticks == 0 ? $"Save a change, and `{stop.World}` goes on from tick {stop.Tick}." : $"Change the code and run it again, and `{stop.World}` goes on from tick {stop.Tick}.";
+            Console.WriteLine(string.Join(Environment.NewLine, [.. lines, others + next]));
+        }
         // Forward all lines except healthy frame reports.
         process.OutputDataReceived += (_, e) => {
             if (e.Data is not { } line) return;
+            if (Why.Stopped.Read(line) is { } stop) {
+                explaining.Add(Task.Run(() => Explain(line, stop)));
+                return;
+            }
+            if (Resumed().Match(line) is { Success: true, Groups: var from }) resumed[from[1].Value] = Digest.Parse(from[2].Value, "REL17", "checkpoint");
             runs.Hear(line);
             if (frames || !Smooth(line)) Console.WriteLine(line);
         };
         runs.Give(worlds);
+        runs.Keep(initial);
         if (!process.Start()) throw new IOException("Failed to start the launcher executable");
         Console.WriteLine($"dice {rolled}, store {root} (same seed with --fresh --dice {rolled}, replacing the local save)");
         process.BeginOutputReadLine();
@@ -196,25 +222,31 @@ public static partial class LocalPlayer {
                     return false;
                 }
                 runs.Give(c.Worlds);
+                runs.Keep(c);
                 Edit(root, latest = c);
                 return true;
             }).Run(stop.Token, snapshot);
         }
         process.WaitForExit();
+        Task.WaitAll([.. explaining]);
         if (process.ExitCode != 0 || !headless) return process.ExitCode;
         var (now, behind) = (InstallRecord.Of(root), 0);
-        // The record names the save that a world went on from as its older one, unless the world has not ticked and saved nothing.
-        // It can be older than the newest save before the run, if the node could not use that one.
-        var from = worlds.Select(world => {
-            var (before, after) = (record.Worlds.Single(w => w.Of.Family == world.World).Newer, now.Worlds.Single(w => w.Of.Family == world.World));
-            var name = after.Newer == before ? before : after.Older;
-            return name == default ? (Tick: 0UL, world.Plan.Rate) : Checkpoint.Decode(Save(root, name)) is var saved ? (saved.Tick, Files.LoadPlan(objects, world.World, saved.Plan.ToString()).Plan.Rate) : default;
-        }).ToArray();
-        var played = ticks == 0 ? [] : Instants.Played(Instants.Due(from), [.. worlds.Select(w => w.Plan.Rate)], ticks);
+        // The save that each world went on from can be older than the newest one before the run, if the node could not use that one.
+        var from = worlds.Select(world => resumed.TryGetValue(world.World, out var name) && Checkpoint.Decode(Save(root, name)) is var save
+            ? (save.Tick, Files.LoadPlan(objects, world.World, save.Plan.ToString()).Plan.Rate) : (Tick: 0UL, world.Plan.Rate)).ToArray();
+        // A world that stopped does not take the ticks that end the run.
+        int[] going = [.. Enumerable.Range(0, worlds.Length).Where(i => !stopped.ContainsKey(worlds[i].World))];
+        var played = new ulong[worlds.Length];
+        if (ticks != 0 && going.Length > 0) {
+            var due = Instants.Due(from);
+            foreach (var (count, k) in Instants.Played([.. going.Select(i => due[i])], [.. going.Select(i => worlds[i].Plan.Rate)], ticks).Select((c, k) => (c, k))) played[going[k]] = count;
+        }
         foreach (var (world, i) in worlds.Select((w, i) => (w, i))) {
             var end = Last(root, now, world.World);
+            // A world that failed in its first tick has nothing to save.
+            if (end == null && stopped.ContainsKey(world.World)) continue;
             if (end == null) throw new IOException($"World `{world.World}` ended before its first tick and has no save");
-            if (ticks != 0 && end.Tick != checked(from[i].Tick + played[i]))
+            if (ticks != 0 && !stopped.ContainsKey(world.World) && end.Tick != checked(from[i].Tick + played[i]))
                 throw new IOException($"Could not verify a checkpoint of `{world.World}` at the requested tick");
             // An edit that the node refused leaves a world on an earlier plan.
             var last = Files.LoadPlan(objects, world.World, end.Plan.ToString());
@@ -229,6 +261,7 @@ public static partial class LocalPlayer {
                 Console.Error.WriteLine($"World `{world.World}` does not run your latest edit. The line above with `refused` says why; without one, the play ended first.");
             }
         }
+        if (ticks != 0 && !stopped.IsEmpty) return 1;
         if (behind > 0 || ticks == 0) return behind > 0 ? 1 : 0;  // While it watched edits, the examples ran after each.
         // Report failed examples via the exit code in headless runs.
         var trials = new Trials();

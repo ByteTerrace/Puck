@@ -22,9 +22,12 @@ public static class Program {
                                                   also where this one has code of its own.
         puckc why <path> <instance.field> --tick n [--dice d] [--deeper] [--against <dice|path>]
                   [--recording <file>] [--world <name>] [--out <dir>]
+        puckc why <path> [--recording <file>] [--world <name>] [--out <dir>]
                                                   Explain the last assignment and the values that led to it.
                                                   Play from a save, from the start with --dice, or with recorded inputs.
                                                   --against finds the first difference in that field through tick n.
+                                                  Without a field, tell why the world stopped: the tick that failed, its line
+                                                  and the values there.
         puckc check <path>... [--fix] [--json]    Check sources and run examples and `every` tests. --fix applies
                                                   edits marked as fixes in place, even if errors remain.
                                                   --json prints diagnostics as JSON Lines and omits file update notices.
@@ -188,12 +191,14 @@ public static class Program {
             }
         }
         if (args is ["why", ..]) {
-            if (paths.Count != 2 || ticks == 0) {
-                Console.Error.WriteLine("puckc: give a world, a field and a tick, for example `puckc why worlds/nightshift Keeper.heat --tick 1 --dice 1234`");
+            var stop = paths.Count == 1 && ticks == 0 && dice is null && against is null && !deeper;
+            if (!stop && (paths.Count != 2 || ticks == 0)) {
+                Console.Error.WriteLine("puckc: give a world, a field and a tick, for example `puckc why worlds/nightshift Keeper.heat --tick 1 --dice 1234`. To ask why a world stopped, give only its path.");
                 return 2;
             }
             try {
-                Why.Say(paths[0], paths[1], ticks, dice, deeper, against, Console.WriteLine, recording, worldName, output);
+                if (stop) Why.SayStop(paths[0], Console.WriteLine, recording, worldName, output);
+                else Why.Say(paths[0], paths[1], ticks, dice, deeper, against, Console.WriteLine, recording, worldName, output);
                 return 0;
             } catch (Exception e) when (e is IOException or UnauthorizedAccessException or Formats.Refusal) {
                 Console.Error.WriteLine($"puckc: {e.Message}");

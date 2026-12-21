@@ -165,6 +165,7 @@ All 36 `experimental/vNext/src/std/` modules and language-pattern index: [refere
 |---|---|
 | Full C#/Rust/Lean habits table, ranges, formulas, generics, `every`/`usual` | [references/habits.md](references/habits.md) |
 | Full diagnostic-to-fix table ordered by frequency | [references/diagnostics.md](references/diagnostics.md) |
+| Find out why a world stopped (a loop past its `bound`, an exception): `puckc run` prints the tick, line and values, and `puckc why <path>` repeats it. | `experimental/vNext/spec/author.md` §Mend a world that stopped |
 | Trace a field, a script's current wait, `.running` or `.left` with `puckc why`. For compute passes, follow the sampled state at a tick. | `experimental/vNext/bootstrap/Compiler/README.md` §Asking why |
 | Plain→plant→fast loop, `puckc ask --code`, `puckc prices`, Zen 2 vs Zen 4 | [references/loop.md](references/loop.md) |
 | Complete index of all 36 `experimental/vNext/src/std/*.puck` modules | [references/std-index.md](references/std-index.md) |

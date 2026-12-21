@@ -18,6 +18,22 @@ sealed partial class Runs {
 
     static string Name(WorldProduct w) => w.Plan.Hash.ToString()[..8];
 
+    /// <summary>The builds of the plans that the node was given last and of those that it runs, to explain why a world stopped.</summary>
+    readonly Dictionary<(string World, string Plan), Compiled> builds = [];
+
+    /// <summary>Keeps the build of plans that the node is about to get, and drops those of plans that it neither runs nor was given last.</summary>
+    public void Keep(Compiled made) {
+        lock (known) {
+            foreach (var key in builds.Keys.Where(k => !(running.TryGetValue(k.World, out var now) && Name(now) == k.Plan) && given.GetValueOrDefault(k.World) != k.Plan).ToList()) builds.Remove(key);
+            foreach (var w in made.Worlds) builds[(w.World, Name(w))] = made;
+        }
+    }
+
+    /// <summary>Returns the build that made this plan of a world, or null if it is not known any more.</summary>
+    public (Compiled Made, WorldProduct World)? BuildOf(string world, string plan) {
+        lock (known) return builds.TryGetValue((world, plan), out var made) ? (made, made.Worlds.Single(w => w.World == world)) : null;
+    }
+
     /// <summary>Adds a plan that the node can name.</summary>
     public void Know(WorldProduct w) {
         lock (known) known[(w.World, Name(w))] = w;

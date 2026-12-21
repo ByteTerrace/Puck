@@ -26,6 +26,7 @@ public static class Runner {
         new("why/resume", WhyLaws.Resume),
         new("why/compute", WhyLaws.Compute),
         new("why/scripts", WhyLaws.Scripts),
+        new("why/stopped", WhyLaws.Stopped, Within: 60),
         new("why/closed", WhyLaws.Closed),
         new("why/operands", WhyLaws.Operands),
         new("why/rebound", WhyLaws.Rebound),

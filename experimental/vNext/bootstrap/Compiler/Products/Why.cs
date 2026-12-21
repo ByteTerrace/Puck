@@ -20,8 +20,11 @@ internal static partial class Why {
             $"Choose a world with --world. The sources declare {string.Join(", ", made.Worlds.Select(w => w.World))}.");
     }
 
+    /// <summary>Returns the directory in which <c>puckc run</c> plays the worlds of <paramref name="made"/>.</summary>
+    static string StoreOf(Compiled made, string output) => Path.Combine(output, "run", string.Join('+', made.Worlds.Select(w => w.World).Order(StringComparer.Ordinal)));
+
     static Checkpoint? Save(Compiled made, WorldProduct world, string output, ulong tick, out string root) {
-        root = Path.Combine(output, "run", string.Join('+', made.Worlds.Select(w => w.World).Order(StringComparer.Ordinal)));
+        root = StoreOf(made, output);
         if (!InstallRecord.Files(root).Any(File.Exists)) return null;
         var record = InstallRecord.Of(root);
         var last = LocalPlayer.Last(root, record, world.World);
@@ -91,7 +94,14 @@ internal static partial class Why {
             if (time != 0) replay.Explain(time, offset, deeper, say, compared);
         }
         if (against is null) {
-            history.PlayTo(tick);
+            try {
+                history.PlayTo(tick);
+            } catch (TickFailed f) {
+                // Play again from the last point before the failed tick, because the interpreter stopped in the middle.
+                history.GoBack(f.Tick);
+                foreach (var line in Explained(made, new(world.World, f.Tick - 1, "", $"{f.Cause} ", ""), history)) say(line);
+                throw new IOException($"`{field}` has no value after tick {f.Tick}, because that tick did not end. Ask about tick {f.Tick - 1} or an earlier one.");
+            }
             Answer(history, place, tick);
             return;
         }
@@ -302,6 +312,9 @@ internal static partial class Why {
         readonly Compiled made;
         readonly WorldProduct world;
         readonly Recording? recording;
+        /// <summary>The input of one tick, for a history without a recording.</summary>
+        readonly TickInput? given;
+        TickInput? InputOf(ulong tick) => given?.Tick == tick ? given : recording?.Inputs[(int)tick - 1];
         ulong startTick;
         readonly CallRecords.Playback play;
         readonly Dictionary<Interpreter, Module> linked = [];
@@ -323,8 +336,9 @@ internal static partial class Why {
         public byte[] Memory => play.Memory;
         public ulong[] Last { get; }
 
-        public History(Compiled made, WorldProduct world, Identity identity, ulong until, Recording? recording) {
-            (this.made, this.world) = (made, world);
+        public History(Compiled made, WorldProduct world, Identity identity, ulong until, Recording? recording, TickInput? given = null) {
+            (this.made, this.world, this.given) = (made, world, given);
+            given?.Check(world.Plan, world.Layout);
             this.recording = recording;
             if (recording != null) {
                 if (recording.Of.Family != world.World) throw new IOException($"The recording is for {recording.Of.Family}. Select that world.");
@@ -349,7 +363,7 @@ internal static partial class Why {
                 };
                 linked.Add(interpreter, code);
                 return interpreter;
-            }, decisions: recording is not null);
+            }, decisions: recording is not null || given is not null);
         }
 
         public void Restore(Checkpoint saved, string root) {
@@ -382,9 +396,13 @@ internal static partial class Why {
                     Written(CallRecords.Begins + (int)copy.To, (int)copy.Length);
                 }
             }
-            var input = recording?.Inputs[(int)now - 1];
+            var input = InputOf(now);
             if (input != null || world.Plan.Seats.Count > 0 || world.Plan.Asks.Count > 0) Input(input ?? TickInput.Empty(now));
-            play.Advance(now, slice is null ? null : Enter, input?.Questions.Count > 0 ? Decide : null);
+            try {
+                play.Advance(now, slice is null ? null : Enter, input?.Questions.Count > 0 ? Decide : null);
+            } catch (Refusal r) when (r.Code == "fault") {
+                throw new TickFailed(now, r.Text);
+            }
         }
 
         void Enter(CallRecords.Step step, string name) {

@@ -1537,9 +1537,14 @@ fn stop_world(host: Host, node: &State, w: &World, why: [u8]) {
 fn report_stop(host: Host, node: &State, w: &World) {
   let line = stack(Texts.Writer)
   line.to = stack([u8; 1024])
+  // `puckc` reads this line (bootstrap/Compiler/Products/Why.Stop.cs).
   Texts.put(w = &line, text = "stopped after tick ")
   Texts.put_number(w = &line, value = w.tick)
-  Texts.put(w = &line, text = ", because the next one failed: ")
+  Texts.put(w = &line, text = ": tick ")
+  Texts.put_number(w = &line, value = wrap(w.tick + 1))
+  Texts.put(w = &line, text = " of plan ")
+  Texts.put_hex(w = &line, bytes = w.generations[w.current].plan[0..4])
+  Texts.put(w = &line, text = " failed: ")
   Texts.put(w = &line, text = w.failure[0..min(w.failure_length, fault_text)])
   let input = claim(&[Live], live(w = &w, node = &node), 1)[0].input
   let name = stack([u8; 32])
@@ -1883,7 +1888,10 @@ fn starts_together(host: Host, node: &State, now: u64) -> bool {
   if node.agreed == 0 { return true }
   let one_instant = saved_together(node = &node)
   if not one_instant {
-    log(host = host, text = "the saves of the worlds are not of one instant, or a world had stopped; all worlds tick now")
+    log(
+      host = host,
+      text = "the saves of the worlds are not of one instant, or a world had stopped; all worlds tick now",
+    )
   }
   var seconds = never      // Whole seconds that every world had played.
   for i in 0..worlds_most {

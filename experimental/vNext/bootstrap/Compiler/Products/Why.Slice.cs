@@ -266,6 +266,9 @@ internal static partial class Why {
                     case Pir.Store s:
                         Write(s, Address(s.Address, s.Offset), Get(s.Stored));
                         break;
+                    case Pir.Fault f:
+                        Fail(f);
+                        break;
                     case Pir.Call c:
                         scopes.Push(new(frame, guard));
                         var args = c.Args.Select(frame.Of).ToArray();
@@ -355,6 +358,8 @@ internal static partial class Why {
                     var op = c.Op switch {
                         Cmp.Lt => "<", Cmp.Le => "<=", Cmp.Gt => ">", Cmp.Ge => ">=", Cmp.Eq => "==", Cmp.Ne => "!=",
                     };
+                    Compared(c.A, Get(c.A));
+                    Compared(c.B, Get(c.B));
                     frame.Comparisons[c.Result.Name] = $"{Show(c.A.Type, Get(c.A))} {op} {Show(c.B.Type, Get(c.B))} ";
                     frame.Values[c.Result.Name] = Join(frame.Of(c.A), frame.Of(c.B));
                     break;

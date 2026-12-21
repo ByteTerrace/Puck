@@ -295,6 +295,37 @@ Ferry.x = 0.25 after tick 2 (last written at tick 2)
 
 Restore `helm.dir.x * stride` and start fresh to steer again.
 
+### Mend a world that stopped
+
+A `while` loop states its limit with `bound`. If it needs more iterations in some tick, that tick does not count: the world stops with the state
+after the tick before it, and is saved. Other worlds of the same run go on. Put this into `out/yard/yard.puck`:
+
+```puck
+module Yard
+state { waiting: u32 = 0 }
+tick {
+  waiting = wrap(waiting + 1)
+  var served: u32 = 0
+  while served < waiting bound 9 { served = wrap(served + 1) }
+}
+
+world yard {
+  rate 60
+  Yard()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+```
+
+Run `puckc run out/yard --headless`:
+
+```text
+World `yard` stopped after tick 9. Tick 10 did not end: a loop in `Yard.tick` needs more iterations than its `bound` allows.
+  yard.puck:6  while served < waiting bound 9 { served = wrap(served + 1) }      served = 9, waiting = 10
+Save a change, and `yard` goes on from tick 9.
+```
+
+Change `bound 9` to `bound 1000` and save. The world goes on with tick 10. After the run has ended, `puckc why out/yard` tells the same again, as long
+as the sources are those that stopped.
 ## Many of them
 
 A meadow has ninety-six beds of grass, and rabbits that come and go.

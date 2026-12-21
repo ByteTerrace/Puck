@@ -15,7 +15,7 @@ public static unsafe partial class NodeLaws {
     /// Three worlds in the order in which they tick. <c>mill</c> writes to its state, then runs a loop long enough for several cores, and exceeds an iteration
     /// limit in the middle of that loop while other iterations write.
     /// </summary>
-    static readonly Source[] FaultGroup = [
+    internal static readonly Source[] FaultGroup = [
         new("door.puck", """
             module Door
             state { people: u32 = 0 }
@@ -219,13 +219,13 @@ public static unsafe partial class NodeLaws {
             if (worlds.GetValueOrDefault("mill") is not { Whole: true } mill || (mill.At.Tick, mill.At.Snapshot) != (LastGoodTick, good.Worlds["mill"].At.Snapshot)) return $"`mill` must be saved with {good.Worlds["mill"]}, and has {worlds.GetValueOrDefault("mill")?.ToString() ?? "no save"}:\n{ran.Output}";
             return ran.Output.Contains(says, StringComparison.Ordinal) ? null : $"the log does not say `{says}`:\n{ran.Output}";
         }
-        const string Limit = "stopped after tick 100, because the next one failed: Mill.tick loop 2 reached its iteration limit";
+        const string Limit = " failed: Mill.tick loop 2 reached its iteration limit";
         foreach (var (what, with, worlds, many, says) in new[] {
             ("a loop at its iteration limit on one core", player, group, 1u, Limit), ("a loop at its iteration limit on eight cores", player, group, ManyCores, Limit),
             // mov eax, [0]
-            ("a memory access", player, WithExceptionInMill(group, [0x8B, 0x04, 0x25, 0, 0, 0, 0]), ManyCores, "failed: an access to memory at address 0x0000000000000000,"),
+            ("a memory access", player, WithExceptionInMill(group, [0x8B, 0x04, 0x25, 0, 0, 0, 0]), ManyCores, " failed: an access to memory at address 0x0000000000000000,"),
             // xor ecx, ecx; div ecx
-            ("a division by zero", player, WithExceptionInMill(group, [0x31, 0xC9, 0xF7, 0xF1, 0x90, 0x90, 0x90]), ManyCores, "failed: a division by zero"),
+            ("a division by zero", player, WithExceptionInMill(group, [0x31, 0xC9, 0xF7, 0xF1, 0x90, 0x90, 0x90]), ManyCores, " failed: a division by zero"),
             ("a write to the state of another world", wild.Result, group, ManyCores, "world door a583373d: NOD31 its state was restored: the code of world mill wrote to it"),
         }) {
             if (Wrong(with, worlds, many, says) is { } wrong) throw new LawFailure($"{what}: {wrong}");
@@ -233,7 +233,7 @@ public static unsafe partial class NodeLaws {
         // A fault in the first tick leaves the state of a new world, which has nothing to save.
         var early = Group.Of([.. FaultGroup.Select(s => s.Path == "mill.puck" ? new Source(s.Path, s.Text.Replace("people else { return }", "people else 100", StringComparison.Ordinal)) : s)]);
         var (first, said) = PlayGroup(player, early, FaultRunTicks, ManyCores);
-        Assert.True(first.Keys.Order(StringComparer.Ordinal).SequenceEqual(["door", "shop"]) && said.Output.Contains("mill 6de18cba: stopped after tick 0,", StringComparison.Ordinal) && !said.Output.Contains("NOD31", StringComparison.Ordinal), $"a fault in the first tick:\n{said.Output}");
+        Assert.True(first.Keys.Order(StringComparer.Ordinal).SequenceEqual(["door", "shop"]) && said.Output.Contains("mill 6de18cba: stopped after tick 0:", StringComparison.Ordinal) && !said.Output.Contains("NOD31", StringComparison.Ordinal), $"a fault in the first tick:\n{said.Output}");
         // Injected faults: the state is not restored, and the caller of a loop does not wait for the ranges of its helpers. Which ranges a helper has when the fault is met
         // differs from run to run.
         foreach (var (what, broken) in new[] { ("a state that is not restored", unrestored.Result), ("a caller that does not wait for its helpers", unwaited.Result) }) {
@@ -280,6 +280,12 @@ public static unsafe partial class NodeLaws {
         var tape = store.Get(Digest.Parse(tapes["mill"][2].Value, "LAW", "recording"));
         var read = Recording.Decode(tape);
         Assert.True(read.Inputs[^1].Failed && !read.Inputs[^2].Failed && read.Encode().AsSpan().SequenceEqual(tape), "the recording of `mill` must say that only its last tick failed");
+        var sources = Scratch.Fresh("stopped-world");
+        foreach (var s in FaultGroup) File.WriteAllText(Path.Combine(sources, s.Path), s.Text);
+        File.WriteAllBytes(Path.Combine(sources, "mill.recording"), tape);
+        List<string> why = [];
+        Why.SayStop(sources, why.Add, Path.Combine(sources, "mill.recording"), "mill", "out");
+        Assert.True(why is [var headline, var place] && headline.StartsWith("World `mill` stopped after tick 100. Tick 101 did not end: a loop in `Mill.tick`", StringComparison.Ordinal) && place.EndsWith("done = 99, work = 100", StringComparison.Ordinal), $"`puckc why` with the recording of `mill`:\n{string.Join('\n', why)}");
         string[] Play(string world) => ["--play", world, tapes[world][2].Value];
         void Replays(string what, string[] played, string[] expected, params string[] args) {
             var ran = StubLaws.RunProgram(player.Launcher, ["run", store.Path, "--ticks", $"{FaultRunTicks}", .. args, .. played.SelectMany(Play)]);
@@ -296,7 +302,7 @@ public static unsafe partial class NodeLaws {
             Installed(elsewhere, player, other);
             elsewhere.Save(tape);
             var ran = StubLaws.RunProgram(player.Launcher, ["run", elsewhere.Path, "--ticks", $"{FaultRunTicks}", .. Play("mill")]);
-            Assert.True(ran.Output.Contains($"stopped after tick {LastGoodTick}, because the next one failed: it failed when it was recorded, and completes here", StringComparison.Ordinal), $"the replay of a tick that failed only in the recording:\n{string.Join('\n', Lines(ran.Output, "world mill ").TakeLast(4))}");
+            Assert.True(ran.Output.Contains("it failed when it was recorded, and completes here", StringComparison.Ordinal), $"the replay of a tick that failed only in the recording:\n{string.Join('\n', Lines(ran.Output, "world mill ").TakeLast(4))}");
         }
         using (var broken = new StoreDirectory()) {
             var noticed = Recorded(broken, keeping.Result).Wrong;
