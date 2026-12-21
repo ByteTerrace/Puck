@@ -30,8 +30,8 @@ public sealed partial class Checker {
     Expr Untyped(string name, Syntax s) {
         var of = s.Nodes[0];
         if (Valued(of) is { } made) {
-            if (Formula.Width(Range.Exactly(made.Over)) <= 192 && Formula.Width(Range.Exactly(made.Under)) <= 192) return new Literal(made with { Text = of.Text, Cure = Cured(name, of) }, Seq<UInt128>.Empty);
-            return Bad("R016", of.Span, new($"Cannot fit the exact value of constant `{name}` in 192 bits") {
+            if (Formula.Width(Range.Exactly(made.Over)) <= Formula.MostBits && Formula.Width(Range.Exactly(made.Under)) <= Formula.MostBits) return new Literal(made with { Text = of.Text, Cure = Cured(name, of) }, Seq<UInt128>.Empty);
+            return Bad("R016", of.Span, new($"Cannot fit the exact value of constant `{name}` in {Formula.MostBits} bits") {
                 Note = "A constant without a type is kept as a quotient of two whole numbers.",
                 Help = $"To round here, give it a type, for example `const {name}: fixed64 = ...`.",
             }, Stand(of.Span, "0"));
