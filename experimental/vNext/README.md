@@ -27,6 +27,17 @@ dotnet run --project bootstrap/Laws -c Release --no-build -- --all
 The default runs the fast set. `--all` also opens a window for `played/run`.
 Use `-- --list` for names, `-- front/examples stub/`
 to select laws or groups, and `--require gpu/` to require a device.
+`--minute` runs 31 laws of every part in about a minute:
+
+| Machine | `--minute` | Fast set |
+|---|---|---|
+| desktop-2060 (Core i5-8400, 6 cores, 16 GB) | 41 s | 16 min |
+
+Laws run side by side, one for each processor, and a law starts beside others only while the heap leaves room.
+A law that runs out of memory beside others runs again alone. One that is late beside others is waited for up to
+three times its limit, and is "not run" if it is still running then. Alone, its limit holds.
+A law that passes prints its line and its own lines, those that begin with its name. One that fails prints all
+that it wrote. Everything each law wrote is in `out/laws/said.txt` after the run.
 
 | Change | What to run |
 |---|---|

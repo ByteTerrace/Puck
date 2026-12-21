@@ -553,7 +553,7 @@ public static unsafe partial class NodeLaws {
         }
 
         public void End(int runs) {
-            Console.WriteLine($"save-life: {saves} saves in {runs} runs (fault selection bound {steps} steps); {string.Join(", ", happened.Select(h => $"{h.Key} {h.Value}"))}");
+            Console.WriteLine($"node/save-life: {saves} saves in {runs} runs (fault selection bound {steps} steps); {string.Join(", ", happened.Select(h => $"{h.Key} {h.Value}"))}");
             Assert.True(runs < 3 * Fates.Length || happened.Count == Fates.Length - 1, $"expected all {Fates.Length - 1} fault fates to trigger (got {happened.Count})");
         }
 

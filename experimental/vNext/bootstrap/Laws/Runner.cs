@@ -9,9 +9,18 @@ public sealed class LawFailure(string message) : Exception(message) {
 }
 
 public static class Runner {
+    // About a minute on each machine, said in README.md: laws that end in seconds, of each part of the compiler and the node.
+    static readonly string[] Minute = [
+        "laws/schedule", "front/refused", "front/explained", "front/cases", "front/wide-plants", "front/range-arith", "front/lets-chains", "front/lets-plants",
+        "front/wide-integers", "why/decision", "why/operands", "why/scalar", "x86/model", "x86/products", "x86/reloads", "x86/faults", "x86/lengths",
+        "x86/carries", "x86/moves", "x86/tables", "x86/divisible", "abi/calls", "abi/results", "build/relied", "serve/saves", "random/replay",
+        "node/edit-that-fails", "node/edit-after-stop", "m2/replay", "prices/keep", "times/keep",
+    ];
+
     static readonly Law[] Quick = [
+        new("laws/schedule", Schedule.Hold),
         // First, while the threads are free: it runs four programs at once and takes the longest of all beside others.
-        new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),  // whole random programs: 41 s alone on a busy machine
+        new("front/proofs-hold", SourcePrograms.ProofsHold, seed => Console.WriteLine($"front/proofs-hold: {SourcePrograms.Check(20, seed).Programs.AsDrawn} of 40 drawn programs accepted"), Within: 180),  // whole random programs: 41 s alone on a busy machine
         new("why/scalar", WhyLaws.Scalar),
         new("why/crossing", WhyLaws.Crossing),
         new("why/decision", WhyLaws.Decision),
@@ -167,7 +176,7 @@ public static class Runner {
     }
 
     // Unwraps reflection, aggregate, and type-initializer exceptions to report the root cause.
-    static string Cause(Exception e) {
+    internal static string Cause(Exception e) {
         var said = new List<string> { e.Message };
         while (e is TypeInitializationException or AggregateException or System.Reflection.TargetInvocationException && e.InnerException is { } inner) {
             e = inner;
@@ -194,6 +203,7 @@ public static class Runner {
                 switch (arg) {
                     case "--list": list = true; break;
                     case "--fast": laws.AddRange(Quick); break;
+                    case "--minute": laws.AddRange(all.Where(l => Minute.Contains(l.Name))); break;
                     case "--all": laws.AddRange(all); break;
                     case "--require" when i + 1 < args.Length: required.Add(args[++i]); break;
                     default:
@@ -216,44 +226,12 @@ public static class Runner {
             return 0;
         }
         var total = Stopwatch.StartNew();
-        var (passed, failed, absent) = (0, 0, 0);
-        // Retry tests that hit their timeout under parallel load once sequentially.
-        var late = new System.Collections.Concurrent.ConcurrentQueue<(Law Law, Task Task, Stopwatch Timer)>();
-        async ValueTask Check(Law law, bool beside) {
-            // The time is the law's own: one that is late beside others ends long before it is looked at again.
-            var timer = Stopwatch.StartNew();
-            void Timed() {
-                try {
-                    law.Check();
-                } finally {
-                    timer.Stop();
-                }
-            }
-            await Finish(law, Task.Factory.StartNew(Timed, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default), timer, beside);
-        }
-        async ValueTask Finish(Law law, Task task, Stopwatch timer, bool beside) {
-            string Line() => $"{law.Name} ({timer.Elapsed.TotalMilliseconds:0.0} ms)";
-            try {
-                await task.WaitAsync(TimeSpan.FromSeconds(law.Within));
-                Console.WriteLine($"pass {Line()}");
-                Interlocked.Increment(ref passed);
-            } catch (LawFailure e) when (e.NotRun && !Required(law)) {
-                Console.WriteLine($"{Line()}: {e.Message}");
-                Interlocked.Increment(ref absent);
-            } catch (TimeoutException) when (beside && !task.IsCompleted) {
-                late.Enqueue((law, task, timer));
-            } catch (Exception e) {
-                var why = e is TimeoutException ? $"time limit of {law.Within} s exceeded" : Cause(e);
-                Console.WriteLine($"FAIL {Line()}: {why.ReplaceLineEndings(" | ")}");
-                Interlocked.Increment(ref failed);
-            }
-        }
-
-        var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 12) };
-        await Parallel.ForEachAsync(laws.Where(l => !l.Alone), options, (law, _) => Check(law, laws.Count > 1));
-        while (late.TryDequeue(out var l)) await Finish(l.Law, l.Task, l.Timer, false);
-        foreach (var law in laws.Where(l => l.Alone)) await Check(law, false);
-        Console.WriteLine($"{passed} of {laws.Count} tests passed, {failed} failed, {absent} not run ({total.Elapsed.TotalMilliseconds:0} ms)");
+        var outcomes = await Schedule.Run(laws, Required, Console.WriteLine, Math.Clamp(Environment.ProcessorCount, 2, 12));
+        // Everything each law wrote, also of those that passed, for whoever wants to read it after the run.
+        var said = Path.Combine(Scratch.Runs, "said.txt");
+        File.WriteAllText(said, string.Concat(outcomes.Select(o => $"== {o.Line}\n{o.Said}")));
+        var (passed, failed, absent) = (outcomes.Count(o => o.Verdict == Verdict.Passed), outcomes.Count(o => o.Verdict == Verdict.Failed), outcomes.Count(o => o.Verdict == Verdict.NotRun));
+        Console.WriteLine($"{passed} of {laws.Count} tests passed, {failed} failed, {absent} not run ({total.Elapsed.TotalMilliseconds:0} ms); all that they wrote is in {said}");
         return failed == 0 ? 0 : 1;
     }
 }
