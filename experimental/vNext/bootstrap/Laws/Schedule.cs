@@ -20,12 +20,16 @@ public sealed record Outcome(Law Law, Verdict Verdict, string Line, string Said)
 public static class Schedule {
     /// <summary>The mistake that `laws/schedule` plants in this class: 1 counts memory beside others as a failure, 2 counts
     /// a late law beside others as a failure, 3 shows all that a passing law wrote; 0 for none.</summary>
-    internal static int Planted;
+    internal static int Planted => plant.Value;
+
+    // The mistake belongs to the run of the made-up laws alone: the laws that run beside `laws/schedule` do not see it.
+    static readonly AsyncLocal<int> plant = new();
 
     /// <summary>The share of the memory that the GC may use, past which the heap lets no further law start beside running ones.</summary>
     const double HeapShare = 0.5;
 
-    public static async Task<IReadOnlyList<Outcome>> Run(IReadOnlyList<Law> laws, Func<Law, bool> required, Action<string> say, int processors) {
+    /// <param name="declaredLate">Told of each law that is late beside the others, when it is.</param>
+    public static async Task<IReadOnlyList<Outcome>> Run(IReadOnlyList<Law> laws, Func<Law, bool> required, Action<string> say, int processors, Action<Law>? declaredLate = null) {
         Said.Install();
         var outcomes = new List<Outcome>();
         void Tell(Outcome o) {
@@ -43,6 +47,7 @@ public static class Schedule {
         var late = new List<Running>();
         void Late(Running r) {
             lock (late) late.Add(r);
+            declaredLate?.Invoke(r.Law);
         }
         void Again(Law l) {
             lock (again) again.Add(l);
@@ -151,11 +156,11 @@ public static class Schedule {
     public static void Hold() {
         if (Wrong() is { } now) throw new LawFailure($"laws/schedule: {now}");
         foreach (var plant in new[] { 1, 2, 3 }) {
-            Planted = plant;
+            Schedule.plant.Value = plant;
             try {
                 Assert.True(Wrong() is not null, $"laws/schedule: planted mistake {plant} goes unnoticed");
             } finally {
-                Planted = 0;
+                Schedule.plant.Value = 0;
             }
         }
         Console.WriteLine("laws/schedule: memory and time beside others, a passing law's own lines and a failure told as they are; 3 planted mistakes noticed");
@@ -164,13 +169,15 @@ public static class Schedule {
     /// <summary>What is wrong with a run of the made-up laws, or null.</summary>
     static string? Wrong() {
         var tries = 0;
+        // The late law ends once it is late, whatever the load: a timer that fires late cannot make it end in time.
+        using var late = new ManualResetEventSlim();
         Law[] laws = [
             new("t/fine", () => Console.WriteLine("t/fine: 3 things\nfine.puck:1:1: error D002: written by a law that passes")),
             new("t/memory", () => {
                 if (Interlocked.Increment(ref tries) == 1) throw new OutOfMemoryException("made up");
                 Console.WriteLine("t/memory: alone");
             }),
-            new("t/late", () => Thread.Sleep(1200), Within: 1),
+            new("t/late", () => late.Wait(TimeSpan.FromSeconds(5)), Within: 1),
             new("t/wrong", () => {
                 Console.WriteLine("what t/wrong saw");
                 throw new LawFailure("made up");
@@ -179,7 +186,9 @@ public static class Schedule {
         var lines = new List<string>();
         var outcomes = Run(laws, _ => false, l => {
             lock (lines) lines.Add(l);
-        }, 4).GetAwaiter().GetResult();
+        }, 4, l => {
+            if (l.Name == "t/late") late.Set();
+        }).GetAwaiter().GetResult();
         var verdicts = string.Join(", ", outcomes.OrderBy(o => o.Law.Name, StringComparer.Ordinal).Select(o => $"{o.Law.Name} {o.Verdict}"));
         if (verdicts != "t/fine Passed, t/late Passed, t/memory Passed, t/wrong Failed") return $"verdicts: {verdicts}";
         var text = string.Join('\n', lines);
