@@ -856,10 +856,10 @@ public sealed partial class Checker {
                     Note = $"`{name}` supports {allowed}.",
                 }, Stand(s.Span, $"({first.Text})"));
             }
-            case "clamp": return Unwrapped(() => args.Count == 1 ? ClampTo(s, first, want) : Clamped(s, args, want));
+            case "clamp": return args.Count == 1 ? Unwrapped(() => ClampTo(s, first, want)) : Carried(() => Clamped(s, args, want));
             case "min" or "max" when args.Count > 2: return Unwrapped(() => Least(s, name == "min" ? Arith.Min : Arith.Max, args.Select(a => a.Value).ToArray(), want));
             case "min" or "max": {
-                var (a, b) = Unwrapped(() => Pair(first, args[1].Value, want, null, asItIs.ContainsKey(s)));
+                var (a, b) = Carried(() => Pair(first, args[1].Value, want, null, asItIs.ContainsKey(s)));
                 (a, b) = Met(s, first, args[1].Value, a, b);
                 return Least(s, name == "min" ? Arith.Min : Arith.Max, a, b, first, args[1].Value);
             }
@@ -912,12 +912,16 @@ public sealed partial class Checker {
                 };
             }
             case "abs":
-                var (inside, wraps) = (Unwrapped(() => Bind(first, want)), wrapping);
+                var (inside, wraps) = (Carried(() => Bind(first, want)), wrapping);
                 (inside, _) = Met(s, first, first, inside, inside);
+                // At exact width a value that is never negative may be worked out as unsigned, though it says a signed type: its magnitude is itself.
+                if (asItIs.ContainsKey(s) && inside.Type.Pir is { IsInt: true, IsSigned: false } && Said(first, inside) is not Ty.Plain { Type.IsSigned: false }) {
+                    return inside;
+                }
                 // Under `wrap`, negating the minimum signed integer wraps to itself.
                 return wraps && inside.Type.Pir is { IsInt: true, IsSigned: true } sign && inside.Range.Low == Range.Of(sign.Element).Low
                     ? Once(inside, x => Least(s, Arith.Max, x, IntegerArithmetic(Arith.Sub, (Ty.Plain)x.Type, Constant(new Ty.Plain(sign.Element), 0), x, first.Span, first.Span, s.Span, Mode.Wrap), first, first))
-                    : Absolute(inside, s, first);
+                    : Absolute(asItIs.ContainsKey(s) || lanesLater ? Magnitude(inside) : inside, s, first);
             case "mul_wide": {
                 var (a, b) = Unwrapped(() => Pair(first, args[1].Value, Flexible(first) && Flexible(args[1].Value) ? Ty.U64 : null));
                 if (a.Type.IsUnknown || b.Type.IsUnknown) {
@@ -1247,7 +1251,7 @@ public sealed partial class Checker {
         }
         Expr Edge(Syntax e) {
             var edge = Bind(e, Flexible(e) ? new Ty.Plain(t.Element) : want);
-            if (asItIs.ContainsKey(s) && edge.Type is Ty.Plain { IsWhole: true } && edge.Range.Within(Range.Of(t.Element))) edge = In(edge, value.Type);
+            if (asItIs.ContainsKey(s) && !t.IsVector && edge.Type is Ty.Plain { IsWhole: true } && edge.Range.Within(Range.Of(t.Element))) edge = In(edge, value.Type);
             if (t.IsFixed) edge = Numbered(value, edge, x.Span, e.Span).B;
             if (edge.Type.Pir != t.Element || !t.IsVector) return Coerce(edge, value.Type, e.Span);
             return t.IsFixed ? edge : Once(edge, one => Vector(new Ty.Plain(t), [.. Enumerable.Repeat(one, t.Lanes)]) with { Range = edge.Range });
@@ -1335,6 +1339,10 @@ public sealed partial class Checker {
         var value = new Operate(type, op, Mode.Proved, a, b);
         return ta.IsFloat ? value : value with { Range = Range.Arith(op, a.Range, b.Range) };
     }
+
+    /// <summary>Where `abs` carries exact width, an operand that may be its type's minimum moves to a wider signed type, as `-x` does there.</summary>
+    Expr Magnitude(Expr x) => !Older.Value && x.Type.Pir is { IsInt: true, IsSigned: true, IsVector: false } signed && x.Range.Low == Range.Of(signed.Element).Low
+        && Wider(true, x.Range, Range.Exactly(-x.Range.Low)) is { } wide ? In(x, wide) : x;
 
     Expr Absolute(Expr a, Syntax s, Syntax inner) {
         if (a.Type.IsUnknown) return a;
