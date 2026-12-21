@@ -419,7 +419,8 @@ public static class RangeLaws {
         Arith.Div => b == 0 ? null : a / b, Arith.Rem => b == 0 ? null : a % b,
         Arith.Min => Math.Min(a, b), Arith.Max => Math.Max(a, b),
         Arith.And => a & b, Arith.Or => a | b, Arith.Xor => a ^ b,
-        Arith.Shl => b is < 0 or > 7 ? null : a << (int)b, _ => b is < 0 or > 7 ? null : a >> (int)b,
+        Arith.Shl => b is < 0 or > 7 ? null : a << (int)b, Arith.Shr => b is < 0 or > 7 ? null : a >> (int)b,
+        Arith.Rotl or Arith.Rotr => throw new ArgumentOutOfRangeException(nameof(op), op, "a rotation is not one of the bounded operations"),
     };
 
     /// <summary>Returns what the interpreter gives for a left shift, or <see langword="null"/> if it refuses the result (<c>FIX06</c>).</summary>

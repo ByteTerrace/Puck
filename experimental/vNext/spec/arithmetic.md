@@ -28,7 +28,9 @@ uses stored endpoints. Clamping before or after one rounding gives the same resu
 Each lane stays exact through sums, products, negation, `abs`, `min`,
 `max`, `clamp`, either branch of `if`, division by a constant and the `sum`
 of lanes.
-Decimal literals allow nine fractional digits. Intermediates including
+Inside a formula a decimal literal allows nine fractional digits (`R016`). Stored as
+it stands, as a constant, a typed `let`, an argument or a result, it may have any
+number and rounds to the nearest step. Intermediates including
 rounding must fit 192 bits at the finest shared step, using the largest
 magnitude the ranges permit, and the number 1 too for `floor` and `round`
 (`R016`).

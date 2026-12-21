@@ -2,7 +2,7 @@ using Puck.Compiler.X64;
 
 namespace Puck.Laws;
 
-// The price model reads emitted code with its own decoder (Zen2.cs, Instruction.Read). x86/lengths decodes every function that the node emits, from
+// The price model reads emitted code with its own decoder (Instruction.cs, Instruction.Read). x86/lengths decodes every function that the node emits, from
 // its first byte, and holds the decoder to what the assembler fixed independently: each function ends on an instruction's end, each jump inside a
 // function lands on an instruction's start, and each fixup's field lies in an instruction that ends where the fixup says. A length read wrong sets
 // the rest of the function out of step, and one of these fails.

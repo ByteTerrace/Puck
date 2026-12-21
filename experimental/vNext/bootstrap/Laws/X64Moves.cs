@@ -7,20 +7,17 @@ namespace Puck.Laws;
 // ParallelMove against a model of simultaneous moves. Random sets of moves between general registers, vector registers, stack slots of 8,
 // 16 and 32 bytes, constants and addresses are emitted between code that loads every register and slot from a block and stores them back;
 // the block run natively must equal the model, which reads every source before any destination is written. Emitting must also end: each set
-// is emitted on a thread of its own with a time limit. Drawn moves keep to what the emitter may ask today: none names a register in Reserved. A register a move
-// names must hold the model's value; one in Scratch that no move names may be used for staging. The judges' sets name r10 and r11 and are
-// expected to fail until ParallelMove is mended; one that holds fails the law, so that its name leaves Failing in the change that mends it.
+// is emitted on a thread of its own with a time limit. Moves name any register but rsp, and each set has spare registers of its own: today's (Spare.Kept), a few
+// drawn at random, or none, with a frame slot to borrow from. Every register but an unnamed spare must hold the model's value, so a
+// borrowed register is restored. The judges' sets name rax, r10 and r11 with today's spares; Failing lists any expected to fail.
 public static unsafe class X64Moves {
-    /// <summary>What the emitter keeps for staging and cycles today; no move may name these.</summary>
-    static readonly Gpr[] Reserved = [Gpr.R10, Gpr.R11];
-    static readonly Xmm[] ReservedVectors = [Xmm.X14, Xmm.X15];
-    /// <summary>Registers ParallelMove may change when no move names them.</summary>
-    static readonly Gpr[] Scratch = [Gpr.Rax, Gpr.R10, Gpr.R11];
     /// <summary>The judges' sets ParallelMove fails today, by name.</summary>
-    static readonly string[] Failing = ["r10 and r11 swapped, rax taken", "the cycle r10 <- r11, r11 <- rax, rax <- r10"];
-    static readonly Gpr[] Pool = [.. Enum.GetValues<Gpr>().Where(r => r is not (Gpr.Rsp or Gpr.Rbp) && !Reserved.Contains(r))];
-    static readonly Xmm[] Vectors = [.. Enumerable.Range(0, 16).Select(x => (Xmm)x).Where(x => !ReservedVectors.Contains(x))];
+    static readonly string[] Failing = [];
+    static readonly Gpr[] Pool = [.. Enum.GetValues<Gpr>().Where(r => r != Gpr.Rsp)];
+    static readonly Xmm[] Vectors = [.. Enumerable.Range(0, 16).Select(x => (Xmm)x)];
     const int Slots = 16, SlotBytes = 32, GprAt = 0, XmmAt = 128, SlotAt = 640, RspAt = 1152, BlockBytes = 1160, Frame = 1024;
+    /// <summary>The frame slot ParallelMove may borrow into, past the harness's own.</summary>
+    static readonly Mem Reserve = new(Gpr.Rsp, 768);
 
     enum Way { Word, Float, Pair, Whole }
     sealed record Move(Spot To, Spot From, Way Way);
@@ -32,7 +29,7 @@ public static unsafe class X64Moves {
         var failed = new List<string>();
         foreach (var (name, moves) in Sets()) {
             try {
-                Check(moves, false, $"the judges' set '{name}'");
+                Check(moves, false, $"the judges' set '{name}'", Spare.Kept with { Slot = Reserve });
             } catch (LawFailure f) {
                 Assert.True(Failing.Contains(name), f.Message);
                 failed.Add(name);
@@ -44,13 +41,36 @@ public static unsafe class X64Moves {
         Console.WriteLine($"x86/moves-judged: {failed.Count} sets fail as expected");
     }
 
+    // All the cases run on one thread of their own, watched for a case that does not end: a thread for each case cost more than its
+    // milliseconds of emitting when laws, judges and agents share the processors, and the law ran past its minute (12-20, 21:5x).
     public static void Run(int seed, int cases) {
-        var rng = new Random(seed);
-        for (var c = 0; c < cases; c++) {
-            var wide = c % 2 == 1;
-            Check(Drawn(rng, wide), wide, $"case {c} of seed {seed}");
-        }
+        var watch = new Watched();
+        var all = new Thread(() => {
+            try {
+                var rng = new Random(seed);
+                for (var c = 0; c < cases; c++) {
+                    var wide = c % 2 == 1;
+                    watch.Begin($"case {c} of seed {seed}");
+                    Check(Drawn(rng, wide), wide, watch.Case, Spared(rng), own: false);
+                }
+            } catch (Exception e) {
+                watch.Failed = e;
+            }
+        }) { IsBackground = true };
+        all.Start();
+        while (!all.Join(TimeSpan.FromSeconds(1))) Assert.True(watch.Quiet < 30_000, $"{watch.Case}: emitting did not end in 30 s");
+        if (watch.Failed is LawFailure f) throw f;
+        if (watch.Failed is not null) throw new LawFailure($"{watch.Case}: {watch.Failed.Message}");
         Console.WriteLine($"x86/moves: {cases} sets of moves held (seed {seed})");
+    }
+
+    sealed class Watched {
+        long began = Environment.TickCount64;
+        volatile string at = "";
+        public Exception? Failed;
+        public string Case => at;
+        public long Quiet => Environment.TickCount64 - Volatile.Read(ref began);
+        public void Begin(string which) { at = which; Volatile.Write(ref began, Environment.TickCount64); }
     }
 
     static IEnumerable<(string Name, Move[] Moves)> Sets() {
@@ -61,6 +81,15 @@ public static unsafe class X64Moves {
     }
 
     static Mem Slot(int k) => new(Gpr.Rsp, SlotBytes * k);
+
+    // Today's spares, or a few registers of each class drawn at random, or none; always with the slot.
+    static Spare Spared(Random rng) {
+        if (rng.Next(3) == 0) return Spare.Kept with { Slot = Reserve };
+        var few = rng.Next(2) == 0 ? 0 : rng.Next(1, 4);
+        Gpr[] gprs = [.. Pool.OrderBy(_ => rng.Next()).Take(few)];
+        Xmm[] vectors = [.. Vectors.OrderBy(_ => rng.Next()).Take(rng.Next(2) == 0 ? 0 : rng.Next(1, 3))];
+        return new Spare(gprs, [.. gprs.Reverse()], vectors, [.. vectors.Reverse()], Reserve);
+    }
 
     // Each slot has one width in a set, as a value's slot has; each destination is written once.
     static Move[] Drawn(Random rng, bool wide) {
@@ -101,7 +130,7 @@ public static unsafe class X64Moves {
         _ => (to.Kind, from.Kind) is (1, 1) or (1, 6) or (6, 1) or (6, 6),
     };
 
-    static void Check(Move[] moves, bool wide, string which) {
+    static void Check(Move[] moves, bool wide, string which, Spare spare, bool own = true) {
         var a = new Assembler { Wide = wide };
         var argument = Native.Platform == Convention.Win64 ? Gpr.Rcx : Gpr.Rdi;
         a.Arith(Alu.Sub, Gpr.Rsp, Frame + 8);
@@ -119,15 +148,22 @@ public static unsafe class X64Moves {
         // A thread of its own, not the pool: under laws running side by side a pooled task can wait seconds to start. Emitting takes
         // milliseconds; a hang does not end in 30 s.
         Exception? failed = null;
-        var emitting = new Thread(() => {
+        if (!own) {
             try {
-                ParallelMove.Emit(a, moves.Select(m => (m.To, m.From)));
+                ParallelMove.Emit(a, moves.Select(m => (m.To, m.From)), spare: spare);
             } catch (Exception e) {
                 failed = e;
             }
-        }) { IsBackground = true };
-        emitting.Start();
-        Assert.True(emitting.Join(TimeSpan.FromSeconds(30)), $"{which}: emitting {Shown(moves)} did not end in 30 s");
+        }
+        var emitting = own ? new Thread(() => {
+            try {
+                ParallelMove.Emit(a, moves.Select(m => (m.To, m.From)), spare: spare);
+            } catch (Exception e) {
+                failed = e;
+            }
+        }) { IsBackground = true } : null;
+        emitting?.Start();
+        Assert.True(emitting?.Join(TimeSpan.FromSeconds(30)) ?? true, $"{which}: emitting {Shown(moves)} did not end in 30 s");
         if (failed is not null) throw new LawFailure($"{which}: emitting {Shown(moves)} failed: {failed.Message}");
         a.Store(new Mem(Gpr.Rsp, 1008), Gpr.Rax, 8);
         a.Load(Gpr.Rax, new Mem(Gpr.Rsp, 1000));
@@ -161,11 +197,13 @@ public static unsafe class X64Moves {
         var rsp = BitConverter.ToUInt64(got, RspAt);
         var want = Model(block, moves, rsp);
         bool Named(Spot s) => moves.Any(m => m.To == s || m.From == s);
-        foreach (var r in Enum.GetValues<Gpr>().Where(r => r != Gpr.Rsp && (!Scratch.Contains(r) || Named(Spot.Of(r))))) {
+        var spares = spare.Staging.Concat(spare.Cycles).ToHashSet();
+        var spareVectors = spare.VectorStaging.Concat(spare.VectorCycles).ToHashSet();
+        foreach (var r in Enum.GetValues<Gpr>().Where(r => r != Gpr.Rsp && (!spares.Contains(r) || Named(Spot.Of(r))))) {
             Same(GprAt + 8 * (int)r, 8, r.ToString());
         }
         for (var x = 0; x < 16; x++) {
-            if (!ReservedVectors.Contains((Xmm)x) || Named(Spot.Of((Xmm)x))) {
+            if (!spareVectors.Contains((Xmm)x) || Named(Spot.Of((Xmm)x))) {
                 var to = moves.FirstOrDefault(m => m.To == Spot.Of((Xmm)x));
                 var bytes2 = to is null ? (wide ? 32 : 16) : to.Way switch { Way.Float => 4, Way.Pair => 16, _ => 32 };
                 Same(XmmAt + 32 * x, to is null && !wide ? 32 : bytes2, $"xmm{x}");

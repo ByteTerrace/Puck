@@ -1,0 +1,108 @@
+# The loop: plain, plant, fast, inspect, price, both targets
+
+Paths below are relative to `experimental/vNext/`. Commands run from `experimental/vNext/` using the `puckc` alias in `experimental/vNext/spec/author.md`.
+
+## 1. Settle the contract first
+
+Before writing code, write down:
+
+- **What is exact** (for example: exact integer arithmetic up to 128 bits, rounded once per lane with RNE as in `experimental/vNext/src/std/segments.puck`) and what tolerates bounded error (such as `Angles.sin` within two `unit64` steps, `experimental/vNext/spec/arithmetic.md` §2).
+- **Declared ranges** on parameters and results that keep intermediates inside `i128` or 192-bit fixed formulas without needing silent clamps (`experimental/vNext/spec/lang.md` §4, `experimental/vNext/spec/arithmetic.md` §2).
+- **Tie-breaking** so every machine agrees bit for bit (for example, `Rotations.between` chooses the least-aligned axis breaking ties x, y, z; `Segments.nearest_box` picks the point nearest the segment start).
+- **Failure mode:** return `T?` for real misses or overflows (`Boxes.cut`, `Wholes.align_up`, `Vectors.unit`), never a magic sentinel.
+
+## 2. Plain version and `every` first
+
+Write the simplest version that follows the math, plus its `every` sentence and targeted `example` blocks.
+
+- **Write `every` sentences that catch real bugs:**
+  - **Algebraic or inverse laws:** `Bits.gather2` checks `spread2(x = gather2(x = x)) == x & fermat(k = 0)`; `Wholes.floor_modulo` checks `wrap(q * b + r) == a` (`experimental/vNext/src/std/bits.puck`, `experimental/vNext/src/std/wholes.puck`).
+  - **Optimality and convexity:** `Segments.nearest_box` checks that the squared-distance slope `by · gap` is zero inside or leads away at an end, and no sampled point is nearer (the `every` after `nearest_box` in `experimental/vNext/src/std/segments.puck`).
+  - **Mirror and axis symmetry:** mirroring inputs (`-from`, `-by`) and rotating axes (`(y, z, x)`) lets 400 cases judge every face on every case (the same `every`).
+  - **Both branches of `T?`:** use `else { return <miss condition> }` so `every` verifies `none` returns too (`experimental/vNext/src/std/wholes.puck:94`, `experimental/vNext/src/std/boxes.puck:51`, `experimental/vNext/src/std/boxes.puck:154`).
+- **Add targeted `example` blocks** for rare or degenerate cases. `every` draws 400 repeatable cases (exhausting single-scalar domains up to 400 values; `experimental/vNext/bootstrap/Compiler/Products/Trials.cs:10,63`). In `experimental/vNext/design/primitives/README.md`, dropping 1 or 2 of 6 box faces slipped past 400 draws until symmetry checks and targeted `example`s caught them.
+- Run `puckc check <path>` and `puckc format <path> --check`.
+
+## 3. Plant faults (required)
+
+A passing `every` sentence can still be too weak. Break the body on purpose—one fault at a time—and verify `puckc check <path>` refuses each with `X004` (`experimental/vNext/bootstrap/Compiler/Products/Trials.cs:239`):
+
+- Drop one face, axis, or branch.
+- Flip a comparison or sign (`<` to `<=`, `+` to `-`).
+- Shift rounding by half a step or drop a tie-to-even check.
+- Swap `min`/`max` or `clamp` bounds.
+- Skip a re-clamp, a trailing chunk load, or an overlap check.
+
+Restore the body after each plant. If a plant passes, strengthen `every` or add an `example` that hits the broken path before moving on. Report any plant that is mathematically unobservable within rounding (as `experimental/vNext/design/primitives/README.md` records for a 1/2⁴⁰ share offset).
+
+## 4. Fast version second
+
+Keep the exact same signature and `every` sentence (or assert agreement with the plain oracle in `every`). Make **one change at a time** in this order:
+
+1. **Algorithm and branch removal** (e.g., exact slope bracketing instead of solving 12 box edges in `Segments.nearest_box`).
+2. **Narrower arithmetic** (stay within 64 bits where possible; avoid `i128` chains when `u64` suffices).
+3. **Avoid unneeded rounding or checks** (`let` rounds fixed formulas; check if hoisted comparisons let the checker drop duplicate guards).
+4. **Wide chunk loops and overlapping ends** (see `experimental/vNext/src/std/views.puck` `copy`/`clear` and `experimental/vNext/src/std/sorts.puck` `deciding` using `u64x4`).
+
+Re-run `puckc check <path>` after each edit.
+
+## 5. Inspect machine code with `puckc ask Module.function --code`
+
+```text
+puckc ask Bits.spread2 --code
+puckc ask "Wholes.align_up'u64" --code
+```
+
+Without `'type`, a generic function prints its widest specialization fitting 64 bits (`experimental/vNext/bootstrap/Compiler/Products/CodeListing.cs:31-35`).
+
+What the output shows (`experimental/vNext/design/code/README.md`, `CodeListing.cs`):
+
+1. **Header:** tier (currently always Zen 2 / Steam Deck), byte size, instruction count, usual and longest Deck ns (`Prices.Priced`).
+2. **Recorded calls** (when world records call the function): calls per tick, ns per call by replayed calls, and total ns/tick—or a notice explaining why replay departed from the run.
+3. **Per-statement blocks:** source line, usual cycles, recorded `asked`/`held` branch ratios, and `turns a run` for loops. Unknown-length loops take 100 turns in the statement cycles.
+4. **Per-instruction lines:** Intel syntax with Zen 2 latency, uops, and holding cycles.
+
+What to look for when reading the listing (examples from `experimental/vNext/spec/best.txt`):
+
+- Register-to-register move chains or stack spills (e.g., `Places.way_out` spilling via the stack, `Noise.slope` extra moves).
+- Extra range guards or redundant comparisons before arithmetic (e.g., `Vectors.within3`, `Wholes.align_up`, `Bits.ceil_power`).
+- Unexpected jumps on data-dependent paths (branch mispredictions cost 23 cycles in the model, `experimental/vNext/spec/budget.md` §2).
+- Calls that failed to inline (e.g., `Zorder.key3` calling `Bits.spread3`).
+- Slow integer divisions where a shift, multiply, or single-pass formula fits.
+
+## 6. Check prices with `puckc prices`
+
+Run `puckc prices` from `experimental/vNext/` to print usual and longest Steam Deck estimates for every `experimental/vNext/src/std` CPU export, `usual` block, `by the worlds` line, and world tick, and compare them against `experimental/vNext/spec/prices.txt` (`experimental/vNext/bootstrap/Compiler/Products/Prices.cs`).
+
+- **How `usual` is timed (`experimental/vNext/spec/budget.md` §2):** The interpreter runs 1,000 seeded cases, measures each branch's taken share and loop mean iterations, charges 23-cycle mispredictions on the minority branch share, and refuses blocks rejecting more than 50% of draws (`X010`).
+- **How `usual/records` checks honesty (`experimental/vNext/bootstrap/Laws/CallRecordLaws.cs`, `experimental/vNext/spec/budget.md` §2):** Every world's `experimental/vNext/spec/records/<world>.txt` must match the current code digest and Zen 2 features. Replayed calls must keep branch shares within 0.2 and estimated times within 25%. If replay departs from the run, `by the worlds` is withdrawn until records are refreshed.
+- **Do not run `puckc prices --keep` or edit `experimental/vNext/spec/prices.txt`.** Only the landing updates `experimental/vNext/spec/prices.txt` (`experimental/vNext/spec/budget.md` §2).
+- **Do not edit a `usual` block to chase a better number.** `usual` describes real callers, not ideal inputs.
+- Refreshing records (only when intended on a SHA-capable host):
+  ```text
+  dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- --record
+  ```
+
+## 7. Check both targets (Zen 2 and Zen 4)
+
+| Target | Machine | Tooling status | What to watch |
+|---|---|---|---|
+| **Zen 2 (low end)** | Steam Deck | **Modeled** by `experimental/vNext/bootstrap/Compiler/X64/Zen2.cs` (3.5 GHz, 2/7 ns/cycle) in `puckc prices` and `puckc ask --code`. | `pdep`/`pext` are microcoded on Zen 2—use magic multiplies/masks instead (`experimental/vNext/design/primitives/README.md`, `experimental/vNext/design/code/README.md`). `blsi` costs 2 cycles vs 1 on Zen 4; `neg`+`and` is faster (`experimental/vNext/spec/best.txt`). Hardware SHA is present (`experimental/vNext/src/std/cpu.puck`). |
+| **Zen 4 (upper end)** | Steam Machine (AMD family 25 model 124, `experimental/vNext/spec/best.txt`) | **Not yet built in `puckc`.** `--upper` and the Zen 4 price model are not built yet on this branch (`experimental/vNext/design/code/README.md`). `Cpu.Features.avx512` stays unset in `experimental/vNext/src/std/cpu.puck`. | Compare hardware timings against `experimental/vNext/spec/best.txt` (which lists Steam Machine and Steam Deck cycles side by side). Repeating 256 inputs lets the branch predictor memorize branches—always time **new unseen cases** for data-dependent code (`experimental/vNext/spec/best.txt`). |
+
+## 8. Laws to run (`experimental/vNext/README.md`)
+
+Run from `experimental/vNext/`:
+
+```text
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- front/examples front/refused
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- front/proofs-hold usual/records x86/printed
+```
+
+| Law | Checks |
+|---|---|
+| `front/examples` | Engine `example` and `every` blocks in both interpreter and native code |
+| `front/refused` | Checker diagnostics and fixes |
+| `front/proofs-hold` | Proved-range soundness on generated programs |
+| `usual/records` | World call records, `usual` blocks, and replay agreement |
+| `x86/printed` | `puckc ask --code` decoder/printer coverage across emitted instructions |

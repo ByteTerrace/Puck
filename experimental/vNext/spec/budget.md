@@ -30,78 +30,92 @@ Node plans set `cpu`, `gpu`, `bake`, needs and `targets` to zero. An entry’s
 **Tick time.** The plan uses the [longest estimate](../bootstrap/Compiler/Products/Cost.cs),
 including rare paths and full-width quotients. The usual estimate skips
 rare paths and uses typical quotient widths. Both follow plan bindings
-and the caller’s view length or iteration limit. A loop that only the data
-ends, as Stein's in `Wholes.gcd`, has no count without cases: the usual
-estimate charges one wrong guess at its end, and `puckc prices` gives the
-time of a turn beside that of the call. Foreign and indirect calls count
-for the call alone.
+and the caller’s view length or iteration limit. A data-ended loop, such as
+Stein’s loop in `Wholes.gcd`, has no iteration count without cases. The usual
+estimate charges one misprediction at its exit, and `puckc prices` prints the
+time per iteration (`a turn`) beside the call time. Foreign and indirect calls
+count for the call alone.
 
-The [Deck model](../bootstrap/Compiler/X64/Zen2.cs) assumes L1 hits and
+The [pipeline](../bootstrap/Compiler/X64/Pipeline.cs) runs code on a
+[core](../bootstrap/Compiler/X64/Core.cs): its widths, buffers, load, division
+and miss costs, clock and the row of each instruction. The plan and the board use
+the [Deck's core](../bootstrap/Compiler/X64/Zen2.cs); [Zen 4's](../bootstrap/Compiler/X64/Zen4.cs)
+is the upper end's, and the law `x86/cores` gives each core a row for every instruction the compiler emits. The model assumes L1 hits and
 correct predictions, then adds 30% of the extra cycles for mispredicting
 all unresolved [`guessed` branches](pir.md#3-instructions-and-the-text-form)
-except loop exits that a count decides. It charges 2/7 ns per cycle and saturates at `u64.MAX`.
+except counted loop exits. It charges 2/7 ns per cycle and saturates at `u64.MAX`.
 
-Each [`usual` block](lang.md#what-a-function-usually-gets) is priced alone, on a
-line of its own beside the function's lines, as the copy that a caller gets with
-the numbers written in the call. Versions and calls that no block describes keep
-their price, and a block over a view keeps the function's longest per element. Its 1,000 cases run in the interpreter first, from a seed of the block's
-name. They give each question the share in which it held, each loop its turns,
-and `none` and redraws their shares, printed beside the price. The usual
-estimate takes a question's more frequent way, charges its other share as wrong
-guesses of 23 cycles, and adds that share of what the other way costs.
+**Usual blocks.** Each [`usual` block](lang.md#what-a-function-usually-gets) is
+timed alone on its own line beside the function’s lines, using the specialized
+copy with literal arguments compiled in. Versions and calls that no block covers
+keep their own estimated times. A block for a function with a per-element longest
+rate keeps that rate.
 
-Each world's calls of standard functions are recorded in `spec/records/<world>.txt`,
-in parts that each say how they were made. The interpreter runs the world's own
-`begin` and ticks from genesis, its arena and environments laid out as the node
-lays them. The laws' NodeHost runs the native node on a build that notes each
-call of a standard function: the inliner keeps those calls, and each body writes
-its arguments into a ring that the host reserved. Both compile a standard
-function's callers as the recording build does, keeping its calls, so that its
-questions stay in its own body at their source positions.
+The interpreter first runs 1,000 cases from a seed derived from the block’s name.
+These runs measure each branch’s taken share, each loop’s mean iterations, and
+the `none` and redraw shares printed beside the estimated time. The usual
+estimate takes each branch’s more frequent direction, charges the minority share
+as 23-cycle mispredictions, and adds that share of the minority path’s extra cost.
 
-A part keeps, over 600 ticks, each function's calls and its 32 most common
-argument tuples counted exactly, then 32 drawn from the rest by their counts, each
-standing for its share of them. A view is kept by its length, a reference by what
-the function reads through it, and the interpreter also says of a view of whole
-numbers whether it came in order and how many low bits its values differ in. The
-run itself counts how often each question of a function's own code was asked and
-held and how each loop turned, every one listed, asked or not.
+**Call records.** Each world’s calls to standard functions are recorded in
+`spec/records/<world>.txt`, in parts that state how they were made. The
+interpreter runs the world’s `begin` and ticks from genesis with the same arena
+and environment layout as the node. In the laws, `NodeHost` runs the native node
+on a recording build whose inliner keeps calls to standard functions while each
+body writes its arguments into a host-reserved ring. Both compile callers to keep
+those calls so each standard function’s branches stay in its own body at their
+source positions.
 
-A record is keyed by the code images that shape its calls, the world's and the
-node's, not by the plan, whose budget carries the price model's estimate of the
-tick. A question or loop is counted by its distance from the first source position
-of its function's body, so that an edit above it in the file moves nothing. A record
-is made with the target's processor features, Zen 2's: the recording node is built
-to see SHA and no AVX-512, so it must run on a processor with SHA, and it names
-the machine it ran on. Elsewhere `--record --anywhere` makes a trial, into another
-folder named by PUCK_RECORDS, which the law refuses.
+Each part covers 600 ticks. It records each function’s call count, its 32 most
+common argument tuples counted exactly, and 32 tuples sampled from the rest by
+frequency, each weighted by its share. A view records its length and a reference
+records the values read through it. The interpreter also records whether an
+integer view arrived sorted and how many low bits its elements differ in. The run
+counts how often each branch of the function’s own code was tested and taken and
+how many iterations each loop ran, listing every branch and loop even when
+unreached.
 
-The law `usual/records` names a record whose code has changed, or that was made
-without the target's features. It holds
-each block to the calls: run through the block's copy, they and the block's cases
-must ask each question in shares within 0.2 and cost within a quarter. It runs
-every recorded function again from its record and names each one whose replay
-parts from the run: a question one asks and the other never does, a share 0.2
-apart, or a loop's turns a quarter apart. One command refreshes every record:
+A record is keyed by the world and node code images that shape its calls, not by
+the plan, whose budget carries the model’s tick estimate. Each branch or loop is
+keyed by its offset from the first source position in the function body, so edits
+above the function move nothing. Records use Zen 2 features (SHA and no AVX-512),
+so recording requires a processor with SHA and names the host machine. Setting
+`PUCK_RECORDS` directs records to another folder. On a processor without SHA,
+`--record --anywhere` writes trial records that `usual/records` refuses.
+
+The law `usual/records` fails on any record whose code digest changed or that was
+made without Zen 2 features. For each `usual` block, it replays recorded calls
+through the block’s copy and requires branch shares within 0.2 and estimated
+times within 25%. A block whose leading comment contains
+`Gallery model, not recorded` models calls from an unported world (naming the
+source file and line it rests on) and is skipped by `usual/records`. The law also
+replays every recorded function from its record and reports any function whose
+replay departs from the run: a branch or loop taken in one and never in the other
+(when unreached in the run, or reached at least 20 times in the run), a branch
+share more than 0.2 apart, or mean loop iterations differing by more than 25% and
+at least 1 iteration. Refresh all records with:
 
 ```text
 dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 ```
 
 A block whose comment begins `Gallery model, not recorded` describes calls read
-from old Puck's gallery, which vNext does not have yet, and names the file and line
-it rests on. No record bears on it: it is held by reading, not by a run.
+from the old engine's gallery and names the file and line it rests on. No record
+bears on it, so it is held by reading, not by a run.
 
-Beside each exported function that a record shows a world calling, `puckc prices`
-adds a line `... by the worlds`: the recorded calls, run through the function as
-its module compiles it alone, give its shares. A record also names the arguments
-that every call site writes as a constant; the line then gives the price with them
-written in as well, as each caller's copy has them, weighed by the calls. A line
-whose replay parts from the run is withdrawn, and the board says why.
+For each exported CPU function and called generic version that a record invokes,
+`puckc prices` adds a `... by the worlds` line using the recorded calls through
+the standalone function. When every call site in the recorded build passes a
+constant for an argument, the line also reports the estimated time with those
+constants compiled in, weighted by call counts. If a function's replay departs
+from the run, the line is withdrawn and the board says why; it keeps the line
+[prices.txt](prices.txt) has, since the replay cannot price it now. Recording
+again brings it back.
 
 `puckc prices` compares usual times with [prices.txt](prices.txt) and
 lists changes to the longest alone separately. Only the landing updates
-the file with `puckc prices --keep`. See [best.txt](best.txt) for comparisons.
+the file with `puckc prices --keep`. The law `prices/board` requires the board
+that the Deck's core prices to be the file, line for line. See [best.txt](best.txt) for comparisons.
 
 **Frame operations.** Five per pass (begin, bind, push, draw, end).
 

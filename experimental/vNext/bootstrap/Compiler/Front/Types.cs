@@ -342,7 +342,7 @@ public readonly record struct Range(BigInteger Low, BigInteger High, bool NotZer
         Pir.Arith.Xor when Covering(a, b) is { } k => new(-k, k - 1),
         Pir.Arith.Shr when b.Low >= 0 && b.High < 128 => Corners(a, b, (x, n) => x >> (int)n),
         Pir.Arith.Shl when b.Low >= 0 && b.High < 128 => Corners(a, b, (x, n) => x << (int)n) with { NotZero = a.ExcludesZero },
-        _ => Any,
+        Pir.Arith.And or Pir.Arith.Xor or Pir.Arith.Shr or Pir.Arith.Shl or Pir.Arith.Rotl or Pir.Arith.Rotr => Any,
     };
 
     /// <summary>Returns the smallest all-ones mask covering nonnegative <paramref name="v"/>, or zero for zero.</summary>

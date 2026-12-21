@@ -156,7 +156,8 @@ public sealed partial class Selector {
     static PackedOp? PackedForm(Kind kind, Arith op) => op switch {
         Arith.Sub or Arith.Mul or Arith.Min or Arith.Max when kind == Kind.U64 => null,
         Arith.Add => PackedOp.Add, Arith.Sub => PackedOp.Sub, Arith.Mul => PackedOp.Mul, Arith.And => PackedOp.And, Arith.Or => PackedOp.Or, Arith.Xor => PackedOp.Xor,
-        Arith.Min => PackedOp.Min, Arith.Max => PackedOp.Max, Arith.Shl => PackedOp.ShiftLeft, Arith.Shr => PackedOp.ShiftRight, _ => null,
+        Arith.Min => PackedOp.Min, Arith.Max => PackedOp.Max, Arith.Shl => PackedOp.ShiftLeft, Arith.Shr => PackedOp.ShiftRight,
+        Arith.Div or Arith.Rem or Arith.Rotl or Arith.Rotr => null,
     };
 
     /// <summary>Lowers a packed PIR instruction; returns <see langword="false"/> to defer to scalar selection.</summary>
@@ -379,15 +380,14 @@ public sealed partial class Emitter {
                 break;
             }
             case PackedOp.Rnds2:
-                // sha256rnds2 implicitly reads its third operand from xmm0 (reserved by the allocator).
+                // sha256rnds2 implicitly reads its third operand from xmm0, which Emitter.Demands holds.
                 Into(Xmm.X0, u[2]);
                 Into(to, u[0]);
                 a.Sha256(0xCB, to, Read(u[1], X15));
                 break;
             case PackedOp.CpuId:
-                // Save rbx/rcx around cpuid and pack eax, ebx, ecx, edx with SSE2 operations (VEX in wide mode).
-                a.Move(R10, Gpr.Rbx);
-                a.Move(R11, Gpr.Rcx);
+                // cpuid's registers are held by Emitter.Demands (rbx saved by the function); pack eax, ebx, ecx, edx with SSE2 operations
+                // (VEX in wide mode).
                 ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(u[0])), (Spot.Of(Gpr.Rcx), SpotOf(u[1]))]);
                 a.CpuId();
                 // SSE2: interleave the low dwords in each pair, then the two low qwords.
@@ -395,11 +395,10 @@ public sealed partial class Emitter {
                 a.Move(X15, Gpr.Rbx);
                 a.Packed(0x62, to, X15); // punpckldq
                 a.Move(X15, Gpr.Rcx);
-                a.Move(Xmm.X0, Rdx);
-                a.Packed(0x62, X15, Xmm.X0);
+                var temp = VectorTemp(0);
+                a.Move(temp, Rdx);
+                a.Packed(0x62, X15, temp);
                 a.Packed(0x6C, to, X15); // punpcklqdq
-                a.Move(Gpr.Rbx, R10);
-                a.Move(Gpr.Rcx, R11);
                 break;
             case PackedOp.Select: {
                 var (other, done) = (a.NewLabel(), a.NewLabel());

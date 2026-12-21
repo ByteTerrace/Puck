@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
@@ -366,7 +367,9 @@ public sealed partial class Lowering {
                 return As(op switch {
                     UnaryOp.Lzcnt => Op(Arith.Sub, Of(word), 32 - t.Width),
                     UnaryOp.Tzcnt => Of(Op(Arith.Or, word, BigInteger.One << t.Width)),  // Sentinel bit at width stops the count on zero.
-                    _ => Of(word),
+                    UnaryOp.Popcount => Of(word),
+                    UnaryOp.Neg or UnaryOp.Abs or UnaryOp.Sqrt or UnaryOp.Isqrt or UnaryOp.Not or UnaryOp.Bswap or UnaryOp.Direction
+                        => throw new UnreachableException($"`{op}` is not a bit count"),
                 }, t, ConvertOp.Wrap);
             }
             var (low, high) = (As(x, U64, ConvertOp.Wrap), As(Op(Arith.Shr, x, 64), U64, ConvertOp.Wrap));
