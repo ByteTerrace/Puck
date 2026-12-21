@@ -440,18 +440,23 @@ fn scan_lines(source: [u8], st: &State, values: &[u8], diags: &[Diag], val_start
           let end = if from == line then at else nl32
           var part_end = end
           if part_end > from and byte_at(bytes = source, i = part_end - 1) == '\r' { part_end = part_end - 1 }
-          let part_len = part_end - from else 0
-          let left_len = min(margin, part_len)
-          for k in 0..left_len bound Views.most {
-            if byte_at(bytes = source, i = wrap(from + k)) != ' ' {
-              add_diag(st = &st, diags = diags, code = .L006, start = wrap(from + k), end = wrap(from + k + 1))
-              break
+          var pos = from
+          var units: u32 = 0
+          var saw_bad = false
+          while units < margin and pos < part_end bound Views.most {
+            let ch = utf8_decode(bytes = source, at = pos)
+            let step = max(ch.length, 1)
+            let u: u32 = if ch.length == 4 then 2 else 1
+            if not saw_bad and byte_at(bytes = source, i = pos) != ' ' {
+              add_diag(st = &st, diags = diags, code = .L006, start = pos, end = min(wrap(pos + step), part_end))
+              saw_bad = true
             }
+            pos = min(wrap(pos + step), part_end)
+            units = wrap(units + u)
           }
           if from == line { break }
           if from != first { push_byte(st = &st, values = values, b = '\n') }
-          let start_copy = wrap(from + left_len)
-          for p in start_copy..part_end bound Views.most {
+          for p in pos..part_end bound Views.most {
             push_byte(st = &st, values = values, b = byte_at(bytes = source, i = p))
           }
           from = wrap(end + 1)
@@ -575,8 +580,20 @@ fn scan_quoted(source: [u8], st: &State, values: &[u8], diags: &[Diag], start: u
       continue
     }
     let slash = ch_at
-    let esc = byte_at(bytes = source, i = st.at)
-    st.at = wrap(st.at + 1)
+    let esc_at = st.at
+    let esc = byte_at(bytes = source, i = esc_at)
+    if esc >= 0x80 {
+      let ch = utf8_decode(bytes = source, at = esc_at)
+      let step = max(ch.length, 1)
+      let end_at: u32 = min(wrap(esc_at + step), n)
+      st.at = end_at
+      add_diag(st = &st, diags = diags, code = .L004, start = slash, end = end_at)
+      for p in esc_at..end_at bound 4 {
+        push_byte(st = &st, values = values, b = byte_at(bytes = source, i = p))
+      }
+      continue
+    }
+    st.at = wrap(esc_at + 1)
     var unicode_done = false
     if esc == 'u' and st.at < n and byte_at(bytes = source, i = st.at) == '{' {
       st.at = wrap(st.at + 1)
@@ -1061,4 +1078,30 @@ example {
   let diags = stack([Diag; 8])
   let res = scan(source = src, tokens = tokens, values = values, diags = diags)
   not res.overflow and res.diags == 1 and diags[0].code == .L009 and tokens[0].trivia == 3
+}
+
+example {
+  // Multiline margin strips UTF-16 code units, not UTF-8 bytes.
+  let src = "\"\"\"\né  a\n  \"\"\""
+  let tokens = stack([Token; 8])
+  let values = stack([u8; 16])
+  let diags = stack([Diag; 8])
+  let res = scan(source = src, tokens = tokens, values = values, diags = diags)
+  not res.overflow
+  res.diags == 1 and diags[0].code == .L006 and diags[0].start == 4 and diags[0].end == 6
+  tokens[0].kind == .String
+      and slice_eq(buf = values, start = tokens[0].value_start, len = tokens[0].value_length, want = " a")
+}
+
+example {
+  // Backslash before multi-byte UTF-8 spans the whole character in L004 and preserves its bytes.
+  let src = "\"\\\u{FEFF}\""
+  let tokens = stack([Token; 8])
+  let values = stack([u8; 16])
+  let diags = stack([Diag; 8])
+  let res = scan(source = src, tokens = tokens, values = values, diags = diags)
+  not res.overflow
+  res.diags == 1 and diags[0].code == .L004 and diags[0].start == 1 and diags[0].end == 5
+  tokens[0].kind == .String
+      and slice_eq(buf = values, start = tokens[0].value_start, len = tokens[0].value_length, want = "\u{FEFF}")
 }
