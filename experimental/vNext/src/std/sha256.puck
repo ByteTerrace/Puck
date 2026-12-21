@@ -41,41 +41,35 @@ export fn by_word(words: &[u32; 8], data: [u8]) -> [u8] {
   while length(rest) >= 64 bound Views.most {
     let block = rest[0..64]
     for i in 0..16 { w[i] = bswap(load(u32, block[i * 4..])) }
-    for i in 16..64 {
-      let a = w[i - 15]
-      let b = w[i - 2]
-      let s0 = rotr(a, 7) ^ rotr(a, 18) ^ (a >> 3)
-      let s1 = rotr(b, 17) ^ rotr(b, 19) ^ (b >> 10)
-      w[i] = wrap(w[i - 16] + s0 + w[i - 7] + s1)
+    var s = Working(
+      a = words[0],
+      b = words[1],
+      c = words[2],
+      d = words[3],
+      e = words[4],
+      f = words[5],
+      g = words[6],
+      h = words[7],
+    )
+    // The schedule runs sixteen words ahead of the rounds, beside them, so its chain through w[i + 14] overlaps theirs; the last sixteen
+    // rounds have their words.
+    for i in 0..48 {
+      let x = w[i + 1]
+      let y = w[i + 14]
+      let s0 = rotr(x, 7) ^ rotr(x, 18) ^ (x >> 3)
+      let s1 = rotr(y, 17) ^ rotr(y, 19) ^ (y >> 10)
+      w[i + 16] = wrap(w[i] + s0 + w[i + 9] + s1)
+      s = round(s = s, root = k[i], word = w[i])
     }
-    var a = words[0]
-    var b = words[1]
-    var c = words[2]
-    var d = words[3]
-    var e = words[4]
-    var f = words[5]
-    var g = words[6]
-    var h = words[7]
-    for i in 0..64 {
-      let t1 = wrap(h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + k[i] + w[i])
-      let t2 = wrap((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c)))
-      h = g
-      g = f
-      f = e
-      e = wrap(d + t1)
-      d = c
-      c = b
-      b = a
-      a = wrap(t1 + t2)
-    }
-    words[0] = wrap(words[0] + a)
-    words[1] = wrap(words[1] + b)
-    words[2] = wrap(words[2] + c)
-    words[3] = wrap(words[3] + d)
-    words[4] = wrap(words[4] + e)
-    words[5] = wrap(words[5] + f)
-    words[6] = wrap(words[6] + g)
-    words[7] = wrap(words[7] + h)
+    for i in 48..64 { s = round(s = s, root = k[i], word = w[i]) }
+    words[0] = wrap(words[0] + s.a)
+    words[1] = wrap(words[1] + s.b)
+    words[2] = wrap(words[2] + s.c)
+    words[3] = wrap(words[3] + s.d)
+    words[4] = wrap(words[4] + s.e)
+    words[5] = wrap(words[5] + s.f)
+    words[6] = wrap(words[6] + s.g)
+    words[7] = wrap(words[7] + s.h)
     rest = rest[64..]
   }
   return rest
@@ -118,6 +112,16 @@ example {
   two[5] == 0x64ff2167
   two[6] == 0xf6ecedd4
   two[7] == 0x19db06c1
+}
+
+// The eight working words of a block (FIPS 180-4, 6.2.2).
+struct Working { a: u32 b: u32 c: u32 d: u32 e: u32 f: u32 g: u32 h: u32 }
+
+// One round under constant `root` and schedule word `word` (FIPS 180-4, 6.2.2, step 3).
+fn round(s: Working, root: u32, word: u32) -> Working {
+  let t1 = wrap(s.h + (rotr(s.e, 6) ^ rotr(s.e, 11) ^ rotr(s.e, 25)) + ((s.e & s.f) ^ (~s.e & s.g)) + root + word)
+  let t2 = wrap((rotr(s.a, 2) ^ rotr(s.a, 13) ^ rotr(s.a, 22)) + ((s.a & s.b) ^ (s.a & s.c) ^ (s.b & s.c)))
+  return Working(a = wrap(t1 + t2), b = s.a, c = s.b, d = s.c, e = wrap(s.d + t1), f = s.e, g = s.f, h = s.g)
 }
 
 /// Returns the remaining 0 to 63 bytes of `data` after compressing complete blocks into `words` with x86 SHA
