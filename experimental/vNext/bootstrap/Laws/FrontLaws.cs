@@ -448,6 +448,23 @@ public static partial class FrontLaws {
         }
         var kernels = Compile(GpuLaws.Kernels);
         Assert.True(kernels.Succeeded, string.Join('\n', kernels.Diagnostics));
+        const string beacons = """
+            module Court
+            struct Light { ink: u32x3 power: fixed64 }
+            state { lights: [Light; 2] }
+            fn same(a: T, b: T) -> bool where T in any { return a == b }
+            pass matches: compute(2) {
+              kernel(i: element_index) -> u32 {
+                let other = if i == 0 then latest(lights[1]) else latest(lights[0])
+                let equal = same(a = latest(lights[i]), b = other)
+                return if equal and latest(lights[i]) == other then 1 else 0
+              }
+            }
+            """;
+        var same = Compile(beacons);
+        Assert.True(same.Succeeded, string.Join('\n', same.Diagnostics));
+        var blended = Compile(beacons.Replace("latest", "shown", StringComparison.Ordinal));
+        Assert.True(blended.Diagnostics.Any(d => d.Code == "E007"), "An interpolated float cannot stand for a fixed-point member.");
         foreach (var (access, code) in new[] { ("series[777]", "R005"), ("following[i]", "E003") }) {
             var bad = Compile(GpuLaws.Kernels.Replace("series[i]", access, StringComparison.Ordinal));
             Assert.True(bad.Diagnostics.Any(d => d.Code == code), $"{access} should produce {code}: {string.Join('\n', bad.Diagnostics)}");
