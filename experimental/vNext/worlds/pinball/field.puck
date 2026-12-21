@@ -428,4 +428,7 @@ example {
   b.struck and b.v == departure.v
   let step = b.v / 8
   b.p == departure.p + 8 * step
+  let right = flip(before = Springs.Spring(), right = true, down = true)
+  let mirror = roll(ball = Ball(p = (4, 18.2), serving = false), left = l, right = right)
+  mirror.struck and mirror.v == (-b.v.x, b.v.y) and mirror.p == (-b.p.x, b.p.y)
 }
