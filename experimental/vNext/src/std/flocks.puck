@@ -119,7 +119,7 @@ export fn direction(v: fixed64x3) -> fixed64x3 in -1..=1 {
 
 every(v: fixed64x3) {
   let d = direction(v = v)
-  all(v == 0) == all(d == 0)
+  (v == 0) == (d == 0)
   // Unit length within rounding, matching lane signs, and within 2 raw steps of the exact rounded unit vector.
   v == 0 or abs(sum(d * d) - 1) < 0.00005
   all(d * v >= 0)

@@ -76,8 +76,7 @@ export fn rook_kindergarten(square: u32 in 0..64, occupied: u64) -> u64 {
   let (row, column) = (u64(square / 8), square % 8)
   let rank = (occupied >> (8 * row + 1)) & 63
   let file = extract(occupied >> column, file_a_inner) & 63
-  return (u64(line_attacks[u32(column) * 64 + rank]) << (8 * row))
-      | (file_attacks[u32(row) * 64 + file] << column)
+  return (u64(line_attacks[column * 64 + rank]) << (8 * row)) | (file_attacks[row * 64 + file] << column)
 }
 
 every(square: u32 in 0..64, occupied: u64) {
@@ -99,7 +98,7 @@ const anti_masks: [u64; 64] = [for s in 0..64 { anti_mask(square = s) }]
 // without collisions; multiplying the 8-bit line attack by the same constant broadcasts it back onto `mask`.
 fn diagonal_attack(column: u64 in 0..8, occupied: u64, mask: u64) -> u64 {
   let files = wrap((occupied & mask) * 0x0101010101010101) >> 56
-  return (line_attacks[u32(column) * 64 + ((files >> 1) & 63)] * 0x0101010101010101) & mask
+  return (line_attacks[column * 64 + ((files >> 1) & 63)] * 0x0101010101010101) & mask
 }
 
 /// Returns the squares a bishop on `square` attacks given `occupied` squares. Gathers each diagonal's occupancy into
@@ -168,8 +167,5 @@ export fn bishop_filled(sliders: u64, occupied: u64) -> u64 {
 }
 
 every(square: u32 in 0..64, occupied: u64) {
-  bishop_filled(sliders = 1 << u64(square), occupied = occupied) == bishop_walked(
-        square = square,
-        occupied = occupied,
-      )
+  bishop_filled(sliders = 1 << u64(square), occupied = occupied) == bishop_walked(square = square, occupied = occupied)
 }

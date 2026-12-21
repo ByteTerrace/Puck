@@ -219,7 +219,7 @@ every(
   let of = Box(least = min(a, b), greatest = max(a, b))
   let n = nearest(of = of, point = point)
   holds(of = of, point = n)
-  holds(of = of, point = point) == all(n == point)
+  holds(of = of, point = point) == (n == point)
   // No point of the box is nearer, lane by lane.
   let o = max(of.least, min(other, of.greatest))
   all(abs(o - point) >= abs(n - point))

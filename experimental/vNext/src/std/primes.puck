@@ -141,7 +141,7 @@ export fn nth(rank: u32 in 0..1024) -> u32 {
   var left = rank
   for i in 1..4096 {
     let n = 2 * i + 1
-    if is_prime(n = u64(n)) {
+    if is_prime(n = n) {
       left = sat(left - 1)
       if left == 0 { return n }
     }
@@ -235,7 +235,7 @@ example {
 fn divisor(n: u64) -> u64 {
   let inverse = Wholes.inverse(n = n)
   let one = wrap(0 - n) % max(n, 1)
-  for c in u64(1)..9 {
+  for c in 1..9 {
     var (waits, runs, kept) = (2, 2, u64(2))
     // The least factor is below 2^32. Budget 2^18 steps per c, four times the 2^16 square-root scale.
     for i in 0..2048 {

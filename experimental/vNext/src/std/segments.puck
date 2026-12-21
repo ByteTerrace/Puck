@@ -74,7 +74,7 @@ fn grade(a: Axis, way: i32 in -1..=1) -> i128 in 0..=1 << 74 {
 }
 
 fn level(a: Axis, way: i32 in -1..=1) -> i128 in -(1 << 75)..=1 << 75 {
-  return if way == 0 then 0 else i128(a.by) * (i128(a.from) - way * i128(a.half))
+  return if way == 0 then 0 else a.by * (a.from - way * a.half)
 }
 
 /// Returns the closest point on segment `from` to `from + by` to the axis-aligned box `[-half, half]` (the earliest
@@ -195,11 +195,11 @@ const near = 128
 const span = 128
 
 fn dot(p: i64x3 in -(1 << 23)..=1 << 23, q: i64x3 in -(1 << 23)..=1 << 23) -> i128 in -most_ways..=most_ways {
-  return i128(p.x) * q.x + i128(p.y) * q.y + i128(p.z) * q.z
+  return p.x * q.x + p.y * q.y + p.z * q.z
 }
 
 fn dot_gap(p: i64x3 in -(1 << 23)..=1 << 23, q: i64x3 in -(1 << 24)..=1 << 24) -> i128 in -most_dot..=most_dot {
-  return i128(p.x) * q.x + i128(p.y) * q.y + i128(p.z) * q.z
+  return p.x * q.x + p.y * q.y + p.z * q.z
 }
 
 // Rational parameters `s / d` on the first segment and `t / d` on the second, both in [0, 1].
@@ -422,7 +422,7 @@ fn rounds_by(
 ) -> bool {
   if by == 0 { return from <= k }
   // `by != 0`, though range analysis does not preserve that across `abs`.
-  let q = max(2 * abs(i128(by)), 2)
+  let q = max(2 * abs(by), 2)
   let ahead = 2 * i128(k) + 1 - 2 * i128(from)
   let p = if by > 0 then ahead else -ahead
   if p < 0 { return by < 0 }
@@ -716,7 +716,7 @@ fn edge_depth(
   pu: i64 in -about_raw..=about_raw,
   pv: i64 in -about_raw..=about_raw,
 ) -> i128 in -(1 << 47)..=1 << 47 {
-  return abs(i128(cu)) * hu + abs(i128(cv)) * hv - abs(i128(cu) * pu + i128(cv) * pv)
+  return abs(cu) * hu + abs(cv) * hv - abs(cu * pu + cv * pv)
 }
 
 // Outward sign along `(cu, cv)`; centered segments pick the sign whose first nonzero lane is positive (direction-independent).
@@ -791,17 +791,17 @@ export fn inside_box(
     at = 2
   }
   // Skip cross-product axes when `by` is parallel to that box edge.
-  let sx = u128(abs(i128(dz))) * u128(abs(i128(dz))) + u128(abs(i128(dy))) * u128(abs(i128(dy)))
+  let sx = u128(abs(dz)) * u128(abs(dz)) + u128(abs(dy)) * u128(abs(dy))
   if sx > 0 and deeper(u = best, v = Way(n = ax, s = sx)) {
     best = Way(n = ax, s = sx)
     at = 3
   }
-  let sy = u128(abs(i128(dz))) * u128(abs(i128(dz))) + u128(abs(i128(dx))) * u128(abs(i128(dx)))
+  let sy = u128(abs(dz)) * u128(abs(dz)) + u128(abs(dx)) * u128(abs(dx))
   if sy > 0 and deeper(u = best, v = Way(n = ay, s = sy)) {
     best = Way(n = ay, s = sy)
     at = 4
   }
-  let sz = u128(abs(i128(dy))) * u128(abs(i128(dy))) + u128(abs(i128(dx))) * u128(abs(i128(dx)))
+  let sz = u128(abs(dy)) * u128(abs(dy)) + u128(abs(dx)) * u128(abs(dx))
   if sz > 0 and deeper(u = best, v = Way(n = az, s = sz)) {
     best = Way(n = az, s = sz)
     at = 5
