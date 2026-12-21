@@ -26,6 +26,8 @@ forms. Each form declares what it takes (`Demand`), and the laws check that the 
   - Each scratch register such a form names maps to its next declared temp (`Emitter.Fresh`). Naming more than it declared throws, so
     the laws catch a short declaration.
   - A register a value lives in goes through `Emitter.Through`, never through `Fresh`.
+  - A comparison or test of a value against an immediate leaves the value where it lives: a spilled one is compared in its slot
+    (`cmp [slot],imm`, `test [slot],imm`), not reloaded first.
 
 Measured on the Deck (processor 3; `alloc.py` in design/clock on deck-clock). Each step was timed against the step before it, on every
 probe whose bytes changed.
@@ -36,10 +38,12 @@ probe whose bytes changed.
 | d, the five released | 5 | 5 | 0 | 0 |
 | d, arithmetic | 150 | 144 | 4: sin −2.9, cos −2.2, p_join −3.1, r_about −1.4 | gcd64 +4.6, follow_eager0 +0.9 |
 | d, comparisons | 104 | 94 | 9, by 1.0 to 3.0 | follow_eager0 +2.5 |
+| d, `cmp [slot],imm` | 21 | 21 | 0 | 0 |
 
 In the slower rows:
 - gcd64's code is identical apart from a rip-relative offset, so its change is layout.
-- follow_eager0 does the same instructions in another register. Its real cost is the missed `cmp [slot],imm` fold below.
+- follow_eager0 does the same instructions in another register. Its two `cmp [slot],imm` now fold, but they sit before its loop: folding
+  them left it level, so they are not where its +2.5 comes from.
 
 ## Not built yet
 
@@ -47,8 +51,7 @@ In the slower rows:
    - x86/declared lists those forms and the scratch registers each writes.
    - Each form declares as register-only (`Demand.Inputs` and `Outputs`) only the operands with no memory form. A slot that folds into
      the instruction must stay a slot: reloading it costs (measured in step c, up to 5.8 cycles).
-   - The first fix: `Comparison` takes x only in a register, so `cmp [slot],imm` no longer folds.
-   - Then Load, Store, Select, Convert and Unary, then the rest. When no form names a register of `Scratch`, `Spare.Kept` and `Scratch`
+   - Next: Load, Store, Select, Convert and Unary, then the rest. When no form names a register of `Scratch`, `Spare.Kept` and `Scratch`
      go away.
 2. **Return values hinted to rax.** Measure with the 2060's dictionary tool before and after: `mov rax,x` before `ret` was 4.9% of hot
    instructions, and preserved push/pop sat in 103 leaf functions. Then split ranges around calls and hot loops before claiming speed.

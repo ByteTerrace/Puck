@@ -728,7 +728,9 @@ public sealed partial class Emitter {
             }
             if (x.IsMemory) {
                 if (!(y.IsConstant && (size < 8 || Small(y.Constant)))) Take(y, j);
-            } else if (y.IsConstant && (y.Constant <= uint.MaxValue || Small(y.Constant))) {
+            } else if (x.IsRegister && Immediate(y, size)) {
+                // A spilled x is tested in its slot (test [slot],imm).
+            } else if (y.IsConstant && y.Constant <= uint.MaxValue) {
                 Take(x, i);
             } else {
                 Take(x, i);
@@ -736,6 +738,8 @@ public sealed partial class Emitter {
             }
         } else if (x.IsMemory) {
             if (!(y.IsConstant && (size < 8 || Small(y.Constant)))) Take(y, j);
+        } else if (x.IsRegister && Immediate(y, size)) {
+            // A spilled x is compared in its slot (cmp [slot],imm): reloading it first costs a load the instruction folds.
         } else {
             Take(x, i);
             // With: a constant wider than 32 bits or an address goes through a register of its own.
@@ -744,6 +748,9 @@ public sealed partial class Emitter {
         var late = o.Code == Code.Compare ? (1UL << o.Uses.Length) - 1 | Addressed(o) : 0;
         return new(Temps: temps, Late: late != 0 ? [late] : null, Inputs: inputs, Outputs: o.Code == Code.Compare ? 1UL : 0);
     }
+
+    /// <summary>Whether <paramref name="y"/> is a constant that an instruction comparing or testing <paramref name="size"/> bytes takes as its immediate.</summary>
+    static bool Immediate(Operand y, int size) => y.IsConstant && (size < 8 || Small(y.Constant));
 
     /// <summary>Integer arithmetic that <see cref="IntegerArith"/> emits with temps and registers the allocator gives (<see cref="Arithmetic"/>).</summary>
     static bool Plain(Operation o) => o.Code == Code.Arith && !Selector.Wide(o.Kind) && o.Kind != Kind.Float32
@@ -2288,11 +2295,14 @@ public sealed partial class Emitter {
             Shared(x, y, size);
         } else if (x.IsMemory) {
             var at = At(x);
-            if (y.IsConstant && (size < 8 || Small(y.Constant))) {
+            if (Immediate(y, size)) {
                 a.Arith(Alu.Cmp, at, (int)(long)y.Constant, size);
             } else {
                 a.Arith(Alu.Cmp, at, Read(y, Rax), size);
             }
+        } else if (x.IsRegister && !Held(x) && Immediate(y, size)) {
+            // Against 0 this sets the flags SignOf's test would, and the usual condition reads them alike.
+            a.Arith(Alu.Cmp, Slot(HomeOf(x).Number), (int)(long)y.Constant, size);
         } else if (y is { IsConstant: true, Constant: 0 } && (o.Cmp is Cmp.Eq or Cmp.Ne || Selector.Signed(k) && o.Cmp is Cmp.Lt or Cmp.Ge)) {
             a.SignOf(Read(x, Rax), size == 8);
             return o.Cmp switch { Cmp.Lt => Cc.Sign, Cmp.Ge => Cc.NoSign, _ => Condition(o.Cmp, true) };
@@ -2309,11 +2319,13 @@ public sealed partial class Emitter {
         }
         if (x.IsMemory) {
             var at = At(x);
-            if (y.IsConstant && (size < 8 || Small(y.Constant))) {
+            if (Immediate(y, size)) {
                 a.Test(at, (int)(long)y.Constant, size);
             } else {
                 a.Test(at, Read(y, Rax), size);
             }
+        } else if (x.IsRegister && !Held(x) && Immediate(y, size)) {
+            a.Test(Slot(HomeOf(x).Number), (int)(long)y.Constant, size);
         } else if (y.IsConstant && (y.Constant <= uint.MaxValue || Small(y.Constant))) {
             a.Test(Read(x, Rax), (int)(long)y.Constant, y.Constant <= byte.MaxValue ? 1 : y.Constant <= uint.MaxValue ? 4 : 8);
         } else {
