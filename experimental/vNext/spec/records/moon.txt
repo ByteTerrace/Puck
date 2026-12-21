@@ -2,7 +2,7 @@
 #   dotnet run --project bootstrap/Laws -c Release --no-build -- --record
 # A tuple with × is counted exactly; one with ~ is drawn from the other calls and stands for that many of them. ask and loop
 # lines say how often a question of the function's own code held and was asked, and how a loop turned, in the run itself.
-world moon, code dbc4158c2f9678034815abd8aa7318927c68e5c3cb45702c014498405e4c240d
+world moon, code 14cb7d25731c0305a878f47acd86479a2c63e0055fe68b5cfbed7d4bf8893f0e
 machine AMD Ryzen 7 7800X3D 8-Core Processor, with the target's features (Zen 2: sha, no avx512)
 by the interpreter, running the world's own ticks, 600 ticks
 Rates.share 2.00 a tick, 1200 calls (units, hz, rest)
@@ -138,8 +138,8 @@ Rates.step 2.00 a tick, 1200 calls (rate.0, rate.1, per_second, hz) written hz
 by NodeHost, running the native node, 600 ticks
 Boots.entries 0.01 a tick, 3 calls (boot[88])
   1 × 3
-Boots.follow 3.01 a tick, 1808 calls (boot[92])
-  0 × 1808
+Boots.follow 3.01 a tick, 1807 calls (boot[92])
+  0 × 1807
 Boots.good 0.00 a tick, 1 calls (boot[0], boot[4], boot[8], boot[88], boot[92])
   4, 384, 1, 1, 0 × 1
   ask 0: 3 / 3
@@ -886,13 +886,13 @@ Views.long_copy 1.01 a tick, 607 calls (to.length, from.length, n)
 Wholes.align_down'u64 5.03 a tick, 3015 calls (x, to) written to
   7, 8 × 1801
   127, 64 × 1201
-  1597891973248, 4096 × 2
   2367, 8 × 2
+  2731764256896, 4096 × 2
   487, 8 × 2
-  1597891936256, 4096 × 1
-  1597925228544, 4096 × 1
-  1597925232896, 4096 × 1
-  1597992337408, 4096 × 1
+  2731764219904, 4096 × 1
+  2731847974912, 4096 × 1
+  2731847979264, 4096 × 1
+  2731915083776, 4096 × 1
   36992, 4096 × 1
   41087, 4096 × 1
   8255, 4096 × 1
@@ -903,13 +903,13 @@ Wholes.align_up'u64 0.20 a tick, 117 calls (x, to) written to
   160, 8 × 2
   48, 8 × 2
   51, 8 × 2
-  1597891973248, 4096 × 1
-  1597891975136, 4096 × 1
-  1597891978032, 4096 × 1
-  1597925232896, 4096 × 1
-  1597925235996, 4096 × 1
-  1597992345600, 4096 × 1
   240, 8 × 1
+  2731764256896, 4096 × 1
+  2731764258784, 4096 × 1
+  2731764261680, 4096 × 1
+  2731847979264, 4096 × 1
+  2731847982364, 4096 × 1
+  2731915091968, 4096 × 1
   320, 8 × 1
   36992, 64 × 1
   38880, 4096 × 1

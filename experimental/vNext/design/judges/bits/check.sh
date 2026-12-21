@@ -11,6 +11,7 @@ rm -rf out/bits-h out/cpu-h
 dotnet build design/judges/bits/bits.csproj -c Release -v q -o out/bits-h 2>&1 | grep -E " error" && bad=1
 dotnet build design/judges/bits/cpu/cpu.csproj -c Release -v q -o out/cpu-h 2>&1 | grep -E " error" && bad=1
 for l in instructions views refused; do r=$(dotnet out/cpu-h/cpu.dll design/judges/bits/cpu/$l.txt 2>&1 | tail -1); echo "$r"; echo "$r" | grep -q " 0 differ" || bad=1; done
+r=$(dotnet out/bits-h/bits.dll deposits plants caller most=40000000 2>&1 | tail -1); echo "deposits: $r"; echo "$r" | grep -q "all as expected" || bad=1
 r=$(dotnet out/bits-h/bits.dll views 70 2>&1); echo "$r" | tail -3; [ $(echo "$r" | grep -c " 0 wrong") -eq 2 ] || bad=1; echo "$r" | grep -q " 0 differ" || bad=1
 for a in drop front=rsp front=spill front=past dir=out/plant-len; do r=$(dotnet out/bits-h/bits.dll views 12 $a 2>&1 | grep "^Views"); echo "$a: $r" | tr "\n" " "; echo; [ $(echo "$r" | grep -c " 0 wrong") -eq 2 ] && bad=1; done
 r=$(dotnet out/bits-h/bits.dll views every 2>&1); echo "$r" | grep -E "right for|: \("; [ $(echo "$r" | grep -c "right for every length") -eq 2 ] || bad=1

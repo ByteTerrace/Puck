@@ -34,6 +34,9 @@ public sealed class Inliner {
 
     readonly string module;
     Func<string, bool>? keep;
+    Pieces? pieces;
+    /// <summary>The digest of each function as made, where <see cref="pieces"/> keeps them.</summary>
+    readonly Dictionary<string, Digest> digests = new(StringComparer.Ordinal);
 
     Inliner(Module m, IEnumerable<string> roots) {
         module = m.Name;
@@ -51,9 +54,13 @@ public sealed class Inliner {
     /// <summary>Returns the module reachable from <paramref name="roots"/> after inlining eligible calls and verifying the result.</summary>
     /// <param name="keep">Functions, as <c>Module.name</c> without a generic's version, whose calls stay calls: a record's run and its replay keep each
     /// call of a standard function, so that its questions stay in its own body.</param>
-    public static Module Run(Module m, IReadOnlyList<string> roots, Func<string, bool>? keep = null) {
+    /// <param name="pieces">Takes each function whose key is kept there instead of inlining into it again, and keeps what it makes. Not with <paramref name="keep"/> or a recording build.</param>
+    public static Module Run(Module m, IReadOnlyList<string> roots, Func<string, bool>? keep = null, Pieces? pieces = null) {
         m = Reached(m, roots);
         var inliner = new Inliner(m, roots) { keep = keep };
+        if (keep is null && CallRecords.Recorded is null) {
+            inliner.pieces = pieces;
+        }
         var done = Reached(m with { Functions = m.Functions.Select(f => inliner.Make(f.Name).Function).ToArray() }, roots);
         Verifier.Verify(done);
         return done;
@@ -96,20 +103,66 @@ public sealed class Inliner {
 
     /// <summary>Returns the rewritten function, its cost and a leaf flag. Only bodies free of loops and calls after unrolling count as leaves and use the unrolled cost.</summary>
     (Function Function, int Size, bool Leaf) Make(string name) {
-        if (!made.TryGetValue(name, out var f)) {
-            var body = new Body(this, functions[name]).Run();
-            var whole = Unroll.Run(body).Body;
-            var leaf = !Rewrite.All(whole).Any(i => i is Loop or Call or CallPointer);
-            made.Add(name, f = (body, Size(leaf ? whole : body.Body), leaf));
+        if (made.TryGetValue(name, out var f)) {
+            return f;
+        }
+        var key = pieces is null ? default : Pieces.InlineKey(module, functions[name]);
+        if (pieces?.Inline(key) is { } kept && kept.KeptSelf == this.kept.Contains(name) && Again(kept)) {
+            (made[name], digests[name]) = (kept.Result, kept.Digest);
+            pieces.Inline(key, kept, fresh: false);
+            return kept.Result;
+        }
+        var body = new Body(this, functions[name]) { Asked = pieces is null ? null : [] };
+        var run = body.Run();
+        var whole = Unroll.Run(run).Body;
+        var leaf = !Rewrite.All(whole).Any(i => i is Loop or Call or CallPointer);
+        made.Add(name, f = (run, Size(leaf ? whole : run.Body), leaf));
+        if (pieces is not null) {
+            var digest = digests[name] = Pieces.Of(run);
+            pieces.Inline(key, new(f, digest, this.kept.Contains(name), body.Asked!), fresh: true);
         }
         return f;
+    }
+
+    /// <summary>
+    /// Asks a kept function's questions again, in order, making each callee as a fresh run would and moving the call counts as
+    /// it did. If any answer differs, puts the counts and the functions made meanwhile back and gives false.
+    /// </summary>
+    bool Again(Pieces.Inlining kept) {
+        var (counts, before) = (new Dictionary<string, int>(sites, StringComparer.Ordinal), made.Keys.ToHashSet(StringComparer.Ordinal));
+        foreach (var a in kept.Asked) {
+            var callee = Make(a.Callee);
+            if (digests[a.Callee] != a.Made || a.Counted && !Pieces.Unsited && (sites.GetValueOrDefault(a.Callee) != a.Sites || this.kept.Contains(a.Callee) != a.Kept)) {
+                sites.Clear();
+                foreach (var (n, c) in counts) sites[n] = c;
+                foreach (var n in made.Keys.Where(n => !before.Contains(n)).ToList()) {
+                    made.Remove(n);
+                    digests.Remove(n);
+                }
+                return false;
+            }
+            if (a.Inlined) {
+                Replaced(a.Callee, callee.Function);
+            }
+        }
+        return true;
+    }
+
+    /// <summary>Counts a call of <paramref name="callee"/> replaced by its body: one call fewer, and if it stays emitted, its own calls once more.</summary>
+    void Replaced(string callee, Function body) {
+        sites[callee]--;
+        if (sites[callee] > 0 || kept.Contains(callee)) {
+            foreach (var inner in Rewrite.All(body.Body).OfType<Call>()) {
+                sites[inner.Callee]++;
+            }
+        }
     }
 
     /// <summary>Returns the static operation cost of <paramref name="r"/> using <see cref="Cost.Own"/>, counting each instruction once.</summary>
     static int Size(Region r) => Rewrite.All(r).Sum(i => i is If or Loop or Call or CallPointer ? 1 : (int)Cost.Own(i));
 
     /// <summary>Returns whether to inline <paramref name="callee"/> into a caller of cost <paramref name="caller"/> under the <see cref="Always"/>, <see cref="InLoop"/>, <see cref="Largest"/>, <see cref="Growth"/>, <see cref="Leaves"/>, and <see cref="Whole"/> thresholds.</summary>
-    bool Goes(string callee, int caller, bool innermost, bool thin) {
+    bool Goes(string callee, int caller, bool innermost, bool thin, List<Pieces.Asked>? asked) {
         if (!functions.TryGetValue(callee, out var f) || Rewrite.All(f.Body).Any(i => i is Pir.Stack)) {
             return false;  // Skip imports and callees with stack buffers so caller frames do not extend buffer lifetimes.
         }
@@ -119,12 +172,16 @@ public sealed class Inliner {
         }
         var (_, size, leaf) = Make(callee);
         if (InParts(f)) {
-            return caller + size <= Whole;
+            var whole = caller + size <= Whole;
+            asked?.Add(new(callee, digests[callee], 0, false, false, whole));
+            return whole;
         }
         // Retained entry/address-taken functions remain emitted, so every call site adds a copy.
         var added = sites.GetValueOrDefault(callee) - (kept.Contains(callee) ? 0 : 1);
         leaf &= size <= InLoop;
-        return size <= Always || caller + size <= Whole && (innermost && leaf || !thin && size <= Largest && size * added <= (leaf ? Leaves : Growth));
+        var goes = size <= Always || caller + size <= Whole && (innermost && leaf || !thin && size <= Largest && size * added <= (leaf ? Leaves : Growth));
+        asked?.Add(new(callee, digests[callee], sites.GetValueOrDefault(callee), kept.Contains(callee), true, goes));
+        return goes;
     }
 
     /// <summary>Rewrites one function body, tracking value substitutions and known constant operands.</summary>
@@ -139,6 +196,8 @@ public sealed class Inliner {
         /// <summary>Non-retained callers of at most <see cref="Always"/> operations skip growth-based inlining to limit duplication.</summary>
         readonly bool thin = Size(f.Body) <= Always && !owner.kept.Contains(f.Name);
         int copies;
+        /// <summary>The questions this body asked of its calls, in order, where the owner keeps pieces.</summary>
+        public List<Pieces.Asked>? Asked { get; init; }
         /// <summary>Source mark of the outermost inlined call currently being spliced.</summary>
         Mark? within;
         bool innermost;
@@ -161,7 +220,7 @@ public sealed class Inliner {
 
         void Add(Instr i) {
             switch (i) {
-                case Call c when owner.Goes(c.Callee, size, innermost, thin):
+                case Call c when owner.Goes(c.Callee, size, innermost, thin, Asked):
                     Inline(c);
                     return;
                 case If x when Known(Of(x.Cond)) is { } truth:
@@ -231,12 +290,7 @@ public sealed class Inliner {
             var callee = owner.Make(c.Callee);
             size += callee.Size;
             // Decrement callee's call-site count; add inner call sites only if the callee remains emitted elsewhere.
-            owner.sites[c.Callee]--;
-            if (owner.sites[c.Callee] > 0 || owner.kept.Contains(c.Callee)) {
-                foreach (var inner in Rewrite.All(callee.Function.Body).OfType<Call>()) {
-                    owner.sites[inner.Callee]++;
-                }
-            }
+            owner.Replaced(c.Callee, callee.Function);
             string suffix;
             do {
                 suffix = $".i{++copies}";

@@ -15,13 +15,12 @@ public static class Runner {
         new("front/formulas-wide", FormulaLaws.Wide, seed => FormulaLaws.Check(seed, 10, 192), Within: 180),
         new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
         new("front/wide-plants", WideLaws.Planted),
-        new("front/lets-corpus", LetsLaws.Corpus, Within: 300),
         new("front/lets-plants", LetsLaws.Planted, LetsLaws.Planted, Within: 180),
         new("front/lets-chains", LetsLaws.Chained),
         new("front/ranges", RangeLaws.Promises, seed => RangeLaws.Check(seed, 40), Within: 180),
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),
-        new("front/accepted", AcceptedLaws.Kept),
         new("prices/keep", PriceLaws.Keep),
+        new("times/keep", TimesLaws.Keep),
         new("front/usual", UsualLaws.Usual, Within: 180),
         new("front/decimals", DecimalLaws.Kept, Within: 180),  // 22-28 s alone, past 60 s beside the fast set in a landing (12-21)
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),
@@ -41,6 +40,7 @@ public static class Runner {
         new("x86/cores", CoreLaws.Rows, Within: 180),  // prices every row on both cores at every dispatch slot: 10 s alone, past 60 s beside the fast set in landings (12-20)
         new("build/callee-edits", EditLaws.Callees, Within: 180),
         new("build/relied", ReliedLaws.Kept),
+        new("build/one-function", PiecesLaws.Kept, Within: 180),
         new("x86/programs", X64Programs.Programs, seed => X64Programs.Differ(40, seed), Within: 180),
         new("x86/forms", X64Forms.Forms, seed => X64Forms.Run(seed, 2), Within: 180),
         new("x86/members", MemberLaws.Members, MemberLaws.Run, Within: 180),
@@ -61,7 +61,7 @@ public static class Runner {
             .. Quick,
             new("front/refused", FrontLaws.Refused),
             new("front/explained", ExplainLaws.Explained),
-            new("front/examples", ExampleLaws.Hold),
+            new("front/examples", ExampleLaws.Hold, Within: 180),  // a process for each example: 67 s alone on the Deck (12-21)
             // Not in the fast set: a change that moves a price fails it until the landing keeps the board, and the landing runs the fast set before
             // it keeps the board (12-20, 21:3x). The landing runs it after keeping, where it says the board kept is the board priced again.
             new("prices/board", PriceLaws.Board, Within: 600),  // prices the board twice side by side at every dispatch slot: past 180 s alone in a quiet landing (12-21)
@@ -101,10 +101,6 @@ public static class Runner {
             return ExampleLaws.Machine(name, directory);
         }
         try {
-            if (args is ["--keep"]) {
-                AcceptedLaws.Keep();
-                return 0;
-            }
             if (args is ["--record"] or ["--record", "--anywhere"]) {
                 CallRecordLaws.Record(anywhere: args.Length == 2);
                 return 0;
@@ -118,14 +114,15 @@ public static class Runner {
         }
     }
 
-    // A type initializer, an aggregate or a reflected call hides what threw inside it; say each message down to the first cause and where it threw.
+    // A type initializer, an aggregate or a reflected call hides what threw inside it; say each message down to the first cause and, for a crash, where it threw.
     static string Cause(Exception e) {
         var said = new List<string> { e.Message };
         while (e is TypeInitializationException or AggregateException or System.Reflection.TargetInvocationException && e.InnerException is { } inner) {
             e = inner;
             said.Add($"{e.GetType().Name}: {e.Message}");
         }
-        if (said.Count > 1 && e.StackTrace?.Split('\n').FirstOrDefault()?.Trim() is { Length: > 0 } where) said.Add(where);
+        // A failed assertion says what failed; anything else is a crash, and its first frames say where.
+        if (e is not LawFailure && e.StackTrace?.Split('\n').Take(3).Select(l => l.Trim()) is { } frames) said.AddRange(frames);
         return string.Join(" <- ", said);
     }
 

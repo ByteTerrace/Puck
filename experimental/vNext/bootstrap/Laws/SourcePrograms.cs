@@ -467,110 +467,126 @@ public static class SourcePrograms {
     public static void ProofsHold() => Console.WriteLine($"front/proofs-hold: {Check(100, 3)}");
 
     // Checks 2 * programs generated two-module cases for the given seed.
-    public static unsafe Beliefs Check(int programs, int seed) {
+    public static Beliefs Check(int programs, int seed) {
+        // Each case makes its own numbers from the seed and its place, so four at a time give what one after another gives.
+        var (tried, failed) = (new Beliefs[2 * programs], new Exception?[2 * programs]);
+        Parallel.For(0, tried.Length, new ParallelOptions { MaxDegreeOfParallelism = 4 }, (n, loop) => {
+            try {
+                tried[n] = Case(n / 2, n % 2 != 0, seed);
+            } catch (Exception e) {
+                failed[n] = e;
+                loop.Break();  // cases before this one still run, so the first failure is always the one told
+            }
+        });
+        if (failed.FirstOrDefault(e => e is not null) is { } first) {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(first);
+        }
+        var all = new Beliefs();
+        foreach (var t in tried) all.Add(t);
+        return all;
+    }
+
+    static unsafe Beliefs Case(int p, bool walks, int seed) {
         var tried = new Beliefs();
-        for (var n = 0; n < 2 * programs; n++) {
-            var (p, walks) = (n / 2, n % 2 != 0);
-            var generator = new Generator(new Random((seed * 100_003) + p), walks);
-            var text = generator.Program();
-            var first = text.Length;
-            Compiled Compiled() {
-                try {
-                    return FrontLaws.Compile(text);
-                } catch (Exception e) when (e is not LawFailure) {
-                    throw new LawFailure($"program {p} of seed {seed}: the compiler says what is wrong or compiles, and here it threw: {e}\n{text}");
-                }
+        var generator = new Generator(new Random((seed * 100_003) + p), walks);
+        var text = generator.Program();
+        var first = text.Length;
+        Compiled Compiled() {
+            try {
+                return FrontLaws.Compile(text);
+            } catch (Exception e) when (e is not LawFailure) {
+                throw new LawFailure($"program {p} of seed {seed}: the compiler says what is wrong or compiles, and here it threw: {e}\n{text}");
             }
-            var c = Compiled();
-            for (var round = 0; round < 80 && !c.Succeeded; round++) {
-                // Before each edit round, require the source to be shorter than four times its original length.
-                Assert.True(text.Length < 4 * first, $"program {p} of seed {seed}: edits grew source from {first} to {text.Length} chars at {c.Diagnostics[0].Code} {c.Diagnostics[0].Problem}");
-                var next = Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics);
-                if (next == text) break;
-                text = next;
-                c = Compiled();
+        }
+        var c = Compiled();
+        for (var round = 0; round < 80 && !c.Succeeded; round++) {
+            // Before each edit round, require the source to be shorter than four times its original length.
+            Assert.True(text.Length < 4 * first, $"program {p} of seed {seed}: edits grew source from {first} to {text.Length} chars at {c.Diagnostics[0].Code} {c.Diagnostics[0].Problem}");
+            var next = Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics);
+            if (next == text) break;
+            text = next;
+            c = Compiled();
+        }
+        Assert.True(c.Succeeded, $"program {p} of seed {seed} did not compile after edits:\n{string.Join("\n", c.Diagnostics)}\n{text}");
+        var (product, kit) = (c.Modules["Fuzz"], c.Modules["Kit"]);
+        var entry = walks ? "run" : product.Symbol!.Tick is null ? "work" : "tick";
+        if (entry == "tick") Assert.True(text.Contains("0..length(marks)", StringComparison.Ordinal), "edits removed or altered the 0..length(marks) array loop");
+        var linked = Compiler.X64.Linker.Merge([product.Pir!, kit.Pir!]);
+        using var native = Native.Load(linked, [entry]);
+        var inlined = Compiler.Inliner.Run(linked, [entry]);
+        using var whole = Native.Load(inlined, [entry]);
+        var passes = new Passes(inlined);
+        // A build folds calls with constant arguments before it inlines. Nothing above did.
+        var (plain, none) = WorkedOut.In(linked, 0);
+        Assert.Equal(0, none, $"program {p} of seed {seed}: calls folded without a step");
+        var (worked, calls) = WorkedOut.In(linked, WorkedOut.Patience);
+        tried.Folded += calls;
+        using var unfolded = Native.Load(Compiler.Inliner.Run(plain, [entry]), [entry]);
+        using var folded = Native.Load(Compiler.Inliner.Run(worked, [entry]), [entry]);
+        // Add runtime checks for inferred integer and fixed-point ranges (Lowering.Believed).
+        var (own, others) = (Lowering.Believed(product.Symbol!), Lowering.Believed(kit.Symbol!));
+        var believed = Compiler.X64.Linker.Merge([own.Module, others.Module]);
+        static IEnumerable<Prove> Facts(Module m) => m.Functions.SelectMany(f => Rewrite.All(f.Body)).OfType<Prove>();
+        // Linker preserves instruction order, so zipping maps each linked Prove back to its source expression.
+        var beliefs = Facts(own.Module).Concat(Facts(others.Module)).Zip(Facts(believed), (was, now) => (now, Of: own.Beliefs.GetValueOrDefault(was) ?? others.Beliefs.GetValueOrDefault(was)))
+            .Where(x => x.Of is not null).ToDictionary(x => x.now, x => x.Of!, (IEqualityComparer<Prove>)ReferenceEqualityComparer.Instance);
+        Assert.Equal(own.Beliefs.Count + others.Beliefs.Count, beliefs.Count, "linked range checks mapped to expressions");
+        var leaves = Leaves(product, kit, generator.Named, entry != "work").ToList();
+        var bytes = entry != "work" ? (product.State.Size + 15) / 16 * 16 : product.Symbol!.Placement("Room").Size;
+        var odd = entry != "work" ? product.State.Locate("odd").Offset : product.Symbol!.Placement("Room").Offsets["odd"];
+        var rng = new Random(p);
+        List<BigInteger> said = [.. System.Text.RegularExpressions.Regex.Matches(text, "(?<![\\w.])-?\\d+(?![\\w.])").Select(m => BigInteger.Parse(m.Value))];
+        for (var run = 0; run < 6; run++) {
+            var memory = new byte[bytes];
+            if (walks) {
+                rng.NextBytes(memory);  // array fields hold raw integers, so any byte pattern is valid
             }
-            Assert.True(c.Succeeded, $"program {p} of seed {seed} did not compile after edits:\n{string.Join("\n", c.Diagnostics)}\n{text}");
-            var (product, kit) = (c.Modules["Fuzz"], c.Modules["Kit"]);
-            var entry = walks ? "run" : product.Symbol!.Tick is null ? "work" : "tick";
-            if (entry == "tick") Assert.True(text.Contains("0..length(marks)", StringComparison.Ordinal), "edits removed or altered the 0..length(marks) array loop");
-            var linked = Compiler.X64.Linker.Merge([product.Pir!, kit.Pir!]);
-            using var native = Native.Load(linked, [entry]);
-            var inlined = Compiler.Inliner.Run(linked, [entry]);
-            using var whole = Native.Load(inlined, [entry]);
-            var passes = new Passes(inlined);
-            // A build folds calls with constant arguments before it inlines. Nothing above did.
-            var (plain, none) = WorkedOut.In(linked, 0);
-            Assert.Equal(0, none, $"program {p} of seed {seed}: calls folded without a step");
-            var (worked, calls) = WorkedOut.In(linked, WorkedOut.Patience);
-            tried.Folded += calls;
-            using var unfolded = Native.Load(Compiler.Inliner.Run(plain, [entry]), [entry]);
-            using var folded = Native.Load(Compiler.Inliner.Run(worked, [entry]), [entry]);
-            // Add runtime checks for inferred integer and fixed-point ranges (Lowering.Believed).
-            var (own, others) = (Lowering.Believed(product.Symbol!), Lowering.Believed(kit.Symbol!));
-            var believed = Compiler.X64.Linker.Merge([own.Module, others.Module]);
-            static IEnumerable<Prove> Facts(Module m) => m.Functions.SelectMany(f => Rewrite.All(f.Body)).OfType<Prove>();
-            // Linker preserves instruction order, so zipping maps each linked Prove back to its source expression.
-            var beliefs = Facts(own.Module).Concat(Facts(others.Module)).Zip(Facts(believed), (was, now) => (now, Of: own.Beliefs.GetValueOrDefault(was) ?? others.Beliefs.GetValueOrDefault(was)))
-                .Where(x => x.Of is not null).ToDictionary(x => x.now, x => x.Of!, (IEqualityComparer<Prove>)ReferenceEqualityComparer.Instance);
-            Assert.Equal(own.Beliefs.Count + others.Beliefs.Count, beliefs.Count, "linked range checks mapped to expressions");
-            var leaves = Leaves(product, kit, generator.Named, entry != "work").ToList();
-            var bytes = entry != "work" ? (product.State.Size + 15) / 16 * 16 : product.Symbol!.Placement("Room").Size;
-            var odd = entry != "work" ? product.State.Locate("odd").Offset : product.Symbol!.Placement("Room").Offsets["odd"];
-            var rng = new Random(p);
-            List<BigInteger> said = [.. System.Text.RegularExpressions.Regex.Matches(text, "(?<![\\w.])-?\\d+(?![\\w.])").Select(m => BigInteger.Parse(m.Value))];
-            for (var run = 0; run < 6; run++) {
-                var memory = new byte[bytes];
-                if (walks) {
-                    rng.NextBytes(memory);  // array fields hold raw integers, so any byte pattern is valid
-                }
-                foreach (var (at, t, names) in leaves) {
-                    var bits = names is not null ? Literals.Bits(t, names.Values[run == 0 ? 0 : rng.Next(names.Values.Length)].Number)
-                        : run == 0 || at == odd ? 0 : Literals.Bits(t, Start(rng, t, said));
-                    for (var i = 0; i < t.Width / 8; i++) memory[at + i] = (byte)(bits >> (8 * i));
-                }
-                // tick takes (self, env), with env zero here. work takes a Room pointer and run takes a state pointer.
-                BigInteger Meaning(Module pir, byte[] over, Action<Prove, BigInteger[]>? tried = null) =>
-                    new Interpreter(pir, over) { Tried = tried }.Call(entry, entry == "tick" ? [[0], [0]] : [[0]]) is [var result] ? result[0] : 0;
-                long Code(Native code, byte* over) => entry == "tick" ? code.Call(entry, (nint)over, 0) & 0 : code.Call(entry, (nint)over);
-                var (machine, other, third, again) = ((byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone());
-                var (without, with, start) = ((byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone());
-                try {
+            foreach (var (at, t, names) in leaves) {
+                var bits = names is not null ? Literals.Bits(t, names.Values[run == 0 ? 0 : rng.Next(names.Values.Length)].Number)
+                    : run == 0 || at == odd ? 0 : Literals.Bits(t, Start(rng, t, said));
+                for (var i = 0; i < t.Width / 8; i++) memory[at + i] = (byte)(bits >> (8 * i));
+            }
+            // tick takes (self, env), with env zero here. work takes a Room pointer and run takes a state pointer.
+            BigInteger Meaning(Module pir, byte[] over, Action<Prove, BigInteger[]>? tried = null) =>
+                new Interpreter(pir, over) { Tried = tried }.Call(entry, entry == "tick" ? [[0], [0]] : [[0]]) is [var result] ? result[0] : 0;
+            long Code(Native code, byte* over) => entry == "tick" ? code.Call(entry, (nint)over, 0) & 0 : code.Call(entry, (nint)over);
+            var (machine, other, third, again) = ((byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone());
+            var (without, with, start) = ((byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone());
+            try {
 Meaning(believed, again, (f, v) => {
-                        if (beliefs.TryGetValue(f, out var e)) tried.Add(e, v);
-                    });
-                } catch (Refusal r) {
-                    throw new LawFailure($"program {p} of seed {seed}, run {run}: the checker believed a range that the value leaves: {r.Message}\n{text}");
-                }
-                BigInteger gives = 0;
-                foreach (var (pir, state) in new[] { (inlined, other), (linked, memory) }) {
-                    try {
-                        gives = Meaning(pir, state);
-                    } catch (Refusal r) {
-                        throw new LawFailure($"program {p} of seed {seed}, run {run}: a proof does not hold: {r.Message}\n{text}\n{Printer.Print(pir)}");
-                    }
-                }
-                if (passes.Differs(entry, start, entry == "tick" ? [[0], [0]] : [[0]], memory, entry == "tick" ? null : gives) is { } wrong) {
-                    throw new LawFailure($"program {p} of seed {seed}, run {run}: {wrong}\n{text}");
-                }
-                long first_, second;
-                fixed (byte* m = machine, w = third) {
-                    (first_, second) = (Code(native, m), Code(whole, w));
-                }
-                long unworked, answered;
-                fixed (byte* m = without, w = with) {
-                    (unworked, answered) = (Code(unfolded, m), Code(folded, w));
-                }
-                Assert.Equal((first_, first_), (unworked, answered), $"program {p} of seed {seed}, run {run}: return value with no call folded, and with {calls}\n{text}");
-                Assert.Bytes(without, with, $"program {p} of seed {seed}, run {run}: the state with {calls} calls folded against without\n{text}");
-                Assert.Bytes(machine, without, $"program {p} of seed {seed}, run {run}: the state after folding without a step\n{text}");
-                Assert.Equal((byte)0, memory[odd], $"program {p} of seed {seed}, run {run}: match arm or payload check failed against ==\n{text}");
-                Assert.Equal(((long)gives, (long)gives), (first_, second), $"program {p} of seed {seed}, run {run}: return value mismatch (interpreter {gives}, native {first_}, inlined {second})\n{text}");
-                Assert.Bytes(memory, again, $"program {p} of seed {seed}, run {run}: the state with every belief checked against without, in the interpreter\n{text}");
-                Assert.Bytes(memory, machine, $"program {p} of seed {seed}, run {run}: the code's state against the interpreter's\n{text}");
-                Assert.Bytes(memory, other, $"program {p} of seed {seed}, run {run}: the state with calls inlined against without, in the interpreter\n{text}");
-                Assert.Bytes(memory, third, $"program {p} of seed {seed}, run {run}: the inlined code's state against the interpreter's\n{text}");
+                    if (beliefs.TryGetValue(f, out var e)) tried.Add(e, v);
+                });
+            } catch (Refusal r) {
+                throw new LawFailure($"program {p} of seed {seed}, run {run}: the checker believed a range that the value leaves: {r.Message}\n{text}");
             }
+            BigInteger gives = 0;
+            foreach (var (pir, state) in new[] { (inlined, other), (linked, memory) }) {
+                try {
+                    gives = Meaning(pir, state);
+                } catch (Refusal r) {
+                    throw new LawFailure($"program {p} of seed {seed}, run {run}: a proof does not hold: {r.Message}\n{text}\n{Printer.Print(pir)}");
+                }
+            }
+            if (passes.Differs(entry, start, entry == "tick" ? [[0], [0]] : [[0]], memory, entry == "tick" ? null : gives) is { } wrong) {
+                throw new LawFailure($"program {p} of seed {seed}, run {run}: {wrong}\n{text}");
+            }
+            long first_, second;
+            fixed (byte* m = machine, w = third) {
+                (first_, second) = (Code(native, m), Code(whole, w));
+            }
+            long unworked, answered;
+            fixed (byte* m = without, w = with) {
+                (unworked, answered) = (Code(unfolded, m), Code(folded, w));
+            }
+            Assert.Equal((first_, first_), (unworked, answered), $"program {p} of seed {seed}, run {run}: return value with no call folded, and with {calls}\n{text}");
+            Assert.Bytes(without, with, $"program {p} of seed {seed}, run {run}: the state with {calls} calls folded against without\n{text}");
+            Assert.Bytes(machine, without, $"program {p} of seed {seed}, run {run}: the state after folding without a step\n{text}");
+            Assert.Equal((byte)0, memory[odd], $"program {p} of seed {seed}, run {run}: match arm or payload check failed against ==\n{text}");
+            Assert.Equal(((long)gives, (long)gives), (first_, second), $"program {p} of seed {seed}, run {run}: return value mismatch (interpreter {gives}, native {first_}, inlined {second})\n{text}");
+            Assert.Bytes(memory, again, $"program {p} of seed {seed}, run {run}: the state with every belief checked against without, in the interpreter\n{text}");
+            Assert.Bytes(memory, machine, $"program {p} of seed {seed}, run {run}: the code's state against the interpreter's\n{text}");
+            Assert.Bytes(memory, other, $"program {p} of seed {seed}, run {run}: the state with calls inlined against without, in the interpreter\n{text}");
+            Assert.Bytes(memory, third, $"program {p} of seed {seed}, run {run}: the inlined code's state against the interpreter's\n{text}");
         }
         return tried;
     }

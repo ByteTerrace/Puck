@@ -4,7 +4,8 @@ namespace Puck.Laws;
 
 /// <summary>
 /// Edits one callee and requires the build key of every image whose functions relied on what changed to change, and no
-/// other (spec/plan.md §1, "What a function relies on"). Three plants must each make it fail.
+/// other (spec/plan.md §1, "What a function relies on"). Three plants must each make it fail, and none may reach a flow
+/// compiling beside it.
 /// </summary>
 public static class ReliedLaws {
     const string Gives = """
@@ -65,12 +66,18 @@ public static class ReliedLaws {
             ("`lean`'s record forgets `small`'s sentence", () => Relied.Forgotten = new HashSet<string> { "Gives.small" }),
         ];
         foreach (var (plant, set) in plants) {
+            // A flow started before the plant compiles beside it and must not see it.
+            using var go = new ManualResetEventSlim();
+            var beside = Task.Run(() => { go.Wait(); return Run(); });
             set();
             try {
+                go.Set();
                 var why = Run();
                 Assert.True(why is not null, $"{plant}: the law passes");
+                Assert.Equal(null, beside.Result, $"{plant}: a flow beside the plant");
                 Console.WriteLine($"  {plant}: {why!.ReplaceLineEndings(" ")}");
             } finally {
+                go.Set();
                 (Relied.Unkeyed, Relied.Forgotten) = (new HashSet<string>(), new HashSet<string>());
             }
         }

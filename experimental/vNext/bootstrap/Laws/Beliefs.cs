@@ -51,6 +51,7 @@ public sealed class Beliefs {
     }
 
     public void Add(Beliefs other) {
+        Folded += other.Folded;
         foreach (var (rule, o) in other.rules) {
             var t = rules.GetValueOrDefault(rule);
             rules[rule] = (t.Tried + o.Tried, t.Low + o.Low, t.High + o.High);
