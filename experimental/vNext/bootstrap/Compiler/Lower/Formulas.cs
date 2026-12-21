@@ -85,7 +85,7 @@ public sealed partial class Lowering {
 
         Number Product(Number a, Number b, int bits) {
             if (bits <= 128) {
-                if (bits > 64 && a.Bits == 64 && b.Bits == 64) return new(Wide(a.Low, b.Low));
+                if (bits > 64 && a.Bits == 64 && b.Bits == 64 && a.Low.Type == b.Low.Type) return new(Wide(a.Low, b.Low));
                 return new(Op(Arith.Mul, Resize(a, bits).Low, Resize(b, bits).Low));
             }
             if (a.Bits == 64 && b.Bits == 64 && a.Low.Type == b.Low.Type) return Resize(new(Wide(a.Low, b.Low)), bits);
@@ -188,7 +188,9 @@ public sealed partial class Lowering {
                 case Form.Read: {
                     var x = One(f.Leaf!);
                     Number Raw(Value v) {
-                        if (v.Type.IsInt) return new(As(v, I64, v.Type.Width < 64 ? ConvertOp.Convert : ConvertOp.Wrap));
+                        // An integer that i64 holds reads as one; a wider one, which a comparison past 128 bits may read, keeps its own type.
+                        if (v.Type.IsInt) return f.Bounds.Within(Range.Of(I64)) ? new(As(v, I64, v.Type.Width < 64 ? ConvertOp.Convert : ConvertOp.Wrap))
+                            : v.Type.Width < 64 ? new(As(v, I64, ConvertOp.Convert)) : new(v);
                         if (v.Type.Kind == Kind.Fixed32) v = As(v, PType.Fixed64, ConvertOp.Convert);
                         return new(As(v, I64, ConvertOp.Raw));
                     }
