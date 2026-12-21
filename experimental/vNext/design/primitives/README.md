@@ -8,7 +8,7 @@ fits, with an `every` sentence, and is timed on the Steam Deck against the best 
 
 | Piece | Share of the gallery's tick | State |
 |---|---|---|
-| 1. Closest points: box, capsule, cylinder | about 25 % | box and segment done; cylinder open |
+| 1. Closest points: box, capsule, cylinder | about 25 % | box, segment and cylinder done; inside answers next |
 | 2. Sliced sweeps by conservative advancement, `Boxes.crossed3` as the pre-test | | |
 | 3. A sorted-sweep broad phase: X sorted, a Y/Z hash grid, small nearly sorted sorts | | |
 | 4. GJK and EPA, with fixed `log2` and `exp2` for superellipsoid supports | | |
@@ -58,21 +58,64 @@ sign in the share. One plant passes: a share one part in 2^40 off, which no roun
 Dropping one face got past 400 cases over 1,000 m, and two of the six faces got past them over a few metres. The
 sentence on the slope's sign and the one on symmetry caught them all. Two examples keep the cases that showed it.
 
-### The cylinder, not started
+### The cylinder
 
-The old engine's `FixedCylinderContact` takes a point against the profile, with a chamfer and a radius, and a tilted
-capsule by a bounded line search. The plan:
+[`Cylinders.nearest`](../../src/std/cylinders.puck) finds the point of a solid cylinder about the y axis nearest a
+point, and [`Segments.nearest_cylinder`](../../src/std/segments.puck) where a segment comes nearest one. A capsule is a
+segment and a radius, and a rounded cylinder is its core and a radius, so these two answer sphere and capsule against
+either. The old engine's `FixedCylinderContact` also cuts the rims with a chamfer; none of the gallery's cylinders has
+one yet, and nothing here does.
 
-- The solid cylinder about the y axis, radius `r` and half height `h`, is a disk times an interval, so its nearest
-  point to a point is the nearest of each: `y` clamped, and `(x, z)` scaled by `r / |(x, z)|` where it lies outside the
-  disk. A rounded cylinder is the core cylinder and a radius, as a capsule is a segment and a radius.
-- Rounded once without a square root's error: take an estimate `k` of `x r / |(x, z)|`, then fix it by exact integer
-  comparisons of `(2k +- 1)^2 (x^2 + z^2)` with `4 x^2 r^2`. In a declared range of about 2^10 m every product fits
-  `i128`.
-- A segment against it: the squared distance is convex along the segment, and the sign of its slope at a share can be
-  decided exactly, by comparing squares in the same way. A bisection on that sign, bounded by the bits of a share,
-  finds the point. Whether the answer can be the exact point rounded once, or only within a step, is to be found.
-- Its sentence as the box's: on the segment, the slope zero or leading away, mirrored and turned answers matching.
+- **A point, rounded once.** The cylinder is a disk times an interval, so `y` is clamped and `(x, z)`, where it lies
+  outside the disk, is carried onto the circle: each lane is `x r / sqrt(x^2 + z^2)`. Twice that lies from `m` to below
+  `m + 1`, where `m` is the whole root of `4 x^2 r^2` divided by `x^2 + z^2`, floored. The lane rounds to
+  `(m + 1) / 2`: it is never a half, for then `(x, z)` and its length would be a Pythagorean triple whose hypotenuse
+  has more factors of 2 than a leg, and none has. Every product fits 128 bits within 2^14 m.
+- **A segment, by the half steps of its lanes.** Half the slope of the squared distance along the segment is
+  `h = (1 - r / |(x, z)|) (x bx + z bz) + e by` outside the circle and `e by` within it, where `e` is how far `y` lies
+  outside the slab. It never falls, for the squared distance from a convex solid is convex, and its sign at a share
+  `p / q` is decided exactly: times `q |(x, z)|` it is `sqrt(S) a - c` for whole numbers, and only where `a` and `c`
+  are on the same side of zero does it need `S a^2` against `c^2`. Where the segment passes the rim the nearest share
+  is the root of a quartic, so there is no closed form to round. Instead the sign of `h` at a lane's half step, the
+  share where that lane is `k + 1/2`, says on which side of it the nearest share lies, so a binary search over those
+  shares rounds the lane once. The lane that moves most is searched first, about 25 signs at 128 m. Within half a step
+  of its answer the other lanes move at most a step, so each has two or three steps left: one or two signs each.
+- **So the answer is the exact point rounded once, not only within a step**, and halves go to the even step. Halves
+  happen: a slanting segment past the rim comes nearest the axis on a half step when its lanes differ by an odd number
+  of steps. Where the slope is zero at a half step the nearest share is that one, unless the squared distance was
+  already level just before: in the solid, beside the wall on a way along the axis, or over a cap on a way across it.
+- **Exact width stops at 128 bits.** At 128 m, `S a^2` and `c^2` take up to 243 bits. `beyond_root` compares them
+  from four `mul_wide` products a side, in one function with its own sentence, so a wider language can replace it.
+  Most signs need it, for `a` and `c` are mostly on one side. Prices are for the desktop.
+
+Its sentences: the point lies on the segment within rounding, the slope is zero there or leads away at an end, no
+sampled point is nearer, a sampled point that meets the cylinder means no gap, and of sampled points as near, none comes
+before the answer. Mirrored through the centre, mirrored in y, or turned a quarter about the axis, the answer does
+likewise, exactly. For the point, each lane is checked as rounded once by its own inequalities, `(2k - 1)^2 S` and
+`(2k + 1)^2 S` about `4 x^2 r^2`. `product` and `beyond_root` each have a sentence: against direct 128-bit arithmetic
+where it fits, and at full width about whole roots, where one more or one less settles the sign.
+
+Planted mistakes, each caught, 31: for the point, rounding down, a half step up, a lost sign, the z lane from x, y not
+clamped, or clamped above only, a disk 8 steps too wide, and the root of the wrong quotient. For the segment, a half to
+the odd step, never or always level, either of the level ways along the axis or over a cap missing, the slab's or the
+circle's edge read the wrong way, the rim term's sign, the y term lost, the slab clamped at 0, the end taken where the
+slope is zero there, zero slope read as before, the half step below for above, an off search, a window a step narrow,
+no ceiling, the lead's sign ignored, y never leading or x leading when it moves less, and in the wide compare a lost
+carry in either half, the low halves compared reversed, and a square's high half dropped. Six plants pass, and none is
+a mistake: two guards and a still lane that the search never reaches, the circle tested strictly, where on the circle
+the rim's form gives `e by` as well, a start with zero slope, which the search finds anyway, and for the point a disk
+wider by less than half a step, whose points round back onto themselves.
+
+Three of them passed 400 cases at first: the way along the axis, and both edges read the wrong way. A way along the
+axis or flat across it does not come by chance, so the sentence takes `upright` and `flat` to ask for them, and two
+examples enter the solid where another lane is a half.
+
+### Inside: next, before sweeps
+
+`nearest` answers distance, and inside a solid the distance is zero, so it gives gap 0 there and no way out. The old
+engine's box path and `FixedCylinderContact` answer inside with a signed depth and the face's normal, and `TryPush`
+pushes along it. Sweeps start from a body that may already overlap after rounding, so each shape gets an inside answer
+beside `nearest`, none when outside: `Boxes.inside(of, point)` first, then the cylinder's.
 
 ### Where the language got in the way
 
@@ -99,3 +142,22 @@ Each line names the code that showed it.
   the sentence of `crossed`, and a sentence's `let slope` clashed with `fn slope`.
 - `puckc` has no way to show the machine code of one function, so I could not see why a walk along the faces cost
   twice the bracket, 100.9 ns against 24.6 ns usual, though it does less arithmetic.
+- Exact width stops at 128 bits. The exact slope sign against a cylinder at 128 m needs up to 243, so
+  `Segments.beyond_root` builds them from `mul_wide`. Its two `wrap`s never wrap, but a result's members carry no range,
+  so the checker cannot know that `square.high` is below 2^18: `wrap(low.high + wrap(s * square.high))`.
+- `abs` forgets that a number is not zero. After `if by == 0 { return }`, `2 * abs(i128(by))` may be 0 to the checker,
+  and so may `if by < 0 then -2 * i128(by) else 2 * i128(by)`. `rounds_by` and `lane_after` take `max(..., 2)`.
+- A condition that leaves teaches nothing from `and`. After `if a >= 0 and b <= 0 { return 1 }` and its mirror,
+  `a > 0` does not give `b > 0` for `u128(b)`, so `rising` nests the conditions.
+- `Wholes.floor_divide` gives its type's whole range, so a ceiling as `-floor_divide(a = -x, b = under)` cannot be
+  negated. `lane_after` writes `floor_divide(a = x + under - 1, b = under)`.
+- A line of a sentence does not teach the next: after `all(abs(n.on) <= 2 * about)`, the next line still passes
+  `clamp(n.on, -2 * about, 2 * about)` to `Cylinders.nearest`.
+- Sentences, examples and a `usual` belong to the function before them. A private helper that a sentence calls must
+  stand after the `usual`: placed between, `Cylinders.rounded` took it (`X008`).
+- `every` draws a vector's lanes together, so a way with a lane at zero never comes by chance. The sentence of
+  `nearest_cylinder` takes `upright` and `flat` booleans to ask for ways along the axis and flat across it.
+- `puckc format` breaks a long result range at an operator before it breaks the parameters:
+  `-> i64 in -2` and `* about_raw..=2 * about_raw {` on the next line. A constant, `beyond_raw`, names the bound.
+- One raw step is a literal of 16 decimal places, `0.0000152587890625`. The cylinder's examples pass it as an argument
+  and compare `raw(e.on.x) == 2`.
