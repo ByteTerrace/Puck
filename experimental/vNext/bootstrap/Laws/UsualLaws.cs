@@ -55,16 +55,16 @@ public static class UsualLaws {
           total(v = v)
         }
 
-        // Sorts.by_key on keys already in order: its insertion sort leaves by its `return` in every case, and its rank and radix sorts are
-        // never reached.
+        // Sorts.by_key on 25 keys already in order, one past its rank sort's few: its insertion sort leaves by its `return` in every case, and
+        // its rank and radix sorts are never reached.
         fn sorted(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
           return Sorts.by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
         }
 
         usual(x: u64 in 0..1000) {
-          let keys = stack([u64; 48])
-          for i in 0..48 { keys[i] = wrap(x + u64(i)) }
-          sorted(keys = keys, ids = stack([u32; 48]), room = stack([u64; 48]), room_ids = stack([u32; 48]))
+          let keys = stack([u64; 25])
+          for i in 0..25 { keys[i] = wrap(x + u64(i)) }
+          sorted(keys = keys, ids = stack([u32; 25]), room = stack([u64; 25]), room_ids = stack([u32; 25]))
         }
         """;
 
@@ -87,7 +87,7 @@ public static class UsualLaws {
         var (one, sixteen) = (all["total one"], all["total sixteen"]);
         if (sixteen.Usual <= one.Usual) return $"sixteen turns of `total` cost {sixteen.Usual} ps, no more than {one.Usual} ps for one";
         // Loops that the cases never reach do not turn to the limit of their views' length.
-        if (all["sorted"].Usual > 100_000_000) return $"Sorts.by_key on 48 keys in order cost {all["sorted"].Usual} ps";
+        if (all["sorted"].Usual > 100_000_000) return $"Sorts.by_key on 25 keys in order cost {all["sorted"].Usual} ps";
         return "";
     }
 
