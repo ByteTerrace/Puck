@@ -84,6 +84,7 @@ public static class Program {
         if (Standby.Answer(args, directory, Console.Out, Console.Error) is { } answered) {
             return answered;
         }
+        if (args is [not ("format" or "explain" or "times" or "prices"), _, ..]) Ahead.Start();
         var exit = Run(args);
         if (exit != Misused) Standby.Leave(args, directory);
         return exit;
@@ -183,7 +184,6 @@ public static class Program {
             Console.Error.WriteLine($"puckc: path not found: `{missing}`");
             return 2;
         }
-        if (args[0] != "format") Ahead.Start();
         var shelf = Shelf.Of(output);
         try {
             if (args[0] == "plant") return Plant(paths, only, weave);
