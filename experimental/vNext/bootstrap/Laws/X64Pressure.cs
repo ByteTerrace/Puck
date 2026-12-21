@@ -12,9 +12,34 @@ public static class X64Pressure {
 
     public static void Pressure() => Run(17, 4, 25);
 
+    // std's two `blank` test vectors against zero (ptest) in their loops: with the set's one or two vector registers those vectors spill,
+    // and a test of a spilled vector must reload it, never read it in its slot as a general value may be. Every general register stays,
+    // for the cpuid of the feature checks they reach.
+    static unsafe void Blank(Random rng, ulong mask, Dictionary<string, Pir.Module> std) {
+        // The forms' own demands alone: a drawn one could ask for the vector in a register and hide a form that does not.
+        var asked = Emitter.Asked.Value;
+        (Allocator.Narrow.Value, Emitter.Asked.Value) = (0xFFFFUL | mask & ~0xFFFFUL, null);
+        using var bytes = Native.Enter([std["Bytes"]], ["blank"]);
+        using var views = Native.Enter([std["Views"]], ["blank"]);
+        (Allocator.Narrow.Value, Emitter.Asked.Value) = (mask, asked);
+        var memory = new byte[300];
+        fixed (byte* m = memory) {
+            for (var n = 0; n <= 260; n += rng.Next(1, 12)) {
+                var at = rng.Next(-1, n);
+                Array.Clear(memory);
+                if (at >= 0) memory[at] = (byte)rng.Next(1, 256);
+                var want = at < 0 ? 1 : 0;
+                Assert.Equal(want, (int)bytes.Call("blank", (long)m, n), $"Bytes.blank of {n} bytes with byte {at} set");
+                Assert.Equal(want, (int)views.Call("blank", (long)m, n), $"Views.blank of {n} bytes with byte {at} set");
+            }
+        }
+    }
+
     public static void Run(int seed, int sets, int programs) {
         var rng = new Random(seed);
         var shown = new List<string>();
+        // Made before any set narrows the registers: making std runs code of its own.
+        var std = StdLaws.StdModules();
         var (functions, loaded, stored, again) = (0, 0, 0, 0);
         Emitter.Asked.Value = o => {
             if (o.Code is Code.Moves or Code.Parameters or Code.Call or Code.Return or Code.Turn) return Demand.None;
@@ -47,6 +72,7 @@ public static class X64Pressure {
                 shown.Add($"{mask:X}");
                 try {
                     X64Programs.Differ(programs, seed * 31 + k);
+                    Blank(rng, mask, std);
                 } catch (LawFailure f) {
                     throw new LawFailure($"with registers {mask:X} only: {f.Message}");
                 }
@@ -57,6 +83,6 @@ public static class X64Pressure {
             Emitter.Asked.Value = null;
         }
         Assert.True(loaded > 0 && stored > 0 && again > 0, $"the law spilled too little: {loaded} reloads and {stored} stores in {functions} functions, {again} allocated again");
-        Console.WriteLine($"x86/pressure: {sets} sets of {programs} programs, registers {string.Join(", ", shown)}; {loaded} reloads and {stored} stores in {functions} functions, {again} of them allocated again (seed {seed})");
+        Console.WriteLine($"x86/pressure: {sets} sets of {programs} programs and std's two `blank`, registers {string.Join(", ", shown)}; {loaded} reloads and {stored} stores in {functions} functions, {again} of them allocated again (seed {seed})");
     }
 }

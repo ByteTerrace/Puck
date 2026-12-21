@@ -88,7 +88,8 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     /// <summary>
     /// Whether a spilled value this operation compares or tests against an immediate is read in its slot (<c>cmp [slot],imm</c>) rather than
     /// reloaded first. The low end (Zen 2) forwards a store to a folded load as it does to a <c>mov</c>; the upper end (Zen 4) renames only the
-    /// <c>mov</c>, and a folded load after a recent store costs about 6 cycles more there (deck-clock; the Steam Machine's probe).
+    /// <c>mov</c>, and a folded load after a recent store costs about 6 cycles more there (deck-clock; the Steam Machine's probe). Never for a
+    /// vector, which ptest reads only in a register.
     /// </summary>
     public bool Folds { get; set; }
     /// <summary>
@@ -244,8 +245,9 @@ public sealed partial class Selector {
         }
         Joins.Run(s.made, f.Effect == Effect.Node);
         Flags.Thread(s.made);
+        // A vector's test against zero (ptest) reads it only in a register, so it never folds.
         foreach (var o in s.made.Operations) {
-            o.Folds = tier == Tier.Low;
+            o.Folds = tier == Tier.Low && !(o.Uses is [{ IsRegister: true } x, ..] && s.made.IsFloat[x.Register]);
         }
         return s.made;
     }
