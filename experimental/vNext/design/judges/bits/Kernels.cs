@@ -55,6 +55,9 @@ public static class Kernels {
         }
     }
 
+    /// Prints the frozen PIR the judge holds the bytes to.
+    public static void Pir(string dir) => Console.WriteLine(Printer.Print(Pilot.Compile(dir, Source)["Kernels"].Frozen));
+
     /// Prints each kernel's code at both ends, one instruction a line.
     public static void List(string dir, string only) {
         var k = Pilot.Compile(dir, Source)["Kernels"];
@@ -102,27 +105,39 @@ public static class Kernels {
 
         if (plants) {
             Console.WriteLine("Plants, each must be called wrong and shown on the processor, or refused:");
-            // The upper end with pext where pdep stands: VEX map 0F38, opcode F5, pp 3 (F2) made 2 (F3).
-            var d = upper.Function("deposit64"); var text = (byte[])upper.Text.Clone();
-            var at = Enumerable.Range(d.Offset, d.Size - 4).First(i => text[i] == 0xC4 && (text[i + 1] & 31) == 2 && text[i + 3] == 0xF5 && (text[i + 2] & 3) == 3);
-            text[at + 2] = (byte)(text[at + 2] & ~3 | 2);
-            bad += Planted("deposit64 at the upper end, pext for pdep", Leaves.Judge("deposit64, pext for pdep", bits.Frozen.Functions.First(x => x.Name == "deposited"), bits.Callee, "Bits", [], text, d.Offset, most: Most, order: MaskFirst), text, d.Offset, "deposit64");
-            // Each constant, displacement and condition of the low end's loops, one off or the other way.
-            foreach (var (kernel, fallback) in new[] { ("deposit64", "deposited"), ("extract64", "extracted") }) {
-                var g = low.Function(kernel); var f = bits.Frozen.Functions.First(x => x.Name == fallback); var parts = new List<Found>();
-                Leaves.Judge(kernel, f, bits.Callee, "Bits", [], low.Text, g.Offset, parts, most: Most, order: Order(kernel));
-                var (n, wrong, refused, unknown, unchanged) = (0, 0, 0, 0, 0);
+            // The upper end with pext where pdep stands, and pdep where pext stands: VEX map 0F38, opcode F5, pp 3 (F2) and 2 (F3) swapped.
+            // Mask first for both: pdep with the source beside the mask is exponential.
+            foreach (var kernel in Roots[..4]) {
+                var d = upper.Function(kernel); var text = (byte[])upper.Text.Clone();
+                var at = Enumerable.Range(d.Offset, d.Size - 4).First(i => text[i] == 0xC4 && (text[i + 1] & 31) == 2 && text[i + 3] == 0xF5);
+                text[at + 2] = (byte)(text[at + 2] ^ 1);
+                var swapped = kernel.StartsWith("deposit", StringComparison.Ordinal) ? "pext for pdep" : "pdep for pext";
+                bad += Planted($"{kernel} at the upper end, {swapped}", Leaves.Judge($"{kernel} at the upper end, {swapped}", k.Frozen.Functions.First(x => x.Name == kernel), k.Callee, "Kernels", k.Ranges(kernel), text, d.Offset, most: Most, order: MaskFirst), text, d.Offset, kernel);
+            }
+            // Each constant, displacement and condition of the low end's loops, one off or the other way, judged against the kernel's own
+            // PIR (shown above to mean what Bits.deposited and Bits.extracted mean). A loop has at most 65 turns of a dozen steps, so a
+            // way past 5,000 steps is a planted loop without an end. Only a wrong result is run on the processor: a planted stack
+            // or register fault would take the judge down with it.
+            Machine.MostSteps = 5_000; const int PlantMost = 8_000_000;
+            foreach (var kernel in new[] { "deposit64", "extract64" }) {
+                var g = low.Function(kernel); var f = k.Frozen.Functions.First(x => x.Name == kernel); var parts = new List<Found>();
+                Leaves.Judge(kernel, f, k.Callee, "Kernels", k.Ranges(kernel), low.Text, g.Offset, parts, most: Most, order: Order(kernel));
+                var (n, wrong, shown, refused, unknown, unchanged) = (0, 0, 0, 0, 0, 0);
                 foreach (var (what, bytes) in Judged.Plants(low.Text, [.. parts.Distinct()])) {
-                    n++; var v = Leaves.Judge($"{kernel}, {what}", f, bits.Callee, "Bits", [], bytes, g.Offset, most: Most, order: Order(kernel));
+                    n++; var v = Leaves.Judge($"{kernel}, {what}", f, k.Callee, "Kernels", k.Ranges(kernel), bytes, g.Offset, most: PlantMost, order: Order(kernel));
+                    Console.WriteLine($"    {v}");
                     switch (v.Said) {
                         case Said.Proved: unchanged++; if (Drawn(bytes, g.Offset, kernel) is { } differ) { bad++; Console.WriteLine($"  SLIP: {what} is called right, but {differ}"); } break;
-                        case Said.Wrong: wrong++; if (Shown(v, bytes, g.Offset, kernel) is not true) { bad++; Console.WriteLine($"  NOT SHOWN: {v}"); } break;
+                        case Said.Wrong when v.Why.StartsWith("the result differs", StringComparison.Ordinal):
+                            wrong++; if (Shown(v, bytes, g.Offset, kernel) is true) shown++; else { bad++; Console.WriteLine($"  NOT SHOWN: {v}"); } break;
+                        case Said.Wrong: wrong++; break;
                         case Said.Refused: refused++; break;
-                        default: unknown++; Console.WriteLine($"  unknown: {v}"); break;
+                        default: unknown++; break;
                     }
                 }
-                Console.WriteLine($"  {kernel} at the low end: {n} planted: {wrong} called wrong and shown on the processor, {refused} refused, {unknown} unknown, {unchanged} change no answer (none differs on the processor)");
+                Console.WriteLine($"  {kernel} at the low end: {n} planted: {wrong} called wrong ({shown} wrong results, each shown on the processor), {refused} refused, {unknown} unknown, {unchanged} change no answer (none differs on the processor)");
             }
+            Machine.MostSteps = 200_000;
         }
         Console.WriteLine($"{(bad == 0 ? "all as expected" : $"{bad} UNEXPECTED")} in {watch.Elapsed.TotalSeconds:0.0} s");
         return bad;

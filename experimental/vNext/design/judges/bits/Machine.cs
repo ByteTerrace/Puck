@@ -297,6 +297,8 @@ public sealed class Machine(Bdd b, Func<int[], int[], bool, int[]> product) {
     /// where it starts. Jumps back are kept in `Backs`: each is the head of a loop.
     public readonly HashSet<int> Backs = [];
     public static bool Trace = Environment.GetEnvironmentVariable("TRACE") is not null;
+    /// The most steps one way may take before its loop is taken to have no end.
+    public static int MostSteps = 200_000;
     /// A plant: each step works on the state it is given, not on a copy of it.
     public static bool InPlace = Environment.GetEnvironmentVariable("INPLACE") is not null;
     /// A plant: vzeroupper as it was, writing into the arrays it finds.
@@ -337,7 +339,7 @@ public sealed class Machine(Bdd b, Func<int[], int[], bool, int[]> product) {
         while (open.TryPop(out var o)) {
             var (here, now, when, steps, run) = o;
             while (when != Bdd.False) {
-                if (++steps > (Regions is null ? 4000 : 200_000)) throw new Refused("a loop without an end in sight");
+                if (++steps > (Regions is null ? 4000 : MostSteps)) throw new Refused("a loop without an end in sight");
                 if (Trace) Console.WriteLine($"    {here} {b.Count}");
                 run.Add(here);
                 var (next, jump, c, returns, after) = Turn(code, here, now, mark); now = after;

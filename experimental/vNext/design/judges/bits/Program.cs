@@ -3,6 +3,7 @@ using System.Diagnostics; using System.Numerics; using Puck.Compiler; using Puck
 ViewsJudge.Front = args.FirstOrDefault(a => a.StartsWith("front="))?[6..]; var dir = args.FirstOrDefault(a => a.StartsWith("dir="))?[4..] ?? "src/std";
 var plant = args.Contains("plants"); Machine.DropOne = args.Contains("drop"); Judged.Nothing = args.Contains("nothing"); var wanted = args.Where(a => a is not ("plants" or "list" or "drop" or "nothing")).ToArray();
 if (args.Length > 0 && args[0] == "marks") return args.Length > 1 && args[1] == "check" ? (Marks.Check(dir, args.FirstOrDefault(a => a.StartsWith("plant="))?[6..]) == 0 ? 0 : 1) : Marks.Write(dir);
+if (args.Length > 1 && args[0] == "deposits" && args[1] == "pir") { Kernels.Pir(dir); return 0; }
 if (args.Length > 2 && args[0] == "deposits" && args[1] == "list") { Kernels.List(dir, args[2]); return 0; }
 if (args.Length > 1 && args[0] == "deposits" && args[1] == "sizes") { Kernels.Sizes(); return 0; }
 if (args.FirstOrDefault(a => a.StartsWith("most=")) is { } most) Kernels.Most = int.Parse(most[5..]);

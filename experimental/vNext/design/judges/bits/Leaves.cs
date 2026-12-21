@@ -72,7 +72,12 @@ public static class Leaves {
                 for (var k = 0; k < f.Results.Count; k++) {
                     var (got, expect) = (then.R[Results[k]], Fill(want[k], f.Results[k]));
                     if (got.Any(p => p == State.Unset)) return Say(Said.Refused, $"result {k} is a register that nothing has set");
-                    Miss(b.And(when, Any(b, got.Select((p, i) => b.Xor(p, expect[i])))), k == 0 ? "the result differs" : $"result {k} differs");
+                    // Bit by bit, stopping at the first that differs: one witness names the fault, and the union of every bit's
+                    // difference can be far larger than any one of them.
+                    for (var i = 0; i < got.Length; i++) {
+                        var differs = b.And(when, b.Xor(got[i], expect[i]));
+                        if (differs != Bdd.False) { Miss(differs, k == 0 ? "the result differs" : $"result {k} differs"); break; }
+                    }
                 }
                 foreach (var r in Kept) { var l = Left(b, r); Miss(b.And(when, Any(b, then.R[r].Select((p, i) => p == State.Unset ? Bdd.True : b.Xor(p, l[i])))), $"r{r} is not kept"); }
                 if (!then.R[4].SequenceEqual(Vec.Of(Sp + 8))) Miss(when, "the stack pointer is not where it was");
