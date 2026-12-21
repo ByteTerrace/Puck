@@ -317,6 +317,11 @@ public sealed partial class Checker {
         switch (s.Kind) {
             case SyntaxKind.Number: return Number(s, want, false);
             case SyntaxKind.Text: return String(s, want);
+            case SyntaxKind.Block when where == Where.Constant && want is not null: return BlockValue(s, want);
+            case SyntaxKind.Block:
+                return Bad("T022", s.Span, new(where == Where.Constant ? "A constant whose value is a block says its type" : "A block has a value only in a constant") {
+                    Help = where == Where.Constant ? "Write the type after the name, as in `const square: u32 = { ... }`." : "Write its statements before, and the value in its place.",
+                }, Stand(s.Span, "0"));
             case SyntaxKind.Name: return Named(s, want);
             case SyntaxKind.ArrayType or SyntaxKind.ViewType: return Bad("T011", s.Span, new("Expected a value, but found a type") {
                     Help = "Pass a value or construct an instance of this type.",

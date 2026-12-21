@@ -12,13 +12,11 @@ example {
   alternating_mask(block_log2 = 5) == 0xFFFFFFFF
 }
 
-// A word holds a whole number of blocks, but the last group of three is incomplete.
-fn third(k: u32 in 0..=5) -> u64 {
-  var bits: u64 = 0
-  for i in 0..64 { if (i >> k) % 3 == 0 { bits = bits | (1 << i) } }
-  return bits
-}
-const thirds: [u64; 6] = [for k in 0..6 { third(k = k) }]
+const thirds: [u64; 6] = [for k in 0..6 {
+    var bits: u64 = 0
+    for i in 0..64 { if (i >> k) % 3 == 0 { bits = bits | (1 << i) } }
+    bits
+  }]
 
 /// Returns a 64-bit mask selecting every third block of 2^k bits starting at bit 0, for `block_log2` in `0..=5`.
 export fn every_third_mask(block_log2: u32 in 0..=5) -> u64 { return thirds[block_log2] }

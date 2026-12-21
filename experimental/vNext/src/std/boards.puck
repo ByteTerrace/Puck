@@ -107,18 +107,12 @@ property(square: u32 in 0..squares, occupied: u64) {
   rook_attacks(square = square, occupied = occupied) == rook_walked(square = square, occupied = occupied)
 }
 
-// Returns the diagonal through `square` that rises to the right, without `square`.
-fn diagonal(square: u32 in 0..squares) -> u64 {
-  return ray(square = square, occupied = 0, dx = 1, dy = 1) | ray(square = square, occupied = 0, dx = -1, dy = -1)
-}
-
-// Returns the diagonal through `square` that falls to the right, without `square`.
-fn antidiagonal(square: u32 in 0..squares) -> u64 {
-  return ray(square = square, occupied = 0, dx = -1, dy = 1) | ray(square = square, occupied = 0, dx = 1, dy = -1)
-}
-
-const diagonals: [u64; squares] = [for i in 0..squares { diagonal(square = i) }]
-const antidiagonals: [u64; squares] = [for i in 0..squares { antidiagonal(square = i) }]
+const diagonals: [u64; squares] = [for i in 0..squares {
+    ray(square = i, occupied = 0, dx = 1, dy = 1) | ray(square = i, occupied = 0, dx = -1, dy = -1)
+  }]
+const antidiagonals: [u64; squares] = [for i in 0..squares {
+    ray(square = i, occupied = 0, dx = -1, dy = 1) | ray(square = i, occupied = 0, dx = 1, dy = -1)
+  }]
 
 // Returns the attacks along `line`, a diagonal through a square in `column`. A diagonal has at most one square in each
 // file. Multiplying by `file_a` adds up all rows in the top row, so each file of the line shows there once. Multiplying one

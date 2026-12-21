@@ -473,7 +473,40 @@ public sealed partial class Checker {
         return Known(s, made, numbers, f);
     }
 
-    Expr Known(Syntax s, FunctionSymbol f, Seq<Expr> args, FunctionSymbol? callee) => Known(s, f.Name, f.Result, args, () => {
+    /// <summary>
+    /// The value of a block in a constant: its statements and its last expression make a function, which the interpreter runs with the numbers of the
+    /// table formulas around it. Functions that serve one constant are written so in its place.
+    /// </summary>
+    Expr BlockValue(Syntax block, Ty type) {
+        var f = new FunctionSymbol($"value{FunctionSymbol.Made}{block.Span.Start}", block) { Effect = Effect.Sim, Result = type };
+        var numbers = new List<Expr>();
+        for (var c = counting; c is not null; c = c.Outer) {
+            if (f.Parameters.Any(p => p.Name == c.Name)) continue;
+            f.Parameters.Add(new Variable(c.Name, new Ty.Plain(PType.U32, new Bounds(c.Turns.Low, c.Turns.High)), VariableKind.Parameter, block.Span, f.Parameters.Count));
+            numbers.Add(Constant(Ty.U32, Plants.Has(Plants.FirstTurn) ? c.Turns.Low : c.Now));
+        }
+        var outer = (current, where, flow, counting, handing);
+        // As in a block handed to a function, its last expression on each way is its value.
+        (current, where, flow, counting, handing) = (f, Where.Function, new Flow(), null, loops + 1);
+        foreach (var p in f.Parameters) {
+            Introduce(p);
+            flow.Assign(p);
+        }
+        var ends = false;
+        var wrong = wrongs;
+        f.Body = Loop(block, type, Accumulators(block), -1, () => ends = flow.Dead);
+        foreach (var p in f.Parameters) Retire(p);
+        (current, where, flow, counting, handing) = outer;
+        if (wrong != wrongs) return UnknownValue;
+        if (!ends) {
+            return Bad("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), new("This block can end without a value") {
+                Help = $"End it with a `{type}` on every path.",
+            }, Stand(Span.At(block.Span.End - 1), $" {Zero(type)} "));
+        }
+        return Known(block, f, numbers.ToArray(), null, made: true);
+    }
+
+    Expr Known(Syntax s, FunctionSymbol f, Seq<Expr> args, FunctionSymbol? callee, bool made = false) => Known(s, f.Name, f.Result, args, () => {
         // Resolve constants before checking bodies so no constant evaluation has to wait on a body being checked.
         var (all, named) = (new List<FunctionSymbol>(), new HashSet<string>(StringComparer.Ordinal));
         void Reach(FunctionSymbol g) {
@@ -496,7 +529,7 @@ public sealed partial class Checker {
         (wrapping, counting) = (false, null);
         Reach(callee ?? f);
         for (var i = 0; i < all.Count; i++) {
-            Function(all[i]);
+            if (!made || all[i] != f) Function(all[i]);
             all.AddRange(all[i].Calls.Select(c => c.Callee).Distinct().Where(c => c.Of is not null && !all.Contains(c)).ToList());
         }
         (wrapping, counting) = outside;

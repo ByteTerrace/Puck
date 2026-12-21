@@ -1755,6 +1755,7 @@ public sealed partial class Checker {
 
     /// <summary>Evaluates an expression whose value must be known at compile time, such as a constant or default.</summary>
     Expr ConstantExpression(Syntax s, Ty type, string what) {
+        if (s.Kind == SyntaxKind.Block) return InConstant(() => BlockValue(s, type));
         var value = InConstant(() => Fit(Reduced(s), type));
         if (value.Type.IsUnknown || IsConstant(value)) {
             return value;
@@ -2035,19 +2036,21 @@ public sealed partial class Checker {
     /// <summary>Tracks the active loop variable and value while evaluating <c>[for k in a..b { ... }]</c>.</summary>
     Counting? counting;
     /// <summary>The counter of a table formula and its number now, inside that of the rows around it.</summary>
-    sealed record Counting(string Name, BigInteger Now, Counting? Outer) {
+    /// <param name="Turns">The numbers that the counter takes, for a block that makes a function of its own.</param>
+    sealed record Counting(string Name, BigInteger Now, Counting? Outer, Range Turns = default) {
         public BigInteger? Of(string name) => name == Name ? Now : Outer?.Of(name);
     }
 
     /// <summary>Evaluates a table-generating <c>for</c> formula element by element.</summary>
     T[] Each<T>(Syntax s, int most, Func<Syntax, T> one) {
-        if (s.Nodes is not [var from, var to, { Kind: SyntaxKind.Block, Nodes: [{ Kind: SyntaxKind.Value, Nodes: [var value] }] }] || NameOf(s, 1) is not { } name) {
-            Error("T016", s.Span, new("Table formula must have the form `[for k in a..b { expr }]`") {
-                Note = "The block must contain a single value expression.",
-                Help = "Write a single value expression inside `{ ... }`.",
+        if (s.Nodes is not [var from, var to, { Kind: SyntaxKind.Block } block] || NameOf(s, 1) is not { } name) {
+            Error("T016", s.Span, new("Table formula must have the form `[for k in a..b { ... }]`") {
+                Help = "End the block with the value of the element.",
             }, Stand(s.Span, "0"));
             return [];
         }
+        // A block of one value is that value; a longer one makes a function of its own.
+        var value = block.Nodes is [{ Kind: SyntaxKind.Value, Nodes: [var only] }] ? only : block;
         if (ConstantExpression(from, Ty.U32, "a table's first number") is not Literal { Type.IsUnknown: false } first || ConstantExpression(to, Ty.U32, "a table's last number") is not Literal { Type.IsUnknown: false } last) {
             return [];
         }
@@ -2055,7 +2058,7 @@ public sealed partial class Checker {
         var made = new List<T>();
         // Collect one past the limit to detect overflow.
         for (var k = first.Range.Low; k < end && made.Count <= most && !Untold(value.Span); k++) {
-            counting = new(name, k, saved);
+            counting = new(name, k, saved, new(first.Range.Low, end - 1));
             made.Add(one(value));
         }
         counting = saved;

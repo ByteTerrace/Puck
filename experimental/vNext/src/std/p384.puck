@@ -35,8 +35,7 @@ const p_words: [u64] = [low_half, all - low_half, all - 1, all, all, all]
 const n_words: [u64; 6] = [for i in 0..6 { order[5 - i] }]
 const unit: [u64] = [1, 0, 0, 0, 0, 0]
 
-fn half_word(i: u32 in 0..6) -> u64 { return (n_words[i] >> 1) | (if i < 5 then n_words[min(i + 1, 5)] << 63 else 0) }
-const n_half: [u64; 6] = [for i in 0..6 { half_word(i = i) }]
+const n_half: [u64; 6] = [for i in 0..6 { (n_words[i] >> 1) | (if i < 5 then n_words[min(i + 1, 5)] << 63 else 0) }]
 
 // Montgomery multiplication works on x * 2^384 modulo m in place of x. Doubling a number 384 times brings it there, and
 // doubling 1 as often again gives the factor that brings any other number there by one multiplication.

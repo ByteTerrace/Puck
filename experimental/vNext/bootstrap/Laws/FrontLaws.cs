@@ -209,6 +209,9 @@ public static partial class FrontLaws {
         ("T015", View, "BODY", "const name: &[u8] = \"ferry\""),
         // An exported table says its type; views compare whole only where their elements have no gaps.
         ("S001", View, "BODY", "export const all = [3, 5, 9]"),
+        // A block is a value in a constant, which says its type, and in no function.
+        ("T022", View, "BODY", "const cube = {\n  let n: u32 = 3\n  n * n * n\n}"),
+        ("S001", View, "BODY", "fn f() -> u32 {\n  let x = { 3 }\n  return x\n}"),
         ("T011", View, "BODY", "struct Gap { a: u8 b: u32 }\nfn f(a: [Gap], b: [Gap]) -> bool { return a == b }"),
         ("L002", View, "BODY", "const x: u8 = '0'u8"),
         ("T039", View, "BODY", "fn f() -> u8 { return ~'0' }"),
