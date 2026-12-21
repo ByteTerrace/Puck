@@ -48,7 +48,7 @@ public static class EffectLaws {
 
     static string Reached(Hop[] chain, string of, string argument) {
         var last = chain.Length - 1;
-        return last < 0 ? of.Replace("$", argument, StringComparison.Ordinal) : $"{chain[last] switch { Hop.Here => "", Hop.Import => $"M{last}.", _ => $"I{last}." }}f{last}(a = {argument})";
+        return last < 0 ? of.Replace("$", argument, StringComparison.Ordinal) : $"{chain[last] switch { Hop.Here => "", Hop.Import => $"M{last}.", Hop.Pure or Hop.Interface => $"I{last}." }}f{last}(a = {argument})";
     }
 
     // Builds the module chain from the effectful leaf to Main, returning reached effects, whether an interface
@@ -65,7 +65,7 @@ public static class EffectLaws {
             done += (declared ? $"interface I{i} {{\n  fn f{i}(a: i32) -> i32{(chain[i] == Hop.Pure ? " pure" : "")}\n}}\n" : "")
                 + $"raw module M{i}{(declared ? $" implements I{i}" : "")}\n{imports}{Table}{module}export {function}";
             wider |= chain[i] == Hop.Pure && (does & (Fact.Node | Fact.Floats)) != 0;
-            does = chain[i] switch { Hop.Pure => Fact.None, Hop.Interface => Fact.Node, _ => does };
+            does = chain[i] switch { Hop.Pure => Fact.None, Hop.Interface => Fact.Node, Hop.Here or Hop.Import => does };
             (imports, module, outside) = ($"import {(declared ? "I" : "M")}{i}\n", "", outside || declared);
         }
         return ($"{done}raw module Main\n{imports}{Table}{module}", does, outside, wider);

@@ -179,12 +179,12 @@ sealed class Lowering {
             case Compare c: {
                 var t = c.A.Type;
                 var op = t.Kind == Kind.Bool
-                    ? c.Op switch { Cmp.Eq => Ops.LogicalEqual, Cmp.Ne => Ops.LogicalNotEqual, _ => (ushort)0 }
+                    ? c.Op switch { Cmp.Eq => Ops.LogicalEqual, Cmp.Ne => Ops.LogicalNotEqual, Cmp.Lt or Cmp.Le or Cmp.Gt or Cmp.Ge => (ushort)0 }
                     : t.IsFloat
-                    ? c.Op switch { Cmp.Eq => Ops.FOrdEqual, Cmp.Ne => Ops.FUnordNotEqual, Cmp.Lt => Ops.FOrdLessThan, Cmp.Le => Ops.FOrdLessThanEqual, Cmp.Gt => Ops.FOrdGreaterThan, _ => Ops.FOrdGreaterThanEqual }
+                    ? c.Op switch { Cmp.Eq => Ops.FOrdEqual, Cmp.Ne => Ops.FUnordNotEqual, Cmp.Lt => Ops.FOrdLessThan, Cmp.Le => Ops.FOrdLessThanEqual, Cmp.Gt => Ops.FOrdGreaterThan, Cmp.Ge => Ops.FOrdGreaterThanEqual }
                     : t.IsSigned
-                    ? c.Op switch { Cmp.Eq => Ops.IEqual, Cmp.Ne => Ops.INotEqual, Cmp.Lt => Ops.SLessThan, Cmp.Le => Ops.SLessThanEqual, Cmp.Gt => Ops.SGreaterThan, _ => Ops.SGreaterThanEqual }
-                    : c.Op switch { Cmp.Eq => Ops.IEqual, Cmp.Ne => Ops.INotEqual, Cmp.Lt => Ops.ULessThan, Cmp.Le => Ops.ULessThanEqual, Cmp.Gt => Ops.UGreaterThan, _ => Ops.UGreaterThanEqual };
+                    ? c.Op switch { Cmp.Eq => Ops.IEqual, Cmp.Ne => Ops.INotEqual, Cmp.Lt => Ops.SLessThan, Cmp.Le => Ops.SLessThanEqual, Cmp.Gt => Ops.SGreaterThan, Cmp.Ge => Ops.SGreaterThanEqual }
+                    : c.Op switch { Cmp.Eq => Ops.IEqual, Cmp.Ne => Ops.INotEqual, Cmp.Lt => Ops.ULessThan, Cmp.Le => Ops.ULessThanEqual, Cmp.Gt => Ops.UGreaterThan, Cmp.Ge => Ops.UGreaterThanEqual };
                 Require.That(op != 0, "PIR11", $"Function @{f.Name}: ordering comparison on `bool` ({c.Result}) is unsupported; use `eq` or `ne`.");
                 env[c.Result.Name] = Emit(PType.Bool, op, Get(c.A), Get(c.B));
                 break;
@@ -204,7 +204,8 @@ sealed class Lowering {
             case Shade s:
                 env[s.Result.Name] = Ext(s.Result.Type, s.Op switch {
                     ShadeOp.Sqrt => Glsl450.Sqrt, ShadeOp.Sin => Glsl450.Sin, ShadeOp.Cos => Glsl450.Cos, ShadeOp.Atan2 => Glsl450.Atan2, ShadeOp.Pow => Glsl450.Pow, ShadeOp.Exp => Glsl450.Exp,
-                    ShadeOp.Fract => Glsl450.Fract, _ => Glsl450.SmoothStep,
+                    ShadeOp.Fract => Glsl450.Fract, ShadeOp.SmoothStep => Glsl450.SmoothStep,
+                    ShadeOp.Floor or ShadeOp.Nearest => throw new BackEndDefect($"`{s.Op}` is lowered above, to a whole number"),
                 }, [.. s.Args.Select(Get)]);
                 break;
             case Clamp c:
@@ -297,6 +298,8 @@ sealed class Lowering {
                 var max = cfg.Constant(c.A.Type, [.. Enumerable.Repeat((ulong)int.MaxValue, t.Lanes)]);
                 return Emit(t, Ops.Bitcast, Ext(c.A.Type, Glsl450.UMin, a, max));
             }
+            // Fixed-point rounding and raw bits are CPU-only, and other pairs of kinds have no GPU form.
+            case ConvertOp.Round or ConvertOp.Floor or ConvertOp.Raw or ConvertOp.Convert or ConvertOp.Wrap or ConvertOp.Narrow:
             default:
                 throw new Refusal("PIR11", $"Function {where}: conversion `{c.Op.ToString().ToLowerInvariant()}` from {c.A.Type} to {c.Result.Type} has no GPU lowering.");
         }
