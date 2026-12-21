@@ -120,3 +120,5 @@ Meets(Instr First, Instr? Second, string Why)
 - **Shared:** `Build.cs` (5 and 7 touch it too), and `Pieces` keys, which must hold the decision to split.
 - **Order:** instruction and interpreter law, stub and `team`, `Split.cs` on a loop marked free by hand, then `Apart`, price, Night Shift.
 - **To measure:** `puckc run --ticks n --cores k`, which does not exist yet.
+
+**This page ends** when its part is built; what is true then stands in `spec/`.

@@ -10,6 +10,8 @@ public sealed class LawFailure(string message) : Exception(message) {
 
 public static class Runner {
     static readonly Law[] Quick = [
+        // First, while the threads are free: it runs four programs at once and takes the longest of all beside others.
+        new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),  // whole random programs: 41 s alone on a busy machine
         new("why/scalar", WhyLaws.Scalar),
         new("why/crossing", WhyLaws.Crossing),
         new("why/decision", WhyLaws.Decision),
@@ -22,7 +24,6 @@ public static class Runner {
         new("why/facts", WhyLaws.Facts),
         new("why/rebound", WhyLaws.Rebound),
         new("front/one-lane", OneLaneLaws.Check),
-        new("front/proofs-hold", SourcePrograms.ProofsHold, seed => SourcePrograms.Check(20, seed), Within: 180),  // whole random programs: 23 s alone
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),
         new("front/formulas-wide", FormulaLaws.Wide, seed => FormulaLaws.Check(seed, 10, 192), Within: 180),
         new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
@@ -54,8 +55,8 @@ public static class Runner {
         new("stub/ends", EndLaws.Choice),
         new("node/ends", NodeLaws.Ends),
         new("x86/carries", CarryLaws.Chains),
-        new("front/apart", ApartLaws.Check, ApartLaws.Check, Within: 180),
-        new("x86/abreast", AbreastLaws.Check, AbreastLaws.Check, Within: 180),
+        new("front/apart", ApartLaws.Check, ApartLaws.Check),  // 6 s alone
+        new("x86/abreast", AbreastLaws.Check, AbreastLaws.Check, Within: 180),  // compiles every loop of its programs with and without lanes, on both cores: 20 s alone
         new("x86/divisible", DivisibleLaws.Check, DivisibleLaws.Check),
         new("x86/cores", CoreLaws.Rows, Within: 180),  // estimates every row on both cores at every dispatch slot: 10 s alone, exceeds 60 s in parallel
         new("build/callee-edits", EditLaws.Callees, Within: 180),
