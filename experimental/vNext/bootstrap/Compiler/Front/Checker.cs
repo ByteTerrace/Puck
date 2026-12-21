@@ -1681,7 +1681,7 @@ public sealed partial class Checker {
     Ty Declared(Syntax constant) {
         if (constant.Nodes is not [{ Kind: SyntaxKind.ViewType, Nodes: [var of] } written, var filled, ..] || CountOf(filled) is not { } count) return Type(constant.Nodes[0]);
         if (count == 0) {
-            Error("T016", filled.Span, new("A table needs at least one element") { Help = "Add an element, or give the count, as in `[u32; 4]`, and fill it with a `for`." });
+            Error("T016", filled.Span, new("A table needs at least one element") { Help = "Add an element, or give the count, as in `[u32; 4]`, and fill it with a `for`." }, Stand(filled.Span, Type(of) is { IsUnknown: false } one ? $"[{Zero(one)}]" : "[0]"));
             return Ty.Unknown;
         }
         return Type(of) is { IsUnknown: false } element ? TableOf(written, element, (long)BigInteger.Min(count, 1L << 40)) : Ty.Unknown;
