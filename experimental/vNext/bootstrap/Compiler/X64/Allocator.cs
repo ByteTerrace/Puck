@@ -601,6 +601,13 @@ public static class Allocator {
                     }
                 }
                 break;
+            case Code.Return:
+                for (var i = 0; i < op.Uses.Length; i++) {
+                    if (op.Call!.Results[i] is { Kind: not PlaceKind.Stack } p && op.Uses[i].IsRegister) {
+                        intervals[op.Uses[i].Register].Hints.Add(p.Number);
+                    }
+                }
+                break;
             case Code.Moves:
                 for (var i = 0; i < op.Defines.Length; i++) {
                     if (op.Uses[i].IsRegister) {
@@ -630,7 +637,7 @@ public static class Allocator {
                     intervals[op.Defines[0]].Copies.Add(y.Register);
                 }
                 break;
-            case Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Return or Code.Compare or Code.Select or Code.Load or Code.Store or Code.Update
+            case Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Compare or Code.Select or Code.Load or Code.Store or Code.Update
                 or Code.Atomic or Code.Address or Code.AddressOf or Code.Buffer or Code.Divide or Code.MultiplyWide or Code.MultiplyCarryless or Code.Checksum
                 or Code.Deposit or Code.Extract or Code.Xcr0 or Code.Fault:
                 break;
