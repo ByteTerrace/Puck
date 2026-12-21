@@ -99,22 +99,6 @@ public static class CallRecordLaws {
                 }
             }
         }
-        // Replay every recorded function against its recorded outcomes; `puckc prices` omits diverged functions from the baseline.
-        var calledBy = CallRecords.Pooled(Paths.Root);
-        var standard = std.Modules.Values.Where(m => m.Symbol?.Source.Standard == true).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
-        var (faithful, named) = (0, 0);
-        foreach (var (name, pool) in calledBy.OrderBy(p => p.Key, StringComparer.Ordinal)) {
-            var dot = name.IndexOf('.');
-            if (!std.Modules.TryGetValue(name[..dot], out var m) || m.Pir!.Functions.All(f => f.Name != name[(dot + 1)..]) || pool.Tuples.Count == 0) continue;
-            var departed = Usuals.Departures(m, name[(dot + 1)..], std.Modules, pool, standard, Compiler.X64.Zen2.Core, Compiler.X64.Tier.Low);
-            if (departed.Count == 0) {
-                faithful++;
-                continue;
-            }
-            named++;
-            Console.WriteLine($"{name}: replay diverged from recorded run: {string.Join("; ", departed)}");
-        }
-        Console.WriteLine($"{faithful} functions replayed identically, {named} diverged");
         if (problems.Count > 0) throw new LawFailure(string.Join("\n", problems));
     }
 
@@ -127,12 +111,12 @@ public static class CallRecordLaws {
         return string.Join(" ", lines).Contains(Model, StringComparison.Ordinal);
     }
 
-    // Replaces `Cpu.features` to return the target feature set (`.sha` when supported, else `.none` for `--anywhere` trials).
+    // Gives `Cpu.features` the target's answer in place of the processor's (`.sha` when supported, else `.none` for `--anywhere` trials), and leaves the rest of it as it is.
     static string Swapped(string text, bool sha) {
-        var at = text.IndexOf("export fn features() -> Features {", StringComparison.Ordinal);
-        var end = text.IndexOf("\n}\n", at, StringComparison.Ordinal);
-        Assert.True(at >= 0 && end > at, "`Cpu.features` was not found in `src/std/cpu.puck`");
-        return text[..at] + $"export fn features() -> Features {{ return {(sha ? ".sha" : ".none")} }}" + text[(end + 2)..];
+        const string Asked = "    let sha = ";
+        var at = text.IndexOf(Asked, StringComparison.Ordinal);
+        Assert.True(at >= 0, "`Cpu.features` does not say `let sha = ` in `src/std/cpu.puck`");
+        return text[..at] + Asked + (sha ? "true" : "false") + text[text.IndexOf('\n', at)..];
     }
 
     // Returns the processor brand string from CPUID leaves `0x80000002..=0x80000004`.
@@ -273,10 +257,9 @@ public static unsafe partial class NodeLaws {
             var (names, had) = counts.GetValueOrDefault(noted[i].Name, (noted[i].Names, 0UL));
             counts[noted[i].Name] = (names, had + *(ulong*)(ring + 8 + 8 * i));
             if (*(ulong*)(ring + 8 + 8 * i) == 0) continue;
-            foreach (var (at, loop, first) in noted[i].Questions) {
+            foreach (var (what, at, nth, first) in noted[i].Questions) {
                 var (one, two) = (*(ulong*)(ring + CallRecords.Recording.Counted + 8 * first), *(ulong*)(ring + CallRecords.Recording.Counted + 8 * (first + 1)));
-                if (loop) tally.Turned(noted[i].Name, at, two, one);
-                else tally.Asked(noted[i].Name, at, two, one);
+                tally.Counted(noted[i].Name, what, at, nth, new(two, one));
             }
         }
         return tally.Part(CallRecords.ByNode, ticks, written, counts.Where(c => c.Value.Count > 0).ToDictionary(c => c.Key, c => c.Value, StringComparer.Ordinal));
