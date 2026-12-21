@@ -1438,24 +1438,16 @@ public sealed partial class Checker {
             Noted(n.Span, own, null, Uses.Types);
             return own;
         }
-        if (name == "stream") {
-            Error("T014", s.Span, new("`stream` is not a type") {
-                Note = "A random source keeps no state. Its draws depend on the world, the instance, the source, the block, the tick and the index.",
-                Help = "Declare the source beside `state`, as `random sea`, and draw with `next(sea)`.",
-            }, Stand(s.Span, "u32"));
-            return Ty.Unknown;
-        }
         if (name is "pool" or "handle" or "array") {
             Error("T014", s.Span, new($"Unknown type `{name}`") {
                 Note = "Use `[T; N]` for an array in state, or declare a struct for related values.",
             }, Stand(s.Span, "fixed64"));
             return Ty.Unknown;
         }
-        var near = Nearest.To(s.Nodes is [var of] && name is ['v', 'e', 'c', >= '2' and <= '4' and var lanes] ? $"{of.Text}x{lanes}" : name, Plains.Keys.Concat(types.Keys).Concat(module.Declarations.Keys).Where(k => k != "Host"));
+        var near = Nearest.To(name, Plains.Keys.Concat(types.Keys).Concat(module.Declarations.Keys).Where(k => k != "Host"));
         Error("N001", n.Span, new($"Unknown type `{name}`") {
             Name = name,
-            Help = s.Nodes is [var vectorElement] && name is ['v', 'e', 'c', >= '2' and <= '4' and var width] && near == $"{vectorElement.Text}x{width}"
-                ? $"Write the vector type as `{near}`." : "Check the type name and qualify imported types with their module.",
+            Help = "Check the type name and qualify imported types with their module.",
         }, near is null ? Stand(s.Span, "fixed64") : Stand(s.Span, near));
         return Ty.Unknown;
     }
@@ -1563,7 +1555,7 @@ public sealed partial class Checker {
         var parts = s.Kind is SyntaxKind.List or SyntaxKind.Group ? s.Nodes : [s];
         if (s.Kind != SyntaxKind.List) {
             var (open, close) = s.Kind == SyntaxKind.Group ? (new Span(s.Span.Start, s.Span.Start + 1), new Span(s.Span.End - 1, s.Span.End)) : (Span.At(s.Span.Start), Span.At(s.Span.End));
-            diagnostics.Rewrite("T016", source, s.Span, new("Table literal must use brackets `[1, 2, 3]`") {
+            diagnostics.Fix("T016", source, s.Span, new("Table literal must use brackets `[1, 2, 3]`") {
                 Note = "Parentheses group expressions or construct vectors.",
             }, Replace(open, "["), Replace(close, "]"));
         }

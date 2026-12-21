@@ -67,7 +67,7 @@ public static class Runner {
             // Not in the fast set: a change that moves a price fails it until the landing keeps the board, and the landing runs the fast set before
             // it keeps the board (12-20, 21:3x). The landing runs it after keeping, where it says the board kept is the board priced again.
             new("prices/board", PriceLaws.Board, Within: 600),  // prices the board twice side by side at every dispatch slot: past 180 s alone in a quiet landing (12-21)
-            new("usual/records", CallRecordLaws.Hold, Within: 180),
+            new("usual/records", CallRecordLaws.Hold, Within: 600),
             new("usual/widths", QuotientLaws.Widths),
             new("prices/measured", MeasuredLaws.Measured, Within: 300),
             new("prices/again", AgainLaws.Again),

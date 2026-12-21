@@ -299,7 +299,7 @@ public static partial class Explain {
               return count
             }
             """),
-        new("E005", "A shader reads state only through `shown`, and only a `tick` draws from a random stream with `next`.",
+        new("E005", "A shader reads state only through `shown`, and only `begin` and `tick` can draw random numbers.",
             """
             module Paint
             state { height: fixed64 = 0 }
@@ -1225,7 +1225,7 @@ public static partial class Explain {
             module Pairs
             struct Pair { a: i32 }
             """),
-        new("T011", "An array or a random stream is passed and returned by reference, never copied by value.",
+        new("T011", "Pass an array or a struct containing one by reference.",
             """
             module Desk
             struct Seat { name: [u8; 4] score: i64 }
@@ -1249,14 +1249,14 @@ public static partial class Explain {
               fn pointer(x: u32) -> u32
             }
             """),
-        new("T014", "A type name is not declared, imported or built in, or names a type that stands only in its own place, such as `stream`.",
+        new("T014", "Write an array type as `[T; N]`, with the element type first.",
             """
             module Dice
-            fn roll(s: stream) -> u32 { return 0 }
+            state { rolls: array }
             """,
             """
             module Dice
-            fn roll(seed: u32) -> u32 { return seed }
+            state { rolls: [u32; 6] }
             """),
         new("T015", "A constant is a number, a vector, `bool`, an enum, a struct of them or a table of them.",
             """

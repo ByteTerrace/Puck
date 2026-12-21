@@ -102,7 +102,7 @@ public sealed partial class Checker {
         }
         if (Lengthy(callee) && TypeNamed(callee.Nodes[0]) is Ty.Enum long_ && callee.Token(TokenKind.Name) is { } said) {
             if (want == long_) {
-                diagnostics.Rewrite("T037", source, callee.Span, new($"Redundant enum qualifier `{long_}`") {
+                diagnostics.Fix("T037", source, callee.Span, new($"Redundant enum qualifier `{long_}`") {
                     Help = $"Write `.{callee.TextOf(said)}` instead.",
                 }, Replace(callee.Span, $".{callee.TextOf(said)}"));
             }
@@ -312,7 +312,7 @@ public sealed partial class Checker {
                     right = false;
                     break;
                 }
-                diagnostics.Rewrite("T033", source, a.Node.Span, new($"Missing argument name for `{callee}`") {
+                diagnostics.Fix("T033", source, a.Node.Span, new($"Missing argument name for `{callee}`") {
                     Help = $"Write `{names[i]} = ...`.",
                 }, Insert(a.Node.Span.Start, $"{names[i]} = "));
             } else if (a.Name != names[i]) {
@@ -1193,7 +1193,7 @@ public sealed partial class Checker {
     Expr Saturated(Syntax s, Syntax inner, Ty? want) {
         while (inner.Kind == SyntaxKind.Group && inner.Nodes.Count == 1
             || inner.Kind == SyntaxKind.Name && Find(inner.Text) is { } named && stands.TryGetValue(named, out var stood) && stood.Reads.All(r => Find(r.Key) == r.Value)) {
-            // A `let` that stands for its expression is that expression under `sat` too (design/lets.md).
+            // A `let` that stands for its expression is that expression under `sat` too.
             inner = inner.Kind == SyntaxKind.Group ? inner.Nodes[0] : stands[Find(inner.Text)!].Value;
         }
         return Unwrapped(() => {
@@ -1373,7 +1373,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Where `abs` carries exact width, an operand that may be its type's minimum moves to a wider signed type, as `-x` does there.</summary>
-    Expr Magnitude(Expr x) => !Older.Value && x.Type.Pir is { IsInt: true, IsSigned: true, IsVector: false } signed && x.Range.Low == Range.Of(signed.Element).Low
+    Expr Magnitude(Expr x) => x.Type.Pir is { IsInt: true, IsSigned: true, IsVector: false } signed && x.Range.Low == Range.Of(signed.Element).Low
         && Wider(true, x.Range, Range.Exactly(-x.Range.Low)) is { } wide ? In(x, wide) : x;
 
     Expr Absolute(Expr a, Syntax s, Syntax inner) {

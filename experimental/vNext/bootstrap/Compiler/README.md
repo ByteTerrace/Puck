@@ -12,7 +12,7 @@ against the checkpoint’s plan even if a newer edit was published.
 
 ## Changing several files
 
-Convert related files together. Include the `rename` command in the commit
+Include the `rename` command in the commit
 so a merger can rerun it first. It preserves [saved names](../../spec/layout.md#5-field-identity-and-lineage).
 
 `change` can write bodies that still need repair. Review conversions from

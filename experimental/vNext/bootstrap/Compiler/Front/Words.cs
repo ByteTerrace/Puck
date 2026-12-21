@@ -92,7 +92,7 @@ public sealed partial class Words {
                     Read(place, lines);
                 } else {
                     diagnostics.Remark("D001", tree.Source, new Span(lines[0].Start, lines[^1].End), new("Doc comment `///` does not document an export, module, interface, or member") { Help = "Use `//` for implementation comments." },
-                        [.. lines.Select(l => new Edit(new Span(l.Start, l.Start + 3), "//"))]);
+                        [.. lines.Select(l => new Edit(new Span(l.Start, l.Start + 3), "//", Trust.Fix))]);
                 }
             }
         }

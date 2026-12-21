@@ -1,5 +1,7 @@
 # Puck vNext
 
+Puck vNext is a greenfield, pre-release language and engine. Language rules and file formats can change. Update sources and rebuild products together.
+
 [Make a world](spec/author.md) · [Language reference](spec/lang.md) · [Engine contracts](spec/README.md)
 
 The [selector](src/selector/selector.puck) starts the [stub](src/stub/README.md).

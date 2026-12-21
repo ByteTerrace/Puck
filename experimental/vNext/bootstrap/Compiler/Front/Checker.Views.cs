@@ -15,8 +15,7 @@ public sealed partial class Checker {
     Seq<Statement>? failing;
 
     /// <summary>
-    /// Tracks whether the current statement contains a fallible operation (optional value, bounds check, or range check),
-    /// even if proved, so another compiler proving less still accepts the <c>else</c> branch.
+    /// An optional value, bounds check or range check allows <c>else</c> even when proof eliminates the branch.
     /// </summary>
     bool asked;
 
