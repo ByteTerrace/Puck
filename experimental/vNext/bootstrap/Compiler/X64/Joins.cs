@@ -294,33 +294,30 @@ static class Joins {
     /// </summary>
     static (int Slot, bool Swap)[] Slots(Operation o) {
         var full = o.Kind.Size == 8 && o.Kind != Kind.Bool || o.Kind == Kind.U32;
-        switch (o.Code) {
-            case Code.Arith when Selector.Wide(o.Kind):
-                return o.Arith is Arith.Add or Arith.Sub ? [(3, false), (2, false)] : [];
-            case Code.Arith when o.Kind is Kind.Fixed64 or Kind.Unit64:
-                return o.Arith switch { Arith.Add or Arith.Sub or Arith.Mul => [(1, false), (0, false)], Arith.Min or Arith.Max => [(0, false)], _ => [] };
-            case Code.Arith when o.Kind == Kind.Fixed32:
-                return o.Arith is Arith.Add or Arith.Sub ? [(0, false)] : [];
-            case Code.Arith when o is { Arith: Arith.And, Number: 1 }:
-                return [(1, false)];
-            case Code.Arith when full && o.Mode != Mode.Sat && o.Arith is Arith.Add or Arith.Sub or Arith.Mul or Arith.And or Arith.Or or Arith.Xor:
-                return o.Uses[0].IsConstant || o.Uses[1].IsConstant ? [] : o.Arith == Arith.Sub ? [(1, false)] : [(1, false), (0, true)];
-            case Code.MultiplyWide:
-                return [(1, false), (0, false)];
-            case Code.Checksum:
-                return [(1, false)];
-            case Code.Carry:
-                return o.Arith == Arith.Add ? [(1, false), (0, true)] : [(1, false)];
-            case Code.Convert:
-                return o.From == Kind.Float32 || Selector.Wide(o.From) ? [] : [(0, false)];
-            case Code.Compare or Code.JumpUnless or Code.Select when o.Compares != Kind.Float32 && !Selector.Wide(o.Compares):
-                return o.Compares.Size switch {
-                    1 => o.Uses[1].IsConstant ? [(0, false)] : [],
-                    2 => [],
-                    _ => o.Uses[1].IsConstant ? [(0, false)] : [(1, false), (0, true)],
-                };
-            default:
-                return [];
-        }
+        return o.Code switch {
+            Code.Arith when Selector.Wide(o.Kind) => o.Arith is Arith.Add or Arith.Sub ? [(3, false), (2, false)] : [],
+            Code.Arith when o.Kind is Kind.Fixed64 or Kind.Unit64 => o.Arith switch {
+                Arith.Add or Arith.Sub or Arith.Mul => [(1, false), (0, false)],
+                Arith.Min or Arith.Max => [(0, false)],
+                Arith.Div or Arith.Rem or Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr => [],
+            },
+            Code.Arith when o.Kind == Kind.Fixed32 => o.Arith is Arith.Add or Arith.Sub ? [(0, false)] : [],
+            Code.Arith when o is { Arith: Arith.And, Number: 1 } => [(1, false)],
+            Code.Arith when full && o.Mode != Mode.Sat && o.Arith is Arith.Add or Arith.Sub or Arith.Mul or Arith.And or Arith.Or or Arith.Xor
+                => o.Uses[0].IsConstant || o.Uses[1].IsConstant ? [] : o.Arith == Arith.Sub ? [(1, false)] : [(1, false), (0, true)],
+            Code.MultiplyWide => [(1, false), (0, false)],
+            Code.Checksum => [(1, false)],
+            Code.Carry => o.Arith == Arith.Add ? [(1, false), (0, true)] : [(1, false)],
+            Code.Convert => o.From == Kind.Float32 || Selector.Wide(o.From) ? [] : [(0, false)],
+            Code.Compare or Code.JumpUnless or Code.Select when o.Compares != Kind.Float32 && !Selector.Wide(o.Compares) => o.Compares.Size switch {
+                1 => o.Uses[1].IsConstant ? [(0, false)] : [],
+                2 => [],
+                _ => o.Uses[1].IsConstant ? [(0, false)] : [(1, false), (0, true)],
+            },
+            Code.Arith or Code.Compare or Code.JumpUnless or Code.Select => [],
+            Code.Label or Code.Jump or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call or Code.Unary or Code.Load or Code.Store or Code.Update
+                or Code.Atomic or Code.Address or Code.AddressOf or Code.Buffer or Code.Divide or Code.MultiplyCarryless or Code.Packed or Code.Xcr0 or Code.Fault
+                or Code.Accumulate => [],
+        };
     }
 }
