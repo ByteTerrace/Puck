@@ -52,7 +52,7 @@ internal static partial class Why {
         var history = new History(made, world, identity, tick, recording);
         if (saved != null) history.Restore(saved, root);
         void Answer(History replay, Location location, ulong when, Compiled? compared = null) {
-            var (time, offset) = location.Writer(replay.Last);
+            var (time, offset) = location.Writer(replay.Memory, replay.Last);
             var value = location.Read(replay.Memory);
             var origin = time > 0 ? $"last written at tick {time}" : saved != null ? $"already in the save at tick {saved.Tick}" : "never written";
             say($"{field} = {value} after tick {when} ({origin})");
@@ -77,7 +77,7 @@ internal static partial class Why {
         for (ulong t = 0; ; t++) {
             history.PlayTo(t);
             second.PlayTo(t);
-            if (!history.Memory.AsSpan(place.Offset, place.Size).SequenceEqual(second.Memory.AsSpan(target.Offset, target.Size))) {
+            if (!place.Value(history.Memory).SequenceEqual(target.Value(second.Memory))) {
                 say($"{field} first difference at tick {t}");
                 say($"In {path} with dice {dice}");
                 Answer(history, place, t, seed ? null : edited);
@@ -90,19 +90,33 @@ internal static partial class Why {
         say($"{field} has no difference through tick {tick}.");
     }
 
-    sealed record Location(int Offset, LType Type) {
-        public int Size => Measure.Of(Type, LayoutRule.State).Size;
-        public (ulong Tick, int Offset) Writer(ulong[] times) {
+    sealed record Location(int Offset, LType Type, List<int>? Tags = null) {
+        int Size => Measure.Of(Type, LayoutRule.State).Size;
+        int Absent(byte[] arena) => Tags?.FirstOrDefault(at => arena[at] == 0, -1) ?? -1;
+        public ReadOnlySpan<byte> Value(byte[] arena) => Absent(arena) >= 0 ? [] : arena.AsSpan(Offset, Size);
+        public (ulong Tick, int Offset) Writer(byte[] arena, ulong[] times) {
+            if (Absent(arena) is >= 0 and var tag) return (times[tag], tag);
             var latest = Offset;
-            for (var at = Offset + 1; at < Offset + Size; at++)
+            var end = Offset + Size;
+            for (var at = Offset + 1; at < end; at++)
                 if (times[at] > times[latest]) latest = at;
             return (times[latest], latest);
         }
 
         public string Read(byte[] arena) {
+            if (Absent(arena) >= 0) return "none";
             string One(Kind kind, int at) => LocalPlayer.Number(kind, arena.AsSpan(at));
             switch (Type) {
                 case ScalarType s: return One(s.Kind, Offset);
+                case StructType record:
+                    var offsets = Measure.Struct(record, LayoutRule.State).Offsets;
+                    var members = record.Fields.Select((f, i) => $"{f.Name} = {new Location(Offset + offsets[i], f.Type).Read(arena)}");
+                    return $"{{{string.Join(", ", members)}}}";
+                case ArrayType a:
+                    const int preview = 8;
+                    var stride = Stride(a);
+                    var values = Enumerable.Range(0, Math.Min(a.Count, preview)).Select(i => new Location(Offset + i * stride, a.Element).Read(arena));
+                    return $"[{string.Join(", ", values)}{(a.Count > preview ? ", ..." : "")}]";
                 case VecType v:
                     var items = Enumerable.Range(0, v.Count).Select(i => One(v.Element, Offset + i * v.Element.Size));
                     return $"({string.Join(", ", items)})";
@@ -133,7 +147,13 @@ internal static partial class Why {
             ?? throw new IOException($"World `{world.World}` has no instance `{field[..dot]}`.");
         LType type = world.Layout(block.Layout).Root;
         int offset = (int)block.Offset;
+        List<int>? tags = null;
         for (int at = dot; at < field.Length;) {
+            while (type is EnumType { Optional: true } optional) {
+                (tags ??= []).Add(offset);
+                offset += Measure.Named(optional, LayoutRule.State).Room;
+                type = optional.Values[1].Of!;
+            }
             var prefix = field[..at];
             if (field[at] == '[') {
                 var end = field.IndexOf(']', at + 1);
@@ -161,9 +181,8 @@ internal static partial class Why {
                 throw new IOException($"`{prefix}` has no field `{name}`." + (other is null ? "" : $" Try `{other.Key}.{name}`."));
             }
         }
-        if (type is not (ScalarType or VecType or EnumType))
-            throw new IOException($"Choose a member or an element of `{field}`.");
-        return new(offset, type);
+        if (type is ArrayType) throw new IOException($"Choose an element of `{field}`, for example `{field}[0]`.");
+        return new(offset, type, tags);
     }
 
     static string Name(WorldProduct world, int offset) {
@@ -185,6 +204,11 @@ internal static partial class Why {
                     name += $"[{offset / stride}]";
                     offset %= stride;
                     type = a.Element;
+                } else if (type is EnumType { Optional: true } optional) {
+                    var room = Measure.Named(optional, LayoutRule.State).Room;
+                    if (offset < room) return name + " (tag)";
+                    offset -= room;
+                    type = optional.Values[1].Of!;
                 } else break;
             }
             return name;

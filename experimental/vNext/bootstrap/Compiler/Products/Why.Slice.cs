@@ -154,7 +154,7 @@ internal static partial class Why {
             }
             var name = InArena(address) ? Name(world, address - CallRecords.Begins) + " " : "";
             var label = $"{At(s)}  {name}= {Show(type, value)} (was {Show(type, old)}, tick {tick}{Turn})";
-            var node = new Cause(label, [.. new[] { guard, frame.Of(s.Stored), frame.Of(s.Address) }.OfType<Cause>()]) {
+            var node = new Cause(label, [.. new[] { frame.Of(s.Stored), guard, frame.Of(s.Address) }.OfType<Cause>()]) {
                 Group = group, Where = At(s),
             };
             for (int k = 0; k < type.Kind.Size * type.Lanes; k++) Writes[address + k] = node;

@@ -132,6 +132,8 @@ public static class WhyLaws {
         inputs[0] = inputs[0] with { Routes = new[] { new Route(0, east.World) } };
         inputs[^1] = inputs[^1] with { Replies = new[] { new Reply(0, 3, 134, [1, 1]) } };
         File.WriteAllBytes(tape, new Recording(west, inputs).Encode());
+        Includes(Ask(meadow, "Meadow.flock[3]", 1, "--recording", tape), "mark = 4");
+        Includes(Ask(meadow, "Meadow.flock[3].mark", 136, "--recording", tape), "Meadow.flock[3].mark = none");
         Includes(Ask(meadow, "Meadow.gone", 135, "--recording", tape), "Meadow.gone = 0");
         Includes(Ask(meadow, "Meadow.gone", 136, "--recording", tape),
             "Meadow.gone = 1", "answer from east.enter", "asked at tick 134", "received at tick 136");
