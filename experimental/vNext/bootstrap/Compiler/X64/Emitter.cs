@@ -171,7 +171,8 @@ public static class ParallelMove {
     /// Breaks cycles and stages memory copies and wide constants through a register of <paramref name="spare"/> that no move names. A cycle of
     /// general registers with none free is broken by <c>xchg</c>, any other cycle by holding a value in <see cref="Spare.Slot"/>. Staging with
     /// none free saves one register of the class in the slot, uses it for the rest of the batch, and restores it at its end: one no move names
-    /// if there is one, else one that no move still to come reads, writes or addresses (a value copied out already, or one that stays).
+    /// if there is one, else one that no move still to come reads, writes or addresses (a value copied out already, or one that stays). Before
+    /// borrowing, a register that moves still to come only write stages with nothing saved: its value is dead.
     /// So at most one register of each class is borrowed and one value of each class held. Never <c>push</c> or <c>pop</c> (an unwinder needs a
     /// constant <c>rsp</c>), never <c>xchg</c> with memory (it locks). Zeroing uses <c>xor</c> only when <paramref name="flagsDead"/> is true.
     /// </remarks>
@@ -205,11 +206,18 @@ public static class ParallelMove {
         // Free to borrow for the rest of the batch: no move still to come, nor the one being made, nor the slot names it.
         bool Done(Spot r) => !(spare.Slot is { } at && (Spot.Of(at.Base) == r || at.Index is { } i && Spot.Of(i) == r))
             && !pending.Exists(m => Mentions(m.To, r) || Mentions(m.From, r)) && !(current is { } c && (Mentions(c.To, r) || Mentions(c.From, r)));
+        // A register that moves still to come only write holds nothing the batch needs: it stages with nothing saved, as when every general
+        // register takes a parameter and a parameter on the stack goes to a slot.
+        bool Dead(Spot r) => pending.Exists(m => m.To == r) && !(spare.Slot is { } at && (Spot.Of(at.Base) == r || at.Index is { } i && Spot.Of(i) == r))
+            && !pending.Exists(m => Mentions(m.From, r) || m.To != r && Mentions(m.To, r)) && !(current is { } c && (Mentions(c.To, r) || Mentions(c.From, r)));
         Gpr General(Gpr[] order) {
             foreach (var r in order) {
                 if (!Busy(Spot.Of(r))) return r;
             }
             if (borrowed is { } b) return b;
+            foreach (var r in Enum.GetValues<Gpr>()) {
+                if (r != Gpr.Rsp && Dead(Spot.Of(r))) return r;
+            }
             var slot = spare.Slot ?? throw new InvalidOperationException("parallel moves need a register and no slot was given");
             var others = Enum.GetValues<Gpr>().Where(r => r != Gpr.Rsp).ToList();
             borrowed = others.Where(r => !Busy(Spot.Of(r))).Concat(others.Where(r => Done(Spot.Of(r)))).First();
@@ -221,6 +229,9 @@ public static class ParallelMove {
                 if (!Busy(Spot.Of(x))) return x;
             }
             if (borrowedVector is { } b) return b;
+            for (var x = 0; x < 16; x++) {
+                if (Dead(Spot.Of((Xmm)x))) return (Xmm)x;
+            }
             var slot = spare.Slot ?? throw new InvalidOperationException("parallel moves need a vector register and no slot was given");
             var vectors = Enumerable.Range(0, 16).Select(x => (Xmm)x).ToList();
             borrowedVector = vectors.Where(x => !Busy(Spot.Of(x))).Concat(vectors.Where(x => Done(Spot.Of(x)))).First();
