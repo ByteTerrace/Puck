@@ -238,8 +238,15 @@ public static unsafe class X64Forms {
 
     // Runs every accepted form and constant variant with operands drawn from seed.
     public static void Run(int seed, int cases) {
+        var (standing, forms, shown) = Ran(seed, cases, _ => true);
+        Console.WriteLine($"x86/forms: {standing} forms ({forms} with constant variants), {shown} cases (seed {seed})");
+    }
+
+    /// <summary>Runs the accepted forms whose first word <paramref name="which"/> picks, such as <c>add</c> or <c>popcount</c>, and counts the forms, their variants and the cases run.</summary>
+    internal static (int Forms, int Variants, int Cases) Ran(int seed, int cases, Func<string, bool> which) {
         var rng = new Random(seed);
-        var forms = Standing.Value.SelectMany(f => Enumerable.Range(-1, 1 + f.Operands.Length).Select(i => f with { Fixed = i })).ToList();
+        var picked = Standing.Value.Where(f => which(f.Name.Split(' ', '.')[0])).ToList();
+        var forms = picked.SelectMany(f => Enumerable.Range(-1, 1 + f.Operands.Length).Select(i => f with { Fixed = i })).ToList();
         var shown = 0;
         foreach (var some in forms.Chunk(512)) {
             // PIR has no NaN literal (spec/pir.md §3).
@@ -283,6 +290,6 @@ public static unsafe class X64Forms {
                 }
             }
         }
-        Console.WriteLine($"x86/forms: {Standing.Value.Count} forms ({forms.Count} with constant variants), {shown} cases (seed {seed})");
+        return (picked.Count, forms.Count, shown);
     }
 }

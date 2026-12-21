@@ -1395,6 +1395,10 @@ public sealed partial class Emitter {
                 return;
             case UnaryOp.Direction:
                 throw new UnreachableException("selection calls a routine for `direction`");
+            case UnaryOp.Neg or UnaryOp.Abs or UnaryOp.Not or UnaryOp.Bswap or UnaryOp.Popcount or UnaryOp.Lzcnt or UnaryOp.Tzcnt:
+                break;
+            default:
+                throw new UnreachableException($"`{o.UnaryOp}` has no arm");
         }
         var d = Target(o.Defines[0], Rax);
         switch (o.UnaryOp) {
