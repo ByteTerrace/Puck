@@ -1124,6 +1124,8 @@ lanes before comparing them.
   equality. An upper bound of `min(y, z)` implies both bounds.
 - A bound against a difference bounds the sum: `taken <= 4 - bag` gives
   `bag + taken <= 4`, also through `let space = 4 - bag` and `taken <= space`.
+- What lies under both sides of a `min` lies under it, what lies over both sides of a `max` over it, and `clamp(x, a, b)`
+  between `a` and `b`. So of `low = clamp(x, s.low, s.high)` and `high = clamp(y, low, s.high)` it is known that `low <= high`.
 - `a + b` is at least `a` plus the lower limit of `b`. For nonnegative
   `b`, the slice `v[a..a + b]` has length `b`.
 - Relations add up, over sums of any number of names: `a + b <= n` and `n <= m`

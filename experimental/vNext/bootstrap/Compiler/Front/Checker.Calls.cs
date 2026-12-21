@@ -1411,7 +1411,7 @@ public sealed partial class Checker {
         if (t.IsFixed) {
             if (LongNumber(value, low, high) is { } error) return error;
             var (a, b) = (Formula.Of(low), Formula.Of(high));
-            if (!a.InOrder(b))
+            if (!a.InOrder(b) && !(InSteps(low, high, true) is var (under, over) && Proves(under, 0, over)))
                 return Bad("R006", s.Span, new(a.Constant && b.Constant ? "Lower bound of `clamp` exceeds the upper bound in at least one lane" : "Cannot prove that the lower bound of `clamp` is at most the upper bound") {
                     Help = "Put the smaller bound first in each lane, or give the bounds nonoverlapping ranges.",
                 }, Stand(s.Span, $"min(max({x.Text}, {lo.Text}), {hi.Text})"));
