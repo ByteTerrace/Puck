@@ -569,8 +569,9 @@ public static class Derive {
             var (from, to) = (Measure.Struct(o, rule).Offsets, Measure.Struct(n, rule).Offsets);
             var (was, now) = ((EnumType)o.Fields[1].Type, (EnumType)n.Fields[1].Type);
             // Holds what a place holds now, each of the same kind of number or the same type, so that no local begins from nothing.
-            static bool Goes(EnumValue v, EnumValue heir) => heir.Of is not StructType holds || v.Of is StructType held && holds.Fields.All(f => held.Fields.FirstOrDefault(x => x.Key == f.Key) is { } x
-                && (x.Type == f.Type || (x.Type, f.Type) is (ScalarType a, ScalarType b) && a.Kind == b.Kind));
+            // A narrower range is held in an author's run alone.
+            bool Goes(EnumValue v, EnumValue heir) => heir.Of is not StructType holds || v.Of is StructType held && holds.Fields.All(f => held.Fields.FirstOrDefault(x => x.Key == f.Key) is { } x
+                && (x.Type == f.Type || (x.Type, f.Type) is (ScalarType a, ScalarType b) && a.Kind == b.Kind && (Cuts || (b.Limits ?? Bounds.Full(b.Kind)).Contains(a.Limits ?? Bounds.Full(a.Kind)))));
             EnumValue? Heir(EnumValue v) => now.Values.FirstOrDefault(x => x.Key == v.Key) is { } x && Goes(v, x) ? x : null;
             if (!Cuts && was.Values.FirstOrDefault(v => Heir(v) is null) is { } gone) {
                 if (authored) {

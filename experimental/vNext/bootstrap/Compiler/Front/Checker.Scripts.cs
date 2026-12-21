@@ -40,10 +40,11 @@ public sealed partial class Checker {
 
     /// <summary>The statements of a script's function: find the place, take the parameters, run on to the next <c>wait</c>.</summary>
     Seq<Statement> Scripted(ScriptSymbol script, Syntax block) {
-        foreach (var p in script.Parameters.Where(p => !p.Type.IsBroken && !p.Type.IsKept)) {
-            Error("T011", p.At, new($"Script `{script.Name}` cannot keep `{p.Name}`, which is `{p.Type}`") {
-                Note = "A script holds its parameters in state until it begins.",
-                Help = "Pass a number, vector, `bool`, enum or a struct of these.",
+        foreach (var p in script.Parameters.Where(p => !p.Type.IsBroken && !Keeps(p.Type))) {
+            var says = p.Type.IsKept;
+            Error(says ? "T047" : "T011", p.At, new($"Script `{script.Name}` cannot keep `{p.Name}`, which is `{p.Type}`") {
+                Note = says ? $"A script holds its parameters in state until it begins, and nothing would prove there what `{p.Type}` says of its members." : "A script holds its parameters in state until it begins.",
+                Help = says ? "Pass the members apart, and make the struct in the script." : "Pass a number, vector, `bool`, enum or a struct of these.",
             }, Stand(script.Syntax.Child(SyntaxKind.Parameters)!.Value.Span, "()"));
         }
         var given = new List<Variable>();
@@ -59,7 +60,7 @@ public sealed partial class Checker {
         }
         given.ForEach(Retire);
         hoisted.UnionWith(given);
-        var begun = Taking(script, script.Places.Values[1], given.Where(v => v.Type.IsKept).Select(v => (v, v.Name))).Append(Going).ToArray();
+        var begun = Taking(script, script.Places.Values[1], given.Where(v => Keeps(v.Type)).Select(v => (v, v.Name))).Append(Going).ToArray();
         Statement[] whole = [.. hoisted.Select(v => new Declare(v)), new Store(Whole(stood), Tag(script)), new Store(Whole(place), new Read(Whole(stood))), new Branch(Stands(1, 1), begun, Seq<Statement>.Empty), .. body];
         return whole;
     }
@@ -190,7 +191,7 @@ public sealed partial class Checker {
             if (local is null || local.Type.IsUnknown) {
                 continue;
             }
-            if (l.Type.IsUnknown || !l.Type.IsKept) {
+            if (l.Type.IsUnknown || !Keeps(l.Type)) {
                 Unkept(local, l, s);
             }
             kept.Add((local, l.Member, flow.Assigned(local)));
@@ -314,10 +315,17 @@ public sealed partial class Checker {
 
     /// <summary>Reports a local that is read after a <c>wait</c> and cannot be kept until then, once.</summary>
     void Unkept(Variable local, ScriptSymbol.Kept l, Syntax wait) {
-        if (diagnostics.All.Any(d => d.Code == "A013" && d.Span == l.Declared)) {
+        if (diagnostics.All.Any(d => d.Code is "A013" or "T047" && d.Span == l.Declared)) {
             return;
         }
         var line = source.Position(wait.Span.Start).Line;
+        if (local.Type.IsKept && !Keeps(local.Type)) {
+            Error("T047", l.Declared, new($"`{l.Name}` cannot be kept over the `wait` on line {line}") {
+                Note = $"While a script waits, its locals are part of the saved state, and nothing would prove there what `{local.Type}` says of its members.",
+                Help = "Keep the members in locals of their own, and make the struct again after the `wait`.",
+            }, Stand(wait.Span, ""));
+            return;
+        }
         if (!local.Type.IsKept) {
             Error("A013", l.Declared, new($"`{l.Name}` cannot be kept over the `wait` on line {line}") {
                 Note = $"It is `{local.Type}`, which refers to storage that other code can change while the script waits.",
@@ -615,7 +623,7 @@ public sealed partial class Checker {
         }
         var types = stops ? [] : script.Parameters.Select(p => p.Type).ToArray();
         var names = new Seq<string>(stops ? [] : script.Parameters.Select(p => p.Name));
-        if (!Counted(call, call.Nodes[0].Text, types.Length, types, names: names) || !ByName(call, call.Nodes[0].Text, names) || types.Any(t => !t.IsKept) || Arguments(call, types) is not { } args) {
+        if (!Counted(call, call.Nodes[0].Text, types.Length, types, names: names) || !ByName(call, call.Nodes[0].Text, names) || types.Any(t => !Keeps(t)) || Arguments(call, types) is not { } args) {
             return null;
         }
         current.Starts.Add((script.Name, call.Span));
@@ -635,7 +643,11 @@ public sealed partial class Checker {
             current.Effect |= Effect.Sim;
             return new MemoryWrite(script.Type!, m.At, value);
         }
-        return to is Read { Place: var p } ? new Store(p, value) : null;
+        if (to is not Read { Place: var p }) {
+            return null;
+        }
+        flow.Forget(p.Root);
+        return new Store(p, value);
     }
 
     /// <summary>
