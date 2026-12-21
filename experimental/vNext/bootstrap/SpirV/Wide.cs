@@ -198,6 +198,29 @@ sealed partial class Lowering {
             default: throw new Refusal("PIR11", $"No GPU lowering for 128-bit `{op}`.");
         }
     }
+    // Keep at least 33 significant bits when dropping words, including a sticky low bit
+    // to distinguish a midpoint from a value just above it. Scale only after conversion.
+    Val PairFloat(Val a) {
+        var lo = Lo(a);
+        var hi = Bit(Hi(a), U64);
+        Val? negative = null;
+        if (a.Type.IsSigned) {
+            negative = Test(Ops.SLessThan, Hi(a), I(0));
+            var magnitude = PairOp(Arith.Sub, Pack(I128, U(0), U(0)), a);
+            lo = Pick(negative, Lo(magnitude), lo);
+            hi = Pick(negative, Bit(Hi(magnitude), U64), hi);
+        }
+        Val Sticky(Val rest) => Pick(Test(Ops.IEqual, rest, U(0)), U(0), U(1));
+        Val Scale(int shift) => Word(PType.Float32, BitConverter.SingleToUInt32Bits(MathF.ScaleB(1, shift)));
+        var large = Test(Ops.UGreaterThan, hi, U(uint.MaxValue));
+        var small = Test(Ops.IEqual, hi, U(0));
+        var middle = Or(Left(hi, 32), Or(Right(lo, 32), Sticky(And(lo, U(uint.MaxValue)))));
+        var digits = Pick(small, lo, Pick(large, Or(hi, Sticky(lo)), middle));
+        var scale = Pick(small, Scale(0), Pick(large, Scale(64), Scale(32)));
+        var value = Emit(PType.Float32, Ops.FMul, Emit(PType.Float32, Ops.ConvertUToF, digits), scale);
+        return negative is null ? value : Pick(negative, Emit(PType.Float32, Ops.FNegate, value), value);
+    }
+
     Val Change(Val a, PType from, PType to, ConvertOp op) {
         if (to.Width == 128) {
             if (from.IsFixed) a = FixedConvert(op, from, I64, a);
@@ -209,6 +232,7 @@ sealed partial class Lowering {
             return Wider(to, a);
         }
         if (from.Width == 128) {
+            if (to.IsFloat) return PairFloat(a);
             if (op == ConvertOp.Narrow || to.IsFixed) {
                 var min = from.IsSigned && (to.IsSigned || to.IsFixed) ? to.Width == 32 ? I(int.MinValue) : I(long.MinValue) : I(0);
                 var max = to.IsFixed || to.IsSigned ? I(to.Width == 32 ? int.MaxValue : long.MaxValue) : U(to.Width == 32 ? uint.MaxValue : ulong.MaxValue);
