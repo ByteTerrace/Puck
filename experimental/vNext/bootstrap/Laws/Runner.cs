@@ -14,6 +14,7 @@ public static class Runner {
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),
         new("front/formulas-wide", FormulaLaws.Wide, seed => FormulaLaws.Check(seed, 10, 192), Within: 180),
         new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
+        new("front/wide-plants", WideLaws.Planted),
         new("front/lets-corpus", LetsLaws.Corpus, Within: 300),
         new("front/lets-plants", LetsLaws.Planted, LetsLaws.Planted, Within: 180),
         new("front/ranges", RangeLaws.Promises, seed => RangeLaws.Check(seed, 40), Within: 180),
@@ -21,7 +22,7 @@ public static class Runner {
         new("front/accepted", AcceptedLaws.Kept),
         new("prices/keep", PriceLaws.Keep),
         new("front/usual", UsualLaws.Usual, Within: 180),
-        new("front/decimals", DecimalLaws.Kept),
+        new("front/decimals", DecimalLaws.Kept, Within: 180),  // 22-28 s alone, past 60 s beside the fast set in a landing (12-21)
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),
         new("abi/calls", AbiLaws.Calls),
         new("abi/results", AbiResults.Results, seed => AbiResults.Run(seed, 30, 10)),
@@ -64,6 +65,7 @@ public static class Runner {
             // it keeps the board (12-20, 21:3x). The landing runs it after keeping, where it says the board kept is the board priced again.
             new("prices/board", PriceLaws.Board, Within: 600),  // prices the board twice side by side at every dispatch slot: past 180 s alone in a quiet landing (12-21)
             new("usual/records", CallRecordLaws.Hold, Within: 180),
+            new("usual/widths", QuotientLaws.Widths),
             new("prices/measured", MeasuredLaws.Measured, Within: 300),
             new("prices/again", AgainLaws.Again),
             new("stub/copies-record", StubLaws.CopiesRecord),

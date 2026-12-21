@@ -37,11 +37,45 @@ static class WideLaws {
         ("fn f(s: i128 in -85070591730234615865843651857942052864..=85070591730234615865843651857942052863) -> bool { return s >= (s * (s * 2)) }", true),
     ];
 
+    /// <summary>Fixed answers: a literal factor is the formula's unit, and its range in whole numbers decides whether a value is past 128
+    /// bits (seed 919691, where `67` times a product near 2^124 was taken as an i128 and wrapped).</summary>
+    static readonly (string Body, Func<BigInteger[], bool> Holds)[] Answers = [
+        ("((67 * ((c * e) * (b * d))) - (f * f)) > (d - 62)", x => 67 * (x[2] * x[4] * (x[1] * x[3])) - x[5] * x[5] > x[3] - 62),
+        ("67 * ((c * e) * (b * d)) - 5 > 0", x => 67 * (x[2] * x[4] * (x[1] * x[3])) - 5 > 0),
+        ("f * f - 67 * ((c * e) * (b * d)) < 0", x => x[5] * x[5] - 67 * (x[2] * x[4] * (x[1] * x[3])) < 0),
+        ("67 * ((c * e) * (b * d)) > 0", x => 67 * (x[2] * x[4] * (x[1] * x[3])) > 0),
+    ];
+    static readonly long[][] Ends = [[2147483647, 2147483647, 2147483647, 2046790124, -2147483648, 256244188], [-2147483648, -2147483648, -2147483648, -2147483648, -2147483648, -2147483648],
+        [2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2147483647], [1, 2147483647, -2147483648, 2147483647, 2147483647, 0], [1, 2, 3, 4, -5, 6], [0, 0, 0, 0, 0, 0]];
+
+    /// <summary>Whether every fixed answer is BigInteger's, with <paramref name="plant"/> planted in the checker; the first wrong one otherwise.</summary>
+    static string? Answered(int plant) {
+        var text = "module A\n" + string.Concat(Answers.Select((f, i) => $"export fn f{i}(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) -> i32 {{ return if {f.Body} then 1 else 0 }}\n"));
+        var made = new Session { WidePlant = plant }.Compile([new Source("answers.puck", text)], false);
+        Assert.True(made.Succeeded, $"fixed answers refused: {string.Join('\n', made.All.Take(3))}");
+        string[] roots = [.. Answers.Select((_, i) => $"f{i}")];
+        using var native = Native.Load(Inliner.Run(made.Modules["A"].Pir!, roots), roots);
+        for (var i = 0; i < Answers.Length; i++) {
+            foreach (var x in Ends) {
+                var (got, want) = (native.Call($"f{i}", [.. x.Select(v => (long)(uint)(int)v)]), Answers[i].Holds([.. x.Select(v => (BigInteger)v)]) ? 1 : 0);
+                if (got != want) return $"for a..f = {string.Join(", ", x)} the code gives {got}, BigInteger {want}: {Answers[i].Body}";
+            }
+        }
+        return null;
+    }
+
+    /// <summary>front/wide-plants: the fixed answers go wrong with each planted mistake, so the law is not blind to them.</summary>
+    public static void Planted() {
+        Assert.True(Answered(1) is not null, "with the range of a widened product taken in steps of its unit (plant 1), every fixed answer is still right");
+        Console.WriteLine("front/wide-plants: the fixed answers go wrong with a widened product's range in steps of its unit");
+    }
+
     public static void Check(int seed, int modules) {
         foreach (var (text, fits) in Fixed) {
             var made = new Session().Compile([new Source("fixed.puck", $"module F\n{text}\n")], false);
             Assert.True(made.Succeeded == fits && (fits || made.All.All(d => d.Code == "R001")), $"fixed case: expected {(fits ? "accepted" : "refused with R001")}:\n{text}\n{string.Join('\n', made.All.Take(3))}");
         }
+        Assert.True(Answered(0) is not { } wrong, $"fixed answer: {Answered(0)}");
         var rng = new Random(seed);
         var (accepted, past, refused, values) = (0, 0, 0, 0);
         for (var m = 0; m < modules; m++) {

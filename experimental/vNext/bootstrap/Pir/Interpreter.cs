@@ -27,6 +27,8 @@ public sealed class Interpreter(Module module, byte[] memory) {
     public Action<string, BigInteger[][]>? Calling { get; init; }
     /// <summary>Told of every `if` that runs and whether its condition held.</summary>
     public Action<If, bool>? Chose { get; init; }
+    /// <summary>Told of each whole-number division or remainder of one lane that runs, and its quotient.</summary>
+    public Action<Binary, BigInteger>? Divided { get; init; }
     /// <summary>Told of every loop that ends and how many turns it took.</summary>
     public Action<Loop, long>? Turned { get; init; }
 
@@ -119,6 +121,9 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 }
                 return (c.Result, known);
             case Binary { Result.Type: { Lanes: 1 } t } b when !Types.Mixed(b.A.Type, b.B.Type):
+                if (Divided is not null && b.Op is Pir.Arith.Div or Pir.Arith.Rem && t.Element.IsInt && !env[b.B.Name][0].IsZero) {
+                    Divided(b, BigInteger.Divide(env[b.A.Name][0], env[b.B.Name][0]));
+                }
                 return (b.Result, [Arith(t, b.Op, b.Mode, env[b.A.Name][0], env[b.B.Name][0])]);
             case Compare { A.Type.IsFloat: false } c: {
                 var order = env[c.A.Name][0].CompareTo(env[c.B.Name][0]);
