@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Text.RegularExpressions;
@@ -172,7 +173,7 @@ public sealed partial class Checker {
                 Arith.Add or Arith.And or Arith.Or or Arith.Xor => true,
                 Arith.Shl or Arith.Shr => o.B is Literal { Type.Pir.IsVector: false },
                 Arith.Mul => Half(o.A) && Half(o.B),
-                _ => false,
+                Arith.Sub or Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.Rotl or Arith.Rotr => false,
             },
             Apply a => !Four(a.A),
             Cast c => !Four(c) && !Four(c.A) || c.Type.Pir is { IsInt: true } && c.A.Type.Pir is { IsInt: true },
@@ -1260,6 +1261,19 @@ public sealed partial class Checker {
     bool Nothing(Syntax s) => RootOf(s) is { Kind: SyntaxKind.Name } root && Find(root.Text) is null && !declared.ContainsKey(root.Text) && Unwrapped(() => Bind(root, null)).Type.IsUnknown;
 
     T Unwrapped<T>(Func<T> bind) => WithWrapping(false, bind);
+
+    /// <summary>Binds the operands of <c>min</c>, <c>max</c>, <c>clamp</c> or <c>abs</c>: under the rule they carry exact width over lanes too, so what waits
+    /// to be rebuilt lane by lane keeps waiting. Under the old rule, and for every other built-in, as <see cref="Unwrapped"/>.</summary>
+    T Carried<T>(Func<T> bind) {
+        if (Older.Value) {
+            return Unwrapped(bind);
+        }
+        var saved = wrapping;
+        wrapping = false;
+        var value = bind();
+        wrapping = saved;
+        return value;
+    }
     T WithWrapping<T>(bool wrap, Func<T> bind) {
         var saved = (wrapping, lanesLater);
         (wrapping, lanesLater) = (wrap, false);
@@ -1347,6 +1361,10 @@ public sealed partial class Checker {
         if (op.Kind == TokenKind.Minus && inner.Kind == SyntaxKind.Number) {
             return Number(inner, want, true);
         }
+        // Before an `else` the negation is the whole value, and only it may leave its type.
+        if (!saturate && op.Kind == TokenKind.Minus && BeforeElse(s, () => Unary(s, want)) is { } exact) {
+            return exact;
+        }
         if (op.Kind == TokenKind.Tilde && Typeless(s, "~", want) is { } none) {
             return none;
         }
@@ -1369,7 +1387,10 @@ public sealed partial class Checker {
         if (t.IsInt) {
             var zero = Constant(new Ty.Plain(t.Element), 0);
             if (saturate && !t.IsSigned) return Least(s, Arith.Min, a, zero, inner, inner);
-            return Arithmetic(Arith.Sub, zero, saturate ? Symmetric(a, inner) : a, inner.Span, inner.Span, s.Span, Mode.Proved);
+            if (!saturate && asItIs.ContainsKey(s)) {
+                asItIs[s] = Said(inner, a);  // The type it is held in where it is the whole value, as an operator's.
+            }
+            return Arithmetic(Arith.Sub, zero, saturate ? Symmetric(a, inner) : a, inner.Span, inner.Span, s.Span, Mode.Proved, !saturate && asItIs.ContainsKey(s));
         }
         var neg = new Apply(a.Type, UnaryOp.Neg, a);
         return t.IsFixed ? LongNumber(a) ?? Exact(neg, Formula.Of(a).Unary(false), inner.Span, a.Type) : neg;
@@ -1594,21 +1615,22 @@ public sealed partial class Checker {
     /// The rule of <c>spec/lang.md §4</c>, "Exact width": whether <paramref name="s"/>, where it is exact itself, takes its operands exactly too.
     /// The operands of everything else have to fit their types. This is the only place that says so.
     /// </summary>
-    bool CarriesExact(Syntax s) => Planned.Value && Widens(s) || s.Kind switch {
+    bool CarriesExact(Syntax s) => !Older.Value && Widens(s) || s.Kind switch {
         SyntaxKind.Group => s.Nodes.Count == 1,
         SyntaxKind.Binary => s is { Nodes.Count: >= 2, Operator: { } op } && !s.Has("and") && !s.Has("or") && !Doubled(s)
             && ArithOf(op.Kind) is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.And or Arith.Shr,
         _ => CalleeOf(s) == Called.Sum,
     };
 
-    /// <summary>Tries the wider rule that is planned, in which <c>min</c>, <c>max</c>, <c>clamp</c>, <c>abs</c> and <c>if</c> carry too. For laws, which compare both.</summary>
-    internal static readonly AsyncLocal<bool> Planned = new();
+    /// <summary>For laws, which compare both: the narrower rule of before, in which <c>min</c>, <c>max</c>, <c>clamp</c>, <c>abs</c> and <c>if</c> do not carry.</summary>
+    internal static readonly AsyncLocal<bool> Older = new();
     bool Widens(Syntax s) => s.Kind == SyntaxKind.Conditional ? s.Nodes.Count == 3
+        : s.Kind == SyntaxKind.Unary ? s is { Nodes.Count: 1, Operator.Kind: TokenKind.Minus } && !s.Has("not")
         : CalleeOf(s) == Called.BuiltIn && (s.Nodes[0].Text, ArgumentsOf(s).Count) is ("min" or "max", 2) or ("clamp", 3) or ("abs", 1);
 
     /// <summary>Checks <paramref name="s"/> at exact width where it is the whole value before an <c>else</c>, which is taken if the result does not fit. Null elsewhere.</summary>
     Expr? BeforeElse(Syntax s, Func<Expr> again) {
-        if (!Planned.Value || failing is null || wrapping || lanesLater || asItIs.ContainsKey(s) || whole != s || !Widens(s)) {
+        if (Older.Value || failing is null || wrapping || lanesLater || asItIs.ContainsKey(s) || whole != s || !Widens(s)) {
             return null;
         }
         var outer = asItIs;
@@ -1879,7 +1901,11 @@ public sealed partial class Checker {
                     return Bad("T001", span, new($"Operand expects flag set `{set}`, but found `{e.Type}`"), Convert(span, e.Type, set, Text(span)));
                 }
             }
-            return a is Literal x && b is Literal y ? Bits(set, op switch { Arith.And => x.Lanes[0] & y.Lanes[0], Arith.Or => x.Lanes[0] | y.Lanes[0], _ => x.Lanes[0] ^ y.Lanes[0] }) : new Operate(set, op, Mode.Proved, a, b);
+            return a is Literal x && b is Literal y ? Bits(set, op switch {
+                Arith.And => x.Lanes[0] & y.Lanes[0], Arith.Or => x.Lanes[0] | y.Lanes[0], Arith.Xor => x.Lanes[0] ^ y.Lanes[0],
+                Arith.Add or Arith.Sub or Arith.Mul or Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr
+                    => throw new UnreachableException($"`{op}` reached a flag set"),
+            }) : new Operate(set, op, Mode.Proved, a, b);
         }
         foreach (var (e, span) in new[] { (a, left), (b, right) }) {
             if (e.Type.Pir is not { IsNumeric: true } p) {
@@ -1949,6 +1975,13 @@ public sealed partial class Checker {
     Expr IntegerArithmetic(Arith op, Ty.Plain type, Expr a, Expr b, Span left, Span right, Span all, Mode mode, bool asItIs = false) {
         var t = type.Type.Element;
         var full = Range.Of(t);
+        // An exact value has no width of its own: shifted right past its type's width it moves to a type wide enough, as `(a + b) >> 8` on
+        // `u8` parts that fit `u8` (Gemini).
+        if (op == Arith.Shr && asItIs && !Older.Value && !type.Type.IsVector && b.Range.Low >= 0 && b.Range.High < 127
+            && b.Range.High >= Int.Width(Range.IntOf(t)) && Wholes.Select(k => PType.Of(k)).FirstOrDefault(w => w.IsSigned == t.IsSigned && w.Width > b.Range.High) is { } shifted) {
+            var wide = new Ty.Plain(shifted);
+            return IntegerArithmetic(op, wide, In(a, wide), In(b, wide), left, right, all, mode, asItIs);
+        }
         if (op is Arith.Shl or Arith.Shr && !b.Range.Within(new Range(0, Int.Width(Range.IntOf(t)) - 1))) {
             var most = Int.Width(Range.IntOf(t)) - 1;
             return Bad("R004", right, new(b.Range.High < 0 || b.Range.Low > most ? $"Shift count is outside `0..={most}`" : $"Cannot prove that shift count {Quoted(Text(right), "here")} is in `0..={most}`") {
@@ -1958,6 +1991,10 @@ public sealed partial class Checker {
         }
         if (lanesLater && mode == Mode.Proved && op is Arith.Add or Arith.Sub or Arith.Mul && Range.Arith(op, a.Range, b.Range) is var later && !later.Within(full)) {
             return new Operate(type, op, Mode.Proved, a, b) { Range = later };
+        }
+        // A quotient that may overflow, the minimum by `-1`, waits too, and is rebuilt lane by lane at exact width, where it fits (Gemini).
+        if (lanesLater && !Older.Value && mode == Mode.Proved && op is Arith.Div or Arith.Rem && t.IsSigned && a.Range.Low == full.Low && b.Range.Low <= -1 && b.Range.High >= -1) {
+            return new Operate(type, op, Mode.Proved, a, b) { Range = Range.Arith(op, a.Range, b.Range).Join(op == Arith.Div ? Range.Exactly(-full.Low) : Range.Exactly(0)) };
         }
         asItIs &= !wrapping && !type.Type.IsVector && mode == Mode.Proved;
         var flips = op is Arith.Div or Arith.Rem && t.IsSigned && a.Range.Low == full.Low && b.Range.Low <= -1 && b.Range.High >= -1;
@@ -1987,7 +2024,11 @@ public sealed partial class Checker {
         if (checkedOp && mode == Mode.Proved) {
             mode = wrapping ? Mode.Wrap : Mode.Proved;
             if (mode == Mode.Proved && !exact.Within(full)) {
-                var word = op switch { Arith.Add => "sum", Arith.Sub => "difference", _ => "product" };
+                var word = op switch {
+                    Arith.Add => "sum", Arith.Sub => "difference", Arith.Mul => "product",
+                    Arith.Div or Arith.Rem or Arith.Min or Arith.Max or Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rotl or Arith.Rotr
+                        => throw new UnreachableException($"`{op}` is not a checked operation"),
+                };
                 var (kind, vector) = (t.Element.Kind, type.Type.IsVector);
                 // Before an `else` only the whole value may fail. Offer as code only what compiles: the part under a typed `let` of its own with an `else`,
                 // or `sat` or `wrap` in its place. A part in a wider type would clash with its neighbours.
@@ -2033,7 +2074,8 @@ public sealed partial class Checker {
                 return op switch {
                     Arith.Add => Int.Arith(it, "add" + form, p, q), Arith.Sub => Int.Arith(it, "sub" + form, p, q), Arith.Mul => Int.Arith(it, "mul" + form, p, q),
                     Arith.Div => Int.Div(it, p, q), Arith.Rem => Int.Rem(it, p, q), Arith.And => p & q, Arith.Or => p | q, Arith.Xor => p ^ q,
-                    Arith.Shl => Int.Shl(it, p, (int)q), _ => Int.Shr(it, p, (int)q),
+                    Arith.Shl => Int.Shl(it, p, (int)q), Arith.Shr => Int.Shr(it, p, (int)q),
+                    Arith.Min or Arith.Max or Arith.Rotl or Arith.Rotr => throw new UnreachableException($"`{op}` has no operator to fold"),
                 };
             }).ToList();
             var one = new Ty.Plain(t);
@@ -2073,13 +2115,18 @@ public sealed partial class Checker {
         want = Shared(want, s);
         if (left && right) want ??= Alone(l, r);
         Expr a, b;
+        // Where the `if` is exact, a bare whole arm keeps its own value and meets the other below, as an operand of `min` does.
+        var meets = asItIs.ContainsKey(s) && !Older.Value;
         if ((left || l.Kind == SyntaxKind.Text) && !right && r.Kind != SyntaxKind.Text) {
             b = Arm(r, false, want);
-            a = Arm(l, true, b.Type.IsUnknown ? want ?? b.Type : Beside(l, b.Type));
+            a = Arm(l, true, b.Type.IsUnknown ? want ?? b.Type : Own(l, b.Type));
         } else {
             a = Arm(l, true, want);
-            b = Arm(r, false, (right || r.Kind == SyntaxKind.Text) && !(a.Type.IsUnknown && want is not null) ? Beside(r, a.Type) : want);
+            b = Arm(r, false, (right || r.Kind == SyntaxKind.Text) && !(a.Type.IsUnknown && want is not null) ? Own(r, a.Type) : want);
         }
+        // Where the `if` is exact, a bare whole arm that the other's type cannot hold keeps its own value, and they meet below as `min`'s do.
+        Ty? Own(Syntax bare, Ty t) => meets && t.Pir is { IsInt: true } it && (bare.Kind != SyntaxKind.Text) && !Divided(bare)
+            && Quietly(bare, null) is { Type.IsUnknown: false } alone && !alone.Range.Within(Range.Of(it.Element)) ? null : Beside(bare, t);
         // A decimal arm beside an integer can take its type from a fixed-point result.
         Ty Beside(Syntax bare, Ty t) => t.Pir is { IsInt: true } && where != Where.Shader && !InFloats && Divided(bare) ? want?.Pir is { IsFixed: true } ? want : Ty.Fixed64 : t;
         if (condition.Type.IsUnknown || a.Type.IsUnknown || b.Type.IsUnknown) {

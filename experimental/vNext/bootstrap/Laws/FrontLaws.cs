@@ -160,6 +160,10 @@ public static partial class FrontLaws {
         ("T041", View, "BODY", "fn f(a: T) -> T where T in whole { return a }\nexport fn g(x: fixed64) -> u32 { let y = f(a = x) return 1 }"),
         // An integer beside lanes of `fixed64` counts wholes: `all(v <= n)` with `n <= 10` proves no more than `v <= 10` (Gemini, 18:15).
         ("R015", View, "BODY", "export fn bad(v: fixed64x2 in 0..=100, n: i32 in 0..=10) -> fixed64x2 in 0..=1 { if all(v <= n) { return v } return (0, 0) }"),
+        // `wrap` stops at `abs`, `min`, `max`, `clamp` and calls; `sat` holds one operation, whose operands must fit; a formula holds nine digits.
+        ("R001", View, "BODY", "export fn g(x: i8) -> i8 { return wrap(abs(x * x)) }"),
+        ("R001", View, "BODY", "export fn g(x: i8) -> i8 { return sat(x * x + 1) }"),
+        ("R016", View, "BODY", "export fn g(q: fixed64) -> bool { return q < 0.1234567891 }"),
         // A single number is one lane: a call never fills the lanes of a point with it, whether `N` is open or not. `fixed64x3(r)` does, and only from one number.
         ("T041", View, "BODY", "fn within(a: TxN, b: TxN, r: T) -> bool where T in fraction, N in 2..=4 { return sum((a - b) * (a - b)) <= r * r }\nexport fn g(p: fixed64x3, r: fixed64 in 0..=1) -> bool { return within(a = p, b = r, r = r) }"),
         ("T001", View, "BODY", "fn within3(a: fixed64x3, b: fixed64x3, r: fixed64) -> bool { return a.x - b.x <= r }\nexport fn g(p: fixed64x3, r: fixed64) -> bool { return within3(a = p, b = r, r = r) }"),
@@ -392,7 +396,8 @@ public static partial class FrontLaws {
             Assert.True(says is null ? late.Count == 0 : late is [{ Code: "R013" } only] && only.Problem.Contains(says), $"unexpected R013 result for {work.Length}-char body in mixed:\n{string.Join('\n', late)}");
         }
         // What the help before an `else` writes as code compiles in place of the part.
-        const string Inside = "raw module Inside\nexport fn f(a: i32, b: i32, c: i32) -> i32 { let t: i32 = max(a * b, c) + c else { return 0 } return t }\n";
+        // A function's argument needs a value that fits, so the product inside is refused, while `max(a * b, c)` would carry it exactly.
+        const string Inside = "raw module Inside\nfn half(v: i32) -> i32 { return v / 2 }\nexport fn f(a: i32, b: i32, c: i32) -> i32 { let t: i32 = half(v = a * b) + c else { return 0 } return t }\n";
         var before = Compile(Inside);
         Assert.True(before.All is [{ Code: "R001" } refused] && refused.Message.Help!.Contains("else", StringComparison.Ordinal), $"a part that leaves its type before an `else` must be refused with R001: {string.Join('\n', before.All)}");
         // Every piece of code in it, which leaves out words such as `else`.
@@ -401,8 +406,8 @@ public static partial class FrontLaws {
         foreach (var way in offered) {
             // A `let` of its own stands before, with an `else` that returns, and its name takes the part's place.
             var after = Compile(way.StartsWith("let ", StringComparison.Ordinal) && System.Text.RegularExpressions.Regex.Match(way, @"^let (\w+)") is { Success: true } named
-                ? Inside.Replace("{ let t", $"{{ {way.Replace("{ ... }", "{ return 7 }", StringComparison.Ordinal)} let t", StringComparison.Ordinal).Replace("max(a * b, c)", $"max({named.Groups[1].Value}, c)", StringComparison.Ordinal)
-                : Inside.Replace("max(a * b, c)", $"max({way}, c)", StringComparison.Ordinal));
+                ? Inside.Replace("{ let t", $"{{ {way.Replace("{ ... }", "{ return 7 }", StringComparison.Ordinal)} let t", StringComparison.Ordinal).Replace("half(v = a * b)", $"half(v = {named.Groups[1].Value})", StringComparison.Ordinal)
+                : Inside.Replace("half(v = a * b)", $"half(v = {way})", StringComparison.Ordinal));
             Assert.True(after.All is [], $"the help offers `{way}`, which is refused: {string.Join('\n', after.All)}");
         }
         Console.WriteLine($"front/refused: {Cases.Length} cases");

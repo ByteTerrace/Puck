@@ -334,15 +334,20 @@ bitwise operators with arithmetic or one another. `and`, `or` and
 `if c then a else b` evaluate only the operands needed.
 
 **Exact width.** Where an integer is compared, is an index or the end of a
-slice, or stands before an `else`, `+ - * / % & >>` and `sum` are exact up to
-128 bits, in parentheses and inside one another too. Any other operator or
-call needs operands that fit their types. Shaders have no exact width.
+slice, or stands before an `else`, `+ - * / % & >>`, unary `-`, `sum`, `min`,
+`max`, `clamp`, `abs` and `if` are exact up to 128 bits, in parentheses and
+inside one another too, on single numbers and over lanes alike. The sum of one
+number is that number. A function's argument, of a generic one too, is a place:
+it must fit its parameter, or take the `else`, and the call's result has the
+type it declares. Any other operator or call needs operands that fit their types. Shaders have no exact width.
 
-- `sat` holds the result of the one operation or `sum` directly inside it at
-  the ends of its type. The operands of that operation must fit.
-- `wrap` keeps the low bits of every `+`, `-`, `*` and `sum` inside it, also
-  through the other operators and `if`, but not through `abs`, `min`, `max`,
-  `clamp`, conversions or calls.
+- `sat` holds the result of the one operation directly inside it at the ends
+  of its type: `+`, `-`, `*`, `sum`, unary `-`, `abs`, a conversion such as
+  `i8(x)`, `round` or `floor`. The operands of that operation must fit.
+- `wrap` keeps the low bits of every `+`, `-`, `*`, `sum` and conversion inside
+  it, also through the other operators and `if`, but not through `abs`, `min`,
+  `max`, `clamp` or calls. Directly inside it, unary `-`, `abs`, `round` and
+  `floor` wrap too.
 
 `for i in a..b` counts upward in the endpoints’ type unless the counter
 declares one. Bare integer endpoints give `u32`, or `i32` if either is
@@ -596,8 +601,8 @@ Before `else`, integers are [exact](#operators-and-loops). In `gold = gold + fou
 only the final result must fit the operands’ type. In `half * (a + b)`
 with `half: fixed64`, the integer sum must fit `fixed64`.
 Failure takes the `else` branch. Only the whole value may leave its type. For an
-operation inside a call such as `min(a * b, 3)`, bind it in its own `let` with
-`else` (`let product: i32 = a * b else { return 7 }`), use `sat` or `wrap`, or
+operation passed to a function, as in `half(v = a * b)`, bind it in its own `let`
+with `else` (`let product: i32 = a * b else { return 7 }`), use `sat` or `wrap`, or
 compute the expression in a wider type.
 Lanes of a vector still require proof, except inside `sum`.
 
