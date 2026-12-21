@@ -12,13 +12,20 @@ public static class X64Pressure {
 
     public static void Pressure() => Run(17, 4, 25);
 
-    // std's two `blank` test vectors against zero (ptest) in their loops: with the set's one or two vector registers those vectors spill,
-    // and a test of a spilled vector must reload it, never read it in its slot as a general value may be. Every general register stays,
-    // for the cpuid of the feature checks they reach.
+    // std's two `blank` test vectors against zero (ptest) in their loops. One of the set's two vector registers is held where a vector is
+    // made and the other where it is tested, so none can hold it across: it spills, and its test must reload it, never read it in its slot
+    // as a general value may be. Every general register stays, for the cpuid of the feature checks they reach.
     static unsafe void Blank(Random rng, ulong mask, Dictionary<string, Pir.Module> std) {
-        // The forms' own demands alone: a drawn one could ask for the vector in a register and hide a form that does not.
+        var vectors = mask & ~0xFFFFUL;
+        var tested = vectors & (0 - vectors);
+        var kept = vectors & ~tested;
+        // No drawn demands: one could ask for the vector in a register and hide a form that does not.
         var asked = Emitter.Asked.Value;
-        (Allocator.Narrow.Value, Emitter.Asked.Value) = (0xFFFFUL | mask & ~0xFFFFUL, null);
+        (Allocator.Narrow.Value, Emitter.Asked.Value) = (0xFFFFUL | vectors, o => o.Code switch {
+            Code.Packed => new Demand(Written: kept),
+            Code.JumpUnless or Code.Compare => new Demand(Read: tested),
+            _ => Demand.None,
+        });
         using var bytes = Native.Enter([std["Bytes"]], ["blank"]);
         using var views = Native.Enter([std["Views"]], ["blank"]);
         (Allocator.Narrow.Value, Emitter.Asked.Value) = (mask, asked);
@@ -67,7 +74,8 @@ public static class X64Pressure {
             for (var k = 0; k < sets; k++) {
                 var mask = 0UL;
                 foreach (var r in Gprs.OrderBy(_ => rng.Next()).Take(rng.Next(1, 4))) mask |= Demand.Bit(r);
-                foreach (var x in Enumerable.Range(0, 16).OrderBy(_ => rng.Next()).Take(rng.Next(1, 3))) mask |= Demand.Bit((Xmm)x);
+                // Two vector registers, the fewest that hold a carry-less product's two factors (Code.MultiplyCarryless).
+                foreach (var x in Enumerable.Range(0, 16).OrderBy(_ => rng.Next()).Take(2)) mask |= Demand.Bit((Xmm)x);
                 Allocator.Narrow.Value = mask;
                 shown.Add($"{mask:X}");
                 try {
