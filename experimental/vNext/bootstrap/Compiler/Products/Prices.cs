@@ -109,12 +109,19 @@ public static class Prices {
                 }
             }
         }
-        var width = now.Keys.Max(n => n.Length);
+        var file = Path.Combine(home, Board);
+        var stored = !File.Exists(file) ? new Dictionary<string, string>(StringComparer.Ordinal) : Lines(File.ReadLines(file));
+        // A line withdrawn now keeps the stored board's line: the replay cannot price it, which says nothing of the price.
+        var kept = Kept(now.ToDictionary(p => p.Key, p => $"{p.Value}{(shares.TryGetValue(p.Key, out var s) && s.Length > 0 ? "  " + s : "")}", StringComparer.Ordinal),
+            stored, withdrawn.Select(w => w.Line));
+        var width = kept.Keys.Max(n => n.Length);
         string Line(string name, object price) => $"{name.PadRight(width)}  {price}{(shares.TryGetValue(name, out var s) && s.Length > 0 && price is Price ? "  " + s : "")}";
-        var (file, text) = (Path.Combine(home, Board), Head + "\n" + string.Concat(now.Select(p => Line(p.Key, p.Value) + "\n")));
+        var text = Head + "\n" + string.Concat(kept.Select(p => $"{p.Key.PadRight(width)}  {p.Value}\n"));
         say(text.TrimEnd());
-        foreach (var (line, why) in withdrawn) say($"withdrawn: {line}, since its replay parts from the run: {string.Join("; ", why)}");
-        var was = !File.Exists(file) ? [] : File.ReadLines(file).Where(l => !l.StartsWith('#')).Select(l => l.Split("  ", 2)).ToDictionary(l => l[0], l => Price.Of(l[1].Trim()), StringComparer.Ordinal);
+        var carried = withdrawn.Where(w => stored.ContainsKey(w.Line)).Select(w => w.Line).ToHashSet(StringComparer.Ordinal);
+        foreach (var (line, why) in withdrawn) say($"withdrawn: {line}, since its replay parts from the run: {string.Join("; ", why)}{(carried.Contains(line) ? "; kept as it was" : "")}");
+        foreach (var line in carried) now[line] = Price.Of(stored[line]);
+        var was = stored.ToDictionary(p => p.Key, p => Price.Of(p.Value), StringComparer.Ordinal);
         static double Dearer(Time now, Time was) => now.For(Compared) / Math.Max(was.For(Compared), 0.1) - 1;
         var both = now.Where(p => was.ContainsKey(p.Key)).Select(p => (Name: p.Key, Now: Price.Of($"{p.Value}"), Was: was[p.Key])).ToList();
         var changed = both.Where(p => p.Now.Usual != p.Was.Usual).Select(p => (p.Name, Now: p.Now.Usual, Was: p.Was.Usual, By: Dearer(p.Now.Usual, p.Was.Usual))).OrderByDescending(p => p.By).ToList();
@@ -123,10 +130,30 @@ public static class Prices {
         foreach (var (name, time, old, by) in longer) say(Line(name, string.Create(CultureInfo.InvariantCulture, $"only at the longest: {time}, was {old} ({100 * by:+0;-0;0} %)")));
         if (was.Count > 0) foreach (var name in now.Keys.Except(was.Keys)) say(Line(name, $"{now[name]}, new"));
         foreach (var name in was.Keys.Except(now.Keys)) say(Line(name, $"removed, was {was[name]}"));
-        say($"{changed.Count(c => c.By > 0)} usually slower and {changed.Count(c => c.By < 0)} faster than in {Board}; {longer.Count} changed only at the longest");
+        var removed = was.Keys.Except(now.Keys).Count();
+        say($"{changed.Count(c => c.By > 0)} usually slower and {changed.Count(c => c.By < 0)} faster than in {Board}; {longer.Count} changed only at the longest" +
+            $"{(removed > 0 ? $"; {removed} removed" : "")}{(carried.Count > 0 ? $"; {carried.Count} withdrawn, kept as they were" : "")}");
         if (refused.Any) return refused.All;
         if (keep) Files.Whole(file, Encoding.UTF8.GetBytes(text));
         return [];
+    }
+
+    /// <summary>A board's lines by name: what follows each name, its price and what its cases did.</summary>
+    public static Dictionary<string, string> Lines(IEnumerable<string> board) =>
+        board.Where(l => !l.StartsWith('#') && l.Contains("  ")).Select(l => l.Split("  ", 2)).ToDictionary(l => l[0].TrimEnd(), l => l[1].Trim(), StringComparer.Ordinal);
+
+    /// <summary>
+    /// The lines to keep: each line priced now, and each withdrawn line as <paramref name="stored"/> has it, for a withdrawn line says that the
+    /// replay cannot price the function now, not that its price is gone. A line neither priced nor withdrawn is gone.
+    /// </summary>
+    public static SortedDictionary<string, string> Kept(IReadOnlyDictionary<string, string> now, IReadOnlyDictionary<string, string> stored, IEnumerable<string> withdrawn) {
+        var kept = new SortedDictionary<string, string>(now.ToDictionary(), StringComparer.Ordinal);
+        foreach (var line in withdrawn) {
+            if (!kept.ContainsKey(line) && stored.TryGetValue(line, out var was)) {
+                kept[line] = was;
+            }
+        }
+        return kept;
     }
 
     static double Nanoseconds(ulong picoseconds) => picoseconds == ulong.MaxValue ? double.PositiveInfinity : picoseconds / 1e3;
