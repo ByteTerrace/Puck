@@ -64,6 +64,10 @@ every(a: T, b: T in 1..) {
   wrap(q * b + r) == a
 }
 
+// Gallery model, not recorded: the gallery's day is 7 hours, 6 minutes and 47 seconds (worlds/gallery/day.puck:2),
+// and its clock counts seconds (worlds/gallery/shapes.puck:1823): a world asks where in the day it stands, once a tick.
+usual day(seconds: i64 in 0..=1000000000) { floor_modulo(a = seconds, b = 25607) }
+
 // ---- multiples
 
 /// Returns the largest multiple of `to` that is at most `x`.

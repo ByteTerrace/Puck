@@ -252,12 +252,17 @@ public sealed partial class Emitter {
     readonly List<(int At, int Statement)> lines = [];
     /// <summary>Operation currently being emitted, holding memory-operand base and index registers in <see cref="Operation.Uses"/>.</summary>
     Operation now = null!;
+    /// <summary>The index of <see cref="now"/> in the operations, and the byte ranges each operation emitted, for <see cref="Watch"/>.</summary>
+    int doing;
+    readonly List<(int Op, int From, int To)> spans = [];
     /// <summary>Returns <c>rdx</c> only when <see cref="TakesRdx"/> guarantees no live value occupies it.</summary>
     Gpr Rdx => TakesRdx(now) ? Gpr.Rdx : throw new InvalidOperationException($"{now.Code} writes rdx, where a value may live; name it in {nameof(TakesRdx)}");
     /// <summary>Reachability mask over <see cref="MachineFunction.Operations"/> computed by <see cref="Reached"/>.</summary>
     bool[] reached = [];
     /// <summary>Where a jump really goes, past labels, self-copies and other jumps. The function itself is never changed.</summary>
     readonly Dictionary<Operation, int> goes = new(ReferenceEqualityComparer.Instance);
+    /// <summary>The labels some reached branch still goes to, after <see cref="goes"/>.</summary>
+    readonly HashSet<int> targets = [];
 
     int To(Operation o) => goes.TryGetValue(o, out var label) ? label : o.Number;
 
@@ -303,6 +308,13 @@ public sealed partial class Emitter {
 
     /// <summary>For laws: emission reads its function and never changes it, so it is emitted twice and compared (spec: the owner, 12-20).</summary>
     public static readonly AsyncLocal<bool> Twice = new();
+    /// <summary>For laws: given each function as emitted, with its homes and the bytes each operation emitted.</summary>
+    public static readonly AsyncLocal<Action<Emitted>?> Watch = new();
+
+    /// <summary>A function as emitted: the operations in the order emitted, their homes, the code, and for each operation the byte
+    /// ranges it emitted (<see cref="Spans"/> index <see cref="MachineFunction.Operations"/> of <see cref="Function"/>; cold fragments
+    /// count for the operation that deferred them, and a jump folded into a compare counts for the compare).</summary>
+    public sealed record Emitted(MachineFunction Function, Allocator.Result Homes, FunctionCode Code, IReadOnlyList<(int Op, int From, int To)> Spans, int Body);
     static int twice;
     public static int EmittedTwice => twice;
 
@@ -358,11 +370,13 @@ public sealed partial class Emitter {
             }
             var o = f.Operations[i];
             lines.Add((a.Position, o.At));
+            var (start, was) = (a.Position, doing = i);
             if (o.Code == Code.Jump) {
                 if (!Follows(i, To(o))) {
                     a.Jump(labels[To(o)]);
                 }
-            } else if (o is { Code: Code.JumpUnless } && o.Kind != Kind.Float32 && Next(i) is var j && f.Operations[j] is { Code: Code.Jump } other && To(other) is var there && (Follows(j, To(o)) || a.Bound(labels[there]))) {
+            } else if (o is { Code: Code.JumpUnless } && o.Kind != Kind.Float32 && Next(i) is var j && f.Operations[j] is { Code: Code.Jump } other && To(other) is var there && (Follows(j, To(o)) || a.Bound(labels[there]))
+                && !Skipped(i, j)) {
                 // Branch directly to `there` when true. Keep a second jump if the false target does not follow.
                 a.Jump(Compared(now = o), labels[there], o.Guessed, 1 - o.Taken);
                 if (!Follows(j, To(o))) {
@@ -372,19 +386,34 @@ public sealed partial class Emitter {
             } else {
                 One(o);
             }
+            spans.Add((was, start, a.Position));
         }
+        var body = a.Position;
         a.Seldom = true;
         foreach (var c in cold) {
             c();
         }
         var (code, fixups, place) = a.Finish();
-        return new FunctionCode(f.Name, code, fixups, framed ? prologue.Unwind(place) : null, framed ? 16 + 8 * homes.Saved.Length + frame : 8, callees) {
+        var made = new FunctionCode(f.Name, code, fixups, framed ? prologue.Unwind(place) : null, framed ? 16 + 8 * homes.Saved.Length + frame : 8, callees) {
             Epilogues = [.. epilogues.Select(place)], Loops = a.Loops, Hints = a.Hints, Line = a.Line, Lines = [.. lines.Where(l => l.Statement > 0).Select(l => (place(l.At), l.Statement))],
         };
+        Watch.Value?.Invoke(new Emitted(f, homes, made, [.. spans.Select(x => (x.Op, place(x.From), place(x.To)))], place(body)));
+        return made;
     }
 
     /// <summary>Tests for a label or moves between identical homes. A loop label can still require alignment padding.</summary>
     bool Nothing(Operation o) => o.Code == Code.Label || o.Code == Code.Moves && o.Defines.Zip(o.Uses).All(m => m.Second.IsRegister && homes.Homes[m.First] == HomeOf(m.Second));
+
+    /// <summary>Tests whether a label between <paramref name="i"/> and <paramref name="j"/> is still a branch's target, so it must be bound
+    /// where the jump at <paramref name="j"/> stands (a jump to itself is one).</summary>
+    bool Skipped(int i, int j) {
+        for (var k = i + 1; k < j; k++) {
+            if (f.Operations[k] is { Code: Code.Label } label && targets.Contains(label.Number)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /// <summary>Skips labels and self-copies after a conditional jump. Its fall-through path must contain a real operation.</summary>
     int Next(int i) {
@@ -425,6 +454,7 @@ public sealed partial class Emitter {
             for (; i < ops.Count && !reached[i]; i++) {
                 reached[i] = true;
                 if (ops[i].Code is Code.Jump or Code.JumpUnless or Code.Turn) {
+                    targets.Add(To(ops[i]));
                     waiting.Push(at[To(ops[i])]);
                 }
                 if (ops[i].Code is Code.Jump or Code.Return or Code.Fault) {
@@ -467,15 +497,17 @@ public sealed partial class Emitter {
 
     /// <summary>Defers emission of a cold fragment until after the main function body.</summary>
     void Later(Action code) {
-        var o = now;
+        var (o, i) = (now, doing);
         cold.Add(() => {
-            now = o;
+            (now, doing) = (o, i);
+            var start = a.Position;
             code();
+            spans.Add((i, start, a.Position));
         });
     }
 
     /// <summary>Tests whether to reserve <c>rdx</c> as scratch for <paramref name="o"/>. Call clobbers are handled separately.</summary>
-    internal static bool TakesRdx(Operation o) => o.Code switch {
+    public static bool TakesRdx(Operation o) => o.Code switch {
         Code.Label or Code.Jump or Code.JumpUnless or Code.Turn or Code.Moves or Code.Parameters or Code.Return or Code.Call => false,
         Code.Unary when o.UnaryOp == UnaryOp.Sqrt && (o.Kind == Kind.Unit64 || o.From == Kind.U128 && o.Uses.Length == 2) => true,
         Code.Unary or Code.Select or Code.Load or Code.Store or Code.Update or Code.Address or Code.AddressOf or Code.Buffer or Code.Carry or Code.MultiplyCarryless or Code.Checksum or Code.Fault => false,
@@ -896,7 +928,9 @@ public sealed partial class Emitter {
             return;
         }
         if (In(y, d) && !Is(x, d)) {
-            if (Commutes(o.Arith)) {
+            // Swap only when x neither reads d (a folded address through it) nor is narrower in memory than the operation is wide
+            // (a fixed32 or i32 load is sign-extended, never read as eight bytes).
+            if (Commutes(o.Arith) && !In(x, d) && !(x.IsMemory && wide && k.Size < 8)) {
                 (x, y) = (y, x);
             } else if (o.Arith == Arith.Sub && Is(y, d) && x is { IsConstant: true, Constant: 0 }) {
                 a.Negate(d);

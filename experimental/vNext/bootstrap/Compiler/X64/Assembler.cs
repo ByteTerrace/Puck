@@ -602,8 +602,9 @@ public sealed class Assembler {
         _ => false,
     };
 
-    /// <summary>Returns the source register before inversion for VEX.vvvv, using zero when the field is reserved.</summary>
-    static int First(int escape, int opcode, int reg) => (escape, opcode) is (1, 0x10 or 0x11 or 0x28 or 0x29 or >= 0x2C and <= 0x2F or 0x5B or 0x6E or 0x6F or 0x70 or 0x7E or 0x7F or 0xD6) or (0x3A, >= 0x14 and <= 0x17) ? 0 : reg;
+    /// <summary>Returns the source register before inversion for VEX.vvvv, using zero when the field is reserved (as for <c>vptest</c>, whose
+    /// vvvv must be 1111b or it raises #UD).</summary>
+    static int First(int escape, int opcode, int reg) => (escape, opcode) is (1, 0x10 or 0x11 or 0x28 or 0x29 or >= 0x2C and <= 0x2F or 0x5B or 0x6E or 0x6F or 0x70 or 0x7E or 0x7F or 0xD6) or (0x3A, >= 0x14 and <= 0x17) or (0x38, 0x17) ? 0 : reg;
 
     /// <summary>Encodes a 256-bit VEX <c>0F xx</c> or <c>0F 38 xx</c> (when <paramref name="opcode"/> &gt; <c>0xFF</c>) instruction.</summary>
     public void Whole(int opcode, Xmm d, Xmm x, Xmm y) => Vex(0x66, false, opcode > 0xFF ? 0x38 : 1, opcode & 0xFF, (int)d, (int)x, (Gpr)y, true);
