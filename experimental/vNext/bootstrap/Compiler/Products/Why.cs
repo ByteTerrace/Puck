@@ -5,20 +5,55 @@ namespace Puck.Compiler;
 
 /// <summary>Answers questions about the state after a tick by replaying the checked source.</summary>
 internal static partial class Why {
-    internal static void Say(string path, string field, ulong tick, string dice, bool deeper, Action<string> say) {
+    static Compiled Compile(string path) {
         var files = Files.Find([path]);
         var root = Files.Root(files);
         var made = new Session().Compile([.. files.Select(file => Files.Read(root, file))], true);
         if (!made.Succeeded) throw new IOException(string.Join('\n', made.Diagnostics));
         if (made.Worlds.Count != 1) throw new IOException("Give the sources of one world.");
+        return made;
+    }
+
+    internal static void Say(string path, string field, ulong tick, string dice, bool deeper, string? against, Action<string> say) {
+        var made = Compile(path);
         var world = made.Worlds.Single();
         var place = Find(world, field);
         var history = new History(made, world, LocalPlayer.IdentityOf(world.World, dice), tick);
-        history.PlayTo(tick);
-        var (time, offset) = place.Writer(history.Last);
-        var answer = place.Read(history.Memory);
-        say($"{field} = {answer} after tick {tick} ({(time == 0 ? "never written" : $"last written at tick {time}")})");
-        if (time != 0) history.Explain(time, offset, deeper, say);
+        void Answer(History replay, Location location, ulong when) {
+            var (time, offset) = location.Writer(replay.Last);
+            var value = location.Read(replay.Memory);
+            say($"{field} = {value} after tick {when} ({(time == 0 ? "never written" : $"last written at tick {time}")})");
+            if (time != 0) replay.Explain(time, offset, deeper, say);
+        }
+        if (against is null) {
+            history.PlayTo(tick);
+            Answer(history, place, tick);
+            return;
+        }
+
+        bool seed = against.Length is > 0 and <= 32 && against.All(char.IsAsciiHexDigit);
+        var edited = seed ? made : Compile(against);
+        var other = edited.Worlds.Single();
+        if (world.World != other.World) throw new IOException($"Compare two versions of `{world.World}`. The second world is `{other.World}`.");
+        var target = Find(other, field);
+        if (target.Type != place.Type) throw new IOException($"The type of `{field}` changed. Select a field with the same type in both worlds.");
+        var second = new History(edited, other, LocalPlayer.IdentityOf(other.World, seed ? against.ToLowerInvariant() : dice), tick);
+
+        // A difference can disappear again. Stop at the first unequal pair, even if the final values match.
+        for (ulong t = 0; ; t++) {
+            history.PlayTo(t);
+            second.PlayTo(t);
+            if (!history.Memory.AsSpan(place.Offset, place.Size).SequenceEqual(second.Memory.AsSpan(target.Offset, target.Size))) {
+                say($"{field} first difference at tick {t}");
+                say($"In {path} with dice {dice}");
+                Answer(history, place, t);
+                say(seed ? $"With dice {against}" : $"In {against} with dice {dice}");
+                Answer(second, target, t);
+                return;
+            }
+            if (t == tick) break;
+        }
+        say($"{field} has no difference through tick {tick}.");
     }
 
     sealed record Location(int Offset, LType Type) {

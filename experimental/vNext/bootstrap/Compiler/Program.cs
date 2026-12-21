@@ -15,8 +15,9 @@ public static class Program {
                                                   Resume from <dir>/run/<world>[+<world>...].
                                                   --fresh replaces that save. Use --fresh --dice d to repeat a seed
                                                   (1 to 32 hex digits). --frames includes healthy 300-frame reports.
-        puckc why <path> <instance.field> --tick n [--dice d] [--deeper]
+        puckc why <path> <instance.field> --tick n [--dice d] [--deeper] [--against <dice|path>]
                                                   Explain the last assignment and the values that led to it.
+                                                  --against finds the first difference in that field through tick n.
         puckc check <path>... [--fix] [--json]    Check sources and run examples and `every` tests. --fix applies
                                                   edits marked as fixes in place, even if errors remain.
                                                   --json prints diagnostics as JSON Lines and omits file update notices.
@@ -90,6 +91,7 @@ public static class Program {
         var identity = new Dictionary<string, string>(StringComparer.Ordinal);
         ulong ticks = 0;
         bool deeper = false;
+        string? against = null;
         string? only = null;
         var runs = Times.Runs;
         var (fresh, frames, headless, dice, listing, upper, weave) = (false, false, false, (string?)null, false, false, false);
@@ -99,6 +101,7 @@ public static class Program {
                 case "--frames" when args[0] == "run": frames = true; break;
                 case "--headless" when args[0] == "run": headless = true; break;
                 case "--deeper" when args[0] == "why": deeper = true; break;
+                case "--against" when args[0] == "why" && i + 1 < args.Length: against = args[++i]; break;
                 case "--tick" when args[0] == "why":
                     if (++i >= args.Length || !ulong.TryParse(args[i], out ticks) || ticks == 0) {
                         Console.Error.WriteLine("puckc: --tick requires a positive integer");
@@ -145,7 +148,7 @@ public static class Program {
                 return 2;
             }
             try {
-                Why.Say(paths[0], paths[1], ticks, dice ?? "0", deeper, Console.WriteLine);
+                Why.Say(paths[0], paths[1], ticks, dice ?? "0", deeper, against, Console.WriteLine);
                 return 0;
             } catch (Exception e) when (e is IOException or UnauthorizedAccessException or Formats.Refusal) {
                 Console.Error.WriteLine($"puckc: {e.Message}");

@@ -11,6 +11,8 @@ public sealed class LawFailure(string message) : Exception(message) {
 public static class Runner {
     static readonly Law[] Quick = [
         new("why/scalar", WhyLaws.Scalar),
+        new("why/against", WhyLaws.Against),
+        new("why/scoop", WhyLaws.Scoop),
         new("why/loops", WhyLaws.Loops),
         new("why/rebound", WhyLaws.Rebound),
         new("front/one-lane", OneLaneLaws.Check),

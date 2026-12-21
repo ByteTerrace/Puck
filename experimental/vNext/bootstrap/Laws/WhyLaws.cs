@@ -76,6 +76,49 @@ public static class WhyLaws {
             "cushions.puck:127", "was false", "cushions.puck:126", "raw (1, -2)");
     }
 
+    public static void Against() {
+        const string source = """
+            module Door
+            random toss
+            state { age: u32 = 0 coins: u32 = 0 face: u32 = 0 }
+            tick {
+              age = sat(age + 1)
+              coins = 7
+              if age == 2 { coins = 8 }
+              face = next(toss)
+            }
+            world hall {
+              rate 30
+              Door()
+              budget { cpu 64 KiB, gpu 1 MiB }
+            }
+            """;
+        var game = World(source);
+        var edited = World(source.Replace("coins = 8", "coins = 9", StringComparison.Ordinal));
+        Includes(Ask(game, "Door.coins", 3, "--dice", "1", "--against", edited),
+            "first difference at tick 2", "Door.coins = 8", "Door.coins = 9", "case.puck:7");
+        Includes(Ask(game, "Door.coins", 3, "--dice", "1", "--against", "2"), "no difference through tick 3");
+        Includes(Ask(game, "Door.face", 3, "--dice", "1", "--against", "2"), "first difference at tick 1", "case.puck:8");
+    }
+
+    public static void Scoop() {
+        string Setup(bool old) {
+            var folder = Scratch.Fresh("why");
+            foreach (var file in Directory.GetFiles(Path.Combine(Paths.Root, "worlds", "pinball"), "*.puck")) {
+                var text = File.ReadAllText(file);
+                if (Path.GetFileName(file) == "eclipse.puck") {
+                    text = text.Replace("begin {", "begin {\n  manual = true\n  live = true\n  silver = eject(right = false)", StringComparison.Ordinal);
+                    if (old) text = text.Replace("p = (sign * 10.25, -18), v = (sign * 0.16, 0.8)",
+                        "p = (sign * 8, -20), v = (-sign * 0.48, 0.85)", StringComparison.Ordinal);
+                }
+                File.WriteAllText(Path.Combine(folder, Path.GetFileName(file)), text);
+            }
+            return folder;
+        }
+        Includes(Ask(Setup(true), "Eclipse.totals[0].scoops", 14, "--dice", "1", "--against", Setup(false)),
+            "first difference at tick 14", "scoops = 1", "scoops = 0", "scoops +=", "sunk = true");
+    }
+
     public static void Scalar() {
         var game = World("""
             module Door
