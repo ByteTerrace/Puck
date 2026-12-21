@@ -9,7 +9,7 @@ public sealed record Identity(Digest Federation, Digest Maker, string Family, st
 
     public byte[] Encode() {
         var family = Encoding.UTF8.GetBytes(Family);
-        Require.That(family.Length is >= 1 and <= MostFamily, "INP01", $"World family '{Family}' is {family.Length} {(family.Length == 1 ? "byte" : "bytes")}; expected 1..={MostFamily} UTF-8 bytes");
+        Require.That(family.Length is >= 1 and <= MostFamily, "INP01", $"World family `{Family}` is {family.Length} {(family.Length == 1 ? "byte" : "bytes")}; expected 1..={MostFamily} UTF-8 bytes");
         return new ByteWriter().D(Federation).D(Maker).Bytes(family).Zeros(MostFamily - family.Length).Bytes(Convert.FromHexString(Nonce)).ToArray();
     }
 
@@ -22,23 +22,25 @@ public sealed record Identity(Digest Federation, Digest Maker, string Family, st
     public Digest World => Hash.Tagged("puck.world.v2", Encode());
 }
 
+/// <summary>Binds a port to the world at its other end, or to none if zero.</summary>
 public sealed record Route(ushort Port, Digest World);
 public sealed record Command(ushort Seat, byte[] Bytes) {
     public bool Equals(Command? o) => o is not null && Seat == o.Seat && Bytes.AsSpan().SequenceEqual(o.Bytes);
     public override int GetHashCode() => Seat;
 }
-public sealed record Sample(ushort Port, Digest Sender, ulong SenderTick, byte[] Bytes) {
-    public bool Equals(Sample? o) => o is not null && Port == o.Port && Sender == o.Sender && SenderTick == o.SenderTick && Bytes.AsSpan().SequenceEqual(o.Bytes);
+/// <summary>The value that the port's world exported at its tick <paramref name="SenderTick"/>.</summary>
+public sealed record Sample(ushort Port, ulong SenderTick, byte[] Bytes) {
+    public bool Equals(Sample? o) => o is not null && Port == o.Port && SenderTick == o.SenderTick && Bytes.AsSpan().SequenceEqual(o.Bytes);
     public override int GetHashCode() => Port;
 }
-public sealed record Event(ushort Port, Digest Sender, ulong Seq, byte[] Bytes) {
-    public bool Equals(Event? o) => o is not null && Port == o.Port && Sender == o.Sender && Seq == o.Seq && Bytes.AsSpan().SequenceEqual(o.Bytes);
+public sealed record Event(ushort Port, ulong Seq, byte[] Bytes) {
+    public bool Equals(Event? o) => o is not null && Port == o.Port && Seq == o.Seq && Bytes.AsSpan().SequenceEqual(o.Bytes);
     public override int GetHashCode() => Port;
 }
 public sealed record Ack(ushort Port, ulong Floor);
 
-/// <summary>Stores pre-tick event-port state. <see cref="Floor"/> is acknowledged for outbound ports; <see cref="NextSeq"/> is unused for inbound ports.</summary>
-public readonly record struct EventState(Digest Peer, ulong Floor, ulong NextSeq);
+/// <summary>Stores a port's pre-tick state: its <see cref="Peer"/>, and for event ports the sequence numbers. <see cref="Floor"/> is acknowledged for outbound ports; <see cref="NextSeq"/> is unused for inbound ports.</summary>
+public readonly record struct PortState(Digest Peer, ulong Floor, ulong NextSeq);
 
 /// <summary>Represents all sealed inputs delivered to one world for one simulation tick.</summary>
 public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Seq<Command> Commands, Seq<Sample> Samples, Seq<Event> Events, Seq<Ack> Acks) {
@@ -59,11 +61,11 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
         }
         w.U16(Samples.Count);
         foreach (var s in Samples) {
-            w.U16(s.Port).D(s.Sender).U64(s.SenderTick).U32(s.Bytes.Length).Bytes(s.Bytes);
+            w.U16(s.Port).U64(s.SenderTick).U32(s.Bytes.Length).Bytes(s.Bytes);
         }
         w.U16(Events.Count);
         foreach (var e in Events) {
-            w.U16(e.Port).D(e.Sender).U64(e.Seq).U32(e.Bytes.Length).Bytes(e.Bytes);
+            w.U16(e.Port).U64(e.Seq).U32(e.Bytes.Length).Bytes(e.Bytes);
         }
         w.U16(Acks.Count);
         foreach (var a in Acks) {
@@ -101,18 +103,16 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
         var samples = new List<Sample>();
         for (int i = 0, n = r.U16("sample count"); i < n; i++) {
             var port = r.U16("sample port");
-            var sender = r.D("sample sender");
             var st = r.U64("sample sender tick");
             var len = (int)Math.Min(r.U32("sample length"), int.MaxValue);
-            samples.Add(new Sample(port, sender, st, r.Bytes(len, "sample bytes").ToArray()));
+            samples.Add(new Sample(port, st, r.Bytes(len, "sample bytes").ToArray()));
         }
         var events = new List<Event>();
         for (int i = 0, n = r.U16("event count"); i < n; i++) {
             var port = r.U16("event port");
-            var sender = r.D("event sender");
             var seq = r.U64("event seq");
             var len = (int)Math.Min(r.U32("event length"), int.MaxValue);
-            events.Add(new Event(port, sender, seq, r.Bytes(len, "event bytes").ToArray()));
+            events.Add(new Event(port, seq, r.Bytes(len, "event bytes").ToArray()));
         }
         var acks = new List<Ack>();
         for (int i = 0, n = r.U16("ack count"); i < n; i++) {
@@ -157,12 +157,11 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
     /// <summary>
     /// Validates this input against <paramref name="plan"/> and optional pre-tick <paramref name="portState"/> (<c>INP04</c>, <c>INP06</c>–<c>INP09</c>, <c>INP14</c>–<c>INP16</c>).
     /// </summary>
-    /// <remarks>Supply the state of each affected event port before routing. Omit it to skip checks that depend on prior state.</remarks>
-    public void Check(Plan plan, Func<Digest, LayoutDescriptor> layouts, Func<ushort, EventState>? portState = null) {
-        var changes = new Dictionary<ushort, EventState>();
+    /// <remarks>Supply the state of each affected port before routing. Omit it to skip checks that depend on prior state.</remarks>
+    public void Check(Plan plan, Func<Digest, LayoutDescriptor> layouts, Func<ushort, PortState>? portState = null) {
+        var changes = new Dictionary<ushort, PortState>();
         foreach (var rt in Routes) {
-            var ok = rt.Port < plan.Ports.Count && plan.Ports[rt.Port].Kind is PortKind.EventIn or PortKind.EventOut;
-            Require.That(ok, "INP06", $"Route references port {rt.Port}, which is not an event port in the plan. Use a valid event port index.");
+            Require.That(rt.Port < plan.Ports.Count, "INP06", $"Route references port {rt.Port}, which does not exist in the plan ({plan.Ports.Count} {(plan.Ports.Count == 1 ? "port" : "ports")}). Use a valid port index.");
             if (portState is null) continue;
             var before = portState(rt.Port);
             if (before.Peer == rt.World) continue;
@@ -171,9 +170,9 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
                 var pending = before.NextSeq - 1 - before.Floor;
                 Require.That(pending == 0, "INP15", $"Cannot re-route port {rt.Port} with {pending} pending {(pending == 1 ? "event" : "events")}. Wait for acknowledgements first.");
             }
-            changes[rt.Port] = new EventState(rt.World, 0, outbound ? 1UL : 0);
+            changes[rt.Port] = new PortState(rt.World, 0, outbound ? 1UL : 0);
         }
-        EventState? State(ushort port) => changes.TryGetValue(port, out var value) ? value : portState?.Invoke(port);
+        PortState? State(ushort port) => changes.TryGetValue(port, out var value) ? value : portState?.Invoke(port);
         foreach (var c in Commands) {
             Require.That(c.Seat < plan.Seats.Count, "INP06", $"Command references seat {c.Seat}, which does not exist in the plan ({plan.Seats.Count} {(plan.Seats.Count == 1 ? "seat" : "seats")}). Use a valid seat index.");
             var layout = layouts(plan.Seats[c.Seat].Layout);
@@ -186,9 +185,11 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
             Require.That(ok, "INP06", $"Invalid port `{port}` for {what}. Expected a port of kind `{kind}`.");
             return plan.Ports[port];
         }
+        void Bound(ushort port, string what) => Require.That(State(port) is not { Peer.IsZero: true }, "INP16", $"{what} on port `{port}`, which is bound to no world. Route the port first.");
         foreach (var s in Samples) {
             var p = PortOf(s.Port, PortKind.SampledIn, "a sampled input");
             Require.That(s.Bytes.Length == p.MaxBytes, "INP07", $"Sample on port {s.Port} is {s.Bytes.Length} {(s.Bytes.Length == 1 ? "byte" : "bytes")}, expected {p.MaxBytes} {(p.MaxBytes == 1 ? "byte" : "bytes")}. Record the full export record.");
+            Bound(s.Port, "Sample");
             Value(layouts(p.Layout), s.Bytes, $"port {s.Port}'s sample");
         }
         foreach (var group in Events.GroupBy(e => e.Port)) {
@@ -196,11 +197,9 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
             var state = State(group.Key);
             var floor = state?.Floor;
             var k = 0;
+            Bound(group.Key, "Event");
             foreach (var e in group) {
                 k++;
-                if (state is { } inbound)
-                    Require.That(!inbound.Peer.IsZero && e.Sender == inbound.Peer, "INP16",
-                        $"Event on port `{e.Port}` from `{e.Sender}` must match a nonzero routed peer. Current peer is `{inbound.Peer}`.");
                 var ok = e.Seq != 0 && (floor is null || (e.Seq > floor && e.Seq - floor == (ulong)k))
                     && k <= p.Capacity && e.Bytes.Length <= p.MaxBytes;
                 Require.That(ok, "INP08", $"Event `{e.Seq}` on port `{e.Port}` fails a sequence, count or size check. Use positive sequence numbers, consecutive after the floor if supplied. Floor (blank if unknown) `{floor}`. Capacity is `{p.Capacity}`. Received {e.Bytes.Length} {(e.Bytes.Length == 1 ? "byte" : "bytes")}. Limit per event is {p.MaxBytes} {(p.MaxBytes == 1 ? "byte" : "bytes")}.");
@@ -217,7 +216,7 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
 }
 
 /// <summary>
-/// Records a world's identity and a sequence of canonical command-only <see cref="TickInput"/> records starting at tick 1 without gaps.
+/// Records a world's identity and all that reached it, a canonical <see cref="TickInput"/> per tick from tick 1 without gaps. Switches are sealed apart.
 /// </summary>
 public sealed record Recording(Identity Of, Seq<TickInput> Inputs) {
     public static byte[] Tag => Hash.Tag("puck.recording.v2");
@@ -238,8 +237,7 @@ public sealed record Recording(Identity Of, Seq<TickInput> Inputs) {
         while (r.Remaining > 0) {
             var i = TickInput.Read(ref r).Canonical();
             Require.That(i.Tick == (ulong)inputs.Count + 1, "INP11", $"Recording tick {i.Tick} is out of sequence; expected {inputs.Count + 1}. Ticks must run consecutively from 1.");
-            var other = i.Switch is not null ? "a switch" : i.Routes.Count > 0 ? "a route" : i.Samples.Count > 0 ? "a sample" : i.Events.Count > 0 ? "an event" : i.Acks.Count > 0 ? "an acknowledgement" : null;
-            Require.That(other is null, "INP21", $"Recording tick {i.Tick} contains {other}; recordings may store seat commands only. Remove non-command inputs.");
+            Require.That(i.Switch is null, "INP21", $"Recording tick {i.Tick} contains a switch. Name the plan and its tick when playing the recording instead.");
             inputs.Add(i);
         }
         return new Recording(of, inputs.ToArray());
@@ -270,7 +268,7 @@ public sealed record TaggedSignature(string Scheme, byte[] Bytes) {
         var n = r.U32("signature length");
         var bytes = r.Bytes((int)Math.Min(n, int.MaxValue), "signature");
         Require.That(scheme == P384Signature.Scheme && n == P384Signature.Size, "INP17",
-            $"Signature on {record} must use scheme '{P384Signature.Scheme}' with {P384Signature.Size} bytes (found '{scheme}', {n} {(n == 1 ? "byte" : "bytes")}).");
+            $"Signature on {record} must use scheme `{P384Signature.Scheme}` with {P384Signature.Size} bytes (found `{scheme}`, {n} {(n == 1 ? "byte" : "bytes")})");
         P384Signature.CheckInput(bytes);
         return new TaggedSignature(scheme, bytes.ToArray());
     }
@@ -393,7 +391,7 @@ public sealed record Report(Digest World, Digest Node, uint Epoch, Digest Releas
         var report = ParseBody(text[..at]);
         var sig = text[(at + "signature ".Length)..^1].Split(' ');
         Require.That(sig.Length == 2 && sig[0] == P384Signature.Scheme && sig[1].Length == 2 * P384Signature.Size && Hex.IsLower(sig[1]), "INP17",
-            $"Report signature must use '{P384Signature.Scheme}' with {2 * P384Signature.Size} lowercase hex digits.");
+            $"Report signature must use `{P384Signature.Scheme}` with {2 * P384Signature.Size} lowercase hex digits");
         var signature = Convert.FromHexString(sig[1]);
         P384Signature.CheckInput(signature);
         return (report, signature);
@@ -404,10 +402,10 @@ public sealed record Report(Digest World, Digest Node, uint Epoch, Digest Releas
         Require.That(lines.Length == 8 && lines[^1] == "", "INP12", "Report body must contain exactly seven LF-terminated lines.");
         string Line(int n, string key) {
             var l = lines[n];
-            Require.That(l.StartsWith(key + " ", StringComparison.Ordinal), "INP12", $"Report line {n + 1} is '{l}'; expected '{key} ...'.");
+            Require.That(l.StartsWith(key + " ", StringComparison.Ordinal), "INP12", $"Report line {n + 1} is `{l}`; expected `{key} ...`");
             return l[(key.Length + 1)..];
         }
-        Require.That(lines[0] == "puck-report 1", "INP12", $"Report line 1 is '{lines[0]}'; expected 'puck-report 1'.");
+        Require.That(lines[0] == "puck-report 1", "INP12", $"Report line 1 is `{lines[0]}`; expected `puck-report 1`");
         var world = Digest.Parse(Line(1, "world"), "INP12", "world");
         var node = Digest.Parse(Line(2, "node"), "INP12", "node");
         var epoch = Decimal(Line(3, "epoch"), 4);
@@ -418,10 +416,10 @@ public sealed record Report(Digest World, Digest Node, uint Epoch, Digest Releas
         if (outcome.StartsWith("accepted ", StringComparison.Ordinal)) {
             report = new Report(world, node, (uint)epoch, release, plan, true, Decimal(outcome[9..], 7), "");
         } else {
-            Require.That(outcome.StartsWith("refused ", StringComparison.Ordinal), "INP12", $"Report line 7 is 'outcome {outcome}'; expected 'outcome accepted <tick>' or 'outcome refused <tick|prepare> <reason>'.");
+            Require.That(outcome.StartsWith("refused ", StringComparison.Ordinal), "INP12", $"Report line 7 is `outcome {outcome}`; expected `outcome accepted <tick>` or `outcome refused <tick|prepare> <reason>`");
             var rest = outcome[8..];
             var space = rest.IndexOf(' ');
-            Require.That(space > 0 && space < rest.Length - 1, "INP12", $"Report line 7 refusal 'outcome {outcome}' requires a tick or 'prepare' followed by a reason.");
+            Require.That(space > 0 && space < rest.Length - 1, "INP12", $"Report line 7 refusal `outcome {outcome}` requires a tick or `prepare` followed by a reason");
             var when = rest[..space];
             report = new Report(world, node, (uint)epoch, release, plan, false, when == "prepare" ? null : Decimal(when, 7), rest[(space + 1)..]);
         }

@@ -12,10 +12,10 @@ namespace Puck.Compiler;
 /// Extrapolates loop times and simulates known calls. Longest joins both arms of unresolved branches and uses full quotient widths.
 /// Usual avoids an arm marked by <see cref="Hints.Seldom"/> when the other is unmarked (e.g. a sum rarely needs a second word)
 /// and uses <see cref="Hints.Widths"/>: the usual quotient of a division and set bits of a deposit's mask.
-/// Usual takes a loop that only the data ends (<see cref="Turns"/>) for as many turns as it is told, and charges one wrong guess where it ends.
-/// Against the Steam Deck clock (fresh inputs each pass), 195 of 228 functions/formulas match usual within 10% and 211 within 15%, <c>gcd</c> and <c>lcm</c> at the
-/// turns of the Deck's cases. <c>Zorder.next2</c>, <c>before3</c> and <c>Chance.between</c> mispredict less than average.
-/// Half the <c>isqrt</c> inputs were ≥ 2^63, a case marked rare. A 64-bit quotient of 10 bits is narrower than the Deck's cases of <c>align_down</c> and
+/// Usual assumes the iteration count supplied by <see cref="Turns"/> for data-dependent loops and charges one misprediction on loop exit.
+/// Against the Steam Deck clock (fresh inputs each pass), 195 of 228 functions/formulas match usual within 10% and 211 within 15%, with <c>gcd</c> and <c>lcm</c> using the
+/// iteration counts of the Steam Deck cases. <c>Zorder.next2</c>, <c>before3</c> and <c>Chance.between</c> mispredict less than average.
+/// Half the <c>isqrt</c> inputs were ≥ 2^63, a case marked rare. A 64-bit quotient of 10 bits is narrower than the Steam Deck cases of <c>align_down</c> and
 /// <c>ceil_divide</c> (about 30% low).
 /// </remarks>
 public sealed class Cost(MachineCode code, Core core) {
@@ -24,8 +24,7 @@ public sealed class Cost(MachineCode code, Core core) {
     /// <summary>Resolves imported Puck functions to simulate inline, or null.</summary>
     public Func<External, Cost?> Others { get; init; } = _ => null;
     /// <summary>
-    /// Walks every loop again that a turn may have left uncopied ways out of (<see cref="Turn"/>), as one that such a turn ended is: what is walked
-    /// again must price as the first walk did, and the law <c>prices/again</c> holds it.
+    /// Re-walks every loop that may have dropped uncopied exits (<see cref="Turn"/>); the <c>prices/again</c> test verifies estimates match the single-walk path.
     /// </summary>
     public bool WalkAgain { get; init; }
     /// <summary>Basic block with decoded steps, longest/usual timings, and successor offsets (or <see cref="Returned"/>).</summary>
@@ -51,19 +50,17 @@ public sealed class Cost(MachineCode code, Core core) {
     /// <summary>Cycles at a source offset, or <c>Again</c> extra copies of entries after <c>Since</c> through <c>Before</c>.</summary>
     sealed record Spent(Spent? Before, int Line, ulong Cycles, Spent? Since = null, ulong Again = 0);
 
-    // Each slot of a price runs side by side (Time), so what the runs share is kept for all of them at once.
+    // Slots execute in parallel inside Time, so shared caches are concurrent.
     readonly ConcurrentDictionary<int, Graph> graphs = [];
     readonly ConcurrentDictionary<(int, int, bool, bool, int, (Past, Past, Past, Past, Past, Past)), ulong> known = [];
     /// <summary>
-    /// The calls priced while a loop is walked that may be walked again (<see cref="Turn"/>), by every cost on this thread, to forget if it is:
-    /// a walk again must find what the first walk found.
+    /// Calls estimated while walking a loop that may be re-walked (<see cref="Turn"/>), recorded per thread so they can be invalidated on re-walk.
     /// </summary>
     [ThreadStatic] static List<(Cost Cost, (int, int, bool, bool, int, (Past, Past, Past, Past, Past, Past)) Key)>? journal;
-    /// <summary>The loops being walked on this thread that may be walked again.</summary>
+    /// <summary>Nesting depth of active loops on this thread that may be re-walked.</summary>
     [ThreadStatic] static int keeping;
     /// <summary>
-    /// The cost of each import, as <see cref="Others"/> resolves it once. A resolver may keep what it made where only one thread may write,
-    /// and may price as it resolves, so <see cref="Time"/> resolves every import its code reaches before its runs go side by side.
+    /// Cached import estimators resolved once by <see cref="Others"/> before parallel slot simulation begins.
     /// </summary>
     readonly ConcurrentDictionary<string, Cost?> resolved = new(StringComparer.Ordinal);
     /// <summary>True once every import this code reaches is resolved.</summary>
@@ -80,11 +77,11 @@ public sealed class Cost(MachineCode code, Core core) {
     /// <summary>Stays true if a limit remains ≥ <see cref="Nobody"/> after iteration two or an imported estimator reports an unknown count.</summary>
     public bool IsUnknown { get; private set; }
 
-    /// <summary>Usual turns of a loop whose end only the data decides, as Stein's loop in <c>Wholes.gcd</c>; null charges its limit.</summary>
-    /// <remarks>Such a count belongs to the cases. Measured on the Steam Deck, <c>gcd</c> took 12.6 turns over numbers below 2^20 and 43.7 over any <c>u64</c>,
+    /// <summary>Usual iteration count for a data-dependent loop such as Stein's loop in <c>Wholes.gcd</c>; null charges its limit.</summary>
+    /// <remarks>Such a count depends on the workload. Measured on the Steam Deck, <c>gcd</c> took 12.6 iterations over numbers below 2^20 and 43.7 over any <c>u64</c>,
     /// against its limit of 64.</remarks>
     public double? Turns { get; init; }
-    /// <summary>True if the usual estimate met a loop whose end only the data decides (<see cref="Turns"/>).</summary>
+    /// <summary>Gets whether the usual estimate encountered a data-dependent loop (<see cref="Turns"/>).</summary>
     public bool IsTurned { get; private set; }
 
     /// <summary>The share in percent of unresolved data branches (<see cref="Hints.Guessed"/>), loop exits aside, that the core guesses wrong.</summary>
@@ -93,10 +90,9 @@ public sealed class Cost(MachineCode code, Core core) {
 
     /// <summary>Returns estimated picoseconds at the core's clock, or <c>ulong.MaxValue</c> on conversion overflow.</summary>
     /// <remarks>
-    /// A core begins code at any slot of a dispatch group, as the code before it leaves the group, and the start can cascade through a unit that
-    /// many instructions share: Zen 2's one multiplier priced <c>Rotations.turn</c> 78 cycles from one slot and 84 from another. So the price is
-    /// the mean over every slot, each run whole, the slots side by side. Adds <see cref="Wrong"/>% of any extra cycles with all guesses wrong.
-    /// That share, the clock's ratio and the mean truncate.
+    /// Code can start at any slot of a dispatch group depending on prior instructions, shifting execution across shared units: on Zen 2, one multiplier
+    /// estimated <c>Rotations.turn</c> at 78 cycles from one slot and 84 from another. Averages full runs across all dispatch slots in parallel, adds
+    /// <see cref="Wrong"/>% of any extra cycles with all guesses wrong, and truncates the share, clock ratio, and mean.
     /// </remarks>
     public ulong Time(string function, bool longest) {
         Resolve();
@@ -303,12 +299,11 @@ public sealed class Cost(MachineCode code, Core core) {
     }
 
     /// <summary>
-    /// Walks a loop's turns. Only the last turn's ways out of the loop leave it, so a turn that begins before the last (<see cref="Rounds"/>) drops
-    /// a way out at a branch it cannot decide, uncopied. If such a turn ends the loop after all, with no way back or as the count settled after
-    /// the second turn makes it the last, the loop is walked again from where it began, keeping every way out, with the calls priced forgotten.
+    /// Walks a loop's iterations, dropping uncopied exits on iterations known not to be the last (<see cref="Rounds"/>). If such an iteration exits
+    /// anyway, forgets calls estimated during the walk and re-walks from the loop entry keeping all exits.
     /// </summary>
     void Turn(Graph g, Loop loop, Way way, Dictionary<int, Way> left, int? line) {
-        // The count of turns only falls, so a loop of one turn has none before the last.
+        // Iteration counts only decrease, so a single-iteration loop has no earlier iterations.
         if (loop.Turns <= 1) {
             Rounds(g, loop, way, left, line, false);
             return;
@@ -342,14 +337,14 @@ public sealed class Cost(MachineCode code, Core core) {
     /// <remarks>Once iterations × loop size reaches 448 instructions or 32 iterations pass, extrapolate periods of 1–4 iterations.
     /// From iteration 32, use groups of 16 if no period matches. Leave the last iteration to simulate.</remarks>
     bool Rounds(Graph g, Loop loop, Way way, Dictionary<int, Way> left, int? line, bool dropping) {
-        // A turn adds its end until 41 are kept, and no more after a stretch of turns is passed over: so many as the turns, at most 41.
+        // Record exits until 41 are kept, stopping once a repeating period has been extrapolated.
         var (ends, turns, names, data, passed) = (new List<(ulong Cycles, Spent? Spent)>((int)Math.Min(loop.Turns, 41)), loop.Turns, new Dictionary<long, (long Cell, Past First)>(), false, false);
         for (ulong turn = 1; ; turn++) {
-            // Only the last turn's exits leave the loop: those of the turn before are spent.
+            // Only the final iteration's exits leave the loop; discard earlier exits.
             foreach (var w in left.Values) w.At.Spend();
             left.Clear();
             var (start, tests) = (way.At.Known.Copy(), new List<Test>());
-            // A turn that begins before the last drops its ways out; if it ends the loop all the same, it says so.
+            // An iteration before the last drops its exits; return false if it exits the loop anyway.
             if (Walk(g, loop, loop.Head, way, left, line, tests, !(dropping && turn < turns), out var dropped) is not { } back) {
                 return !dropped;
             }
@@ -361,13 +356,13 @@ public sealed class Cost(MachineCode code, Core core) {
                 turns = Math.Min(turns, solved);
                 var ended = !tests.Any(t => !t.Faults && (Counts(t, names, back.At.Known) || Always(g, loop, t.Block) && Until(t, names, back.At.Known) != ulong.MaxValue));
                 if (!way.Longest && loop.Usual is { } counted) {
-                    // The cases of a `usual` block counted this loop's turns. Where only the data ends it, its exit is still guessed wrong about once.
+                    // Use the `usual` block's measured iteration count; data-dependent exits still pay a misprediction.
                     (turns, data) = (Math.Clamp((ulong)Math.Round(counted), 1, turns), ended);
                 } else if (turns >= Nobody) {
                     IsUnknown = true;
                     turns = Elements ?? turns;
                 } else if (!way.Longest && ended) {
-                    // Only the data ends this loop: its exit is guessed wrong about once, and its count is that of the cases.
+                    // Data-dependent exit: charge one misprediction and clamp to the supplied typical iteration count.
                     (IsTurned, data) = (true, true);
                     if (Turns is { } usual) turns = Math.Clamp((ulong)Math.Round(usual), 2, turns);
                 }
@@ -464,7 +459,7 @@ public sealed class Cost(MachineCode code, Core core) {
         var import = slots.TryGetValue(step.Next, out var slot) ? code.Imports.FirstOrDefault(e => e.Name == slot.Target.Name) : null;
         if (import is { Convention: Convention.Puck } && Resolved(import) is { } other) {
             if (other.Core != Core) {
-                throw new InvalidOperationException($"`{import.Name}` is priced on {other.Core.Name} and its caller on {Core.Name}");
+                throw new InvalidOperationException($"`{import.Name}` is estimated on {other.Core.Name}, but its caller is estimated on {Core.Name}");
             }
             // The jump a run flips is one of this code's, not the import's.
             way = other.Into(other.Function(import.Symbol).Offset, way with { Flipped = -1 }, line) with { Flipped = way.Flipped };

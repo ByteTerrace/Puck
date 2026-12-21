@@ -33,7 +33,7 @@ export struct Chain {
   state: State                       // Worker writes free/live; frame thread writes retiring.
   use: Use                           // Frame thread sets done once all presents on this chain complete.
   blocked: bool                      // Frame thread stops acquiring/presenting until handover replaces it.
-  last: u64                          // Highest present ID submitted on this swapchain.
+  last: u64                          // Highest present ID attempted on this swapchain (including failed presents).
 }
 
 /// Whether a retiring swapchain may still have presents in flight.
@@ -89,7 +89,7 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
     return none
   }
   if result != .success { return retry(s = &s, forced = forced) }
-  let own = Vk.SurfaceCapabilitiesKHR(said).currentExtent.width != 0xFFFFFFFF      // else the surface takes the swapchain's
+  let own = Vk.SurfaceCapabilitiesKHR(said).currentExtent.width != 0xFFFFFFFF      // Otherwise the surface accepts the swapchain extent (defaults to 640x360).
   let width = if own then Vk.SurfaceCapabilitiesKHR(said).currentExtent.width else 640
   let height = if own then Vk.SurfaceCapabilitiesKHR(said).currentExtent.height else 360
   if width == 0 or height == 0 { return retry(s = &s, forced = forced) }
@@ -234,7 +234,8 @@ fn make(
   return .success
 }
 
-// Configures FIFO presentation, minImageCount + 1 images, current transform, and opaque alpha when supported.
+// Configures FIFO presentation, minImageCount + 1 images (capped at 8 and maxImageCount), current transform, and
+// opaque alpha when supported.
 fn describe(
   d: &Device.Block,
   info: &Vk.SwapchainCreateInfoKHR,
@@ -273,8 +274,8 @@ example {
   lowest(of = .opaque) == .opaque
 }
 
-/// Enables depth attachments for all live and future swapchains (worker thread only). Returns `false` on allocation
-/// failure.
+/// Enables depth attachments for all live and future swapchains (worker thread only). Sets `d.depth` before allocating
+/// and returns `false` if any live swapchain allocation fails.
 export fn give_depth(d: &Device.Block, s: &Block) -> bool {
   d.depth = true
   for i in 0..4 {
@@ -286,7 +287,8 @@ export fn give_depth(d: &Device.Block, s: &Block) -> bool {
   return true
 }
 
-/// Destroys a retired swapchain, and a surface that was replaced once no other chain references it.
+/// Destroys swapchain `c` and marks it `State.free`, also destroying its surface if replaced and no other slot
+/// references it.
 export fn destroy(d: &Device.Block, s: &Block, c: &Chain) {
   clear(d = &d, c = &c)
   if c.surface != d.surface { release_surface(d = &d, s = &s, surface = c.surface) }
@@ -319,16 +321,15 @@ fn lose_surface(d: &Device.Block, s: &Block) {
 // Worker thread entry points.
 
 /// Waits up to 2 ms for a handover request, retires finished swapchains, and rebuilds when requested.
-// During a handover the frame thread cannot acquire or present until it has its turn again, even after a timeout.
-// Finished chains are destroyed then, before building, because a storm of resizes can leave no gap between frames to do
-// it in.
+// During a handover the frame thread cannot acquire or present until Turn.frame is restored, even after a timeout.
+// Retiring finished chains before building prevents resize storms from exhausting all four slots without a gap.
 export fn work(host: Host, d: &Device.Block, s: &Block) {
   let _ = host.wait(word = address(s.go), expected = u32(Ask.nothing), timeout = 2000000)
   let asked = exchange(Ask, address(s.go), .nothing)
   retire(host = host, d = &d, s = &s, handed = asked != .nothing)
   if asked == .nothing { return }
   if asked == .lost { lose_surface(d = &d, s = &s) }
-  s.detached = false                 // after detach, take_built let every chain go before this handover
+  s.detached = false                 // Prior chains were already released by take_built after detach.
   if d.surface != 0 or Device.new_surface(host = host, d = &d) {
     s.pending = build(d = &d, s = &s, before = s.current, forced = asked != .check)
   }
@@ -372,7 +373,8 @@ export fn enter_frame(host: Host, s: &Block) -> bool {
   return false
 }
 
-/// Promotes `Block.pending` to `Block.current` and marks the displaced swapchain retiring.
+/// Promotes `Block.pending` to `Block.current` and marks the displaced swapchain `State.retiring` (`Use.done` if it
+/// never presented). If `Block.detached` is set, marks all retiring swapchains `Use.done`.
 export fn take_built(s: &Block) {
   if s.current != none {
     let prior = s.current & 3
@@ -416,5 +418,6 @@ export fn release(s: &Block, through: u64) {
 
 // Platform thread entry points.
 
-/// Signals that the window size changed so the swapchain extent is checked after the next frame.
+/// Signals that the window size changed so the swapchain extent is checked after the next frame. Does nothing if a
+/// rebuild or lost-surface request is already pending.
 export fn resized(s: &Block) { swap_if(Ask, at = address(s.rebuild), expected = .nothing, value = .check) }

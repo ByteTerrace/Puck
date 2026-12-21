@@ -4,23 +4,20 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// What one function's code takes from others (<c>spec/plan.md §1</c>, "What a function relies on"): the sentence of each
-/// function it calls, the facts that callee's declaration gives a caller, and the body of each imported callee it may copy
-/// or run. A product's build key holds each function's record, so an edit to a sentence that keeps the callee's bytes still
-/// rebuilds every caller that relied on it.
+/// Records what each function's generated code depends on (<c>spec/plan.md §1</c>, "What a function relies on"): callee signatures and reachable imported bodies.
 /// </summary>
 /// <remarks>
-/// Questions use the names of <see cref="Doors"/>: <c>Module.name</c> answers with the sentence of one declaration, an
-/// imported one's interface entry or a local one's in the same encoding, and <c>Module.name()</c> with an imported body.
-/// <c>every</c> sentences are sampled, never facts, so no question names them.
+/// Build keys include each function's record, so signature edits rebuild callers even when callee code bytes stay identical.
+/// Keys follow <see cref="Doors"/> naming: <c>Module.name</c> hashes a declaration signature, and <c>Module.name()</c> hashes an imported body.
+/// <c>every</c> properties are sampled rather than proved and never appear as dependencies.
 /// </remarks>
 public static class Relied {
-    // A law's plant reaches only the compiles of its own flow, never a law beside it.
+    // Fault-injection flags stay scoped to the current async context so parallel tests cannot interfere.
     static readonly AsyncLocal<IReadOnlySet<string>?> forgotten = new(), unkeyed = new();
     static readonly IReadOnlySet<string> None = new HashSet<string>();
-    /// <summary>For laws only: questions left out of each function's record, so that emission must refuse what relies on them.</summary>
+    /// <summary>Test-only fault injection: omits listed queries from each function's record so emission rejects calls that rely on them.</summary>
     public static IReadOnlySet<string> Forgotten { get => forgotten.Value ?? None; set => forgotten.Value = value; }
-    /// <summary>For laws only: questions left out of the build key and its reuse checks while the records keep them, as a key that forgot them would.</summary>
+    /// <summary>Test-only fault injection: omits listed queries from build keys and reuse checks while keeping them in the records.</summary>
     public static IReadOnlySet<string> Unkeyed { get => unkeyed.Value ?? None; set => unkeyed.Value = value; }
 
     /// <summary>Returns each function's questions and their answers, sorted by question, for the module's functions, tick, begin, migrate, entry and shader stages.</summary>
@@ -45,7 +42,7 @@ public static class Relied {
         return all;
     }
 
-    /// <summary>The sentence of a local function: its declaration in the encoding of an interface entry, with ranges, result bound and effect.</summary>
+    /// <summary>Returns a local function's signature encoded as an interface entry, including ranges, result bound, and effect.</summary>
     public static Digest Sentence(ModuleSymbol m, FunctionSymbol f) => new ModuleInterface(m.Name, Seq<(string, Ty)>.Empty,
         new[] { new InterfaceExport(f.Name, Signature.Of([], []), f.Parameters.Select(p => m.Outward(p.Type)).ToArray(), m.Outward(f.Result), f.Effect) { Names = f.Names, End = f.End, OutsideGpu = f.OutsideGpu?.Type } },
         Seq<Ty>.Empty, Seq<InterfaceConstant>.Empty, m.Raw).Hash;
@@ -64,10 +61,9 @@ public static class Relied {
         relied.Select(r => ($"relied {r.Key}", Hash(compiler, [.. r.Value.Where(x => !Unkeyed.Contains(x.Question))])));
 
     /// <summary>
-    /// Refuses code whose emission would take a fact from a callee that its function's record does not hold (<c>PIR14</c>):
-    /// a call to a local function needs that function's sentence, and a call to an imported one its sentence and body.
+    /// Rejects code that would rely on a callee fact missing from its function's dependency record (<c>PIR14</c>).
     /// </summary>
-    /// <remarks>Functions the compiler makes answer to the record of the one they were made from (the name before <c>'</c>).</remarks>
+    /// <remarks>Local calls require the callee signature; imported calls require both signature and body. Compiler-generated specializations reuse the origin function's record (before <c>'</c>).</remarks>
     public static void Refuse(Module pir, string module, IReadOnlyDictionary<string, IReadOnlyList<(string Question, Digest Answer)>> relied) {
         var externals = pir.Externals.ToDictionary(e => e.Name, StringComparer.Ordinal);
         var local = pir.Functions.Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
@@ -79,7 +75,7 @@ public static class Relied {
                     ? e.Convention == Convention.Puck ? [$"{e.Library}.{e.Symbol.Split(FunctionSymbol.Made)[0]}", $"{e.Library}.{e.Symbol}()"] : []
                     : local.Contains(c.Callee) && c.Callee.Split(FunctionSymbol.Made)[0] is var callee && callee != origin ? [$"{module}.{c.Callee}"] : [];
                 if (needs.FirstOrDefault(n => !held.Contains(n)) is { } missing) {
-                    throw new Refusal("PIR14", $"`@{f.Name}` calls `@{c.Callee}`, but its key does not record `{missing}`; the facts it would take from that callee are refused");
+                    throw new Refusal("PIR14", $"`@{f.Name}` calls `@{c.Callee}`, but its dependency record is missing `{missing}`; rebuild the module");
                 }
             }
         }

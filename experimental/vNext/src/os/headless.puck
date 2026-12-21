@@ -1,5 +1,5 @@
-/// Displayless Os implementation for servers and law runs. Every display, input, and file operation is a no-op
-/// returning false, null, none, 0, or an empty string.
+/// Displayless Os implementation for servers and tests. Every display, input, and file operation is a no-op returning
+/// `false`, `null`, `none`, `0`, or an empty string.
 raw module Headless implements Os
 
 export fn vulkan(host: Host) -> ptr { return null }

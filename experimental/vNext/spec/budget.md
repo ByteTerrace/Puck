@@ -79,6 +79,8 @@ body writes its arguments into a host-reserved ring. Both compile callers to kee
 those calls so each standard function’s branches stay in its own body at their
 source positions.
 
+Each world runs alone, so its [ports](input.md#5-ports) stay `none`.
+
 Each part covers 600 ticks. It records each function’s call count, its 32 most
 common argument tuples counted exactly, and 32 tuples sampled from the rest by
 frequency, each weighted by its share. A view records its length and a reference
@@ -150,9 +152,9 @@ arena(X)         = X's arena size (multiple of 4096)
 slots(X)         = 64 + 3 × round(64 + round(P_X, 8) + P_X, 64)                      (spec/layout.md §10)
 envs(B)          = Σ over instance blocks of round(40 + 8 × (reads + writes), 8)      (spec/abi.md §1)
 inputs(B)        = rate(B) × max TickInput(B)
-max TickInput(B) = 8 + 1 + 32 + 2 + 34 × (event ports) + 2 + Σ seats (4 + command size)
-                 + 2 + Σ sampled ports (46 + record size)
-                 + 2 + Σ inbound event ports capacity × (46 + max bytes)
+max TickInput(B) = 8 + 1 + 32 + 2 + 34 × ports + 2 + Σ seats (4 + command size)
+                 + 2 + Σ sampled ports (14 + record size)
+                 + 2 + Σ inbound event ports capacity × (14 + max bytes)
                  + 2 + 10 × (outbound event ports)
 ```
 

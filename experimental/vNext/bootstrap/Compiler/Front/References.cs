@@ -17,6 +17,7 @@ public sealed partial class Checker {
     /// <summary>Stores each resolved reference once by source span, even if the enclosing syntax is inspected multiple times.</summary>
     readonly Dictionary<Span, Reference> notes = [];
 
+    /// <summary>Records a resolved name reference at <paramref name="at"/> if not already recorded.</summary>
     /// <param name="home">The declaring module name, empty for this module, or null for language built-ins.</param>
     void Noted(Span at, string? home, string name, string? member, Uses use) {
         if (home is not null && at.Length > 0) {

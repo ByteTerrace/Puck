@@ -7,11 +7,11 @@ import Views
 /// Result of parsing a plan file for the current platform.
 export enum Read: u32 { good = 0 unknown = 1 elsewhere = 2 damaged = 3 }
 
-/// Parsed plan slices pointing directly into the caller's plan bytes (which must outlive this `Plan`).
+/// Parsed plan. Views borrow from the input plan bytes, which must outlive this `Plan`.
 export struct Plan {
   node: bool           /// `true` for a node plan, `false` for a world plan
   arena: u32           /// arena size in bytes (multiple of 4,096)
-  entry: u32           /// entry block code index (`0xFFFFFFFF` for world plans)
+  entry: u32           /// entry block code index (`0xFFFFFFFF` if no block matches the entry index)
   entry_at: u32        /// entry block byte offset within the arena
   run: u32             /// export ordinal of the node's `run` function
   codes: u32

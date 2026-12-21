@@ -47,7 +47,7 @@ public sealed class Shelf(string directory) {
     }
 
     /// <summary>Materializes queued entries, attempts to write them and trims after a nonempty batch. Producer failures propagate.</summary>
-    /// <remarks>What another thread queues meanwhile stays for the next call, as when a world's error ends a first start early.</remarks>
+    /// <remarks>Entries queued by other threads during the write remain queued for the next call.</remarks>
     public void Write() {
         (string File, Func<byte[]> Bytes)[] ready;
         lock (waiting) {
@@ -112,7 +112,7 @@ public sealed class Shelf(string directory) {
     }
 }
 
-/// <summary>Binary serialization helpers for cached <see cref="Shelf"/> records (internal to one compiler build).</summary>
+/// <summary>Binary serialization helpers for cached build records (internal to one compiler build).</summary>
 static class Records {
     public delegate T Read<T>(ref ByteReader r);
 
@@ -170,7 +170,7 @@ static class Records {
             Shaders = r.Each(static (ref ByteReader r) => (r.D("stage"), r.Part().ToArray())).ToDictionary(), Bodies = r.Each(static (ref ByteReader r) => (r.Text(), r.D("body"))).ToDictionary(),
             Bytes = r.Each(static (ref ByteReader r) => (r.D("hash"), r.Part().ToArray())).ToDictionary(),
             Implements = r.Maybe(), Takes = r.Each(static (ref ByteReader r) => r.Text()).ToHashSet(StringComparer.Ordinal), Travels = r.U8("travels") != 0,
-            // A record holds while the module text, its questions and its calls do, and those decide it.
+            // Dependency records remain valid as long as module text, queries, and calls do.
             Relied = r.Each(static (ref ByteReader r) => (r.Text(), (IReadOnlyList<(string, Digest)>)r.Questions())).ToDictionary(StringComparer.Ordinal),
         };
         var pir = r.Part().ToArray();

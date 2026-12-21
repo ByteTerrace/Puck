@@ -1,5 +1,5 @@
-/// Manages the process-wide virtual address pool for mapped code (`spec/image.md` §5, `spec/budget.md` §5). Raw module
-/// because it tracks OS-reserved memory pages and page-granularity allocations.
+/// Manages the process-wide virtual address pool for mapped code (`spec/image.md` §5, `spec/budget.md` §5). This module
+/// is `raw` because it tracks OS-reserved memory pages and page-granularity allocations.
 raw module Pool
 import Os
 import Wholes
@@ -37,8 +37,8 @@ fn lock(r: &Region) {
 
 fn unlock(r: &Region) { exchange(u32, address(r.lock), 0) }
 
-/// Allocates and commits a contiguous run of zeroed, writable pages covering `bytes`. Returns null if full or commit
-/// fails.
+/// Allocates and commits a contiguous run of zeroed, writable pages covering `bytes` (minimum 1 page when `bytes` is
+/// `0`). Returns `null` if full or commit fails.
 export fn take(bytes: u32) -> ptr {
   let r = &Region(address(region))
   let want = pages(bytes = bytes)

@@ -31,7 +31,7 @@ forms. Each form declares what it takes (`Demand`), and the laws check that the 
     register. The upper end (Zen 4) renames only a `mov` reload and pays a folded load about 6 cycles, so it reloads.
   - The k-word chains: `Carry`, `MultiplyWide` and `Accumulate` write their words in place in the registers they are given.
   - `Load`, `Store`, `Update` and `Address`; integer `Unary` (neg, abs, not, bswap, popcnt, lzcnt, tzcnt); a two-word add or subtract
-    that wraps (`Emitter.Summing`); a two-word value narrowed to one (`Emitter.Narrowing`).
+    that wraps (`Emitter.Summing`); a two-word value narrowed to one (`Emitter.Narrowing`); a select of integers by a one-word comparison (`Emitter.Choosing`).
 - **Hints.** A carry step's word shares its input's register. A commutative operation's result is hinted to its second input too, at the
   low end only (`Operation.Folds`): there it reads a spilled first input in its slot, where Zen 4 pays the folded load.
 - **Formulas make first the operand that needs more registers** (Sethi and Ullman's label; a tie keeps the written order), only where
@@ -53,15 +53,29 @@ probe whose bytes changed.
 | d, integer Unary | 27 functions | | follow_eager0 −2.0, r_between −5.0 | none |
 | second-input hint | 70 functions | | p_join −3.3, r_join −1.8, floor_modulo −1.4 | slope +1.4, times11 +1.1 (one mov fewer each: layout) |
 | Sethi–Ullman label | 3 functions | | follow_eager0 −4.8, follow_known −5.0 | follow_calm +5.2 |
-| d, two-word add and subtract | 45 functions | | follow −11.1, dot3_1000000 −2.3, r_join −1.9, p_join −1.9, crossed −1.8 | follow_eager0 +3.7 |
-| d, two words narrowed to one | 19 functions | | follow_calm −2.9, third4 −2.5, way_in −1.4, way_out −1.2, prod_tenth −1.2 | follow (above) |
+| d, two-word add and subtract | 45 functions | | dot3_1000000 −2.3, r_join −1.9, p_join −1.9, crossed −1.8 | follow_eager0 +3.7 |
+| d, two words narrowed to one | 19 functions | | follow_calm −2.9, third4 −2.5, way_in −1.4, way_out −1.2, prod_tenth −1.2 | none |
+| d, integer Select | 36 functions | | lim1000 −1.5, lim1000000 −1.2, dot3_1000 −0.9 | next3 +1.2 |
+| return values hinted | 13 functions | | follow_eager0 −9.4, follow_calm −3.1, value3 −2.5, r_about −2.3, slope −1.1 | p_join +5.3, r_join +1.1, sincos_half +0.9 |
 
 From the k-word rows on, all 228 probes of steam-tip were timed for each step, and the "Probes changed" column counts changed functions.
-The follow probes swing both ways at every change to `Springs.follow`: `t_follow` takes about 273 or about 288 cycles, and which one the
-code of `follow` and the rest of the image decide together. At the narrowing step the old `follow` in the new image takes 291, the new one
-in the old image 287, and no single region of the change put back moves it (deck-clock, `design/clock/kword/moved.py`). Do not judge a step by it.
+`t_follow` is not in the table and judges no step: it takes about 273 or about 288 cycles, and the code of `follow` and the rest of the image
+decide together which. At the narrowing step the old `follow` in the new image takes 291, the new one in the old image 287, and no single
+region of the change put back moves it (deck-clock, `design/clock/kword/moved.py`). The other follow probes swing both ways too, by less.
+A select's result is not hinted to its choices: that saves 7 instructions in 16 functions and makes `crossed` 2.4 slower, by what is spilled.
+
+The Steam Machine (Zen 4, upper end, 40 rounds, one layout) timed the narrowing step, 8f7fed1d7b against ed66fe7c04, in cycles a call; its
+outputs come on steam-clock-zen4:
+
+| Better | Worse |
+|---|---|
+| follow_calm −5.1, follow −5.0, follow_eager0 −3.2, follow_known −2.9, muladd −1.4, dot −1.0, times11 −0.8 | way_in +1.9, way_out +1.9, h_turn +1.1, h_join +1.0, cross3 and kcross3 +0.9 (on the line of what the clock can tell) |
+
+Eleven others are level. way_in and way_out gain on the Deck and lose there; whether the order of their moves explains it is open.
 
 In the slower rows:
+- p_join's +5.3 at the return hint takes two functions: with Rotations.join alone from the new image it is 1.9 slower, with
+  Rotations.hamilton alone 0.4, with both 5.6 (deck-clock, `design/clock/kword/given.py`). Neither spills more nor is longer.
 - gcd64's code is identical apart from a rip-relative offset, so its change is layout.
 - follow_eager0 does the same instructions in another register. Its two `cmp [slot],imm` now fold, but they sit before its loop: folding
   them left it level, so they are not where its +2.5 comes from.
@@ -72,15 +86,15 @@ In the slower rows:
    - x86/declared lists those forms and the scratch registers each writes.
    - Each form declares as register-only (`Demand.Inputs` and `Outputs`) only the operands with no memory form. A slot that folds into
      the instruction must stay a slot: reloading it costs (measured in step c, up to 5.8 cycles).
-   - Next: `Select`, then the one-word forms of `Convert`, the saturating two-word sums, two-word multiply, min, max and shifts, then the
-     rest. When no form names a register of `Scratch`, `Spare.Kept` and `Scratch` go away.
-2. **Return values hinted to rax.** Measure with the 2060's dictionary tool before and after: `mov rax,x` before `ret` was 4.9% of hot
-   instructions, and preserved push/pop sat in 103 leaf functions. Then split ranges around calls and hot loops before claiming speed.
-3. **A constant kept in a register across its uses.** Zorder.key2 at the upper end rebuilds a mask with `movabs r11` before each `pdep`;
-   Sha256 rebuilds its pshufb mask four times a block. lim1000000's loop stages its two bounds 24 times an iteration: each clamp loads
-   the same constant once for `cmp` and again for `cmov`. A loop is entered by falling through from its first `Moves` into its head
-   (`Selector.Loop`), so a wide constant that an innermost loop's arithmetic, comparisons and selects use can be made there once as a
-   value, left to the allocator. Not a constant a form reads as one: a divisor, a shift count, a mask that `Deposit` or `Extract` unrolls.
+   - Next: the one-word forms of `Convert`, a select of float32 or by a wide or float32 comparison, the saturating two-word sums, two-word
+     multiply, min, max and shifts, then the rest. When no form names a register of `Scratch`, `Spare.Kept` and `Scratch` go away.
+2. **What still copies into rax at the exit.** A returned value is hinted to its return register. Over the node, the stub, the worlds and
+   std's recorded functions (deck-clock, `design/clock/heat`), a copy into rax at the exit went from 5.2% to 2.3% of the instructions that
+   run. Nine tenths of what is left is Bits.spread2 and Zorder.pair, whose `MultiplyCarryless` still clobbers rax. Passing the hint on to
+   the values a result is computed from in place took 31 more instructions out of the node, none where code runs, and made slope 3.8 slower.
+   Then split ranges around calls and hot loops before claiming speed.
+3. **Not a wide constant kept across an innermost loop.** It was built and taken out: 6 of the same 974 functions change, none that the
+   records show running, and Pond.tick and Drift.tick grow. Only the probes gained (dot3_1000000 −3.1, next3 −4.3, lim1000000 −1.4).
 4. **Rattle's other ideas:** spill-slot packing, slots 1 KiB apart (store forwarding), vzeroupper by flow, shrink-wrapped saves, and a
    small validator run after allocation (check_alloc).
 5. **A cmovbe/cmova probe.** On the Deck, two independent cmovbe take 2.09 cycles a group (about one a cycle), and a whole product

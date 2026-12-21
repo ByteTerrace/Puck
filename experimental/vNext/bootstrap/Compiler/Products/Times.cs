@@ -4,28 +4,22 @@ using System.Globalization;
 namespace Puck.Compiler;
 
 /// <summary>
-/// The compile-time board (<c>spec/times.txt</c>): how long the compiler spends in each stage on std, the node and each
-/// world, cold (no kept products) and warm (the products a cold build kept), as the least of several builds in one process.
+/// Manages the compile-time baseline (<c>spec/times.txt</c>): per-stage durations on std, the node, and each world, cold (empty build cache) and warm (populated build cache), taking the minimum of several runs per process.
 /// </summary>
 /// <remarks>
-/// <c>puckc times</c> measures, compares each line with the kept board and flags a stage slower beyond the noise the
-/// header states; <c>--keep</c> replaces the board. Other work on a shared machine only ever adds time, so the least of the
-/// runs is kept: it moves least between boards. A stage's time is its own (<see cref="Stages"/>); <c>total</c> is the
-/// wall time of the build, so it also holds what no stage names, such as reading kept products.
+/// <c>puckc times</c> compares each line with <c>spec/times.txt</c> and flags stages slower beyond the noise thresholds; <c>--keep</c> updates the baseline. Taking the minimum reduces interference from concurrent load. Each stage reports exclusive time (<see cref="Stages"/>); <c>total</c> is wall time including unattributed work such as cache reads.
 /// </remarks>
 public static class Times {
-    /// <summary>The board's stages, in the order of a build.</summary>
+    /// <summary>Baseline stage columns in build order.</summary>
     public static readonly string[] Columns = ["parse", "check", "lower", "optimize", "emit", "link", "price", "total"];
-    /// <summary>A line is slower when it passes its kept time by more than this share and <see cref="Floor"/> both.</summary>
+    /// <summary>Relative slowdown threshold; a line is flagged only when exceeding both this share and <see cref="Floor"/>.</summary>
     public const double Share = 0.5;
-    /// <summary>Milliseconds below which no change counts: timer and scheduler noise on a short stage.</summary>
+    /// <summary>Absolute slowdown threshold in milliseconds; suppresses noise on short stages.</summary>
     public const double Floor = 5.0;
     public const int Runs = 7;
 
     /// <summary>
-    /// Edits timed after a build: one std function's body, one world's tick, and a std sentence its callers rely on. The cold
-    /// column rebuilds the edit in the session that built the sources before it (as <c>serve</c> does), the warm column in a new
-    /// session with the products that build kept (as <c>puckc build</c> after an edit does).
+    /// Incremental edit scenarios timed after a full build: a std function body, a world tick, and a std signature used by callers. The first column rebuilds in the existing session (like <c>serve</c>); the second rebuilds in a fresh session using the build cache (like <c>puckc build</c>).
     /// </summary>
     public static readonly (string Name, string Program, string File, string Was, string Now)[] Edits = [
         ("edit-body", "std", "src/std/segments.puck", "return a.p * b.q > b.p * a.q", "return a.p * b.q >= b.p * a.q"),
@@ -33,22 +27,22 @@ public static class Times {
         ("edit-sentence", "node", "src/std/presents.puck", "-> u64 in 0..=4294967302 {", "-> u64 in 0..=4294967303 {"),
     ];
 
-    /// <summary>Which column a timed stage belongs to.</summary>
+    /// <summary>Returns the baseline column for a timed stage name.</summary>
     public static string Column(string stage) => stage switch {
         "words" or "examples" => "check",
         "hash" => "lower",
         _ => Columns.Contains(stage) ? stage : "link",
     };
 
-    /// <summary>The programs on the board: std alone, the node, then each world with std.</summary>
+    /// <summary>Returns the programs included in the baseline: std alone, the node, then each world with std.</summary>
     public static List<(string Name, IReadOnlyList<string> Paths)> Programs(string home) {
         var all = Compiler.Programs.All(home);
         return [("std", [Path.Combine(home, "src", "std")]), ("node", all[0]),
             .. all.Where(p => Path.GetFileName(Path.GetDirectoryName(p[0])) == "worlds").Select(p => (Path.GetFileName(p[0]), p)).OrderBy(p => p.Item1, StringComparer.Ordinal)];
     }
 
-    /// <summary>One build of <paramref name="sources"/> with the shelf at <paramref name="kept"/>: each column's milliseconds.</summary>
-    /// <remarks>With <paramref name="session"/>, builds in it; its shelf must be <paramref name="shelf"/>, which <paramref name="write"/> writes.</remarks>
+    /// <summary>Runs one build of <paramref name="sources"/> using the build cache at <paramref name="kept"/> and returns per-column milliseconds.</summary>
+    /// <remarks>When <paramref name="session"/> is provided, its build cache must match <paramref name="kept"/>; <paramref name="write"/> controls flushing the cache.</remarks>
     static Dictionary<string, double> Once(IReadOnlyList<Source> sources, string kept, (Session Session, Shelf Shelf)? session = null, bool write = true) {
         var stages = new Stages();
         var (made_in, shelf) = session ?? (null!, new Shelf(kept));
@@ -63,7 +57,7 @@ public static class Times {
         return row;
     }
 
-    /// <summary>Measures every program: per line (<c>program stage</c>), the cold and warm medians and the runs behind them.</summary>
+    /// <summary>Measures every program and edit scenario, returning raw cold and warm run arrays (in ms) for each <c>program stage</c> line.</summary>
     public static List<(string Line, double[] Cold, double[] Warm)> Measure(string home, int runs, Action<string>? said = null) {
         var lines = new List<(string, double[], double[])>();
         var kept = Path.Combine(Path.GetTempPath(), $"puck-times-{Environment.ProcessId}");
@@ -75,7 +69,7 @@ public static class Times {
                     if (Directory.Exists(kept)) Directory.Delete(kept, true);
                     var c = Once(sources, kept);
                     var w = Once(sources, kept);
-                    if (r == 0) continue;                                    // the first pair warms the process, not the shelf
+                    if (r == 0) continue;                                    // First pair warms the process, not the build cache.
                     cold.Add(c);
                     warm.Add(w);
                 }
@@ -86,7 +80,7 @@ public static class Times {
                 var paths = Programs(home).First(p => p.Name == program).Paths;
                 var before = Files.Find(paths).Select(f => Files.Read(home, f)).ToList();
                 var edited = before.Select(x => Path.GetFullPath(Path.Combine(home, x.Path)) == Path.GetFullPath(Path.Combine(home, file)) ? new Source(x.Path, Once(x.Text, was, now)) : x).ToList();
-                if (edited.SequenceEqual(before)) throw new InvalidOperationException($"{name}: no source is {file}");
+                if (edited.SequenceEqual(before)) throw new InvalidOperationException($"{name}: no source file matches `{file}`");
                 var (resident, shelved) = (new List<Dictionary<string, double>>(), new List<Dictionary<string, double>>());
                 for (var r = 0; r <= runs; r++) {
                     if (Directory.Exists(kept)) Directory.Delete(kept, true);
@@ -99,7 +93,7 @@ public static class Times {
                     resident.Add(a);
                     shelved.Add(b);
                 }
-                said?.Invoke($"{name}: {resident.Min(c => c["total"]):0.0} ms in the session, {shelved.Min(w => w["total"]):0.0} ms from kept products");
+                said?.Invoke($"{name}: {resident.Min(c => c["total"]):0.0} ms in session, {shelved.Min(w => w["total"]):0.0} ms from build cache");
                 foreach (var column in Columns) lines.Add(($"{name} {column}", [.. resident.Select(c => c[column])], [.. shelved.Select(w => w[column])]));
             }
         } finally {
@@ -110,7 +104,7 @@ public static class Times {
 
     static string Once(string text, string was, string now) {
         var at = text.IndexOf(was, StringComparison.Ordinal);
-        if (at < 0 || text.IndexOf(was, at + 1, StringComparison.Ordinal) >= 0) throw new InvalidOperationException($"`{was}` is not in the source once");
+        if (at < 0 || text.IndexOf(was, at + 1, StringComparison.Ordinal) >= 0) throw new InvalidOperationException($"`{was}` must occur exactly once in the source");
         return string.Concat(text.AsSpan(0, at), now, text.AsSpan(at + was.Length));
     }
 
@@ -121,44 +115,44 @@ public static class Times {
 
     static string Ms(double v) => v.ToString("0.0", CultureInfo.InvariantCulture);
 
-    /// <summary>Reads a board: each line's cold and warm milliseconds by <c>program stage</c>.</summary>
+    /// <summary>Parses baseline cold and warm milliseconds keyed by <c>program stage</c>.</summary>
     public static Dictionary<string, (double Cold, double Warm)> Lines(IEnumerable<string> board) =>
         board.Where(l => !l.StartsWith('#') && l.Trim().Length > 0).Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries))
             .ToDictionary(p => $"{p[0]} {p[1]}", p => (double.Parse(p[2], CultureInfo.InvariantCulture), double.Parse(p[3], CultureInfo.InvariantCulture)), StringComparer.Ordinal);
 
-    /// <summary>Writes a board: the header, then one line per <c>program stage</c> in the order given.</summary>
+    /// <summary>Formats baseline lines after <paramref name="header"/>, preserving the input order.</summary>
     public static IEnumerable<string> Written(IEnumerable<string> header, IEnumerable<(string Line, double Cold, double Warm)> lines) =>
         header.Concat(lines.Select(l => l.Line.Split(' ') is var p ? $"{p[0],-8} {p[1],-9} {Ms(l.Cold),9} {Ms(l.Warm),9}" : ""));
 
-    /// <summary>Whether <paramref name="now"/> is slower than <paramref name="kept"/> beyond the noise.</summary>
+    /// <summary>Returns whether <paramref name="now"/> exceeds <paramref name="kept"/> beyond both noise thresholds.</summary>
     public static bool Slower(double now, double kept) => now > kept * (1 + Share) && now - kept > Floor;
 
-    /// <summary>Measures, prints each line beside the kept board and flags slower ones; with <paramref name="keep"/> replaces the board. Gives the count flagged.</summary>
+    /// <summary>Measures compile stages, prints each line beside the stored baseline, flags regressions, and optionally writes <c>spec/times.txt</c>. Returns the flagged count (0 when <paramref name="keep"/> is true).</summary>
     public static int Say(string home, bool keep, int runs, Action<string> say) {
         var file = Path.Combine(home, "spec", "times.txt");
         var stored = File.Exists(file) ? Lines(File.ReadAllLines(file)) : [];
         var measured = Measure(home, runs, say);
         var now = measured.Select(m => (m.Line, Cold: m.Cold.Min(), Warm: m.Warm.Min())).ToList();
-        // Noise: each line's spread over its runs, as a share of its median, for lines long enough to read.
+        // Spread per line: (median - min) / min, for runs long enough to exceed timer noise.
         var spreads = measured.SelectMany(m => new[] { m.Cold, m.Warm }).Where(r => r.Min() >= 5).Select(r => (Median(r) - r.Min()) / r.Min()).Order().ToArray();
         var flagged = 0;
         foreach (var (line, cold, warm) in now) {
             var was = stored.TryGetValue(line, out var w) ? w : ((double, double)?)null;
             var slow = was is { } k && (Slower(cold, k.Item1) || Slower(warm, k.Item2));
             if (slow) flagged++;
-            say($"{line,-18} {Ms(cold),9} {Ms(warm),9}{(was is { } x ? $"   kept {Ms(x.Item1)} {Ms(x.Item2)}" : "   new")}{(slow ? "   SLOWER" : "")}");
+            say($"{line,-18} {Ms(cold),9} {Ms(warm),9}{(was is { } x ? $"   baseline {Ms(x.Item1)} {Ms(x.Item2)}" : "   new")}{(slow ? "   SLOWER" : "")}");
         }
         var p50 = spreads.Length == 0 ? 0 : spreads[spreads.Length / 2];
         var p90 = spreads.Length == 0 ? 0 : spreads[(int)(spreads.Length * 0.9)];
-        say($"noise: a line's median run is {p50:P0} above its least at the median line and {p90:P0} at the 90th; slower means more than {Share:P0} and {Floor} ms");
+        say($"noise: median-over-min spread is {p50:P0} (p50) and {p90:P0} (p90); flagged when >{Share:P0} and >{Floor} ms slower");
         if (keep) {
             string[] header = [
-                $"# milliseconds to compile on {Environment.ProcessorCount} threads: the least of {runs} builds in one process after one more, cold (no kept products) then warm (the products the cold build kept)",
-                $"# a line is slower when it passes its kept time by more than {Share:P0} and {Floor} ms in either column; total is the wall time of the build",
-                "# edit-body, edit-tick and edit-sentence rebuild one edit (Times.Edits): in the session that built before it, then from the products that build kept",
+                $"# milliseconds to compile on {Environment.ProcessorCount} threads: minimum of {runs} builds after 1 warmup, cold (empty build cache) then warm (populated build cache)",
+                $"# a line is slower when exceeding its baseline by more than {Share:P0} and {Floor} ms in either column; total is wall time",
+                "# edit-body, edit-tick, and edit-sentence rebuild one edit (Times.Edits): in the existing session, then from the build cache",
             ];
             File.WriteAllText(file, string.Concat(Written(header, now).Select(l => l + "\n")));
-            say($"kept {file}");
+            say($"updated {file}");
         }
         return keep ? 0 : flagged;
     }

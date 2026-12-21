@@ -2331,9 +2331,12 @@ public sealed partial class Checker {
                     Help = where == Where.Shader ? "Narrow the operands or use `wrap(...)` if wrapping is intended."
                         : t.IsFixed || Quoted(Text(all), "") is "" ? "Narrow the operands or choose how to handle overflow with `sat(...)` or `wrap(...)`."
                         : inside ? $"Only the whole value may leave its type before an `else`. For overflow to take a branch, give the {word} its own: `let {word}: {t} = {Text(all)} else {{ ... }}`. Or choose `sat({Text(all)})` or `wrap({Text(all)})`, or compute the whole in a wider type."
-                        : $"{(Widened(t.IsSigned) is { } exactly ? $"For the exact {word} write `{exactly}`. " : "")}Use `wrap({Text(all)})` to continue from {(exact.Low >= full.Low ? $"`{full.Low}`" : "the other limit")}, `sat({Text(all)})` to stop at {(exact.Low >= full.Low ? $"`{full.High}`" : "the nearest limit")}, or narrow the operands.",
+                        : $"{(Widened(t.IsSigned) is { } exactly ? $"For the exact {word} write `{exactly}`. " : "")}Use `{As("wrap")}` to continue from {(exact.Low >= full.Low ? $"`{full.Low}`" : "the other limit")}, `{As("sat")}` to stop at {(exact.Low >= full.Low ? $"`{full.High}`" : "the nearest limit")}, or narrow the operands.",
                 }, Stand(all, $"wrap({Text(all)})"));
             }
+            // The operation inside `wrap` or `sat`. `a += 3` is a statement and has to be written out as `a = wrap(a + 3)`.
+            string As(string function) => summing && compound is { Compound: { } value } sum && value.Span == all && Lengthened(sum, [Stand(all, $"{function}({Text(all)})")]) is [var whole]
+                ? whole.Text : $"{function}({Text(all)})";
             // The same line with operands of a type that holds both and the result. A bare number takes the other one's type.
             string? Widened(bool signed) {
                 if (where == Where.Constant || type.Type.IsVector || !t.IsInt || (signed ? new[] { Ty.I32, Ty.I64 } : [Ty.U64]).FirstOrDefault(w => new[] { a.Range, b.Range, exact }.All(r => r.Within(Range.Of(w.Pir!)))) is not { } wide) {

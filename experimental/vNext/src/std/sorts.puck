@@ -2,13 +2,13 @@
 /// rank sort for few keys, LSD radix sort for the rest.
 module Sorts
 
-// Always use rank sort through this many keys, in buffers of its own.
+// Use rank sort with stack scratch buffers up to this many keys when insertion sort does not finish.
 const few: u64 = 24
 // Allow this many keys plus one per deciding bit before switching from rank sort to radix sort.
 const few_beside_bits: u64 = 18
 const most_ranked: u64 = few_beside_bits + 64
 
-// Returns whether at most one key in eight is less than the key before it. In random input, half of them are.
+// Returns whether at most n / 8 adjacent pairs descend. In random input without ties, half descend.
 fn near(keys: [u64]) -> bool {
   let n = length(keys)
   var down: u64 = 0
@@ -20,8 +20,8 @@ fn near(keys: [u64]) -> bool {
   return true
 }
 
-// Insertion sort that gives up after three steps per key, so one call is linear. A step places a key or moves one key up.
-// Giving up leaves a permutation that preserves ties, so another stable sort can continue from it.
+// Insertion sort bounded to 3 * n steps (each step places a key or shifts one right) so a call stays linear.
+// Stopping early writes the held key back into its free slot, preserving ties for the fallback stable sort.
 fn insert(keys: &[u64], ids: &[u32]) -> bool {
   let n = length(keys)
   var i: u64 = 0     // the key being placed
@@ -51,8 +51,8 @@ fn insert(keys: &[u64], ids: &[u32]) -> bool {
   return false
 }
 
-// Rank sort: the rank of a key is the number of keys that precede it. Compares every pair without a branch on the keys, so
-// random input causes no branch mispredictions. `to` and `to_ids` are scratch buffers.
+// Rank sort: each key's rank is the count of keys before it (equal keys earlier in input count as smaller).
+// Compares every pair without branching on key values, avoiding mispredictions on random input; `to`/`to_ids` are scratch.
 fn rank(keys: &[u64], ids: &[u32], to: &[u64], to_ids: &[u32]) -> bool {
   let n = length(keys)
   if n > most_ranked or n > length(ids) { return false }
@@ -96,7 +96,7 @@ fn deciding(keys: [u64]) -> u64 {
     two = two | (x ^ (x >> 2))
     three = three | (x ^ (x >> 3))
   }
-  // Combine each mask across lanes before intersecting. Different lanes can rule out different redundancies.
+  // OR each mask across lanes before intersecting; a bit is redundant only if every element obeys the relation, not just one lane.
   return joined(of = differ) & joined(of = one) & joined(of = two) & joined(of = three)
 }
 
@@ -139,8 +139,8 @@ fn scatter(keys: [u64], ids: [u32], to: &[u64], to_ids: &[u32], first: u64 in 0.
 /// before writing on a length mismatch, `true` on success.
 ///
 /// Nearly sorted input costs about half as much as random input, so keep the order of the last tick if you have it.
-/// Other input uses rank sort through `max(24, 18 + deciding bits)` keys, then radix sort. Each radix pass counts then
-/// scatters on eight bits starting at the lowest remaining deciding bit.
+/// Other input uses rank sort through max(24, 18 + k) keys (where k is the count of deciding bits), then radix sort.
+/// Each radix pass counts then scatters on 8 bits starting at the lowest remaining deciding bit.
 export fn by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
   let n = length(keys)
   if n != length(ids) { return false }
@@ -187,7 +187,8 @@ fn over_and_over(values: u32 in 1..=8, count: u32 in 0..=80) -> bool {
   return true
 }
 
-// Cover rank sort and radix sort, each directly and after insertion sort gives up, and input that is already sorted.
+// Covers radix sort directly (values = 2), radix sort after insertion sort stops early (values = 8), and already-sorted
+// input (values = 1). None of these cases hits rank sort (counts 40 and 80 exceed max(24, 18 + deciding bits)).
 example {
   over_and_over(values = 2, count = 40)
   over_and_over(values = 2, count = 80)

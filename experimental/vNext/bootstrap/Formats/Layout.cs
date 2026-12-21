@@ -234,7 +234,7 @@ public sealed class LayoutDescriptor {
                     target = Locate(h.Pool).Type;
                 } catch (ArgumentException) {
                 }
-                Require.That(target is PoolType, "LAY13", $"Handle target '{h.Pool}' is not a pool in this block. Specify the field path of a pool in the same block.");
+                Require.That(target is PoolType, "LAY13", $"Handle target `{h.Pool}` is not a pool in this block. Specify the field path of a pool in the same block.");
                 break;
             case StructType st:
                 foreach (var f in st.Fields) {
@@ -279,7 +279,7 @@ static partial class LayoutCheck {
     private static partial Regex KeyPattern();
 
     public static void Key(string key) =>
-        Require.That(KeyPattern().IsMatch(key), "LAY11", $"Invalid key '{key}': keys must be 1 to 64 ASCII letters, digits, or underscores. Rename the key.");
+        Require.That(KeyPattern().IsMatch(key), "LAY11", $"Invalid key `{key}`: keys must be 1 to 64 ASCII letters, digits, or underscores. Rename the key.");
 
     public static void Types(LayoutRule rule, LType t) {
         switch (t) {
@@ -307,7 +307,7 @@ static partial class LayoutCheck {
                 Named(e);
                 foreach (var v in e.Values) {
                     foreach (var bare in v.Bare) {
-                        Require.That(v.Was.Contains(bare), "LAY06", $"Variant '{v.Key}' lists bare migration key '{bare}', which is absent from its prior keys. Add '{bare}' to the variant's prior keys.");
+                        Require.That(v.Was.Contains(bare), "LAY06", $"Variant `{v.Key}` lists bare migration key `{bare}`, which is absent from its prior keys. Add `{bare}` to the variant's prior keys.");
                     }
                     if (v.Of is { } of) {
                         Types(rule, of);
@@ -334,7 +334,7 @@ static partial class LayoutCheck {
 
     static void Once(HashSet<string> seen, string key) {
         Key(key);
-        Require.That(seen.Add(key), "LAY06", $"Duplicate key '{key}' in struct or enum (including prior and retired keys). Choose a distinct key.");
+        Require.That(seen.Add(key), "LAY06", $"Duplicate key `{key}` in struct or enum (including prior and retired keys). Choose a distinct key.");
     }
 
     /// <summary>Checks distinct keys and distinct in-range numbers. Live state can still hold retired values, so those count too.</summary>
@@ -351,7 +351,7 @@ static partial class LayoutCheck {
             foreach (var w in v.Was) {
                 Once(keys, w);
             }
-            Require.That(v.Number >= low && v.Number <= high && numbers.Add(v.Number), "LAY15", $"Variant '{v.Key}' value {v.Number} is out of range for `{e.Whole.ToString().ToLowerInvariant()}` or duplicates another active or retired variant value. Assign a unique in-range value.");
+            Require.That(v.Number >= low && v.Number <= high && numbers.Add(v.Number), "LAY15", $"Variant `{v.Key}` value `{v.Number}` is out of range for `{e.Whole.ToString().ToLowerInvariant()}` or duplicates another active or retired variant value. Assign a unique in-range value.");
         }
     }
 
@@ -512,7 +512,7 @@ static class LayoutCodec {
 
     public static LayoutDescriptor Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "LAY01", "layout descriptor");
-        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "LAY02", "Layout descriptor header magic is not PUCKLAY version 1. Rebuild with the matching compiler version.");
+        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "LAY02", "Layout descriptor header magic is not `PUCKLAY` version 1. Rebuild with the matching compiler version.");
         r.Position = 8;
         var ruleValue = r.U32("rule");
         Require.That(ruleValue is 1 or 2, "LAY04", $"Invalid layout rule {ruleValue}; expected 1 (`state`) or 2 (`gpu`). Rewrite the layout descriptor.");
@@ -608,7 +608,7 @@ static class LayoutCodec {
                     if (r.U32("what a name holds") is var type && type != Nothing) {
                         var of = refer(type, "what a name holds");
                         var (size, begins, length) = (Measure.Of(of, rule).Size, r.U32("whether it begins") != 0, (int)r.U32("length of what it begins as"));
-                        Require.That(length == 0 || length == size, "LAY05", $"Variant '{key}' default payload length is {length} {(length == 1 ? "byte" : "bytes")}, expected 0 or {size} {(size == 1 ? "byte" : "bytes")}. Recompute the layout.");
+                        Require.That(length == 0 || length == size, "LAY05", $"Variant `{key}` default payload length is {length} {(length == 1 ? "byte" : "bytes")}, expected 0 or {size} {(size == 1 ? "byte" : "bytes")}. Recompute the layout.");
                         one = one with { Of = of, Begins = begins, Start = length == 0 ? new byte[size] : r.Bytes(length, "what a name begins as").ToArray() };
                     }
                     var bare = new List<string>();
@@ -650,7 +650,7 @@ static class LayoutCodec {
         LayoutCheck.Types(rule, st);
         var (_, _, want) = Measure.Struct(st, rule);
         for (var i = 0; i < want.Length; i++) {
-            Require.That(recorded[i] == want[i], "LAY05", $"Field '{st.Fields[i].Key}' offset is {recorded[i]}, expected {want[i]}. Recompute the layout.");
+            Require.That(recorded[i] == want[i], "LAY05", $"Field `{st.Fields[i].Key}` offset is {recorded[i]}, expected {want[i]}. Recompute the layout.");
         }
         return st;
     }

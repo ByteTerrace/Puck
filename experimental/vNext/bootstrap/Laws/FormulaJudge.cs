@@ -61,7 +61,7 @@ public enum Shape {
 public sealed record Formula(Shape Shape, Kind Type, int Lanes, Formula[] Of, string Text = "", Exact Worth = default) {
     public int Size => 1 + Of.Sum(f => f.Size);
 
-    /// <summary>Returns whether <paramref name="lane"/> contains no variable references.</summary>
+    /// <summary>Checks whether <paramref name="lane"/> contains no variable references.</summary>
     public bool Constant(int lane) => Shape switch {
         Shape.Lanes => Of[lane].Constant(0),
         // These have one lane and read all of their operands'.
@@ -104,9 +104,7 @@ public sealed record Formula(Shape Shape, Kind Type, int Lanes, Formula[] Of, st
     }
 }
 
-/// <summary>
-/// Independent exact-rational evaluator for fixed-point formulas per <c>spec/arithmetic.md §2</c> ("Fixed formulas").
-/// </summary>
+/// <summary>Independent exact-rational evaluator for fixed-point formulas per <c>spec/arithmetic.md §2</c> ("Fixed formulas").</summary>
 /// <remarks>
 /// Written directly from the specification without reusing compiler logic or <c>Formats/Fixed.cs</c>.
 /// </remarks>

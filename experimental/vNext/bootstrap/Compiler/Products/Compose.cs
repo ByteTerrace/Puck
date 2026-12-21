@@ -10,9 +10,9 @@ public sealed record WorldProduct(string World, Plan Plan, FrameProgram? Frame, 
     public IReadOnlyDictionary<string, string> Modules { get; init; } = new Dictionary<string, string>();
     /// <summary>Estimated tick time in picoseconds for each ticking instance with number inputs, including defaults.</summary>
     public IReadOnlyList<(string Key, string Module, ulong Time)> Ticks { get; init; } = [];
-    /// <summary>Estimated time of a tick on a core in picoseconds, usually or at the longest, each figured once. The plan states the Deck's longest.</summary>
+    /// <summary>Gets the memoized estimated tick duration in picoseconds for a core (usual or longest); the plan stores Steam Deck longest.</summary>
     public Func<X64.Core, bool, ulong> Tick { get; init; } = (_, _) => 0;
-    public LayoutDescriptor Layout(Digest hash) => Layouts.TryGetValue(hash, out var d) ? d : throw new KeyNotFoundException($"Plan for world '{World}' does not reference layout {hash}");
+    public LayoutDescriptor Layout(Digest hash) => Layouts.TryGetValue(hash, out var d) ? d : throw new KeyNotFoundException($"Plan for world `{World}` does not reference layout `{hash}`");
 }
 
 /// <summary>Composes a world and its compiled modules into a plan (<c>spec/plan.md</c>).</summary>
@@ -22,7 +22,7 @@ public static class Composer {
     /// <param name="predecessors">Prior plans eligible for migration (typically the running plan).</param>
     /// <param name="made">Per-instance compiled modules specialized with world-supplied numeric parameters.</param>
     /// <param name="cuts">Allow local migration to truncate arrays and clamp values to narrower ranges.</param>
-    /// <param name="stages">Times the pricing of ticks as <c>price</c>, if given.</param>
+    /// <param name="stages">Records tick-estimation duration under the <c>price</c> stage when provided.</param>
     public static WorldProduct? Compose(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyDictionary<string, ModuleProduct> made, IReadOnlyList<WorldProduct> predecessors, Diagnostics diagnostics, bool cuts = false, Stages? stages = null) {
         var composed = Make(world, modules, made, predecessors, diagnostics, cuts, stages ?? new Stages());
         if (composed is null) return null;
@@ -52,7 +52,7 @@ public static class Composer {
         var ports = w.Ports.OrderBy(p => p.Name, StringComparer.Ordinal).ToList();
         var fields = seats.Select(s => new Field($"seat_{s.Name}", s.Name, s.Type.ToLayout(), Seq<string>.Empty))
             .Concat(ports.Select(p => new Field($"port_{p.Name}", p.Name, new StructType(
-                new Field("sender", new ArrayType(LType.Of(Kind.U8), 32)), new Field("sender_tick", LType.Of(Kind.U64)), new Field("record", p.Type.ToLayout())), Seq<string>.Empty)));
+                new Field("sender", new ArrayType(LType.Of(Kind.U8), 32)), new Field("sender_tick", LType.Of(Kind.U64)), new Field("record", Ty.Enum.Perhaps(p.Type).ToLayout())), Seq<string>.Empty)));
         return (new LayoutDescriptor(LayoutRule.State, new StructType(fields.ToArray())), seats, ports);
     }
 
@@ -92,7 +92,7 @@ public static class Composer {
             }
             if (Native(modules[i.Module], modules) is { } native) {
                 var placed = WorldSymbol.Placed(world.Syntax).First(n => Checker.NameOf(n, 0) == i.Key);
-                diagnostics.Add("W008", world.Source, i.Span, new($"Module `{native}` has non-Puck imports and requires executable linking") { Note = world.Node is null ? "World modules access host services through the node." : "A platform implementation can resolve OS functions via `host.sym`." }, new Edit(placed.Span, "", Trust: Trust.Placeholder));
+                diagnostics.Add("W008", world.Source, i.Span, new($"Module `{native}` has non-Puck imports and requires executable linking") { Note = world.Node is null ? "World modules access host services through the node." : "A platform implementation can resolve OS functions via `host.sym`.", Help = world.Node is null ? "Remove the dependency on this module or move OS calls to a node platform module." : "Replace direct native imports with `host.sym` lookups or link as a standalone executable." }, new Edit(placed.Span, "", Trust: Trust.Placeholder));
                 return null;
             }
             if (world.Node is not null && modules[i.Module].Passes.Count > 0) {
@@ -128,7 +128,7 @@ public static class Composer {
         }
         // Aggregate tick time and stack depth across bound callees (spec/budget.md §2).
         ModuleProduct? Bound(ModuleProduct m, Pir.External e) => modules.Values.FirstOrDefault(x => x.Name == e.Library || x.Implements == e.Library) is { } x ? Target(m, x.Interface.BindingHash) : null;
-        // A tick's time on each core it is asked for, each figured once: the plan states the Deck's longest (spec/budget.md §2).
+        // Memoize tick duration per core; the plan records Steam Deck longest (spec/budget.md §2).
         var timed = new Dictionary<X64.Core, Dictionary<ModuleProduct, Cost>>(ReferenceEqualityComparer.Instance);
         var ticked = new Dictionary<(X64.Core, bool), ulong>();
         Cost Timed(ModuleProduct m, X64.Core core) {
@@ -185,9 +185,9 @@ public static class Composer {
         var plan = new Plan(node is null ? PlanKind.World : PlanKind.Node, node?.Os ?? PlanOs.Any, node is null ? world.Name : "node", world.Rate, Align(end, StateHash.BlockSize),
             node is null ? Block.None : (uint)blocks.FindIndex(b => b.Key == node.Entry), node?.RunOrdinal ?? Block.None,
             code.ToArray(), blocks.ToArray(), schedule, Seq<Copy>.Empty,
-            seats.Select(s => new Seat(s.Name, Keep(s.Type.SeatLayout), (uint)block.Locate($"seat_{s.Name}").Offset)).ToArray(),
-            ports.Select(p => new Port(p.Name, PortKind.SampledIn, Keep(p.Type.SeatLayout), (uint)block.Locate($"port_{p.Name}").Offset, 1, (uint)p.Type.SeatLayout.Size, $"{p.World}.{p.Export}")).ToArray(),
-            world.Exports.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => new PlanExport(e.Name, ExportKind.Sampled, Keep(e.Type.SeatLayout), (uint)block.Locate($"seat_{e.Seat}").Offset, (uint)e.Type.SeatLayout.Size)).ToArray(),
+            seats.Select(s => new Seat(s.Name, Keep(s.Type.InputLayout), (uint)block.Locate($"seat_{s.Name}").Offset)).ToArray(),
+            ports.Select(p => new Port(p.Name, PortKind.SampledIn, Keep(p.Type.InputLayout), (uint)block.Locate($"port_{p.Name}").Offset, 1, (uint)p.Type.InputLayout.Size, $"{p.World}.{p.Export}")).ToArray(),
+            world.Exports.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => new PlanExport(e.Name, ExportKind.Sampled, Keep(e.Type.InputLayout), blocks.First(b => b.Key == e.Instance).Offset + (uint)made[e.Instance].State.Locate(e.Field).Offset, (uint)e.Type.InputLayout.Size)).ToArray(),
             Seq<MigrationEntry>.Empty, presentSize, present, frame is null ? Seq<TargetProgram>.Empty : new[] { new TargetProgram(TargetProgram.SpirV, frame.Hash) },
             new Budget(world.Cpu, 0, world.Gpu, 0,
                 Ticking(X64.Zen2.Core, true), 5UL * (ulong)(frame?.Passes.Count ?? 0),
@@ -368,7 +368,7 @@ public static class Composer {
             var narrower = (before, now) is (ScalarType a, ScalarType b) && a.Kind == b.Kind || (before, now) is (VecType c, VecType d) && (c.Element, c.Count) == (d.Element, d.Count);
             diagnostics.Add(r.Code, symbol.Source, field.Type, !narrower ? r.Text : new Message($"Range of `{path[1]}` changed from `{before}` to `{now}`") {
                 Note = "Earlier saves can hold a value outside the new range.",
-                Help = $"Write `migrate {{ {Checker.Carries(field, running).Single()} }}` to move such a value to the nearest end.",
+                Help = $"Write `migrate {{ {Checker.Carries(field, running).Single()} }}` to clamp out-of-range values to the nearest bound.",
             }, Checker.SuggestMigration(symbol, running));
             return;
         }

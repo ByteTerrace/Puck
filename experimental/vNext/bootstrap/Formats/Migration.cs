@@ -22,7 +22,7 @@ public abstract record MigrationOp {
         public bool Whole => Kind.IsInt;
         public bool Signed => Kind.IsFixed || Int.Signed(Kind);
     }
-    /// <summary>Asks the node to count dropped array elements differed from <see cref="Began"/> without modifying the new arena.</summary>
+    /// <summary>Counts dropped array elements that differed from <see cref="Began"/> without modifying the new arena.</summary>
     public sealed record Gone(uint From, uint Count, uint Kept, string Path, Seq<byte> Began) : MigrationOp;
 
     /// <summary>Returns whether the program contains a <c>Hold</c> or <c>Gone</c> instruction (disallowed in player releases).</summary>
@@ -130,7 +130,7 @@ public static class Arena {
         var arena = new byte[plan.ArenaSize];
         foreach (var b in plan.Blocks) {
             var d = layouts(b.Layout);
-            Require.That(d.Size == b.Size, "PLN05", $"Block '{b.Key}' declares size {b.Size} {(b.Size == 1 ? "byte" : "bytes")}, but its layout size is {d.Size} {(d.Size == 1 ? "byte" : "bytes")}. Compose the plan again.");
+            Require.That(d.Size == b.Size, "PLN05", $"Block `{b.Key}` declares size {b.Size} {(b.Size == 1 ? "byte" : "bytes")}, but its layout size is {d.Size} {(d.Size == 1 ? "byte" : "bytes")}. Compose the plan again.");
             Restore.Check(d, d.Defaults);
             d.Defaults.CopyTo(arena, (int)b.Offset);
         }
@@ -161,7 +161,7 @@ public static class Arena {
     /// <summary>
     /// Executes a migration program from <paramref name="old"/> into a new default-initialized arena for <paramref name="next"/>. This interpreter skips <c>Begin</c> and emits no <c>Hold</c> or <c>Gone</c> reports.
     /// </summary>
-    /// <remarks>Throws <c>PLN20</c> on data-dependent refusals. Authored migrations require <paramref name="call"/>. It receives block copies. Only a null return commits the new bytes.</remarks>
+    /// <remarks>Throws <c>PLN20</c> on data-dependent refusals. Authored migrations require <paramref name="call"/>. It receives block copies. Only a <see langword="null"/> return commits the new bytes.</remarks>
     public static byte[] Migrate(Seq<MigrationOp> program, ReadOnlySpan<byte> old, Plan next, Func<Digest, LayoutDescriptor> layouts,
         ulong tick, Func<uint, byte[], byte[], string?>? call = null) {
         MigrationOp.Check(program, next);
@@ -325,7 +325,7 @@ public static class Derive {
     }
 
     sealed class Ctx(List<MigrationOp> ops, string instance, bool authored, LayoutRule rule, bool world) {
-        /// <summary>Gets top-level fields with missing migrations that the instance's <c>migrate</c> block assigns them.</summary>
+        /// <summary>Gets top-level fields with missing migrations that the instance's <c>migrate</c> block assigns.</summary>
         public HashSet<string> Open { get; } = [];
         public bool Cuts { get; init; }
         /// <summary>Gets the default bytes for the current container and its starting offset in the old arena.</summary>
@@ -491,7 +491,7 @@ public static class Derive {
                 return;
             }
             var whole = $"{instance}/{path}";
-            throw new Refusal("LAY08", $"Field '{whole}' changed from {o} to {n}, which cannot be migrated automatically. Keep the type or add a `migrate` block.") { Path = whole };
+            throw new Refusal("LAY08", $"Field `{whole}` changed from `{o}` to `{n}`, which cannot be migrated automatically. Keep the type or add a `migrate` block.") { Path = whole };
         }
 
         /// <summary>Guards against nesting <see cref="MigrationOp.Repeat"/> instructions while emitting array element migrations.</summary>

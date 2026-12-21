@@ -167,17 +167,17 @@ public static partial class FrontLaws {
         ("T041", View, "BODY", "fn f(a: T) -> T where T in whole { return a }\nexport fn g() -> u32 { let x = f(a = 5) return 1 }"),
         ("T041", View, "BODY", "fn f(a: u32 in 0..8) -> T where T in whole { return T(a) }\nexport fn g() -> u32 { let x = f(a = 5) return 1 }"),
         ("T041", View, "BODY", "fn f(a: T) -> T where T in whole { return a }\nexport fn g(x: fixed64) -> u32 { let y = f(a = x) return 1 }"),
-        // An integer beside lanes of `fixed64` counts wholes: `all(v <= n)` with `n <= 10` proves no more than `v <= 10` (Gemini, 18:15).
+        // An integer compared with `fixed64` lanes uses whole numbers: `all(v <= n)` with `n <= 10` only proves `v <= 10`.
         ("R015", View, "BODY", "export fn bad(v: fixed64x2 in 0..=100, n: i32 in 0..=10) -> fixed64x2 in 0..=1 { if all(v <= n) { return v } return (0, 0) }"),
-        // `wrap` stops at `abs`, `min`, `max`, `clamp` and calls; `sat` holds one operation, whose operands must fit; a formula holds nine digits.
+        // `wrap` stops at `abs`, `min`, `max`, `clamp`, and calls; `sat` holds one operation with fitting operands; formulas allow 9 digits.
         ("R001", View, "BODY", "export fn g(x: i8) -> i8 { return wrap(abs(x * x)) }"),
         ("R001", View, "BODY", "export fn g(x: i8) -> i8 { return sat(x * x + 1) }"),
         ("R016", View, "BODY", "export fn g(q: fixed64) -> bool { return q * 2 < 0.1234567891 }"),
-        // A single number is one lane: a call never fills the lanes of a point with it, whether `N` is open or not. `fixed64x3(r)` does, and only from one number.
+        // Calls never broadcast a scalar to a vector (even when `N` is open); `fixed64x3(r)` broadcasts from a scalar.
         ("T041", View, "BODY", "fn within(a: TxN, b: TxN, r: T) -> bool where T in fraction, N in 2..=4 { return sum((a - b) * (a - b)) <= r * r }\nexport fn g(p: fixed64x3, r: fixed64 in 0..=1) -> bool { return within(a = p, b = r, r = r) }"),
         ("T001", View, "BODY", "fn within3(a: fixed64x3, b: fixed64x3, r: fixed64) -> bool { return a.x - b.x <= r }\nexport fn g(p: fixed64x3, r: fixed64) -> bool { return within3(a = p, b = r, r = r) }"),
         ("T001", View, "BODY", "export fn g(p: fixed64x3) -> fixed64x3 { return fixed64x3(p) }"),
-        // A struct with lanes is named with its number of lanes, which its clause bounds, and has nothing else open.
+        // Structs parameterized by `N` require an explicit lane count within the `where` bound and no other generic parameters.
         ("T040", View, "BODY", "struct B { v: fixed64xN } where N in 2..=3\nexport fn f(b: B) -> fixed64 { return 1 }"),
         ("T040", View, "BODY", "struct B { v: fixed64xN } where N in 2..=3\nexport fn f(b: B(4)) -> fixed64 { return 1 }"),
         ("T040", View, "BODY", "struct B { v: fixed64x2 } where N in 2..=3\nexport fn f(b: B(2)) -> fixed64 { return b.v.x }"),
@@ -309,7 +309,7 @@ public static partial class FrontLaws {
         ("R011", View, "BODY", "export fn f(v: [u8], i: u64, first: bool) -> u8 { if first { if i >= length(v) { return 0 } } return v[i] }"),
         ("R011", View, "BODY", "export fn f(data: [u8]) -> u8 { var v = data var c: u8 = 0 for i in 0..length(v) bound 100 { c = v[i] v = data[0..0] } return c }"),
         ("R011", View, "BODY", "export fn f(data: [u8]) -> u8 { var v = data var c: u8 = 0 for i in 0..length(v) bound 100 { c = v[i] for j in 0..2 { v = data[0..0] } } return c }"),
-        ("R011", View, "BODY", "export fn f(to: &[u8], at: u64, text: [u8]) { if at <= length(to) { let room = to[at..] for i in 0..length(text) bound 65536 { room[i] = text[i] } } }"),  // regression for Http.put
+        ("R011", View, "BODY", "export fn f(to: &[u8], at: u64, text: [u8]) { if at <= length(to) { let room = to[at..] for i in 0..length(text) bound 65536 { room[i] = text[i] } } }"),  // `room` may be shorter than `text`
         ("R011", View, "BODY", "export fn f(v: &[u8]) { if length(v) >= 3 { store(u32, v, 1) } }"),
         ("R011", View, "BODY", "export fn f(p: ptr, n: u64) -> u64 { return length(claim([u8], p, n)) }"), ("R011", View, "BODY", "export fn f(p: ptr) -> u64 { return length(claim([u32], p, 1073741824)) }"),  // view size limit is 2^32 - 1 bytes
         ("R008", View, "BODY", "export fn f(v: [u32; 1073741824]) -> u64 { return size(v) }"),
@@ -382,10 +382,10 @@ public static partial class FrontLaws {
                 $"{text}\nexpected {code}, got:\n{string.Join('\n', c.All)}");
             Assert.True(c.All.All(d => d.Fix.Count > 0), $"diagnostic missing edit:\n{string.Join('\n', c.All)}");
             Assert.True(c.All.All(d => !d.Problem.Contains('\n') && !d.Problem.EndsWith('.')), "diagnostic problem must be one line without a trailing period");
-            if (code == "L003" && program == View) Assert.Equal(1, c.All.Count, "a missing quote should cost one message");
-            if (code is "T039" or "T041" && to.Contains("'0'")) Assert.True(c.All.Single().Message.Help!.Contains("u8('0')"), "give a letter a width by conversion");
-            if (code == "L009") Assert.True(c.All.Single() is { Trust: Trust.Placeholder, Message.Help: { } help } && help.Contains("Views.equal"), "show how to compare bytes without suggesting a byte-to-text comparison");
-            if (code == "L010") Assert.True(c.All.Single().Trust == Trust.Suggestion, "only suggest text for a letter of the wrong length");
+            if (code == "L003" && program == View) Assert.Equal(1, c.All.Count, "missing quote must produce 1 diagnostic");
+            if (code is "T039" or "T041" && to.Contains("'0'")) Assert.True(c.All.Single().Message.Help!.Contains("u8('0')"), "character literal help must suggest explicit conversion `u8('0')`");
+            if (code == "L009") Assert.True(c.All.Single() is { Trust: Trust.Placeholder, Message.Help: { } help } && help.Contains("Views.equal"), "byte-comparison help must suggest `Views.equal` without suggesting comparing bytes to text");
+            if (code == "L010") Assert.True(c.All.Single().Trust == Trust.Suggestion, "character literal of wrong length must use `Trust.Suggestion`");
             if (code is "S007" or "S010" or "L008" || to == "height + twice(step)") {
                 Assert.True(text != Diagnostics.Apply(c.All[0].Source, c.All, false), $"--fix should apply meaning-preserving edit for: {to}");
             }
@@ -405,24 +405,24 @@ public static partial class FrontLaws {
         }
         // Expect no diagnostics for the nested u64x4 calls, or R013 for a stack allocation or the inlining limit.
         const string Through = "raw module Four\nfn mixed(v: u64x4) -> u64x4 { WORK return v ^ (v >> 7) }\nfn twice(v: u64x4) -> u64x4 { return mixed(v = mixed(v = v)) }\nexport fn f(p: [u8; 32]) -> u64 { return twice(v = load(u64x4, p)).x }\n";
-        foreach (var (work, says) in new[] { ("", null), ("let room = stack(16) store(u64, room, v.x)", "'f' calls 'mixed', which takes or gives a u64x4 and so has its body put there; it has a stack"), (string.Concat(Enumerable.Range(0, 1200).Select(i => $"store(u64, address(far), {i}) ")), "that would pass 2048 operations") }) {
+        foreach (var (work, says) in new[] { ("", null), ("let room = stack(16) store(u64, room, v.x)", "`f` calls `mixed`, which passes or returns `u64x4` and must be inlined. Move `stack(...)`"), (string.Concat(Enumerable.Range(0, 1200).Select(i => $"store(u64, address(far), {i}) ")), "below 2048 operations") }) {
             var late = new Session().Compile([new Source("four.puck", Through.Replace("WORK", work) + "cell far\n")], true).Diagnostics.ToList();
             Assert.True(says is null ? late.Count == 0 : late is [{ Code: "R013" } only] && only.Problem.Contains(says), $"unexpected R013 result for {work.Length}-char body in mixed:\n{string.Join('\n', late)}");
         }
-        // What the help before an `else` writes as code compiles in place of the part.
-        // A function's argument needs a value that fits, so the product inside is refused, while `max(a * b, c)` would carry it exactly.
+        // Verify code snippets in the `else` overflow help compile when substituted in place.
+        // Function arguments must fit their parameter type, so `a * b` inside `half(...)` is refused (unlike `max(a * b, c)`).
         const string Inside = "raw module Inside\nfn half(v: i32) -> i32 { return v / 2 }\nexport fn f(a: i32, b: i32, c: i32) -> i32 { let t: i32 = half(v = a * b) + c else { return 0 } return t }\n";
         var before = Compile(Inside);
-        Assert.True(before.All is [{ Code: "R001" } refused] && refused.Message.Help!.Contains("else", StringComparison.Ordinal), $"a part that leaves its type before an `else` must be refused with R001: {string.Join('\n', before.All)}");
-        // Every piece of code in it, which leaves out words such as `else`.
+        Assert.True(before.All is [{ Code: "R001" } refused] && refused.Message.Help!.Contains("else", StringComparison.Ordinal), $"subexpression overflowing its type before `else` must report R001: {string.Join('\n', before.All)}");
+        // Extract code snippets containing `(` or `*`, excluding bare keywords such as `else`.
         var offered = System.Text.RegularExpressions.Regex.Matches(before.All[0].Message.Help!, "`([^`]*[(*][^`]*)`").Select(m => m.Groups[1].Value).ToList();
-        Assert.True(offered.Count >= 3 && offered.Any(w => w.StartsWith("let ", StringComparison.Ordinal)), $"the help must write its ways out, a `let` of its own among them: {before.All[0].Message.Help}");
+        Assert.True(offered.Count >= 3 && offered.Any(w => w.StartsWith("let ", StringComparison.Ordinal)), $"help must list valid rewrites including a separate `let` binding: {before.All[0].Message.Help}");
         foreach (var way in offered) {
-            // A `let` of its own stands before, with an `else` that returns, and its name takes the part's place.
+            // Insert a separate `let` with a returning `else` before the statement and substitute its name.
             var after = Compile(way.StartsWith("let ", StringComparison.Ordinal) && System.Text.RegularExpressions.Regex.Match(way, @"^let (\w+)") is { Success: true } named
                 ? Inside.Replace("{ let t", $"{{ {way.Replace("{ ... }", "{ return 7 }", StringComparison.Ordinal)} let t", StringComparison.Ordinal).Replace("half(v = a * b)", $"half(v = {named.Groups[1].Value})", StringComparison.Ordinal)
                 : Inside.Replace("half(v = a * b)", $"half(v = {way})", StringComparison.Ordinal));
-            Assert.True(after.All is [], $"the help offers `{way}`, which is refused: {string.Join('\n', after.All)}");
+            Assert.True(after.All is [], $"help suggests `{way}`, which fails to compile: {string.Join('\n', after.All)}");
         }
         Console.WriteLine($"front/refused: {Cases.Length} cases");
     }

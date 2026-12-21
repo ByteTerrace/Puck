@@ -40,7 +40,10 @@ public sealed record Block(string Key, Seq<string> Was, Digest Layout, uint Offs
 
 public sealed record Copy(uint From, uint To, uint Length);
 public sealed record Seat(string Key, Digest Layout, uint Offset);
-public sealed record Port(string Key, PortKind Kind, Digest Layout, uint Offset, uint Capacity, uint MaxBytes, string Source);
+public sealed record Port(string Key, PortKind Kind, Digest Layout, uint Offset, uint Capacity, uint MaxBytes, string Source) {
+    /// <summary>Returns the end, from a sampled port's offset, of its optional record of this size and alignment (<c>spec/input.md §5</c>).</summary>
+    public static long End(int size, int align) => Measure.Round(40, align) + (align + size <= 8 ? (long)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)(align + size)) : Measure.Round(align + size, Math.Max(8, align)));
+}
 public sealed record PlanExport(string Key, ExportKind Kind, Digest Layout, uint Offset, uint Size);
 public sealed record MigrationEntry(Digest From, Seq<MigrationOp> Program) {
     /// <summary>Marks a block that ran this migration or began afterwards. The marker names no source arena and contains no operations.</summary>
@@ -212,7 +215,7 @@ public sealed record Plan(
 
     public static Plan Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "PLN01", "plan");
-        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "Plan header magic is not PUCKPLN version 1. Rebuild or fetch a compatible plan.");
+        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PLN02", "Plan header magic is not `PUCKPLN` version 1. Rebuild or fetch a compatible plan.");
         r.Position = 8;
         var kind = r.U32("kind");
         var os = r.U32("os");
@@ -275,7 +278,7 @@ public sealed record Plan(
         for (var i = 0; i < nPorts; i++) {
             var key = r.Str("port key", "PLN99");
             var pk = r.U32("port kind");
-            Require.That(pk is >= 1 and <= 3, "PLN99", $"Port '{key}' has invalid kind {pk} at byte {r.Position - 4}; expected 1, 2, or 3. Compose the plan again.");
+            Require.That(pk is >= 1 and <= 3, "PLN99", $"Port `{key}` has invalid kind {pk} at byte {r.Position - 4}; expected 1, 2, or 3. Compose the plan again.");
             ports.Add(new Port(key, (PortKind)pk, r.D("port layout"), r.U32("port offset"), r.U32("port capacity"), r.U32("port max bytes"), r.Str("port source", "PLN99")));
         }
         var exports = new List<PlanExport>();
@@ -283,7 +286,7 @@ public sealed record Plan(
         for (var i = 0; i < nExports; i++) {
             var key = r.Str("export key", "PLN99");
             var ek = r.U32("export kind");
-            Require.That(ek is 1 or 2, "PLN99", $"Export '{key}' has invalid kind {ek} at byte {r.Position - 4}; expected 1 or 2. Compose the plan again.");
+            Require.That(ek is 1 or 2, "PLN99", $"Export `{key}` has invalid kind {ek} at byte {r.Position - 4}; expected 1 or 2. Compose the plan again.");
             exports.Add(new PlanExport(key, (ExportKind)ek, r.D("export layout"), r.U32("export offset"), r.U32("export size")));
         }
         var migrations = new List<MigrationEntry>();
@@ -376,15 +379,15 @@ public sealed record Plan(
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var b in Blocks) {
             foreach (var key in b.Was.Prepend(b.Key))
-                Require.That(keys.Add(key), "PLN09", $"Duplicate block key or prior key '{key}'. Give each module instance distinct keys.");
+                Require.That(keys.Add(key), "PLN09", $"Duplicate block key or prior key `{key}`. Give each module instance distinct keys.");
             var fits = b.Offset % 64 == 0 && b.Offset >= end && (ulong)b.Offset + b.Size <= ArenaSize;
-            Require.That(fits, "PLN05", $"Block '{b.Key}' at offset {b.Offset} (size {b.Size} {(b.Size == 1 ? "byte" : "bytes")}) must start on a 64-byte boundary at or after the previous end and fit in the {ArenaSize}-byte arena. Compose the plan again.");
+            Require.That(fits, "PLN05", $"Block `{b.Key}` at offset {b.Offset} (size {b.Size} {(b.Size == 1 ? "byte" : "bytes")}) must start on a 64-byte boundary at or after the previous end and fit in the {ArenaSize}-byte arena. Compose the plan again.");
             end = (ulong)b.Offset + b.Size;
             if (b.Code != Block.None) {
-                Require.That(b.Code < Code.Count, "PLN06", $"Block '{b.Key}' references code entry {b.Code}, which is out of range for {Code.Count} {(Code.Count == 1 ? "entry" : "entries")}. Compose the plan again.");
+                Require.That(b.Code < Code.Count, "PLN06", $"Block `{b.Key}` references code entry {b.Code}, which is out of range for {Code.Count} {(Code.Count == 1 ? "entry" : "entries")}. Compose the plan again.");
             }
             foreach (var at in b.Reads.Concat(b.Writes)) {
-                Require.That(at < ArenaSize, "PLN08", $"Block '{b.Key}' read or write offset {at} is outside the {ArenaSize}-byte arena. Compose the plan again.");
+                Require.That(at < ArenaSize, "PLN08", $"Block `{b.Key}` read or write offset {at} is outside the {ArenaSize}-byte arena. Compose the plan again.");
             }
         }
         for (var i = 0; i < Code.Count; i++) {
@@ -414,7 +417,7 @@ public sealed record Plan(
                 Require.That(lo < Blocks.Count && Blocks[lo].Offset <= read, "PLN08",
                     $"Read offset {read} falls in an unallocated arena gap. Bind the read to a field.");
                 Require.That(!instances.Contains((uint)lo), "PLN07",
-                    $"Schedule reads '{Blocks[lo].Key}' before its writer runs. Compose the plan again, and break same-tick cycles with `prev`.");
+                    $"Schedule reads `{Blocks[lo].Key}` before its writer runs. Compose the plan again, and break same-tick cycles with `prev`.");
             }
             instances.Remove(index);
         }
@@ -423,24 +426,24 @@ public sealed record Plan(
             Require.That((ulong)c.From + c.Length <= ArenaSize && c.To >= world.Offset && (ulong)c.To + c.Length <= (ulong)world.Offset + world.Size, "PLN08", $"Previous-state copy ({c.From} -> {c.To}, {c.Length} {(c.Length == 1 ? "byte" : "bytes")}) exceeds the arena or `_world` block. Compose the plan again.");
         }
         foreach (var s in Seats) {
-            Require.That(s.Offset < world.Size, "PLN08", $"Seat '{s.Key}' offset {s.Offset} is outside the {world.Size}-byte `_world` block. Compose the plan again.");
+            Require.That(s.Offset < world.Size, "PLN08", $"Seat `{s.Key}` offset {s.Offset} is outside the {world.Size}-byte `_world` block. Compose the plan again.");
         }
         foreach (var c in PresentFields) {
             Require.That((ulong)c.From + c.Length <= ArenaSize && (ulong)c.To + c.Length <= PresentSize, "PLN08", $"Present field copy ({c.From} -> {c.To}, {c.Length} {(c.Length == 1 ? "byte" : "bytes")}) exceeds the {ArenaSize}-byte arena or {PresentSize}-byte present block. Compose the plan again.");
         }
         foreach (var p in Ports) {
-            Require.That(p.Kind != PortKind.SampledIn || p.Capacity == 1, "PLN16", $"Sampled port '{p.Key}' has capacity {p.Capacity}; expected 1. Update the port capacity.");
-            Require.That(p.Kind == PortKind.SampledIn || p.Capacity >= 1, "PLN16", $"Event port '{p.Key}' has capacity 0; expected at least 1. Update the port capacity.");
+            Require.That(p.Kind != PortKind.SampledIn || p.Capacity == 1, "PLN16", $"Sampled port `{p.Key}` has capacity {p.Capacity}; expected 1. Update the port capacity.");
+            Require.That(p.Kind == PortKind.SampledIn || p.Capacity >= 1, "PLN16", $"Event port `{p.Key}` has capacity 0; expected at least 1. Update the port capacity.");
             // Avoid u64 overflow for u32 maxima by comparing capacity to the whole entries that fit after the header.
             var available = (long)world.Size - p.Offset;
             var fits = p.Kind == PortKind.SampledIn
-                ? available >= ((40L + p.MaxBytes + 7) & ~7L)
+                ? available >= 41L + p.MaxBytes
                 : available >= 48 && p.Capacity <= (available - 48) / ((16L + p.MaxBytes + 7) & ~7L);
-            Require.That(fits, "PLN08", $"Port '{p.Key}' at offset {p.Offset} exceeds the {world.Size}-byte `_world` block. Compose the plan again.");
+            Require.That(fits, "PLN08", $"Port `{p.Key}` at offset {p.Offset} exceeds the {world.Size}-byte `_world` block. Compose the plan again.");
         }
         foreach (var e in Exports)
             Require.That((ulong)e.Offset + e.Size <= ArenaSize, "PLN08",
-                $"Export '{e.Key}' at offset {e.Offset} (size {e.Size} {(e.Size == 1 ? "byte" : "bytes")}) exceeds the {ArenaSize}-byte arena. Compose the plan again.");
+                $"Export `{e.Key}` at offset {e.Offset} (size {e.Size} {(e.Size == 1 ? "byte" : "bytes")}) exceeds the {ArenaSize}-byte arena. Compose the plan again.");
         Sorted("seats", Seats.Select(s => s.Key));
         Sorted("ports", Ports.Select(p => p.Key));
         Sorted("exports", Exports.Select(e => e.Key));
@@ -466,19 +469,18 @@ public sealed record Plan(
             var command = layouts(s.Layout);
             var length = command.Size;
             Require.That(length <= ushort.MaxValue && (ulong)s.Offset + (uint)length <= Blocks[0].Size, "PLN08",
-                $"Seat '{s.Key}' at offset {s.Offset} (size {length} {(length == 1 ? "byte" : "bytes")}) exceeds the {ushort.MaxValue}-byte command limit or the {Blocks[0].Size}-byte `_world` block. Compose the plan again.");
+                $"Seat `{s.Key}` at offset {s.Offset} (size {length} {(length == 1 ? "byte" : "bytes")}) exceeds the {ushort.MaxValue}-byte command limit or the {Blocks[0].Size}-byte `_world` block. Compose the plan again.");
             Restore.Check(command, new byte[length]);
         }
         foreach (var p in Ports.Where(p => p.Kind == PortKind.SampledIn)) {
             var record = layouts(p.Layout);
-            Require.That(p.MaxBytes == record.Size, "PLN16", $"Sampled port '{p.Key}' declares max size {p.MaxBytes} {(p.MaxBytes == 1 ? "byte" : "bytes")}, expected layout size {record.Size} {(record.Size == 1 ? "byte" : "bytes")}. Compose the plan again.");
-            Require.That((long)p.Offset + Measure.Round(40, record.Align) + record.Size <= Blocks[0].Size, "PLN08",
-                $"Sampled port '{p.Key}' at offset {p.Offset} exceeds the {Blocks[0].Size}-byte `_world` block. Compose the plan again.");
-            Restore.Check(record, new byte[record.Size]);  // Before the first sample the record contains all zeros.
+            Require.That(p.MaxBytes == record.Size, "PLN16", $"Sampled port `{p.Key}` declares max size {p.MaxBytes} {(p.MaxBytes == 1 ? "byte" : "bytes")}, expected layout size {record.Size} {(record.Size == 1 ? "byte" : "bytes")}. Compose the plan again.");
+            Require.That(p.Offset + Port.End(record.Size, record.Align) <= Blocks[0].Size, "PLN08",
+                $"Sampled port `{p.Key}` at offset {p.Offset} exceeds the {Blocks[0].Size}-byte `_world` block. Compose the plan again.");
         }
         foreach (var e in Exports.Where(e => e.Kind == ExportKind.Sampled))
             Require.That(e.Size == layouts(e.Layout).Size, "PLN08",
-                $"Sampled export '{e.Key}' declares size {e.Size} {(e.Size == 1 ? "byte" : "bytes")}, expected layout size {layouts(e.Layout).Size} {(layouts(e.Layout).Size == 1 ? "byte" : "bytes")}. Compose the plan again.");
+                $"Sampled export `{e.Key}` declares size {e.Size} {(e.Size == 1 ? "byte" : "bytes")}, expected layout size {layouts(e.Layout).Size} {(layouts(e.Layout).Size == 1 ? "byte" : "bytes")}. Compose the plan again.");
     }
 
     void Acyclic() {
@@ -504,7 +506,7 @@ public sealed record Plan(
     static void Sorted(string list, IEnumerable<string> keys) {
         string? prev = null;
         foreach (var k in keys) {
-            Require.That(prev is null || string.CompareOrdinal(prev, k) < 0, "PLN09", $"List '{list}' is unsorted or contains duplicate key '{k}'. Compose the plan again.");
+            Require.That(prev is null || string.CompareOrdinal(prev, k) < 0, "PLN09", $"List `{list}` is unsorted or contains duplicate key `{k}`. Compose the plan again.");
             prev = k;
         }
     }

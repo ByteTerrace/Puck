@@ -1,6 +1,6 @@
 /// Handles first installation and pre-launch release updates (`spec/release.md` §3 to §5). A refused channel head
-/// leaves the install record unchanged so the installed release keeps running. Raw module because install records are
-/// copied verbatim to and from disk.
+/// leaves the install record unchanged so the installed release keeps running. This module is raw because install
+/// records are copied verbatim to and from disk.
 raw module Updates
 import Bytes
 import Cas
@@ -16,7 +16,6 @@ import Terminal
 import Texts
 import Views
 
-// Suffix appended to update refusal messages.
 fn goes_on() -> [u8] { return "; running the installed release\n" }
 
 /// Checks `server` for a newer release, verifies and fetches its required artifacts, and updates the install record.
@@ -27,7 +26,7 @@ export fn update(root: ptr, server: [u8], selected: &[u8; 32]) -> bool {
   if not trial_waits(root = root) {
     return update_alone(root = root, server = server, selected = selected, waiting = false)
   }
-  // Another process holds the trial lock while testing it; defer record changes until that trial settles.
+  // If another process holds the trial lock while testing it, defer record changes until that trial settles.
   let trial = Cas.take_trial(root = root)
   if trial == 0 { return true }
   // No process is running the pending trial, so it can remain or be superseded by a newer release.
@@ -68,7 +67,7 @@ fn update_alone(root: ptr, server: [u8], selected: &[u8; 32], waiting: bool) -> 
   return publish(root = root, was = &r, fresh = &fresh, text = head.rest, m = &m, name = name, staged = staged)
 }
 
-// Fetches and verifies the channel head if it differs from the last accepted manifest.
+// Fetches and verifies the channel head if it differs from the active manifest and any pending or rolled-back trial.
 fn next_release(
   root: ptr,
   server: [u8],
@@ -117,7 +116,7 @@ fn next_release(
   return verdict == .accepted
 }
 
-// Reserves a dedicated page for the head text because Release.Manifest holds views pointing into it.
+// Reserves a dedicated 1 MiB buffer for the head text because Release.Manifest holds views pointing into it.
 fn get_head(server: [u8], channel: [u8], known: [u8], head: &Texts.Cursor) -> Http.Code {
   let pages = Os.reserve(bytes = Http.text_most)
   if pages == null { return .store }
@@ -205,7 +204,7 @@ fn publish(
       fresh.tried_sequence = 0
       fresh.manifest = name
       fresh.sequence = m.sequence
-      // Populate world entries before publishing so a full disk cannot strand the release without its worlds.
+      // Populate world entries before replacing so a full record or Os.random failure cannot strand the release without its worlds.
       if not give_worlds(r = &fresh, text = text, plays = &unplayed[0..0], after = goes_on()) {
         return true
       }

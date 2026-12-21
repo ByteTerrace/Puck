@@ -57,7 +57,7 @@ public static partial class StubLaws {
         Assert.Equal(exit, ran.Exit, $"{what}: exit code");
     }
 
-    /// <summary>The selector ends the trial of a launcher that is not promoted and runs the active one. If the active one is nowhere to be had, it runs the previous one or reports why.</summary>
+    /// <summary>Checks that the selector rolls back an unpromoted trial launcher, runs the active launcher, or falls back to the previous launcher when active is missing.</summary>
     internal static void WayBack() => WayBackAsync().GetAwaiter().GetResult();
 
     static async Task WayBackAsync() {

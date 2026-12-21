@@ -6,14 +6,13 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 /// <summary>
-/// Checks generic functions over a number of lanes against the same function written out for each type and number of lanes.
+/// Checks generic functions over lane count <c>N</c> against monomorphic expansions for each type and lane count.
 /// </summary>
 /// <remarks>
-/// Generator: random bodies over <c>TxN</c> with <c>sum</c>, <c>all</c> and <c>any</c>, for <c>fraction</c>, <c>signed</c> or listed types and
-/// random limits of <c>N</c>. For one lane the written function leaves out <c>sum</c>, <c>all</c> and <c>any</c>, which ask for a vector there.
-/// Compare refused versions, the PIR of a call in the same module and the image of a caller in another module.
-/// <see cref="Single"/> writes one body once over <c>T</c> and once over <c>TxN</c> with <c>N = 1</c>, and compares the codes of refusals and the PIR.
-/// A third of its modules declare a function <c>sum</c> of their own, which both then call.
+/// Generates bodies over <c>TxN</c> with <c>sum</c>, <c>all</c>, and <c>any</c> for <c>fraction</c>, <c>signed</c>, or listed types
+/// and random <c>N</c> bounds. For one lane, removes <c>sum</c>, <c>all</c>, and <c>any</c>, which require vectors there.
+/// Compares refused versions, same-module PIR, and cross-module caller image digests.
+/// <see cref="Single"/> compares <c>T</c> against <c>TxN</c> with <c>N = 1</c> (including a user-defined <c>sum</c> in one-third of modules).
 /// </remarks>
 static partial class LaneLaws {
     [GeneratedRegex(@"\bunit\(T\)xN\b")]
@@ -25,7 +24,7 @@ static partial class LaneLaws {
 
     static string Lanes(string kind, int n) => n == 1 ? kind : $"{kind}x{n}";
 
-    /// <summary>Writes <paramref name="text"/> out for one type and number of lanes.</summary>
+    /// <summary>Expands <paramref name="text"/> for one concrete type and lane count.</summary>
     static string By(Choice k, string text) {
         text = Units().Replace(text, Lanes(k.Kind.IsFixed ? "unit64" : k.Kind.Name, k.Lanes));
         text = Vectors().Replace(text, m => Lanes(m.Groups[1].Value == "T" ? k.Kind.Name : m.Groups[1].Value, k.Lanes));
@@ -81,7 +80,7 @@ static partial class LaneLaws {
 
     static string Code(Compiled c) => string.Concat(c.Modules.Values.Single().Pir!.Functions.OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => Printer.Print(new Module("M", Seq<PushBlock>.Empty, new[] { f }))));
 
-    /// <summary>Returns the versions that the diagnostics name.</summary>
+    /// <summary>Collects the type/lane combinations named by diagnostics.</summary>
     static HashSet<Choice> Refused(Compiled c, Body body) => [.. c.All.SelectMany(d => d.Message.For switch {
         null or { All: true } => body.Choices,
         { Parameter: "T" } of => body.Choices.Where(k => of.Types.Contains(k.Kind.Name)),
@@ -91,7 +90,7 @@ static partial class LaneLaws {
 
     public static void Check(Random rng, int seed, int functions) {
         var (same, refused, crossed, spread) = (0, 0, 0, 0);
-        const string G = "fn g(a: TxN) -> T where T in i8, i16, i32, i64, i128, fixed64, unit64, float32, N in 1..=4 { return sum(max(min(a, 1), 0) / 4) }";  // The processor has no `min` for `u64x4`.
+        const string G = "fn g(a: TxN) -> T where T in i8, i16, i32, i64, i128, fixed64, unit64, float32, N in 1..=4 { return sum(max(min(a, 1), 0) / 4) }";  // CPU lacks `min` for `u64x4`
         for (var n = 0; n < functions; n++) {
             var body = new Maker(rng).Make();
             var f = $"fn f({body.Takes}) -> {body.Gives}";
@@ -149,7 +148,7 @@ static partial class LaneLaws {
         static string Names(IEnumerable<Choice> of) => string.Join(", ", of.Select(k => k.Name).Order(StringComparer.Ordinal).DefaultIfEmpty("none"));
     }
 
-    /// <summary>Comparisons past 128 bits that once parted a single number from its version of one lane (seeds 893871, 698743).</summary>
+    /// <summary>Comparisons past 128 bits that must behave identically for a scalar and a 1-lane vector.</summary>
     static readonly (string Plain, string Laned)[] Wide = [
         ("raw module M\nfn f(a: T, b: T, s: T) -> bool where T in signed { return s >= ((b * b)) }\n",
          "raw module M\nfn f(a: TxN, b: TxN, s: T) -> bool where T in signed, N in 1..=1 { return s >= sum((b * b)) }\n"),
@@ -157,9 +156,9 @@ static partial class LaneLaws {
          "raw module M\nfn f(a: TxN, b: TxN, s: T) -> bool where T in i32, i64, N in 1..=1 { return any((abs(a) + s) > ((a * a) * a)) }\n"),
     ];
 
-    /// <summary>Checks that a function of single numbers and its version for one lane accept and refuse the same programs, with the same codes and the same code.</summary>
+    /// <summary>Checks that scalar and 1-lane vector forms accept and reject identically with matching diagnostic codes and PIR.</summary>
     static void Single(Random rng, int seed, int functions) {
-        // Fixed: seeds 893871 and 698743, where a comparison past 128 bits was accepted for single numbers and refused for one lane.
+        // Comparisons past 128 bits must match between scalar and 1-lane vector forms.
         foreach (var (plain0, laned0) in Wide) {
             var (one0, two0) = (FrontLaws.Compile(plain0), FrontLaws.Compile(laned0));
             Assert.True(one0.Succeeded && two0.Succeeded, $"one lane and a single number part past 128 bits: {string.Join('\n', one0.Diagnostics.Concat(two0.Diagnostics).Take(3))}\n{plain0}{laned0}");
@@ -211,6 +210,6 @@ static partial class LaneLaws {
             }
         }
         Assert.True(functions < 40 || accepted > functions / 4 && refused > functions / 20, $"seed {seed}: {accepted} accepted and {refused} refused of {functions}, so one side is hardly tried");
-        Console.WriteLine($"front/formulas: {accepted} functions of one lane accepted and {refused} refused like those of a single number, {owned} beside a function `sum`");
+        Console.WriteLine($"front/formulas: {accepted} 1-lane functions accepted and {refused} rejected identically to scalars ({owned} with local `sum`)");
     }
 }

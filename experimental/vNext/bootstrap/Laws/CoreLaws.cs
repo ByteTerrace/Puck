@@ -2,9 +2,8 @@ using Puck.Compiler.X64;
 
 namespace Puck.Laws;
 
-// x86/cores: each core the price model runs code on has a row for every instruction that the compiler emits: every instruction of the node,
-// std, the OS and GPU modules, every x86/forms form and every member of each family that the assembler can make (PrintLaws.Families), on
-// units a pipeline keeps. A new form that one core's table lacks fails here, not on the first board priced on that core.
+// Verifies every core timing model defines a row for every emitted instruction across the node, `std`, OS,
+// and GPU modules, all `x86/forms` cases, and all assembler family members (`PrintLaws.Families`).
 public static class CoreLaws {
     static readonly Core[] Cores = [Zen2.Core, Zen4.Core];
 
@@ -29,7 +28,7 @@ public static class CoreLaws {
                 at = i.Next;
             }
         }
-        Assert.True(wrong.Count == 0, $"{wrong.Count} without a row:\n{string.Join("\n", wrong.Distinct().Take(12))}");
-        Console.WriteLine($"x86/cores: {instructions} instructions of {functions} functions of the node, std and the forms have a row on {string.Join(" and ", Cores.Select(c => c.Name))}");
+        Assert.True(wrong.Count == 0, $"{wrong.Count} instructions lack a timing row:\n{string.Join("\n", wrong.Distinct().Take(12))}");
+        Console.WriteLine($"x86/cores: {instructions} instructions in {functions} functions have timing rows on {string.Join(" and ", Cores.Select(c => c.Name))}");
     }
 }

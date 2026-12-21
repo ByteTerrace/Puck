@@ -51,7 +51,7 @@ public sealed class Parser {
                 i++;
                 while (i < s.Length && s[i] is not ('"' or '\n')) { i++; }
                 if (i == s.Length || s[i] == '\n') {
-                    throw Bad(line, col, "a closing '\"'", "the line's end");
+                    throw Bad(line, col, "a closing `\"`", "end of line");
                 }
                 i++;
                 kind = T.Text;
@@ -321,7 +321,7 @@ public sealed class Parser {
     Value Define(Token t, PType type) {
         var name = t.Text[1..];
         if (!defined.Add(name)) {
-            throw new Refusal("PIR02", $"Line {t.Line}: SSA value %{name} is defined more than once in this function. Rename one definition.");
+            throw new Refusal("PIR02", $"Line {t.Line}: SSA value `%{name}` is defined more than once in this function. Rename one definition.");
         }
         var v = new Value(name, type);
         scopes[^1][name] = v;
@@ -336,7 +336,7 @@ public sealed class Parser {
                 return v;
             }
         }
-        throw new Refusal("PIR03", $"Line {t.Line}: SSA value %{name} is not defined on any enclosing path. Define it before use in this or an enclosing region.");
+        throw new Refusal("PIR03", $"Line {t.Line}: SSA value `%{name}` is not defined on any enclosing path. Define it before use in this or an enclosing region.");
     }
 
     /// <summary>Parses region instructions up to and including the closing <c>}</c>.</summary>
@@ -424,7 +424,7 @@ public sealed class Parser {
                             return new Carry(Define(results[0], PType.Of(Kind.U64)), Define(results[1], PType.Bool), op.Text == "sub", x, y, into);
                         }
                     }
-                    mode = m.Text switch { "wrap" => Mode.Wrap, "sat" => Mode.Sat, _ => throw Bad(m.Line, m.Column, "'wrap' or 'sat'", m.Text) };
+                    mode = m.Text switch { "wrap" => Mode.Wrap, "sat" => Mode.Sat, _ => throw Bad(m.Line, m.Column, "`wrap` or `sat`", m.Text) };
                 }
                 var a = Use();
                 Expect(",");
@@ -440,7 +440,7 @@ public sealed class Parser {
                 Expect(".");
                 var m = Take(T.Word, "'deposit' or 'extract'");
                 if (m.Text is not ("deposit" or "extract")) {
-                    throw Bad(m.Line, m.Column, "'deposit' or 'extract'", m.Text);
+                    throw Bad(m.Line, m.Column, "`deposit` or `extract`", m.Text);
                 }
                 var x = Use();
                 Expect(",");
@@ -451,7 +451,7 @@ public sealed class Parser {
                 Expect(".");
                 var m = Take(T.Word, "'rnds2', 'msg1' or 'msg2'");
                 if (!Enum.TryParse<Sha256Op>(m.Text, true, out var step)) {
-                    throw Bad(m.Line, m.Column, "'rnds2', 'msg1' or 'msg2'", m.Text);
+                    throw Bad(m.Line, m.Column, "`rnds2`, `msg1`, or `msg2`", m.Text);
                 }
                 var words = new List<Value> { Use() };
                 while (words.Count < Sha256Step.Takes(step)) {
@@ -562,7 +562,7 @@ public sealed class Parser {
             case "atomic": {
                 Expect(".");
                 var name = Take(T.Word, "'exchange', 'add' or 'swap_if'");
-                var which = name.Text switch { "exchange" => AtomicOp.Exchange, "add" => AtomicOp.Add, "swap_if" => AtomicOp.SwapIf, _ => throw Bad(name.Line, name.Column, "'exchange', 'add' or 'swap_if'", name.Text) };
+                var which = name.Text switch { "exchange" => AtomicOp.Exchange, "add" => AtomicOp.Add, "swap_if" => AtomicOp.SwapIf, _ => throw Bad(name.Line, name.Column, "`exchange`, `add`, or `swap_if`", name.Text) };
                 var type = Type();
                 Expect(",");
                 var a = Use();
@@ -751,7 +751,7 @@ public sealed class Parser {
 
 /// <summary>Type helpers shared by the PIR parser and verifier.</summary>
 public static class Types {
-    /// <summary>Returns whether the operands pair unit64 with fixed64 in either order.</summary>
+    /// <summary>Returns whether the operands pair <c>unit64</c> with <c>fixed64</c> in either order.</summary>
     public static bool Mixed(PType a, PType b) => (a.Kind, b.Kind) is (Kind.Unit64, Kind.Fixed64) or (Kind.Fixed64, Kind.Unit64);
     public static PType Broadcast(PType a, PType b) => Mixed(a, b) ? new(Kind.Fixed64, Math.Max(a.Lanes, b.Lanes)) : a.IsVector ? a : b;
 }

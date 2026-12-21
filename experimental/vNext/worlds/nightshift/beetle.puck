@@ -1,0 +1,32 @@
+/// A beetle patrols the east aisle, turning at either end.
+module Beetle
+import Rates
+import Boxes
+
+export state {
+  /// Centre of the beetle.
+  pos: fixed64x2 = (2.5, 0)
+  /// Speed along the aisle in metres per second.
+  speed: fixed64 in -2..=2 = 2
+  /// Fraction of the next step earned so far.
+  pace: Rates.Rate
+}
+
+tick {
+  pace = Rates.step(rate = pace, per_second = speed, hz = 60)
+  pos.y += pace.step
+  if abs(pos.y) >= 3 { speed = -speed }
+}
+
+example {
+  let bug = stack(State)
+  for i in 0..90 { tick(own = &bug) }
+  bug.pos.y == 3 and bug.speed == -2
+  for i in 0..180 { tick(own = &bug) }
+  bug.pos.y == -3 and bug.speed == 2
+}
+
+/// Touching the beetle sends the keeper back to the entrance.
+export fn touches(own: &State, body: Boxes.Box(2)) -> bool {
+  return Boxes.overlap(a = body, b = Boxes.around(center = own.pos, half = (0.25, 0.25)))
+}

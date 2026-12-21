@@ -1,7 +1,7 @@
 /// Release selector (`spec/release.md` §4): reads the install record, verifies the launcher digest, tries any staged
-/// trial once with --trial (rolling back unless promoted), and otherwise runs the active launcher. Exit code 2 means a
-/// new launcher was staged and the record is re-read. No step may leave the machine without a launcher that starts.
-/// Uses raw pointers for OS paths and argument buffers.
+/// trial with --trial (rolling back unless promoted), and otherwise runs the active launcher. Exit code 2 from a
+/// launcher means a new launcher was staged and the record is re-read. No step may leave the machine without a launcher
+/// that starts. Uses raw pointers for OS paths and argument buffers.
 ///
 ///     selector [<store> [<server>]]
 ///
@@ -24,10 +24,9 @@ import Terminal
 import Texts
 import Views
 
-// Maximum size in bytes of a program placed or fetched by the selector.
+// Maximum program size (256 MiB) placed or fetched by the selector.
 const program_most: u64 = 268435456
 
-// Reports a store refusal and returns exit code 1.
 fn refused(text: [u8]) -> u32 {
   Terminal.say_failure(text = text, after = "\n")
   return 1
@@ -62,16 +61,16 @@ fn ready_stub(root: ptr, server: ptr, r: &Records.Record, name: [u8; 32]) -> boo
   return true
 }
 
-// Appends a NUL-terminated argument. Store roots are at most 512 bytes and arguments 1,023 bytes, so all fit.
+// Appends a NUL-terminated argument; callers size the buffer for 512-byte roots and 1,023-byte arguments.
 const zero: [u8; 1] = [0]
 fn put_argument(w: &Texts.Writer, text: ptr) {
   Texts.put(w = &w, text = Bytes.given(p = text))
   Texts.put(w = &w, text = zero)
 }
 
-// Starts the stub `program` with: run <store> [<server>] [--trial] --selected <name>. Returns true if spawned, writing
-// its exit code to `code[0]`. `name` is the active stub of the install record, also if `program` runs in its place:
-// a stub that is given another name asks for a restart.
+// Starts stub `program` with `run <store> [<server>] [--trial] --selected <name>`. Returns true if spawned and writes
+// its exit code to `code[0]`. Pass the expected digest as `name` (the active stub normally, or the staged trial stub
+// during a trial) so the stub requests a restart if the record changed.
 fn run_stub(root: ptr, server: ptr, trial: bool, program: [u8; 32], name: [u8; 32], code: &[u32; 1]) -> bool {
   let path = Cas.stub_path(root = root, name = program, out = stack([u8; 1024]))
   let w = stack(Texts.Writer)
@@ -242,7 +241,7 @@ fn try_stub(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Next
       Terminal.say(text = "could not place the trial stub; running the active stub\n")
       return .run_active
     }
-    // Persist 1 before launch so a crash before startup still advances; the stub sets 2 on start. Finding 1 allows one
+    // Persist 1 before launch so a crash before startup still advances; the stub sets 2 on start. Reading 1 allows one
     // retry marked 2. Failure to spawn preserves the attempt.
     r.attempts = if r.attempts == 0 then 1 else 2
     let marked = Records.replace(root = root, r = &r)
@@ -256,7 +255,8 @@ fn try_stub(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Next
     }
     if r.active == staged { return if code[0] == 2 then .again else .ended }
     if r.trial != staged { return .again }
-    // If spawning failed or every world was busy (`no_world_free`), the trial did not execute; keep its attempt.
+    // If spawning failed or every world was busy (`no_world_free`), the trial did not run; reset attempts and keep
+    // `r.trial`.
     clear = started and not full
     if full {
       r.attempts = 0
@@ -290,7 +290,7 @@ fn try_alone(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Nex
   return next
 }
 
-// Launch loop: runs any trial once, then the active stub; exit code 2 re-reads the record up to 16 rounds.
+// Launch loop: runs any staged trial, then the active stub; exit code 2 re-reads the record up to 16 times.
 fn launch(root: ptr, server: ptr) -> u32 {
   if not Terminal.enter(root = root, create = false, who = "the selector") { return 1 }
   let r = stack(Records.Record)
@@ -363,7 +363,6 @@ fn install(root: ptr, server: ptr, channel: ptr, name: [u8; 32]) -> u32 {
   if not Cas.may_follow(root = root, name = name) {
     return refused(text = "refused REL27: the stub's signature is not as good as the selector's")
   }
-  // Run it from tmp first; only an accepted install keeps it under stubs/.
   let full = Cas.path_of(root = root, after = "/tmp/puck-", name = name, out = stack([u8; 1024]))
   let end = Bytes.length(text = full, limit = 1000)
   let _ = Bytes.append(to = full, at = u32(min(end, 1000)), text = if Os.platform() == .linux then "" else ".exe")

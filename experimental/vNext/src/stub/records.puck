@@ -1,7 +1,7 @@
 /// Reads and writes the install record (`spec/release.md` §4), which tracks the active launcher, release manifest, and
-/// installed worlds. Only the selector and the launcher change it, through this module. Stored as two in-place
-/// overwritten copies (install-a and install-b), each with its `Record.number` and a trailing SHA-256 digest, so that
-/// an interrupted change damages at most one. Raw module because records are copied verbatim to and from disk.
+/// installed worlds. Only the selector and the launcher modify the record through this module. Stores two copies
+/// overwritten in place (install-a and install-b), each with its `Record.number` and a trailing SHA-256 digest, so an
+/// interrupted write damages at most one. This module is raw because records are copied verbatim to and from disk.
 raw module Records
 import Os
 import Bytes
@@ -42,7 +42,7 @@ export enum Replaced {
   kept
   refused
   changed          /// another process modified the record since it was read
-  unsure           /// disk durability failed and the copy could not be invalidated
+  unsure           /// write or sync failed and the copy could not be invalidated
 }
 
 fn path_of(root: ptr, copy: u32, out: &[u8; 1024]) -> ptr {
@@ -71,8 +71,8 @@ fn read_bytes(bytes: [u8], to: &Record) -> Found {
   if not Cas.hashes(bytes = bytes[0..end - 32], name = bytes[end - 32..end]) { return .damaged }
   let tag = bytes[0..16]
   if not Views.equal(a = tag[0..14], b = "puck.install.v") { return .damaged }
-  // No version before 2 was ever written, so any other is newer. Whoever raises the number has to decide here what
-  // becomes of a record with the old one: as it stands, its player would be told to start the newer Puck.
+  // Treat any other version as newer; when raising the version, handle older records explicitly here instead of
+  // returning .newer (which directs the player to start a newer Puck).
   if tag[14] != '2' or tag[15] != '\0' { return .newer }
   let record = address(bytes)
   if length(bytes) != size(Record) or Record(record).count > worlds_most { return .damaged }
@@ -81,8 +81,8 @@ fn read_bytes(bytes: [u8], to: &Record) -> Found {
 }
 
 // Copies the newest valid install record into to and returns its slot (0 or 1).
-// Returns none if neither copy is valid, both have one number and differ, or either is unreadable or from a newer Puck:
-// the other copy may then be out of date, and a world resumed from it would lose later play.
+// Returns none if neither copy is valid, both have the same number and different digests, or either is unreadable or
+// from a newer Puck (the other copy may then be stale and lose later progress).
 fn newest(root: ptr, to: &Record) -> u32? {
   let other = stack(Record)
   let first = read_copy(root = root, copy = 0, to = &to)
@@ -119,7 +119,7 @@ fn take_lock(root: ptr) -> u64 {
 /// `refuse` to inspect the failure reason.
 export fn read(root: ptr, to: &Record) -> bool {
   if have(root = root, to = &to) { return true }
-  // Retry under the lock in case a concurrent writer temporarily caught both copies mid-write.
+  // Retry under the lock in case the unlocked read overlapped a concurrent write.
   let lock = take_lock(root = root)
   if lock == 0 {
     store(u32, address(found), u32(Found.unreadable))
@@ -137,12 +137,12 @@ fn has_saves(root: ptr) -> bool {
 }
 
 /// Returns `true` if creating a new install record at `root` is safe after `read` returned `false`. Requires no
-/// unreadable, newer, or conflicting copy and no existing files in `saves/`.
+/// unreadable, newer, or conflicting copy and no entries in `saves/` (removes `saves/` if empty).
 export fn may_begin(root: ptr) -> bool {
   return load(u32, address(found)) < u32(Found.unreadable) and not has_saves(root = root)
 }
 
-// Overwrites the start of a copy and flushes file and directory; returns kept, refused (unchanged), or unsure.
+// Overwrites the start of a copy and syncs the file and directory; returns kept, refused, or unsure.
 fn write_copy(root: ptr, copy: u32, bytes: [u8]) -> Replaced {
   let path = path_of(root = root, copy = copy, out = stack([u8; 1024]))
   var file = Cas.open_over(path = path)
@@ -175,7 +175,7 @@ fn write_copy(root: ptr, copy: u32, bytes: [u8]) -> Replaced {
   return .unsure
 }
 
-// Overwrites the header with zeros so a failed flush cannot leave an un-durable copy looking valid.
+// Overwrites the header with zeros so a copy that failed to write or sync cannot appear valid.
 fn spoil(root: ptr, copy: u32) -> bool {
   let nothing = stack([u8; 16])
   return write_copy(root = root, copy = copy, bytes = nothing) == .kept
@@ -197,7 +197,7 @@ fn replace_locked(root: ptr, r: &Record) -> Replaced {
   let relied = newest(root = root, to = &now) else {
     return if r.number == 0 and may_begin(root = root) then write_both(root = root, r = &r, first = 0) else .refused
   }
-  // Compare digest as well as number because backups or un-flushed writes can have the same number.
+  // Compare digest as well as number because backups or unflushed writes can have the same number.
   if now.number != r.number or now.digest != r.digest {
     return .changed
   }

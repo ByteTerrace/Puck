@@ -82,7 +82,7 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public bool Seldom { get; init; }
     /// <summary>Loop iteration limit, <c>ulong.MaxValue</c> for unbounded loops and zero for other labels.</summary>
     public ulong Turns { get; init; }
-    /// <summary>For a loop's label: the turns that the cases of a `usual` block took. For a jump: the share of runs that take it. Only the estimate reads them.</summary>
+    /// <summary>For a loop label: the average iteration count from a `usual` block. For a jump: the share of runs that take it. Only timing estimation reads them.</summary>
     public double? Usual { get; init; }
     public double? Taken { get; init; }
     /// <summary>For a division: the bits of its quotient on average, from the cases of a `usual` block (<see cref="Pir.Binary.Bits"/>). Only the estimate reads it.</summary>
@@ -93,8 +93,8 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public bool Swapped { get; init; }
     /// <summary>
     /// Whether a spilled value this operation compares or tests against an immediate is read in its slot (<c>cmp [slot],imm</c>) rather than
-    /// reloaded first. The low end (Zen 2) forwards a store to a folded load as it does to a <c>mov</c>; the upper end (Zen 4) renames only the
-    /// <c>mov</c>, and a folded load after a recent store costs about 6 cycles more there (deck-clock; the Steam Machine's probe). Never for a
+    /// reloaded first. The baseline target (Zen 2) forwards a store to a folded load as it does to a <c>mov</c>; the upper target (Zen 4) renames only the
+    /// <c>mov</c>, and a folded load after a recent store costs about 6 cycles more on Steam Machine. Never set for a
     /// vector, which ptest reads only in a register.
     /// </summary>
     public bool Folds { get; set; }
@@ -244,7 +244,7 @@ public sealed partial class Selector {
     /// <param name="executable">Executables use the <paramref name="platform"/> ABI for <c>c</c> calls. Images dispatch <c>c</c> function pointers through platform slots.</param>
     public static MachineFunction Select(Module module, Function f, bool executable, Convention platform, Tier tier = Tier.Low) {
         foreach (var (name, pass) in Passes) {
-            // The upper end keeps pdep and pext.
+            // The upper target (Zen 4) keeps pdep and pext.
             if (name != "Deposits" || tier == Tier.Low) {
                 f = pass(module, f);
             }
@@ -262,11 +262,30 @@ public sealed partial class Selector {
         }
         Joins.Run(s.made, f.Effect == Effect.Node);
         Flags.Thread(s.made);
+        for (var k = 0; k < s.made.Operations.Count; k++) {
+            s.made.Operations[k] = ByCarry(s.made.Operations[k]);
+        }
         // A vector's test against zero (ptest) reads it only in a register, so it never folds.
         foreach (var o in s.made.Operations) {
             o.Folds = tier == Tier.Low && !(o.Uses is [{ IsRegister: true } x, ..] && s.made.IsFloat[x.Register]);
         }
         return s.made;
+    }
+
+    /// <summary>
+    /// Rewrites unsigned <c>&gt;</c>/<c>&lt;=</c> selects to single-flag CF tests (<c>cmovb</c>/<c>cmovae</c>),
+    /// avoiding 2-cycle compound-flag <c>cmova</c>/<c>cmovbe</c> on Zen 2 (single-flag takes 1 cycle).
+    /// </summary>
+    static Operation ByCarry(Operation o) {
+        if (o.Code != Code.Select || o.Cmp is not (Cmp.Gt or Cmp.Le) || o.Tests || o.Compares == Kind.Float32 || Wide(o.Compares) || Signed(o.Compares) || o.Uses[0].IsMemory) {
+            return o;
+        }
+        var (x, y) = (o.Uses[0], o.Uses[1]);
+        var by = !y.IsConstant ? o.With([y, x, .. o.Uses[2..]], cmp: o.Cmp == Cmp.Gt ? Cmp.Lt : Cmp.Ge)
+            : y.Constant == ulong.MaxValue >> 64 - 8 * o.Compares.Size ? o
+            : o.With([x, Operand.Const(y.Constant + 1), .. o.Uses[2..]], cmp: o.Cmp == Cmp.Gt ? Cmp.Ge : Cmp.Lt);
+        by.At = o.At;
+        return by;
     }
 
     void CountUses(Region r) {
@@ -388,10 +407,10 @@ public sealed partial class Selector {
     /// Emits short-circuit conditional branches to <paramref name="label"/> when <paramref name="condition"/> equals <paramref name="when"/>,
     /// consuming deferred comparisons directly from flags.
     /// </summary>
-    /// <param name="guessed">Whether a program's own question decides it (<see cref="Operation.Guessed"/>): one question is one guess, so only its last jump is said to be.</param>
-    /// <param name="holds">The share of runs in which <paramref name="condition"/> holds, where the cases of a `usual` block say it.</param>
+    /// <param name="guessed">Whether program data decides this branch condition (<see cref="Operation.Guessed"/>); only the last jump of a compound condition is marked.</param>
+    /// <param name="holds">The share of runs in which <paramref name="condition"/> holds, when supplied by a `usual` block.</param>
     void Branch(Value condition, bool when, int label, bool guessed = false, double? holds = null) {
-        // A jump is taken where the condition equals `when`. Where an `and` or `or` makes several jumps of one question, no share is given.
+        // A jump is taken where the condition equals `when`. Compound `and`/`or` conditions that expand to multiple jumps omit a share.
         var taken = holds is { } h ? when ? h : 1 - h : (double?)null;
         switch (deferred.GetValueOrDefault(condition.Name)) {
             case Compare c when when && c.A.Type.Kind == Kind.Float32: {
@@ -404,7 +423,7 @@ public sealed partial class Selector {
             }
             case Compare c: {
                 var (uses, cmp, kind) = Compared(c);
-                // A part of a question that `and` or `or` split has a share of its own.
+                // A sub-condition split by `and` or `or` carries its own probability.
                 var own = taken ?? (c.Holds is { } ch ? when ? ch : 1 - ch : null);
                 Add(new Operation(Code.JumpUnless, [], uses) { Cmp = when ? cmp.Inverse : cmp, Kind = kind, Number = label, Guessed = guessed, Taken = own });
                 break;
@@ -412,7 +431,7 @@ public sealed partial class Selector {
             case Unary n:
                 Branch(n.A, !when, label, guessed, 1 - holds);
                 break;
-            // Where the whole question never jumps, or always, each part does the same, and says so: a part holds as `when` asks, or never.
+            // When the whole condition is always taken or never taken, each operand inherits the corresponding probability.
             case Binary b when b.Op == Arith.Or == when: {
                 var part = taken == 0 ? (when ? 0.0 : 1.0) : (double?)null;
                 Branch(b.A, when, label, false, part);

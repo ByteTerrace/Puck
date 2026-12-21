@@ -80,9 +80,6 @@ All inputs bound to `seat pad` share one record type, a state struct
 without arrays that admits all zeros at rest, or an array of optional
 records for several players. See [device mappings](input.md#7-device-events).
 
-`export drive = pad` publishes a seat and `port link from Pilot.drive`
-binds it like a seat, though the node refuses [ports and world exports](input.md#5-ports).
-
 ## 4. Values and control
 
 ### Types and literals
@@ -600,6 +597,29 @@ as an argument. Checking covers the full declared range, so lengths,
 ranges and constants cannot depend on it. A change takes effect with
 the next plan and leaves existing state intact.
 
+### Ports
+
+`export level = Tide.level` in a world lets other worlds read a state field of
+one of its instances. The module must `export state`. `port sea from tide.level`
+reads it in another world and binds like a seat.
+
+```puck
+input sea: fixed64?
+tick {
+  let level = sea else { return }
+  height = max(level, bed)
+}
+```
+
+The input is an optional value of the exported type, so that type is a number,
+vector, `bool`, enum or a struct of them without an array. It is `none` until the
+other world has run and its export has arrived. Then it holds that world's state
+after its last completed tick, never one of the same instant, and keeps it if the
+other world stops. A slower world gives the same value several times, and a faster
+one skips some. See [what a sample holds](input.md#5-ports).
+
+`puckc run` plays the worlds of its paths [side by side](../bootstrap/Compiler/README.md#playing-worlds).
+
 ## 9. Interfaces
 
 Import a declared interface by name. A module names it after `implements`.
@@ -760,11 +780,15 @@ modules in the same sources. They exclude host, foreign code, cells,
 interface bindings and optional CPU instructions.
 
 `every` accepts numbers, vectors, booleans, enums, structs, optional
-values of these types and views of numbers. For a single number it tries
-[edges](../bootstrap/Compiler/Products/Trials.cs) first, exhausting ranges
-up to 400 values. Sampling uses 400 repeatable cases.
+values of these types and views of numbers. It tries all inputs where the
+product of their ranges is at most 65,536, as for two `u8`, unless that takes
+more than [2²⁵ steps](../bootstrap/Compiler/Products/Trials.cs) of the
+interpreter. Otherwise it draws 400 repeatable cases, and for a single number
+tries edges first.
 
-`check` runs `every` and `example`. `build`, `compose` and `link` check without running.
+`check` runs `every` and `example`. After new or changed `every` blocks hold it
+says which were tried on all inputs and which on drawn ones, as `serve` and
+`run` do. `build`, `compose` and `link` check without running.
 `serve` and `run` try affected cases after publication. With `--ticks`,
 `run` tries them at the end and exits with 1 if one fails.
 Errors confined to documentation, examples, properties or `usual` blocks leave

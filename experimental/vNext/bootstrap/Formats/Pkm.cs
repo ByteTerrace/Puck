@@ -70,7 +70,7 @@ public sealed record Pkm(
 
     public static Pkm Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "PKM01", "image");
-        Require.That(r.Bytes(8, "magic").SequenceEqual(Magic), "PKM02", "Image header magic is not PUCKPKM version 2. Rebuild the image with the current compiler.");
+        Require.That(r.Bytes(8, "magic").SequenceEqual(Magic), "PKM02", "Image header magic is not `PUCKPKM` version 2. Rebuild the image with the current compiler.");
         Header(r.U32("header size"), HeaderSize, "header size");
         var flags = r.U32("flags");
         Require.That(flags <= 1, "PKM03", $"Header flags value is {flags}; expected 0 or 1. Rebuild the image with the current compiler.");
