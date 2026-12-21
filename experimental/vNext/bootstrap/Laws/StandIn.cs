@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using Puck.Compiler.X64;
 using Puck.Compiler;
 using Puck.Formats;
 
@@ -173,7 +174,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
             images.AddRange(plan.Code.Select(c => Pkm.Decode(objects(c.Image))));
             Puck.Formats.Binding.Check(plan, d => Pkm.Decode(objects(d)));
             foreach (var i in images) {
-                var at = Native.Memory.Allocate((nuint)Math.Max(1, i.Extent));  // a module with only generic functions can have zero extent
+                var at = CodePages.Allocate((nuint)Math.Max(1, i.Extent));  // a module with only generic functions can have zero extent
                 i.Text.CopyTo(new Span<byte>((void*)at, i.Text.Length));
                 i.Const.CopyTo(new Span<byte>((void*)(at + (nint)i.ConstRva), i.Const.Length));
                 entries.Add((at, (nuint)i.Extent));
@@ -183,7 +184,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
                     var slot = plan.Code[e].Slots[s];
                     nint value;
                     if (slot.Target == CodeSlot.Cell) {
-                        cells.Add((Native.Memory.Allocate(4096), 4096));
+                        cells.Add((CodePages.Allocate(4096), 4096));
                         value = cells[^1].Base;
                     } else if (slot.Target == CodeSlot.Platform) {
                         // Module base plus platform-ABI thunk offset (spec/image.md §5).
@@ -194,10 +195,10 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
                     *(nint*)(entries[e].Base + (nint)images[e].BindingRva + (8 * s)) = value;
                 }
                 if (images[e].ConstRva > 0) {
-                    Native.Memory.Protect(entries[e].Base, images[e].ConstRva, true);
+                    CodePages.Protect(entries[e].Base, images[e].ConstRva, true);
                 }
                 if (entries[e].Size > images[e].ConstRva) {
-                    Native.Memory.Protect(entries[e].Base + (nint)images[e].ConstRva, entries[e].Size - images[e].ConstRva, false);
+                    CodePages.Protect(entries[e].Base + (nint)images[e].ConstRva, entries[e].Size - images[e].ConstRva, false);
                 }
             }
         }
@@ -205,7 +206,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
         public nint Export(uint entry, uint ordinal) => entries[(int)entry].Base + (nint)images[(int)entry].Exports[(int)ordinal].Offset;
 
         public void Dispose() {
-            foreach (var (b, s) in entries.Concat(cells)) Native.Memory.Free(b, s);
+            foreach (var (b, s) in entries.Concat(cells)) CodePages.Free(b, s);
         }
     }
 

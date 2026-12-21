@@ -10,7 +10,7 @@ public sealed unsafe partial class Native {
     static readonly Gpr[] Kept = [Gpr.Rbx, Gpr.Rbp, Gpr.R12, Gpr.R13, Gpr.R14, Gpr.R15, Gpr.Rsp];
     // Each 64-byte record saves the return address, six callee-saved registers and rsp.
     const int Note = 64;
-    const int StubBytes = 512, Pages = 4096 * 4;
+    const int StubBytes = 512, StubRoom = 4096 * 4;
 
     string[] watched = [];
     nint stubs, notes;
@@ -27,20 +27,20 @@ public sealed unsafe partial class Native {
                 _ => i,
             }).ToArray(),
         };
-        Assert.True((names.Length + 1) * StubBytes <= Pages, $"checking stubs exceed {Pages}-byte allocation ({(names.Length + 1) * StubBytes} bytes needed)");
-        var stubs = Memory.Allocate(Pages);
+        Assert.True((names.Length + 1) * StubBytes <= StubRoom, $"checking stubs exceed {StubRoom}-byte allocation ({(names.Length + 1) * StubBytes} bytes needed)");
+        var stubs = CodePages.Allocate(StubRoom);
         var slots = names.Select((n, i) => (Name: Through(n), At: stubs + (i * StubBytes))).ToDictionary(x => x.Name, x => x.At, StringComparer.Ordinal);
         var apart = module with {
             Functions = module.Functions.Select(f => f with { Body = Calls(f.Body), Inbound = f.Name == entry ? Platform : f.Inbound }).ToArray(),
             Externals = module.Functions.Select(f => new External(Through(f.Name), Convention.Puck, "", f.Name, null, f.Params.Select(p => p.Type).ToArray(), f.Results, false, f.Effect)).ToArray(),
         };
-        var native = new Native(Takes(apart), Linker.Compile(apart, [Thunks.Inbound(entry).Name, .. names], false), slots) { watched = [.. names, $"{entry}, entered from here,"], stubs = stubs, notes = Memory.Allocate(4096) };
+        var native = new Native(Takes(apart), Linker.Compile(apart, [Thunks.Inbound(entry).Name, .. names], false), slots) { watched = [.. names, $"{entry}, entered from here,"], stubs = stubs, notes = CodePages.Allocate(4096) };
         for (var i = 0; i <= names.Length; i++) {
             var code = Stub(native.notes, i < names.Length ? native.Body(names[i]) : native.Entry(entry), i);
             Assert.True(code.Length <= StubBytes, $"checking stub ({code.Length} bytes) exceeds {StubBytes}-byte slot");
             code.CopyTo(new Span<byte>((void*)(stubs + (i * StubBytes)), StubBytes));
         }
-        Memory.Protect(stubs, Pages, true);
+        CodePages.Protect(stubs, StubRoom, true);
         return native;
     }
 

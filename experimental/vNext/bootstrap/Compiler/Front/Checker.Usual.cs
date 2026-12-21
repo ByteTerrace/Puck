@@ -156,6 +156,8 @@ public static class Plants {
     public const string DrawnAsWritten = "drawn as written", RedrawAsCase = "redraw as a case", Blended = "blended";
     /// <summary>Range-checker fault selectors: unscaled step range, off-by-one <c>&lt;</c> guard, rounded-down upper bound, omitted last Bernstein coefficient, and omitted final loop iteration.</summary>
     public const string InSteps = "in steps", GuardShort = "guard short", RoundedDown = "rounded down", CoefficientShort = "coefficient short", TurnShort = "turn short";
+    /// <summary>Machine code of trials that subtracts where the function adds (front/examples).</summary>
+    public const string OtherCode = "other code";
     static readonly AsyncLocal<string?> now = new();
     public static string? Now { get => now.Value; set => now.Value = value; }
     public static bool Has(string plant) => Now == plant;
