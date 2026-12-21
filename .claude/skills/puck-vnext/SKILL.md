@@ -169,6 +169,7 @@ All 36 `experimental/vNext/src/std/` modules and language-pattern index: [refere
 | Find out why a world stopped (a loop past its `bound`, an exception): `puckc run` prints the tick, line and values, and `puckc why <path>` repeats it. | `experimental/vNext/spec/author.md` §Mend a world that stopped |
 | Trace a field, a script's current wait, `.running` or `.left` with `puckc why`. For compute passes, follow the sampled state at a tick. | `experimental/vNext/bootstrap/Compiler/README.md` §Asking why |
 | Plain→plant→fast loop, `puckc ask --code`, `puckc prices`, Zen 2 vs Zen 4 | [references/loop.md](references/loop.md) |
+| Changing the lexer, parser or formatter (`experimental/vNext/src/compiler`): `puckc` reads sources with these modules through a seed, so after an edit run `puckc seed`, build, and `--law compiler/same` | `experimental/vNext/bootstrap/Compiler/README.md` §The front end in Puck |
 | Complete index of all 36 `experimental/vNext/src/std/*.puck` modules | [references/std-index.md](references/std-index.md) |
 | Language, arithmetic, budget, and world tutorial | `experimental/vNext/spec/lang.md`, `experimental/vNext/spec/arithmetic.md`, `experimental/vNext/spec/budget.md`, `experimental/vNext/spec/author.md` |
 | Doc/message wording and hardware comparison table | `experimental/vNext/spec/words.md`, `experimental/vNext/spec/best.txt`, `experimental/vNext/spec/budget.md` |

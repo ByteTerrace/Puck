@@ -145,7 +145,9 @@ form arrays, including `[x]` for one element.
 An untyped `const` stands for its parenthesized expression, typed at each
 use. `const third = 1.0 / 3` stays exact. The expression is a bare number
 or boolean built from literals, `bits(T)`, other untyped constants,
-`+ - * / % << >> & | ^`, `min`, `max`, `abs` and `clamp`.
+`+ - * / % << >> & | ^`, `min`, `max`, `abs` and `clamp`. A constant without a type
+whose formula names typed constants of one type, and no bare number alone, has that type:
+with `const page: u64 = 4096`, `const in_page = page - 1` is a `u64`.
 
 ### Ranges
 
@@ -681,7 +683,8 @@ its length, so that it costs as much for 70 rows as for one.
 
 Constants can call local simulation functions and imports whose
 [bodies travel](plan.md#1-products-and-their-keys). Each call allows
-4,194,304 steps. Tables and constants may hold vectors or structs.
+4,194,304 steps. A local function may take a constant table as a view, or a block, as in
+`const all = total(v = primes)` and `const even = count(n = 9, that = (i) { i % 2 == 0 })`. Tables and constants may hold vectors or structs.
 See [Angles](../src/std/angles.puck) for a table comprehension.
 
 `next_random(sea)` and `random_at(sea, j)` take [random draws](#random-draws).
@@ -1268,6 +1271,7 @@ Lanes of a vector still require proof, except inside `sum`.
   values of [enum payload types](#10-exports-enums-and-flag-sets).
   The default is `none`. Assign a value or `none` and test with `== none`,
   which also asks a call and a member of a [population](#populations).
+  A call whose result may be missing equals a value where it is there and equal: `previous_prime(n = 3) == 2`.
 - `if let x = v[i]` binds only on success and permits an `else` block.
   Stored optional values and calls returning them work likewise.
 - In a binding, assignment or return, `a else b` gives `b` where a check of

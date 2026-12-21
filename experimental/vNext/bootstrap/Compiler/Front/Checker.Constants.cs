@@ -50,6 +50,8 @@ public sealed partial class Checker {
             if (value.Type.IsUnknown || value is Literal { Type: var kind } && kind == Ty.Bool && of.Kind is SyntaxKind.Name or SyntaxKind.Select) return value;
             // A text, or a struct with one, is a constant like a number: its bytes lie in the module.
             if (value.Type is { HoldsView: true, IsConstant: true } && IsConstant(value)) return value;
+            // A formula of typed constants alone has their type: `const stub_block = page`, `const in_page = page - 1`.
+            if (bare == Bare.Typed && value.Type is Ty.Plain { Type.IsVector: false } typed && Exactly(of) is null) return ConstantExpression(of, typed.Bare, $"constant `{name}`");
             type = value.Type;
         }
         // Other views (T015).

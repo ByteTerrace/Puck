@@ -12,11 +12,14 @@ raw module Front
 import Words
 import Grammar
 import Form
+import Numbers
 
 // The most elements that a caller may give each buffer.
 const most_room: u32 = 3000000
 // The most bytes of source that it reads.
 const most_source: u32 = 100000000
+// The most numbers that one list holds.
+const most_listed: u32 = 50000000
 // What the caller may ask for at byte 208 beside the tree.
 const formatted: u32 = 1
 const only_tokens: u32 = 2
@@ -103,4 +106,69 @@ export fn keyword(id: u32, to: ptr) -> i64 {
     if i < length(out) { out[i] = text[i] }
   }
   return i64(length(text))
+}
+
+/// Adds the numbers of the file that `read` has just read into the table at `t` to a list that the caller keeps over
+/// many files. The table goes on from byte 256: the address of the list of `Numbers.Written` and at 264 of the pool of
+/// spellings, at 272 and 276 the room of each, at 280 and 284 how much of each is in use, which this moves on. It adds
+/// at 288 the numbers with a fraction and at 292 the whole ones that 64 bits do not hold. Returns 0, or -3 if the list
+/// or the pool is full.
+export fn numbers(t: ptr) -> i64 {
+  let length = load(u32, t)
+  let token_count = load(u32, t + 212)
+  let node_count = load(u32, t + 220)
+  let child_count = load(u32, t + 224)
+  let list_room = load(u32, t + 272)
+  let pool_room = load(u32, t + 276)
+  if length > most_source
+      or token_count > most_room
+      or node_count > most_room
+      or child_count > most_room
+      or list_room > most_listed {
+    return -1
+  }
+  let source = view_from_pointer([u8], load(ptr, t + 8), length)
+  let tokens = view_from_pointer([Words.Token], load(ptr, t + 16), token_count)
+  let nodes = view_from_pointer([Grammar.Node], load(ptr, t + 40), node_count)
+  let children = view_from_pointer([i32], load(ptr, t + 48), child_count)
+  let out = view_from_pointer(&[Numbers.Written], load(ptr, t + 256), list_room)
+  let pool = view_from_pointer(&[u8], load(ptr, t + 264), pool_room)
+  let g = Numbers.gather(
+    source = source,
+    tokens = tokens,
+    nodes = nodes,
+    children = children,
+    out = out,
+    pool = pool,
+    written = load(u32, t + 280),
+    used = load(u32, t + 284),
+  )
+  store(u32, t + 280, g.written)
+  store(u32, t + 284, g.pool)
+  store(u32, t + 288, sat(load(u32, t + 288) + g.fractions))
+  store(u32, t + 292, sat(load(u32, t + 292) + g.wide))
+  return if g.overflow then -3 else 0
+}
+
+/// Counts a gathered list by value and spelling. The table at `t`: 0 the address of the list and at 56 its length; 8,
+/// 16, 24 and 32 room to sort in (`u64`, `u32`, `u64`, `u32`, each as long as the list); 40 the rows and at 60 their
+/// room; 48 the ways and at 64 their room. It answers at 68 the rows and at 72 the ways that it wrote; the first of the
+/// `u32` at 16 then name the rows from the most written value on. Returns 0, or -3 if a list is full.
+export fn tally(t: ptr) -> i64 {
+  let n = load(u32, t + 56)
+  let row_room = load(u32, t + 60)
+  let way_room = load(u32, t + 64)
+  if n > most_listed or row_room > most_listed or way_room > most_listed { return -1 }
+  let counted = Numbers.tally(
+    written = view_from_pointer([Numbers.Written], load(ptr, t), n),
+    keys = view_from_pointer(&[u64], load(ptr, t + 8), n),
+    ids = view_from_pointer(&[u32], load(ptr, t + 16), n),
+    room = view_from_pointer(&[u64], load(ptr, t + 24), n),
+    room_ids = view_from_pointer(&[u32], load(ptr, t + 32), n),
+    rows = view_from_pointer(&[Numbers.Row], load(ptr, t + 40), row_room),
+    ways = view_from_pointer(&[Numbers.Way], load(ptr, t + 48), way_room),
+  )
+  store(u32, t + 68, counted.rows)
+  store(u32, t + 72, counted.ways)
+  return if counted.overflow then -3 else 0
 }

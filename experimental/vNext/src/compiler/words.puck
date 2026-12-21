@@ -366,11 +366,13 @@ fn suffix_length(number: [u8]) -> u32 {
   if ends_with(bytes = number, suffix = "u32") { return 3 }
   if ends_with(bytes = number, suffix = "u64") { return 3 }
   if ends_with(bytes = number, suffix = "u128") { return 4 }
+  if ends_with(bytes = number, suffix = "u256") { return 4 }
   if ends_with(bytes = number, suffix = "i8") { return 2 }
   if ends_with(bytes = number, suffix = "i16") { return 3 }
   if ends_with(bytes = number, suffix = "i32") { return 3 }
   if ends_with(bytes = number, suffix = "i64") { return 3 }
   if ends_with(bytes = number, suffix = "i128") { return 4 }
+  if ends_with(bytes = number, suffix = "i256") { return 4 }
   if ends_with(bytes = number, suffix = "fixed32") { return 7 }
   if ends_with(bytes = number, suffix = "fixed64") { return 7 }
   if ends_with(bytes = number, suffix = "unit64") { return 6 }

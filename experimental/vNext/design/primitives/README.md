@@ -148,7 +148,7 @@ Each item still reproduces against `bootstrap/Compiler/` (verified statically; l
     const t: [u32; 4] = fill()  // T016 / A004
     ```
 
-15. **Formatter breaks long return range before parameters.** `Formatter.cs` does not wrap the signature header in one outer group.
+15. **Formatter breaks long return range before parameters.** `src/compiler/form.puck` does not wrap the signature header in one outer group.
 
     ```puck
     const n = 100
