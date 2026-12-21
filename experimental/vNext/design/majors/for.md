@@ -6,6 +6,9 @@ The owner, 08:53: keep in mind the kinds of things that the gallery does, the cr
 present engine (`worlds/gallery` in this repository: 17,000 lines, its README tells what stands where). A zone, a dungeon, a card table, a hosted console, and *a player too* are worlds with an
 authority of their own, which see each other, cross and hand over, up to a game of very many players.
 
+The portals are meant to lead to fully fleshed out versions of our concept worlds (`worlds/concept`), and more: **Ambertide**, real-time strategy on a tidal shore; **Hearthlight**, turn-based strategy on hexes; **Lanternfray**, a brawl of four in a lantern court; **Undermoon**, side-on
+exploration of a canyon at night. The owner: there is enough in place to see the vision; abstract it, and think imaginatively. The old engine shows where the engineering tried to go, and where it failed. Two readers are drawing both out now; their pages follow here.
+
 Hold your part against these. In your hand-in, say which it serves, and which it would make harder.
 
 ## The gallery
@@ -17,7 +20,7 @@ Hold your part against these. In your hand-in, say which it serves, and which it
 | **Rentals**: 48 handheld consoles, each one of a kind, in its cubby or on loan to one body; one that leaves the floor or the world gives it back | (1) a name of a member of another population, both ends in step. (3) "on loan to exactly one". Who gives it back when the body is gone at once? |
 | **Hosted consoles**: twelve decks and the handhelds, each a whole machine that runs only while somebody holds it | (6) instances that touch nothing of each other are free as a whole, not only loops. (7) an interpreter's `match` over opcodes is the hottest code there is |
 | **Size**: the building stands at half and at twice its size; a floor makes you small, and a door fits only the small | (3), (8) a frame with a scale, everywhere the same arithmetic |
-| **Portals**: twelve, each a mirror until an artist wires it; you see through them and walk through | [Crossings](#crossings-and-very-many) |
+| **Portals**: twelve, each a mirror until it is wired, to whole games of other kinds; you see through them and walk through, and your player comes with you | [Crossings](#crossings-and-very-many) |
 | **Light, water, shapes by distance, probes that carry light** | (8) this is what passes that compute are for, more than for game logic |
 | **Games at tables**: chess, cards, a sealed auction, hidden roles, fog of war | (4) rules handed to a table. And [who may know](#two-things-that-the-ten-do-not-hold) |
 | **Tuning by one name**, building while playing | A live edit must carry all of the ten |
@@ -35,10 +38,11 @@ A question does the hand-over today, one body in one struct.
 - **"Why" across a question** (9): the answer lies in another world's tick.
 - **Long lives.** A world runs for months and is edited while it runs. Generations, script positions and saves must not wear out.
 
-## Two things that the ten do not hold
+## Three things that the ten do not hold
 
 They are not to be built today. They are here so that nobody builds against them.
 
 - **Who may know what.** `export` shows to everyone. A hand of cards, a hidden role, a place in the fog must not leave the world that knows it, not even as something that a player's machine is only asked not to draw. So state will one day say who may see it, and everything that shows (exports, passes, answers,
   `why`) will have to respect it.
 - **Worlds that come and go while playing.** A port names its world when it is composed. A room will have to see whoever walks in, and a player who is a world of their own has to be met by rooms that never heard of them. So a port will one day be bound at run time, and there may be a population of them.
+- **The same code for any struct.** `T` is a number with lanes; a list, a queue, a sort or a grid of *things* is written again for each. Parts 1 and 4 show the need (a population's calls are the compiler's own; a sort by a rule sorts indices). Choose nothing that would keep `T` from being a struct one day.
