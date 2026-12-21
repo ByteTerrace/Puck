@@ -265,7 +265,7 @@ fn retain(kept: &[Near], written: u32, c: Near) -> u32 {
   }
   kept[at] = c else { return written }
   // Never saturates: fewer are kept than `kept` holds.
-  return if u64(written) < room then (written + 1) else written
+  return if u64(written) < room then sat(written + 1) else written
 }
 
 /// Looks at up to `budget` points in the 27 cells about `origin` and keeps in `found` the nearest within `radius`,
