@@ -1,0 +1,10 @@
+module Lamps
+state {
+  lit: [[bool; 4]; 4]
+  count: u32 = 0
+}
+fn on(own: &State, x: u32, y: u32) -> bool {
+  // says S001 no edit "Bind it first" "let on = own.lit[y][x] else false"
+  if own.lit[y][x] else false { return true }
+  return false
+}

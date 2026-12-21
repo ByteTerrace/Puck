@@ -436,6 +436,14 @@ table @ToldGrammar.'textfeeeb34f9cccb171 u8 [65, 115, 115, 105, 103, 110, 32, 11
 
 table @ToldGrammar.'textc351cefdbeee2b2f u8 [96, 46]
 
+table @ToldGrammar.'text9791b48a6e130017 u8 [96, 101, 108, 115, 101, 96, 32, 99, 97, 110, 110, 111, 116, 32, 115, 116, 97, 110, 100, 32, 98, 101, 116, 119, 101, 101, 110, 32, 116, 104, 101, 32, 99, 111, 110, 100, 105, 116, 105, 111, 110, 32, 111, 102, 32, 97, 110, 32, 96, 105, 102, 96, 32, 97, 110, 100, 32, 105, 116, 115, 32, 98, 108, 111, 99, 107]
+
+table @ToldGrammar.'text9d52790d69b6acce u8 [65, 32, 118, 97, 108, 117, 101, 32, 116, 104, 97, 116, 32, 109, 97, 121, 32, 98, 101, 32, 109, 105, 115, 115, 105, 110, 103, 32, 105, 115, 32, 110, 111, 32, 99, 111, 110, 100, 105, 116, 105, 111, 110, 46]
+
+table @ToldGrammar.'textc17ed42f4a04608a u8 [66, 105, 110, 100, 32, 105, 116, 32, 102, 105, 114, 115, 116, 44, 32, 97, 115, 32, 105, 110, 32, 96, 108, 101, 116, 32, 111, 110, 32, 61, 32]
+
+table @ToldGrammar.'text38fdf12bf4310dab u8 [96, 44, 32, 97, 110, 100, 32, 116, 104, 101, 110, 32, 119, 114, 105, 116, 101, 32, 96, 105, 102, 32, 111, 110, 32, 123, 96, 46]
+
 table @ToldGrammar.'text7cff08a0abb89644 u8 [68, 117, 112, 108, 105, 99, 97, 116, 101, 32, 116, 111, 107, 101, 110, 32]
 
 table @ToldGrammar.'text771fbd42af433092 u8 [85, 110, 101, 120, 112, 101, 99, 116, 101, 100, 32, 116, 111, 107, 101, 110, 32]
@@ -26078,14 +26086,16 @@ fn @Grammar.end_statement'recursive(%p: ptr 312, %mark: u32, %'depth: u32, %'cal
 fn @Grammar.if_statement'recursive(%p: ptr 312, %mark: u32, %'depth: u32, %'calls: ptr 4) -> () effect sim {
   %c = const u32 0
   call @Grammar.take(%p)
+  %t = load u32, %p + 224
+  %r, %r.2, %r.3, %r.4, %r.5, %r.6, %r.7 = call @Grammar.tok(%p, %t) -> (u8, u32, u32, u32, u32, u32, bool)
   %p.2 = address @Grammar.'text5654d4106d7025c2
   %c.2 = const u64 3
   %r.i1, %r.2.i1 = call @Grammar.cw(%p) -> (ptr, u64)
   %r.i1.i1 = call @Views.equal(%r.i1, %r.2.i1, %p.2, %c.2) -> (bool)
   if guessed %r.i1.i1 {
-    %t = load u32, %p + 228
+    %t.2 = load u32, %p + 228
     %c.3 = const bool false
-    call @Grammar.local'recursive(%p, %t, %c.3, %'depth, %'calls)
+    call @Grammar.local'recursive(%p, %t.2, %c.3, %'depth, %'calls)
     yield
   } else {
     call @Grammar.expression'recursive(%p, %'depth, %'calls)
@@ -26105,27 +26115,69 @@ fn @Grammar.if_statement'recursive(%p: ptr 312, %mark: u32, %'depth: u32, %'call
   }
   %here = eq %left, %c
   if %here {
-    call @Grammar.block'recursive(%p, %'depth, %'calls)
     %p.4 = address @Grammar.'text7dd530c4d36da47c
     %r.i3, %r.2.i3 = call @Grammar.cw(%p) -> (ptr, u64)
     %r.i1.i3 = call @Views.equal(%r.i3, %r.2.i3, %p.4, %c.4) -> (bool)
-    if guessed %r.i1.i3 {
+    %c.6 = const bool false
+    %t.4 = if %r.i1.i3 -> (bool) {
+      %c.7 = const u32 1
+      %t.i4 = load u32, %p + 224
+      %t.2.i4 = add.wrap %t.i4, %c.7
+      %r.i1.i4, %r.2.i1.i4, %r.3.i1.i4, %r.4.i1.i4, %r.5.i1.i4, %r.6.i1.i4, %r.7.i1.i4 = call @Grammar.tok(%p, %t.2.i4) -> (u8, u32, u32, u32, u32, u32, bool)
+      %c.8 = const u8 7
+      %t.3 = ne %r.i1.i4, %c.8
+      yield %t.3
+    } else {
+      yield %c.6
+    }
+    if guessed %t.4 {
+      %t.5 = load u32, %p + 224
+      %r.12, %r.13, %r.14, %r.15, %r.16, %r.17, %r.18 = call @Grammar.tok(%p, %t.5) -> (u8, u32, u32, u32, u32, u32, bool)
+      %t.6 = load u32, %p + 228
       call @Grammar.take(%p)
-      %p.5 = address @Grammar.'text935f68319d4f227e
-      %c.6 = const u64 2
-      %r.i4, %r.2.i4 = call @Grammar.cw(%p) -> (ptr, u64)
-      %r.i1.i4 = call @Views.equal(%r.i4, %r.2.i4, %p.5, %c.6) -> (bool)
-      if guessed %r.i1.i4 {
+      call @Grammar.expression'recursive(%p, %'depth, %'calls)
+      %c.10 = const u8 11
+      %c.11 = const u8 6
+      %t.i5 = add.wrap %r.13, %r.14
+      %c.i6 = const u32 0
+      %t.i6 = load u32, %p + 224
+      %t.2.i6 = eq %t.i6, %c.i6
+      %t.5.i6 = if %t.2.i6 -> (u32) {
+        yield %c.i6
+      } else {
+        %c.2.i6 = const u32 1
+        %t.3.i6 = sub %t.i6, %c.2.i6
+        %t.4.i6 = prove %t.3.i6, 0, 4294967294
+        %r.i6, %r.2.i6, %r.3.i6, %r.4.i6, %r.5.i6, %r.6.i6, %r.7.i6 = call @Grammar.tok(%p, %t.4.i6) -> (u8, u32, u32, u32, u32, u32, bool)
+        %t.i1.i6 = add.wrap %r.2.i6, %r.3.i6
+        yield %t.i1.i6
+      }
+      call @Grammar.report_of(%p, %c.10, %c.11, %r.13, %t.i5, %r.2, %t.5.i6)
+      %c.12 = const u8 94
+      call @Grammar.close(%p, %t.6, %c.12)
+      yield
+    }
+    call @Grammar.block'recursive(%p, %'depth, %'calls)
+    %p.5 = address @Grammar.'text7dd530c4d36da47c
+    %r.i7, %r.2.i7 = call @Grammar.cw(%p) -> (ptr, u64)
+    %r.i1.i7 = call @Views.equal(%r.i7, %r.2.i7, %p.5, %c.4) -> (bool)
+    if guessed %r.i1.i7 {
+      call @Grammar.take(%p)
+      %p.6 = address @Grammar.'text935f68319d4f227e
+      %c.13 = const u64 2
+      %r.i8, %r.2.i8 = call @Grammar.cw(%p) -> (ptr, u64)
+      %r.i1.i8 = call @Views.equal(%r.i8, %r.2.i8, %p.6, %c.13) -> (bool)
+      if guessed %r.i1.i8 {
         %more = ne %'depth, %c
         %left.2 = load u32, %'calls + 0
         %more.2 = ne %left.2, %c
         %more.3 = and %more, %more.2
-        %c.7 = const u32 1
-        %left.4 = sub.wrap %left.2, %c.7
+        %c.14 = const u32 1
+        %left.4 = sub.wrap %left.2, %c.14
         %left.3 = select %more.3, %left.4, %left.2
         store %left.3, %'calls + 0
         if %more.3 {
-          %left.5 = sub.wrap %'depth, %c.7
+          %left.5 = sub.wrap %'depth, %c.14
           call @Grammar.nested_if'recursive(%p, %left.5, %'calls)
           yield
         } else {
@@ -26139,8 +26191,8 @@ fn @Grammar.if_statement'recursive(%p: ptr 312, %mark: u32, %'depth: u32, %'call
       }
       yield
     }
-    %c.8 = const u8 57
-    call @Grammar.close(%p, %mark, %c.8)
+    %c.15 = const u8 57
+    call @Grammar.close(%p, %mark, %c.15)
     yield
   }
   return
@@ -36111,7 +36163,51 @@ fn @ToldGrammar.s001(%b: ptr 64, %source'0: ptr 1 by %source'1, %source'1: u64, 
               call @ToldGrammar.missing(%b, %source'0, %source'1, %tokens'0, %tokens'1, %at, %c.47, %c.48, %result.3.i26, %result.4.i26, %c.49, %result.3.i26, %result.4.i26)
               yield
             } else {
-              call @ToldGrammar.put_code(%b, %d'0, %d'1, %d'2, %d'3, %d'4, %d'5)
+              %c.50 = const u8 6
+              %t.51 = eq %d'1, %c.50
+              if %t.51 {
+                %p.31 = address @ToldGrammar.'text9791b48a6e130017
+                %c.51 = const u64 66
+                call @Said.put(%b, %p.31, %c.51)
+                call @Said.turn(%b, %c.5)
+                %p.32 = address @ToldGrammar.'text9d52790d69b6acce
+                %c.52 = const u64 44
+                call @Said.put(%b, %p.32, %c.52)
+                call @Said.turn(%b, %c.10)
+                %p.33 = address @ToldGrammar.'textc17ed42f4a04608a
+                %c.53 = const u64 31
+                call @Said.put(%b, %p.33, %c.53)
+                %c.i28 = const ptr null
+                %c.2.i28 = const u64 0
+                %t.i28 = convert u64, %d'5
+                %t.2.i28 = le %t.i28, %source'1
+                %kept.3.i28, %kept.4.i28 = if %t.2.i28 -> (ptr, u64) {
+                  %t.3.i28 = convert u64, %d'4
+                  %t.4.i28 = convert u64, %d'5
+                  %t.5.i28 = le %t.3.i28, %t.4.i28
+                  %kept.i28, %kept.2.i28 = if %t.5.i28 -> (ptr, u64) {
+                    %t.6.i28 = convert u64, %d'4
+                    %p.i28 = index %source'0, %t.6.i28, 1
+                    %t.7.i28 = convert u64, %d'5
+                    %t.8.i28 = convert u64, %d'4
+                    %t.9.i28 = sub %t.7.i28, %t.8.i28
+                    yield %p.i28, %t.9.i28
+                  } else {
+                    yield %c.i28, %c.2.i28
+                  }
+                  yield %kept.i28, %kept.2.i28
+                } else {
+                  yield %c.i28, %c.2.i28
+                }
+                call @Said.put(%b, %kept.3.i28, %kept.4.i28)
+                %p.34 = address @ToldGrammar.'text38fdf12bf4310dab
+                %c.54 = const u64 28
+                call @Said.put(%b, %p.34, %c.54)
+                yield
+              } else {
+                call @ToldGrammar.put_code(%b, %d'0, %d'1, %d'2, %d'3, %d'4, %d'5)
+                yield
+              }
               yield
             }
             yield

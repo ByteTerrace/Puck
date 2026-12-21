@@ -511,6 +511,16 @@ positional fn s001(b: &Said.Book, source: [u8], tokens: [Words.Token], d: Words.
     // A is the number of the keyword that is missing.
     let word = Grammar.keyword(id = clamp(d.a))
     missing(&b, source, tokens, at, "", word, true, word)
+  } else if d.what == 6 {
+    // An `else` between the condition of an `if` and its block: A is the byte where the condition begins, and B the
+    // one where what stands after the `else` ends.
+    Said.put(&b, "`else` cannot stand between the condition of an `if` and its block")
+    Said.turn(&b, .note)
+    Said.put(&b, "A value that may be missing is no condition.")
+    Said.turn(&b, .help)
+    Said.put(&b, "Bind it first, as in `let on = ")
+    put_slice(&b, source, d.a, d.b)
+    Said.put(&b, "`, and then write `if on {`.")
   } else {
     put_code(&b, d)
   }
