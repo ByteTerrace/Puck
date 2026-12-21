@@ -90,10 +90,6 @@ export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &E
           if load(u32, handle) >= op.limit { store(u64, handle, 0) }
         }
       }
-      seed {
-        let stream = to[0..16] else { return false }
-        Programs.seed(out = stream, world = claim([u8], env.world, 32), instance = op.instance, path = op.path)
-      }
       begin {
         let step = Plans.step_of(p = &p, block = op.block) else { return false }
         p.steps[step].fresh = 1 else { return false }

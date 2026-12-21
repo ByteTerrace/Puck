@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using Puck.Executables;
 using Puck.Formats;
 using Puck.Pir;
@@ -163,6 +164,17 @@ public static class Linker {
                 tables.AddRange(BitConverter.GetBytes(v).AsSpan(0, t.Element.Kind.Size));
             }
         }
+        // Vector constants follow, one of each however many functions read it, aligned to their size so no load splits a line.
+        foreach (var (name, lanes) in order.SelectMany(n => made[n].Constants).OrderBy(c => c.Key, StringComparer.Ordinal)) {
+            if (tableOffsets.ContainsKey(name)) {
+                continue;
+            }
+            while (tables.Count % lanes.Length != 0) {
+                tables.Add(0);
+            }
+            tableOffsets.Add(name, tables.Count);
+            tables.AddRange(lanes);
+        }
         return new MachineCode(bytes, [.. tables], placed, [.. fixups.Where(x => x.Target.Kind != SymbolKind.Function)], tableOffsets, imports, module.Cells, platforms);
 
         (ulong Own, Dictionary<External, ulong> Outside) StackOf(string name) {
@@ -229,7 +241,8 @@ public static class Linker {
                 SymbolKind.Table => constRva + (uint)code.TableOffsets[x.Target.Name],
                 SymbolKind.Import when platformSlots.IndexOf(x.Target.Name) is >= 0 and var p => bindingRva + 8 * (uint)(code.Imports.Count + p),
                 SymbolKind.Import => bindingRva + 8 * (uint)code.Imports.ToList().FindIndex(e => e.Name == x.Target.Name),
-                _ => bindingRva + 8 * (uint)(code.Imports.Count + platformSlots.Count + code.Cells.ToList().IndexOf(x.Target.Name)),
+                SymbolKind.Cell => bindingRva + 8 * (uint)(code.Imports.Count + platformSlots.Count + code.Cells.ToList().IndexOf(x.Target.Name)),
+                SymbolKind.Function => throw new UnreachableException("a call is placed when the module links"),
             };
             BinaryPrimitives.WriteInt32LittleEndian(text.AsSpan(x.At), (int)((long)target + x.Past - x.Next));
         }
@@ -254,7 +267,8 @@ public static class Linker {
         var fixups = code.Fixups.Select(x => x.Target.Kind switch {
             SymbolKind.Table => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.ReadOnly, (uint)(code.TableOffsets[x.Target.Name] + x.Past)),
             SymbolKind.Import => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.Import, slots[x.Target.Name]),
-            _ => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.Data, (uint)(64 * code.Cells.ToList().IndexOf(x.Target.Name) + x.Past)),
+            SymbolKind.Cell => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.Data, (uint)(64 * code.Cells.ToList().IndexOf(x.Target.Name) + x.Past)),
+            SymbolKind.Function => throw new UnreachableException("a call is placed when the module links"),
         }).ToList();
         return new ExecutableImage(platform, code.Text, code.Tables, new byte[64 * code.Cells.Count],
             imports, fixups, (uint)code.Function(Thunks.ProcessStart).Offset,

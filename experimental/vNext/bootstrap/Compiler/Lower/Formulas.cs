@@ -197,7 +197,7 @@ public sealed partial class Lowering {
                     return x.Type.IsVector ? [.. Enumerable.Range(0, x.Type.Lanes).Select(i => Raw(Lane(x, i)))] : [Raw(x)];
                 }
                 case Form.Product: {
-                    var (left, right) = (Numerators(f.A, modulo: truncate ? modulo : 0), Numerators(f.B, modulo: truncate ? modulo : 0));
+                    var (left, right) = Heavier(f, part => Numerators(part, modulo: truncate ? modulo : 0));
                     // A nonnegative word has a zero high half, so its high half times the other low half vanishes.
                     Number Widened(Number n, Formula of) => bits == 128 && n.Bits == 64 && left[0].Bits + right[0].Bits > 128 && of.Bounds.Low >= 0 ? new(As(As(n.Low, U64), I128)) : n;
                     return Pairs(left, right, (a, b) =>
@@ -223,17 +223,38 @@ public sealed partial class Lowering {
                     var each = bits > 128 ? Size(bits) / 64 : 1;
                     return [.. Enumerable.Range(0, lanes).Select(i => Number.Of(words[(each * i)..(each * i + each)]))];
                 }
+                case Form.Add or Form.Sub or Form.Min or Form.Max:
+                    break;
+                default:
+                    throw new UnreachableException($"`{f.Op}` names no form");
             }
             // Only the final add or subtract may saturate to i128. Overflow still selects the same endpoint after the shift.
             var overflow = finalAdd && bits > 128 && f.Op is Form.Add or Form.Sub
                 && Formula.Width(f.A.At(f.Unit)) <= 128 && Formula.Width(f.B.At(f.Unit)) <= 128;
             if (overflow) bits = 128;
-            return Pairs(Aligned(f.A), Aligned(f.B), (a, b) => f.Op is Form.Add or Form.Sub
+            var (first, second) = Heavier(f, Aligned);
+            return Pairs(first, second, (a, b) => f.Op is Form.Add or Form.Sub
                 ? Sum(a, b, f.Op == Form.Sub, overflow ? Mode.Sat : Mode.Wrap)
                 : SelectNumber(CompareNumbers(f.Op == Form.Min ? Cmp.Lt : Cmp.Gt, a, b), a, b));
 
             Number[] Aligned(Formula part) => [.. Numerators(part, modulo: truncate ? modulo : 0).Select(n => Scale(n, part.Count(f.Unit), bits))];
         }
+
+        /// <summary>
+        /// Both operands of <paramref name="f"/>, the one with more operations made first (Sethi and Ullman, 1970): the lighter one's words
+        /// are then made after the heavier one's, and need no register while it is made. Only where every leaf of both is eager: a leaf
+        /// that stores or loads (a kept view, a read of memory) is made in the order it is written.
+        /// </summary>
+        static (Number[] A, Number[] B) Heavier(Formula f, Func<Formula, Number[]> made) {
+            if (Weight(f.B) <= Weight(f.A) || !Pure(f.A) || !Pure(f.B)) {
+                var a = made(f.A);
+                return (a, made(f.B));
+            }
+            var b = made(f.B);
+            return (made(f.A), b);
+        }
+        static int Weight(Formula f) => f.Op is Form.Number or Form.Read ? 0 : 1 + f.Parts.Sum(Weight);
+        static bool Pure(Formula f) => (f.Leaf?.Eager ?? true) && f.Parts.All(Pure);
 
         // Split a four-term sum into two signed i128 pairs. Two full-width unit products can exceed i128 by 1 (MIN * MIN twice);
         // shift a bias between pairs if needed. Only the final addition or subtraction saturates.
@@ -284,13 +305,13 @@ public sealed partial class Lowering {
                 return Test(c.Op, Pair(x), Pair(y));
             }
             // Rewrite `a` vs `b * 2^s` as an arithmetic shift of `a` to keep the comparison within 64 bits.
-            var (one, many, op) = x.Count(unit).IsOne ? (x, y, c.Op) : (y, x, c.Op switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, var same => same });
+            var (one, many, op) = x.Count(unit).IsOne ? (x, y, c.Op) : (y, x, c.Op.Mirrored);
             if (bits > 64 && op is not (Cmp.Eq or Cmp.Ne) && one.Count(unit).IsOne && many.Count(unit) is { IsPowerOfTwo: true } count && count.GetBitLength() is > 1 and < 64
                 && one.Bits <= 64 && many.Bits <= 64 && one.Bounds.Within(Range.Of(I64)) && many.Bounds.Within(Range.Of(I64)) && (op is Cmp.Lt or Cmp.Ge || one.Bounds.Low > long.MinValue)) {
                 var (first, second) = (Resize(Numerators(x)[0], 64).Low, Resize(Numerators(y)[0], 64).Low);  // Evaluate in source order.
                 var (a, b) = ReferenceEquals(one, x) ? (first, second) : (second, first);
                 // `a > b * 2^s` is equivalent to `a - 1 >= b * 2^s`, and likewise for `<=`.
-                return Test(op switch { Cmp.Gt => Cmp.Ge, Cmp.Le => Cmp.Lt, _ => op }, Op(Arith.Shr, op is Cmp.Gt or Cmp.Le ? Op(Arith.Sub, a, 1) : a, (int)count.GetBitLength() - 1), b);
+                return Test(op switch { Cmp.Gt => Cmp.Ge, Cmp.Le => Cmp.Lt, Cmp.Lt or Cmp.Ge => op, Cmp.Eq or Cmp.Ne => throw new UnreachableException("an equality is not shifted") }, Op(Arith.Shr, op is Cmp.Gt or Cmp.Le ? Op(Arith.Sub, a, 1) : a, (int)count.GetBitLength() - 1), b);
             }
             Number Of(Formula f) => Scale(Numerators(f)[0], f.Count(unit), bits);
             return CompareNumbers(c.Op, Of(x), Of(y));

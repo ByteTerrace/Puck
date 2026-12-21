@@ -36,7 +36,7 @@ usual quotients are narrower than the machines' cases, and `Zorder.next2` and `c
 | field | was | now | measured |
 |---|---|---|---|
 | `Divide` | 10 + bits / 8, holding 3 less | 9 + bits / 8, holding 5 less | r64: 9 for a 1-bit quotient, 12 for 32, 15 for 62, 17 for 64 from rdx:rax; r32: 12 for 31. One starts every 7 (rdx zero, up to 32 bits) to 12 (128/64) cycles, r32 every 6 |
-| `Forward` | split 24, plain 8, vector 9 | split 19, plain 9, vector 9 | 19.0, 8.8, and 16 for movq in, vector store and load, movq out |
+| `Forward` | split 24, plain 8, vector 9; a covering store with the same address registers forwards for nothing 8 back | split 19, plain 9, vector 9; a mov reload for nothing 13 back, a folded one 6 cycles at every distance | 19.0, 8.8, and 16 for movq in, vector store and load, movq out; a reload chain (`x86/reloads`): mov free 12 stores or 66 instructions back, `and [m]` 7 a copy (8 at none), `mul [m]` 9 |
 | `Load.Vector` | 8 | 6 | a vector load and movq out take 9 |
 | `Miss` (penalty) | 21 | 19 | 18.5 to 18.8 a wrong guess in all |
 | `Miss` (share guessed wrong) | 30% | 30% | fresh cases guess wrong as often as on the Deck, probe by probe (`udivu` 0.30 against 0.28, `gcd` 0.99 against 0.96) |

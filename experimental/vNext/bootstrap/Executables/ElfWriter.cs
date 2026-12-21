@@ -281,7 +281,7 @@ public static class ElfWriter {
                 FixupTarget.Text => text + x.TargetOffset,
                 FixupTarget.ReadOnly => ro + x.TargetOffset,
                 FixupTarget.Data => data + x.TargetOffset,
-                _ => got + x.TargetOffset,
+                FixupTarget.Import => got + x.TargetOffset,
             };
             BinaryPrimitives.WriteInt32LittleEndian(s0[(text + (int)x.At)..], checked((int)(target - (text + x.NextInstruction))));
         }
@@ -381,6 +381,10 @@ public static class ElfWriter {
                         b.Add(0x0B);                // DW_CFA_restore_state
                     }
                     break;
+                case FrameKind.Leaf:
+                    break;                          // rsp stays at the return address, as the CIE says
+                default:
+                    throw new InvalidOperationException($"Frame kind {(int)s.Frame} names no frame");
             }
             Pad(start);
             BitConverter.GetBytes((uint)(b.Count - start - 4)).AsSpan().CopyTo(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(b)[start..]);
@@ -426,7 +430,7 @@ public static class ElfWriter {
                 FixupTarget.Text => (image.Text.Length, "code"),
                 FixupTarget.ReadOnly => (image.ReadOnly.Length, "read-only data"),
                 FixupTarget.Data => (image.Data.Length, "data"),
-                _ => (8 * image.Imports.Count, "import slots"),
+                FixupTarget.Import => (8 * image.Imports.Count, "import slots"),
             };
             var aligned = x.Target != FixupTarget.Import || x.TargetOffset % 8 == 0;
             Require.That(x.TargetOffset < limit && aligned, "EXE08", $"Fixup at offset {x.At} targets offset {x.TargetOffset} of {limit}-byte {what}{(aligned ? "" : " (not 8-byte aligned)")}.");

@@ -1,0 +1,390 @@
+using System.Numerics;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler;
+
+/// <summary>
+/// Random draws (spec/lang.md, "Random draws"): <c>next</c> and <c>draw</c>, the count each run of <c>begin</c> or <c>tick</c>
+/// keeps for <c>next</c>, and the refusal of two <c>draw</c>s that can take one index (<c>R019</c>).
+/// </summary>
+public sealed partial class Checker {
+    /// <summary>The count of each source this run of <c>begin</c> or <c>tick</c> draws from by <c>next</c>.</summary>
+    readonly Dictionary<SourceSymbol, Variable> counts = [];
+    /// <summary>How the module draws from each source, by <c>next</c> or by <c>draw</c>, and where it first does.</summary>
+    readonly Dictionary<SourceSymbol, (bool Counted, Span At)> drawnBy = [];
+
+    /// <summary>Declares a random source: <c>random sea</c>, <c>random land timeless</c> or <c>random spray from foam</c>.</summary>
+    void Source(Syntax s, Token n) {
+        var name = s.TextOf(n);
+        if (!Declare(name, "a random source", n.Span)) {
+            return;
+        }
+        var earlier = EarlierNames(s);
+        var timeless = s.Token(TokenKind.Name, 2) is { } kind && s.TextOf(kind) == "timeless";
+        module.Sources.Add(new SourceSymbol(name, earlier.Count > 0 ? earlier[0] : name, timeless, n.Span));
+    }
+
+    /// <summary>Checks <c>next(src)</c> or <c>draw(src, j)</c> in <c>begin</c> or <c>tick</c>.</summary>
+    Expr Drawn(Syntax s, string name, Syntax first, Syntax? index) {
+        var counted = name == "next";
+        if (where != Where.Tick) {
+            return Bad("E005", s.Span, new($"Cannot call `{name}` outside `begin` or `tick`") {
+                Note = "Only `begin` and `tick` draw. Functions take drawn words as arguments.",
+                Help = "Draw in `begin` or `tick` and pass the word, as `Chance.below(draw = next(sea), n = 6)` does.",
+            }, Stand(s.Span, "0"));
+        }
+        if (first.Kind != SyntaxKind.Name || module.Sources.FirstOrDefault(x => x.Name == first.Text) is not { } source) {
+            var near = first.Kind == SyntaxKind.Name ? Nearest.To(first.Text, module.Sources.Select(x => x.Name)) : null;
+            return Nothing(first) && near is null && module.Sources.Count > 0 ? UnknownValue
+                : Bad("T001", first.Span, new($"`{name}` expects a random source of this module") {
+                    Note = module.Sources.Count == 0 ? "This module declares no random source." : $"Its sources are {string.Join(", ", module.Sources.Select(x => $"`{x.Name}`"))}.",
+                    Help = near is not null ? $"Did you mean `{near}`?" : module.Sources.Count == 0 ? $"Declare one beside `state`, as `random {(first.Kind == SyntaxKind.Name ? first.Text : "sea")}`." : null,
+                }, near is not null ? Replace(first.Span, near) : Stand(s.Span, "0"));
+        }
+        if (counted && source.Timeless) {
+            return Bad("T042", s.Span, new($"`next` cannot draw from timeless source `{source.Name}`") {
+                Note = "A timeless source gives the same words in every tick, so counted draws would repeat.",
+                Help = $"Draw by index, as `draw({source.Name}, j)`.",
+            }, Stand(s.Span, $"draw({source.Name}, 0)"));
+        }
+        if (drawnBy.TryGetValue(source, out var by) && by.Counted != counted) {
+            return Bad("T042", s.Span, new($"Source `{source.Name}` is drawn both by `next` and by `draw`") {
+                Note = "A counted draw and an indexed draw of one source can take the same index.",
+                Places = [(by.At, $"drawn by `{(by.Counted ? "next" : "draw")}` here")],
+                Help = "Declare another source for one of the two forms.",
+            }, Stand(s.Span, "0"));
+        }
+        drawnBy.TryAdd(source, (counted, s.Span));
+        if (counted) {
+            if (!counts.TryGetValue(source, out var count)) {
+                counts[source] = count = new Variable($"{source.Name}{FunctionSymbol.Made}count", Ty.U32, VariableKind.Local, source.Span) { Mutable = true };
+            }
+            // Take the count, fault before it would wrap, then step it (spec/arithmetic.md §4).
+            var (kept, at) = Keep(new Read(Whole(count)));
+            var past = new Branch(new Comparison(Cmp.Eq, at, Constant(Ty.U32, uint.MaxValue)),
+                new Statement[] { new Fault(Text(Nameless.Value ? "a draw\0" : $"{module.Name}.{current.Name} draws {source.Name}\0")) }, Seq<Statement>.Empty);
+            var step = new Store(Whole(count), new Operate(Ty.U32, Arith.Add, Mode.Wrap, at, Constant(Ty.U32, 1)));
+            return new Sequence(new Statement[] { kept, past, step }, new Draw(source, at, s.Span));
+        }
+        var wide = source.Timeless ? Ty.U64 : Ty.U32;
+        var j = Unwrapped(() => Coerce(Bind(index!.Value, wide), wide, index.Value.Span));
+        return j.Type.IsUnknown ? UnknownValue : new Draw(source, j, s.Span);
+    }
+
+    /// <summary>Starts each count of <paramref name="f"/> at zero and refuses <c>draw</c>s that can share an index.</summary>
+    void Drawn(FunctionSymbol f) {
+        if (counts.Count > 0) {
+            f.Body = counts.Values.Select(c => (Statement)new Store(Whole(c), Constant(Ty.U32, 0))).Concat(f.Body).ToArray();
+            counts.Clear();
+        }
+        var sites = new List<Site>();
+        var lets = new Dictionary<Variable, Expr?>();
+        Lets(f.Body, lets);
+        Sites(f.Body, [], sites, lets);
+        var told = new HashSet<Draw>();
+        foreach (var group in sites.GroupBy(x => x.Draw.Source)) {
+            var all = group.ToList();
+            for (var i = 0; i < all.Count; i++) {
+                if (Again(all[i]) is { } turn && told.Add(all[i].Draw)) {
+                    var said = Text(all[i].Draw.Span);
+                    diagnostics.Add("R019", source, all[i].Draw.Span, new($"`{said}` takes one index in more than one turn of {turn}") {
+                        Note = "Two draws at one index give the same word.",
+                        Help = "Add the loop's counter to the index, as `draw(sea, i)`, or draw once before the loop.",
+                    }, Stand(all[i].Draw.Span, "0"));
+                    continue;
+                }
+                for (var k = 0; k < i; k++) {
+                    if (Meet(all[k], all[i]) is not { } met || !told.Add(all[i].Draw)) {
+                        continue;
+                    }
+                    var (one, other) = (Text(all[k].Draw.Span), Text(all[i].Draw.Span));
+                    diagnostics.Add("R019", source, all[i].Draw.Span, new($"`{other}` can take index {met.Index}, as `{one}` does") {
+                        Note = $"{Said(one, met.A)} and {Said(other, met.B)} both take index {met.Index}. Two draws at one index give the same word.",
+                        Places = [(all[k].Draw.Span, "this draw takes it too")],
+                        Help = "Give each draw indices of its own, as `draw(sea, 2 * i)` and `draw(sea, 2 * i + 1)`.",
+                    }, Stand(all[i].Draw.Span, "0"));
+                    break;
+                }
+            }
+        }
+
+        static string Said(string draw, IReadOnlyDictionary<Variable, BigInteger> at) =>
+            at.Count == 0 ? $"`{draw}`" : $"`{draw}` at {string.Join(", ", at.Select(x => $"`{x.Key.Name} = {x.Value}`"))}";
+    }
+
+    /// <summary>One turn around a loop: its <c>for</c> counter and range, or a <c>while</c> loop with no counter.</summary>
+    sealed record Turn(Variable? Counter, BigInteger Low, BigInteger High);
+
+    /// <summary>An index read as <c>Constant + Σ Terms[v] × v</c> over loop counters.</summary>
+    sealed record Affine(BigInteger Constant, IReadOnlyDictionary<Variable, BigInteger> Terms);
+
+    /// <summary>A <c>draw</c> of a source drawn by index, its index as a form (or null when unread), and the loops around it, outermost first.</summary>
+    sealed record Site(Draw Draw, Affine? Index, IReadOnlyList<Turn> Loops);
+
+    /// <summary>Finds locals stored once, whose reads stand for the value stored.</summary>
+    static void Lets(IEnumerable<Statement> list, Dictionary<Variable, Expr?> lets) {
+        foreach (var s in list) {
+            if (s is Store { Place: { Leaf: 0, Lane: -1 } place } store && place.Root.Kind == VariableKind.Local && !place.Root.Mutable && place.Count == place.Root.Type.Leaves.Count()) {
+                lets[place.Root] = lets.ContainsKey(place.Root) ? null : store.Value;
+            }
+            foreach (var e in Parts(s)) {
+                Firsts(e, inner => Lets(inner, lets));
+            }
+            Lets(Inside(s), lets);
+        }
+    }
+
+    static IEnumerable<Expr> Parts(Statement s) => s switch {
+        Store x => [x.Value], Branch x => [x.Condition], Count x => [x.First, x.Last], Repeat x => [x.Condition], Leave { Value: { } value } => [value],
+        Do x => [x.Call], MemoryWrite x => [x.At, x.Value], Fault x => [x.At], _ => [],
+    };
+
+    static IEnumerable<Statement> Inside(Statement s) => s switch { Branch b => b.Then.Concat(b.Else), Count c => c.Body, Repeat r => r.Body, _ => [] };
+
+    /// <summary>Visits the statement lists that expressions inside <paramref name="e"/> run first.</summary>
+    static void Firsts(Expr e, Action<Seq<Statement>> visit) {
+        if (e is Sequence q) {
+            visit(q.First);
+        }
+        foreach (var c in Escapes.Children(e)) {
+            Firsts(c, visit);
+        }
+    }
+
+    void Sites(IEnumerable<Statement> list, IReadOnlyList<Turn> loops, List<Site> sites, IReadOnlyDictionary<Variable, Expr?> lets) {
+        void Of(Expr e, IReadOnlyList<Turn> around) {
+            if (e is Draw d && drawnBy.TryGetValue(d.Source, out var by) && !by.Counted) {
+                sites.Add(new Site(d, Indexed(d.Index, around, lets, 0), around));
+            }
+            if (e is Sequence q) {
+                Sites(q.First, around, sites, lets);
+            }
+            foreach (var c in Escapes.Children(e)) {
+                Of(c, around);
+            }
+        }
+        foreach (var s in list) {
+            switch (s) {
+                case Count c:
+                    Of(c.First, loops);
+                    Of(c.Last, loops);
+                    var high = BigInteger.Min(c.Last.Range.High - (c.Inclusive ? 0 : 1), c.First.Range.Low + c.Bound - 1);
+                    Sites(c.Body, [.. loops, new Turn(c.Counter, c.First.Range.Low, high)], sites, lets);
+                    break;
+                case Repeat r:
+                    List<Turn> turning = [.. loops, new Turn(null, 0, r.Bound == 0 ? uint.MaxValue : r.Bound - 1)];
+                    Of(r.Condition, turning);
+                    Sites(r.Body, turning, sites, lets);
+                    break;
+                default:
+                    foreach (var e in Parts(s)) {
+                        Of(e, loops);
+                    }
+                    Sites(Inside(s), loops, sites, lets);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>Reads <paramref name="e"/> as a whole constant plus whole multiples of the counters of <paramref name="loops"/>, or returns null.</summary>
+    static Affine? Indexed(Expr e, IReadOnlyList<Turn> loops, IReadOnlyDictionary<Variable, Expr?> lets, int depth) {
+        if (depth > 64 || e.Type.Scalar is not { IsInt: true }) {
+            return null;
+        }
+        if (e.Range.Low == e.Range.High) {
+            return new(e.Range.Low, new Dictionary<Variable, BigInteger>());
+        }
+        Affine? Again(Expr x) => Indexed(x, loops, lets, depth + 1);
+        switch (e) {
+            case Read { Place: { Leaf: 0, Lane: -1 } place } when loops.Any(t => t.Counter == place.Root):
+                return new(0, new Dictionary<Variable, BigInteger> { [place.Root] = 1 });
+            case Read { Place: { Leaf: 0, Lane: -1 } place } when lets.TryGetValue(place.Root, out var value) && value is not null:
+                return Again(value);
+            case Cast { Op: ConvertOp.Convert } c:
+                return Again(c.A);
+            case Retyped r:
+                return Again(r.A);
+            case Vouched v:
+                return Again(v.At);
+            case Operate { Mode: not Mode.Sat, Op: Arith.Add or Arith.Sub } o when Again(o.A) is { } a && Again(o.B) is { } b:
+                var sign = o.Op == Arith.Add ? 1 : -1;
+                var terms = new Dictionary<Variable, BigInteger>(a.Terms);
+                foreach (var (v, k) in b.Terms) {
+                    terms[v] = terms.GetValueOrDefault(v) + sign * k;
+                }
+                return o.Mode == Mode.Wrap && !Fits(o) ? null : new(a.Constant + sign * b.Constant, terms.Where(x => x.Value != 0).ToDictionary());
+            case Operate { Mode: not Mode.Sat, Op: Arith.Mul or Arith.Shl } o when Again(o.A) is { } a && Again(o.B) is { } b:
+                if (o.Mode == Mode.Wrap && !Fits(o)) {
+                    return null;
+                }
+                if (o.Op == Arith.Shl) {
+                    return b.Terms.Count == 0 && b.Constant >= 0 && b.Constant < 128 ? Scaled(a, BigInteger.One << (int)b.Constant) : null;
+                }
+                return a.Terms.Count == 0 ? Scaled(b, a.Constant) : b.Terms.Count == 0 ? Scaled(a, b.Constant) : null;
+            default:
+                return null;
+        }
+
+        static Affine Scaled(Affine a, BigInteger by) => new(a.Constant * by, a.Terms.Where(x => x.Value * by != 0).ToDictionary(x => x.Key, x => x.Value * by));
+        // A wrapping operation reads as exact only where its range says nothing wraps.
+        static bool Fits(Operate o) => o.Type.Scalar is { } k && o.Range.Low >= Range.Of(k).Low && o.Range.High <= Range.Of(k).High && o.Range != Range.Of(k);
+    }
+
+    /// <summary>Returns the loop in whose turns <paramref name="site"/> repeats its index, or null.</summary>
+    static string? Again(Site site) {
+        if (site.Index is not { } form) {
+            return null;
+        }
+        foreach (var turn in site.Loops.Where(t => t.High > t.Low)) {
+            if (turn.Counter is null) {
+                return "a `while` loop";
+            }
+            if (!form.Terms.ContainsKey(turn.Counter)) {
+                return $"the loop over `{turn.Counter.Name}`";
+            }
+        }
+        // Every loop turns the index; two turns still meet where the counters trade off against each other.
+        var terms = form.Terms.Select(x => (Step: x.Value, Turn: site.Loops.First(t => t.Counter == x.Key))).OrderBy(x => BigInteger.Abs(x.Step)).ToList();
+        var reach = BigInteger.Zero;
+        foreach (var (step, turn) in terms) {
+            if (BigInteger.Abs(step) <= reach) {
+                return Spread(terms) ? null : "its loops";
+            }
+            reach += BigInteger.Abs(step) * (turn.High - turn.Low);
+        }
+        return null;
+
+        // Searches small loops for two turns at one index; a larger nest stays unproved and is accepted.
+        static bool Spread(List<(BigInteger Step, Turn Turn)> terms) {
+            var count = terms.Aggregate(BigInteger.One, (n, x) => n * (x.Turn.High - x.Turn.Low + 1));
+            if (count > 1 << 16) {
+                return true;
+            }
+            var seen = new HashSet<BigInteger>();
+            foreach (var at in Points(terms.Select(x => x.Turn).ToList())) {
+                if (!seen.Add(terms.Select((x, i) => x.Step * at[i]).Aggregate(BigInteger.Zero, BigInteger.Add))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    /// <summary>Every point of the box the turns span, in order.</summary>
+    static IEnumerable<BigInteger[]> Points(IReadOnlyList<Turn> turns) {
+        var at = turns.Select(t => t.Low).ToArray();
+        while (true) {
+            yield return [.. at];
+            var i = at.Length - 1;
+            while (i >= 0 && at[i] == turns[i].High) {
+                at[i] = turns[i].Low;
+                i--;
+            }
+            if (i < 0) {
+                yield break;
+            }
+            at[i]++;
+        }
+    }
+
+    /// <summary>Finds counters at which two draws take one index, or null when none exist or none are found.</summary>
+    static (BigInteger Index, IReadOnlyDictionary<Variable, BigInteger> A, IReadOnlyDictionary<Variable, BigInteger> B)? Meet(Site a, Site b) {
+        if (a.Index is not { } x || b.Index is not { } y) {
+            return null;
+        }
+        var (left, right) = (Values(x, a.Loops), Values(y, b.Loops));
+        if (left is not null && right is not null) {
+            var (few, many, swapped) = left.Count <= right.Count ? (left, right, false) : (right, left, true);
+            foreach (var (value, at) in few) {
+                if (many.TryGetValue(value, out var other)) {
+                    return swapped ? (value, other, at) : (value, at, other);
+                }
+            }
+            return null;
+        }
+        if (left is not null && One(y, b.Loops) is { } line) {
+            foreach (var (value, at) in left) {
+                if (line(value) is { } there) {
+                    return (value, at, there);
+                }
+            }
+            return null;
+        }
+        if (right is not null && One(x, a.Loops) is { } line2) {
+            foreach (var (value, at) in right) {
+                if (line2(value) is { } there) {
+                    return (value, there, at);
+                }
+            }
+            return null;
+        }
+        return Lines(x, a.Loops, y, b.Loops);
+    }
+
+    /// <summary>Lists the values a small form takes with one point of counters for each, or null for a form over more than 2^16 points.</summary>
+    static Dictionary<BigInteger, IReadOnlyDictionary<Variable, BigInteger>>? Values(Affine form, IReadOnlyList<Turn> loops) {
+        var turns = form.Terms.Keys.Select(v => loops.First(t => t.Counter == v)).ToList();
+        if (turns.Aggregate(BigInteger.One, (n, t) => n * (t.High - t.Low + 1)) > 1 << 16 || turns.Any(t => t.High < t.Low)) {
+            return turns.Any(t => t.High < t.Low) ? [] : null;
+        }
+        var all = new Dictionary<BigInteger, IReadOnlyDictionary<Variable, BigInteger>>();
+        foreach (var at in Points(turns)) {
+            var value = form.Constant + turns.Select((t, i) => form.Terms[t.Counter!] * at[i]).Aggregate(BigInteger.Zero, BigInteger.Add);
+            all.TryAdd(value, turns.Select((t, i) => (t.Counter!, at[i])).ToDictionary());
+        }
+        return all;
+    }
+
+    /// <summary>For a form over one counter, returns the counter at which it takes a given value, or null.</summary>
+    static Func<BigInteger, IReadOnlyDictionary<Variable, BigInteger>?>? One(Affine form, IReadOnlyList<Turn> loops) {
+        if (form.Terms.Count != 1) {
+            return null;
+        }
+        var (v, step) = form.Terms.First();
+        var turn = loops.First(t => t.Counter == v);
+        return value => BigInteger.DivRem(value - form.Constant, step) is (var at, var rest) && rest.IsZero && at >= turn.Low && at <= turn.High
+            ? new Dictionary<Variable, BigInteger> { [v] = at } : null;
+    }
+
+    /// <summary>Solves <c>x(i) = y(k)</c> for two forms over one counter each by the extended Euclidean algorithm, or returns null.</summary>
+    static (BigInteger, IReadOnlyDictionary<Variable, BigInteger>, IReadOnlyDictionary<Variable, BigInteger>)? Lines(Affine x, IReadOnlyList<Turn> xs, Affine y, IReadOnlyList<Turn> ys) {
+        if (x.Terms.Count != 1 || y.Terms.Count != 1) {
+            return null;
+        }
+        var ((u, a), (w, b)) = (x.Terms.First(), y.Terms.First());
+        var (s, t) = (xs.First(l => l.Counter == u), ys.First(l => l.Counter == w));
+        // a i - b k = c with i in s and k in t.
+        var c = y.Constant - x.Constant;
+        var (g, p, _) = Euclid(a, -b);
+        if (g.IsZero || !(c % g).IsZero) {
+            return null;
+        }
+        var (i0, k0) = (p * (c / g), (a * p * (c / g) - c) / b);
+        var (di, dk) = (-b / g, -a / g);  // i = i0 + di n, k = k0 + dk n
+        var (low, high) = (Of(s.Low, s.High, i0, di), Of(t.Low, t.High, k0, dk));
+        var (from, to) = (BigInteger.Max(low.From, high.From), BigInteger.Min(low.To, high.To));
+        if (from > to) {
+            return null;
+        }
+        var (i, k) = (i0 + di * from, k0 + dk * from);
+        return (x.Constant + a * i, new Dictionary<Variable, BigInteger> { [u] = i }, new Dictionary<Variable, BigInteger> { [w] = k });
+
+        // The n with lo <= z0 + dz n <= hi.
+        static (BigInteger From, BigInteger To) Of(BigInteger lo, BigInteger hi, BigInteger z0, BigInteger dz) {
+            var (one, two) = (Ceiling(lo - z0, dz), Floor(hi - z0, dz));
+            return dz.Sign > 0 ? (one, two) : (Ceiling(hi - z0, dz), Floor(lo - z0, dz));
+        }
+        static BigInteger Floor(BigInteger n, BigInteger d) => BigInteger.DivRem(n, d) is (var q, var r) && !r.IsZero && (r.Sign != d.Sign) ? q - 1 : q;
+        static BigInteger Ceiling(BigInteger n, BigInteger d) => -Floor(-n, d);
+    }
+
+    /// <summary>Returns <c>(g, p, q)</c> with <c>a p + b q = g = gcd(a, b)</c>.</summary>
+    static (BigInteger, BigInteger, BigInteger) Euclid(BigInteger a, BigInteger b) {
+        if (b.IsZero) {
+            return a.Sign < 0 ? (-a, -1, 0) : (a, 1, 0);
+        }
+        var (g, p, q) = Euclid(b, BigInteger.Remainder(a, b));
+        return (g, q, p - BigInteger.Divide(a, b) * q);
+    }
+}

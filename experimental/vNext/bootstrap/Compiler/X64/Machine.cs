@@ -56,8 +56,12 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public Kind Compares => Code == Code.Select ? From : Kind;
     /// <summary>True when the condition tests bitwise overlap (<c>test</c>) instead of ordering/equality (<c>cmp</c>).</summary>
     public bool Tests { get; init; }
-    /// <summary>Size in bytes and signedness of a folded load. A 128-bit operand uses two unsigned 8-byte loads.</summary>
-    public (int Size, bool Signed) Takes => (Code is Code.Convert or Code.Select ? From : Kind) is var k && Selector.Wide(k) ? (8, false) : (k.Size, Selector.Signed(k));
+    /// <summary>
+    /// Size in bytes and signedness of a folded load. A 128-bit operand uses two unsigned 8-byte loads; an operation without a kind (a label,
+    /// a jump, a move) folds none.
+    /// </summary>
+    public (int Size, bool Signed) Takes => (Code is Code.Convert or Code.Select ? From : Kind) is var k && k == default ? (0, false)
+        : Selector.Wide(k) ? (8, false) : (k.Size, Selector.Signed(k));
     public Arith Arith { get; init; }
     public Mode Mode { get; init; }
     public enum FixedFit { Check, Result, Product, PositiveDivisor }
@@ -85,6 +89,13 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public int At { get; set; }
     /// <summary>True for byte-swapped loads and stores (<c>movbe</c>).</summary>
     public bool Swapped { get; init; }
+    /// <summary>
+    /// Whether a spilled value this operation compares or tests against an immediate is read in its slot (<c>cmp [slot],imm</c>) rather than
+    /// reloaded first. The low end (Zen 2) forwards a store to a folded load as it does to a <c>mov</c>; the upper end (Zen 4) renames only the
+    /// <c>mov</c>, and a folded load after a recent store costs about 6 cycles more there (deck-clock; the Steam Machine's probe). Never for a
+    /// vector, which ptest reads only in a register.
+    /// </summary>
+    public bool Folds { get; set; }
     /// <summary>
     /// Context-dependent integer tag: label ID (redirected through jump chains by the emitter), stack buffer index, immediate count,
     /// unread-result bitmask for <see cref="Code.Divide"/>/<see cref="Code.MultiplyCarryless"/>, bit index (negated to invert) for
@@ -138,6 +149,8 @@ public sealed class MachineFunction(string name) {
     public List<int> Buffers { get; } = [];
     /// <summary>Referenced symbols and their byte sizes, indexed by <see cref="Operand.Number"/>.</summary>
     public List<(Symbol Symbol, int Bytes)> Symbols { get; } = [];
+    /// <summary>Vector constants the function reads from read-only data, by table name (<see cref="Selector.Pooled"/>); the linker lays out one of each.</summary>
+    public Dictionary<string, byte[]> Constants { get; } = new(StringComparer.Ordinal);
     /// <summary>Maximum 8-byte stack slots required for outgoing calls.</summary>
     public int OutgoingSlots { get; set; }
     public bool MakesCalls { get; set; }
@@ -165,6 +178,9 @@ public sealed class MachineFunction(string name) {
         c.Slots.AddRange(Slots);
         c.Buffers.AddRange(Buffers);
         c.Symbols.AddRange(Symbols);
+        foreach (var (name, bytes) in Constants) {
+            c.Constants.Add(name, bytes);
+        }
         return c;
     }
 }
@@ -216,11 +232,12 @@ public sealed partial class Selector {
 
     /// <summary>PIR passes that <see cref="Select"/> runs over each function, in this order. Each result is PIR that the interpreter can run.</summary>
     public static readonly (string Name, Func<Module, Function, Function> Run)[] Passes = [
-        ("Unroll", (_, f) => Unroll.Run(f)), ("Exits", (_, f) => Exits.Run(f)), ("Deposits", (_, f) => Deposits.Run(f)), ("Values", Values.Run),
+        ("Divisible", (_, f) => Divisible.Run(f)), ("Unroll", (_, f) => Unroll.Run(f)), ("Exits", (_, f) => Exits.Run(f)), ("Deposits", (_, f) => Deposits.Run(f)), ("Values", Values.Run),
+        ("Lanes", (_, f) => Compiler.Lanes.Run(f)),
     ];
 
     /// <summary>
-    /// Runs unrolling, jump threading, value numbering, instruction selection, peephole folding, and carry-flag threading on <paramref name="f"/>.
+    /// Runs unrolling, jump threading, value numbering, lane windows, instruction selection, peephole folding, and carry-flag threading on <paramref name="f"/>.
     /// </summary>
     /// <param name="executable">Executables use the <paramref name="platform"/> ABI for <c>c</c> calls. Images dispatch <c>c</c> function pointers through platform slots.</param>
     public static MachineFunction Select(Module module, Function f, bool executable, Convention platform, Tier tier = Tier.Low) {
@@ -236,8 +253,17 @@ public sealed partial class Selector {
         while (s.faults.TryDequeue(out var fault)) {
             fault();
         }
+        foreach (var p in s.preheaders) {
+            var at = s.made.Operations.IndexOf(p.Marker);
+            s.made.Operations.RemoveAt(at);
+            s.made.Operations.InsertRange(at, p.Made);
+        }
         Joins.Run(s.made, f.Effect == Effect.Node);
         Flags.Thread(s.made);
+        // A vector's test against zero (ptest) reads it only in a register, so it never folds.
+        foreach (var o in s.made.Operations) {
+            o.Folds = tier == Tier.Low && !(o.Uses is [{ IsRegister: true } x, ..] && s.made.IsFloat[x.Register]);
+        }
         return s.made;
     }
 
@@ -322,9 +348,6 @@ public sealed partial class Selector {
         }
     }
 
-    internal static Cmp Mirrored(Cmp c) => c switch { Cmp.Lt => Cmp.Gt, Cmp.Le => Cmp.Ge, Cmp.Gt => Cmp.Lt, Cmp.Ge => Cmp.Le, _ => c };
-    internal static Cmp Inverse(Cmp c) => c switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
-
     /// <summary>Uses unsigned comparisons of the same width for nonnegative signed words, allowing a carry-only test. Keeps other kinds unchanged.</summary>
     Kind Unsigned(Value a, Value b) => a.Type.Kind is var kind && !Wide(kind) && kind != Kind.Float32 && Signed(kind) && Bound(a).Low >= 0 && Bound(b).Low >= 0
         ? kind.Size switch { 1 => Kind.U8, 2 => Kind.U16, 4 => Kind.U32, _ => Kind.U64 } : kind;
@@ -340,11 +363,11 @@ public sealed partial class Selector {
             // Narrow to 64 bits when both operands fit in u64 or i64.
             var (p, q) = (Bound(c.A), Bound(c.B));
             if ((p.Low >= 0 && q.Low >= 0 && p.High <= ulong.MaxValue && q.High <= ulong.MaxValue ? Kind.U64 : p.Within(SignedWord) && q.Within(SignedWord) ? Kind.I64 : kind) is var word && word != kind) {
-                return x[0].IsConstant ? ([y[0], x[0]], Mirrored(c.Op), word) : ([x[0], y[0]], c.Op, word);
+                return x[0].IsConstant ? ([y[0], x[0]], c.Op.Mirrored, word) : ([x[0], y[0]], c.Op, word);
             }
             var op = c.Op;
             if (x[0].IsConstant && x[1].IsConstant) {
-                (x, y, op) = (y, x, Mirrored(op));
+                (x, y, op) = (y, x, op.Mirrored);
             }
             if (op is not (Cmp.Eq or Cmp.Ne) && y[0].IsConstant && y[1].IsConstant) {
                 if (op is Cmp.Gt or Cmp.Le && !(y[0].Constant == ulong.MaxValue && y[1].Constant == (Signed(kind) ? long.MaxValue : ulong.MaxValue))) {
@@ -356,7 +379,7 @@ public sealed partial class Selector {
             }
             return ([.. x, .. y], op, kind);
         }
-        return x[0].IsConstant && x.Length == 1 && kind != Kind.Float32 ? ([.. y, .. x], Mirrored(c.Op), kind) : ([.. x, .. y], c.Op, kind);
+        return x[0].IsConstant && x.Length == 1 && kind != Kind.Float32 ? ([.. y, .. x], c.Op.Mirrored, kind) : ([.. x, .. y], c.Op, kind);
     }
 
     /// <summary>
@@ -381,7 +404,7 @@ public sealed partial class Selector {
                 var (uses, cmp, kind) = Compared(c);
                 // A part of a question that `and` or `or` split has a share of its own.
                 var own = taken ?? (c.Holds is { } ch ? when ? ch : 1 - ch : null);
-                Add(new Operation(Code.JumpUnless, [], uses) { Cmp = when ? Inverse(cmp) : cmp, Kind = kind, Number = label, Guessed = guessed, Taken = own });
+                Add(new Operation(Code.JumpUnless, [], uses) { Cmp = when ? cmp.Inverse : cmp, Kind = kind, Number = label, Guessed = guessed, Taken = own });
                 break;
             }
             case Unary n:
@@ -566,7 +589,7 @@ public sealed partial class Selector {
         var (op, radius) = (c.Op, c.B);
         if (!squares.TryGetValue(c.A.Name, out var n)) {
             if (!squares.TryGetValue(c.B.Name, out n)) return false;
-            (op, radius) = (Mirrored(op), c.A);
+            (op, radius) = (op.Mirrored, c.A);
         }
         if (op is not (Cmp.Lt or Cmp.Ge)) return false;
         var below = op == Cmp.Lt;
@@ -849,7 +872,11 @@ public sealed partial class Selector {
         var at = made.Symbols.FindIndex(s => s.Symbol == symbol);
         if (at < 0) {
             at = made.Symbols.Count;
-            made.Symbols.Add((symbol, symbol.Kind switch { SymbolKind.Cell => 64, SymbolKind.Table => module.Tables.First(t => t.Name == symbol.Name) is var t ? t.Values.Count * t.Element.Kind.Size : 0, _ => 1 }));
+            made.Symbols.Add((symbol, symbol.Kind switch {
+                SymbolKind.Cell => 64,
+                SymbolKind.Table => made.Constants.TryGetValue(symbol.Name, out var lanes) ? lanes.Length : module.Tables.First(t => t.Name == symbol.Name) is var t ? t.Values.Count * t.Element.Kind.Size : 0,
+                SymbolKind.Function or SymbolKind.Import => 1,
+            }));
         }
         return Operand.Of(at);
     }
@@ -952,6 +979,12 @@ public sealed partial class Selector {
             }
         }
         var once = l.Bound == 1;
+        // The outermost loop makes its vector constants once, before it begins.
+        var outermost = preheader is null && !once;
+        if (outermost) {
+            preheaders.Add(preheader = new Preheader(new Operation(Code.Moves, [], [])));
+            Add(preheader.Marker);
+        }
         var inits = l.Inits.SelectMany(Of).ToList();
         // Linear function test replacement when a constant-stepped value counts the iterations directly.
         var ends = l.Ends && !counted;
@@ -1017,6 +1050,9 @@ public sealed partial class Selector {
             leave();
         }
         Mark(end);
+        if (outermost) {
+            preheader = null;
+        }
     }
 
     /// <summary>
@@ -1100,7 +1136,7 @@ public sealed partial class Selector {
         switch (deferred.GetValueOrDefault(condition.Name)) {
             case Compare c when c.A.Type.Kind != Kind.Float32 && !tested.ContainsKey(c.Result.Name) && Of(c.A) is [{ IsConstant: true } x] && Of(c.B) is [{ IsConstant: true } y]: {
                 var order = Signed(c.A.Type.Kind) ? ((long)x.Constant).CompareTo((long)y.Constant) : x.Constant.CompareTo(y.Constant);
-                return c.Op switch { Cmp.Eq => order == 0, Cmp.Ne => order != 0, Cmp.Lt => order < 0, Cmp.Le => order <= 0, Cmp.Gt => order > 0, _ => order >= 0 };
+                return c.Op switch { Cmp.Eq => order == 0, Cmp.Ne => order != 0, Cmp.Lt => order < 0, Cmp.Le => order <= 0, Cmp.Gt => order > 0, Cmp.Ge => order >= 0 };
             }
             case Compare: return null;
             case Unary n: return !Known(n.A);

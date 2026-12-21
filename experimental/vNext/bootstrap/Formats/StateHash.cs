@@ -22,12 +22,12 @@ public static class StateHash {
 
 /// <summary>Validates restored block or snapshot bytes against a <see cref="LayoutDescriptor"/>.</summary>
 public static class Restore {
-    public static void Check(LayoutDescriptor d, ReadOnlySpan<byte> block, bool defaults = false) {
+    public static void Check(LayoutDescriptor d, ReadOnlySpan<byte> block) {
         if (block.Length != d.Size) {
             Fail(0, $"block size `{block.Length}` differs from layout size `{d.Size}` in bytes");
         }
         var covered = new bool[block.Length];
-        Walk(d.Rule, d.Root, block, 0, covered, defaults);
+        Walk(d.Rule, d.Root, block, 0, covered);
         for (var i = 0; i < block.Length; i++) {
             if (!covered[i] && block[i] != 0) {
                 Fail(i, "nonzero padding byte");
@@ -38,7 +38,7 @@ public static class Restore {
     static void Fail(int at, string reason) =>
         throw new Refusal("LAY10", $"Layout mismatch at byte {at}, {reason}. Check the bytes against the layout.") { At = (at, reason) };
 
-    static void Walk(LayoutRule rule, LType t, ReadOnlySpan<byte> b, int at, bool[] covered, bool defaults) {
+    static void Walk(LayoutRule rule, LType t, ReadOnlySpan<byte> b, int at, bool[] covered) {
         switch (t) {
             case ScalarType s:
                 Value(s.Kind, s.Limits, b, at);
@@ -55,7 +55,7 @@ public static class Restore {
                 var (s, al) = Measure.Of(a.Element, rule);
                 var stride = Measure.Round(s, al);
                 for (var i = 0; i < a.Count; i++) {
-                    Walk(rule, a.Element, b, at + i * stride, covered, defaults);
+                    Walk(rule, a.Element, b, at + i * stride, covered);
                 }
                 break;
             }
@@ -64,7 +64,7 @@ public static class Restore {
                 for (var i = 0; i < st.Fields.Count; i++) {
                     var field = st.Fields[i];
                     try {
-                        Walk(rule, field.Type, b, at + offsets[i], covered, defaults);
+                        Walk(rule, field.Type, b, at + offsets[i], covered);
                     } catch (Refusal r) when (r.Code == "LAY10") {
                         throw new Refusal(r.Code, $"Field `{field.Name}`: {r.Text}") { Path = r.Path is null ? field.Key : $"{field.Key}/{r.Path}", At = r.At };
                     }
@@ -81,7 +81,7 @@ public static class Restore {
                     if ((word >> (i % 64) & 1) != 0) {
                         var generation = at + gens + 4 * i;
                         if (BinaryPrimitives.ReadUInt32LittleEndian(b[generation..]) == 0) Fail(generation, $"occupied pool slot `{i}` has generation zero");
-                        Walk(rule, p.Element, b, slot, covered, defaults);
+                        Walk(rule, p.Element, b, slot, covered);
                     } else if (b.Slice(slot, stride).IndexOfAnyExcept((byte)0) >= 0) {
                         Fail(slot, $"free pool slot `{i}` contains nonzero bytes");
                     }
@@ -103,7 +103,7 @@ public static class Restore {
                     if (e.Values.FirstOrDefault(v => v.Number == present) is not { } name) {
                         Fail(at, $"unknown variant tag `{present}` for `{e}`");
                     } else if (name.Of is { } of) {
-                        Walk(rule, of, b, at + Measure.Named(e, rule).Room, covered, defaults);
+                        Walk(rule, of, b, at + Measure.Named(e, rule).Room, covered);
                     }
                     break;
                 }
@@ -116,15 +116,6 @@ public static class Restore {
             case HandleType:
                 Cover(covered, at, 8);
                 break;
-            case StreamType: {
-                var state = BinaryPrimitives.ReadUInt64LittleEndian(b[at..]);
-                var inc = BinaryPrimitives.ReadUInt64LittleEndian(b[(at + 8)..]);
-                if (defaults ? state != 0 || inc != 0 : (inc & 1) == 0) {
-                    Fail(at + 8, defaults ? "stream default has a nonzero state or increment" : "stream increment is even");
-                }
-                Cover(covered, at, 16);
-                break;
-            }
         }
     }
 
@@ -147,6 +138,13 @@ public static class Restore {
                 break;
             case Kind.Snorm16 when BinaryPrimitives.ReadInt16LittleEndian(b[at..]) == short.MinValue:
                 Fail(at, "`snorm16` holds the excluded value `-32768`");
+                break;
+            // Every other value of these kinds is valid.
+            case Kind.Bool or Kind.U8 or Kind.I8 or Kind.U16 or Kind.I16 or Kind.U32 or Kind.I32 or Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Fixed32 or Kind.Snorm16
+                or Kind.Float16 or Kind.Float32 or Kind.U128 or Kind.I128 or Kind.Unit64 or Kind.Ptr:
+                break;
+            default:
+                Fail(at, $"kind {(int)k} names no kind");
                 break;
         }
     }

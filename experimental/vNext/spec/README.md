@@ -12,7 +12,7 @@
 | [layout.md](layout.md) | `state` and `gpu` layout rules, `PUCKLAY`, lineage, pools and handles, restore checks, XXH3-128 state hash, present slots |
 | [plan.md](plan.md) | `build_key`, interface hash, `PUCKPLN`, tick sequence, derived and authored migrations |
 | [input.md](input.md) | `WorldId`, `TickInput`, recordings, chain, lease, checkpoint, port states, prepare, switch, reports, device ring |
-| [arithmetic.md](arithmetic.md) | `fixed64`, `fixed32`, integers and PCG32 streams: exact simulation results |
+| [arithmetic.md](arithmetic.md) | `fixed64`, `fixed32`, integers and Philox random draws: exact simulation results |
 | [frame.md](frame.md) | Vulkan 1.3 executor, GPU subset, what a shader reads, `PUCKFRM`, frame thread, present timing and pacing |
 | [budget.md](budget.md) | world and node budgets, operation and CPU/GPU need formulas, node pools and admission, outside memory |
 | [release.md](release.md) | P-384 signatures, manifest, certificates, head acceptance, install record, selector, Windows signing |

@@ -14,11 +14,13 @@ public static class Runner {
         new("front/formulas", FormulaLaws.Formulas, seed => FormulaLaws.Check(seed, 40), Within: 180),
         new("front/formulas-wide", FormulaLaws.Wide, seed => FormulaLaws.Check(seed, 10, 192), Within: 180),
         new("front/wide-integers", WideLaws.Check, seed => WideLaws.Check(seed, 10), Within: 180),
+        new("front/lets-corpus", LetsLaws.Corpus, Within: 300),
+        new("front/lets-plants", LetsLaws.Planted, LetsLaws.Planted, Within: 180),
         new("front/ranges", RangeLaws.Promises, seed => RangeLaws.Check(seed, 40), Within: 180),
         new("front/range-arith", RangeLaws.Arithmetic, RangeLaws.Arithmetic),
         new("front/accepted", AcceptedLaws.Kept),
         new("prices/keep", PriceLaws.Keep),
-        new("front/usual", UsualLaws.Usual),
+        new("front/usual", UsualLaws.Usual, Within: 180),
         new("front/decimals", DecimalLaws.Kept),
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),
         new("abi/calls", AbiLaws.Calls),
@@ -30,8 +32,10 @@ public static class Runner {
         new("x86/printed", PrintLaws.Printed, Within: 180),  // drives the assembler through every family member: 18 to 48 s in landings (12-20)
         new("x86/model", ModelLaws.Model),
         new("x86/products", ModelLaws.Products),
+        new("x86/reloads", ModelLaws.Reloads),
         new("x86/deposits", DepositLaws.Deposits, DepositLaws.Sample),
         new("x86/carries", CarryLaws.Chains),
+        new("x86/divisible", DivisibleLaws.Check, DivisibleLaws.Check),
         new("x86/cores", CoreLaws.Rows, Within: 180),  // prices every row on both cores at every dispatch slot: 10 s alone, past 60 s beside the fast set in landings (12-20)
         new("build/callee-edits", EditLaws.Callees, Within: 180),
         new("build/relied", ReliedLaws.Kept),
@@ -47,6 +51,7 @@ public static class Runner {
         new("spirv/forms", GpuValueLaws.EmittedForms),
         new("m2/replay", M2Replay.Replay),
         new("node/save-life", NodeLaws.SaveLife, seed => NodeLaws.SaveLife(seed, 1), Within: 180),
+        new("random/replay", NodeLaws.Draws),
     ];
 
     static IEnumerable<Law> All() {
@@ -60,6 +65,7 @@ public static class Runner {
             new("prices/board", PriceLaws.Board, Within: 600),  // prices the board twice side by side at every dispatch slot: past 180 s alone in a quiet landing (12-21)
             new("usual/records", CallRecordLaws.Hold, Within: 180),
             new("prices/measured", MeasuredLaws.Measured, Within: 300),
+            new("prices/again", AgainLaws.Again),
             new("stub/copies-record", StubLaws.CopiesRecord),
             new("stub/way-back", StubLaws.WayBack),
             new("stub/record-every-byte", StubLaws.RecordEveryByte, Within: 180),
@@ -107,6 +113,17 @@ public static class Runner {
             Console.WriteLine($"FAIL {e.Message}");
             return 1;
         }
+    }
+
+    // A type initializer, an aggregate or a reflected call hides what threw inside it; say each message down to the first cause and where it threw.
+    static string Cause(Exception e) {
+        var said = new List<string> { e.Message };
+        while (e is TypeInitializationException or AggregateException or System.Reflection.TargetInvocationException && e.InnerException is { } inner) {
+            e = inner;
+            said.Add($"{e.GetType().Name}: {e.Message}");
+        }
+        if (said.Count > 1 && e.StackTrace?.Split('\n').FirstOrDefault()?.Trim() is { Length: > 0 } where) said.Add(where);
+        return string.Join(" <- ", said);
     }
 
     static async Task<int> Run(string[] args) {
@@ -160,7 +177,7 @@ public static class Runner {
                 Console.WriteLine($"{Line()}: {e.Message}");
                 Interlocked.Increment(ref absent);
             } catch (Exception e) {
-                var why = e is TimeoutException ? $"time limit of {law.Within} s exceeded" : e.Message;
+                var why = e is TimeoutException ? $"time limit of {law.Within} s exceeded" : Cause(e);
                 Console.WriteLine($"FAIL {Line()}: {why.ReplaceLineEndings(" | ")}");
                 Interlocked.Increment(ref failed);
             }
