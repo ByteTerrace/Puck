@@ -164,6 +164,17 @@ public static class Linker {
                 tables.AddRange(BitConverter.GetBytes(v).AsSpan(0, t.Element.Kind.Size));
             }
         }
+        // Vector constants follow, one of each however many functions read it, aligned to their size so no load splits a line.
+        foreach (var (name, lanes) in order.SelectMany(n => made[n].Constants).OrderBy(c => c.Key, StringComparer.Ordinal)) {
+            if (tableOffsets.ContainsKey(name)) {
+                continue;
+            }
+            while (tables.Count % lanes.Length != 0) {
+                tables.Add(0);
+            }
+            tableOffsets.Add(name, tables.Count);
+            tables.AddRange(lanes);
+        }
         return new MachineCode(bytes, [.. tables], placed, [.. fixups.Where(x => x.Target.Kind != SymbolKind.Function)], tableOffsets, imports, module.Cells, platforms);
 
         (ulong Own, Dictionary<External, ulong> Outside) StackOf(string name) {

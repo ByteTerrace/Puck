@@ -32,6 +32,7 @@ public static class Runner {
         new("x86/printed", PrintLaws.Printed, Within: 180),  // drives the assembler through every family member: 18 to 48 s in landings (12-20)
         new("x86/model", ModelLaws.Model),
         new("x86/products", ModelLaws.Products),
+        new("x86/reloads", ModelLaws.Reloads),
         new("x86/deposits", DepositLaws.Deposits, DepositLaws.Sample),
         new("x86/carries", CarryLaws.Chains),
         new("x86/divisible", DivisibleLaws.Check, DivisibleLaws.Check),
