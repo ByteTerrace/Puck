@@ -1,6 +1,6 @@
 # Standard library index (`experimental/vNext/src/std/`)
 
-All 28 modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc` loads the module and its imports automatically (`experimental/vNext/src/std/README.md`). Run `puckc reference experimental/vNext/src/std` or `puckc ask Name.fn` for full signatures and examples.
+All 30 modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc` loads the module and its imports automatically (`experimental/vNext/src/std/README.md`). Run `puckc reference experimental/vNext/src/std` or `puckc ask Name.fn` for full signatures and examples.
 
 ## 1. By need
 
@@ -27,7 +27,9 @@ All 28 modules under `experimental/vNext/src/std/`. Write `import Name` and `puc
 | Module | Exports | Use for |
 |---|---|---|
 | `boxes.puck` | `Box`, `Span`, `around`, `is_empty`, `overlap`, `cut`, `holds`, `holds_box`, `joined`, `grown`, `crossed`, `crossed3`, `nearest` | 2D/3D axis-aligned boxes (`Box(2)`, `Box(3)`), segment-box clip, nearest point. |
-| `segments.puck` | `Near`, `nearest_box`, `nearest` | Exact `i128`-solved closest points (segment vs box, segment vs segment), rounded once per lane. |
+| `segments.puck` | `Near`, `nearest_box`, `nearest`, `nearest_cylinder`, `inside_box` | Exact closest points of a segment and a box, a cylinder or a segment, rounded once per lane; a segment's way out of a box by six axes. |
+| `cylinders.puck` | `nearest`, `inside`, `onto` | Exact closest point and way out of an upright cylinder; `onto` carries a point onto a circle, rounded once. |
+| `sweeps.puck` | `Solid`, `Swept`, `Stop`, `sweep` | A capsule or sphere swept against a box, cylinder or capsule by conservative advancement, `Boxes.crossed3` first. |
 | `zorder.puck` | `key2`, `cell2`, `key3`, `cell3`, `before2`, `before3`, `level2`, `level3`, `next2`, `next3` | 2D/3D Morton keys, range stepping, and spatial cell order. |
 
 ### Motion, ticks, randomness, and noise

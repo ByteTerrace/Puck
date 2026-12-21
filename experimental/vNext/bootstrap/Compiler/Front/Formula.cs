@@ -42,6 +42,13 @@ internal enum Form { Number, Read, Add, Sub, Product, Neg, Abs, Min, Max, If, Ve
 internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = null, params Formula[] Parts) {
     public bool Constant => Op == Form.Number || Op == Form.Vector && Parts.All(p => p.Constant);
 
+    /// <summary>
+    /// The <c>min</c> or <c>max</c> this formula stands for where the ranges prove that it never crosses the limit, or null. Lowering takes this
+    /// formula; the polynomial rule also bounds the min or max as it was written, so that knowing a name better never changes how a bound is
+    /// reckoned in a way that widens it.
+    /// </summary>
+    public Formula? Folded { get; init; }
+
     public static Formula Number(BigInteger n, BigInteger d) =>
         new(Form.Number, n.IsZero ? new(1, 1) : Step.Of(BigInteger.Abs(n), d), Range.Exactly(n.Sign));
 
@@ -237,12 +244,6 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
             return new Formula(Form.Product, a.Unit.Times(b.Unit), product, null, a, b).Tight();
         }
         var step = a.With(b);
-        if (op is Arith.Min or Arith.Max) {
-            // Drop a min/max limit that the other operand is proved never to cross.
-            if (Idle(a, b)) return a;
-            if (Idle(b, a)) return b;
-            bool Idle(Formula x, Formula limit) => limit.Constant && x.Lanes >= limit.Lanes && (op == Arith.Min ? x.AtMost(limit) : limit.AtMost(x));
-        }
         var kind = op switch {
             Arith.Add => Form.Add, Arith.Sub => Form.Sub, Arith.Min => Form.Min, Arith.Max => Form.Max,
             Arith.Mul => throw new UnreachableException("a product is formed above"),
@@ -253,7 +254,14 @@ internal sealed record Formula(Form Op, Step Unit, Range Bounds, Expr? Leaf = nu
         var bounds = a.Lanes > 1 && b.Lanes > 1
             ? Across(a.Lanes, i => Range.Arith(op, Times(a.Lane(i), a.Count(step)), Times(b.Lane(i), b.Count(step))))
             : Range.Arith(op, a.At(step), b.At(step));
-        return new Formula(kind, step, bounds, null, a, b).Tight();
+        var made = new Formula(kind, step, bounds, null, a, b).Tight();
+        if (op is Arith.Min or Arith.Max) {
+            // Drop a min/max limit that the other operand is proved never to cross, and keep the min/max for bounds.
+            if (Idle(a, b)) return a with { Folded = made };
+            if (Idle(b, a)) return b with { Folded = made };
+            bool Idle(Formula x, Formula limit) => limit.Constant && x.Lanes >= limit.Lanes && (op == Arith.Min ? x.AtMost(limit) : limit.AtMost(x));
+        }
+        return made;
     }
 
     /// <summary>Returns this formula with every variable read widened to its full type domain.</summary>

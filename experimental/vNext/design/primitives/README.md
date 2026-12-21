@@ -9,7 +9,7 @@ fits, with an `every` sentence, and is timed on the Steam Deck against the best 
 | Piece | Share of the gallery's tick | State |
 |---|---|---|
 | 1. Closest points: box, capsule, cylinder | about 25 % | box, segment and cylinder done, and a point inside each |
-| 2. Sliced sweeps by conservative advancement, `Boxes.crossed3` as the pre-test | | |
+| 2. Sliced sweeps by conservative advancement, `Boxes.crossed3` as the pre-test | | a capsule or sphere against a box, cylinder or capsule; a core's way out of a box |
 | 3. A sorted-sweep broad phase: X sorted, a Y/Z hash grid, small nearly sorted sorts | | |
 | 4. GJK and EPA, with fixed `log2` and `exp2` for superellipsoid supports | | |
 | 5. The 15-axis box-box test | | |
@@ -136,10 +136,97 @@ depth a step short, the normal's lanes swapped or inward, and its rounding down.
 the sentence until it said that earlier faces are strictly farther. Two examples keep the ties along x and between y
 and z.
 
-A capsule's core that meets a box or a cylinder needs more than a point: the old engine tries the three face axes and
-the three crossed with the segment. That comes with sweeps, which meet it first.
+A capsule's core that meets a box or a cylinder needs more than a point. The box's way out comes with sweeps, which meet
+it first; the cylinder's is still open.
 
-### Where the language got in the way
+## 2. Sweeps
+
+[`Sweeps.sweep`](../../src/std/sweeps.puck) moves a capsule along a straight move, or a sphere where its core is zero,
+against a box, a cylinder or another capsule in the solid's own frame. It answers how much of the move the body makes
+before it may touch: a share of the move, why it stopped (clear, in contact, or the budget spent), and how many gaps it
+measured. Every share up to the answer is clear, however fast the move and however thin the solid. The one exception is
+a body that starts within the solid, which answers contact at 0.
+
+- **The boxes first.** The old analytic solver crossed the slices no collider's box could reach
+  (`FixedAabb.ClearFraction`). The old field sweep advanced by a clearance and proved each step with a bounds query.
+  Here, the body's box moving through the solid's is one point moving through the solid's box grown by the body's size,
+  so [`Boxes.crossed3`](../../src/std/boxes.puck) answers it exactly. Where the boxes never meet, the move is clear
+  without a step. Otherwise the sweep starts where they first meet, and is clear a step past where they part.
+- **Then steps by exact distance.** Each step measures the gap with the closest points of piece 1: `nearest_box`,
+  `nearest_cylinder` or `nearest`. It takes off both radii and 3 raw steps for rounding, half a step a lane in the
+  body's place and in each of the gap's two points. Then it moves on by what is left, over the move's length rounded up.
+  The distance between two solids changes no faster than one of them moves, so a step needs no proof of its own. The
+  old field sweep needed one, because its field's Lipschitz bound was not exact.
+- **Where it stops.** In contact once what is left is the tolerance or less, and spent after the budget. A smaller
+  budget sweeps a prefix of a larger one, as in the old sweep. Shares lie on the 2^-62 grid of `unit64` and round
+  down.
+- **Slices.** The gallery sweeps each slice of a move, no longer than half the body's radius. Here, with the boxes as
+  the pre-test and steps by exact distance, a move needs no slices to stay out of a thin wall. A caller that solves
+  contact slice by slice reads from the share how many whole slices are clear.
+- **Running beside a solid is the slow case.** A sphere passing over a box's edge, within the boxes but never touching,
+  takes more than 20 steps along the top (the example `edge`). The budget bounds this.
+- **A core within a box.** A capsule that starts within a box needs a way out, and a point's way out is not enough.
+  [`Segments.inside_box`](../../src/std/segments.puck) takes the least depth over six axes, as the old
+  `InteriorSegmentPush` does. These are the three faces' axes and the three across the segment and an edge, which
+  together separate any segment from any box. A depth below zero on any of them is a miss, and the least depth is the
+  exact way to touching. Depths compare exactly, `n1^2 s2` against `n2^2 s1`, up to 2^145 through the 256-bit
+  `product`. The depth across is rounded once and never falls on a half step: over the gcd of its two lanes, the
+  axis's length is the odd hypotenuse of a primitive triple. Each lane of the normal is `Cylinders.onto` with a radius
+  of one, so `onto` is now exported. Faces come before the axes across, each in the order x, y, z. On one axis the
+  segment leaves on the side it lies on. Where it lies on the middle, it takes the side whose first nonzero lane is
+  positive. The old engine took the axis's own sign there, which turns with the segment's direction.
+
+The sweep's sentence holds at a drawn share up to the answer, in four ways:
+
+- by the solid's distance to the core;
+- by each solid's answer for a point, at a drawn point of the core and at both ends of it at the answer;
+- for a sphere against a box, exactly: the true centre at a share on a grid of 2^-30, against the radius;
+- in contact, the body is within the tolerance, and a larger budget goes on from where a smaller one stopped.
+
+The sentence of `inside_box`:
+
+- a still segment leaves as `Boxes.inside` has it;
+- it misses exactly when `crossed3` misses;
+- the normal is a unit vector, along an axis or square to the segment;
+- the depth and a little more along the normal clears the box by `crossed3`, and a little less along the normal or
+  along any drawn way does not;
+- run backwards, the segment leaves the same way, and mirrored, it is as deep.
+
+Planted mistakes in `inside_box`, all 20 caught, three of them by the range checker, whose proofs break where a miss
+goes unseen:
+
+- a face's or an axis's miss lost, or a face or an axis across that never wins;
+- ties to the later way, the comparison reversed, a face's depth from the start alone, the greater face flipped;
+- an extent's lane lost or the lanes swapped, the projection's sign, the outward side flipped, the tie at the middle
+  taken by direction;
+- the depth rounded down, the normal's lanes swapped or on the wrong axis, the sign of the axis across y, its normal's
+  sign, and its test for nothing.
+
+The tie to the later way and the tie at the middle passed until there were examples. A plant of the depth's halves to
+even could not be caught, and showed that no half step arises, so that branch is gone.
+
+Planted mistakes in `sweep`, 22, of which 20 are caught:
+
+- the rounding slack dropped, or a step doubled;
+- the body's radius ignored, or the capsule's;
+- the exit taken at the entry;
+- the body's box without its radius or from its start alone, the solid's box not grown, a cylinder's box too narrow,
+  a capsule's box without its radius or from one end;
+- contact strictly below the tolerance, never contact, the step count off, spent answered as clear;
+- every step measured from the start, the core dropped from the box's distance, a lane of the gap or of the move lost;
+- the budget off by one.
+
+Three of them passed at first. The dropped slack was caught once the sentence worked a sphere against a box exactly.
+The dropped core was caught once the core's ends were measured as points. Contact strictly below the tolerance was
+caught by the example along an edge.
+
+Two plants pass. One rounds the move's length down; the other takes the exit at the rounded-down share rather than one
+step of 2^-62 past it. Each moves the answer by less than a raw step, which the slack of 3 covers.
+
+Not timed: this machine does no timing. The `usual` blocks model the gallery's visitor capsule, so `puckc prices` can
+price both functions.
+
+## Where the language got in the way
 
 Each line names the code that showed it.
 
@@ -189,3 +276,12 @@ Each line names the code that showed it.
   `Box(3)` alone, though `nearest` and `holds` take two lanes or three.
 - An optional call cannot be compared with `none` (`T032`), only a stored optional. An example that an answer is none
   ends with `let _ = inside(...) else { return true }`, then `false`.
+- A sum compared and left behind does not bound it. After `if s + ahead >= whole { return ... }`, `s += ahead` still
+  grows past `whole` to the checker. A ranged binding says it in one line, and `Sweeps.sweep` writes
+  `let next: i128 in 0..whole = s + ahead else { return ... }`.
+- `unit64` holds `-2..2`, and a struct's member carries no range, so a share is never known to lie within 0..=1.
+  `Boxes.Span` says so in words, and `Sweeps.sweep` takes `clamp(i128(raw(span.enters)), 0, whole)`. A product of
+  shares is `-2..2` again: a point at `at + by * (w.share * u) + c * v` is `-42..=42` to the checker, not `-26..=26`.
+- `match` is a statement, so a value chosen by variant is a `var` set in every arm, as `gap` in `Sweeps.apart`.
+- Integers of different widths never meet without a conversion: `Segments.edge_depth` writes `i128(...)` around each
+  of its six operands.
