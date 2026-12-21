@@ -9,7 +9,8 @@ dotnet build bootstrap/Laws -c Release
 dotnet run --project design/deposit/quick -c Release -- . design/deposit/probe.puck
 ```
 
-Run from `experimental/vNext`. A stopwatch, the best of 7 runs of 200,000 rounds, three turns: a first look, not a verdict.
+Run from `experimental/vNext`. The quick runner links against the laws' build, so in a fresh tree build the laws first, as the first line
+does. A stopwatch, the best of 7 runs of 200,000 rounds, three turns: a first look, not a verdict.
 
 On the i5-8400 (Coffee Lake, `pdep` and `pext` in one µop, latency 3):
 
@@ -27,4 +28,15 @@ On the i5-8400 (Coffee Lake, `pdep` and `pext` in one µop, latency 3):
 | `FFFFFFFFFFFF0000` (48) | 0.77 | 0.77 | 45.92 | 49.79 |
 
 uops.info gives Zen 2 `pdep` and `pext` as microcode: 6 and 7 µops, 18 cycles from the mask, one each 19 cycles; Zen 3 and 4 as one µop,
-latency 3. The Deck's run says whether a variable mask should keep `pdep` there, and below how many set bits the loop wins.
+latency 3.
+
+On Zen 4 (the Steam Machine, AMD Custom CPU 1772, family 25 model 124), at 496739d761:
+
+| | low end | upper end |
+|---|---:|---:|
+| `Zorder.key2`, ns a key | 2.61 | 0.76 |
+
+`pdep` and `pext` add 0.62 at every mask. The deposit loop takes 1.49, 5.50, 8.90, 25.21, 25.26 and 38.87, and the extract loop 1.03,
+4.78, 7.86, 28.25, 28.18 and 44.49, at 2, 8, 12, 32, 32 and 48 set bits.
+
+The Deck's run says whether a variable mask should keep `pdep` there, and below how many set bits the loop wins.
