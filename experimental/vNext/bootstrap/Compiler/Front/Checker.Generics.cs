@@ -618,28 +618,31 @@ public sealed partial class Checker {
         }
         (Syntax At, string Name, int Lanes)? first = null;
         var counts = heads.Keys.Select(k => k.Lanes).Distinct().Order().ToList();
+        // A fixed width needs no inference. The ordinary argument check reports any type mismatch.
+        if (counts.Count < 2) return false;
         for (var i = 0; i < args.Count; i++) {
             // Only parameters whose lanes are exactly `N`.
             if (!heads.All(h => h.Value.Parameters[i].Pir is { IsNumeric: true } p && p.Lanes == h.Key.Lanes)) {
                 continue;
             }
-            var lanes = Flexible(args[i].Value) ? LanesOf(args[i].Value) : Unwrapped(() => Own(args[i].Value)) is { IsUnknown: false, Pir: { IsNumeric: true } t } ? t.Lanes : 0;
-            if (lanes == 0) {
+            var actual = Flexible(args[i].Value) ? heads.Values.First().Parameters[i].Pir! with { Lanes = LanesOf(args[i].Value) } : Unwrapped(() => Own(args[i].Value))?.Pir;
+            if (actual is not { IsNumeric: true, Lanes: > 0 and var lanes }) {
                 continue;
             }
+            string Example(int count) => Zero(heads.First(h => h.Key.Lanes == count).Value.Parameters[i]);
             var label = args[i].Name is { } n ? $"`{n}`" : "this argument";
             if (first is { } one && one.Lanes != lanes) {
-                var each = lanes == 1 ? Unwrapped(() => Own(one.At)) is { IsUnknown: false, Pir: { IsVector: true } vector } ? $"`{vector}({args[i].Value.Text})`, or " : "" : null;
+                var each = actual.IsVector ? null : Unwrapped(() => Own(one.At)) is { IsUnknown: false, Pir: { IsVector: true } vector } ? $"`{vector}({args[i].Value.Text})`, or " : "";
                 Error("T041", args[i].Value.Span, new($"{one.Name} has {Many(Range.Exactly(one.Lanes), "lane")}, and {label} has {lanes}") {
                     Help = each is null ? null : $"If the number is meant for each lane, write {each}`({string.Join(", ", Enumerable.Repeat(args[i].Value.Text, one.Lanes))})`.",
                     Note = $"Both take `{span}` lanes.",
                     Places = [(one.At.Span, $"{Many(Range.Exactly(one.Lanes), "lane")} here")],
-                }, Stand(args[i].Value.Span, one.Lanes == 1 ? "0" : $"({string.Join(", ", Enumerable.Repeat("0", one.Lanes))})"));
+                }, Stand(args[i].Value.Span, Example(one.Lanes)));
                 return true;
             }
             if (!counts.Contains(lanes)) {
                 Error("T041", args[i].Value.Span, new($"{(label[0] == '`' ? label : "This argument")} has {Many(Range.Exactly(lanes), "lane")}, and `{span}` lies in `{counts[0]}..={counts[^1]}`"),
-                    Stand(args[i].Value.Span, counts[0] == 1 ? "0" : $"({string.Join(", ", Enumerable.Repeat("0", counts[0]))})"));
+                    Stand(args[i].Value.Span, Example(counts[0])));
                 return true;
             }
             first ??= (args[i].Value, label, lanes);
