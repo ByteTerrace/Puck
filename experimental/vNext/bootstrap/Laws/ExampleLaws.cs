@@ -175,7 +175,52 @@ public static class ExampleLaws {
         Assert.True(told is [var alone] && alone.Contains("0 not", StringComparison.Ordinal) && alone.Contains("1 shows only for inputs that each `every` passes over", StringComparison.Ordinal), $"mistakes that only odd numbers show are told as\n{string.Join('\n', told)}");
     }
 
+    static void Neighbors() {
+        const string blocks = """
+            module Test
+            fn same(x: u8) -> u8 { return x }
+            example { same(x = 1) == 1 }
+            example { same(x = 2) == 3 }
+            every(x: u8) { same(x = x) != 4 }
+            example { every(x = 0) }
+            every(y: u8) { same(x = y) != 5 }
+            every(z: u8) { same(x = z) == z }
+            example { every(z = 0) }
+            usual(x: u8) { same(x = x) }
+            """;
+        var made = new Session().Check([new Source("test.puck", blocks)]);
+        Assert.True(made.All.Count == 0, string.Join('\n', made.All));
+        var failures = new Trials().Try(made);
+        Assert.True(failures.All(d => d.Code == "X004") && failures.Select(d => d.Source.Position(d.Span.Start).Line).SequenceEqual([4, 5, 7]),
+            $"Each failed block must report its own line.\n{string.Join('\n', failures)}");
+    }
+
+    static void Checked() {
+        var folder = Scratch.Fresh("check");
+        var file = Path.Combine(folder, "test.puck");
+        string Check(params string[] options) {
+            using var process = Process.Start(new ProcessStartInfo("dotnet", [typeof(Compiler.Program).Assembly.Location, "check", file, "--out", folder, .. options]) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+            })!;
+            var output = process.StandardOutput.ReadToEnd().TrimEnd();
+            process.WaitForExit();
+            Assert.Equal(0, process.ExitCode, output);
+            return output;
+        }
+        const string source = "module Test\nfn same(x: u8) -> u8 { return x }\nexample { same(x = 1) == 1 }\n";
+        File.WriteAllText(file, source);
+        var first = Check();
+        File.WriteAllText(file, source.Replace('1', '2'));
+        var edited = Check();
+        var again = Check();
+        foreach (var line in new[] { first, edited, again }) Assert.True(line.StartsWith("All checks passed.") && !line.Contains('\n'), $"Expected one success line, got `{line}`.");
+        Assert.True(edited.Contains("1 example") && again.Contains("cached"), $"Expected the changed example to run once.\n{edited}\n{again}");
+        Assert.Equal("", Check("--json"), "A successful JSON check must print no diagnostics.");
+    }
+
     public static void Hold() {
+        Neighbors();
+        Checked();
         Trialled();
         Assert.Equal("F.puck:5 (2 == 3) F.puck:5 (2 == 3)", string.Join(' ', Run([new Source("F.puck", "module F\nfn f(x: u32) -> u32 { return x }\nexample {\n  f(x = 1) == 1\n  f(x = 2) == 3\n}\n")], out _, [])), "failing example must be reported by both interpreter and native code");
         Assert.Equal("", string.Join(' ', Run([new Source("Once.puck", Once)], out _, [])), "effectful argument must be evaluated once");

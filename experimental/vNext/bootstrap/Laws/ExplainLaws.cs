@@ -21,6 +21,33 @@ public static class ExplainLaws {
         Assert.True(codes.Distinct().Count() == codes.Count, $"duplicate diagnostic code entries: {string.Join(", ", codes.GroupBy(c => c).Where(g => g.Count() > 1).Select(g => g.Key))}");
         Assert.True(codes.SequenceEqual(codes.Order(StringComparer.Ordinal)), "entries must be sorted by diagnostic code");
         var wrong = new List<string>();
+        foreach (var (code, cases) in new[] {
+            ("N002", new[] { "state", "input", "import" }),
+            ("T011", new[] { "struct", "let a = stack(", "var a:" }),
+            ("X001", new[] { "usual", "example", "every" }),
+        }) {
+            var output = new List<string>();
+            Explain.Say(code, output.Add);
+            var text = string.Join('\n', output);
+            foreach (var part in cases.Where(s => !text.Contains(s))) wrong.Add($"`puckc explain {code}` omits `{part}`.");
+        }
+        var chance = Path.Combine(Paths.Root, "src", "std", "chance.puck");
+        string Ask(string name) {
+            var output = new List<string>();
+            var errors = ReferencePages.Ask([[chance]], name, output.Add);
+            Assert.True(errors.Count == 0, string.Join('\n', errors));
+            return string.Join('\n', output);
+        }
+        var module = Ask("Chance");
+        var previous = -1;
+        foreach (var signature in File.ReadLines(chance).Where(l => l.StartsWith("export fn "))) {
+            var offset = module.IndexOf(signature[7..].Split('{')[0].TrimEnd(), StringComparison.Ordinal);
+            if (offset <= previous) wrong.Add($"Missing or misplaced signature in `puckc ask Chance`: {signature}");
+            previous = offset;
+        }
+        if (!module.Contains("Returns an integer in `0..n` from one uniform `draw`.") || module.Contains("Across all `u32` draws") || module.Contains("fn pcg3d")) wrong.Add(module);
+        var lower = Ask("chance");
+        if (!lower.Contains("puckc ask Chance") || !lower.Contains("Chance.chance")) wrong.Add(lower);
         if (named.Except(codes).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } missing) wrong.Add($"missing `Explain` entries for compiler codes: {string.Join(", ", missing)}");
         foreach (var c in codes.Except(named)) wrong.Add($"{c}: entry exists for a code the compiler never emits");
         var heard = Explain.All.AsParallel().AsOrdered().Select(e => (Entry: e, Refused: Explain.Run($"{e.Code}.puck", e.Refused, e.Earlier), Accepted: Explain.Run($"{e.Code}.puck", e.Accepted, e.Earlier))).ToList();
