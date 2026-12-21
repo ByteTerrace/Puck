@@ -96,6 +96,31 @@ public static class Prices {
     }
 
     /// <summary>
+    /// <c>puckc prices --weave [--upper]</c>: each `usual` block of the standard modules (or of those named), priced twice on the same cases, woven as
+    /// the board prices it and with every call kept a call, so that each function it reaches runs as its own body: for the low end on Zen 2, or with
+    /// <paramref name="upper"/> for the upper end on Zen 4. The gap between them is what weaving the functions together gives, or costs where it is
+    /// negative.
+    /// </summary>
+    public static IReadOnlyList<Diagnostic> Weave(string home, IReadOnlyCollection<string> named, bool upper, Action<string> say) {
+        var made = new Session().Compile([.. Files.Find([Programs.Standard!]).Select(f => Files.Read(home, f))], true);
+        if (made.All.Count > 0) return made.All;
+        var (tier, core, end) = upper ? (X64.Tier.Upper, X64.Zen4.Core, "upper") : (X64.Tier.Low, X64.Zen2.Core, "low");
+        var rows = new List<string[]>();
+        rows.Add([$"block, the {end} end on {core.Name}", "woven", "alone", "gap", "alone/woven"]);
+        foreach (var m in made.Modules.Values.Where(m => named.Count == 0 || named.Contains(m.Name)).OrderBy(m => m.Name, StringComparer.Ordinal)) {
+            var (woven, alone) = (Usuals.Price(made.Modules, m, core, tier), Usuals.Price(made.Modules, m, core, tier, woven: false));
+            for (var i = 0; i < woven.Count; i++) {
+                var b = woven[i];
+                var (w, a) = (Nanoseconds(b.Usual), Nanoseconds(alone[i].Usual));
+                rows.Add([$"{m.Name}.{b.Function} usual{(b.Name is null ? "" : " " + b.Name)}", $"{w:0.0}", $"{a:0.0}", $"{a - w:0.0}", $"{a / Math.Max(w, 0.1):0.00}"]);
+            }
+        }
+        var widths = Enumerable.Range(0, rows[0].Length).Select(k => rows.Max(r => r[k].Length)).ToArray();
+        foreach (var r in rows) say(string.Join("  ", r.Select((c, k) => k == 0 ? c.PadRight(widths[k]) : c.PadLeft(widths[k]))).TrimEnd());
+        return [];
+    }
+
+    /// <summary>
     /// Prices every line of the board on <paramref name="core"/>: the worlds' ticks, and each standard function alone, by its `usual` blocks and by
     /// the worlds' calls, all compiled for the low end.
     /// </summary>
@@ -118,10 +143,8 @@ public static class Prices {
                 // calls, and the versions or calls it does not describe keep their price.
                 var blocks = Usuals.Price(made.Modules, m, core, X64.Tier.Low);
                 foreach (var b in blocks) {
-                    if (b.Refused is { } why) {
-                        refused.Add("X010", b.Block.Syntax.Tree.Source, b.Block.Syntax.Span, new($"`usual` block of `{b.Function}` is refused because {why}") {
-                            Help = "Draw from narrower ranges, so that fewer cases are returned from.",
-                        });
+                    if (b.Refusal is { } no) {
+                        refused.AddRange([no]);
                         continue;
                     }
                     var line = $"{m.Name}.{b.Function} usual{(b.Name is null ? "" : " " + b.Name)}";

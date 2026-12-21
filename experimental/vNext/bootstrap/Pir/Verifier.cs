@@ -157,12 +157,12 @@ public static class Verifier {
                 Require.That(b.Builtin == "location" || builtins.Add(b.Builtin), "PIR10",
                     $"Function @{f.Name}: built-in binding @{b.Builtin} is used more than once. Reuse the existing parameter.");
                 var t = f.Params[i].Type;
-                var ok = (f.Stage, b.Builtin) switch {
-                    (Stage.Vertex, "vertex_index" or "instance_index") => t == PType.I32,
-                    (Stage.Fragment, "frag_coord") => t == PType.Vec(Kind.Float32, 4),
-                    (Stage.Compute, "global_id" or "local_id" or "group_id") => t == PType.Vec(Kind.U32, 3),
-                    (Stage.Vertex or Stage.Fragment, "location") => b.Location >= 0 && locations.Add(b.Location),
-                    _ => false,
+                // Each stage names its built-ins, an open set of words: a word that a stage does not have is refused.
+                var ok = f.Stage switch {
+                    Stage.Vertex => b.Builtin switch { "vertex_index" or "instance_index" => t == PType.I32, "location" => b.Location >= 0 && locations.Add(b.Location), _ => false },
+                    Stage.Fragment => b.Builtin switch { "frag_coord" => t == PType.Vec(Kind.Float32, 4), "location" => b.Location >= 0 && locations.Add(b.Location), _ => false },
+                    Stage.Compute => b.Builtin is "global_id" or "local_id" or "group_id" && t == PType.Vec(Kind.U32, 3),
+                    Stage.None => false,
                 };
                 Require.That(ok, "PIR10", $"Function @{f.Name}: parameter {f.Params[i]} binding {b} with type {t} is invalid or already used for stage `{f.Stage.ToString().ToLowerInvariant()}`.");
             }
@@ -171,11 +171,10 @@ public static class Verifier {
             for (var i = 0; i < f.Results.Count; i++) {
                 var b = f.ResultBindings[i]!;
                 var t = f.Results[i];
-                var ok = (f.Stage, b.Builtin) switch {
-                    (Stage.Vertex, "position") => t == PType.Vec(Kind.Float32, 4) && ++positions == 1,
-                    (Stage.Fragment, "frag_depth") => t == PType.Float32 && ++positions == 1,
-                    (Stage.Vertex or Stage.Fragment, "location") => b.Location >= 0 && locations.Add(b.Location),
-                    _ => false,
+                var ok = f.Stage switch {
+                    Stage.Vertex => b.Builtin switch { "position" => t == PType.Vec(Kind.Float32, 4) && ++positions == 1, "location" => b.Location >= 0 && locations.Add(b.Location), _ => false },
+                    Stage.Fragment => b.Builtin switch { "frag_depth" => t == PType.Float32 && ++positions == 1, "location" => b.Location >= 0 && locations.Add(b.Location), _ => false },
+                    Stage.Compute or Stage.None => false,
                 };
                 Require.That(ok, "PIR10", $"Function @{f.Name}: result {i} binding {b} with type {t} is invalid or already used for stage `{f.Stage.ToString().ToLowerInvariant()}`.");
             }
@@ -335,9 +334,11 @@ public static class Verifier {
                 case Effect.Pure or Effect.Floats:
                     Require.That(!memory && instr is not (PushLoad or ShownLoad), "PIR08", $"Function @{f.Name}: `{Name(instr)}` is a memory operation disallowed under effect `{Named(f.Effect)}`.");
                     break;
-                default:
+                case Effect.Sim or Effect.Present or Effect.Node:
                     Require.That(instr is not (PushLoad or ShownLoad), "PIR08", $"Function @{f.Name}: `push` and `shown` loads are allowed only in GPU stage entries.");
                     break;
+                default:
+                    throw new Refusal("PIR08", $"Function @{f.Name}: effect {(int)f.Effect} names no effect");
             }
             if (instr is ShownLoad shown) {
                 Require.That(f.Stage != Stage.None && shown.Index.Type == PType.U32 && shown.Result.Type == PType.U32, "PIR08", $"Function @{f.Name}: `shown` requires a shader stage entry, `u32` index, and `u32` result.");
@@ -383,7 +384,11 @@ public static class Verifier {
                     };
                     Is(bits ? e.IsInt || (e.Kind == Kind.Bool && b.Op is not (Arith.Shl or Arith.Shr)) : e.IsNumeric && e.Kind != Kind.Snorm16, $"does not support `{e}`");
                     Is(b.Op is not (Arith.Rotl or Arith.Rotr) || (a == t && a is { Kind: Kind.U32 or Kind.U64, IsVector: false }), $"cannot rotate `{a}` by `{t}`. Use two `u32` or two `u64` scalars.");
-                    Is(b.Mode == Mode.Proved || (e.IsInt && b.Op is Arith.Add or Arith.Sub or Arith.Mul) || (b.Mode == Mode.Wrap && e.IsInt && b.Op == Arith.Shl) || (e.Kind == Kind.Unit64 && b.Mode == Mode.Wrap && b.Op is Arith.Add or Arith.Sub), $"cannot use `.{b.Mode.ToString().ToLowerInvariant()}` here. Only integer `add`, `sub`, `mul`, wrapping integer `shl` and wrapping `unit64` addition or subtraction take a mode.");
+                    Is(b.Mode switch {
+                        Mode.Proved => true,
+                        Mode.Wrap => e.IsInt && b.Op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl || e.Kind == Kind.Unit64 && b.Op is Arith.Add or Arith.Sub,
+                        Mode.Sat => e.IsInt && b.Op is Arith.Add or Arith.Sub or Arith.Mul,
+                    }, $"cannot use `.{b.Mode.ToString().ToLowerInvariant()}` here. Only integer `add`, `sub`, `mul`, wrapping integer `shl` and wrapping `unit64` addition or subtraction take a mode.");
                     Is(b.Op != Arith.Rem || e.IsInt, "requires integer operands for `rem`");
                     break;
                 }
@@ -428,6 +433,8 @@ public static class Verifier {
                     Is(c.Leaf.Type == PType.U32 && c.Subleaf.Type == PType.U32 && c.Result.Type == PType.Vec(Kind.U32, 4), "requires a `u32` leaf, a `u32` subleaf and a `u32x4` result");
                     break;
                 case Compare c:
+                    // Each comparison applies to every type compared; a value that names none is refused.
+                    Is(Enum.IsDefined(c.Op), $"names no comparison ({(int)c.Op})");
                     Is(c.Result.Type == PType.Bool, "must return `bool`");
                     Is(c.A.Type == c.B.Type && !c.A.Type.IsVector && c.A.Type.Kind != Kind.Ptr, $"cannot compare `{c.A.Type}` with `{c.B.Type}`. Use matching non-pointer scalars.");
                     break;
@@ -437,7 +444,10 @@ public static class Verifier {
                 case Shade s: {
                     Require.That(f.Effect == Effect.Gpu, "PIR08", $"Instruction {Where} using `shade {s.Op.ToString().ToLowerInvariant()}` requires the `gpu` effect");
                     var (t, whole) = (s.Args[0].Type, s.Op is ShadeOp.Floor or ShadeOp.Nearest);
-                    var many = s.Op switch { ShadeOp.SmoothStep => 3, ShadeOp.Atan2 or ShadeOp.Pow => 2, _ => 1 };
+                    var many = s.Op switch {
+                        ShadeOp.SmoothStep => 3, ShadeOp.Atan2 or ShadeOp.Pow => 2,
+                        ShadeOp.Sqrt or ShadeOp.Sin or ShadeOp.Cos or ShadeOp.Exp or ShadeOp.Fract or ShadeOp.Floor or ShadeOp.Nearest => 1,
+                    };
                     Is(t.Kind == Kind.Float32 && s.Args.Count == many && s.Args.All(a => a.Type == t) && (whole ? s.Result.Type.Lanes == t.Lanes && s.Result.Type.Kind is Kind.I32 or Kind.U32 : s.Result.Type == t),
                         $"requires argument count `{many}`, one common `float32` scalar or vector type and {(whole ? "an `i32` or `u32` result with the same lane count" : "a result of that type")}");
                     break;
@@ -521,7 +531,6 @@ public static class Verifier {
                 ConvertOp.Round or ConvertOp.Floor => a.IsFixed && b.IsInt,
                 ConvertOp.Narrow => (a.Kind == Kind.Fixed64 && b.Kind == Kind.Fixed32) || (a.IsInt && b.IsInt && a.Width > b.Width) || (a.IsInt && b.IsInt && a.IsSigned != b.IsSigned),
                 ConvertOp.Wrap => a.IsInt && b.IsInt && a.Kind != b.Kind,
-                _ => false,
             };
         }
     }

@@ -403,7 +403,7 @@ public sealed class Assembler {
     }
 
     /// <summary>Shifts by a register count without changing flags or requiring <c>cl</c> (BMI2 <c>shlx</c>, <c>shrx</c>, <c>sarx</c>).</summary>
-    public void Shifted(Shift op, Gpr d, Gpr s, Gpr count, bool wide = true) => Vex(op switch { Shift.Left => 0x66, Shift.Right => 0xF2, _ => 0xF3 }, wide, 0x38, 0xF7, (int)d, (int)count, s);
+    public void Shifted(Shift op, Gpr d, Gpr s, Gpr count, bool wide = true) => Vex(op switch { Shift.Left => 0x66, Shift.Right => 0xF2, Shift.ArithmeticRight => 0xF3 }, wide, 0x38, 0xF7, (int)d, (int)count, s);
 
     /// <summary>Sets <paramref name="d"/> to the low 64 bits of <c>high:d &gt;&gt; count</c> (<c>shrd</c>).</summary>
     public void ShiftRightDouble(Gpr d, Gpr high, int count) {

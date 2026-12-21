@@ -1,6 +1,6 @@
 # Standard library index (`experimental/vNext/src/std/`)
 
-All 30 modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc` loads the module and its imports automatically (`experimental/vNext/src/std/README.md`). Run `puckc reference experimental/vNext/src/std` or `puckc ask Name.fn` for full signatures and examples.
+All 34 modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc` loads the module and its imports automatically (`experimental/vNext/src/std/README.md`). Run `puckc reference experimental/vNext/src/std` or `puckc ask Name.fn` for full signatures and examples.
 
 ## 1. By need
 
@@ -30,6 +30,10 @@ All 30 modules under `experimental/vNext/src/std/`. Write `import Name` and `puc
 | `segments.puck` | `Near`, `nearest_box`, `nearest`, `nearest_cylinder`, `inside_box` | Exact closest points of a segment and a box, a cylinder or a segment, rounded once per lane; a segment's way out of a box by six axes. |
 | `cylinders.puck` | `nearest`, `inside`, `onto` | Exact closest point and way out of an upright cylinder; `onto` carries a point onto a circle, rounded once. |
 | `sweeps.puck` | `Solid`, `Swept`, `Stop`, `sweep` | A capsule or sphere swept against a box, cylinder or capsule by conservative advancement, `Boxes.crossed3` first. |
+| `crowds.puck` | `Ball`, `Grid`, `Pair`, `Found`, `build`, `pairs`, `query` | A sorted-sweep broad phase over bounding balls: pairs under a budget and a box's balls, built again from the last order. |
+| `powers.puck` | `log2`, `exp2`, `power` | Base-2 logarithms of shares in steps of 2^-56, powers of two, and a share to a fractional power from 0 to 64. |
+| `supports.puck` | `support`, `Core` | The farthest point of a point, box, rod, cylinder or superellipsoid core along a way. |
+| `contacts.puck` | `gap`, `Solid`, `Gap` | GJK and EPA: the gap or depth of two placed, rounded convex solids, with exact steering predicates. |
 | `zorder.puck` | `key2`, `cell2`, `key3`, `cell3`, `before2`, `before3`, `level2`, `level3`, `next2`, `next3` | 2D/3D Morton keys, range stepping, and spatial cell order. |
 
 ### Motion, ticks, randomness, and noise
@@ -38,7 +42,7 @@ All 30 modules under `experimental/vNext/src/std/`. Write `import Name` and `puc
 |---|---|---|
 | `rates.puck` | `Rate`, `Rate2`, `Rate3`, `Turn`, `step`, `step2`, `step3`, `turn` | Drift-free per-second motion across fixed ticks (keeps sub-step remainder). |
 | `springs.puck` | `Spring`, `follow` | Closed-form damped springs over 1–3 lanes. |
-| `chance.puck` | `below`, `between`, `chance`, `hash2`, `hash3` | Uniform draws from a `stream` (`next(rng)` in `tick`) and 2D/3D lattice hashes. |
+| `chance.puck` | `below`, `between`, `chance`, `philox`, `hash2`, `hash3` | Scaling a uniform draw (`next(sea)` or `draw(sea, j)` from a `random` source), the Philox4x32-10 block with Random123's known answers, and PCG3D 2D/3D lattice hashes. |
 | `noise.puck` | `value`, `slope`, `value3`, `slope3` | Smooth 2D/3D value noise; ticks and shaders agree at corners. |
 
 ### Views, sorting, text, and raw bytes

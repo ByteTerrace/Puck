@@ -40,7 +40,10 @@ public static unsafe partial class NodeLaws {
         var of = new Identity(Release, default, first.World, new string('2', 32));
         new InstallRecord { Active = Digest.Of("the active stub"u8), Manifest = Release, Sequence = 1, Worlds = new[] { new InstallRecord.World(of) } }.Write(store.Path);
         var block = first.Plan.Blocks[1];
-        var model = Arena.Genesis(first.Plan, d => first.Layouts[d], of.World).AsSpan((int)block.Offset, (int)block.Size).ToArray();
+        // The block, then a TickEnv for the fish's draws (spec/abi.md §1).
+        var room = (int)(block.Size + 7) / 8 * 8;
+        var model = new byte[room + 40];
+        Arena.Genesis(first.Plan, d => first.Layouts[d]).AsSpan((int)block.Offset, (int)block.Size).CopyTo(model);
         var tick = new Pir.Interpreter(new Session().Compile([source], false).Modules["Pond"].Pir!, model);
         ulong played = 0;
         foreach (var stop in new ulong[] { 90, 180 }) {
@@ -65,12 +68,13 @@ public static unsafe partial class NodeLaws {
             Assert.Equal(saved.IsZero ? first.Plan.Hash : back.Plan.Hash, c.Plan, $"shoal active plan mismatch:\n{string.Join('\n', host.Log)}");
             Assert.True(c.Tick >= stop, $"shoal checkpoint tick {c.Tick} precedes stop tick {stop}");
             while (played < c.Tick) {
-                tick.Call("tick", [[0], [0]]);
+                TickEnv(model.AsSpan(room), of.World, block.Key, played + 1);
+                tick.Call("tick", [[0], [room]]);
                 played++;
             }
             var arena = PlaySnapshot.Arena(c, store.Get(c.Snapshot));
             Assert.Equal(c.State, StateHash.Compute(of.World, c.Tick, running.Plan.SimPlan, arena), "shoal checkpoint state hash mismatch");
-            Assert.True(arena.Slice((int)block.Offset, model.Length).SequenceEqual(model), "shoal state block bytes differ from uninterrupted interpreter");
+            Assert.True(arena.Slice((int)block.Offset, (int)block.Size).SequenceEqual(model.AsSpan(0, (int)block.Size)), "shoal state block bytes differ from uninterrupted interpreter");
             var grid = first.Layouts[block.Layout].Locate("depth").Offset;
             Assert.Equal(8 * (int)played, model.Skip(grid).Take(256).Sum(b => (int)b), "expected one depth mark per fish per tick");
             Console.WriteLine($"shoal: tick {played}, {running.Plan.Budget.TickTime / 1000} ns, state {c.State}");

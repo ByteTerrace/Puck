@@ -27,7 +27,6 @@ Scalar size and alignment are 1 (`bool` `0` or `1`, `u8`, `i8`),
 | `handle<pool>` (state format only) | 8 (`u32 index`, `u32 generation`) | 4 |
 | enum with payloads or optional value `T?` (state only) | below | below |
 | payload-free enum or flag set (state only) | its underlying integer type (`u8`..`i64`) | its underlying integer type |
-| `stream` (state only; forbidden inside arrays or pools, `LAY14`) | 16 (`u64 state`, `u64 inc`, `spec/arithmetic.md` §4) | 8 |
 
 For enums with payloads and optional values, store the one-byte tag at offset 0. Let `a` and
 `s` be the largest alignment and largest size among the payloads.
@@ -76,7 +75,7 @@ off  size  field
 ```
 
 Each type record begins with `u8 kind` and three zero bytes except for kind 26 (`LAY01` on truncation).
-- `1..14`: `bool u8 i8 u16 i16 u32 i32 u64 i64 fixed64 fixed32 snorm16 float16 float32` (no payload); `21`: `stream`; `22, 23`: `u128`, `i128`; `25`: `unit64`.
+- `1..14`: `bool u8 i8 u16 i16 u32 i32 u64 i64 fixed64 fixed32 snorm16 float16 float32` (no payload); `22, 23`: `u128`, `i128`; `25`: `unit64`.
 - `26` bounded scalar replaces the header with `u8 26, u8 kind, u16 0`, then inclusive low and high in the integer or fixed-point representation. Declared ranges apply per lane and change layout and interface hashes without changing size or alignment. Interface form 11 uses form 1’s kind and lane count followed by both bounds.
 - `16` `TxN`, `17` `[T; N]`, `19` `pool<T, N>`: `u32 element`, `u32 N`.
 - `18` struct: `u32 F`, `F` members `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.
@@ -106,7 +105,7 @@ Start with a zero block. Default runs give the sorted maximal stretches of nonze
 Flatten nested arrays. If all elements are identical, nonzero and number at least two,
 end any preceding run at the array boundary and encode the first element’s runs with
 count and stride. Encode arrays inside an element literally.
-State defaults must pass §8 with streams zero. Genesis seeds them by path (`arithmetic.md` §4).
+State defaults must pass §8.
 For canonical bytes (`LAY99`), visit members in declaration order and emit each structurally distinct type on its
 first post-order visit. Every type index points backward (`LAY03`). Sort each enum list by number and use §2's
 sizes, alignments and offsets (`LAY05`).
@@ -124,7 +123,7 @@ still has it supplies the old value. A save that dropped it uses the
 default. Give new data a new key.
 
 Join keys from the root with `/` (`body/vel`). Array elements share
-a path, so they cannot seed distinct streams. Source display names
+a path. Source display names
 equal their keys. The [plan](plan.md#the-sim-section-in-order) records
 each module instance’s key and `was` list.
 
@@ -144,7 +143,7 @@ Zero padding, gaps, free slots and unused occupancy bits at tick boundaries.
 Derive [migration steps](plan.md#6-migration-programs) by matching module
 instances, state fields and members by key or `was`.
 
-- Copy unchanged values even when moved. Seed added streams. Missing
+- Copy unchanged values even when moved. Missing
   fields take defaults from the first plan that adds them to that save.
   Report dropped blocks and field paths once. Retire removed keys unless reused or in `_world` (`LAY07`).
 - Carry values into a containing range. Narrowing a range or shortening
@@ -185,8 +184,7 @@ Seats must accept all zeros.
 - A flag set admits every underlying integer. An enum requires a live or retired number.
   Validate its payload and treat the remaining space as padding.
 - Enforce §7’s zeros, including padding inside live slots. Occupied slots
-  require nonzero generation. Live streams require odd `inc` even when
-  `state` is zero. Only an unseeded default permits two zero words.
+  require nonzero generation.
 
 ## 9. The state hash
 

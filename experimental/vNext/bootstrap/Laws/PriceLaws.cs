@@ -74,3 +74,48 @@ public static class PriceLaws {
             + $" held beside them, and {codes[0].Result.Count} modules compile to the same machine code twice side by side");
     }
 }
+
+// prices/measured: the model against the machines. spec/best.txt holds the cycles that ours took on the Steam Deck (Zen 2) and the Steam
+// Machine (Zen 4), measured; each core prices the board, and each function that both give is compared, its error printed. A change to the
+// model may move any one of them, but the mean error and the count within 15% may not fall below the bar each core held when the law was
+// written. The bar holds the model to its machines; it does not make the measured set the goal.
+public static class MeasuredLaws {
+    /// <summary>Each core, the column of spec/best.txt that its machine measured, and the bar: the mean error and the count within 15%.</summary>
+    static readonly (Compiler.X64.Core Core, int Column, double Mean, int Within)[] Cores = [
+        (Compiler.X64.Zen2.Core, 3, Bar.Zen2Mean, Bar.Zen2Within), (Compiler.X64.Zen4.Core, 1, Bar.Zen4Mean, Bar.Zen4Within),
+    ];
+
+    // The bar each core held when the law was written: the model priced from every slot of a dispatch group, with the Deck's reach of 7 for a
+    // free reload, on spec/best.txt's numbers of 2026-12-20, each mean rounded up to a hundredth of a percent. From one slot and a reach of 8 the
+    // model had 19.15% and 50 on Zen 2, 12.65% and 26 on Zen 4, but one slot priced Rotations.turn 6 cycles apart by where it began, and the
+    // Deck's probes of steam-one moved the other way than its hardware.
+    static class Bar {
+        public const double Zen2Mean = 0.1894, Zen4Mean = 0.1271;
+        public const int Zen2Within = 47, Zen4Within = 25;
+    }
+
+    public static void Measured() {
+        var rows = File.ReadAllLines(Path.Combine(Paths.Root, "spec", "best.txt")).Where(l => !l.StartsWith('#') && l.Trim().Length > 0)
+            .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Where(p => p.Length >= 5).ToList();
+        var wrong = new List<string>();
+        foreach (var (core, column, bar, within) in Cores) {
+            var board = Prices.Lines(Paths.Root, core);
+            var errors = new List<(string Name, double Measured, double Model, double Error)>();
+            foreach (var p in rows) {
+                if (!double.TryParse(p[column], System.Globalization.CultureInfo.InvariantCulture, out var measured)) continue;
+                var line = board.Keys.Where(k => k == p[0] || k.StartsWith(p[0] + " for ", StringComparison.Ordinal)).Order(StringComparer.Ordinal).FirstOrDefault();
+                if (line is null || board[line].Contains(" each", StringComparison.Ordinal) || board[line].Contains(" a turn", StringComparison.Ordinal)) continue;
+                var ns = double.Parse(board[line].Split(' ', StringSplitOptions.RemoveEmptyEntries)[0], System.Globalization.CultureInfo.InvariantCulture);
+                var model = ns * core.Gigahertz;
+                errors.Add((p[0], measured, model, model / measured - 1));
+            }
+            var (mean, near) = (errors.Average(e => Math.Abs(e.Error)), errors.Count(e => Math.Abs(e.Error) <= 0.15));
+            Console.WriteLine($"prices/measured: {core.Name}, {errors.Count} functions: mean error {100 * mean:0.00}%, {near} within 15% (bar {100 * bar:0.00}%, {within})");
+            foreach (var e in errors.OrderByDescending(e => Math.Abs(e.Error))) {
+                Console.WriteLine(System.FormattableString.Invariant($"  {e.Name,-28} measured {e.Measured,8:0.0}  model {e.Model,8:0.0}  {100 * e.Error,+6:+0;-0;0}%"));
+            }
+            if (mean > bar + 1e-9 || near < within) wrong.Add($"{core.Name}: mean error {100 * mean:0.0}% against a bar of {100 * bar:0.0}%, {near} within 15% against {within}");
+        }
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
+}

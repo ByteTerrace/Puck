@@ -21,7 +21,7 @@ public sealed partial class Checker {
         : !module.Raw && s is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Name } of] } && s.Token(TokenKind.Name) is { } n && s.TextOf(n) == "State" && IsImport(of.Text) && doors.To(of.Text) is { } door && (door.IsOwner || door.Type("State") is null) ? of.Text : null;
 
     /// <summary>
-    /// Initializes stack storage with defaults and seeded streams. Runs <c>begin</c> with inputs at rest unless it needs an owner or the example calls it explicitly.
+    /// Initializes stack storage with defaults. Runs <c>begin</c> with inputs at rest unless it needs an owner or the example calls it explicitly.
     /// </summary>
     Expr Beginning(Syntax s, Syntax first, string of) {
         var own = of == "";
@@ -79,11 +79,6 @@ public sealed partial class Checker {
         var body = new List<Statement>();
         var image = new byte[(start.State.Size + 7) / 8 * 8];
         start.State.Defaults.CopyTo(image, 0);
-        foreach (var (path, to) in Arena.Streams(start.State)) {
-            var stream = Pcg32.SeedField(Digest.Of("example"u8), of == "" ? module.Name : of, path);
-            BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(to), stream.State);
-            BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(to + 8), stream.Inc);
-        }
         var words = MemoryMarshal.Cast<byte, ulong>(image).ToArray();
         if (Array.FindLastIndex(words, w => w != 0) + 1 is > 0 and var count) {
             var table = new Table($"{name}{FunctionSymbol.Made}defaults", PType.Of(Kind.U64), words.Take(count).Select(w => (UInt128)w).ToArray());
@@ -104,24 +99,31 @@ public sealed partial class Checker {
                 Use(symbol);
                 callee = new Callee.Outside(symbol);
             }
-            body.Add(new Do(new Invoke(callee, new[] { new Read(Whole(at)), Env(start.Inputs, new Dictionary<string, Expr>(), body) })));
+            body.Add(new Do(new Invoke(callee, new[] { new Read(Whole(at)), Env(start.Inputs, new Dictionary<string, Expr>(), body, of == "" ? module.Name : of, Constant(Ty.U64, 1)) })));
         }
         f.Body = body.ToArray();
         module.Functions.Add(f);
         return f;
     }
 
-    /// <summary>Builds the input block for a tick or <c>begin</c>. Omitted inputs share one zeroed buffer.</summary>
-    Expr Env(IReadOnlyList<(string Name, Ty Type)> inputs, IReadOnlyDictionary<string, Expr> given, List<Statement> first) {
+    /// <summary>Builds the TickEnv for a tick or <c>begin</c> (spec/abi.md §1) in the example world. Omitted inputs share one zeroed buffer.</summary>
+    /// <param name="instance">The instance whose draw words the TickEnv carries: the module's name (spec/arithmetic.md §4).</param>
+    /// <param name="tick">The tick drawn at.</param>
+    Expr Env(IReadOnlyList<(string Name, Ty Type)> inputs, IReadOnlyDictionary<string, Expr> given, List<Statement> first, string instance, Expr tick) {
         static int Room(Ty t) => t is Ty.Owner ? 8 : Math.Max(8, Measure.Of(t.InMemory(), LayoutRule.State).Size);
         Expr Kept(Expr e) {
             (var store, var name) = Keep(e);
             first.Add(store);
             return name;
         }
-        var env = Kept(new Buffer(24 + 8 * inputs.Count));
+        var env = Kept(new Buffer(40 + 8 * inputs.Count));
         var rest = inputs.Where(i => !given.ContainsKey(i.Name)).Select(i => Room(i.Type)).DefaultIfEmpty().Max() is > 0 and var most ? Kept(new Buffer(most)) : null;
-        first.Add(new MemoryWrite(Ty.U32, Past(env, 16), Constant(Ty.U32, inputs.Count)));
+        first.Add(new MemoryWrite(Ty.U64, env, tick));
+        var (d0, d1, d2) = Philox.Instance(Philox.ExampleWorld.Bytes, instance);
+        first.Add(new MemoryWrite(Ty.U32, Past(env, 16), Constant(Ty.U32, d0)));
+        first.Add(new MemoryWrite(Ty.U32, Past(env, 20), Constant(Ty.U32, d1)));
+        first.Add(new MemoryWrite(Ty.U32, Past(env, 24), Constant(Ty.U32, d2)));
+        first.Add(new MemoryWrite(Ty.U32, Past(env, 32), Constant(Ty.U32, inputs.Count)));
         foreach (var (input, i) in inputs.Select((x, i) => (x, i))) {
             var at = rest!;
             if (given.TryGetValue(input.Name, out var value)) {
@@ -132,10 +134,13 @@ public sealed partial class Checker {
                     first.Add(new MemoryWrite(input.Type, at, value));
                 }
             }
-            first.Add(new MemoryWrite(Ty.Ptr, Past(env, 24 + 8 * i), at));
+            first.Add(new MemoryWrite(Ty.Ptr, Past(env, 40 + 8 * i), at));
         }
         return env;
     }
+
+    /// <summary>The tick the next call to <c>tick</c> in this example draws at, from 1; null until the example calls <c>tick</c>.</summary>
+    Variable? ticks;
 
     /// <summary>Checks an example call to the module's own <c>tick</c> or <c>begin</c> block with named arguments.</summary>
     Expr Played(Syntax s, string name) {
@@ -190,7 +195,15 @@ public sealed partial class Checker {
         current.Calls.Add((f, s.Span));
         var (kept, at) = Keep(new Retyped(Ty.Ptr, own));
         first.Add(kept);
-        var env = Env([.. module.Inputs.Select(i => (i.Name, i.Type))], given, first);
+        // `begin` draws at tick 1, and the calls to `tick` at ticks 1, 2, 3 and so on (spec/lang.md, "Random draws").
+        Expr tick = Constant(Ty.U64, 1);
+        if (name == "tick") {
+            ticks ??= new Variable($"tick{FunctionSymbol.Made}", Ty.U64, VariableKind.Local, current.Syntax.Span) { Mutable = true };
+            (var now, tick) = Keep(new Read(Whole(ticks)));
+            first.Add(now);
+            first.Add(new Store(Whole(ticks), new Operate(Ty.U64, Arith.Add, Mode.Wrap, tick, Constant(Ty.U64, 1))));
+        }
+        var env = Env([.. module.Inputs.Select(i => (i.Name, i.Type))], given, first, module.Name, tick);
         // The state pointer is opaque, so conservatively invalidate tracked memory locations.
         flow.Wrote();
         return new Sequence(first.ToArray(), Told(new Invoke(new Callee.Local(f), new Expr[] { at, env }) { Writes = state }, s));

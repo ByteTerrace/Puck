@@ -23,7 +23,7 @@ public static class Kinds {
         /// <summary>Gets the size and natural alignment of one scalar value, in bytes.</summary>
         public int Size => k switch {
             Kind.Bool or Kind.U8 or Kind.I8 => 1, Kind.U16 or Kind.I16 or Kind.Snorm16 or Kind.Float16 => 2, Kind.U32 or Kind.I32 or Kind.Fixed32 or Kind.Float32 => 4,
-            Kind.U128 or Kind.I128 => 16, _ => 8,
+            Kind.U64 or Kind.I64 or Kind.Fixed64 or Kind.Unit64 or Kind.Ptr => 8, Kind.U128 or Kind.I128 => 16,
         };
         public bool IsFloat => k is Kind.Float16 or Kind.Float32;
         public bool IsFixed => k is Kind.Fixed64 or Kind.Fixed32 or Kind.Unit64;
