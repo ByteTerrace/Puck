@@ -260,21 +260,68 @@ public static class Listing {
         1 2C F2 1 0 0 *|cvttsd2si|r8, mx
         1 2D F2 1 0 0 *|cvtsd2si|r8, mx
         1 2E 00 0 0 0 *|ucomiss|rx, mx
+        1 40 00 0 0 0 *|cmovo|r4, m4
+        1 40 00 0 0 1 *|cmovo|r4, dword m
         1 40 00 1 0 0 *|cmovo|r8, m8
+        1 40 00 1 0 1 *|cmovo|r8, qword m
+        1 41 00 0 0 0 *|cmovno|r4, m4
+        1 41 00 0 0 1 *|cmovno|r4, dword m
+        1 41 00 1 0 0 *|cmovno|r8, m8
+        1 41 00 1 0 1 *|cmovno|r8, qword m
+        1 42 00 0 0 0 *|cmovb|r4, m4
+        1 42 00 0 0 1 *|cmovb|r4, dword m
         1 42 00 1 0 0 *|cmovb|r8, m8
+        1 42 00 1 0 1 *|cmovb|r8, qword m
+        1 43 00 0 0 0 *|cmovae|r4, m4
+        1 43 00 0 0 1 *|cmovae|r4, dword m
         1 43 00 1 0 0 *|cmovae|r8, m8
         1 43 00 1 0 1 *|cmovae|r8, qword m
+        1 44 00 0 0 0 *|cmove|r4, m4
+        1 44 00 0 0 1 *|cmove|r4, dword m
         1 44 00 1 0 0 *|cmove|r8, m8
+        1 44 00 1 0 1 *|cmove|r8, qword m
+        1 45 00 0 0 0 *|cmovne|r4, m4
+        1 45 00 0 0 1 *|cmovne|r4, dword m
         1 45 00 1 0 0 *|cmovne|r8, m8
         1 45 00 1 0 1 *|cmovne|r8, qword m
+        1 46 00 0 0 0 *|cmovbe|r4, m4
+        1 46 00 0 0 1 *|cmovbe|r4, dword m
+        1 46 00 1 0 0 *|cmovbe|r8, m8
+        1 46 00 1 0 1 *|cmovbe|r8, qword m
+        1 47 00 0 0 0 *|cmova|r4, m4
+        1 47 00 0 0 1 *|cmova|r4, dword m
         1 47 00 1 0 0 *|cmova|r8, m8
+        1 47 00 1 0 1 *|cmova|r8, qword m
+        1 48 00 0 0 0 *|cmovs|r4, m4
+        1 48 00 0 0 1 *|cmovs|r4, dword m
         1 48 00 1 0 0 *|cmovs|r8, m8
+        1 48 00 1 0 1 *|cmovs|r8, qword m
+        1 49 00 0 0 0 *|cmovns|r4, m4
+        1 49 00 0 0 1 *|cmovns|r4, dword m
         1 49 00 1 0 0 *|cmovns|r8, m8
+        1 49 00 1 0 1 *|cmovns|r8, qword m
+        1 4A 00 0 0 0 *|cmovp|r4, m4
+        1 4A 00 0 0 1 *|cmovp|r4, dword m
+        1 4A 00 1 0 0 *|cmovp|r8, m8
+        1 4A 00 1 0 1 *|cmovp|r8, qword m
+        1 4B 00 0 0 0 *|cmovnp|r4, m4
+        1 4B 00 0 0 1 *|cmovnp|r4, dword m
+        1 4B 00 1 0 0 *|cmovnp|r8, m8
+        1 4B 00 1 0 1 *|cmovnp|r8, qword m
+        1 4C 00 0 0 0 *|cmovl|r4, m4
+        1 4C 00 0 0 1 *|cmovl|r4, dword m
         1 4C 00 1 0 0 *|cmovl|r8, m8
         1 4C 00 1 0 1 *|cmovl|r8, qword m
+        1 4D 00 0 0 0 *|cmovge|r4, m4
+        1 4D 00 0 0 1 *|cmovge|r4, dword m
         1 4D 00 1 0 0 *|cmovge|r8, m8
         1 4D 00 1 0 1 *|cmovge|r8, qword m
+        1 4E 00 0 0 0 *|cmovle|r4, m4
+        1 4E 00 0 0 1 *|cmovle|r4, dword m
         1 4E 00 1 0 0 *|cmovle|r8, m8
+        1 4E 00 1 0 1 *|cmovle|r8, qword m
+        1 4F 00 0 0 0 *|cmovg|r4, m4
+        1 4F 00 0 0 1 *|cmovg|r4, dword m
         1 4F 00 1 0 0 *|cmovg|r8, m8
         1 4F 00 1 0 1 *|cmovg|r8, qword m
         1 51 F2 0 0 0 *|sqrtsd|rx, mx
@@ -321,6 +368,8 @@ public static class Listing {
         1 8D 00 0 0 0 *|jge|t
         1 8E 00 0 0 0 *|jle|t
         1 8F 00 0 0 0 *|jg|t
+        1 90 00 0 0 0 *|seto|m1
+        1 91 00 0 0 0 *|setno|m1
         1 92 00 0 0 0 *|setb|m1
         1 93 00 0 0 0 *|setae|m1
         1 94 00 0 0 0 *|sete|m1
@@ -328,6 +377,7 @@ public static class Listing {
         1 96 00 0 0 0 *|setbe|m1
         1 97 00 0 0 0 *|seta|m1
         1 98 00 0 0 0 *|sets|m1
+        1 99 00 0 0 0 *|setns|m1
         1 9A 00 0 0 0 *|setp|m1
         1 9B 00 0 0 0 *|setnp|m1
         1 9C 00 0 0 0 *|setl|m1
