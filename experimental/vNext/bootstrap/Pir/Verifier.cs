@@ -19,7 +19,7 @@ public static class Verifier {
         foreach (var f in m.Functions) {
             Require.That(functions.TryAdd(f.Name, f), "PIR12", $"Function `@{f.Name}` is declared more than once. Give each function a unique name.");
         }
-        var behaviours = m.Functions.SelectMany(f => f.Takes).ToDictionary(t => t.Name, StringComparer.Ordinal);
+        var behaviours = m.Functions.SelectMany(f => f.Takes).OfType<Behaviour>().ToDictionary(t => t.Name, StringComparer.Ordinal);
         var externals = new Dictionary<string, External>(StringComparer.Ordinal);
         var symbols = new Dictionary<string, PType?>(StringComparer.Ordinal);
         foreach (var e in m.Externals) {
@@ -83,7 +83,7 @@ public static class Verifier {
     static readonly ConditionalWeakTable<Function, string> right = [];
     /// <summary>The symbols that each function names.</summary>
     static readonly ConditionalWeakTable<Function, string[]> Named = [];
-    static string[] NamesIn(Function f) => [.. Rewrite.All(f.Body).SelectMany(i => i switch { Call c => [c.Callee, .. c.With], Lookup l => [l.Table], AddressOf a => [a.Symbol], _ => Array.Empty<string>() }).Distinct()];
+    static string[] NamesIn(Function f) => [.. Rewrite.All(f.Body).SelectMany(i => i switch { Call c => [c.Callee, .. c.With.SelectMany(w => w.Symbols)], Lookup l => [l.Table], AddressOf a => [a.Symbol], _ => Array.Empty<string>() }).Distinct()];
 
     static void CheckPushLayout(PushBlock p) {
         var fields = p.Members.Select(x => new Field(x.Name, ToLayout(x.Type))).ToArray();
@@ -394,8 +394,10 @@ public static class Verifier {
                 Require.That(f.Effect.HasFlag(g.Effect), "PIR09", $"Function @{f.Name} (`{Named(f.Effect)}`) cannot call @{g.Name} (`{Named(g.Effect)}`).");
                 Matches(c.Args, g.Params.Select(p => p.Type), $"@{g.Name}'s arguments");
                 Matches(c.Results, [.. g.Results, .. c.Carried.Select(v => v.Type)], $"@{g.Name}'s results");
-                Require.That(c.With.Count == g.Takes.Count, "PIR09", $"Function @{f.Name}: call gives @{g.Name} {c.With.Count} of the {g.Takes.Count} functions that it takes.");
-                foreach (var (given, takes) in c.With.Zip(g.Takes)) {
+                Require.That(c.With.Count == g.Takes.Count, "PIR09", $"Function @{f.Name}: call gives @{g.Name} {c.With.Count} of the {g.Takes.Count} things that it leaves open.");
+                foreach (var (filler, opening) in c.With.Zip(g.Takes)) {
+                    Require.That(filler is Filler.Function && opening is Behaviour, "PIR04", $"Function @{f.Name}: what fills @{opening.Name} of @{g.Name} is of another kind.");
+                    var (given, takes) = (((Filler.Function)filler).Name, (Behaviour)opening);
                     if (behaviours.TryGetValue(given, out var on)) {
                         Require.That(on.Params.Equals(takes.Params) && on.Results.Equals(takes.Results), "PIR04", $"Function @{f.Name}: @{given} does not have the types of @{takes.Name}.");
                         continue;

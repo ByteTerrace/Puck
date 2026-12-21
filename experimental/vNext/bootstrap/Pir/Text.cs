@@ -133,7 +133,10 @@ public static class Printer {
             sb.Append(" inbound ").Append(Lower(f.Inbound));
         }
         for (var i = 0; i < f.Takes.Count; i++) {
-            sb.Append(i == 0 ? " takes @" : ", @").Append(f.Takes[i].Name).Append('(').AppendJoin(", ", f.Takes[i].Params).Append(") -> (").AppendJoin(", ", f.Takes[i].Results).Append(')');
+            sb.Append(i == 0 ? " takes " : ", ").Append(f.Takes[i] switch {
+                Behaviour b => $"fn @{b.Name}({string.Join(", ", b.Params)}) -> ({string.Join(", ", b.Results)})",
+                var other => throw new InvalidOperationException($"No text for `{other.GetType().Name}`"),
+            });
         }
         sb.Append(" {\n");
         Body(sb, f.Body.Body, 1);
@@ -262,8 +265,8 @@ public static class Printer {
                     sb.Append(Names(c.Results)).Append(" = ");
                 }
                 sb.Append("call @").Append(c.Callee).Append('(').Append(Names(c.Args)).Append(')');
-                if (c.With.Count > 0) {
-                    sb.Append(" with ").AppendJoin(", ", c.With.Select(w => $"@{w}")).Append(" carried(").Append(Names(c.Carried)).Append(") shared(").Append(Names(c.Shared)).Append(')');
+                if (c.Hands) {
+                    sb.Append(" with ").AppendJoin(", ", c.With.Select(w => w is Filler.Function f ? $"fn @{f.Name}" : throw new InvalidOperationException($"No text for `{w.GetType().Name}`"))).Append(" carried(").Append(Names(c.Carried)).Append(") shared(").Append(Names(c.Shared)).Append(')');
                 }
                 if (c.Results.Count > 0) {
                     sb.Append(" -> (").Append(string.Join(", ", c.Results.Select(r => r.Type))).Append(')');

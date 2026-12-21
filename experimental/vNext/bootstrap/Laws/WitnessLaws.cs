@@ -36,6 +36,7 @@ static class WitnessLaws {
             if (e is Literal && e.Type.Held is { IsFloat: false }) found.UnionWith([e.Range.Low, e.Range.High]);
             foreach (var part in Escapes.Children(e)) In(part);
             if (e is Sequence q) Over(q.First);
+            if (e is Handed h) Over(h.Body);
         }
         void Over(IEnumerable<Compiler.Statement> list) {
             foreach (var s in list) {
@@ -202,6 +203,7 @@ static class WitnessLaws {
         ("indices", Indices, 60),
         ("places", Places, 40),
         ("variants", Variants, 40),
+        ("blocks", Blocks, 40),
     ];
 
     static Tally Standard(int seed, int runs, int most) {
@@ -328,6 +330,47 @@ static class WitnessLaws {
         return [$"module Variants {string.Join(' ', enums)}", .. Enumerable.Range(0, 40).Select(Function)];
     }
 
+    /// <summary>
+    /// Blocks handed to functions that run them never, once or many times: they write variables around them, some behind a check, also from a loop,
+    /// from a block in a block and through a behaviour handed on. Each variable is known before the call and is read after it.
+    /// </summary>
+    static string[] Blocks(Random rng) {
+        T Any<T>(params T[] of) => of[rng.Next(of.Length)];
+        // `held` asks about a place, runs a block and reads the place again; `grown` writes the place that its block reads.
+        const string Kit = "struct Cell { a: i32 in -9..=9 b: i32 in -9..=9 } "
+            + "fn held(s: &Cell, do: fn(i: u32)) -> i32 { if s.a < 3 and s.b > 0 { do(i = 1) let after = s.a return after + s.b } return 0 } "
+            + "fn grown(s: &Cell, to: i32 in -9..=9, do: fn(i: u32)) { do(i = 0) s.a = to do(i = 1) } "
+            + "fn each(count: u32 in 0..=5, do: fn(i: u32 in 0..5)) { for i in 0..count { do(i = i) } } "
+            + "fn some(count: u32 in 0..=5, test: fn(i: u32 in 0..5) -> bool) -> u32 in 0..=5 { var many: u32 in 0..=5 = 0 for i in 0..count { if test(i = i) and many < 5 { many += 1 } } return many } "
+            + "fn picked(count: u32 in 0..=5, by: fn(i: u32) -> i32 in -3..=4) -> i32 in -3..=4 { var least: i32 in -3..=4 = 4 for i in 0..count { least = min(least, by(i = i)) } return least } "
+            + "fn on(count: u32 in 0..=5, do: fn(i: u32)) { each(count = count, do = do) each(count = 2, do = (i) { do(i = i + 3) }) } ";
+        string Function(int n) {
+            var (high, start) = (rng.Next(4, 12), rng.Next(4));
+            string[] names = ["x", "y", "z"];
+            string Value(string i) => Any(i, $"{i} + 1", $"min({i} * 2, {high})", $"{rng.Next(high + 1)}", $"a % {high}", "y", "z");
+            string Write(string i) => rng.Next(3) switch {
+                0 => $"if {Any(names)} < {high} {{ {Any("x", "y")} = {Value(i)} }} ",
+                1 => $"{Any(names)} = {Value(i)} ",
+                _ => $"if x < {high} {{ x += 1 }} ",
+            };
+            string Many(string i) => string.Concat(Enumerable.Range(0, rng.Next(1, 4)).Select(_ => Write(i)));
+            string Given() => rng.Next(8) switch {
+                0 => $"let s{n} = some(count = a, test = (i) {{ {Many("i")}{Any("i", "x", "z")} {Any("<", ">=")} {rng.Next(5)} }}) let t{n} = s{n} ",
+                1 => $"let p{n} = picked(count = a, by = (i) {{ {Any("", "x = 1 ", "z = 2 ")}clamp(i32(min(i, 9)) - {rng.Next(5)}) }}) let q{n} = p{n} + 3 ",
+                2 => $"on(count = a, do = (i) {{ {Many("min(i, 4)")}}}) ",
+                3 => $"for k in 0..3 {{ each(count = a, do = (i) {{ {Many("i")}}}) let w{n} = x + y }} ",
+                4 => $"let h{n} = held(s = &s, do = (i) {{ {Any("s.a = 9 ", "s.b = -9 ", "if i > 0 { s.a = 5 } ", Many("min(i, 4)"))}}}) ",
+                5 => $"if s.{Any("a", "b")} {Any("<", ">")} {rng.Next(-3, 4)} {{ grown(s = &s, to = {Any("9", "-9", "0")}, do = (i) {{ let e{n} = s.a let g{n} = s.b {Any("", "s.b = 3 ")}}}) let u{n} = s.a }} ",
+                6 => $"each(count = a, do = (i) {{ each(count = i, do = (j) {{ {Many("j")}}}) {Many("i")}}}) ",
+                _ => $"each(count = a, do = (i) {{ {Many("i")}}}) ",
+            };
+            string Reads(int k) => $"let r{k} = {Any("x + y", "x + 1", "y + z", "z * 2", "x - 1 + 1", "y")} let v{k} = {Any(names)} ";
+            return $"fn c{n}(a: u32 in 0..=5, s: &Cell) {{ var x: u32 in 0..={high} = {start} var y: u32 in 0..={high} = {rng.Next(high + 1)} var z: u32 in 0..={high} = {start} {Reads(0)}{Any("", "if x < 2 { y = 0 } ")}{Given()}{Reads(1)}"
+                + $"if {Any(names)} {Any("<", ">", "==")} {rng.Next(high)} {{ {Reads(2)}}} }}";
+        }
+        return ["module Blocks " + Kit, .. Enumerable.Range(0, 40).Select(Function)];
+    }
+
     static Tally Round(int kind, int seed, int round) =>
         Asked(Drawn[kind].Lines(new Random((seed * 1009 + round) * Drawn.Length + kind)), Drawn[kind].Runs, seed + round, $"seed {seed}, {Drawn[kind].Name} {round}");
 
@@ -337,7 +380,7 @@ static class WitnessLaws {
     public static void Planted() {
         const int seed = 1, rounds = 6;
         foreach (var (plant, name) in new[] {
-            (Plants.InSteps, "wide integers"), (Plants.GuardShort, "guards and loops"), (Plants.RoundedDown, "formulas"), (Plants.CoefficientShort, "ranged formulas"), (Plants.TurnShort, "counting loops"), (Plants.WriteShort, "places"), (Plants.HoleNamed, "variants"),
+            (Plants.InSteps, "wide integers"), (Plants.GuardShort, "guards and loops"), (Plants.RoundedDown, "formulas"), (Plants.CoefficientShort, "ranged formulas"), (Plants.TurnShort, "counting loops"), (Plants.WriteShort, "places"), (Plants.HoleNamed, "variants"), (Plants.LastKept, "blocks"),
         }) {
             Plants.Now = plant;
             try {
@@ -352,7 +395,7 @@ static class WitnessLaws {
                 Plants.Now = null;
             }
         }
-        Console.WriteLine("front/ranges-plants: seven claims that say too much are each shown by a value outside");
+        Console.WriteLine("front/ranges-plants: eight claims that say too much are each shown by a value outside");
     }
 
     public static void Hold() => Hold(Random.Shared.Next(1_000_000), 2, 6, 2_000);

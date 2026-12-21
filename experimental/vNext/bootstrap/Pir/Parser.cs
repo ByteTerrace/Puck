@@ -313,9 +313,10 @@ public sealed class Parser {
         }
         currentPush = push;
         var inbound = Accept("inbound") ? Convention() : Formats.Convention.Puck;
-        var takes = new List<Behaviour>();
+        var takes = new List<Opening>();
         if (Accept("takes")) {
             do {
+                Expect("fn");
                 var called = Take(T.Func, "a behaviour, @name").Text[1..];
                 Expect("(");
                 var types = new List<PType>();
@@ -324,7 +325,7 @@ public sealed class Parser {
                     types.Add(Type());
                 }
                 Expect("->");
-                takes.Add(new(called, types.ToArray(), ResultTypes(out _).ToArray()));
+                takes.Add(new Behaviour(called, types.ToArray(), ResultTypes(out _).ToArray()));
             } while (Accept(","));
         }
         Expect("{");
@@ -647,7 +648,7 @@ public sealed class Parser {
                     if (args.Count > 0) { Expect(","); }
                     args.Add(Use());
                 }
-                var with = new List<string>();
+                var with = new List<Filler>();
                 Value[] carried = [], shared = [];
                 Value[] Listed(string word) {
                     Expect(word);
@@ -661,7 +662,8 @@ public sealed class Parser {
                 }
                 if (Accept("with")) {
                     do {
-                        with.Add(Take(T.Func, "a function, @name").Text[1..]);
+                        Expect("fn");
+                        with.Add(new Filler.Function(Take(T.Func, "a function, @name").Text[1..]));
                     } while (Accept(","));
                     (carried, shared) = (Listed("carried"), Listed("shared"));
                 }
