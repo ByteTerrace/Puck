@@ -235,6 +235,35 @@ static class LongLaws {
 
     // ---- in a state
 
+    /// <summary>A world with numbers of two types in structs, an array, an optional value and a population, which fill their types tick by tick.</summary>
+    static string Edition(string up, string down) => $$"""
+        module Herd
+        struct Part { more: {{up}} = 7 less: {{down}} = 1 }
+        state {
+          row: [Part; 3]
+          some: {{up}}? = none
+          flock: [Part; ..=9]
+          turn: u32 = 0
+        }
+        fn next(of: Part, k: u32) -> Part {
+          let more: {{up.Split(' ')[0]}} = wrap(of.more * 251 + k)
+          let less: {{down.Split(' ')[0]}} = wrap(of.less * -77 - k % 9)
+          return Part(more = clamp(more), less = clamp(less))
+        }
+        tick {
+          turn = wrap(turn + 1)
+          for i in 0..3 { row[i] = next(of = row[i], k = wrap(turn + i)) }
+          some = if turn % 5 == 0 then none else row[0].more
+          flock.add(row[turn % 3])
+          for (id, part) in &flock { if id.place % 4 == turn % 4 { flock.remove(id) } else { part = next(of = part, k = id.place) } }
+        }
+        world slice {
+          rate 2520
+          Herd()
+          budget { cpu 1 MiB, gpu 1 MiB }
+        }
+        """;
+
     /// <summary>
     /// States of numbers of every width, some with a range, are loaded by the node where the compiler loads them: a drawn number, or one beside an end of its range.
     /// </summary>
@@ -271,6 +300,9 @@ static class LongLaws {
             }
         }
         Assert.True(seen.All(n => n > 50), $"seed {seed}: of the states, {seen[0]} are refused and {seen[1]} loaded");
+        // Each edit gives the numbers more room, or a range that holds some of them.
+        PopulationLaws.Played([Edition("u16", "i8"), Edition("u64", "i32"), Edition("u128", "i128"), Edition("u128 in 7..=1 << 100", "i128 in -(1 << 90)..=3"),
+            .. Types.Contains(Kind.U256) ? new[] { Edition("u256", "i256"), Edition("u256 in 7..=1 << 200", "i256 in -(1 << 190)..=3") } : []], null);
         Console.WriteLine($"node/long-integers: seed {seed}, the node and the compiler agree on {seen[1]} states that can be loaded and {seen[0]} that cannot, with numbers of up to 256 bits");
     }
 }

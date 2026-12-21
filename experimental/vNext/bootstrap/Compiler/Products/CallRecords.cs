@@ -276,7 +276,7 @@ public static class CallRecords {
         if (source is null) return [];
         var found = new List<(string, int, PType)>();
         foreach (var v in source.Parameters) {
-            if (v.Type is not Ty.View { Element: Ty.Plain { Type: { IsInt: true, Lanes: 1 } element } }) continue;
+            if (v.Type is not Ty.View { Element: Ty.Plain { Type: { IsInt: true, Lanes: 1, Kind.IsWide: false } element } }) continue;
             var at = f.Params.ToList().FindIndex(p => p.Name == v.Name + "'0");
             if (at >= 0 && at + 1 < f.Params.Count && f.Params[at + 1].Name == v.Name + "'1") found.Add((v.Name, at, element));
         }
