@@ -48,4 +48,5 @@ fn left(bag: u32, taken: u32) -> u32 {
 | `words.puck` | the words of a language and what each is, looked up in a table | texts in a table, the lookup of a text |
 | `given.puck` | constants worked out from a table and a block, and a missing answer beside a value | constants, behaviour, optional values |
 | `until.puck` | a cast of four pulses that a stagger ends at once, and one that its own time ends | `until` in scripts, with a condition and with a time |
+| `shore.puck` | a harbor that asks how many boats, how much cargo, whether any, whether all, the least and the most | queries over populations and ranges |
 | `midpoint.puck` | the middle of two indices of a view, `(from + to) / 2` | ranges of a sum |

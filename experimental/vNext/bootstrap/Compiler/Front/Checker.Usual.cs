@@ -192,6 +192,8 @@ public static class Plants {
     public const string UntilUnasked = "until unasked";
     /// <summary>A missing answer that is equal to every value (front/given).</summary>
     public const string NoneEqual = "none equal";
+    /// <summary>A query whose `where` picks every step (front/queries).</summary>
+    public const string WhereLost = "where lost";
     /// <summary>A block in a table formula that is given the first number of its counter at every element (front/given).</summary>
     public const string FirstTurn = "first turn";
     static readonly AsyncLocal<string?> now = new();

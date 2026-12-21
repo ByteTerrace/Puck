@@ -687,6 +687,8 @@ public sealed partial class Lowering {
         /// <summary>Emits a loop carrying <paramref name="merged"/>. Tests <paramref name="again"/> if supplied after normal completion or <c>continue</c>.</summary>
         void Loop(List<Variable> merged, long bound, Action<Value>? index, Action body, bool leaves, Func<Value>? again, bool ends = false) {
             if (leaves && !merged.Contains(left)) {
+                // A loop in an expression, as a query is, may be the first that can leave.
+                if (!now.ContainsKey(left)) now[left] = [Constant(PType.U32, 0)];
                 merged = [.. merged, left];
             }
             var before = now;

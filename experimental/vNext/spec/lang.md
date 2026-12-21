@@ -562,6 +562,27 @@ state { Queues.Queue(s.Queue(Order) }
 `Queue(count = 1, ...)` it takes its type from the place it goes into, or
 from its members. A `raw` module cannot export functions that leave a type open.
 
+### Queries
+
+`count`, `sum`, `any`, `all`, `min` and `max` take a loop and give one answer: what the loop goes over, a `where` that
+picks the steps, and a block whose one value is that of each step.
+
+```puck
+let moored = count(for b in boats where b.moored)
+let tonnage = sum(for b in boats where b.moored { b.cargo })
+let alert = any(for b in boats where b.distress)
+let open = all(for i in 0..8 { depths[i] >= 4 })
+let deepest = max(for (id, b) in boats where not b.moored { b.draft }) else 0
+```
+
+- The loop goes over a range or the members of a population, as `for` does. Without a block, the value of a step is
+  what it goes over: `sum(for i in 0..8)` is 28.
+- `count` gives a `u32` up to the most steps, and takes no block (`T018`). `any` is `false` and `all` is `true` where no
+  step is picked; `all` needs a block. `sum` takes numbers whose sum over the most steps fits their type (`R001`
+  otherwise: give the block a wider type). `min` and `max` give `T?`, `none` where no step is picked.
+- What the `where` says holds in the block, as `where d > 0 { 100 / d }` needs.
+- A query runs where a loop does, in a function or a tick, and not in a constant or a shader (`E002`).
+
 ### Operators and loops
 
 Precedence from low to high is `or`, `and`, `not`, comparisons

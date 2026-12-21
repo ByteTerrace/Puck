@@ -95,6 +95,7 @@ public sealed partial class Checker {
     IEnumerable<string> Callable => functions.Keys.Where(k => !k.Contains('.')).Concat(generics.Keys).Concat(externals.Keys).Concat(BuiltInCalls.Select(call => call.Key)).Concat(Conversions).Concat(module.Declarations.Keys);
 
     Expr Call(Syntax s, Ty? want) {
+        if (Query(s) is { } answer) return answer;
         var callee = s.Nodes[0];
         if (callee.Kind == SyntaxKind.Dotted) {
             return want is Ty.Enum known ? Filling(s, known, callee.Token(TokenKind.Name)!.Value.Span, want) : Dotted(callee, want);
