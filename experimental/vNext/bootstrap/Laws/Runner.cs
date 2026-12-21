@@ -21,7 +21,7 @@ public static class Runner {
         new("front/accepted", AcceptedLaws.Kept),
         new("prices/keep", PriceLaws.Keep),
         new("front/usual", UsualLaws.Usual, Within: 180),
-        new("front/decimals", DecimalLaws.Kept),
+        new("front/decimals", DecimalLaws.Kept, Within: 180),  // 22-28 s alone, past 60 s beside the fast set in a landing (12-21)
         new("front/flow", FlowLaws.Flow, seed => FlowLaws.Run(30, seed)),
         new("abi/calls", AbiLaws.Calls),
         new("abi/results", AbiResults.Results, seed => AbiResults.Run(seed, 30, 10)),
