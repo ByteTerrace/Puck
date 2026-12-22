@@ -2,8 +2,8 @@
 /// plan that a node runs.
 ///
 /// It takes the tree of the source in which the world stands, and an order: a text with a [Sheet] for each module, for
-/// each instance the number of its sheet, and what other worlds say of the functions that this one asks for. A sheet
-/// says what the compiler made of a module, and nothing of how.
+/// each instance the number of its sheet, what other worlds say of the functions that this one asks for, and the
+/// running plan with its layouts, if there is one. A sheet says what the compiler made of a module, and nothing of how.
 ///
 ///     let made = stack(Composer.Composed)
 ///     Composer.compose(tree = &file.tree, world = node, order = text, to = &made, from = &arena.source)
@@ -42,7 +42,6 @@ export enum Stop: u32 {
   order = 2            /// the order is none, or does not go with the world
   wrong = 3            /// what stands there is a mistake
   implementer = 4      /// of an interface that a module imports, not exactly one implementer has an instance
-  node = 5             /// a node, which it does not know yet
 }
 
 /// What was composed.
@@ -158,8 +157,8 @@ struct Instance { key: [u8] was: [[u8]] sheet: u32 at: u32 given: [[u8]] }
 struct Named { name: [u8] at: u32 }
 // What has a name in the world, and where in the arena it lies.
 struct Place { name: [u8] at: u32 }
-// A layout of its own: its digest, and what a value takes.
-struct Laid { name: [u8] bytes: u32 }
+// A layout: its digest, its descriptor, and what a value takes.
+struct Laid { name: [u8] text: [u8] bytes: u32 }
 // A part of the state of an instance that others read.
 struct Shared { name: [u8] instance: u32 member: [u8] at: u32 }
 
@@ -184,7 +183,10 @@ struct Work {
   shown: Lists.List(Shared)
   places: Lists.List(Place)
   root: [u8]           // The layout of the world's own part.
-  told: u64            // The most bytes that the input of a tick takes.
+  layouts: Lists.List(Laid)    // Those that the plan names, and those of the running one.
+  text: [u8]           // The running plan, if there is one, and what it says.
+  before: Blueprints.Plan
+  cuts: bool           // Whether a state may lose what no longer fits.
 }
 
 positional fn halt(w: &Work, why: Stop, at: u32) {
@@ -281,11 +283,11 @@ positional fn declare(w: &Work) {
   plan.family = w.name(w.world, 1)
   plan.entry = Blueprints.none
   plan.run = Blueprints.none
+  if w.tree.kind(w.world) == .Node { w.declare_node() }
   // A world with a key runs on for a minute after the last question, if it says nothing else.
   if w.name(w.world, 3) != "" {
     plan.rest = if w.own(w.world, .Number, 0) == "" then 60 else clamp(w.whole(w.world))
   }
-  if w.tree.kind(w.world) != .World { w.halt(.node, w.world) }
   w.each_part(id = w.world, do = (part, kind) {
     if kind == .Rate { plan.rate = clamp(w.whole(part)) }
     if kind == .Budget { w.budget(part) }
@@ -294,6 +296,35 @@ positional fn declare(w: &Work) {
     if kind == .Port { w.push(&w.ports, Named(name = w.name(part, 1), at = part)) }
     if kind == .Export { w.push(&w.shares, Named(name = w.name(part, 1), at = part)) }
   })
+}
+
+// The systems for which there are nodes, by their numbers in a plan.
+const systems: [[u8]] = ["", "windows", "linux"]
+
+// Reads what only a node has. Its entry is an instance too, and stands before all others.
+positional fn declare_node(w: &Work) {
+  let plan = &w.plan
+  plan.kind = .node
+  plan.family = "node"
+  w.each_part(id = w.world, do = (part, kind) {
+    if kind == .Platform {
+      for i in 1..length(systems) { if systems[i] == w.name(part, 1) { plan.os = i } }
+      if plan.os == 0 { w.halt(.wrong, part) }
+    }
+    if kind == .Limit {
+      if w.name(part, 0) == "worlds" {
+        plan.worlds = clamp(w.whole(part))
+      } else {
+        plan.retiring = clamp(w.whole(part))
+      }
+    }
+    if kind == .NodeEntry { w.each_part(id = part, do = (one, _) { w.instance(one) }) }
+  })
+  let entry = w.instances.used()[0].sheet else Blueprints.none
+  let functions = w.faces[entry].functions else []
+  plan.entry = 1
+  plan.run = Lists.find_index(items = functions, predicate = (f) { f.name == "run" }) else Blueprints.none
+  if plan.run == Blueprints.none { w.halt(.wrong, w.world) }
 }
 
 // Finds the sheet of an instance, what it was called before, and what it is given.
@@ -351,13 +382,15 @@ const units: [Unit] = [
   ("ms", 1000000, true)
 ]
 
+// A world says there how much it may take, and a node how large each of its pools is.
 positional fn budget(w: &Work, id: u32) {
   let plan = &w.plan
   let targets = stack(Lists.List(Blueprints.Target))
+  let pools = stack(Lists.List(Blueprints.Pool))
   w.each_part(id = id, do = (item, kind) {
     if kind == .BudgetItem {
       let what = w.name(item, 0)
-      let timed = what == "tick" or what == "frame"
+      let timed = plan.kind == .world and (what == "tick" or what == "frame")
       let unit = w.name(item, 1)
       let count = w.whole(item)
       // Nothing is as much in every unit.
@@ -373,6 +406,8 @@ positional fn budget(w: &Work, id: u32) {
         if let one = &targets.items[known] {
           if what == "tick" { one.tick = amount } else { one.frame = amount }
         }
+      } else if plan.kind == .node {
+        w.push(&pools, Blueprints.Pool(name = what, bytes = amount))
       } else if what == "cpu" {
         plan.cpu = amount
       } else if what == "gpu" {
@@ -386,6 +421,8 @@ positional fn budget(w: &Work, id: u32) {
   })
   w.sort(items = targets.used(), less = (a, b) { Views.is_less(a = a.profile, b = b.profile) })
   plan.targets = targets.used()
+  w.sort(items = pools.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  plan.pools = pools.used()
 }
 
 // ---- Code
@@ -547,10 +584,23 @@ positional fn layout(w: &Work, draft: [u8], count: u32) -> [u8] {
   return text
 }
 
-// The size of a value of a layout, from its descriptor.
-fn size_of(layout: [u8]) -> u32 { return load(u32, layout[12..]) else 0 }
-
 // ---- The world's own part
+
+// Keeps a layout, so that it is found by its digest.
+positional fn keep(w: &Work, text: [u8]) -> Laid {
+  let one = Laid(name = w.digest(text), text = text, bytes = load(u32, text[12..]) else 0)
+  if not any(for it in w.layouts.used() where it.name == one.name) { w.push(&w.layouts, one) }
+  return one
+}
+
+// The layout with this digest.
+positional fn layout_of(w: &Work, name: [u8]) -> Laid {
+  let found = Lists.find(items = w.layouts.used(), predicate = (it) { it.name == name }) else {
+    w.halt(.order, w.world)
+    return Laid(name = name, text = "", bytes = 0)
+  }
+  return found
+}
 
 // Writes the layout that a draft says.
 positional fn drafted(w: &Work, d: &Drafts.Draft) -> [u8] {
@@ -571,8 +621,7 @@ positional fn laid(w: &Work, d: &Drafts.Draft, of: Drafts.Part) -> Laid {
     }
     let _ = d.record(members)
   }
-  let text = w.drafted(&d)
-  return Laid(name = w.digest(text), bytes = size_of(layout = text))
+  return w.keep(w.drafted(&d))
 }
 
 positional fn laid_type(w: &Work, types: [Interfaces.Type], type: u32) -> Laid {
@@ -708,7 +757,6 @@ positional fn seat(w: &Work, o: &Own, it: Named) {
       players = parts[1].at else 0,
     ),
   )
-  sat(w.told += seat_input + u64(places) * player_input + own.bytes)
 }
 
 // The words of a port: which world it names, and what of that.
@@ -745,7 +793,6 @@ positional fn port(w: &Work, o: &Own, it: Named) {
     &o.ports,
     Blueprints.Port(key = it.name, layout = own.name, offset = 0, bytes = own.bytes, source = w.source(w.sender(it))),
   )
-  sat(w.told += link_input + port_input + own.bytes)
 }
 
 // The key of what a world has of a question. It says the function that is asked for, so that the port can be called
@@ -822,8 +869,6 @@ positional fn ask(w: &Work, o: &Own, it: Named) {
       source = w.source(to),
     ),
   )
-  sat(w.told += link_input)
-  sat(w.told += sat(u64(places) * (answer_input + answer.own.bytes)))
 }
 
 // The question or the answer in the record of an input that asks: its type, where it lies, and a layout of its own. One
@@ -912,7 +957,6 @@ positional fn share(w: &Work, o: &Own, it: Named) {
       answer_at = if gives then last else row.bytes,
     ),
   )
-  sat(w.told += sat(u64(askers) * (question_input + question.bytes)))
 }
 
 // Makes the optional in which a state has what a function gives: one of an optional, if it gives such a one.
@@ -996,18 +1040,18 @@ positional fn place_of(w: &Work, name: [u8], at: u32) -> u32 {
 // Gives each instance its place in the arena.
 positional fn place(w: &Work) {
   let blocks = stack(Lists.List(Blueprints.Block))
-  let own = w.root
-  w.push(&blocks, Blueprints.Block(key = "_world", layout = w.digest(own), offset = 0, bytes = size_of(layout = own)))
+  let own = w.keep(w.root)
+  w.push(&blocks, Blueprints.Block(key = "_world", layout = own.name, offset = 0, bytes = own.bytes))
   // No instance lies where the world does, even if that has no bytes.
-  var end: u64 = max(size_of(layout = own), 1)
+  var end: u64 = max(own.bytes, 1)
   let steps: &[u32] = w.zeros(w.instances.count)
   let instances = w.instances.used()
   for i in 0..length(instances) {
     let one = instances[i]
     let sheet = w.sheets[one.sheet] else { continue }
     let offset = Integers.align_up(x = end, to = line) else 0
-    let bytes = size_of(layout = sheet.state)
-    end = sat(offset + bytes)
+    let state = w.keep(sheet.state)
+    end = sat(offset + state.bytes)
     let inputs: &[u32] = w.zeros(length(one.given))
     for k in 0..min(length(inputs), length(one.given)) { inputs[k] = w.place_of(one.given[k], one.at) }
     w.push(&w.places, Place(name = one.key, at = clamp(offset)))
@@ -1016,9 +1060,9 @@ positional fn place(w: &Work) {
       Blueprints.Block(
         key = one.key,
         was = one.was,
-        layout = w.digest(sheet.state),
+        layout = state.name,
         offset = clamp(offset),
-        bytes = bytes,
+        bytes = state.bytes,
         code = w.enter(one.sheet),
         tick = sheet.tick,
         migrate = sheet.migrate,
@@ -1121,20 +1165,18 @@ positional fn show(w: &Work) {
   plan.frames = frames
 }
 
-// ---- How a state begins
+// ---- How a state begins, and what it takes over
 
 // A program with no step.
 const no_step: [u8] = [0, 0, 0, 0]
 
-// Derives the program that begins every module that has a `begin`, and marks each `migrate`, which never runs again.
-positional fn begin(w: &Work) {
-  let all = stack(Lists.List(Blueprints.Migration))
-  let instances = w.instances.used()
-  let placed = w.plan.blocks
+// What a migration has to know of the blocks of a plan, with the instances for the new one. The first is the world's
+// own, which nothing begins.
+positional fn blocks_of(w: &Work, plan: &Blueprints.Plan, instances: [Instance]) -> [Derivation.Block] {
+  let placed = plan.blocks
   let blocks: &[Derivation.Block] = w.zeros(length(placed))
   for i in 0..min(length(blocks), length(placed)) {
     let one = placed[i]
-    // The first is the world's own, which nothing begins.
     let sheet = instances[wrap(i - 1)].sheet else Blueprints.none
     blocks[i] = Derivation.Block(
       key = one.key,
@@ -1142,20 +1184,50 @@ positional fn begin(w: &Work) {
       was = one.was,
       at = one.offset,
       migrates = one.migrate != Blueprints.none,
-      layout = w.sheets[sheet].state else w.root,
+      layout = w.layout_of(one.layout).text,
     )
   }
+  return blocks
+}
+
+// The digest by which a plan knows from which arena a state comes: of what lies in it, and where.
+positional fn arena(w: &Work, plan: &Blueprints.Plan) -> [u8] {
+  let p = stack(w.pen())
+  let _ = p.raw_bytes("puck.arena.v1\0")
+  let _ = (p.word(plan.arena), p.word(length(plan.blocks)))
+  for one in plan.blocks {
+    let _ = p.string(one.key)
+    let _ = p.digest(one.layout)
+    let _ = (p.word(one.offset), p.word(one.bytes))
+  }
+  return w.digest(w.written(&p))
+}
+
+// Derives the program that takes a state [before] to the plan, for a state from the arena [from].
+positional fn derive(w: &Work, before: [Derivation.Block], from: [u8]) -> Blueprints.Migration {
   let derived = stack(Derivation.Derived)
-  if not Derivation.derive(before = [], after = blocks, cuts = false, to = &derived, from = &w.from) {
+  let after = w.blocks_of(&w.plan, w.instances.used())
+  if not Derivation.derive(before = before, after = after, cuts = w.cuts, to = &derived, from = &w.from) {
     w.halt(.room, w.world)
   }
-  if derived.steps != 0 {
-    let program = stack(w.pen())
-    let _ = program.word(derived.steps)
-    let _ = program.raw_bytes(derived.program.used())
-    w.push(&all, Blueprints.Migration(from = w.zeros(Pens.digest_bytes), program = w.written(&program)))
+  if derived.refused != 0 { w.halt(.wrong, w.world) }
+  let program = stack(w.pen())
+  let _ = program.word(derived.steps)
+  let _ = program.raw_bytes(derived.program.used())
+  return Blueprints.Migration(from = from, program = w.written(&program))
+}
+
+// Says how a new state begins, how that of the running plan is carried over, and which `migrate` never runs again.
+positional fn take_over(w: &Work) {
+  let all = stack(Lists.List(Blueprints.Migration))
+  let begun = w.derive([], w.zeros(Pens.digest_bytes))
+  if begun.program != no_step[..] { w.push(&all, begun) }
+  if w.before.kind != .none {
+    w.plan.before = w.digest(w.text)
+    let from = w.arena(&w.before)
+    if from != w.arena(&w.plan) { w.push(&all, w.derive(w.blocks_of(&w.before, []), from)) }
   }
-  for one in instances {
+  for one in w.instances.used() {
     let migrated = w.sheets[one.sheet].migrated else ""
     if migrated == "" { continue }
     let mark = stack(w.pen())
@@ -1166,6 +1238,25 @@ positional fn begin(w: &Work) {
   }
   w.sort(items = all.used(), less = (a, b) { Views.is_less(a = a.from, b = b.from) })
   w.plan.migrations = all.used()
+}
+
+positional fn plan_text(w: &Work, plan: &Blueprints.Plan) -> [u8] {
+  let out = stack(w.pen())
+  if not Blueprints.pass(&out, &plan) { w.halt(.room, w.world) }
+  return w.written(&out)
+}
+
+// The bytes of a plan without what the one before it adds: the memory beside that, and the migration from it.
+positional fn alone(w: &Work, plan: &Blueprints.Plan) -> [u8] {
+  let one = stack(plan)
+  let kept = stack(Lists.List(Blueprints.Migration))
+  for it in plan.migrations {
+    if it.program == no_step[..] or all(for b in it.from { b == 0 }) { w.push(&kept, it) }
+  }
+  one.before = ""
+  one.cpu_need = 0
+  one.migrations = kept.used()
+  return w.plan_text(&one)
 }
 
 // ---- What the plan needs
@@ -1185,20 +1276,46 @@ const answer_input: u64 = 18
 // The digest that a page of the last completed state has.
 const page_digest: u64 = 16
 
+// The most bytes that the blocks of a plan get as their surroundings, and that the input of a tick takes.
+positional fn running(w: &Work, plan: &Blueprints.Plan) -> u64 {
+  var all: u64 = least_input
+  for i in 1..length(plan.blocks) { sat(all += surroundings + 8 * length(plan.blocks[i].inputs)) }
+  for one in plan.seats { sat(all += seat_input + player_input * max(one.places, 1) + w.layout_of(one.layout).bytes) }
+  for one in plan.ports { sat(all += link_input + port_input + one.bytes) }
+  for one in plan.asks {
+    sat(all += link_input)
+    sat(all += sat(u64(one.places) * (answer_input + w.layout_of(one.answer).bytes)))
+  }
+  for one in plan.answers {
+    sat(all += sat(u64(one.askers) * (question_input + w.layout_of(one.question).bytes)))
+  }
+  return all
+}
+
+// The bytes of the arena of a plan, of the state after the last tick with its digests, and of what readers may still
+// look at.
+positional fn resting(plan: &Blueprints.Plan) -> u64 {
+  let state = 2 * u64(plan.arena) + Fingerprints.pages(bytes = plan.arena) * page_digest
+  return sat(state + PresentSlots.region_bytes(count = plan.present))
+}
+
 positional fn need(w: &Work) {
   let plan = &w.plan
-  var running = sat(least_input + w.told)
-  for i in 1..length(plan.blocks) { sat(running += surroundings + 8 * length(plan.blocks[i].inputs)) }
-  // The arena, the state after the last tick with its digests, and what readers may still look at.
-  sat(running += 2 * u64(plan.arena) + Fingerprints.pages(bytes = plan.arena) * page_digest)
-  plan.cpu_need = sat(running + PresentSlots.region_bytes(count = plan.present))
+  let running = w.running(&plan)
+  plan.cpu_need = sat(running + resting(&plan))
+  if w.before.kind != .none {
+    // The memory for the input serves both plans if it is large enough. Otherwise both have theirs until the switch.
+    let other = w.running(&w.before)
+    let beside = if other < running then other else wrap(other - running)
+    sat(plan.cpu_need += sat(resting(&w.before) + beside))
+  }
   // Two frames of each of two programs, each with both halves of what is shown.
   let halves = PresentSlots.half(count = plan.present) + plan.present
   plan.gpu_need = if plan.present == 0 then 0 else 4 * Integers.align_down(x = halves + 63, to = 64)
 }
 
-/// Composes the world that the node [world] of [tree] declares, by the [order] for it, into [to], with memory from
-/// [from].
+/// Composes the world or the node that the part [world] of [tree] declares, by the [order] for it, into [to], with
+/// memory from [from].
 export fn compose(tree: &Grammar.Tree, world: u32, order: [u8], to: &Composed, from: &Memory.Source) {
   let w = stack(Work)
   w.from = from
@@ -1212,7 +1329,15 @@ export fn compose(tree: &Grammar.Tree, world: u32, order: [u8], to: &Composed, f
   w.asked = p.list(items = [], each = (a) {
     Asked(name = p.string(a.name), was = p.strings(a.was), by = p.string(a.by))
   })
+  w.cuts = p.word(0) != 0
+  w.text = p.long_text("")
+  let layouts: [[u8]] = p.list(items = [], each = (it) { p.long_text(it) })
+  for text in layouts { let _ = w.keep(text) }
   if not p.is_whole() or p.bytes.rest != "" { w.halt(if p.short then .room else .order, world) }
+  if w.text != "" {
+    p.read(w.text, &w.from)
+    if not Blueprints.pass(&p, &w.before) { w.halt(if p.short then .room else .order, world) }
+  }
   w.code = w.zeros(length(w.sheets))
   let code = w.code
   for i in 0..length(code) { code[i] = Blueprints.none }
@@ -1222,10 +1347,11 @@ export fn compose(tree: &Grammar.Tree, world: u32, order: [u8], to: &Composed, f
   w.place()
   w.exports()
   w.show()
-  w.begin()
-  w.need()
-  let out = stack(w.pen())
-  if not Blueprints.pass(&out, &w.plan) { w.halt(.room, world) }
-  w.to.plan = w.written(&out)
+  w.take_over()
+  // The pools of a node say what it takes.
+  if w.plan.kind == .world { w.need() }
+  // A world that has not changed keeps its plan, so that a node has nothing to switch to.
+  let same = w.before.kind != .none and w.alone(&w.before) == w.alone(&w.plan)
+  w.to.plan = if same then w.text else w.plan_text(&w.plan)
   to = w.to
 }

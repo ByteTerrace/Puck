@@ -736,8 +736,8 @@ positional fn look(c: &Edited.Code, w: &Work, a: &Around, k: u32 in 0..64) {
   }
   if k != 0 and Facts.is_word(type) {
     let range = w.facts.range(&c, value)
-    node.low = range.low
-    node.high = range.high
+    node.low = sat(i128(range.low))
+    node.high = sat(i128(range.high))
     node.nonzero = not range.is_empty() and range.excludes_zero()
   } else if type.kind == .bool {
     node.low = 0

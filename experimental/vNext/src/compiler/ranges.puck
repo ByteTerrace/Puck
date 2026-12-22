@@ -1,6 +1,6 @@
-/// Between which numbers a whole number of at most 64 bits lies, and what that says of the results of a step.
+/// Between which numbers a whole number of at most 128 bits lies, and what that says of the results of a step.
 ///
-/// Ends are exact up to 128 bits, and where a product or a shift goes beyond, the end of those stands for it: that is
+/// Ends are exact up to 256 bits, and where a product or a shift goes beyond, the end of those stands for it: that is
 /// outside of every type here anyway.
 module Ranges
 import Kinds
@@ -8,19 +8,19 @@ import Pir
 
 /// All numbers from [low] to [high], without zero if [nonzero] says so. None where [low] is above [high], as in code
 /// that nothing reaches.
-export struct Range { low: i128 = 0 high: i128 = 0 nonzero: bool = false }
+export struct Range { low: i256 = 0 high: i256 = 0 nonzero: bool = false }
 
-/// The range of a type, or `none` for one that is not a whole number of at most 64 bits.
+/// The range of a type, or `none` for one that is not a whole number of at most 128 bits.
 export positional fn full(type: Pir.Type) -> Range? {
   let bits = 8 * type.kind.bytes()
-  if type.lanes != 1 or bits > 64 { return none }
+  if type.lanes != 1 or bits > 128 { return none }
   if not type.kind.is_integer() { return none }
-  if not type.kind.is_signed() { return Range(high = (1i128 << bits) - 1) }
-  let half = 1i128 << (max(bits, 1) - 1)
+  if not type.kind.is_signed() { return Range(high = (1i256 << bits) - 1) }
+  let half = 1i256 << (max(bits, 1) - 1)
   return Range(low = -half, high = half - 1)
 }
 
-export positional fn exactly(number: i128) -> Range { return Range(low = number, high = number, nonzero = number != 0) }
+export positional fn exactly(number: i256) -> Range { return Range(low = number, high = number, nonzero = number != 0) }
 
 export positional fn is_empty(a: Range) -> bool { return a.low > a.high }
 
@@ -63,21 +63,21 @@ positional fn corners(op: Pir.Op, a: Range, b: Range) -> Range {
   return Range(low = min(min(w, x), min(y, z)), high = max(max(w, x), max(y, z)))
 }
 
-positional fn worked(op: Pir.Op, x: i128, y: i128) -> i128 {
+positional fn worked(op: Pir.Op, x: i256, y: i256) -> i256 {
   if op == .multiply { return sat(x * y) }
-  if op == .shift_left { return sat(x * (1i128 << clamp(y, 0, 126))) }
-  if op == .shift_right { return x >> clamp(y, 0, 127) }
+  if op == .shift_left { return sat(x * (1i256 << clamp(y, 0, 254))) }
+  if op == .shift_right { return x >> clamp(y, 0, 255) }
   if y == 0 or y == -1 { return sat(0 - x) }
-  return max(x, -greatest(i128)) / y
+  return max(x, -greatest(i256)) / y
 }
 
 // The least number of one bits that is not below [value].
-positional fn ones(value: i128) -> i128 { return i128(greatest(u128) >> clamp(lzcnt(u128(max(value, 0))), 1, 127)) }
+positional fn ones(value: i256) -> i256 { return i256(greatest(u256) >> clamp(lzcnt(u256(max(value, 0))), 1, 255)) }
 
 /// Between which numbers the exact result of a step lies: before it wraps or is held to the ends of its type.
 export positional fn result(op: Pir.Op, a: Range, b: Range) -> Range {
   if a.is_empty() or b.is_empty() { return Range(low = 1) }
-  let any = Range(low = least(i128), high = greatest(i128))
+  let any = Range(low = least(i256), high = greatest(i256))
   let positive = a.low >= 0 and b.low >= 0
   let most = max(a.high, b.high)
   let never = a.excludes_zero() and b.excludes_zero()

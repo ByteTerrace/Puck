@@ -270,7 +270,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 }
                 if (!d.Any && stages.Run("link", () => Composer.Compose(world, products, made, old, d, Cuts)) is { } plan) {
                     planned.Add(plan);
-                    Composed?.Invoke(world, Orders.Of(world, products, made), plan.Plan.Encode());
+                    Composed?.Invoke(world, Orders.Of(world, products, made, old.FirstOrDefault(), Cuts), plan.Plan.Encode());
                 }
                 errors.AddRange(d.All);
             }

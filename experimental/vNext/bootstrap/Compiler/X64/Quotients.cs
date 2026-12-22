@@ -42,15 +42,6 @@ public sealed partial class Selector {
         return b.Op == Arith.Div ? divided[at].Quotient : divided[at].Over;
     }
 
-    /// <summary>What the callers of the function give it, by the names of its parameters.</summary>
-    IReadOnlyDictionary<string, Range>? given;
-
-    /// <summary>What <see cref="Bound"/> says of the values of <paramref name="f"/>, for a pass that has no code to make.</summary>
-    internal static Func<Value, Range> Bounds(Module module, Function f, IReadOnlyDictionary<string, Range>? given = null) {
-        var s = new Selector(module, f, true, Convention.Puck) { given = given };
-        return v => s.Bound(v);
-    }
-
     /// <summary>Infers a range for <paramref name="v"/>, for all lanes of a vector together, by following definitions up to <paramref name="steps"/> levels deep.</summary>
     Range Bound(Value v, int steps = 8) {
         var all = Range.Of(v.Type);
@@ -81,7 +72,6 @@ public sealed partial class Selector {
             Insert i => Of(i.Vector).Join(Of(i.Part)),
             Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap or ConvertOp.Narrow, A.Type.IsInt: true, Result.Type.IsInt: true } c => Of(c.A) is var r && c.Op == ConvertOp.Narrow ? r.Saturate(all) : Exact(r),
             Conversion { Op: ConvertOp.Raw, A.Type.IsFloat: false } c => Exact(Of(c.A)),
-            null when given is not null && given.TryGetValue(v.Name, out var r) => r.Meet(all),
             _ => all,
         };
     }

@@ -14,7 +14,7 @@ public static class Inliner {
         m = Reached(Versions.Made(m), roots);
         HashSet<string> kept = [.. roots, .. m.Functions.SelectMany(f => Bodies.Own.Of(f).Sites.Addressed)];
         var made = Rows.Inlined(m, f => (kept.Contains(f.Name) ? Rows.Says.Kept : 0) | (Stays(f) ? Rows.Says.Stays : 0));
-        var done = ArgumentRanges.Run(Reached(made, roots), kept);
+        var done = Reached(made, roots);
         Verifier.Verify(done);
         return done;
 
