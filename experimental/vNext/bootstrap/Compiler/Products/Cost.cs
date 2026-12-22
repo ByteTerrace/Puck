@@ -319,13 +319,16 @@ public sealed class Cost(MachineCode code, Core core) {
                 tests.Add(new(b, flags, last.Opcode, !within.Blocks.Contains(block.Jumps), outside != Returned && g.Blocks[outside].Steps[^1].IsFault));
             }
             // The cases of a `workload` block say how often this jump is taken: the usual way is the more frequent one, and the other share is guessed wrong.
+            // Each time the jump is met it is guessed wrong as often on either way: the estimate is the mean of the two (Once), so a wrong guess charged on
+            // the usual way alone would count at the share of that way, and half of it at a share of one half, as on each turn of a bit loop.
             // A jump out of the loop being walked takes no share: the cases' count of its turns ends the loop (Turn), and a share that kept the walk in
             // it on every turn would leave nothing to go on after the last.
             if (goes is null && last.IsConditional && !here.Longest && !leaves && g.Taken.TryGetValue(last.At, out var share)) {
                 var flipped = here.Flipped?.Has(last.At) == true;
                 goes = share >= 0.5 != flipped;
                 here.Met?.Add(last.At);
-                if (!flipped) here.At.Expect(Math.Min(share, 1 - share));
+                // Fault injection: the wrong guesses are charged on the usual way alone (front/usual).
+                if (!flipped || !Plants.Has(Plants.MissedUsualOnly)) here.At.Expect(Math.Min(share, 1 - share));
             }
             if (goes is null && last.IsConditional && !here.Longest && g.Seldom.Contains(block.Jumps) is var there && there != g.Seldom.Contains(block.Falls)) {
                 goes = !there;
