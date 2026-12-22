@@ -275,7 +275,7 @@ const texts: [Named] = [
   (.sum_of, "lea.s d [a+b]"),
   (.over, "take d a b; add?.s d b"),
   (.difference, "mov d a; add?.s d b"),
-  (.negated, "mov d b; neg d"),
+  (.negated, "mov d b; neg.s d"),
   (.round_word, "mov d a; bt d n; adc d b"),
   (.without, "andn.s d a b"),
   (.twice, "lea.s d [a+a]"),
