@@ -16,7 +16,7 @@ public static class AheadLaws {
         Puckc(made, "ahead");
         var ahead = Path.Combine(compiler, "ahead");
         var kept = new Shelf(Directory.GetDirectories(ahead).Single());
-        foreach (var (kind, sources) in Needed(made, false).Concat(Needed(made, true))) {
+        foreach (var (kind, sources) in Needed(false).Concat(Needed(true))) {
             Assert.True(kept.Take(kind, Shelf.Of(sources)) is not null, $"`puckc ahead` did not keep the {kind}");
         }
 
@@ -30,7 +30,7 @@ public static class AheadLaws {
             Puckc(at, "run", "worlds/small", "--fresh", "--dice", "1", "--ticks", "1");
             // What a command makes, it keeps in its checkout, and the front end's code in the user's data.
             var own = new Shelf(Path.Combine(at, "out", "kept"));
-            foreach (var (kind, sources) in Needed(at, true)) {
+            foreach (var (kind, sources) in Needed(true)) {
                 Assert.Equal(makes, own.Take(kind, Shelf.Of(sources)) is not null, $"whether a first run {name} the directory of `puckc ahead` makes the {kind}");
             }
             // Windows gives a process the user's own directory whatever its environment says.
@@ -58,9 +58,10 @@ public static class AheadLaws {
         }
     }
 
-    static (string Kind, Source[] Sources)[] Needed(string home, bool headless) => [
-        (OperatingSystem.IsWindows() ? "node for Windows" : "node for Linux", Players.NodeSources(home, headless)),
-        ("launcher", [.. Players.StubSources(home).Select(f => Files.Read(home, f))]),
+    /// <summary>What a run needs beside its world, with the sources that the kept products are found by: those of this tree, of which each checkout is a copy.</summary>
+    static (string Kind, Source[] Sources)[] Needed(bool headless) => [
+        (OperatingSystem.IsWindows() ? "node for Windows" : "node for Linux", Players.NodeSources(Paths.Root, headless)),
+        ("launcher", [.. Players.StubSources(Paths.Root).Select(f => Files.Read(Paths.Root, f))]),
     ];
 
     static void Copy(string from, string to, string which, SearchOption how) {
