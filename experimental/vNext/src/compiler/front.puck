@@ -14,6 +14,7 @@
 raw module Front
 import Arenas
 import Pages
+import Pieces
 import Uses
 import Words
 import Grammar
@@ -218,6 +219,28 @@ export fn tally(t: ptr) -> i64 {
   store(u32, t + 68, counted.rows)
   store(u32, t + 72, counted.ways)
   return if counted.overflow then -3 else 0
+}
+
+/// Lists the pieces of a flat copy of the intermediate code (`Pieces.gather`). The table at `t`: 0 the operations and
+/// at 32 how many; 8 the operands and at 36 how many; 16 the list of `Uses.Use` to write and at 40 its room; 24 the
+/// members of the pieces and at 44 their room. It answers at 48 and 52 how much of those two it wrote, and at 56 for
+/// how many operations it left pieces out. Returns 0, or -3 if a list is full.
+export fn pieces(t: ptr) -> i64 {
+  let n = load(u32, t + 32)
+  let operand_count = load(u32, t + 36)
+  let list_room = load(u32, t + 40)
+  let member_room = load(u32, t + 44)
+  if n > most_room or operand_count > most_listed or list_room > most_listed or member_room > most_listed { return -1 }
+  let g = Pieces.gather(
+    nodes = view_from_pointer([Pieces.Node], load(ptr, t), n),
+    operands = view_from_pointer([u32], load(ptr, t + 8), operand_count),
+    out = view_from_pointer(&[Uses.Use], load(ptr, t + 16), list_room),
+    members = view_from_pointer(&[u32], load(ptr, t + 24), member_room),
+  )
+  store(u32, t + 48, g.uses)
+  store(u32, t + 52, g.members)
+  store(u32, t + 56, g.cut)
+  return if g.overflow then -3 else 0
 }
 
 // The system numbered `which`, 1 for Windows and 2 for Linux, by the addresses of its functions from `at` on, in the

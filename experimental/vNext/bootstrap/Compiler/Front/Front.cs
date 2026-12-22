@@ -14,7 +14,7 @@ namespace Puck.Compiler;
 /// </summary>
 public static unsafe class Front {
     /// <summary>The functions of <c>src/compiler/front.puck</c> that this class calls.</summary>
-    static readonly string[] Called = ["read", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held", "measure", "layout_check"];
+    static readonly string[] Called = ["read", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held", "measure", "layout_check", "pieces"];
     /// <summary>The codes of <c>Words.DiagCode</c>, by their number.</summary>
     static readonly string[] Codes = ["L001", "L002", "L003", "L004", "L005", "L006", "L007", "L008", "L009", "L010", "L011", "S001", "S002", "S003", "S004", "S005", "S006", "S007", "S008", "S010"];
     /// <summary>What <c>Front.read</c> holds of each list of mistakes and of misspelt keywords.</summary>
@@ -35,7 +35,7 @@ public static unsafe class Front {
     /// <summary>The seed that this compiler was built with.</summary>
     public static string Seed { get; } = Seeded();
 
-    sealed record Made(Mapped Code, nint Read, string[] Keywords, uint[] Roles, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck);
+    sealed record Made(Mapped Code, nint Read, string[] Keywords, uint[] Roles, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure, nint LayoutCheck, nint Pieces);
 
     /// <summary>Whether this code is being run to make the code of the seed, on the thread that asked for it or on one that it started.</summary>
     static readonly AsyncLocal<bool> within = new();
@@ -65,7 +65,7 @@ public static unsafe class Front {
         }
         // Where the function of that place in `Called` is entered, or 0 for a seed from before it.
         nint Entered(int k) => at[k] < 0 ? 0 : code.Base + at[k];
-        return new Made(code, Entered(0), [.. words], [.. roles], Entered(2), Entered(3), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10));
+        return new Made(code, Entered(0), [.. words], [.. roles], Entered(2), Entered(3), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9), Entered(10), Entered(11));
     });
 
     /// <summary>What begins the file of kept machine code, and changes with its form.</summary>
@@ -596,6 +596,96 @@ public static unsafe class Front {
             return new(found, shapes.Sum(), (int)fractions, (int)wide, shapes);
         } finally {
             NativeMemory.Free(scratch);
+        }
+    }
+
+    /// <summary>What an operation can be in a piece: <c>Pieces.Role</c>.</summary>
+    public enum Role : byte { Apart, Constant, Plain, Commutes }
+
+    /// <summary>Intermediate code as a flat list: the <c>Pieces.Node</c> and the operands that <c>src/compiler/pieces.puck</c> reads.</summary>
+    public sealed class Flat {
+        /// <summary>From here on an operand is a value that no operation of the list makes.</summary>
+        public const uint Outside = 1u << 31;
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Size = 40)]
+        internal struct Node {
+            public ulong Kind, Runs;
+            public uint First, Count, Region, Place, Uses;
+            public Role Role;
+        }
+        internal readonly List<Node> Nodes = [];
+        internal readonly List<uint> Operands = [];
+        readonly Dictionary<string, ulong> kinds = new(StringComparer.Ordinal);
+        public int Count => Nodes.Count;
+        /// <summary>The operations that can stand in a piece.</summary>
+        public int Operations => Nodes.Count(n => n.Role > Role.Constant);
+        /// <summary>The values so far that no operation makes, and the stretches of code.</summary>
+        public int Outsiders { get; set; }
+        public int Regions { get; private set; }
+
+        /// <summary>Adds one operation. <paramref name="what"/> says all that it does but its operands.</summary>
+        public void Add(string what, ulong runs, IReadOnlyList<uint> operands, int region, int place, Role role) {
+            if (!kinds.TryGetValue(what, out var kind)) kinds.Add(what, kind = BitConverter.ToUInt64(Digest.Of(Encoding.UTF8.GetBytes(what)).Bytes[..8]));
+            Nodes.Add(new() { Kind = kind, Runs = runs, First = (uint)Operands.Count, Count = (uint)operands.Count, Region = (uint)region, Place = (uint)place, Role = role });
+            Operands.AddRange(operands);
+            Regions = Math.Max(Regions, region + 1);
+        }
+
+        /// <summary>Counts for each operation from <paramref name="first"/> on how many operands are results of it.</summary>
+        public void Used(int first) {
+            var nodes = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(Nodes);
+            for (var k = first < nodes.Length ? (int)nodes[first].First : Operands.Count; k < Operands.Count; k++) {
+                if (Operands[k] < Outside) nodes[(int)(Operands[k] / 4)].Uses++;
+            }
+        }
+    }
+
+    /// <summary>Lists the pieces of <paramref name="code"/> and ranks them by their runs, with the operations of the place that runs most of each.</summary>
+    /// <param name="places">The names of the functions, by the number that an operation has.</param>
+    /// <param name="repeated">Which of them stand in the list for a second time: they run, and are no other place.</param>
+    /// <param name="cut">The operations around which pieces were left out, for they had too many operands.</param>
+    public static (IReadOnlyList<(Thing Row, int[] Members)> Rows, int Uses) Pieces(Flat code, IReadOnlyList<string> places, IReadOnlyList<bool> repeated, out int cut) {
+        if (made.Value.Pieces == 0) throw Older("pieces.puck");
+        const uint Room = 4_000_000;
+        var list = (byte*)NativeMemory.AllocZeroed(Room, OneUse);
+        var members = (uint*)NativeMemory.AllocZeroed(Room * 4, 4);
+        try {
+            uint used, left;
+            fixed (Flat.Node* nodes = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(code.Nodes))
+            fixed (uint* operands = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(code.Operands)) {
+                var table = stackalloc byte[64];
+                (*(nint*)table, *(nint*)(table + 8), *(nint*)(table + 16), *(nint*)(table + 24)) = ((nint)nodes, (nint)operands, (nint)list, (nint)members);
+                (*(uint*)(table + 32), *(uint*)(table + 36), *(uint*)(table + 40), *(uint*)(table + 44)) = ((uint)code.Count, (uint)code.Operands.Count, Room, Room * 4);
+                var answer = ((delegate* unmanaged<nint, long>)made.Value.Pieces)((nint)table);
+                if (answer < 0) throw new InvalidOperationException($"the pieces could not be listed (the front end answered {answer})");
+                (used, left) = (*(uint*)(table + 48), *(uint*)(table + 56));
+            }
+            cut = (int)left;
+            // The place of each piece that runs most, by its members, before the text of the way takes their room.
+            var most = new Dictionary<ulong, (ulong Runs, uint First, uint Count)>();
+            var names = new ByteWriter();
+            var at = new List<(uint At, uint Length)>();
+            foreach (var place in places) {
+                var text = Encoding.UTF8.GetBytes(place);
+                at.Add((at.Count == 0 ? 0 : at[^1].At + at[^1].Length, (uint)text.Length));
+                names.Bytes(text);
+            }
+            var first = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (var k = 0; k < places.Count; k++) first.TryAdd(places[k], k);
+            for (var k = 0u; k < used; k++) {
+                var one = list + OneUse * k;
+                var (thing, runs, place) = (*(ulong*)one, *(ulong*)(one + 16), (int)*(ulong*)(one + 8));
+                if (!most.TryGetValue(thing, out var had) || runs > had.Runs) most[thing] = (runs, *(uint*)(one + 24), *(uint*)(one + 28));
+                *(ulong*)(one + 8) = (ulong)first[places[place]];
+                (*(uint*)(one + 24), *(uint*)(one + 28)) = at[place];
+                if (repeated[place]) *(uint*)(one + 36) = 0;
+            }
+            fixed (byte* pool = names.ToArray().Append((byte)0).ToArray()) {
+                var ranked = Tallied(list, used, pool, 0, 0);
+                return ([.. ranked.Rows.Select(r => (r, most[r.Worth] is var m ? new ReadOnlySpan<uint>(members + m.First, (int)m.Count).ToArray().Select(x => (int)x).ToArray() : []))], (int)used);
+            }
+        } finally {
+            NativeMemory.Free(list);
+            NativeMemory.Free(members);
         }
     }
 

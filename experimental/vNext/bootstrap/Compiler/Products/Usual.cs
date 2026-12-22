@@ -322,6 +322,48 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
         return played.Aggregate(0UL, (sum, p) => X64.Pipeline.Saturated(sum, Costed(p.Seen.Shared(p.Copy, 1), "tick", modules, core, tier, cores).Time("tick", false)));
     }
 
+    /// <summary>
+    /// The code of <paramref name="world"/> as its image holds it before the passes, with what each branch and loop did while it played <paramref name="ticks"/> ticks alone
+    /// (as <see cref="Ticked"/>), and how often a tick the node calls its functions.
+    /// </summary>
+    internal static List<(string Module, Module Code, Dictionary<string, double> Calls)> Weighed(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, ulong ticks) {
+        var played = new List<(string Module, Module Copy, Measure Seen, Dictionary<string, double> Calls)>();
+        CallRecords.Play(modules, world, Puck.Formats.Digest.Of(Encoding.UTF8.GetBytes(world.World)), ticks, (b, m, roots, memory) => {
+            var copy = Inliner.Run(WorkedOut.In(Bodies.Linked(m.Pir!, roots, n => modules.GetValueOrDefault(n)?.Pir)), roots);
+            var (seen, calls) = (new Measure(), new Dictionary<string, double>(StringComparer.Ordinal));
+            if (b.Tick != Block.None) calls["tick"] = 1;
+            if (roots.Contains("begin")) calls["begin"] = 1.0 / ticks;
+            played.Add((m.Name, copy, seen, calls));
+            return Watched(copy, memory, seen, () => 1);
+        });
+        return [.. played.Select(p => (p.Module, p.Seen.Shared(p.Copy, 1), p.Calls))];
+    }
+
+    /// <summary>
+    /// The functions of the library that the node called itself while it ran <paramref name="worlds"/>, by the records: the code of each, with what it calls inlined into it
+    /// and with the counts of the records on its branches and loops, and how often a tick the node calls it.
+    /// </summary>
+    internal static IEnumerable<(string Module, Module Code, Dictionary<string, double> Calls)> Noded(IReadOnlyDictionary<string, ModuleProduct> library, string home, IReadOnlyCollection<string> worlds) {
+        var pooled = CallRecords.Pooled(home, (world, how) => how == CallRecords.ByNode && worlds.Contains(world));
+        var known = pooled.Where(p => library.ContainsKey(p.Key[..p.Key.IndexOf('.')])).ToDictionary(p => p.Key, p => (Calls: p.Value.Calls / (double)CallRecords.Ticks, Module: p.Key[..p.Key.IndexOf('.')], Name: p.Key[(p.Key.IndexOf('.') + 1)..]), StringComparer.Ordinal);
+        var code = known.Where(k => library[k.Value.Module].Pir!.Functions.Any(f => f.Name == k.Value.Name))
+            .ToDictionary(k => k.Key, k => Counted(Bodies.Linked(library[k.Value.Module].Pir!, [k.Value.Name], n => library.GetValueOrDefault(n)?.Pir), k.Value.Module, pooled), StringComparer.Ordinal);
+        // A record holds all calls of a function. What the library calls itself is in the code of its caller, and the rest is the node's.
+        var inside = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var (name, module) in code) {
+            UsedPieces.Walk(module.Functions.First(f => f.Name == known[name].Name).Body, known[name].Calls, (i, often, _) => {
+                if (i is not Call c) return;
+                var callee = c.Callee.Contains('.') ? c.Callee : $"{known[name].Module}.{c.Callee}";
+                inside[callee] = inside.GetValueOrDefault(callee) + often;
+            });
+        }
+        foreach (var (name, module) in code) {
+            if (known[name].Calls - inside.GetValueOrDefault(name) is var own && own < 0.001) continue;
+            string[] root = [known[name].Name];
+            yield return (known[name].Module, Inliner.Run(WorkedOut.In(module), root), new(StringComparer.Ordinal) { [root[0]] = own });
+        }
+    }
+
     /// <summary>An interpreter of <paramref name="copy"/> that counts into <paramref name="m"/> each branch, turn, clearing and quotient, at the weight of the moment.</summary>
     static Interpreter Watched(Module copy, byte[] memory, Measure m, Func<double> weight) => new(copy, memory) {
         MemoryBase = CallRecords.Begins,

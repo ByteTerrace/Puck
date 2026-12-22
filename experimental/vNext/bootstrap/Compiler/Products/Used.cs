@@ -9,7 +9,7 @@ namespace Puck.Compiler;
 /// </summary>
 public sealed partial class ReferencePages {
     /// <summary>The words that narrow the table.</summary>
-    public static readonly string[] Kinds = ["functions", "constants", "tables", "numbers"];
+    public static readonly string[] Kinds = ["functions", "constants", "tables", "numbers", "pieces"];
 
     /// <summary>What the node is called as a place, for the calls that the records hold of it.</summary>
     const string TheNode = "the node";
@@ -116,6 +116,7 @@ public sealed partial class ReferencePages {
     public static IReadOnlyList<Diagnostic> SayUses(IReadOnlyList<IReadOnlyList<string>> programs, IReadOnlyList<string> paths, string what, bool upper, int most, Shelf shelf, Action<string> say) {
         var made = new ReferencePages();
         if (made.Load(programs, out _) is { Count: > 0 } wrong) return wrong;
+        if (what == "pieces") return UsedPieces.Say(made.Played(), Programs.Home(), most, say);
         var often = made.Counted(shelf, false)!;
         if (what == "numbers") return made.Written(paths, often, upper, most, say);
         var things = made.Things().Where(t => what.Length == 0 || t.Kind + "s" == what).Select((t, k) => t with { Number = k }).ToList();
