@@ -1199,8 +1199,8 @@ positional fn stored(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
   if above != .Call and above != .Value { return never(&c, .value, node) }
   let type = Records.said(&c, memory_type(&c, first))
   let at = bytes_at(&c, argument(&c, node, 1))
-  if not c.goes_on() { return Checking.Found() }
-  Addresses.stored(&c, at, type.type, fitted(&c, argument(&c, node, 2), type), node)
+  if not Addresses.takes(&c, at, type.type, node) { return Checking.Found() }
+  Addresses.stored(&c, at, type.type, fitted(&c, argument(&c, node, 2), type))
   return Checking.Found()
 }
 
@@ -2097,6 +2097,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
       sat(nearer += ahead(&c, found, own, k, term & Checking.is_less != 0))
     }
   }
+  if c.fails { settle(&c, from) }
   Rounds.count(&c, at)
   for nth in 0..(if asks then to.params.count else 0) {
     let param = c.params.get(wrap(to.params.at + nth)) else { break }
@@ -2147,6 +2148,32 @@ positional fn given_call(c: &Checking.Checking, callee: u32, node: u32) -> Check
   let step = c.draft.code.append(row, reads, made, c.draft.region)
   c.args.count = min(c.args.count, from)
   return if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
+}
+
+// Works out the addresses among the arguments from [from] on behind what others of them read.
+positional fn settle(c: &Checking.Checking, from: u32) {
+  let code = &c.draft.code
+  let end = c.args.count
+  for nth in from..max(from, end) {
+    let step = code.maker(c.args.get(nth) else nowhere)
+    if code.step(step).op != .offset or code.place(step).region != c.draft.region { continue }
+    var last = nowhere
+    var one = code.place(step).after
+    while one != nowhere bound nowhere {
+      let op = code.step(one).op
+      if op == .load { last = one }
+      if op != .load and op != .offset and op != .constant and op != .nothing { break }
+      one = code.place(one).after
+    }
+    if last == nowhere { continue }
+    let next = code.place(last).after
+    if next == nowhere {
+      code.remove(step)
+      code.put_last(step, c.draft.region)
+    } else {
+      code.move(step, next)
+    }
+  }
 }
 
 // Puts the numbers of [found] among the arguments of a call that takes one of the type [type] there. That may be
@@ -2436,17 +2463,21 @@ positional fn element_of(c: &Checking.Checking, table: u32, node: u32, part: Rec
   if not c.goes_on() { return nth }
   if nth.gives == .whole and nth.range.low >= 0 { nth = Numbers.settled(&c, nth, .u32, node) }
   if not nth.kind.is_integer() { return never(&c, .whole_number_as_an_index, node) }
-  if not c.range(nth).within(Bounds.between(0, i256(Tables.count(&c, table)) - 1)) {
+  c.asked = true
+  let ends = Bounds.between(0, i256(Tables.count(&c, table)) - 1)
+  if not c.range(nth).within(ends) and not c.fails {
     let _ = c.unproved(.index_within_its_view, nth, node)
     if not c.goes_on() { return Checking.Found() }
   }
   if Operators.width(nth.kind) > 64 { nth = Operators.as_index(&c, nth, .u64) }
   // Each column is read with the same number.
-  if nth.gives == .value and nth.ease != .always {
+  if nth.gives == .value and (nth.ease != .always or not c.range(nth).within(ends)) {
     let _ = c.draft.constant(nth.kind, 0, c.labels.c)
     nth.ease = .always
     nth.fresh = false
   }
+  nth = Elses.within(&c, nth, ends)
+  if not c.goes_on() { return Checking.Found() }
   return Tables.element(&c, table, nth, part)
 }
 
@@ -2460,6 +2491,7 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   let given = uncounted(&c, index, true)
   var nth = Operators.as_index(&c, given, .u64)
   if not c.goes_on() { return nth }
+  c.asked = true
   if not Places.is_inside(&c, nth, 1, all.length) {
     if c.fails {
       Elses.compare(&c, .less, nth, all.length)
@@ -2549,6 +2581,7 @@ positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, typ
   }
   let end = if high == nowhere then all.length else uncounted(&c, high, true)
   if not c.goes_on() { return end }
+  c.asked = true
   if high != nowhere and not Places.is_inside(&c, end, 0, all.length) {
     Elses.compare(&c, .at_most, as_count(&c, end), all.length)
   }
