@@ -1,7 +1,7 @@
 # How far each function of std is from the best known way: cycles of one call less the loop, each call waiting for the one before. "-" was not timed.
 # First ours and the best on the Steam Machine (AMD family 25 model 124, no Zen 2), over 256 inputs. It learns them by heart, so a jump that other data
 # makes it guess wrong costs nothing there. Where new cases change a number by more than a tenth, its line says so: ours and the best, each case met once.
-# Ours there is of 2026-12-22, std at e74b8237fe: the middle of 7 passes, no two of which are half a cycle apart. Morton.level3, whose code has not changed since, and
+# Ours there is of 2026-12-22, std at e74b8237fe: the middle of 7 passes, which are up to 0.5 cycles apart. Morton.level3, whose code has not changed since, and
 # Chance.hash2_four and Vectors.mix3, which have no code here, are of 2026-12-20, and so is the best.
 # Then both on the Steam Deck (Zen 2), each case met once: the middle of 7 passes over 10,240 new cases each, counted by the processor itself, on 2026-12-20;
 # our side of Angles.from_vector, Boxes.intersection, Headings.from_to, Morton.next_in_box3, Rotations.from_axis_angle, from_to and rotate_vector,
