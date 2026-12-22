@@ -63,17 +63,22 @@ export positional fn class(f: &Facts, value: u32) -> u32 {
 
 /// The number that [value] is, if it is a constant of one lane that is no floating-point number.
 export positional fn constant(c: &Edited.Code, value: u32) -> i128? {
+  let number = number_of(&c, value) else { return none }
+  let small: i128 = number else { return none }
+  return small
+}
+
+positional fn number_of(c: &Edited.Code, value: u32) -> i256? {
   let step = c.step(c.maker(value))
   let type = c.type(value)
   if step.op != .constant or type.lanes != 1 or type.kind.is_float() { return none }
   let bits = c.numbers.get(step.extra.at) else { return none }
-  let number: i128 = Evaluator.number(type.kind, bits) else { return none }
-  return number
+  return Evaluator.number(type.kind, bits)
 }
 
-/// Between which numbers [value] lies, which [is_word].
+/// Between which numbers [value] lies: none for one that [Ranges.full] has no range for.
 export positional fn range(f: &Facts, c: &Edited.Code, value: u32) -> Ranges.Range {
-  if let number = constant(&c, value) { return Ranges.exactly(number) }
+  if let number = number_of(&c, value) { return Ranges.exactly(number) }
   if let about = &f.about.items[value] { if about.narrow { return about.range } }
   return Ranges.full(c.type(value)) else Ranges.Range(low = 1)
 }
@@ -87,7 +92,7 @@ export positional fn lies(f: &Facts, c: &Edited.Code, value: u32, range: Ranges.
 }
 
 positional fn is_known(f: &Facts, c: &Edited.Code, value: u32) -> bool {
-  if constant(&c, value) != none { return true }
+  if number_of(&c, value) != none { return true }
   let about = &f.about.items[value] else { return false }
   return about.narrow
 }
@@ -101,13 +106,13 @@ export positional fn followed(f: &Facts, c: &Edited.Code, at: u32) -> Ranges.Ran
   let full = Ranges.full(c.type(c.result(at))) else { return none }
   if op == .prove {
     let claim = Ranges.Range(
-      low = i128(min(c.claimed(at, 0), greatest(i128))),
-      high = i128(min(c.claimed(at, 1), greatest(i128))),
+      low = c.claimed(at, 0),
+      high = c.claimed(at, 1),
       nonzero = step.traits & .nonzero == .nonzero,
     )
     return f.range(&c, first).meet(claim)
   }
-  if (op == .convert or op == .wrap) and is_word(c.type(first)) {
+  if (op == .convert or op == .wrap) and Ranges.full(c.type(first)) != none {
     let from = f.range(&c, first)
     return if from.within(full) then from else none
   }
@@ -115,15 +120,27 @@ export positional fn followed(f: &Facts, c: &Edited.Code, at: u32) -> Ranges.Ran
     // One gathers as many bits as its mask has, and the other has no bit outside of it.
     let mask = constant(&c, second) else { return none }
     let bits = popcount(u128(max(mask, 0)))
-    return Ranges.Range(high = if op == .deposit then mask else (1i128 << min(bits, 64)) - 1)
+    return Ranges.Range(high = if op == .deposit then mask else (1i256 << bits) - 1)
   }
   if op == .select {
     let third = c.read_at(at, 2)
     let both = f.is_known(&c, second) and f.is_known(&c, third)
     return if both then f.range(&c, second).join(f.range(&c, third)) else none
   }
+  if Ranges.full(c.type(first)) == none { return none }
+  if op == .count_ones or op == .leading_zeros or op == .trailing_zeros {
+    return Ranges.Range(high = 8 * c.type(first).kind.bytes())
+  }
+  if op == .absolute {
+    let is = f.range(&c, first)
+    return is.join(Ranges.result(.subtract, Ranges.Range(), is)).meet(Ranges.Range(high = full.high))
+  }
+  if op == .clamp {
+    let least = Ranges.result(.greatest, f.range(&c, first), f.range(&c, second))
+    return Ranges.result(.least, least, f.range(&c, c.read_at(at, 2)))
+  }
+  if op == .multiply_wide { return Ranges.result(.multiply, f.range(&c, first), f.range(&c, second)).meet(full) }
   if not op.is_binary() { return none }
-  if not is_word(c.type(first)) or not is_word(c.type(second)) { return none }
   if not f.is_known(&c, first) and not f.is_known(&c, second) { return none }
   let all = Ranges.result(op, f.range(&c, first), f.range(&c, second))
   if all.within(full) { return all }
