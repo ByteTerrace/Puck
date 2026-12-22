@@ -11,12 +11,12 @@
 /// at the end.
 module Drafts
 import Arenas
+import Growable
 import Interfaces
 import Lists
 import Measures
 import Memory
 import Pens
-import Rooms
 import Sorts
 import Views
 
@@ -237,7 +237,7 @@ fn part_of(of: Interfaces.Type, next: u32) -> u32? {
 export positional fn type(d: &Draft, types: [Interfaces.Type], type: u32) -> Part {
   let made: &[Part] = d.zeros(length(types))
   let way = stack(Lists.List(Step))
-  if not Rooms.push(to = &way, item = Step(type = type), from = &d.pen.from) { d.pen.short = true }
+  if not Growable.push(to = &way, item = Step(type = type), from = &d.pen.from) { d.pen.short = true }
   while way.count != 0 bound greatest(u32) {
     let step = &way.items[way.count - 1] else { break }
     let of = types[step.type] else {
@@ -249,7 +249,7 @@ export positional fn type(d: &Draft, types: [Interfaces.Type], type: u32) -> Par
       sat(step.next += 1)
       let known = made[part] else Part(kind = named)
       if known.kind == 0 {
-        if not Rooms.push(to = &way, item = Step(type = part), from = &d.pen.from) { d.pen.short = true }
+        if not Growable.push(to = &way, item = Step(type = part), from = &d.pen.from) { d.pen.short = true }
         if d.pen.short { break }
       }
       continue

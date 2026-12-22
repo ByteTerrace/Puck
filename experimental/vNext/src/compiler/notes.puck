@@ -2,10 +2,10 @@
 /// goes behind it. With them goes what others want to know of a place in the code.
 module Notes
 import Assembler
+import Growable
 import Instructions
 import Lists
 import Memory
-import Rooms
 
 /// What there is to know of a place.
 export enum Mark: u32 {
@@ -79,14 +79,14 @@ export fn here(of: &Notes) -> u32 { return if of.aside then of.cold.count | behi
 
 /// Adds a note.
 export positional fn add(w: &Notes, note: Assembler.Note) {
-  let fits = if w.aside then Rooms.push(to = &w.cold, item = note, from = &w.from)
-      else Rooms.push(to = &w.body, item = note, from = &w.from)
+  let fits = if w.aside then Growable.push(to = &w.cold, item = note, from = &w.from)
+      else Growable.push(to = &w.body, item = note, from = &w.from)
   if not fits { w.full = true }
 }
 
 /// Notes something about the place where the next instruction goes.
 export positional fn mark(w: &Notes, what: Mark, number: u64) {
-  if not Rooms.push(to = &w.marks, item = Said(note = w.here(), mark = what, number = number), from = &w.from) {
+  if not Growable.push(to = &w.marks, item = Said(note = w.here(), mark = what, number = number), from = &w.from) {
     w.full = true
   }
 }
@@ -94,7 +94,7 @@ export positional fn mark(w: &Notes, what: Mark, number: u64) {
 /// Notes that the next instruction holds the address of a symbol.
 export positional fn reach(w: &Notes, symbol: u32, past: i32) {
   let item = Outside(note = w.here(), symbol = symbol, past = past, called = false)
-  if not Rooms.push(to = &w.outside, item = item, from = &w.from) { w.full = true }
+  if not Growable.push(to = &w.outside, item = item, from = &w.from) { w.full = true }
 }
 
 /// Notes an instruction by its name, with up to two registers.
@@ -105,7 +105,7 @@ export positional fn put(w: &Notes, row: u8, size: u8, count: u8, a: u8, b: u8) 
 /// Calls what lies at a symbol.
 export positional fn call(w: &Notes, symbol: u32) {
   let item = Outside(note = w.here(), symbol = symbol, past = 0, called = true)
-  if not Rooms.push(to = &w.outside, item = item, from = &w.from) { w.full = true }
+  if not Growable.push(to = &w.outside, item = item, from = &w.from) { w.full = true }
   w.put(call_near, 4, 0, 0, 0)
 }
 

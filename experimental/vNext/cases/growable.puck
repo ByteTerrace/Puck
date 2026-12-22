@@ -2,10 +2,10 @@
 /// grow in room from a source, and nobody says beforehand how much that is.
 module Census
 import Arenas
+import Growable
 import Lists
 import Maps
 import Memory
-import Rooms
 
 /// A word by where it first stands in the text, and how often the text has it.
 export struct Word { start: u32 = 0 end: u32 = 0 times: u32 = 0 }
@@ -29,14 +29,14 @@ fn count_word(
   let spelled = text[start..end] else { return false }
   let next = words.count
   if next > Maps.most { return false }
-  let place = Rooms.find_or_insert(
+  let place = Growable.find_or_insert_text(
     into = &places,
-    hash = Maps.hash_text(text = spelled),
+    text = spelled,
     number = next,
     same = (place) { is_word(text = text, words = Lists.used(of = &words), place = place, spelled = spelled) },
     from = &from,
   ) else { return false }
-  if place == next { return Rooms.push(to = &words, item = Word(start = start, end = end, times = 1), from = &from) }
+  if place == next { return Growable.push(to = &words, item = Word(start = start, end = end, times = 1), from = &from) }
   let word = &words.items[place] else { return false }
   word.times = sat(word.times + 1)
   return true

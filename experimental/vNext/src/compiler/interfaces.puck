@@ -12,13 +12,13 @@
 /// that out as it goes, whether it reads or writes, because the bytes say a default by nothing but its numbers.
 module Interfaces
 import Arenas
+import Growable
 import Kinds
 import Lists
 import Literals
 import Measures
 import Memory
 import Pens
-import Rooms
 import Texts
 import Views
 
@@ -370,7 +370,7 @@ positional fn need(p: &Pens.Pen, is_so: bool) { if not is_so { spoil(&p) } }
 
 positional fn add(p: &Pens.Pen, to: &Shape, at: u32, bytes: u32, lanes: u32) {
   let part = Part(at = at, bytes = bytes, lanes = lanes)
-  if not Rooms.push(to = &to.parts, item = part, from = &p.from) { p.short = true }
+  if not Growable.push(to = &to.parts, item = part, from = &p.from) { p.short = true }
 }
 
 // Puts what takes [all] behind what is there, and returns where it lies.
@@ -532,7 +532,7 @@ positional fn measure_record(p: &Pens.Pen, to: &Shape, t: &Type, types: [Type]) 
     t.zero = t.zero and of.zero
     let own = if m.begins != 0 then m.lanes else of.start
     for i in 0..lanes(of.parts) {
-      if not Rooms.push(to = &start, item = own[i] else Lane(low = 0, high = 0), from = &p.from) { p.short = true }
+      if not Growable.push(to = &start, item = own[i] else Lane(low = 0, high = 0), from = &p.from) { p.short = true }
     }
   }
   t.begins = begins

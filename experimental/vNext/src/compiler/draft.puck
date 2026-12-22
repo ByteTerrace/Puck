@@ -11,11 +11,11 @@
 module Draft
 import Bounds
 import Edited
+import Growable
 import Kinds
 import Lists
 import Names
 import Pir
-import Rooms
 
 /// In place of a value, a step or a region: there is none.
 export const nowhere: u32 = Pir.nowhere

@@ -25,7 +25,7 @@ import Maps
 import Opens
 import Pir
 import Records
-import Rooms
+import Growable
 import Types
 import Views
 
@@ -219,7 +219,7 @@ positional fn fit(c: &Checking.Checking, from: u32, to: u32, is_given: bool) -> 
       if made.left & own == 0 and goes_behind(&c, one.view, at.view.of, is_given) { made.left = made.left | own }
     }
   }
-  if not Rooms.put(into = &c.fits, key = key, value = made, from = &c.kept.arena.source) { c.no_room() }
+  if not Growable.put(into = &c.fits, key = key, value = made, from = &c.kept.arena.source) { c.no_room() }
   return made
 }
 
@@ -460,7 +460,7 @@ positional fn agree(c: &Checking.Checking, by: u32, with: u32, types: [u32], giv
     from = sat(from + count)
   }
   made.count = sat(c.ties.count - made.at)
-  if not is_given and not Rooms.put(into = &c.agreed, key = key, value = made, from = &c.kept.arena.source) {
+  if not is_given and not Growable.put(into = &c.agreed, key = key, value = made, from = &c.kept.arena.source) {
     c.no_room()
   }
   return made

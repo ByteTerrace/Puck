@@ -11,13 +11,14 @@
 /// Whether the types of a step agree is a question for the verifier.
 module PirText
 import Arenas
+import Growable
+import Hashes
 import Kinds
 import Lists
 import Literals
 import Maps
 import Memory
 import Pir
-import Rooms
 import Steps
 import Texts
 
@@ -76,7 +77,7 @@ struct Scribe {
   fault: Fault
   from: Memory.Source
   names: Maps.Index        // the values of the function by the hash of their names, with some of functions before it
-  order: u64               // how many functions came before it, which its hashes begin from
+  order: u64               // how many functions came before it, which goes into its hashes beside the seed
   waiting: Lists.List(u32)       // the parts, so far, of the shapes that are being read, one inside the other
 }
 
@@ -318,7 +319,7 @@ positional fn type(s: &Scribe, of: Pir.Type) -> Pir.Type {
 
 // Puts [item], which was read, at the end of [to].
 positional fn keep(s: &Scribe, to: &Lists.List(T), item: T) where T in zeroed {
-  if not s.is_writing and not Rooms.push(to = &to, item = item, from = &s.from) { s.miss(.room) }
+  if not s.is_writing and not Growable.push(to = &to, item = item, from = &s.from) { s.miss(.room) }
 }
 
 // The number that the next row of a table gets in a function whose rows [span] has, where [count] rows are there.
@@ -445,12 +446,18 @@ positional fn name_of(s: &Scribe, number: u32) -> [u8] {
   return Pir.rows(of = s.module.names.items, span = own) else ""
 }
 
+// Whether [number] is a value of this function, and has the name [name].
+positional fn is_named(s: &Scribe, number: u32, name: [u8]) -> bool {
+  let first = s.function.values.at
+  return number >= first and s.name_of(sat(number - first)) == name
+}
+
 // The value of this function that has the name [name], or `nowhere`.
 positional fn known(s: &Scribe, name: [u8]) -> u32 {
   let first = s.function.values.at
   let found = s.names.find(
-    hash = Maps.hash_text_from(text = name, seed = s.order),
-    same = (number) { number >= first and s.name_of(sat(number - first)) == name },
+    hash = (seed) { Hashes.of_text(text = name, seed = wrap(seed + s.order)) },
+    same = (number) { is_named(&s, number, name) },
   ) else {
     return Pir.nowhere
   }
@@ -496,16 +503,25 @@ positional fn define(s: &Scribe, number: u32, step: u32, region: u32) {
   }
   let name = s.name_here()
   if name == "" { s.miss(.name) }
-  if s.known(name) != Pir.nowhere { s.miss(.fresh) }
   let place = s.module.values.count
   let span = Pir.Span(at = next(s.module.names.count, s.function.names), count = u32(length(name))) else { return }
-  let hash = Maps.hash_text_from(text = name, seed = s.order)
-  s.keep(&s.module.values, Pir.Value(name = span, step = step, region = region))
-  if place > Maps.most
-      or not Rooms.push_all(to = &s.module.names, items = name, from = &s.from)
-      or not Rooms.put_number(into = &s.names, hash = hash, number = place, from = &s.from) {
+  let own: u32 in 0..=Maps.most = place else {
     s.miss(.room)
+    return
   }
+  let found = Growable.find_or_insert(
+    into = &s.names,
+    hash = (seed) { Hashes.of_text(text = name, seed = wrap(seed + s.order)) },
+    number = own,
+    same = (n) { is_named(&s, n, name) },
+    from = &s.from,
+  ) else {
+    s.miss(.room)
+    return
+  }
+  if found != own { s.miss(.fresh) }
+  s.keep(&s.module.values, Pir.Value(name = span, step = step, region = region))
+  if not Growable.push_all(to = &s.module.names, items = name, from = &s.from) { s.miss(.room) }
   s.go(wrap(s.at + length(name) + 1))
 }
 
@@ -995,7 +1011,7 @@ positional fn table(s: &Scribe, at: u32) {
       let own = data[from..from + bytes] else []
       for i in 0..min(length(own), 16) { low[i] = own[i] }
       store(u128, low, s.literal(table.type.kind, load(u128, low)))
-      if not s.is_writing and not Rooms.push_all(to = &s.module.data, items = low[0..bytes], from = &s.from) {
+      if not s.is_writing and not Growable.push_all(to = &s.module.data, items = low[0..bytes], from = &s.from) {
         s.miss(.room)
       }
     })

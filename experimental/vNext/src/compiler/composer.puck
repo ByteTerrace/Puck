@@ -28,7 +28,7 @@ import Lists
 import Memory
 import Pens
 import PresentSlots
-import Rooms
+import Growable
 import Said
 import Sha256
 import Sorts
@@ -204,7 +204,7 @@ positional fn zeros(w: &Work, count: u64) -> &[T] where T in zeroed {
 }
 
 positional fn push(w: &Work, to: &Lists.List(T), item: T) where T in zeroed {
-  if not Rooms.push(to = &to, item = item, from = &w.from) { w.halt(.room) }
+  if not Growable.push(to = &to, item = item, from = &w.from) { w.halt(.room) }
 }
 
 fn sort(w: &Work, items: &[T], less: fn(a: T, b: T) -> bool) where T in any {

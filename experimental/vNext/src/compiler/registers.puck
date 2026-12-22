@@ -10,11 +10,11 @@
 /// A step takes a value from its slot if it can. Where it asks for a register, [Reload] names one that is free there.
 /// If none is, the scan runs again and keeps one free at that step.
 module Registers
+import Growable
 import Lists
 import Lives
 import Machine
 import Memory
-import Rooms
 import Schedules
 
 /// Where a value lives: in the register `number`, or in its slot `number`, the last of those that it takes.
@@ -125,7 +125,7 @@ struct Work {
 }
 
 positional fn add(w: &Work, to: &Lists.List(T), item: T) where T in zeroed {
-  if not Rooms.push(to = &to, item = item, from = &w.from) { w.full = true }
+  if not Growable.push(to = &to, item = item, from = &w.from) { w.full = true }
 }
 
 // Notes why there is no choice, the first time.

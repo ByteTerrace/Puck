@@ -1,9 +1,9 @@
 /// The functions of std over views and lists whose elements are texts, or structs that hold some.
 module Names
 import Arenas
+import Growable
 import Lists
 import Memory
-import Rooms
 import Views
 
 // A view that is left out shows nothing.
@@ -79,7 +79,7 @@ fn split(text: [u8], to: &Lists.List(Part), from: &Memory.Source) -> bool {
   while true bound 1000 {
     let end = Lists.find_index(items = rest, predicate = (it) { it == ',' }) else length(rest)
     let key = rest[0..end] else { return false }
-    if not Rooms.push(to = &to, item = Part(key = key, of = to.count), from = &from) { return false }
+    if not Growable.push(to = &to, item = Part(key = key, of = to.count), from = &from) { return false }
     if length(key) == length(rest) { return true }
     rest = rest[length(key) + 1..]
   }
