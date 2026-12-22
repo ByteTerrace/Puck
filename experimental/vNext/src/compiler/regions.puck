@@ -23,7 +23,6 @@ const between: u32 = 8
 /// into both sides where they cost no more than [copied].
 export positional fn thread(c: &Edited.Code) {
   if count(for at in c.order(0) where c.step(at).op == .branch) < 2 { return }
-  c.copies = 0
   var walk = c.walk(0)
   while walk.at != nowhere bound nowhere {
     if not walk.done and c.step(walk.at).op == .branch { while threaded(&c, walk.at) bound nowhere { } }
@@ -278,7 +277,6 @@ export positional fn carry(c: &Edited.Code) {
   }) {
     return
   }
-  c.copies = 0
   let taken: &[Taken] = c.room.zeros(c.values.count)
   for at in order {
     let step = c.step(at)
@@ -415,7 +413,6 @@ const gap: u32 = 2
 /// inner step may have no other use. A depth counts cycles from the start of the region, and what comes from outside is
 /// ready.
 export positional fn group(c: &Edited.Code) {
-  c.copies = 0
   // Each new step replaces one that there was.
   let uses: &[u32] = c.room.zeros(u64(c.values.count) * 2)
   let depths: &[u32] = c.room.zeros(length(uses))

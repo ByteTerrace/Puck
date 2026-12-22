@@ -53,6 +53,16 @@ public static class Splitting {
         return kept.All(k => k!.Length == 1) ? m : m with { Functions = kept.Select((made, k) => made!.Length == 1 ? m.Functions[k] : made[0]).Concat(kept.SelectMany(k => k![1..])).ToArray() };
     }
 
+    /// <summary>
+    /// Whether lanes may run the steps of <paramref name="l"/> once the functions that it calls stand in it: it has a known count, stores numbers of one size if any, and has no loop inside.
+    /// </summary>
+    static bool InLanes(Loop l) {
+        if (l is not { Index: true, Results.Count: 0, Bound: <= 4096 } || Rewrite.All(l.Body).Any(i => i is Loop)) return false;
+        return Rewrite.All(l.Body).OfType<Pir.Store>().Select(s => s.Stored.Type).Select(t => t.IsVector ? Kind.Ptr : t.Kind == Kind.Bool ? Kind.U8 : t.Kind).Distinct().ToList() switch {
+            [] => l.Bound >= 32, [Kind.U8 or Kind.U16 or Kind.U32 or Kind.U64] and var only => l.Bound >= 32 / only[0].Size, _ => false,
+        };
+    }
+
     /// <summary>Splits the loops that are worth it, and says what was decided about each long one.</summary>
     /// <param name="only">The functions whose loops are asked about, or null for all.</param>
     public static (Module Made, IReadOnlyList<Decision> Decisions) Decide(Module m, IReadOnlyList<string> roots, Stages stages, Pieces? pieces, HashSet<Function>? only = null) {
@@ -74,7 +84,7 @@ public static class Splitting {
                     return null;
                 default: return null;
             }
-        }, Abreast.May);
+        }, InLanes);
         var grains = new Dictionary<Loop, int>(ReferenceEqualityComparer.Instance);
         foreach (var (loop, steps, why) in tried.Loops) {
             var time = steps is null ? 0 : Time(tried.Made, steps, loop, stages, pieces);
