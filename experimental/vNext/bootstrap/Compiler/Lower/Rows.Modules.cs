@@ -179,6 +179,8 @@ namespace Puck.Compiler {
             readonly List<UInt128> numbers = [];
             readonly List<Past> distances = [];
             readonly List<Filled> fillers = [];
+            /// <summary>The instruction of each step.</summary>
+            internal readonly List<Instr> Instructions = [];
 
             static Span Put<T>(List<T> to, IEnumerable<T> more) {
                 var at = to.Count;
@@ -236,6 +238,7 @@ namespace Puck.Compiler {
 
             void Add(Function f) {
                 var own = new Rows(f, this);
+                Instructions.AddRange(own.instructions);
                 Param Said(Value v, int k) {
                     var (holds, behind) = (k < f.Holds.Count ? f.Holds[k] : default, k < f.Behind.Count ? f.Behind[k] : null);
                     return new() { Binding = Binding(f.ParamBindings[k]), Holds = (uint)holds.Bytes, Times = holds.Times is { } n ? own.Used(n) : uint.MaxValue, Behind = Shape(behind) };

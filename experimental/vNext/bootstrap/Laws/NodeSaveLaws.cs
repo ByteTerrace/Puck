@@ -47,7 +47,7 @@ public static unsafe partial class NodeLaws {
         var room = (int)(block.Size + 7) / 8 * 8;
         var model = new byte[room + 40];
         Arena.Genesis(first.Plan, d => first.Layouts[d]).AsSpan((int)block.Offset, (int)block.Size).CopyTo(model);
-        var tick = new Pir.Interpreter(new Session().Compile([source], false).Modules["Pond"].Pir!, model);
+        var tick = new Interpreter(new Session().Compile([source], false).Modules["Pond"].Pir!, model);
         ulong played = 0;
         foreach (var stop in new ulong[] { 90, 180 }) {
             var saved = InstallRecord.Of(store.Path).Worlds.Single().Newer;

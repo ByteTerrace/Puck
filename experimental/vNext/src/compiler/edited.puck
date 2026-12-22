@@ -459,7 +459,8 @@ export positional fn work_out(c: &Code, at: u32) {
   let operands = c.listed(step.operands)
   let found = stack([u128; Evaluator.most_lanes])
   var count: u32 = 0
-  if step.op == .vector and Evaluator.is_known(type.kind) {
+  if not Evaluator.is_known(type.kind) { return }
+  if step.op == .vector {
     for v in operands {
       for lane in c.known(v) {
         found[count] = lane else { return }

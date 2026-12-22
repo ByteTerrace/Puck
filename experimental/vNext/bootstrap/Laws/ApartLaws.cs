@@ -344,7 +344,7 @@ static class ApartLaws {
 
         (byte[] Memory, BigInteger[] Results) Run(Module of, Promise promise, Watch? seen) {
             var memory = (byte[])before.Clone();
-            var machine = new Interpreter(of, memory) {
+            var machine = new Pir.Interpreter(of, memory) {
                 Steps = 2_000_000,
                 Reached = seen is null ? null : seen.Reached,
                 Handing = (l, step, read, carried) => {

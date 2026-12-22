@@ -1,3 +1,4 @@
+global using Interpreter = Puck.Compiler.Rows.Interpreter;
 using System.Buffers.Binary;
 using Puck.Compiler;
 using Puck.Formats;

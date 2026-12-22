@@ -604,6 +604,7 @@ public static class CallRecords {
         var standard = modules.Values.Where(m => m.Symbol?.Source.Standard == true).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
         var tally = new Tally();
         var written = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        var ran = new List<(Interpreter, Dictionary<Instr, (string Function, What What, int At, int Nth)>)>();
         var arena = Play(modules, world, id, ticks, (b, m, roots, memory) => {
             var linked = Compiled(Bodies.Linked(m.Pir!, roots, n => modules.GetValueOrDefault(n)?.Pir), roots, standard);
             FunctionSymbol? Source(string name) => name.IndexOf('.') is > 0 and var dot && modules.TryGetValue(name[..dot], out var mp)
@@ -613,38 +614,44 @@ public static class CallRecords {
             var owners = Owners(linked, standard);
             // Pre-register every branch and loop so the record distinguishes never-taken paths.
             foreach (var (f, what, at, nth) in owners.Values) tally.Counted(f, what, at, nth, default);
-            void Count(Instr i, ulong part) {
-                if (owners.TryGetValue(i, out var f)) tally.Counted(f.Function, f.What, f.At, f.Nth, new(part, 1));
-            }
             Interpreter? run = null;
-            return run = new Interpreter(linked, memory) {
-                MemoryBase = Begins,
-                Calling = (to, args) => {
-                    if (to.IndexOf('.') is > 0 and var dot && standard.Contains(to[..dot]) && callees.TryGetValue(to, out var r)) tally.Add(to, r.Names, r.Values(args, run!.Peek));
-                },
-                Chose = (i, holds) => Count(i, holds ? 1UL : 0),
-                Turned = (l, n) => Count(l, (ulong)n),
-                Divided = (b, q) => Count(b, (ulong)BigInteger.Abs(q).GetBitLength()),
+            run = new Interpreter(linked, memory) {
+                MemoryBase = Begins, Counting = true,
+                Watched = to => to.IndexOf('.') is > 0 and var dot && standard.Contains(to[..dot]) && callees.ContainsKey(to),
+                Calling = (to, args) => tally.Add(to, callees[to].Names, callees[to].Values(args, run!.Peek)),
             };
+            ran.Add((run, owners));
+            return run.Within(MostSteps);
         });
+        foreach (var (run, owners) in ran) {
+            foreach (var (i, did) in run.Counts) {
+                if (i is If or Loop or Binary && owners.TryGetValue(i, out var f)) tally.Counted(f.Function, f.What, f.At, f.Nth, new(did.Part, did.Whole));
+            }
+        }
         return (tally.Part(ByInterpreter, ticks, written), arena);
     }
 
     /// <summary>
-    /// Plays a world's own <c>begin</c> and <c>tick</c> as <see cref="Ticked"/> says, and returns its arena after the last tick. <paramref name="run"/> makes the
-    /// interpreter of each block that has either, from the block, its module, the names of the two that it has, and the memory that all share.
+    /// Plays a world's own <c>begin</c> and <c>tick</c> as <see cref="Ticked"/> says, and returns its arena after the last tick. <paramref name="run"/> makes what
+    /// runs each block that has either, from the block, its module, the names of the two that it has, and the memory that all share.
     /// </summary>
     internal static byte[] Play(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, Digest id, ulong ticks,
-        Func<Block, ModuleProduct, IReadOnlyList<string>, byte[], Interpreter> run) {
+        Func<Block, ModuleProduct, IReadOnlyList<string>, byte[], Runs> run) {
         var play = Wire(modules, world, id, run);
         for (var t = 1UL; t <= ticks; t++) play.Advance(t);
         return play.Memory[..(int)world.Plan.ArenaSize];
     }
 
-    internal sealed record Step(Block Block, Interpreter Run, int Self, int Env, bool Begins, bool Ticks);
+    /// <summary>Runs a function of a block.</summary>
+    internal delegate BigInteger[][] Runs(string name, params BigInteger[][] args);
+
+    /// <summary>The most steps of the interpreter in one call of a block's function.</summary>
+    internal const long MostSteps = 1_000_000_000;
+
+    internal sealed record Step(Block Block, Runs Run, int Self, int Env, bool Begins, bool Ticks);
 
     internal static Playback Wire(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, Digest id,
-        Func<Block, ModuleProduct, IReadOnlyList<string>, byte[], Interpreter> run, bool decisions = false) {
+        Func<Block, ModuleProduct, IReadOnlyList<string>, byte[], Runs> run, bool decisions = false) {
         var plan = world.Plan;
         var answers = decisions ? plan.Answers.ToLookup(a => plan.Blocks[(int)a.Block].Key) : null;
         var arena = Arena.Genesis(plan, d => world.Layouts[d]);
@@ -684,14 +691,12 @@ public static class CallRecords {
             foreach (var s in steps) BinaryPrimitives.WriteUInt64LittleEndian(memory.AsSpan(s.Env - Begins), t);
             foreach (var s in steps.Where(s => s.Begins && (t == 1 || added?.Contains(s.Block) == true))) {
                 entering?.Invoke(s, "begin");
-                s.Run.Steps = 1_000_000_000;
-                s.Run.Call("begin", [[s.Self], [s.Env]]);
+                s.Run("begin", [s.Self], [s.Env]);
             }
             decide?.Invoke(steps);
             foreach (var s in steps.Where(s => s.Ticks)) {
                 entering?.Invoke(s, "tick");
-                s.Run.Steps = 1_000_000_000;
-                s.Run.Call("tick", [[s.Self], [s.Env]]);
+                s.Run("tick", [s.Self], [s.Env]);
             }
             answered?.Invoke(steps);
             // The node numbers a new question after the tick that asked it (spec/input.md §5). No other world answers here.

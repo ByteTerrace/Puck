@@ -642,7 +642,8 @@ public sealed partial class Checker {
         }
         var f = new FunctionSymbol("constant", module.Syntax) { Result = e.Type, Body = new Statement[] { new Leave(e) } };
         try {
-            return Spoken(f.Result, Ran(new Interpreter(Lowering.Only(module, [f]), new byte[16]), f.Name, []));
+            using var run = new Interpreter(Lowering.Only(module, [f]), new byte[16]);
+            return Spoken(f.Result, Ran(run, f.Name, []));
         } catch (Exception x) when (x is Refusal or InvalidOperationException) {
             return null;
         }

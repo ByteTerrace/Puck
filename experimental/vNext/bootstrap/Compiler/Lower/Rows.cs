@@ -135,6 +135,8 @@ public sealed unsafe partial class Rows {
     readonly List<Value> named = [];
     readonly Dictionary<string, uint> at = new(StringComparer.Ordinal);
 
+    Rows() { }
+
     Rows(Function f, Module? module) {
         this.module = module;
         Add(f.Body, uint.MaxValue, 0);

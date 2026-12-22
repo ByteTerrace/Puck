@@ -561,14 +561,18 @@ public static class SourcePrograms {
                 for (var i = 0; i < t.Width / 8; i++) memory[at + i] = (byte)(value >> (8 * i) & byte.MaxValue);
             }
             // tick takes (self, env), with env zero here. work takes a Room pointer and run takes a state pointer.
-            BigInteger Meaning(Module pir, byte[] over, Action<Prove, BigInteger[]>? tried = null) =>
-                new Interpreter(pir, over) { Tried = tried }.Call(entry, entry == "tick" ? [[0], [0]] : [[0]]) is [var result] ? result[0] : 0;
+            BigInteger Meaning(Module pir, byte[] over, Action<Interpreter>? after = null) {
+                using var run = new Interpreter(pir, over) { Claiming = after is not null };
+                var results = run.Call(entry, entry == "tick" ? [[0], [0]] : [[0]]);
+                after?.Invoke(run);
+                return results is [var result] ? result[0] : 0;
+            }
             long Code(Native code, byte* over) => entry == "tick" ? code.Call(entry, (nint)over, 0) & 0 : code.Call(entry, (nint)over);
             var (machine, other, third, again) = ((byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone());
             var (without, with, start) = ((byte[])memory.Clone(), (byte[])memory.Clone(), (byte[])memory.Clone());
             try {
-Meaning(believed, again, (f, v) => {
-                    if (beliefs.TryGetValue(f, out var e)) tried.Add(e, v);
+Meaning(believed, again, by => {
+                    foreach (var (f, met) in by.Claims) if (beliefs.TryGetValue(f, out var e)) tried.Add(e, met);
                 });
             } catch (Refusal r) {
                 throw new LawFailure($"program {p} of seed {seed}, run {run}: the checker believed a range that the value leaves: {r.Message}\n{text}");
