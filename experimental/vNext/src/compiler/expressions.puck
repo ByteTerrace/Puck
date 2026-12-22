@@ -8,6 +8,7 @@ import Borrows
 import Bounds
 import Builtins
 import Checking
+import Claims
 import Draft
 import Edited
 import Elses
@@ -448,7 +449,7 @@ positional fn behaviour(c: &Checking.Checking, node: u32) -> Checking.Said {
   let last = c.part(node, max(c.count(node), 1) - 1)
   let parts: &[Types.Part] = c.kept.zeros(c.count(all))
   var gives = Checking.Said()
-  if last != all { gives = nested_given(&c, last) else Checking.Said() }
+  if last != all { gives = nested_said(&c, last) else Checking.Said() }
   if c.kind(wrap(node - 1)) != .Parameter { c.stop(.type_for_this_place, node) }
   if is_lent(&c, gives.type) { c.stop(.function_that_gives_a_value, node) }
   for k in 0..length(parts) {
@@ -461,13 +462,6 @@ positional fn behaviour(c: &Checking.Checking, node: u32) -> Checking.Said {
   return Checking.Said(
     type = c.entered(Types.Type(form = .behaviour, of = gives.type, parts = types.enter_parts(parts))),
   )
-}
-
-positional fn nested_given(
-  c: &Checking.Checking,
-  node: u32,
-) -> Checking.Said depth Checking.most_nested bound Views.most {
-  return given(&c, node)
 }
 
 // Whether a value of [type] is a place in memory, or holds one.
@@ -1946,6 +1940,11 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
     if Records.is_view(&c, own.type.type) { return element_of(&c, table, c.part(base, 1), own) }
   }
   let found = located(&c, base)
+  if Records.is_vector(&c, found.type) {
+    let nth = Lanes.nth(name)
+    if nth >= c.row(found.type).is.lanes { return never(&c, .member_that_there_is, node) }
+    return Places.lane(&c, found, nth)
+  }
   if found.gives == .place {
     let own = Places.member(&c, found, name)
     return if own.gives == .nothing then never(&c, .member_that_there_is, node) else own
@@ -2624,11 +2623,14 @@ positional fn optional(
   if names_one or may_miss(&c, node) {
     var found = strict(&c, node, Checking.Want(type = of.type, several = true))
     if c.goes_on() and Payloads.is_optional(&c, found.type) { found = Payloads.opened(&c, found) }
+    if c.goes_on() and found.type == to.type { Claims.passes(&c, node) }
     if not c.goes_on() or found.type == to.type { return found }
     if found.type != of.type { return never(&c, .value_of_the_type_of_its_place, node) }
+    Claims.keep(&c, found, node)
     return Optionals.some(&c, to.type, found)
   }
   let found = strict_fitted(&c, node, of)
+  Claims.keep(&c, found, node)
   return if c.goes_on() then Optionals.some(&c, to.type, found) else found
 }
 
@@ -2683,7 +2685,7 @@ positional fn nested_kept(
       return never(&c, .value_of_the_type_of_its_place, node)
     }
     if open { return never(&c, .optional_values, node) }
-    return repacked(&c, found, type)
+    return Payloads.repacked(&c, found, type)
   }
   var value = found
   if of.kind != .none {
@@ -2695,6 +2697,7 @@ positional fn nested_kept(
   }
   if not c.goes_on() { return value }
   if not open { return Payloads.filled(&c, type, own, value) }
+  Claims.keep(&c, value, node)
   if any(for nth in 0..Records.count(value) { Records.leaf(&c, value, nth).gives != .number }) {
     return Optionals.some(&c, whole, value)
   }
@@ -2705,19 +2708,6 @@ positional fn nested_kept(
 positional fn missing(c: &Checking.Checking, type: u32, open: bool) -> Checking.Found {
   if open { return Optionals.nothing(&c, type) }
   return Payloads.filled(&c, type, Types.Part(number = c.limit(0)), Checking.Found())
-}
-
-// [found], which a function gave, as a value of the type [type] that something keeps.
-positional fn repacked(c: &Checking.Checking, found: Checking.Found, type: u32) -> Checking.Found {
-  let own = Optionals.opened(&c, found)
-  let was = c.draft.open()
-  let a = Payloads.filled(&c, type, Payloads.some(&c, type), own.value)
-  let yes = c.draft.shut(was)
-  let _ = c.draft.open()
-  let b = missing(&c, type, false)
-  let no = c.draft.shut(was)
-  if not c.goes_on() { return Checking.Found() }
-  return Optionals.kept(&c, Records.choice(&c, own.there, a, b, yes, no, .guessed))
 }
 
 // The choice [node] of an optional value of [type].

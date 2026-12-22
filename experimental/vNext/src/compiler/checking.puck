@@ -285,7 +285,14 @@ export struct Function {
   /// The depth of one call: the sum of these of its parameters, in [Checking.terms], and [plus].
   terms: Pir.Span = Pir.Span()
   plus: i256 = 0
+  claims: Pir.Span = Pir.Span()  /// What its `where` says, in [Checking.claims].
 }
+
+/// A number that a [Claim] names: which parameter it is of, or [Pir.nowhere] for none, and which of its numbers it is.
+export struct Claimed { of: u32 = nowhere leaf: u32 = 0 }
+
+/// That [low] and [gap] are at most [high], as [said] in [Checking.types] writes it.
+export struct Claim { low: Claimed = Claimed() high: Claimed = Claimed() gap: i256 = 0 said: u32 = 0 }
 
 /// Where an address may lead: into a buffer of the function itself, to what a parameter shows, which has the bit of its
 /// number in [at], or to what views there show, with the bit in [past].
@@ -342,6 +349,7 @@ export struct Checking {
   seen: Lists.List(Shows)        /// Where they lead, as far as it is known.
   loose: Lists.List(u32)         /// Which of [calls] are not proved to get nearer to the end of a [Function.depth].
   terms: Lists.List(u32)
+  claims: Lists.List(Claim)
   module: Pir.Module
   // Of the function that is checked.
   draft: Draft.Draft

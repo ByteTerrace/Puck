@@ -15,12 +15,15 @@
 module Handed
 import Bounds
 import Checking
+import Claims
 import Draft
 import Edited
 import Imports
 import Leads
 import Lists
 import Opens
+import Optionals
+import Payloads
 import Pir
 import Places
 import Records
@@ -151,6 +154,8 @@ export positional fn call(
   carry(&c, changed)
   let reads = Checking.args_of(&c, from, c.args.count)
   let gives = if with == 0 then to.gives else Records.said(&c, Opens.closed(&c, to.gives.type, with))
+  let args = Claims.Of(claims = to.claims, params = to.params, from = from, end = c.args.count)
+  if to.claims.count > 0 { Claims.ask(&c, args, node) }
   if not c.goes_on() { return Checking.Found() }
   var extra = if with == 0 then Pir.Span() else Opens.fillers(&c, with)
   if handed != nowhere { extra = fill(&c, handed, extra) }
@@ -161,8 +166,10 @@ export positional fn call(
   let made = all_made[0..results.count] else all_made
   let step = c.draft.code.append(row, reads, all_made, c.draft.region)
   if handed != nowhere { tie(&c, handed, step, changed) }
+  var found = if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
+  if to.claims.count > 0 { found = Claims.known(&c, args, found) }
   c.args.count = min(c.args.count, from)
-  return if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
+  return found
 }
 
 // ---- The blocks
@@ -240,27 +247,42 @@ export positional fn stand_for(c: &Checking.Checking, nth: u32) {
     c.stop(.block_or_a_function_for_what_is_handed_over, give.node)
   }
   if to.opens.count > 0 { c.stop(.handing_over_functions_that_leave_types_open, give.node) }
+  if to.claims.count > 0 { c.stop(.handing_over_functions_with_a_where, give.node) }
   if to.depth != 0 { c.stop(.handing_over_functions_whose_calls_are_counted, give.node) }
   let is = c.row(give.type).is
-  let does_fit = fits(&c, to.gives.type, is.of)
+  // What is given may be none as a result, and what is asked for as something that is kept.
+  let is_packed = Optionals.is_one(&c, to.gives.type) and Payloads.is_optional(&c, is.of)
+  let given = if is_packed then Optionals.inner(&c, to.gives.type).type else to.gives.type
+  let does_fit = fits(&c, given, if is_packed then Payloads.some(&c, is.of).type else is.of)
       and not any(for k in 0..min(length(params), length(parts)) { not fits(&c, parts[k].type, params[k].type.type) })
   if not does_fit { c.stop(.function_of_the_type_that_is_asked_for, give.node) }
   if not c.goes_on() { return }
   let from = c.args.count
   let first = c.block_values.count
   let was = c.draft.open()
+  // As in every block, what it gives begins with zeros.
+  let zeros = Records.leaves(&c, is.of)
+  for k in 0..zeros.count {
+    let one = c.numbers.get(wrap(zeros.at + k)) else { break }
+    let _ = Records.held_zero(&c, c.held_as(one.kind, one.type))
+  }
   for one in parts { let _ = Records.fresh(&c, Records.said(&c, one.type), c.name(c.text(one.name)), false) }
   let end = c.args.count
   let reads = Checking.args_of(&c, from, end)
   c.kept.push_all(&c.block_values, reads)
   let results = Records.fresh(&c, to.gives, c.labels.r, false)
   let made = Pir.rows(of = c.args.items, span = results) else c.args.items[0..0]
-  let _ = c.draft.code.append(Pir.Step(op = .call, symbol = c.symbol(to.name)), reads, made, c.draft.region)
-  c.draft.end(c.draft.region, Pir.Step(op = .leave), made)
+  let step = c.draft.code.append(Pir.Step(op = .call, symbol = c.symbol(to.name)), reads, made, c.draft.region)
+  var answers = results
+  if is_packed {
+    answers = Records.values(&c, Payloads.repacked(&c, Records.given(&c, to.gives, made, step), is.of), false)
+  }
+  let leaves = Pir.rows(of = c.args.items, span = answers) else c.args.items[0..0]
+  c.draft.end(c.draft.region, Pir.Step(op = .leave), leaves)
   c.kept.push(&c.calls, what.at)
   Imports.use(&c, what.at)
   let count = sat(end - from)
-  done(&c, at, c.draft.shut(was), Pir.Span(at = first, count = count), count, results.count)
+  done(&c, at, c.draft.shut(was), Pir.Span(at = first, count = count), count, answers.count)
   c.args.count = min(c.args.count, from)
 }
 
