@@ -1,0 +1,7 @@
+// edits mend it
+raw module Wrong
+struct Level { rest: [u8] }
+struct Room { levels: &[Level] }
+fn put(room: Room, rest: [u8]) { if length(room.levels) > 0 { room.levels[0].rest = rest } }
+// says E011 placeholder
+fn f(room: Room) { put(room = room, rest = stack([u8; 64])) }

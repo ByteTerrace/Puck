@@ -1477,10 +1477,20 @@ lanes before comparing them.
 - `wrap` and `sat` establish no relations. A `for` counter retains its
   original bounds only inside the loop.
 
-Bind references, fixed-length views and views containing views only as
-parameters or inferred `let` bindings. A function’s buffers must not
-escape through a return, a store or another argument to the same call.
-Views cannot occur in state, inputs, constants, cells or foreign calls.
+Bind references and fixed-length views only as parameters or inferred `let`
+bindings. A view can lie in a struct, and that struct in what another view
+shows, as deep as you like: `struct Level { rest: [u8] }` and
+`struct Room { levels: &[Level] }`. Views cannot occur in state, inputs,
+constants, cells or foreign calls.
+
+A view must not outlive the buffer that it shows. A function’s buffers must
+not escape through a return, a store or another argument to the same call
+(`E011`), and what a block is given to read in its place ends with the block.
+Of a call the checker sees only the types. It takes the call to return, and to
+store wherever its arguments let it write, any view that it can reach through
+its arguments. With `struct List { items: &[Level] }`, a call
+`push(to = &list, rest = stack([u8; 64]))` is refused where `list` comes from
+the caller.
 
 `if let b = &brick[i]` and `match &key[k].at` bind a struct payload in place
 inside an array or behind a reference. The reference expires on any

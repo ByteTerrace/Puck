@@ -1536,8 +1536,11 @@ public sealed partial class Checker {
 
     bool InMemory(Syntax s) {
         var root = RootOf(s);
-        return root.Kind == SyntaxKind.Name ? locals.TryGetValue(root.Text, out var v) && v.Type is Ty.Ref or Ty.View : root.Kind == SyntaxKind.Invoke && TypeCalled(root.Nodes[0]) is Ty.Record;
+        return root.Kind == SyntaxKind.Name ? locals.TryGetValue(root.Text, out var v) && (v.Type is Ty.Ref or Ty.View || v.Type.HoldsView && Indexes(s)) : root.Kind == SyntaxKind.Invoke && TypeCalled(root.Nodes[0]) is Ty.Record;
     }
+
+    /// <summary>Whether a place is or lies in an element, as <c>bag.items[i].count</c> does: of a struct that is a value, that is where its views begin.</summary>
+    static bool Indexes(Syntax s) => s.Kind == SyntaxKind.Element || s.Kind == SyntaxKind.Select && s.Nodes.Count > 0 && Indexes(s.Nodes[0]);
 
     /// <summary>Returns whether a place or type expression depends on an earlier error.</summary>
     bool Unsaid(Syntax s) => s.Kind == SyntaxKind.Name && (declared.ContainsKey(s.Text) || Find(s.Text) is not null) ? locals.TryGetValue(s.Text, out var v) && v.Type.IsUnknown : Unwrapped(() => BindPlace(s, null)).Type.IsUnknown;

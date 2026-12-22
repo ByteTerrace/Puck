@@ -67,18 +67,11 @@ public sealed partial class Checker {
             }
             view = view with { Count = (uint)n };
         }
-        return place || !view.IsPlace ? view : OutOfPlace(view, s.Span);
-    }
-
-    Ty OutOfPlace(Ty type, Span span) {
-        Error("T026", span, type is Ty.View { Count: not null } ? new($"Fixed-length view `{type}` cannot be stored here") {
-                Note = "Fixed-length views are allowed only as parameters or inferred `let` bindings.",
-                Help = "Use an unsized view for storage if the element type contains no views.",
-            }
-            : new($"Type `{type}` cannot be stored here") {
-                Note = $"`{type}` is pinned to a single storage location.",
-                Help = "Use it only as a parameter or an inferred `let` binding.",
-            }, Stand(span, type is Ty.View v && !v.Element.HoldsView ? $"{v with { Count = null }}" : "ptr"));
+        if (place || !view.IsPlace) return view;
+        Error("T026", s.Span, new($"Fixed-length view `{view}` cannot be stored here") {
+            Note = "Fixed-length views are allowed only as parameters or inferred `let` bindings.",
+            Help = "Use a view without a length for storage.",
+        }, Stand(s.Span, $"{view with { Count = null }}"));
         return Ty.Unknown;
     }
 
