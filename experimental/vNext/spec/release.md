@@ -132,7 +132,14 @@ On unsupported sync or locking, remove only the new lock file and empty director
 created by this launch. Linux `ENOLCK` can be temporary. Ordinary contention or
 a full disk tells nothing about lock support.
 
+On ext4, btrfs, xfs, f2fs and tmpfs the stub waits for all files of a save at once, with `syncfs` on the root. That also
+waits for what other programs wrote to the same file system. Since Linux 5.8 it reports a failed write. On any other file
+system, and on Windows, each file is flushed by itself.
+
 ### Replacing the record
+
+Steps 2 and 3 are those of the install record. [An entry of the index](#installed-worlds-and-replays) is replaced by moving new
+copies into its place.
 
 1. Take locks in order. Hold `open` shared ([channel §4](channel.md)), then `trial` if needed (nonblocking), then
    `lock` for a single change. Under `lock`, compare the record's number and digest with those of the copy used to prepare the
@@ -142,10 +149,10 @@ a full disk tells nothing about lock support.
    now the change is made. Then write the copy relied on in the same way.
    Whatever cuts this short costs one of the two copies, and the one left is the old record or the new.
    Where neither copy is there yet, [move each into its place](channel.md#4-objects-ohash) whole, so that a first write that is cut
-   short leaves none and not a damaged one. To remove an entry, remove one copy, sync its directory, and then the other.
+   short leaves none and not a damaged one.
 3. If the sync of the first copy fails, its bytes can be read back and still not be on the disk. Write zeros over its tag and
    sync those, and the change is refused (`REL23`). If that fails too, nobody can say which record the next launch
-   finds: both checkpoints then stay in the store.
+   finds.
 4. A reader takes no lock. If it finds neither copy whole, it looks once more under `lock`.
 5. Retry held reads every 10 ms and writer lock contention every 1 ms, each up to 0.5 s. A writer timeout costs the
    write (`REL23`). Never bypass the lock on timeout. Release `lock` before waiting for a child.
@@ -175,29 +182,38 @@ Never evict a device identity.
 
 A [child](input.md#a-question-that-starts-a-world) joins the index on its
 first checkpoint and boots under its maker’s lock. Skip it during maker
-replay. `host.forget` removes its entry and this process’s saves.
+replay. `host.forget` removes both copies of its entry and, once that is on
+the disk, this process’s saves of it.
 
 Hold `worlds/<WorldId>` for the process lifetime. Allow 0.5 s total for all worlds, skip those held elsewhere and
 exit 3 if all are held. Other lock errors log a warning and the world runs. Retry a missing lock before each
 automatic save. Until it succeeds, skip that save. Two copies at the same tick can produce the same snapshot
-with different checkpoints, so neither can safely remove a cancelled save without the lock. The clean-exit
-checkpoint uses a raw snapshot that is never reclaimed. Reread checkpoints after acquiring the worlds so a
-previous process's final save reaches the boot record.
+with different checkpoints, so neither can safely remove a cancelled save without the lock. Reread checkpoints after
+acquiring the worlds so a previous process's final save reaches the boot record.
 
 Attempt periodic saves once a minute for device worlds. Capture one instant
 across worlds. The first tick to modify an uncopied page must copy it first.
-Write each world separately. A kill can leave different instants on disk,
-so [resume](input.md#4-lease-and-checkpoint) must reconcile them.
+
+1. Write the snapshots, checkpoints and both new copies of every entry beside
+   their places. Wait once until all are on the disk.
+2. Under `lock`, move in each entry whose old one still names what the new one
+   continues. Wait once more. Repeat for entries that another process changed.
+3. Delete the saves that no entry names. If the second wait failed keep them,
+   since a power cut can bring an old entry back.
+
+A kill in step 2 can leave different instants on disk, so
+[resume](input.md#4-lease-and-checkpoint) must reconcile them.
 A failure leaves play running. Warn once until success. An arena that exceeds
-the saves pool waits for clean exit. Quit finishes any record write in progress,
-drops pending copies and checkpoints afresh.
+the saves pool waits for clean exit. Quit withdraws a save before step 2,
+finishes one that is in it, and checkpoints afresh.
 
 Remove only saves of this process, and only once two newer checkpoints continue them and the synced record no longer
 names them. Remove the checkpoint before its snapshot. A kill between steps leaves something unused, never
 something missing. A held file waits for the next save.
 
-On clean exit the node stores a snapshot and checkpoint for each ticked device world (`NOD18` on store failure).
-`host.checkpoint` replaces the three names together (`REL23` on write failure). Boot offers the newer and older names.
+On clean exit the node saves each ticked device world in the same way (`NOD18` if a checkpoint is not stored, `REL23` if
+its entry is not changed). Nothing withdraws this save, and a checkpoint that no entry takes stays in the store. An entry
+gets its three names together. Boot offers the newer and older names.
 
 | Resumed from | newer, older, aside |
 |---|---|

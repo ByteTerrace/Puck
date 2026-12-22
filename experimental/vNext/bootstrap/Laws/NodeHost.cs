@@ -51,7 +51,7 @@ public sealed unsafe class StubCode : IDisposable {
         return [c.Modules["Host"].Pir!, .. c.Modules.Values.Where(m => m.Name != "Host" && m.Name != "Stub" && m.Pir is not null).Select(m => m.Pir!)];
     }
 
-    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Saves.set_boot", "Pool.init", "Os.release", "Cpu.isa_level", "Cpu.force_baseline", "Os.hear_faults"]);
+    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Saves.set_boot", "Cas.enter", "Pool.init", "Os.release", "Cpu.isa_level", "Cpu.force_baseline", "Os.hear_faults"]);
     readonly Native code;
     readonly nint directory;
     readonly bool hearsFaults;
@@ -159,6 +159,9 @@ public sealed unsafe class NodeHost : IDisposable {
         Assert.True(Monitor.IsEntered(gate), "Delay must be called while holding gate inside Between");
         clock += nanoseconds;
     }
+
+    /// <summary>Joins the store as the launcher does, so that all files of a save wait for the disk together where the system can do that.</summary>
+    public void EnterStore() => stub.Call("Cas.enter", 0);
 
     /// <param name="store">Existing store to reuse across runs (not disposed); creates a temporary store if null.</param>
     /// <param name="low">Whether to run the images for ISA 1 on any processor.</param>

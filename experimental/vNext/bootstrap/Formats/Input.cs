@@ -340,15 +340,15 @@ public static class Instants {
     }
 }
 
-/// <summary>Prefixes an in-play snapshot with its world and tick so identical arenas at different ticks hash different inputs.</summary>
+/// <summary>Prefixes a snapshot with its world and tick so identical arenas at different ticks hash different inputs.</summary>
 public static class PlaySnapshot {
     static byte[] Tag => Hash.Tag("puck.save.v1");
     public static int HeaderSize => Tag.Length + 32 + 8;
     public static byte[] Encode(Digest world, ulong tick, ReadOnlySpan<byte> arena) => new ByteWriter().Bytes(Tag).D(world).U64(tick).Bytes(arena).ToArray();
 
-    /// <summary>Returns a view past a matching world-and-tick header when arena bytes follow it, otherwise the whole snapshot.</summary>
+    /// <summary>Returns the arena behind the header, which must name the checkpoint's world and tick.</summary>
     public static ReadOnlySpan<byte> Arena(Checkpoint c, ReadOnlySpan<byte> snapshot) =>
-        snapshot.Length > HeaderSize && snapshot[..HeaderSize].SequenceEqual(Encode(c.Of.World, c.Tick, [])) ? snapshot[HeaderSize..] : snapshot;
+        snapshot.StartsWith(Encode(c.Of.World, c.Tick, [])) ? snapshot[HeaderSize..] : throw new Refusal("INP01", "The snapshot does not begin with the world and tick of its checkpoint.");
 }
 
 /// <summary>Represents the signing input of a node's prepare acknowledgement for a candidate plan.</summary>
