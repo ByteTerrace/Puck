@@ -4,7 +4,7 @@ raw module Pacer
 
 /// Maximum wait timeout for a single frame operation (100 ms, in ns).
 export const timeout: u64 = 100000000
-/// Upper bound on host wait wake-up lateness (1 ms, in ns).
+/// Upper bound on host wait wake-up lateness (1 ms, in ns), and so the shortest cycle that waits can keep to.
 export const wait_slack: u64 = 1000000
 const late_step: u64 = 1000000                // Lead increment (ns) after a missed refresh.
 const behind_panel: u64 = 300000              // Margin (ns) added to minimum cycle on variable-refresh displays.
@@ -14,7 +14,7 @@ const doubts: u32 = 3                         // Consecutive late completions re
 /// Last observed display refresh and cycle interval reported by the platform (monotonic ns).
 export struct Refresh {
   at: u64                // Timestamp of the last refresh, ns.
-  cycle: u64             // Refresh period (ns), or shortest period for VRR; 0 if unreported, then nothing is paced.
+  cycle: u64             // Refresh period (ns), or shortest period for VRR; 0 if unknown ([Pacer.follow]), then nothing is paced.
   varies: u64            // 1 for variable-refresh displays, 0 for fixed-rate.
 }
 
@@ -73,6 +73,14 @@ export fn switch_to(p: &Block) {
   p.lately = 0
 }
 
+/// Takes what the platform has [said] of the display, if it is [known]: its last refresh, its cycle (ns) and whether
+/// that varies. A cycle outside [wait_slack]..=[timeout] counts as unknown: between starts closer than that the frame
+/// thread would never sleep, and no display is as slow.
+export fn follow(p: &Block, known: bool, said: [u64; 3]) {
+  let cycle = if known and said[1] >= wait_slack and said[1] <= timeout then said[1] else 0
+  p.display = Refresh(at = said[0], cycle = cycle, varies = said[2])
+}
+
 // Frame record lifecycle.
 
 /// Initializes the timing record for the upcoming frame at timestamp [began] (ns).
@@ -125,6 +133,45 @@ export fn next_start(p: &Block, now: u64) -> u64 {
   next.holds = if wrap(holds + cycle / 2) > first then wrap(first + cycle) else first
   next.start = wrap(next.holds - p.lead)
   return next.start
+}
+
+// At 60 Hz a frame starts half a cycle before the next refresh, and the frame after it one cycle later.
+example {
+  let p = stack(Block)
+  p.follow(known = true, said = [1000000, 16667500, 0])
+  p.next_start(now = 2000000) == 1000000 + 16667500 - 8333750
+  p.next.tries = 1
+  p.next_start(now = 2000000) == 1000000 + 2 * 16667500 - 8333750
+}
+
+// With variable refresh, the display follows the frames: they start just more than its shortest cycle apart.
+example {
+  let p = stack(Block)
+  p.follow(known = true, said = [1000000, 6944444, 1])
+  p.next.tries = 1
+  p.next.start = 2000000
+  p.next_start(now = 2100000) == 2000000 + 6944444 + behind_panel
+}
+
+// A cycle of 59,459 ns is none that waits can keep to: the clock counts as unknown, and present waits set the pace.
+example {
+  let p = stack(Block)
+  p.follow(known = true, said = [1000000, 59459, 0])
+  p.display.cycle == 0
+  p.next_start(now = 2000000) == 2000000
+}
+
+// Whatever cycle is taken, a frame thread that gets no image sleeps: it tries about once a cycle.
+property(cycle: u64 in wait_slack..=timeout, refreshed: u64 in 0..1000000000, varies: u64 in 0..=1) {
+  let p = stack(Block)
+  p.follow(known = true, said = [refreshed, cycle, varies])
+  var now: u64 = 1000000000
+  for i in 0..16 {
+    p.next.tries = i
+    let at = p.next_start(now = now)
+    if at >= now + wait_slack { now = wrap(at - wait_slack + 1) }         // as [Pacer.sleep] does
+  }
+  now >= 1000000000 + 12 * cycle
 }
 
 // Returns the first refresh timestamp >= at for a periodic display anchored at refreshed.

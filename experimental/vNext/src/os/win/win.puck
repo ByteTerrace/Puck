@@ -607,9 +607,8 @@ fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
     from.adapter = path.adapter
     from.source = path.source
     if display_info(at = ask, packet = address(from)) != 0 { continue }
-    let rate = path.rate
-    if rate == 0 or not same(a = device, b = from.device) { continue }
-    let takes = wrap(path.rate_of * 1000000000 + rate / 2) / rate
+    if not same(a = device, b = from.device) { continue }
+    let takes = cycle_of(rate = path.rate, per = path.rate_of)
     let mode = &modes[min(path.target_mode, 127)]
     if takes <= longest or mode.lines == 0 or mode.shown > mode.lines { continue }
     longest = takes
@@ -618,6 +617,15 @@ fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
   }
   if longest == 0 { return none }
   return longest
+}
+
+// Returns the nanoseconds of one refresh, to the nearest, at [rate] refreshes in [per] seconds, or 0 without a rate.
+fn cycle_of(rate: u32, per: u32) -> u64 { return if rate == 0 then 0 else (per * 1000000000 + rate / 2) / rate }
+
+example {
+  cycle_of(rate = 59997, per = 1000) == 16667500
+  cycle_of(rate = 240, per = 1) == 4166667
+  cycle_of(rate = 0, per = 0) == 0
 }
 
 // Compares two NUL-terminated UTF-16 display names, ignoring trailing bytes past NUL.

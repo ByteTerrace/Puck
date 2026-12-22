@@ -174,11 +174,19 @@ of the window's display. See [Windows](../src/os/win/README.md#the-display).
 On Linux use the matching CRTC or the sole active one. Treat an ambiguous or
 inaccessible display as an unknown clock.
 
+What a platform or driver says can be wrong. Take a cycle below 1 ms or above
+100 ms as an unknown clock too. A host wait can end 1 ms late, so between starts
+closer than that the frame thread would never sleep, and a minimized window,
+which gives no image to wait for, would keep a processor busy. A cycle that is
+wrong but possible costs delay or refreshes, not processor time: starts stay
+about that cycle apart, and present waits still bound the queue.
+
 - On a fixed display, aim for the first reachable unclaimed refresh.
   Present waits may return on handoff. Measure slips against the recent
   minimum lag to allow for compositor delay and polling uncertainty.
 - With variable refresh, space starts just beyond the shortest cycle.
-  With no clock, start immediately.
+  With no clock, start immediately. Present waits or acquisition set the pace
+  then, and tries that give no image wait 16 ms.
 - Calibrate on an empty queue at each replacement. Then wait for `n − 2`
   or earlier as lag grows. Waiting for `n − 1` could delay the start of
   `n + 1`. With no clock use `n − 1`.
