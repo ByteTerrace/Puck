@@ -1139,7 +1139,7 @@ positional fn native(
     }
     absolute { return Natives.absolute(&c, expression(&c, first, want), want, node) }
     end, bits { return Natives.told(&c, of, c.kind_named(first), node) }
-    ones { return Natives.counted(&c, of.op, expression(&c, first, Checking.Want()), node) }
+    ones { return Natives.counted(&c, of.op, expression(&c, first, Checking.Want()), want, node) }
     raw { return Natives.raw(&c, expression(&c, first, Checking.Want()), of.kind, node) }
     whole { return Natives.whole(&c, of.op, expression(&c, first, Checking.Want()), want, node) }
     length { return measured(&c, first) }
@@ -3159,7 +3159,11 @@ positional fn nested_kept(
     if not is_same(&c, Optionals.inner(&c, found.type).type, of.type) {
       return never(&c, .value_of_the_type_of_its_place, node)
     }
-    if open { return never(&c, .optional_values, node) }
+    if open {
+      // It goes on as it is, without being packed and opened between.
+      Claims.passes(&c, node)
+      return found
+    }
     return Payloads.repacked(&c, found, type)
   }
   var value = found
