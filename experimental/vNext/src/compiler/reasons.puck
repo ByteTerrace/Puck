@@ -30,6 +30,7 @@ export enum Reason: u16 {
   built_ins = 18
   call_by_itself_where_a_block_changes_something = 234
   call_where_several_things_can_fail = 254
+  calls_of_a_function_that_nothing_says = 265
   calls_of_other_things = 19
   calls_with_blocks_that_are_counted_while_they_run = 235
   calls_with_other_arguments = 20
@@ -72,6 +73,7 @@ export enum Reason: u16 {
   enum_to_match = 53
   enums = 54
   enums_that_hold_values = 55
+  exported_functions_that_are_handed_what_is_no_number = 267
   exported_types_of_another_kind = 56
   far_places = 57
   far_steps = 58
@@ -127,6 +129,7 @@ export enum Reason: u16 {
   members_with_earlier_names = 100
   more_than_128_bits = 101
   more_than_256_bits = 102
+  more_than_64_buffers_in_one_function = 266
   more_than_64_open_types = 103
   mul_wide_of_other_values = 104
   name_and_a_number_of_its_own = 105
@@ -297,8 +300,13 @@ const rows: [Row] = [
   (.bound_of_1_to_4294967295, "not proved: a bound of 1 to 4,294,967,295", true),
   (.bswap_of_other_values, "`bswap` of other values", false),
   (.built_ins, "what the language has by other names", false),
-  (.call_by_itself_where_a_block_changes_something, "not proved: a call by itself where a block changes something", true),
+  (
+    .call_by_itself_where_a_block_changes_something,
+    "not proved: a call by itself where a block changes something",
+    true
+  ),
   (.call_where_several_things_can_fail, "a call of which several things can fail", false),
+  (.calls_of_a_function_that_nothing_says, "calls of a function that nothing says", false),
   (.calls_of_other_things, "calls of other things", false),
   (.calls_with_blocks_that_are_counted_while_they_run, "calls with blocks that are counted while they run", false),
   (.calls_with_other_arguments, "calls with other arguments", false),
@@ -341,6 +349,11 @@ const rows: [Row] = [
   (.enum_to_match, "not proved: an enum to match", true),
   (.enums, "enums", false),
   (.enums_that_hold_values, "enums that hold values", false),
+  (
+    .exported_functions_that_are_handed_what_is_no_number,
+    "exported functions that are handed what is no number",
+    false
+  ),
   (.exported_types_of_another_kind, "exported types of another kind", false),
   (.far_places, "places that lie far behind their address", false),
   (.far_steps, "steps of more than 2147483647 bytes", false),
@@ -396,6 +409,7 @@ const rows: [Row] = [
   (.members_with_earlier_names, "members with earlier names", false),
   (.more_than_128_bits, "numbers of more than 128 bits", false),
   (.more_than_256_bits, "numbers of more than 256 bits", false),
+  (.more_than_64_buffers_in_one_function, "more than 64 buffers in one function", false),
   (.more_than_64_open_types, "more than 64 open types", false),
   (.mul_wide_of_other_values, "`mul_wide` of other values", false),
   (.name_and_a_number_of_its_own, "not proved: a name and a number of its own", true),

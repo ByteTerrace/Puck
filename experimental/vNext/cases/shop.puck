@@ -1,9 +1,9 @@
 /// A shop that finds the price of an item, and what stands on each place of its shelves, with no hash and no comparison
 /// written by hand.
 module Shop
+import Growable
 import Maps
 import Memory
-import Rooms
 
 export enum Item { Apple Pear Plum }
 
@@ -53,5 +53,5 @@ example {
 
 /// Puts [item] on [place], in more room from [from] where the map is full. Returns `false` if there is none.
 export fn shelve(stock: &Maps.Map(Place, Item), place: Place, item: Item, from: &Memory.Source) -> bool {
-  return Rooms.put(into = &stock, key = place, value = item, from = &from)
+  return Growable.put(into = &stock, key = place, value = item, from = &from)
 }

@@ -7,6 +7,7 @@
 module Verifier
 import Arenas
 import Cycles
+import Growable
 import Kinds
 import Lists
 import Literals
@@ -14,7 +15,6 @@ import Measures
 import Memory
 import Pir
 import PirText
-import Rooms
 import Steps
 import Texts
 
@@ -678,7 +678,7 @@ positional fn forget(c: &Check) {
 }
 
 positional fn add(c: &Check, to: &Lists.List(T), item: T) where T in zeroed {
-  let _ = Rooms.push(to = &to, item = item, from = &c.from)
+  let _ = Growable.push(to = &to, item = item, from = &c.from)
 }
 
 positional fn have_value(c: &Check, number: u32) {
@@ -1475,7 +1475,7 @@ positional fn note_edge(c: &Check, from: u32, symbol: u32, is_called: bool) {
   let place = c.place(symbol)
   let to: u32 = place.function - 1 else { return }
   let edge = Edge(from = from, to = to, is_called = is_called)
-  if not Rooms.push(to = &c.edges, item = edge, from = &c.from) { c.tell_unsearched() }
+  if not Growable.push(to = &c.edges, item = edge, from = &c.from) { c.tell_unsearched() }
 }
 
 // Says that the calls could not be searched. A cycle that nobody looked for has to stop the module as one that was

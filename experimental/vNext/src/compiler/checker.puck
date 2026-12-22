@@ -610,6 +610,8 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.given.count = 0
   c.widens.count = 0
   c.named.count = 0
+  c.calling.count = 0
+  c.bares.count = 0
   c.valued.count = 0
   c.checks.count = 0
   c.fails = false

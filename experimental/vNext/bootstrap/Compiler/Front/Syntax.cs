@@ -32,7 +32,7 @@ public sealed unsafe class Tree : IDisposable {
     }
     /// <summary><c>Arenas.Arena</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
-    internal readonly struct Arena { readonly nint take, resize, of, by, start; readonly long used; public readonly long Ready; readonly long most, peak; }
+    internal readonly struct Arena { readonly nint take, resize, of; readonly ulong secret; readonly nint by, start; readonly long used; public readonly long Ready; readonly long most, peak; }
     /// <summary><c>Files.File</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
     readonly struct Kept {

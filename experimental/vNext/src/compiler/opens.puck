@@ -2,7 +2,7 @@
 /// [closed] puts those that a call or a place gives in place of them:
 ///
 ///     export fn push(to: &List(T), item: T, from: &Memory.Source) -> bool where T in zeroed
-///     let _ = Rooms.push(to = &numbers, item = 5, from = &room)      // T is what the elements of `numbers` are
+///     let _ = Growable.push(to = &numbers, item = 5, from = &room)      // T is what the elements of `numbers` are
 ///
 /// Which types that are stands in a list of theirs, a run as [Types.Type.given]. For each, what a view, a reference or
 /// a struct holds decides ([reads]), then the values, which have to agree, then what the place asks for ([decided]).

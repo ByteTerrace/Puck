@@ -1,4 +1,5 @@
 using Puck.Formats;
+using Puck.Pir;
 
 namespace Puck.Compiler;
 
@@ -408,8 +409,8 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             state[name] = 2;
             order.Add(name);
         }
-        // What `==` calls is there for every module.
-        foreach (var name in modules.Keys.Order(StringComparer.Ordinal).OrderBy(n => n != Checker.ViewsIn)) {
+        // What `==` and `hash` call is there for every module.
+        foreach (var name in modules.Keys.Order(StringComparer.Ordinal).OrderBy(n => n == Checker.ViewsIn ? 0 : n == Hashing.In ? 1 : 2)) {
             if (state.GetValueOrDefault(name) == 0) {
                 Visit(name);
             }
@@ -429,7 +430,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             from.Add(((implemented.Platform ? "implements platform " : "implements ") + implemented.Name, implemented.Face.Hash));
         }
         // Follow transitive dependencies because images and shaders can include imported bodies.
-        var below = ModuleProduct.Reach(Checker.ImportsOf(syntax).Select(i => i.Name).Append(Checker.ViewsIn), products.GetValueOrDefault).ToDictionary(p => p.Name, StringComparer.Ordinal);
+        var below = ModuleProduct.Reach(Checker.ImportsOf(syntax).Select(i => i.Name).Append(Checker.ViewsIn).Append(Hashing.In), products.GetValueOrDefault).ToDictionary(p => p.Name, StringComparer.Ordinal);
         if (below.ContainsKey(Checker.PlacesIn) && faces.GetValueOrDefault(Checker.PlacesIn) is { } places) imports.TryAdd(Checker.PlacesIn, places);
         var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
         var migrate = syntax.Child(SyntaxKind.Migrate);

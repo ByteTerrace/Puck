@@ -105,7 +105,7 @@ export positional fn enter(c: &Checking.Checking, w: &Work, lent: [u8]) {
     if not PirText.read(source = text, to = &c.module, told = &told, from = &c.kept.arena.source) { c.no_room() }
     again(&c)
     w.flows = c.flows.count
-    w.seen = c.seen.count
+    w.seen = c.origins.count
     w.loose = c.loose.count
     w.calls = c.calls.count
     w.closes = c.closes.count
@@ -368,7 +368,7 @@ export positional fn finish(c: &Checking.Checking, w: &Work) {
   c.done_fillers = c.module.fillers.count
   c.done_distances = c.module.distances.count
   c.flows.count = w.flows
-  c.seen.count = w.seen
+  c.origins.count = w.seen
   c.loose.count = w.loose
   c.calls.count = w.calls
   c.closes.count = w.closes

@@ -50,18 +50,18 @@ static class Both {
         return true;
     }
 
-    /// <param name="asked">Modules to tell all of, reasons to list the places of, `Module.function` for its code in both, `other` for the functions that differ, or `same` for those that do not. Nothing asks for the sums.</param>
+    /// <param name="asked">Modules to tell all of, reasons to list the places of, `Module.function` for its code in both, `other` for the functions that differ, or `same` for those that do not, or `whole` for the modules of which all is the same. Nothing asks for the sums.</param>
     public static bool Say(string home, IReadOnlyList<string> asked, Shelf shelf, Action<string> say) {
         if (Checked(home, shelf, say) is not var (all, ours)) return false;
         var rows = new ConcurrentBag<Row>();
-        var whole = 0;
+        var whole = new ConcurrentBag<string>();
         var times = new ConcurrentDictionary<string, TimeSpan>(StringComparer.Ordinal);
         Parallel.ForEach(ours, name => {
             var m = all[name];
             using var tree = Front.Parse(m.Source!, new Diagnostics());
             ModuleInterface[] others = [.. all.Values.Where(o => o.Name != name).Select(o => o.Interface)];
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
-            var (text, face, why, _, stops) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null));
+            var (text, face, why, where, stops) = Front.Checked(tree, others, names => Bodies.Lent(names, other => all.GetValueOrDefault(other) is { Travels: true } p ? p.Pir : null));
             times[name] = System.Diagnostics.Stopwatch.GetElapsedTime(start);
             var theirs = Theirs(m, shelf);
             string At(int at) => $"{m.Source!.Path}:{m.Source.Position(Math.Min(at, m.Source.Text.Length)).Line}";
@@ -71,6 +71,8 @@ static class Both {
             foreach (var s in stopped.Where(s => s[0].Length > 0 && theirs.ContainsKey(s[0])).DistinctBy(s => s[0])) rows.Add(new(name, s[0], Sort.Stopped, s[2], At(int.Parse(s[1]))));
             foreach (var s in stopped.Where(s => !theirs.ContainsKey(s[0]))) rows.Add(new(name, "", Sort.Stopped, s[2], At(int.Parse(s[1]))));
             foreach (var s in stopped.Where(s => asked.Contains($"{name}.{s[0]}") && theirs.ContainsKey(s[0])).DistinctBy(s => s[0])) say($"{name}.{s[0]} in C#:\n{With(s[0])}\n\n{name}.{s[0]} stops: {s[2]}");
+            // What stopped behind all functions, such as in a type of the interface, has no function to be told of.
+            if (why is not null && stopped.Length == 0) rows.Add(new(name, "", Sort.Stopped, why, At((int)where)));
             var good = true;
             var taken = text.Split("\n}\n").Select(t => t.Trim('\n')).Where(t => t.Contains("fn @", StringComparison.Ordinal)).ToDictionary(t => t[(t.IndexOf("fn @", StringComparison.Ordinal) + 4)..].Split('(')[0].Trim(), t => t[t.IndexOf("fn @", StringComparison.Ordinal)..], StringComparer.Ordinal);
             foreach (var (f, code) in taken) {
@@ -82,11 +84,12 @@ static class Both {
                 rows.Add(new(name, f, differs is null ? Sort.Same : Sort.Other, differs ?? "", m.Source!.Path));
             }
             if (why is null && good) {
-                if (m.Interface.Encode().AsSpan().SequenceEqual(face)) Interlocked.Increment(ref whole);
-                else rows.Add(new(name, "", Sort.Other, "the interface differs", m.Source!.Path));
+                if (m.Interface.Encode().AsSpan().SequenceEqual(face)) whole.Add(name);
+                else rows.Add(new(name, "", Sort.Other, $"the interface differs {Apart(m.Interface, face)}", m.Source!.Path));
             }
         });
         var functions = rows.Where(r => r.Function.Length > 0).ToArray();
+        if (asked.Contains("whole")) say($"whole: {string.Join(", ", whole.Order(StringComparer.Ordinal))}");
         if (asked.Count > 0) {
             foreach (var r in rows.Where(r => asked.Contains(r.Module) || asked.Any(a => r.Sort == Sort.Stopped && r.Why == a) || asked.Contains("other") && r.Sort == Sort.Other || asked.Contains("same") && r.Sort == Sort.Same).OrderBy(r => r.At, StringComparer.Ordinal).ThenBy(r => r.Function, StringComparer.Ordinal))
                 say($"{(r.Sort == Sort.Same ? "same " : r.Sort == Sort.Other ? "OTHER" : "stops")} {r.Module}.{r.Function}  {(r.Sort == Sort.Same ? "" : $"{r.At}  {r.Why}")}");
@@ -96,10 +99,31 @@ static class Both {
         }
         var seed = Front.Seed;
         say($"the checker that did this is {Digest.Of(seed).ToString()[..12]}, {(seed.AsSpan().SequenceEqual(Front.Built()) ? "the seed that puckc was built with" : "grown for this and not the seed of puckc")}");
-        say($"the checker in Puck takes {functions.Count(r => r.Sort != Sort.Stopped)} of {functions.Length} functions and {whole} of {ours.Count} modules; {rows.Count(r => r.Sort == Sort.Other)} are other than in C# (`puckc both other`)");
+        say($"the checker in Puck takes {functions.Count(r => r.Sort != Sort.Stopped)} of {functions.Length} functions and {whole.Count} of {ours.Count} modules; {rows.Count(r => r.Sort == Sort.Other)} are other than in C# (`puckc both other`)");
         var slowest = times.OrderByDescending(t => t.Value).Take(3).Select(t => $"{t.Key} {t.Value.TotalMilliseconds:0} ms");
         say($"it worked {times.Values.Sum(t => t.TotalMilliseconds):0} ms on all of them together; the longest: {string.Join(", ", slowest)}");
         return true;
+    }
+
+    /// <summary>The first thing that two interfaces say otherwise.</summary>
+    internal static string Apart(ModuleInterface wanted, byte[] face) {
+        try {
+            var got = ModuleInterface.Decode(face);
+            foreach (var one in wanted.Exports) {
+                if (got.Exports.FirstOrDefault(e => e.Name == one.Name) is not { } other) return $"in `{one.Name}`, which is missing";
+                if ($"{one.Signature} {string.Join(", ", one.Parameters)} {one.Result} {one.Effect}" != $"{other.Signature} {string.Join(", ", other.Parameters)} {other.Result} {other.Effect}") return $"in how `{one.Name}` is called";
+                static string Kept(InterfaceExport e) => e.Keeps is { } keeps ? $"({string.Join(") (", keeps)})" : "all";
+                if (Kept(one) != Kept(other)) return $"in what `{one.Name}` keeps: C# {Kept(one)}, Puck {Kept(other)}";
+            }
+            if (!wanted.Types.Select(t => $"{t}").SequenceEqual(got.Types.Select(t => $"{t}"))) return "in its types";
+            foreach (var one in wanted.Constants) {
+                if (got.Constants.FirstOrDefault(c => c.Name == one.Name) is not { } other) return $"in `{one.Name}`, which is missing";
+                if (!one.Values.SequenceEqual(other.Values)) return $"in the {one.Values.Count} and {other.Values.Count} numbers of `{one.Name}`";
+            }
+        } catch (Exception e) when (e is Refusal or FormatException or InvalidDataException or ArgumentException or IndexOutOfRangeException or OverflowException) {
+            return $"and cannot be read: {e.Message}";
+        }
+        return "in the order of its types or in what they begin with";
     }
 
     static string Bare(string text, bool all) => all ? text : System.Text.RegularExpressions.Regex.Replace(text, @"^(fn @[^\n]*?\)) *(?:->[^\n]*?)?(effect|depth)[^\n]*\{", "$1 {");

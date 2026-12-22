@@ -70,6 +70,15 @@ export positional fn put(
   let first = if (reads[0] else nowhere) == a.value or length(reads) > 2 then a
       else c.value(reads[0] else nowhere, 0, nowhere)
   let is_wide = one.kind.bytes() > 16
+  let is_bits = made.op == .bits_and or made.op == .bits_or or made.op == .bits_xor
+  let is_choice = made.op == .least or made.op == .greatest or made.op == .select or made.op == .clamp
+  if made.mode == .proved
+      and one.kind.is_integer()
+      and not is_bits
+      and not is_choice
+      and not Pir.is_comparison(made.op) {
+    c.asked = true
+  }
   let reach = Draft.Reach(a = c.range(first), b = c.range(b))
   let value = c.draft.put(Pir.Step(op = made.op, mode = made.mode), reads, type, made.range, c.labels.t)
   if is_wide {
@@ -95,15 +104,36 @@ export positional fn work(c: &Checking.Checking, made: Made, a: Checking.Found, 
 /// The type [kind] for [a], which it holds. A sum of narrow numbers is worked out in the wider type instead, since a
 /// register holds its operands already.
 export positional fn into(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) -> Checking.Found {
-  if a.kind != kind and c.goes_on() and width(kind) > width(a.kind) and is_cut(&c, a, kind) {
-    c.stop(.type_of_a_wrap, 0)
-  }
-  return into_whatever(&c, a, kind)
+  if a.kind == kind and a.said == .none { return a }
+  meets(&c, a, kind)
+  var own = turn(&c, a, kind)
+  own.said = .none
+  return own
 }
 
-/// The same where nobody asks what the number would have been in the wider type: an index is what the `wrap` in
-/// `items[wrap(at + 1)]` gives, and a sum of numbers of one type may be worked out in a wider one.
-export positional fn into_whatever(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) -> Checking.Found {
+/// The type that the source has for [a].
+export positional fn said(a: Checking.Found) -> Kinds.Kind { return if a.said == .none then a.kind else a.said }
+
+/// Stops the checker if [a] would become wider beside a number that the source has as a [kind], and be another number
+/// there.
+export positional fn meets(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) {
+  if width(kind) > width(said(a)) and is_cut(&c, a, kind) { c.stop(.type_of_a_wrap, 0) }
+}
+
+/// [a] in the type [kind], in which it meets [b].
+export positional fn beside(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  b: Checking.Found,
+  kind: Kinds.Kind,
+) -> Checking.Found {
+  meets(&c, a, said(b))
+  return turn(&c, a, kind)
+}
+
+/// The type [kind] for [a], which it holds, where no type of the source asks for that: an index counts elements, and a
+/// comparison is exact.
+export positional fn turn(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) -> Checking.Found {
   if a.kind == kind or not c.goes_on() { return a }
   if a.gives == .number { return c.number(kind, a.range.low, a.after) }
   if a.gives != .value { return a }
@@ -119,7 +149,7 @@ export positional fn into_whatever(c: &Checking.Checking, a: Checking.Found, kin
 
 // Whether something in [a] lost bits or stopped at an end of its type, and would have been another number in the wider
 // type [to]. Nobody wrote the type in which it did, so the place that takes it shows no sign of that.
-positional fn is_cut(c: &Checking.Checking, a: Checking.Found, to: Kinds.Kind) -> bool {
+export positional fn is_cut(c: &Checking.Checking, a: Checking.Found, to: Kinds.Kind) -> bool {
   if a.is_cut or a.gives != .value { return a.is_cut }
   let code = &c.draft.code
   c.widens.clear()
@@ -133,7 +163,11 @@ positional fn is_cut(c: &Checking.Checking, a: Checking.Found, to: Kinds.Kind) -
     let two = code.read_at(at, 1)
     if known.is_cut { return true }
     if at == nowhere or known.placed or step.op == .convert or step.op == .wrap { continue }
-    if (step.mode == .wrap and not known.fits) or step.op == .complement { return code.type(value).kind != .bool }
+    let kind = code.type(value).kind
+    if (step.mode == .wrap and not known.fits) or step.op == .complement {
+      if kind != .bool and known.range == Bounds.full(kind) { return true }
+      continue
+    }
     if step.mode == .saturate {
       // What stops at 0 stops there in each type without a sign.
       if step.op != .subtract or a.kind.is_signed() or to.is_signed() { return true }
@@ -149,32 +183,22 @@ positional fn is_cut(c: &Checking.Checking, a: Checking.Found, to: Kinds.Kind) -
         c.kept.push(&c.widens, code.read_at(code.ends(step.region).last, nth))
         c.kept.push(&c.widens, code.read_at(code.ends(step.other).last, nth))
       }
-    } else if keeps_width(step.op) {
-      let count: u32 = if step.op == .shift_left or step.op == .shift_right then 1 else 3
-      for nth in 0..count { if code.read_at(at, nth) != nowhere { c.kept.push(&c.widens, code.read_at(at, nth)) } }
+    } else {
+      let ends = reaches(step.op)
+      for nth in ends.x..ends.y {
+        if code.read_at(at, nth) != nowhere { c.kept.push(&c.widens, code.read_at(at, nth)) }
+      }
     }
   }
   return false
 }
 
-// Whether [op] gives a number of the type of its operands, whose width it hangs on. How many bits of a word are set does
-// not, and neither does what a call gives.
-positional fn keeps_width(op: Pir.Op) -> bool {
-  let is_sum = u8(op) >= u8(Pir.Op.add) and u8(op) <= u8(Pir.Op.shift_right)
-  return is_sum or op == .negate or op == .absolute or op == .clamp or op == .prove or op == .select
-}
-
-/// The type of numbers that [a] says: that of the operands of a sum that is worked out in a wider one.
-export positional fn said(a: Checking.Found) -> Kinds.Kind { return if a.says != .none then a.says else a.kind }
-
-/// [a] in the type [kind], in which it meets [b]: refused only if [b] says a wider type, and not the sum itself.
-export positional fn beside(
-  c: &Checking.Checking,
-  a: Checking.Found,
-  b: Checking.Found,
-  kind: Kinds.Kind,
-) -> Checking.Found {
-  return if width(said(b)) > width(a.kind) then into(&c, a, kind) else into_whatever(&c, a, kind)
+// Which operands of [op] have the width of what it gives. What a step reads from memory or counts has its own.
+positional fn reaches(op: Pir.Op) -> u32x2 {
+  if op == .select { return (1, 3) }
+  if op == .clamp { return (0, 3) }
+  if op == .negate or op == .absolute or op == .prove or op == .shift_left or op == .shift_right { return (0, 1) }
+  return if u8(op) >= u8(Pir.Op.add) and u8(op) <= u8(Pir.Op.bits_xor) then (0, 2) else (0, 0)
 }
 
 // What turns a number of [from] into the same one of [to].
@@ -238,6 +262,7 @@ export positional fn convert(
     if from != x.value { after = c.draft.code.maker(from) }
   }
   let value = c.draft.value(Pir.single(kind = kind), range, c.labels.t)
+  c.asked = true
   let at = c.draft.put_after(after, Pir.Step(op = op), [from], [value])
   if a.kind.bytes() > 16 { c.draft.code.room.push(&c.draft.reaches, Draft.Reach(step = at, a = own)) }
   if let known = &c.draft.about.items[value] {

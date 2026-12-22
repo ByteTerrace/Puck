@@ -4,10 +4,10 @@
 /// Walks from the last step to the first keep the set of the values that are still read, block by block, until the sets
 /// between blocks no longer change ([flow], after Aho et al., Compilers, §9.2.5). One more walk then notes the ranges.
 module Lives
+import Growable
 import Lists
 import Machine
 import Memory
-import Rooms
 
 /// Points of the function from `from` up to `to`, and the number of the next such range of the same value, or 0.
 export positional struct Range { from: u32 = 0 to: u32 = 0 next: u32 = 0 }
@@ -44,7 +44,7 @@ export positional fn open(l: &Lives, v: u32, from: u32, to: u32) {
     head.to = max(head.to, to)
     return
   }
-  if not Rooms.push(to = &l.ranges, item = Range(from, to, own.first), from = &l.from) { l.full = true }
+  if not Growable.push(to = &l.ranges, item = Range(from, to, own.first), from = &l.from) { l.full = true }
   own.first = sat(l.ranges.count - 1)
   own.start = from
 }
@@ -146,11 +146,11 @@ export positional fn flow(b: &Flow, f: &Machine.Function, from: &Memory.Source) 
   for i in 0..n {
     let what = steps[i].what
     let begins = i == 0 or what == .label or steps[i - 1].what.leaves() or steps[i - 1].what.jumps()
-    if begins and not Rooms.push(to = &b.starts, item = i, from = &from) { return false }
+    if begins and not Growable.push(to = &b.starts, item = i, from = &from) { return false }
     if what == .label { b.labels[steps[i].label] = sat(b.starts.count - 1) else { return false } }
   }
   b.count = b.starts.count
-  if not Rooms.push(to = &b.starts, item = n, from = &from) { return false }
+  if not Growable.push(to = &b.starts, item = n, from = &from) { return false }
   b.words = (length(f.shapes) + 63) / 64
   let before = room([u64; (b.count + 1) * b.words], &from) else { return false }
   b.before = &before
@@ -183,7 +183,7 @@ export positional fn gather(l: &Lives, f: &Machine.Function, more: u32) -> bool 
   l.each = room([Life; length(f.shapes) + more], &from) else { return false }
   l.depth = room([u8; length(steps)], &from) else { return false }
   // The range with the number 0 is none.
-  if not Rooms.push(to = &l.ranges, item = Range(), from = &from) { return false }
+  if not Growable.push(to = &l.ranges, item = Range(), from = &from) { return false }
   let blocks = stack(Flow)
   if not blocks.flow(&f, &from) { return false }
 

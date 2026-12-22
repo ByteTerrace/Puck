@@ -22,11 +22,11 @@ module Interpreter
 import Cycles
 import Evaluator
 import Floats
+import Growable
 import Kinds
 import Lists
 import Memory
 import Pir
-import Rooms
 
 // Where what an address can name begins. The program's own memory lies below all of these.
 const buffers_at: u64 = 1 << 30      // the buffers of `stack`
@@ -212,7 +212,7 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
     for v in reads {
       let place = places[v] else { return false }
       for lane in 0..(values[v] else Pir.Value()).type.lanes {
-        if not Rooms.push(to = &r.sources, item = wrap(place + lane), from = &from) { return false }
+        if not Growable.push(to = &r.sources, item = wrap(place + lane), from = &from) { return false }
       }
     }
     row.sources.count = wrap(r.sources.count - row.sources.at)
@@ -444,7 +444,7 @@ positional fn number_cycles(r: &Run, proved: bool, from: &Memory.Source) -> bool
       let callee = r.called(r.addresses[step.symbol] else 0) else { continue }
       if proved and callee.counted { continue }
       let call = Cycles.Call(caller = names[k], callee = named(&m, callee.name))
-      if not Rooms.push(to = &calls, item = call, from = &from) { return false }
+      if not Growable.push(to = &calls, item = call, from = &from) { return false }
     }
   }
   let _ = Cycles.number(
@@ -477,7 +477,7 @@ positional fn named(m: &Pir.Module, symbol: u32) -> Cycles.Name {
 /// Room for [count] lanes, where the arguments of the call go that [enter] begins next, and what [answer] hands over.
 export positional fn arguments(r: &Run, count: u32, from: &Memory.Source) -> &[u128]? {
   // One more, so that room for none has an address too.
-  if not Rooms.reserve(of = &r.lanes, least = u64(r.end) + count + 1, from = &from) { return none }
+  if not Growable.reserve(of = &r.lanes, least = u64(r.end) + count + 1, from = &from) { return none }
   r.given = Pir.Span(at = r.end, count = count)
   return r.handed()
 }
@@ -485,7 +485,7 @@ export positional fn arguments(r: &Run, count: u32, from: &Memory.Source) -> &[u
 /// Room for the [count] bytes of the open buffers that the next call finds, such as what [stacked] of another run gave.
 /// They lie at the same addresses here. Only while no call is open.
 export positional fn stack_on(r: &Run, count: u32, from: &Memory.Source) -> &[u8]? {
-  if not Rooms.reserve(of = &r.buffers, least = u64(count) + 1, from = &from) { return none }
+  if not Growable.reserve(of = &r.buffers, least = u64(count) + 1, from = &from) { return none }
   r.top = count
   let open = &r.buffers.items[0..count] else { return none }
   return open
@@ -904,9 +904,9 @@ positional fn begin(r: &Run, function: u32, from: &Memory.Source) -> Stop {
   new.entry = depth
   let end: u32 = r.end + size.lanes else { return .full }
   let top: u32 = r.top + size.buffers else { return .full }
-  if not Rooms.reserve(of = &r.lanes, least = u64(end) + size.widest + 4, from = &from) { return .full }
-  if not Rooms.reserve(of = &r.buffers, least = top, from = &from) { return .full }
-  if not Rooms.push(to = &r.frames, item = new, from = &from) { return .full }
+  if not Growable.reserve(of = &r.lanes, least = u64(end) + size.widest + 4, from = &from) { return .full }
+  if not Growable.reserve(of = &r.buffers, least = top, from = &from) { return .full }
+  if not Growable.push(to = &r.frames, item = new, from = &from) { return .full }
   if size.cycle != 0 {
     let stop = r.deepens(f, size, caller, &new, depth != 0)
     if stop != .none { return stop }

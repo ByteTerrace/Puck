@@ -6,5 +6,5 @@ files=(); flags=()
 for a in "$@"; do case $a in -*) flags+=("$a");; *) [ -f "$a" ] && files+=("$a") || files+=("$here/$a");; esac; done
 [ ${#files[@]} = 0 ] && files=("$here"/*.puck)
 run="$here/bin/Release/net11.0/Puck.Laws.dll"
-dotnet "$run" grow "$here/../../../../experimental/vNext" || exit 1
+[ -n "$GROWN" ] || dotnet "$run" grow "$here/../../../../experimental/vNext" || exit 1
 dotnet "$run" "${flags[@]}" "${files[@]}"

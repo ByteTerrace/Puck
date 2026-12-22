@@ -109,8 +109,13 @@ export positional fn operate(
       c.stop(.more_than_128_bits, node)
       return Checking.Found()
     }
+    let is_cut = a.kind != b.kind and (Operators.is_cut(&c, a, both) or Operators.is_cut(&c, b, both))
+    let kind = if Operators.width(Operators.said(a)) >= Operators.width(Operators.said(b)) then Operators.said(a)
+        else Operators.said(b)
     a = Operators.beside(&c, left, right, both)
     b = Operators.beside(&c, right, left, both)
+    let made = whole(&c, op, a, b, want, node)
+    return exact(&c, made, if own.shifts then Operators.said(left) else kind, is_cut)
   } else if own.shifts {
     if c.range(b).within(Bounds.full(a.kind)) { b = Operators.into(&c, b, a.kind) }
   } else {
@@ -122,13 +127,17 @@ export positional fn operate(
     c.stop(.operands_of_one_type, node)
     return Checking.Found()
   }
-  var made = whole(&c, op, a, b, want, node)
-  // An operand that a wider one met goes by that, and the count of a shift says nothing.
-  let one = Operators.said(left)
-  let two = if own.shifts then one else Operators.said(right)
-  let says = if Operators.width(two) > Operators.width(one) then two else one
-  if want.exact and says != made.kind { made.says = says }
-  return made
+  return whole(&c, op, a, b, want, node)
+}
+
+// [found], which is the sum of a [kind] in the source. With [is_cut] it is another number in a wider type.
+positional fn exact(c: &Checking.Checking, found: Checking.Found, kind: Kinds.Kind, is_cut: bool) -> Checking.Found {
+  var own = found
+  own.said = if kind == found.kind then .none else kind
+  if not is_cut { return own }
+  own.is_cut = true
+  if own.gives == .value { if let known = &c.draft.about.items[own.value] { known.is_cut = true } }
+  return own
 }
 
 /// Two numbers of one type.
@@ -158,7 +167,10 @@ positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: C
   }
   if a.gives != .value or b.gives != .value { return made }
   if op == .multiply and a.value == b.value { return made.meet(Bounds.between(0, greatest(i256))) }
-  return if op == .subtract then made.meet(c.learned.apart(&c.draft, a.value, b.value)) else made
+  if op == .subtract { return made.meet(c.learned.apart(&c.draft, a.value, b.value)) }
+  if op != .add or made.within(Bounds.full(a.kind)) { return made }
+  let both = made.meet(c.learned.together(&c.draft, a.value, b.value))
+  return if both.is_empty() then made else both
 }
 
 // The numbers that a middle lies between, if [low] is there, and how much less than [high] it is.
@@ -222,6 +234,9 @@ positional fn whole(
     c.learned.learn(&c.draft, ends.low, 0, found.value)
     c.learned.learn(&c.draft, found.value, ends.less, ends.high)
   }
+  if op == .remainder and found.gives == .value and b.gives == .value and c.range(b).low >= 1 {
+    c.learned.learn(&c.draft, found.value, 1, b.value)
+  }
   return found
 }
 
@@ -247,8 +262,10 @@ positional fn worked(
         else if count.high < 64 then (if signed then .i64 else .u64)
         else if signed then .i128
         else .u128
-    a = Operators.into_whatever(&c, a, wide)
-    b = Operators.into_whatever(&c, b, wide)
+    let is_cut = Operators.is_cut(&c, a, wide)
+    a = Operators.turn(&c, a, wide)
+    b = Operators.turn(&c, b, wide)
+    a = exact(&c, a, left.kind, is_cut)
   }
   let kind = a.kind
   let full = Bounds.full(kind)
@@ -276,11 +293,12 @@ positional fn worked(
       return a
     }
     if wide.bytes() > 16 and kind.bytes() <= 16 { c.outside("arithmetic past 128 bits in the function body") }
-    let p = Operators.into_whatever(&c, a, wide)
-    let q = Operators.into_whatever(&c, b, wide)
+    let is_cut = Operators.is_cut(&c, a, wide) or Operators.is_cut(&c, b, wide)
+    let p = Operators.turn(&c, a, wide)
+    let q = Operators.turn(&c, b, wide)
     if p.gives == .number and q.gives == .number { return folded(&c, op, .proved, p, q, node) }
     let found = Operators.work(&c, Operators.Made(op = op, range = made, ease = own.ease, early = own.early), p, q)
-    return if fits then Operators.into_whatever(&c, found, kind) else found
+    return exact(&c, if fits then Operators.turn(&c, found, kind) else found, kind, is_cut)
   }
   var mode: Pir.Mode = .proved
   if not fits and (own.checks or op == .shift_left) {

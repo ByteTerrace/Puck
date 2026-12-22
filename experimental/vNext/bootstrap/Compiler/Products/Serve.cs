@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Puck.Formats;
+using Puck.Pir;
 
 namespace Puck.Compiler;
 
@@ -26,7 +27,9 @@ public static class Files {
             // `[T; ..=N]` needs the module that keeps the places of a population.
             .Concat(tokens.Zip(tokens.Skip(1)).Any(t => t is { First.Kind: TokenKind.Semicolon, Second.Kind: TokenKind.Inclusive or TokenKind.Range }) ? [(true, Checker.PlacesIn)] : [])
             // `==` may compare two views.
-            .Concat(tokens.Any(t => t.Kind is TokenKind.Equal or TokenKind.NotEqual) ? [(true, Checker.ViewsIn)] : [])];
+            .Concat(tokens.Any(t => t.Kind is TokenKind.Equal or TokenKind.NotEqual) ? [(true, Checker.ViewsIn)] : [])
+            // `hash(` has std mix what the value holds.
+            .Concat(tokens.Zip(tokens.Skip(1)).Any(t => t is { First.Kind: TokenKind.Name, Second.Kind: TokenKind.OpenParen } && source.Slice(t.First.Span) == "hash") ? [(true, Hashing.In)] : [])];
     }
 
     internal static List<string> Find(IEnumerable<string> paths, Func<string, Source> read) {

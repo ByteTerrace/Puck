@@ -1,6 +1,6 @@
 // edits mend it
 module Wrong
 fn mark(name: [u8]) -> u64 {
-  // says T011 placeholder "Maps.hash_text"
+  // says T011 placeholder "Hashes.of_text"
   return hash(name)
 }

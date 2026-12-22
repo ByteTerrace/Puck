@@ -23,11 +23,11 @@
 /// The text form leaves out where in a source a step comes from and what a `workload` measured. The tables have a
 /// number for the first in [Step.mark].
 module Pir
+import Growable
 import Kinds
 import Lists
 import Maps
 import Memory
-import Rooms
 
 /// In place of the number of a value, a step or a region: there is none.
 export const nowhere: u32 = greatest(u32)
@@ -436,8 +436,8 @@ export fn lane(of: Type) -> Type { return Type(kind = of.kind, lanes = 1, open =
 // Makes the first rows of a module that has none.
 positional fn start(m: &Module, from: &Memory.Source) -> bool {
   if m.symbols.count != 0 { return true }
-  return Rooms.push(to = &m.symbols, item = Span(), from = &from)
-      and Rooms.push(to = &m.shapes, item = Shape(), from = &from)
+  return Growable.push(to = &m.symbols, item = Span(), from = &from)
+      and Growable.push(to = &m.shapes, item = Shape(), from = &from)
 }
 
 /// The rows of [of] that [span] says, or `none` where not all of them lie there. They can be read until a row is pushed
@@ -456,24 +456,26 @@ export fn text(of: &Module, symbol: u32) -> [u8] {
 /// The number of the symbol [name], or `none` if nothing in the module has the name.
 export fn find(of: &Module, name: [u8]) -> u32? {
   if length(name) == 0 { return 0 }
-  return of.symbol_index.find(
-    hash = Maps.hash_text(text = name),
-    same = (number) { text(of = &of, symbol = number) == name },
-  )
+  return of.symbol_index.find_text(text = name, same = (number) { text(of = &of, symbol = number) == name })
 }
 
 /// The number of the symbol [name], which it gets here if the module does not have it yet, or `none` if [from] has no
 /// room.
 export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
   if not of.start(&from) { return none }
-  if let known = of.find(name) { return known }
-  let number = of.symbols.count
+  if length(name) == 0 { return 0 }
+  let next: u32 in 0..=Maps.most = of.symbols.count else { return none }
   let span = Span(at = of.text.count, count = u32(length(name))) else { return none }
-  if number > Maps.most { return none }
-  if not Rooms.push_all(to = &of.text, items = name, from = &from) { return none }
-  if not Rooms.push(to = &of.symbols, item = span, from = &from) { return none }
-  let hash = Maps.hash_text(text = name)
-  if not Rooms.put_number(into = &of.symbol_index, hash = hash, number = number, from = &from) { return none }
+  let number = Growable.find_or_insert_text(
+    into = &of.symbol_index,
+    text = name,
+    number = next,
+    same = (number) { text(of = &of, symbol = number) == name },
+    from = &from,
+  ) else { return none }
+  if number != next { return number }
+  if not Growable.push_all(to = &of.text, items = name, from = &from) { return none }
+  if not Growable.push(to = &of.symbols, item = span, from = &from) { return none }
   return number
 }
 
@@ -481,29 +483,34 @@ export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
 /// [from] has no room. What [like] says of its parts is not read.
 export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) -> u32? {
   if not of.start(&from) { return none }
-  var hash = hash(like.each, hash(like.type))
-  hash = hash(like.align, hash(like.count, hash))
-  for i in 0..length(parts) { hash = hash(parts[i], hash) }
-  if let known = of.shape_index.find(hash = hash, same = (number) {
-    if let other = of.shapes.get(number) {
-      other.type == like.type
-          and other.each == like.each
-          and other.count == like.count
-          and other.align == like.align
-          and (rows(of = of.parts.items, span = other.parts) else []) == parts
-    } else {
-      false
-    }
-  }) {
-    return known
-  }
+  let next: u32 in 0..=Maps.most = of.shapes.count else { return none }
+  let number = Growable.find_or_insert(
+    into = &of.shape_index,
+    hash = (seed) {
+      var hash = hash(like.each, hash(like.type, seed))
+      hash = hash(like.align, hash(like.count, hash))
+      for i in 0..length(parts) { hash = hash(parts[i], hash) }
+      hash
+    },
+    number = next,
+    same = (number) {
+      if let other = of.shapes.get(number) {
+        other.type == like.type
+            and other.each == like.each
+            and other.count == like.count
+            and other.align == like.align
+            and (rows(of = of.parts.items, span = other.parts) else []) == parts
+      } else {
+        false
+      }
+    },
+    from = &from,
+  ) else { return none }
+  if number != next { return number }
   var made = like
   made.parts = Span(at = of.parts.count, count = u32(length(parts))) else { return none }
-  let number = of.shapes.count
-  if number > Maps.most { return none }
-  if not Rooms.push_all(to = &of.parts, items = parts, from = &from) { return none }
-  if not Rooms.push(to = &of.shapes, item = made, from = &from) { return none }
-  if not Rooms.put_number(into = &of.shape_index, hash = hash, number = number, from = &from) { return none }
+  if not Growable.push_all(to = &of.parts, items = parts, from = &from) { return none }
+  if not Growable.push(to = &of.shapes, item = made, from = &from) { return none }
   return number
 }
 
