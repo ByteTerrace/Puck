@@ -1,0 +1,133 @@
+/// Loops that take a carry along. Where one is a single block that knows how many turns it takes, the carry stays in
+/// the processor's flag from turn to turn. The others here do not allow that, and all of them give the same numbers.
+module Carries
+
+const words: u64 = 6
+
+/// Writes `a + b + carry` to [out] and returns the carry out of it, which stays in the flag.
+export fn sum(a: [u64; 6], b: [u64; 6], carry: bool, n: u64 in 0..=words, out: &[u64; 6]) -> bool {
+  var over = carry
+  for i in 0..n {
+    let s = add_carry(a = a[i], b = b[i], carry = over)
+    out[i] = s.sum
+    over = s.carry
+  }
+  return over
+}
+
+/// Writes `a - b - borrow` to [out], from word [from] on, and returns the borrow out of it. It stays in the flag too.
+export fn difference(a: [u64; 6], b: [u64; 6], borrow: bool, from: u64 in 0..=words, out: &[u64; 6]) -> bool {
+  var under = borrow
+  for i in from..words {
+    let s = sub_borrow(a = a[i], b = b[i], borrow = under)
+    out[i] = s.difference
+    under = s.borrow
+  }
+  return under
+}
+
+/// The carry is asked for in each turn, so it leaves the flag.
+fn counted(a: [u64; 6], b: [u64; 6], carry: bool, n: u64 in 0..=words, out: &[u64; 6]) -> u64 in 0..=words {
+  var over = carry
+  var count: u64 in 0..=words = 0
+  for i in 0..n {
+    let s = add_carry(a = a[i], b = b[i], carry = over)
+    out[i] = s.sum
+    over = s.carry
+    if over { count = min(count + 1, words) }
+  }
+  return count
+}
+
+/// A sum of its own in each turn writes the flag.
+fn with_total(a: [u64; 6], b: [u64; 6], carry: bool, n: u64 in 0..=words, out: &[u64; 6]) -> bool {
+  var over = carry
+  var total: u64 = 0
+  for i in 0..n {
+    let s = add_carry(a = a[i], b = b[i], carry = over)
+    out[i] = s.sum
+    over = s.carry
+    total = wrap(total + s.sum * 3)
+  }
+  return over != (total == 1 and n == 0)
+}
+
+/// Two carries go along, and there is one flag.
+fn both(a: [u64; 6], b: [u64; 6], carry: bool, n: u64 in 0..=words, out: &[u64; 6]) -> bool {
+  var over = carry
+  var under = carry
+  for i in 0..n {
+    let s = add_carry(a = a[i], b = b[i], carry = over)
+    let d = sub_borrow(a = s.sum, b = b[i], borrow = under)
+    out[i] = d.difference
+    over = s.carry
+    under = d.borrow
+  }
+  return over == under
+}
+
+/// The loop can end in a turn, before its count does.
+fn until_zero(a: [u64; 6], b: [u64; 6], carry: bool, n: u64 in 0..=words, out: &[u64; 6]) -> bool {
+  var over = carry
+  for i in 0..n {
+    if b[i] == 0 and not over { return false }
+    let s = add_carry(a = a[i], b = b[i], carry = over)
+    out[i] = s.sum
+    over = s.carry
+  }
+  return over
+}
+
+// Long carries come up often: a word is drawn, or has ones or zeros only.
+fn drawn(seed: u64, which: u32, out: &[u64; 6]) {
+  for i in 0..6 {
+    let kind = (which >> (2 * i)) & 3
+    out[i] = if kind == 0 then 0 else if kind == 1 then wrap(seed * (2 * i + 1)) else greatest(u64)
+  }
+}
+
+property(x: u64, y: u64, which: u32, other: u32, carry: bool, n: u64 in 0..=words) {
+  let a = stack([u64; 6])
+  let b = stack([u64; 6])
+  drawn(seed = x, which = which, out = a)
+  drawn(seed = y, which = other, out = b)
+  // Word by word in 128 bits.
+  let right = stack([u64; 6])
+  var over: u128 in 0..=1 = if carry then 1 else 0
+  var times: u64 = 0
+  for i in 0..n {
+    let whole = u128(a[i]) + b[i] + over
+    right[i] = wrap(whole)
+    over = whole >> 64
+    if over == 1 { wrap(times += 1) }
+  }
+  let s = stack([u64; 6])
+  sum(a = a, b = b, carry = carry, n = n, out = s) == (over == 1)
+  s[..] == right[..]
+  let t = stack([u64; 6])
+  counted(a = a, b = b, carry = carry, n = n, out = t) == times and t[..] == right[..]
+  let u = stack([u64; 6])
+  with_total(a = a, b = b, carry = carry, n = n, out = u) == (over == 1) and u[..] == right[..]
+  let v = stack([u64; 6])
+  both(a = a, b = b, carry = carry, n = n, out = v)
+  for i in 0..n { v[i] == a[i] }
+  let w = stack([u64; 6])
+  if until_zero(a = a, b = b, carry = carry, n = n, out = w) { over == 1 and w[..] == right[..] }
+
+  // And back: the words from [n] on, of what they were made from.
+  let whole = stack([u64; 6])
+  let last = sum(a = a, b = b, carry = false, n = words, out = whole)
+  let back = stack([u64; 6])
+  let under = difference(a = whole, b = b, borrow = false, from = 0, out = back)
+  under == last and back[..] == a[..]
+  var less: i128 in 0..=1 = if carry then 1 else 0
+  let part = stack([u64; 6])
+  let end = difference(a = a, b = b, borrow = carry, from = n, out = part)
+  for i in n..words {
+    let one = i128(a[i]) - b[i] - less
+    let low: u64 = wrap(one)
+    part[i] == low
+    less = if one < 0 then 1 else 0
+  }
+  end == (less == 1)
+}

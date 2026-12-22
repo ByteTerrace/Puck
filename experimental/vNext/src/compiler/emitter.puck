@@ -626,8 +626,10 @@ positional fn improve(f: &Operations.Function, from: &Memory.Source) -> bool {
   let r = stack(Revisions.Revision)
   if not r.open(&f, &from) or not Shortcuts.run(&r) or not Joins.run(&r) { return false }
   Flags.run(&r)
+  Flags.turns(&r)
   f.operations = r.operations.used()
   f.operands = r.operands.used()
+  f.shapes = r.shapes
   f.labels = r.labels
   return not r.full
 }

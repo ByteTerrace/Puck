@@ -654,7 +654,61 @@ export positional fn counted(c: &Checking.Checking, op: Pir.Op, a: Checking.Foun
       a.after,
     )
   }
-  return Operators.work(&c, Operators.Made(op = op, range = made), a, Checking.Found())
+  let bits = Operators.width(a.kind)
+  if bits == 32 or bits == 64 { return Operators.work(&c, Operators.Made(op = op, range = made), a, Checking.Found()) }
+  return if bits < 32 then in_word(&c, op, a, made) else in_two(&c, op, a, made)
+}
+
+// How many bits of [a], which has fewer than 32, are as [op] says. [made] are the counts that there can be.
+positional fn in_word(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, made: Bounds.Range) -> Checking.Found {
+  let bits = Operators.width(a.kind)
+  var word = Operators.convert(&c, .convert, a, .u32, c.range(a))
+  if op == .trailing_zeros {
+    // A bit past the last one ends the count of zeros there.
+    let end = i256(1) << (bits & 31)
+    let sum = Operators.Made(op = .bits_or, range = Bounds.between(end, 2 * end - 1))
+    word = Operators.work(&c, sum, word, c.number(.u32, end, word.after))
+  }
+  let above: i256 = if op == .leading_zeros then sat(32 - i256(bits)) else 0
+  let range = Bounds.between(sat(made.low + above), sat(made.high + above))
+  var all = Operators.work(&c, Operators.Made(op = op, range = range), word, Checking.Found())
+  if op == .leading_zeros {
+    let less = Operators.Made(op = .subtract, range = made)
+    all = Operators.work(&c, less, all, c.number(.u32, above, all.after))
+  }
+  return Operators.convert(&c, .wrap, all, a.kind, made)
+}
+
+// The same for the 128 bits of [a]: the half that is looked at last only counts where the other one has no bit.
+positional fn in_two(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, made: Bounds.Range) -> Checking.Found {
+  let x = Operators.held(&c, a)
+  let full = Bounds.full(.u64)
+  let low = Operators.convert(&c, .wrap, x, .u64, full)
+  let past = Operators.work(&c, Operators.Made(op = .shift_right, range = full), x, c.number(.u128, 64, low.after))
+  let high = Operators.convert(&c, .wrap, past, .u64, full)
+  let one = Operators.Made(op = op, range = Bounds.between(0, 64))
+  if op == .count_ones {
+    let ones = Operators.work(&c, one, low, Checking.Found())
+    let more = Operators.work(&c, one, high, Checking.Found())
+    return Operators.convert(
+      &c,
+      .convert,
+      Operators.work(&c, Operators.Made(op = .add, range = made), ones, more),
+      .u128,
+      made,
+    )
+  }
+  let first = if op == .leading_zeros then high else low
+  let then_ = if op == .leading_zeros then low else high
+  let is = Operators.Made(op = .equal, range = Bounds.full(.bool))
+  let is_empty = Operators.work(&c, is, first, c.number(.u64, 0, high.after))
+  let rest = Operators.work(&c, one, then_, Checking.Found())
+  let sum = Operators.Made(op = .add, range = Bounds.between(64, 128))
+  let more = Operators.held(&c, Operators.work(&c, sum, rest, c.number(.u64, 64, rest.after)))
+  let own = Operators.held(&c, Operators.work(&c, one, first, Checking.Found()))
+  let pick = Operators.Made(op = .select, range = made)
+  let all = Operators.put(&c, pick, [is_empty.value, more.value, own.value], more, own)
+  return Operators.convert(&c, .convert, all, .u128, made)
 }
 
 positional fn bit_length(of: i256) -> i256 in 0..=128 { return 128 - lzcnt(wrap(u128(max(of, 0)))) }

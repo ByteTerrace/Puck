@@ -1,13 +1,13 @@
 /// [Arenas] and [Heaps] use [reserve] to set aside virtual addresses and [commit] to make pages accessible on demand.
 /// [decommit] discards page contents but keeps the reservation. [release] returns the range to the operating system.
 ///
-/// At startup the host fills a [System] with function pointers. The node uses `WinPaging` or `LinuxPaging` in src/os.
-/// The node, stub and compiler share this code without any library imports.
+/// This module imports no library: it calls the functions whose addresses are in a [System]. `WinPaging` and
+/// `LinuxPaging` in src/os find them through the host, and `Front.system` takes them for the compiler.
 ///
 ///     let system = stack(Pages.System)
-///     Pages.windows(to = &system, virtual_alloc = alloc, virtual_free = free)
-///     let at = Pages.reserve(by = &system, bytes = 1 << 30)
-///     if not Pages.commit(by = &system, at = at, bytes = 65536) { return false }
+///     system.windows(virtual_alloc = alloc, virtual_free = free)
+///     let at = system.reserve(1 << 30)
+///     if at == null or not system.commit(at = at, bytes = Pages.step) { return false }
 ///
 /// Reservations are multiples of [step] on both platforms, which is the allocation granularity of Windows. [commit] and
 /// [decommit] work on pages of [page] bytes. Pages read as zero on first commit and after a successful decommit and
@@ -32,6 +32,27 @@ export const step: u64 = 65536
 /// Max reservation size in bytes (2^46, 64 TiB; half of a 47-bit user address space).
 export const most: u64 = 1 << 46
 
+// The values of [System.kind] for a system whose functions are all there.
+const on_windows: u32 = 1
+const on_linux: u32 = 2
+
+// What `VirtualAlloc` and `VirtualFree` are asked to do, and the access that pages get, by their names in Windows.
+const mem_commit: u32 = 0x1000
+const mem_reserve: u32 = 0x2000
+const mem_decommit: u32 = 0x4000
+const mem_release: u32 = 0x8000
+const page_noaccess: u32 = 1
+const page_readwrite: u32 = 4
+
+// The same for `mmap`, `mprotect` and `madvise`, by their names in Linux.
+const prot_none: i32 = 0
+const prot_read: i32 = 1
+const prot_write: i32 = 2
+const map_private: i32 = 2
+const map_anonymous: i32 = 0x20
+const map_noreserve: i32 = 0x4000
+const madv_dontneed: i32 = 4
+
 /// A system holds the platform identifier and the addresses of its paging functions.
 export struct System {
   /// Backend: `1` Windows, `2` Linux, `0` uninitialized (calls fail or no-op).
@@ -49,14 +70,14 @@ export struct System {
 /// Configures [to] for Windows using `VirtualAlloc` ([virtual_alloc]) and `VirtualFree` ([virtual_free]) from
 /// `kernel32.dll`. Leaves [System.kind] at `0` if either pointer is `null`.
 export fn windows(to: &System, virtual_alloc: ptr, virtual_free: ptr) {
-  let kind = if virtual_alloc != null and virtual_free != null then 1 else 0
+  let kind: u32 = if virtual_alloc != null and virtual_free != null then on_windows else 0
   to = System(kind = kind, first = virtual_alloc, second = virtual_free, third = null, fourth = null)
 }
 
 /// Configures [to] for Linux using `mmap` ([map]), `mprotect` ([protect]), `madvise` ([advise]), and `munmap` ([unmap])
 /// from `libc.so.6`. Leaves [System.kind] at `0` if any pointer is `null`.
 export fn linux(to: &System, map: ptr, protect: ptr, advise: ptr, unmap: ptr) {
-  let kind = if map != null and protect != null and advise != null and unmap != null then 2 else 0
+  let kind: u32 = if map != null and protect != null and advise != null and unmap != null then on_linux else 0
   to = System(kind = kind, first = map, second = protect, third = advise, fourth = unmap)
 }
 
@@ -66,21 +87,41 @@ export fn whole(bytes: u64) -> u64? {
   return (bytes + (step - 1)) / step * step
 }
 
+property(bytes: u64 in 0..=most) {
+  let up = whole(bytes = bytes) else { return false }
+  up % step == 0 and up >= bytes and up - bytes < step
+}
+
+example {
+  whole(bytes = 0) == 0
+  whole(bytes = 1) == step
+  whole(bytes = step) == step
+  whole(bytes = most) == most
+  whole(bytes = most + 1) == none
+}
+
 /// Reserves [bytes] bytes of inaccessible address space and returns the base address or `null` on failure. The size
 /// must be a positive multiple of [step] no greater than [most]. The base has the same alignment.
 export fn reserve(by: &System, bytes: u64) -> ptr {
   if bytes == 0 or bytes > most or bytes % step != 0 { return null }
-  if by.kind == 1 {
-    // Windows aligns `MEM_RESERVE` allocations to 65,536 bytes. `PAGE_NOACCESS` denies access.
-    return virtual_alloc(at = by.first, address = null, size = bytes, kind = 0x2000, protect = 1)
+  if by.kind == on_windows {
+    // Windows aligns every reservation to [step] itself.
+    return virtual_alloc(at = by.first, address = null, size = bytes, kind = mem_reserve, protect = page_noaccess)
   }
-  if by.kind == 2 {
-    // Linux guarantees only page alignment. Map [step] extra bytes with `PROT_NONE`, `MAP_PRIVATE`, `MAP_ANONYMOUS`
-    // and `MAP_NORESERVE`, then unmap both ends around the aligned range.
-    let asked = bytes + step
-    let at = mmap(at = by.first, address = null, length = asked, protection = 0, flags = 0x4022, fd = -1, offset = 0)
-    if u64(at) == greatest(u64) or at == null { return null }
-    let before = wrap(step - u64(at) % step) % step
+  if by.kind == on_linux {
+    // Linux aligns only to [page]. Map [step] extra bytes, then unmap both ends around the aligned range.
+    let at = mmap(
+      at = by.first,
+      address = null,
+      length = bytes + step,
+      protection = prot_none,
+      flags = map_private | map_anonymous | map_noreserve,
+      fd = -1,
+      offset = 0,
+    )
+    // `mmap` returns -1 on failure, not `null`.
+    if u64(at) == greatest(u64) { return null }
+    let before = (step - u64(at) % step) % step
     let start = at + before
     if before != 0 { let _ = munmap(at = by.fourth, address = at, length = before) }
     let _ = munmap(at = by.fourth, address = start + bytes, length = step - before)
@@ -92,15 +133,16 @@ export fn reserve(by: &System, bytes: u64) -> ptr {
 /// Commits [bytes] bytes at [at] for reading and writing. The range must lie within a reservation and both ends must be
 /// multiples of [page]. New pages read as zero. Committing a page twice preserves its contents. Returns `true` for zero
 /// bytes and `false` on failure.
+///
+/// On Linux `true` means that the pages can be used, not that memory is set aside for them: by default Linux finds it
+/// at the first write to each page, and ends a process if there is none left.
 export fn commit(by: &System, at: ptr, bytes: u64) -> bool {
   if bytes == 0 { return true }
-  if by.kind == 1 {
-    // `MEM_COMMIT` with `PAGE_READWRITE` leaves existing data intact.
-    return virtual_alloc(at = by.first, address = at, size = bytes, kind = 0x1000, protect = 4) != null
+  if by.kind == on_windows {
+    return virtual_alloc(at = by.first, address = at, size = bytes, kind = mem_commit, protect = page_readwrite) != null
   }
-  if by.kind == 2 {
-    // `PROT_READ` and `PROT_WRITE` enable access. Linux supplies private memory on the first write to each page.
-    return mprotect(at = by.second, address = at, length = bytes, protection = 3) == 0
+  if by.kind == on_linux {
+    return mprotect(at = by.second, address = at, length = bytes, protection = prot_read | prot_write) == 0
   }
   return false
 }
@@ -108,14 +150,14 @@ export fn commit(by: &System, at: ptr, bytes: u64) -> bool {
 /// Discards [bytes] bytes starting at [at] but keeps the addresses reserved. Both must be multiples of [page]. On
 /// success the pages read as zero when recommitted. System errors go unreported.
 export fn decommit(by: &System, at: ptr, bytes: u64) {
+  // At the base of a reservation Windows takes a size of zero for all of it.
   if bytes == 0 { return }
-  if by.kind == 1 {
-    // `MEM_DECOMMIT` preserves the reservation.
-    let _ = virtual_free(at = by.second, address = at, size = bytes, kind = 0x4000)
-  } else if by.kind == 2 {
-    // `MADV_DONTNEED` discards the pages immediately. Revoking access makes stray reads and writes fault.
-    let _ = madvise(at = by.third, address = at, length = bytes, advice = 4)
-    let _ = mprotect(at = by.second, address = at, length = bytes, protection = 0)
+  if by.kind == on_windows {
+    let _ = virtual_free(at = by.second, address = at, size = bytes, kind = mem_decommit)
+  } else if by.kind == on_linux {
+    // The first call discards the contents. The second makes stray reads and writes fault, as they do on Windows.
+    let _ = madvise(at = by.third, address = at, length = bytes, advice = madv_dontneed)
+    let _ = mprotect(at = by.second, address = at, length = bytes, protection = prot_none)
   }
 }
 
@@ -123,18 +165,10 @@ export fn decommit(by: &System, at: ptr, bytes: u64) {
 /// `null` base does nothing. System errors go unreported.
 export fn release(by: &System, at: ptr, bytes: u64) {
   if at == null { return }
-  if by.kind == 1 {
-    // `MEM_RELEASE` requires the original base and a size of zero.
-    let _ = virtual_free(at = by.second, address = at, size = 0, kind = 0x8000)
-  } else if by.kind == 2 {
+  if by.kind == on_windows {
+    // Windows requires the original base and a size of zero.
+    let _ = virtual_free(at = by.second, address = at, size = 0, kind = mem_release)
+  } else if by.kind == on_linux {
     let _ = munmap(at = by.fourth, address = at, length = bytes)
   }
-}
-
-example {
-  whole(bytes = 0) == 0
-  whole(bytes = 1) == step
-  whole(bytes = step) == step
-  whole(bytes = most) == most
-  whole(bytes = most + 1) == none
 }
