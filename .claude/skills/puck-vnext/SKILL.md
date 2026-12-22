@@ -104,7 +104,7 @@ Use `puckc ask Chance` for signatures and summaries in file order. A lowercase q
 
 | Habit | What `.puck` requires |
 |---|---|
-| Positional or reordered call args | Name arguments and struct members in declaration order: `f(a = x, b = y)` (`T033`, `T021`). |
+| Positional or reordered call args | Name arguments and struct members in declaration order: `f(a = x, b = y)` (`T033`, `T021`). A `positional struct` for the rows of a table takes none: `const spellings: [Spelling] = [("add", .add, .two), ...]` (`experimental/vNext/cases/spellings.puck`). |
 | Assuming silent wrap or unchecked math | Math is proved in range. Exact width applies in comparisons, indices, slice ends, before `else`, and in every place that says its type: only the result must be proved to fit (`R001`). |
 | Converting integers at a place, `take(i = i32(i))` | Write `take(i = i)`. A result, argument, member, assignment or typed `let` takes an integer of any type that is proved to fit. |
 | An `else` that cannot happen, or a check asked again inside | Say it in the signature: `fn left(bag: u32, taken: u32) -> u32 where taken <= bag`, `where result <= length(v)`, `struct Span { low: i32 = 0 high: i32 = 0 } where low <= high`. The caller proves it, or its call takes an `else` (`R020`, `R021`). A struct with facts lies in `state` and arrives through an input, and a `script` header takes a `where` as a function does. A fact speaks of numbers up to 64 bits, and a `where` that no arguments can satisfy, as `where x < y and y < x`, is refused with each comparison that takes part (`T047`). |

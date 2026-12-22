@@ -686,6 +686,7 @@ public sealed partial class Checker {
             var each = s.Nodes.Zip(given.Members, (n, m) => Unwrapped(() => Fit(n, m.Type))).ToArray();
             return each.Any(e => e.Type.IsUnknown) ? UnknownValue : new Build(given, each);
         }
+        if (want is Ty.Record { Positional: true } row) return RecordValue(s, row);
         var target = want?.Pir is { IsVector: true } v ? v : null;
         want = Shared(want, s.Nodes);
         var element = want?.Pir is { } t && (t.IsVector || t.IsNumeric) ? new Ty.Plain(t.Element) : null;
@@ -1812,8 +1813,9 @@ public sealed partial class Checker {
                 (l, r) = (r, l);  // Text takes its length from what stands on the other side.
                 cmp = cmp.Mirrored;
             }
-            // Two vectors are equal if every lane is, and differ if any lane does.
-            if (cmp is Cmp.Eq or Cmp.Ne && (Laned(l) || Laned(r))) return AskedOfLanes(s, cmp == Cmp.Eq ? "all" : "any", s, cmp == Cmp.Eq);
+            // Two vectors are equal if every lane is, and differ if any lane does. A tuple beside a struct is no vector.
+            bool Row(Syntax tuple, Syntax beside) => tuple is { Kind: SyntaxKind.Group, Nodes.Count: > 1 } && Unwrapped(() => Own(beside)) is Ty.Record;
+            if (cmp is Cmp.Eq or Cmp.Ne && (Laned(l) || Laned(r)) && !Row(l, r) && !Row(r, l)) return AskedOfLanes(s, cmp == Cmp.Eq ? "all" : "any", s, cmp == Cmp.Eq);
             if (where != Where.Shader && (KeptIn(l) ?? KeptIn(r)) is { InPlace: true } array) {
                 var other = IsNone(l) ? r : l;
                 return cmp is not (Cmp.Eq or Cmp.Ne) || !IsNone(l) && !IsNone(r) ? Bad("T011", s.Span, new($"Cannot compare `{array}` whole") {
