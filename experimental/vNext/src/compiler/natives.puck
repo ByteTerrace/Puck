@@ -107,7 +107,7 @@ export positional fn extreme(
   if one.gives == .whole and two.gives == .whole { return operated(&c, op, one, two, want, node) }
   var paired = pair(&c, one, two, want.exact, node)
   if want.exact {
-    let kind = Numbers.meeting(&c, paired.a, paired.b)
+    let kind = Numbers.meeting(&c, paired.a, paired.b, want)
     if kind == .none { return never(&c, .more_than_128_bits, node) }
     let first = paired.a
     paired.a = Operators.beside(&c, first, paired.b, kind)
@@ -143,9 +143,9 @@ export positional fn clamped(
   }
   if value.kind != low.kind or value.kind != high.kind {
     if not want.exact { return never(&c, .clamp_of_other_types, node) }
-    let part = Numbers.meeting(&c, value, low)
+    let part = Numbers.meeting(&c, value, low, want)
     if part == .none { return never(&c, .more_than_128_bits, node) }
-    let kind = Numbers.meeting(&c, Operators.into(&c, value, part), high)
+    let kind = Numbers.meeting(&c, Operators.into(&c, value, part), high, want)
     if kind != value.kind { return never(&c, .clamp_of_other_types, node) }
     low = Operators.into(&c, low, kind)
     high = Operators.into(&c, high, kind)

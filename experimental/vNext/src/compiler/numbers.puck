@@ -20,19 +20,32 @@ const nowhere: u32 = Pir.nowhere
 // numbers, and from all others.
 const meeting_places: [[Kinds.Kind; 4]; 2] = [[.u64, .i64, .u128, .i128], [.i64, .u64, .i128, .u128]]
 
-/// The first of these types that holds all of [range], or none.
-export positional fn wider(signed: bool, range: Bounds.Range) -> Kinds.Kind {
+/// The first of these types that holds all of [range], or none. One of 256 bits is among them only where [grows]. Of a
+/// range that ends where the numbers here do nobody knows how far it goes.
+export positional fn wider(signed: bool, range: Bounds.Range, grows: bool) -> Kinds.Kind {
   for kind in meeting_places[if signed then 1 else 0] { if range.within(Bounds.full(kind)) { return kind } }
-  return .none
+  if not grows or range.low == least(i256) or range.high == greatest(i256) { return .none }
+  return if range.low >= 0 and not signed then .u256 else .i256
 }
 
-/// The type that [a] and [b] are both worked out in where an operator gives what numbers without an end would.
-export positional fn meeting(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Kinds.Kind {
+// Whether what is made of numbers of these types may have 256 bits, as [want] says.
+positional fn grows(want: Checking.Want, a: Kinds.Kind, b: Kinds.Kind) -> bool {
+  return want.room != .word or a.bytes() > 16 or b.bytes() > 16
+}
+
+/// The type that [a] and [b] are both worked out in where an operator gives what numbers without an end would, as
+/// [want] says.
+export positional fn meeting(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  b: Checking.Found,
+  want: Checking.Want,
+) -> Kinds.Kind {
   let x = c.range(a)
   let y = c.range(b)
   if a.kind == b.kind or Bounds.takes(a.kind, b.kind, y) { return a.kind }
   if Bounds.takes(b.kind, a.kind, x) { return b.kind }
-  return wider(a.kind.is_signed() and b.kind.is_signed(), x.join(y))
+  return wider(a.kind.is_signed() and b.kind.is_signed(), x.join(y), grows(want, a.kind, b.kind))
 }
 
 // ---- Operators
@@ -85,7 +98,7 @@ export positional fn operate(
   var b = right
   let own = sort(op)
   if want.exact {
-    let both = meeting(&c, a, b)
+    let both = meeting(&c, a, b, want)
     if both == .none {
       c.stop(.more_than_128_bits, node)
       return Checking.Found()
@@ -250,11 +263,12 @@ positional fn worked(
   let fits = Bounds.fits(op, made, kind)
   if want.exact and want.mode == .proved and not c.tries and (flips or not fits) {
     let all = if flips then made.join(Bounds.exactly(sat(0 - full.low))) else made
-    let wide = wider(kind.is_signed(), x.join(y).join(all))
+    let wide = wider(kind.is_signed(), x.join(y).join(all), grows(want, a.kind, b.kind))
     if wide == .none {
       c.stop(.more_than_128_bits, node)
       return a
     }
+    if wide.bytes() > 16 and kind.bytes() <= 16 { c.outside("arithmetic past 128 bits in the function body") }
     let p = Operators.into_whatever(&c, a, wide)
     let q = Operators.into_whatever(&c, b, wide)
     if p.gives == .number and q.gives == .number { return folded(&c, op, .proved, p, q, node) }
@@ -342,7 +356,7 @@ export positional fn compared(
       c.stop(.comparisons_of_other_values, node)
       return Checking.Found()
     }
-    let both = meeting(&c, a, b)
+    let both = meeting(&c, a, b, Checking.Want(room = .sums))
     if both == .none {
       c.stop(.more_than_128_bits, node)
       return Checking.Found()
@@ -509,7 +523,7 @@ export positional fn beside(
   if found.gives != .whole or not kind.is_integer() or found.range.within(Bounds.full(kind)) {
     return settled(&c, found, kind, node)
   }
-  return settled(&c, found, wider(kind.is_signed(), found.range), node)
+  return settled(&c, found, wider(kind.is_signed(), found.range, true), node)
 }
 
 /// What `kind(...)` makes of [of], with [mode] for what does not fit.
