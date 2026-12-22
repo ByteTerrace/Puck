@@ -1,0 +1,72 @@
+/// What the steps of a loop do to a number that they only add to. A whole number is proved to stay in its type at each
+/// step, so all steps together say where it comes to. A fixed-point number stops at an end of its type, and what came
+/// before that is lost: then the last steps, however many, bound how far it gets from there. Whether it may stop is
+/// what the first steps say, by how far they come on the way.
+///
+///     acc -= 4
+///     acc += 4     // All: 0. The first of them: -4..=0. The last of them: 0..=4.
+module Gains
+import Bounds
+import Kinds
+
+/// The sum of all steps, and what the first and the last of them add up to, from none of them to all.
+export struct Gain {
+  all: Bounds.Range = Bounds.Range()
+  first: Bounds.Range = Bounds.Range()
+  last: Bounds.Range = Bounds.Range()
+}
+
+/// One step, which adds a number in [by].
+export positional fn step(by: Bounds.Range) -> Gain {
+  let some = by.join(Bounds.Range())
+  return Gain(all = by, first = some, last = some)
+}
+
+positional fn sum(a: Bounds.Range, b: Bounds.Range) -> Bounds.Range { return Bounds.result(.add, a, b) }
+
+/// The steps [a] and then those of [b].
+export positional fn add(a: Gain, b: Gain) -> Gain {
+  return Gain(
+    all = sum(a.all, b.all),
+    first = a.first.join(sum(a.all, b.first)),
+    last = b.last.join(sum(a.last, b.all)),
+  )
+}
+
+/// The steps [a], or those of [b].
+export positional fn join(a: Gain, b: Gain) -> Gain {
+  return Gain(all = a.all.join(b.all), first = a.first.join(b.first), last = a.last.join(b.last))
+}
+
+/// The steps [a] up to [turns] times, one after the other.
+export positional fn times(a: Gain, turns: i256) -> Gain {
+  if turns <= 0 { return Gain() }
+  return Gain(
+    all = most(a.all, turns),
+    first = sum(a.first, most(a.all, sat(turns - 1))),
+    last = sum(a.last, most(a.all, sat(turns - 1))),
+  )
+}
+
+// What none to [turns] times a number in [one] is.
+positional fn most(one: Bounds.Range, turns: i256) -> Bounds.Range {
+  return Bounds.between(sat(turns * min(0, one.low)), sat(turns * max(0, one.high)))
+}
+
+/// Where the steps [a] take a number of [kind] that lies in [start].
+export positional fn from(a: Gain, start: Bounds.Range, kind: Kinds.Kind) -> Bounds.Range {
+  let full = Bounds.full(kind)
+  let is_whole = kind.is_integer() or sum(start, a.first).within(full)
+  return sum(start, if is_whole then a.all else a.last).meet(full)
+}
+
+example {
+  let turn = step(Bounds.exactly(-4)).add(step(Bounds.exactly(4))).add(step(Bounds.exactly(1)))
+  turn.all.is_one() and turn.all.low == 1 and turn.first.low == -4 and turn.first.high == 1 and turn.last.high == 5
+  let four = turn.times(4)
+  four.all == Bounds.between(0, 4)
+  let least = Bounds.full(.fixed64).low
+  four.from(Bounds.exactly(0), .fixed64) == Bounds.between(0, 4)
+  four.from(Bounds.exactly(least), .fixed64) == Bounds.between(least, sat(least + 8))
+  four.from(Bounds.exactly(0), .u32) == Bounds.between(0, 4)
+}

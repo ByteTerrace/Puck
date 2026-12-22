@@ -8,6 +8,7 @@ module Checking
 import Bounds
 import Draft
 import Edited
+import Gains
 import Grammar
 import Kinds
 import Learned
@@ -97,6 +98,8 @@ export struct End {
   value: u32 = nowhere
   range: Bounds.Range = Bounds.Range()
   steady: bool = false   /// Whether all that a loop does with it is to add to it.
+  /// What the steps of a loop on trial did to it since its turn began, or none if there was no step.
+  gain: Gains.Gain? = none
 }
 
 /// A local, or a value that stays what it is.
@@ -106,7 +109,7 @@ export struct Side { at: u32 = nowhere is_local: bool = false }
 export struct Pair { low: Side high: Side gap: i256 stands: bool = true }
 
 /// The loop whose body is walked, for whoever ends a turn of it: which locals it takes along, what they began this turn
-/// with and how much more each was at the ends of it by now (in [Checking.ended]), and what has to stand there.
+/// with and what its steps did to each by now (in [Checking.ended]), and what has to stand there.
 export struct Turn {
   merged: Pir.Span = Pir.Span()
   ended: u32 = 0
@@ -193,6 +196,7 @@ export struct Checking {
   saved: Lists.List(u32)         /// The values that locals had where the ways began that are walked now.
   merged: Lists.List(u32)        /// The locals that ways or loops around this place change.
   ended: Lists.List(End)         /// What they were at the ends of ways.
+  gained: Lists.List(End)        /// The values that a loop on trial added to others, each with its gain.
   pairs: Lists.List(Pair)        /// What the loops around this place leave standing.
   turn: Turn
   dead: bool                     /// Whether nothing gets here.

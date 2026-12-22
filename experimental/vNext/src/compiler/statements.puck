@@ -187,7 +187,16 @@ positional fn gather(c: &Checking.Checking, ask: u32, merged: Pir.Span, yes: Wen
     let b = ended(&c, no, k).range
     let range = if yes.dead then b else if no.dead then a else a.join(b)
     set(&c, at, c.draft.value(c.draft.code.type(local.value), range, local.label))
-    c.kept.push(&c.args, (c.locals.get(at) else local).value)
+    let value = (c.locals.get(at) else local).value
+    c.kept.push(&c.args, value)
+    if c.tries {
+      Turns.meet(
+        &c,
+        value,
+        ended(&c, if yes.dead then no else yes, k).value,
+        ended(&c, if no.dead then yes else no, k).value,
+      )
+    }
   }
   let results = Checking.args_of(&c, from, c.args.count)
   let _ = c.draft.branch(ask, yes.region, if nothing then nowhere else no.region, results, answers)
@@ -691,6 +700,7 @@ positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Found {
 }
 
 positional fn assign(c: &Checking.Checking, node: u32) {
+  if Turns.follows(&c, node) { return }
   let to = Records.place(&c, c.target(node))
   let last = c.part(node, max(c.count(node), 1) - 1)
   if to.locals.count == 0 or c.kind(last) == .Block {
@@ -1010,6 +1020,7 @@ positional fn try_turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> bool
   let merged = c.merged.count
   let from = c.draft.here()
   c.tries = how == .gains
+  c.gained.clear()
   let _ = nested_turn(&c, &l, how) else Went(region = 0, kept = Learned.Kept(), dead = false, ended = 0)
   c.tries = false
   c.draft.cut(from)
