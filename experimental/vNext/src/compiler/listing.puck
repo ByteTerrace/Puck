@@ -3,432 +3,94 @@
 module Listing
 import Instructions
 import Texts
-import Views
 
-// Which operands an instruction has is said by its shape, a text of operands with a comma and a space between them. An
-// operand is the letter of a field and the width of its register: `r`, `m` and `v` stand for the reg, r/m and vvvv
-// fields, and `1`, `2`, `4` and `8` for that many bytes, `x`, `y` and `z` for an xmm, ymm or zmm register and `n` for 8
-// bytes with REX.W and 4 without. `m` alone, or after the name of a size, is a memory operand. `e` with a width is the
-// r/m field either way: a register of that width, or memory of that size. `i` is the number that the instruction
-// holds, `u` one byte of it without a sign, `t` the target of a jump or a call, and `=` stands before a register that
-// the form always uses.
-//
-// A form that belongs to no family. Its key is the map, the opcode, the prefix, REX.W or VEX.W, the vectors (0 for a
-// form with neither VEX nor EVEX, 1 and 2 for VEX with 128 and 256 bits, 3, 4 and 5 for EVEX with 128, 256 and 512),
-// whether the r/m field is memory, and the reg field where it names the operation, or `*`. The rows were made by
-// matching the instructions of the node, the launcher and the worlds against what llvm-objdump 23.1 prints.
-struct Form { key: [u8] name: [u8] shape: [u8] }
+positional fn say(w: &Texts.Writer, text: [u8]) { Texts.write(w = &w, text = text) }
 
-const forms = [
-  Form(key = "0 63 00 1 0 0 *", name = "movsxd", shape = "r8, m4"),
-  Form(key = "0 63 00 1 0 1 *", name = "movsxd", shape = "r8, dword m"),
-  Form(key = "0 89 66 0 0 1 *", name = "mov", shape = "word m, r2"),
-  Form(key = "0 8D 00 0 0 1 *", name = "lea", shape = "r4, m"),
-  Form(key = "0 8D 00 1 0 1 *", name = "lea", shape = "r8, m"),
-  Form(key = "0 90 00 0 0 0 *", name = "nop", shape = ""),
-  Form(key = "0 90 66 0 0 0 *", name = "nop", shape = ""),
-  Form(key = "0 99 00 0 0 0 *", name = "cdq", shape = ""),
-  Form(key = "0 99 00 1 0 0 *", name = "cqo", shape = ""),
-  Form(key = "0 C3 00 0 0 0 *", name = "ret", shape = ""),
-  Form(key = "0 E8 00 0 0 0 *", name = "call", shape = "t"),
-  Form(key = "0 E9 00 0 0 0 *", name = "jmp", shape = "t"),
-  Form(key = "0 EB 00 0 0 0 *", name = "jmp", shape = "t"),
-  Form(key = "1 01 00 0 0 0 *", name = "xgetbv", shape = ""),
-  Form(key = "1 10 00 0 0 1 *", name = "movups", shape = "rx, xmmword m"),
-  Form(key = "1 10 00 0 1 1 *", name = "vmovups", shape = "rx, xmmword m"),
-  Form(key = "1 10 66 0 2 1 *", name = "vmovupd", shape = "ry, ymmword m"),
-  Form(key = "1 10 F3 0 0 1 *", name = "movss", shape = "rx, dword m"),
-  Form(key = "1 11 00 0 0 1 *", name = "movups", shape = "xmmword m, rx"),
-  Form(key = "1 11 00 0 1 1 *", name = "vmovups", shape = "xmmword m, rx"),
-  Form(key = "1 11 66 0 2 1 *", name = "vmovupd", shape = "ymmword m, ry"),
-  Form(key = "1 11 F3 0 0 1 *", name = "movss", shape = "dword m, rx"),
-  Form(key = "1 1F 00 0 0 1 *", name = "nop", shape = "dword m"),
-  Form(key = "1 1F 66 0 0 1 *", name = "nop", shape = "word m"),
-  Form(key = "1 28 00 0 0 0 *", name = "movaps", shape = "rx, mx"),
-  Form(key = "1 2A F2 1 0 0 *", name = "cvtsi2sd", shape = "rx, m8"),
-  Form(key = "1 2A F3 1 0 0 *", name = "cvtsi2ss", shape = "rx, m8"),
-  Form(key = "1 2A F3 1 1 0 *", name = "vcvtsi2ss", shape = "rx, vx, m8"),
-  Form(key = "1 2C F2 1 0 0 *", name = "cvttsd2si", shape = "r8, mx"),
-  Form(key = "1 2D F2 1 0 0 *", name = "cvtsd2si", shape = "r8, mx"),
-  Form(key = "1 2E 00 0 0 0 *", name = "ucomiss", shape = "rx, mx"),
-  Form(key = "1 57 00 0 0 0 *", name = "xorps", shape = "rx, mx"),
-  Form(key = "1 57 00 0 1 0 *", name = "vxorps", shape = "rx, vx, mx"),
-  Form(key = "1 58 F3 0 1 0 *", name = "vaddss", shape = "rx, vx, mx"),
-  Form(key = "1 62 66 0 0 0 *", name = "punpckldq", shape = "rx, mx"),
-  Form(key = "1 6C 66 0 0 0 *", name = "punpcklqdq", shape = "rx, mx"),
-  Form(key = "1 6E 66 0 0 0 *", name = "movd", shape = "rx, m4"),
-  Form(key = "1 6E 66 0 1 0 *", name = "vmovd", shape = "rx, m4"),
-  Form(key = "1 6E 66 1 0 0 *", name = "movq", shape = "rx, m8"),
-  Form(key = "1 6E 66 1 1 0 *", name = "vmovq", shape = "rx, m8"),
-  Form(key = "1 6F 66 0 2 0 *", name = "vmovdqa", shape = "ry, my"),
-  Form(key = "1 6F 66 1 5 0 *", name = "vmovdqa64", shape = "rz, mz"),
-  Form(key = "1 6F F3 1 5 1 *", name = "vmovdqu64", shape = "rz, zmmword m"),
-  Form(key = "1 70 66 0 0 0 *", name = "pshufd", shape = "rx, mx, i"),
-  Form(key = "1 70 66 0 2 0 *", name = "vpshufd", shape = "ry, my, i"),
-  Form(key = "1 71 66 0 1 0 2", name = "vpsrlw", shape = "vx, mx, i"),
-  Form(key = "1 71 66 0 2 0 2", name = "vpsrlw", shape = "vy, my, i"),
-  Form(key = "1 71 66 0 2 0 6", name = "vpsllw", shape = "vy, my, i"),
-  Form(key = "1 72 66 0 2 0 2", name = "vpsrld", shape = "vy, my, i"),
-  Form(key = "1 72 66 0 2 0 6", name = "vpslld", shape = "vy, my, i"),
-  Form(key = "1 73 66 0 2 0 2", name = "vpsrlq", shape = "vy, my, i"),
-  Form(key = "1 73 66 0 2 0 6", name = "vpsllq", shape = "vy, my, i"),
-  Form(key = "1 74 66 0 2 0 *", name = "vpcmpeqb", shape = "ry, vy, my"),
-  Form(key = "1 75 66 0 2 0 *", name = "vpcmpeqw", shape = "ry, vy, my"),
-  Form(key = "1 76 66 0 0 0 *", name = "pcmpeqd", shape = "rx, mx"),
-  Form(key = "1 76 66 0 2 0 *", name = "vpcmpeqd", shape = "ry, vy, my"),
-  Form(key = "1 77 00 0 0 0 *", name = "vzeroupper", shape = ""),
-  Form(key = "1 7E 66 0 0 0 *", name = "movd", shape = "m4, rx"),
-  Form(key = "1 7E 66 0 1 0 *", name = "vmovd", shape = "m4, rx"),
-  Form(key = "1 7E 66 1 0 0 *", name = "movq", shape = "m8, rx"),
-  Form(key = "1 7E 66 1 1 0 *", name = "vmovq", shape = "m8, rx"),
-  Form(key = "1 7F F3 1 5 1 *", name = "vmovdqu64", shape = "zmmword m, rz"),
-  Form(key = "1 A2 00 0 0 0 *", name = "cpuid", shape = ""),
-  Form(key = "1 B1 F0 0 0 1 *", name = "lock", shape = ""),
-  Form(key = "1 B1 F0 1 0 1 *", name = "lock", shape = ""),
-  Form(key = "1 B9 00 0 0 1 *", name = "ud1", shape = "r4, dword m"),
-  Form(key = "1 C1 F0 0 0 1 *", name = "lock", shape = ""),
-  Form(key = "1 C1 F0 1 0 1 *", name = "lock", shape = ""),
-  Form(key = "1 C6 00 0 0 0 *", name = "shufps", shape = "rx, mx, i"),
-  Form(key = "1 C6 00 0 1 0 *", name = "vshufps", shape = "rx, vx, mx, i"),
-  Form(key = "1 D4 66 0 2 0 *", name = "vpaddq", shape = "ry, vy, my"),
-  Form(key = "1 D5 66 0 2 0 *", name = "vpmullw", shape = "ry, vy, my"),
-  Form(key = "1 D7 66 0 2 0 *", name = "vpmovmskb", shape = "r4, my"),
-  Form(key = "1 D8 66 0 2 0 *", name = "vpsubusb", shape = "ry, vy, my"),
-  Form(key = "1 D9 66 0 2 0 *", name = "vpsubusw", shape = "ry, vy, my"),
-  Form(key = "1 DA 66 0 1 0 *", name = "vpminub", shape = "rx, vx, mx"),
-  Form(key = "1 DA 66 0 2 0 *", name = "vpminub", shape = "ry, vy, my"),
-  Form(key = "1 DB 66 0 0 0 *", name = "pand", shape = "rx, mx"),
-  Form(key = "1 DB 66 0 2 0 *", name = "vpand", shape = "ry, vy, my"),
-  Form(key = "1 DC 66 0 2 0 *", name = "vpaddusb", shape = "ry, vy, my"),
-  Form(key = "1 DD 66 0 2 0 *", name = "vpaddusw", shape = "ry, vy, my"),
-  Form(key = "1 DE 66 0 2 0 *", name = "vpmaxub", shape = "ry, vy, my"),
-  Form(key = "1 EB 66 0 0 0 *", name = "por", shape = "rx, mx"),
-  Form(key = "1 EB 66 0 2 0 *", name = "vpor", shape = "ry, vy, my"),
-  Form(key = "1 EF 66 0 0 0 *", name = "pxor", shape = "rx, mx"),
-  Form(key = "1 EF 66 0 2 0 *", name = "vpxor", shape = "ry, vy, my"),
-  Form(key = "1 F4 66 0 2 0 *", name = "vpmuludq", shape = "ry, vy, my"),
-  Form(key = "1 F6 66 0 2 0 *", name = "vpsadbw", shape = "ry, vy, my"),
-  Form(key = "1 F8 66 0 2 0 *", name = "vpsubb", shape = "ry, vy, my"),
-  Form(key = "1 F9 66 0 2 0 *", name = "vpsubw", shape = "ry, vy, my"),
-  Form(key = "1 FA 66 0 0 0 *", name = "psubd", shape = "rx, mx"),
-  Form(key = "1 FA 66 0 2 0 *", name = "vpsubd", shape = "ry, vy, my"),
-  Form(key = "1 FB 66 0 2 0 *", name = "vpsubq", shape = "ry, vy, my"),
-  Form(key = "1 FC 66 0 2 0 *", name = "vpaddb", shape = "ry, vy, my"),
-  Form(key = "1 FD 66 0 2 0 *", name = "vpaddw", shape = "ry, vy, my"),
-  Form(key = "1 FE 66 0 0 0 *", name = "paddd", shape = "rx, mx"),
-  Form(key = "1 FE 66 0 2 0 *", name = "vpaddd", shape = "ry, vy, my"),
-  Form(key = "2 00 66 0 0 0 *", name = "pshufb", shape = "rx, mx"),
-  Form(key = "2 17 66 0 2 0 *", name = "vptest", shape = "ry, my"),
-  Form(key = "2 29 66 0 2 0 *", name = "vpcmpeqq", shape = "ry, vy, my"),
-  Form(key = "2 37 66 0 2 0 *", name = "vpcmpgtq", shape = "ry, vy, my"),
-  Form(key = "2 3A 66 0 1 0 *", name = "vpminuw", shape = "rx, vx, mx"),
-  Form(key = "2 3A 66 0 2 0 *", name = "vpminuw", shape = "ry, vy, my"),
-  Form(key = "2 3B 66 0 0 0 *", name = "pminud", shape = "rx, mx"),
-  Form(key = "2 3B 66 0 2 0 *", name = "vpminud", shape = "ry, vy, my"),
-  Form(key = "2 3E 66 0 2 0 *", name = "vpmaxuw", shape = "ry, vy, my"),
-  Form(key = "2 3F 66 0 0 0 *", name = "pmaxud", shape = "rx, mx"),
-  Form(key = "2 3F 66 0 2 0 *", name = "vpmaxud", shape = "ry, vy, my"),
-  Form(key = "2 40 66 0 0 0 *", name = "pmulld", shape = "rx, mx"),
-  Form(key = "2 40 66 0 2 0 *", name = "vpmulld", shape = "ry, vy, my"),
-  Form(key = "2 41 66 0 1 0 *", name = "vphminposuw", shape = "rx, mx"),
-  Form(key = "2 58 66 0 2 0 *", name = "vpbroadcastd", shape = "ry, mx"),
-  Form(key = "2 59 66 0 2 0 *", name = "vpbroadcastq", shape = "ry, mx"),
-  Form(key = "2 78 66 0 2 0 *", name = "vpbroadcastb", shape = "ry, mx"),
-  Form(key = "2 79 66 0 2 0 *", name = "vpbroadcastw", shape = "ry, mx"),
-  Form(key = "2 CB 00 0 0 0 *", name = "sha256rnds2", shape = "rx, mx, =xmm0"),
-  Form(key = "2 CC 00 0 0 0 *", name = "sha256msg1", shape = "rx, mx"),
-  Form(key = "2 CD 00 0 0 0 *", name = "sha256msg2", shape = "rx, mx"),
-  Form(key = "2 F0 00 0 0 1 *", name = "movbe", shape = "r4, dword m"),
-  Form(key = "2 F0 00 1 0 1 *", name = "movbe", shape = "r8, qword m"),
-  Form(key = "2 F1 00 1 0 1 *", name = "movbe", shape = "qword m, r8"),
-  Form(key = "2 F1 F2 1 0 0 *", name = "crc32", shape = "r8, m8"),
-  Form(key = "2 F2 00 0 1 0 *", name = "andn", shape = "r4, v4, m4"),
-  Form(key = "2 F2 00 0 1 1 *", name = "andn", shape = "r4, v4, dword m"),
-  Form(key = "2 F2 00 1 1 0 *", name = "andn", shape = "r8, v8, m8"),
-  Form(key = "2 F2 00 1 1 1 *", name = "andn", shape = "r8, v8, qword m"),
-  Form(key = "2 F5 F2 0 1 0 *", name = "pdep", shape = "r4, v4, m4"),
-  Form(key = "2 F5 F2 1 1 0 *", name = "pdep", shape = "r8, v8, m8"),
-  Form(key = "2 F5 F3 0 1 0 *", name = "pext", shape = "r4, v4, m4"),
-  Form(key = "2 F5 F3 1 1 0 *", name = "pext", shape = "r8, v8, m8"),
-  Form(key = "2 F6 66 1 0 0 *", name = "adcx", shape = "r8, m8"),
-  Form(key = "2 F6 66 1 0 1 *", name = "adcx", shape = "r8, qword m"),
-  Form(key = "2 F6 F2 1 1 0 *", name = "mulx", shape = "r8, v8, m8"),
-  Form(key = "2 F6 F2 1 1 1 *", name = "mulx", shape = "r8, v8, qword m"),
-  Form(key = "2 F6 F3 1 0 0 *", name = "adox", shape = "r8, m8"),
-  Form(key = "2 F6 F3 1 0 1 *", name = "adox", shape = "r8, qword m"),
-  Form(key = "2 F7 66 0 1 0 *", name = "shlx", shape = "r4, m4, v4"),
-  Form(key = "2 F7 66 1 1 0 *", name = "shlx", shape = "r8, m8, v8"),
-  Form(key = "2 F7 F2 0 1 0 *", name = "shrx", shape = "r4, m4, v4"),
-  Form(key = "2 F7 F2 1 1 0 *", name = "shrx", shape = "r8, m8, v8"),
-  Form(key = "2 F7 F3 1 1 0 *", name = "sarx", shape = "r8, m8, v8"),
-  Form(key = "3 02 66 0 2 0 *", name = "vpblendd", shape = "ry, vy, my, i"),
-  Form(key = "3 0E 66 0 2 0 *", name = "vpblendw", shape = "ry, vy, my, i"),
-  Form(key = "3 0F 66 0 0 0 *", name = "palignr", shape = "rx, mx, i"),
-  Form(key = "3 16 66 0 0 0 *", name = "pextrd", shape = "m4, rx, i"),
-  Form(key = "3 16 66 0 1 0 *", name = "vpextrd", shape = "m4, rx, i"),
-  Form(key = "3 16 66 1 0 0 *", name = "pextrq", shape = "m8, rx, i"),
-  Form(key = "3 16 66 1 1 0 *", name = "vpextrq", shape = "m8, rx, i"),
-  Form(key = "3 22 66 0 0 0 *", name = "pinsrd", shape = "rx, m4, i"),
-  Form(key = "3 22 66 0 1 0 *", name = "vpinsrd", shape = "rx, vx, m4, i"),
-  Form(key = "3 22 66 1 0 0 *", name = "pinsrq", shape = "rx, m8, i"),
-  Form(key = "3 22 66 1 1 0 *", name = "vpinsrq", shape = "rx, vx, m8, i"),
-  Form(key = "3 25 66 0 3 0 *", name = "vpternlogd", shape = "rx, vx, mx, u"),
-  Form(key = "3 25 66 0 3 1 *", name = "vpternlogd", shape = "rx, vx, xmmword m, u"),
-  Form(key = "3 25 66 0 4 0 *", name = "vpternlogd", shape = "ry, vy, my, u"),
-  Form(key = "3 25 66 0 4 1 *", name = "vpternlogd", shape = "ry, vy, ymmword m, u"),
-  Form(key = "3 25 66 0 5 0 *", name = "vpternlogd", shape = "rz, vz, mz, u"),
-  Form(key = "3 25 66 0 5 1 *", name = "vpternlogd", shape = "rz, vz, zmmword m, u"),
-  Form(key = "3 25 66 1 3 0 *", name = "vpternlogq", shape = "rx, vx, mx, u"),
-  Form(key = "3 25 66 1 3 1 *", name = "vpternlogq", shape = "rx, vx, xmmword m, u"),
-  Form(key = "3 25 66 1 4 0 *", name = "vpternlogq", shape = "ry, vy, my, u"),
-  Form(key = "3 25 66 1 4 1 *", name = "vpternlogq", shape = "ry, vy, ymmword m, u"),
-  Form(key = "3 25 66 1 5 0 *", name = "vpternlogq", shape = "rz, vz, mz, u"),
-  Form(key = "3 25 66 1 5 1 *", name = "vpternlogq", shape = "rz, vz, zmmword m, u"),
-  Form(key = "3 38 66 0 2 0 *", name = "vinserti128", shape = "ry, vy, mx, i"),
-  Form(key = "3 39 66 0 2 0 *", name = "vextracti128", shape = "mx, ry, i"),
-  Form(key = "3 44 66 0 0 0 *", name = "pclmulqdq", shape = "rx, mx, i"),
-  Form(key = "3 44 66 0 1 0 *", name = "vpclmulqdq", shape = "rx, vx, mx, i"),
-  Form(key = "3 4C 66 0 2 0 *", name = "vpblendvb", shape = "ry, vy, my, i"),
-  Form(key = "3 F0 F2 0 1 0 *", name = "rorx", shape = "r4, m4, i"),
-  Form(key = "3 F0 F2 1 1 0 *", name = "rorx", shape = "r8, m8, i")
+// The members of the families in the names of the table, each family behind its letter.
+const members = [
+  "a add or adc sbb and sub xor cmp ",
+  "s rol ror rcl rcr shl shr sal sar ",
+  "f add mul cvt cvt sub min div max ",
+  "c o no b ae e ne be a s ns p np l ge le g ",
 ]
+// The general registers by their numbers, those of 8 bytes and those of 1. The names of 4 and 2 bytes are the first ones
+// with an e for the r, and without it.
+const names = "rax rcx rdx rbx rsp rbp rsi rdi "
+const low_names = "al cl dl bl spl bpl sil dil "
 
-struct Word { text: [u8] }
-
-const conditions = [
-  Word(text = "o"),
-  Word(text = "no"),
-  Word(text = "b"),
-  Word(text = "ae"),
-  Word(text = "e"),
-  Word(text = "ne"),
-  Word(text = "be"),
-  Word(text = "a"),
-  Word(text = "s"),
-  Word(text = "ns"),
-  Word(text = "p"),
-  Word(text = "np"),
-  Word(text = "l"),
-  Word(text = "ge"),
-  Word(text = "le"),
-  Word(text = "g")
-]
-
-// The operations that the reg field names in each group. An empty one is none that has a name here.
-const sums = [
-  Word(text = "add"),
-  Word(text = "or"),
-  Word(text = "adc"),
-  Word(text = "sbb"),
-  Word(text = "and"),
-  Word(text = "sub"),
-  Word(text = "xor"),
-  Word(text = "cmp")
-]
-const shifts = [
-  Word(text = "rol"),
-  Word(text = "ror"),
-  Word(text = "rcl"),
-  Word(text = "rcr"),
-  Word(text = "shl"),
-  Word(text = "shr"),
-  Word(text = ""),
-  Word(text = "sar")
-]
-const products = [
-  Word(text = "test"),
-  Word(text = ""),
-  Word(text = "not"),
-  Word(text = "neg"),
-  Word(text = "mul"),
-  Word(text = "imul"),
-  Word(text = "div"),
-  Word(text = "idiv")
-]
-const single_bits = [
-  Word(text = ""),
-  Word(text = ""),
-  Word(text = ""),
-  Word(text = ""),
-  Word(text = "bt"),
-  Word(text = "bts"),
-  Word(text = "btr"),
-  Word(text = "btc")
-]
-const jumps_far = [
-  Word(text = ""),
-  Word(text = ""),
-  Word(text = "call"),
-  Word(text = ""),
-  Word(text = "jmp"),
-  Word(text = ""),
-  Word(text = "push"),
-  Word(text = "")
-]
-// Arithmetic on one number of single or double precision, by the opcode from 0x58 on.
-const scalars = [
-  Word(text = "add"),
-  Word(text = "mul"),
-  Word(text = ""),
-  Word(text = ""),
-  Word(text = "sub"),
-  Word(text = "min"),
-  Word(text = "div"),
-  Word(text = "max")
-]
-
-// The first eight general registers, by the bytes that are named.
-const whole_names = [
-  Word(text = "rax"),
-  Word(text = "rcx"),
-  Word(text = "rdx"),
-  Word(text = "rbx"),
-  Word(text = "rsp"),
-  Word(text = "rbp"),
-  Word(text = "rsi"),
-  Word(text = "rdi")
-]
-const byte_names = [
-  Word(text = "al"),
-  Word(text = "cl"),
-  Word(text = "dl"),
-  Word(text = "bl"),
-  Word(text = "spl"),
-  Word(text = "bpl"),
-  Word(text = "sil"),
-  Word(text = "dil")
-]
-
-// The mnemonic of a form, in two parts, and its shape.
-struct Named { stem: [u8] ending: [u8] shape: [u8] }
-
-positional fn named(stem: [u8], ending: [u8], shape: [u8]) -> Named? {
-  if length(stem) == 0 { return none }
-  return Named(stem = stem, ending = ending, shape = shape)
+// Word number `k` of `text`, whose words end with a space.
+positional fn word(text: [u8], k: u32) -> [u8] {
+  var from: u64 = 0
+  var left = k
+  for i in 0..length(text) {
+    if text[i] != ' ' { continue }
+    if left == 0 { return text[from..i] else "" }
+    left = sat(left - 1)
+    from = i + 1
+  }
+  return ""
 }
 
-// The families of the opcodes of one byte: each operation of a group and each register that an opcode names, of 32 and
-// 64 bits, on a register or memory. A form of one byte, or of a fixed width, has no REX.W here.
-positional fn main_family(i: Instructions.Step) -> Named? {
-  let op = i.opcode
-  let group = Instructions.extension(of = i)
-  if op < 0x40 and op & 7 < 4 {
-    let sum = sums[op >> 3].text
-    if op & 1 == 0 {
-      if i.wide { return none }
-      return named(sum, "", if op & 2 == 0 then "e1, r1" else "r1, e1")
+// Writes the name of `row`, or of the member `member` of a family.
+positional fn put_member(w: &Texts.Writer, row: Instructions.Row, member: u8) {
+  var family = false
+  for k in 0..16 {
+    let letter = u8((row.name >> (8 * k)) & 0xFF)
+    if family {
+      for j in 0..length(members) {
+        let own = members[j]
+        if own[0] == letter { say(&w, word(own, 1 + u32(member))) }
+      }
+    } else if letter != '$' and letter != 0 {
+      Texts.write_low_bytes(w = &w, value = letter, count = 1)
     }
-    return named(sum, "", if op & 2 == 0 then "en, rn" else "rn, en")
+    family = letter == '$'
   }
-  if op == 0x81 or op == 0x83 { return named(sums[group].text, "", "en, i") }
-  if op == 0x85 { return named("test", "", "en, rn") }
-  if op == 0x87 { return named("xchg", "", "en, rn") }
-  if op == 0x89 { return named("mov", "", "en, rn") }
-  if op == 0x8B { return named("mov", "", "rn, en") }
-  if op == 0xC7 and group == 0 { return named("mov", "", "en, i") }
-  if op == 0x69 or op == 0x6B { return named("imul", "", "rn, en, i") }
-  if op == 0xC1 { return named(shifts[group].text, "", "en, i") }
-  if op == 0xD3 { return named(shifts[group].text, "", "en, =cl") }
-  if op == 0xF7 { return named(products[group].text, "", if group == 0 then "en, i" else "en") }
-  if op >= 0xB8 and op < 0xC0 { return named("mov", if i.wide then "abs" else "", "mn, i") }
-  if i.wide { return none }
-  if op == 0x80 { return named(sums[group].text, "", "e1, i") }
-  if op == 0xF6 { return named(products[group].text, "", if group == 0 then "e1, i" else "e1") }
-  if op == 0x84 { return named("test", "", "e1, r1") }
-  if op == 0x88 { return named("mov", "", "e1, r1") }
-  if op == 0x8A { return named("mov", "", "r1, e1") }
-  if op == 0xFF { return named(jumps_far[group].text, "", "e8") }
-  if op >= 0x70 and op < 0x80 { return named("j", conditions[op & 15].text, "t") }
-  if op >= 0x50 and op < 0x58 { return named("push", "", "m8") }
-  if op >= 0x58 and op < 0x60 { return named("pop", "", "m8") }
-  return none
 }
 
-// The families of the opcodes after 0F: each condition of a jump, set and cmov, and the operations on bits.
-positional fn second_family(i: Instructions.Step) -> Named? {
-  let op = i.opcode
-  if i.prefix == 0xF3 {
-    if op == 0xB8 { return named("popcnt", "", "rn, en") }
-    if op == 0xBC { return named("tzcnt", "", "rn, en") }
-    if op == 0xBD { return named("lzcnt", "", "rn, en") }
+positional fn put_name(w: &Texts.Writer, i: Instructions.Step) {
+  let row = Instructions.rows[i.row] else { return }
+  if row.prefix == 0xF0 { say(&w, "lock ") }
+  // A form with VEX that is not one on general registers alone.
+  if (i.vex or i.evex or row.forms & .short != .none) and row.forms & .general == .none {
+    say(&w, "v")
   }
-  if i.prefix == 0xF3 or i.prefix == 0xF2 {
-    if i.wide { return none }
-    let double = i.prefix == 0xF2
-    let ending = if double then "sd" else "ss"
-    let shape = if not i.memory then "rx, mx" else if double then "rx, qword m" else "rx, dword m"
-    if op == 0x51 { return named("sqrt", ending, shape) }
-    if op >= 0x58 and op < 0x60 { return named(scalars[op & 7].text, ending, shape) }
-  }
-  if i.prefix != 0 { return none }
-  if op >= 0x40 and op < 0x50 { return named("cmov", conditions[op & 15].text, "rn, en") }
-  if op == 0xBA { return named(single_bits[Instructions.extension(of = i)].text, "", "en, i") }
-  if op == 0xAF { return named("imul", "", "rn, en") }
-  if op == 0xA4 { return named("shld", "", "en, rn, i") }
-  if op == 0xAC { return named("shrd", "", "en, rn, i") }
-  if op == 0xB6 { return named("movzx", "", "rn, e1") }
-  if op == 0xB7 { return named("movzx", "", "rn, e2") }
-  if op == 0xBE { return named("movsx", "", "rn, e1") }
-  if op == 0xBF { return named("movsx", "", "rn, e2") }
-  if op >= 0xC8 and op < 0xD0 { return named("bswap", "", "mn") }
-  if i.wide { return none }
-  if op >= 0x80 and op < 0x90 { return named("j", conditions[op & 15].text, "t") }
-  if op >= 0x90 and op < 0xA0 { return named("set", conditions[op & 15].text, "e1") }
-  return none
+  put_member(&w, row, i.member)
 }
 
-positional fn digit(d: u8 in 0..16) -> u8 { return if d < 10 then '0' + d else 'A' + (d - 10) }
+/// A name in the table: the first of its rows, and which of a family it is.
+export struct Named {
+  row: u8
+  member: u8
+}
 
-// The row of `forms` for `i` with `field` for its reg field.
-positional fn row(i: Instructions.Step, field: u8) -> Named? {
-  let vectors: u8 = if i.evex then (if i.size == 16 then 3 else if i.size == 32 then 4 else 5)
-      else if i.vex then (if i.size == 32 then 2 else 1)
-      else 0
-  let key = stack([u8; 15])
-  for k in 0..15 { key[k] = ' ' }
-  key[0] = digit(i.map & 15)
-  key[2] = digit(i.opcode >> 4)
-  key[3] = digit(i.opcode & 15)
-  key[5] = digit(i.prefix >> 4)
-  key[6] = digit(i.prefix & 15)
-  key[8] = if i.wide then '1' else '0'
-  key[10] = '0' + vectors
-  key[12] = if i.memory then '1' else '0'
-  key[14] = field
-  for k in 0..length(forms) {
-    if forms[k].key == key { return named(forms[k].name, "", forms[k].shape) }
+/// Finds the instruction called `name`, without the v of VEX or a lock in front.
+export fn find(name: [u8]) -> Named? {
+  let w = stack(Texts.Writer)
+  for i: u8 in 0..length(Instructions.rows) {
+    let row = Instructions.rows[i]
+    for m: u8 in 0..row.members {
+      w.to = stack([u8; 32])
+      w.used = 0
+      put_member(&w, row, m)
+      let own = Texts.written(w = &w) else { return none }
+      if own == name { return Named(row = i, member = m) }
+    }
   }
   return none
 }
-
-positional fn find(i: Instructions.Step) -> Named? {
-  if i.map > 3 { return none }
-  if not i.vex and not i.evex {
-    if i.map == 0 and i.prefix == 0 {
-      if let family = main_family(i) { return family }
-    }
-    if i.map == 1 {
-      if let family = second_family(i) { return family }
-    }
-  }
-  if let one = row(i, '0' + Instructions.extension(of = i)) { return one }
-  return row(i, '*')
-}
-
-/// Whether `write` has a name for `i`.
-export fn knows(i: Instructions.Step) -> bool { return find(i) != none }
 
 /// How many bytes the number has that `i` holds as an operand: those of its operation for one that is taken as it is, 1
 /// for a count or a choice of one byte, and 0 for an instruction without one. The target of a jump and an address are
 /// no numbers.
 export fn number_bytes(i: Instructions.Step) -> u32 in 0..=8 {
-  let form = find(i) else { return 0 }
-  let shape = form.shape
-  if length(shape) == 0 { return 0 }
-  // The number is the last operand, or the form has none.
-  let last = shape[length(shape) - 1]
-  if last == 'i' { return clamp(u32(i.size), 1, 8) }
-  return if last == 'u' then 1 else 0
+  let row = Instructions.rows[i.row] else { return 0 }
+  for k in 0..4 {
+    let field = (row.operands >> (16 * k)) & 0xFF
+    if field == 'i' { return clamp(i.size, 1, 8) }
+    if field == 'u' { return 1 }
+  }
+  return 0
 }
 
 // `value` in lowercase hexadecimal digits after 0x.
@@ -443,14 +105,14 @@ positional fn put_offset(w: &Texts.Writer, value: u64) {
     left = left >> 4
     if left == 0 { break }
   }
-  Texts.write(w = &w, text = "0x")
-  Texts.write(w = &w, text = digits[at..])
+  say(&w, "0x")
+  say(&w, digits[at..])
 }
 
 // A number of `size` bytes: in decimal digits up to 4095 on both sides of 0, and past that by its bits.
 positional fn put_number(w: &Texts.Writer, value: i64, size: u8) {
   if value > -4096 and value < 4096 {
-    if value < 0 { Texts.write(w = &w, text = "-") }
+    if value < 0 { say(&w, "-") }
     Texts.write_u64(w = &w, value = u64(abs(value)))
     return
   }
@@ -462,155 +124,126 @@ positional fn put_number(w: &Texts.Writer, value: i64, size: u8) {
   put_offset(&w, whole & mask)
 }
 
-positional fn put_register(w: &Texts.Writer, number: u8, width: u8) {
-  if width == 'x' or width == 'y' or width == 'z' {
-    Texts.write(w = &w, text = if width == 'x' then "xmm" else if width == 'y' then "ymm" else "zmm")
+positional fn put_register(w: &Texts.Writer, number: u8, bytes: u8, vector: bool) {
+  if vector {
+    say(&w, if bytes == 32 then "ymm" else if bytes == 64 then "zmm" else "xmm")
     Texts.write_u64(w = &w, value = number)
-    return
-  }
-  if number >= 8 {
-    Texts.write(w = &w, text = "r")
+  } else if number >= 8 {
+    say(&w, "r")
     Texts.write_u64(w = &w, value = number)
-    Texts.write(
-      w = &w,
-      text = if width == '1' then "b" else if width == '2' then "w" else if width == '4' then "d" else "",
-    )
-    return
+    say(&w, if bytes == 1 then "b" else if bytes == 2 then "w" else if bytes == 4 then "d" else "")
+  } else if bytes == 1 {
+    say(&w, word(low_names, number))
+  } else {
+    let name = word(names, number)
+    if bytes == 4 { say(&w, "e") }
+    say(&w, if bytes == 8 then name else name[min(1, length(name))..])
   }
-  if width == '1' {
-    Texts.write(w = &w, text = byte_names[number].text)
-    return
-  }
-  let name = whole_names[number].text
-  // The names of 4 and 2 bytes are those of 8 with an e for the r, and without it.
-  if width == '4' { Texts.write(w = &w, text = "e") }
-  Texts.write(w = &w, text = if width == '8' then name else name[1..])
 }
 
 // Where an operand leads: by `name`, if the code refers to something that has one, or by its distance from `origin`.
 positional fn put_place(w: &Texts.Writer, place: i64, origin: u32, name: [u8]) {
-  if length(name) > 0 {
-    Texts.write(w = &w, text = name)
-    return
-  }
-  put_offset(&w, wrap(place - origin))
+  if length(name) > 0 { say(&w, name) } else { put_offset(&w, wrap(place - origin)) }
 }
 
-// The memory that `i` names, after the text of its size.
-positional fn put_memory(w: &Texts.Writer, i: Instructions.Step, size: [u8], origin: u32, name: [u8]) {
-  if length(size) > 0 {
-    Texts.write(w = &w, text = size)
-    Texts.write(w = &w, text = " ptr ")
+// The memory that `i` names, of `bytes` bytes, or 0 for an address alone.
+positional fn put_memory(w: &Texts.Writer, i: Instructions.Step, bytes: u8, origin: u32, name: [u8]) {
+  if bytes > 0 {
+    // From 16 bytes on by the vector of that length.
+    if bytes >= 16 {
+      Texts.write_low_bytes(w = &w, value = if bytes == 16 then 'x' else if bytes == 32 then 'y' else 'z', count = 1)
+    }
+    say(
+      &w,
+      if bytes == 1 then "byte"
+          else if bytes == 2 then "word"
+          else if bytes == 4 then "dword"
+          else if bytes == 8 then "qword"
+          else "mmword",
+    )
+    say(&w, " ptr ")
   }
-  Texts.write(w = &w, text = "[")
+  say(&w, "[")
   if i.base == Instructions.no_register {
-    Texts.write(w = &w, text = "rip + ")
+    say(&w, "rip + ")
     put_place(&w, i.disp, origin, name)
   } else {
-    put_register(&w, i.base, '8')
+    put_register(&w, i.base, 8, false)
     if i.index != Instructions.no_register {
-      Texts.write(w = &w, text = " + ")
+      say(&w, " + ")
       if i.scale > 1 {
         Texts.write_u64(w = &w, value = i.scale)
-        Texts.write(w = &w, text = "*")
+        say(&w, "*")
       }
-      put_register(&w, i.index, '8')
+      put_register(&w, i.index, 8, false)
     }
     if i.disp != 0 {
-      Texts.write(w = &w, text = if i.disp < 0 then " - " else " + ")
+      say(&w, if i.disp < 0 then " - " else " + ")
       put_offset(&w, u64(abs(i128(i.disp)) & 0xFFFFFFFFFFFFFFFF))
     }
   }
-  Texts.write(w = &w, text = "]")
+  say(&w, "]")
 }
 
-// The operand that `said` describes, as the head of this module lists them.
-positional fn put_operand(w: &Texts.Writer, i: Instructions.Step, said: [u8], origin: u32, name: [u8]) {
-  let n = length(said)
-  if n == 0 { return }
-  let field = said[0]
-  if field == '=' {
-    Texts.write(w = &w, text = said[1..])
-  } else if n == 1 and field == 'i' {
-    put_number(&w, i.immediate, i.size)
-  } else if n == 1 and field == 'u' {
-    Texts.write_u64(w = &w, value = wrap(u64(i.immediate)) & 0xFF)
-  } else if n == 1 and field == 't' {
-    put_place(&w, Instructions.target(of = i), origin, name)
-  } else if n == 1 {
-    put_memory(&w, i, "", origin, name)
-  } else if n == 2 {
-    let width = if said[1] != 'n' then said[1] else if i.wide then '8' else '4'
-    if field == 'e' and i.memory {
-      put_memory(
-        &w,
-        i,
-        if width == '1' then "byte" else if width == '2' then "word" else if width == '4' then "dword" else "qword",
-        origin,
-        name,
-      )
-    } else {
-      put_register(&w, if field == 'r' then i.reg else if field == 'v' then i.first else i.rm, width)
-    }
-  } else {
-    put_memory(&w, i, said[0..n - 2], origin, name)
-  }
-}
-
-/// The first eight letters of the name of `i`, the first one in the low byte, or 0 if it has none here.
+/// The first eight letters of the name of `i`, the first one in the low byte.
 export fn short_name(i: Instructions.Step) -> u64 {
-  let form = find(i) else { return 0 }
-  let letters = stack([u8; 16])
+  let letters = stack([u8; 24])
   let w = stack(Texts.Writer)
   w.to = letters
-  Texts.write(w = &w, text = form.stem)
-  Texts.write(w = &w, text = form.ending)
+  put_name(&w, i)
   return load(u64, letters)
 }
 
-/// Writes `i`, which was read from `code`, to `w`. A place in the code is told by its distance from `origin`, or by
-/// `name` if that is not empty: what the instruction refers to outside itself. An instruction without a name here is
-/// told by its bytes, in parentheses.
-export fn write(w: &Texts.Writer, i: Instructions.Step, code: [u8], origin: u32, name: [u8]) {
-  let form = find(i) else {
-    let bytes = code[i.at..i.next] else { return }
-    Texts.write(w = &w, text = "(")
-    Texts.write_hex(w = &w, bytes = bytes)
-    Texts.write(w = &w, text = ")")
-    return
-  }
-  Texts.write(w = &w, text = form.stem)
-  Texts.write(w = &w, text = form.ending)
-  let shape = form.shape
-  if length(shape) == 0 { return }
-  Texts.write(w = &w, text = " ")
-  var from: u64 = 0
-  for k in 0..length(shape) {
-    if shape[k] == ',' {
-      let said = shape[from..k] else { return }
-      put_operand(&w, i, said, origin, name)
-      Texts.write(w = &w, text = ", ")
-      from = min(k + 2, length(shape))
+/// Writes `i` to `w`. A place in the code is told by its distance from `origin`, or by `name` if that is not empty:
+/// what the instruction refers to outside itself.
+export fn write(w: &Texts.Writer, i: Instructions.Step, origin: u32, name: [u8]) {
+  let row = Instructions.rows[i.row] else { return }
+  put_name(&w, i)
+  var between = " "
+  for k in 0..4 {
+    let field = u8((row.operands >> (16 * k)) & 0xFF)
+    let width = u8((row.operands >> (16 * k + 8)) & 0xFF)
+    // Without VEX its register is the first operand, and is not said again.
+    if field == 0 or (field == 'v' and not i.vex and not i.evex) { continue }
+    say(&w, between)
+    between = ", "
+    let bytes = Instructions.bytes_of(width, i.vector, i.wide)
+    if field == 'm' and i.memory {
+      put_memory(&w, i, if width == '0' then 0 else bytes, origin, name)
+    } else if field == 'i' {
+      put_number(&w, i.immediate, i.size)
+    } else if field == 'u' {
+      Texts.write_u64(w = &w, value = wrap(u64(i.immediate)) & 0xFF)
+    } else if field == 't' {
+      put_place(&w, Instructions.target(of = i), origin, name)
+    } else {
+      let number = if field == 'r' then i.reg
+          else if field == 'v' then i.first
+          else if field == 'c' then 1
+          else if field == 'z' then 0
+          else i.rm
+      put_register(&w, number, bytes, width > '9')
     }
   }
-  let said = shape[from..] else { return }
-  put_operand(&w, i, said, origin, name)
 }
 
-// add rax, qword ptr [r9 + 4*rcx - 8]; jne 2 bytes on; ror esi, cl; and an instruction that has no name here.
-const some: [u8] = [0x49, 0x03, 0x44, 0x89, 0xF8, 0x75, 0x02, 0xD3, 0xCE, 0x0F, 0x0B, 0xC0]
+// add rax, qword ptr [r9 + 4*rcx - 8]; jne 2 bytes on; and ror esi, cl.
+const some: [u8] = [0x49, 0x03, 0x44, 0x89, 0xF8, 0x75, 0x02, 0xD3, 0xCE]
 positional fn prints(i: Instructions.Step, text: [u8]) -> bool {
   let w = stack(Texts.Writer)
   w.to = stack([u8; 64])
-  write(w = &w, i = i, code = some, origin = 5, name = "")
+  write(w = &w, i = i, origin = 5, name = "")
   let all = Texts.written(w = &w) else { return false }
-  return Views.equal(a = all, b = text)
+  return all == text
 }
 example {
-  let steps = stack([Instructions.Step; 4])
-  Instructions.read_all(code = some, at = 0, end = 12, to = steps) == 4
+  let steps = stack([Instructions.Step; 3])
+  Instructions.read_all(code = some, at = 0, end = 9, to = steps) == 3
   prints(steps[0], "add rax, qword ptr [r9 + 4*rcx - 0x8]")
   prints(steps[1], "jne 0x4")
   prints(steps[2], "ror esi, cl")
-  prints(steps[3], "(0f0bc0)") and not knows(i = steps[3])
+}
+example {
+  let one = find(name = "cmovne") else { return false }
+  one.member == 5
 }

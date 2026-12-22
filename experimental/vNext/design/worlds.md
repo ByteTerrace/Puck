@@ -83,7 +83,7 @@ Without `new` all eight places ask one `duel`, which then declares `who: asker i
 What decided the form:
 
 - A crash can fall between any two saves. The question is in the state of the world that asks, so that state alone says which worlds there have to be. The node keeps no list of its own.
-- The name of a world follows from its question. A replay starts the same worlds with the same dice.
+- The name of a world follows from its question. A replay starts the same worlds with the same seed.
 - The node finds a started world by its name, never by the place that asked. A world that several worlds enter can later get its name from a key instead.
 
 **After that**, each on its own:

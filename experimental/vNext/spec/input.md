@@ -13,7 +13,7 @@ NodeId   = SHA-256(97-byte SEC1 P-384 public key)
 for a world that runs by itself. Pad `family` (1 to 64
 UTF-8 bytes without spaces) with zeros. Draw the random 16-byte `nonce`
 once at genesis. That of a started world follows from its question. For local play, `puckc run` pads eight random hex digits
-or the 1 to 32 digits of `--dice` on the right with zeros. Install and
+or the 1 to 32 digits of `--seed` on the right with zeros. Install and
 boot records, recordings and checkpoints store the identity alone.
 
 ## 2. `TickInput`
@@ -215,7 +215,7 @@ Everything else about the question is as above.
 
 - **Name.** The world has the federation and family of the one that the port names, the asking world as `maker`, and as nonce
   the first 16 bytes of `SHA-256(tag("puck.started.v1") ‖ maker ‖ u32 length of source ‖ u32 place ‖ u64 number ‖ source)`, where
-  `source` is the text `W.x` of the port and `number` that of the question. So the same question starts the same world with the same dice.
+  `source` is the text `W.x` of the port and `number` that of the question. So the same question starts the same world with the same seed.
 - **Start.** After the instant of the question the worker prepares the world from genesis with the plan that `W` has.
   Its first tick is due with the next tick of the world that asked. In play that can be a few instants later. A run of a given number of ticks
   waits for it. While the node has no place or memory for the world, or in play its worlds take more than three quarters of the time,

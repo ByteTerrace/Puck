@@ -61,7 +61,7 @@ public static class Routines {
         a.Move(Rdx, R10);
         a.Return();
         a.Bind(two);
-        a.LeadingZeros(R10, Rcx);                                      // Normalization shift n
+        a.Op("lzcnt", 8, R10, Rcx);                                      // Normalization shift n
         a.Move(R11, R10);
         a.Not(R11);                                                    // 63 - n (masked shift count)
         a.Move(Rax, R8);
@@ -71,7 +71,7 @@ public static class Routines {
         a.Arith(Alu.Or, R9, Rax);                                      // Top 64 bits of divisor shifted left by n
         a.Move(Rax, Rdi);
         a.Move(Rdx, Rsi);
-        a.ShiftRightDouble(Rax, Rdx, 1);
+        a.Op("shrd", 8, Rax, Rdx, 1);
         a.Shifted(Shift.Right, Rdx, 1);                                // Halve dividend so trial quotient fits in 64 bits.
         a.Divide(R9, false, Assembler.LongQuotient);
         a.Shifted(Shift.Right, Rax, Rax, R11);

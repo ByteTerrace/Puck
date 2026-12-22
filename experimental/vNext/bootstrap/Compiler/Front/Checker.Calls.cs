@@ -465,8 +465,10 @@ public sealed partial class Checker {
     Expr Known(Syntax s, FunctionSymbol f, Seq<Expr> args) {
         static bool Shows(Expr a) => a is Build { Type: Ty.View, Parts: [SymbolAddress, ..] and ([_] or [_, Literal]) };
         if (!args.Any(a => a is Handed || Shows(a))) return Known(s, f, args, null);
-        // The numbers stay arguments, so that the answers of one place, as in a table's `for`, are told apart by them.
-        var made = new FunctionSymbol($"{f.Name}{FunctionSymbol.Made}given{s.Span.Start}", module.Syntax) { Effect = Effect.Sim, Result = f.Result };
+        // The numbers stay arguments, so that the answers of one place, as in a table's `for`, are told apart by them. What is shown lies in
+        // the function itself, so a place that shows something else each time makes a function for each.
+        var shown = string.Concat(args.Where(Shows).SelectMany(a => ((Build)a).Parts).Select(p => p is SymbolAddress { Symbol: var symbol } ? $" {symbol}" : $" {((Literal)p).Range.Low}")).Replace('.', ' ');
+        var made = new FunctionSymbol($"{f.Name}{FunctionSymbol.Made}given{s.Span.Start}{shown}", module.Syntax) { Effect = Effect.Sim, Result = f.Result };
         var numbers = args.Where(a => a is not Handed && !Shows(a)).ToArray();
         Expr Passed(Expr a, int i) {
             if (a is Handed || Shows(a)) return a;
