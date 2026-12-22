@@ -3,7 +3,7 @@ using Puck.Compiler;
 namespace Puck.Laws;
 
 // Verifies `workload` block timing (spec/lang.md, "Documentation"): constant call arguments are inlined,
-// drawn parameters stay dynamic, and loop iterations follow sampled cases. Each of 6 injected faults must fail.
+// drawn parameters stay dynamic, and loop iterations follow sampled cases. Each of 8 injected faults must fail.
 public static class UsualLaws {
     // `apart` divides by `to` unless a constant `to` folds to a mask. `near` pairs a sampled branch condition with a loop so it stays a jump.
     const string Text = """
@@ -119,6 +119,21 @@ public static class UsualLaws {
         }
 
         workload(x: u64 in 0..1000) { exits(x = x) }
+
+        // Sixteen turns, each with a jump that the cases take in half of them: guessed wrong eight times a call, whichever way the walk sends it.
+        fn flips(x: u64, mask: u64) -> u64 {
+          let kept = stack([u64; 1])
+          var s = x
+          for i in 0..16 {
+            s = wrap(s * 6364136223846793005 + 1442695040888963407)
+            if (s >> 40) & mask != 0 { kept[0] = wrap(kept[0] + s) }
+          }
+          return wrap(s + kept[0])
+        }
+
+        workload coin(x: u64 in 0..1000, mask: u64 in 1..=1) { flips(x = x, mask = mask) }
+
+        workload never(x: u64 in 0..1000, mask: u64 in 0..=0) { flips(x = x, mask = mask) }
         """;
 
     static Dictionary<string, Usuals.Priced> Priced() {
@@ -156,13 +171,19 @@ public static class UsualLaws {
         // A quarter of the divisions, near enough.
         var exits = all["exits"].Usual;
         if (exits < 0.15 * dear || exits > 0.4 * dear) return $"`exits` costs {exits} ps, with the divisions in a quarter of its cases; `split` with them always costs {dear} ps";
+        // Eight wrong guesses of a call, on either way that the walk sends the jump, each at the core's Penalty from when the jump is judged; less
+        // what dispatch, run ahead of the chain, hides of it (153 of 184 cycles).
+        var core = Compiler.X64.Zen2.Core;
+        double Cycles(string block) => all[block].Usual * core.Gigahertz / 1000;
+        var flipped = Cycles("flips coin") - Cycles("flips never");
+        if (flipped < 0.8 * 8 * core.Miss.Penalty) return $"eight wrong guesses cost `flips` {flipped:0} cycles, against {8 * core.Miss.Penalty} at the Penalty";
         if (dear <= cheap || (double)over - under > 0.3 * (dear - cheap)) return $"`split` costs {under} ps with the divisions in 45 cases of a hundred and {over} ps with them in 55, and {cheap} to {dear} ps from none to all";
         return "";
     }
 
     public static void Usual() {
         Assert.Equal("", Wrong(), "usual blocks");
-        foreach (var plant in new[] { Plants.DrawnAsWritten, Plants.RedrawAsCase, Plants.Blended, Plants.WalkedKnown, Plants.Clamped, Plants.EveryJumpMet }) {
+        foreach (var plant in new[] { Plants.DrawnAsWritten, Plants.RedrawAsCase, Plants.Blended, Plants.WalkedKnown, Plants.Clamped, Plants.EveryJumpMet, Plants.MissedUsualOnly, Plants.ExpectedFromDispatch }) {
             Plants.Now = plant;
             try {
                 Assert.True(Wrong() != "", $"test did not catch injected fault: {plant}");
@@ -170,6 +191,6 @@ public static class UsualLaws {
                 Plants.Now = null;
             }
         }
-        Console.WriteLine($"front/usual: 13 blocks estimated independently; 6 injected faults caught");
+        Console.WriteLine($"front/usual: 15 blocks estimated independently; 8 injected faults caught");
     }
 }

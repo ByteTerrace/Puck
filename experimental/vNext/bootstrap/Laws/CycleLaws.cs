@@ -11,7 +11,7 @@ namespace Puck.Laws;
 /// the compiler's own search is this one. So drawn call graphs with names of every length, calls of names that are not there and functions that call
 /// themselves are judged by what a cycle is: two names lie on one exactly when each reaches the other through calls, and a name alone on one exactly when
 /// it calls itself. Then the search as the compiler asks it (<see cref="Recursion"/>) takes a chain of 20,000 functions on a thread as it comes, the
-/// compiler takes a module of 6,000 that each call the next, and one large graph is timed.
+/// compiler takes a module of 6,000 that each call the next, and one large graph is timed, and its numbers are held against the parts that two passes over the calls give.
 /// </summary>
 static unsafe class CycleLaws {
     /// <summary>Takes the sizes and the addresses of the text, the names, the calls and the room for the numbers from the table at <c>t</c>.</summary>
@@ -71,9 +71,10 @@ static unsafe class CycleLaws {
         var whole = new Session().Compile([new Source("chain.puck", text.ToString())], false);
         Assert.True(whole.Succeeded, $"a module of {Whole} functions that each call the next: {string.Join('\n', whole.Diagnostics.Take(3))}");
         var large = Graph.Drawn(new Random(seed), 20000, 60000);
-        var (count, _, micros) = Run(native, name, large, 20);
+        var (count, numbers, micros) = Run(native, name, large, 20);
         Assert.True(count >= 0, $"seed {seed}, the large graph: refused with {count}");
-        Console.WriteLine($"compiler/cycles: seed {seed}; {graphs} graphs have the cycles that reaching each other gives, {cycles} in all; chains of {Chain} take no stack, nor does a module of {Whole}. {large.Names.Count} names and {large.Calls.Count} calls take {micros:0} us");
+        Parted(large, count, numbers, $"seed {seed}, the large graph");
+        Console.WriteLine($"compiler/cycles: seed {seed}; {graphs} graphs have the cycles that reaching each other gives, {cycles} in all; chains of {Chain} take no stack, nor does a module of {Whole}. {large.Names.Count} names and {large.Calls.Count} calls take {micros:0} us and have the {count} cycles that two passes over the calls give");
     }
 
     /// <summary>The functions of the chain: more than a thread of 1 MB holds calls of a search that calls itself for each.</summary>
@@ -127,6 +128,73 @@ static unsafe class CycleLaws {
         var found = numbers.Where(x => x != 0).Distinct().Count();
         Assert.True(count == found && numbers.All(x => x <= count), $"{what}: it counts {count} cycles and numbers {found}");
         return (int)count;
+    }
+
+    /// <summary>
+    /// Holds the numbers of a graph too large for <see cref="Agree"/> against its parts in which every name reaches every other, found another way than
+    /// the search finds them: two passes with a list in place of calls, the second against the calls (Kosaraju, 1978; Sharir, 1981).
+    /// </summary>
+    static void Parted(Graph graph, long count, uint[] numbers, string what) {
+        var n = graph.Names.Count;
+        var place = Enumerable.Range(0, n).ToDictionary(i => graph.Names[i], StringComparer.Ordinal);
+        var (to, from, own) = (new List<int>[n], new List<int>[n], new bool[n]);
+        for (var i = 0; i < n; i++) (to[i], from[i]) = ([], []);
+        foreach (var (caller, callee) in graph.Calls) {
+            if (!place.TryGetValue(callee, out var b)) continue;
+            var a = place[caller];
+            to[a].Add(b);
+            from[b].Add(a);
+            own[a] |= a == b;
+        }
+        // The order in which the names are left, going along the calls.
+        var (seen, left, stack) = (new bool[n], new List<int>(n), new Stack<(int At, int Next)>());
+        for (var s = 0; s < n; s++) {
+            if (seen[s]) continue;
+            seen[s] = true;
+            stack.Push((s, 0));
+            while (stack.Count > 0) {
+                var (at, next) = stack.Pop();
+                if (next == to[at].Count) {
+                    left.Add(at);
+                    continue;
+                }
+                stack.Push((at, next + 1));
+                if (!seen[to[at][next]]) {
+                    seen[to[at][next]] = true;
+                    stack.Push((to[at][next], 0));
+                }
+            }
+        }
+        // Against the calls, from the name left last: what is reached is one part.
+        var (part, parts, size, reached) = (new int[n], 0, new List<int>(), new Stack<int>());
+        Array.Fill(part, -1);
+        for (var k = n - 1; k >= 0; k--) {
+            if (part[left[k]] >= 0) continue;
+            part[left[k]] = parts;
+            reached.Push(left[k]);
+            var members = 0;
+            while (reached.Count > 0) {
+                var at = reached.Pop();
+                members++;
+                foreach (var b in from[at]) {
+                    if (part[b] >= 0) continue;
+                    part[b] = parts;
+                    reached.Push(b);
+                }
+            }
+            size.Add(members);
+            parts++;
+        }
+        var (numberOf, partOf) = (new Dictionary<int, uint>(), new Dictionary<uint, int>());
+        for (var i = 0; i < n; i++) {
+            var on = size[part[i]] > 1 || own[i];
+            Assert.True(numbers[i] != 0 == on, $"{what}: `{graph.Names[i]}` is on cycle {numbers[i]} and {(on ? "lies" : "does not lie")} on one");
+            if (!on) continue;
+            Assert.True(!numberOf.TryGetValue(part[i], out var number) || number == numbers[i], $"{what}: `{graph.Names[i]}` is on cycle {numbers[i]}, and a name that reaches it and is reached by it is on {number}");
+            Assert.True(!partOf.TryGetValue(numbers[i], out var other) || other == part[i], $"{what}: cycle {numbers[i]} holds `{graph.Names[i]}` and a name that it does not reach");
+            (numberOf[part[i]], partOf[numbers[i]]) = (numbers[i], part[i]);
+        }
+        Assert.True(count == partOf.Count && numbers.All(x => x <= count), $"{what}: it counts {count} cycles and there are {partOf.Count}");
     }
 
     /// <summary>Runs the Puck code once, or <paramref name="times"/> times to give the fewest microseconds that one run of it took.</summary>
