@@ -3,7 +3,8 @@ module Stores
 import Greenhouse
 input shift: Shift
 
-const depots: [fixed64x2] = [(2.5, 5.5), (33.5, 5.5), (14.5, 15.5)]
+/// Where the crates of the depots stand, in metres.
+export const depots: [fixed64x2] = [(2.5, 5.5), (33.5, 5.5), (14.5, 15.5)]
 
 export state {
   /// Each depot has enough for two lamps and one replacement cell.
@@ -12,7 +13,7 @@ export state {
 
 tick {
   if shift.age == 0 {
-    for i in 0..3 { stock[i] = 5 }
+    state = State()
   } else if shift.phase == .working and shift.age % Shift.interval == 0 {
     for i in 0..3 { stock[i] = clamp(stock[i] + 1) }
   }
