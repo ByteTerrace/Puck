@@ -749,8 +749,7 @@ positional fn bind(c: &Checking.Checking, name: u32, type: Checking.Said, found:
 positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
   let names = c.first(node)
   let is_given = c.kind(c.part(node, 2)) == .Block
-  let found = if is_given then given(&c)
-      else Expressions.expression(&c, c.part(node, 1), Checking.Want(several = true))
+  let found = if is_given then given(&c) else Expressions.expression(&c, c.part(node, 1), Checking.Want(several = true))
   if c.count(node) != (if is_given then 3 else 2) or found.gives != .parts {
     c.stop("values of several parts", node)
   }
@@ -779,7 +778,6 @@ positional fn is_type(kind: Grammar.SyntaxKind) -> bool {
       or kind == .BehaviourType
 }
 
-
 // Has [name] stand for the sum [node] if it may leave the type of its operands. Returns `false` where it does not.
 positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   let from = c.draft.here()
@@ -797,7 +795,6 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   if c.goes_on() { c.mean(name, .local, c.kept.put(&c.locals, own)) }
   return plain.gives == .nothing or c.goes_on()
 }
-
 
 // What [node] gives to a name without a type: a sum has the type of its operands, though it may be worked out in another.
 positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Found {
@@ -1241,8 +1238,6 @@ enum Walk { gains pairs code }
 
 // A `for` that counts: where it begins and ends. If its limit may not suffice that is asked first, and the loop is left.
 positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
-  wrap(c.loops += 1)
-  let nth = c.loops
   var low = c.first(node)
   let is_typed = low != nowhere and is_type(c.kind(low))
   var type = if is_typed then Expressions.said(&c, low) else Checking.Said()
@@ -1250,6 +1245,9 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   let high = c.after(node, low)
   let said = c.after(node, high)
   if said == nowhere { return walking(&c, node, low) }
+  // The message of a loop that takes too many turns has its number, and only these and `while`s have one.
+  wrap(c.loops += 1)
+  let nth = c.loops
   var first = if is_typed then Expressions.fitted(&c, low, type) else Expressions.expression(&c, low, Checking.Want())
   var end = if is_typed then Expressions.fitted(&c, high, type)
       else Expressions.expression(&c, high, Expressions.beside(Checking.Want(), first))

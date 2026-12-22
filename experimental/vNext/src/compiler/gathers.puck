@@ -17,8 +17,8 @@ export struct Gathered {
   kept: Learned.Kept = Learned.Kept()
 }
 
-/// Ends the regions of the checks from [from] on, behind which [Elses.back] went. Where all held this is [value], and else
-/// [other], or zeros if that is nothing. Whether they did is said too if it [says] so.
+/// Ends the regions of the checks from [from] on, behind which [Elses.back] went. Where all held this is [value], and
+/// else [other], or zeros if that is nothing. Whether they did is said too if it [says] so.
 export positional fn gathered(
   c: &Checking.Checking,
   from: u32,

@@ -235,7 +235,9 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
     found = expression(&c, value, Checking.Want())
   }
   if found.gives == .value { return never(&c, "constants that have to be worked out", value) }
-  if c.row(found.type).traits & .holds_address != .none { return never(&c, "not proved: a constant without addresses", value) }
+  if c.row(found.type).traits & .holds_address != .none {
+    return never(&c, "not proved: a constant without addresses", value)
+  }
   found.fresh = true
   if c.count(it.node) > 1 { found.is_formula = false }
   let row = &c.constants.items[at] else { return found }
@@ -1255,7 +1257,6 @@ positional fn nested_low(
   return cut(&c, cutting(&c, node, Checking.Want(exact = true)), kind)
 }
 
-
 // The type of the value [node], which stands before a point: its names say it, or else it is tried out.
 positional fn before(c: &Checking.Checking, node: u32) -> u32 {
   let own = Leads.before(&c, node)
@@ -1316,11 +1317,7 @@ positional fn says(c: &Checking.Checking, takes: u32, node: u32) {
   if not is_silent { Opens.reads(&c, takes, typed(&c, x), false, node) }
 }
 
-positional fn nested_says(
-  c: &Checking.Checking,
-  takes: u32,
-  node: u32,
-) depth Checking.most_nested bound Views.most {
+positional fn nested_says(c: &Checking.Checking, takes: u32, node: u32) depth Checking.most_nested bound Views.most {
   says(&c, takes, node)
 }
 
@@ -1331,13 +1328,7 @@ positional fn typed(c: &Checking.Checking, node: u32) -> u32 {
 }
 
 // The types that the call [node] of [to] gives for those that it leaves open, as a run. [x] stands before the point.
-positional fn types_for(
-  c: &Checking.Checking,
-  to: Checking.Function,
-  x: u32,
-  want: Checking.Want,
-  node: u32,
-) -> u32 {
+positional fn types_for(c: &Checking.Checking, to: Checking.Function, x: u32, want: Checking.Want, node: u32) -> u32 {
   let all = c.part(node, 1)
   let led: u32 = if x == nowhere then 0 else 1
   let from = c.says.count
@@ -2282,8 +2273,7 @@ positional fn following(
   other.range = c.range(other)
   Records.reach(&c, other)
   let _ = c.learned.leave(&c.draft, mark)
-  if c.goes_on()
-      and (other.kind != to.kind or (other.gives == .parts and not is_same(&c, other.type, to.type))) {
+  if c.goes_on() and (other.kind != to.kind or (other.gives == .parts and not is_same(&c, other.type, to.type))) {
     return never(&c, "not proved: operands of one type", node)
   }
   return other

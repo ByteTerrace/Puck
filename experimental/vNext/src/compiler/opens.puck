@@ -97,7 +97,9 @@ positional fn fits(c: &Checking.Checking, open: u32, type: u32, node: u32) -> bo
   let traits = c.row(type).traits
   if not c.goes_on() { return false }
   if traits & .stands == .none { c.stop("not proved: a type that can stand for an open one", node) }
-  if marks & .zeroed != .none and traits & .has_zero == .none { c.stop("not proved: a type of which zero is a value", node) }
+  if marks & .zeroed != .none and traits & .has_zero == .none {
+    c.stop("not proved: a type of which zero is a value", node)
+  }
   if marks & .compared != .none and traits & .holds_view != .none { c.stop("not proved: a type without views", node) }
   return c.goes_on()
 }
@@ -142,7 +144,10 @@ positional fn nested_reads(
   let a = c.row(takes).is
   let b = c.row(said).is
   if a.form == .open {
-    c.kept.push(&c.says, Checking.Says(open = a.count, type = if exactly then said else bare(&c, said), exactly = exactly))
+    c.kept.push(
+      &c.says,
+      Checking.Says(open = a.count, type = if exactly then said else bare(&c, said), exactly = exactly),
+    )
   } else if a.form == .view and (b.form == .view or b.form == .array) {
     let of = if b.form == .array or b.marks & .writes != .none then b.of else read_only(&c, b.of)
     reads(&c, a.of, of, true, node)
@@ -186,16 +191,9 @@ positional fn read_only(c: &Checking.Checking, type: u32) -> u32 {
   return c.entered(is)
 }
 
-/// The type for the open one [open], from what [Checking.Checking.says] has from [from] on, or else from the place
-/// that asks a value of the type [want] of what gives [gives].
-export positional fn decided(
-  c: &Checking.Checking,
-  open: u32,
-  from: u32,
-  gives: u32,
-  want: u32,
-  node: u32,
-) -> u32 {
+/// The type for the open one [open], from what [Checking.Checking.says] has from [from] on, or else from the place that
+/// asks a value of the type [want] of what gives [gives].
+export positional fn decided(c: &Checking.Checking, open: u32, from: u32, gives: u32, want: u32, node: u32) -> u32 {
   let number = c.row(open).is.count
   var first = Checking.Says()
   for k in from..max(from, c.says.count) {
