@@ -766,6 +766,15 @@ public sealed partial class Checker {
             Error("A004", value.Span, AsElements(array), Begins(array) is { } listed ? Stand(value.Span, listed) : Stand(m.Nodes[0].Span, "u32"));
             return new(array.Flat.Element.Starts.ToArray());  // Default was supplied but invalid; avoid cascading A003.
         }
+        if (type is Ty.View) {
+            // It begins as zeros, which show nothing.
+            if (value is { Kind: SyntaxKind.List, Nodes.Count: 0 } || type.IsText && value.Kind == SyntaxKind.Text && string.IsNullOrEmpty(value.Tree.ValueAt(value.First))) return new(type.Starts.ToArray());
+            Error("A004", value.Span, new($"A view begins with nothing to show, and {Quoted(value.Text, "this default")} is more") {
+                Note = "A default is the same in each struct and lies nowhere, so a view has none but the empty one.",
+                Help = $"Write `= {(type.IsText ? "\"\"" : "[]")}`, and give `{name}` where a value is made.",
+            }, Stand(value.Span, type.IsText ? "\"\"" : "[]"));
+            return new(type.Starts.ToArray());
+        }
         if (type.InPlace || type.Held is null && type is not (Ty.Record or Ty.Enum)) {
             Error("A004", value.Span, type.InPlace ? new($"`{type}` cannot have a whole-value default here") {
                     Note = "In-place array types cannot take a struct-member default here.",

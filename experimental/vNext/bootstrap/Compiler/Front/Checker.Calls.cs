@@ -922,7 +922,7 @@ public sealed partial class Checker {
         var parts = new Expr?[r.Members.Count];
         var bad = false;
         if (!Members(s, r, (_, i) => parts[i] is null, (a, i) => {
-            parts[i] = Unwrapped(() => Fit(a.Value, r.Members[i].Type));
+            parts[i] = Unwrapped(() => Passed(a.Value, r.Members[i].Type));
             bad |= parts[i]!.Type.IsUnknown;
         })) {
             return UnknownValue;
@@ -997,6 +997,7 @@ public sealed partial class Checker {
 
     /// <summary>Builds a constant expression from a type's default leaf values.</summary>
     static Expr Began(Ty type, Queue<Seq<UInt128>> leaves) => type is Ty.Record r ? new Build(r, r.Members.Select(m => Began(m.Type, leaves)).ToArray())
+        : type is Ty.View v ? View(v, Constant(Ty.Ptr, leaves.Dequeue()[0]), Number(leaves.Dequeue()[0]))
         : type is Ty.Enum { Holds: true } e ? Worded(e, [.. e.WordTypes.Select(_ => leaves.Dequeue()[0])])
         : Literally(type, type.Pir is { IsWide: true } ? type.Leaves.Select(_ => leaves.Dequeue()[0]).ToArray() : leaves.Dequeue());
 

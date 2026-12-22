@@ -5,7 +5,26 @@ import Lists
 import Memory
 import Rooms
 
-struct Part { key: [u8] of: u32 = 0 }
+// A view that is left out shows nothing.
+struct Part { key: [u8] of: u32 = 0 was: [[u8]] = [] bare: [u8] = "" }
+
+struct Row { key: [u8] of: u32 = 0 bare: [u8] = "" }
+const rows: [Row] = [Row(key = "full", of = 7, bare = "f"), Row(key = "left")]
+
+fn knows(part: Part, key: [u8]) -> bool { return part.key == key or any(for name in part.was where name == key) }
+
+example {
+  let part = Part(key = "now", was = ["then", "before"])
+  knows(part = part, key = "before")
+  part.bare == ""
+  not knows(part = Part(key = "now"), key = "before")
+  let empty = stack(Part)
+  empty.key == ""
+  length(empty.was) == 0
+  rows[0].bare == "f"
+  rows[1].bare == ""
+  rows[1].of == 0
+}
 
 const spelled: [[u8]] = ["one", "two", "three"]
 
