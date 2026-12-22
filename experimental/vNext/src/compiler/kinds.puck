@@ -83,6 +83,12 @@ export fn named(text: [u8]) -> Kind? {
   return none
 }
 
+/// The kinds that sources can name, by a number from 0 on.
+export positional fn nth(at: u32) -> Kind? {
+  let row = rows[u64(at) + 1] else { return none }
+  return if row.kind == .open then none else row.kind
+}
+
 /// What the numbers of [of] are.
 export fn sort(of: Kind) -> Sort { return of.row().sort }
 

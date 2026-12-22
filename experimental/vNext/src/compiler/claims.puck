@@ -90,7 +90,7 @@ export positional fn begin(c: &Checking.Checking) {
 export positional fn ask(c: &Checking.Checking, args: Of, node: u32) {
   for one in of(&c, args.claims) {
     if promises(one) or holds(&c, args, one, Checking.Found()) { continue }
-    c.stop("not proved: what a function asks of its arguments", node)
+    c.stop(.what_a_function_asks_of_its_arguments, node)
   }
 }
 
@@ -129,7 +129,7 @@ export positional fn keep(c: &Checking.Checking, found: Checking.Found, node: u3
   if own.claims.count == 0 or c.inside != 0 or not c.goes_on() { return }
   for one in of(&c, own.claims) {
     if not promises(one) or holds(&c, Of(claims = own.claims, params = own.params), one, found) { continue }
-    c.stop("not proved: what a function promises of its result", node)
+    c.stop(.what_a_function_promises_of_its_result, node)
   }
 }
 
@@ -137,6 +137,6 @@ export positional fn keep(c: &Checking.Checking, found: Checking.Found, node: u3
 export positional fn passes(c: &Checking.Checking, node: u32) {
   let own = c.functions.get(c.function) else { return }
   if c.inside == 0 and any(for one in of(&c, own.claims) { promises(one) }) {
-    c.stop("not proved: what a function promises of its result", node)
+    c.stop(.what_a_function_promises_of_its_result, node)
   }
 }

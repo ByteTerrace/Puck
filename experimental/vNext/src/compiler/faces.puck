@@ -200,7 +200,7 @@ positional fn ratio(c: &Checking.Checking, one: Checking.Constant) -> Ratio {
   var places: u32 = 0
   var is_behind = false
   let digits = c.text(one.found.digits)
-  if length(digits) > 38 { c.stop("numbers of more than 128 bits", one.node) }
+  if length(digits) > 38 { c.stop(.more_than_128_bits, one.node) }
   for byte in digits {
     if byte == '.' {
       is_behind = true
@@ -246,7 +246,7 @@ positional fn digits(c: &Checking.Checking, number: i256, node: u32) -> [u8] {
   let line = stack(Texts.Writer)
   line.to = c.kept.zeros(80)
   let kind: Kinds.Kind = if number < 0 then .i128 else .u128
-  if not Bounds.exactly(number).within(Bounds.full(kind)) { c.stop("numbers of more than 128 bits", node) }
+  if not Bounds.exactly(number).within(Bounds.full(kind)) { c.stop(.more_than_128_bits, node) }
   Literals.write(w = &line, bits = Bounds.bits(kind, number), kind = kind)
   return line.written() else ""
 }
@@ -307,7 +307,7 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
     made.form = .optional
     made.of = type(&c, &f, row.is.of)
   } else {
-    c.stop("exported types of another kind", 0)
+    c.stop(.exported_types_of_another_kind, 0)
   }
   return put(&c, &f, made, of)
 }

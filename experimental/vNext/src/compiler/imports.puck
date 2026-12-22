@@ -20,6 +20,7 @@ import Opens
 import Optionals
 import Pens
 import Pir
+import Reasons
 import Records
 import Tables
 import Payloads
@@ -31,14 +32,16 @@ import Views
 export positional fn declare(c: &Checking.Checking, node: u32) {
   let name = c.name(c.word(node, 1))
   if not any(for one in c.shown { one.module == c.names.text(name) }) {
-    c.stop("not proved: an import of a module that there is", node)
+    c.stop(.import_of_a_module_that_there_is, node)
   }
   c.mean(name, .module, 0)
   see(&c, name)
 }
 
-/// Reads the interfaces of the modules that are imported, and of those that declare the types in these.
+/// Reads the interfaces of the modules that are imported, and of those that declare the types in these. `==` of two
+/// views calls a function of `Views`, which nobody has to import for that.
 export positional fn read(c: &Checking.Checking) {
+  if any(for one in c.shown { one.module == "Views" }) { see(&c, c.name("Views")) }
   var at: u32 = 0
   while at < c.modules.count and c.goes_on() bound greatest(u32) {
     let name = c.names.text(c.modules.get(at) else 0)
@@ -62,7 +65,7 @@ export positional fn under(c: &Checking.Checking, home: [u8], name: [u8]) -> u32
 }
 
 // A type of an interface in [Checking.Checking.types], or why it has no place there yet.
-struct Known { type: u32 = 0 why: [u8] = "" }
+struct Known { type: u32 = 0 why: Reasons.Reason = .none }
 
 positional fn show(c: &Checking.Checking, one: Checking.Shown) {
   let face = stack(Interfaces.Interface)
@@ -78,11 +81,11 @@ positional fn show(c: &Checking.Checking, one: Checking.Shown) {
   for it in face.exported {
     let name = under(&c, one.module, all[it].name else "")
     let own = types[it] else Known()
-    if own.why == "" { c.mean(name, .type, c.kept.put(&c.structs, Checking.Struct(name = name, type = own.type))) }
-    later(&c, name, own.why)
+    if own.why == .none { c.mean(name, .type, c.kept.put(&c.structs, Checking.Struct(name = name, type = own.type))) }
+    later(&c, name, .type, own.why)
   }
   for it in face.functions { function(&c, under(&c, one.module, it.name), it, types) }
-  for it in face.generics { later(&c, under(&c, one.module, it.name), "types that are chosen") }
+  for it in face.generics { later(&c, under(&c, one.module, it.name), .function, .chosen_types) }
   for it in face.constants {
     let of = all[it.type] else { break }
     constant(&c, under(&c, one.module, it.name), it, types[it.type] else Known(), of)
@@ -90,21 +93,21 @@ positional fn show(c: &Checking.Checking, one: Checking.Shown) {
 }
 
 // Has [name] stand for what the checker cannot do yet, unless [why] says nothing.
-positional fn later(c: &Checking.Checking, name: u32, why: [u8]) {
-  if why != "" { c.mean(name, .later, c.name(why)) }
+positional fn later(c: &Checking.Checking, name: u32, hides: Checking.Means, why: Reasons.Reason) {
+  if why != .none { c.miss(name, hides, why) }
 }
 
 // ---- Types
 
-struct Later { form: Interfaces.Form what: [u8] }
+struct Later { form: Interfaces.Form what: Reasons.Reason }
 
 const forms: [Later] = [
-  Later(form = .optional, what = "optional values"),
-  Later(form = .view, what = "views"),
-  Later(form = .population, what = "worlds"),
-  Later(form = .member, what = "worlds"),
-  Later(form = .owner, what = "worlds"),
-  Later(form = .asking, what = "worlds")
+  Later(form = .optional, what = .optional_values),
+  Later(form = .view, what = .views),
+  Later(form = .population, what = .worlds),
+  Later(form = .member, what = .worlds),
+  Later(form = .owner, what = .worlds),
+  Later(form = .asking, what = .worlds)
 ]
 
 // The type [it], which is made of those in [before].
@@ -116,10 +119,10 @@ positional fn type(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) 
   }
   if it.form == .optional {
     let of = before[it.of] else Known()
-    if of.why != "" { return of }
-    // The length of such a view says whether it is one.
-    if Records.is_view(&c, of.type) { return Known(why = "optional views") }
-    return Known(type = Optionals.type_of(&c, of.type))
+    if of.why != .none { return of }
+    let own = Optionals.type_of(&c, of.type)
+    if Records.is_view(&c, of.type) and not Records.is_by_length(&c, own) { return Known(why = .optional_views) }
+    return Known(type = own)
   }
   let is_one = it.form == .view and it.marks & Interfaces.is_one != 0
   if it.form == .reference or it.form == .array or (it.form == .view and not is_one) { return beside(&c, it, before) }
@@ -134,29 +137,29 @@ positional fn type(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) 
     let parts: &[Types.Part] = c.kept.zeros(length(it.members))
     for k in 0..min(length(parts), length(it.members)) {
       let own = before[it.members[k].type] else Known()
-      if own.why != "" { return own }
+      if own.why != .none { return own }
       parts[k] = Types.Part(name = c.run(it.members[k].name), type = own.type)
     }
-    if gives.why != "" { return gives }
+    if gives.why != .none { return gives }
     let types = &c.types[0] else { return Known() }
     return Known(type = c.entered(Types.Type(form = .behaviour, of = gives.type, parts = types.enter_parts(parts))))
   }
   if it.form == .table {
     let of = before[it.of] else Known()
-    if of.why != "" { return of }
-    if c.row(of.type).is.form == .table { return Known(why = "tables of tables") }
+    if of.why != .none { return of }
+    if c.row(of.type).is.form == .table { return Known(why = .tables_of_tables) }
     return Known(type = Tables.type_of(&c, of.type, it.count).type)
   }
   // A function that gives nothing gives this.
   if it.form == .special and it.name == "nothing" { return Known() }
   for one in forms { if one.form == it.form { return Known(why = one.what) } }
-  return Known(why = "types of another kind")
+  return Known(why = .types_of_another_kind)
 }
 
 // A view, a reference or an array.
 positional fn beside(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) -> Known {
   let of = before[it.of] else Known()
-  if of.why != "" { return of }
+  if of.why != .none { return of }
   var own = Types.Type(form = .reference, of = of.type)
   if it.form == .array {
     own.form = .array
@@ -172,9 +175,9 @@ positional fn beside(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
 
 positional fn plain(c: &Checking.Checking, it: Interfaces.Type) -> Known {
   let kind = kind_of(it.kind)
-  if it.count != 1 and it.form != .number { return Known(why = "vectors with limits") }
+  if it.count != 1 and it.form != .number { return Known(why = .vectors_with_limits) }
   if not kind.is_integer() and not kind.is_fixed() and kind != .bool and kind != .ptr {
-    return Known(why = "floating-point numbers")
+    return Known(why = .floats)
   }
   if it.form == .number { return Known(type = c.plain_of(Pir.vector(kind = kind, lanes = clamp(it.count, 1, 32)))) }
   let low = end(&c, kind, it.low)
@@ -194,24 +197,24 @@ positional fn end(c: &Checking.Checking, kind: Kinds.Kind, bytes: [u8]) -> u32 {
 }
 
 positional fn record(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) -> Known {
-  if length(it.facts) > 0 { return Known(why = "`where`") }
+  if length(it.facts) > 0 { return Known(why = .where_clauses) }
   if length(it.gone) > 0 or any(for one in it.members { length(one.was) > 0 }) {
-    return Known(why = "members with earlier names")
+    return Known(why = .members_with_earlier_names)
   }
-  if it.home == "" { return Known(why = "types of another kind") }
+  if it.home == "" { return Known(why = .types_of_another_kind) }
   let parts: &[Types.Part] = c.kept.zeros(length(it.members))
   for k in 0..min(length(parts), length(it.members)) {
     let one = it.members[k]
     let own = before[one.type] else Known()
-    if own.why != "" { return own }
-    if one.begins != 0 and c.row(own.type).is.form == .array { return Known(why = "arrays that begin with values") }
+    if own.why != .none { return own }
+    if one.begins != 0 and c.row(own.type).is.form == .array { return Known(why = .arrays_that_begin_with_values) }
     let start = if one.begins == 0 then 0 else run(&c, one.lanes)
     parts[k] = Types.Part(name = c.run(one.name), type = own.type, start = start)
   }
   let given: &[u32] = c.kept.zeros(length(it.given))
   for k in 0..min(length(given), length(it.given)) {
     let own = before[it.given[k]] else Known()
-    if own.why != "" { return own }
+    if own.why != .none { return own }
     given[k] = own.type
   }
   see(&c, c.name(it.home))
@@ -230,20 +233,20 @@ positional fn record(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
 
 // An optional value that something keeps, which is an enum of `none` and `some`.
 positional fn kept(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) -> Known {
-  let some = it.variants[1] else { return Known(why = "types of another kind") }
-  let of = before[wrap(some.type - 1)] else { return Known(why = "types of another kind") }
-  if of.why != "" { return of }
+  let some = it.variants[1] else { return Known(why = .types_of_another_kind) }
+  let of = before[wrap(some.type - 1)] else { return Known(why = .types_of_another_kind) }
+  if of.why != .none { return of }
   return Known(type = Payloads.optional_type(&c, of.type, 0))
 }
 
 // An enum or a set of flags.
 positional fn choice(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) -> Known {
-  if any(for one in it.variants { length(one.was) > 0 }) { return Known(why = "variants with earlier names") }
-  if it.home == "" { return Known(why = "types of another kind") }
+  if any(for one in it.variants { length(one.was) > 0 }) { return Known(why = .variants_with_earlier_names) }
+  if it.home == "" { return Known(why = .types_of_another_kind) }
   for one in it.variants {
     if one.type == 0 { continue }
     let of = before[wrap(one.type - 1)] else Known()
-    if of.why != "" { return of }
+    if of.why != .none { return of }
   }
   let parts = variants(&c, it.variants, before)
   let retired = variants(&c, it.retired, before)
@@ -290,11 +293,11 @@ positional fn run(c: &Checking.Checking, lanes: [Interfaces.Lane]) -> u32 {
 positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function, types: [Known]) {
   let gives = types[it.gives] else Known()
   var why = gives.why
-  for one in it.takes { if why == "" { why = (types[one] else Known()).why } }
+  for one in it.takes { if why == .none { why = (types[one] else Known()).why } }
   let effect = Pir.Effect(wrap(u8(it.effect))) else .node
-  if why == "" and effect != .pure and effect != .sim and effect != .node { why = "shaders" }
-  later(&c, name, why)
-  if why != "" { return }
+  if why == .none and effect != .pure and effect != .sim and effect != .node { why = .shaders }
+  later(&c, name, .function, why)
+  if why != .none { return }
   var own = Checking.Function(
     name = name,
     params = Pir.Span(at = c.params.count, count = wrap(u32(length(it.takes)))),
@@ -307,7 +310,7 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
   for k in 0..length(it.takes) {
     let type = (types[it.takes[k]] else Known()).type
     if Optionals.is_one(&c, type) {
-      later(&c, name, "optional values")
+      later(&c, name, .constant, .optional_values)
       return
     }
     c.kept.push(&c.params, Checking.Param(name = c.name(it.names[k] else ""), type = Records.said(&c, type)))
@@ -317,7 +320,7 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
   own.opens.count = sat(c.opens.count - own.opens.at)
   own.claims = claims(&c, it.facts)
   if own.claims.count != length(it.facts) {
-    later(&c, name, "`where` of other sums")
+    later(&c, name, .constant, .where_of_other_sums)
     return
   }
   c.mean(name, .function, c.kept.put(&c.functions, own))
@@ -387,11 +390,11 @@ positional fn constant(c: &Checking.Checking, name: u32, it: Interfaces.Constant
   if of.form == .exact {
     own.found = exact(&c, of)
     if own.found.gives == .nothing {
-      later(&c, name, "formulas")
+      later(&c, name, .constant, .formulas)
       return
     }
-  } else if type.why != "" {
-    later(&c, name, type.why)
+  } else if type.why != .none {
+    later(&c, name, .constant, type.why)
     return
   } else {
     own.type = Records.said(&c, type.type)
@@ -406,7 +409,7 @@ positional fn constant(c: &Checking.Checking, name: u32, it: Interfaces.Constant
     }
   }
   if own.table == 0 and is_listed(&c, type.type) {
-    later(&c, name, "lists")
+    later(&c, name, .constant, .lists)
     return
   }
   c.mean(name, .constant, c.kept.put(&c.constants, own))

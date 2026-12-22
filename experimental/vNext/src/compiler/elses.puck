@@ -32,7 +32,9 @@ export positional fn require(c: &Checking.Checking, ask: Checking.Found) {
 export positional fn compare(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: Checking.Found) {
   if not c.goes_on() { return }
   let x = Operators.held(&c, a)
-  let y = Operators.held(&c, b)
+  var other = b
+  if b.gives == .number { other.after = c.draft.here() }
+  let y = Operators.held(&c, other)
   let what = Operators.Made(op = op, range = Bounds.full(.bool), early = true)
   let ask = Operators.put(&c, what, [x.value, y.value], x, y)
   c.learned.ask(&c.draft, ask.value, op, x.value, y.value)

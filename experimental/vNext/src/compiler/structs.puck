@@ -31,7 +31,7 @@ export positional fn all(c: &Checking.Checking) {
 }
 
 positional fn known(c: &Checking.Checking, at: u32) {
-  nested(&c, at) else { c.stop("types that are nested too deeply", 0) }
+  nested(&c, at) else { c.stop(.deep_types, 0) }
 }
 
 positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested bound Views.most {
@@ -39,7 +39,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   if own.type != 0 or not c.goes_on() { return }
   let row = &c.structs.items[at] else { return }
   if own.is_begun {
-    c.stop("not proved: a struct that does not hold itself", own.node)
+    c.stop(.struct_that_does_not_hold_itself, own.node)
     return
   }
   row.is_begun = true
@@ -66,18 +66,18 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     if c.kind(part) != .Member { c.stop(Expressions.not_yet(c.kind(part)), part) }
     if not c.goes_on() { return }
     parts[k] = member(&c, part)
-    if any(for before in 0..k { parts[before].name == parts[k].name }) { c.stop("not proved: a name of its own", part) }
+    if any(for before in 0..k { parts[before].name == parts[k].name }) { c.stop(.name_of_its_own, part) }
     part = c.after(own.node, part)
   }
   c.forget(meanings)
   for open in Opens.list(&c, given) {
     if not any(for one in parts { Opens.has(&c, one.type, open) }) {
-      c.stop("not proved: a member of the open type", own.node)
+      c.stop(.member_of_the_open_type, own.node)
     }
   }
-  if length(parts) == 0 { c.stop("structs without members", own.node) }
+  if length(parts) == 0 { c.stop(.structs_without_members, own.node) }
   // `Pair(p)` would be a `Pair` at the address `p`.
-  if length(parts) == 1 and own.is_positional { c.stop("not proved: a struct with two members", own.node) }
+  if length(parts) == 1 and own.is_positional { c.stop(.struct_with_two_members, own.node) }
   let types = &c.types[0] else { return }
   row.type = c.entered(Types.Type(
     form = .record,
@@ -92,15 +92,15 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
 positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
   let type = Expressions.said(&c, c.part(node, 0))
   let name = c.run(c.word(node, 0))
-  if c.child(node, .Lineage) != nowhere { c.stop("members with earlier names", node) }
+  if c.child(node, .Lineage) != nowhere { c.stop(.members_with_earlier_names, node) }
   if c.count(node) < 2 or not c.goes_on() { return Types.Part(name = name, type = type.type) }
   let found = Expressions.fitted(&c, c.part(node, 1), type)
   // An interface has no place for the bytes of a text here.
   if any(for nth in 0..Records.count(found) { Records.leaf(&c, found, nth).digits != 0 }) {
-    c.stop("members that begin with a text", node)
+    c.stop(.members_that_begin_with_a_text, node)
   }
   let start = Records.constant(&c, found)
-  if start == 0 { c.stop("constants that have to be worked out", node) }
+  if start == 0 { c.stop(.worked_out_constants, node) }
   return Types.Part(name = name, type = type.type, start = start)
 }
 
@@ -108,7 +108,7 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
 export positional fn shown(c: &Checking.Checking, type: u32, node: u32) {
   for one in c.structs.used() {
     if one.node != 0 and not one.is_exported and holds(&c, type, one.type) {
-      c.stop("not proved: a type that others can name", node)
+      c.stop(.type_that_others_can_name, node)
     }
   }
 }
