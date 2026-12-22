@@ -39,6 +39,8 @@ export enum Means: u8 {
   built_in = 7   /// What the language has by that name: [Builtins.rows].
   kind = 8       /// A type of single numbers, by its number for [Kinds.nth].
   several = 9    /// [Checking.severals].
+  foreign = 10   /// [Checking.foreigns].
+  cell = 11      /// [Pir.Module.cells].
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
@@ -316,6 +318,14 @@ export struct Function {
   version: u32 = nowhere        /// Which one of [Checking.versions] it is.
 }
 
+/// A function that is not Puck's own, of which only the head is known.
+export struct Foreign {
+  name: u32 = 0
+  node: u32 = 0
+  params: Pir.Span = Pir.Span()  /// In [Checking.params].
+  gives: Said = Said()
+}
+
 /// A function with a type that is chosen from a list or with a number of lanes, which is one of its own for each.
 export struct Several {
   name: u32 = 0
@@ -423,6 +433,7 @@ export struct Checking {
   tables: Lists.List(Table)
   functions: Lists.List(Function)
   severals: Lists.List(Several)
+  foreigns: Lists.List(Foreign)
   versions: Lists.List(Version)
   chosen: u32                    /// Which of [versions] is checked, or [nowhere].
   order: Lists.List(u32)         /// The functions of the module in the order in which it has them.
@@ -738,7 +749,8 @@ export positional fn is_free(c: &Checking, name: u32) -> bool {
   let what = c.meaning(name)
   // One of a function that the checker did not take too.
   let means = if what.means == .later then what.hides else what.means
-  return means == .nothing or means == .function or means == .several or means == .built_in or means == .kind
+  let is_called = means == .function or means == .several or means == .foreign
+  return is_called or means == .nothing or means == .built_in or means == .kind
 }
 
 /// What [name] stands for before a `(`, where neither a variable nor a constant can stand.

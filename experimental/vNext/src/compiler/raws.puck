@@ -1,0 +1,63 @@
+/// What only a raw module declares: words that all threads share, and functions that are not Puck's own.
+///
+///     cell known                                                   // address @known
+///     foreign c { fn munmap(address: ptr, length: u64) -> i32 }    // callptr c %at(%address, %length) -> (i32)
+///
+/// A foreign function without a library is only what a call through an address looks like: each call says in `at` where
+/// the function lies. Such a function may write whatever it can reach.
+module Raws
+import Bounds
+import Checking
+import Kinds
+import Pir
+import Places
+import Records
+
+const nowhere: u32 = Pir.nowhere
+
+/// Has [name] stand for a word of its own, which lies as long as the program runs.
+export positional fn declare_cell(c: &Checking.Checking, name: u32, node: u32) {
+  if not c.is_raw { c.stop(.raw_modules, node) }
+  c.mean(name, .cell, c.module.cells.count)
+  c.kept.push(&c.module.cells, c.symbol(name))
+}
+
+/// Has [name] stand for the function [node] in the block [all] of foreign ones.
+export positional fn declare_foreign(c: &Checking.Checking, name: u32, node: u32, all: u32) {
+  // Only code for a platform has libraries and the conventions that hang on it.
+  let is_said = c.word(all, 1) == "c" and c.word(all, 2) == "{"
+  let block = c.child(node, .Block)
+  let last = c.part(node, max(c.count(node), 1) - 1)
+  let is_head = block == nowhere and last != nowhere and c.tree.node(last).end == c.tree.node(node).end
+  if not c.is_raw or not is_said or not is_head or c.word(node, 0) != "fn" { c.stop(.raw_modules, node) }
+  c.mean(name, .foreign, c.kept.put(&c.foreigns, Checking.Foreign(name = name, node = node)))
+}
+
+/// Whether a value of the type [to] can go to a foreign function and come from one.
+export positional fn crosses(c: &Checking.Checking, to: Checking.Said) -> bool {
+  let is = c.row(to.type).is
+  let is_number = is.kind.is_integer() or is.kind == .bool or is.kind == .ptr
+  let is_whole = is.kind == .ptr or to.limits == Bounds.full(is.kind)
+  return is.form == .plain and is.lanes == 1 and is_number and is.kind.bytes() <= 8 and is_whole
+}
+
+/// The address of the cell [at].
+export positional fn cell(c: &Checking.Checking, at: u32) -> Checking.Found {
+  c.reaches()
+  let step = Pir.Step(op = .address, symbol = c.module.cells.get(at) else 0)
+  let value = c.draft.put(step, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  return c.value(value, c.plain(.ptr), c.draft.code.maker(value))
+}
+
+/// What the foreign function [to] gives. Its address and its arguments are the [Checking.Checking.args] from [from] on.
+export positional fn call(c: &Checking.Checking, to: Checking.Foreign, from: u32) -> Checking.Found {
+  c.reaches()
+  Places.forget(&c)
+  let reads = Checking.args_of(&c, from, c.args.count)
+  let results = Records.fresh(&c, to.gives, c.labels.r, false)
+  let made = Checking.args_of(&c, results.at, c.args.count)
+  let step = c.draft.code.append(Pir.Step(op = .call_pointer, convention = .c), reads, made, c.draft.region)
+  let found = if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, to.gives, made, step)
+  c.args.count = min(c.args.count, from)
+  return found
+}
