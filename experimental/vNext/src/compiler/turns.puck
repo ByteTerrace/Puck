@@ -264,20 +264,26 @@ export positional fn pair_up(c: &Checking.Checking, loop_: &Loop) {
   }
   let written = count
   if written == 0 { return }
+  // Those behind the written ones are values, since nothing changes them.
+  if loop_.asks == nowhere and loop_.end.gives == .value and count < most_beside {
+    beside[count] = loop_.end.value
+    count += 1
+  }
   for at in 0..c.locals.count {
     let own = c.locals.get(at) else { break }
     if count == most_beside { break }
     if any(for k in 0..written { beside[k] == at }) or not own.is_named or not is_whole(&c, own) { continue }
+    if any(for k in written..count { beside[k] == own.value }) { continue }
     if is_asked(&c, &loop_, at) or is_known(&c, own.value) {
-      beside[count] = at
+      beside[count] = own.value
       count += 1
     }
   }
   for a in 0..count {
     for b in 0..count {
       if a == b or (a >= written and b >= written) { continue }
-      let low = side(&c, beside[a], a < written)
-      let high = side(&c, beside[b], b < written)
+      let low = Checking.Side(at = beside[a], is_local = a < written)
+      let high = Checking.Side(at = beside[b], is_local = b < written)
       let gap = c.learned.above(&c.draft, now(&c, low), now(&c, high))
       if gap == least(i256) { continue }
       c.kept.push(&c.pairs, Checking.Pair(low = low, high = high, gap = gap))
@@ -285,11 +291,6 @@ export positional fn pair_up(c: &Checking.Checking, loop_: &Loop) {
     }
   }
   loop_.pairs.count = sat(c.pairs.count - loop_.pairs.at)
-}
-
-positional fn side(c: &Checking.Checking, local: u32, is_local: bool) -> Checking.Side {
-  if is_local { return Checking.Side(at = local, is_local = true) }
-  return Checking.Side(at = (c.locals.get(local) else Checking.Local()).value)
 }
 
 // Whether a condition of the loop names the local [at].

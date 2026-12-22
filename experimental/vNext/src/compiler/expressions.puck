@@ -3301,7 +3301,7 @@ positional fn rather(
   if not c.goes_on() { return found }
   let is_alone = c.checks.count == from
   if is_alone and not Optionals.is_one(&c, found.type) {
-    return never(&c, .something_that_can_fail, node)
+    return if c.turn.is_tried then Records.anything(&c, found) else never(&c, .something_that_can_fail, node)
   }
   let to = if Optionals.is_one(&c, found.type) then Optionals.inner(&c, found.type) else said_of(found)
   if not is_alone or (place.kind != .none and place.kind != to.kind) {
