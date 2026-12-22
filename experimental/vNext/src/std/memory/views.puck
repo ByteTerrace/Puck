@@ -125,7 +125,7 @@ property(n: u32 in 0..=200) {
   for i in 0..202 { some[i] == (if i >= 1 and i <= n then 0 else 255) }
 }
 
-// Store [zero] at both ends to clear up to 2 * size(`T`) bytes. Return `false` without writing if one store cannot fit.
+// Store [zero] at both ends to clear up to `2 * size(T)` bytes. Return `false` without writing if one store cannot fit.
 fn short_clear(of: &[u8], zero: T) -> bool where T in unsigned {
   let n = length(of)
   if n < size(T) { return false }
@@ -308,7 +308,7 @@ property(n: u32 in 0..=longest_tried) {
   }
 }
 
-// Two loads the size of [by] cover up to 2 * size(`T`) bytes. Return `none` if even one load cannot fit.
+// Two loads the size of [by] cover up to `2 * size(T)` bytes. Return `none` if even one load cannot fit.
 fn short_zero(of: [u8], by: T) -> bool? where T in unsigned {
   let n = length(of)
   if n < size(T) { return none }

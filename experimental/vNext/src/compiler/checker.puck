@@ -57,6 +57,7 @@ import Imports
 import Learned
 import Limbs
 import Lists
+import Locals
 import Pages
 import Opens
 import Pir
@@ -350,7 +351,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.leaves = Statements.needs_left(&c, body)
   if c.leaves {
     let zero = d.constant(.u32, 0, c.labels.c)
-    let _ = Statements.hide(&c, c.labels.left, Checking.Said(type = c.plain(.u32), kind = .u32), zero)
+    let _ = Locals.hide(&c, c.labels.left, Checking.Said(type = c.plain(.u32), kind = .u32), zero)
   }
   let gives = Records.leaves(&c, own.gives.type)
   if gives.count > 0 {
@@ -359,7 +360,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       c.kept.push(&c.args, Records.held_zero(&c, c.held_as(one.kind, one.type)))
     }
     let like = Checking.Local(label = c.labels.result, type = own.gives.type, limits = own.gives.limits)
-    c.result = Statements.stand(&c, like, c.args.used())
+    c.result = Locals.stand(&c, like, c.args.used())
     c.args.count = 0
   }
   for param in c.params_of(own.params) { let _ = Records.fresh(&c, param.type, param.name, true) }
@@ -373,7 +374,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     }
     let next = sat(next_at + Records.leaves(&c, param.type.type).count)
     let values = Checking.args_of(&c, next_at, next)
-    c.mean(param.name, .local, Statements.declare(&c, param.name, param.type, values, false))
+    c.mean(param.name, .local, Locals.declare(&c, param.name, param.type, values, false))
     next_at = next
   }
   Statements.block(&c, body)

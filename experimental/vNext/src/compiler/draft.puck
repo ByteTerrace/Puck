@@ -38,6 +38,8 @@ export struct Known {
   seen: u32 = 0   /// How much `Learned` knew when it last worked out [range].
   way: i256 = 0   /// How far `Learned` got on the way to it,
   turn: u32 = 0   /// and in which search.
+  up: u32 = 0     /// The last fact of `Learned` that says what is above it, by its place there and 1 more, or 0,
+  down: u32 = 0   /// and the last that says what is below it.
 }
 
 /// A constant that a step gives, as long as the region that it stands in lasts.
