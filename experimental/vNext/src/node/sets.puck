@@ -1,0 +1,121 @@
+/// Sets of the places in a node's world table, with a bit for each place. Any thread may change a set or walk it. This
+/// module is `raw` because the threads share its words.
+raw module Sets
+
+const all: u64 = 0xffffffffffffffff
+// How often a change is tried again while other threads change the same word: until it is made.
+const patience: u32 = 0xffffffff
+
+/// How many places there are.
+export const most: u32 = 4096
+
+/// A set. All zeros stand for the empty one.
+export struct Set {
+  blocks: u64          // Which words have had a member, one bit for each. Such a bit stays, so that no walk misses a member.
+  words: [u64; 64]
+}
+
+/// How far a walk over a set has come. All zeros stand before its first member.
+export struct Walk {
+  at: u32 in 0..most       /// the member that [next] has found
+  from: u32 in 0..=most
+}
+
+fn bit(i: u32 in 0..most) -> u64 { return 1 << (i & 63) }
+
+/// Returns true if place i is in the set.
+export fn has(of: &Set, i: u32 in 0..most) -> bool { return of.words[i >> 6] & bit(i = i) != 0 }
+
+/// Adds place i. What this thread wrote before is seen by the one that finds i in the set.
+export fn add(to: &Set, i: u32 in 0..most) {
+  gain(at = address(to.words[i >> 6]), bits = bit(i = i))
+  gain(at = address(to.blocks), bits = 1 << (i >> 6))
+}
+
+/// Removes place i. This thread sees what others wrote before they added it.
+export fn drop(from: &Set, i: u32 in 0..most) {
+  let at = address(from.words[i >> 6])
+  var seen = atomic_add(u64, at, 0)
+  while seen & bit(i = i) != 0 bound patience {
+    let was = atomic_compare_exchange(u64, at = at, expected = seen, value = seen & ~bit(i = i))
+    if was == seen { return }
+    seen = was
+  }
+}
+
+fn gain(at: ptr, bits: u64) {
+  var seen = atomic_add(u64, at, 0)
+  while seen & bits != bits bound patience {
+    let was = atomic_compare_exchange(u64, at = at, expected = seen, value = seen | bits)
+    if was == seen { return }
+    seen = was
+  }
+}
+
+/// Adds place i if [on], and removes it otherwise.
+export fn put(to: &Set, i: u32 in 0..most, on: bool) {
+  if on { to.add(i) } else { to.drop(i) }
+}
+
+/// Returns true if the set has a member.
+export fn any(of: &Set) -> bool {
+  let walk = stack(Walk)
+  return of.next(&walk)
+}
+
+/// Goes on to the next member, in the order of the places. Returns false after the last one. A member that is added or
+/// removed meanwhile counts if the walk has not come to it.
+export fn next(of: &Set, walk: &Walk) -> bool {
+  let from: u32 in 0..most = walk.from else { return false }
+  var word: u32 in 0..64 = from >> 6
+  var rest = of.words[word] & (all << (from & 63))
+  var more = of.blocks & (all << word << 1)
+  while rest == 0 bound 64 {
+    if more == 0 {
+      walk.from = most
+      return false
+    }
+    word = tzcnt(more) & 63
+    rest = of.words[word]
+    more = more & (more - 1)
+  }
+  if rest == 0 { return false }
+  walk.at = word * 64 + (tzcnt(rest) & 63)
+  walk.from = walk.at + 1
+  return true
+}
+
+/// Returns the first place that is not in the set, or none.
+export fn free(of: &Set) -> u32 in 0..most? {
+  for k in 0..64 {
+    let left = ~of.words[k]
+    if left != 0 { return k * 64 + (tzcnt(left) & 63) }
+  }
+  return none
+}
+
+/// Removes all members, while no other thread changes the set.
+export fn clear(of: &Set) {
+  let walk = stack(Walk)
+  while of.next(&walk) bound most { of.words[walk.at >> 6] = 0 }
+}
+
+// A walk finds what was added and not removed, in order.
+property(a: u32 in 0..most, b: u32 in 0..most, gone: u32 in 0..most) {
+  let set = stack(Set)
+  set.add(gone)
+  set.add(a)
+  set.add(b)
+  set.drop(gone)
+  let walk = stack(Walk)
+  var found: u32 = 0
+  while set.next(&walk) bound 4 {
+    found += 1
+    (walk.at == a or walk.at == b) and walk.at != gone and set.has(walk.at)
+  }
+  found == (if a == gone then 0 else 1) + (if b == gone or b == a then 0 else 1)
+  set.any() == (found != 0)
+  (set.free() else 0) == (if min(a, b) != 0 or gone == 0 then 0 else if max(a, b) == 1 and gone != 1 then 2 else 1)
+  set.clear()
+  not set.any()
+}

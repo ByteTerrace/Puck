@@ -89,6 +89,8 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public int? Bits { get; init; }
     /// <summary>Statement start in UTF-16 code units, or zero if unknown.</summary>
     public int At { get; set; }
+    /// <summary>The PIR operation that it was made of, or null where the back end added it. Nothing but <see cref="Work"/> reads it.</summary>
+    public Instr? By { get; set; }
     /// <summary>True for byte-swapped loads and stores (<c>movbe</c>).</summary>
     public bool Swapped { get; init; }
     /// <summary>
@@ -142,6 +144,8 @@ public static class Places {
 /// <summary>Holds a function's machine operations, virtual-register metadata, stack buffers, and call-frame requirements.</summary>
 public sealed class MachineFunction(string name) {
     public string Name { get; } = name;
+    /// <summary>The function that it was made of, after the passes.</summary>
+    public Function? Of { get; init; }
     public List<Operation> Operations { get; } = [];
     /// <summary>True for virtual registers holding <c>float32</c> or packed vectors (XMM/YMM); false for GPRs.</summary>
     public List<bool> IsFloat { get; } = [];
@@ -174,7 +178,7 @@ public sealed class MachineFunction(string name) {
 
     /// <summary>A function with lists of its own, for a pass that reorders or adds to them. The operations are shared, so the pass must not change one.</summary>
     public MachineFunction Copy() {
-        var c = new MachineFunction(Name) { OutgoingSlots = OutgoingSlots, MakesCalls = MakesCalls, Ordered = Ordered, Labels = Labels };
+        var c = new MachineFunction(Name) { Of = Of, OutgoingSlots = OutgoingSlots, MakesCalls = MakesCalls, Ordered = Ordered, Labels = Labels };
         c.Operations.AddRange(Operations);
         c.IsFloat.AddRange(IsFloat);
         c.Slots.AddRange(Slots);
@@ -224,7 +228,7 @@ public sealed partial class Selector {
 
     Selector(Module module, Function f, bool executable, Convention platform) {
         (this.module, this.executable, this.platform, function) = (module, executable, platform, f);
-        made = new MachineFunction(f.Name) { Ordered = f.Effect == Effect.Node };
+        made = new MachineFunction(f.Name) { Of = f, Ordered = f.Effect == Effect.Node };
         wide = new WideSelector(made);
         CountUses(f.Body);
         FindConditions(f.Body);
@@ -240,13 +244,13 @@ public sealed partial class Selector {
 
     /// <summary>PIR passes that <see cref="Passed"/> runs over each function, in this order. Each result is PIR that the interpreter can run.</summary>
     public static readonly (string Name, Func<Module, Function, Asking, Function> Run)[] Passes = [
-        ("Divisible", (_, f, _) => Divisible.Run(f)), ("Carried", (_, f, _) => Carried.Run(f)), ("Unroll", (_, f, _) => Unroll.Fully(f)), ("Abreast", (m, f, _) => Abreast.Run(m, f)),
-        ("Twice", (_, f, _) => Unroll.ByTwo(f)), ("Exits", (_, f, _) => Exits.Run(f)), ("Deposits", (_, f, tier) => Deposits.Run(f, tier)),
+        ("Carried", (_, f, _) => Carried.Run(f)), ("Unroll", (_, f, _) => Unroll.Fully(f)), ("Abreast", (m, f, _) => Abreast.Run(m, f)),
+        ("Twice", (_, f, _) => Unroll.ByTwo(f)), ("Exits", (_, f, _) => Exits.Run(f)), ("Choices", (_, f, _) => Choices.Run(f)), ("Deposits", (_, f, tier) => Deposits.Run(f, tier)),
         ("Values", (m, f, _) => Values.Run(m, f)), ("Height", (_, f, _) => Height.Run(f)), ("Lanes", (_, f, _) => Compiler.Lanes.Run(f)),
         ("Tables", (_, f, tier) => Compiler.Tables.Run(f, tier)),
     ];
 
-    /// <summary>Runs lane carrying, unrolling, byte lanes, jump threading, value numbering, regrouping, lane windows and tables of vector logic on <paramref name="f"/>. Only here may code come to depend on the target.</summary>
+    /// <summary>Runs lane carrying, unrolling, byte lanes, jump threading, choices without a branch, value numbering, regrouping, lane windows and tables of vector logic on <paramref name="f"/>. Only here may code come to depend on the target.</summary>
     public static Function Passed(Module module, Function f, Asking tier) => Passes.Aggregate(f, (made, pass) => pass.Run(module, made, tier));
 
     /// <summary>Runs <see cref="Passed"/> for a target, and then <see cref="Chosen"/>.</summary>
@@ -342,8 +346,10 @@ public sealed partial class Selector {
 
     /// <summary>Start of the most recently marked statement in UTF-16 code units, or zero before the first mark.</summary>
     int statement;
+    /// <summary>The operation being selected.</summary>
+    Instr? by;
     void Add(Operation o) {
-        o.At = statement;
+        (o.At, o.By) = (statement, by);
         made.Operations.Add(o);
     }
     Operand[] Of(Value v) => values[v.Name];
@@ -663,7 +669,7 @@ public sealed partial class Selector {
     }
 
     void Instruction(Instr instr) {
-        statement = instr.Mark.At > 0 ? instr.Mark.At : statement;
+        (statement, by) = (instr.Mark.At > 0 ? instr.Mark.At : statement, instr);
         if (instr is Compare comparison && squares.Count != 0 && RootComparison(comparison)) return;
         if (instr is Compare or Binary or Unary && conditions.Contains(instr.Defines.First().Name)) {
             deferred[instr.Defines.First().Name] = instr;

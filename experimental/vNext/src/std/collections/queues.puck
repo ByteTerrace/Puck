@@ -1,0 +1,80 @@
+/// A queue of up to 32 things of one type: what comes first is served first. It lies in state as any struct does.
+///
+///     struct Order { unit: u8 = 0 cell: u16 = 0 }
+///     state { orders: Queues.Queue(Order) }
+///     tick { let next = Queues.pop(from = &orders) else { return } }
+///
+/// What leaves from the middle too, or has a name that others keep, is a member of a population instead.
+module Queues
+
+/// How many things a queue holds.
+export const capacity: u32 = 32
+
+/// Things that wait, the first at `items[head]` and each next one place on, around the end.
+export struct Queue {
+  /// The room. Only [count] of them from [head] on wait.
+  items: [T; capacity]
+  /// Place of the one that waits longest.
+  head: u32 in 0..capacity = 0
+  /// How many wait.
+  count: u32 in 0..=capacity = 0
+} where T in any
+
+/// Puts [item] at the end. Returns `false`, and changes nothing, if the queue is full.
+export fn push(to: &Queue(T), item: T) -> bool where T in any {
+  let count = to.count
+  if count >= capacity { return false }
+  to.items[(to.head + count) % capacity] = item
+  to.count = count + 1
+  return true
+}
+
+/// Takes the one that waits longest, or returns `none`.
+export fn pop(from: &Queue(T)) -> T? where T in any {
+  let count = from.count
+  if count == 0 { return none }
+  let it = from.items[from.head]
+  from.head = (from.head + 1) % capacity
+  from.count = count - 1
+  return it
+}
+
+/// Returns the one that is [index] in line, `0` for the next to be served, or `none`.
+export fn peek(of: &Queue(T), index: u32) -> T? where T in any {
+  if index >= of.count { return none }
+  return of.items[(of.head + index) % capacity]
+}
+
+/// Sends everything away.
+export fn clear(of: &Queue(T)) where T in any {
+  of.head = 0
+  of.count = 0
+}
+
+// The numbers from 0 on go in, one at each step below 160, and come out in that order, one at each other step.
+property(steps: [u8]) {
+  let q = stack(Queue(u32))
+  var first: u32 = 0
+  for step in steps {
+    let next: u32 = first + q.count else { return false }
+    if step < 160 {
+      let fits = q.count < capacity
+      q.push(next) == fits
+    } else {
+      let waits = q.count > 0
+      (q.pop() == first) == waits
+      first = if waits then wrap(first + 1) else first
+    }
+    for k in 0..q.count { q.peek(k) == wrap(first + k) }
+    q.peek(q.count) == none
+  }
+}
+
+example {
+  let q = stack(Queue(u8))
+  for i in 0..32 { q.push(i) }
+  not q.push(99)
+  q.pop() == 0
+  q.push(32)
+  q.peek(31) == 32
+}

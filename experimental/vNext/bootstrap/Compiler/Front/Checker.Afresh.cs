@@ -49,7 +49,7 @@ public sealed partial class Checker {
     }
 
     /// <summary>Whether <paramref name="s"/> makes a struct by its name, with its members or with none.</summary>
-    bool Makes(Syntax s, Ty type) => type is Ty.Record r && s is { Kind: SyntaxKind.Invoke, Nodes: [var callee, ..] } && !(ArgumentsOf(s) is [{ Name: null }])
+    bool Makes(Syntax s, Ty type) => type is Ty.Record r && s is { Kind: SyntaxKind.Invoke, Nodes: [var callee, ..] } && !AtAddress(s, r)
         && (OpenNamed(callee) is (Ty.Record open, _, _) ? open.Name == r.Name && open.Home == r.Home : callee.Kind is SyntaxKind.Name or SyntaxKind.Select && Quiet().TypeCalled(callee) == type);
 
     /// <summary>Clears <paramref name="bytes"/> bytes.</summary>
@@ -68,6 +68,7 @@ public sealed partial class Checker {
     /// <summary>What writes the value <paramref name="s"/> into a place of <paramref name="type"/>, where <paramref name="first"/> takes what is worked out before anything is written. Null after a message.</summary>
     Writes? Started(Syntax s, Ty type, List<Statement> first) {
         if (type is Ty.Array array) {
+            if (s.Kind is not (SyntaxKind.List or SyntaxKind.Text) && Entire(Quiet().Bind(s, type)) is not null) return Carried();
             var (element, count) = array.Flat;
             return Started(s, element, first) is { } each ? at => Turned(at, element, count, each) : null;
         }
@@ -79,8 +80,7 @@ public sealed partial class Checker {
             return Worked(s, type) is { } value ? at => [new MemoryWrite(type, at, value)] : null;
         }
         if (s is not { Kind: SyntaxKind.Invoke } || s.Nodes[0] is var callee && OpenNamed(callee) is null && Quiet().TypeCalled(callee) != type) {
-            Bind(s, type);  // Says why it has no value.
-            return null;
+            return Carried();
         }
         TypeNoted(callee.Kind == SyntaxKind.Select ? callee.Token(TokenKind.Name)!.Value.Span : callee.Span, r);
         var given = new Writes?[r.Members.Count];
@@ -96,10 +96,7 @@ public sealed partial class Checker {
         }
         var missing = r.Members.Where((m, i) => given[i] is null && m.Start is null && !(m.Type.InPlace ? m.Type.CanStart : m.Type.Begins)).ToList();
         if (missing.Count > 0) {
-            var list = s.Child(SyntaxKind.Arguments)!.Value;
-            Error("T021", s.Span, new($"`{r}` is missing initializer for {string.Join(", ", missing.Select(m => $"`{m.Name}`"))}") {
-                Help = $"Supply {string.Join(", ", missing.Select(m => $"`{m.Name} = ...`"))}, or give {(missing.Count == 1 ? "it" : "them")} a default in `{r}`.",
-            }, StandAt(list.Span.End - 1, (ArgumentsOf(s).Count > 0 ? ", " : "") + string.Join(", ", missing.Select(m => $"{m.Name} = {Checker.Zero(m.Type)}"))));
+            Lacking(s, r, missing, $", or give {(missing.Count == 1 ? "it" : "them")} a default in `{r}`");
             return null;
         }
         if (r.Members.FirstOrDefault(m => m.Start is { } start && m.Type is Ty.Array of && start.Count > of.Flat.Element.Leaves.Count() && of.Flat.Count > MostListed) is { } long_) {
@@ -120,6 +117,15 @@ public sealed partial class Checker {
         }
         var offsets = Measure.Struct((StructType)r.InMemory(), LayoutRule.State).Offsets;
         return at => r.Members.SelectMany((m, i) => (given[i] ?? Beginning(m.Type, m.Start))(To(at, r, i, offsets[i])));
+
+        // A copy of a value that lies somewhere. It is taken before the place is zeroed, since it may lie in there.
+        Writes? Carried() {
+            var (store, room) = Keep(new Buffer((int)Bytes(type)));
+            first.Add(store);
+            if (Copied(new MemoryRead(type, room) { Viewed = true }, s, s) is not { } copied) return null;
+            first.Add(copied);
+            return at => Moved(at, room, Bytes(type));
+        }
 
         Expr? Worked(Syntax s, Ty type) {
             var value = Unwrapped(() => Fit(s, type));

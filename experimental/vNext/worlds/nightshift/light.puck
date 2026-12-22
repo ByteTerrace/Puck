@@ -22,7 +22,7 @@ fn spread(own: &State, walls: [[bool; width]; height]) {
     for x in 0..width {
       if walls[y][x] { next[y][x] = 0 continue }
       var brightest: u8 in 0..=power = own.glow[y][x]
-      for i in 0..4 {
+      for i in 0..length(directions) {
         let by = directions[i]
         let there = own.glow[y + by.y][x + by.x] else 0
         brightest = max(brightest, there)
@@ -38,19 +38,15 @@ example {
   let floor = stack(Greenhouse.State)
   own.glow[5][11] = power
   own.glow[2][11] = power
-  spread(own = &own, walls = floor.walls[..])
+  own.spread(floor.walls[..])
   own.glow[5][12] == 11
   own.glow[2][12] == 0
 }
 
 tick {
-  if shift.age == 0 {
-    for y in 0..height {
-      for x in 0..width { glow[y][x] = 0 }
-    }
-  }
+  if shift.age == 0 { state = State() }
   if shift.phase != .working or shift.age % 3 != 0 { return }
-  spread(own = &state, walls = house.walls[..])
+  state.spread(house.walls[..])
   for i in 0..6 {
     if lamps.fuel[i] == 2 {
       let at = Lamps.tile(i = i)

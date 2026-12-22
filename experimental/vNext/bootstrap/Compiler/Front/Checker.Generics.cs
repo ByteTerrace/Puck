@@ -395,9 +395,6 @@ public sealed partial class Checker {
             foreach (var (at, note) in one.By.notes) {
                 notes.TryAdd(at, note);
             }
-            foreach (var (at, type) in one.By.module.Decimals) {
-                module.Decimals.TryAdd(at, type);
-            }
             // Diagnostics outside this item are reported at their own declarations.
             found.AddRange(one.By.diagnostics.All.Where(d => d.Source == source && item.Span.Start <= d.Span.Start && d.Span.End <= item.Span.End).Select(d => (one.Choice, d)));
         }
@@ -481,7 +478,7 @@ public sealed partial class Checker {
 
     Expr GenericCall(Syntax s, GenericSymbol g, Ty? want) {
         Checked(g);
-        Noted(s.Nodes[0].Span, "", g.Name, null, Uses.Calls);
+        Noted(s.Leads ? NamedIn(s).Span : s.Nodes[0].Span, "", g.Name, null, Uses.Calls);
         if (g.Heads!.Count == 0) {
             return UnknownValue;
         }
@@ -522,7 +519,8 @@ public sealed partial class Checker {
                     return Asks(own.Heads!.Select(h => (h.Key, h.Value.Parameters, h.Value.Result)), 0);
                 }
                 return callee.Kind == SyntaxKind.Select && callee.Nodes is [{ Kind: SyntaxKind.Name } from] && callee.Token(TokenKind.Name) is { } member && IsImport(from.Text)
-                    && doors.To(from.Text)?.Generic(callee.TextOf(member)) is { } several && Asks(several.Versions.Select(v => (v.Choice, v.As.Parameters.ToArray(), v.As.Result)), 0);
+                    ? doors.To(from.Text)?.Generic(callee.TextOf(member)) is { } several && Asks(several.Versions.Select(v => (v.Choice, v.As.Parameters.ToArray(), v.As.Result)), 0)
+                    : LedBy(s) is { Forms: { Count: > 1 } forms } && Asks(forms, 1);
             default: return false;
         }
     }
@@ -556,6 +554,7 @@ public sealed partial class Checker {
             choosing = true;
             var given = Unwrapped(() => Own(args[i].Value));
             choosing = outer;
+            if (i == 0 && s.Leads && given is Ty.Record held && heads[left[0]].Parameters[0] is Ty.Ref) given = new Ty.Ref(held);
             if (given is not { IsUnknown: false }) {
                 unsaid.Add(args[i].Value);
                 return;

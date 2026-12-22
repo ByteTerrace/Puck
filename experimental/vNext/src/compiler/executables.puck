@@ -2,12 +2,12 @@
 /// that it calls, and the places in its code that wait for an address. The module Elf makes the file that Linux starts,
 /// and the module Pe the one that Windows starts.
 ///
-/// Both files are the same few parts under other names. So both writers go the same way. They bind the imports, which
-/// gives each function of the system one slot (`bind`). They lay out the sections, which needs their lengths and no
-/// byte of them. Then they take room for the whole file at once and write each part where it belongs, so that each byte
-/// is written once, and last they give the code its addresses (`settle`). What has no length before it is written, such
-/// as a table of texts, is written to a `Tape` twice: first to one with no room, which only counts.
+/// Both files are the same few parts under other names, so both writers go the same way. They bind the imports, which
+/// gives each function of the system one slot ([bind]). Then they write the whole file to a [Tape], twice: first to one
+/// with no room, which only counts, so that the second time everything knows where everything else lies. Last they give
+/// the code its addresses ([settle]).
 module Executables
+import Lists
 import Maps
 import Memory
 import Rooms
@@ -23,10 +23,10 @@ export const most_imports: u32 = 1 << 20
 /// The most bytes that a program can take in memory: code reaches everything with a signed distance of 32 bits.
 export const most_bytes: u64 = 2147479551
 
-/// A run of elements in one of the pools of an `Image`.
+/// A run of elements in one of the pools of an [Image].
 export struct Run { start: u32 = 0 count: u32 = 0 }
 
-/// A function in the code, which spans the bytes from `begin` on.
+/// A function in the code, which spans the bytes from [begin] on.
 export struct Function {
   begin: u32
   size: u32
@@ -46,8 +46,8 @@ export struct Import { library: Run symbol: Run version: Run }
 /// What a place in the code leads to.
 export enum Target: u32 { code = 0 constants = 1 data = 2 import = 3 }
 
-/// Four bytes of the code at `at` that say how far the target lies from the place `next`, where the instruction ends.
-/// `offset` is the byte that is meant in the section of the target, or the number of an import.
+/// Four bytes of the code at [at] that say how far the target lies from the place [next], where the instruction ends.
+/// [offset] is the byte that is meant in the section of the target, or the number of an import.
 export struct Fixup { at: u32 next: u32 target: Target offset: u32 }
 
 /// What the compiler hands over. Imports may repeat.
@@ -71,52 +71,53 @@ export struct Image {
   fixups: [Fixup]
 }
 
-/// Returns the text that `run` names, or an empty one if it leaves the pool.
+/// Returns the text that [run] names, or an empty one if it leaves the pool.
 export fn text(of: &Image, run: Run) -> [u8] {
-  let texts = of.texts
-  return texts[run.start..run.start + run.count] else ""
+  return of.texts[run.start..run.start + run.count] else ""
 }
 
 // ---- What is not known before it is written
 
-/// Bytes written one after the other. What does not fit in `to` is counted and not written, so a tape with no room says
+/// Bytes written one after the other. What does not fit in [to] is counted and not written, so a tape with no room says
 /// how much a second one needs.
 export struct Tape {
   to: &[u8]
-  used: u64 = 0
+  used: u64 in 0..=far = 0
 }
 
-/// Writes `bytes`.
+/// Writes [bytes].
 export fn put(t: &Tape, bytes: [u8]) {
   let used = t.used
-  let to = t.to
-  t.used = sat(used + length(bytes))
-  let room = &to[used..] else { return }
-  if length(bytes) <= length(room) { Views.copy(to = room, from = bytes) }
+  t.skip(length(bytes))
+  let room = &t.to[used..used + length(bytes)] else { return }
+  Views.copy(to = room, from = bytes)
 }
 
-/// Writes the low `count` bytes of `value`, the lowest first.
-export fn put_number(t: &Tape, value: u64, count: u32 in 0..=8) {
+/// Writes the low [count] bytes of [value], the lowest first.
+export positional fn put_low(t: &Tape, value: i64, count: u32 in 0..=8) {
   let bytes = stack([u8; 8])
-  store(u64, bytes, value)
-  put(t = &t, bytes = bytes[0..count])
+  store(i64, bytes, value)
+  t.put(bytes[0..count])
 }
 
-/// Leaves zero bytes up to the next multiple of `to`. The room of a tape is zero from the start.
+/// Leaves [count] bytes as they are. The room of a tape is zero from the start.
+export fn skip(t: &Tape, count: u64) { t.used = min(t.used + count, far) }
+
+/// Leaves zero bytes up to the next multiple of [to].
 export fn align(t: &Tape, to: u64 in 1..=4096) { t.used = up(x = t.used, to = to) }
 
-/// Writes the low `count` bytes of `value` at `at`, over what was written there.
-export fn patch(t: &Tape, at: u64, value: u64, count: u32 in 0..=8) {
+/// Writes the low [count] bytes of [value] at [at], over what was written there.
+export fn patch(t: &Tape, at: u64 in 0..=far, value: i64, count: u32 in 0..=8) {
   let used = t.used
   t.used = at
-  put_number(t = &t, value = value, count = count)
+  t.put_low(value, count)
   t.used = used
 }
 
-/// The furthest place that anything here says. No file reaches it, since `most_bytes` is far less.
+/// The furthest place that anything here says. No file reaches it, since [most_bytes] is far less.
 export const far: u64 = 1 << 40
 
-/// Returns `x` rounded up to a multiple of `to`, or `far` if that is less.
+/// Returns [x] rounded up to a multiple of [to], or [far] if that is less.
 export fn up(x: u64, to: u64 in 1..=4096) -> u64 in 0..=far {
   let past = sat(x + (to - 1))
   return min(past - past % to, far)
@@ -130,14 +131,14 @@ example {
   let counts = stack(Tape)
   let writes = stack(Tape)
   writes.to = room
-  put(t = &counts, bytes = "abc")
-  put(t = &writes, bytes = "abc")
-  align(t = &counts, to = 4)
-  align(t = &writes, to = 4)
-  put_number(t = &counts, value = 0x01020304, count = 3)
-  put_number(t = &writes, value = 0x01020304, count = 3)
-  patch(t = &counts, at = 0, value = 'z', count = 1)
-  patch(t = &writes, at = 0, value = 'z', count = 1)
+  counts.put("abc")
+  writes.put("abc")
+  counts.align(4)
+  writes.align(4)
+  counts.put_low(0x01020304, 3)
+  writes.put_low(0x01020304, 3)
+  counts.patch(at = 0, value = 'z', count = 1)
+  writes.patch(at = 0, value = 'z', count = 1)
   counts.used == 7 and writes.used == 7
   room[0..8] == "zbc\0\u{4}\u{3}\u{2}\0"
 }
@@ -145,56 +146,30 @@ example {
 // ---- The imports
 
 /// The imports of an image without the repeated ones: a slot of eight bytes for each function, which the system fills
-/// with the address of the function before the program starts.
+/// with the address of the function before the program starts. Slots and libraries are numbered in the order in which
+/// the imports bring them up.
 export struct Slots {
   /// For each import of the image, its slot.
   of: &[u32]
   /// For each slot, the first import that it serves.
-  first: &[u32]
+  imports: &[Import]
   /// For each slot, the number of its library.
   library: &[u32]
-  /// For each library, the first import that names it.
-  named: &[u32]
   /// For each slot, where it lies, counted from where the program is loaded. The writer of the file fills this in.
   places: &[u64]
-  /// How many slots there are, numbered in the order in which the imports bring them up.
-  count: u32 = 0
-  /// How many libraries there are, numbered in the same order.
-  libraries: u32 = 0
+  /// The names of the libraries, each as the first import has it.
+  libraries: &[Run]
 }
 
-/// Returns the first import that `slot` serves.
-export fn import_of(image: &Image, slots: &Slots, slot: u64) -> Import {
-  let nothing = Import(library = Run(), symbol = Run(), version = Run())
-  let first = slots.first
-  let at = first[slot] else { return nothing }
-  let imports = image.imports
-  return imports[at] else nothing
-}
+// Whether [name] has a character, and none but the printable ones of ASCII without the space.
+fn is_name(name: [u8]) -> bool { return name != "" and all(for c in name { c > ' ' and c <= '~' }) }
 
-/// Returns the name of library `number`.
-export fn library_name(image: &Image, slots: &Slots, number: u64) -> [u8] {
-  let named = slots.named
-  let at = named[number] else { return "" }
-  let imports = image.imports
-  let import = imports[at] else { return "" }
-  return text(of = &image, run = import.library)
-}
+positional fn small(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c }
 
-// Whether `name` has a character, and none but the printable ones of ASCII without the space.
-fn is_name(name: [u8]) -> bool {
-  for c in name { if c <= ' ' or c > '~' { return false } }
-  return length(name) != 0
-}
-
-fn small(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c }
-
-/// Returns whether two names are the same, with `folded` also if they differ in capitals.
-export fn same_name(a: [u8], b: [u8], folded: bool) -> bool {
-  if not folded { return a == b }
-  if length(a) != length(b) { return false }
-  for i in 0..length(a) { if small(c = a[i]) != small(c = b[i]) { return false } }
-  return true
+// Whether two names are the same, with [folded] also if they differ in capitals.
+fn same_name(a: [u8], b: [u8], folded: bool) -> bool {
+  if not folded or length(a) != length(b) { return a == b }
+  return all(for i in 0..length(a) { small(a[i]) == small(b[i]) })
 }
 
 example {
@@ -207,91 +182,81 @@ example {
 }
 
 /// Gives each function of the system one slot, however often it is imported. Windows reads the name of a library
-/// without regard to capitals (`folded`) and looks for a function in its library alone. Linux looks for a name in all
+/// without regard to capitals ([folded]) and looks for a function in its library alone. Linux looks for a name in all
 /// libraries, so there it can stand for one function only.
 ///
-/// Returns `false` for an import that no file can hold, which it tells to `told`, and if `from` has no room.
+/// Returns `false` for an import that no file can hold and for too much of anything, which it tells to [told], and if
+/// [from] has no room.
 export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, told: &Texts.Writer) -> bool {
-  let imports = image.imports
-  let n = length(imports)
-  let known = stack(Maps.Index)
-  if not Rooms.reserve_numbers(of = &known, least = n, from = &from) { return false }
-  let of = room([u32; n], &from) else { return false }
-  let first = room([u32; n], &from) else { return false }
-  let homes = room([u32; n], &from) else { return false }
-  let named = room([u32; n], &from) else { return false }
-  to.of = of
-  to.places = room([u64; n], &from) else { return false }
-  to.first = first
-  to.library = homes
-  to.named = named
-  var count: u32 = 0
-  var libraries: u32 = 0
-  for i in 0..n {
-    let library = text(of = &image, run = imports[i].library)
-    let symbol = text(of = &image, run = imports[i].symbol)
-    let version = text(of = &image, run = imports[i].version)
-    if not is_name(name = library)
-        or not is_name(name = symbol)
-        or (length(version) != 0 and not is_name(name = version)) {
-      Texts.write(w = &told, text = "EXE03 Import `")
-      Texts.write(w = &told, text = library)
-      Texts.write(w = &told, text = "` `")
-      Texts.write(w = &told, text = symbol)
-      Texts.write(
-        w = &told,
-        text = "` needs names of printable ASCII characters without spaces, and a version, if any, such as `GLIBC_2.34`",
-      )
-      return false
-    }
-    // A program names few libraries.
-    var home = libraries
-    for l in 0..libraries {
-      if same_name(a = library_name(image = &image, slots = &to, number = l), b = library, folded = folded) {
-        home = l
-        break
-      }
-    }
-    if home == libraries {
-      named[home] = i else { return false }
-      libraries = wrap(libraries + 1)
-    }
-    let hash = Maps.hash_text(text = symbol)
-    if let slot = Maps.find(of = &known, hash = hash, same = (k) {
-      let other = import_of(image = &image, slots = &to, slot = k)
-      text(of = &image, run = other.symbol) == symbol and (not folded or (homes[k] else 0) == home)
-    }) {
-      let other = import_of(image = &image, slots = &to, slot = slot)
-      if not folded and ((homes[slot] else 0) != home or text(of = &image, run = other.version) != version) {
-        Texts.write(w = &told, text = "EXE04 `")
-        Texts.write(w = &told, text = symbol)
-        Texts.write(
-          w = &told,
-          text = "` is imported from two libraries or in two versions, and Linux binds a name once. Import it one way.",
-        )
-        return false
-      }
-      of[i] = slot
-    } else {
-      of[i] = count
-      first[count] = i else { return false }
-      homes[count] = home else { return false }
-      if not Maps.insert(into = &known, hash = hash, number = clamp(count)) { return false }
-      count = wrap(count + 1)
-    }
-  }
-  to.count = count
-  to.libraries = libraries
+  let given = image.imports
+  let n = length(given)
   if n > most_imports or length(image.functions) > most_functions {
     too_large(told = &told)
     return false
   }
+  let known = stack(Maps.Index)
+  if not Rooms.reserve_numbers(of = &known, least = n, from = &from) { return false }
+  let of = room([u32; n], &from) else { return false }
+  let imports = room([Import; n], &from) else { return false }
+  let homes = room([u32; n], &from) else { return false }
+  let places = room([u64; n], &from) else { return false }
+  let libraries = room([Run; n], &from) else { return false }
+  var count: u32 = 0
+  var named: u32 = 0
+  for i in 0..n {
+    let import = given[i]
+    let library = image.text(import.library)
+    let symbol = image.text(import.symbol)
+    let version = image.text(import.version)
+    if not (is_name(name = library) and is_name(name = symbol) and (version == "" or is_name(name = version))) {
+      told.write("EXE03 Import `")
+      told.write(library)
+      told.write("` `")
+      told.write(symbol)
+      told.write(
+        "` needs names of printable ASCII characters without spaces, and a version, if any, such as `GLIBC_2.34`",
+      )
+      return false
+    }
+    // A program names few libraries.
+    let home = Lists.find_index(
+      items = libraries[0..named],
+      predicate = (it) { same_name(a = image.text(it), b = library, folded = folded) },
+    )
+        else named
+    if home == named {
+      libraries[named] = import.library
+      named += 1
+    }
+    let slot = known.find_or_insert(hash = Maps.hash_text(text = symbol), number = count, same = (k) {
+      image.text((imports[k] else import).symbol) == symbol and (not folded or (homes[k] else home) == home)
+    }) else { return false }
+    if slot == count {
+      imports[count] = import
+      homes[count] = home
+      count += 1
+    } else if not folded
+        and ((homes[slot] else home) != home or image.text((imports[slot] else import).version) != version) {
+      told.write("EXE04 `")
+      told.write(symbol)
+      told.write("` is imported from two libraries or in two versions, and Linux binds a name once. Import it one way.")
+      return false
+    }
+    of[i] = slot
+  }
+  to = Slots(
+    of = &of,
+    imports = &imports[0..count],
+    library = &homes[0..count],
+    places = &places[0..count],
+    libraries = &libraries[0..named],
+  )
   return true
 }
 
 /// Tells that the program is too large for a file.
 export fn too_large(told: &Texts.Writer) {
-  Texts.write(w = &told, text = "EXE09 The program is too large: its code reaches no further than 2147479551 bytes")
+  told.write("EXE09 The program is too large: its code reaches no further than 2147479551 bytes")
 }
 
 // ---- The addresses in the code
@@ -303,38 +268,32 @@ export struct Places {
   data: u64
 }
 
-/// Writes the distances of all fixups of `image` into `code`, its code in the file. Returns `false`, and tells it, for
+/// Writes the distances of all fixups of [image] into [code], its code in the file. Returns `false`, and tells it, for
 /// a fixup that leaves its section and for an entry outside the code: then the compiler is wrong, and not the program.
-export fn settle(code: &[u8], image: &Image, at: Places, slots: &Slots, told: &Texts.Writer) -> bool {
-  let fixups = image.fixups
-  let of = slots.of
-  let places = slots.places
+export fn settle(image: &Image, code: &[u8], at: Places, slots: &Slots, told: &Texts.Writer) -> bool {
   let most = length(code)
-  for i in 0..length(fixups) {
-    let f = fixups[i]
+  for f in image.fixups {
     let (start, limit) = match f.target {
       code { (at.code, most) }
       constants { (at.constants, length(image.constants)) }
       data { (at.data, image.data) }
-      import { ((places[(of[f.offset] else 0)] else 0), length(of)) }
+      import { ((slots.places[(slots.of[f.offset] else 0)] else 0), length(slots.of)) }
     }
-    let past: u64 = if f.target == .import then 0 else f.offset
-    let field = &code[f.at..f.at + 4] else { return outside(what = "fixup", at = f.at, told = &told) }
+    let field = &code[f.at..f.at + 4] else { return outside("fixup", f.at, &told) }
     // An address may lie at the end of a section, as that of a text without a byte does. An import may not.
     let leaves = limit == 0 or f.offset > limit or (f.target == .import and f.offset == limit)
-    if f.next < f.at + 4 or f.next > most or leaves {
-      return outside(what = "fixup", at = f.at, told = &told)
-    }
+    if f.next < f.at + 4 or f.next > most or leaves { return outside("fixup", f.at, &told) }
+    let past = if f.target == .import then 0 else f.offset
     store(u32, field, wrap(start + past - (at.code + f.next)))
   }
-  return if image.entry < most then true else outside(what = "entry", at = image.entry, told = &told)
+  return image.entry < most or outside("entry", image.entry, &told)
 }
 
-fn outside(what: [u8], at: u32, told: &Texts.Writer) -> bool {
-  Texts.write(w = &told, text = "EXE01 The compiler made a wrong program: the ")
-  Texts.write(w = &told, text = what)
-  Texts.write(w = &told, text = " at byte ")
-  Texts.write_u64(w = &told, value = at)
-  Texts.write(w = &told, text = " of the code leads outside")
+positional fn outside(what: [u8], at: u32, told: &Texts.Writer) -> bool {
+  told.write("EXE01 The compiler made a wrong program: the ")
+  told.write(what)
+  told.write(" at byte ")
+  told.write_u64(at)
+  told.write(" of the code leads outside")
   return false
 }

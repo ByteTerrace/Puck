@@ -15,6 +15,7 @@ public sealed record PlacedFunction(string Name, int Offset, int Size, byte[]? U
     public (int Number, ulong Calls) Cycle { get; init; }
     public Hints Hints { get; init; } = Hints.None;
     public IReadOnlyList<(int At, int Statement)> Lines { get; init; } = [];
+    public Work? Work { get; init; }
 }
 
 /// <summary>
@@ -145,11 +146,11 @@ public static class Linker {
             if (name.StartsWith("out ", StringComparison.Ordinal)) {
                 return new(Thunks.MakeOutbound(Signature.Parse(name[4..])));
             }
-            if (name.StartsWith("in ", StringComparison.Ordinal)) {
-                var g = functions[name[3..]];
+            if (name.Split(' ') is ["in", .. var by, var called]) {
+                var g = functions[called];
                 if (g.Params.Any(p => p.Type.IsVector) || g.Results.Any(r => r.IsVector))
                     throw new Refusal("ABI03", "Foreign callers must pass and return vectors by pointer");
-                return new(Thunks.MakeInbound(name[3..], g.Inbound, SignatureOf(g).Args, SignatureOf(g).Result));
+                return new(Thunks.MakeInbound(called, by is [var own] ? Enum.Parse<Convention>(own) : g.Inbound, SignatureOf(g).Args, SignatureOf(g).Result, name));
             }
             if (Routines.Make(name, target) is { } routine) {
                 return new(routine);
@@ -219,7 +220,7 @@ public static class Linker {
                 }
                 offsets.Add(name, text.Count);
                 fixups.AddRange(code.Fixups.Select(x => x with { At = x.At + text.Count, Next = x.Next + text.Count }));
-                placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name).Own, code.Epilogues) { Outside = StackOf(name).Outside, Loops = code.Loops, Cycle = recursion.Cycle(name) is not 0 and var cycle ? (cycle, order.Where(g => recursion.Cycle(g) == cycle).Max(g => functions[g].Calls)) : default, Hints = code.Hints, Lines = code.Lines });
+                placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name).Own, code.Epilogues) { Outside = StackOf(name).Outside, Loops = code.Loops, Cycle = recursion.Cycle(name) is not 0 and var cycle ? (cycle, order.Where(g => recursion.Cycle(g) == cycle).Max(g => functions[g].Calls)) : default, Hints = code.Hints, Lines = code.Lines, Work = code.Work });
                 text.AddRange(code.Code);
             }
             // Intra-section function relocations are final once placed because sender and target move together.

@@ -24,10 +24,8 @@
     </ItemGroup>
 
     <ItemGroup>
-        <!-- The lexer, parser and formatter in Puck as the compiler before this one made them; `puckc seed` renews the file. -->
-        <EmbeddedResource Include="../../src/compiler/seed/front.pir" LogicalName="front.pir" />
-        <!-- What the search for cycles of calls answers while the code of the seed is made, which that code cannot be asked for yet. -->
-        <EmbeddedResource Include="../../src/compiler/seed/front.cycles" LogicalName="front.cycles" />
+        <!-- The parts of the compiler in Puck as machine code, which the compiler before this one made; `puckc seed` renews the file. -->
+        <EmbeddedResource Include="../seed/front.code" LogicalName="front.code" />
         <EmbeddedResource Include="../../explain/*" LogicalName="explain/%(Filename)%(Extension)" />
     </ItemGroup>
 
@@ -39,7 +37,6 @@
     <ItemGroup>
         <ProjectReference Include="../Pir/Pir.csproj" />
         <ProjectReference Include="../Formats/Formats.csproj" />
-        <ProjectReference Include="../SpirV/SpirV.csproj" />
         <ProjectReference Include="../Crypto/Crypto.csproj" />
     </ItemGroup>
 

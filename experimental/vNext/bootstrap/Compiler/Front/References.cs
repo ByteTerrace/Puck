@@ -1,7 +1,7 @@
 namespace Puck.Compiler;
 
-/// <summary>Describes how code uses a declared name.</summary>
-public enum Uses : byte { Calls, Addresses, Reads, Writes, Types, Mentions }
+/// <summary>Describes how code uses a declared name, or that a comment links to it.</summary>
+public enum Uses : byte { Calls, Addresses, Reads, Writes, Types, Links }
 
 /// <summary>
 /// Records a resolved name reference inside a module.
@@ -10,6 +10,7 @@ public enum Uses : byte { Calls, Addresses, Reads, Writes, Types, Mentions }
 /// <paramref name="Module"/> is empty for this module's own declarations and <c>host</c> for <c>HostTable</c> entries;
 /// a state field is recorded as a member of <c>state</c>. For a local variable or parameter, <paramref name="Module"/>
 /// is <c>local</c>, <paramref name="Name"/> is its declaration offset, and <paramref name="Member"/> is its identifier.
+/// Of a link each name is a reference of its own, and that of a module has an empty <paramref name="Name"/>.
 /// </remarks>
 public readonly record struct Reference(string Owner, string Module, string Name, string? Member, Uses Use, Span At);
 
@@ -26,6 +27,11 @@ public sealed partial class Checker {
     }
 
     void Noted(Span at, Ty type, string? member, Uses use) {
+        // A script lies in its struct as a member, and is declared by itself.
+        if (member is not null && type is Ty.Record { Home: { } its } of && of.Find(member) is >= 0 and var i && ScriptSymbol.Is(of.Members[i].Type)) {
+            Noted(at, its, member, null, use);
+            return;
+        }
         var (home, name) = type switch { Ty.Record r => (r.Home, r.Name), Ty.Enum e => (e.Home, e.Name), _ => (null, "") };
         Noted(at, home, name, member, use);
     }
@@ -46,10 +52,7 @@ public sealed partial class Checker {
 
     /// <summary>Returns all recorded references with their enclosing declaration name, ordered by source position.</summary>
     Reference[] Owned() {
-        var items = module.Syntax.Nodes.SelectMany(n => n.Kind == SyntaxKind.Foreign ? n.Nodes : [n]).Select(n => (n.Span, Name: n.Kind switch {
-            SyntaxKind.Begin => "begin", SyntaxKind.Tick => "tick", SyntaxKind.Migrate => "migrate", SyntaxKind.Entry => "entry", SyntaxKind.State => "state",
-            _ => n.Declared is { } d ? n.TextOf(d) : "",
-        })).ToArray();
+        var items = module.Syntax.Nodes.SelectMany(n => n.Kind == SyntaxKind.Foreign ? n.Nodes : [n]).Select(n => (n.Span, Name: Titled(n))).ToArray();
         var at = 0;
         return [.. notes.Values.OrderBy(n => n.At.Start).Select(n => {
             while (at + 1 < items.Length && items[at + 1].Span.Start <= n.At.Start) {
@@ -58,4 +61,10 @@ public sealed partial class Checker {
             return n with { Owner = items[at].Name };
         })];
     }
+
+    /// <summary>The name of a module item as <see cref="Reference.Owner"/> says it.</summary>
+    internal static string Titled(Syntax item) => item.Kind switch {
+        SyntaxKind.Begin => "begin", SyntaxKind.Tick => "tick", SyntaxKind.Migrate => "migrate", SyntaxKind.Entry => "entry", SyntaxKind.State => "state",
+        _ => item.Declared is { } d ? item.TextOf(d) : "",
+    };
 }

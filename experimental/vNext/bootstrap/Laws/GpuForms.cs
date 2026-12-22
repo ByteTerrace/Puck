@@ -1,12 +1,12 @@
 using System.Text;
+using Puck.Compiler;
 using Puck.Formats;
 using Puck.Pir;
-using Puck.SpirV;
 
 namespace Puck.Laws;
 
 // Enumerate arithmetic, conversion, comparison, select, clamp and vector templates for 1..=4 lanes.
-// GpuValueLaws checks those accepted by Verifier and SpirV.Backend. Control flow and calls use GpuPrograms.
+// GpuValueLaws checks those accepted by Verifier and Front.Shader. Control flow and calls use GpuPrograms.
 public static class GpuForms {
     // One instruction form and its PIR template (%r = ...) over named operands.
     sealed record Form(string Name, PType Result, string Line, (string Name, PType Type, string How)[] Operands);
@@ -122,7 +122,7 @@ public static class GpuForms {
         sb.Append($"  return {words}, {integers}, {reals}\n");
         return sb.Append("}\n").ToString();
     }
-    // Accepted forms numbered from 0, plus forms Verifier allows as gpu effect but SpirV.Backend rejects with PIR11.
+    // Accepted forms numbered from 0, plus forms Verifier allows as gpu effect but Front.Shader rejects with PIR11.
     public static (IReadOnlyList<(int Number, string Text)> Programs, IReadOnlyList<string> Names, IReadOnlyList<string> Refused) Standing { get; } = Find();
 
     static (IReadOnlyList<(int, string)>, IReadOnlyList<string>, IReadOnlyList<string>) Find() {
@@ -140,7 +140,7 @@ public static class GpuForms {
             }
             try {
                 text = Program(f, programs.Count);
-                _ = Backend.Compile(Parser.Parse(GpuPrograms.Module([(programs.Count, text)], false, 64, 16)), "show");
+                _ = Front.Shader(Parser.Parse(GpuPrograms.Module([(programs.Count, text)], false, 64, 16)), "show");
             } catch (Refusal r) when (r.Code == "PIR11") {
                 refused.Add(f.Name);
                 continue;

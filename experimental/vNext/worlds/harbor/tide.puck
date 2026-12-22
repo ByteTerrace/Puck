@@ -20,7 +20,7 @@ const pull: fixed64 = 0.001
 /// Takes fish for one rod and returns how many: as many as it can hold and the sea still has.
 export fn cast(own: &State, rod: asker in 0..rods, size: u32 in 1..=20) -> u32 in 0..=20 {
   let caught = min(size, own.fish)
-  own.fish = own.fish - caught
+  own.fish -= caught
   own.landed[rod] = sat(own.landed[rod] + caught)
   return caught
 }
@@ -32,7 +32,7 @@ tick {
 
 example {
   let own = stack(State)
-  cast(own = &own, rod = 1, size = 20) == 20
+  own.cast(rod = 1, size = 20) == 20
   own.fish == 1980
   own.landed[1] == 20
 }

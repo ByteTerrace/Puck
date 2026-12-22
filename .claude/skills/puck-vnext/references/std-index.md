@@ -12,7 +12,7 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 | `bits.puck` | `alternating_mask`, `every_third_mask`, `spread2`, `gather2`, `spread3`, `gather3`, `has_lower_top_bit`, `prefix_xor`, `low_mask`, `bit_length`, `lowest_bit`, `ceil_power_of_two`, `reverse` | Bit masks, carryless Morton interleave/deinterleave, span fill, bit length, lowest set bit, power-of-two rounding. |
 | `primes.puck` | `is_prime`, `next_prime`, `previous_prime`, `nth`, `root_fraction`, `prime_factor` | Deterministic 64-bit primality test, prime lookup/generation, factorization. |
 | `bigintegers.puck` (`BigIntegers`) | `most_words`, `significant`, `bits`, `compare`, `set`, `add`, `subtract`, `multiply`, `multiply_add`, `divide_word`, `divide`, `shift_left`, `shift_right`, `read_decimal`, `write_decimal` | Unsigned integers of any size as views of 64-bit words, lowest first. Each function writes its answer into room the caller gives and says whether it fitted; nothing allocates. |
-| `boards.puck` | `rook_attacks`, `bishop_attacks`, `all_rook_attacks`, `all_bishop_attacks` | The squares that rooks and bishops attack on an 8×8 board held as a `u64`. |
+| `bitgrids.puck` (`BitGrids`) | `reach_straight`, `reach_diagonal`, `reach_straight_from_all`, `reach_diagonal_from_all` | The cells of an 8×8 grid held as a `u64` that are reached along straight lines until the first one that is taken, from one cell (tables) or from many at once (fills). |
 
 ### Vectors, angles, rotations, and rigid frames
 
@@ -33,8 +33,8 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 | `cylinders.puck` | `project_to_circle`, `closest_point`, `shortest_exit` | Exact closest point and way out of an upright cylinder; `project_to_circle` carries a point onto a circle, rounded once. |
 | `sweeps.puck` | `Cylinder`, `Capsule`, `Solid`, `Hit`, `SweepResult`, `clear_fraction`, `sweep`, `sweep_moving` | A sphere or capsule swept along a straight move against a box, cylinder or capsule that stands still or moves too. |
 | `broadphase.puck` (`BroadPhase`) | `BoundingSphere`, `Grid`, `Pair`, `PairResult`, `build`, `pairs`, `query` | A sorted-sweep broad phase over bounding spheres: pairs under a budget and a box's spheres, built again from the last order. |
-| `spatialgrid.puck` (`SpatialGrid`) | `Point`, `CellEntry`, `Cell`, `Neighbor`, `QueryStats`, `max_points`, `rebuild`, `query`, `for_each_nearest`, `stress`, `stress_placed`, `stress_cells` | Uniform cells for bounded local perception: `query` samples the 27 neighboring cells under an inspection budget and keeps the nearest points. |
-| `flocks.puck` | `Neighbor`, `Weights`, `Steering`, `normalize_or_zero`, `project_direction`, `coincident_separation`, `clamp_length`, `blend`, `evaluate`, `step` | Flock steering over a bounded snapshot of neighbors: separation, alignment and cohesion blended with a goal. |
+| `spatialgrid.puck` (`SpatialGrid`) | `Point`, `CellEntry`, `Cell`, `Neighbor`, `finest`, `widest`, `max_points`, `rebuild`, `query`, `for_each_nearest`, `stress`, `stress_placed`, `stress_cells` | Uniform cells for bounded local perception: `query` samples the 27 neighboring cells under an inspection budget and keeps the nearest points. |
+| `flocks.puck` | `Neighbor`, `Weights`, `Steering`, `Flight`, `normalize_or_zero`, `project_direction`, `coincident_separation`, `clamp_length`, `blend`, `evaluate`, `step` | Flock steering over a bounded snapshot of neighbors: separation, alignment and cohesion blended with a goal. |
 | `powers.puck` | `log2`, `exp2`, `pow` | Base-2 logarithms of `unit64` values in steps of 2^-56, and powers. |
 | `supports.puck` | `Cylinder`, `Superellipsoid`, `Core`, `support` | The farthest point of a point, box, rod, cylinder or superellipsoid core along a way. |
 | `contacts.puck` | `Solid`, `Gap`, `gap` | GJK and EPA: the gap or depth of two placed, rounded convex solids, with exact steering predicates. |
@@ -55,13 +55,16 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 |---|---|---|
 | `views.puck` | `most`, `copy`, `clear`, `equal`, `is_less`, `is_zero` | Bounds-checked byte view ops (`[u8]` / `&[u8]`), safe downward overlap on `copy`. |
 | `sorts.puck` | `sort_by_key`, `max_length_without_scratch`, `sort_with_scratch`, `sort` | Stable ascending sort of parallel `u64` keys and `u32` ids. `sort` puts up to 4,096 things of any type in the order of a block, `less = (a, b) { ... }`; `sort_with_scratch` takes more, with room from the caller. |
-| `lists.puck` | `find_index`, `find`, `count_where`, `contains`, `min_where`, `reverse`, `shuffle`, `List(T)`, `push`, `pop`, `get`, `set`, `used`, `push_all`, `remove_at`, `swap_remove`, `insert`, `clear`, `move_into` | Questions and small changes over a view of any type, by a block (`predicate = (it) { ... }`, `less = (a, b) { ... }`). `List(T)` is a list that grows in room that its owner gives (`nodes.items = stack([Node; 4096])`): `push` returns `false` when the room is full, and `move_into` takes it to larger room. It holds a view, so it lies outside the state. |
-| `maps.puck` | `Map`, `most`, `fits`, `capacity`, `find`, `insert`, `remove`, `clear`, `move_into`, `hash_u64`, `hash_text` | The index of a hash map: it holds numbers by the hash of a key, most often the place of an entry in a `Lists.List`, and a block `same = (n) { ... }` compares the keys. Its room is a power of two of `u64` slots from its owner, full at three quarters; it lies outside the state. |
+| `lists.puck` | `find_index`, `partition_point`, `find`, `contains`, `min_where`, `reverse`, `shuffle`, `List(T)`, `push`, `pop`, `get`, `set`, `used`, `push_all`, `remove_at`, `swap_remove`, `insert`, `clear`, `move_into` | Questions and small changes over a view of any type, by a block (`predicate = (it) { ... }`, `less = (a, b) { ... }`). `List(T)` is a list that grows in room that its owner gives (`nodes.items = stack([Node; 4096])`): `push` returns `false` when the room is full, and `move_into` takes it to larger room. It holds a view, so it lies outside the state. |
+| `maps.puck` | `Map(K, V)`, `count`, `contains`, `get`, `put`, `update`, `find_or_put`, `remove`, `each`, `clear`; `Index`, `most`, `capacity`, `find`, `find_or_insert`, `insert`, `take`, `clear_index`, `move_into`; `hash_text`, `hash_text_from` | A map from any keys to any values, in the order in which the keys came. `update` changes a value in one search: `update(into = &counts, key = word, first = 0, next = (n) { sat(n + 1) })`. An `Index` alone gives numbers to keys that lie elsewhere, such as texts: `find_or_insert` returns the number of a known one or puts in the next, and a block `same = (n) { ... }` compares. The room comes from the owner, a power of two of `u64` slots, full at three quarters; it lies outside the state. |
 | `queues.puck` | `capacity`, `Queue(T)`, `push`, `pop`, `peek`, `clear` | Up to 32 things of one type that wait, in state. |
-| `utf8.puck` | `valid`, `fault`, `decode`, `count`, `past_ascii`, `step`, `whole`, `begun`, `rejected` | Whether bytes are well-formed UTF-8, where they stop being so, how many scalars they hold, and one scalar. |
-| `automata.puck` | `word`, `packs`, `place`, `places`, `state_of`, `run32`, `run64`, `run_four32` | Automata of at most 64 states that take a step in one load and one shift. |
+| `utf8.puck` | `valid`, `fault`, `decode`, `encode`, `count`, `past_ascii`, `step`, `whole`, `begun`, `rejected` | Whether bytes are well-formed UTF-8, where they stop being so, how many scalars they hold, and one scalar read or written. |
+| `utf16.puck` | `from_utf8`, `to_utf8` | Text for Windows and back. Ill-formed text is refused both ways. |
+| `automata.puck` | `word`, `packs`, `place`, `places`, `state_of`, `run`, `run_four` | Automata of at most 64 states that take a step in one load and one shift. |
 | `reader.puck` | `Cursor`, `open`, `take`, `skip`, `byte`, `half`, `word`, `long`, `string`, `skip_string`, `entries` | Little-endian reads in order; `Cursor.cut` says once whether the input was too short. |
 | `measures.puck` | `Extent`, `width`, `vector`, `array`, `place`, `closed`, `tagged`, `pool` | Sizes, alignments and places of the types in a layout. For the compiler and the node. |
+| `layouts.puck` | `Layout`, `Kind`, `Fault`, `Wrong`, `Walk`, `room`, `open`, `defaults`, `holds`, `mistake`, `way`, `forget`, `kept`, `renew` | Opens the description of a state, writes its default bytes, and says what is wrong with bytes from outside, where, and in which member. For the compiler and the node. |
+| `programs.puck` | `Act`, `Op`, `every`, `next`, `writes`, `take_program`, `cuts`, `reads`, `run` | Reads and runs the program that carries a saved state over to a new layout. For the compiler and the node. |
 | `texts.puck` | `Cursor`, `Writer`, `read_until`, `consume_prefix`, `read_bytes`, `read_u32`, `parse_u64`, `write`, `write_low_bytes`, `write_u64`, `write_fixed64`, `parse_fixed64`, `write_hex`, `written` | Bounds-checked text parsing and formatting into byte views. |
 | `bytes.puck` | `copy`, `fill`, `equal`, `is_zero`, `compare`, `c_string_length`, `append_c_string`, `decode_hex`, `write_decimal`, `borrow_c_string` | **Raw-pointer unchecked ops** (raw node/stub code only; prefer `Views` and `Texts` where lengths are known). |
 
@@ -70,9 +73,9 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 | Module | Exports | Use for |
 |---|---|---|
 | `memory.puck` | `Source`, `aligned` | What gives memory. `room([T; count], &source)` takes a zeroed view from any source, or `none`; a third argument makes an earlier view longer. |
-| `arenas.puck` | `Arena`, `open`, `over`, `is_open`, `take`, `resize`, `mark`, `reset`, `close`, `in_use`, `held`, `most_used`, `kept` | Memory that dies together: taking moves one mark, `reset` or `close` frees all at once. The first choice. |
+| `arenas.puck` | `Arena`, `open`, `over`, `is_open`, `take`, `resize`, `mark`, `reset`, `close`, `in_use`, `held`, `kept` | Memory that dies together: taking moves one mark, `reset` or `close` frees all at once. The first choice. |
 | `heaps.puck` | `Heap`, `open`, `take`, `resize`, `free`, `trim`, `close`, `held`, `largest`, `kept` | Memory taken and given back block by block, in any order and from any core. |
-| `rooms.puck` | `reserve`, `push`, `push_all`, `insert`, `reserve_numbers`, `put` | Lists and maps that take more room from a source when they are full. |
+| `rooms.puck` | `reserve`, `push`, `push_all`, `insert`; `put`, `update`, `find_or_put`; `reserve_numbers`, `put_number`, `find_or_insert` | Lists, maps and indexes that take more room from a source when they are full. |
 | `pages.puck` | `System`, `windows`, `linux`, `reserve`, `commit`, `decommit`, `release`, `whole`, `page`, `step`, `most` | Pages of the system, under arenas and heaps. Seldom needed directly. |
 
 ### Hashing and cryptography
@@ -80,6 +83,7 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 | Module | Exports | Use for |
 |---|---|---|
 | `xxh3.puck` | `Accumulators`, `Hasher`, `hash`, `begin`, `update`, `finish` | XXH3-128 for trusted inputs (state hashes). |
+| `fingerprints.puck` | `page`, `pages`, `page_of`, `begin`, `state` | The fingerprint of a world's state from the digests of its pages. For the compiler and the node. |
 | `sha256.puck` | `Hasher`, `compress`, `compress_software`, `compress_sha_ni`, `begin`, `update`, `finish`, `hash` | FIPS 180-4 SHA-256 with runtime SHA-instruction dispatch. |
 | `sha384.puck` | `Hasher`, `begin`, `update`, `finish`, `hash` | SHA-384 for public inputs only (not constant-time). |
 | `p384.puck` | `Signature`, `on_curve`, `check_signature`, `verify` | ECDSA P-384 verification for public data only (variable time). |
@@ -99,10 +103,10 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 
 | Pattern you need | Example to read |
 |---|---|
-| Generic numeric functions (`where T in integer`, `unsigned`, `signed`) | `experimental/vNext/src/std/integers.puck` (`ceil_divide`, `floor_modulo`, `align_up`) |
-| Lane-generic struct and functions (`where N in 2..=3`) | `experimental/vNext/src/std/boxes.puck` (`Box`, `around`, `overlap`, `closest_point`) |
-| Dual fixed-point + `float32` shader overloads | `experimental/vNext/src/std/vectors.puck` (`unit`), `experimental/vNext/src/std/rotations.puck` (`from_axis_angle`, `compose`, `rotate_vector`) |
-| Compile-time lookup table (`[for k in 0..N { ... }]`) | `experimental/vNext/src/std/angles.puck` (`arc`, `slope`), `experimental/vNext/src/std/bits.puck` (`halves`, `thirds`) |
+| Generic numeric functions (`where T in integer`, `unsigned`, `signed`) | `experimental/vNext/src/std/maths/integers.puck` (`ceil_divide`, `floor_modulo`, `align_up`) |
+| Lane-generic struct and functions (`where N in 2..=3`) | `experimental/vNext/src/std/physics/boxes.puck` (`Box`, `around`, `overlap`, `closest_point`) |
+| Dual fixed-point + `float32` shader overloads | `experimental/vNext/src/std/maths/vectors.puck` (`unit`), `experimental/vNext/src/std/maths/rotations.puck` (`from_axis_angle`, `compose`, `rotate_vector`) |
+| Compile-time lookup table (`[for k in 0..N { ... }]`) | `experimental/vNext/src/std/maths/angles.puck` (`arc`, `slope`), `experimental/vNext/src/std/maths/bits.puck` (`halves`, `thirds`) |
 | A table of texts and a lookup by `==` on views | `experimental/vNext/cases/words.puck` (`keywords`, `find`) |
 | A constant made of another, and what `puckc ask` says of it | `experimental/vNext/cases/aliases.puck` (`stub_block`, `in_page`) |
 | A phase of a script that a condition or a time ends (`until`) | `experimental/vNext/cases/until.puck` (`cast`, `hurried`, `patrol`) |
@@ -112,11 +116,11 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 | A script for each member of a population in a struct, also by the member's name | `experimental/vNext/cases/crews.puck` (`heal`), `experimental/vNext/cases/herds.puck` (`roam`) |
 | What a state says of its fields (`state { ... } where ...`) | `experimental/vNext/cases/vault.puck` (`lock`, `settle`) |
 | A constant worked out from a table or a block | `experimental/vNext/cases/given.puck` (`all`, `even`) |
-| Exact `i128` solve with raw conversion (`raw`/`from_raw`) | `experimental/vNext/src/std/segments.puck` (`closest_to_box`, `lane`) |
-| Strong `property` with symmetry + convexity checks | `experimental/vNext/src/std/segments.puck` (`closest_to_box`), `experimental/vNext/src/std/boxes.puck` (`clip_segment`, `intersection`) |
-| `property` checking the `none` branch via `else { return ... }` | `experimental/vNext/src/std/integers.puck` (`align_up`, `lcm`), `experimental/vNext/src/std/vectors.puck` (`unit`) |
-| `workload` block with `Gallery model, not recorded` | `experimental/vNext/src/std/boxes.puck` (`is_empty`, `overlap`, `clip_segment3`) |
-| `workload` block matching recorded world lengths | `experimental/vNext/src/std/views.puck` (`copy`), `experimental/vNext/src/std/integers.puck` (`align_down`) |
-| `u64x4` SIMD loop on byte/integer views | `experimental/vNext/src/std/views.puck` (`long_copy`, `clear`), `experimental/vNext/src/std/sorts.puck` (`deciding`) |
+| Exact `i128` solve with raw conversion (`raw`/`from_raw`) | `experimental/vNext/src/std/physics/segments.puck` (`closest_to_box`, `lane`) |
+| Strong `property` with symmetry + convexity checks | `experimental/vNext/src/std/physics/segments.puck` (`closest_to_box`), `experimental/vNext/src/std/physics/boxes.puck` (`clip_segment`, `intersection`) |
+| `property` checking the `none` branch via `else { return ... }` | `experimental/vNext/src/std/maths/integers.puck` (`align_up`, `lcm`), `experimental/vNext/src/std/maths/vectors.puck` (`unit`) |
+| `workload` block with `Gallery model, not recorded` | `experimental/vNext/src/std/physics/boxes.puck` (`is_empty`, `overlap`, `clip_segment3`) |
+| `workload` block matching recorded world lengths | `experimental/vNext/src/std/memory/views.puck` (`copy`), `experimental/vNext/src/std/maths/integers.puck` (`align_down`) |
+| `u64x4` SIMD loop on byte/integer views | `experimental/vNext/src/std/memory/views.puck` (`long_copy`, `clear`), `experimental/vNext/src/std/collections/sorts.puck` (`deciding`) |
 | `raw module` with `cell` cache and `cpuid`/`xcr0` | `experimental/vNext/src/std/cpu.puck` |
 | Minimal world (`state`, `tick`, `pass`, `example`, owner input) | `experimental/vNext/spec/author.md` (ferry & meadow), `experimental/vNext/worlds/shoal/shoal.puck`, `experimental/vNext/worlds/marks/marks.puck` |

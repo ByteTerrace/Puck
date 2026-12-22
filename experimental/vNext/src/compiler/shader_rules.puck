@@ -1,0 +1,280 @@
+/// The rules that every shader keeps before it reaches a driver (`spec/frame.md` §2), checked on the words themselves.
+/// What is not in Spirv is refused, so that a shader has no calls, no remainder with a sign, no arrays of its own and
+/// no atomics.
+module ShaderRules
+import Memory
+import Pir
+import Spirv
+import Texts
+
+// What is known of the value of an id.
+flags Known: u16 {
+  none = 0
+  constant = 1         // It is a constant,
+  nonzero = 2          // no lane of which is zero,
+  not_ones = 4         // or has all bits set.
+  positive = 8         // Every lane is above zero as a number with a sign.
+  below = 16           // Every lane is below -1.
+  apart = 32           // A maximum or minimum keeps it from 0 and -1.
+  apart_from_zero = 64           // The same for a number without a sign, and 0.
+  global = 128         // It is a variable,
+  listed = 256         // which the entry point names.
+}
+
+positional struct Fact {
+  known: Known = .none
+  width: u32 = 0       // the bits of a lane, for a type of integers and a constant of one
+  most: u32 = greatest(u32)      // the greatest that a lane can be, as far as something says so
+}
+
+// Instructions as they are walked.
+struct Walk { words: [u32] at: u32 number: u32 operands: [u32] }
+
+// Moves on to the instruction behind that of [w]. Returns `false` at the end, and where an instruction has no length.
+positional fn step(w: &Walk) -> bool {
+  let head = w.words[w.at] else { return false }
+  let count = head >> 16
+  w.number = head & 0xFFFF
+  w.operands = w.words[u64(w.at) + 1..u64(w.at) + count] else { return false }
+  w.at = sat(w.at + count)
+  return true
+}
+
+// Operand [k], or 0.
+positional fn operand(w: &Walk, k: u64) -> u32 { return w.operands[k] else 0 }
+
+// How many operands there are up to the end of the text that begins at [from].
+positional fn text_end(w: &Walk, from: u64) -> u64 {
+  for k in from..length(w.operands) bound greatest(u32) {
+    let word = w.operands[k] else { break }
+    if word & 0xFF == 0 or word & 0xFF00 == 0 or word & 0xFF0000 == 0 or word >> 24 == 0 { return k + 1 }
+  }
+  return length(w.operands) + 1
+}
+
+// Whether the operands are as many as [shape] says.
+positional fn fits(w: &Walk, shape: [u8]) -> bool {
+  var at: u64 = 0
+  for k in 0..length(shape) {
+    if shape[k] == 'I' or shape[k] == 'L' { return at <= length(w.operands) }
+    at = if shape[k] == 's' then w.text_end(at) else sat(at + 1)
+  }
+  return at == length(w.operands)
+}
+
+positional fn fact(facts: &[Fact], id: u32) -> Fact {
+  return facts[id] else Fact()
+}
+
+/// Writes [text] behind what [told] says already.
+export positional fn say(told: &Texts.Writer, text: [u8]) { told.write(text) }
+
+// Says which rule the instruction before [w.at] breaks.
+positional fn breaks(told: &Texts.Writer, w: &Walk, rule: [u8], wanted: [u8]) -> bool {
+  say(&told, "FRM01 The shader breaks the rule `")
+  say(&told, rule)
+  say(&told, "` with `")
+  say(&told, Spirv.name(number = w.number))
+  say(&told, "` (")
+  told.write_u64(w.number)
+  say(&told, ") before word ")
+  told.write_u64(w.at)
+  say(&told, ": ")
+  say(&told, wanted)
+  return false
+}
+
+// What is known of a constant with the lane [bits] of [width].
+positional fn constant(bits: u64, width: u32) -> Fact {
+  let ones: u64 = if width == 64 then greatest(u64) else 0xFFFFFFFF
+  let low: i32 = wrap(bits)
+  let long: i64 = wrap(bits)
+  let signed = if width == 64 then long else low
+  var known: Known = .constant
+  if bits != 0 { known = known | .nonzero }
+  if bits != ones { known = known | .not_ones }
+  if signed > 0 { known = known | .positive }
+  if signed < -1 { known = known | .below }
+  return (known, width, if bits < 64 then u32(bits & 63) else greatest(u32))
+}
+
+positional fn has(known: Known, which: Known) -> bool { return known & which == which }
+
+// What is known of a vector of values.
+positional fn lanes(facts: &[Fact], width: u32, parts: [u32]) -> Fact {
+  if length(parts) == 0 { return (.none, width) }
+  var all = fact(&facts, parts[0])
+  all.width = width
+  for i in 1..length(parts) {
+    let own = fact(&facts, parts[i])
+    all.known = all.known & own.known
+    all.most = max(all.most, own.most)
+  }
+  return all
+}
+
+// Whether the maximum or minimum [math] of [a] and [b] keeps its result from what a divisor must not be.
+positional fn held(math: u32, a: Known, b: Known) -> Known {
+  let either = a | b
+  if (math == u16(Spirv.Math.s_max) and either.has(.positive))
+      or (math == u16(Spirv.Math.s_min) and either.has(.below)) {
+    return .apart
+  }
+  return if math == u16(Spirv.Math.u_max) and either.has(.nonzero) then .apart_from_zero else .none
+}
+
+/// Whether the words of the shader [words] keep the rules. If not, [told] says which one it breaks. What is known of
+/// each id takes room from [from].
+export fn check(words: [u32], stage: Pir.Stage, from: &Memory.Source, told: &Texts.Writer) -> bool {
+  let ids = words[3] else 0
+  let facts = room([Fact; ids], &from) else {
+    say(&told, "FRM01 There is no memory to check the shader in.")
+    return false
+  }
+  return keeps(words, stage, &facts, &told)
+}
+
+// The same with the [facts] of the ids, one for each.
+positional fn keeps(words: [u32], stage: Pir.Stage, facts: &[Fact], told: &Texts.Writer) -> bool {
+  let w = stack(Walk)
+  w.words = words
+  w.at = 5
+  let ids = u32(min(length(facts), greatest(u32)))
+  for i in 0..length(facts) { facts[i].most = greatest(u32) }
+  for _ in 0..greatest(u32) {
+    if not w.step() { break }
+    let shape = Spirv.shape(number = w.number) else {
+      return breaks(&told, &w, "known instructions", "Shaders have no such instruction.")
+    }
+    if not w.fits(shape) {
+      return breaks(&told, &w, "known instructions", "It has another number of operands.")
+    }
+    // Every id lies below the number in the head, and a variable that is named stands in the entry point.
+    for k in 0..length(w.operands) bound greatest(u32) {
+      let letter = shape[min(k, max(length(shape), 1) - 1)] else { break }
+      if letter == 's' or letter == 'l' or letter == 'L' { break }
+      let id = w.operands[k] else { break }
+      if id >= ids { return breaks(&told, &w, "known instructions", "It names an id beyond the number in the head.") }
+      let known = fact(facts, id).known
+      if known.has(.global) and not known.has(.listed) and w.number != u16(Spirv.Code.variable) {
+        return breaks(&told, &w, "whole interface", "The entry point does not name the variable that it uses.")
+      }
+    }
+    let code = Spirv.Code(w.number) else { continue }
+    let first = fact(facts, w.operand(0))
+    if not w.learn(facts, code, first) { return breaks(&told, &w, "form", "It gives no id.") }
+    if code == .kill and stage != .fragment {
+      return breaks(&told, &w, "instructions of the stage", "Only a fragment can end without a colour.")
+    }
+    let last = fact(facts, w.operand(3))
+    if code == .s_div or code == .u_div or code == .u_mod {
+      let is_signed = code == .s_div
+      let still = last.known.has(.constant | .nonzero) and (not is_signed or last.known.has(.not_ones))
+      if not still and not last.known.has(if is_signed then .apart else .apart_from_zero) {
+        return breaks(
+          &told,
+          &w,
+          "proved division",
+          "The divisor needs to be a constant other than 0, and other than -1 with a sign, or a maximum or minimum with one.",
+        )
+      }
+    }
+    if code == .shift_left_logical or code == .shift_right_logical or code == .shift_right_arithmetic {
+      if last.most >= (if first.width == 64 then 64 else 32) {
+        return breaks(
+          &told,
+          &w,
+          "proved shift",
+          "The count needs to be a constant below the bits of the number, or masked with one.",
+        )
+      }
+    }
+  }
+  // The walk also ends at an instruction that is cut off.
+  return w.at == length(words) or breaks(&told, &w, "form", "It does not end where the shader does.")
+}
+
+// The head of a shader, a number of 32 bits, and the constants 5, 0 and 40 with the ids 2 to 4.
+const tried = [0x07230203, 0x10600, 0, 8, 0, 0x40015, 1, 32, 0, 0x4002B, 1, 2, 5, 0x4002B, 1, 3, 0, 0x4002B, 1, 4, 40]
+
+// Whether these with an instruction behind them, which begins with [head] and works on [a] and [b], keep the rules.
+positional fn would_keep(head: u32, a: u32, b: u32) -> bool {
+  let words = stack([u32; 26])
+  for i in 0..length(tried) { words[i] = tried[i] }
+  words[21] = head
+  words[22] = 1
+  words[23] = 5
+  words[24] = a
+  words[25] = b
+  let facts = stack([Fact; 8])
+  let room = stack([u8; 400])
+  let told = stack(Texts.Writer)
+  told.to = room
+  return keeps(words, .fragment, &facts, &told)
+}
+
+example {
+  // A division by 5 and one by 0, a shift by 5 and one by 40.
+  would_keep(0x50086, 2, 2)
+  not would_keep(0x50086, 2, 3)
+  would_keep(0x500C4, 2, 2)
+  not would_keep(0x500C4, 2, 4)
+  // A division by what is not known, a remainder with a sign, an id beyond the head and an instruction cut off.
+  not would_keep(0x50086, 2, 6)
+  not would_keep(0x5008A, 2, 2)
+  not would_keep(0x50086, 9, 2)
+  not would_keep(0x60086, 2, 2)
+}
+
+// Notes what the instruction [code] says of the id that it gives, where [type] is what is known of its first operand.
+// Returns `false` for an id that there is not.
+positional fn learn(w: &Walk, facts: &[Fact], code: Spirv.Code, type: Fact) -> bool {
+  let (a, b) = (w.operand(1), w.operand(2))
+  if code == .entry_point {
+    for k in w.text_end(2)..length(w.operands) bound greatest(u32) {
+      let id = w.operands[k] else { break }
+      let own = &facts[id] else { return false }
+      own.known = own.known | .listed
+    }
+    return true
+  }
+  if code == .type_int {
+    let own = &facts[w.operand(0)] else { return false }
+    own.width = a
+    return true
+  }
+  if code == .type_vector {
+    let own = &facts[w.operand(0)] else { return false }
+    own.width = fact(&facts, a).width
+    return true
+  }
+  if code == .variable {
+    let own = &facts[a] else { return false }
+    own.known = own.known | .global
+    return true
+  }
+  var made = Fact(.none, type.width)
+  if code == .constant {
+    made = constant(u64(b) | (u64(w.operand(3)) << 32), type.width)
+  } else if code == .constant_composite or code == .composite_construct {
+    let parts = w.operands[2..] else { return true }
+    made = lanes(&facts, type.width, parts)
+  } else if code == .bitwise_and {
+    // One that is no constant masks nothing here, whatever it was masked with itself.
+    let x = fact(&facts, b)
+    let y = fact(&facts, w.operand(3))
+    if x.known.has(.constant) { made.most = x.most }
+    if y.known.has(.constant) { made.most = min(made.most, y.most) }
+  } else if code == .ext_inst {
+    made.known = held(w.operand(3), fact(&facts, w.operand(4)).known, fact(&facts, w.operand(5)).known)
+  } else if code == .bitcast {
+    if fact(&facts, b).known.has(.apart) { made.known = .apart_from_zero }
+  } else {
+    return true
+  }
+  let own = &facts[a] else { return false }
+  own.known = own.known | made.known
+  own.width = made.width
+  own.most = made.most
+  return true
+}

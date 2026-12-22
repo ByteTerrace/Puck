@@ -2,11 +2,11 @@
 // Raw: calls Windows APIs, fills OS structs directly, and receives Win32 callbacks.
 raw module Win implements Os
 import Devices
+import Utf16
+import Utf8
 
 foreign win64 {
   fn module_handle(name: ptr) -> ptr
-  fn to_wide(page: u32, flags: u32, text: ptr, n: i32, out: ptr, capacity: i32) -> i32
-  fn to_bytes(page: u32, flags: u32, text: ptr, n: i32, out: ptr, capacity: i32, replacement: ptr, used: ptr) -> i32
   fn milliseconds() -> u32
   fn process_dpi(context: ptr) -> i32
   fn thread_dpi() -> ptr
@@ -82,13 +82,12 @@ const mouse_flags: [u64] = [0x1, 0x2, 0x10, 0x20, 0x40]         // MK_LBUTTON to
 const own_data: i32 = -21                      // GWLP_USERDATA
 const own_class: i32 = -32                     // GCW_ATOM
 const per_monitor: u64 = 0xFFFFFFFFFFFFFFFC    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
-const utf8: u32 = 65001
 
 // XInput structs (Xinput.h) and per-slot connection state.
 struct Pad { buttons: u16 triggers: [u8; 2] axes: [i16; 4] }
 struct PadState { packet: u32 pad: Pad }
 struct Abilities { type: u8 subtype: u8 flags: u16 pad: Pad motors: [u16; 2] }
-struct Slot { connected: bool told: bool last: Pad }      // `told`: node has been notified of connection state
+struct Slot { connected: bool told: bool last: Pad }      // [told]: node has been notified of connection state
 
 // Display topology, scanline, and NVAPI VRR structs (winuser.h, wingdi.h, d3dkmthk.h).
 struct MonitorInfo { size: u32 whole: [i32; 4] work: [i32; 4] flags: u32 device: [u16; 32] }
@@ -120,7 +119,7 @@ struct Block {
   window: ptr            // null when closed
   width: u32
   height: u32
-  ring: ptr              // active Devices.Ring pointer during `pump`, else null
+  ring: ptr              // active Devices.Ring pointer during [pump], else null
   size_untold: bool      // pending size event when ring was full or null
   close_untold: bool     // pending close event when ring was full or null
   started: u32           // `timeGetTime` ms at open
@@ -132,7 +131,7 @@ struct Block {
   read_keys: bool        // true if focus changed since keys were resynced
   next_scan: u32         // next ms timestamp to probe disconnected pads
   slots: [Slot; 4]
-  fn_peek: ptr           // entry points resolved once during `open`
+  fn_peek: ptr           // entry points resolved once during [open]
   fn_translate: ptr
   fn_dispatch: ptr
   fn_capture: ptr
@@ -143,7 +142,6 @@ struct Block {
   fn_class_word: ptr
   fn_monitor: ptr
   fn_milliseconds: ptr
-  fn_to_bytes: ptr
   fn_abilities: ptr
   fn_pad: ptr
   fn_scan: ptr
@@ -159,9 +157,8 @@ struct Block {
   next_ask: u32          // next ms timestamp to poll VRR state
 }
 
-fn user(host: Host, symbol: ptr) -> ptr { return host.sym(library = "user32.dll", symbol = symbol) }
-fn kernel(host: Host, symbol: ptr) -> ptr { return host.sym(library = "kernel32.dll", symbol = symbol) }
-fn graphics(host: Host, symbol: ptr) -> ptr { return host.sym(library = "gdi32.dll", symbol = symbol) }
+positional fn user(host: Host, symbol: ptr) -> ptr { return host.sym(library = "user32.dll", symbol = symbol) }
+positional fn graphics(host: Host, symbol: ptr) -> ptr { return host.sym(library = "gdi32.dll", symbol = symbol) }
 
 export fn vulkan(host: Host) -> ptr { return host.sym(library = "vulkan-1.dll", symbol = "vkGetInstanceProcAddr") }
 
@@ -170,7 +167,7 @@ export fn surface_extension() -> ptr { return "VK_KHR_win32_surface" }
 export fn windows() -> bool { return true }
 
 fn program(host: Host) -> ptr {
-  return module_handle(at = kernel(host = host, symbol = "GetModuleHandleW"), name = null)
+  return module_handle(at = host.sym(library = "kernel32.dll", symbol = "GetModuleHandleW"), name = null)
 }
 
 fn acquire_class(host: Host) -> bool {
@@ -178,23 +175,23 @@ fn acquire_class(host: Host) -> bool {
   if c.windows == 0 {
     // Set per-monitor DPI awareness V2 before creating any window; Vulkan queries window size on frame/swapchain threads
     // too. It can be set once per process, so a later first window finds it already set.
-    let set = process_dpi(at = user(host = host, symbol = "SetProcessDpiAwarenessContext"), context = ptr(per_monitor))
+    let set = process_dpi(at = user(host, "SetProcessDpiAwarenessContext"), context = ptr(per_monitor))
     if set == 0 {
-      let current = thread_dpi(at = user(host = host, symbol = "GetThreadDpiAwarenessContext"))
-      let equal = user(host = host, symbol = "AreDpiAwarenessContextsEqual")
-      if equal_dpi(at = equal, a = current, b = ptr(per_monitor)) == 0 { return false }
+      let current = thread_dpi(at = user(host, "GetThreadDpiAwarenessContext"))
+      let same = equal_dpi(at = user(host, "AreDpiAwarenessContextsEqual"), a = current, b = ptr(per_monitor))
+      if same == 0 { return false }
     }
-    c.otherwise = user(host = host, symbol = "DefWindowProcW")
-    c.get_data = user(host = host, symbol = "GetWindowLongPtrW")
-    c.set_data = user(host = host, symbol = "SetWindowLongPtrW")
+    c.otherwise = user(host, "DefWindowProcW")
+    c.get_data = user(host, "GetWindowLongPtrW")
+    c.set_data = user(host, "SetWindowLongPtrW")
     let class = stack(Class)
     class.procedure = host.gate(index = 0, class = 0x104, target = address(window_proc), closed = 0)
     if class.procedure == null { return false }
     class.instance = program(host = host)
     let arrow = ptr(u64(32512))
-    class.cursor = load_cursor(at = user(host = host, symbol = "LoadCursorW"), instance = null, name = arrow)
+    class.cursor = load_cursor(at = user(host, "LoadCursorW"), instance = null, name = arrow)
     class.name = address(name)
-    c.atom = register_class(at = user(host = host, symbol = "RegisterClassW"), info = address(class))
+    c.atom = register_class(at = user(host, "RegisterClassW"), info = address(class))
     if c.atom == 0 { return false }
   }
   c.windows = wrap(c.windows + 1)
@@ -206,38 +203,29 @@ fn release_class(host: Host) {
   c.windows = wrap(c.windows - 1)
   if c.windows != 0 { return }
   let app = program(host = host)
-  unregister_class(at = user(host = host, symbol = "UnregisterClassW"), name = address(name), instance = app)
+  unregister_class(at = user(host, "UnregisterClassW"), name = address(name), instance = app)
   let _ = host.gate(index = 0, class = 0x104, target = null, closed = 0)
 }
 
 export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]) -> bool {
   let s = &Block(address(os))
-  let create = user(host = host, symbol = "CreateWindowExW")
+  let create = user(host, "CreateWindowExW")
   let text = stack([u16; 256])
   if create == null or length(title) > 255 { return false }
-  let _ = to_wide(
-    at = kernel(host = host, symbol = "MultiByteToWideChar"),
-    page = utf8,
-    flags = 0,
-    text = address(title),
-    n = length(title),
-    out = address(text),
-    capacity = 255,
-  )
+  let _ = Utf16.from_utf8(text = title, to = &text[0..255])
   if not acquire_class(host = host) { return false }
-  s.fn_peek = user(host = host, symbol = "PeekMessageW")
-  s.fn_translate = user(host = host, symbol = "TranslateMessage")
-  s.fn_dispatch = user(host = host, symbol = "DispatchMessageW")
-  s.fn_capture = user(host = host, symbol = "SetCapture")
-  s.fn_release = user(host = host, symbol = "ReleaseCapture")
-  s.fn_key_state = user(host = host, symbol = "GetAsyncKeyState")
-  s.fn_set_timer = user(host = host, symbol = "SetTimer")
-  s.fn_kill_timer = user(host = host, symbol = "KillTimer")
-  s.fn_class_word = user(host = host, symbol = "GetClassWord")
-  s.fn_monitor = user(host = host, symbol = "MonitorFromWindow")
-  s.fn_scan = graphics(host = host, symbol = "D3DKMTGetScanLine")
+  s.fn_peek = user(host, "PeekMessageW")
+  s.fn_translate = user(host, "TranslateMessage")
+  s.fn_dispatch = user(host, "DispatchMessageW")
+  s.fn_capture = user(host, "SetCapture")
+  s.fn_release = user(host, "ReleaseCapture")
+  s.fn_key_state = user(host, "GetAsyncKeyState")
+  s.fn_set_timer = user(host, "SetTimer")
+  s.fn_kill_timer = user(host, "KillTimer")
+  s.fn_class_word = user(host, "GetClassWord")
+  s.fn_monitor = user(host, "MonitorFromWindow")
+  s.fn_scan = graphics(host, "D3DKMTGetScanLine")
   s.fn_milliseconds = host.sym(library = "winmm.dll", symbol = "timeGetTime")      // ms clock matching stub waits (spec/abi.md §5)
-  s.fn_to_bytes = kernel(host = host, symbol = "WideCharToMultiByte")
   s.fn_abilities = host.sym(library = "xinput1_4.dll", symbol = "XInputGetCapabilities")
   s.fn_pad = host.sym(library = "xinput1_4.dll", symbol = "XInputGetState")
   s.started = milliseconds(at = s.fn_milliseconds)
@@ -258,12 +246,12 @@ export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]
   )
   if s.window != null {
     if request_size(host = host, window = s.window, width = width, height = height) {
-      show_window(at = user(host = host, symbol = "ShowWindow"), window = s.window, how = 5)       // SW_SHOW, which makes it active
-      s.size_untold = false        // initial size is read via `size`
+      show_window(at = user(host, "ShowWindow"), window = s.window, how = 5)       // SW_SHOW, which makes it active
+      s.size_untold = false        // initial size is read via [size]
       follow_display(host = host, s = &s)
       return true
     }
-    destroy_window(at = user(host = host, symbol = "DestroyWindow"), window = s.window)
+    destroy_window(at = user(host, "DestroyWindow"), window = s.window)
     s.window = null
   }
   release_class(host = host)
@@ -276,17 +264,17 @@ fn request_size(host: Host, window: ptr, width: u32, height: u32) -> bool {
   rect[2] = min(width, greatest(u16))
   rect[3] = min(height, greatest(u16))
   if adjust(
-    at = user(host = host, symbol = "AdjustWindowRectExForDpi"),
+    at = user(host, "AdjustWindowRectExForDpi"),
     rect = address(rect),
     style = style,
     menu = 0,
     ex = 0,
-    dpi = get_dpi(at = user(host = host, symbol = "GetDpiForWindow"), window = window),
+    dpi = get_dpi(at = user(host, "GetDpiForWindow"), window = window),
   ) == 0 {
     return false
   }
   return set_pos(
-    at = user(host = host, symbol = "SetWindowPos"),
+    at = user(host, "SetWindowPos"),
     window = window,
     after = null,
     x = 0,
@@ -315,39 +303,40 @@ export fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool {
   let s = &Block(address(os))
   let before = Devices.Ring(ring).written
   s.ring = ring
-  if s.size_untold { tell_size(s = &s) }
-  if s.close_untold { tell_close(s = &s) }
+  if s.size_untold { s.tell_size() }
+  if s.close_untold { s.tell_close() }
   let msg = stack(Posted)
   for i in 0..4096 {
-    if not next(s = &s, msg = &msg, window = s.window, remove = 1) { break }
-    dispatch_one(s = &s, msg = &msg)
+    if not s.next(msg = &msg, window = s.window, remove = 1) { break }
+    s.dispatch_one(&msg)
   }
   // Drain thread messages for no window or IME windows; leave other Puck windows for their own pump and ring.
   for i in 0..4096 {
-    if not next(s = &s, msg = &msg, window = null, remove = 0) { break }
+    if not s.next(msg = &msg, window = null, remove = 0) { break }
     let to = msg.window
     let class = if to == null then 0 else class_word(at = s.fn_class_word, window = to, index = own_class)
     if class == Callbacks(address(callbacks)).atom { break }
     let only = if to == null then ptr(u64(0xFFFFFFFFFFFFFFFF)) else to
-    if not next(s = &s, msg = &msg, window = only, remove = 1) { break }
-    dispatch_one(s = &s, msg = &msg)
+    if not s.next(msg = &msg, window = only, remove = 1) { break }
+    s.dispatch_one(&msg)
   }
   if s.read_keys { read_keys(s = &s) }
   follow_display(host = host, s = &s)
-  ask_varies(s = &s)
-  poll_pads(s = &s)
+  s.ask_varies()
+  s.poll_pads()
   s.ring = null
   return Devices.Ring(ring).written != before
 }
 
 export fn size(os: [u8; 4096]) -> u64 {
-  return (u64(Block(address(os)).width) << 32) | (Block(address(os)).height)
+  let s = &Block(address(os))
+  return (u64(s.width) << 32) | s.height
 }
 
 export fn close(host: Host, os: &[u8; 4096]) {
   let s = &Block(address(os))
   if s.window == null { return }
-  destroy_window(at = user(host = host, symbol = "DestroyWindow"), window = s.window)
+  destroy_window(at = user(host, "DestroyWindow"), window = s.window)
   s.window = null
   forget_display(host = host, s = &s)
   release_class(host = host)
@@ -367,7 +356,7 @@ fn since_open(s: &Block) -> u32 { return wrap(milliseconds(at = s.fn_millisecond
 // Appends an event to the ring; returns false when no ring is active or the ring is full.
 fn put(s: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> bool {
   if s.ring == null { return false }
-  let time = since_open(s = &s)
+  let time = s.since_open()
   return Devices.put(
     ring = &Devices.Ring(s.ring),
     kind = kind,
@@ -380,55 +369,42 @@ fn put(s: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> boo
 
 // Window, keyboard, or pointer event helper (device 0).
 fn tell(s: &Block, kind: Devices.Kind, code: u16, value: i32) {
-  let room = put(s = &s, kind = kind, code = code, device = 0, value = value)
+  let _ = s.put(kind = kind, code = code, device = 0, value = value)
 }
 
 // Reports the current size; keeps it pending when no ring is active or the ring is full.
 fn tell_size(s: &Block) {
   let value = wrap(i32((s.width << 16) | s.height))
-  s.size_untold = not put(s = &s, kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
+  s.size_untold = not s.put(kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
 }
 
 fn tell_close(s: &Block) {
-  s.close_untold = not put(s = &s, kind = .window, code = u16(Devices.Told.close), device = 0, value = 0)
+  s.close_untold = not s.put(kind = .window, code = u16(Devices.Told.close), device = 0, value = 0)
 }
 
-// Encodes UTF-16 units as UTF-8 bytes packed in memory order; Windows maps lone surrogate halves to U+FFFD.
-fn tell_character(s: &Block, units: [u16]) {
-  let bytes = stack([u8; 4])
-  let k = to_bytes(
-    at = s.fn_to_bytes,
-    page = utf8,
-    flags = 0,
-    text = address(units),
-    n = i32(min(length(units), 2)),
-    out = address(bytes),
-    capacity = 4,
-    replacement = null,
-    used = null,
-  )
-  if k > 0 { tell(s = &s, kind = .text, code = min(k, 4), value = load(i32, bytes)) }
+positional fn tell_character(s: &Block, scalar: u32 in 0..0x110000) {
+  let one = Utf8.encode(scalar = scalar)
+  s.tell(kind = .text, code = one.length, value = wrap(i32(one.bytes)))
 }
 
-// Buffers surrogate halves that may arrive across separate messages or pumps.
+// The halves of a pair may arrive in separate messages or pumps. A half alone is told as U+FFFD.
 fn character(s: &Block, unit: u16) {
-  let units = stack([u16; 2])
-  units[0] = s.high
-  units[1] = unit
+  let high = s.high
+  let second = unit >= 0xDC00 and unit < 0xE000
   s.high = if unit >= 0xD800 and unit < 0xDC00 then unit else 0
-  let pair = units[0] != 0 and unit >= 0xDC00 and unit < 0xE000
-  if pair { tell_character(s = &s, units = units) }
-  if units[0] != 0 and not pair { tell_character(s = &s, units = units[0..1]) }
-  if not pair and s.high == 0 { tell_character(s = &s, units = units[1..]) }
+  if high != 0 and not second { s.tell_character(0xFFFD) }
+  if s.high != 0 { return }
+  let pair = 0x10000 + ((u32(high) & 0x3FF) << 10) + (unit & 0x3FF)
+  s.tell_character(if not second then unit else if high != 0 then pair else 0xFFFD)
 }
 
 // Deduplicates key repeats so each key emits one down and one up event.
-fn key(s: &Block, code: u32, down: bool) {
+positional fn key(s: &Block, code: u32, down: bool) {
   let word = (code >> 6) & 3
   let bit = 1 << u64(code & 63)
   if down == (s.keys[word] & bit != 0) { return }
   s.keys[word] = s.keys[word] ^ bit
-  tell(s = &s, kind = .key, code = code & 0xFF, value = if down then 1 else 0)
+  s.tell(kind = .key, code = code & 0xFF, value = if down then 1 else 0)
 }
 
 // On focus loss, releases all held keys. On focus gain, re-presses keys still physically held (Windows repeats only the
@@ -437,17 +413,17 @@ fn read_keys(s: &Block) {
   s.read_keys = false
   for code in 8..256 {
     if code >= 0xA0 and code <= 0xA5 { continue }      // left and right Shift, Ctrl and Alt: messages name them without a side
-    key(s = &s, code = code, down = s.focused and key_state(at = s.fn_key_state, code = code) < 0)
+    s.key(code, s.focused and key_state(at = s.fn_key_state, code = code) < 0)
   }
 }
 
 // Captures the mouse while any button is held so releases outside the window are still received.
-fn button(s: &Block, window: ptr, n: u32, down: bool) {
+positional fn button(s: &Block, window: ptr, n: u32, down: bool) {
   let bit = 1 << (n & 7)
   let held = s.buttons
   if down == (held & bit != 0) { return }
   s.buttons = held ^ bit
-  tell(s = &s, kind = .pointer_button, code = n & 7, value = if down then 1 else 0)
+  s.tell(kind = .pointer_button, code = n & 7, value = if down then 1 else 0)
   if held == 0 { set_capture(at = s.fn_capture, window = window) }
   if held == bit { release_capture(at = s.fn_release) }
 }
@@ -458,7 +434,7 @@ fn window_proc(window: ptr, message: u32, wide: u64, long: u64) -> u64 {
     if heard == .creating { set_data(at = c.set_data, window = window, index = own_data, value = load(ptr, ptr(long))) }
     let os = get_data(at = c.get_data, window = window, index = own_data)
     if os != null {
-      if let done = hear(s = &Block(os), window = window, message = heard, wide = wide, long = long) { return done }
+      if let done = Block(os).hear(window = window, message = heard, wide = wide, long = long) { return done }
     }
   }
   return default_proc(at = c.otherwise, window = window, message = message, w = wide, l = long)
@@ -473,16 +449,16 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
       if width != s.width or height != s.height {
         s.width = width
         s.height = height
-        tell_size(s = &s)
+        s.tell_size()
       }
       return 0
     }
     close {
-      tell_close(s = &s)           // keep the window open until the node stops rendering to it
+      s.tell_close()           // keep the window open until the node stops rendering to it
       return 0
     }
-    key_down, system_key_down { key(s = &s, code = wide & 0xFF, down = true) }
-    key_up, system_key_up { key(s = &s, code = wide & 0xFF, down = false) }
+    key_down, system_key_down { s.key(wide & 0xFF, true) }
+    key_up, system_key_up { s.key(wide & 0xFF, false) }
     focus_got, focus_lost {
       s.focused = message == .focus_got
       s.read_keys = true
@@ -495,36 +471,34 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
     drag_ends, menu_ends { kill_timer(at = s.fn_kill_timer, window = window, id = 1) }
     timer {
       if wide == 1 {
-        poll_pads(s = &s)
+        s.poll_pads()
         return 0
       }
     }
     character {
-      character(s = &s, unit = wide & greatest(u16))
+      s.character(wide & greatest(u16))
       return 0
     }
     mouse_moved {
-      tell(s = &s, kind = .pointer, code = 0, value = wrap(long))
+      s.tell(kind = .pointer, code = 0, value = wrap(long))
       for n in 1..6 {
-        let again = (s.taken >> n) & 1 != 0 and wide & mouse_flags[n - 1] != 0
-        if again { button(s = &s, window = window, n = n, down = true) }
+        if (s.taken >> n) & 1 != 0 and wide & mouse_flags[n - 1] != 0 { s.button(window, n, true) }
       }
       s.taken = 0
     }
-    wheel { tell(s = &s, kind = .pointer, code = 1, value = wrap(i16(wide >> 16))) }
-    wheel_across { tell(s = &s, kind = .pointer, code = 2, value = wrap(i16(wide >> 16))) }
-    left_down { button(s = &s, window = window, n = 1, down = true) }
-    left_up { button(s = &s, window = window, n = 1, down = false) }
-    right_down { button(s = &s, window = window, n = 2, down = true) }
-    right_up { button(s = &s, window = window, n = 2, down = false) }
-    middle_down { button(s = &s, window = window, n = 3, down = true) }
-    middle_up { button(s = &s, window = window, n = 3, down = false) }
+    wheel { s.tell(kind = .pointer, code = 1, value = wrap(i16(wide >> 16))) }
+    wheel_across { s.tell(kind = .pointer, code = 2, value = wrap(i16(wide >> 16))) }
+    // Each button has three numbers in turn: pressed, released, pressed twice.
+    left_down, left_up, right_down, right_up, middle_down, middle_up {
+      let k = wrap(u32(message) - u32(Message.left_down))
+      s.button(window, k / 3 + 1, k % 3 == 0)
+    }
     mouse_lost {
       s.taken = s.buttons
-      for n in 1..6 { button(s = &s, window = window, n = n, down = false) }
+      for n in 1..6 { s.button(window, n, false) }
     }
     extra_down, extra_up {
-      button(s = &s, window = window, n = 3 + ((wide >> 16) & 3), down = message == .extra_down)
+      s.button(window, 3 + ((wide >> 16) & 3), message == .extra_down)
       return 1
     }
     creating { }
@@ -539,41 +513,41 @@ const pad_buttons: [u16] = [544, 545, 546, 547, 315, 314, 317, 318, 310, 311, 0,
 fn changes(s: &Block, device: u32, slot: &Slot, now: &Pad) {
   for a in 0..4 {
     if now.axes[a] == slot.last.axes[a] { continue }
-    let axis = max(i32(now.axes[a]), -32767)
+    let axis = max(now.axes[a], -32767)
     let code = if a >= 2 then a + 1 else a
-    let _ = put(s = &s, kind = .axis, code = code, device = device, value = if a & 1 == 0 then axis else -axis)
+    let _ = s.put(kind = .axis, code = code, device = device, value = if a & 1 == 0 then axis else -axis)
   }
   for t in 0..2 {
     if now.triggers[t] == slot.last.triggers[t] { continue }
     let pulled = i32(now.triggers[t]) * 32767 / 255
-    let _ = put(s = &s, kind = .axis, code = if t == 0 then 2 else 5, device = device, value = pulled)
+    let _ = s.put(kind = .axis, code = if t == 0 then 2 else 5, device = device, value = pulled)
   }
   for b in 0..16 {
     let held = (now.buttons >> b) & 1
     if pad_buttons[b] == 0 or held == (slot.last.buttons >> b) & 1 { continue }
-    let _ = put(s = &s, kind = .button, code = pad_buttons[b], device = device, value = held)
+    let _ = s.put(kind = .button, code = pad_buttons[b], device = device, value = held)
   }
 }
 
 // Polls connected pads and probes disconnected slots once per second (querying absent XInput slots is slow).
 fn poll_pads(s: &Block) {
   if s.fn_abilities == null or s.fn_pad == null { return }
-  let time = since_open(s = &s)
+  let time = s.since_open()
   let scan = wrap(time - s.next_scan) < 0x80000000
   if scan { s.next_scan = wrap(time + 1000) }
   let released = stack(PadState)
   for i in 0..4 {
     let slot = &s.slots[i]
-    if not slot.connected and scan { slot.connected = is_pad(s = &s, index = i) }
+    if not slot.connected and scan { slot.connected = s.is_pad(i) }
     let now = stack(PadState)
     if slot.connected and get_state(at = s.fn_pad, index = i, out = address(now)) != 0 { slot.connected = false }
     if slot.connected != slot.told
-        and put(s = &s, kind = .pad, code = 0, device = i, value = if slot.connected then 1 else 0) {
+        and s.put(kind = .pad, code = 0, device = i, value = if slot.connected then 1 else 0) {
       slot.told = slot.connected
       slot.last = released.pad
     }
     if not slot.connected { continue }
-    changes(s = &s, device = i, slot = &slot, now = &now.pad)
+    s.changes(device = i, slot = &slot, now = &now.pad)
     slot.last = now.pad
   }
 }
@@ -593,20 +567,18 @@ fn follow_display(host: Host, s: &Block) {
   forget_display(host = host, s = &s)
   let info = stack(MonitorInfo)
   info.size = 104
-  let get = user(host = host, symbol = "GetMonitorInfoW")
-  if on == null or monitor_info(at = get, monitor = on, out = address(info)) == 0 { return }
+  if on == null or monitor_info(at = user(host, "GetMonitorInfoW"), monitor = on, out = address(info)) == 0 { return }
   let cycle = read_cycle(host = host, s = &s, device = info.device) else { return }
   let opened = stack(Adapter)
   opened.device = info.device
-  let open_adapter = graphics(host = host, symbol = "D3DKMTOpenAdapterFromGdiDisplayName")
-  if adapter(at = open_adapter, packet = address(opened)) != 0 { return }
+  if adapter(at = graphics(host, "D3DKMTOpenAdapterFromGdiDisplayName"), packet = address(opened)) != 0 { return }
   s.adapter = opened.handle
   s.source = opened.source
   find_driver(host = host, s = &s, device = info.device)
   s.cycle = cycle
 }
 
-// Stores scanline counts and returns the refresh cycle (ns) across active paths for `device`. Uses virtual mode rates
+// Stores scanline counts and returns the refresh cycle (ns) across active paths for [device]. Uses virtual mode rates
 // for Windows 11 dynamic refresh rate and picks the slowest mirrored path. Returns none if no path matches or buffers
 // (64 paths, 128 modes) overflow.
 fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
@@ -616,7 +588,7 @@ fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
   counts[0] = 64
   counts[1] = 128
   if query_displays(
-    at = user(host = host, symbol = "QueryDisplayConfig"),
+    at = user(host, "QueryDisplayConfig"),
     flags = 0x12,        // QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE
     path_count = address(counts),
     paths = address(paths),
@@ -626,9 +598,9 @@ fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
   ) != 0 {
     return none
   }
-  let ask = user(host = host, symbol = "DisplayConfigGetDeviceInfo")
+  let ask = user(host, "DisplayConfigGetDeviceInfo")
   var longest: u64 = 0
-  for i in 0..min(counts[0], 64) bound 64 {
+  for i in 0..min(counts[0], 64) {
     let path = &paths[i]
     let from = stack(SourceName)
     from.type = 1        // DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
@@ -636,7 +608,7 @@ fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
     from.adapter = path.adapter
     from.source = path.source
     if display_info(at = ask, packet = address(from)) != 0 { continue }
-    let rate = u64(path.rate)
+    let rate = path.rate
     if rate == 0 or not same(a = device, b = from.device) { continue }
     let takes = wrap(path.rate_of * 1000000000 + rate / 2) / rate
     let mode = &modes[min(path.target_mode, 127)]
@@ -653,7 +625,7 @@ fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
 fn same(a: [u16; 32], b: [u16; 32]) -> bool {
   for i in 0..32 {
     if a[i] != b[i] { return false }
-    if a[i] == '\0' { return true }
+    if a[i] == 0 { break }
   }
   return true
 }
@@ -684,8 +656,8 @@ fn ask_varies(s: &Block) {
   s.next_ask = wrap(time + 1000)
   let said = stack(Varying)
   said.version = 0x10018
-  let ok = nvidia_refresh(at = s.fn_varying, display = s.nvidia, out = address(said)) == 0
-  s.varies = if ok then said.is & 1 else 0
+  let told = nvidia_refresh(at = s.fn_varying, display = s.nvidia, out = address(said)) == 0
+  s.varies = if told then said.is & 1 else 0
 }
 
 fn forget_display(host: Host, s: &Block) {
@@ -695,7 +667,7 @@ fn forget_display(host: Host, s: &Block) {
   if s.adapter == 0 { return }
   let handle = stack([u32; 1])
   handle[0] = s.adapter
-  let _ = adapter(at = graphics(host = host, symbol = "D3DKMTCloseAdapter"), packet = address(handle))
+  let _ = adapter(at = graphics(host, "D3DKMTCloseAdapter"), packet = address(handle))
   s.adapter = 0
 }
 
@@ -704,7 +676,7 @@ fn forget_display(host: Host, s: &Block) {
 export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool {
   let s = &Block(address(os))
   let cycle = s.cycle
-  let whole = u64(s.lines)
+  let whole = s.lines
   if cycle == 0 or whole == 0 { return false }
   let ask = stack(Scan)
   ask.adapter = s.adapter

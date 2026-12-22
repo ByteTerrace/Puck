@@ -20,9 +20,7 @@ static class CompilerLaws {
     static void Same(int seed, int drawn) {
         static IEnumerable<string> Under(string folder) => Directory.GetFiles(Path.Combine(Paths.Root, folder), "*.puck", SearchOption.AllDirectories).Order(StringComparer.Ordinal);
         // The front end in Puck that is compared here is the seed that puckc was built with: it has to be what src/compiler says now.
-        var grown = Front.Grown(Paths.Root);
-        Assert.True(grown == Front.Seed, "src/compiler/seed/front.pir is not what this compiler makes of src/compiler: run `puckc seed` and build again");
-        Assert.True(Front.Asked(grown) == Front.Answers, "src/compiler/seed/front.cycles is not what the search for cycles answers while the seed's code is made: run `puckc seed` and build again");
+        Assert.True(Front.Grown(Paths.Root).AsSpan().SequenceEqual(Front.Seed), "bootstrap/seed/front.code is not what this compiler makes of src/compiler: run `puckc seed` and build again");
         var texts = Under("src").Concat(Under("worlds")).Select(f => (Path: f, Text: File.ReadAllText(f))).ToArray();
         foreach (var (path, text) in texts) {
             Assert.True(Differs(text, written: true) is not { } wrong, $"{Path.GetFileName(path)}: {Differs(text, written: true)}");

@@ -358,7 +358,13 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
                 if (b.Used is not null) Claim(One(b.Used) is var used && used >= 0 && used <= b.Bytes, () => $"a buffer of {b.Bytes} bytes has {One(b.Used)} in use");
                 return [[Place(new byte[b.Bytes])]];
             case SymbolAddress s when at.Module.Tables.FirstOrDefault(x => x.Name == s.Symbol) is { } table:
-                return [[Place([.. table.Values.SelectMany(x => Bytes((BigInteger)x, Size(table.Element)))])]];
+                {
+                if (!tables.TryGetValue((at.Module, s.Symbol), out var place)) {
+                    laid.Add([.. table.Values.SelectMany(x => Bytes((BigInteger)x, Size(table.Element)))]);
+                    tables.Add((at.Module, s.Symbol), place = (BigInteger)(FirstTable + laid.Count) << BlockBits);
+                }
+                return [[place]];
+            }
             case Advance { Over: { } over } a when Now(over) is var of:
                 return [[One(a.From) + (a.Member >= 0 ? Measure.Struct((StructType)of.InMemory(), LayoutRule.State).Offsets[a.Member] : One(a.By) * new Ty.View(of, false).Stride)]];
             case Advance a:
@@ -457,6 +463,11 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
     const int BlockBits = 32;
     readonly List<byte[]> blocks = [];
 
+    // A constant table lies in one place, however often its address is taken. Its blocks are numbered behind all buffers.
+    const int FirstTable = 1 << 30;
+    readonly List<byte[]> laid = [];
+    readonly Dictionary<(ModuleSymbol, string), BigInteger> tables = [];
+
     /// <summary>Forgets the blocks and held values of the last run.</summary>
     public void Clear() => blocks.Clear();
     public BigInteger Place(byte[] bytes) {
@@ -465,9 +476,11 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
     }
 
     (byte[] Bytes, int Offset) Block(BigInteger address) {
-        var block = (int)(address >> BlockBits) - 1;
+        // A drawn address may be any number of 64 bits.
+        var block = (long)(address >> BlockBits) - 1;
+        if (block >= FirstTable && block - FirstTable < laid.Count) return (laid[(int)block - FirstTable], (int)Unsigned(address, BlockBits));
         if (block < 0 || block >= blocks.Count) throw new Uncovered("an address that no buffer gave");
-        return (blocks[block], (int)Unsigned(address, BlockBits));
+        return (blocks[(int)block], (int)Unsigned(address, BlockBits));
     }
 
     static byte[] Bytes(BigInteger v, int size) => [.. Enumerable.Range(0, size).Select(i => (byte)(v >> (8 * i) & 255))];
@@ -517,7 +530,7 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
     public BigInteger[][] Call(ModuleSymbol module, FunctionSymbol f, BigInteger[][][] args, Seq<Ty>? with = null) {
         // A reused body names the parameters and fields of the check that made it.
         if (f.Kept is { } kept) (module, f) = (kept.Module, kept.Symbol);
-        var (outer, block) = (at, giving);
+        var (outer, block, own) = (at, giving, blocks.Count);
         var frame = at = new Frame(module, f) { With = with };
         giving = null;
         for (var i = 0; i < Math.Min(handed.Length, f.Parameters.Count); i++) if (handed[i] is { } h) frame.Given[f.Parameters[i]] = h;
@@ -538,6 +551,7 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
             return frame.Result;
         } finally {
             (at, giving) = (outer, block);
+            blocks.RemoveRange(own, blocks.Count - own);  // The buffers of a call end with it.
         }
     }
 

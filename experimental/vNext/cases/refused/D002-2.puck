@@ -1,7 +1,10 @@
 // edits mend it
 module Main
-raw module Kinds
-export struct Shape { side: u32 }
-// says D002 placeholder
-/// What `Shape.sid` has, or `s.side`.
-export fn grow(s: &Shape) -> u32 { return s.side }
+
+import Bits
+
+// says D002 fix "`u32` is a word of the language", D002 placeholder "write it in backticks if it only shows code"
+// A [u32] of which any bit [i] may be set.
+// says D002 suggestion "[Bits.low_mask]", D002 placeholder "`Bits` declares it without `export`"
+// See [Bits.low_msk], and what it is made of, [Bits.halves].
+fn lowest(n: u32) -> u32 { return n & 1 }

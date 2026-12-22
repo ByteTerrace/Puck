@@ -1,31 +1,26 @@
-/// What a mistake says to the author: the words of its problem, note and help, the name that groups it with others, and
-/// the edits that mend it. The modules that know the words of each mistake write them here, into buffers that the
-/// caller gives.
+/// The mistakes in a source, and what each says to the author: its problem, a note, help, and the edits that mend it.
+///
+/// [tell] takes all of that as one text, written as the author reads it: first the problem, and then, each on a line of
+/// its own, a note, help, and an edit that puts the rest of its line in the place of what is wrong:
+///
+///     "`{}` needs no escape\nhelp: Remove the backslash.\nfix: {a}"
+///
+/// The word before the edit says how far it is trusted. For what is known only at the mistake stand in the text:
+///
+///     {}                  what the source has there; where that is nothing, `{}` with its backticks is "end of file"
+///     {a} {b} {c} {d}     the texts `a` to `d` of the book
+///     {string}            the letter there, written as a string
+///     {number} {hex}      the `number` of the book
 module Said
+import Arenas
+import Lists
+import Memory
+import Rooms
+import Texts
+import Views
 
-/// The words of one mistake, each part a run of bytes in the pool, and its edits in the list of edits.
-export struct Message {
-  problem: u32
-  problem_length: u32
-  note: u32
-  note_length: u32
-  help: u32
-  help_length: u32
-  name: u32
-  name_length: u32
-  edits: u32
-  edit_count: u32
-}
-
-/// One edit: the bytes of the source that it replaces, the text that takes their place in the pool, and how far it is
-/// trusted.
-export struct Edit {
-  start: u32
-  end: u32
-  text: u32
-  length: u32
-  trust: Trust
-}
+/// The codes of the mistakes, in the order of the codes in `bootstrap/Compiler/Front/Syntax.cs`.
+export enum Code { L001 L002 L003 L004 L005 L006 L007 L008 L009 L010 L011 S001 S002 S003 S004 S005 S006 S007 S008 S010 }
 
 /// How far an edit is trusted: shown only, proposed, or made by `--fix`.
 export enum Trust: u8 {
@@ -34,175 +29,183 @@ export enum Trust: u8 {
   fix = 2
 }
 
-/// The part of a message that is being written.
-export enum Part: u8 {
-  problem = 0
-  note = 1
-  help = 2
-  name = 3
-  edit = 4
+/// A run of the words of a book, or of its edits.
+export positional struct Run {
+  start: u32 = 0
+  length: u32 = 0
 }
 
-/// Where the words go: the pool of bytes, the messages and the edits, how much of each is in use, and the part that
-/// `put` adds to. `overflow` is set when something did not fit.
+/// A mistake in the bytes `start..end` of the source, its words, and which edits mend it.
+export struct Mistake {
+  start: u32
+  end: u32
+  problem: Run = Run()
+  note: Run = Run()
+  help: Run = Run()
+  edits: Run = Run()
+  code: Code
+}
+
+/// One edit: the bytes of the source that it replaces, and the text that takes their place.
+export positional struct Edit {
+  start: u32
+  end: u32
+  text: Run
+  trust: Trust
+}
+
+/// The mistakes of [source], in room from [from]. [full] is set when that had none for something.
 export struct Book {
-  pool: &[u8]
-  messages: &[Message]
-  edits: &[Edit]
-  used: u32
-  message_count: u32
-  edit_count: u32
-  part: Part
-  overflow: bool
+  source: [u8]
+  mistakes: Lists.List(Mistake)
+  edits: Lists.List(Edit)
+  words: Lists.List(u8)
+  from: Memory.Source
+  full: bool
+  told: bool      // whether the last [tell] added a mistake, to which [more] belongs
+  a: [u8]
+  b: [u8]
+  c: [u8]
+  d: [u8]
+  number: u32
 }
 
-/// Begins the next message. What `put` writes goes to its problem until `turn` or `edit` says otherwise.
-export positional fn open(b: &Book) {
-  let messages = b.messages
-  let slot = &messages[b.message_count] else {
-    b.overflow = true
-    return
-  }
-  slot.problem = b.used
-  slot.problem_length = 0
-  slot.note = b.used
-  slot.note_length = 0
-  slot.help = b.used
-  slot.help_length = 0
-  slot.name = b.used
-  slot.name_length = 0
-  slot.edits = b.edit_count
-  slot.edit_count = 0
-  b.message_count = wrap(b.message_count + 1)
-  b.part = .problem
+/// The most mistakes that are told of one source.
+export const most: u32 = 200
+
+// What [more] looks for in a text: where a part of the message begins, and what stands for something else.
+const marks: [[u8]] = [
+  "\nnote: ",
+  "\nhelp: ",
+  "\nplaceholder: ",
+  "\nsuggestion: ",
+  "\nfix: ",
+  "{}",
+  "{a}",
+  "{b}",
+  "{c}",
+  "{d}",
+  "{string}",
+  "{number}",
+  "{hex}",
+]
+
+/// Puts [item] at the end of [to], in room from the source of [b].
+export positional fn add(to: &Lists.List(T), item: T, b: &Book) where T in zeroed {
+  if not Rooms.push(to = &to, item = item, from = &b.from) { b.full = true }
 }
 
-/// Turns to another part of the message that is open: its note, its help or its name.
-export positional fn turn(b: &Book, part: Part) {
-  if b.message_count == 0 { return }
-  let messages = b.messages
-  let slot = &messages[b.message_count - 1] else { return }
-  if part == .note {
-    slot.note = b.used
-  } else if part == .help {
-    slot.help = b.used
-  } else if part == .name {
-    slot.name = b.used
-  } else if part == .problem {
-    slot.problem = b.used
-  }
-  b.part = part
-}
-
-/// Adds an edit to the message that is open: the bytes `start..end` of the source give way to what `put` writes next.
-export positional fn edit(b: &Book, start: u32, end: u32, trust: Trust) {
-  if b.message_count == 0 { return }
-  let messages = b.messages
-  let edits = b.edits
-  let slot = &edits[b.edit_count] else {
-    b.overflow = true
-    return
-  }
-  slot.start = start
-  slot.end = end
-  slot.text = b.used
-  slot.length = 0
-  slot.trust = trust
-  b.edit_count = wrap(b.edit_count + 1)
-  let owner = &messages[b.message_count - 1] else { return }
-  owner.edit_count = wrap(owner.edit_count + 1)
-  b.part = .edit
-}
-
-/// Writes `text` to the part that is being written.
+/// Puts [text] at the end of the words of [b].
 export positional fn put(b: &Book, text: [u8]) {
-  let pool = b.pool
-  let n: u32 = u32(length(text)) else {
-    b.overflow = true
-    return
-  }
-  if u64(b.used) + n > length(pool) or b.message_count == 0 {
-    b.overflow = true
-    return
-  }
-  for i in 0..length(text) {
-    let at = u64(b.used) + i
-    if at < length(pool) { pool[at] = text[i] }
-  }
-  b.used = wrap(b.used + n)
-  if b.part == .edit {
-    let edits = b.edits
-    if b.edit_count == 0 { return }
-    let slot = &edits[b.edit_count - 1] else { return }
-    slot.length = wrap(slot.length + n)
-    return
-  }
-  let messages = b.messages
-  let slot = &messages[b.message_count - 1] else { return }
-  if b.part == .problem {
-    slot.problem_length = wrap(slot.problem_length + n)
-  } else if b.part == .note {
-    slot.note_length = wrap(slot.note_length + n)
-  } else if b.part == .help {
-    slot.help_length = wrap(slot.help_length + n)
-  } else {
-    slot.name_length = wrap(slot.name_length + n)
+  if not Rooms.push_bytes(to = &b.words, bytes = text, from = &b.from) { b.full = true }
+}
+
+const digits = "0123456789ABCDEF"
+
+positional fn put_number(b: &Book, n: u32, base: u32 in 2..=16) {
+  var unit: u32 = 1
+  while unit <= n / base bound 32 { unit = sat(unit * base) }
+  while unit > 0 bound 32 {
+    add(&b.words, digits[n / unit % base], &b)
+    unit /= base
   }
 }
 
-/// Writes `n` in decimal digits.
-export positional fn put_number(b: &Book, n: u64) {
-  let digits = stack([u8; 20])
-  var left = n
-  var at: u32 = 20
-  while at > 0 bound 20 {
-    at = at - 1
-    digits[at] = '0' + u8(left % 10)
-    left = left / 10
-    if left == 0 { break }
+// The letter [literal] as a string, where `"` needs a backslash and `'` none.
+positional fn put_string(b: &Book, literal: [u8]) {
+  let last = length(literal) - 1 else { return }
+  b.put("\"")
+  for i in 1..last {
+    if literal[i] == '\\' and i + 1 < last and literal[i + 1] == '\'' { continue }
+    if literal[i] == '"' { b.put("\\") }
+    add(&b.words, literal[i], &b)
   }
-  let written = digits[at..20] else { return }
-  put(&b, written)
+  b.put("\"")
 }
 
-/// Writes `n` in upper-case hexadecimal digits, at least `least` of them.
-export positional fn put_hex(b: &Book, n: u64, least: u32) {
-  let digits = stack([u8; 16])
-  var left = n
-  var at: u32 = 16
-  while at > 0 bound 16 {
-    at = at - 1
-    let d: u8 = u8(left & 15)
-    digits[at] = if d < 10 then '0' + d else 'A' + (d - 10)
-    left = left >> 4
-    if left == 0 and 16 - at >= least { break }
+/// Tells a mistake at the bytes `start..end`, unless one of the same code was told there.
+export positional fn tell(b: &Book, code: Code, start: u32, end: u32, say: [u8], first: [u8], second: [u8]) {
+  b.told = false
+  if b.mistakes.count >= most { return }
+  for one in b.mistakes.used() { if one.code == code and one.start == start { return } }
+  add(&b.mistakes, Mistake(start = start, end = end, code = code), &b)
+  b.told = true
+  b.a = first
+  b.b = second
+  b.more(start, end, say)
+}
+
+/// Adds the parts that [say] has to the mistake that was told last, an edit in the place of the bytes `start..end`.
+export positional fn more(b: &Book, start: u32, end: u32, say: [u8]) {
+  let mistakes = b.mistakes.used()
+  if not b.told or length(mistakes) == 0 { return }
+  let one = &mistakes[length(mistakes) - 1]
+  let here = b.source[one.start..one.end] else ""
+  let texts = stack([[u8]; 5])
+  texts[0] = here
+  texts[1] = b.a
+  texts[2] = b.b
+  texts[3] = b.c
+  texts[4] = b.d
+  // The problem, the note, the help, and the edit by its trust.
+  let parts = stack([Run; 6])
+  parts[0].start = b.words.count
+  var part: u32 in 0..6 = 0
+  let rest = stack(Texts.Cursor)
+  rest.rest = say
+  while length(rest.rest) > 0 bound Views.most {
+    var mark: u32 = length(marks)
+    for i in 0..length(marks) {
+      if rest.consume_prefix(marks[i]) {
+        mark = i
+        break
+      }
+    }
+    if mark < 5 {
+      part = mark + 1
+      parts[part].start = b.words.count
+    } else if mark < 10 {
+      b.put(texts[mark - 5])
+    } else if mark == 10 {
+      b.put_string(here)
+    } else if mark < length(marks) {
+      b.put_number(b.number, if mark == 11 then 10 else 16)
+    } else if here == "" and rest.consume_prefix("`{}`") {
+      b.put("end of file")
+    } else {
+      let plain = rest.read_bytes(1) else { break }
+      b.put(plain)
+    }
+    parts[part].length = wrap(b.words.count - parts[part].start)
   }
-  let written = digits[at..16] else { return }
-  put(&b, written)
+  if parts[0].length > 0 {
+    one.problem = parts[0]
+    one.note = parts[1]
+    one.help = parts[2]
+    one.edits.start = b.edits.count
+  }
+  if part > 2 {
+    add(&b.edits, Edit(start, end, parts[part], Trust(part - 3)), &b)
+    one.edits.length = wrap(one.edits.length + 1)
+  }
 }
 
 example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
   let book = stack(Book)
-  book.pool = stack([u8; 64])
-  book.messages = stack([Message; 2])
-  book.edits = stack([Edit; 2])
-  open(&book)
-  put(&book, "Expected `")
-  put_number(&book, 60)
-  put(&book, "`")
-  turn(&book, .help)
-  put(&book, "U+")
-  put_hex(&book, 0x202E, 4)
-  edit(&book, 3, 5, .fix)
-  put(&book, "60")
-  let pool = book.pool
-  let messages = book.messages
-  let edits = book.edits
-  let m = messages[0] else { return false }
-  let e = edits[0] else { return false }
-  not book.overflow and book.message_count == 1 and m.problem_length == 13 and m.help_length == 6 and m.note_length == 0
-  m.edit_count == 1 and e.start == 3 and e.end == 5 and e.length == 2 and e.trust == .fix
-  let problem = pool[m.problem..m.problem + m.problem_length] else { return false }
-  let help = pool[m.help..m.help + m.help_length] else { return false }
-  problem == "Expected `60`" and help == "U+202E"
+  book.from = arena.source
+  book.source = "x '\\'\"'"
+  book.number = 0x202E
+  book.tell(.L010, 2, 7, "Expected `{a}`, found `{}`\nhelp: U+{hex} is {number}, {b}.\nfix: {string}", "60", "so")
+  book.more(0, 1, "\nplaceholder: {a}")
+  // A mistake of the same code at the same place is told once, and has no edits.
+  book.tell(.L010, 2, 7, "Again\nfix: ", "", "")
+  book.more(0, 1, "\nfix: ")
+  not book.full and book.mistakes.count == 1 and book.edits.count == 2
+  book.words.used() == "Expected `60`, found `'\\'\"'`U+202E is 8238, so.\"'\\\"\"60"
+  let one = book.mistakes.get(0) else { return }
+  one.problem == (0, 28) and one.note.length == 0 and one.help == (28, 19) and one.edits == (0, 2)
+  let second = book.edits.get(1) else { return }
+  second == (0, 1, (52, 2), .placeholder)
 }

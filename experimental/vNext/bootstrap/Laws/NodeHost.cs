@@ -51,7 +51,7 @@ public sealed unsafe class StubCode : IDisposable {
         return [c.Modules["Host"].Pir!, .. c.Modules.Values.Where(m => m.Name != "Host" && m.Name != "Stub" && m.Pir is not null).Select(m => m.Pir!)];
     }
 
-    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Saves.set_boot", "Pool.init", "Os.release", "Cpu.isa_level", "Cpu.force_baseline", "Os.hear_faults"]);
+    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Saves.set_boot", "Cas.enter", "Records.finish_round", "Pool.init", "Os.release", "Cpu.isa_level", "Cpu.force_baseline", "Os.hear_faults"]);
     readonly Native code;
     readonly nint directory;
     readonly bool hearsFaults;
@@ -160,6 +160,17 @@ public sealed unsafe class NodeHost : IDisposable {
         clock += nanoseconds;
     }
 
+    /// <summary>Joins the store as the launcher does, so that all files of a save wait for the disk together where the system can do that.</summary>
+    public void EnterStore() => stub.Call("Cas.enter", 0);
+
+    /// <summary>Ends the last save as the launcher does before it reads the index. Returns 0 if it could.</summary>
+    public uint EndSave() {
+        var found = 0u;
+        Guard(() => found = (uint)stub.Call("Records.finish_round", 0));
+        Check();
+        return found;
+    }
+
     /// <param name="store">Existing store to reuse across runs (not disposed); creates a temporary store if null.</param>
     /// <param name="low">Whether to run the images for ISA 1 on any processor.</param>
     /// <param name="hearsFaults">Whether a fault in the code of a world ends only its tick, as in the launcher.</param>
@@ -236,8 +247,6 @@ public sealed unsafe class NodeHost : IDisposable {
 
     public Digest Digest(string path) => new(Bytes(path));
     public Fingerprint Fingerprint(string path) => Formats.Fingerprint.Read(Bytes(path));
-    // Converts a pool-relative byte offset into a live pointer.
-    public nint In(string pool, ulong offset) => pools[PoolNumber(pool)].At + (nint)offset;
 
     // Calls an export of the node's entry image directly, as another node thread would.
     public ulong Call(ModuleProduct entry, string export, params long[] args) {

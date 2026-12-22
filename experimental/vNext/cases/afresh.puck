@@ -1,0 +1,45 @@
+/// Structs that lie in memory, made with members that are values from elsewhere.
+module Afresh
+
+struct Identity { family: [u8; 8] nonce: u64 }
+struct World { identity: Identity newer: [u8; 8] = [1, 1, 1, 1, 1, 1, 1, 1] count: u32 = 2 }
+struct Pair { a: Identity b: Identity }
+struct Record { worlds: [World; 4] one: World pair: Pair }
+
+fn put(r: &Record, of: &Identity) { r.worlds[1] = World(identity = of, count = 3) }
+
+example {
+  let r = stack(Record)
+  let born = stack(Identity)
+  born.nonce = 7
+  born.family[2] = 9
+  r.one.count = 5
+  put(r = &r, of = &born)
+  r.worlds[1].identity == born
+  r.worlds[1].newer[7] == 1
+  r.worlds[1].count == 3
+  r.worlds[0].identity.nonce == 0
+  r.one = World(identity = r.worlds[1].identity, newer = r.worlds[1].identity.family)
+  r.one.identity == born
+  r.one.newer[2] == 9
+  r.one.newer[7] == 0
+  r.one.count == 2
+}
+
+// What is given may lie in the place itself.
+example {
+  let p = stack(Pair)
+  p.a.nonce = 1
+  p.b.nonce = 2
+  p = Pair(a = p.b, b = p.a)
+  p.a.nonce == 2
+  p.b.nonce == 1
+}
+
+example {
+  let r = stack(Record)
+  r.worlds[2].identity.nonce = 4
+  r.worlds = World(identity = r.worlds[2].identity)
+  r.worlds[0].identity.nonce == 4
+  r.worlds[3].identity.nonce == 4
+}

@@ -1,0 +1,462 @@
+/// Programs that take the state of one plan to another (`spec/plan.md` §6): reads them, checks that they stay within
+/// both arenas, and runs them. The node loads a state with them, and the compiler checks and replays them.
+module Programs
+import Layouts
+import Measures
+import Reader
+import Texts
+import Views
+import Integers
+
+/// Operation kind for a migration instruction.
+export enum Act: u32 {
+  none = 0 copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 call = 7 begin = 8 unless = 9 put = 10 repeat = 11
+  hold = 12 gone = 13 mend = 14
+}
+
+/// Decoded migration instruction. [next] resets [from], [to], and (outside a repeat body) [turns]; other unused fields
+/// keep their prior values.
+export struct Op {
+  act: Act
+  from: u32            /// byte offset read in the source arena
+  to: u32              /// byte offset written in the target arena
+  count: u32           /// element, slot or byte count; or `begin` export ordinal
+  narrow: u32          /// source integer or clamped value size in bytes
+  wide: u32            /// target integer size in bytes for [Act.sext] or [Act.zext]
+  rest: u32            // Reserved padding field; must be zero.
+  limit: u32           /// new pool slot count ([Act.shrink]) or kept array length ([Act.gone])
+  number: u64          /// expected source value for [Act.unless] to execute following operations
+  /// payload written by [Act.put], default element bytes checked by [Act.gone], or facts of [Act.mend]
+  bytes: [u8]
+  signed: bool         /// true when [Act.hold] compares signed values
+  whole: bool          /// true when [Act.hold] clamps integer values rather than fixed-point numbers
+  low: [u8]
+  high: [u8]    /// inclusive little-endian clamp bounds for [Act.hold], or in [low] the start value for [Act.mend]
+  within: [u8]         /// human-readable range string logged for [Act.hold], or the facts for [Act.mend]
+  ops: u32             /// number of operations skipped by [Act.unless] or repeated by [Act.repeat]
+  turns: u64           /// extra iterations (`count - 1`) of the enclosing [Act.repeat]
+  under: u32           // Remaining operations inside the enclosing repeat body.
+  from_step: u32       /// byte offset added to the source offset on each [Act.repeat] iteration
+  to_step: u32         /// byte offset added to the destination offset on each [Act.repeat] iteration
+  living: u32          /// source offset of the bits of taken slots that [Act.repeat] goes by, or `property`
+  block: u32           /// target block index for [Act.call] (`migrate`), [Act.begin] or [Act.nullh]
+  path: [u8]           /// field path for [Act.hold], [Act.gone], [Act.mend] or [Act.shrink]
+}
+
+/// Says that a repeated part of a program is for every element, not only for the taken slots of a pool.
+export const every: u32 = greatest(u32)
+
+/// Decodes the next migration operation from [r] into [op].
+export fn next(r: &Reader.Cursor, op: &Op) {
+  op.act = Act(r.word()) else .none
+  op.from = 0
+  op.to = 0
+  if op.under == 0 { op.turns = 0 }
+  op.under = sat(op.under - 1)
+  match op.act {
+    none { }
+    copy, sext, zext {
+      op.from = r.word()
+      op.to = r.word()
+      op.count = r.word()
+      if op.act != .copy {
+        op.narrow = r.byte()
+        op.wide = r.byte()
+        op.rest = r.half()
+      }
+    }
+    shrink {
+      op.from = r.word()
+      op.count = r.word()
+      op.limit = r.word()
+      op.path = r.string()
+    }
+    nullh { op.block = r.word() }
+    begin {
+      op.block = r.word()
+      op.count = r.word()
+    }
+    unless {
+      op.from = r.word()
+      op.count = r.word()
+      op.number = r.long()
+      op.ops = r.word()
+    }
+    put {
+      op.to = r.word()
+      op.bytes = r.bytes()
+    }
+    repeat {
+      // Nested repeat ops are rejected (count forced to 0) because a single stride pair tracks one loop level.
+      op.count = if op.turns > 0 then 0 else r.word()
+      op.from_step = r.word()
+      op.to_step = r.word()
+      op.ops = r.word()
+      op.living = r.word()
+      op.under = op.ops
+      op.turns = sat(op.count - 1)
+    }
+    hold {
+      op.to = r.word()
+      op.count = r.word()
+      op.narrow = r.byte()
+      let flags = r.byte()
+      op.signed = flags & 1 != 0
+      op.whole = flags & 2 != 0
+      r.skip(2)
+      op.low = r.take(op.narrow)
+      op.high = r.take(op.narrow)
+      op.path = r.string()
+      op.within = r.string()
+    }
+    gone {
+      op.from = r.word()
+      op.count = r.word()
+      op.limit = r.word()
+      op.path = r.string()
+      op.bytes = r.bytes()
+    }
+    mend {
+      op.to = r.word()
+      op.path = r.string()
+      op.within = r.string()
+      op.low = r.bytes()
+      op.bytes = r.bytes()
+    }
+    call {
+      op.block = r.word()
+      op.from = r.word()
+      op.count = r.word()
+    }
+  }
+}
+
+/// Returns `true` if [op] is valid and all its writes stay within a target arena of [arena] bytes. Write bounds for
+/// [Act.call] are enforced by the target block's compiled code.
+export fn writes(op: &Op, arena: u32) -> bool {
+  let to: u64 = sat(op.to + wrap(op.turns * op.to_step))
+  let count = u64(op.count)
+  return match op.act {
+    none { false }
+    copy { sat(to + count) <= arena }
+    sext, zext {
+      op.rest == 0
+          and is_size(bytes = op.narrow, most = 16)
+          and is_size(bytes = op.wide, most = 32)
+          and op.narrow < op.wide
+          and sat(to + count * op.wide) <= arena
+    }
+    shrink { op.limit < op.count }
+    nullh, call, begin { true }
+    unless { op.ops > 0 and is_size(bytes = op.count, most = 8) }
+    put { sat(to + length(op.bytes)) <= arena }
+    repeat { op.count > 0 and op.ops > 0 }
+    hold { is_size(bytes = op.narrow, most = 32) and sat(to + count * op.narrow) <= arena }
+    gone { length(op.bytes) > 0 }
+    mend { length(op.low) > 0 and length(op.bytes) > 2 and sat(to + length(op.low)) <= arena }
+  }
+}
+
+// Returns whether a number has as many [bytes]: a power of two, and no more than [most].
+fn is_size(bytes: u32, most: u32) -> bool { return popcount(bytes) == 1 and bytes <= most }
+
+// The bytes of the bits, in words of 64, that say which of [slots] slots are taken.
+fn living_bytes(slots: u32) -> u64 { return Integers.ceil_divide(a = u64(slots), b = 64) * 8 }
+
+/// Moves [r] past the program at it and returns that, with its number of operations. Of one that is cut off or has an
+/// operation that is none, or that writes outside a target arena of [arena] bytes, or calls or begins a block for which
+/// [takes] is false, it returns nothing at all.
+export fn take_program(r: &Reader.Cursor, arena: u32, takes: fn(act: Act, block: u32) -> bool) -> [u8] {
+  let op = stack(Op)
+  let whole = r.rest
+  for i in 0..r.entries() {
+    next(r = &r, op = &op)
+    if not writes(op = &op, arena = arena) { return "" }
+    if (op.act == .call or op.act == .begin or op.act == .nullh) and not takes(act = op.act, block = op.block) {
+      return ""
+    }
+  }
+  if r.cut { return "" }
+  return whole[0..wrap(length(whole) - length(r.rest))] else ""
+}
+
+/// Returns whether [program] holds or drops what no longer fits, which only an author's own run may do.
+export fn cuts(program: [u8]) -> bool {
+  let r = stack(Reader.Cursor)
+  let op = stack(Op)
+  r.open(program)
+  for i in 0..r.entries() {
+    next(r = &r, op = &op)
+    if op.act == .hold or op.act == .gone or op.act == .mend { return true }
+  }
+  return false
+}
+
+/// Returns `true` if every operation in [program] reads within a source arena of [arena] bytes and is untruncated.
+export fn reads(program: [u8], arena: u32) -> bool {
+  let r = stack(Reader.Cursor)
+  let op = stack(Op)
+  r.open(program)
+  for i in 0..r.entries() {
+    next(r = &r, op = &op)
+    if op.act == .repeat and op.living != every and op.living + living_bytes(slots = op.count) > arena { return false }
+    let bytes: u64 = match op.act {
+      copy, call, unless { op.count }
+      sext, zext { op.count * op.narrow }
+      shrink { living_bytes(slots = op.count) }
+      gone { sat(op.count * length(op.bytes)) }
+      none, nullh, begin, put, repeat, hold, mend { 0 }
+    }
+    if sat(wrap(op.from + op.turns * op.from_step) + bytes) > arena { return false }
+  }
+  return not r.cut
+}
+
+/// Runs [program], which [writes] and [reads] have passed, from [before] into [after], and tells of what it held or
+/// dropped in [told]. What takes the blocks of a plan it asks [rest] for: [Act.nullh], [Act.begin], and [Act.call] with
+/// the place [from] of the block in [before]. Returns `false` if the state does not fit, with the reason in [told] if
+/// there is one. [before] never changes.
+export fn run(
+  program: [u8],
+  before: [u8],
+  after: &[u8],
+  told: &Texts.Writer,
+  rest: fn(act: Act, block: u32, from: u32) -> bool,
+) -> bool {
+  let r = stack(Reader.Cursor)
+  let op = stack(Op)
+  r.open(program)
+  var left = r.entries()
+  var skipped: u32 = 0
+  // Active repeat loop state: saved cursor, ops per iteration, remaining ops in current iteration, iterations left,
+  // strides.
+  var again: [u8] = ""
+  var inside: u32 = 0
+  var ops: u32 = 0
+  var turns: u32 = 0
+  var from_step: u64 = 0
+  var to_step: u64 = 0
+  var from_past: u64 = 0
+  var to_past: u64 = 0
+  // The place that the turn at hand stands for, and where the bits are that say whether it is taken.
+  var place: u32 = 0
+  var living = every
+  let notes = stack(Notes)
+  let said = stack(Texts.Writer)
+  said.to = told.to
+  while left > 0 or inside > 0 or turns > 0 bound 4294967295 {
+    if inside == 0 and turns > 0 {
+      turns -= 1
+      r.rest = again
+      inside = ops
+      from_past = wrap(from_past + from_step)
+      to_past = wrap(to_past + to_step)
+      place = wrap(place + 1)
+      if vacant(before = before, living = living, place = place) { skipped = ops }
+    }
+    if inside > 0 {
+      inside -= 1
+    } else {
+      left = sat(left - 1)
+      from_past = 0
+      to_past = 0
+    }
+    next(r = &r, op = &op)
+    if skipped > 0 {
+      skipped -= 1
+      continue
+    }
+    let from = before[wrap(op.from + from_past)..] else { return false }
+    let to = after[wrap(op.to + to_past)..] else { return false }
+    match op.act {
+      none { return false }
+      unless { if read_number(of = from, count = op.count) != op.number { skipped = op.ops } }
+      put { Views.copy(to = to, from = op.bytes) }
+      repeat {
+        again = r.rest
+        ops = op.ops
+        inside = op.ops
+        left = sat(left - op.ops)
+        turns = sat(op.count - 1)
+        from_step = op.from_step
+        to_step = op.to_step
+        place = 0
+        living = op.living
+        if vacant(before = before, living = living, place = 0) { skipped = ops }
+      }
+      copy {
+        let part = from[0..op.count] else { return false }
+        Views.copy(to = to, from = part)
+      }
+      sext, zext { widen(to = to, from = from, op = &op) }
+      shrink {
+        for slot in op.limit..op.count {
+          let live = load(u64, from[u64(slot / 64) * 8..]) else { return false }
+          if (live >> (slot & 63)) & 1 != 0 {
+            shrunk(w = &said, op = &op, slot = slot)
+            told.used = said.used
+            return false
+          }
+        }
+      }
+      nullh, begin, call { if not rest(act = op.act, block = op.block, from = op.from) { return false } }
+      hold {
+        for i in 0..op.count {
+          let held = to[i * op.narrow..i * op.narrow + op.narrow] else { return false }
+          let below = not Measures.ordered(a = op.low, b = held, signed = op.signed)
+          if below or not Measures.ordered(a = held, b = op.high, signed = op.signed) {
+            let end = if below then op.low else op.high
+            notes.note(op = &op, count = 1, was = held, now = end)
+            Views.copy(to = held, from = end)
+          }
+        }
+      }
+      gone {
+        var count: u64 = 0
+        for i in 0..op.count {
+          let element = from[i * length(op.bytes)..][0..length(op.bytes)] else { return false }
+          if element != op.bytes { count += 1 }
+        }
+        if count > 0 { notes.note(op = &op, count = count, was = "", now = "") }
+      }
+      mend {
+        let value = &to[0..length(op.low)] else { return false }
+        if not Layouts.kept(facts = op.bytes, block = value) {
+          notes.note(op = &op, count = 1, was = "", now = "")
+          Layouts.renew(facts = op.bytes, block = value, start = op.low)
+        }
+      }
+    }
+  }
+  say_notes(w = &said, notes = &notes)
+  told.used = said.used
+  return true
+}
+
+// Returns true if a turn is for a slot of a pool that nobody has.
+fn vacant(before: [u8], living: u32, place: u32) -> bool {
+  if living == every { return false }
+  let part = before[living + u64(place / 8)] else { return true }
+  return (part >> (place & 7)) & 1 == 0
+}
+
+// Summary of values clamped or array elements dropped for one narrowed field.
+struct Note {
+  act: Act path: [u8] count: u64
+  was: u64 now: u64    // Original and clamped value when count == 1 and plain is true.
+  plain: bool          // True for an integer field of at most 8 bytes.
+  signed: bool
+  within: [u8] kept: u32
+}
+struct Notes { of: [Note; 8] used: u32 others: bool }
+
+// Aggregates notes by action, kept count, and field path across loop iterations.
+fn note(notes: &Notes, op: &Op, count: u64, was: [u8], now: [u8]) {
+  for i in 0..8 {
+    let one = &notes.of[i]
+    if i >= notes.used {
+      notes.used = i + 1
+      one = Note(
+        act = op.act,
+        path = op.path,
+        count = 0,
+        was = extended(of = was, signed = op.signed),
+        now = extended(of = now, signed = op.signed),
+        plain = op.act == .hold and op.whole and op.narrow <= 8,
+        signed = op.signed,
+        within = op.within,
+        kept = op.limit,
+      )
+    }
+    if one.act == op.act and one.kept == op.limit and one.path == op.path {
+      one.count = wrap(one.count + count)
+      return
+    }
+  }
+  notes.others = true
+}
+
+fn extended(of: [u8], signed: bool) -> u64 {
+  let n = u32(min(length(of), 8))
+  let past = min(64 - n * 8, 63)
+  let bits = read_number(of = of, count = n) << past
+  return if signed then wrap(u64(wrap(i64(bits)) >> past)) else bits >> past
+}
+
+const others: [u8] = "\nand others"
+
+// Writes the notes to [w], and at its end [others] where it has no room for all of them.
+fn say_notes(w: &Texts.Writer, notes: &Notes) {
+  for i in 0..8 {
+    if i >= notes.used { break }
+    let one = &notes.of[i]
+    let line = stack(Texts.Writer)
+    line.to = stack([u8; 240])
+    if w.used > 0 { say(&line, "\n") }
+    say(&line, one.path)
+    say(&line, ": ")
+    if one.count == 1 and one.plain {
+      put_whole(w = &line, value = one.was, signed = one.signed)
+      say(&line, " held at ")
+      put_whole(w = &line, value = one.now, signed = one.signed)
+    } else {
+      line.write_u64(one.count)
+      if one.act == .mend {
+        say(&line, " started over, breaking ")
+        say(&line, one.within)
+      } else if one.act != .gone {
+        say(&line, " held in ")
+        say(&line, one.within)
+      } else if one.kept == 0 {
+        // A script that stood at a `wait` which the new plan no longer has.
+        say(&line, " stopped, since the wait is gone")
+      } else {
+        say(&line, " behind the first ")
+        line.write_u64(one.kept)
+        say(&line, if one.count == 1 then " is gone" else " are gone")
+      }
+    }
+    let text = line.written() else {
+      notes.others = true
+      continue
+    }
+    if w.used + length(text) + length(others) > length(w.to) { notes.others = true } else { say(&w, text) }
+  }
+  if notes.others { say(&w, others) }
+}
+
+positional fn say(w: &Texts.Writer, text: [u8]) { w.write(text) }
+
+fn put_whole(w: &Texts.Writer, value: u64, signed: bool) {
+  let below = signed and value >> 63 == 1
+  if below { say(&w, "-") }
+  w.write_u64(if below then wrap(0 - value) else value)
+}
+
+// Reads a little-endian integer of [count] bytes (up to 8) from [of].
+fn read_number(of: [u8], count: u32) -> u64 {
+  let bytes = stack([u8; 8])
+  Views.copy(to = bytes[0..min(count, 8)], from = of)
+  return load(u64, bytes)
+}
+
+fn widen(to: &[u8], from: [u8], op: &Op) {
+  let value = stack([u8; Layouts.widest])
+  for i in 0..op.count {
+    let part = from[i * op.narrow..i * op.narrow + op.narrow] else { return }
+    let highest = part[wrap(length(part) - 1)] else { return }
+    let fill: u64 = if op.act == .sext and highest >= 128 then greatest(u64) else 0
+    for word in 0..Layouts.widest / 8 { store(u64, value[word * 8..], fill) }
+    Views.copy(to = value, from = part)
+    let out = to[i * op.wide..i * op.wide + op.wide] else { return }
+    Views.copy(to = out, from = value)
+  }
+}
+
+fn shrunk(w: &Texts.Writer, op: &Op, slot: u32) {
+  say(&w, op.path)
+  say(&w, " has room for ")
+  w.write_u64(op.limit)
+  say(&w, " now, and a member lives at place ")
+  w.write_u64(slot)
+}

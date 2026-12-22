@@ -10,7 +10,7 @@ values.txt
   this file  sha256 433324d2781e0e1ad68eb1449c9d2cafd5ad53a3c87386287e653c3e01fd649f
   The file states no licence of its own; the repository's LICENSE is BSD 2-Clause, Copyright (c) 2012-2021 Yann Collet.
 
-The functions themselves (bootstrap/Formats/Xxh3.cs, src/std/xxh3.puck) are written from the specification, not from xxHash's source:
+The functions themselves (bootstrap/Formats/Xxh3.cs, src/std/hashing/xxh3.puck) are written from the specification, not from xxHash's source:
   xxHash fast digest algorithm, version 0.2.0 (29/06/23), doc/xxhash_spec.md of the same tag
   from     https://raw.githubusercontent.com/Cyan4973/xxHash/v0.8.3/doc/xxhash_spec.md
   sha256   61c47af338b2feefcc7621700ef6b941bcf9b1dd33899c503f68cb797e7ef333

@@ -1,0 +1,86 @@
+/// The word that a misspelt one most likely means. The words to choose from stand in one text with a space between
+/// them, as in "let var", or the caller goes through its own table and keeps what is [closer].
+module Near
+import Views
+
+// A longer word is near nothing.
+const longest: u32 = 24
+
+/// Returns where the word ends that begins at [from] in [words].
+export positional fn end_of(words: [u8], from: u64) -> u64 where from <= length(words)
+    and from <= result
+    and result <= length(words) {
+  var end = from
+  while end < length(words) and words[end] != ' ' bound Views.most { end += 1 }
+  return end
+}
+
+/// Returns whether [word] is one of [words].
+export positional fn holds(words: [u8], word: [u8]) -> bool {
+  var at: u64 = 0
+  while at < length(words) bound Views.most {
+    let end = end_of(words, at)
+    if words[at..end] == word { return true }
+    at = wrap(end + 1)
+  }
+  return false
+}
+
+// The distance of [a] and [b] in single edits, where two neighbours that changed places count as one (restricted
+// Damerau-Levenshtein).
+positional fn distance(a: [u8], b: [u8]) -> u32 {
+  if length(a) > longest or length(b) > longest { return Views.most }
+  let steps = stack([[u32; longest + 1]; longest + 1])
+  for i in 0..=length(a) {
+    for j in 0..=length(b) {
+      var least = max(i, j)
+      if i > 0 and j > 0 {
+        let change: u32 = if a[i - 1] == b[j - 1] then 0 else 1
+        least = min(least, min(steps[i - 1][j - 1] + change, min(steps[i - 1][j], steps[i][j - 1]) + 1))
+        if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1] {
+          least = min(least, steps[i - 2][j - 2] + 1)
+        }
+      }
+      steps[i][j] = least
+    }
+  }
+  return steps[length(a)][length(b)]
+}
+
+// How many bytes the two have in common at their start.
+positional fn shared(a: [u8], b: [u8]) -> u64 {
+  let n = min(length(a), length(b))
+  for i in 0..n { if a[i] != b[i] { return i } }
+  return n
+}
+
+/// Returns whether [word] can mean [a], and more likely than [b], which it can mean too or which is empty. It can mean
+/// what is at most a third of the longer of the two in single edits away, or one. Among equals the one that shares the
+/// longest start with it is closer, and then the first by its bytes.
+export positional fn closer(word: [u8], a: [u8], b: [u8]) -> bool {
+  let away = distance(word, a)
+  if away > max(1, max(length(word), length(a)) / 3) { return false }
+  if b == "" or away != distance(word, b) { return b == "" or away < distance(word, b) }
+  let alike = shared(word, a)
+  return if alike == shared(word, b) then Views.is_less(a = a, b = b) else alike > shared(word, b)
+}
+
+/// Returns the one of [words] that [word] most likely means, or no text.
+export positional fn nearest(word: [u8], words: [u8]) -> [u8] {
+  var best: [u8] = ""
+  var at: u64 = 0
+  while at < length(words) bound Views.most {
+    let end = end_of(words, at)
+    if closer(word, words[at..end], best) { best = words[at..end] }
+    at = wrap(end + 1)
+  }
+  return best
+}
+
+example {
+  holds("let var", "var") and not holds("let var", "va") and not holds("let var", "")
+  nearest("retrun", "return break continue") == "return"
+  nearest("an", "and or") == "and"
+  nearest("i23", "i32 i8") == "i32"
+  nearest("whale", "return break") == ""
+}

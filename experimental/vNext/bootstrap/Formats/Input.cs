@@ -3,9 +3,10 @@ using System.Text;
 
 namespace Puck.Formats;
 
-/// <summary>Identifies a world by federation, maker digest (zero if unassigned), family name, and 16-byte nonce (32 lowercase hex digits).</summary>
+/// <summary>Identifies a world by federation, the id of the world whose question started it (zero if it runs by itself), family name, and 16-byte nonce (32 lowercase hex digits).</summary>
 public sealed record Identity(Digest Federation, Digest Maker, string Family, string Nonce) {
     public const int MostFamily = 64, Size = 32 + 32 + MostFamily + 16;
+    public bool Started => !Maker.IsZero;
 
     public byte[] Encode() {
         var family = Encoding.UTF8.GetBytes(Family);
@@ -303,51 +304,30 @@ public sealed record Lease(Digest World, uint Epoch, Digest Holder, ulong FromTi
 }
 
 /// <summary>Represents a saved world checkpoint record.</summary>
-public sealed record Checkpoint(Identity Of, uint Epoch, ulong Tick, Digest Chain, Digest Plan, Fingerprint State, Digest Snapshot) {
-    static byte[] Tag => [.. Hash.Tag("puck.checkpoint.v3"), 0];
-    public static int Size => Tag.Length + 4 + 8 + Identity.Size + 32 + 32 + Fingerprint.Size + 32;
-    public byte[] Encode() => new ByteWriter().Bytes(Tag).U32(Epoch).U64(Tick).Bytes(Of.Encode()).D(Chain).D(Plan).F(State).D(Snapshot).ToArray();
+/// <param name="Moment">How many ticks of the world's rate the game had been played for once this tick had come.</param>
+public sealed record Checkpoint(Identity Of, uint Epoch, ulong Tick, ulong Moment, Digest Chain, Digest Plan, Fingerprint State, Digest Snapshot) {
+    static byte[] Tag => [.. Hash.Tag("puck.checkpoint.v4"), 0];
+    public static int Size => Tag.Length + 4 + 8 + 8 + Identity.Size + 32 + 32 + Fingerprint.Size + 32;
+    public byte[] Encode() => new ByteWriter().Bytes(Tag).U32(Epoch).U64(Tick).U64(Moment).Bytes(Of.Encode()).D(Chain).D(Plan).F(State).D(Snapshot).ToArray();
 
     public static Checkpoint Decode(ReadOnlySpan<byte> bytes) {
         Require.That(bytes.Length == Size && bytes[..Tag.Length].SequenceEqual(Tag), "INP01",
-            $"Invalid checkpoint length or tag. Expected {Size} bytes with tag `puck.checkpoint.v3` followed by two zero bytes, received {bytes.Length} {(bytes.Length == 1 ? "byte" : "bytes")}.");
+            $"Invalid checkpoint length or tag. Expected {Size} bytes with tag `puck.checkpoint.v4` followed by two zero bytes, received {bytes.Length} {(bytes.Length == 1 ? "byte" : "bytes")}.");
         var r = new ByteReader(bytes, "INP01", "checkpoint") { Position = Tag.Length };
-        var (epoch, tick) = (r.U32("epoch"), r.U64("tick"));
-        return new Checkpoint(Identity.Read(ref r), epoch, tick, r.D("chain"), r.D("plan"), r.F("state"), r.D("snapshot"));
+        var (epoch, tick, moment) = (r.U32("epoch"), r.U64("tick"), r.U64("moment"));
+        return new Checkpoint(Identity.Read(ref r), epoch, tick, moment, r.D("chain"), r.D("plan"), r.F("state"), r.D("snapshot"));
     }
 }
 
-/// <summary>When worlds of one node tick, counted in steps that every tick rate divides (<c>spec/input.md §4</c>).</summary>
-public static class Instants {
-    /// <summary>The steps of a second. A tick rate divides it (<c>PLN04</c>).</summary>
-    public const uint PerSecond = 50_400;
-
-    /// <summary>
-    /// Returns when the next tick of each world is due after a resume, or 0 for each if their saves are not of one instant: then all of them tick at once.
-    /// Tick <c>t + 1</c> of a world is due <c>t / rate</c> seconds after its beginning.
-    /// </summary>
-    public static UInt128[] Due(IReadOnlyList<(ulong Tick, uint Rate)> saved) {
-        static UInt128 Step(uint rate) => PerSecond / rate;
-        var together = saved.All(a => a.Tick == 0 || saved.All(b => (a.Tick - 1) * Step(a.Rate) < b.Tick * Step(b.Rate)));
-        return [.. saved.Select(s => together ? s.Tick * Step(s.Rate) : 0)];
-    }
-
-    /// <summary>Returns how many ticks each world plays, whose first is due at <paramref name="due"/>, until one of them has played <paramref name="ticks"/>.</summary>
-    public static ulong[] Played(IReadOnlyList<UInt128> due, IReadOnlyList<uint> rates, ulong ticks) {
-        var end = due.Zip(rates, (at, rate) => at + ((UInt128)(ticks - 1) * (PerSecond / rate))).Min();
-        return [.. due.Zip(rates, (at, rate) => at > end ? 0 : (ulong)((end - at) / (PerSecond / rate)) + 1)];
-    }
-}
-
-/// <summary>Prefixes an in-play snapshot with its world and tick so identical arenas at different ticks hash different inputs.</summary>
+/// <summary>Prefixes a snapshot with its world and tick so identical arenas at different ticks hash different inputs.</summary>
 public static class PlaySnapshot {
     static byte[] Tag => Hash.Tag("puck.save.v1");
     public static int HeaderSize => Tag.Length + 32 + 8;
     public static byte[] Encode(Digest world, ulong tick, ReadOnlySpan<byte> arena) => new ByteWriter().Bytes(Tag).D(world).U64(tick).Bytes(arena).ToArray();
 
-    /// <summary>Returns a view past a matching world-and-tick header when arena bytes follow it, otherwise the whole snapshot.</summary>
+    /// <summary>Returns the arena behind the header, which must name the checkpoint's world and tick.</summary>
     public static ReadOnlySpan<byte> Arena(Checkpoint c, ReadOnlySpan<byte> snapshot) =>
-        snapshot.Length > HeaderSize && snapshot[..HeaderSize].SequenceEqual(Encode(c.Of.World, c.Tick, [])) ? snapshot[HeaderSize..] : snapshot;
+        snapshot.StartsWith(Encode(c.Of.World, c.Tick, [])) ? snapshot[HeaderSize..] : throw new Refusal("INP01", "The snapshot does not begin with the world and tick of its checkpoint.");
 }
 
 /// <summary>Represents the signing input of a node's prepare acknowledgement for a candidate plan.</summary>

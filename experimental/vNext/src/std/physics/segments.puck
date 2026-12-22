@@ -1,0 +1,663 @@
+/// Exact closest-point and minimum-exit queries between line segments and boxes, cylinders, or other segments. Each
+/// returned closest point is the exact mathematical value rounded once per lane.
+module Segments
+import Boxes
+import Cylinders
+import Vectors
+import Integers
+
+/// Closest-point result: [point] is the closest point on the segment, and [separation] is the vector from the other
+/// shape's closest point to [point] (zero when they intersect).
+export struct ClosestPoints { point: fixed64x3 separation: fixed64x3 }
+
+// Box half-extents and segment start lie within 2^20 m; segment offset lies within 2^21 m per lane.
+const reach = 1 << 20
+const stride = 1 << 21
+const most: i64 = raw(fixed64(reach))
+const longest: i64 = raw(fixed64(stride))
+
+// Box half-extent and segment in raw steps.
+struct Line { half: i64x3 in 0..=most from: i64x3 in -most..=most by: i64x3 in -longest..=longest }
+
+// Rational segment parameter p / q in [0, 1].
+struct Share { p: i64 in 0..=longest q: i64 in 1..=longest }
+
+fn past(a: Share, b: Share) -> bool { return a.p * b.q > b.p * a.q }
+
+// Signed distance from the slab of each axis scaled by [s.q] at parameter [s]: negative below, positive above, 0 inside.
+fn outside(line: Line, s: Share) -> i128x3 in -(1 << 75)..=1 << 75 {
+  let at = i128(line.from) * i128(s.q) + i128(line.by) * i128(s.p)
+  let high = i128(line.half) * i128(s.q)
+  return at - clamp(at, -high, high)
+}
+
+// Half-derivative of squared distance scaled by [s.q] at parameter [s]; monotonically non-decreasing in [s].
+fn slope(line: Line, s: Share) -> i128 { return sum(i128(line.by) * line.outside(s)) }
+
+// Brackets the minimum: greatest parameter with negative slope and least parameter with non-negative slope.
+struct Bracket { low: Share high: Share }
+
+// Narrows [b] by the parameter where an axis of [line] crosses [plane], if that is strictly in (0, 1).
+fn narrowed(
+  b: Bracket,
+  line: Line,
+  from: i64 in -most..=most,
+  by: i64 in -longest..=longest,
+  plane: i64 in -most..=most,
+) -> Bracket {
+  let ahead = if by > 0 then plane - from else from - plane
+  if ahead <= 0 or ahead >= abs(by) { return b }
+  let s = Share(p = ahead, q = max(abs(by), 1))
+  if line.slope(s) < 0 {
+    return Bracket(low = if s.past(b.low) then s else b.low, high = b.high)
+  }
+  return Bracket(low = b.low, high = if b.high.past(s) then s else b.high)
+}
+
+/// Returns the closest point on segment [from] to `from + by` to the axis-aligned box `[-half, half]` (the earliest
+/// point if they intersect). Each coordinate of the segment point is the exact value rounded once per lane, and the gap
+/// is exact from that rounded point. Input bounds (2^20 m origin/half-extent, 2^21 m offset) fit in 128-bit integers.
+export fn closest_to_box(
+  half: fixed64x3 in 0..=reach,
+  from: fixed64x3 in -reach..=reach,
+  by: fixed64x3 in -stride..=stride,
+) -> ClosestPoints {
+  let line = Line(half = raw(half), from = raw(from), by = raw(by))
+  var b = Bracket(low = Share(p = 0, q = 1), high = Share(p = 1, q = 1))
+  // Minimum is strictly interior only when h(0) < 0 <= h(1); otherwise it lies at an endpoint.
+  if line.slope(b.low) >= 0 { return beside_box(half = half, on = from) }
+  if line.slope(b.high) < 0 { return beside_box(half = half, on = from + by) }
+  for upper in 0..2 {
+    let plane = if upper == 0 then -line.half else line.half
+    b = b.narrowed(line = line, from = line.from.x, by = line.by.x, plane = plane.x)
+    b = b.narrowed(line = line, from = line.from.y, by = line.by.y, plane = plane.y)
+    b = b.narrowed(line = line, from = line.from.z, by = line.by.z, plane = plane.z)
+  }
+  // On the bracketed interval each axis stays below (-1), inside (0) or above (1) its slab, and those outside add up to
+  // h(t) = d*t - n, so the minimum is at t = n / d.
+  let way = i64(clamp(line.outside(b.low) + line.outside(b.high), -1, 1))
+  let moving = line.by * way
+  let d: i128 = sum(moving * moving)
+  let n: i128 = sum(moving * (line.half - way * line.from))
+  // Unreachable: negative slope at `low` requires at least one moving axis outside its slab.
+  if d < 1 { return beside_box(half = half, on = from + by) }
+  return beside_box(half = half, on = over(v = i128(line.from) * d + i128(line.by) * n, by = d))
+}
+
+// Small ranges hit interior segments between face crossings frequently; declared ranges cover large inputs.
+property(half: fixed64x3 in 0..=4, from: fixed64x3 in -8..=8, by: fixed64x3 in -16..=16, t: fixed64 in 0..=1) {
+  let n = closest_to_box(half = half, from = from, by = by)
+  n.separation == n.point - clamp(n.point, -half, half)
+  on_segment(point = n.point, from = from, by = by, slack = 0.0001)
+  // By convexity, `by . separation` is zero at an interior minimum or points outward at endpoints.
+  let leads = sum(by * n.separation)
+  let slack = sum(abs(by)) / 65536 + 0.00002
+  leads <= slack or n.point == from
+  leads >= -slack or n.point == from + by
+  // Verify reflection and axis-permutation symmetry.
+  closest_to_box(half = half, from = -from, by = -by) == n.opposite()
+  closest_to_box(
+    half = (half.y, half.z, half.x),
+    from = (from.y, from.z, from.x),
+    by = (by.y, by.z, by.x),
+  ) == n.turned()
+  // Check optimality against sampled parameter [t].
+  let p = from + by * t
+  let q = p - clamp(p, -half, half)
+  sum(q * q) + sum(abs(n.separation)) / 8192 + 0.0001 >= sum(n.separation * n.separation)
+  // Verify zero gap when the segment intersects the box.
+  n.separation == 0 or not meets(of = Boxes.Box(minimum = -half, maximum = half), from = from, by = by)
+}
+
+example {
+  let one: fixed64x3 = (1, 1, 1)
+  // Parallel to a face, 2 m outside.
+  closest_to_box(half = one, from = (3, -2, 0), by = (0, 4, 0)) == ClosestPoints(
+        point = (3, -1, 0),
+        separation = (2, 0, 0),
+      )
+  // Intersecting segment returns its entry point with zero gap.
+  closest_to_box(half = one, from = (-3, 0.5, 0), by = (6, 0, 0)) == ClosestPoints(
+        point = (-1, 0.5, 0),
+        separation = (0, 0, 0),
+      )
+  // Slanted pass past an edge yields an interior point between face crossings.
+  closest_to_box(half = one, from = (3, -1, 2), by = (-2, 4, 0)).separation.z == 1
+  // Closest point occurs before crossing the top face, interior to the z slab.
+  closest_to_box(half = one, from = (3, 2, 0.5), by = (-2, 2, 1)) == ClosestPoints(
+        point = (2.5, 2.5, 0.75),
+        separation = (1.5, 1.5, 0),
+      )
+  // Segment moving away returns its start point.
+  closest_to_box(half = one, from = (2, 0, 0), by = (1, 1, 0)) == ClosestPoints(
+        point = (2, 0, 0),
+        separation = (1, 0, 0),
+      )
+}
+
+// Gallery model, not recorded: capsule core up to 2 m against a nearby box collider (docs/reference/physics.md:347;
+// worlds/standard/collision-policy.puck:7).
+workload(half: fixed64x3 in 0.25..=4, from: fixed64x3 in -6..=6, by: fixed64x3 in -2..=2) {
+  closest_to_box(half = half, from = from, by = by)
+}
+
+fn beside_box(half: fixed64x3 in 0..=reach, on: fixed64x3) -> ClosestPoints {
+  return ClosestPoints(point = on, separation = on - clamp(on, -half, half))
+}
+
+// Each lane of [v] raw steps divided by [by], rounded once.
+fn over(v: i128x3 in -(1 << 124)..=1 << 124, by: i128 in 1..) -> fixed64x3 {
+  let out = (
+    Integers.nearest_divide(a = v.x, b = by),
+    Integers.nearest_divide(a = v.y, b = by),
+    Integers.nearest_divide(a = v.z, b = by)
+  )
+  return from_raw(sat(i64(out)))
+}
+
+// Whether [point] lies between the ends of a segment, to [slack].
+fn on_segment(point: fixed64x3, from: fixed64x3, by: fixed64x3, slack: fixed64) -> bool {
+  let to = from + by
+  return all(point >= min(from, to) - fixed64x3(slack)) and all(point <= max(from, to) + fixed64x3(slack))
+}
+positional fn opposite(n: ClosestPoints) -> ClosestPoints {
+  return ClosestPoints(point = -n.point, separation = -n.separation)
+}
+positional fn turned(n: ClosestPoints) -> ClosestPoints {
+  return ClosestPoints(
+    point = (n.point.y, n.point.z, n.point.x),
+    separation = (n.separation.y, n.separation.z, n.separation.x),
+  )
+}
+
+// ---- segment and segment
+
+// Both segments must lie within 128 m of the origin with length <= 128 m per lane; use a local frame.
+const about = 128
+const about_raw: i64 = raw(fixed64(about))
+const beyond_raw = 2 * about_raw  // maximum endpoint coordinate in raw steps
+
+// Rational parameters `s / d` on the first segment and `t / d` on the second, both in [0, 1].
+const most_share = 1 << 97
+struct Shares { s: i128 in 0..=most_share d: i128 in 1..=most_share t: i128 in 0..=most_share }
+
+// Computes exact rational closest-point parameters from directions [u], [v] and offset `r = a - b` (Ericson's method,
+// minimizing the first parameter on ties).
+fn shares(
+  u: i64x3 in -about_raw..=about_raw,
+  v: i64x3 in -about_raw..=about_raw,
+  r: i64x3 in -beyond_raw..=beyond_raw,
+) -> Shares {
+  let uu = i128(sum(u * u))
+  let vv = i128(sum(v * v))
+  let uv = i128(sum(u * v))
+  let ur = i128(sum(u * r))
+  let vr = i128(sum(v * r))
+  if uu == 0 { return Shares(s = 0, d = max(vv, 1), t = clamp(vr, 0, vv)) }
+  if vv == 0 { return Shares(s = clamp(-ur, 0, uu), d = uu, t = 0) }
+  let det = uu * vv - uv * uv
+  // Parallel segments (det == 0) tie-break at `s = 0`.
+  let s_top = if det > 0 then clamp(uv * vr - ur * vv, 0, det) else 0
+  let s_whole = det > 0 and s_top == det
+  let t_top = if s_top == 0 then vr else if s_whole then uv + vr else uu * vr - uv * ur
+  let t_under = if s_top == 0 or s_whole then vv else det
+  // If `t` falls outside [0, 1], clamp it and re-solve `s` on the first segment.
+  if t_top < 0 { return Shares(s = clamp(-ur, 0, uu), d = uu, t = 0) }
+  if t_top > t_under { return Shares(s = clamp(uv - ur, 0, uu), d = uu, t = uu) }
+  return Shares(s = if s_whole then vv else s_top, d = max(t_under, 1), t = t_top)
+}
+
+// Degree-5 intermediate products require the 128 m domain bound to stay within i128.
+/// Returns the closest point on segment [a] to `a + a_by` relative to segment [b] to `b + b_by`, with each coordinate
+/// of the point and gap rounded once per lane. On ties (such as parallel segments), selects the pair closest to [a].
+export fn closest_points(
+  a: fixed64x3 in -about..=about,
+  a_by: fixed64x3 in -about..=about,
+  b: fixed64x3 in -about..=about,
+  b_by: fixed64x3 in -about..=about,
+) -> ClosestPoints {
+  let r = raw(a) - raw(b)
+  let at = shares(u = raw(a_by), v = raw(b_by), r = r)
+  let along = i128(raw(a_by)) * at.s
+  return ClosestPoints(
+    point = over(v = i128(raw(a)) * at.d + along, by = at.d),
+    separation = over(v = i128(r) * at.d + along - i128(raw(b_by)) * at.t, by = at.d),
+  )
+}
+
+// Small ranges frequently produce interior closest points on both segments.
+property(
+  a: fixed64x3 in -8..=8,
+  a_by: fixed64x3 in -8..=8,
+  b: fixed64x3 in -8..=8,
+  b_by: fixed64x3 in -8..=8,
+  s: fixed64 in 0..=1,
+  t: fixed64 in 0..=1,
+) {
+  let n = closest_points(a = a, a_by = a_by, b = b, b_by = b_by)
+  let other = n.point - n.separation
+  // Check each closest point lies on its segment within rounding slack.
+  on_segment(point = n.point, from = a, by = a_by, slack = 0.00002)
+  on_segment(point = other, from = b, by = b_by, slack = 0.00004)
+  // By convexity, directional derivatives vanish in the interior or point outward at endpoints.
+  let along = sum(a_by * n.separation)
+  let back = sum(b_by * n.separation)
+  let slack = (sum(abs(a_by)) + sum(abs(b_by))) / 32768 + 0.00002
+  along <= slack or all(abs(n.point - a) <= 0.00002)
+  along >= -slack or all(abs(n.point - (a + a_by)) <= 0.00002)
+  back >= -slack or all(abs(other - b) <= 0.00004)
+  back <= slack or all(abs(other - (b + b_by)) <= 0.00004)
+  // Verify reflection and axis-permutation symmetry.
+  closest_points(a = -a, a_by = -a_by, b = -b, b_by = -b_by) == n.opposite()
+  closest_points(
+    a = (a.y, a.z, a.x),
+    a_by = (a_by.y, a_by.z, a_by.x),
+    b = (b.y, b.z, b.x),
+    b_by = (b_by.y, b_by.z, b_by.x),
+  ) == n.turned()
+  // Check optimality against sampled parameters ([s], [t]).
+  let w = (a + a_by * s) - (b + b_by * t)
+  sum(w * w) + sum(abs(n.separation)) / 8192 + 0.0001 >= sum(n.separation * n.separation)
+}
+
+example {
+  // Skew segments separated by 1 m along z.
+  closest_points(a = (-1, 0, 0), a_by = (2, 0, 0), b = (0, -1, 1), b_by = (0, 2, 0)) == ClosestPoints(
+        point = (0, 0, 0),
+        separation = (0, 0, -1),
+      )
+  // Parallel segments tie-break at the first segment's earliest point regardless of the second's direction.
+  let p = ClosestPoints(point = (5, 0, 0), separation = (0, -1, 0))
+  closest_points(a = (0, 0, 0), a_by = (10, 0, 0), b = (5, 1, 0), b_by = (2, 0, 0)) == p
+  closest_points(a = (0, 0, 0), a_by = (10, 0, 0), b = (7, 1, 0), b_by = (-2, 0, 0)) == p
+  // Disjoint segments closest at their endpoints.
+  closest_points(a = (0, 0, 0), a_by = (1, 0, 0), b = (3, 1, 0), b_by = (0, 1, 0)) == ClosestPoints(
+        point = (1, 0, 0),
+        separation = (-2, -1, 0),
+      )
+  // Degenerate point-segment and point-point cases.
+  closest_points(a = (1, 1, 0), a_by = (0, 0, 0), b = (0, 0, 0), b_by = (3, 0, 0)) == ClosestPoints(
+        point = (1, 1, 0),
+        separation = (0, 1, 0),
+      )
+  closest_points(a = (1, 1, 1), a_by = (0, 0, 0), b = (0, 0, 0), b_by = (0, 0, 0)).separation == (1, 1, 1)
+  // Rounded once a lane: the exact point is (0.9, 0.3, 0) and the gap (-0.1, 0.3, 0).
+  closest_points(a = (0, 0, 0), a_by = (3, 1, 0), b = (1, 0, 0), b_by = (0, 0, 0)) == ClosestPoints(
+        point = (from_raw(58982), from_raw(19661), 0),
+        separation = (from_raw(-6554), from_raw(19661), 0),
+      )
+}
+
+// Gallery model, not recorded: sphere and capsule pairs between bodies (docs/reference/physics.md:334) with capsule
+// cores up to 2 m near each other.
+workload(a: fixed64x3 in -2..=2, a_by: fixed64x3 in -2..=2, b: fixed64x3 in -2..=2, b_by: fixed64x3 in -2..=2) {
+  closest_points(a = a, a_by = a_by, b = b, b_by = b_by)
+}
+
+// ---- segment and cylinder
+
+// Cylinder centered at the origin along the y axis and a segment, in raw steps, each lane within 128 m.
+struct Pillar {
+  radius: i64 in 0..=about_raw
+  half: i64 in 0..=about_raw
+  from: i64x3 in -about_raw..=about_raw
+  by: i64x3 in -about_raw..=about_raw
+}
+
+// One axis of that segment.
+struct Lane { from: i64 in -about_raw..=about_raw by: i64 in -about_raw..=about_raw }
+
+// How the squared distance changes at a point of the segment. Where it neither falls nor rises it was [level] before,
+// or [turns] there.
+enum Slope { falls level turns rises }
+
+// The exact slope at parameter `p / q`, which by convexity never goes back. Outside the cylinder's disk its half is
+// `h = (1 - r / |(x, z)|) * (x*bx + z*bz) + e*by` (where `e` is signed y distance outside the caps); inside, `h = e*by`.
+// Multiplying by `q * |(x, z)|` yields `sqrt(s) * a - b`, evaluated exactly via [beyond_root].
+fn slope_at(c: Pillar, p: i64 in 0..=beyond_raw, q: i64 in 1..=beyond_raw) -> Slope {
+  let w = c.from * q + c.by * p
+  let cap = q * c.half
+  let rim = q * c.radius
+  let ey: i128 = (w.y - clamp(w.y, -cap, cap)) * c.by.y
+  let s: i128 = w.x * w.x + w.z * w.z
+  let d: i128 = w.x * c.by.x + w.z * c.by.z
+  let h = if s <= rim * rim then clamp(ey, -1, 1) else beyond_root(s = s, a = d + ey, b = rim * d)
+  if h != 0 { return if h < 0 then .falls else .rises }
+  // Constant until here: inside the solid, inside the y slab on an axial segment, or inside the disk on a horizontal one.
+  let upright = c.by.x == 0 and c.by.z == 0
+  let slab = (w.y < cap or (w.y == cap and c.by.y >= 0)) and (w.y > -cap or (w.y == -cap and c.by.y <= 0))
+  let disk = s < rim * rim or (s == rim * rim and (d > 0 or upright))
+  return if (slab and (disk or upright)) or (disk and c.by.y == 0) then .level else .turns
+}
+
+// Returns whether the exact closest point's coordinate rounds to `<= k` (round half to even). Evaluates the slope at
+// the midpoint `k + 0.5` (`p / q = (2k + 1 - 2*from) / (2*by)`): a constant stretch places the earliest minimum below
+// `k + 0.5`, and an isolated zero-slope tie rounds to even [k].
+fn rounds_by(c: Pillar, on: Lane, k: i64 in -beyond_raw..=beyond_raw) -> bool {
+  if on.by == 0 { return on.from <= k }
+  // `by != 0`, though range analysis does not preserve that across `abs`.
+  let q = max(2 * abs(on.by), 2)
+  let ahead = 2 * (k - on.from) + 1
+  let p = if on.by > 0 then ahead else -ahead
+  if p < 0 { return on.by < 0 }
+  if p > q { return on.by > 0 }
+  let slope = c.slope_at(p = p, q = q)
+  return if slope == .turns then k % 2 == 0 else (slope != .falls) == (on.by > 0)
+}
+
+// Past the cylinder rim the nearest share is a quartic root with no closed form; half-step search rounds once.
+// Binary-searches `[low, high]` for the smallest `k` satisfying [rounds_by] (the lane rounded once).
+fn lane_near(
+  c: Pillar,
+  on: Lane,
+  low: i64 in -beyond_raw..=beyond_raw,
+  high: i64 in -beyond_raw..=beyond_raw,
+) -> i64 in -beyond_raw..=beyond_raw {
+  var least: i64 in -beyond_raw..=beyond_raw = low
+  var last: i64 in -beyond_raw..=beyond_raw = high
+  while least < last bound 26 {
+    let middle = (least + last) >> 1
+    if c.rounds_by(on = on, k = middle) { last = middle } else { least = min(middle + 1, last) }
+  }
+  return last
+}
+
+// Narrows a lane to the interval where the [lead] lane lies within 0.5 raw steps of [at], leaving at most three candidates.
+fn lane_after(c: Pillar, on: Lane, lead: Lane, at: i64 in -beyond_raw..=beyond_raw) -> i64 in -beyond_raw..=beyond_raw {
+  if on == lead { return at }
+  // Where the lane is as the lead is at [at], scaled by `2 * |lead.by|`; `lead.by != 0`, though `abs` drops that fact.
+  let under = max(2 * abs(lead.by), 2)
+  let there = 2 * (on.from * lead.by + on.by * (at - lead.from))
+  let middle = if lead.by < 0 then -there else there
+  let low = Integers.floor_divide(a = middle - abs(on.by), b = under)
+  let high = Integers.floor_divide(a = middle + abs(on.by) + under - 1, b = under)
+  let to = on.from + on.by
+  return c.lane_near(
+    on = on,
+    low = clamp(low, min(on.from, to), max(on.from, to)),
+    high = clamp(high, min(on.from, to), max(on.from, to)),
+  )
+}
+
+/// Returns the closest point on segment [from] to `from + by` to the y-axis cylinder with [radius] and y extent
+/// `[-half, half]` (the earliest point if they intersect). Each coordinate of the segment point is the exact value
+/// rounded once per lane (round half to even); the gap runs from the cylinder's nearest point to that rounded point.
+/// Input bounds (128 m) keep exact intermediate comparisons within 256 bits.
+export fn closest_to_cylinder(
+  radius: fixed64 in 0..=about,
+  half: fixed64 in 0..=about,
+  from: fixed64x3 in -about..=about,
+  by: fixed64x3 in -about..=about,
+) -> ClosestPoints {
+  let c = Pillar(radius = raw(radius), half = raw(half), from = raw(from), by = raw(by))
+  // Check endpoints first; otherwise the minimum lies strictly inside the segment.
+  if c.slope_at(p = 0, q = 1) != .falls { return beside_cylinder(radius = radius, half = half, on = from) }
+  if c.slope_at(p = 1, q = 1) == .falls { return beside_cylinder(radius = radius, half = half, on = from + by) }
+  let x = Lane(from = c.from.x, by = c.by.x)
+  let y = Lane(from = c.from.y, by = c.by.y)
+  let z = Lane(from = c.from.z, by = c.by.z)
+  // Solve the axis that moves most first to bound the remaining two to a few raw steps.
+  let longer = if abs(y.by) >= abs(z.by) then y else z
+  let lead = if abs(x.by) >= abs(longer.by) then x else longer
+  let to = lead.from + lead.by
+  let at = c.lane_near(on = lead, low = min(lead.from, to), high = max(lead.from, to))
+  let on = (
+    c.lane_after(on = x, lead = lead, at = at),
+    c.lane_after(on = y, lead = lead, at = at),
+    c.lane_after(on = z, lead = lead, at = at)
+  )
+  return beside_cylinder(radius = radius, half = half, on = from_raw(on))
+}
+
+// Small ranges frequently hit rims, walls, and caps; [upright] and [flat] force axial and horizontal segments with tied intervals.
+property(
+  radius: fixed64 in 0..=3,
+  half: fixed64 in 0..=3,
+  from: fixed64x3 in -8..=8,
+  way: fixed64x3 in -16..=16,
+  t: fixed64 in 0..=1,
+  upright: bool,
+  flat: bool,
+) {
+  let by: fixed64x3 = (if upright then 0 else way.x, if flat then 0 else way.y, if upright then 0 else way.z)
+  let n = closest_to_cylinder(radius = radius, half = half, from = from, by = by)
+  let on: fixed64x3 in -2 * about..=2 * about = n.point else { return }
+  n == beside_cylinder(radius = radius, half = half, on = on)
+  on_segment(point = n.point, from = from, by = by, slack = 0.0001)
+  // By convexity, `by . separation` is zero at interior minima or points outward at endpoints.
+  let leads = sum(by * n.separation)
+  let slack = sum(abs(by)) / 16384 + 0.0001
+  leads <= slack or n.point == from
+  leads >= -slack or n.point == from + by
+  // Verify central, y-plane reflection, and quarter-turn rotational symmetry.
+  closest_to_cylinder(radius = radius, half = half, from = -from, by = -by) == n.opposite()
+  let f = closest_to_cylinder(radius = radius, half = half, from = (from.x, -from.y, from.z), by = (by.x, -by.y, by.z))
+  f.point == (n.point.x, -n.point.y, n.point.z) and f.separation == (n.separation.x, -n.separation.y, n.separation.z)
+  let r = closest_to_cylinder(radius = radius, half = half, from = (-from.z, from.y, from.x), by = (-by.z, by.y, by.x))
+  r.point == (-n.point.z, n.point.y, n.point.x) and r.separation == (-n.separation.z, n.separation.y, n.separation.x)
+  // Check optimality against sampled [t] and zero gap on intersection.
+  let p = from + by * t
+  let g = p - Cylinders.closest_point(radius = radius, half = half, point = p)
+  sum(g * g) + sum(abs(n.separation)) / 8192 + 0.0002 >= sum(n.separation * n.separation)
+  g != 0 or n.separation == 0
+  // Verify earliest-point tie-breaking.
+  g != n.separation or sum(by * (n.point - p)) <= slack
+}
+
+example {
+  // Parallel to the wall: returns earliest tied point.
+  closest_to_cylinder(radius = 1, half = 2, from = (3, -5, 0), by = (0, 10, 0)) == ClosestPoints(
+        point = (3, -2, 0),
+        separation = (2, 0, 0),
+      )
+  // Horizontal pass beside the wall: closest to the axis.
+  closest_to_cylinder(radius = 1, half = 1, from = (-4, 0, 2), by = (8, 0, 0)) == ClosestPoints(
+        point = (0, 0, 2),
+        separation = (0, 0, 1),
+      )
+  // Segments entering through wall or cap return the entry point.
+  closest_to_cylinder(radius = 1, half = 1, from = (-3, 0, 0), by = (6, 0, 0)) == ClosestPoints(
+        point = (-1, 0, 0),
+        separation = (0, 0, 0),
+      )
+  closest_to_cylinder(radius = 1, half = 1, from = (0.5, 3, 0), by = (0, -6, 0)) == ClosestPoints(
+        point = (0.5, 1, 0),
+        separation = (0, 0, 0),
+      )
+  // Horizontal pass over a cap: returns earliest tied point.
+  closest_to_cylinder(radius = 1, half = 1, from = (-3, 2, 0), by = (6, 0, 0)) == ClosestPoints(
+        point = (-1, 2, 0),
+        separation = (0, 1, 0),
+      )
+  // Slanted pass past the rim: exact point is (1, 3, -1) +/- 0.5 raw step on x/z, both rounding half-to-even.
+  let h = closest_to_cylinder(radius = 1, half = 1, from = (-3 + from_raw(1), 3, -5), by = (6, 0, 6))
+  h.point == (1, 3, -1) and h.separation.y == 2 and raw(h.separation.x) == 19195
+  // Cap and wall entries at parameter 1/2 where the other coordinate is 1.5 raw steps round to even (2).
+  closest_to_cylinder(radius = 1, half = 1, from = (from_raw(1), 3, 0), by = (from_raw(1), -4, 0)) == ClosestPoints(
+        point = (from_raw(2), 1, 0),
+        separation = (0, 0, 0),
+      )
+  closest_to_cylinder(radius = 1, half = 1, from = (3, from_raw(1), 0), by = (-4, from_raw(1), 0)) == ClosestPoints(
+        point = (1, from_raw(2), 0),
+        separation = (0, 0, 0),
+      )
+  // Parallel to wall from an odd raw step below the cap returns its exact first point.
+  closest_to_cylinder(radius = 1, half = 2 + from_raw(1), from = (3, -5, 0), by = (0, 10, 0)) == ClosestPoints(
+        point = (3, -2 - from_raw(1), 0),
+        separation = (2, 0, 0),
+      )
+  // Segment moving away returns its start point.
+  closest_to_cylinder(radius = 1, half = 1, from = (2, 0, 0), by = (1, 1, 0)) == ClosestPoints(
+        point = (2, 0, 0),
+        separation = (1, 0, 0),
+      )
+}
+
+// Gallery model, not recorded: capsule core up to 2 m against a nearby cylinder of radius up to 2 m and half-height up
+// to 4 m (docs/reference/physics.md:353).
+workload(radius: fixed64 in 0.1..=2, half: fixed64 in 0.25..=4, from: fixed64x3 in -6..=6, by: fixed64x3 in -2..=2) {
+  closest_to_cylinder(radius = radius, half = half, from = from, by = by)
+}
+
+fn beside_cylinder(
+  radius: fixed64 in 0..=about,
+  half: fixed64 in 0..=about,
+  on: fixed64x3 in -2 * about..=2 * about,
+) -> ClosestPoints {
+  return ClosestPoints(point = on, separation = on - Cylinders.closest_point(radius = radius, half = half, point = on))
+}
+
+// Exact sign of `sqrt(s) * a - b` for `s > 0`, by squares below 2^243 where the signs of [a] and [b] do not settle it.
+fn beyond_root(
+  s: i128 in 0..=1 << 97,
+  a: i128 in -(1 << 73)..=1 << 73,
+  b: i128 in -(1 << 119)..=1 << 119,
+) -> i32 in -1..=1 {
+  if a <= 0 and b >= 0 { return if a == b then 0 else -1 }
+  if a >= 0 and b <= 0 { return 1 }
+  let left: u256 = u128(s) * u128(abs(a)) * u128(abs(a))
+  let right: u256 = u128(abs(b)) * u128(abs(b))
+  return if left == right then 0 else if (left > right) == (a > 0) then 1 else -1
+}
+
+property(
+  s: i128 in 1..=1 << 40,
+  a: i128 in -(1 << 40)..=1 << 40,
+  b: i128 in -(1 << 60)..=1 << 60,
+  x: i128 in 1..=1 << 48,
+  c: i128 in 1..1 << 71,
+) {
+  beyond_root(s = s, a = -a, b = -b) == -beyond_root(s = s, a = a, b = b)
+  // Direct check where intermediates fit in `i128`.
+  beyond_root(s = s, a = a, b = b) == clamp(s * a * abs(a) - b * abs(b), -1, 1)
+  // Exact sign transitions around integer roots at full bit width.
+  beyond_root(s = x * x, a = c, b = x * c) == 0
+  beyond_root(s = x * x, a = c, b = x * c + 1) == -1
+  beyond_root(s = x * x, a = c, b = x * c - 1) == 1
+  beyond_root(s = x * x + 1, a = c, b = x * c) == 1
+}
+
+// ---- a segment within a box
+
+// Separating axis candidate with penetration depth `n / sqrt(s)` raw steps, `s = |way|^2`.
+struct Way { way: i64x3 in -about_raw..=about_raw n: u128 in 0..=1 << 48 s: u128 in 1..=1 << 48 }
+
+// Exact comparison `u.n^2 * v.s > v.n^2 * u.s` (up to 2^144) without square roots or rounding.
+fn deeper(u: Way, v: Way) -> bool { return u.n * u.n * v.s > v.n * v.n * u.s }
+
+// Rounds `n / sqrt(s)` once. No exact half-step can occur: when `sqrt(s)` is an integer, `sqrt(s) / gcd` is either 1
+// or the odd hypotenuse of a primitive Pythagorean triple, so `n / sqrt(s)` has an odd denominator.
+fn over_root(n: u128 in 0..=1 << 48, s: u128 in 1..=1 << 48) -> fixed64 {
+  if s == 1 { return from_raw(i64(n)) }  // a face axis
+  let k = min(isqrt(n * n / s), n)
+  let odd = 2 * k + 1
+  return from_raw(i64(if 4 * n * n > odd * odd * s then k + 1 else k))
+}
+
+// A lane of a unit normal: `a / sqrt(s)`, rounded once.
+fn unit_lane(a: i64 in -about_raw..=about_raw, s: u128 in 1..=1 << 48) -> fixed64 {
+  if a == 0 { return 0 }
+  let size = over_root(n = u128(abs(a)) * 65536, s = s)
+  return if a < 0 then -size else size
+}
+
+/// Returns the minimum translation separating segment [from] to `from + by` from axis-aligned box `[-half, half]`, or
+/// `none` if they do not intersect.
+///
+/// Tests the 3 face axes and 3 segment-edge cross-product axes. Ties prefer faces over edge axes, then x, y, z, and on
+/// a single axis prefer the direction whose first nonzero lane is positive. A zero-length segment matches
+/// [Boxes.shortest_exit].
+export fn shortest_exit_from_box(
+  half: fixed64x3 in 0..=about,
+  from: fixed64x3 in -about..=about,
+  by: fixed64x3 in -about..=about,
+) -> Boxes.Exit? {
+  let to = from + by
+  let faces = min(half - min(from, to), half + max(from, to))
+  if any(faces < 0) { return none }
+  let least = min(faces.x, faces.y, faces.z)
+  let face: i64x3 = if faces.x == least then (1, 0, 0) else if faces.y == least then (0, 1, 0) else (0, 0, 1)
+  var best = Way(way = face, n = u128(raw(least)), s = 1)
+  let d = raw(by)
+  let edges = stack([i64x3 in -about_raw..=about_raw; 3])
+  // `by x (1, 0, 0)`, `by x (0, 1, 0)` and `by x (0, 0, 1)`.
+  edges[0] = (0, d.z, -d.y)
+  edges[1] = (-d.z, 0, d.x)
+  edges[2] = (d.y, -d.x, 0)
+  for way in edges {
+    let n = sum(abs(way) * raw(half)) - abs(sum(way * raw(from)))
+    if n < 0 { return none }
+    // None where [by] is parallel to that box edge.
+    let next = Way(way = way, n = u128(n), s = sum(way * way)) else { continue }
+    if best.deeper(next) { best = next }
+  }
+  // Out on the side where the segment lies, and where it lies evenly the first nonzero lane is positive.
+  let w = best.way
+  let first = if w.x != 0 then w.x else if w.y != 0 then w.y else w.z
+  let side = sum(w * raw(from)) + sum(w * raw(to))
+  let out = if (if side == 0 then first else side) > 0 then w else -w
+  return Boxes.Exit(
+    depth = over_root(n = best.n, s = best.s),
+    normal = (unit_lane(a = out.x, s = best.s), unit_lane(a = out.y, s = best.s), unit_lane(a = out.z, s = best.s)),
+  )
+}
+
+property(
+  half: fixed64x3 in 0..=4,
+  from: fixed64x3 in -6..=6,
+  by: fixed64x3 in -8..=8,
+  way: fixed64x3 in -1..=1,
+  still: bool,
+) {
+  let move = if still then fixed64x3(0) else by
+  let box = Boxes.Box(minimum = -half, maximum = half)
+  let e = shortest_exit_from_box(half = half, from = from, by = move) else {
+    return not meets(of = box, from = from, by = move)
+  }
+  meets(of = box, from = from, by = move)
+  not still or box.shortest_exit(from) == e
+  // Check unit normal length and orthogonality to `move` for edge axes.
+  e.depth >= 0
+  abs(sum(e.normal * e.normal) - 1) <= 0.0001
+  sum(abs(e.normal)) == 1 or abs(sum(e.normal * move)) <= 0.001
+  // Check that `depth + slack` along `normal` separates, while `depth - slack` along any unit direction still intersects.
+  let slack = e.depth / 8192 + from_raw(4)
+  not meets(of = box, from = from + e.normal * (e.depth + slack), by = move)
+  e.depth <= slack or meets(of = box, from = from + e.normal * (e.depth - slack), by = move)
+  // Reversing the segment preserves the exit; negating both keeps depth equal.
+  shortest_exit_from_box(half = half, from = from + move, by = -move) == e
+  let mirrored = shortest_exit_from_box(half = half, from = -from, by = -move) else { return }
+  mirrored.depth == e.depth
+  let u = Vectors.unit(v = way) else { return true }
+  e.depth <= slack or meets(of = box, from = from + u * (e.depth - slack), by = move)
+}
+
+example {
+  // Diagonal edge exit: depth is `0.25 / sqrt(2)`.
+  let aslant: fixed64x3 = (from_raw(46341), from_raw(46341), 0)
+  shortest_exit_from_box(half = (1, 1, 1), from = (1.75, 0, 0), by = (-1.75, 1.75, 0)) == Boxes.Exit(
+        depth = from_raw(11585),
+        normal = aslant,
+      )
+  // Centered tie on edge axis chooses the direction with positive first nonzero lane, independent of orientation.
+  let m = Boxes.Exit(depth = from_raw(92682), normal = aslant)
+  shortest_exit_from_box(half = (1, 1, 2), from = (1, -1, 0), by = (-2, 2, 0)) == m
+  shortest_exit_from_box(half = (1, 1, 2), from = (-1, 1, 0), by = (2, -2, 0)) == m
+  // A point at the origin leaves as from [Boxes.shortest_exit], and an upright segment through it by a face too (+x).
+  let x = Boxes.Exit(depth = 1, normal = (1, 0, 0))
+  shortest_exit_from_box(half = (1, 1, 1), from = (0, 0, 0), by = (0, 0, 0)) == x
+  shortest_exit_from_box(half = (1, 1, 1), from = (0, -3, 0), by = (0, 6, 0)) == x
+  // Past a corner: face axes overlap, so only the edge cross-product axis detects separation.
+  shortest_exit_from_box(half = (1, 1, 1), from = (2, 0.5, 0), by = (-1.5, 1.5, 0)) == none
+}
+
+// Gallery model, not recorded: capsule core (1.36 m, from 0.35 m radius and 2.06 m height at
+// worlds/gallery/building/layout.puck:644) overlapping a nearby box with half-extents up to 4 m (docs/reference/physics.md:347).
+workload(half: fixed64x3 in 0.25..=4, from: fixed64x3 in -4..=4, by: fixed64x3 in -1.36..=1.36) {
+  shortest_exit_from_box(half = half, from = from, by = by)
+}
+
+// Returns whether the segment intersects [of] (including faces).
+fn meets(of: Boxes.Box(3), from: fixed64x3, by: fixed64x3) -> bool {
+  return of.clip_segment3(from = from, by = by) != none
+}

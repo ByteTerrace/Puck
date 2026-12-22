@@ -1,1942 +1,869 @@
-/// Formats a Puck syntax tree produced by `Words.scan` and `Grammar.parse` into canonical text with 120-column Unicode
-/// scalar width (Wadler-Lindig layout matching `bootstrap/Compiler/Front/Formatter.cs`).
+/// Formats the tree of [Grammar.parse] into canonical text of 120 columns, counted in characters.
+///
+/// That takes two steps (Wadler, "A prettier printer", and Oppen, "Prettyprinting"). The first goes over the tree and
+/// puts down a document: the tokens and the comments in the order of the text, and between them where a line may end,
+/// in groups. The second writes the document from its start to its end, and looks ahead at each group whether that fits
+/// on the line where it begins. A group that does not fit ends a line at each of its own breaks, so the outer ones
+/// break first.
 module Form
+import Arenas
+import Grammar
+import Lists
+import Memory
+import Near
+import Rooms
+import Texts
 import Utf8
 import Views
 import Words
-import Grammar
 
-/// Maximum target line width measured in Unicode scalar columns.
-export const page_width: u32 = 120
+// The columns of the page.
+const page: u32 = 120
 
-/// Layout document node kinds for the flat Wadler-Lindig IR.
-export enum DocKind: u8 {
-  Word = 0
-  BlockText = 1
-  LastComma = 2
-  Run = 3
-  Inner = 4
-  Group = 5
-  Break = 6
-  Line = 7
-  Note = 8
-  Item = 9
-  Above = 10
-  Either = 11
+// What a document is made of.
+enum Op {
+  Word      // the `length` bytes of the source from `start`, `wide` columns; `flag` says that they are a comma
+  Text      // the string over several lines that is the token `start`
+  Space
+  Break     // the end of a line, or in a flat group a space where `flag` says so
+  Comma     // a comma that a flat group does not have
+  Blank     // an empty line
+  Remark    // a comment that has a line of its own
+  Note      // a comment at the end of a line, before the token `wide`
+  Item      // where the item begins whose first token is `start`
+  Shift     // from here on lines begin `start` columns further in, or out where that wraps
+  Group     // up to its [End] all stands on one line if it fits, unless `flag` says that it is broken
+  Member    // a group that has to fit with the comment `///` after it
+  Hugged    // the arguments of a call whose last one is a block: if they fit, on one line up to that block
+  End
+}
+positional struct Doc {
+  op: Op
+  flag: bool = false
+  start: u32 = 0
+  length: u32 = 0
+  wide: u32 = 0
 }
 
-/// One node in the flat layout document arena.
-export struct Doc {
-  kind: DocKind
-  flag: bool
-  shared: bool
-  start: u32
-  len: u32
-  aux: u32
-  first: i32
+// How a group is written: how far in its lines begin, whether the groups in it are flat with it, and whether it is a
+// `Hugged` one that fits.
+positional struct Frame {
+  by: u32
+  flat: bool = false
+  hugged: bool = false
 }
 
-/// One standalone comment line preceding a token, referencing a byte slice inside source.
-export struct CommentLine {
-  start: u32
-  len: u32
-  blank: bool
-}
-
-/// Work stack entry for the iterative Wadler-Lindig renderer.
-export struct Work {
-  indent: u32
-  flat: bool
-  doc: u32
-}
-
-/// Work stack entry for the iterative lookahead fit check.
-export struct FitWork {
-  flat: bool
-  doc: u32
-}
-
-/// Recorded start offset and indentation of an item's first output line.
-export struct LineStart {
-  token: u32
+// Where the line starts that an item begins, how far in it is, and whether a comment `///` stands above it.
+positional struct Start {
   line: u32
-  indent: u32
-}
-
-/// Output byte count from `format`, with `overflow` set if any caller buffer ran out of space.
-export struct FormatResult {
-  written: u32
-  overflow: bool
-}
-
-struct Part {
-  first: u32
-  last: u32
-  node: i32
-}
-
-struct BuildFrame {
-  kind: u8
-  phase: u8
-  flag: bool
-  node: u32
-  aux: u32
-  aux2: u32
-  idx: u32
-  count: u32
-  pstart: u32
-  out_start: u32
-  before_open: u32
+  by: u32
+  told: bool
+  begun: bool
 }
 
 struct Formatter {
-  source: [u8]
-  tokens: [Words.Token]
-  values: [u8]
-  nodes: [Grammar.Node]
-  children: [i32]
-  out: &[u8]
-  docs: &[Doc]
-  doc_parts: &[u32]
-  comments: &[CommentLine]
-  work: &[Work]
-  fit_stack: &[FitWork]
-  ends: &[i32]
-  starts: &[LineStart]
-  frames: &[BuildFrame]
-  parts: &[Part]
-  emit: &[u32]
-  ndocs: u32
-  nparts: u32
-  ncomments: u32
-  opened: u32
-  nout: u32
-  line: u32
+  tree: Grammar.Tree
+  from: Memory.Source
+  full: bool
+  docs: Lists.List(Doc)
+  opened: u32                 // how many blocks have a line for each statement
+  ends: &[u32]                // by the token after an item, one more than the number of its first
+  // The page, and where the writer stands on it.
+  out: Lists.List(u8)
+  frames: Lists.List(Frame)   // the groups around the one that it is in
+  ahead: Lists.List(Frame)    // the same for [fits], which looks ahead
+  starts: &[Start]            // by the first token of an item
+  begins: u32?                // the item that begins with the next word
+  note: Doc?                  // the comment for the end of this line
+  line: u32                   // where the line starts
   column: u32
-  written: bool
-  has_note: bool
-  note_start: u32
-  note_len: u32
-  note_gap: u32
-  note_first: i32
-  has_begins: bool
-  begins: u32
-  nstarts: u32
-  ptop: u32
-  etop: u32
-  sp: u32
-  last_doc: u32
-  overflow: bool
+  written: bool               // whether anything stands on it
+  told: bool                  // whether the last line was a comment `///`
+  filled: u32                 // the columns of the comment `///` that is not at its end yet
 }
 
-const bf_node: u8 = 0
-const bf_token: u8 = 1
-const bf_body: u8 = 2
-const bf_several: u8 = 3
-const bf_words: u8 = 4
-const bf_lines: u8 = 5
-const bf_chain: u8 = 6
-const bf_operators: u8 = 7
-const bf_choice: u8 = 8
-const bf_cond: u8 = 9
-const bf_instead: u8 = 10
-const bf_if: u8 = 11
-const bf_module: u8 = 12
-const bf_singleton_list: u8 = 13
-const bf_handed_args: u8 = 14
+// A node in a node, or a token of it that lies in none of them, which has the kind `Missing`: its tokens from [first] to
+// before [end], and the first node after it.
+positional struct Part {
+  kind: Grammar.SyntaxKind
+  node: u32
+  first: u32
+  end: u32
+  next: u32
+}
 
-const max_build_frames: u32 = 512
-const max_parts: u32 = 8192
-const max_emit_items: u32 = 8192
+// By the kind of a token, from `End` to `Tilde`: `<` where no space stands before it, `>` where none stands after it, and
+// `-` where neither does.
+const tight = "     ><  ><<<<>--   <                  "
 
-// ---- small value & text helpers
+positional fn node(fm: &Formatter, id: u32) -> Grammar.Node { return fm.tree.node(id) }
+positional fn kind(fm: &Formatter, id: u32) -> Grammar.SyntaxKind { return fm.tree.kind(id) }
+positional fn sign(fm: &Formatter, i: u32) -> Words.TokenKind { return fm.tree.tokens.kinds[i] else .End }
+positional fn trivia(fm: &Formatter, i: u32) -> [u8] { return fm.tree.tokens.trivia(i) }
+positional fn fresh(fm: &Formatter, i: u32) -> bool { return fm.tree.tokens.begins_line(i) }
 
-positional fn to_i32(x: u32) -> i32 { return if x <= 2147483647 then i32(x) else 2147483647 }
-positional fn to_u32(x: i32) -> u32 { return if x >= 0 then u32(x) else 0 }
-positional fn eq(a: [u8], b: [u8]) -> bool { return Views.equal(a = a, b = b) }
-positional fn cols(bytes: [u8]) -> u32 { return Utf8.count(bytes = bytes) }
-positional fn end_tok() -> Words.Token {
-  return Words.Token(
-    kind = .End,
-    start = 0,
-    length = 0,
-    trivia = 0,
-    value_start = 0,
-    value_length = 0,
-    has_value = false,
-  )
-}
-positional fn tok(fm: &Formatter, i: u32) -> Words.Token {
-  let tokens = fm.tokens
-  let n = u32(length(tokens))
-  if i < n { return tokens[i] }
-  return if n > 0 then tokens[n - 1] else end_tok()
-}
-positional fn tkind(fm: &Formatter, i: u32) -> Words.TokenKind { return tok(&fm, i).kind }
-positional fn trivia(fm: &Formatter, i: u32) -> [u8] {
-  let t = tok(&fm, i)
-  return fm.source[(t.start - t.trivia else 0)..t.start] else ""
-}
-positional fn tslice(fm: &Formatter, i: u32) -> [u8] {
-  let t = tok(&fm, i)
-  return fm.source[t.start..wrap(t.start + t.length)] else ""
-}
-positional fn find_byte(bytes: [u8], b: u8) -> i32 {
-  for i in 0..length(bytes) { if bytes[i] == b { return to_i32(u32(i)) } }
-  return -1
-}
-positional fn find_cc(bytes: [u8]) -> i32 {
-  let n = length(bytes)
-  if n < 2 { return -1 }
-  for i in 0..n - 1 { if bytes[i] == '/' and bytes[i + 1] == '/' { return to_i32(u32(i)) } }
-  return -1
-}
-positional fn on_nl(fm: &Formatter, i: u32) -> bool { return find_byte(trivia(&fm, i), '\n') >= 0 }
-positional fn has_blank(spaces: [u8]) -> bool {
-  let nl = find_byte(spaces, '\n')
-  if nl < 0 { return false }
-  let rest = spaces[wrap(to_u32(nl) + 1)..length(spaces)] else ""
-  return find_byte(rest, '\n') >= 0
-}
-positional fn has_comment(fm: &Formatter, first: u32, last: u32) -> bool {
-  var i = wrap(first + 1)
-  while i <= last bound Views.most {
-    if find_cc(trivia(&fm, i)) >= 0 { return true }
-    i = wrap(i + 1)
-  }
+// Whether a comment stands somewhere between the tokens from [first] to before [end].
+positional fn commented(fm: &Formatter, first: u32, end: u32) -> bool {
+  for i in sat(first + 1)..end { for byte in fm.trivia(i) { if byte == '/' { return true } } }
   return false
 }
-positional fn is_ws(b: u8) -> bool { return b == ' ' or b == '\t' or b == '\r' or b == '\n' or b == 0x0B or b == 0x0C }
-positional fn trim_end(bytes: [u8]) -> u32 {
-  var end = u32(length(bytes))
-  while end > 0 bound Views.most {
-    let b = bytes[end - 1] else { break }
-    if is_ws(b) { end = end - 1 } else { break }
+
+// The part of the node [id] after [last], in the order of the text. A node with no token in it is left out.
+positional fn next_part(fm: &Formatter, id: u32, last: Part) -> Part? {
+  let whole = fm.node(id)
+  let at = last.end
+  var part = last.next
+  while part < whole.next bound Views.most {
+    let one = fm.node(part)
+    if one.first < one.end {
+      if one.first > at { break }
+      return Part(fm.kind(part), part, one.first, one.end, one.next)
+    }
+    part = one.next
   }
+  return if at < whole.end then Part(.Missing, 0, at, wrap(at + 1), part) else none
+}
+
+// The first part of the node [id], and no part for one without any.
+positional fn first_part(fm: &Formatter, id: u32) -> Part {
+  let first = fm.node(id).first
+  // The sum in an assignment such as `+=` is no part of its own: the place, the sign, the `=` and the value are.
+  let inside = if fm.tree.adds(id) then id else wrap(id - 1)
+  let before = Part(.Missing, 0, first, first, wrap(inside + 2))
+  return fm.next_part(id, before) else before
+}
+
+// ---- the document of a tree
+
+positional fn put(fm: &Formatter, doc: Doc) {
+  if not Rooms.push(to = &fm.docs, item = doc, from = &fm.from) { fm.full = true }
+}
+positional fn mark(fm: &Formatter, op: Op, flag: bool) { fm.put((op, flag)) }
+positional fn space(fm: &Formatter) { fm.mark(.Space, false) }
+positional fn shift(fm: &Formatter, by: i32) { fm.put((.Shift, false, wrap(by))) }
+
+// Begins a group, which [finish] ends. How it is written may be known only then.
+positional fn begin_group(fm: &Formatter) -> u32 {
+  fm.mark(.Group, false)
+  return wrap(fm.docs.count - 1)
+}
+positional fn finish(fm: &Formatter, group: u32, op: Op, broken: bool) {
+  fm.mark(.End, false)
+  if not fm.docs.set(index = group, item = (op, broken)) { fm.full = true }
+}
+
+positional fn after_remark(fm: &Formatter) -> bool {
+  let last = fm.docs.get(wrap(fm.docs.count - 1)) else { return false }
+  return last.op == .Remark
+}
+
+// Puts down the comment that begins at the byte [from] of what stands before the token [i], and returns where it ends.
+positional fn comment(fm: &Formatter, op: Op, i: u32, from: u32) -> u32 {
+  let text = fm.trivia(i)
+  var end = from
+  var kept = from
+  while end < length(text) and text[end] != '\n' bound Views.most {
+    let c = text[end]
+    end += 1
+    if c != ' ' and (c < 0x09 or c > 0x0D) { kept = end }
+  }
+  let start = fm.tree.tokens.gap(i)
+  fm.put((op, false, wrap(start + from), wrap(kept - from), i))
   return end
 }
-positional fn all_ws(bytes: [u8]) -> bool {
-  for i in 0..length(bytes) { if not is_ws(bytes[i]) { return false } }
-  return true
-}
-positional fn is_triple(b: [u8]) -> bool { return length(b) >= 3 and b[0] == '"' and b[1] == '"' and b[2] == '"' }
-positional fn is_doc_line(b: [u8]) -> bool { return length(b) >= 3 and b[0] == '/' and b[1] == '/' and b[2] == '/' }
-positional fn is_indented4(b: [u8]) -> bool {
-  return length(b) >= 4 and b[0] == ' ' and b[1] == ' ' and b[2] == ' ' and b[3] == ' '
-}
-positional fn part_at(fm: &Formatter, i: u32) -> Part {
-  let parts = fm.parts
-  return parts[i] else Part(first = 0, last = 0, node = -1)
-}
-positional fn node_at(fm: &Formatter, i: u32) -> Grammar.Node {
-  let nodes = fm.nodes
-  return nodes[i] else Grammar.Node(kind = .Error, children = 0, count = 0, first = 0, end = 0)
-}
-positional fn doc_at(fm: &Formatter, i: u32) -> Doc {
-  let docs = fm.docs
-  return docs[i] else Doc(kind = .Word, flag = false, shared = false, start = 0, len = 0, aux = 0, first = -1)
-}
-positional fn emit_at(fm: &Formatter, i: u32) -> u32 {
-  let emit = fm.emit
-  return emit[i] else 0
-}
-positional fn set_end(fm: &Formatter, tok_i: u32, first: u32) {
-  let ends = fm.ends
-  if tok_i < length(ends) { ends[tok_i] = to_i32(first) }
-}
 
-// ---- arena & stack writers
-
-positional fn doc(
-  fm: &Formatter,
-  kind: DocKind,
-  flag: bool,
-  shared: bool,
-  start: u32,
-  len: u32,
-  aux: u32,
-  first: i32,
-) -> u32 {
-  let docs = fm.docs
-  let id = fm.ndocs
-  let slot = &docs[id] else {
-    fm.overflow = true
-    return 0
-  }
-  slot.kind = kind
-  slot.flag = flag
-  slot.shared = shared
-  slot.start = start
-  slot.len = len
-  slot.aux = aux
-  slot.first = first
-  if id < 0xFFFFFFFF { fm.ndocs = wrap(id + 1) } else { fm.overflow = true }
-  return id
-}
-positional fn w_word(fm: &Formatter, start: u32, len: u32) -> u32 {
-  return doc(&fm, .Word, false, false, start, len, 0, -1)
-}
-positional fn w_sp(fm: &Formatter) -> u32 { return doc(&fm, .Word, false, false, 0, 1, 1, -1) }
-positional fn w_brk(fm: &Formatter, sp: bool) -> u32 { return doc(&fm, .Break, sp, false, 0, 0, 0, -1) }
-positional fn w_line(fm: &Formatter, blank: bool) -> u32 { return doc(&fm, .Line, blank, false, 0, 0, 0, -1) }
-positional fn w_comma(fm: &Formatter) -> u32 { return doc(&fm, .LastComma, false, false, 0, 0, 0, -1) }
-positional fn w_inner(fm: &Formatter, by: u32, child: u32) -> u32 {
-  return doc(&fm, .Inner, false, false, by, child, 0, -1)
-}
-positional fn w_group(fm: &Formatter, child: u32, open: bool, shared: bool) -> u32 {
-  return doc(&fm, .Group, open, shared, 0, child, 0, -1)
-}
-positional fn w_either(fm: &Formatter, first: u32, other: u32) -> u32 {
-  return doc(&fm, .Either, false, false, first, other, 0, -1)
-}
-positional fn w_item(fm: &Formatter, first: u32) -> u32 { return doc(&fm, .Item, false, false, first, 0, 0, -1) }
-positional fn w_empty(fm: &Formatter) -> u32 { return doc(&fm, .Run, false, false, fm.nparts, 0, 0, -1) }
-positional fn put_part_id(fm: &Formatter, idx: u32, v: u32) {
-  let dp = fm.doc_parts
-  if idx < length(dp) { dp[idx] = v } else { fm.overflow = true }
-}
-positional fn w_run2(fm: &Formatter, a: u32, b: u32) -> u32 {
-  let s = fm.nparts
-  put_part_id(&fm, s, a)
-  put_part_id(&fm, wrap(s + 1), b)
-  fm.nparts = wrap(s + 2)
-  return doc(&fm, .Run, false, false, s, 2, 0, -1)
-}
-positional fn w_run3(fm: &Formatter, a: u32, b: u32, c: u32) -> u32 {
-  let s = fm.nparts
-  put_part_id(&fm, s, a)
-  put_part_id(&fm, wrap(s + 1), b)
-  put_part_id(&fm, wrap(s + 2), c)
-  fm.nparts = wrap(s + 3)
-  return doc(&fm, .Run, false, false, s, 3, 0, -1)
-}
-positional fn w_run4(fm: &Formatter, a: u32, b: u32, c: u32, d: u32) -> u32 {
-  let s = fm.nparts
-  put_part_id(&fm, s, a)
-  put_part_id(&fm, wrap(s + 1), b)
-  put_part_id(&fm, wrap(s + 2), c)
-  put_part_id(&fm, wrap(s + 3), d)
-  fm.nparts = wrap(s + 4)
-  return doc(&fm, .Run, false, false, s, 4, 0, -1)
-}
-positional fn w_emit_run(fm: &Formatter, start_idx: u32, count: u32) -> u32 {
-  let s = fm.nparts
-  let emit = fm.emit
-  for i in 0..count {
-    let v = emit[wrap(start_idx + i)] else {
-      fm.overflow = true
-      break
-    }
-    put_part_id(&fm, wrap(s + i), v)
-  }
-  fm.nparts = wrap(s + count)
-  return doc(&fm, .Run, false, false, s, count, 0, -1)
-}
-positional fn w_emit_one(fm: &Formatter, start_idx: u32) -> u32 {
-  let count = fm.etop - start_idx else 0
-  return if count == 1 then emit_at(&fm, start_idx) else w_emit_run(&fm, start_idx, count)
-}
-positional fn emit(fm: &Formatter, v: u32) {
-  let buf = fm.emit
-  if fm.etop < length(buf) {
-    buf[fm.etop] = v
-    fm.etop = wrap(fm.etop + 1)
-  } else {
-    fm.overflow = true
-  }
-}
-positional fn add_comment(fm: &Formatter, start: u32, len: u32, blank: bool) {
-  let comments = fm.comments
-  let idx = fm.ncomments
-  let slot = &comments[idx] else {
-    fm.overflow = true
-    return
-  }
-  slot.start = start
-  slot.len = len
-  slot.blank = blank
-  if idx < 0xFFFFFFFF { fm.ncomments = wrap(idx + 1) } else { fm.overflow = true }
-}
-positional fn mk_bf(kind: u8, node: u32, ps: u32, pc: u32) -> BuildFrame {
-  return BuildFrame(
-    kind = kind,
-    phase = 0,
-    flag = false,
-    node = node,
-    aux = 0,
-    aux2 = 0,
-    idx = 0,
-    count = pc,
-    pstart = ps,
-    out_start = 0,
-    before_open = 0,
-  )
-}
-positional fn push_bf(fm: &Formatter, f: BuildFrame) {
-  let frames = fm.frames
-  if fm.sp < length(frames) {
-    frames[fm.sp] = f
-    fm.sp = wrap(fm.sp + 1)
-  } else {
-    fm.overflow = true
-  }
-}
-positional fn set_bf(fm: &Formatter, top: u32, f: BuildFrame) {
-  let frames = fm.frames
-  if top < length(frames) { frames[top] = f }
-}
-positional fn pop_bf(fm: &Formatter, top: u32) { fm.sp = top }
-positional fn call_part(fm: &Formatter, top: u32, f: BuildFrame, next: u8, p: Part, want_above: bool) {
-  var nf = f
-  nf.phase = next
-  set_bf(&fm, top, nf)
-  if p.node >= 0 {
-    push_bf(&fm, mk_bf(bf_node, to_u32(p.node), 0, 0))
-  } else {
-    var tf = mk_bf(bf_token, p.first, 0, 0)
-    tf.flag = want_above
-    push_bf(&fm, tf)
-  }
-}
-positional fn collect(fm: &Formatter, node_id: u32) -> u32 {
-  let nd = node_at(&fm, node_id)
-  let children = fm.children
-  let parts = fm.parts
-  let ps = fm.ptop
-  var count: u32 = 0
-  for i in 0..nd.count {
-    let c = children[wrap(nd.children + i)] else {
-      fm.overflow = true
-      break
-    }
-    var p = Part(first = 0, last = 0, node = -1)
-    if c >= 0 {
-      let cu = to_u32(c)
-      p = Part(first = cu, last = cu, node = -1)
+// Puts down the comments above the token [i]. An empty line before the first of them stays where [leads] says so, and
+// one after the last where [trails] does.
+positional fn above(fm: &Formatter, i: u32, leads: bool, trails: bool) {
+  let text = fm.trivia(i)
+  var at: u32 = 0
+  // What stands on the line of the token before belongs to that one.
+  while i > 0 and at < length(text) and text[at] != '\n' bound Views.most { at += 1 }
+  var lines: u32 = 0
+  var any = leads
+  while at < length(text) bound Views.most {
+    if text[at] == '/' {
+      if any and lines > 1 { fm.mark(.Blank, false) }
+      at = fm.comment(.Remark, i, at)
+      any = true
+      lines = 0
     } else {
-      let cid = to_u32(~c)
-      let ch = node_at(&fm, cid)
-      if ch.first >= ch.end { continue }
-      p = Part(first = ch.first, last = sat(ch.end - 1), node = to_i32(cid))
-    }
-    let dst = wrap(ps + count)
-    if dst < length(parts) { parts[dst] = p } else { fm.overflow = true }
-    count = wrap(count + 1)
-  }
-  fm.ptop = wrap(ps + count)
-  return count
-}
-
-// ---- comment extraction & tree queries
-
-positional fn next_line_doc(fm: &Formatter, token: u32) -> u32 {
-  let tr = trivia(&fm, token)
-  let nl = find_byte(tr, '\n')
-  if nl < 0 { return w_line(&fm, false) }
-  let spaces = tr[to_u32(nl)..length(tr)] else ""
-  let cc = find_cc(spaces)
-  let bef = if cc >= 0 then (spaces[0..to_u32(cc)] else "") else spaces
-  return w_line(&fm, has_blank(bef))
-}
-positional fn over_comment(fm: &Formatter, token: u32) -> i32 {
-  let t = tok(&fm, token)
-  let base = t.start - t.trivia else 0
-  var from = base
-  let end = t.start
-  if token > 0 {
-    let tr = fm.source[base..end] else ""
-    let nl = find_byte(tr, '\n')
-    if nl < 0 { return -1 }
-    from = wrap(base + to_u32(nl))
-  }
-  let cstart = fm.ncomments
-  while from < end bound Views.most {
-    let rem = fm.source[from..end] else { break }
-    let cc = find_cc(rem)
-    if cc < 0 { break }
-    let cu = to_u32(cc)
-    let ls = wrap(from + cu)
-    let lrem = fm.source[ls..end] else ""
-    let nl = find_byte(lrem, '\n')
-    let rlen = if nl >= 0 then to_u32(nl) else u32(length(lrem))
-    let raw_l = fm.source[ls..wrap(ls + rlen)] else ""
-    let gap_l = rem[0..cu] else ""
-    add_comment(&fm, ls, trim_end(raw_l), has_blank(gap_l))
-    from = wrap(ls + rlen)
-  }
-  let count = fm.ncomments - cstart else 0
-  if count == 0 { return -1 }
-  let tail = fm.source[from..end] else ""
-  return to_i32(doc(&fm, .Above, has_blank(tail), false, cstart, count, 0, -1))
-}
-positional fn after_note(fm: &Formatter, token: u32) -> i32 {
-  if token + 1 >= length(fm.tokens) { return -1 }
-  let nt = tok(&fm, wrap(token + 1))
-  let base = nt.start - nt.trivia else 0
-  let full = fm.source[base..nt.start] else ""
-  let nl = find_byte(full, '\n')
-  let line = if nl >= 0 then (full[0..to_u32(nl)] else "") else full
-  let cc = find_cc(line)
-  if cc < 0 { return -1 }
-  let cu = to_u32(cc)
-  let ts = wrap(base + cu)
-  let ntxt = fm.source[ts..wrap(base + u32(length(line)))] else ""
-  let tlen = trim_end(ntxt)
-  let ends = fm.ends
-  let first_i = ends[token] else -1
-  return to_i32(doc(&fm, .Note, false, false, ts, tlen, max(2, cu), first_i))
-}
-positional fn over_closing(fm: &Formatter, has_comma: bool, comma_tok: u32, close_tok: u32) -> i32 {
-  let cstart = fm.ncomments
-  if has_comma and over_comment(&fm, comma_tok) >= 0 {
-    let note = after_note(&fm, comma_tok)
-    if note >= 0 {
-      let nd = doc_at(&fm, to_u32(note))
-      add_comment(&fm, nd.start, nd.len, false)
+      if text[at] == '\n' { lines = sat(lines + 1) }
+      at += 1
     }
   }
-  let _ = over_comment(&fm, close_tok)
-  let total = fm.ncomments - cstart else 0
-  return if total == 0 then -1 else to_i32(doc(&fm, .Above, false, false, cstart, total, 0, -1))
+  if trails and any and lines > 1 { fm.mark(.Blank, false) }
 }
-positional fn gap_between(fm: &Formatter, within: Grammar.SyntaxKind, a: Part, b: Part) -> i32 {
-  if within == .RangedType and tkind(&fm, a.last) == .Name and a.node < 0 { return 0 }
-  if a.node < 0 and tkind(&fm, a.first) == .Semicolon { return 0 }
-  let bk = tkind(&fm, b.first)
-  if bk == .Comma
-      or bk == .Colon
-      or bk == .Semicolon
-      or bk == .Question
-      or bk == .CloseParen
-      or bk == .CloseBracket
-      or bk == .Range
-      or bk == .Inclusive {
-    return -1
-  }
-  let ak = tkind(&fm, a.first)
-  if a.node < 0 and (ak == .OpenParen or ak == .OpenBracket or ak == .Dot or ak == .Range or ak == .Inclusive) {
-    return -1
-  }
-  if bk == .Dot and b.node < 0 { return -1 }
-  if b.node >= 0 {
-    let bn = node_at(&fm, to_u32(b.node))
-    if bn.kind == .Arguments or bn.kind == .Parameters { return -1 }
-  }
-  if (within == .EnumValue or within == .Lineage or within == .Arm) and bk == .OpenParen { return -1 }
-  if (within == .Assign and bk == .Assign and a.node < 0)
-      or within == .ReferenceType
-      or within == .Element
-      or within == .Part
-      or (within == .Unary and ak != .Name)
-      or (within == .NamedType and ak != .Comma) {
-    return -1
-  }
-  return 0
-}
-positional fn op_level(fm: &Formatter, node_id: u32) -> u32 {
-  let n = node_at(&fm, node_id)
-  let children = fm.children
-  for i in 0..n.count {
-    let c = children[wrap(n.children + i)] else { return 0 }
-    if c >= 0 {
-      let idx = to_u32(c)
-      return Grammar.precedence(kind = tkind(&fm, idx), word = tslice(&fm, idx))
+
+// Puts down the comment that stands after the token [i] on its line, as [op].
+positional fn beside(fm: &Formatter, i: u32, op: Op) {
+  let next = wrap(i + 1)
+  let text = fm.trivia(next)
+  for at in 0..length(text) {
+    if text[at] == '\n' { return }
+    if text[at] == '/' {
+      let _ = fm.comment(op, next, at)
+      return
     }
   }
-  return 0
-}
-positional fn is_single_arg(fm: &Formatter, p: Part) -> bool {
-  if p.node < 0 { return false }
-  let nd = node_at(&fm, to_u32(p.node))
-  let children = fm.children
-  var sub: u32 = 0
-  for i in 0..nd.count {
-    let c = children[wrap(nd.children + i)] else { return false }
-    if c < 0 { sub = wrap(sub + 1) } else if tkind(&fm, to_u32(c)) == .Assign { return false }
-  }
-  return sub == 1
 }
 
-// ---- byte output, doc reflow, and fit check
-
-positional fn word_bytes(fm: &Formatter, d: Doc) -> [u8] {
-  if d.aux == 1 { return " " }
-  if d.aux == 2 { return "," }
-  return fm.source[d.start..wrap(d.start + d.len)] else ""
-}
-positional fn wr_raw(fm: &Formatter, bytes: [u8]) {
-  let out = fm.out
-  let n = u32(length(bytes))
-  let room = out[fm.nout..length(out)] else {
-    fm.overflow = true
-    return
-  }
-  if n > length(room) {
-    fm.overflow = true
-    return
-  }
-  Views.copy(to = room, from = bytes)
-  fm.nout = wrap(fm.nout + n)
-}
-positional fn wr_byte(fm: &Formatter, b: u8) {
-  let out = fm.out
-  if fm.nout < length(out) {
-    out[fm.nout] = b
-    fm.nout = wrap(fm.nout + 1)
+// Puts down the token [i] with the comment beside it.
+positional fn bare(fm: &Formatter, i: u32) {
+  let text = fm.tree.tokens.text(i)
+  if begins(text, "\"\"\"") {
+    fm.put((.Text, false, i))
   } else {
-    fm.overflow = true
+    let start = fm.tree.tokens.token(i).start
+    fm.put((.Word, text == ",", start, length(text), Utf8.count(bytes = text)))
+  }
+  fm.beside(i, .Note)
+}
+
+positional fn token(fm: &Formatter, i: u32) {
+  fm.above(i, false, true)
+  fm.bare(i)
+}
+
+// Whether what ends before the token [i] is the last of its list, whether or not a comma follows.
+positional fn ends_list(fm: &Formatter, i: u32) -> bool {
+  let next = fm.sign(if fm.sign(i) == .Comma then wrap(i + 1) else i)
+  return next == .CloseParen or next == .CloseBracket or next == .CloseBrace
+}
+
+// Puts down the comma [i]. After the last of a list it goes, but not the comments at it.
+positional fn comma(fm: &Formatter, i: u32, leads: bool) {
+  if not fm.ends_list(i) {
+    fm.token(i)
+    return
+  }
+  fm.above(i, leads, false)
+  fm.beside(i, if fm.after_remark() then .Remark else .Note)
+}
+
+// Ends the line before the token [i], and keeps one empty line there.
+positional fn next_line(fm: &Formatter, i: u32) {
+  fm.mark(.Break, true)
+  var lines: u32 = 0
+  for byte in fm.trivia(i) {
+    if byte == '/' and lines > 0 { break }
+    if byte == '\n' { lines = sat(lines + 1) }
+  }
+  if lines > 1 { fm.mark(.Blank, false) }
+}
+
+// Says that an item ends before the token [end] which began with the token [first].
+positional fn ends_at(fm: &Formatter, end: u32, first: u32) {
+  let ends = fm.ends
+  if end < length(ends) { ends[end] = wrap(first + 1) }
+}
+
+positional fn item(fm: &Formatter, one: Part) {
+  fm.ends_at(one.end, one.first)
+  fm.put((.Item, false, one.first))
+  fm.part(one)
+}
+
+positional fn part(fm: &Formatter, one: Part) {
+  if one.kind == .Missing { token(&fm, one.first) } else { tree(&fm, one.node) }
+}
+
+// Puts down the node [id].
+positional fn tree(fm: &Formatter, id: u32) { fm.nested(id) else { fm.full = true } }
+
+// The parser nests at most `max_depth` expressions, types and statements, each of a few nodes.
+positional fn nested(fm: &Formatter, id: u32) depth 10 * Grammar.max_depth bound Views.most {
+  let own = fm.kind(id)
+  if own == .If {
+    fm.chain(id)
+  } else if own == .Binary or own == .Instead {
+    fm.operators(id)
+  } else if own == .Conditional {
+    fm.choice(id)
+  } else if own == .List {
+    fm.list(id)
+  } else if own == .Parameters or own == .Arguments or own == .Group {
+    let whole = fm.node(id)
+    let one = fm.node(wrap(id + 1))
+    // No line ends in the brackets around one value, as in `wrap(x)`.
+    let value = own == .Group or (own == .Arguments and fm.node(wrap(id + 2)).first == one.first)
+    if value and one.end + 1 == whole.end {
+      fm.token(whole.first)
+      tree(&fm, wrap(id + 1))
+      fm.token(one.end)
+    } else {
+      fm.several(id, own != .Group, false, false)
+    }
+  } else if goes_on(own) {
+    fm.going_on(id)
+  } else {
+    fm.plain(id)
   }
 }
-positional fn wr_spaces(fm: &Formatter, count: u32) {
-  for i in 0..count { wr_byte(&fm, ' ') }
+
+// Whether a node of the kind [one] begins with a value and goes on with a member, a call or an index of it.
+positional fn goes_on(one: Grammar.SyntaxKind) -> bool {
+  return one == .Select or one == .Invoke or one == .Element or one == .Part
 }
-positional fn find_start(fm: &Formatter, token: u32) -> i32 {
-  let starts = fm.starts
-  var k = fm.nstarts
-  while k > 0 bound Views.most {
-    k = k - 1
-    let e = starts[k] else { continue }
-    if e.token == token { return to_i32(k) }
-  }
-  return -1
-}
-positional fn prev_is_doc(out: [u8], before: u32) -> bool {
-  var end = before
-  while end > 0 bound Views.most {
-    if (out[end - 1] else 0) != '\n' { break }
-    end = end - 1
-  }
-  var start = end
-  while start > 0 bound Views.most {
-    if (out[start - 1] else 0) == '\n' { break }
-    start = start - 1
-  }
-  while start < end bound Views.most {
-    let b = out[start] else { break }
-    if b != ' ' and b != '\t' { break }
-    start = wrap(start + 1)
-  }
-  let sl = out[start..end] else ""
-  return is_doc_line(sl)
-}
-positional fn flush_doc(by: u32, src: [u8], dst: &[u8], used: u32, ov: &[bool]) -> u32 {
-  var u = used
-  for sp in 0..by {
-    if u < length(dst) {
-      dst[u] = ' '
-      u = wrap(u + 1)
-    } else if length(ov) > 0 {
-      ov[0] = true
+
+// Puts down a value with the members, calls and indices after it, from the inside out: many may follow each other, and no
+// space stands between them.
+positional fn going_on(fm: &Formatter, id: u32) {
+  // Each of these nodes begins with the one after it.
+  var at = id
+  while goes_on(fm.kind(at)) bound Views.most { at = wrap(at + 1) }
+  tree(&fm, at)
+  while at > id bound Views.most {
+    at = at - 1
+    var one = fm.first_part(at)
+    while true bound Views.most {
+      one = fm.next_part(at, one) else { break }
+      fm.part(one)
     }
   }
-  for k in 0..u32(length(src)) {
-    if u < length(dst) {
-      dst[u] = src[k]
-      u = wrap(u + 1)
-    } else if length(ov) > 0 {
-      ov[0] = true
-    }
-  }
-  if u < length(dst) {
-    dst[u] = '\n'
-    u = wrap(u + 1)
-  } else if length(ov) > 0 {
-    ov[0] = true
-  }
-  return u
 }
-positional fn fill_doc(
-  source: [u8],
-  comments: [CommentLine],
-  cstart: u32,
-  count: u32,
-  by: u32,
-  dst: &[u8],
-  start_used: u32,
-  ov: &[bool],
-) -> u32 {
-  var used = start_used
-  let now = stack([u8; 512])
-  var nlen: u32 = 0
-  for i in 0..count {
-    let cl = comments[wrap(cstart + i)] else { break }
-    let full = source[cl.start..wrap(cl.start + cl.len)] else ""
-    let body = full[3..length(full)] else ""
-    if length(body) == 0 or is_indented4(body) {
-      if nlen > 0 {
-        let ns = now[0..nlen] else { break }
-        used = flush_doc(by, ns, dst, used, ov)
-        nlen = 0
-      }
-      used = flush_doc(by, full, dst, used, ov)
+
+// Whether a space stands between two neighbours in a node of the kind [within].
+positional fn spaced(fm: &Formatter, within: Grammar.SyntaxKind, a: Part, b: Part) -> bool {
+  let left = fm.sign(a.first)
+  let right = fm.sign(b.first)
+  let lone = a.kind == .Missing
+  // Also before the end of `[T; ..=8]`, and after `in`.
+  if lone and (left == .Semicolon or (within == .RangedType and left == .Name)) { return true }
+  let before = tight[u8(right)]
+  let after = tight[u8(left)]
+  if before == '<' or before == '-' or (lone and (after == '>' or after == '-')) { return false }
+  // The dot of `.shelf` is part of a node.
+  if right == .Dot and b.kind == .Missing { return false }
+  if b.kind == .Arguments or b.kind == .Parameters { return false }
+  if within == .EnumValue or within == .Lineage or within == .Arm { return right != .OpenParen }
+  if within == .Assign { return not lone or right != .Assign }
+  if within == .Unary { return left == .Name }
+  if within == .NamedType { return left == .Comma }
+  return within != .ReferenceType
+}
+
+// Puts down the parts of a node one after the other, with spaces between them and a body in braces. The items of a file
+// and of a module stand on lines of their own.
+positional fn plain(fm: &Formatter, id: u32) {
+  let own = fm.kind(id)
+  let whole = fm.node(id)
+  var items = if own == .File then whole.first else whole.end
+  if own == .Module {
+    var at = wrap(id + 1)
+    while at < whole.next and (fm.kind(at) == .Raw or fm.kind(at) == .Takes) bound Views.most {
+      at = fm.node(at).next
+    }
+    if at < whole.next { items = fm.node(at).first }
+    fm.ends_at(items, whole.first)
+  }
+  var one = fm.first_part(id)
+  while one.first < whole.end bound Views.most {
+    if one.first >= items {
+      if one.first > whole.first { fm.next_line(one.first) }
+      fm.item(one)
+    } else if one.kind == .Missing and fm.sign(one.first) == .OpenBrace {
+      let before = fm.opened
+      let group = fm.begin_group()
+      one = fm.body(id, one)
+      fm.finish(group, .Group, fm.opened != before)
+    } else {
+      fm.part(one)
+    }
+    let next = fm.next_part(id, one) else { return }
+    if next.first < items and fm.spaced(own, one, next) { fm.space() }
+    one = next
+  }
+}
+
+// Puts down what stands in the braces of the node [id], from the one at [open] on, and returns the one that closes them.
+// Where the author began a line, a line begins, and then the groups around the body are broken too.
+positional fn body(fm: &Formatter, id: u32, open: Part) -> Part {
+  let within = fm.kind(id)
+  let members = within == .Struct or within == .Enum or within == .State
+  let before = fm.opened
+  var broken = false
+  var one = open
+  fm.token(open.first)
+  fm.shift(2)
+  while true bound Views.most {
+    one = fm.next_part(id, one) else { break }
+    let begins = fm.fresh(one.first)
+    broken = broken or begins
+    if one.kind == .Missing {
+      if fm.sign(one.first) == .CloseBrace { break }
+      fm.comma(one.first, true)
       continue
     }
-    var p: u32 = 0
-    let bn = u32(length(body))
-    while p < bn bound Views.most {
-      while p < bn and body[p] == ' ' bound Views.most { p = wrap(p + 1) }
-      if p >= bn { break }
-      let ws = p
-      while p < bn and body[p] != ' ' bound Views.most { p = wrap(p + 1) }
-      let word = body[ws..p] else ""
-      let cur_sl = now[0..nlen] else { break }
-      if nlen > 0 and by + cols(cur_sl) + 1 + cols(word) > page_width {
-        let ns = now[0..nlen] else { break }
-        used = flush_doc(by, ns, dst, used, ov)
-        nlen = 0
-      }
-      if nlen == 0 {
-        now[0] = '/'
-        now[1] = '/'
-        now[2] = '/'
-        now[3] = ' '
-        nlen = 4
-      } else if nlen < length(now) {
-        now[nlen] = ' '
-        nlen = wrap(nlen + 1)
-      }
-      for b in 0..length(word) {
-        if nlen < length(now) {
-          now[nlen] = word[b]
-          nlen = wrap(nlen + 1)
-        }
-      }
-    }
+    let later = one.first > open.end
+    let beside = members and later and not begins
+    if beside { fm.mark(.Member, false) }
+    if later and begins { fm.next_line(one.first) } else { fm.mark(.Break, true) }
+    fm.item(one)
+    if beside { fm.mark(.End, false) }
+    if within == .Budget and fm.ends_list(one.end) { fm.mark(.Comma, false) }
   }
-  if nlen > 0 {
-    let ns = now[0..nlen] else { return used }
-    used = flush_doc(by, ns, dst, used, ov)
-  }
-  return used
+  fm.above(one.first, true, false)
+  fm.shift(-2)
+  fm.mark(.Break, true)
+  fm.bare(one.first)
+  if broken or fm.opened != before or fm.commented(open.first, one.end) { fm.opened = wrap(fm.opened + 1) }
+  return one
 }
-positional fn finish_nl(fm: &Formatter) {
-  fm.has_note = false
-  wr_byte(&fm, '\n')
-  fm.line = fm.nout
-  fm.column = 0
-  fm.written = false
-}
-positional fn move_doc_up(fm: &Formatter, se: LineStart) {
-  let out = fm.out
-  let starts = fm.starts
-  let tmp = stack([u8; 2048])
-  var tu: u32 = 0
-  if prev_is_doc(out, se.line) {
-    for sp in 0..se.indent {
-      if tu < length(tmp) {
-        tmp[tu] = ' '
-        tu = wrap(tu + 1)
-      }
-    }
-    if tu + 4 <= length(tmp) {
-      tmp[tu] = '/'
-      tmp[tu + 1] = '/'
-      tmp[tu + 2] = '/'
-      tmp[tu + 3] = '\n'
-      tu = wrap(tu + 4)
-    }
-  }
-  let cs = fm.ncomments
-  add_comment(&fm, fm.note_start, fm.note_len, false)
-  let ov = stack([bool; 1])
-  ov[0] = fm.overflow
-  tu = fill_doc(fm.source, fm.comments, cs, 1, se.indent, tmp, tu, ov)
-  fm.overflow = ov[0]
-  let ins = tmp[0..tu] else {
-    fm.overflow = true
-    return
-  }
-  let ilen = u32(length(ins))
-  let old_out = fm.nout
-  let next_out: u32 = old_out + ilen else {
-    fm.overflow = true
-    return
-  }
-  if ilen == 0 or next_out > length(out) {
-    if next_out > length(out) { fm.overflow = true }
-    return
-  }
-  var k = old_out - se.line else 0
-  while k > 0 bound Views.most {
-    k = k - 1
-    let dst_i = wrap(se.line + k + ilen)
-    let src_i = wrap(se.line + k)
-    if dst_i < length(out) and src_i < length(out) { out[dst_i] = out[src_i] }
-  }
-  for i in 0..ilen {
-    let dst_i = wrap(se.line + i)
-    if dst_i < length(out) { out[dst_i] = ins[i] else { break } }
-  }
-  fm.nout = next_out
-  for s in 0..fm.nstarts {
-    let e = &starts[s] else { break }
-    if e.line > se.line { e.line = wrap(e.line + ilen) }
-  }
-}
-positional fn new_line(fm: &Formatter) {
-  let out = fm.out
-  let starts = fm.starts
-  if not fm.written and not fm.has_note { return }
-  while fm.nout > fm.line bound Views.most {
-    if (out[fm.nout - 1] else 0) != ' ' { break }
-    fm.nout = fm.nout - 1
-    if fm.column > 0 { fm.column = fm.column - 1 }
-  }
-  if fm.has_note {
-    let ntext = fm.source[fm.note_start..wrap(fm.note_start + fm.note_len)] else ""
-    let ncols = cols(ntext)
-    let si = if fm.note_first >= 0 then find_start(&fm, to_u32(fm.note_first)) else -1
-    if si >= 0 and is_doc_line(ntext) and fm.column + fm.note_gap + ncols > page_width {
-      let se = starts[to_u32(si)] else {
-        fm.overflow = true
-        finish_nl(&fm)
-        return
-      }
-      move_doc_up(&fm, se)
+
+// Puts down an `if` with all that hangs on its `else`: their blocks are broken together.
+positional fn chain(fm: &Formatter, id: u32) {
+  let before = fm.opened
+  let group = fm.begin_group()
+  var whole = id
+  var one = fm.first_part(id)
+  while true bound Views.most {
+    if one.kind == .Block {
+      let _ = fm.body(one.node, fm.first_part(one.node))
+    } else if one.kind == .If {
+      whole = one.node
+      one = fm.first_part(whole)
+      continue
     } else {
-      wr_spaces(&fm, fm.note_gap)
-      wr_raw(&fm, ntext)
-      fm.column = wrap(fm.column + fm.note_gap + ncols)
+      fm.part(one)
     }
+    one = fm.next_part(whole, one) else { break }
+    fm.space()
   }
-  finish_nl(&fm)
+  fm.finish(group, .Group, fm.opened != before)
 }
-positional fn emit_above(fm: &Formatter, cstart: u32, count: u32, trail_blank: bool, by: u32) {
-  let comments = fm.comments
-  new_line(&fm)
-  var i: u32 = 0
-  let tmp = stack([u8; 4096])
-  while i < count bound Views.most {
-    let cl = comments[wrap(cstart + i)] else { break }
-    if cl.blank and i > 0 { wr_byte(&fm, '\n') }
-    let first_line = fm.source[cl.start..wrap(cl.start + cl.len)] else ""
-    var end = wrap(i + 1)
-    if is_doc_line(first_line) {
-      while end < count bound Views.most {
-        let nx = comments[wrap(cstart + end)] else { break }
-        let nxl = fm.source[nx.start..wrap(nx.start + nx.len)] else ""
-        if nx.blank or not is_doc_line(nxl) { break }
-        end = wrap(end + 1)
-      }
-      let cnt = end - i
-      let ov = stack([bool; 1])
-      ov[0] = fm.overflow
-      let wrote = fill_doc(fm.source, comments, wrap(cstart + i), cnt, by, tmp, 0, ov)
-      fm.overflow = ov[0]
-      let out = fm.out
-      let room = out[fm.nout..length(out)] else {
-        fm.overflow = true
-        break
-      }
-      if wrote > length(room) {
-        fm.overflow = true
-        break
-      }
-      let wsl = tmp[0..wrote] else { break }
-      Views.copy(to = room, from = wsl)
-      fm.nout = wrap(fm.nout + wrote)
-    } else {
-      wr_spaces(&fm, by)
-      wr_raw(&fm, first_line)
-      wr_byte(&fm, '\n')
+
+// Puts down a list in brackets. Broken, each element stands on a line of its own, with a comma after the last one where
+// [ends] says so, or as many on a line as fit where it is [packed].
+positional fn several(fm: &Formatter, id: u32, ends: bool, packed: bool, broken: bool) {
+  let whole = fm.node(id)
+  let close = wrap(whole.end - 1)
+  // Without its comma, `[x,]` would be read as a type of view.
+  let kept = fm.kind(id) == .List and fm.node(wrap(id + 1)).end + 1 == close
+  let before = fm.opened
+  let group = fm.begin_group()
+  fm.token(whole.first)
+  fm.shift(2)
+  let empty = fm.docs.count
+  // Whether an argument is a block, whether the last one is, and what was open before that.
+  var hands = false
+  var handed = false
+  var earlier = before
+  var one = fm.first_part(id)
+  while true bound Views.most {
+    let later = one.end > whole.first + 1
+    one = fm.next_part(id, one) else { break }
+    if one.first >= close { break }
+    if one.kind == .Missing and fm.sign(one.first) == .Comma {
+      if kept { fm.token(one.first) } else { fm.comma(one.first, false) }
+      continue
     }
-    i = end
+    let own = if later and packed then fm.begin_group() else 0
+    fm.mark(.Break, later)
+    earlier = fm.opened
+    fm.part(one)
+    if own != 0 { fm.finish(own, .Group, fm.commented(wrap(one.first - 1), wrap(one.first + 1))) }
+    handed = one.kind == .Argument and fm.kind(wrap(one.node + 1)) == .Handed
+    hands = hands or handed
+    if ends and fm.ends_list(one.end) and fm.sign(one.first) != .Ellipsis { fm.mark(.Comma, false) }
   }
-  if trail_blank { wr_byte(&fm, '\n') }
-  fm.line = fm.nout
+  fm.above(close, fm.after_remark(), false)
+  let filled = fm.docs.count != empty
+  fm.shift(-2)
+  if filled { fm.mark(.Break, false) }
+  fm.bare(close)
+  if handed and earlier == before and fm.opened != before {
+    fm.finish(group, .Hugged, false)
+  } else {
+    let opened = hands and fm.opened != before
+    fm.finish(group, .Group, broken or opened or fm.commented(whole.first, whole.end))
+  }
 }
-positional fn write_text(fm: &Formatter, text: [u8], by: u32) {
-  let starts = fm.starts
-  if fm.has_note and not eq(text, ",") { new_line(&fm) }
-  if not fm.written and all_ws(text) { return }
-  if fm.has_begins {
-    if not fm.written {
-      let idx = fm.nstarts
-      if idx < length(starts) {
-        let slot = &starts[idx] else {
-          fm.overflow = true
-          return
-        }
-        slot.token = fm.begins
-        slot.line = fm.line
-        slot.indent = by
-        fm.nstarts = wrap(idx + 1)
-      } else {
-        fm.overflow = true
-      }
-    }
-    fm.has_begins = false
+
+// Puts down a list of values. Rows, as texts or as lists, stand one below the other where the author wrote them so: a
+// drawn map is read by eye. So do tuples and calls that were each written on a line of their own. Any other list is
+// packed, unless a call is in it, such as one that makes a struct.
+positional fn list(fm: &Formatter, id: u32) {
+  let whole = fm.node(id)
+  var at = wrap(id + 1)
+  let many = fm.node(at).next < whole.next
+  var rows = many
+  var apart = many
+  var calls = false
+  while at < whole.next bound Views.most {
+    let one = fm.kind(at)
+    rows = rows and (one == .Text or one == .List)
+    apart = apart and (one == .Group or one == .Invoke) and fm.fresh(fm.node(at).first)
+    calls = calls or one == .Invoke
+    at = fm.node(at).next
   }
+  fm.several(id, rows, not (rows or apart or calls), apart or (rows and fm.fresh(wrap(whole.first + 1))))
+}
+
+positional fn level(fm: &Formatter, id: u32) -> u32 {
+  let i = fm.node(wrap(id + 1)).end
+  return Grammar.precedence(kind = fm.sign(i), word = fm.tree.tokens.text(i))
+}
+
+// Puts down the operators of one level that stand one after the other, or an `else` after a value. A line may end before
+// each, but not before one that compares.
+positional fn operators(fm: &Formatter, id: u32) {
+  let whole = fm.node(id)
+  let same = fm.level(id)
+  // The first operand, in the innermost of the nodes: each begins with the one after it.
+  var at = wrap(id + 1)
+  while fm.kind(at) == .Binary and fm.level(at) == same bound Views.most { at = wrap(at + 1) }
+  let group = fm.begin_group()
+  tree(&fm, at)
+  fm.shift(4)
+  while at > id bound Views.most {
+    let left = fm.node(at)
+    if same == Grammar.compares { fm.space() } else { fm.mark(.Break, true) }
+    fm.token(left.end)
+    fm.space()
+    tree(&fm, left.next)
+    at = at - 1
+  }
+  fm.shift(-4)
+  fm.finish(group, .Group, fm.commented(whole.first, whole.end))
+}
+
+// Puts down an `if` that is a value, with all that hangs on its `else`.
+positional fn choice(fm: &Formatter, id: u32) {
+  let whole = fm.node(id)
+  let group = fm.begin_group()
+  var one = id
+  while true bound Views.most {
+    let given = wrap(one + 1)
+    let yes = fm.node(given).next
+    let no = fm.node(yes).next
+    fm.token(fm.node(one).first)
+    fm.space()
+    tree(&fm, given)
+    if one == id { fm.shift(4) }
+    let first = fm.begin_group()
+    fm.mark(.Break, true)
+    fm.token(fm.node(given).end)
+    fm.space()
+    tree(&fm, yes)
+    fm.finish(first, .Group, false)
+    fm.mark(.Break, true)
+    fm.token(fm.node(yes).end)
+    fm.space()
+    one = no
+    if fm.kind(no) != .Conditional { break }
+  }
+  tree(&fm, one)
+  fm.shift(-4)
+  fm.finish(group, .Group, fm.commented(whole.first, whole.end))
+}
+
+// ---- the page
+
+positional fn begins(text: [u8], with: [u8]) -> bool { return (text[0..length(with)] else "") == with }
+positional fn is_doc(text: [u8]) -> bool { return begins(text, "///") }
+
+// The bytes of the source that [one] stands for.
+positional fn said(fm: &Formatter, one: Doc) -> [u8] {
+  return fm.tree.tokens.source[one.start..one.start + one.length] else ""
+}
+
+// The columns before the comment [note] at the end of a line: as many as in the source, and two at least.
+positional fn before_note(fm: &Formatter, note: Doc) -> u32 {
+  return max(2, wrap(note.start - fm.tree.tokens.gap(note.wide)))
+}
+
+positional fn bytes(fm: &Formatter, text: [u8]) {
+  if not Rooms.push_bytes(to = &fm.out, bytes = text, from = &fm.from) { fm.full = true }
+}
+positional fn byte(fm: &Formatter, one: u8) {
+  if not Rooms.push(to = &fm.out, item = one, from = &fm.from) { fm.full = true }
+}
+positional fn spaces(fm: &Formatter, count: u32) { for _ in 0..count { fm.byte(' ') } }
+
+// Writes [text], [wide] columns, on a line that begins [by] columns in.
+positional fn write(fm: &Formatter, text: [u8], wide: u32, by: u32) {
+  // Nothing but a comma may follow a comment on its line.
+  if fm.note != none and text != "," { fm.new_line() }
   if not fm.written {
+    if text == "" or text == " " { return }
+    let starts = fm.starts
+    if let first = fm.begins { if first < length(starts) { starts[first] = (fm.out.count, by, fm.told, true) } }
+    fm.spaces(by)
     fm.column = by
     fm.written = true
-    wr_spaces(&fm, by)
+    fm.told = false
   }
-  wr_raw(&fm, text)
-  fm.column = wrap(fm.column + cols(text))
+  fm.begins = none
+  fm.bytes(text)
+  fm.column = wrap(fm.column + wide)
 }
-positional fn fits(fm: &Formatter, work_len: u32, of: u32, by: u32, shared: bool) -> bool {
-  let work = fm.work
-  let fstk = fm.fit_stack
-  let dp = fm.doc_parts
-  if length(fstk) == 0 { return false }
-  var left: i32 = wrap(to_i32(page_width) - to_i32(if fm.written then fm.column else by))
-  var ended = false
-  fstk[0] = FitWork(flat = true, doc = of)
-  var fsp: u32 = 1
-  var wi: i32 = wrap(to_i32(work_len) - 1)
-  let top_wi = wi
-  while left >= 0 bound Views.most {
-    if fsp == 0 {
-      if wi < 0 { return true }
-      let it = work[to_u32(wi)] else { return false }
-      wi = wi - 1
-      fstk[0] = FitWork(flat = it.flat, doc = it.doc)
-      fsp = 1
-    }
-    fsp = fsp - 1
-    let fw = fstk[fsp] else { return false }
-    let d = doc_at(&fm, fw.doc)
-    if d.kind == .Word {
-      let txt = word_bytes(&fm, d)
-      if ended and not eq(txt, ",") { return true }
-      left = sat(left - to_i32(cols(txt)))
-    } else if d.kind == .BlockText {
-      return false
-    } else if d.kind == .Note {
-      let txt = fm.source[d.start..wrap(d.start + d.len)] else ""
-      if shared and is_doc_line(txt) { return left >= to_i32(sat(d.aux + cols(txt))) }
-      ended = true
-    } else if d.kind == .LastComma {
-      if not fw.flat { left = left - 1 }
-    } else if d.kind == .Run {
-      var k = d.len
-      while k > 0 bound Views.most {
-        k = k - 1
-        let cid = dp[wrap(d.start + k)] else { return false }
-        if fsp >= length(fstk) { return false }
-        fstk[fsp] = FitWork(flat = fw.flat, doc = cid)
-        fsp = wrap(fsp + 1)
-      }
-    } else if d.kind == .Inner {
-      if fsp >= length(fstk) { return false }
-      fstk[fsp] = FitWork(flat = fw.flat, doc = d.len)
-      fsp = wrap(fsp + 1)
-    } else if d.kind == .Group {
-      if fsp >= length(fstk) { return false }
-      fstk[fsp] = FitWork(flat = fw.flat and not d.flag, doc = d.len)
-      fsp = wrap(fsp + 1)
-    } else if d.kind == .Either {
-      if fsp >= length(fstk) { return false }
-      fstk[fsp] = FitWork(flat = fw.flat, doc = d.start)
-      fsp = wrap(fsp + 1)
-    } else if d.kind == .Break {
-      if fw.flat { if d.flag { left = left - 1 } } else { return true }
-    } else if d.kind == .Above {
-      if wi != top_wi { return true }
-    } else if d.kind == .Line {
-      return true
-    }
+
+// Ends the line, if anything is written on it.
+positional fn new_line(fm: &Formatter) {
+  if not fm.written and fm.note == none { return }
+  while fm.out.count > fm.line and fm.out.get(fm.out.count - 1) == ' ' bound Views.most {
+    fm.out.count = wrap(fm.out.count - 1)
+    fm.column = wrap(fm.column - 1)
   }
-  return false
-}
-
-// ---- tree-to-doc builder step functions
-
-positional fn build_tok(fm: &Formatter, token: u32, want_above: bool) -> u32 {
-  var has_ov = false
-  var ov: u32 = 0
-  if want_above {
-    let o = over_comment(&fm, token)
-    if o >= 0 {
-      has_ov = true
-      ov = to_u32(o)
-    }
-  }
-  let t = tok(&fm, token)
-  let raw = fm.source[t.start..wrap(t.start + t.length)] else ""
-  let main = if t.has_value and is_triple(raw) then doc(&fm, .BlockText, false, false, token, 0, 0, -1)
-      else w_word(&fm, t.start, t.length)
-  let af = after_note(&fm, token)
-  if not has_ov and af < 0 { return main }
-  if has_ov and af >= 0 { return w_run3(&fm, ov, main, to_u32(af)) }
-  return if has_ov then w_run2(&fm, ov, main) else w_run2(&fm, main, to_u32(af))
-}
-
-positional fn arg_ends_handed(fm: &Formatter, node_id: u32) -> bool {
-  let nd = node_at(&fm, node_id)
-  if nd.count == 0 { return false }
-  let children = fm.children
-  let c = children[wrap(nd.children + nd.count - 1)] else { return false }
-  return c < 0 and node_at(&fm, to_u32(~c)).kind == .Handed
-}
-
-positional fn has_handed_arg(fm: &Formatter, ps: u32, pc: u32) -> bool {
-  for k in 0..pc {
-    let pp = part_at(&fm, wrap(ps + k))
-    if pp.node >= 0 and arg_ends_handed(&fm, to_u32(pp.node)) { return true }
-  }
-  return false
-}
-
-positional fn step_handed_args(fm: &Formatter, top: u32, f: BuildFrame) {
-  var cur = f
-  if cur.phase == 0 {
-    cur.before_open = fm.opened
-    cur.phase = 1
-    set_bf(&fm, top, cur)
-    var sf = mk_bf(bf_several, cur.node, cur.pstart, cur.count)
-    sf.aux = 1
-    push_bf(&fm, sf)
-  } else if cur.phase == 1 {
-    let each_doc = fm.last_doc
-    if fm.opened == cur.before_open {
-      pop_bf(&fm, top)
-      return
-    }
-    let docs = fm.docs
-    let slot = &docs[each_doc] else {
-      fm.overflow = true
-      pop_bf(&fm, top)
-      return
-    }
-    slot.flag = true
-    var last: u32 = 0
-    for k in 0..cur.count {
-      if part_at(&fm, wrap(cur.pstart + k)).node >= 0 { last = k }
-    }
-    cur.aux = each_doc
-    cur.aux2 = last
-    cur.before_open = fm.opened
-    cur.phase = 2
-    set_bf(&fm, top, cur)
-    push_bf(&fm, mk_bf(bf_words, cur.node, cur.pstart, last))
-  } else if cur.phase == 2 {
-    let head = fm.last_doc
-    let lp = part_at(&fm, wrap(cur.pstart + cur.aux2))
-    if fm.opened > cur.before_open or lp.node < 0 or not arg_ends_handed(&fm, to_u32(lp.node)) {
-      fm.last_doc = cur.aux
-      pop_bf(&fm, top)
-      return
-    }
-    cur.out_start = head
-    call_part(&fm, top, cur, 3, lp, true)
-  } else if cur.phase == 3 {
-    cur.idx = fm.last_doc
-    call_part(&fm, top, cur, 4, part_at(&fm, wrap(cur.pstart + cur.count - 1)), true)
-  } else {
-    let first = if cur.aux2 > 1 then w_run4(&fm, cur.out_start, w_sp(&fm), cur.idx, fm.last_doc)
-        else w_run3(&fm, cur.out_start, cur.idx, fm.last_doc)
-    fm.last_doc = w_either(&fm, first, cur.aux)
-    pop_bf(&fm, top)
-  }
-}
-
-positional fn push_node_dispatch(fm: &Formatter, f: BuildFrame, nd: Grammar.Node, ps: u32, pc: u32) {
-  if nd.kind == .File {
-    push_bf(&fm, mk_bf(bf_lines, f.node, ps, pc))
-  } else if nd.kind == .Module {
-    push_bf(&fm, mk_bf(bf_module, f.node, ps, pc))
-  } else if nd.kind == .If {
-    var nf = mk_bf(bf_if, f.node, ps, pc)
-    nf.before_open = fm.opened
-    push_bf(&fm, nf)
-  } else if nd.kind == .Binary {
-    push_bf(&fm, mk_bf(bf_operators, f.node, ps, pc))
-  } else if nd.kind == .Conditional {
-    push_bf(&fm, mk_bf(bf_cond, f.node, ps, pc))
-  } else if nd.kind == .Instead {
-    push_bf(&fm, mk_bf(bf_instead, f.node, ps, pc))
-  } else if nd.kind == .Arguments and pc == 3 and is_single_arg(&fm, part_at(&fm, wrap(ps + 1))) {
-    var nf = mk_bf(bf_words, f.node, ps, pc)
-    nf.flag = true
-    push_bf(&fm, nf)
-  } else if nd.kind == .Arguments and has_handed_arg(&fm, ps, pc) {
-    push_bf(&fm, mk_bf(bf_handed_args, f.node, ps, pc))
-  } else if nd.kind == .Arguments or nd.kind == .Parameters {
-    var nf = mk_bf(bf_several, f.node, ps, pc)
-    nf.aux = 1
-    push_bf(&fm, nf)
-  } else if nd.kind == .List and pc == 4 and tkind(&fm, part_at(&fm, wrap(ps + 2)).first) == .Comma {
-    push_bf(&fm, mk_bf(bf_singleton_list, f.node, ps, pc))
-  } else if nd.kind == .List {
-    var sub: u32 = 0
-    var all_rows = true
-    var has_invoke = false
-    for k in 0..pc {
-      let pp = part_at(&fm, wrap(ps + k))
-      if pp.node >= 0 {
-        sub = wrap(sub + 1)
-        let sk = node_at(&fm, to_u32(pp.node)).kind
-        if sk != .Text and sk != .List { all_rows = false }
-        if sk == .Invoke { has_invoke = true }
-      }
-    }
-    var nf = mk_bf(bf_several, f.node, ps, pc)
-    if sub > 1 and all_rows {
-      nf.aux = 1
-      if pc > 1 and on_nl(&fm, part_at(&fm, wrap(ps + 1)).first) { nf.aux2 = 1 }
-    } else if not has_invoke {
-      nf.flag = true
-    }
-    push_bf(&fm, nf)
-  } else if nd.kind == .Group {
-    var nf = mk_bf(if pc == 3 then bf_words else bf_several, f.node, ps, pc)
-    nf.flag = pc == 3
-    push_bf(&fm, nf)
-  }
-}
-
-positional fn step_node(fm: &Formatter, top: u32, f: BuildFrame) {
-  var cur = f
-  if cur.phase == 0 {
-    let nd = node_at(&fm, cur.node)
-    let ps = fm.ptop
-    let pc = collect(&fm, cur.node)
-    cur.pstart = ps
-    cur.count = pc
-    cur.phase = 1
-    set_bf(&fm, top, cur)
-    if nd.kind == .File
-        or nd.kind == .Module
-        or nd.kind == .If
-        or nd.kind == .Binary
-        or nd.kind == .Conditional
-        or nd.kind == .Instead
-        or nd.kind == .Arguments
-        or nd.kind == .Parameters
-        or nd.kind == .List
-        or nd.kind == .Group {
-      push_node_dispatch(&fm, cur, nd, ps, pc)
-      return
-    }
-    var open_i: i32 = -1
-    var after_i: i32 = -1
-    for k in 0..pc {
-      let pp = part_at(&fm, wrap(ps + k))
-      if open_i < 0 and pp.node < 0 and tkind(&fm, pp.first) == .OpenBrace { open_i = to_i32(k) }
-      if open_i >= 0 and after_i < 0 and pp.node >= 0 {
-        let sk = node_at(&fm, to_u32(pp.node)).kind
-        if sk == .Where or sk == .Fact { after_i = to_i32(k) }
-      }
-    }
-    if open_i >= 0 {
-      let oi = to_u32(open_i)
-      cur.aux = oi
-      cur.aux2 = if after_i > open_i then to_u32(after_i) else pc
-      cur.before_open = fm.opened
-      cur.out_start = fm.etop
-      cur.phase = 2
-      set_bf(&fm, top, cur)
-      if oi > 0 { push_bf(&fm, mk_bf(bf_words, cur.node, ps, oi)) }
+  if let note = fm.note {
+    fm.note = none
+    let text = fm.said(note)
+    let far = fm.before_note(note)
+    // One more than the first token of the item that ends here, or 0.
+    let item = fm.ends[note.wide] else 0
+    let start = fm.starts[item - 1] else Start(0, 0, false, false)
+    if start.begun and is_doc(text) and fm.column + far + Utf8.count(bytes = text) > page {
+      fm.move_up(text, start)
     } else {
-      push_bf(&fm, mk_bf(bf_words, cur.node, ps, pc))
-    }
-  } else if cur.phase == 1 {
-    fm.ptop = cur.pstart
-    pop_bf(&fm, top)
-  } else if cur.phase == 2 {
-    if cur.aux > 0 {
-      emit(&fm, fm.last_doc)
-      emit(&fm, w_sp(&fm))
-    }
-    cur.phase = 3
-    set_bf(&fm, top, cur)
-    let bc = cur.aux2 - cur.aux else 0
-    push_bf(&fm, mk_bf(bf_body, cur.node, wrap(cur.pstart + cur.aux), bc))
-  } else if cur.phase == 3 {
-    emit(&fm, w_group(&fm, fm.last_doc, fm.opened > cur.before_open, false))
-    if cur.aux2 < cur.count {
-      emit(&fm, w_sp(&fm))
-      cur.phase = 4
-      set_bf(&fm, top, cur)
-      push_bf(&fm, mk_bf(bf_words, cur.node, wrap(cur.pstart + cur.aux2), cur.count - cur.aux2))
-    } else {
-      fm.last_doc = w_emit_one(&fm, cur.out_start)
-      fm.etop = cur.out_start
-      fm.ptop = cur.pstart
-      pop_bf(&fm, top)
-    }
-  } else {
-    emit(&fm, fm.last_doc)
-    let ec = fm.etop - cur.out_start else 0
-    fm.last_doc = w_emit_run(&fm, cur.out_start, ec)
-    fm.etop = cur.out_start
-    fm.ptop = cur.pstart
-    pop_bf(&fm, top)
-  }
-}
-
-positional fn step_words(fm: &Formatter, top: u32, f: BuildFrame) {
-  var cur = f
-  if cur.phase == 0 {
-    cur.out_start = fm.etop
-    cur.idx = 0
-    cur.phase = 1
-    set_bf(&fm, top, cur)
-  } else if cur.phase == 1 {
-    if cur.idx >= cur.count {
-      fm.last_doc = w_emit_one(&fm, cur.out_start)
-      fm.etop = cur.out_start
-      pop_bf(&fm, top)
-      return
-    }
-    let within = node_at(&fm, cur.node).kind
-    if cur.idx > 0 and not cur.flag {
-      if gap_between(
-        &fm,
-        within,
-        part_at(&fm, wrap(cur.pstart + cur.idx - 1)),
-        part_at(&fm, wrap(cur.pstart + cur.idx)),
-      ) == 0 {
-        emit(&fm, w_sp(&fm))
-      }
-    }
-    let pp = part_at(&fm, wrap(cur.pstart + cur.idx))
-    cur.idx = wrap(cur.idx + 1)
-    call_part(&fm, top, cur, 2, pp, true)
-  } else {
-    emit(&fm, fm.last_doc)
-    cur.phase = 1
-    set_bf(&fm, top, cur)
-  }
-}
-
-positional fn step_lines(fm: &Formatter, top: u32, f: BuildFrame) {
-  var cur = f
-  if cur.phase == 0 {
-    cur.out_start = fm.etop
-    cur.idx = 0
-    cur.phase = 1
-    set_bf(&fm, top, cur)
-  } else if cur.phase == 1 {
-    if cur.idx >= cur.count {
-      let ec = fm.etop - cur.out_start else 0
-      fm.last_doc = w_emit_run(&fm, cur.out_start, ec)
-      fm.etop = cur.out_start
-      pop_bf(&fm, top)
-      return
-    }
-    let pp = part_at(&fm, wrap(cur.pstart + cur.idx))
-    if cur.idx > 0 { emit(&fm, next_line_doc(&fm, pp.first)) }
-    set_end(&fm, pp.last, pp.first)
-    emit(&fm, w_item(&fm, pp.first))
-    cur.idx = wrap(cur.idx + 1)
-    call_part(&fm, top, cur, 2, pp, true)
-  } else {
-    emit(&fm, fm.last_doc)
-    cur.phase = 1
-    set_bf(&fm, top, cur)
-  }
-}
-
-positional fn step_module(fm: &Formatter, top: u32, f: BuildFrame) {
-  var cur = f
-  if cur.phase == 0 {
-    var items_at = cur.count
-    for k in 0..cur.count {
-      let pp = part_at(&fm, wrap(cur.pstart + k))
-      if pp.node >= 0 {
-        let sk = node_at(&fm, to_u32(pp.node)).kind
-        if sk != .Raw and sk != .Takes {
-          items_at = k
-          break
-        }
-      }
-    }
-    if items_at > 0 { set_end(&fm, part_at(&fm, wrap(cur.pstart + items_at - 1)).last, node_at(&fm, cur.node).first) }
-    cur.aux = items_at
-    cur.out_start = fm.etop
-    cur.phase = 1
-    set_bf(&fm, top, cur)
-    push_bf(&fm, mk_bf(bf_words, cur.node, cur.pstart, items_at))
-  } else if cur.phase == 1 {
-    emit(&fm, fm.last_doc)
-    if cur.aux == cur.count {
-      fm.etop = cur.out_start
-      pop_bf(&fm, top)
-    } else {
-      emit(&fm, next_line_doc(&fm, part_at(&fm, wrap(cur.pstart + cur.aux)).first))
-      cur.phase = 2
-      set_bf(&fm, top, cur)
-      let lc = cur.count - cur.aux else 0
-      push_bf(&fm, mk_bf(bf_lines, cur.node, wrap(cur.pstart + cur.aux), lc))
-    }
-  } else {
-    emit(&fm, fm.last_doc)
-    let ec = fm.etop - cur.out_start else 0
-    fm.last_doc = w_emit_run(&fm, cur.out_start, ec)
-    fm.etop = cur.out_start
-    pop_bf(&fm, top)
-  }
-}
-
-positional fn step_if_chain(fm: &Formatter, top: u32, f: BuildFrame) {
-  var cur = f
-  if cur.kind == bf_if {
-    if cur.phase == 0 {
-      cur.phase = 1
-      set_bf(&fm, top, cur)
-      push_bf(&fm, mk_bf(bf_chain, cur.node, cur.pstart, cur.count))
-    } else {
-      fm.last_doc = w_group(&fm, fm.last_doc, fm.opened > cur.before_open, false)
-      pop_bf(&fm, top)
-    }
-    return
-  }
-  if cur.phase == 0 {
-    cur.out_start = fm.etop
-    cur.idx = 0
-    cur.phase = 1
-    set_bf(&fm, top, cur)
-  } else if cur.phase == 1 {
-    if cur.idx >= cur.count {
-      let ec = fm.etop - cur.out_start else 0
-      fm.last_doc = w_emit_run(&fm, cur.out_start, ec)
-      fm.etop = cur.out_start
-      pop_bf(&fm, top)
-      return
-    }
-    if cur.idx > 0 { emit(&fm, w_sp(&fm)) }
-    let pp = part_at(&fm, wrap(cur.pstart + cur.idx))
-    let ci = cur.idx
-    cur.idx = wrap(cur.idx + 1)
-    let sk = if pp.node >= 0 then node_at(&fm, to_u32(pp.node)).kind else .Missing
-    if pp.node >= 0 and (sk == .Block or (ci > 0 and sk == .If)) {
-      let cid = to_u32(pp.node)
-      let bps = fm.ptop
-      let bpc = collect(&fm, cid)
-      cur.aux2 = bps
-      cur.flag = true
-      cur.phase = 2
-      set_bf(&fm, top, cur)
-      push_bf(&fm, mk_bf(if sk == .Block then bf_body else bf_chain, cid, bps, bpc))
-    } else {
-      cur.flag = false
-      call_part(&fm, top, cur, 2, pp, true)
-    }
-  } else {
-    if cur.flag { fm.ptop = cur.aux2 }
-    emit(&fm, fm.last_doc)
-    cur.phase = 1
-    set_bf(&fm, top, cur)
-  }
-}
-
-positional fn step_body(fm: &Formatter, top: u32, f: BuildFrame) {
-  var cur = f
-  if cur.phase == 0 {
-    if cur.count < 2 {
-      fm.last_doc = w_empty(&fm)
-      pop_bf(&fm, top)
-      return
-    }
-    let n = cur.count - 2
-    var is_open = has_comment(&fm, part_at(&fm, cur.pstart).first, part_at(&fm, wrap(cur.pstart + cur.count - 1)).last)
-    var fin: i32 = -1
-    for k in 0..n {
-      let pp = part_at(&fm, wrap(cur.pstart + 1 + k))
-      if on_nl(&fm, pp.first) { is_open = true }
-      if pp.node >= 0 { fin = to_i32(k) }
-    }
-    if on_nl(&fm, part_at(&fm, wrap(cur.pstart + cur.count - 1)).first) { is_open = true }
-    cur.flag = is_open
-    cur.before_open = fm.opened
-    cur.aux = to_u32(wrap(fin + 1))
-    cur.out_start = fm.etop
-    cur.idx = 0
-    cur.phase = 1
-    set_bf(&fm, top, cur)
-    return
-  }
-  let n = cur.count - 2
-  let knd = node_at(&fm, cur.node).kind
-  if cur.phase == 1 {
-    if cur.idx >= n {
-      let close_tok = part_at(&fm, wrap(cur.pstart + cur.count - 1)).first
-      let drop = cur.aux < n
-      let ov = over_closing(&fm, drop, if drop then part_at(&fm, wrap(cur.pstart + n)).first else 0, close_tok)
-      if ov >= 0 {
-        let ovd = doc_at(&fm, to_u32(ov))
-        let comments = fm.comments
-        let first_cl = comments[ovd.start] else CommentLine(start = 0, len = 0, blank = false)
-        let fb = if ovd.len > 0 then first_cl.blank else false
-        emit(&fm, w_line(&fm, fb))
-        emit(&fm, to_u32(ov))
-      }
-      if cur.flag or fm.opened > cur.before_open { fm.opened = wrap(fm.opened + 1) }
-      let bec = fm.etop - cur.out_start else 0
-      let body_run = w_emit_run(&fm, cur.out_start, bec)
-      fm.etop = cur.out_start
-      fm.last_doc = w_run4(
-        &fm,
-        build_tok(&fm, part_at(&fm, cur.pstart).first, true),
-        w_inner(&fm, 2, body_run),
-        w_brk(&fm, true),
-        build_tok(&fm, close_tok, false),
-      )
-      pop_bf(&fm, top)
-      return
-    }
-    let pp = part_at(&fm, wrap(cur.pstart + 1 + cur.idx))
-    let ci = cur.idx
-    cur.idx = wrap(cur.idx + 1)
-    if pp.node < 0 {
-      if to_i32(ci) < wrap(to_i32(cur.aux) - 1) {
-        emit(&fm, build_tok(&fm, pp.first, true))
-      } else {
-        let af = after_note(&fm, pp.first)
-        if af >= 0 and over_comment(&fm, pp.first) < 0 { emit(&fm, to_u32(af)) }
-      }
-      set_bf(&fm, top, cur)
-    } else {
-      cur.aux2 = if ci > 0 and on_nl(&fm, pp.first) then next_line_doc(&fm, pp.first) else w_brk(&fm, true)
-      set_end(&fm, pp.last, pp.first)
-      call_part(&fm, top, cur, 2, pp, true)
-    }
-  } else {
-    let ci = sat(cur.idx - 1)
-    let pp = part_at(&fm, wrap(cur.pstart + 1 + ci))
-    var idoc = w_run3(&fm, cur.aux2, w_item(&fm, pp.first), fm.last_doc)
-    if (knd == .Struct or knd == .Enum or knd == .State) and ci > 0 and doc_at(&fm, cur.aux2).kind == .Break {
-      idoc = w_group(&fm, idoc, false, true)
-    }
-    emit(&fm, idoc)
-    if knd == .Budget and to_i32(ci) == wrap(to_i32(cur.aux) - 1) { emit(&fm, w_comma(&fm)) }
-    cur.phase = 1
-    set_bf(&fm, top, cur)
-  }
-}
-
-positional fn step_several(fm: &Formatter, top: u32, f: BuildFrame) {
-  var cur = f
-  if cur.phase == 0 {
-    if cur.count < 2 {
-      fm.last_doc = w_empty(&fm)
-      pop_bf(&fm, top)
-      return
-    }
-    let n = cur.count - 2
-    var fin: i32 = -1
-    for k in 0..n {
-      let pp = part_at(&fm, wrap(cur.pstart + 1 + k))
-      if not (pp.node < 0 and tkind(&fm, pp.first) == .Comma) { fin = to_i32(k) }
-    }
-    cur.before_open = to_u32(wrap(fin + 1))
-    cur.out_start = fm.etop
-    cur.idx = 0
-    cur.phase = 1
-    set_bf(&fm, top, cur)
-  } else if cur.phase == 1 {
-    let n = cur.count - 2
-    let open_tok = part_at(&fm, cur.pstart).first
-    let close_tok = part_at(&fm, wrap(cur.pstart + cur.count - 1)).first
-    if cur.idx >= n {
-      let drop = cur.before_open < n
-      let ov = over_closing(&fm, drop, if drop then part_at(&fm, wrap(cur.pstart + n)).first else 0, close_tok)
-      if ov >= 0 {
-        emit(&fm, w_line(&fm, false))
-        emit(&fm, to_u32(ov))
-      }
-      let ec = fm.etop - cur.out_start else 0
-      let od = build_tok(&fm, open_tok, true)
-      let cd = build_tok(&fm, close_tok, false)
-      let open = cur.aux2 != 0 or has_comment(&fm, open_tok, close_tok)
-      let child = if ec == 0 then w_run2(&fm, od, cd)
-          else w_run4(&fm, od, w_inner(&fm, 2, w_emit_run(&fm, cur.out_start, ec)), w_brk(&fm, false), cd)
-      fm.last_doc = w_group(&fm, child, open, false)
-      fm.etop = cur.out_start
-      pop_bf(&fm, top)
-      return
-    }
-    let pp = part_at(&fm, wrap(cur.pstart + 1 + cur.idx))
-    let ci = cur.idx
-    cur.idx = wrap(cur.idx + 1)
-    if pp.node < 0 and tkind(&fm, pp.first) == .Comma {
-      if to_i32(ci) < wrap(to_i32(cur.before_open) - 1) {
-        emit(&fm, build_tok(&fm, pp.first, true))
-      } else {
-        let af = after_note(&fm, pp.first)
-        if af >= 0 and over_comment(&fm, pp.first) < 0 { emit(&fm, to_u32(af)) }
-      }
-      set_bf(&fm, top, cur)
-    } else {
-      call_part(&fm, top, cur, 2, pp, true)
-    }
-  } else {
-    let ci = sat(cur.idx - 1)
-    let pp = part_at(&fm, wrap(cur.pstart + 1 + ci))
-    var idoc = w_run2(&fm, w_brk(&fm, ci != 0), fm.last_doc)
-    if cur.flag and ci > 0 { idoc = w_group(&fm, idoc, find_cc(trivia(&fm, pp.first)) >= 0, false) }
-    emit(&fm, idoc)
-    if cur.aux != 0 and to_i32(ci) == wrap(to_i32(cur.before_open) - 1) and tkind(&fm, pp.first) != .Ellipsis {
-      emit(&fm, w_comma(&fm))
-    }
-    cur.phase = 1
-    set_bf(&fm, top, cur)
-  }
-}
-
-positional fn step_singleton_list(fm: &Formatter, top: u32, f: BuildFrame) {
-  if f.phase == 0 {
-    call_part(&fm, top, f, 1, part_at(&fm, wrap(f.pstart + 1)), true)
-    return
-  }
-  let p0 = part_at(&fm, f.pstart).first
-  let p2 = part_at(&fm, wrap(f.pstart + 2)).first
-  let p3 = part_at(&fm, wrap(f.pstart + 3)).first
-  let inner = w_run3(&fm, w_brk(&fm, false), fm.last_doc, build_tok(&fm, p2, true))
-  let quad = w_run4(&fm, build_tok(&fm, p0, true), w_inner(&fm, 2, inner), w_brk(&fm, false), build_tok(&fm, p3, true))
-  fm.last_doc = w_group(&fm, quad, has_comment(&fm, p0, p3), false)
-  pop_bf(&fm, top)
-}
-
-positional fn step_operators(fm: &Formatter, top: u32, f: BuildFrame) {
-  var cur = f
-  if cur.phase == 0 {
-    cur.aux = op_level(&fm, cur.node)
-    cur.out_start = fm.etop
-    cur.aux2 = cur.node
-    cur.phase = 1
-    set_bf(&fm, top, cur)
-  } else if cur.phase == 1 {
-    let ps = fm.ptop
-    let pc = collect(&fm, cur.aux2)
-    if pc < 3 {
-      cur.phase = 4
-      set_bf(&fm, top, cur)
-      push_bf(&fm, mk_bf(bf_words, cur.aux2, ps, pc))
-    } else {
-      cur.idx = ps
-      call_part(&fm, top, cur, 2, part_at(&fm, wrap(ps + 2)), true)
-    }
-  } else if cur.phase == 2 {
-    emit(&fm, fm.last_doc)
-    emit(&fm, w_sp(&fm))
-    call_part(&fm, top, cur, 3, part_at(&fm, wrap(cur.idx + 1)), true)
-  } else if cur.phase == 3 {
-    emit(&fm, fm.last_doc)
-    emit(&fm, if cur.aux == Grammar.compares then w_sp(&fm) else w_brk(&fm, true))
-    let lp = part_at(&fm, cur.idx)
-    fm.ptop = cur.idx
-    if lp.node >= 0 {
-      let lid = to_u32(lp.node)
-      if node_at(&fm, lid).kind == .Binary and op_level(&fm, lid) == cur.aux {
-        cur.aux2 = lid
-        cur.phase = 1
-        set_bf(&fm, top, cur)
-        return
-      }
-    }
-    call_part(&fm, top, cur, 4, lp, true)
-  } else {
-    let ec = fm.etop - cur.out_start else 0
-    let ep = fm.emit
-    var a: u32 = 0
-    while a * 2 < ec bound Views.most {
-      let b = ec - 1 - a
-      if a < b {
-        let ia = wrap(cur.out_start + a)
-        let ib = wrap(cur.out_start + b)
-        let ta = ep[ia] else 0
-        let tb = ep[ib] else 0
-        if ia < length(ep) { ep[ia] = tb }
-        if ib < length(ep) { ep[ib] = ta }
-      }
-      a = wrap(a + 1)
-    }
-    let open = has_comment(&fm, part_at(&fm, cur.pstart).first, part_at(&fm, wrap(cur.pstart + cur.count - 1)).last)
-    fm.last_doc = w_group(
-      &fm,
-      w_run2(&fm, fm.last_doc, w_inner(&fm, 4, w_emit_run(&fm, cur.out_start, ec))),
-      open,
-      false,
-    )
-    fm.etop = cur.out_start
-    pop_bf(&fm, top)
-  }
-}
-
-positional fn step_cond_choice(fm: &Formatter, top: u32, f: BuildFrame) {
-  var cur = f
-  if cur.kind == bf_cond {
-    if cur.phase == 0 {
-      cur.out_start = fm.etop
-      call_part(&fm, top, cur, 1, part_at(&fm, cur.pstart), true)
-    } else if cur.phase == 1 {
-      emit(&fm, fm.last_doc)
-      emit(&fm, w_sp(&fm))
-      call_part(&fm, top, cur, 2, part_at(&fm, wrap(cur.pstart + 1)), true)
-    } else if cur.phase == 2 {
-      emit(&fm, fm.last_doc)
-      cur.phase = 3
-      set_bf(&fm, top, cur)
-      push_bf(&fm, mk_bf(bf_choice, cur.node, cur.pstart, cur.count))
-    } else {
-      emit(&fm, w_inner(&fm, 4, fm.last_doc))
-      let open = has_comment(&fm, part_at(&fm, cur.pstart).first, part_at(&fm, wrap(cur.pstart + cur.count - 1)).last)
-      let ec = fm.etop - cur.out_start else 0
-      fm.last_doc = w_group(&fm, w_emit_run(&fm, cur.out_start, ec), open, false)
-      fm.etop = cur.out_start
-      pop_bf(&fm, top)
-    }
-    return
-  }
-  if cur.phase == 0 {
-    cur.out_start = fm.etop
-    cur.before_open = fm.ptop
-    call_part(&fm, top, cur, 1, part_at(&fm, wrap(cur.pstart + 2)), true)
-  } else if cur.phase == 10 {
-    call_part(&fm, top, cur, 1, part_at(&fm, wrap(cur.pstart + 2)), true)
-  } else if cur.phase == 1 {
-    cur.aux = fm.last_doc
-    call_part(&fm, top, cur, 2, part_at(&fm, wrap(cur.pstart + 3)), true)
-  } else if cur.phase == 2 {
-    emit(&fm, w_group(&fm, w_run4(&fm, w_brk(&fm, true), cur.aux, w_sp(&fm), fm.last_doc), false, false))
-    emit(&fm, w_brk(&fm, true))
-    call_part(&fm, top, cur, 3, part_at(&fm, wrap(cur.pstart + 4)), true)
-  } else if cur.phase == 3 {
-    emit(&fm, fm.last_doc)
-    emit(&fm, w_sp(&fm))
-    let p5 = part_at(&fm, wrap(cur.pstart + 5))
-    if p5.node >= 0 and node_at(&fm, to_u32(p5.node)).kind == .Conditional {
-      let ips = fm.ptop
-      let ipc = collect(&fm, to_u32(p5.node))
-      cur.pstart = ips
-      cur.count = ipc
-      cur.aux2 = ips
-      cur.flag = true
-      call_part(&fm, top, cur, 4, part_at(&fm, ips), true)
-    } else {
-      call_part(&fm, top, cur, 6, p5, true)
-    }
-  } else if cur.phase == 4 {
-    emit(&fm, fm.last_doc)
-    emit(&fm, w_sp(&fm))
-    call_part(&fm, top, cur, 5, part_at(&fm, wrap(cur.pstart + 1)), true)
-  } else if cur.phase == 5 {
-    emit(&fm, fm.last_doc)
-    cur.phase = 10
-    set_bf(&fm, top, cur)
-  } else {
-    emit(&fm, fm.last_doc)
-    let ec = fm.etop - cur.out_start else 0
-    fm.last_doc = w_emit_run(&fm, cur.out_start, ec)
-    fm.etop = cur.out_start
-    fm.ptop = cur.before_open
-    pop_bf(&fm, top)
-  }
-}
-
-positional fn step_instead(fm: &Formatter, top: u32, f: BuildFrame) {
-  var cur = f
-  if cur.phase == 0 {
-    call_part(&fm, top, cur, 1, part_at(&fm, cur.pstart), true)
-  } else if cur.phase == 1 {
-    cur.aux = fm.last_doc
-    call_part(&fm, top, cur, 2, part_at(&fm, wrap(cur.pstart + 1)), true)
-  } else if cur.phase == 2 {
-    cur.aux2 = fm.last_doc
-    call_part(&fm, top, cur, 3, part_at(&fm, wrap(cur.pstart + 2)), true)
-  } else {
-    let quad = w_run4(&fm, w_brk(&fm, true), cur.aux2, w_sp(&fm), fm.last_doc)
-    let open = has_comment(&fm, part_at(&fm, cur.pstart).first, part_at(&fm, wrap(cur.pstart + 2)).last)
-    fm.last_doc = w_group(&fm, w_run2(&fm, cur.aux, w_inner(&fm, 4, quad)), open, false)
-    pop_bf(&fm, top)
-  }
-}
-
-positional fn build_root(fm: &Formatter, root_id: u32) -> u32 {
-  let frames = fm.frames
-  push_bf(&fm, mk_bf(bf_node, root_id, 0, 0))
-  while fm.sp > 0 bound Views.most {
-    let top = fm.sp - 1
-    let f = frames[top] else {
-      fm.overflow = true
-      return fm.last_doc
-    }
-    if f.kind == bf_token {
-      fm.last_doc = build_tok(&fm, f.node, f.flag)
-      pop_bf(&fm, top)
-    } else if f.kind == bf_node {
-      step_node(&fm, top, f)
-    } else if f.kind == bf_words {
-      step_words(&fm, top, f)
-    } else if f.kind == bf_lines {
-      step_lines(&fm, top, f)
-    } else if f.kind == bf_module {
-      step_module(&fm, top, f)
-    } else if f.kind == bf_if or f.kind == bf_chain {
-      step_if_chain(&fm, top, f)
-    } else if f.kind == bf_body {
-      step_body(&fm, top, f)
-    } else if f.kind == bf_several {
-      step_several(&fm, top, f)
-    } else if f.kind == bf_singleton_list {
-      step_singleton_list(&fm, top, f)
-    } else if f.kind == bf_operators {
-      step_operators(&fm, top, f)
-    } else if f.kind == bf_cond or f.kind == bf_choice {
-      step_cond_choice(&fm, top, f)
-    } else if f.kind == bf_instead {
-      step_instead(&fm, top, f)
-    } else if f.kind == bf_handed_args {
-      step_handed_args(&fm, top, f)
-    } else {
-      pop_bf(&fm, top)
+      fm.spaces(far)
+      fm.bytes(text)
     }
   }
-  return fm.last_doc
-}
-
-positional fn render_block_text(fm: &Formatter, start: u32, indent: u32) {
-  write_text(&fm, "\"\"\"", indent)
-  let t = tok(&fm, start)
-  let val = fm.values[t.value_start..wrap(t.value_start + t.value_length)] else ""
-  var p: u32 = 0
-  let vn = u32(length(val))
-  while true bound Views.most {
-    var e = p
-    while e < vn and val[e] != '\n' bound Views.most { e = wrap(e + 1) }
-    wr_byte(&fm, '\n')
-    let part = val[p..e]
-    if length(part) > 0 {
-      wr_spaces(&fm, indent)
-      wr_raw(&fm, part)
-    }
-    if length(part) > 0 and part[length(part) - 1] == '\r' { wr_byte(&fm, '\r') }
-    if e >= vn { break }
-    p = wrap(e + 1)
-  }
-  wr_byte(&fm, '\n')
-  fm.line = fm.nout
+  fm.byte('\n')
+  fm.line = fm.out.count
   fm.column = 0
   fm.written = false
-  write_text(&fm, "\"\"\"", indent)
 }
 
-positional fn render(fm: &Formatter, root_doc: u32) {
-  let work = fm.work
-  let dp = fm.doc_parts
-  let out = fm.out
-  if length(work) == 0 {
-    fm.overflow = true
+// Writes the comment `///` for which the line has no room above the item that ends there.
+positional fn move_up(fm: &Formatter, text: [u8], start: Start) {
+  let from = fm.out.count
+  if start.told {
+    fm.spaces(start.by)
+    fm.bytes("///\n")
+  }
+  fm.fill(text, start.by)
+  fm.end_filled()
+  // It lies at the end now, and changes places with all that was written since the item began.
+  let since = &fm.out.used()[start.line..fm.out.count] else { return }
+  let middle: u32 = from - start.line else { return }
+  if middle > length(since) { return }
+  Lists.reverse(items = &since[0..middle])
+  Lists.reverse(items = &since[middle..length(since)])
+  Lists.reverse(items = &since)
+}
+
+// Writes the words of a line of a comment `///`, as many on a line as fit. An empty line and one that is indented stay as
+// they are.
+positional fn fill(fm: &Formatter, text: [u8], by: u32) {
+  let words = text[3..length(text)] else ""
+  if words == "" or begins(words, "    ") {
+    fm.end_filled()
+    fm.spaces(by)
+    fm.bytes(text)
+    fm.byte('\n')
     return
   }
-  work[0] = Work(indent = 0, flat = false, doc = root_doc)
-  var wsp: u32 = 1
-  while wsp > 0 bound Views.most {
-    wsp = wsp - 1
-    let it = work[wsp] else {
-      fm.overflow = true
-      break
+  var at: u64 = 0
+  while at < length(words) bound Views.most {
+    let end = Near.end_of(words, at)
+    let word = words[at..end]
+    at = wrap(end + 1)
+    if word == "" { continue }
+    let wide = wrap(Utf8.count(bytes = word) + 1)
+    if by + fm.filled + wide > page { fm.end_filled() }
+    if fm.filled == 0 {
+      fm.spaces(by)
+      fm.bytes("///")
+      fm.filled = 3
     }
-    let d = doc_at(&fm, it.doc)
-    if d.kind == .Word {
-      write_text(&fm, word_bytes(&fm, d), it.indent)
-    } else if d.kind == .BlockText {
-      render_block_text(&fm, d.start, it.indent)
-    } else if d.kind == .LastComma {
-      if not it.flat { write_text(&fm, ",", it.indent) }
-    } else if d.kind == .Run {
-      var k = d.len
-      while k > 0 bound Views.most {
-        k = k - 1
-        let cid = dp[wrap(d.start + k)] else {
-          fm.overflow = true
-          break
+    fm.byte(' ')
+    fm.bytes(word)
+    fm.filled = wrap(fm.filled + wide)
+  }
+}
+
+positional fn end_filled(fm: &Formatter) {
+  if fm.filled > 0 { fm.byte('\n') }
+  fm.filled = 0
+}
+
+// Writes the comment at [at] in the document on lines of its own.
+positional fn remark(fm: &Formatter, at: u32, by: u32) {
+  let docs = fm.docs.used()
+  let one = docs[at] else { return }
+  let text = fm.said(one)
+  fm.new_line()
+  fm.told = is_doc(text)
+  if fm.told {
+    fm.fill(text, by)
+    // The words of the next line go on where these end.
+    let next = docs[at + 1] else { return }
+    if next.op == .Remark and is_doc(fm.said(next)) { return }
+    fm.end_filled()
+  } else {
+    fm.spaces(by)
+    fm.bytes(text)
+    fm.byte('\n')
+  }
+  fm.line = fm.out.count
+}
+
+// Writes the string over several lines that is the token [i]. Its lines begin where the line does that it stands on.
+positional fn write_text(fm: &Formatter, i: u32, by: u32) {
+  fm.write("\"\"\"", 3, by)
+  let rest = stack(Texts.Cursor)
+  rest.rest = fm.tree.tokens.value(i)
+  var more = true
+  while more bound Views.most {
+    var line = rest.rest
+    more = false
+    if let part = rest.read_until('\n') {
+      line = part
+      more = true
+    }
+    fm.byte('\n')
+    if line != "" { fm.spaces(by) }
+    fm.bytes(line)
+    // Before the end of a line it would be part of that.
+    if (line[length(line) - 1] else 0) == '\r' { fm.byte('\r') }
+  }
+  fm.line = fm.out.count
+  fm.new_line()
+  fm.write("\"\"\"", 3, by)
+}
+
+// How the group [one] in [around] is written, where [fits] says that it fits.
+positional fn frame(around: Frame, one: Doc, fits: bool) -> Frame {
+  if one.op == .Hugged { return (around.by, around.flat and fits, fits) }
+  return (around.by, not one.flag and (around.flat or fits))
+}
+
+// Whether the group at [at] fits on the line, with what follows it up to where that can end.
+positional fn fits(fm: &Formatter, at: u32, by: u32) -> bool {
+  let docs = fm.docs.used()
+  let around = fm.frames.used()
+  let group = docs[at] else { return false }
+  var left: i32 = wrap(page - (if fm.written then fm.column else by))
+  var here = Frame(0, true)
+  var out = fm.frames.count     // how many of the groups around it do not end before this
+  var noted = false             // whether the line ends with a comment, so that only a comma may follow
+  fm.ahead.count = 0
+  for one in docs[at + 1..length(docs)] {
+    match one.op {
+      Word {
+        if noted and not one.flag { return true }
+        left = wrap(left - one.wide)
+      }
+      Space {
+        if noted { return true }
+        left = wrap(left - 1)
+      }
+      Text { return false }
+      Break {
+        if not here.flat and not here.hugged { return true }
+        if one.flag { left = wrap(left - 1) }
+      }
+      Comma { if not here.flat and not here.hugged { left = wrap(left - 1) } }
+      Note {
+        let text = fm.said(one)
+        if group.op == .Member and is_doc(text) {
+          return left >= wrap(fm.before_note(one) + Utf8.count(bytes = text))
         }
-        if wsp < length(work) {
-          work[wsp] = Work(indent = it.indent, flat = it.flat, doc = cid)
-          wsp = wrap(wsp + 1)
+        noted = true
+      }
+      Remark { if out < length(around) { return true } }
+      Group, Member, Hugged {
+        if not Rooms.push(to = &fm.ahead, item = here, from = &fm.from) { fm.full = true }
+        here = here.frame(one, one.op == .Hugged)
+      }
+      End {
+        if let last = fm.ahead.pop() {
+          here = last
         } else {
-          fm.overflow = true
+          out = wrap(out - 1)
+          here = around[out] else { return true }
         }
       }
-    } else if d.kind == .Inner {
-      if wsp < length(work) {
-        work[wsp] = Work(indent = wrap(it.indent + d.start), flat = it.flat, doc = d.len)
-        wsp = wrap(wsp + 1)
-      } else {
-        fm.overflow = true
+      Blank, Item, Shift { }
+    }
+    if left < 0 { return false }
+  }
+  return true
+}
+
+// Writes the document.
+positional fn write_all(fm: &Formatter) {
+  var here = Frame(0)
+  for at in 0..fm.docs.count {
+    let one = fm.docs.get(at) else { return }
+    let flat = here.flat or here.hugged
+    match one.op {
+      Word { fm.write(fm.said(one), one.wide, here.by) }
+      Text { fm.write_text(one.start, here.by) }
+      Space { fm.write(" ", 1, here.by) }
+      Break {
+        if flat { fm.write(if one.flag then " " else "", if one.flag then 1 else 0, here.by) } else { fm.new_line() }
       }
-    } else if d.kind == .Group {
-      let flat = not d.flag and (it.flat or fits(&fm, wsp, d.len, it.indent, d.shared))
-      if wsp < length(work) {
-        work[wsp] = Work(indent = it.indent, flat = flat, doc = d.len)
-        wsp = wrap(wsp + 1)
-      } else {
-        fm.overflow = true
+      Comma { if not flat { fm.write(",", 1, here.by) } }
+      Blank {
+        fm.new_line()
+        fm.byte('\n')
+        fm.line = fm.out.count
       }
-    } else if d.kind == .Either {
-      let pick = if fits(&fm, wsp, d.start, it.indent, false) then d.start else d.len
-      if wsp < length(work) {
-        work[wsp] = Work(indent = it.indent, flat = it.flat, doc = pick)
-        wsp = wrap(wsp + 1)
-      } else {
-        fm.overflow = true
+      Remark { fm.remark(at, here.by) }
+      // A second comment for the end of a line, such as after a comma that went, has a line of its own.
+      Note { if fm.note == none { fm.note = one } else { fm.remark(at, here.by) } }
+      Item { fm.begins = one.start }
+      Shift { if not here.hugged { here.by = wrap(here.by + one.start) } }
+      Group, Member, Hugged {
+        if not Rooms.push(to = &fm.frames, item = here, from = &fm.from) { fm.full = true }
+        let open = one.flag or (here.flat and one.op != .Hugged)
+        here = here.frame(one, not open and fm.fits(at, here.by))
       }
-    } else if d.kind == .Break {
-      if it.flat { if d.flag { write_text(&fm, " ", it.indent) } } else { new_line(&fm) }
-    } else if d.kind == .Line {
-      new_line(&fm)
-      if d.flag {
-        wr_byte(&fm, '\n')
-        fm.line = fm.nout
-      }
-    } else if d.kind == .Note {
-      if not fm.has_note {
-        fm.has_note = true
-        fm.note_start = d.start
-        fm.note_len = d.len
-        fm.note_gap = d.aux
-        fm.note_first = d.first
-      } else {
-        let cs = fm.ncomments
-        add_comment(&fm, d.start, d.len, false)
-        emit_above(&fm, cs, 1, false, it.indent)
-      }
-    } else if d.kind == .Item {
-      fm.has_begins = true
-      fm.begins = d.start
-    } else if d.kind == .Above {
-      emit_above(&fm, d.start, d.len, d.flag, it.indent)
+      End { here = fm.frames.pop() else { return } }
     }
   }
-  new_line(&fm)
-  while fm.nout > 0 bound Views.most {
-    if (out[fm.nout - 1] else 0) != '\n' { break }
-    fm.nout = fm.nout - 1
+  fm.new_line()
+  while fm.out.get(wrap(fm.out.count - 1)) == '\n' bound Views.most {
+    fm.out.count = wrap(fm.out.count - 1)
   }
-  wr_byte(&fm, '\n')
+  fm.byte('\n')
 }
 
-/// Formats `source` using its token stream, decoded multiline string values, and syntax tree into caller buffers.
-export fn format(
-  source: [u8],
-  tokens: [Words.Token],
-  values: [u8],
-  nodes: [Grammar.Node],
-  children: [i32],
-  out: &[u8],
-  docs: &[Doc],
-  doc_parts: &[u32],
-  comments: &[CommentLine],
-  work: &[Work],
-  fit_stack: &[FitWork],
-  ends: &[i32],
-  starts: &[LineStart],
-) -> FormatResult {
-  if length(nodes) == 0 { return FormatResult(written = 0, overflow = false) }
-  for i in 0..length(ends) { ends[i] = -1 }
-  let frames = stack([BuildFrame; max_build_frames])
-  let parts = stack([Part; max_parts])
-  let emit_buf = stack([u32; max_emit_items])
+/// Returns the text of [tree], whose source has no mistake, as it should be written, in room from [from], or `none` if
+/// [from] has too little room.
+export fn format(tree: &Grammar.Tree, from: &Memory.Source) -> [u8]? {
   let fm = stack(Formatter)
-  fm.source = source
-  fm.tokens = tokens
-  fm.values = values
-  fm.nodes = nodes
-  fm.children = children
-  fm.out = out
-  fm.docs = docs
-  fm.doc_parts = doc_parts
-  fm.comments = comments
-  fm.work = work
-  fm.fit_stack = fit_stack
-  fm.ends = ends
-  fm.starts = starts
-  fm.frames = frames
-  fm.parts = parts
-  fm.emit = emit_buf
-  render(&fm, build_root(&fm, u32(length(nodes) - 1)))
-  return FormatResult(written = fm.nout, overflow = fm.overflow)
+  fm.tree = tree
+  fm.from = from
+  let count = length(tree.tokens.kinds)
+  fm.ends = room([u32; count], &from) else { return none }
+  fm.starts = room([Start; count], &from) else { return none }
+  // As much as nearly every source needs, so that they need not move. Room that is not written to costs no time.
+  if not Rooms.reserve(of = &fm.docs, least = 4 * count, from = &from)
+      or not Rooms.reserve(of = &fm.out, least = 2 * length(tree.tokens.source), from = &from) {
+    return none
+  }
+  tree(&fm, 0)
+  fm.write_all()
+  if fm.full { return none }
+  return fm.out.used()
 }
 
-// ---- laws & examples
+// ---- examples
 
-positional fn format_once(source: [u8], out: &[u8]) -> FormatResult {
-  let tokens = stack([Words.Token; 128])
-  let values = stack([u8; 256])
-  let lex_diags = stack([Words.Diag; 16])
-  let lex = Words.scan(source = source, tokens = tokens, values = values, diags = lex_diags)
-  if lex.overflow or lex.diags > 0 { return FormatResult(written = 0, overflow = true) }
-  let nodes = stack([Grammar.Node; 256])
-  let children = stack([i32; 512])
-  let pending = stack([i32; 128])
-  let compounds = stack([Grammar.Compound; 16])
-  let doubled = stack([u32; 16])
-  let lost = stack([Grammar.Span; 16])
-  let pdiags = stack([Words.Diag; 16])
-  let toks = tokens[0..lex.tokens] else { return FormatResult(written = 0, overflow = true) }
-  let ldiags = lex_diags[0..lex.diags] else { return FormatResult(written = 0, overflow = true) }
-  let wrong = stack([u32; 32])
-  let unclear = stack([Grammar.Span; 16])
-  let meant_pos = stack([u32; 16])
-  let meant_kw = stack([u8; 16])
-  let gp = stack(Grammar.Parser)
-  gp.source = source
-  gp.tokens = toks
-  gp.wrong = wrong
-  gp.unclear = unclear
-  gp.nodes = nodes
-  gp.children = children
-  gp.pending = pending
-  gp.compounds = compounds
-  gp.doubled = doubled
-  gp.lost = lost
-  gp.diags = pdiags
-  gp.meant_pos = meant_pos
-  gp.meant_kw = meant_kw
-  gp.lost_from = -1
-  gp.expr_start = -1
-  gp.view_arg = -1
-  let prs = Grammar.parse_with(p = &gp, lex_diags = ldiags)
-  if prs.overflow or prs.diags > 0 { return FormatResult(written = 0, overflow = true) }
-  let docs = stack([Doc; 512])
-  let doc_parts = stack([u32; 1024])
-  let comments = stack([CommentLine; 64])
-  let work = stack([Work; 512])
-  let fit_stack = stack([FitWork; 256])
-  let ends = stack([i32; 128])
-  let starts = stack([LineStart; 64])
-  let vals = values[0..lex.values] else { return FormatResult(written = 0, overflow = true) }
-  let nds = nodes[0..prs.nodes] else { return FormatResult(written = 0, overflow = true) }
-  let chs = children[0..prs.children] else { return FormatResult(written = 0, overflow = true) }
-  return format(
-    source = source,
-    tokens = toks,
-    values = vals,
-    nodes = nds,
-    children = chs,
-    out = out,
-    docs = docs,
-    doc_parts = doc_parts,
-    comments = comments,
-    work = work,
-    fit_stack = fit_stack,
-    ends = ends,
-    starts = starts,
-  )
+// Scans, parses and formats [source], or gives `none` where it has a mistake or the room is too small.
+positional fn formatted(source: [u8], from: &Memory.Source) -> [u8]? {
+  let made = stack(Grammar.Parsed)
+  if not Grammar.read(source = source, to = &made, from = &from) or made.book.mistakes.count != 0 { return none }
+  return format(tree = &made.tree, from = &from)
 }
 
 positional fn fmt_eq(src: [u8], want: [u8]) -> bool {
-  let out = stack([u8; 512])
-  let r = format_once(src, out)
-  let got = out[0..r.written] else { return false }
-  return not r.overflow and eq(got, want)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2 * Words.tried]))
+  let got = formatted(src, &arena.source) else { return false }
+  return got == want
 }
 
 positional fn check_idempotent(source: [u8]) -> bool {
-  let a = stack([u8; 512])
-  let b = stack([u8; 512])
-  let r1 = format_once(source, a)
-  if r1.overflow { return true }
-  let first = a[0..r1.written] else { return true }
-  let r2 = format_once(first, b)
-  if r2.overflow { return true }
-  let second = b[0..r2.written] else { return true }
-  return eq(first, second)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2 * Words.tried]))
+  let first = formatted(source, &arena.source) else { return true }
+  let second = formatted(first, &arena.source) else { return false }
+  return first == second
 }
 
 property(text: [u8]) { check_idempotent(text) }

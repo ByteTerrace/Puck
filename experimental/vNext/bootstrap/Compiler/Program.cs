@@ -6,7 +6,7 @@ namespace Puck.Compiler;
 /// <summary>Command-line entry point for <c>puckc</c>.</summary>
 public static class Program {
     const string Usage = """
-        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--cores k] [--dice d] [--frames]
+        puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--cores k] [--seed s] [--frames]
                                                   [--end low]
                                                   Play the worlds of these paths together and watch edits. --headless
                                                   plays without a window until Ctrl+C. --ticks n advances the fastest
@@ -15,15 +15,15 @@ public static class Program {
                                                   --cores k lets a tick use at most k cores (1 to 64). They change its
                                                   time and never its result.
                                                   Resume from <dir>/run/<world>[+<world>...].
-                                                  --fresh replaces that save. Use --fresh --dice d to repeat a seed
+                                                  --fresh replaces that save. Use --fresh --seed s to repeat a run
                                                   (1 to 32 hex digits). --frames includes healthy 300-frame reports.
                                                   --end low runs the code that every processor can run,
                                                   also where this one has code of its own.
-        puckc why <path> <instance.field> --tick n [--dice d] [--deeper] [--against <dice|path>]
+        puckc why <path> <instance.field> --tick n [--seed s] [--deeper] [--against <seed|path>]
                   [--recording <file>] [--world <name>] [--out <dir>]
         puckc why <path> [--recording <file>] [--world <name>] [--out <dir>]
                                                   Explain the last assignment and the values that led to it.
-                                                  Play from a save, from the start with --dice, or with recorded inputs.
+                                                  Play from a save, from the start with --seed, or with recorded inputs.
                                                   --against finds the first difference in that field through tick n.
                                                   Without a field, tell why the world stopped: the tick that failed, its line
                                                   and the values there.
@@ -44,7 +44,7 @@ public static class Program {
         puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting
                                                   and exits with 1 if any need changes. It writes nothing.
         puckc ask <name> [<path>... [--and <path>...]...]
-                                                  Look up a name such as Bytes.copy or copy, its docs, calls and uses.
+                                                  Look up a name such as Bytes.copy or copy, its docs, calls, uses and links.
                                                   Use a module name such as Chance to list its exports in source order.
         puckc ask <Module.function> --code [--upper] [<path>...]
                                                   Print a function's machine code as compiled for the baseline target (Zen 2), each
@@ -63,8 +63,10 @@ public static class Program {
                                                   spec/times.txt beyond noise. --keep updates spec/times.txt.
         puckc rename <name> <new> [<path>... [--and <path>...]...]
                                                   Rename a declaration, parameter (Bytes.copy.count) or local
-                                                  (File.puck:12:7) in place. A module rename can rename its file.
-                                                  Detected code or shader changes stop the rename before writing.
+                                                  (File.puck:12:7) in code and in the links of comments. A module
+                                                  rename can rename its file.
+                                                  Nothing is written if more than names would change: what a
+                                                  function does, what a pass shows, or what a save can read.
         puckc change <function> <parameters> [<path>... [--and <path>...]...]
                                                   Update the parameter list and calls in place, even if errors remain.
                                                   Quote the whole list, e.g. "(to: &[u8], count: u64 = 4)". Give each
@@ -86,14 +88,28 @@ public static class Program {
                                                   console) and the optional product identity flags.
         puckc uses [functions|constants|tables] [<path>...] [--most n]
                                                   Rank what the code names by how often all uses of one thing run in a tick, with the places
-                                                  that use it. Each world plays 120 ticks for it. Without a path, the checkout's programs and worlds.
+                                                  that use it. Each world plays 120 ticks for it. A second list ranks them by one job of the
+                                                  compiler. Without a path, the checkout's programs and worlds.
         puckc uses numbers [--upper] [<path>...] [--most n]
                                                   Rank the whole numbers as they are written, with each spelling: `64`, `0x40` and `1 << 6` are one
                                                   number written three ways. Beside them stands how often the code holds each, and where a form of
                                                   the machine code is longer than its number needs; --upper counts that code for the upper target (Zen 4).
-        puckc seed                                Write src/compiler/seed/front.pir: the modules of src/compiler as this
-                                                  compiler makes them. puckc reads sources with the seed that it was built with, so build it again after.
-        puckc ahead                               Compile what every first run needs before its world: the front end, the launcher, and the
+        puckc uses pieces [<path>...] [--most n]
+                                                  Rank small pieces of the intermediate code, two to six operations without names, by the cycles
+                                                  that the price model gives all places of one in a tick, on Zen 2; Zen 4 stands beside it.
+        puckc find "<expression>" [--upper] [<path>...] [--most n]
+                                                  List each place whose code is that expression, such as "max(x, y) - min(x, y)", with how often
+                                                  it runs, what it costs on Zen 2 (--upper: Zen 4) and the machine code that it becomes. The
+                                                  letters a to k are constants, the others any values.
+        puckc facts ["<condition>"] [--by <column>] [--upper] [<path>...] [--most n]
+                                                  Tell of functions as machine code: what one costs in a tick, its size, registers, spills, calls,
+                                                  the checks that nothing proved and its dear instructions, ranked by the first or by a column. A
+                                                  condition such as "leaf and spills > 0" or "Lists and checks" narrows them, and lists the source
+                                                  lines of checks and dear instructions that it names. An unknown word lists the columns.
+                                                  --upper tells of the code for the upper target (Zen 4).
+        puckc seed                                Write bootstrap/seed/front.code: the machine code of src/compiler, once
+                                                  that has made itself again. puckc reads sources with the seed that it was built with, so build it again after.
+        puckc ahead                               Compile what every first run needs before its world: the launcher, and the
                                                   node with and without a window. Keep it beside puckc, where each command finds it.
                                                   `dotnet build vNext.slnx` runs this.
         A path is a .puck file or directory. The default output directory is out. Standard imports load automatically.
@@ -147,7 +163,8 @@ public static class Program {
         var each = false;
         var say = false;
         var most = 24;
-        var (fresh, frames, headless, dice, listing, upper, weave, low) = (false, false, false, (string?)null, false, false, false, false);
+        string? by = null;
+        var (fresh, frames, headless, seed, listing, upper, weave, low) = (false, false, false, (string?)null, false, false, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--fresh" when args[0] == "run": fresh = true; break;
@@ -170,12 +187,12 @@ public static class Program {
                     }
                     low = true;
                     break;
-                case "--dice" when args[0] is "run" or "why":
+                case "--seed" when args[0] is "run" or "why":
                     if (++i >= args.Length || args[i].Length is 0 or > 32 || !args[i].All(char.IsAsciiHexDigit)) {
-                        Console.Error.WriteLine("puckc: --dice requires 1 to 32 hexadecimal digits (0-9, a-f)");
+                        Console.Error.WriteLine("puckc: --seed requires 1 to 32 hexadecimal digits (0-9, a-f)");
                         return 2;
                     }
-                    dice = args[i].ToLowerInvariant();
+                    seed = args[i].ToLowerInvariant();
                     break;
                 case "--cores" when args[0] == "run":
                     if (++i >= args.Length || !uint.TryParse(args[i], out cores) || cores is 0 or > 64) {
@@ -195,13 +212,14 @@ public static class Program {
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--code" when args[0] == "ask": listing = true; break;
-                case "--upper" when args[0] is "ask" or "prices" or "uses": upper = true; break;
+                case "--upper" when args[0] is "ask" or "prices" or "uses" or "find" or "facts": upper = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--keep" when args[0] is "prices" or "times": fix = true; break;
                 case "--weave" when args[0] == "prices": weave = true; break;
                 case "--runs" when args[0] == "times" && i + 1 < args.Length: runs = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
-                case "--most" when args[0] == "uses" && i + 1 < args.Length && int.TryParse(args[i + 1], out var rows) && rows > 0: most = rows; i++; break;
+                case "--by" when args[0] == "facts" && i + 1 < args.Length: by = args[++i]; break;
+                case "--most" when args[0] is "uses" or "find" or "facts" && i + 1 < args.Length && int.TryParse(args[i + 1], out var rows) && rows > 0: most = rows; i++; break;
                 case "--json" when args[0] == "check": json = true; break;
                 case "--each" when args[0] == "check": each = true; break;
                 case "--say" when args[0] == "check": say = true; break;
@@ -218,17 +236,7 @@ public static class Program {
                 Console.Error.WriteLine("puckc: seed runs inside the checkout, where src/compiler is.");
                 return 2;
             }
-            var folder = Path.Combine(tree, "src", "compiler", "seed");
-            var grown = Front.Grown(tree);
-            // The seed, and what the search for cycles of calls answers while its code is made.
-            var files = new[] { (Path: Path.Combine(folder, "front.pir"), Text: grown), (Path: Path.Combine(folder, "front.cycles"), Text: Front.Asked(grown)) };
-            var same = files.All(f => File.Exists(f.Path) && File.ReadAllText(f.Path) == f.Text);
-            if (!same) {
-                Directory.CreateDirectory(folder);
-                foreach (var f in files) File.WriteAllText(f.Path, f.Text, new UTF8Encoding(false));
-            }
-            Console.WriteLine(same ? "The seed is what this compiler makes of src/compiler." : $"wrote {files[0].Path} and {files[1].Path}; build puckc again to use them");
-            return 0;
+            return Seed(tree, paths.Count == 1 ? paths[0] : null);
         }
         if (args is ["ahead"]) {
             try {
@@ -240,14 +248,14 @@ public static class Program {
             }
         }
         if (args is ["why", ..]) {
-            var stop = paths.Count == 1 && ticks == 0 && dice is null && against is null && !deeper;
+            var stop = paths.Count == 1 && ticks == 0 && seed is null && against is null && !deeper;
             if (!stop && (paths.Count != 2 || ticks == 0)) {
-                Console.Error.WriteLine("puckc: give a world, a field and a tick, for example `puckc why worlds/nightshift Keeper.heat --tick 1 --dice 1234`. To ask why a world stopped, give only its path.");
+                Console.Error.WriteLine("puckc: give a world, a field and a tick, for example `puckc why worlds/nightshift Keeper.heat --tick 1 --seed 1234`. To ask why a world stopped, give only its path.");
                 return 2;
             }
             try {
                 if (stop) Why.SayStop(paths[0], Console.WriteLine, recording, worldName, output);
-                else Why.Say(paths[0], paths[1], ticks, dice, deeper, against, Console.WriteLine, recording, worldName, output);
+                else Why.Say(paths[0], paths[1], ticks, seed, deeper, against, Console.WriteLine, recording, worldName, output);
                 return 0;
             } catch (Exception e) when (e is IOException or UnauthorizedAccessException or Formats.Refusal) {
                 Console.Error.WriteLine($"puckc: {e.Message}");
@@ -269,12 +277,13 @@ public static class Program {
         if (args is ["prices", ..] && weave) {
             return Programs.Home() is { } at ? Report(Prices.Weave(at, paths, upper, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
         }
+
         if (args is ["uses", ..]) {
             // A word is a kind, unless a file has its name.
             var what = paths.Count > 0 && ReferencePages.Kinds.Contains(paths[0]) && !Directory.Exists(paths[0]) && !File.Exists(paths[0]) ? paths[0] : "";
             if (what.Length > 0) paths.RemoveAt(0);
             if (upper && what != "numbers") {
-                Console.Error.WriteLine("puckc: --upper goes with `uses numbers` (a name is used as often on both targets).");
+                Console.Error.WriteLine("puckc: --upper goes with `uses numbers` (a name is used as often on both targets, and `uses pieces` shows both).");
                 return 2;
             }
             if (paths.FirstOrDefault(p => !File.Exists(p) && !Directory.Exists(p)) is { } none) {
@@ -287,6 +296,35 @@ public static class Program {
             }
             IReadOnlyList<IReadOnlyList<string>> of = paths.Count > 0 ? [paths] : Programs.All(Programs.Home()!);
             return Report(ReferencePages.SayUses(of, paths, what, upper, most, Shelf.Of(output), Console.WriteLine), false);
+        }
+        if (args is ["find", ..] && paths.Count > 0) {
+            var question = paths[0];
+            paths.RemoveAt(0);
+            if (paths.FirstOrDefault(p => !File.Exists(p) && !Directory.Exists(p)) is { } none) {
+                Console.Error.WriteLine($"puckc: path not found: `{none}`");
+                return 2;
+            }
+            if (paths.Count == 0 && Programs.Home() is null) {
+                Console.Error.WriteLine("puckc: find needs a path outside the checkout.");
+                return 2;
+            }
+            try {
+                return Report(ReferencePages.SayFound(paths.Count > 0 ? [paths] : Programs.All(Programs.Home()!), paths, question, upper, most, Shelf.Of(output), Console.WriteLine), false);
+            } catch (FormatException e) {
+                Console.Error.WriteLine($"puckc: {e.Message}. Write one expression of operators, `min`, `max`, `abs`, `clamp`, `if` and conversions such as `i64(x)`, for example \"max(x, y) - min(x, y)\".");
+                return 2;
+            }
+        }
+        if (args is ["facts", ..]) {
+            // The condition is the one argument that is no path. A word that looks like a path is a mistake in one.
+            var others = paths.Where(p => !File.Exists(p) && !Directory.Exists(p)).ToList();
+            if (others.Count > 1 || others.Any(p => p.Contains('/') || p.Contains('\\') || p.EndsWith(".puck", StringComparison.Ordinal)) || paths.Count == others.Count && Programs.Home() is null) {
+                Console.Error.WriteLine(others.Count > 0 ? $"puckc: there is no {string.Join(" and no ", others)} here. facts takes paths and one condition in quotes." : "puckc: facts needs a path outside the checkout.");
+                return 2;
+            }
+            var condition = others is [var said] ? said : "";
+            paths.RemoveAll(others.Contains);
+            return FactsTable.Say(paths.Count > 0 ? [paths] : Programs.All(Programs.Home()!), paths.Count == 0, condition, by, upper, most, Shelf.Of(output), Console.WriteLine, s => Console.Error.WriteLine($"puckc: {s}"), d => Report(d, false));
         }
         if (args is ["times", ..] && paths.Count == 0) {
             return Programs.Home() is { } at ? Times.Say(at, fix, runs, Console.WriteLine) == 0 ? 0 : 1 : throw new IOException("puckc times must be run inside a Puck vNext checkout");
@@ -318,7 +356,7 @@ public static class Program {
                 return 0;
             }
             if (args[0] == "check" && each) return Each(paths);
-            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, cores, headless || ticks != 0, frames, low, shelf);
+            if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, seed, ticks, cores, headless || ticks != 0, frames, low, shelf);
             if (args[0] == "ask" && listing) {
                 return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine, listed), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
             }
@@ -326,7 +364,7 @@ public static class Program {
                 return Report(ReferencePages.Ask(programs, asked[0], shelf, Console.WriteLine), false);
             }
             if (args[0] is "rename" or "change" or "move") {
-                return (args[0] == "rename" ? ReferencePages.Rename : args[0] == "change" ? ReferencePages.Change : (Func<IReadOnlyList<IReadOnlyList<string>>, string, string, Action<string>, int>)ReferencePages.Move)(programs, string.Join(' ', asked[..^1]), asked[^1], Console.WriteLine);
+                return (args[0] == "rename" ? ReferencePages.Rename : args[0] == "change" ? ReferencePages.Change : (Func<IReadOnlyList<IReadOnlyList<string>>, string, string, Shelf, Pieces?, Action<string>, int>)ReferencePages.Move)(programs, string.Join(' ', asked[..^1]), asked[^1], shelf, pieces, Console.WriteLine);
             }
             if (args[0] == "reference") {
                 return Report(ReferencePages.Write(programs, output, p => Console.WriteLine($"wrote {p}")), false);
@@ -346,6 +384,46 @@ public static class Program {
             return 1;
         } finally {
             shelf.Write();
+        }
+    }
+
+    /// <summary>
+    /// Renews <c>bootstrap/seed/front.code</c>, once the new one has itself made the same bytes from src/compiler: this process makes one, and another process reads the
+    /// sources with that one and makes the next, until one makes itself.
+    /// </summary>
+    /// <param name="trial">In such a process, the file with the seed that it is to read with. It exits with 0 if it makes the same one, or else puts there what it makes and exits with <see cref="Another"/>.</param>
+    static int Seed(string tree, string? trial) {
+        const int Another = 3, Rounds = 5;
+        if (trial is not null) {
+            Front.From = trial;
+            var next = Front.Grown(tree);
+            if (next.AsSpan().SequenceEqual(Front.Seed)) return 0;
+            File.WriteAllBytes(trial, next);
+            return Another;
+        }
+        var file = Path.Combine(tree, "bootstrap", "seed", "front.code");
+        var grown = Front.Grown(tree);
+        if (File.Exists(file) && grown.AsSpan().SequenceEqual(Front.Seed) && grown.AsSpan().SequenceEqual(File.ReadAllBytes(file))) {
+            Console.WriteLine("The seed is what this compiler makes of src/compiler.");
+            return 0;
+        }
+        trial = Path.GetTempFileName();
+        try {
+            File.WriteAllBytes(trial, grown);
+            for (var round = 0; round < Rounds; round++) {
+                using var process = System.Diagnostics.Process.Start(MachineTrials.Host, [typeof(Program).Assembly.Location, "seed", trial]);
+                process.WaitForExit();
+                if (process.ExitCode == 0) {
+                    File.WriteAllBytes(file, File.ReadAllBytes(trial));
+                    Console.WriteLine($"wrote {file}; build puckc again to use it");
+                    return 0;
+                }
+                if (process.ExitCode != Another) break;
+            }
+            Console.Error.WriteLine("puckc: the new seed does not make itself again from src/compiler, so bootstrap/seed/front.code stays as it is.");
+            return 1;
+        } finally {
+            File.Delete(trial);
         }
     }
 

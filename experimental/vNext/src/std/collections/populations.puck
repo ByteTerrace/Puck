@@ -1,0 +1,128 @@
+/// Which places of a population are taken. The language calls these functions where a field of `state` says how many
+/// members it holds at most; an author has no need of them.
+///
+/// A place has a bit that is 1 while it is taken, and a generation that counts how often it was given. A member's name
+/// is its place with the generation that it was given at, so the name of one that is gone never means who came after.
+module Populations
+import Views
+
+// A place of this generation is never given again: the next one would begin from 0, and old names would come alive.
+const spent: u32 = greatest(u32)
+
+/// Takes the lowest free place and returns it, or `none` if there is none. [occupancy] has a bit for each place of
+/// [generation], and may have more.
+export fn allocate(occupancy: &[u64], generation: &[u32]) -> u64 in 0..length(generation)? {
+  for word in 0..length(occupancy) {
+    var free = ~occupancy[word]
+    while free != 0 bound 64 {
+      let bit = tzcnt(free)
+      let place = word * 64 + bit
+      let before = generation[place] else { return none }      // Bits past the last place are never set.
+      if before != spent {
+        generation[place] = before + 1
+        occupancy[word] = occupancy[word] | (1u64 << bit)
+        return place
+      }
+      free = free & (free - 1)
+    }
+  }
+  return none
+}
+
+/// Returns whether [place] is taken since it was given at the generation [of].
+export fn is_live(occupancy: [u64], generation: [u32], place: u32, of: u32) -> bool {
+  let word = occupancy[place / 64] else { return false }
+  let now = generation[place] else { return false }
+  return (word >> (place % 64)) & 1 != 0 and now == of
+}
+
+/// Frees [place], and clears the bytes of who was there.
+export fn free(occupancy: &[u64], place: u32, bytes: &[u8]) {
+  let word = occupancy[place / 64] else { return }
+  occupancy[place / 64] = word & ~(1u64 << (place % 64)) else { return }
+  Views.clear(of = bytes)
+}
+
+/// Frees all places at once. Each member has [size] of the bytes. The generations go on, so all names are void.
+export fn clear(occupancy: &[u64], bytes: &[u8], size: u64 in 1..=1 << 30) {
+  for word in 0..length(occupancy) bound 1 << 26 {
+    var taken = occupancy[word]
+    occupancy[word] = 0
+    while taken != 0 bound 64 {
+      let at = (word * 64 + tzcnt(taken)) * size
+      let member = &bytes[at..at + size] else { return }
+      Views.clear(of = member)
+      taken = taken & (taken - 1)
+    }
+  }
+}
+
+/// Writes down the name of each member, its place and then its generation, for a loop that adds others while it goes.
+/// [to] has room for two numbers a member.
+export fn snapshot_ids(to: &[u32], occupancy: [u64], generation: [u32]) {
+  var at: u64 = 0
+  for word in 0..length(occupancy) bound 1 << 26 {
+    var taken = occupancy[word]
+    while taken != 0 bound 64 {
+      let place = u32(wrap(word * 64 + tzcnt(taken)))
+      to[at] = place else { return }
+      to[at + 1] = generation[place] else { return }
+      at += 2
+      taken = taken & (taken - 1)
+    }
+  }
+}
+
+/// Returns how many places are taken.
+export fn count(occupancy: [u64]) -> u32 { return wrap(sum(for word in occupancy { popcount(word) })) }
+
+// Takes and frees places as [todo] says, beside a plain list of who lives where. A number below 160 takes a place, and any
+// other frees the place that it names, if somebody lives there. First all places but one are taken.
+property(todo: [u8], size: u32 in 1..=130) {
+  let occupancy = stack([u64; 3])
+  let generation = stack([u32; 130])
+  let given = stack([u32; 130])           // the generation at which who lives there was given it, or 0
+  let bodies = stack([[u8; 3]; 130])
+  let bits = occupancy[0..(size + 63) / 64]
+  let ages = generation[0..size]
+  for step in 0..size + length(todo) + 1 bound 200 {
+    let said = todo[sat(step - (size - 1))] else 0
+    let what = if step < size - 1 then 0 else said
+    let place = what % size
+    if what < 160 {
+      var lowest = size
+      for i in 0..size { if given[size - 1 - i] == 0 { lowest = size - 1 - i } }
+      let taken = allocate(occupancy = bits, generation = ages) else size
+      taken == lowest
+      if taken < size {
+        given[taken] = ages[taken]
+        for k in 0..3 { bodies[taken][k] = 7 }
+      }
+    } else if given[place] != 0 {
+      free(occupancy = bits, place = place, bytes = bodies[place][..])
+      given[place] = 0
+    }
+    count(occupancy = bits) == count(for i in 0..size where given[i] != 0)
+    for i in 0..size {
+      let now = given[i]
+      for age in 1..=ages[i] { is_live(occupancy = bits, generation = ages, place = i, of = age) == (age == now) }
+      bodies[i][2] == (if now != 0 then 7 else 0)
+    }
+    not is_live(occupancy = bits, generation = ages, place = size, of = 0)
+  }
+}
+
+example {
+  // Words end after 63, 64 and 65 places.
+  for size in 62u32..67 { property(todo = "", size = size) }
+}
+
+example {
+  // A place that has been given as often as a generation can count is passed by.
+  let occupancy = stack([u64; 1])
+  let generation = stack([u32; 2])
+  generation[0] = spent
+  allocate(occupancy = occupancy, generation = generation) == 1
+  allocate(occupancy = occupancy, generation = generation) == none
+  occupancy[0] == 2
+}

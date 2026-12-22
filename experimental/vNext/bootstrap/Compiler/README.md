@@ -1,287 +1,135 @@
 # puckc
 
-Separate complete programs with `--and`. Without paths, queries and refactorings cover
-[these programs](Products/Ask.cs) and each world.
-See [diagnostics](../../spec/lang.md#diagnostics) for applying fixes.
-
-`puckc ask Chance` lists the module’s exports in file order with each
-signature and the first sentence of its documentation. `puckc ask chance`
-points to the module alongside matching names. `puckc explain T011` lists
-examples by case. Use `puckc explain T011.stack` for the local buffer edit.
-
-`puckc ask` of a constant that is a formula says what it is worth: `const in_page = page - 1`
-is worth `4095`. A constant that is made of another stands for it under another name, so
-`puckc ask page` lists, after the places that read `page`, the uses that reach it through
-`in_page` and every other constant made of it.
-
-`puckc ask Module.function --code` lists the machine code of a function of the standard
-library, or of the program whose paths follow. Where an instruction holds a number that a
-constant is worth which the function reads, by itself or in a function that it calls, the
-line ends with the constant and its formula: `and rax, 4095` with `; in_page = page - 1`.
-Only those constants are looked for, so a number that happens to equal some other constant
-stays bare. So does a number that the compiler made of a constant: a division by
-`stub_block = page` that became a shift holds 12, which no constant is. Two constants of
-one function that are worth the same are both named, also beside a number that came from
-elsewhere in it. The names are the listing's alone: the code is made from the numbers.
+See [language rules](../../spec/lang.md), [programs checked as cases](../../cases/README.md)
+and [product keys](../../spec/plan.md#1-products-and-their-keys).
 
 ## The front end in Puck
 
-`puckc` reads every source with code that is written in Puck.
-[Words](../../src/compiler/words.puck) scans UTF-8 bytes,
-[Grammar](../../src/compiler/grammar.puck) parses the tokens into a flat tree and
-[Form](../../src/compiler/form.puck) formats it. [Front](../../src/compiler/front.puck)
-is the way in: the caller supplies the buffers.
+The compiler must read its own [Puck sources](../../src/compiler/front.puck)
+before it can build them. It embeds a [seed](../seed/README.md) for this.
+When changing syntax, teach the old spelling and the new one together.
+Renew the seed and rebuild before using the new spelling in compiler sources
+or requiring new exports in [Front.cs](Front/Front.cs).
 
-The rest of the compiler is C# and cannot compile those modules before it can read
-them. So `puckc` is built with a seed, [`front.pir`](../../src/compiler/seed/front.pir):
-the PIR of those modules as the compiler before made it. [Front.cs](Front/Front.cs)
-turns the seed into machine code for the processor at hand at the first use and keeps
-that code in the user's own data, so that later processes start with it.
+[Files](../../src/compiler/files.puck) owns one arena per source. A second
+arena holds scratch data only until the call returns. The flat syntax tree
+uses preorder so each subtree occupies one interval. Each node stores a kind
+byte and three 32-bit indices for the next sibling and the first and last
+tokens. Index additional tables by the same node numbers.
 
-The search for cycles of calls is one of those modules
-([Cycles](../../src/compiler/cycles.puck)), and the verifier of PIR and the linker ask
-it through `Recursion.Search`, which the compiler sets when it is loaded. It works in an
-[arena](../../src/std/arenas.puck) that it opens and closes itself: Front.cs hands it
-the addresses of the system's functions for memory, and no memory. Making the
-seed's machine code asks it too, before that code stands. So `puckc seed` writes a
-second file, [`front.cycles`](../../src/compiler/seed/front.cycles): the answers for
-the seed's own functions, as the compiler before found them. The start is answered
-from that file and from nothing else.
+[Syntax.cs](Front/Syntax.cs) reads that memory in place. Replacing a source
+cannot release its arena. Cached products can still point into the old tree.
+The last reference to the tree determines its lifetime.
 
-[LayoutWriter](../../src/compiler/layout_writer.puck), another of them, writes the descriptor
-of a layout, by the sizes in [Measures](../../src/std/measures.puck) that the node opens it with.
-It also refuses what no layout has, and checks a descriptor by writing it again.
-[Layout.cs](../Formats/Layout.cs) asks it through `LayoutDescriptor.Writer` and
-`LayoutDescriptor.Checker`, asks the same sizes for the types of the compiler through
-`Measure.Rules`, and makes the types that a checked descriptor says. Making the seed's own code
-measures no layout. The seed holds all that `front.puck` exports, so the compiler before makes the
-seed that a new name in `Front.Called` needs: run `puckc seed`, then build.
-
-So are the reader of machine code ([Instructions](../../src/compiler/instructions.puck)),
-its listing for `puckc ask --code` ([Listing](../../src/compiler/listing.puck)) and the
-count of the numbers that code holds ([Held](../../src/compiler/held.puck)). The
-assembler asks the reader which registers still hold a number. While the seed's own
-machine code is being made there is no reader to ask, and every register counts as
-written: the front end loads some numbers again that a register still holds, and no
-other code does.
-
-The files of programs are made there too ([Executables](../../src/compiler/executables.puck),
-[Elf](../../src/compiler/elf.puck), [Pe](../../src/compiler/pe.puck) and
-[Resources](../../src/compiler/resources.puck), as [specified](../../spec/executables.md)).
-[Front.Executables.cs](Front/Front.Executables.cs) hands a linked program over and copies
-the file out of the arena before it closes it. Making the seed's machine code writes no
-such file, so this part needs no answers from before.
-
-[Pir](../../src/compiler/pir.puck) holds PIR as tables: functions, regions, steps and
-values, each a row, and a span of rows where one holds others. The numbers inside a
-function count from its own first row. [PirText](../../src/compiler/pir_text.puck) fills
-the tables from the text form and writes them back as [Printer](../Pir/Text.cs) does.
-The text has no source marks and no measurements of workloads, so neither do the tables.
-No part of `puckc` calls these two yet.
-
-After a change under `src/compiler`, run `puckc seed` and build again. The old seed
-reads the new sources, so a new word of the language takes two steps: accept both
-spellings and renew the seed, then write the sources with the new one.
-[`compiler/same`](../Laws/CompilerLaws.cs) fails while the seed is not what the
-sources give. It also holds that the tree gives the text back, that every mistake
-has words and lies in the text, and that formatting a file of this tree, or any
-formatted text a second time, changes nothing.
-
-A mistake comes from Puck as a code, a span, the number of its message and two
-numbers for it (`Words.Diag`). Its words and edits stand in
-[told_words.puck](../../src/compiler/told_words.puck) and [told_grammar.puck](../../src/compiler/told_grammar.puck),
-which write them into [Said](../../src/compiler/said.puck).
+Keep the assembler, decoder and listing on the same [instruction table](../../src/compiler/instructions.puck).
+The seed must reproduce itself without building an [executable](../../spec/executables.md)
+or running a shader.
 
 ## What a program uses
 
-`puckc uses` ranks every function, constant and table by how often all its uses
-together run in a tick, and names the places where most of that happens. Written
-often is not run often: a name with 40 uses can run less than one with a single use
-in a loop. `functions`, `constants` or `tables` narrows the list, paths replace the
-checkout's programs, and `--most n` sets how many rows it shows. A row is one name:
-two constants of the same value are two rows, because they mean two things. The last
-line names what only tests use. `puckc ask <name>` shows the row of one thing beside
-the lines that use it, once `puckc uses` has counted these sources.
+Read `uses` counts as statement executions. A hoisted expression still counts
+on each loop iteration. Short-circuited operands can count even when skipped.
+The worlds run separately from genesis without input. Node calls into the
+library come from [records](../../spec/budget.md). The other sample reads
+and formats the library once. Keep the two samples separate.
 
-The runs are counted and not guessed. Each world plays 120 ticks in the interpreter,
-alone, from its beginning and without input, and the runs of all worlds are added.
-Over 600 ticks, 49 of the first 50 rows are the same. What the node calls of the
-library comes from the [call records](../../spec/budget.md) of the same worlds. A place
-runs as often as its statement, in the code as it is written: a number that the
-compiler takes out of a loop still counts for each turn. A right-hand side of `and`
-counts as often as the left. Nobody counts shaders, what a frame works out, or the
-node's, the launcher's and the compiler's own code: the column `uncounted` holds how
-many uses of a row stand there, and a dash stands where all of them do.
+Number counts group equal values. Name counts keep distinct constants apart.
+An instruction annotation matches a value among constants the function or
+its callees read. It cannot establish which constant supplied the bits.
 
-`puckc uses numbers` ranks the whole numbers as sources write them, so that `64`,
-`0x40` and `1 << 6` are one number written three ways. Two numbers joined by one of
-`<< >> * + - | &` count as the number that they give. Numbers with a fraction and
-files with a mistake are left out and counted. The column `made` is how often the
-code holds the number after the passes. A second list names the numbers that more
-than one constant stands for: one thing defined twice, which wants one definition and
-[other names made of it](#puckc), or two things that happen to be equal.
+Piece counts give overlapping operations to the most costly piece first,
+then repeat on the remainder. The [model](../../spec/budget.md) prices each
+piece in isolation. Surrounding instructions can overlap it.
 
-Below that stands what the machine code does with the numbers of each shape: 0, 1,
-another single bit, every bit below one, and the rest. It counts each number that an
-instruction holds, by the 8, 32 or 64 bits that hold it; the forms that hold none,
-such as `xor r, r` for 0, `test r, r`, a scale in `lea`, `movzx` and `bzhi`; and the
-places where a form is longer than its number needs, such as a `movabs` of ten bytes
-for a number that fits 32 bits, each with a function to look at with
-`puckc ask Module.function --code`. It follows no constant to the instruction that
-carries it, and it changes no code. `--upper` counts the code for the upper target.
+`puckc find "max(x, y) - min(x, y)"` asks the other way round: it lists each place whose
+code is that expression, how often it runs in a tick, what the operations cost alone and the
+machine code that they become. The expression is the left side of a
+[rule](../../src/compiler/rules.puck): the letters `a` to `k` are constants and all others any
+values, `true` and numbers stand for themselves, and `i64(x)` is a conversion. It is compared
+with what the front end makes of the sources, before calls are inlined, where operands may
+stand the other way round and values that are equal are one. So a place that says the same in
+other operations is not found.
 
-[Uses](../../src/compiler/uses.puck) gathers the numbers and ranks every list, and
-[Held](../../src/compiler/held.puck) reads what instructions hold. Both run through
-the seed as the front end does.
+## What a function is like
+
+`puckc facts "leaf and spills > 0" --by bytes src/std` prints a row for each function
+that the condition holds for. An unknown word lists the columns. A question that names
+`checks` or `dear` shows their source lines, and one that names `same` or `alike` the
+functions whose code differs in names only, or in names and numbers. A function that
+every caller has the body of is told as it would stand alone: `in its callers`. A time
+holds that of what the function calls, so rows cannot be added. `~` says that nobody
+knows how often a loop turns and 100 are taken. The reference shows the machine code of
+each function of the library that calls nothing and has at most 40 instructions.
 
 ## Playing worlds
 
-For [live edits and headless play](../../spec/author.md#change-speed-during-a-crossing),
-give worlds sharing a name separate `--out` directories. The worlds of one run
-start at the same instant, keep one store and take an edit [together or not at
-all](../../spec/lang.md#ports). The
-window shows the first of them by name. Resume composes
-against the checkpoint’s plan even if a newer edit was published.
-
-An edit migrates from the plans that the node [says it runs](Products/Runs.cs). After a refusal
-that is still the plan before, so nothing that the refused edit added needs to be retired. The
-composer waits up to 5 seconds for the node’s answer to the last edit.
-
-`--headless` plays at the same pace and takes edits without a window. End it with
-Ctrl+C: it saves, checks the saves and prints the state. It exits with 1 if a world
-does not run the last edit. `--ticks n` instead computes n ticks as fast as it can and
-takes no edits. It exits with 1 if a world stopped.
+Worlds in a run share a store and [switch together](../../spec/lang.md#ports).
+Use separate output directories for unrelated runs with the same world names.
+Resume from the checkpoint’s plan. On edits migrate from what the node
+[actually runs](Products/Runs.cs). A refused field never enters the lineage
+and needs no retirement. Keep the previous plans and layouts through failed
+builds, restarts and momentarily empty files.
 
 ## Asking why
 
-Run `puckc why worlds/nightshift Keeper.heat --tick 2 --dice 1234` to see the last
-assignment, its conditions and the values they used. The tick is absolute, starting
-at 1. An assignment counts even when it writes the same value. An unexecuted
-assignment does not count. Use `--deeper` for more of the chain.
+Trace the sources that ran. A write counts even if it repeats a value.
+For loops, follow the last iteration that wrote the place. A save limits
+how far back the trace can go. Across migration keep the old sources and
+the switch tick. With no recording, seats are empty and peers send nothing.
+A recording gives the question and delivery ticks but omits the remote
+decision tick.
 
-- If a world [stopped](../../spec/plan.md#a-tick-that-fails), leave out the field and the tick: `puckc why <path>` names the tick that failed, its source line and the values there.
-  Give the sources as they were. With `--recording` it explains the failed tick at the end of the recording. `puckc run` [says the same](Products/Why.Stop.cs) when it happens.
-- Ask about a scalar, a vector or one lane, a record, or a member of an array element
-  such as `Eclipse.totals[0].scoops`. A missing optional record gives `none` for
-  its members. When one statement in a loop writes the same place repeatedly, the answer
-  gives the count and shows the last write, with the loop variables of its turn, as in
-  `y = 8, x = 4`. Turns of a loop without a variable count from zero. A turn that wrote
-  nothing is left out. Causes that an earlier part of the answer gave are `(shown above)`.
-- For a population ask for `Meadow.flock.count` or `Meadow.flock[3].at`. A number
-  selects the current occupant of a place. Use `Meadow.flock[3:1].at` to follow
-  generation 1 of place 3, or `Grove.flock[id].at` if `id` is a saved `flock.Id`
-  in that instance. A removed ID gives `none`, even after its place is taken again.
-- Ask about a script, its `running` flag or its time `left`, including on an array
-  element such as `Lifts.cars[1].ride.left`. The answer names the wait and its
-  deadline or shows the condition tested at that tick. A write after a wait
-  leads back to the tick when the script reached it.
-- A function's declared `where` facts appear with the member or lane values at
-  the call, including in functions with `where T in any`. An `else` can check
-  the relation during play. The answer shows the tests that ran.
-- Compute results live for a frame. Asking about a pass names its kernel
-  location and the local state fields it samples. Ask about those fields to
-  follow their writes at a tick.
-- Give `--against` a second dice value or a directory of edited sources. Comparison
-  begins at the initial state and stops at the first tick when the selected values
-  differ, even if they agree again later. Prefix a directory named in hex with `./`.
-  For edited sources the compiler also looks for an executed line in the chain that
-  is missing from the other version. It searches up to 16 ticks on that path, or
-  64 with `--deeper`. A comparison from the start needs dice or recorded inputs
-  if there is a save.
-- Use `--dice` to start fresh. Without it the command reads the last local save under
-  `--out` (default `out`), or starts with dice `0` if there is none. It leaves the
-  save alone. A value already present in a save can only be traced back to the save.
-  Replaying an edit across a migration needs the old sources and the switch tick.
-- `--recording file` plays [recorded inputs](../../spec/input.md) with their own
-  identity. Otherwise seats are vacant and other worlds send nothing. Use `--world`
-  to select a world if several share the directory. For a reply you see the other
-  world's export, the question tick and the local delivery tick. The recording
-  does not contain the tick of the remote decision.
+| Target | Interpretation |
+|---|---|
+| `Meadow.flock[3].at` | Current occupant of slot 3 |
+| `Meadow.flock[3:1].at` | Generation 1 of slot 3, even after reuse |
+| `Grove.flock[id].at` | Saved ID in that instance |
+| `Lifts.cars[1].ride.ticks_left` | The current wait’s deadline or condition |
+| Compute pass | Follow sampled fields at a tick. Kernel results last one frame. |
 
-## Changing several files
+`--against` stops at the first difference even if values later agree.
+Prefix a directory named in hex with `./` to distinguish it from a seed.
 
-Include the `rename` command in the commit
-so a merger can rerun it first. It preserves [saved names](../../spec/layout.md#5-field-identity-and-lineage).
+## Renaming
 
-`change` can write bodies that still need repair. Review conversions from
-addresses to views. `move` writes only after checking. Neither compares machine code.
-
-## Building
-
-OS import aliases are module-local. Identical [imports](../../spec/executables.md)
-share a slot.
-
-`compose` and `serve` start from plans in `<dir>/w` and layouts in `<dir>/o`.
-Keep the previous snapshot through refusals and restarts, including a
-momentarily empty file during a save.
-
-`serve` and `run` publish the first build at once and then
-[build it again from nothing](Products/Serve.cs) at low priority, for the first
-edits. No save waits for examples, `property` blocks or [prices](../../spec/budget.md#1-what-a-world-declares).
+`rename`, `move` and `change` check every program of the checkout, the old
+text and the new, without machine code. Modules and references come from the
+cache, so only what an edit reaches is checked again. A rename is written if
+the new text checks and [nothing but names](Products/Unnamed.cs) differs: the
+PIR of each function, what passes show, and what a save can read. A move is
+held to the same, wherever its functions now stand. A change alters calls on
+purpose, so it is checked and not compared. Not compared: the words of a
+stop, links and test blocks (they are checked), the machine code, and the
+text outside `.puck`, whose places a rename lists.
 
 ## What the next process finds
 
-`check`, `build`, `compose`, `serve` and `run` share a disposable
-[cache](Products/Shelf.cs) in `out/kept`. Reuse requires the same
-loaded assembly IDs, .NET version and [dependencies](../../spec/plan.md#1-products-and-their-keys).
-`ask`, refactorings and laws bypass the cache.
+[Cache](Products/Shelf.cs) entries in `out/kept` use
+`SHA-256(tag("puck.kept.v1") ‖ D running ‖ D key ‖ str kind)` as filename.
+Prefix the payload with `SHA-256(str filename ‖ payload)`. The running
+compiler identity separates builds. Missing or corrupt entries rebuild.
 
-Name entries by `SHA-256(tag("puck.kept.v1") ‖ D running ‖ D key ‖ str kind)`
-using the [running compiler identity](Products/Identity.cs). Prefix the
-payload with `SHA-256(str filename ‖ payload)`. Rebuild missing or damaged
-entries silently. Above 256 MiB, evict the oldest entries down to 128 MiB.
+The [solution build](../../Directory.Solution.targets) also prepares a
+read-only fallback under `ahead/<running compiler identity>` beside the
+compiler. Building one project skips this step.
 
-Both this cache and the front end's machine code start empty with each build of the compiler.
-`puckc ahead` compiles what a first `run` needs before its world: the front end, the launcher, and the
-node with and without a window. It keeps them, with the standard library, in `ahead/<running compiler identity>`
-[beside the compiler's binaries](Products/Players.cs) and deletes what other builds left there. Every command
-looks there after `out/kept` and the user's data, and never writes there. `dotnet build vNext.slnx`
-[runs it](../../Directory.Solution.targets); a build of one project does not, and the first run then
-compiles the standard library once for the node and the launcher.
-
-`check`, `build`, `compose`, `link`, `ask`, `reference` and the refactorings leave
-[a process](Products/Standby.cs) behind, one for each checkout and build of the compiler.
-It answers the next of these commands as a process of its own would, but .NET has already
-compiled the compiler there, and like a session it keeps the [pieces](../../spec/plan.md#pieces-of-a-function)
-of single functions. It takes one command at a time; a command that finds it at work
-does its own work. It ends after 5 minutes without a command, and within seconds after the
-compiler is built again or the checkout is deleted. It runs from a copy of the compiler in
-the user's local application data, so it holds no file of the checkout. Set `PUCK_ALONE=1`
-for commands that neither ask it nor leave one, as when you time a command.
+A [standby process](Products/Standby.cs) can retain [function pieces](../../spec/plan.md#pieces-of-a-function)
+across commands in one checkout and build. A concurrent command runs on
+its own. Set `PUCK_ALONE=1` to exclude standby when measuring startup.
 
 ## Native code
 
-Keep startup and thunks safe before the [CPU check](../../spec/abi.md#1-the-puck-abi).
-Windows thunk saves at displacements of 1 MiB or more need `UWOP_SAVE_XMM128_FAR`.
-Reserve xmm0 for SHA steps. In functions using ymm registers use VEX encodings
-and clear upper halves at call boundaries.
-
-A vector constant other than zero, a `pshufb` mask among them, is read
-from read-only data: one copy per link, named by its type and lanes and
-aligned to its size. A scope reads it once; inside a loop it is read
-once before the outermost loop.
-
-A whole number that an instruction cannot hold is loaded into a register,
-and not a second time while the register still holds it. Between two
-labels the assembler knows what each general register was loaded with; it
-forgets a register at any instruction that may write it and every register
-at a call. A number of ten bytes that another register holds is copied in
-three. After a label nothing is known, so a way that joins loads again.
-
-Inline only imported [bodies that travel](../../spec/plan.md#1-products-and-their-keys).
-Plans can rebind other imports. Preserve entry frames and unwind data.
-Charge the code that runs.
-Keep stack buffers in the frame whose return ends their lifetime.
-
-Include the rounding bias when sizing [fixed formulas](../../spec/arithmetic.md#fixed-formulas).
-Even when only a wrapped word survives, lower bits can break a midpoint tie.
-
-Exceeding an iteration limit can fault after the last `ret`. Decode `0F B9 05`
-plus a RIP-relative displacement to find `Module.function loop n`.
-Line numbers would make comments change products.
-
-The source limit is 1,048,576 UTF-16 units. A compile reports at most
-200 diagnostics across all modules. The managed heap limit is 512 MiB.
+- Startup and thunks run before the [CPU check](../../spec/abi.md#1-the-puck-abi).
+  Windows XMM saves at offsets of 1 MiB or more need `UWOP_SAVE_XMM128_FAR`.
+  Reserve xmm0 for SHA steps. Use VEX with ymm and clear upper halves at calls.
+- Inline only imports whose [bodies travel](../../spec/plan.md#1-products-and-their-keys).
+  Plans can rebind other imports. Preserve entry frames, unwind data and
+  the frame that owns each stack buffer.
+- Include rounding bias when sizing [fixed formulas](../../spec/arithmetic.md#fixed-formulas).
+  Even discarded low bits can break a midpoint tie.
+- Locate a loop fault after `ret` by decoding `0F B9 05` and its RIP-relative
+  displacement. Use module, function and loop ordinal. Line numbers would
+  make comments change products.
 
 ## Reviewing native passes
 
@@ -312,8 +160,3 @@ The source limit is 1,048,576 UTF-16 units. A compile reports at most
   frame offset and for each word of a multiword operand.
 - **Flags.** A parallel move that zeros a register with `xor` can destroy
   a pending comparison or carry. Preserve both across moves.
-
-## Laws
-
-[`front/examples`](../../README.md#build-and-laws) does for the engine's sources what `puckc check` does for [any other](../../spec/lang.md#documentation).
-Each block gets ten million PIR instructions, terminators included. Native execution charges a region on entry.

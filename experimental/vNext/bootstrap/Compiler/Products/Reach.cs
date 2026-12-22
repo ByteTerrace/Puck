@@ -20,6 +20,10 @@ sealed record Reach(string Module, string[] Asked, string[] Scripts, bool Tested
 
     internal static IEnumerable<Syntax> Within(Syntax n) => n.Nodes.SelectMany(Within).Prepend(n);
 
+    /// <summary>The names of values and functions in <paramref name="n"/>, also of a function in <c>x.f(...)</c>.</summary>
+    internal static IEnumerable<string> Names(Syntax n) => Within(n).Select(n => n.Kind == SyntaxKind.Name ? n.Text
+        : n is { Kind: SyntaxKind.Invoke, Nodes: [{ Kind: SyntaxKind.Select } callee, ..] } ? Checker.NameOf(callee, 0) : null).OfType<string>();
+
     public static Reach Of(ModuleSymbol m) {
         string Own(string name) => $"{m.Name}.{Written(name)}";
         // The blocks that the engine calls stand beside the functions.
@@ -29,7 +33,7 @@ sealed record Reach(string Module, string[] Asked, string[] Scripts, bool Tested
         var exports = m.Syntax.All(SyntaxKind.Function).Where(f => f.Exported && f.Declared is not null && !Shades(f)).Select(f => f.TextOf(f.Declared!.Value));
         var asked = exports.Concat(scripts).Concat(m.Tick is null ? [] : ["tick"]).Where(n => !node.Contains(n)).Distinct().Select(Own).ToArray();
         // A constant is worked out by calling what it names.
-        var constants = m.Syntax.All(SyntaxKind.Constant).SelectMany(Within).Where(n => n.Kind == SyntaxKind.Name).Select(n => Own(n.Text));
+        var constants = m.Syntax.All(SyntaxKind.Constant).SelectMany(Names).Select(Own);
         (string, string[])[] Each(Func<FunctionSymbol, IEnumerable<string>> to) => [.. functions.GroupBy(f => f.Test is null ? Own(f.Name) : "")
             .Select(g => (g.Key, To: g.SelectMany(to).Distinct().ToArray())).Where(g => g.To.Length > 0)];
         return new(m.Name, asked, [.. scripts.Select(Own)], m.Functions.Any(f => f.Test is not null),

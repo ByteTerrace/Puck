@@ -21,12 +21,12 @@ export state {
   deepest_underway: fixed64 = 0
 }
 
-/// Whether every sounding of `depths` reaches `required`.
+/// Whether every sounding of [depths] reaches [required].
 export fn clears(depths: [fixed64 in 0..=30; 8], required: fixed64 in 0..=20) -> bool {
   return all(for i in 0..8 { depths[i] >= required })
 }
 
-/// The shallowest of `depths`, or `none` where the view is empty.
+/// The shallowest of [depths], or `none` where the view is empty.
 export fn lowest_sounding(depths: [fixed64 in 0..=30]) -> fixed64? {
   return min(for i in 0..length(depths) { depths[i] })
 }

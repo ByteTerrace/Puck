@@ -178,7 +178,7 @@ static class PopulationLaws {
     }
 
     internal static Source Standard(string name) =>
-        new($"std/{name}.puck", File.ReadAllText(Path.Combine(Paths.Root, "src", "std", $"{name}.puck")).ReplaceLineEndings("\n")) { Standard = true };
+        new($"std/{name}.puck", File.ReadAllText(Programs.StandardModules()[name]).ReplaceLineEndings("\n")) { Standard = true };
 
     /// <summary>Runs drawn lists at one size, and returns the first difference from the model, or null.</summary>
     static string? Differs(int size, Lie lie, int seed, int lists) {
@@ -364,7 +364,6 @@ static class PopulationLaws {
 
     /// <summary>The node's own check of a state: 1 if a block of the layout that the text describes can be loaded, else 0, and 10 more if zeros are a value of it. 2 or 3 where the text is no layout.</summary>
     internal static Func<byte[], byte[], uint> Judge() {
-        Source Own(string folder, string name) => new($"{folder}/{name}.puck", File.ReadAllText(Path.Combine(Paths.Root, "src", folder, $"{name}.puck")).ReplaceLineEndings("\n")) { Standard = folder == "std" };
         var judge = new Session().Check([new Source("judge.puck", """
             raw module Judge
             import Layouts
@@ -375,8 +374,7 @@ static class PopulationLaws {
               let root = v.types[v.root] else { return 3 }
               return (if Layouts.holds(v = &v, block = block) then 1 else 0) + (if root.zeros then 10 else 0)
             }
-            """), Own("node", "layouts"), Own("node", "programs"), Own("node", "refusals"),
-            .. new[] { "views", "integers", "texts", "sha256", "cpu", "primes", "reader", "measures" }.Select(n => Own("std", n))]);
+            """), .. new[] { "layouts", "views", "integers", "reader", "measures" }.Select(Standard)]);
         Assert.True(judge.All.Count == 0, $"the judge is refused: {string.Join('\n', judge.All.Take(3))}");
         var linked = judge.Linked(Lowering.Lower(judge.Modules["Judge"].Symbol!), ["loads"]);
         return (text, block) => {
@@ -421,6 +419,17 @@ static class PopulationLaws {
             Assert.True(got == want, $"a span {low} is {(want == 1 ? "loaded" : "refused")} by the compiler, and the node says {got}");
         }
         Assert.True(seen.All(n => n > 50), $"of the states, {seen[0]} are refused and {seen[1]} loaded");
+
+        // Ships that made their crews: the node loads that state, and refuses it once the count of crews says fewer.
+        var fleet = session.Compile([new Source("fleets.puck", File.ReadAllText(Path.Combine(Paths.Root, "cases", "fleets.puck")).ReplaceLineEndings("\n")), Standard("populations"), Standard("views")], true);
+        var own = fleet.Modules["Fleet"].Symbol!.State!;
+        var ships = new byte[Measure.Round(own.Size, 64)];
+        own.Defaults.CopyTo(ships, 0);
+        for (var i = 0; i < 3; i++) new Interpreter(fleet.Linked(fleet.Modules["Fleet"].Pir!, ["tick"]), ships).Call("tick", [0], [0]);
+        ships = ships[..own.Size];
+        Assert.True(judge(own.Encode(), ships) == 11, "the node refuses the state of ships with crews of their own");
+        ships[Measure.Made((PoolType)own.Locate("ships").Type, LayoutRule.State) + own.Locate("ships").Offset] = 1;
+        Assert.True(judge(own.Encode(), ships) == 10, "the node loads ships with more crews than were made");
 
         // Whether a seat may use a type hangs on its zeros, which are the command of one that gives none.
         seen = new int[2];

@@ -1,7 +1,397 @@
-/// Reads the x86-64 instructions that the compiler emits (Intel SDM Vol. 2, "Instruction Format"), and says which
-/// general registers each may write. It reads the forms that the assembler makes and refuses what it knows to be
-/// another.
+/// The x86-64 instructions that the compiler uses (Intel SDM Vol. 2): one table that Assembler writes them by, [read]
+/// reads them by and Listing prints them by.
 module Instructions
+
+// A line of the table is a name, the operands, the code and the forms, and after `>` what general registers it writes.
+//
+// - A name with `$` stands for a family: `$a` for add, or, adc, sbb, and, sub, xor and cmp, `$s` for the shifts, `$f`
+//   for arithmetic on floating-point numbers and `$c` for the sixteen conditions. In the code `+1` or `+8` is how far
+//   the opcodes of its members lie apart, and `/+` says that the reg field of ModR/M names the member.
+// - An operand is a field and a width. The fields: `r` and `m` are the two of ModR/M, of which `m` can be memory, `v` is
+//   the register that VEX names, which without VEX is the first operand and not written out, `o` lies in the low bits of
+//   the opcode, `i` is a number and `u` one without a sign, `t` the distance of a jump, `c` is cl and `z` is xmm0.
+//   The widths: bytes, or nothing for 8 with REX.W and 4 without, `0` for the same where only an address is meant, `x`
+//   for a whole vector, `X` for 16 bytes of one in every form, and `s` and `d` for its low 4 and 8 bytes.
+// - The code is a prefix with a dot, the opcode with its map as the manual writes it, and `/` with a number for the reg
+//   field.
+// - The forms: `l` without VEX, which is left out where it is alone, `x` and `y` with VEX and vectors of 16 and 32
+//   bytes, `e` with EVEX, `v` with VEX on general registers, `z` with the VEX prefix of two bytes, and `W` for REX.W,
+//   VEX.W or EVEX.W where no width says it. A name gets a `v` in front in the forms `x`, `y`, `e` and `z`.
+// - An instruction writes its first operand if `>` does not name others: fields, `a`, `d` and `s` for rax, rdx and rsp,
+//   and `*` for all.
+//
+// The rows of one name lie together, the one to prefer first: the shorter one, where a number or a distance fits it.
+const lines = [
+  "$a r,m 03+8",
+  "$a m,r 01+8",
+  "$a m,i1 83/+",
+  "$a m,i4 81/+",
+  "$a r1,m1 02+8",
+  "$a m1,r1 00+8",
+  "$a m1,i1 80/+",
+  "$s m,i1 C1/+",
+  "$s m,c1 D3/+",
+  "mov r,m 8B",
+  "mov m,r 89",
+  "mov o4,i4 B8",
+  "mov m,i4 C7/0",
+  "mov m1,r1 88",
+  "mov m2,r2 66.89",
+  "movabs o8,i8 B8 W",
+  "movzx r4,m1 0FB6",
+  "movzx r4,m2 0FB7",
+  "movsx r8,m1 0FBE W",
+  "movsx r8,m2 0FBF W",
+  "movsxd r8,m4 63 W",
+  "movbe r,m 0F38F0",
+  "movbe m,r 0F38F1",
+  "lea r,m0 8D",
+  "push o8 50 >s",
+  "pop o8 58 >os",
+  "xchg m,r 87 >mr",
+  "xadd m,r F0.0FC1 >mr",
+  "cmpxchg m,r F0.0FB1 >ma",
+  "test m,r 85 >",
+  "test m,i4 F7/0 >",
+  "test m1,r1 84 >",
+  "test m1,i1 F6/0 >",
+  "not m F7/2",
+  "neg m F7/3",
+  "mul m F7/4 >ad",
+  "imul r,m 0FAF",
+  "imul r,m,i1 6B",
+  "imul r,m,i4 69",
+  "imul m F7/5 >ad",
+  "div m F7/6 >ad",
+  "idiv m F7/7 >ad",
+  "cdq - 99 >d",
+  "cqo - 99 W >d",
+  "bt m,i1 0FBA/4 >",
+  "shld m,r,i1 0FA4",
+  "shrd m,r,i1 0FAC",
+  "shlx r,m,v 66.0F38F7 v",
+  "shrx r,m,v F2.0F38F7 v",
+  "sarx r,m,v F3.0F38F7 v",
+  "rorx r,m,i1 F2.0F3AF0 v",
+  "andn r,v,m 0F38F2 v",
+  "pdep r,v,m F2.0F38F5 v",
+  "pext r,v,m F3.0F38F5 v",
+  "mulx r,v,m F2.0F38F6 v >rv",
+  "adcx r,m 66.0F38F6",
+  "adox r,m F3.0F38F6",
+  "lzcnt r,m F3.0FBD",
+  "tzcnt r,m F3.0FBC",
+  "popcnt r,m F3.0FB8",
+  "crc32 r8,m8 F2.0F38F1 W",
+  "bswap o 0FC8",
+  "set$c m1 0F90+1",
+  "cmov$c r,m 0F40+1",
+  "j$c t1 70+1 >",
+  "j$c t4 0F80+1 >",
+  "jmp t1 EB >",
+  "jmp t4 E9 >",
+  "call t4 E8 >*",
+  "call m8 FF/2 >*",
+  "ret - C3 >",
+  "stc - F9 >",
+  "int3 - CC >",
+  "ud1 r4,m4 0FB9 >",
+  "nop - 90 >",
+  "nop - 66.90 >",
+  "nop m4 0F1F/0 >",
+  "nop m2 66.0F1F/0 >",
+  "cpuid - 0FA2 >*",
+  "xgetbv - 0F01/2 >*",
+  "stmxcsr m4 0FAE/3 >",
+  "ldmxcsr m4 0FAE/2 >",
+  "movss rs,ms F3.0F10 lx",
+  "movss ms,rs F3.0F11 lx",
+  "movups rx,mx 0F10 lx",
+  "movups mx,rx 0F11 lx",
+  "movupd rx,mx 66.0F10 lxy",
+  "movupd mx,rx 66.0F11 lxy",
+  "movaps rx,mx 0F28 lxy",
+  "movaps mx,rx 0F29 lxy",
+  "movdqa rx,mx 66.0F6F lxy",
+  "movdqa64 rx,mx 66.0F6F eW",
+  "movdqu64 rx,mx F3.0F6F eW",
+  "movdqu64 mx,rx F3.0F7F eW",
+  "movd rX,m4 66.0F6E lx",
+  "movd m4,rX 66.0F7E lx",
+  "movq rX,m8 66.0F6E lxW",
+  "movq m8,rX 66.0F7E lxW",
+  "cvtsi2ss rX,vX,m8 F3.0F2A lxW",
+  "cvtsi2sd rX,vX,m8 F2.0F2A lxW",
+  "cvttss2si r8,ms F3.0F2C lxW",
+  "cvttsd2si r8,md F2.0F2C lxW",
+  "cvtss2si r8,ms F3.0F2D lxW",
+  "cvtsd2si r8,md F2.0F2D lxW",
+  "ucomiss rs,ms 0F2E lx >",
+  "$fss rs,vs,ms F3.0F58+1 lx",
+  "$fsd rd,vd,md F2.0F58+1 lx",
+  "sqrtss rs,vs,ms F3.0F51 lx",
+  "sqrtsd rd,vd,md F2.0F51 lx",
+  "xorps rx,vx,mx 0F57 lxy",
+  "shufps rx,vx,mx,u1 0FC6 lxy",
+  "pshufd rx,mx,u1 66.0F70 lxy",
+  "psrlw vx,mx,u1 66.0F71/2 lxy",
+  "psllw vx,mx,u1 66.0F71/6 lxy",
+  "psrld vx,mx,u1 66.0F72/2 lxy",
+  "pslld vx,mx,u1 66.0F72/6 lxy",
+  "psrlq vx,mx,u1 66.0F73/2 lxy",
+  "psllq vx,mx,u1 66.0F73/6 lxy",
+  "punpcklqdq rx,vx,mx 66.0F6C lxy",
+  "pcmpeqb rx,vx,mx 66.0F74 lxy",
+  "pcmpeqw rx,vx,mx 66.0F75 lxy",
+  "pcmpeqd rx,vx,mx 66.0F76 lxy",
+  "pcmpeqq rx,vx,mx 66.0F3829 lxy",
+  "pcmpgtq rx,vx,mx 66.0F3837 lxy",
+  "pmovmskb r4,mx 66.0FD7 lxy",
+  "ptest rx,mx 66.0F3817 lxy >",
+  "pand rx,vx,mx 66.0FDB lxy",
+  "por rx,vx,mx 66.0FEB lxy",
+  "pxor rx,vx,mx 66.0FEF lxy",
+  "paddb rx,vx,mx 66.0FFC lxy",
+  "paddw rx,vx,mx 66.0FFD lxy",
+  "paddd rx,vx,mx 66.0FFE lxy",
+  "paddq rx,vx,mx 66.0FD4 lxy",
+  "psubb rx,vx,mx 66.0FF8 lxy",
+  "psubw rx,vx,mx 66.0FF9 lxy",
+  "psubd rx,vx,mx 66.0FFA lxy",
+  "psubq rx,vx,mx 66.0FFB lxy",
+  "paddusb rx,vx,mx 66.0FDC lxy",
+  "paddusw rx,vx,mx 66.0FDD lxy",
+  "psubusb rx,vx,mx 66.0FD8 lxy",
+  "psubusw rx,vx,mx 66.0FD9 lxy",
+  "pmullw rx,vx,mx 66.0FD5 lxy",
+  "pmulld rx,vx,mx 66.0F3840 lxy",
+  "pmuludq rx,vx,mx 66.0FF4 lxy",
+  "psadbw rx,vx,mx 66.0FF6 lxy",
+  "pminub rx,vx,mx 66.0FDA lxy",
+  "pminuw rx,vx,mx 66.0F383A lxy",
+  "pminud rx,vx,mx 66.0F383B lxy",
+  "pmaxub rx,vx,mx 66.0FDE lxy",
+  "pmaxuw rx,vx,mx 66.0F383E lxy",
+  "pmaxud rx,vx,mx 66.0F383F lxy",
+  "phminposuw rX,mX 66.0F3841 lx",
+  "pshufb rx,vx,mx 66.0F3800 lxy",
+  "palignr rx,vx,mx,u1 66.0F3A0F lxy",
+  "pblendw rx,vx,mx,u1 66.0F3A0E lxy",
+  "pblendd rx,vx,mx,u1 66.0F3A02 xy",
+  "pblendvb rx,vx,mx,u1 66.0F3A4C xy",
+  "pbroadcastb rx,mX 66.0F3878 xy",
+  "pbroadcastw rx,mX 66.0F3879 xy",
+  "pbroadcastd rx,mX 66.0F3858 xy",
+  "pbroadcastq rx,mX 66.0F3859 xy",
+  "permq rx,mx,u1 66.0F3A00 yW",
+  "inserti128 rx,vx,mX,u1 66.0F3A38 y",
+  "extracti128 mX,rx,u1 66.0F3A39 y",
+  "pinsrd rX,vX,m4,u1 66.0F3A22 lx",
+  "pinsrq rX,vX,m8,u1 66.0F3A22 lxW",
+  "pextrd m4,rX,u1 66.0F3A16 lx",
+  "pextrq m8,rX,u1 66.0F3A16 lxW",
+  "pclmulqdq rX,vX,mX,u1 66.0F3A44 lx",
+  "sha256rnds2 rx,mx,zx 0F38CB",
+  "sha256msg1 rx,mx 0F38CC",
+  "sha256msg2 rx,mx 0F38CD",
+  "pternlogd rx,vx,mx,u1 66.0F3A25 e",
+  "pternlogq rx,vx,mx,u1 66.0F3A25 eW",
+  "zeroupper - 0F77 z >",
+]
+
+/// How an instruction can be written, and what follows its opcode.
+export flags Forms: u16 {
+  none = 0
+  legacy = 1           /// Without VEX.
+  narrow = 2           /// With VEX and vectors of 16 bytes.
+  whole = 4            /// With VEX and vectors of 32 bytes.
+  evex = 8
+  general = 16         /// With VEX on general registers.
+  short = 32           /// With the VEX prefix of two bytes.
+  wide = 64            /// REX.W, VEX.W or EVEX.W is set.
+  either = 128         /// It is set for 8 bytes and not for 4.
+  fields = 256         /// ModR/M follows the opcode.
+}
+
+/// The general registers that an instruction writes.
+export flags Writes: u8 {
+  none = 0
+  reg = 1
+  rm = 2
+  first = 4
+  rax = 8
+  rdx = 16
+  rsp = 32
+  all = 64
+}
+
+/// One line of the table.
+export struct Row {
+  name: u128           /// Its letters, the first one in the low byte.
+  operands: u64        /// The field and the width of each of up to four operands as two bytes, the first one lowest.
+  prefix: u8
+  map: u8
+  opcode: u8
+  members: u8          /// How many instructions it stands for: 1, or the size of its family.
+  apart: u8            /// How far the opcodes of those lie apart, or 0.
+  extension: u8        /// What stands in the reg field, or [by_member] or [no_extension].
+  number: u8           /// The bytes of the number or the distance at its end, or 0.
+  size: u8             /// The width of the operand that can be memory, or of the one in the opcode.
+  forms: Forms
+  writes: Writes
+}
+
+/// In place of what stands in the reg field: the member of a family, or a register.
+export const by_member: u8 = 8
+export const no_extension: u8 = 9
+
+// Column [k] of [line].
+positional fn column(line: [u8], k: u32) -> [u8] {
+  var from: u64 = 0
+  var left = k
+  for i in 0..length(line) {
+    if line[i] == ' ' {
+      if left == 0 { return line[from..i] else "" }
+      left = sat(left - 1)
+      from = i + 1
+    }
+  }
+  return if left == 0 then line[from..] else ""
+}
+
+/// Up to sixteen letters as one number, as [Row.name] holds them.
+export positional fn letters(text: [u8]) -> u128 {
+  var all: u128 = 0
+  for i in 0..min(length(text), 16) { all = all | (u128(text[i]) << (8 * i)) }
+  return all
+}
+
+// What a line says.
+positional fn row(line: [u8]) -> Row {
+  let name = column(line, 0)
+  var r = Row(
+    name = letters(name),
+    operands = 0,
+    prefix = 0,
+    map = 0,
+    opcode = 0,
+    members = 1,
+    apart = 0,
+    extension = no_extension,
+    number = 0,
+    size = 0,
+    forms = .none,
+    writes = .none,
+  )
+  for i in 0..length(name) {
+    if name[i] == '$' { r.members = if (name[i + 1] else ' ') == 'c' then 16 else 8 }
+  }
+  let shape = column(line, 1)
+  var place: u32 in 0..=64 = 0
+  for i in 0..length(shape) {
+    let field = shape[i]
+    if (i > 0 and shape[i - 1] != ',') or field == '-' or place >= 64 { continue }
+    let after = shape[i + 1] else ','
+    let width = if after == ',' then 0 else after
+    r.operands = r.operands | ((field | (u64(width) << 8)) << place)
+    if field == 'i' or field == 'u' or field == 't' { r.number = sat(width - '0') }
+    if field == 'm' or field == 'o' { r.size = width }
+    if width == 0 or width == '0' { r.forms = r.forms | .either }
+    if field == 'r' or field == 'm' { r.forms = r.forms | .fields }
+    place = min(place + 16, 64)
+  }
+  var code: u32 = 0
+  let coded = column(line, 2)
+  for i in 0..length(coded) {
+    let c = coded[i]
+    let next = coded[i + 1] else '0'
+    if c == '.' {
+      r.prefix = code & 0xFF
+      code = 0
+    } else if c == '/' {
+      r.extension = if next == '+' then by_member else sat(next - '0')
+      r.forms = r.forms | .fields
+      break
+    } else if c == '+' {
+      r.apart = sat(next - '0')
+      break
+    } else {
+      let digit = if c >= 'A' then c - 'A' + 10 else sat(c - '0')
+      code = ((code & 0xFFFFFFF) << 4) | (digit & 15)
+    }
+  }
+  r.opcode = code & 0xFF
+  let map = code >> 8
+  r.map = if map == 0 then 0 else if map == 0x0F then 1 else if map == 0x0F38 then 2 else 3
+  var writes = false
+  for k in 3..5 {
+    let more = column(line, k)
+    for i in 0..length(more) {
+      let c = more[i]
+      if c == '>' {
+        writes = true
+      } else if writes {
+        r.writes = r.writes | written_by(c)
+      } else {
+        r.forms = r.forms | form(c)
+      }
+    }
+  }
+  if r.forms & (.legacy | .narrow | .whole | .evex | .general | .short) == .none { r.forms = r.forms | .legacy }
+  // Vectors are no general registers.
+  let (field, width) = (shape[0] else '-', shape[1] else ',')
+  if not writes and width < 'A' { r.writes = written_by(field) }
+  return r
+}
+
+positional fn form(c: u8) -> Forms {
+  return if c == 'l' then .legacy
+      else if c == 'x' then .narrow
+      else if c == 'y' then .whole
+      else if c == 'e' then .evex
+      else if c == 'v' then .general
+      else if c == 'z' then .short
+      else .wide
+}
+
+positional fn written_by(c: u8) -> Writes {
+  return if c == 'r' then .reg
+      else if c == 'm' or c == 'o' then .rm
+      else if c == 'v' then .first
+      else if c == 'a' then .rax
+      else if c == 'd' then .rdx
+      else if c == 's' then .rsp
+      else if c == '*' then .all
+      else .none
+}
+
+/// The table.
+export const rows: [Row] = [for i in 0..length(lines) { row(lines[i]) }]
+
+/// In place of the number of a row: there is none.
+export const no_row: u8 = 255
+
+/// Which member of its family has the opcode [opcode] in [r], or `none` if none has.
+export positional fn member(r: Row, opcode: u8) -> u8? {
+  let past: u8 = opcode - r.opcode else { return none }
+  // An opcode with a register in it stands for eight.
+  if past == 0 or (past < 8 and r.operands & 0xFF == 'o') { return 0 }
+  if r.apart == 0 or past % r.apart != 0 or past / r.apart >= r.members { return none }
+  return past / r.apart
+}
+
+// The first row from [from] on that has the opcode [opcode] of [map].
+positional fn row_from(from: u32, map: u32, opcode: u32) -> u8 {
+  for i in from..length(rows) bound length(rows) {
+    let r = rows[i]
+    if r.map == map and r.opcode <= opcode and r.member(wrap(opcode)) != none { return wrap(i) }
+  }
+  return no_row
+}
+
+// By map and opcode the first row that has it, and by row the next one that shares its opcode.
+const first_rows: [u8; 1024] = [for k in 0..1024 { row_from(0, k >> 8, k & 255) }]
+const next_rows: [u8] = [for i in 0..length(rows) { row_from(i + 1, rows[i].map, rows[i].opcode) }]
 
 /// The number of a base or an index that is not there. A memory operand without a base lies beside the code.
 export const no_register: u8 = 255
@@ -11,354 +401,220 @@ const most_code: u64 = 1 << 31
 
 /// One instruction: the bytes `at..next` of the code.
 export struct Step {
-  disp: i64            /// The offset in a memory operand, or the place in the code that one without a base names.
-  immediate: i64       /// The number that it holds, with its sign, or how far a jump goes from `next`.
+  disp: i64 = 0        /// The offset in a memory operand, or the place in the code that one without a base names.
+  immediate: i64 = 0   /// The number that it holds, with its sign, or how far a jump goes from [next].
   at: u32
-  next: u32
-  written: u32         /// The general registers that it may write, with `rax` in bit 0. Never fewer than it does write.
-  map: u8              /// The opcode map: 0, or 1, 2 and 3 for `0F`, `0F 38` and `0F 3A`.
-  opcode: u8
-  prefix: u8           /// 0x66, 0xF2, 0xF3, 0xF0 or 0. VEX and EVEX say it in two bits.
-  reg: u8              /// The register in the reg field of ModR/M. Its low three bits can belong to the opcode.
-  first: u8            /// The first source of a VEX or EVEX form, from its vvvv field.
-  rm: u8               /// The register in the r/m field, or the base of a memory operand.
-  base: u8             /// `rm`, or `no_register` for an operand beside the code.
-  index: u8            /// The index of a memory operand, or `no_register`.
-  scale: u8            /// 1, 2, 4 or 8.
-  size: u8             /// The bytes of the operation, or of its vectors.
-  wide: bool           /// Whether REX.W, VEX.W or EVEX.W is set.
-  memory: bool         /// Whether the r/m field names memory.
-  vex: bool
-  evex: bool
+  next: u32 = 0
+  written: u32 = 0     /// The general registers that it may write, with rax in bit 0. Never fewer than it does write.
+  map: u8 = 0          /// The opcode map: 0, or 1, 2 and 3 for `0F`, `0F 38` and `0F 3A`.
+  opcode: u8 = 0
+  prefix: u8 = 0       /// 0x66, 0xF2, 0xF3, 0xF0 or 0. VEX and EVEX say it in two bits.
+  reg: u8 = 0          /// The register in the reg field of ModR/M. Its low three bits can belong to the opcode.
+  first: u8 = 0        /// The first source of a VEX or EVEX form, from its vvvv field.
+  rm: u8 = 0           /// The register in the r/m field, or the base of a memory operand.
+  base: u8 = 0         /// [rm], or [no_register] for an operand beside the code.
+  index: u8 = 255      /// The index of a memory operand, or [no_register].
+  scale: u8 = 1        /// 1, 2, 4 or 8.
+  size: u8 = 0         /// The bytes of the operand that can be memory.
+  wide: bool = false   /// Whether REX.W, VEX.W or EVEX.W is set.
+  memory: bool = false           /// Whether the r/m field names memory.
+  vex: bool = false
+  evex: bool = false
+  row: u8 = 0          /// Its line in [rows],
+  member: u8 = 0       /// and which of the family there it is.
+  vector: u8 = 16      /// The bytes of a whole vector.
+  stores: bool = false  /// Whether it writes the memory that it names, stmxcsr aside.
 }
 
 /// The low three bits of the reg field, by which some opcodes name an operation.
 export fn extension(of: Step) -> u8 in 0..8 { return of.reg & 7 }
 
-/// Whether `of` goes to another place in the code, always or under a condition.
-export fn is_jump(of: Step) -> bool {
-  let op = of.opcode
-  if of.map == 0 { return op == 0xE9 or op == 0xEB or (op >= 0x70 and op < 0x80) }
-  return of.map == 1 and op >= 0x80 and op < 0x90
-}
+positional fn is_named(i: Step, name: [u8]) -> bool { return rows[min(i.row, length(rows) - 1)].name == letters(name) }
 
-/// Whether `of` is a jump that is not taken where its condition does not hold.
-export fn is_conditional(of: Step) -> bool {
-  return is_jump(of = of) and (of.map != 0 or (of.opcode != 0xE9 and of.opcode != 0xEB))
-}
+/// Whether [of] is a jump that is not taken where its condition does not hold.
+export fn is_conditional(of: Step) -> bool { return of.is_named("j$c") }
 
-/// Whether `of` calls a function, by its place or through a register or memory.
-export fn is_call(of: Step) -> bool {
-  return of.map == 0 and (of.opcode == 0xE8 or (of.opcode == 0xFF and extension(of = of) == 2))
-}
+/// Whether [of] goes to another place in the code, always or under a condition.
+export fn is_jump(of: Step) -> bool { return of.is_named("jmp") or of.is_conditional() }
 
-/// Whether nothing after `of` runs: it returns, or it stops the program (int3 and ud1).
-export fn is_last(of: Step) -> bool {
-  if of.map == 0 { return of.opcode == 0xC3 or of.opcode == 0xCC }
-  return of.map == 1 and of.opcode == 0xB9
-}
+/// Whether [of] calls a function, by its place or through a register or memory.
+export fn is_call(of: Step) -> bool { return of.is_named("call") }
+
+/// Whether nothing after [of] runs: it returns, or it stops the program.
+export fn is_last(of: Step) -> bool { return of.is_named("ret") or of.is_named("int3") or of.is_named("ud1") }
 
 /// The place in the code that a jump or a call by its place leads to.
 export fn target(of: Step) -> i64 { return wrap(of.immediate + of.next) }
 
-// An immediate or a displacement of `count` bytes at `at`, with its sign: 1, 4 or 8, and 0 for none.
-positional fn number(code: [u8], at: u64, count: u32) -> i64? {
-  if count == 0 { return 0 }
-  if at >= length(code) or length(code) - at < count { return none }
+/// The bytes of an operand of the width [width], as the lines of the table say it, in an instruction whose whole
+/// vectors have [vector] bytes and whose REX.W is [wide].
+export positional fn bytes_of(width: u8, vector: u8, wide: bool) -> u8 {
+  return if width == 'x' then vector
+      else if width == 'X' then 16
+      else if width == 's' then 4
+      else if width == 'd' then 8
+      else if width == 0 or width == '0' then (if wide then 8 else 4)
+      else width & 15
+}
+
+/// The general registers that [r] writes with these in its fields, as a mask with rax in bit 0. Of the family of add
+/// the last one, cmp, writes none.
+export positional fn written(r: Row, member: u8, reg: u8, rm: u8, first: u8, memory: bool) -> u32 {
+  let w = r.writes
+  if member == 7 and r.name == letters("$a") { return 0 }
+  if w == .all { return 0xFFFF }
+  return (if w & .reg != .none then 1u32 << (reg & 15) else 0)
+      | (if w & .rm != .none and not memory then 1u32 << (rm & 15) else 0)
+      | (if w & .first != .none then 1u32 << (first & 15) else 0)
+      | (if w & .rax != .none then 1 else 0)
+      | (if w & .rdx != .none then 4 else 0)
+      | (if w & .rsp != .none then 16 else 0)
+}
+
+// Whether [r] writes its first operand and that is one that can be memory: `writes` tells of general registers alone, and
+// each vector there is written.
+positional fn stores(r: Row, member: u8) -> bool {
+  let width = (r.operands >> 8) & 0xFF
+  return r.operands & 0xFF == 'm'
+      and (width >= 'A' or r.writes & .rm != .none)
+      and not (member == 7 and r.name == letters("$a"))
+}
+
+// The number of [count] bytes at [at], with its sign: 1, 4 or 8, and 0 for none.
+positional fn number(code: [u8], at: u64, count: u8) -> i64? {
   var bits: u64 = 0
-  for i: u32 in 0..8 {
-    if i < count {
-      let b = code[at + i] else { return none }
-      bits = bits | (u64(b) << (8 * i))
-    }
+  for k: u32 in 0..8 {
+    if k >= count { break }
+    let byte = code[at + k] else { return none }
+    bits = bits | (u64(byte) << (8 * k))
   }
-  if count == 1 {
-    let low: i8 = wrap(i8(bits & 0xFF))
-    return low
-  }
-  if count == 4 {
-    let low: i32 = wrap(i32(bits & 0xFFFFFFFF))
-    return low
-  }
-  return wrap(i64(bits))
+  let tiny: i8 = wrap(bits)
+  let low: i32 = wrap(bits)
+  let all: i64 = wrap(bits)
+  return if count <= 1 then tiny else if count == 4 then low else all
 }
 
-// The prefix that two bits of VEX and EVEX stand for.
-positional fn implied(two: u8) -> u8 {
-  let bits = two & 3
-  return if bits == 0 then 0 else if bits == 1 then 0x66 else if bits == 2 then 0xF3 else 0xF2
-}
-
-// Whether the opcode is followed by a ModR/M byte.
-positional fn has_operands(map: u8, opcode: u8) -> bool {
-  if map >= 2 { return true }
-  if map == 0 {
-    return opcode < 0x40
-        or opcode == 0x63
-        or opcode == 0x69
-        or opcode == 0x6B
-        or (opcode >= 0x80 and opcode < 0x90)
-        or opcode == 0xC1
-        or opcode == 0xC7
-        or opcode == 0xD3
-        or opcode == 0xF6
-        or opcode == 0xF7
-        or opcode == 0xFF
-  }
-  return opcode != 0x77
-      and not (opcode >= 0x80 and opcode < 0x90)
-      and opcode != 0xA2
-      and not (opcode >= 0xC8 and opcode < 0xD0)
-}
-
-// How many bytes of immediate follow.
-positional fn immediate_bytes(map: u8, opcode: u8, reg: u8, wide: bool) -> u32 {
-  if map == 3 { return 1 }
-  if map == 0 {
-    // Of the group of 0xF6 and 0xF7 only /0 and /1 (test) hold a number: not, neg, mul, imul, div and idiv hold none.
-    if opcode == 0xF6 or opcode == 0xF7 { return if reg & 7 >= 2 then 0 else if opcode == 0xF6 then 1 else 4 }
-    if opcode == 0x80 or opcode == 0x83 or opcode == 0x6B or opcode == 0xC1 or opcode == 0xEB { return 1 }
-    if opcode >= 0x70 and opcode < 0x80 { return 1 }
-    if opcode == 0x81 or opcode == 0x69 or opcode == 0xC7 or opcode == 0xE8 or opcode == 0xE9 { return 4 }
-    if opcode >= 0xB8 and opcode < 0xC0 { return if wide then 8 else 4 }
-    return 0
-  }
-  if map == 1 {
-    if opcode >= 0x80 and opcode < 0x90 { return 4 }
-    if opcode >= 0x70 and opcode < 0x74 { return 1 }
-    if opcode == 0xC6 or opcode == 0xBA or opcode == 0xA4 or opcode == 0xAC { return 1 }
-  }
-  return 0
-}
-
-// The bytes of an operation without EVEX and without VEX.L.
-positional fn operation_bytes(map: u8, opcode: u8, prefix: u8, wide: bool) -> u8 {
-  if map == 1 {
-    let vector = opcode == 0x10
-        or opcode == 0x11
-        or opcode == 0x28
-        or opcode == 0x29
-        or opcode == 0x6F
-        or opcode == 0x7F
-    if vector and prefix != 0xF3 { return 16 }
-    if opcode == 0xB6 or opcode == 0xBE { return 1 }
-    if opcode == 0xB7 or opcode == 0xBF { return 2 }
-  } else if map == 0 {
-    if opcode == 0x80 or opcode == 0x84 or opcode == 0x88 or opcode == 0xF6 { return 1 }
-    if prefix == 0x66 { return 2 }
-    if opcode == 0x63 { return 4 }  // movsxd loads 4 bytes, whatever REX.W.
-    if opcode == 0xFF or (opcode >= 0x50 and opcode < 0x60) { return 8 }
-  }
-  return if wide then 8 else 4
-}
-
-const all_registers: u32 = 0xFFFF
-const rax: u32 = 1
-const rdx: u32 = 4
-const rsp: u32 = 16
-
-// The registers that `i` may write. The whole-number forms are listed by what they write. A vector form counts as
-// writing every register that its operands name by number, general or not, and a form that is not listed as writing all.
-positional fn writes(i: Step) -> u32 {
-  let reg = 1u32 << (i.reg & 15)
-  let rm = if i.memory then 0 else 1u32 << (i.rm & 15)
-  let first = 1u32 << (i.first & 15)
-  let named = reg | rm | (if i.vex or i.evex then first else 0)
-  let op = i.opcode
-  let ext = i.reg & 7
-  if i.map == 0 {
-    // The eight operations of two operands: a comparison writes nothing, the others the operand that bit 1 names.
-    if op < 0x40 and op & 7 < 4 { return if op >> 3 == 7 then 0 else if op & 2 != 0 then reg else rm }
-    if op >= 0x50 and op < 0x58 { return rsp }
-    if op >= 0x58 and op < 0x60 { return rm | rsp }
-    if op == 0x63 or op == 0x69 or op == 0x6B or op == 0x8A or op == 0x8B or op == 0x8D { return reg }
-    if op == 0x80 or op == 0x81 or op == 0x83 { return if ext == 7 then 0 else rm }
-    if op == 0x84 or op == 0x85 or op == 0x90 or op == 0xC3 or op == 0xCC or op == 0xF9 { return 0 }
-    if op == 0x86 or op == 0x87 { return reg | rm }
-    if op == 0x88 or op == 0x89 or op == 0xC1 or op == 0xD3 or (op >= 0xB8 and op < 0xC0) { return rm }
-    if op == 0xC7 and ext == 0 { return rm }
-    if op == 0x99 { return rdx }
-    // test; not and neg; the products and quotients of one operand, which write rax and rdx.
-    if op == 0xF6 or op == 0xF7 { return if ext < 2 then 0 else if ext < 4 then rm else rax | rdx }
-    if op == 0xFF and ext < 2 { return rm }
-    if op == 0xFF and ext == 6 { return rsp }
-    return all_registers
-  }
-  if i.map == 1 {
-    if (op >= 0x40 and op < 0x50) or op == 0xAF { return reg }
-    if op >= 0xB6 and op < 0xC0 and op != 0xB9 and op != 0xBA and op != 0xBB { return reg }
-    if op >= 0x90 and op < 0xA0 { return rm }
-    if op == 0xA4 or op == 0xAC or op == 0xAB or op == 0xAE or op == 0xB3 or op == 0xBB { return rm }
-    if op >= 0xC8 and op < 0xD0 { return rm }
-    if op == 0x1F or op == 0xA3 or op == 0xB9 { return 0 }
-    if op == 0xBA { return if ext == 4 then 0 else rm }
-    // cmpxchg loads rax where it does not store.
-    if op == 0xB0 or op == 0xB1 { return rm | rax }
-    if op == 0xC1 { return reg | rm }
-    let vector = (op >= 0x10 and op < 0x18)
-        or (op >= 0x28 and op < 0x30)
-        or (op >= 0x50 and op < 0x80)
-        or op == 0xC6
-        or (op >= 0xD0 and op < 0xFF)
-    return if vector then named else all_registers
-  }
-  if i.map == 2 {
-    // andn, bzhi with pdep and pext, and the shifts by a register write their first operand; mulx writes two.
-    if i.vex and (op == 0xF2 or op == 0xF5 or op == 0xF7) { return reg }
-    if i.vex and op == 0xF6 { return reg | first }
-    return named
-  }
-  if i.map == 3 {
-    if i.vex and op == 0xF0 { return reg }
-    // The comparisons of texts (0x60 to 0x63) write rcx.
-    return if op < 0x60 or op >= 0x64 then named else all_registers
-  }
-  return all_registers
-}
-
-/// Reads the instruction that begins at `at`. Returns `none` if the code ends within it, and for what the assembler
-/// never writes and this would read wrong: a VEX or EVEX prefix after another prefix, a VEX prefix of two bytes on
-/// anything but vzeroupper, an EVEX prefix with a register past 15, a mask or a broadcast, and a memory operand with an
-/// index field and no base.
+/// Reads the instruction that begins at [at]. Returns `none` if the code ends within it, and for one that is not in the
+/// table: also for a VEX or EVEX prefix after another prefix, an EVEX prefix with a register past 15, a mask or a
+/// broadcast, and a memory operand with an index field and no base, none of which the assembler writes.
 export positional fn read(code: [u8], at: u32) -> Step? {
   if length(code) > most_code { return none }
+  var i = Step(at = at)
   var p: u64 = at
-  var prefix: u8 = 0
-  while p < length(code) bound 15 else { return none } {
-    let b = code[p] else { return none }
-    if b != 0x66 and b != 0xF2 and b != 0xF3 and b != 0xF0 { break }
-    prefix = b
+  var begins = code[p] else { return none }
+  while begins == 0x66 or begins == 0xF2 or begins == 0xF3 or begins == 0xF0 bound 15 else { return none } {
+    i.prefix = begins
     p = wrap(p + 1)
+    begins = code[p] else { return none }
   }
-  let begins = code[p] else { return none }
-  var wide = false
-  var vex = false
-  var whole = false
-  var vector: u8 = 0    // The bytes of the vectors of an EVEX form, or 0.
-  var map: u8 = 0
-  var first: u8 = 0
-  // What the prefix adds to the numbers of the registers in the reg field, the index and the r/m field: 8 or nothing.
-  var r: u8 = 0
-  var x: u8 = 0
-  var b: u8 = 0
-  if prefix != 0 and (begins == 0xC5 or begins == 0xC4 or begins == 0x62) { return none }
-  if begins == 0xC5 {
-    let rest = code[wrap(p + 1)] else { return none }
-    let zeroes = code[wrap(p + 2)] else { return none }
-    if rest != 0xF8 or zeroes != 0x77 { return none }
-    map = 1
-    p = wrap(p + 2)
-  } else if begins == 0x62 or begins == 0xC4 {
+  // A bit for the reg field (4), the index (2) and the r/m field (1) if the register there is one of the last eight.
+  var more: u8 = 0
+  var form = Forms.legacy
+  if begins == 0xC4 or begins == 0x62 or begins == 0xC5 {
     let one = code[wrap(p + 1)] else { return none }
-    let two = code[wrap(p + 2)] else { return none }
-    r = if one & 0x80 == 0 then 8 else 0
-    x = if one & 0x40 == 0 then 8 else 0
-    b = if one & 0x20 == 0 then 8 else 0
-    wide = two >= 0x80
-    first = ((two >> 3) & 15) ^ 15
-    prefix = implied(two)
-    if begins == 0x62 {
-      let three = code[wrap(p + 3)] else { return none }
-      if one & 0x10 == 0 or three & 0x9F != 8 { return none }
-      map = one & 7
-      vector = 16u8 << ((three >> 5) & 3)
-      p = wrap(p + 4)
+    if i.prefix != 0 { return none }
+    if begins == 0xC5 {
+      if one != 0xF8 { return none }
+      i.map = 1
+      form = .short
+      p = wrap(p + 2)
     } else {
-      map = one & 31
-      whole = two & 4 != 0
-      vex = true
+      let two = code[wrap(p + 2)] else { return none }
+      more = ~one >> 5
+      i.wide = two >= 0x80
+      i.first = ((two >> 3) & 15) ^ 15
+      i.prefix = if two & 3 == 0 then 0 else if two & 3 == 1 then 0x66 else if two & 3 == 2 then 0xF3 else 0xF2
+      i.map = one & 15
       p = wrap(p + 3)
+      if begins == 0x62 {
+        let three = code[p] else { return none }
+        if one & 0x10 == 0 or three & 0x9F != 8 { return none }
+        i.map = one & 7
+        form = .evex
+        i.vector = 16u8 << ((three >> 5) & 3)
+        i.evex = true
+        p = wrap(p + 1)
+      } else {
+        form = if two & 4 != 0 then .whole else .narrow | .general
+        if two & 4 != 0 { i.vector = 32 }
+        i.vex = true
+      }
     }
   } else {
-    var next = begins
-    if next & 0xF0 == 0x40 {
-      wide = next & 8 != 0
-      r = (next & 4) << 1
-      x = (next & 2) << 2
-      b = (next & 1) << 3
+    if begins & 0xF0 == 0x40 {
+      i.wide = begins & 8 != 0
+      more = begins & 7
       p = wrap(p + 1)
-      next = code[p] else { return none }
+      begins = code[p] else { return none }
     }
-    if next == 0x0F {
+    if begins == 0x0F {
       let further = code[wrap(p + 1)] else { return none }
-      map = if further == 0x38 then 2 else if further == 0x3A then 3 else 1
-      p = wrap(p + (if map == 1 then 1 else 2))
+      i.map = if further == 0x38 then 2 else if further == 0x3A then 3 else 1
+      p = wrap(p + (if i.map == 1 then 1 else 2))
     }
   }
-  let opcode = code[p] else { return none }
+  i.opcode = code[p] else { return none }
   p = wrap(p + 1)
-  var reg: u8 = 0
-  var rm: u8 = (opcode & 7) | b
-  var memory = false
-  var beside = false
-  var index = no_register
-  var scale: u8 = 1
-  var disp: i64 = 0
-  if has_operands(map, opcode) {
-    let modrm = code[p] else { return none }
-    p = wrap(p + 1)
-    reg = ((modrm >> 3) & 7) | r
-    rm = (modrm & 7) | b
-    memory = modrm < 0xC0
-    if memory {
-      beside = modrm & 0xC7 == 5
-      if modrm & 7 == 4 {
-        let sib = code[p] else { return none }
-        p = wrap(p + 1)
-        if modrm < 0x40 and sib & 7 == 5 { return none }
-        rm = (sib & 7) | b
-        scale = 1u8 << (sib >> 6)
-        let indexed = ((sib >> 3) & 7) | x
-        if indexed != 4 { index = indexed }
-      }
-      if beside or modrm >= 0x80 {
-        disp = number(code, p, 4) else { return none }
-        p = wrap(p + 4)
-      } else if modrm >= 0x40 {
-        let near = number(code, p, 1) else { return none }
-        // An EVEX form counts its short displacement in vectors.
-        disp = wrap(near * max(vector, 1))
-        p = wrap(p + 1)
-      }
+  if i.map > 3 { return none }
+  let modrm = code[p] else 0
+  i.row = first_rows[(u32(i.map) << 8) | i.opcode]
+  var found = false
+  for _ in 0..8 {
+    let own = rows[i.row] else { return none }
+    let either = own.forms & .either != .none
+    if own.prefix == i.prefix
+        and own.forms & form != .none
+        and (either or i.wide == (own.forms & .wide != .none))
+        and (own.extension >= by_member or own.extension == (modrm >> 3) & 7) {
+      found = true
+      break
     }
+    i.row = next_rows[i.row] else { return none }
   }
-  let bytes = immediate_bytes(map, opcode, reg, wide)
-  let immediate = number(code, p, bytes) else { return none }
-  let next: u32 = p + bytes else { return none }
-  if beside { disp = wrap(disp + next) }
-  var i = Step(
-    disp = disp,
-    immediate = immediate,
-    at = at,
-    next = next,
-    written = 0,
-    map = map,
-    opcode = opcode,
-    prefix = prefix,
-    reg = reg,
-    first = first,
-    rm = rm,
-    base = if beside then no_register else rm,
-    index = index,
-    scale = scale,
-    size = if vector > 0 then vector else if whole then 32 else operation_bytes(map, opcode, prefix, wide),
-    wide = wide,
-    memory = memory,
-    vex = vex,
-    evex = vector > 0,
-  )
-  // `vzeroupper` has neither a ModR/M byte nor registers.
-  if begins == 0xC5 {
-    i.rm = 0
-    i.base = 0
-    i.size = 0
+  let own = rows[i.row] else { return none }
+  if not found { return none }
+  let which = own.member(i.opcode) else 0
+  i.member = if own.extension == by_member then (modrm >> 3) & 7 else which
+  let b = (more & 1) << 3
+  i.rm = (i.opcode & 7) | b
+  if own.forms & .fields != .none {
+    if p >= length(code) { return none }
+    p = wrap(p + 1)
+    i.reg = ((modrm >> 3) & 7) | ((more & 4) << 1)
+    i.rm = (modrm & 7) | b
+    i.memory = modrm < 0xC0
   }
-  i.written = writes(i)
+  i.base = i.rm
+  if i.memory {
+    if modrm & 7 == 4 {
+      let sib = code[p] else { return none }
+      p = wrap(p + 1)
+      if modrm < 0x40 and sib & 7 == 5 { return none }
+      i.rm = (sib & 7) | b
+      i.base = i.rm
+      i.scale = 1u8 << (sib >> 6)
+      let index = ((sib >> 3) & 7) | ((more & 2) << 2)
+      if index != 4 { i.index = index }
+    }
+    let beside = modrm & 0xC7 == 5
+    if beside { i.base = no_register }
+    let count: u8 = if beside or modrm >= 0x80 then 4 else if modrm >= 0x40 then 1 else 0
+    i.disp = number(code, p, count) else { return none }
+    // An EVEX form counts its short displacement in vectors.
+    if count == 1 and i.evex { i.disp = wrap(i.disp * i.vector) }
+    p = wrap(p + count)
+  }
+  i.immediate = number(code, p, own.number) else { return none }
+  i.next = p + own.number else { return none }
+  if i.base == no_register { i.disp = wrap(i.disp + i.next) }
+  i.size = bytes_of(own.size, i.vector, i.wide)
+  i.written = own.written(i.member, i.reg, i.rm, i.first, i.memory)
+  i.stores = i.memory and own.stores(i.member)
   return i
 }
 
-/// Reads the instructions of `code` from `at` until `end` into `to`, as many as it holds. Returns how many it read.
-/// Where that is fewer than `to` holds and the last one does not reach `end`, the next one is none that `read` takes.
+/// Reads the instructions of [code] from [at] until [end] into [to], as many as it holds. Returns how many it read.
+/// Where that is fewer than [to] holds and the last one does not reach [end], the next one is none that [read] takes.
 export fn read_all(code: [u8], at: u32, end: u32, to: &[Step]) -> u64 in 0..=length(to) {
   var next = at
   for k in 0..length(to) {

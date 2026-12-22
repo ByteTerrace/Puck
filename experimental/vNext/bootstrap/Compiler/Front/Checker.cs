@@ -95,8 +95,9 @@ public sealed partial class Checker {
     /// <param name="settled">True if <c>migrate</c> is finished or has no previous state, skipping its check.</param>
     /// <param name="given">Concrete module number inputs supplied by the world; null leaves them symbolic.</param>
     /// <param name="pieces">Takes each body kept there whose text and names mean what they did, and keeps each body checked without a message.</param>
-    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, bool settled = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null) {
-        var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below), previous, interfaces, broken) { examples = examples, answered = answers, settled = settled, given = given, pieces = pieces };
+    /// <param name="beyond">Finds the interface of a module that is not imported, for a call through a value of its types.</param>
+    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyDictionary<string, bool>? interfaces = null, IReadOnlyCollection<string>? broken = null, IReadOnlyCollection<string>? known = null, bool examples = false, bool settled = false, IReadOnlyDictionary<string, ModuleProduct>? below = null, IReadOnlyDictionary<(Digest Body, string Given), BigInteger[][]>? answers = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null, Func<string, ModuleInterface?>? beyond = null) {
+        var c = new Checker(syntax, diagnostics, new Doors(imports, known ?? [.. imports.Keys], below, beyond), previous, interfaces, broken) { examples = examples, answered = answers, settled = settled, given = given, pieces = pieces };
         c.Module();
         if (!diagnostics.Any && c.untold.Count > 0 && c.lost.Count == 0 && !c.IsBeside) {
             c.module.Silent = c.unsaid ?? (() => throw new InvalidOperationException($"'{c.Text(c.untold[0])}' in {c.module.Name} was refused without a word"));
@@ -104,9 +105,6 @@ public sealed partial class Checker {
         // Draft checks still inspect `migrate`, but have no prior layout to compile it against.
         if (previous is null) c.module.Migrate = null;
         c.module.References = c.Owned();
-        if (c.took) {
-            c.module.Afresh = () => Check(syntax, new Diagnostics(), imports, previous, interfaces, broken, known, examples, settled, below, answers, given);
-        }
         c.module.Asked = [.. c.doors.Asked];
         return c.module;
     }
@@ -142,7 +140,7 @@ public sealed partial class Checker {
 
     /// <summary>Returns whether any imported module failed to check, exposes only a partial interface, or lacks code needed for constant evaluation.</summary>
     bool IsBeside => codeless || module.Imports.Any(broken.Contains) || doors.Every.Any(d => d.IsPartial);
-    /// <summary>True when a constant requires a function from a module that lacks code due to its own reported errors.</summary>
+    /// <summary>True when something here needs a module that reported errors of its own: a constant its code, a call through a value the functions of its type.</summary>
     bool codeless;
     /// <summary>Deferred callback that reports the first suppressed diagnostic if checking produced no other error.</summary>
     Action? unsaid;
@@ -743,7 +741,13 @@ public sealed partial class Checker {
         if (members.Count == 0) {
             Error("T010", s.Declared!.Value.Span, new($"Struct `{name}` must declare at least one member") { Help = "Add at least one member to the struct." }, StandAt(s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End, " value: i32 "));
         }
-        var made = new Ty.Record(name, members.ToArray(), Lineages(s, SyntaxKind.Member, members.Select(m => m.Name), "a member").Select(r => r.Name).ToArray(), "");
+        var made = new Ty.Record(name, members.ToArray(), Lineages(s, SyntaxKind.Member, members.Select(m => m.Name), "a member").Select(r => r.Name).ToArray(), "") { Positional = s.Positional };
+        if (made.Positional && (s.All(SyntaxKind.Member).Count() == 1 || members.Count > 0 && members[0].Type == Ty.Ptr && members.Skip(1).All(m => m.Start is not null || m.Type.Begins))) {
+            Error("T010", s.Declared!.Value.Span, new($"`positional struct {name}` can be written with one value") {
+                Note = $"`{name}(p)` with one value reads a `{name}` at the address `p`.",
+                Help = "Leave out `positional`, and name the member where a value is written.",
+            }, Stand(s.Token(TokenKind.Name, s.Exported ? 1 : 0)!.Value.Span, ""));
+        }
         return s.Child(SyntaxKind.Fact) is null ? made : made with { Facts = FactsOf(s, made) };
     }
 
@@ -1281,7 +1285,7 @@ public sealed partial class Checker {
                 Help = Nearest.To(text, ["win64", "sysv", "c", "puck"]) is { } near ? $"Did you mean `{near}`?" : "Use `c`, `win64`, `sysv`, or `puck`.",
             }, Stand(bad.Span, Nearest.To(text, ["win64", "sysv", "c", "puck"]) ?? "win64"));
         }
-        var library = s.Token(TokenKind.String)?.Value;
+        var library = s.Quoted();
         if (!reachesOs && convention is Convention.SysV or Convention.Win64 && conventionToken is { } ct2) {
             Error("E009", ct2.Span, new($"Calling convention `{text}` requires a program or `os` module") {
                 Note = "Fixed conventions require an entry point, a native library import or a platform implementation.",
@@ -1337,10 +1341,9 @@ public sealed partial class Checker {
                 }, Replace(taken.Span, "at2"));
             }
             var renamed = f.Has("as");
-            var first = f.Token(TokenKind.String);
-            var versioned = f.Has("version") ? f.Token(TokenKind.String, renamed ? 1 : 0) : null;
-            externals.Add(symbol.Name, new ExternalSymbol(symbol.Name, convention, library, renamed ? first?.Value ?? symbol.Name : symbol.Name,
-                versioned?.Value, symbol.Parameters.Select(p => p.Type).ToArray(), symbol.Result,
+            var versioned = f.Has("version") ? f.Quoted(renamed ? 1 : 0) : null;
+            externals.Add(symbol.Name, new ExternalSymbol(symbol.Name, convention, library, renamed ? f.Quoted() ?? symbol.Name : symbol.Name,
+                versioned, symbol.Parameters.Select(p => p.Type).ToArray(), symbol.Result,
                 variadic is not null, Effect.Node, n.Span) { OutsideGpu = "foreign code", Names = variadic is not null || symbol.Names is not { } names ? null : library is null ? names.Prepend("at").ToArray() : names });
         }
     }
@@ -1687,7 +1690,7 @@ public sealed partial class Checker {
         }
         if (!element.IsConstant) {
             Error("T011", s.Nodes[0].Span, new($"Table element type cannot be `{element}`") {
-                Note = "Tables hold numbers, `bool`, enum values, vectors, texts (`[u8]`) and structs of those.",
+                Note = "Tables hold numbers, `bool`, enum values, vectors, texts (`[u8]`), lists of numbers or enums (`[u32]`) and structs of those.",
                 Help = "Use a supported table element type.",
             }, Stand(s.Nodes[0].Span, "u32"));
             return Ty.Unknown;
@@ -1717,7 +1720,7 @@ public sealed partial class Checker {
 
     /// <summary>How many elements a list, a list made with <c>for</c> or a text has, or null for anything else.</summary>
     BigInteger? CountOf(Syntax filled) {
-        if (filled.Kind == SyntaxKind.Text) return System.Text.Encoding.UTF8.GetByteCount(filled.Tree.TokenAt(filled.First).Value ?? "");
+        if (filled.Kind == SyntaxKind.Text) return System.Text.Encoding.UTF8.GetByteCount(filled.Tree.ValueAt(filled.First) ?? "");
         if (filled.Kind != SyntaxKind.List) return null;
         if (filled.Nodes is not [{ Kind: SyntaxKind.For, Nodes: [var from, var to, ..] } each]) return filled.Nodes.Count;
         return ConstantExpression(from, Ty.U32, "a table's first number") is Literal { Type.IsUnknown: false } first && ConstantExpression(to, Ty.U32, "a table's last number") is Literal { Type.IsUnknown: false } last
@@ -1750,7 +1753,7 @@ public sealed partial class Checker {
             TableValues(name, t, s.Nodes[^1]);
             return (constantValues[name] = UnknownValue)!;
         }
-        if (!type.IsUnknown && !type.IsConstant) {
+        if (!type.IsUnknown && (!type.IsConstant || type.IsRun && !type.IsText)) {
             Error("T015", s.Nodes[0].Span, new($"Constant cannot have type `{type}`") {
                 Note = "A constant holds no address, no array and no view but a text (`[u8]`).",
                 Help = "Use a scalar, vector, enum, value struct, or table type instead.",
@@ -1774,7 +1777,7 @@ public sealed partial class Checker {
         return UnknownValue;
     }
 
-    static bool IsConstant(Expr e) => e is Literal || e is Build b && (b.Type.IsText ? b.Parts is [SymbolAddress or Literal, Literal] : b.Parts.All(IsConstant));
+    static bool IsConstant(Expr e) => e is Literal || e is Build b && (b.Type.IsRun ? b.Parts is [var at, Literal] && (at is Literal || at is SymbolAddress run && (run.Symbol.StartsWith(TextName, StringComparison.Ordinal) || run.Symbol.StartsWith(ListName, StringComparison.Ordinal))) : b.Parts.All(IsConstant));
 
     // Resolve both indexed reads and address(table) here. Only modules that use the ABI constant emit its bytes.
     Table? ResolveTable(string name, Span use) {
@@ -1832,7 +1835,7 @@ public sealed partial class Checker {
     List<Seq<UInt128>[]> RowsOf(Ty.Table t, Syntax s, string of, int? nth = null) {
         var called = nth is { } n ? $"Row {n} of {of}" : char.ToUpperInvariant(of[0]) + of[1..];
         if (s.Kind == SyntaxKind.Text && IsBytes(t.Element)) {
-            var text = s.Tree.TokenAt(s.First).Value ?? "";
+            var text = s.Tree.ValueAt(s.First) ?? "";
             var bytes = System.Text.Encoding.UTF8.GetBytes(text);
             // One character stands for one byte of the source unless the text has escapes or lines; then the whole of it is shown.
             var plain = bytes.Length == text.Length && s.Span.Length == text.Length + 2;
@@ -1964,6 +1967,9 @@ public sealed partial class Checker {
 
     // ---- texts in constants
 
+    /// <summary>How the name of a text's table begins; the digest of its bytes follows.</summary>
+    const string TextName = $"{FunctionSymbol.Made}text";
+
     /// <summary>What stands for a text among the numbers of a constant until its table is laid: the digest in the name of its bytes.</summary>
     static UInt128 TextOf(string symbol) => UInt128.Parse(symbol.AsSpan(symbol.Length - 16), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 
@@ -1972,13 +1978,23 @@ public sealed partial class Checker {
     /// of its own, and one begins in the end of the one before where the bytes are the same.
     /// </summary>
     byte[] Pooled(Ty element, UInt128[][] rows) {
-        var known = strings.ToDictionary(s => TextOf(s.Value), s => System.Text.Encoding.UTF8.GetBytes(s.Key));
+        var known = strings.ToDictionary(s => TextOf(s.Value), s => (Bytes: System.Text.Encoding.UTF8.GetBytes(s.Key), Size: 1));
+        foreach (var t in tables.Values.Where(t => t.Name.StartsWith(ListName, StringComparison.Ordinal))) {
+            known[TextOf(t.Name)] = ([.. t.Values.SelectMany(v => BitConverter.GetBytes(v)[..t.Element.Kind.Size])], t.Element.Kind.Size);
+        }
         int[] starts = [.. element.TextLanes.Select((t, i) => t ? i : -1).Where(i => i >= 0)];
         var pool = new List<byte>();
         var places = new Dictionary<UInt128, int> { [0] = 0 };
         // The longest first, so that a text finds those that it lies in; else in the order of the table.
-        foreach (var id in rows.SelectMany(r => starts.Select(i => r[i])).Where(id => id != 0).Distinct().OrderByDescending(id => known[id].Length)) {
-            var text = known[id];
+        foreach (var id in rows.SelectMany(r => starts.Select(i => r[i])).Where(id => id != 0).Distinct().OrderByDescending(id => known[id].Size == 1 ? known[id].Bytes.Length : int.MaxValue)) {
+            var (text, size) = known[id];
+            if (size > 1) {
+                // Numbers wider than a byte come first, each run at a multiple of their size.
+                while (pool.Count % size != 0) pool.Add(0);
+                places.Add(id, pool.Count);
+                pool.AddRange(text);
+                continue;
+            }
             var at = CollectionsMarshal.AsSpan(pool).IndexOf(text);
             if (at < 0) {
                 var shared = Math.Min(pool.Count, text.Length - 1);
@@ -2018,6 +2034,10 @@ public sealed partial class Checker {
         if (type.IsText) {
             var (at, length) = ((int)numbers.Dequeue(), (int)numbers.Dequeue());
             return View((Ty.View)type, Text(System.Text.Encoding.UTF8.GetString(pool!, at, length)), Number(length));
+        }
+        if (type is Ty.View { IsRun: true } run) {
+            var (at, length, size) = ((int)numbers.Dequeue(), (int)numbers.Dequeue(), run.Element.Held!.Kind.Size);
+            return Run(run, new([.. Enumerable.Range(0, length).Select(k => pool.AsSpan(at + (k * size), size).ToArray().Reverse().Aggregate(UInt128.Zero, (n, b) => n << 8 | b))]));
         }
         return type is Ty.Record { HoldsView: true } r ? new Build(r, r.Members.Select(m => Rebuilt(m.Type, numbers, pool)).ToArray()) : Rebuilt(type, numbers);
     }
@@ -2100,9 +2120,13 @@ public sealed partial class Checker {
         Ty.View v => $"stack([{v.Element}; {v.Count ?? 1}])",
         Ty.Ref r => $"&{r.Target}(null)",
         // The place that takes it says the type that is left open.
+        Ty.Record { Positional: true } r => $"{r with { Of = [] }}({Zeros(r)})",
         Ty.Record r => $"{r with { Of = [] }}({string.Join(", ", r.Members.Where(m => m.Start is null && !m.Type.Begins).Select(m => $"{m.Name} = {Zero(m.Type)}"))})",
         _ => "0",
     };
+
+    /// <summary>Zeros for the members of a positional struct from number <paramref name="from"/> to the last that has no default.</summary>
+    static string Zeros(Ty.Record r, int from = 0) => string.Join(", ", r.Members.Take(1 + Enumerable.Range(0, r.Members.Count).LastOrDefault(i => r.Members[i].Start is null && !r.Members[i].Type.Begins, -1)).Skip(from).Select(m => Zero(m.Type)));
 
     // ---- state
 
@@ -2272,8 +2296,8 @@ public sealed partial class Checker {
         Literal { Type.IsUnknown: false } l => [l.Lanes],
         Build { Type: Ty.Enum } b => [.. b.Parts.Select(p => ((Literal)p).Lanes)],
         Build { Type: Ty.Record r } b => [.. b.Parts.Zip(r.Members, (p, m) => Constants(p, m.Type)).SelectMany(x => x)],
-        // Until its table is laid, a text is the digest in the name of its bytes.
-        Build { Type.IsText: true, Parts: [var at, Literal length] } => [new UInt128[] { at is SymbolAddress a ? TextOf(a.Symbol) : 0 }, length.Lanes],
+        // Until its table is laid, a run is the digest in the name of its bytes.
+        Build { Type.IsRun: true, Parts: [var at, Literal length] } => [new UInt128[] { at is SymbolAddress a ? TextOf(a.Symbol) : 0 }, length.Lanes],
         _ => [.. type.Leaves.Select(l => new Seq<UInt128>(new UInt128[l.Lanes]))],
     };
 

@@ -11,8 +11,8 @@ A011 The `else` block of a fallible binding must exit on every path with `return
 A012 A `match` statement must list every variant without an `else` arm so new variants surface every match site.
 A013 A local that a script reads after a `wait` is saved until then, so it declares its type, as a state field does.
 D001 A `///` comment documents only a module, an export, an interface or a member; anywhere else, write `//`.
-D002 A name in backticks in a `///` comment resolves to a declaration in scope, an import or the language.
-D003 A code name in a `///` comment is written in backticks.
+D002 A link in a comment, `[name]` or `[Module.name]`, leads to a declaration; what only shows code stands in backticks.
+D003 A code name in a `///` comment is a link, or stands in backticks.
 E001 Floating-point numbers stay out of simulation, `property` and `example`; they belong to shaders, and a shader built-in to a pass.
 E002 Simulation (`tick`, `begin` and `migrate`) runs no node code: no raw memory, host or foreign calls.
 E003 A shader runs only what the GPU subset allows: shader arithmetic, small tables and no node code.
@@ -59,7 +59,8 @@ N006 A type, constant or enum value is defined in terms of itself.
 N007 `old` reads previous state and is allowed only inside a `migrate` block with a field name.
 N008 Only a function can be called: not a constant, a type or a variable.
 N009 A function reads state and inputs only through its parameters; `tick`, `begin` and passes read them directly.
-N010 A type, module or `host` has no member, variant or function by that name.
+N010.member A type, module or `host` has no member, variant or function by that name.
+N010.function `x.f(...)` calls a function of the module that declares the type of `x`, and its first parameter takes `x`.
 N011 A `let`, a parameter or a read-only view `[T]` is not written; write through `var`, `&` or `&[T]`.
 N012 A graphics pass has a `vertex`, a `fragment` and a `draw`.
 N013 Imports form no cycle, and a module never imports itself.
@@ -104,7 +105,8 @@ T006 An operator or built-in that computes with numbers was given something else
 T007 This type has no order, or its values compare only inside `all` or `any`, as vectors do.
 T008 State is saved and moved between machines, so it holds no address or view.
 T009 An input is a seat record, an owner module or a number, `bool` or enum, and only the last kind takes a default.
-T010 A struct has a member, an enum a variant and a flag set a flag; an enum has at most 256 variants.
+T010.member A struct has a member, an enum a variant and a flag set a flag; an enum has at most 256 variants.
+T010.positional A `positional struct` needs a second value, since `S(p)` with one reads the struct at the address `p`.
 T011.stack Bind the writable view from `stack` with an untyped `let`.
 T011.struct A struct that holds an array is made where it lies, and never returned.
 T011.list Declare a constant table at module level.
@@ -139,7 +141,7 @@ T032 An optional value `T?` can be `none`, so it must be unwrapped before use; a
 T033.names Name each unnamed argument.
 T033.order Pass named arguments in declaration order.
 T033.unknown Use the declared parameter name.
-T033.positional Omit argument names for a `positional fn`.
+T033.positional Omit the names for a `positional fn` and a `positional struct`.
 T033.member Initialize struct members in declaration order.
 T034 A `u64x4` operation runs as four lanes or two halves only where each step can be split that way.
 T035 A range bound applies to integers and fixed-point numbers, and a bound named after a parameter shares its type.
@@ -172,6 +174,7 @@ W011 A node states how many worlds it holds and how many retiring plans it keeps
 W012 A world that calls an interface instantiates exactly one module that implements it.
 W013 A world runs no `raw` module, and a node entry runs only the raw modules it allows.
 W014 An owner input binds an earlier instance of the module it names, never the instance itself or a later one.
+W015 A world that a port starts with `new` lives for one question: that port names it, and it asks no world that lasts.
 X001.order Put `property` and `example` in any order before `workload`.
 X001.owner Tests follow a function, `tick` or `begin`.
 X001.property Call `property(...)` after its `property` block.

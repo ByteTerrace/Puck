@@ -2,14 +2,15 @@
 # First ours and the best on the Steam Machine (AMD family 25 model 124, no Zen 2), over 256 inputs. It learns them by heart, so a jump that other data
 # makes it guess wrong costs nothing there. Where new cases change a number by more than a tenth, its line says so: ours and the best, each case met once.
 # Then both on the Steam Deck (Zen 2), each case met once: the middle of 7 passes over 10,240 new cases each, counted by the processor itself, on 2026-12-20;
-# Rotations.rotate_vector and the Transforms of a turn (inverse, compose, point_to_local, point_to_parent) on 2026-12-21, std at 23d3ca67b2.
+# our side of Angles.from_vector, Boxes.intersection, Headings.from_to, Morton.next_in_box3, Rotations.from_axis_angle, from_to and rotate_vector,
+# Springs.follow, Transforms.compose, inverse, point_to_local and point_to_parent, Vectors.unit and within_distance on 2026-12-22, std at 903fdfc581.
 # The probes are on the branch best-known, in experimental/vNext/design/best; the sizes are those named. Behind is more than 0.9 cycles,
 # or 4 where either side guesses wrong in 2 of 100 calls or more, and only where the interval that holds the difference 99 times in 100 leaves out 0. Below that
 # the Deck's clock cannot tell two functions apart (branch deck-clock, design/clock).
 # Those of Bytes and Texts hold 4 to 10 of loop, and P384, Primes and Sorts are whole calls.
 # function                      ours     best  ours  best  the best known
 Angles.cos                      48.5        -  54.8     -  as Angles.sin
-Angles.from_vector                 -        -   113   125  by hand, best.s: 65 slopes, one division and a series
+Angles.from_vector                 -        -   114   125  by hand, best.s: 65 slopes, one division and a series
 Angles.sin                      47.5       50  53.7  50.5  by hand, best.s: a table of 65 sines and a series
 Angles.sincos                   49.9       51  54.3  51.8  as Angles.sin
 Angles.sincos_half              50.6        -  54.9     -  as Angles.sin
@@ -36,7 +37,7 @@ Boxes.around                       -        -     7  16.1  LLVM 22 for znver2
 Boxes.around3                      -        -     -     -  as the flat one
 Boxes.clip_segment                 -        -   121   112  LLVM 22 for znver2, two divisions; the Deck: by hand, best.s, without jumps
 Boxes.clip_segment3                -        -     -     -  as the flat one
-Boxes.intersection                 -        -  19.6  18.9  LLVM 22 for znver2
+Boxes.intersection                 -        -  20.1  18.9  LLVM 22 for znver2
 Boxes.intersection3                -        -     -     -  as the flat one
 Boxes.expanded                     -        -   7.3  16.8  LLVM 22 for znver2
 Boxes.expanded3                    -        -     -     -  as the flat one
@@ -70,7 +71,7 @@ Chance.hash3_four                  -        -     -     -  as Chance.hash2_four
 Cpu.features                       -        -     -     -  the engine's own step
 Cpu.missing_baseline_feature       -        -     -     -  the engine's own step
 Headings.from_angle             49.9        -  54.2     -  as Angles.sincos
-Headings.from_to                   -        -   156     -  two of Vectors.unit and a join
+Headings.from_to                   -        -   154     -  two of Vectors.unit and a join
 Headings.inverse                   3        3   3.3   2.8  LLVM 22 for znver2
 Headings.compose                   -        -  17.6  22.3  LLVM 22 for znver2
 Headings.rotate_vector             -        -  21.1  23.6  LLVM 22 for znver2
@@ -90,10 +91,10 @@ Noise.value3                       -        -   216     -  as the flat one
 P384.check_signature               -        -     -     -  the engine's own step
 P384.on_curve                      -        -     -     -  the engine's own step
 P384.verify                        -        -     -     -  OpenSSL 3.6, by its time; new signatures cost the same; behind: one signature at a start
-Transforms.inverse                 -        -  79.7     -  none beside it
-Transforms.compose                 -        -   162     -  none beside it
-Transforms.point_to_local          -        -  78.9     -  as Rotations.rotate_vector
-Transforms.point_to_parent         -        -  76.3     -  as Rotations.rotate_vector
+Transforms.inverse                 -        -  78.7     -  none beside it
+Transforms.compose                 -        -   159     -  none beside it
+Transforms.point_to_local          -        -  78.4     -  as Rotations.rotate_vector
+Transforms.point_to_parent         -        -  75.2     -  as Rotations.rotate_vector
 Transforms.direction_to_local      -        -    67     -  as Transforms.direction_to_parent
 Transforms.direction_to_parent     -        -  65.6  55.3  by hand, best.s: the same formula held at the same ends; behind: the Deck: 265 instructions with its call against 214, and the turn goes by the stack, since the place that it never reads takes three of six registers
 PresentSlots.current_state         -        -     -     -  the engine's own step
@@ -114,11 +115,11 @@ Rates.step                         -        -  18.9  13.1  LLVM 22 for znver2, h
 Rates.step2                        -        -  20.5     -  LLVM 22 for znver2, hz 60; behind: as Rates.step
 Rates.step3                        -        -  25.3    20  LLVM 22 for znver2, hz 60; behind: as Rates.step
 Rates.step_angle                   -        -    19     -  LLVM 22 for znver2, hz 60; behind: as Rates.step
-Rotations.from_axis_angle          -        -   275     -  Vectors.unit3, Angles.sincos and Vectors.unit4
-Rotations.from_to                  -        -   540     -  two of Vectors.unit3 and one of unit4
+Rotations.from_axis_angle          -        -   280     -  Vectors.unit3, Angles.sincos and Vectors.unit4
+Rotations.from_to                  -        -   544     -  two of Vectors.unit3 and one of unit4
 Rotations.inverse                  5        4   5.9     -  LLVM 22 for znver2; behind: the least unit64 has no opposite, and each of three is asked for it
 Rotations.compose                  -        -  88.9     -  none beside it
-Rotations.rotate_vector            -        -    75     -  none beside it
+Rotations.rotate_vector            -        -  74.1     -  none beside it
 Sha256.begin                       -        -     -     -  as Sha256.hash
 Sha256.compress_sha_ni             -        -     -     -  as Sha256.hash
 Sha256.compress_software           -        -     -     -  OpenSSL 3.6, AVX2, 1024 bytes; behind: no schedule in vectors; only for a processor without SHA instructions
@@ -131,7 +132,7 @@ Sha384.finish                      -        -     -     -  as Sha384.hash
 Sha384.hash                        -        -     -     -  OpenSSL 3.6, AVX2, 1024 bytes; behind: no schedule in vectors; one manifest at a start
 Sha384.update                      -        -     -     -  as Sha384.hash
 Sorts.sort_by_key                  -        -     -     -  all digits counted in one walk, 1000 keys of 40 bits; new keys each time; behind: keys of 16 bits are level, 17400 and 20800
-Springs.follow                     -        -   291     -  none beside it; e^-x, cosine and sine in closed form
+Springs.follow                     -        -   255     -  none beside it; e^-x, cosine and sine in closed form
 Springs.follow2                    -        -     -     -  as the flat one
 Springs.follow3                    -        -     -     -  as the flat one
 Texts.consume_prefix               -        -     -     -  glibc memcmp, 32 bytes, names of 4 to 40 bytes
@@ -155,10 +156,10 @@ Vectors.magnitude                  -        -  43.3     -  as Vectors.magnitude3
 Vectors.magnitude3                 -        -  44.9  44.8  by hand, best.s: sqrtsd and one correction
 Vectors.mix                       21     21.5  22.4  25.3  LLVM 22 for znver2
 Vectors.mix3                    27.6       29  28.2  31.1  LLVM 22 for znver2
-Vectors.unit                       -        -    99   100  by hand, best.s: sqrtsd, divsd and one correction
+Vectors.unit                       -        -  98.8   100  by hand, best.s: sqrtsd, divsd and one correction
 Vectors.unit3                      -        -   106   106  by hand, best.s: the same
 Vectors.unit4                      -        -   111   113  by hand, best.s: the same
-Vectors.within_distance            -        -    23  20.4  LLVM 22 for znver2; behind: the Deck: as Vectors.within_distance3
+Vectors.within_distance            -        -  20.4  20.4  LLVM 22 for znver2
 Vectors.within_distance3           -        -  27.8  23.4  LLVM 22 for znver2; behind: the Deck: each difference is asked whether it fits and then taken again
 Views.is_less                      -        -     -     -  glibc memcmp, 64 bytes, names of 4 to 40 bytes; behind: word by word up to 64 bytes, for it needs the place where they differ; names and keys differ in the first word
 Views.is_zero                      -        -     -     -  AVX2, 64 bytes, names of 4 to 40 bytes, the best by 8 bytes whose last overlap; behind: by its loop; level from 256 on
@@ -186,4 +187,4 @@ Morton.encode3                  32.5     27.2  36.3  31.3  LLVM 22 for znver2; b
 Morton.level2                    4.1      5.1     4   5.2  LLVM 22 for znver2, lzcnt
 Morton.level3                      9     10.4   9.3    11  LLVM 22 for znver2, lzcnt
 Morton.next_in_box2             29.2       26  30.2    31  lzcnt for each axis, LLVM 22 for znver2, wrong for a box given upside down; behind: 142 instructions against 112, with 12 jumps against 3 and 10 constants of 64 bits against 1
-Morton.next_in_box3                -        -  45.3     -  lzcnt for each axis, LLVM 22 for znver2; behind: as Morton.next_in_box2, with a third axis
+Morton.next_in_box3                -        -  46.1     -  lzcnt for each axis, LLVM 22 for znver2; behind: as Morton.next_in_box2, with a third axis

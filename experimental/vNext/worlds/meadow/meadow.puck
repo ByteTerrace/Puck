@@ -9,7 +9,7 @@ const width: fixed64 = 4       // distance from the fence to the open side
 
 export struct Sheep {
   at: fixed64          /// distance from the fence
-  pace: fixed64        /// change of `at` in a tick
+  pace: fixed64        /// change of [at] in a tick
   mark: u32            /// the number painted on its back
 }
 
@@ -27,9 +27,9 @@ export fn enter(own: &State, door: asker in 0..room, sheep: Sheep) -> bool { ret
 
 example {
   let own = stack(State)
-  for i in 0..room { enter(own = &own, door = i, sheep = Sheep(at = 4, pace = -0.1, mark = i)) }
+  for i in 0..room { own.enter(door = i, sheep = Sheep(at = 4, pace = -0.1, mark = i)) }
   own.flock.count == room
-  not enter(own = &own, door = 0, sheep = Sheep(at = 4, pace = -0.1, mark = 9))
+  not own.enter(door = 0, sheep = Sheep(at = 4, pace = -0.1, mark = 9))
 }
 
 begin {

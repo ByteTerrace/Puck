@@ -47,11 +47,24 @@ sealed class WideSelector(MachineFunction made) {
     /// <summary>Pairs whose high word is pure sign extension of the low word.</summary>
     readonly HashSet<(Operand Low, Operand High)> signs = [];
 
-    public Operand[] Extended(Operand word) {
-        var sign = Sign(word);
+    public Operand[] Extended(Operand word) => Alike(word, Sign(word));
+
+    Operand[] Alike(Operand word, Operand sign) {
         signs.Add((word, sign));
         return [word, sign];
     }
+
+    /// <summary>The magnitude of each pair that was made from one and a sign.</summary>
+    readonly Dictionary<(Operand Low, Operand High), Operand[]> magnitudes = [];
+
+    /// <summary>Keeps that <paramref name="x"/> is <paramref name="magnitude"/> or its negative.</summary>
+    public Operand[] Turned(Operand[] x, Operand[] magnitude) {
+        magnitudes[(x[0], x[1])] = magnitude;
+        return x;
+    }
+
+    /// <summary>Tests whether the pair is a signed word with its sign: one that was extended, or a constant.</summary>
+    bool Signed(Operand[] x) => signs.Contains((x[0], x[1])) || x[0].IsConstant && x[1].IsConstant && x[1].Constant == (ulong)((long)x[0].Constant >> 63);
 
     Operand[] Both(Arith op, Mode mode, Kind kind, params Operand[] uses) {
         var (low, high) = (New(), New());
@@ -81,6 +94,12 @@ sealed class WideSelector(MachineFunction made) {
             case Arith.Mul when words && !(signed && mode == Mode.Sat): {
                 var (low, high) = (New(), New());
                 made.Operations.Add(new Operation(Code.MultiplyWide, [low.Register, high.Register], [x[0], y[0]]) { Kind = Kind.U64 });
+                return [low, high];
+            }
+            // Two signed words have the product of one signed multiplication, which always fits.
+            case Arith.Mul when Signed(x) && Signed(y) && !(mode == Mode.Sat && !signed): {
+                var (low, high) = (New(), New());
+                made.Operations.Add(new Operation(Code.MultiplyWide, [low.Register, high.Register], [x[0], y[0]]) { Kind = Kind.I64 });
                 return [low, high];
             }
             case Arith.Max when signed && y[0] == Zero && y[1] == Zero:
@@ -124,14 +143,15 @@ sealed class WideSelector(MachineFunction made) {
                 var crossed = By(Arith.Shr, x[0], 64 - n, sign);
                 return [By(Arith.Shl, x[0], n), sign ? crossed : Word(Arith.Or, Kind.U64, By(Arith.Shl, x[1], n), crossed)];
             }
-            return sign && signed ? [By(Arith.Shr, x[0], n, true), x[1]]
+            return sign && signed ? Alike(By(Arith.Shr, x[0], n, true), x[1])
                 : [Word(Arith.Or, Kind.U64, By(Arith.Shr, x[0], n), By(Arith.Shl, x[1], 64 - n)), By(Arith.Shr, x[1], n, signed)];
         }
         if (op == Arith.Shl) {
             return [Zero, Word(Arith.Shl, Kind.U64, x[0], Operand.Const((ulong)(n - 64)))];
         }
         var negative = Selector.Signed(kind);
-        return [Word(Arith.Shr, negative ? Kind.I64 : Kind.U64, x[1], Operand.Const((ulong)(n - 64))), negative ? Sign(x[1]) : Zero];
+        var word = Word(Arith.Shr, negative ? Kind.I64 : Kind.U64, x[1], Operand.Const((ulong)(n - 64)));
+        return negative ? Alike(word, Sign(x[1])) : [word, Zero];
     }
 
     public Operand[] Unary(UnaryOp op, Operand[] x) {
@@ -142,6 +162,13 @@ sealed class WideSelector(MachineFunction made) {
             return Both(Arith.Sub, Mode.Wrap, Kind.I128, Zero, Zero, x[0], x[1]);
         }
         // Two’s-complement magnitude modulo 2^128, with sign mask s = x >> 127 and |x| = (x ^ s) - s.
+        if (magnitudes.TryGetValue((x[0], x[1]), out var known)) {
+            return known;
+        }
+        if (signs.Contains((x[0], x[1]))) {
+            // The magnitude of one signed word is one word without a sign.
+            return [Word(Arith.Sub, Kind.U64, Word(Arith.Xor, Kind.U64, x[0], x[1]), x[1]), Zero];
+        }
         var s = Sign(x[1]);
         return Both(Arith.Sub, Mode.Wrap, Kind.I128, Word(Arith.Xor, Kind.U64, x[0], s), Word(Arith.Xor, Kind.U64, x[1], s), s, s);
     }
@@ -254,9 +281,9 @@ public sealed partial class Emitter {
         var (x, y, add, carried) = (o.Uses[0], o.Uses[1], o.Arith == Arith.Add, o.ByFlag);
         if (!carried && o.Uses[2] is not { IsConstant: true, Constant: 0 }) {
             if (o.Uses[2].IsConstant) {
-                a.SetCarry();
+                a.Op("stc", 4);
             } else {
-                a.BitTest(Read(o.Uses[2], R11), 0);
+                a.Op("bt", 8, Read(o.Uses[2], R11), 0);
             }
             carried = true;
         }
@@ -336,7 +363,7 @@ public sealed partial class Emitter {
         if (y != x) {
             a.MoveWord(y, Read(o.Uses[1], R11));
         }
-        a.MultiplyCarryless(x, y);
+        a.Op("pclmulqdq", 16, x, y, 0);
         // One result is the low word, or the high word where the low is not read (Operation.Number).
         if (o.Defines.Length == 1 && o.Number == 1) {
             a.HighWord(Word(o.Defines[0]), x);
@@ -356,7 +383,7 @@ public sealed partial class Emitter {
         var (bits, mask) = (Read(o.Uses[0], R10), Read(o.Uses[1], R11));
         var width = o.Kind == Kind.U64 ? 64 : 32;
         var ones = o.Uses[1].IsConstant ? System.Numerics.BitOperations.PopCount(o.Uses[1].Constant & (width == 64 ? ulong.MaxValue : uint.MaxValue)) : width / 2;
-        a.Deposit(Word(o.Defines[0]), bits, mask, o.Code == Code.Extract, width == 64, ones);
+        a.Sized(ones, o.Code == Code.Extract ? "pext" : "pdep", width == 64 ? 8 : 4, Word(o.Defines[0]), bits, mask);
     }
 
     /// <summary>Emits one CRC-32C step in place: the state goes into the result first.</summary>
@@ -364,9 +391,9 @@ public sealed partial class Emitter {
         var (word, d) = (o.Uses[1], Word(o.Defines[0]));
         Into(d, o.Uses[0]);
         if (word.IsMemory) {
-            a.Crc32(d, At(word));
+            a.Op("crc32", 8, d, At(word));
         } else {
-            a.Crc32(d, Read(word, R11));
+            a.Op("crc32", 8, d, Read(word, R11));
         }
     }
 
@@ -383,7 +410,7 @@ public sealed partial class Emitter {
                 Into(low, xl);
                 if (o.Number != 0) {
                     // Joins.Round: x + bias + (1 - bit) = x - ~bias - bit.
-                    a.BitTest(low, Math.Abs(o.Number));
+                    a.Op("bt", 8, low, Math.Abs(o.Number));
                     if (o.Number < 0) (add, yl, yh) = (false, Operand.Const(~yl.Constant), Operand.Const(ulong.MaxValue));
                     With(add ? Alu.Adc : Alu.Sbb, low, yl);
                 } else {
@@ -462,10 +489,10 @@ public sealed partial class Emitter {
         ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(xl)), (Spot.Of(Rdx), SpotOf(xh))]);
         if (n.IsConstant) {  // These shifts assume a count below 64. Shifted handles all constants during selection.
             if (left) {
-                a.ShiftLeftDouble(Rdx, Rax, (int)n.Constant);
+                a.Op("shld", 8, Rdx, Rax, (int)n.Constant);
                 a.Shifted(Shift.Left, Rax, (int)n.Constant);
             } else {
-                a.ShiftRightDouble(Rax, Rdx, (int)n.Constant);
+                a.Op("shrd", 8, Rax, Rdx, (int)n.Constant);
                 a.Shifted(right, Rdx, (int)n.Constant);
             }
             WritePair(o, Rax, Rdx);
@@ -489,7 +516,7 @@ public sealed partial class Emitter {
         } else {
             a.Zero(R10);
         }
-        a.BitTest(R11, 6);
+        a.Op("bt", 8, R11, 6);
         a.Select(Cc.Below, to, from);
         a.Select(Cc.Below, from, R10);
         WritePair(o, Rax, Rdx);

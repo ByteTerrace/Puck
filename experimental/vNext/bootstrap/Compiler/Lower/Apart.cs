@@ -85,7 +85,8 @@ sealed class Steps {
     }
 
     /// <summary>What a function reads and writes through each of its parameters, in bytes from the pointer, and what else it does.</summary>
-    internal sealed record Summary(Dictionary<int, Ends> Reads, Dictionary<int, Ends> Writes, bool Elsewhere, bool Keeps, string? Stops);
+    /// <param name="Gives">The parameter whose buffer a pointer among the results lies in, by the place of the result.</param>
+    internal sealed record Summary(Dictionary<int, Ends> Reads, Dictionary<int, Ends> Writes, bool Elsewhere, bool Keeps, string? Stops, Dictionary<int, int> Gives);
 
     /// <summary>What a value is on one way through a body: <c>Of + Plus</c>, or a constant when <c>Of</c> is empty. If it <c>Wraps</c>, the sum holds in the low bits only, and says nothing of an order or an address.</summary>
     readonly record struct Known(string Of, BigInteger Plus, bool Wraps = false);
@@ -555,10 +556,44 @@ sealed class Steps {
             case Offset o: return Address(o.Address, near) is { } a ? a with { Plus = a.Plus + o.Bytes } : null;
             case Indexed x: return Address(x.Address, near)?.Add(Whole(x.Count), x.Stride);
             case Stack or AddressOf: return new(p, Line.None, 0);
-            case null when handed.ContainsKey(p.Name): return CountOf(p.Name) is { } c ? Address(c.From, near)?.Add(Step(c.Of), c.Step) : null;
-            case null: return new(p, Line.None, 0);
+            case null when handed.ContainsKey(p.Name) && CountOf(p.Name) is { } c: return Address(c.From, near)?.Add(Step(c.Of), c.Step);
+            case null when !handed.ContainsKey(p.Name): return new(p, Line.None, 0);
+            // How far a pointer that a branch, a loop or a call hands out lies past the start of its buffer is a term of its own.
+            case var _ when !near && Origin(p) is { } start && start.Name != p.Name: return Term(p.Name, new(0, Far), !inside.Contains(p.Name)) with { Base = start };
+            case null: return null;
             default: return inside.Contains(p.Name) ? null : new(p, Line.None, 0);
         }
+    }
+
+    /// <summary>
+    /// The one buffer that a pointer lies in, whichever way branches and loops went and whatever a call gave back, or null if nothing says that it is one alone. A constant
+    /// stands for <c>none</c>, through which nothing is read or written.
+    /// </summary>
+    Value? Origin(params IEnumerable<Value> pointers) {
+        var (seen, left, start) = (new HashSet<string>(StringComparer.Ordinal), new Stack<Value>(pointers), default(Value));
+        while (left.TryPop(out var p)) {
+            if (!seen.Add(p.Name)) continue;
+            IEnumerable<Value>? from = made.GetValueOrDefault(p.Name) switch {
+                Const => [],
+                Offset x => [x.Address],
+                Indexed x => [x.Address],
+                Select x => [x.A, x.B],
+                If { Else: { } other } x when Place(x.Results, p) is var k => [((Yield)x.Then.Body[^1]).Values[k], ((Yield)other.Body[^1]).Values[k]],
+                Loop x when Place(x.Results, p) is var k => [x.Inits[k], Last(x).Values[k]],
+                Call x when SummaryOf(x.Callee) is { } does && does.Gives.TryGetValue(Place(x.Results, p), out var k) => [x.Args[k]],
+                null when handed.TryGetValue(p.Name, out var at) => at.At - (at.Of.Index ? 1 : 0) is var k ? [at.Of.Inits[k], Last(at.Of).Values[k]] : null,
+                _ => null,
+            };
+            if (from is not null) {
+                foreach (var v in from) left.Push(v);
+            } else if (made.GetValueOrDefault(p.Name) is null or Stack or AddressOf || made[p.Name] is Load && !inside.Contains(p.Name)) {
+                if (start is not null && start.Name != p.Name) return null;
+                start = p;
+            } else {
+                return null;
+            }
+        }
+        return start;
     }
 
     bool IsTable(Line? at) => at?.Base is { } b && made.GetValueOrDefault(b.Name) is AddressOf a && module.Tables.Any(t => t.Name == a.Symbol);
@@ -628,7 +663,7 @@ sealed class Steps {
         if (summaries.TryGetValue(name, out var known)) return known;
         summaries[name] = null;
         if (module.Functions.FirstOrDefault(f => f.Name == name) is not { } f) {
-            return summaries[name] = module.Externals.FirstOrDefault(e => e.Name == name) is { Effect: Effect.Pure } ? new([], [], false, false, null) : null;
+            return summaries[name] = module.Externals.FirstOrDefault(e => e.Name == name) is { Effect: Effect.Pure } ? new([], [], false, false, null, []) : null;
         }
         var own = new Steps(module, f, null, faults, summaries);
         var accesses = new List<Access>();
@@ -645,7 +680,12 @@ sealed class Steps {
                 into[at] = into.TryGetValue(at, out var had) ? had.Both(bytes) : bytes;
             }
         }
-        return summaries[name] = new(reads, writes, elsewhere, own.Kept().Any(k => k is null || f.Params.Any(p => p.Name == k)), stops);
+        var gives = new Dictionary<int, int>();
+        var ends = Rewrite.All(f.Body).OfType<Return>().Select(r => r.Values).ToList();
+        for (var k = 0; ends.Count > 0 && k < ends[0].Count; k++) {
+            if (ends[0][k].Type.Kind == Kind.Ptr && own.Origin(ends.Select(e => e[k])) is { } from && f.Params.ToList().FindIndex(p => p.Name == from.Name) is >= 0 and var at) gives[k] = at;
+        }
+        return summaries[name] = new(reads, writes, elsewhere, own.Kept().Any(k => k is null || f.Params.Any(p => p.Name == k)), stops, gives);
     }
 
     // ---- what lanes ask

@@ -47,23 +47,22 @@ A [population](lang.md#populations) lies in the state as `pool<T, N>`, and the n
 | `round(8W + 4N, 8) + 8` | `made: u64`, only where the members hold pools: how many pools the pool has made for its members |
 | `round(round(8W + 4N, 8) + 8 + M, a)`, `M` 8 where there is `made`, else 0 | `slot: [T; N]` at `slots`. Total pool size is `round(slots + N × stride, max(8, a))` |
 
-Generations start at zero. The allocation rule picks the lowest free slot
-below generation `0xFFFFFFFF`, sets its bit, increments its generation
-and returns the index and new generation. With no eligible slot it returns
-`none`. Removal clears the bit and slot bytes but keeps the generation,
-retiring the slot at `0xFFFFFFFF`.
+Allocate the lowest free slot below generation `0xFFFFFFFF` or return `none`.
+Set its bit and increment its generation from an initial zero. Removal
+clears the bit and data. Keep the generation so an old ID cannot revive.
+The maximum generation retires the slot on removal.
 
-A live handle `(i, g, n)` names the occupied slot `i` of generation `g ≠ 0`
-in the pool of number `n`. `(0, 0, 0)` is null. A pool that a plan brings gets its number when it begins: its upper 32 bits are the first four bytes of
-`SHA-256("puck.population.v1" ‖ 0 ‖ str instance ‖ way ‖ u64 tick)`, with the oldest key of its module instance and
-the tick whose plan brought it, 0 at genesis, and its lower 32 bits are zero. `way` leads from the state to the pool: `str key` for a member and
-`u32 index` for an element, so `camps[3].army` has another number than `camps[4].army`. A migration carries the number over with the pool. So instances of one
-module tell their members apart, and one that was taken out and comes back is another. In examples the pools of a state
-are numbered from 0 on, in the upper half too. A pool in a member of a pool is made when `add` makes the member: its number is
-the number of the pool that holds the member, plus its `made` after one more, so the first is the pool's number plus 1 and
-none is the pool's own. After 2^32 - 1 pools made, `add` gives `none` for good. The restore check refuses a live member whose
-pools have numbers that its pool has not made. A local population, whose number is 0, cannot hold members with pools. The pool can be one of another
-block of the same world. Worlds exchange no handles: [a name](lang.md#populations) means nothing in another world.
+A live handle matches slot, nonzero generation and pool number. All zeros
+mean null. A new pool starts with zero low bits and the first four bytes of
+`SHA-256(tag("puck.population.v1") ‖ str instance ‖ way ‖ u64 tick)` in its
+upper word. Use the oldest instance key and the introducing tick (0 at
+genesis). Append `str key` for each member and `u32 index` for each array
+element in `way`. Migration preserves the number. Example states number
+pools from zero in the upper word.
+
+Nested pools use the parent’s number plus its incremented `made` count.
+After 2³² − 1 children, `add` fails permanently. Restore checks the child
+numbers against the parent. Local pools use zero and cannot nest.
 
 Growth zero-extends the pool. [Migration](plan.md#6-migration-programs)
 refuses to discard live slots (`shrink`) and clears handles into the
@@ -134,18 +133,14 @@ and its lineage in `retired`. Within a struct, enum or flag set, live,
 earlier and retired keys must be distinct (`LAY06`). Live and retired
 numbers must be distinct and in range (`LAY15`).
 
-Reusing a key restores the same state field or member. A save that
-still has it supplies the old value. A save that dropped it uses the
-default. Give new data a new key.
-
-Join keys from the root with `/` (`body/vel`). Array elements share
-a path. Source display names
-equal their keys. The [plan](plan.md#the-sim-section-in-order) records
-each module instance’s key and `was` list.
+A reused key reads the saved value if present, otherwise the default.
+Choose a fresh key for unrelated data. Join keys with `/` from the root.
+Elements share their array’s path. The [plan](plan.md#the-sim-section-in-order)
+stores each instance key and its `was` list.
 
 ## 6. The world arena
 
-The arena size is a multiple of 4096 bytes. Gaps are zero.
+The arena ends with the last block, rounded up to 64 bytes. Gaps are zero.
 
 1. At offset zero, `_world` holds seat commands, [ports, asks and rows of answers](input.md#5-ports),
    each by key, then `prev` shadows in plan order. Only the keys carry `seat_`, `port_`, `ask_`
@@ -172,30 +167,32 @@ instances, state fields and members by key or `was`.
 - Widen integers through 256 bits, keeping signedness or going unsigned
   to wider signed. Sign-extend `fixed32` to `fixed64`. Recurse through
   structs, equal-width vectors, nonshrinking arrays and pools (§3).
-- In a pool only the members that live are migrated: each begins as the new element does and then keeps what it had. A new
-  part whose type has no zero needs a default (`LAY08`). A handle follows its pool to a new name.
-- In `_world` a changed type never refuses an edit, because no module's state is in it.
-  - A seat or port starts empty, and the next input fills it.
-  - An ask keeps its world, and each place keeps its record. If the type of the question or answer changed, a place
-    keeps only `answered`, and an open question is withdrawn: `waits` is false, `asked` is `answered`,
-    and no answer comes. It was not decided, for an [edit](input.md#under-an-edit) waits for decided answers, or a script
-    works on it, and nobody takes that answer.
-    More places start empty, and fewer places withdraw the questions of the others.
-  - Rows keep world, place, `decided` and `runs`, and lose an answer of another type. Fewer rows are refused (`LAY08`), or
-    dropped with a note by `puckc run`.
+- Migrate only live members, starting from the new defaults. A new part
+  that excludes zero needs a default. Handles follow pool renames.
+- A pool inside the member of another keeps its members only as they are.
+  A change to them requires an authored migration (`LAY08`).
+- In `_world`, reset changed seats and ports. Preserve the destination and
+  surviving ask slots. A signature change keeps `answered`, sets `asked`
+  equal to it and clears `waits`. Added slots start empty. Removing slots
+  withdraws their questions. See [edit order](input.md#under-an-edit).
+- Answer rows preserve world, place, `decided` and `runs`. Discard answers
+  of a changed type. Shrinking the row count fails (`LAY08`) except during
+  local play, which reports discarded rows.
 - From T to `T?`, initialize `some` and migrate into its payload.
   The reverse requires an authored migration (`LAY08`).
 - Match live and retired variants by key or alias, ignoring numbers.
   Several may map to one. A missing variant gives `LAY07`. Initialize
   the new payload, then migrate the old one recursively unless its key
   is in `bare`. Enum–integer changes require an authored migration (`LAY08`).
-- A [script](lang.md#scripts) is a field of `due: u64` and an enum `at` of `none`, `start` and one variant for each `wait`, named
-  `<text>_<nth>_of_<count>`. One that returns something also has `answer`, an optional value. The variants need no
-  successor. A script goes on where its key is still there and holds no new local. Else it stops, which a `gone` op with `kept` 0 reports in `puckc run`, and other plans refuse with `LAY07`. The field `_clock` of a
-  module whose passes show `left` comes and goes. So does `_due: [u64; n]`, the last field of a module whose populations have scripts
-  in their members. For each such population, in the order of the fields, it has a word for each 64 places with a tick before which
-  none of their scripts goes on, and then a bit for each place that `add` has given since a tick last looked for scripts there. No
-  migration copies it. It begins as 0, at which the next tick looks at all of them and says it anew.
+- A [script](lang.md#scripts) stores `due: u64`, an `at` enum (`none`, `start`,
+  one `<text>_<nth>_of_<count>` per wait) and, for result scripts, an optional
+  `answer`. Resume only with a matching key and compatible saved locals.
+  Otherwise local play reports `gone` with `kept = 0`. Player plans require
+  an explicit stop (`LAY07`).
+- `_clock` exists when passes show `ticks_left`. The trailing `_due: [u64; n]`
+  groups populations with scripts in field order. Each has one earliest tick
+  per 64 slots, then one bit per slot allocated since the last scan.
+  Reset on migration so the next tick scans every slot.
 - Direct upgrades must agree with every intermediate edit. Reject
   these changes with `LAY08`.
   - A variant loses its payload without changing key or without a bare alias.
@@ -224,8 +221,8 @@ Seats must accept all zeros.
 
 ## 9. The state hash
 
-After tick `t` (and at genesis, `t = 0`), with `n = arena size / 4096` and `block_hash[i]` the XXH3-128 of arena bytes
-`[4096 i, 4096(i + 1))` (seed 0, default secret, canonical 16-byte big-endian high-then-low form;
+After tick `t` (and at genesis, `t = 0`), with `n = arena size / 4096`, rounded up, and `block_hash[i]` the XXH3-128 of arena bytes
+`[4096 i, 4096(i + 1))`, as far as the arena goes (seed 0, default secret, canonical 16-byte big-endian high-then-low form;
 [XXH3 reference answers](vectors/README.md))
 
 ```
@@ -260,20 +257,3 @@ The reader acquire-loads `latest` and stops if `n = 0`. Pin slot `s` atomically 
 The exchange and pin are sequentially consistent so either the writer sees the pin or the reader sees the closure.
 Copy both halves only on a matching schema (`FRM09`) and release the pin on every path. Try up to three times.
 For an earlier frame time try publication `n − 1` under the same protocol (`frame.md` §6).
-
-## Example of a state descriptor
-
-The slice's `shape` has `pos` and `vel`, both `fixed64x2`, at offsets 0 and 16. The state occupies
-32 bytes aligned to 8. All defaults are zero, so there are no default runs. The 98 descriptor bytes are
-
-```text
-50 55 43 4b 4c 41 59 02 01 00 00 00 20 00 00 00
-08 00 00 00 03 00 00 00 02 00 00 00 00 00 00 00
-0a 00 00 00 10 00 00 00 00 00 00 00 02 00 00 00
-12 00 00 00 02 00 00 00 03 00 70 6f 73 03 00 70
-6f 73 01 00 00 00 00 00 00 00 00 00 03 00 76 65
-6c 03 00 76 65 6c 01 00 00 00 10 00 00 00 00 00
-00 00
-```
-
-Their SHA-256 is `450630a02313ec9f68578a683173725b787c1b28b2ce1f0167c3ed36ee231669`.

@@ -88,7 +88,7 @@ public static class ServeLaws {
             var home = Path.Combine(directory, name);
             foreach (var part in (string[])["bootstrap/Compiler", "src/std", "worlds/small", "worlds/twin"]) Directory.CreateDirectory(Path.Combine(home, part));
             File.WriteAllText(Path.Combine(home, "bootstrap/Compiler/Compiler.csproj"), "<Project/>");
-            foreach (var file in Directory.EnumerateFiles(Programs.Standard!, "*.puck")) File.Copy(file, Path.Combine(home, "src/std", Path.GetFileName(file)));
+            foreach (var file in Programs.StandardFiles) File.Copy(file, Path.Combine(home, "src/std", Path.GetFileName(file)));
             return Programs.Home(home)!;
         }
         var (own, other) = (Checkout("own"), Checkout("other"));

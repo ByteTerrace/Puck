@@ -12,6 +12,8 @@ namespace Puck.Laws;
 static unsafe class Utf8Laws {
     const string Entered = """
         raw module Try
+        import Arenas
+        import Lists
         import Utf8
         import Words
         // Writes what `decode` reads at each place, and returns where the first fault is, -1 for none and -2 if `valid` says something else.
@@ -27,18 +29,14 @@ static unsafe class Utf8Laws {
           return if valid then -2 else i64(found)
         }
         // Writes the place, the end and the kind (5 or 7) of each L005 and L007 that the lexer tells, and returns how many there are.
-        export fn told(text: ptr, n: u32, out: ptr, tokens: ptr, values: ptr) -> i64 {
+        export fn told(text: ptr, n: u32, out: ptr) -> i64 {
           if n > 65536 { return -3 }
-          let diags = stack([Words.Diag; 200])
-          let lexed = Words.scan(
-            source = view_from_pointer([u8], text, n),
-            tokens = view_from_pointer(&[Words.Token], tokens, n + 2),
-            values = view_from_pointer(&[u8], values, n + 2),
-            diags = diags,
-          )
+          let arena = stack(Arenas.Arena)
+          Arenas.over(of = &arena, room = stack([u8; 262144]))
+          let lexed = stack(Words.Scanned)
+          if not Words.scan(source = view_from_pointer([u8], text, n), to = &lexed, from = &arena.source) { return -4 }
           var count: u32 in 0..=200 = 0
-          for i in 0..min(lexed.diags, 200) {
-            let one = diags[i]
+          for one in Lists.used(of = &lexed.book.mistakes) {
             if one.code != .L005 and one.code != .L007 { continue }
             store(u32, out + 12 * count, one.start)
             store(u32, out + 12 * count + 4, one.end)
@@ -65,13 +63,12 @@ static unsafe class Utf8Laws {
     /// <summary>The first text about which the modules say something wrong, or null.</summary>
     static string? Wrong(int seed) {
         static Source Read(string path) => new(path, File.ReadAllText(Path.Combine(Paths.Root, "src", path)));
-        var made = new Session().Compile([new Source("try.puck", Entered), Read("std/automata.puck"), Read("std/utf8.puck"), Read("std/views.puck"), Read("compiler/words.puck")], false);
+        var made = new Session().Compile([new Source("try.puck", Entered), .. new[] { "words", "near", "said" }.SelectMany(m => Files.Complete(Read($"compiler/{m}.puck"))).DistinctBy(s => Path.GetFileName(s.Path))], false);
         Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(5)));
         using var native = Native.Enter([made.Modules["Try"].Pir!, .. made.Modules.Values.Where(m => m.Name != "Try" && m.Pir is not null).Select(m => m.Pir!)], ["read", "told"]);
         var read = (delegate* unmanaged<byte*, long, uint*, long>)native.Entry("read");
-        var told = (delegate* unmanaged<byte*, long, uint*, byte*, byte*, long>)native.Entry("told");
+        var told = (delegate* unmanaged<byte*, long, uint*, long>)native.Entry("told");
         var (saidRoom, readRoom, marks) = (new uint[Math.Max(Longest, 3 * MostTold)], new uint[Longest], new List<uint>());
-        var (tokens, values) = (new byte[32 * (Longest + 2)], new byte[Longest + 2]);
 
         string? About(ReadOnlySpan<byte> text, bool lexed) {
             for (var at = 0; at < text.Length; at++) {
@@ -88,13 +85,13 @@ static unsafe class Utf8Laws {
                 at += length;
             }
             fixed (uint* said = saidRoom)
-            fixed (byte* bytes = text, token = tokens, value = values) {
+            fixed (byte* bytes = text) {
                 var found = read(bytes, text.Length, said);
                 if (found != fault || fault < 0 != Utf8.IsValid(text)) return $"the first fault is at {fault} and not at {found} in {Convert.ToHexString(text)}";
                 var differs = saidRoom.AsSpan(0, text.Length).CommonPrefixLength(readRoom);
                 if (differs < text.Length) return $"`decode` reads {saidRoom[differs]:X} at {differs} and not {readRoom[differs]:X} in {Convert.ToHexString(text)}";
                 if (!lexed) return null;
-                var count = (int)told(bytes, text.Length, said, token, value);
+                var count = (int)told(bytes, text.Length, said);
                 return count >= 0 && saidRoom.AsSpan(0, 3 * count).SequenceEqual(marks.ToArray()) ? null : $"the lexer tells {count} ill-formed bytes and marks and not {marks.Count / 3}, or others, in {Convert.ToHexString(text)}";
             }
         }

@@ -136,8 +136,8 @@ static unsafe class CycleLaws {
             return p;
         }
         try {
-            // Numbers of 4 bytes, 9 for each name and 3 for each call, at most 4 slots of 8 bytes for each name, and what small lists and maps take at least.
-            var room = short_ ? 18 * names.Length : 4 * (9 * names.Length + 3 * calls.Length) + 32 * names.Length + 1024;
+            // 28 bytes for each name and 8 for each call, at most 4 slots of 8 bytes for each name, and what a small map takes at least.
+            var room = short_ ? 18 * names.Length : 28 * names.Length + 8 * calls.Length + 32 * names.Length + 1024;
             var (t, source, named, called, numbers) = (Room(80), Room(bytes.Length), Room(names.Length * 8), Room(calls.Length * 16), Room(names.Length * 4));
             var work = Room(room);
             Marshal.Copy(bytes, 0, source, bytes.Length);

@@ -262,6 +262,7 @@ public sealed partial class Checker {
         (Ty.Array a, Ty.Array b) => Reads(a.Element, b.Element, true),
         (Ty.Ref a, Ty.Ref b) => Reads(a.Target, b.Target, true),
         (Ty.Ref a, Ty.Record b) => Reads(a.Target, b, true),
+        (Ty.View { One: true } a, Ty.Record b) => Reads(a.Element, b, true),
         (Ty.Record a, Ty.Record b) when a.Name == b.Name && a.Home == b.Home => a.Of.Zip(b.Of).SelectMany(t => Reads(t.First, t.Second, true)),
         (Ty.Maybe a, Ty.Maybe b) => Reads(a.Of, b.Of, exactly),
         (Ty.Maybe a, Ty.Enum { Optional: true } b) => Reads(a.Of, b.Some.Of!, exactly),
@@ -276,6 +277,8 @@ public sealed partial class Checker {
     /// decides, then the values, which must agree, then the expected result. Returns null after a message.
     /// </summary>
     Seq<Ty>? GivenBy(Syntax s, string name, IReadOnlyList<(Ty Type, Syntax Value)> takes, Ty result, Ty? want) {
+        // Each element of a list says what a value says.
+        takes = [.. takes.SelectMany(t => t.Type is Ty.View view && t.Value.Kind == SyntaxKind.List ? t.Value.Nodes.Select(n => (view.Element, n)) : [t])];
         var args = takes.Where(t => t.Type is { IsOpen: true } and not Ty.Behaviour).Select(t => (t.Type, At: t.Value, Gives: Unwrapped(() => Own(t.Value)) is { } has ? Reads(t.Type, has).ToList() : [])).ToList();
         var with = new List<Ty>();
         foreach (var any in takes.SelectMany(t => t.Type.Opens).Concat(result.Opens).DistinctBy(o => o.At).OrderBy(o => o.At)) {
@@ -346,7 +349,7 @@ public sealed partial class Checker {
         if ((want is Ty.Enum { Optional: true } maybe ? maybe.Some.Of : want is Ty.Maybe m ? m.Of : want) is Ty.Record asked && asked.Name == open.Name && asked.Home == open.Home) {
             return TypeCall(s, asked);
         }
-        var members = ArgumentsOf(s).Where(a => a.Name is not null && open.Find(a.Name) >= 0).Select(a => (open.Members[open.Find(a.Name!)].Type, a.Value)).ToList();
+        var members = ArgumentsOf(s).Select((a, i) => (At: a.Name is not null ? open.Find(a.Name) : open.Positional && i < open.Members.Count ? i : -1, a.Value)).Where(a => a.At >= 0).Select(a => (open.Members[a.At].Type, a.Value)).ToList();
         return GivenBy(s, name, members, open, want) is { } with && Closing(open, name, with, [.. with.Select(_ => s.Span)]) is Ty.Record made ? TypeCall(s, made) : UnknownValue;
     }
 }

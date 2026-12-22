@@ -8,8 +8,11 @@ namespace Puck.Compiler;
 public sealed partial class Checker {
     internal readonly record struct Argument(string? Name, Syntax Value, Syntax Node);
 
+    /// <summary>What a call is given, first the value before its dot if that is its first argument, or the parts of a tuple that stands for one.</summary>
     internal static List<Argument> ArgumentsOf(Syntax call) {
         var list = new List<Argument>();
+        if (call.Leads) list.Add(new Argument(null, call.Nodes[0].Nodes[0], call.Nodes[0].Nodes[0]));
+        if (call.Kind == SyntaxKind.Group) list.AddRange(call.Nodes.Select(n => new Argument(null, n, n)));
         foreach (var a in call.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument) ?? []) {
             list.Add(new Argument(a.Token(TokenKind.Assign) is not null ? NameOf(a, 0) : null, a.Nodes[^1], a));
         }
@@ -259,7 +262,7 @@ public sealed partial class Checker {
         if (type is not Ty.Record r) {
             return UnknownValue;
         }
-        if (ArgumentsOf(s) is [var only] && (only.Name is null || r.InPlace || r.Find(only.Name) < 0)
+        if (ArgumentsOf(s) is [var only] && (only.Name is null ? AtAddress(s, r) : r.InPlace || r.Find(only.Name) < 0)
             && (only.Name is null ? Unwrapped(() => Bind(only.Value, Ty.Ptr)) : Quietly(only.Value, Ty.Ptr)) is var at
             && (at.Type == Ty.Ptr || only.Name is null && at.Type.IsUnknown)) {
             if (only.Name is not null) {
@@ -275,6 +278,9 @@ public sealed partial class Checker {
         }
         return RecordValue(s, r);
     }
+
+    /// <summary>Whether <paramref name="s"/> reads <paramref name="r"/> at an address: one value without a name, which a positional struct takes for its first member unless it is a <c>ptr</c>.</summary>
+    bool AtAddress(Syntax s, Ty.Record r) => ArgumentsOf(s) is [{ Name: null, Value: var at }] && (!r.Positional || Quietly(at, Ty.Ptr).Type == Ty.Ptr);
 
     /// <summary>Builds a range-compressed test checking whether <paramref name="n"/> equals any variant number of <paramref name="e"/>.</summary>
     static Expr HasName(Ty.Enum e, Expr n) {
@@ -296,11 +302,13 @@ public sealed partial class Checker {
     /// <summary>Checks argument count and reports T018 with a placeholder edit when it does not match.</summary>
     bool Counted(Syntax s, string name, int need, IReadOnlyList<Ty>? types = null, bool more = false, IReadOnlyList<string?>? names = null) {
         var args = ArgumentsOf(s);
+        // The value before the dot is there. The others are counted.
+        if (s.Leads) (args, need, types, names) = (args[1..], need - 1, types?.Skip(1).ToList(), names?.Skip(1).ToList());
         more |= name is "min" or "max";
         if (args.Count == need || (more && args.Count > need)) {
             return true;
         }
-        var list = s.Child(SyntaxKind.Arguments)!.Value;
+        var list = s.Child(SyntaxKind.Arguments) ?? s;
         if (names is not null && args.Count > need && args.All(a => a.Name is not null) && args.FirstOrDefault(a => !names.Contains(a.Name)) is { Name: { } surplus } over) {
             Error("T033", over.Node.Span, new($"`{name}` has no parameter `{surplus}`") {
                 Name = surplus, Note = $"Parameters are {string.Join(", ", names.Select(n => $"`{n}`"))}.",
@@ -327,6 +335,7 @@ public sealed partial class Checker {
     /// <summary>Checks argument names and order. Positional arguments and a leading type argument must be unnamed.</summary>
     bool ByName(Syntax s, string callee, IReadOnlyList<string>? names, int skip = 0) {
         var args = ArgumentsOf(s);
+        if (s.Leads) (args, names) = (args[1..], names?.Skip(1).ToList());
         var right = true;
         var each = args.Skip(skip).ToLookup(x => x.Name);
         List<Edit>? missing = null;
@@ -357,7 +366,8 @@ public sealed partial class Checker {
                     right = false;
                     break;
                 }
-                (missing ??= []).Add(Insert(a.Node.Span.Start, $"{names[i]} = "));
+                // `orders.push(order)`: one that is left alone behind the value needs no name.
+                if (!s.Leads || args.Count > 1) (missing ??= []).Add(Insert(a.Node.Span.Start, $"{names[i]} = "));
             } else if (a.Name != names[i]) {
                 var twice = each[a.Name].Count() > 1;
                 var problem = !names.Contains(a.Name) ? $"Argument {i + 1} should be named `{names[i]}`."
@@ -414,7 +424,7 @@ public sealed partial class Checker {
         if (!Counted(s, f.Name, f.Parameters.Count, f.Parameters.Select(p => p.Type).ToList(), names: f.Names) || !ByName(s, f.Name, f.Names)) {
             return UnknownValue;
         }
-        Noted(s.Nodes[0].Span, "", f.Of?.Name ?? f.Name, null, Uses.Calls);
+        Noted(s.Leads ? NamedIn(s).Span : s.Nodes[0].Span, "", f.Of?.Name ?? f.Name, null, Uses.Calls);
         var types = f.Parameters.Select(p => p.Type).ToList();
         Seq<Ty>? with = null;
         if (f.Any.Count > 0) {
@@ -460,8 +470,10 @@ public sealed partial class Checker {
     Expr Known(Syntax s, FunctionSymbol f, Seq<Expr> args) {
         static bool Shows(Expr a) => a is Build { Type: Ty.View, Parts: [SymbolAddress, ..] and ([_] or [_, Literal]) };
         if (!args.Any(a => a is Handed || Shows(a))) return Known(s, f, args, null);
-        // The numbers stay arguments, so that the answers of one place, as in a table's `for`, are told apart by them.
-        var made = new FunctionSymbol($"{f.Name}{FunctionSymbol.Made}given{s.Span.Start}", module.Syntax) { Effect = Effect.Sim, Result = f.Result };
+        // The numbers stay arguments, so that the answers of one place, as in a table's `for`, are told apart by them. What is shown lies in
+        // the function itself, so a place that shows something else each time makes a function for each.
+        var shown = string.Concat(args.Where(Shows).SelectMany(a => ((Build)a).Parts).Select(p => p is SymbolAddress { Symbol: var symbol } ? $" {symbol}" : $" {((Literal)p).Range.Low}")).Replace('.', ' ');
+        var made = new FunctionSymbol($"{f.Name}{FunctionSymbol.Made}given{s.Span.Start}{shown}", module.Syntax) { Effect = Effect.Sim, Result = f.Result };
         var numbers = args.Where(a => a is not Handed && !Shows(a)).ToArray();
         Expr Passed(Expr a, int i) {
             if (a is Handed || Shows(a)) return a;
@@ -532,7 +544,10 @@ public sealed partial class Checker {
         Reach(callee ?? f);
         for (var i = 0; i < all.Count; i++) {
             if (!made || all[i] != f) Function(all[i]);
-            all.AddRange(all[i].Calls.Select(c => c.Callee).Distinct().Where(c => c.Of is not null && !all.Contains(c)).ToList());
+            // The name of the function in `x.f(...)` is found with the type of `x`, so such a callee is reached only here.
+            foreach (var next in all[i].Calls.Select(c => c.Callee).Distinct().Where(c => !all.Contains(c)).ToList()) {
+                if (next.Of is null) Reach(next); else all.Add(next);
+            }
         }
         (wrapping, counting) = outside;
         if (Refused) {
@@ -626,6 +641,7 @@ public sealed partial class Checker {
         { Type: Ty.View { Count: { } n } } => Number(n),
         Read { Type: Ty.View } r => new Read(r.Place with { Leaf = r.Place.Leaf + 1, Count = 1, Type = Ty.U64 }),
         Build { Type: Ty.View, Parts: [_, var length] } => length,
+        Sequence { Then: Build { Type: Ty.View, Parts: [_, Literal length] } } => length,
         _ => null,
     };
 
@@ -650,7 +666,7 @@ public sealed partial class Checker {
         atCall = null;
         if (types.Any(t => t is Ty.Behaviour)) return Handing(s, types);
         var args = ArgumentsOf(s);
-        var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Fit(a.Value, types[i]) : Bind(a.Value, null)).ToArray();
+        var values = args.Select((a, i) => i == 0 && s.Leads ? Leading(s, types[0]) : i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Passed(a.Value, types[i]) : Bind(a.Value, null)).ToArray();
         return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);
     });
 
@@ -691,7 +707,7 @@ public sealed partial class Checker {
     /// <summary>Source span of the expression where a call passing <c>&amp;state</c> is allowed to appear alone.</summary>
     Span? alone;
 
-    static bool GivesState(Syntax call) => call.Kind == SyntaxKind.Invoke && ArgumentsOf(call).Any(a => a.Value is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand, Nodes: [{ Kind: SyntaxKind.Name, Text: "state" }] });
+    static bool GivesState(Syntax call) => call.Kind == SyntaxKind.Invoke && (call.Nodes[0] is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Name, Text: "state" }] } || ArgumentsOf(call).Any(a => a.Value is { Kind: SyntaxKind.Unary, Operator.Kind: TokenKind.Ampersand, Nodes: [{ Kind: SyntaxKind.Name, Text: "state" }] }));
 
     /// <summary>Invalidates flow facts for value state fields and tracked memory locations after a call may mutate state.</summary>
     void FieldsEnd(Flow known) {
@@ -737,6 +753,7 @@ public sealed partial class Checker {
         if (!module.Externals.Contains(e)) {
             module.Externals.Add(e);
         }
+        if (e is { Convention: Convention.Puck, Library: { } home } && !module.Imports.Contains(home) && !module.Through.Contains(home)) module.Through.Add(home);
     }
 
     /// <summary>Checks a qualified call such as <c>Module.function(...)</c> or <c>host.entry(...)</c>.</summary>
@@ -769,6 +786,9 @@ public sealed partial class Checker {
         }
         if (Peopled(s, callee, name) is { } done) {
             return done;
+        }
+        if (LedCall(s, callee, member, want) is { } led) {
+            return led;
         }
         var host = Bind(left, null);
         if (host.Type is Ty.Owner owner) {
@@ -834,12 +854,13 @@ public sealed partial class Checker {
         }
         var types = export.Parameters.Skip(asks ? 1 : 0).ToList();
         var names = !asks || export.Names is not { } all ? export.Names : new Seq<string>(all.Skip(1));
-        if (!Counted(s, callee.Text, types.Count, types, names: names) || !ByName(s, callee.Text, names)) {
+        var called = s.Leads ? $"{from}.{name}" : callee.Text;
+        if (!Counted(s, called, types.Count, types, names: names) || !ByName(s, called, names)) {
             return UnknownValue;
         }
         if (several is not null) {
             Seq<Ty> Own(InterfaceExport e) => asks ? e.Parameters.Skip(1).ToArray() : e.Parameters;
-            if (Found(s, callee.Text, (several.Type, several.Span), several.Versions.ToDictionary(v => v.Choice, v => (Own(v.As).ToArray(), v.As.Result)), want) is not { } k) {
+            if (Found(s, called, (several.Type, several.Span), several.Versions.ToDictionary(v => v.Choice, v => (Own(v.As).ToArray(), v.As.Result)), want) is not { } k) {
                 Noted(member.Span, from, name, null, Uses.Calls);
                 return UnknownValue;
             }
@@ -848,7 +869,7 @@ public sealed partial class Checker {
         }
         Seq<Ty>? with = null;
         if (types.Any(t => t.IsOpen)) {
-            if (FilledIn(s, callee.Text, types, export.Result, want) is not var (closed, gives)) {
+            if (FilledIn(s, called, types, export.Result, want) is not var (closed, gives)) {
                 Noted(member.Span, from, name, null, Uses.Calls);
                 return UnknownValue;
             }
@@ -912,13 +933,7 @@ public sealed partial class Checker {
             }
         }
         var missing = Enumerable.Range(0, parts.Length).Where(i => parts[i] is null && !r.Members[i].Type.IsBroken).Select(i => r.Members[i]).ToList();
-        if (missing.Count > 0) {
-            var list = s.Child(SyntaxKind.Arguments)!.Value;
-            return Bad("T021", s.Span, new($"`{r}` is missing initializer for {string.Join(", ", missing.Select(m => $"`{m.Name}`"))}") {
-                Help = $"Supply {string.Join(", ", missing.Select(m => $"`{m.Name} = ...`"))}.",
-            },
-                StandAt(list.Span.End - 1, (args.Count > 0 ? ", " : "") + string.Join(", ", missing.Select(m => $"{m.Name} = {Zero(m.Type)}"))));
-        }
+        if (missing.Count > 0) return Lacking(s, r, missing, "");
         if (bad || parts.Contains(null)) return UnknownValue;
         var whole = new Build(r, parts.Select(p => p!).ToArray());
         foreach (var fact in r.Facts) {
@@ -929,9 +944,26 @@ public sealed partial class Checker {
         return whole;
     }
 
-    /// <summary>Goes over the members that a call names to make a struct: each is there, once and in order. Returns false after a message.</summary>
+    /// <summary>Refuses a struct value that leaves out members which have no default.</summary>
+    Expr Lacking(Syntax s, Ty.Record r, List<Ty.Member> missing, string or) => Bad("T021", s.Span, new($"`{r}` is missing initializer for {string.Join(", ", missing.Select(m => $"`{m.Name}`"))}") {
+        Help = $"{(r.Positional ? $"Give its members in this order: {string.Join(", ", r.Members.Select(m => $"`{m.Name}`"))}" : $"Supply {string.Join(", ", missing.Select(m => $"`{m.Name} = ...`"))}")}{or}.",
+    }, StandAt(s.Span.End - 1, (ArgumentsOf(s).Count > 0 ? ", " : "") + (r.Positional ? Zeros(r, ArgumentsOf(s).Count) : string.Join(", ", missing.Select(m => $"{m.Name} = {Zero(m.Type)}")))));
+
+    /// <summary>Goes over the members that a call names or counts to make a struct: each is there, once and in order. Returns false after a message.</summary>
     bool Members(Syntax s, Ty.Record r, Func<Argument, int, bool> free, Action<Argument, int> give) {
         var args = ArgumentsOf(s);
+        if (r.Positional) {
+            var order = r.Members.Take(args.Count).Select(m => args.Find(a => a.Name == m.Name)).ToList();
+            if (args.Count > 0 && order.Count == args.Count && order.TrueForAll(a => a.Name is not null)) {
+                var trust = !order.SequenceEqual(args) && args.Any(a => Acts(a.Value)) ? Trust.Placeholder : Trust.Fix;
+                Error("T033", s.Span, new($"`{r}` takes its members by their order, without names") { Help = "Leave out the names." }, [.. args.Zip(order, (to, from) => new Edit(to.Node.Span, from.Value.Text, trust))]);
+            } else {
+                ByName(s, $"{r}", null);
+            }
+            if (args.Count > r.Members.Count && !Counted(s, $"{r}", r.Members.Count)) return false;
+            for (var i = 0; i < args.Count; i++) give(args[i], i);
+            return true;
+        }
         foreach (var a in args) {
             var i = a.Name is null ? -1 : r.Find(a.Name);
             if (i < 0 || !free(a, i)) {
@@ -1321,7 +1353,7 @@ public sealed partial class Checker {
             case "length" when first.Kind != SyntaxKind.Text && Lengths(first) is { } counted: return After(counted.First, counted.Length);
             case "sqrt" or "sin_turns" or "cos_turns" or "angle_turns" or "fract" or "smoothstep" or "pow" or "exp": return Shaded(s, name, args, want);
             case "length": return first.Kind != SyntaxKind.Text ? Unsaid(first) ? UnknownValue : Bad("T001", first.Span, Uncounted(first), Stand(s.Span, "0"))
-                : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(first.Tree.TokenAt(first.First).Value!));
+                : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(first.Tree.ValueAt(first.First)!));
             default:
                 if (cuts && NumberNamed(s.Nodes[0]) is { Type: { IsInt: true, IsVector: false } there } && Wholly(first)) return Lowest(first, new Ty.Plain(there));
                 return Conversion(s, name, first, wrapping || cuts ? Mode.Wrap : Mode.Proved);

@@ -10,10 +10,9 @@ They check basic and extended CPUID maxima, cumulative v2 and v3 features, `PCLM
 `XGETBV(0)` bits 1 and 2 ([CPU checks](../src/std/cpu.puck)). On failure they name the first missing feature and exit 1.
 
 **ISA 2** is ISA 1 with x86-64-v4 (AVX-512 `F`, `BW`, `CD`, `DQ` and `VL`) and `IFMA`, `VBMI`, `VBMI2`, `GFNI` and `VPCLMULQDQ`,
-on a system that saves the opmask and `zmm` registers (`XGETBV(0)` bits 1, 2, 5, 6 and 7). Code for ISA 2 may use exactly these. No
-processor with all of them is known to run `pdep` or `pext` in microcode, so none is told to skip ISA 2. The ABI is the same at both.
-The stub [asks the processor](../src/std/cpu.puck) once, before it maps the node, and maps from each entry the image for ISA 2 where
-there is one and the processor can run it. `puck run --end low` holds it to ISA 1. Nothing raises it. The selector and stub are ISA 1 themselves.
+provided the OS saves opmask and `zmm` registers (`XGETBV(0)` bits 1, 2, 5,
+6 and 7). Both targets share the ABI. The stub chooses the highest usable
+image per entry. `--end low` caps selection at ISA 1.
 
 | Rule | Puck ABI |
 |---|---|
@@ -178,13 +177,27 @@ Hash all 32 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 | 23 | `cpu()` | `fn()->u64` | Bit 0 reports SHA extensions. Bits 32–39 hold the instruction set whose images the stub maps (§1), which the node logs. |
 | 24 | `ready()` | `fn()->()` | Report health once under `release.md` §4's lost-save rule. Only a trial starts promotion on a separate thread. |
 | 25 | `quit()` | `fn()->ptr` | stub quit cell: `u32` at 0 becomes 1 on termination (`SIGTERM`/`SIGINT`/`SIGHUP` on Linux; console `Ctrl+C`/close/logoff/shutdown, the end of the session or `Local\puck-quit-<pid>` on Windows); optional `u32*` at 8 is incremented and woken |
-| 26 | `checkpoint(world, from, to)` | `fn(ptr,ptr,ptr)->u32` | WorldId, resumed-from checkpoint (zero = genesis), new checkpoint → updates the world's three names in the install record (`spec/release.md` §4): 0 ok, 1 write failed, 2 no such world, 3 non-continuing (`REL34`). Both checkpoint and snapshot must be in the store by `store` |
-| 27 | `save(checkpoint, from, snapshot, length, wanted, out)` | `fn(ptr,ptr,ptr,u64,ptr,ptr)->u32` | checkpoint body (288 bytes, the stub fills in the last 32), resumed-from checkpoint, snapshot, its length, `u32*` (1 wanted, 2 set by the stub as it writes the record), `out` checkpoint name → stores both and updates the names as `checkpoint` does (`spec/release.md` §4): 0 ok, 1 not kept (`REL35`, `REL23`), 2 and 3 as `checkpoint`, 5 no longer wanted |
-| 28 | `saved(digest, view, length)` | `fn(ptr,ptr,ptr)->u32` | digest, `ptr*` out view, `u64*` out length → a verified read-only view of a save or recording of this machine's own, until `release`. Never asks the network: 0 whole, 1 absent, 2 damaged, 4 not readable now |
-| 29 | `edit(view, length)` | `fn(ptr,ptr)->u32` | `ptr*` out view, `u64*` out length → a read-only view, until `release`, of the file `edit` in the store: a line `<family> <plan digest>` for each world, replaced as a whole when its objects are stored. 0 read, 1 absent, 4 not readable now or over 64 KiB |
-| 30 | `team(helpers, stack)` | `fn(u32,u64)->u32` | Before `seal`, starts up to `helpers` threads of `stack` bytes that run the steps of a loop with the thread that comes to it (§8), no more than the machine has cores to give. Returns how many help, 0 if a tick runs its loops alone. |
-| 31 | `attempt(plan, target, context, text)` | `fn(u64,ptr,ptr,ptr)->u32` | Runs `target(context)` of type `fn(ptr)->()` as a [protected call](#9-a-fault-in-the-code-of-a-world), on the thread that called `run` or on one that runs a call of `each`. Returns 0 if `target` returned. If a fault in the code of the mapped plan `plan` ended it, writes UTF-8 text that says what happened to the 256 bytes at `text` and returns its length. Calls do not nest. |
-| 32 | `each(count, target, host, own)` | `fn(u32,ptr,ptr,ptr)->()` | Runs `target(host, own, i)` of type `fn(ptr,ptr,u32)->()` for every `i` below `count`, on the thread that called `run` and the helpers of `team`, and returns once all have returned (§8). |
+| 26 | `save(worlds, count, wanted)` | `fn(ptr,u32,ptr)->()` | `count` worlds as of one instant, 392 bytes each (below), `u32*` (1 wanted, 2 set by the stub before the save counts, 0 no longer wanted) or 0 for the last save of the run → stores their snapshots and checkpoints, changes their entries in the index [all together or none](release.md#installed-worlds-and-replays), and writes each answer |
+| 27 | `saved(digest, view, length)` | `fn(ptr,ptr,ptr)->u32` | digest, `ptr*` out view, `u64*` out length → a verified read-only view of a save or recording of this machine's own, until `release`. Never asks the network: 0 whole, 1 absent, 2 damaged, 4 not readable now |
+| 28 | `edit(view, length)` | `fn(ptr,ptr)->u32` | `ptr*` out view, `u64*` out length → a read-only view, until `release`, of the file `edit` in the store: a line `<family> <plan digest>` for each world, replaced as a whole when its objects are stored. 0 read, 1 absent, 4 not readable now or over 64 KiB |
+| 29 | `team(helpers, stack)` | `fn(u32,u64)->u32` | Before `seal`, starts up to `helpers` threads of `stack` bytes that run the steps of a loop with the thread that comes to it (§8), no more than the machine has cores to give. Returns how many help, 0 if a tick runs its loops alone. |
+| 30 | `attempt(plan, target, context, text)` | `fn(u64,ptr,ptr,ptr)->u32` | Runs `target(context)` of type `fn(ptr)->()` as a [protected call](#9-a-fault-in-the-code-of-a-world), on the thread that called `run` or on one that runs a call of `each`. Returns 0 if `target` returned. If a fault in the code of the mapped plan `plan` ended it, writes UTF-8 text that says what happened to the 256 bytes at `text` and returns its length. Calls do not nest. |
+| 31 | `each(count, target, host, own)` | `fn(u32,ptr,ptr,ptr)->()` | Runs `target(host, own, i)` of type `fn(ptr,ptr,u32)->()` for every `i` below `count`, on the thread that called `run` and the helpers of `team`, and returns once all have returned (§8). |
+
+A world in `save`:
+
+```
+0          bytes[296] body       the checkpoint; the stub fills in the last 32, the name of the snapshot
+296        D from                the checkpoint that the run went on from, or zero for genesis
+328        D name                the stub writes the name of the checkpoint once it is in the store
+360        ptr state             the arena, or null for a world that is over: it leaves the index, with the saves of it that
+                                 this process made
+368        u64 length            its bytes
+376        u32 place             below 4096: the same in every save of this world, and no other world's
+380        u8  loose             1 for a replay, whose checkpoint is stored and enters no index
+384        u32 answer            0 asked, 1 kept, 2 refused (`REL35`, `REL23`), 3 the entry names a save that the run did not
+                                 go on from (`REL34`), 4 no longer wanted. The stub saves those that are 0
+```
 
 For quit, read the bell before the quit word each turn to catch a simultaneous wake.
 Try each world’s checkpoint before returning 0.
@@ -221,46 +234,32 @@ mapped binding is unmapped.
 
 ## 8. A loop on several cores
 
-An image whose code has a [`split`](pir.md#39-steps-on-several-cores) asks for the stub's function in a PKM kind-4 slot
-([image §2](image.md#2-layout-of-the-file)): `fn(ptr,u32,u32,u32,ptr)->u32` takes the context, the first step, the step after the last, the steps in a range
-and the function that runs a range. It returns the first step that left the loop, or the step after the last. The function of a range
-is `fn(ptr,u32,u32,u32)->u32` and takes the context, its first step, the step after its last and its place, 0 to 15.
+A PKM [kind-4 import](image.md#2-layout-of-the-file) binds `split` with
+signature `fn(ptr,u32,u32,u32,ptr)->u32`. Pass context, start, exclusive end,
+grain size and a range function `fn(ptr,u32,u32,u32)->u32`. Its arguments
+are context, start, exclusive end and a unique concurrent place in `0..16`.
+Both return the earliest exit or the exclusive end.
 
-- **Ranges.** They are the same whatever the number of cores. The caller and its helpers claim them in order with an atomic add, so each core takes the next as
-  soon as it is done. A loop of at most two ranges runs on the caller alone.
-- **The end.** The call returns once every range that began has *ended*, so a save, a hash and the next world never see half a loop.
-- **One at a time.** If a loop is being worked on, whoever comes to another, or to a loop inside it, runs all of its steps alone.
-- **A step that leaves.** No range is claimed after it. The least such step is returned.
-- **Ranges behind it** have begun already and may read numbers that no step in order comes to, a count of four billion turns among them. One that still runs
-  after 50 µs is stopped from outside: Windows suspends its thread and sends it behind the call, Linux does so in a handler of `SIGUSR1`. The steps ask nothing
-  for it, and nobody reads what such a range wrote.
-- **A fault** ends its range only. If no earlier step left the loop, the fault of the earliest range ends the [protected call](#9-a-fault-in-the-code-of-a-world) that the caller
-  runs in, as it does for a loop on one core. All ranges have ended by then.
-- **Helpers** look out for the next loop for 50 µs and then sleep. They keep no address of world code between loops, so they hold up neither `unmap` nor a
-  swap of the node.
-
-A world on one core runs the same code. A range is then the whole loop.
-
-**The ticks of several worlds** run side by side with `each`. The threads take the calls in order, one at a time. A loop in one of them is worked on
-as above, by its own thread and the helpers that have no call left. So the largest world of an instant still gets several cores.
+- Claim ranges in order with atomic add. Small, nested or concurrent loops
+  can run entirely on the caller. Join every started range before returning.
+- Earlier exits take precedence over later faults. Discard speculative
+  writes after the first exit. A later range can encounter an arbitrarily
+  long loop on a path the serial program skips. After 50 µs, interrupt it
+  by suspending the thread on Windows or sending `SIGUSR1` on Linux.
+- Helpers retain no world code address between loops. They can sleep
+  without delaying unmap. During `each`, helpers that finish their world
+  calls can take ranges of another world’s loop.
 
 ## 9. A fault in the code of a world
 
-A fault is a [`fault` instruction](pir.md), such as a loop at its iteration limit, or an exception that the processor raises: an access to memory that
-is not mapped or not allowed, a failed division, or an instruction that the processor does not run. The node runs the code of a tick with `attempt`,
-and the stub runs each range of a loop (§8) in the same way. These are protected calls, as Lua's `pcall` is: a fault ends the call, and the thread
-continues behind it.
+`attempt` protects world calls. The stub protects each [range](pir.md#39-steps-on-several-cores)
+separately. After joining, propagate the earliest outstanding fault to
+the enclosing protected call. Without one the process exits.
 
-- **The handler** is a vectored exception handler on Windows. On Linux it hears `SIGILL`, `SIGBUS`, `SIGFPE` and `SIGSEGV`. It only records the
-  fault and gives the thread the stack pointer and the instruction address that the call saved.
-- **Other code.** A fault in the code of the node or the stub ends the process, and so does one on a thread without a protected call.
-- **Stack overflow** is not heard, because no stack is left for the handler. A plan that needs more stack than its threads have is refused at
-  prepare (`BUD07`).
-- **What the call leaves.** Code of a world takes no lock and calls no function of the operating system, so only the memory that it wrote has
-  changed. [Plan §4](plan.md#a-tick-that-fails) says how the node restores it.
+A Windows vectored handler or Linux signal handler (`SIGILL`, `SIGBUS`,
+`SIGFPE`, `SIGSEGV`) records the fault and restores the saved stack and
+instruction pointers. Stack overflow leaves no room for the handler.
+Check stack requirements at prepare time (`BUD07`).
 
-## Example of a fresh start
-The HostTable interface hash is `000860924553a7fafde448bbc6f496cc216dc84143bb76215db9891394efc613`.
-
-With no worlds or switches and `run` at ordinal zero, the first 16 bytes of the fresh boot record are
-`04 00 00 00 68 00 00 00 01 00 00 00 00 00 00 00`.
+World code holds no OS locks and makes no OS calls. Only memory writes
+need [recovery](plan.md#a-tick-that-fails).

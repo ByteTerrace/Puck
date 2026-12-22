@@ -109,6 +109,8 @@ public sealed record ModuleProduct(string Name, ModuleInterface Interface, Layou
     internal IReadOnlyDictionary<(Digest Body, string Given), System.Numerics.BigInteger[][]>? Answers { get; init; }
     /// <summary>Checked module with test functions, or null when absent or already covered by cached results.</summary>
     public ModuleSymbol? Examples { get; init; }
+    /// <summary>Checks the module with its test functions, for one who needs them also where <see cref="Examples"/> has none.</summary>
+    internal Func<ModuleSymbol?>? LateExamples { get; init; }
     /// <summary>Whether this check reused passing tests from the on-disk cache.</summary>
     internal bool TestsCached { get; init; }
     /// <summary>What the tests of this module can reach, or null for a module without a block.</summary>
@@ -178,9 +180,9 @@ public static class Builder {
         return told.Append('\n').ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
-    /// <summary>Lowers a checked module, and generates its code: on another thread if <paramref name="beside"/> is set, where a refusal reaches whoever reads the code.</summary>
-    public static ModuleProduct Build(ModuleSymbol symbol, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented, IReadOnlyDictionary<string, ModuleProduct> below, ModuleProduct? before, Shelf? shelf = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null, bool beside = false) {
-        var relied = Compiler.Relied.Of(symbol, imports, below);
+    /// <summary>Lowers a checked module, and generates its code: on another thread if <paramref name="beside"/> is set, where a refusal reaches whoever reads the code. Without <paramref name="coded"/> it makes none.</summary>
+    public static ModuleProduct Build(ModuleSymbol symbol, Func<string, ModuleInterface?> faces, Stages stages, DeclaredInterface? implemented, IReadOnlyDictionary<string, ModuleProduct> below, ModuleProduct? before, Shelf? shelf = null, Seq<Seq<UInt128>>? given = null, Pieces? pieces = null, bool beside = false, bool coded = true) {
+        var relied = Compiler.Relied.Of(symbol, faces, below);
         var pir = given is null && before?.Was(symbol) == true ? before.Pir! : Lowering.Lower(symbol, given, stages);
         Compiler.Relied.Refuse(pir, symbol.Name, relied);
         var bodies = stages.Run("hash", () => Bodies.Of(pir, e => BodyOf(e, below)));
@@ -198,14 +200,15 @@ public static class Builder {
         string[] roots = [.. exported, .. hidden];
         var hollow = Hollowed(pir);
         // Non-traveling modules stay behind call slots, so their bodies do not affect this module's machine key.
-        var alone = stages.Run("hash", () => Bodies.Of(hollow, e => Travels(e, below) ? BodyOf(e, below) : null));
+        var alone = coded ? stages.Run("hash", () => Bodies.Of(hollow, e => Travels(e, below) ? BodyOf(e, below) : null)) : bodies;
         var machineKey = Bodies.Hash(string.Join('\n', roots.Select(r => $"{r} {alone[r]}")));
         // The declaration fixes the binding hash. The module still reports its own raw status.
         var face = implemented is null ? FaceOf(symbol) : InterfaceChecker.Conform(FaceOf(symbol), implemented);
         // Only the source of the task is kept with the product, and not the work, which holds the product before.
-        var making = new TaskCompletionSource<Generated>();
+        var making = coded ? new TaskCompletionSource<Generated>() : null;
         // A recording numbers the functions it meets, and a test that watches the emitter is told of one after the other.
-        if (beside && CallRecords.Recorded is null && Emitter.Watch.Value is null) {
+        if (making is null) {
+        } else if (beside && CallRecords.Recorded is null && Emitter.Watch.Value is null) {
             ThreadPool.QueueUserWorkItem(_ => {
                 try {
                     making.SetResult(Generate());
@@ -216,8 +219,8 @@ public static class Builder {
         } else {
             making.SetResult(Generate());
         }
-        return new ModuleProduct(symbol.Name, face, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : (uint)(roots.Length - 1), symbol.Imports.ToArray()) {
-            Making = making.Task, Begin = symbol.Begin is null ? Block.None : (uint)(exported.Count + asked.Length),
+        return new ModuleProduct(symbol.Name, face, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : (uint)(roots.Length - 1), symbol.Imports.Concat(symbol.Through).ToArray()) {
+            Making = making?.Task, Begin = symbol.Begin is null ? Block.None : (uint)(exported.Count + asked.Length),
             Pir = pir, Given = given, MachineKey = machineKey, Roots = roots, Bodies = bodies, Symbol = symbol, Relied = relied,
             Travels = travels, Implements = implemented?.Name,
             Takes = symbol.Syntax.Child(SyntaxKind.Takes)?.All(SyntaxKind.Name).Select(n => n.Text).ToHashSet(StringComparer.Ordinal) ?? [],
@@ -236,7 +239,7 @@ public static class Builder {
                 if (!shaders.TryGetValue(bodies[stage], out var made)) {
                     made = before?.Shaders.GetValueOrDefault(bodies[stage]) ?? shelf?.Take("shader", bodies[stage]);
                     if (made is null) {
-                        made = stages.Run("emit", () => SpirV.Backend.Compile(Bodies.Linked(pir, [stage], name => below.GetValueOrDefault(name)?.Pir, true), stage));
+                        made = stages.Run("emit", () => Front.Shader(Bodies.Linked(pir, [stage], name => below.GetValueOrDefault(name)?.Pir, true), stage));
                         shelf?.Keep("shader", bodies[stage], () => made);
                     }
                     shaders.Add(bodies[stage], made);
@@ -254,7 +257,7 @@ public static class Builder {
                 bytes[face.Hash] = face.Encode();
                 var exports = roots.Select(r => (r, Linker.SignatureOf(pir.Functions.First(f => f.Name == r)))).ToList();
                 Pkm? Image(MachineCode code) => pir.Externals.Any(e => e.Convention != Convention.Puck) ? null : Linker.Image(code, face.BindingHash, exports, e => {
-                    var target = imports[e.Library];
+                    var target = faces(e.Library)!;
                     return (target.BindingHash, (uint)target.Exports.ToList().FindIndex(x => x.Name == e.Symbol));
                 }) with { Raw = face.Raw };
                 var image = Image(code.Low);

@@ -1,0 +1,228 @@
+/// Damped springs track a changing target. Start at rest with equal position and target, zero drift and zero remainder.
+module Springs
+import Angles
+
+/// State of a damped spring of one, two or three lanes: `Spring(1)` holds single numbers.
+export struct Spring {
+  /// Current value.
+  position: fixed64xN = fixed64xN(0)
+  /// Target value from the previous tick.
+  target: fixed64xN = fixed64xN(0)
+  /// Motion per radian of spring phase, scaled by 65,536.
+  drift: fixed64xN = fixed64xN(0)
+  /// Sub-step position remainder, scaled by 65,536.
+  rest: fixed64xN = fixed64xN(0)
+} where N in 1..=3
+
+// Discrete per-tick transition matrix coefficients for position error, velocity, and target delta.
+struct Tick { way: unit64 cross: unit64 motion: unit64 way_share: unit64 motion_share: unit64 }
+
+// Sub-step scale matching fixed64's 2^16 raw steps per unit.
+const finer: fixed64 = 65536  // 2^16
+// 2*pi scaled by 2^46 so raw(speed) * (radians / hz) yields angle in unit64 (2^62 scale).
+const cut: i128 = Angles.pi_bits - 46
+const radians: i64 = (2 * Angles.pi + (1 << (cut - 1))) >> cut
+
+// High 64 bits of a * b: multiplying 2^-m and 2^-n scales yields 2^-(m + n - 64).
+fn upper(a: u64, b: u64) -> u64 { return mul_wide(a, b) >> 64 }
+// Returns 1 / n! scaled by 2^64.
+fn part(n: u32 in 2..=17) -> u64 {
+  var product: u128 = 1
+  for i in 2..n + 1 { product = wrap(product * i) }
+  return wrap(u64((1 << 64) / max(product, 1)))
+}
+// Horner coefficients 1/12! .. 1/2! for e^-u (u <= 1/4). What is left out adds less than 2^-54, and the doublings of [bend]
+// leave less than 2^-59 of it.
+const decay: [u64; 11] = [for i in 0..11 { part(n = 12 - i) }]
+// At t = v^2 < 1/4, the first omitted terms of cos(v) and sin(v)/v are below 2^-70.
+const wave: [u64; 8] = [for i in 0..8 { part(n = 16 - 2 * i) }]
+const swing: [u64; 8] = [for i in 0..8 { part(n = 17 - 2 * i) }]
+
+// For the sentences: how far the parts of a tick may lie from what they stand for, 1 / e, 2 / pi and (pi / 4)^2.
+const tiny: unit64 = 0.000000000000000004
+const decayed: unit64 = 0.367879441171442322
+const quarter: unit64 = 0.636619772367581343
+const eighth: unit64 = 0.616850275068084914
+
+// Converts a 2^64-scaled fraction <= 1 to unit64 (2^62 scale).
+fn parts(of: u64) -> unit64 { return unit_from_raw(i64(of >> 2)) }
+
+// For e^-x = 1 - x + x^2*q start at u = x/8. Each doubling takes q to ((1 - u*q)^2 + 2*q)/4,
+// shrinking errors in q without subtracting nearly equal numbers for small x.
+fn bend(x: unit64 in 0..) -> unit64 {
+  var u = wrap(u64(raw(x))) >> 1
+  var q: u64 = 0
+  for i in 0..11 { q = wrap(decay[i] - upper(a = u, b = q)) }
+  for i in 0..3 {
+    let k = (1 << 63) - (upper(a = u, b = q) >> 1)
+    q = wrap(upper(a = k, b = k) + (q >> 1))
+    u = u << 1
+  }
+  return parts(of = q)
+}
+
+// e^-x is the square of e^(-x/2).
+property(x: unit64 in 0..=1.9) {
+  let half: unit64 = x / 2
+  let whole: unit64 = 1 - x + x * x * bend(x = x)
+  let root: unit64 = 1 - half + half * half * bend(x = half)
+  abs(root * root - whole) < tiny
+}
+
+example {
+  abs(bend(x = 1) - decayed) < tiny
+}
+
+// For v^2 = 16*t, store sin(v)/v and the remainders in cos(v) = 1 - v^2*even and sin(v)/v = 1 - v^2*odd.
+struct Swing { sine: unit64 even: unit64 odd: unit64 }
+
+// Start at v/4 with t scaled by 2^64 and below 1/4: `t << 2` has no room for more. Each doubling takes sine = sin(u)/u to sine*cos(u),
+// even to sine^2/2 and odd to (odd + sine*even)/4.
+fn swung(t: u64) -> Swing {
+  var even: u64 = 0
+  var odd: u64 = 0
+  for i in 0..8 {
+    even = wrap(wave[i] - upper(a = t, b = even))
+    odd = wrap(swing[i] - upper(a = t, b = odd))
+  }
+  // cosine and sine are scaled by 2^63; even and odd by 2^64.
+  let cosine = (1 << 63) - (upper(a = t, b = even) >> 1)
+  let sine = (1 << 63) - (upper(a = t, b = odd) >> 1)
+  let even2 = upper(a = sine, b = sine) << 1
+  let odd2 = (odd >> 2) + (upper(a = sine, b = even) >> 1)
+  let cosine2 = (1 << 63) - (upper(a = t << 2, b = even2) >> 1)
+  let sine2 = upper(a = sine, b = cosine) << 1
+  return Swing(
+    sine = unit_from_raw(wrap(i64(upper(a = sine2, b = cosine2)))),
+    even = parts(of = upper(a = sine2, b = sine2) << 1),
+    odd = parts(of = (odd2 >> 2) + (upper(a = sine2, b = even2) >> 1)),
+  )
+}
+
+// With w the square of v / 2, the squares of sin(v) and cos(v) add up to 1, and both ways to sin(v) / v agree.
+property(w: unit64 in 0..1) {
+  let s = swung(t = raw(w))
+  let cosine: unit64 = 1 - 4 * w * s.even
+  abs(4 * w * s.sine * s.sine + cosine * cosine - 1) < tiny
+  abs(1 - 4 * w * s.odd - s.sine) < tiny
+}
+
+example {
+  abs(swung(t = raw(eighth)).sine - quarter) < tiny
+}
+
+// For position error x and motion y per radian, x' = y and y' = -x - 2*calm*y. Over angle a the response
+// decays by exp(-calm*a) and oscillates through a*sqrt(1 - calm^2). Sum nonnegative terms for 1 - way
+// to avoid cancellation at small angles.
+fn ticked(speed: fixed64, bounce: unit64 in 0..=0.9, eager: unit64, hz: u32 in 1..) -> Tick {
+  let calm = 1 - bounce
+  let drag = calm + calm
+  // Use at least 0.01 Hz. Truncate radians / hz before multiplying. The step saturates just below 2 radians.
+  let a = unit_from_raw(sat(raw(max(speed, 0.01)) * (radians / hz)))
+  let x = calm * a
+  let q = bend(x = x)
+  let near = 1 - x * q
+  let fade = 1 - x * near
+  let calm2 = calm * calm
+  let w2 = 1 - calm2
+  // (w*a)^2 / 16 scaled by 2^64, with a and w^2 scaled by 2^63.
+  let angle = u64(raw(a)) << 1
+  let turned = swung(t = upper(a = raw(w2) << 1, b = upper(a = angle, b = angle)) >> 1)
+  // exp(-x)*(1+x) = 1 - x^2*(near-q). Oscillation subtracts fade*w^2*a^2*(even + x*odd).
+  let both = turned.even + x * turned.odd
+  let shared = w2 * fade
+  let gone = a * (calm2 * (near - q) + shared * both)
+  let slope = fade * turned.sine
+  let cross = a * slope
+  let way = 1 - a * gone
+  let start = calm * eager
+  return Tick(
+    way = way,
+    cross = cross,
+    motion = way - drag * cross,
+    way_share = start * gone,
+    motion_share = start * slope,
+  )
+}
+
+/// Returns the updated spring after one tick of tracking [target] at [ticks_per_second] ticks per second. Pass the
+/// returned state to the next tick; parameters may change each tick. [frequency_hz] sets natural frequency in Hz
+/// (minimum 0.01, step capped just below 2 radians). [response] scales response to target changes (`0` starts from
+/// rest, `1` leads, negative pulls back).
+///
+/// For a step from rest with [response] = 0, ideal overshoot at [bounce] 0, 0.5, and 0.9 is about 0, 1/6, and 3/4. With
+/// no bounce or step cap, about 1/70 of the gap remains after `1 / frequency_hz` seconds.
+export fn follow(
+  spring: Spring(N),
+  target: fixed64xN,
+  frequency_hz: fixed64,
+  bounce: unit64 in 0..=0.9,
+  response: unit64,
+  ticks_per_second: u32 in 1..,
+) -> Spring(N) where N in 1..=3 {
+  let t = ticked(speed = frequency_hz, bounce = bounce, eager = response, hz = ticks_per_second)
+  let way = (spring.position - target) * finer + spring.rest
+  let moved = (target - spring.target) * finer
+  let left = way * t.way + spring.drift * t.cross + moved * t.way_share
+  let near = left / finer
+  return Spring(
+    position = target + near,
+    target = target,
+    drift = spring.drift * t.motion - way * t.cross + moved * t.motion_share,
+    rest = left - near * finer,
+  )
+}
+
+// A spring at rest on its target stays there whatever the parameters. One on the way to a target that stays: two ticks of half the length are one tick, and without eagerness it does
+// not matter whether the target was there before.
+property(
+  place: fixed64 in -1000..=1000,
+  drift: fixed64 in -65536000..=65536000,
+  rest: fixed64 in -0.5..=0.5,
+  target: fixed64 in -1000..=1000,
+  speed: fixed64 in 0..=10,
+  bounce: unit64 in 0..=0.9,
+  hz: u32 in 64..=240,
+  at: fixed64,
+  fast: fixed64,
+  eager: unit64,
+  often: u32 in 1..,
+) {
+  let still = Spring(position = at, target = at)
+  still.follow(target = at, frequency_hz = fast, bounce = bounce, response = eager, ticks_per_second = often) == still
+  let s = Spring(position = place, target = target, drift = drift, rest = rest)
+  let one = s.follow(target = target, frequency_hz = speed, bounce = bounce, response = 0, ticks_per_second = hz)
+  var two = s
+  for _ in 0..2 {
+    two = two.follow(target = target, frequency_hz = speed, bounce = bounce, response = 0, ticks_per_second = 2 * hz)
+  }
+  // With what is left below a step of `fixed64`, they agree to a hundredth of one.
+  abs((one.position - two.position) * finer + one.rest - two.rest) < 0.01 and abs(one.drift - two.drift) < 0.01
+  let new = Spring(position = place, drift = drift, rest = rest)
+  new.follow(target = target, frequency_hz = speed, bounce = bounce, response = 0, ticks_per_second = hz) == one
+  // Eagerness goes with a target that moves up, and lifts both the place and the motion.
+  let keen = new.follow(target = 1000, frequency_hz = 1, bounce = bounce, response = 1, ticks_per_second = hz)
+  let calm = new.follow(target = 1000, frequency_hz = 1, bounce = bounce, response = 0, ticks_per_second = hz)
+  keen.position > calm.position and keen.drift > calm.drift
+}
+
+example {
+  var one: Spring(1) = Spring()
+  for _ in 0..4 {
+    one = one.follow(target = 8, frequency_hz = 1, bounce = 0, response = 0, ticks_per_second = 4)
+  }
+  // Without bounce, (1 + 2 pi) e^(-2 pi) of the way is left after a second.
+  abs(one.position - 7.891193) < 0.0001
+  var flat: Spring(2) = Spring()
+  for _ in 0..2 {
+    flat = flat.follow(target = (3, 4), frequency_hz = 1, bounce = 0.5, response = 0, ticks_per_second = 4)
+  }
+  flat.position.x > 3.3 and flat.position.y > 4.4
+  let deep: Spring(3) = Spring()
+  let pulled = deep.follow(target = (1, 0, -1), frequency_hz = 1, bounce = 0, response = -1, ticks_per_second = 60)
+  pulled.position.x < 0 and pulled.position.y == 0 and pulled.position.z > 0
+  // The least speed is 0.01.
+  let far: Spring(1) = Spring(position = 1000)
+  let slow = far.follow(target = 0, frequency_hz = 0, bounce = 0, response = 0, ticks_per_second = 1)
+  abs(slow.position - 998.107) < 0.01
+}

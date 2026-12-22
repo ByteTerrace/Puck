@@ -1,0 +1,283 @@
+/// Questions and small changes over a view of anything, and a list that grows at its end.
+///
+/// The type comes from the view that you pass, and a rule is a block beside it:
+///
+///     let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) else { return }
+///
+/// A rule sees one element at a time. An element that holds an array stays in place: pass a view of indices, and read
+/// the elements in the block. To count, to sum or to test every element is a query, and needs no function:
+///
+///     let idle = count(for it in units where it.owner == 0)
+///
+/// A [List] lives in room that its owner gives. Where it should take more room by itself, call the functions of the
+/// module Rooms on it. Things that wait in line are a queue (Queues), and what comes and goes in a state is a
+/// population.
+module Lists
+import Chance
+
+/// Returns the place of the first element that the rule picks, or `none`.
+export fn find_index(items: [T], predicate: fn(it: T) -> bool) -> u32? where T in any where result < length(items) {
+  for i in 0..length(items) { if predicate(it = items[i]) { return i } }
+  return none
+}
+
+property(of: [T], one: T) {
+  let at = find_index(items = of, predicate = (it) { it == one }) else { return not contains(items = of, value = one) }
+  of[at] == one
+  not contains(items = of[0..at], value = one)
+}
+
+/// Of elements that stand with all that the rule picks first, returns how many it picks: in a sorted view, the place
+/// where a value belongs. It asks the rule about one element in each halving.
+///
+///     let low = Lists.partition_point(items = keys, before = (it) { it < key })
+export fn partition_point(items: [T], before: fn(it: T) -> bool) -> u64 where T in any where result <= length(items) {
+  var low: u64 = 0
+  var high = length(items)
+  while low < high bound 64 {
+    let middle = low + (high - low) / 2
+    if before(it = items[middle]) { low = middle + 1 } else { high = middle }
+  }
+  return low
+}
+
+property(of: [T], one: T) {
+  // Any list will do: what stands before the place and at it is what the last halvings asked.
+  let at = partition_point(items = of, before = (it) { it == one })
+  at == 0 or of[at - 1] == one
+  at == length(of) or of[at] != one
+}
+
+/// Returns the first element that the rule picks, or `none`.
+export fn find(items: [T], predicate: fn(it: T) -> bool) -> T? where T in any {
+  for it in items { if predicate(it = it) { return it } }
+  return none
+}
+
+/// Returns whether one of the elements is [value].
+export fn contains(items: [T], value: T) -> bool where T in any {
+  for it in items { if it == value { return true } }
+  return false
+}
+
+/// Of the elements that the rule [predicate] picks, returns the one that comes before all others by the rule [less], or
+/// `none` if it picks none. Of equals it is the first.
+///
+///     let target = Lists.min_where(
+///       items = cities,
+///       predicate = (it) { it.owner != mine },
+///       less = (a, b) { apart(a = at, b = a.cell) < apart(a = at, b = b.cell) },
+///     ) else { return }
+export fn min_where(items: [T], predicate: fn(it: T) -> bool, less: fn(a: T, b: T) -> bool) -> T? where T in any {
+  let at = find_index(items = items, predicate = predicate) else { return none }
+  var found = items[at]
+  for it in items[at + 1..length(items)] { if predicate(it = it) and less(a = it, b = found) { found = it } }
+  return found
+}
+
+property(of: [u32]) {
+  let least = min_where(items = of, predicate = (it) { it % 3 != 0 }, less = (a, b) { a < b }) else {
+    return all(for it in of { it % 3 == 0 })
+  }
+  min(for it in of where it % 3 != 0) == least
+}
+
+// Of equals the first is taken: these are ranked by their tens.
+const ranked: [u8; 4] = [31, 22, 23, 14]
+
+example { min_where(items = ranked, predicate = (it) { it >= 20 }, less = (a, b) { a / 10 < b / 10 }) == 22 }
+
+/// Turns the order of the elements around.
+export fn reverse(items: &[T]) where T in any {
+  let n = length(items)
+  for i in 0..n / 2 {
+    let it = items[i]
+    items[i] = items[n - 1 - i]
+    items[n - 1 - i] = it
+  }
+}
+
+property(of: [T]) {
+  let turned = stack([T; 32])
+  let n = min(length(of), 32)
+  for i in 0..n { turned[i] = of[i] }
+  reverse(items = turned[0..n])
+  all(for i in 0..n { turned[i] == of[n - 1 - i] })
+}
+
+/// Puts the elements in a random order, each order as likely as any other (Fisher and Yates, as in Durstenfeld, 1964).
+/// [seed] decides which: draw it, or part of it, from a random source.
+export fn shuffle(items: &[T], seed: u32x2) where T in any {
+  let n = min(length(items), greatest(u32))
+  for i in 1..n {
+    let last = n - i
+    let word = Chance.philox(counter = (last, 0, 0, 0), key = seed)
+    let other = Chance.below(draw = word.x, n = last + 1)
+    let it = items[last]
+    items[last] = items[other]
+    items[other] = it
+  }
+}
+
+// Every element is still there, as often as before.
+property(of: [T], seed: u32x2) {
+  let mixed = stack([T; 32])
+  let n = min(length(of), 32)
+  for i in 0..n { mixed[i] = of[i] }
+  shuffle(items = mixed[0..n], seed = seed)
+  for one in of[0..n] { count(for it in mixed[0..n] where it == one) == count(for it in of[0..n] where it == one) }
+}
+
+// ---- A list that grows
+
+/// Elements that come at the end and go from anywhere, in room that its owner gives: what C# calls a List, C++ a vector
+/// and Rust a Vec. The first [count] elements of [items] are the list, and the rest is room to grow.
+///
+///     let nodes = stack(Lists.List(Node))
+///     nodes.items = stack([Node; 4096])
+///     if not Lists.push(to = &nodes, item = node) { return none }
+///
+/// A list never asks for memory: when its room is full, [push] says so and changes nothing. Its owner decides where
+/// more room comes from, a larger `stack` or a pool, and moves the list there with [move_into]. So a tick that fills a
+/// list takes no more than it was given, the same on every machine. A list holds a view and so lies outside the state:
+/// what it holds is not saved.
+export struct List {
+  /// The room. The list is the first [count] of them.
+  items: &[T]
+  /// How many elements the list holds.
+  count: u32 = 0
+} where T in any
+
+/// Returns the elements of the list, to read or to change in place.
+export fn used(of: &List(T)) -> &[T] where T in any { return of.items[0..of.count] else of.items[0..0] }
+
+/// Returns the element at [index], or `none` past the end.
+export fn get(of: &List(T), index: u32) -> T? where T in any {
+  let item = of.used()[index] else { return none }
+  return item
+}
+
+/// Puts [item] at [index] in place of the element there. Returns `false`, and changes nothing, past the end.
+export fn set(of: &List(T), index: u32, item: T) -> bool where T in any {
+  let items = of.used()
+  items[index] = item else { return false }
+  return true
+}
+
+/// Puts [item] at the end. Returns `false`, and changes nothing, if the room is full.
+export fn push(to: &List(T), item: T) -> bool where T in any {
+  let count = to.count
+  let items = to.items
+  items[count] = item else { return false }
+  to.count = count + 1
+  return true
+}
+
+/// Puts all of [items] at the end, in their order. Returns `false`, and changes nothing, if they do not all fit.
+export fn push_all(to: &List(T), items: [T]) -> bool where T in any {
+  let count = to.count
+  let room = to.items[count..count + length(items)] else { return false }
+  for i in 0..length(items) { room[i] = items[i] }
+  to.count = count + length(items)
+  return true
+}
+
+/// Puts [item] at [index]. Those from there on move one place back. Returns `false`, and changes nothing, if the room
+/// is full or [index] lies past the end.
+export fn insert(to: &List(T), index: u32, item: T) -> bool where T in any {
+  let count = to.count
+  let items = to.items
+  if index > count or count >= length(items) { return false }
+  for k in 0..count - index { items[count - k] = items[count - k - 1] }
+  items[index] = item
+  to.count = count + 1
+  return true
+}
+
+/// Takes the last element away and returns it, or returns `none` if the list is empty.
+export fn pop(from: &List(T)) -> T? where T in any {
+  let count = from.count
+  if count == 0 { return none }
+  let last = from.items[count - 1] else { return none }
+  from.count = count - 1
+  return last
+}
+
+/// Takes the element at [index] away and returns it. Those after it move one place forward, so the order stays. Returns
+/// `none` past the end.
+export fn remove_at(from: &List(T), index: u32) -> T? where T in any {
+  let items = from.used()
+  let gone = items[index] else { return none }
+  for i in u64(index) + 1..length(items) { items[i - 1] = items[i] }
+  from.count = length(items) - 1
+  return gone
+}
+
+/// Takes the element at [index] away and returns it. The last element takes its place, so nothing else moves, and the
+/// order changes. Returns `none` past the end.
+export fn swap_remove(from: &List(T), index: u32) -> T? where T in any {
+  let items = from.used()
+  let gone = items[index] else { return none }
+  items[index] = items[length(items) - 1]
+  from.count = length(items) - 1
+  return gone
+}
+
+/// Empties the list. Its room stays.
+export fn clear(of: &List(T)) where T in any { of.count = 0 }
+
+/// Copies the elements into [room] and lets the list grow there from now on. Returns `false`, and changes nothing, if
+/// they do not fit. The old room is the owner's again. [room] may not overlap it.
+export fn move_into(of: &List(T), room: &[T]) -> bool where T in any {
+  let items = of.used()
+  if length(items) > length(room) { return false }
+  for i in 0..length(items) { room[i] = items[i] }
+  of.items = room
+  return true
+}
+
+// What goes in comes out of the end in turn, and what does not fit changes nothing.
+property(all: [u32]) {
+  let list = stack(List(u32))
+  list.items = stack([u32; 8])
+  for i in 0..length(all) { list.push(all[i]) == (i < 8) }
+  let pushed = min(length(all), 8)
+  list.used() == all[0..pushed]
+  for k in 0..pushed { list.pop() == all[pushed - 1 - k] }
+  list.pop() == none
+}
+
+// Taking an element away in place keeps the order of the others, and putting it back where it was gives the same list.
+property(all: [u32], at: u32 in 0..8) {
+  let list = stack(List(u32))
+  list.items = stack([u32; 8])
+  let some = all[0..min(length(all), 8)]
+  list.push_all(some)
+  let gone = list.remove_at(at) else { return at >= length(some) }
+  if at >= length(some) { return false }
+  some[at] == gone
+  for i in u64(at) + 1..length(some) { list.get(u32(i - 1)) == some[i] }
+  list.insert(index = at, item = gone)
+  list.used() == some
+}
+
+const counted: [u16; 6] = [for i in 0..6 { i }]
+const kept: [u16; 2] = [2, 60]
+
+example {
+  let list = stack(List(u16))
+  list.items = stack([u16; 4])
+  list.push_all(counted[0..3])
+  not list.push_all(counted[3..5])
+  list.swap_remove(0) == 0
+  list.set(index = 1, item = 60)
+  not list.set(index = 2, item = 1)
+  list.used() == kept
+
+  // It grows into larger room, and the old room is free.
+  list.move_into(stack([u16; 16]))
+  list.push_all(counted)
+  list.get(7) == 5
+  list.clear()
+  list.get(0) == none
+}

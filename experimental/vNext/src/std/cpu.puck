@@ -22,17 +22,17 @@ export fn features() -> Features {
   return load(Features, at + 8)
 }
 
-// The instruction set that `isa_level` answers with, or 0 before the first question.
+// The instruction set that [isa_level] answers with, or 0 before the first question.
 cell chosen
 
 /// Returns the instruction set whose code runs here: 2 on a processor and system with all that ISA 2 needs
-/// (`spec/abi.md` §1), else 1. Asks the processor once, on the first call. Call `missing_baseline_feature` before.
+/// (`spec/abi.md` §1), else 1. Asks the processor once, on the first call. Call [missing_baseline_feature] before.
 export fn isa_level() -> u32 in 1..=2 {
   let at = address(chosen)
   if load(u32, at) == 0 {
     let basic = cpuid(leaf = 0, subleaf = 0).x
     let seven = if basic >= 7 then cpuid(leaf = 7, subleaf = 0) else u32x4(0)
-    // XGETBV is valid because `missing_baseline_feature` verified OSXSAVE.
+    // XGETBV is valid because [missing_baseline_feature] verified OSXSAVE.
     store(u32, at, isa_level_from_cpuid(ebx = seven.y, ecx = seven.z, saved = xcr0()))
   }
   return if load(u32, at) == 2 then 2 else 1
@@ -41,8 +41,8 @@ export fn isa_level() -> u32 in 1..=2 {
 /// Runs code for ISA 1 from now on, whatever the processor has. Call it before anything is mapped.
 export fn force_baseline() { store(u32, address(chosen), 1) }
 
-/// Returns what `isa_level` answers for a processor that gives `ebx` and `ecx` for CPUID leaf 7, on a system that saves
-/// the register states in `saved` (XCR0).
+/// Returns what [isa_level] answers for a processor that gives [ebx] and [ecx] for CPUID leaf 7, on a system that saves
+/// the register states in [saved] (XCR0).
 export fn isa_level_from_cpuid(ebx: u32, ecx: u32, saved: u64) -> u32 in 1..=2 {
   // AVX-512 F, DQ, IFMA, CD, BW and VL, then VBMI, VBMI2, GFNI and VPCLMULQDQ (Intel SDM, Volume 2, CPUID).
   let wide: u32 = (1 << 16) | (1 << 17) | (1 << 21) | (1 << 28) | (1 << 30) | (1 << 31)
@@ -54,26 +54,9 @@ export fn isa_level_from_cpuid(ebx: u32, ecx: u32, saved: u64) -> u32 in 1..=2 {
 
 /// Returns the NUL-terminated name of the first missing baseline CPU or OS AVX feature, or `null` if all exist.
 export fn missing_baseline_feature() -> ptr {
+  // CPUID leaf 1 ECX, leaf 7 EBX, and leaf 0x80000001 ECX (Intel SDM, Volume 2).
   let basic = cpuid(leaf = 0, subleaf = 0).x
   let one = if basic >= 1 then cpuid(leaf = 1, subleaf = 0).z else 0
-  let seven = if basic >= 7 then cpuid(leaf = 7, subleaf = 0).y else 0
-  let extended = if cpuid(leaf = 0x80000000, subleaf = 0).x >= 0x80000001 then cpuid(leaf = 0x80000001, subleaf = 0).z
-      else 0
-  let absent = missing(one = one, seven = seven, extended = extended)
-  if u64(absent) != 0 { return absent }
-  // XGETBV is valid because missing verified OSXSAVE; confirm OS saves XMM and YMM state.
-  if xcr0() & 6 != 6 { return "AVX (OS XMM/YMM state)" }
-  return null
-}
-
-/// Returns the cores behind `threads` hardware threads, at least 1: those that one core runs come from CPUID leaf 11.
-export fn physical_cores(threads: u32) -> u32 in 1.. {
-  let in_core = if cpuid(leaf = 0, subleaf = 0).x >= 11 then max(cpuid(leaf = 11, subleaf = 0).y & 0xFFFF, 1) else 1
-  return max(threads / in_core, 1)
-}
-
-// CPUID leaf 1 ECX, leaf 7 EBX, and leaf 0x80000001 ECX (Intel SDM, Volume 2).
-fn missing(one: u32, seven: u32, extended: u32) -> ptr {
   if one & (1 << 1) == 0 { return "PCLMULQDQ" }
   if one & (1 << 0) == 0 { return "SSE3" }
   if one & (1 << 9) == 0 { return "SSSE3" }
@@ -86,10 +69,20 @@ fn missing(one: u32, seven: u32, extended: u32) -> ptr {
   if one & (1 << 27) == 0 { return "OSXSAVE" }
   if one & (1 << 28) == 0 { return "AVX" }
   if one & (1 << 29) == 0 { return "F16C" }
+  let seven = if basic >= 7 then cpuid(leaf = 7, subleaf = 0).y else 0
   if seven & (1 << 3) == 0 { return "BMI1" }
   if seven & (1 << 5) == 0 { return "AVX2" }
   if seven & (1 << 8) == 0 { return "BMI2" }
+  let above: u32 = 0x80000000
+  let extended = if cpuid(leaf = above, subleaf = 0).x > above then cpuid(leaf = above + 1, subleaf = 0).z else 0
   if extended & (1 << 0) == 0 { return "LAHF/SAHF" }
   if extended & (1 << 5) == 0 { return "LZCNT" }
-  return null
+  // XGETBV is valid because OSXSAVE is there. The system must save the XMM and YMM state.
+  return if xcr0() & 6 == 6 then null else "AVX (OS XMM/YMM state)"
+}
+
+/// Returns the cores behind [threads] hardware threads, at least 1: those that one core runs come from CPUID leaf 11.
+export fn physical_cores(threads: u32) -> u32 in 1.. {
+  let in_core = if cpuid(leaf = 0, subleaf = 0).x >= 11 then max(cpuid(leaf = 11, subleaf = 0).y & 0xFFFF, 1) else 1
+  return max(threads / in_core, 1)
 }

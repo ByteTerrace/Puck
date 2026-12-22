@@ -9,7 +9,7 @@ namespace Puck.Vulkan;
 /// Generates Puck <c>raw module Vk</c> bindings from a Vulkan <see cref="Registry"/> and an explicit allowlist (<c>engine.txt</c>).
 /// </summary>
 /// <remarks>
-/// Strips <c>Vk</c>, <c>vk</c>, and <c>VK_</c> prefixes. For structs with a prescribed leading <c>sType</c>, <c>start*</c> zeroes the struct and sets <c>sType</c>.
+/// Strips <c>Vk</c>, <c>vk</c>, and <c>VK_</c> prefixes. Every member has a default, its zero or the prescribed <c>sType</c>, so a struct is written with only the members that matter. A command takes the one struct that it reads by value.
 /// </remarks>
 public sealed class Bindings {
     readonly Registry registry;
@@ -35,8 +35,8 @@ public sealed class Bindings {
             if (words.Length == 0) {
                 continue;
             }
-            if (!Kinds.Contains(words[0]) && words[0].Split(':') is not ["device", { Length: > 0 }]) {
-                throw new BindingFailure($"Unknown `engine.txt` section `{words[0]}`. Expected {string.Join(", ", Kinds)} or `device:<name>`.");
+            if (!Kinds.Contains(words[0])) {
+                throw new BindingFailure($"Unknown `engine.txt` section `{words[0]}`. Expected {string.Join(", ", Kinds)}.");
             }
             if (!listed.TryGetValue(words[0], out var names)) {
                 listed.Add(words[0], names = []);
@@ -183,7 +183,7 @@ public sealed class Bindings {
         Gather();
         var s = new StringBuilder($"""
             // Vulkan's names, as Khronos's registry has them. bootstrap/Vulkan writes this file from the registry of version {registry.Version} and the list in
-            // bootstrap/Vulkan/engine.txt: change the list and run it, and nothing here (dotnet run --project bootstrap/Vulkan; law vulkan/written).
+            // bootstrap/Vulkan/engine.txt: change the list and run it, and nothing here (dotnet run --project bootstrap/Vulkan).
             //
             // The registry is Copyright 2015-2026 The Khronos Group Inc., under Apache-2.0 OR MIT (SPDX-License-Identifier: Apache-2.0 OR MIT), and what is
             // taken from it here is under the same.
@@ -191,6 +191,8 @@ public sealed class Bindings {
             // A name is the one in C without its Vk, vk or VK_. A value's name leaves out its type's, and is in small letters; one that would begin with a
             // digit keeps the last word before it, as type_2d. A set's none is ours where the registry names no zero. A structure the engine does not read is
             // words of its size, named beside them. A union is the one member the engine uses, which has all of its size.
+            //
+            // A member that is left out is zero, and sType is the structure's own. A command takes the structure that it reads by value.
             raw module Vk
 
 
@@ -221,7 +223,7 @@ public sealed class Bindings {
                 values.Insert(0, ("none", 0));
             }
             var name = Own(set ? registry.Flags(group) : group);
-            s.Append($"\nexport {(set ? "set" : "enum")} {name}: {(set ? registry.IsWide(group) ? "u64" : "u32" : "i32")}");
+            s.Append($"\nexport {(set ? "flags" : "enum")} {name}: {(set ? registry.IsWide(group) ? "u64" : "u32" : "i32")}");
             Braced(s, values.Select(v => $"{v.Name} = {(set && v.Key > 9 ? $"0x{v.Key.ToString("X", CultureInfo.InvariantCulture).TrimStart('0')}" : v.Key.ToString(CultureInfo.InvariantCulture))}"));
         }
     }
@@ -235,12 +237,9 @@ public sealed class Bindings {
             if (registry.Category(name) != "union" || (size * (m.Count ?? 1), align) != registry.Layout(name)) {
                 throw new BindingFailure($"Invalid selection `{name}.{chosen}`. Choose a union member matching the union's size and alignment.");
             }
-            s.Append($"\nexport struct {Own(name)} {{ {Word(chosen)}: {MemberType(m, out _)} }}\n");
+            s.Append($"\nexport struct {Own(name)} {{ {Word(chosen)}: {MemberType(m, out _)}{Zero(m, MemberType(m, out _))} }}\n");
         }
         foreach (var name in Listed("structures")) {
-            if (TypeValue(name) is not null && registry.Layout(name) is var layout && (layout.Size > 1024 || layout.Size % 8 != 0)) {
-                throw new BindingFailure($"Cannot clear `{name}` ({layout.Size} bytes). Expected a multiple of 8 up to 1024 bytes.");
-            }
             var notes = new List<string>();
             var members = registry.Members(name).Select(m => {
                 var type = MemberType(m, out var note);
@@ -251,34 +250,16 @@ public sealed class Bindings {
                 if (note.Length > 0) {
                     notes.Add($"{m.Name} is a {note}");
                 }
-                return $"{Word(m.Name)}: {type}";
+                return $"{Word(m.Name)}: {type}{(m.Name == "sType" ? $" = .{ValueName("VkStructureType", TypeValue(name)!)}" : Zero(m, type))}";
             }).ToList();
-            s.Append('\n').Append(notes.Count > 0 ? $"// {string.Join(", ", notes)}.\n" : "").Append($"export struct {Own(name)}");
+            s.Append('\n').Append(notes.Count > 0 ? $"// {string.Join(", ", notes)}.\n" : "").Append($"export {(members.Count < 4 && TypeValue(name) is null ? "positional " : "")}struct {Own(name)}");
             Braced(s, members);
         }
-        s.Append("""
-
-            // ---- starting a structure: all of it zero but its type
-
-            fn clear(p: ptr, bytes: u64) {
-              for i in 0..bytes / 8 bound 128 { store(u64, p + u64(i) * 8, 0) }
-            }
-
-            """);
-        foreach (var name in Listed("structures").Where(n => TypeValue(n) is not null)) {
-            s.Append($"export fn start{Own(name)}(s: &{Own(name)}) {{\n  clear(p = &s, bytes = size({Own(name)}))\n  s.sType = .{ValueName("VkStructureType", TypeValue(name)!)}\n}}\n");
-        }
-        s.Append("""
-
-            /// Puts a structure after another in a chain (pNext, which every structure that begins with its type has second), and gives it: the next goes
-            /// after it.
-            export fn append(after: ptr, next: ptr) -> ptr {
-              store(ptr, after + 8, next)
-              return next
-            }
-
-            """);
     }
+
+    /// <summary>The default of a member: the zero of its type. An array and a structure have none, and start as zeros or as what their own members say.</summary>
+    string Zero(Declared m, string type) => type == "ptr" ? " = null" : m.Count is not null || !IsScalar(m.Type) ? ""
+        : groups.Keys.FirstOrDefault(g => Own(registry.IsBits(g) ? registry.Flags(g) : g) == type) is { } group ? $" = .{(groups[group].TryGetValue(0, out var zero) ? ValueName(group, zero) : "none")}" : " = 0";
 
     void Extensions(StringBuilder s) {
         s.Append("\n// ---- extensions, by the names a driver has for them\n\n");
@@ -290,50 +271,68 @@ public sealed class Bindings {
     // ---- commands
 
     void Commands(StringBuilder s) {
-        var groups = listed.Where(l => l.Key.StartsWith("device", StringComparison.Ordinal)).ToList();
-        foreach (var key in groups.Select(g => g.Key)) {
-            if (key.Split(':') is [_, var name] && !registry.HasExtension(name)) {
-                throw new BindingFailure($"Extension `{name}` is absent from the registry's supported Vulkan extensions");
-            }
-        }
-        s.Append("\n// ---- commands\n\n// The first argument of each is its address. No allocator is ever given.\nforeign c {\n  fn vkGetProcAddr(scope: ptr, pName: ptr) -> ptr\n");
-        foreach (var name in Listed("instance").Concat(groups.SelectMany(g => g.Value))) {
+        s.Append("\n// ---- commands\n\n// The first argument of each is its address. No allocator is ever given.\nforeign c {\n  positional fn vkGetProcAddr(scope: ptr, pName: ptr) -> ptr\n");
+        foreach (var name in Listed("instance").Concat(Listed("device"))) {
             var (result, parameters) = registry.Command(name);
-            s.Append($"  fn {name}({string.Join(", ", parameters.Select(p => $"{Word(p.Name)}: {ParameterType(p)}"))}){(result == Outcome ? " -> i32" : Gives(result))}\n");
+            s.Append($"  positional fn {name}({string.Join(", ", parameters.Select(p => $"{Word(p.Name)}: {ParameterType(p)}"))}){(result == Outcome ? " -> i32" : Gives(result))}\n");
         }
-        s.Append("}\n\n// What a command gives. A number that has no name here is an error that nobody tells from the others.\nfn known(n: i32) -> Result { return Result(n) else .error_unknown }\n");
-        s.Append("\n/// An instance, and what gives its commands.\nexport struct Instance { handle: ptr getInstanceProcAddr: ptr }\n\n// Each command of an instance is looked up as it is called: they run at open, at close and when a swapchain is built.\n\n");
+        s.Append("""
+            }
+
+            // What a command gives. A number that has no name here is an error that nobody tells from the others.
+            positional fn known(n: i32) -> Result { return Result(n) else .error_unknown }
+
+            /// An instance, and what gives its commands.
+            export struct Instance { handle: ptr getInstanceProcAddr: ptr }
+
+            // Each command of an instance is looked up as it is called: they run at open, at close and when a swapchain is built. Before there is an
+            // instance its handle is null, as the commands that need none want it.
+            positional fn find(i: &Instance, name: ptr) -> ptr { return vkGetProcAddr(i.getInstanceProcAddr, i.handle, name) }
+
+
+            """);
         foreach (var name in Listed("instance")) {
-            var (result, parameters) = registry.Command(name);
-            var loader = parameters[0].Type is not ("VkInstance" or "VkPhysicalDevice" or "VkDevice");
-            Wrapper(s, name, result, parameters, "i: &Instance", "VkInstance", "i.handle", $"vkGetProcAddr(at = i.getInstanceProcAddr, scope = {(loader ? "null" : "i.handle")}, pName = \"{name}\")");
+            Wrapper(s, name, "i: &Instance", "VkInstance", "i.handle", $"i.find(\"{name}\")");
         }
-        s.Append("\n/// A device and the addresses of its commands, which loadDevice looks up once.\nexport struct Device");
-        Braced(s, [.. new[] { "handle: ptr" }, .. groups.SelectMany(g => g.Value).Select(c => $"{Call(c)}: ptr")]);
-        foreach (var (key, commands) in groups) {
-            var extension = key.Split(':') is [_, var e] ? e : null;
-            s.Append(extension is null ? "\nexport fn loadDevice(d: &Device, i: &Instance, device: ptr) {\n  d.handle = device\n" : $"\n/// The commands of {extension}, for a device that has it enabled.\nexport fn loadDevice{extension[2..]}(d: &Device, i: &Instance) {{\n");
-            s.Append("  let get = vkGetProcAddr(at = i.getInstanceProcAddr, scope = i.handle, pName = \"vkGetDeviceProcAddr\")\n");
-            foreach (var c in commands) {
-                s.Append($"  d.{Call(c)} = vkGetProcAddr(at = get, scope = d.handle, pName = \"{c}\")\n");
+        var commands = Listed("device").ToList();
+        s.Append($$"""
+
+            // The commands of a device: the place of each is its place in Device.at.
+            const commands = [{{string.Join(", ", commands.Select(c => $"\"{c}\\0\""))}}]
+
+            /// A device and the addresses of its commands, which loadDevice looks up once.
+            export struct Device { handle: ptr at: [ptr; {{commands.Count}}] }
+
+            export positional fn loadDevice(d: &Device, i: &Instance, device: ptr) {
+              d.handle = device
+              let get = i.find("vkGetDeviceProcAddr")
+              for c in 0..length(commands) { d.at[c] = vkGetProcAddr(get, device, address(commands[c])) }
             }
-            s.Append("}\n");
-        }
-        s.Append('\n');
-        foreach (var name in groups.SelectMany(g => g.Value)) {
-            var (result, parameters) = registry.Command(name);
-            Wrapper(s, name, result, parameters, "d: &Device", "VkDevice", "d.handle", $"d.{Call(name)}");
+
+
+            """);
+        foreach (var (at, name) in commands.Index()) {
+            Wrapper(s, name, "d: &Device", "VkDevice", "d.handle", $"d.at[{at}]");
         }
     }
 
     const string Outcome = "VkResult";
     string Gives(string result) => result == "void" ? "" : $" -> {Scalar(result)}";
 
-    /// <summary>Emits a wrapper function binding the owning handle from the receiver struct and passing <c>null</c> for <c>VkAllocationCallbacks</c>.</summary>
-    void Wrapper(StringBuilder s, string name, string result, IReadOnlyList<Declared> parameters, string of, string owner, string handle, string address) {
-        bool Given(Declared p) => p.Type != "VkAllocationCallbacks" && !(p.Type == owner && p.Pointers == 0);
-        var passed = parameters.Select(p => $"{Word(p.Name)} = " + (p.Type == "VkAllocationCallbacks" ? "null" : !Given(p) ? handle : ParameterType(p)[0] == '&' ? $"&{Word(p.Name)}" : Word(p.Name)));
-        s.Append($"export fn {Call(name)}({string.Join(", ", [of, .. parameters.Where(Given).Select(p => $"{Word(p.Name)}: {ParameterType(p)}")])}){Gives(result)} {{ ")
-            .Append($"{(result == "void" ? "" : "return ")}{(result == Outcome ? "known(n = " : "")}{name}({string.Join(", ", [$"at = {address}", .. passed])}){(result == Outcome ? ")" : "")} }}\n");
+    /// <summary>
+    /// Emits a function that calls a command with the handle of its receiver and without <c>VkAllocationCallbacks</c>. The struct that a command reads comes by
+    /// value; where the command could read many, their number is one and is no parameter.
+    /// </summary>
+    void Wrapper(StringBuilder s, string name, string of, string owner, string handle, string address) {
+        var (result, parameters) = registry.Command(name);
+        bool Read(Declared p) => p.Constant && ParameterType(p)[0] == '&';
+        var one = parameters.SingleOrDefault(Read);
+        bool Counts(Declared p) => p.Name == one?.Length;
+        var given = parameters.Where(p => p.Type != "VkAllocationCallbacks" && !(p.Type == owner && p.Pointers == 0) && !Counts(p));
+        var passed = parameters.Select(p => p.Type == "VkAllocationCallbacks" ? "null" : p.Type == owner && p.Pointers == 0 ? handle : Counts(p) ? "1" : Read(p) ? "&own" : ParameterType(p)[0] == '&' ? $"&{Word(p.Name)}" : Word(p.Name));
+        var call = $"{name}({string.Join(", ", [address, .. passed])})";
+        s.Append($"export positional fn {Call(name)}({string.Join(", ", [of, .. given.Select(p => $"{Word(p.Name)}: {(Read(p) ? ParameterType(p)[1..] : ParameterType(p))}")])}){Gives(result)} {{\n")
+            .Append(one is null ? "" : $"  let own = stack({ParameterType(one)[1..]})\n  own = {Word(one.Name)}\n")
+            .Append($"  {(result == "void" ? call : result == Outcome ? $"return known({call})" : $"return {call}")}\n}}\n");
     }
 }

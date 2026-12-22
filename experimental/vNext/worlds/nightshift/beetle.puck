@@ -45,16 +45,13 @@ tick {
   if shift.phase != .working { return }
   for i in 0..6 {
     if shift.age == 0 { bugs[i] = start(i = i, roll = next_random(crawl)) }
-    advance(bug = &bugs[i], mid = if i < 3 then 5.5 else 15.5)
+    bugs[i].advance(if i < 3 then 5.5 else 15.5)
   }
 }
 
 /// Returns whether a beetle crosses the keeper's path this tick.
 export fn crossed(own: &State, at: fixed64x2 in 0..=Greenhouse.width, to: fixed64x2 in 0..=Greenhouse.width) -> bool {
-  for i in 0..6 {
-    let b = own.bugs[i]
-    if abs(at.x - b.pos.x) > 1 or abs(at.y - b.pos.y) > 1 { continue }
-    if Greenhouse.bitten(at = at, to = to, bug = b.pos, was = b.was) { return true }
-  }
-  return false
+  return any(for b in own.bugs where all(abs(at - b.pos) <= 1) {
+    Greenhouse.bitten(at = at, to = to, bug = b.pos, was = b.was)
+  })
 }

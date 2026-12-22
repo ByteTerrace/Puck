@@ -16,6 +16,13 @@ public sealed record Hints(IReadOnlyList<int> Guessed, IReadOnlyList<int> Seldom
     public static readonly Hints None = new([], [], []);
 }
 
+/// <summary>What the back end knew of a function when it had written it, for <c>puckc facts</c>. It is kept where <see cref="Emitter.Keeps"/> asks for it.</summary>
+/// <param name="Of">The function after the passes.</param>
+/// <param name="Registers">How many registers, general and of vectors, hold values.</param>
+/// <param name="Slots">The bytes below <c>rbp</c> where the slots of values without a register begin and end.</param>
+/// <param name="Ways">The bytes of code that each operation of <paramref name="Of"/> became. One that became none, or part of another, is not in it.</param>
+public sealed record Work(Function Of, int Registers, (int From, int To) Slots, IReadOnlyList<(Instr By, int From, int To)> Ways);
+
 /// <summary>Emitted function code, unresolved relocations, Windows unwind data (<see langword="null"/> for frameless leaves), and frame size.</summary>
 public sealed record FunctionCode(string Name, byte[] Code, List<Fixup> Fixups, byte[]? Unwind, int FrameBytes, IReadOnlyList<string> Callees) {
     /// <summary>Offsets of <c>ret</c> instructions after frame teardown, used by unwinders past the prologue.</summary>
@@ -29,6 +36,7 @@ public sealed record FunctionCode(string Name, byte[] Code, List<Fixup> Fixups, 
     public IReadOnlyList<(int At, int Statement)> Lines { get; init; } = [];
     /// <summary>Vector constants the code reads from read-only data, by table name; the linker places each name once, aligned to its size.</summary>
     public IReadOnlyDictionary<string, byte[]> Constants { get; init; } = new Dictionary<string, byte[]>();
+    public Work? Work { get; init; }
 }
 
 /// <summary>
@@ -108,7 +116,7 @@ public sealed class Frame(Assembler a) {
     }
 
     public void Save(Xmm r, int offset) {
-        a.SaveAligned(new Mem(Gpr.Rsp, offset), r);
+        a.Op("movaps", 16, new Mem(Gpr.Rsp, offset), r);
         // UNWIND_CODE: SAVE_XMM128 scales by 16-byte slots; SAVE_XMM128_FAR stores raw bytes in two LE words.
         if (offset / 16 <= ushort.MaxValue) {
             Record(8, (int)r, (ushort)(offset / 16));
@@ -271,7 +279,7 @@ public static class ParallelMove {
             if (hold is null && held.Kind == 0 && pending[0].From.Kind == 0) {
                 // A cycle of general registers with none free: swap the two, and whatever read either now reads the other.
                 var (x, y) = (held, pending[0].From);
-                a.Exchange(x.Gpr, y.Gpr);
+                a.Op("xchg", 8, y.Gpr, x.Gpr);
                 pending.RemoveAt(0);
                 for (var i = 0; i < pending.Count; i++) {
                     pending[i] = (pending[i].To, pending[i].From == x ? y : pending[i].From == y ? x : pending[i].From);
@@ -300,10 +308,10 @@ public static class ParallelMove {
 
     /// <summary>Stores or loads a whole vector register: 32 bytes in wide mode, 16 otherwise.</summary>
     static void Save(Assembler a, Mem m, Xmm x, bool store) {
-        if (a.Wide && store) a.StoreWhole(m, x);
-        else if (a.Wide) a.LoadWhole(x, m);
-        else if (store) a.StoreAll(m, x);
-        else a.LoadAll(x, m);
+        if (a.Wide && store) a.Op("movupd", 32, m, x);
+        else if (a.Wide) a.Op("movupd", 32, x, m);
+        else if (store) a.Op("movups", 16, m, x);
+        else a.Op("movups", 16, x, m);
     }
 
     static void One(Assembler a, Spot to, Spot from, Func<Gpr> staging, Func<Xmm> vectors, bool flagsDead = false) {
@@ -322,19 +330,19 @@ public static class ParallelMove {
                 a.Move(through, from.Constant);
                 a.Move(to.Xmm, through);
                 break;
-            case (1, 4): a.LoadAll(to.Xmm, from.Memory); break;
-            case (4, 1): a.StoreAll(to.Memory, from.Xmm); break;
+            case (1, 4): a.Op("movups", 16, to.Xmm, from.Memory); break;
+            case (4, 1): a.Op("movups", 16, to.Memory, from.Xmm); break;
             case (4, 4):
                 var pair = vectors();
-                a.LoadAll(pair, from.Memory);
-                a.StoreAll(to.Memory, pair);
+                a.Op("movups", 16, pair, from.Memory);
+                a.Op("movups", 16, to.Memory, pair);
                 break;
-            case (1, 6): a.LoadWhole(to.Xmm, from.Memory); break;
-            case (6, 1): a.StoreWhole(to.Memory, from.Xmm); break;
+            case (1, 6): a.Op("movupd", 32, to.Xmm, from.Memory); break;
+            case (6, 1): a.Op("movupd", 32, to.Memory, from.Xmm); break;
             case (6, 6):
                 var whole = vectors();
-                a.LoadWhole(whole, from.Memory);
-                a.StoreWhole(to.Memory, whole);
+                a.Op("movupd", 32, whole, from.Memory);
+                a.Op("movupd", 32, to.Memory, whole);
                 break;
             case (2, 0): a.Store(to.Memory, from.Gpr, 8); break;
             case (2, 1): a.Store(to.Memory, from.Xmm); break;
@@ -365,8 +373,8 @@ public static class ParallelMove {
                 break;
             case (4, 6):
                 var half = vectors();
-                a.LoadAll(half, from.Memory);
-                a.StoreAll(to.Memory, half);
+                a.Op("movups", 16, half, from.Memory);
+                a.Op("movups", 16, to.Memory, half);
                 break;
             default:
                 throw new InvalidOperationException($"no parallel move from a spot of kind {from.Kind} to one of kind {to.Kind}");
@@ -447,6 +455,9 @@ public sealed partial class Emitter {
     /// <summary>For the laws: receives each emitted function, its register assignments, and the byte ranges emitted per operation.</summary>
     public static readonly AsyncLocal<Action<Emitted>?> Watch = new();
 
+    /// <summary>Whether each function keeps its <see cref="FunctionCode.Work"/>.</summary>
+    internal static readonly AsyncLocal<bool> Keeps = new();
+
     /// <summary>A function as emitted: the operations in the order emitted, their homes, the code, and for each operation the byte
     /// ranges it emitted (<see cref="Spans"/> index <see cref="MachineFunction.Operations"/> of <see cref="Function"/>; cold fragments
     /// count for the operation that deferred them, and a jump folded into a compare counts for the compare).</summary>
@@ -508,6 +519,8 @@ public sealed partial class Emitter {
         var made = new FunctionCode(f.Name, code, fixups, framed ? prologue.Unwind(place) : null, framed ? 16 + 8 * homes.Saved.Length + frame : 8, callees) {
             Epilogues = [.. epilogues.Select(place)], Loops = a.Loops, Hints = a.Hints, Line = a.Line, Lines = [.. lines.Where(l => l.Statement > 0).Select(l => (place(l.At), l.Statement))],
             Constants = f.Constants,
+            Work = !Keeps.Value ? null : new(f.Of!, homes.Homes.Select((h, v) => (h.InRegister, h.Number, f.IsFloat[v])).Where(h => h.InRegister).Distinct().Count(), (8 * homes.Saved.Length, 8 * (homes.Saved.Length + homes.Slots)),
+                [.. spans.Where(x => x.To > x.From && f.Operations[x.Op].By is not null).Select(x => (f.Operations[x.Op].By!, place(x.From), place(x.To)))]),
         };
         Watch.Value?.Invoke(new Emitted(f, homes, made, [.. spans.Select(x => (x.Op, place(x.From), place(x.To)))], place(body)));
         return made;
@@ -592,7 +605,7 @@ public sealed partial class Emitter {
 
     void Epilogue() {
         if (a.Wide) {
-            a.ClearUppers();
+            a.Op("zeroupper", 4);
         }
         if (framed) {
             if (frame > 0) {
@@ -651,7 +664,7 @@ public sealed partial class Emitter {
             if (bit < Demand.Vectors) {
                 a.Move((Gpr)bit, mark);
             } else {
-                a.Ones((Xmm)(bit - Demand.Vectors));
+                a.Op("pcmpeqd", 16, (Xmm)(bit - Demand.Vectors), (Xmm)(bit - Demand.Vectors));
             }
         }
         if (after || !homes.Temps.TryGetValue(doing, out var temps)) {
@@ -661,7 +674,7 @@ public sealed partial class Emitter {
             a.Move((Gpr)temps[k], mark);
         }
         for (var k = d.Temps + more.Temps + d.VectorTemps; k < temps.Length; k++) {
-            a.Ones((Xmm)temps[k]);
+            a.Op("pcmpeqd", 16, (Xmm)temps[k], (Xmm)temps[k]);
         }
     }
 
@@ -1202,7 +1215,7 @@ public sealed partial class Emitter {
             case Code.Xcr0:
                 // XGETBV reads ECX and returns EDX:EAX, both held by Demands.
                 a.Zero(Gpr.Rcx);
-                a.Xgetbv();
+                a.Op("xgetbv", 4);
                 a.Shifted(Shift.Left, Rdx, 32);
                 a.Arith(Alu.Or, Rax, Rdx);
                 Write(o.Defines[0], Rax);
@@ -1283,7 +1296,7 @@ public sealed partial class Emitter {
                 } else {
                     var d = Target(o.Defines[0], Rax);
                     if (o.Swapped) {
-                        a.LoadSwapped(d, at, o.Kind.Size);
+                        a.Op("movbe", o.Kind.Size, d, at);
                     } else {
                         a.Load(d, at, o.Kind.Size, Selector.Signed(o.Kind));
                     }
@@ -1295,7 +1308,7 @@ public sealed partial class Emitter {
                 var at = At(o.Uses[0]);
                 var size = o.Kind.Size;
                 if (o.Swapped) {
-                    a.StoreSwapped(at, Read(o.Uses[1], Rax), size);
+                    a.Op("movbe", size, at, Read(o.Uses[1], Rax));
                 } else if (o.Uses[1].IsConstant && size >= 4 && (size == 4 || Small(o.Uses[1].Constant))) {
                     a.Store(at, (int)(uint)o.Uses[1].Constant, size);
                 } else if (o.Kind == Kind.Float32 && !o.Uses[1].IsConstant) {
@@ -1322,13 +1335,13 @@ public sealed partial class Emitter {
                 if (o.AtomicOp == AtomicOp.SwapIf) {
                     var x = Read(o.Uses[2], R10);
                     Into(Rax, o.Uses[1]);
-                    a.LockedSwapIfRax(at, x, size);
+                    a.Op("cmpxchg", size, at, x);
                 } else {
                     Into(Rax, o.Uses[1]);
                     if (o.AtomicOp == AtomicOp.Add) {
-                        a.LockedAdd(at, Rax, size);
+                        a.Op("xadd", size, at, Rax);
                     } else {
-                        a.Exchange(at, Rax, size);
+                        a.Op("xchg", size, at, Rax);
                     }
                 }
                 Write(o.Defines[0], Rax);
@@ -1351,7 +1364,7 @@ public sealed partial class Emitter {
                 break;
             }
             case Code.Fault:
-                a.Fault(At(o.Uses[0]));
+                a.Op("ud1", 4, Rax, At(o.Uses[0]));
                 break;
             case Code.Buffer:
                 Buffer(o);
@@ -1371,7 +1384,7 @@ public sealed partial class Emitter {
         }
         ParallelMove.Emit(a, moves, flagsDead: true, Loose());
         if (a.Wide) {
-            a.ClearUppers();
+            a.Op("zeroupper", 4);
         }
         if (call.Thunk is { } thunk) {
             if (call.Target is { } through) {
@@ -1412,21 +1425,21 @@ public sealed partial class Emitter {
             a.Arith(Alu.Cmp, R10, R11);
             a.Jump(Cc.AboveEqual, done);
             a.Bind(turn, (ulong)bytes / 16, usual: o.Usual);
-            a.StoreAll(new Mem(R10, 0), Xmm.X15);
+            a.Op("movups", 16, new Mem(R10, 0), Xmm.X15);
             a.Arith(Alu.Add, R10, 16);
             a.Arith(Alu.Cmp, R10, R11);
             a.Jump(Cc.Below, turn);
             a.Bind(done);
         } else if (bytes <= 256) {
             for (var i = 0; i < bytes; i += 16) {
-                a.StoreAll(at with { Disp = at.Disp + i }, Xmm.X15);
+                a.Op("movups", 16, at with { Disp = at.Disp + i }, Xmm.X15);
             }
         } else {
             var again = a.NewLabel();
             a.Address(R10, at);
             a.Address(R11, at with { Disp = at.Disp + bytes });
             a.Bind(again, (ulong)bytes / 16);
-            a.StoreAll(new Mem(R10, 0), Xmm.X15);
+            a.Op("movups", 16, new Mem(R10, 0), Xmm.X15);
             a.Arith(Alu.Add, R10, 16);
             a.Arith(Alu.Cmp, R10, R11);
             a.Jump(Cc.NotEqual, again);
@@ -1469,7 +1482,7 @@ public sealed partial class Emitter {
         if (o is { Arith: Arith.Add, Number: > 0 }) {
             // Joins.RoundWord: x + y and the bit of x.
             Into(d, x);
-            a.BitTest(d, o.Number);
+            a.Op("bt", 8, d, o.Number);
             With(Alu.Adc, d, y);
             Write(o.Defines[0], d);
             return;
@@ -1480,9 +1493,9 @@ public sealed partial class Emitter {
             // Joins.Without: what y has and x has not.
             var not = Read(x, R11);
             if (y.IsMemory) {
-                a.AndNot(d, not, At(y), wide);
+                a.Op("andn", wide ? 8 : 4, d, not, At(y));
             } else {
-                a.AndNot(d, not, Read(y, R10), wide);
+                a.Op("andn", wide ? 8 : 4, d, not, Read(y, R10));
             }
             Write(o.Defines[0], d);
             return;
@@ -1616,13 +1629,13 @@ public sealed partial class Emitter {
             var by = (int)(n.Constant % (ulong)width);
             var from = Held(x) ? (Gpr)HomeOf(x).Number : d;
             if (from == d) Into(d, x);
-            a.RotateRight(d, from, right ? by : (width - by) % width, size);
+            a.Op("rorx", size, d, from, right ? by : (width - by) % width);
             Write(o.Defines[0], d);
             return;
         }
         Into(Rax, x);
         Into(Gpr.Rcx, n);
-        a.RotateByCl(right, Rax, size);
+        a.Op(right ? "ror" : "rol", size, Rax);
         Write(o.Defines[0], Rax);
     }
 
@@ -1943,7 +1956,7 @@ public sealed partial class Emitter {
         // Decrement iff q(q-1) >= n, comparing after shifting the product down by 62.
         a.Address(Rax, new Mem(R11, -1));
         a.MultiplyWide(R11, false);
-        a.ShiftLeftDouble(Rdx, Rax, 2);
+        a.Op("shld", 8, Rdx, Rax, 2);
         a.Arith(Alu.Cmp, Rdx, R10);
         a.Arith(Alu.Adc, R11, -1);
         a.Bind(done);
@@ -1952,7 +1965,7 @@ public sealed partial class Emitter {
     void Unary(Operation o) {
         switch (o.UnaryOp) {
             case UnaryOp.Sqrt when o.Kind == Kind.Float32:
-                a.Sqrt(Xmm.X15, Read(o.Uses[0], Xmm.X15));
+                a.Op("sqrtss", 4, Xmm.X15, Read(o.Uses[0], Xmm.X15));
                 Write(o.Defines[0], Xmm.X15);
                 return;
             case UnaryOp.Sqrt or UnaryOp.Isqrt:
@@ -1987,19 +2000,19 @@ public sealed partial class Emitter {
             }
             case UnaryOp.Bswap:
                 Into(d, o.Uses[0]);
-                a.SwapBytes(d, Math.Max(4, o.Kind.Size));
+                a.Op("bswap", Math.Max(4, o.Kind.Size), d);
                 if (o.Kind == Kind.U16) {
                     a.Shifted(Shift.Right, d, 16);
                 }
                 break;
             case UnaryOp.Popcount:
-                a.CountOnes(d, Read(o.Uses[0], Rax), o.Kind.Size);
+                a.Op("popcnt", Math.Max(4, o.Kind.Size), d, Read(o.Uses[0], Rax));
                 break;
             case UnaryOp.Lzcnt:
-                a.LeadingZeros(d, Read(o.Uses[0], Rax), o.Kind.Size);
+                a.Op("lzcnt", Math.Max(4, o.Kind.Size), d, Read(o.Uses[0], Rax));
                 break;
             case UnaryOp.Tzcnt:
-                a.TrailingZeros(d, Read(o.Uses[0], Rax), o.Kind.Size);
+                a.Op("tzcnt", Math.Max(4, o.Kind.Size), d, Read(o.Uses[0], Rax));
                 break;
             case UnaryOp.Neg:
                 Into(d, o.Uses[0]);
@@ -2174,7 +2187,7 @@ public sealed partial class Emitter {
 
     /// <summary>Adds half-step minus 1 plus the tie bit (via <c>bt</c> + <c>adc</c>), leaving carry in CF for the high word.</summary>
     void RoundHalfToEven(Gpr low, int bits = 16) {
-        a.BitTest(low, bits);
+        a.Op("bt", 8, low, bits);
         if (bits == 16) a.Arith(Alu.Adc, low, 0x7FFF);
         else {
             a.Move(R10, (1UL << (bits - 1)) - 1);
@@ -2211,7 +2224,7 @@ public sealed partial class Emitter {
             a.Jump(Cc.Sign, over);
         }
         // Round up if 2*rem + odd > |y|. Safe in u64 because |y| <= 2^63.
-        a.BitTest(Rax, 0);
+        a.Op("bt", 8, Rax, 0);
         a.Arith(Alu.Adc, Rdx, Rdx);
         a.Arith(Alu.Cmp, R11, Rdx);
         a.Arith(Alu.Adc, Rax, 0);
@@ -2373,7 +2386,7 @@ public sealed partial class Emitter {
                 a.Shifted(Shift.Left, Rdx, 64 - bits);
                 a.Shifted(Shift.Right, Rdx, 64 - bits);
                 a.Move(R10, (1UL << (bits - 1)) - 1);
-                a.BitTest(Rax, 0);
+                a.Op("bt", 8, Rax, 0);
                 a.Arith(Alu.Adc, Rdx, R10);
                 a.Shifted(Shift.Right, Rdx, bits);
                 a.Arith(Alu.Add, Rax, Rdx);
@@ -2421,7 +2434,7 @@ public sealed partial class Emitter {
             Into(Rax, o.Uses[0]);
             a.Test(Rax, Rax);
             a.Jump(Cc.Sign, high);
-            a.Convert(x, Rax);
+            a.Op("cvtsi2ss", 8, x, Rax);
             a.Bind(done);
             Later(() => {
                 a.Bind(high);
@@ -2429,13 +2442,13 @@ public sealed partial class Emitter {
                 a.And32(R10, 1);
                 a.Shifted(Shift.Right, Rax, 1);
                 a.Arith(Alu.Or, Rax, R10);
-                a.Convert(x, Rax);
+                a.Op("cvtsi2ss", 8, x, Rax);
                 a.Arith(Sse.Add, x, x);
                 a.Jump(done);
             });
         } else {
             a.Zero(x);
-            a.Convert(x, Read(o.Uses[0], Rax));
+            a.Op("cvtsi2ss", 8, x, Read(o.Uses[0], Rax));
             var scale = o.From.IsFixed ? 1f / Fixed.Scale(o.From) : 1f;
             if (o.From == Kind.Snorm16) {
                 By(Sse.Div, 32767f);
@@ -2478,9 +2491,9 @@ public sealed partial class Emitter {
             // Test all lanes of a packed vector against zero (vptest/ptest).
             var whole = Read(x, Xmm.X14);
             if (size == 8) {
-                a.Whole(0x3817, whole, Xmm.X0, whole);
+                a.Op("ptest", 32, whole, whole);
             } else {
-                a.Packed(0x3817, whole, whole);
+                a.Op("ptest", 16, whole, whole);
             }
         } else if (o.Tests) {
             Shared(x, y, size);
@@ -2493,7 +2506,7 @@ public sealed partial class Emitter {
             }
         } else if (x.IsRegister && !Held(x) && Immediate(y, size)) {
             // Against 0 this sets the flags SignOf's test would, and the usual condition reads them alike.
-            a.Arith(Alu.Cmp, Slot(HomeOf(x).Number), (int)(long)y.Constant, size);
+            a.Arith(Alu.Cmp, Slot(HomeOf(x).Number), (int)(long)y.Constant, size == 2 ? 4 : size);  // A slot holds all 8 bytes.
         } else if (y is { IsConstant: true, Constant: 0 } && (o.Cmp is Cmp.Eq or Cmp.Ne || Selector.Signed(k) && o.Cmp is Cmp.Lt or Cmp.Ge)) {
             a.SignOf(Read(x, Rax), size == 8);
             return o.Cmp switch { Cmp.Lt => Cc.Sign, Cmp.Ge => Cc.NoSign, Cmp.Eq or Cmp.Ne => Condition(o.Cmp, true), Cmp.Le or Cmp.Gt => throw new UnreachableException($"`{o.Cmp}` does not test the sign") };
@@ -2516,7 +2529,7 @@ public sealed partial class Emitter {
                 a.Test(at, Read(y, Rax), size);
             }
         } else if (x.IsRegister && !Held(x) && Immediate(y, size)) {
-            a.Test(Slot(HomeOf(x).Number), (int)(long)y.Constant, size);
+            a.Test(Slot(HomeOf(x).Number), (int)(long)y.Constant, size == 2 ? 4 : size);  // A slot holds all 8 bytes.
         } else if (y.IsConstant && (y.Constant <= uint.MaxValue || Small(y.Constant))) {
             a.Test(Read(x, Rax), (int)(long)y.Constant, y.Constant <= byte.MaxValue ? 1 : y.Constant <= uint.MaxValue ? 4 : 8);
         } else {
@@ -2544,9 +2557,9 @@ public sealed partial class Emitter {
         if (o.Cmp is Cmp.Eq or Cmp.Ne) {
             a.SetByte(o.Cmp == Cmp.Eq ? Cc.NoParity : Cc.Parity, Rdx);
             if (o.Cmp == Cmp.Eq) {
-                a.AndByte(Rax, Rdx);
+                a.Op("and", 1, Rax, Rdx);
             } else {
-                a.OrByte(Rax, Rdx);
+                a.Op("or", 1, Rax, Rdx);
             }
         }
         a.Extend(Rax, Rax, 1, false);

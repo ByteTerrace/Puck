@@ -53,7 +53,7 @@ script rest() {
 tick {
   if phase != .working { return }
   if age == 18000 {
-    finish(own = &state, success = false)
+    state.finish(false)
     return
   }
   age += 1

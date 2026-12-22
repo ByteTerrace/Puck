@@ -1,0 +1,13 @@
+// edits mend it
+module Main
+struct File { size: u32 hash: [u8; 32] }
+state { file: File }
+fn short(file: &File) -> bool {
+  return file.hash == "abc"  // says R011 placeholder "never equals one of 3"
+}
+fn half(file: &File, pinned: [u8; 16]) -> bool {
+  return pinned != file.hash  // says R011 placeholder "A view of 16 elements"
+}
+fn kinds(file: &File, pinned: [u32]) -> bool {
+  return file.hash == pinned  // says T001 placeholder
+}

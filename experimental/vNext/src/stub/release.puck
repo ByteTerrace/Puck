@@ -3,14 +3,31 @@
 raw module Release
 import Bytes
 import Http
+import Os
 import P384
 import Texts
 import Views
 
-/// Parse or format refusal code matching the numeric REL code.
+/// Why a channel head is not taken. Values below 100 are the numeric REL codes.
 export enum Refusal: u32 {
-  none = 0 form = 1 ended = 2 hash = 3 number = 4 channel = 5 unsorted = 6 platform = 7 parent = 8 byte = 9 scheme = 18
-  high = 19 range = 20 key = 21 worlds = 32
+  none = 0
+  /// The text of the manifest or certificate is not canonical.
+  form = 1 ended = 2 hash = 3 number = 4 channel = 5 unsorted = 6 platform = 7 parent = 8 byte = 9 scheme = 18 high = 19
+  range = 20 key = 21
+  /// Signer certificate has wrong root key, is unauthorized for the channel, expired, or failed signature verification.
+  other_root = 11 no_signer = 12 expired = 13 unsigned = 14
+  /// Head does not descend from the installed manifest, is not newer, or targets a different channel.
+  unfollowed = 15 older = 16 other_channel = 31
+  /// Required object bytes failed SHA-256 verification or did not match the manifest size (PKM20).
+  damaged = 120
+  /// Channel did not supply a required object.
+  missing = 200
+  /// Local store could not read or store a required object; inspect the failure that Cas recorded.
+  store = 211
+  /// First-install manifest stub digest does not match the pinned launcher digest.
+  other_stub = 230
+  /// Head digest matches the manifest already installed.
+  known = 255
 }
 
 export struct Manifest {
@@ -19,7 +36,7 @@ export struct Manifest {
   parent: [u8; 32]
   /// Raw role and object lines listing artifacts required by the release.
   listed: [u8]
-  /// Launcher digest for this platform when `has_stub` is `true`.
+  /// Launcher digest for this platform when [has_stub] is `true`.
   stub: [u8; 32] has_stub: bool
   /// Signer certificate digest and the signed manifest prefix slice.
   signer: [u8; 32] signed: [u8] signature: [u8; 96]
@@ -27,294 +44,270 @@ export struct Manifest {
 
 export struct Certificate {
   key: [u8; 97] channels: [u8] not_after: u64 root: [u8; 97]
-  /// Signed certificate prefix slice verified against `root`.
+  /// Signed certificate prefix slice verified against [root].
   signed: [u8] signature: [u8; 96]
 }
 
-/// Maximum number of world entries allowed in one manifest.
-export const worlds_most: u32 = 120
+// The lines of a text, read in their order. Once one is refused, refused keeps the first reason, and what is read is
+// worth nothing.
+struct Lines { after: Texts.Cursor line: Texts.Cursor refused: Refusal }
 
-// Checks printable ASCII, LF endings, no blank lines, and no trailing spaces.
-fn written(text: [u8]) -> Refusal {
-  for i in 0..length(text) {
-    if text[i] > '~' or (text[i] < ' ' and text[i] != '\n') { return .byte }
-  }
-  if length(text) == 0 or text[length(text) - 1] != '\n' { return .ended }
-  var previous: u8 = '\n'
-  for i in 0..length(text) {
-    if text[i] == '\n' and (previous == '\n' or previous == ' ') { return .byte }
-    previous = text[i]
-  }
-  return .none
+positional fn refuse(l: &Lines, by: Refusal) { if l.refused == .none { l.refused = by } }
+
+// Starts at the line title of text, which holds printable ASCII with LF endings, no blank lines, and no trailing spaces.
+fn open(l: &Lines, text: [u8], title: [u8]) {
+  l.after.rest = text
+  let n = length(text)
+  if any(for c in text { c > '~' or (c < ' ' and c != '\n') }) { l.refuse(.byte) }
+  if n == 0 or text[n - 1] != '\n' { l.refuse(.ended) }
+  if n > 0 and text[0] == '\n' { l.refuse(.byte) }
+  if any(for i in 1..n where text[i] == '\n' { text[i - 1] == '\n' or text[i - 1] == ' ' }) { l.refuse(.byte) }
+  l.take(title)
+  if length(l.line.rest) > 0 { l.refuse(.form) }
 }
 
-// Consumes the next line requiring prefix key and stores the remainder in fields.
-fn take(r: &Texts.Cursor, key: [u8], fields: &Texts.Cursor) -> Refusal {
-  fields.rest = Texts.read_until(r = &r, delimiter = '\n') else { return .ended }
-  return if Texts.consume_prefix(r = &fields, prefix = key) then .none else .form
+// Goes to the next line, which has to start with key.
+positional fn take(l: &Lines, key: [u8]) {
+  l.line.rest = l.after.read_until('\n') else {
+    l.line.rest = ""
+    l.refuse(.ended)
+    return
+  }
+  if not l.line.consume_prefix(key) { l.refuse(.form) }
 }
 
-fn at(r: &Texts.Cursor, key: [u8]) -> bool {
+positional fn is_next(l: &Lines, key: [u8]) -> bool {
   let ahead = stack(Texts.Cursor)
-  ahead.rest = r.rest
-  return Texts.consume_prefix(r = &ahead, prefix = key)
+  ahead.rest = l.after.rest
+  return l.refused == .none and ahead.consume_prefix(key)
 }
 
-fn last(fields: &Texts.Cursor) -> [u8]? {
-  let text = fields.rest
-  for i in 0..length(text) {
-    if text[i] == ' ' { return none }
+positional fn word(l: &Lines) -> [u8] {
+  let text = l.line.read_until(' ') else {
+    l.refuse(.form)
+    return ""
   }
   return text
 }
 
-fn before(whole: [u8], rest: [u8]) -> [u8] { return whole[0..min(sat(length(whole) - length(rest)), length(whole))] }
+positional fn last(l: &Lines) -> [u8] {
+  let text = l.line.rest
+  if any(for c in text { c == ' ' }) { l.refuse(.form) }
+  return text
+}
 
-fn sorted(a: [u8], b: [u8]) -> bool {
-  return Bytes.compare(a = address(a), a_count = length(a), b = address(b), b_count = length(b)) < 0
+// Returns the one word of the next line behind key.
+positional fn one(l: &Lines, key: [u8]) -> [u8] {
+  l.take(key)
+  return l.last()
+}
+
+positional fn number(l: &Lines, text: [u8]) -> u64 {
+  let n = Texts.parse_u64(text = text) else {
+    l.refuse(.number)
+    return 0
+  }
+  return n
 }
 
 // Decodes hex digits into to; requires exact length 2 * length(to) (at most 97 bytes).
-fn unhex(text: [u8], to: &[u8]) -> bool {
+positional fn unhex(text: [u8], to: &[u8]) -> bool {
   let n = length(to)
   return n <= 97 and length(text) == n * 2 and Bytes.decode_hex(to = address(to), from = address(text), count = n)
 }
 
-fn signing(fields: &Texts.Cursor, to: &[u8]) -> Refusal {
-  let scheme = Texts.read_until(r = &fields, delimiter = ' ') else { return .form }
-  let text = last(fields = &fields) else { return .form }
-  if not Views.equal(a = scheme, b = "ecdsa-p384-sha384") { return .scheme }
-  return if unhex(text = text, to = to) then .none else .hash
+// Returns the text from the start of whole up to what comes after the current line.
+positional fn so_far(l: &Lines, whole: [u8]) -> [u8] {
+  return whole[0..min(sat(length(whole) - length(l.after.rest)), length(whole))]
 }
 
-// Parses the trailing signature line, checks P-384 range, and rejects high-S signatures.
-fn signature(r: &Texts.Cursor, to: &[u8; 96]) -> Refusal {
-  let fields = stack(Texts.Cursor)
-  var refused = take(r = &r, key = "signature ", fields = &fields)
-  if refused == .none { refused = signing(fields = &fields, to = to) }
-  if refused != .none { return refused }
-  match P384.check_signature(signature = to) {
-    valid { return .none }
-    out_of_range { return .range }
-    high_s { return .high }
+// Reads a key or a signature of P-384.
+fn curve_line(l: &Lines, key: [u8], to: &[u8]) {
+  l.take(key)
+  let scheme = l.word()
+  let text = l.last()
+  if scheme != "ecdsa-p384-sha384" { l.refuse(.scheme) }
+  if not unhex(text, &to) { l.refuse(.hash) }
+}
+
+fn public_key(l: &Lines, key: [u8], to: &[u8; 97]) {
+  l.curve_line(key = key, to = &to)
+  if l.refused == .none and not P384.on_curve(key = to) { l.refuse(.key) }
+}
+
+// Reads the signature in the last line, checks its P-384 range, and rejects high-S signatures.
+fn signature(l: &Lines, to: &[u8; 96]) -> Refusal {
+  l.curve_line(key = "signature ", to = &to)
+  if l.refused != .none { return l.refused }
+  return match P384.check_signature(signature = to) {
+    valid { if length(l.after.rest) == 0 then .none else .form }
+    out_of_range { .range }
+    high_s { .high }
   }
-}
-
-fn public_key(r: &Texts.Cursor, named: [u8], to: &[u8; 97]) -> Refusal {
-  let fields = stack(Texts.Cursor)
-  var refused = take(r = &r, key = named, fields = &fields)
-  if refused == .none { refused = signing(fields = &fields, to = to) }
-  if refused != .none { return refused }
-  return if P384.on_curve(key = to) then .none else .key
-}
-
-fn one(r: &Texts.Cursor, key: [u8], to: &Texts.Cursor) -> Refusal {
-  let refused = take(r = &r, key = key, fields = &to)
-  if refused != .none { return refused }
-  let only = last(fields = &to) else { return .form }
-  return .none
 }
 
 // Parses sorted "<key><name> <hash> <size>" lines and records this platform's stub digest.
-fn roles(r: &Texts.Cursor, key: [u8], platform: [u8], m: &Manifest) -> Refusal {
-  let fields = stack(Texts.Cursor)
+fn roles(l: &Lines, key: [u8], m: &Manifest) {
   let hash = stack([u8; 32])
-  let worlds = Views.equal(a = key, b = "world ")
+  let worlds = key == "world "
   var previous: [u8] = ""
-  var n: u32 = 0
-  while at(r = &r, key = key) bound 65536 {
-    let refused = take(r = &r, key = key, fields = &fields)
-    if refused != .none { return refused }
-    let name = Texts.read_until(r = &fields, delimiter = ' ') else { return .form }
-    let digits = Texts.read_until(r = &fields, delimiter = ' ') else { return .form }
-    let size = last(fields = &fields) else { return .form }
+  while l.is_next(key) bound 1048576 {
+    l.take(key)
+    let name = l.word()
+    let digits = l.word()
+    let bytes = l.last()
     if worlds {
-      if length(name) == 0 or length(name) > 64 { return .form }
-    } else if not Views.equal(a = name, b = "win") and not Views.equal(a = name, b = "linux") {
-      return .platform
+      if length(name) == 0 or length(name) > 64 { l.refuse(.form) }
+    } else if name != "win" and name != "linux" {
+      l.refuse(.platform)
     }
-    if not unhex(text = digits, to = hash) { return .hash }
-    let bytes = Texts.parse_u64(text = size) else { return .number }
-    if not sorted(a = previous, b = name) { return .unsorted }
+    if not unhex(digits, hash) { l.refuse(.hash) }
+    let _ = l.number(bytes)
+    if not Views.is_less(a = previous, b = name) { l.refuse(.unsorted) }
     previous = name
-    n += 1
-    if Views.equal(a = key, b = "stub ") and Views.equal(a = name, b = platform) {
-      for i in 0..32 { m.stub[i] = hash[i] }
+    if key == "stub " and name == Os.system {
+      m.stub = hash
       m.has_stub = true
     }
   }
-  return if worlds and n > worlds_most then .worlds else .none
 }
 
-// Parses sorted "object <hash> <size>" lines and rejects any digest already listed in roled.
-fn objects(r: &Texts.Cursor, roled: [u8]) -> Refusal {
-  let start = r.rest
-  let fields = stack(Texts.Cursor)
+// Parses sorted "object <hash> <size>" lines and rejects any digest that is already in one of the role lines in roled.
+fn objects(l: &Lines, roled: [u8]) {
   let hash = stack([u8; 32])
   var previous: [u8] = ""
-  while at(r = &r, key = "object ") bound 1048576 {
-    let refused = take(r = &r, key = "object ", fields = &fields)
-    if refused != .none { return refused }
-    let digits = Texts.read_until(r = &fields, delimiter = ' ') else { return .form }
-    let size = last(fields = &fields) else { return .form }
-    if not unhex(text = digits, to = hash) { return .hash }
-    let bytes = Texts.parse_u64(text = size) else { return .number }
-    if not sorted(a = previous, b = digits) { return .unsorted }
+  var twice = false
+  while l.is_next("object ") bound 1048576 {
+    l.take("object ")
+    let digits = l.word()
+    let bytes = l.last()
+    if not unhex(digits, hash) { l.refuse(.hash) }
+    let _ = l.number(bytes)
+    if not Views.is_less(a = previous, b = digits) { l.refuse(.unsorted) }
     previous = digits
+    let r = stack(Texts.Cursor)
+    let role = stack(Listed)
+    r.rest = roled
+    while next_listed(r = &r, to = &role) bound 1048576 { if role.digits == digits { twice = true } }
   }
-  let line = stack(Texts.Cursor)
-  let role = stack(Texts.Cursor)
-  role.rest = roled
-  // At most 52 role lines: win/linux stubs and nodes plus up to 48 worlds.
-  while length(role.rest) > 0 bound 64 {
-    fields.rest = Texts.read_until(r = &role, delimiter = '\n') else { break }
-    let kind = Texts.read_until(r = &fields, delimiter = ' ') else { break }
-    let name = Texts.read_until(r = &fields, delimiter = ' ') else { break }
-    let wanted = Texts.read_until(r = &fields, delimiter = ' ') else { break }
-    line.rest = start
-    while Texts.consume_prefix(r = &line, prefix = "object ") bound 1048576 {
-      if Texts.consume_prefix(r = &line, prefix = wanted) { return .unsorted }
-      let rest = Texts.read_until(r = &line, delimiter = '\n') else { break }
-    }
-  }
-  return .none
+  if twice { l.refuse(.unsorted) }
 }
 
-/// Parses a manifest from `text` for `platform` ("win" or "linux") into `m`. Returned views borrow from `text`.
-export fn manifest(text: [u8], platform: [u8], m: &Manifest) -> Refusal {
-  var refused = written(text = text)
-  if refused != .none { return refused }
-  let r = stack(Texts.Cursor)
-  let field = stack(Texts.Cursor)
-  r.rest = text
-  let title = Texts.read_until(r = &r, delimiter = '\n') else { return .ended }
-  if not Views.equal(a = title, b = "puck-release 1") { return .form }
-  refused = one(r = &r, key = "channel ", to = &field)
-  if refused != .none { return refused }
-  m.channel = field.rest
-  if not Http.is_channel(text = m.channel) { return .channel }
-  refused = one(r = &r, key = "sequence ", to = &field)
-  if refused != .none { return refused }
-  let sequence = Texts.parse_u64(text = field.rest) else { return .number }
-  m.sequence = sequence
-  refused = one(r = &r, key = "parent ", to = &field)
-  if refused != .none { return refused }
-  if not unhex(text = field.rest, to = m.parent) { return .hash }
-  if sequence == 0 or (sequence == 1) != Views.is_zero(of = m.parent) { return .parent }
-  let lines = r.rest
+/// Parses a manifest from [text] into [m]. Returned views borrow from [text].
+export fn manifest(text: [u8], m: &Manifest) -> Refusal {
+  let l = stack(Lines)
+  l.open(text = text, title = "puck-release 1")
+  m.channel = l.one("channel ")
+  if not Http.is_channel(text = m.channel) { l.refuse(.channel) }
+  let sequence = l.one("sequence ")
+  m.sequence = l.number(sequence)
+  let parent = l.one("parent ")
+  if not unhex(parent, m.parent) { l.refuse(.hash) }
+  if m.sequence == 0 or (m.sequence == 1) != Views.is_zero(of = m.parent) { l.refuse(.parent) }
+  let lines = l.after.rest
   m.has_stub = false
-  refused = roles(r = &r, key = "stub ", platform = platform, m = &m)
-  if refused == .none { refused = roles(r = &r, key = "node ", platform = platform, m = &m) }
-  if refused == .none { refused = roles(r = &r, key = "world ", platform = platform, m = &m) }
-  if refused == .none { refused = objects(r = &r, roled = before(whole = lines, rest = r.rest)) }
-  if refused != .none { return refused }
-  m.listed = before(whole = lines, rest = r.rest)
-  refused = one(r = &r, key = "signer ", to = &field)
-  if refused != .none { return refused }
-  if not unhex(text = field.rest, to = m.signer) { return .hash }
-  m.signed = before(whole = text, rest = r.rest)
-  refused = signature(r = &r, to = m.signature)
-  if refused != .none { return refused }
-  return if length(r.rest) == 0 then .none else .form
+  l.roles(key = "stub ", m = &m)
+  l.roles(key = "node ", m = &m)
+  l.roles(key = "world ", m = &m)
+  let roled = l.so_far(lines)
+  l.objects(roled)
+  m.listed = l.so_far(lines)
+  let signer = l.one("signer ")
+  if not unhex(signer, m.signer) { l.refuse(.hash) }
+  m.signed = l.so_far(text)
+  return l.signature(&m.signature)
 }
 
-/// Parses a signer certificate from `text` into `c`. Returned views borrow from `text`.
+/// Parses a signer certificate from [text] into [c]. Returned views borrow from [text].
 export fn certificate(text: [u8], c: &Certificate) -> Refusal {
-  var refused = written(text = text)
-  if refused != .none { return refused }
-  let r = stack(Texts.Cursor)
-  let field = stack(Texts.Cursor)
-  r.rest = text
-  let title = Texts.read_until(r = &r, delimiter = '\n') else { return .ended }
-  if not Views.equal(a = title, b = "puck-cert 1") { return .form }
-  refused = public_key(r = &r, named = "key ", to = c.key)
-  if refused != .none { return refused }
-  refused = one(r = &r, key = "channels ", to = &field)
-  if refused != .none { return refused }
-  c.channels = field.rest
+  let l = stack(Lines)
+  l.open(text = text, title = "puck-cert 1")
+  l.public_key(key = "key ", to = &c.key)
+  c.channels = l.one("channels ")
   var previous: [u8] = ""
-  while true bound 4294967295 {
-    let channel = next_channel(r = &field)
-    if not Http.is_channel(text = channel) { return .channel }
-    if not sorted(a = previous, b = channel) { return .unsorted }
+  let r = stack(Texts.Cursor)
+  r.rest = c.channels
+  while length(r.rest) > 0 bound 4294967295 {
+    let channel = next_channel(&r)
+    if not Http.is_channel(text = channel) { l.refuse(.channel) }
+    if not Views.is_less(a = previous, b = channel) { l.refuse(.unsorted) }
     previous = channel
-    if length(field.rest) == 0 { break }
   }
   let channels = c.channels
-  if length(channels) > 0 and channels[length(channels) - 1] == 44 { return .channel }
-  refused = one(r = &r, key = "not-after ", to = &field)
-  if refused != .none { return refused }
-  let not_after = Texts.parse_u64(text = field.rest) else { return .number }
-  c.not_after = not_after
-  refused = public_key(r = &r, named = "root ", to = c.root)
-  if refused != .none { return refused }
-  c.signed = before(whole = text, rest = r.rest)
-  refused = signature(r = &r, to = c.signature)
-  if refused != .none { return refused }
-  return if length(r.rest) == 0 then .none else .form
+  if length(channels) == 0 or channels[length(channels) - 1] == ',' { l.refuse(.channel) }
+  let not_after = l.one("not-after ")
+  c.not_after = l.number(not_after)
+  l.public_key(key = "root ", to = &c.root)
+  c.signed = l.so_far(text)
+  return l.signature(&c.signature)
 }
 
-fn next_channel(r: &Texts.Cursor) -> [u8] {
-  let text = r.rest
-  let name = Texts.read_until(r = &r, delimiter = ',') else {
+positional fn next_channel(r: &Texts.Cursor) -> [u8] {
+  let names = r.rest
+  let name = r.read_until(',') else {
     r.rest = ""
-    return text
+    return names
   }
   return name
 }
 
-/// Returns `true` if `c` authorizes signing for `channel`.
+/// Returns `true` if [c] authorizes signing for [channel].
 export fn may_sign(c: &Certificate, channel: [u8]) -> bool {
   let r = stack(Texts.Cursor)
   r.rest = c.channels
   while length(r.rest) > 0 bound 4294967295 {
-    if Views.equal(a = next_channel(r = &r), b = channel) { return true }
+    if next_channel(&r) == channel { return true }
   }
   return false
 }
 
-/// Returns the role name on the next line in `r` starting with `key` and writes its digest to `plan`. Returns `none` if
-/// no matching line remains or if a matching line is malformed.
-export fn next_plan(r: &Texts.Cursor, key: [u8], plan: &[u8; 32]) -> [u8]? {
+// The words of a role or object line. An object has no name.
+struct Listed { kind: [u8] name: [u8] digits: [u8] size: [u8] }
+
+// Reads the next line of an accepted manifest, "" for each word that it lacks. Returns false after the last line.
+fn next_listed(r: &Texts.Cursor, to: &Listed) -> bool {
   let line = stack(Texts.Cursor)
-  while length(r.rest) > 0 bound 1048576 {
-    line.rest = Texts.read_until(r = &r, delimiter = '\n') else { break }
-    if not Texts.consume_prefix(r = &line, prefix = key) { continue }
-    let name = Texts.read_until(r = &line, delimiter = ' ') else { break }
-    let digits = Texts.read_until(r = &line, delimiter = ' ') else { break }
-    if not unhex(text = digits, to = plan) { break }
-    return name
+  line.rest = r.read_until('\n') else { return false }
+  to.kind = line.read_until(' ') else ""
+  to.name = ""
+  if to.kind != "object" { to.name = line.read_until(' ') else "" }
+  to.digits = line.read_until(' ') else ""
+  to.size = line.rest
+  return true
+}
+
+/// Returns the name in the next role line of [kind] in [r], the rest of an accepted manifest, and writes its digest to
+/// [plan]. Returns `none` if there is no such line.
+export fn next_plan(r: &Texts.Cursor, kind: [u8], plan: &[u8; 32]) -> [u8]? {
+  let line = stack(Listed)
+  while next_listed(r = &r, to = &line) bound 1048576 {
+    if line.kind != kind { continue }
+    if not unhex(line.digits, plan) { return none }
+    return line.name
   }
   return none
 }
 
-/// Searches manifest `text` for a line starting with `key` matching `name`. Returns `true` and writes its digest to
-/// `plan` if found; otherwise returns `false`.
-export fn plan_of(text: [u8], key: [u8], name: [u8], plan: &[u8; 32]) -> bool {
+/// Searches the accepted manifest [text] for the role [name] of [kind]. Returns `true` and writes its digest to [plan]
+/// if found; otherwise returns `false`.
+export fn plan_of(text: [u8], kind: [u8], name: [u8], plan: &[u8; 32]) -> bool {
   let lines = stack(Texts.Cursor)
   lines.rest = text
   while true bound 1048576 {
-    let listed = next_plan(r = &lines, key = key, plan = plan) else { break }
-    if Views.equal(a = listed, b = name) { return true }
+    let listed = next_plan(r = &lines, kind = kind, plan = plan) else { return false }
+    if listed == name { return true }
   }
   return false
 }
 
-/// Returns the byte size of the next artifact in `Manifest.listed` required by `platform`, writing its digest to
-/// `hash`, or `none` when no more entries remain.
-export fn next_needed(r: &Texts.Cursor, platform: [u8], hash: &[u8; 32]) -> u64? {
-  let line = stack(Texts.Cursor)
-  while length(r.rest) > 0 bound 1048576 {
-    line.rest = Texts.read_until(r = &r, delimiter = '\n') else { break }
-    let kind = Texts.read_until(r = &line, delimiter = ' ') else { break }
-    if not Views.equal(a = kind, b = "object") {
-      let name = Texts.read_until(r = &line, delimiter = ' ') else { break }
-      if not Views.equal(a = kind, b = "world") and not Views.equal(a = name, b = platform) { continue }
-    }
-    let digits = Texts.read_until(r = &line, delimiter = ' ') else { break }
-    let size = Texts.parse_u64(text = line.rest) else { break }
-    if not unhex(text = digits, to = hash) { break }
-    return size
+/// Returns the byte size of the next artifact in [Manifest.listed] that this platform requires, writing its digest to
+/// [hash], or `none` when no more entries remain.
+export fn next_needed(r: &Texts.Cursor, hash: &[u8; 32]) -> u64? {
+  let line = stack(Listed)
+  while next_listed(r = &r, to = &line) bound 1048576 {
+    if line.kind != "object" and line.kind != "world" and line.name != Os.system { continue }
+    if not unhex(line.digits, hash) { return none }
+    return Texts.parse_u64(text = line.size)
   }
   return none
 }

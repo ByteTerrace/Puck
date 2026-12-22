@@ -7,12 +7,12 @@ namespace Puck.Compiler;
 
 internal static partial class Why {
     /// <summary>What the node logs about a world that stopped: the last completed tick, the plan and the cause of the failed one, and the digest of its input if that was stored.</summary>
-    internal sealed partial record Stopped(string World, ulong Tick, string Plan, string Cause, string Input) {
-        [GeneratedRegex(@"^world (\S+) [0-9a-f]{8}: stopped after tick (\d+): tick \d+ of plan ([0-9a-f]{8}) failed: (.*?)(?:; its input is ([0-9a-f]{64}))?$")]
+    internal sealed partial record Stopped(string World, ulong Tick, string Plan, string Cause, string Input, string Id = "") {
+        [GeneratedRegex(@"^world (\S+) ([0-9a-f]{8}): stopped after tick (\d+): tick \d+ of plan ([0-9a-f]{8}) failed: (.*?)(?:; its input is ([0-9a-f]{64}))?$")]
         private static partial Regex Line();
 
         public static Stopped? Read(string line) => Line().Match(line) is { Success: true, Groups: var g }
-            ? new(g[1].Value, ulong.Parse(g[2].Value, System.Globalization.CultureInfo.InvariantCulture), g[3].Value, g[4].Value, g[5].Value) : null;
+            ? new(g[1].Value, ulong.Parse(g[3].Value, System.Globalization.CultureInfo.InvariantCulture), g[4].Value, g[5].Value, g[6].Value, g[2].Value) : null;
     }
 
     /// <summary>A tick that fails while a history is played.</summary>
@@ -27,14 +27,13 @@ internal static partial class Why {
     /// <summary>Returns the lines that tell an author which tick failed, at which source line, and with which values.</summary>
     /// <param name="root">Store of the run. It holds the save after the last completed tick and the input of the failed one.</param>
     internal static List<string> Explained(Compiled made, WorldProduct world, string root, Stopped stop) {
-        var identity = InstallRecord.Of(root).Worlds.Single(w => w.Of.Family == world.World).Of;
         Checkpoint? saved = null;
         for (var until = Environment.TickCount64 + (long)SavePatience.TotalMilliseconds; stop.Tick != 0; Thread.Sleep(20)) {
-            saved = LocalPlayer.Last(root, InstallRecord.Of(root), world.World);
+            saved = LocalPlayer.Last(root, InstallRecord.Of(root), world.World, stop.Id);
             if (saved?.Tick == stop.Tick) break;
             if (Environment.TickCount64 >= until) return Unplayed(made, stop);
         }
-        if (stop.Input.Length == 0) return Unplayed(made, stop);
+        if (stop.Input.Length == 0 || LocalPlayer.RowOf(InstallRecord.Of(root), world.World, stop.Id)?.Of is not { } identity) return Unplayed(made, stop);
         var history = new History(made, world, identity, stop.Tick, null, TickInput.Decode(LocalPlayer.Save(root, Digest.Parse(stop.Input, "INP01", "input"))));
         if (saved != null) {
             try {

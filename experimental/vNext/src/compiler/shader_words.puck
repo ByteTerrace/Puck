@@ -1,0 +1,463 @@
+/// Writes the code of a shader (ShaderCode) as a module of SPIR-V 1.6 for Vulkan 1.3: one entry point [main], whose
+/// interface names every global variable that it uses.
+///
+/// An id is given to what the module names when it is first named. Types and constants that are the same are one, as
+/// the standard asks (§2.8), so that equal shaders are equal words.
+module ShaderWords
+import Kinds
+import Lists
+import Maps
+import Memory
+import Pir
+import Rooms
+import ShaderCode
+import Spirv
+
+/// An input or output of a shader.
+export positional struct Port {
+  type: Pir.Type
+  built_in: u32        /// The number of the built-in value that it is, or [ShaderCode.nowhere] for one at a location.
+  location: u32 = 0
+}
+
+/// What a shader has to do with the outside.
+export struct Outside {
+  stage: Pir.Stage
+  local: u32x3         /// The size of a group of a compute stage.
+  inputs: Lists.List(Port)
+  outputs: Lists.List(Port)
+  /// The members of the push block, none for a shader that reads none.
+  members: Lists.List(Pir.Member)
+}
+
+// Storage classes, decorations and kinds of what a decoration says (SPIR-V 1.6 §3).
+const input: u32 = 1
+const output: u32 = 3
+const push_constant: u32 = 9
+const storage_buffer: u32 = 12
+const is_block: u32 = 2
+const array_stride: u32 = 6
+const built_in: u32 = 11
+const flat: u32 = 14
+const non_writable: u32 = 24
+const at_location: u32 = 30
+const at_binding: u32 = 33
+const descriptor_set: u32 = 34
+const at_offset: u32 = 35
+
+// The parts of the module that grow side by side, and the ids given so far.
+struct Writer {
+  notes: Lists.List(u32)         // the decorations
+  globals: Lists.List(u32)       // types, constants and variables
+  code: Lists.List(u32)
+  names: Lists.List(u32)         // what the entry point names
+  known: Maps.Index              // the types and constants by where they stand in [globals]
+  ids: Lists.List(u32)           // the id of each value, or 0
+  labels: Lists.List(u32)        // the id of each block, or 0
+  next: u32                      // the next id
+  math: u32                      // the id of GLSL.std.450, or 0
+  wide: bool                     // whether there are integers of 64 bits
+  signed_pair: u32               // the structs that stand for numbers of 128 bits, or 0
+  unsigned_pair: u32
+  inputs: u32                    // where the variables of each sort begin among [names]
+  outputs: u32
+  push: u32                      // the variables of the push block and the two buffers, or 0
+  shown: u32
+  computed: u32
+  from: Memory.Source
+  full: bool
+}
+
+positional fn fresh(w: &Writer) -> u32 {
+  let id = w.next
+  w.next = wrap(id + 1)
+  return id
+}
+
+positional fn put(w: &Writer, to: &Lists.List(u32), word: u32) {
+  if not Rooms.push(to = &to, item = word, from = &w.from) { w.full = true }
+}
+
+// Writes an instruction with [operands] to [to].
+positional fn say(w: &Writer, to: &Lists.List(u32), code: Spirv.Code, operands: [u32]) {
+  let head = code.head(length(operands))
+  if not Rooms.push(to = &to, item = head, from = &w.from)
+      or not Rooms.push_all(to = &to, items = operands, from = &w.from) {
+    w.full = true
+  }
+}
+
+// ---- types and constants
+
+// The id of the type or constant that [code] makes of [operands], among which its own id stands as 0: first for a type
+// and second for a constant. It is written if the module does not have it yet.
+positional fn unique(w: &Writer, code: Spirv.Code, operands: [u32]) -> u32 {
+  let own: u32 = if u16(code) < u16(Spirv.Code.constant_true) then 0 else 1
+  let n = length(operands)
+  let head = code.head(n)
+  var hash = hash(head)
+  for i in 0..n { hash = hash(operands[i], hash) }
+  if let at = w.known.find(hash = hash, same = (number) { is_same(w.globals.items, number, own, head, operands) }) {
+    return w.globals.items[u64(at) + 1 + own] else 0
+  }
+  let id = w.fresh()
+  let at = w.globals.count
+  w.put(&w.globals, head)
+  for i in 0..n { w.put(&w.globals, if i == own then id else operands[i]) }
+  if at > Maps.most or not Rooms.put_number(into = &w.known, hash = hash, number = at, from = &w.from) { w.full = true }
+  return id
+}
+
+// Whether the instruction at [at] of [words] is that with [head] and [operands], but for its id at [own].
+positional fn is_same(words: [u32], at: u32, own: u32, head: u32, operands: [u32]) -> bool {
+  let first = words[at] else { return false }
+  if first != head { return false }
+  let there = words[u64(at) + 1..u64(at) + 1 + length(operands)] else { return false }
+  for i in 0..length(operands) { if i != own and there[i] != operands[i] { return false } }
+  return true
+}
+
+positional fn integer(w: &Writer, bits: u32, is_signed: bool) -> u32 {
+  return w.unique(.type_int, [0, bits, if is_signed then 1 else 0])
+}
+
+positional fn pointer(w: &Writer, storage: u32, type: u32) -> u32 {
+  return w.unique(.type_pointer, [0, storage, type])
+}
+
+// A struct, of which each is its own: two of them can differ in their decorations.
+positional fn struct_of(w: &Writer, members: [u32]) -> u32 {
+  let id = w.fresh()
+  w.put(&w.globals, Spirv.head(code = .type_struct, operands = length(members) + 1))
+  w.put(&w.globals, id)
+  if not Rooms.push_all(to = &w.globals, items = members, from = &w.from) { w.full = true }
+  return id
+}
+
+positional fn type_id(w: &Writer, type: Pir.Type) -> u32 {
+  let bits = type.kind.bytes() * 8
+  if bits >= 64 { w.wide = true }
+  let is_signed = type.kind.is_signed()
+  if bits == 128 {
+    let known = if is_signed then w.signed_pair else w.unsigned_pair
+    if known != 0 { return known }
+    let word = w.integer(64, is_signed)
+    let id = w.struct_of([word, word])
+    if is_signed { w.signed_pair = id } else { w.unsigned_pair = id }
+    return id
+  }
+  let single = if type.kind == .bool then w.unique(.type_bool, [0])
+      else if type.kind == .float32 then w.unique(.type_float, [0, 32])
+      else w.integer(if bits == 64 then 64 else 32, is_signed or type.kind.is_fixed())
+  return if type.lanes > 1 then w.unique(.type_vector, [0, single, type.lanes]) else single
+}
+
+// A single number or truth value.
+positional fn constant(w: &Writer, type: Pir.Type, bits: u64) -> u32 {
+  let own = w.type_id(type)
+  if type.kind == .bool { return w.unique(if bits != 0 then .constant_true else .constant_false, [own, 0]) }
+  if type.kind.bytes() != 8 { return w.unique(.constant, [own, 0, wrap(bits)]) }
+  return w.unique(.constant, [own, 0, wrap(bits), wrap(bits >> 32)])
+}
+
+// The constant [n] of an `i32`, by which a member of a block is chosen.
+positional fn member(w: &Writer, n: u32) -> u32 { return w.unique(.constant, [w.integer(32, true), 0, n]) }
+
+// The id of a value.
+positional fn value_id(w: &Writer, g: &ShaderCode.Graph, v: u32) -> u32 {
+  let value = g.value(v)
+  if value.constant {
+    let single = value.type.lane()
+    let bits = value.bits
+    if value.type.lanes <= 1 { return w.constant(single, bits.x) }
+    let count: u32 in 2..=4 = clamp(value.type.lanes)
+    let parts = stack([u32; 6])
+    parts[0] = w.type_id(value.type)
+    parts[2] = w.constant(single, bits.x)
+    parts[3] = w.constant(single, bits.y)
+    if count > 2 { parts[4] = w.constant(single, bits.z) }
+    if count > 3 { parts[5] = w.constant(single, bits.w) }
+    return w.unique(.constant_composite, parts[0..count + 2])
+  }
+  return w.named(&w.ids, v)
+}
+
+// The id at [number] of [list], which it gets here if it has none.
+positional fn named(w: &Writer, list: &Lists.List(u32), number: u32) -> u32 {
+  let known = list.items[number] else { return 0 }
+  if known != 0 { return known }
+  let id = w.fresh()
+  let _ = list.set(index = number, item = id)
+  return id
+}
+
+positional fn label(w: &Writer, block: u32) -> u32 { return w.named(&w.labels, block) }
+
+// ---- the outside
+
+// Writes a decoration.
+positional fn note(w: &Writer, operands: [u32]) { w.say(&w.notes, .decorate, operands) }
+
+positional fn note_member(w: &Writer, operands: [u32]) { w.say(&w.notes, .member_decorate, operands) }
+
+positional fn variable(w: &Writer, storage: u32, type: u32) -> u32 {
+  let pointed = w.pointer(storage, type)
+  let id = w.fresh()
+  w.say(&w.globals, .variable, [pointed, id, storage])
+  return id
+}
+
+positional fn port(w: &Writer, p: Port, storage: u32, is_flat: bool) {
+  let id = w.variable(storage, w.type_id(p.type))
+  if p.built_in != ShaderCode.nowhere {
+    w.note([id, built_in, p.built_in])
+  } else {
+    w.note([id, at_location, p.location])
+    if is_flat { w.note([id, flat]) }
+  }
+  w.put(&w.names, id)
+}
+
+positional fn push_block(w: &Writer, o: &Outside) {
+  let types = stack(Lists.List(u32))
+  let members = o.members.used()
+  for i in 0..length(members) {
+    let type = w.type_id(members[i].type)
+    w.put(&types, type)
+  }
+  let block = w.struct_of(types.used())
+  w.note([block, is_block])
+  for i in 0..length(members) { w.note_member([block, u32(i), at_offset, members[i].offset]) }
+  w.push = w.variable(push_constant, block)
+  w.put(&w.names, w.push)
+}
+
+// A buffer of words. The array of both is one type, and the block of each its own.
+positional fn buffer(w: &Writer, binding: u32, is_first: bool, writes: bool) -> u32 {
+  let array = w.unique(.type_runtime_array, [0, w.type_id(ShaderCode.u32_type)])
+  if is_first { w.note([array, array_stride, 4]) }
+  let block = w.struct_of([array])
+  w.note([block, is_block])
+  if not writes { w.note_member([block, 0, non_writable]) }
+  w.note_member([block, 0, at_offset, 0])
+  let words = w.variable(storage_buffer, block)
+  w.note([words, descriptor_set, 0])
+  w.note([words, at_binding, binding])
+  w.put(&w.names, words)
+  return words
+}
+
+// ---- the code
+
+// Writes an instruction to the code.
+positional fn tell(w: &Writer, code: Spirv.Code, operands: [u32]) { w.say(&w.code, code, operands) }
+
+// Begins an instruction in the code, whose words follow by [more] and are counted by [close].
+positional fn open(w: &Writer, code: Spirv.Code) -> u32 {
+  let at = w.code.count
+  w.put(&w.code, code.head(0))
+  return at
+}
+
+positional fn more(w: &Writer, word: u32) { w.put(&w.code, word) }
+
+positional fn close(w: &Writer, at: u32) {
+  let head = w.code.items[at] else { return }
+  let _ = w.code.set(index = at, item = wrap(head + (w.code.count - at - 1) * 65536))
+}
+
+// The address of the part [first] of [base], and in that of [second] if it is not 0.
+positional fn chain(w: &Writer, type: u32, base: u32, first: u32, second: u32) -> u32 {
+  let id = w.fresh()
+  if second == 0 {
+    w.tell(.access_chain, [type, id, base, first])
+  } else {
+    w.tell(.access_chain, [type, id, base, first, second])
+  }
+  return id
+}
+
+// The address of the word at the value [index] of a buffer.
+positional fn word_place(w: &Writer, g: &ShaderCode.Graph, base: u32, index: u32) -> u32 {
+  let pointed = w.pointer(storage_buffer, w.type_id(ShaderCode.u32_type))
+  let first = w.member(0)
+  return w.chain(pointed, base, first, w.value_id(&g, index))
+}
+
+// Writes the load of the value [out] from [address].
+positional fn load_from(w: &Writer, g: &ShaderCode.Graph, out: u32, address: u32) {
+  w.tell(.load, [w.type_id(g.type_of(out)), w.value_id(&g, out), address])
+}
+
+positional fn port_id(w: &Writer, first: u32, n: u32) -> u32 { return w.names.items[u64(first) + n] else 0 }
+
+positional fn node(w: &Writer, g: &ShaderCode.Graph, n: ShaderCode.Node) {
+  let own = n.literal else 0
+  match n.what {
+    nothing { }
+    compute, math {
+      let is_math = n.what == .math
+      if is_math and w.math == 0 { w.math = w.fresh() }
+      let at = w.open(if is_math then .ext_inst else n.code)
+      w.more(w.type_id(g.type_of(n.out)))
+      w.more(w.value_id(&g, n.out))
+      if is_math {
+        w.more(w.math)
+        w.more(u16(n.math))
+      }
+      for k in 0..n.count { w.more(w.value_id(&g, ShaderCode.nth(n.arguments, k))) }
+      if let literal = n.literal { w.more(literal) }
+      w.close(at)
+    }
+    load_input { w.load_from(&g, n.out, w.port_id(w.inputs, own)) }
+    load_push {
+      let chosen = w.member(own)
+      let pointed = w.pointer(push_constant, w.type_id(g.type_of(n.out)))
+      w.load_from(&g, n.out, w.chain(pointed, w.push, chosen, 0))
+    }
+    load_shown { w.load_from(&g, n.out, w.word_place(&g, w.shown, n.arguments.x)) }
+    load_computed { w.load_from(&g, n.out, w.word_place(&g, w.computed, n.arguments.x)) }
+    store_word { w.store_to(&g, w.word_place(&g, w.computed, n.arguments.x), n.arguments.y) }
+    store_output { w.store_to(&g, w.port_id(w.outputs, own), n.arguments.x) }
+  }
+}
+
+positional fn store_to(w: &Writer, g: &ShaderCode.Graph, address: u32, value: u32) {
+  w.tell(.store, [address, w.value_id(&g, value)])
+}
+
+positional fn block(w: &Writer, g: &ShaderCode.Graph, number: u32) {
+  let b = g.blocks.items[number] else { return }
+  w.tell(.label, [w.label(number)])
+  for k in 0..b.phis.count {
+    let phi = g.phis.items[u64(b.phis.at) + k] else { return }
+    w.tell(.phi, [
+        w.type_id(g.type_of(phi.out)),
+        w.value_id(&g, phi.out),
+        w.value_id(&g, phi.values.x),
+        w.label(phi.from.x),
+        w.value_id(&g, phi.values.y),
+        w.label(phi.from.y)
+      ])
+  }
+  for k in 0..b.nodes.count {
+    let n = g.nodes.items[u64(b.nodes.at) + k] else { return }
+    w.node(&g, n)
+  }
+  if b.merge != ShaderCode.nowhere {
+    if b.turn != ShaderCode.nowhere {
+      w.tell(.loop_merge, [w.label(b.merge), w.label(b.turn), 0])
+    } else {
+      w.tell(.selection_merge, [w.label(b.merge), 0])
+    }
+  }
+  match b.exit {
+    open { }
+    jump { w.tell(.branch, [w.label(b.to)]) }
+    branch { w.tell(.branch_conditional, [w.value_id(&g, b.condition), w.label(b.to), w.label(b.other)]) }
+    leave { w.tell(.leave, []) }
+    drop { w.tell(.kill, []) }
+  }
+}
+
+// Puts the blocks that the first one leads to into [order], each before those that it leads to where no loop goes back:
+// the other way round from the order in which a walk that goes deep first leaves them.
+positional fn order_blocks(w: &Writer, g: &ShaderCode.Graph, order: &Lists.List(u32)) {
+  let seen = stack(Lists.List(u32))
+  let path = stack(Lists.List(u32))
+  for _ in 0..g.blocks.count { w.put(&seen, 0) }
+  w.put(&path, 0)
+  if w.full { return }
+  // How many of the ways out of a block the walk has taken, plus one, stands in `seen`.
+  while path.count > 0 bound greatest(u32) {
+    let at = path.items[path.count - 1] else { break }
+    let b = g.blocks.items[at] else { break }
+    let taken = seen.items[at] else { break }
+    let _ = seen.set(index = at, item = min(taken, 2) + 1)
+    let to = if taken == 0 and (b.exit == .jump or b.exit == .branch) then b.to
+        else if taken == 1 and b.exit == .branch then b.other
+        else ShaderCode.nowhere
+    if to == ShaderCode.nowhere {
+      path.count = sat(path.count - 1)
+      w.put(&order, at)
+    } else if seen.get(to) == 0 {
+      w.put(&path, to)
+    }
+  }
+  Lists.reverse(items = order.used())
+}
+
+// ---- the module
+
+const main: [u8] = "main"
+
+/// Writes the shader [g] with what [outside] says to words in room from [from], or returns `none` if there is not
+/// enough.
+export fn write(g: &ShaderCode.Graph, outside: &Outside, from: Memory.Source) -> [u32]? {
+  let w = stack(Writer)
+  w.from = from
+  w.next = 1
+  for _ in 0..g.values.count { w.put(&w.ids, 0) }
+  for _ in 0..g.blocks.count { w.put(&w.labels, 0) }
+  let is_fragment = outside.stage == .fragment
+  let is_compute = outside.stage == .compute
+  for p in outside.inputs.used() {
+    w.port(p, input, is_fragment and not p.type.kind.is_float())
+  }
+  w.outputs = w.names.count
+  // What a compute stage gives goes into the buffer.
+  if not is_compute { for p in outside.outputs.used() { w.port(p, output, false) } }
+  if outside.members.count > 0 { w.push_block(&outside) }
+  var reads_shown = false
+  var uses_computed = false
+  for n in g.nodes.used() {
+    if n.what == .load_shown { reads_shown = true }
+    if n.what == .load_computed or n.what == .store_word { uses_computed = true }
+  }
+  if reads_shown { w.shown = w.buffer(0, true, false) }
+  if uses_computed { w.computed = w.buffer(1, not reads_shown, is_compute) }
+  let entry = w.fresh()
+  let nothing = w.unique(.type_void, [0])
+  let function = w.unique(.type_function, [0, nothing])
+  w.tell(.function, [nothing, entry, 0, function])
+  let order = stack(Lists.List(u32))
+  w.order_blocks(&g, &order)
+  for k in 0..order.count {
+    let number = order.items[k] else { break }
+    w.block(&g, number)
+  }
+  w.tell(.function_end, [])
+
+  let out = stack(Lists.List(u32))
+  if not Rooms.push_all(to = &out, items = [0x07230203, 0x00010600, 0, w.next, 0], from = &w.from) { return none }
+  w.say(&out, .capability, [1])                // Shader
+  if w.wide { w.say(&out, .capability, [11]) }  // Int64
+  // The text GLSL.std.450.
+  if w.math != 0 { w.say(&out, .ext_inst_import, [w.math, 0x4C534C47, 0x6474732E, 0x3035342E, 0]) }
+  w.say(&out, .memory_model, [0, 1])           // Logical, GLSL450
+  w.put(&out, Spirv.head(code = .entry_point, operands = u64(w.names.count) + 4))
+  w.put(&out, if is_compute then 5 else if is_fragment then 4 else 0)
+  w.put(&out, entry)
+  w.put(&out, 0x6E69616D)      // The text main
+  w.put(&out, 0)
+  if not Rooms.push_all(to = &out, items = w.names.used(), from = &w.from) { return none }
+  if is_fragment {
+    w.say(&out, .execution_mode, [entry, 7])   // OriginUpperLeft
+    for p in outside.outputs.used() {
+      if p.built_in == 22 {
+        w.say(&out, .execution_mode, [entry, 12])            // DepthReplacing
+        // DepthLess: the shader gives no depth beyond that of the surface.
+        w.say(&out, .execution_mode, [entry, 15])
+      }
+    }
+  } else if is_compute {
+    w.say(&out, .execution_mode, [entry, 17, outside.local.x, outside.local.y, outside.local.z])   // LocalSize
+  }
+  if not Rooms.push_all(to = &out, items = w.notes.used(), from = &w.from)
+      or not Rooms.push_all(to = &out, items = w.globals.used(), from = &w.from)
+      or not Rooms.push_all(to = &out, items = w.code.used(), from = &w.from) {
+    return none
+  }
+  if w.full or g.full { return none }
+  return out.used()
+}

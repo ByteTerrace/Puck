@@ -338,7 +338,8 @@ public static unsafe partial class NodeLaws {
             replay.Between = () => { if (replay.Number("worlds[0]/state") is not (1 or Active)) replay.Quit(); };
             replay.Start(Boot(new BootWorld(of[Mill], World(first, "mill").Plan.Hash, tape) { Switches = new[] { new BootSwitch(stop.Tick + 1, World(mended, "mill").Plan.Hash) } }));
             Assert.Equal(0u, replay.Finish(), $"exit code of the replay:\n{string.Join('\n', replay.Log)}");
-            Line(replay, $"checkpoint {InstallRecord.Of(store.Path).Worlds.Single(w => w.Of.Family == "mill").Newer} after tick {ended[Mill]}");
+            var end = Checkpoint.Decode(store.Get(InstallRecord.Of(store.Path).Worlds.Single(w => w.Of.Family == "mill").Newer));
+            Line(replay, $"tick {end.Tick} chain {end.Chain} state {end.State}");
         }
         Console.WriteLine($"node/edit-that-fails: a `migrate` with a fault is refused, and a world whose first tick on a plan fails goes back to its last one");
     }

@@ -27,8 +27,21 @@ public static class Programs {
     /// <summary>Gets the path to <c>src/std</c> found from the working directory or application base, or null.</summary>
     public static string? Standard { get; } = (Home() ?? Home(AppContext.BaseDirectory)) is { } home ? Path.Combine(home, "src", "std") : null;
 
+    /// <summary>Gets the files of <c>src/std</c> as they are now. Its folders sort them for readers: a module is found by its name in any of them.</summary>
+    public static IEnumerable<string> StandardFiles => Standard is null ? [] : Directory.EnumerateFiles(Standard, "*.puck", SearchOption.AllDirectories);
+
+    /// <summary>Gets each file of <c>src/std</c> by the name of its module in lowercase.</summary>
+    internal static Dictionary<string, string> StandardModules() {
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var f in StandardFiles) files.TryAdd(Path.GetFileNameWithoutExtension(f), f);
+        return files;
+    }
+
+    /// <summary>Whether <paramref name="file"/>, a full path, lies in <c>src/std</c>.</summary>
+    internal static bool IsStandard(string file) => Standard is not null && file.StartsWith(Standard + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+
     /// <summary>Gets suggested module names from <c>src/std</c> filenames with the first letter capitalized.</summary>
-    public static IEnumerable<string> StandardNames => Standard is null ? [] : Directory.EnumerateFiles(Standard, "*.puck").Select(f => Path.GetFileNameWithoutExtension(f)).Select(n => char.ToUpperInvariant(n[0]) + n[1..]);
+    public static IEnumerable<string> StandardNames => StandardFiles.Select(f => Path.GetFileNameWithoutExtension(f)).Select(n => char.ToUpperInvariant(n[0]) + n[1..]);
 
     public static List<IReadOnlyList<string>> All(string home) {
         IEnumerable<string> Found(string path) => !path.Contains('*') ? [Path.Combine(home, path)] : Directory.GetFiles(Path.Combine(home, Path.GetDirectoryName(path)!), Path.GetFileName(path));
@@ -245,10 +258,12 @@ public sealed partial class ReferencePages {
                     }
                 }
             }
-            var uses = n.Page.In.Where(u => (name is not null || u.From != n.Page) && Is(n, u.Name)).ToList();
-            say(uses.Count == 0 ? "  No references in the loaded programs." : $"  {uses.Count} {(uses.Count == 1 ? "reference" : "references")}, by line:");
-            foreach (var by in uses.GroupBy(u => u.Name.Use).OrderBy(g => g.Key)) {
-                say($"  {by.Key.ToString().ToLowerInvariant()}");
+            var uses = n.Page.In.Where(u => (name is not null || u.From != n.Page) && Is(n, u.Name) && (u.Name.Use != Uses.Links || Ends(u.From, u.Name))).ToLookup(u => u.Name.Use);
+            var links = uses[Uses.Links].Count();
+            var used = uses.Sum(u => u.Count()) - links;
+            say(used == 0 ? "  No references in the loaded programs." : $"  {used} {(used == 1 ? "reference" : "references")}, by line:");
+            foreach (var by in uses.OrderBy(g => g.Key)) {
+                say(by.Key == Uses.Links ? $"  {links} {(links == 1 ? "link" : "links")} in comments, by line:" : $"  {by.Key.ToString().ToLowerInvariant()}");
                 foreach (var m in by.GroupBy(u => u.From).OrderBy(g => g.Key.File, StringComparer.Ordinal)) {
                     say($"    {Where(m.Key, m.Min(u => u.Name.At.Start))}  " + string.Join("; ", m.OrderBy(u => u.Name.At.Start).GroupBy(u => u.Name.Owner).Select(o => $"{(o.Key.Length == 0 ? m.Key.Name : o.Key)} {string.Join(' ', o.Select(u => m.Key.Syntax.Tree.Source.Position(u.Name.At.Start).Line).Distinct())}")));
                 }
@@ -263,7 +278,7 @@ public sealed partial class ReferencePages {
                         .SelectMany(u => all.Where(x => x.Page == u.From && x.Path.Length == 2 && x.Path[1] == u.Name.Owner && x.Item.Kind == SyntaxKind.Constant).Take(1)).ToList();
                     foreach (var constant in made) {
                         if (!seen.Add((constant.Page, constant.Path[1]))) continue;
-                        through.Add((constant, [.. constant.Page.In.Where(u => Is(constant, u.Name) && u.Name.Use != Uses.Mentions && !all.Any(x => x.Page == u.From && x.Path.Length == 2 && x.Path[1] == u.Name.Owner && x.Item.Kind == SyntaxKind.Constant))]));
+                        through.Add((constant, [.. constant.Page.In.Where(u => Is(constant, u.Name) && u.Name.Use != Uses.Links && !all.Any(x => x.Page == u.From && x.Path.Length == 2 && x.Path[1] == u.Name.Owner && x.Item.Kind == SyntaxKind.Constant))]));
                         Follow(constant);
                     }
                 }

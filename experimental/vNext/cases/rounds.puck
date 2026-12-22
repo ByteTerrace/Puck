@@ -41,7 +41,7 @@ script clock(least: u32 in 1..=9) {
   }
 }
 
-// It ends with the round that it closes, at its next `wait`: the new one has a `rest` of its own.
+// It ends with the round that it closes, at its next `wait`: the new one has a [rest] of its own.
 script rest() {
   over = true
   wait 3 ticks

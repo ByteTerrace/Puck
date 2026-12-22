@@ -16,16 +16,16 @@ struct State {
 }
 cell state
 
-/// Initializes the gate table to the zero-filled page at `table`, with all 64 gates closed.
+/// Initializes the gate table to the zero-filled page at [table], with all 64 gates closed.
 export fn init(table: ptr) { State(address(state)).gates = table }
 
-fn gate_at(index: u32) -> ptr { return State(address(state)).gates + (index & 63) * size(Gate) }
+positional fn gate_at(index: u32) -> ptr { return State(address(state)).gates + (index & 63) * size(Gate) }
 
-/// Dispatches a call through gate `index` (masked to 6 bits) with arguments `a` through `f`. Returns the target's
+/// Dispatches a call through gate [index] (masked to 6 bits) with arguments [a] through [f]. Returns the target's
 /// result (`0` for a class without one), or the gate's fallback value when closing, closed, or targeting null.
-export fn enter(index: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+export positional fn enter(index: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
   let s = &State(address(state))
-  let gate = &Gate(gate_at(index = index))
+  let gate = &Gate(gate_at(index))
   // Increment pins before reading closing so a swap that observes zero pins forces this call to see closing != 0.
   atomic_add(u64, address(s.pins), 1)
   let target = gate.target
@@ -34,16 +34,16 @@ export fn enter(index: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u
     result = target6(at = target, a = a, b = b, c = c, d = d, e = e, f = f)
     if gate.class & 0x100 == 0 { result = 0 }
   }
-  atomic_add(u64, address(s.pins), 0xFFFFFFFFFFFFFFFF)
+  atomic_add(u64, address(s.pins), greatest(u64))
   return result
 }
 
-/// Configures and opens gate `index` on `target` with fallback value `closed`. `class` encodes argument count in bits
+/// Configures and opens gate [index] on [target] with fallback value [closed]. [class] encodes argument count in bits
 /// 0..=3 (at most 6) and return-value presence in bit 8 (`0x100`); all other bits must be 0. Returns `false` for `index
-/// > 63` (ABI05) or an invalid `class` (ABI04).
+/// > 63` (ABI05) or an invalid [class] (ABI04).
 export fn set(index: u32, class: u32, target: ptr, closed: u64) -> bool {
   if index > 63 or class & 15 > 6 or class & 0xFFFFFEF0 != 0 { return false }
-  let gate = &Gate(gate_at(index = index))
+  let gate = &Gate(gate_at(index))
   atomic_exchange(u32, address(gate.open), 0)
   gate.target = target
   gate.closed = closed
@@ -63,7 +63,7 @@ export fn pinned() -> u64 { return atomic_add(u64, address(State(address(state))
 /// until the new node registers a target with `flags`.
 export fn reset() {
   for i in 0..64 {
-    let gate = &Gate(gate_at(index = i))
+    let gate = &Gate(gate_at(i))
     gate.open = 0
     gate.target = null
   }

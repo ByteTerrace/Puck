@@ -1,20 +1,20 @@
 # Standard modules
 
-From `experimental/vNext`, run `puckc reference src/std` for signatures and examples.
-Write `import Vectors` and `puckc` finds the module and its imports
-automatically. Name each new file after its module.
-See [shader overloads](../../spec/lang.md#built-ins) for float calls.
+`import Vectors` resolves by module name anywhere under `src/std`.
+Folders group related sources. Name files after their modules.
+Use `puckc reference src/std` for the [library](../../README.md).
 
-Memory that grows while the code runs comes from a source, [`Memory.Source`](memory.puck), which code is handed as
-`from: &Memory.Source` and asks with [`room`](../../spec/lang.md#room-from-a-source).
+Keep host and OS calls outside this tree. [Paging](../os/paging.puck)
+supplies system function addresses to [Pages](memory/pages.puck).
+Pass a [memory source](../../spec/lang.md#room-from-a-source) to code
+that needs to grow. Its owner controls the allocation lifetime.
 
-| Module | What it is |
-|---|---|
-| [Memory](memory.puck) | the source: what gives room, whoever it is |
-| [Arenas](arenas.puck) | room taken piece by piece and given back all at once, from the system or out of a buffer |
-| [Rooms](rooms.puck) | the lists of [Lists](lists.puck) and the maps of [Maps](maps.puck), growing by themselves from a source |
-| [Pages](pages.puck) | addresses and pages from the system, which an arena stands on |
+Use [P384](hashing/p384.puck) only on public data. Its operations take variable time.
 
-Keep these modules independent of the host and OS. Pages is handed the addresses of the system's functions, and a node
-finds them with [Paging](../os/paging.puck). Use [P384](p384.puck) only
-for public data. Its operations take variable time.
+Which of two neighbours to take:
+
+- Bytes of views that are long, or worked on often: [Views](memory/views.puck). `==` and a loop do for the rest.
+  [Bytes](memory/bytes.puck) is for `raw` code that has addresses and no lengths.
+- An arena for what dies together, a [heap](memory/heaps.puck) for what is freed one by one.
+- A [list](collections/lists.puck) for what is read in order, a [queue](collections/queues.puck) for what waits its
+  turn, a [map](collections/maps.puck) for what is found by a key.

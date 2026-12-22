@@ -18,8 +18,16 @@ sealed partial class Flow {
     /// <summary>Relations that a loop is tried with. Where two paths meet, one that follows on both is kept, though neither may say it in one word.</summary>
     public IReadOnlyList<(Term A, BigInteger More, Term B)> Asked { get; set; } = [];
 
+    /// <summary>
+    /// What a <c>let</c> tells of the condition that it was made under: its value lies in <c>True</c> where that held and in <c>False</c> where not. So of
+    /// <c>let c = if i &lt; n then s[i] else 0</c> a <c>c</c> that is not 0 tells that <c>i &lt; n</c>, until one of the names in the condition is written.
+    /// </summary>
+    Dictionary<Variable, (Expr Condition, Range True, Range False)> tellings = [];
+    public void Tells(Variable v, Expr condition, Range yes, Range no) => tellings = new(tellings) { [v] = (condition, yes, no) };
+    public (Expr Condition, Range True, Range False)? Told(Variable v) => tellings.TryGetValue(v, out var told) ? told : null;
+
     public Flow Clone() {
-        var f = new Flow { Dead = Dead };
+        var f = new Flow { Dead = Dead, tellings = tellings };
         f.InDoubt.UnionWith(InDoubt);
         foreach (var (k, v) in ranges) {
             f.ranges.Add(k, v);
@@ -98,6 +106,7 @@ sealed partial class Flow {
         (f.Gains, f.Changed) = (Either(a.Gains, b.Gains), a.Changed);
         f.sums = a.sums.Where(s => b.sums.ContainsKey(s.Key)).ToDictionary(s => s.Key, s => BigInteger.Max(s.Value, b.sums[s.Key]));
         f.places = new(a.places.Where(p => b.places.TryGetValue(p.Key, out var other) && other == p.Value));
+        f.tellings = a.tellings == b.tellings ? a.tellings : new(a.tellings.Where(t => b.tellings.TryGetValue(t.Key, out var other) && ReferenceEquals(other.Condition, t.Value.Condition)));
         return f;
     }
 }
@@ -140,10 +149,22 @@ public sealed partial class Checker {
     }
 
     /// <summary>Unpacks a stored optional value (<c>T?</c>) into its payload and presence flag.</summary>
+    /// <remarks>What was just filled in, <c>none</c>, and a choice between two show both as they are, so nothing is packed to be unpacked.</remarks>
     Expr Opened(Expr e) => e.Type is not Ty.Enum { Optional: true } kept ? e
+        : kept.Some.Of is not Ty.Array && Shown(e, new Ty.Maybe(kept.Some.Of!)) is { } shown ? shown
         : kept.Some.Of is Ty.Array many ? e is not MemoryRead place ? e
             : new Build(new Ty.Maybe(new Ty.View(many.Element, false, (uint)many.Count)), new Expr[] { Past(place.At, kept.Placed.Room), Present(place) })
         : Once(e, x => new Build(new Ty.Maybe(kept.Some.Of!), new Expr[] { new Taken(kept.Some.Of!, x, kept.Some), new Comparison(Cmp.Ne, new Taken(kept.Number, x, null), Constant(kept.Number, 0)) }));
+
+    Expr? Shown(Expr e, Ty.Maybe maybe) => e switch {
+        Filled { Holds: { } value } => new Build(maybe, new[] { value, Constant(Ty.Bool, 1) }),
+        Choose c => c with { Type = maybe, A = Opened(c.A), B = Opened(c.B) },
+        Literal { Range: { Low.IsZero: true, High.IsZero: true } } => None(maybe),
+        Build b when b.Parts.All(p => p is Literal { Range: { Low.IsZero: true, High.IsZero: true } }) => None(maybe),
+        _ => null,
+    };
+
+    static Expr None(Ty.Maybe maybe) => new Build(maybe, maybe.Leaves.Select(l => (Expr)new Literal(new Ty.Plain(l), Enumerable.Repeat(UInt128.Zero, l.Lanes).ToArray())).ToArray());
 
     /// <summary>Tests whether an optional array in memory has arrived.</summary>
     static Expr Present(MemoryRead place) => new Comparison(Cmp.Ne, new MemoryRead(Byte, place.At), Constant(Byte, 0));
@@ -307,6 +328,7 @@ public sealed partial class Checker {
             case SyntaxKind.ArrayType or SyntaxKind.ViewType: return Bad("T011", s.Span, new("Expected a value, but found a type") {
                     Help = "Pass a value or construct an instance of this type.",
                 }, Stand(s.Span, "0"));
+            case SyntaxKind.List when where == Where.Constant && want is Ty.View { IsRun: true } run: return Run(s, run);
             case SyntaxKind.List: return want is { IsUnknown: true } ? UnknownValue : want is null ? Bad("T011", s.Span, new("Cannot infer an array type for this list") {
                     Help = "For a table, declare `const table: [u32; 2] = [1, 2]`. For a vector, use parentheses.",
                 }, Stand(s.Span, "0"))
@@ -444,9 +466,6 @@ public sealed partial class Checker {
         var whole = hex || !text.Contains('.');
         // Defer non-numeric context mismatch to the caller rather than reporting a bogus literal type.
         var type = said?.Pir ?? (want?.Pir is { } w && w.IsNumeric ? w.Element : (want is null ? Alone(s) : whole ? Ty.I32 : InFloats ? Ty.Float32 : Ty.Fixed64).Pir!);
-        if (!whole) {
-            module.Decimals[s.Span] = new Ty.Plain(type);
-        }
         if (hex) {
             var digits = new string([.. text.Skip(2).TakeWhile(char.IsAsciiHexDigit)]);
             // A leading zero keeps the number positive.
@@ -518,7 +537,7 @@ public sealed partial class Checker {
         Did(new KeptBody.Deed.Interned(text));
         if (!strings.TryGetValue(text, out var name)) {
             var bytes = System.Text.Encoding.UTF8.GetBytes(text);
-            name = $"{FunctionSymbol.Made}text{Digest.Of(bytes).ToString()[..16]}";
+            name = $"{TextName}{Digest.Of(bytes).ToString()[..16]}";
             strings.Add(text, name);
             module.Tables.Add(new Table(name, PType.Of(Kind.U8), bytes.Select(b => (UInt128)b).ToArray()));
         }
@@ -526,7 +545,7 @@ public sealed partial class Checker {
     }
 
     Expr String(Syntax s, Ty? want) {
-        var text = s.Tree.TokenAt(s.First).Value!;
+        var text = s.Tree.ValueAt(s.First)!;
         if (want == Ty.Ptr) {
             Node(s.Span, "it takes the address of text");
             return Text(text + "\0");  // Pointer arguments include the NUL terminator. A view carries the UTF-8 byte count instead.
@@ -686,6 +705,7 @@ public sealed partial class Checker {
             var each = s.Nodes.Zip(given.Members, (n, m) => Unwrapped(() => Fit(n, m.Type))).ToArray();
             return each.Any(e => e.Type.IsUnknown) ? UnknownValue : new Build(given, each);
         }
+        if (want is Ty.Record { Positional: true } row) return RecordValue(s, row);
         var target = want?.Pir is { IsVector: true } v ? v : null;
         want = Shared(want, s.Nodes);
         var element = want?.Pir is { } t && (t.IsVector || t.IsNumeric) ? new Ty.Plain(t.Element) : null;
@@ -750,10 +770,15 @@ public sealed partial class Checker {
     /// <summary>Infers an expression's intrinsic type silently without reporting diagnostics; returns null if untyped.</summary>
     Ty? Own(Syntax s) {
         if (Flexible(s)) return null;
-        var quiet = Quiet();
-        var value = quiet.Bind(s, null);
-        var type = value is ShownStruct seen ? seen.Place.Type : value.Type;
-        return quiet.open ? null : type;
+        if (chain is not var (first, types) || s.First != first) return Asked();
+        return types.TryGetValue((s.End, choosing), out var known) ? known : types[(s.End, choosing)] = Asked();
+
+        Ty? Asked() {
+            var quiet = Quiet();
+            var value = quiet.Bind(s, null);
+            var type = value is ShownStruct seen ? seen.Place.Type : value.Type;
+            return quiet.open ? null : type;
+        }
     }
 
     /// <summary>Returns whether either untyped integer literal is negative.</summary>
@@ -774,7 +799,7 @@ public sealed partial class Checker {
     Checker Quiet(Diagnostics? to = null) {
         var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), doors, module.Previous, null, broken) {
             where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen, leftOpen = leftOpen,
-            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, widest = widest, ownState = ownState, tried = showing || tried, choosing = choosing, cuts = cuts, scripts = scripts,
+            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, widest = widest, chain = chain, ownState = ownState, tried = showing || tried, choosing = choosing, cuts = cuts, scripts = scripts,
         };
         // Share signature so decimal inference knows whether `float32` is in scope, but use a fresh function object to isolate calls and effects.
         quiet.current.Result = current.Result;
@@ -1098,7 +1123,7 @@ public sealed partial class Checker {
             return UnknownValue;
         }
         // Collect local and imported enums declaring this variant for the suggestion.
-        var could = module.Declarations.Keys.Select(k => (Text: k, Type: Own(k, s.Span))).Concat(doors.Every.SelectMany(i => i.Types.Select(t => (Text: $"{t}", Type: (Ty?)t))))
+        var could = module.Declarations.Keys.Select(k => (Text: k, Type: Own(k, s.Span))).Concat(doors.Shown.Select(t => (Text: $"{t}", Type: (Ty?)t)))
             .Where(x => x.Type is Ty.Enum of && of.Find(s.TextOf(name)) is not null).Select(x => x.Text).Distinct().ToList();
         return Bad("T037", s.Span, want is null or Ty.Plain { Type.IsNumeric: true } ? new($"Cannot infer enum type for `{s.Text}`") {
                 Help = want is not null ? "Use a value of the expected numeric type." : could.Count == 1 ? $"Qualify it as `{could[0]}{s.Text}`." : "Write the intended enum name before the dot.",
@@ -1289,7 +1314,7 @@ public sealed partial class Checker {
         // In a constant a member of a struct that is made there is what was written for it.
         if (where == Where.Constant && lane < 0 && Inside(pick) is { } written && IsConstant(written) && written.Type.Bare == type.Bare) return written;
         if (lane < 0 && type.IsText && from is Build && Inside(pick) is Build shown && rowTexts.ContainsKey(shown)) return shown;  // Not out of a sequence, whose steps it needs.
-        return (lane >= 0 ? pick with { Range = from.Range } : pick) is var made && type.Scalar is { IsFloat: false } && Inside(made) is { } part && part.Type == type ? made with { Range = part.Range } : made;
+        return (lane >= 0 && from.Type.Pir is not null ? pick with { Range = from.Range } : pick) is var made && type.Scalar is { IsFloat: false } && Inside(made) is { } part && part.Type == type ? made with { Range = part.Range } : made;
 
         // What a value that is built where it is read holds at this part: `shapes[k].at.y` has the range of the numbers written there.
         static Expr? Inside(Expr e) {
@@ -1448,13 +1473,16 @@ public sealed partial class Checker {
                 var range = Enumerable.Range(0, table.Count).Select(row => Range.Exactly(Literals.Number(wide, all.Select(c => c.Values[row]).ToArray()))).Aggregate((a, b) => a.Join(b));
                 return new Build(type, all.Select(_ => Number(Ty.U64)).ToArray()) { Range = range };
             }
+            // Where the run of this row begins among the bytes of all, and its length.
+            Expr Pointed(Ty.View type) => View(type, new Advance(new SymbolAddress(table.Pool!.Name), Number(new Ty.Plain(columns.Peek().Element))), In(Number(new Ty.Plain(columns.Peek().Element)), Ty.U64));
             Expr Texted(Expr view, int column) {
                 rowTexts[view] = new(name, column, i);
                 return view;
             }
             Expr Whole(Ty type) => type switch {
                 { IsUnknown: true } => UnknownValue,  // Element error already reported; no column emitted.
-                { IsText: true } => Texted(View((Ty.View)type, new Advance(new SymbolAddress(table.Pool!.Name), Number(new Ty.Plain(columns.Peek().Element))), In(Number(new Ty.Plain(columns.Peek().Element)), Ty.U64)), first - 2),
+                { IsText: true } => Texted(Pointed((Ty.View)type), first - 2),
+                { IsRun: true } => Pointed((Ty.View)type),
                 Ty.Record r => new Build(r, r.Members.Select(m => Whole(m.Type)).ToArray()),
                 Ty.Plain { Type.IsVector: true } v => Enumerable.Range(0, v.Type.Lanes).Select(_ => Number(v.Lane)).ToArray() is var lanes
                     ? new Build(v, lanes) { Range = v.Type.IsFloat ? default : lanes.Select(l => l.Range).Aggregate((a, b) => a.Join(b)) } : UnknownValue,
@@ -1557,6 +1585,80 @@ public sealed partial class Checker {
 
     // ---- Operators
 
+    /// <summary>Takes a reference to <paramref name="inner"/>, or a view of it that writes.</summary>
+    /// <param name="s">What says so: <c>&amp;x</c>, or the <c>x</c> of <c>x.f(...)</c>.</param>
+    /// <param name="writer">The function <c>f</c> that would change <c>x</c>, or null.</param>
+    Expr Address(Syntax s, Syntax inner, Ty? want, string? writer = null) {
+        Expr No(string code, Message why) => Bad(code, s.Span, writer is null ? why : new($"`{writer}` changes what stands before its dot, and {Quoted(inner.Text, "this expression")} cannot be changed here") {
+            Note = $"{why.Problem}.", Help = why.Help ?? why.Note,
+        }, Stand(s.Span, inner.Text));
+        // Bind once because an index expression may contain calls already run by an `else`.
+        var held = where is (Where.Tick or Where.Migrate) && RootOf(inner) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field ? field : null;
+        var passed = inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text) && held is not { Type.InPlace: true }) ? Unwrapped(() => BindPlace(inner, null, writable: true)) : PlaceOf(inner);
+        if (passed is MemoryRead { Type: Ty.Population } crowd) {
+            Turned(inner, Uses.Addresses);
+            return !crowd.Only ? OneOf(crowd, true) : No("N011", new($"Cannot change `{inner.Text}`, which is only read here") { Help = "Give the parameter the type `&" + ((Ty.Population)crowd.Type).Field + "`." });
+        }
+        if (passed is not null && See(passed) is { } seen) {
+            Turned(inner, Uses.Addresses);
+            return seen.Type.Writes ? passed.Type is Ty.View ? passed : View(seen.Type, After(seen.First, seen.At), seen.Length) : No("N011", new($"Cannot take writable reference to read-only view `{seen.Type}`") {
+                Help = "Pass the view without `&` to a read-only parameter, or supply writable storage.",
+            });
+        }
+        if ((InMemory(inner) || held is not null || RootOf(inner).Kind == SyntaxKind.Invoke) && passed is MemoryRead { Type: Ty.Record target } place) {
+            if (place.Only) {
+                // A name for it, to read.
+                return target.InPlace && want is not Ty.Ref ? OneOf(place, false, s.Span) : No("N011", new($"Cannot take writable reference to `{inner.Text}` through a read-only view") {
+                    Help = target.InPlace ? $"It is only read here. Give what it comes from a type with `&`, such as `&{target}`." : "Use a writable view (`&[T]`) to obtain a mutable reference.",
+                });
+            }
+            Turned(inner, Uses.Addresses);
+            if (place.Of is { } lives) {
+                ends = true;
+                return new HeldPlace(new Ty.Ref(target), place.At, lives, inner.Text, s.Span);
+            }
+            return new Retyped(new Ty.Ref(target), place.At);
+        }
+        if (passed is MemoryRead { Type: Ty.Enum { Holds: true } kept, Only: var only } m) {
+            if (only) {
+                return No("N011", new($"Cannot take writable reference to `{inner.Text}` through a read-only view") {
+                    Help = "Use a writable view (`&[T]`) to obtain a mutable reference.",
+                });
+            }
+            if (!kept.Optional) {
+                return No("T026", new($"Cannot take reference to payload enum `{kept}` directly") {
+                    Help = $"Use `match &{inner.Text} {{ ... }}` to bind a reference to a variant payload.",
+                });
+            }
+            if (kept.Some.Of is not Ty.Record there) {
+                return No("T026", new($"Cannot take reference to non-struct optional payload `{kept.Some.Of}`") {
+                    Help = $"Read the value directly and assign `{inner.Text}` whole.",
+                });
+            }
+            Turned(inner, Uses.Addresses);
+            return Once(m.At, at => new Build(new Ty.Maybe(new Ty.Ref(there)), new Expr[] { Held(at, kept, kept.Some, s.Span, inner.Text), new Comparison(Cmp.Ne, m with { Type = kept.Number, At = at }, Constant(kept.Number, 0)) }));
+        }
+        if (held is { Type: Ty.Enum { Holds: true } }) {
+            return No("T026", new($"Cannot take reference to payload in state field `{held.Name}` this way") {
+                Help = $"Pass `{inner.Text}` by value and assign `{held.Name}` whole.",
+            });
+        }
+        if (held is { Type: Ty.Record { InPlace: false } }) {
+            return No("T026", new($"Cannot take reference to by-value struct `{inner.Text}`") {
+                Note = "This state field holds the struct by value.",
+                Help = $"Pass `{inner.Text}` by value and assign the returned struct to `{held.Name}`.",
+            });
+        }
+        if (IsOwnState(s)) {
+            return Bad("T036", s.Span, new("`&state` can only be passed to a function taking `&State`") {
+                Help = "Pass `&state` directly as the `&State` argument of a local function call.",
+            }, Stand(s.Span, "0"));
+        }
+        return Unsaid(inner) ? UnknownValue : No("T026", new($"Cannot take reference `&` to {Quoted(inner.Text, "this expression")}") {
+            Note = "For a struct reference, use a struct in memory, such as an array element.",
+        });
+    }
+
     Expr Unary(Syntax s, Ty? want, bool saturate = false) {
         if (s.Nodes.Count == 0 || s.Operator is not { } op) {
             return UnknownValue;
@@ -1566,73 +1668,7 @@ public sealed partial class Checker {
             var b = Fit(inner, Ty.Bool);
             return b.Type.IsUnknown ? b : b is Literal l ? Constant(Ty.Bool, 1 - (BigInteger)l.Lanes[0]) : new Apply(Ty.Bool, UnaryOp.Not, b);
         }
-        if (op.Kind == TokenKind.Ampersand) {
-            // Bind once because an index expression may contain calls already run by an `else`.
-            var held = where is (Where.Tick or Where.Migrate) && RootOf(inner) is { Kind: SyntaxKind.Name } root && Find(root.Text) is { Kind: VariableKind.State } field ? field : null;
-            var passed = inner.Kind is SyntaxKind.Name or SyntaxKind.Part or SyntaxKind.Select or SyntaxKind.Element && !(inner.Kind == SyntaxKind.Name && !locals.ContainsKey(inner.Text) && held is not { Type.InPlace: true }) ? Unwrapped(() => BindPlace(inner, null, writable: true)) : PlaceOf(inner);
-            if (passed is MemoryRead { Type: Ty.Population } crowd) {
-                Turned(inner, Uses.Addresses);
-                return !crowd.Only ? OneOf(crowd, true) : Bad("N011", s.Span, new($"Cannot change `{inner.Text}`, which is only read here") { Help = "Give the parameter the type `&" + ((Ty.Population)crowd.Type).Field + "`." }, Stand(s.Span, inner.Text));
-            }
-            if (passed is not null && See(passed) is { } seen) {
-                Turned(inner, Uses.Addresses);
-                return seen.Type.Writes ? passed.Type is Ty.View ? passed : View(seen.Type, After(seen.First, seen.At), seen.Length) : Bad("N011", s.Span, new($"Cannot take writable reference to read-only view `{seen.Type}`") {
-                    Help = "Pass the view without `&` to a read-only parameter, or supply writable storage.",
-                }, Stand(s.Span, inner.Text));
-            }
-            if ((InMemory(inner) || held is not null || RootOf(inner).Kind == SyntaxKind.Invoke) && passed is MemoryRead { Type: Ty.Record target } place) {
-                if (place.Only) {
-                    // A name for it, to read.
-                    return target.InPlace && want is not Ty.Ref ? OneOf(place, false, s.Span) : Bad("N011", s.Span, new($"Cannot take writable reference to `{inner.Text}` through a read-only view") {
-                        Help = target.InPlace ? $"It is only read here. Give what it comes from a type with `&`, such as `&{target}`." : "Use a writable view (`&[T]`) to obtain a mutable reference.",
-                    }, Stand(s.Span, inner.Text));
-                }
-                Turned(inner, Uses.Addresses);
-                if (place.Of is { } lives) {
-                    ends = true;
-                    return new HeldPlace(new Ty.Ref(target), place.At, lives, inner.Text, s.Span);
-                }
-                return new Retyped(new Ty.Ref(target), place.At);
-            }
-            if (passed is MemoryRead { Type: Ty.Enum { Holds: true } kept, Only: var only } m) {
-                if (only) {
-                    return Bad("N011", s.Span, new($"Cannot take writable reference to `{inner.Text}` through a read-only view") {
-                        Help = "Use a writable view (`&[T]`) to obtain a mutable reference.",
-                    }, Stand(s.Span, inner.Text));
-                }
-                if (!kept.Optional) {
-                    return Bad("T026", s.Span, new($"Cannot take reference to payload enum `{kept}` directly") {
-                        Help = $"Use `match &{inner.Text} {{ ... }}` to bind a reference to a variant payload.",
-                    }, Stand(s.Span, inner.Text));
-                }
-                if (kept.Some.Of is not Ty.Record there) {
-                    return Bad("T026", s.Span, new($"Cannot take reference to non-struct optional payload `{kept.Some.Of}`") {
-                        Help = $"Read the value directly and assign `{inner.Text}` whole.",
-                    }, Stand(s.Span, inner.Text));
-                }
-                Turned(inner, Uses.Addresses);
-                return Once(m.At, at => new Build(new Ty.Maybe(new Ty.Ref(there)), new Expr[] { Held(at, kept, kept.Some, s.Span, inner.Text), new Comparison(Cmp.Ne, m with { Type = kept.Number, At = at }, Constant(kept.Number, 0)) }));
-            }
-            if (held is { Type: Ty.Enum { Holds: true } }) {
-                return Bad("T026", s.Span, new($"Cannot take reference to payload in state field `{held.Name}` this way") {
-                    Help = $"Pass `{inner.Text}` by value and assign `{held.Name}` whole.",
-                }, Stand(s.Span, inner.Text));
-            }
-            if (held is { Type: Ty.Record { InPlace: false } }) {
-                return Bad("T026", s.Span, new($"Cannot take reference to by-value struct `{inner.Text}`") {
-                    Note = "This state field holds the struct by value.",
-                    Help = $"Pass `{inner.Text}` by value and assign the returned struct to `{held.Name}`.",
-                }, Stand(s.Span, inner.Text));
-            }
-            if (IsOwnState(s)) {
-                return Bad("T036", s.Span, new("`&state` can only be passed to a function taking `&State`") {
-                    Help = "Pass `&state` directly as the `&State` argument of a local function call.",
-                }, Stand(s.Span, "0"));
-            }
-            return Unsaid(inner) ? UnknownValue : Bad("T026", s.Span, new($"Cannot take reference `&` to {Quoted(inner.Text, "this expression")}") {
-                Note = "For a struct reference, use a struct in memory, such as an array element.",
-            }, Stand(s.Span, inner.Text));
-        }
+        if (op.Kind == TokenKind.Ampersand) return Address(s, inner, want);
         if (op.Kind == TokenKind.Minus && inner.Kind == SyntaxKind.Number) {
             return Number(inner, want, true);
         }
@@ -1812,8 +1848,9 @@ public sealed partial class Checker {
                 (l, r) = (r, l);  // Text takes its length from what stands on the other side.
                 cmp = cmp.Mirrored;
             }
-            // Two vectors are equal if every lane is, and differ if any lane does.
-            if (cmp is Cmp.Eq or Cmp.Ne && (Laned(l) || Laned(r))) return AskedOfLanes(s, cmp == Cmp.Eq ? "all" : "any", s, cmp == Cmp.Eq);
+            // Two vectors are equal if every lane is, and differ if any lane does. A tuple beside a struct is no vector.
+            bool Row(Syntax tuple, Syntax beside) => tuple is { Kind: SyntaxKind.Group, Nodes.Count: > 1 } && Unwrapped(() => Own(beside)) is Ty.Record;
+            if (cmp is Cmp.Eq or Cmp.Ne && (Laned(l) || Laned(r)) && !Row(l, r) && !Row(r, l)) return AskedOfLanes(s, cmp == Cmp.Eq ? "all" : "any", s, cmp == Cmp.Eq);
             if (where != Where.Shader && (KeptIn(l) ?? KeptIn(r)) is { InPlace: true } array) {
                 var other = IsNone(l) ? r : l;
                 return cmp is not (Cmp.Eq or Cmp.Ne) || !IsNone(l) && !IsNone(r) ? Bad("T011", s.Span, new($"Cannot compare `{array}` whole") {
@@ -2214,10 +2251,13 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
-        if (Lies(a) && cmp is (Cmp.Eq or Cmp.Ne)) {
+        // Beside an array or a view of fixed length, a view whose length is known only when the code runs is asked for that first.
+        Range? Many(Expr e) => Entire(e) is { Count: { } n } ? Range.Exactly(n) : e.Type is Ty.View { One: false } v ? (LengthOf(e) is Read r ? ReadPlace(r.Place) : LengthOf(e))?.Range ?? v.Lengths : null;
+        var opens = where != Where.Shader && (Entire(a) ?? Entire(b)) is not null && Many(a) is { } many && Many(b) is { } others && (many != others || Entire(a) is null);
+        if (!opens && Lies(a) && cmp is (Cmp.Eq or Cmp.Ne)) {
             return Alike(cmp == Cmp.Eq, a, b, s);
         }
-        if (a.Type is Ty.View { One: false } && b.Type is Ty.View { One: false } && cmp is Cmp.Eq or Cmp.Ne && where != Where.Shader) {
+        if ((opens || a.Type is Ty.View { One: false } && b.Type is Ty.View { One: false }) && cmp is Cmp.Eq or Cmp.Ne && where != Where.Shader) {
             return SameViews(cmp == Cmp.Eq, a, b, s);
         }
         if (a.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && b.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && where != Where.Shader
@@ -2372,7 +2412,7 @@ public sealed partial class Checker {
     Expr Mismatch(Ty a, Ty b, Syntax l, Syntax r) {
         // Single-character string literal beside an integer indicates a character literal in double quotes.
         foreach (var (text, other) in new[] { (l, b), (r, a) }) {
-            if (text.Kind == SyntaxKind.Text && text.Tree.TokenAt(text.First).Value is [<= '\x7F'] && other is Ty.Plain { IsWhole: true, Type.IsVector: false }) {
+            if (text.Kind == SyntaxKind.Text && text.Tree.ValueAt(text.First) is [<= '\x7F'] && other is Ty.Plain { IsWhole: true, Type.IsVector: false }) {
                 var letter = $"'{text.Text[1..^1] switch { "'" => "\\'", "\\\"" => "\"", var inside => inside }}'";
                 return Bad("T001", text.Span, new($"Expected a number, but `{text.Text}` is a string literal") {
                     Help = $"Use a character literal in single quotes: `{letter}`.",
@@ -2963,6 +3003,9 @@ public sealed partial class Checker {
             case Apply { Op: UnaryOp.Not } n:
                 Narrow(n.A, !truth);
                 break;
+            case Read { Place: var p } when p.Type == Ty.Bool && IsWhole(p):
+                Tell(p.Root, Range.Exactly(truth ? 1 : 0));
+                break;
             case Sequence q:  // What runs first leaves the value as it is.
                 Narrow(q.Then, truth);
                 break;
@@ -3037,6 +3080,7 @@ public sealed partial class Checker {
         }
         if (Named(e) is { } p) {
             flow.Know(p, flow.Of(p).Meet(r));
+            if (IsWhole(p)) Tell(p.Root, flow.Of(p));
             // What is learned of a `let` that cannot change is learned of what it was made from, where that cannot have changed either or has not:
             // a store to the number that it was read from ends what is known of the two.
             if (IsWhole(p) && derived.TryGetValue(p.Root, out var made) && depth < MostDerived
@@ -3062,6 +3106,17 @@ public sealed partial class Checker {
             if (r.Low > a.Range.Low - b.Range.High) flow.Learn(y, more - plus + r.Low, x);
         }
     }
+
+    /// <summary>A `let` that is now known to lie in <paramref name="known"/> tells which way the condition went that it was made under.</summary>
+    void Tell(Variable v, Range known) {
+        if (telling == MostDerived || flow.Told(v) is not var (condition, yes, no) || known.IsEmpty) return;
+        telling++;
+        if (known.Meet(no).IsEmpty) Narrow(condition, true);
+        else if (known.Meet(yes).IsEmpty) Narrow(condition, false);
+        telling--;
+    }
+    /// <summary>How many conditions tell of each other at this point.</summary>
+    int telling;
 
     /// <summary>Records that a divisor producing a nonzero remainder has magnitude at least 2.</summary>
     void Nonzero(Expr d) {

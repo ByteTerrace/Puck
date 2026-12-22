@@ -82,7 +82,7 @@ static partial class Planting {
 
     static int Limit(Syntax loop) {
         for (var i = loop.First; i < loop.End; i++) {
-            var t = loop.Tree.Tokens[i];
+            var t = loop.Tree.TokenAt(i);
             if (t.Kind == TokenKind.OpenBrace) break;
             if (t.Kind == TokenKind.Name && loop.TextOf(t) == "bound") return t.Start;
         }
@@ -291,7 +291,7 @@ static partial class Planting {
         var named = new HashSet<string>(StringComparer.Ordinal);
         var waiting = new Queue<Syntax>(functions.Where(f => f.Kind == SyntaxKind.Constant));
         while (waiting.TryDequeue(out var of)) {
-            foreach (var name in Reach.Within(of).Where(n => n.Kind == SyntaxKind.Name).Select(n => n.Text).Where(named.Add).ToList()) {
+            foreach (var name in Reach.Names(of).Where(named.Add).ToList()) {
                 foreach (var f in functions.Where(f => f.Kind == SyntaxKind.Function && f.TextOf(f.Declared!.Value) == name)) waiting.Enqueue(f);
             }
         }
