@@ -22,11 +22,11 @@ import Texts
 
 // SHA-256(tag("puck.host.v1") || table text), spec/abi.md §5.
 const interface: [u8] = [
-  12, 113, 52, 184, 123, 171, 202, 158, 166, 40, 21, 179, 222, 22, 140, 106, 191, 241, 100, 57, 41, 0, 42, 104, 228, 67,
-  209, 254, 4, 200, 29, 198
+  151, 53, 25, 253, 142, 15, 71, 109, 108, 13, 202, 156, 170, 164, 200, 103, 172, 217, 111, 175, 235, 149, 117, 5, 216,
+  97, 132, 139, 197, 91, 159, 224
 ]
 
-const entry_count: u32 = 33
+const entry_count: u32 = 32
 
 struct State {
   next: ptr            // 32-byte digest of the plan that run swaps to on return code 1.
@@ -107,7 +107,6 @@ export fn table(directory: ptr) -> ptr {
   entries[29] = address(team)
   entries[30] = address(attempt)
   entries[31] = address(each)
-  entries[32] = address(forget)
   if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
   Cas.set_root(at = directory)
   let s = &State(address(state))
@@ -475,9 +474,6 @@ fn quit() -> ptr { return Os.quit_cell() }
 fn save(worlds: ptr, count: u32, wanted: ptr) {
   Saves.save(worlds = view_from_pointer(&[Identities.Save], worlds, min(count, Boots.worlds_most)), wanted = wanted)
 }
-
-// forget: takes worlds that questions started out of the index, with their saves (`Saves.forget`).
-fn forget(identities: ptr) { Saves.forget(gone = view_from_pointer(&[u64], identities, Boots.worlds_most)) }
 
 // saved: opens a local save or recording without network access. Sets *view and *length until release().
 // Returns 0 if verified, 1 if absent, 2 if hash verification failed, or 4 if unreadable.
