@@ -77,7 +77,8 @@ after the passes, by value and by the same shapes, and then counts the emitted
 instructions: each number that an instruction holds, by the 8, 32 or 64 bits that hold
 it; the forms that hold none, such as `xor r, r` for 0, `test r, r`, a scale in `lea`,
 `movzx` and `bzhi`; and the places where a form is longer than the shape of its number
-needs, such as a `movabs` of ten bytes for a number that fits 32 bits, each with a
+needs, such as a `movabs` of ten bytes for a number that fits 32 bits or that a
+register holds on every way there, each with a
 function to look at with `puckc ask Module.function --code`. It reads the instructions
 and follows no constant to the one that carries it; it changes no code. `--upper`
 counts the code for the upper target.
@@ -202,6 +203,14 @@ A vector constant other than zero, a `pshufb` mask among them, is read
 from read-only data: one copy per link, named by its type and lanes and
 aligned to its size. A scope reads it once; inside a loop it is read
 once before the outermost loop.
+
+A whole number that an instruction cannot hold is loaded into a register,
+and not a second time while the register still holds it. Between two
+labels the assembler knows what each general register was loaded with; it
+forgets a register at any instruction that may write it and every register
+at a call. A number of ten bytes that another register holds is copied in
+three. After a label nothing is known, so a way that joins loads again
+(`x86/kept`).
 
 Inline only imported [bodies that travel](../../spec/plan.md#1-products-and-their-keys).
 Plans can rebind other imports. Preserve entry frames and unwind data.
