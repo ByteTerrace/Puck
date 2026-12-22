@@ -276,6 +276,24 @@ export positional fn beside(d: &Draft.Draft, value: u32, nth: u32 in 0..2, above
   return if nth == 0 and op == .shift_right then Term(own, if a.low > 0 and b.low > 0 then 1 else 0) else none
 }
 
+// The operand [nth] of the product in [value], if that is `(x * y) >> n` and the other one is less than `2^n`: the whole
+// is less than it then, or 0 as it is.
+positional fn scaled(d: &Draft.Draft, value: u32, nth: u32 in 0..2) -> Term? {
+  let shift = d.code.maker(value)
+  if shift == nowhere or d.code.step(shift).op != .shift_right or not is_whole(&d, value) { return none }
+  let by = Draft.known(&d, d.code.read_at(shift, 1)).range
+  let product = d.code.maker(plain(&d, d.code.read_at(shift, 0)))
+  if product == nowhere or not by.is_one() or by.low < 0 or by.low > 254 { return none }
+  let step = d.code.step(product)
+  if step.op != .multiply or step.mode != .proved { return none }
+  let own = d.code.read_at(product, nth)
+  let a = Draft.known(&d, own).range
+  let b = Draft.known(&d, d.code.read_at(product, 1 - nth)).range
+  if a.is_empty() or b.is_empty() or a.low < 0 or b.low < 0 { return none }
+  if b.high >> clamp(u32(clamp(by.low, 0, 254)), 0, 254) != 0 { return none }
+  return Term(own, if a.low > 0 then 1 else 0)
+}
+
 // The same for the sum of fixed-point numbers that [op] makes of [own] and what lies in [by]. It stops at the ends of
 // its type, so where it may get there it is only known to go no further than it should, and no other way.
 positional fn beside_fixed(d: &Draft.Draft, value: u32, own: u32, by: Bounds.Range, op: Pir.Op, above: bool) -> Term? {
@@ -383,19 +401,48 @@ positional fn between(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
       best = max(best, sat(sat(sat(known.way + there.low) - within(known).high) + end.plus))
     }
     if at == a and known.way > 0 { return greatest(i256) }
-    var row = known.up
-    while row != 0 bound nowhere {
-      let fact = l.facts.get(wrap(row - 1)) else { break }
-      l.reach(&d, fact.high, sat(known.way + fact.gap))
-      row = fact.up
-    }
-    for nth in 0..2 {
-      let next = beside(&d, at, nth, true) else { continue }
-      let whole = term(&d, next.of)
-      if whole.of != nowhere { l.reach(&d, whole.of, sat(sat(known.way + next.plus) - whole.plus)) }
-    }
+    l.climb(&d, at)
   }
   return best
+}
+
+// Goes on from [at], which is on the way, to all that it is known to be no more than.
+positional fn climb(l: &Learned, d: &Draft.Draft, at: u32) {
+  let known = Draft.known(&d, at)
+  var row = known.up
+  while row != 0 bound nowhere {
+    let fact = l.facts.get(wrap(row - 1)) else { break }
+    l.reach(&d, fact.high, sat(known.way + fact.gap))
+    row = fact.up
+  }
+  for nth in 0..2 {
+    l.climb_to(&d, known.way, beside(&d, at, nth, true) else Term(nowhere, 0))
+    l.climb_to(&d, known.way, scaled(&d, at, nth) else Term(nowhere, 0))
+  }
+}
+
+positional fn climb_to(l: &Learned, d: &Draft.Draft, way: i256, next: Term) {
+  if next.of == nowhere { return }
+  let whole = term(&d, next.of)
+  if whole.of != nowhere { l.reach(&d, whole.of, sat(sat(way + next.plus) - whole.plus)) }
+}
+
+/// Whether some value of the type of [a] is known to be at least [a] and [more], so that their sum fits there. Of 256
+/// bits no range says that.
+export positional fn has_room(l: &Learned, d: &Draft.Draft, a: u32, more: i256) -> bool {
+  let from = term(&d, a)
+  if from.of == nowhere { return false }
+  wrap(l.turn += 1)
+  l.way.clear()
+  l.reach(&d, from.of, sat(0 - from.plus))
+  var k: u32 = 0
+  while k < l.way.count and k < patience bound patience {
+    let at = l.way.get(k) else { break }
+    k += 1
+    if d.code.type(at) == d.code.type(a) and Draft.known(&d, at).way >= more { return true }
+    l.climb(&d, at)
+  }
+  return false
 }
 
 /// Whether [a] and [more] is at most [b].
@@ -635,7 +682,21 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
     let two = Draft.known(&d, second).range
     if step.op == .prove or keeps(&d, step, one, at) {
       at = first
-    } else if not Draft.is_exact(step) or not is_whole(&d, at) {
+    } else if not is_whole(&d, at) {
+      return
+    } else if step.mode == .saturate and (step.op == .add or step.op == .subtract) and d.code.type(at).kind.bytes() <= 16 {
+      // At an end of its type the sum may go on past it.
+      let full = Bounds.full(d.code.type(at).kind)
+      let low = if now.low > full.low then now.low else least(i256)
+      let high = if now.high < full.high then now.high else greatest(i256)
+      if step.op == .subtract {
+        l.take_apart(&d, first, second, Bounds.between(low, high))
+        return
+      }
+      if not two.is_one() { return }
+      now = Bounds.between(low, high).plus(sat(0 - two.low))
+      at = first
+    } else if not Draft.is_exact(step) {
       return
     } else if (step.op == .add or step.op == .subtract) and two.is_one() {
       now = Bounds.between(now.low, now.high).plus(if step.op == .add then sat(0 - two.low) else two.low)
@@ -644,10 +705,7 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
       now = Bounds.between(now.low, now.high).plus(sat(0 - one.low))
       at = second
     } else if step.op == .subtract {
-      l.learn(&d, second, now.low, first)
-      l.learn(&d, first, sat(0 - now.high), second)
-      // What is taken away is no more than what it is taken from less what is left.
-      l.meet(&d, second, Bounds.between(least(i256), sat(l.range(&d, first).high - now.low)))
+      l.take_apart(&d, first, second, now)
       return
     } else if step.op == .remainder and two.is_one() and two.low > 0 and one.low >= 0 {
       now = dividing(one, max(two.low, 1), now)
@@ -669,6 +727,16 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
       return
     }
   }
+}
+
+// Learns that [a] less [b] lies in [left].
+positional fn take_apart(l: &Learned, d: &Draft.Draft, a: u32, b: u32, left: Bounds.Range) {
+  l.learn(&d, b, left.low, a)
+  l.learn(&d, a, sat(0 - left.high), b)
+  let least_of_b = l.range(&d, b).low
+  if left.low > least(i256) { l.meet(&d, a, Bounds.between(sat(left.low + least_of_b), greatest(i256))) }
+  // What is taken away is no more than what it is taken from less what is left.
+  l.meet(&d, b, Bounds.between(least(i256), sat(l.range(&d, a).high - left.low)))
 }
 
 // Notes that what [value] was made from is no less than its least number where it lies above it, and no more than its
