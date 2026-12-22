@@ -1,6 +1,7 @@
-/// Memory that is taken piece by piece and given back all at once: an arena. Taking moves one mark up, so it costs a
-/// few instructions and no search, and nothing is freed alone. It is the memory of whatever dies together: all that one
-/// compile makes, the scratch of one request. What must be freed piece by piece takes a heap.
+/// An arena is a bump allocator for objects that share a lifetime, such as the scratch data for one request or one
+/// compilation. Allocation usually takes a few instructions to advance a byte offset, with no free list to search. Save
+/// that offset with [mark] and pass it to [reset] to free everything allocated since. Use [Heaps] to free blocks in
+/// arbitrary order.
 ///
 ///     let arena = stack(Arenas.Arena)
 ///     if not Arenas.open(of = &arena, by = &system, most = 1 << 30) { return false }
@@ -8,64 +9,59 @@
 ///     ...
 ///     Arenas.close(of = &arena)
 ///
-/// An arena reserves a range of addresses once (which costs no memory) and makes pages of it hold memory as the mark
-/// reaches them, so what it has given never moves and it asks the system seldom: each time for half as much again as it
-/// holds, from 64 KiB to 4 MiB at a time. [mark] says where the mark stands and [reset] puts it back there, which frees
-/// all that was taken since. Memory far above the mark goes back to the system then, and [kept] bytes stay for the next
-/// round. [over] makes an arena of room that its owner already has, such as a `stack` buffer: it asks no system and
-/// ends where the room ends.
+/// [open] reserves a contiguous range of virtual addresses without committing any pages. Compilers and games can
+/// reserve far more space than they need, then grow in place without copying data or chaining blocks. To reduce system
+/// calls, [grow] aims to add half the committed size, between 64 KiB and 4 MiB. A larger request can commit more in one
+/// call.
 ///
-/// [root] makes an arena that lies at the start of its own room, before what it holds. Such an arena is one address:
-/// whoever has that has all of it, and the end of it is one [close].
+/// [over] uses a fixed buffer such as a `stack` array and makes no system calls. [root] stores the arena itself at the
+/// start of its first allocation. One pointer then identifies both the arena and its contents, and [close] releases
+/// both.
 ///
-/// Every byte above the mark is zero. So what [take] gives is zero, and what `room` makes of it are values as `stack`
-/// would start them, with no pass over them. [reset] clears what was in use, the system clears what it hands out. All
-/// room starts at a multiple of 16, which every type of the language is aligned to.
+/// All available bytes above the mark are zero. The system supplies zeroed pages and [reset] clears the bytes it keeps
+/// for reuse. That lets [take] return zeroed memory without clearing it again. `room` uses those zero bytes directly
+/// and skips struct defaults.
 ///
-/// An arena belongs to one thread at a time. What it gives is good until a [reset] below it or [close]: the views that
-/// `room` made are then views of memory that is somebody else's, and the language does not see that. Nothing of an
-/// arena reaches a state: a view cannot lie in one, and a world can import no `raw` module, so a tick finds no arena.
+/// Only one thread may use an arena at a time. The language cannot detect stale views after [reset] or [close]. A world
+/// cannot import a `raw` module or store views in `state`, so a `tick` cannot use an arena.
 ///
-/// The idea is old: Hanson, Fast Allocation and Deallocation of Memory Based on Object Lifetimes (1990); regions in
-/// Tofte and Talpin (1997). Reserving far more addresses than memory and committing behind the mark is how the arenas
-/// of today's compilers and games are built, so that nothing chains blocks and nothing is copied when one grows.
+/// See Hanson, Fast Allocation and Deallocation of Memory Based on Object Lifetimes (1990), and Tofte and Talpin on
+/// regions (1997).
 raw module Arenas
 import Bytes
 import Memory
 import Pages
 
-// The multiple that all room starts at.
 const aligned: u64 = Memory.aligned
 
-/// The bytes above the mark that [reset] leaves holding memory, for the next round.
+/// [reset] keeps up to 1 MiB of committed space above the mark, then rounds the end up to a page boundary.
 export const kept: u64 = 1 << 20
 
-// The least and the most that the arena asks the system for at a time.
+// The least and the most bytes that [grow] commits ahead. A single allocation can require more.
 const least_step: u64 = 65536
 const most_step: u64 = 1 << 22
 
-/// An arena: a range of addresses and the mark in it.
+/// An arena tracks a byte offset within a contiguous range of addresses.
 export struct Arena {
-  /// What `room` takes: the functions of this module, and this arena. It holds the arena's own address, so an arena
-  /// that is open stays where it is.
+  /// Pass this source to `room`. It points back to the arena, so keep the arena at a fixed address while open.
   source: Memory.Source
-  /// The system that gives the memory, a [Pages.System], or null over room that the owner gave.
+  /// Backing [Pages.System] pointer, or `null` for a buffer-backed arena opened with [over].
   by: ptr
-  /// Where the range starts, or null for an arena that is not open.
+  /// Base address of the allocation range, or `null` when closed.
   base: ptr
-  /// The mark: how many bytes are in use.
+  /// The mark: how many bytes are in use, including alignment padding.
   used: u64 in 0..=1 << 46 = 0
-  /// How many bytes from the start hold memory.
+  /// Committed bytes starting at [base] (equal to [most] for [over] arenas).
   ready: u64 in 0..=1 << 46 = 0
-  /// How many bytes the range has.
+  /// Reserved capacity in bytes.
   most: u64 in 0..=1 << 46 = 0
-  /// The most bytes that were ever in use, which says how large [most] had to be.
+  /// High-water mark of [used] in bytes, useful for sizing [most].
   peak: u64 in 0..=1 << 46 = 0
 }
 
-/// Opens [of] on a range of [most] bytes of addresses from the system [by], rounded up to [Pages.step]. No memory is
-/// taken yet. Returns `false` if the system gives no such range, or [most] is zero or more than [Pages.most]. [by] has
-/// to stay where it is while the arena is open.
+/// Opens [of] by reserving [most] bytes through [by], rounded up to a multiple of [Pages.step]. No pages are committed
+/// yet. Returns `false` if the size is zero, exceeds [Pages.most] or cannot be reserved. Keep [by] at a fixed address
+/// until [close].
 export fn open(of: &Arena, by: &Pages.System, most: u64) -> bool {
   of.start(base = null, bytes = 0)
   let bytes = Pages.whole(bytes = most) else { return false }
@@ -76,10 +72,12 @@ export fn open(of: &Arena, by: &Pages.System, most: u64) -> bool {
   return true
 }
 
-/// Opens an arena on a range as [open] does and puts it at the start of its own room, followed by zero up to [bytes]
-/// bytes from where it lies. Returns that place, a multiple of [Pages.step], or null if the system gives no such range
-/// or the arena does not fit into [bytes]. A struct whose first member is an [Arena] lies there whole, and has the
-/// arena in it to take more from. [close] ends all of it; a [reset] below [bytes] would clear the arena itself.
+/// Returns a pointer to an arena stored at the start of its first allocation. [open] reserves [most] bytes through
+/// [by]. The first allocation spans [bytes] bytes on a [Pages.step] boundary. Everything after the header in that
+/// allocation starts at zero. Returns `null` if the header cannot fit or either [open] or [take] fails.
+///
+/// For a struct whose first field is an [Arena], request the size of the whole struct. Never call [reset] below
+/// [bytes], since that would erase the arena itself. Use [close] to release it.
 export fn root(by: &Pages.System, most: u64, bytes: u64) -> ptr {
   let first = stack(Arena)
   if bytes < size(Arena) or not first.open(by = &by, most = most) { return null }
@@ -94,8 +92,9 @@ export fn root(by: &Pages.System, most: u64, bytes: u64) -> ptr {
   return at
 }
 
-/// Makes [of] an arena of the room [room], whose bytes are zero, as `stack` gives them. It asks no system: when the
-/// room is used up, nothing more is given. The first room starts at the first multiple of 16 in it.
+/// Opens [of] over a zeroed buffer supplied by the caller. [room] must stay valid until [close]. Allocation starts at
+/// the first 16-byte boundary and stops at the end of the buffer. The arena stays closed if even the alignment padding
+/// does not fit.
 export fn over(of: &Arena, room: &[u8]) {
   let at = address(room)
   let skip = wrap(aligned - u64(at) % aligned) % aligned
@@ -107,17 +106,16 @@ export fn over(of: &Arena, room: &[u8]) {
   }
 }
 
-// Makes [of] an empty arena of [bytes] bytes from [base], none of which holds memory yet.
+// [open] and [over] both need a fresh [Arena.source] that points back to [of].
 fn start(of: &Arena, base: ptr, bytes: u64) {
   let source = Memory.Source(take = address(take), resize = address(resize), of = address(of))
   of = Arena(source = source, by = null, base = base, most = min(bytes, Pages.most))
 }
 
-/// Returns whether [of] is open.
+/// Returns `true` if [of] has a base address, even if no bytes remain.
 export fn is_open(of: &Arena) -> bool { return of.base != null }
 
-// Moves the mark to [end], in memory that the system gives if need be. Returns `false`, and moves nothing, if the range
-// is shorter or the system has none.
+// Move the mark to byte offset [end] and record the peak. Leave both unchanged on failure.
 fn move_mark(of: &Arena, end: u64) -> bool {
   if end > of.most or (end > of.ready and not of.grow(end)) { return false }
   of.used = end
@@ -125,16 +123,16 @@ fn move_mark(of: &Arena, end: u64) -> bool {
   return true
 }
 
-// Makes the range hold memory up to [end] bytes at least.
+// Commit at least [end] bytes in total. Round the growth target up to a multiple of [least_step].
 fn grow(of: &Arena, end: u64 in 0..=1 << 46) -> bool {
   let ready = of.ready
   if of.by == null { return false }
   let ahead = max(end, ready + clamp(ready / 2, least_step, most_step))
-  // The system may still have what is needed, where it has no more than that.
+  // If the extra space is unavailable, retry with just the pages the allocation needs.
   return of.commit(end = ahead, step = least_step) or of.commit(end = end, step = Pages.page)
 }
 
-// Makes the range hold memory up to the next multiple of [step] from [end] on, or to its own end.
+// Commits pages up to [end] rounded up to power-of-two [step], capped at [Arena.most].
 fn commit(of: &Arena, end: u64 in 0..=1 << 47, step: u64 in 1..=least_step) -> bool {
   let ready = of.ready
   let to = min((end + (step - 1)) & ~(step - 1), of.most)
@@ -144,8 +142,8 @@ fn commit(of: &Arena, end: u64 in 0..=1 << 47, step: u64 in 1..=least_step) -> b
   return true
 }
 
-/// Gives [bytes] bytes that are zero and start at a multiple of 16, or null if the arena has no room for them or is not
-/// open. This is what `room` asks of the arena's source for a new view.
+/// Allocates [bytes] zeroed bytes on a 16-byte boundary for `room`. Returns `null` if [of] is closed, the request
+/// exceeds capacity or the system cannot commit enough pages. Even a zero-byte request can consume padding.
 export fn take(of: &Arena, bytes: u64) -> ptr {
   let base = of.base
   if base == null or bytes > Pages.most { return null }
@@ -153,12 +151,13 @@ export fn take(of: &Arena, bytes: u64) -> ptr {
   return if of.move_mark(start + bytes) then base + start else null
 }
 
-/// Makes the room of [had] bytes at [at], which [take] or this function gave, one of [bytes] bytes, and returns where
-/// it lies then, or null if the arena has no room for that, in which case nothing changed. The first `min(had, bytes)`
-/// bytes stay as they were and the rest is zero. The room that was taken last grows and shrinks where it lies, and
-/// gives what it loses back. Any other room stays where it is if it does not grow, and else moves to new room: the old
-/// one is then no longer in use, and stays until a [reset]. With [bytes] zero the room is given back, which frees it if
-/// it was taken last. This is what `room` asks of the arena's source for a view that it had before.
+/// Resizes the allocation at [at] from [had] to [bytes] bytes and returns its address. Pass the address and size from
+/// [take] or a previous resize. A `null` address or an old size of zero requests a new allocation. On failure the
+/// function returns `null` and leaves the old allocation intact.
+///
+/// The first min([had], [bytes]) bytes keep their values and any new bytes are zero. A block ending at the mark grows
+/// or shrinks in place. Earlier blocks move only to grow. Their old space remains in use until [reset]. A new size of
+/// zero frees the block but reclaims space only at the mark. `room` uses this operation to resize views.
 export fn resize(of: &Arena, at: ptr, had: u64, bytes: u64) -> ptr {
   let base = of.base
   if base == null or bytes > Pages.most or had > Pages.most { return null }
@@ -167,7 +166,7 @@ export fn resize(of: &Arena, at: ptr, had: u64, bytes: u64) -> ptr {
   let used = of.used
   if start > used or had > used - start { return null }
   if start + had == used {
-    // The last room: the mark moves.
+    // Clear the discarded tail before moving the mark so the next allocation sees zeros.
     if bytes < had { Bytes.fill(to = at + bytes, value = 0, count = had - bytes) }
     return if of.move_mark(start + bytes) then at else null
   }
@@ -177,18 +176,19 @@ export fn resize(of: &Arena, at: ptr, had: u64, bytes: u64) -> ptr {
   return to
 }
 
-/// Returns the mark: how many bytes are in use. [reset] takes it.
+/// Returns the current byte offset in [of]. Pass it to [reset] to discard subsequent allocations.
 export fn mark(of: &Arena) -> u64 in 0..=1 << 46 { return of.used }
 
-/// Puts the mark back to [to], which [mark] returned: all room taken since is free, and views of it are views of
-/// nothing. With 0 the arena is empty. Memory more than [kept] bytes above the mark goes back to the system. A mark
-/// above the one that stands does nothing.
+/// Rewinds [of] to byte offset [to] and invalidates views into the discarded bytes. Pass a saved [mark]. Zero empties
+/// the arena and would erase the header of a [root] arena. Offsets at or above the mark have no effect. The arena
+/// decommits whole system pages beyond the [kept] bytes above the new mark and clears all other discarded bytes. An
+/// arena opened with [over] clears the entire discarded region.
 export fn reset(of: &Arena, to: u64) {
   let base = of.base
   let used = of.used
   if base == null or to >= used { return }
   if of.by != null {
-    // What stays holds memory up to a whole page that is [kept] bytes above the mark at most.
+    // A partial page must stay committed even if that leaves more than [kept] bytes above the mark.
     let ready = of.ready
     let stay = min((to + kept + (Pages.page - 1)) / Pages.page * Pages.page, ready)
     if stay < ready {
@@ -200,8 +200,8 @@ export fn reset(of: &Arena, to: u64) {
   of.used = to
 }
 
-// An arena over room of its owner beside an array that says what each byte of the room must hold: zero above the mark,
-// and below it what was written. Room that is taken, made longer or shorter, or freed lies where the marks say.
+// `right` tracks the expected contents as blocks grow, move and shrink. After each operation the bytes below the mark
+// must match the model and the remaining bytes must be zero.
 property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
   let block = stack([u8; 4096])
   let arena = stack(Arena)
@@ -224,7 +224,7 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
     let size: u32 = (draw >> 8) % (if kind == 0 then 1 else if kind == 1 then 1500 else 100)
     let next = (used + 15) / 16 * 16
     if (draw >> 3) % 4 == 0 {
-      // Any place in use can be a mark, and one above it does nothing.
+      // Try offsets inside allocations as well as past the mark, where [reset] must do nothing.
       let to: u32 = (draw >> 32) % (used + 20)
       arena.reset(to)
       if to < used {
@@ -242,7 +242,7 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
       }
       range == right[0..most]
     } else {
-      // New room, or one that is there already: the last grows and shrinks where it lies, any other moves if it grows.
+      // Only a nonempty block ending at the mark can grow in place.
       let k = u32(min((draw >> 32) % (rooms + 2), rooms))
       let is_new = k == rooms
       let (at, had) = if is_new then (0u32, 0u32) else (starts[k], sizes[k])
@@ -270,7 +270,7 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
     }
     peak = max(peak, used)
     arena.mark() == used and arena.in_use() == used and arena.peak == peak
-    // No room lies above the mark, or over it.
+    // A nonempty allocation cannot start at or above the mark.
     arena.resize(at = base + used, had = 1, bytes = 1) == null
     arena.resize(at = base + used + 16, had = 1, bytes = 1) == null
   }
@@ -283,7 +283,7 @@ example {
   arena.over(stack([u8; 256]))
   let words = room([u32; 5], &arena.source) else { return }
   for i in 0..5 { words[i] = i + 1 }
-  // The room that was taken last grows where it lies, and the new end of it is zero.
+  // `words` ends at the mark, so it grows in place with a zeroed tail.
   let more = room([u32; 9], &arena.source, words) else { return }
   address(more) == address(words)
   more[4] == 5
@@ -291,7 +291,7 @@ example {
   let before = arena.mark()
   before == 36
 
-  // Room that another lies behind moves, with what it holds, and starts at a multiple of 16 again.
+  // After `byte`, growing `more` moves it to the next 16-byte boundary at offset 64.
   let byte = room([u8; 1], &arena.source) else { return }
   byte[0] = 7
   let moved = room([u32; 10], &arena.source, more) else { return }
@@ -300,7 +300,7 @@ example {
   moved[9] == 0
   if let _ = room([u8; 256], &arena.source) { return false }
 
-  // What a reset frees is zero when it is given again.
+  // [reset] must clear the byte that held 7 before handing it out again.
   arena.reset(before)
   arena.in_use() == 36
   let again = room([u8; 1], &arena.source) else { return }
@@ -308,19 +308,19 @@ example {
   arena.peak == 104
 }
 
-/// Gives the range back to the system with all memory in it, and leaves [of] not open. Views of its room are views of
-/// nothing then. An arena over its owner's room is only left.
+/// Closes [of] and invalidates all its views. Releases the entire reservation and all committed pages. A buffer
+/// supplied to [over] remains with its owner.
 export fn close(of: &Arena) {
   let base = of.base
   let by = of.by
   let most = of.most
   of.start(base = null, bytes = 0)
-  // Last, for the arena may lie in the range itself.
+  // Release the range last because [root] can place [of] inside it.
   if base != null and by != null { Pages.release(by = &Pages.System(by), at = base, bytes = most) }
 }
 
-/// Returns how many bytes of [of] are in use.
+/// Returns the number of bytes in use, including padding and space left behind by [resize].
 export fn in_use(of: &Arena) -> u64 in 0..=1 << 46 { return of.used }
 
-/// Returns how many bytes of [of] hold memory.
+/// Returns the committed byte count for [of] or the usable buffer size for an arena opened with [over].
 export fn held(of: &Arena) -> u64 in 0..=1 << 46 { return of.ready }
