@@ -720,7 +720,7 @@ static unsafe class ScriptLaws {
                     var (size, align, places) = Measure.Struct(unit, LayoutRule.State);
                     field += Measure.Round(size, align) + places[1];
                     // A bit and a count for each place, and the number of the population, stand before the members.
-                    if (state.Root.Fields[0].Type is PoolType { Capacity: var room }) field += Measure.Round((8 * ((room + 63) / 64)) + (4 * room) + 4, align);
+                    if (state.Root.Fields[0].Type is PoolType pool) field += Measure.Pool(pool, LayoutRule.State).Slots;
                 }
                 return (BinaryPrimitives.ReadUInt64LittleEndian(of.AsSpan(field)), of[field + 8], BinaryPrimitives.ReadUInt32LittleEndian(of.AsSpan(field + 12)));
             }

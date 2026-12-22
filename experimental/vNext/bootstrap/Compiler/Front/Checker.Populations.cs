@@ -62,10 +62,47 @@ public sealed partial class Checker {
         return new HeldPlace(type, at, lives, Text(span), span);
     }
 
+    /// <summary>
+    /// Declares a population that lives while its block runs, as `var units: [Unit; ..=8]` in a tick: room on the stack, empty, reached through a
+    /// reference as a function reaches one that it is given. Its number is 0, and its names are of its own type, so that no name of another
+    /// population leads into it and none of it is kept: a field cannot have the type of a local, and a script keeps no reference over a `wait`.
+    /// </summary>
+    Statement? LocalPopulation(Syntax s, Syntax type, Token called, List<Variable> mine) {
+        var name = s.TextOf(called);
+        var made = Populated(type, name);
+        Ty kind = Ty.Unknown;
+        if (made is Ty.Population p) {
+            var bytes = Measure.Of(p.InMemory(), LayoutRule.State).Size;
+            if (s.Nodes.Any(x => !IsType(x.Kind) && x.Kind != SyntaxKind.Block)) {
+                Error("T048", s.Span, new("A population starts without members") { Help = "Add them after this line, with `add(...)`." }, Stand(s.Span, $"var {name}: {type.Text}"));
+            } else if (p.Element.IsPeopled) {
+                Error("T048", type.Span, new($"`{p.Element}` holds a population, so its population cannot be a local") {
+                    Note = "A local has no number of its own, and the numbers that it would give the populations of its members could meet another's.",
+                    Help = "Make it a field of `state`, or a member of a struct in the state.",
+                }, Stand(type.Span, "u32"));
+            } else if (Waiting(p.Element)) {
+                Error("T048", type.Span, new($"`{p.Element}` has a script, so its population cannot be a local") {
+                    Note = "A script waits beyond the block in which the local lives.",
+                    Help = "Make it a field of `state`, or a member of a struct in the state.",
+                }, Stand(type.Span, "u32"));
+            } else if (bytes > 1 << 20) {
+                Error("R008", type.Span, new($"A local population of {bytes} bytes exceeds the 1048576-byte limit of the stack") { Help = "Make it smaller, or a field of `state`." }, Stand(type.Span, "u32"));
+            } else {
+                kind = Ty.View.Of(p, true);
+            }
+        }
+        var variable = new Variable(name, kind, VariableKind.Local, called.Span);
+        Introduce(variable);
+        mine.Add(variable);
+        if (kind.IsUnknown) return null;
+        flow.Assign(variable);
+        return Written(Whole(variable), new Build(kind, new Expr[] { new Buffer((int)Measure.Of(((Ty.Population)made).InMemory(), LayoutRule.State).Size) }));
+    }
+
     /// <summary>Refuses a population where only an array can stand.</summary>
     bool Elsewhere(Syntax s) {
         if (!IsPopulation(s)) return false;
-        Error("T048", s.Span, new("A population can only be a field of `state` or a member of a struct in it") {
+        Error("T048", s.Span, new("A population can only be a field of `state`, a member of a struct in it, or a local declared with `var`") {
             Help = "Use `[T; N]` for an array. A function gets the population `flock` as `of: flock`, or as `of: &flock` to change it.",
         }, Stand(s.Span, "u32"));
         return true;
@@ -91,8 +128,15 @@ public sealed partial class Checker {
         }
         if (!element.Lodges) {
             Error("T048", s.Nodes[0].Span, new($"A member of a population cannot be `{element}`") {
-                Note = "A member is a number, a vector, an enum, or a struct of these and of arrays of them.",
+                Note = "A member is a number, a vector, an enum, or a struct of these, of arrays of them and of populations whose members hold none.",
                 Help = "Keep what else it needs beside the population.",
+            }, Stand(s.Nodes[0].Span, "u32"));
+            return Ty.Unknown;
+        }
+        if (element.IsPeopled && Waiting(element)) {
+            Error("T048", s.Nodes[0].Span, new($"`{element}` holds a population whose members have scripts, so it cannot be a member of a population") {
+                Note = "The scripts of a population are found in the state and in its structs, not in the members of another one.",
+                Help = "Keep that population in a field of `state`, or in a struct that lies in the state.",
             }, Stand(s.Nodes[0].Span, "u32"));
             return Ty.Unknown;
         }
@@ -117,15 +161,17 @@ public sealed partial class Checker {
     // ---- where its parts lie
 
     // The parts of `Ty.Population.Places`.
-    const int AgesAt = 1, NumberAt = 2, MembersAt = 3;
+    const int AgesAt = 1, NumberAt = 2, MadeAt = 3;
+    /// <summary>Where the members begin among the parts: behind what it made, if its members hold populations.</summary>
+    static int MembersAt(Ty.Population p) => p.Element.IsPeopled ? 4 : 3;
 
     static long OffsetIn(Ty.Population p, int part) => Measure.Struct((StructType)p.InMemory(), LayoutRule.State).Offsets[part];
     static Expr Occupancy(MemoryRead at, Ty.Population p, bool writes) => View(new Ty.View(Ty.U64, writes), at.At, Constant(Ty.U64, p.Rows));
     static Expr Generation(MemoryRead at, Ty.Population p, bool writes) => View(new Ty.View(Ty.U32, writes), Past(at.At, OffsetIn(p, AgesAt)), Constant(Ty.U64, p.Count));
     static Expr GenerationOf(MemoryRead at, Ty.Population p, Expr place) => new MemoryRead(Ty.U32, new Advance(Past(at.At, OffsetIn(p, AgesAt)), place, 4)) { Viewed = true };
-    static Expr NumberOf(MemoryRead at, Ty.Population p) => new MemoryRead(Ty.U32, Past(at.At, OffsetIn(p, NumberAt))) { Viewed = true };
+    static Expr NumberOf(MemoryRead at, Ty.Population p) => new MemoryRead(Ty.U64, Past(at.At, OffsetIn(p, NumberAt))) { Viewed = true };
     Expr MemberAt(MemoryRead at, Ty.Population p, Expr place) {
-        var member = new Advance(Past(at.At, OffsetIn(p, MembersAt)), place, new Ty.View(p.Element, false).Stride);
+        var member = new Advance(Past(at.At, OffsetIn(p, MembersAt(p))), place, new Ty.View(p.Element, false).Stride);
         if (Waiting(p.Element)) members[member] = (at, p, place);
         return member;
     }
@@ -199,7 +245,7 @@ public sealed partial class Checker {
     });
 
     /// <summary>Whether the member lives that <paramref name="id"/> names.</summary>
-    Expr Lives(Syntax s, MemoryRead at, Ty.Population p, Expr id) => Once(id, name => new Logic(true, new Comparison(Cmp.Eq, Part(name, Ty.U32, NumberAt, 1, -1), NumberOf(at, p)), Placing("is_live", s, at, Occupancy(at, p, false), Generation(at, p, false), Part(name, p.Name.Members[0].Type, 0, 1, -1), Part(name, Ty.U32, AgesAt, 1, -1))));
+    Expr Lives(Syntax s, MemoryRead at, Ty.Population p, Expr id) => Once(id, name => new Logic(true, new Comparison(Cmp.Eq, Part(name, Ty.U64, NumberAt, 1, -1), NumberOf(at, p)), Placing("is_live", s, at, Occupancy(at, p, false), Generation(at, p, false), Part(name, p.Name.Members[0].Type, 0, 1, -1), Part(name, Ty.U32, AgesAt, 1, -1))));
 
     /// <summary>Whether a call adds a member. As a line of an example it says that there was room.</summary>
     bool Adds(Syntax s) => s.Kind == SyntaxKind.Invoke && s.Nodes[0] is { Kind: SyntaxKind.Select } to && to.Token(TokenKind.Name) is { } name && to.TextOf(name) == "add" && PopulationAt(to.Nodes[0]) is not null;
@@ -245,7 +291,7 @@ public sealed partial class Checker {
     /// <summary>Removes all members. The number and the generations stay.</summary>
     Invoke Emptied(Syntax s, MemoryRead at, Ty.Population p) {
         var stride = new Ty.View(p.Element, false).Stride;
-        return Placing("clear", s, at, Occupancy(at, p, true), View(new Ty.View(Byte, true), Past(at.At, OffsetIn(p, MembersAt)), Constant(Ty.U64, (long)p.Count * stride)), Constant(Ty.U64, stride));
+        return Placing("clear", s, at, Occupancy(at, p, true), View(new Ty.View(Byte, true), Past(at.At, OffsetIn(p, MembersAt(p))), Constant(Ty.U64, (long)p.Count * stride)), Constant(Ty.U64, stride));
     }
 
     /// <summary>Clears a place of <paramref name="type"/>. A population in it loses its members and keeps its number and its generations, so that a name from before leads to nobody.</summary>
@@ -283,14 +329,33 @@ public sealed partial class Checker {
 
     Expr Added(Syntax s, MemoryRead at, Ty.Population p, List<Statement> first, Writes writes) {
         adds.Add(p);
-        var (take, taken) = Keep(Placing("allocate", s, at, Occupancy(at, p, true), Generation(at, p, true)));
+        var allocate = Placing("allocate", s, at, Occupancy(at, p, true), Generation(at, p, true));
+        var (take, taken) = Keep(allocate);
+        // A population whose members hold populations makes them a number each: its own and how many it has made, from 1 on. After 2^32 - 1 it
+        // makes none, and `add` gives `none` for good, so that no number is given twice.
+        var inner = p.Element.IsPeopled ? Measure.Pools(p.Element.ToLayout(), LayoutRule.State).ToList() : [];
+        var begins = new List<Statement>();
+        if (inner.Count > 0) {
+            var made = new MemoryRead(Ty.U64, Past(at.At, OffsetIn(p, MadeAt))) { Viewed = true, Range = Range.Of(PType.Of(Kind.U64)) };
+            (var nothing, taken) = Keep(new Build(allocate.Type, new Expr[] { Constant(((Ty.Maybe)allocate.Type).Of, 0), Constant(Ty.Bool, 0) }));
+            begins.Add(nothing);
+            take = new Branch(new Comparison(Cmp.Le, made, Constant(Ty.U64, uint.MaxValue - inner.Count)), new Statement[] { new Store(taken.Place, allocate) }, Seq<Statement>.Empty);
+        }
         var (there, answer) = Answer(taken, (Ty.Maybe)taken.Type);
         var place = new Cast(p.Name.Members[0].Type, ConvertOp.Wrap, answer) { Range = new(0, p.Count - 1) };  // `take` promises a place of `generation`.
-        var (none, generation) = Keep(Constant(Ty.U32, 0));
+        var (none0, generation) = Keep(Constant(Ty.U32, 0));
         var (store, to) = Keep(MemberAt(at, p, place));
+        IEnumerable<Statement> Numbered() {
+            foreach (var (pool, within, _) in inner) {
+                var made = new MemoryRead(Ty.U64, Past(at.At, OffsetIn(p, MadeAt))) { Viewed = true, Range = new(0, uint.MaxValue) };
+                yield return new MemoryWrite(Ty.U64, Past(at.At, OffsetIn(p, MadeAt)), new Operate(Ty.U64, Arith.Add, Mode.Wrap, made, Constant(Ty.U64, 1)) { Range = Range.Of(PType.Of(Kind.U64)) });
+                var count = new MemoryRead(Ty.U64, Past(at.At, OffsetIn(p, MadeAt))) { Viewed = true, Range = Range.Of(PType.Of(Kind.U64)) };
+                yield return new MemoryWrite(Ty.U64, Past(to, within + Measure.Number(pool, LayoutRule.State)), new Operate(Ty.U64, Arith.Add, Mode.Wrap, NumberOf(at, p), count) { Range = Range.Of(PType.Of(Kind.U64)) });
+            }
+        }
         Statement[] steps = [
-            .. first, take, none,
-            new Branch(there, new Statement[] { new Store(generation.Place, GenerationOf(at, p, place)), store }.Concat(writes(to))
+            .. first, .. begins, take, none0,
+            new Branch(there, new Statement[] { new Store(generation.Place, GenerationOf(at, p, place)), store }.Concat(writes(to)).Concat(Numbered())
                 .Concat(Unmarked(p.Element, MemberAt(at, p, place))).Concat(Stirs((at, p, place))).Concat(Comes((at, p, place))).ToArray(), Seq<Statement>.Empty),
         ];
         flow.Wrote(SpotOf(at.At), p);
@@ -390,7 +455,7 @@ public sealed partial class Checker {
             var made = filled[from];
             if (made.Type is not Ty.View { Element: Ty.Population p } view) {
                 // The first who has a place.
-                steps.Add(new Store(Whole(made), new Build(made.Type, new Expr[] { new Read(Whole(from)), Constant(Ty.U32, 1), Constant(Ty.U32, 0) })));
+                steps.Add(new Store(Whole(made), new Build(made.Type, new Expr[] { new Read(Whole(from)), Constant(Ty.U32, 1), Constant(Ty.U64, 0) })));
                 continue;
             }
             // Where members have scripts, the buffer is as long as the part of the state from the population to its rows, which a start writes.
@@ -538,7 +603,7 @@ public sealed partial class Checker {
         var (first, turn) = (new List<Statement>(), new List<Statement>());
         var (age, counter) = (Local("age", Ty.U32), Local("turn", Ty.U32, new(0, p.Count - 1)));
         Expr last = Constant(Ty.U32, p.Count);
-        var number = Local("number", Ty.U32);
+        var number = Local("number", Ty.U64);
         first.Add(new Store(number.Place, NumberOf(at, p)));
         if (adding) {
             const int name = 8;

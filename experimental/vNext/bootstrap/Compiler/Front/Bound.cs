@@ -535,7 +535,8 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     /// <summary>Returns the byte offset of the <paramref name="leaf"/>-th scalar or vector within <paramref name="t"/>.</summary>
     public static int LeafOffset(LType t, int leaf, LayoutRule rule, out LType type) {
         if (t is HandleType) {
-            type = LType.Of(Kind.U32);  // The place, the generation and the number of the population.
+            // The place and the generation, of 32 bits, and the number of the population, of 64.
+            type = LType.Of(leaf == 2 ? Kind.U64 : Kind.U32);
             return leaf * 4;
         }
         if (t is not StructType st) {

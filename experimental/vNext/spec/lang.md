@@ -967,7 +967,10 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
   `add(other)` copies one that lies elsewhere. It is not a value then: `for u in units` and `if let u = units[id]` name it where
   it lies, to read, and with `&` to write. So it ends with a removal like any reference,
   and with a call through the input of the module that has it.
-- A population has at most 131,072 members, and no views or populations in them.
+- A population has at most 131,072 members, and no views in them. A member can hold a population of its own, whose members
+  hold none: `ships: [Ship; ..=20]` with `crew: [Sailor; ..=8]` in `Ship` gives each ship a crew. A name of one crew leads
+  to nobody in another, nor in a ship that takes the same place later. The members of such a crew have no scripts (`T048`),
+  and a local population cannot hold such members (`T048`).
 - A struct can have one: `struct Camp { gold: u32 = 40 army: [Unit; ..=100] }` and `camps: [Camp; 8]` give each camp an
   army of its own, so all units of camp 3 are `for unit in camps[3].army`, whatever the other camps have. The type of a
   name is `Camp.army.Id`, or `Kinds.Camp.army.Id` from another module, and a name of one camp leads to nobody in another.
@@ -975,6 +978,8 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
   all of its members. Such a struct lies only in the state. It is not copied whole, since the names of its members are of
   that one alone. Its members have [scripts](#scripts) as those of a population of the state do, `script heal(unit: &Unit)`,
   also in the form that takes the member's name.
+- A block can declare one as a local: `var units: [Unit; ..=8]` begins empty, on the stack, and ends with its block. Its
+  names are of its own type, so none is kept beyond it, and its members cannot have scripts (`T048`), which wait beyond it.
 - A function takes the population itself, by the name of its field: `fn nearest(of: flock) -> flock.Id?` to read, and
   `fn cull(of: &flock)` to change it, called with `of = flock` and `of = &flock`. A member at hand stays at hand beside a
   function that only reads. A block handed to a function neither adds to a population that the call passes nor removes from
