@@ -1956,6 +1956,10 @@ positional fn type_in(c: &Checking.Checking, node: u32) -> u32 depth Checking.mo
 positional fn given_type(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound Views.most {
   let own = type_in(&c, node) else 0
   let kind = c.kind(node)
+  if own == 0 and kind == .Name and c.is_unsaid(c.name(c.word(node, 0))) {
+    let vector = Versions.vector(&c, c.word(node, 0))
+    return if vector.lanes == 1 or vector.kind.is_float() then 0 else c.plain_of(vector)
+  }
   if own != 0 and (kind == .Name or kind == .Select) and Opens.is_open(&c, own) and c.row(own).is.form != .open {
     c.stop(.type_for_each_that_is_left_open, node)
   }
