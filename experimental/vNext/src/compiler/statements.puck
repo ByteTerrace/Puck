@@ -9,10 +9,13 @@ import Bounds
 import Checking
 import Draft
 import Edited
+import Elses
 import Enums
 import Expressions
+import Gathers
 import Grammar
 import Kinds
+import Leads
 import Learned
 import Matches
 import Numbers
@@ -386,6 +389,10 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
         else if ran == .turns then may_return(&c, body(&c, at))
         else may_leave(&c, if ran == .past then past(&c, at) else at)
     let from = if now.part == .whole then next else at
+    if from != nowhere and now.part == .given and c.kind(value) == .Block {
+      behind(&c, node, at, now, 0) else { c.stop("statements that are nested too deeply", from) }
+      return
+    }
     if from != nowhere and leaves {
       let start = if now.part == .whole then next
           else if now.part == .past then past(&c, at)
@@ -498,6 +505,60 @@ export positional fn values_of(c: &Checking.Checking, at: u32) -> Pir.Span {
   return if parts.count > 0 then parts else Pir.Span(at = at, count = 1)
 }
 
+// Walks through what stands behind the check at [nth] of those of the value of the statement [at], which is all that is
+// behind that in the block [node]. If a check fails, the block of the `else` runs, for each of them again.
+positional fn behind(
+  c: &Checking.Checking,
+  node: u32,
+  at: u32,
+  rest: Rest,
+  nth: u32,
+) depth Checking.most_nested bound Views.most {
+  let own = c.valued.get(wrap(c.valued.count - 1)) else { return }
+  if nth >= own.checks.count {
+    run(&c, node, at, rest)
+    return
+  }
+  let check = c.checks.get(wrap(own.checks.at + nth)) else { return }
+  let loops = c.loops
+  let merged = written(&c, own.node, c.tree.node(own.node).next, nowhere)
+  let yes = finish(&c, begin(&c), merged)
+  let two = begin(&c)
+  c.learned.narrow(&c.draft, check.ask, false)
+  nested_block(&c, own.node) else { c.stop("statements that are nested too deeply", own.node) }
+  if not c.dead { c.stop("not proved: a block that leaves", own.node) }
+  let no = finish(&c, two, merged)
+  meet(&c, check.ask, merged, yes, no, .learnt)
+  c.merged.count = min(c.merged.count, merged.at)
+  if not c.goes_on() { return }
+  let is_last = wrap(nth + 1) == own.checks.count
+  if not is_last { c.loops = loops }
+  let guard = enter(&c, written(&c, at, c.tree.node(node).next, if is_last then own.node else nowhere))
+  c.draft.region = check.region
+  c.learned.again(&c.draft, check.kept)
+  behind(&c, node, at, rest, wrap(nth + 1))
+  leave_it(&c, guard)
+}
+
+// Whether the block [node] of an `else` does nothing but leave, with what is there anyway.
+positional fn is_simple(c: &Checking.Checking, node: u32) -> bool {
+  let one = c.first(node)
+  if one == nowhere or c.after(node, one) != nowhere { return false }
+  if c.kind(one) == .Break or c.kind(one) == .Continue { return true }
+  if c.kind(one) != .Return { return false }
+  for at in wrap(one + 1)..max(wrap(one + 1), c.tree.node(one).next) {
+    let kind = c.kind(at)
+    if kind == .Select {
+      if Records.place(&c, at).type.type == 0 and c.meant(at).means == .nothing { return false }
+    } else if kind == .Invoke {
+      if Leads.target(&c, at).means != .type { return false }
+    } else if kind == .Element or kind == .Part or kind == .Text or kind == .Instead or kind == .Match {
+      return false
+    }
+  }
+  return true
+}
+
 // Has the locals [to] stand for the numbers that [found] is.
 positional fn keep_in(c: &Checking.Checking, to: Pir.Span, found: Checking.Found) {
   let from = Records.values(&c, found, false)
@@ -575,7 +636,8 @@ positional fn second(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
   own = rest.loop_
   if rest.part == .given {
     let _ = statement(&c, node)
-    let _ = c.valued.pop()
+    let done = c.valued.pop() else Checking.Valued(node = 0)
+    if done.checks.count > 0 { c.checks.count = min(c.checks.count, done.checks.at) }
   } else if rest.part == .turns {
     whole_loop(&c, &own)
   } else {
@@ -630,7 +692,6 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
   let last = c.part(node, max(c.count(node), 1) - 1)
   let first = c.first(node)
   if c.kind(first) == .Bindings {
-    if c.kind(last) == .Block { c.stop("a value with `else`", node) }
     split(&c, node, changes)
     return
   }
@@ -653,7 +714,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     found = given(&c)
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
   } else {
-    if not changes and is_sum(&c, last) and defers(&c, last, name) { return }
+    if not changes and Expressions.is_sum(&c, last) and defers(&c, last, name) { return }
     if not c.goes_on() { return }
     found = settling(&c, last)
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
@@ -687,8 +748,12 @@ positional fn bind(c: &Checking.Checking, name: u32, type: Checking.Said, found:
 // `let (x, y) = spot`: a name for each member.
 positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
   let names = c.first(node)
-  let found = Expressions.expression(&c, c.part(node, 1), Checking.Want(several = true))
-  if c.count(node) != 2 or found.gives != .parts { c.stop("values of several parts", node) }
+  let is_given = c.kind(c.part(node, 2)) == .Block
+  let found = if is_given then given(&c)
+      else Expressions.expression(&c, c.part(node, 1), Checking.Want(several = true))
+  if c.count(node) != (if is_given then 3 else 2) or found.gives != .parts {
+    c.stop("values of several parts", node)
+  }
   if not c.goes_on() { return }
   let members = c.members(found.type)
   // The names stand between brackets, with commas between them.
@@ -714,19 +779,6 @@ positional fn is_type(kind: Grammar.SyntaxKind) -> bool {
       or kind == .BehaviourType
 }
 
-// Whether [node] adds, subtracts and multiplies names and numbers and does nothing else.
-positional fn is_sum(c: &Checking.Checking, node: u32) -> bool {
-  for at in node..max(node, c.tree.node(node).next) {
-    let kind = c.kind(at)
-    let own = c.own(at)
-    if kind == .Binary or kind == .Unary {
-      if own != "+" and own != "-" and own != "*" { return false }
-    } else if kind != .Name and kind != .Number and kind != .Group {
-      return false
-    }
-  }
-  return true
-}
 
 // Has [name] stand for the sum [node] if it may leave the type of its operands. Returns `false` where it does not.
 positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
@@ -737,7 +789,7 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   c.why = ""
   let kind = Expressions.widest(&c, node).kind
   let all = Operators.held(&c, Expressions.expression(&c, node, Checking.Want(exact = true)))
-  if not c.goes_on() or not kind.is_integer() or not is_of_one(&c, node, kind) { return false }
+  if not c.goes_on() or not kind.is_integer() or not Expressions.is_of_one(&c, node, kind) { return false }
   let _ = c.draft.constant(all.kind, 0, c.labels.c)
   let low = Expressions.low(&c, node, kind)
   let _ = c.draft.constant(kind, 0, c.labels.c)
@@ -746,16 +798,6 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   return plain.gives == .nothing or c.goes_on()
 }
 
-// Whether all variables that [node] reads are of [kind]. A number of a smaller type is made one of that type first, and
-// the sums before that have to fit.
-positional fn is_of_one(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> bool {
-  for at in node..max(node, c.tree.node(node).next) {
-    if c.kind(at) != .Name or c.meaning(c.name(c.word(at, 0))).means != .local { continue }
-    let own = Expressions.widest(&c, at).kind
-    if own != kind and own.is_integer() { return false }
-  }
-  return true
-}
 
 // What [node] gives to a name without a type: a sum has the type of its operands, though it may be worked out in another.
 positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Found {
@@ -770,7 +812,7 @@ positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Found {
   let kind = Expressions.widest(&c, node).kind
   let exact = Expressions.expression(&c, node, Checking.Want(exact = true))
   let fits = c.goes_on() and kind.is_integer() and c.range(exact).within(Bounds.full(kind))
-  if not fits or not is_of_one(&c, node, kind) {
+  if not fits or not Expressions.is_of_one(&c, node, kind) {
     c.why = why
     c.where = where_
     return found
@@ -783,7 +825,9 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   let to = Records.place(&c, c.target(node))
   let last = c.part(node, max(c.count(node), 1) - 1)
   if to.locals.count == 0 {
-    let there = Expressions.located(&c, c.target(node))
+    let own = c.valued.get(wrap(c.valued.count - 1)) else Checking.Valued(node = 0)
+    let is_located = c.kind(last) == .Block and own.node == last
+    let there = if is_located then own.there else Expressions.located(&c, c.target(node))
     if there.gives != .place or not there.writes { c.stop("not proved: a place that can be written", node) }
     if c.goes_on() { Places.write(&c, there, fitted(&c, last, Records.said(&c, there.type))) }
     return
@@ -798,12 +842,18 @@ positional fn assign(c: &Checking.Checking, node: u32) {
 positional fn nested_if(c: &Checking.Checking, node: u32) depth Checking.most_nested bound Views.most {
   let asked = c.part(node, 0)
   let binds = c.kind(asked) == .Let
-  let own = if binds then asked_for(&c, asked) else Optionals.Opened()
+  let own = if binds then asked_for(&c, asked) else Asked()
   let ask = if binds then own.there else Operators.held(&c, Expressions.condition(&c, asked))
   if not c.goes_on() { return }
   let merged = written(&c, c.part(node, 1), c.tree.node(node).next, nowhere)
   let one = begin(&c)
-  if binds { bind_asked(&c, asked, own.value) } else { Expressions.learn(&c, ask, true) }
+  if own.region != nowhere { c.draft.region = own.region }
+  if binds {
+    c.learned.again(&c.draft, own.kept)
+    bind_asked(&c, asked, own)
+  } else {
+    Expressions.learn(&c, ask, true)
+  }
   block(&c, c.part(node, 1))
   let yes = finish(&c, one, merged)
   let two = begin(&c)
@@ -817,46 +867,119 @@ positional fn nested_if(c: &Checking.Checking, node: u32) depth Checking.most_ne
 
 // ---- Optional values
 
-// What the `let` in an `if` asks for.
-positional fn asked_for(c: &Checking.Checking, node: u32) -> Optionals.Opened {
-  return maybe(&c, c.part(node, max(c.count(node), 1) - 1), node)
+// What the `let` in an `if` gives: whether it does, and the value, of which [type] is said. That is worked out in
+// [region], if it is one, where [kept] is known.
+struct Asked {
+  there: Checking.Found = Checking.Found()
+  value: Checking.Found = Checking.Found()
+  type: Checking.Said = Checking.Said()
+  region: u32 = nowhere
+  kept: Learned.Kept = Learned.Kept()
 }
 
-// What [node] gives, which may be none. The statement [of] takes it.
-positional fn maybe(c: &Checking.Checking, node: u32, of: u32) -> Optionals.Opened {
-  let found = Expressions.failing(&c, node)
-  if c.goes_on() and not Optionals.is_one(&c, found.type) { c.stop("a value with `else`", of) }
-  return if c.goes_on() then Optionals.opened(&c, found) else Optionals.Opened()
+// What the `let` [node] in an `if` asks for.
+positional fn asked_for(c: &Checking.Checking, node: u32) -> Asked {
+  let first = c.first(node)
+  let last = c.part(node, max(c.count(node), 1) - 1)
+  var own = Asked()
+  if is_type(c.kind(first)) and first != last { own.type = Expressions.said(&c, first) }
+  let from = c.checks.count
+  var found = Expressions.failing(&c, last, own.type)
+  if not c.goes_on() { return own }
+  if own.type.type == 0 and c.checks.count == from and Optionals.is_one(&c, found.type) {
+    let opened = Optionals.opened(&c, found)
+    own.there = opened.there
+    own.value = opened.value
+    own.type = Expressions.said_of(own.value)
+    return own
+  }
+  found = Expressions.taken(&c, found, own.type, last)
+  if c.goes_on() and c.checks.count == from { c.stop("not proved: something that can fail", node) }
+  if own.type.type == 0 {
+    if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, last) }
+    own.type = Expressions.said_of(found)
+  }
+  if not c.goes_on() { return own }
+  if c.checks.count == wrap(from + 1) {
+    let one = c.checks.get(from) else { return own }
+    own.kept = c.learned.put_off(&c.draft, one.mark)
+    c.draft.region = one.was
+    own.region = one.region
+    own.there = c.value(one.ask, c.plain(.bool), c.draft.here())
+    own.value = found
+    c.checks.count = from
+    return own
+  }
+  found.range = c.range(found)
+  Records.reach(&c, found)
+  own.kept = Elses.back(&c, from)
+  let all = Gathers.gathered(&c, from, found, Checking.Found(), true)
+  own.there = all.there
+  own.value = all.value
+  return own
 }
 
-// Has the name that the `let` [node] in an `if` says stand for [found].
-positional fn bind_asked(c: &Checking.Checking, node: u32, found: Checking.Found) {
-  if c.count(node) != 1 { c.stop("optional values", node) }
+// Has the name that the `let` [node] in an `if` says stand for what that gives.
+positional fn bind_asked(c: &Checking.Checking, node: u32, own: Asked) {
+  if c.kind(c.first(node)) == .Bindings { c.stop("values of several parts", node) }
   let name = c.name(c.word(node, 1))
   if not c.is_free(name) { c.stop("not proved: a name of its own", node) }
   if not c.goes_on() { return }
-  bind(&c, name, Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind)), found, false)
+  bind(&c, name, own.type, own.value, false)
 }
 
-// Works out what the statement [of] takes, and does the block [node], which leaves, where that is none.
+// Works out what the statement [of] takes in front of its `else` with the block [node]. What has to hold for it stands
+// in [Checking.Valued.checks], and [behind] does the rest.
 positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
-  let own = maybe(&c, c.part(of, sat(c.count(of) - 2)), of)
+  let first = c.first(of)
+  let value = c.part(of, sat(c.count(of) - 2))
+  let from = c.checks.count
+  var own = Checking.Valued(node = node, is_said = true)
+  if c.kind(of) == .Assign {
+    let to = Records.place(&c, c.target(of))
+    own.type = to.type
+    if to.locals.count == 0 {
+      let fails = c.fails
+      c.fails = true
+      own.there = Expressions.located(&c, c.target(of))
+      c.fails = fails
+      own.type = Records.said(&c, own.there.type)
+    }
+  } else if is_type(c.kind(first)) and first != value {
+    own.type = Expressions.said(&c, first)
+  }
   if not c.goes_on() { return }
-  let found = own.value
-  let type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
-  let values = Records.values(&c, found, false)
-  let all = Pir.rows(of = c.args.items, span = values) else c.args.items[0..0]
-  let into = stand(&c, Checking.Local(label = c.labels.r, type = type.type, limits = type.limits), all)
-  c.args.count = min(c.args.count, values.at)
-  let merged = written(&c, node, c.tree.node(node).next, nowhere)
-  let yes = finish(&c, begin(&c), merged)
-  let two = begin(&c)
-  nested_block(&c, node) else { c.stop("statements that are nested too deeply", node) }
-  if not c.dead { c.stop("not proved: a block that leaves", node) }
-  let no = finish(&c, two, merged)
-  meet(&c, own.there.value, merged, yes, no, .learnt)
-  c.merged.count = min(c.merged.count, merged.at)
-  c.kept.push(&c.valued, Checking.Valued(node = node, into = into, type = type, is_said = true))
+  var found = Expressions.failing(&c, value, own.type)
+  found = Expressions.taken(&c, found, own.type, value)
+  if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, value) }
+  if not c.goes_on() { return }
+  if c.checks.count == from {
+    c.stop("not proved: something before `else` that can fail", of)
+    return
+  }
+  if own.type.type == 0 { own.type = Expressions.said_of(found) }
+  if c.checks.count > wrap(from + 1) and own.there.gives == .nothing and not is_simple(&c, node) {
+    // One block for all of them.
+    found.range = c.range(found)
+    Records.reach(&c, found)
+    let kept = Elses.back(&c, from)
+    let all = Gathers.gathered(&c, from, found, Checking.Found(), true)
+    let mark = c.learned.mark()
+    Elses.require(&c, all.there)
+    c.learned.again(&c.draft, kept)
+    if let one = &c.checks.items[from] { one.mark = mark }
+    found = all.value
+  }
+  own.found = found
+  own.checks = Pir.Span(at = from, count = sat(c.checks.count - from))
+  var at = c.checks.count
+  while at > from bound nowhere {
+    at -= 1
+    let one = &c.checks.items[at] else { break }
+    one.kept = c.learned.put_off(&c.draft, one.mark)
+    c.draft.region = one.was
+  }
+  c.kept.push(&c.valued, own)
 }
 
 // ---- Arms
@@ -1097,6 +1220,7 @@ positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
 // The value of the `match` that was worked out last.
 positional fn given(c: &Checking.Checking) -> Checking.Found {
   let own = c.valued.get(wrap(c.valued.count - 1)) else { return Checking.Found() }
+  if own.into == nowhere { return own.found }
   let from = c.args.count
   let all = values_of(&c, own.into)
   for nth in 0..all.count { c.kept.push(&c.args, (c.locals.get(wrap(all.at + nth)) else Checking.Local()).value) }

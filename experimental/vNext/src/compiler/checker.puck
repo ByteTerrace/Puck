@@ -327,6 +327,8 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.widens.count = 0
   c.named.count = 0
   c.valued.count = 0
+  c.checks.count = 0
+  c.fails = false
   let meanings = c.meanings.count
   let calls = c.calls.count
   let body = c.child(own.node, .Block)

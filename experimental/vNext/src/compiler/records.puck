@@ -34,7 +34,8 @@ export positional fn leaves(c: &Checking.Checking, type: u32) -> Pir.Span {
   let from = c.numbers.count
   gather(&c, type) else { c.stop("types that are nested too deeply", 0) }
   let made = Pir.Span(at = from, count = sat(c.numbers.count - from))
-  c.kept.push(&c.shapes, Checking.Shape(type = type, leaves = made))
+  // What stopped the checker is told to the next who asks too.
+  if c.goes_on() { c.kept.push(&c.shapes, Checking.Shape(type = type, leaves = made)) }
   return made
 }
 
