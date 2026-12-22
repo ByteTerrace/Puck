@@ -285,7 +285,9 @@ positional fn count_held(
     } else {
       let place = loads.count
       if not Rooms.push(to = &loads, item = value, from = &from) { return false }
-      if not Rooms.put_number(into = &before, hash = hash, number = min(place, Maps.most), from = &from) { return false }
+      if not Rooms.put_number(into = &before, hash = hash, number = min(place, Maps.most), from = &from) {
+        return false
+      }
     }
     if value <= greatest(u32) {
       add(&longer, .fits)
