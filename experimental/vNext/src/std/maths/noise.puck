@@ -1,7 +1,7 @@
 /// Smooth 2D and 3D value noise. For the same seed and lattice indices, ticks and shaders agree at corners.
 /// Interpolation can differ. Both wrap the cell sum, but only shader offsets saturate to `i32` after flooring.
 module Noise
-import Chance
+import Lattices
 
 // The distance over which the properties estimate a slope.
 const step: fixed64 = 0.015625
@@ -49,7 +49,7 @@ fn blend(of: float32x4, weights: float32x2, slopes: float32x2) -> float32x3 {
 fn words(seed: u32, x: i32, y: i32) -> u32x4 {
   let e = wrap(x + 1)
   let n = wrap(y + 1)
-  return Chance.hash2(seed = seed, x = (x, e, x, e), y = (y, y, n, n))
+  return Lattices.hash2(seed = seed, x = (x, e, x, e), y = (y, y, n, n))
 }
 
 // Splits a coordinate into its integer floor and fractional part in 0..1. The floor of a `fixed64` wraps to `i32`, and
@@ -89,7 +89,7 @@ export fn value(seed: u32, cell: i32x2, at: Tx2) -> T where T in fixed64, float3
 
 property(seed: u32, cell: i32x2, at: fixed64x2) {
   abs(value(seed = seed, cell = cell, at = at)) <= 1
-  let corner = Chance.hash2(seed = seed, x = cell.x, y = cell.y) >> 16
+  let corner = Lattices.hash2(seed = seed, x = cell.x, y = cell.y) >> 16
   value(seed = seed, cell = cell, at = (0, 0)) == fixed64(corner) / 32768 - 1
   let end = from_raw(greatest(u16))
   abs(value(seed = seed, cell = cell, at = (end, 0)) - value(seed = seed, cell = cell, at = (1, 0))) < 0.001
@@ -103,7 +103,7 @@ example {
 fn words3(seed: u32, x: i32, y: i32, z: i32) -> u32x4 {
   let e = wrap(x + 1)
   let n = wrap(y + 1)
-  return Chance.hash3(seed = seed, x = (x, e, x, e), y = (y, y, n, n), z = i32x4(z))
+  return Lattices.hash3(seed = seed, x = (x, e, x, e), y = (y, y, n, n), z = i32x4(z))
 }
 
 /// Returns (noise, d/dx, d/dy, d/dz) at `cell + at` for [seed]. Whole coordinates wrap to `i32`. In shaders keep [at]
@@ -135,9 +135,9 @@ property(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
   let z = value_and_gradient3(seed = seed, cell = cell, at = at + (0, 0, step)).x
       - value_and_gradient3(seed = seed, cell = cell, at = at - (0, 0, step)).x
   abs(x - s.y * step * 2) < step * 0.1 and abs(y - s.z * step * 2) < step * 0.1 and abs(z - s.w * step * 2) < step * 0.1
-  let corner = Chance.hash3(seed = seed, x = cell.x, y = cell.y, z = cell.z) >> 16
+  let corner = Lattices.hash3(seed = seed, x = cell.x, y = cell.y, z = cell.z) >> 16
   value_and_gradient3(seed = seed, cell = cell, at = (0, 0, 0)).x == fixed64(corner) / 32768 - 1
-  let above = Chance.hash3(seed = seed, x = cell.x, y = cell.y, z = wrap(cell.z + 1)) >> 16
+  let above = Lattices.hash3(seed = seed, x = cell.x, y = cell.y, z = wrap(cell.z + 1)) >> 16
   value_and_gradient3(seed = seed, cell = cell, at = (0, 0, 0.5)).x == (fixed64(corner) + fixed64(above)) / 65536 - 1
 }
 

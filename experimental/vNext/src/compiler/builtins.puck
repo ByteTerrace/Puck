@@ -41,6 +41,9 @@ export enum Does: u8 {
   carry = 26     /// Adds or subtracts with a carry.
   ask = 27       /// Asks which processor this is.
   query = 28     /// Goes over a loop alone.
+  grant = 29     /// Has a source of memory give room.
+  hash = 30      /// Makes a word of all bytes of a value.
+  swap_if = 31   /// Changes a number that threads share if it is another one.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -118,6 +121,7 @@ export const rows: [Row] = [
   Row(text = "floor", is = BuiltIn(does = .whole, op = .floor)),
   Row(text = "length", is = BuiltIn(does = .length, stays = true, reads = true)),
   Row(text = "stack", is = BuiltIn(does = .stack)),
+  Row(text = "room", is = BuiltIn(does = .grant, takes = 2, more = true)),
   Row(text = "size", is = BuiltIn(does = .size)),
   Row(text = "load", is = BuiltIn(does = .load, takes = 2)),
   Row(text = "store", is = BuiltIn(does = .store, takes = 3)),
@@ -125,6 +129,14 @@ export const rows: [Row] = [
   Row(text = "view_from_pointer", is = BuiltIn(does = .claim, takes = 3, is_raw = true)),
   Row(text = "atomic_exchange", is = BuiltIn(does = .share, op = .exchange, takes = 3, is_raw = true)),
   Row(text = "atomic_add", is = BuiltIn(does = .share, op = .exchange_add, takes = 3, is_raw = true)),
+  Row(
+    text = "atomic_compare_exchange",
+    words = " at expected value",
+    is = BuiltIn(does = .swap_if, op = .exchange_if, takes = 4, is_raw = true),
+  ),
+  Row(text = "cpuid", words = "leaf subleaf", is = BuiltIn(does = .ask, op = .processor, takes = 2)),
+  Row(text = "xcr0", is = BuiltIn(does = .ask, op = .enabled_state, takes = 0)),
+  Row(text = "hash", is = BuiltIn(does = .hash, more = true)),
   Row(text = "rotl", is = BuiltIn(does = .turn, op = .rotate_left, takes = 2)),
   Row(text = "rotr", is = BuiltIn(does = .turn, op = .rotate_right, takes = 2)),
   Row(text = "bswap", is = BuiltIn(does = .swap)),

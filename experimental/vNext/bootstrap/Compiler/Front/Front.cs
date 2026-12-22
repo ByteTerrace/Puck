@@ -591,7 +591,7 @@ public static unsafe partial class Front {
 
         /// <summary>Adds one operation. <paramref name="what"/> says all that it does but its operands.</summary>
         public void Add(string what, ulong runs, IReadOnlyList<uint> operands, int region, int place, Role role) {
-            if (!kinds.TryGetValue(what, out var kind)) kinds.Add(what, kind = BitConverter.ToUInt64(Digest.Of(Encoding.UTF8.GetBytes(what)).Bytes[..8]));
+            if (!kinds.TryGetValue(what, out var kind)) kinds.Add(what, kind = (ulong)kinds.Count + 1);
             Nodes.Add(new() { Kind = kind, Runs = runs, First = (uint)Operands.Count, Count = (uint)operands.Count, Region = (uint)region, Place = (uint)place, Role = role });
             Operands.AddRange(operands);
             Regions = Math.Max(Regions, region + 1);
@@ -629,7 +629,7 @@ public static unsafe partial class Front {
             fixed (Flat.Node* nodes = CollectionsMarshal.AsSpan(code.Nodes))
             fixed (uint* operands = CollectionsMarshal.AsSpan(code.Operands)) {
                 var asked = new Pieced { Nodes = new(nodes, code.Count), Operands = new(operands, code.Operands.Count), Out = new(list, Room), Members = new(members, Room * 4) };
-                ((delegate* unmanaged<Pieced*, void>)Entered("pieces"))(&asked);
+                ((delegate* unmanaged<Pieced*, nint, void>)Entered("pieces"))(&asked, made.Value.System);
                 if (asked.Overflow) throw new InvalidOperationException($"the code has more than {Room:N0} pieces, or more than {Room * 4:N0} operations in them");
                 cut = asked.Cut;
                 var pieces = new Dictionary<ulong, List<Spot>>();

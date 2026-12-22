@@ -1,7 +1,7 @@
 raw module T
 import Lists
 import Memory
-import Rooms
+import Growable
 export struct Box { v: [u8] = "" }
 export struct Named { name: [u8; 64] v: [u8] = "" }
 export struct Room { items: Lists.List([u8]) boxes: &[Box] from: Memory.Source }
@@ -14,11 +14,11 @@ positional fn swap(p: &Plain) { let b = &p.boxes if length(b) > 1 { b[0] = b[1] 
 positional fn part(n: &Named) { n.v = n.name }
 positional fn size(v: [u8]) -> u64 { return length(v) }
 positional fn change(it: T, by: fn(it: T) -> T) -> T where T in any { return by(it = it) }
-positional fn add(r: &Room, v: [u8]) -> bool { return Rooms.push(to = &r.items, item = v, from = &r.from) }
+positional fn add(r: &Room, v: [u8]) -> bool { return Growable.push(to = &r.items, item = v, from = &r.from) }
 positional fn set(x: &[T], y: T) where T in any { if length(x) > 0 { x[0] = y } }
 positional fn pick(x: [T], y: T) -> T where T in any { return x[0] else y }
 // ---
-export positional fn a0(r: &Room, v: [u8]) -> bool { return Rooms.push(to = &r.items, item = v, from = &r.from) }
+export positional fn a0(r: &Room, v: [u8]) -> bool { return Growable.push(to = &r.items, item = v, from = &r.from) }
 
 export positional fn a1(r: &Room, v: [u8]) -> bool { return r.items.push(v) }
 
@@ -96,11 +96,11 @@ fn f0(b: &Box, own: [u8]) { let mine = stack([u8; 8]) let _ = change(3u32, (it) 
 
 fn f1(r: &Room) -> bool { let own = stack([u8; 8]) return add(&r, own) }
 
-fn f2(r: &Room) -> bool { let own = stack([u8; 8]) return Rooms.push(to = &r.items, item = own, from = &r.from) }
+fn f2(r: &Room) -> bool { let own = stack([u8; 8]) return Growable.push(to = &r.items, item = own, from = &r.from) }
 
 fn f3(r: &Room) -> bool { let own = stack([u8; 8]) return r.items.push(own) }
 
-fn f4(from: &Memory.Source) -> bool { let own = stack([u8; 8]) let list = stack(Lists.List([u8])) return Rooms.push(to = &list, item = own, from = &from) }
+fn f4(from: &Memory.Source) -> bool { let own = stack([u8; 8]) let list = stack(Lists.List([u8])) return Growable.push(to = &list, item = own, from = &from) }
 
 fn f5() -> bool { let own = stack([u8; 8]) let list = stack(Lists.List([u8])) list.items = stack([[u8]; 4]) return list.push(own) }
 
@@ -145,10 +145,18 @@ fn h3(b: &Box, at: ptr) { let own = stack([u8; 8]) b.v = own }
 
 fn h4(b: &Box) { let own = stack([u8; 8]) let _ = change(Box(v = own), (it) { put(&b, it.v) it }) }
 
-fn h5(from: &Memory.Source, v: [u8]) -> [u8] { let list = stack(Lists.List([u8])) let own = stack([u8; 2]) let _ = Rooms.push(to = &list, item = v, from = &from) return own[0..1] }
+fn h5(from: &Memory.Source, v: [u8]) -> [u8] { let list = stack(Lists.List([u8])) let own = stack([u8; 2]) let _ = Growable.push(to = &list, item = v, from = &from) return own[0..1] }
 
 fn h6(x: T) -> T where T in any { let own = stack([u8; 8]) return change(x, (it) { let _ = own[1] it }) }
 
 fn h7(v: [Box]) -> Box? { let own = stack([Box; 1]) own[0] = v[0] else { return none } return pick(own, Box()) }
 
 fn h8(v: [Box]) -> [Box] { let own = stack([Box; 1]) own[0] = v[0] else { return [] } return own }
+
+fn i0(from: &Memory.Source) -> u64 { let own = stack([u8; 8]) let b = stack([Box; 2]) b[0].v = own let all = room([Box; 4], &from, b) else { return 0 } return length(all) }
+
+export positional fn i1(r: &Room, b: &[Box], n: u32) -> &[Box] { return room([Box; n], &r.from, b) else [] }
+
+fn i2(r: &Room) -> bool { let own = stack([u8; 8]) let b = room([Box; 2], &r.from) else { return false } return put(&b[0], own) }
+
+fn i3(r: &Room, v: [u8]) -> bool { let b = room([Box; 2], &r.from) else { return false } b[0].v = v r.boxes = b return true }

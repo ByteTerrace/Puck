@@ -1894,7 +1894,10 @@ public sealed partial class Checker {
                 var (store, name) = Keep(BindPlace(maybe, null));
                 var of = (Ty.Maybe)name.Type;
                 var (there, value) = Answer(name, of);
-                var said = maybe == l ? Compared(Cmp.Eq, value, Bind(other, of.Of), l, r, s) : Compared(Cmp.Eq, Bind(other, of.Of), value, l, r, s);
+                // Both are compared as the bare type: what stands beside the result need not lie in the range that it declares.
+                value = value with { Type = value.Type.Bare };
+                var beside = Bind(other, of.Of.Bare);
+                var said = maybe == l ? Compared(Cmp.Eq, value, beside, l, r, s) : Compared(Cmp.Eq, beside, value, l, r, s);
                 if (said.Type.IsUnknown) return said;
                 Expr equal = new Logic(true, there, said);
                 return After(store, cmp == Cmp.Eq ? equal : new Apply(Ty.Bool, UnaryOp.Not, equal));

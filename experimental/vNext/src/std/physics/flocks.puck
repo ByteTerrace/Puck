@@ -2,9 +2,9 @@
 /// current heading, capping the output length at 1. Sums use exact integer arithmetic, so neighbor order does not
 /// affect results. Matches FixedFlockSteering.
 module Flocks
-import Chance
 import Integers
 import SpatialGrid
+import Trials
 
 // 1.0 in the steps that `raw` counts.
 const one_raw = 1 << 16
@@ -800,7 +800,7 @@ workload(i: u64 in 0..256, tick: u64 in 0..1024, grounded: bool) {
 
 // Deterministic velocities for [SpatialGrid.stress], within 0.5 m/s per lane.
 const drift: [fixed64x3; 256] = [for k in 0..256 {
-    let word = Chance.splitmix64(seed = 0, index = k)
+    let word = Trials.splitmix64(seed = 0, index = k)
     let parts: u64x3 = (word, word >> 16, word >> 32)
     from_raw(i64(parts & greatest(u16))) - 0.5
   }]
@@ -896,7 +896,7 @@ fn stress(count: u32 in 1..=256, steps: u32 in 0..=16, together: bool, grounded:
       velocities[i] = steered[i]
     }
   }
-  var h = Chance.fnv_start
+  var h = Trials.fnv_start
   for i in 0..count { h = mixed(mixed(h, agents[i].position), velocities[i]) }
   return h
 }
@@ -909,7 +909,7 @@ struct Draws { seed: u64 count: u64 }
 positional fn draw(d: &Draws) -> u64 {
   let index = d.count
   d.count = wrap(index + 1)
-  return Chance.splitmix64(seed = d.seed, index = index)
+  return Trials.splitmix64(seed = d.seed, index = index)
 }
 
 // Generates a signed [bits]-bit raw fixed64 value centered at zero, returning 0 one time in eight.
@@ -945,16 +945,16 @@ positional fn drawn_plane(d: &Draws) -> fixed64x3 {
 const planes: [fixed64x3; 3] = [(0, 0, 0), (0, 1, 0), (0, 0, -3)]
 
 positional fn mixed(h: u64, v: fixed64x3) -> u64 {
-  let x = Chance.fnv(hash = h, word = wrap(u64(raw(v.x))))
-  let y = Chance.fnv(hash = x, word = wrap(u64(raw(v.y))))
-  return Chance.fnv(hash = y, word = wrap(u64(raw(v.z))))
+  let x = Trials.fnv(hash = h, word = wrap(u64(raw(v.x))))
+  let y = Trials.fnv(hash = x, word = wrap(u64(raw(v.y))))
+  return Trials.fnv(hash = y, word = wrap(u64(raw(v.z))))
 }
 
 // Returns the FNV-1a hash that 400 runs of [case] mix from the stream [d] with this seed.
 fn trials(d: &Draws, seed: u64, case: fn(h: u64) -> u64) -> u64 {
   d.seed = seed
   d.count = 0
-  var h = Chance.fnv_start
+  var h = Trials.fnv_start
   for _ in 0..400 { h = case(h = h) }
   return h
 }
