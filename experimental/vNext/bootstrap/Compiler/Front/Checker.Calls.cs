@@ -1283,6 +1283,7 @@ public sealed partial class Checker {
             }
             case "stack" when StateOf(first) is { } of: return Beginning(s, first, of);
             case "stack" when Buffered(s, first) is { } buffer: return buffer;
+            case "stack" when Stacked(s, first) is { } filled: return filled;
             case "stack": {
                 var bytes = Whole(first, "a buffer's size");
                 Node(s.Span, "it takes the address of a buffer");

@@ -861,9 +861,10 @@ public sealed partial class Checker {
     const int MostRoom = 1 << 20;
 
     /// <summary>Checks zeroed storage local to the function for <c>stack([T; N])</c> and <c>stack(Struct)</c>. Returns null for untyped byte buffers.</summary>
-    Expr? Buffered(Syntax s, Syntax first) {
-        var asks = AsksFor(first);
-        var named = first.Kind is SyntaxKind.Name or SyntaxKind.Select ? TypeNamed(first) as Ty.Record ?? asks as Ty.Record : first.Kind == SyntaxKind.Invoke ? GivenStruct(first) as Ty.Record : null;
+    /// <param name="held">The struct of the value that is written into the buffer next, for <c>stack(value)</c>.</param>
+    Expr? Buffered(Syntax s, Syntax first, Ty.Record? held = null) {
+        var asks = held is null ? AsksFor(first) : null;
+        var named = held ?? (first.Kind is SyntaxKind.Name or SyntaxKind.Select ? TypeNamed(first) as Ty.Record ?? asks as Ty.Record : first.Kind == SyntaxKind.Invoke ? GivenStruct(first) as Ty.Record : null);
         if (named is null && first.Kind is not (SyntaxKind.ViewType or SyntaxKind.ArrayType)) {
             return null;
         }
@@ -874,9 +875,7 @@ public sealed partial class Checker {
             (element, count) = (places.Element, places.Count);
         } else if (named is null) {
             if (Made(first) is not (var made, { } written)) {
-                return Bad("T016", first.Span, new("Stack buffer array type requires an explicit length") {
-                    Help = "Write `[T; N]`, for example `[u8; 64]`.",
-                }, Stand(first.Span, first.Text.Replace("]", "; 64]", StringComparison.Ordinal)));
+                return Unlimited(first);
             }
             // A length known only when the code runs takes the room of its proved limit.
             if (where != Where.Constant && Exactly(written) is null && Quiet().Whole(written, "") is null) {
@@ -896,25 +895,20 @@ public sealed partial class Checker {
             Ungiven(first.Span, first.Text, left);
             return UnknownValue;
         }
-        if (element.IsOpen) {
-            return Bad("T049", first.Span, new($"Cannot make room for `{element}` here") {
-                Note = $"`{Letter(element)}` stands for every type, and not each one has a value to start with.",
-                Help = "Take the room as a parameter, such as `room: &[T]`, or keep indices.",
-            }, Stand(s.Span, "0"));
-        }
+        if (element.IsOpen) return Roomless(element, first.Span, s.Span);
         if (element.IsPeopled) {
             return Bad("T048", first.Span, new($"`{element}` holds a population, which only a state has") {
                 Note = "A world gives each population the number that the names of its members carry.",
                 Help = "Give the function the one in the state, with `&`. In an `example`, take `stack(State)`.",
             }, Stand(s.Span, "0"));
         }
-        if (Unmet(element) is var (told, wrong, carrier)) {
+        if (held is null && Unmet(element) is var (told, wrong, carrier)) {
             return Bad("R021", first.Span, new($"The start values of `{told}` do not satisfy `{wrong.Said}`") {
                 Note = carrier is null ? "`stack` starts every member with its default, or with zero." : $"An enum starts with its first value, and `{carrier}` carries zeros then.",
                 Help = carrier is null ? $"Give the members of `{told}` defaults that do." : "Put a value first that carries nothing.",
             }, Stand(s.Span, "0"));
         }
-        if (!element.CanStart) {
+        if (held is null && !element.CanStart) {
             return Bad("A003", first.Span, new($"Stack buffer element type `{element}` has nothing to start with") {
                 Note = "`stack` starts every member with its default, or with zero.",
                 Help = "Give each member that cannot be zero a default.",
@@ -946,7 +940,41 @@ public sealed partial class Checker {
             return Once(some, n => Started(element, n, new Ty.View(element, true), new Buffer(room, new Operate(Ty.U64, Arith.Mul, Mode.Proved, n, Number((ulong)stride)) { Range = new(n.Range.Low * stride, n.Range.High * stride) })));
         }
         var buffer = new Buffer((int)bytes);
-        return Started(element, Number((ulong)count), named is not null ? new Ty.Ref(named) : new Ty.View(element, true, (uint)count), buffer);
+        return held is not null ? new Retyped(new Ty.Ref(held), buffer) : Started(element, Number((ulong)count), named is not null ? new Ty.Ref(named) : new Ty.View(element, true, (uint)count), buffer);
+    }
+
+    /// <summary>Tells that a function that leaves <paramref name="element"/> open has no buffer for it: how many bytes one takes is known only of each version.</summary>
+    Expr Roomless(Ty element, Span at, Span all) => Bad("T049", at, new($"Cannot make room for `{element}` here") {
+        Note = $"`{Letter(element)}` stands for every type, and not each one has a value to start with.",
+        Help = "Take the room as a parameter, such as `room: &[T]`, or keep indices.",
+    }, Stand(all, "0"));
+
+    Expr Unlimited(Syntax type) => Bad("T016", type.Span, new("Stack buffer array type requires an explicit length") {
+        Help = "Write `[T; N]`, for example `[u8; 64]`.",
+    }, Stand(type.Span, type.Text.Replace("]", "; 64]", StringComparison.Ordinal)));
+
+    /// <summary>Checks <c>stack(value)</c>: room for a struct or for the elements of a list, with the value in it. Returns null where <paramref name="first"/> is neither, as for a count of bytes.</summary>
+    Expr? Stacked(Syntax s, Syntax first) {
+        if (first.Kind == SyntaxKind.List) {
+            if (first.Nodes is []) return Bad("T011", first.Span, new("An empty list does not say of what it is") { Help = "Write the type and how many, for example `[u8; 64]`." }, Stand(first.Span, "[u8; 64]"));
+            if (first.Nodes is [var one] && (Plains.ContainsKey(one.Text) || Quiet().TypeNamed(one) is not null)) return Unlimited(first);
+            return first.Nodes is [{ Kind: SyntaxKind.For }] ? Shown(first, new Ty.View(Ty.U32, true), true) : ElementOf(first) is { } element ? Shown(first, new Ty.View(element, true, (uint)first.Nodes.Count), true) : UnknownValue;
+        }
+        // The type that a call names is known before its members are read, also where they are wrong or lie in it.
+        var named = first.Kind == SyntaxKind.Invoke ? Quiet().TypeCalled(first.Nodes[0]) as Ty.Record : null;
+        if ((named ?? Quietly(first, null).Type as Ty.Record) is not { } type) return null;
+        if (Buffered(s, first, type) is not { Type: Ty.Ref } room) return UnknownValue;
+        var (store, at) = Keep(room);
+        return (module.Raw ? Remembered(type, at, s.Span) : Through(type, at, false)) is MemoryRead place && Remember(place, s, first) is { } write ? new Sequence(new[] { store, write }, at) : UnknownValue;
+    }
+
+    /// <summary>The type of the elements of a list that stands alone: that of the first one that says its own, or <c>i32</c> for bare whole numbers. Null after a message.</summary>
+    Ty? ElementOf(Syntax list) {
+        var says = list.Nodes.FirstOrDefault(n => !Flexible(n), list.Nodes[0]);
+        var bare = Numbers(says) == Bare.Whole ? Ty.I32 : null;
+        var type = Quietly(says, bare).Type;
+        if (type.IsUnknown) Bind(says, bare);
+        return type switch { { IsUnknown: true } => null, Ty.Plain p => p.Bare, Ty.View v => v with { Count = null }, _ => type };
     }
 
     /// <summary>A new buffer as a view or a reference, its elements started with their members' defaults where those are not zero.</summary>
@@ -969,10 +997,12 @@ public sealed partial class Checker {
     /// A view of the elements that a list says. Numbers known while compiling lie in the module, others in a buffer of this function,
     /// written in the order of the list.
     /// </summary>
-    Expr Shown(Syntax s, Ty.View view) {
+    /// <param name="stays">Whether the elements lie in a buffer in any case, which the view may write.</param>
+    Expr Shown(Syntax s, Ty.View view, bool stays = false) {
         var (element, nodes) = (view.Element, s.Nodes);
         if (element.IsBroken) return UnknownValue;
-        if (view.Writes) {
+        if (element.IsOpen) return Roomless(element, s.Span, s.Span);
+        if (view.Writes && !stays) {
             return Bad("T011", s.Span, new($"`{view}` needs room to write in, and a list has none") {
                 Help = $"Make the room before the call, as in `let room = stack([{element}; {Math.Max(nodes.Count, 1)}])`, and pass `room`.",
             }, Stand(s.Span, Zero(view)));
@@ -996,7 +1026,7 @@ public sealed partial class Checker {
             }
         }
         if (writes.Contains(null)) return UnknownValue;
-        if (new Ty.View(element, false).IsRun && values.All(v => v is Literal)) {
+        if (!stays && new Ty.View(element, false).IsRun && values.All(v => v is Literal)) {
             current.Effect |= Effect.Sim;
             return Run(view, new([.. values.Select(v => ((Literal)v).Lanes[0])]));
         }

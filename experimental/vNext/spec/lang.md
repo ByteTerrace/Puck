@@ -588,6 +588,7 @@ Neither side exports types or constants; signatures exclude structs and enums. F
 
 - Slice with `v[..]`, `v[a..b]`, `v[a..=b]`, or `v[a..]` (nonnegative indices). Read-only unless `&v[..]` or writable context. Overlapping views see writes in statement order.
 - `stack([T; N])` allocates a zeroed/defaulted writable buffer (max 1 MiB; dynamic lengths allowed when proved ≤ bound). `stack(Cursor)` allocates a struct in place (`&cursor`).
+- `stack(value)` makes room for a struct or a list and writes it there: `let wait = stack(Vk.SemaphoreSubmitInfo(semaphore = x))` is `let wait = stack(Vk.SemaphoreSubmitInfo)` and `wait = ...` in one, and `stack([a, b])` is a writable `&[T; 2]`. The type is that of the value, and members without a default are fine, since all are written.
 - An argument for `[T]` can be a list, `total(of = [a, 2, b])`: its elements are worked out in order and lie in a buffer of the calling function, as with `stack`, or in the module if all are numbers known while compiling. Each element says what an open `T` is. `&[T]` and shader functions take no list (`T011`).
 
 Raw `view_from_pointer([T], p, n)` checks byte count (caller guarantees validity/lifetime). `address(v)` recovers `ptr`. Integer views support unaligned little-endian `load` and `store` for ints, int vectors, enums, and flag sets.
