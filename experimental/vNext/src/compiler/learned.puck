@@ -121,6 +121,10 @@ export positional fn term(d: &Draft.Draft, value: u32) -> Term {
       } else if one.is_one() and step.op == .add {
         plus = sat(plus + one.low)
         at = second
+      } else if step.op == .subtract and is_below(&d, second, first) {
+        // `n - (n - 8)` is the 8, however great `n` is.
+        let inner = d.code.maker(plain(&d, second))
+        return (nowhere, sat(plus + Draft.known(&d, d.code.read_at(inner, 1)).range.low))
       } else {
         break
       }
@@ -129,6 +133,16 @@ export positional fn term(d: &Draft.Draft, value: u32) -> Term {
     }
   }
   return (at, plus)
+}
+
+// Whether [value] is [of] less a constant.
+positional fn is_below(d: &Draft.Draft, value: u32, of: u32) -> bool {
+  let at = plain(&d, value)
+  let maker = d.code.maker(at)
+  let step = d.code.step(maker)
+  if step.op != .subtract or not Draft.is_exact(step) or not is_whole(&d, at) { return false }
+  return Draft.known(&d, d.code.read_at(maker, 1)).range.is_one()
+      and plain(&d, d.code.read_at(maker, 0)) == plain(&d, of)
 }
 
 /// The value that [value] is the same number as, but for conversions that keep it.
@@ -160,7 +174,7 @@ positional fn keeps(d: &Draft.Draft, step: Pir.Step, from: Bounds.Range, made: u
   return (step.op == .convert or step.op == .wrap)
       and is_whole(&d, made)
       and is_whole(&d, d.code.read_at(d.code.maker(made), 0))
-      and from.within(Bounds.full(d.code.type(made).kind))
+      and Bounds.takes(d.code.type(made).kind, d.code.type(d.code.read_at(d.code.maker(made), 0)).kind, from)
 }
 
 /// Between which numbers [value] lies, with all that is known by now of what it was made from.

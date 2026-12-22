@@ -30,8 +30,8 @@ export positional fn wider(signed: bool, range: Bounds.Range) -> Kinds.Kind {
 export positional fn meeting(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Kinds.Kind {
   let x = c.range(a)
   let y = c.range(b)
-  if a.kind == b.kind or y.within(Bounds.full(a.kind)) { return a.kind }
-  if x.within(Bounds.full(b.kind)) { return b.kind }
+  if a.kind == b.kind or Bounds.takes(a.kind, b.kind, y) { return a.kind }
+  if Bounds.takes(b.kind, a.kind, x) { return b.kind }
   return wider(a.kind.is_signed() and b.kind.is_signed(), x.join(y))
 }
 
@@ -112,8 +112,8 @@ export positional struct Both { a: Checking.Found b: Checking.Found }
 /// [a] and [b] in the type of the one that can hold all that the type of the other can, if one can.
 export positional fn common(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Both {
   if a.kind == b.kind or not a.kind.is_integer() or not b.kind.is_integer() { return (a, b) }
-  if Bounds.full(b.kind).within(Bounds.full(a.kind)) { return (a, Operators.into(&c, b, a.kind)) }
-  if Bounds.full(a.kind).within(Bounds.full(b.kind)) { return (Operators.into(&c, a, b.kind), b) }
+  if Bounds.takes(a.kind, b.kind, Bounds.full(b.kind)) { return (a, Operators.into(&c, b, a.kind)) }
+  if Bounds.takes(b.kind, a.kind, Bounds.full(a.kind)) { return (Operators.into(&c, a, b.kind), b) }
   return (a, b)
 }
 
@@ -241,7 +241,8 @@ positional fn worked(
     return c.unproved("not proved: a division that fits", a, node)
   }
   let made = exactly(&c, op, a, b)
-  if want.exact and want.mode == .proved and not c.tries and (flips or not made.within(full)) {
+  let fits = Bounds.fits(op, made, kind)
+  if want.exact and want.mode == .proved and not c.tries and (flips or not fits) {
     let all = if flips then made.join(Bounds.exactly(sat(0 - full.low))) else made
     let wide = wider(kind.is_signed(), x.join(y).join(all))
     if wide == .none {
@@ -252,18 +253,18 @@ positional fn worked(
     let q = Operators.into(&c, b, wide)
     if p.gives == .number and q.gives == .number { return folded(&c, op, .proved, p, q, node) }
     let found = Operators.work(&c, Operators.Made(op = op, range = made, ease = own.ease, early = own.early), p, q)
-    return if made.within(full) then Operators.into(&c, found, kind) else found
+    return if fits then Operators.into(&c, found, kind) else found
   }
   var mode: Pir.Mode = .proved
-  if not made.within(full) and (own.checks or op == .shift_left) {
+  if not fits and (own.checks or op == .shift_left) {
     mode = if op == .shift_left then .wrap else want.mode
   }
-  if mode == .proved and own.checks and not made.within(full) and not c.tries {
+  if mode == .proved and own.checks and not fits and not c.tries {
     c.stop("not proved: a sum in its type", node)
     return a
   }
   if a.gives == .number and b.gives == .number { return folded(&c, op, mode, a, b, node) }
-  let range = if made.within(full) or c.tries then made else if mode == .saturate then made.saturate(full) else full
+  let range = if fits or c.tries then made else if mode == .saturate then made.saturate(full) else full
   let ease = if own.checks and mode == .wrap then .always
       else if op == .shift_right and b.gives == .number then .always
       else if own.checks and mode == .saturate then .asked
@@ -280,7 +281,10 @@ positional fn worked(
   let q = Operators.held(&c, b)
   let reads = stack([u32; 2])
   reads[0] = p.value
-  if own.divides or own.shifts {
+  if kind.bytes() > 16 {
+    // Its words need no proof.
+    reads[1] = q.value
+  } else if own.divides or own.shifts {
     reads[1] = Operators.proved(&c, q, true, nowhere)
     if own.divides and kind.is_signed() and ((y.low <= -1 and y.high >= -1) or x.low >= 0) {
       reads[0] = Operators.proved(&c, p, true, nowhere)
@@ -306,6 +310,10 @@ positional fn folded(
     return a
   }
   let full = Bounds.full(a.kind)
+  if a.kind == .u256 and mode != .saturate and made < 0 {
+    c.stop("numbers of more than 256 bits", node)
+    return a
+  }
   let kept = if mode == .saturate then min(max(made, full.low), full.high) else Bounds.cyclic(a.kind, made)
   var found = c.number(a.kind, kept, b.after)
   found.is_cut = mode == .saturate and kept != made
@@ -403,7 +411,7 @@ export positional fn placed(
   }
   if own.kind != to.kind { own = Elses.within(&c, own, Bounds.full(to.kind)) }
   let range = c.range(own)
-  if own.kind != to.kind and not range.within(Bounds.full(to.kind)) {
+  if own.kind != to.kind and not Bounds.takes(to.kind, own.kind, range) {
     var fits = own
     fits.kind = to.kind
     fits.type = to.type
@@ -484,11 +492,12 @@ export positional fn converted(
   }
   let full = Bounds.full(kind)
   let range = c.range(a)
-  if a.gives == .number {
-    if range.within(full) or mode == .wrap { return c.number(kind, Bounds.cyclic(kind, a.range.low), a.after) }
+  let is_held = Bounds.takes(kind, a.kind, range)
+  if a.gives == .number and not (kind == .u256 and range.low < 0) {
+    if is_held or mode == .wrap { return c.number(kind, Bounds.cyclic(kind, a.range.low), a.after) }
   }
-  if Bounds.full(a.kind).within(full) { return Operators.convert(&c, .convert, a, kind, range) }
-  if range.within(full) { return Operators.convert(&c, .wrap, a, kind, range) }
+  if Bounds.takes(kind, a.kind, Bounds.full(a.kind)) { return Operators.convert(&c, .convert, a, kind, range) }
+  if is_held { return Operators.convert(&c, .wrap, a, kind, range) }
   if mode == .wrap { return Operators.convert(&c, .wrap, a, kind, full) }
   if mode == .saturate { return Operators.convert(&c, .narrow, a, kind, range.saturate(full)) }
   var fits = a

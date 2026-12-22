@@ -1,0 +1,68 @@
+/// Text, whose bytes lie in the module as a table that has its name from them, so that the same text lies there once.
+///
+/// Before there is code, the address of a text is a number of the kind `ptr` that has the bytes in
+/// [Checking.Found.digits]. So constants hold text, and `Operators.held` makes an address of it where code takes one.
+module Quotes
+import Checking
+import Pir
+import Sha256
+import Views
+
+/// The text [bytes] before there is code.
+export positional fn known(c: &Checking.Checking, bytes: [u8]) -> Checking.Found {
+  var at = c.number(.ptr, 0, c.draft.here())
+  if length(bytes) > 0 { at.digits = c.run(bytes) }
+  return at
+}
+
+/// The symbol of the text that [at] is, which [known] gave.
+export positional fn kept(c: &Checking.Checking, at: Checking.Found) -> u32 {
+  let from = c.module.data.count
+  c.kept.push_all(&c.module.data, c.text(at.digits))
+  return text(&c, from, true)
+}
+
+/// The symbol of the text that stands in the data of the module from [from] on. That becomes a table if it [keeps] it
+/// and there is none of the same text.
+export positional fn text(c: &Checking.Checking, from: u32, keeps: bool) -> u32 {
+  let data = &c.module.data
+  let bytes = data.items[from..max(from, data.count)] else { return 0 }
+  let symbol = c.symbol(name_of(&c, "'text", bytes))
+  let type = Pir.single(kind = .u8)
+  if not keeps or any(for table in c.module.tables.used() { table.name == symbol }) {
+    data.count = from
+  } else {
+    c.kept.push(
+      &c.module.tables,
+      Pir.Table(name = symbol, type = type, count = u32(min(length(bytes), greatest(u32))), at = from),
+    )
+  }
+  return symbol
+}
+
+/// The name of a table that has it from [bytes], behind [begin].
+export positional fn name_of(c: &Checking.Checking, begin: [u8], bytes: [u8]) -> u32 {
+  let number = digest(bytes)
+  let name: &[u8] = c.kept.zeros(length(begin) + 16)
+  for k in 0..min(length(name), length(begin)) { name[k] = begin[k] }
+  for k in 0..16 {
+    let at = length(begin) + k
+    if at < length(name) { name[at] = "0123456789abcdef"[(number >> (60 - 4 * u64(k))) & 15] }
+  }
+  return c.name(name)
+}
+
+// The first 8 bytes of the SHA-256 of [data]. The compiler has no state, so it cannot ask what the processor can do.
+positional fn digest(data: [u8]) -> u64 {
+  let hasher = stack(Sha256.Hasher)
+  Sha256.begin(h = &hasher)
+  let rest = Sha256.compress_software(words = hasher.state, data = data)
+  let last = stack([u8; 128])
+  Views.copy(to = last, from = rest)
+  let used = length(rest) & 63
+  last[used] = 0x80
+  let end = if used < 56 then 64 else 128
+  store(u64, last[end - 8..], bswap(wrap(length(data) * 8)))
+  let _ = Sha256.compress_software(words = hasher.state, data = last[0..end])
+  return (u64(hasher.state[0]) << 32) | hasher.state[1]
+}

@@ -47,7 +47,7 @@ export positional fn opened(c: &Checking.Checking, found: Checking.Found) -> Ope
   let last = sat(Records.count(found) - 1)
   let values = Records.values(&c, found, false)
   // The variable that holds it begins with zeros.
-  for nth in 0..=last { let _ = c.draft.constant(Records.leaf(&c, found, nth).kind, 0, c.labels.c) }
+  for nth in 0..=last { Records.zero(&c, Records.leaf(&c, found, nth)) }
   let after = c.draft.here()
   let from = c.parts.count
   for nth in 0..=last {
@@ -84,7 +84,7 @@ export positional fn stored(c: &Checking.Checking, found: Checking.Found) -> Che
   }
   if found.gives == .parts and not is_one(&c, found.type) and not Records.is_eager(&c, found) {
     let from = c.parts.count
-    for nth in 0..found.parts.count { let _ = c.draft.constant(Records.leaf(&c, found, nth).kind, 0, c.labels.c) }
+    for nth in 0..found.parts.count { Records.zero(&c, Records.leaf(&c, found, nth)) }
     for nth in 0..found.parts.count {
       var own = Operators.held(&c, Records.leaf(&c, found, nth))
       own.ease = .always
@@ -109,8 +109,7 @@ export positional fn nothing(c: &Checking.Checking, type: u32) -> Checking.Found
   let all = Records.leaves(&c, type)
   let from = c.parts.count
   for nth in 0..all.count {
-    let kind = (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind
-    c.kept.push(&c.parts, c.number(kind, 0, c.draft.here()))
+    c.kept.push(&c.parts, Records.blank(&c, c.numbers.get(wrap(all.at + nth)) else Checking.Said()))
   }
   return Records.made(&c, type, from)
 }

@@ -126,6 +126,15 @@ export positional fn apart(c: &Checking.Checking, found: Checking.Found, range: 
 
 // ---- To words
 
+// Whether a value of [type] has a vector in it, whose lanes nobody puts into words yet.
+positional fn holds_vector(c: &Checking.Checking, type: u32) -> bool {
+  if type == 0 { return false }
+  let all = Records.leaves(&c, type)
+  let found = any(for nth in 0..all.count { (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).lanes > 1 })
+  if found { c.stop("vectors in an enum", 0) }
+  return found
+}
+
 /// The value of [type] that is the variant [own], which holds [found], or nothing.
 export positional fn filled(
   c: &Checking.Checking,
@@ -139,6 +148,7 @@ export positional fn filled(
   let number = c.limit_of(own.number)
   if not c.goes_on() { return Checking.Found() }
   let count = Records.count(found)
+  if holds_vector(&c, own.type) { return Checking.Found() }
   let ease = if Records.is_eager(&c, found) then Checking.Ease.always else .asked
   if not any(for nth in 0..count { Records.leaf(&c, found, nth).gives != .number }) {
     let from = c.parts.count
@@ -255,6 +265,7 @@ positional fn read(c: &Checking.Checking, value: u32, found: Checking.Found, typ
 export positional fn taken(c: &Checking.Checking, found: Checking.Found, own: Types.Part) -> Checking.Found {
   let room = c.row(found.type).room
   let all = Records.leaves(&c, own.type)
+  if holds_vector(&c, own.type) { return Checking.Found() }
   let words = held(&c, found)
   let from = c.parts.count
   for nth in 0..all.count {

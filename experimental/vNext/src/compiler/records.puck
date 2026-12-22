@@ -19,6 +19,7 @@ import Bounds
 import Checking
 import Evaluator
 import Kinds
+import Limbs
 import Numbers
 import Operators
 import Pir
@@ -43,6 +44,9 @@ positional fn gather(c: &Checking.Checking, type: u32) depth Checking.most_neste
   let is = c.row(type).is
   if is.form == .record {
     for one in c.members(type) { gather(&c, one.type) }
+  } else if is.form == .plain and is.lanes > 1 {
+    let own = Checking.Said(type = type, kind = is.kind, lanes = clamp(is.lanes), limits = Bounds.full(is.kind))
+    c.kept.push(&c.numbers, own)
   } else if is.form == .plain {
     c.kept.push(&c.numbers, said(&c, type))
   } else if is.form == .maybe {
@@ -87,13 +91,13 @@ export positional fn is_view(c: &Checking.Checking, type: u32) -> bool {
 /// The type [type] as a declaration says it.
 export positional fn said(c: &Checking.Checking, type: u32) -> Checking.Said {
   let is = c.row(type).is
-  if is.form != .plain { return Checking.Said(type = type) }
+  if is.form != .plain or is.lanes > 1 { return Checking.Said(type = type) }
   let limits = if is.low != 0 then Bounds.between(c.limit_of(is.low), c.limit_of(is.high)) else Bounds.full(is.kind)
   return Checking.Said(type = type, kind = is.kind, limits = limits)
 }
 
 /// A member of a type, and which of the numbers of that it is.
-export struct Member { type: Checking.Said leaves: Pir.Span }
+export struct Member { type: Checking.Said = Checking.Said() leaves: Pir.Span = Pir.Span() }
 
 /// The member [name] of [type], or none.
 export positional fn member(c: &Checking.Checking, type: u32, name: [u8]) -> Member? {
@@ -185,15 +189,27 @@ export positional fn values(c: &Checking.Checking, found: Checking.Found, proved
 /// What a step of the code gives that has [results] of the type [type].
 export positional fn given(c: &Checking.Checking, type: Checking.Said, results: [u32], after: u32) -> Checking.Found {
   let from = c.parts.count
-  for one in results {
+  for nth in 0..length(results) {
+    let one = results[nth]
     var own = c.value(one, 0, after)
-    own.type = c.plain(own.kind)
+    own.type = if own.kind == .open then open_at(&c, type.type, wrap(u32(nth))) else c.plain_of(c.draft.code.type(one))
     own.ease = .asked
     own.fresh = type.kind != .none
     c.kept.push(&c.parts, own)
   }
   if type.kind == .none { return made(&c, type.type, from) }
   return c.parts.pop() else Checking.Found()
+}
+
+// The open type that the number at [nth] of a [type] is of.
+positional fn open_at(c: &Checking.Checking, type: u32, nth: u32) -> u32 {
+  return (c.numbers.get(sat(leaves(&c, type).at + nth)) else Checking.Said()).type
+}
+
+/// Has the constant 0 of what [found] is stand here, as the room of a variable for it begins.
+export positional fn zero(c: &Checking.Checking, found: Checking.Found) {
+  let is_there = found.gives == .value
+  let _ = held_zero(&c, if is_there then c.draft.code.type(found.value) else c.held_as(found.kind, found.type))
 }
 
 /// New values for the numbers of [type], which go by [label], with a number behind it if they are [numbered]. They
@@ -204,7 +220,7 @@ export positional fn fresh(c: &Checking.Checking, type: Checking.Said, label: u3
   for nth in 0..all.count {
     let one = c.numbers.get(wrap(all.at + nth)) else { break }
     let own = if numbered and all.count > 1 then number_name(&c, label, nth) else label
-    c.kept.push(&c.args, c.draft.value(Pir.single(kind = one.kind), one.limits, own))
+    c.kept.push(&c.args, c.draft.value(c.held_as(one.kind, one.type), one.limits, own))
   }
   return Pir.Span(at = from, count = sat(c.args.count - from))
 }
@@ -237,6 +253,7 @@ positional fn nested_equal(
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   if a.gives != .parts { return Numbers.compared(&c, .equal, a, b, node) }
   if is_view(&c, a.type) { c.stop("comparing what views show", node) }
+  if is_vector(&c, a.type) { c.stop("comparing vectors", node) }
   if c.row(a.type).is.form != .record { return compared(&c, .equal, a, b) }
   var all = Checking.Found()
   var at: u32 = 0
@@ -257,6 +274,10 @@ export positional fn compared(
   b: Checking.Found,
 ) -> Checking.Found {
   var all = Checking.Found()
+  let own = c.row(a.type).is
+  if own.form == .open {
+    if let f = &c.functions.items[c.function] { f.compares = f.compares | (1u64 << (own.count & 63)) }
+  }
   let holds = c.row(a.type).traits & .holds == .holds
   let from = c.parts.count
   for nth in 0..count(a) {
@@ -337,7 +358,7 @@ export positional fn choice(
     }
   } else {
     if c.row(a.type).is.form != .record {
-      for nth in 0..all { let _ = c.draft.constant(leaf(&c, a, nth).kind, 0, c.labels.c) }
+      for nth in 0..all { zero(&c, leaf(&c, a, nth)) }
     }
     c.draft.end(yes, Pir.Step(op = .yield), ones)
     c.draft.end(no, Pir.Step(op = .yield), others)
@@ -345,7 +366,7 @@ export positional fn choice(
     for nth in 0..all {
       let x = leaf(&c, a, nth)
       let range = x.range.join(leaf(&c, b, nth).range)
-      c.kept.push(&c.args, c.draft.value(Pir.single(kind = x.kind), range, c.labels.t))
+      c.kept.push(&c.args, c.draft.value(c.draft.code.type(x.value), range, c.labels.t))
     }
     let made = Checking.args_of(&c, results, c.args.count)
     let at = c.draft.branch(ask.value, yes, no, made, answers)
@@ -468,21 +489,117 @@ positional fn start(c: &Checking.Checking, type: u32, run: u32) depth Checking.m
   }
   let all = leaves(&c, type)
   let bytes = c.text(run)
+  var at: u32 = 0
   for nth in 0..all.count {
-    let kind = (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind
-    let lane = bytes[16 * u64(nth)..16 * u64(nth) + 16] else ""
-    let bits = if length(lane) == 16 then load(u128, lane) else 0
-    c.kept.push(&c.parts, c.number(kind, Evaluator.number(kind, bits), c.draft.here()))
+    let own = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
+    c.kept.push(
+      &c.parts,
+      if own.kind == .open then c.begun(own, 0, c.draft.here())
+          else if own.lanes > 1 then vector_at(&c, own, bytes, at)
+          else number_at(&c, own.kind, bytes, at),
+    )
+    wrap(at += own.lanes * Limbs.count(own.kind))
   }
+}
+
+/// The vector [of] whose lanes stand in [bytes] from the run of 16 at [at] on, or zeros where there are none.
+export positional fn vector_at(c: &Checking.Checking, of: Checking.Said, bytes: [u8], at: u32) -> Checking.Found {
+  let numbers = stack([u128; 32])
+  let count = min(of.lanes, 32)
+  for k in 0..count {
+    let from = 16 * (u64(at) + k)
+    let lane = bytes[from..from + 16] else ""
+    numbers[k] = if length(lane) == 16 then load(u128, lane) else 0
+  }
+  let after = c.draft.vector_after(
+    c.draft.here(),
+    Pir.vector(kind = of.kind, lanes = of.lanes),
+    numbers[0..count],
+    c.labels.c,
+  )
+  var found = c.value(c.draft.code.result(after), of.type, after)
+  found.fresh = true
+  return found
+}
+
+/// The number or vector [of] that is zero.
+export positional fn blank(c: &Checking.Checking, of: Checking.Said) -> Checking.Found {
+  return if of.lanes > 1 then vector_at(&c, of, "", 0) else c.begun(of, 0, c.draft.here())
+}
+
+/// The value of [type] that is zero, which a step behind all others gives.
+export positional fn held_zero(c: &Checking.Checking, type: Pir.Type) -> u32 {
+  if type.lanes == 1 { return c.draft.code.result(c.draft.typed_after(c.draft.here(), type, 0, c.labels.c)) }
+  return vector_at(&c, Checking.Said(kind = type.kind, lanes = type.lanes), "", 0).value
+}
+
+/// Whether [type] is a vector.
+export positional fn is_vector(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .plain and is.lanes > 1
+}
+
+/// The number of [kind] that stands in [bytes], a run of 16 for each value of PIR, from the one at [at] on.
+export positional fn number_at(c: &Checking.Checking, kind: Kinds.Kind, bytes: [u8], at: u32) -> Checking.Found {
+  var bits: u256 = 0
+  for k in 0..Limbs.count(kind) {
+    let from = 16 * (u64(at) + k)
+    let lane = bytes[from..from + 16] else ""
+    let own = if length(lane) == 16 then load(u128, lane) else 0
+    if Limbs.is_wide(kind) { bits = bits | (u256(own) << (64 * min(k, 3))) } else { bits = own }
+  }
+  if not Limbs.is_wide(kind) { return known(&c, kind, wrap(u128(bits))) }
+  let number = Limbs.joined(kind, bits) else {
+    c.stop("numbers of more than 256 bits", 0)
+    return Checking.Found()
+  }
+  return c.number(kind, number, c.draft.here())
+}
+
+/// The number of [kind] with these [bits], or the text that has the number [bits] in [Checking.Checking.types].
+export positional fn known(c: &Checking.Checking, kind: Kinds.Kind, bits: u128) -> Checking.Found {
+  var own = c.number(kind, if kind == .ptr then 0 else Evaluator.number(kind, bits), c.draft.here())
+  if kind == .ptr { own.digits = sat(u32(bits)) }
+  return own
+}
+
+/// What [known] takes for the number [one], or none if that is no constant.
+export positional fn bits(one: Checking.Found) -> u128? {
+  if one.gives != .number or Limbs.is_wide(one.kind) or (one.kind == .ptr and one.digits == 0 and one.range.low != 0) {
+    return none
+  }
+  return if one.digits != 0 then one.digits else Bounds.bits(one.kind, one.range.low)
 }
 
 /// The numbers that [found] is as a run of 16 bytes for each, or 0 if one of them is no constant.
 export positional fn constant(c: &Checking.Checking, found: Checking.Found) -> u32 {
-  let bytes: &[u8] = c.kept.zeros(16 * u64(count(found)))
-  for nth in 0..length(bytes) / 16 {
-    let one = leaf(&c, found, wrap(u32(nth)))
-    if one.gives != .number { return 0 }
-    if let to = &bytes[16 * nth..16 * nth + 16] { store(u128, to, Bounds.bits(one.kind, one.range.low)) }
+  var count: u32 = 0
+  for nth in 0..count(found) {
+    let one = leaf(&c, found, nth)
+    wrap(count += if one.gives == .value then c.draft.code.type(one.value).lanes else Limbs.count(one.kind))
+  }
+  let bytes: &[u8] = c.kept.zeros(16 * u64(count))
+  var at: u64 = 0
+  for nth in 0..count(found) {
+    let one = leaf(&c, found, nth)
+    if one.gives == .value {
+      let step = c.draft.code.step(c.draft.code.maker(one.value))
+      if step.op != .constant or c.draft.code.type(one.value).lanes == 1 { return 0 }
+      for k in 0..step.extra.count {
+        let lane = c.draft.code.numbers.get(wrap(step.extra.at + k)) else 0
+        if let to = &bytes[at..at + 16] { store(u128, to, lane) }
+        wrap(at += 16)
+      }
+      continue
+    }
+    let is_wide = Limbs.is_wide(one.kind)
+    if is_wide and one.gives != .number { return 0 }
+    for k in 0..Limbs.count(one.kind) {
+      var own: u128 = 0
+      if is_wide { own = Limbs.word_of(one.range.low, k) } else { own = bits(one) else { return 0 } }
+      if let to = &bytes[at..at + 16] { store(u128, to, own) }
+      wrap(at += 16)
+    }
   }
   return c.run(bytes)
 }

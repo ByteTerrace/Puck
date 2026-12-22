@@ -58,7 +58,7 @@ export positional fn bind(c: &Checking.Checking, name: u32, type: Checking.Said,
   if not c.goes_on() { return }
   // The room for a name begins with zeros.
   for nth in 0..values.count {
-    let _ = c.draft.constant(Records.leaf(&c, found, nth).kind, 0, c.labels.c)
+    Records.zero(&c, Records.leaf(&c, found, nth))
   }
   if c.names.text(name) != "_" {
     let all = Pir.rows(of = c.args.items, span = values) else c.args.items[0..0]
