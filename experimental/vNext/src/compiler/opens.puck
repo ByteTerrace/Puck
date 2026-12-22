@@ -44,18 +44,6 @@ export positional fn is_one(c: &Checking.Checking, one: u32, other: u32) -> bool
   return a.form == b.form and a.name == b.name and a.home == b.home and (a.form == .record or a.form == .choice)
 }
 
-/// The struct or the enum that [type] is or refers to, or 0.
-export positional fn declaring(c: &Checking.Checking, type: u32) -> u32 {
-  let is = c.row(type).is
-  if is.form == .reference { return declaring_of(&c, is.of) }
-  return declaring_of(&c, type)
-}
-
-positional fn declaring_of(c: &Checking.Checking, type: u32) -> u32 {
-  let form = c.row(type).is.form
-  return if form == .record or form == .choice then type else 0
-}
-
 // ---- Closing
 
 /// [type] with the types that the run [with] lists in place of those that it leaves open.
