@@ -4,47 +4,35 @@ A [world plan](plan.md#the-present-and-budget-sections) names one frame program 
 
 ## 1. The Vulkan executor
 
-- **Device.** Require Vulkan 1.3, `dynamicRendering`, `synchronization2`
-  and `VK_KHR_swapchain`. Use no render passes or framebuffers.
-  Enable `VK_KHR_surface` with `VK_KHR_win32_surface`
-  or `VK_KHR_xcb_surface`. Require a queue that supports graphics, compute and presentation.
-  Choose the first eligible device in priority order (discrete, integrated, virtual, other).
-  Enable `VK_KHR_present_id2` and `VK_KHR_present_wait2` together when
-  device and surface support both (query with `VK_KHR_get_surface_capabilities2`).
-  Never wait on a retired chain. Use `VK_KHR_pipeline_executable_properties`
-  for statistics. Load calls via `vkGetInstanceProcAddr` and `vkGetDeviceProcAddr`.
-- **Swapchain.** Use `FIFO`, `SRGB_NONLINEAR`, `COLOR_ATTACHMENT` and the
-  first supported format among `B8G8R8A8_SRGB`, `R8G8B8A8_SRGB` and
-  `B8G8R8A8_UNORM`. Request `minImageCount + 1` images capped at 8 and
-  any nonzero `maxImageCount`. Give each image one present-wait semaphore.
-  Reuse it only after reacquiring and waiting on that image.
-- **Replacement.** The worker checks the current surface extent on a size event and rebuilds if it differs
-  from the swapchain's. Rebuild once per suboptimal chain even if the extent matches (xcb can keep reporting it), and always
-  on `VK_ERROR_OUT_OF_DATE_KHR`. Act on these results and surface loss from acquire, present or
-  [the pacing wait](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForPresent2KHR.html).
-  Hand over after a submitted frame or with no image held. Suspend acquisition until the worker answers,
-  even if the ten 100 ms waits expire. [Creation retires the old chain even on failure](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html),
-  so retry without a predecessor.
-  On surface loss check the new surface against queue, format and present features. Keep the old surface until its
-  last chain is destroyed.
+Require Vulkan 1.3 with dynamic rendering, synchronization2, swapchain support
+and one graphics, compute and presentation queue. Enable `VK_KHR_present_id2`
+and `VK_KHR_present_wait2` together only when both device and surface allow it.
 
-**Retirement.** A submission waits for the acquired image's semaphore. Its slot records that image's previous successful present id,
-or zero on first use. Once the slot fence signals, that earlier present has finished using its semaphore.
-[Present requests on the same queue run in order](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html),
-so this also covers the last presents of earlier chains. A chain records its last attempt even on failure.
-Out-of-date and surface-loss errors still enqueue the wait. Allocation failure can leave the image acquired.
-In either case block further acquisition and present waits on that chain.
+**Acquisition.** Use FIFO and one present-wait semaphore per image. Reuse the
+semaphore only after reacquiring and waiting for that image. Serialize each queue.
 
-Release covered chains as soon as the slot fence wait succeeds, even when the next acquire fails. Release an
-unused chain at handover. The worker destroys released chains, views and semaphores before building during handover.
-Outside handover, destruction requires the frame gate, which the frame holds from `begin_frame` through present
-(100 ms frame wait limit). Layers can otherwise free state inside an acquire or present. Serialize each queue.
+**Replacement.** Recheck extent on resize. Rebuild on a changed extent,
+a suboptimal chain or an out-of-date result. Acquire, present and the pacing
+wait can each report a stale chain or lost surface. Hand over only after
+submission or with no image held. A [handoff](../src/gpu/README.md#swapchain-handoff)
+timeout does not return ownership. Retry a zero extent or failed query.
 
-**Progress.** Retry failed extent queries, zero extent and lack of space.
-A resize cannot cancel a forced rebuild. A fourth chain that never supplied
-an image can release its slot. Otherwise keep presenting while possible.
-Convergence requires stable nonzero extent and a driver that eventually
-allows submission or reports the chain unusable. A timeout alone says neither.
+[Creation retires the predecessor even on failure](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html).
+Retry without it. Recheck queue, format and present support on a replacement
+surface. Keep the old surface alive through destruction of its last chain.
+
+**Retirement.** A submission waits on acquisition. Its slot records that
+image's previous successful present ID, or zero on first use. Once the fence
+signals, that present has released its semaphore.
+[Queue order](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html)
+covers earlier chains too. Publish that coverage even if the next acquire fails.
+Release an unused chain at handover.
+
+Record the last present attempt even on failure. Out-of-date and surface-loss
+errors still enqueue a wait. Allocation failure can leave the image acquired.
+Block acquisition and present waits on that chain. Destroy released resources
+during handover or under the frame gate to keep layers from freeing state
+inside acquire or present.
 
 **Drains.** With four occupied places and no further presentation possible, the worker waits for device idle to
 free the oldest retired chain. If the native window is still in use, it waits for queue idle during handover and
@@ -58,18 +46,18 @@ and has finished using wait semaphores by queue or device idle.
 
 [ShaderRules](../src/compiler/shader_rules.puck) checks emitted modules (`FRM01`).
 
-- Target 1 emits SPIR-V 1.6 with `Shader`, `Logical` addressing, `GLSL450`, and one entry point `main` whose interface
-  lists every referenced global variable, push constants included. `Int64` follows `Shader` when needed.
-  Enable `shaderInt64` where supported. Refuse a program that needs it on a device without it (`FRM10`)
-  and retain the running program.
-- An instruction outside [the list](../src/compiler/spirv.puck) of those that the writer uses is refused. The list
-  has no calls, which have lost devices, no `Function` arrays, which can spill, and no `OpSRem` or `OpSMod`,
-  whose negative operands are unreliable.
-- In each lane an integer divisor must be a nonzero constant (also
-  excluding signed −1), a maximum with a positive constant or a minimum
-  with a constant below −1. Use a constant shift count below the lane width or
-  mask the count with such a constant. See [lowering](pir.md#6-lowering-to-spir-v).
-- Only compute kernels store elements. Emit no atomics or subgroup operations.
+Target 1 uses SPIR-V 1.6, `Shader`, `Logical` addressing and `GLSL450`.
+List all referenced globals, including push constants, on the single entry
+`main`. Require `shaderInt64` for `Int64`. On refusal keep the running program.
+
+[Allowed instructions](../src/compiler/spirv.puck) exclude calls that can lose
+a device, function arrays that can spill and signed remainder instructions
+with unreliable negative operands. Only compute kernels store elements.
+See [lowering](pir.md#6-lowering-to-spir-v).
+
+Per lane, use a nonzero constant divisor (exclude signed −1), a maximum
+with a positive constant or a minimum with a constant below −1. Use a
+constant shift count below the lane width or mask with such a constant.
 
 At prepare, where statistics are available, refuse and destroy a pipeline reporting nonzero `Spilled SGPRs`,
 `Spilled VGPRs`, `Scratch size` or `Stack Size` (`FRM02`). Match names exactly. `Local Memory Size` can be nonzero on spill-free code.
@@ -122,9 +110,10 @@ off  size    field
        u32 blend: 0 none, 1 over, 2 add
 ```
 
-For compute, the vertex digest identifies the kernel and the fragment digest is zero.
-The two counts give the number of elements and the number of 32-bit words per element.
-Blend is zero. Pack results in pass order, components consecutive and low word first.
+Both counts must be positive. In compute mode the vertex digest names the kernel.
+The fragment digest and blend are zero. The counts give elements (at most 65,535
+groups of 64) and 32-bit words per element (1, 2, 3, 4, 6 or 8).
+Pack results in pass order, components consecutive and low word first.
 Use separate slices for the two frames in flight and a separate allocation per program slot.
 Each descriptor range is at most 128 MiB.
 
@@ -137,7 +126,6 @@ and its draws to avoid reading stale results.
 
 Clear once, then draw in module instance order and pass order within
 each module instance, all in one rendering. Use the first declared clear colour or black.
-Reject invalid fields (`FRM06`), truncation (`FRM04`) and trailing bytes (`FRM99`).
 
 At first depth use and on each swapchain replacement thereafter, the
 worker creates one shared swapchain-sized `D32_SFLOAT` image. Wait for
@@ -152,24 +140,23 @@ Wait for acquire at `COLOR_ATTACHMENT_OUTPUT`, transition from `UNDEFINED` for c
 (`Drawing.transition`). Signal at `ALL_COMMANDS` to include the final transition.
 
 At prepare, check the header, pass extents and start of each shown range.
-For signed releases the executor trusts the composer’s remaining checks
-on the program identified by its content digest.
-Keep program bytes pinned while the slot uses them.
+For signed releases, trust the composer’s remaining checks on the program
+identified by its digest. See [program lifetimes](../src/gpu/README.md#program-slots).
 
 ## 5. The frame thread
 
-The platform thread owns the window. The frame thread waits for its start,
-then for a frame slot and acquisition (100 ms each). Skip on timeout.
-When the [present schema](plan.md#2-the-plans-bytes) matches, draw the
-new plan immediately with the current program. Otherwise keep drawing
-the previous plan from its own region until the new program is ready.
-Without a matching [snapshot](#6-present-timing-and-pacing), skip draws
-that need present fields (`FRM09` on schema mismatch).
+Keep pipeline and swapchain creation off the frame thread. Allow 100 ms each
+for a slot and acquisition. Skip on timeout and still service resizes.
 
-On recording or submission allocation failure keep the acquired image and signalled semaphore for retry. Only a successful
-submission arms the fence and advances program retirement. A failed present requires a replacement before acquiring
-again. After present, [bound the queue](#6-present-timing-and-pacing) and hand over on resize. Background work,
-swapchain and pipeline creation stay off this thread.
+When the [present schema](plan.md#2-the-plans-bytes) matches, draw the new
+plan immediately with the current program. Otherwise draw the previous plan
+from its own region until the new program is ready. Skip draws that need
+missing fields.
+
+If recording or submission runs out of memory, retry with the acquired image
+and signalled semaphore. Do not acquire, wait on that fence or hand over the
+chain between retries. Only a successful submission arms the fence and advances
+program retirement. Replace the chain after a failed present.
 
 On [device loss](https://docs.vulkan.org/spec/latest/chapters/devsandqueues.html#devsandqueues-lost-device)
 the node stops and checkpoints. A submit returning device loss counts as submitted for resource lifetime. Never
@@ -178,45 +165,25 @@ Drain before destruction even then. Device loss from the idle wait itself counts
 
 ## 6. Present timing and pacing
 
-**Required.** Refresh times use the host’s `now_ns` clock. Present IDs
-start at 1 and increase across swapchains of the same surface. Wait only
-for accepted presents on the current chain. Service resizes even on
-acquire timeout. At zero extent the first swapchain may wait for restore.
+Use `now_ns` for display times. Present IDs start at 1 and increase across
+swapchains of one surface. Wait only on accepted presents on the current chain.
+Without present waits, acquisition bounds the queue.
 
-**Measured.** Before each frame, Os reports the last refresh, cycle
-and variability for the window’s display. See [Windows](../src/os/win/README.md#the-display).
-Linux reads CRTC vblank, mode and `VRR_ENABLED`. Without a connector name
-it uses the sole active CRTC. An inaccessible card or ambiguous display
-leaves the clock unknown.
+The [pacer](../src/gpu/pacer.puck) needs the last refresh, cycle and variability
+of the window's display. See [Windows](../src/os/win/README.md#the-display).
+On Linux use the matching CRTC or the sole active one. Treat an ambiguous or
+inaccessible display as an unknown clock.
 
-On a fixed cycle the [pacer](../src/gpu/pacer.puck) measures lag from
-target refresh to `vkWaitForPresent2KHR` completion. An early return can
-mean handoff alone.
+- On a fixed display, aim for the first reachable unclaimed refresh.
+  Present waits may return on handoff. Measure slips against the recent
+  minimum lag to allow for compositor delay and polling uncertainty.
+- With variable refresh, space starts just beyond the shortest cycle.
+  With no clock, start immediately.
+- Calibrate on an empty queue at each replacement. Then wait for `n − 2`
+  or earlier as lag grows. Waiting for `n − 1` could delay the start of
+  `n + 1`. With no clock use `n − 1`.
 
-**Chosen.** The pacer sets starts and queue limits by display clock.
-
-- **Fixed cycle.** Start one lead time before the earliest reachable
-  unclaimed refresh. Skip missed starts and wait at most two cycles.
-  Lead starts at half a cycle, grows by 1 ms on a miss up to one cycle
-  and sheds 1/4096 of the excess per present.
-- **Misses.** A late submission moves the target immediately. For returns,
-  subtract polling uncertainty and the minimum lag on unadjusted targets
-  in the current and previous groups of 64 presents. Two thirds of a
-  cycle of excess counts as one miss, each further cycle as another.
-  After three consecutive late returns apply the smallest miss count
-  to that target and adjust its successors as needed.
-- **Variable refresh.** Space starts by the shortest cycle plus 0.3 ms.
-- **Queue.** With present waits (100 ms limit), wait individually for
-  each chain’s first four presents to recalibrate lag on an empty queue.
-  Then after present `n` wait for `n − 2`, one earlier per whole cycle
-  of lag up to four earlier. Waiting for `n − 1` here could delay the
-  start of `n + 1`. Without present waits, acquisition limits the queue.
-- **Unknown clock.** Start immediately. After calibration wait for `n − 1`
-  if present waits are available.
-- **No image.** Retry at the next start. Without a clock retry once
-  immediately, then every 16 ms.
-
-**What a frame shows.** Tick `t` is due at `origin + t / rate`. The chosen
-display time is frame start minus one tick and 3 ms for publication.
-`execute` counts time in 2⁻¹⁶ of a tick. It selects the [newest slot or its predecessor](layout.md#10-present-blocks-and-snapshot-tags)
-and computes alpha, how far that time lies past the selected tick.
+**Sample time.** Allow 3 ms for publication. Count from the tick origin in
+units of 1/65,536 tick. [Slot](layout.md#10-present-blocks-and-snapshot-tags)
+`t` holds ticks `t − 1` and `t` and serves times from `t` to `t + 1`.
+That extra tick of delay lets the frame interpolate between published states.
