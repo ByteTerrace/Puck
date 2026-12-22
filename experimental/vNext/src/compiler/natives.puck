@@ -332,6 +332,22 @@ export positional fn asked(c: &Checking.Checking, leaf: Checking.Found, below: C
   return own_only(&c, c.draft.put(step, [leaf.value, below.value], type, Bounds.full(.u32), c.name("cpu")))
 }
 
+/// What the step [op] of SHA-256 makes of its operands. Not every processor has it.
+export positional fn hashed(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  words: Checking.Found,
+) -> Checking.Found {
+  let count: u64 = if words.gives == .nothing then 2 else 3
+  if a.gives != .value or b.gives != .value or (count == 3 and words.gives != .value) { c.stop(.vectors, 0) }
+  if not c.goes_on() { return Checking.Found() }
+  let type = Pir.vector(kind = .u32, lanes = 4)
+  let reads = stack([a.value, b.value, words.value])
+  return own_only(&c, c.draft.put(Pir.Step(op = op), reads[0..count], type, Bounds.full(.u32), c.labels.t))
+}
+
 /// Which parts of its state the system saves.
 export positional fn enabled(c: &Checking.Checking) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
