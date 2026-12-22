@@ -12,7 +12,10 @@ static unsafe class HeapLaws {
     const string Entered = """
         raw module Try
         import Heaps
+        import Lists
+        import Maps
         import Pages
+        import Rooms
 
         foreign c {
           fn calloc(count: u64, bytes: u64) -> ptr
@@ -45,6 +48,25 @@ static unsafe class HeapLaws {
           return Heaps.held(of = &Heaps.Heap(h))
         }
         export fn held(h: ptr) -> u64 { return Heaps.held(of = &Heaps.Heap(h)) }
+
+        // A list and a map that grow to `count` numbers in the heap and are given back. Returns how many of them both have.
+        export fn grow(h: ptr, count: u64) -> u64 {
+          let heap = &Heaps.Heap(h)
+          let list = stack(Lists.List(u64))
+          let map = stack(Maps.Map)
+          var right: u64 = 0
+          for i in 0..min(count, 1000000) {
+            if not Rooms.push(to = &list, item = i * 3, from = &heap.source) { return 0 }
+            if not Rooms.put(into = &map, hash = Maps.hash_u64(value = i), number = i, from = &heap.source) { return 0 }
+          }
+          for i in 0..min(count, 1000000) {
+            let item = Lists.get(of = &list, index = i) else { return 0 }
+            if item == i * 3 and Maps.find(of = &map, hash = Maps.hash_u64(value = i), same = (n) { n == i }) != none { right = wrap(right + 1) }
+          }
+          let items = room([u64; 0], &heap.source, list.items) else { return 0 }
+          let slots = room([u64; 0], &heap.source, map.slots) else { return 0 }
+          return right
+        }
 
         fn wrong(done: ptr, cores: u64, step: u64) -> u64 {
           let _ = atomic_add(u64, done, cores)
@@ -110,7 +132,7 @@ static unsafe class HeapLaws {
         }
         """;
 
-    static readonly string[] Names = ["windows", "linux", "sizes", "open", "take", "resize", "trim", "close", "held", "trade", "run"];
+    static readonly string[] Names = ["windows", "linux", "sizes", "open", "take", "resize", "trim", "close", "held", "grow", "trade", "run"];
 
     public static void Heaps() => Heaps(1);
 
@@ -119,7 +141,9 @@ static unsafe class HeapLaws {
         // A block that is used again and not cleared, one that moves without what it held, blocks of others taken over in two steps, and a sleeping page that nobody tells of.
         Caught("clear(at = block + start, count = sat(bytes - start))", "", (call, _, heaps) => Walk(call, heaps, seed));
         Caught("Bytes.copy(to = to, from = at, count = same)", "", (call, _, heaps) => Walk(call, heaps, seed));
-        Caught("let list = atomic_exchange(u64, address(page.shared), 0)", "let list = page.shared\n  page.shared = 0", (call, system, heaps) => { for (var k = 0; k < 50; k++) Trade(call, system, heaps, 100_000); });
+        var runs = 0;
+        Caught("let list = atomic_exchange(u64, address(page.shared), 0)", "let list = page.shared\n  page.shared = 0", (call, system, heaps) => { while (runs++ < 100) Trade(call, system, heaps, 100_000); });
+        Console.WriteLine($"std/heaps: a list taken over in two steps loses a block in run {runs} of 100,000 blocks a core");
         Caught("let _ = push(onto = address(Heap(heap).woken), link = address(page.told))", "", (call, system, heaps) => Trade(call, system, heaps, 20_000));
     }
 
@@ -195,6 +219,7 @@ static unsafe class HeapLaws {
             while (live.Count > 0) Free(random.Next(live.Count), h);
             // Empty, it keeps `Heaps.kept` bytes, a page of 64 KiB for each of 32 classes, and the header of a segment of each kind; trimmed, nothing.
             Assert.True(round == 1 || call("held", h) <= (4 << 20) + (32 << 16) + (3 * 12288), $"an empty heap holds {call("held", h)} bytes");
+            Assert.True(call("grow", h, 200_000) == 200_000, "a list or a map that grows in the heap loses a number");
             Assert.True(call("trim", h) == 0, $"a trimmed heap with no block holds {call("held", h)} bytes");
             Assert.True(call("take", h, (1L << 46) + 1) == 0 && call("take", h, 0) != 0 && call("held", h) == 0, "too many bytes are given, or none are refused");
         }

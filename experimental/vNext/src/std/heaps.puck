@@ -526,7 +526,21 @@ fn give_large(of: &Heap, bytes: u64) -> ptr {
 
 /// Gives `bytes` bytes that are zero and start at a multiple of 16, or null if the system has no memory for them or the
 /// heap is closed. This is what `room` asks of the heap's source for a new view.
-export fn take(of: &Heap, bytes: u64) -> ptr { return give(of = &of, bytes = bytes, from = 0) }
+export fn take(of: &Heap, bytes: u64) -> ptr {
+  // Up to 128 bytes the class is the number of whole sixteens before the last byte, and most calls end here.
+  let last = wrap(bytes - 1)
+  if last < 128 {
+    let page = &Page(of.first[last / aligned])
+    let block = page.free
+    if block != null {
+      page.free = load(ptr, block)
+      page.used = wrap(page.used + 1)
+      for i in 0..last / aligned + 1 { store(u32x4, block + i * aligned, (0, 0, 0, 0)) }
+      return block
+    }
+  }
+  return give(of = &of, bytes = bytes, from = 0)
+}
 
 /// Makes the block of `had` bytes at `at`, which this function or `take` gave through any heap, one of `bytes` bytes,
 /// and returns where it lies then, or null if the system has no memory for that, in which case nothing changed. The
