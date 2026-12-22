@@ -58,13 +58,11 @@ sealed class Players(string home, Shelf shelf) {
                 ? [made.Bytes] : throw new IOException("Failed to link the launcher executable"))[0];
     }
 
-    /// <summary>Fills <see cref="Shelf.Ahead"/> with the front end's machine code, both nodes, the launcher and the standard library, and deletes what other builds of the compiler left there.</summary>
+    /// <summary>Fills <see cref="Shelf.Ahead"/> with both nodes, the launcher and the standard library, and deletes what other builds of the compiler left there.</summary>
     public static void Ahead() {
         var home = Programs.Home() ?? Programs.Home(AppContext.BaseDirectory) ?? throw new IOException("Cannot locate the vNext checkout for the launcher and node. Run `puckc ahead` from the checkout.");
         var folder = Directory.CreateDirectory(Shelf.Ahead);
         foreach (var other in folder.Parent!.GetDirectories().Where(d => d.Name != folder.Name)) other.Delete(true);
-        Front.Only = folder.FullName;
-        Front.Ready();
         // Nothing is taken from the caches of other commands: they are deleted at any time, and this one has to be whole.
         var shelf = new Shelf(folder.FullName);
         var players = new Players(home, shelf);

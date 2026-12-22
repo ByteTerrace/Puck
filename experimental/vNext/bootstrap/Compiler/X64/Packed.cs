@@ -417,7 +417,7 @@ public sealed partial class Emitter {
         var u = o.Uses;
         switch (o.PackedOp) {
             case PackedOp.Store:
-                a.StoreWhole(At(u[0]), Vector(u[1]));
+                a.Op("movupd", 32, At(u[0]), Vector(u[1]));
                 return;
             case PackedOp.Lane: {
                 var (d, x) = (Word(o.Defines[0]), Vector(u[0]));
@@ -434,7 +434,7 @@ public sealed partial class Emitter {
                 return;
             }
             case PackedOp.Bits:
-                a.TopBits(Word(o.Defines[0]), Vector(u[0]));
+                a.Op("pmovmskb", 32, Word(o.Defines[0]), Vector(u[0]));
                 return;
             case PackedOp.Least when o.Kind == Kind.U64: {
                 // No least of words below AVX-512: each lane goes to a register, and `cmova` keeps the lesser.
@@ -457,20 +457,20 @@ public sealed partial class Emitter {
                 // The lesser of the two halves, and `vphminposuw` takes the least of eight numbers of 16 bits: of each two bytes the lesser one goes there.
                 var (d, x, half, next) = (Word(o.Defines[0]), Vector(u[0]), Fresh(X14), Fresh(X15));
                 a.UpperHalf(half, x);
-                a.Least(half, half, x, o.Kind.Size);
+                a.Op("pminu" + Letter(o.Kind.Size), 16, half, half, x);
                 if (o.Kind == Kind.I32) {
                     foreach (var lanes in new[] { 0b01_00_11_10, 0b10_11_00_01 }) {
-                        a.Shuffle(next, half, lanes);
-                        a.Least(half, half, next, 4);
+                        a.Op("pshufd", 16, next, half, lanes);
+                        a.Op("pminu" + Letter(4), 16, half, half, next);
                     }
                     a.Move(d, half);
                     return;
                 }
                 if (o.Kind == Kind.U8) {
-                    a.NextBytes(next, half);
-                    a.Least(half, half, next, 1);
+                    a.Op("psrlw", 16, next, half, 8);
+                    a.Op("pminu" + Letter(1), 16, half, half, next);
                 }
-                a.LeastPair(half, half);
+                a.Op("phminposuw", 16, half, half);
                 a.Move(d, half);
                 a.Extend(d, d, o.Kind.Size, signed: false);
                 return;
@@ -478,73 +478,81 @@ public sealed partial class Emitter {
         }
         var to = Vector(o.Defines[0]);
         switch (o.PackedOp) {
-            case PackedOp.Load: a.LoadWhole(to, At(u[0])); break;
-            case PackedOp.Constant when u.Length == 0: a.Whole(0xEF, to, to, to); break;
-            case PackedOp.Constant: a.LoadWhole(to, At(u[0])); break;
+            case PackedOp.Load: a.Op("movupd", 32, to, At(u[0])); break;
+            case PackedOp.Constant when u.Length == 0: a.Op("pxor", 32, to, to, to); break;
+            case PackedOp.Constant: a.Op("movupd", 32, to, At(u[0])); break;
             case PackedOp.Broadcast:
                 a.MoveWord(to, Read(u[0], Rax));
-                a.Broadcast(to, to, o.Kind.Size);
+                a.Op("pbroadcast" + Letter(o.Kind.Size), 32, to, to);
                 break;
             case PackedOp.Build: {
                 var high = Fresh(X15);
                 a.MoveWord(to, Read(u[0], Rax));
-                a.InsertWord(to, Read(u[1], Rax));
+                a.Op("pinsrq", 8, to, Read(u[1], Rax), 1);
                 a.MoveWord(high, Read(u[2], Rax));
-                a.InsertWord(high, Read(u[3], Rax));
+                a.Op("pinsrq", 8, high, Read(u[3], Rax), 1);
                 a.Join(to, to, high);
                 break;
             }
-            case PackedOp.Shuffle: a.ShuffleWords(to, Vector(u[0]), o.Number); break;
-            case PackedOp.ShiftLeft or PackedOp.ShiftRight: a.ShiftEach(to, Vector(u[0]), o.Number, o.PackedOp == PackedOp.ShiftLeft, o.Kind.Size); break;
+            case PackedOp.Shuffle: {
+                // Within each half `vpshufd` does it, if both halves take the same.
+                var (n, x, y) = (o.Number, o.Number & 3, o.Number >> 2 & 3);
+                if ((x | y) < 2 && n >> 4 == (n & 15 | 0b1010)) a.Op("pshufd", 32, to, Vector(u[0]), (x == 0 ? 0b0100 : 0b1110) | (y == 0 ? 0b0100 : 0b1110) << 4);
+                else a.Op("permq", 32, to, Vector(u[0]), n);
+                break;
+            }
+            case PackedOp.ShiftLeft or PackedOp.ShiftRight: a.Op((o.PackedOp == PackedOp.ShiftLeft ? "psll" : "psrl") + Letter(o.Kind.Size), 32, to, Vector(u[0]), o.Number); break;
             case PackedOp.Not: {
                 var ones = Fresh(X15);
-                a.Whole(0x76, ones, ones, ones);
-                a.Whole(0xEF, to, Vector(u[0]), ones);
+                a.Op("pcmpeqd", 32, ones, ones, ones);
+                a.Op("pxor", 32, to, Vector(u[0]), ones);
                 break;
             }
             case PackedOp.Table: Table(o, to); break;
-            case PackedOp.Add: Each(0xFC, 0xFD, 0xFE, 0xD4); break;
-            case PackedOp.Sub: Each(0xF8, 0xF9, 0xFA, 0xFB); break;
-            case PackedOp.AddHeld: Each(0xDC, 0xDD); break;
-            case PackedOp.SubHeld: Each(0xD8, 0xD9); break;
+            case PackedOp.Add: Each("padd"); break;
+            case PackedOp.Sub: Each("psub"); break;
+            case PackedOp.AddHeld: Each("paddus"); break;
+            case PackedOp.SubHeld: Each("psubus"); break;
             case PackedOp.Min or PackedOp.Max when o.Kind == Kind.U64: Unsigned(to, Vector(u[0]), Vector(u[1]), o.PackedOp == PackedOp.Max); break;
-            case PackedOp.Min: Each(0xDA, 0x383A, 0x383B); break;
-            case PackedOp.Max: Each(0xDE, 0x383E, 0x383F); break;
-            case PackedOp.Matches: Each(0x74, 0x75, 0x76, 0x3829); break;
-            case PackedOp.Blend: a.Blend(to, Vector(u[0]), Vector(u[1]), Vector(u[2])); break;
-            case PackedOp.Sums when o.Kind == Kind.U64: a.Whole(0xEB, to, Vector(u[0]), Vector(u[0])); break;
+            case PackedOp.Min: Each("pminu"); break;
+            case PackedOp.Max: Each("pmaxu"); break;
+            case PackedOp.Matches: Each("pcmpeq"); break;
+            case PackedOp.Blend: a.Op("pblendvb", 32, to, Vector(u[2]), Vector(u[1]), (int)Vector(u[0]) << 4); break;
+            case PackedOp.Sums when o.Kind == Kind.U64: a.Op("por", 32, to, Vector(u[0]), Vector(u[0])); break;
             case PackedOp.Sums when o.Kind == Kind.U8: {
                 var zero = Fresh(X15);
-                a.Whole(0xEF, zero, zero, zero);
-                a.Whole(0xF6, to, Vector(u[0]), zero);
+                a.Op("pxor", 32, zero, zero, zero);
+                a.Op("psadbw", 32, to, Vector(u[0]), zero);
                 break;
             }
             case PackedOp.Sums: {
                 // Each two neighbours are added in twice their width, until 64 bits hold each sum.
                 var (x, zero, high) = (Vector(u[0]), Fresh(X15), Fresh(X14));
-                a.Whole(0xEF, zero, zero, zero);
+                a.Op("pxor", 32, zero, zero, zero);
                 for (var size = o.Kind.Size; size < 8; size *= 2, x = to) {
-                    a.ShiftEach(high, x, 8 * size, false, 2 * size);
-                    a.LowerOfPairs(to, zero, x, size);
-                    a.Whole(size == 2 ? 0xFE : 0xD4, to, to, high);
+                    a.Op("psrl" + Letter(2 * size), 32, high, x, 8 * size);
+                    a.Op(size == 2 ? "pblendw" : "pblendd", 32, to, zero, x, 0x55);
+                    a.Op(size == 2 ? "paddd" : "paddq", 32, to, to, high);
                 }
                 break;
             }
-            case PackedOp.And: Whole(0xDB); break;
-            case PackedOp.Or: Whole(0xEB); break;
-            case PackedOp.Xor: Whole(0xEF); break;
+            case PackedOp.And: Whole("pand"); break;
+            case PackedOp.Or: Whole("por"); break;
+            case PackedOp.Xor: Whole("pxor"); break;
             // `vpmuludq` multiplies the low halves: selection packs a product of words only where both are proved below 2^32 (IsHalves).
-            case PackedOp.Mul: Whole(o.Kind switch { Kind.U16 => 0xD5, Kind.I32 => 0x3840, _ => 0xF4 }); break;
+            case PackedOp.Mul: Whole(o.Kind switch { Kind.U16 => "pmullw", Kind.I32 => "pmulld", _ => "pmuludq" }); break;
             case PackedOp.Constant or PackedOp.SwapBytes or PackedOp.Insert or PackedOp.Align or PackedOp.Halves
                 or PackedOp.Select or PackedOp.Rnds2 or PackedOp.Msg1 or PackedOp.Msg2 or PackedOp.CpuId or PackedOp.CpuLane or PackedOp.Store or PackedOp.Lane or PackedOp.Bits or PackedOp.Least:
                 throw new UnreachableException($"`{o.PackedOp}` has no form of 32 bytes here");
             default:
                 throw new UnreachableException($"`{o.PackedOp}` names no packed operation");
         }
-        void Whole(int opcode) => a.Whole(opcode, to, Vector(u[0]), Vector(u[1]));
-        // The form for lanes of 1, 2, 4 and 8 bytes.
-        void Each(params int[] opcodes) => Whole(BitOperations.Log2((uint)o.Kind.Size) is var k && k < opcodes.Length ? opcodes[k] : throw new UnreachableException($"`{o.PackedOp}` has no form for lanes of {o.Kind.Size} bytes"));
+        void Whole(string name) => a.Op(name, 32, to, Vector(u[0]), Vector(u[1]));
+        void Each(string name) => Whole(name + Letter(o.Kind.Size));
     }
+
+    /// <summary>The last letter of the instructions on lanes of <paramref name="size"/> bytes.</summary>
+    static char Letter(int size) => "bwdq"[BitOperations.Log2((uint)size)];
 
     /// <summary>
     /// The lesser or the greater of each two lanes of 64 bits, which have no instruction below AVX-512: with the top bit flipped `vpcmpgtq` says which
@@ -552,15 +560,15 @@ public sealed partial class Emitter {
     /// </summary>
     void Unsigned(Xmm to, Xmm x, Xmm y, bool greatest) {
         var (top, more) = (Fresh(X15), Fresh(X14));
-        a.Whole(0x76, top, top, top);
-        a.ShiftEach(top, top, 63, true, 8);
-        a.Whole(0xEF, more, x, top);
-        a.Whole(0xEF, top, y, top);
-        a.Whole(0x3837, more, more, top);
+        a.Op("pcmpeqd", 32, top, top, top);
+        a.Op("psll" + Letter(8), 32, top, top, 63);
+        a.Op("pxor", 32, more, x, top);
+        a.Op("pxor", 32, top, y, top);
+        a.Op("pcmpgtq", 32, more, more, top);
         if (greatest) {
-            a.Blend(to, more, x, y);
+            a.Op("pblendvb", 32, to, y, x, (int)more << 4);
         } else {
-            a.Blend(to, more, y, x);
+            a.Op("pblendvb", 32, to, x, y, (int)more << 4);
         }
     }
 
@@ -573,27 +581,28 @@ public sealed partial class Emitter {
         }
         switch (o.PackedOp) {
             case PackedOp.Store:
-                a.StoreAll(At(u[0]), Vector(u[1]));
+                a.Op("movups", 16, At(u[0]), Vector(u[1]));
                 return;
             case PackedOp.CpuLane: {
                 var lane = Fresh(X14);
-                a.Shuffle(lane, Vector(u[0]), o.Number);
+                a.Op("pshufd", 16, lane, Vector(u[0]), o.Number);
                 a.Move(Word(o.Defines[0]), lane);
                 return;
             }
             case PackedOp.Lane:
-                a.Lane(Word(o.Defines[0]), Vector(u[0]), o.Number);
+                if (o.Number == 0) a.Move(Word(o.Defines[0]), Vector(u[0]));
+                else a.Op("pextrd", 4, Word(o.Defines[0]), Vector(u[0]), o.Number);
                 return;
         }
         var to = Vector(o.Defines[0]);
         switch (o.PackedOp) {
-            case PackedOp.Load: a.LoadAll(to, At(u[0])); break;
-            case PackedOp.Shuffle: a.Shuffle(to, Vector(u[0]), o.Number); break;
+            case PackedOp.Load: a.Op("movups", 16, to, At(u[0])); break;
+            case PackedOp.Shuffle: a.Op("pshufd", 16, to, Vector(u[0]), o.Number); break;
             case PackedOp.Constant when u.Length == 0: a.Zero(to); break;
-            case PackedOp.Constant: a.LoadAll(to, At(u[0])); break;
+            case PackedOp.Constant: a.Op("movups", 16, to, At(u[0])); break;
             case PackedOp.Broadcast:
                 a.Move(to, Read(u[0], Rax));
-                a.Shuffle(to, to, 0);
+                a.Op("pshufd", 16, to, to, 0);
                 break;
             case PackedOp.Build: {
                 // With at most two distinct lane values, insert once each and shuffle to fill all four lanes.
@@ -601,10 +610,10 @@ public sealed partial class Emitter {
                 var lanes = first.Length < 3 ? first : u;
                 a.Move(to, Read(lanes[0], Rax));
                 for (var k = 1; k < lanes.Length; k++) {
-                    a.Insert(to, Read(lanes[k], Rax), k);
+                    a.Op("pinsrd", 4, to, Read(lanes[k], Rax), k);
                 }
                 if (lanes.Length < 4) {
-                    a.Shuffle(to, to, Enumerable.Range(0, 4).Sum(k => Array.IndexOf(first, u[k]) << 2 * k));
+                    a.Op("pshufd", 16, to, to, Enumerable.Range(0, 4).Sum(k => Array.IndexOf(first, u[k]) << 2 * k));
                 }
                 break;
             }
@@ -612,13 +621,13 @@ public sealed partial class Emitter {
                 // sha256rnds2 implicitly reads its third operand from xmm0, which Emitter.Demands holds.
                 Into(Xmm.X0, u[2]);
                 Into(to, u[0]);
-                a.Sha256(0xCB, to, Vector(u[1]));
+                a.Op("sha256rnds2", 16, to, Vector(u[1]));
                 break;
             case PackedOp.CpuId:
                 // cpuid's registers are held by Emitter.Demands (rbx saved by the function). It clears the upper half of each, so its words join
                 // in pairs there; the two pairs join with SSE2 (VEX in wide mode).
                 ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(u[0])), (Spot.Of(Gpr.Rcx), SpotOf(u[1]))]);
-                a.CpuId();
+                a.Op("cpuid", 4);
                 a.Shifted(Shift.Left, Gpr.Rbx, 32);
                 a.Arith(Alu.Or, Rax, Gpr.Rbx);
                 a.Shifted(Shift.Left, Rdx, 32);
@@ -626,7 +635,7 @@ public sealed partial class Emitter {
                 var upper = Fresh(X15);
                 a.MoveWord(to, Rax);
                 a.MoveWord(upper, Gpr.Rcx);
-                a.Packed(0x6C, to, upper); // punpcklqdq
+                a.Op("punpcklqdq", 16, to, upper); // punpcklqdq
                 break;
             case PackedOp.Select: {
                 var (other, done) = (a.NewLabel(), a.NewLabel());
@@ -662,7 +671,7 @@ public sealed partial class Emitter {
             table = Pir.Ternary.Exchanged(table, third);
         }
         a.Move(to, x);
-        a.Ternary(to, y, z, table, o.Kind == Kind.U32 ? 16 : 32, o.Kind == Kind.U64);
+        a.Op(o.Kind == Kind.U64 ? "pternlogq" : "pternlogd", o.Kind == Kind.U32 ? 16 : 32, to, y, z, table);
     }
 
     /// <summary>Emits an in-place packed operation. A commutative one whose second operand is in the result's register runs over that one.</summary>
@@ -675,28 +684,28 @@ public sealed partial class Emitter {
         }
         Into(to, x);
         switch (o.PackedOp) {
-            case PackedOp.ShiftLeft: a.ShiftLanes(to, o.Number, true); break;
-            case PackedOp.ShiftRight: a.ShiftLanes(to, o.Number, false); break;
+            case PackedOp.ShiftLeft: a.Op("pslld", 16, to, o.Number); break;
+            case PackedOp.ShiftRight: a.Op("psrld", 16, to, o.Number); break;
             case PackedOp.Not: {
                 var ones = Fresh(X15);
-                a.Packed(0x76, ones, ones);  // pcmpeqd yields all ones for bitwise NOT.
-                a.Packed(0xEF, to, ones);
+                a.Op("pcmpeqd", 16, ones, ones);  // pcmpeqd yields all ones for bitwise NOT.
+                a.Op("pxor", 16, to, ones);
                 break;
             }
-            case PackedOp.SwapBytes: a.Packed(0x3800, to, Vector(y)); break;
-            case PackedOp.Insert: a.Insert(to, Read(u[1], Rax), o.Number); break;
-            case PackedOp.Msg1: a.Sha256(0xCC, to, Vector(y)); break;
-            case PackedOp.Msg2: a.Sha256(0xCD, to, Vector(y)); break;
-            case PackedOp.Align: a.Align(to, Vector(y), o.Number); break;
-            case PackedOp.Halves: a.Halves(to, Vector(y), o.Number); break;
-            case PackedOp.Add: a.Packed(0xFE, to, Vector(y)); break;
-            case PackedOp.Sub: a.Packed(0xFA, to, Vector(y)); break;
-            case PackedOp.Mul: a.Packed(0x3840, to, Vector(y)); break;
-            case PackedOp.And: a.Packed(0xDB, to, Vector(y)); break;
-            case PackedOp.Or: a.Packed(0xEB, to, Vector(y)); break;
-            case PackedOp.Xor: a.Packed(0xEF, to, Vector(y)); break;
-            case PackedOp.Min: a.Packed(0x383B, to, Vector(y)); break;
-            case PackedOp.Max: a.Packed(0x383F, to, Vector(y)); break;
+            case PackedOp.SwapBytes: a.Op("pshufb", 16, to, Vector(y)); break;
+            case PackedOp.Insert: a.Op("pinsrd", 4, to, Read(u[1], Rax), o.Number); break;
+            case PackedOp.Msg1: a.Op("sha256msg1", 16, to, Vector(y)); break;
+            case PackedOp.Msg2: a.Op("sha256msg2", 16, to, Vector(y)); break;
+            case PackedOp.Align: a.Op("palignr", 16, to, Vector(y), o.Number); break;
+            case PackedOp.Halves: a.Op("shufps", 16, to, Vector(y), o.Number); break;
+            case PackedOp.Add: a.Op("paddd", 16, to, Vector(y)); break;
+            case PackedOp.Sub: a.Op("psubd", 16, to, Vector(y)); break;
+            case PackedOp.Mul: a.Op("pmulld", 16, to, Vector(y)); break;
+            case PackedOp.And: a.Op("pand", 16, to, Vector(y)); break;
+            case PackedOp.Or: a.Op("por", 16, to, Vector(y)); break;
+            case PackedOp.Xor: a.Op("pxor", 16, to, Vector(y)); break;
+            case PackedOp.Min: a.Op("pminud", 16, to, Vector(y)); break;
+            case PackedOp.Max: a.Op("pmaxud", 16, to, Vector(y)); break;
             default:
                 throw new UnreachableException($"`{o.PackedOp}` is not emitted in place");
         }

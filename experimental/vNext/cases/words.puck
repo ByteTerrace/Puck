@@ -46,3 +46,9 @@ example {
   find(w = "lt") == 0
   find(w = "xyzzy") == 0
 }
+
+// Each element hands another text to the same place of a call.
+positional fn first_letter(w: [u8]) -> u32 { return w[0] else 0 }
+const few = ["let", "var", "if"]
+const letters: [u32] = [for i in 0..length(few) { first_letter(few[i]) }]
+example { letters[0] == 'l' and letters[1] == 'v' and letters[2] == 'i' }
