@@ -95,16 +95,28 @@ positional fn unique(w: &Writer, code: Spirv.Code, operands: [u32]) -> u32 {
   let own: u32 = if u16(code) < u16(Spirv.Code.constant_true) then 0 else 1
   let n = length(operands)
   let head = code.head(n)
-  var hash = hash(head)
-  for i in 0..n { hash = hash(operands[i], hash) }
-  if let at = w.known.find(hash = hash, same = (number) { is_same(w.globals.items, number, own, head, operands) }) {
-    return w.globals.items[u64(at) + 1 + own] else 0
+  let next: u32 in 0..=Maps.most = w.globals.count else {
+    w.full = true
+    return 0
   }
+  let at = Rooms.find_or_insert(
+    into = &w.known,
+    hash = (seed) {
+      var hash = hash(head, seed)
+      for i in 0..n { hash = hash(operands[i], hash) }
+      hash
+    },
+    number = next,
+    same = (number) { is_same(w.globals.items, number, own, head, operands) },
+    from = &w.from,
+  ) else {
+    w.full = true
+    return 0
+  }
+  if at != next { return w.globals.items[u64(at) + 1 + own] else 0 }
   let id = w.fresh()
-  let at = w.globals.count
   w.put(&w.globals, head)
   for i in 0..n { w.put(&w.globals, if i == own then id else operands[i]) }
-  if at > Maps.most or not Rooms.put_number(into = &w.known, hash = hash, number = at, from = &w.from) { w.full = true }
   return id
 }
 

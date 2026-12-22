@@ -401,7 +401,7 @@ Type names convert values. A vector type given one scalar broadcasts it once (`f
 See [arithmetic](arithmetic.md) for numeric built-ins including [`unit_vector`](arithmetic.md#vectors).
 `mul_wide` takes two 64-bit or 128-bit integers. `add_carry` and `sub_borrow` take `a`, `b`, and bool `carry`/`borrow`, returning `(sum, carry)` or `(difference, borrow)`.
 
-`hash(x)` returns a deterministic `u64` for any [`any`](#a-type-left-open) type (ignoring struct padding; `hash(x, seed)` starts from `seed`, default 0). Do not use for cryptographic proofs (use `Sha256`). Unavailable in shaders (`E003`).
+`hash(x)` returns a deterministic `u64` for any [`any`](#a-type-left-open) type (ignoring struct padding; `hash(x, seed)` starts from `seed`, default 0). [`Hashes`](../src/std/hashing/hashes.puck) of std has the algorithm, also for texts, and needs no import. Do not use for cryptographic proofs (use `Sha256`). Unavailable in shaders (`E003`).
 `Maps` orders iteration by insertion order, never by hash.
 
 `clamp(x)` uses the destination's inclusive lane bounds (or type limits; parameter/view-length bounds require nonemptiness proof).

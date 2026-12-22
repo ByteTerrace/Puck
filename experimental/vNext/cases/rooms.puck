@@ -29,9 +29,9 @@ fn count_word(
   let spelled = text[start..end] else { return false }
   let next = words.count
   if next > Maps.most { return false }
-  let place = Rooms.find_or_insert(
+  let place = Rooms.find_or_insert_text(
     into = &places,
-    hash = Maps.hash_text(text = spelled),
+    text = spelled,
     number = next,
     same = (place) { is_word(text = text, words = Lists.used(of = &words), place = place, spelled = spelled) },
     from = &from,

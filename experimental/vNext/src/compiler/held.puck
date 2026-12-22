@@ -235,7 +235,7 @@ positional fn count_held(
   if bytes == 8 {
     let place = Rooms.find_or_insert(
       into = &before,
-      hash = hash(value),
+      hash = (seed) { hash(value, seed) },
       number = min(loads.count, Maps.most),
       same = (k) { loads.get(k) == value },
       from = &from,

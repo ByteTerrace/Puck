@@ -67,13 +67,15 @@ const most_worked: u64 = 1 << 34
 const most_of_job: u64 = 1 << 33
 
 /// Makes [to] the system that gives memory: Windows for a [kind] of 1, from VirtualAlloc and VirtualFree, and Linux for
-/// 2, from mmap, mprotect, madvise and munmap. It has to stay there for as long as anything that was made with it.
-export fn system(to: &Pages.System, kind: u32, first: ptr, second: ptr, third: ptr, fourth: ptr) {
+/// 2, from mmap, mprotect, madvise and munmap. [secret] is its [Pages.System.secret], which all tables here hash from.
+/// It has to stay there for as long as anything that was made with it.
+export fn system(to: &Pages.System, kind: u32, first: ptr, second: ptr, third: ptr, fourth: ptr, secret: u64) {
   if kind == 1 {
     to.windows(virtual_alloc = first, virtual_free = second)
   } else {
     to.linux(map = first, protect = second, advise = third, unmap = fourth)
   }
+  to.secret = secret
 }
 
 /// Reads the UTF-8 in [source] and makes of it what is [asked], as [Files.read] does. Returns the address of the

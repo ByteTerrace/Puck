@@ -44,6 +44,10 @@ export struct System {
   third: ptr
   /// `munmap` on Linux (`null` on Windows).
   fourth: ptr
+  /// A number that no one outside this process knows, or a fixed one where a run has to be repeated. Arenas and heaps
+  /// hand it on as [Memory.Source.secret]. Set it after [windows] or [linux] and before the first of them opens. It may
+  /// decide how fast something is found and nothing else, so it never goes into a state, a file or a message.
+  secret: u64 = 0
 }
 
 /// Configures [to] for Windows using `VirtualAlloc` ([virtual_alloc]) and `VirtualFree` ([virtual_free]) from

@@ -149,10 +149,12 @@ property(seed: u64, steps: u32 in 0..=600, bytes: u32 in 0..=65536) {
 struct Pair { key: u64 = 0 at: u32 = 0 kind: u32 = 0 }
 
 /// Makes the room of [of] hold [least] numbers at least, in new room from [from] where its own is too small. Returns
-/// `false`, and changes nothing, if there is none.
+/// `false`, and changes nothing, if there is none. An index that has no room yet takes [Memory.Source.secret] as its
+/// seed, unless its owner gave it one, and this is the only place where an index gets it.
 export fn reserve_numbers(of: &Maps.Index, least: u64 in 0..=Maps.most, from: &Memory.Source) -> bool {
   let before = of.slots
   if least <= Maps.capacity(slots = before) { return true }
+  if length(before) == 0 and of.seed == 0 { of.seed = from.secret }
   // The least power of two of which three quarters are enough.
   let slots = Bits.ceil_power_of_two(x = max((least * 4 + 2) / 3, first_slots))
   let more = room([u64; slots], &from) else { return false }
@@ -163,7 +165,12 @@ export fn reserve_numbers(of: &Maps.Index, least: u64 in 0..=Maps.most, from: &M
 
 /// Puts [number] into the index by [hash], in larger room from [from] where its own is full. Like [Maps.insert] it does
 /// not look for a key that is there already. Returns `false`, and changes nothing, if there is no room.
-export fn put_number(into: &Maps.Index, hash: u64, number: u32 in 0..=Maps.most, from: &Memory.Source) -> bool {
+export fn put_number(
+  into: &Maps.Index,
+  hash: fn(seed: u64) -> u64,
+  number: u32 in 0..=Maps.most,
+  from: &Memory.Source,
+) -> bool {
   return find_or_insert(into = &into, hash = hash, number = number, same = (_) { false }, from = &from) != none
 }
 
@@ -171,7 +178,7 @@ export fn put_number(into: &Maps.Index, hash: u64, number: u32 in 0..=Maps.most,
 /// Returns `none`, and changes nothing, if there is none.
 export fn find_or_insert(
   into: &Maps.Index,
-  hash: u64,
+  hash: fn(seed: u64) -> u64,
   number: u32 in 0..=Maps.most,
   same: fn(number: u32) -> bool,
   from: &Memory.Source,
@@ -182,13 +189,34 @@ export fn find_or_insert(
   return if into.insert(hash = hash, number = number) then number else none
 }
 
+/// Finds or puts in the number of the key with the bytes [text] as [Maps.find_or_insert_text] does, in larger room from
+/// [from] where that of the index is full. Returns `none`, and changes nothing, if there is none.
+export fn find_or_insert_text(
+  into: &Maps.Index,
+  text: [u8],
+  number: u32 in 0..=Maps.most,
+  same: fn(number: u32) -> bool,
+  from: &Memory.Source,
+) -> u32? {
+  if let found = into.find_or_insert_text(text = text, number = number, same = same) { return found }
+  let least = min(into.count + 1, Maps.most)
+  if not reserve_numbers(of = &into, least = least, from = &from) { return none }
+  return into.find_or_insert_text(text = text, number = number, same = (_) { false })
+}
+
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
   let index = stack(Maps.Index)
   for i in 0..80u32 {
     let key = i % 40
-    find_or_insert(into = &index, hash = hash(key), number = i, same = (n) { n == key }, from = &arena.source) == key
+    find_or_insert(
+      into = &index,
+      hash = (seed) { hash(key, seed) },
+      number = i,
+      same = (n) { n == key },
+      from = &arena.source,
+    ) == key
   }
   index.count == 40
 }
@@ -266,6 +294,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
   whole.entries.items = stack([Maps.Entry(u32, u32); 1024])
   whole.index.slots = stack([u64; 1024])
   let index = stack(Maps.Index)
+  arena.source.secret = seed
   let seen = stack([bool; 300])
   for i in 0..steps {
     let draw = hash(wrap(seed + i))
@@ -287,14 +316,14 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
     } else if kind == 14 or seen[key] {
       fits = find_or_insert(
         into = &index,
-        hash = hash(key),
+        hash = (from) { hash(key, from) },
         number = key,
         same = (n) { n == key },
         from = &arena.source,
       ) == key
       seen[key] = fits or seen[key]
     } else {
-      fits = put_number(into = &index, hash = hash(key), number = key, from = &arena.source)
+      fits = put_number(into = &index, hash = (from) { hash(key, from) }, number = key, from = &arena.source)
       seen[key] = fits
     }
     index.count == count(for one in seen where one)
@@ -308,7 +337,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
   entries(of = &grown, to = held) == count
   held == right
   for key in 0..300u32 {
-    (index.find(hash = hash(key), same = (n) { n == key }) == key) == seen[key]
+    (index.find(hash = (from) { hash(key, from) }, same = (n) { n == key }) == key) == seen[key]
     (grown.get(key) else steps) == (whole.get(key) else steps)
   }
 }

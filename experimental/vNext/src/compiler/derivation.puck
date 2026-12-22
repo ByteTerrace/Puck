@@ -267,9 +267,9 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
       }
     }
     to.all = s.since(first)
-    let place = Rooms.find_or_insert(
+    let place = Rooms.find_or_insert_text(
       into = &w.index,
-      hash = Maps.hash_text(text = record),
+      text = record,
       number = w.known,
       same = (n) { w.type(n).record == record },
       from = &w.from,

@@ -142,6 +142,7 @@ export fn open(of: &Heap, by: &Pages.System) {
   of.source.take = address(take)
   of.source.resize = address(resize)
   of.source.of = address(of)
+  of.source.secret = by.secret
 }
 
 fn empty(of: &Heap) {
