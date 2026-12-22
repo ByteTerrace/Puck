@@ -64,7 +64,11 @@ public sealed record PlanExport(string Key, Digest Layout, uint Offset, uint Siz
 /// <param name="QuestionAt">Offset in the record of the optional question.</param>
 /// <param name="AnswerAt">Offset in the record of the optional answer.</param>
 /// <param name="New">Whether each question starts a world of its own, which ends with the answer.</param>
-public sealed record Ask(string Key, Digest Question, Digest Answer, uint Offset, uint Places, uint Stride, uint QuestionAt, uint AnswerAt, bool New, string Source) {
+/// <param name="KeyAt">Offset in the optional question of the key of the world that it goes to.</param>
+/// <param name="KeyBytes">Size of that key, or 0 if the family has one world, or one for each question.</param>
+public sealed record Ask(string Key, Digest Question, Digest Answer, uint Offset, uint Places, uint Stride, uint QuestionAt, uint AnswerAt, bool New, uint KeyAt, uint KeyBytes, string Source) {
+    /// <summary>Whether questions start worlds, so that the family's own world only gives them their plan.</summary>
+    public bool Begins => New || KeyBytes > 0;
     /// <summary>The family that the port names.</summary>
     public string Family => Source.Split('.')[0];
     /// <summary>Offset of an ask's first record after the bound world's id. Each record begins with the ticks <c>asked</c> and <c>answered</c>, and then <c>waits</c>.</summary>
@@ -212,7 +216,7 @@ public sealed record Plan(
         }
         w.U32(Asks.Count);
         foreach (var a in Asks) {
-            w.Str(a.Key).D(a.Question).D(a.Answer).U32(a.Offset).U32(a.Places).U32(a.Stride).U32(a.QuestionAt).U32(a.AnswerAt).U16(a.New ? 1 : 0).Str(a.Source);
+            w.Str(a.Key).D(a.Question).D(a.Answer).U32(a.Offset).U32(a.Places).U32(a.Stride).U32(a.QuestionAt).U32(a.AnswerAt).U16(a.New ? 1 : 0).U32(a.KeyAt).U32(a.KeyBytes).Str(a.Source);
         }
         w.U32(Answers.Count);
         foreach (var a in Answers) {
@@ -327,7 +331,7 @@ public sealed record Plan(
         }
         var asks = new Ask[Count(ref r, "asks")];
         for (var i = 0; i < asks.Length; i++) {
-            asks[i] = new Ask(r.Str("ask key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("ask offset"), r.U32("ask places"), r.U32("ask stride"), r.U32("question offset"), r.U32("answer offset"), Flag(ref r, "whether an ask starts worlds"), r.Str("ask source", "PLN99"));
+            asks[i] = new Ask(r.Str("ask key", "PLN99"), r.D("question layout"), r.D("answer layout"), r.U32("ask offset"), r.U32("ask places"), r.U32("ask stride"), r.U32("question offset"), r.U32("answer offset"), Flag(ref r, "whether an ask starts worlds"), r.U32("key offset"), r.U32("key size"), r.Str("ask source", "PLN99"));
         }
         var answers = new Answer[Count(ref r, "answers")];
         for (var i = 0; i < answers.Length; i++) {
@@ -528,6 +532,7 @@ public sealed record Plan(
                 $"Port `{p.Key}` at offset {p.Offset} exceeds the {Blocks[0].Size}-byte `_world` block. Compose the plan again.");
         }
         foreach (var a in Asks) {
+            Require.That(a.KeyBytes == 0 || !a.New && (ulong)a.KeyAt + a.KeyBytes <= (ulong)layouts(a.Question).Size, "PLN16", $"Ask `{a.Key}` has a key of {a.KeyBytes} bytes at {a.KeyAt} that its question does not hold. Compose the plan again.");
             Require.That(Math.Max((long)a.QuestionAt + layouts(a.Question).Size, (long)a.AnswerAt + layouts(a.Answer).Size) <= a.Stride, "PLN08",
                 $"Question or answer of ask `{a.Key}` exceeds its {a.Stride}-byte record. Compose the plan again.");
         }

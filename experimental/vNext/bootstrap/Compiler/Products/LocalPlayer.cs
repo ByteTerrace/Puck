@@ -224,7 +224,7 @@ public static partial class LocalPlayer {
         // The save that each world went on from can be older than the newest one before the run, if the node could not use that one.
         ulong From(string world) => resumed.TryGetValue(world, out var name) ? Checkpoint.Decode(Save(root, name)).Tick : 0;
         // A world that stopped does not take the ticks that end the run, and one whose family a port starts has none.
-        var started = latest.Worlds.SelectMany(w => w.Plan.Asks).Where(a => a.New).Select(a => a.Family).ToHashSet(StringComparer.Ordinal);
+        var started = latest.Worlds.SelectMany(w => w.Plan.Asks).Where(a => a.Begins).Select(a => a.Family).ToHashSet(StringComparer.Ordinal);
         int[] going = [.. Enumerable.Range(0, worlds.Length).Where(i => !stopped.ContainsKey(worlds[i].World) && !started.Contains(worlds[i].World))];
         var ends = worlds.Select(w => Last(root, now, w.World)).ToArray();
         if (ticks != 0 && going.Length > 0) {

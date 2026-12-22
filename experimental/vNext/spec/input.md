@@ -205,6 +205,20 @@ The save in which the maker no longer has the question takes it out.
 
 If the maker cannot run, keep the saves and wait. A recording still plays alone.
 
+### A world for each key
+
+A question to a world [with a key](lang.md#ports) goes to the world whose nonce is the
+first 16 bytes of this digest. The key is the parameter's bytes in the question. The
+maker is the standalone world of the family, which serves as a pattern as above.
+
+```
+SHA-256(tag("puck.keyed.v1") ‖ key)
+```
+
+The first question with a key starts its world as `new` does. This world stays after
+the answer, and a start resumes it without a question. The asker keeps no route to it:
+the question names it.
+
 ### Handing a thing over
 
 Use a question for a transfer. A sample can skip the tick of the handover.

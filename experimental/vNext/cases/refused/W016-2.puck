@@ -1,0 +1,27 @@
+// A world with a key is asked, and neither started by one question nor read from outside.
+module Dungeon
+export state { cleared: u32 = 0 }
+export fn clear(self: &State, who: asker in 0..8, party: u32) -> u32 {
+  self.cleared = sat(self.cleared + 1)
+  return self.cleared
+}
+world dungeon by party {
+  rate 60
+  Dungeon()
+  export clear = Dungeon.clear
+  export cleared = Dungeon.cleared
+  budget { cpu 8 KiB, gpu 1 MiB }
+}
+
+module Raid
+import Dungeon
+input raid: Dungeon.clear
+input cleared: u32?
+tick { if cleared == none and not raid.waits { let _ = raid.ask(party = 7) } }
+world hall {
+  rate 60
+  port raid from new dungeon.clear // says W016
+  port cleared from dungeon.cleared // says W016
+  Raid(raid = raid, cleared = cleared)
+  budget { cpu 8 KiB, gpu 1 MiB }
+}

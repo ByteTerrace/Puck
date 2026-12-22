@@ -98,7 +98,8 @@ u32 n   ports               {str key, D record layout, u32 offset, u32 size, str
 u32 n   exports             {str key, D record layout, u32 offset, u32 size}, sorted by key
 u32 n   asks                {str key, D question layout, D answer layout, u32 offset, u32 places, u32 stride,
                              u32 question at, u32 answer at, u16 new (1 if each question starts a world),
-                             str source}, sorted by key; the last two offsets count from the record
+                             u32 key at, u32 key size (0 without a key: PLN16 if `new`), str source}, sorted by key;
+                             question and answer count from the record, the key from the question
 u32 n   answers             {str key, D question layout, D answer layout, u32 block, u32 ordinal, u16 askers,
                              u16 later (1 for a script, which answers when it returns), u32 offset,
                              u32 stride, u32 answer at}, sorted by key; one row of `stride` bytes for each asker (PLN16)

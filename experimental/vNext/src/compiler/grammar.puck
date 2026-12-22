@@ -1979,6 +1979,11 @@ positional fn plan(p: &Parser) {
   let words = places[place].words
   p.take()
   p.name(if is_node then "the node" else "the world", "Main")
+  // Not a keyword either.
+  if not is_node and p.word == "by" {
+    p.take()
+    p.name("the parameter that is the world's key", "id")
+  }
   p.need(.OpenBrace)
   while p.goes_on() and not p.starts_top() bound Views.most {
     p.resume(2)
