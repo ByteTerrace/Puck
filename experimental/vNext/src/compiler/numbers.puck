@@ -240,7 +240,7 @@ positional fn worked(
     return c.unproved("not proved: a division that fits", a, node)
   }
   let made = exactly(&c, op, a, b)
-  let fits = Bounds.fits(made, kind)
+  let fits = Bounds.fits(op, made, kind)
   if want.exact and want.mode == .proved and not c.tries and (flips or not fits) {
     let all = if flips then made.join(Bounds.exactly(sat(0 - full.low))) else made
     let wide = wider(kind.is_signed(), x.join(y).join(all))

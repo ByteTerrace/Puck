@@ -145,11 +145,11 @@ positional fn beside(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
 
 positional fn plain(c: &Checking.Checking, it: Interfaces.Type) -> Known {
   let kind = kind_of(it.kind)
-  if it.count != 1 { return Known(why = "vectors") }
+  if it.count != 1 and it.form != .number { return Known(why = "vectors with limits") }
   if not kind.is_integer() and not kind.is_fixed() and kind != .bool and kind != .ptr {
     return Known(why = "floating-point numbers")
   }
-  if it.form == .number { return Known(type = c.plain(kind)) }
+  if it.form == .number { return Known(type = c.plain_of(Pir.vector(kind = kind, lanes = clamp(it.count, 1, 32)))) }
   let low = end(&c, kind, it.low)
   return Known(
     type = c.entered(Types.Type(form = .plain, kind = kind, lanes = 1, low = low, high = end(&c, kind, it.high))),
@@ -295,7 +295,8 @@ positional fn types(c: &Checking.Checking, type: u32) {
   let all = Records.leaves(&c, type)
   for nth in 0..all.count {
     let one = c.numbers.get(wrap(all.at + nth)) else { break }
-    for _ in 0..Limbs.count(one.kind) { c.kept.push(&c.module.types, Pir.single(kind = Limbs.part(one.kind))) }
+    let own = Pir.vector(kind = Limbs.part(one.kind), lanes = one.lanes)
+    for _ in 0..Limbs.count(one.kind) { c.kept.push(&c.module.types, own) }
   }
 }
 

@@ -335,7 +335,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let gives = Records.leaves(&c, own.gives.type)
   if gives.count > 0 {
     for nth in 0..gives.count {
-      c.kept.push(&c.args, d.constant((c.numbers.get(wrap(gives.at + nth)) else own.gives).kind, 0, c.labels.c))
+      c.kept.push(&c.args, Records.held_zero(&c, Checking.held_as(c.numbers.get(wrap(gives.at + nth)) else own.gives)))
     }
     let like = Checking.Local(label = c.labels.result, type = own.gives.type, limits = own.gives.limits)
     c.result = Statements.stand(&c, like, c.args.used())
@@ -396,9 +396,9 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
   row.params.count = sat(m.params.count - first)
   let gives = Records.leaves(&c, own.gives.type)
   for nth in 0..gives.count {
-    let kind = (c.numbers.get(wrap(gives.at + nth)) else own.gives).kind
-    for _ in 0..Limbs.count(kind) {
-      c.kept.push(&m.outcomes, Pir.Outcome(type = Pir.single(kind = Limbs.part(kind))))
+    let one = c.numbers.get(wrap(gives.at + nth)) else own.gives
+    for _ in 0..Limbs.count(one.kind) {
+      c.kept.push(&m.outcomes, Pir.Outcome(type = Pir.vector(kind = Limbs.part(one.kind), lanes = one.lanes)))
     }
   }
   row.gives.count = sat(m.outcomes.count - row.gives.at)

@@ -1032,7 +1032,7 @@ positional fn work_out(c: &Checking.Checking, of: u32, node: u32) {
   let from = c.args.count
   for nth in 0..all.count {
     let leaf = c.numbers.get(wrap(all.at + nth)) else { break }
-    c.kept.push(&c.args, c.draft.constant(leaf.kind, 0, c.labels.c))
+    c.kept.push(&c.args, Records.held_zero(&c, Checking.held_as(leaf)))
   }
   let like = Checking.Local(label = label_of(&c, node), type = own.type.type, limits = own.type.limits)
   own.into = stand(&c, like, Checking.args_of(&c, from, c.args.count))

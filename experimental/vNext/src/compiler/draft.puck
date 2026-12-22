@@ -169,6 +169,15 @@ export positional fn constant_after(d: &Draft, after: u32, kind: Kinds.Kind, num
   return d.put_after(after, Pir.Step(op = .constant, extra = lanes), d.code.no_values(), [made])
 }
 
+/// The same for the vector [type] of [numbers].
+export positional fn vector_after(d: &Draft, after: u32, type: Pir.Type, numbers: [u128], label: u32) -> u32 {
+  let at = d.code.numbers.count
+  for one in numbers { d.code.room.push(&d.code.numbers, one) }
+  let made = d.value(type, Bounds.full(type.kind), label)
+  let lanes = Pir.Span(at = at, count = sat(d.code.numbers.count - at))
+  return d.put_after(after, Pir.Step(op = .constant, extra = lanes), d.code.no_values(), [made])
+}
+
 /// The value of the constant [number] of [kind], which a step behind all others gives.
 export positional fn constant(d: &Draft, kind: Kinds.Kind, number: i256, label: u32) -> u32 {
   return d.code.result(d.constant_after(d.here(), kind, number, label))

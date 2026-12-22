@@ -11,6 +11,7 @@ import Fixed
 import Grammar
 import Imports
 import Kinds
+import Lanes
 import Leads
 import Learned
 import Numbers
@@ -232,7 +233,9 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
     found = expression(&c, value, Checking.Want())
   }
   if found.gives == .value { return never(&c, "constants that have to be worked out", value) }
-  if c.row(found.type).traits & .holds_address != .none { return never(&c, "not proved: a constant without addresses", value) }
+  if c.row(found.type).traits & .holds_address != .none {
+    return never(&c, "not proved: a constant without addresses", value)
+  }
   found.fresh = true
   if c.count(it.node) > 1 { found.is_formula = false }
   let row = &c.constants.items[at] else { return found }
@@ -277,9 +280,16 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     return Checking.Said(type = type)
   }
   if whole.next != named + 1 or whole.end != whole.first + 1 or kind == .none {
-    let text = c.word(named, 0)
-    let last = text[length(text) - 1] else 0
-    c.stop(if last >= '2' and last <= '9' then "vectors" else "types with a name", node)
+    let vector = Lanes.named(c.word(named, 0))
+    if vector.lanes == 1 or whole.next != named + 1 or whole.end != whole.first + 1 {
+      c.stop("types with a name", node)
+    } else if ranged {
+      c.stop("vectors with limits", node)
+    } else if vector.kind.is_float() {
+      c.stop("floating-point numbers and addresses", node)
+    } else {
+      return Checking.Said(type = c.plain_of(vector))
+    }
     return Checking.Said()
   }
   if not kind.is_integer() and not kind.is_fixed() and kind != .bool and (kind != .ptr or ranged) {
@@ -1234,7 +1244,6 @@ positional fn nested_low(
   if what == .Conditional { return never(&c, "`wrap` of a choice", node) }
   return cut(&c, cutting(&c, node, Checking.Want(exact = true)), kind)
 }
-
 
 // `x.f(...)`, which hands `x` to that function first.
 positional fn led(c: &Checking.Checking, callee: u32, node: u32) -> Checking.Found {

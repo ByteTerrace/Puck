@@ -43,6 +43,9 @@ positional fn gather(c: &Checking.Checking, type: u32) depth Checking.most_neste
   let is = c.row(type).is
   if is.form == .record {
     for one in c.members(type) { gather(&c, one.type) }
+  } else if is.form == .plain and is.lanes > 1 {
+    let own = Checking.Said(type = type, kind = is.kind, lanes = clamp(is.lanes), limits = Bounds.full(is.kind))
+    c.kept.push(&c.numbers, own)
   } else if is.form == .plain {
     c.kept.push(&c.numbers, said(&c, type))
   } else if is.form == .maybe {
@@ -85,7 +88,7 @@ export positional fn is_view(c: &Checking.Checking, type: u32) -> bool {
 /// The type [type] as a declaration says it.
 export positional fn said(c: &Checking.Checking, type: u32) -> Checking.Said {
   let is = c.row(type).is
-  if is.form != .plain { return Checking.Said(type = type) }
+  if is.form != .plain or is.lanes > 1 { return Checking.Said(type = type) }
   let limits = if is.low != 0 then Bounds.between(c.limit_of(is.low), c.limit_of(is.high)) else Bounds.full(is.kind)
   return Checking.Said(type = type, kind = is.kind, limits = limits)
 }
@@ -185,7 +188,7 @@ export positional fn given(c: &Checking.Checking, type: Checking.Said, results: 
   let from = c.parts.count
   for one in results {
     var own = c.value(one, 0, after)
-    own.type = c.plain(own.kind)
+    own.type = c.plain_of(c.draft.code.type(one))
     own.ease = .asked
     own.fresh = type.kind != .none
     c.kept.push(&c.parts, own)
@@ -202,7 +205,7 @@ export positional fn fresh(c: &Checking.Checking, type: Checking.Said, label: u3
   for nth in 0..all.count {
     let one = c.numbers.get(wrap(all.at + nth)) else { break }
     let own = if numbered and all.count > 1 then number_name(&c, label, nth) else label
-    c.kept.push(&c.args, c.draft.value(Pir.single(kind = one.kind), one.limits, own))
+    c.kept.push(&c.args, c.draft.value(Checking.held_as(one), one.limits, own))
   }
   return Pir.Span(at = from, count = sat(c.args.count - from))
 }
@@ -235,6 +238,7 @@ positional fn nested_equal(
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   if a.gives != .parts { return Numbers.compared(&c, .equal, a, b, node) }
   if is_view(&c, a.type) { c.stop("comparing what views show", node) }
+  if is_vector(&c, a.type) { c.stop("comparing vectors", node) }
   if c.row(a.type).is.form != .record { return compared(&c, .equal, a, b) }
   var all = Checking.Found()
   var at: u32 = 0
@@ -335,7 +339,7 @@ export positional fn choice(
     }
   } else {
     if c.row(a.type).is.form != .record {
-      for nth in 0..all { let _ = c.draft.constant(leaf(&c, a, nth).kind, 0, c.labels.c) }
+      for nth in 0..all { let _ = held_zero(&c, c.draft.code.type(leaf(&c, a, nth).value)) }
     }
     c.draft.end(yes, Pir.Step(op = .yield), ones)
     c.draft.end(no, Pir.Step(op = .yield), others)
@@ -343,7 +347,7 @@ export positional fn choice(
     for nth in 0..all {
       let x = leaf(&c, a, nth)
       let range = x.range.join(leaf(&c, b, nth).range)
-      c.kept.push(&c.args, c.draft.value(Pir.single(kind = x.kind), range, c.labels.t))
+      c.kept.push(&c.args, c.draft.value(c.draft.code.type(x.value), range, c.labels.t))
     }
     let made = Checking.args_of(&c, results, c.args.count)
     let at = c.draft.branch(ask.value, yes, no, made, answers)
@@ -468,10 +472,42 @@ positional fn start(c: &Checking.Checking, type: u32, run: u32) depth Checking.m
   let bytes = c.text(run)
   var at: u32 = 0
   for nth in 0..all.count {
-    let kind = (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind
-    c.kept.push(&c.parts, number_at(&c, kind, bytes, at))
-    wrap(at += Limbs.count(kind))
+    let own = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
+    c.kept.push(&c.parts, if own.lanes > 1 then vector_at(&c, own, bytes, at) else number_at(&c, own.kind, bytes, at))
+    wrap(at += own.lanes * Limbs.count(own.kind))
   }
+}
+
+/// The vector [of] whose lanes stand in [bytes] from the run of 16 at [at] on, or zeros where there are none.
+export positional fn vector_at(c: &Checking.Checking, of: Checking.Said, bytes: [u8], at: u32) -> Checking.Found {
+  let numbers = stack([u128; 32])
+  let count = min(of.lanes, 32)
+  for k in 0..count {
+    let from = 16 * (u64(at) + k)
+    let lane = bytes[from..from + 16] else ""
+    numbers[k] = if length(lane) == 16 then load(u128, lane) else 0
+  }
+  let after = c.draft.vector_after(c.draft.here(), Checking.held_as(of), numbers[0..count], c.labels.c)
+  var found = c.value(c.draft.code.result(after), of.type, after)
+  found.fresh = true
+  return found
+}
+
+/// The number or vector [of] that is zero.
+export positional fn zero(c: &Checking.Checking, of: Checking.Said) -> Checking.Found {
+  return if of.lanes > 1 then vector_at(&c, of, "", 0) else c.number(of.kind, 0, c.draft.here())
+}
+
+/// The value of [type] that is zero, which a step behind all others gives.
+export positional fn held_zero(c: &Checking.Checking, type: Pir.Type) -> u32 {
+  if type.lanes == 1 { return c.draft.constant(type.kind, 0, c.labels.c) }
+  return vector_at(&c, Checking.Said(kind = type.kind, lanes = type.lanes), "", 0).value
+}
+
+/// Whether [type] is a vector.
+export positional fn is_vector(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .plain and is.lanes > 1
 }
 
 /// The number of [kind] that stands in [bytes], a run of 16 for each value of PIR, from the one at [at] on.
@@ -494,11 +530,24 @@ export positional fn number_at(c: &Checking.Checking, kind: Kinds.Kind, bytes: [
 /// The numbers that [found] is as a run of 16 bytes for each, or 0 if one of them is no constant.
 export positional fn constant(c: &Checking.Checking, found: Checking.Found) -> u32 {
   var count: u32 = 0
-  for nth in 0..count(found) { wrap(count += Limbs.count(leaf(&c, found, nth).kind)) }
+  for nth in 0..count(found) {
+    let one = leaf(&c, found, nth)
+    wrap(count += if one.gives == .value then c.draft.code.type(one.value).lanes else Limbs.count(one.kind))
+  }
   let bytes: &[u8] = c.kept.zeros(16 * u64(count))
   var at: u64 = 0
   for nth in 0..count(found) {
     let one = leaf(&c, found, nth)
+    if one.gives == .value {
+      let step = c.draft.code.step(c.draft.code.maker(one.value))
+      if step.op != .constant or c.draft.code.type(one.value).lanes == 1 { return 0 }
+      for k in 0..step.extra.count {
+        let lane = c.draft.code.numbers.get(wrap(step.extra.at + k)) else 0
+        if let to = &bytes[at..at + 16] { store(u128, to, lane) }
+        wrap(at += 16)
+      }
+      continue
+    }
     if one.gives != .number { return 0 }
     for k in 0..Limbs.count(one.kind) {
       let bits = if Limbs.is_wide(one.kind) then u128(Limbs.word_of(one.range.low, k))

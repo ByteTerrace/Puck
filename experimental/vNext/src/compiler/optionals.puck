@@ -109,8 +109,7 @@ export positional fn nothing(c: &Checking.Checking, type: u32) -> Checking.Found
   let all = Records.leaves(&c, type)
   let from = c.parts.count
   for nth in 0..all.count {
-    let kind = (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind
-    c.kept.push(&c.parts, c.number(kind, 0, c.draft.here()))
+    c.kept.push(&c.parts, Records.zero(&c, c.numbers.get(wrap(all.at + nth)) else Checking.Said()))
   }
   return Records.made(&c, type, from)
 }

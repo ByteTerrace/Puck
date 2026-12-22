@@ -52,10 +52,12 @@ export positional fn within(a: Range, b: Range) -> bool {
   return a.is_empty() or (a.low >= b.low and a.high <= b.high)
 }
 
-/// Whether all of [a], what an operator makes, is held by [kind]. Of one that ends where the numbers here do nobody
-/// knows how far it goes.
-export positional fn fits(a: Range, kind: Kinds.Kind) -> bool {
-  let ends = kind.bytes() > 16 and (a.high == greatest(i256) or (a.low == least(i256) and kind.is_signed()))
+/// Whether all of [a], what [op] makes, is held by [kind]. Of one that ends where the numbers here do nobody knows how
+/// far it goes, if [op] can make a number that is further from zero than those that it reads. A division does that only
+/// with the least number and -1, which whoever asks knows.
+export positional fn fits(op: Pir.Op, a: Range, kind: Kinds.Kind) -> bool {
+  let grows = op == .add or op == .subtract or op == .multiply or op == .shift_left
+  let ends = grows and kind.bytes() > 16 and (a.high == greatest(i256) or (a.low == least(i256) and kind.is_signed()))
   return a.within(full(kind)) and (a.is_empty() or not ends)
 }
 

@@ -70,7 +70,7 @@ export positional fn put(
     known.ends = (a.after, b.after)
     known.fresh = (if a.fresh then 1 else 0) | (if b.fresh then 2 else 0)
   }
-  var found = c.value(value, c.plain(type.kind), c.draft.code.maker(value))
+  var found = c.value(value, c.plain_of(type), c.draft.code.maker(value))
   found.fresh = true
   found.ease = worth(made, a.ease, b.ease)
   return found
