@@ -760,10 +760,15 @@ public sealed partial class Checker {
     /// <summary>Infers an expression's intrinsic type silently without reporting diagnostics; returns null if untyped.</summary>
     Ty? Own(Syntax s) {
         if (Flexible(s)) return null;
-        var quiet = Quiet();
-        var value = quiet.Bind(s, null);
-        var type = value is ShownStruct seen ? seen.Place.Type : value.Type;
-        return quiet.open ? null : type;
+        if (chain is not var (first, types) || s.First != first) return Asked();
+        return types.TryGetValue((s.End, choosing), out var known) ? known : types[(s.End, choosing)] = Asked();
+
+        Ty? Asked() {
+            var quiet = Quiet();
+            var value = quiet.Bind(s, null);
+            var type = value is ShownStruct seen ? seen.Place.Type : value.Type;
+            return quiet.open ? null : type;
+        }
     }
 
     /// <summary>Returns whether either untyped integer literal is negative.</summary>
@@ -784,7 +789,7 @@ public sealed partial class Checker {
     Checker Quiet(Diagnostics? to = null) {
         var quiet = new Checker(module.Syntax, to ?? new Diagnostics(), doors, module.Previous, null, broken) {
             where = where, flow = flow.Clone(), wrapping = wrapping, reachesOs = reachesOs, chosen = chosen, leftOpen = leftOpen,
-            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, widest = widest, ownState = ownState, tried = showing || tried, choosing = choosing, cuts = cuts, scripts = scripts,
+            ahead = failing is null ? null : [], failing = failing, quietly = to is null, alone = alone, unshown = unshown, widest = widest, chain = chain, ownState = ownState, tried = showing || tried, choosing = choosing, cuts = cuts, scripts = scripts,
         };
         // Share signature so decimal inference knows whether `float32` is in scope, but use a fresh function object to isolate calls and effects.
         quiet.current.Result = current.Result;

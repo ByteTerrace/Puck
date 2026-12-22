@@ -544,7 +544,10 @@ public sealed partial class Checker {
         Reach(callee ?? f);
         for (var i = 0; i < all.Count; i++) {
             if (!made || all[i] != f) Function(all[i]);
-            all.AddRange(all[i].Calls.Select(c => c.Callee).Distinct().Where(c => c.Of is not null && !all.Contains(c)).ToList());
+            // The name of the function in `x.f(...)` is found with the type of `x`, so such a callee is reached only here.
+            foreach (var next in all[i].Calls.Select(c => c.Callee).Distinct().Where(c => !all.Contains(c)).ToList()) {
+                if (next.Of is null) Reach(next); else all.Add(next);
+            }
         }
         (wrapping, counting) = outside;
         if (Refused) {

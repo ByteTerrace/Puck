@@ -64,3 +64,14 @@ fn turns(boat: &Boats.Boat, crate: Boats.Crate) -> u32 {
   }
   return 0
 }
+
+// `tick` is a block.
+module Counter
+state { n: u32 = 0 }
+tick { n = sat(n + 1) }
+example {
+  let own = stack(State)
+  // says N010 placeholder
+  own.tick()
+  own.n == 1
+}

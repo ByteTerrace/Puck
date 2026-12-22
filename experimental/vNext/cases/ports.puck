@@ -23,6 +23,14 @@ export fn heavy(crate: Crate, than: u32) -> bool { return crate.weight > than }
 export positional fn grown(crate: Crate, by: u32 in 0..=5, times: u32 in 0..=5) -> Crate {
   return Crate(weight = min(crate.weight + by * times, 100), tall = crate.tall)
 }
+// Of two versions, so each call of a chain asks for the type of what stands before it. A long one still takes no time.
+export fn plus(crate: Crate, by: T) -> Crate where T in u32, u64 {
+  return Crate(weight = min(crate.weight + by, 100), tall = crate.tall)
+}
+example {
+  let one = Crate(weight = 0, tall = 0)
+  one.plus(1u32).plus(1u64).plus(1u32).plus(1u64).plus(1u32).plus(1u64).plus(1u32).plus(1u64).plus(1u32).weight == 9
+}
 export fn times(crate: Crate, n: T) -> T where T in u32, u64 { return wrap(T(crate.weight) * n) }
 export fn above(crate: Crate, n: u32) -> u32 where n <= crate.weight { return crate.weight - (crate.weight - n) }
 property(weight: u32 in 0..=100, n: u32) {
@@ -31,6 +39,11 @@ property(weight: u32 in 0..=100, n: u32) {
 }
 
 export fn other(side: Side) -> Side { return if side == .port then .starboard else .port }
+
+// What a constant is worth can take such calls too.
+const loads: [Crate] = [Crate(weight = 10, tall = 1), Crate(weight = 90, tall = 9)]
+const heavier: [u32; 2] = [for i in 0..2 { most(i = i) }]
+fn most(i: u32 in 0..2) -> u32 { return loads[i].grown(5, 4).times(2u32) }
 
 export fn turn(boat: &Boat) {
   boat.side = boat.side.other()
@@ -53,6 +66,7 @@ example {
   boat.hold.at(1).weight == 40
   boat.hold.at(1).grown(5, 5).heavy(60)
   crate.times(3u64) == 90u64 and crate.times(n = 2u32) == 60u32
+  heavier[0] == 60 and heavier[1] == 200
   boat.turn()
   boat.side == .starboard and boat.turns == 1
 }

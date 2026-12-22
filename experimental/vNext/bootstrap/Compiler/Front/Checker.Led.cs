@@ -63,8 +63,22 @@ public sealed partial class Checker {
         return Declaring(said) is not null ? said : Own(x);
     }
 
+    /// <summary>
+    /// The types of the values before the dots of <c>x.f(...).g(...)</c> while it is bound, by the token where the chain begins and those where they end.
+    /// A call asks for the one before its dot several times, and without this each dot would double the work of those before it.
+    /// </summary>
+    (int First, Dictionary<(int End, bool Choosing), Ty?> Types)? chain;
+
     /// <summary>Checks <c>x.f(...)</c> where <c>x</c> has a struct or an enum as its type, or returns null for any other value.</summary>
     Expr? LedCall(Syntax s, Syntax callee, Token member, Ty? want) {
+        var outer = chain;
+        if (outer?.First != s.First) chain = (s.First, []);
+        var call = LedOnce(s, callee, member, want);
+        chain = outer;
+        return call;
+    }
+
+    Expr? LedOnce(Syntax s, Syntax callee, Token member, Ty? want) {
         var (x, name) = (callee.Nodes[0], callee.TextOf(member));
         if (Declaring(Before(x)) is not var (home, type)) return null;
         var far = home.Length > 0;
@@ -82,7 +96,8 @@ public sealed partial class Checker {
             return Bad("N010", member.Span, new($"`{type}` has no function `{name}`") {
                 Name = name,
                 Note = others ? $"`{module}.{name}` does not take a `{type}` first." : holds ? $"`{name}` is a member of `{type}`." : null,
-                Help = others ? $"Call it as `{(far ? $"{home}." : "")}{name}(...)`." : holds ? "Remove the parentheses." : near is not null ? $"Did you mean `{near}`?"
+                Help = name is "tick" or "begin" && type is Ty.Record { Name: "State" } ? $"`{name}` is a block, not a function. Call it as `{(far ? $"{home}." : "")}{name}(own = &{x.Text})`."
+                    : others ? $"Call it as `{(far ? $"{home}." : "")}{name}(...)`." : holds ? "Remove the parentheses." : near is not null ? $"Did you mean `{near}`?"
                     : $"After a dot stands {(far ? "an exported" : "a")} function of `{module}`, which declares `{type}`, that takes one first.",
             }, near is not null ? Replace(member.Span, near) : Stand(s.Span, holds ? callee.Text : want is null ? x.Text : Zero(want)));
         }
