@@ -637,7 +637,7 @@ positional fn conditional(c: &Checking.Checking, node: u32, want: Checking.Want)
   learn(&c, ask, true)
   let was = c.draft.open()
   let first = c.calls.count
-  var a = expression(&c, c.part(node, 1), want)
+  var a = valued(&c, c.part(node, 1), expression(&c, c.part(node, 1), want))
   let second = c.calls.count
   a.range = c.range(a)
   Records.reach(&c, a)
@@ -645,7 +645,7 @@ positional fn conditional(c: &Checking.Checking, node: u32, want: Checking.Want)
   let _ = c.learned.leave(&c.draft, mark)
   learn(&c, ask, false)
   let _ = c.draft.open()
-  var b = expression(&c, c.part(node, 2), beside(want, a))
+  var b = valued(&c, c.part(node, 2), expression(&c, c.part(node, 2), beside(want, a)))
   b.range = c.range(b)
   Records.reach(&c, b)
   let no = c.draft.shut(was)
@@ -1566,7 +1566,8 @@ export positional fn tested(c: &Checking.Checking, node: u32) -> Checking.Found 
   if not c.goes_on() { return Checking.Found() }
   c.kept.push(&c.tests, Checking.Test(at = all.at, length = all.length, of = all.of, low = first, high = end))
   let low = as_count(&c, first)
-  let high = as_count(&c, end)
+  var high = as_count(&c, end)
+  if high.gives == .number { high.after = c.draft.here() }
   let ends = is_part and last != nowhere and not Places.is_inside(&c, high, 0, all.length)
   let begins = not Places.is_inside(&c, low, if is_part then 0 else 1, high)
   if ends == begins {
@@ -1719,11 +1720,19 @@ positional fn quoted(c: &Checking.Checking, node: u32) -> Checking.Found {
   return Places.view(&c, type, at, c.number(.u64, length(bytes), c.draft.here()), false)
 }
 
+/// [found], which [node] gives, as a value: the name of a reference stands for the struct there, and only `&` for the
+/// place.
+export positional fn valued(c: &Checking.Checking, node: u32, found: Checking.Found) -> Checking.Found {
+  return if c.kind(ungrouped(&c, node)) == .Name then lying(&c, found) else found
+}
+
 // The struct that [found] refers to, or [found] itself if it is no reference.
 positional fn lying(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
   if not c.goes_on() or found.gives != .parts or c.row(found.type).is.form != .reference { return found }
   let from = c.draft.here()
-  return Places.read(&c, Places.past(&c, Records.leaf(&c, found, 0), 0, c.row(found.type).is.of), from)
+  var at = Records.leaf(&c, found, 0)
+  at.writes = true
+  return Places.read(&c, Places.past(&c, at, 0, c.row(found.type).is.of), from)
 }
 
 // `stack([T; n])` and `stack(T)`: zeroed room in the frame of the function. `stack(value)` has that value in it.

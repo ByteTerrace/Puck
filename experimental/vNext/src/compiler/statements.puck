@@ -658,7 +658,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
   } else {
     if not changes and is_sum(&c, last) and defers(&c, last, name) { return }
     if not c.goes_on() { return }
-    found = settling(&c, last)
+    found = Expressions.valued(&c, last, settling(&c, last))
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
   }
   if not is_typed and Payloads.is_optional(&c, type.type) {
