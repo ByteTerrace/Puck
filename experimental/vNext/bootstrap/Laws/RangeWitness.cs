@@ -476,10 +476,11 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
     }
 
     (byte[] Bytes, int Offset) Block(BigInteger address) {
-        var block = (int)(address >> BlockBits) - 1;
-        if (block >= FirstTable && block - FirstTable < laid.Count) return (laid[block - FirstTable], (int)Unsigned(address, BlockBits));
+        // A drawn address may be any number of 64 bits.
+        var block = (long)(address >> BlockBits) - 1;
+        if (block >= FirstTable && block - FirstTable < laid.Count) return (laid[(int)block - FirstTable], (int)Unsigned(address, BlockBits));
         if (block < 0 || block >= blocks.Count) throw new Uncovered("an address that no buffer gave");
-        return (blocks[block], (int)Unsigned(address, BlockBits));
+        return (blocks[(int)block], (int)Unsigned(address, BlockBits));
     }
 
     static byte[] Bytes(BigInteger v, int size) => [.. Enumerable.Range(0, size).Select(i => (byte)(v >> (8 * i) & 255))];
