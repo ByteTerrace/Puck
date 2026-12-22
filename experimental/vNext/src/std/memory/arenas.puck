@@ -5,7 +5,10 @@
 ///
 ///     let arena = stack(Arenas.Arena)
 ///     if not arena.open(by = &system, most = 1 << 30) { return false }
-///     let nodes = room([Node; count], &arena.source) else { return false }
+///     let nodes = room([Node; count], &arena.source) else {
+///       arena.close()
+///       return false
+///     }
 ///     ...
 ///     arena.close()
 ///
@@ -63,10 +66,13 @@ export struct Arena {
 /// yet. Returns `false` if the size is zero, exceeds [Pages.most] or cannot be reserved. Keep [by] at a fixed address
 /// until [close].
 export fn open(of: &Arena, by: &Pages.System, most: u64) -> bool {
-  of.start(base = null, bytes = 0)
-  let bytes = Pages.whole(bytes = most) else { return false }
+  // [Pages.reserve] refuses zero bytes, so it refuses a size above [Pages.most] too.
+  let bytes = Pages.whole(bytes = most) else 0
   let base = by.reserve(bytes)
-  if base == null { return false }
+  if base == null {
+    of.start(base = null, bytes = 0)
+    return false
+  }
   of.start(base = base, bytes = bytes)
   of.by = address(by)
   of.source.secret = by.secret
@@ -127,9 +133,9 @@ fn move_mark(of: &Arena, end: u64) -> bool {
   return true
 }
 
-// Commit at least [end] bytes in total. Round the growth target up to a multiple of [least_step].
+// Commit at least [end] bytes in total. Round the growth target up to a multiple of [least_step]. Only an arena from
+// [open] comes here: one over a buffer has [Arena.ready] equal to [Arena.most] from the start, and so has a closed one.
 fn grow(of: &Arena, end: u64 in 0..=Pages.most) -> bool {
-  if of.by == null { return false }
   let ready = of.ready
   let ahead = max(end, ready + clamp(ready / 2, least_step, most_step))
   // If the extra space is unavailable, retry with just the pages the allocation needs.
@@ -189,7 +195,8 @@ export fn mark(of: &Arena) -> u64 in 0..=Pages.most { return of.used }
 export fn reset(of: &Arena, to: u64) {
   let base = of.base
   let used = of.used
-  if base == null or to >= used { return }
+  // In a closed arena the mark is zero.
+  if to >= used { return }
   if of.by != null {
     // A partial page must stay committed even if that leaves more than [kept] bytes above the mark.
     let ready = of.ready
@@ -199,7 +206,7 @@ export fn reset(of: &Arena, to: u64) {
       of.ready = stay
     }
   }
-  // The mark never exceeds [Arena.ready] and [to] is below both, so `sat` cannot change this count.
+  // The old mark can lie above the bytes that are still committed. [to] is below both, so `sat` cannot change this count.
   Bytes.fill(to = base + to, value = 0, count = sat(min(used, of.ready) - to))
   of.used = to
 }
