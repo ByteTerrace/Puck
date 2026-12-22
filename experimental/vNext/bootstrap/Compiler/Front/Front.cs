@@ -698,6 +698,42 @@ public static unsafe partial class Front {
     /// <summary>The text of <paramref name="source"/> as it should be written, or <see langword="null"/> where it has a mistake, which <paramref name="diagnostics"/> then holds.</summary>
     public static string? Format(Source source, Diagnostics diagnostics) => Read(source, diagnostics, true).Formatted;
 
+    /// <summary>Where the buffers of one reading stand in the block that begins with its table, and how long the block is.</summary>
+    static (long[] Places, long Words, long Messages, long Edits, long Total) Room(int length, int room, bool format, bool tokensOnly) {
+        long total = Table + length + 64;
+        var places = new long[Strides.Length];
+        for (var k = 0; k < Strides.Length; k++) {
+            places[k] = total;
+            var formats = k >= FirstFormats && k < FirstFormats + Formats;
+            var count = k is 2 or 5 ? MostTold * Diag : k == 18 ? MostMeant * 4 : k == 19 ? MostMeant : formats && !format || tokensOnly && k > 2 ? 0 : (long)Strides[k] * room;
+            total += count + 64 & ~63L;
+        }
+        var (words, messages, edits) = (total, total + SaidRoom, total + SaidRoom + 2L * MostTold * SaidMessage);
+        return (places, words, messages, edits, edits + (long)EditRoom * SaidEdit + 64);
+    }
+
+    /// <summary>Writes the table of one reading, and the source, into the cleared block at <paramref name="memory"/>, which Puck finds at <paramref name="there"/>.</summary>
+    static void Fill(byte* memory, nint there, byte[] bytes, int room, bool format, bool tokensOnly) {
+        var (places, words, messages, edits, _) = Room(bytes.Length, room, format, tokensOnly);
+        *(uint*)memory = (uint)bytes.Length;
+        *(uint*)(memory + 4) = (uint)room;
+        bytes.CopyTo(new Span<byte>(memory + Table, bytes.Length));
+        *(nint*)(memory + 8) = there + Table;
+        for (var k = 0; k < Strides.Length; k++) *(nint*)(memory + 16 + 8 * k) = there + (nint)places[k];
+        *(uint*)(memory + 208) = tokensOnly ? 2u : format ? 1u : 0u;
+        (*(nint*)(memory + 296), *(nint*)(memory + 304), *(nint*)(memory + 312)) = (there + (nint)words, there + (nint)messages, there + (nint)edits);
+        (*(uint*)(memory + 320), *(uint*)(memory + 324)) = (SaidRoom, EditRoom);
+    }
+
+    /// <summary>The block that `read` in <c>front.puck</c> takes to read and format <paramref name="source"/>, for a run in the interpreter, which has it at the address <paramref name="there"/>.</summary>
+    internal static byte[] Block(Source source, int there) {
+        var bytes = Encoding.UTF8.GetBytes(source.Text);
+        var room = Math.Min(bytes.Length + 4096, MostRoom);
+        var block = new byte[Room(bytes.Length, room, true, false).Total];
+        fixed (byte* memory = block) Fill(memory, there, bytes, room, true, false);
+        return block;
+    }
+
     static (Tree Tree, string? Formatted) Read(Source source, Diagnostics diagnostics, bool format, bool tokensOnly = false, Action<nint>? then = null) {
         var text = source.Text;
         var bytes = Encoding.UTF8.GetBytes(text);
@@ -724,27 +760,11 @@ public static unsafe partial class Front {
         // A token has at least a byte, and few sources make more nodes than they have bytes: the room starts at the length and is
         // made larger where the front end says that it did not do. All of it is cleared, so less room is less time.
         for (var room = Math.Min(bytes.Length + 4096, MostRoom); ; room = Math.Min(room * 4, MostRoom)) {
-            long total = Table + bytes.Length + 64;
-            var places = new long[Strides.Length];
-            for (var k = 0; k < Strides.Length; k++) {
-                places[k] = total;
-                var formats = k >= FirstFormats && k < FirstFormats + Formats;
-                var count = k is 2 or 5 ? MostTold * Diag : k == 18 ? MostMeant * 4 : k == 19 ? MostMeant : formats && !format || tokensOnly && k > 2 ? 0 : (long)Strides[k] * room;
-                total += count + 64 & ~63L;
-            }
-            var (words, messages, edits) = (total, total + SaidRoom, total + SaidRoom + 2L * MostTold * SaidMessage);
-            total = edits + (long)EditRoom * SaidEdit + 64;
+            var (places, words, messages, edits, total) = Room(bytes.Length, room, format, tokensOnly);
             var memory = (byte*)NativeMemory.AllocZeroed((nuint)total);
             try {
                 var table = memory;
-                *(uint*)table = (uint)bytes.Length;
-                *(uint*)(table + 4) = (uint)room;
-                bytes.CopyTo(new Span<byte>(memory + Table, bytes.Length));
-                *(nint*)(table + 8) = (nint)(memory + Table);
-                for (var k = 0; k < Strides.Length; k++) *(nint*)(table + 16 + 8 * k) = (nint)(memory + places[k]);
-                *(uint*)(table + 208) = tokensOnly ? 2u : format ? 1u : 0u;
-                (*(nint*)(table + 296), *(nint*)(table + 304), *(nint*)(table + 312)) = ((nint)(memory + words), (nint)(memory + messages), (nint)(memory + edits));
-                (*(uint*)(table + 320), *(uint*)(table + 324)) = (SaidRoom, EditRoom);
+                Fill(memory, (nint)memory, bytes, room, format, tokensOnly);
                 var answer = ((delegate* unmanaged<nint, long>)made.Value.Read)((nint)table);
                 if (answer is -3 or -4 && room < MostRoom) continue;
                 if (answer < 0) {

@@ -86,7 +86,8 @@ public static class Program {
                                                   console) and the optional product identity flags.
         puckc uses [functions|constants|tables] [<path>...] [--most n]
                                                   Rank what the code names by how often all uses of one thing run in a tick, with the places
-                                                  that use it. Each world plays 120 ticks for it. Without a path, the checkout's programs and worlds.
+                                                  that use it. Each world plays 120 ticks for it. A second list ranks them by one job of the
+                                                  compiler. Without a path, the checkout's programs and worlds.
         puckc uses numbers [--upper] [<path>...] [--most n]
                                                   Rank the whole numbers as they are written, with each spelling: `64`, `0x40` and `1 << 6` are one
                                                   number written three ways. Beside them stands how often the code holds each, and where a form of
@@ -269,6 +270,7 @@ public static class Program {
         if (args is ["prices", ..] && weave) {
             return Programs.Home() is { } at ? Report(Prices.Weave(at, paths, upper, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
         }
+
         if (args is ["uses", ..]) {
             // A word is a kind, unless a file has its name.
             var what = paths.Count > 0 && ReferencePages.Kinds.Contains(paths[0]) && !Directory.Exists(paths[0]) && !File.Exists(paths[0]) ? paths[0] : "";

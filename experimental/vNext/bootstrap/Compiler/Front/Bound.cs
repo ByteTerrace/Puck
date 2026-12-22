@@ -485,7 +485,9 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public Dictionary<(Digest Body, string Given), BigInteger[][]> Answers { get; set; } = [];
     /// <summary>Checks the module again with no kept body, where one was taken: only then does each body say its references and decimals.</summary>
     internal Func<ModuleSymbol>? Afresh { private get; set; }
-    ModuleSymbol? Read => field ??= Afresh?.Invoke();
+    ModuleSymbol? Read { get => field ??= Afresh?.Invoke(); set; }
+    /// <summary>Lets go of what checking the module again gave. It is checked once more if somebody asks again.</summary>
+    internal void Forget() => Read = null;
     /// <summary>Inferred type of each decimal literal in the source, keyed by span.</summary>
     public Dictionary<Span, Ty> Decimals { get => Read?.Decimals ?? field; } = [];
     /// <summary>Cross-module lookup queries and answers recorded during checking (<see cref="Doors"/>).</summary>

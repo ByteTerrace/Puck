@@ -109,30 +109,34 @@ public sealed class Often {
     }
 
     /// <summary>
-    /// Counts what the worlds among <paramref name="programs"/> do, and what the node called in <paramref name="home"/>'s records. A play is kept on <paramref name="shelf"/>
+    /// Counts what the worlds among <paramref name="programs"/> do, each alone. A play is kept on <paramref name="shelf"/>
     /// by the text of its program.
     /// </summary>
-    /// <param name="standard">Finds the symbol of a module of the standard library, for the records.</param>
     /// <param name="only">Takes what is kept and plays nothing. The answer is then null where a play is missing.</param>
-    internal static Often? Of(IReadOnlyList<IReadOnlyList<Source>> programs, Func<string, ModuleSymbol?> standard, string? home, Shelf shelf, bool only) {
+    internal static Often? Of(IReadOnlyList<IReadOnlyList<Source>> programs, Shelf shelf, bool only) {
         var all = new Often();
-        var plays = new List<Task<(Played? Did, string? Why)>>();
-        Session? session = null;
         // The interpreter makes a lot of garbage, so only this many worlds play side by side. The one with crowds takes as long as all others together.
         var seats = new SemaphoreSlim(3);
+        Session? session = null;
+        var plays = new List<Task>();
         foreach (var program in programs) {
             var text = new ByteWriter().U64(Ticks);
             foreach (var s in program.OrderBy(s => s.Path, StringComparer.Ordinal)) text.Text(s.Path).Text(s.Text);
             var key = Digest.Of(text.ToArray());
             if (shelf.Take("plays", key) is { } kept) {
                 var r = new ByteReader(kept, "OFT01", "counted runs");
-                foreach (var p in r.Each(static (ref ByteReader r) => Played.Decode(ref r))) all.Add(p);
-                all.Silent.AddRange(r.Each(static (ref ByteReader r) => r.Text()));
+                var (did, why) = (r.Each(static (ref ByteReader r) => Played.Decode(ref r)), r.Each(static (ref ByteReader r) => r.Text()));
+                lock (all) {
+                    foreach (var p in did) all.Add(p);
+                    all.Silent.AddRange(why);
+                }
                 continue;
             }
             if (only) return null;
-            // One session checks the library once. Only the plays run side by side.
+            // One session checks the library once. It keeps all that it compiled, and goes when this returns.
             var made = (session ??= new Session()).Compile(program, true);
+            // A mistake is told when the programs are checked for their names.
+            if (made.All.Count > 0) continue;
             var mine = made.Worlds.Select(w => Task.Run<(Played? Did, string? Why)>(() => {
                 seats.Wait();
                 try {
@@ -143,20 +147,24 @@ public sealed class Often {
                     seats.Release();
                 }
             })).ToArray();
-            plays.AddRange(mine);
-            shelf.Keep("plays", key, () => new ByteWriter().Each(mine.Select(m => m.Result.Did).OfType<Played>(), static (w, p) => w.Bytes(p.Encode()))
-                .Each(mine.Select(m => m.Result.Why).OfType<string>(), static (w, why) => w.Text(why)).ToArray());
+            plays.Add(Task.WhenAll(mine).ContinueWith(done => {
+                var bytes = new ByteWriter().Each(done.Result.Select(m => m.Did).OfType<Played>(), static (w, p) => w.Bytes(p.Encode())).Each(done.Result.Select(m => m.Why).OfType<string>(), static (w, why) => w.Text(why)).ToArray();
+                lock (all) {
+                    foreach (var (did, why) in done.Result) {
+                        if (did is not null) all.Add(did);
+                        if (why is not null) all.Silent.Add(why);
+                    }
+                    shelf.Keep("plays", key, () => bytes);
+                }
+            }, TaskScheduler.Default));
         }
-        foreach (var play in plays) {
-            if (play.Result.Did is { } did) all.Add(did);
-            if (play.Result.Why is { } why) all.Silent.Add(why);
-        }
-        if (home is not null) all.Recorded(home, standard);
+        Task.WaitAll(plays);
         return all;
     }
 
     /// <summary>Adds what the node called while it ran the worlds that played, by their records: the calls of each function, and what its branches and loops did.</summary>
-    void Recorded(string home, Func<string, ModuleSymbol?> standard) {
+    /// <param name="standard">Finds the symbol of a module of the library.</param>
+    internal void Recorded(string home, Func<string, ModuleSymbol?> standard) {
         if (!Directory.Exists(CallRecords.FolderOf(home))) return;
         var made = new Dictionary<string, Module>(StringComparer.Ordinal);
         foreach (var file in Directory.GetFiles(CallRecords.FolderOf(home), "*.txt").Order(StringComparer.Ordinal)) {
@@ -219,35 +227,83 @@ public sealed class Often {
         return kind == SyntaxKind.While || kind == SyntaxKind.For && k + 1 < around.Count && around[k + 1].Kind == SyntaxKind.Block ? count.Turns : count.Runs;
     }
 
-    /// <summary>Plays <paramref name="world"/> for <paramref name="ticks"/> ticks and counts.</summary>
-    internal static Played Play(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, ulong ticks) {
-        var runs = new List<(string Module, Module Code, Dictionary<string, ulong> Calls, Dictionary<Instr, CallRecords.Count> Did)>();
-        CallRecords.Play(modules, world, Digest.Of(System.Text.Encoding.UTF8.GetBytes(world.World)), ticks, (b, m, roots, memory) => {
-            var code = Bodies.Linked(m.Pir!, roots, n => modules.GetValueOrDefault(n)?.Pir);
-            var calls = new Dictionary<string, ulong>(StringComparer.Ordinal);
-            var did = new Dictionary<Instr, CallRecords.Count>(ReferenceEqualityComparer.Instance);
-            // `begin` runs once and `tick` each tick, as the node calls them.
-            if (b.Tick != Block.None) calls["tick"] = ticks;
-            if (roots.Contains("begin")) calls["begin"] = 1;
-            runs.Add((m.Name, code, calls, did));
-            void Add(Instr i, ulong part) => did[i] = did.GetValueOrDefault(i) + new CallRecords.Count(part, 1);
-            return new Interpreter(code, memory) {
-                MemoryBase = CallRecords.Begins,
-                Calling = (to, _) => calls[to] = calls.GetValueOrDefault(to) + 1,
-                Chose = (i, holds) => Add(i, holds ? 1UL : 0),
-                Turned = (l, n) => Add(l, (ulong)n),
-            };
+    /// <summary>
+    /// Counts what the compiler's own code in Puck does in one ordinary job: <c>read</c> of <c>src/compiler/front.puck</c> reads and formats every file of <paramref name="sources"/>
+    /// in the interpreter. The counts are of the whole job, and are kept on <paramref name="shelf"/> by the text of it and of the compiler.
+    /// </summary>
+    /// <param name="module">Gives the PIR and the path of a module of the compiler or the library.</param>
+    internal static Often? Reading(IReadOnlyList<Source> compiler, IReadOnlyList<Source> sources, Func<string, (Module Code, string Path)?> module, Shelf shelf, bool only) {
+        var text = new ByteWriter();
+        foreach (var s in compiler.Concat(sources).OrderBy(s => s.Path, StringComparer.Ordinal)) text.Text(s.Path).Text(s.Text);
+        var (key, all) = (Digest.Of(text.ToArray()), new Often { Reads = true });
+        if (shelf.Take("reading", key) is { } kept) {
+            var r = new ByteReader(kept, "OFT02", "counted runs");
+            all.Add(Played.Decode(ref r));
+            return all;
+        }
+        if (only || module("Front") is not { } front) return null;
+        const string Read = "read";
+        var modules = new Dictionary<string, (Module Code, string Path)?>(StringComparer.Ordinal);
+        (Module Code, string Path)? Of(string name) => modules.TryGetValue(name, out var had) ? had : modules[name] = module(name);
+        var code = Bodies.Linked(front.Code, [Read], n => Of(n)?.Code);
+        var (runs, files) = (new List<Run>(), new Dictionary<string, Counted>(StringComparer.Ordinal));
+        // The longest files first, so that none of them runs alone at the end.
+        Parallel.ForEach(sources.OrderByDescending(s => s.Text.Length), new ParallelOptions { MaxDegreeOfParallelism = 8 }, source => {
+            var one = new Run("Front", code, new(StringComparer.Ordinal) { [Read] = 1 });
+            var run = one.Watched(Front.Block(source, CallRecords.Begins));
+            run.Steps = long.MaxValue / 2;
+            if (run.Call(Read, [[CallRecords.Begins]])[0][0] is var answer && answer < 0) throw new InvalidOperationException($"`{source.Path}` was not read (the front end answered {answer})");
+            lock (runs) runs.Add(one);
         });
-        var files = new Dictionary<string, Counted>(StringComparer.Ordinal);
-        foreach (var (module, code, calls, did) in runs) {
-            foreach (var f in code.Functions) {
+        foreach (var one in runs) one.Into(files, n => n == "Front" ? front.Path : Of(n)?.Path);
+        var did = new Played("the reader", 1, files);
+        var bytes = did.Encode();
+        shelf.Keep("reading", key, () => bytes);
+        all.Add(did);
+        return all;
+    }
+
+    /// <summary>Whether this counts the job of <see cref="Reading"/>, and not ticks of worlds.</summary>
+    public bool Reads { get; private init; }
+
+    /// <summary>One interpreter's code, the calls of each function and what each branch and loop did.</summary>
+    sealed record Run(string Module, Module Code, Dictionary<string, ulong> Calls) {
+        readonly Dictionary<Instr, CallRecords.Count> did = new(ReferenceEqualityComparer.Instance);
+        void Add(Instr i, ulong part) => did[i] = did.GetValueOrDefault(i) + new CallRecords.Count(part, 1);
+
+        /// <summary>An interpreter of the code that counts into this.</summary>
+        public Interpreter Watched(byte[] memory) => new(Code, memory) {
+            MemoryBase = CallRecords.Begins,
+            Calling = (to, _) => Calls[to] = Calls.GetValueOrDefault(to) + 1,
+            Chose = (i, holds) => Add(i, holds ? 1UL : 0),
+            Turned = (l, n) => Add(l, (ulong)n),
+        };
+
+        /// <summary>Adds what ran to the files, by the path that a module has.</summary>
+        public void Into(Dictionary<string, Counted> files, Func<string, string?> pathOf) {
+            foreach (var f in Code.Functions) {
                 var dot = f.Name.IndexOf('.');
-                var (home, own) = dot < 0 ? (module, f.Name) : (f.Name[..dot], f.Name[(dot + 1)..]);
-                if (modules.GetValueOrDefault(home)?.Symbol?.Source.Path is not { } path) continue;
+                var (home, own) = dot < 0 ? (Module, f.Name) : (f.Name[..dot], f.Name[(dot + 1)..]);
+                if (pathOf(home) is not { } path) continue;
                 if (!files.TryGetValue(path, out var file)) files.Add(path, file = new());
-                file.Add(f, own, home, calls.GetValueOrDefault(f.Name), i => did.GetValueOrDefault(i));
+                file.Add(f, own, home, Calls.GetValueOrDefault(f.Name), i => did.GetValueOrDefault(i));
             }
         }
+    }
+
+    /// <summary>Plays <paramref name="world"/> for <paramref name="ticks"/> ticks and counts.</summary>
+    internal static Played Play(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, ulong ticks) {
+        var runs = new List<Run>();
+        CallRecords.Play(modules, world, Digest.Of(System.Text.Encoding.UTF8.GetBytes(world.World)), ticks, (b, m, roots, memory) => {
+            var one = new Run(m.Name, Bodies.Linked(m.Pir!, roots, n => modules.GetValueOrDefault(n)?.Pir), new(StringComparer.Ordinal));
+            // `begin` runs once and `tick` each tick, as the node calls them.
+            if (b.Tick != Block.None) one.Calls["tick"] = ticks;
+            if (roots.Contains("begin")) one.Calls["begin"] = 1;
+            runs.Add(one);
+            return one.Watched(memory);
+        });
+        var files = new Dictionary<string, Counted>(StringComparer.Ordinal);
+        foreach (var one in runs) one.Into(files, n => modules.GetValueOrDefault(n)?.Symbol?.Source.Path);
         return new(world.World, ticks, files);
     }
 }

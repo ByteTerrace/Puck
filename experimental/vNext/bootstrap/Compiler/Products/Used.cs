@@ -40,34 +40,50 @@ public sealed partial class ReferencePages {
 
     ModuleSymbol? StandardModule(string name) => pages.Values.FirstOrDefault(p => p.Name == name && p.Syntax.Tree.Source.Standard)?.Symbol;
 
-    /// <summary>The sources of each program with a world, without the modules of the library that it does not import.</summary>
+    /// <summary>The sources of each program with a world, without the modules of the library that it does not import. It reads the syntax alone, before anything is checked.</summary>
     List<IReadOnlyList<Source>> Played() {
-        var worlds = tops.Where(t => t.Kind == SyntaxKind.World).Select(t => t.Tree.Source.Path).ToHashSet(StringComparer.Ordinal);
-        var by = pages.Values.ToLookup(p => p.File, StringComparer.Ordinal);
-        return [.. loaded.Where(l => l.Any(s => worlds.Contains(s.Path))).Select(program => {
-            var modules = program.SelectMany(s => by[s.Path]).ToLookup(p => p.Name, StringComparer.Ordinal);
+        var trees = loaded.SelectMany(l => l).DistinctBy(s => s.Path).ToDictionary(s => s.Path, s => Front.Parse(s, new Diagnostics()).Root.Nodes.ToList(), StringComparer.Ordinal);
+        return [.. loaded.Where(l => l.Any(s => trees[s.Path].Any(t => t.Kind == SyntaxKind.World))).Select(program => {
+            var modules = program.SelectMany(s => trees[s.Path].Where(t => t.Kind is SyntaxKind.Module or SyntaxKind.Interface).Select(t => (Name: Checker.NameOf(t, 1), s.Path, Syntax: t))).ToLookup(m => m.Name, StringComparer.Ordinal);
             var reached = program.Where(s => !s.Standard).Select(s => s.Path).ToHashSet(StringComparer.Ordinal);
-            var waiting = new Queue<Page>(reached.SelectMany(p => by[p]).ToList());
-            while (waiting.TryDequeue(out var page)) {
-                foreach (var to in (page.Symbol?.Imports ?? []).SelectMany(i => modules[i]).Where(p => reached.Add(p.File))) waiting.Enqueue(to);
+            var waiting = new Queue<string>(reached);
+            while (waiting.TryDequeue(out var path)) {
+                foreach (var to in trees[path].SelectMany(Checker.ImportsOf).SelectMany(i => modules[i.Name]).Where(m => reached.Add(m.Path))) waiting.Enqueue(to.Path);
             }
             return (IReadOnlyList<Source>)[.. program.Where(s => reached.Contains(s.Path))];
         }).DistinctBy(p => string.Join('\n', p.Select(s => s.Path)))];
     }
 
-    Often? Counted(Shelf shelf, bool only) {
-        var often = Often.Of(Played(), StandardModule, Programs.Home(), shelf, only);
+    /// <summary>What was counted: the ticks of the worlds, and the job of the compiler where its modules are among these programs. Null for a count that is only wanted if it is kept, and is not.</summary>
+    /// <param name="ticks">What the worlds did, counted before the programs were checked.</param>
+    List<Often>? Counted(Often? ticks, Shelf shelf, bool only) {
+        if (Programs.Home() is { } home) ticks?.Recorded(home, StandardModule);
+        var all = new List<Often?> { ticks };
+        if (pages.Values.FirstOrDefault(p => p.Name == "Front" && IsCompiler(p)) is not null) {
+            List<Source> Sources(Func<Page, bool> which) => [.. pages.Values.Where(which).Select(p => p.Syntax.Tree.Source).DistinctBy(s => s.Path)];
+            var by = pages.Values.Where(p => p.Symbol is not null && (IsCompiler(p) || p.Syntax.Tree.Source.Standard)).DistinctBy(p => p.Name).ToDictionary(p => p.Name, StringComparer.Ordinal);
+            all.Add(Often.Reading(Sources(IsCompiler), Sources(p => p.Syntax.Tree.Source.Standard), n => by.TryGetValue(n, out var p) ? (Lowering.Lower(p.Symbol!), p.File) : null, shelf, only));
+        }
         if (!only) shelf.Write();
-        return often;
+        return all.Contains(null) ? null : [.. all.OfType<Often>()];
     }
 
+    /// <summary>The files, without those of the library, of the programs that have the module <paramref name="named"/>.</summary>
+    HashSet<string> With(string named) => [.. loaded.Where(l => pages.Values.Any(p => p.Name == named && l.Any(s => s.Path == p.File))).SelectMany(l => l.Where(s => !s.Standard).Select(s => s.Path))];
+
+    /// <summary>Whether <paramref name="page"/> is of the compiler.</summary>
+    bool IsCompiler(Page page) => (compilers ??= With("Front")).Contains(page.File);
+    HashSet<string>? compilers;
+
     /// <summary>Whether <paramref name="page"/> is of the node, whose calls of the library the records hold.</summary>
-    bool IsNode(Page page) => (nodes ??= [.. loaded.Where(l => pages.Values.Any(p => p.Name == NodeModule && l.Any(s => s.Path == p.File))).SelectMany(l => l.Where(s => !s.Standard).Select(s => s.Path))]).Contains(page.File);
+    bool IsNode(Page page) => (nodes ??= With(NodeModule)).Contains(page.File);
     HashSet<string>? nodes;
 
-    /// <summary>How often what stands at <paramref name="at"/> runs, in thousandths a tick, or null where nobody counted. A declaration never runs, and a test not in a tick.</summary>
+    /// <summary>How often what stands at <paramref name="at"/> runs, in thousandths a tick or a job, or null where nobody counted. A declaration never runs, and a test not in a tick.</summary>
     ulong? Runs(Often often, Page from, int at, string? callee = null) {
-        if (often.Worlds.Count == 0) return null;
+        if (often is { Reads: false, Worlds.Count: 0 }) return null;
+        // Ticks run nothing of the compiler, and the job of the compiler nothing of worlds and the node.
+        if (often.Reads ? !IsCompiler(from) && !from.Syntax.Tree.Source.Standard : IsCompiler(from)) return 0;
         if (ItemAt(from, at) is not { } item || item.Child(SyntaxKind.Block) is not { } body || at < body.Span.Start) return IsPass(ItemAt(from, at)) ? null : 0;
         if (item.Kind == SyntaxKind.Example) return 0;
         var name = item.Kind switch { SyntaxKind.Tick => "tick", SyntaxKind.Begin => "begin", _ => item.Declared is { } d ? item.TextOf(d) : null };
@@ -76,6 +92,7 @@ public sealed partial class ReferencePages {
             return often.At(from.Syntax, at, callee, callee is null ? null : start => from.Notes.Count(r => r.Use == Puck.Compiler.Uses.Calls && $"{(r.Module.Length == 0 ? from.Name : r.Module)}.{r.Name}" == callee && often.Place(from.Syntax, r.At.Start) == start)) ?? calls;
         }
         // The node runs, but the records hold only what it calls of the library: that has a row of its own.
+        if (often.Reads) return IsCompiler(from) ? null : 0;
         if (IsNode(from)) return callee is not null && often.Node.ContainsKey(callee) ? 0 : null;
         // A function that no world reaches does not run. One that only shaders or frames call was not looked for.
         var plays = often.Files.ContainsKey(from.File) || from.Syntax.Tree.Source.Standard;
@@ -114,25 +131,30 @@ public sealed partial class ReferencePages {
 
     /// <summary>Prints the table that <paramref name="what"/> narrows, or all three kinds of named things for an empty one.</summary>
     public static IReadOnlyList<Diagnostic> SayUses(IReadOnlyList<IReadOnlyList<string>> programs, IReadOnlyList<string> paths, string what, bool upper, int most, Shelf shelf, Action<string> say) {
-        var made = new ReferencePages();
-        if (made.Load(programs, out _) is { Count: > 0 } wrong) return wrong;
+        var made = new ReferencePages { NamesOnly = true };
+        made.Open(programs);
+        // The plays come first: a program is held only while its worlds play, and the checked programs stay to the end.
+        var ticks = what == "pieces" ? null : Often.Of(made.Played(), shelf, false);
+        if (made.Load() is { Count: > 0 } wrong) return wrong;
         if (what == "pieces") return UsedPieces.Say(made.Played(), Programs.Home(), most, say);
-        var often = made.Counted(shelf, false)!;
+        var often = made.Counted(ticks, shelf, false)!;
         if (what == "numbers") return made.Written(paths, often, upper, most, say);
         var things = made.Things().Where(t => what.Length == 0 || t.Kind + "s" == what).Select((t, k) => t with { Number = k }).ToList();
-        var ranked = made.Rank(things, often);
         var of = what.Length > 0 ? what : $"{N(things.Count(t => t.Kind == "function"))} functions, {N(things.Count(t => t.Kind == "constant"))} constants and {N(things.Count(t => t.Kind == "table"))} tables";
-        var unknown = ranked.Rows.Sum(r => (long)r.All.Unknown);
-        var all = ranked.Rows.Sum(r => (long)r.All.Count);
-        say($"{(what.Length > 0 ? N(things.Count) + " " : "")}{of} have {N(all)} uses. The table ranks them by how often all uses of one together run in a tick.");
-        made.SayHow(often, unknown, say);
-        say("");
-        say($"{"runs a tick",12} {"uses",6} {"uncounted",10}  {(what.Length > 0 ? "" : $"{"kind",-9} ")}{"name",-44}  where it runs most");
-        foreach (var row in ranked.Rows.Take(most)) {
-            var t = things[(int)row.Worth];
-            say($"{Ran(row.All),12} {N(row.All.Count),6} {(row.All.Unknown > 0 ? N(row.All.Unknown) : ""),10}  {(what.Length > 0 ? "" : $"{t.Kind,-9} ")}{Said(t),-44}  {Most(row, 3)}");
+        say($"{(what.Length > 0 ? N(things.Count) + " " : "")}{of} have {N(things.Sum(t => (long)t.Uses.Count))} uses.");
+        var used = new HashSet<int>();
+        foreach (var one in often) {
+            var ranked = made.Rank(things, one);
+            say("");
+            made.SayHow(one, ranked.Rows.Sum(r => (long)r.All.Unknown), say);
+            say("");
+            say($"{(one.Reads ? "runs a job" : "runs a tick"),12} {"uses",6} {"uncounted",10}  {(what.Length > 0 ? "" : $"{"kind",-9} ")}{"name",-44}  where it runs most");
+            foreach (var row in ranked.Rows.Take(most)) {
+                var t = things[(int)row.Worth];
+                say($"{Ran(row.All),12} {N(row.All.Count),6} {(row.All.Unknown > 0 ? N(row.All.Unknown) : ""),10}  {(what.Length > 0 ? "" : $"{t.Kind,-9} ")}{Said(t),-44}  {Most(row, 3)}");
+            }
+            used.UnionWith(ranked.Rows.Select(r => (int)r.Worth));
         }
-        var used = ranked.Rows.Select(r => (int)r.Worth).ToHashSet();
         var idle = things.Where(t => !used.Contains(t.Number)).ToList();
         if (idle.Count > 0) {
             say("");
@@ -143,42 +165,61 @@ public sealed partial class ReferencePages {
 
     /// <summary>Says what was counted and what was not.</summary>
     void SayHow(Often often, long unknown, Action<string> say) {
+        if (often.Reads) {
+            say("Ranked by how often all uses of one thing run together in one job of the compiler: its modules in Puck read and format each file of the library once. Counted in the interpreter.");
+            if (unknown > 0) say($"Nobody counted {N(unknown)} uses, in what the compiler does in other jobs.");
+            return;
+        }
         var ticks = Often.Ticks;
         say(often.Worlds.Count == 0 ? "No world among these programs played, so nobody counted how often anything runs."
-            : $"Counted: {N(often.Worlds.Count)} {(often.Worlds.Count == 1 ? "world" : "worlds")} played {ticks} ticks{(often.Worlds.Count == 1 ? "" : " each")}, alone, from the beginning and without input, and the runs of all are added ({string.Join(", ", often.Worlds.Order(StringComparer.Ordinal))}).");
+            : $"Ranked by how often all uses of one thing run together in a tick: {N(often.Worlds.Count)} {(often.Worlds.Count == 1 ? "world" : "worlds")} played {ticks} ticks{(often.Worlds.Count == 1 ? "" : " each")}, alone, from the beginning and without input, and the runs of all are added ({string.Join(", ", often.Worlds.Order(StringComparer.Ordinal))}).");
         if (often.Node.Count > 0) say($"\"{TheNode}\" is what the node called of the library while it ran them, by `{CallRecords.Folder}`.{(often.Changed.Count > 0 ? $" What {N(often.Changed.Count)} of those functions did inside is left out, since they changed after that: {string.Join(", ", often.Changed.Take(4))}{(often.Changed.Count > 4 ? ", ..." : "")}." : "")}");
         foreach (var why in often.Silent) say($"Did not play: {why}");
-        if (unknown > 0 && often.Worlds.Count > 0) say($"Nobody counted {N(unknown)} uses: those in shaders, in what a frame works out, and in the code of the node, the launcher and the compiler. A dash says that this is so of all uses of one thing.");
+        if (unknown > 0 && often.Worlds.Count > 0) say($"Nobody counted {N(unknown)} uses: those in shaders, in what a frame works out, and in the code of the node and the launcher. A dash says that this is so of all uses of one thing.");
     }
 
     /// <summary>The row of one thing for <c>puckc ask</c>, or null where nothing is kept of the plays.</summary>
     string? RowOf(Named n, Shelf shelf) {
         if (n.Path.Length != 2 || n.Item.Kind is not (SyntaxKind.Function or SyntaxKind.Constant)) return null;
-        often ??= (Counted(shelf, true), true);
-        if (often.Value.Of is not { } counted) return "How often it runs is not counted for these sources yet. `puckc uses` counts it.";
+        often ??= (Counted(Often.Of(Played(), shelf, true), shelf, true), true);
+        if (often.Value.Of is not { } all) return "How often it runs is not counted for these sources yet. `puckc uses` counts it.";
         var things = Things(x => x.Page == n.Page && x.Path[1] == n.Path[1]);
-        if (Rank(things, counted).Rows is not [var row]) return null;
-        var runs = Ran(row.All);
-        return (runs == "-" ? "Nobody counted how often it runs" : $"All uses together run {runs} times a tick") + (runs != "-" && row.All.Unknown > 0 ? $", without {N(row.All.Unknown)} that nobody counted" : "")
-            + (row.Ways.Any(w => w.All.Runs > 0) ? $": {Most(row, 5)}." : ".");
+        var said = new List<string>();
+        foreach (var counted in all) {
+            if (Rank(things, counted).Rows is not [var row]) continue;
+            // A place that the other count is about says nothing here.
+            if (row.All is { Runs: 0, Unknown: 0 } && all.Count > 1) continue;
+            var runs = Ran(row.All);
+            var often = counted.Reads ? "times while the compiler reads and formats the library" : "times a tick";
+            said.Add((runs == "-" ? $"Nobody counted how often it runs{(counted.Reads ? " in the compiler" : "")}" : $"All uses together run {runs} {often}") + (runs != "-" && row.All.Unknown > 0 ? $", without {N(row.All.Unknown)} that nobody counted" : "")
+                + (row.Ways.Any(w => w.All.Runs > 0) ? $": {Most(row, 5)}." : "."));
+        }
+        return said.Count > 0 ? string.Join("\n  ", said) : things.Any(t => t.Uses.Count > 0) ? "None of its uses runs in what was counted." : null;
     }
-    (Often? Of, bool Asked)? often;
+    (List<Often>? Of, bool Asked)? often;
 
     /// <summary>Prints the numbers as sources write them, ranked by how often they run, beside what the code makes of them.</summary>
-    IReadOnlyList<Diagnostic> Written(IReadOnlyList<string> paths, Often often, bool upper, int most, Action<string> say) {
+    IReadOnlyList<Diagnostic> Written(IReadOnlyList<string> paths, IReadOnlyList<Often> often, bool upper, int most, Action<string> say) {
         var sources = loaded.SelectMany(l => l).DistinctBy(s => s.Path).Where(s => paths.Count == 0 || !s.Standard || loaded.All(l => l.All(x => x.Standard))).ToList();
         var by = pages.Values.ToLookup(p => p.File, StringComparer.Ordinal);
-        var counted = Front.Count(sources, (source, at) => by[source.Path].FirstOrDefault(p => p.Syntax.Span.Start <= at && at < p.Syntax.Span.End) is { } page ? Runs(often, page, at) : null, out var unread);
         if (MadeNumbers.Of(paths, upper, out var made) is { Count: > 0 } wrong) return wrong;
         static string Worth(ulong v) => v < 1_000_000_000_000 ? N((long)v) : $"0x{v:X}";
-        say($"{N(counted.Uses)} whole numbers in {N(sources.Count - unread)} files are {N(counted.Rows.Count)} values, and {N(counted.Rows.Count(r => r.All.Count == 1))} of them are written once. The table ranks them by how often what is written runs in a tick.");
-        say($"Not in it: {N(counted.Fractions)} numbers with a fraction, {N(counted.Wide)} past 64 bits{(unread > 0 ? $", and {unread} files with a mistake" : "")}.");
-        SayHow(often, counted.Rows.Sum(r => (long)r.All.Unknown), say);
-        say($"`made` is how often the code holds the number after the passes that run before instructions are chosen: {made.Scope}.");
-        say("");
-        say($"{"value",18} {"runs a tick",12} {"written",8} {"uncounted",10} {"made",7}  spellings");
-        foreach (var n in counted.Rows.Take(most)) {
-            say($"{Worth(n.Worth),18} {Ran(n.All),12} {N(n.All.Count),8} {(n.All.Unknown > 0 ? N(n.All.Unknown) : ""),10} {N(made.Values.GetValueOrDefault(n.Worth)),7}  {string.Join(", ", n.Ways.OrderByDescending(w => w.All.Count).Take(4).Select(w => $"{w.Text} ({N(w.All.Count)})"))}{(n.Ways.Count > 4 ? $", and {n.Ways.Count - 4} more" : "")}");
+        IReadOnlyList<int> shapes = [];
+        foreach (var one in often) {
+            var counted = Front.Count(sources, (source, at) => by[source.Path].FirstOrDefault(p => p.Syntax.Span.Start <= at && at < p.Syntax.Span.End) is { } page ? Runs(one, page, at) : null, out var unread);
+            if (shapes.Count == 0) {
+                shapes = counted.Shapes;
+                say($"{N(counted.Uses)} whole numbers in {N(sources.Count - unread)} files are {N(counted.Rows.Count)} values, and {N(counted.Rows.Count(r => r.All.Count == 1))} of them are written once.");
+                say($"Not in it: {N(counted.Fractions)} numbers with a fraction, {N(counted.Wide)} past 64 bits{(unread > 0 ? $", and {unread} files with a mistake" : "")}.");
+                say($"`made` is how often the code holds the number after the passes that run before instructions are chosen: {made.Scope}.");
+            }
+            say("");
+            SayHow(one, counted.Rows.Sum(r => (long)r.All.Unknown), say);
+            say("");
+            say($"{"value",18} {(one.Reads ? "runs a job" : "runs a tick"),12} {"written",8} {"uncounted",10} {"made",7}  spellings");
+            foreach (var n in counted.Rows.Take(most)) {
+                say($"{Worth(n.Worth),18} {Ran(n.All),12} {N(n.All.Count),8} {(n.All.Unknown > 0 ? N(n.All.Unknown) : ""),10} {N(made.Values.GetValueOrDefault(n.Worth)),7}  {string.Join(", ", n.Ways.OrderByDescending(w => w.All.Count).Take(4).Select(w => $"{w.Text} ({N(w.All.Count)})"))}{(n.Ways.Count > 4 ? $", and {n.Ways.Count - 4} more" : "")}");
+            }
         }
         // A number that several constants name is either one thing defined more than once, which wants one definition and
         // other names made of it, or several things that happen to be equal. Only the author knows which; the list shows where to look.
@@ -190,7 +231,7 @@ public sealed partial class ReferencePages {
             say($"{"value",18} {"names",8}  constants");
             foreach (var g in named.Take(most)) say($"{g.Key,18} {N(g.Count()),8}  {string.Join(", ", g.Take(6).Select(w => w.Name))}{(g.Count() > 6 ? $", and {g.Count() - 6} more" : "")}");
         }
-        made.Say(counted.Shapes, most, say);
+        made.Say(shapes, most, say);
         return [];
     }
 }
