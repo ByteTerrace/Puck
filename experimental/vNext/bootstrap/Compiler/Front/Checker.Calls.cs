@@ -416,8 +416,8 @@ public sealed partial class Checker {
         }
         Noted(s.Nodes[0].Span, "", f.Of?.Name ?? f.Name, null, Uses.Calls);
         var types = f.Parameters.Select(p => p.Type).ToList();
-        Ty? with = null;
-        if (f.Any is not null) {
+        Seq<Ty>? with = null;
+        if (f.Any.Count > 0) {
             if (FilledIn(s, f.Name, types, f.Result, want) is not var (closed, given)) return UnknownValue;
             (types, with) = (closed, given);
         }
@@ -846,7 +846,7 @@ public sealed partial class Checker {
             export = several.Versions.First(v => v.Choice == k).As;
             types = Own(export).ToList();
         }
-        Ty? with = null;
+        Seq<Ty>? with = null;
         if (types.Any(t => t.IsOpen)) {
             if (FilledIn(s, callee.Text, types, export.Result, want) is not var (closed, gives)) {
                 Noted(member.Span, from, name, null, Uses.Calls);
@@ -898,7 +898,7 @@ public sealed partial class Checker {
         var args = ArgumentsOf(s);
         if (r.InPlace) {
             return Bad("T011", s.Span, new($"Cannot construct `{r}` by value because it contains an array") {
-                Help = $"Assign it to a place, as in `camps[i] = {r with { Of = null }}()`, which writes its start value there.",
+                Help = $"Assign it to a place, as in `camps[i] = {r with { Of = [] }}()`, which writes its start value there.",
             }, Stand(s.Span, $"{r}(null)"));
         }
         var parts = new Expr?[r.Members.Count];

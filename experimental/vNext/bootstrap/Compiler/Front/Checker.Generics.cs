@@ -87,7 +87,7 @@ public sealed partial class Checker {
                 }, Stand(clause.Span, ""));
                 return;
             }
-            if (Conflicts(clause, lanes is not null, group is { } other1 ? other1.TextOf(ParameterOf(other1)!.Value) : null)) {
+            if (Conflicts(clause, lanes is not null, group is { } other1 ? [other1.TextOf(ParameterOf(other1)!.Value)] : [])) {
                 return;
             }
             if (lanes is null) {
@@ -139,15 +139,16 @@ public sealed partial class Checker {
     }
 
     /// <summary>Refuses a parameter of a <c>where</c> clause whose name means something else already.</summary>
-    bool Conflicts(Syntax clause, bool lanes, string? beside = null) {
+    /// <param name="beside">The parameters of the clauses before this one.</param>
+    bool Conflicts(Syntax clause, bool lanes, IReadOnlyList<string> beside) {
         var typed = ParameterOf(clause)!.Value;
         var named = clause.TextOf(typed);
-        if (!Language.Contains(named) && !declared.ContainsKey(named) && beside != named) {
+        if (!Language.Contains(named) && !declared.ContainsKey(named) && !beside.Contains(named)) {
             return false;
         }
-        var free = (lanes ? new[] { "N", "M" } : ["T", "U", "V"]).FirstOrDefault(n => !declared.ContainsKey(n)) ?? Fresh(lanes ? "N" : "T");
+        var free = (lanes ? new[] { "N", "M" } : ["T", "U", "V"]).FirstOrDefault(n => !declared.ContainsKey(n) && !beside.Contains(n)) ?? Fresh(lanes ? "N" : "T");
         Error("N002", typed.Span, new($"{(lanes ? "Lane" : "Type")} parameter `{named}` conflicts with an existing name") {
-            Note = declared.TryGetValue(named, out var other) ? $"`{named}` already names {other.What}." : $"`{named}` is a built-in language name.",
+            Note = declared.TryGetValue(named, out var other) ? $"`{named}` already names {other.What}." : beside.Contains(named) ? $"A clause before this one names `{named}`." : $"`{named}` is a built-in language name.",
             Places = declared.TryGetValue(named, out var before) && before.Span.Length > 0 ? [(before.Span, "first declared here")] : [],
             Help = $"Rename the parameter, for example to `{free}`.",
         }, Stand(typed.Span, free));
@@ -376,7 +377,7 @@ public sealed partial class Checker {
     /// <summary>Creates a checker sharing this module's declarations with a fresh flow and no enclosing locals.</summary>
     Checker Apart(Diagnostics to) {
         var apart = Quiet(to);
-        (apart.where, apart.flow, apart.wrapping, apart.tried, apart.chosen, apart.leftOpen, apart.ahead, apart.failing) = (Where.Constant, new Flow(), false, false, null, null, null, null);
+        (apart.where, apart.flow, apart.wrapping, apart.tried, apart.chosen, apart.leftOpen, apart.ahead, apart.failing) = (Where.Constant, new Flow(), false, false, null, [], null, null);
         (apart.pieces, apart.meanings, apart.recorder) = (pieces, meanings, null);
         foreach (var name in locals.Keys) {
             apart.locals.Remove(name);

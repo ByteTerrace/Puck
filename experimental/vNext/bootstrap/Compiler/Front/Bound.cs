@@ -206,9 +206,9 @@ public sealed record Handed(Ty.Behaviour As, Seq<Variable> Takes, Seq<Statement>
 
 /// <summary>Target of a function call.</summary>
 public abstract record Callee(Ty Result) {
-    /// <param name="With">The type that the call gives for the one that the function leaves open, or null.</param>
-    public sealed record Local(FunctionSymbol Function, Ty? With = null) : Callee(With is null ? Function.Result : Function.Result.Closed(With));
-    public sealed record Outside(ExternalSymbol External, Ty? With = null) : Callee(With is null ? External.Result : External.Result.Closed(With));
+    /// <param name="With">The types that the call gives for those that the function leaves open, or null.</param>
+    public sealed record Local(FunctionSymbol Function, Seq<Ty>? With = null) : Callee(With is null ? Function.Result : Function.Result.Closed(With));
+    public sealed record Outside(ExternalSymbol External, Seq<Ty>? With = null) : Callee(With is null ? External.Result : External.Result.Closed(With));
     /// <summary>What the caller itself was given for <paramref name="Parameter"/>.</summary>
     public sealed record Given(Variable Parameter) : Callee(((Ty.Behaviour)Parameter.Type).Gives);
     /// <summary>Entry in <c>HostTable</c>, loaded through the table pointer in the first argument.</summary>
@@ -366,8 +366,8 @@ public sealed class FunctionSymbol(string name, Syntax syntax) {
     /// <summary>Generic declaration and chosen type specialization, if instantiated from a generic function.</summary>
     public GenericSymbol? Of { get; init; }
     public Chosen? Chosen { get; init; }
-    /// <summary>Name of the type that the function leaves open with <c>where T in any</c>, or null. Its calls say it, and versions are made after linking (<see cref="Pir.Versions"/>).</summary>
-    public string? Any { get; init; }
+    /// <summary>The types that the function leaves open with <c>where T in any</c>. Its calls say them, and versions are made after linking (<see cref="Pir.Versions"/>).</summary>
+    public Seq<Ty.Open> Any { get; init; } = Seq<Ty.Open>.Empty;
     public Convention Inbound { get; set; } = Convention.Puck;
     /// <summary>The checked body. One taken from <see cref="Kept"/> names the parameters of <see cref="KeptBody.Symbol"/> and holds the places of its source.</summary>
     public Seq<Statement> Body { get; set; } = Seq<Statement>.Empty;

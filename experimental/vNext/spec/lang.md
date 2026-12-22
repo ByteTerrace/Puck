@@ -576,7 +576,8 @@ let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 - The function is checked once, where it stands, so its callers never see a
   mistake inside it. A `property` draws `u32` for `T`, since code that only moves and
   compares values treats all types alike.
-- One type parameter, and no other clause beside it but [facts](#facts).
+- `where K in any, V in any` leaves two types open, or more. A call finds each
+  on its own. No clause of another kind stands beside them but [facts](#facts).
 - Types that lie in memory alike share one copy of the code. It is the code
   of the function written out for that type, in shaders too.
 
@@ -589,7 +590,7 @@ export fn push(to: &Queue(T), it: T) -> bool where T in any { ... }
 state { orders: Queues.Queue(Order) }
 ```
 
-`Queue(Order)` is as any other struct in state, saves, edits and exports. Written as
+`Queue(Order)`, or `Table(Item, u32)` for two types, is as any other struct in state, saves, edits and exports. Written as
 `Queue(count = 1, ...)` it takes its type from the place it goes into, or
 from its members. A `raw` module cannot export functions that leave a type open.
 

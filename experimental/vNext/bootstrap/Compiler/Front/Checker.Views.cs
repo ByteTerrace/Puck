@@ -737,10 +737,10 @@ public sealed partial class Checker {
         if (element.IsBroken) {
             return UnknownValue;
         }
-        if (element.IsOpen && element is not Ty.Open { Zeroed: true }) {
+        if (element.Opens.FirstOrDefault(o => !o.Zeroed) is { } any) {
             return Bad("T049", first.Span, new($"Cannot make room for `{element}` here") {
-                Note = $"`{Letter([element])}` stands for every type, and zero is not a value of each one.",
-                Help = element is Ty.Open ? $"Say `where {element} in {OfZeros}`: then every call gives a type of which all-zero bytes are a value." : "Make room of the type that is left open itself, or do this in the caller.",
+                Note = $"`{any}` stands for every type, and zero is not a value of each one.",
+                Help = $"Say `where {any} in {OfZeros}`: then every call gives a type of which all-zero bytes are a value.",
             }, Stand(s.Span, "0"));
         }
         if (element.IsPeopled) {
@@ -862,7 +862,7 @@ public sealed partial class Checker {
         }
         if (element.IsOpen) {
             return Bad("T049", first.Span, new($"Cannot make room for `{element}` here") {
-                Note = $"`{Letter([element])}` stands for every type, and not each one has a value to start with.",
+                Note = $"`{Letter(element)}` stands for every type, and not each one has a value to start with.",
                 Help = "Take the room as a parameter, such as `room: &[T]`, or keep indices.",
             }, Stand(s.Span, "0"));
         }
@@ -962,7 +962,7 @@ public sealed partial class Checker {
         var held = record ?? ((Ty.View)type).Element;
         if (held.IsOpen) {
             Error("T049", span, new($"Cannot {(compared ? "compare" : "copy")} `{held}` whole here") {
-                Note = $"The size of `{Letter([held])}` is not known in this function.",
+                Note = $"The size of `{Letter(held)}` is not known in this function.",
                 Help = $"{(compared ? "Compare" : "Assign")} the elements in a loop.",
             }, Stand(span, compared ? "false" : ""));
             return null;

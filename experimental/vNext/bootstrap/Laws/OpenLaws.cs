@@ -8,7 +8,7 @@ using Puck.Pir;
 namespace Puck.Laws;
 
 /// <summary>
-/// Checks functions and structs that leave a type open (<c>where T in any</c>) against the same ones written by hand for a drawn type.
+/// Checks functions and structs that leave types open (<c>where T in any, U in any</c>) against the same ones written by hand for drawn types.
 /// </summary>
 /// <remarks>
 /// Once the type is known, a function is the PIR of the one written by hand, but for names and for what only the hand knows: the most turns of a
@@ -89,6 +89,7 @@ static partial class OpenLaws {
         "struct Pair<> { a: T n: u16 b: T }",
         // A view lies alike whatever it holds: its address and its length are read and written through a reference.
         "struct Held<> { count: u64 = 0 room: &[T] }",
+        "struct Both<> { key: T n: u8 value: U }",
     ];
 
     static readonly string[] Functions = [
@@ -105,6 +106,7 @@ static partial class OpenLaws {
         "fn fourth@(of: &[T], it: T) -> T { let was = of[3] else { return it } of[3] = it of[2] = was return of[1] }",
         "fn part@(of: [T], from: u64 in 0..=3) -> [T] { return of[from..length(of)] else { return of } }".Replace("return of[from..length(of)] else { return of }", "let some = of[from..length(of)] else { return of } return some"),
         "fn tally@(of: [T], one: T) -> u32 { var many: u32 = 0 var last = one each(count = 10, do = (i) { let it = of[i] else { return_ } if it == one { many = wrap(many + 1) } last = it }) return if last == one then many else wrap(many + 100) }".Replace("let it = of[i] else { return_ } if it == one { many = wrap(many + 1) } last = it", "if i < length(of) { if of[i] == one { many = wrap(many + 1) } last = of[i] }"),
+        "fn swapped@(of: &[Both<T, U>], value: U, that: fn(k: T) -> bool) -> U? { for i in 0..length(of) { if that(k = of[i].key) { let was = of[i] of[i] = Both<>(key = was.key, n = was.n, value = value) return was.value } } return none }",
         "fn joined@(of: [Pair<T>], to: &Pair<T>) -> bool { for i in 0..length(of) { if of[i].a == to.a { to.b = of[i].b to.n = of[i].n return true } } return false }",
     ];
 
@@ -129,6 +131,10 @@ static partial class OpenLaws {
           if joined@(of = two[1..4], to = &two[0]) { h = wrap(h * 31 + two[0].n) }
           h = wrap(h * 31 + code(x = two[0].b))
           h = wrap(h * 31 + code(x = fourth@(of = v, it = v[n])))
+          let both = stack([Both<X, Y>; 4])
+          for i in 0..4 { both[i] = Both<>(key = v[i], n = u8(i), value = make_y(n = i)) }
+          if let y = swapped@(of = both, value = make_y(n = n), that = (k) { code(x = k) % 4 == n % 4 }) { h = wrap(h * 31 + code_y(y = y)) }
+          for i in 0..4 { h = wrap(h * 31 + code(x = both[i].key) * 100 + code_y(y = both[i].value) * 10 + both[i].n) }
           let held = stack(Held<X>)
           for i in 0..3 { h = wrap(h * 31 + held@(to = &held, room = &v[n / 2..10], it = v[i])) }
           h = wrap(h * 31 + held.count)
@@ -138,18 +144,20 @@ static partial class OpenLaws {
         }
         """;
 
-    [GeneratedRegex(@"(Queue|Pair|Held)<(T|X)?>")]
+    [GeneratedRegex(@"(Queue|Pair|Held|Both)<(T|X|T, U|X, Y)?>")]
     private static partial Regex Named();
 
-    /// <summary>The program for a drawn type, once with the type left open and once written by hand.</summary>
-    static string Program(string declared, Made type) {
+    /// <summary>The program for two drawn types, once with the types left open and once written by hand.</summary>
+    static string Program(string declared, Made type, Made other) {
         string Open(string s) => Named().Replace(s, m => m.Groups[2].Success ? $"{m.Groups[1]}({m.Groups[2]})" : m.Groups[1].Value).Replace("@", "_o");
-        string Hand(string s) => Regex.Replace(Named().Replace(s, "$1_h").Replace("@", "_h"), @"\bT\b", type.Type);
+        string Hand(string s) => Regex.Replace(Named().Replace(s, "$1_h").Replace("@", "_h"), @"\b(T|U)\b", m => m.Value == "T" ? type.Type : other.Type);
+        string Where(string s) => Regex.IsMatch(s, @"\bU\b") ? "where T in any, U in any" : "where T in any";
         var text = new StringBuilder(declared).AppendLine(Beside)
-            .AppendLine($"fn make(n: u32 in 0..=9) -> X {{ return {type.Value} }}").AppendLine("fn code(x: X) -> u32 { for k in 0..10 { if x == make(n = k) { return k } } return 99 }");
-        foreach (var s in Structs) text.AppendLine($"{Open(s)} where T in any").AppendLine(Hand(s));
-        foreach (var s in Functions) text.AppendLine(Open(s).Insert(Open(s).IndexOf('{'), "where T in any ")).AppendLine(Hand(s));
-        return Regex.Replace(text.AppendLine(Open(Driver)).AppendLine(Hand(Driver)).ToString(), @"\bX\b", type.Type);
+            .AppendLine($"fn make(n: u32 in 0..=9) -> X {{ return {type.Value} }}").AppendLine("fn code(x: X) -> u32 { for k in 0..10 { if x == make(n = k) { return k } } return 99 }")
+            .AppendLine($"fn make_y(n: u32 in 0..=9) -> Y {{ return {other.Value} }}").AppendLine("fn code_y(y: Y) -> u32 { for k in 0..10 { if y == make_y(n = k) { return k } } return 99 }");
+        foreach (var s in Structs) text.AppendLine($"{Open(s)} {Where(s)}").AppendLine(Hand(s));
+        foreach (var s in Functions) text.AppendLine(Open(s).Insert(Open(s).IndexOf('{'), $"{Where(s)} ")).AppendLine(Hand(s));
+        return Regex.Replace(text.AppendLine(Open(Driver)).AppendLine(Hand(Driver)).ToString(), @"\b(X|Y)\b", m => m.Value == "X" ? type.Type : other.Type);
     }
 
     // ---- The same function
@@ -262,7 +270,8 @@ static partial class OpenLaws {
             var rng = new Random(seed * 1000 + k);
             var maker = new Maker(rng);
             var type = maker.Type();
-            var text = Program(maker.Declared, type);
+            var other = maker.Type();
+            var text = Program(maker.Declared, type, other);
             var made = new Session().Compile([new Source("open.puck", $"module X\n{text}")], false);
             Assert.True(made.Succeeded, $"seed {seed}: refused\n{string.Join('\n', made.All.Take(3))}\n{text}");
             var pir = made.Modules["X"].Pir!;

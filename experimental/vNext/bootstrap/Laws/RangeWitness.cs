@@ -42,12 +42,13 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
         public BigInteger[][] Result = [];
         /// <summary>What this call was given for each of its parameters of type `fn(...)`: the block and the call that it stands in.</summary>
         public readonly Dictionary<Variable, (Frame Around, Handed Block)> Given = [];
-        /// <summary>What stands for the type that the function leaves open, or null.</summary>
-        public Ty? With { get; init; }
+        /// <summary>What stands for the types that the function leaves open, or null.</summary>
+        public Seq<Ty>? With { get; init; }
     }
 
     /// <summary>A type as it is in this call.</summary>
     Ty Now(Ty t) => at.With is { } with ? t.Closed(with) : t;
+    Seq<Ty>? Now(Seq<Ty>? all) => all is null ? null : [.. all.Select(t => Now(t))];
     /// <summary>Which value of a <paramref name="type"/> as written value number <paramref name="leaf"/> is in this call.</summary>
     int Now(Ty type, int leaf) => at.With is { } with ? Ty.LeafIn(type, with, leaf) : leaf;
     BigInteger[][] Some(BigInteger[][] all, Ty type, int leaf, int count) => all[Now(type, leaf)..Now(type, leaf + count)];
@@ -360,8 +361,8 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
                 handed = [.. i.Args.Select(a => a is not Handed h ? ((Frame, Handed)?)null : h.On is { } on ? at.Given[on] : (at, h))];
                 return i.Callee switch {
                     Callee.Given g => Block(at.Given[g.Parameter], args),
-                    Callee.Local l => Call(at.Module, l.Function, args, l.With is { } with ? Now(with) : null),
-                    Callee.Outside { External: { Convention: Convention.Puck, Library: { } home } x, With: var x0 } when modules(home) is { } m && m.Functions.FirstOrDefault(f => f.Name == x.Symbol) is { } f => Call(m, f, args, x0 is { } with ? Now(with) : null),
+                    Callee.Local l => Call(at.Module, l.Function, args, Now(l.With)),
+                    Callee.Outside { External: { Convention: Convention.Puck, Library: { } home } x, With: var x0 } when modules(home) is { } m && m.Functions.FirstOrDefault(f => f.Name == x.Symbol) is { } f => Call(m, f, args, Now(x0)),
                     _ => throw new Uncovered("a call outside the program"),
                 };
             }
@@ -499,7 +500,7 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
     /// <summary>The type of what a block gives while it runs; null in a function's own code.</summary>
     Ty? giving;
 
-    public BigInteger[][] Call(ModuleSymbol module, FunctionSymbol f, BigInteger[][][] args, Ty? with = null) {
+    public BigInteger[][] Call(ModuleSymbol module, FunctionSymbol f, BigInteger[][][] args, Seq<Ty>? with = null) {
         // A reused body names the parameters and fields of the check that made it.
         if (f.Kept is { } kept) (module, f) = (kept.Module, kept.Symbol);
         var (outer, block) = (at, giving);

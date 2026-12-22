@@ -154,7 +154,7 @@ static class WitnessLaws {
         var made = new[] { FunctionSymbol.Example, FunctionSymbol.Every, FunctionSymbol.Usual }.Any(k => f.Name.LastIndexOf(FunctionSymbol.Made, StringComparison.Ordinal) is >= 0 and var last && f.Name.AsSpan(last).StartsWith(k));
         var rng = new Random(seed);
         // Each type is as good as another for one that the function leaves open: with a room of its own it moves all that lies behind it.
-        var with = f.Any is null ? null : Stand[rng.Next(Stand.Length)];
+        Seq<Ty>? with = f.Any.Count == 0 ? null : [.. f.Any.Select(_ => Stand[rng.Next(Stand.Length)])];
         List<Ty> takes = [.. (made ? f.Parameters.SkipLast(1) : f.Parameters).Select(p => with is null ? p.Type : p.Type.Closed(with))];
         if (takes.FirstOrDefault(t => !Drawable(t)) is { } odd) {
             tally.Leave(module, f, $"an argument of type `{odd}`");

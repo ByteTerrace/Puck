@@ -230,6 +230,8 @@ table @Grammar.'textb48111c10c65fc11 u8 [119, 104, 101, 114, 101]
 
 table @Grammar.'text01e4c9172238ef9d u8 [71, 114, 97, 109, 109, 97, 114, 46, 104, 97, 110, 100, 101, 100, 32, 108, 111, 111, 112, 32, 49, 0]
 
+table @Grammar.'text6d3b33f327115c3c u8 [71, 114, 97, 109, 109, 97, 114, 46, 110, 97, 109, 101, 100, 95, 116, 121, 112, 101, 32, 108, 111, 111, 112, 32, 49, 0]
+
 table @Grammar.'textded32129b05bfc16 u8 [100, 101, 112, 116, 104]
 
 table @Grammar.'text0134a05cf3564d6d u8 [71, 114, 97, 109, 109, 97, 114, 46, 112, 97, 114, 97, 109, 101, 116, 101, 114, 115, 32, 108, 111, 111, 112, 32, 49, 0]
@@ -14170,10 +14172,12 @@ fn @Form.build_root(%fm: ptr 336, %root_id: u32) -> (u32) effect sim {
                                   %t.63.i3.i20 = or %t.59.i3.i20, %t.62.i3.i20
                                   %c.41.i3.i20 = const u8 86
                                   %t.64.i3.i20 = eq %kept.i2.i20, %c.41.i3.i20
-                                  %t.65.i3.i20 = or %t.63.i3.i20, %t.64.i3.i20
-                                  %t.66.i3.i20 = select %t.65.i3.i20, %c.33.i3.i20, %c.2.i3.i20
-                                  %t.67.i3.i20 = select %t.48.i3.i20, %c.33.i3.i20, %t.66.i3.i20
-                                  yield %t.67.i3.i20
+                                  %t.65.i3.i20 = ne %result.8.i8.i3.i20, %c.10.i3.i20
+                                  %t.66.i3.i20 = and %t.64.i3.i20, %t.65.i3.i20
+                                  %t.67.i3.i20 = or %t.63.i3.i20, %t.66.i3.i20
+                                  %t.68.i3.i20 = select %t.67.i3.i20, %c.33.i3.i20, %c.2.i3.i20
+                                  %t.69.i3.i20 = select %t.48.i3.i20, %c.33.i3.i20, %t.68.i3.i20
+                                  yield %t.69.i3.i20
                                 } else {
                                   yield %result.7.i3.i20
                                 }
@@ -24688,18 +24692,20 @@ fn @Grammar.nested_type'recursive(%p: ptr 312, %counts: bool, %'depth: u32, %'ca
           call @Grammar.close(%p, %t, %c.26)
           yield
         } else {
+          %p.i13 = offset %p + 0 holds 312
+          %'calls.i13 = offset %'calls + 0 holds 4
           %c.i13 = const u32 0
-          %r.i13, %r.2.i13 = call @Grammar.cw(%p) -> (ptr, u64)
+          %r.i13, %r.2.i13 = call @Grammar.cw(%p.i13) -> (ptr, u64)
           %c.2.i13 = const u32 64
           %r.3.i13 = call @Grammar.kw_has(%r.i13, %r.2.i13, %c.2.i13) -> (bool)
           %c.3.i13 = const bool false
-          call @Grammar.take(%p)
+          call @Grammar.take(%p.i13)
           %t.i13 = if %r.3.i13 -> (bool) {
             %c.4.i13 = const u8 5
             %c.i1.i13 = const u32 0
             %c.2.i1.i13 = const bool false
-            %t.i1.i1.i13 = load u32, %p + 224
-            %r.i1.i1.i1.i13, %r.2.i1.i1.i1.i13, %r.3.i1.i1.i1.i13, %r.4.i1.i1.i1.i13, %r.5.i1.i1.i1.i13, %r.6.i1.i1.i1.i13, %r.7.i1.i1.i1.i13 = call @Grammar.tok(%p, %t.i1.i1.i13) -> (u8, u32, u32, u32, u32, u32, bool)
+            %t.i1.i1.i13 = load u32, %p.i13 + 224
+            %r.i1.i1.i1.i13, %r.2.i1.i1.i1.i13, %r.3.i1.i1.i1.i13, %r.4.i1.i1.i1.i13, %r.5.i1.i1.i1.i13, %r.6.i1.i1.i1.i13, %r.7.i1.i1.i1.i13 = call @Grammar.tok(%p.i13, %t.i1.i1.i13) -> (u8, u32, u32, u32, u32, u32, bool)
             %t.i1.i13 = ne %r.i1.i1.i1.i13, %c.4.i13
             %left.i1.i13, %result.i1.i13 = if %t.i1.i13 -> (u32, bool) {
               %c.3.i1.i13 = const u32 3
@@ -24709,7 +24715,7 @@ fn @Grammar.nested_type'recursive(%p: ptr 312, %counts: bool, %'depth: u32, %'ca
             }
             %here.i1.i13 = eq %left.i1.i13, %c.i1.i13
             %result.2.i1.i13 = if %here.i1.i13 -> (bool) {
-              call @Grammar.take(%p)
+              call @Grammar.take(%p.i13)
               %c.4.i1.i13 = const bool true
               yield %c.4.i1.i13
             } else {
@@ -24720,13 +24726,13 @@ fn @Grammar.nested_type'recursive(%p: ptr 312, %counts: bool, %'depth: u32, %'ca
             yield %c.3.i13
           }
           %left.i13 = if guessed %t.i13 -> (u32) {
-            call @Grammar.type_of'recursive(%p, %c.3.i13, %'depth, %'calls)
+            call @Grammar.type_of'recursive(%p.i13, %c.3.i13, %'depth, %'calls.i13)
             %c.5.i13 = const u8 6
             %c.2.i1.i2.i13 = const u8 0
-            %r.i1.i2.i13 = call @Grammar.expect_as(%p, %c.5.i13, %c.2.i1.i2.i13) -> (bool)
-            %r.5.i13, %r.6.i13 = call @Grammar.cw(%p) -> (ptr, u64)
-            %t.i3.i13 = load u32, %p + 224
-            %r.i1.i3.i13, %r.2.i1.i3.i13, %r.3.i1.i3.i13, %r.4.i1.i3.i13, %r.5.i1.i3.i13, %r.6.i1.i3.i13, %r.7.i1.i3.i13 = call @Grammar.tok(%p, %t.i3.i13) -> (u8, u32, u32, u32, u32, u32, bool)
+            %r.i1.i2.i13 = call @Grammar.expect_as(%p.i13, %c.5.i13, %c.2.i1.i2.i13) -> (bool)
+            %r.5.i13, %r.6.i13 = call @Grammar.cw(%p.i13) -> (ptr, u64)
+            %t.i3.i13 = load u32, %p.i13 + 224
+            %r.i1.i3.i13, %r.2.i1.i3.i13, %r.3.i1.i3.i13, %r.4.i1.i3.i13, %r.5.i1.i3.i13, %r.6.i1.i3.i13, %r.7.i1.i3.i13 = call @Grammar.tok(%p.i13, %t.i3.i13) -> (u8, u32, u32, u32, u32, u32, bool)
             %c.8.i13 = const u8 1
             %t.2.i13 = eq %r.i1.i3.i13, %c.8.i13
             %c.9.i13 = const u64 2
@@ -24741,13 +24747,13 @@ fn @Grammar.nested_type'recursive(%p: ptr 312, %counts: bool, %'depth: u32, %'ca
               yield %c.3.i13
             }
             %t.8.i13 = if %t.7.i13 -> (bool) {
-              %t.i4.i13 = load u32, %p + 224
-              %r.i4.i13, %r.2.i4.i13, %r.3.i4.i13, %r.4.i4.i13, %r.5.i4.i13, %r.6.i4.i13, %r.7.i4.i13 = call @Grammar.tok(%p, %t.i4.i13) -> (u8, u32, u32, u32, u32, u32, bool)
-              %t.2.i4.i13 = load u32, %p + 224
+              %t.i4.i13 = load u32, %p.i13 + 224
+              %r.i4.i13, %r.2.i4.i13, %r.3.i4.i13, %r.4.i4.i13, %r.5.i4.i13, %r.6.i4.i13, %r.7.i4.i13 = call @Grammar.tok(%p.i13, %t.i4.i13) -> (u8, u32, u32, u32, u32, u32, bool)
+              %t.2.i4.i13 = load u32, %p.i13 + 224
               %c.2.i4.i13 = const u32 1
               %t.3.i4.i13 = sub.sat %t.2.i4.i13, %c.2.i4.i13
               %t.4.i4.i13 = prove %t.3.i4.i13, 0, 4294967294
-              %r.8.i4.i13, %r.9.i4.i13, %r.10.i4.i13, %r.11.i4.i13, %r.12.i4.i13, %r.13.i4.i13, %r.14.i4.i13 = call @Grammar.tok(%p, %t.4.i4.i13) -> (u8, u32, u32, u32, u32, u32, bool)
+              %r.8.i4.i13, %r.9.i4.i13, %r.10.i4.i13, %r.11.i4.i13, %r.12.i4.i13, %r.13.i4.i13, %r.14.i4.i13 = call @Grammar.tok(%p.i13, %t.4.i4.i13) -> (u8, u32, u32, u32, u32, u32, bool)
               %t.i1.i4.i13 = add.wrap %r.9.i4.i13, %r.10.i4.i13
               %t.5.i4.i13 = eq %r.2.i4.i13, %t.i1.i4.i13
               yield %t.5.i4.i13
@@ -24755,7 +24761,7 @@ fn @Grammar.nested_type'recursive(%p: ptr 312, %counts: bool, %'depth: u32, %'ca
               yield %c.3.i13
             }
             if guessed %t.8.i13 {
-              call @Grammar.take(%p)
+              call @Grammar.take(%p.i13)
               yield
             }
             %c.11.i13 = const u32 3
@@ -24768,8 +24774,8 @@ fn @Grammar.nested_type'recursive(%p: ptr 312, %counts: bool, %'depth: u32, %'ca
             %c.12.i13 = const u8 14
             %c.i5.i13 = const u32 0
             %c.2.i5.i13 = const bool false
-            %t.i1.i5.i13 = load u32, %p + 224
-            %r.i1.i1.i5.i13, %r.2.i1.i1.i5.i13, %r.3.i1.i1.i5.i13, %r.4.i1.i1.i5.i13, %r.5.i1.i1.i5.i13, %r.6.i1.i1.i5.i13, %r.7.i1.i1.i5.i13 = call @Grammar.tok(%p, %t.i1.i5.i13) -> (u8, u32, u32, u32, u32, u32, bool)
+            %t.i1.i5.i13 = load u32, %p.i13 + 224
+            %r.i1.i1.i5.i13, %r.2.i1.i1.i5.i13, %r.3.i1.i1.i5.i13, %r.4.i1.i1.i5.i13, %r.5.i1.i1.i5.i13, %r.6.i1.i1.i5.i13, %r.7.i1.i1.i5.i13 = call @Grammar.tok(%p.i13, %t.i1.i5.i13) -> (u8, u32, u32, u32, u32, u32, bool)
             %t.i5.i13 = ne %r.i1.i1.i5.i13, %c.12.i13
             %left.i5.i13, %result.i5.i13 = if %t.i5.i13 -> (u32, bool) {
               %c.3.i5.i13 = const u32 3
@@ -24779,7 +24785,7 @@ fn @Grammar.nested_type'recursive(%p: ptr 312, %counts: bool, %'depth: u32, %'ca
             }
             %here.i5.i13 = eq %left.i5.i13, %c.i5.i13
             %result.2.i5.i13 = if %here.i5.i13 -> (bool) {
-              call @Grammar.take(%p)
+              call @Grammar.take(%p.i13)
               %c.4.i5.i13 = const bool true
               yield %c.4.i5.i13
             } else {
@@ -24787,11 +24793,11 @@ fn @Grammar.nested_type'recursive(%p: ptr 312, %counts: bool, %'depth: u32, %'ca
             }
             if guessed %result.2.i5.i13 {
               %c.13.i13 = const u8 41
-              call @Grammar.name(%p, %c.13.i13)
+              call @Grammar.name(%p.i13, %c.13.i13)
               %c.i6.i13 = const u32 0
               %c.2.i6.i13 = const bool false
-              %t.i1.i6.i13 = load u32, %p + 224
-              %r.i1.i1.i6.i13, %r.2.i1.i1.i6.i13, %r.3.i1.i1.i6.i13, %r.4.i1.i1.i6.i13, %r.5.i1.i1.i6.i13, %r.6.i1.i1.i6.i13, %r.7.i1.i1.i6.i13 = call @Grammar.tok(%p, %t.i1.i6.i13) -> (u8, u32, u32, u32, u32, u32, bool)
+              %t.i1.i6.i13 = load u32, %p.i13 + 224
+              %r.i1.i1.i6.i13, %r.2.i1.i1.i6.i13, %r.3.i1.i1.i6.i13, %r.4.i1.i1.i6.i13, %r.5.i1.i1.i6.i13, %r.6.i1.i1.i6.i13, %r.7.i1.i1.i6.i13 = call @Grammar.tok(%p.i13, %t.i1.i6.i13) -> (u8, u32, u32, u32, u32, u32, bool)
               %t.i6.i13 = ne %r.i1.i1.i6.i13, %c.12.i13
               %left.i6.i13, %result.i6.i13 = if %t.i6.i13 -> (u32, bool) {
                 %c.3.i6.i13 = const u32 3
@@ -24801,7 +24807,7 @@ fn @Grammar.nested_type'recursive(%p: ptr 312, %counts: bool, %'depth: u32, %'ca
               }
               %here.i6.i13 = eq %left.i6.i13, %c.i6.i13
               %result.2.i6.i13 = if %here.i6.i13 -> (bool) {
-                call @Grammar.take(%p)
+                call @Grammar.take(%p.i13)
                 %c.4.i6.i13 = const bool true
                 yield %c.4.i6.i13
               } else {
@@ -24809,11 +24815,11 @@ fn @Grammar.nested_type'recursive(%p: ptr 312, %counts: bool, %'depth: u32, %'ca
               }
               if guessed %result.2.i6.i13 {
                 %c.14.i13 = const u8 42
-                call @Grammar.name(%p, %c.14.i13)
+                call @Grammar.name(%p.i13, %c.14.i13)
                 %c.i7.i13 = const u32 0
                 %c.2.i7.i13 = const bool false
-                %t.i1.i7.i13 = load u32, %p + 224
-                %r.i1.i1.i7.i13, %r.2.i1.i1.i7.i13, %r.3.i1.i1.i7.i13, %r.4.i1.i1.i7.i13, %r.5.i1.i1.i7.i13, %r.6.i1.i1.i7.i13, %r.7.i1.i1.i7.i13 = call @Grammar.tok(%p, %t.i1.i7.i13) -> (u8, u32, u32, u32, u32, u32, bool)
+                %t.i1.i7.i13 = load u32, %p.i13 + 224
+                %r.i1.i1.i7.i13, %r.2.i1.i1.i7.i13, %r.3.i1.i1.i7.i13, %r.4.i1.i1.i7.i13, %r.5.i1.i1.i7.i13, %r.6.i1.i1.i7.i13, %r.7.i1.i1.i7.i13 = call @Grammar.tok(%p.i13, %t.i1.i7.i13) -> (u8, u32, u32, u32, u32, u32, bool)
                 %t.i7.i13 = ne %r.i1.i1.i7.i13, %c.12.i13
                 %left.i7.i13, %result.i7.i13 = if %t.i7.i13 -> (u32, bool) {
                   %c.3.i7.i13 = const u32 3
@@ -24823,32 +24829,32 @@ fn @Grammar.nested_type'recursive(%p: ptr 312, %counts: bool, %'depth: u32, %'ca
                 }
                 %here.i7.i13 = eq %left.i7.i13, %c.i7.i13
                 %result.2.i7.i13 = if %here.i7.i13 -> (bool) {
-                  call @Grammar.take(%p)
+                  call @Grammar.take(%p.i13)
                   %c.4.i7.i13 = const bool true
                   yield %c.4.i7.i13
                 } else {
                   yield %result.i7.i13
                 }
                 if guessed %result.2.i7.i13 {
-                  call @Grammar.name(%p, %c.14.i13)
+                  call @Grammar.name(%p.i13, %c.14.i13)
                   yield
                 }
                 yield
               }
               yield
             }
-            %t.i8.i13 = load u32, %p + 224
-            %r.i1.i8.i13, %r.2.i1.i8.i13, %r.3.i1.i8.i13, %r.4.i1.i8.i13, %r.5.i1.i8.i13, %r.6.i1.i8.i13, %r.7.i1.i8.i13 = call @Grammar.tok(%p, %t.i8.i13) -> (u8, u32, u32, u32, u32, u32, bool)
+            %t.i8.i13 = load u32, %p.i13 + 224
+            %r.i1.i8.i13, %r.2.i1.i8.i13, %r.3.i1.i8.i13, %r.4.i1.i8.i13, %r.5.i1.i8.i13, %r.6.i1.i8.i13, %r.7.i1.i8.i13 = call @Grammar.tok(%p.i13, %t.i8.i13) -> (u8, u32, u32, u32, u32, u32, bool)
             %c.15.i13 = const u8 5
             %t.9.i13 = eq %r.i1.i8.i13, %c.15.i13
             %t.10.i13 = if %t.9.i13 -> (bool) {
-              %t.i9.i13 = load u32, %p + 224
-              %r.i9.i13, %r.2.i9.i13, %r.3.i9.i13, %r.4.i9.i13, %r.5.i9.i13, %r.6.i9.i13, %r.7.i9.i13 = call @Grammar.tok(%p, %t.i9.i13) -> (u8, u32, u32, u32, u32, u32, bool)
-              %t.2.i9.i13 = load u32, %p + 224
+              %t.i9.i13 = load u32, %p.i13 + 224
+              %r.i9.i13, %r.2.i9.i13, %r.3.i9.i13, %r.4.i9.i13, %r.5.i9.i13, %r.6.i9.i13, %r.7.i9.i13 = call @Grammar.tok(%p.i13, %t.i9.i13) -> (u8, u32, u32, u32, u32, u32, bool)
+              %t.2.i9.i13 = load u32, %p.i13 + 224
               %c.2.i9.i13 = const u32 1
               %t.3.i9.i13 = sub.sat %t.2.i9.i13, %c.2.i9.i13
               %t.4.i9.i13 = prove %t.3.i9.i13, 0, 4294967294
-              %r.8.i9.i13, %r.9.i9.i13, %r.10.i9.i13, %r.11.i9.i13, %r.12.i9.i13, %r.13.i9.i13, %r.14.i9.i13 = call @Grammar.tok(%p, %t.4.i9.i13) -> (u8, u32, u32, u32, u32, u32, bool)
+              %r.8.i9.i13, %r.9.i9.i13, %r.10.i9.i13, %r.11.i9.i13, %r.12.i9.i13, %r.13.i9.i13, %r.14.i9.i13 = call @Grammar.tok(%p.i13, %t.4.i9.i13) -> (u8, u32, u32, u32, u32, u32, bool)
               %t.i1.i9.i13 = add.wrap %r.9.i9.i13, %r.10.i9.i13
               %t.5.i9.i13 = eq %r.2.i9.i13, %t.i1.i9.i13
               yield %t.5.i9.i13
@@ -24856,11 +24862,88 @@ fn @Grammar.nested_type'recursive(%p: ptr 312, %counts: bool, %'depth: u32, %'ca
               yield %c.3.i13
             }
             if guessed %t.10.i13 {
-              call @Grammar.take(%p)
-              call @Grammar.expression'recursive(%p, %'depth, %'calls)
-              %c.16.i13 = const u8 6
-              %c.2.i1.i10.i13 = const u8 0
-              %r.i1.i10.i13 = call @Grammar.expect_as(%p, %c.16.i13, %c.2.i1.i10.i13) -> (bool)
+              call @Grammar.take(%p.i13)
+              call @Grammar.expression'recursive(%p.i13, %'depth, %'calls.i13)
+              %c.16.i13 = const u8 11
+              %c.i10.i13 = const u32 0
+              %c.2.i10.i13 = const bool false
+              %t.i1.i10.i13 = load u32, %p.i13 + 224
+              %r.i1.i1.i10.i13, %r.2.i1.i1.i10.i13, %r.3.i1.i1.i10.i13, %r.4.i1.i1.i10.i13, %r.5.i1.i1.i10.i13, %r.6.i1.i1.i10.i13, %r.7.i1.i1.i10.i13 = call @Grammar.tok(%p.i13, %t.i1.i10.i13) -> (u8, u32, u32, u32, u32, u32, bool)
+              %t.i10.i13 = ne %r.i1.i1.i10.i13, %c.16.i13
+              %left.i10.i13, %result.i10.i13 = if %t.i10.i13 -> (u32, bool) {
+                %c.3.i10.i13 = const u32 3
+                yield %c.3.i10.i13, %c.2.i10.i13
+              } else {
+                yield %c.i10.i13, %c.2.i10.i13
+              }
+              %here.i10.i13 = eq %left.i10.i13, %c.i10.i13
+              %result.2.i10.i13 = if %here.i10.i13 -> (bool) {
+                call @Grammar.take(%p.i13)
+                %c.4.i10.i13 = const bool true
+                yield %c.4.i10.i13
+              } else {
+                yield %result.i10.i13
+              }
+              if %result.2.i10.i13 {
+                %turns.2.i13 = loop bound 4294967296 ends carry(%turns.i13: u32 = %c.i13) -> (u32) {
+                  %c.17.i13 = const u32 4294967295
+                  %t.11.i13 = eq %turns.i13, %c.17.i13
+                  if %t.11.i13 {
+                    %p.2.i13 = address @Grammar.'text6d3b33f327115c3c
+                    fault %p.2.i13
+                    yield
+                  }
+                  %c.18.i13 = const u32 1
+                  %t.12.i13 = add.wrap %turns.i13, %c.18.i13
+                  call @Grammar.expression'recursive(%p.i13, %'depth, %'calls.i13)
+                  %c.i11.i13 = const u32 0
+                  %c.2.i11.i13 = const bool false
+                  %t.i1.i11.i13 = load u32, %p.i13 + 224
+                  %c.i12.i13 = const u32 0
+                  %c.2.i12.i13 = const u8 0
+                  %t.i12.i13 = load ptr, %p.i13 + 16
+                  %t.2.i12.i13 = load u64, %p.i13 + 24
+                  %t.3.i12.i13 = prove %t.2.i12.i13, 0, 153391689
+                  %t.4.i12.i13 = wrap u32, %t.3.i12.i13
+                  %t.5.i12.i13 = lt %t.i1.i11.i13, %t.4.i12.i13
+                  %left.i12.i13, %result.i12.i13 = if guessed %t.5.i12.i13 -> (u32, u8) {
+                    %t.6.i12.i13 = convert u64, %t.i1.i11.i13
+                    %p.2.i12.i13 = index %t.i12.i13, %t.6.i12.i13, 28
+                    %t.7.i12.i13 = load u8, %p.2.i12.i13 + 0
+                    %c.6.i12.i13 = const u32 3
+                    yield %c.6.i12.i13, %t.7.i12.i13
+                  } else {
+                    yield %c.i12.i13, %c.2.i12.i13
+                  }
+                  %here.i12.i13 = eq %left.i12.i13, %c.i12.i13
+                  %result.8.i12.i13 = if %here.i12.i13 -> (u8) {
+                    %c.i2.i12.i13 = const u8 0
+                    yield %c.i2.i12.i13
+                  } else {
+                    yield %result.i12.i13
+                  }
+                  %t.i11.i13 = ne %result.8.i12.i13, %c.16.i13
+                  %left.i11.i13, %result.i11.i13 = if %t.i11.i13 -> (u32, bool) {
+                    %c.3.i11.i13 = const u32 3
+                    yield %c.3.i11.i13, %c.2.i11.i13
+                  } else {
+                    yield %c.i11.i13, %c.2.i11.i13
+                  }
+                  %here.i11.i13 = eq %left.i11.i13, %c.i11.i13
+                  %result.2.i11.i13 = if %here.i11.i13 -> (bool) {
+                    call @Grammar.take(%p.i13)
+                    %c.4.i11.i13 = const bool true
+                    yield %c.4.i11.i13
+                  } else {
+                    yield %result.i11.i13
+                  }
+                  next %t.12.i13 while %result.2.i11.i13
+                }
+                yield
+              }
+              %c.19.i13 = const u8 6
+              %c.2.i1.i13.i13 = const u8 0
+              %r.i1.i13.i13 = call @Grammar.expect_as(%p.i13, %c.19.i13, %c.2.i1.i13.i13) -> (bool)
               yield
             }
             yield
