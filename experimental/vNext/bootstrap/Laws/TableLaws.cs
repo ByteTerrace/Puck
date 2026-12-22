@@ -34,7 +34,7 @@ public static unsafe class TableLaws {
         }) {
             var code = Convert.FromHexString(bytes);
             var i = Instruction.Read(code, 0);
-            Assert.Equal(text, Listing.Text(i, code), bytes);
+            Assert.Equal(text, Listing.Text(i), bytes);
             Assert.Equal(code.Length, i.Next, $"length of {bytes}");
         }
         Mem[] places = [new(Gpr.Rcx, 0), new(Gpr.Rbp, 0), new(Gpr.R13, 0, Gpr.Rax, 8), new(Gpr.Rsp, 128), new(Gpr.R12, -128 * 64), new(Gpr.Rdx, 127 * 64, Gpr.R9, 4), new(Gpr.Rbx, 128 * 64), new(Gpr.R15, 8), new(Gpr.Rsi, -48, Gpr.R14)];
@@ -50,7 +50,6 @@ public static unsafe class TableLaws {
                     Assert.True(two.Next == code.Length && new[] { one, two }.All(i => i is { Map: 3, Opcode: 0x25, Prefix: 0x66, Evex: true, Vex: false } && i.Size == size && i.Wide == words && i.Reg == (int)d && i.First == (int)x && (byte)i.Immediate == n)
                         && one.Rm == (int)y && !one.Memory && two.Memory && two.Base == (int)m.Base && two.Index == (m.Index is { } k ? (int)k : -1) && two.Scale == m.Scale && two.Disp == m.Disp,
                         $"{Convert.ToHexString(code)} reads as {one} and {two}, and was written for {d}, {x}, {y} or {m}, table {n}, {size} bytes");
-                    Assert.True(Listing.Knows(one) && Listing.Knows(two), $"{Convert.ToHexString(code)} has no name");
                 }
             }
         }

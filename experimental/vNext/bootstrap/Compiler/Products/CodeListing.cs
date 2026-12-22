@@ -98,7 +98,7 @@ public static class CodeListing {
             }
             var t = core.Of(i);
             var named = code.Fixups.FirstOrDefault(x => x.At >= i.At && x.At < i.Next) is { Target.Name: { } target } fix && fix.Next == i.Next ? target : null;
-            var printed = Listing.Text(i, code.Text, placed.Offset, named);
+            var printed = Listing.Text(i, placed.Offset, named);
             // Execution units (t.Places) are not yet printed alongside latency, uops, and holding cycles.
             // The number in the instruction, by the name that the source gives it.
             var known = Listing.Immediate(i) is > 0 and var bytes ? string.Join(", ", constants.Where(c => Holds(i.Immediate, bytes, c.Value)).Select(c => c.Said)) : "";

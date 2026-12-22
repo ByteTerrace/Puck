@@ -150,21 +150,21 @@ public static unsafe partial class Front {
         }
     }
 
-    /// <summary>What <c>Listing.write</c> in <c>src/compiler/listing.puck</c> prints of <paramref name="i"/>, the bytes of the number that it holds, and whether it has a name there.</summary>
-    internal static (string Text, int Bytes, bool Known) Listed(Instruction i, ReadOnlySpan<byte> code, int origin, string named) {
+    /// <summary>What <c>Listing.write</c> in <c>src/compiler/listing.puck</c> prints of <paramref name="i"/>, and the bytes of the number that it holds.</summary>
+    internal static (string Text, int Bytes) Listed(Instruction i, int origin, string named) {
         if (made.Value.Listed == 0) throw Older("listing.puck");
         // The longest text beside a name is a mnemonic with four operands, one of them memory.
         const int Words = 256;
         var name = Encoding.UTF8.GetBytes(named);
         var text = new byte[name.Length + Words];
         var step = i.Laid();
-        fixed (byte* bytes = code, to = text, called = name) {
-            var table = stackalloc long[7];
-            (table[0], table[2], table[3], table[5]) = ((long)bytes, (long)&step, (long)called, (long)to);
-            (((int*)table)[2], ((int*)table)[3], ((int*)table)[8], ((int*)table)[9]) = (code.Length, origin, name.Length, text.Length);
+        fixed (byte* to = text, called = name) {
+            var table = stackalloc long[5];
+            (table[0], table[1], table[3]) = ((long)&step, (long)called, (long)to);
+            (((int*)table)[4], ((int*)table)[5], ((int*)table)[8]) = (name.Length, text.Length, origin);
             var length = ((delegate* unmanaged<nint, long>)made.Value.Listed)((nint)table);
             if (length < 0) throw new InvalidOperationException($"the instruction at {i.At} could not be printed (the front end answered {length})");
-            return (Encoding.UTF8.GetString(text, 0, (int)length), ((int*)table)[12], ((int*)table)[13] != 0);
+            return (Encoding.UTF8.GetString(text, 0, (int)length), ((int*)table)[9]);
         }
     }
 

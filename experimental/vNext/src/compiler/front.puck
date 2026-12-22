@@ -242,28 +242,24 @@ export fn decode(t: ptr) -> i64 {
 }
 
 /// Prints one instruction for the part of the compiler that is not yet written in Puck (`Listing.write`). The table at
-/// `t`: 0 the address of the code and at 8 its length, 12 the place in the code that is shown as 0, 16 the address of
-/// the `Instructions.Step`, 24 the address of the name that it refers to and at 32 the length of that, 36 the room for
-/// the text and 40 its address. It answers at 48 the bytes of the number that the instruction holds
-/// (`Listing.number_bytes`), and at 52 whether it has a name there. Returns the bytes of the text, -1 for a table that
-/// asks for too much, or -3 if the text needs more room.
+/// `t`: 0 the address of the `Instructions.Step`, 8 the address of the name that it refers to and at 16 the length of
+/// that, 20 the room for the text and 24 its address, 32 the place in the code that is shown as 0. It answers at 36 the
+/// bytes of the number that the instruction holds (`Listing.number_bytes`). Returns the bytes of the text, -1 for a
+/// table that asks for too much, or -3 if the text needs more room.
 export fn listed(t: ptr) -> i64 {
-  let bytes = load(u32, t + 8)
-  let named = load(u32, t + 32)
-  let written = load(u32, t + 36)
-  if bytes > most_code or named > most_code or written > most_code { return -1 }
-  let steps = view_from_pointer([Instructions.Step], load(ptr, t + 16), 1)
+  let named = load(u32, t + 16)
+  let written = load(u32, t + 20)
+  if named > most_code or written > most_code { return -1 }
+  let steps = view_from_pointer([Instructions.Step], load(ptr, t), 1)
   let i = steps[0]
-  store(u32, t + 48, Listing.number_bytes(i = i))
-  store(u32, t + 52, if Listing.knows(i = i) then 1 else 0)
+  store(u32, t + 36, Listing.number_bytes(i = i))
   let w = stack(Texts.Writer)
-  w.to = view_from_pointer(&[u8], load(ptr, t + 40), written)
+  w.to = view_from_pointer(&[u8], load(ptr, t + 24), written)
   Listing.write(
     w = &w,
     i = i,
-    code = view_from_pointer([u8], load(ptr, t), bytes),
-    origin = load(u32, t + 12),
-    name = view_from_pointer([u8], load(ptr, t + 24), named),
+    origin = load(u32, t + 32),
+    name = view_from_pointer([u8], load(ptr, t + 8), named),
   )
   let text = Texts.written(w = &w) else { return -3 }
   return i64(min(length(text), most_code))
