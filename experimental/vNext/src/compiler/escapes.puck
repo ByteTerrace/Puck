@@ -17,6 +17,7 @@
 module Escapes
 import Checking
 import Edited
+import Growable
 import Handed
 import Kinds
 import Lists
@@ -25,7 +26,6 @@ import Maps
 import Opens
 import Pir
 import Records
-import Growable
 import Types
 import Views
 

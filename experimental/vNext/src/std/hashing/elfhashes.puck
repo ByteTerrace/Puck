@@ -1,0 +1,18 @@
+/// The hash that the file format ELF prescribes for names. The loader of Linux finds a symbol or a version by it, so
+/// its results stand in files and it never changes. Take [Hashes] to look something up.
+module ElfHashes
+
+/// Returns the hash of [name] (System V gABI, "Hash Table").
+export positional fn hash_of(name: [u8]) -> u32 {
+  var h: u32 = 0
+  for c in name {
+    h = wrap((h << 4) + c)
+    h = (h ^ ((h >> 28) << 4)) & 0x0FFFFFFF
+  }
+  return h
+}
+
+example {
+  hash_of("GLIBC_2.2.5") == 0x09691A75
+  hash_of("GLIBC_2.34") == 0x069691B4
+}

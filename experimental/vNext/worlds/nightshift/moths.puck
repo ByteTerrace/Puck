@@ -1,6 +1,7 @@
 /// Moths fly at thirty steps per second and choose a heading five times per second.
 module Moths
 import Chance
+import Lattices
 import SpatialGrid
 import Flocks
 input house: Greenhouse
@@ -103,7 +104,7 @@ fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32)
         }
       },
     ) else { return false }
-    let target = seek(glow = glow, p = p, roll = Chance.hash2(seed = seed, x = i32(i), y = 0))
+    let target = seek(glow = glow, p = p, roll = Lattices.hash2(seed = seed, x = i32(i), y = 0))
     let steering = Flocks.evaluate(
       own = i,
       velocity = own.velocity[i],
