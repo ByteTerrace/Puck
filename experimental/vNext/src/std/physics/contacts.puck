@@ -124,13 +124,14 @@ export fn gap(a: Solid, b: Solid) -> Gap? {
       else Deep(depth = 0, way = -v, a = on, steps = 0)
   let normal = unit_of(deep.way)
   let core_gap = if meets then -deep.depth else from_raw(i64((isqrt(u128(square(v))) + (1 << 15)) >> 16))
-  let at_a = a.place.position + from_raw(deep.a)
+  // Both points are from the middle of [a] here. A point in the world may saturate, and the other must not go with it.
+  let at_a = from_raw(deep.a)
   let at_b = at_a - (if meets then normal * deep.depth else from_raw((v + (1 << 15)) >> 16))
   return Gap(
     signed_distance = core_gap - a.radius - b.radius,
     normal = normal,
-    point_on_a = at_a + normal * a.radius,
-    point_on_b = at_b - normal * b.radius,
+    point_on_a = a.place.position + at_a + normal * a.radius,
+    point_on_b = a.place.position + at_b - normal * b.radius,
     support_evaluations = steps + deep.steps,
   )
 }
@@ -201,6 +202,18 @@ example {
   pin.place.rotation = tilt
   let inside = solid(core = drum, radius = 0, at = (0, -3, -1)).gap(pin) else { return }
   inside.signed_distance >= -0.125 - from_raw(16)
+}
+
+example {
+  // The face of the cube lies past the end of the coordinates. The point on it saturates and does not move the other.
+  let end = greatest(fixed64)
+  let half = Supports.Core.box((0.5, 0.5, 0.5))
+  let g = solid(core = half, radius = 0, at = (end - 0.25, 0, 0)).gap(solid(
+    core = .point,
+    radius = 0,
+    at = (end, 0, 0),
+  )) else { return }
+  g.signed_distance == -0.25 and g.point_on_a == (end, 0, 0) and g.point_on_b == (end, 0, 0)
 }
 
 // Gallery model, not recorded: superellipsoids with exponents 2, 3, 4, and 8 (worlds/gallery/shapes.md:308) tested

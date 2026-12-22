@@ -5,7 +5,7 @@ module Morton
 import Bits
 
 // Flipping the sign bit maps signed i32 values into monotonic unsigned order.
-const sign: u32 = 1 << 31
+const sign: u32 = 1 << (bits(u32) - 1)
 fn pair(x: i32) -> u64 { return Bits.spread2(x = wrap(u32(x)) ^ sign) }
 
 /// Returns the 64-bit 2D Morton key for grid [cell].
@@ -25,9 +25,9 @@ export fn decode2(key: u64) -> i32x2 {
 property(cell: i32x2) { decode2(key = encode2(cell = cell)) == cell }
 
 // Three 21-bit axes fill 63 bits: coordinates lie in -2^20..2^20, leaving bit 63 clear.
-const bits: u32 = 21
-const side: i32 = 1 << (bits - 1)
-const last: u64 = (1 << (3 * bits)) - 1
+const axis_bits: u32 = bits(u64) / 3
+const side: i32 = 1 << (axis_bits - 1)
+const last: u64 = (1 << (3 * axis_bits)) - 1
 
 /// Returns the 63-bit 3D Morton key for grid [cell], with each coordinate in `-1048576..1048576` (`-2^20..2^20`).
 export fn encode3(cell: i32x3 in -side..side) -> u64 in 0..=last {
@@ -55,8 +55,9 @@ fn apart(a: fixed64, b: fixed64) -> u64 { return wrap(raw(a) ^ raw(b)) }
 /// keys.
 export fn is_less2(a: fixed64x2, b: fixed64x2) -> bool {
   // The axis whose coordinates differ at the highest bit decides; on a tie, the higher-interleaved axis wins.
-  return if Bits.has_lower_top_bit(a = apart(a = a.y, b = b.y), b = apart(a = a.x, b = b.x)) then a.x < b.x
-      else a.y < b.y
+  let x = apart(a = a.x, b = b.x)
+  let y = apart(a = a.y, b = b.y)
+  return if Bits.has_lower_top_bit(a = y, b = x) then a.x < b.x else a.y < b.y
 }
 
 property(a: i32x2, b: i32x2) {
@@ -87,7 +88,7 @@ example { is_less3(a = (1, 1, -1), b = (-1, -1, 1)) }
 
 /// Returns k in `0..=32` for the smallest aligned square of side 2^k (aligned from -2^31 on each axis) containing the
 /// cells of [a] and [b]. Equal keys return `0`.
-export fn level2(a: u64, b: u64) -> u32 in 0..=32 { return (65 - lzcnt(a ^ b)) / 2 }
+export fn level2(a: u64, b: u64) -> u32 in 0..=32 { return (bits(u64) + 1 - lzcnt(a ^ b)) / 2 }
 
 example {
   level2(a = encode2(cell = (4, 4)), b = encode2(cell = (4, 4))) == 0
@@ -97,16 +98,16 @@ example {
 
 /// Returns k in `0..=21` for the smallest aligned cube of side 2^k (aligned from -2^20 on each axis) containing the
 /// cells of [a] and [b]. Equal keys return `0`.
-export fn level3(a: u64 in 0..=last, b: u64 in 0..=last) -> u32 in 0..=22 {
-  return (66 - lzcnt(a ^ b)) / 3
+export fn level3(a: u64 in 0..=last, b: u64 in 0..=last) -> u32 in 0..=axis_bits {
+  return (bits(u64) + 2 - lzcnt(a ^ b)) / 3
 }
 
 // Cubes of side 2^k hold the keys that agree past their lowest 3 * k bits.
 property(a: u64 in 0..=last, x: u64 in 0..=last, n: u64 in 0..64) {
   let b = a ^ (x >> n)
   let k = level3(a = a, b = b)
-  k <= 21 and a >> min(3 * k, 63) == b >> min(3 * k, 63)
-  k == 0 or a >> min(sat(3 * k - 3), 63) != b >> min(sat(3 * k - 3), 63)
+  k <= 21 and a >> (3 * k) == b >> (3 * k)
+  k == 0 or a >> (3 * (k - 1)) != b >> (3 * (k - 1))
 }
 
 example {
@@ -122,8 +123,9 @@ fn axis(key: u64, low: u64, high: u64, mask: u64) -> Axis {
   let k = key & mask
   let l = low & mask
   let h = high & mask
-  let to_low = all >> (lzcnt(k ^ l) & 63)
-  let to_high = all >> (lzcnt(k ^ h) & 63)
+  // Where [key] equals a bound on this axis, `lzcnt` is 64 and the shift wraps to 0, but then that mask is not used.
+  let to_low = all >> (lzcnt(k ^ l) & (bits(u64) - 1))
+  let to_high = all >> (lzcnt(k ^ h) & (bits(u64) - 1))
   let from_low = if k < l then ~(to_low >> 1) else all
   return Axis(
     turned = (if k < h then to_high else 0) & from_low & mask & ~key,

@@ -9,6 +9,7 @@ import Borrows
 import Bounds
 import Checking
 import Claims
+import Copies
 import Draft
 import Edited
 import Elses
@@ -852,6 +853,10 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     let there = if is_located then own.there else Expressions.located(&c, c.target(node))
     if there.gives != .place or not there.writes { c.stop(.place_that_can_be_written, node) }
     if not c.goes_on() { return }
+    if Copies.takes(&c, there) {
+      Copies.whole(&c, there, last)
+      return
+    }
     let found = fitted(&c, last, Records.said(&c, there.type))
     hand_over(&c)
     Places.write(&c, there, found)
@@ -1043,7 +1048,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   if not c.goes_on() { return }
   if own.there.gives == .place { c.draft.lower(first_step, own.there.value) }
   if c.checks.count == from {
-    if not c.asked { c.stop(.something_that_can_fail, of) }
+    if not c.asked and not c.turn.is_tried { c.stop(.something_that_can_fail, of) }
     unused(&c, node)
     if not c.goes_on() { return }
   }
