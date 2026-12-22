@@ -269,6 +269,9 @@ public sealed partial class Lowering {
         };
     }
 
+    /// <summary>Whether <paramref name="s"/> may leave the block that it stands in, so that what follows it there may not run.</summary>
+    internal static bool MayLeave(Statement s) => Body.MayLeave(s);
+
     /// <summary>Lowering state for one function.</summary>
     sealed partial class Body {
         const int Continues = 1, Breaks = 2, Returns = 3;
@@ -414,7 +417,7 @@ public sealed partial class Lowering {
         internal static bool MayReturn(Statement s) => s is Leave || Inside(s).Any(MayReturn);
 
         /// <summary>True if <paramref name="s"/> may exit its block; inner loop break/continue stay inside.</summary>
-        static bool MayLeave(Statement s) => s is Leave or Break or Continue || Inside(s).Any(s is Branch ? MayLeave : MayReturn);
+        internal static bool MayLeave(Statement s) => s is Leave or Break or Continue || Inside(s).Any(s is Branch ? MayLeave : MayReturn);
 
         /// <summary>True if <paramref name="list"/> needs <c>left</c> (an exit precedes more statements or sits in a loop).</summary>
         static bool NeedsFlag(Seq<Statement> list, bool inLoop) {
@@ -1008,7 +1011,7 @@ public sealed partial class Lowering {
                     if (a.Over is { } over) {
                         return Known(a) is not { } step ? [Emit(v => new Indexed(v, from, One(a.By), 1) { Of = over.Shape }, "p", PType.Ptr)] : step.Nth == 0 ? [from] : [Emit(v => new Offset(v, from, 0) { Past = [step] }, "p", PType.Ptr)];
                     }
-                    if (a.By is Literal n && n.Range.Low >= 0 && n.Range.Low * a.Stride <= int.MaxValue) {
+                    if (a.By is Literal n && BigInteger.Abs(n.Range.Low * a.Stride) <= int.MaxValue) {
                         return n.Range.Low == 0 ? [from] : [Emit(v => new Offset(v, from, (int)(n.Range.Low * a.Stride)), "p", PType.Ptr)];
                     }
                     var by = One(a.By);

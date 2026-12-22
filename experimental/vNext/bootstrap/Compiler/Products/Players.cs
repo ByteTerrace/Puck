@@ -1,4 +1,3 @@
-using Puck.Executables;
 
 namespace Puck.Compiler;
 
@@ -55,7 +54,7 @@ sealed class Players(string home, Shelf shelf) {
     public byte[] Launcher() {
         var sources = Read(home, StubSources(home));
         return shelf.Whole("launcher", sources, () =>
-            Program.Linked(Following(), sources, Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], null) is { } made
+            Program.Linked(Following(), sources, Windows ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, false, [], null) is { } made
                 ? [made.Bytes] : throw new IOException("Failed to link the launcher executable"))[0];
     }
 

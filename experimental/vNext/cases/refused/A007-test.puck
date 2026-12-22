@@ -1,0 +1,10 @@
+// A test that ends early says what it found.
+module Main
+
+fn half(x: u32) -> u32 { return x / 2 }
+
+property(x: u32) {
+  // says A007 placeholder
+  if x == 0 { return }
+  half(x = x) < x
+}

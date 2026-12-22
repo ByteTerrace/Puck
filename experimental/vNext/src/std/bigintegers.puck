@@ -341,40 +341,36 @@ export fn write_decimal(a: [u64], work: &[u64], out: &[u8]) -> u64? {
 }
 
 // Whether `a` and `b` give back `a` when `b` is added and taken away.
-fn added(a: [u64], b: [u64]) -> bool {
+property(a: [u64], b: [u64]) {
   if length(a) > 64 or length(b) > 64 { return true }
   let sum = stack([u64; 65])
   let back = stack([u64; 65])
-  if not add(a = a, b = b, out = sum) { return false }
-  if not subtract(a = sum, b = b, out = back) { return false }
+  add(a = a, b = b, out = sum)
+  subtract(a = sum, b = b, out = back)
   return (compare(a = back, b = a) else 2) == 0
 }
 
-property(a: [u64], b: [u64]) { added(a = a, b = b) }
-
 // Whether `n` is `d` times the quotient and the remainder, and the remainder is less than `d`.
-fn divided(n: [u64], d: [u64]) -> bool {
+property(n: [u64], d: [u64]) {
   if length(n) > 32 or length(d) > 32 { return true }
   let q = stack([u64; 32])
   let r = stack([u64; 33])
   if (significant(a = d) else 1) == 0 { return not divide(n = n, d = d, quotient = q, remainder = r) }
-  if not divide(n = n, d = d, quotient = q, remainder = r) { return false }
+  divide(n = n, d = d, quotient = q, remainder = r)
   let product = stack([u64; 65])
   let whole = stack([u64; 65])
-  if not multiply(a = q, b = d, out = product) { return false }
-  if not add(a = product, b = r, out = whole) { return false }
+  multiply(a = q, b = d, out = product)
+  add(a = product, b = r, out = whole)
   return (compare(a = whole, b = n) else 2) == 0 and (compare(a = r, b = d) else 2) == -1
 }
 
-property(n: [u64], d: [u64]) { divided(n = n, d = d) }
-
 // Whether `a` shifted left by `by` and back is `a`, and its decimal digits read back as `a`.
-fn round_trips(a: [u64], by: u64 in 0..200) -> bool {
+property(a: [u64], by: u64 in 0..200) {
   if length(a) > 16 { return true }
   let moved = stack([u64; 20])
   let back = stack([u64; 20])
-  if not shift_left(a = a, by = by, out = moved) { return false }
-  if not shift_right(a = moved, by = by, out = back) { return false }
+  shift_left(a = a, by = by, out = moved)
+  shift_right(a = moved, by = by, out = back)
   let work = stack([u64; 16])
   let text = stack([u8; 320])
   let count = write_decimal(a = a, work = work, out = text) else { return false }
@@ -384,8 +380,6 @@ fn round_trips(a: [u64], by: u64 in 0..200) -> bool {
       and read_decimal(text = shown, out = read)
       and (compare(a = read, b = a) else 2) == 0
 }
-
-property(a: [u64], by: u64 in 0..200) { round_trips(a = a, by = by) }
 
 example {
   // (2⁶⁴ − 1)² = 2¹²⁸ − 2⁶⁵ + 1.

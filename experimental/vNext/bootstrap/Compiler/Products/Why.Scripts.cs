@@ -7,7 +7,7 @@ internal static partial class Why {
     // The tag can share a word with kept locals. Only its first byte selects a wait.
     sealed record ScriptPlace(ScriptSymbol Script, int Tag, string Member = "") {
         public static ScriptSymbol? Named(WorldProduct world, Block block, string name, StructType type) =>
-            type.Fields is [{ Key: Scripts.Due }, { Key: Scripts.At }] &&
+            type.Fields is [{ Key: Scripts.Due }, { Key: Scripts.At }, ..] &&
             world.Made.GetValueOrDefault(block.Key)?.Symbol?.Functions.FirstOrDefault(f => f.Name == name)?.Script is { } script &&
             script.Type!.ToLayout() == type ? script : null;
 

@@ -6,7 +6,7 @@
 ///     Heaps.open(of = &heap, by = &system)
 ///     let names = room([u64; count], &heap.source) else { return false }
 ///     ...
-///     let _ = room([u64; 0], &heap.source, names) else { return false }
+///     let _ = room([u64; 0], &heap.source, names)
 ///     Heaps.close(of = &heap)
 ///
 /// Each core has a heap of its own, and only that core takes from it. A block can be freed, or made longer, through the

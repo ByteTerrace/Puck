@@ -76,7 +76,7 @@ public sealed partial class Checker {
                     NoFact(s, new($"{Quoted(s.Text, "This")} counts too far for a fact") { Note = $"A fact has up to {MostNames} names, each times at most {int.MaxValue}." });
                     return;
                 }
-                if (sum.Names.Any(n => n.Key.Leaf < 0 || PlaceIn(n.Key.Root!.Type, n.Key.Leaf) is not Ty.Plain { Type: { IsFloat: false, Kind: not (Kind.Bool or Kind.Ptr), Width: <= 64 } })) {
+                if (sum.Names.Any(n => PlaceIn(n.Key.Root!.Type, n.Key.Leaf) is not Ty.Plain { Type: { IsFloat: false, Kind: not (Kind.Bool or Kind.Ptr), Width: <= 64 } })) {
                     NoFact(s, new($"A fact speaks of whole and fixed-point numbers up to 64 bits, and {Quoted(s.Text, "this")} names another") { Help = "Compare the numbers that it is made from." });
                     return;
                 }
@@ -102,7 +102,7 @@ public sealed partial class Checker {
             Error("T047", taken.Span, new($"A parameter cannot be named `{ResultName}` beside a `where` that says facts") { Note = $"There `{ResultName}` is what the function returns." }, Stand(taken.Span, "given"));
             return;
         }
-        if (f.Asker is not null || f.Inbound != Convention.Puck) {
+        if (f.Asker is not null || f.Inbound != Convention.Puck || f.Syntax is { Kind: SyntaxKind.Script, Exported: true }) {
             Error("T047", clauses[0].Span, new($"{FunctionSymbol.Said(f.Name)} is called from outside, where nothing can prove a fact") { Help = "Check its arguments in the body." }, Stand(clauses[0].Span, ""));
             return;
         }

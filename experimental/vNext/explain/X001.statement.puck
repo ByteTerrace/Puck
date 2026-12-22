@@ -1,1 +1,0 @@
-module M fn f() {} example { var x = 0u8 }

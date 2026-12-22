@@ -331,8 +331,9 @@ fn vacate(host: Host, node: &State, scratched: bool, at: u64, count: u64) {
     if spans.all[i].at < at { before = spans.all[i].end }
     if spans.all[i].at == at { found = true }
     if not found { continue }
-    if i + 1 < spans.count and i + 1 < spans_most {
-      spans.all[i] = spans.all[i + 1]
+    let next = i + 1
+    if next < spans.count and next < spans_most {
+      spans.all[i] = spans.all[next]
       after = min(after, spans.all[i].at)
     }
   }
@@ -1156,6 +1157,7 @@ fn collect_questions(node: &State, t: u64) {
     var first: u32 = 0
     for k in 0..length(all) bound 65535 {
       all[k].free = Plans.free_row(answer = &all[k], state = state) else all[k].askers
+      all[k].busy = Plans.running(answer = &all[k], state = state) != none
       all[k].first = first
       all[k].open = 0
       first = sat(first + all[k].askers)
@@ -1181,6 +1183,7 @@ fn ask_all(node: &State, i: u32 in 0..worlds_most) {
     if not Views.equal(a = id, b = w.id) { continue }
     let k = view_from_pointer(&[Kit], kit_of(w = &w), 1)
     let one = &k[0].plan.answers[asks[a].function] else { continue }
+    if one.busy { continue }
     let state = arena(g = &w.generations[w.current])
     var near: u32 = 0
     for s in 0..asks[a].places bound 65535 {
@@ -1195,8 +1198,7 @@ fn ask_all(node: &State, i: u32 in 0..worlds_most) {
       } else {
         near = sat(row + 1)
         let rest = state[Plans.row_at(answer = &one, row = row)..] else { continue }
-        let head = rest[0..Plans.row_head] else { continue }
-        if load(u64, record) <= load(u64, head[Plans.decided_at..]) { continue }
+        if not Plans.is_new(answer = &one, row = rest, number = load(u64, record)) { continue }
       }
       let pick = &k[0].picks[u64(one.first) + one.open] else { continue }
       pick.answer = asks[a].function
@@ -1308,8 +1310,7 @@ fn answer_to(node: &State, w: &World, ask: &Plans.Ask, place: u32, state: [u8], 
   let decided = rows[Plans.row_at(answer = &one, row = row)..] else { return false }
   let head = decided[0..Plans.row_head] else { return false }
   if load(u64, head[Plans.decided_at..]) != load(u64, record) { return false }
-  let from = decided[one.answer_at..] else { return false }
-  found.answer = from[0..one.answer_bytes] else { return false }
+  found.answer = Plans.answer_in(answer = &one, row = decided) else { return false }
   return true
 }
 
@@ -1470,6 +1471,7 @@ fn run_step(context: ptr) {
   Plans.start(p = &p, t = s.tick)
   Inputs.decide(input = s.input, p = &p, arena = s.state, room = k[0].question)
   Plans.advance(p = &p, t = s.tick)
+  Plans.finish(p = &p, state = s.state)
 }
 
 // Copies previous-tick state, applies input, runs tick schedule, hashes, and publishes presentation slot.
@@ -3249,13 +3251,16 @@ fn agree_on(x: &World, ask: u32, w: &World) -> i32 in -1..=1 {
     let record = record_of(ask = &one, place = s, state = state)
     if length(record) < Plans.ask_head { return 0 }
     var decided: u64 = 0
+    var runs = false
     if let row = Plans.row_of(answer = &answer, state = rows, world = x.id, place = s, near = near) {
       let rest = rows[Plans.row_at(answer = &answer, row = row)..] else { return 0 }
       let head = rest[0..Plans.row_head] else { return 0 }
       decided = load(u64, head[Plans.decided_at..])
+      runs = Plans.running(answer = &answer, state = rows) == row
       near = sat(row + 1)
     }
-    if decided < load(u64, record[Plans.answered_at..]) { return 1 }
+    let answered = load(u64, record[Plans.answered_at..])
+    if decided < answered or (runs and decided == answered) { return 1 }
     if decided > x.tick { return -1 }
   }
   return 0

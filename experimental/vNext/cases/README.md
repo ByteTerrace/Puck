@@ -62,9 +62,13 @@ is. Another is a part of one: each of its paragraphs has to read as module items
 | `arms.puck` | an answer that may be missing, chosen in one line with `none` on one side | optional results, `if ... then ... else` |
 | `brims.puck` | a difference at the brim of 128 bits, right at every edge | exact arithmetic whose operands and result meet in no one type |
 | `midpoint.puck` | the middle of two indices of a view, `(from + to) / 2` | ranges of a sum |
+| `tested.puck` | rates, halves and bits, each with tests that branch | tests written like any other body |
+| `steps.puck` | the page of an address and what stands before it | addresses that go back |
+| `quarters.puck` | the parts of a text that one division gives | a quotient times what it was divided by |
 | `crews.puck` | camps whose units heal, each by a script of its own | a population in a struct whose members have scripts |
 | `herds.puck` | herds whose moths roam and leave by their own names | a script that takes the name of a member of a population in a struct |
 | `locals.puck` | units that a tick gathers, culls and counts, and forgets when it ends | a population as a local |
 | `rooms.puck` | the words of a text, each counted, however many there are | `room` from a source, `where T in zeroed`, a list and a map that grow |
+| `levels.puck` | the scopes of a program, one within another, in room that a struct brings along | structs that hold views of structs that hold views |
 | `shop.puck` | the prices of items and what stands on each place of the shelves | `Maps.Map(K, V)` with an enum and a struct for keys, a walk in the order in which they came |
 | `fleets.puck` | ships with crews of their own, whose names lead to nobody in another crew | a population in a member of another |

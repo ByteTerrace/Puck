@@ -156,15 +156,15 @@ sealed class HeldPlaces {
         foreach (var arg in call.Args.Where(a => a.Type is Ty.Ref or Ty.View)) {
             Look(arg);
         }
-        var writable = call.Args.Select(a => (Arg: a, Type: a.Type switch { Ty.Ref r => r.Target, Ty.View { Writes: true } v => v.Element, Ty.Owner o => (Ty)o, _ => null })).Where(x => x.Type is not null).ToList();
+        var writable = call.Args.SelectMany(a => (a.Type is Ty.Owner o ? [o] : a.Type.Views.Where(v => v.Writes).Select(v => v.Of)).Select(t => (Arg: a, Type: t))).ToList();
         foreach (var arg in call.Args.Where(a => a.Type is Ty.Ref)) {
             // Passing a payload reference alongside writable storage of the same enum type lets the call overwrite it.
-            if (From(arg).FirstOrDefault(h => writable.Any(w => w.Arg != arg && May(w.Type!, h.Of))) is { } held && told.Add(Named(arg) ?? held.Span)) {
+            if (From(arg).FirstOrDefault(h => writable.Any(w => w.Arg != arg && May(w.Type, h.Of))) is { } held && told.Add(Named(arg) ?? held.Span)) {
                 refuse(Named(arg) ?? held.Span, held, "");
             }
         }
         foreach (var (_, type) in writable) {
-            Written(type!);
+            Written(type);
         }
         if (call.Args.OfType<Handed>().ToList() is { Count: > 0 } blocks) {
             // The function runs its blocks as often and in the order that it likes, so they are one loop together.

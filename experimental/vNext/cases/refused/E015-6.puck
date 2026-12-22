@@ -1,0 +1,14 @@
+// edits mend it
+module Doors
+enum Kind { slow fast }
+state { kind: Kind = .slow left: u32 = 0 }
+script open() {
+  left = match kind {
+    slow {
+      // says E015 placeholder
+      wait 1 second
+      5
+    }
+    fast { 7 }
+  }
+}

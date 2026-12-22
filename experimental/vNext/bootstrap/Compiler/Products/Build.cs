@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Text;
 using Puck.Compiler.X64;
-using Puck.Executables;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -194,7 +193,7 @@ public static class Builder {
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
         // Keep `begin` and `migrate` after public exports so only plan operations refer to those ordinals. The entries of askable functions come before them.
-        string[] asked = [.. symbol.Functions.Where(f => f.Asker is not null).Select(f => f.Name + FunctionSymbol.Asked)];
+        string[] asked = [.. symbol.Functions.Where(f => f.Asker is not null).Concat(symbol.Functions.Where(f => f.Script is { Exported: true })).Select(f => f.Name + FunctionSymbol.Asked)];
         string[] hidden = [.. asked, .. symbol.Begin is null ? Array.Empty<string>() : ["begin"], .. symbol.Migrate is null ? Array.Empty<string>() : ["migrate"]];
         string[] roots = [.. exported, .. hidden];
         var hollow = Hollowed(pir);
@@ -323,6 +322,9 @@ public static class Builder {
                 : new InterfaceExport(e, Signature.Of([Kind.Ptr, Kind.Ptr], []), new Ty[] { Ty.Ptr, Ty.Ptr }, Ty.None, Effect.Sim) { Names = Seq<string>.Empty }).ToArray(),
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw) {
             Numbers = NumbersOf(symbol),
+            Scripts = symbol.Functions.Where(f => f.Script is { Exported: true }).Select(f => f.Script!).Select(s => new InterfaceExport(s.Name, Signature.Of([], []), s.Parameters.Select(p => p.Type.Homed(symbol.Name)).ToArray(), s.Result.Homed(symbol.Name), Effect.Sim) {
+                Names = s.Parameters.Select(p => p.Name).ToArray(), Asker = s.Asker,
+            }).ToArray(),
             // Emit generics in source and language-type order regardless of call order.
             Generics = symbol.Functions.Where(f => f.Of is { Syntax.Exported: true }).GroupBy(f => f.Of!).OrderBy(g => g.Key.Syntax.First).Select(g => new InterfaceGeneric(g.Key.Name, g.Key.Type, g.Key.Span,
                 g.Select(f => (Choice: new Choice(f.Chosen!.Value.Kind, f.Chosen.Value.Lanes), Of: f)).OrderBy(f => g.Key.Choices.ToList().IndexOf(f.Choice)).Select(f => (f.Choice, Shown(f.Of, Signature.Of([], [])))).ToArray())).ToArray(),
@@ -344,8 +346,8 @@ public static class Builder {
         return new PassProduct(pass.Name, pass.Clear, pass.Depth, pass.Blend, fields, size, (uint)(pass.Kernel is null ? pass.Draw : pass.Elements), (uint)(pass.Kernel is null ? pass.Instances : pass.Words), add(vertex), fragment is null ? Digest.Zero : add(fragment));
     }
 
-    /// <summary>Links a program and its imports into a standalone executable image for <paramref name="platform"/>.</summary>
-    public static ExecutableImage Executable(ModuleProduct program, IReadOnlyDictionary<string, ModuleProduct> all, ExecutablePlatform platform) {
+    /// <summary>Links a program and its imports into the code of a program of its own for <paramref name="platform"/>, of which <see cref="Front.Executable"/> makes a file.</summary>
+    public static MachineCode Executable(ModuleProduct program, IReadOnlyDictionary<string, ModuleProduct> all, ExecutablePlatform platform) {
         var reached = ModuleProduct.Reach([program.Name], name => name == program.Name ? program : all[name]);
         foreach (var m in reached) {
             Require.That(program.Allows(m), "W013", $"Program `{program.Name}` does not allow raw module `{m.Name}`; add `{m.Name}` to `takes` or remove the dependency");
@@ -364,6 +366,6 @@ public static class Builder {
         // The executable fixes bindings between Puck modules, so the inliner can consider cross-module calls.
         var whole = Linker.Merge([main, .. modules.Skip(1)]);
         whole = Inliner.Run(whole, ["entry", .. whole.Externals.Where(e => e.Symbol == symbol).Select(e => e.Name)]);
-        return Linker.Executable(Linker.Compile(whole, [Thunks.ProcessStart], true, platform: convention), platform);
+        return Linker.Compile(whole, [Thunks.ProcessStart], true, platform: convention);
     }
 }

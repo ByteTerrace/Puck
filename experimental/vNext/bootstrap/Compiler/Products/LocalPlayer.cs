@@ -4,7 +4,6 @@ using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
 using Puck.Crypto;
-using Puck.Executables;
 using Puck.Formats;
 
 namespace Puck.Compiler;

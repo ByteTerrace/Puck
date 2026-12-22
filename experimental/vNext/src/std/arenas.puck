@@ -208,6 +208,36 @@ export fn reset(of: &Arena, to: u64) {
   of.used = to
 }
 
+example {
+  let arena = stack(Arena)
+  over(of = &arena, room = stack([u8; 256]))
+  let words = room([u32; 5], &arena.source) else { return }
+  for i in 0..5 { words[i] = i + 1 }
+  // The room that was taken last grows where it lies, and the new end of it is zero.
+  let more = room([u32; 9], &arena.source, words) else { return }
+  address(more) == address(words)
+  more[4] == 5
+  more[8] == 0
+  let before = mark(of = &arena)
+  before == 36
+
+  // Room that another lies behind moves, with what it holds, and starts at a multiple of 16 again.
+  let byte = room([u8; 1], &arena.source) else { return }
+  byte[0] = 7
+  let moved = room([u32; 10], &arena.source, more) else { return }
+  u64(address(moved)) == u64(address(words)) + 64
+  moved[4] == 5
+  moved[9] == 0
+  if let _ = room([u8; 256], &arena.source) { return false }
+
+  // What a reset frees is zero when it is given again.
+  reset(of = &arena, to = before)
+  in_use(of = &arena) == 36
+  let again = room([u8; 1], &arena.source) else { return }
+  again[0] == 0
+  most_used(of = &arena) == 104
+}
+
 /// Gives the range back to the system with all memory in it, and leaves `of` not open. Views of its room are views of
 /// nothing then. An arena over its owner's room is only left.
 export fn close(of: &Arena) {

@@ -680,7 +680,7 @@ public static class CallRecords {
 
     internal sealed class Playback(Plan plan, byte[] memory, List<Step> steps) {
         internal byte[] Memory => memory;
-        internal void Advance(ulong t, Action<Step, string>? entering = null, Action<IReadOnlyList<Step>>? decide = null, IReadOnlySet<Block>? added = null) {
+        internal void Advance(ulong t, Action<Step, string>? entering = null, Action<IReadOnlyList<Step>>? decide = null, IReadOnlySet<Block>? added = null, Action<IReadOnlyList<Step>>? answered = null) {
             foreach (var s in steps) BinaryPrimitives.WriteUInt64LittleEndian(memory.AsSpan(s.Env - Begins), t);
             foreach (var s in steps.Where(s => s.Begins && (t == 1 || added?.Contains(s.Block) == true))) {
                 entering?.Invoke(s, "begin");
@@ -693,6 +693,7 @@ public static class CallRecords {
                 s.Run.Steps = 1_000_000_000;
                 s.Run.Call("tick", [[s.Self], [s.Env]]);
             }
+            answered?.Invoke(steps);
             // The node numbers a new question after the tick that asked it (spec/input.md §5). No other world answers here.
             foreach (var (a, place) in plan.Asks.SelectMany(a => Enumerable.Range(0, (int)a.Places).Select(i => (a, i)))) {
                 var record = memory.AsSpan((int)(a.Offset + Ask.RecordAt + (place * a.Stride)));

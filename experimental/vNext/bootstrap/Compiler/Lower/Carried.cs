@@ -18,8 +18,11 @@ public sealed class Carried {
     public static Function Run(Function f) => Rewrite.All(f.Body).Any(i => i is Loop l && l.Body.Params.Any(p => Whole(p.Type)))
         ? f with { Body = new Carried().Of(f.Body, new(StringComparer.Ordinal), new(StringComparer.Ordinal)) } : f;
 
-    /// <summary>Returns whether a value of type <paramref name="t"/> can be carried as its lanes (an integer vector).</summary>
-    static bool Whole(PType t) => t.IsVector && t.IsInt;
+    /// <summary>
+    /// Returns whether a value of type <paramref name="t"/> can be carried as its lanes: an integer vector, but none of 32 bytes in more than
+    /// four lanes, which no operation makes from as many scalars again.
+    /// </summary>
+    static bool Whole(PType t) => t.IsVector && t.IsInt && !(t.IsFull && t.Lanes > 4);
 
     /// <summary>
     /// Rewrites <paramref name="r"/> innermost loops first. <paramref name="lanes"/> maps constructed vectors in scope to their scalar lanes,

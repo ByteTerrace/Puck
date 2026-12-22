@@ -55,9 +55,83 @@ So the node spends some 0.8 µs an instant on a world beside its code, on one co
 **And in the plan:**
 
 - A port names a family, and is bound to the first world of that family. A hundred rooms of one family need a port that names one of them, and that a tick can bind anew. This is the second question below.
-- The boot record lists every world. Nothing can start or end a world during play.
+- The boot record lists every world. Nothing can start or end a world during play. The next section proposes how.
 - An edit of one room changes the plan of all rooms, and one refusal refuses it for all. A node with a hundred worlds has to be able to switch those that belong together and leave the others.
 - Frames show the first world only.
+
+## Proposed: a question that starts a world
+
+A room, a dungeon or a duel begins with something that it is told, and ends with something that it tells. That is a [question and its answer](../spec/lang.md#ports) with time between them. So a world starts another one by asking it, and hears of its end by the answer. A hall in which eight duels go on at a time:
+
+```text
+module Hall
+import Duel
+
+input duels: [Duel.play; 8]
+
+state { wins: [u32; 100] = 0  next: u32 in 0..100 = 0 }
+
+tick {
+  for i in 0..8 {
+    if let winner = duels[i].answer { if winner < 100 { wins[winner] = sat(wins[winner] + 1) } }
+    if not duels[i].waits {
+      let _ = duels[i].ask(red = next, blue = (next + 1) % 100)
+      next = (next + 2) % 100
+    }
+  }
+}
+
+world hall {
+  rate 60
+  port duels from new duel.play
+  Hall(duels = duels)
+  budget { cpu 128 KiB, gpu 1 MiB }
+}
+```
+
+```puck
+module Duel
+
+random dice
+
+state { left_over: [u32; 2] = 10 }
+
+/// Plays one duel and returns the number of the player who won.
+export script play(red: u32, blue: u32) -> u32 {
+  while left_over[0] > 0 and left_over[1] > 0 {
+    wait 1 second
+    let loser = next_random(dice) & 1
+    left_over[loser] = sat(left_over[loser] - 1)
+  }
+  return if left_over[0] > 0 then red else blue
+}
+
+world duel {
+  rate 60
+  Duel()
+  export play = Duel.play
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+```
+
+**The language needs one more thing for it: `new` in a port.** Each place of `duels` asks a world of its own, which starts with the question. All the rest compiles today. The [script that answers when it returns](../spec/lang.md#ports) is there. Without `new` all eight places ask one `duel`, which then declares `who: asker in 0..8` and plays one after another.
+
+**What the author can count on:**
+
+- **Start.** `ask` returns true, and `waits` holds as long as the world runs. It ticks for the first time at the next instant. If the node has no room for it, the question waits until there is some, and the node logs that once.
+- **End.** The world's last tick is the one in which `play` returns. The answer arrives as any other does, and then the world is gone. A new question at the same place starts a new world.
+- **Name.** The [identity](../spec/input.md#1-identities) follows from the world that asks, the port, the place and the number of the question. So a replay starts the same worlds with the same dice.
+- **Saves.** A save holds all worlds of one instant, with those that were started. A world that started after the last save is lost in a crash, together with its question, and the world that asked goes on from before it. A world that ended leaves the install record after the world that asked has saved the answer. Until then a crash finds both, and the answer arrives again.
+- **Faults.** A world that [stops](../spec/plan.md#a-tick-that-fails) has not ended. `waits` holds, and the next edit lets it go on.
+- **Edits.** All running duels take a new plan of `duel` together, as the worlds of an edit do now.
+- **Its ports.** `port floor from hall.floor` in `duel` is bound to the hall that started it, also if there are several. A family that a `new` names does not start by itself, and no third world can name it.
+
+**After that**, each on its own:
+
+- `port scores from duels.score`, with `input scores: [u32?; 8]`: place `i` reads the world that place `i` of `duels` started.
+- A way to end a world from outside, for one that has stopped or that nobody wants any more: `duels[i].drop()` takes the question back.
+- A world that outlasts its visitors, such as a dungeon that somebody returns to or a player who is away. It should leave memory and keep its save. This needs a name that the author chooses, not the number of a question.
+- A seat that goes with a player from world to world.
 
 ## Two questions for future worlds
 

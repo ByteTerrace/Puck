@@ -10,7 +10,8 @@
     <ItemGroup>
         <ProjectReference Include="../Formats/Formats.csproj" />
         <ProjectReference Include="../Crypto/Crypto.csproj" />
-        <ProjectReference Include="../Executables/Executables.csproj" />
+        <!-- The compiler reads and stamps the files of Windows programs (src/compiler/pe.puck). -->
+        <ProjectReference Include="../Compiler/Compiler.csproj" />
     </ItemGroup>
 
 </Project>
