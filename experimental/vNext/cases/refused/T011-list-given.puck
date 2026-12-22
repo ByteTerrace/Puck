@@ -7,7 +7,7 @@ fn first(of: [T], other: T) -> T where T in any { return of[0] else other }
 fn a() { fill(room = [1, 2]) }
 // says R011 placeholder "3"
 fn b() -> u32 { return pair(of = [1, 2, 3]) }
-// says E011
+// says E011 placeholder
 fn c(x: u32) -> [u32] { return same(of = [x, 2]) }
 // says T011 placeholder "for"
 fn d() -> [u32] { return same(of = [for i in 0..4 { i }]) }

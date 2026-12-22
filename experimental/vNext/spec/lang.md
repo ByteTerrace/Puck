@@ -421,49 +421,11 @@ const largest: u32 = {
 - `cave[y][x]` indexes in shaders too; `cave[y]` gives a row view.
 - Unsized constant tables infer length (`const rails: [Rail] = [...]`, then `length(rails)` acts as a literal); private tables may omit element type (`const all = [3, 5, 9]` is `[i32; 3]`).
 - Constants may hold text (`const greeting = "hello"`, `text: [u8]` table members). Two views of equal element type (no padding, floats, or nested views, `T011`) compare by length and bytes (`keywords[i].text == w`; mismatched fixed lengths fail `R011`). Early-exit loops matching table text dispatch by length and first 8 bytes.
+- A member `[T]` of a constant's struct takes a list of numbers or payload-free enums, of any length per row: `Recipe(name = "bread", needs = [.flour, .water])` for `struct Recipe { name: [u8] needs: [Item] }`. `recipes[i].needs` is a view.
 - Constants may call local simulation functions and imports with [traveling bodies](plan.md#1-products-and-their-keys) (4,194,304 steps per call), passing constant tables as views or blocks. See [Angles](../src/std/maths/angles.puck).
 
-A constant table may leave its count to its list, and other constants can take
-it from there: `const rails: [Rail] = [...]`, then `const arms = length(rails)`.
-Such a length reads like the number written out. A table that is not exported may
-leave out its type too, which its first element then says: `const all = [3, 5, 9]` is
-an `[i32; 3]`.
-
-A constant holds text, alone or as a member: `const greeting = "hello"`, and
-`struct Keyword { text: [u8] role: Role }` with `const keywords = [Keyword(text = "let", role = .local), ...]`.
-The texts of a table lie once in the module, each row holding where its own begins and how long it is, so that
-`keywords[i].text` is a view and nothing has an address before the program runs. A table of numbers is read as a view
-of them, as in `w == greeting`.
-
-A member `[T]` of a constant's struct also takes a list, of numbers or of enums that carry nothing, and each row has as
-many as it needs: with `struct Recipe { name: [u8] needs: [Item] }`, one row is
-`Recipe(name = "bread", needs = [.flour, .water])`. `recipes[i].needs` is a view of them. The lists lie beside the texts.
-
-Two views of the same element type are equal if they have as many elements and the same bytes: `keywords[i].text == w`.
-An array or a view of fixed length stands beside a view of any length too, on either side: with `stub: [u8; 32]` and
-`pinned: [u8]`, `m.stub == pinned` is false where `pinned` has another length. Two known lengths that differ are refused (`R011`).
-Their elements may not have gaps, floating-point numbers or views, as for whole arrays (`T011`). A loop over a table
-that leaves at the first row whose text is one that it was given starts at that row, found by its first eight bytes and
-its length, so that it costs as much for 70 rows as for one.
-
-Constants can call local simulation functions and imports whose
-[bodies travel](plan.md#1-products-and-their-keys). Each call allows
-4,194,304 steps. A local function may take a constant table as a view, or a block, as in
-`const all = total(v = primes)` and `const even = count(n = 9, that = (i) { i % 2 == 0 })`. Tables and constants may hold vectors or structs.
-See [Angles](../src/std/maths/angles.puck) for a table comprehension.
-
-`next_random(sea)` and `random_at(sea, j)` take [random draws](#random-draws).
-
-Shader functions work lane by lane. `sqrt` gives zero below zero.
-`fract`, `smoothstep(from, to, x)`, `pow(x, y)` for nonnegative `x`, `exp`,
-`sin_turns`, `cos_turns` and `angle_turns` use device rounding. Angles are
-in turns. Saturating `floor` and `round` yield `i32` or `u32`.
-
-A floating-point overload follows its fixed-point function immediately
-with the same function and parameter names. Replace fixed-point types
-with `float32`. Shaders use this overload. Ticks, examples and constants
-use the original. Inside functions, arguments decide first, then the
-expected result.
+Shader functions run lane-wise: `sqrt` (0 below 0), `fract`, `smoothstep(from, to, x)`, `pow(x, y)` (`x >= 0`), `exp`, `sin_turns`, `cos_turns`, `angle_turns` (device rounding, angles in turns), and saturating `floor`/`round` returning `i32`/`u32`.
+A floating-point overload immediately follows its fixed-point function with identical names and `float32` replacing fixed-point types.
 
 ### Random draws
 
@@ -625,24 +587,9 @@ Neither side exports types or constants; signatures exclude structs and enums. F
 
 - Slice with `v[..]`, `v[a..b]`, `v[a..=b]`, or `v[a..]` (nonnegative indices). Read-only unless `&v[..]` or writable context. Overlapping views see writes in statement order.
 - `stack([T; N])` allocates a zeroed/defaulted writable buffer (max 1 MiB; dynamic lengths allowed when proved ≤ bound). `stack(Cursor)` allocates a struct in place (`&cursor`).
+- An argument for `[T]` can be a list, `total(of = [a, 2, b])`: its elements are worked out in order and lie in a buffer of the calling function, as with `stack`, or in the module if all are numbers known while compiling. Each element says what an open `T` is. `&[T]` and shader functions take no list (`T011`).
 
-`stack([T; N])` gives a writable buffer up to 1 MiB, its numbers zero and the
-members of its structs at their defaults. Its length may be
-known only when the code runs, as in `stack([u64; length(items)])` after
-`if length(items) > 1024 { return false }`: the frame has room for the proved
-limit, and only the part in use is cleared. So a function makes its own
-scratch room and its caller need not know of it. Use state
-element types in simulation. `stack(Cursor)` gives a struct in place. Pass it on as `&cursor`.
-An argument for a parameter `[T]` can be a list, as in `total(of = [a, 2, b])`. Its elements are worked out in their
-order and lie in a buffer of the calling function, as with `stack`. If all are numbers known while compiling, they lie in
-the module. Each element says what `T` is where the function leaves it open. A parameter `&[T]` takes no
-list (`T011`), nor does a shader function.
-
-Raw `view_from_pointer([T], p, n)` and its writable form check the byte count.
-The caller guarantees address, alignment, contents and lifetime.
-`address(v)` recovers the address. On integer views `load` and `store`
-access unaligned little-endian bytes at the start as integers, integer
-vectors, enums or flag sets.
+Raw `view_from_pointer([T], p, n)` checks byte count (caller guarantees validity/lifetime). `address(v)` recovers `ptr`. Integer views support unaligned little-endian `load` and `store` for ints, int vectors, enums, and flag sets.
 
 ### Room from a source
 

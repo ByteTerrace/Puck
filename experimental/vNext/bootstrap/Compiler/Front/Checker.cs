@@ -1756,9 +1756,9 @@ public sealed partial class Checker {
             TableValues(name, t, s.Nodes[^1]);
             return (constantValues[name] = UnknownValue)!;
         }
-        if (!type.IsUnknown && !type.IsConstant) {
+        if (!type.IsUnknown && (!type.IsConstant || type.IsRun && !type.IsText)) {
             Error("T015", s.Nodes[0].Span, new($"Constant cannot have type `{type}`") {
-                Note = "A constant holds no address, no array and no view but one of numbers or enums, such as a text (`[u8]`).",
+                Note = "A constant holds no address, no array and no view but a text (`[u8]`).",
                 Help = "Use a scalar, vector, enum, value struct, or table type instead.",
             }, Stand(s.Nodes[0].Span, "fixed64"));
             type = Ty.Unknown;

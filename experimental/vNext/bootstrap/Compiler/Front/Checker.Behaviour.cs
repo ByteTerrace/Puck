@@ -77,7 +77,7 @@ public sealed partial class Checker {
         }
         var values = new Expr[args.Count];
         foreach (var (a, i) in args.Select((a, i) => (a, i)).Where(x => types[x.i] is not Ty.Behaviour)) {
-            values[i] = Passed(a.Value, types[i]);
+            values[i] = i == 0 && s.Leads ? Leading(s, types[0]) : Passed(a.Value, types[i]);
         }
         var writes = types.Any(t => t is Ty.Ref || Writable(t));
         var before = flow.Clone();

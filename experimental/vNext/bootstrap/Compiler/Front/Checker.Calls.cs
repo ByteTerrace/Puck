@@ -666,7 +666,7 @@ public sealed partial class Checker {
         atCall = null;
         if (types.Any(t => t is Ty.Behaviour)) return Handing(s, types);
         var args = ArgumentsOf(s);
-        var values = args.Select((a, i) => i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Passed(a.Value, types[i]) : Bind(a.Value, null)).ToArray();
+        var values = args.Select((a, i) => i == 0 && s.Leads ? Leading(s, types[0]) : i < types.Count && IsOwnState(a.Value) ? StateGiven(a.Value, types[i], s) : i < types.Count ? Passed(a.Value, types[i]) : Bind(a.Value, null)).ToArray();
         return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);
     });
 
