@@ -973,7 +973,8 @@ A field of `state` can hold things that come and go: `flock: [Sheep; ..=200]` ha
   name is `Camp.army.Id`, or `Kinds.Camp.army.Id` from another module, and a name of one camp leads to nobody in another.
   A function takes the whole struct, `to: &Camp`, or the population alone, `of: &Camp.army`. `camps[3] = Camp()` removes
   all of its members. Such a struct lies only in the state. It is not copied whole, since the names of its members are of
-  that one alone, and its members have no scripts (`T048`).
+  that one alone. Its members have [scripts](#scripts) as those of a population of the state do, `script heal(unit: &Unit)`,
+  also in the form that takes the member's name.
 - A function takes the population itself, by the name of its field: `fn nearest(of: flock) -> flock.Id?` to read, and
   `fn cull(of: &flock)` to change it, called with `of = flock` and `of = &flock`. A member at hand stays at hand beside a
   function that only reads. A block handed to a function neither adds to a population that the call passes nor removes from

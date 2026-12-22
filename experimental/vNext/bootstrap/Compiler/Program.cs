@@ -47,11 +47,12 @@ public static class Program {
         puckc ask <name> [<path>... [--and <path>...]...]
                                                   Look up a name such as Bytes.copy or copy, its docs, calls and uses.
                                                   Use a module name such as Chance to list its exports in source order.
-        puckc ask <Module.function> --code [--upper]
-                                                  Print a standard function's machine code as compiled for the baseline target
-                                                  (Zen 2), each instruction with its Steam Deck latency and uops under its source
-                                                  line, and recorded world call rates. --upper compiles for the upper target
-                                                  (Zen 4) and estimates timing on Zen 4.
+        puckc ask <Module.function> --code [--upper] [<path>...]
+                                                  Print a function's machine code as compiled for the baseline target (Zen 2), each
+                                                  instruction with its Steam Deck latency and uops under its source line, the constant
+                                                  that a number in it is, and recorded world call rates. Without a path the function is
+                                                  one of the standard library. --upper compiles for the upper target (Zen 4) and
+                                                  estimates timing on Zen 4.
         puckc prices [--keep]                     Print estimated usual and longest Steam Deck times for standard functions
                                                   and world ticks, and compare with spec/prices.txt. --keep updates spec/prices.txt.
         puckc prices --weave [--upper] [<Module>...]
@@ -86,6 +87,11 @@ public static class Program {
                                                   console) and the optional product identity flags.
         puckc numbers [<path>...] [--most n]      Count the whole numbers that sources write by what they are worth, with each spelling:
                                                   `64`, `0x40` and `1 << 6` are one number written three ways. Without a path, the checkout's src and worlds.
+        puckc numbers --made [--upper] [<path>...] [--most n]
+                                                  Count the constants of the code after the passes beside the numbers that the sources write, by
+                                                  value and shape, and what the machine code holds of each shape: by the bytes of the number, the
+                                                  forms that hold none (`xor r, r`), and where a form is longer than the shape needs. Without a
+                                                  path, std for the baseline target (Zen 2); --upper counts the code for the upper one (Zen 4).
         puckc seed                                Write src/compiler/seed/front.pir: the lexer, parser and formatter of src/compiler as this
                                                   compiler makes them. puckc reads sources with the seed that it was built with, so build it again after.
         A path is a .puck file or directory. The default output directory is out. Standard imports load automatically.
@@ -139,6 +145,7 @@ public static class Program {
         var each = false;
         var say = false;
         var most = 24;
+        var madeNumbers = false;
         var (fresh, frames, headless, dice, listing, upper, weave, low) = (false, false, false, (string?)null, false, false, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
@@ -187,7 +194,8 @@ public static class Program {
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--code" when args[0] == "ask": listing = true; break;
-                case "--upper" when args[0] is "ask" or "prices": upper = true; break;
+                case "--upper" when args[0] is "ask" or "prices" or "numbers": upper = true; break;
+                case "--made" when args[0] == "numbers": madeNumbers = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--keep" when args[0] is "prices" or "times": fix = true; break;
@@ -210,13 +218,16 @@ public static class Program {
                 Console.Error.WriteLine("puckc: seed runs inside the checkout, where src/compiler is.");
                 return 2;
             }
-            var (kept, grown) = (Path.Combine(tree, "src", "compiler", "seed", "front.pir"), Front.Grown(tree));
-            var same = File.Exists(kept) && File.ReadAllText(kept) == grown;
+            var folder = Path.Combine(tree, "src", "compiler", "seed");
+            var grown = Front.Grown(tree);
+            // The seed, and what the search for cycles of calls answers while its code is made.
+            var files = new[] { (Path: Path.Combine(folder, "front.pir"), Text: grown), (Path: Path.Combine(folder, "front.cycles"), Text: Front.Asked(grown)) };
+            var same = files.All(f => File.Exists(f.Path) && File.ReadAllText(f.Path) == f.Text);
             if (!same) {
-                Directory.CreateDirectory(Path.GetDirectoryName(kept)!);
-                File.WriteAllText(kept, grown, new UTF8Encoding(false));
+                Directory.CreateDirectory(folder);
+                foreach (var f in files) File.WriteAllText(f.Path, f.Text, new UTF8Encoding(false));
             }
-            Console.WriteLine(same ? "The seed is what this compiler makes of src/compiler." : $"wrote {kept}; build puckc again to use it");
+            Console.WriteLine(same ? "The seed is what this compiler makes of src/compiler." : $"wrote {files[0].Path} and {files[1].Path}; build puckc again to use them");
             return 0;
         }
         if (args is ["why", ..]) {
@@ -236,6 +247,8 @@ public static class Program {
         }
         var asked = args is ["ask", ..] && programs[0].Count > 0 || args is ["rename" or "change" or "move", ..] && programs[0].Count > 1 ? programs[0][..(args[0] switch { "ask" => 1, "move" => programs[0].TakeWhile(p => !Directory.Exists(p) && !File.Exists(p)).Count(), _ => 2 })] : [];
         programs[0].RemoveRange(0, asked.Count);
+        // A listing of machine code takes the program whose function is asked for, and the standard library where none is given.
+        var listed = programs[0].Count > 0 ? programs[0].ToList() : null;
         if ((asked.Count > 0 || args is ["reference", ..]) && programs[0].Count == 0 && Programs.Home() is { } home) {
             programs = [.. Programs.All(home).Select(p => p.ToList())];
             paths = [.. programs[0]];
@@ -246,6 +259,17 @@ public static class Program {
         }
         if (args is ["prices", ..] && weave) {
             return Programs.Home() is { } at ? Report(Prices.Weave(at, paths, upper, Console.WriteLine), false) : throw new IOException("puckc prices must be run inside a Puck vNext checkout");
+        }
+        if (args is ["numbers", ..] && upper && !madeNumbers) {
+            Console.Error.WriteLine("puckc: --upper goes with numbers --made (what is written is the same for both targets).");
+            return 2;
+        }
+        if (args is ["numbers", ..] && madeNumbers) {
+            if (paths.Count == 0 && Programs.Standard is null) {
+                Console.Error.WriteLine("puckc: numbers --made needs a path outside the checkout.");
+                return 2;
+            }
+            return Report(MadeNumbers.Say(paths, upper, most, Console.WriteLine), false);
         }
         if (args is ["numbers", ..]) {
             var given = paths.Count > 0 ? paths : Programs.Home() is { } tree ? [Path.Combine(tree, "src"), Path.Combine(tree, "worlds")] : [];
@@ -317,7 +341,7 @@ public static class Program {
             if (args[0] == "check" && each) return Each(paths);
             if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, cores, headless || ticks != 0, frames, low, shelf);
             if (args[0] == "ask" && listing) {
-                return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
+                return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine, listed), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
             }
             if (args[0] == "ask") {
                 return Report(ReferencePages.Ask(programs, asked[0], Console.WriteLine), false);

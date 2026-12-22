@@ -107,6 +107,14 @@ public sealed class Inliner {
         if (made.TryGetValue(name, out var f)) {
             return f;
         }
+        // A function is made by a call from the one that calls it, so a chain of thousands that each call the next would not fit the
+        // stack. Where a function begins by making the only one it calls, that one is made here first, the far end of the chain before
+        // the near one, which is the order in which the calls would have made them.
+        if (Only(name) is { } below && !made.ContainsKey(below)) {
+            var chain = new Stack<string>();
+            for (var at = below; at is not null && !made.ContainsKey(at); at = Only(at)) chain.Push(at);
+            while (chain.Count > 0) Make(chain.Pop());
+        }
         var key = pieces is null ? default : Pieces.InlineKey(module, functions[name]);
         if (pieces?.Inline(key) is { } kept && kept.KeptSelf == this.kept.Contains(name) && Again(kept)) {
             (made[name], digests[name]) = (kept.Result, kept.Digest);
@@ -125,6 +133,27 @@ public sealed class Inliner {
             pieces.Inline(key, new(f, digest, this.kept.Contains(name), body.Asked!), fresh: true);
         }
         return f;
+    }
+
+    /// <summary>
+    /// The one function that <paramref name="name"/> calls, if making <paramref name="name"/> is sure to make that one before anything else: it is its
+    /// only call, it stands in the body itself and not in a branch or a loop that may be dropped, and <see cref="Goes"/> would ask how large it is.
+    /// </summary>
+    string? Only(string name) {
+        var body = functions[name].Body;
+        Call? one = null;
+        foreach (var i in Rewrite.All(body)) {
+            if (i is not Call c) continue;
+            if (one is not null) return null;
+            one = c;
+        }
+        return one is not null && body.Body.Contains(one) && functions.TryGetValue(one.Callee, out var callee) && !Separate(callee) && !Stays(one.Callee, callee) ? one.Callee : null;
+    }
+
+    /// <summary>Returns whether a recording build keeps each call of <paramref name="callee"/>, so that its one body notes them all.</summary>
+    bool Stays(string callee, Function f) {
+        var named = (callee.Contains('.') ? callee : module + "." + callee).Split('\'')[0];
+        return (CallRecords.Recorded?.Records(module, callee) == true || keep?.Invoke(named) == true) && CallRecords.Recording.Keepable(f);
     }
 
     /// <summary>
@@ -182,9 +211,8 @@ public sealed class Inliner {
             asked?.Add(new(callee, default, 0, false, false, false) { Separate = true });
             return false;
         }
-        var named = (callee.Contains('.') ? callee : module + "." + callee).Split('\'')[0];
-        if ((CallRecords.Recorded?.Records(module, callee) == true || keep?.Invoke(named) == true) && CallRecords.Recording.Keepable(f)) {
-            return false;  // A recording build keeps each call of a recorded function, so that its one body notes them all.
+        if (Stays(callee, f)) {
+            return false;
         }
         var (_, size, leaf) = Make(callee);
         if (InParts(f)) {

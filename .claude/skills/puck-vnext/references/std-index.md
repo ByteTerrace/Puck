@@ -93,6 +93,9 @@ The 42 modules under `experimental/vNext/src/std/`. Write `import Name` and `puc
 | A constant made of another, and what `puckc ask` says of it | `experimental/vNext/cases/aliases.puck` (`stub_block`, `in_page`) |
 | A phase of a script that a condition or a time ends (`until`) | `experimental/vNext/cases/until.puck` (`cast`, `hurried`, `patrol`) |
 | One answer from a loop (`count`, `sum`, `any`, `all`, `min`, `max`) | `experimental/vNext/cases/shore.puck` |
+| A loop and a query over the elements of an array, a view or a table of numbers | `experimental/vNext/cases/walks.puck` (`shallowest`, `passable`, `deepest`, `deeper`) |
+| A missing answer chosen in one line, `none` on one side of `if ... then ... else` | `experimental/vNext/cases/arms.puck` (`digit`, `larger`) |
+| A script for each member of a population in a struct, also by the member's name | `experimental/vNext/cases/crews.puck` (`heal`), `experimental/vNext/cases/herds.puck` (`roam`) |
 | What a state says of its fields (`state { ... } where ...`) | `experimental/vNext/cases/vault.puck` (`lock`, `settle`) |
 | A constant worked out from a table or a block | `experimental/vNext/cases/given.puck` (`all`, `even`) |
 | Exact `i128` solve with raw conversion (`raw`/`from_raw`) | `experimental/vNext/src/std/segments.puck` (`closest_to_box`, `lane`) |

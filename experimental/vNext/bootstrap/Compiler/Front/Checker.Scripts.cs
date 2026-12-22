@@ -80,7 +80,7 @@ public sealed partial class Checker {
     /// there again after a <c>wait</c>, since only the script of a member that lives goes on.
     /// </summary>
     IEnumerable<Statement> Whose(ScriptSymbol script) {
-        if (script.Crowds.Count == 0) {
+        if (script.Crowds.Count == 0 && script.Within is null) {
             yield break;
         }
         var (each, number, parameters) = (current.Parameters[0], current.Parameters[1], script.Syntax.Child(SyntaxKind.Parameters)!.Value);
@@ -92,15 +92,18 @@ public sealed partial class Checker {
             return Whole(v);
         }
         if (script.Id is { } id) {
-            var home = script.Crowds[0].Variable;
-            var (p, at) = ((Ty.Population)home.Type, new MemoryRead(home.Type, new StateAddress(home)) { Viewed = true });
-            var nth = new Read(Whole(number)) { Range = new(0, p.Count - 1) };
+            // A population of the state lies where its field does; one in a struct lies where the tick found it, and the place comes with it.
+            var (p, at, nth) = script.Within is { } within
+                ? (within, new MemoryRead(within, new Retyped(Ty.Ptr, new Read(Whole(current.Parameters[2])))) { Viewed = true }, new Read(Whole(current.Parameters[3])) { Range = new(0, within.Count - 1) })
+                : ((Ty.Population)script.Crowds[0].Variable.Type, new MemoryRead(script.Crowds[0].Variable.Type, new StateAddress(script.Crowds[0].Variable)) { Viewed = true },
+                    new Read(Whole(number)) { Range = new(0, ((Ty.Population)script.Crowds[0].Variable.Type).Count - 1) });
             yield return new Store(Named(id, p.Name), new Build(p.Name, new Expr[] { nth, GenerationOf(at, p, nth), NumberOf(at, p) }));
         }
         var member = parameters.Nodes[script.Skips - 1];
         Expr address = new Read(Whole(each));
-        var homes = string.Join("` or `", script.Crowds.Select(f => f.Variable.Name));
+        var homes = script.Within is { } one ? one.Field : string.Join("` or `", script.Crowds.Select(f => f.Variable.Name));
         foreach (var f in script.Crowds) address = new HeldPlace((Ty.Ref)each.Type, address, f.Variable.Type, homes, member.Nodes[^1].Span);
+        if (script.Within is { } crowd) address = new HeldPlace((Ty.Ref)each.Type, address, crowd, homes, member.Nodes[^1].Span);
         ends = true;
         yield return new Store(Named(member, each.Type), address);
     }
@@ -697,14 +700,18 @@ public sealed partial class Checker {
 
     static Ty.Array? RowsOf(IEnumerable<Ty> fields) => fields.OfType<Ty.Population>().Where(p => Waiting(p.Element)).Sum(p => 2 * p.Rows) is > 0 and var all ? new Ty.Array(Ty.U64, all) : null;
 
-    /// <summary>How far behind the start of a population of this module its rows lie in the state, or null if no member has a script.</summary>
+    /// <summary>How far behind the start of a population of this module its rows lie in what holds it, the state or a struct, or null if no member has a script.</summary>
     long? ToRows(Ty.Population p) {
-        if (p.Home.Length > 0 || p.IsWithin || !Waiting(p.Element) || OwnState() is not { IsBroken: false } state || state.Find(Scripts.Rows) is not (>= 0 and var rows)) {
+        if (p.Home.Length > 0 || !Waiting(p.Element)) return null;
+        // The rows lie in what holds the population: the state, or the struct that a population within one names before its last dot.
+        var holder = p.IsWithin ? types.GetValueOrDefault(p.Field[..p.Field.LastIndexOf('.')]) as Ty.Record : OwnState();
+        var field = Ty.Population.Key(p.Field);
+        if (holder is not { IsBroken: false } || holder.Find(Scripts.Rows) is not (>= 0 and var rows)) {
             return null;
         }
-        var offsets = Measure.Struct((StructType)state.InMemory(), LayoutRule.State).Offsets;
-        var before = state.Members.TakeWhile(m => m.Name != p.Field).Sum(m => m.Type is Ty.Population other && Waiting(other.Element) ? 2 * other.Rows : 0);
-        return offsets[rows] + (8L * before) - offsets[state.Find(p.Field)];
+        var offsets = Measure.Struct((StructType)holder.InMemory(), LayoutRule.State).Offsets;
+        var before = holder.Members.TakeWhile(m => m.Name != field).Sum(m => m.Type is Ty.Population other && Waiting(other.Element) ? 2 * other.Rows : 0);
+        return offsets[rows] + (8L * before) - offsets[holder.Find(field)];
     }
     static Expr RowAt(MemoryRead crowd, long rows, Expr place) => new Advance(Past(crowd.At, rows), new Operate(Ty.U32, Arith.Shr, Mode.Proved, new Retyped(Ty.U32, place) { Range = place.Range }, Constant(Ty.U32, 6)) { Range = new(place.Range.Low >> 6, place.Range.High >> 6) }, 8);
 
@@ -975,9 +982,30 @@ public sealed partial class Checker {
             // A script that was refused before its body was read has no step, and so nothing that the tick calls.
             if (s.Step is not null) tick.Calls.Add((s.Step, Span.At(tick.Syntax.Span.Start)));
         }
-        foreach (var f in module.Fields.Where(f => f.Variable.Type is Ty.Population p && Waiting(p.Element))) {
-            list.Add(Settled((Ty.Population)f.Variable.Type, Past(new Read(Whole(self)), fields[f.Variable.Index])));
-            list[^1].Start = tick.Syntax.Span.Start;
+        foreach (var f in module.Fields.Where(f => Unsettled(f.Variable.Type))) {
+            foreach (var settle in Settle(f.Variable.Type, Past(new Read(Whole(self)), fields[f.Variable.Index]))) {
+                settle.Start = tick.Syntax.Span.Start;
+                list.Add(settle);
+            }
+        }
+        // Settles the rows of each population whose members have scripts, also of those in the structs of a field, in each element of its arrays.
+        static bool Unsettled(Ty type) => type switch {
+            Ty.Population p => Waiting(p.Element),
+            Ty.Record r => r.Members.Any(m => Unsettled(m.Type)),
+            Ty.Array a => Unsettled(a.Flat.Element),
+            _ => false,
+        };
+        IEnumerable<Statement> Settle(Ty type, Expr at) {
+            if (type is Ty.Population p) {
+                return [Settled(p, at)];
+            }
+            if (type is Ty.Record r) {
+                return r.Members.Select((m, i) => (m, i)).Where(x => Unsettled(x.m.Type)).SelectMany(x => Settle(x.m.Type, Past(at, Offset(r, x.i)))).ToList();
+            }
+            var (element, count) = ((Ty.Array)type).Flat;
+            var i0 = new Variable("i", Ty.U32, VariableKind.Local, default);
+            var turn = new Read(Whole(i0)) { Range = new(0, count - 1) };
+            return [new Count(i0, Constant(Ty.U32, 0), Constant(Ty.U32, count), count, Settle(element, new Advance(at, turn, new Ty.View(element, false).Stride)).ToArray())];
         }
 
         // Whether the script that lies at an address is due, and goes on with it if it is.
@@ -1026,7 +1054,9 @@ public sealed partial class Checker {
             ]);
             var goes = spots.Select((_, i) => {
                 var nth = Op(Ty.U32, Arith.Add, Op(Ty.U32, Arith.Mul, place, Constant(Ty.U32, spots.Count), new(0, ((long)p.Count - 1) * spots.Count)), Constant(Ty.U32, i), new(0, ((long)p.Count * spots.Count) - 1));
-                Statement goes = Going(s, Past(Spot(i), inside), Spot(i), new Operate(Ty.U32, Arith.Add, Mode.Wrap, number, nth));
+                // A script that takes the name of a member of a population in a struct is given where that population is, and the place.
+                var whole = new Operate(Ty.U32, Arith.Add, Mode.Wrap, number, nth);
+                Statement goes = Going(s, Past(Spot(i), inside), s.Within is not null && s.Id is not null ? [Spot(i), whole, new Build(Ty.View.Of(p, true), new Expr[] { from.Type == Ty.Ptr ? from : new Retyped(Ty.Ptr, from) }), place] : [Spot(i), whole]);
                 return spots.Count == 1 ? goes : new Branch(Has(Word(Turn(i))), new[] { goes }, Seq<Statement>.Empty);
             }).ToArray();
             yield return new Branch(new Comparison(Cmp.Ne, any, zero), new Statement[] {
@@ -1191,8 +1221,12 @@ public sealed partial class Checker {
         }
         var homes = module.Fields.Where(f => Lies(f.Variable.Type, of)).ToList();
         script.Crowds.AddRange(homes.Where(f => f.Variable.Type is Ty.Population));
-        script.Comes = homes.Count > 0 && homes.Count == script.Crowds.Count;
-        if (script.Id is { } id && Type(id.Nodes[^1]) is { IsUnknown: false } named && !(homes is [{ Variable.Type: Ty.Population only }] && only.Name == named && only.Element == target)) {
+        // Or every struct with the script is a member of one population that lies in structs, as `Herd.flock` in `herds: [Herd; 4]`.
+        if (script.Crowds.Count == 0 && homes.Count > 0 && !homes.Any(f => Outside(f.Variable.Type, of)) && homes.SelectMany(f => Nested(f.Variable.Type, of)).DistinctBy(x => x.Field).ToList() is [var within]) {
+            script.Within = within;
+        }
+        script.Comes = homes.Count > 0 && (homes.Count == script.Crowds.Count || script.Within is not null);
+        if (script.Id is { } id && Type(id.Nodes[^1]) is { IsUnknown: false } named && !(homes is [{ Variable.Type: Ty.Population only }] && only.Name == named && only.Element == target || script.Within is { } w && w.Name == named && w.Element == target)) {
             Error("T026", id.Span, new(named is Ty.Record { Names: var (field, _) } ? $"Script `{script.Name}` takes the name of a member of `{field}`, and each `{of}` that has it must be one" : $"Script `{script.Name}` cannot begin with a `{named}`, which no start gives it") {
                 Note = $"What stands before `{script.Each}: &{of}` is the name of that member, as in `for (id, one) in &flock`.",
                 Help = $"Leave it out, or hold each `{of}` in that population alone.",
@@ -1206,8 +1240,12 @@ public sealed partial class Checker {
         }
         script.Step = new FunctionSymbol(script.Name, script.Syntax) { Effect = Effect.Sim, Script = script };
         // Where a member can be removed while its script runs, the source names a reference that ends then (`Whose`).
-        script.Step.Parameters.Add(new Variable(script.Crowds.Count == 0 ? script.Each! : script.Each + FunctionSymbol.Made, type, VariableKind.Parameter, p.Token(TokenKind.Name)!.Value.Span, 0));
+        script.Step.Parameters.Add(new Variable(script.Crowds.Count == 0 && script.Within is null ? script.Each! : script.Each + FunctionSymbol.Made, type, VariableKind.Parameter, p.Token(TokenKind.Name)!.Value.Span, 0));
         script.Step.Parameters.Add(new Variable(Nth, Ty.U32, VariableKind.Parameter, default, 1));
+        if (script.Within is { } crowd && script.Id is not null) {
+            script.Step.Parameters.Add(new Variable(Crowd, Ty.View.Of(crowd, true), VariableKind.Parameter, default, 2));
+            script.Step.Parameters.Add(new Variable(PlaceGiven, Ty.U32, VariableKind.Parameter, default, 3));
+        }
         module.Functions.Add(script.Step);
 
         bool Hidden(Ty t) => t switch { Ty.Array a => Hidden(a.Element), Ty.Population p => Hidden(p.Element), Ty.Record r => r.Members.Any(m => Hidden(m.Type)), Ty.Enum => Lies(t, of), _ => false };
@@ -1215,6 +1253,25 @@ public sealed partial class Checker {
     }
     /// <summary>The parameter that tells a script of a struct which of them it runs for. No source can name it.</summary>
     const string Nth = "number" + FunctionSymbol.Made;
+    /// <summary>The parameters that tell a script that takes the name of a member of a population in a struct where that population lies, and the place.</summary>
+    const string Crowd = "crowd" + FunctionSymbol.Made, PlaceGiven = "place" + FunctionSymbol.Made;
+
+    /// <summary>Whether a type holds a struct <paramref name="of"/> other than as the member of a population that lies in a struct or array.</summary>
+    static bool Outside(Ty t, string of) => t switch {
+        Ty.Record r => r.Name == of && r.Home == "" || r.Members.Any(m => Outside(m.Type, of)),
+        Ty.Array a => Outside(a.Element, of),
+        Ty.Population p => p.Element is not Ty.Record { Home: "" } e || e.Name != of ? Outside(p.Element, of) : false,
+        _ => false,
+    };
+
+    /// <summary>The populations within a type whose members are the struct <paramref name="of"/>.</summary>
+    static IEnumerable<Ty.Population> Nested(Ty t, string of) => t switch {
+        Ty.Population p when p.Element is Ty.Record { Home: "" } e && e.Name == of => [p],
+        Ty.Population p => Nested(p.Element, of),
+        Ty.Record r => r.Members.SelectMany(m => Nested(m.Type, of)),
+        Ty.Array a => Nested(a.Element, of),
+        _ => [],
+    };
 
     void Itself(string script, Span at, string? through) => Error("E016", at, new($"Script `{script}` starts or stops itself{(through is { } name ? $" through {FunctionSymbol.Said(name)}" : "")}") {
         Note = "Its next `wait` would write another place over that.",

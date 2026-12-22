@@ -505,6 +505,8 @@ public sealed class ModuleSymbol(string name, Syntax syntax) {
     public SortedDictionary<string, InterfaceConstant> Constants { get; } = new(StringComparer.Ordinal);
     /// <summary>What each constant of one number is worth, as it is written, for the tools that show a formula beside its value.</summary>
     public SortedDictionary<string, string> Worth { get; } = new(StringComparer.Ordinal);
+    /// <summary>The type and the bits of each of those constants, for the listing that looks for the number in machine code. No code is made from it.</summary>
+    public SortedDictionary<string, (Puck.Pir.PType Type, UInt128 Bits)> WorthBits { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Qualifies exported types. Private struct references become <c>ptr</c> to hide layout changes, except non-raw <c>&amp;State</c> becomes an owner.</summary>
     public Ty Outward(Ty type) => type is not Ty.Ref { Target: { Home: "" } own } ? type.Homed(Name) : !Raw && IsState(type) ? new Ty.Owner(Name) : Types.ContainsKey(own.Name) ? type.Homed(Name) : Ty.Ptr;

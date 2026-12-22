@@ -133,17 +133,25 @@ public sealed class Cost(MachineCode code, Core core) {
         // often as it is taken, and so do the jumps that only the other way meets, as often as both are.
         double More(Flip? way, ulong took, HashSet<int> met, HashSet<int> before, double often) {
             var (more, all) = (0.0, before.Union(met).ToHashSet());
+            // A jump is met as often as the way to it is taken: each other way before it that does not meet it takes its share away.
+            var flipped = new List<(double Share, HashSet<int> Met)>();
             foreach (var at in met.Except(before).Order()) {
-                if (often * shares[at] is var both && both < Least) continue;
+                // Fault injection: every jump is taken as met on each run (front/usual).
+                var reached = Plants.Has(Plants.EveryJumpMet) ? 1 : flipped.Where(f => !f.Met.Contains(at)).Aggregate(1.0, (p, f) => p * (1 - f.Share));
+                if (often * reached * shares[at] is var both && both < Least) continue;
                 var (flip, further) = (new Flip(at, way), new HashSet<int>());
                 var other = Guessed(flip, further);
-                more += both * Math.Max(0, (double)other - took) + More(flip, other, further, all, both);
+                flipped.Add((shares[at], further));
+                // What the other way saves counts as what it adds does: the estimate is the mean over the ways, and stays so when a share passes one half
+                // and the ways change places. Fault injection: the saving is dropped (front/usual).
+                more += both * (Plants.Has(Plants.Clamped) ? Math.Max(0, (double)other - took) : (double)other - took) + More(flip, other, further, all, both);
             }
             return more;
         }
         var first = new HashSet<int>();
         var usual = Guessed(null, first);
-        return Core.Picoseconds(Pipeline.Saturated(usual, (ulong)Math.Round(More(null, usual, first, [], 1))));
+        var extra = More(null, usual, first, [], 1);
+        return Core.Picoseconds(extra >= 0 ? Pipeline.Saturated(usual, (ulong)Math.Round(extra)) : (ulong)Math.Max(0, Math.Round(usual + extra)));
     }
     /// <summary>The share of runs below which the less usual way of a jump is not walked.</summary>
     const double Least = 1.0 / 64;

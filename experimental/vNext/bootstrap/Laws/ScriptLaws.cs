@@ -540,6 +540,13 @@ static unsafe class ScriptLaws {
             text = text.Replace("fn bump(", Moths + "fn bump(").Replace("  if gate % 17 == 4 { return }\n", MothsTick.Replace("FILL", $"{fill}") + "  if gate % 17 == 4 { return }\n")
                 .Replace("struct Unit {", "struct Moth { v: u32 = 0 }\nstruct Unit {").Replace("  units: [Unit; 3]\n", $"  units: [Unit; 3]\n  flock: [Moth; ..={room}]\n  last: flock.Id\n");
         }
+        // Every second program with a population keeps it in a struct, whose rows lie in it.
+        var herded = room > 0 && number % 4 == 3;
+        if (herded) {
+            text = System.Text.RegularExpressions.Regex.Replace(text, @"\bflock\b", "herd.flock")
+                .Replace($"  herd.flock: [Moth; ..={room}]\n  last: herd.flock.Id\n", "  herd: Herd\n  last: Herd.flock.Id\n")
+                .Replace("struct Moth { v: u32 = 0 }\n", $"struct Moth {{ v: u32 = 0 }}\nstruct Herd {{ flock: [Moth; ..={room}] }}\n").Replace("id: herd.flock.Id", "id: Herd.flock.Id");
+        }
         var which = $"program {number} of seed {seed}";
         var made = new Session().Compile(room > 0 ? With("scripts.puck", text) : [new Source("scripts.puck", text)], false);
         Assert.True(made.Succeeded, $"{which} is refused:\n{string.Join('\n', made.Diagnostics.Take(3))}\n{text}");
@@ -574,7 +581,7 @@ static unsafe class ScriptLaws {
                 var at = s.Name == "turns" ? Lies(s) + places[1] + 8 : product.State.Locate($"{s.Name}/{ScriptSymbol.At}").Offset;
                 Assert.True(memory[at] != 0 == s.Runs, $"{which}, tick {t}: `{s.Name}` {(s.Runs ? "still runs in the iterator" : "has ended in the iterator")}\n{text}");
             }
-            if (room > 0) Flocked(product.State, memory, world, $"{which}, tick {t}", text);
+            if (room > 0) Flocked(product.State, memory, world, $"{which}, tick {t}", text, herded ? "herd/" : "");
             Assert.Bytes(memory, machine, $"{which}, tick {t}: the code's state against the interpreter's\n{text}");
         }
         return text.Split("wait ").Length - 1;
@@ -584,13 +591,14 @@ static unsafe class ScriptLaws {
     /// Compares the members and their scripts with the judge's, and holds what lets the tick look past those that wait: no script is due before the word of its row says
     /// (<see cref="Scripts.Rows"/>). A place that is free is empty, as a save has it.
     /// </summary>
-    static void Flocked(LayoutDescriptor state, byte[] memory, World world, string which, string text) {
+    /// <param name="within">The path of the struct that holds the flock and its rows, with its slash, or nothing for the state.</param>
+    static void Flocked(LayoutDescriptor state, byte[] memory, World world, string which, string text, string within) {
         Restore.Check(state, memory.AsSpan(0, state.Size));
-        var (at, type) = state.Locate("flock");
+        var (at, type) = state.Locate(within + "flock");
         var pool = (PoolType)type;
         var (_, ages, slots, stride, _) = Measure.Pool(pool, LayoutRule.State);
         var script = Measure.Struct((StructType)pool.Element, LayoutRule.State).Offsets[1];
-        var rows = state.Locate(Scripts.Rows).Offset;
+        var rows = state.Locate(within + Scripts.Rows).Offset;
         ulong Word(int offset) => BinaryPrimitives.ReadUInt64LittleEndian(memory.AsSpan(offset));
         for (var i = 0; i < pool.Capacity; i++) {
             var (there, slot) = ((Word(at + (8 * (i / 64))) >> (i % 64) & 1) != 0, at + slots + (i * stride));
