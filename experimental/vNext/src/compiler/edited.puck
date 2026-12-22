@@ -95,8 +95,8 @@ export positional fn put_all(from: &Room, to: &Lists.List(T), items: [T]) -> Pir
   return Pir.Span(at = at, count = wrap(to.count - at))
 }
 
-/// Room for [count] rows that are zero, or for none if there is no memory.
-export positional fn many(from: &Room, count: u64) -> &[T] where T in zeroed {
+/// Takes [count] zeros. Where there is no room for them it gives none, and [Room.full] says so.
+export positional fn zeros(from: &Room, count: u64) -> &[T] where T in zeroed {
   let all = room([T; count], &from.arena.source) else {
     from.full = true
     return []
@@ -783,9 +783,9 @@ export struct Written {
 /// there is no room.
 export positional fn write(c: &Code, to: &Written) -> bool {
   let from = &c.room.arena.source
-  let values = room([u32; c.values.count], &from) else { return false }
-  let regions = room([u32; c.regions.count], &from) else { return false }
-  let steps = room([u32; c.steps.count], &from) else { return false }
+  let values: &[u32] = c.room.zeros(c.values.count)
+  let regions: &[u32] = c.room.zeros(c.regions.count)
+  let steps: &[u32] = c.room.zeros(c.steps.count)
   var walk = c.walk(0)
   while walk.at != nowhere bound nowhere {
     let place = c.place(walk.at)

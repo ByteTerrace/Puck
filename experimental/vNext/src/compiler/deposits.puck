@@ -47,7 +47,7 @@ export positional fn lower(c: &Edited.Code, way: Way) {
   if not any(for at in order { is_deposit(c.step(at).op) }) { return }
   c.copies = 0
   c.begin()
-  let seen = room([Seen; c.values.count], &c.room.arena.source) else { return }
+  let seen: &[Seen] = c.room.zeros(c.values.count)
   look(&c, order, &seen)
   for at in order {
     let step = c.step(at)

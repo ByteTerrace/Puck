@@ -36,7 +36,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     let what = c.meaning(c.name(c.word(node, 0)))
     if what.means == .type { known(&c, what.at) }
   }
-  let parts: &[Types.Part] = c.kept.many(c.count(own.node))
+  let parts: &[Types.Part] = c.kept.zeros(c.count(own.node))
   var part = c.first(own.node)
   for k in 0..length(parts) {
     if c.kind(part) != .Member { c.stop(Expressions.not_yet(c.kind(part)), part) }
