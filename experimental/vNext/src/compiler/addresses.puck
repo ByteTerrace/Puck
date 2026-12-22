@@ -9,6 +9,7 @@
 module Addresses
 import Bounds
 import Checking
+import Elses
 import Operators
 import Pir
 import Places
@@ -108,7 +109,11 @@ positional fn holds(c: &Checking.Checking, all: Places.Seen, type: u32, node: u3
   let stride = max(Records.stride(&c, all.of), 1)
   let count = (i256(c.row(type).bytes) + (stride - 1)) / stride
   if not Places.is_inside(&c, c.number(.u64, count, nowhere), 0, all.length) {
-    let _ = c.unproved(.view_that_is_long_enough, all.length, node)
+    if c.fails {
+      Elses.compare(&c, .at_most, c.number(.u64, count, c.draft.here()), all.length)
+    } else {
+      let _ = c.unproved(.view_that_is_long_enough, all.length, node)
+    }
   }
   return c.goes_on()
 }

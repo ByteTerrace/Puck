@@ -354,7 +354,10 @@ export positional fn table(c: &Checking.Checking, node: u32) -> u32 {
 /// The type that [node] says.
 export positional fn said(c: &Checking.Checking, node: u32) -> Checking.Said {
   if c.kind(node) != .MaybeType { return named_type(&c, node) }
-  return Checking.Said(type = Payloads.optional_type(&c, named_type(&c, c.part(node, 0)).type, node))
+  let of = named_type(&c, c.part(node, 0)).type
+  // Nobody knows how many bytes an open type has, so only a result can be one of these or none.
+  if Opens.is_open(&c, of) { c.stop(.type_whose_size_is_known, node) }
+  return Checking.Said(type = Payloads.optional_type(&c, of, node))
 }
 
 positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
