@@ -140,9 +140,15 @@ export struct Check {
 /// A type as a declaration says it, with the limits that stand behind it.
 export struct Said {
   type: u32 = 0          /// In [Checking.types], with its limits.
+  /// What the one number of it is, or none for a type of several and for a vector. A vector among the
+  /// [Checking.numbers] says here what each of its [lanes] is.
   kind: Kinds.Kind = .none
+  lanes: u8 = 1
   limits: Bounds.Range = Bounds.any
 }
+
+/// The type of the value that the number or vector [of] is.
+export positional fn held_as(of: Said) -> Pir.Type { return Pir.vector(kind = of.kind, lanes = of.lanes) }
 
 /// What another module shows, as bytes that [Interfaces] describes.
 export struct Shown { module: [u8] interface: [u8] }
@@ -542,6 +548,11 @@ export positional fn target(c: &Checking, node: u32) -> u32 {
 /// The type of single numbers of [kind].
 export positional fn plain(c: &Checking, kind: Kinds.Kind) -> u32 {
   return c.entered(Types.Type(form = .plain, kind = kind, lanes = 1))
+}
+
+/// The type of what a value of [type] is.
+export positional fn plain_of(c: &Checking, type: Pir.Type) -> u32 {
+  return c.entered(Types.Type(form = .plain, kind = type.kind, lanes = type.lanes))
 }
 
 /// The number of the type [it] in [Checking.types].

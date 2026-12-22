@@ -156,7 +156,7 @@ positional fn keeps(d: &Draft.Draft, step: Pir.Step, from: Bounds.Range, made: u
   return (step.op == .convert or step.op == .wrap)
       and is_whole(&d, made)
       and is_whole(&d, d.code.read_at(d.code.maker(made), 0))
-      and from.within(Bounds.full(d.code.type(made).kind))
+      and Bounds.takes(d.code.type(made).kind, d.code.type(d.code.read_at(d.code.maker(made), 0)).kind, from)
 }
 
 /// Between which numbers [value] lies, with all that is known by now of what it was made from.

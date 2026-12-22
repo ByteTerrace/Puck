@@ -12,9 +12,9 @@
 module Imports
 import Bounds
 import Checking
-import Evaluator
 import Interfaces
 import Kinds
+import Limbs
 import Opens
 import Optionals
 import Pens
@@ -151,11 +151,11 @@ positional fn beside(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
 
 positional fn plain(c: &Checking.Checking, it: Interfaces.Type) -> Known {
   let kind = kind_of(it.kind)
-  if it.count != 1 { return Known(why = "vectors") }
+  if it.count != 1 and it.form != .number { return Known(why = "vectors with limits") }
   if not kind.is_integer() and not kind.is_fixed() and kind != .bool and kind != .ptr {
     return Known(why = "floating-point numbers")
   }
-  if it.form == .number { return Known(type = c.plain(kind)) }
+  if it.form == .number { return Known(type = c.plain_of(Pir.vector(kind = kind, lanes = clamp(it.count, 1, 32)))) }
   let low = end(&c, kind, it.low)
   return Known(
     type = c.entered(Types.Type(form = .plain, kind = kind, lanes = 1, low = low, high = end(&c, kind, it.high))),
@@ -312,11 +312,12 @@ positional fn types(c: &Checking.Checking, type: u32) {
   let all = Records.leaves(&c, type)
   for nth in 0..all.count {
     let one = c.numbers.get(wrap(all.at + nth)) else { break }
-    let open = if one.kind == .open then wrap(u16(c.row(one.type).is.count)) else 0
-    c.kept.push(
-      &c.module.types,
-      if one.kind == .open then Pir.Type(kind = .open, open = open) else Pir.single(kind = one.kind),
-    )
+    if one.kind == .open {
+      c.kept.push(&c.module.types, Pir.Type(kind = .open, open = wrap(u16(c.row(one.type).is.count))))
+      continue
+    }
+    let own = Pir.vector(kind = Limbs.part(one.kind), lanes = one.lanes)
+    for _ in 0..Limbs.count(one.kind) { c.kept.push(&c.module.types, own) }
   }
 }
 
@@ -336,9 +337,8 @@ positional fn constant(c: &Checking.Checking, name: u32, it: Interfaces.Constant
     if own.type.kind == .none {
       own.start = run(&c, it.lanes)
     } else {
-      let lane = it.lanes[0] else Interfaces.Lane(low = 0, high = 0)
-      let number = Evaluator.number(own.type.kind, (u128(lane.high) << 64) | lane.low)
-      own.found = c.number(own.type.kind, number, Checking.nowhere)
+      own.found = Records.number_at(&c, own.type.kind, c.text(run(&c, it.lanes)), 0)
+      own.found.after = Checking.nowhere
     }
   }
   c.mean(name, .constant, c.kept.put(&c.constants, own))

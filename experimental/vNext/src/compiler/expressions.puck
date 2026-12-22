@@ -13,6 +13,7 @@ import Gathers
 import Grammar
 import Imports
 import Kinds
+import Lanes
 import Leads
 import Learned
 import Numbers
@@ -216,7 +217,7 @@ positional fn deferred(
   node: u32,
 ) -> Checking.Found {
   let kind = c.draft.code.type(local.low).kind
-  if c.range(found).within(Bounds.full(kind)) { return Operators.into(&c, found, kind) }
+  if Bounds.takes(kind, found.kind, c.range(found)) { return Operators.into(&c, found, kind) }
   return never(&c, "not proved: a sum in its type", node)
 }
 
@@ -291,9 +292,16 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     return Checking.Said(type = type)
   }
   if whole.next != named + 1 or whole.end != whole.first + 1 or kind == .none {
-    let text = c.word(named, 0)
-    let last = text[length(text) - 1] else 0
-    c.stop(if last >= '2' and last <= '9' then "vectors" else "types with a name", node)
+    let vector = Lanes.named(c.word(named, 0))
+    if vector.lanes == 1 or whole.next != named + 1 or whole.end != whole.first + 1 {
+      c.stop("types with a name", node)
+    } else if ranged {
+      c.stop("vectors with limits", node)
+    } else if vector.kind.is_float() {
+      c.stop("floating-point numbers and addresses", node)
+    } else {
+      return Checking.Said(type = c.plain_of(vector))
+    }
     return Checking.Said()
   }
   if not kind.is_integer() and not kind.is_fixed() and kind != .bool and (kind != .ptr or ranged) {
@@ -1206,7 +1214,7 @@ positional fn cut(c: &Checking.Checking, found: Checking.Found, kind: Kinds.Kind
   if Numbers.is_bare(found) or found.gives == .number {
     return c.number(kind, Bounds.cyclic(kind, found.range.low), found.after)
   }
-  if c.range(found).within(Bounds.full(kind)) { return Operators.into(&c, found, kind) }
+  if Bounds.takes(kind, found.kind, c.range(found)) { return Operators.into(&c, found, kind) }
   return Operators.convert(&c, .wrap, found, kind, Bounds.full(kind))
 }
 
