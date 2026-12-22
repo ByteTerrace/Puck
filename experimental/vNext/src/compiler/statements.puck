@@ -238,9 +238,28 @@ positional fn gather(c: &Checking.Checking, ask: u32, merged: Pir.Span, yes: Wen
   c.args.count = min(c.args.count, from)
 }
 
+// [merged] without `left` if it is on both ways what it was before, since what would leave had nothing to do.
+positional fn without_left(c: &Checking.Checking, merged: Pir.Span, yes: Went, no: Went) -> Pir.Span {
+  if not c.leaves { return merged }
+  let before = (c.locals.get(c.left) else Checking.Local()).value
+  for k in 0..merged.count {
+    if c.merged.get(wrap(merged.at + k)) != c.left { continue }
+    if ended(&c, yes, k).value != before or ended(&c, no, k).value != before { return merged }
+    for nth in k + 1..merged.count {
+      let next = c.merged.get(wrap(merged.at + nth)) else { break }
+      let _ = c.merged.set(index = wrap(merged.at + nth - 1), item = next)
+      let _ = c.ended.set(index = wrap(yes.ended + nth - 1), item = ended(&c, yes, nth))
+      let _ = c.ended.set(index = wrap(no.ended + nth - 1), item = ended(&c, no, nth))
+    }
+    return Pir.Span(at = merged.at, count = sat(merged.count - 1))
+  }
+  return merged
+}
+
 // The same, and what is known where the two ways meet.
-positional fn meet(c: &Checking.Checking, ask: u32, merged: Pir.Span, yes: Went, no: Went, answers: Pir.Answers) {
+positional fn meet(c: &Checking.Checking, ask: u32, all: Pir.Span, yes: Went, no: Went, answers: Pir.Answers) {
   if not c.goes_on() { return }
+  let merged = without_left(&c, all, yes, no)
   let known = c.saved.count
   for k in 0..merged.count { c.kept.push(&c.saved, current(&c, merged, k)) }
   gather(&c, ask, merged, yes, no, answers)
@@ -411,6 +430,7 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
       c.gives_over.count = min(c.gives_over.count, handed)
     }
     let was = now.part
+    let before = (c.locals.get(c.left) else Checking.Local()).value
     now = if was == .whole then statement(&c, at) else second(&c, at, now)
     hand_over(&c)
     if not c.goes_on() { return }
@@ -422,7 +442,7 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
     let leaves = if was == .given then false
         else if now.part == .given then may_leave(&c, value)
         else if ran == .turns then may_return(&c, body(&c, at))
-        else may_leave(&c, if ran == .past then past(&c, at) else at)
+        else may_leave(&c, if ran == .past then past(&c, at) else at) and has_left(&c, before)
     let from = if now.part == .whole then next else at
     if from != nowhere and now.part == .given and c.kind(value) == .Block {
       behind(&c, node, at, now, 0) else { c.stop(.deep_statements, from) }
@@ -441,6 +461,11 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
     }
     at = from
   }
+}
+
+// Whether something since wrote `left`, which was [before]. An `else` that nothing leads to does not.
+positional fn has_left(c: &Checking.Checking, before: u32) -> bool {
+  return not c.leaves or c.dead or (c.locals.get(c.left) else Checking.Local()).value != before
 }
 
 positional fn nested(
@@ -960,7 +985,7 @@ positional fn asked_for(c: &Checking.Checking, node: u32) -> Asked {
   found.range = c.range(found)
   Records.reach(&c, found)
   own.kept = Elses.back(&c, from)
-  let all = Gathers.gathered(&c, from, found, Checking.Found(), true)
+  let all = Gathers.gathered(&c, from, found, Checking.Found(), true, c.name(c.word(node, 1)))
   own.there = all.there
   own.value = all.value
   return own
@@ -1028,7 +1053,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
     found.range = c.range(found)
     Records.reach(&c, found)
     let kept = Elses.back(&c, from)
-    let all = Gathers.gathered(&c, from, found, Checking.Found(), true)
+    let all = Gathers.gathered(&c, from, found, Checking.Found(), true, c.name("kept"))
     let mark = c.learned.mark()
     Elses.require(&c, all.there)
     c.learned.again(&c.draft, kept)

@@ -616,12 +616,15 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   own.exact = want.exact and sign(text).carries
   // The limits of the place are those of the whole and not of its operands.
   if own.kind.is_integer() { own.type = c.plain(own.kind) }
+  let from = c.draft.here()
   let one = expression(&c, left, own)
   if Addresses.is_one(&c, one) and (op == .add or op == .subtract) {
     let by = expression(&c, right, Checking.Want())
     return Addresses.past(&c, one, by, op == .subtract, node)
   }
   let two = expression(&c, right, Natives.beside(own, one))
+  // What needs no variable is worked out behind all that the other operand has one for.
+  if c.fails and one.gives == .value and one.ease == .always { c.draft.lower(from, one.value) }
   if Lanes.is_one(&c, one) or Lanes.is_one(&c, two) { return by_lanes(&c, op, one, two, own, node) }
   if one.gives == .parts or two.gives == .parts {
     let is_logic = op == .bits_and or op == .bits_or or op == .bits_xor
@@ -2196,11 +2199,11 @@ positional fn settle(c: &Checking.Checking, from: u32, first: u32) {
       one = code.place(one).after
     }
     if last == nowhere { continue }
-    let next = code.place(last).after
+    let next = code.place(c.draft.past_zeros(last)).after
     if next == nowhere {
       code.remove(step)
       code.put_last(step, c.draft.region)
-    } else {
+    } else if next != step {
       code.move(step, next)
     }
   }
@@ -3287,11 +3290,11 @@ positional fn checked(
       leaf.after = before
       let _ = c.parts.set(index = wrap(other.parts.at + last), item = Operators.held(&c, leaf))
     }
-    let made = Gathers.gathered(&c, from, one, other, false).value
+    let made = Gathers.gathered(&c, from, one, other, false, c.name("kept")).value
     c.learned.recall(&c.draft, kept)
     return Optionals.kept(&c, made)
   }
-  let made = Gathers.gathered(&c, from, one, Checking.Found(), true)
+  let made = Gathers.gathered(&c, from, one, Checking.Found(), true, c.name("kept"))
   c.learned.recall(&c.draft, kept)
   let _ = c.draft.open()
   let yes = c.draft.shut(was)

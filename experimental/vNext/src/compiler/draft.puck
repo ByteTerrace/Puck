@@ -233,6 +233,7 @@ export positional fn sink(d: &Draft, from: u32, reads: [u32]) {
   var last = code.ends(d.region).last
   while last != nowhere and last != from and not works(&d, last) bound nowhere { last = code.place(last).before }
   if last == nowhere or last == from { return }
+  last = past_zeros(&d, last)
   for value in reads {
     let maker = code.maker(value)
     if code.step(maker).op != .offset or code.place(maker).region != d.region { continue }
@@ -265,6 +266,7 @@ export positional fn lower(d: &Draft, from: u32, value: u32) {
   while last != nowhere and last != from and not is_kept(&d, last) bound nowhere { last = code.place(last).before }
   let is_there = last != nowhere and last != from
   if not is_there and code.place(code.maker(value)).region == d.region { return }
+  if is_there { last = past_zeros(&d, last) }
   // The steps go in front of `to`, from the last one on.
   var to = if is_there then code.place(last).after else code.ends(d.region).first
   let all = stack([u32; 8])
@@ -286,13 +288,28 @@ export positional fn lower(d: &Draft, from: u32, value: u32) {
   }
 }
 
+/// The last of the zeros that the variables for the values of the step [at] begin with, which stand behind it.
+export positional fn past_zeros(d: &Draft, at: u32) -> u32 {
+  let code = &d.code
+  var last = at
+  for nth in 0..code.give_count(at) {
+    let next = code.place(last).after
+    if next == nowhere or code.step(next).op != .constant { break }
+    let zero = code.result(next)
+    let range = d.known(zero).range
+    if range.low != 0 or range.high != 0 or code.type(zero) != code.type(code.give_at(at, nth)) { break }
+    last = next
+  }
+  return last
+}
+
 /// The last step behind [after], in the region where steps are put, that has a value of its own where an `else` stands
 /// around, or [after] itself.
 export positional fn last_kept(d: &Draft, after: u32) -> u32 {
   if d.code.place(after).region != d.region { return after }
   var last = d.code.ends(d.region).last
   while last != nowhere and last != after bound nowhere {
-    if is_kept(&d, last) { return last }
+    if is_kept(&d, last) { return past_zeros(&d, last) }
     last = d.code.place(last).before
   }
   return after
