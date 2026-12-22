@@ -25,6 +25,14 @@ public static unsafe partial class Front {
     /// <summary>The file with the seed that this process reads sources with in place of its own. Set it before the first source is read.</summary>
     public static string? From { get; set; }
 
+    /// <summary>
+    /// What the tables of the front end hash from (<c>Pages.System.secret</c>): 0, so that every run of this tool can be repeated, or the number in <see cref="HashedBy"/>.
+    /// It decides nothing but where a table looks first, which <c>puckc hashes</c> tries.
+    /// </summary>
+    static ulong Hashed => Environment.GetEnvironmentVariable(HashedBy) is { Length: > 0 } said ? ulong.Parse(said, System.Globalization.CultureInfo.InvariantCulture) : 0;
+    /// <summary>The variable that gives <see cref="Hashed"/> another number, for the processes of <c>puckc hashes</c>.</summary>
+    public const string HashedBy = "PUCK_HASHES";
+
     /// <summary>The code, where each function that <c>src/compiler/front.puck</c> exports is entered in it, and the <c>Pages.System</c> that all memory comes from, which stays for as long as the process.</summary>
     sealed record Made(Mapped Code, Dictionary<string, nint> Entries, nint System);
 
@@ -54,7 +62,7 @@ public static unsafe partial class Front {
         var from = NativeLibrary.Load(library);
         nint[] gives = [.. names.Select(n => NativeLibrary.GetExport(from, n)).Select(at => OperatingSystem.IsWindows() ? Bridge(at) : at), 0, 0];
         var system = (nint)NativeMemory.AllocZeroed(64);
-        ((delegate* unmanaged<nint, uint, nint, nint, nint, nint, void>)entries["system"])(system, OperatingSystem.IsWindows() ? 1u : 2u, gives[0], gives[1], gives[2], gives[3]);
+        ((delegate* unmanaged<nint, uint, nint, nint, nint, nint, ulong, void>)entries["system"])(system, OperatingSystem.IsWindows() ? 1u : 2u, gives[0], gives[1], gives[2], gives[3], Hashed);
         return new Made(code, entries, system);
     });
 

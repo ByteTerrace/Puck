@@ -1022,7 +1022,7 @@ public sealed partial class Lowering {
                 }
                 case Hashed h: {
                     var (of, seed) = (Eval(h.A), h.Seed is null ? null : One(h.Seed));
-                    return [of.Any(v => v.Type.IsOpen) ? Emit(v => new HashValues(v, of, seed), "h", PType.Of(Kind.U64)) : Hashing.Of(of, seed, Emit, (type, n) => Constant(type, n))];
+                    return [of.Any(v => v.Type.IsOpen) ? Emit(v => new HashValues(v, of, seed), "h", PType.Of(Kind.U64)) : Hashing.Of(of, seed, Emit, (type, n) => Constant(type, n), owner.module.Name == Hashing.In)];
                 }
                 case ChecksumStep c: {
                     var (state, word) = (One(c.State), One(c.Word));

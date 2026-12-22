@@ -19,7 +19,7 @@ public static class Bodies {
         static readonly ConditionalWeakTable<Function, Own> all = [];
         public static Own Of(Function f) => all.GetValue(f, static f => new(f));
 
-        public string[] Uses => field ??= [.. Rewrite.All(f.Body).SelectMany<Instr, string>(i => i switch { Call c => [c.Callee, .. c.With.SelectMany(w => w.Symbols)], Lookup l => [l.Table], AddressOf a => [a.Symbol], Pir.Split s => [s.Body], _ => [] }).Distinct()];
+        public string[] Uses => field ??= [.. Rewrite.All(f.Body).SelectMany<Instr, string>(i => i switch { Call c => [c.Callee, .. c.With.SelectMany(w => w.Symbols)], Lookup l => [l.Table], AddressOf a => [a.Symbol], Pir.Split s => [s.Body], HashValues => [Hashing.BeginOutside, Hashing.MixOutside], _ => [] }).Distinct()];
         public Digest Text => (text ??= new(Hash(Printer.Print(new Module("", Seq<PushBlock>.Empty, new[] { f }))))).Value;
         StrongBox<Digest>? text;
         /// <summary>How often it calls each function, and the symbols whose address it takes.</summary>
