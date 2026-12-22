@@ -1,11 +1,11 @@
 /// Reads and writes the install record and the index of worlds (`spec/release.md` §4). The install record tracks the
 /// active launcher and release. The index has an entry for each world, filed under the world whose question started it,
-/// so that a launch reads no more of it than it runs. Only the selector and the launcher modify them, through this
-/// module. Each is stored twice, with a number and a trailing SHA-256 digest, and overwritten in place, one copy after
-/// the other, so an interrupted write damages at most one. The entries that a save changes are first moved into the
-/// store together, as one file, a [Round]. From then on they count, and whoever finds that file moves them into the
-/// index if the one who wrote it did not get to it. This module is raw because records are copied verbatim to and from
-/// disk.
+/// so that a launch reads no more of it than it runs. Those of worlds that are asleep lie apart, and are read when a
+/// question wakes them. Only the selector and the launcher modify them, through this module. Each is stored twice, with
+/// a number and a trailing SHA-256 digest, and overwritten in place, one copy after the other, so an interrupted write
+/// damages at most one. The entries that a save changes are first moved into the store together, as one file, a
+/// [Round]. From then on they count, and whoever finds that file moves them into the index if the one who wrote it did
+/// not get to it. This module is raw because records are copied verbatim to and from disk.
 raw module Records
 import Os
 import Boots
@@ -27,9 +27,11 @@ export struct Record {
   digest: [u8; 32]
 }
 
-/// On-disk entry of one world (tag "puck.indexed.v1") with its checkpoint content digests (all zeros when absent).
+/// On-disk entry of one world (tag "puck.indexed.v2") with its checkpoint content digests (all zeros when absent).
 export struct World {
   tag: [u8; 16] number: u64
+  asleep: u32          /// 1 if no launch runs this world until a question wakes it
+  moved: u32           /// 1 if the save that wrote this entry sent the world to sleep or woke it
   identity: Identities.Identity
   newer: [u8; 32]
   older: [u8; 32]      /// checkpoint digest that [newer] resumed from
@@ -38,13 +40,20 @@ export struct World {
 }
 
 /// Where an entry lies: under the WorldId of its maker, or zeros for a world that runs by itself, and its own WorldId.
-/// All zeros stand for the install record.
-export struct Name { maker: [u8; 32] id: [u8; 32] }
+/// All zeros stand for the install record. [read_world] finds out whether the world is asleep.
+export struct Name { maker: [u8; 32] id: [u8; 32] asleep: bool }
 
-/// Writes where the entry of the world [of] lies to [to].
+/// Writes where the entry of the world [of] lies to [to], if it is awake.
 export fn name_of(of: &Identities.Identity, to: &Name) {
   to.maker = of.maker
   of.world_id(to.id)
+  to.asleep = false
+}
+
+// Writes where the entry one lies to to.
+positional fn place_of(one: &World, to: &Name) {
+  name_of(of = &one.identity, to = &to)
+  to.asleep = one.asleep != 0
 }
 
 /// What reading the two copies found, from their number and digest. The higher of two counts when neither is whole.
@@ -63,7 +72,7 @@ export struct Round {
   pages: ptr           // The file: its tag, the entries, and the SHA-256 digest of both. Behind them is what they follow.
   draft: [u8; 16]      // [Cas.draft] of the file
 }
-const round_tag: [u8] = "puck.round.v1\0\0\0"
+const round_tag: [u8] = "puck.round.v2\0\0\0"
 const round_most: u64 = 16 + Boots.worlds_most * size(World) + 32
 
 // The digest at the end of the last round of this process whose entries are all in the index.
@@ -82,24 +91,26 @@ positional fn is_install(name: &Name) -> bool { return Views.is_zero(of = name.i
 
 positional fn tag_of(name: &Name) -> [u8] where length(result) == 16 {
   if name.is_install() { return "puck.install.v3\0" }
-  return "puck.indexed.v1\0"
+  return "puck.indexed.v2\0"
 }
 
-// The folder of the entries of one maker.
-positional fn index_of(maker: [u8; 32], copy: u32, out: &[u8; 1024]) -> ptr {
-  return Cas.path_of(after = if copy == 0 then "/index-a/" else "/index-b/", name = maker, out = &out)
+// The folder of the folders with the entries of each maker, for the worlds that are asleep or for the others.
+positional fn index(asleep: bool, copy: u32) -> [u8] {
+  if asleep { return if copy == 0 then "/asleep-a/" else "/asleep-b/" }
+  return if copy == 0 then "/index-a/" else "/index-b/"
 }
 
 positional fn path_of(name: &Name, copy: u32, out: &[u8; 1024]) -> ptr {
   if name.is_install() {
     return Cas.path_of(after = if copy == 0 then "/install-a" else "/install-b", name = "", out = &out)
   }
-  return Cas.path_in(folder = index_of(name.maker, copy, stack([u8; 1024])), name = name.id, out = &out)
+  return Cas.path_in(folder = name.folder_of(copy, stack([u8; 1024])), name = name.id, out = &out)
 }
 
 // The folder that a copy lies in.
 positional fn folder_of(name: &Name, copy: u32, out: &[u8; 1024]) -> ptr {
-  return if name.is_install() then address(Cas.root()) else index_of(name.maker, copy, &out)
+  if name.is_install() { return address(Cas.root()) }
+  return Cas.path_of(after = index(name.asleep, copy), name = name.maker, out = &out)
 }
 
 positional fn number_of(record: [u8]) -> u64 { return load(u64, address(record) + 16) }
@@ -130,8 +141,9 @@ positional fn read_bytes(bytes: [u8], name: &Name, to: &[u8]) -> Found {
   if end != length(to) { return .damaged }
   Views.copy(to = to, from = bytes)
   if name.is_install() { return .whole }
-  let of = &World(address(to)).identity
-  return if of.maker == name.maker and of.matches_world_id(name.id) then .whole else .damaged
+  let one = &World(address(to))
+  let fits = one.identity.maker == name.maker and one.identity.matches_world_id(name.id)
+  return if fits and (one.asleep != 0) == name.asleep then .whole else .damaged
 }
 
 // The other copy may then be stale and lose later progress.
@@ -158,13 +170,26 @@ export fn take_lock() -> u64 {
   return Cas.lock_file(path = path, until = Cas.waits_until())
 }
 
+// Reads as [newest] does, and looks for a world that is not among those awake among those asleep. Leaves in name where it
+// was found.
+positional fn find(name: &Name, to: &[u8]) -> Found {
+  let copy = stack([u32; 1])
+  name.asleep = false
+  let found = name.newest(to, copy)
+  if found != .missing or name.is_install() { return found }
+  name.asleep = true
+  let there = name.newest(to, copy)
+  name.asleep = there != .missing
+  return there
+}
+
 positional fn read_newest(name: &Name, to: &[u8]) -> Found {
-  let found = name.newest(to, stack([u32; 1]))
+  let found = name.find(to)
   if found == .whole or found == .missing { return found }
   // Retry under the lock in case the unlocked read overlapped a concurrent write.
   let lock = take_lock()
   if lock == 0 { return .unreadable }
-  let again = name.newest(to, stack([u32; 1]))
+  let again = name.find(to)
   Os.close(file = lock)
   return again
 }
@@ -176,7 +201,7 @@ positional fn bytes_of_world(r: &World) -> &[u8] { return view_from_pointer(&[u8
 /// [refuse].
 export fn read(to: &Record) -> Found { return read_newest(stack(Name), to.bytes_of()) }
 
-/// Reads the newest valid entry of the world [name] into [to].
+/// Reads the newest valid entry of the world [name] into [to], whether it is awake or asleep.
 export fn read_world(name: &Name, to: &World) -> Found { return name.read_newest(to.bytes_of_world()) }
 
 // Only an empty directory can be removed, so testing removal never deletes what is in it.
@@ -317,7 +342,7 @@ export fn change(r: &Round, next: &World) {
   let was = &r.follows()[i] else { return }
   was = next.digest
   let name = stack(Name)
-  name_of(of = &next.identity, to = &name)
+  next.place_of(&name)
   name.seal(next.bytes_of_world())
   entry = next
   r.count = min(i + 1, Boots.worlds_most)
@@ -352,7 +377,7 @@ export fn place_round(r: &Round) -> Replaced {
   let was = r.follows()
   let name = stack(Name)
   for i in 0..min(length(entries), length(was)) {
-    name_of(of = &entries[i].identity, to = &name)
+    entries[i].place_of(&name)
     if not name.put_world(&entries[i], Views.is_zero(of = was[i])) { return .kept }      // [finish_round] goes on.
   }
   Views.copy(to = Ended(address(ended)).digest, from = digest_of(r.file_of()))
@@ -378,7 +403,7 @@ positional fn may_place(r: &Round) -> Replaced {
   for i in 0..min(length(entries), length(was)) {
     name_of(of = &entries[i].identity, to = &name)
     Views.clear(of = now.bytes_of_world())
-    let found = name.newest(now.bytes_of_world(), stack([u32; 1]))
+    let found = name.find(now.bytes_of_world())
     if found != .whole and found != .missing { return .refused }
     if now.digest != was[i] { return .changed }
   }
@@ -447,29 +472,37 @@ positional fn put_all(bytes: [u8], path: ptr) -> Found {
   for i in 0..count {
     let one = &entries[i]
     name_of(of = &one.identity, to = &name)
-    let found = name.newest(now.bytes_of_world(), stack([u32; 1]))
+    let found = name.find(now.bytes_of_world())
     if found.is_unsafe() { return found }
     // One with the same number may not be on the disk yet, so it is written again.
     if found == .whole and now.number > one.number { continue }
+    one.place_of(&name)
     if not name.put_world(&one, found != .whole) { return .unreadable }
   }
   return .whole
 }
 
-// Writes the entry [one] of a round to both of its places, or removes both. [new] says that its folders may be missing.
+// Writes the entry [one] of a round to both of its places, or removes both. [new] says that its folders may be missing. An
+// entry that has moved leaves the places where it was, once it is in the others.
 positional fn put_world(name: &Name, one: &World, new: bool) -> bool {
   if Views.is_zero(of = one.newer) { return name.remove_world() }
   let bytes = one.bytes_of_world()
-  return (not new or make_index(name.maker))
+  let there = ((not new and one.moved == 0) or name.make_index())
       and name.write_copy(0, bytes, .later) == .kept
       and name.write_copy(1, bytes, .later) == .kept
+  if not there or one.moved == 0 { return there }
+  name.asleep = not name.asleep
+  return name.unlink(0, .later) and name.unlink(1, .later)
 }
 
-positional fn make_index(maker: [u8; 32]) -> bool {
-  return Cas.make_folder("/index-a", "")
-      and Cas.make_folder("/index-a/", maker)
-      and Cas.make_folder("/index-b", "")
-      and Cas.make_folder("/index-b/", maker)
+positional fn make_index(name: &Name) -> bool {
+  for copy in 0..2 {
+    let folder = index(name.asleep, copy)
+    if not Cas.make_folder(folder[0..sat(length(folder) - 1)], "") or not Cas.make_folder(folder, name.maker) {
+      return false
+    }
+  }
+  return true
 }
 
 /// Makes the entry of a new world, whose identity [r] has. The caller holds [take_lock] and has seen that there is
@@ -477,7 +510,7 @@ positional fn make_index(maker: [u8; 32]) -> bool {
 export fn make_world(r: &World) -> Replaced {
   let name = stack(Name)
   name_of(of = &r.identity, to = &name)
-  return if make_index(name.maker) then name.make_both(r.bytes_of_world()) else .refused
+  return if name.make_index() then name.make_both(r.bytes_of_world()) else .refused
 }
 
 // Removes the entry of the world name.
@@ -485,7 +518,8 @@ positional fn remove_world(name: &Name) -> bool {
   let gone = name.unlink(0, .later) and name.unlink(1, .later)
   // What it started has gone before it, so its own folders are empty.
   for copy in 0..2 {
-    if gone { let _ = Os.remove_dir(path = index_of(name.id, copy, stack([u8; 1024]))) }
+    let own = Cas.path_of(after = index(false, copy), name = name.id, out = stack([u8; 1024]))
+    if gone { let _ = Os.remove_dir(path = own) }
   }
   return gone
 }
@@ -523,14 +557,14 @@ fn take_name(given: ptr, name: ptr) {
 }
 
 positional fn read_names(maker: [u8; 32], copy: u32, to: &Names) -> bool {
-  let folder = index_of(maker, copy, stack([u8; 1024]))
+  let folder = Cas.path_of(after = index(false, copy), name = maker, out = stack([u8; 1024]))
   return Os.each_file(path = folder, given = address(to), visit = address(take_name))
       or Cas.note(what = "list", path = folder)
 }
 
-/// Reads the entries of the worlds that the questions of [maker] started into [to], or for zeros those of the worlds
-/// that run by themselves, in the order of their WorldIds. Hand any answer but [Found.whole] to [refuse_index], with
-/// [to.name].
+/// Reads the entries of the worlds awake that the questions of [maker] started into [to], or for zeros those of the
+/// worlds that run by themselves, in the order of their WorldIds. Hand any answer but [Found.whole] to [refuse_index],
+/// with [to.name].
 export fn list(maker: [u8; 32], to: &List) -> Found {
   to.name.maker = maker
   to.name.id = 0

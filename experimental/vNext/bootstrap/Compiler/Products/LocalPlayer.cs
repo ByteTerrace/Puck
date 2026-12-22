@@ -242,9 +242,9 @@ public static partial class LocalPlayer {
             Show(world.World, world.World, end);
         }
         foreach (var row in now.Worlds.Where(w => w.Of.Started)) {
-            if (Last(root, row) is { } end) Show(row.Of.Family, $"{row.Of.Family} {row.Of.World.ToString()[..8]}", end);
+            if (Last(root, row) is { } end) Show(row.Of.Family, $"{row.Of.Family} {row.Of.World.ToString()[..8]}", end, row.Asleep);
         }
-        void Show(string family, string title, Checkpoint end) {
+        void Show(string family, string title, Checkpoint end, bool asleep = false) {
             // An edit that the node refused leaves a world on an earlier plan.
             var last = Files.LoadPlan(objects, family, end.Plan.ToString());
             var arena = PlaySnapshot.Arena(end, Save(root, end.Snapshot));
@@ -262,7 +262,8 @@ public static partial class LocalPlayer {
             foreach (var b in last.Plan.Blocks.Skip(1))
                 Print(b.Key, last.Layouts[b.Layout].Root, arena.Slice((int)b.Offset, (int)b.Size), called);
             Waiting(end.Tick);
-            if (end.Plan != latest.Worlds.Single(w => w.World == family).Plan.Hash) {
+            // One that is asleep takes the edits when a question wakes it.
+            if (!asleep && end.Plan != latest.Worlds.Single(w => w.World == family).Plan.Hash) {
                 behind++;
                 Console.Error.WriteLine($"World `{title}` does not run your latest edit. The line above with `refused` says why; without one, the play ended first.");
             }
