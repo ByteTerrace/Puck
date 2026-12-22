@@ -42,14 +42,18 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
     readonly OrderedDictionary<Digest, ModuleProduct> built = [];
     /// <summary>Most recent product per module name, used for incremental reuse.</summary>
     readonly Dictionary<string, ModuleProduct> latest = new(StringComparer.Ordinal);
-    internal Func<Tree, IReadOnlyDictionary<string, ModuleInterface?>, Action<string, Reference>>? CheckedTree { get; init; }
+    internal Func<Tree, IReadOnlyDictionary<string, ModuleInterface?>, Action<Syntax, Reference>>? CheckedTree { get; init; }
+    /// <summary>Finds a module that the program does not hold, by its name, for the links that lead to it.</summary>
+    internal Func<string, Source?> Beyond { get; init; } = name => Programs.StandardModules().GetValueOrDefault(name.ToLowerInvariant()) is { } file ? Files.Read(Programs.Standard!, file) : null;
     sealed class Parsed(Tree tree, IReadOnlyList<Diagnostic> errors) {
         public Tree Tree { get; } = tree;
         public IReadOnlyList<Diagnostic> Errors { get; } = errors;
-        /// <summary>What <see cref="Words"/> says of the comments, and what the modules imported then offered.</summary>
-        public (string Offered, IReadOnlyList<Diagnostic> Said)? Comments { get; set; }
+        /// <summary>What <see cref="Words"/> says of the comments, and the modules that it asked for.</summary>
+        public (Dictionary<string, Syntax?> Asked, IReadOnlyList<Diagnostic> Said)? Comments { get; set; }
     }
     readonly Dictionary<Source, Parsed> parsed = [];
+    /// <summary>What <see cref="Beyond"/> found, read once for the session.</summary>
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, Syntax?> beyond = new(StringComparer.Ordinal);
     readonly Dictionary<string, WorldProduct> running = new(StringComparer.Ordinal);
     /// <summary>True for standard sources alone. Mixed programs skip running standard-library examples.</summary>
     bool ours;
@@ -252,22 +256,20 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             }
         }
 
-        // Checks the comments of a tree, or says again what was found while its imports offered the same. A comment can name nothing else elsewhere.
+        // Checks the comments of a tree, or says again what was found while the modules that its links name were the same.
         IReadOnlyList<Diagnostic> Comments(Tree tree) {
-            if (CheckedTree?.Invoke(tree, faces) is { } mention) {
-                var told = new Diagnostics();
-                Words.Check(tree, faces, told, mention);
-                return told.All;
-            }
-            var known = parsed[tree.Source];
-            var offered = string.Join('\n', tree.Root.Nodes.SelectMany(Checker.ImportsOf).Select(i => i.Name).Distinct()
-                .Select(i => !faces.TryGetValue(i, out var face) ? $"{i} is unknown" : face is null ? $"{i} is broken" : $"{i} {face.Hash} without {string.Join(' ', face.Untold.Order(StringComparer.Ordinal))}"));
-            if (known.Comments is not { } comments || comments.Offered != offered) {
-                var said = new Diagnostics();
-                Words.Check(tree, faces, said);
-                known.Comments = comments = (offered, said.All);
-            }
-            return comments.Said;
+            var mention = CheckedTree?.Invoke(tree, faces);
+            if (mention is null && parsed[tree.Source].Comments is { } known && known.Asked.All(a => Named(a.Key) == a.Value)) return known.Said;
+            var (told, asked) = (new Diagnostics(), new Dictionary<string, Syntax?>(StringComparer.Ordinal));
+            Words.Check(tree, name => asked.TryGetValue(name, out var it) ? it : asked[name] = Named(name), names, told, mention);
+            parsed[tree.Source].Comments = (asked, told.All);
+            return told.All;
+        }
+        Syntax? Named(string name) => modules.TryGetValue(name, out var it) || interfaces.TryGetValue(name, out it) ? it : beyond.GetOrAdd(name, Unread);
+        Syntax? Unread(string name) {
+            if (Beyond(name) is not { } source) return null;
+            var top = Parse(source).Tree.Root.Nodes.Find(n => n.Kind is SyntaxKind.Module or SyntaxKind.Interface && Checker.NameOf(n, 1) == name);
+            return top.Tree is null ? null : top;
         }
 
         // Calls an edit a fix, or shows it after a syntax error, only if the edited source brings no new message.

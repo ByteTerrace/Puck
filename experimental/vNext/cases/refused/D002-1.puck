@@ -2,6 +2,10 @@
 module Main
 raw module Kinds
 export struct Shape { side: u32 }
-// says D002 suggestion
-/// The side of `t`.
-export fn grow(s: &Shape) -> u32 { return s.side }
+// says D002 suggestion "[shape]"
+/// The side of [shap].
+export fn grow(shape: &Shape) -> u32 {
+  // says D002 suggestion "[Shape.side]", D002 suggestion "[shape.side]"
+  // What [Shape.sid] has, or [shape.sdie].
+  return shape.side
+}
