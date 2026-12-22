@@ -1,32 +1,12 @@
 # Standard modules
 
-From `experimental/vNext`, run `puckc reference src/std` for signatures and examples.
-Write `import Vectors` and `puckc` finds the module and its imports
-automatically, in whichever folder it lies. The folders are for readers, and no import names one.
-Name each new file after its module.
-See [shader overloads](../../spec/lang.md#built-ins) for float calls.
+`import Vectors` resolves by module name anywhere under `src/std`.
+Folders group related sources. Name files after their modules.
+Use `puckc reference src/std` for the [library](../../README.md).
 
-| Folder | What is in it |
-|---|---|
-| `maths` | whole numbers, bits and primes; angles, vectors and rotations; random draws and noise |
-| `physics` | solids and how they touch, sweep and spring; which bodies are near each other, and flocks |
-| `text` | bytes read and written as text, UTF-8, and the automata that search it |
-| `memory` | views and bytes, and room from the system: pages, arenas, heaps |
-| `collections` | lists, maps, queues and populations, and sorting |
-| `hashing` | SHA-256, SHA-384 and XXH3, and the check of a P-384 signature |
+Keep host and OS calls outside this tree. [Paging](../os/paging.puck)
+supplies system function addresses to [Pages](memory/pages.puck).
+Pass a [memory source](../../spec/lang.md#room-from-a-source) to code
+that needs to grow. Its owner controls the allocation lifetime.
 
-What fits none of them lies beside this page: what the node and the launcher share, the processor's features, gamepads and boards.
-
-Memory that grows while the code runs comes from a source, [`Memory.Source`](memory/memory.puck), which code is handed as
-`from: &Memory.Source` and asks with [`room`](../../spec/lang.md#room-from-a-source).
-
-| Module | What it is |
-|---|---|
-| [Memory](memory/memory.puck) | the source: what gives room, whoever it is |
-| [Arenas](memory/arenas.puck) | room taken piece by piece and given back all at once, from the system or out of a buffer |
-| [Rooms](collections/rooms.puck) | the lists of [Lists](collections/lists.puck) and the maps of [Maps](collections/maps.puck), growing by themselves from a source |
-| [Pages](memory/pages.puck) | addresses and pages from the system, which an arena stands on |
-
-Keep these modules independent of the host and OS. Pages is handed the addresses of the system's functions, and a node
-finds them with [Paging](../os/paging.puck). Use [P384](hashing/p384.puck) only
-for public data. Its operations take variable time.
+Use [P384](hashing/p384.puck) only on public data. Its operations take variable time.
