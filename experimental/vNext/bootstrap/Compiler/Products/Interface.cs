@@ -11,6 +11,8 @@ public sealed record InterfaceExport(string Name, Signature Signature, Seq<Ty> P
     public Seq<string>? Names { get; init; }
     /// <summary>What the function says of its parameters and its result beside each other.</summary>
     public Seq<Fact> Facts { get; init; } = Seq<Fact>.Empty;
+    /// <summary>Which views that it is given the function may keep, and where, in order; null if it counts as keeping all, as one of an <c>interface</c> does.</summary>
+    public Seq<KeptView>? Keeps { get; init; }
     /// <summary>Reason this function cannot be called from shaders, or null.</summary>
     public string? OutsideGpu { get; init; }
     /// <summary>Index of the <c>asker</c> parameter, which lets other worlds ask for this function, or null.</summary>
@@ -50,6 +52,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     const int WithFacts = 128;
     /// <summary>Set in the code of a struct whose values are written by the order of its members.</summary>
     const int ByOrder = 64;
+    /// <summary>In place of the count of the views that a function keeps, says that it counts as keeping all.</summary>
+    const int KeepsAll = 255;
     const int IsRaw = 1, Implements = 2, OfRaw = 4, HasNumbers = 8, HasLanes = 16, HasAskers = 32, HasScripts = 64;
     bool Asked => Askable.Any(e => e.Asker is not null);
     bool Laned => Generics.Any(g => g.Span.Length > 0);
@@ -207,6 +211,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             WriteNames(rest, e.Names ?? Seq<string>.Empty);
             rest.Str(e.OutsideGpu ?? "");
             WriteFacts(rest, e.Facts);
+            rest.U8(e.Keeps is { Count: < KeepsAll } some ? some.Count : KeepsAll);
+            foreach (var k in e.Keeps is { Count: < KeepsAll } each ? each : []) rest.U8(k.Of).U8(k.Deep).U8(k.Into).U8(k.At);
             if (Asked) rest.U8(e.Asker is { } at ? at + 1 : 0);
         }
         rest.U32(exports.Count);
@@ -302,6 +308,11 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
             var positional = r.U8("positional flag") == 1;
             export = export with { Names = ReadNames(ref r) is var names && positional ? null : names, OutsideGpu = r.Str("non-GPU reason", "PLN99") is { Length: > 0 } outside ? outside : null };
             export = export with { Facts = ReadFacts(ref r) };
+            if (r.U8("count of views kept") is < KeepsAll and var many) {
+                var keeps = new KeptView[many];
+                for (var k = 0; k < many; k++) keeps[k] = new(r.U8("view kept"), r.U8("view kept"), r.U8("view kept"), r.U8("view kept"));
+                export = export with { Keeps = keeps };
+            }
             return (flags & HasAskers) != 0 && r.U8("asker") is > 0 and var asker ? export with { Asker = asker - 1 } : export;
         }
         var exports = new List<InterfaceExport>();

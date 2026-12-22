@@ -183,7 +183,7 @@ public sealed partial class Checker {
     Invoke Placing(string function, Syntax s, MemoryRead at, params Expr[] args) {
         if (!module.Imports.Contains(PlacesIn)) module.Imports.Add(PlacesIn);
         var export = doors.To(PlacesIn)!.Function(function)!;
-        var symbol = new ExternalSymbol($"{PlacesIn}.{export.Name}", Convention.Puck, PlacesIn, export.Name, null, export.Parameters, export.Result, false, export.Effect, default) { OutsideGpu = export.OutsideGpu };
+        var symbol = SymbolOf(PlacesIn, export);
         Use(symbol);
         current.OutsideCalls.Add((symbol, s.Span));
         current.Effect |= export.Effect;

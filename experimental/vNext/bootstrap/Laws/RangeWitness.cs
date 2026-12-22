@@ -361,7 +361,7 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
                 {
                 if (!tables.TryGetValue((at.Module, s.Symbol), out var place)) {
                     laid.Add([.. table.Values.SelectMany(x => Bytes((BigInteger)x, Size(table.Element)))]);
-                    tables.Add((at.Module, s.Symbol), place = (BigInteger)(FirstTable + laid.Count) << BlockBits);
+                    tables.Add((at.Module, s.Symbol), place = (BigInteger)(FirstTable + laid.Count - 1) << BlockBits);
                 }
                 return [[place]];
             }
@@ -461,10 +461,13 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
     // ---- memory: each buffer is a block of its own, and an address is its number and the byte in it
 
     const int BlockBits = 32;
+    // The number of the first buffer. Raw code takes an address from a drawn number too, and those lie around the constants of a function: ten seconds in
+    // nanoseconds would be a place in the second buffer if they were counted from 1. This one stands in no source.
+    const int FirstBuffer = 0x2F1D_3A57;
     readonly List<byte[]> blocks = [];
 
     // A constant table lies in one place, however often its address is taken. Its blocks are numbered behind all buffers.
-    const int FirstTable = 1 << 30;
+    const int FirstTable = 0x4B3A_17C5;
     readonly List<byte[]> laid = [];
     readonly Dictionary<(ModuleSymbol, string), BigInteger> tables = [];
 
@@ -472,13 +475,14 @@ sealed class RangeWitness(Func<string, ModuleSymbol?> modules) {
     public void Clear() => blocks.Clear();
     public BigInteger Place(byte[] bytes) {
         blocks.Add(bytes);
-        return (BigInteger)blocks.Count << BlockBits;
+        return (BigInteger)(FirstBuffer + blocks.Count - 1) << BlockBits;
     }
 
     (byte[] Bytes, int Offset) Block(BigInteger address) {
         // A drawn address may be any number of 64 bits.
-        var block = (long)(address >> BlockBits) - 1;
-        if (block >= FirstTable && block - FirstTable < laid.Count) return (laid[(int)block - FirstTable], (int)Unsigned(address, BlockBits));
+        var block = (long)(address >> BlockBits);
+        if (block >= FirstTable && block - FirstTable < laid.Count) return (laid[(int)(block - FirstTable)], (int)Unsigned(address, BlockBits));
+        block -= FirstBuffer;
         if (block < 0 || block >= blocks.Count) throw new Uncovered("an address that no buffer gave");
         return (blocks[(int)block], (int)Unsigned(address, BlockBits));
     }

@@ -104,7 +104,7 @@ Use `puckc ask Chance` for signatures and summaries in file order. A lowercase q
 
 | Habit | What `.puck` requires |
 |---|---|
-| Positional or reordered call args | Name arguments and struct members in declaration order: `f(a = x, b = y)` (`T033`, `T021`). A `positional struct` for the rows of a table takes none: `const spellings: [Spelling] = [("add", .add, .two), ...]` (`experimental/vNext/cases/spellings.puck`). |
+| Positional or reordered call args | Name arguments and struct members in declaration order: `f(a = x, b = y)` (`T033`, `T021`); what has to be worked out first may come first. A `positional struct` for the rows of a table takes none: `const spellings: [Spelling] = [("add", .add, .two), ...]` (`experimental/vNext/cases/spellings.puck`). |
 | Naming the module at each call about a value, or a method in a struct | A function of the module that declares the type stands after the value: `orders.push(order)` for `Queues.push(to = &orders, it = order)`, `state.count(3)` in a tick. Its first parameter takes the value, one argument left alone needs no name, and the module needs no `import` (`experimental/vNext/cases/ports.puck`). `N010` says what does not fit. |
 | Assuming silent wrap or unchecked math | Math is proved in range. Exact width applies in comparisons, indices, slice ends, before `else`, and in every place that says its type: only the result must be proved to fit (`R001`). |
 | Converting integers at a place, `take(i = i32(i))` | Write `take(i = i)`. A result, argument, member, assignment or typed `let` takes an integer of any type that is proved to fit. |
