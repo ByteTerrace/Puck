@@ -185,6 +185,7 @@ public sealed partial class Checker {
             }
         }
         (f.Kept, f.Body, f.Node, f.Effect) = (kept, kept.Symbol.Body, kept.Node, kept.Effect);
+        (f.Walked, f.Bare) = (kept.Symbol.Walked, kept.Symbol.Bare);
         f.Beyond = kept.Beyond is { } b ? (Moved(b.At), b.Why) : null;
         f.Shades = kept.Shades is { } s ? (Moved(s.Span), s.Name) : null;
         f.OutsideGpu = kept.OutsideGpu is { } o ? (Moved(o.Span), o.Type) : null;
@@ -218,12 +219,12 @@ public sealed partial class Checker {
                 module.Functions.Remove(f);
                 g.Heads![k] = ([.. f.Parameters.Select(p => p.Type)], f.Result);
             }
-            g.Fit = [.. choices.Fit];
+            (g.Fit, g.Sample) = ([.. choices.Fit], kept.Symbol.Of?.Name == g.Name ? kept.Symbol : null);
             return;
         }
         var (made, asked) = Recorded(read);
         if (key is { } right && clean && !made.Ran && g.Problems.Count == 0) {
-            pieces!.Check(module.Name, right, new KeptBody { Symbol = current, Module = module, Asked = asked, Choices = ([.. g.Heads!.Keys], [.. g.Fit]), Notes = NotesOf(g.Forms.Select(f => f.Syntax)) });
+            pieces!.Check(module.Name, right, new KeptBody { Symbol = g.Sample ?? current, Module = module, Asked = asked, Choices = ([.. g.Heads!.Keys], [.. g.Fit]), Notes = NotesOf(g.Forms.Select(f => f.Syntax)) });
         }
     }
 
