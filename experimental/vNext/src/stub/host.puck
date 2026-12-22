@@ -18,11 +18,11 @@ import Texts
 
 // SHA-256(tag("puck.host.v1") || table text), spec/abi.md §5.
 const interface: [u8] = [
-  187, 127, 192, 3, 11, 67, 104, 154, 183, 34, 115, 13, 13, 234, 55, 175, 52, 206, 153, 222, 67, 195, 181, 31, 206, 30,
-  11, 30, 9, 198, 224, 192
+  0, 8, 96, 146, 69, 83, 167, 250, 253, 228, 72, 187, 198, 244, 150, 204, 33, 109, 200, 65, 67, 187, 118, 33, 93, 185,
+  137, 19, 148, 239, 198, 19
 ]
 
-const entry_count: u32 = 32
+const entry_count: u32 = 33
 
 struct State {
   root: ptr
@@ -105,6 +105,7 @@ export fn table(directory: ptr) -> ptr {
   entries[29] = address(edit)
   entries[30] = address(team)
   entries[31] = address(attempt)
+  entries[32] = address(each)
   if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
   let s = &State(address(state))
   s.root = directory
@@ -541,15 +542,20 @@ fn team(helpers: u32, stack: u64) -> u32 {
 // The bytes at `text` that `attempt` may write.
 const fault_text_most: u64 = 256
 
-// attempt: runs target(context) on the thread that called `run`, in a protected call (`Faults`). Returns 0 if target
-// returned. If a fault in the code of `plan` ended it, writes what happened to the 256 bytes at `text` and returns their
+// each: runs target(host, own, i) for every i below count, on the thread that called `run` and its helpers, and returns
+// once all have returned.
+fn each(count: u32, target: ptr, host: ptr, own: ptr) {
+  Team.each(count = count, target = target, host = host, own = own)
+}
+
+// attempt: runs target(context) in a protected call (`Faults`), on the thread that called `run` or one that runs a call of
+// `each`. Returns 0 if target returned. If a fault in the code of `plan` ended it, writes what happened to the 256 bytes at `text` and returns their
 // count. A fault in other code, such as the node's own, ends the process.
 fn attempt(plan: u64, target: ptr, context: ptr, text: ptr) -> u32 {
-  let call = Faults.run_tick(thread = Os.thread_id(), target = target, context = context)
-  if call == null { return 0 }
-  let ended = &Faults.Call(call)
+  let ended = stack(Faults.Call)
+  if Faults.run_tick(thread = Os.thread_id(), target = target, context = context, out = &ended) { return 0 }
   let place = stack(Map.Place)
-  if not Map.find(mapping = ptr(plan), at = ended.instruction, to = &place) { Os.end_by_fault(call = call) }
+  if not Map.find(mapping = ptr(plan), at = ended.instruction, to = &place) { Os.end_by_fault(call = address(ended)) }
   let w = stack(Texts.Writer)
   w.to = view_from_pointer(&[u8], text, fault_text_most)
   Faults.describe(w = &w, cause = ended.cause, text = ended.text, address = ended.address)

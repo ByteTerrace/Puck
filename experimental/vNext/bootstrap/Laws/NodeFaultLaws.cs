@@ -131,12 +131,14 @@ public static unsafe partial class NodeLaws {
         return (Saved(store, group), ran);
     }
 
-    static void Installed(StoreDirectory store, Player player, Group group) {
+    static void Installed(StoreDirectory store, Player player, Group group) => Installed(store, player, group, group.Worlds.Select(w => LocalPlayer.IdentityOf(w.World, "1")));
+
+    static void Installed(StoreDirectory store, Player player, Group group, IEnumerable<Identity> worlds) {
         store.Put(player.Node.Products);
         store.Put(group.Products);
         var node = player.Node.Worlds.Single(w => w.World == (OperatingSystem.IsWindows() ? "Windows" : "Linux")).Plan;
         LocalPlayer.Install(store.Path, node, [.. group.Worlds.Select(w => w.Plan)], new InstallRecord {
-            Active = Digest.Of(File.ReadAllBytes(player.Launcher)), Worlds = group.Worlds.Select(w => new InstallRecord.World(LocalPlayer.IdentityOf(w.World, "1"))).ToArray()
+            Active = Digest.Of(File.ReadAllBytes(player.Launcher)), Worlds = worlds.Select(w => new InstallRecord.World(w)).ToArray()
         });
     }
 
@@ -242,7 +244,63 @@ public static unsafe partial class NodeLaws {
             Assert.True(noticed is not null, $"{what} was not noticed in 8 runs");
             Console.WriteLine($"node/own-fault: injected fault noticed, {what}: {noticed!.Split('\n')[0]}");
         }
+        Crowd(player, 1);
         Console.WriteLine($"node/own-fault: `mill` stops after tick {LastGoodTick} for an iteration limit, a memory access and a division, and `door` and `shop` complete {FaultRunTicks} ticks");
+    }
+
+    /// <summary>
+    /// Checks that a hundred worlds in one node end in the same states on one core and on eight, where their ticks run side by side, while one of them faults halfway.
+    /// They are the three of <see cref="FaultGroup"/> and rooms of one plan, whose identities and size <paramref name="seed"/> draws. Each room rolls dice of its own, reads
+    /// <c>door</c>, and asks <c>mill</c> for one of its four rows.
+    /// </summary>
+    static void Crowd(Player player, int seed) {
+        var rng = new Random(seed);
+        var cells = 16 << rng.Next(4);
+        var group = Group.Of([.. FaultGroup, new Source("room.puck", $$"""
+            module Room
+            import Mill
+            random dice
+            input people: u32?
+            input sack: Mill.take
+            state { heat: [u32; {{cells}}] = 0 got: u32 = 0 }
+            tick {
+              let near = people else 0
+              for i in 0..{{cells}} { heat[i] = wrap(heat[i] * 31 + near) ^ next_random(dice) }
+              if let given = sack.answer { got = wrap(got * 33 + given) }
+              let _ = sack.ask(wants = 2)
+            }
+
+            world room {
+              rate 60
+              port people from door.people
+              port sack from mill.take
+              Room(people = people, sack = sack)
+              budget { cpu 1 MiB, gpu 1 MiB }
+            }
+            """)]);
+        // Seals the input of a world as it comes to its turn, when some of the others have ticked already.
+        var late = FaultPlayerWith("fault-late", ("scheduler.puck", "  let input = l[0].input\n", "  seal_next(host = host, node = &node, w = &w)\n  let input = l[0].input\n"));
+        Identity[] Drawn(int count) => [.. group.Worlds.Where(w => w.World != "room").Select(w => LocalPlayer.IdentityOf(w.World, "1")),
+            .. Enumerable.Range(0, count - FaultGroup.Length).Select(_ => LocalPlayer.IdentityOf("room", Convert.ToHexStringLower(rng.GetItems<byte>([.. Enumerable.Range(0, 256).Select(b => (byte)b)], 16))))];
+        (string Ends, string Output) Play(Player with, Identity[] worlds, uint cores) {
+            using var store = new StoreDirectory();
+            Installed(store, with, group, worlds);
+            var ran = StubLaws.RunProgram(with.Launcher, "run", store.Path, "--ticks", $"{FaultRunTicks}", "--cores", $"{cores}");
+            Assert.Equal(0, ran.Exit, $"exit code of {worlds.Length} worlds on {cores} cores:\n{ran.Output}");
+            return (string.Join('\n', InstallRecord.Of(store.Path).Worlds.Select(w => w.Newer.IsZero ? $"{w.Of.Family} {w.Of.Nonce}: no save" : Checkpoint.Decode(store.Get(w.Newer)) is var at
+                ? $"{w.Of.Family} {w.Of.Nonce}: tick {at.Tick}, state {at.State}, chain {at.Chain}" : "")), ran.Output);
+        }
+        foreach (var count in new[] { 4, 25, 100 }) {
+            var worlds = Drawn(count);
+            var (one, many) = (Play(player, worlds, 1), Play(player, worlds, ManyCores));
+            Assert.Equal(one.Ends, many.Ends, $"the ends of {count} worlds on {ManyCores} cores, and on one");
+            var lines = one.Ends.Split('\n');
+            Assert.True(lines.Length == count && lines.Count(l => l.Contains($": tick {FaultRunTicks},", StringComparison.Ordinal)) == count - 1 && lines.Count(l => l.StartsWith("mill ", StringComparison.Ordinal) && l.Contains($": tick {LastGoodTick},", StringComparison.Ordinal)) == 1, $"of {count} worlds only `mill` may stop:\n{one.Ends}");
+            Console.WriteLine($"node/own-fault: {count} worlds, of which `mill` stops, end alike on one core and on {ManyCores}");
+            if (count != 100) continue;
+            Assert.True(Play(late.Result, worlds, ManyCores).Ends != one.Ends, "worlds that see others of their own instant after its tick were not noticed");
+            Console.WriteLine("node/own-fault: injected fault noticed, inputs that are sealed between the ticks of an instant");
+        }
     }
 
     /// <summary>
