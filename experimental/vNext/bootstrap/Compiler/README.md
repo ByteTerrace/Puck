@@ -138,7 +138,7 @@ its own. Set `PUCK_ALONE=1` to exclude standby when measuring startup.
   compare structurally. Hoist work across a guard only if its proofs
   still hold. Before selecting a shared continuation for the second
   branch, clear the first branch’s deferred values and addresses.
-  A path goes past the tests it [answers](X64/Shortcuts.cs), but never
+  A path goes past the tests it [answers](../../src/compiler/shortcuts.puck), but never
   past a loop’s head: a loop entered further in would have two.
 - **Comparisons.** Reverse the branch on the original result. Opposite
   ordered relations are both false for NaN.
@@ -149,7 +149,7 @@ its own. Set `PUCK_ALONE=1` to exclude standby when measuring startup.
   follows it may not assume that a `stack` buffer is untouched by a call that
   does not get its address: the context hands addresses on.
 - **Addresses.** Fold narrower arithmetic into a 64-bit address only
-  when it cannot wrap. Views may overlap. Preserve [load order](X64/Joins.cs)
+  when it cannot wrap. Views may overlap. Preserve [load order](../../src/compiler/joins.puck)
   and the width of each read, but for the vector lanes that
   [packed.puck](../../src/compiler/packed.puck) reads or writes as one access
   ([PIR §3.4](../../spec/pir.md#34-words-that-threads-share)). Read no byte

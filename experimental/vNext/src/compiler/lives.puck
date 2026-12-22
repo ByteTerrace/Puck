@@ -2,7 +2,7 @@
 /// have holes where a value is written anew before it is read.
 ///
 /// Walks from the last step to the first keep the set of the values that are still read, block by block, until the sets
-/// between blocks no longer change (Aho et al., Compilers, §9.2.5). One more walk then notes the ranges.
+/// between blocks no longer change ([flow], after Aho et al., Compilers, §9.2.5). One more walk then notes the ranges.
 module Lives
 import Lists
 import Machine
@@ -98,92 +98,131 @@ export positional fn join(l: &Lives, a: u32, b: u32) {
   if let end = &l.ranges.items[last] { end.next = 0 }
 }
 
-// The blocks of a function: the first step of each, behind the last one the number of steps, and by label its block.
-struct Blocks { starts: Lists.List(u32) labels: &[u32] }
+/// The blocks of a function, and which values are still read where each begins.
+export struct Flow {
+  starts: Lists.List(u32)  /// The first step of each block, and behind the last one the number of steps.
+  count: u32           /// How many blocks there are.
+  labels: &[u32]       /// By label its block.
+  words: u64           /// How many words a set of values has.
+  before: &[u64]       /// The sets, a block behind the other, and one that is empty.
+}
 
-positional fn start(b: &Blocks, block: u32) -> u32 { return b.starts.items[block] else 0 }
+/// The first step of `block`.
+export positional fn start(b: &Flow, block: u32) -> u32 { return b.starts.items[block] else 0 }
 
-// The blocks that may run behind `block`: that of a label and the next one, each `Machine.nothing` if there is none.
-positional fn next(b: &Blocks, steps: [Machine.Step], block: u32) -> u32x2 {
+/// The blocks that may run behind `block`: that of a label and the next one, each `Machine.nothing` if there is none.
+export positional fn next(b: &Flow, steps: [Machine.Step], block: u32) -> u32x2 {
   let last = steps[sat(b.start(sat(block + 1)) - 1)] else { return u32x2(Machine.nothing) }
   let label = if last.what.jumps() then last.label else Machine.nothing
   return (b.labels[label] else Machine.nothing, if last.what.leaves() then Machine.nothing else sat(block + 1))
 }
 
-/// Finds the lives of the values of `f`, in room for `more` others behind them. Returns `false` if `l.from` has none.
-export positional fn gather(l: &Lives, f: &Machine.Function, more: u32) -> bool {
+/// Puts the values that are still read behind `block` into `live`.
+export positional fn behind(b: &Flow, steps: [Machine.Step], block: u32, live: &[u64]) {
+  let on = b.next(steps, block)
+  for w in 0..length(live) { live[w] = (b.before[on.x * b.words + w] else 0) | (b.before[on.y * b.words + w] else 0) }
+}
+
+/// Whether `v` is still read where `block` begins.
+export positional fn is_read(b: &Flow, block: u32, v: u32) -> bool {
+  return ((b.before[block * b.words + v / 64] else 0) >> (v & 63)) & 1 != 0
+}
+
+/// Whether the set `live` has `v`.
+export positional fn has(live: [u64], v: u32) -> bool { return ((live[v / 64] else 0) >> (v & 63)) & 1 != 0 }
+
+/// Takes `live` from what is read behind the step `s` to what is read before it.
+export positional fn step(live: &[u64], s: Machine.Step, f: &Machine.Function) {
+  for d in s.defined(&f) { mark(live, d.value, false) }
+  for u in s.used(&f) { if u.value != Machine.nothing { mark(live, u.value, true) } }
+}
+
+/// Finds the blocks of `f` and what is read between them. Returns `false` if `from` has no room.
+export positional fn flow(b: &Flow, f: &Machine.Function, from: &Memory.Source) -> bool {
   let steps = f.steps
   let n = u32(length(steps)) else { return false }
-  let from = &l.from
-  l.each = room([Life; length(f.shapes) + more], &from) else { return false }
-  l.depth = room([u8; n], &from) else { return false }
-  let blocks = stack(Blocks)
-  blocks.labels = room([u32; f.labels], &from) else { return false }
-  // The range with the number 0 is none.
-  if not Rooms.push(to = &l.ranges, item = Range(), from = &from) { return false }
+  b.starts.count = 0
+  b.labels = room([u32; f.labels], &from) else { return false }
   for i in 0..n {
     let what = steps[i].what
     let begins = i == 0 or what == .label or steps[i - 1].what.leaves() or steps[i - 1].what.jumps()
-    if begins and not Rooms.push(to = &blocks.starts, item = i, from = &from) { return false }
-    if what == .label { blocks.labels[steps[i].label] = sat(blocks.starts.count - 1) else { return false } }
+    if begins and not Rooms.push(to = &b.starts, item = i, from = &from) { return false }
+    if what == .label { b.labels[steps[i].label] = sat(b.starts.count - 1) else { return false } }
   }
-  let count = blocks.starts.count
-  if not Rooms.push(to = &blocks.starts, item = n, from = &from) { return false }
+  b.count = b.starts.count
+  if not Rooms.push(to = &b.starts, item = n, from = &from) { return false }
+  b.words = (length(f.shapes) + 63) / 64
+  let before = room([u64; (b.count + 1) * b.words], &from) else { return false }
+  b.before = &before
+  let live = room([u64; b.words], &from) else { return false }
+  var changes = true
+  while changes bound greatest(u32) {
+    changes = false
+    for k in 0..b.count {
+      let own: u32 = sat(u32(i64(b.count) - 1 - k))
+      b.behind(steps, own, live)
+      let end = b.start(own + 1)
+      for j in 0..sat(end - b.start(own)) {
+        let s = steps[sat(end - 1 - j)] else { return false }
+        step(live, s, &f)
+      }
+      for w in 0..length(live) {
+        let was = before[own * b.words + w] else { return false }
+        if was != live[w] { changes = true }
+        before[own * b.words + w] = live[w] else { return false }
+      }
+    }
+  }
+  return true
+}
+
+/// Finds the lives of the values of `f`, in room for `more` others behind them. Returns `false` if `l.from` has none.
+export positional fn gather(l: &Lives, f: &Machine.Function, more: u32) -> bool {
+  let steps = f.steps
+  let from = &l.from
+  l.each = room([Life; length(f.shapes) + more], &from) else { return false }
+  l.depth = room([u8; length(steps)], &from) else { return false }
+  // The range with the number 0 is none.
+  if not Rooms.push(to = &l.ranges, item = Range(), from = &from) { return false }
+  let blocks = stack(Flow)
+  if not blocks.flow(&f, &from) { return false }
 
   // Each way back to an earlier block is a loop of all blocks from there on.
-  for b in 0..count {
+  for b in 0..blocks.count {
     let back = blocks.next(steps, b).x
     if back > b { continue }
     for i in blocks.start(back)..blocks.start(b + 1) {
       l.depth[i] = min(l.depth[i] + 1, deepest) else { return false }
     }
   }
-
-  // By block and 64 values those that are still read where it begins.
-  let words = (length(f.shapes) + 63) / 64
-  let before = room([u64; (count + 1) * words], &from) else { return false }
-  let live = room([u64; words], &from) else { return false }
-  var changes = true
-  var notes = false
-  while changes or notes bound greatest(u32) {
-    changes = false
-    for k in 0..count {
-      let b = count - 1 - k
-      let start = blocks.start(b)
-      let end = blocks.start(b + 1)
-      let on = blocks.next(steps, b)
-      for w in 0..words { live[w] = (before[on.x * words + w] else 0) | (before[on.y * words + w] else 0) }
-      if notes { each_of(set = live, do = (v) { l.open(v, sat(2 * start), sat(2 * end)) }) }
-      for j in 0..sat(end - start) {
-        let i: u32 = sat(end - 1 - j)
-        let s = steps[i] else { return false }
-        let depth = l.depth[i] else 0
-        let weight = 1u64 << (3 * min(depth, deepest))
-        for d in s.defined(&f) {
-          mark(live, d.value, false)
-          if notes { l.begin(d.value, sat(2 * i + 1), weight) }
-        }
-        if notes and s.what == .call { each_of(set = live, do = (v) { l.cross(v) }) }
-        for u in s.used(&f) {
-          if u.value == Machine.nothing { continue }
-          mark(live, u.value, true)
-          if notes { l.read(u.value, sat(2 * start), sat(2 * i + 1), weight) }
-        }
+  let live = room([u64; blocks.words], &from) else { return false }
+  for k in 0..blocks.count {
+    let b: u32 = sat(u32(i64(blocks.count) - 1 - k))
+    let start = blocks.start(b)
+    let end = blocks.start(b + 1)
+    blocks.behind(steps, b, live)
+    each_of(set = live, do = (v) { l.open(v, sat(2 * start), sat(2 * end)) })
+    for j in 0..sat(end - start) {
+      let i: u32 = sat(end - 1 - j)
+      let s = steps[i] else { return false }
+      let weight = 1u64 << (3 * min(l.depth[i] else 0, deepest))
+      for d in s.defined(&f) {
+        mark(live, d.value, false)
+        l.begin(d.value, sat(2 * i + 1), weight)
       }
-      for w in 0..words {
-        let was = before[b * words + w] else { return false }
-        if was != live[w] { changes = true }
-        before[b * words + w] = live[w] else { return false }
+      if s.what == .call { each_of(set = live, do = (v) { l.cross(v) }) }
+      for u in s.used(&f) {
+        if u.value == Machine.nothing { continue }
+        mark(live, u.value, true)
+        l.read(u.value, sat(2 * start), sat(2 * i + 1), weight)
       }
     }
-    if notes { break }
-    notes = not changes
   }
   return not l.full
 }
 
-// Puts `v` into the set, or takes it out.
-positional fn mark(set: &[u64], v: u32, is_in: bool) {
+/// Puts `v` into the set, or takes it out.
+export positional fn mark(set: &[u64], v: u32, is_in: bool) {
   let word = set[v / 64] else { return }
   let own = 1u64 << (v & 63)
   set[v / 64] = if is_in then word | own else word & ~own else { return }

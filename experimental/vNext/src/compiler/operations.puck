@@ -87,6 +87,10 @@ export enum Vector: u8 {
   processor_lane = 35  /// A lane of that, on any processor.
 }
 
+/// An [Operation.share] of all runs, and one that nobody counted.
+export const always: u32 = 1 << 31
+export const unknown: u32 = greatest(u32)
+
 /// How much of a fixed-point operation is proved.
 export enum Fits: u8 {
   nothing = 0          /// The result may be past the ends of its type.
@@ -105,7 +109,6 @@ export flags Trait: u16 {
   guessed = 16         /// Data decides the jump.
   seldom = 32          /// The code behind the label seldom runs.
   swapped = 64         /// The bytes lie in memory the other way round.
-  folds = 128          /// It may read a value in its slot.
 }
 
 /// An operand. The numbers are those of the values, and below 0 [constant] to [outside].
@@ -132,6 +135,10 @@ export struct Operation {
   number: i32          /// The label, the buffer, the lane, or what else its code says.
   bits: i32            /// The usual bits of a quotient, or 0 if nothing says so.
   call: u32            /// The number of the call that a [Code.call], the start or a return is like.
+  at: u32              /// Where in the source its statement begins, or 0.
+  origin: u32          /// Which operation it was before the passes, or [Machine.nothing] for one that they made.
+  /// How often a comparison holds, or a jump goes, in [always] runs, or [unknown]. Only the estimate of time asks.
+  share: u32
   traits: Trait
   code: Code
   kind: Kinds.Kind
@@ -178,6 +185,20 @@ export positional fn defined(o: Operation, f: &Function) -> [Operand] {
 export positional fn used(o: Operation, f: &Function) -> [Operand] {
   let from = u64(o.first) + o.defines
   return f.operands[from..from + o.uses] else f.operands[0..0]
+}
+
+/// What an operation is for those who choose registers.
+export positional fn what_of(code: Code) -> Machine.What {
+  return if code == .label then .label
+      else if code == .jump then .jump
+      else if code == .jump_unless then .branch
+      else if code == .turn then .turn
+      else if code == .leave then .leave
+      else if code == .fault then .stop
+      else if code == .moves then .copy
+      else if code == .parameters then .enter
+      else if code == .call then .call
+      else .plain
 }
 
 /// What the operation compares.

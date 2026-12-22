@@ -429,10 +429,12 @@ public static class Emitter {
 
     static FunctionCode Read(MachineFunction f, Handing own, in Front.Emission m) {
         var order = m.Choice.Order.Of<int>();
-        Operation[] ops = order.Length == 0 ? [.. f.Operations] : Array.ConvertAll(order.ToArray(), i => f.Operations[i]);
+        var ops = m.Operations.Of<Handing.Step>().ToArray();
+        if (order.Length > 0) ops = Array.ConvertAll(order.ToArray(), i => ops[i]);
+        Operation? Was(int at) => ops[at].Origin < f.Operations.Count ? f.Operations[(int)ops[at].Origin] : null;
         if (m.Code.Fault == 3) throw new Refusal("R008", $"Stack frame of {m.Code.Frame} bytes exceeds the x86-64 {int.MaxValue}-byte limit");
         if (m.Code.Fault != 0) {
-            string At(int step) => $"operation {step} ({(step < ops.Length ? ops[step].Code : "")})";
+            string At(int step) => $"operation {step} ({(step < ops.Length ? (Code)ops[step].Code : "")})";
             throw new InvalidOperationException($"{f.Name}: " + (m.Code.Fault, m.Choice.Fault) switch {
                 (1, _) or (2, 1) => "no memory to make its code in", (2, 2) => $"{At(m.Choice.Step)} has no register free for a temp", (2, 3) => $"{At(m.Choice.Step)} holds every register a reload could take",
                 (2, _) => $"after {m.Choice.Rounds} rounds some reload still has no register", (5, _) => $"{At(m.Code.Step)} takes more registers for itself than it asked for", _ => $"no instruction is what {m.Code.Wrong} asks for",
@@ -456,9 +458,9 @@ public static class Emitter {
                 case Mark.Loop: loops.Add((t.At, t.Number)); break;
                 case Mark.Seldom: seldom.Add(t.At); break;
                 case Mark.Guessed: guessed.Add(t.At); break;
-                case Mark.Taken when ops[(int)t.Number].Taken is { } holds: taken.Add((t.At, 1 - holds)); break;
-                case Mark.Untaken when ops[(int)t.Number].Taken is { } share: taken.Add((t.At, share)); break;
-                case Mark.Usual when ops[(int)t.Number].Usual is { } turns: usual.Add((t.At, turns)); break;
+                case Mark.Taken when Handing.Shared(ops[(int)t.Number].Share) is { } holds: taken.Add((t.At, 1 - holds)); break;
+                case Mark.Untaken when Handing.Shared(ops[(int)t.Number].Share) is { } share: taken.Add((t.At, share)); break;
+                case Mark.Usual when Was((int)t.Number)?.Usual is { } turns: usual.Add((t.At, turns)); break;
                 case Mark.Width: widths.Add((t.At, (int)t.Number)); break;
                 case Mark.Leave: leaves.Add(t.At); break;
             }
@@ -477,7 +479,7 @@ public static class Emitter {
         if (Keeps.Value) {
             var below = 8 * System.Numerics.BitOperations.PopCount(saved);
             made = made with {
-                Work = new(f.Of!, homes.ToArray().Where(h => h.InRegister).Distinct().Count(), (below, below + 8 * m.Choice.Slots), [.. spans.Where(x => x.To > x.From && ops[x.Op].By is not null).Select(x => (ops[x.Op].By!, x.From, x.To))]),
+                Work = new(f.Of!, homes.ToArray().Where(h => h.InRegister).Distinct().Count(), (below, below + 8 * m.Choice.Slots), [.. spans.Where(x => x.To > x.From && Was(x.Op)?.By is not null).Select(x => (Was(x.Op)!.By!, x.From, x.To))]),
             };
         }
         if (Watch.Value is { } watch) {
@@ -496,7 +498,10 @@ public static class Emitter {
                     if (r.After) stored++;
                 }
             }
-            watch(new(f, ops, made, homes.ToArray(), saved, takes, spans, m.Code.Body, m.Choice.Rounds, loaded, stored));
+            var operands = m.Operands.Of<Handing.Operand>();
+            var read = new Operation[ops.Length];
+            for (var i = 0; i < read.Length; i++) read[i] = Handing.Read(f, ops[i], operands);
+            watch(new(f, read, made, homes.ToArray(), saved, takes, spans, m.Code.Body, m.Choice.Rounds, loaded, stored));
         }
         return made;
     }
