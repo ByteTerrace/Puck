@@ -1443,7 +1443,8 @@ public sealed partial class Lowering {
             var left = Emit(v => new Load(v, CallsLeft!, 0), "left", PType.U32);
             var more = Any(left);
             var allowed = besides is null ? more : Emit(v => new Binary(v, Arith.And, Mode.Proved, besides, more), "more", PType.Bool);
-            Keep(CallsLeft!, Emit(v => new Pir.Select(v, allowed, Less(left), left), "left", PType.U32));
+            var less = Less(left);
+            Keep(CallsLeft!, Emit(v => new Pir.Select(v, allowed, less, left), "left", PType.U32));
             return allowed;
         }
 
