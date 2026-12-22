@@ -677,8 +677,10 @@ positional fn forget(c: &Check) {
   c.want.count = 0
 }
 
+// Where there is no memory the module has to stop: two lists that both end too early can be the same.
 positional fn add(c: &Check, to: &Lists.List(T), item: T) where T in zeroed {
-  let _ = Growable.push(to = &to, item = item, from = &c.from)
+  if Growable.push(to = &to, item = item, from = &c.from) or c.told.used > 0 { return }
+  c.tell("PIR09 There is no memory left to check the types of the module. Split the module.")
 }
 
 positional fn have_value(c: &Check, number: u32) {
