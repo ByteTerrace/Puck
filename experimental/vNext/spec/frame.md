@@ -210,7 +210,7 @@ pass by its number, then for `all`, the middle, the mean and the longest time in
 gives the passes their names and puts the world's [frame budget](budget.md#1-what-a-world-declares) beside them. No pass has a budget of its own.
 
 `puckc run <world> --frames n` draws n frames in a hidden window, without a wait for the display (present mode
-`IMMEDIATE`), prints a table and ends. Compare changes with it. In a play the display sets the pace, the card lowers
+`IMMEDIATE`), prints a table and ends. Under gamescope the window is shown, and its frames wait for the display. Compare changes with it. In a play the display sets the pace, the card lowers
 its clock (an RTX 4070 to 210 of 2,940 MHz), and the same pass takes four to six times as long.
 
 - An RTX 4070 writes the timestamps of draws in steps of 1.024 µs. The mean of many frames is finer than that, and
