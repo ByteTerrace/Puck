@@ -90,6 +90,8 @@ static class Both {
         var whole = new ConcurrentBag<string>();
         var times = new ConcurrentDictionary<string, TimeSpan>(StringComparer.Ordinal);
         var unasked = new ConcurrentBag<string>();
+        // Before the clock runs, or threads that begin together each write all of them.
+        Parallel.ForEach(programs.SelectMany(p => p.All.Values), m => _ = m.Interface.Encoded);
         Parallel.ForEach(programs.SelectMany(p => p.Ours.Select(name => (p.All, name))), one => {
             var (all, name) = one;
             var m = all[name];

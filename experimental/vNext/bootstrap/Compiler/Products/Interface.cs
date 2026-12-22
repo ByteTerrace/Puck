@@ -85,6 +85,8 @@ public sealed class ModuleInterface(string module, Seq<(string Name, Ty Type)> i
     /// <summary>Gets all exported declaration names for spelling suggestions.</summary>
     public IEnumerable<string> Names => exports.Concat(Scripts).Select(e => e.Name).Concat(Generics.Select(g => g.Name)).Concat(types.Select(t => t is Ty.Enum e ? e.Name : ((Ty.Record)t).Name)).Concat(constants.Select(c => c.Name));
     public Digest Hash => hash ??= Digest.Of(Encode());
+    /// <summary>The bytes that <see cref="Encode"/> gives, made once for all who only read them.</summary>
+    internal byte[] Encoded => field ??= Encode();
 
     /// <summary>Gets the functions and then the scripts that other worlds can ask for, in ordinal order. Their entries follow the exports in the module's image.</summary>
     public IEnumerable<InterfaceExport> Askable => exports.Where(e => e.Asker is not null).Concat(Scripts);

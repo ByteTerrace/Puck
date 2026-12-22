@@ -25,7 +25,7 @@ public static unsafe partial class Front {
             pins.Add(GCHandle.Alloc(bytes, GCHandleType.Pinned));
             return new((void*)pins[^1].AddrOfPinnedObject(), bytes.Length);
         }
-        var others = shown.Select(m => new Shown { Module = Pinned(Encoding.UTF8.GetBytes(m.Module)), Interface = Pinned(m.Encode()) }).ToArray();
+        var others = shown.Select(m => new Shown { Module = Pinned(Encoding.UTF8.GetBytes(m.Module)), Interface = Pinned(m.Encoded) }).ToArray();
         Answer to;
         nint all;
         fixed (byte* code = lent)
