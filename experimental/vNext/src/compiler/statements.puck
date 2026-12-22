@@ -25,6 +25,8 @@ import Records
 import Operators
 import Payloads
 import Optionals
+import Quotes
+import Tables
 import Turns
 import Views
 
@@ -736,7 +738,7 @@ positional fn bind(c: &Checking.Checking, name: u32, type: Checking.Said, found:
   if not c.goes_on() { return }
   // The room for a name begins with zeros.
   for nth in 0..values.count {
-    let _ = c.draft.constant(Records.leaf(&c, found, nth).kind, 0, c.labels.c)
+    Records.zero(&c, Records.leaf(&c, found, nth))
   }
   if c.names.text(name) != "_" {
     let all = Pir.rows(of = c.args.items, span = values) else c.args.items[0..0]
@@ -796,11 +798,43 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   return plain.gives == .nothing or c.goes_on()
 }
 
+// Whether all variables that [node] reads are of [kind]. A number of a smaller type is made one of that type first, and
+// the sums before that have to fit.
+positional fn is_of_one(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> bool {
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) != .Name or c.meaning(c.name(c.word(at, 0))).means != .local { continue }
+    let own = Expressions.widest(&c, at).kind
+    if own != kind and own.is_integer() { return false }
+  }
+  return true
+}
+
+// The type of numbers in [node] of which none has one: that of the first end of a type or length of a table there.
+positional fn kind_in(c: &Checking.Checking, node: u32) -> Kinds.Kind {
+  let end = c.tree.node(node).next
+  var at = node
+  while at < end bound nowhere {
+    let is_call = c.kind(at) == .Invoke and c.kind(c.part(at, 0)) == .Name
+    let text = if is_call then c.word(at, 0) else ""
+    let first = if is_call then c.part(c.part(c.part(at, 1), 0), 0) else nowhere
+    if text == "least" or text == "greatest" { return Kinds.named(text = c.word(first, 0)) else .i32 }
+    if text == "length" { return .u64 }
+    // What a choice asks says nothing of what it gives.
+    at = if c.kind(at) == .Conditional then c.tree.node(wrap(at + 1)).next else wrap(at + 1)
+  }
+  return .i32
+}
+
 // What [node] gives to a name without a type: a sum has the type of its operands, though it may be worked out in another.
 positional fn settling(c: &Checking.Checking, node: u32) -> Checking.Found {
   let from = c.draft.here()
-  let found = Expressions.expression(&c, node, Checking.Want(several = true))
-  if c.goes_on() { return if Numbers.is_bare(found) then Numbers.settled(&c, found, .i32, node) else found }
+  let named = kind_in(&c, node)
+  // Two numbers without a type are of one before they are chosen from.
+  let is_choice = c.kind(Expressions.ungrouped(&c, node)) == .Conditional and named != .i32
+  let want = if is_choice then Checking.Want(type = c.plain(named), kind = named, several = true)
+      else Checking.Want(several = true)
+  let found = Expressions.expression(&c, node, want)
+  if c.goes_on() { return if Numbers.is_bare(found) then Numbers.settled(&c, found, named, node) else found }
   let why = c.why
   let where_ = c.where
   if not c.is_unproved() { return found }
@@ -1002,7 +1036,7 @@ positional fn matched(c: &Checking.Checking, node: u32) depth Checking.most_nest
 // The numbers of [found] as those of a new variable.
 positional fn stored(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
   let values = Records.values(&c, found, false)
-  for nth in 0..values.count { let _ = c.draft.constant(Records.leaf(&c, found, nth).kind, 0, c.labels.c) }
+  for nth in 0..values.count { Records.zero(&c, Records.leaf(&c, found, nth)) }
   let all = Pir.rows(of = c.args.items, span = values) else c.args.items[0..0]
   let own = Records.given(&c, Checking.Said(type = found.type, kind = found.kind), all, c.draft.here())
   c.args.count = min(c.args.count, values.at)
@@ -1152,7 +1186,7 @@ positional fn work_out(c: &Checking.Checking, of: u32, node: u32) {
   let from = c.args.count
   for nth in 0..all.count {
     let leaf = c.numbers.get(wrap(all.at + nth)) else { break }
-    c.kept.push(&c.args, Records.held_zero(&c, Checking.held_as(leaf)))
+    c.kept.push(&c.args, Records.held_zero(&c, c.held_as(leaf.kind, leaf.type)))
   }
   let like = Checking.Local(label = label_of(&c, node), type = own.type.type, limits = own.type.limits)
   own.into = stand(&c, like, Checking.args_of(&c, from, c.args.count))
@@ -1325,7 +1359,8 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
 // A `for` over the elements of what [over] is: it counts them, and reads one at the start of each turn.
 positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   let from = c.draft.here()
-  let all = Expressions.seen(&c, over)
+  let table = Expressions.table(&c, over)
+  let all = if table == 0 then Expressions.seen(&c, over) else rows(&c, table)
   if not c.goes_on() { return Rest() }
   // A place that takes no code of its own is worked out again in each turn.
   let is_again = all.length.gives == .number and not all.is_kept
@@ -1354,6 +1389,7 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   whole.over_again = if is_again then over else nowhere
   whole.is_indexed = all.length.gives == .number
   whole.walks = all
+  whole.table = table
   let is_given = c.kind(over) != .Name and c.draft.code.maker(all.length.value) == nowhere
   whole.narrows = all.length.gives == .value and (all.is_kept or is_given or is_steady(&c, over))
   whole.each = c.name(c.word(node, 1))
@@ -1361,10 +1397,21 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   return Rest()
 }
 
+// What a loop over the table with the number [table] - 1 goes over.
+positional fn rows(c: &Checking.Checking, table: u32) -> Places.Seen {
+  let of = (c.tables.get(wrap(table - 1)) else Checking.Table()).of
+  return Places.Seen(length = c.number(.u64, Tables.count(&c, table), c.draft.here()), of = of)
+}
+
 // Has the element that the counter [at] says stand for what the loop [l] calls it.
 positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
   let own = c.locals.get(at) else { return }
   let from = c.draft.here()
+  if l.table != 0 {
+    let one = Tables.element(&c, l.table, c.value(own.value, own.type, from), Tables.whole(&c, l.table))
+    if c.goes_on() { named_each(&c, &l, one) }
+    return
+  }
   var there = l.walks.at
   if l.over_again != nowhere { there = Places.address(&c, Expressions.seen(&c, l.over_again).at) }
   let by = Places.begin(&c, there)
@@ -1372,6 +1419,10 @@ positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
   let nth = c.value(own.value, own.type, from)
   let found = Places.read(&c, Places.step(&c, there, nth, l.walks.of, by, 0), from)
   if not c.goes_on() { return }
+  named_each(&c, &l, found)
+}
+
+positional fn named_each(c: &Checking.Checking, l: &Turns.Loop, found: Checking.Found) {
   if not c.is_free(l.each) { c.stop("not proved: a name of its own", l.node) }
   bind(&c, l.each, Records.said(&c, l.walks.of), found, false)
 }
@@ -1440,7 +1491,7 @@ positional fn message(c: &Checking.Checking, nth: u32, keeps: bool) -> u32 {
   c.kept.push_all(&data, " loop ")
   c.kept.put_number(&data, nth)
   c.kept.push_all(&data, "\0")
-  return Expressions.text(&c, from, keeps)
+  return Quotes.text(&c, from, keeps)
 }
 
 // A `while`. It counts its turns, and asks in front of each whether there are too many. If there is something to do
@@ -1456,7 +1507,7 @@ positional fn asking(c: &Checking.Checking, node: u32) -> Rest {
   let found = Expressions.expression(&c, said, Checking.Want())
   if not c.goes_on() { return Rest() }
   let limit = found.range.low
-  if not found.range.is_one() or limit < 1 or limit >= Turns.most_turns {
+  if not found.range.is_one() or limit < 1 or limit > Turns.most_turns {
     c.stop("not proved: a limit for the turns of a loop", node)
     return Rest()
   }
@@ -1571,6 +1622,7 @@ positional fn try_turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> bool
   let args = c.args.count
   let merged = c.merged.count
   let fillers = c.module.fillers.count
+  let distances = c.module.distances.count
   let from = c.draft.here()
   c.tries = how == .gains
   c.gained.clear()
@@ -1581,6 +1633,7 @@ positional fn try_turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> bool
   c.calls.count = min(c.calls.count, calls)
   c.loops = loops
   c.module.fillers.count = min(c.module.fillers.count, fillers)
+  c.module.distances.count = min(c.module.distances.count, distances)
   c.args.count = min(c.args.count, args)
   c.merged.count = min(c.merged.count, merged)
   if c.goes_on() { return true }

@@ -9,6 +9,7 @@ import Draft
 import Edited
 import Kinds
 import Pir
+import Quotes
 import Steps
 
 const nowhere: u32 = Pir.nowhere
@@ -31,12 +32,20 @@ export struct Made {
 /// [a] as a value: a number gets a step that gives it, where its own code ends.
 export positional fn held(c: &Checking.Checking, a: Checking.Found) -> Checking.Found {
   if a.gives != .number { return a }
+  if a.digits != 0 { return addressed(&c, a) }
   var made = a
-  made.after = c.draft.constant_after(a.after, a.kind, a.range.low, c.labels.c)
+  made.after = c.draft.typed_after(a.after, c.held_as(a.kind, a.type), a.range.low, c.labels.c)
   made.gives = .value
   made.value = c.draft.code.result(made.after)
   if a.is_cut { if let known = &c.draft.about.items[made.value] { known.is_cut = true } }
   return made
+}
+
+// The address of the text that [a] is.
+positional fn addressed(c: &Checking.Checking, a: Checking.Found) -> Checking.Found {
+  let value = c.draft.value(Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  let row = Pir.Step(op = .address, symbol = Quotes.kept(&c, a))
+  return c.value(value, a.type, c.draft.put_after(a.after, row, c.draft.code.no_values(), [value]))
 }
 
 // What an operator is worth, of [a] and [b] on what its operands are.
@@ -70,7 +79,7 @@ export positional fn put(
     known.ends = (a.after, b.after)
     known.fresh = (if a.fresh then 1 else 0) | (if b.fresh then 2 else 0)
   }
-  var found = c.value(value, c.plain_of(type), c.draft.code.maker(value))
+  var found = c.value(value, if type.kind == .open then a.type else c.plain_of(type), c.draft.code.maker(value))
   found.fresh = true
   found.ease = worth(made, a.ease, b.ease)
   return found
