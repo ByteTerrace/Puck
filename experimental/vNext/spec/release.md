@@ -133,7 +133,7 @@ or intact unsupported version blocks launch even with a good second copy. That c
 Preserve the version on write so the selector and rollback stub can read it.
 With neither copy whole, stop (`REL17`) and identify the saves directory.
 Install only with no whole record and empty `saves/`. An index without any world although `worlds/` has the lock of one
-was lost, and stops the launch (`REL17` when `saves/` is non-empty).
+was lost, and stops the launch too.
 
 `saves/` holds what belongs to this machine alone: checkpoints, snapshots and recordings, by their SHA-256. `objects/` holds what any
 channel may serve. A name that is missing in `saves/` is never asked for over the network.

@@ -243,8 +243,8 @@ damaged, it does not start, its questions wait, and its entry stays for the day 
 ### Handing a thing over
 
 The row and question number suppress repeats, and both worlds [resume](#4-lease-and-checkpoint)
-at one instant. Independent rollback on two machines can still lose the sheep
-if the receiver has acknowledged it without saving.
+at one instant. Independent rollback on two machines can still lose the thing
+handed over if the receiver has acknowledged it without saving.
 
 ### Under an edit
 
