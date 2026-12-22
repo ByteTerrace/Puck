@@ -90,14 +90,15 @@ export positional fn operate(
       c.stop(.more_than_128_bits, node)
       return Checking.Found()
     }
-    a = Operators.into(&c, a, both)
-    b = Operators.into(&c, b, both)
+    let same = Operators.into_both(&c, a, b, both)
+    a = same.a
+    b = same.b
   } else if own.shifts {
     if c.range(b).within(Bounds.full(a.kind)) { b = Operators.into(&c, b, a.kind) }
   } else {
-    let both = common(&c, a, b)
-    a = both.a
-    b = both.b
+    let same = common(&c, a, b)
+    a = same.a
+    b = same.b
   }
   if a.kind != b.kind and not own.shifts {
     c.stop(.operands_of_one_type, node)
@@ -106,11 +107,8 @@ export positional fn operate(
   return whole(&c, op, a, b, want, node)
 }
 
-/// Two numbers of one type.
-export positional struct Both { a: Checking.Found b: Checking.Found }
-
 /// [a] and [b] in the type of the one that can hold all that the type of the other can, if one can.
-export positional fn common(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Both {
+export positional fn common(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Operators.Both {
   if a.kind == b.kind or not a.kind.is_integer() or not b.kind.is_integer() { return (a, b) }
   if Bounds.takes(a.kind, b.kind, Bounds.full(b.kind)) { return (a, Operators.into(&c, b, a.kind)) }
   if Bounds.takes(b.kind, a.kind, Bounds.full(a.kind)) { return (Operators.into(&c, a, b.kind), b) }
@@ -249,8 +247,9 @@ positional fn worked(
       c.stop(.more_than_128_bits, node)
       return a
     }
-    let p = Operators.into(&c, a, wide)
-    let q = Operators.into(&c, b, wide)
+    let same = Operators.into_both(&c, a, b, wide)
+    let p = same.a
+    let q = same.b
     if p.gives == .number and q.gives == .number { return folded(&c, op, .proved, p, q, node) }
     let found = Operators.work(&c, Operators.Made(op = op, range = made, ease = own.ease, early = own.early), p, q)
     return if fits then Operators.into(&c, found, kind) else found
@@ -344,8 +343,9 @@ export positional fn compared(
     if both != a.kind and both != b.kind {
       c.outside("comparisons that require a wider integer type in the function body")
     }
-    a = Operators.into(&c, a, both)
-    b = Operators.into(&c, b, both)
+    let same = Operators.into_both(&c, a, b, both)
+    a = same.a
+    b = same.b
   }
   if a.kind.is_fixed() {
     // Beside a stored number a constant is what storing it gives.

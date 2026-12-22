@@ -101,6 +101,7 @@ export struct Want {
   exact: bool = false
   mode: Pir.Mode = .proved  /// What becomes of a sum outside of its type.
   several: bool = false  /// Whether it can be a value of several numbers.
+  is_base: bool = false  /// Whether only one member of it is asked for.
 }
 
 /// A parameter, a result, or a name that `let` and `var` make. It stands for one value until another is assigned.

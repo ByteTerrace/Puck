@@ -67,7 +67,7 @@ positional fn found_at(c: &Checking.Checking, node: u32, want: Checking.Want) ->
     return never(&c, .raw_module_around_an_address, node)
   }
   if Records.place(&c, ungrouped(&c, node)).locals.count == 0 { shades(&c, found.type) }
-  return if c.keeps then Optionals.stored(&c, found) else found
+  return if c.keeps and not want.is_base then Optionals.stored(&c, found) else found
 }
 
 // Notes for the function that is checked if no shader has some number of [type].
@@ -771,8 +771,10 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   if one.gives == .parts and Optionals.is_one(&c, one.type) { return maybe_equal(&c, op, one, right, node) }
   if Payloads.is_optional(&c, one.type) { return never(&c, .value_that_is_not_none, node) }
   if one.gives == .parts {
+    named_once(&c, one)
     let two = fitted(&c, if is_turned then left else right, Checking.Said(type = one.type))
     if not c.goes_on() { return Checking.Found() }
+    named_once(&c, two)
     if Enums.is_choice(&c, one.type) {
       return if is_turned then Records.compared(&c, op, two, one) else Records.compared(&c, op, one, two)
     }
@@ -789,6 +791,12 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   if Numbers.is_bare(one) and Numbers.is_bare(two) { return never(&c, .formulas, node) }
   let paired = Natives.pair(&c, one, two, true, node)
   return Numbers.compared(&c, op, paired.a, paired.b, node)
+}
+
+// Puts the zeros here that a variable for the struct [found] begins with, which it gets if it takes work.
+positional fn named_once(c: &Checking.Checking, found: Checking.Found) {
+  if found.gives != .parts or c.row(found.type).is.form != .record or Records.is_eager(&c, found) { return }
+  for nth in 0..found.parts.count { Records.zero(&c, Records.leaf(&c, found, nth)) }
 }
 
 // The view [found] that [node] gives, whose code stands behind [from], as one of two that are compared. Of text that
@@ -2283,7 +2291,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
     let own = Records.member(&c, Tables.whole(&c, table).type.type, name) else Records.Member()
     if Records.is_view(&c, own.type.type) { return element_of(&c, table, c.part(base, 1), own) }
   }
-  let found = located(&c, base)
+  let found = located_for(&c, base, Checking.Want(several = true, is_base = true))
   if Lanes.count(&c, found.type) > 1 { return lane(&c, found, Lanes.nth(name), node) }
   if found.gives == .place {
     let own = Places.member(&c, found, name)
@@ -3229,6 +3237,12 @@ positional fn checked(
   if not c.goes_on() { return Checking.Found() }
   if Records.is_early(&c, other) {
     c.draft.hoist(no)
+    // The variable for the answer begins with zeros, behind what it is where a check fails.
+    let count = Records.count(one)
+    for k in 0..count {
+      let type = Records.type_of(&c, Records.leaf(&c, one, sat(count - 1 - k)))
+      if type.lanes == 1 { let _ = c.draft.typed_after(before, type, 0, c.labels.c) }
+    }
     if other.gives == .number { other.after = before }
     // Each goes in front of those that stand there by then.
     for k in 0..other.parts.count {

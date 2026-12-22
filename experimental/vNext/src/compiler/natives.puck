@@ -74,7 +74,7 @@ export positional fn pair(
   b: Checking.Found,
   exact: bool,
   node: u32,
-) -> Numbers.Both {
+) -> Operators.Both {
   if exact {
     if Numbers.is_bare(a) { return (Numbers.beside(&c, a, b.kind, node), b) }
     return (a, Numbers.beside(&c, b, a.kind, node))

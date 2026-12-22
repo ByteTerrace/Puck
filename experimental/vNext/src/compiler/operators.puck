@@ -101,6 +101,21 @@ export positional fn into(c: &Checking.Checking, a: Checking.Found, kind: Kinds.
   return as_index(&c, a, kind)
 }
 
+/// Both [a] and [b] in the type [kind]. Where an `else` stands around, both are converted once what they are made of is
+/// there.
+export positional fn into_both(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, kind: Kinds.Kind) -> Both {
+  var x = a
+  var y = b
+  let last = if c.fails and a.gives == .value and a.kind != kind then c.draft.last_kept(a.after) else a.after
+  x.after = last
+  let one = into(&c, x, kind)
+  if last == b.after and b.gives == .value { y.after = one.after }
+  return (one, into(&c, y, kind))
+}
+
+/// Two numbers of one type.
+export positional struct Both { a: Checking.Found b: Checking.Found }
+
 /// The same for an index or a length, which is what it is in whatever type: `items[wrap(at + 1)]` has the number that
 /// the `wrap` gives, and no type is written there that it could be taken for.
 export positional fn as_index(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) -> Checking.Found {

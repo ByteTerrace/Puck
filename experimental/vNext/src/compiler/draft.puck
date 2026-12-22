@@ -285,6 +285,18 @@ export positional fn lower(d: &Draft, from: u32, value: u32) {
   }
 }
 
+/// The last step behind [after], in the region where steps are put, that has a value of its own where an `else` stands
+/// around, or [after] itself.
+export positional fn last_kept(d: &Draft, after: u32) -> u32 {
+  if d.code.place(after).region != d.region { return after }
+  var last = d.code.ends(d.region).last
+  while last != nowhere and last != after bound nowhere {
+    if is_kept(&d, last) { return last }
+    last = d.code.place(last).before
+  }
+  return after
+}
+
 // Whether what the step [at] gives, [own], is [value] or is read by those of [all] and by nobody else.
 positional fn is_for(d: &Draft, at: u32, own: u32, value: u32, all: [u32]) -> bool {
   var asks = own == value
