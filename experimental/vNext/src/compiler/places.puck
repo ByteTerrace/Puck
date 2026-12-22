@@ -243,7 +243,8 @@ export positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32
   return past(&c, found, sat(nth * kind.bytes()), c.plain(kind))
 }
 
-positional fn aligned(c: &Checking.Checking, at: u32, type: u32) -> u32 {
+/// The first byte from [at] on where a value of [type] can lie.
+export positional fn aligned(c: &Checking.Checking, at: u32, type: u32) -> u32 {
   let align: u32 in 1..=16 = clamp(c.row(type).align, 1, 16)
   return sat(sat(at + (align - 1)) / align * align)
 }
