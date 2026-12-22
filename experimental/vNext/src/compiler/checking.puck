@@ -254,6 +254,7 @@ export struct Block {
   /// What it takes, in [Checking.block_values]: [own] values from the callee, then the variables that change, and what
   /// it only reads.
   params: Pir.Span = Pir.Span()
+  named: Pir.Span = Pir.Span()  /// The same with all that it could read, in the order in which they get their names.
   own: u32 = 0
   answers: u32 = 0       /// How many values its own value is.
 }

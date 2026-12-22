@@ -2508,7 +2508,13 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   let index = c.part(node, 1)
   let given = uncounted(&c, index, true)
-  var nth = Operators.as_index(&c, given, .u64)
+  // In a raw module, the number of an array in a struct stays what it is, unless the struct is an element of a view.
+  let is_as_given = c.is_raw
+      and all.is_array
+      and not c.fails
+      and Operators.width(given.kind) <= 64
+      and not is_viewed(&c, c.part(node, 0))
+  var nth = if is_as_given then given else Operators.as_index(&c, given, .u64)
   if not c.goes_on() { return nth }
   c.asked = true
   if not Places.is_inside(&c, nth, 1, all.length) {
@@ -2521,6 +2527,17 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   }
   let own = stepped(&c, all, nth, index)
   return if all.is_kept then Places.past(&c, Places.address(&c, own), 0, all.of) else own
+}
+
+// Whether [node] leads through an element of a view.
+positional fn is_viewed(c: &Checking.Checking, node: u32) -> bool {
+  var at = node
+  while c.kind(at) == .Select or c.kind(at) == .Element or c.kind(at) == .Group bound nowhere {
+    let base = c.part(at, 0)
+    if c.kind(at) == .Element and c.row(Leads.led(&c, Leads.before(&c, base))).is.form != .array { return true }
+    at = base
+  }
+  return false
 }
 
 // The element [nth] of [all], which [index] says.

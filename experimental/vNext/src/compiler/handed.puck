@@ -349,7 +349,6 @@ export positional fn share(c: &Checking.Checking, from: u32, end: u32) {
       walk = code.next(walk)
     }
   }
-  if found.count == 0 { return }
   let reads = stack(Lists.List(u32))
   code.room.push_all(&reads, code.reads(call))
   let before = reads.count
@@ -396,8 +395,12 @@ positional fn take(c: &Checking.Checking, nth: u32, outer: [Outer], locals: [u32
     c.kept.push(&c.block_values, c.draft.value(code.type(value), c.draft.known(value).range, label))
   }
   let give = c.gives_over.get(nth) else { return }
+  let end = c.block_values.count
+  c.kept.push_all(&c.block_values, params(&c, one))
+  name_all(&c, shared, give.changed, locals)
   if let row = &c.blocks.items[give.block] {
-    row.params = Pir.Span(at = first, count = sat(c.block_values.count - first))
+    row.params = Pir.Span(at = first, count = sat(end - first))
+    row.named = Pir.Span(at = end, count = sat(c.block_values.count - end))
     code.set_params(row.region, params(&c, row))
   }
   var walk = code.walk(one.region)
@@ -422,6 +425,25 @@ positional fn take(c: &Checking.Checking, nth: u32, outer: [Outer], locals: [u32
       }
     }
     walk = code.next(walk)
+  }
+}
+
+// Puts a value for each variable around a block that it does not change behind [Checking.Checking.block_values]: those
+// from [shared] on for [locals], which it reads, and others that only take their names, so that a name with a number
+// says which of a variable's numbers it is.
+positional fn name_all(c: &Checking.Checking, shared: u32, changed: Pir.Span, locals: [u32]) {
+  var next: u32 = 0
+  for k in 0..c.locals.count {
+    let local = c.locals.get(k) else { break }
+    if (locals[next] else nowhere) == k {
+      c.kept.push(&c.block_values, c.block_values.get(wrap(shared + next)) else nowhere)
+      wrap(next += 1)
+      continue
+    }
+    if local.value == nowhere { continue }
+    if any(for nth in 0..changed.count { (c.touched.get(wrap(changed.at + nth)) else nowhere) == k }) { continue }
+    let type = c.draft.code.type(local.value)
+    c.kept.push(&c.block_values, c.draft.value(type, Bounds.any, local.label))
   }
 }
 
@@ -494,7 +516,9 @@ export positional fn write(c: &Checking.Checking, from: &Spare, to: &Edited.Writ
     // What it only reads was found last.
     let starts = params[0] else one.first
     let owns = sat(one.params.count - d.code.step(one.call).shared)
-    d.finish(one.region, one.first, if owns == 0 then one.first else starts, params, &c.names)
+    let named = Pir.rows(of = c.block_values.items, span = one.named) else []
+    let all = if length(named) == 0 then params else named
+    d.finish(one.region, one.first, if owns == 0 then one.first else starts, all, &c.names)
     if not d.code.write(one.region, &to) { return }
     let row = stack(Pir.Function)
     row = Pir.begin(of = &m)

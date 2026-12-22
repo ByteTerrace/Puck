@@ -995,6 +995,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   let value = c.part(of, sat(c.count(of) - 2))
   let from = c.checks.count
   c.asked = false
+  let first_step = c.draft.here()
   var own = Checking.Valued(node = node, is_said = true)
   if c.kind(of) == .Assign {
     let to = Records.place(&c, c.target(of))
@@ -1015,6 +1016,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, value) }
   hand_over(&c)
   if not c.goes_on() { return }
+  if own.there.gives == .place { c.draft.lower(first_step, own.there.value) }
   if c.checks.count == from {
     if not c.asked { c.stop(.something_that_can_fail, of) }
     unused(&c, node)
