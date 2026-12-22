@@ -11,7 +11,6 @@ import Plan
 import Pool
 import Team
 import Texts
-import Views
 
 /// Reason mapping failed, matching numeric PKM codes. Values 1..=14 mirror `Pkm.Refusal`.
 export enum Refusal: u32 {
@@ -64,7 +63,7 @@ export fn map(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Refusal {
 fn check(root: ptr, plan: &Plan.Plan, entries: &[Entry]) -> Refusal {
   let r = stack(Texts.Cursor)
   r.rest = plan.code
-  for i in 0..length(entries) bound 4096 {
+  for i in 0..length(entries) {
     let e = &entries[i]
     let next = stack(Plan.Code)
     if not Plan.next_code(r = &r, isa = Cpu.isa_level(), code = &next) { return .slot }
@@ -116,7 +115,7 @@ fn paired(e: &Entry, codes: u64) -> bool {
 }
 
 fn place(entries: &[Entry]) -> Refusal {
-  for i in 0..length(entries) bound 4096 {
+  for i in 0..length(entries) {
     let e = &entries[i]
     e.at = Pool.take(bytes = e.image.extent)
     if u64(e.at) == 0 { return .full }
@@ -129,7 +128,7 @@ fn place(entries: &[Entry]) -> Refusal {
 fn copy(to: ptr, from: [u8]) { Bytes.copy(to = to, from = address(from), count = length(from)) }
 
 fn fill(entries: &[Entry]) -> Refusal {
-  for i in 0..length(entries) bound 4096 {
+  for i in 0..length(entries) {
     let e = &entries[i]
     let refused = fill_slots(e = &e, entries = &entries)
     if refused != .none { return refused }
@@ -159,7 +158,7 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Refusal {
   slots.rest = e.slots
   let import = stack(Pkm.Import)
   let to = view_from_pointer(&[u64], e.at + e.image.slots_at, min(count, 268435456))
-  for i in 0..length(to) bound 268435456 {
+  for i in 0..length(to) {
     if not Pkm.next_import(r = &imports, import = &import) { return .slot }
     let code = Texts.read_u32(r = &slots) else { return .slot }
     let ordinal = Texts.read_u32(r = &slots) else { return .slot }
@@ -169,9 +168,9 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Refusal {
         let index = code
         let other = &entries[index] else { return .slot }
         let export = stack(Pkm.Export)
-        if not Views.equal(a = other.image.interface, b = import.interface) { return .interface }
+        if other.image.interface != import.interface { return .interface }
         if not Pkm.export_at(image = &other.image, ordinal = ordinal, export = &export) { return .slot }
-        if not Views.equal(a = export.signature, b = import.signature) { return .signature }
+        if export.signature != import.signature { return .signature }
         to[i] = u64(other.at + export.at)
       }
       cell { to[i] = u64(e.cells + i * 64) }
@@ -214,7 +213,7 @@ export struct Place {
 export fn find(mapping: ptr, at: ptr, to: &Place) -> bool {
   let mappings = view_from_pointer(&[Mapping], mapping, 1)
   let entries = view_from_pointer(&[Entry], mapping + size(Mapping), min(mappings[0].plan.codes, 4096))
-  for i in 0..length(entries) bound 4096 {
+  for i in 0..length(entries) {
     let e = &entries[i]
     let offset = wrap(u64(at) - u64(e.at))
     if offset < e.image.constants_at {
@@ -238,7 +237,7 @@ export fn unmap(mapping: ptr) {
   let mappings = view_from_pointer(&[Mapping], mapping, 1)
   let m = &mappings[0]
   let entries = view_from_pointer(&[Entry], mapping + size(Mapping), min(m.plan.codes, 4096))
-  for i in 0..length(entries) bound 4096 {
+  for i in 0..length(entries) {
     let e = &entries[i]
     if e.unwinds { let _ = Os.remove_unwind(rows = e.at + e.image.unwind_at) }
     if u64(e.at) != 0 { Pool.give(at = e.at, bytes = e.image.extent) }

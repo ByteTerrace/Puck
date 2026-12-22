@@ -2,7 +2,6 @@
 /// and pool capacities.
 module Plan
 import Texts
-import Views
 
 /// Result of parsing a plan file for the current platform.
 export enum Read: u32 { good = 0 unknown = 1 elsewhere = 2 damaged = 3 }
@@ -108,7 +107,7 @@ export fn read(file: [u8], platform: u32, plan: &Plan) -> Read {
   if plan.codes > 4096 or plan.arena == 0 or plan.arena % 4096 != 0 { return .damaged }
   plan.code = r.rest
   let code = stack(Code)
-  for i in 0..plan.codes bound 4096 {
+  for i in 0..plan.codes {
     if not next_code(r = &r, isa = 1, code = &code) { return .damaged }
   }
   let blocks = Texts.read_u32(r = &r) else { return .damaged }
@@ -117,10 +116,10 @@ export fn read(file: [u8], platform: u32, plan: &Plan) -> Read {
   plan.block_count = blocks
   plan.entry = 0xFFFFFFFF
   var end: u64 = 0
-  for i in 0..blocks bound 65536 {
+  for i in 0..blocks {
     let block = stack(Block)
     if not next_block(r = &r, block = &block) { return .damaged }
-    let at = u64(block.at)
+    let at = block.at
     if at % 64 != 0 or at < end or at + block.count > plan.arena { return .damaged }
     end = at + block.count
     if i == entry {
@@ -137,7 +136,7 @@ fn pools(budget: [u8], plan: &Plan) -> bool {
   r.rest = budget[56..] else { return false }
   let targets = Texts.read_u32(r = &r) else { return false }
   if targets > 256 { return false }
-  for i in 0..targets bound 256 {
+  for i in 0..targets {
     let profile = text(r = &r) else { return false }
     let times = Texts.read_bytes(r = &r, count = 16) else { return false }
   }
@@ -147,10 +146,10 @@ fn pools(budget: [u8], plan: &Plan) -> bool {
   plan.pools = r.rest
   plan.pool_count = count
   plan.code_pool = 0
-  for i in 0..count bound 64 {
+  for i in 0..count {
     let pool = stack(Pool)
     if not next_pool(r = &r, pool = &pool) { return false }
-    if Views.equal(a = pool.name, b = "code") { plan.code_pool = pool.bytes }
+    if pool.name == "code" { plan.code_pool = pool.bytes }
   }
   return true
 }
@@ -161,7 +160,7 @@ export fn code_of(plan: &Plan, index: u32) -> u32? {
   let r = stack(Texts.Cursor)
   r.rest = plan.blocks
   let block = stack(Block)
-  for i in 0..index + 1 bound 65536 {
+  for i in 0..index + 1 {
     if not next_block(r = &r, block = &block) { return none }
   }
   if block.code >= plan.codes { return none }
@@ -174,9 +173,9 @@ export fn pool_bytes(plan: &Plan, index: u32) -> u64? {
   let r = stack(Texts.Cursor)
   r.rest = plan.pools
   let pool = stack(Pool)
-  for i in 0..index + 1 bound 64 {
+  for i in 0..index + 1 {
     if not next_pool(r = &r, pool = &pool) { return none }
   }
-  if Views.equal(a = pool.name, b = "code") { return none }
+  if pool.name == "code" { return none }
   return pool.bytes
 }

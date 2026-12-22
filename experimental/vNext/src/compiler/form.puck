@@ -1,10 +1,15 @@
-/// Formats a Puck syntax tree produced by `Words.scan` and `Grammar.parse` into canonical text with 120-column Unicode
-/// scalar width (Wadler-Lindig layout matching `bootstrap/Compiler/Front/Formatter.cs`).
+/// Formats the tree of `Grammar.parse` into canonical text of 120 columns, counted in Unicode scalars (the layout of
+/// Wadler and Lindig). Everything that it works in, and the text, grows in room from the source of memory that the
+/// caller hands in.
 module Form
+import Arenas
+import Grammar
+import Lists
+import Memory
+import Rooms
 import Utf8
 import Views
 import Words
-import Grammar
 
 /// Maximum target line width measured in Unicode scalar columns.
 export const page_width: u32 = 120
@@ -63,12 +68,6 @@ export struct LineStart {
   indent: u32
 }
 
-/// Output byte count from `format`, with `overflow` set if any caller buffer ran out of space.
-export struct FormatResult {
-  written: u32
-  overflow: bool
-}
-
 struct Part {
   first: u32
   last: u32
@@ -91,26 +90,23 @@ struct BuildFrame {
 
 struct Formatter {
   source: [u8]
-  tokens: [Words.Token]
-  values: [u8]
-  nodes: [Grammar.Node]
-  children: [i32]
-  out: &[u8]
-  docs: &[Doc]
-  doc_parts: &[u32]
-  comments: &[CommentLine]
-  work: &[Work]
-  fit_stack: &[FitWork]
+  tree: Grammar.Tree
+  count: u32
+  from: Memory.Source
+  out: Lists.List(u8)
+  aside: Lists.List(u8)
+  run: Lists.List(u8)
+  docs: Lists.List(Doc)
+  doc_parts: Lists.List(u32)
+  comments: Lists.List(CommentLine)
+  work: Lists.List(Work)
+  fit_stack: Lists.List(FitWork)
   ends: &[i32]
-  starts: &[LineStart]
-  frames: &[BuildFrame]
-  parts: &[Part]
-  emit: &[u32]
-  ndocs: u32
-  nparts: u32
-  ncomments: u32
+  starts: Lists.List(LineStart)
+  frames: Lists.List(BuildFrame)
+  parts: Lists.List(Part)
+  emit: Lists.List(u32)
   opened: u32
-  nout: u32
   line: u32
   column: u32
   written: bool
@@ -121,74 +117,43 @@ struct Formatter {
   note_first: i32
   has_begins: bool
   begins: u32
-  nstarts: u32
-  ptop: u32
-  etop: u32
-  sp: u32
   last_doc: u32
-  overflow: bool
+  full: bool
 }
 
 const bf_node: u8 = 0
-const bf_token: u8 = 1
-const bf_body: u8 = 2
-const bf_several: u8 = 3
-const bf_words: u8 = 4
-const bf_lines: u8 = 5
-const bf_chain: u8 = 6
-const bf_operators: u8 = 7
-const bf_choice: u8 = 8
-const bf_cond: u8 = 9
-const bf_instead: u8 = 10
-const bf_if: u8 = 11
-const bf_module: u8 = 12
-const bf_singleton_list: u8 = 13
-const bf_handed_args: u8 = 14
-
-const max_build_frames: u32 = 512
-const max_parts: u32 = 8192
-const max_emit_items: u32 = 8192
+const bf_body: u8 = 1
+const bf_several: u8 = 2
+const bf_words: u8 = 3
+const bf_lines: u8 = 4
+const bf_chain: u8 = 5
+const bf_operators: u8 = 6
+const bf_choice: u8 = 7
+const bf_cond: u8 = 8
+const bf_instead: u8 = 9
+const bf_if: u8 = 10
+const bf_module: u8 = 11
+const bf_singleton_list: u8 = 12
+const bf_handed_args: u8 = 13
 
 // ---- small value & text helpers
 
-positional fn to_i32(x: u32) -> i32 { return if x <= 2147483647 then i32(x) else 2147483647 }
-positional fn to_u32(x: i32) -> u32 { return if x >= 0 then u32(x) else 0 }
+positional fn to_i32(x: u32) -> i32 { return if x <= 2147483647 then x else 2147483647 }
+positional fn to_u32(x: i32) -> u32 { return if x >= 0 then x else 0 }
 positional fn eq(a: [u8], b: [u8]) -> bool { return Views.equal(a = a, b = b) }
 positional fn cols(bytes: [u8]) -> u32 { return Utf8.count(bytes = bytes) }
-positional fn end_tok() -> Words.Token {
-  return Words.Token(
-    kind = .End,
-    start = 0,
-    length = 0,
-    trivia = 0,
-    value_start = 0,
-    value_length = 0,
-    has_value = false,
-  )
-}
-positional fn tok(fm: &Formatter, i: u32) -> Words.Token {
-  let tokens = fm.tokens
-  let n = u32(length(tokens))
-  if i < n { return tokens[i] }
-  return if n > 0 then tokens[n - 1] else end_tok()
-}
-positional fn tkind(fm: &Formatter, i: u32) -> Words.TokenKind { return tok(&fm, i).kind }
-positional fn trivia(fm: &Formatter, i: u32) -> [u8] {
-  let t = tok(&fm, i)
-  return fm.source[(t.start - t.trivia else 0)..t.start] else ""
-}
-positional fn tslice(fm: &Formatter, i: u32) -> [u8] {
-  let t = tok(&fm, i)
-  return fm.source[t.start..wrap(t.start + t.length)] else ""
-}
+positional fn tok(fm: &Formatter, i: u32) -> Words.Token { return Words.token(of = &fm.tree.tokens, index = i) }
+positional fn tkind(fm: &Formatter, i: u32) -> Words.TokenKind { return fm.tree.tokens.kinds[i] else .End }
+positional fn trivia(fm: &Formatter, i: u32) -> [u8] { return Words.trivia(of = &fm.tree.tokens, index = i) }
+positional fn gap(fm: &Formatter, i: u32) -> u32 { return Words.gap(of = &fm.tree.tokens, index = i) }
 positional fn find_byte(bytes: [u8], b: u8) -> i32 {
-  for i in 0..length(bytes) { if bytes[i] == b { return to_i32(u32(i)) } }
+  for i in 0..length(bytes) { if bytes[i] == b { return to_i32(i) } }
   return -1
 }
 positional fn find_cc(bytes: [u8]) -> i32 {
   let n = length(bytes)
   if n < 2 { return -1 }
-  for i in 0..n - 1 { if bytes[i] == '/' and bytes[i + 1] == '/' { return to_i32(u32(i)) } }
+  for i in 0..n - 1 { if bytes[i] == '/' and bytes[i + 1] == '/' { return to_i32(i) } }
   return -1
 }
 positional fn on_nl(fm: &Formatter, i: u32) -> bool { return find_byte(trivia(&fm, i), '\n') >= 0 }
@@ -225,19 +190,17 @@ positional fn is_indented4(b: [u8]) -> bool {
   return length(b) >= 4 and b[0] == ' ' and b[1] == ' ' and b[2] == ' ' and b[3] == ' '
 }
 positional fn part_at(fm: &Formatter, i: u32) -> Part {
-  let parts = fm.parts
+  let parts = fm.parts.items
   return parts[i] else Part(first = 0, last = 0, node = -1)
 }
-positional fn node_at(fm: &Formatter, i: u32) -> Grammar.Node {
-  let nodes = fm.nodes
-  return nodes[i] else Grammar.Node(kind = .Error, children = 0, count = 0, first = 0, end = 0)
-}
+positional fn node_at(fm: &Formatter, i: u32) -> Grammar.Node { return Grammar.node(of = &fm.tree, id = i) }
+positional fn kind_at(fm: &Formatter, i: u32) -> Grammar.SyntaxKind { return Grammar.kind(of = &fm.tree, id = i) }
 positional fn doc_at(fm: &Formatter, i: u32) -> Doc {
-  let docs = fm.docs
+  let docs = fm.docs.items
   return docs[i] else Doc(kind = .Word, flag = false, shared = false, start = 0, len = 0, aux = 0, first = -1)
 }
 positional fn emit_at(fm: &Formatter, i: u32) -> u32 {
-  let emit = fm.emit
+  let emit = fm.emit.items
   return emit[i] else 0
 }
 positional fn set_end(fm: &Formatter, tok_i: u32, first: u32) {
@@ -246,6 +209,39 @@ positional fn set_end(fm: &Formatter, tok_i: u32, first: u32) {
 }
 
 // ---- arena & stack writers
+
+// Every list that takes one element at a time has room for one more whenever one is written. So the write comes first, and
+// only the one that fills its list goes on to `widen`, when nothing that was written has to be kept any more.
+positional fn is_full(list: &Lists.List(T)) -> bool where T in any { return list.count >= length(list.items) }
+positional fn wide(list: &Lists.List(T), from: &Memory.Source) -> bool where T in zeroed {
+  return Rooms.reserve(of = &list, least = list.count + 1, from = &from)
+}
+// Gives each list that is full more room.
+positional fn widen(fm: &Formatter) {
+  let wider = wide(&fm.docs, &fm.from)
+      and wide(&fm.doc_parts, &fm.from)
+      and wide(&fm.out, &fm.from)
+      and wide(&fm.emit, &fm.from)
+      and wide(&fm.parts, &fm.from)
+      and wide(&fm.frames, &fm.from)
+      and wide(&fm.comments, &fm.from)
+      and wide(&fm.starts, &fm.from)
+      and wide(&fm.work, &fm.from)
+      and wide(&fm.fit_stack, &fm.from)
+  if not wider { fm.full = true }
+}
+// Gives the lists that grow with the source more room than nearly every source needs, so that they need not move. Room
+// that is not written to costs no time.
+positional fn begin_lists(fm: &Formatter) {
+  let n = fm.count + 16
+  let begun = Rooms.reserve(of = &fm.docs, least = 4 * n, from = &fm.from)
+      and Rooms.reserve(of = &fm.doc_parts, least = 4 * n, from = &fm.from)
+      and Rooms.reserve(of = &fm.out, least = 2 * length(fm.source), from = &fm.from)
+      and Rooms.reserve(of = &fm.starts, least = n, from = &fm.from)
+      and Rooms.reserve(of = &fm.work, least = n, from = &fm.from)
+  if not begun { fm.full = true }
+  widen(&fm)
+}
 
 positional fn doc(
   fm: &Formatter,
@@ -257,20 +253,10 @@ positional fn doc(
   aux: u32,
   first: i32,
 ) -> u32 {
-  let docs = fm.docs
-  let id = fm.ndocs
-  let slot = &docs[id] else {
-    fm.overflow = true
-    return 0
-  }
-  slot.kind = kind
-  slot.flag = flag
-  slot.shared = shared
-  slot.start = start
-  slot.len = len
-  slot.aux = aux
-  slot.first = first
-  if id < 0xFFFFFFFF { fm.ndocs = wrap(id + 1) } else { fm.overflow = true }
+  let id = fm.docs.count
+  let one = Doc(kind = kind, flag = flag, shared = shared, start = start, len = len, aux = aux, first = first)
+  if not Lists.push(to = &fm.docs, item = one) { fm.full = true }
+  if is_full(&fm.docs) { widen(&fm) }
   return id
 }
 positional fn w_word(fm: &Formatter, start: u32, len: u32) -> u32 {
@@ -290,72 +276,49 @@ positional fn w_either(fm: &Formatter, first: u32, other: u32) -> u32 {
   return doc(&fm, .Either, false, false, first, other, 0, -1)
 }
 positional fn w_item(fm: &Formatter, first: u32) -> u32 { return doc(&fm, .Item, false, false, first, 0, 0, -1) }
-positional fn w_empty(fm: &Formatter) -> u32 { return doc(&fm, .Run, false, false, fm.nparts, 0, 0, -1) }
-positional fn put_part_id(fm: &Formatter, idx: u32, v: u32) {
-  let dp = fm.doc_parts
-  if idx < length(dp) { dp[idx] = v } else { fm.overflow = true }
+positional fn w_empty(fm: &Formatter) -> u32 { return doc(&fm, .Run, false, false, fm.doc_parts.count, 0, 0, -1) }
+positional fn part_id(fm: &Formatter, v: u32) {
+  if not Lists.push(to = &fm.doc_parts, item = v) { fm.full = true }
+  if is_full(&fm.doc_parts) { widen(&fm) }
 }
 positional fn w_run2(fm: &Formatter, a: u32, b: u32) -> u32 {
-  let s = fm.nparts
-  put_part_id(&fm, s, a)
-  put_part_id(&fm, wrap(s + 1), b)
-  fm.nparts = wrap(s + 2)
+  let s = fm.doc_parts.count
+  part_id(&fm, a)
+  part_id(&fm, b)
   return doc(&fm, .Run, false, false, s, 2, 0, -1)
 }
 positional fn w_run3(fm: &Formatter, a: u32, b: u32, c: u32) -> u32 {
-  let s = fm.nparts
-  put_part_id(&fm, s, a)
-  put_part_id(&fm, wrap(s + 1), b)
-  put_part_id(&fm, wrap(s + 2), c)
-  fm.nparts = wrap(s + 3)
+  let s = fm.doc_parts.count
+  part_id(&fm, a)
+  part_id(&fm, b)
+  part_id(&fm, c)
   return doc(&fm, .Run, false, false, s, 3, 0, -1)
 }
 positional fn w_run4(fm: &Formatter, a: u32, b: u32, c: u32, d: u32) -> u32 {
-  let s = fm.nparts
-  put_part_id(&fm, s, a)
-  put_part_id(&fm, wrap(s + 1), b)
-  put_part_id(&fm, wrap(s + 2), c)
-  put_part_id(&fm, wrap(s + 3), d)
-  fm.nparts = wrap(s + 4)
+  let s = fm.doc_parts.count
+  part_id(&fm, a)
+  part_id(&fm, b)
+  part_id(&fm, c)
+  part_id(&fm, d)
   return doc(&fm, .Run, false, false, s, 4, 0, -1)
 }
 positional fn w_emit_run(fm: &Formatter, start_idx: u32, count: u32) -> u32 {
-  let s = fm.nparts
-  let emit = fm.emit
-  for i in 0..count {
-    let v = emit[wrap(start_idx + i)] else {
-      fm.overflow = true
-      break
-    }
-    put_part_id(&fm, wrap(s + i), v)
-  }
-  fm.nparts = wrap(s + count)
+  let s = fm.doc_parts.count
+  for i in 0..count { part_id(&fm, emit_at(&fm, wrap(start_idx + i))) }
   return doc(&fm, .Run, false, false, s, count, 0, -1)
 }
 positional fn w_emit_one(fm: &Formatter, start_idx: u32) -> u32 {
-  let count = fm.etop - start_idx else 0
+  let count = fm.emit.count - start_idx else 0
   return if count == 1 then emit_at(&fm, start_idx) else w_emit_run(&fm, start_idx, count)
 }
 positional fn emit(fm: &Formatter, v: u32) {
-  let buf = fm.emit
-  if fm.etop < length(buf) {
-    buf[fm.etop] = v
-    fm.etop = wrap(fm.etop + 1)
-  } else {
-    fm.overflow = true
-  }
+  if not Lists.push(to = &fm.emit, item = v) { fm.full = true }
+  if is_full(&fm.emit) { widen(&fm) }
 }
 positional fn add_comment(fm: &Formatter, start: u32, len: u32, blank: bool) {
-  let comments = fm.comments
-  let idx = fm.ncomments
-  let slot = &comments[idx] else {
-    fm.overflow = true
-    return
-  }
-  slot.start = start
-  slot.len = len
-  slot.blank = blank
-  if idx < 0xFFFFFFFF { fm.ncomments = wrap(idx + 1) } else { fm.overflow = true }
+  let one = CommentLine(start = start, len = len, blank = blank)
+  if not Lists.push(to = &fm.comments, item = one) { fm.full = true }
+  if is_full(&fm.comments) { widen(&fm) }
 }
 positional fn mk_bf(kind: u8, node: u32, ps: u32, pc: u32) -> BuildFrame {
   return BuildFrame(
@@ -373,58 +336,60 @@ positional fn mk_bf(kind: u8, node: u32, ps: u32, pc: u32) -> BuildFrame {
   )
 }
 positional fn push_bf(fm: &Formatter, f: BuildFrame) {
-  let frames = fm.frames
-  if fm.sp < length(frames) {
-    frames[fm.sp] = f
-    fm.sp = wrap(fm.sp + 1)
-  } else {
-    fm.overflow = true
-  }
+  if not Lists.push(to = &fm.frames, item = f) { fm.full = true }
+  if is_full(&fm.frames) { widen(&fm) }
 }
 positional fn set_bf(fm: &Formatter, top: u32, f: BuildFrame) {
-  let frames = fm.frames
-  if top < length(frames) { frames[top] = f }
+  let _ = Lists.set(of = &fm.frames, index = top, item = f)
 }
-positional fn pop_bf(fm: &Formatter, top: u32) { fm.sp = top }
-positional fn call_part(fm: &Formatter, top: u32, f: BuildFrame, next: u8, p: Part, want_above: bool) {
+positional fn pop_bf(fm: &Formatter, top: u32) { fm.frames.count = top }
+// Goes on with the frame `top`, at the step `next`, once the document of `p` stands in `last_doc`: at once for a token, and
+// after a frame of its own for a node. A step does nothing after it.
+positional fn call_part(fm: &Formatter, top: u32, f: BuildFrame, next: u8, p: Part) {
   var nf = f
   nf.phase = next
   set_bf(&fm, top, nf)
   if p.node >= 0 {
     push_bf(&fm, mk_bf(bf_node, to_u32(p.node), 0, 0))
   } else {
-    var tf = mk_bf(bf_token, p.first, 0, 0)
-    tf.flag = want_above
-    push_bf(&fm, tf)
+    fm.last_doc = build_tok(&fm, p.first, true)
   }
 }
-positional fn collect(fm: &Formatter, node_id: u32) -> u32 {
-  let nd = node_at(&fm, node_id)
-  let children = fm.children
-  let parts = fm.parts
-  let ps = fm.ptop
-  var count: u32 = 0
-  for i in 0..nd.count {
-    let c = children[wrap(nd.children + i)] else {
-      fm.overflow = true
-      break
-    }
-    var p = Part(first = 0, last = 0, node = -1)
-    if c >= 0 {
-      let cu = to_u32(c)
-      p = Part(first = cu, last = cu, node = -1)
+// Puts the nodes from `node` to before `next` and the tokens from `first` to before `end` that lie in none of them on the
+// stack of parts, in the order of the text. A node with no token in it is left out.
+positional fn collect_between(fm: &Formatter, node: u32, next: u32, first: u32, end: u32) {
+  var id = node
+  var at = first
+  while id < next or at < end bound Views.most {
+    var part = Part(first = at, last = at, node = -1)
+    let one = if id < next then node_at(&fm, id) else Grammar.Node(next = id, first = end, end = end)
+    if id < next and one.first <= at {
+      if one.first < one.end { part = Part(first = one.first, last = one.end - 1, node = to_i32(id)) }
+      id = one.next
+      if one.first >= one.end { continue }
+      at = one.end
     } else {
-      let cid = to_u32(~c)
-      let ch = node_at(&fm, cid)
-      if ch.first >= ch.end { continue }
-      p = Part(first = ch.first, last = sat(ch.end - 1), node = to_i32(cid))
+      at = wrap(at + 1)
     }
-    let dst = wrap(ps + count)
-    if dst < length(parts) { parts[dst] = p } else { fm.overflow = true }
-    count = wrap(count + 1)
+    if not Lists.push(to = &fm.parts, item = part) { fm.full = true }
+    if is_full(&fm.parts) { widen(&fm) }
   }
-  fm.ptop = wrap(ps + count)
-  return count
+}
+
+// Puts the parts of the node `id` on the stack of parts, and returns how many there are. The sum in an assignment such as
+// `+=` is no part of its own: the place, the sign, the `=` and the value are parts of the assignment.
+positional fn collect(fm: &Formatter, id: u32) -> u32 {
+  let before = fm.parts.count
+  let whole = node_at(&fm, id)
+  let inside = wrap(id + 1)
+  if Grammar.adds(of = &fm.tree, id = id) {
+    let sum = node_at(&fm, inside)
+    collect_between(&fm, wrap(inside + 1), sum.next, sum.first, sum.end)
+    collect_between(&fm, sum.next, whole.next, sum.end, whole.end)
+  } else {
+    collect_between(&fm, inside, whole.next, whole.first, whole.end)
+  }
+  return fm.parts.count - before else 0
 }
 
 // ---- comment extraction & tree queries
@@ -439,17 +404,16 @@ positional fn next_line_doc(fm: &Formatter, token: u32) -> u32 {
   return w_line(&fm, has_blank(bef))
 }
 positional fn over_comment(fm: &Formatter, token: u32) -> i32 {
-  let t = tok(&fm, token)
-  let base = t.start - t.trivia else 0
+  let base = gap(&fm, token)
   var from = base
-  let end = t.start
+  let end = tok(&fm, token).start
   if token > 0 {
     let tr = fm.source[base..end] else ""
     let nl = find_byte(tr, '\n')
     if nl < 0 { return -1 }
     from = wrap(base + to_u32(nl))
   }
-  let cstart = fm.ncomments
+  let cstart = fm.comments.count
   while from < end bound Views.most {
     let rem = fm.source[from..end] else { break }
     let cc = find_cc(rem)
@@ -464,15 +428,15 @@ positional fn over_comment(fm: &Formatter, token: u32) -> i32 {
     add_comment(&fm, ls, trim_end(raw_l), has_blank(gap_l))
     from = wrap(ls + rlen)
   }
-  let count = fm.ncomments - cstart else 0
+  let count = fm.comments.count - cstart else 0
   if count == 0 { return -1 }
   let tail = fm.source[from..end] else ""
   return to_i32(doc(&fm, .Above, has_blank(tail), false, cstart, count, 0, -1))
 }
 positional fn after_note(fm: &Formatter, token: u32) -> i32 {
-  if token + 1 >= length(fm.tokens) { return -1 }
+  if token + 1 >= fm.count { return -1 }
   let nt = tok(&fm, wrap(token + 1))
-  let base = nt.start - nt.trivia else 0
+  let base = gap(&fm, wrap(token + 1))
   let full = fm.source[base..nt.start] else ""
   let nl = find_byte(full, '\n')
   let line = if nl >= 0 then (full[0..to_u32(nl)] else "") else full
@@ -487,7 +451,7 @@ positional fn after_note(fm: &Formatter, token: u32) -> i32 {
   return to_i32(doc(&fm, .Note, false, false, ts, tlen, max(2, cu), first_i))
 }
 positional fn over_closing(fm: &Formatter, has_comma: bool, comma_tok: u32, close_tok: u32) -> i32 {
-  let cstart = fm.ncomments
+  let cstart = fm.comments.count
   if has_comma and over_comment(&fm, comma_tok) >= 0 {
     let note = after_note(&fm, comma_tok)
     if note >= 0 {
@@ -496,7 +460,7 @@ positional fn over_closing(fm: &Formatter, has_comma: bool, comma_tok: u32, clos
     }
   }
   let _ = over_comment(&fm, close_tok)
-  let total = fm.ncomments - cstart else 0
+  let total = fm.comments.count - cstart else 0
   return if total == 0 then -1 else to_i32(doc(&fm, .Above, false, false, cstart, total, 0, -1))
 }
 positional fn gap_between(fm: &Formatter, within: Grammar.SyntaxKind, a: Part, b: Part) -> i32 {
@@ -519,8 +483,8 @@ positional fn gap_between(fm: &Formatter, within: Grammar.SyntaxKind, a: Part, b
   }
   if bk == .Dot and b.node < 0 { return -1 }
   if b.node >= 0 {
-    let bn = node_at(&fm, to_u32(b.node))
-    if bn.kind == .Arguments or bn.kind == .Parameters { return -1 }
+    let bn = kind_at(&fm, to_u32(b.node))
+    if bn == .Arguments or bn == .Parameters { return -1 }
   }
   if (within == .EnumValue or within == .Lineage or within == .Arm) and bk == .OpenParen { return -1 }
   if (within == .Assign and bk == .Assign and a.node < 0)
@@ -534,27 +498,22 @@ positional fn gap_between(fm: &Formatter, within: Grammar.SyntaxKind, a: Part, b
   return 0
 }
 positional fn op_level(fm: &Formatter, node_id: u32) -> u32 {
-  let n = node_at(&fm, node_id)
-  let children = fm.children
-  for i in 0..n.count {
-    let c = children[wrap(n.children + i)] else { return 0 }
-    if c >= 0 {
-      let idx = to_u32(c)
-      return Grammar.precedence(kind = tkind(&fm, idx), word = tslice(&fm, idx))
-    }
-  }
-  return 0
+  let sign = Grammar.own_token(of = &fm.tree, id = node_id) else { return 0 }
+  return Grammar.precedence(kind = tkind(&fm, sign), word = Words.text(of = &fm.tree.tokens, index = sign))
 }
+// Whether the argument `p` is one node, and no name with `=` before it.
 positional fn is_single_arg(fm: &Formatter, p: Part) -> bool {
   if p.node < 0 { return false }
-  let nd = node_at(&fm, to_u32(p.node))
-  let children = fm.children
-  var sub: u32 = 0
-  for i in 0..nd.count {
-    let c = children[wrap(nd.children + i)] else { return false }
-    if c < 0 { sub = wrap(sub + 1) } else if tkind(&fm, to_u32(c)) == .Assign { return false }
+  let from = fm.parts.count
+  let count = collect(&fm, to_u32(p.node))
+  var nodes: u32 = 0
+  var named = false
+  for i in 0..count {
+    let one = part_at(&fm, wrap(from + i))
+    if one.node >= 0 { nodes += 1 } else if tkind(&fm, one.first) == .Assign { named = true }
   }
-  return sub == 1
+  fm.parts.count = from
+  return nodes == 1 and not named
 }
 
 // ---- byte output, doc reflow, and fit check
@@ -565,34 +524,19 @@ positional fn word_bytes(fm: &Formatter, d: Doc) -> [u8] {
   return fm.source[d.start..wrap(d.start + d.len)] else ""
 }
 positional fn wr_raw(fm: &Formatter, bytes: [u8]) {
-  let out = fm.out
-  let n = u32(length(bytes))
-  let room = out[fm.nout..length(out)] else {
-    fm.overflow = true
-    return
-  }
-  if n > length(room) {
-    fm.overflow = true
-    return
-  }
-  Views.copy(to = room, from = bytes)
-  fm.nout = wrap(fm.nout + n)
+  if not Rooms.push_bytes(to = &fm.out, bytes = bytes, from = &fm.from) { fm.full = true }
+  if is_full(&fm.out) { widen(&fm) }
 }
 positional fn wr_byte(fm: &Formatter, b: u8) {
-  let out = fm.out
-  if fm.nout < length(out) {
-    out[fm.nout] = b
-    fm.nout = wrap(fm.nout + 1)
-  } else {
-    fm.overflow = true
-  }
+  if not Lists.push(to = &fm.out, item = b) { fm.full = true }
+  if is_full(&fm.out) { widen(&fm) }
 }
 positional fn wr_spaces(fm: &Formatter, count: u32) {
   for i in 0..count { wr_byte(&fm, ' ') }
 }
 positional fn find_start(fm: &Formatter, token: u32) -> i32 {
-  let starts = fm.starts
-  var k = fm.nstarts
+  let starts = fm.starts.items
+  var k = fm.starts.count
   while k > 0 bound Views.most {
     k = k - 1
     let e = starts[k] else { continue }
@@ -614,172 +558,98 @@ positional fn prev_is_doc(out: [u8], before: u32) -> bool {
   while start < end bound Views.most {
     let b = out[start] else { break }
     if b != ' ' and b != '\t' { break }
-    start = wrap(start + 1)
+    start += 1
   }
   let sl = out[start..end] else ""
   return is_doc_line(sl)
 }
-positional fn flush_doc(by: u32, src: [u8], dst: &[u8], used: u32, ov: &[bool]) -> u32 {
-  var u = used
-  for sp in 0..by {
-    if u < length(dst) {
-      dst[u] = ' '
-      u = wrap(u + 1)
-    } else if length(ov) > 0 {
-      ov[0] = true
-    }
-  }
-  for k in 0..u32(length(src)) {
-    if u < length(dst) {
-      dst[u] = src[k]
-      u = wrap(u + 1)
-    } else if length(ov) > 0 {
-      ov[0] = true
-    }
-  }
-  if u < length(dst) {
-    dst[u] = '\n'
-    u = wrap(u + 1)
-  } else if length(ov) > 0 {
-    ov[0] = true
-  }
-  return u
+// Ends the line of a doc comment that `run` holds, or writes `text` as a line, `by` columns in.
+positional fn end_run(fm: &Formatter, by: u32) {
+  if fm.run.count == 0 { return }
+  doc_line(&fm, Lists.used(of = &fm.run), by)
+  fm.run.count = 0
 }
-positional fn fill_doc(
-  source: [u8],
-  comments: [CommentLine],
-  cstart: u32,
-  count: u32,
-  by: u32,
-  dst: &[u8],
-  start_used: u32,
-  ov: &[bool],
-) -> u32 {
-  var used = start_used
-  let now = stack([u8; 512])
-  var nlen: u32 = 0
+positional fn doc_line(fm: &Formatter, text: [u8], by: u32) {
+  wr_spaces(&fm, by)
+  wr_raw(&fm, text)
+  wr_byte(&fm, '\n')
+}
+positional fn run_on(fm: &Formatter, text: [u8]) {
+  if not Rooms.push_bytes(to = &fm.run, bytes = text, from = &fm.from) { fm.full = true }
+}
+// Writes `count` lines of a doc comment, their words filled into lines of the page. An empty line and one that is indented
+// stay as they are.
+positional fn fill_doc(fm: &Formatter, cstart: u32, count: u32, by: u32) {
+  fm.run.count = 0
   for i in 0..count {
+    let comments = fm.comments.items
     let cl = comments[wrap(cstart + i)] else { break }
-    let full = source[cl.start..wrap(cl.start + cl.len)] else ""
+    let full = fm.source[cl.start..wrap(cl.start + cl.len)] else ""
     let body = full[3..length(full)] else ""
     if length(body) == 0 or is_indented4(body) {
-      if nlen > 0 {
-        let ns = now[0..nlen] else { break }
-        used = flush_doc(by, ns, dst, used, ov)
-        nlen = 0
-      }
-      used = flush_doc(by, full, dst, used, ov)
+      end_run(&fm, by)
+      doc_line(&fm, full, by)
       continue
     }
     var p: u32 = 0
     let bn = u32(length(body))
     while p < bn bound Views.most {
-      while p < bn and body[p] == ' ' bound Views.most { p = wrap(p + 1) }
+      while p < bn and body[p] == ' ' bound Views.most { p += 1 }
       if p >= bn { break }
       let ws = p
-      while p < bn and body[p] != ' ' bound Views.most { p = wrap(p + 1) }
+      while p < bn and body[p] != ' ' bound Views.most { p += 1 }
       let word = body[ws..p] else ""
-      let cur_sl = now[0..nlen] else { break }
-      if nlen > 0 and by + cols(cur_sl) + 1 + cols(word) > page_width {
-        let ns = now[0..nlen] else { break }
-        used = flush_doc(by, ns, dst, used, ov)
-        nlen = 0
-      }
-      if nlen == 0 {
-        now[0] = '/'
-        now[1] = '/'
-        now[2] = '/'
-        now[3] = ' '
-        nlen = 4
-      } else if nlen < length(now) {
-        now[nlen] = ' '
-        nlen = wrap(nlen + 1)
-      }
-      for b in 0..length(word) {
-        if nlen < length(now) {
-          now[nlen] = word[b]
-          nlen = wrap(nlen + 1)
-        }
-      }
+      if fm.run.count > 0 and by + cols(Lists.used(of = &fm.run)) + 1 + cols(word) > page_width { end_run(&fm, by) }
+      run_on(&fm, if fm.run.count == 0 then "/// " else " ")
+      run_on(&fm, word)
     }
   }
-  if nlen > 0 {
-    let ns = now[0..nlen] else { return used }
-    used = flush_doc(by, ns, dst, used, ov)
-  }
-  return used
+  end_run(&fm, by)
 }
 positional fn finish_nl(fm: &Formatter) {
   fm.has_note = false
   wr_byte(&fm, '\n')
-  fm.line = fm.nout
+  fm.line = fm.out.count
   fm.column = 0
   fm.written = false
 }
+// Writes the doc comment that stands after a line too long for it above the item that `se` began.
 positional fn move_doc_up(fm: &Formatter, se: LineStart) {
-  let out = fm.out
-  let starts = fm.starts
-  let tmp = stack([u8; 2048])
-  var tu: u32 = 0
-  if prev_is_doc(out, se.line) {
-    for sp in 0..se.indent {
-      if tu < length(tmp) {
-        tmp[tu] = ' '
-        tu = wrap(tu + 1)
-      }
-    }
-    if tu + 4 <= length(tmp) {
-      tmp[tu] = '/'
-      tmp[tu + 1] = '/'
-      tmp[tu + 2] = '/'
-      tmp[tu + 3] = '\n'
-      tu = wrap(tu + 4)
-    }
-  }
-  let cs = fm.ncomments
+  let from = fm.out.count
+  if prev_is_doc(Lists.used(of = &fm.out), se.line) { doc_line(&fm, "///", se.indent) }
+  let cs = fm.comments.count
   add_comment(&fm, fm.note_start, fm.note_len, false)
-  let ov = stack([bool; 1])
-  ov[0] = fm.overflow
-  tu = fill_doc(fm.source, fm.comments, cs, 1, se.indent, tmp, tu, ov)
-  fm.overflow = ov[0]
-  let ins = tmp[0..tu] else {
-    fm.overflow = true
+  fill_doc(&fm, cs, 1, se.indent)
+  // It lies at the end now, and changes places with all that was written since the item began.
+  fm.aside.count = 0
+  let written = Lists.used(of = &fm.out)
+  let text = written[from..length(written)] else { return }
+  if not Rooms.push_bytes(to = &fm.aside, bytes = text, from = &fm.from) {
+    fm.full = true
     return
   }
-  let ilen = u32(length(ins))
-  let old_out = fm.nout
-  let next_out: u32 = old_out + ilen else {
-    fm.overflow = true
-    return
-  }
-  if ilen == 0 or next_out > length(out) {
-    if next_out > length(out) { fm.overflow = true }
-    return
-  }
-  var k = old_out - se.line else 0
+  let by = u32(length(text))
+  let since = &written[se.line..length(written)] else { return }
+  var k = from - se.line else 0
   while k > 0 bound Views.most {
     k = k - 1
-    let dst_i = wrap(se.line + k + ilen)
-    let src_i = wrap(se.line + k)
-    if dst_i < length(out) and src_i < length(out) { out[dst_i] = out[src_i] }
+    let b = since[k] else { break }
+    since[wrap(k + by)] = b else { break }
   }
-  for i in 0..ilen {
-    let dst_i = wrap(se.line + i)
-    if dst_i < length(out) { out[dst_i] = ins[i] else { break } }
-  }
-  fm.nout = next_out
-  for s in 0..fm.nstarts {
-    let e = &starts[s] else { break }
-    if e.line > se.line { e.line = wrap(e.line + ilen) }
+  let head = &since[0..by] else { return }
+  Views.copy(to = head, from = Lists.used(of = &fm.aside))
+  let starts = Lists.used(of = &fm.starts)
+  for s in 0..length(starts) {
+    let e = &starts[s]
+    if e.line > se.line { e.line = wrap(e.line + by) }
   }
 }
 positional fn new_line(fm: &Formatter) {
-  let out = fm.out
-  let starts = fm.starts
   if not fm.written and not fm.has_note { return }
-  while fm.nout > fm.line bound Views.most {
-    if (out[fm.nout - 1] else 0) != ' ' { break }
-    fm.nout = fm.nout - 1
+  while fm.out.count > fm.line bound Views.most {
+    let out = fm.out.items
+    if (out[fm.out.count - 1] else 0) != ' ' { break }
+    fm.out.count = fm.out.count - 1
     if fm.column > 0 { fm.column = fm.column - 1 }
   }
   if fm.has_note {
@@ -787,11 +657,7 @@ positional fn new_line(fm: &Formatter) {
     let ncols = cols(ntext)
     let si = if fm.note_first >= 0 then find_start(&fm, to_u32(fm.note_first)) else -1
     if si >= 0 and is_doc_line(ntext) and fm.column + fm.note_gap + ncols > page_width {
-      let se = starts[to_u32(si)] else {
-        fm.overflow = true
-        finish_nl(&fm)
-        return
-      }
+      let se = Lists.get(of = &fm.starts, index = to_u32(si)) else { return }
       move_doc_up(&fm, se)
     } else {
       wr_spaces(&fm, fm.note_gap)
@@ -802,11 +668,10 @@ positional fn new_line(fm: &Formatter) {
   finish_nl(&fm)
 }
 positional fn emit_above(fm: &Formatter, cstart: u32, count: u32, trail_blank: bool, by: u32) {
-  let comments = fm.comments
   new_line(&fm)
   var i: u32 = 0
-  let tmp = stack([u8; 4096])
   while i < count bound Views.most {
+    let comments = fm.comments.items
     let cl = comments[wrap(cstart + i)] else { break }
     if cl.blank and i > 0 { wr_byte(&fm, '\n') }
     let first_line = fm.source[cl.start..wrap(cl.start + cl.len)] else ""
@@ -816,54 +681,25 @@ positional fn emit_above(fm: &Formatter, cstart: u32, count: u32, trail_blank: b
         let nx = comments[wrap(cstart + end)] else { break }
         let nxl = fm.source[nx.start..wrap(nx.start + nx.len)] else ""
         if nx.blank or not is_doc_line(nxl) { break }
-        end = wrap(end + 1)
+        end += 1
       }
-      let cnt = end - i
-      let ov = stack([bool; 1])
-      ov[0] = fm.overflow
-      let wrote = fill_doc(fm.source, comments, wrap(cstart + i), cnt, by, tmp, 0, ov)
-      fm.overflow = ov[0]
-      let out = fm.out
-      let room = out[fm.nout..length(out)] else {
-        fm.overflow = true
-        break
-      }
-      if wrote > length(room) {
-        fm.overflow = true
-        break
-      }
-      let wsl = tmp[0..wrote] else { break }
-      Views.copy(to = room, from = wsl)
-      fm.nout = wrap(fm.nout + wrote)
+      fill_doc(&fm, wrap(cstart + i), end - i, by)
     } else {
-      wr_spaces(&fm, by)
-      wr_raw(&fm, first_line)
-      wr_byte(&fm, '\n')
+      doc_line(&fm, first_line, by)
     }
     i = end
   }
   if trail_blank { wr_byte(&fm, '\n') }
-  fm.line = fm.nout
+  fm.line = fm.out.count
 }
 positional fn write_text(fm: &Formatter, text: [u8], by: u32) {
-  let starts = fm.starts
   if fm.has_note and not eq(text, ",") { new_line(&fm) }
   if not fm.written and all_ws(text) { return }
   if fm.has_begins {
     if not fm.written {
-      let idx = fm.nstarts
-      if idx < length(starts) {
-        let slot = &starts[idx] else {
-          fm.overflow = true
-          return
-        }
-        slot.token = fm.begins
-        slot.line = fm.line
-        slot.indent = by
-        fm.nstarts = wrap(idx + 1)
-      } else {
-        fm.overflow = true
-      }
+      let one = LineStart(token = fm.begins, line = fm.line, indent = by)
+      if not Lists.push(to = &fm.starts, item = one) { fm.full = true }
+      if is_full(&fm.starts) { widen(&fm) }
     }
     fm.has_begins = false
   }
@@ -875,27 +711,28 @@ positional fn write_text(fm: &Formatter, text: [u8], by: u32) {
   wr_raw(&fm, text)
   fm.column = wrap(fm.column + cols(text))
 }
-positional fn fits(fm: &Formatter, work_len: u32, of: u32, by: u32, shared: bool) -> bool {
-  let work = fm.work
-  let fstk = fm.fit_stack
-  let dp = fm.doc_parts
-  if length(fstk) == 0 { return false }
+// Puts `doc` on the stack of what is still to be measured.
+positional fn measure(fm: &Formatter, flat: bool, doc: u32) {
+  if not Lists.push(to = &fm.fit_stack, item = FitWork(flat = flat, doc = doc)) { fm.full = true }
+  if is_full(&fm.fit_stack) { widen(&fm) }
+}
+positional fn fits(fm: &Formatter, of: u32, by: u32, shared: bool) -> bool {
+  let work = fm.work.items
+  let dp = fm.doc_parts.items
   var left: i32 = wrap(to_i32(page_width) - to_i32(if fm.written then fm.column else by))
   var ended = false
-  fstk[0] = FitWork(flat = true, doc = of)
-  var fsp: u32 = 1
-  var wi: i32 = wrap(to_i32(work_len) - 1)
+  fm.fit_stack.count = 0
+  measure(&fm, true, of)
+  var wi: i32 = wrap(to_i32(fm.work.count) - 1)
   let top_wi = wi
   while left >= 0 bound Views.most {
-    if fsp == 0 {
+    if fm.fit_stack.count == 0 {
       if wi < 0 { return true }
       let it = work[to_u32(wi)] else { return false }
       wi = wi - 1
-      fstk[0] = FitWork(flat = it.flat, doc = it.doc)
-      fsp = 1
+      measure(&fm, it.flat, it.doc)
     }
-    fsp = fsp - 1
-    let fw = fstk[fsp] else { return false }
+    let fw = Lists.pop(from = &fm.fit_stack) else { return false }
     let d = doc_at(&fm, fw.doc)
     if d.kind == .Word {
       let txt = word_bytes(&fm, d)
@@ -914,22 +751,14 @@ positional fn fits(fm: &Formatter, work_len: u32, of: u32, by: u32, shared: bool
       while k > 0 bound Views.most {
         k = k - 1
         let cid = dp[wrap(d.start + k)] else { return false }
-        if fsp >= length(fstk) { return false }
-        fstk[fsp] = FitWork(flat = fw.flat, doc = cid)
-        fsp = wrap(fsp + 1)
+        measure(&fm, fw.flat, cid)
       }
     } else if d.kind == .Inner {
-      if fsp >= length(fstk) { return false }
-      fstk[fsp] = FitWork(flat = fw.flat, doc = d.len)
-      fsp = wrap(fsp + 1)
+      measure(&fm, fw.flat, d.len)
     } else if d.kind == .Group {
-      if fsp >= length(fstk) { return false }
-      fstk[fsp] = FitWork(flat = fw.flat and not d.flag, doc = d.len)
-      fsp = wrap(fsp + 1)
+      measure(&fm, fw.flat and not d.flag, d.len)
     } else if d.kind == .Either {
-      if fsp >= length(fstk) { return false }
-      fstk[fsp] = FitWork(flat = fw.flat, doc = d.start)
-      fsp = wrap(fsp + 1)
+      measure(&fm, fw.flat, d.start)
     } else if d.kind == .Break {
       if fw.flat { if d.flag { left = left - 1 } } else { return true }
     } else if d.kind == .Above {
@@ -944,18 +773,12 @@ positional fn fits(fm: &Formatter, work_len: u32, of: u32, by: u32, shared: bool
 // ---- tree-to-doc builder step functions
 
 positional fn build_tok(fm: &Formatter, token: u32, want_above: bool) -> u32 {
-  var has_ov = false
-  var ov: u32 = 0
-  if want_above {
-    let o = over_comment(&fm, token)
-    if o >= 0 {
-      has_ov = true
-      ov = to_u32(o)
-    }
-  }
+  let above = if want_above then over_comment(&fm, token) else -1
+  let has_ov = above >= 0
+  let ov = to_u32(above)
   let t = tok(&fm, token)
   let raw = fm.source[t.start..wrap(t.start + t.length)] else ""
-  let main = if t.has_value and is_triple(raw) then doc(&fm, .BlockText, false, false, token, 0, 0, -1)
+  let main = if t.kind == .String and is_triple(raw) then doc(&fm, .BlockText, false, false, token, 0, 0, -1)
       else w_word(&fm, t.start, t.length)
   let af = after_note(&fm, token)
   if not has_ov and af < 0 { return main }
@@ -964,11 +787,14 @@ positional fn build_tok(fm: &Formatter, token: u32, want_above: bool) -> u32 {
 }
 
 positional fn arg_ends_handed(fm: &Formatter, node_id: u32) -> bool {
-  let nd = node_at(&fm, node_id)
-  if nd.count == 0 { return false }
-  let children = fm.children
-  let c = children[wrap(nd.children + nd.count - 1)] else { return false }
-  return c < 0 and node_at(&fm, to_u32(~c)).kind == .Handed
+  let whole = node_at(&fm, node_id)
+  var part = wrap(node_id + 1)
+  while part < whole.next bound Views.most {
+    let one = node_at(&fm, part)
+    if one.next >= whole.next { return kind_at(&fm, part) == .Handed and one.end == whole.end }
+    part = one.next
+  }
+  return false
 }
 
 positional fn has_handed_arg(fm: &Formatter, ps: u32, pc: u32) -> bool {
@@ -994,9 +820,9 @@ positional fn step_handed_args(fm: &Formatter, top: u32, f: BuildFrame) {
       pop_bf(&fm, top)
       return
     }
-    let docs = fm.docs
+    let docs = fm.docs.items
     let slot = &docs[each_doc] else {
-      fm.overflow = true
+      fm.full = true
       pop_bf(&fm, top)
       return
     }
@@ -1020,10 +846,10 @@ positional fn step_handed_args(fm: &Formatter, top: u32, f: BuildFrame) {
       return
     }
     cur.out_start = head
-    call_part(&fm, top, cur, 3, lp, true)
+    call_part(&fm, top, cur, 3, lp)
   } else if cur.phase == 3 {
     cur.idx = fm.last_doc
-    call_part(&fm, top, cur, 4, part_at(&fm, wrap(cur.pstart + cur.count - 1)), true)
+    call_part(&fm, top, cur, 4, part_at(&fm, wrap(cur.pstart + cur.count - 1)))
   } else {
     let first = if cur.aux2 > 1 then w_run4(&fm, cur.out_start, w_sp(&fm), cur.idx, fm.last_doc)
         else w_run3(&fm, cur.out_start, cur.idx, fm.last_doc)
@@ -1032,42 +858,42 @@ positional fn step_handed_args(fm: &Formatter, top: u32, f: BuildFrame) {
   }
 }
 
-positional fn push_node_dispatch(fm: &Formatter, f: BuildFrame, nd: Grammar.Node, ps: u32, pc: u32) {
-  if nd.kind == .File {
+positional fn push_node_dispatch(fm: &Formatter, f: BuildFrame, kind: Grammar.SyntaxKind, ps: u32, pc: u32) {
+  if kind == .File {
     push_bf(&fm, mk_bf(bf_lines, f.node, ps, pc))
-  } else if nd.kind == .Module {
+  } else if kind == .Module {
     push_bf(&fm, mk_bf(bf_module, f.node, ps, pc))
-  } else if nd.kind == .If {
+  } else if kind == .If {
     var nf = mk_bf(bf_if, f.node, ps, pc)
     nf.before_open = fm.opened
     push_bf(&fm, nf)
-  } else if nd.kind == .Binary {
+  } else if kind == .Binary {
     push_bf(&fm, mk_bf(bf_operators, f.node, ps, pc))
-  } else if nd.kind == .Conditional {
+  } else if kind == .Conditional {
     push_bf(&fm, mk_bf(bf_cond, f.node, ps, pc))
-  } else if nd.kind == .Instead {
+  } else if kind == .Instead {
     push_bf(&fm, mk_bf(bf_instead, f.node, ps, pc))
-  } else if nd.kind == .Arguments and pc == 3 and is_single_arg(&fm, part_at(&fm, wrap(ps + 1))) {
+  } else if kind == .Arguments and pc == 3 and is_single_arg(&fm, part_at(&fm, wrap(ps + 1))) {
     var nf = mk_bf(bf_words, f.node, ps, pc)
     nf.flag = true
     push_bf(&fm, nf)
-  } else if nd.kind == .Arguments and has_handed_arg(&fm, ps, pc) {
+  } else if kind == .Arguments and has_handed_arg(&fm, ps, pc) {
     push_bf(&fm, mk_bf(bf_handed_args, f.node, ps, pc))
-  } else if nd.kind == .Arguments or nd.kind == .Parameters {
+  } else if kind == .Arguments or kind == .Parameters {
     var nf = mk_bf(bf_several, f.node, ps, pc)
     nf.aux = 1
     push_bf(&fm, nf)
-  } else if nd.kind == .List and pc == 4 and tkind(&fm, part_at(&fm, wrap(ps + 2)).first) == .Comma {
+  } else if kind == .List and pc == 4 and tkind(&fm, part_at(&fm, wrap(ps + 2)).first) == .Comma {
     push_bf(&fm, mk_bf(bf_singleton_list, f.node, ps, pc))
-  } else if nd.kind == .List {
+  } else if kind == .List {
     var sub: u32 = 0
     var all_rows = true
     var has_invoke = false
     for k in 0..pc {
       let pp = part_at(&fm, wrap(ps + k))
       if pp.node >= 0 {
-        sub = wrap(sub + 1)
-        let sk = node_at(&fm, to_u32(pp.node)).kind
+        sub += 1
+        let sk = kind_at(&fm, to_u32(pp.node))
         if sk != .Text and sk != .List { all_rows = false }
         if sk == .Invoke { has_invoke = true }
       }
@@ -1080,7 +906,7 @@ positional fn push_node_dispatch(fm: &Formatter, f: BuildFrame, nd: Grammar.Node
       nf.flag = true
     }
     push_bf(&fm, nf)
-  } else if nd.kind == .Group {
+  } else if kind == .Group {
     var nf = mk_bf(if pc == 3 then bf_words else bf_several, f.node, ps, pc)
     nf.flag = pc == 3
     push_bf(&fm, nf)
@@ -1090,24 +916,24 @@ positional fn push_node_dispatch(fm: &Formatter, f: BuildFrame, nd: Grammar.Node
 positional fn step_node(fm: &Formatter, top: u32, f: BuildFrame) {
   var cur = f
   if cur.phase == 0 {
-    let nd = node_at(&fm, cur.node)
-    let ps = fm.ptop
+    let kind = kind_at(&fm, cur.node)
+    let ps = fm.parts.count
     let pc = collect(&fm, cur.node)
     cur.pstart = ps
     cur.count = pc
     cur.phase = 1
     set_bf(&fm, top, cur)
-    if nd.kind == .File
-        or nd.kind == .Module
-        or nd.kind == .If
-        or nd.kind == .Binary
-        or nd.kind == .Conditional
-        or nd.kind == .Instead
-        or nd.kind == .Arguments
-        or nd.kind == .Parameters
-        or nd.kind == .List
-        or nd.kind == .Group {
-      push_node_dispatch(&fm, cur, nd, ps, pc)
+    if kind == .File
+        or kind == .Module
+        or kind == .If
+        or kind == .Binary
+        or kind == .Conditional
+        or kind == .Instead
+        or kind == .Arguments
+        or kind == .Parameters
+        or kind == .List
+        or kind == .Group {
+      push_node_dispatch(&fm, cur, kind, ps, pc)
       return
     }
     var open_i: i32 = -1
@@ -1116,7 +942,7 @@ positional fn step_node(fm: &Formatter, top: u32, f: BuildFrame) {
       let pp = part_at(&fm, wrap(ps + k))
       if open_i < 0 and pp.node < 0 and tkind(&fm, pp.first) == .OpenBrace { open_i = to_i32(k) }
       if open_i >= 0 and after_i < 0 and pp.node >= 0 {
-        let sk = node_at(&fm, to_u32(pp.node)).kind
+        let sk = kind_at(&fm, to_u32(pp.node))
         if sk == .Where or sk == .Fact { after_i = to_i32(k) }
       }
     }
@@ -1125,7 +951,7 @@ positional fn step_node(fm: &Formatter, top: u32, f: BuildFrame) {
       cur.aux = oi
       cur.aux2 = if after_i > open_i then to_u32(after_i) else pc
       cur.before_open = fm.opened
-      cur.out_start = fm.etop
+      cur.out_start = fm.emit.count
       cur.phase = 2
       set_bf(&fm, top, cur)
       if oi > 0 { push_bf(&fm, mk_bf(bf_words, cur.node, ps, oi)) }
@@ -1133,7 +959,7 @@ positional fn step_node(fm: &Formatter, top: u32, f: BuildFrame) {
       push_bf(&fm, mk_bf(bf_words, cur.node, ps, pc))
     }
   } else if cur.phase == 1 {
-    fm.ptop = cur.pstart
+    fm.parts.count = cur.pstart
     pop_bf(&fm, top)
   } else if cur.phase == 2 {
     if cur.aux > 0 {
@@ -1153,67 +979,53 @@ positional fn step_node(fm: &Formatter, top: u32, f: BuildFrame) {
       push_bf(&fm, mk_bf(bf_words, cur.node, wrap(cur.pstart + cur.aux2), cur.count - cur.aux2))
     } else {
       fm.last_doc = w_emit_one(&fm, cur.out_start)
-      fm.etop = cur.out_start
-      fm.ptop = cur.pstart
+      fm.emit.count = cur.out_start
+      fm.parts.count = cur.pstart
       pop_bf(&fm, top)
     }
   } else {
     emit(&fm, fm.last_doc)
-    let ec = fm.etop - cur.out_start else 0
+    let ec = fm.emit.count - cur.out_start else 0
     fm.last_doc = w_emit_run(&fm, cur.out_start, ec)
-    fm.etop = cur.out_start
-    fm.ptop = cur.pstart
+    fm.emit.count = cur.out_start
+    fm.parts.count = cur.pstart
     pop_bf(&fm, top)
   }
 }
 
 positional fn step_words(fm: &Formatter, top: u32, f: BuildFrame) {
   var cur = f
-  if cur.phase == 0 {
-    cur.out_start = fm.etop
-    cur.idx = 0
-    cur.phase = 1
-    set_bf(&fm, top, cur)
-  } else if cur.phase == 1 {
-    if cur.idx >= cur.count {
-      fm.last_doc = w_emit_one(&fm, cur.out_start)
-      fm.etop = cur.out_start
-      pop_bf(&fm, top)
+  if cur.phase == 0 { cur.out_start = fm.emit.count } else { emit(&fm, fm.last_doc) }
+  let within = kind_at(&fm, cur.node)
+  while cur.idx < cur.count bound Views.most {
+    let pp = part_at(&fm, wrap(cur.pstart + cur.idx))
+    if cur.idx > 0 and not cur.flag {
+      if gap_between(&fm, within, part_at(&fm, wrap(cur.pstart + cur.idx - 1)), pp) == 0 { emit(&fm, w_sp(&fm)) }
+    }
+    cur.idx += 1
+    if pp.node >= 0 {
+      call_part(&fm, top, cur, 1, pp)
       return
     }
-    let within = node_at(&fm, cur.node).kind
-    if cur.idx > 0 and not cur.flag {
-      if gap_between(
-        &fm,
-        within,
-        part_at(&fm, wrap(cur.pstart + cur.idx - 1)),
-        part_at(&fm, wrap(cur.pstart + cur.idx)),
-      ) == 0 {
-        emit(&fm, w_sp(&fm))
-      }
-    }
-    let pp = part_at(&fm, wrap(cur.pstart + cur.idx))
-    cur.idx = wrap(cur.idx + 1)
-    call_part(&fm, top, cur, 2, pp, true)
-  } else {
-    emit(&fm, fm.last_doc)
-    cur.phase = 1
-    set_bf(&fm, top, cur)
+    emit(&fm, build_tok(&fm, pp.first, true))
   }
+  fm.last_doc = w_emit_one(&fm, cur.out_start)
+  fm.emit.count = cur.out_start
+  pop_bf(&fm, top)
 }
 
 positional fn step_lines(fm: &Formatter, top: u32, f: BuildFrame) {
   var cur = f
   if cur.phase == 0 {
-    cur.out_start = fm.etop
+    cur.out_start = fm.emit.count
     cur.idx = 0
     cur.phase = 1
     set_bf(&fm, top, cur)
   } else if cur.phase == 1 {
     if cur.idx >= cur.count {
-      let ec = fm.etop - cur.out_start else 0
+      let ec = fm.emit.count - cur.out_start else 0
       fm.last_doc = w_emit_run(&fm, cur.out_start, ec)
-      fm.etop = cur.out_start
+      fm.emit.count = cur.out_start
       pop_bf(&fm, top)
       return
     }
@@ -1221,8 +1033,8 @@ positional fn step_lines(fm: &Formatter, top: u32, f: BuildFrame) {
     if cur.idx > 0 { emit(&fm, next_line_doc(&fm, pp.first)) }
     set_end(&fm, pp.last, pp.first)
     emit(&fm, w_item(&fm, pp.first))
-    cur.idx = wrap(cur.idx + 1)
-    call_part(&fm, top, cur, 2, pp, true)
+    cur.idx += 1
+    call_part(&fm, top, cur, 2, pp)
   } else {
     emit(&fm, fm.last_doc)
     cur.phase = 1
@@ -1237,7 +1049,7 @@ positional fn step_module(fm: &Formatter, top: u32, f: BuildFrame) {
     for k in 0..cur.count {
       let pp = part_at(&fm, wrap(cur.pstart + k))
       if pp.node >= 0 {
-        let sk = node_at(&fm, to_u32(pp.node)).kind
+        let sk = kind_at(&fm, to_u32(pp.node))
         if sk != .Raw and sk != .Takes {
           items_at = k
           break
@@ -1246,14 +1058,14 @@ positional fn step_module(fm: &Formatter, top: u32, f: BuildFrame) {
     }
     if items_at > 0 { set_end(&fm, part_at(&fm, wrap(cur.pstart + items_at - 1)).last, node_at(&fm, cur.node).first) }
     cur.aux = items_at
-    cur.out_start = fm.etop
+    cur.out_start = fm.emit.count
     cur.phase = 1
     set_bf(&fm, top, cur)
     push_bf(&fm, mk_bf(bf_words, cur.node, cur.pstart, items_at))
   } else if cur.phase == 1 {
     emit(&fm, fm.last_doc)
     if cur.aux == cur.count {
-      fm.etop = cur.out_start
+      fm.emit.count = cur.out_start
       pop_bf(&fm, top)
     } else {
       emit(&fm, next_line_doc(&fm, part_at(&fm, wrap(cur.pstart + cur.aux)).first))
@@ -1264,9 +1076,9 @@ positional fn step_module(fm: &Formatter, top: u32, f: BuildFrame) {
     }
   } else {
     emit(&fm, fm.last_doc)
-    let ec = fm.etop - cur.out_start else 0
+    let ec = fm.emit.count - cur.out_start else 0
     fm.last_doc = w_emit_run(&fm, cur.out_start, ec)
-    fm.etop = cur.out_start
+    fm.emit.count = cur.out_start
     pop_bf(&fm, top)
   }
 }
@@ -1285,26 +1097,26 @@ positional fn step_if_chain(fm: &Formatter, top: u32, f: BuildFrame) {
     return
   }
   if cur.phase == 0 {
-    cur.out_start = fm.etop
+    cur.out_start = fm.emit.count
     cur.idx = 0
     cur.phase = 1
     set_bf(&fm, top, cur)
   } else if cur.phase == 1 {
     if cur.idx >= cur.count {
-      let ec = fm.etop - cur.out_start else 0
+      let ec = fm.emit.count - cur.out_start else 0
       fm.last_doc = w_emit_run(&fm, cur.out_start, ec)
-      fm.etop = cur.out_start
+      fm.emit.count = cur.out_start
       pop_bf(&fm, top)
       return
     }
     if cur.idx > 0 { emit(&fm, w_sp(&fm)) }
     let pp = part_at(&fm, wrap(cur.pstart + cur.idx))
     let ci = cur.idx
-    cur.idx = wrap(cur.idx + 1)
-    let sk = if pp.node >= 0 then node_at(&fm, to_u32(pp.node)).kind else .Missing
+    cur.idx += 1
+    let sk = if pp.node >= 0 then kind_at(&fm, to_u32(pp.node)) else .Missing
     if pp.node >= 0 and (sk == .Block or (ci > 0 and sk == .If)) {
       let cid = to_u32(pp.node)
-      let bps = fm.ptop
+      let bps = fm.parts.count
       let bpc = collect(&fm, cid)
       cur.aux2 = bps
       cur.flag = true
@@ -1313,10 +1125,10 @@ positional fn step_if_chain(fm: &Formatter, top: u32, f: BuildFrame) {
       push_bf(&fm, mk_bf(if sk == .Block then bf_body else bf_chain, cid, bps, bpc))
     } else {
       cur.flag = false
-      call_part(&fm, top, cur, 2, pp, true)
+      call_part(&fm, top, cur, 2, pp)
     }
   } else {
-    if cur.flag { fm.ptop = cur.aux2 }
+    if cur.flag { fm.parts.count = cur.aux2 }
     emit(&fm, fm.last_doc)
     cur.phase = 1
     set_bf(&fm, top, cur)
@@ -1343,14 +1155,14 @@ positional fn step_body(fm: &Formatter, top: u32, f: BuildFrame) {
     cur.flag = is_open
     cur.before_open = fm.opened
     cur.aux = to_u32(wrap(fin + 1))
-    cur.out_start = fm.etop
+    cur.out_start = fm.emit.count
     cur.idx = 0
     cur.phase = 1
     set_bf(&fm, top, cur)
     return
   }
   let n = cur.count - 2
-  let knd = node_at(&fm, cur.node).kind
+  let knd = kind_at(&fm, cur.node)
   if cur.phase == 1 {
     if cur.idx >= n {
       let close_tok = part_at(&fm, wrap(cur.pstart + cur.count - 1)).first
@@ -1358,16 +1170,16 @@ positional fn step_body(fm: &Formatter, top: u32, f: BuildFrame) {
       let ov = over_closing(&fm, drop, if drop then part_at(&fm, wrap(cur.pstart + n)).first else 0, close_tok)
       if ov >= 0 {
         let ovd = doc_at(&fm, to_u32(ov))
-        let comments = fm.comments
+        let comments = fm.comments.items
         let first_cl = comments[ovd.start] else CommentLine(start = 0, len = 0, blank = false)
         let fb = if ovd.len > 0 then first_cl.blank else false
         emit(&fm, w_line(&fm, fb))
         emit(&fm, to_u32(ov))
       }
       if cur.flag or fm.opened > cur.before_open { fm.opened = wrap(fm.opened + 1) }
-      let bec = fm.etop - cur.out_start else 0
+      let bec = fm.emit.count - cur.out_start else 0
       let body_run = w_emit_run(&fm, cur.out_start, bec)
-      fm.etop = cur.out_start
+      fm.emit.count = cur.out_start
       fm.last_doc = w_run4(
         &fm,
         build_tok(&fm, part_at(&fm, cur.pstart).first, true),
@@ -1380,7 +1192,7 @@ positional fn step_body(fm: &Formatter, top: u32, f: BuildFrame) {
     }
     let pp = part_at(&fm, wrap(cur.pstart + 1 + cur.idx))
     let ci = cur.idx
-    cur.idx = wrap(cur.idx + 1)
+    cur.idx += 1
     if pp.node < 0 {
       if to_i32(ci) < wrap(to_i32(cur.aux) - 1) {
         emit(&fm, build_tok(&fm, pp.first, true))
@@ -1392,7 +1204,7 @@ positional fn step_body(fm: &Formatter, top: u32, f: BuildFrame) {
     } else {
       cur.aux2 = if ci > 0 and on_nl(&fm, pp.first) then next_line_doc(&fm, pp.first) else w_brk(&fm, true)
       set_end(&fm, pp.last, pp.first)
-      call_part(&fm, top, cur, 2, pp, true)
+      call_part(&fm, top, cur, 2, pp)
     }
   } else {
     let ci = sat(cur.idx - 1)
@@ -1423,7 +1235,7 @@ positional fn step_several(fm: &Formatter, top: u32, f: BuildFrame) {
       if not (pp.node < 0 and tkind(&fm, pp.first) == .Comma) { fin = to_i32(k) }
     }
     cur.before_open = to_u32(wrap(fin + 1))
-    cur.out_start = fm.etop
+    cur.out_start = fm.emit.count
     cur.idx = 0
     cur.phase = 1
     set_bf(&fm, top, cur)
@@ -1438,20 +1250,20 @@ positional fn step_several(fm: &Formatter, top: u32, f: BuildFrame) {
         emit(&fm, w_line(&fm, false))
         emit(&fm, to_u32(ov))
       }
-      let ec = fm.etop - cur.out_start else 0
+      let ec = fm.emit.count - cur.out_start else 0
       let od = build_tok(&fm, open_tok, true)
       let cd = build_tok(&fm, close_tok, false)
       let open = cur.aux2 != 0 or has_comment(&fm, open_tok, close_tok)
       let child = if ec == 0 then w_run2(&fm, od, cd)
           else w_run4(&fm, od, w_inner(&fm, 2, w_emit_run(&fm, cur.out_start, ec)), w_brk(&fm, false), cd)
       fm.last_doc = w_group(&fm, child, open, false)
-      fm.etop = cur.out_start
+      fm.emit.count = cur.out_start
       pop_bf(&fm, top)
       return
     }
     let pp = part_at(&fm, wrap(cur.pstart + 1 + cur.idx))
     let ci = cur.idx
-    cur.idx = wrap(cur.idx + 1)
+    cur.idx += 1
     if pp.node < 0 and tkind(&fm, pp.first) == .Comma {
       if to_i32(ci) < wrap(to_i32(cur.before_open) - 1) {
         emit(&fm, build_tok(&fm, pp.first, true))
@@ -1461,7 +1273,7 @@ positional fn step_several(fm: &Formatter, top: u32, f: BuildFrame) {
       }
       set_bf(&fm, top, cur)
     } else {
-      call_part(&fm, top, cur, 2, pp, true)
+      call_part(&fm, top, cur, 2, pp)
     }
   } else {
     let ci = sat(cur.idx - 1)
@@ -1479,7 +1291,7 @@ positional fn step_several(fm: &Formatter, top: u32, f: BuildFrame) {
 
 positional fn step_singleton_list(fm: &Formatter, top: u32, f: BuildFrame) {
   if f.phase == 0 {
-    call_part(&fm, top, f, 1, part_at(&fm, wrap(f.pstart + 1)), true)
+    call_part(&fm, top, f, 1, part_at(&fm, wrap(f.pstart + 1)))
     return
   }
   let p0 = part_at(&fm, f.pstart).first
@@ -1495,12 +1307,12 @@ positional fn step_operators(fm: &Formatter, top: u32, f: BuildFrame) {
   var cur = f
   if cur.phase == 0 {
     cur.aux = op_level(&fm, cur.node)
-    cur.out_start = fm.etop
+    cur.out_start = fm.emit.count
     cur.aux2 = cur.node
     cur.phase = 1
     set_bf(&fm, top, cur)
   } else if cur.phase == 1 {
-    let ps = fm.ptop
+    let ps = fm.parts.count
     let pc = collect(&fm, cur.aux2)
     if pc < 3 {
       cur.phase = 4
@@ -1508,43 +1320,32 @@ positional fn step_operators(fm: &Formatter, top: u32, f: BuildFrame) {
       push_bf(&fm, mk_bf(bf_words, cur.aux2, ps, pc))
     } else {
       cur.idx = ps
-      call_part(&fm, top, cur, 2, part_at(&fm, wrap(ps + 2)), true)
+      call_part(&fm, top, cur, 2, part_at(&fm, wrap(ps + 2)))
     }
   } else if cur.phase == 2 {
     emit(&fm, fm.last_doc)
     emit(&fm, w_sp(&fm))
-    call_part(&fm, top, cur, 3, part_at(&fm, wrap(cur.idx + 1)), true)
+    call_part(&fm, top, cur, 3, part_at(&fm, wrap(cur.idx + 1)))
   } else if cur.phase == 3 {
     emit(&fm, fm.last_doc)
     emit(&fm, if cur.aux == Grammar.compares then w_sp(&fm) else w_brk(&fm, true))
     let lp = part_at(&fm, cur.idx)
-    fm.ptop = cur.idx
+    fm.parts.count = cur.idx
     if lp.node >= 0 {
       let lid = to_u32(lp.node)
-      if node_at(&fm, lid).kind == .Binary and op_level(&fm, lid) == cur.aux {
+      if kind_at(&fm, lid) == .Binary and op_level(&fm, lid) == cur.aux {
         cur.aux2 = lid
         cur.phase = 1
         set_bf(&fm, top, cur)
         return
       }
     }
-    call_part(&fm, top, cur, 4, lp, true)
+    call_part(&fm, top, cur, 4, lp)
   } else {
-    let ec = fm.etop - cur.out_start else 0
-    let ep = fm.emit
-    var a: u32 = 0
-    while a * 2 < ec bound Views.most {
-      let b = ec - 1 - a
-      if a < b {
-        let ia = wrap(cur.out_start + a)
-        let ib = wrap(cur.out_start + b)
-        let ta = ep[ia] else 0
-        let tb = ep[ib] else 0
-        if ia < length(ep) { ep[ia] = tb }
-        if ib < length(ep) { ep[ib] = ta }
-      }
-      a = wrap(a + 1)
-    }
+    let ec = fm.emit.count - cur.out_start else 0
+    let made = Lists.used(of = &fm.emit)
+    let turned = &made[min(cur.out_start, length(made))..length(made)] else { return }
+    Lists.reverse(items = turned)
     let open = has_comment(&fm, part_at(&fm, cur.pstart).first, part_at(&fm, wrap(cur.pstart + cur.count - 1)).last)
     fm.last_doc = w_group(
       &fm,
@@ -1552,7 +1353,7 @@ positional fn step_operators(fm: &Formatter, top: u32, f: BuildFrame) {
       open,
       false,
     )
-    fm.etop = cur.out_start
+    fm.emit.count = cur.out_start
     pop_bf(&fm, top)
   }
 }
@@ -1561,12 +1362,12 @@ positional fn step_cond_choice(fm: &Formatter, top: u32, f: BuildFrame) {
   var cur = f
   if cur.kind == bf_cond {
     if cur.phase == 0 {
-      cur.out_start = fm.etop
-      call_part(&fm, top, cur, 1, part_at(&fm, cur.pstart), true)
+      cur.out_start = fm.emit.count
+      call_part(&fm, top, cur, 1, part_at(&fm, cur.pstart))
     } else if cur.phase == 1 {
       emit(&fm, fm.last_doc)
       emit(&fm, w_sp(&fm))
-      call_part(&fm, top, cur, 2, part_at(&fm, wrap(cur.pstart + 1)), true)
+      call_part(&fm, top, cur, 2, part_at(&fm, wrap(cur.pstart + 1)))
     } else if cur.phase == 2 {
       emit(&fm, fm.last_doc)
       cur.phase = 3
@@ -1575,55 +1376,55 @@ positional fn step_cond_choice(fm: &Formatter, top: u32, f: BuildFrame) {
     } else {
       emit(&fm, w_inner(&fm, 4, fm.last_doc))
       let open = has_comment(&fm, part_at(&fm, cur.pstart).first, part_at(&fm, wrap(cur.pstart + cur.count - 1)).last)
-      let ec = fm.etop - cur.out_start else 0
+      let ec = fm.emit.count - cur.out_start else 0
       fm.last_doc = w_group(&fm, w_emit_run(&fm, cur.out_start, ec), open, false)
-      fm.etop = cur.out_start
+      fm.emit.count = cur.out_start
       pop_bf(&fm, top)
     }
     return
   }
   if cur.phase == 0 {
-    cur.out_start = fm.etop
-    cur.before_open = fm.ptop
-    call_part(&fm, top, cur, 1, part_at(&fm, wrap(cur.pstart + 2)), true)
+    cur.out_start = fm.emit.count
+    cur.before_open = fm.parts.count
+    call_part(&fm, top, cur, 1, part_at(&fm, wrap(cur.pstart + 2)))
   } else if cur.phase == 10 {
-    call_part(&fm, top, cur, 1, part_at(&fm, wrap(cur.pstart + 2)), true)
+    call_part(&fm, top, cur, 1, part_at(&fm, wrap(cur.pstart + 2)))
   } else if cur.phase == 1 {
     cur.aux = fm.last_doc
-    call_part(&fm, top, cur, 2, part_at(&fm, wrap(cur.pstart + 3)), true)
+    call_part(&fm, top, cur, 2, part_at(&fm, wrap(cur.pstart + 3)))
   } else if cur.phase == 2 {
     emit(&fm, w_group(&fm, w_run4(&fm, w_brk(&fm, true), cur.aux, w_sp(&fm), fm.last_doc), false, false))
     emit(&fm, w_brk(&fm, true))
-    call_part(&fm, top, cur, 3, part_at(&fm, wrap(cur.pstart + 4)), true)
+    call_part(&fm, top, cur, 3, part_at(&fm, wrap(cur.pstart + 4)))
   } else if cur.phase == 3 {
     emit(&fm, fm.last_doc)
     emit(&fm, w_sp(&fm))
     let p5 = part_at(&fm, wrap(cur.pstart + 5))
-    if p5.node >= 0 and node_at(&fm, to_u32(p5.node)).kind == .Conditional {
-      let ips = fm.ptop
+    if p5.node >= 0 and kind_at(&fm, to_u32(p5.node)) == .Conditional {
+      let ips = fm.parts.count
       let ipc = collect(&fm, to_u32(p5.node))
       cur.pstart = ips
       cur.count = ipc
       cur.aux2 = ips
       cur.flag = true
-      call_part(&fm, top, cur, 4, part_at(&fm, ips), true)
+      call_part(&fm, top, cur, 4, part_at(&fm, ips))
     } else {
-      call_part(&fm, top, cur, 6, p5, true)
+      call_part(&fm, top, cur, 6, p5)
     }
   } else if cur.phase == 4 {
     emit(&fm, fm.last_doc)
     emit(&fm, w_sp(&fm))
-    call_part(&fm, top, cur, 5, part_at(&fm, wrap(cur.pstart + 1)), true)
+    call_part(&fm, top, cur, 5, part_at(&fm, wrap(cur.pstart + 1)))
   } else if cur.phase == 5 {
     emit(&fm, fm.last_doc)
     cur.phase = 10
     set_bf(&fm, top, cur)
   } else {
     emit(&fm, fm.last_doc)
-    let ec = fm.etop - cur.out_start else 0
+    let ec = fm.emit.count - cur.out_start else 0
     fm.last_doc = w_emit_run(&fm, cur.out_start, ec)
-    fm.etop = cur.out_start
-    fm.ptop = cur.before_open
+    fm.emit.count = cur.out_start
+    fm.parts.count = cur.before_open
     pop_bf(&fm, top)
   }
 }
@@ -1631,13 +1432,13 @@ positional fn step_cond_choice(fm: &Formatter, top: u32, f: BuildFrame) {
 positional fn step_instead(fm: &Formatter, top: u32, f: BuildFrame) {
   var cur = f
   if cur.phase == 0 {
-    call_part(&fm, top, cur, 1, part_at(&fm, cur.pstart), true)
+    call_part(&fm, top, cur, 1, part_at(&fm, cur.pstart))
   } else if cur.phase == 1 {
     cur.aux = fm.last_doc
-    call_part(&fm, top, cur, 2, part_at(&fm, wrap(cur.pstart + 1)), true)
+    call_part(&fm, top, cur, 2, part_at(&fm, wrap(cur.pstart + 1)))
   } else if cur.phase == 2 {
     cur.aux2 = fm.last_doc
-    call_part(&fm, top, cur, 3, part_at(&fm, wrap(cur.pstart + 2)), true)
+    call_part(&fm, top, cur, 3, part_at(&fm, wrap(cur.pstart + 2)))
   } else {
     let quad = w_run4(&fm, w_brk(&fm, true), cur.aux2, w_sp(&fm), fm.last_doc)
     let open = has_comment(&fm, part_at(&fm, cur.pstart).first, part_at(&fm, wrap(cur.pstart + 2)).last)
@@ -1647,18 +1448,11 @@ positional fn step_instead(fm: &Formatter, top: u32, f: BuildFrame) {
 }
 
 positional fn build_root(fm: &Formatter, root_id: u32) -> u32 {
-  let frames = fm.frames
   push_bf(&fm, mk_bf(bf_node, root_id, 0, 0))
-  while fm.sp > 0 bound Views.most {
-    let top = fm.sp - 1
-    let f = frames[top] else {
-      fm.overflow = true
-      return fm.last_doc
-    }
-    if f.kind == bf_token {
-      fm.last_doc = build_tok(&fm, f.node, f.flag)
-      pop_bf(&fm, top)
-    } else if f.kind == bf_node {
+  while fm.frames.count > 0 and not fm.full bound Views.most {
+    let top = fm.frames.count - 1
+    let f = Lists.get(of = &fm.frames, index = top) else { return fm.last_doc }
+    if f.kind == bf_node {
       step_node(&fm, top, f)
     } else if f.kind == bf_words {
       step_words(&fm, top, f)
@@ -1691,13 +1485,12 @@ positional fn build_root(fm: &Formatter, root_id: u32) -> u32 {
 
 positional fn render_block_text(fm: &Formatter, start: u32, indent: u32) {
   write_text(&fm, "\"\"\"", indent)
-  let t = tok(&fm, start)
-  let val = fm.values[t.value_start..wrap(t.value_start + t.value_length)] else ""
+  let val = Words.value(of = &fm.tree.tokens, index = start)
   var p: u32 = 0
   let vn = u32(length(val))
   while true bound Views.most {
     var e = p
-    while e < vn and val[e] != '\n' bound Views.most { e = wrap(e + 1) }
+    while e < vn and val[e] != '\n' bound Views.most { e += 1 }
     wr_byte(&fm, '\n')
     let part = val[p..e]
     if length(part) > 0 {
@@ -1709,28 +1502,22 @@ positional fn render_block_text(fm: &Formatter, start: u32, indent: u32) {
     p = wrap(e + 1)
   }
   wr_byte(&fm, '\n')
-  fm.line = fm.nout
+  fm.line = fm.out.count
   fm.column = 0
   fm.written = false
   write_text(&fm, "\"\"\"", indent)
 }
 
+// Puts `doc` on the stack of what is still to be written.
+positional fn write_later(fm: &Formatter, indent: u32, flat: bool, doc: u32) {
+  if not Lists.push(to = &fm.work, item = Work(indent = indent, flat = flat, doc = doc)) { fm.full = true }
+  if is_full(&fm.work) { widen(&fm) }
+}
+
 positional fn render(fm: &Formatter, root_doc: u32) {
-  let work = fm.work
-  let dp = fm.doc_parts
-  let out = fm.out
-  if length(work) == 0 {
-    fm.overflow = true
-    return
-  }
-  work[0] = Work(indent = 0, flat = false, doc = root_doc)
-  var wsp: u32 = 1
-  while wsp > 0 bound Views.most {
-    wsp = wsp - 1
-    let it = work[wsp] else {
-      fm.overflow = true
-      break
-    }
+  write_later(&fm, 0, false, root_doc)
+  while true bound Views.most {
+    let it = Lists.pop(from = &fm.work) else { break }
     let d = doc_at(&fm, it.doc)
     if d.kind == .Word {
       write_text(&fm, word_bytes(&fm, d), it.indent)
@@ -1742,47 +1529,25 @@ positional fn render(fm: &Formatter, root_doc: u32) {
       var k = d.len
       while k > 0 bound Views.most {
         k = k - 1
-        let cid = dp[wrap(d.start + k)] else {
-          fm.overflow = true
-          break
-        }
-        if wsp < length(work) {
-          work[wsp] = Work(indent = it.indent, flat = it.flat, doc = cid)
-          wsp = wrap(wsp + 1)
-        } else {
-          fm.overflow = true
-        }
+        let dp = fm.doc_parts.items
+        let one = dp[wrap(d.start + k)] else { break }
+        write_later(&fm, it.indent, it.flat, one)
       }
     } else if d.kind == .Inner {
-      if wsp < length(work) {
-        work[wsp] = Work(indent = wrap(it.indent + d.start), flat = it.flat, doc = d.len)
-        wsp = wrap(wsp + 1)
-      } else {
-        fm.overflow = true
-      }
+      write_later(&fm, wrap(it.indent + d.start), it.flat, d.len)
     } else if d.kind == .Group {
-      let flat = not d.flag and (it.flat or fits(&fm, wsp, d.len, it.indent, d.shared))
-      if wsp < length(work) {
-        work[wsp] = Work(indent = it.indent, flat = flat, doc = d.len)
-        wsp = wrap(wsp + 1)
-      } else {
-        fm.overflow = true
-      }
+      let flat = not d.flag and (it.flat or fits(&fm, d.len, it.indent, d.shared))
+      write_later(&fm, it.indent, flat, d.len)
     } else if d.kind == .Either {
-      let pick = if fits(&fm, wsp, d.start, it.indent, false) then d.start else d.len
-      if wsp < length(work) {
-        work[wsp] = Work(indent = it.indent, flat = it.flat, doc = pick)
-        wsp = wrap(wsp + 1)
-      } else {
-        fm.overflow = true
-      }
+      let pick = if fits(&fm, d.start, it.indent, false) then d.start else d.len
+      write_later(&fm, it.indent, it.flat, pick)
     } else if d.kind == .Break {
       if it.flat { if d.flag { write_text(&fm, " ", it.indent) } } else { new_line(&fm) }
     } else if d.kind == .Line {
       new_line(&fm)
       if d.flag {
         wr_byte(&fm, '\n')
-        fm.line = fm.nout
+        fm.line = fm.out.count
       }
     } else if d.kind == .Note {
       if not fm.has_note {
@@ -1792,7 +1557,7 @@ positional fn render(fm: &Formatter, root_doc: u32) {
         fm.note_gap = d.aux
         fm.note_first = d.first
       } else {
-        let cs = fm.ncomments
+        let cs = fm.comments.count
         add_comment(&fm, d.start, d.len, false)
         emit_above(&fm, cs, 1, false, it.indent)
       }
@@ -1804,138 +1569,53 @@ positional fn render(fm: &Formatter, root_doc: u32) {
     }
   }
   new_line(&fm)
-  while fm.nout > 0 bound Views.most {
-    if (out[fm.nout - 1] else 0) != '\n' { break }
-    fm.nout = fm.nout - 1
+  while fm.out.count > 0 bound Views.most {
+    let out = fm.out.items
+    if (out[fm.out.count - 1] else 0) != '\n' { break }
+    fm.out.count = fm.out.count - 1
   }
   wr_byte(&fm, '\n')
 }
 
-/// Formats `source` using its token stream, decoded multiline string values, and syntax tree into caller buffers.
-export fn format(
-  source: [u8],
-  tokens: [Words.Token],
-  values: [u8],
-  nodes: [Grammar.Node],
-  children: [i32],
-  out: &[u8],
-  docs: &[Doc],
-  doc_parts: &[u32],
-  comments: &[CommentLine],
-  work: &[Work],
-  fit_stack: &[FitWork],
-  ends: &[i32],
-  starts: &[LineStart],
-) -> FormatResult {
-  if length(nodes) == 0 { return FormatResult(written = 0, overflow = false) }
-  for i in 0..length(ends) { ends[i] = -1 }
-  let frames = stack([BuildFrame; max_build_frames])
-  let parts = stack([Part; max_parts])
-  let emit_buf = stack([u32; max_emit_items])
+/// Returns the text of `tree`, whose source has no mistake, as it should be written, in room from `from`, or `none` if
+/// `from` has too little room.
+export fn format(tree: &Grammar.Tree, from: &Memory.Source) -> [u8]? {
   let fm = stack(Formatter)
-  fm.source = source
-  fm.tokens = tokens
-  fm.values = values
-  fm.nodes = nodes
-  fm.children = children
-  fm.out = out
-  fm.docs = docs
-  fm.doc_parts = doc_parts
-  fm.comments = comments
-  fm.work = work
-  fm.fit_stack = fit_stack
+  fm.source = tree.tokens.source
+  fm.tree = tree
+  fm.count = u32(length(tree.tokens.kinds))
+  fm.from = from
+  let ends = room([i32; fm.count], &from) else { return none }
+  for i in 0..length(ends) { ends[i] = -1 }
   fm.ends = ends
-  fm.starts = starts
-  fm.frames = frames
-  fm.parts = parts
-  fm.emit = emit_buf
-  render(&fm, build_root(&fm, u32(length(nodes) - 1)))
-  return FormatResult(written = fm.nout, overflow = fm.overflow)
+  begin_lists(&fm)
+  let root = build_root(&fm, 0)
+  render(&fm, root)
+  if fm.full { return none }
+  return Lists.used(of = &fm.out)
 }
 
 // ---- laws & examples
 
-positional fn format_once(source: [u8], out: &[u8]) -> FormatResult {
-  let tokens = stack([Words.Token; 128])
-  let values = stack([u8; 256])
-  let lex_diags = stack([Words.Diag; 16])
-  let lex = Words.scan(source = source, tokens = tokens, values = values, diags = lex_diags)
-  if lex.overflow or lex.diags > 0 { return FormatResult(written = 0, overflow = true) }
-  let nodes = stack([Grammar.Node; 256])
-  let children = stack([i32; 512])
-  let pending = stack([i32; 128])
-  let compounds = stack([Grammar.Compound; 16])
-  let doubled = stack([u32; 16])
-  let lost = stack([Grammar.Span; 16])
-  let pdiags = stack([Words.Diag; 16])
-  let toks = tokens[0..lex.tokens] else { return FormatResult(written = 0, overflow = true) }
-  let ldiags = lex_diags[0..lex.diags] else { return FormatResult(written = 0, overflow = true) }
-  let wrong = stack([u32; 32])
-  let unclear = stack([Grammar.Span; 16])
-  let meant_pos = stack([u32; 16])
-  let meant_kw = stack([u8; 16])
-  let gp = stack(Grammar.Parser)
-  gp.source = source
-  gp.tokens = toks
-  gp.wrong = wrong
-  gp.unclear = unclear
-  gp.nodes = nodes
-  gp.children = children
-  gp.pending = pending
-  gp.compounds = compounds
-  gp.doubled = doubled
-  gp.lost = lost
-  gp.diags = pdiags
-  gp.meant_pos = meant_pos
-  gp.meant_kw = meant_kw
-  gp.lost_from = -1
-  gp.expr_start = -1
-  gp.view_arg = -1
-  let prs = Grammar.parse_with(p = &gp, lex_diags = ldiags)
-  if prs.overflow or prs.diags > 0 { return FormatResult(written = 0, overflow = true) }
-  let docs = stack([Doc; 512])
-  let doc_parts = stack([u32; 1024])
-  let comments = stack([CommentLine; 64])
-  let work = stack([Work; 512])
-  let fit_stack = stack([FitWork; 256])
-  let ends = stack([i32; 128])
-  let starts = stack([LineStart; 64])
-  let vals = values[0..lex.values] else { return FormatResult(written = 0, overflow = true) }
-  let nds = nodes[0..prs.nodes] else { return FormatResult(written = 0, overflow = true) }
-  let chs = children[0..prs.children] else { return FormatResult(written = 0, overflow = true) }
-  return format(
-    source = source,
-    tokens = toks,
-    values = vals,
-    nodes = nds,
-    children = chs,
-    out = out,
-    docs = docs,
-    doc_parts = doc_parts,
-    comments = comments,
-    work = work,
-    fit_stack = fit_stack,
-    ends = ends,
-    starts = starts,
-  )
+// Scans, parses and formats `source`, or gives `none` where it has a mistake or the room is too small.
+positional fn formatted(source: [u8], from: &Memory.Source) -> [u8]? {
+  let made = stack(Grammar.Parsed)
+  if not Grammar.read(source = source, to = &made, from = &from) or length(made.told) != 0 { return none }
+  return format(tree = &made.tree, from = &from)
 }
 
 positional fn fmt_eq(src: [u8], want: [u8]) -> bool {
-  let out = stack([u8; 512])
-  let r = format_once(src, out)
-  let got = out[0..r.written] else { return false }
-  return not r.overflow and eq(got, want)
+  let arena = stack(Arenas.Arena)
+  Arenas.over(of = &arena, room = stack([u8; 2 * Words.tried]))
+  let got = formatted(src, &arena.source) else { return false }
+  return eq(got, want)
 }
 
 positional fn check_idempotent(source: [u8]) -> bool {
-  let a = stack([u8; 512])
-  let b = stack([u8; 512])
-  let r1 = format_once(source, a)
-  if r1.overflow { return true }
-  let first = a[0..r1.written] else { return true }
-  let r2 = format_once(first, b)
-  if r2.overflow { return true }
-  let second = b[0..r2.written] else { return true }
+  let arena = stack(Arenas.Arena)
+  Arenas.over(of = &arena, room = stack([u8; 2 * Words.tried]))
+  let first = formatted(source, &arena.source) else { return true }
+  let second = formatted(first, &arena.source) else { return false }
   return eq(first, second)
 }
 

@@ -80,7 +80,7 @@ fn more(c: &Connection) -> bool {
 }
 
 fn whole(data: [u8]) -> [u8]? {
-  for i in 3..length(data) bound 16384 {
+  for i in 3..length(data) {
     if data[i - 3] == '\r' and data[i - 2] == '\n' and data[i - 1] == '\r' and data[i] == '\n' { return data[0..i + 1] }
   }
   return none
@@ -91,7 +91,7 @@ fn lower(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + ('a' - 'A') els
 // Case-insensitive ASCII comparison for HTTP header names; name must be lowercase ASCII.
 fn named(text: [u8], name: [u8]) -> bool {
   if length(text) != length(name) { return false }
-  for i in 0..length(text) bound 64 {
+  for i in 0..length(text) {
     if lower(c = text[i]) != name[i] { return false }
   }
   return true
@@ -198,7 +198,7 @@ fn read_body(c: &Connection, to: &[u8]) -> Code {
   while length(rest) > 0 bound 4294967295 {
     let part = next(c = &c, most = length(rest)) else { return .ended }
     if length(part) > length(rest) { return .ended }
-    for i in 0..length(part) bound 16384 { rest[i] = part[i] }
+    for i in 0..length(part) { rest[i] = part[i] }
     rest = rest[length(part)..]
   }
   return .got
@@ -298,7 +298,7 @@ fn opened(root: ptr, name: [u8; 32], to: &Texts.Cursor) -> Code {
 /// Returns `true` if `text` is a valid channel name: 1..=32 ASCII bytes from a-z, 0-9, or `-` (REL05).
 export fn is_channel(text: [u8]) -> bool {
   if length(text) == 0 or length(text) > 32 { return false }
-  for i in 0..length(text) bound 32 {
+  for i in 0..length(text) {
     let c = text[i]
     if not ((c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '-') { return false }
   }

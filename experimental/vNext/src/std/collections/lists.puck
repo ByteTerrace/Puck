@@ -47,7 +47,7 @@ property(of: [T], one: T) {
 /// Returns how many elements the rule picks.
 export fn count_where(items: [T], predicate: fn(it: T) -> bool) -> u32 where T in any {
   var many: u32 = 0
-  for i in 0..length(items) { if predicate(it = items[i]) { many = wrap(many + 1) } }  // A view holds fewer than 2^32 elements.
+  for i in 0..length(items) { if predicate(it = items[i]) { many += 1 } }  // A view holds fewer than 2^32 elements.
   return many
 }
 

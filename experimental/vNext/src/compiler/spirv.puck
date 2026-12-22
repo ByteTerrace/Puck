@@ -1,0 +1,250 @@
+/// The words of SPIR-V 1.6 that shaders are written in: the instructions that ShaderWords uses, with what stands in
+/// each, and those of GLSL.std.450. An instruction that is not here is written by nothing, and ShaderRules refuses it.
+module Spirv
+
+/// The number of an instruction (SPIR-V 1.6 §3.52). The names are those of the standard without its Op, in the letters
+/// of this language; a conversion of a floating-point number says from what to what, `complement` is OpNot and `leave`
+/// is OpReturn.
+export enum Code: u16 {
+  none = 0
+  ext_inst_import = 11
+  ext_inst = 12
+  memory_model = 14
+  entry_point = 15
+  execution_mode = 16
+  capability = 17
+  type_void = 19
+  type_bool = 20
+  type_int = 21
+  type_float = 22
+  type_vector = 23
+  type_runtime_array = 29
+  type_struct = 30
+  type_pointer = 32
+  type_function = 33
+  constant_true = 41
+  constant_false = 42
+  constant = 43
+  constant_composite = 44
+  function = 54
+  function_end = 56
+  variable = 59
+  load = 61
+  store = 62
+  access_chain = 65
+  decorate = 71
+  member_decorate = 72
+  composite_construct = 80
+  composite_extract = 81
+  composite_insert = 82
+  float_to_unsigned = 109
+  float_to_signed = 110
+  signed_to_float = 111
+  unsigned_to_float = 112
+  u_convert = 113
+  s_convert = 114
+  bitcast = 124
+  s_negate = 126
+  f_negate = 127
+  i_add = 128
+  f_add = 129
+  i_sub = 130
+  f_sub = 131
+  i_mul = 132
+  f_mul = 133
+  u_div = 134
+  s_div = 135
+  f_div = 136
+  u_mod = 137
+  u_mul_extended = 151
+  s_mul_extended = 152
+  logical_equal = 164
+  logical_not_equal = 165
+  logical_or = 166
+  logical_and = 167
+  logical_not = 168
+  select = 169
+  i_equal = 170
+  i_not_equal = 171
+  u_greater_than = 172
+  s_greater_than = 173
+  u_greater_than_equal = 174
+  s_greater_than_equal = 175
+  u_less_than = 176
+  s_less_than = 177
+  u_less_than_equal = 178
+  s_less_than_equal = 179
+  f_ord_equal = 180
+  f_unord_not_equal = 183
+  f_ord_less_than = 184
+  f_ord_greater_than = 186
+  f_ord_less_than_equal = 188
+  f_ord_greater_than_equal = 190
+  shift_right_logical = 194
+  shift_right_arithmetic = 195
+  shift_left_logical = 196
+  bitwise_or = 197
+  bitwise_xor = 198
+  bitwise_and = 199
+  complement = 200
+  bit_count = 205
+  phi = 245
+  loop_merge = 246
+  selection_merge = 247
+  label = 248
+  branch = 249
+  branch_conditional = 250
+  kill = 252
+  leave = 253
+}
+
+/// The number of a function of GLSL.std.450.
+export enum Math: u16 {
+  none = 0
+  round_even = 2
+  f_abs = 4
+  s_abs = 5
+  floor = 8
+  fract = 10
+  sin = 13
+  cos = 14
+  atan2 = 25
+  pow = 26
+  exp = 27
+  sqrt = 31
+  f_min = 37
+  u_min = 38
+  s_min = 39
+  f_max = 40
+  u_max = 41
+  s_max = 42
+  smooth_step = 49
+  find_i_lsb = 73
+  find_u_msb = 75
+  n_clamp = 81
+}
+
+struct Row { name: [u8] code: Code shape: [u8] }
+
+const rows = [
+  Row(name = "OpExtInstImport", code = .ext_inst_import, shape = "rs"),
+  Row(name = "OpExtInst", code = .ext_inst, shape = "trilI"),
+  Row(name = "OpMemoryModel", code = .memory_model, shape = "ll"),
+  Row(name = "OpEntryPoint", code = .entry_point, shape = "lisI"),
+  Row(name = "OpExecutionMode", code = .execution_mode, shape = "ilL"),
+  Row(name = "OpCapability", code = .capability, shape = "l"),
+  Row(name = "OpTypeVoid", code = .type_void, shape = "r"),
+  Row(name = "OpTypeBool", code = .type_bool, shape = "r"),
+  Row(name = "OpTypeInt", code = .type_int, shape = "rll"),
+  Row(name = "OpTypeFloat", code = .type_float, shape = "rl"),
+  Row(name = "OpTypeVector", code = .type_vector, shape = "ril"),
+  Row(name = "OpTypeRuntimeArray", code = .type_runtime_array, shape = "ri"),
+  Row(name = "OpTypeStruct", code = .type_struct, shape = "rI"),
+  Row(name = "OpTypePointer", code = .type_pointer, shape = "rli"),
+  Row(name = "OpTypeFunction", code = .type_function, shape = "riI"),
+  Row(name = "OpConstantTrue", code = .constant_true, shape = "tr"),
+  Row(name = "OpConstantFalse", code = .constant_false, shape = "tr"),
+  Row(name = "OpConstant", code = .constant, shape = "trL"),
+  Row(name = "OpConstantComposite", code = .constant_composite, shape = "trI"),
+  Row(name = "OpFunction", code = .function, shape = "trli"),
+  Row(name = "OpFunctionEnd", code = .function_end, shape = ""),
+  Row(name = "OpVariable", code = .variable, shape = "trl"),
+  Row(name = "OpLoad", code = .load, shape = "tri"),
+  Row(name = "OpStore", code = .store, shape = "ii"),
+  Row(name = "OpAccessChain", code = .access_chain, shape = "triI"),
+  Row(name = "OpDecorate", code = .decorate, shape = "ilL"),
+  Row(name = "OpMemberDecorate", code = .member_decorate, shape = "illL"),
+  Row(name = "OpCompositeConstruct", code = .composite_construct, shape = "trI"),
+  Row(name = "OpCompositeExtract", code = .composite_extract, shape = "tril"),
+  Row(name = "OpCompositeInsert", code = .composite_insert, shape = "triil"),
+  Row(name = "OpConvertFToU", code = .float_to_unsigned, shape = "tri"),
+  Row(name = "OpConvertFToS", code = .float_to_signed, shape = "tri"),
+  Row(name = "OpConvertSToF", code = .signed_to_float, shape = "tri"),
+  Row(name = "OpConvertUToF", code = .unsigned_to_float, shape = "tri"),
+  Row(name = "OpUConvert", code = .u_convert, shape = "tri"),
+  Row(name = "OpSConvert", code = .s_convert, shape = "tri"),
+  Row(name = "OpBitcast", code = .bitcast, shape = "tri"),
+  Row(name = "OpSNegate", code = .s_negate, shape = "tri"),
+  Row(name = "OpFNegate", code = .f_negate, shape = "tri"),
+  Row(name = "OpIAdd", code = .i_add, shape = "trii"),
+  Row(name = "OpFAdd", code = .f_add, shape = "trii"),
+  Row(name = "OpISub", code = .i_sub, shape = "trii"),
+  Row(name = "OpFSub", code = .f_sub, shape = "trii"),
+  Row(name = "OpIMul", code = .i_mul, shape = "trii"),
+  Row(name = "OpFMul", code = .f_mul, shape = "trii"),
+  Row(name = "OpUDiv", code = .u_div, shape = "trii"),
+  Row(name = "OpSDiv", code = .s_div, shape = "trii"),
+  Row(name = "OpFDiv", code = .f_div, shape = "trii"),
+  Row(name = "OpUMod", code = .u_mod, shape = "trii"),
+  Row(name = "OpUMulExtended", code = .u_mul_extended, shape = "trii"),
+  Row(name = "OpSMulExtended", code = .s_mul_extended, shape = "trii"),
+  Row(name = "OpLogicalEqual", code = .logical_equal, shape = "trii"),
+  Row(name = "OpLogicalNotEqual", code = .logical_not_equal, shape = "trii"),
+  Row(name = "OpLogicalOr", code = .logical_or, shape = "trii"),
+  Row(name = "OpLogicalAnd", code = .logical_and, shape = "trii"),
+  Row(name = "OpLogicalNot", code = .logical_not, shape = "tri"),
+  Row(name = "OpSelect", code = .select, shape = "triii"),
+  Row(name = "OpIEqual", code = .i_equal, shape = "trii"),
+  Row(name = "OpINotEqual", code = .i_not_equal, shape = "trii"),
+  Row(name = "OpUGreaterThan", code = .u_greater_than, shape = "trii"),
+  Row(name = "OpSGreaterThan", code = .s_greater_than, shape = "trii"),
+  Row(name = "OpUGreaterThanEqual", code = .u_greater_than_equal, shape = "trii"),
+  Row(name = "OpSGreaterThanEqual", code = .s_greater_than_equal, shape = "trii"),
+  Row(name = "OpULessThan", code = .u_less_than, shape = "trii"),
+  Row(name = "OpSLessThan", code = .s_less_than, shape = "trii"),
+  Row(name = "OpULessThanEqual", code = .u_less_than_equal, shape = "trii"),
+  Row(name = "OpSLessThanEqual", code = .s_less_than_equal, shape = "trii"),
+  Row(name = "OpFOrdEqual", code = .f_ord_equal, shape = "trii"),
+  Row(name = "OpFUnordNotEqual", code = .f_unord_not_equal, shape = "trii"),
+  Row(name = "OpFOrdLessThan", code = .f_ord_less_than, shape = "trii"),
+  Row(name = "OpFOrdGreaterThan", code = .f_ord_greater_than, shape = "trii"),
+  Row(name = "OpFOrdLessThanEqual", code = .f_ord_less_than_equal, shape = "trii"),
+  Row(name = "OpFOrdGreaterThanEqual", code = .f_ord_greater_than_equal, shape = "trii"),
+  Row(name = "OpShiftRightLogical", code = .shift_right_logical, shape = "trii"),
+  Row(name = "OpShiftRightArithmetic", code = .shift_right_arithmetic, shape = "trii"),
+  Row(name = "OpShiftLeftLogical", code = .shift_left_logical, shape = "trii"),
+  Row(name = "OpBitwiseOr", code = .bitwise_or, shape = "trii"),
+  Row(name = "OpBitwiseXor", code = .bitwise_xor, shape = "trii"),
+  Row(name = "OpBitwiseAnd", code = .bitwise_and, shape = "trii"),
+  Row(name = "OpNot", code = .complement, shape = "tri"),
+  Row(name = "OpBitCount", code = .bit_count, shape = "tri"),
+  Row(name = "OpPhi", code = .phi, shape = "trI"),
+  Row(name = "OpLoopMerge", code = .loop_merge, shape = "iil"),
+  Row(name = "OpSelectionMerge", code = .selection_merge, shape = "il"),
+  Row(name = "OpLabel", code = .label, shape = "r"),
+  Row(name = "OpBranch", code = .branch, shape = "i"),
+  Row(name = "OpBranchConditional", code = .branch_conditional, shape = "iii"),
+  Row(name = "OpKill", code = .kill, shape = ""),
+  Row(name = "OpReturn", code = .leave, shape = "")
+]
+
+// The row of each instruction by its number, from 1, or 0.
+const places: [u8; 256] = [for k in 0..256 {
+    var found: u8 = 0
+    for r in 0..length(rows) { if u16(rows[r].code) == k { found = r + 1 } }
+    found
+  }]
+
+/// The name of the instruction `number` in the standard, empty for one that is not here.
+export fn name(number: u32) -> [u8] {
+  if number > 255 { return "" }
+  let row = rows[places[number] - 1] else { return "" }
+  return row.name
+}
+
+/// What stands in the instruction `number` after its first word, a letter for each operand, or `none` for an
+/// instruction that is not here. The letters are 't' for the id of a type, 'r' for its own id, 'i' for an id, 'l' for a
+/// number and 's' for a text. At the end 'I' stands for any more ids, and 'L' for any more numbers.
+export fn shape(number: u32) -> [u8]? {
+  if number > 255 { return none }
+  let row = rows[places[number] - 1] else { return none }
+  return row.shape
+}
+
+/// The first word of an instruction with `operands` words after it.
+export fn head(code: Code, operands: u64) -> u32 { return wrap((operands + 1) * 65536 + u16(code)) }
+
+example {
+  name(number = 128) == "OpIAdd" and shape(number = 128) == "trii" and shape(number = 57) == none
+  head(code = .i_add, operands = 4) == 0x50080
+}

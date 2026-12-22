@@ -52,7 +52,7 @@ export fn read(r: &Reader.Cursor, t: u64, p: &Plans.Plan, alone: bool) -> Refusa
     Reader.skip(r = &r, count = 32)
     if r.cut { return .input_cut }
     if port < next { return .command_order }
-    if u64(port) >= length(p.ports) + length(p.asks) { return .absent }
+    if port >= length(p.ports) + length(p.asks) { return .absent }
     next = wrap(port + 1)
   }
   next = 0
@@ -138,7 +138,7 @@ fn neutral(p: &Plans.Plan, arena: &[u8]) {
   }
   let asks = p.asks
   for i in 0..length(asks) {
-    for k in 0..asks[i].places bound 65535 {
+    for k in 0..asks[i].places {
       let rest = arena[Plans.place_of(ask = &asks[i], place = k) + asks[i].answer_at..] else { return }
       let place = rest[0..asks[i].answer_bytes] else { return }
       Views.clear(of = place)
@@ -158,7 +158,7 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
   for i in 0..Reader.half(r = &r) {
     let index = Reader.half(r = &r)
     let world = Reader.take(r = &r, count = 32)
-    if u64(index) >= length(p.ports) {
+    if index >= length(p.ports) {
       // Open questions stay, and the world that the port is bound to now decides them.
       let ask = &p.asks[wrap(u64(index) - length(p.ports))] else { return }
       let rest = arena[ask.offset..] else { return }
@@ -169,7 +169,7 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
     let port = &p.ports[index] else { return }
     let rest = arena[port.offset..] else { return }
     let held = rest[0..32] else { return }
-    if Views.equal(a = held, b = world) { continue }
+    if held == world { continue }
     // Clear the record too, because it came from the world that the port was bound to.
     let whole = rest[0..wrap(u64(port.value) + u64(port.bytes) - u64(port.offset))] else { return }
     Views.clear(of = whole)
@@ -182,7 +182,7 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
   }
   for i in 0..Reader.half(r = &r) {
     let port = &p.ports[Reader.half(r = &r)] else { return }
-    let tick = arena[u64(port.offset) + 32..] else { return }
+    let tick = arena[port.offset + 32..] else { return }
     if length(tick) < 8 { return }
     store(u64, tick, Reader.long(r = &r))
     arena[port.tag] = 1 else { return }

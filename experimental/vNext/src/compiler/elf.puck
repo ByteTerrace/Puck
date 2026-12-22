@@ -228,7 +228,7 @@ fn number_versions(
     }
     texts[count] = place else { return none }
     if alone { to.libraries = wrap(to.libraries + 1) }
-    count = wrap(count + 1)
+    count += 1
   }
   to.count = count
   return end
@@ -274,7 +274,7 @@ fn put_versions(
     for q in 0..count {
       if together(slots = &slots, a = (first[q] else slot), b = slot) {
         if q < p { led = false }
-        mine = wrap(mine + 1)
+        mine += 1
       }
     }
     if not led { continue }
@@ -282,7 +282,7 @@ fn put_versions(
     let file = library_at[(libraries[slot] else 0)] else { return }
     let past: u32 = if left == 0 then 0 else clamp(16 * (u64(mine) + 1))
     needs[row] = Need(count = clamp(mine), file = file, next = past) else { return }
-    row = wrap(row + 1)
+    row += 1
     for q in p..count {
       let other = first[q] else { return }
       if not together(slots = &slots, a = other, b = slot) { continue }
@@ -293,7 +293,7 @@ fn put_versions(
         name = (texts[q] else 0),
         next = if mine == 0 then 0 else 16,
       ) else { return }
-      row = wrap(row + 1)
+      row += 1
     }
   }
 }
@@ -429,9 +429,9 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
   strings = number_versions(to = &versions, image = &image, slots = &slots, strings = strings, from = &from) else {
     return none
   }
-  let asked = u64(versions.libraries) + versions.count
+  let asked = versions.libraries + versions.count
   let versioned: u64 = if asked != 0 then 1 else 0
-  let entries = u64(libraries) + 10 + (if n != 0 then 3 else 0) + 3 * versioned
+  let entries = libraries + 10 + (if n != 0 then 3 else 0) + 3 * versioned
 
   // Where everything lies. What is only read comes first, behind the headers.
   let p = stack(Plan)
@@ -440,7 +440,7 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
   p.titles.to = stack([u8; 200])
   p.titles.used = 2      // A zero byte, and the empty title of the empty section.
   p.at = size(Header) + segments * size(Segment)
-  let symbols = u64(n) + 1
+  let symbols = n + 1
   let interpreter_part = add(p = &p, title = ".interp", of = Section(size = length(interpreter)))
   let hashes = add(
     p = &p,
@@ -481,7 +481,7 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
     title = ".rela.dyn",
     of = Section(
       kind = .relocations,
-      size = size(Relocation) * u64(n),
+      size = size(Relocation) * n,
       link = dynamic_symbols,
       align = 8,
       entry = size(Relocation),
@@ -518,7 +518,7 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
   let table_of_slots = add(
     p = &p,
     title = ".got",
-    of = Section(traits = .loaded | .write, size = 8 * u64(n), align = 8, entry = 8),
+    of = Section(traits = .loaded | .write, size = 8 * n, align = 8, entry = 8),
   )
   // The loader rounds the end of what it seals down to a page, so the data begins on a page of its own.
   let sealed_end = Executables.up(x = p.at, to = page)
@@ -557,7 +557,7 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
   let sections = Executables.up(x = p.at, to = 8)
   let count = min(p.count, most_sections)
 
-  let file = room([u8; sections + size(Section) * u64(count)], &from) else { return none }
+  let file = room([u8; sections + size(Section) * count], &from) else { return none }
   let base = address(file)
   let header = view_from_pointer(&[Header], base, 1)
   header[0] = Header(
@@ -616,7 +616,7 @@ export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Wr
     Executables.put(t = &names, bytes = Executables.text(of = &image, run = import.symbol))
     // STB_GLOBAL and STT_FUNC. R_X86_64_GLOB_DAT puts the address of the symbol in its slot.
     asks[k + 1] = Symbol(name = symbol_at[k], kind = 0x12)
-    let place = table_of_slots.at + 8 * u64(k)
+    let place = table_of_slots.at + 8 * k
     places[k] = place else { return none }
     binds[k] = Relocation(place = place, kind = ((u64(k) + 1) << 32) | 6)
     if versioned != 0 { which[k + 1] = clamp((numbered[k] else 1)) else { return none } }

@@ -13,9 +13,9 @@ const most_ranked: u64 = few_beside_bits + 64
 fn near(keys: [u64]) -> bool {
   let n = length(keys)
   var down: u64 = 0
-  for block in 0..n / 64 + 1 bound 67108864 {
+  for block in 0..n / 64 + 1 {
     let part = keys[block * 64..min(block * 64 + 65, n)] else { break }
-    for i in 1..length(part) bound 65 { down += (if part[i] < part[i - 1] then 1 else 0) }
+    for i in 1..length(part) { down += (if part[i] < part[i - 1] then 1 else 0) }
     if down > n / 8 { return false }
   }
   return true
@@ -23,7 +23,7 @@ fn near(keys: [u64]) -> bool {
 
 property(keys: [u64]) {
   let down = stack([u64; 1])
-  for i in 1..length(keys) bound 64 { down[0] = wrap(down[0] + (if keys[i] < keys[i - 1] then 1 else 0)) }
+  for i in 1..length(keys) { down[0] = wrap(down[0] + (if keys[i] < keys[i - 1] then 1 else 0)) }
   near(keys = keys) == (down[0] <= length(keys) / 8)
 }
 
@@ -110,8 +110,8 @@ fn deciding(keys: [u64]) -> u64 {
 // The deciding bits alone order any two keys as all bits do.
 property(keys: [u64]) {
   let bits = deciding(keys = keys)
-  for i in 0..length(keys) bound 64 {
-    for j in 0..length(keys) bound 64 { (keys[i] < keys[j]) == (keys[i] & bits < keys[j] & bits) }
+  for i in 0..length(keys) {
+    for j in 0..length(keys) { (keys[i] < keys[j]) == (keys[i] & bits < keys[j] & bits) }
   }
 }
 
@@ -227,7 +227,7 @@ fn over_and_over(values: u32 in 1..=8, count: u32 in 0..=80) -> bool {
     keys[i] = twice(value = i % values, more = count > 40)
     ids[i] = i
   }
-  if not sort_by_key(keys = keys[0..u64(count)], ids = ids[0..u64(count)], room = room, room_ids = room_ids) {
+  if not sort_by_key(keys = keys[0..count], ids = ids[0..count], room = room, room_ids = room_ids) {
     return false
   }
   let each = max(count / values, 1)

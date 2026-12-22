@@ -10,7 +10,7 @@ const digest: u64 = 16       // An XXH3-128 value.
 
 /// Returns the bytes that the copies of an arena of `arena` bytes need: its last hashed state, and the digest of each
 /// of its pages.
-export fn room(arena: u32) -> u64 { return u64(arena) + digests_room(arena = arena) }
+export fn room(arena: u32) -> u64 { return arena + digests_room(arena = arena) }
 
 /// Returns the bytes for the digests of the pages of an arena of `arena` bytes.
 export fn digests_room(arena: u32) -> u64 in 0..=16777200 { return arena / page * digest }
@@ -40,7 +40,7 @@ export fn hash(
   Xxh3.update(h = &h, data = simulation)
   store(u32, part, length(arena) / page)
   Xxh3.update(h = &h, data = part[0..4])
-  for i in 0..length(arena) / page bound 1048576 {
+  for i in 0..length(arena) / page {
     let now = arena[i * page..][0..page] else { break }
     Xxh3.hash(data = now, out = part)
     Xxh3.update(h = &h, data = part)
@@ -59,7 +59,7 @@ export fn hash(
 export fn restore(arena: &[u8], last: [u8], digests: [u8]) -> u32? {
   let part = stack([u8; 16])
   var changed: u32 = 0
-  for i in 0..length(arena) / page bound 1048576 {
+  for i in 0..length(arena) / page {
     let now = arena[i * page..][0..page] else { return none }
     let expected = digests[i * digest..][0..digest] else { return none }
     Xxh3.hash(data = now, out = part)
@@ -68,7 +68,7 @@ export fn restore(arena: &[u8], last: [u8], digests: [u8]) -> u32? {
     Xxh3.hash(data = from, out = part)
     if not same(a = expected, b = part) { return none }
     Views.copy(to = now, from = from)
-    changed = sat(changed + 1)
+    changed += 1
   }
   return changed
 }

@@ -16,7 +16,7 @@ const least: unit64 = 0.0000000000000000002168404344971008868
 // Computes 2^(-2^-j) scaled by 2^64, rounded to nearest, for j in 0..=56 by repeated square roots starting from 0.5.
 fn root_of_half(j: u32 in 0..=56) -> u64 {
   var r: u64 = 1 << 63
-  for _ in 0..j bound 56 {
+  for _ in 0..j {
     let n = u128(r) << 64
     let s = isqrt(n)
     // Round to nearest integer: n is integer, so n > s * (s + 1) iff sqrt(n) > s + 0.5. Every root is below 2^64.

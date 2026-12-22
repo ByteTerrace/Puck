@@ -22,7 +22,7 @@ export struct Snapshot {
 }
 
 /// Returns the bytes that a copy of `bytes` bytes, a multiple of 4096, needs.
-export fn room(bytes: u32) -> u64 in 0..=4299165696 { return u64(bytes) + u64(bytes) / page * mark + page }
+export fn room(bytes: u32) -> u64 in 0..=4299165696 { return bytes + bytes / page * mark + page }
 
 fn mark_of(s: &Snapshot, i: u64 in 0..=1048575) -> ptr { return ptr(s.to) + s.pages * page + i * mark }
 fn copy_of(s: &Snapshot, i: u64 in 0..=1048575) -> ptr { return ptr(s.to) + i * page }
@@ -37,7 +37,7 @@ fn copy_page(to: ptr, from: ptr) {
 export fn begin(s: &Snapshot, from: ptr, bytes: u32, to: ptr) {
   s.from = u64(from)
   s.to = u64(to)
-  s.pages = u64(bytes) / page
+  s.pages = bytes / page
   for i in 0..s.pages { store(u32, mark_of(s = &s, i = i), left) }
 }
 
@@ -118,8 +118,8 @@ fn pass(s: &Snapshot, state: ptr, i: u64 in 0..3, during: u32) {
 fn change(s: &Snapshot, state: ptr, pages: u32, value: u64) {
   for i in 0..3 {
     if (pages >> i) & 1 == 0 { continue }
-    keep_page(s = &s, i = u64(i))
-    fill(page_at = state + u64(i) * page, value = value)
+    keep_page(s = &s, i = i)
+    fill(page_at = state + i * page, value = value)
   }
 }
 

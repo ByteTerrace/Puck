@@ -1,0 +1,957 @@
+/// The code of a shader before it is SPIR-V: blocks of nodes that work on values, as Shaders makes them of PIR and
+/// ShaderWords writes them. Blocks lie as SPIR-V asks for them (§2.11): one that branches says where its ways meet
+/// again.
+///
+/// A shader of target 1 has numbers of 32 and 64 bits. What else PIR has is made of these here: a number of 128 bits is
+/// a struct of its low and its high word, arithmetic that stops at the ends of its type looks for an overflow, and
+/// division of fixed-point numbers and square roots go bit by bit in a loop.
+///
+/// Every function that makes a value puts its nodes at the end of the current block, those of its arguments first.
+module ShaderCode
+import Kinds
+import Lists
+import Memory
+import Pir
+import Rooms
+import Spirv
+
+/// In place of the number of a block: there is none.
+export const nowhere: u32 = greatest(u32)
+
+/// A value: one that a node or a phi gives, or a constant.
+export struct Val {
+  type: Pir.Type
+  constant: bool
+  bits: u64x4          /// The bits of each lane of a constant.
+}
+
+/// What a node does.
+export enum What: u8 {
+  nothing = 0          /// No node: what room from a source holds before one is written there.
+  compute = 1          /// Runs the instruction `Node.code` on its arguments, and then on `Node.literal` if it has that.
+  math = 2             /// Runs a function of `Spirv.Math` on them.
+  load_input = 3       /// Reads the parameter `Node.literal` of the stage.
+  load_push = 4        /// Reads the member `Node.literal` of the push block.
+  load_shown = 5       /// Reads a word of what the frame shows, at the first argument.
+  load_computed = 6    /// Reads a word of what compute stages wrote, at the first argument.
+  store_word = 7       /// Writes there, at the first argument, the second.
+  store_output = 8     /// Writes the first argument to the result `Node.literal` of the stage.
+}
+
+/// A node.
+export struct Node {
+  what: What
+  code: Spirv.Code
+  math: Spirv.Math
+  count: u32 in 0..=4  /// How many arguments it has.
+  arguments: u32x4     /// Their numbers.
+  has_literal: bool
+  literal: u32
+  out: u32             /// The value that it gives, for those that give one.
+}
+
+/// A value that depends on the way by which its block was reached. Each block with a phi has two ways into it.
+export struct Phi {
+  out: u32
+  values: u32x2
+  from: u32x2          /// The blocks that they come from.
+}
+
+/// How a block ends.
+export enum Exit: u8 {
+  open = 0             /// It has no end yet.
+  jump = 1             /// It goes on at `Block.to`.
+  branch = 2           /// It goes on at `Block.to` if `Block.condition` holds, else at `Block.other`.
+  leave = 3            /// The shader ends.
+  drop = 4             /// The fragment ends without a colour.
+}
+
+/// A block.
+export struct Block {
+  phis: Pir.Span
+  nodes: Pir.Span
+  merge: u32           /// Where its ways meet again, or `nowhere`.
+  turn: u32            /// For the first block of a loop the one that ends each turn, or `nowhere`.
+  exit: Exit
+  condition: u32
+  to: u32
+  other: u32
+}
+
+/// The code of one shader.
+export struct Graph {
+  values: Lists.List(Val)
+  nodes: Lists.List(Node)
+  phis: Lists.List(Phi)
+  blocks: Lists.List(Block)
+  current: u32         /// The block that nodes are added to.
+  from: Memory.Source  /// Where the lists get their room.
+  full: bool           /// Whether that had no room at some time. The code is then of no use.
+  refusal: [u8]        /// What shaders cannot do, as the first that was met says it, or nothing.
+}
+
+const u32_type: Pir.Type = Pir.Type(kind = .u32, lanes = 1, open = 0)
+const pair_type: Pir.Type = Pir.Type(kind = .u32, lanes = 2, open = 0)
+const u64_type: Pir.Type = Pir.Type(kind = .u64, lanes = 1, open = 0)
+const i64_type: Pir.Type = Pir.Type(kind = .i64, lanes = 1, open = 0)
+const u128_type: Pir.Type = Pir.Type(kind = .u128, lanes = 1, open = 0)
+const i128_type: Pir.Type = Pir.Type(kind = .i128, lanes = 1, open = 0)
+const bool_type: Pir.Type = Pir.Type(kind = .bool, lanes = 1, open = 0)
+const float_type: Pir.Type = Pir.Type(kind = .float32, lanes = 1, open = 0)
+
+const most_i64: u64 = 0x7FFFFFFFFFFFFFFF
+const least_i64: u64 = 0x8000000000000000
+
+// ---- the graph
+
+/// Says that shaders cannot do something, in words that go on from the name of the function. The first one stays.
+export positional fn refuse(g: &Graph, why: [u8]) { if length(g.refusal) == 0 { g.refusal = why } }
+
+/// Adds an empty block, and returns its number. It is not the current one yet.
+export positional fn new_block(g: &Graph) -> u32 {
+  let empty = Pir.Span(at = 0, count = 0)
+  let block = Block(
+    phis = empty,
+    nodes = empty,
+    merge = nowhere,
+    turn = nowhere,
+    exit = .open,
+    condition = 0,
+    to = nowhere,
+    other = nowhere,
+  )
+  if not Rooms.push(to = &g.blocks, item = block, from = &g.from) { g.full = true }
+  return sat(g.blocks.count - 1)
+}
+
+/// Goes on in the block `number`, which has nothing in it.
+export positional fn enter(g: &Graph, number: u32) {
+  let block = &g.blocks.items[number] else { return }
+  block.phis = Pir.Span(at = g.phis.count, count = 0)
+  block.nodes = Pir.Span(at = g.nodes.count, count = 0)
+  g.current = number
+}
+
+/// Ends the current block, which goes on at `to`.
+export positional fn jump(g: &Graph, to: u32) {
+  let block = &g.blocks.items[g.current] else { return }
+  block.exit = .jump
+  block.to = to
+}
+
+/// Ends the current block, which goes on at `to` if `condition` holds, else at `other`.
+export positional fn branch(g: &Graph, condition: u32, to: u32, other: u32) {
+  let block = &g.blocks.items[g.current] else { return }
+  block.exit = .branch
+  block.condition = condition
+  block.to = to
+  block.other = other
+}
+
+/// Says where the ways from the current block meet again: at `merge`, and for the first block of a loop with `turn`,
+/// which ends each turn.
+export positional fn meet(g: &Graph, merge: u32, turn: u32) {
+  let block = &g.blocks.items[g.current] else { return }
+  block.merge = merge
+  block.turn = turn
+}
+
+/// Ends the current block by `how`: `Exit.leave` or `Exit.drop`.
+export positional fn stop(g: &Graph, how: Exit) {
+  let block = &g.blocks.items[g.current] else { return }
+  block.exit = how
+}
+
+/// Number `k` of `of`.
+export positional fn nth(of: u32x4, k: u32) -> u32 {
+  return if k == 0 then of.x else if k == 1 then of.y else if k == 2 then of.z else of.w
+}
+
+/// `of` with `value` as its number `k`.
+export positional fn with_nth(of: u32x4, k: u32, value: u32) -> u32x4 {
+  return if k == 0 then (value, of.y, of.z, of.w)
+      else if k == 1 then (of.x, value, of.z, of.w)
+      else if k == 2 then (of.x, of.y, value, of.w)
+      else (of.x, of.y, of.z, value)
+}
+
+/// The type of the value `v`.
+export positional fn type_of(g: &Graph, v: u32) -> Pir.Type {
+  let value = Lists.get(of = &g.values, index = v) else { return bool_type }
+  return value.type
+}
+
+/// The value `v`, or a constant that is false for a number that names none.
+export positional fn value(g: &Graph, v: u32) -> Val {
+  return Lists.get(of = &g.values, index = v) else Val(type = bool_type, constant = true, bits = u64x4(0))
+}
+
+/// A new value of `type`, which its caller gives a node or a phi.
+export positional fn fresh(g: &Graph, type: Pir.Type) -> u32 {
+  let number = g.values.count
+  let made = Val(type = type, constant = false, bits = u64x4(0))
+  if not Rooms.push(to = &g.values, item = made, from = &g.from) { g.full = true }
+  return number
+}
+
+/// The constant with the lanes `bits`.
+export positional fn constant(g: &Graph, type: Pir.Type, bits: u64x4) -> u32 {
+  let number = g.values.count
+  let made = Val(type = type, constant = true, bits = bits)
+  if not Rooms.push(to = &g.values, item = made, from = &g.from) { g.full = true }
+  return number
+}
+
+/// The constant with `bits` in every lane.
+export positional fn every(g: &Graph, type: Pir.Type, bits: u64) -> u32 { return constant(&g, type, u64x4(bits)) }
+
+/// Adds a node to the current block.
+export positional fn add_node(g: &Graph, node: Node) {
+  let block = &g.blocks.items[g.current] else { return }
+  if not Rooms.push(to = &g.nodes, item = node, from = &g.from) { g.full = true }
+  block.nodes.count = sat(g.nodes.count - block.nodes.at)
+}
+
+/// Adds a phi of `type` to the current block, and returns its place. Its ways are set by `arrive`.
+export positional fn add_phi(g: &Graph, type: Pir.Type) -> u32 {
+  let at = g.phis.count
+  let block = &g.blocks.items[g.current] else { return at }
+  let phi = Phi(out = fresh(&g, type), values = (0, 0), from = (nowhere, nowhere))
+  if not Rooms.push(to = &g.phis, item = phi, from = &g.from) { g.full = true }
+  block.phis.count = sat(g.phis.count - block.phis.at)
+  return at
+}
+
+/// The value that the phi at `at` gives.
+export positional fn phi_value(g: &Graph, at: u32) -> u32 {
+  let phi = Lists.get(of = &g.phis, index = at) else { return 0 }
+  return phi.out
+}
+
+/// Has the phi at `at` give `value` where its block is reached from `from`, the first or the second of its two ways.
+export positional fn arrive(g: &Graph, at: u32, way: u32 in 0..2, value: u32, from: u32) {
+  let phi = &g.phis.items[at] else { return }
+  if way == 0 {
+    phi.values.x = value
+    phi.from.x = from
+  } else {
+    phi.values.y = value
+    phi.from.y = from
+  }
+}
+
+/// Adds a node that gives a value of `type`, with the first `count` of `arguments`, and returns the value.
+export positional fn give(
+  g: &Graph,
+  type: Pir.Type,
+  what: What,
+  code: Spirv.Code,
+  math: Spirv.Math,
+  count: u32 in 0..=4,
+  arguments: u32x4,
+) -> u32 {
+  let out = fresh(&g, type)
+  add_node(
+    &g,
+    Node(
+      what = what,
+      code = code,
+      math = math,
+      count = count,
+      arguments = arguments,
+      has_literal = false,
+      literal = 0,
+      out = out,
+    ),
+  )
+  return out
+}
+
+/// Adds a node with `literal` after its arguments, of which `count` stand in `arguments`, and returns its value.
+export positional fn give_literal(
+  g: &Graph,
+  type: Pir.Type,
+  what: What,
+  code: Spirv.Code,
+  count: u32 in 0..=2,
+  arguments: u32x2,
+  literal: u32,
+) -> u32 {
+  let out = fresh(&g, type)
+  add_node(
+    &g,
+    Node(
+      what = what,
+      code = code,
+      math = .none,
+      count = count,
+      arguments = (arguments.x, arguments.y, 0, 0),
+      has_literal = true,
+      literal = literal,
+      out = out,
+    ),
+  )
+  return out
+}
+
+/// The instruction `code` on one value.
+export positional fn one(g: &Graph, type: Pir.Type, code: Spirv.Code, a: u32) -> u32 {
+  return give(&g, type, .compute, code, .none, 1, (a, 0, 0, 0))
+}
+
+/// The instruction `code` on two values.
+export positional fn two(g: &Graph, type: Pir.Type, code: Spirv.Code, a: u32, b: u32) -> u32 {
+  return give(&g, type, .compute, code, .none, 2, (a, b, 0, 0))
+}
+
+/// The function `math` on one value.
+export positional fn math_one(g: &Graph, type: Pir.Type, math: Spirv.Math, a: u32) -> u32 {
+  return give(&g, type, .math, .none, math, 1, (a, 0, 0, 0))
+}
+
+/// The function `math` on two values.
+export positional fn math_two(g: &Graph, type: Pir.Type, math: Spirv.Math, a: u32, b: u32) -> u32 {
+  return give(&g, type, .math, .none, math, 2, (a, b, 0, 0))
+}
+
+// ---- types
+
+/// The bits of a lane of `type`.
+export positional fn width(type: Pir.Type) -> u32 in 0..=256 { return Kinds.bytes(of = type.kind) * 8 }
+
+positional fn signed(type: Pir.Type) -> bool { return Kinds.is_signed(of = type.kind) }
+positional fn fixed(type: Pir.Type) -> bool { return Kinds.is_fixed(of = type.kind) }
+
+// Whether `type` holds numbers on both sides of zero, in steps of any size.
+positional fn two_sided(type: Pir.Type) -> bool { return signed(type) or fixed(type) }
+
+// ---- single steps
+
+/// The constant `n` of 32 bits.
+export positional fn small(g: &Graph, n: u32) -> u32 { return every(&g, u32_type, n) }
+
+positional fn word(g: &Graph, n: u64) -> u32 { return every(&g, u64_type, n) }
+positional fn signed_word(g: &Graph, n: u64) -> u32 { return every(&g, i64_type, n) }
+
+// The constant of `type` with the low bits of `n`.
+positional fn number(g: &Graph, type: Pir.Type, n: u64) -> u32 {
+  return every(&g, type, if width(type) == 32 then n & 0xFFFFFFFF else n)
+}
+
+/// Part `n` of `a`, as `type`.
+export positional fn part(g: &Graph, a: u32, n: u32, type: Pir.Type) -> u32 {
+  return give_literal(&g, type, .compute, .composite_extract, 1, (a, 0), n)
+}
+
+/// Lane `n` of `a`, or `a` for a single number.
+export positional fn lane(g: &Graph, a: u32, n: u32) -> u32 {
+  let type = type_of(&g, a)
+  return if type.lanes > 1 then part(&g, a, n, Pir.lane(of = type)) else a
+}
+
+/// The vector of `type` with the lanes `parts`, or for a single number the first of them with its bits as `type`.
+export positional fn gathered(g: &Graph, type: Pir.Type, parts: u32x4) -> u32 {
+  if type.lanes <= 1 { return bits_as(&g, parts.x, type) }
+  return give(&g, type, .compute, .composite_construct, .none, min(type.lanes, 4), parts)
+}
+
+/// The bits of `a` as `type`.
+export positional fn bits_as(g: &Graph, a: u32, type: Pir.Type) -> u32 {
+  return if type_of(&g, a) == type then a else one(&g, type, .bitcast, a)
+}
+
+/// Whether `code` holds between `a` and `b`.
+export positional fn test(g: &Graph, code: Spirv.Code, a: u32, b: u32) -> u32 {
+  return two(&g, bool_type, code, a, b)
+}
+
+/// `a` if `condition` holds, else `b`.
+export positional fn pick(g: &Graph, condition: u32, a: u32, b: u32) -> u32 {
+  return give(&g, type_of(&g, a), .compute, .select, .none, 3, (condition, a, b, 0))
+}
+
+/// The sum of `a` and `b`, which wraps.
+export positional fn add(g: &Graph, a: u32, b: u32) -> u32 { return two(&g, type_of(&g, a), .i_add, a, b) }
+
+/// The difference of `a` and `b`, which wraps.
+export positional fn subtract(g: &Graph, a: u32, b: u32) -> u32 { return two(&g, type_of(&g, a), .i_sub, a, b) }
+
+/// The bits that `a` and `b` have in common.
+export positional fn both(g: &Graph, a: u32, b: u32) -> u32 { return two(&g, type_of(&g, a), .bitwise_and, a, b) }
+
+/// The bits of `a` and of `b`.
+export positional fn either(g: &Graph, a: u32, b: u32) -> u32 { return two(&g, type_of(&g, a), .bitwise_or, a, b) }
+
+/// `a` shifted down by the constant `by`, with its sign.
+export positional fn down(g: &Graph, a: u32, by: u32) -> u32 {
+  let type = type_of(&g, a)
+  return two(&g, type, if signed(type) then .shift_right_arithmetic else .shift_right_logical, a, small(&g, by))
+}
+
+/// `a` shifted up by the constant `by`.
+export positional fn up(g: &Graph, a: u32, by: u32) -> u32 {
+  return two(&g, type_of(&g, a), .shift_left_logical, a, small(&g, by))
+}
+
+/// The vector with `s` in each of `lanes` lanes.
+export positional fn splat(g: &Graph, s: u32, lanes: u8) -> u32 {
+  let from = value(&g, s)
+  let type = Pir.vector(kind = from.type.kind, lanes = lanes)
+  if from.constant { return every(&g, type, from.bits.x) }
+  return give(&g, type, .compute, .composite_construct, .none, min(lanes, 4), u32x4(s))
+}
+
+/// The smaller of `x` and `y`.
+export positional fn smaller(g: &Graph, x: u32, y: u32) -> u32 {
+  let type = type_of(&g, x)
+  if width(type) == 128 { return pair_step(&g, .least, x, y) }
+  let math: Spirv.Math = if Kinds.is_float(of = type.kind) then .f_min else if two_sided(type) then .s_min else .u_min
+  return math_two(&g, type, math, x, y)
+}
+
+/// The greater of `x` and `y`.
+export positional fn larger(g: &Graph, x: u32, y: u32) -> u32 {
+  let type = type_of(&g, x)
+  if width(type) == 128 { return pair_step(&g, .greatest, x, y) }
+  let math: Spirv.Math = if Kinds.is_float(of = type.kind) then .f_max else if two_sided(type) then .s_max else .u_max
+  return math_two(&g, type, math, x, y)
+}
+
+/// Turns the bits of `x` by `n`, to the right for `right`. SPIR-V has no such instruction, and a shift by the width of
+/// the number or more has no result there, so the counts are masked.
+export positional fn turned(g: &Graph, x: u32, n: u32, right: bool) -> u32 {
+  if width(type_of(&g, x)) == 64 {
+    let first = turned_word(&g, x, n, right)
+    return either(&g, first, turned_word(&g, x, subtract(&g, word(&g, 0), n), not right))
+  }
+  let count = value(&g, n)
+  var by: u32 = 0
+  var back: u32 = 0
+  if count.constant {
+    let own: u32 = wrap(count.bits.x & 31)
+    by = small(&g, own)
+    back = small(&g, (32 - own) & 31)
+  } else {
+    by = two(&g, u32_type, .bitwise_and, n, small(&g, 31))
+    back = two(&g, u32_type, .bitwise_and, two(&g, u32_type, .i_sub, small(&g, 0), n), small(&g, 31))
+  }
+  let there: Spirv.Code = if right then .shift_right_logical else .shift_left_logical
+  let here: Spirv.Code = if right then .shift_left_logical else .shift_right_logical
+  let first = two(&g, u32_type, there, x, by)
+  return two(&g, u32_type, .bitwise_or, first, two(&g, u32_type, here, x, back))
+}
+
+positional fn turned_word(g: &Graph, x: u32, by: u32, right: bool) -> u32 {
+  let code: Spirv.Code = if right then .shift_right_logical else .shift_left_logical
+  return two(&g, u64_type, code, x, both(&g, by, word(&g, 63)))
+}
+
+/// The bytes of the `u32` `x` in the other order: turned by 8 two of them are in place, and turned by 24 the others.
+export positional fn swapped(g: &Graph, x: u32) -> u32 {
+  let odd = two(&g, u32_type, .bitwise_and, turned(&g, x, small(&g, 8), false), small(&g, 0x00FF00FF))
+  let even = two(&g, u32_type, .bitwise_and, turned(&g, x, small(&g, 24), false), small(&g, 0xFF00FF00))
+  return two(&g, u32_type, .bitwise_or, odd, even)
+}
+
+// ---- numbers of 128 bits
+
+/// The number of 128 bits with the words `low` and `high`.
+export positional fn packed(g: &Graph, type: Pir.Type, low: u32, high: u32) -> u32 {
+  let own = if signed(type) then i64_type else u64_type
+  let first = bits_as(&g, low, own)
+  return two(&g, type, .composite_construct, first, bits_as(&g, high, own))
+}
+
+positional fn low_word(g: &Graph, x: u32) -> u32 {
+  return bits_as(&g, part(&g, x, 0, if signed(type_of(&g, x)) then i64_type else u64_type), u64_type)
+}
+
+positional fn high_word(g: &Graph, x: u32) -> u32 {
+  return part(&g, x, 1, if signed(type_of(&g, x)) then i64_type else u64_type)
+}
+
+positional fn high_bits(g: &Graph, x: u32) -> u32 { return bits_as(&g, high_word(&g, x), u64_type) }
+
+/// The product of two words in 128 bits.
+export positional fn product(g: &Graph, a: u32, b: u32, is_signed: bool) -> u32 {
+  if is_signed {
+    let first = bits_as(&g, a, i64_type)
+    return two(&g, i128_type, .s_mul_extended, first, bits_as(&g, b, i64_type))
+  }
+  let first = bits_as(&g, a, u64_type)
+  return two(&g, u128_type, .u_mul_extended, first, bits_as(&g, b, u64_type))
+}
+
+// `x` in 128 bits.
+positional fn wider(g: &Graph, type: Pir.Type, x: u32) -> u32 {
+  let from = type_of(&g, x)
+  if width(from) == 128 {
+    let low = low_word(&g, x)
+    return packed(&g, type, low, high_word(&g, x))
+  }
+  let own = resized(&g, x, if signed(from) then i64_type else u64_type)
+  return packed(&g, type, own, if signed(from) then down(&g, own, 63) else word(&g, 0))
+}
+
+/// Compares two numbers of 128 bits.
+export positional fn pair_test(g: &Graph, op: Pir.Op, a: u32, b: u32) -> u32 {
+  var high = high_word(&g, a)
+  var other_high = high_word(&g, b)
+  var low = low_word(&g, a)
+  var other_low = low_word(&g, b)
+  let equal = test(&g, .i_equal, high, other_high)
+  if op == .equal or op == .unequal {
+    let same = test(&g, .logical_and, equal, test(&g, .i_equal, low, other_low))
+    return if op == .equal then same else one(&g, bool_type, .logical_not, same)
+  }
+  if op == .greater or op == .at_least {
+    let (h, l) = (high, low)
+    high = other_high
+    low = other_low
+    other_high = h
+    other_low = l
+  }
+  let lows: Spirv.Code = if op == .at_least or op == .at_most then .u_less_than_equal else .u_less_than
+  let highs: Spirv.Code = if signed(type_of(&g, a)) then .s_less_than else .u_less_than
+  let below = test(&g, lows, low, other_low)
+  return pick(&g, equal, below, test(&g, highs, high, other_high))
+}
+
+/// The step `op` on two numbers of 128 bits.
+export positional fn pair_step(g: &Graph, op: Pir.Op, a: u32, b: u32) -> u32 {
+  let type = type_of(&g, a)
+  let low = low_word(&g, a)
+  let high = high_bits(&g, a)
+  let other_low = low_word(&g, b)
+  let other_high = high_bits(&g, b)
+  if op == .add {
+    let bottom = add(&g, low, other_low)
+    let carry = pick(&g, test(&g, .u_less_than, bottom, low), word(&g, 1), word(&g, 0))
+    return packed(&g, type, bottom, add(&g, add(&g, high, other_high), carry))
+  }
+  if op == .subtract {
+    let bottom = subtract(&g, low, other_low)
+    let borrow = pick(&g, test(&g, .u_less_than, low, other_low), word(&g, 1), word(&g, 0))
+    return packed(&g, type, bottom, subtract(&g, subtract(&g, high, other_high), borrow))
+  }
+  if op == .multiply {
+    let whole = product(&g, low, other_low, false)
+    let bottom = low_word(&g, whole)
+    let top = high_word(&g, whole)
+    let first = two(&g, u64_type, .i_mul, low, other_high)
+    let cross = add(&g, first, two(&g, u64_type, .i_mul, high, other_low))
+    return packed(&g, type, bottom, add(&g, top, cross))
+  }
+  if op == .bits_and or op == .bits_or or op == .bits_xor {
+    let code: Spirv.Code = if op == .bits_and then .bitwise_and
+        else if op == .bits_or then .bitwise_or
+        else .bitwise_xor
+    let bottom = two(&g, u64_type, code, low, other_low)
+    return packed(&g, type, bottom, two(&g, u64_type, code, high, other_high))
+  }
+  if op == .least or op == .greatest {
+    return pick(&g, pair_test(&g, if op == .least then .less else .greater, a, b), a, b)
+  }
+  if op != .shift_left and op != .shift_right {
+    refuse(&g, "takes a step on 128 bits that shaders do not have.")
+    return a
+  }
+  let n = both(&g, other_low, word(&g, 63))
+  let back = both(&g, subtract(&g, word(&g, 64), n), word(&g, 63))
+  let full = test(&g, .u_greater_than_equal, other_low, word(&g, 64))
+  let still = test(&g, .i_equal, n, word(&g, 0))
+  if op == .shift_left {
+    let bottom = two(&g, u64_type, .shift_left_logical, low, n)
+    let above = two(&g, u64_type, .shift_left_logical, high, n)
+    let over = pick(&g, still, word(&g, 0), two(&g, u64_type, .shift_right_logical, low, back))
+    let top = either(&g, above, over)
+    let first = pick(&g, full, word(&g, 0), bottom)
+    return packed(&g, type, first, pick(&g, full, bottom, top))
+  }
+  let own = high_word(&g, a)
+  let code: Spirv.Code = if signed(type) then .shift_right_arithmetic else .shift_right_logical
+  let top = bits_as(&g, two(&g, type_of(&g, own), code, own, n), u64_type)
+  let below = two(&g, u64_type, .shift_right_logical, low, n)
+  let over = pick(&g, still, word(&g, 0), two(&g, u64_type, .shift_left_logical, high, back))
+  let bottom = either(&g, below, over)
+  let first = pick(&g, full, top, bottom)
+  let sign = if signed(type) then bits_as(&g, down(&g, high_word(&g, a), 63), u64_type) else word(&g, 0)
+  return packed(&g, type, first, pick(&g, full, sign, top))
+}
+
+// 1 if any bit of `rest` is set, else 0.
+positional fn sticky(g: &Graph, rest: u32) -> u32 {
+  return pick(&g, test(&g, .i_equal, rest, word(&g, 0)), word(&g, 0), word(&g, 1))
+}
+
+// 2 to the power of `shift` as a `float32`.
+positional fn scale(g: &Graph, shift: u32 in 0..=64) -> u32 { return every(&g, float_type, u64(127 + shift) << 23) }
+
+// A number of 128 bits as a `float32`. At least 33 of its digits stay when it drops a word, with a last bit that says
+// whether any was lost, so that a number just above the middle of two is not taken for the middle. It is scaled last.
+positional fn pair_float(g: &Graph, a: u32) -> u32 {
+  let has_sign = signed(type_of(&g, a))
+  var low = low_word(&g, a)
+  var high = high_bits(&g, a)
+  var negative: u32 = 0
+  if has_sign {
+    negative = test(&g, .s_less_than, high_word(&g, a), signed_word(&g, 0))
+    let size = pair_step(&g, .subtract, packed(&g, i128_type, word(&g, 0), word(&g, 0)), a)
+    low = pick(&g, negative, low_word(&g, size), low)
+    high = pick(&g, negative, high_bits(&g, size), high)
+  }
+  let large = test(&g, .u_greater_than, high, word(&g, greatest(u32)))
+  let little = test(&g, .i_equal, high, word(&g, 0))
+  let above = up(&g, high, 32)
+  let below = down(&g, low, 32)
+  let middle = either(&g, above, either(&g, below, sticky(&g, both(&g, low, word(&g, greatest(u32))))))
+  let digits = pick(&g, little, low, pick(&g, large, either(&g, high, sticky(&g, low)), middle))
+  let by = pick(&g, little, scale(&g, 0), pick(&g, large, scale(&g, 64), scale(&g, 32)))
+  let made = two(&g, float_type, .f_mul, one(&g, float_type, .unsigned_to_float, digits), by)
+  return if has_sign then pick(&g, negative, one(&g, float_type, .f_negate, made), made) else made
+}
+
+// ---- arithmetic that stops at the ends of its type
+
+// The number of the words `low` and `high` as `kind`, or the end of `kind` on its side.
+positional fn stopped(g: &Graph, low: u32, high: u32, kind: Kinds.Kind) -> u32 {
+  if kind == .u64 {
+    return pick(&g, test(&g, .i_equal, high, word(&g, 0)), low, word(&g, greatest(u64)))
+  }
+  let x = bits_as(&g, low, i64_type)
+  let least = signed_word(&g, if kind == .fixed64 then least_i64 + 1 else least_i64)
+  let valid = if kind == .fixed64 then larger(&g, x, least) else x
+  let fits = test(&g, .i_equal, high, down(&g, x, 63))
+  let end = pick(&g, test(&g, .s_less_than, high, signed_word(&g, 0)), least, signed_word(&g, most_i64))
+  return pick(&g, fits, valid, end)
+}
+
+// A product without its lowest `s` bits, rounded to the nearest, and between two to the even one: half less one and the
+// last bit that stays are added first. The carry into the high word counts for whether the result fits.
+positional fn rounded(g: &Graph, whole: u32, s: u32 in 1..=63, kind: Kinds.Kind) -> u32 {
+  let low = low_word(&g, whole)
+  let high = high_word(&g, whole)
+  let odd = both(&g, down(&g, low, s), word(&g, 1))
+  let biased = add(&g, low, add(&g, word(&g, (u64(1) << (s - 1)) - 1), odd))
+  let carry = pick(&g, test(&g, .u_less_than, biased, low), signed_word(&g, 1), signed_word(&g, 0))
+  let top = add(&g, high, carry)
+  let below = down(&g, biased, s)
+  let bits = either(&g, below, up(&g, bits_as(&g, top, u64_type), 64 - s))
+  return stopped(&g, bits, down(&g, top, s), kind)
+}
+
+positional fn half(g: &Graph, a: u32, n: u32) -> u32 { return part(&g, bits_as(&g, a, pair_type), n, u32_type) }
+
+/// `op`, which adds, subtracts or multiplies, on two single numbers of `kind`, where a result outside of `kind` becomes
+/// the end on that side.
+export positional fn bounded(g: &Graph, op: Pir.Op, kind: Kinds.Kind, first: u32, second: u32) -> u32 {
+  if kind == .i32 or kind == .u32 {
+    let type = if kind == .i32 then i64_type else u64_type
+    let x = resized(&g, first, type)
+    let y = resized(&g, second, type)
+    let result = if op == .multiply then two(&g, type, .i_mul, x, y)
+        else if op == .add then add(&g, x, y)
+        else if kind == .i32 then subtract(&g, x, y)
+        else subtract(&g, larger(&g, x, y), y)
+    return narrowed(&g, result, type_of(&g, first))
+  }
+  let adds = op == .add
+  if op == .multiply {
+    let whole = product(&g, first, second, kind != .u64)
+    if Kinds.is_fixed(of = kind) {
+      let units = type_of(&g, first).kind == .unit64 or type_of(&g, second).kind == .unit64
+      return rounded(&g, whole, if units then 62 else 16, kind)
+    }
+    let low = low_word(&g, whole)
+    return stopped(&g, low, high_word(&g, whole), kind)
+  }
+  if kind == .u64 {
+    // On the 4070 a pick of the greatest u64 on a carry can lose the high word where there is none. In 32 bits both the
+    // carry and the picks hold.
+    let x = half(&g, first, 0)
+    let y = half(&g, first, 1)
+    let low = joined(&g, adds, x, half(&g, second, 0))
+    let high = joined(&g, adds, y, half(&g, second, 1))
+    let one_more = pick(&g, carries(&g, adds, x, low), small(&g, 1), small(&g, 0))
+    let top = joined(&g, adds, high, one_more)
+    let past = carries(&g, adds, y, high)
+    let over = two(&g, bool_type, .logical_or, past, carries(&g, adds, high, top))
+    let end = small(&g, if adds then greatest(u32) else 0)
+    let low_end = pick(&g, over, end, low)
+    let whole = two(&g, pair_type, .composite_construct, low_end, pick(&g, over, end, top))
+    return bits_as(&g, whole, u64_type)
+  }
+  let a = bits_as(&g, first, i64_type)
+  let b = bits_as(&g, second, i64_type)
+  let result = if adds then add(&g, a, b) else subtract(&g, a, b)
+  let turn = two(&g, i64_type, .bitwise_xor, a, result)
+  let mask = both(&g, turn, two(&g, i64_type, .bitwise_xor, b, if adds then result else a))
+  let least = signed_word(&g, if kind == .fixed64 then least_i64 + 1 else least_i64)
+  let over = test(&g, .s_less_than, mask, signed_word(&g, 0))
+  let end = pick(&g, test(&g, .s_less_than, a, signed_word(&g, 0)), least, signed_word(&g, most_i64))
+  return pick(&g, over, end, if kind == .fixed64 then larger(&g, result, least) else result)
+}
+
+positional fn joined(g: &Graph, adds: bool, a: u32, b: u32) -> u32 {
+  return if adds then add(&g, a, b) else subtract(&g, a, b)
+}
+
+// Whether what gave `last` from `first` went past the end.
+positional fn carries(g: &Graph, adds: bool, first: u32, last: u32) -> u32 {
+  return if adds then test(&g, .u_less_than, last, first) else test(&g, .u_less_than, first, last)
+}
+
+// ---- conversions
+
+/// The low bits of `a` in as many as `type` has, or `a` with more bits before it, those of its sign.
+export positional fn resized(g: &Graph, a: u32, type: Pir.Type) -> u32 {
+  let from = type_of(&g, a)
+  if width(from) == width(type) { return bits_as(&g, a, type) }
+  var same = type
+  same.kind = if width(type) == 64 then (if signed(from) then .i64 else .u64) else if signed(from) then .i32 else .u32
+  return bits_as(&g, one(&g, same, if signed(from) then .s_convert else .u_convert, a), type)
+}
+
+// The number of `type` nearest to `a`.
+positional fn narrowed(g: &Graph, a: u32, type: Pir.Type) -> u32 {
+  let from = type_of(&g, a)
+  let (bits, wanted) = (width(from), width(type))
+  var held = a
+  if signed(from) and not signed(type) { held = larger(&g, held, number(&g, from, 0)) }
+  if bits > wanted or (bits == wanted and signed(type) and not signed(from)) {
+    if signed(from) and signed(type) { held = larger(&g, held, signed_word(&g, 0xFFFFFFFF80000000)) }
+    let most = if wanted == 64 then most_i64 else if signed(type) then 0x7FFFFFFF else 0xFFFFFFFF
+    held = smaller(&g, held, number(&g, from, most))
+  }
+  return resized(&g, held, type)
+}
+
+// Converts between numbers of which one at least is fixed-point.
+positional fn fixed_change(g: &Graph, op: Pir.Op, from: Pir.Type, to: Pir.Type, a: u32) -> u32 {
+  if op == .raw { return if to.kind == .fixed64 then larger(&g, a, signed_word(&g, least_i64 + 1)) else a }
+  let own = Kinds.fraction(of = from.kind)
+  if fixed(from) and Kinds.is_float(of = to.kind) {
+    let whole = one(&g, float_type, .signed_to_float, a)
+    return two(&g, float_type, .f_mul, whole, every(&g, float_type, u64(127 - own) << 23))
+  }
+  if from == to { return a }
+  let wanted = Kinds.fraction(of = to.kind)
+  if fixed(from) and (Kinds.is_integer(of = to.kind) or to.kind == .fixed64) {
+    let shift: u32 in 1..=62 = clamp(if fixed(to) then sat(own - wanted) else own)
+    let bits = bits_as(&g, a, i64_type)
+    var result = down(&g, bits, shift)
+    if op != .floor {
+      let rest = both(&g, bits, signed_word(&g, (u64(1) << shift) - 1))
+      let odd = both(&g, result, signed_word(&g, 1))
+      let bonus = add(&g, rest, add(&g, signed_word(&g, (u64(1) << (shift - 1)) - 1), odd))
+      result = add(&g, result, down(&g, bonus, shift))
+    }
+    return if fixed(to) then result else resized(&g, result, to)
+  }
+  let by: u32 in 0..=62 = if fixed(from) then sat(wanted - own) else wanted
+  let x = if fixed(from) then bits_as(&g, a, i64_type) else resized(&g, a, if signed(from) then i64_type else u64_type)
+  let type = type_of(&g, x)
+  let has_sign = signed(type)
+  let shifted = up(&g, bits_as(&g, x, i64_type), by)
+  let past = test(&g, if has_sign then .s_greater_than else .u_greater_than, x, number(&g, type, most_i64 >> by))
+  let made = pick(&g, past, signed_word(&g, most_i64), shifted)
+  if not has_sign { return made }
+  // The least number that fits is -2^63 without its lowest bits.
+  let low = ~(most_i64 >> by)
+  let below = test(&g, .s_less_than_equal, x, signed_word(&g, low))
+  return pick(&g, below, signed_word(&g, if to.kind == .unit64 then least_i64 else least_i64 + 1), made)
+}
+
+/// Converts the single number `a` from `from` to `to` by `op`, where one of the two has 64 bits or more.
+export positional fn changed(g: &Graph, a: u32, from: Pir.Type, to: Pir.Type, op: Pir.Op) -> u32 {
+  var held = a
+  var had = from
+  if width(to) == 128 {
+    if fixed(from) { held = fixed_change(&g, op, from, i64_type, held) }
+    if op == .narrow {
+      // The end is taken before the words change their sign.
+      if signed(from) {
+        if width(from) == 128 {
+          held = pair_step(&g, .greatest, held, packed(&g, from, word(&g, 0), word(&g, 0)))
+        } else {
+          held = larger(&g, held, number(&g, from, 0))
+        }
+      } else if width(from) == 128 {
+        held = pair_step(&g, .least, held, packed(&g, from, word(&g, greatest(u64)), word(&g, most_i64)))
+      }
+    }
+    return wider(&g, to, held)
+  }
+  if width(from) == 128 {
+    if Kinds.is_float(of = to.kind) { return pair_float(&g, held) }
+    if op == .narrow or fixed(to) {
+      let half_size = width(to) == 32
+      let sided = two_sided(to)
+      let least = if signed(from) and sided then (if half_size then 0xFFFFFFFF80000000 else least_i64) else 0
+      let most = if sided then signed_word(&g, if half_size then 0x7FFFFFFF else most_i64)
+          else word(&g, if half_size then 0xFFFFFFFF else greatest(u64))
+      let bottom = wider(&g, from, signed_word(&g, least))
+      held = pair_step(&g, .greatest, bottom, pair_step(&g, .least, wider(&g, from, most), held))
+      // The low word fits by now. Read with a sign, the upper half of u64 would be below zero.
+      if op == .narrow { return resized(&g, low_word(&g, held), to) }
+    }
+    held = bits_as(&g, low_word(&g, held), if signed(from) then i64_type else u64_type)
+    had = type_of(&g, held)
+  }
+  if fixed(had) or fixed(to) { return fixed_change(&g, op, had, to, held) }
+  if Kinds.is_float(of = to.kind) {
+    return one(&g, to, if signed(had) then .signed_to_float else .unsigned_to_float, held)
+  }
+  return if op == .narrow then narrowed(&g, held, to) else resized(&g, held, to)
+}
+
+// ---- bit by bit
+
+// A loop of 64 turns that carries two words. The code of a turn stands between `begin_bits` and `end_bits`.
+struct Turns { before: u32 head: u32 last: u32 end: u32 phis: u32 start: u32x3 }
+
+positional fn begin_bits(g: &Graph, t: &Turns, a: u32, b: u32) {
+  t.before = g.current
+  t.head = new_block(&g)
+  let body = new_block(&g)
+  t.last = new_block(&g)
+  t.end = new_block(&g)
+  t.start = (small(&g, 0), a, b)
+  jump(&g, t.head)
+  enter(&g, t.head)
+  meet(&g, t.end, t.last)
+  jump(&g, body)
+  t.phis = add_phi(&g, u32_type)
+  let _ = add_phi(&g, type_of(&g, a))
+  let _ = add_phi(&g, type_of(&g, b))
+  enter(&g, body)
+}
+
+// The first or second word that the turn begins with.
+positional fn bits_word(g: &Graph, t: Turns, n: u32 in 0..2) -> u32 { return phi_value(&g, wrap(t.phis + 1 + n)) }
+
+positional fn end_bits(g: &Graph, t: Turns, a: u32, b: u32) {
+  jump(&g, t.last)
+  enter(&g, t.last)
+  let next = add(&g, phi_value(&g, t.phis), small(&g, 1))
+  branch(&g, test(&g, .u_less_than, next, small(&g, 64)), t.head, t.end)
+  turn_phi(&g, t, 0, t.start.x, next)
+  turn_phi(&g, t, 1, t.start.y, a)
+  turn_phi(&g, t, 2, t.start.z, b)
+  enter(&g, t.end)
+}
+
+positional fn turn_phi(g: &Graph, t: Turns, n: u32, first: u32, next: u32) {
+  let at = wrap(t.phis + n)
+  arrive(&g, at, 0, first, t.before)
+  arrive(&g, at, 1, next, t.last)
+}
+
+positional fn magnitude(g: &Graph, x: u32) -> u32 {
+  let negative = test(&g, .s_less_than, x, signed_word(&g, 0))
+  return bits_as(&g, pick(&g, negative, subtract(&g, signed_word(&g, 0), x), x), u64_type)
+}
+
+/// The quotient of two single fixed-point numbers of `kind`, to the nearest.
+export positional fn divided(g: &Graph, kind: Kinds.Kind, a: u32, b: u32) -> u32 {
+  let negative = test(&g, .s_less_than, two(&g, i64_type, .bitwise_xor, a, b), signed_word(&g, 0))
+  let n = magnitude(&g, a)
+  let d = magnitude(&g, b)
+  let s = Kinds.fraction(of = kind)
+  let high = down(&g, n, 64 - s)
+  let over = test(&g, .u_greater_than_equal, high, d)
+  let t = stack(Turns)
+  begin_bits(&g, &t, up(&g, n, s), high)
+  let (quotient, rest) = (bits_word(&g, t, 0), bits_word(&g, t, 1))
+  let above = up(&g, rest, 1)
+  let r = either(&g, above, down(&g, quotient, 63))
+  let take = test(&g, .u_greater_than_equal, r, d)
+  let shifted = up(&g, quotient, 1)
+  let q = either(&g, shifted, pick(&g, take, word(&g, 1), word(&g, 0)))
+  let left = pick(&g, take, subtract(&g, r, d), r)
+  end_bits(&g, t, q, left)
+  let other = subtract(&g, d, left)
+  let middle = test(&g, .i_equal, left, other)
+  let odd = both(&g, q, word(&g, 1))
+  let nearer = pick(&g, test(&g, .u_greater_than, left, other), word(&g, 1), word(&g, 0))
+  let more = pick(&g, middle, odd, nearer)
+  let least = if kind == .unit64 then least_i64 else most_i64
+  let end = pick(&g, negative, word(&g, least), word(&g, most_i64))
+  let bits = pick(&g, over, end, smaller(&g, add(&g, smaller(&g, q, end), more), end))
+  return bits_as(&g, pick(&g, negative, subtract(&g, word(&g, 0), bits), bits), i64_type)
+}
+
+// The square root of `x`, rounded down for `whole_root` and else to the nearest.
+positional fn rooted(g: &Graph, op: Pir.Op, x: u32) -> u32 {
+  let type = type_of(&g, x)
+  var n = x
+  if width(type) != 128 {
+    if fixed(type) {
+      let s = Kinds.fraction(of = type.kind)
+      let low = up(&g, bits_as(&g, x, u64_type), s)
+      n = packed(&g, u128_type, low, down(&g, bits_as(&g, x, u64_type), 64 - s))
+    } else {
+      n = packed(&g, u128_type, x, word(&g, 0))
+    }
+  }
+  let t = stack(Turns)
+  let first = word(&g, 0)
+  begin_bits(&g, &t, first, word(&g, least_i64))
+  let (found, bit) = (bits_word(&g, t, 0), bits_word(&g, t, 1))
+  let trial = either(&g, found, bit)
+  let holds = pair_test(&g, .at_most, product(&g, trial, trial, false), n)
+  let root = pick(&g, holds, trial, found)
+  end_bits(&g, t, root, down(&g, bit, 1))
+  if op == .whole_root { return root }
+  let rest = pair_step(&g, .subtract, n, product(&g, root, root, false))
+  let held = smaller(&g, root, word(&g, most_i64))
+  let past = pair_test(&g, .greater, rest, wider(&g, u128_type, root))
+  let nearest = add(&g, held, pick(&g, past, word(&g, 1), word(&g, 0)))
+  return bits_as(&g, smaller(&g, nearest, word(&g, most_i64)), i64_type)
+}
+
+positional fn counted(g: &Graph, op: Pir.Op, v: u32) -> u32 {
+  if op == .count_ones { return one(&g, u32_type, .bit_count, v) }
+  if op == .leading_zeros {
+    let from = small(&g, 31)
+    return subtract(&g, from, math_one(&g, u32_type, .find_u_msb, v))
+  }
+  if op != .trailing_zeros { refuse(&g, "takes a step that shaders do not have.") }
+  return smaller(&g, math_one(&g, u32_type, .find_i_lsb, v), small(&g, 32))
+}
+
+/// The step `op` on one single number `x` that is fixed-point or has 64 bits or more. A count is of `type`.
+export positional fn long_step(g: &Graph, op: Pir.Op, x: u32, type: Pir.Type) -> u32 {
+  if op == .whole_root or op == .root { return rooted(&g, op, x) }
+  let own = type_of(&g, x)
+  if width(own) == 128 {
+    let minus = pair_step(&g, .subtract, packed(&g, own, word(&g, 0), word(&g, 0)), x)
+    if op == .negate { return minus }
+    if op == .absolute {
+      return pick(&g, test(&g, .s_less_than, high_word(&g, x), signed_word(&g, 0)), minus, x)
+    }
+    if op != .complement { refuse(&g, "takes a step on 128 bits that shaders do not have.") }
+    let low = one(&g, u64_type, .complement, low_word(&g, x))
+    return packed(&g, own, low, one(&g, u64_type, .complement, high_bits(&g, x)))
+  }
+  if fixed(own) and (op == .negate or op == .absolute) {
+    let minus = bounded(&g, .subtract, own.kind, signed_word(&g, 0), x)
+    return if op == .negate then minus else larger(&g, minus, bits_as(&g, x, i64_type))
+  }
+  var low = resized(&g, x, u32_type)
+  var high = resized(&g, down(&g, x, 32), u32_type)
+  if op == .swap_bytes {
+    let top = up(&g, resized(&g, swapped(&g, low), u64_type), 32)
+    return either(&g, top, resized(&g, swapped(&g, high), u64_type))
+  }
+  if op == .leading_zeros {
+    let l = low
+    low = high
+    high = l
+  }
+  let first = counted(&g, op, low)
+  if op == .count_ones { return resized(&g, add(&g, first, counted(&g, op, high)), type) }
+  let nothing = test(&g, .i_equal, low, small(&g, 0))
+  let more = small(&g, 32)
+  return resized(&g, pick(&g, nothing, add(&g, more, counted(&g, op, high)), first), type)
+}

@@ -21,3 +21,4 @@ Grammar.prefix'recursive	1	0
 Grammar.rest'recursive	1	0
 Grammar.then_else'recursive	1	0
 Grammar.type_of'recursive	1	0
+PirText.shape'recursive	3	0

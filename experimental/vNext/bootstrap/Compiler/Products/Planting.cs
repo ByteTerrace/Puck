@@ -82,7 +82,7 @@ static partial class Planting {
 
     static int Limit(Syntax loop) {
         for (var i = loop.First; i < loop.End; i++) {
-            var t = loop.Tree.Tokens[i];
+            var t = loop.Tree.TokenAt(i);
             if (t.Kind == TokenKind.OpenBrace) break;
             if (t.Kind == TokenKind.Name && loop.TextOf(t) == "bound") return t.Start;
         }

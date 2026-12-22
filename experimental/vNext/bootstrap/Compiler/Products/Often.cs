@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Numerics;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -248,11 +250,31 @@ public sealed class Often {
         var code = Bodies.Linked(front.Code, [Read], n => Of(n)?.Code);
         var (runs, files) = (new List<Run>(), new Dictionary<string, Counted>(StringComparer.Ordinal));
         // The longest files first, so that none of them runs alone at the end.
-        Parallel.ForEach(sources.OrderByDescending(s => s.Text.Length), new ParallelOptions { MaxDegreeOfParallelism = 8 }, source => {
+        Parallel.ForEach(sources.OrderByDescending(s => s.Text.Length), new ParallelOptions { MaxDegreeOfParallelism = 6 }, source => {
             var one = new Run("Front", code, new(StringComparer.Ordinal) { [Read] = 1 });
-            var run = one.Watched(Front.Block(source, CallRecords.Begins));
+            // A `Pages.System` of Windows, whose two functions are answered here: the first range is that of the file, and the second that of the work.
+            const int Step = 1 << 16, System = CallRecords.Begins, Takes = 1, Gives = 2;
+            var bytes = global::System.Text.Encoding.UTF8.GetBytes(source.Text);
+            var (begins, kept, work) = (System + 64 + bytes.Length + Step & -Step, (64 * bytes.Length / Step + 16) * Step, (400 * bytes.Length / Step + 64) * Step);
+            var memory = new byte[begins + kept + work - CallRecords.Begins];
+            BinaryPrimitives.WriteUInt32LittleEndian(memory, 1);
+            BinaryPrimitives.WriteUInt64LittleEndian(memory.AsSpan(8), Takes);
+            BinaryPrimitives.WriteUInt64LittleEndian(memory.AsSpan(16), Gives);
+            bytes.CopyTo(memory.AsSpan(64));
+            var (ends, ranges) = (begins + kept + work, 0);
+            BigInteger[][] Asked(BigInteger function, BigInteger[][] with) {
+                var (at, size) = ((long)with[0][0], (long)with[1][0]);
+                if (function == Gives) {
+                    if (size > 0) memory.AsSpan((int)at - CallRecords.Begins, (int)size).Clear();
+                    return [[1]];
+                }
+                if (at != 0) return [[at + size <= (at < begins + kept ? begins + kept : ends) ? at : 0]];
+                return [[ranges++ switch { 0 => begins, 1 => begins + kept, _ => 0 }]];
+            }
+            var run = one.Watched(memory, Asked);
             run.Steps = long.MaxValue / 2;
-            if (run.Call(Read, [[CallRecords.Begins]])[0][0] is var answer && answer < 0) throw new InvalidOperationException($"`{source.Path}` was not read (the front end answered {answer})");
+            const int TreeAndText = 3;
+            if (run.Call(Read, [[System + 64], [bytes.Length], [TreeAndText], [System]])[0][0].IsZero) throw new InvalidOperationException($"`{source.Path}` was not read in the {memory.Length:N0} bytes that this gives it");
             lock (runs) runs.Add(one);
         });
         foreach (var one in runs) one.Into(files, n => n == "Front" ? front.Path : Of(n)?.Path);
@@ -272,7 +294,8 @@ public sealed class Often {
         void Add(Instr i, ulong part) => did[i] = did.GetValueOrDefault(i) + new CallRecords.Count(part, 1);
 
         /// <summary>An interpreter of the code that counts into this.</summary>
-        public Interpreter Watched(byte[] memory) => new(Code, memory) {
+        public Interpreter Watched(byte[] memory, Func<BigInteger, BigInteger[][], BigInteger[][]?>? outside = null) => new(Code, memory) {
+            Outside = outside,
             MemoryBase = CallRecords.Begins,
             Calling = (to, _) => Calls[to] = Calls.GetValueOrDefault(to) + 1,
             Chose = (i, holds) => Add(i, holds ? 1UL : 0),

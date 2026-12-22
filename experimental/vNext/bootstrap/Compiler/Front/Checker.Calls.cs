@@ -1321,7 +1321,7 @@ public sealed partial class Checker {
             case "length" when first.Kind != SyntaxKind.Text && Lengths(first) is { } counted: return After(counted.First, counted.Length);
             case "sqrt" or "sin_turns" or "cos_turns" or "angle_turns" or "fract" or "smoothstep" or "pow" or "exp": return Shaded(s, name, args, want);
             case "length": return first.Kind != SyntaxKind.Text ? Unsaid(first) ? UnknownValue : Bad("T001", first.Span, Uncounted(first), Stand(s.Span, "0"))
-                : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(first.Tree.TokenAt(first.First).Value!));
+                : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(first.Tree.ValueAt(first.First)!));
             default:
                 if (cuts && NumberNamed(s.Nodes[0]) is { Type: { IsInt: true, IsVector: false } there } && Wholly(first)) return Lowest(first, new Ty.Plain(there));
                 return Conversion(s, name, first, wrapping || cuts ? Mode.Wrap : Mode.Proved);

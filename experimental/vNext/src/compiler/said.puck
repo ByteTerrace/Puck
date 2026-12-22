@@ -1,7 +1,11 @@
 /// What a mistake says to the author: the words of its problem, note and help, the name that groups it with others, and
-/// the edits that mend it. The modules that know the words of each mistake write them here, into buffers that the
-/// caller gives.
+/// the edits that mend it. The modules that know the words of each mistake write them here, into lists that grow in
+/// room from the book's source of memory.
 module Said
+import Arenas
+import Lists
+import Memory
+import Rooms
 
 /// The words of one mistake, each part a run of bytes in the pool, and its edits in the list of edits.
 export struct Message {
@@ -43,102 +47,86 @@ export enum Part: u8 {
   edit = 4
 }
 
-/// Where the words go: the pool of bytes, the messages and the edits, how much of each is in use, and the part that
-/// `put` adds to. `overflow` is set when something did not fit.
+/// Where the words go: the pool of bytes, the messages and the edits, the part that `put` adds to, and what gives room
+/// for all of them. `full` is set when it had none for something.
 export struct Book {
-  pool: &[u8]
-  messages: &[Message]
-  edits: &[Edit]
-  used: u32
-  message_count: u32
-  edit_count: u32
+  pool: Lists.List(u8)
+  messages: Lists.List(Message)
+  edits: Lists.List(Edit)
+  from: Memory.Source
   part: Part
-  overflow: bool
+  full: bool
 }
 
 /// Begins the next message. What `put` writes goes to its problem until `turn` or `edit` says otherwise.
 export positional fn open(b: &Book) {
-  let messages = b.messages
-  let slot = &messages[b.message_count] else {
-    b.overflow = true
-    return
-  }
-  slot.problem = b.used
-  slot.problem_length = 0
-  slot.note = b.used
-  slot.note_length = 0
-  slot.help = b.used
-  slot.help_length = 0
-  slot.name = b.used
-  slot.name_length = 0
-  slot.edits = b.edit_count
-  slot.edit_count = 0
-  b.message_count = wrap(b.message_count + 1)
+  let at = b.pool.count
+  let one = Message(
+    problem = at,
+    problem_length = 0,
+    note = at,
+    note_length = 0,
+    help = at,
+    help_length = 0,
+    name = at,
+    name_length = 0,
+    edits = b.edits.count,
+    edit_count = 0,
+  )
+  if not Rooms.push(to = &b.messages, item = one, from = &b.from) { b.full = true }
   b.part = .problem
 }
 
 /// Turns to another part of the message that is open: its note, its help or its name.
 export positional fn turn(b: &Book, part: Part) {
-  if b.message_count == 0 { return }
-  let messages = b.messages
-  let slot = &messages[b.message_count - 1] else { return }
+  if b.messages.count == 0 { return }
+  let messages = b.messages.items
+  let slot = &messages[b.messages.count - 1] else { return }
   if part == .note {
-    slot.note = b.used
+    slot.note = b.pool.count
   } else if part == .help {
-    slot.help = b.used
+    slot.help = b.pool.count
   } else if part == .name {
-    slot.name = b.used
+    slot.name = b.pool.count
   } else if part == .problem {
-    slot.problem = b.used
+    slot.problem = b.pool.count
   }
   b.part = part
 }
 
 /// Adds an edit to the message that is open: the bytes `start..end` of the source give way to what `put` writes next.
 export positional fn edit(b: &Book, start: u32, end: u32, trust: Trust) {
-  if b.message_count == 0 { return }
-  let messages = b.messages
-  let edits = b.edits
-  let slot = &edits[b.edit_count] else {
-    b.overflow = true
+  if b.messages.count == 0 { return }
+  let one = Edit(start = start, end = end, text = b.pool.count, length = 0, trust = trust)
+  if not Rooms.push(to = &b.edits, item = one, from = &b.from) {
+    b.full = true
     return
   }
-  slot.start = start
-  slot.end = end
-  slot.text = b.used
-  slot.length = 0
-  slot.trust = trust
-  b.edit_count = wrap(b.edit_count + 1)
-  let owner = &messages[b.message_count - 1] else { return }
+  let messages = b.messages.items
+  let owner = &messages[b.messages.count - 1] else { return }
   owner.edit_count = wrap(owner.edit_count + 1)
   b.part = .edit
 }
 
 /// Writes `text` to the part that is being written.
 export positional fn put(b: &Book, text: [u8]) {
-  let pool = b.pool
   let n: u32 = u32(length(text)) else {
-    b.overflow = true
+    b.full = true
     return
   }
-  if u64(b.used) + n > length(pool) or b.message_count == 0 {
-    b.overflow = true
+  if b.messages.count == 0 or not Rooms.push_bytes(to = &b.pool, bytes = text, from = &b.from) {
+    b.full = true
     return
   }
-  for i in 0..length(text) {
-    let at = u64(b.used) + i
-    if at < length(pool) { pool[at] = text[i] }
-  }
-  b.used = wrap(b.used + n)
   if b.part == .edit {
-    let edits = b.edits
-    if b.edit_count == 0 { return }
-    let slot = &edits[b.edit_count - 1] else { return }
+    let edits = b.edits.items
+    if b.edits.count == 0 { return }
+    let slot = &edits[b.edits.count - 1] else { return }
     slot.length = wrap(slot.length + n)
     return
   }
-  let messages = b.messages
-  let slot = &messages[b.message_count - 1] else { return }
+  let messages = b.messages.items
+  let slot = &messages[b.messages.count - 1] else { return }
   if b.part == .problem {
     slot.problem_length = wrap(slot.problem_length + n)
   } else if b.part == .note {
@@ -182,10 +170,10 @@ export positional fn put_hex(b: &Book, n: u64, least: u32) {
 }
 
 example {
+  let arena = stack(Arenas.Arena)
+  Arenas.over(of = &arena, room = stack([u8; 4096]))
   let book = stack(Book)
-  book.pool = stack([u8; 64])
-  book.messages = stack([Message; 2])
-  book.edits = stack([Edit; 2])
+  book.from = arena.source
   open(&book)
   put(&book, "Expected `")
   put_number(&book, 60)
@@ -195,12 +183,12 @@ example {
   put_hex(&book, 0x202E, 4)
   edit(&book, 3, 5, .fix)
   put(&book, "60")
-  let pool = book.pool
-  let messages = book.messages
-  let edits = book.edits
+  let pool = book.pool.items
+  let messages = book.messages.items
+  let edits = book.edits.items
   let m = messages[0] else { return false }
   let e = edits[0] else { return false }
-  not book.overflow and book.message_count == 1 and m.problem_length == 13 and m.help_length == 6 and m.note_length == 0
+  not book.full and book.messages.count == 1 and m.problem_length == 13 and m.help_length == 6 and m.note_length == 0
   m.edit_count == 1 and e.start == 3 and e.end == 5 and e.length == 2 and e.trust == .fix
   let problem = pool[m.problem..m.problem + m.problem_length] else { return false }
   let help = pool[m.help..m.help + m.help_length] else { return false }

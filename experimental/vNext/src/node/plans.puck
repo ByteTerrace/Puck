@@ -429,7 +429,7 @@ fn sound(p: &Plan) -> Refusals.Why {
   let world = &blocks[0] else { return .block }
   if p.arena == 0
       or p.arena & 4095 != 0
-      or not Views.equal(a = text(p = &p, at = world.key), b = "_world")
+      or text(p = &p, at = world.key) != "_world"
       or world.code != none
       or world.offset != 0
       or world.tick != none
@@ -474,7 +474,7 @@ fn repeated(p: &Plan, i: u64) -> bool {
       Reader.open(r = &theirs, from = from(p = &p, at = other.key))
       for n in 0..u64(other.aliases) + 1 bound 65536 {
         if k == i and n >= m { break }
-        if Views.equal(a = key, b = next_key(r = &theirs, first = n == 0)) { return true }
+        if key == next_key(r = &theirs, first = n == 0) { return true }
       }
     }
   }
@@ -627,7 +627,7 @@ export fn pool(p: &Plan, key: [u8], out: &Pool) {
   Reader.open(r = &r, from = p.pools)
   out.bytes = 0
   for i in 0..p.pool_count {
-    let same = Views.equal(a = Reader.string(r = &r), b = key)
+    let same = Reader.string(r = &r) == key
     let bytes = Reader.long(r = &r)
     if same {
       out.number = i
@@ -689,9 +689,9 @@ export fn dress_answer(p: &Plan, i: u32, view: ptr, question_bytes: u32, answer_
 export fn answered(p: &Plan, key: [u8], question: [u8], answer: [u8]) -> u32? {
   let answers = p.answers
   for i in 0..length(answers) {
-    if Views.equal(a = text(p = &p, at = answers[i].key), b = key)
-        and Views.equal(a = name(p = &p, at = answers[i].question), b = question)
-        and Views.equal(a = name(p = &p, at = answers[i].answer), b = answer) {
+    if text(p = &p, at = answers[i].key) == key
+        and name(p = &p, at = answers[i].question) == question
+        and name(p = &p, at = answers[i].answer) == answer {
       return wrap(u32(i))
     }
   }
@@ -703,7 +703,7 @@ export fn is_row_of(answer: &Answer, state: [u8], row: u32, world: [u8; 32], pla
   if row >= answer.askers { return false }
   let rest = state[row_at(answer = &answer, row = row)..] else { return false }
   let head = rest[0..row_head] else { return false }
-  return load(u32, head[place_at..]) == place and Views.equal(a = head[0..32], b = world)
+  return load(u32, head[place_at..]) == place and head[0..32] == world
 }
 
 /// Returns the row of `state` in which `answer` keeps this place of `world`, or `none` if it has not asked yet. Looks
@@ -789,8 +789,7 @@ export fn row_at(answer: &Answer, row: u32) -> u64 {
 export fn exported(p: &Plan, key: [u8], layout: [u8]) -> u32? {
   let exports = p.exports
   for i in 0..length(exports) {
-    if Views.equal(a = text(p = &p, at = exports[i].key), b = key)
-        and Views.equal(a = name(p = &p, at = exports[i].layout), b = layout) {
+    if text(p = &p, at = exports[i].key) == key and name(p = &p, at = exports[i].layout) == layout {
       return wrap(u32(i))
     }
   }
@@ -841,7 +840,7 @@ export fn input_most(p: &Plan) -> u64 {
   for i in 0..length(ports) { most = most + 48 + u64(ports[i].bytes) }
   for i in 0..length(seats) { most = most + 4 + u64(seats[i].bytes) }
   let asks = p.asks
-  for i in 0..length(asks) { most = most + 34 }
+  for i in 0..length(asks) { most += 34 }
   for i in 0..length(asks) { most = sat(most + sat((18 + u64(asks[i].answer_bytes)) * asks[i].places)) }
   let answers = p.answers
   for i in 0..length(answers) {
@@ -856,7 +855,7 @@ export fn program(p: &Plan, origin: [u8]) -> [u8]? {
   let op = stack(Programs.Op)
   Reader.open(r = &r, from = p.programs)
   for i in 0..p.program_count {
-    let same = Views.equal(a = Reader.take(r = &r, count = 32), b = origin)
+    let same = Reader.take(r = &r, count = 32) == origin
     let begin = r.rest
     for k in 0..Reader.entries(r = &r) { Programs.next(r = &r, op = &op) }
     if same {

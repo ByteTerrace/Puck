@@ -129,7 +129,7 @@ export fn is_signed(kind: u32) -> bool { return kind & 1 != 0 or kind == 10 }
 /// Returns whether equal-length little-endian integers `a` and `b` satisfy `a <= b` (`signed` controls sign handling).
 export fn ordered(a: [u8], b: [u8], signed: bool) -> bool {
   // Compare from the most significant byte downward, flipping the sign bit for signed comparisons.
-  for i in 0..length(a) bound 32 {
+  for i in 0..length(a) {
     let j = wrap(length(a) - 1 - i)
     let sign: u8 = if signed and i == 0 then 128 else 0
     let x = a[j] ^ sign

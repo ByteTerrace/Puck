@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Puck.Compiler;
 using Puck.Formats;
-using Puck.SpirV;
 
 namespace Puck.Laws;
 

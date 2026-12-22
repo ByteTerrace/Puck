@@ -1,7 +1,7 @@
 using System.Diagnostics;
+using Puck.Compiler;
 using Puck.Formats;
 using Puck.Pir;
-using Puck.SpirV;
 
 namespace Puck.Laws;
 
@@ -27,7 +27,7 @@ public static class GpuValueLaws {
         Trial(IReadOnlyList<(int Number, string Text)> programs, bool inVertex) {
             (this.programs, InVertex) = (programs, inVertex);
             Module = Parser.Parse(GpuPrograms.Module(programs, inVertex, Columns, Rows));
-            (Vertex, Fragment) = (Backend.Compile(Module, "place"), Backend.Compile(Module, "show"));
+            (Vertex, Fragment) = (Front.Shader(Module, "place"), Front.Shader(Module, "show"));
             Instances = new byte[Columns * Rows * GpuLaws.Stride];
         }
 
@@ -71,13 +71,13 @@ public static class GpuValueLaws {
                         ? (16u, 2086946829u, 512u, 85921594u)
                         : (uint.MaxValue, 1048575u, 2147483649u, 54428495u);
                 }
-                Buffer.BlockCopy(words, 0, Instances, (i * GpuLaws.Stride) + 16, 48);
+                System.Buffer.BlockCopy(words, 0, Instances, (i * GpuLaws.Stride) + 16, 48);
             }
         }
 
         uint[] Operands(int instance) {
             var words = new uint[16];
-            Buffer.BlockCopy(Instances, instance * GpuLaws.Stride, words, 0, 64);
+            System.Buffer.BlockCopy(Instances, instance * GpuLaws.Stride, words, 0, 64);
             return words;
         }
 

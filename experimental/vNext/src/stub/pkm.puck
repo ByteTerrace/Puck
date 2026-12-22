@@ -126,8 +126,8 @@ fn tables(image: &Image, text: u64) -> Refusal {
     if not next_import(r = &r, import = &import) { break }
     let unnamed = Views.is_zero(of = import.interface)
     let unsigned = Views.is_zero(of = import.signature)
-    let first = u64(import.ordinal)
-    let second = u64(import.win64)
+    let first = import.ordinal
+    let second = import.win64
     match import.kind {
       function {
         if second != 0 { return .padding }
@@ -171,7 +171,7 @@ fn tables(image: &Image, text: u64) -> Refusal {
 // Validates Windows unwind rows: sorted, non-overlapping ranges inside text referencing 4-byte-aligned constants.
 fn unwinds(image: &Image) -> bool {
   let first = image.constants_at
-  let at = u64(image.unwind_at)
+  let at = image.unwind_at
   let count = image.unwind * 12
   if count == 0 { return at == 0 }
   if at < first or at % 4 != 0 { return false }

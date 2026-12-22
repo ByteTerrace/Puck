@@ -236,7 +236,7 @@ public static class Builder {
                 if (!shaders.TryGetValue(bodies[stage], out var made)) {
                     made = before?.Shaders.GetValueOrDefault(bodies[stage]) ?? shelf?.Take("shader", bodies[stage]);
                     if (made is null) {
-                        made = stages.Run("emit", () => SpirV.Backend.Compile(Bodies.Linked(pir, [stage], name => below.GetValueOrDefault(name)?.Pir, true), stage));
+                        made = stages.Run("emit", () => Front.Shader(Bodies.Linked(pir, [stage], name => below.GetValueOrDefault(name)?.Pir, true), stage));
                         shelf?.Keep("shader", bodies[stage], () => made);
                     }
                     shaders.Add(bodies[stage], made);

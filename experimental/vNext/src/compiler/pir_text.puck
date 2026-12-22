@@ -493,7 +493,7 @@ positional fn binding(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> Pir.B
 
 positional fn name_of(m: &Pir.Module, r: &Reader, number: u32) -> [u8] {
   let value = Lists.get(of = &m.values, index = number) else { return "" }
-  let first = u64(r.function.names.at) + value.name.at
+  let first = r.function.names.at + value.name.at
   let part = m.names.items[first..first + value.name.count] else { return "" }
   return part
 }
@@ -534,14 +534,14 @@ positional fn define(m: &Pir.Module, r: &Reader, type: Pir.Type, step: u32, regi
 }
 
 positional fn region_at(m: &Pir.Module, r: &Reader, number: u32) -> Pir.Region? {
-  let at = u64(r.function.regions.at) + number
+  let at = r.function.regions.at + number
   if at >= m.regions.count { return none }
   let region = m.regions.items[at] else { return none }
   return region
 }
 
 positional fn step_at(m: &Pir.Module, r: &Reader, number: u32) -> Pir.Step? {
-  let at = u64(r.function.steps.at) + number
+  let at = r.function.steps.at + number
   if at >= m.steps.count { return none }
   let step = m.steps.items[at] else { return none }
   return step
@@ -549,7 +549,7 @@ positional fn step_at(m: &Pir.Module, r: &Reader, number: u32) -> Pir.Step? {
 
 // Whether the value `number` is defined where the reader stands: its region is not over, and the step that gives it is.
 positional fn is_there(m: &Pir.Module, r: &Reader, number: u32) -> bool {
-  let value = m.values.items[u64(r.function.values.at) + number] else { return false }
+  let value = m.values.items[r.function.values.at + number] else { return false }
   let region = region_at(&m, &r, value.region) else { return false }
   if region.end != 0 { return false }
   if value.step == Pir.nowhere { return true }
@@ -593,8 +593,8 @@ positional fn use_list(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> u32?
 // The type of operand `k` of a step whose operands begin at `first`.
 positional fn type_of(m: &Pir.Module, r: &Reader, first: u32, k: u32) -> Pir.Type {
   let nothing = Pir.Type(kind = .none, lanes = 0, open = 0)
-  let number = m.operands.items[u64(first) + k] else { return nothing }
-  let value = m.values.items[u64(r.function.values.at) + number] else { return nothing }
+  let number = m.operands.items[first + k] else { return nothing }
+  let value = m.values.items[r.function.values.at + number] else { return nothing }
   return value.type
 }
 
@@ -634,7 +634,7 @@ positional fn displacement(m: &Pir.Module, r: &Reader, step: &Pir.Step, from: &M
 
 // Gives result `k` of `step` its type.
 positional fn set_type(m: &Pir.Module, r: &Reader, step: Pir.Step, k: u32, type: Pir.Type) -> bool {
-  let at = u64(r.function.values.at) + step.results.at + k
+  let at = r.function.values.at + step.results.at + k
   if k >= step.results.count or at >= m.values.count { return miss(&r, .results) }
   m.values.items[at].type = type else { return miss(&r, .results) }
   return true
@@ -698,7 +698,7 @@ positional fn open_region(m: &Pir.Module, r: &Reader, owner: u32, from: &Memory.
 // Has the steps of the region `number` begin here.
 positional fn enter(m: &Pir.Module, r: &Reader, number: u32) -> bool {
   if not expect(&r, "{") { return false }
-  let region = &m.regions.items[u64(r.function.regions.at) + number] else { return miss(&r, .room) }
+  let region = &m.regions.items[r.function.regions.at + number] else { return miss(&r, .room) }
   region.first = sat(m.steps.count - r.function.steps.at)
   r.region = number
   return true
@@ -734,7 +734,7 @@ positional fn read_loop(m: &Pir.Module, r: &Reader, step: &Pir.Step, own: u32, f
       if not expect(&r, "=") or not use(&m, &r, &from) { return false }
     }
   }
-  let made = &m.regions.items[u64(r.function.regions.at) + region] else { return miss(&r, .room) }
+  let made = &m.regions.items[r.function.regions.at + region] else { return miss(&r, .room) }
   made.params.count = sat(m.values.count - first)
   return result_types(&m, &r, step)
 }
@@ -1034,12 +1034,12 @@ positional fn read_step(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> boo
 // Ends the region that is being read, and goes on in the one around it or in the other one of a branch. Returns
 // whether the function goes on.
 positional fn leave_region(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> bool? {
-  let region = &m.regions.items[u64(r.function.regions.at) + r.region] else { return none }
+  let region = &m.regions.items[r.function.regions.at + r.region] else { return none }
   region.end = sat(m.steps.count - r.function.steps.at)
   if region.owner == Pir.nowhere { return false }
   let owner = region.owner
   r.region = region.parent
-  let step = &m.steps.items[u64(r.function.steps.at) + owner] else { return none }
+  let step = &m.steps.items[r.function.steps.at + owner] else { return none }
   if step.op == .branch and step.other == 0 and accept(&r, "else") {
     let other = open_region(&m, &r, owner, &from) else { return none }
     step.other = other
@@ -1051,7 +1051,7 @@ positional fn leave_region(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> 
 // Reads a function from its name on.
 positional fn read_function(m: &Pir.Module, r: &Reader, from: &Memory.Source) -> bool {
   // What is left of other functions goes when it fills half of the room.
-  if u64(r.names.count) * 2 > Maps.capacity(slots = r.names.slots) { Maps.clear_index(of = &r.names) }
+  if r.names.count * 2 > Maps.capacity(slots = r.names.slots) { Maps.clear_index(of = &r.names) }
   r.order = m.functions.count
   r.region = Pir.nowhere
   let f = &r.function
@@ -1110,7 +1110,7 @@ positional fn read_function(m: &Pir.Module, r: &Reader, from: &Memory.Source) ->
     r.at = at
     r.next = next
     r.token = token
-    m.params.items[u64(first_param) + k].times = times else { return miss(&r, .room) }
+    m.params.items[first_param + k].times = times else { return miss(&r, .room) }
   }
   if not expect(&r, "->") { return false }
   let first_outcome = m.outcomes.count
@@ -1323,7 +1323,7 @@ positional fn put_type(w: &Texts.Writer, type: Pir.Type) {
 positional fn put_types(w: &Texts.Writer, m: &Pir.Module, span: Pir.Span) {
   for k in 0..span.count {
     if k > 0 { put(&w, ", ") }
-    let type = m.types.items[u64(span.at) + k] else { return }
+    let type = m.types.items[span.at + k] else { return }
     put_type(&w, type)
   }
 }
@@ -1342,7 +1342,7 @@ positional fn put_shape(w: &Texts.Writer, m: &Pir.Module, number: u32) depth 65 
     put(&w, "{")
     for k in 0..shape.parts.count {
       if k > 0 { put(&w, ", ") }
-      let part = m.parts.items[u64(shape.parts.at) + k] else { return }
+      let part = m.parts.items[shape.parts.at + k] else { return }
       put_shape(&w, &m, part)
     }
     put(&w, "}")
@@ -1371,7 +1371,7 @@ positional fn put_binding(w: &Texts.Writer, m: &Pir.Module, b: Pir.Binding) {
 positional fn put_value(w: &Texts.Writer, b: &Pir.Body, number: u32) {
   put(&w, "%")
   let value = b.values[number] else { return }
-  let name = b.names[value.name.at..u64(value.name.at) + value.name.count] else { return }
+  let name = b.names[value.name.at..value.name.at + value.name.count] else { return }
   put(&w, name)
 }
 
@@ -1393,7 +1393,7 @@ positional fn put_displacement(w: &Texts.Writer, m: &Pir.Module, b: &Pir.Body, s
   put(&w, " + ")
   put_signed(&w, step.number)
   for k in 0..step.extra.count {
-    let d = b.distances[u64(step.extra.at) + k] else { return }
+    let d = b.distances[step.extra.at + k] else { return }
     put(&w, if d.part then " past part " else " past ")
     put_number(&w, d.nth)
     put(&w, " of ")
@@ -1411,7 +1411,7 @@ positional fn put_result_types(w: &Texts.Writer, b: &Pir.Body, step: Pir.Step) {
   put(&w, " -> (")
   for k in 0..step.results.count {
     if k > 0 { put(&w, ", ") }
-    let value = b.values[u64(step.results.at) + k] else { return }
+    let value = b.values[step.results.at + k] else { return }
     put_type(&w, value.type)
   }
   put(&w, ")")
@@ -1476,7 +1476,7 @@ positional fn put_form(w: &Texts.Writer, m: &Pir.Module, b: &Pir.Body, step: Pir
       put(&w, if step.extra.count > 1 then " (" else " ")
       for k in 0..step.extra.count {
         if k > 0 { put(&w, ", ") }
-        put_literal(&w, &b, u64(step.extra.at) + k, type)
+        put_literal(&w, &b, step.extra.at + k, type)
       }
       if step.extra.count > 1 { put(&w, ")") }
     }
@@ -1501,7 +1501,7 @@ positional fn put_form(w: &Texts.Writer, m: &Pir.Module, b: &Pir.Body, step: Pir
       put_operand(&w, &b, step, 0)
       for k in 0..2 {
         put(&w, ", ")
-        put_literal(&w, &b, u64(step.extra.at) + k, type)
+        put_literal(&w, &b, step.extra.at + k, type)
       }
       if step.traits & .nonzero != .none { put(&w, ", nonzero") }
     }
@@ -1608,7 +1608,7 @@ positional fn put_form(w: &Texts.Writer, m: &Pir.Module, b: &Pir.Body, step: Pir
       if step.extra.count > 0 {
         for k in 0..step.extra.count {
           put(&w, if k == 0 then " with " else ", ")
-          let filler = b.fillers[u64(step.extra.at) + k] else { return }
+          let filler = b.fillers[step.extra.at + k] else { return }
           if filler.shape != 0 {
             put(&w, "type ")
             put_shape(&w, &m, filler.shape)
@@ -1691,7 +1691,7 @@ positional fn put_body(w: &Texts.Writer, m: &Pir.Module, b: &Pir.Body) {
       let owner = b.steps[here.owner] else { return }
       if owner.other != 0 and owner.other != region {
         put(&w, "} else {\n")
-        depth = sat(depth + 1)
+        depth += 1
         region = owner.other
       } else {
         put(&w, "}\n")
@@ -1740,7 +1740,7 @@ positional fn put_function(w: &Texts.Writer, m: &Pir.Module, f: Pir.Function) {
   put(&w, ") -> (")
   for k in 0..f.gives.count {
     if k > 0 { put(&w, ", ") }
-    let outcome = m.outcomes.items[u64(f.gives.at) + k] else { return }
+    let outcome = m.outcomes.items[f.gives.at + k] else { return }
     put_type(&w, outcome.type)
     put_binding(&w, &m, outcome.binding)
   }
@@ -1774,7 +1774,7 @@ positional fn put_function(w: &Texts.Writer, m: &Pir.Module, f: Pir.Function) {
     put_number(&w, f.calls)
   }
   for k in 0..f.takes.count {
-    let opening = m.openings.items[u64(f.takes.at) + k] else { return }
+    let opening = m.openings.items[f.takes.at + k] else { return }
     put(&w, if k == 0 then " takes " else ", ")
     put(&w, if opening.is_type then "type " else "call ")
     put_symbol(&w, &m, opening.name)
@@ -1800,7 +1800,7 @@ positional fn put_table(w: &Texts.Writer, m: &Pir.Module, table: Pir.Table) {
   let low = stack([u8; 16])
   for k in 0..table.count {
     if k > 0 { put(&w, ", ") }
-    let first = u64(table.at) + u64(k) * bytes
+    let first = table.at + k * bytes
     let own = m.data.items[first..first + bytes] else { return }
     for i in 0..bytes { low[i] = own[i] }
     Literals.write(w = &w, bits = load(u128, low), kind = table.type.kind)
@@ -1820,7 +1820,7 @@ export fn write(w: &Texts.Writer, of: &Pir.Module) {
     put_number(&w, push.size)
     put(&w, " {\n")
     for k in 0..push.members.count {
-      let member = of.members.items[u64(push.members.at) + k] else { return }
+      let member = of.members.items[push.members.at + k] else { return }
       put(&w, "  ")
       put_number(&w, member.offset)
       put(&w, " ")
