@@ -1,0 +1,15 @@
+// edits mend it
+module Wrong
+struct Part { at: u32 }
+fn halves(all: [u32]) -> u64 {
+  let n = length(all) / 2
+  // says T001 suggestion "A tuple holds numbers" "`[u32]`" "a `let` of its own"
+  let (a, b) = (all[0..n], all[n..length(all)])
+  return length(a) + length(b)
+}
+fn last() -> u32 {
+  // says T001 suggestion "A tuple holds numbers" "`Part`"
+  var (_, b) = (Part(at = 1), Part(at = 2))
+  b.at += 1
+  return b.at
+}
