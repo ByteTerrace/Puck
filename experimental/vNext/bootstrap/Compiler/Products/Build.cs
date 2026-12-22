@@ -293,7 +293,7 @@ public static class Builder {
     static Tiered<MachineCode> Coded(Module hollow, IReadOnlyList<string> roots, IReadOnlyDictionary<string, ModuleProduct> below, Stages stages, Pieces? pieces) {
         var folded = Folded(hollow, roots, below, stages);
         var split = stages.Run("optimize", () => Splitting.Run(folded, roots, stages, pieces));
-        var cpu = stages.Run("optimize", () => Inliner.Run(split, roots, pieces: pieces));
+        var cpu = stages.Run("optimize", () => Inliner.Run(split, roots));
         Inliner.Refuse(cpu);
         // Instrument recorded functions after optimization and inlining; the inliner keeps their calls out-of-line.
         if (CallRecords.Recorded is { } recording) cpu = recording.Insert(cpu);

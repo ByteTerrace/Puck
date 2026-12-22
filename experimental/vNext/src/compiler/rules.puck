@@ -320,14 +320,6 @@ export fn find(terms: [Term], rule: u32, nodes: [Node], root: u32, found: &Found
   return false
 }
 
-fn commutes(op: Pir.Op) -> bool {
-  return op == .add
-      or op == .multiply
-      or (u8(op) >= u8(Pir.Op.least) and u8(op) <= u8(Pir.Op.bits_xor))
-      or op == .equal
-      or op == .unequal
-}
-
 // The comparison that says the same of its operands the other way round, and any other operation as it is.
 fn mirrored(op: Pir.Op) -> Pir.Op {
   return if op == .less then .greater
@@ -374,7 +366,7 @@ fn fits(left: [Term], nodes: [Node], root: u32, turns: u32, found: &Found) -> bo
     if term.is == .type and node.kind != term.kind { return false }
     found.once = found.once and (k == 0 or node.once)
     found.proved = found.proved and node.mode == .proved
-    if commutes(op = node.op) {
+    if node.op.trades() {
       other = (turns >> min(found.turned, 31)) & 1 == 1
       sat(found.turned += 1)
     }
@@ -640,8 +632,7 @@ fn step(term: Term, a: Given, b: Given, c: Given, found: Found, work: &Work) -> 
   var third: u32 = 0
   if term.parts > 1 { second = b.typed(kind = kind, wraps = term.wraps, work = &work) else { return none } }
   if term.parts > 2 { third = c.typed(kind = kind, wraps = term.wraps, work = &work) else { return none } }
-  let compares = u8(op) >= u8(Pir.Op.equal) and u8(op) <= u8(Pir.Op.at_least)
-  let made = work.push(op = op, kind = if compares then .bool else kind, a = ours, number = 0) else {
+  let made = work.push(op = op, kind = if op.is_comparison() then .bool else kind, a = ours, number = 0) else {
     return none
   }
   let node = &work.nodes[made] else { return none }

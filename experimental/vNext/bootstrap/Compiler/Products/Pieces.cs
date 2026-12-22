@@ -7,7 +7,7 @@ namespace Puck.Compiler;
 
 /// <summary>
 /// Caches per-function artifacts across builds in one session (<c>spec/plan.md §1</c>, "Pieces of a function"): checked body with
-/// the PIR lowered from it, price of a loop's steps, post-inlining body, and emitted machine code, keyed by everything each pass reads so edits rebuild only affected functions.
+/// the PIR lowered from it, price of a loop's steps, and emitted machine code, keyed by everything each pass reads so edits rebuild only affected functions.
 /// </summary>
 /// <remarks>
 /// Content digests enable early cutoff: functions whose inputs produce identical outputs are reused even when their module rebuilds.
@@ -20,44 +20,12 @@ public sealed class Pieces {
     public const int Rounds = 8;
     readonly Dictionary<string, OfModule> bodies = new(StringComparer.Ordinal);
     int round;
-    readonly Dictionary<(string Module, Digest Text), Inlining> inlined = [];
     readonly Dictionary<Digest, (Tiered<FunctionCode> Code, int[] Marks)> emitted = [];
     readonly Dictionary<Digest, ulong> prices = [];
     readonly Dictionary<Digest, Function[]> split = [];
     readonly Lock gate = new();
-    /// <summary>Counts of bodies checked, inlined, and emitted fresh vs. reused from cache since session creation.</summary>
-    public int Checks, Inlined, Emitted, KeptChecked, KeptInlined, KeptEmitted;
-
-    /// <summary>
-    /// Call-site record checked by the inliner: callee digest, call-site count and whether it stayed emitted (<see cref="Counted"/> when consulted), and whether the call was inlined.
-    /// </summary>
-    public readonly record struct Asked(string Callee, Digest Made, int Sites, bool Kept, bool Counted, bool Inlined) {
-        /// <summary>Gets whether the callee is never inlined, whatever its size. Only this is recorded of it then.</summary>
-        public bool Separate { get; init; }
-    }
-    /// <summary>Inlined function result, its digest, whether it stayed emitted itself, and its ordered call-site records.</summary>
-    public sealed record Inlining((Function Function, int Size, bool Leaf) Result, Digest Digest, bool KeptSelf, IReadOnlyList<Asked> Asked);
-
-    /// <summary>Returns the inliner cache key for a function (module name and own PIR); callees are revalidated on hit (<see cref="Asked"/>).</summary>
-    internal static (string Module, Digest Text) InlineKey(string module, Function f) => (module, Bodies.Own.Of(f).Text);
-
-    internal Inlining? Inline((string Module, Digest Text) key) {
-        lock (gate) {
-            return inlined.TryGetValue(key, out var hit) ? hit : null;
-        }
-    }
-
-    internal void Inline((string Module, Digest Text) key, Inlining made, bool fresh) {
-        lock (gate) {
-            if (fresh) {
-                if (inlined.Count >= Most) inlined.Clear();
-                inlined[key] = made;
-                Inlined++;
-            } else {
-                KeptInlined++;
-            }
-        }
-    }
+    /// <summary>Counts of bodies checked and emitted fresh vs. reused from cache since session creation.</summary>
+    public int Checks, Emitted, KeptChecked, KeptEmitted;
 
     /// <summary>The bodies kept of one module, each with the last round in which it was taken or checked.</summary>
     sealed class OfModule {
@@ -92,7 +60,6 @@ public sealed class Pieces {
                 if (!bodies.TryGetValue(module, out var here)) bodies.Add(module, here = new());
                 foreach (var (key, (body, _)) in of.Kept) here.Kept.TryAdd(key, (body, round));
             }
-            foreach (var (key, one) in other.inlined) inlined.TryAdd(key, one);
             foreach (var (key, one) in other.emitted) emitted.TryAdd(key, one);
         }
     }
