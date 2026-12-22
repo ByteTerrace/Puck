@@ -52,10 +52,7 @@ export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u
     c.stop(.views_of_one_type, node)
     return Checking.Found()
   }
-  let is_plain = is.form == .plain
-      and is.lanes == 1
-      and (is.kind.is_integer() or is.kind.is_fixed() or is.kind == .bool)
-  if not is_plain and (is.form != .choice or c.row(one.seen.of).traits & .holds != .none) {
+  if not Records.is_bitwise(&c, one.seen.of) {
     c.stop(.comparing_what_views_of_other_values_show, node)
     return Checking.Found()
   }
