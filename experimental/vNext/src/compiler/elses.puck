@@ -6,8 +6,8 @@
 ///     return x + 1                       // if %ok {} else { return 0 }, and the rest where nothing left.
 ///
 /// Whoever works out the value of a place with an `else` sets [Checking.Checking.fails] around it, and then ends the
-/// regions of the checks: [Statements] puts the rest of the block in them, and `Gathers` ends them at once, for a
-/// value that the ways give.
+/// regions of the checks: [Statements] puts the rest of the block in them, and `Gathers` ends them at once, for a value
+/// that the ways give.
 module Elses
 import Bounds
 import Checking

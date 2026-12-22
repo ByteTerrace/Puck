@@ -693,8 +693,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
 positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
   let names = c.first(node)
   let is_given = c.kind(c.part(node, 2)) == .Block
-  let found = if is_given then given(&c)
-      else Expressions.expression(&c, c.part(node, 1), Checking.Want(several = true))
+  let found = if is_given then given(&c) else Expressions.expression(&c, c.part(node, 1), Checking.Want(several = true))
   if c.count(node) != (if is_given then 3 else 2) or found.gives != .parts {
     c.stop("values of several parts", node)
   }
@@ -1160,6 +1159,7 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   let high = c.after(node, low)
   let said = c.after(node, high)
   if said == nowhere { return walking(&c, node, low) }
+  // The message of a loop that takes too many turns has its number, and only these and `while`s have one.
   wrap(c.loops += 1)
   let nth = c.loops
   var first = if is_typed then Expressions.fitted(&c, low, type) else Expressions.expression(&c, low, Checking.Want())
@@ -1475,6 +1475,7 @@ positional fn try_turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> bool
   let loops = c.loops
   let args = c.args.count
   let merged = c.merged.count
+  let fillers = c.module.fillers.count
   let from = c.draft.here()
   c.tries = how == .gains
   c.gained.clear()
@@ -1484,6 +1485,7 @@ positional fn try_turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> bool
   let _ = c.functions.set(index = c.function, item = own)
   c.calls.count = min(c.calls.count, calls)
   c.loops = loops
+  c.module.fillers.count = min(c.module.fillers.count, fillers)
   c.args.count = min(c.args.count, args)
   c.merged.count = min(c.merged.count, merged)
   if c.goes_on() { return true }

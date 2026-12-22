@@ -55,10 +55,14 @@ static class Both {
         if (Checked(home, shelf, say) is not var (all, ours)) return false;
         var rows = new ConcurrentBag<Row>();
         var whole = 0;
+        var times = new ConcurrentDictionary<string, TimeSpan>(StringComparer.Ordinal);
         Parallel.ForEach(ours, name => {
             var m = all[name];
             using var tree = Front.Parse(m.Source!, new Diagnostics());
-            var (text, face, why, _, stops) = Front.Checked(tree, [.. all.Values.Where(o => o.Name != name).Select(o => o.Interface)]);
+            ModuleInterface[] others = [.. all.Values.Where(o => o.Name != name).Select(o => o.Interface)];
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
+            var (text, face, why, _, stops) = Front.Checked(tree, others);
+            times[name] = System.Diagnostics.Stopwatch.GetElapsedTime(start);
             var theirs = Theirs(m, shelf);
             string At(int at) => $"{m.Source!.Path}:{m.Source.Position(Math.Min(at, m.Source.Text.Length)).Line}";
             var stopped = stops.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).ToArray();
@@ -87,6 +91,8 @@ static class Both {
                 say($"{g.Count(r => r.Function.Length > 0),5} functions, {g.Count(r => r.Function.Length == 0),3} others  {g.Key}  ({string.Join(", ", g.OrderBy(r => r.At, StringComparer.Ordinal).Take(2).Select(r => r.At))})");
         }
         say($"the checker in Puck takes {functions.Count(r => r.Sort != Sort.Stopped)} of {functions.Length} functions and {whole} of {ours.Count} modules; {rows.Count(r => r.Sort == Sort.Other)} are other than in C# (`puckc both other`)");
+        var slowest = times.OrderByDescending(t => t.Value).Take(3).Select(t => $"{t.Key} {t.Value.TotalMilliseconds:0} ms");
+        say($"it worked {times.Values.Sum(t => t.TotalMilliseconds):0} ms on all of them together; the longest: {string.Join(", ", slowest)}");
         return true;
     }
 

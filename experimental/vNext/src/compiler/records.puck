@@ -54,6 +54,8 @@ positional fn gather(c: &Checking.Checking, type: u32) depth Checking.most_neste
       let limits = Bounds.between(0, most_elements(&c, is.of))
       c.kept.push(&c.numbers, Checking.Said(type = c.plain(.u64), kind = .u64, limits = limits))
     }
+  } else if is.form == .open {
+    c.kept.push(&c.numbers, Checking.Said(type = type, kind = .open))
   } else if is.form == .array {
     c.stop("arrays and other values that stay in memory", 0)
   } else {
