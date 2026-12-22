@@ -73,20 +73,25 @@ public sealed unsafe class Tree : IDisposable {
     internal nint File => (nint)file;
 
     /// <summary><c>Said.Code</c>, by the number of each.</summary>
-    static readonly string[] Codes = ["L001", "L002", "L003", "L004", "L005", "L006", "L007", "L008", "L009", "L010", "L011", "S001", "S002", "S003", "S004", "S005", "S006", "S007", "S008", "S010"];
+    static readonly string[] Codes = ["L001", "L002", "L003", "L004", "L005", "L006", "L007", "L008", "L009", "L010", "L011", "S001", "S002", "S003", "S004", "S005", "S006", "S007", "S008", "S010",
+        "F001", "N001", "N002", "N003", "N004", "N010", "T009", "T021", "T035", "T048", .. Enumerable.Range(1, 17).Select(n => $"W{n:000}"), "LAY07", "BUD01", "BUD02"];
     /// <summary><c>Said.Mistake</c> and <c>Said.Edit</c>.</summary>
-    readonly record struct Mistake(int Start, int End, Place Problem, Place Note, Place Help, Place Edits, byte Code);
-    readonly record struct Mend(int Start, int End, Place Text, byte Trust);
+    internal readonly record struct Mistake(int Start, int End, Place Problem, Place Note, Place Help, Place Name, Place Edits, byte Code);
+    internal readonly record struct Mend(int Start, int End, Place Text, byte Trust);
 
     string Words(Place at) => System.Text.Encoding.UTF8.GetString(file->Words.Of<byte>().Slice(at.Start, at.Length));
 
     /// <summary>Tells the mistakes of the source to <paramref name="diagnostics"/>, in the words that the front end has for them.</summary>
-    internal void Tell(Diagnostics diagnostics) {
-        foreach (var m in file->Mistakes.Of<Mistake>()) {
-            var problem = new Message(Words(m.Problem)) { Note = m.Note.Length > 0 ? Words(m.Note) : null, Help = m.Help.Length > 0 ? Words(m.Help) : null };
-            var fix = new List<Edit>();
-            foreach (var e in file->Edits.Of<Mend>().Slice(m.Edits.Start, m.Edits.Length)) fix.Add(new(new(At(e.Start), At(e.End)), Words(e.Text), (Trust)e.Trust));
-            diagnostics.Add(Codes[m.Code], Source, new(At(m.Start), At(m.End)), problem, [.. fix]);
+    internal void Tell(Diagnostics diagnostics) => Tell(diagnostics, file->Mistakes, file->Edits, file->Words);
+    internal void Tell(Diagnostics diagnostics, View mistakes, View edits, View words) {
+        string? Said(Place at) => at.Length > 0 ? System.Text.Encoding.UTF8.GetString(words.Of<byte>().Slice(at.Start, at.Length)) : null;
+        foreach (var m in mistakes.Of<Mistake>()) {
+            var (fix, places) = (new List<Edit>(), new List<(Span, string)>());
+            foreach (var e in edits.Of<Mend>().Slice(m.Edits.Start, m.Edits.Length)) {
+                var (at, text) = (new Span(At(e.Start), At(e.End)), Said(e.Text) ?? "");
+                if (e.Trust > (byte)Trust.Fix) places.Add((at, text)); else fix.Add(new(at, text, (Trust)e.Trust));
+            }
+            diagnostics.Add(Codes[m.Code], Source, new(At(m.Start), At(m.End)), new(Said(m.Problem)!) { Note = Said(m.Note), Help = Said(m.Help), Name = Said(m.Name), Places = places }, [.. fix]);
         }
     }
 

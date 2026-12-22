@@ -43,12 +43,14 @@ import Regions
 import Registers
 import Resources
 import Rules
+import Said
 import Shaders
 import Texts
 import Unused
 import Uses
 import Values
 import Verifier
+import Worlds
 
 // The addresses that a gathering or a tally may take, which cost no memory.
 const most_tally: u64 = 1 << 36
@@ -773,16 +775,61 @@ export struct Planned {
   made: Composer.Composed
 }
 
-/// Composes the world that the node [world] of [file] declares, by the text [order] ([Composer.compose]). Returns the
-/// address of the [Planned], or null if the system gives no memory.
-export fn compose(file: ptr, world: u32, order: [u8], by: &Pages.System) -> ptr {
+/// Where a world or a node is declared: at the node [node] of the [Files.File] at the address [file].
+export struct Homed { file: ptr node: u32 }
+
+/// What is wrong with a declaration. It lies at the start of its own arena.
+export struct Checked {
+  arena: Arenas.Arena
+  mistakes: [Said.Mistake]
+  edits: [Said.Edit]
+  /// The bytes that they name.
+  words: [u8]
+  work: Worlds.Work
+}
+
+/// Checks the declaration number [own] of [homes], which are all of a program, against its modules in [known]
+/// ([Worlds.take]). Returns the address of the [Checked], or null if the system gives no memory.
+export fn check_world(homes: [Homed], own: u32, known: [u8], by: &Pages.System) -> ptr {
+  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Checked))
+  if u64(place) == 0 { return null }
+  let made = &view_from_pointer(&[Checked], place, 1)[0]
+  let w = &made.work
+  w.from = made.arena.source
+  if let all = room([Worlds.Home; length(homes)], &w.from) {
+    for i in 0..min(length(all), length(homes)) {
+      let file = view_from_pointer(&[Files.File], homes[i].file, 1)
+      all[i] = Worlds.Home(tree = file[0].tree, at = homes[i].node, words = file[0].words)
+    }
+    w.homes = all
+    w.take(known)
+    w.check(own)
+    if not w.book.full {
+      made.show()
+      return place
+    }
+  }
+  made.arena.close()
+  return null
+}
+
+/// Composes the world [of], which [check_world] found without a mistake, by the text [order] ([Composer.compose]). What
+/// is wrong with it only now stands in [of] then. Returns the address of the [Planned], or null if the system gives no
+/// memory.
+export fn compose(of: &Checked, order: [u8], by: &Pages.System) -> ptr {
   let place = Arenas.root(by = &by, most = most_tally, bytes = size(Planned))
   if u64(place) == 0 { return null }
-  let all = view_from_pointer(&[Planned], place, 1)
-  let made = &all[0]
-  let source = view_from_pointer(&[Files.File], file, 1)
-  Composer.compose(tree = &source[0].tree, world = world, order = order, to = &made.made, from = &made.arena.source)
+  let made = &view_from_pointer(&[Planned], place, 1)[0]
+  Composer.compose(of = &of.work, order = order, to = &made.made, from = &made.arena.source)
+  of.show()
   return place
+}
+
+// Shows what the book of the check has.
+positional fn show(of: &Checked) {
+  of.mistakes = of.work.book.mistakes.used()
+  of.edits = of.work.book.edits.used()
+  of.words = of.work.book.words.used()
 }
 
 /// A block of a plan, as a migration program finds it: where it lies in the arena, where its layout descriptor lies

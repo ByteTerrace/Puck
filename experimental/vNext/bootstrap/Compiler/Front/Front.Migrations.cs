@@ -53,31 +53,75 @@ public static unsafe partial class Front {
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct Planned { public Tree.Arena Arena; public int Stop, At; public Tree.View Plan, Frame, Layouts, Dropped; }
+    struct Planned { public Tree.Arena Arena; public int Stop; public Tree.View Plan, Frame, Layouts, Dropped; public int Code; public Tree.View Said, Member, Key; }
     [StructLayout(LayoutKind.Sequential)]
     readonly struct Described { public readonly Tree.View Name, Text; readonly ulong bytes; }
-    /// <summary>What <see cref="Composed(Syntax, byte[])"/> makes, or what stopped it and the source there.</summary>
-    internal sealed record Composition(int Stop, string At, byte[] Plan, byte[] Frame, IReadOnlyDictionary<Digest, byte[]> Layouts, Seq<string> Dropped);
+    /// <summary>What <see cref="Declaration.Composed"/> makes, or what stopped it.</summary>
+    internal sealed record Composition(int Stop, Refusal? Refused, byte[] Plan, byte[] Frame, IReadOnlyDictionary<Digest, byte[]> Layouts, Seq<string> Dropped);
+
+    [StructLayout(LayoutKind.Sequential)]
+    readonly struct Homed(nint file, int node) { readonly nint file = file; readonly int node = node; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Mistaken { public Tree.Arena Arena; public Tree.View Mistakes, Edits, Words; }
 
     /// <summary>What can stop the composer in Puck, as <c>Composer.Stop</c> in <c>src/compiler/composer.puck</c> counts it.</summary>
-    internal static readonly string[] Stops = ["nothing", "want of memory", "an order that does not go with the world", "a mistake", "an interface without one implementer"];
+    internal static readonly string[] Stops = ["nothing", "want of memory", "an order that does not go with the world", "a mistake", "a state that does not fit"];
 
-    /// <summary>Composes the world that <paramref name="world"/> declares, by <c>src/compiler/composer.puck</c>.</summary>
-    internal static Composition Composed(Syntax world, byte[] order) {
-        if (Entered("compose") == 0) throw Older("composer.puck");
-        fixed (byte* text = order) {
-            var all = (Planned*)((delegate* unmanaged<nint, int, byte*, long, nint, nint>)Entered("compose"))(world.Tree.File, world.Id, text, order.Length, made.Value.System);
-            GC.KeepAlive(world.Tree);
-            if (all == null) throw new InvalidOperationException("the system gave no memory to compose a world in");
-            try {
-                if (all->Stop != 0) return new(all->Stop, new Syntax(world.Tree, all->At).Text, [], [], new Dictionary<Digest, byte[]>(), Seq<string>.Empty);
-                var layouts = new Dictionary<Digest, byte[]>();
-                foreach (var one in all->Layouts.Of<Described>()) layouts[Digest.Of(one.Text.Of<byte>())] = one.Text.Of<byte>().ToArray();
-                return new(0, "", all->Plan.Of<byte>().ToArray(), all->Frame.Of<byte>().ToArray(), layouts, Texts(all->Dropped.Of<byte>()));
-            } finally {
-                Close((nint)all);
+    /// <summary>What a source declares of a world or a node, checked by <c>src/compiler/worlds.puck</c>: a <c>Front.Checked</c> of <c>src/compiler/front.puck</c>.</summary>
+    internal sealed class Declaration : IDisposable {
+        readonly Mistaken* made;
+        readonly Syntax world;
+        readonly Syntax[] all;
+
+        /// <param name="world">The world or the node.</param>
+        /// <param name="modules">The interface of each module, or null for one with mistakes.</param>
+        /// <param name="worlds">All worlds and nodes of the program.</param>
+        public Declaration(Syntax world, IReadOnlyDictionary<string, ModuleInterface?> modules, IEnumerable<Syntax> worlds) {
+            if (Entered("check_world") == 0) throw Older("worlds.puck");
+            (this.world, all) = (world, worlds.Prepend(world).Distinct().ToArray());
+            var known = new ByteWriter().U32(modules.Count);
+            foreach (var (name, face) in modules.OrderBy(m => m.Key, StringComparer.Ordinal)) {
+                var bytes = face?.Encode() ?? [];
+                known.Str(name).U32(bytes.Length).Bytes(bytes).U16(face?.Untold.Count ?? 0);
+                foreach (var one in face?.Untold ?? Enumerable.Empty<string>()) known.Str(one);
+            }
+            var said = known.ToArray();
+            fixed (Homed* homes = all.Select(w => new Homed(w.Tree.File, w.Id)).ToArray())
+            fixed (byte* text = said) {
+                made = (Mistaken*)((delegate* unmanaged<Homed*, long, int, byte*, long, nint, nint>)Entered("check_world"))(homes, all.Length, 0, text, said.Length, Front.made.Value.System);
+            }
+            if (made == null) throw new InvalidOperationException("the system gave no memory to check a world in");
+        }
+
+        /// <summary>Tells <paramref name="d"/> what is wrong with it.</summary>
+        public void Tell(Diagnostics d) => world.Tree.Tell(d, made->Mistakes, made->Edits, made->Words);
+
+        /// <summary>Composes it by <c>src/compiler/composer.puck</c>. What is wrong with it only now is there to <see cref="Tell"/> then.</summary>
+        public Composition Composed(byte[] order) {
+            fixed (byte* text = order) {
+                var plan = (Planned*)((delegate* unmanaged<Mistaken*, byte*, long, nint, nint>)Entered("compose"))(made, text, order.Length, Front.made.Value.System);
+                GC.KeepAlive(all);
+                if (plan == null) throw new InvalidOperationException("the system gave no memory to compose a world in");
+                try {
+                    static string Text(Tree.View of) => Encoding.UTF8.GetString(of.Of<byte>());
+                    var refused = plan->Code == 0 ? null : new Refusal($"LAY{plan->Code:00}", Text(plan->Said)) { Path = Text(plan->Member), Key = Text(plan->Key) is { Length: > 0 } key ? key : null };
+                    var layouts = new Dictionary<Digest, byte[]>();
+                    if (plan->Stop != 0) return new(plan->Stop, refused, [], [], layouts, Seq<string>.Empty);
+                    foreach (var one in plan->Layouts.Of<Described>()) layouts[Digest.Of(one.Text.Of<byte>())] = one.Text.Of<byte>().ToArray();
+                    return new(0, null, plan->Plan.Of<byte>().ToArray(), plan->Frame.Of<byte>().ToArray(), layouts, Texts(plan->Dropped.Of<byte>()));
+                } finally {
+                    Close((nint)plan);
+                }
             }
         }
+
+        ~Declaration() => Dispose();
+        public void Dispose() {
+            GC.SuppressFinalize(this);
+            if (!closed) Close((nint)made);
+            closed = true;
+        }
+        bool closed;
     }
 
     /// <summary>Finds the fields of a state that a <c>migrate</c> has to give a value, up to the first thing that is refused, which the composer reports when it knows the world.</summary>
