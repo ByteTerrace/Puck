@@ -133,7 +133,8 @@ A guard proves the write fits.
 tick { if lit >= 1 { lit = lit - 1 } }
 ```
 
-In a function taking `own: &State`, loops track locals or a tick's own field, not `own.lit`. Accumulate locally and write once:
+Loops track locals and a tick's own fields. Through `own: &State` they lose
+track of `own.lit`, so this function counts locally and writes once.
 
 ```puck
 fn recount(own: &State) {
@@ -348,7 +349,11 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
 | `zeroed` | `any` types whose all-zero bytes are valid ([`room`](#room-from-a-source)) |
 
 - `fractional`/`number` drop `float32` if a `T` parameter declares a range. Groups drop `u256`/`i256` when the function uses vectors of `T`.
-- Calls pick `T` from arguments (must agree, `T001`), then expected result, then bare literals (decimal rules out integers; bare numbers pick `fixed64` over `unit64`; plain calls with only bare numbers need an expected type). Ticks, migrations, examples, and constants exclude `float32`; `property` runs each type except `float32`.
+- Arguments determine `T` and must agree (`T001`). The expected result comes
+  next, then literals. Decimals exclude integers. Bare numbers prefer
+  `fixed64` to `unit64`. An ordinary call with only bare numbers needs a
+  result type. Ticks, migrations, examples, constants and properties exclude
+  `float32`. A numeric property covers each remaining type.
 
 `bits(T)` gives a bare integer usable in ranges. `least(T)` and `greatest(T)`
 give the bounds. Integer bounds act as literals and supply width for `~`,
@@ -414,7 +419,8 @@ let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 - Only results may be `T?` in `any`/`zeroed` functions (structs may hold `T?`, unreadable generically).
 - Multiple open parameters such as `where K in any, V in any` resolve independently.
   Only [facts](#facts) may accompany them. The body is checked once.
-  A property uses `T = u32`. Identical layouts can share code, even in shaders.
+  A property uses `T = u32`. Equal [memory shapes](../bootstrap/Pir/Closed.cs)
+  share one version, including in shaders.
 - Generic structs (`export struct Queue { items: [T; 32] ... } where T in any`) work as ordinary state/save/export types (`Queue(Order)`). `raw` modules cannot export open-type functions.
 
 ### A match as a value
@@ -510,8 +516,8 @@ See [arithmetic](arithmetic.md) for numeric built-ins including [`unit_vector`](
 See [integer results](arithmetic.md#3-integers).
 
 `hash(x)` returns a deterministic `u64` for [open types](#a-type-left-open)
-that support hashing. It ignores struct padding. `hash(x, seed)` overrides
-the zero seed. [Hashes](../src/std/hashing/hashes.puck) needs no import.
+without views. It ignores struct padding. `hash(x, seed)` overrides the
+zero seed. [Hashes](../src/std/hashing/hashes.puck) needs no import.
 Shaders cannot hash (`E003`). Use `Sha256` for cryptographic digests.
 
 `clamp(x)` uses the destination's inclusive lane bounds (or type limits; parameter/view-length bounds require nonemptiness proof).
@@ -573,7 +579,8 @@ and repeats across ticks and blocks. Receiver scripts use
 `next_random` with [separate counters](arithmetic.md#4-random-draws)
 for per-tick draws.
 
-Use one form per source (`T042`). Only `begin`, `tick` and scripts draw
+Use one form per source. In [`T042`](../explain/says.txt), `next` means
+`next_random` and `draw` means `random_at`. Only `begin`, `tick` and scripts draw
 (`E005`). A rename with `from` keeps the oldest name and thus the stream.
 Within a block the checker rejects possible index collisions (`R019`).
 It tracks linear combinations of constants and loop counters, treating
@@ -658,8 +665,16 @@ Worlds and nodes share a namespace. A world declares a tick rate dividing 50,400
 Bind inputs by name; give repeated instances distinct names; rename with `from` to preserve state.
 `begin` and `tick` see state, inputs, and constants; writes persist immediately. See [tick order](plan.md#4-one-tick-in-order).
 
-- **Owner inputs:** `input keys: Keys` binds an earlier instance (`export state` allows direct reads and `shown(keys.key)`). Owner calls supply `&State` implicitly, run immediately, and cannot return views. In the owner's tick, `&state` calls must stand alone as statement/condition/RHS and expire prior state-field proofs.
-- **Number inputs:** `input speed: fixed64 in 0..=10 = 1.5` can be overridden with a literal/exported constant in the world declaration (required if no default). Allows numbers, vectors, bools, and payload-free enums. Checking uses the full declared range (lengths/ranges/constants cannot depend on it).
+**Owner inputs.** `input keys: Keys` binds an earlier instance. With
+`export state` another instance can read fields directly or use
+`shown(keys.key)`. Owner calls pass `&State` implicitly, run immediately
+and cannot return views. In the owner's tick, an `&state` call must fill
+a statement, condition or right side. It invalidates state-field proofs.
+
+**Number inputs.** A world can override `input speed: fixed64 in 0..=10 = 1.5`
+with a literal or exported constant. Without a default it must supply one.
+Numbers, vectors, booleans and payload-free enums qualify. Checking uses
+the declared range. Lengths, ranges and constants cannot depend on the input.
 
 ### Scripts
 
@@ -785,9 +800,24 @@ Neither side exports types or constants; signatures exclude structs and enums. F
 
 `export` exposes functions, constants, structs, enums, flag sets, and dependent types (qualified by module). Boundaries allow scalars, vectors, bools, pointers, enums, array-free structs of these, struct refs, and [views](#11-views).
 
-- **Unnumbered enums:** 1–256 variants (`enum At { shelf deck(u8 in 0..4) }`). Qualify `At.shelf` when untyped. Payloads allow numbers, vectors, bools, enums, and array-free structs. Equality compares variant + payload; no ordering. `match` is exhaustive with no `else`; arms list variants or bind one payload (`deck(d)`). Initialize enums in state (`rows: [[At; 4]; 2] = .shelf`). For [migration](layout.md#7-zeroing-and-what-migrations-derive): `slot(u8 in 0..4) from deck` keeps payload, `shelf from deck()` drops it (keep `()` in later edits), `shelf(u8 = 5)` defaults new payloads.
-- **Numbered enums:** `enum Exit: u32 { good = 0 refused = 1 }` (8–64 bit int). Converts to/from backing int (`Exit(n)` is direct if proved valid, else `T?`).
-- **Flag sets:** `flags Use: u32 { read = 1 write = 2 }` (any integer backing). Converts both ways, supports `| & ^ ~` within the type. `retired execute = 4` reserves removed bits.
+An unnumbered enum has 1 to 256 variants, as in `enum At { shelf deck(u8 in 0..4) }`.
+Use `At.shelf` without a type context. Initialize state explicitly, as in
+`rows: [[At; 4]; 2] = .shelf`. Equality compares variant and payload.
+Variants have no order. A payload holds numbers, vectors, booleans, enums
+or array-free structs. A `match` covers all variants without `else` and
+can bind a payload with `deck(d)`.
+
+During [migration](layout.md#7-zeroing-and-what-migrations-derive),
+`slot(u8 in 0..4) from deck` keeps the payload and `shelf from deck()`
+drops it. Keep `()` in later edits. `shelf(u8 = 5)` supplies a new payload.
+
+A numbered enum such as `enum Exit: u32 { good = 0 refused = 1 }` converts
+to and from its 8- to 64-bit backing integer. `Exit(n)` gives `Exit` for a
+proved value and `Exit?` otherwise.
+
+A flag set such as `flags Use: u32 { read = 1 write = 2 }` converts both ways
+with its backing integer. It supports `| & ^ ~` within the type.
+`retired execute = 4` reserves removed bits.
 
 ## 11. Views
 
