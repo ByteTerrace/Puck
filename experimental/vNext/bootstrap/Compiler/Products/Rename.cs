@@ -202,10 +202,10 @@ public sealed partial class ReferencePages {
     }
 
     /// <summary>The module of an instance of a world.</summary>
-    static string? Of(Syntax world, string instance) => world.All(SyntaxKind.Instance).FirstOrDefault(i => Checker.NameOf(i, 0) == instance) is { } i ? Checker.NameOf(i, i.Token(TokenKind.Colon) is null ? 0 : 1) : null;
+    static string? Of(Syntax world, string instance) => Instance.Of(world).FirstOrDefault(i => i.Key == instance)?.Module;
 
     /// <summary>Returns the values <c>Instance.name</c> that a world exports.</summary>
-    static IEnumerable<Syntax> Exported(Syntax world) => world.All(SyntaxKind.Export).Select(WorldChecker.ValueOf).Where(v => v is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Name }] } && v.Token(TokenKind.Name) is not null);
+    static IEnumerable<Syntax> Exported(Syntax world) => world.All(SyntaxKind.Export).Select(e => e.Nodes.Last(n => n.Kind != SyntaxKind.Lineage)).Where(v => v is { Kind: SyntaxKind.Select, Nodes: [{ Kind: SyntaxKind.Name }] } && v.Token(TokenKind.Name) is not null);
 
     static string Lineage(Syntax item, string old) => item.Child(SyntaxKind.Lineage) is null ? $" from {old}" : $", {old}";
 

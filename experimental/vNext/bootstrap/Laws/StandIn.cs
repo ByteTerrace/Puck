@@ -165,7 +165,7 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
         *(long*)length = o.Length;
         return o.At;
     }, (nint)0);
-    // Checks bindings and maps all PKM images before resolving cross-image slots and sealing each image (spec/image.md §5).
+    // Maps all PKM images before resolving cross-image slots and sealing each image (spec/image.md §5).
     internal sealed class Mapping : IDisposable {
         readonly List<(nint Base, nuint Size)> entries = [];
         readonly List<Pkm> images = [];
@@ -173,7 +173,6 @@ internal sealed unsafe partial class GpuStandIn : IDisposable {
 
         public Mapping(Plan plan, Func<Digest, byte[]> objects) {
             images.AddRange(plan.Code.Select(c => Pkm.Decode(objects(c.Image))));
-            Puck.Formats.Binding.Check(plan, d => Pkm.Decode(objects(d)));
             foreach (var i in images) {
                 var at = CodePages.Allocate((nuint)Math.Max(1, i.Extent));  // a module with only generic functions can have zero extent
                 i.Text.CopyTo(new Span<byte>((void*)at, i.Text.Length));

@@ -53,6 +53,7 @@ import Unused
 import Uses
 import Values
 import Verifier
+import Views
 import Worlds
 
 // The addresses that a gathering or a tally may take, which cost no memory.
@@ -853,35 +854,29 @@ export fn finish(of: &Desk, count: u32, used: u32) -> i64 {
   return if of.desk.pool.full then -1 else known
 }
 
-/// What takes the state of one plan to another. It lies at the start of its own arena.
-export struct Carried {
+/// The fields that a `migrate` has to give a value, each with its length in 16 bits. They lie at the start of their own
+/// arena.
+export struct Opened {
   arena: Arenas.Arena
-  derived: Derivation.Derived
+  open: Lists.List(u8)
 }
 
-/// Derives the program that takes the state of the blocks [before] to the blocks [after] ([Derivation.derive]), which
-/// are texts that [Derivation.pass_blocks] writes. Returns the address of the [Carried], or null if the system gives no
-/// memory or a text is no list of blocks.
-export fn derive(before: [u8], after: [u8], cuts: u32, by: &Pages.System) -> ptr {
-  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Carried))
+/// Finds what a `migrate` has to do for a state with the layout [before] in a module whose layout is [after], up to the
+/// first thing that no `migrate` can do. Returns the address of the [Opened], or null if the system gives no memory or
+/// one of the texts is no layout.
+export fn open_fields(before: [u8], after: [u8], by: &Pages.System) -> ptr {
+  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Opened))
   if u64(place) == 0 { return null }
-  let all = view_from_pointer(&[Carried], place, 1)
-  let made = &all[0]
-  let was = stack(Pens.Pen)
-  let now = stack(Pens.Pen)
-  was.read(before, &made.arena.source)
-  now.read(after, &made.arena.source)
-  let blocks = Derivation.pass_blocks(&was, [])
-  let next = Derivation.pass_blocks(&now, [])
-  if was.is_whole()
-      and now.is_whole()
-      and Derivation.derive(
-        before = blocks,
-        after = next,
-        cuts = cuts != 0,
-        to = &made.derived,
-        from = &made.arena.source,
-      ) {
+  let made = &view_from_pointer(&[Opened], place, 1)[0]
+  let derived = stack(Derivation.Derived)
+  if Derivation.derive(
+    before = [Derivation.Block(key = "", at = 0, migrates = false, layout = before)],
+    after = [Derivation.Block(key = "", at = 0, migrates = true, layout = after)],
+    cuts = false,
+    to = &derived,
+    from = &made.arena.source,
+  ) {
+    made.open = derived.open
     return place
   }
   made.arena.close()
@@ -904,6 +899,8 @@ export struct Declared {
   edits: [Said.Edit]
   /// The bytes that they name.
   words: [u8]
+  /// How often the world ticks in a second.
+  rate: u32
   work: Worlds.Work
 }
 
@@ -921,7 +918,10 @@ export fn check_world(homes: [Homed], own: u32, known: [u8], by: &Pages.System) 
       all[i] = Worlds.Home(tree = file[0].tree, at = homes[i].node, words = file[0].words)
     }
     w.homes = all
-    w.take(known)
+    // The check keeps views of the text and opens an interface only when a world names it, which can be in [compose].
+    let kept = room([u8; length(known)], &w.from) else []
+    Views.copy(to = kept, from = known)
+    w.take(kept)
     w.check(own)
     if not w.book.full {
       made.show()
@@ -949,6 +949,7 @@ positional fn show(of: &Declared) {
   of.mistakes = of.work.book.mistakes.used()
   of.edits = of.work.book.edits.used()
   of.words = of.work.book.words.used()
+  of.rate = of.work.world.plan.rate
 }
 
 /// A block of a plan, as a migration program finds it: where it lies in the arena, where its layout descriptor lies

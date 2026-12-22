@@ -16,7 +16,6 @@ import Literals
 import Maps
 import Measures
 import Memory
-import Pens
 import Programs
 import Reader
 import Rooms
@@ -1196,20 +1195,6 @@ export struct Block {
   at: u32                /// where it lies in the arena
   migrates: bool         /// whether it has a `migrate`
   layout: [u8]           /// the descriptor of its layout
-}
-
-/// Writes or reads blocks.
-export positional fn pass_blocks(p: &Pens.Pen, items: [Block]) -> [Block] {
-  return p.list(items = items, each = (b) {
-    Block(
-      key = p.string(b.key),
-      begin = p.long(b.begin),
-      was = p.strings(b.was),
-      at = p.word(b.at),
-      migrates = p.flag(b.migrates),
-      layout = p.long_text(b.layout),
-    )
-  })
 }
 
 // The blocks as the walk takes them. The table is to have room for the types that they say.
