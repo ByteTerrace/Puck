@@ -24,7 +24,9 @@ public static class Files {
         return [.. tokens.Zip(tokens.Skip(1)).Where(t => t.First.Kind == TokenKind.Name && t.Second.Kind == TokenKind.Name)
             .Select(t => (Word: source.Slice(t.First.Span), Name: source.Slice(t.Second.Span))).Where(t => t.Word is "import" or "module" or "interface").Select(t => (t.Word is "import", t.Name))
             // `[T; ..=N]` needs the module that keeps the places of a population.
-            .Concat(tokens.Zip(tokens.Skip(1)).Any(t => t is { First.Kind: TokenKind.Semicolon, Second.Kind: TokenKind.Inclusive or TokenKind.Range }) ? [(true, Checker.PlacesIn)] : [])];
+            .Concat(tokens.Zip(tokens.Skip(1)).Any(t => t is { First.Kind: TokenKind.Semicolon, Second.Kind: TokenKind.Inclusive or TokenKind.Range }) ? [(true, Checker.PlacesIn)] : [])
+            // `==` may compare two views.
+            .Concat(tokens.Any(t => t.Kind is TokenKind.Equal or TokenKind.NotEqual) ? [(true, Checker.ViewsIn)] : [])];
     }
 
     internal static List<string> Find(IEnumerable<string> paths, Func<string, Source> read) {

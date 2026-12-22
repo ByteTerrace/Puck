@@ -46,6 +46,7 @@ public static class Runner {
         new("x86/moves", X64Moves.Moves, seed => X64Moves.Run(seed, 4000)),
         new("x86/ends", EndLaws.Code, EndLaws.Sample, Within: 180),
         new("x86/faults", X64Faults.Faults),
+        new("x86/versions", VersionLaws.Joined),
         new("x86/model", ModelLaws.Model),
         new("x86/deposits", DepositLaws.Deposits, DepositLaws.Sample),
         new("x86/tables", TableLaws.Tables, TableLaws.Sample),
