@@ -114,6 +114,8 @@ public static class Program {
                                                   --upper tells of the code for the upper target (Zen 4).
         puckc seed                                Write bootstrap/seed/front.code: the machine code of src/compiler, once
                                                   that has made itself again. puckc reads sources with the seed that it was built with, so build it again after.
+                                                  If the seed is already right, and this processor runs the code for the upper target (Zen 4), that code
+                                                  makes the seed too, and it has to be the same.
         puckc hashes                              Make the seed and play every world twice, with two numbers that the tables of the compiler
                                                   hash from, and compare: a hash may decide how long something takes and nothing else.
         puckc ahead                               Compile what every first run needs before its world: the launcher, and the
@@ -158,6 +160,7 @@ public static class Program {
     static string? Trial(string[] args) => args switch {
         ["both", ..] when Environment.GetEnvironmentVariable(OnTrial) is { Length: > 0 } file => file,
         ["seed", var file] => file,
+        ["seed", var code, _] => code,
         _ => null,
     };
 
@@ -271,7 +274,7 @@ public static class Program {
                 return 2;
             }
             try {
-                return Seed(tree, paths.Count == 1 ? paths[0] : null);
+                return paths is [_, var made] ? UpperSeed.Make(tree, made) : Seed(tree, paths.Count == 1 ? paths[0] : null);
             } catch (InvalidOperationException e) {
                 Console.Error.WriteLine($"puckc: there is no seed to make: {e.Message}");
                 return 1;
@@ -468,23 +471,33 @@ public static class Program {
 
     /// <summary>
     /// Renews <c>bootstrap/seed/front.code</c>, once the new one has itself made the same bytes from src/compiler: this process makes one, and another process reads the
-    /// sources with that one and makes the next, until one makes itself.
+    /// sources with that one and makes the next, until one makes itself. Where the seed stays as it is, <see cref="UpperSeed"/> has the code for the upper target make it too.
     /// </summary>
     /// <param name="trial">In such a process, the file with the seed that it is to read with. It exits with 0 if it makes the same one, or else puts there what it makes and exits with <see cref="Another"/>.</param>
     static int Seed(string tree, string? trial) {
         const int Another = 3, Rounds = 5;
         if (trial is not null) {
-            var next = Front.Grown(tree);
-            if (next.AsSpan().SequenceEqual(Front.Seed)) return 0;
-            File.WriteAllBytes(trial, next);
+            var (next, above) = Front.Grow(tree, null, X64.Tier.UpperRuns);
+            if (next.Code.AsSpan().SequenceEqual(Front.Seed)) {
+                // The compiler that is built with this seed begins with it (UpperSeed).
+                if (above is not null) UpperSeed.Keep(tree, above);
+                return 0;
+            }
+            File.WriteAllBytes(trial, next.Code);
             return Another;
         }
         var file = Path.Combine(tree, "bootstrap", "seed", "front.code");
-        var grown = Front.Grown(tree);
-        if (File.Exists(file) && grown.AsSpan().SequenceEqual(Front.Seed) && grown.AsSpan().SequenceEqual(File.ReadAllBytes(file))) {
+        bool Stands(byte[] seed) => File.Exists(file) && seed.AsSpan().SequenceEqual(File.ReadAllBytes(file));
+        using var upper = X64.Tier.UpperRuns ? new UpperSeed(tree, Stands(Front.Seed)) : null;
+        var (seedling, other) = Front.Grow(tree, null, upper is not null);
+        var grown = seedling.Code;
+        if (grown.AsSpan().SequenceEqual(Front.Seed) && Stands(grown)) {
             Console.WriteLine("The seed is what this compiler makes of src/compiler.");
+            if (upper is not null) return upper.Agrees(seedling, other!, Console.WriteLine, Console.Error.WriteLine) ? 0 : 1;
+            Console.WriteLine("This processor does not run the code for the upper target (Zen 4), so whether that makes the same seed was not tried here.");
             return 0;
         }
+        upper?.Leave();
         trial = Path.GetTempFileName();
         try {
             File.WriteAllBytes(trial, grown);
@@ -496,7 +509,7 @@ public static class Program {
                 process.WaitForExit();
                 if (process.ExitCode == 0) {
                     File.WriteAllBytes(file, File.ReadAllBytes(trial));
-                    Console.WriteLine($"wrote {file}; build puckc again to use it");
+                    Console.WriteLine($"wrote {file}; build puckc again to use it{(X64.Tier.UpperRuns ? ", and then `puckc seed` tries it on the code for the upper target too" : "")}");
                     return 0;
                 }
                 if (process.ExitCode != Another) break;

@@ -24,9 +24,9 @@
 /// number for the first in [Step.mark].
 module Pir
 import Growable
+import Indexes
 import Kinds
 import Lists
-import Maps
 import Memory
 
 /// In place of the number of a value, a step or a region: there is none.
@@ -385,9 +385,9 @@ export struct Module {
   name: u32            /// Its name, in [symbols].
   text: Lists.List(u8)           /// The bytes of the names in [symbols].
   symbols: Lists.List(Span)      /// Each name that stands in the module, once, in [text].
-  symbol_index: Maps.Index       /// The symbols by the hash of their text.
+  symbol_index: Indexes.Index    /// The symbols by the hash of their text.
   shapes: Lists.List(Shape)      /// Each shape that stands in it, once.
-  shape_index: Maps.Index        /// The shapes by their hash.
+  shape_index: Indexes.Index     /// The shapes by their hash.
   parts: Lists.List(u32)         /// The shapes that others are made of.
   types: Lists.List(Type)        /// The types of parameters and results of [externals] and [openings].
   pushes: Lists.List(Push)
@@ -464,7 +464,7 @@ export fn find(of: &Module, name: [u8]) -> u32? {
 export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
   if not of.start(&from) { return none }
   if length(name) == 0 { return 0 }
-  let next: u32 in 0..=Maps.most = of.symbols.count else { return none }
+  let next: u32 in 0..=Indexes.most = of.symbols.count else { return none }
   let span = Span(at = of.text.count, count = u32(length(name))) else { return none }
   let number = Growable.find_or_insert_text(
     into = &of.symbol_index,
@@ -483,7 +483,7 @@ export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
 /// [from] has no room. What [like] says of its parts is not read.
 export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) -> u32? {
   if not of.start(&from) { return none }
-  let next: u32 in 0..=Maps.most = of.shapes.count else { return none }
+  let next: u32 in 0..=Indexes.most = of.shapes.count else { return none }
   let number = Growable.find_or_insert(
     into = &of.shape_index,
     hash = (seed) {
