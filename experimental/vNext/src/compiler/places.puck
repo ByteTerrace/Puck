@@ -518,7 +518,7 @@ export positional fn can_write(c: &Checking.Checking, type: u32) -> bool { retur
 
 positional fn nested_writes(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound Views.most {
   let row = c.row(type).is
-  if row.form == .reference or (row.form == .view and row.marks & .writes != .none) { return true }
-  if row.form == .view or row.form == .array { return can_write(&c, row.of) }
+  if Records.may_change(&c, type) or (row.form == .view and row.marks & .writes != .none) { return true }
+  if row.form == .view or row.form == .reference or row.form == .array { return can_write(&c, row.of) }
   return any(for one in c.members(type) { can_write(&c, one.type) })
 }

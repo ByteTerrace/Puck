@@ -93,6 +93,13 @@ export positional fn is_view(c: &Checking.Checking, type: u32) -> bool {
   return form == .view or form == .reference
 }
 
+/// Whether [type] is that of a reference to what may be changed. One that is marked [Types.Marks.one] stands for a
+/// parameter that holds arrays, which is read where it lies.
+export positional fn may_change(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .reference and is.marks & .one == .none
+}
+
 /// Whether [type] is that of views that may be none, of which the length says so: it is the greatest `u64` then, which
 /// no view has.
 export positional fn is_by_length(c: &Checking.Checking, type: u32) -> bool {
@@ -526,7 +533,7 @@ positional fn holds(c: &Checking.Checking, node: u32, at: u32) -> bool {
 positional fn is_bare(c: &Checking.Checking, type: u32) -> bool {
   var row = c.row(type)
   if row.is.form == .maybe { row = c.row(row.is.of) }
-  if row.is.form == .reference or row.is.form == .owner { return c.is_raw }
+  if may_change(&c, type) or row.is.form == .owner { return c.is_raw }
   if row.is.form != .record or row.traits & .holds_view == .none { return row.traits & .holds_address != .none }
   return any(for one in c.members(type) where c.row(one.type).traits & (.holds_view | .holds_address) == .holds_address)
 }

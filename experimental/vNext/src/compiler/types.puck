@@ -47,7 +47,7 @@ export flags Marks: u32 {
   none = 0
   writes = 1           /// A view that may be written.
   sized = 2            /// A view whose length is known.
-  one = 4              /// A view that stands for its one element.
+  one = 4              /// A view that stands for its one element, or a reference to what is only read.
   zeroed = 8           /// An open type of which zeros are a value.
   compared = 16        /// An open type whose values are compared.
   whole = 32           /// A constant that is a whole number.
