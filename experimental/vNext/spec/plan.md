@@ -81,87 +81,42 @@ Composition also requires state layouts and pass metadata.
 
 ### What a function relies on
 
-[Each function's record](../bootstrap/Compiler/Products/Relied.cs) lists what its code takes from other functions,
-sorted by question. `Module.name` answers with a callee's **sentence**: an imported declaration's interface entry, or
-a local one in the same encoding (types with ranges, facts, effect). `Module.name()` answers with an imported
-body as in step 4. After the dependencies above, the build key appends one pair per function, tick, `begin`, `migrate`,
-entry and shader stage, in that order:
+Append one [dependency record](../bootstrap/Compiler/Products/Relied.cs)
+per function, `tick`, `begin`, `migrate`, entry and shader stage in that
+order. Sort each record by question. `Module.name` gives the local or
+imported interface entry including ranges, facts and effect. `Module.name()`
+gives the imported body hash from step 4.
 
 ```
 relied name = SHA-256(tag("puck.relied.v1") ‖ compiler_id ‖ u32 n ‖ (str question ‖ D answer)*n)
 ```
 
-Code calling a function whose sentence, or for an import whose body, the record lacks is refused (`PIR14`).
-Functions the compiler makes answer to the record of the function they come from. `property` sentences are sampled
-and are no question: nothing takes a fact from them.
-
-How one function's facts reach another's code, and what keys them:
-
-| Path | Keyed by |
-|---|---|
-| Same-module callees: sentences, [compile-time runs](../bootstrap/Compiler/Front/Checker.Calls.cs), [folded calls](../bootstrap/Compiler/Lower/WorkedOut.cs), [inlining](../bootstrap/Compiler/Lower/Inliner.cs) | `source_hash` and the records |
-| Imported declarations: ranges, facts, effects | [checker queries](../bootstrap/Compiler/Front/Doors.cs) and the records |
-| Imported constants, tables and types | checker queries, once per image: the records hold no constant |
-| Imported bodies copied, folded or run while checking | `Module.name()` (function hashes include callees) and the records |
-| [`prove` facts](pir.md#33-proved-facts) in the caller's PIR | the function hash of that PIR, in the [machine key](../bootstrap/Compiler/Products/Build.cs) |
-| Number inputs | `given` |
-| Compiler and checker | `compiler_id`; [kept products](../bootstrap/Compiler/Products/Shelf.cs) also name the running compiler |
-| `property`, `example`, `workload`, comments | none: checked or priced apart, never in an image |
-| A [recording build](../bootstrap/Compiler/Products/CallRecords.cs)'s kept calls | none: that build keeps no products |
+Every call needs a declaration record and every imported body needs its
+hash (`PIR14`). Generated functions use their origin’s record. Imported
+constants, tables and types enter the image key through checker queries.
+A `property` samples behaviour and cannot justify a proof.
 
 ### Pieces of a function
 
-A [session](../bootstrap/Compiler/Products/Session.cs) keeps [three pieces](../bootstrap/Compiler/Products/Pieces.cs) of each
-function between builds, each under a key over everything its pass reads. An edit therefore checks and makes again only
-the functions that it can reach. Passes and `migrate` are checked at every build of their module. Declarations, layout,
-linking and the image remain work on the whole module. No key holds a source position. A kept piece moves with its text.
+[Sessions](../bootstrap/Compiler/Products/Pieces.cs) may reuse work only
+when a clean build would produce the same diagnostics, keys and images.
+Source positions never enter the key. Reattach statement marks after a move.
 
-| Piece | Key |
+| Piece | What must agree |
 |---|---|
-| [checked body](../bootstrap/Compiler/Front/Checker.Kept.cs), with the PIR lowered from it | where the body stands, its text, and what each name written in it means in the module: a function's signature without its effect, a constant's value, a type with all it holds, or nothing. The answers that the check got from other modules are asked again. `begin` and `tick` add the state, the inputs and the random sources |
-| PIR after inlining | the module name and the function's own PIR. A kept piece is taken only if its decisions come out the same when replayed: each callee made has the same digest, and is called as often and stays emitted as before. The inliner then counts the calls it replaced as a fresh run would |
-| machine code for both targets | the platform's calling convention, the function's PIR after inlining, and of each name in it: an external's declaration, a table's element and values, a cell, or a function's inbound convention and effect. Kept code takes the statement marks of the new PIR |
+| Checked body and lowered PIR | Body text, declaration context and referenced names, including missing names. Repeat imported queries. For `begin` and `tick` include state, inputs and random sources. |
+| Inlined PIR | Module name, original PIR, callee digests, call counts and emission decisions. Replay inlining decisions and charge replaced calls. |
+| Machine code | Calling convention, inlined PIR, external signatures, table types and values, cells, inbound conventions and effects. |
 
-A body is a function, one version of a generic function, `begin`, `tick`, or an `example`, `property` or `workload` block. A
-declaration reaches a body only by its name, so an edit of a function's body checks that function alone, and an edit of
-its signature also checks each body that names it. Three rules keep every message true:
+Recheck bodies with diagnostics or calls evaluated for constants. A callee
+body can change a constant without changing the signature. Resolve effects,
+recursion and test restrictions after checking all bodies. Recheck passes
+and `migrate` with their module.
 
-- A body with a message is not kept, so each message is found again at every build, at its present place.
-- A body that ran a function to work out a constant is not kept, because its result depends on that function's body.
-- Effects, recursion and what an example may run follow from the bodies of callees. They are worked out after all bodies.
-
-What is said of a file's comments stands while the file and what its imports offer do. What a function's own PIR says, and an
-imported module as it is linked, are worked out once for each object, which never changes.
-
-`serve` and `run` publish the first build before anything else, from the products that an earlier process kept. Then a second
-session builds the same sources from nothing at low priority, and the next edit takes over its products and pieces.
-
-The [process](../bootstrap/Compiler/Products/Standby.cs) that a command leaves behind checks the same paths from nothing before
-it answers, and keeps the pieces from one command to the next. Each command has a session of its own there.
-
-Modules are checked and lowered in the order of their imports. The machine code, image and shaders of each are made
-[beside](../bootstrap/Compiler/Products/Build.cs) the checks of those that follow, which read none of them, and the functions of a module side by side.
-
-**Both targets.** Every build, a save's too, makes each module for ISA 1 and for ISA 2 ([targets](abi.md#1-the-puck-abi)).
-Checking, lowering and inlining are done once. The passes over a function's PIR then [ask the target](../bootstrap/Compiler/X64/Tier.cs)
-where it matters: whether `pdep` and `pext` pay, whether one instruction does [three inputs of vector logic](pir.md#35-integers-of-128-bits-and-longer-ones), and how many bytes a vector may have. A function that did not ask is made once and serves both. One that asked is made for both side by side.
-Where the two images have the same bytes, the plan lists only the one for ISA 1. So a plan, its hash and every hash made from it say
-nothing about the machine that composed it, and a save goes on at any machine. The [launcher chooses](abi.md#1-the-puck-abi) for each
-processor, and nothing in state, input or a recording says what it chose. Reference data for prices and call records is that of ISA 1.
-
-| Law | What it holds |
-|---|---|
-| [`x86/ends`](../bootstrap/Laws/EndLaws.cs) | Both codes of a function give what the interpreter gives. The pair made for each module of std, the node and the worlds is what a build for each target alone makes. |
-| [`stub/ends`](../bootstrap/Laws/EndLaws.cs) | The launcher's choice for [ten processors](vectors/cpuid.txt), and for each with one bit less. The bytes that it maps, held to ISA 1 too. |
-| [`node/ends`](../bootstrap/Laws/NodeEndLaws.cs) | What was recorded at one instruction set replays at the other to the same checkpoint, and a save made at one goes on at the other. |
-
-A module's checked bodies are dropped once its last 8 builds did not take them. A session keeps at most 32,768 of each
-other piece, then drops that kind.
-
-| Law | What it holds |
-|---|---|
-| [`build/one-function`](../bootstrap/Laws/PiecesLaws.cs) | After each of a row of edits in one session, every message, key and image is what a build from nothing gives that generates code in order. The session begins with the pieces of another one. |
-| [`front/one-declaration`](../bootstrap/Laws/PiecesLaws.cs) | With bodies of std and the worlds touched, declarations removed and declared numbers raised, one at a time, the check says and makes what a check from nothing does |
+Build both [instruction sets](abi.md#1-the-puck-abi) from the same checked
+and inlined PIR. Share target-independent code. Omit the second image when
+identical. Processor choice belongs to the launcher, so plans, recordings
+and saves remain portable. Reference prices and call records use ISA 1.
 
 ## 2. The plan's bytes
 
@@ -276,59 +231,42 @@ Use the running plan’s schedule for each tick, including replay.
 
 ### Loops on several cores
 
-One thread runs the schedule. Within a `tick`, a loop whose steps are free of each other runs in ranges on several cores
-([PIR §3.9](pir.md#39-steps-on-several-cores), [ABI §8](abi.md#8-a-loop-on-several-cores)). An author writes nothing for it. The state after the tick is the same
-bit for bit, whatever the number of cores.
+The [split](pir.md#39-steps-on-several-cores) must preserve the exact
+one-core result. Admit plans at one-core cost. Each iteration reads only
+initial data and its own writes. Carry only counters, supported reductions
+or the last iteration’s value. Allocate per-iteration scratch inside the loop.
 
-- **Free** means that a step reads what was there before the loop or what it wrote itself, and never what another step wrote. A value that goes from step to step
-  may only count, or gather whole numbers or `bool`s with `+`, `-`, `min`, `max`, `and`, `or` or `^`, or belong to the last step
-  ([Apart](../bootstrap/Compiler/Lower/Apart.cs)). A `stack` buffer that every step uses anew has to stand inside the loop.
-- A loop with `return` or `break` runs so if nothing reads afterwards what the steps after that one may have written: they write into a
-  `stack` buffer, which is copied after the loop. Steps after that one have run too, so the loop may not count beside its own number: `at += 1` in a
-  `for step in 0..n` can be proved to stay in a buffer only because an earlier step left. Work `at` out from `step`.
-- **Long enough** means 40 µs or more on one core of the Steam Deck, at the usual price, for the most steps that the loop allows, and a limit of at most 2^20 steps
-  ([Splitting](../bootstrap/Compiler/Products/Splitting.cs)). A range is about 5 µs of that, and at least a 64th of the steps. A loop that turns out to have no more than two ranges, or whose
-  buffers overlap after all, runs as written.
-- A plan is admitted by what its tick takes on one core. `puckc prices` prints a world with such loops on four cores too.
+With early exit, later iterations may already have run. Hide their writes
+in scratch and derive offsets directly from the loop index. An independent
+counter may be in bounds only because an earlier iteration exits.
 
-`puckc ask Module.function` says of each loop of a tick that may be long enough how many steps a core takes at a time, or the line that keeps
-the loop on one core and why. `puckc run --ticks n --cores k` runs `n` ticks on at most `k` cores and says how long they took.
+[Both targets](../bootstrap/Compiler/Products/Splitting.cs) use the baseline
+price to choose splits so their function sets agree. Fall back to serial
+execution for overlapping buffers or at most two ranges. See [ABI §8](abi.md#8-a-loop-on-several-cores).
 
 ### A tick that fails
 
-A tick fails if a [fault](abi.md#9-a-fault-in-the-code-of-a-world) ends the code of the world, or if its sealed input or its `prev` copies do not fit
-the plan. The world then stops after its last completed tick. The other worlds of the node complete the tick and go on.
-[Their ports](input.md#5-ports) that read the stopped world hold nothing from the next instant on, and their questions to it wait.
+A [fault](abi.md#9-a-fault-in-the-code-of-a-world), invalid input or invalid
+`prev` copy stops that world at its last completed tick. Peers finish their
+ticks. From the next instant its samples are absent and questions wait.
 
-- **The state** after each tick is kept beside the arena, with the digest of each page. The [state hash](layout.md#9-the-state-hash) computes these digests anyway, and
-  only pages whose digest has changed are copied. With the protected call this costs 0.05 µs a tick for a world of 4 KiB, 0.2 µs for one of 256 KiB
-  that writes four pages, and 2.9 µs if it writes all 64 (Ryzen 7 7800X3D). After a fault, the pages of the arena that differ from their digest are copied back.
-- **Nobody reads the state in between.** All worlds of an instant seal their input before any of them ticks, saves copy the arenas between two
-  instants, and a frame reads only what a completed tick published. Chain, state hash and tick number change after the code of the tick has run.
-- **Other worlds.** A fault can follow from a proof that does not hold. The code may then have written to the state of another world. After each
-  fault the node therefore checks and restores the arena of every world, once all worlds of the instant have ended their ticks. It logs `NOD31` for each
-  one that had changed. A write to memory outside of the arenas, one without a fault, or one to a world that ticked at the same time, is not noticed.
+- Seal all inputs before any world ticks. Save between instants. Publish
+  frames, chain, hash and tick number only after completion.
+- Keep a recovery copy using [page hashes](layout.md#9-the-state-hash).
+  After a fault, wait for all ticks and check every arena. A broken proof
+  can let one world write into another. Restore changed pages. If both
+  copies are damaged, stop the affected world until restart from a save
+  (`NOD31`). This check cannot detect every concurrent write or writes
+  outside arenas.
+- Failure on the first tick of a new plan restores the predecessor plan
+  and state. A migration fault rejects the whole edit before any switch.
+- A changed plan retries on the next instant. An unchanged plan retries
+  after all changed worlds complete a tick. Peers see it again after success.
 
-**Going on.** Every edit that the node takes lets the stopped worlds try the failed tick again, because the cause may lie in another world. A world
-whose plan changed tries at the next instant, migrated from its last completed tick. A world with the same plan tries once all worlds with a new plan
-have completed a tick on it. The other worlds find it again after its first completed tick. Without an edit a world tries again when the node starts anew.
-
-**The first tick on a new plan.** If it fails, the world goes back to the plan and the state that it had before the switch, and stops there. The new
-plan is refused. The next edit migrates from that state, so the `begin` of a module that the refused plan added has not been lost.
-
-**`migrate`** runs in a protected call too. A fault in it refuses the edit for all of its worlds, and every world goes on with its old plan.
-
-**What the node does meanwhile** is decided in one place, `ends_by_itself` in the [scheduler](../src/node/scheduler.puck):
-
-| Who runs the worlds | After a world has stopped |
-|---|---|
-| an author, with `puckc run` | the node waits for the next edit, even if no world ticks |
-| a player, if the world in the window has stopped | the node saves every world and ends with a [message](release.md#what-the-player-is-told-and-the-log) (`NOD32`) |
-| a server, or a player if another world has stopped | the other worlds go on |
-| a run of a fixed number of ticks | it goes on while any world ticks |
-
-At the instant of a stop the node [saves](release.md#installed-worlds-and-replays) every world. The worker thread then stores the sealed input of the
-failed tick with the saves, and logs its name with the cause.
+On a stop, save all worlds and store the failed input with the cause.
+Live runs can wait for edits while a stopped world remains recoverable.
+Counted runs end when no world plays. A player exits if the watched
+world stops. See [scheduler](../src/node/scheduler.puck).
 
 ## 5. Present fields
 Each field that a pass shows copies `length` bytes from arena offset `from` to present offset `to`. Both ranges must fit (`PLN08`).
@@ -379,13 +317,6 @@ operations.
 
 ## 7. What compose refuses
 
-A truncated plan gives `PLN01` and noncanonical bytes give `PLN99`. An invalid code index or cycle gives `PLN06`.
-
-## Example of a build key
-
-For module `shape`, hashing the text `module shape` with one trailing LF gives
-`source_hash = 24c6b1e7df1643390664247059f494f0921b6c4baab524f5f2b4c8cb415fef42`.
-Omitting that LF gives `f25d659084634b76967f0001ebec680081ab827bb59e51525e979719421219f8`.
-
-Use the first hash, `SHA-256(ASCII "a compiler")` for `compiler_id`, target `x86-64-v3+spirv-1.6`,
-empty options and no imports. The build key is `5938c1d554dd2bf2c4d81722c96402d1ece4cb5f8e80515ff1eb6f741f32d4c4`.
+Check [plan structure](../bootstrap/Formats/Plan.cs) before resolving images.
+Reject truncated or noncanonical bytes, unknown indices, cyclic bindings,
+overlap, out-of-bounds copies and schedules that read later blocks.
