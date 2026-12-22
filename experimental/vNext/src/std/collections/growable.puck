@@ -1,5 +1,5 @@
 /// Growable lists, rings, maps, sets and indexes: when one is full, it takes more capacity from a source of memory,
-/// such as an arena or a heap.
+/// such as an arena, a heap or a buffer.
 ///
 ///     let names = stack(Lists.List(Name))
 ///     let prices = stack(Maps.Map(Item, u32))
@@ -12,6 +12,15 @@
 /// the source cannot double it, the list gets as much as it needs. The entries of a map and the keys of a set are such
 /// lists. An index has at least 16 slots, which double when three quarters of them hold a number, and move into the new
 /// memory.
+///
+/// What grows here must have started empty, or in memory of the same source. A list, ring, map, set or index over other
+/// memory, such as a `stack` array, cannot grow: an arena refuses to resize a block that is not its own, and a heap
+/// would spoil the memory beside it. To start on the stack and go on in a heap, take a [Buffers.Buffer] over the array
+/// as the source, and let the list start empty.
+///
+///     let buffer = stack(Buffers.Buffer)
+///     buffer.over(room = stack([u8; 1024]), next = &heap.source)
+///     if not Growable.push(to = &names, item = name, from = &buffer.source) { return none }
 ///
 /// A view of a list that has grown since can show memory that is no longer its own. An arena keeps the old memory, with
 /// the elements as they were, until it is next reset or closed. A heap frees it at once, so a view of it is a view of

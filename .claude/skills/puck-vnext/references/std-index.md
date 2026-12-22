@@ -80,7 +80,8 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 | `memory.puck` | `Source`, `aligned` | What gives memory. `room([T; count], &source)` takes a zeroed view from any source, or `none`; a third argument makes an earlier view longer. |
 | `arenas.puck` | `Arena`, `open`, `over`, `is_open`, `take`, `resize`, `mark`, `reset`, `close`, `in_use`, `held`, `kept` | Memory that dies together: taking moves one mark, `reset` or `close` frees all at once. The first choice. |
 | `heaps.puck` | `Heap`, `open`, `take`, `resize`, `free`, `trim`, `close`, `held`, `largest`, `kept` | Memory taken and given back block by block, in any order and from any core. |
-| `growable.puck` | `reserve`, `push`, `push_all`, `insert`; `reserve_ring`, `push_ring`; `put`, `update`, `find_or_put`; `add`; `reserve_numbers`, `put_number`, `find_or_insert` | Growable lists, rings, maps, sets and indexes: they take more capacity from a source of memory when they are full. |
+| `buffers.puck` | `Buffer`, `over`, `take`, `resize` | A `stack` array that goes on in another source: what is short stays on the stack, and what outgrows it moves to a heap or an arena. |
+| `growable.puck` | `reserve`, `push`, `push_all`, `insert`; `reserve_ring`, `push_ring`; `put`, `update`, `find_or_put`; `add`; `reserve_numbers`, `put_number`, `find_or_insert` | Growable lists, rings, maps, sets and indexes: they take more capacity from a source of memory when they are full. Each must start empty or in memory of that source, never in a `stack` array. |
 | `pages.puck` | `System`, `windows`, `linux`, `reserve`, `commit`, `decommit`, `release`, `whole`, `page`, `step`, `most` | Pages of the system, under arenas and heaps. Seldom needed directly. |
 
 ### Hashing and cryptography

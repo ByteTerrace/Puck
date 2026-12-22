@@ -21,7 +21,8 @@ import Lists
 
 /// Elements that come at the end and go from the front.
 export struct Ring {
-  /// The memory of the ring, as long as its capacity.
+  /// The memory of the ring, as long as its capacity. For [Growable] it must be empty or come from the source that the
+  /// ring grows from, so never a `stack` array.
   items: &[T]
   /// The place of the oldest element. It lies before the end of [items], or is 0 where that is empty.
   head: u32 = 0

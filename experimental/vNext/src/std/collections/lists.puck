@@ -23,7 +23,8 @@ import Chance
 /// no more than it was given, the same on every machine. A list holds a view and so lies outside the state: what it
 /// holds is not saved.
 export struct List {
-  /// The memory of the list, as long as its capacity. The list is the first [count] of them.
+  /// The memory of the list, as long as its capacity. The list is the first [count] of them. For [Growable] it must be
+  /// empty or come from the source that the list grows from, so never a `stack` array.
   items: &[T]
   /// How many elements the list holds.
   count: u32 = 0
