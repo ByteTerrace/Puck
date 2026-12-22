@@ -12,10 +12,10 @@ See [shader overloads](../../spec/lang.md#built-ins) for float calls.
 | `physics` | solids and how they touch, sweep and spring; which bodies are near each other, and flocks |
 | `text` | bytes read and written as text, UTF-8, and the automata that search it |
 | `memory` | views and bytes, and room from the system: pages, arenas, heaps |
-| `collections` | lists, maps, queues and populations, and sorting |
+| `collections` | lists, maps, queues and populations, sorting, and grids of bits |
 | `hashing` | SHA-256, SHA-384 and XXH3, and the check of a P-384 signature |
 
-What fits none of them lies beside this page: what the node and the launcher share, the processor's features, gamepads and boards.
+What fits none of them lies beside this page: what the node and the launcher share, the processor's features, and gamepads.
 
 Memory that grows while the code runs comes from a source, [`Memory.Source`](memory/memory.puck), which code is handed as
 `from: &Memory.Source` and asks with [`room`](../../spec/lang.md#room-from-a-source).

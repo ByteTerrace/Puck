@@ -98,9 +98,9 @@ property(marks: u64) {
   spans ^ (spans << 1) == marks
 }
 
-// Gallery model, not recorded: the board computers slide rays over masks of 64 squares while they search, six
-// candidates a tick for checkers (worlds/gallery/game-station.md:620).
-workload board(marks: u64) { prefix_xor(marks = marks) }
+// Gallery model, not recorded: lines are followed over the 64 cells of a grid while a game searches, six candidates a
+// tick for checkers (worlds/gallery/game-station.md:620).
+workload grid(marks: u64) { prefix_xor(marks = marks) }
 /// Returns a mask with the lowest `count` bits set (`0` when `count` is `0`; all bits set at `bits(T)`).
 export fn low_mask(count: u32 in 0..=bits(T)) -> T where T in unsigned {
   return if count == 0 then 0 else ~T(0) >> T(bits(T) - count)
@@ -116,9 +116,9 @@ example {
   low_mask(count = 64) == 0xFFFFFFFFFFFFFFFFu64
 }
 
-// Gallery model, not recorded: a board keeps the first so many of its 64 squares in a mask while it searches
+// Gallery model, not recorded: the first so many of the 64 cells of a grid are kept in a mask while a game searches
 // (worlds/gallery/game-station.md:620).
-workload board(count: u32 in 0..=64) {
+workload grid(count: u32 in 0..=64) {
   let mask: u64 = low_mask(count = count)
 }
 /// Returns the minimum number of bits needed to represent `x` (`0` for `0`; `4` for `8..=15`).

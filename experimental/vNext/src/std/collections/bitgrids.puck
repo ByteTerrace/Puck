@@ -1,0 +1,196 @@
+/// The cells of an 8×8 grid of bits that are reached along straight lines until the first one that is taken. A set of
+/// cells is a `u64` with one bit for each cell: bit 8 * row + column, so the first row is the lowest byte. A line stops
+/// at the first cell that is taken, and reaches that cell too.
+///
+/// `reach_straight` goes from one cell along its row and its column, both ways, and `reach_diagonal` along its two
+/// diagonals. Both look the lines up in tables, by which cells of the line are taken. `reach_straight_from_all` and
+/// `reach_diagonal_from_all` go from many cells at once and give what at least one of them reaches. They use no table
+/// and take the same time for any number of cells.
+module BitGrids
+
+const side = 8
+const cell_count = side * side
+
+// Returns the cells of a column.
+fn column_cells(column: u32 in 0..side) -> u64 {
+  var found: u64 = 0
+  for row in 0..side { found = found | (1 << (side * row + column)) }
+  return found
+}
+
+// Returns the cells of a row.
+fn row_cells(row: u32 in 0..side) -> u64 {
+  var found: u64 = 0
+  for column in 0..side { found = found | (1 << (side * row + column)) }
+  return found
+}
+
+const first_column: u64 = column_cells(column = 0)
+const last_column: u64 = column_cells(column = side - 1)
+const first_row: u64 = row_cells(row = 0)
+const last_row: u64 = row_cells(row = side - 1)
+const first_column_inner: u64 = first_column & ~first_row & ~last_row
+
+// Steps between cells: one column to the right, one row up.
+const right = 1
+const above = side
+
+// ---- the rule itself, one step at a time; the faster functions below are tested against it
+
+// Returns the cells from `cell` along (`dx`, `dy`) to the edge or the first one in `taken` (inclusive).
+fn walk(cell: u32 in 0..cell_count, taken: u64, dx: i32 in -1..=1, dy: i32 in -1..=1) -> u64 {
+  var found: u64 = 0
+  var x = i32(cell % side) + dx
+  var y = i32(cell / side) + dy
+  while x >= 0 and x < side and y >= 0 and y < side bound side - 1 {
+    let bit = 1 << u64(side * y + x)
+    found = found | bit
+    if taken & bit != 0 { return found }
+    x += dx
+    y += dy
+  }
+  return found
+}
+
+fn straight_walked(cell: u32 in 0..cell_count, taken: u64) -> u64 {
+  return walk(cell = cell, taken = taken, dx = 1, dy = 0)
+      | walk(cell = cell, taken = taken, dx = -1, dy = 0)
+      | walk(cell = cell, taken = taken, dx = 0, dy = 1)
+      | walk(cell = cell, taken = taken, dx = 0, dy = -1)
+}
+
+fn diagonal_walked(cell: u32 in 0..cell_count, taken: u64) -> u64 {
+  return walk(cell = cell, taken = taken, dx = 1, dy = 1)
+      | walk(cell = cell, taken = taken, dx = -1, dy = 1)
+      | walk(cell = cell, taken = taken, dx = 1, dy = -1)
+      | walk(cell = cell, taken = taken, dx = -1, dy = -1)
+}
+
+example {
+  straight_walked(cell = 0, taken = 0) == 0x01010101010101FE
+  straight_walked(cell = 27, taken = 0x0000000800200000) == 0x00000008F7080808
+  diagonal_walked(cell = 27, taken = 0) == 0x8041221400142241
+}
+
+// ---- from one cell: tables of what is reached along one line
+
+// What is taken at the two ends of a line stops nothing, since the line ends there anyway. So only the cells between
+// them matter, and the tables have a place for each way in which these can be taken.
+const inner = side - 2
+const patterns = 1 << inner
+
+// Returns what is reached along the first row from its cell in `column`. The bits of `pattern` say which inner cells are
+// taken.
+fn row_reached(column: u32 in 0..side, pattern: u32 in 0..patterns) -> u8 {
+  return (walk(cell = column, taken = pattern << 1, dx = 1, dy = 0)
+      | walk(cell = column, taken = pattern << 1, dx = -1, dy = 0))
+      & first_row
+}
+
+// The same along the first column, from its cell in `row`.
+fn column_reached(row: u32 in 0..side, pattern: u32 in 0..patterns) -> u64 {
+  let taken = deposit(u64(pattern), first_column_inner)
+  return walk(cell = side * row, taken = taken, dx = 0, dy = 1)
+      | walk(cell = side * row, taken = taken, dx = 0, dy = -1)
+}
+
+const along_row: [[u8; patterns]; side] = [
+  for column in 0..side { [for pattern in 0..patterns { row_reached(column = column, pattern = pattern) }] }
+]
+const along_column: [[u64; patterns]; side] = [
+  for row in 0..side { [for pattern in 0..patterns { column_reached(row = row, pattern = pattern) }] }
+]
+
+/// Returns the cells that are reached from `cell` along its row and its column.
+export fn reach_straight(cell: u32 in 0..cell_count, taken: u64) -> u64 {
+  let (row, column) = (u64(cell / side), cell % side)
+  let in_row = (taken >> (side * row + 1)) & (patterns - 1)
+  let in_column = extract(taken >> column, first_column_inner)
+  return (u64(along_row[column][in_row]) << (side * row)) | (along_column[row][in_column] << column)
+}
+
+property(cell: u32 in 0..cell_count, taken: u64) {
+  reach_straight(cell = cell, taken = taken) == straight_walked(cell = cell, taken = taken)
+}
+
+const diagonals: [u64; cell_count] = [for i in 0..cell_count {
+    walk(cell = i, taken = 0, dx = 1, dy = 1) | walk(cell = i, taken = 0, dx = -1, dy = -1)
+  }]
+const antidiagonals: [u64; cell_count] = [for i in 0..cell_count {
+    walk(cell = i, taken = 0, dx = -1, dy = 1) | walk(cell = i, taken = 0, dx = 1, dy = -1)
+  }]
+
+// Returns what is reached along `line`, a diagonal through a cell in `column`. A diagonal has at most one cell in each
+// column. Multiplying by `first_column` adds up all rows in the last row, so each column of the line shows there once.
+// Multiplying one row by `first_column` copies it into every row, and `line` keeps the cells of the diagonal.
+fn along_diagonal(column: u64 in 0..side, taken: u64, line: u64) -> u64 {
+  let row = wrap((taken & line) * first_column) >> (cell_count - side)
+  return (along_row[column][(row >> 1) & (patterns - 1)] * first_column) & line
+}
+
+/// Returns the cells that are reached from `cell` along its two diagonals.
+export fn reach_diagonal(cell: u32 in 0..cell_count, taken: u64) -> u64 {
+  let column = cell % side
+  return along_diagonal(column = column, taken = taken, line = diagonals[cell])
+      | along_diagonal(column = column, taken = taken, line = antidiagonals[cell])
+}
+
+property(cell: u32 in 0..cell_count, taken: u64) {
+  reach_diagonal(cell = cell, taken = taken) == diagonal_walked(cell = cell, taken = taken)
+}
+
+// ---- from many cells at once, by a Kogge-Stone fill: three steps reach up to 1, 3 and 7 free cells in one direction
+
+// Returns what is reached from `cells` in a direction that leads to higher cells, `by` bits for each step. `inside` leaves
+// out the column where a step has crossed the edge of the grid.
+fn up(cells: u64, free: u64, by: u64 in right..=above + right, inside: u64) -> u64 {
+  var reached = cells
+  var open = free & inside
+  reached = reached | (open & wrap(reached << by))
+  open = open & wrap(open << by)
+  reached = reached | (open & wrap(reached << (2 * by)))
+  open = open & wrap(open << (2 * by))
+  reached = reached | (open & wrap(reached << (4 * by)))
+  return wrap(reached << by) & inside
+}
+
+// The same in a direction that leads to lower cells.
+fn down(cells: u64, free: u64, by: u64 in right..=above + right, inside: u64) -> u64 {
+  var reached = cells
+  var open = free & inside
+  reached = reached | (open & (reached >> by))
+  open = open & (open >> by)
+  reached = reached | (open & (reached >> (2 * by)))
+  open = open & (open >> (2 * by))
+  reached = reached | (open & (reached >> (4 * by)))
+  return (reached >> by) & inside
+}
+
+/// Returns the cells that are reached from at least one of `cells` along its row or its column.
+export fn reach_straight_from_all(cells: u64, taken: u64) -> u64 {
+  let free = ~taken
+  return up(cells = cells, free = free, by = right, inside = ~first_column)
+      | down(cells = cells, free = free, by = right, inside = ~last_column)
+      | up(cells = cells, free = free, by = above, inside = ~0u64)
+      | down(cells = cells, free = free, by = above, inside = ~0u64)
+}
+
+property(a: u32 in 0..cell_count, b: u32 in 0..cell_count, taken: u64) {
+  let (x, y) = (1 << u64(a), 1 << u64(b))
+  reach_straight_from_all(cells = 1 << a, taken = taken) == straight_walked(cell = a, taken = taken)
+      and reach_straight_from_all(cells = x | y, taken = taken) == reach_straight_from_all(cells = x, taken = taken)
+              | reach_straight_from_all(cells = y, taken = taken)
+}
+
+/// Returns the cells that are reached from at least one of `cells` along its diagonals.
+export fn reach_diagonal_from_all(cells: u64, taken: u64) -> u64 {
+  let free = ~taken
+  return up(cells = cells, free = free, by = above + right, inside = ~first_column)
+      | up(cells = cells, free = free, by = above - right, inside = ~last_column)
+      | down(cells = cells, free = free, by = above - right, inside = ~first_column)
+      | down(cells = cells, free = free, by = above + right, inside = ~last_column)
+}
+
+property(cell: u32 in 0..cell_count, taken: u64) {
+  reach_diagonal_from_all(cells = 1 << cell, taken = taken) == diagonal_walked(cell = cell, taken = taken)
+}

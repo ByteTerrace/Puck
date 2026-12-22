@@ -73,7 +73,7 @@ These need a plan before the edit, or a release, which a check of one program ha
 - `if hit { changed = true }` prevents splitting a loop.
 - `ok = false break` prevents splitting even if `if ok { copy(...) }` guards the only later read.
 - Both targets increment 64 bytes in two groups of 32. Loops over wider elements stay scalar, `Lists.count_where` and `a[i] = wrap(a[i] + 1)` over `u32` among them.
-- `Boards.bishop_attacks` loads one 64-bit constant four times.
+- `BitGrids.reach_diagonal` loads one 64-bit constant four times.
 - On the baseline target `a & ~b` on `u64x4` takes three instructions.
 - On the upper target `(a & b) ^ c[0]` loads `c[0]` separately from `vpternlogq`.
 - `x ^ u64x4(18446744073709551615)` loads a constant from memory on both targets.

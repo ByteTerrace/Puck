@@ -12,7 +12,7 @@ The modules under `experimental/vNext/src/std/`. Write `import Name` and `puckc`
 | `bits.puck` | `alternating_mask`, `every_third_mask`, `spread2`, `gather2`, `spread3`, `gather3`, `has_lower_top_bit`, `prefix_xor`, `low_mask`, `bit_length`, `lowest_bit`, `ceil_power_of_two`, `reverse` | Bit masks, carryless Morton interleave/deinterleave, span fill, bit length, lowest set bit, power-of-two rounding. |
 | `primes.puck` | `is_prime`, `next_prime`, `previous_prime`, `nth`, `root_fraction`, `prime_factor` | Deterministic 64-bit primality test, prime lookup/generation, factorization. |
 | `bigintegers.puck` (`BigIntegers`) | `most_words`, `significant`, `bits`, `compare`, `set`, `add`, `subtract`, `multiply`, `multiply_add`, `divide_word`, `divide`, `shift_left`, `shift_right`, `read_decimal`, `write_decimal` | Unsigned integers of any size as views of 64-bit words, lowest first. Each function writes its answer into room the caller gives and says whether it fitted; nothing allocates. |
-| `boards.puck` | `rook_attacks`, `bishop_attacks`, `all_rook_attacks`, `all_bishop_attacks` | The squares that rooks and bishops attack on an 8×8 board held as a `u64`. |
+| `bitgrids.puck` (`BitGrids`) | `reach_straight`, `reach_diagonal`, `reach_straight_from_all`, `reach_diagonal_from_all` | The cells of an 8×8 grid held as a `u64` that are reached along straight lines until the first one that is taken, from one cell (tables) or from many at once (fills). |
 
 ### Vectors, angles, rotations, and rigid frames
 
