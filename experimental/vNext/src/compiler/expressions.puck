@@ -42,6 +42,9 @@ positional fn found_at(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   if not c.goes_on() { return Checking.Found() }
   let found = nested(&c, node, want) else never(&c, "expressions that are nested too deeply", node)
   if found.gives == .parts and not want.several { return never(&c, "structs where numbers stand", node) }
+  if found.kind == .ptr and not c.is_raw and c.row(found.type).is.form == .plain {
+    return never(&c, "not proved: a raw module around an address", node)
+  }
   if Records.place(&c, ungrouped(&c, node)).locals.count == 0 { shades(&c, found.type) }
   return if c.keeps then Optionals.stored(&c, found) else found
 }
@@ -49,7 +52,8 @@ positional fn found_at(c: &Checking.Checking, node: u32, want: Checking.Want) ->
 // Notes for the function that is checked if no shader has some number of [type].
 positional fn shades(c: &Checking.Checking, type: u32) {
   let own = c.functions.get(c.function) else { return }
-  if own.outside == "" { Records.shades(&c, c.function, type) }
+  let reaches = own.effect != .node and c.row(type).traits & .addressed != .none
+  if own.outside == "" or reaches { Records.shades(&c, c.function, type) }
 }
 
 // What stands for an expression that the checker cannot do yet, or that is none.
@@ -193,6 +197,10 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   if what.means == .later { return never(&c, c.names.text(what.at), node) }
   let text = c.word(node, 0)
   if text == "true" or text == "false" { return c.number(.bool, if text == "true" then 1 else 0, after) }
+  if text == "null" {
+    c.reaches()
+    return c.number(.ptr, 0, after)
+  }
   return never(&c, "names of other things", node)
 }
 
@@ -223,6 +231,7 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
     found = expression(&c, value, Checking.Want())
   }
   if found.gives == .value { return never(&c, "constants that have to be worked out", value) }
+  if c.row(found.type).traits & .holds_address != .none { return never(&c, "not proved: a constant without addresses", value) }
   found.fresh = true
   if c.count(it.node) > 1 { found.is_formula = false }
   let row = &c.constants.items[at] else { return found }
@@ -272,8 +281,8 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     c.stop(if last >= '2' and last <= '9' then "vectors" else "types with a name", node)
     return Checking.Said()
   }
-  if not kind.is_integer() and not kind.is_fixed() and kind != .bool {
-    c.stop("floating-point numbers and addresses", node)
+  if not kind.is_integer() and not kind.is_fixed() and kind != .bool and (kind != .ptr or ranged) {
+    c.stop("floating-point numbers", node)
   }
   if not ranged { return Checking.Said(type = c.plain(kind), kind = kind, limits = Bounds.full(kind)) }
   let limits = ends(&c, node, kind)
@@ -423,6 +432,7 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   own.several = op == .bits_and or op == .bits_or or op == .bits_xor
   own.exact = want.exact and sign(text).carries
   let one = expression(&c, left, own)
+  if one.kind == .ptr { return never(&c, "sums of addresses", node) }
   let two = expression(&c, right, beside(own, one))
   if one.gives == .parts or two.gives == .parts { return Enums.operated(&c, op, one, two, node) }
   return operated(&c, op, one, two, own, node)
@@ -865,6 +875,11 @@ positional fn conversion(
   if kind.is_fixed() and (mode != .proved or c.cuts) {
     return never(&c, "`wrap` and `sat` of fixed-point numbers", node)
   }
+  if kind == .ptr {
+    let from = strict(&c, inner, Checking.Want())
+    if Numbers.is_bare(from) { return never(&c, "not proved: a number of the type `u64`", node) }
+    return Numbers.converted(&c, from, kind, mode, node)
+  }
   if not kind.is_integer() and not kind.is_fixed() { return never(&c, "conversions of other values", node) }
   if c.cuts { return wrapped(&c, inner, kind, node) }
   // A choice between numbers without a type is one of the type that they are converted to.
@@ -1155,6 +1170,7 @@ positional fn wrapped(c: &Checking.Checking, node: u32, place: Kinds.Kind, at: u
     if c.word(at, 0) == "wrap" { return never(&c, "`wrap` of numbers without a type", at) }
     return if is_plain then Numbers.settled(&c, own, place, at) else cut(&c, own, place)
   }
+  if own.kind == .ptr { return Numbers.converted(&c, strict(&c, node, Checking.Want()), place, .proved, at) }
   if not own.kind.is_integer() { return never(&c, "`wrap` and `sat` of fixed-point numbers", at) }
   if place == .none or place == own.kind { return low(&c, node, own.kind) }
   if own.kind.bytes() < place.bytes() { return low(&c, node, place) }
