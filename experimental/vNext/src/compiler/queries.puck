@@ -19,6 +19,7 @@ import Optionals
 import Pir
 import Places
 import Records
+import Tables
 
 const nowhere: u32 = Pir.nowhere
 
@@ -40,6 +41,7 @@ export struct Query {
   is_indexed: bool = false   /// Whether both ends are numbers.
   narrows: bool = false      /// Whether the end has a name that never changes, of which a turn says something.
   walks: Places.Seen = Places.Seen()  /// What it goes over, if it does not only count,
+  table: u32 = 0             /// 1 more than the number of the table that this is, or 0,
   over_again: u32 = nowhere  /// or the node that says so, if each turn works that out again,
   each: u32 = 0              /// and what an element is called.
   one: Checking.Found = Checking.Found()  /// What the name of the loop stands for in a turn.
@@ -100,7 +102,7 @@ export positional fn open(c: &Checking.Checking, q: &Query) {
   if c.names.text(q.name) != "_" {
     let at = Locals.declare(&c, q.name, q.type, [counter], false)
     c.mean(q.name, .local, at)
-    if q.walks.of != 0 {
+    if q.walks.of != 0 and q.table == 0 {
       let own = (c.locals.get(at) else Checking.Local()).own
       c.draft.code.room.push(&c.learned.strides, Learned.Stride(own, counter, Records.stride(&c, q.walks.of)))
     }
@@ -126,19 +128,25 @@ positional fn counted(c: &Checking.Checking, q: &Query, turns: Bounds.Range) -> 
   return c.draft.put(row, [q.first.value, step], type, q.range, q.name)
 }
 
-/// Reads the element of this turn, of what lies at [there].
+/// Reads the element of this turn, of a table or of what lies at [there].
 export positional fn read(c: &Checking.Checking, q: &Query, there: Checking.Found) {
   let from = c.draft.here()
-  let by = Places.begin(&c, there)
-  var at = Places.step(&c, there, q.one, q.walks.of, by, 0)
-  at.writes = false
-  let found = Places.read(&c, at, from)
+  let found = if q.table != 0 then Tables.element(&c, q.table, q.one, Tables.whole(&c, q.table))
+      else lying(&c, &q, there, from)
   if not c.goes_on() { return }
   if not c.is_free(q.each) { c.stop(.name_of_its_own, q.node) }
   q.one = found
   q.one.fresh = false
   q.one.ease = .always
   Locals.bind(&c, q.each, Records.said(&c, Records.read_only(&c, q.walks.of)), found, false)
+}
+
+// The element of this turn in the memory at [there], whose code stands behind [from].
+positional fn lying(c: &Checking.Checking, q: &Query, there: Checking.Found, from: u32) -> Checking.Found {
+  let by = Places.begin(&c, there)
+  var at = Places.step(&c, there, q.one, q.walks.of, by, 0)
+  at.writes = false
+  return Places.read(&c, at, from)
 }
 
 /// Goes on where [picks] holds.

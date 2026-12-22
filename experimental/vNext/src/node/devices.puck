@@ -29,12 +29,12 @@ export struct Connected { entries: [Pad; 4] }
 /// State of one controller slot: [assigned] is 1 while a device occupies it, and an empty slot is all zeros.
 export struct Pad { x: i16 = 0 y: i16 = 0 buttons: u16 = 0 assigned: u16 = 0 device: u32 = 0 }
 
-/// Sets [ring.capacity] to `1024`.
+/// Lets [ring] take events. Before that its capacity is 0, and [put] refuses each.
 export fn open(ring: &Ring) { ring.capacity = 1024 }
 
-/// Appends one event to [ring]. Returns `false` if full. Call only from the platform thread.
+/// Appends one event to [ring]. Returns `false` if it is full or not open. Call only from the platform thread.
 export fn put(ring: &Ring, kind: Kind, code: u16, device: u32, value: i32, time: u32) -> bool {
-  if wrap(ring.written - ring.read) >= 1024 { return false }
+  if wrap(ring.written - ring.read) >= ring.capacity { return false }
   ring.events[ring.written & 1023] = Event(kind = kind, code = code, device = device, value = value, time = time)
   wrap(ring.written += 1)
   return true
@@ -75,6 +75,8 @@ fn turn(state: &Connected, event: &Event) {
 example {
   let pads = stack([Connected; 1])
   let ring = stack([Ring; 1])
+  not ring[0].put(kind = .pad, code = 0, device = 6, value = 1, time = 0)
+  open(ring = &ring[0])
   ring[0].put(kind = .pad, code = 0, device = 7, value = 1, time = 0)
   ring[0].put(kind = .pad, code = 0, device = 8, value = 1, time = 0)
   ring[0].put(kind = .pad, code = 0, device = 9, value = 1, time = 0)

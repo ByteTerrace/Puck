@@ -1,6 +1,8 @@
 # Plan
 
-Nodes switch immutable [world and node plans](../bootstrap/Formats/Plan.cs) at tick boundaries.
+The [composer](../src/compiler/composer.puck) writes immutable plans with
+[Blueprints](../src/std/blueprints.puck). [Plan.cs](../bootstrap/Formats/Plan.cs)
+and the [node](../src/node/plans.puck) read the same bytes. A switch takes effect at a tick boundary.
 
 ## 1. Products and their keys
 
@@ -13,43 +15,88 @@ target      = "x86-64-v3+spirv-1.6"
 options     = ""   (v1)
 ```
 
-- **Module text:** From `module` through last item, join tokens with LF at line starts and space elsewhere, ending with LF (CRLF → LF). Omit comments and `example`/`property`/`workload` blocks (keep one LF if either neighbor had a line break).
-- **Compiler identity:** Hash `puckc` and all transitively referenced `Puck.*` assemblies (sorted by ordinal name without `.dll`) with COFF timestamp, 16-byte module ID, debug directory, and pointed-to ranges zeroed.
-- **Build dependencies** (name + digest pairs in order):
-  1. `implements [platform] <Interface>` with declared interface hash.
-  2. `old` with predecessor layout hash for `migrate`, or `migrated` with zero digest when completed/no predecessor.
-  3. Distinct [checker queries](../bootstrap/Compiler/Front/Doors.cs) in first-use order (excluding `example`/`property`/`workload`): `Module.name` (includes float overload), `Module.` (module only), `Module.*` (full interface), `Module.?` (SHA-256 of `?` if present, else zero).
-  4. `Module.name()` for each called imported Puck function in import order, then by first use for modules that only `x.f(...)` leads to: function hash (copied body), `SHA-256("<binding hash> <function hash>")` (bound body), or binding hash (declared interface).
-- **[Number inputs](lang.md#8-worlds):** Substitute defaults before comparing instances; equal values share an image. Nondefault values specialize image/shaders using build formula with `source_hash = module build_key`, zero `compiler_id`, and `given` = SHA-256 of UTF-8 unsigned decimal raw lanes (comma-separated per input, space-separated in declaration order).
-- **[Function hash](../bootstrap/Compiler/Products/Bodies.cs):** Hash module name, LF, [PIR text](pir.md), and `name hash\n` per referenced function/table in first-use order (callees first).
-- **Bodies travel** as PIR into callers unless the defining module is raw, implements an interface, has a cell, calls foreign code, or calls one that does. [Build associations](channel.md) store image/interface/shader digests; products embed neither `source_hash` nor `compiler_id`.
-- **[Interface](../bootstrap/Compiler/Products/Interface.cs):** `PUCKIFC` v13 stores module name, flags byte (`1` raw, `2` implements contract, `4` raw contract, `8` number inputs, `16` lane params, `32` `asker` params, `64` scripts), dependent types, inputs, ordered signatures/effects/facts, the views that each function may keep (a count, or 255 for all, and 4 bytes each: parameter, views on the way, and where it stays), shader restrictions, exported constants, and number inputs (with defaults) last. Export position gives ordinal. Generic functions record type param and per-version entries instead of an ordinal; flag 16 adds lane param/counts; flag 32 adds `asker` index + 1 (0 if none); flag 64 appends exported scripts. Implementations bind by interface hash (`W012`, `PKM22`).
+[Normalize module tokens](../bootstrap/Compiler/Products/Build.cs) from the start of the
+declaration through its last item. Drop comments, examples, properties and workloads.
+Separate tokens with LF across a line break and a space otherwise. Preserve a break on
+either side of an omitted block. End with LF and normalize CRLF to LF.
+
+For [compiler identity](../bootstrap/Compiler/Products/Identity.cs), take `puckc` and
+transitive `Puck.*` assemblies in ordinal name order without `.dll`. Clear the
+COFF timestamp, module ID, debug directory and data it points to. If the files cannot
+be read or no longer match the loaded assemblies, the fallback hashes the runtime
+description and loaded names and module IDs. This digest can vary between builds.
+
+[Build dependencies](../bootstrap/Compiler/Products/Session.cs) enter in this order.
+
+1. `implements [platform] <Interface>` carries the declared interface hash.
+2. An outstanding migration contributes `old` with the predecessor layout
+   hash. A completed one contributes `migrated` with a zero digest. So does
+   a migration with no predecessor when producing a build.
+3. Distinct [checker queries](../bootstrap/Compiler/Front/Doors.cs) follow first use.
+   `Module.name` includes the float overload. `Module.` asks about the module,
+   `Module.*` about the whole interface and `Module.?` about existence
+   (SHA-256 of `?` if present, zero otherwise). A constant can depend on a body.
+4. Each external Puck call in the module's external table contributes `Module.name()`.
+   Its value is the function hash for a copied body, SHA-256 of the UTF-8 text
+   `bindingHash functionHash` for a bound body or the binding hash for a declared interface.
+5. Append the function records below.
+
+[Number inputs](lang.md#8-worlds) use effective defaults. Equal inputs share code.
+For a specialization, use the base build key as `source_hash`, zero `compiler_id`
+and one dependency, `given`. Hash the UTF-8 unsigned decimal raw lanes, with commas
+between lanes and spaces between inputs in declaration order.
+
+[Function hashes](../bootstrap/Compiler/Products/Bodies.cs) cover the module name,
+LF, printed [PIR](pir.md) including the function's push block, then `name hash\n`
+per dependency in first-use order. The module name appears in fault messages.
+For a recursive cycle, leave internal hashes blank and hash the concatenated
+records in module order. Hash `name cycleHash` for each member.
+
+Bodies travel into callers unless the module is raw, implements an interface, has a
+cell or calls code whose body cannot travel. [Build associations](channel.md)
+map keys to products. Images carry neither source hash nor compiler ID.
+
+[PUCKIFC v13](../bootstrap/Compiler/Products/Interface.cs) writes the module name,
+a flags byte, dependency-ordered types, inputs, exports, optional scripts, generics,
+exported type indices, constants and optional number inputs with defaults.
+Flags mark raw (1), implementation (2), raw contract (4), numbers (8), lane parameters
+(16), asker parameters (32) and scripts (64). Implementations bind by interface hash.
+
+Export order gives ordinals. Each entry carries the name, signature, parameter and
+result types, effect, positional flag, names, shader restriction, facts and retained views.
+A byte counts the views (255 means all). Each uses four bytes for `Of, Deep, Into, At`.
+Flag 32 adds the asker index plus one, or zero for none. Generics record a type
+parameter and entries per version. Flag 16 adds the lane parameter and counts.
 
 ### What a function relies on
 
-[Each function's record](../bootstrap/Compiler/Products/Relied.cs) lists sorted `(question, answer)` pairs (`Module.name` = callee sentence with ranges/facts/effect; `Module.name()` = imported body hash).
-After the dependencies above, `build_key` appends one pair per function, tick, `begin`, `migrate`, entry, and shader stage:
+[Relied](../bootstrap/Compiler/Products/Relied.cs) sorts each function's questions by
+ordinal name. `Module.name` covers a callee's signature, ranges, facts and effect.
+`Module.name()` covers an imported body. Records follow functions in declaration
+order, then tick, `begin`, `migrate`, entry and shader stages.
 
 ```
 relied name = SHA-256(tag("puck.relied.v1") ‖ compiler_id ‖ u32 n ‖ (str question ‖ D answer)*n)
 ```
 
-Calling a function whose sentence (or imported body) is absent fails `PIR14`. Compiler-generated functions use their source function's record. `property` sentences are never relied upon.
-Note: `prove` facts in caller PIR are keyed by the function hash inside the [machine key](../bootstrap/Compiler/Products/Build.cs); imported constants/tables/types are keyed by checker queries; `property`/`example`/`workload`/comments never enter images.
+A missing dependency gives `PIR14`. Generated functions use their source
+function's record. A property supplies no proof to a caller. A `prove` instruction
+belongs to the caller's PIR and contributes to its machine key.
 
 ### Pieces of a function
 
-A [session](../bootstrap/Compiler/Products/Session.cs) caches five maps per function ([Pieces.cs](../bootstrap/Compiler/Products/Pieces.cs)): `bodies`, `inlined`, `emitted`, plus `prices` and `split` for loop splitting (`Adopt` copies the first three). No key stores source positions.
+A [checked body](../bootstrap/Compiler/Front/Checker.Kept.cs) can survive an
+edit if its text and local meanings match and imported queries still give
+the same answers. Bodies with diagnostics or compile-time calls are excluded.
+[Cached machine code](../bootstrap/Compiler/Products/Pieces.cs) depends on
+the calling convention, PIR and referenced symbols. Source positions can move,
+so cached statement offsets must follow the new instruction marks.
+See [reuse across processes](../bootstrap/Compiler/README.md#what-the-next-process-finds).
 
-| Piece | Key |
-|---|---|
-| [checked body](../bootstrap/Compiler/Front/Checker.Kept.cs) + lowered PIR | location, text, and meaning of referenced module names (signature w/o effect, constant value, type); `begin`/`tick` add state, inputs, random sources |
-| PIR after inlining | module name + function PIR; reused only if replaying inlining yields identical callee digests/counts |
-| machine code (both targets) | calling convention, inlined PIR, and referenced externals/tables/cells/inbound conventions |
-
-- Bodies with diagnostics or compile-time function calls are not cached. Effects, recursion, and example permissions run after all bodies.
-- Checked bodies drop after 8 unused builds; other caches drop at 32,768 entries. See [Compiler README](../bootstrap/Compiler/README.md#what-the-next-process-finds) for `serve`/`run` rebuilds and `Standby`.
-- **Both targets:** Every build compiles ISA 1 and ISA 2 ([targets](abi.md#1-the-puck-abi)). Checking, lowering, and inlining run once; later passes ask [Tier.cs](../bootstrap/Compiler/X64/Tier.cs) (e.g. `pdep`/`pext`, 3-input vector logic). Both `Tier.Low` and `Tier.Upper` currently set `Width = 32`, so vector width does not differentiate them today. Functions that never query `Tier` emit once; identical images emit only ISA 1 in the plan. Saves and recordings stay target-independent. Verified by `x86/ends`, `stub/ends`, `node/ends`, `build/one-function`, and `front/one-declaration`.
+Both [targets](abi.md#1-the-puck-abi) share import order, state layout,
+saves and recordings. [Tier](../bootstrap/Compiler/X64/Tier.cs) selects instructions.
+The emitter uses 32-byte vectors on both because it supports few EVEX forms.
+Identical images need only ISA 1 in the code table.
 
 ## 2. The plan's bytes
 
@@ -73,14 +120,16 @@ off    size  field
 | `sim_plan` | `SHA-256(tag("puck.simplan.v1") ‖ u32 kind ‖ u32 os ‖ sim section)` | state hash ([`layout.md` §9](layout.md#9-the-state-hash)) |
 | present schema | `SHA-256(tag("puck.present.v1") ‖ present section)` | present slots ([`layout.md` §10](layout.md#10-present-blocks-and-snapshot-tags)), frame program |
 
-Kind, OS, entry block, and run ordinal must agree (`PLN03`). A node plan has zero seats, ports, exports, asks, and answers, and three zero `u32` words in its present section (note: `Plan.Validate()` checks section layout rather than rejecting nonzero world-only counts on `PlanKind.Node`).
+Kind, OS, entry block and run ordinal must agree (`PLN03`). The composer
+emits no seats, ports, exports, asks or answers for a node and writes three
+zero words for its present section. `Plan.Validate` does not enforce all those zeros.
 
 ### The sim section, in order
 
 ```
-str     family              world family ('slice'), or 'node'
+str     family              world name, or 'node'
 u32     rate                ticks per second, dividing 50,400 (PLN04)
-u32     arena size          a multiple of 64 (spec/layout.md §6)
+u32     arena size          a positive multiple of 64 (spec/layout.md §6)
 u32     entry block         node plans: module instance exporting 'run' and workers; world plans: 0xFFFFFFFF (PLN03)
 u32     run ordinal         node plans: ordinal of 'run' in that image; world plans: 0xFFFFFFFF (PLN03)
 u32 n   code table          n mapped bindings (spec/image.md §4; acyclic, PLN06):
@@ -95,25 +144,33 @@ u32 n   schedule            each module instance block index once, in tick order
 u32 n   prev copies         {u32 from, u32 to, u32 length}: arena copies into '_world' before each tick
 u32 n   seats               {str key, D command layout, u32 offset in '_world', u32 places (0 for one record that is not
                              optional), D layout of the record of one place, u32 offset of the marks of its
-                             [players](input.md#where-a-player-is), u32 answer whose askers bring players here (or 0xFFFFFFFF),
+                             players, u32 answer whose askers bring players here (or 0xFFFFFFFF),
                              u32 offset in that optional answer of the byte that is 0 if the player stays (PLN16)}, sorted by key
 u32 n   ports               {str key, D record layout, u32 offset, u32 size, str source}, sorted by key
 u32 n   exports             {str key, D record layout, u32 offset, u32 size}, sorted by key
 u32 n   asks                {str key, D question layout, D answer layout, u32 offset, u32 places, u32 stride,
                              u32 question at, u32 answer at, u16 new (1 if each question starts a world),
-                             u32 key at, u32 key size (0 without a key: PLN16 if `new`), str source}, sorted by key;
-                             question and answer count from the record, the key from the question
+                             u32 key at, u32 key size (zero for an unkeyed ask and required zero with new), str source},
+                             sorted by key. Question and answer offsets start at the record, key at the question.
 u32 n   answers             {str key, D question layout, D answer layout, u32 block, u32 ordinal, u16 askers,
                              u16 later (1 for a script, which answers when it returns), u32 offset,
                              u32 stride, u32 answer at}, sorted by key; one row of `stride` bytes for each asker (PLN16)
-u32     rest                seconds of play that a world with a key runs on after the last question to it,
-                             or 0 without a key ([`for`](lang.md))
+u32     rest                quiet seconds before a keyed world can sleep (spec/input.md §5),
+                             or 0 without a key
 D       before              the plan that this one was composed against, or zero (§6)
 u32 n   migrations          {D from (predecessor arena digest), u32 n, ops[n] (§6)}, sorted by 'from'
 ```
 
-Indices start at 0; `0xFFFFFFFF` marks absent code/tick/migrate. Sorted keys use strict byte order.
-Block keys and `was` lists must be distinct (`PLN09`); blocks cannot overlap or leave arena (`PLN05`). First module instance starts ≥ 64 even if `_world` is empty.
+Indices start at zero. `0xFFFFFFFF` marks absent code, tick or migration.
+Sorted keys increase strictly. The node compares UTF-8 bytes and the C#
+reader compares UTF-16 code units. They agree on ASCII keys.
+Block keys and `was` lists must be distinct
+(`PLN09`). Blocks fit the arena without overlap (`PLN05`). The composer
+starts the first instance at or beyond byte 64 even when `_world` is empty.
+
+A [seat that receives players](input.md#where-a-player-is) is the only seat
+for its answer. The answer is immediate and has one asker per seat place.
+Total ask places and total answer rows each fit a `u16` in tick input (`PLN16`).
 
 ### The present and budget sections
 
@@ -130,47 +187,89 @@ See [budget section](budget.md#2-the-plans-budget-section).
 ```
 arena digest = SHA-256(tag("puck.arena.v1") ‖ u32 arena size ‖ u32 n ‖ (str key ‖ D layout ‖ u32 offset ‖ u32 size)*n)
 ```
+Hash blocks in plan order. Inputs point into `_world` or an earlier scheduled
+block (`PLN07`, `PLN08`). Seats, [ports and question rows](input.md#5-ports)
+fit `_world`. Seat lengths fit `u16`. Exports fit the arena.
 
-Hash blocks in plan order (equal digests allow identity copy). Input offsets land in `_world` or an earlier scheduled block (`PLN07`, `PLN08`).
-Seats, [ports, asks, and answer rows](input.md#5-ports) fit `_world`; seat lengths fit `u16`; exports fit the arena.
-Ports/exports use layout `T`; asks/answers use optional layouts (non-structs wrap in single-field struct `value`, or `places` for arrays). `source` is `World.export`.
-Answer ordinals point to compiler-added entries after module exports: `fn(ptr, ptr, ptr, u32)` for `asker` functions (state, question, answer slot, row) and `fn(ptr, ptr, ptr, u32) -> bool` for exported scripts (starts when question non-null; writes optional answer and returns `running` when null).
+Ports and exports use layout `T`. Questions and answers use optional layouts.
+A wrapper for a non-struct uses the field `value`, or `places` for arrays.
+`source` names `World.export`.
+
+Answer entries follow module exports. An `asker` function takes
+`(ptr state, ptr question, ptr answer, u32 row)`. A script takes the same
+arguments and returns `bool`. A non-null question starts it. A null question
+collects the optional answer and returns the running flag.
 
 ## 4. One tick, in order
 
-Use the running plan's schedule (including replay):
-1. **Switch** to prepared plan `B` before sealing input: run §6 migration into a fresh arena, unless the worker has filled it for a world that stood still. On `PLN20`, keep running plan/arena, report ([`input.md` §6](input.md#6-prepare-switch-and-report)), and seal input without switching. Co-edited worlds switch atomically.
-2. Save previous present half. Stage `prev` copies into a `_world` copy and validate against world layout before committing.
-3. Apply sealed input to `_world` ([`input.md` §5](input.md#5-ports)).
-4. In schedule order: run `begin(self, env)` named by §6 (tick 1 or switch), decide arrived questions, then run each `tick(self, env)` (followed by its due [scripts](lang.md#scripts)).
-5. Save returning [script](input.md#asking-for-a-function) answers and number new questions. Hash arena and extend chain with running plan and sealed input.
-6. Publish current + previous present halves ([`layout.md` §10](layout.md#10-present-blocks-and-snapshot-tags)).
+The [scheduler](../src/node/scheduler.puck) seals every input at an instant
+before any world ticks. Otherwise ports could read a peer's new state.
+Each world follows this order even on replay.
+
+1. Switch to the prepared plan before sealing input. Migrate into a fresh arena
+   unless the worker already did so. On `PLN20`, keep the running plan and arena,
+   [report refusal](input.md#6-prepare-switch-and-report) and seal without switching.
+   Co-edited worlds switch atomically.
+2. Stage `prev` copies in a copy of `_world` and validate it. If a present slot is
+   free, copy the previous half before committing the staged bytes.
+3. Apply [sealed input](input.md#5-ports) to `_world`.
+4. Run all due `begin` calls in schedule order, decide arrived questions, then run
+   scheduled ticks with their due [scripts](lang.md#scripts).
+5. Collect script answers, number new questions, hash the arena and extend the
+   chain with the running plan and sealed input.
+6. Publish [both halves](layout.md#10-present-blocks-and-snapshot-tags) if a slot
+   was available. Readers can pin both spare slots. The tick still completes.
+   Blending across a switch requires equal present schemas.
 
 ### Loops on several cores
 
-One thread runs the schedule; independent loops inside `tick` split across cores deterministically ([PIR §3.9](pir.md#39-steps-on-several-cores), [ABI §8](abi.md#8-a-loop-on-several-cores)):
+Worlds can run concurrently. One thread runs each world's schedule.
+A tick can split independent iterations across cores under
+[PIR §3.9](pir.md#39-steps-on-several-cores) and [ABI §8](abi.md#8-a-loop-on-several-cores).
 
-- **Free** ([Apart.cs](../bootstrap/Compiler/Lower/Apart.cs)): iterations read only pre-loop state or their own writes; carried values only count or reduce integers/bools via `+ - min max and or ^` (or keep last write). Per-iteration `stack` buffers live inside the loop. Loops with `return`/`break` qualify if post-exit writes go to a `stack` buffer copied after the loop (no loop-carried counters).
-- **Long enough** ([Splitting.cs](../bootstrap/Compiler/Products/Splitting.cs)): ≥ 40 µs on one Zen 2 core at max iterations, limit ≤ 2^20; grain targets ~5 µs (≥ 1/64 of iterations). Loops with `sat(to - from) / 2 <= grain` (`src/stub/team.puck:90`, up to `2 * grain + 1` iterations) or overlapping buffers stay on one core.
-- Plans admit on single-core tick time.
+[Independence](../bootstrap/Compiler/Lower/Apart.cs) allows reads of pre-loop
+state or the iteration's own writes. Carried values may count, reduce integers
+or booleans with `+ - min max and or ^`, or retain the last write.
+Per-iteration scratch belongs inside the loop. With `return` or `break`,
+stage writes in a stack buffer and copy after the loop so later iterations
+cannot commit. This case excludes carried counters.
+
+[Splitting](../bootstrap/Compiler/Products/Splitting.cs) requires a bound of at
+most 2²⁰ and an estimate of at least 40 µs on Zen 2 at that bound. Each range
+targets 5 µs and at least 1/64 of the iterations. Overlap, a busy or absent
+[helper team](../src/stub/team.puck), or `sat(to - from) / 2 <= grain`
+keeps the loop on one core.
 
 ### A tick that fails
 
-If a [fault](abi.md#9-a-fault-in-the-code-of-a-world) occurs, or sealed input/`prev` copies fail layout checks, that world stops at its last completed tick. Other worlds finish the instant and continue (ports reading the stopped world become `none`; questions wait).
+A [fault](abi.md#9-a-fault-in-the-code-of-a-world) or invalid input or `prev`
+copy stops that world at its last completed tick. Other worlds continue.
+Ports reading it return `none`. Questions wait.
 
-- Each tick keeps a page-digested backup (reusing [state hash](layout.md#9-the-state-hash) digests; copies only modified pages). On fault, changed pages restore from backup.
-- After any fault, all world arenas are verified and restored at instant end (logging `NOD31` if cross-world corruption occurred). Unfaulted or out-of-arena writes are not detected.
-- **Recovery:** Every accepted edit retries stopped worlds (changed plans migrate from last good tick; unchanged plans wait until changed worlds finish one tick). Refused first ticks on a new plan roll back to the prior plan/state. Faults in `migrate` refuse the edit for all worlds.
-- On stop, the node saves all worlds and stores the failed tick's sealed input. `ends_by_itself` in [scheduler.puck](../src/node/scheduler.puck) governs process lifetime: `puckc run` waits for edits; player mode exits with `NOD32` if the windowed world stopped; servers/background stops keep running; fixed-tick runs continue while any world ticks.
+The node backs up changed pages using [state digests](layout.md#9-the-state-hash).
+On a fault it checks every live arena and restores changed pages. `NOD31` reports
+a write to another world's state. This cannot detect writes outside the arenas
+or corruption that triggers no fault.
+
+A failed first tick rolls back the switch. A fault in `migrate` refuses the
+joint edit. An accepted edit retries stopped worlds from their last good tick.
+Unchanged worlds wait for changed worlds to finish one tick.
+
+The node saves all worlds and the failed tick's sealed input. A live editor
+can retry. Player mode exits with `NOD32` if the displayed world stops.
+Servers continue. A fixed-tick run continues while any world can tick.
 
 ## 5. Present fields
 
-Each shown field copies `length` bytes from arena `from` to present `to`; both ranges must fit (`PLN08`).
+Each field copies `length` bytes from arena offset `from` to present
+offset `to`. Both ranges must fit (`PLN08`).
 
 ## 6. Migration programs
 
-Validate all writes against candidate arena and all reads against read-only predecessor before running (`PLN11`). Zero gaps and apply candidate defaults.
-Each program starts with `u32 count`, then `count` ops (`u8 opcode`, 3 zero bytes, payload):
+Before execution, check writes against the new arena and reads against
+the read-only predecessor (`PLN11`). Zero gaps and apply the new defaults.
+Each program starts with `u32 count`, then `count` operations. Each starts with a
+[little-endian u32 opcode](../src/std/programs.puck) followed by its payload.
 
 | Op | Payload | Effect |
 |---|---|---|
@@ -189,30 +288,32 @@ Each program starts with `u32 count`, then `count` ops (`u8 opcode`, 3 zero byte
 
 Opcode 6 is unused. Only `puckc run` emits `hold`, `gone`, and `mend` (`puck-channel release` refuses them).
 Unchanged recomposed worlds keep their existing plan.
-Emit derived writes ([`layout.md` §7](layout.md#7-zeroing-and-what-migrations-derive)) and clear handles before `call` (only when layout changes with pending `migrate`).
+[Derived writes](layout.md#7-zeroing-and-what-migrations-derive) and handle
+clearing precede `call`. A pending `migrate` runs only on a layout change.
 
-A plan has the migration from the one that it was composed against, and names it as `before`. A world that slept through
-several edits, or that a launch starts from a save of an earlier plan, first brings its state up to today and only then runs.
-Each step takes the newest plan on that way with an entry for the arena that the step before left, and runs its migration.
-The `begin` of a module that a plan on the way added runs at the end of that step, since the next `migrate` can read what it
-wrote. Those of the last plan run in the first tick, as after any switch.
+The composer sets `before` to the predecessor plan digest. Equal arena digests
+allow a direct copy. Otherwise the plan needs a migration from the old arena.
 
-All steps are one switch before one tick. Until then the world does not tick, takes and asks no question, and its ports read
-`none`. If a step fails (`NOD34`), or the way ends before today's plan (`PLN10`), or the first tick fails, nothing of it
-counts: the save stays as it was, the world stands still as a stopped one, its questions wait, and the log says why. The next
-edit tries again. A mended `migrate` reaches such a world only if its plan has an entry for the arena of the save, or for one
-on the way that can be reached. A world that ticks when an edit is refused plays on.
+A sleeping world, save, boot schedule or recording can span several edits.
+The worker follows `before` backwards to the newest plan that accepts the
+current arena, migrates a copy and repeats until it reaches the target.
+Intermediate plans never tick or answer. Their new instances run `begin`
+because the next migration can read those writes. A world that has never
+ticked begins only on the final plan. The final plan runs its starts at the tick.
 
-A switch of a boot schedule that comes before the first tick, and each switch of a recording, may span several edits too.
-They are one switch at that tick, and the world waits before it until the worker has the state.
+All steps form one switch. While waiting, ports read `none` and questions wait.
+A failed step (`NOD34`), missing path (`PLN10`) or failed first tick preserves
+the old save. The stopped world retries on the next edit. A repair must accept
+the saved arena or one reachable from it. A running world continues on refusal.
 
 See [arena reuse](abi.md#6-gates-and-retirement-epochs).
 Blocks with `migrate` emit an empty marker entry with `from = SHA-256(tag("puck.migrated.v1") ‖ str block key ‖ UTF-8 migrate tokens)` (space-separated).
-The zero-digest entry lists all `begin` ops in block order; predecessor entries list only new instances' `begin` ops.
+The zero-digest entry lists all `begin` operations in block order. It is
+absent when empty. Predecessor programs start only new instances.
 
 ## 7. What compose refuses
 
-Truncated plan: `PLN01`. Noncanonical bytes: `PLN99`. Invalid code index or cycle: `PLN06`.
+A truncated section gives `PLN01`, noncanonical bytes `PLN99` and an invalid code index or import cycle `PLN06`.
 
 ## Example of a build key
 

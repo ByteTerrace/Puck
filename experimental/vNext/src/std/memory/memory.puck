@@ -10,7 +10,8 @@
 /// Give `room` an element type, a count and a source. It returns a writable view of that many elements, with every byte
 /// zero. It returns `none` if the source cannot supply the memory or the view would exceed [Views.most] bytes.
 ///
-/// To resize a view, pass the whole view as the third argument and use the same source and element type.
+/// To resize a view, pass the whole view as the third argument and use the same source and element type. A view of
+/// other memory, such as a `stack` array, must never be passed: a heap would spoil what lies beside it.
 ///
 ///     let longer = room([u64; 2 * count], &from, all) else { return none }
 ///

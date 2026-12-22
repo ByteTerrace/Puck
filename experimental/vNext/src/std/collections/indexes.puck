@@ -34,6 +34,7 @@ import Hashes
 /// The slots of the index, and how many of them hold a number.
 export struct Index {
   /// The memory of the index: a power of two of slots, each zero or the high half of a hash beside a number plus one.
+  /// For [Growable] it must be empty or come from the source that the index grows from, so never a `stack` array.
   slots: &[u64]
   /// How many slots hold a number.
   count: u32 = 0

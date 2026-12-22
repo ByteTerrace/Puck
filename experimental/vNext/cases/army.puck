@@ -68,7 +68,7 @@ fn step(u: &Unit) {
     u.stays = u.stays - 1
     return
   }
-  let next = Queues.peek(of = &u.orders, index = 0) else { return }
+  let next = Queues.get(of = &u.orders, index = 0) else { return }
   if not walk(u = &u, to = next.at) { return }
   u.stays = next.wait
   let done = Queues.pop(from = &u.orders) else { return }

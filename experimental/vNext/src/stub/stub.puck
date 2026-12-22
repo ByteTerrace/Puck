@@ -63,11 +63,11 @@ entry(start: ptr) -> u32 {
   if not first and verb != "run" { return usage() }
   if not Terminal.take_store(root = store) { return u32(Exit.refused) }
   if first { return ended(code = first_install(), trial = false) }
-  Os.listen_quit()
+  let unheard = Os.listen_quit()
   let asked = stack(Asked)
   if not asked.read_asked() { return usage() }
   let trial = asked.flags & trying != 0
-  return ended(code = asked.launch(trial), trial = trial)
+  return ended(code = asked.launch(trial = trial, unheard = unheard), trial = trial)
 }
 
 // Suppress exit dialogs after a trial so the selector can fall back or display its own message.
@@ -198,8 +198,17 @@ struct Launch {
   order: [u32 in 0..Boots.worlds_most; Boots.worlds_most]      // The rows as the boot record has them.
 }
 
-fn launch(asked: &Asked, trial: bool) -> u32 {
+// [unheard] is what the OS took no handler for ([Os.listen_quit]). Only here is there a log that can say it.
+fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
   if not Terminal.enter(create = false, who = "the launcher") { return u32(Exit.refused) }
+  if length(unheard) > 0 {
+    let w = stack(Texts.Writer)
+    w.to = stack([u8; 256])
+    w.write("the system does not let the launcher hear ")
+    w.write(unheard)
+    w.write("\n")
+    if let line = w.written() { Terminal.note(text = line) }
+  }
   let r = stack(Installs.Record)
   if Views.is_zero(of = asked.server) and r.read() == .whole { asked.server = r.server }
   Http.set_server(at = address(asked.server))
