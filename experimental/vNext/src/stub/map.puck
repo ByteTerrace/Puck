@@ -120,7 +120,7 @@ fn fill(entries: &[Entry]) -> Pkm.Refusal {
     let refused = e.fill_slots(&entries)
     if refused != .none { return refused }
     let code = e.image.constants_at
-    let rest = wrap(e.image.extent - code)
+    let rest: u32 = wrap(e.image.extent - code)
     // Modules containing only state or generic functions emit zero code bytes.
     if (code > 0 and not Os.protect(at = e.at, bytes = code, executable = true))
         or (rest > 0 and not Os.protect(at = e.at + code, bytes = rest, executable = false))
