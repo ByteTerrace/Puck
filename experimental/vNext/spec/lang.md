@@ -426,7 +426,7 @@ const largest: u32 = {
 
 - `cave[y][x]` indexes in shaders too; `cave[y]` gives a row view.
 - Unsized constant tables infer length (`const rails: [Rail] = [...]`, then `length(rails)` acts as a literal); private tables may omit element type (`const all = [3, 5, 9]` is `[i32; 3]`).
-- Constants may hold text (`const greeting = "hello"`, `text: [u8]` table members). Two views of equal element type (no padding, floats, or nested views, `T011`) compare by length and bytes (`keywords[i].text == w`; mismatched fixed lengths fail `R011`). Early-exit loops matching table text dispatch by length and first 8 bytes.
+- Constants may hold text (`const greeting = "hello"`, `text: [u8]` table members). Two views of equal element type (no padding, floats, or nested views, `T011`) compare by length and bytes, in place up to 32 bytes of a known length and else by `Views.equal` of std, which needs no `import` (`keywords[i].text == w`; mismatched fixed lengths fail `R011`). Early-exit loops matching table text dispatch by length and first 8 bytes.
 - A member `[T]` of a constant's struct takes a list of numbers or payload-free enums, of any length per row: `Recipe(name = "bread", needs = [.flour, .water])` for `struct Recipe { name: [u8] needs: [Item] }`. `recipes[i].needs` is a view.
 - Constants may call local simulation functions and imports with [traveling bodies](plan.md#1-products-and-their-keys) (4,194,304 steps per call), passing constant tables as views or blocks. See [Angles](../src/std/maths/angles.puck).
 

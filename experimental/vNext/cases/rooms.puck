@@ -6,7 +6,6 @@ import Lists
 import Maps
 import Memory
 import Rooms
-import Views
 
 /// A word by where it first stands in the text, and how often the text has it.
 export struct Word { start: u32 = 0 end: u32 = 0 times: u32 = 0 }
@@ -15,7 +14,7 @@ export struct Word { start: u32 = 0 end: u32 = 0 times: u32 = 0 }
 fn is_word(text: [u8], words: [Word], place: u32, spelled: [u8]) -> bool {
   let word = words[place] else { return false }
   let bytes = text[word.start..word.end] else { return false }
-  return Views.equal(a = bytes, b = spelled)
+  return bytes == spelled
 }
 
 // Counts the word from [start] up to [end] of [text]. Returns `false` if there is no room.
