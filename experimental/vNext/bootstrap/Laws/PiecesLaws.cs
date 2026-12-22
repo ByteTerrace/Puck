@@ -167,8 +167,8 @@ public static class PiecesLaws {
     public static void Kept() {
         var (why, kept) = Run(MappedModules.Reached(MappedModules.Sources("src/std"), "Primes", "Sha256"));
         Assert.Equal(null, why, "an edit against a build from nothing");
-        Assert.True(kept.KeptChecked > 0 && kept.KeptInlined > 0 && kept.KeptEmitted > 0, $"nothing is kept of a stage: {kept.KeptChecked} checked, {kept.KeptInlined} inlined, {kept.KeptEmitted} emitted");
-        Console.WriteLine($"build/one-function: {Steps.Length} incremental edits matched clean builds (reused {kept.KeptChecked} checked, {kept.KeptInlined} inlined, {kept.KeptEmitted} emitted)");
+        Assert.True(kept.KeptChecked > 0 && kept.KeptEmitted > 0, $"nothing is kept of a stage: {kept.KeptChecked} checked, {kept.KeptEmitted} emitted");
+        Console.WriteLine($"build/one-function: {Steps.Length} incremental edits matched clean builds (reused {kept.KeptChecked} checked, {kept.KeptEmitted} emitted)");
     }
 
     static (string? Why, Pieces Kept) Run(IEnumerable<Source> std) {

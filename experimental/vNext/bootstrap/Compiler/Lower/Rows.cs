@@ -8,7 +8,7 @@ namespace Puck.Compiler;
 
 /// <summary><c>Front.Passes</c>, which says in which order they run.</summary>
 [Flags]
-public enum Passes : uint { Carry = 1, Thread = 2, Choose = 4, Group = 8, Widen = 16, Tabulate = 32, Tables = 64, Unroll = 128, Pair = 256, Deposit = 512, Number = 1024, Clean = 2048, Told = 4096, Find = 8192 }
+public enum Passes : uint { Carry = 1, Thread = 2, Choose = 4, Group = 8, Widen = 16, Tabulate = 32, Tables = 64, Unroll = 128, Pair = 256, Deposit = 512, Number = 1024, Clean = 2048, Told = 4096, Find = 8192, Inline = 16384 }
 
 /// <summary>A function as the rows of <c>Pir</c>, for the passes that <c>src/compiler</c> holds, and what they make of it as a function again.</summary>
 public sealed unsafe class Rows {
@@ -32,6 +32,22 @@ public sealed unsafe class Rows {
     [StructLayout(LayoutKind.Sequential)]
     struct Part { public Span Params; public uint First, End, Owner, Parent; }
 
+    /// <summary><c>Pir.Param</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    struct Given { public uint Name, Number, Numbered, Holds, Times, Behind; }
+
+    /// <summary><c>Pir.Function</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    struct Whole {
+        public uint Name, Kinds, Push, X, Y, Z, Depth;
+        public ulong Calls;
+        public Span Params, Gives, Takes, Steps, Values, Regions, Operands, Numbers, Distances, Fillers, Names;
+    }
+
+    /// <summary><c>Inliner.Says</c>.</summary>
+    [Flags]
+    public enum Says : byte { None, Kept = 1, Stays = 2 }
+
     /// <summary><c>Front.Passing</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct Passing {
@@ -43,7 +59,7 @@ public sealed unsafe class Rows {
         [MarshalAs(UnmanagedType.I1)] public bool Changed, FindsTables;
         public uint Way;
         public nint Rules;
-        public Tree.View Tables, Found;
+        public Tree.View Tables, Found, Functions, Says;
     }
 
     /// <summary>Where the passes of this thread work.</summary>
@@ -69,19 +85,7 @@ public sealed unsafe class Rows {
         if (Front.Passed(null)) return (f, false, []);
         var rows = new Rows(f, module);
         Passing job = new() { Which = which, Way = way, Worked = worked.Worked, Start = worked.Start, Rules = rules != 0 || module is null ? rules : Front.Ruled };
-        fixed (Span* tables = CollectionsMarshal.AsSpan(rows.Tables))
-        fixed (Stage* steps = CollectionsMarshal.AsSpan(rows.Steps))
-        fixed (Held* values = CollectionsMarshal.AsSpan(rows.Values))
-        fixed (Part* regions = CollectionsMarshal.AsSpan(rows.Regions))
-        fixed (uint* operands = CollectionsMarshal.AsSpan(rows.Operands))
-        fixed (UInt128* numbers = CollectionsMarshal.AsSpan(rows.Numbers))
-        fixed (byte* names = CollectionsMarshal.AsSpan(rows.Names)) {
-            (job.Steps, job.Values, job.Regions) = (new(steps, rows.Steps.Count), new(values, rows.Values.Count), new(regions, rows.Regions.Count));
-            (job.Operands, job.Numbers, job.Names) = (new(operands, rows.Operands.Count), new(numbers, rows.Numbers.Count), new(names, rows.Names.Count));
-            job.Tables = new(tables, rows.Tables.Count);
-            Front.Passed(&job);
-            worked = (job.Worked, job.Start);
-        }
+        rows.Pass(ref job);
         var found = new List<Instr[]>();
         if (finds) {
             for (var all = job.Found.Of<uint>(); all.Length != 0; all = all[(1 + (int)all[0])..]) {
@@ -90,6 +94,41 @@ public sealed unsafe class Rows {
             }
         }
         return (job.Changed ? rows.Back(f, job) : f, job.FindsTables, found);
+    }
+
+    void Pass(ref Passing job) {
+        fixed (Span* tables = CollectionsMarshal.AsSpan(Tables))
+        fixed (Stage* steps = CollectionsMarshal.AsSpan(Steps))
+        fixed (Held* values = CollectionsMarshal.AsSpan(Values))
+        fixed (Part* regions = CollectionsMarshal.AsSpan(Regions))
+        fixed (uint* operands = CollectionsMarshal.AsSpan(Operands))
+        fixed (UInt128* numbers = CollectionsMarshal.AsSpan(Numbers))
+        fixed (byte* names = CollectionsMarshal.AsSpan(Names))
+        fixed (Passing* at = &job) {
+            (job.Steps, job.Values, job.Regions) = (new(steps, Steps.Count), new(values, Values.Count), new(regions, Regions.Count));
+            (job.Operands, job.Numbers, job.Names) = (new(operands, Operands.Count), new(numbers, Numbers.Count), new(names, Names.Count));
+            job.Tables = new(tables, Tables.Count);
+            Front.Passed(at);
+        }
+        worked = (job.Worked, job.Start);
+    }
+
+    /// <summary>
+    /// Puts small functions of <paramref name="m"/> into those that call them (<c>Inliner.run</c>). A function that nothing changes comes back itself.
+    /// </summary>
+    public static Module Inlined(Module m, Func<Function, Says> says) {
+        if (Front.Passed(null) || m.Functions.Count == 0) return m;
+        var rows = new Rows(m);
+        var said = m.Functions.Select(says).ToArray();
+        var wholes = rows.wholes.ToArray();
+        Passing job = new() { Which = Passes.Inline, Worked = worked.Worked, Start = worked.Start };
+        fixed (Whole* functions = wholes)
+        fixed (Says* each = said)
+        fixed (Given* givens = CollectionsMarshal.AsSpan(rows.givens)) {
+            (job.Functions, job.Says, job.Params) = (new(functions, wholes.Length), new(each, said.Length), new(givens, rows.givens.Count));
+            rows.Pass(ref job);
+        }
+        return m with { Functions = m.Functions.Select((f, k) => wholes[k].Steps.At == rows.wholes[k].Steps.At ? f : f with { Body = new Reading(rows, job, wholes[k], f.Name).Region(0) }).ToArray() };
     }
 
     static Function Passed(Function f, Passes which, Func<Instr, bool> any) => Rewrite.All(f.Body).Any(any) ? Passed(f, which).Made : f;
@@ -135,13 +174,42 @@ public sealed unsafe class Rows {
     readonly List<Value> named = [];
     readonly Dictionary<string, uint> at = new(StringComparer.Ordinal);
 
+    /// <summary>For the rows of a module: each function, what is said of the parameters of all, the function that each instruction is of, and the numbers of functions from 1.</summary>
+    readonly List<Whole> wholes = [];
+    readonly List<Given> givens = [];
+    readonly List<string> homes = [];
+    readonly Dictionary<string, uint>? callees;
+    /// <summary>Where the rows of the function begin that is being added. Its numbers count from there.</summary>
+    Whole own;
+
     Rows(Function f, Module? module) {
         this.module = module;
         Add(f.Body, uint.MaxValue, 0);
     }
 
+    Rows(Module m) {
+        callees = m.Functions.Select((f, k) => (f.Name, k)).ToDictionary(f => f.Name, f => (uint)f.k + 1, StringComparer.Ordinal);
+        foreach (var f in m.Functions) {
+            own = new() { Depth = (uint)f.Depth, Params = Here(givens.Count), Steps = Here(Steps.Count), Values = Here(Values.Count), Regions = Here(Regions.Count), Operands = Here(Operands.Count), Numbers = Here(Numbers.Count), Names = Here(Names.Count) };
+            var parameters = f.Params.ToList();
+            for (var k = 0; k < parameters.Count; k++) {
+                var holds = k < f.Holds.Count ? f.Holds[k] : default;
+                givens.Add(new() { Holds = (uint)holds.Bytes, Times = holds.Times is { } n ? (uint)parameters.IndexOf(n) : uint.MaxValue });
+            }
+            Add(f.Body, uint.MaxValue, 0);
+            homes.AddRange(Enumerable.Repeat(f.Name, instructions.Count - homes.Count));
+            wholes.Add(own with {
+                Params = Up(own.Params, givens.Count), Steps = Up(own.Steps, Steps.Count), Values = Up(own.Values, Values.Count), Regions = Up(own.Regions, Regions.Count),
+                Operands = Up(own.Operands, Operands.Count), Numbers = Up(own.Numbers, Numbers.Count), Names = Up(own.Names, Names.Count),
+            });
+        }
+        static Span Here(int at) => new() { At = (uint)at };
+        static Span Up(Span begun, int end) => begun with { Count = (uint)end - begun.At };
+    }
+
     /// <summary>The number of what <paramref name="i"/> names, or 0 where two that name the same need not give the same.</summary>
     uint Member(Instr i) {
+        if (callees is not null) return i is Pir.Call made ? callees.GetValueOrDefault(made.Callee) : 0;
         if (module is null) return 0;
         var name = i switch { Lookup l => "table " + l.Table, AddressOf a => a.Symbol, Pir.Call { Results.Count: > 0 } c => "call " + c.Callee, _ => null };
         if (name is null) return 0;
@@ -154,49 +222,51 @@ public sealed unsafe class Rows {
     }
 
     Span Define(IEnumerable<Value> values, uint step, uint region) {
-        var from = named.Count;
+        var from = (uint)Values.Count - own.Values.At;
+        var count = 0u;
         foreach (var v in values) {
-            at[v.Name] = (uint)named.Count;
+            at[v.Name] = from + count++;
             named.Add(v);
             var start = Names.Count;
             CollectionsMarshal.SetCount(Names, start + Encoding.UTF8.GetByteCount(v.Name));
             Encoding.UTF8.GetBytes(v.Name, CollectionsMarshal.AsSpan(Names)[start..]);
-            Values.Add(new() { Kind = (byte)v.Type.Kind, Lanes = (byte)v.Type.Lanes, Open = (ushort)v.Type.At, Name = new() { At = (uint)start, Count = (uint)(Names.Count - start) }, Step = step, Region = region });
+            Values.Add(new() { Kind = (byte)v.Type.Kind, Lanes = (byte)v.Type.Lanes, Open = (ushort)v.Type.At, Name = new() { At = (uint)start - own.Names.At, Count = (uint)(Names.Count - start) }, Step = step, Region = region });
         }
-        return new() { At = (uint)from, Count = (uint)(named.Count - from) };
+        return new() { At = from, Count = count };
     }
 
     uint Add(Region r, uint owner, uint parent) {
-        var number = (uint)Regions.Count;
-        Regions.Add(new() { Params = Define(r.Params, uint.MaxValue, number), First = (uint)Steps.Count, Owner = owner, Parent = parent });
+        var number = (uint)Regions.Count - own.Regions.At;
+        Regions.Add(new() { Params = Define(r.Params, uint.MaxValue, number), First = (uint)Steps.Count - own.Steps.At, Owner = owner, Parent = parent });
         foreach (var i in r.Body) {
             var here = Steps.Count;
+            var self = (uint)here - own.Steps.At;
             var step = StepOf(i);
             var from = Operands.Count;
             foreach (var u in i.Uses) Operands.Add(at[u.Name]);
-            step.Operands = new() { At = (uint)from, Count = (uint)(Operands.Count - from) };
-            step.Results = Define(i.Defines, (uint)here, number);
+            step.Operands = new() { At = (uint)from - own.Operands.At, Count = (uint)(Operands.Count - from) };
+            step.Results = Define(i.Defines, self, number);
             instructions.Add(i);
             step.Symbol = step.Mark = (uint)instructions.Count;
             step.Member = Member(i);
             Steps.Add(step);
             if (i is Loop l) {
-                step.Region = Add(l.Body, (uint)here, number);
+                step.Region = Add(l.Body, self, number);
             } else if (i is If x) {
-                step.Region = Add(x.Then, (uint)here, number);
-                step.Other = x.Else is null ? 0 : Add(x.Else, (uint)here, number);
+                step.Region = Add(x.Then, self, number);
+                step.Other = x.Else is null ? 0 : Add(x.Else, self, number);
             } else {
                 continue;
             }
             Steps[here] = step;
         }
-        CollectionsMarshal.AsSpan(Regions)[(int)number].End = (uint)Steps.Count;
+        CollectionsMarshal.AsSpan(Regions)[(int)(own.Regions.At + number)].End = (uint)Steps.Count - own.Steps.At;
         return number;
     }
 
     Span Lanes(params ReadOnlySpan<UInt128> lanes) {
         Numbers.AddRange(lanes);
-        return new() { At = (uint)(Numbers.Count - lanes.Length), Count = (uint)lanes.Length };
+        return new() { At = (uint)(Numbers.Count - lanes.Length) - own.Numbers.At, Count = (uint)lanes.Length };
     }
 
     static UInt128 Bits(BigInteger n) => (UInt128)(Int128)BigInteger.Clamp(n, (BigInteger)Int128.MinValue, (BigInteger)Int128.MaxValue);
@@ -261,18 +331,21 @@ public sealed unsafe class Rows {
         readonly ReadOnlySpan<uint> operands;
         readonly ReadOnlySpan<UInt128> numbers;
         readonly Value[] values;
+        /// <summary>The name of the function that is read, if there are many.</summary>
+        readonly string? home;
 
-        public Reading(Rows rows, in Passing job) {
-            this.rows = rows;
-            steps = job.MadeSteps.Of<Stage>();
-            regions = job.MadeRegions.Of<Part>();
-            operands = job.MadeOperands.Of<uint>();
-            numbers = job.MadeNumbers.Of<UInt128>();
-            var from = job.MadeValues.Of<Held>();
-            var names = job.MadeNames.Of<byte>();
+        public Reading(Rows rows, in Passing job, in Whole of = default, string? home = null) {
+            (this.rows, this.home) = (rows, home);
+            steps = Its<Stage>(job.MadeSteps, of.Steps);
+            regions = Its<Part>(job.MadeRegions, of.Regions);
+            operands = Its<uint>(job.MadeOperands, of.Operands);
+            numbers = Its<UInt128>(job.MadeNumbers, of.Numbers);
+            var from = Its<Held>(job.MadeValues, of.Values);
+            var names = Its<byte>(job.MadeNames, of.Names);
+            ReadOnlySpan<T> Its<T>(Tree.View all, Span own) where T : unmanaged => home is null ? all.Of<T>() : all.Of<T>().Slice((int)own.At, (int)own.Count);
             // The value whose name begins at a byte.
-            var known = new int[rows.Names.Count];
-            for (var k = 0; k < rows.Values.Count; k++) known[rows.Values[k].Name.At] = k;
+            var known = new int[home is null ? rows.Names.Count : 0];
+            for (var k = 0; known.Length != 0 && k < rows.Values.Count; k++) known[rows.Values[k].Name.At] = k;
             values = new Value[from.Length];
             for (var k = 0; k < values.Length; k++) {
                 var v = from[k];
@@ -294,6 +367,14 @@ public sealed unsafe class Rows {
         }
 
         Instr Step(in Stage s) {
+            var made = Made(s);
+            if (s.Symbol == s.Mark || s.Symbol == 0) return made;
+            // It stood in another function, and stands where that was called.
+            var (at, was, of) = (rows.instructions[(int)s.Mark - 1].Mark, made.Mark, rows.homes[(int)s.Symbol - 1]);
+            return made with { Mark = new(at.At, was.In ?? of, was.In is null ? was.At : was.Of) };
+        }
+
+        Instr Made(in Stage s) {
             var reads = new Value[s.Operands.Count];
             for (var k = 0; k < reads.Length; k++) reads[k] = values[operands[(int)s.Operands.At + k]];
             var gives = Run(s.Results);
@@ -335,12 +416,12 @@ public sealed unsafe class Rows {
             72 => new Extract(gives[0], reads[0], (int)s.Number),
             74 => new Pir.Load(gives[0], reads[0], (int)s.Number),
             75 => new Pir.Store(reads[0], reads[1], (int)s.Number),
-            79 => new Offset(gives[0], reads[0], (int)s.Number),
+            79 => new Offset(gives[0], reads[0], (int)s.Number) { Holds = new((int)s.Holds, reads.Length > 1 ? reads[1] : null) },
             87 => new Indexed(gives[0], reads[0], reads[1], (int)s.Number),
             92 => new Loop(gives, (s.Traits & 2) != 0, s.Number, reads, Region(s.Region)),
             94 => new Yield(reads),
             95 => (s.Traits & 1) == 0 ? new Next(reads, null) : new Next(reads[..^1], reads[^1]),
-            _ => throw new InvalidOperationException($"a pass made a step of kind {s.Op}, which `Front.Passes.cs` does not read"),
+            _ => throw new InvalidOperationException($"a pass made a step of kind {s.Op}, which `Rows` does not read"),
         };
     }
 }

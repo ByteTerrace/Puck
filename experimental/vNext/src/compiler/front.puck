@@ -21,6 +21,7 @@ import Formulas
 import Grammar
 import Held
 import Instructions
+import Inliner
 import LayoutWriter
 import Layouts
 import Listing
@@ -184,6 +185,7 @@ export flags Passes: u32 {
   clean = 2048         /// [Unused.remove].
   told = 4096          /// No pass: [Values.Given.told].
   find = 8192          /// No pass: [Values.Given.asks]. The function stays as it is.
+  inline = 16384       /// [Inliner.run], over many functions and alone.
 }
 
 /// What passes work in. It lies at the start of its own arena.
@@ -191,6 +193,7 @@ export struct Worked { code: Edited.Code made: Edited.Written }
 
 /// A function for [passes], and what they make of it.
 export struct Passing {
+  /// For `inline` the rows of all functions, one after another.
   body: Pir.Body
   /// The function that they made, until [passes] is called again with the same [worked].
   steps: [Pir.Step]
@@ -210,6 +213,9 @@ export struct Passing {
   rules: ptr           /// What [rules] gave, for `number`.
   tables: &[Pir.Span]  /// [Values.Given.tables].
   found: [u32]         /// What [Values.number] finds.
+  /// The functions for `inline` and what is said of each. That is written over them which was made of them.
+  functions: &[Pir.Function]
+  says: [Inliner.Says]
 }
 
 /// Runs passes over a function. Returns `false` if the system gives no memory.
@@ -222,9 +228,10 @@ export fn passes(job: &Passing, by: &Pages.System) -> bool {
   let c = &all.code
   if job.start == 0 { job.start = c.room.arena.mark() }
   c.room.arena.reset(min(job.start, 1 << 30))
-  Edited.forget(&c, &all.made)
-  Edited.read(&c, &job.body)
+  Edited.forget(&c, &all.made, false)
   let which = job.which
+  if which & .inline == .inline { return inlined(&c, &all.made, &job) }
+  Edited.read(&c, &job.body)
   if which & .carry == .carry { Regions.carry(&c) }
   if which & .unroll == .unroll { Loops.unroll(&c, false) }
   if which & .pair == .pair { Loops.unroll(&c, true) }
@@ -254,6 +261,27 @@ export fn passes(job: &Passing, by: &Pages.System) -> bool {
   job.operands = all.made.operands.used()
   job.numbers = c.numbers.used()
   job.names = c.names.used()
+  return not c.room.full
+}
+
+positional fn inlined(c: &Edited.Code, to: &Edited.Written, job: &Passing) -> bool {
+  let m = stack(Pir.Module)
+  c.room.push_all(&m.functions, job.functions)
+  c.room.push_all(&m.params, job.body.params)
+  c.room.push_all(&m.steps, job.body.steps)
+  c.room.push_all(&m.values, job.body.values)
+  c.room.push_all(&m.regions, job.body.regions)
+  c.room.push_all(&m.operands, job.body.operands)
+  c.room.push_all(&m.numbers, job.body.numbers)
+  c.room.push_all(&m.names, job.body.names)
+  Inliner.run(&c, &to, &m, job.says)
+  for k in 0..length(job.functions) { job.functions[k] = m.functions.get(u32(k)) else { break } }
+  job.steps = m.steps.used()
+  job.values = m.values.used()
+  job.regions = m.regions.used()
+  job.operands = m.operands.used()
+  job.numbers = m.numbers.used()
+  job.names = m.names.used()
   return not c.room.full
 }
 
