@@ -1,4 +1,4 @@
-// Missing: Cross-line implications (`R002`). (design/primitives, obstacle 2)
+// Missing: Cross-line implications (`R002`).
 module Obstacle
 fn f(det: i64 in 0..=10, a: i64 in 0..=10) -> i64 {
   let s = if det > 0 then a else 0

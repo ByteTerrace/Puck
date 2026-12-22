@@ -1,4 +1,4 @@
-// Missing: No lane-wise reducer or lane index (`N010`). (design/primitives, obstacle 10)
+// Missing: No lane-wise reducer or lane index (`N010`).
 module Obstacle
 fn least(v: fixed64xN) -> fixed64 where N in 2..=3 {
   // says N010 placeholder

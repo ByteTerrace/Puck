@@ -1,4 +1,4 @@
-// Missing: Fixed-point `all(abs(q) <= c)` not narrowed (`R015`). (design/primitives, obstacle 6)
+// Missing: Fixed-point `all(abs(q) <= c)` not narrowed (`R015`).
 module Obstacle
 fn use_small(p: fixed64x3 in -10..=10) -> bool { return true }
 fn f(p: fixed64x3) -> fixed64x3 { return p }

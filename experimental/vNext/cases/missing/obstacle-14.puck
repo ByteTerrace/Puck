@@ -1,4 +1,4 @@
-// Missing: Constant table caching and scatter builders (`T016` / `A004`). (design/primitives, obstacle 14)
+// Missing: Constant table caching and scatter builders (`T016` / `A004`).
 module Obstacle
 fn fill(out: &[u32; 4]) { for i in 0..4 { out[3 - i] = i } }
 // says T016 placeholder, T016 fix, T018 placeholder
