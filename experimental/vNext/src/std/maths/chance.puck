@@ -11,13 +11,13 @@ import Primes
 
 // Philox4x32-10 from "Parallel Random Numbers: As Easy as 1, 2, 3" (Salmon, Moraes, Dror and Shaw, SC11).
 
-// The authors selected the multipliers so that changing one input bit changes each output bit about half the time. No
+// The authors chose the multipliers so that changing one input bit changes each output bit about half the time. No
 // formula gives them.
 const multiplier_x: u64 = 0xD2511F53
 const multiplier_z: u64 = 0xCD9E8D57
 
-// What each lane of the key gains from round to round: the part after the point of an irrational number, in steps of
-// 2^-32.
+// Each round adds these to the lanes of the key: the fractional parts of the golden ratio and of the square root of 3,
+// rounded down to steps of 2^-32.
 const one: u128 = 1 << 32
 const golden_ratio: u32 = (isqrt(5 * one * one) - one) / 2
 const root_of_three: u32 = isqrt(3 * one * one) - one
@@ -42,7 +42,7 @@ export fn philox(counter: u32x4, key: u32x2) -> u32x4 {
   return c
 }
 
-// Random123's known answers (tests/kat_vectors), the zero counter first.
+// Known answers of Random123 (tests/kat_vectors).
 example {
   philox(counter = (0, 0, 0, 0), key = (0, 0)) == (0x6627E8D5, 0xE169C58D, 0xBC57AC4C, 0x9B00DBD8)
   let ones = philox(counter = u32x4(0xFFFFFFFF), key = u32x2(0xFFFFFFFF))
@@ -52,7 +52,8 @@ example {
 }
 
 // PCG3D from "Hash Functions for GPU Rendering" (Jarzynski and Olano, 2020). Each lane takes one step of a linear
-// congruential generator, and then the lanes are mixed. Only the first update of the last round contributes to x.
+// congruential generator, and then the lanes are mixed. The result is x, so only the first update of the last round is
+// needed.
 
 // Knuth suggested the multiplier. No formula gives it.
 const multiplier: u32 = 1664525
@@ -62,7 +63,7 @@ const increment: u32 = {
   wrap(prime)
 }
 
-// As in the generator `ranqd1` of "Numerical Recipes", which the paper takes both numbers from.
+// The value in the generator `ranqd1` of "Numerical Recipes", from which the paper takes both numbers.
 example { increment == 1013904223 }
 
 fn pcg3d(a: u32xN, b: u32xN, c: u32xN) -> u32xN where N in 1..=4 {
@@ -78,11 +79,12 @@ fn pcg3d(a: u32xN, b: u32xN, c: u32xN) -> u32xN where N in 1..=4 {
   return wrap(x + y * z)
 }
 
-// 2^64 divided by the golden ratio, from the 64 bits after the point of the square root of 5, the third prime.
+// 2^64 divided by the golden ratio, from the first 64 fractional bits of the square root of 5, the third prime.
 const golden_ratio_64: u64 = (Primes.root_fraction(rank = 2, cube = false) + (1 << 64)) / 2
 
 /// Returns number [index] of the stream of SplitMix64 (Steele, Lea and Flood, 2014) that begins at [seed]. It is faster
-/// than [philox] for one number and good enough to make test cases, but gives no independent streams.
+/// than [philox] for one number and good enough to make test cases, but gives no independent streams: every seed begins
+/// somewhere in the same cycle.
 export fn splitmix64(seed: u64, index: u64) -> u64 {
   var z = wrap(seed + (index + 1) * golden_ratio_64)
   // David Stafford found the multipliers by a search ("Better Bit Mixing", 2011, mix 13).
@@ -98,8 +100,8 @@ example {
   splitmix64(seed = 0, index = 1) == 0x6E789E6AA1B965F4
 }
 
-/// Returns [hash] with [word] mixed in, as FNV-1a mixes in a byte. Begin with [fnv_start]. It compares long results
-/// with one number in a test. Hash data with the module Xxh3.
+/// Returns [hash] with [word] mixed in, as FNV-1a mixes in a byte. Begin with [fnv_start]. Use it in tests, to compare
+/// a long result with one number. Hash data with [Xxh3].
 export fn fnv(hash: u64, word: u64) -> u64 { return wrap((hash ^ word) * fnv_prime) }
 
 // The prime of FNV-1a for 64 bits.
@@ -116,9 +118,9 @@ export const fnv_start: u64 = {
 
 example { fnv_start == 0xCBF29CE484222325 }
 
-/// Returns an integer in `0..n` from one uniform [draw], by Lemire's multiplication (2019). No single draw can be
-/// divided evenly unless [n] is a power of two, so some integers come from one draw more than others: for an [n] of
-/// 1000, one integer is at most 1 + 2^-22 times as likely as another. Where [n] can be above about 2^16, take
+/// Returns an integer in `0..n` from one uniform [draw], by Lemire's multiplication (2019). Unless [n] is a power of
+/// two, the 2^32 draws do not divide evenly among [n] integers, and some integers get one draw more than others: for an
+/// [n] of 1000, one integer is at most 1 + 2^-22 times as likely as another. If [n] can be above about 2^16, use
 /// [below_large].
 export fn below(draw: u32, n: u32 in 1..) -> u32 in 0..n { return (draw * n) >> bits(u32) }
 
@@ -127,7 +129,7 @@ example {
   below(draw = greatest(u32), n = 7) == 6
 }
 
-// Why a large range needs more: four draws for three integers give one of them twice.
+// Why a large range needs more than one draw: here every four draws share three integers, and one of them gets two.
 example {
   let n: u32 = 3 << 30
   below(draw = 0, n = n) == 0
@@ -148,7 +150,7 @@ example {
 }
 
 property(draw: u32x2, n: u32 in 1..) {
-  // The low word moves the answer of the high one by one at most.
+  // The low word adds at most 1 to the result of the high word alone.
   let high = below(draw = draw.y, n = n)
   let all = below_large(draw = draw, n = n)
   all == high or all == high + 1
