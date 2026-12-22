@@ -1,7 +1,9 @@
 using System.Buffers.Binary;
 using System.Numerics;
 
-namespace Puck.Formats;
+using Puck.Formats;
+
+namespace Puck.Laws;
 
 /// <summary>
 /// Computes the XXH3 128-bit fingerprint with seed 0 and the default secret (xxHash v0.8.3, <c>doc/xxhash_spec.md</c>).

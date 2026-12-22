@@ -13,10 +13,12 @@ import Cycles
 import Elf
 import Executables
 import Files
+import Fingerprints
 import Grammar
 import Held
 import Instructions
 import LayoutWriter
+import Layouts
 import Listing
 import Lists
 import Measures
@@ -230,6 +232,42 @@ export fn layout(of: &Layout) -> i64 {
 /// wrong.
 export fn layout_check(of: &Layout) -> i64 {
   return -i64(LayoutWriter.check(text = of.text, image = &of.image, room = &of.room, out = &of.out))
+}
+
+/// Bytes that should be a value of a layout, and room for the types of its descriptor `text`.
+export struct Value {
+  text: [u8]
+  block: &[u8]
+  types: &[Layouts.Type]
+  /// The keys of the members that lead to the mistake, `way_length` bytes of them.
+  way: [u8; Layouts.longest_way]
+  way_length: u32
+  mistake: Layouts.Mistake
+}
+
+/// Finds what is wrong with a value (`Layouts.mistake`). Returns 0, or the number of a `Layouts.Fault` below zero for a
+/// descriptor that is none.
+export fn layout_value(of: &Value) -> i64 {
+  let v = stack(Layouts.Layout)
+  let fault = Layouts.open(v = &v, types = of.types, text = of.text)
+  if fault != .none { return -i64(fault) }
+  let w = stack(Layouts.Walk)
+  of.mistake = Layouts.mistake(types = v.types, text = of.text, block = of.block, w = &w)
+  of.way_length = Layouts.way(w = &w, mistake = of.mistake, out = &of.way)
+  return 0
+}
+
+/// Clears each name in a value whose place lies beyond its pool (`Layouts.forget`). Returns what `layout_value` does.
+export fn layout_forget(of: &Value) -> i64 {
+  let v = stack(Layouts.Layout)
+  let fault = Layouts.open(v = &v, types = of.types, text = of.text)
+  if fault == .none { Layouts.forget(types = v.types, text = of.text, block = &of.block) }
+  return -i64(fault)
+}
+
+/// Writes the fingerprint of `arena` at tick `t` to `out` (`Fingerprints.state`).
+export fn fingerprint(world: [u8; 32], t: u64, simulation: [u8; 32], arena: [u8], out: &[u8; 16]) {
+  Fingerprints.state(world = world, t = t, simulation = simulation, arena = arena, out = &out)
 }
 
 /// Machine code from `at` to `end`, and room for its instructions.
