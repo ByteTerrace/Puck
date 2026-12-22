@@ -6,30 +6,10 @@ import Texts
 
 positional fn say(w: &Texts.Writer, text: [u8]) { w.write(text) }
 
-// The members of the families in the names of the table, each family behind its letter.
-const members = [
-  "a add or adc sbb and sub xor cmp ",
-  "s rol ror rcl rcr shl shr sal sar ",
-  "f add mul cvt cvt sub min div max ",
-  "c o no b ae e ne be a s ns p np l ge le g ",
-]
 // The general registers by their numbers, those of 8 bytes and those of 1. The names of 4 and 2 bytes are the first ones
 // with an e for the r, and without it.
 const names = "rax rcx rdx rbx rsp rbp rsi rdi "
 const low_names = "al cl dl bl spl bpl sil dil "
-
-// Word number [k] of [text], whose words end with a space.
-positional fn word(text: [u8], k: u32) -> [u8] {
-  var from: u64 = 0
-  var left = k
-  for i in 0..length(text) {
-    if text[i] != ' ' { continue }
-    if left == 0 { return text[from..i] else "" }
-    sat(left -= 1)
-    from = i + 1
-  }
-  return ""
-}
 
 // Writes the name of [row], or of the member [member] of a family.
 positional fn put_member(w: &Texts.Writer, row: Instructions.Row, member: u8) {
@@ -37,10 +17,7 @@ positional fn put_member(w: &Texts.Writer, row: Instructions.Row, member: u8) {
   for k in 0..16 {
     let letter = u8((row.name >> (8 * k)) & 0xFF)
     if family {
-      for j in 0..length(members) {
-        let own = members[j]
-        if own[0] == letter { say(&w, word(own, 1 + u32(member))) }
-      }
+      say(&w, Instructions.member_name(letter, member))
     } else if letter != '$' and letter != 0 {
       w.write_low_bytes(value = letter, count = 1)
     }
@@ -56,28 +33,6 @@ positional fn put_name(w: &Texts.Writer, i: Instructions.Step) {
     say(&w, "v")
   }
   put_member(&w, row, i.member)
-}
-
-/// A name in the table: the first of its rows, and which of a family it is.
-export struct Named {
-  row: u8
-  member: u8
-}
-
-/// Finds the instruction called [name], without the v of VEX or a lock in front.
-export fn find(name: [u8]) -> Named? {
-  let w = stack(Texts.Writer)
-  for i: u8 in 0..length(Instructions.rows) {
-    let row = Instructions.rows[i]
-    for m: u8 in 0..row.members {
-      w.to = stack([u8; 32])
-      w.used = 0
-      put_member(&w, row, m)
-      let own = w.written() else { return none }
-      if own == name { return Named(row = i, member = m) }
-    }
-  }
-  return none
 }
 
 /// How many bytes the number has that [i] holds as an operand: those of its operation for one that is taken as it is, 1
@@ -133,9 +88,9 @@ positional fn put_register(w: &Texts.Writer, number: u8, bytes: u8, vector: bool
     w.write_u64(number)
     say(&w, if bytes == 1 then "b" else if bytes == 2 then "w" else if bytes == 4 then "d" else "")
   } else if bytes == 1 {
-    say(&w, word(low_names, number))
+    say(&w, Instructions.word(low_names, number))
   } else {
-    let name = word(names, number)
+    let name = Instructions.word(names, number)
     if bytes == 4 { say(&w, "e") }
     say(&w, if bytes == 8 then name else name[min(1, length(name))..])
   }
@@ -242,8 +197,4 @@ example {
   prints(steps[0], "add rax, qword ptr [r9 + 4*rcx - 0x8]")
   prints(steps[1], "jne 0x4")
   prints(steps[2], "ror esi, cl")
-}
-example {
-  let one = find(name = "cmovne") else { return false }
-  one.member == 5
 }
