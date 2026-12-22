@@ -73,8 +73,8 @@ plan running. Close the window and repeat the command to resume.
 The save belongs to the world name under the output directory.
 Keep unrelated experiments in separate directories. `--fresh` replaces
 that run’s save. For a field rename, preserve the key with
-[`from`](layout.md#5-field-identity-and-lineage). Changing units without
-changing the layout needs an explicit [migration](lang.md#2-migration).
+[`from`](layout.md#5-field-identity-and-lineage). For a change of units,
+use a [new field and a conversion](lang.md#2-migration).
 
 ### Without a screen or controller
 

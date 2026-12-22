@@ -71,7 +71,12 @@ individual members with `shown`. Enum and optional payloads use one tick
 
 `puckc check` accepts a draft. Composition in the same output directory
 resolves `old` against the prior plan and layout.
-Rename a field with `level: fixed64 = 0 from height`, or drop it with `retired total`. See [field lineage](layout.md#5-field-identity-and-lineage).
+Rename a field with `level: fixed64 = 0 from height`, or drop it with
+`retired total`. See [field lineage](layout.md#5-field-identity-and-lineage).
+
+For a change of units, introduce a new field. The [composer](../src/compiler/derivation.puck)
+copies an unchanged instance layout without calling `migrate`, even if
+another instance changed.
 
 ```puck
 state {
