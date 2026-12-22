@@ -58,8 +58,11 @@ export positional fn target(c: &Checking.Checking, node: u32) -> Checking.Meanin
   let what = c.meant(callee)
   if what.means != .nothing { return what }
   let type = led(&c, before(&c, c.part(callee, 0)))
-  if not leads(&c, type) { return Checking.Meaning() }
-  let name = Records.selected(&c, callee)
+  return if leads(&c, type) then of(&c, type, Records.selected(&c, callee)) else Checking.Meaning()
+}
+
+/// The function [name] of the module that declares [type].
+export positional fn of(c: &Checking.Checking, type: u32, name: [u8]) -> Checking.Meaning {
   let home = c.text(c.row(type).is.home)
   return c.called(if home == "" then c.name(name) else Imports.under(&c, home, name))
 }

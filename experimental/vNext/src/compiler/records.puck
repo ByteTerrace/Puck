@@ -35,7 +35,8 @@ export positional fn leaves(c: &Checking.Checking, type: u32) -> Pir.Span {
   let from = c.numbers.count
   gather(&c, type) else { c.stop("types that are nested too deeply", 0) }
   let made = Pir.Span(at = from, count = sat(c.numbers.count - from))
-  c.kept.push(&c.shapes, Checking.Shape(type = type, leaves = made))
+  // What stopped the checker is told to the next who asks too.
+  if c.goes_on() { c.kept.push(&c.shapes, Checking.Shape(type = type, leaves = made)) }
   return made
 }
 
@@ -57,6 +58,8 @@ positional fn gather(c: &Checking.Checking, type: u32) depth Checking.most_neste
       let limits = Bounds.between(0, most_elements(&c, is.of))
       c.kept.push(&c.numbers, Checking.Said(type = c.plain(.u64), kind = .u64, limits = limits))
     }
+  } else if is.form == .open {
+    c.kept.push(&c.numbers, Checking.Said(type = type, kind = .open))
   } else if is.form == .array {
     c.stop("arrays and other values that stay in memory", 0)
   } else {
@@ -502,6 +505,11 @@ export positional fn zero(c: &Checking.Checking, of: Checking.Said) -> Checking.
 export positional fn held_zero(c: &Checking.Checking, type: Pir.Type) -> u32 {
   if type.lanes == 1 { return c.draft.constant(type.kind, 0, c.labels.c) }
   return vector_at(&c, Checking.Said(kind = type.kind, lanes = type.lanes), "", 0).value
+}
+
+/// The type of the value that the one number or vector [found] is.
+export positional fn type_of(c: &Checking.Checking, found: Checking.Found) -> Pir.Type {
+  return if found.gives == .value then c.draft.code.type(found.value) else Pir.single(kind = found.kind)
 }
 
 /// Whether [type] is a vector.

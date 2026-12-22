@@ -230,6 +230,11 @@ export positional fn enter_parts(t: &Table, parts: [Part]) -> u32 {
   return t.enter_run(view_from_pointer([u8], address(parts), size(parts)))
 }
 
+/// The same for the run that lists the [types].
+export positional fn enter_types(t: &Table, types: [u32]) -> u32 {
+  return t.enter_run(view_from_pointer([u8], address(types), size(types)))
+}
+
 /// Returns the number of the type [it], whose parts are entered, or 0 if the system gives no memory.
 export positional fn enter(t: &Table, it: Type) -> u32 {
   t.hold()

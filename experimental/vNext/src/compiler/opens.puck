@@ -1,0 +1,266 @@
+/// Types that a declaration leaves open, as `where T in any` says it. A type with such in it is one as any other, and
+/// [closed] puts those that a call or a place gives in place of them:
+///
+///     export fn push(to: &List(T), item: T, from: &Memory.Source) -> bool where T in zeroed
+///     let _ = Rooms.push(to = &numbers, item = 5, from = &room)      // T is what the elements of `numbers` are
+///
+/// Which types that are stands in a list of theirs, a run as [Types.Type.given]. For each, what a view, a reference or
+/// a struct holds decides ([reads]), then the values, which have to agree, then what the place asks for ([decided]).
+/// The code of the call has the shape of each beside it, by which a version of the function is made after all modules
+/// are checked.
+module Opens
+import Checking
+import Payloads
+import Pir
+import Records
+import Types
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// Whether something in [type] is left open.
+export positional fn is_open(c: &Checking.Checking, type: u32) -> bool {
+  return c.row(type).traits & .open != .none
+}
+
+/// The types that the run [number] lists.
+export positional fn list(c: &Checking.Checking, number: u32) -> [u32] {
+  let types = &c.types[0] else { return [] }
+  return types.types(number)
+}
+
+/// The run that lists [all].
+export positional fn listed(c: &Checking.Checking, all: [u32]) -> u32 {
+  let types = &c.types[0] else { return 0 }
+  let number = types.enter_types(all)
+  if number == 0 { c.no_room() }
+  return number
+}
+
+/// Whether [one] and [other] are the same declaration, whatever types they are given.
+export positional fn is_one(c: &Checking.Checking, one: u32, other: u32) -> bool {
+  let a = c.row(one).is
+  let b = c.row(other).is
+  return a.form == b.form and a.name == b.name and a.home == b.home and (a.form == .record or a.form == .choice)
+}
+
+// ---- Closing
+
+/// [type] with the types that the run [with] lists in place of those that it leaves open.
+export positional fn closed(c: &Checking.Checking, type: u32, with: u32) -> u32 {
+  if not is_open(&c, type) or not c.goes_on() { return type }
+  return nested_closed(&c, type, with) else type
+}
+
+positional fn nested_closed(
+  c: &Checking.Checking,
+  type: u32,
+  with: u32,
+) -> u32 depth Checking.most_nested bound Views.most {
+  var is = c.row(type).is
+  if is.form == .open { return list(&c, with)[is.count] else type }
+  if is.of != 0 { is.of = closed(&c, is.of, with) }
+  if is.form == .maybe and Records.is_view(&c, is.of) { c.stop("optional views", 0) }
+  if is.form == .record or is.form == .choice {
+    let types = &c.types[0] else { return type }
+    let was = types.parts(is.parts)
+    let parts: &[Types.Part] = c.kept.zeros(length(was))
+    for k in 0..min(length(parts), length(was)) {
+      parts[k] = was[k]
+      parts[k].type = closed(&c, was[k].type, with)
+    }
+    is.parts = types.enter_parts(parts)
+  }
+  if is.given != 0 {
+    let was = list(&c, is.given)
+    let given: &[u32] = c.kept.zeros(length(was))
+    for k in 0..min(length(given), length(was)) { given[k] = closed(&c, was[k], with) }
+    is.given = listed(&c, given)
+  }
+  return c.entered(is)
+}
+
+/// The struct [type] with the types [given] for those that its declaration leaves open.
+export positional fn filled(c: &Checking.Checking, type: u32, given: [u32], node: u32) -> u32 {
+  let left = list(&c, c.row(type).is.given)
+  if length(left) != length(given) {
+    c.stop("not proved: a type for each that is left open", node)
+    return 0
+  }
+  for k in 0..length(given) { if not fits(&c, left[k], given[k], node) { return 0 } }
+  return closed(&c, type, listed(&c, given))
+}
+
+// Whether [type] can stand for [open].
+positional fn fits(c: &Checking.Checking, open: u32, type: u32, node: u32) -> bool {
+  let marks = c.row(open).is.marks
+  let traits = c.row(type).traits
+  if not c.goes_on() { return false }
+  if traits & .stands == .none { c.stop("not proved: a type that can stand for an open one", node) }
+  if marks & .zeroed != .none and traits & .has_zero == .none {
+    c.stop("not proved: a type of which zero is a value", node)
+  }
+  if marks & .compared != .none and traits & .holds_view != .none { c.stop("not proved: a type without views", node) }
+  return c.goes_on()
+}
+
+// ---- What a call gives
+
+/// Puts the types that [type] leaves open behind [Checking.Checking.opens], each at its number from [from] on.
+export positional fn note(c: &Checking.Checking, type: u32, from: u32) {
+  if is_open(&c, type) { nested_note(&c, type, from) else { c.stop("types that are nested too deeply", 0) } }
+}
+
+positional fn nested_note(c: &Checking.Checking, type: u32, from: u32) depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .open {
+    while c.opens.count <= sat(from + is.count) and c.goes_on() bound nowhere { c.kept.push(&c.opens, 0) }
+    let _ = c.opens.set(index = sat(from + is.count), item = type)
+  } else if is.form == .record {
+    let given = list(&c, is.given)
+    for one in given { note(&c, one, from) }
+  } else if is.form == .choice {
+    for one in c.variants(type) { note(&c, one.type, from) }
+  } else {
+    note(&c, is.of, from)
+  }
+}
+
+/// Notes in [Checking.Checking.says] which types the value [node] of the type [said] gives for those that [takes]
+/// leaves open. Each has to be [exactly] that where it is in a view, a reference or a struct.
+export positional fn reads(c: &Checking.Checking, takes: u32, said: u32, exactly: bool, node: u32) {
+  if is_open(&c, takes) and said != 0 {
+    nested_reads(&c, takes, said, exactly, node) else { c.stop("types that are nested too deeply", node) }
+  }
+}
+
+positional fn nested_reads(
+  c: &Checking.Checking,
+  takes: u32,
+  said: u32,
+  exactly: bool,
+  node: u32,
+) depth Checking.most_nested bound Views.most {
+  let a = c.row(takes).is
+  let b = c.row(said).is
+  if a.form == .open {
+    c.kept.push(
+      &c.says,
+      Checking.Says(open = a.count, type = if exactly then said else bare(&c, said), exactly = exactly),
+    )
+  } else if a.form == .view and (b.form == .view or b.form == .array) {
+    let of = if b.form == .array or b.marks & .writes != .none then b.of else read_only(&c, b.of)
+    reads(&c, a.of, of, true, node)
+  } else if a.form == b.form and (a.form == .array or a.form == .reference) {
+    reads(&c, a.of, b.of, true, node)
+  } else if a.form == .reference {
+    reads(&c, a.of, said, true, node)
+  } else if a.form == .record and is_one(&c, takes, said) {
+    let one = list(&c, a.given)
+    let other = list(&c, b.given)
+    for k in 0..min(length(one), length(other)) { reads(&c, one[k], other[k], true, node) }
+  } else if a.form == .maybe or Payloads.is_optional(&c, takes) {
+    let of = if a.form == .maybe then a.of else Payloads.some(&c, takes).type
+    let is = if b.form == .maybe then b.of
+        else if Payloads.is_optional(&c, said) then Payloads.some(&c, said).type
+        else said
+    reads(&c, of, is, exactly, node)
+  }
+}
+
+// [type] without limits, and a view of any length.
+positional fn bare(c: &Checking.Checking, type: u32) -> u32 {
+  var is = c.row(type).is
+  if is.form == .plain and is.low != 0 {
+    return c.entered(Types.Type(form = .plain, kind = is.kind, lanes = is.lanes))
+  }
+  if is.form == .view and is.marks & .sized != .none {
+    is.marks = is.marks & ~.sized
+    is.count = 0
+    return c.entered(is)
+  }
+  return type
+}
+
+// [type] as somebody sees it who may write nothing of it.
+positional fn read_only(c: &Checking.Checking, type: u32) -> u32 {
+  var is = c.row(type).is
+  if is.form == .record and c.row(type).traits & .holds_view != .none { c.stop("views of structs with views", 0) }
+  if is.form != .view or is.marks & .writes == .none { return type }
+  is.marks = is.marks & ~.writes
+  return c.entered(is)
+}
+
+/// The type for the open one [open], from what [Checking.Checking.says] has from [from] on, or else from the place that
+/// asks a value of the type [want] of what gives [gives].
+export positional fn decided(c: &Checking.Checking, open: u32, from: u32, gives: u32, want: u32, node: u32) -> u32 {
+  let number = c.row(open).is.count
+  var first = Checking.Says()
+  for k in from..max(from, c.says.count) {
+    let one = c.says.get(k) else { break }
+    if one.open == number and (first.type == 0 or (one.exactly and not first.exactly)) { first = one }
+  }
+  for k in from..max(from, c.says.count) {
+    let one = c.says.get(k) else { break }
+    if one.open != number { continue }
+    if one.exactly and one.type != first.type { c.stop("not proved: arguments that agree on a type", node) }
+    // The place of a value takes a number of another type, or refuses the value itself.
+    if not one.exactly and not first.exactly and bare(&c, one.type) != bare(&c, first.type) {
+      c.stop("not proved: arguments that agree on a type", node)
+    }
+  }
+  if first.type == 0 and want != 0 {
+    let mark = c.says.count
+    reads(&c, gives, want, false, node)
+    for k in mark..max(mark, c.says.count) {
+      let one = c.says.get(k) else { break }
+      if one.open == number and first.type == 0 { first = one }
+    }
+    c.says.count = min(c.says.count, mark)
+    first.type = bare(&c, first.type)
+  }
+  if first.type == 0 { c.stop("not proved: a type for one that is left open", node) }
+  return if fits(&c, open, first.type, node) then first.type else 0
+}
+
+// ---- In the code
+
+/// The number of the shape of [type] in the module, which says how it lies in memory.
+export positional fn shape(c: &Checking.Checking, type: u32) -> u32 {
+  return nested_shape(&c, type) else 0
+}
+
+positional fn nested_shape(c: &Checking.Checking, type: u32) -> u32 depth Checking.most_nested bound Views.most {
+  let row = c.row(type)
+  if row.is.form == .array { return put(&c, Pir.Shape(each = shape(&c, row.is.of), count = row.is.count), []) }
+  if row.is.form == .record {
+    let members = c.members(type)
+    let parts: &[u32] = c.kept.zeros(length(members))
+    for k in 0..min(length(parts), length(members)) { parts[k] = shape(&c, members[k].type) }
+    return put(&c, Pir.Shape(align = 1), parts)
+  }
+  let types = &c.types[0] else { return 0 }
+  let leaves = types.leaves(row.leaves)
+  if length(leaves) == 1 and row.traits & .holds == .none { return put(&c, Pir.Shape(type = leaves[0]), []) }
+  let parts: &[u32] = c.kept.zeros(length(leaves))
+  for k in 0..min(length(parts), length(leaves)) { parts[k] = put(&c, Pir.Shape(type = leaves[k]), []) }
+  return put(&c, Pir.Shape(align = if row.is.form == .choice then row.align else 1), parts)
+}
+
+positional fn put(c: &Checking.Checking, like: Pir.Shape, parts: [u32]) -> u32 {
+  if let made = Pir.shape(of = &c.module, like = like, parts = parts, from = &c.kept.arena.source) { return made }
+  c.no_room()
+  return 0
+}
+
+/// Puts what a call hands over for the types that its callee leaves open, by the run [with], behind the code, and
+/// returns where in the function it stands.
+export positional fn fillers(c: &Checking.Checking, with: u32) -> Pir.Span {
+  let all = list(&c, with)
+  let from = c.module.fillers.count
+  for one in all {
+    let own = shape(&c, one)
+    c.kept.push(&c.module.fillers, Pir.Filler(shape = own))
+  }
+  return Pir.Span(at = sat(from - c.fillers), count = sat(c.module.fillers.count - from))
+}

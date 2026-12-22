@@ -128,6 +128,15 @@ export struct Turn {
   is_tried: bool = false  /// Whether the pairs of this loop or of one around it are on trial.
 }
 
+/// A condition behind which code runs only if it holds, where an `else` is there for that. [Elses] has more.
+export struct Check {
+  ask: u32                       /// The value of the condition, which stands
+  was: u32                       /// in this region,
+  region: u32                    /// and the one for what is behind it.
+  mark: Learned.Mark             /// How much was known before it was asked,
+  kept: Learned.Kept = Learned.Kept()  /// and what is known behind it, once that was taken back.
+}
+
 /// A type as a declaration says it, with the limits that stand behind it.
 export struct Said {
   type: u32 = 0          /// In [Checking.types], with its limits.
@@ -171,15 +180,28 @@ export struct Constant {
 /// A parameter of a function.
 export struct Param { name: u32 = 0 type: Said = Said() }
 
+/// That something in a call gives [type] for the open type with the number [open], and whether that has to be [exactly]
+/// it.
+export struct Says { open: u32 = 0 type: u32 = 0 exactly: bool = false }
+
 /// A `match` that is the value of a statement, and the local that its arms put that into. While that is [nowhere] they
-/// are only asked for its type.
-export struct Valued { node: u32 into: u32 = nowhere type: Said = Said() is_said: bool = false }
+/// are only asked for its type. Of the block of an `else`, the value in front of it, and the checks that lead there.
+export struct Valued {
+  node: u32
+  into: u32 = nowhere
+  type: Said = Said()
+  is_said: bool = false
+  found: Found = Found()
+  there: Found = Found()         /// The place in memory that it goes to, if it goes to one.
+  checks: Pir.Span = Pir.Span()  /// In [Checking.checks].
+}
 
 /// A function of the module, or one that another module shows, which has no node.
 export struct Function {
   name: u32 = 0
   node: u32 = 0
   params: Pir.Span = Pir.Span()  /// In [Checking.params].
+  opens: Pir.Span = Pir.Span()   /// The types that it leaves open, in [Checking.opens].
   gives: Said = Said()
   is_exported: bool = false
   is_positional: bool = false
@@ -246,6 +268,8 @@ export struct Checking {
   constants: Lists.List(Constant)
   functions: Lists.List(Function)
   params: Lists.List(Param)
+  opens: Lists.List(u32)         /// The open types of functions, each at its number from the first of its function on.
+  says: Lists.List(Says)         /// What the calls around this place say of the types that are open there.
   calls: Lists.List(u32)
   flows: Lists.List(Flow)        /// Where the addresses of all functions go.
   seen: Lists.List(Shows)        /// Where they lead, as far as it is known.
@@ -259,6 +283,7 @@ export struct Checking {
   function: u32                  /// Its number, or [nowhere] while constants are worked out.
   gives: Said                    /// What it gives.
   result: u32                    /// The local for that, or [nowhere].
+  fillers: u32                   /// Where those of its calls begin, in [Pir.Module.fillers].
   loops: u32                     /// How many loops it had by now.
   is_raw: bool                   /// Whether this is a raw module, which alone may have addresses.
   leaves: bool                   /// Whether local 0 says how a block was left.
@@ -278,6 +303,8 @@ export struct Checking {
   dead: bool                     /// Whether nothing gets here.
   cuts: bool                     /// Whether a conversion takes the low bits, as it does in a `wrap`.
   keeps: bool                    /// Whether an `else` is around, so that each part that takes work has a variable.
+  fails: bool                    /// Whether what cannot be proved leads to an `else`.
+  checks: Lists.List(Check)      /// What was asked for that, of the values that are worked out now.
   /// Whether a loop is only tried, to see how much its variables change in a turn. No code of that is kept, and a sum
   /// that is not proved to fit is one that has no end.
   tries: bool
@@ -487,9 +514,13 @@ export positional fn meant(c: &Checking, node: u32) -> Meaning {
   let own = c.meaning(c.name(c.word(node, 0)))
   let whole = c.tree.node(node)
   if whole.end == whole.first + 1 { return own }
+  // `Queue(Card)` has its types behind the name.
+  let is_given = c.kind(node) == .NamedType and whole.next > wrap(node + 1)
+  let last = if is_given then wrap(c.tree.node(wrap(node + 1)).first - 1) else whole.end
+  if last == whole.first + 1 { return own }
   if own.means != .module { return Meaning() }
   let start = c.tree.tokens.token(whole.first).start
-  let end = c.tree.tokens.token(wrap(whole.end - 1)).end
+  let end = c.tree.tokens.token(wrap(last - 1)).end
   return c.meaning(c.name(c.tree.tokens.source[start..max(start, end)] else ""))
 }
 

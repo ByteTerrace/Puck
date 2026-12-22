@@ -6,6 +6,7 @@ import Bounds
 import Checking
 import Draft
 import Edited
+import Elses
 import Fixed
 import Kinds
 import Learned
@@ -403,17 +404,21 @@ export positional fn placed(
     c.stop("not proved: a value of the type of its place", node)
     return one
   }
-  let own = if is_whole then Fixed.converted(&c, one, to.kind, node) else one
+  var own = if is_whole then Fixed.converted(&c, one, to.kind, node) else one
   if own.kind != to.kind and not (own.kind.is_integer() and to.kind.is_integer()) {
     c.stop("not proved: a value of the type of its place", node)
     return own
   }
+  if own.kind != to.kind { own = Elses.within(&c, own, Bounds.full(to.kind)) }
   let range = c.range(own)
   if own.kind != to.kind and not Bounds.takes(to.kind, own.kind, range) {
     var fits = own
     fits.kind = to.kind
     fits.type = to.type
     return c.unproved("not proved: a value that fits its place", fits, node)
+  }
+  if c.fails and own.gives == .value and not range.within(to.limits) {
+    return Elses.within(&c, Operators.into(&c, own, to.kind), to.limits)
   }
   if not range.within(to.limits) and not c.tries {
     return c.unproved("not proved: a value within the limits of its place", own, node)
@@ -458,16 +463,18 @@ export positional fn beside(
   return settled(&c, found, wider(kind.is_signed(), found.range), node)
 }
 
-/// What `kind(...)` makes of [a], with [mode] for what does not fit.
+/// What `kind(...)` makes of [of], with [mode] for what does not fit.
 export positional fn converted(
   c: &Checking.Checking,
-  a: Checking.Found,
+  of: Checking.Found,
   kind: Kinds.Kind,
   mode: Pir.Mode,
   node: u32,
 ) -> Checking.Found {
+  var a = of
   if a.kind.is_fixed() or kind.is_fixed() { return Fixed.converted(&c, a, kind, node) }
   if not c.goes_on() or a.kind == kind { return a }
+  if mode == .proved and a.kind.is_integer() and kind.is_integer() { a = Elses.within(&c, a, Bounds.full(kind)) }
   if (a.kind == .ptr and kind == .u64) or (a.kind == .u64 and kind == .ptr) {
     c.reaches()
     return Operators.convert(&c, .convert, a, kind, Bounds.full(kind))
