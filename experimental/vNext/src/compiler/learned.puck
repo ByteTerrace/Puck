@@ -600,6 +600,11 @@ positional fn meet(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range
 export positional fn learn(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) {
   let x = term(&d, a)
   let y = term(&d, b)
+  if (x.of == nowhere) != (y.of == nowhere) {
+    // The range of a sum says it all, but [together] finds only the sums that a fact names.
+    let sum = if x.of == nowhere then y.of else x.of
+    if halves(&d, sum, .add) != none { l.know(&d, sum, sum, 0) }
+  }
   if x.of == nowhere or y.of == nowhere or x.of == y.of { return }
   let gap = sat(sat(x.plus + more) - y.plus)
   // What the two lie between says that already.

@@ -872,7 +872,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     if there.gives != .place or not there.writes { c.stop(.place_that_can_be_written, node) }
     if not c.goes_on() { return }
     if Copies.takes(&c, there) {
-      Copies.whole(&c, there, last)
+      Copies.whole(&c, there, if is_located then own.found else Checking.Found(), last)
       return
     }
     let found = fitted(&c, last, Records.said(&c, there.type))
@@ -945,6 +945,7 @@ positional fn nested_if(c: &Checking.Checking, node: u32) depth Checking.most_ne
   if own.region != nowhere { c.draft.region = own.region }
   if binds {
     c.learned.again(&c.draft, own.kept)
+    Expressions.learn(&c, own.there, true)
     bind_asked(&c, asked, own)
   } else {
     Expressions.learn(&c, ask, true)
@@ -1059,8 +1060,15 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
     own.type = Expressions.said(&c, first)
   }
   if not c.goes_on() { return }
-  var found = Expressions.failing(&c, value, own.type)
-  found = Expressions.taken(&c, found, own.type, value)
+  var found = Checking.Found()
+  if Copies.takes(&c, own.there) {
+    let fails = c.fails
+    c.fails = true
+    found = Expressions.located(&c, value)
+    c.fails = fails
+  } else {
+    found = Expressions.taken(&c, Expressions.failing(&c, value, own.type), own.type, value)
+  }
   if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, value) }
   hand_over(&c)
   if not c.goes_on() { return }

@@ -81,7 +81,8 @@ export positional fn is_inside(c: &Checking.Checking, a: Checking.Found, more: i
   if b.gives != .value { return false }
   if a.gives == .number {
     let (of, plus) = Learned.term(&c.draft, b.value)
-    return of == nowhere and sat(a.range.low + more) <= plus
+    let least = sat(a.range.low + more)
+    return if of == nowhere then least <= plus else Sums.is_reached(&c.learned, &c.draft, least, b.value)
   }
   if a.gives != .value { return false }
   return Sums.is_below(&c.learned, &c.draft, a.value, more, b.value)
