@@ -144,7 +144,9 @@ its functions and variables are called. A piece is two to six operations with on
 result, whose values in between nothing else uses. Two places are the same piece when
 their operations and types agree. Operands have no names, and a constant is only its
 kind: 0, 1, -1, another single bit, a mask of low bits, or any other. The code is what
-the machine-code selector gets, after inlining and the passes.
+the machine-code selector gets, after inlining and the passes. What the selector makes
+one instruction of counts as one operation: a shuffle with its lane reads, and
+`low(a) * low(b)`, the product of the low halves of two lanes.
 
 A piece can lie in another, so the table gives each operation to one piece: first to
 the one that takes the most cycles, then to the one that takes most of the rest. The
