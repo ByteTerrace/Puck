@@ -147,19 +147,21 @@ public sealed record Plan(
     public Digest FrameProgram => FramePrograms.FirstOrDefault(p => p.Target == TargetProgram.SpirV)?.Program ?? Digest.Zero;
     public static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x50, 0x4C, 0x4E, 0x01];
 
-    public byte[] Encode() {
-        var sim = SimSection();
-        var present = PresentSection();
-        var budget = BudgetSection();
-        return new ByteWriter().Bytes(Magic).U32((uint)Kind).U32((uint)Os).U32(sim.Length).U32(present.Length).U32(budget.Length).U32(0)
-            .Bytes(sim).Bytes(present).Bytes(budget).ToArray();
+    /// <summary>Gets the text that the plan was read from. <c>src/compiler/composer.puck</c> writes it.</summary>
+    public Seq<byte> Bytes { get; init; } = Seq<byte>.Empty;
+
+    public Digest Hash => Digest.Of(Bytes.AsSpan());
+
+    // The sections follow the header, whose last words have their lengths.
+    ReadOnlySpan<byte> Section(int number) {
+        var all = Bytes.AsSpan();
+        var (sim, present) = (BitConverter.ToInt32(all[16..]), BitConverter.ToInt32(all[20..]));
+        return number == 0 ? all.Slice(32, sim) : all.Slice(32 + sim, present);
     }
 
-    public Digest Hash => Digest.Of(Encode());
+    public Digest SimPlan => Formats.Hash.Tagged("puck.simplan.v1", new ByteWriter().U32((uint)Kind).U32((uint)Os).Bytes(Section(0)).ToArray());
 
-    public Digest SimPlan => Formats.Hash.Tagged("puck.simplan.v1", new ByteWriter().U32((uint)Kind).U32((uint)Os).Bytes(SimSection()).ToArray());
-
-    public Digest PresentSchema => Formats.Hash.Tagged("puck.present.v1", PresentSection());
+    public Digest PresentSchema => Formats.Hash.Tagged("puck.present.v1", Section(1));
 
     /// <summary>
     /// Returns the migration program from arena digest <paramref name="from"/>, or <see langword="null"/> if the arena layout is unchanged.
@@ -181,95 +183,6 @@ public sealed record Plan(
                 w.Str(b.Key).D(b.Layout).U32(b.Offset).U32(b.Size);
             }
             return Formats.Hash.Tagged("puck.arena.v1", w.ToArray());
-        }
-    }
-
-    byte[] SimSection() {
-        var w = new ByteWriter().Str(Family).U32(Rate).U32(ArenaSize).U32(EntryBlock).U32(RunOrdinal);
-        w.U32(Code.Count);
-        foreach (var c in Code) {
-            w.U32(c.Images.Count);
-            foreach (var i in c.Images) {
-                w.U32(i.Isa).D(i.Image);
-            }
-            w.U32(c.Slots.Count);
-            foreach (var s in c.Slots) {
-                w.U32(s.Target).U32(s.Ordinal);
-            }
-        }
-        w.U32(Blocks.Count);
-        foreach (var b in Blocks) {
-            w.Str(b.Key).U16(b.Was.Count);
-            foreach (var was in b.Was) {
-                w.Str(was);
-            }
-            w.D(b.Layout).U32(b.Offset).U32(b.Size).U32(b.Code).U32(b.Tick).U32(b.Migrate);
-            w.U32(b.Inputs.Count);
-            foreach (var i in b.Inputs) {
-                w.U32(i);
-            }
-        }
-        w.U32(Schedule.Count);
-        foreach (var s in Schedule) {
-            w.U32(s);
-        }
-        Copies(w, PrevCopies);
-        w.U32(Seats.Count);
-        foreach (var s in Seats) {
-            w.Str(s.Key).D(s.Layout).U32(s.Offset).U32(s.Places).D(s.Record).U32(s.Players).U32(s.From).U32(s.Taken);
-        }
-        w.U32(Ports.Count);
-        foreach (var p in Ports) {
-            w.Str(p.Key).D(p.Layout).U32(p.Offset).U32(p.Size).Str(p.Source);
-        }
-        w.U32(Exports.Count);
-        foreach (var e in Exports) {
-            w.Str(e.Key).D(e.Layout).U32(e.Offset).U32(e.Size);
-        }
-        w.U32(Asks.Count);
-        foreach (var a in Asks) {
-            w.Str(a.Key).D(a.Question).D(a.Answer).U32(a.Offset).U32(a.Places).U32(a.Stride).U32(a.QuestionAt).U32(a.AnswerAt).U16(a.New ? 1 : 0).U32(a.KeyAt).U32(a.KeyBytes).Str(a.Source);
-        }
-        w.U32(Answers.Count);
-        foreach (var a in Answers) {
-            w.Str(a.Key).D(a.Question).D(a.Reply).U32(a.Block).U32(a.Ordinal).U16((int)a.Askers).U16(a.Later ? 1 : 0).U32(a.Offset).U32(a.Stride).U32(a.AnswerAt);
-        }
-        w.U32(Rest).D(Before).U32(Migrations.Count);
-        foreach (var m in Migrations) {
-            w.D(m.From);
-            w.Bytes(m.Program.ToArray());
-        }
-        return w.ToArray();
-    }
-
-    byte[] PresentSection() {
-        var w = new ByteWriter().U32(PresentSize);
-        Copies(w, PresentFields);
-        w.U32(FramePrograms.Count);
-        foreach (var f in FramePrograms) {
-            w.U32(f.Target).D(f.Program);
-        }
-        return w.ToArray();
-    }
-
-    byte[] BudgetSection() {
-        var b = Budget;
-        var w = new ByteWriter().U64(b.CpuDeclared).U64(b.CpuNeed).U64(b.GpuDeclared).U64(b.GpuNeed)
-            .U64(b.FrameOps).U64(b.StackBytes).U64(b.BakeDeclared).U32(b.Targets.Count);
-        foreach (var t in b.Targets) {
-            w.Str(t.Profile).U64(t.TickNs).U64(t.FrameNs);
-        }
-        w.U32(b.MaxWorlds).U32(b.MaxRetiring).U32(b.Pools.Count);
-        foreach (var p in b.Pools) {
-            w.Str(p.Name).U64(p.Bytes);
-        }
-        return w.ToArray();
-    }
-
-    static void Copies(ByteWriter w, Seq<Copy> copies) {
-        w.U32(copies.Count);
-        foreach (var c in copies) {
-            w.U32(c.From).U32(c.To).U32(c.Length);
         }
     }
 
@@ -373,16 +286,8 @@ public sealed record Plan(
         };
         r.End("PLN99");
         var plan = new Plan((PlanKind)kind, (PlanOs)os, family, rate, arena, entry, run, code.ToArray(), blocks.ToArray(), schedule, prev,
-            seats.ToArray(), ports.ToArray(), exports.ToArray(), migrations.ToArray(), pSize, fields, frames.ToArray(), budget) { Asks = asks, Answers = answers, Rest = rest, Before = before };
+            seats.ToArray(), ports.ToArray(), exports.ToArray(), migrations.ToArray(), pSize, fields, frames.ToArray(), budget) { Asks = asks, Answers = answers, Rest = rest, Before = before, Bytes = bytes.ToArray() };
         plan.Validate();
-        var again = plan.Encode();
-        if (!again.AsSpan().SequenceEqual(bytes)) {
-            var at = 0;
-            while (at < again.Length && at < bytes.Length && again[at] == bytes[at]) {
-                at++;
-            }
-            throw new Refusal("PLN99", $"Plan is not in canonical form at byte {at}. Compose the plan again.");
-        }
         return plan;
     }
 

@@ -16,6 +16,7 @@ public sealed class Seq<T> : IEquatable<Seq<T>>, IReadOnlyList<T> {
     public static Seq<T> Empty { get; } = new([]);
     public int Count => items.Length;
     public T this[int i] => items[i];
+    public ReadOnlySpan<T> AsSpan() => items;
     public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)items).GetEnumerator();
     System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => items.GetEnumerator();
     public bool Equals(Seq<T>? other) => other is not null && items.AsSpan().SequenceEqual(other.items);

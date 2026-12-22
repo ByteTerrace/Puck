@@ -206,14 +206,14 @@ public sealed partial class Selector {
     /// <summary>The function whose ranges a call through the <c>split</c> slot runs (spec/image.md §2, kind 4), or <see langword="null"/> for any other symbol.</summary>
     public static string? SplitBody(Symbol s) => s.Kind == SymbolKind.Import && s.Name.StartsWith(SplitSlot, StringComparison.Ordinal) ? s.Name[SplitSlot.Length..] : null;
 
-    /// <summary>PIR passes that <see cref="Passed"/> runs over each function, in this order. Each result is PIR that the interpreter can run.</summary>
+    /// <summary>The PIR passes that <see cref="Passed"/> runs over each function, one after the other as it does at once. Each result is PIR that the interpreter can run.</summary>
     public static readonly (string Name, Func<Module, Function, Asking, Function> Run)[] Passes = [
-        ("Unrolled", (_, f, _) => Rows.Unrolled(f)), ("Abreast", (m, f, _) => Abreast.Run(m, f)),
-        ("Finished", Rows.Finished),
+        ("Unrolled", (_, f, _) => Rows.Unrolled(f)), ("Abreast", (m, f, _) => Rows.Abreast(m, f)),
+        ("Finished", (m, f, tier) => Rows.Finished(m, f, tier)),
     ];
 
     /// <summary>Runs lane carrying, unrolling, byte lanes, jump threading, choices without a branch, value numbering, regrouping, lane windows and tables of vector logic on <paramref name="f"/>. Only here may code come to depend on the target.</summary>
-    public static Function Passed(Module module, Function f, Asking tier) => Passes.Aggregate(f, (made, pass) => pass.Run(module, made, tier));
+    public static Function Passed(Module module, Function f, Asking tier) => Rows.Finished(module, f, tier, Compiler.Passes.Carry | Compiler.Passes.Unroll | Compiler.Passes.Abreast);
 
     /// <summary>Runs <see cref="Passed"/> for a target, and then <see cref="Chosen"/>.</summary>
     /// <param name="tier">The target, or null for <see cref="Tier.Low"/>.</param>

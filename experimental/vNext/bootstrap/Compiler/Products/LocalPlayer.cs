@@ -22,11 +22,9 @@ public static partial class LocalPlayer {
     /// <summary>Installs every plan, a local manifest, and updated install records without a channel server.</summary>
     public static void Install(string root, Plan node, IReadOnlyList<Plan> worlds, InstallRecord record) {
         void Put(byte[] bytes) => Files.Put(Path.Combine(root, "objects"), bytes);
-        var n = node.Encode();
-        Put(n);
-        foreach (var w in worlds) Put(w.Encode());
+        foreach (var plan in worlds.Prepend(node)) Put(plan.Bytes.AsSpan().ToArray());
         var zero = new string('0', 64);
-        var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {(Windows ? "win" : "linux")} {node.Hash} {n.Length}\n{string.Concat(worlds.OrderBy(w => w.Family, StringComparer.Ordinal).Select(w => $"world {w.Family} {w.Hash} {w.Encode().Length}\n"))}signer {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
+        var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {(Windows ? "win" : "linux")} {node.Hash} {node.Bytes.Count}\n{string.Concat(worlds.OrderBy(w => w.Family, StringComparer.Ordinal).Select(w => $"world {w.Family} {w.Hash} {w.Bytes.Count}\n"))}signer {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
         Put(manifest);
         (record with { Manifest = Digest.Of(manifest), Sequence = 1 }).Write(root);
     }

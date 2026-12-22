@@ -44,11 +44,11 @@ public static class MeasuredLaws {
 
     // Zen 2 stands just above what the model gives for the 18 rows whose code is as it was timed: a mean error of 5.85 %, and none
     // further off than 15 %. The mean is that of the `Fewest` rows furthest off, rounded up to 0.01 %, which the law prints: whichever rows
-    // go stale, what is left stays below it, so only a change of the model fails here and has to say why. Zen 4 stands where it stood when
-    // every row was compared, whatever its code. Set both again from what the law prints when rows are timed again.
+    // go stale, what is left stays below it, so only a change of the model fails here and has to say why. Zen 4 stands just above what the
+    // model gives for all 42 rows, 8.38 %: it lets too little run side by side, and seven functions are faster than it says. Set both again from what the law prints when rows are timed again.
     static class Bar {
-        public const double Zen2Mean = 0.0686, Zen4Mean = 0.0782;
-        public const int Zen2Beyond = 0, Zen4Beyond = 8;
+        public const double Zen2Mean = 0.0686, Zen4Mean = 0.0839;
+        public const int Zen2Beyond = 0, Zen4Beyond = 7;
     }
 
     /// <summary>Maps a `spec/best.txt` row name to its `spec/best.puck` wrapper function (for example, `Angles.sincos_half` to `angles_sincos_half`).</summary>
