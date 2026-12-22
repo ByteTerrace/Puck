@@ -34,6 +34,7 @@ public sealed partial class Checker {
         ["sin_turns"] = 1, ["cos_turns"] = 1, ["angle_turns"] = 1, ["fract"] = 1, ["smoothstep"] = 3, ["pow"] = 2, ["exp"] = 1,
         ["next_random"] = 1, ["random_at"] = 2, ["rotl"] = 2, ["rotr"] = 2, ["deposit"] = 2, ["extract"] = 2, ["bits"] = 1, ["greatest"] = 1, ["least"] = 1, ["bswap"] = 1, ["popcount"] = 1, ["lzcnt"] = 1, ["tzcnt"] = 1,
         ["sha256_rnds2"] = 3, ["sha256_msg1"] = 2, ["sha256_msg2"] = 2, ["cpuid"] = 2, ["xcr0"] = 0, ["view_from_pointer"] = 3,
+        ["room"] = 2,
     };
 
     /// <summary>Identifies what a callee name before parentheses resolves to, checked in enum order.</summary>
@@ -984,7 +985,7 @@ public sealed partial class Checker {
             return message with { Note = $"`length` counts elements, and this value is `{type}`.", Help = $"{(IsImport("Vectors") ? "Use" : "Import `Vectors` and use")} {call} for the length of a vector." };
         }
         var args = ArgumentsOf(s);
-        var need = name == "clamp" && args.Count == 1 ? 1 : BuiltIns.GetValueOrDefault(name, 1);
+        var need = name == "clamp" && args.Count == 1 ? 1 : name == "room" && args.Count == 3 ? 3 : BuiltIns.GetValueOrDefault(name, 1);
         var argumentNames = ArgumentNames.GetValueOrDefault(name);
         if (!Counted(s, name, need, ArgumentTypes.GetValueOrDefault(name), names: name == "atomic_compare_exchange" ? (string?[])[null, .. argumentNames!] : argumentNames) || !ByName(s, name, argumentNames, name == "atomic_compare_exchange" ? 1 : 0)) {
             return UnknownValue;
@@ -1204,6 +1205,7 @@ public sealed partial class Checker {
             case "view_from_pointer":
                 NeedsRaw(s.Span, "view_from_pointer", "take a view and slice it instead");
                 return Claimed(s);
+            case "room": return Roomed(s);
             case "load": {
                 var type = MemoryType(first);
                 var from = Unwrapped(() => TableView(args[1].Value) is { } table ? View(table.Type, table.At, table.Length) : Bind(args[1].Value, null));

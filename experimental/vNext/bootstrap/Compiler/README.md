@@ -40,7 +40,9 @@ that code in the user's own data, so that later processes start with it.
 
 The search for cycles of calls is one of those modules
 ([Cycles](../../src/compiler/cycles.puck)), and the verifier of PIR and the linker ask
-it through `Recursion.Search`, which the compiler sets when it is loaded. Making the
+it through `Recursion.Search`, which the compiler sets when it is loaded. It works in an
+[arena](../../src/std/arenas.puck) that it opens and closes itself: Front.cs hands it
+the addresses of the system's functions for memory, and no memory. Making the
 seed's machine code asks it too, before that code stands. So `puckc seed` writes a
 second file, [`front.cycles`](../../src/compiler/seed/front.cycles): the answers for
 the seed's own functions, as the compiler before found them. The start is answered

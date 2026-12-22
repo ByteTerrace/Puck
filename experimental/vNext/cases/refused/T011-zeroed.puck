@@ -1,0 +1,10 @@
+// edits mend it
+module Wrong
+import Lists
+import Memory
+import Rooms
+struct Lot { count: u32 in 1..=9 = 1 }
+fn keep(lots: &Lists.List(Lot), lot: Lot, from: &Memory.Source) -> bool {
+  // says T011 placeholder "all-zero bytes are a value"
+  return Rooms.push(to = &lots, item = lot, from = &from)
+}
