@@ -4,29 +4,12 @@ import Integers
 
 // ---- small trial divisors
 
-// Odd primes up to 59. Using Granlund-Montgomery multiplicative inverses (1994), d divides n iff
+// The odd primes below 61. Using Granlund-Montgomery multiplicative inverses (1994), d divides n iff
 // (n * inv(d)) <= floor((2^64 - 1) / d), avoiding division.
-const many: u32 = 16
-fn is_small(n: u64) -> bool {
-  for d in 2..8 {
-    if d * d <= n and n % d == 0 { return false }
-  }
-  return n > 1
-}
-fn odd_prime(before: u32) -> u64 {
-  var left = before
-  for i in 1..30 {
-    let n = 2 * i + 1
-    if is_small(n = n) {
-      if left == 0 { return n }
-      left -= 1
-    }
-  }
-  return 0
-}
-const small: [u64; many] = [for i in 0..many { odd_prime(before = i) }]
-const inverses: [u64; many] = [for i in 0..many { Integers.inverse_mod_power_of_two(n = odd_prime(before = i)) }]
-const quotients: [u64; many] = [for i in 0..many { greatest(u64) / odd_prime(before = i) }]
+const small: [u64] = [3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59]
+const many: u32 = length(small)
+const inverses: [u64; many] = [for i in 0..many { Integers.inverse_mod_power_of_two(n = small[i]) }]
+const quotients: [u64; many] = [for i in 0..many { greatest(u64) / small[i] }]
 // An odd n > 1 below 61^2 is prime if none of the tabulated primes divides it.
 const first_left: u64 = 61
 
@@ -43,7 +26,7 @@ fn small_divisor(n: u64) -> u64? {
 // Store residues times 2^64 mod odd n. Montgomery's product returns a*b/2^64 mod n without division (1985).
 fn times(a: u64, b: u64, n: u64, inverse: u64) -> u64 {
   let whole = mul_wide(a, b)
-  let over = u64(mul_wide(wrap(u64(whole) * inverse), n) >> 64)
+  let over = Integers.high_product(a = wrap(u64(whole) * inverse), b = n)
   let high = u64(whole >> 64)
   let less = wrap(high - over)
   return if high >= over then less else wrap(less + n)
@@ -58,22 +41,24 @@ fn times(a: u64, b: u64, n: u64, inverse: u64) -> u64 {
 const bases: [u64; 10] = [2, 7, 61, 2, 325, 9375, 28178, 450775, 9780504, 1795265022]
 const three_suffice: u64 = 4759123141
 
-// For odd n above every base used, test for 1 at the odd exponent or -1 before the final square (Miller, 1976 and
-// Rabin, 1980).
-fn passes(n: u64 in 2.., base: u64, inverse: u64) -> bool {
-  let one = wrap(0 - n) % n
-  let minus_one = n - one
-  let b = (u128(base) << 64) % n
+// For odd n above every base used, raise [base] to the odd part of n - 1. A prime gives 1 or -1 there, or -1 at one of
+// the squares before the last (Miller, 1976 and Rabin, 1980). [one] is 2^64 mod n, the residue of 1, and [scale] is
+// 2^128 mod n, which takes a number to its residue.
+fn passes(n: u64 in 2.., base: u64, inverse: u64, one: u64, scale: u64) -> bool {
+  let minus_one = wrap(n - one)
+  let b = times(a = base, b = scale, n = n, inverse = inverse)
   let power = n - 1
   let twos = tzcnt(power)
-  var x = one
-  for i in lzcnt(power)..64 bound 64 {
-    let bit = 63 - i
-    // Check intermediate squares for -1 mod n.
-    if bit < twos and x == minus_one { return true }
+  // The highest bit of the exponent is the first factor.
+  var x = b
+  for i in lzcnt(power) + 1..64 - twos bound 64 {
     x = times(a = x, b = x, n = n, inverse = inverse)
-    if (power >> bit) & 1 == 1 { x = times(a = x, b = b, n = n, inverse = inverse) }
-    if bit == twos and x == one { return true }
+    if (power >> (63 - i)) & 1 == 1 { x = times(a = x, b = b, n = n, inverse = inverse) }
+  }
+  if x == one or x == minus_one { return true }
+  for _ in 1..twos bound 64 {
+    x = times(a = x, b = x, n = n, inverse = inverse)
+    if x == minus_one { return true }
   }
   return false
 }
@@ -84,9 +69,11 @@ export fn is_prime(n: u64) -> bool {
   if let d = small_divisor(n = n) { return n == d }
   if n < first_left * first_left { return n > 1 }
   let inverse = Integers.inverse_mod_power_of_two(n = n)
+  let one = wrap(0 - n) % n
+  let scale = u64(mul_wide(one, one) % n)
   let few = n < three_suffice
   for i in (if few then 0 else 3)..(if few then 3 else 10) bound 7 {
-    if not passes(n = n, base = bases[i], inverse = inverse) { return false }
+    if not passes(n = n, base = bases[i], inverse = inverse, one = one, scale = scale) { return false }
   }
   return true
 }
@@ -104,7 +91,7 @@ example {
   is_prime(n = 18446744073709551557)
 }
 
-// What a prime is: nothing from 2 up to its root divides it.
+// Trial division, to test [is_prime] against.
 fn by_trial(n: u32 in 0..1 << 16) -> bool {
   for d in 2..256 {
     if u32(d * d) > n { break }
@@ -133,7 +120,7 @@ property(n: u64) {
   // Largest prime fitting in u64.
   let p = next_prime(n = n) else { return n >= 18446744073709551557 }
   p > n and is_prime(n = p)
-  for skipped in n + 1..p bound 1550 { not is_prime(n = skipped) }
+  for skipped in n + 1..p bound widest { not is_prime(n = skipped) }
 }
 
 example {
@@ -157,7 +144,7 @@ export fn previous_prime(n: u64) -> u64? {
 property(n: u64) {
   let p = previous_prime(n = n) else { return n <= 2 }
   p < n and is_prime(n = p)
-  for skipped in p + 1..n bound 1550 { not is_prime(n = skipped) }
+  for skipped in p + 1..n bound widest { not is_prime(n = skipped) }
 }
 
 example {
@@ -168,14 +155,15 @@ example {
 /// Returns the 0-based [index]-th prime (`0` -> `2`, `1` -> `3`, ..., `1023` -> `8161`).
 export fn nth(index: u32 in 0..1024) -> u32 in 2..8192 {
   if index == 0 { return 2 }
-  var left = index
+  var left: u32 in 1..1024 = index
   for i in 1..4096 {
     let n = 2 * i + 1
     if is_prime(n = n) {
-      sat(left -= 1)
-      if left == 0 { return n }
+      if left == 1 { return n }
+      left -= 1
     }
   }
+  // The greatest index gives 8161, so the loop always returns.
   return 8161
 }
 
@@ -188,7 +176,8 @@ example {
 /// functions take their constants from these numbers.
 export fn root_fraction(rank: u32 in 0..1024, cube: bool) -> u64 {
   let prime = nth(index = rank)
-  // The root in steps of 2^-64, found from its highest bit down. No root of a prime is a whole number of these steps.
+  // The root in steps of 2^-64, found from its highest bit down. It is below 128, so 7 bits before the point suffice.
+  // No root of a prime is a whole number of these steps.
   let goal: u256 = u256(prime) << (if cube then 192 else 128)
   var root: u128 in 0..1 << 71 = 0
   for i in 0..71 {
@@ -238,7 +227,7 @@ property(n: u64) {
 // above sqrt(4 * k * n). Because u, v < p, gcd(a + b, n) equals q or p. Loop bounds slightly exceed these minima, and
 // each GCD is checked to lie strictly between 1 and n. Returns a nontrivial divisor of odd n, or n if n is prime, in
 // about n^(1/3) steps.
-fn lehman(n: u64) -> u64 {
+fn lehman(n: u64 in 2..) -> u64 in 2.. {
   let cube = cube_up(n = n)
   for i in 1..=cube / 2 bound 1 << 21 {
     let d = 2 * i + 1
@@ -283,9 +272,9 @@ fn splits(n: u64, d: u64) -> bool { return d > 1 and n % d == 0 and (d == n) == 
 
 // Pollard's rho (1975) with Brent's cycle detection (1980). Batches 128 differences per GCD to detect cycles modulo a
 // factor. Falls back to lehman if all eight polynomial constants c in 1..9 fail to isolate a nontrivial factor.
-fn divisor(n: u64) -> u64 {
+fn divisor(n: u64 in 2..) -> u64 in 2.. {
   let inverse = Integers.inverse_mod_power_of_two(n = n)
-  let one = wrap(0 - n) % max(n, 1)
+  let one = wrap(0 - n) % n
   for c in 1..9 {
     var (waits, runs, kept) = (2, 2, u64(2))
     // The least factor is below 2^32. Budget 2^18 steps per c, four times the 2^16 square-root scale.
@@ -303,7 +292,7 @@ fn divisor(n: u64) -> u64 {
     for k in 0..128 {
       kept = next(x = kept, c = c, n = n, inverse = inverse)
       let found = Integers.gcd(a = apart(a = waits, b = kept), b = n)
-      if found != 1 {
+      if found > 1 {
         if found != n { return found }
         break
       }
@@ -317,21 +306,22 @@ export fn prime_factor(n: u64) -> u64? {
   if n < 2 { return none }
   if n & 1 == 0 { return 2 }
   if let d = small_divisor(n = n) { return d }
-  var rest = n
+  var rest: u64 in 2.. = n
   // All remaining prime factors are >= 61. Taking min(d, rest / d) keeps rest <= floor(sqrt(rest)) each iteration, so
   // after 3 splits rest < 2^8 < 61^2, which must be prime.
   for i in 0..3 {
     if is_prime(n = rest) { return rest }
-    // d >= 61 because small factors were removed; max satisfies the checker's nonzero divisor proof.
     let d = divisor(n = rest)
-    rest = min(d, rest / max(d, 1))
+    // The number is composite, so the other factor is at least 61 too, and this `else` is never taken.
+    let other: u64 in 2.. = rest / d else { return d }
+    rest = min(d, other)
   }
   return rest
 }
 
 property(n: u64) {
   let d = prime_factor(n = n) else { return n < 2 }
-  is_prime(n = d) and n % max(d, 1) == 0
+  d >= 2 and is_prime(n = d) and n % d == 0
   for less in u64(2)..min(d, 61) { n % less != 0 }
 }
 

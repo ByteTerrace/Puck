@@ -15,7 +15,7 @@
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// Performs a first install (also invoked by the selector).
-raw module Stub takes Boots, Bytes, Cas, Cpu, Faults, Gates, Heads, Host, Http, Identities, Map, Os, Pool, Records, Release, Replays, Root, Saves, Team, Terminal, Updates
+raw module Stub takes Boots, Bytes, Cas, Cpu, Faults, Gates, Heads, Host, Http, Identities, Installs, Map, Os, Pool, Release, Replays, Root, Saves, Team, Terminal, Updates
 import Os
 import Bytes
 import Cas
@@ -37,7 +37,7 @@ import Updates
 import Views
 import Boots
 import Identities
-import Records
+import Installs
 
 foreign puck { fn run(host: ptr, arena: ptr, boot: ptr) -> u32 }
 
@@ -200,7 +200,7 @@ struct Launch {
 
 fn launch(asked: &Asked, trial: bool) -> u32 {
   if not Terminal.enter(create = false, who = "the launcher") { return u32(Exit.refused) }
-  let r = stack(Records.Record)
+  let r = stack(Installs.Record)
   if Views.is_zero(of = asked.server) and r.read() == .whole { asked.server = r.server }
   Http.set_server(at = address(asked.server))
   // A trial runs the release it was staged with rather than updating to a newer channel head.
@@ -250,7 +250,7 @@ fn refused(text: [u8], plain: [u8]) -> u32 {
 // Advances trial attempts from the selector's 1 to 2, distinguishing a trial that reached launch from one that did not.
 // If the record cannot be written, attempts stays 1 and the trial may run once more.
 fn began(selected: [u8; 32]) {
-  let r = stack(Records.Record)
+  let r = stack(Installs.Record)
   for attempt in 0..8 {
     if r.read() != .whole or r.attempts != 1 or r.trial != selected { return }
     r.attempts = 2
@@ -274,7 +274,7 @@ fn prepare(l: &Launch, asked: &Asked, text: [u8]) -> Exit {
   }
   l.worlds = asked.played
   // Every non-replayed world family in the release has its entry in the index before the node starts.
-  let lasting = stack(Records.List)
+  let lasting = stack(Installs.List)
   if not Updates.give_worlds(text = text, plays = &plays, after = "\n", to = &lasting) { return .refused }
   let taken = l.take_worlds(worlds = lasting.worlds, text = text, plays = &plays)
   lasting.drop()
@@ -288,7 +288,7 @@ fn prepare(l: &Launch, asked: &Asked, text: [u8]) -> Exit {
 }
 
 // Appends a row for the world of, or logs that the node has no place for it.
-fn add_row(l: &Launch, of: &Records.World, plan: [u8; 32]) -> bool {
+fn add_row(l: &Launch, of: &Installs.World, plan: [u8; 32]) -> bool {
   let row = &l.rows[l.worlds] else {
     let id = stack([u8; 32])
     of.identity.world_id(id)
@@ -308,7 +308,7 @@ fn add_row(l: &Launch, of: &Records.World, plan: [u8; 32]) -> bool {
 }
 
 // Locks and appends every non-replayed world that runs by itself and that the release manifest supports.
-fn take_worlds(l: &Launch, worlds: &[Records.World], text: [u8], plays: &[Replays.Play]) -> Exit {
+fn take_worlds(l: &Launch, worlds: &[Installs.World], text: [u8], plays: &[Replays.Play]) -> Exit {
   var elsewhere = false
   let until = Cas.waits_until()
   let id = stack([u8; 32])
@@ -349,9 +349,9 @@ fn take_worlds(l: &Launch, worlds: &[Records.World], text: [u8], plays: &[Replay
 // turn. Whoever has the lock of a world has also what it started. This comes after the locks, so that the latest save
 // from a prior owner is observed. A replayed world starts its own.
 fn take_saves(l: &Launch, played: u32, text: [u8], plays: &[Replays.Play]) -> bool {
-  let name = stack(Records.Name)
+  let name = stack(Installs.Name)
   let plan = stack([u8; 32])
-  let entry = stack(Records.World)
+  let entry = stack(Installs.World)
   for by in played..Boots.worlds_most {
     if by >= l.worlds { break }
     let row = &l.rows[by]
@@ -362,8 +362,8 @@ fn take_saves(l: &Launch, played: u32, text: [u8], plays: &[Replays.Play]) -> bo
       row.newer = entry.newer
       row.older = entry.older
     }
-    let started = stack(Records.List)
-    let found = Records.list(maker = name.id, to = &started)
+    let started = stack(Installs.List)
+    let found = Installs.list(maker = name.id, to = &started)
     if found != .whole { return found.refuse_index(&started.name) == 0 }
     let worlds = started.worlds
     for i in 0..length(worlds) {

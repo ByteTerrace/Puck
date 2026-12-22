@@ -37,6 +37,7 @@ export positional fn held(c: &Checking.Checking, a: Checking.Found) -> Checking.
   made.after = c.draft.typed_after(a.after, c.held_as(a.kind, a.type), a.range.low, c.labels.c)
   made.gives = .value
   made.value = c.draft.code.result(made.after)
+  if a.kind.is_float() { made.range = Bounds.any }
   if a.is_cut { if let known = &c.draft.about.items[made.value] { known.is_cut = true } }
   return made
 }
