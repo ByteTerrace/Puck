@@ -44,14 +44,20 @@ positional fn gather(c: &Checking.Checking, type: u32) depth Checking.most_neste
     for one in c.members(type) { gather(&c, one.type) }
   } else if is.form == .plain {
     c.kept.push(&c.numbers, said(&c, type))
+  } else {
+    let types = &c.types[0] else { return }
+    for one in types.leaves(c.row(type).leaves) {
+      c.kept.push(&c.numbers, Checking.Said(type = c.plain(one.kind), kind = one.kind, limits = Bounds.full(one.kind)))
+    }
   }
 }
 
 /// The type [type] as a declaration says it.
 export positional fn said(c: &Checking.Checking, type: u32) -> Checking.Said {
   let is = c.row(type).is
+  if is.form != .plain { return Checking.Said(type = type) }
   let limits = if is.low != 0 then Bounds.between(c.limit_of(is.low), c.limit_of(is.high)) else Bounds.full(is.kind)
-  return Checking.Said(type = type, kind = is.kind, limits = if is.form == .plain then limits else Bounds.any)
+  return Checking.Said(type = type, kind = is.kind, limits = limits)
 }
 
 /// A member of a type, and which of the numbers of that it is.
@@ -183,6 +189,7 @@ positional fn nested_equal(
   node: u32,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   if a.gives != .parts { return Numbers.compared(&c, .equal, a, b, node) }
+  if c.row(a.type).is.form != .record { return compared(&c, .equal, a, b) }
   var all = Checking.Found()
   var at: u32 = 0
   for one in c.members(a.type) {
@@ -192,6 +199,36 @@ positional fn nested_equal(
     wrap(at += own.leaves.count)
   }
   return all
+}
+
+/// Whether [a] and [b] are the same, or not, by [op]: two enums, of whose numbers nothing is learned by that.
+export positional fn compared(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+) -> Checking.Found {
+  var all = Checking.Found()
+  for nth in 0..count(a) {
+    let one = leaf(&c, a, nth)
+    let two = leaf(&c, b, nth)
+    if count(a) == 1 and one.gives == .number and two.gives == .number {
+      return c.number(.bool, if Bounds.holds(op, one.range.low, two.range.low) then 1 else 0, two.after)
+    }
+    let what = Operators.Made(op = op, range = Bounds.full(.bool), early = true)
+    let same = Operators.work(&c, what, one, two)
+    c.learned.ask(&c.draft, same.value, op, bits_of(&c, one), bits_of(&c, two))
+    all = if all.gives == .nothing then same
+        else Numbers.joined(&c, if op == .equal then .bits_and else .bits_or, all, same)
+  }
+  if count(a) > 1 { c.learned.ask(&c.draft, all.value, op, Checking.nowhere, Checking.nowhere) }
+  return all
+}
+
+// The value that [one] is if it chooses among bits, for whoever asks how a comparison goes ([Checking.Checking.learned]).
+positional fn bits_of(c: &Checking.Checking, one: Checking.Found) -> u32 {
+  let is_masked = one.fresh and one.gives == .value and c.draft.code.step(c.draft.code.maker(one.value)).op == .bits_and
+  return if is_masked then one.value else Checking.nowhere
 }
 
 /// Whether [a] is a value of several numbers of the type [type].
@@ -244,6 +281,9 @@ export positional fn choice(
       c.kept.push(&c.parts, own)
     }
   } else {
+    if c.row(a.type).is.form != .record {
+      for nth in 0..all { let _ = c.draft.constant(leaf(&c, a, nth).kind, 0, c.labels.c) }
+    }
     c.draft.end(yes, Pir.Step(op = .yield), ones)
     c.draft.end(no, Pir.Step(op = .yield), others)
     let results = c.args.count
@@ -281,7 +321,7 @@ positional fn nested_place(c: &Checking.Checking, node: u32) -> Place depth Chec
     let own = c.locals.get(what.at) else { return Place() }
     if what.means != .local { return Place() }
     return Place(
-      type = Checking.Said(type = own.type, kind = c.row(own.type).is.kind, limits = own.limits),
+      type = Checking.Said(type = own.type, kind = said(&c, own.type).kind, limits = own.limits),
       locals = if own.parts.count > 0 then own.parts else Pir.Span(at = what.at, count = 1),
       changes = own.changes,
     )
@@ -365,8 +405,8 @@ export positional fn constant(c: &Checking.Checking, found: Checking.Found) -> u
   return c.run(bytes)
 }
 
-// The name of the number at [nth] of a parameter [name] that is several: `p'0`.
-positional fn number_name(c: &Checking.Checking, name: u32, nth: u32) -> u32 {
+/// The name of the number at [nth] of a parameter [name] that is several: `p'0`. No program writes such a name.
+export positional fn number_name(c: &Checking.Checking, name: u32, nth: u32) -> u32 {
   let line = stack(Texts.Writer)
   line.to = c.kept.many(length(c.names.text(name)) + 11)
   line.write(c.names.text(name))

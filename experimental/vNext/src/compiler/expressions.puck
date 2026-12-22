@@ -6,6 +6,7 @@ import Bounds
 import Checking
 import Draft
 import Edited
+import Enums
 import Fixed
 import Grammar
 import Kinds
@@ -45,7 +46,8 @@ positional fn nested(
   if kind == .Name { return named(&c, node, want) }
   if kind == .Group and c.count(node) == 1 { return expression(&c, c.part(node, 0), want) }
   if kind == .Group and is_by_order(&c, want.type) { return made(&c, want.type, node, false, node) }
-  if kind == .Select { return selected(&c, node) }
+  if kind == .Select { return selected(&c, node, want) }
+  if kind == .Dotted { return Enums.named(&c, want.type, c.word(node, 1), node) }
   if kind == .Unary { return unary(&c, node, want) }
   if kind == .Binary { return binary(&c, node, want) }
   if kind == .Conditional { return conditional(&c, node, want) }
@@ -65,8 +67,6 @@ const later: [Later] = [
   Later(kind = .Part, what = "elements"),
   Later(kind = .List, what = "lists"),
   Later(kind = .Handed, what = "functions that are handed over"),
-  Later(kind = .Dotted, what = "enums"),
-  Later(kind = .Enum, what = "enums"),
   Later(kind = .Match, what = "enums"),
   Later(kind = .Import, what = "imports"),
   Later(kind = .Takes, what = "imports"),
@@ -141,9 +141,12 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     let local = c.locals.get(what.at) else { return Checking.Found() }
     if local.parts.count > 0 {
       let from = c.parts.count
+      let forgets = Enums.is_choice(&c, local.type)
       for nth in 0..local.parts.count {
         let own = c.locals.get(wrap(local.parts.at + nth)) else { break }
-        c.kept.push(&c.parts, c.value(own.value, own.type, after))
+        var one = c.value(own.value, own.type, after)
+        if forgets { one.range = Bounds.full(one.kind) }
+        c.kept.push(&c.parts, one)
       }
       return Records.made(&c, local.type, from)
     }
@@ -179,6 +182,7 @@ positional fn deferred(
 /// The number that the constant [at] is, which is worked out when somebody first asks.
 export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found {
   let it = c.constants.get(at) else { return Checking.Found() }
+  if it.run != 0 { return Records.begun(&c, Types.Part(type = it.found.type, start = it.run)) }
   if it.is_worked { return it.found }
   let value = c.part(it.node, if c.count(it.node) > 1 then 1 else 0)
   var found = Checking.Found()
@@ -189,12 +193,15 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
   } else {
     found = expression(&c, value, Checking.Want())
   }
-  if found.gives == .value { return never(&c, "constants that have to be worked out", value) }
-  if found.gives == .parts { return never(&c, "constants of several numbers", value) }
+  let run = if found.gives == .parts then Records.constant(&c, found) else 0
+  if found.gives == .value or (found.gives == .parts and run == 0) {
+    return never(&c, "constants that have to be worked out", value)
+  }
   found.fresh = true
   if c.count(it.node) > 1 { found.is_formula = false }
   let row = &c.constants.items[at] else { return found }
   row.found = found
+  row.run = run
   row.type = type
   row.is_worked = true
   return found
@@ -290,9 +297,10 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   if text == "not" { return Numbers.joined(&c, .complement, condition(&c, inner), Checking.Found()) }
   if text == "&" { return never(&c, "references", node) }
   var own = want
-  own.several = false
+  own.several = text == "~"
   own.exact = want.exact and text != "~"
   let a = expression(&c, inner, own)
+  if a.gives == .parts { return Enums.others(&c, a, node) }
   if text == "~" {
     let b = if Numbers.is_bare(a) and want.kind != .none then Numbers.settled(&c, a, want.kind, node) else a
     if Numbers.is_bare(b) or not b.kind.is_integer() { return never(&c, "`~` of other values", node) }
@@ -319,17 +327,18 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   if compares(op) { return compared(&c, op, left, right, node) }
   if op == .nothing { return never(&c, "operators of another kind", node) }
   var own = want
-  own.several = false
+  own.several = op == .bits_and or op == .bits_or or op == .bits_xor
   own.exact = want.exact and sign(text).carries
   let one = expression(&c, left, own)
   let two = expression(&c, right, beside(own, one))
+  if one.gives == .parts or two.gives == .parts { return Enums.operated(&c, op, one, two, node) }
   return operated(&c, op, one, two, own, node)
 }
 
 /// What is asked of the expression beside [found].
 export positional fn beside(want: Checking.Want, found: Checking.Found) -> Checking.Want {
   var other = want
-  if found.kind != .none {
+  if found.kind != .none or found.gives == .parts {
     other.kind = found.kind
     other.type = found.type
   }
@@ -388,9 +397,16 @@ export positional fn pair(
 
 positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32, node: u32) -> Checking.Found {
   var want = Checking.Want(exact = true, several = op == .equal or op == .unequal)
-  let one = expression(&c, left, want)
+  // A variant without the name of its enum is one of the type on the other side.
+  let is_turned = c.kind(ungrouped(&c, left)) == .Dotted
+  let one = expression(&c, if is_turned then right else left, want)
   if one.gives == .parts {
-    let same = Records.equal(&c, one, fitted(&c, right, Checking.Said(type = one.type)), node)
+    let two = fitted(&c, if is_turned then left else right, Checking.Said(type = one.type))
+    if not c.goes_on() { return Checking.Found() }
+    if Enums.is_choice(&c, one.type) {
+      return if is_turned then Records.compared(&c, op, two, one) else Records.compared(&c, op, one, two)
+    }
+    let same = Records.equal(&c, one, two, node)
     if not c.goes_on() { return Checking.Found() }
     return if op == .equal then same else Numbers.joined(&c, .complement, same, Checking.Found())
   }
@@ -636,7 +652,9 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   let what = c.called(c.name(text))
   if what.means == .function { return call(&c, what.at, node) }
   if what.means == .type {
-    return made(&c, (c.structs.get(what.at) else Checking.Struct()).type, c.part(node, 1), true, node)
+    let type = (c.structs.get(what.at) else Checking.Struct()).type
+    if Enums.is_choice(&c, type) { return numbered(&c, type, node) }
+    return made(&c, type, c.part(node, 1), true, node)
   }
   let kind: Kinds.Kind = Kinds.named(text = text) else .none
   let first = argument(&c, node, 0)
@@ -669,9 +687,31 @@ positional fn conversion(
   if c.cuts { return wrapped(&c, inner, kind, node) }
   // A choice between numbers without a type is one of the type that they are converted to.
   let is_choice = c.kind(ungrouped(&c, inner)) == .Conditional
-  let a = expression(&c, inner, if is_choice then Checking.Want(type = type, kind = kind) else Checking.Want())
+  let found = expression(
+    &c,
+    inner,
+    if is_choice then Checking.Want(type = type, kind = kind) else Checking.Want(several = true),
+  )
+  let a = if found.gives == .parts then Enums.number(&c, found, node) else found
   return if Numbers.is_bare(a) then rounded(Numbers.settled(&c, a, kind, node))
       else Numbers.converted(&c, a, kind, mode, node)
+}
+
+// What `Kind(...)` gives for the enum [type]: the variant that a number names, or what is one already.
+positional fn numbered(c: &Checking.Checking, type: u32, node: u32) -> Checking.Found {
+  let inner = argument(&c, node, 0)
+  if c.count(c.part(node, 1)) != 1 { return never(&c, "not proved: one number", node) }
+  let is = c.row(type).is
+  if is.marks & (.set | .numbered) == .none { return strict_fitted(&c, inner, Checking.Said(type = type)) }
+  let to = Records.said(&c, c.plain(is.kind))
+  let is_set = is.marks & .set == .set
+  if is_set and is_wrap(&c, inner) { return Enums.converted(&c, type, strict_fitted(&c, inner, to), node) }
+  let found = strict(&c, inner, Checking.Want(type = to.type, kind = to.kind, exact = true, several = true))
+  if found.gives == .parts {
+    return if Records.are_alike(&c, found, type) then found else never(&c, "not proved: a number of its type", node)
+  }
+  let own = if is_set then Numbers.placed(&c, found, to, node) else Numbers.settled(&c, found, to.kind, node)
+  return Enums.converted(&c, type, own, node)
 }
 
 // [found] in a place that stores it.
@@ -832,6 +872,14 @@ positional fn strict(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   return found
 }
 
+positional fn strict_fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
+  let outer = c.cuts
+  c.cuts = false
+  let found = fitted(&c, node, to)
+  c.cuts = outer
+  return found
+}
+
 /// What [node] gives where its sums may leave their type, which no code is kept of.
 export positional fn widest(c: &Checking.Checking, node: u32) -> Checking.Found {
   let from = c.draft.here()
@@ -981,10 +1029,15 @@ positional fn made(c: &Checking.Checking, type: u32, all: u32, argued: bool, nod
   return value
 }
 
-// A member of what stands before the point.
-positional fn selected(c: &Checking.Checking, node: u32) -> Checking.Found {
+// A member of what stands before the point, or a variant of the enum that is named there.
+positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let base = c.part(node, 0)
   let what = if c.kind(base) == .Name then c.meaning(c.name(c.word(base, 0))) else Checking.Meaning(means = .local)
+  if what.means == .type {
+    let type = (c.structs.get(what.at) else Checking.Struct()).type
+    if type == want.type { return never(&c, "not proved: a variant whose enum is only named where it has to be", node) }
+    return Enums.named(&c, type, Records.selected(&c, node), node)
+  }
   if what.means != .local { return never(&c, "names of other modules", node) }
   let found = strict(&c, base, Checking.Want(several = true))
   if found.gives != .parts or not c.goes_on() { return never(&c, "members of other values", node) }
@@ -994,13 +1047,14 @@ positional fn selected(c: &Checking.Checking, node: u32) -> Checking.Found {
   return Records.part(&c, found, own)
 }
 
+positional fn is_wrap(c: &Checking.Checking, node: u32) -> bool {
+  return c.kind(node) == .Invoke and c.word(node, 0) == "wrap" and c.count(c.part(node, 1)) == 1
+}
+
 /// What [node] gives in a place of the type [to].
 export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
   let inner = ungrouped(&c, node)
-  if to.kind.is_integer()
-      and c.kind(inner) == .Invoke
-      and c.word(inner, 0) == "wrap"
-      and c.count(c.part(inner, 1)) == 1 {
+  if to.kind.is_integer() and is_wrap(&c, inner) {
     return Numbers.placed(&c, wrapped(&c, argument(&c, inner, 0), to.kind, inner), to, node)
   }
   if to.kind == .none {

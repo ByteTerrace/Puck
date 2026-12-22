@@ -1,0 +1,146 @@
+/// What a `match` says: which variants lead to which of its arms, and that each variant leads to one. How the arms are
+/// walked stands in [Statements].
+module Matches
+import Checking
+import Enums
+import Numbers
+import Pir
+import Records
+import Types
+
+const nowhere: u32 = Pir.nowhere
+
+/// The most variants that are tried one after the other. Among more it is searched.
+export const most_tried: u32 = 16
+
+/// Stops the checker if [found] cannot be asked by the `match` [node], or if its arms do not name each variant once.
+export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Found) {
+  if not c.goes_on() { return }
+  let is = c.row(found.type).is
+  if found.gives != .parts or is.form != .choice or is.marks & .set == .set {
+    c.stop(if is.form == .maybe then "not proved: an enum" else "not proved: an enum to match", node)
+    return
+  }
+  var named: u32 = 0
+  var part = c.after(node, c.first(node))
+  while part != nowhere and c.goes_on() bound nowhere {
+    if c.kind(part) != .Arm { c.stop("not proved: a variant for each arm", part) }
+    let from = named
+    var one = c.first(part)
+    while c.kind(one) == .Name and c.goes_on() bound nowhere {
+      let name = c.word(one, 0)
+      let own = Enums.find(&c, found.type, name) else Types.Part()
+      if own.name == 0 or is_named(&c, node, one) { c.stop("not proved: a variant that no other arm names", one) }
+      wrap(named += 1)
+      one = c.after(part, one)
+      if c.kind(one) == .Bindings and (own.type == 0 or wrap(from + 1) != named) {
+        c.stop("not proved: one variant that holds a value", part)
+      }
+    }
+    part = c.after(node, part)
+  }
+  if named != length(c.variants(found.type)) { c.stop("not proved: an arm for each variant", node) }
+}
+
+// Whether the variant [name] is named by an arm of [node] before it.
+positional fn is_named(c: &Checking.Checking, node: u32, name: u32) -> bool {
+  let text = c.word(name, 0)
+  return any(for at in node..max(node, name) { arm_of(&c, node, at) and c.word(at, 0) == text })
+}
+
+// Whether [at] is a name before the block of an arm of [node].
+positional fn arm_of(c: &Checking.Checking, node: u32, at: u32) -> bool {
+  if c.kind(at) != .Name { return false }
+  var part = c.after(node, c.first(node))
+  while part != nowhere bound nowhere {
+    if at > part and at < c.child(part, .Block) and c.child(part, .Bindings) > at { return true }
+    part = c.after(node, part)
+  }
+  return false
+}
+
+/// The condition that [one], the number of an enum of [type], is that of a variant which the arm [part] names.
+export positional fn asks(c: &Checking.Checking, part: u32, type: u32, one: Checking.Found) -> Checking.Found {
+  var all = Checking.Found()
+  var name = c.first(part)
+  while c.kind(name) == .Name bound nowhere {
+    let same = is_one(&c, one, number(&c, type, name))
+    all = if all.gives == .nothing then same else Numbers.joined(&c, .bits_or, all, same)
+    name = c.after(part, name)
+  }
+  return all
+}
+
+/// The number of the variant of [type] that the node [name] names.
+export positional fn number(c: &Checking.Checking, type: u32, name: u32) -> i256 {
+  return c.limit_of((Enums.find(&c, type, c.word(name, 0)) else Types.Part()).number)
+}
+
+/// The condition that [one] is [number].
+export positional fn is_one(c: &Checking.Checking, one: Checking.Found, number: i256) -> Checking.Found {
+  return Records.compared(&c, .equal, one, c.number(one.kind, number, c.draft.here()))
+}
+
+/// Which arm of a `match`, counted from 0, the variant with the number [number] leads to.
+export struct Goal { number: i256 arm: u32 }
+
+/// The goals of all variants that the arms of [node] name, in the order of their numbers.
+export positional fn goals(c: &Checking.Checking, node: u32, type: u32) -> [Goal] {
+  let all: &[Goal] = c.kept.many(length(c.variants(type)))
+  var count: u32 = 0
+  var arm: u32 = 0
+  var part = c.after(node, c.first(node))
+  while part != nowhere bound nowhere {
+    var name = c.first(part)
+    while c.kind(name) == .Name bound nowhere {
+      let own = Goal(number = number(&c, type, name), arm = arm)
+      var at = count
+      while at > 0 bound nowhere {
+        let before = all[at - 1] else { break }
+        if before.number < own.number { break }
+        all[at] = before else { break }
+        at -= 1
+      }
+      all[at] = own else { break }
+      wrap(count += 1)
+      name = c.after(part, name)
+    }
+    wrap(arm += 1)
+    part = c.after(node, part)
+  }
+  return all
+}
+
+// ---- A `match` that is a value
+
+/// The `match` that is all of the value of the statement [node], or [nowhere].
+export positional fn value_of(c: &Checking.Checking, node: u32) -> u32 {
+  let kind = c.kind(node)
+  if kind != .Let and kind != .Var and kind != .Assign and kind != .Return { return nowhere }
+  let last = c.part(node, max(c.count(node), 1) - 1)
+  return if c.kind(last) == .Match then last else nowhere
+}
+
+/// Whether [at] is the last statement of an arm of the `match` [node], whose value that arm has.
+export positional fn is_end(c: &Checking.Checking, node: u32, at: u32) -> bool {
+  if c.kind(at) != .Value { return false }
+  var part = c.after(node, c.first(node))
+  while part != nowhere bound nowhere {
+    if last_of(&c, part) == at { return true }
+    part = c.after(node, part)
+  }
+  return false
+}
+
+/// The first arm of [node] that ends with a value, or [nowhere].
+export positional fn valued(c: &Checking.Checking, node: u32) -> u32 {
+  var part = c.after(node, c.first(node))
+  while part != nowhere and c.kind(last_of(&c, part)) != .Value bound nowhere { part = c.after(node, part) }
+  return part
+}
+
+/// The last statement of the arm [part], or [nowhere].
+export positional fn last_of(c: &Checking.Checking, part: u32) -> u32 {
+  let block = c.child(part, .Block)
+  return c.part(block, max(c.count(block), 1) - 1)
+}

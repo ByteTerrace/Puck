@@ -144,6 +144,9 @@ positional fn comes_before(a: [u8], b: [u8]) -> bool {
 positional fn constant(c: &Checking.Checking, f: &Face, one: Checking.Constant) -> Interfaces.Constant {
   let name = c.names.text(one.name)
   let found = one.found
+  if one.run != 0 {
+    return Interfaces.Constant(name = name, type = type(&c, &f, found.type), lanes = lanes(&c, one.run))
+  }
   if one.type.type == 0 and found.gives != .number {
     return Interfaces.Constant(name = name, type = exact(&c, &f, one), lanes = [])
   }
@@ -225,27 +228,52 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
     made.members = members(&c, &f, of)
     made.form = if any(for one in made.members where one.begins != 0) then .begun else .record
     if row.is.marks & .positional == .positional { made.marks = Interfaces.by_order }
+  } else if row.is.form == .choice {
+    made.form = .named
+    made.home = f.it.module
+    made.name = c.text(row.is.name)
+    made.kind = u8(row.is.kind)
+    made.marks = if row.is.marks & .set == .set then Interfaces.is_set
+        else if row.is.marks & .numbered == .numbered then Interfaces.is_numbered
+        else 0
+    made.variants = variants(&c, row.is.parts)
+    made.retired = variants(&c, row.is.retired)
   } else {
     c.stop("exported types of another kind", 0)
   }
   return put(&c, &f, made, of)
 }
 
+// The numbers of a value that the run [run] keeps.
+positional fn lanes(c: &Checking.Checking, run: u32) -> [Interfaces.Lane] {
+  let start = c.text(run)
+  let all: &[Interfaces.Lane] = c.kept.many(length(start) / 16)
+  for nth in 0..length(all) {
+    let bits = start[16 * nth..16 * nth + 16] else { break }
+    all[nth] = Interfaces.Lane(low = load(u64, bits[0..8]), high = load(u64, bits[8..16]))
+  }
+  return all
+}
+
+positional fn variants(c: &Checking.Checking, run: u32) -> [Interfaces.Variant] {
+  let types = &c.types[0] else { return [] }
+  let parts = types.parts(run)
+  let all: &[Interfaces.Variant] = c.kept.many(length(parts))
+  for k in 0..min(length(all), length(parts)) {
+    all[k] = Interfaces.Variant(name = c.text(parts[k].name), number = wrap(u64(c.limit_of(parts[k].number))))
+  }
+  return all
+}
+
 positional fn members(c: &Checking.Checking, f: &Face, of: u32) -> [Interfaces.Member] {
   let parts = c.members(of)
   let all: &[Interfaces.Member] = c.kept.many(length(parts))
   for k in 0..min(length(all), length(parts)) {
-    let start = c.text(parts[k].start)
-    let lanes: &[Interfaces.Lane] = c.kept.many(length(start) / 16)
-    for nth in 0..length(lanes) {
-      let bits = start[16 * nth..16 * nth + 16] else { break }
-      lanes[nth] = Interfaces.Lane(low = load(u64, bits[0..8]), high = load(u64, bits[8..16]))
-    }
     all[k] = Interfaces.Member(
       name = c.text(parts[k].name),
       type = type(&c, &f, parts[k].type),
-      begins = if start == "" then 0 else 1,
-      lanes = lanes,
+      begins = if parts[k].start == 0 then 0 else 1,
+      lanes = lanes(&c, parts[k].start),
     )
   }
   return all

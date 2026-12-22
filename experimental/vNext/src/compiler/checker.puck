@@ -147,7 +147,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   let kind = c.kind(node)
   // Whether what these say holds is asked where they run.
   if kind == .Example { return }
-  if kind != .Constant and kind != .Function and kind != .Struct {
+  if kind != .Constant and kind != .Function and kind != .Struct and kind != .Enum {
     c.stop(Expressions.not_yet(kind), node)
     return
   }
@@ -161,7 +161,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     c.stop("not proved: a name of its own", node)
     return
   }
-  if kind == .Struct {
+  if kind == .Struct or kind == .Enum {
     let own = Checking.Struct(name = name, node = node, is_exported = is_exported, is_positional = is_positional)
     c.mean(name, .type, c.kept.put(&c.structs, own))
   } else if kind == .Constant {
@@ -228,6 +228,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.parts.count = 0
   c.given.count = 0
   c.widens.count = 0
+  c.valued.count = 0
   let meanings = c.meanings.count
   let calls = c.calls.count
   let body = c.child(own.node, .Block)

@@ -1,0 +1,144 @@
+/// Values that are one of several things. An enum whose variants hold nothing is one number of the type in which it
+/// counts, and so is a set of flags. As a value it is still one of several numbers, of which there is one
+/// ([Checking.Gives.parts]): so nothing that works on numbers takes it by mistake, and all that carries structs around
+/// carries it too.
+///
+/// What is known of an enum and what is known of its number are two things: `u32(kind) < 3` says nothing of `kind`, nor
+/// of another `u32(kind)`. [apart] makes one of the other.
+module Enums
+import Bounds
+import Checking
+import Operators
+import Pir
+import Records
+import Types
+
+const nowhere: u32 = Pir.nowhere
+
+/// Whether [type] is an enum or a set of flags.
+export positional fn is_choice(c: &Checking.Checking, type: u32) -> bool { return c.row(type).is.form == .choice }
+
+/// The variant [name] of the enum [type], or none.
+export positional fn find(c: &Checking.Checking, type: u32, name: [u8]) -> Types.Part? {
+  let run = c.run(name)
+  for one in c.variants(type) { if one.name == run { return one } }
+  return none
+}
+
+/// The value of [type] that the number [one] is.
+export positional fn made(c: &Checking.Checking, type: u32, one: Checking.Found) -> Checking.Found {
+  let from = c.parts.count
+  c.kept.push(&c.parts, one)
+  return Records.made(&c, type, from)
+}
+
+/// The variant [name] of the enum [type], written alone.
+export positional fn named(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
+  let own = find(&c, type, name) else {
+    c.stop("not proved: a variant of a type that is known", node)
+    return Checking.Found()
+  }
+  if holds(&c, type) {
+    c.stop("enums that hold values", node)
+    return Checking.Found()
+  }
+  return made(&c, type, c.number(c.row(type).is.kind, c.limit_of(own.number), c.draft.here()))
+}
+
+/// Whether some variant of the enum [type] holds a value.
+export positional fn holds(c: &Checking.Checking, type: u32) -> bool { return c.row(type).traits & .holds == .holds }
+
+// [found] as a value of its own that lies in [range]: what is learned of one of the two is not known of the other.
+positional fn apart(c: &Checking.Checking, found: Checking.Found, range: Bounds.Range) -> Checking.Found {
+  if found.gives != .value { return found }
+  let type = c.draft.code.type(found.value)
+  var own = found
+  own.value = c.draft.value(type, range, c.draft.known(found.value).label)
+  c.draft.code.replace(own.value, found.value)
+  own.range = range
+  own.fresh = false
+  return own
+}
+
+/// The number that the enum or the flags [found] count as, for a conversion.
+export positional fn number(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
+  let is = c.row(found.type).is
+  if is.form != .choice or is.marks & (.set | .numbered) == .none {
+    c.stop("not proved: a value that has a number", node)
+    return Checking.Found()
+  }
+  let one = Records.leaf(&c, found, 0)
+  return apart(&c, one, if is.marks & .set == .set then one.range else numbers(&c, found.type))
+}
+
+/// From which to which number the variants of [type] go.
+export positional fn numbers(c: &Checking.Checking, type: u32) -> Bounds.Range {
+  let all = c.variants(type)
+  let first = all[0] else { return Bounds.any }
+  let last = all[wrap(length(all) - 1)] else { return Bounds.any }
+  return Bounds.between(c.limit_of(first.number), c.limit_of(last.number))
+}
+
+/// What `Kind(...)` makes of the number [found], which is of the type in which [type] counts where that is a set of
+/// flags. A number that has no name in an enum gives none.
+export positional fn converted(c: &Checking.Checking, type: u32, found: Checking.Found, node: u32) -> Checking.Found {
+  let is = c.row(type).is
+  if not c.goes_on() { return found }
+  if is.marks & .set == .set { return made(&c, type, apart(&c, found, c.range(found))) }
+  let range = c.range(found)
+  let all = c.variants(type)
+  let trips = if range.is_empty() then length(all) else sat(range.high - range.low)
+  if trips >= length(all) or not names_all(&c, type, range) {
+    c.stop("optional values", node)
+    return found
+  }
+  return made(&c, type, apart(&c, Operators.into(&c, found, is.kind), range))
+}
+
+// Whether each number in [range], which are no more than there are variants, names one of [type].
+positional fn names_all(c: &Checking.Checking, type: u32, range: Bounds.Range) -> bool {
+  let named = count(for one in c.variants(type) where Bounds.exactly(c.limit_of(one.number)).within(range))
+  return named == sat(range.high - range.low) + 1
+}
+
+/// The operator [op] of two sets of flags.
+export positional fn operated(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  let is = c.row(a.type).is
+  if not c.goes_on() { return Checking.Found() }
+  if is.marks & .set == .none or a.gives != .parts or not Records.are_alike(&c, b, a.type) {
+    c.stop("not proved: two sets of the same flags", node)
+    return Checking.Found()
+  }
+  let x = Records.leaf(&c, a, 0)
+  let y = Records.leaf(&c, b, 0)
+  if x.gives == .number and y.gives == .number {
+    let bits = Bounds.number(op, x.range.low, y.range.low) else 0
+    return made(&c, a.type, c.number(is.kind, bits, y.after))
+  }
+  return made(&c, a.type, Operators.work(&c, Operators.Made(op = op, range = Bounds.full(is.kind)), x, y))
+}
+
+/// All flags that [found] does not have.
+export positional fn others(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
+  let is = c.row(found.type).is
+  if is.marks & .set == .none {
+    c.stop("not proved: a set of flags", node)
+    return Checking.Found()
+  }
+  let one = Records.leaf(&c, found, 0)
+  if one.gives == .number {
+    return made(
+      &c,
+      found.type,
+      c.number(is.kind, Bounds.cyclic(is.kind, -1 - clamp(one.range.low, -(1i256 << 64), 1i256 << 64)), one.after),
+    )
+  }
+  let what = Operators.Made(op = .complement, range = Bounds.full(is.kind))
+  return made(&c, found.type, Operators.work(&c, what, one, Checking.Found()))
+}
