@@ -133,7 +133,7 @@ struct World {
   save_room: u64   // Bytes of the saves pool committed for this world's copy, or 0 while its arena does not fit.
   copying: Snapshots.Snapshot  // The copy of its last completed state for the save under way, or for the last one.
   saved: u64       // Tick of the last completed periodic save in this run, or 0.
-  unsaved: u32     // 1 once the install record permanently rejects saves for this world.
+  unsaved: u32     // 1 once the index of worlds permanently rejects saves for this world.
   save_failed: u32  // 1 while the latest save failed and has already been logged.
   damaged: u32     // 1 once a fault overwrote the state and its copy, so that neither can be saved.
   failed: u32 in 0..3      // Index of the generation whose tick failed. It is not the current one if that was its first tick.
@@ -269,7 +269,7 @@ struct Live {
 }
 
 // Places in the table. A set of them has a bit for each block of 64.
-const worlds_most: u32 = 4096
+const worlds_most: u32 = Boots.worlds_most
 // Plans whose code can be mapped at once. As many fill the code pool, with two pages each.
 const maps_most: u32 = 2048
 // Plans and layouts that worlds share. Past that each world opens its own.
@@ -333,7 +333,7 @@ fn become(node: &State, w: &World, state: WorldState) {
     }
   }
   w.state = state
-  // The place of a world that the install record has stays its own.
+  // The place of a world that the index has stays its own.
   if state != .none or w.lost != 0 or w.refused != 0 { return }
   Sets.drop(from = &node.lasting, i = i)
   Sets.drop(from = &node.used, i = i)
@@ -2826,7 +2826,7 @@ fn begin_world(
   identity.maker = x.id
   Identities.started(maker = x.id, source = source, place = place, number = number, out = identity.nonce)
   Identities.world_id(of = &identity, out = id)
-  // After a crash the same question can come again while the install record still has the world that it started before.
+  // After a crash the same question can come again while the index still has the world that it started before.
   let going = stack(Sets.Walk)
   while Sets.next(of = &node.going, walk = &going) bound worlds_most {
     if node.ids[going.at] == load(u64, id) and node.worlds[going.at].id == id { return none }
@@ -2973,7 +2973,7 @@ fn is_let_go(node: &State, w: &World) -> bool {
   return true
 }
 
-// Frees the places of the worlds that are gone. One that was saved leaves the install record first, and not before a save
+// Frees the places of the worlds that are gone. One that was saved leaves the index first, and not before a save
 // of the world that asked no longer waits for it: until then a crash finds both. Only the save thread calls it, and
 // the thread of `run` after the last save.
 fn forget_gone(host: Host, node: &State) {
@@ -2985,7 +2985,7 @@ fn forget_gone(host: Host, node: &State) {
       let w = &node.worlds[all.at]
       if w.state != .gone and (w.state != .leaving or node.control == .run) { continue }
       if not Views.is_zero(of = w.from) {
-        if not is_let_go(node = &node, w = &w) or host.forget(world = address(w.id)) != 0 { continue }
+        if not is_let_go(node = &node, w = &w) or host.forget(identity = address(w.identity)) != 0 { continue }
       }
       become(node = &node, w = &w, state = .none)
       again = true
@@ -4027,7 +4027,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
 }
 
 // Checkpoints each world that advanced at least one tick during this run (`spec/input.md` §4).
-// Live worlds update the install record; replay worlds only log their checkpoint digest.
+// Live worlds update their entries in the index; replay worlds only log their checkpoint digest.
 fn keep_world(host: Host, w: &World) {
   if not has_state(w = &w) or w.damaged != 0 or w.tick <= w.resumed { return }
   checkpointed(host = host, w = &w, g = &w.generations[w.current])
@@ -4063,7 +4063,7 @@ fn checkpointed(host: Host, w: &World, g: &Generation) {
       then host.checkpoint(world = address(w.id), from = address(w.from), to = address(name))
       else 0
   if answer == 0 { w.saved = w.tick }
-  if answer != 0 { Texts.write(w = &line, text = ", which the install record could not keep") }
+  if answer != 0 { Texts.write(w = &line, text = ", which the index could not keep") }
   log_world(host = host, w = &w, text = text_of(w = &line))
   if answer == 3 { log_refusal(host = host, w = &w, why = .unfollowed) }
 }
@@ -4147,15 +4147,14 @@ fn store_copy(host: Host, copy: &Copy, word: ptr, w: &World) {
     w.saved = copy.body.tick
     w.save_failed = 0
   }
-  if answer == 2 or answer == 3 { w.unsaved = 1 }
-  if answer == 2 and is_started(w = &w) {
-    log_world(host = host, w = &w, text = "the install record has no room for one more world, so this one is not saved")
-  }
   if answer == 1 and w.save_failed == 0 {
     w.save_failed = 1
     log_world(host = host, w = &w, text = "its play could not be saved now; it goes on, and is saved again in a minute")
   }
-  if answer == 3 { log_refusal(host = host, w = &w, why = .unfollowed) }
+  if answer == 3 {
+    w.unsaved = 1
+    log_refusal(host = host, w = &w, why = .unfollowed)
+  }
 }
 
 // Cancels the saves that are not being published yet (1 or 3 -> 0), even while they are copied or their files are written,

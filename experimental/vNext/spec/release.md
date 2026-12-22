@@ -1,6 +1,7 @@
 # Release
 
-`bootstrap/Formats/Release.cs` defines the texts. The selector and stub read and change the same install record in `src/stub/records.puck`.
+`bootstrap/Formats/Release.cs` defines the texts. The selector and stub read and change the same install record, and the stub the index of worlds beside it, in
+`src/stub/records.puck`.
 
 ## 0. Signatures and names
 
@@ -27,7 +28,7 @@ sequence <n>                      decimal without leading zeros, ≥ 1 (REL04)
 parent <hash>                     64 zeros at sequence 1, else previous manifest hash (REL08)
 stub <platform> <hash> <size>     one per supported platform, sorted bytewise: linux, win (REL07)
 node <platform> <hash> <size>     one node plan per supported platform, sorted bytewise
-world <family> <hash> <size>      1..64-byte family, sorted, at most 120 worlds (REL32)
+world <family> <hash> <size>      1..64-byte family, sorted
 object <hash> <size>              deduplicated transitive closure of stubs and plans (excluding role lines/cert), sorted
 signer <hash>                     signer certificate hash (§2)
 signature ecdsa-p384-sha384 <192 hex>   over every byte through signer's trailing LF
@@ -70,17 +71,17 @@ A published head alone cannot switch a running world ([input §6](input.md)).
 
 ## 4. The install record and the selector
 
-The store path fits in 512 bytes. The install record is one struct of 29,144 bytes (`src/stub/records.puck`), kept twice, in
+The store path fits in 512 bytes. The install record is one struct of 344 bytes (`src/stub/records.puck`), kept twice, in
 `<store>/install-a` and `<store>/install-b`:
 
 ```
 off    field
-0      bytes[16] tag             "puck.install.v2", zero-padded; a later version changes the number after the v
+0      bytes[16] tag             "puck.install.v3", zero-padded; a later version changes the number after the v
 16     u64 number                1 more with each change
 24     u64 sequence              of manifest
 32     u64 tried sequence        of tried, or 0
 40     u32 attempts              0, 1 or 2; 0 without a trial
-44     u32 n                     world count, at most 120
+44     u32                       zero
 48     bytes[40] channel         1 to 32 of a-z, 0-9 and -, zero-padded
 88     bytes[64] server          a.b.c.d:port, zero-padded; empty if the record names none
 152    D active                  the selected stub
@@ -88,21 +89,36 @@ off    field
 216    D trial                   zero if none
 248    D manifest                verified release paired with active
 280    D tried                   release paired with trial or with a rolled-back trial; zero if none
-312    120 world entries, 240 bytes each, the first n of them used, in the order in which they came:
-  0      bytes[144] identity     what the WorldId is made of (spec/input.md §1)
-  144    D newer                 checkpoint it goes on from, or zero for genesis
-  176    D older                 checkpoint that newer continued, or zero
-  208    D aside                 one that was newer and was refused, or zero
-29112  D digest                  SHA-256 of every byte before it
+312    D digest                  SHA-256 of every byte before it
 ```
 
-Verify the trailing digest before interpreting any version. Choose the higher record number.
+The index of worlds has an entry of 296 bytes for each world. It is kept twice as well, in
+`<store>/index-a/<maker>/<WorldId>` and `<store>/index-b/<maker>/<WorldId>`. `<maker>` is the WorldId of the world whose
+[question started it](input.md#a-question-that-starts-a-world), or 64 zeros for a world that runs by itself:
+
+```
+off    field
+0      bytes[16] tag             "puck.indexed.v1", zero-padded
+16     u64 number                1 more with each change
+24     bytes[144] identity       what the WorldId is made of (spec/input.md §1)
+168    D newer                   checkpoint it goes on from, or zero for genesis
+200    D older                   checkpoint that newer continued, or zero
+232    D aside                   one that was newer and was refused, or zero
+264    D digest                  SHA-256 of every byte before it
+```
+
+A change of one world writes its entry and no other, and nothing limits how many there are. A launch reads the entries under
+the 64 zeros and then those under each world that it runs, so a world whose maker does not run costs it nothing.
+An entry whose identity gives another path counts as damaged.
+
+What follows holds for the record and for every entry. Verify the trailing digest before interpreting any version. Choose the higher record number.
 If equal numbers still disagree under lock, refuse both (`REL17`). A missing or damaged copy
 leaves the other usable. Rewrite both on the next change. A failed size query, incomplete read
 or intact unsupported version blocks launch even with a good second copy. That copy may be stale.
 Preserve the version on write so the selector and rollback stub can read it.
 With neither copy whole, stop (`REL17`) and identify the saves directory.
-Install only with no whole record and empty `saves/`.
+Install only with no whole record and empty `saves/`. An index without any world although `worlds/` has the lock of one
+was lost, and stops the launch too (`REL17`).
 
 `saves/` holds what belongs to this machine alone: checkpoints, snapshots and recordings, by their SHA-256. `objects/` holds what any
 channel may serve. A name that is missing in `saves/` is never asked for over the network.
@@ -126,9 +142,11 @@ Contention and a full or read-only store do not by themselves mean the disk lack
    `lock` for a single change. Under `lock`, compare the record's number and digest with those of the copy used to prepare the
    change. On mismatch retry from the new record. Even first install checks absence under this lock.
 2. Sync the copy relied on, since a writer killed before its flush can have left it in memory alone. Write the other
-   in place (recreate an overlong damaged copy so nothing follows the digest) and sync it and the root directory:
+   in place (recreate an overlong damaged copy so nothing follows the digest) and sync it and its directory:
    now the change is made. Then write the copy relied on in the same way.
    Whatever cuts this short costs one of the two copies, and the one left is the old record or the new.
+   Where neither copy is there yet, [move each into its place](channel.md#4-objects-ohash) whole, so that a first write that is cut
+   short leaves none and not a damaged one. To remove an entry, remove one copy, sync its directory, and then the other.
 3. If the sync of the first copy fails, its bytes can be read back and still not be on the disk. Write zeros over its tag and
    sync those, and the change is refused (`REL23`). If that fails too, nobody can say which record the next launch
    finds: both checkpoints then stay in the store.
@@ -155,16 +173,15 @@ world and save hashes and the graphics card.
 
 ### Installed worlds and replays
 
-Before `run`, record each new device family's
-[identity](input.md#1-identities) with the stub's root and maker zero.
-A same-stub update writes
-new identities with the release so a full disk cannot separate them. No identity is evicted. At 120 worlds a new
-family blocks the update or, for an already installed release, the launch (`REL33`). Updates count every family,
-including those replaced by recordings for this launch.
+Before `run`, enter each new device family's
+[identity](input.md#1-identities) into the index with the stub's root and maker zero. Look for it once more under `lock`, for two
+copies of the game can start at once. A same-stub update enters the new families before it accepts the release, so that a full
+disk cannot separate them. No identity is evicted.
 
 A world that a [question started](input.md#a-question-that-starts-a-world) gets its entry with its first checkpoint, and
 `host.forget` removes the entry and the saves that this process made. It boots with the world that it names as `maker`, under that one's
-lock. If the record has no room for it, it is not saved (`REL34`).
+lock, and not beside a recording that is played for that one. Of more worlds than a node has places, 4,096, the last do not
+start, and the log says which.
 
 Hold `worlds/<WorldId>` for the process lifetime. Allow 0.5 s total for all worlds, skip those held elsewhere and
 exit 3 if all are held. Other lock errors log a warning and the world runs. Retry a missing lock before each

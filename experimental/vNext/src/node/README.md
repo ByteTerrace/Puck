@@ -49,7 +49,7 @@ with `call_worker`, as it looks only at the worlds that it was called for and th
 | 4 stopped | the tick thread: [a tick failed](../../spec/plan.md#a-tick-that-fails) | its state is that of its last completed tick |
 | 5 pattern | the tick thread: a port [starts worlds](../../spec/input.md#a-question-that-starts-a-world) of its family | it takes edits and does not tick, until no port does |
 | 6 leaving | the tick thread: no open question names this started world | the worker frees its memory |
-| 7 gone | the worker | the save thread takes it out of the install record and empties the place |
+| 7 gone | the worker | the save thread takes it out of the index of worlds and empties the place |
 
 An edit lets a stopped world [go on](../../spec/plan.md#a-tick-that-fails). The worker logs the stop first (`failure_length`), and until then the
 tick thread takes no edit.
@@ -102,7 +102,7 @@ Check quit and stop before each instant, including in a late batch. Follow the
 [ABI wake order](../../spec/abi.md) even when no tick is due.
 After the worker and platform return, checkpoint each world that ticked.
 Log `world <family> <id>: checkpoint <hash> after tick <t>`.
-For replay use that hash with `--from`. Only device worlds update the install record.
+For replay use that hash with `--from`. Only device worlds update the index of worlds.
 
 For [periodic saves](../../spec/release.md#installed-worlds-and-replays)
 the worker commits space for a copy of every playing arena, and `save_play` begins the copies between two instants.

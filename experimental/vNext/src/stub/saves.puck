@@ -1,5 +1,6 @@
-/// Updates the install record (`spec/release.md` §4 and §5) for trial launcher promotion and world checkpoints. This
-/// module is raw because save state and atomic handshake words are shared across threads.
+/// Updates the install record for trial launcher promotion, and the index of worlds for their checkpoints
+/// (`spec/release.md` §4 and §5). This module is raw because save state and atomic handshake words are shared across
+/// threads.
 raw module Saves
 import Os
 import Boots
@@ -14,10 +15,9 @@ import Views
 /// Outcome of a checkpoint or save publication attempt.
 export enum Kept: u32 {
   kept = 0
-  refused = 1          /// no install record exists, writing failed, or retries exhausted
-  unknown = 2          /// the install record has no entry for this world (for example, a replay)
-  elsewhere = 3        /// the record points to a checkpoint this run did not resume from; that entry is unchanged
-  changed = 4          /// another process replaced the install record concurrently
+  refused = 1          /// the world has no readable entry, writing failed, or retries exhausted
+  elsewhere = 3        /// the entry points to a checkpoint this run did not resume from, and is unchanged
+  changed = 4          /// another process replaced the entry concurrently
   unwanted = 5         /// the node withdrew the save request before publication
   unsure = 6           /// the write or sync outcome could not be confirmed
 }
@@ -28,7 +28,8 @@ enum Promotion: u32 { settled = 0 promoter = 1 settle = 2 }
 struct State {
   root: ptr
   boot: ptr            // Boot record from the latest run; kept until the next run because saves can outlive shutdown.
-  saves: ptr           // Array of most_saves Save entries.
+  saves: ptr           // Array of most_saves Save entries, of which the first `tracked` have been used.
+  tracked: u32 in 0..=most_saves
   told: u32            // Non-zero after a failed save log message until a later save succeeds.
   trial: u32           // Non-zero when this launcher started as the record's trial.
   ready: u32
@@ -43,19 +44,19 @@ cell trying
 
 enum Stage { free kept checkpoint_goes snapshot_goes }
 
-// A save created by this process, tracked for deletion after the install record stops referencing it.
+// A save created by this process, tracked for deletion after the entry of its world stops referencing it.
 struct Save {
   stage: Stage
   own: bool            // True if this process created the checkpoint file (not reused from another writer).
   snapshot_own: bool   // True if this process created the snapshot file.
-  world: [u8; 32] name: [u8; 32] snapshot: [u8; 32]
+  at: Records.Name name: [u8; 32] snapshot: [u8; 32]
 }
 
-// Tracked saves: for each world the two that the record names, one set aside, and one that is going. Extras stay in the
-// store.
-const most_saves: u64 = 4 * Records.worlds_most
+// Tracked saves: for each world that runs the two that its entry names, one set aside, and one that is going. Extras
+// stay in the store.
+const most_saves: u32 = 4 * Boots.worlds_most
 
-/// Sets the local store root directory path used for saves and install record updates.
+/// Sets the local store root directory path used for saves, the install record and the index.
 export fn begin(root: ptr) { State(address(state)).root = root }
 
 /// Records the `boot` record pointer for the running node. A cancelled save can outlive that run, so only the next
@@ -77,7 +78,7 @@ export fn ready() {
   if s.trial == 0 or s.ready != 0 { return }
   s.ready = 1
   atomic_exchange(u32, address(s.promotion), u32(Promotion.promoter))
-  let _ = Os.thread(start = address(promoter), given = address(state), stack = 262144)      // Call chain holds three Records.Record values (~85 KiB).
+  let _ = Os.thread(start = address(promoter), given = address(state), stack = 262144)
 }
 
 // Retries promotion under the record lock with exponential backoff from 0.5 s to 8 s. Without it, the next launch would
@@ -103,7 +104,7 @@ fn promoter(given: ptr) -> u32 {
   return 0
 }
 
-// Serializes in-process install record reads and replacements; Records.replace handles cross-process locking.
+// Serializes in-process reads and replacements of the record and the index; `Records` handles cross-process locking.
 fn lock_record() {
   let lock = address(State(address(state)).lock)
   while atomic_exchange(u32, lock, 1) != 0 unbounded {
@@ -136,7 +137,7 @@ export fn settle() {
   unlock_record()
 }
 
-// Maximum attempts when another process replaces the install record concurrently.
+// Maximum attempts when another process replaces the same record concurrently.
 const tries: u32 = 64
 
 // Returns true when no promotion remains pending.
@@ -152,7 +153,7 @@ fn promote_once() -> Records.Replaced {
   let root = State(address(state)).root
   let mine = &Trying(address(trying))
   let r = stack(Records.Record)
-  if not Records.read(root = root, to = &r) { return .refused }
+  if Records.read(root = root, to = &r) != .whole { return .refused }
   // Do not promote if this trial already settled or was replaced by a different staged trial.
   if Views.is_zero(of = r.trial) or r.trial != mine.stub or r.tried != mine.release {
     return .kept
@@ -173,20 +174,21 @@ fn promote_once() -> Records.Replaced {
   return code
 }
 
-// Returns true if head matches this run's boot entry for world, or if the boot record or the entry is absent. A run may
-// set aside only the head that it was given: a newer child of the same parent belongs to another process.
-fn boot_head(world: [u8; 32], head: [u8; 32]) -> bool {
+// Returns true if head matches this run's boot entry for the world `of`, or if the boot record or the entry is absent. A
+// run may set aside only the head that it was given: a newer child of the same parent belongs to another process.
+fn boot_head(of: &Identities.Identity, head: [u8; 32]) -> bool {
   let boot = State(address(state)).boot
   if boot == null { return true }
   let worlds = Boots.entries(boot = &Boots.Boot(boot))
   for i in 0..length(worlds) {
-    if Identities.matches_world_id(of = &worlds[i].identity, id = world) { return worlds[i].newer == head }
+    let same = Bytes.equal(a = address(worlds[i].identity), b = address(of), count = size(Identities.Identity))
+    if same { return worlds[i].newer == head }
   }
   return true
 }
 
-/// Advances `world` in the install record to checkpoint `name`, whose run resumed from `from` (all zeros at genesis).
-/// Stops any pending trial promoter before acquiring the record lock.
+/// Advances the entry of `world` in the index to checkpoint `name`, whose run resumed from `from` (all zeros at
+/// genesis). Stops any pending trial promoter before acquiring the record lock.
 export fn checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32]) -> Kept {
   stop_promoter()      // Node checkpoints run during shutdown.
   let of = stack(Identities.Identity)
@@ -197,29 +199,36 @@ export fn checkpoint(world: [u8; 32], from: [u8; 32], name: [u8; 32]) -> Kept {
     }
     Cas.drop(view = address(opened.rest))
   }
+  let at = stack(Records.Name)
+  at.maker = of.maker
+  at.id = world
   lock_record()
-  let code = publish(of = &of, world = world, from = from, name = name, how = .said)
+  let code = publish(of = &of, at = &at, from = from, name = name, how = .said)
   unlock_record()
   return code
 }
 
-fn publish(of: &Identities.Identity, world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping) -> Kept {
+fn publish(of: &Identities.Identity, at: &Records.Name, from: [u8; 32], name: [u8; 32], how: Keeping) -> Kept {
   for attempt in 0..tries {
-    let code = keep_checkpoint(of = &of, world = world, from = from, name = name, how = how)
+    let code = keep_checkpoint(of = &of, at = &at, from = from, name = name, how = how)
     if code != .changed { return code }
   }
-  if how == .said { Records.refuse_change(consequence = "; the world goes on from the checkpoint it had\n") }
+  if how == .said { refuse_change() }
   return .refused
 }
 
-/// Attempts to save a snapshot and publish its checkpoint in the install record. Writes the snapshot content digest
-/// into `body` and the checkpoint content digest into `name` before attempting publication; inspect the returned `Kept`
-/// value to determine the outcome.
+fn refuse_change() {
+  Records.refuse_world(consequence = "; the world goes on from the checkpoint it had\n")
+}
+
+/// Attempts to save a snapshot and publish its checkpoint in the index. Writes the snapshot content digest into `body`
+/// and the checkpoint content digest into `name` before attempting publication; inspect the returned `Kept` value to
+/// determine the outcome.
 ///
 /// The node sets `wanted` to 1 while it wants this save. Before publishing, this function atomically changes `wanted`
 /// from 1 to 2. If `wanted` is no longer 1, it discards unreferenced files and returns `Kept.unwanted`. Once `wanted`
-/// becomes 2, the node must wait for publication to finish. Removes older saves created by this process that the
-/// install record no longer references.
+/// becomes 2, the node must wait for publication to finish. Removes older saves created by this process that the index
+/// no longer references.
 export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u8; 32]) -> Kept {
   let s = &State(address(state))
   let part = &Identities.Checkpoint(body)
@@ -227,10 +236,11 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
   if s.saves == null { return .refused }
   let told = s.told != 0
   let new = stack(Save)
-  Identities.world_id(of = &part.identity, out = new.world)
-  // Skip writing when the record would reject the checkpoint.
-  var code = if Cas.can_save(root = s.root, id = new.world)
-      then keep_checkpoint(of = &part.identity, world = new.world, from = from, name = new.world, how = .asked)
+  new.at.maker = part.identity.maker
+  Identities.world_id(of = &part.identity, out = new.at.id)
+  // Skip writing when the index would reject the checkpoint.
+  var code = if Cas.can_save(root = s.root, id = new.at.id)
+      then keep_checkpoint(of = &part.identity, at = &new.at, from = from, name = new.at.id, how = .asked)
       else Kept.refused
   if code == .kept and not write_pair(root = s.root, body = body, snapshot = snapshot, new = &new) {
     code = .refused
@@ -246,14 +256,8 @@ export fn save(body: ptr, from: [u8; 32], snapshot: [u8], wanted: ptr, name: &[u
     return .unwanted
   }
   lock_record()
-  code = publish(
-    of = &part.identity,
-    world = new.world,
-    from = from,
-    name = new.name,
-    how = if told then .quiet else .said,
-  )
-  // If disk durability is indeterminate, this save may already be live in the record; retain the pair until settled.
+  code = publish(of = &part.identity, at = &new.at, from = from, name = new.name, how = if told then .quiet else .said)
+  // If disk durability is indeterminate, this save may already be live in the index; retain the pair until settled.
   if code == .unsure {
     code = if place_of(new = &new) == .newest then .kept else .refused
   } else if code != .kept {
@@ -280,7 +284,7 @@ fn write_pair(root: ptr, body: ptr, snapshot: [u8], new: &Save) -> bool {
   return second != .refused
 }
 
-// Removes a cancelled or failed save pair only when the record proves it is absent. Returns true if it is now newest.
+// Removes a cancelled or failed save pair only when the index proves it is absent. Returns true if it is now newest.
 fn discard(new: &Save) -> bool {
   let root = State(address(state)).root
   let place = place_of(new = &new)
@@ -290,14 +294,13 @@ fn discard(new: &Save) -> bool {
   return place == .newest
 }
 
-// Position of a checkpoint in the install record: newest, record unreadable, absent, or older/aside.
+// Position of a checkpoint in the entry of its world: newest, entry unreadable, absent, or older/aside.
 enum Place { newest unread none behind }
 
 fn place_of(new: &Save) -> Place {
-  let r = stack(Records.Record)
-  if not Records.read(root = State(address(state)).root, to = &r) { return .unread }
-  let i = Records.find(r = &r, id = new.world) else { return .none }
-  let now = &r.worlds[i] else { return .none }
+  let now = stack(Records.World)
+  let found = Records.read_world(root = State(address(state)).root, name = &new.at, to = &now)
+  if found != .whole { return if found == .missing then .none else .unread }
   if now.newer == new.name { return .newest }
   return if now.older == new.name or now.aside == new.name then .behind else .none
 }
@@ -305,56 +308,48 @@ fn place_of(new: &Save) -> Place {
 // If all tracking slots are full, the save is not recorded and stays in the store.
 fn remember(new: &Save) {
   if not new.own { return }
-  let saves = view_from_pointer(&[Save], State(address(state)).saves, most_saves)
+  let s = &State(address(state))
+  let saves = view_from_pointer(&[Save], s.saves, most_saves)
   for i in 0..most_saves {
     let save_at = &saves[i]
     if save_at.stage != .free { continue }
     Bytes.copy(to = address(save_at), from = address(new), count = size(Save))
     save_at.stage = .kept
+    s.tracked = max(s.tracked, i + 1)
     return
   }
 }
 
-/// Takes `world`, which a question started and which is gone, out of the install record, and deletes the saves of it
-/// that this process made. A world that is not there counts as taken out.
-export fn forget(world: [u8; 32]) -> Kept {
+/// Takes the world `of`, which a question started and which is gone, out of the index, and deletes the saves of it that
+/// this process made. A world that is not there counts as taken out.
+export fn forget(of: &Identities.Identity) -> Kept {
+  if not Identities.is_started(of = &of) { return .refused }
   let root = State(address(state)).root
-  let r = stack(Records.Record)
+  let at = stack(Records.Name)
+  at.maker = of.maker
+  Identities.world_id(of = &of, out = at.id)
   let was = stack(Records.World)
   let nothing = stack(Records.World)
-  var code = Records.Replaced.changed
   lock_record()
-  for attempt in 0..tries {
-    if code != .changed { break }
-    code = .refused
-    if not Records.read(root = root, to = &r) { break }
-    let i = Records.find(r = &r, id = world) else {
-      code = .kept
-      break
-    }
-    let one = &r.worlds[i] else { break }
-    if not Identities.is_started(of = &one.identity) { break }
-    was = one
-    Records.remove(r = &r, i = i)
-    code = Records.replace(root = root, r = &r)
-  }
-  if code == .kept {
-    delete_displaced(world = world, older = was.newer, now = &nothing)
-    delete_displaced(world = world, older = was.older, now = &nothing)
-    delete_displaced(world = world, older = was.aside, now = &nothing)
+  let found = Records.read_world(root = root, name = &at, to = &was)
+  let gone = found == .missing or (found == .whole and Records.remove_world(root = root, name = &at))
+  if gone {
+    delete_displaced(at = &at, older = was.newer, now = &nothing)
+    delete_displaced(at = &at, older = was.older, now = &nothing)
+    delete_displaced(at = &at, older = was.aside, now = &nothing)
   }
   unlock_record()
-  return if code == .kept then .kept else .refused
+  return if gone then .kept else .refused
 }
 
 // Deletes owned saves displaced from now (newer, older, aside). Busy files retry from the failed stage on later saves.
-fn delete_displaced(world: [u8; 32], older: [u8; 32], now: &Records.World) {
+fn delete_displaced(at: &Records.Name, older: [u8; 32], now: &Records.World) {
   let s = &State(address(state))
   if s.saves == null { return }
   let saves = view_from_pointer(&[Save], s.saves, most_saves)
-  for i in 0..most_saves {
+  for i in 0..s.tracked {
     let one = &saves[i]
-    if one.stage == .free or one.world != world { continue }
+    if one.stage == .free or one.at.id != at.id { continue }
     if one.stage == .kept and one.name != older { continue }
     if one.name == now.newer or one.name == now.older or one.name == now.aside {
       continue
@@ -378,27 +373,28 @@ fn refused_save() {
 // Mode: log failures (said), suppress failure logs (quiet), or check eligibility without writing (asked).
 enum Keeping { said quiet asked }
 
-// Attempts one record update. A checkpoint replaces only its parent, except when a displaced head moves to aside. The first
-// checkpoint of a world `of` that a question started gives it an entry.
-fn keep_checkpoint(of: &Identities.Identity, world: [u8; 32], from: [u8; 32], name: [u8; 32], how: Keeping) -> Kept {
+// Attempts one update of the entry at. A checkpoint replaces only its parent, except when a displaced head moves to
+// aside. The first checkpoint of a world `of` that a question started gives it an entry.
+fn keep_checkpoint(of: &Identities.Identity, at: &Records.Name, from: [u8; 32], name: [u8; 32], how: Keeping) -> Kept {
   let root = State(address(state)).root
-  let r = stack(Records.Record)
-  if not Records.read(root = root, to = &r) { return .refused }
-  var i = Records.find(r = &r, id = world) else Records.worlds_most
-  if i == Records.worlds_most and Identities.is_started(of = &of) and Views.is_zero(of = from) {
-    i = Records.add(r = &r, of = &of) else Records.worlds_most
+  let now = stack(Records.World)
+  let found = Records.read_world(root = root, name = &at, to = &now)
+  if found == .missing and Identities.is_started(of = &of) and Views.is_zero(of = from) {
+    now.identity = of
+  } else if found != .whole {
+    if how == .said { refuse_change() }
+    return .refused
   }
-  let now = &r.worlds[i] else { return .unknown }
   let older = stack([u8; 32])
   older = now.older
   let dropped = stack([u8; 32])
   if now.newer != from {
-    if older != from or (how != .asked and not boot_head(world = world, head = now.newer)) {
+    if older != from or (how != .asked and not boot_head(of = &of, head = now.newer)) {
       if how == .said {
         say_checkpoint(
-          before = "refused REL34: the install record keeps a checkpoint that this run did not resume from, and it stays; checkpoint ",
+          before = "refused REL34: the index keeps a checkpoint that this run did not resume from, and it stays; checkpoint ",
           name = name,
-          world = world,
+          world = at.id,
           after = " is in the store alone\n",
         )
       }
@@ -414,22 +410,22 @@ fn keep_checkpoint(of: &Identities.Identity, world: [u8; 32], from: [u8; 32], na
   now.newer = name
   now.older = from
   let set_aside = not Views.is_zero(of = dropped)
-  let whole = set_aside and is_whole(name = dropped, world = world)
-  let code = Records.replace(root = root, r = &r)
+  let whole = set_aside and is_whole(name = dropped, world = at.id)
+  let code = Records.replace_world(root = root, name = &at, r = &now)
   if code == .changed { return .changed }
   if code != .kept {
-    if how == .said { Records.refuse_change(consequence = "; the world goes on from the checkpoint it had\n") }
+    if how == .said { refuse_change() }
     return if code == .unsure then .unsure else .refused
   }
-  delete_displaced(world = world, older = older, now = &now)
+  delete_displaced(at = &at, older = older, now = &now)
   if set_aside {
     say_checkpoint(
       before = "checkpoint ",
       name = dropped,
-      world = world,
+      world = at.id,
       after = if whole
-          then ", set aside earlier, leaves the install record for a newer one, and it is whole after all: the store still has it\n"
-          else ", set aside earlier, leaves the install record for a newer one; it is still damaged or missing\n",
+          then ", set aside earlier, leaves the index for a newer one, and it is whole after all: the store still has it\n"
+          else ", set aside earlier, leaves the index for a newer one; it is still damaged or missing\n",
     )
   }
   return .kept

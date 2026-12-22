@@ -226,8 +226,8 @@ Everything else about the question is as above.
   and so on. After those come the worlds that run by themselves.
 - **End.** With the answer it ticks no more. It leaves the node once the asking world has taken the answer or has no such question any
   more, and so do the worlds that it started.
-- **Saves.** The first save of a started world adds it to the [install record](release.md#4-the-install-record-and-the-selector). It
-  leaves the record once a save of the asking world no longer has the question. A crash between two saves leaves one of these:
+- **Saves.** The first save of a started world adds it to the [index of worlds](release.md#4-the-install-record-and-the-selector). It
+  leaves the index once a save of the asking world no longer has the question. A crash between two saves leaves one of these:
 
 | The save of the asking world | That of the started world | On resume |
 |---|---|---|

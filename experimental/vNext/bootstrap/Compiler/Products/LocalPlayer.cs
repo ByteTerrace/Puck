@@ -28,8 +28,7 @@ public static partial class LocalPlayer {
         var zero = new string('0', 64);
         var manifest = Encoding.ASCII.GetBytes($"puck-release 1\nchannel test\nsequence 1\nparent {zero}\nstub linux {zero} 0\nstub win {zero} 0\nnode {(Windows ? "win" : "linux")} {node.Hash} {n.Length}\n{string.Concat(worlds.OrderBy(w => w.Family, StringComparer.Ordinal).Select(w => $"world {w.Family} {w.Hash} {w.Encode().Length}\n"))}signer {zero}\nsignature ecdsa-p384-sha384 {new string('0', 192)}\n");
         Put(manifest);
-        var bytes = (record with { Manifest = Digest.Of(manifest), Sequence = 1 }).Encode();
-        foreach (var file in InstallRecord.Files(root)) Files.Whole(file, bytes);
+        (record with { Manifest = Digest.Of(manifest), Sequence = 1 }).Write(root);
     }
 
     internal static byte[] Save(string root, Digest name) {

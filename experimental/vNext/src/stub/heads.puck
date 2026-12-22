@@ -15,7 +15,7 @@ export enum Verdict: u32 {
   accepted = 0
   /// Manifest or certificate parse/validation errors matching `Release.Refusal`.
   form = 1 ended = 2 hash = 3 number = 4 channel = 5 unsorted = 6 platform = 7 parent = 8 byte = 9 scheme = 18 high = 19
-  range = 20 key = 21 worlds = 32
+  range = 20 key = 21
   /// Signer certificate has wrong root key, is unauthorized for the channel, expired, or failed signature verification.
   other_root = 11 no_signer = 12 expired = 13 unsigned = 14
   /// Head does not descend from the installed manifest, is not newer, or targets a different channel.

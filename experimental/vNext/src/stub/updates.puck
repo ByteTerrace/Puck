@@ -37,13 +37,13 @@ export fn update(root: ptr, server: [u8], selected: &[u8; 32]) -> bool {
 
 fn trial_waits(root: ptr) -> bool {
   let r = stack(Records.Record)
-  return Records.read(root = root, to = &r) and not Views.is_zero(of = r.trial)
+  return Records.read(root = root, to = &r) == .whole and not Views.is_zero(of = r.trial)
 }
 
 // waiting is true when this process holds the trial lock and may replace an unstarted pending trial.
 fn update_alone(root: ptr, server: [u8], selected: &[u8; 32], waiting: bool) -> bool {
   let r = stack(Records.Record)
-  if not Records.read(root = root, to = &r) { return true }
+  if Records.read(root = root, to = &r) != .whole { return true }
   if not Views.is_zero(of = selected) and selected != r.active { return false }
   selected = r.active
   if not waiting and not Views.is_zero(of = r.trial) { return true }
@@ -51,20 +51,13 @@ fn update_alone(root: ptr, server: [u8], selected: &[u8; 32], waiting: bool) -> 
   let m = stack(Release.Manifest)
   let name = stack([u8; 32])
   if not next_release(root = root, server = server, r = &r, head = &head, m = &m, name = name) { return true }
-  // Reject a release whose new worlds do not fit in the install record even if this launch only plays a recording.
-  let fresh = stack(Records.Record)
-  let unplayed = stack([Replays.Play; 1])
-  Bytes.copy(to = address(fresh), from = address(r), count = size(Records.Record))
-  if not give_worlds(r = &fresh, text = head.rest, plays = &unplayed[0..0], after = goes_on()) {
-    return true
-  }
   if Cas.put(root = root, name = name, bytes = head.rest) != .good {
     Terminal.say_failure(text = "refused: the store could not keep the head", after = goes_on())
     return true
   }
   let staged = m.has_stub and r.active != m.stub
   if staged and not stage(root = root, name = m.stub) { return true }
-  return publish(root = root, was = &r, fresh = &fresh, text = head.rest, m = &m, name = name, staged = staged)
+  return publish(root = root, was = &r, text = head.rest, m = &m, name = name, staged = staged)
 }
 
 // Fetches and verifies the channel head if it differs from the active manifest and any pending or rolled-back trial.
@@ -138,7 +131,7 @@ fn say_verdict(verdict: Heads.Verdict, after: [u8]) {
       refuse(text = "refused: the head's stub for this platform is not the pinned digest", after = after)
     }
     accepted, known { }
-    form, ended, hash, number, channel, unsorted, platform, parent, byte, scheme, high, range, key, worlds, other_root, no_signer, expired, unsigned, unfollowed, older, other_channel {
+    form, ended, hash, number, channel, unsorted, platform, parent, byte, scheme, high, range, key, other_root, no_signer, expired, unsigned, unfollowed, older, other_channel {
       let code = u32(verdict)
       Terminal.say_number(before = if code < 10 then "refused REL0" else "refused REL", number = code, after = after)
     }
@@ -167,19 +160,21 @@ fn stage(root: ptr, name: [u8; 32]) -> bool {
 
 // Re-reads the install record before replacing so concurrent saves are preserved. If another process already changed
 // the active launcher, trial, or manifest, defers to that update.
-fn publish(
-  root: ptr,
-  was: &Records.Record,
-  fresh: &Records.Record,
-  text: [u8],
-  m: &Release.Manifest,
-  name: [u8; 32],
-  staged: bool,
-) -> bool {
+fn publish(root: ptr, was: &Records.Record, text: [u8], m: &Release.Manifest, name: [u8; 32], staged: bool) -> bool {
+  // Give the release its worlds first, so that a full disk cannot leave it without them. A world that no release has yet
+  // harms nobody.
   let unplayed = stack([Replays.Play; 1])
+  let worlds = stack(Records.List)
+  if not staged {
+    if not give_worlds(root = root, text = text, plays = &unplayed[0..0], after = goes_on(), to = &worlds) {
+      return true
+    }
+    Records.drop(list = &worlds)
+  }
+  let fresh = stack(Records.Record)
   var replaced = Records.Replaced.changed
   for attempt in 0..64 {
-    if not Records.read(root = root, to = &fresh) {
+    if Records.read(root = root, to = &fresh) != .whole {
       replaced = .refused
       break
     }
@@ -200,10 +195,6 @@ fn publish(
       fresh.tried_sequence = 0
       fresh.manifest = name
       fresh.sequence = m.sequence
-      // Populate world entries before replacing so a full record or Os.random failure cannot strand the release without its worlds.
-      if not give_worlds(r = &fresh, text = text, plays = &unplayed[0..0], after = goes_on()) {
-        return true
-      }
     }
     replaced = Records.replace(root = root, r = &fresh)
     if replaced != .changed { break }
@@ -218,10 +209,41 @@ fn publish(
   return not staged
 }
 
-/// Adds an entry to `r` for each world family listed in manifest `text` that is neither already in `r` nor in `plays`.
-/// Existing worlds keep their random nonces. Logs the refusal with `after` appended and returns `false` if `r` is full
-/// (120 worlds) or if `Os.random` fails.
-export fn give_worlds(r: &Records.Record, text: [u8], plays: &[Replays.Play], after: [u8]) -> bool {
+// What came of giving a release its worlds: each family has one, one has none yet, or a refusal was logged.
+enum Given { all lacking refused }
+
+/// Lists the worlds of the index that run by themselves into `to`, once each world family listed in manifest `text` has
+/// one there or is in `plays`. Makes those that are missing. Existing worlds keep their random nonces. Return the pages
+/// with `Records.drop`. Logs the refusal with `after` appended and returns `false` if the index cannot be read or
+/// changed or if `Os.random` fails.
+export fn give_worlds(root: ptr, text: [u8], plays: &[Replays.Play], after: [u8], to: &Records.List) -> bool {
+  if not list(root = root, to = &to) { return false }
+  if give(root = root, worlds = to.worlds, text = text, plays = &plays, after = after, make = false) == .all {
+    return true
+  }
+  // Another copy of the game can start at the same time, and only one may make the world of a family: look again under
+  // the lock.
+  Records.drop(list = &to)
+  let lock = Records.take_lock(root = root)
+  if lock == 0 {
+    Records.refuse_world(consequence = after)
+    return false
+  }
+  let given = list(root = root, to = &to)
+      and give(root = root, worlds = to.worlds, text = text, plays = &plays, after = after, make = true) == .all
+  Os.close(file = lock)
+  Records.drop(list = &to)
+  return given and list(root = root, to = &to)
+}
+
+fn list(root: ptr, to: &Records.List) -> bool {
+  let found = Records.list(root = root, maker = stack([u8; 32]), to = &to)
+  if found == .whole and (length(to.worlds) != 0 or not Records.had_worlds(root = root)) { return true }
+  let _ = Records.refuse_index(root = root, found = if found == .whole then .missing else found, of = &to)
+  return false
+}
+
+fn give(root: ptr, worlds: [Records.World], text: [u8], plays: &[Replays.Play], after: [u8], make: bool) -> Given {
   let lines = stack(Texts.Cursor)
   lines.rest = text
   let plan = stack([u8; 32])
@@ -229,26 +251,24 @@ export fn give_worlds(r: &Records.Record, text: [u8], plays: &[Replays.Play], af
     let name = Release.next_plan(r = &lines, key = "world ", plan = plan) else { break }
     let family = stack([u8; 64])
     Views.copy(to = family, from = name)
-    if Records.has_family(r = &r, family = family) or Replays.has_family(plays = &plays, family = family) { continue }
-    let born = stack(Identities.Identity)
-    Heads.federation(to = born.federation)
-    born.family = family
-    if not Os.random(to = born.nonce) {
-      refuse(text = "refused: the OS gave no random bytes for a new world's name", after = after)
-      return false
+    if any(for i in 0..length(worlds) { worlds[i].identity.family == family })
+        or Replays.has_family(plays = &plays, family = family) {
+      continue
     }
-    let _ = Records.add(r = &r, of = &born) else {
-      refuse(
-        text = "refused REL33: this install has 120 worlds, as many as it can keep, and the release has a world of another family",
-        after = after,
-      )
-      Terminal.explain(
-        text = "This folder has as many worlds as it can keep. Install the game once more in another folder to play on.\n",
-      )
-      return false
+    if not make { return .lacking }
+    let born = stack(Records.World)
+    Heads.federation(to = born.identity.federation)
+    born.identity.family = family
+    if not Os.random(to = born.identity.nonce) {
+      refuse(text = "refused: the OS gave no random bytes for a new world's name", after = after)
+      return .refused
+    }
+    if Records.make_world(root = root, r = &born) != .kept {
+      Records.refuse_world(consequence = after)
+      return .refused
     }
   }
-  return true
+  return .all
 }
 
 /// Performs a first install by fetching and verifying the `channel` head against the embedded root key and pinned
@@ -288,9 +308,10 @@ export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool
     return false
   }
   let current = stack(Records.Record)
-  if not Records.read(root = root, to = &current) {
-    if not Records.may_begin(root = root) {
-      let _ = Records.refuse(root = root)
+  let found = Records.read(root = root, to = &current)
+  if found != .whole {
+    if not Records.may_begin(root = root, found = found) {
+      let _ = Records.refuse(root = root, found = found, name = stack(Records.Name))
       return false
     }
     let created = Records.replace(root = root, r = &r)
@@ -303,8 +324,9 @@ export fn install(root: ptr, server: [u8], channel: [u8], own: [u8; 32]) -> bool
       Records.refuse_change(consequence = "; nothing was installed\n")
       return false
     }
-    if not Records.read(root = root, to = &current) {
-      let _ = Records.refuse(root = root)
+    let now = Records.read(root = root, to = &current)
+    if now != .whole {
+      let _ = Records.refuse(root = root, found = now, name = stack(Records.Name))
       return false
     }
   }

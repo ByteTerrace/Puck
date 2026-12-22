@@ -6,6 +6,7 @@
 /// Paths use UTF-8 with `/` separators; store roots are limited to 512 bytes (checked by the launcher and selector).
 /// This module is `raw` because it passes paths to OS calls and loads files into OS-reserved pages.
 raw module Cas
+import Boots
 import Os
 import Bytes
 import Sha256
@@ -35,7 +36,7 @@ export enum Taken {
   taken
   busy             /// another process holds the world lock
   unasked          /// creating worlds/ or locking failed with a non-contention error
-  full             /// the lock failed and the deferred-world list (127 entries) could not be reserved or is full
+  full             /// the lock failed and the list of deferred worlds could not be reserved or is full
 }
 
 /// Handle for a temporary file being written under tmp/.
@@ -127,7 +128,9 @@ fn ensure(root: ptr) -> bool {
       and make_folder(root = root, after = "/tmp", name = "")
 }
 
-fn make_folder(root: ptr, after: [u8], name: [u8]) -> bool {
+/// Creates the folder `root` + `after` + lowercase hex of `name` if it is not there. Returns `false` after recording
+/// any error.
+export fn make_folder(root: ptr, after: [u8], name: [u8]) -> bool {
   let path = path_of(root = root, after = after, name = name, out = stack([u8; 1024]))
   return Os.make_dir(path = path) or note(what = "mkdir", path = path)
 }
@@ -158,6 +161,14 @@ export fn enter(root: ptr, create: bool) -> Entered {
   return if unsynced then .unsynced else .unlocked
 }
 
+// Deletes the file `name` of the folder `tmp` if this store left it there.
+fn sweep(tmp: ptr, name: ptr) {
+  if not temporary_name(name = name) { return }
+  let path = path_of(root = tmp, after = "/", name = "", out = stack([u8; 1024]))
+  let _ = Bytes.append_c_string(to = path, at = u32(Bytes.c_string_length(text = path, limit = 700)), text = name)
+  let _ = Os.remove(path = path)
+}
+
 // An exclusive lock must exclude both another exclusive lock and a writer's shared one.
 // An unrelated I/O error on the second open does not prove that the lock worked.
 fn excluded(file: u64) -> bool {
@@ -180,7 +191,7 @@ fn join(root: ptr) -> bool {
   }
   if alone != 0 {
     let tmp = path_of(root = root, after = "/tmp", name = "", out = stack([u8; 1024]))
-    Os.remove_files(path = tmp, owned = address(temporary_name))
+    let _ = Os.each_file(path = tmp, given = tmp, visit = address(sweep))
     Os.close(file = alone)
   }
   let until = waits_until()
@@ -195,7 +206,7 @@ fn join(root: ptr) -> bool {
 }
 
 // Worlds whose lock failed with a non-contention error; take_world appends and can_save removes them once locked.
-struct Unlocked { count: u32 worlds: [[u8; 32]; 127] }
+struct Unlocked { count: u32 worlds: [[u8; 32]; Boots.worlds_most] }
 cell unlocked
 
 /// Acquires an OS file lock for world `id` under `root`, retrying contention until `until`. Keeps the handle open so
@@ -208,7 +219,7 @@ export fn take_world(root: ptr, id: [u8; 32], until: u64) -> Taken {
   if load(ptr, address(unlocked)) == null { return .full }
   let list = &Unlocked(load(ptr, address(unlocked)))
   let n = list.count
-  if n >= 127 { return .full }
+  if n >= Boots.worlds_most { return .full }
   list.worlds[n] = id
   list.count = n + 1
   return .unasked
@@ -219,13 +230,12 @@ export fn take_world(root: ptr, id: [u8; 32], until: u64) -> Taken {
 export fn can_save(root: ptr, id: [u8; 32]) -> bool {
   if load(ptr, address(unlocked)) == null { return true }
   let list = &Unlocked(load(ptr, address(unlocked)))
-  let n = min(list.count, 127)
+  let n = min(list.count, Boots.worlds_most)
   for i in 0..n {
     if list.worlds[i] != id { continue }
     if lock_world(root = root, id = id, until = waits_until()) != .taken { return false }
-    let last = min(wrap(n - 1), 126)
-    list.worlds[i] = list.worlds[last]
-    list.count = last
+    list.worlds[i] = list.worlds[n - 1]
+    list.count = n - 1
     break
   }
   return true
@@ -484,13 +494,14 @@ export fn remove_save(root: ptr, name: [u8; 32]) -> bool {
       or Os.absent()
 }
 
-/// Writes executable `program` via tmp/, marks it executable, flushes, renames onto `path`, and syncs directories.
-export fn write_program(root: ptr, path: ptr, program: [u8]) -> bool {
+/// Writes `bytes` via tmp/, flushes, renames onto `path`, and syncs directories: whatever cuts this short, no part of a
+/// file is ever at `path`. `runs` marks the file as a program.
+export fn write_file(root: ptr, path: ptr, bytes: [u8], runs: bool) -> bool {
   let w = stack(Writer)
-  if not wrote(root = root, w = &w, bytes = program) { return false }
+  if not wrote(root = root, w = &w, bytes = bytes) { return false }
   // Set execute permission before rename so a crash cannot expose a non-executable binary at path.
-  let runs = Os.make_executable(path = address(w.path)) or note(what = "chmod", path = address(w.path))
-  if not flushed(w = &w) or not runs or not publish(temporary = address(w.path), path = path) {
+  let ready = not runs or Os.make_executable(path = address(w.path)) or note(what = "chmod", path = address(w.path))
+  if not flushed(w = &w) or not ready or not publish(temporary = address(w.path), path = path) {
     let _ = Os.remove(path = address(w.path))
     return false
   }
@@ -513,9 +524,10 @@ export fn stub_path(root: ptr, name: [u8; 32], out: &[u8; 1024]) -> ptr {
 export fn place(root: ptr, name: [u8; 32], program: [u8]) -> bool {
   return make_folder(root = root, after = "/stubs", name = "")
       and make_folder(root = root, after = "/stubs/", name = name)
-      and write_program(
+      and write_file(
         root = root,
         path = stub_path(root = root, name = name, out = stack([u8; 1024])),
-        program = program,
+        bytes = program,
+        runs = true,
       )
 }

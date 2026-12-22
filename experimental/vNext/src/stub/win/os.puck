@@ -308,27 +308,31 @@ export fn remove(path: ptr) -> bool {
   return path_units(text = path, to = name) != 0 and DeleteFileW(path = name) != 0
 }
 
-foreign puck { fn owned_file(name: ptr) -> bool }
+foreign puck { fn visit_file(given: ptr, name: ptr) }
 
-/// Deletes non-directory entries in `path` (up to 700 bytes) for which callback `owned` returns `true`.
-export fn remove_files(path: ptr, owned: ptr) {
+/// Calls `visit` with `given` and the name of each entry in `path` (up to 700 bytes) that is not a directory. `visit`
+/// may delete the file. Returns `false` if the names could not all be read. A directory that is not there has none.
+export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
   let name = stack(1024)
   let n = min(Bytes.append_c_string(to = name, at = 0, text = path), 700)
   let _ = Bytes.append_c_string(to = name, at = n, text = "/*")
   let found = stack(592)      // WIN32_FIND_DATAW: dwFileAttributes at 0, cFileName at 44.
   let pattern = stack(2048)
-  if path_units(text = name, to = pattern) == 0 { return }
+  if path_units(text = name, to = pattern) == 0 { return false }
   let search = FindFirstFileW(pattern = pattern, found = found)
-  if u64(search) == 18446744073709551615 { return }
-  for i in 0..4294967295 {
-    if load(u32, found) & 0x10 == 0
-        and narrow(text = found + 44, to = name + n + 1, room = 256) != 0
-        and owned_file(at = owned, name = name + n + 1) {
-      let _ = remove(path = name)
+  if u64(search) == 18446744073709551615 { return absent() }
+  var whole = false
+  while true unbounded {
+    if load(u32, found) & 0x10 == 0 and narrow(text = found + 44, to = name, room = 1024) != 0 {
+      visit_file(at = visit, given = given, name = name)
     }
-    if FindNextFileW(search = search, found = found) == 0 { break }
+    if FindNextFileW(search = search, found = found) == 0 {
+      whole = GetLastError() == 18      // ERROR_NO_MORE_FILES
+      break
+    }
   }
   FindClose(search = search)
+  return whole
 }
 
 export fn create_dir(path: ptr) -> bool {

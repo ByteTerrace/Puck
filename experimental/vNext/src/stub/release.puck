@@ -10,7 +10,7 @@ import Views
 /// Parse or format refusal code matching the numeric REL code.
 export enum Refusal: u32 {
   none = 0 form = 1 ended = 2 hash = 3 number = 4 channel = 5 unsorted = 6 platform = 7 parent = 8 byte = 9 scheme = 18
-  high = 19 range = 20 key = 21 worlds = 32
+  high = 19 range = 20 key = 21
 }
 
 export struct Manifest {
@@ -30,9 +30,6 @@ export struct Certificate {
   /// Signed certificate prefix slice verified against `root`.
   signed: [u8] signature: [u8; 96]
 }
-
-/// Maximum number of world entries allowed in one manifest.
-export const worlds_most: u32 = 120
 
 // Checks printable ASCII, LF endings, no blank lines, and no trailing spaces.
 fn written(text: [u8]) -> Refusal {
@@ -121,8 +118,7 @@ fn roles(r: &Texts.Cursor, key: [u8], platform: [u8], m: &Manifest) -> Refusal {
   let hash = stack([u8; 32])
   let worlds = key == "world "
   var previous: [u8] = ""
-  var n: u32 = 0
-  while at(r = &r, key = key) bound 65536 {
+  while at(r = &r, key = key) bound 1048576 {
     let refused = take(r = &r, key = key, fields = &fields)
     if refused != .none { return refused }
     let name = Texts.read_until(r = &fields, delimiter = ' ') else { return .form }
@@ -137,13 +133,12 @@ fn roles(r: &Texts.Cursor, key: [u8], platform: [u8], m: &Manifest) -> Refusal {
     let bytes = Texts.parse_u64(text = size) else { return .number }
     if not sorted(a = previous, b = name) { return .unsorted }
     previous = name
-    n += 1
     if key == "stub " and name == platform {
       for i in 0..32 { m.stub[i] = hash[i] }
       m.has_stub = true
     }
   }
-  return if worlds and n > worlds_most then .worlds else .none
+  return .none
 }
 
 // Parses sorted "object <hash> <size>" lines and rejects any digest already listed in roled.
@@ -165,8 +160,7 @@ fn objects(r: &Texts.Cursor, roled: [u8]) -> Refusal {
   let line = stack(Texts.Cursor)
   let role = stack(Texts.Cursor)
   role.rest = roled
-  // At most 52 role lines: win/linux stubs and nodes plus up to 48 worlds.
-  while length(role.rest) > 0 bound 64 {
+  while length(role.rest) > 0 bound 1048576 {
     fields.rest = Texts.read_until(r = &role, delimiter = '\n') else { break }
     let kind = Texts.read_until(r = &fields, delimiter = ' ') else { break }
     let name = Texts.read_until(r = &fields, delimiter = ' ') else { break }

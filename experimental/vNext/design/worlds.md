@@ -48,7 +48,11 @@ So the node spends 0.4 to 0.7 µs an instant on a small world beside its code, o
 - A state is [hashed and copied](../spec/plan.md#4-one-tick-in-order) up to its last used line of 64 bytes.
 - A save [copies the states](../src/node/snapshots.puck) on a thread of its own while the worlds tick. For a hundred worlds of 256 KiB the tick thread now spends 0.03 to 0.13 ms on it once a minute. It was 2.3 to 3.7 ms when it copied them itself.
 
-**What is missing, in memory:**
+A saved world that does not run costs a launch nothing, as each has [an entry of its own](../spec/release.md#4-the-install-record-and-the-selector) under the world that started it. Until its first line a launch of 200 worlds takes 10 ms, with 10,000 other worlds saved beside them or without. It takes 0.2 to 0.3 s if those 10,000 run by themselves, for it has to read them to know their families. 4,000 saved worlds go on after 0.6 s. All that is Linux with the files in memory.
+
+**What is missing, on the disk:** Each world waits for the disk alone, some ten times for a save. A node with 4,000 worlds takes 37 s to close on ext4. The worlds of one instant should share these waits.
+
+**In memory:**
 
 - A world of 256 KiB takes 512 KiB while it runs, with the [copy of its last completed state](../spec/budget.md#3-the-cpu-need), and its frames. During an edit it takes that twice, because all worlds of an edit switch at one instant. A hundred such worlds need some 100 MiB of the 256 MiB in the `worlds` pool.
 - A save holds a second copy of the state of every world, 25 MiB for these.

@@ -14,7 +14,7 @@
 ///     selector setup <dir> <server> <channel> <digest>
 ///
 /// Copies this selector into <dir>, then performs an initial install there.
-raw module Selector takes Bytes, Cas, Cpu, Faults, Gates, Http, Identities, Os, Records, Terminal
+raw module Selector takes Boots, Bytes, Cas, Cpu, Faults, Gates, Http, Identities, Os, Records, Terminal
 import Os
 import Bytes
 import Cas
@@ -221,7 +221,7 @@ fn place_self(dir: ptr) -> bool {
     name = "",
     out = stack([u8; 1024]),
   )
-  let placed = Cas.write_program(root = dir, path = path, program = program.rest)
+  let placed = Cas.write_file(root = dir, path = path, bytes = program.rest, runs = true)
   Cas.drop(view = address(program.rest))
   if not placed { let _ = refused(text = "refused: the selector could not be placed") }
   return placed
@@ -257,8 +257,9 @@ fn try_stub(root: ptr, server: ptr, r: &Records.Record, code: &[u32; 1]) -> Next
     if marked != .kept { return kept_record() }
     let started = run_stub(root = root, server = server, trial = true, program = staged, name = staged, code = &code)
     let full = code[0] == no_world_free
-    if not Records.read(root = root, to = &r) {
-      code[0] = Records.refuse(root = root)
+    let found = Records.read(root = root, to = &r)
+    if found != .whole {
+      code[0] = Records.refuse(root = root, found = found, name = stack(Records.Name))
       return .ended
     }
     if r.active == staged { return if code[0] == 2 then .again else .ended }
@@ -304,7 +305,8 @@ fn launch(root: ptr, server: ptr) -> u32 {
   let r = stack(Records.Record)
   let code = stack([u32; 1])
   for round in 0..16 {
-    if not Records.read(root = root, to = &r) { return Records.refuse(root = root) }
+    let found = Records.read(root = root, to = &r)
+    if found != .whole { return Records.refuse(root = root, found = found, name = stack(Records.Name)) }
     if not Views.is_zero(of = r.trial) {
       code[0] = 1
       let next = try_alone(root = root, server = server, r = &r, code = &code)
@@ -379,7 +381,7 @@ fn install(root: ptr, server: ptr, channel: ptr, name: [u8; 32]) -> u32 {
     at = u32(min(end, 1000)),
     text = if Os.platform() == .linux then "" else ".exe",
   )
-  if not Cas.write_program(root = root, path = full, program = program.rest) {
+  if not Cas.write_file(root = root, path = full, bytes = program.rest, runs = true) {
     return refused(text = "refused: the stub could not be written")
   }
   let w = stack(Texts.Writer)

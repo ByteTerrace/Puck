@@ -91,7 +91,7 @@ fn said(why: Why) -> [u8] {
       return " a required file could not be read or stored; close other programs that use the game folder, and check that it can be written and has free space"
     }
     unfollowed {
-      return " the install record keeps a checkpoint that this run did not resume from; start again to continue from that checkpoint"
+      return " the index keeps a checkpoint that this run did not resume from; start again to continue from that checkpoint"
     }
     restored {
       return " the state does not fit the layout of the plan; if it comes from a save, restore that save from a backup"
