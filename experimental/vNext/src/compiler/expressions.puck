@@ -1853,17 +1853,21 @@ positional fn sizes(
   return Bounds.between(low, max(low, sat(min(b.high, c.range(length).high) - a.low)))
 }
 
-// Text, whose bytes lie in the module.
+// Text, whose bytes lie in the module. Text without any has the address 0.
 positional fn quoted(c: &Checking.Checking, node: u32) -> Checking.Found {
   if c.function == nowhere { return never(&c, "constants of several numbers", node) }
+  if let own = &c.functions.items[c.function] {
+    own.effect = Pir.Effect(u8(own.effect) | u8(Pir.Effect.sim)) else .sim
+  }
   let bytes = c.tree.tokens.value(c.tree.node(node).first)
-  let from = c.module.data.count
-  c.kept.push_all(&c.module.data, bytes)
-  let row = Pir.Step(op = .address, symbol = text(&c, from, true))
-  let value = c.draft.put(row, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
-  let at = c.value(value, c.plain(.ptr), c.draft.code.maker(value))
-  let own = &c.functions.items[c.function] else { return at }
-  own.effect = Pir.Effect(u8(own.effect) | u8(Pir.Effect.sim)) else .sim
+  var at = c.number(.ptr, 0, c.draft.here())
+  if length(bytes) != 0 {
+    let from = c.module.data.count
+    c.kept.push_all(&c.module.data, bytes)
+    let row = Pir.Step(op = .address, symbol = text(&c, from, true))
+    let value = c.draft.put(row, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+    at = c.value(value, c.plain(.ptr), c.draft.code.maker(value))
+  }
   let type = c.entered(Types.Type(form = .view, of = c.plain(.u8)))
   return Places.view(&c, type, at, c.number(.u64, length(bytes), c.draft.here()), false)
 }
