@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/bootstrap/">
+    <Project Path="bootstrap/Bindings/Bindings.csproj" />
     <Project Path="bootstrap/Channel/Channel.csproj" />
     <Project Path="bootstrap/Compiler/Compiler.csproj" />
     <Project Path="bootstrap/Crypto/Crypto.csproj" />
