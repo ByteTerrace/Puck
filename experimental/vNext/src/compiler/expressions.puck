@@ -542,6 +542,8 @@ positional fn ends(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Bounds
   }
   let inclusive = c.own(node) == "..=" or c.has(node, "..=")
   let end = if is_open then Bounds.full(kind).high else if inclusive then high.range.low else sat(high.range.low - 1)
+  // As the end of a type it would say that greater numbers are meant too.
+  if kind == .u256 and not is_open and end == greatest(i256) { c.stop(.more_than_128_bits, node) }
   return Bounds.between(low.range.low, end)
 }
 
@@ -2984,7 +2986,7 @@ positional fn part_of(c: &Checking.Checking, node: u32) -> Checking.Found {
 // The end behind the element [last] of a view that has [length].
 positional fn past_it(c: &Checking.Checking, last: Checking.Found, length: Checking.Found) -> Checking.Found {
   if last.gives == .number { return c.number(.u64, sat(last.range.low + 1), c.draft.here()) }
-  let range = c.range(last).plus(1).meet(Bounds.between(0, c.range(length).high))
+  let range = c.range(last).plus(1, last.kind).meet(Bounds.between(0, c.range(length).high))
   let what = Operators.Made(op = .add, range = range, ease = .early, early = true)
   return Operators.work(&c, what, last, c.number(.u64, 1, c.draft.here()))
 }

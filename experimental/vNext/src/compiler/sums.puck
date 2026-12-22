@@ -119,12 +119,15 @@ positional fn is_low(
   if sum.fails or quest.left == 0 { return false }
   quest.left = sat(quest.left - 1)
   var most = sum.plus
+  var is_known = true
   for part in sum.parts[0..sum.count] {
     let range = l.proved(&d, part.of)
     if range.is_empty() { return true }
+    is_known = is_known and not (part.times > 0 and range.goes_on(d.code.type(part.of).kind))
     most = sat(most + sat(part.times * (if part.times > 0 then range.high else range.low)))
+    is_known = is_known and most < greatest(i256)
   }
-  if most <= 0 { return true }
+  if is_known and most <= 0 { return true }
   if steps == 0 or sum.count == 0 { return false }
   let rest = stack(Sum)
   for k in 0..sum.count {

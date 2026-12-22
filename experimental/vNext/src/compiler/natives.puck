@@ -143,12 +143,24 @@ export positional fn clamped(
   if Numbers.is_bare(high) {
     high = if want.exact then Numbers.beside(&c, high, value.kind, node) else Numbers.settled(&c, high, own, node)
   }
-  if value.kind != low.kind or value.kind != high.kind {
-    if not want.exact { return never(&c, .clamp_of_other_types, node) }
+  if not want.exact {
+    // The wider of two types is that of the value from there on, and so of both ends.
+    for _ in 0..2 {
+      let first = Numbers.common(&c, value, low)
+      let second = Numbers.common(&c, first.a, high)
+      value = second.a
+      low = first.b
+      high = second.b
+    }
+    if value.kind != low.kind or value.kind != high.kind { return never(&c, .clamp_of_other_types, node) }
+  } else if value.kind != low.kind or value.kind != high.kind {
     let part = Numbers.meeting(&c, value, low, want)
     if part == .none { return never(&c, .more_than_128_bits, node) }
-    let kind = Numbers.meeting(&c, Operators.into(&c, value, part), high, want)
-    if kind != value.kind { return never(&c, .clamp_of_other_types, node) }
+    var met = value
+    met.kind = part
+    let kind = Numbers.meeting(&c, met, high, want)
+    if kind == .none { return never(&c, .more_than_128_bits, node) }
+    value = Operators.into(&c, value, kind)
     low = Operators.into(&c, low, kind)
     high = Operators.into(&c, high, kind)
   }
@@ -250,6 +262,9 @@ export positional fn whole(
 /// What is asked of a word that [of] takes. Without a type of its own a number has that of its place, if that is one of
 /// these.
 export positional fn word(of: Builtins.BuiltIn, want: Checking.Want) -> Checking.Want {
+  if of.does == .root and want.kind.is_integer() and not want.kind.is_signed() {
+    return Checking.Want(type = want.type, kind = want.kind)
+  }
   let is_long = of.does == .product or of.does == .root
   let is_word = want.kind == .u64 or (want.kind == .u32 and not is_long)
   return if is_word then Checking.Want(type = want.type, kind = want.kind) else Checking.Want()

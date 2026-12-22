@@ -378,6 +378,7 @@ export positional fn pace(c: &Checking.Checking, loop_: &Loop, counter: u32, ahe
     let gain = gain(&c, &loop_, k) else { continue }
     let own = local(&c, &loop_, k)
     if start.range.is_empty() or gain.all.high > 1 or not is_whole(&c, own) { continue }
+    if start.range.goes_on(c.draft.code.type(own.value).kind) { continue }
     let gap = sat(sat(c.range(loop_.first).low - ahead) - start.range.high)
     c.learned.learn(&c.draft, own.value, gap, counter)
   }
