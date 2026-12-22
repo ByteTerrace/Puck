@@ -23,6 +23,7 @@ import Limbs
 import Lists
 import Pir
 import PirText
+import Reasons
 import Records
 import Tables
 import Texts
@@ -52,7 +53,7 @@ export struct Work {
   calls: u32
   closes: u32
   /// What stopped the checker in the first of the functions that it could not write.
-  why: [u8]
+  why: Reasons.Reason
   is_barred: bool              // Whether one of the functions works with addresses.
 }
 
@@ -165,8 +166,8 @@ positional fn meaning(c: &Checking.Checking, token: u32, end: u32) -> Checking.M
 
 /// Notes that the code of the function [at] was written, or what stopped that, which stops nobody who does not call it.
 export positional fn wrote(c: &Checking.Checking, w: &Work, at: u32) {
-  if length(c.why) > 0 and w.why == "" { w.why = c.why }
-  c.why = ""
+  if c.why != .none and w.why == .none { w.why = c.why }
+  c.why = .none
   let own = c.functions.get(at) else { return }
   if own.effect == .node { w.is_barred = true }
   for to in c.calls_of(own.calls) {
@@ -200,14 +201,14 @@ export positional fn plan(c: &Checking.Checking, w: &Work, at: u32, to: &Job) {
   to.count = 1
   to.parts = 1
   if not says {
-    c.stop("constants that have to be worked out", value)
+    c.stop(.worked_out_constants, value)
     return
   }
   to.is_table = Expressions.is_table(&c, it.node)
   let type = c.part(it.node, 0)
   to.type = Expressions.said(&c, if to.is_table then c.part(type, 0) else type)
   if to.is_table {
-    if c.kind(value) != .List or c.count(value) == 0 { c.stop("constants that have to be worked out", value) }
+    if c.kind(value) != .List or c.count(value) == 0 { c.stop(.worked_out_constants, value) }
     to.count = c.count(value)
     let first = c.first(value)
     if c.kind(first) == .For {
@@ -217,16 +218,16 @@ export positional fn plan(c: &Checking.Checking, w: &Work, at: u32, to: &Job) {
       let extra: u32 in 0..=1 = if c.tree.tokens.text(c.tree.node(c.part(first, 0)).end) == "..=" then 1 else 0
       to.first = u32(low)
       to.count = sat(sat(high - low) + extra)
-      if c.count(first) != 3 { c.stop("not proved: a list", first) }
+      if c.count(first) != 3 { c.stop(.list, first) }
     } else {
       to.parts = to.count
     }
     let wants = if c.kind(type) == .ArrayType then bound_of(&c, c.part(type, 1)) else to.count
     if wants != to.count or to.count == 0 or to.count > Tables.most {
-      c.stop("not proved: as many elements as the table has", value)
+      c.stop(.as_many_elements_as_the_table_has, value)
     }
     if c.goes_on() and not Tables.can_be(&c, to.type.type) {
-      c.stop("not proved: elements that a constant can hold", it.node)
+      c.stop(.elements_that_a_constant_can_hold, it.node)
     }
   }
   if not c.goes_on() { return }
@@ -236,16 +237,16 @@ export positional fn plan(c: &Checking.Checking, w: &Work, at: u32, to: &Job) {
     let own = u64(one.lanes) * Limbs.count(one.kind)
     wrap(to.lanes += own)
     let is_known = one.kind.is_integer() or one.kind.is_fixed() or one.kind == .bool
-    if not is_known or (to.is_table and own != 1) { c.stop("constants that have to be worked out", value) }
+    if not is_known or (to.is_table and own != 1) { c.stop(.worked_out_constants, value) }
   }
-  if w.is_barred { c.stop("not proved: a constant without addresses", value) }
+  if w.is_barred { c.stop(.constant_without_addresses, value) }
   if c.goes_on() { to.made = c.kept.zeros(u64(to.count) * to.lanes) }
 }
 
 // The number that [node] says, of the type `u32`.
 positional fn bound_of(c: &Checking.Checking, node: u32) -> u32 {
   let found = Expressions.fitted(&c, node, Checking.Said(type = c.plain(.u32), kind = .u32, limits = Bounds.full(.u32)))
-  if found.gives != .number { c.stop("constants that have to be worked out", node) }
+  if found.gives != .number { c.stop(.worked_out_constants, node) }
   return sat(u32(found.range.low))
 }
 
@@ -268,7 +269,7 @@ export positional fn open(c: &Checking.Checking, job: &Job, nth: u32) -> bool {
     let found = Expressions.fitted(&c, node, job.type)
     if c.goes_on() and Tables.put(&c, job.made, nth, found) { return false }
     if c.is_unproved() { return false }
-    c.why = ""
+    c.why = .none
   }
   // An expression alone in a block is the value itself.
   if c.kind(node) == .Block and c.count(node) == 1 and c.kind(c.first(node)) == .Value {
@@ -284,12 +285,12 @@ export positional fn run(c: &Checking.Checking, w: &Work, job: &Job, nth: u32) {
   if not c.goes_on() {
     // Where nothing is proved for all turns together, it may be for each.
     if job.each != nowhere and job.parts == 1 and job.count > 1 and c.is_unproved() {
-      c.why = ""
+      c.why = .none
       job.parts = job.count
     }
     return
   }
-  if w.is_barred { c.stop("not proved: a constant without addresses", job.value) }
+  if w.is_barred { c.stop(.constant_without_addresses, job.value) }
   let r = stack(Interpreter.Run)
   let from = &c.kept.arena.source
   r.module = c.module
@@ -322,10 +323,10 @@ export positional fn run(c: &Checking.Checking, w: &Work, job: &Job, nth: u32) {
 }
 
 // Why a run ended without a value.
-positional fn told(stop: Interpreter.Stop, why: [u8]) -> [u8] {
-  if stop == .asks_pointer { return if why != "" then why else "constants that have to be worked out" }
-  if stop == .full { return "no room" }
-  return if stop == .unknown then "constants that have to be worked out" else "not proved: a constant that ends well"
+positional fn told(stop: Interpreter.Stop, why: Reasons.Reason) -> Reasons.Reason {
+  if stop == .asks_pointer { return if why != .none then why else .worked_out_constants }
+  if stop == .full { return .no_room }
+  return if stop == .unknown then .worked_out_constants else .constant_that_ends_well
 }
 
 /// Has the constant [at] be what was worked out for [job].

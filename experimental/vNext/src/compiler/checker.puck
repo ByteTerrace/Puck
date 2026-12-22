@@ -32,19 +32,19 @@
 /// [Structs] works out which types the structs of a module are.
 ///
 /// A view is such a value too, of an address and a length, and a reference is an address alone. [Places] says where in
-/// memory something lies, reads it and writes it, and `Learned` holds what lies there until something is written. When
-/// all functions are done, [Escapes] follows the addresses through them, so that no view of a buffer leaves its
-/// function. What another module shows has a name here too, `Lists.push`, and a row beside those of this module, which
-/// [Imports] makes of the bytes of the other's interface. `Enums` knows what is one of several things: that is one
-/// number, in a row of its own so that no arithmetic takes it. `Variants` makes such a type, and `Matches` says which
-/// arm its variants lead to. `Optionals` knows what may be none. An `else` or an arm that leaves cuts its statement in
-/// two: what it is given is worked out first, and stands in `Checking.valued` until the statement takes it, behind what
-/// asks whether the function was left.
+/// memory something lies, reads it and writes it, and `Learned` holds what lies there until something is written.
+/// [Borrows] says what `&x` gives, and [Alike] whether two views show the same. When all functions are done, [Escapes]
+/// follows the addresses through them, so that no view of a buffer leaves its function. What another module shows has a
+/// name here too, `Lists.push`, and a row beside those of this module, which [Imports] makes of the bytes of the
+/// other's interface. `Enums` knows what is one of several things: that is one number, in a row of its own so that no
+/// arithmetic takes it. `Variants` makes such a type, and `Matches` says which arm its variants lead to. `Optionals`
+/// knows what may be none. An `else` or an arm that leaves cuts its statement in two: what it is given is worked out
+/// first, and stands in `Checking.valued` until the statement takes it, behind what asks whether the function was left.
 ///
 /// A new sort of type gets a module of its own beside `Fixed`, what it is made of a form in [Types], and its operators
-/// a line where `Expressions.operated` asks for the kind. A new kind of node gets a line in [Expressions] or
-/// [Statements], and its line in the table there of what is not done yet goes. What proves something asks `Learned`,
-/// and what cannot be proved says so with `Checking.unproved` and nowhere else.
+/// a line where `Natives.operated` asks for the kind. A new kind of node gets a line in [Expressions] or [Statements],
+/// and its line in the table there of what is not done yet goes. What proves something asks `Learned`, and what cannot
+/// be proved says so with `Checking.unproved` and nowhere else.
 module Checker
 import Checking
 import Draft
@@ -63,6 +63,7 @@ import Pages
 import Opens
 import Pir
 import Places
+import Reasons
 import Records
 import Recursion
 import Statements
@@ -116,9 +117,9 @@ export fn check(
   let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
   c.why = first.why
   c.where = first.where
-  if c.kept.full or c.draft.is_full() { c.stop("no room", 0) }
+  if c.kept.full or c.draft.is_full() { c.stop(.no_room, 0) }
   c.draft.code.room.arena.close()
-  of.why = c.why
+  of.why = Reasons.words(c.why)
   of.at = c.tree.tokens.token(c.tree.node(c.where).first).start
   return true
 }
@@ -129,14 +130,15 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   // The empty name is number 0.
   let _ = c.name("")
   labels(&c)
+  c.speak()
   let own = c.child(0, .Module)
   if own == nowhere or c.count(0) != 1 {
-    c.stop("worlds", 0)
+    c.stop(.worlds, 0)
     return ""
   }
   let is_raw = c.word(own, 0) != "module"
   c.is_raw = is_raw
-  if c.word(own, if is_raw then 3 else 2) == "implements" { c.stop("imports", own) }
+  if c.word(own, if is_raw then 3 else 2) == "implements" { c.stop(.imports, own) }
   let _ = c.is_done(0, false)
   c.module.name = c.symbol(c.name(c.word(own, if is_raw then 2 else 1)))
   var at = c.first(own)
@@ -239,7 +241,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   let is_positional = c.word(node, from) == "positional"
   let text = c.word(node, from + (if is_positional then 2 else 1))
   let name = c.name(text)
-  if kind == .Function and (text == "tick" or text == "migrate") { c.stop("not proved: a name of its own", node) }
+  if kind == .Function and (text == "tick" or text == "migrate") { c.stop(.name_of_its_own, node) }
   if not is_new(&c, node, text) { return }
   if kind == .Struct or kind == .Enum {
     let own = Checking.Struct(name = name, node = node, is_exported = is_exported, is_positional = is_positional)
@@ -272,10 +274,10 @@ positional fn unknown(c: &Checking.Checking, node: u32) -> [u8]? {
 // Whether nothing else that the module declares has the name [text], which the item [node] gives.
 positional fn is_new(c: &Checking.Checking, node: u32, text: [u8]) -> bool {
   let what = c.meaning(c.name(text)).means
-  let is_so = what == .nothing and text != "host_interface_hash"
+  let is_so = c.is_unsaid(c.name(text)) and text != "host_interface_hash"
   // One of two functions of a name can be for shaders.
   let is_twin = what == .function and c.kind(node) == .Function
-  if not is_so { c.stop(if is_twin then "shaders" else "not proved: a name of its own", node) }
+  if not is_so { c.stop(if is_twin then .shaders else .name_of_its_own, node) }
   return is_so
 }
 
@@ -288,7 +290,7 @@ positional fn constant(c: &Checking.Checking, at: u32) {
 // Works out the constant [at] by code that runs, and what it needs before.
 positional fn work_out(c: &Checking.Checking, at: u32, w: &Workings.Work, lent: [u8], to: &Edited.Written) {
   let first = Checking.Stop(why = c.why, where = c.where)
-  c.why = ""
+  c.why = .none
   Workings.enter(&c, &w, lent)
   Workings.begin(&c, &w, at)
   while true bound nowhere {
@@ -303,7 +305,7 @@ positional fn work_out(c: &Checking.Checking, at: u32, w: &Workings.Work, lent: 
       if own.is_worked or c.meaning(own.name).means != .constant { continue }
       constant(&c, next.at)
       if not c.goes_on() and not c.is_unproved() {
-        c.why = ""
+        c.why = .none
         run(&c, next.at, &w, &to)
         if own.is_exported { Structs.shown(&c, own.type.type, own.node) }
       }
@@ -393,7 +395,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
         or any(for param in c.params_of(own.params) where not Handed.is_one(&c, param.type.type) {
           Opens.has(&c, param.type.type, open)
         })
-    if not is_said { c.stop("not proved: a parameter or a result of the open type", own.node) }
+    if not is_said { c.stop(.use_of_the_open_type, own.node) }
   }
   c.forget(meanings)
 }
@@ -450,7 +452,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   for nth in 0..own.params.count {
     let param = c.params.get(wrap(own.params.at + nth)) else { break }
     if not c.is_free(param.name) {
-      c.stop("not proved: a name of its own", own.node)
+      c.stop(.name_of_its_own, own.node)
       return
     }
     let next = sat(next_at + Records.leaves(&c, param.type.type).count)
@@ -461,7 +463,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if is_value { Statements.value(&c, body) } else { Statements.block(&c, body) }
   c.forget(meanings)
   if c.kept.full or c.draft.is_full() { c.no_room() }
-  if gives.count > 0 and not c.dead and not is_value { c.stop("not proved: a result at each end", own.node) }
+  if gives.count > 0 and not c.dead and not is_value { c.stop(.result_at_each_end, own.node) }
   if not c.goes_on() { return }
   let params = Checking.args_of(&c, 0, end)
   let results = Statements.values_of(&c, c.result)
