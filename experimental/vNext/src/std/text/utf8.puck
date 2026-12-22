@@ -311,13 +311,13 @@ export fn count(bytes: [u8]) -> u32 {
   var scalars: u32 = 0
   while at < n bound greatest(u32) {
     let plain = past_ascii(bytes = bytes, from = at)
-    scalars = wrap(scalars + (plain - at))
+    wrap(scalars += plain - at)
     at = plain
     if at >= n { break }
     let read = decode(bytes = bytes, at = at)
     if read.length == 0 { break }
-    at = wrap(at + read.length)
-    scalars = wrap(scalars + 1)
+    wrap(at += read.length)
+    wrap(scalars += 1)
   }
   return scalars
 }

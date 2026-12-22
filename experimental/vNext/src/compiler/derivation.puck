@@ -120,7 +120,7 @@ positional fn type_of(l: &Layouts.Layout, t: u32) -> Layouts.Type { return l.typ
 // Reads from what follows the kind of type [t].
 positional fn record_of(r: &Reader.Cursor, l: &Layouts.Layout, t: u32) {
   let one = type_of(&l, t)
-  r.open((l.text[one.from..] else ""))
+  r.open(l.text[one.from..] else "")
 }
 
 positional fn names_in(r: &Reader.Cursor) -> [u8] {
@@ -374,8 +374,8 @@ fn ends_of(own: [u8], from: u32, low: &[u8; Layouts.widest], high: &[u8; Layouts
   let signed = Measures.is_signed(kind = from)
   let n = Measures.width(kind = from)
   if length(own) != 0 {
-    Views.copy(to = low, from = (own[0..n] else ""))
-    Views.copy(to = high, from = (own[n..] else ""))
+    Views.copy(to = low, from = own[0..n] else "")
+    Views.copy(to = high, from = own[n..] else "")
   } else {
     for i in 0..n { high[i] = 255 }
     if signed and n > 0 {
@@ -436,7 +436,7 @@ positional fn text_out(d: &Derived, text: [u8]) {
 }
 
 positional fn step(d: &Derived, act: Programs.Act) {
-  d.steps = wrap(d.steps + 1)
+  wrap(d.steps += 1)
   d.word(u32(act))
 }
 
@@ -544,9 +544,9 @@ positional fn say(w: &Work, text: [u8], with: [[u8]]) {
   var begin: u64 = 0
   for i in 0..length(text) {
     if text[i] != '$' { continue }
-    to.write((text[begin..i] else ""))
-    to.write((with[next] else ""))
-    next = wrap(next + 1)
+    to.write(text[begin..i] else "")
+    to.write(with[next] else "")
+    wrap(next += 1)
     begin = i + 1
   }
   to.write(text[begin..])
@@ -631,7 +631,7 @@ positional fn note(d: &Derived, to: &Lists.List(u8), text: [u8]) {
 positional fn leave_open(w: &Work) -> bool {
   let way = w.here()
   let end = Lists.find_index(items = way, predicate = (it) { it == '/' }) else length(way)
-  w.to.note(&w.to.open, (way[0..end] else way))
+  w.to.note(&w.to.open, way[0..end] else way)
   return true
 }
 
@@ -716,7 +716,7 @@ positional fn fields(w: &Work, o: u32, o_at: u32, n: u32, n_at: u32) -> bool dep
         else "port `")
     words.write(was.name)
     words.write("`")
-    w.to.note(&w.to.dropped, (words.written() else was.name))
+    w.to.note(&w.to.dropped, words.written() else was.name)
   }
   return true
 }
@@ -852,7 +852,7 @@ positional fn in_flight(w: &Work, was: &Member, o_at: u32, now: &Member, n_at: u
     from = wrap(o_at + count * stride),
     count = had.count - count,
     kept = count,
-    path = (words.written() else now.name),
+    path = words.written() else now.name,
   )
   w.to.word(stride)
   w.to.zeros_out(stride)
@@ -982,7 +982,7 @@ positional fn array(
     while next < was.count bound 4294967295 {
       let mark = w.image_part(w.begins, wrap(o_at + next * stride), stride)
       if mark != began { break }
-      next = wrap(next + 1)
+      wrap(next += 1)
     }
     w.to.gone(from = wrap(o_at + i * stride), count = wrap(next - i), kept = count, path = w.whole_path(""))
     w.to.word(stride)
@@ -1118,7 +1118,7 @@ fn numbers(w: &Work, o: u32, o_at: u32, n: u32, n_at: u32, count: u32) -> bool {
   let words = stack(Texts.Writer)
   words.to = stack([u8; 200])
   write_range(&words, ends, to)
-  w.to.text_out((words.written() else "its range"))
+  w.to.text_out(words.written() else "its range")
   return true
 }
 
@@ -1571,7 +1571,7 @@ positional fn mended(w: &Work, o: u32, n: u32, n_at: u32) -> bool {
     return false
   }
   write_facts(&words, &w.after, n)
-  w.to.text_out((words.written() else "its facts"))
+  w.to.text_out(words.written() else "its facts")
   w.to.word(bytes)
   w.to.bytes_out(start)
   w.to.word(wrap(length(facts)))
@@ -1672,7 +1672,7 @@ positional fn write_bytes(to: &Texts.Writer, bytes: [u8], kind: u32) {
   let below = Measures.is_signed(kind = kind) and last >= 128
   var carry: u32 in 0..=1 = if below then 1 else 0
   for i in 0..32 {
-    let own = u32((bytes[i] else (if below then 255 else 0)))
+    let own = u32(bytes[i] else (if below then 255 else 0))
     let part = if below then (~own & 255) + carry else own
     carry = if below then part >> 8 else 0
     words[i / 4] = words[i / 4] | ((part & 255) << (u32(i % 4) * 8))

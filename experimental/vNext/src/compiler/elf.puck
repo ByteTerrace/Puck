@@ -266,7 +266,7 @@ positional fn put_needs(f: &File, image: &Executables.Image) -> u32 {
   for p in 0..length(pairs) {
     let library = pairs[p].library
     if any(for one in pairs[0..p] { one.library == library }) { continue }
-    libraries = wrap(libraries + 1)
+    wrap(libraries += 1)
     var left = count(for one in pairs where one.library == library)
     let past = size(Need) + size(Version) * left
     let last = f.tape.used + past == f.end_of(.needs)
@@ -275,7 +275,7 @@ positional fn put_needs(f: &File, image: &Executables.Image) -> u32 {
     for q in p..length(pairs) {
       let one = pairs[q]
       if one.library != library { continue }
-      left = sat(left - 1)
+      sat(left -= 1)
       Version(f.place(size(Version))) = Version(
         hash = hash_of(image.text(one.version)),
         number = clamp(q + 2),

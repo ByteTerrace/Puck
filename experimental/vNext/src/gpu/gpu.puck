@@ -124,8 +124,7 @@ fn drained(g: &Block) -> bool {
   // Acquire can return before WSI signals its semaphore. After a recording or submit failure
   // no queue operation waits on that signal, and the slot fence may already have been reset.
   if g.state != .submitted {
-    let wait = stack(Vk.SemaphoreSubmitInfo)
-    wait = Vk.SemaphoreSubmitInfo(semaphore = g.slots[g.slot & 1].acquired, stageMask = .all_commands)
+    let wait = stack(Vk.SemaphoreSubmitInfo(semaphore = g.slots[g.slot & 1].acquired, stageMask = .all_commands))
     let info = Vk.SubmitInfo2(waitSemaphoreInfoCount = 1, pWaitSemaphoreInfos = address(wait))
     let took = g.device.vk.queueSubmit2(g.device.queue, info, 0)
     // Device loss counts as submitted for object lifetime; still call deviceWaitIdle before destroying.
@@ -202,7 +201,7 @@ export fn begin_frame(host: Host, g: &Block) -> bool {
   if entered and g.acquire(host = host, r = &r, s = &g.slots[g.slot & 1]) {
     return true
   }
-  if entered { Swapchains.open_gate(host = host, s = &g.swapchains) } else { g.skipped = wrap(g.skipped + 1) }
+  if entered { Swapchains.open_gate(host = host, s = &g.swapchains) } else { wrap(g.skipped += 1) }
   g.pacer.no_image(began = began, now = host.now_ns())
   return false
 }
@@ -243,7 +242,7 @@ fn acquire(g: &Block, host: Host, r: &Pacer.Record, s: &Slot) -> bool {
     success, suboptimal_khr {
       if got == .suboptimal_khr {
         Swapchains.rebuild(s = &g.swapchains)
-        g.suboptimal_acquires = wrap(g.suboptimal_acquires + 1)
+        wrap(g.suboptimal_acquires += 1)
       }
       g.state = .acquired
       return g.begin_view(c = &c, s = &s)
@@ -257,7 +256,7 @@ fn acquire(g: &Block, host: Host, r: &Pacer.Record, s: &Slot) -> bool {
     error_device_lost { }
     error_native_window_in_use_khr, error_unknown { return false }
   }
-  g.skipped = wrap(g.skipped + 1)
+  wrap(g.skipped += 1)
   return false
 }
 
@@ -294,7 +293,7 @@ fn hand_over(g: &Block, host: Host, required: bool) {
   let asked = atomic_exchange(Swapchains.Ask, address(g.swapchains.rebuild), .nothing)
   let how = if required and asked != .lost then Swapchains.Ask.rebuild else asked
   Swapchains.handover(host = host, s = &g.swapchains, how = how)
-  g.handovers = wrap(g.handovers + 1)
+  wrap(g.handovers += 1)
 }
 
 /// Ends recording, submits, presents [Block.view], and waits on an earlier present to bound queue depth. Then hands the
@@ -344,8 +343,7 @@ fn submit(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
   let wait = stack(Vk.SemaphoreSubmitInfo)
   wait = Vk.SemaphoreSubmitInfo(semaphore = s.acquired, stageMask = .color_attachment_output)
   // After the transition to PRESENT_SRC_KHR.
-  let signal = stack(Vk.SemaphoreSubmitInfo)
-  signal = Vk.SemaphoreSubmitInfo(semaphore = c.semaphores[g.image & 7], stageMask = .all_commands)
+  let signal = stack(Vk.SemaphoreSubmitInfo(semaphore = c.semaphores[g.image & 7], stageMask = .all_commands))
   let commands = stack(Vk.CommandBufferSubmitInfo)
   commands = Vk.CommandBufferSubmitInfo(commandBuffer = g.view.commands)
   let info = Vk.SubmitInfo2(
@@ -364,10 +362,8 @@ fn submit(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
 
 // Calls vkQueuePresentKHR (with a present ID when supported) and returns true if accepted or suboptimal.
 fn present_image(g: &Block, host: Host, r: &Pacer.Record, c: &Swapchains.Chain, id: u64) -> bool {
-  let ids = stack([u64; 1])
-  ids[0] = id
-  let number = stack(Vk.PresentId2KHR)
-  number = Vk.PresentId2KHR(swapchainCount = 1, pPresentIds = address(ids))
+  let ids = stack([id])
+  let number = stack(Vk.PresentId2KHR(swapchainCount = 1, pPresentIds = address(ids)))
   let image = stack([u32; 1])
   image[0] = g.image & 7
   let info = Vk.PresentInfoKHR(
@@ -388,15 +384,15 @@ fn present_image(g: &Block, host: Host, r: &Pacer.Record, c: &Swapchains.Chain, 
 
 // Updates frame and present counters and rebuild state for result said; returns true if accepted or suboptimal.
 fn presented(g: &Block, said: Vk.Result) -> bool {
-  g.frames = wrap(g.frames + 1)
+  wrap(g.frames += 1)
   let shown = said == .success or said == .suboptimal_khr
   if said == .suboptimal_khr {
-    g.suboptimal_presents = wrap(g.suboptimal_presents + 1)
+    wrap(g.suboptimal_presents += 1)
     Swapchains.rebuild(s = &g.swapchains)
   }
   if not shown {
     g.block(said)
-    if said == .error_out_of_date_khr { g.lost_presents = wrap(g.lost_presents + 1) }
+    if said == .error_out_of_date_khr { wrap(g.lost_presents += 1) }
   }
   return shown
 }

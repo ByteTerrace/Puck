@@ -252,7 +252,7 @@ positional fn column(line: [u8], k: u32) -> [u8] {
   for i in 0..length(line) {
     if line[i] == ' ' {
       if left == 0 { return line[from..i] else "" }
-      left = sat(left - 1)
+      sat(left -= 1)
       from = i + 1
     }
   }
@@ -504,7 +504,7 @@ export positional fn read(code: [u8], at: u32) -> Step? {
   var begins = code[p] else { return none }
   while begins == 0x66 or begins == 0xF2 or begins == 0xF3 or begins == 0xF0 bound 15 else { return none } {
     i.prefix = begins
-    p = wrap(p + 1)
+    wrap(p += 1)
     begins = code[p] else { return none }
   }
   // A bit for the reg field (4), the index (2) and the r/m field (1) if the register there is one of the last eight.
@@ -517,7 +517,7 @@ export positional fn read(code: [u8], at: u32) -> Step? {
       if one != 0xF8 { return none }
       i.map = 1
       form = .short
-      p = wrap(p + 2)
+      wrap(p += 2)
     } else {
       let two = code[wrap(p + 2)] else { return none }
       more = ~one >> 5
@@ -525,7 +525,7 @@ export positional fn read(code: [u8], at: u32) -> Step? {
       i.first = ((two >> 3) & 15) ^ 15
       i.prefix = if two & 3 == 0 then 0 else if two & 3 == 1 then 0x66 else if two & 3 == 2 then 0xF3 else 0xF2
       i.map = one & 15
-      p = wrap(p + 3)
+      wrap(p += 3)
       if begins == 0x62 {
         let three = code[p] else { return none }
         if one & 0x10 == 0 or three & 0x9F != 8 { return none }
@@ -533,7 +533,7 @@ export positional fn read(code: [u8], at: u32) -> Step? {
         form = .evex
         i.vector = 16u8 << ((three >> 5) & 3)
         i.evex = true
-        p = wrap(p + 1)
+        wrap(p += 1)
       } else {
         form = if two & 4 != 0 then .whole else .narrow | .general
         if two & 4 != 0 { i.vector = 32 }
@@ -544,17 +544,17 @@ export positional fn read(code: [u8], at: u32) -> Step? {
     if begins & 0xF0 == 0x40 {
       i.wide = begins & 8 != 0
       more = begins & 7
-      p = wrap(p + 1)
+      wrap(p += 1)
       begins = code[p] else { return none }
     }
     if begins == 0x0F {
       let further = code[wrap(p + 1)] else { return none }
       i.map = if further == 0x38 then 2 else if further == 0x3A then 3 else 1
-      p = wrap(p + (if i.map == 1 then 1 else 2))
+      wrap(p += if i.map == 1 then 1 else 2)
     }
   }
   i.opcode = code[p] else { return none }
-  p = wrap(p + 1)
+  wrap(p += 1)
   if i.map > 3 { return none }
   let modrm = code[p] else 0
   i.row = first_rows[(u32(i.map) << 8) | i.opcode]
@@ -579,7 +579,7 @@ export positional fn read(code: [u8], at: u32) -> Step? {
   i.rm = (i.opcode & 7) | b
   if own.forms & .fields != .none {
     if p >= length(code) { return none }
-    p = wrap(p + 1)
+    wrap(p += 1)
     i.reg = ((modrm >> 3) & 7) | ((more & 4) << 1)
     i.rm = (modrm & 7) | b
     i.memory = modrm < 0xC0
@@ -588,7 +588,7 @@ export positional fn read(code: [u8], at: u32) -> Step? {
   if i.memory {
     if modrm & 7 == 4 {
       let sib = code[p] else { return none }
-      p = wrap(p + 1)
+      wrap(p += 1)
       if modrm < 0x40 and sib & 7 == 5 { return none }
       i.rm = (sib & 7) | b
       i.base = i.rm
@@ -601,12 +601,12 @@ export positional fn read(code: [u8], at: u32) -> Step? {
     let count: u8 = if beside or modrm >= 0x80 then 4 else if modrm >= 0x40 then 1 else 0
     i.disp = number(code, p, count) else { return none }
     // An EVEX form counts its short displacement in vectors.
-    if count == 1 and i.evex { i.disp = wrap(i.disp * i.vector) }
-    p = wrap(p + count)
+    if count == 1 and i.evex { wrap(i.disp *= i.vector) }
+    wrap(p += count)
   }
   i.immediate = number(code, p, own.number) else { return none }
   i.next = p + own.number else { return none }
-  if i.base == no_register { i.disp = wrap(i.disp + i.next) }
+  if i.base == no_register { wrap(i.disp += i.next) }
   i.size = bytes_of(own.size, i.vector, i.wide)
   i.written = own.written(i.member, i.reg, i.rm, i.first, i.memory)
   i.stores = i.memory and own.stores(i.member)

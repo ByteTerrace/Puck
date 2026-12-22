@@ -31,7 +31,7 @@ fn surge(own: &State, first: u32 in 0..6) {
     let j = (i + first) % 6
     if own.fuel[j] == 2 {
       own.fuel[j] = 1
-      own.outages = sat(own.outages + 1)
+      sat(own.outages += 1)
       return
     }
   }

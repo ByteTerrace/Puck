@@ -263,7 +263,7 @@ export fn device_lost(a: &Area) -> bool { return a.gpu.device.health == .lost }
 // Releases the previous scene and inactive program slot after frames_in_flight presentations of the new scene.
 fn hold(a: &Area) {
   if a.held == a.drawing_number { return }
-  a.shown = wrap(a.shown + 1)
+  wrap(a.shown += 1)
   if a.shown < frames_in_flight { return }
   a.held = a.drawing_number
   a.shown = 0
@@ -309,7 +309,7 @@ fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, cycle: u64, tick_t
     let passed = wrap(mine.start - last.start)
     let off = max(sat(stepped - passed), sat(passed - stepped))
     t.uneven = max(t.uneven, off)
-    if off > 1000000 { t.uneven_count = wrap(t.uneven_count + 1) }
+    if off > 1000000 { wrap(t.uneven_count += 1) }
   }
   if gap > t.longest {
     t.longest = gap
@@ -317,10 +317,10 @@ fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, cycle: u64, tick_t
     t.after = mine
   }
   if cycle != 0 {
-    t.refreshes = wrap(t.refreshes + min(wrap(sat(mine.refresh - last.refresh) + cycle / 2) / cycle, 1000))
+    wrap(t.refreshes += min(wrap(sat(mine.refresh - last.refresh) + cycle / 2) / cycle, 1000))
   }
-  t.total = wrap(t.total + gap)
-  t.counted = wrap(t.counted + 1)
+  wrap(t.total += gap)
+  wrap(t.counted += 1)
   return true
 }
 

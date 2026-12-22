@@ -112,7 +112,7 @@ fn read_asked(to: &Asked) -> bool {
   while Terminal.given(index = i) bound 1024 {
     let word = Terminal.argument(index = i, to = words) else { return false }
     let at = i
-    i = wrap(i + 1)
+    wrap(i += 1)
     let flag = if word == "--record" then Boots.recording
         else if word == "--follow" then Boots.following
         else if word == "--trial" then trying
@@ -127,11 +127,11 @@ fn read_asked(to: &Asked) -> bool {
       continue
     }
     let value = Terminal.argument(index = i, to = values) else { return false }
-    i = wrap(i + 1)
+    wrap(i += 1)
     let play = word == "--play"
     if play or word == "--switch" {
       let name = Terminal.argument(index = i, to = names) else { return false }
-      i = wrap(i + 1)
+      wrap(i += 1)
       let good = if play then add_play(family = value, recording = name, to = &to)
           else add_switch(tick = value, plan = name, to = &to)
       if not good { return false }
@@ -179,7 +179,7 @@ fn set_option(word: [u8], value: [u8], to: &Asked) -> bool {
     return to.frames != 0
   }
   if word == "--cores" and to.cores == 0 {
-    to.cores = min((Texts.parse_u64(text = value) else 0), 64)
+    to.cores = min(Texts.parse_u64(text = value) else 0, 64)
     return to.cores != 0
   }
   let play = &to.plays[wrap(to.played - 1)] else { return false }

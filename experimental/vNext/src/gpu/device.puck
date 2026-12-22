@@ -149,12 +149,8 @@ fn make_instance(d: &Block, e: &Extensions) -> bool {
   if d.instance.enumerateInstanceExtensionProperties(null, address(e.count), address(e.of)) != .success { return false }
   // Required to query surface support for present_id2 and present_wait2.
   d.waits = e.has(Vk.KHR_get_surface_capabilities2())
-  let names = stack([ptr; 3])
-  names[0] = Vk.KHR_surface()
-  names[1] = Os.surface_extension()
-  names[2] = Vk.KHR_get_surface_capabilities2()
-  let app = stack(Vk.ApplicationInfo)
-  app = Vk.ApplicationInfo(apiVersion = Vk.API_VERSION_1_3)
+  let names = stack([Vk.KHR_surface(), Os.surface_extension(), Vk.KHR_get_surface_capabilities2()])
+  let app = stack(Vk.ApplicationInfo(apiVersion = Vk.API_VERSION_1_3))
   let info = Vk.InstanceCreateInfo(
     pApplicationInfo = address(app),
     enabledExtensionCount = if d.waits then 3 else 2,
@@ -233,11 +229,8 @@ example {
 // Returns true if the surface reports support for both present_id2 and present_wait2.
 fn surface_waits(d: &Block) -> bool {
   let wait = stack(Vk.SurfaceCapabilitiesPresentWait2KHR)
-  wait = Vk.SurfaceCapabilitiesPresentWait2KHR()
-  let id = stack(Vk.SurfaceCapabilitiesPresentId2KHR)
-  id = Vk.SurfaceCapabilitiesPresentId2KHR(pNext = address(wait))
-  let all = stack(Vk.SurfaceCapabilities2KHR)
-  all = Vk.SurfaceCapabilities2KHR(pNext = address(id))
+  let id = stack(Vk.SurfaceCapabilitiesPresentId2KHR(pNext = address(wait)))
+  let all = stack(Vk.SurfaceCapabilities2KHR(pNext = address(id)))
   let of = Vk.PhysicalDeviceSurfaceInfo2KHR(surface = d.surface)
   return d.instance.getPhysicalDeviceSurfaceCapabilities2KHR(d.physical, of, &all) == .success
       and id.presentId2Supported != 0
@@ -282,12 +275,13 @@ fn make_device(d: &Block) -> bool {
     executables = Vk.PhysicalDevicePipelineExecutablePropertiesFeaturesKHR(pNext = next, pipelineExecutableInfo = 1)
     next = address(executables)
   }
-  let core13 = stack(Vk.PhysicalDeviceVulkan13Features)
-  core13 = Vk.PhysicalDeviceVulkan13Features(pNext = next, synchronization2 = 1, dynamicRendering = 1)
-  let priority = stack([float32; 1])
-  priority[0] = 1.0
-  let queue = stack(Vk.DeviceQueueCreateInfo)
-  queue = Vk.DeviceQueueCreateInfo(queueFamilyIndex = d.family, queueCount = 1, pQueuePriorities = address(priority))
+  let core13 = stack(Vk.PhysicalDeviceVulkan13Features(pNext = next, synchronization2 = 1, dynamicRendering = 1))
+  let priority = stack([1.0float32])
+  let queue = stack(Vk.DeviceQueueCreateInfo(
+    queueFamilyIndex = d.family,
+    queueCount = 1,
+    pQueuePriorities = address(priority),
+  ))
   let info = Vk.DeviceCreateInfo(
     pNext = address(core13),
     queueCreateInfoCount = 1,

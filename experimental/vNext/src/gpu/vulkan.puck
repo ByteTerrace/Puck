@@ -823,8 +823,7 @@ export positional fn enumerateInstanceExtensionProperties(
   ))
 }
 export positional fn createInstance(i: &Instance, pCreateInfo: InstanceCreateInfo, pInstance: ptr) -> Result {
-  let own = stack(InstanceCreateInfo)
-  own = pCreateInfo
+  let own = stack(pCreateInfo)
   return known(vkCreateInstance(i.find("vkCreateInstance"), &own, null, pInstance))
 }
 export positional fn destroyInstance(i: &Instance) {
@@ -906,8 +905,7 @@ export positional fn getPhysicalDeviceSurfaceCapabilities2KHR(
   pSurfaceInfo: PhysicalDeviceSurfaceInfo2KHR,
   pSurfaceCapabilities: &SurfaceCapabilities2KHR,
 ) -> Result {
-  let own = stack(PhysicalDeviceSurfaceInfo2KHR)
-  own = pSurfaceInfo
+  let own = stack(pSurfaceInfo)
   return known(vkGetPhysicalDeviceSurfaceCapabilities2KHR(
     i.find("vkGetPhysicalDeviceSurfaceCapabilities2KHR"),
     physicalDevice,
@@ -966,8 +964,7 @@ export positional fn createDevice(
   pCreateInfo: DeviceCreateInfo,
   pDevice: ptr,
 ) -> Result {
-  let own = stack(DeviceCreateInfo)
-  own = pCreateInfo
+  let own = stack(pCreateInfo)
   return known(vkCreateDevice(i.find("vkCreateDevice"), physicalDevice, &own, null, pDevice))
 }
 export positional fn destroyDevice(i: &Instance, device: ptr) {
@@ -1056,8 +1053,7 @@ export positional fn loadDevice(d: &Device, i: &Instance, device: ptr) {
 }
 
 export positional fn createSwapchainKHR(d: &Device, pCreateInfo: SwapchainCreateInfoKHR, pSwapchain: ptr) -> Result {
-  let own = stack(SwapchainCreateInfoKHR)
-  own = pCreateInfo
+  let own = stack(pCreateInfo)
   return known(vkCreateSwapchainKHR(d.at[0], d.handle, &own, null, pSwapchain))
 }
 export positional fn destroySwapchainKHR(d: &Device, swapchain: u64) {
@@ -1072,24 +1068,21 @@ export positional fn getSwapchainImagesKHR(
   return known(vkGetSwapchainImagesKHR(d.at[2], d.handle, swapchain, pSwapchainImageCount, pSwapchainImages))
 }
 export positional fn createImageView(d: &Device, pCreateInfo: ImageViewCreateInfo, pView: ptr) -> Result {
-  let own = stack(ImageViewCreateInfo)
-  own = pCreateInfo
+  let own = stack(pCreateInfo)
   return known(vkCreateImageView(d.at[3], d.handle, &own, null, pView))
 }
 export positional fn destroyImageView(d: &Device, imageView: u64) {
   vkDestroyImageView(d.at[4], d.handle, imageView, null)
 }
 export positional fn createSemaphore(d: &Device, pCreateInfo: SemaphoreCreateInfo, pSemaphore: ptr) -> Result {
-  let own = stack(SemaphoreCreateInfo)
-  own = pCreateInfo
+  let own = stack(pCreateInfo)
   return known(vkCreateSemaphore(d.at[5], d.handle, &own, null, pSemaphore))
 }
 export positional fn destroySemaphore(d: &Device, semaphore: u64) {
   vkDestroySemaphore(d.at[6], d.handle, semaphore, null)
 }
 export positional fn createFence(d: &Device, pCreateInfo: FenceCreateInfo, pFence: ptr) -> Result {
-  let own = stack(FenceCreateInfo)
-  own = pCreateInfo
+  let own = stack(pCreateInfo)
   return known(vkCreateFence(d.at[7], d.handle, &own, null, pFence))
 }
 export positional fn destroyFence(d: &Device, fence: u64) {
@@ -1112,36 +1105,30 @@ export positional fn acquireNextImageKHR(
   return known(vkAcquireNextImageKHR(d.at[11], d.handle, swapchain, timeout, semaphore, fence, pImageIndex))
 }
 export positional fn queuePresentKHR(d: &Device, queue: ptr, pPresentInfo: PresentInfoKHR) -> Result {
-  let own = stack(PresentInfoKHR)
-  own = pPresentInfo
+  let own = stack(pPresentInfo)
   return known(vkQueuePresentKHR(d.at[12], queue, &own))
 }
 export positional fn waitForPresent2KHR(d: &Device, swapchain: u64, pPresentWait2Info: PresentWait2InfoKHR) -> Result {
-  let own = stack(PresentWait2InfoKHR)
-  own = pPresentWait2Info
+  let own = stack(pPresentWait2Info)
   return known(vkWaitForPresent2KHR(d.at[13], d.handle, swapchain, &own))
 }
 export positional fn queueSubmit2(d: &Device, queue: ptr, pSubmits: SubmitInfo2, fence: u64) -> Result {
-  let own = stack(SubmitInfo2)
-  own = pSubmits
+  let own = stack(pSubmits)
   return known(vkQueueSubmit2(d.at[14], queue, 1, &own, fence))
 }
 export positional fn cmdPipelineBarrier2(d: &Device, commandBuffer: ptr, pDependencyInfo: DependencyInfo) {
-  let own = stack(DependencyInfo)
-  own = pDependencyInfo
+  let own = stack(pDependencyInfo)
   vkCmdPipelineBarrier2(d.at[15], commandBuffer, &own)
 }
 export positional fn cmdBeginRendering(d: &Device, commandBuffer: ptr, pRenderingInfo: RenderingInfo) {
-  let own = stack(RenderingInfo)
-  own = pRenderingInfo
+  let own = stack(pRenderingInfo)
   vkCmdBeginRendering(d.at[16], commandBuffer, &own)
 }
 export positional fn cmdEndRendering(d: &Device, commandBuffer: ptr) {
   vkCmdEndRendering(d.at[17], commandBuffer)
 }
 export positional fn beginCommandBuffer(d: &Device, commandBuffer: ptr, pBeginInfo: CommandBufferBeginInfo) -> Result {
-  let own = stack(CommandBufferBeginInfo)
-  own = pBeginInfo
+  let own = stack(pBeginInfo)
   return known(vkBeginCommandBuffer(d.at[18], commandBuffer, &own))
 }
 export positional fn endCommandBuffer(d: &Device, commandBuffer: ptr) -> Result {
@@ -1151,8 +1138,7 @@ export positional fn resetCommandBuffer(d: &Device, commandBuffer: ptr, flags: u
   return known(vkResetCommandBuffer(d.at[20], commandBuffer, flags))
 }
 export positional fn createCommandPool(d: &Device, pCreateInfo: CommandPoolCreateInfo, pCommandPool: ptr) -> Result {
-  let own = stack(CommandPoolCreateInfo)
-  own = pCreateInfo
+  let own = stack(pCreateInfo)
   return known(vkCreateCommandPool(d.at[21], d.handle, &own, null, pCommandPool))
 }
 export positional fn destroyCommandPool(d: &Device, commandPool: u64) {
@@ -1163,8 +1149,7 @@ export positional fn allocateCommandBuffers(
   pAllocateInfo: CommandBufferAllocateInfo,
   pCommandBuffers: ptr,
 ) -> Result {
-  let own = stack(CommandBufferAllocateInfo)
-  own = pAllocateInfo
+  let own = stack(pAllocateInfo)
   return known(vkAllocateCommandBuffers(d.at[23], d.handle, &own, pCommandBuffers))
 }
 export positional fn createComputePipelines(
@@ -1173,8 +1158,7 @@ export positional fn createComputePipelines(
   pCreateInfos: ComputePipelineCreateInfo,
   pPipelines: ptr,
 ) -> Result {
-  let own = stack(ComputePipelineCreateInfo)
-  own = pCreateInfos
+  let own = stack(pCreateInfos)
   return known(vkCreateComputePipelines(d.at[24], d.handle, pipelineCache, 1, &own, null, pPipelines))
 }
 export positional fn cmdDispatch(d: &Device, commandBuffer: ptr, groupCountX: u32, groupCountY: u32, groupCountZ: u32) {
@@ -1189,13 +1173,11 @@ export positional fn cmdBindPipeline(
   vkCmdBindPipeline(d.at[26], commandBuffer, pipelineBindPoint, pipeline)
 }
 export positional fn cmdSetViewport(d: &Device, commandBuffer: ptr, firstViewport: u32, pViewports: Viewport) {
-  let own = stack(Viewport)
-  own = pViewports
+  let own = stack(pViewports)
   vkCmdSetViewport(d.at[27], commandBuffer, firstViewport, 1, &own)
 }
 export positional fn cmdSetScissor(d: &Device, commandBuffer: ptr, firstScissor: u32, pScissors: Rect2D) {
-  let own = stack(Rect2D)
-  own = pScissors
+  let own = stack(pScissors)
   vkCmdSetScissor(d.at[28], commandBuffer, firstScissor, 1, &own)
 }
 export positional fn cmdPushConstants(
@@ -1220,8 +1202,7 @@ export positional fn cmdDraw(
   vkCmdDraw(d.at[30], commandBuffer, vertexCount, instanceCount, firstVertex, firstInstance)
 }
 export positional fn createShaderModule(d: &Device, pCreateInfo: ShaderModuleCreateInfo, pShaderModule: ptr) -> Result {
-  let own = stack(ShaderModuleCreateInfo)
-  own = pCreateInfo
+  let own = stack(pCreateInfo)
   return known(vkCreateShaderModule(d.at[31], d.handle, &own, null, pShaderModule))
 }
 export positional fn destroyShaderModule(d: &Device, shaderModule: u64) {
@@ -1232,8 +1213,7 @@ export positional fn createPipelineLayout(
   pCreateInfo: PipelineLayoutCreateInfo,
   pPipelineLayout: ptr,
 ) -> Result {
-  let own = stack(PipelineLayoutCreateInfo)
-  own = pCreateInfo
+  let own = stack(pCreateInfo)
   return known(vkCreatePipelineLayout(d.at[33], d.handle, &own, null, pPipelineLayout))
 }
 export positional fn destroyPipelineLayout(d: &Device, pipelineLayout: u64) {
@@ -1245,8 +1225,7 @@ export positional fn createGraphicsPipelines(
   pCreateInfos: GraphicsPipelineCreateInfo,
   pPipelines: ptr,
 ) -> Result {
-  let own = stack(GraphicsPipelineCreateInfo)
-  own = pCreateInfos
+  let own = stack(pCreateInfos)
   return known(vkCreateGraphicsPipelines(d.at[35], d.handle, pipelineCache, 1, &own, null, pPipelines))
 }
 export positional fn destroyPipeline(d: &Device, pipeline: u64) {
@@ -1258,8 +1237,7 @@ export positional fn getPipelineExecutablePropertiesKHR(
   pExecutableCount: ptr,
   pProperties: ptr,
 ) -> Result {
-  let own = stack(PipelineInfoKHR)
-  own = pPipelineInfo
+  let own = stack(pPipelineInfo)
   return known(vkGetPipelineExecutablePropertiesKHR(d.at[37], d.handle, &own, pExecutableCount, pProperties))
 }
 export positional fn getPipelineExecutableStatisticsKHR(
@@ -1268,8 +1246,7 @@ export positional fn getPipelineExecutableStatisticsKHR(
   pStatisticCount: ptr,
   pStatistics: ptr,
 ) -> Result {
-  let own = stack(PipelineExecutableInfoKHR)
-  own = pExecutableInfo
+  let own = stack(pExecutableInfo)
   return known(vkGetPipelineExecutableStatisticsKHR(d.at[38], d.handle, &own, pStatisticCount, pStatistics))
 }
 export positional fn deviceWaitIdle(d: &Device) -> Result {
@@ -1282,8 +1259,7 @@ export positional fn getDeviceQueue(d: &Device, queueFamilyIndex: u32, queueInde
   vkGetDeviceQueue(d.at[41], d.handle, queueFamilyIndex, queueIndex, pQueue)
 }
 export positional fn createBuffer(d: &Device, pCreateInfo: BufferCreateInfo, pBuffer: ptr) -> Result {
-  let own = stack(BufferCreateInfo)
-  own = pCreateInfo
+  let own = stack(pCreateInfo)
   return known(vkCreateBuffer(d.at[42], d.handle, &own, null, pBuffer))
 }
 export positional fn destroyBuffer(d: &Device, buffer: u64) {
@@ -1293,8 +1269,7 @@ export positional fn getBufferMemoryRequirements(d: &Device, buffer: u64, pMemor
   vkGetBufferMemoryRequirements(d.at[44], d.handle, buffer, &pMemoryRequirements)
 }
 export positional fn allocateMemory(d: &Device, pAllocateInfo: MemoryAllocateInfo, pMemory: ptr) -> Result {
-  let own = stack(MemoryAllocateInfo)
-  own = pAllocateInfo
+  let own = stack(pAllocateInfo)
   return known(vkAllocateMemory(d.at[45], d.handle, &own, null, pMemory))
 }
 export positional fn freeMemory(d: &Device, memory: u64) {
@@ -1307,8 +1282,7 @@ export positional fn mapMemory(d: &Device, memory: u64, offset: u64, size: u64, 
   return known(vkMapMemory(d.at[48], d.handle, memory, offset, size, flags, ppData))
 }
 export positional fn createImage(d: &Device, pCreateInfo: ImageCreateInfo, pImage: ptr) -> Result {
-  let own = stack(ImageCreateInfo)
-  own = pCreateInfo
+  let own = stack(pCreateInfo)
   return known(vkCreateImage(d.at[49], d.handle, &own, null, pImage))
 }
 export positional fn destroyImage(d: &Device, image: u64) {
@@ -1325,8 +1299,7 @@ export positional fn createDescriptorSetLayout(
   pCreateInfo: DescriptorSetLayoutCreateInfo,
   pSetLayout: ptr,
 ) -> Result {
-  let own = stack(DescriptorSetLayoutCreateInfo)
-  own = pCreateInfo
+  let own = stack(pCreateInfo)
   return known(vkCreateDescriptorSetLayout(d.at[53], d.handle, &own, null, pSetLayout))
 }
 export positional fn destroyDescriptorSetLayout(d: &Device, descriptorSetLayout: u64) {
@@ -1337,8 +1310,7 @@ export positional fn createDescriptorPool(
   pCreateInfo: DescriptorPoolCreateInfo,
   pDescriptorPool: ptr,
 ) -> Result {
-  let own = stack(DescriptorPoolCreateInfo)
-  own = pCreateInfo
+  let own = stack(pCreateInfo)
   return known(vkCreateDescriptorPool(d.at[55], d.handle, &own, null, pDescriptorPool))
 }
 export positional fn destroyDescriptorPool(d: &Device, descriptorPool: u64) {
@@ -1349,8 +1321,7 @@ export positional fn allocateDescriptorSets(
   pAllocateInfo: DescriptorSetAllocateInfo,
   pDescriptorSets: ptr,
 ) -> Result {
-  let own = stack(DescriptorSetAllocateInfo)
-  own = pAllocateInfo
+  let own = stack(pAllocateInfo)
   return known(vkAllocateDescriptorSets(d.at[57], d.handle, &own, pDescriptorSets))
 }
 export positional fn updateDescriptorSets(
@@ -1359,8 +1330,7 @@ export positional fn updateDescriptorSets(
   descriptorCopyCount: u32,
   pDescriptorCopies: ptr,
 ) {
-  let own = stack(WriteDescriptorSet)
-  own = pDescriptorWrites
+  let own = stack(pDescriptorWrites)
   vkUpdateDescriptorSets(d.at[58], d.handle, 1, &own, descriptorCopyCount, pDescriptorCopies)
 }
 export positional fn cmdBindDescriptorSets(
@@ -1387,8 +1357,7 @@ export positional fn cmdBindDescriptorSets(
   )
 }
 export positional fn createQueryPool(d: &Device, pCreateInfo: QueryPoolCreateInfo, pQueryPool: ptr) -> Result {
-  let own = stack(QueryPoolCreateInfo)
-  own = pCreateInfo
+  let own = stack(pCreateInfo)
   return known(vkCreateQueryPool(d.at[60], d.handle, &own, null, pQueryPool))
 }
 export positional fn destroyQueryPool(d: &Device, queryPool: u64) {

@@ -153,7 +153,7 @@ fn more(p: &Plan, count: u64) -> ptr? {
   if some > p.spare_bytes { return none }
   let at = p.spare
   p.spare = at + some
-  p.spare_bytes = wrap(p.spare_bytes - some)
+  wrap(p.spare_bytes -= some)
   Bytes.fill(to = at, value = 0, count = some)
   return at
 }
@@ -349,7 +349,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
     asks[i].key_bytes = r.word()
     if asks[i].new and asks[i].key_bytes != 0 { return .port }
     asks[i].first = started
-    if asks[i].begins() { started = sat(started + asks[i].places) }
+    if asks[i].begins() { sat(started += asks[i].places) }
     asks[i].source = r.string()
   }
 
@@ -504,7 +504,7 @@ fn sealable(p: &Plan) -> bool {
       }
     }
     if sealed == 0 { break }
-    left = wrap(left - sealed)
+    wrap(left -= sealed)
   }
   return left == 0
 }
@@ -571,7 +571,7 @@ fn placed(p: &Plan) -> Refusals.Why {
   var places: u64 = 0
   for i in 0..length(asks) {
     let one = &asks[i]
-    places = sat(places + one.places)
+    sat(places += one.places)
     if one.places == 0 or max(one.question_at, one.answer_at) > one.stride { return .port }
     if u64(one.offset) + record_at + u64(one.places) * one.stride > world { return .outside }
     if i > 0 and not Views.is_less(a = asks[i - 1].key, b = one.key) { return .unsorted }
@@ -580,7 +580,7 @@ fn placed(p: &Plan) -> Refusals.Why {
   var askers: u64 = 0
   for i in 0..length(answers) {
     let one = &answers[i]
-    askers = sat(askers + one.askers)
+    sat(askers += one.askers)
     if one.askers == 0 or one.block == 0 or u64(one.block) >= length(p.blocks) { return .port }
     if u64(one.answer_at) < (if one.later then runs_at + 1 else row_head) or one.answer_at > one.stride { return .port }
     if u64(one.offset) + u64(one.askers) * u64(one.stride) > u64(world) { return .outside }
@@ -621,13 +621,13 @@ export fn pool(p: &Plan, key: [u8], out: &Pool) {
 export fn shape(p: &Plan, i: u64) -> &[Shape] {
   var k = i
   if let one = &p.blocks[k] { return one.layout.alone() }
-  k = wrap(k - length(p.blocks))
+  wrap(k -= length(p.blocks))
   if let one = &p.seats[k] { return one.layout.alone() }
-  k = wrap(k - length(p.seats))
+  wrap(k -= length(p.seats))
   if let one = &p.ports[k] { return one.layout.alone() }
-  k = wrap(k - length(p.ports))
+  wrap(k -= length(p.ports))
   if let one = &p.asks[k / 2] { return if k % 2 == 0 then one.question.alone() else one.answer.alone() }
-  k = wrap(k - length(p.asks) * 2)
+  wrap(k -= length(p.asks) * 2)
   if let one = &p.answers[k / 2] { return if k % 2 == 0 then one.question.alone() else one.answer.alone() }
   return view_from_pointer(&[Shape], null, 0)
 }
@@ -834,10 +834,10 @@ export fn input_most(p: &Plan) -> u64 {
   for i in 0..length(seats) { most = most + 4 + u64(seats[i].layout.bytes) }
   let asks = p.asks
   for i in 0..length(asks) { most += 34 }
-  for i in 0..length(asks) { most = sat(most + sat((18 + u64(asks[i].answer.bytes)) * asks[i].places)) }
+  for i in 0..length(asks) { sat(most += sat((18 + u64(asks[i].answer.bytes)) * asks[i].places)) }
   let answers = p.answers
   for i in 0..length(answers) {
-    most = sat(most + sat((60 + u64(answers[i].question.bytes)) * answers[i].askers))
+    sat(most += sat((60 + u64(answers[i].question.bytes)) * answers[i].askers))
   }
   return most
 }

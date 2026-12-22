@@ -281,11 +281,11 @@ fn collect(page: &Page) {
   var count: u32 = 1
   while load(u64, ptr(last)) != 0 unbounded {
     last = load(u64, ptr(last))
-    count = wrap(count + 1)
+    wrap(count += 1)
   }
   store(ptr, ptr(last), page.local)
   page.local = ptr(list)
-  page.used = wrap(page.used - count)
+  wrap(page.used -= count)
 }
 
 // Takes in what other cores have told: pages that have free blocks again, and long blocks to give back.
@@ -336,7 +336,7 @@ fn let_go(of: &Heap, page: &Page) {
   page.soiled = max(page.soiled, u64(page.made) * page.size)
   if wrap(of.idle + page.ready) <= kept {
     s.warm = s.warm | (1u64 << index)
-    of.idle = wrap(of.idle + page.ready)
+    wrap(of.idle += page.ready)
   } else {
     of.cool(&page)
   }
@@ -357,7 +357,7 @@ fn drop(of: &Heap, home: ptr) {
   var warm = s.warm
   var bytes = header
   while warm != 0 bound 64 {
-    bytes = wrap(bytes + Page(numbered(home = home, index = tzcnt(warm) & 63)).ready)
+    wrap(bytes += Page(numbered(home = home, index = tzcnt(warm) & 63)).ready)
     warm = warm & wrap(warm - 1)
   }
   of.idle = wrap(of.idle + header - bytes)
@@ -399,7 +399,7 @@ fn new_page(of: &Heap, class: u32 in 0..classes) -> bool {
   let index = u64(tzcnt(from)) & 63
   let bit = 1u64 << index
   let page = &Page(numbered(home = home, index = index))
-  if s.warm & bit != 0 { of.idle = wrap(of.idle - page.ready) }
+  if s.warm & bit != 0 { wrap(of.idle -= page.ready) }
   s.warm = s.warm & ~bit
   s.free = s.free & ~bit
   if s.free == 0 {
@@ -443,7 +443,7 @@ fn extend(of: &Heap, page: &Page) -> bool {
   store(ptr, start + (count - 1) * size, null)
   page.free = start
   page.clean = from >= page.soiled
-  page.made = wrap(page.made + u32(count))
+  wrap(page.made += u32(count))
   return true
 }
 
@@ -493,7 +493,7 @@ fn give(of: &Heap, bytes: u64, from: u64) -> ptr {
   let page = &Page(of.first[class])
   let block = page.free
   page.free = load(ptr, block)
-  page.used = wrap(page.used + 1)
+  wrap(page.used += 1)
   if page.clean {
     store(u64, block, 0)
   } else {
@@ -534,7 +534,7 @@ export fn take(of: &Heap, bytes: u64) -> ptr {
     let block = page.free
     if block != null {
       page.free = load(ptr, block)
-      page.used = wrap(page.used + 1)
+      wrap(page.used += 1)
       for i in 0..last / aligned + 1 { store(u32x4, block + i * aligned, (0, 0, 0, 0)) }
       return block
     }
@@ -645,7 +645,7 @@ export fn trim(of: &Heap) {
       }
       while s.warm != 0 bound 64 {
         let page = &Page(numbered(home = home, index = tzcnt(s.warm) & 63))
-        of.idle = wrap(of.idle - page.ready)
+        wrap(of.idle -= page.ready)
         of.cool(&page)
         s.warm = s.warm & wrap(s.warm - 1)
       }

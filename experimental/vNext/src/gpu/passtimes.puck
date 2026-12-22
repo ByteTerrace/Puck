@@ -138,11 +138,11 @@ fn write_entry(t: &Block, w: &Texts.Writer, e: u32 in 0..entries) {
   w.write(" ")
   if e == whole { w.write("all") } else { w.write_u64(e - 1) }
   w.write(" ")
-  write_us(w = &w, ns = (all[n / 2] else 0))
+  write_us(w = &w, ns = all[n / 2] else 0)
   w.write("/")
   write_us(w = &w, ns = u32(min(sum(for ns in all { u64(ns) }) / max(n, 1), greatest(u32))))
   w.write("/")
-  write_us(w = &w, ns = (all[sat(n - 1)] else 0))
+  write_us(w = &w, ns = all[sat(n - 1)] else 0)
 }
 
 // Microseconds with two decimals.

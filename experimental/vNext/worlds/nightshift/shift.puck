@@ -32,13 +32,13 @@ export state {
 export fn finish(own: &State, success: bool) {
   own.phase = if success then .won else .lost
   own.rest()
-  own.rounds = sat(own.rounds + 1)
+  sat(own.rounds += 1)
   if success {
-    own.wins = sat(own.wins + 1)
+    sat(own.wins += 1)
     let best = own.best else own.age
     own.best = min(best, own.age)
   } else {
-    own.losses = sat(own.losses + 1)
+    sat(own.losses += 1)
   }
 }
 

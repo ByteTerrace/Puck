@@ -175,6 +175,6 @@ fn slack(r: u64 in 0..=whole, p: fixed64 in 0..=64) -> u64 in 1..=4225 {
 // Returns x^count * (2^62)^grids. Callers keep count + grids at 4 or less, so that it fits.
 fn raised(x: u64, count: u32 in 0..=4, grids: u32 in 0..=3) -> u256 {
   var n: u256 = 1
-  for _ in 0..count { n = wrap(n * x) }
+  for _ in 0..count { wrap(n *= x) }
   return wrap(n << (62 * grids))
 }

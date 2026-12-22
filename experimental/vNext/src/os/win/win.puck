@@ -194,13 +194,13 @@ fn acquire_class(host: Host) -> bool {
     c.atom = register_class(at = user(host, "RegisterClassW"), info = address(class))
     if c.atom == 0 { return false }
   }
-  c.windows = wrap(c.windows + 1)
+  wrap(c.windows += 1)
   return true
 }
 
 fn release_class(host: Host) {
   let c = &Callbacks(address(callbacks))
-  c.windows = wrap(c.windows - 1)
+  wrap(c.windows -= 1)
   if c.windows != 0 { return }
   let app = program(host = host)
   unregister_class(at = user(host, "UnregisterClassW"), name = address(name), instance = app)
@@ -585,9 +585,7 @@ fn follow_display(host: Host, s: &Block) {
 fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
   let paths = stack([Path; 64])
   let modes = stack([Mode; 128])
-  let counts = stack([u32; 2])
-  counts[0] = 64
-  counts[1] = 128
+  let counts = stack([64u32, 128])
   if query_displays(
     at = user(host, "QueryDisplayConfig"),
     flags = 0x12,        // QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE
@@ -666,8 +664,7 @@ fn forget_display(host: Host, s: &Block) {
   s.varies = 0
   s.fn_varying = null
   if s.adapter == 0 { return }
-  let handle = stack([u32; 1])
-  handle[0] = s.adapter
+  let handle = stack([s.adapter])
   let _ = adapter(at = graphics(host, "D3DKMTCloseAdapter"), packet = address(handle))
   s.adapter = 0
 }

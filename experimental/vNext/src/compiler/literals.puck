@@ -13,7 +13,7 @@ export const longest: u32 = 64
 const words: u64 = 10
 const tens: [u64; 20] = [for k in 0..20 {
     var power: u64 = 1
-    for _ in 0..k { power = wrap(power * 10) }
+    for _ in 0..k { wrap(power *= 10) }
     power
   }]
 const infinity: u32 = 0x7F800000
@@ -200,7 +200,7 @@ positional fn read_fixed(text: [u8], kind: Kinds.Kind) -> u128? {
 positional fn read_whole(text: [u8], kind: Kinds.Kind) -> u128? {
   if length(text) > longest { return none }
   let negative = length(text) > 0 and text[0] == '-'
-  let size = digits_of((text[u64(if negative then 1 else 0)..] else "")) else { return none }
+  let size = digits_of(text[u64(if negative then 1 else 0)..] else "") else { return none }
   return signed(size, negative, kind)
 }
 

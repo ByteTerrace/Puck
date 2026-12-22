@@ -72,7 +72,7 @@ struct Tape { to: &[u8] used: u32 }
 
 positional fn put(t: &Tape, byte: u8) {
   if t.used < length(t.to) { t.to[t.used] = byte }
-  t.used = sat(t.used + 1)
+  sat(t.used += 1)
 }
 
 positional fn put_number(t: &Tape, value: i64, count: u8) {
@@ -284,7 +284,7 @@ positional fn loop_length(notes: [Note], placed: &[Placed], i: u32) -> u32 {
         if last == 0 { return 0 }
       }
     }
-    all = sat(all + placed[k].size)
+    sat(all += placed[k].size)
     if all > short_loop { return 0 }
     if k == last { return all }
   }
@@ -336,7 +336,7 @@ export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], lab
         placed[i].size = if loop > rest then gap + rest else gap
         if loop > 0 { made.line = line }
       }
-      at = sat(at + placed[i].size)
+      sat(at += placed[i].size)
     }
     made.length = at
     var grown = false
@@ -374,7 +374,7 @@ export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], lab
       let r = Instructions.rows[n.row + (if p.size > 2 then 1 else 0)] else { return made }
       let _ = t.put_instruction(r, n, Fields(), false)
     } else {
-      raw = sat(raw - p.size)
+      sat(raw -= p.size)
       for b: u32 in 0..p.size {
         let past = p.size - 1 - b
         let byte = to[u64(raw) + past] else { return made }
@@ -391,12 +391,13 @@ example { size(Note) == 32 }
 
 // add rax, qword ptr [rbp + rcx], with the base and the index in each other's place; and a loop of add ecx, -1; jne; jmp.
 example {
-  let notes: &[Note] = stack([Note; 5])
-  notes[0] = Note(size = 8, b = memory, count = 2, base = 5, index = 1)
-  notes[1] = Note(number = 1, what = .bind)
-  notes[2] = Note(number = -1, a = 1, count = 1, numbered = true)
-  notes[3] = Note(what = .jump, row = first_of("j$c"), member = 5)
-  notes[4] = Note(what = .jump, row = jmp)
+  let notes: &[Note] = stack([
+    Note(size = 8, b = memory, count = 2, base = 5, index = 1),
+    Note(number = 1, what = .bind),
+    Note(number = -1, a = 1, count = 1, numbered = true),
+    Note(what = .jump, row = first_of("j$c"), member = 5),
+    Note(what = .jump, row = jmp)
+  ])
   let to = stack([u8; 64])
   let placed = stack([Placed; 5])
   let made = assemble(notes = notes, vexed = false, to = to, placed = placed, labels = stack([u32; 1]))

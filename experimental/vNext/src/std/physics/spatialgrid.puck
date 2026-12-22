@@ -139,11 +139,12 @@ property(seed: u64, n: u32 in 1..=48, width: fixed64 in 0.25..=8, spread: fixed6
 }
 
 example {
-  let points = stack([Point; 4])
-  points[0] = Point(index = 3, position = (25, 0, 0))
-  points[1] = Point(index = 0, position = (-0.5, 1, 2))
-  points[2] = Point(index = 2, position = (0, 0, 0))
-  points[3] = Point(index = 1, position = (19.75, 0, 0))
+  let points = stack([
+    Point(index = 3, position = (25, 0, 0)),
+    Point(index = 0, position = (-0.5, 1, 2)),
+    Point(index = 2, position = (0, 0, 0)),
+    Point(index = 1, position = (19.75, 0, 0))
+  ])
   let placed = stack([CellEntry; 4])
   let cells = rebuild(points = points, width = 20, placed = placed, cells = stack([Cell; 4])) else { return }
   length(cells) == 3
@@ -173,8 +174,8 @@ fn reach(cells: [Cell], from: u64, key: i64x3) -> u64? {
     let c = cells[high]
     if not before(a = c.key, b = key) { break }
     low = high + 1
-    high = sat(high + stride)
-    stride = sat(stride * 2)
+    sat(high += stride)
+    sat(stride *= 2)
   }
   high = min(high, length(cells))
   while low < high bound 27 else { return none } {
@@ -236,7 +237,7 @@ fn gather(cells: [Cell], center: i64x3 in -far..=far, near: &[Cell; 27]) -> Gath
         if before(a = first + (0, 0, 2), b = c.key) { break }
         near[seen] = c
         seen += 1
-        available = sat(available + c.count)
+        sat(available += c.count)
         at += 1
       }
     }
@@ -396,8 +397,7 @@ example {
 workload(at: u32 in 0..256, ordinal: u64 in 0..65536) {
   let placed = stack([CellEntry; 256])
   for i in 0..256 { placed[i] = stress_placed[i] }
-  let cells = stack([Cell; 1])
-  cells[0] = stress_cells[0]
+  let cells = stack([stress_cells[0]])
   let me = stress[at]
   query(
     origin = me.position,
@@ -447,8 +447,7 @@ export fn for_each_nearest(
 workload(at: u32 in 0..256, ordinal: u64 in 0..65536) {
   let placed = stack([CellEntry; 256])
   for i in 0..256 { placed[i] = stress_placed[i] }
-  let cells = stack([Cell; 1])
-  cells[0] = stress_cells[0]
+  let cells = stack([stress_cells[0]])
   let me = stress[at]
   let sum = stack([u32; 1])
   for_each_nearest(
@@ -461,7 +460,7 @@ workload(at: u32 in 0..256, ordinal: u64 in 0..65536) {
     placed = placed,
     cells = cells,
     kept = 16,
-    each = (index, _) { sum[0] = wrap(sum[0] + index) },
+    each = (index, _) { wrap(sum[0] += index) },
   )
 }
 
