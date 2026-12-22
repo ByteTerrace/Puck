@@ -17,7 +17,9 @@ import Enums
 import Fixed
 import Gathers
 import Grammar
+import Grants
 import Handed
+import HashSteps
 import Imports
 import Kinds
 import Lanes
@@ -1142,6 +1144,7 @@ positional fn native(
     whole { return Natives.whole(&c, of.op, expression(&c, first, Checking.Want()), want, node) }
     length { return measured(&c, first) }
     stack { return buffer(&c, first, node) }
+    grant { return granted(&c, first, node) }
     size { return sized(&c, first, node) }
     load {
       let type = memory_type(&c, first)
@@ -1155,7 +1158,30 @@ positional fn native(
       let type = Records.said(&c, memory_type(&c, first))
       if Lanes.count(&c, type.type) > 1 { return never(&c, .numbers_of_other_types_in_memory, node) }
       let at = fitted(&c, argument(&c, node, 1), an_address(&c))
-      return Addresses.shared(&c, of.op, type, at, fitted(&c, argument(&c, node, 2), type), node)
+      return Addresses.shared(&c, of.op, type, at, Checking.Found(), fitted(&c, argument(&c, node, 2), type), node)
+    }
+    swap_if {
+      let type = Records.said(&c, memory_type(&c, first))
+      let at = fitted(&c, argument(&c, node, 1), an_address(&c))
+      let was = fitted(&c, argument(&c, node, 2), type)
+      return Addresses.shared(&c, of.op, type, at, was, fitted(&c, argument(&c, node, 3), type), node)
+    }
+    hash {
+      if c.count(c.part(node, 1)) > 2 { return never(&c, .as_many_values_as_it_takes, node) }
+      var a = valued(&c, first, strict(&c, first, Checking.Want(several = true)))
+      if Numbers.is_bare(a) { a = Numbers.settled(&c, a, .i32, node) }
+      let has_seed = c.count(c.part(node, 1)) == 2
+      let word = Records.said(&c, c.plain(.u64))
+      let seed = if has_seed then strict_fitted(&c, argument(&c, node, 1), word) else Checking.Found()
+      return if c.goes_on() then HashSteps.of(&c, a, seed, node) else a
+    }
+    ask {
+      let half = Records.said(&c, c.plain(.u32))
+      c.reaches()
+      if of.op == .enabled_state { return Natives.enabled(&c) }
+      let leaf = Operators.held(&c, strict_fitted(&c, first, half))
+      let below = Operators.held(&c, strict_fitted(&c, argument(&c, node, 1), half))
+      return Natives.asked(&c, leaf, below)
     }
     swap, root {
       var word = Natives.word(of, want)
@@ -1182,7 +1208,7 @@ positional fn native(
       let b = fitted(&c, argument(&c, node, 1), word)
       return Natives.carried(&c, of.op, a, b, fitted(&c, argument(&c, node, 2), Records.said(&c, c.plain(.bool))))
     }
-    ask, nothing, query { return never(&c, .built_ins, node) }
+    nothing, query { return never(&c, .built_ins, node) }
   }
 }
 
@@ -2841,6 +2867,47 @@ positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
   let parts = c.parts.count
   c.kept.push(&c.parts, at)
   return Records.made(&c, c.entered(Types.Type(form = .reference, of = type)), parts)
+}
+
+// `room([T; n], &from)` and `room([T; n], &from, had)`: zeroed room that a source of memory gives.
+positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checking.Found {
+  let all = c.count(c.part(node, 1))
+  if c.kind(first_of) != .ArrayType or all > 3 { return never(&c, .as_many_values_as_it_takes, node) }
+  let of = said(&c, c.part(first_of, 0))
+  if not c.goes_on() { return Checking.Found() }
+  Grants.begins(&c, of.type, node)
+  // An allocator that has no room left gives none.
+  if not c.fails { return never(&c, .something_that_can_fail, node) }
+  let steps = &c.draft.code.steps
+  var first = steps.count
+  var count = Grants.held(&c, strict_fitted(&c, c.part(first_of, 1), Records.said(&c, c.plain(.u64))), first)
+  let given = ungrouped(&c, argument(&c, node, 1))
+  if c.kind(given) != .Unary or c.word(given, 0) != "&" { return never(&c, .struct_that_can_be_written, node) }
+  first = steps.count
+  let place = located(&c, c.part(given, 0))
+  if not c.goes_on() { return Checking.Found() }
+  if place.gives != .place or not place.writes or not Grants.is_source(&c, place.type) {
+    return never(&c, .struct_that_can_be_written, node)
+  }
+  let source = Grants.held(&c, Places.address(&c, place), first)
+  count = Grants.limit(&c, of.type, count, node)
+  var had = Grants.Again()
+  var shows = Grants.Again()
+  if all == 3 and c.goes_on() {
+    first = steps.count
+    let here = c.draft.here()
+    let found = located(&c, argument(&c, node, 2))
+    if not c.goes_on() { return found }
+    let is = c.row(found.type).is
+    if is.form != .view or is.marks & (.sized | .writes) != .writes or not is_same(&c, is.of, of.type) {
+      return never(&c, .view_of_the_type_of_its_place, node)
+    }
+    let whole = seen_in(&c, found, here, node)
+    if not whole.at.writes { return never(&c, .view_that_can_be_written, node) }
+    had = Grants.held(&c, whole.at, first)
+    shows = Grants.held(&c, whole.length, first)
+  }
+  return Grants.room(&c, of.type, count, source, had, shows)
 }
 
 // Whether a value of [type] has something to begin with.

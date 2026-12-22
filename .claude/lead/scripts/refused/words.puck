@@ -1,0 +1,58 @@
+raw module Words
+struct Pair { a: u32 b: u64 }
+struct Shown { all: [u8] n: u32 }
+enum Way { one two }
+// ---
+fn a1(a: u32) -> u64 { return hash(a) }
+
+fn a2(a: u32, seed: u64) -> u64 { return hash(a, seed) }
+
+fn a3(a: Pair, b: bool) -> u64 { return hash(a, hash(b)) }
+
+fn a4(a: u128, b: i16) -> u64 { return hash(a) ^ hash(b) }
+
+fn a5(a: Way) -> u64 { return hash(a) }
+
+fn a6(a: T, seed: u64) -> u64 where T in any { return hash(a, seed) }
+
+fn a7(a: fixed64, b: fixed32, c: unit64) -> u64 { return hash(a, hash(b, hash(c))) }
+
+fn a8(a: u32x4) -> u64 { return hash(a) }
+
+fn a9(v: [u32], i: u32) -> u64 { return if i < length(v) then hash(v[i]) else 0 }
+
+fn a10() -> u64 { return hash(5) }
+
+fn a11() -> u32 { return cpuid(leaf = 0, subleaf = 0).x }
+
+fn a12() -> u64 { return xcr0() & 6 }
+
+fn a13(p: ptr) -> u32 { return atomic_compare_exchange(u32, at = p, expected = 0, value = 1) }
+
+fn a14(p: ptr, a: u64) -> bool { return atomic_compare_exchange(u64, at = p, expected = a, value = a + 0) == a }
+
+fn a15(a: i64, b: u8, c: u8, seed: u32) -> u64 { return hash(a, seed) + 0 }
+
+fn b1(a: [u32]) -> u64 { return hash(a) }
+
+fn b2(a: Shown) -> u64 { return hash(a) }
+
+fn b3(a: &Pair) -> u64 { return hash(&a) }
+
+fn b4(a: u32) -> u64 { return hash(a, a, a) }
+
+fn b5(a: u32) -> u32 { return cpuid(a, a).x }
+
+fn b6(p: ptr) -> u32 { return atomic_compare_exchange(u32, p, 0, 1) }
+
+fn b7(p: ptr) -> u32 { return atomic_compare_exchange(u16, at = p, expected = 0, value = 1) }
+
+fn b8(p: ptr, a: u32) -> u64 { return hash(p) }
+
+fn b9(a: u32) -> u64 { return hash(a, -1) }
+
+fn b10(a: u32) -> u64 { return hash(a, seed = 1) }
+
+fn b11(a: u32?) -> u64 { return hash(a) }
+
+fn b12() -> u64 { return xcr0(1) }
