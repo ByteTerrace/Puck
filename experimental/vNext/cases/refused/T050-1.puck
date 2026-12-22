@@ -1,0 +1,21 @@
+// edits mend it
+module Cycles
+enum Kind { wide long }
+struct Path { rate: u32 in 1.. per: u32 }
+fn cycle(path: Path) -> u64 {
+  let rate = path.rate
+  let takes = wrap(path.per * 1000000000 + rate / 2) / rate  // says T050 suggestion "`wrap` works in `u32`" "becomes `u64`" "above `u32` are lost" "if `u32` is meant"
+  return takes
+}
+fn longer(a: u32, b: u32, most: u64) -> bool { return wrap(a * b) > most }  // says T050 suggestion "`wrap(u64(a) * b)`" "`u64(wrap(a * b))`"
+fn larger(a: u32, b: u32, least: u64) -> u64 { return max(least, wrap(a + b)) }  // says T050 suggestion
+fn chosen(a: u32, b: u32) -> u64 { return if a > 9 then wrap(a * b) else 9 }  // says T050 suggestion
+fn sum(a: u32, b: u32, c: u64) -> u64 { return wrap(wrap(a * b) / 2 + c) }  // says T050 suggestion
+fn stopped(a: u32, b: u32) -> u64 { return sat(a * b) }  // says T050 suggestion "`sat` works in `u32`" "stops at the ends of `u32`, not at those of `u64`"
+fn left(a: u32, b: u32) -> i64 { return sat(a - b) }  // says T050 suggestion "`sat(i64(a) - b)`"
+fn without(flags: u64, one: u32) -> u64 { return flags & ~one }  // says T050 suggestion "`~` works in `u32`" "above `u32` stay 0" "`~u64(one)`"
+fn found(a: u32, b: u32, v: [u32]) -> u64 { let x = v[a] else wrap(a * b) return x }  // says T050 suggestion
+fn told(k: Kind, a: u32, b: u32) -> u64 { let x = match k { wide { wrap(a * b) } long { 3 } } return x }  // says T050 suggestion
+fn signs(a: i32, b: i32) -> i64 { return wrap(a * b) & b }  // says T050 suggestion
+fn high(a: u32, by: u32 in 0..32) -> u64 { return a << by }  // says T050 suggestion "`<<` works in `u32`" "`u64(a) << by`"
+fn signed(a: i32, b: i32) -> i64 { let p = wrap(a * b) let half = p / 2 return half }  // says T050 suggestion "`wrap(i64(a) * b)`"

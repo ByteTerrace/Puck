@@ -1032,10 +1032,10 @@ public sealed partial class Checker {
                 if (Typeless(s, name, want) is { } none) return none;
                 // Of known numbers such as `greatest(u8) + 1` the type that one of them names is the width, whatever the place takes.
                 var named = Flexible(first) ? TypeNamedIn(first) : null;
-                if (name == "wrap" && Cut(first, named) is { } cut) return cut;
+                if (name == "wrap" && Cut(first, named) is { } cut) return InOwnWidth(s, first, name, cut);
                 want = named ?? want;
                 var value = name == "wrap" ? WithWrapping(true, () => Bind(first, want)) : Saturated(s, first, want);
-                if (value.Type.IsUnknown || value.Type.Pir is { IsInt: true }) return value;
+                if (value.Type.IsUnknown || value.Type.Pir is { IsInt: true }) return InOwnWidth(s, first, name, value);
                 if (name == "wrap" && value.Type.Pir?.Kind == Kind.Unit64) {
                     if (LongNumber(value) is { } error) return error;
                     if (value.Exact is not { } plan) return value;
@@ -1622,6 +1622,7 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
+        WidenEach(l, r, a, b);
         if (a.Type.Pir is not { IsNumeric: true } ta) {
             return Bad("T006", l.Span, new($"`{(op == Arith.Min ? "min" : "max")}` expects numeric operands, but found `{a.Type}`"), Stand(s.Span, l.Text));
         }

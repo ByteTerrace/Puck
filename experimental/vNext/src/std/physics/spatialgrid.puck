@@ -306,7 +306,7 @@ export fn query(
     let begin = begins[cursor]
     // From `begin` on, and around past the cell's last.
     let past: u32 = c.count - done else { return none }
-    let offset = if begin < past then wrap(begin + done) else begin - past
+    let offset: u32 = if begin < past then wrap(begin + done) else begin - past
     taken[cursor] = wrap(done + 1)
     cursor = following(at = cursor, seen = seen)
     let p = placed[u64(c.start) + offset] else { return none }

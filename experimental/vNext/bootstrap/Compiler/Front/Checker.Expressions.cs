@@ -1696,7 +1696,7 @@ public sealed partial class Checker {
             return a is Literal known ? Bits(bits, (UInt128)Range.Of(bits.Whole with { Kind = Unsigned(bits.Whole.Kind) }).High ^ known.Lanes[0]) : new Apply(a.Type, UnaryOp.Not, a);
         }
         if (op.Kind == TokenKind.Tilde) {
-            return a.Type.Pir is { IsInt: true } ? new Apply(a.Type, UnaryOp.Not, a)
+            return a.Type.Pir is { IsInt: true } ? InOwnWidth(s, inner, "~", new Apply(a.Type, UnaryOp.Not, a))
                 : Bad("T006", s.Span, new($"Bitwise `~` expects an integer or flag set, but found `{a.Type}`") {
                     Help = a.Type == Ty.Bool ? $"Use `not {inner.Text}` for boolean negation." : null,
                 }, Stand(s.Span, a.Type == Ty.Bool ? $"not {inner.Text}" : inner.Text));
@@ -1827,6 +1827,7 @@ public sealed partial class Checker {
         if (ArithOf(op.Kind) is { } arith && !(s.Has("and") || s.Has("or")) && !Doubled(s)) {
             Expr Made() {
                 var (a, b) = Pair(l, r, want, arith, asItIs.ContainsKey(s));
+                if (arith is not (Arith.Shl or Arith.Shr)) WidenEach(l, r, a, b);
                 if (arith == Arith.Shl && Numbers(s) == Bare.Whole && a.Type.Pir is { IsInt: true } held && b is Literal { Range.Low: var by } && by >= 0 && by < Range.MostWidth
                     && !new Range(a.Range.Low << (int)by, a.Range.High << (int)by).Within(Range.Of(held))) {
                     return Bad("T002", s.Span, new($"Shift result has an inferred upper bound of `{a.Range.High << (int)by}`, which overflows `{a.Type}`") {
@@ -1845,7 +1846,7 @@ public sealed partial class Checker {
                     widening = was;
                 }
             }
-            return Made();
+            return arith == Arith.Shl ? InOwnWidth(s, l, "<<", Made()) : Made();
         }
         if (CompareOf(op.Kind) is { } cmp) {
             if (where == Where.Shader && (IsNone(l) || IsNone(r)) && cmp is (Cmp.Eq or Cmp.Ne) && Unwrapped(() => Bind(IsNone(l) ? r : l, null)) is Sampled { Place.Type: Ty.Enum { Optional: true } } asked) {
@@ -1888,6 +1889,7 @@ public sealed partial class Checker {
                 Spine(r);
             }
             var (a, b) = (KeptIn(l) ?? KeptIn(r)) is { } kept ? Unwrapped(() => (Bind(l, kept), Bind(r, kept))) : Unwrapped(() => Pair(AsItIs(l), AsItIs(r), null, null, where != Where.Shader));
+            WidenEach(l, r, a, b);
             return Compared(cmp, a, b, l, r, s);
         }
         var and = s.Has("and") || op.Kind == TokenKind.Ampersand;
@@ -2792,6 +2794,7 @@ public sealed partial class Checker {
         if (condition.Type.IsUnknown || a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
+        WidenEach(l, r, a, b);
         (a, b) = Met(s, l, r, a, b);
         (a, b) = Common(a, b);
         if (b.Type.Pir is { } tb) a = AsNumber(a, tb, l.Span);
@@ -3314,6 +3317,7 @@ public sealed partial class Checker {
         cuts = outer;
         if (exact.Type.IsUnknown) return exact;
         if (exact.Type is not Ty.Plain { IsWhole: true, Type.IsVector: false }) return Whole();
+        Widen(s, type);
         return PastWide(exact) ? Bad("R001", s.Span, new($"{Quoted(Text(s.Span), "This")} needs more than 128 bits") {
             Help = "Cut a part of it with a `wrap(...)` of its own.",
         }, Stand(s.Span, $"wrap({s.Text})")) : Bits(exact);
@@ -3355,6 +3359,7 @@ public sealed partial class Checker {
         if (made.Type.IsUnknown) {
             return made;
         }
+        Widen(s, type);
         if (type is Ty.Plain { IsWhole: true, Type.IsVector: false } to && where != Where.Shader && made.Type is Ty.Plain { IsWhole: true, Type.IsVector: false } && (failing is not null || !PastWide(made))) {
             // Before `else` a value that does not fit takes it.
             if (failing is not null) return Coerce(Held(made, to.Bare), type, s.Span);

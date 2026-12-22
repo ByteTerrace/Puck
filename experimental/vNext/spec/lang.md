@@ -381,6 +381,7 @@ Comparisons do not chain. Parenthesize `and` inside `or` and mixed bitwise/arith
 - Comparisons and `else` bounds evaluate `+ - *` and parentheses up to 512 bits (`R001` beyond), comparing incompatible integer types by value (`a * b < c * d`).
 `sat` saturates the single direct op (`+ - *`, `sum`, unary `-`, `abs`, conversions, `round`, `floor`) to type bounds; operands must fit.
 `wrap` truncates only its result to the place's bit width (or widest operand type). Inner math is exact unless wrapped or converted again (`wrap(wrap(a + b) / 2)`). Shaders, vectors, and `unit64` wrap after each `+ - *`.
+`sat`, `~`, `<<`, and a `wrap` that is not itself what a place takes work in the type of their operands, and the result becomes no wider by itself (`T050`): not in a place, beside a wider operand, or in a comparison, also through an untyped `let`. Widen an operand (`wrap(u64(a) * b) / c`) or name the narrow type (`u64(wrap(a * b))`, `let p: u32 = wrap(a * b)`). A value proved to fit, or one that is the same in the wider type (`sat(a - b)` of unsigned numbers, `wrap(a * b) & 255`), still widens.
 
 `for i in a..b` counts up in endpoint type (default `u32`, or `i32` if either is negative).
 `for d in depths` reads elements of an array, view, or constant table (its rows too, with their texts and tuples: `for row in keywords { if row.text == text ... }`) identically to `for i in 0..length(depths)` with `let d = depths[i]` (read-only value, `T048`; count manually to write or iterate structs with arrays).

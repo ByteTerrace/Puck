@@ -160,6 +160,7 @@ T047.sums A `where` that says facts compares sums of names and numbers; `where T
 T047.never Comparisons in a `where` that cannot hold together leave a function that nothing can call.
 T048 A population `[T; ..=N]` lies in the state, by itself or in a struct, and a member is reached by its name, which may lead to nobody.
 T049 Code that leaves a type open with `where T in any` can move a `T`, keep it, hand it on and compare it with `==`. It knows no member, no order and no size.
+T050 `wrap`, `sat`, `~` and `<<` in the middle of a formula work in the type of their operands, and what they give becomes no wider by itself.
 W001 A world or node states its tick rate with `rate`.
 W002 A tick rate must be a positive integer dividing 50,400.
 W003 Each input binds to a seat or instance of this world, and each seat is bound to something.

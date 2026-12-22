@@ -167,8 +167,8 @@ export fn sincos_half(turns: float32) -> float32x2 { return sincos(turns = fract
 // (64*y - near*x) / (64*x + near*y) has magnitude below 1/100.
 fn octant(y: u64, x: u64) -> unit64 {
   let room = lzcnt(x) & 63
-  let long = x << room
-  let wide = y << room
+  let long: u64 = x << room
+  let wide: u64 = y << room
   let near = min(((wide >> 32) * 128 / max(long >> 32, 1) + 1) >> 1, 64)
   // High bits cancel in the numerator. Drop eight low bits per denominator input so the sum fits in u64.
   let top = wrap(i64((wide << 6) - near * long))

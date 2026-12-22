@@ -193,7 +193,7 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
   s.parts = room([Part; length(text) / 13], &w.from) else { return none }
   for i in 0..length(own) {
     let one = own[i]
-    let next: u64 = if i + 1 < length(own) then wrap(own[i + 1].from - 4) else wrap(length(text) - length(l.image))
+    let next: u64 = if i + 1 < length(own) then wrap(u64(own[i + 1].from) - 4) else wrap(length(text) - length(l.image))
     let record = &copy[wrap(one.from - 4)..next] else { return none }
     s.record = record
     s.r.open(record)
@@ -482,7 +482,7 @@ positional fn facts_text(w: &Work, of: Type) -> [u8] {
       let term = if abs(times) == 1 then name else w.said("$ * $", [w.number(abs(times), .u64), name])
       if times < 0 { more = w.joined(more, term, " + ") } else { less = w.joined(less, term, " + ") }
     }
-    let constant = w.number(min(if plus < 0 then wrap(0 - u128(wrap(plus))) else u128(plus), greatest(u64)), kind)
+    let constant = w.number(min(abs(plus), greatest(u64)), kind)
     if plus > 0 or less == "" { less = w.joined(less, if plus > 0 then constant else "0", " + ") }
     if plus < 0 or more == "" { more = w.joined(more, if plus < 0 then constant else "0", " + ") }
     text = w.joined(text, w.said("$ <= $", [less, more]), " and ")

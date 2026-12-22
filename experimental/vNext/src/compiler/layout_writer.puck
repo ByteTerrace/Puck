@@ -653,7 +653,7 @@ positional fn write_runs(s: &Work, root: u32, image: [u8]) {
     r.open(records[level.next..] else "")
     let member = next_member(&r)
     level.next = wrap(u32(length(records) - length(r.rest)))
-    let at = wrap(level.at + member.at)
+    let at: u32 = wrap(level.at + member.at)
     let one = s.known_at(member.type)
     if one.kind == record {
       if not way.push(level) { s.refuse(.room) }
