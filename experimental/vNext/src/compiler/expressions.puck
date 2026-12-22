@@ -278,7 +278,8 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     if whole.next > named + 1 or Opens.is_open(&c, type) {
       let given: &[u32] = c.kept.zeros(c.count(named))
       for k in 0..length(given) {
-        given[k] = (nested_said(&c, c.part(named, wrap(u32(k)))) else Checking.Said()).type
+        given[k] = type_in(&c, c.part(named, wrap(u32(k)))) else 0
+        if given[k] == 0 { c.stop("types of another kind", node) }
         if not c.goes_on() { return Checking.Said() }
       }
       type = Opens.filled(&c, type, given, node)
@@ -1393,6 +1394,10 @@ positional fn type_in(c: &Checking.Checking, node: u32) -> u32 depth Checking.mo
     let own: Kinds.Kind = Kinds.named(text = c.word(node, 0)) else .none
     let is_plain = kind == .Name and what.means == .nothing and (own.is_integer() or own.is_fixed() or own == .bool)
     return if is_plain then c.plain(own) else 0
+  }
+  if kind == .List and c.count(node) == 1 {
+    let of = type_in(&c, c.first(node)) else 0
+    return if of == 0 then 0 else c.entered(Types.Type(form = .view, of = of))
   }
   if kind != .Invoke or c.count(node) != 2 { return 0 }
   let open = type_in(&c, c.part(node, 0)) else 0
