@@ -206,14 +206,18 @@ export positional fn view(
 ) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
   reach(&c, node)
-  if c.range(length).high > Records.most_elements(&c, of) {
+  let ends = Bounds.between(0, Records.most_elements(&c, of))
+  var count = length
+  if c.fails {
+    count = Elses.within(&c, length, ends)
+  } else if not c.range(length).within(ends) {
     let _ = c.unproved(.elements_that_a_view_can_have, length, node)
   }
   if not c.goes_on() { return Checking.Found() }
   let type = c.entered(Types.Type(form = .view, marks = if writes then .writes else .none, of = of))
   var from = at
   from.writes = writes
-  return Places.view(&c, type, from, length, false)
+  return Places.view(&c, type, from, count, false)
 }
 
 /// What a step like [op] does in one go to the number of [type] at [at], which threads share, with [one], and what was
