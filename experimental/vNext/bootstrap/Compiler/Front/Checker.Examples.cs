@@ -116,7 +116,8 @@ public sealed partial class Checker {
         static Expr More(Expr a, Expr b) => new Operate(Ty.U32, Arith.Add, Mode.Wrap, a, b) { Range = Range.Of(PType.U32) };
         switch (type) {
             case PoolType p:
-                return [new MemoryWrite(Ty.U32, Past(at, Measure.Number(p, LayoutRule.State)), first)];
+                // In the upper half of 64 bits, as a world numbers its static pools.
+                return [new MemoryWrite(Ty.U64, Past(at, Measure.Number(p, LayoutRule.State)), new Operate(Ty.U64, Arith.Shl, Mode.Wrap, new Cast(Ty.U64, ConvertOp.Convert, first) { Range = new(0, uint.MaxValue) }, Constant(Ty.U64, 32)) { Range = Range.Of(PType.Of(Kind.U64)) })];
             case StructType st: {
                 var (code, before) = (new List<Statement>(), 0);
                 foreach (var (f, offset) in st.Fields.Zip(Measure.Struct(st, LayoutRule.State).Offsets)) {
