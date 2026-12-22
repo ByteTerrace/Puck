@@ -155,6 +155,7 @@ Functions cannot read state fields or inputs by name and may reuse those names; 
 - `let` binds once; `var` reassigns. Every path assigns before reading. `let (s, c) = pair` evaluates once and unpacks lanes/members (`_` skips). `let _ = f()` discards any result, including `T?`.
 - An untyped `let` (no `else`) of `+ - *` and unary `-` over one integer type `T` whose result may overflow `T` is a deferred binding: computed once where defined, evaluated with exact width (or `wrap`) at each read, and exact in comparisons (e.g. `let d = n - 9` has type `u32` and `d < 0` sees down to −9). Typed `let` or `else` evaluates eagerly.
 - Compound assignments (`+=`, `-=`, `*=`, `/=`) evaluate the place once, read it, then evaluate the RHS; they yield no value.
+  `wrap(x += e)` and `sat(x += e)` are statements too: they store what `x = wrap(x + e)` and `x = sat(x + e)` do, as in `sat(node.worlds[by].children += 1)`.
 - Name struct members and call arguments in declaration order. `positional fn` and variadic foreign functions take unnamed args. Built-ins are positional except `atomic_compare_exchange`, `add_carry`, `sub_borrow`, `cpuid`, and SHA steps. Type arguments come first and take no name.
 - A `positional struct` takes unnamed members in order (trailing defaults optional). In typed contexts, two or more values in parentheses form one (one unnamed value `Spelling(p)` reads at address `p`, so a `positional struct` needs ≥2 members or a non-`ptr` first member, `T010`).
 
@@ -338,7 +339,7 @@ let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 
 ### A match as a value
 
-Outside constants and shaders (`E002`), `match` yields the last expression of the chosen arm (`T022`), or an arm may leave via `return`/`break`/`continue` when the `match` is the whole statement value:
+Outside constants and shaders (`E002`), `match` yields the last expression of the chosen arm (`T022`), also as an argument, or an arm may leave via `return`/`break`/`continue` when the `match` is the whole statement value:
 
 ```puck
 let price = match kind { worker { 3 } spear { 5 } bow { 9 } }
@@ -617,7 +618,7 @@ Unproved accesses, range checks, `view_from_pointer`, or `T?` calls require `els
 Conditions, returns, and RHS of `and`/`or`/`then` require proof. `let _ = e` discards `T?`/`room` without `else` (reads in `e` still need proof).
 Standalone calls (`step(at = i) else { missed = true }`) run `else` inline without exiting.
 Before `else`, integers use [exact width](#operators-and-loops) (only the final result must fit; vector lanes still need proof except inside `sum`).
-In bindings/assignments/returns, expression `a else b` provides a fallback (parenthesize elsewhere, e.g. `(map[y][x] else 0)`), evaluated lazily.
+In bindings, assignments, returns and arguments (`f(x = v[i] else 0)`), expression `a else b` provides a fallback (parenthesize elsewhere, e.g. `(map[y][x] else 0) + 1`), evaluated lazily.
 `T?` holds scalars, vectors, views, enums, or array-free structs (default `none`, testable with `== none`; calls returning `T?` compare directly to values, e.g. `previous_prime(n = 3) == 2`).
 
 ### Proofs and lifetimes

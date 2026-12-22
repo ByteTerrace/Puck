@@ -337,7 +337,8 @@ positional fn spaced(fm: &Formatter, within: Grammar.SyntaxKind, a: Part, b: Par
   if right == .Dot and b.kind == .Missing { return false }
   if b.kind == .Arguments or b.kind == .Parameters { return false }
   if within == .EnumValue or within == .Lineage or within == .Arm { return right != .OpenParen }
-  if within == .Assign { return not lone or right != .Assign }
+  // The name of an argument is a token, and what `+=` adds to a node.
+  if within == .Assign or within == .Argument { return not lone or left == .Name or right != .Assign }
   if within == .Unary { return left == .Name }
   if within == .NamedType { return left == .Comma }
   return within != .ReferenceType
@@ -463,7 +464,8 @@ positional fn several(fm: &Formatter, id: u32, ends: bool, packed: bool, broken:
     earlier = fm.opened
     fm.part(one)
     if own != 0 { fm.finish(own, .Group, fm.commented(wrap(one.first - 1), wrap(one.first + 1))) }
-    handed = one.kind == .Argument and fm.kind(wrap(one.node + 1)) == .Handed
+    let given = fm.kind(wrap(one.node + 1))
+    handed = one.kind == .Argument and (given == .Handed or given == .Match)
     hands = hands or handed
     if ends and fm.ends_list(one.end) and fm.sign(one.first) != .Ellipsis { fm.mark(.Comma, false) }
   }
