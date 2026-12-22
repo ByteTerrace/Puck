@@ -271,7 +271,8 @@ export struct Function {
   is_exported: bool = false
   is_positional: bool = false
   is_used: bool = false  /// Whether one of another module is among [Pir.Module.externals].
-  is_unsaid: bool = false  /// Whether something stopped the checker in its header.
+  is_said: bool = false    /// Whether [params] and [gives] are known,
+  is_unsaid: bool = false  /// or something stopped the checker there.
   effect: Pir.Effect = .pure
   outside: [u8]          /// Why no shader can call it, or nothing.
   calls: Pir.Span = Pir.Span()  /// The functions that it calls, in [Checking.calls].

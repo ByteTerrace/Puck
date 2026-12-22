@@ -283,8 +283,8 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
   return found
 }
 
-// Whether the constant [node] is a list: it says that, or no type at all and lists its elements.
-positional fn is_table(c: &Checking.Checking, node: u32) -> bool {
+/// Whether the constant [node] is a list: it says that, or no type at all and lists its elements.
+export positional fn is_table(c: &Checking.Checking, node: u32) -> bool {
   let first = c.kind(c.part(node, 0))
   if c.count(node) == 1 { return first == .List }
   // `const word: [u8] = "hello"` has a byte for each element.

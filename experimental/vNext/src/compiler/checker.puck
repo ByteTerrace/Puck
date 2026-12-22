@@ -73,6 +73,7 @@ import Structs
 import Texts
 import Types
 import Wides
+import Workings
 
 const nowhere: u32 = Pir.nowhere
 
@@ -89,16 +90,21 @@ export struct Checked {
   /// all else is something that it cannot do yet.
   why: [u8]
   at: u32                /// The byte of the source where that was.
+  /// The functions of other modules whose code it takes ([Workings.asks]), if nobody lent it any. Then nothing else is
+  /// worth something.
+  asks: [u8]
 }
 
 /// Checks the module of [tree] with the types of this process. [shown] are the interfaces of the modules that it
-/// imports and of those that declare a type in these. [of] is empty, but for the arena that it lies in, and [tree] and
-/// [shown] have to stay for as long as it. Returns `false` if the system gives no memory.
+/// imports and of those that declare a type in these, and [lent] is the text of a module with the functions that the
+/// constants take, or nothing before somebody knows of these. [of] is empty, but for the arena that it lies in, and
+/// [tree] and [shown] have to stay for as long as it. Returns `false` if the system gives no memory.
 export fn check(
   of: &Checked,
   tree: &Grammar.Tree,
   types: &[Types.Table],
   shown: [Checking.Shown],
+  lent: [u8],
   by: &Pages.System,
 ) -> bool {
   let c = &of.checking
@@ -107,7 +113,7 @@ export fn check(
   c.types = &types
   c.shown = shown
   c.function = nowhere
-  module(&c)
+  of.asks = module(&c, lent)
   let _ = c.is_done(0, false)
   if c.stops.count == 0 { Faces.write(&c, &of.interface) } else { drop_empty(&c.module) }
   let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
@@ -122,7 +128,7 @@ export fn check(
 
 // ---- The module
 
-positional fn module(c: &Checking.Checking) {
+positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   // The empty name is number 0.
   let _ = c.name("")
   labels(&c)
@@ -130,7 +136,7 @@ positional fn module(c: &Checking.Checking) {
   let own = c.child(0, .Module)
   if own == nowhere or c.count(0) != 1 {
     c.stop(.worlds, 0)
-    return
+    return ""
   }
   let is_raw = c.word(own, 0) != "module"
   c.is_raw = is_raw
@@ -147,16 +153,17 @@ positional fn module(c: &Checking.Checking) {
   let functions = c.functions.count
   Imports.read(&c)
   Structs.all(&c)
+  let asks = if lent == "" then Workings.asks(&c) else ""
+  if asks != "" { return asks }
+  let to = stack(Edited.Written)
+  let work = stack(Workings.Work)
   for k in 0..c.constants.count {
     constant(&c, k)
+    if not c.goes_on() and not c.is_unproved() { work_out(&c, k, &work, lent, &to) }
     let _ = c.is_done((c.constants.get(k) else Checking.Constant()).name, true)
   }
-  for k in 0..functions {
-    signature(&c, k)
-    let one = &c.functions.items[k] else { break }
-    one.is_unsaid = not c.is_done(one.name, true)
-  }
-  let to = stack(Edited.Written)
+  Workings.finish(&c, &work)
+  for k in 0..functions { head(&c, k) }
   for k in 0..functions {
     let one = c.functions.get(k) else { break }
     let meanings = c.meanings.count
@@ -173,14 +180,13 @@ positional fn module(c: &Checking.Checking) {
   Opens.agree(&c)
   let _ = c.is_done(0, false)
   // What holds for all functions together is only known where all are.
-  if c.stops.count > 0 {
-    Handed.place(&c)
-    return
+  if c.stops.count == 0 {
+    if c.goes_on() { Recursion.all(&c, functions) }
+    if c.goes_on() { Escapes.all(&c) }
+    if c.goes_on() { effects(&c, functions) }
   }
-  if c.goes_on() { Recursion.all(&c, functions) }
-  if c.goes_on() { Escapes.all(&c) }
-  if c.goes_on() { effects(&c, functions) }
   Handed.place(&c)
+  return ""
 }
 
 // Takes the functions without code out of [of].
@@ -281,6 +287,77 @@ positional fn constant(c: &Checking.Checking, at: u32) {
   if own.is_exported { Structs.shown(&c, own.type.type, own.node) }
 }
 
+// Works out the constant [at] by code that runs, and what it needs before.
+positional fn work_out(c: &Checking.Checking, at: u32, w: &Workings.Work, lent: [u8], to: &Edited.Written) {
+  let first = Checking.Stop(why = c.why, where = c.where)
+  c.why = .none
+  Workings.enter(&c, &w, lent)
+  Workings.begin(&c, &w, at)
+  while true bound nowhere {
+    let next = Workings.next(&c, &w)
+    if next.task == .none { break }
+    if next.task == .head {
+      head(&c, next.at)
+    } else if next.task == .write {
+      written(&c, next.at, &w, &to)
+    } else {
+      let own = c.constants.get(next.at) else { break }
+      if own.is_worked or c.meaning(own.name).means != .constant { continue }
+      constant(&c, next.at)
+      if not c.goes_on() and not c.is_unproved() {
+        c.why = .none
+        run(&c, next.at, &w, &to)
+        if own.is_exported { Structs.shown(&c, own.type.type, own.node) }
+      }
+      if next.at != at { let _ = c.is_done(own.name, true) }
+    }
+  }
+  // Who was met before was stopped then.
+  if c.goes_on() and not (c.constants.get(at) else Checking.Constant()).is_worked { c.stop(first.why, first.where) }
+}
+
+// Writes the code of the function [at] to be run.
+positional fn written(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited.Written) {
+  let own = c.functions.get(at) else { return }
+  if own.is_unsaid { return }
+  let meanings = c.meanings.count
+  function(&c, at, &to)
+  Workings.wrote(&c, &w, at)
+  c.forget(meanings)
+  let _ = c.functions.set(index = at, item = own)
+  c.function = nowhere
+}
+
+// Has the constant [at] be what its code gives.
+positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited.Written) {
+  let job = stack(Workings.Job)
+  Workings.plan(&c, &w, at, &job)
+  var nth: u32 = 0
+  while c.goes_on() and nth < job.parts bound nowhere {
+    let parts = job.parts
+    let count = c.functions.count
+    let meanings = c.meanings.count
+    if Workings.open(&c, &job, nth) {
+      function(&c, count, &to)
+      c.forget(meanings)
+      c.functions.count = min(c.functions.count, count)
+      c.function = nowhere
+      Workings.run(&c, &w, &job, nth)
+    }
+    if job.parts == parts { wrap(nth += 1) }
+  }
+  Workings.close(&c, &job, at)
+}
+
+// Works out what the function [at] takes and gives, once.
+positional fn head(c: &Checking.Checking, at: u32) {
+  if (c.functions.get(at) else Checking.Function(outside = "")).is_said { return }
+  signature(&c, at)
+  let one = &c.functions.items[at] else { return }
+  one.is_said = true
+  one.is_unsaid = not c.is_done(one.name, true)
+}
+
 // Works out what the function [at] takes and gives.
 positional fn signature(c: &Checking.Checking, at: u32) {
   let own = &c.functions.items[at] else { return }
@@ -367,7 +444,8 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.inside = 0
   let meanings = c.meanings.count
   let calls = c.calls.count
-  let body = c.child(own.node, .Block)
+  let is_value = c.kind(own.node) != .Function
+  let body = if is_value then own.node else c.child(own.node, .Block)
   Opens.again(&c, own.opens)
   Statements.make_room(&c, body, own.gives)
   let gives = Records.leaves(&c, own.gives.type)
@@ -386,10 +464,10 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     next_at = next
   }
   Claims.begin(&c)
-  Statements.block(&c, body)
+  if is_value { Statements.value(&c, body) } else { Statements.block(&c, body) }
   c.forget(meanings)
   if c.kept.full or c.draft.is_full() { c.no_room() }
-  if gives.count > 0 and not c.dead { c.stop(.result_at_each_end, own.node) }
+  if gives.count > 0 and not c.dead and not is_value { c.stop(.result_at_each_end, own.node) }
   if not c.goes_on() { return }
   let params = Checking.args_of(&c, 0, end)
   let results = Statements.values_of(&c, c.result)

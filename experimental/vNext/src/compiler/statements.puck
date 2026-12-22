@@ -360,6 +360,19 @@ export positional fn block(c: &Checking.Checking, node: u32) {
   c.forget(meanings)
 }
 
+/// Has the result of the function be the value [node], which is an expression or a block that ends with one.
+export positional fn value(c: &Checking.Checking, node: u32) {
+  if c.kind(node) == .Block {
+    c.kept.push(&c.valued, Checking.Valued(node = node, into = c.result, type = c.gives, is_said = true))
+    if not Matches.is_end(&c, node, c.part(node, max(c.count(node), 1) - 1)) { c.stop(.blocks_that_are_values, node) }
+    block(&c, node)
+    let _ = c.valued.pop()
+    return
+  }
+  let found = Expressions.fitted(&c, node, c.gives)
+  if c.goes_on() { keep_in(&c, values_of(&c, c.result), found) }
+}
+
 // A part of a statement. A loop that says what it does if its turns do not suffice has two: [past], which comes first
 // where the loop counts, since the count is known then, and last where it asks. A statement whose value is a `match` has
 // that to do first, since an arm may leave, and then takes what is [given].
