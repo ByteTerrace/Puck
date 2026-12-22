@@ -4,8 +4,8 @@
 module Tables
 
 // Puts what the function with the number [number] gives into [to]. Bit `4a + 2b + c` of the number is what it gives for
-// the bits `a`, `b` and `c`. The compiler numbers the inputs of a table as the code first names them: `a`, then `b`,
-// then `c` in each part. The number is a block, since each block gets a copy of this function in which it is a constant.
+// the bits `a`, `b` and `c`. The compiler orders the inputs of a table as the code first names them, so that this is the
+// number in the instruction. It is a block, since each block gets a copy of this function in which it is a constant.
 positional fn one(
   to: &[TxN],
   x: [TxN],
@@ -73,38 +73,6 @@ positional fn all_of(to: &[TxN], x: [TxN], y: [TxN], z: [TxN]) where T in u32, u
   sixteen(&to, x, y, z, () { 240 })
 }
 
-// These come out of the parts above as several operations, so they stand here as someone would write them. With them
-// every function that needs all three inputs is one `vpternlog` somewhere, and many of the others are.
-const by_hand: [u32 in 0..256] = [0x36, 0x37, 0x39, 0x3B, 0x3D, 0x3E, 0xC6, 0xC7, 0xC9, 0xCB, 0xD2, 0xD3, 0xE1, 0xE3]
-
-positional fn written(
-  to: &[TxN],
-  x: [TxN],
-  y: [TxN],
-  z: [TxN],
-  t: u32,
-  f: fn(a: TxN, b: TxN, c: TxN) -> TxN,
-) where T in u32, u64, N in 1..=4 {
-  to[t] = f(a = x[t], b = y[t], c = z[t]) else { return }
-}
-
-positional fn all_written(to: &[TxN], x: [TxN], y: [TxN], z: [TxN]) where T in u32, u64, N in 1..=4 {
-  written(&to, x, y, z, 0x36, (a, b, c) { (a & ~b) | (~a & (b ^ c)) })
-  written(&to, x, y, z, 0x37, (a, b, c) { ~((a & b) | (b & c)) })
-  written(&to, x, y, z, 0x39, (a, b, c) { ~(a ^ b ^ (a | c)) })
-  written(&to, x, y, z, 0x3B, (a, b, c) { ~((a | (b ^ c)) & b) })
-  written(&to, x, y, z, 0x3D, (a, b, c) { a ^ (b | ~(a | c)) })
-  written(&to, x, y, z, 0x3E, (a, b, c) { a ^ (b | (a ^ (a | c))) })
-  written(&to, x, y, z, 0xC6, (a, b, c) { a ^ b ^ (a | c) })
-  written(&to, x, y, z, 0xC7, (a, b, c) { ~(a ^ (b & (a | c))) })
-  written(&to, x, y, z, 0xC9, (a, b, c) { a ^ b ^ (a | ~c) })
-  written(&to, x, y, z, 0xCB, (a, b, c) { ~((a | (b & c)) ^ b) })
-  written(&to, x, y, z, 0xD2, (a, b, c) { a ^ b ^ (b | c) })
-  written(&to, x, y, z, 0xD3, (a, b, c) { ~((a ^ b) & (b | c)) })
-  written(&to, x, y, z, 0xE1, (a, b, c) { ~(a ^ (b | c)) })
-  written(&to, x, y, z, 0xE3, (a, b, c) { ~(a ^ (b | (a & c))) })
-}
-
 // What `a`, `b` and `c` are for the result to be the number of the function: each byte of the three together has every
 // combination of bits.
 const columns: [u64; 3] = [0xF0F0F0F0F0F0F0F0, 0xCCCCCCCCCCCCCCCC, 0xAAAAAAAAAAAAAAAA]
@@ -130,9 +98,6 @@ property(turn: u32 in 0..64) {
   }
   all_of(to, from[0], from[1], from[2])
   for t in 0..256 { for k in 0..4 { to[t][k] == right(turn, t, k) } }
-  let again = stack([u64x4; 256])
-  all_written(again, from[0], from[1], from[2])
-  for t in by_hand { for k in 0..4 { again[t][k] == right(turn, t, k) } }
 }
 
 property(turn: u32 in 0..64) {
@@ -156,14 +121,6 @@ property(turn: u32 in 0..64) {
       to[t][k] == low
     }
   }
-  let again = stack([u32x4; 256])
-  all_written(again, from[0], from[1], from[2])
-  for t in by_hand {
-    for k in 0..4 {
-      let low: u32 = wrap(right(turn, t, k))
-      again[t][k] == low
-    }
-  }
 }
 
 property(turn: u32 in 0..64) {
@@ -172,7 +129,4 @@ property(turn: u32 in 0..64) {
   for i in 0..3 { for t in 0..256 { from[i][t] = turned(columns[i], turn, t, 0) } }
   all_of(to, from[0], from[1], from[2])
   for t in 0..256 { to[t] == right(turn, t, 0) }
-  let again = stack([u64; 256])
-  all_written(again, from[0], from[1], from[2])
-  for t in by_hand { again[t] == right(turn, t, 0) }
 }
