@@ -11,6 +11,7 @@ import Kinds
 import Learned
 import Numbers
 import Pir
+import Sha256
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -223,20 +224,20 @@ positional fn ends(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Bounds
 
 // ---- Operators
 
-// An operator as it is written, and what it is.
-struct Sign { text: [u8] op: Pir.Op }
+// An operator as it is written, what it is, and whether it takes its operands exactly where it is asked to be exact.
+struct Sign { text: [u8] op: Pir.Op carries: bool = false }
 
 const signs: [Sign] = [
-  Sign(text = "+", op = .add),
-  Sign(text = "-", op = .subtract),
-  Sign(text = "*", op = .multiply),
-  Sign(text = "/", op = .divide),
-  Sign(text = "%", op = .remainder),
-  Sign(text = "&", op = .bits_and),
+  Sign(text = "+", op = .add, carries = true),
+  Sign(text = "-", op = .subtract, carries = true),
+  Sign(text = "*", op = .multiply, carries = true),
+  Sign(text = "/", op = .divide, carries = true),
+  Sign(text = "%", op = .remainder, carries = true),
+  Sign(text = "&", op = .bits_and, carries = true),
   Sign(text = "|", op = .bits_or),
   Sign(text = "^", op = .bits_xor),
   Sign(text = "<<", op = .shift_left),
-  Sign(text = ">>", op = .shift_right),
+  Sign(text = ">>", op = .shift_right, carries = true),
   Sign(text = "==", op = .equal),
   Sign(text = "!=", op = .unequal),
   Sign(text = "<", op = .less),
@@ -245,10 +246,12 @@ const signs: [Sign] = [
   Sign(text = ">=", op = .at_least)
 ]
 
-positional fn find(text: [u8]) -> Pir.Op {
-  for sign in signs { if sign.text == text { return sign.op } }
-  return .nothing
+positional fn sign(text: [u8]) -> Sign {
+  for one in signs { if one.text == text { return one } }
+  return Sign(text = "", op = .nothing)
 }
+
+positional fn find(text: [u8]) -> Pir.Op { return sign(text).op }
 
 positional fn compares(op: Pir.Op) -> bool { return u8(op) >= u8(Pir.Op.equal) and u8(op) <= u8(Pir.Op.at_least) }
 
@@ -260,7 +263,9 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   let text = c.word(node, 0)
   if text == "not" { return Numbers.joined(&c, .complement, condition(&c, inner), Checking.Found()) }
   if text == "&" { return never(&c, "references", node) }
-  let a = expression(&c, inner, want)
+  var own = want
+  own.exact = want.exact and text != "~"
+  let a = expression(&c, inner, own)
   if text == "~" {
     let b = if is_bare(a) and want.kind != .none then Numbers.settled(&c, a, want.kind, node) else a
     if is_bare(b) or not b.kind.is_integer() { return never(&c, "`~` of other values", node) }
@@ -281,13 +286,15 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   let op = find(text)
   if compares(op) { return compared(&c, op, left, right, node) }
   if op == .nothing { return never(&c, "operators of another kind", node) }
-  let one = expression(&c, left, want)
-  let two = expression(&c, right, beside(want, one))
-  return operated(&c, op, one, two, want, node)
+  var own = want
+  own.exact = want.exact and sign(text).carries
+  let one = expression(&c, left, own)
+  let two = expression(&c, right, beside(own, one))
+  return operated(&c, op, one, two, own, node)
 }
 
-// What is asked of the expression beside [found].
-positional fn beside(want: Checking.Want, found: Checking.Found) -> Checking.Want {
+/// What is asked of the expression beside [found].
+export positional fn beside(want: Checking.Want, found: Checking.Found) -> Checking.Want {
   var other = want
   if found.kind != .none {
     other.kind = found.kind
@@ -416,17 +423,20 @@ positional fn conditional(c: &Checking.Checking, node: u32, want: Checking.Want)
   learn(&c, ask, true)
   let was = c.draft.open()
   var a = expression(&c, c.part(node, 1), want)
+  a.range = c.range(a)
   let yes = c.draft.shut(was)
   let _ = c.learned.leave(&c.draft, mark)
   learn(&c, ask, false)
   let _ = c.draft.open()
   var b = expression(&c, c.part(node, 2), beside(want, a))
+  b.range = c.range(b)
   let no = c.draft.shut(was)
   let _ = c.learned.leave(&c.draft, mark)
   return choice(&c, ask, a, b, yes, no, want, node)
 }
 
-/// The choice between [one] and [two], whose code is in the regions [yes] and [no].
+/// The choice between [one] and [two], whose code is in the regions [yes] and [no], where they lie in the ranges that
+/// they say.
 export positional fn choice(
   c: &Checking.Checking,
   ask: Checking.Found,
@@ -460,7 +470,7 @@ export positional fn choice(
   b = Numbers.held(&c, paired.b)
   if not c.goes_on() { return Checking.Found() }
   if a.kind != b.kind { return never(&c, "not proved: operands of one type", node) }
-  let range = c.range(a).join(c.range(b))
+  let range = one.range.join(two.range)
   if a.ease != .asked and b.ease != .asked {
     c.draft.hoist(yes)
     c.draft.hoist(no)
@@ -478,13 +488,14 @@ export positional fn choice(
   c.draft.end(yes, Pir.Step(op = .yield), [a.value])
   c.draft.end(no, Pir.Step(op = .yield), [b.value])
   let made = c.draft.value(Pir.single(kind = a.kind), range, c.labels.t)
-  let at = c.draft.branch(ask.value, yes, no, [made], if by_data(&c, ask) then .guessed else .learnt)
+  let at = c.draft.branch(ask.value, yes, no, [made], if by_data(&c, ask, false) then .guessed else .learnt)
   return chosen(&c, made, a, b, a.type, at)
 }
 
 /// Whether a condition hangs on what a program works with, so that no processor learns how it goes: one that orders
-/// numbers does, unless they are the counter of a loop and constants, and one that asks for equality only of bits.
-export positional fn by_data(c: &Checking.Checking, of: Checking.Found) -> bool {
+/// numbers does, and one that asks for equality only of bits. In a statement, which [counts], one between the counter
+/// of a loop and constants does not.
+export positional fn by_data(c: &Checking.Checking, of: Checking.Found, counts: bool) -> bool {
   if not of.fresh or of.gives != .value { return true }
   c.widens.clear()
   let _ = Edited.put(&c.widens, of.value, &c.kept)
@@ -498,7 +509,7 @@ export positional fn by_data(c: &Checking.Checking, of: Checking.Found) -> bool 
       if known.fresh & 1 == 0 or (ask.op != .complement and known.fresh & 2 == 0) { return true }
       let _ = Edited.put(&c.widens, ask.a, &c.kept)
       if ask.op != .complement { let _ = Edited.put(&c.widens, ask.b, &c.kept) }
-    } else if steady(&c, ask.a, known.fresh & 1 != 0) and steady(&c, ask.b, known.fresh & 2 != 0) {
+    } else if counts and steady(&c, ask.a, known.fresh & 1 != 0) and steady(&c, ask.b, known.fresh & 2 != 0) {
       continue
     } else if ask.op != .equal and ask.op != .unequal {
       return true
@@ -578,7 +589,9 @@ positional fn conversion(
   let type = c.plain(kind)
   if not kind.is_integer() { return never(&c, "fixed-point numbers", node) }
   if c.cuts { return wrapped(&c, inner, kind, node) }
-  let a = expression(&c, inner, Checking.Want())
+  // A choice between numbers without a type is one of the type that they are converted to.
+  let is_choice = c.kind(ungrouped(&c, inner)) == .Conditional
+  let a = expression(&c, inner, if is_choice then Checking.Want(type = type, kind = kind) else Checking.Want())
   if is_bare(a) { return Numbers.settled(&c, a, kind, node) }
   return Numbers.converted(&c, a, kind, mode, node)
 }
@@ -604,10 +617,12 @@ positional fn language(
     }
     sat { return saturated(&c, first, want, node) }
     extreme {
-      var a = expression(&c, first, want)
+      var own = want
+      own.exact = want.exact and count == 2
+      var a = expression(&c, first, own)
       for nth in 1..count {
-        let b = expression(&c, argument(&c, node, nth), beside(want, a))
-        a = extreme(&c, of.op, a, b, want, node)
+        let b = expression(&c, argument(&c, node, nth), beside(own, a))
+        a = extreme(&c, of.op, a, b, own, node)
       }
       return a
     }
@@ -715,8 +730,10 @@ positional fn cutting(c: &Checking.Checking, node: u32, want: Checking.Want) -> 
 /// What [node] gives where its sums may leave their type, which no code is kept of.
 export positional fn widest(c: &Checking.Checking, node: u32) -> Checking.Found {
   let from = c.draft.here()
-  let found = cutting(&c, node, Checking.Want(mode = .wrap))
+  var found = cutting(&c, node, Checking.Want(mode = .wrap))
   c.draft.cut(from)
+  // What it gives stands nowhere now, but a number can.
+  found.after = c.draft.here()
   return found
 }
 
@@ -725,8 +742,10 @@ positional fn wrapped(c: &Checking.Checking, node: u32, place: Kinds.Kind, at: u
   let own = widest(&c, node)
   if not c.goes_on() { return own }
   if is_bare(own) {
-    if place == .none { return never(&c, "`wrap` of numbers without a type", at) }
-    return cut(&c, own, place)
+    let inner = ungrouped(&c, node)
+    let is_plain = c.kind(inner) == .Number or (c.kind(inner) == .Unary and c.kind(c.part(inner, 0)) == .Number)
+    if c.word(at, 0) == "wrap" { return never(&c, "`wrap` of numbers without a type", at) }
+    return if is_plain then Numbers.settled(&c, own, place, at) else cut(&c, own, place)
   }
   if not own.kind.is_integer() { return never(&c, "fixed-point numbers", at) }
   if place == .none or place == own.kind { return low(&c, node, own.kind) }
@@ -841,4 +860,48 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
   }
   let want = Checking.Want(type = to.type, kind = to.kind, exact = to.kind.is_integer())
   return Numbers.placed(&c, expression(&c, node, want), to, node)
+}
+
+// ---- Text
+
+/// The symbol of the text that stands in the data of the module from [from] on. That becomes a table if it [keeps] it
+/// and there is none of the same text.
+export positional fn text(c: &Checking.Checking, from: u32, keeps: bool) -> u32 {
+  let data = &c.module.data
+  let bytes = data.items[from..max(from, data.count)] else { return 0 }
+  let number = digest(bytes)
+  let name = room([u8; 21], &c.kept.arena.source) else {
+    c.stop("no room", 0)
+    return 0
+  }
+  let begin = "'text"
+  for k in 0..5 { name[k] = begin[k] }
+  for k in 0..16 { name[5 + k] = "0123456789abcdef"[(number >> (60 - 4 * u64(k))) & 15] }
+  let symbol = c.symbol(c.name(name))
+  let type = Pir.single(kind = .u8)
+  if not keeps or any(for table in c.module.tables.used() { table.name == symbol }) {
+    data.count = from
+  } else {
+    let _ = Edited.put(
+      &c.module.tables,
+      Pir.Table(name = symbol, type = type, count = u32(min(length(bytes), greatest(u32))), at = from),
+      &c.kept,
+    )
+  }
+  return symbol
+}
+
+// The first 8 bytes of the SHA-256 of [data]. The compiler has no state, so it cannot ask what the processor can do.
+positional fn digest(data: [u8]) -> u64 {
+  let hasher = stack(Sha256.Hasher)
+  Sha256.begin(h = &hasher)
+  let rest = Sha256.compress_software(words = hasher.state, data = data)
+  let last = stack([u8; 128])
+  Views.copy(to = last, from = rest)
+  let used = length(rest) & 63
+  last[used] = 0x80
+  let end = if used < 56 then 64 else 128
+  store(u64, last[end - 8..], bswap(wrap(length(data) * 8)))
+  let _ = Sha256.compress_software(words = hasher.state, data = last[0..end])
+  return (u64(hasher.state[0]) << 32) | hasher.state[1]
 }

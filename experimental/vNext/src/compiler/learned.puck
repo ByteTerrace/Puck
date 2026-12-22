@@ -96,6 +96,19 @@ export positional fn term(d: &Draft.Draft, value: u32) -> Term {
   return (at, plus)
 }
 
+/// The value that [value] is the same number as, but for conversions that keep it.
+export positional fn plain(d: &Draft.Draft, value: u32) -> u32 {
+  var at = value
+  while true bound 64 {
+    let maker = d.code.maker(at)
+    let step = d.code.step(maker)
+    let first = d.code.read_at(maker, 0)
+    if step.op != .prove and not keeps(&d, step, Draft.known(&d, first).range, at) { break }
+    at = first
+  }
+  return at
+}
+
 positional fn is_whole(d: &Draft.Draft, value: u32) -> bool {
   let type = d.code.type(value)
   return type.lanes == 1 and type.kind.is_integer()
@@ -199,28 +212,62 @@ export positional fn above(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256
   return max(far, sat(sat(found + y.plus) - x.plus))
 }
 
+// The most values below the one that a question ends at from which it is reached too.
+const most_below: u32 = 10
+
+// Puts [b] into [to], and what is known to lie below it: each of those with what [Term.plus] says is at most [b]. A
+// step says of what it reads where that lies, but no value knows who reads it, so this way is gone from its end.
+positional fn below(l: &Learned, d: &Draft.Draft, b: u32, to: &[Term; most_below]) -> u32 in 1..=most_below {
+  to[0] = Term(b, 0)
+  var count: u32 in 1..=most_below = 1
+  var k: u32 = 0
+  while k < count bound most_below {
+    let at = to[k]
+    k += 1
+    for nth in 0..2 {
+      let next = beside(&d, at.of, nth, false) else { continue }
+      let whole = term(&d, next.of)
+      count = add_below(&to, count, whole.of, sat(sat(at.plus + next.plus) + whole.plus))
+    }
+    for fact in l.facts.used() {
+      if fact.high == at.of { count = add_below(&to, count, fact.low, sat(at.plus + fact.gap)) }
+    }
+  }
+  return count
+}
+
+positional fn add_below(
+  to: &[Term; most_below],
+  count: u32 in 1..=most_below,
+  of: u32,
+  plus: i256,
+) -> u32 in 1..=most_below {
+  if of == nowhere { return count }
+  for k in 0..count {
+    if to[k].of == of {
+      to[k].plus = max(to[k].plus, plus)
+      return count
+    }
+  }
+  if count == most_below { return count }
+  to[count] = Term(of, plus)
+  return count + 1
+}
+
 // The same for two values that no constant is left out of.
 positional fn between(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
   wrap(l.turn += 1)
   l.way.clear()
   l.reach(&d, a, 0)
-  // What the steps say to lie below `b` is as good to find as `b` itself.
-  let last = stack([Term; 3])
-  last[0] = Term(b, 0)
-  for nth in 0..2 {
-    last[1 + nth] = Term(nowhere, 0)
-    let below = beside(&d, b, nth, false) else { continue }
-    let whole = term(&d, below.of)
-    last[1 + nth] = Term(whole.of, sat(below.plus - whole.plus))
-  }
+  let last = stack([Term; most_below])
+  let ends = l.below(&d, b, &last)
   var best = least(i256)
   var k: u32 = 0
   while k < l.way.count and k < patience bound patience {
     let at = l.way.get(k) else { break }
     k += 1
     let known = Draft.known(&d, at)
-    for end in last {
-      if end.of == nowhere { continue }
+    for end in last[0..ends] {
       if end.of == at { best = max(best, sat(known.way + end.plus)) }
       let there = Draft.known(&d, end.of).range
       best = max(best, sat(sat(sat(known.way + there.low) - known.range.high) + end.plus))

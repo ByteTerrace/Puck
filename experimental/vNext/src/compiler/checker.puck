@@ -127,6 +127,7 @@ positional fn labels(c: &Checking.Checking) {
     returned = c.name("returned"),
     at = c.name("at"),
     over = c.name("over"),
+    p = c.name("p"),
   )
 }
 
@@ -203,6 +204,8 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.saved.count = 0
   c.merged.count = 0
   c.ended.count = 0
+  c.pairs.count = 0
+  c.turn = Checking.Turn()
   c.args.count = 0
   c.widens.count = 0
   let meanings = c.meanings.count
@@ -217,10 +220,10 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.leaves = Statements.needs_left(&c, body)
   if c.leaves {
     let zero = d.constant(.u32, 0, c.labels.c)
-    let _ = Statements.declare(&c, c.labels.left, Checking.Said(type = c.plain(.u32), kind = .u32), zero, true)
+    let _ = Statements.hide(&c, c.labels.left, Checking.Said(type = c.plain(.u32), kind = .u32), zero)
   }
   if own.gives.kind != .none {
-    c.result = Statements.declare(&c, c.labels.result, own.gives, d.constant(own.gives.kind, 0, c.labels.c), true)
+    c.result = Statements.hide(&c, c.labels.result, own.gives, d.constant(own.gives.kind, 0, c.labels.c))
   }
   for nth in 0..own.params.count {
     let param = c.params.get(wrap(own.params.at + nth)) else { break }

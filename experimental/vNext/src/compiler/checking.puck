@@ -79,10 +79,30 @@ export struct Local {
   low: u32 = nowhere
   limits: Bounds.Range = Bounds.any  /// Where every value that it stands for lies.
   changes: bool = false  /// Whether it can be assigned to.
+  is_named: bool = false  /// Whether the source gives it its name.
 }
 
-/// What a local stood for at the end of a way.
-export struct End { value: u32 = nowhere range: Bounds.Range = Bounds.Range() }
+/// What a local stood for where a way or a turn of a loop began or ended.
+export struct End {
+  value: u32 = nowhere
+  range: Bounds.Range = Bounds.Range()
+  steady: bool = false   /// Whether all that a loop does with it is to add to it.
+}
+
+/// A local, or a value that stays what it is.
+export struct Side { at: u32 = nowhere is_local: bool = false }
+
+/// That [low] and [gap] more is at most [high] wherever a turn of a loop begins, as long as every turn leaves it so.
+export struct Pair { low: Side high: Side gap: i256 stands: bool = true }
+
+/// The loop whose body is walked, for whoever ends a turn of it: which locals it takes along, what they began this turn
+/// with and how much more each was at the ends of it by now (in [Checking.ended]), and what has to stand there.
+export struct Turn {
+  merged: Pir.Span = Pir.Span()
+  ended: u32 = 0
+  pairs: Pir.Span = Pir.Span()
+  is_tried: bool = false  /// Whether the pairs of this loop or of one around it are on trial.
+}
 
 /// A type as a declaration says it, with the limits that stand behind it.
 export struct Said {
@@ -146,6 +166,8 @@ export struct Checking {
   saved: Lists.List(u32)         /// The values that locals had where the ways began that are walked now.
   merged: Lists.List(u32)        /// The locals that ways or loops around this place change.
   ended: Lists.List(End)         /// What they were at the ends of ways.
+  pairs: Lists.List(Pair)        /// What the loops around this place leave standing.
+  turn: Turn
   dead: bool                     /// Whether nothing gets here.
   cuts: bool                     /// Whether a conversion takes the low bits, as it does in a `wrap`.
   /// Whether a loop is only tried, to see how much its variables change in a turn. No code of that is kept, and a sum
@@ -158,7 +180,7 @@ export struct Checking {
 /// The numbers of the names that the checker gives by itself.
 export struct Labels {
   t: u32 c: u32 r: u32 k: u32 left: u32 result: u32 more: u32 any: u32 here: u32 step: u32 turns: u32 next: u32
-  stays: u32 returned: u32 at: u32 over: u32
+  stays: u32 returned: u32 at: u32 over: u32 p: u32
 }
 
 /// Stops the checker for [why], which the node [at] shows.
@@ -190,6 +212,20 @@ export positional fn has(c: &Checking, node: u32, text: [u8]) -> bool {
   return false
 }
 
+/// Stops the checker for [why], which it could not prove of a number of the type of [like], and returns that number.
+/// Where a loop is only tried it goes on with any number of the type.
+export positional fn unproved(c: &Checking, why: [u8], like: Found, at: u32) -> Found {
+  if not c.tries {
+    c.stop(why, at)
+    return like
+  }
+  var any = like
+  any.gives = .value
+  any.range = Bounds.full(like.kind)
+  any.value = c.draft.value(Pir.single(kind = like.kind), any.range, c.labels.t)
+  return any
+}
+
 /// Whether what stopped the checker is that it could not prove something.
 export positional fn is_unproved(c: &Checking) -> bool {
   let why = c.why[0..10] else ""
@@ -209,6 +245,16 @@ export positional fn params_of(c: &Checking, span: Pir.Span) -> [Param] {
 /// The functions [Function.calls] of the module that one calls, as often as it does.
 export positional fn calls_of(c: &Checking, span: Pir.Span) -> [u32] {
   return Pir.rows(of = c.calls.items, span = span) else c.calls.items[0..0]
+}
+
+/// The [Checking.args] from [first] to before [end].
+export positional fn args_of(c: &Checking, first: u32, end: u32) -> [u32] {
+  return c.args.items[first..max(first, end)] else c.args.items[0..0]
+}
+
+/// The pairs of a loop.
+export positional fn pairs_of(c: &Checking, span: Pir.Span) -> [Pair] {
+  return Pir.rows(of = c.pairs.items, span = span) else c.pairs.items[0..0]
 }
 
 // ---- The tree
@@ -299,6 +345,20 @@ export positional fn forget(c: &Checking, count: u32) {
 /// What [name] stands for.
 export positional fn meaning(c: &Checking, name: u32) -> Meaning {
   return c.meanings.get(c.now.get(name) else 0) else Meaning()
+}
+
+/// The place that the assignment [node] writes to.
+export positional fn target(c: &Checking, node: u32) -> u32 {
+  var at = c.part(node, 0)
+  if c.kind(at) == .Invoke { at = c.part(c.part(c.part(at, 1), 0), 0) }
+  return if c.kind(at) == .Binary and c.count(at) == 2 then c.part(at, 0) else at
+}
+
+/// Whether [node] is the name of the local [at].
+export positional fn names_local(c: &Checking, node: u32, at: u32) -> bool {
+  if c.kind(node) != .Name { return false }
+  let what = c.meaning(c.name(c.word(node, 0)))
+  return what.means == .local and what.at == at
 }
 
 // ---- Types

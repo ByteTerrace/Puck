@@ -276,10 +276,21 @@ export positional fn finish(d: &Draft, params: [u32], names: &Names.Names) {
       } else {
         for k in 0..step.results.count { d.name_nth(step.results, k, &names) }
       }
-      if place.after == nowhere { d.leave() }
+      if place.after == nowhere {
+        d.drop_idle(place.region)
+        d.leave()
+      }
     }
     walk = after
   }
+}
+
+// Has the branch whose other way is [region] have none, if all that is left there is its end and that gives nothing.
+positional fn drop_idle(d: &Draft, region: u32) {
+  let ends = d.code.ends(region)
+  let owner = (d.code.regions.get(region) else Pir.Region()).owner
+  let step = &d.code.steps.items[owner] else { return }
+  if step.other == region and ends.first == ends.last and d.code.step(ends.last).operands.count == 0 { step.other = 0 }
 }
 
 // Forgets the constants of the region that ends.
