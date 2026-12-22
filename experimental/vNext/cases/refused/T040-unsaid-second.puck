@@ -1,0 +1,4 @@
+// edits mend it
+module Wrong
+// says T040 placeholder "No parameter of `first` says what `V` is"
+fn first(key: K) -> V? where K in any, V in any { return none }

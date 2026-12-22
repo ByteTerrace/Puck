@@ -258,7 +258,7 @@ export fn write(rule: u32, count: u32, draft: [u8], image: [u8], room: &Room, ou
   let index = room.index
   if count == 0 or count > most_types or length(known) < count or length(index) < count { return none }
   if length(out) < length(draft) + head { return none }
-  let map = stack(Maps.Map)
+  let map = stack(Maps.Index)
   map.slots = room.slots
   let r = stack(Reader.Cursor)
   Reader.open(r = &r, from = draft)
