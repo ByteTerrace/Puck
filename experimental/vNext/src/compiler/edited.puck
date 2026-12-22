@@ -148,6 +148,42 @@ export positional fn params(c: &Code, region: u32) -> [u32] {
   return c.listed((c.regions.get(region) else Pir.Region()).params)
 }
 
+/// What a loop carries in one place: what that starts with, the parameter that has it, what the next turn gets, and the
+/// result.
+export struct Slot { start: u32 param: u32 next: u32 give: u32 }
+
+/// Puts all that the loop [at] carries into [to].
+export positional fn slots(c: &Code, at: u32, to: &Lists.List(Slot)) {
+  let params = c.carried(at)
+  let body = c.step(at).region
+  for k in 0..c.step(at).operands.count {
+    let param = params[k] else nowhere
+    c.room.push(&to, Slot(start = c.read_at(at, k), param = param, next = c.end_read(body, k), give = c.give_at(at, k)))
+  }
+}
+
+/// Has the loop [at] carry [slots] and nothing else. The parameter that counts and the condition for another turn stay.
+export positional fn set_slots(c: &Code, at: u32, slots: [Slot]) {
+  let body = c.step(at).region
+  let starts = stack(Lists.List(u32))
+  let params = stack(Lists.List(u32))
+  let nexts = stack(Lists.List(u32))
+  let gives = stack(Lists.List(u32))
+  if c.step(at).traits & .indexed == .indexed { c.room.push(&params, c.params(body)[0] else nowhere) }
+  for one in slots {
+    c.room.push(&starts, one.start)
+    c.room.push(&params, one.param)
+    c.room.push(&nexts, one.next)
+    c.room.push(&gives, one.give)
+  }
+  let last = c.ends(body).last
+  c.room.push_all(&nexts, c.reads(last)[c.step(at).operands.count..] else c.no_values())
+  c.set_reads(at, starts.used())
+  c.set_params(body, params.used())
+  c.set_reads(last, nexts.used())
+  c.set_gives(at, gives.used())
+}
+
 /// Where [value] stands in [list], or [Pir.nowhere].
 export positional fn place_in(list: [u32], value: u32) -> u32 {
   for k in 0..length(list) { if list[k] == value { return u32(k) } }

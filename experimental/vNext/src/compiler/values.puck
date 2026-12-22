@@ -592,19 +592,21 @@ positional fn moving(c: &Edited.Code, w: &Work, line: Facts.Line, left: u32 in 0
 positional fn enter_loop(c: &Edited.Code, w: &Work, at: u32) -> u32 {
   let step = c.step(at)
   let walk = Walk(step = at, before = wrap(inner(&w)), counters = w.counters.count)
-  for p in c.params(step.region) {
-    if step.number <= 1 or not Facts.is_word(c.type(p)) { continue }
-    var one = Counter(value = p, start = Facts.Line(), step = 1)
-    let slot = Edited.place_in(c.carried(at), p)
-    if slot != nowhere {
-      one.step = step_of(&c, step.region, p, c.end_read(step.region, slot)) else { continue }
-      one.start = line_of(&c, &w, c.read_at(at, slot))
+  let slots = stack(Lists.List(Edited.Slot))
+  c.slots(at, &slots)
+  if step.number > 1 {
+    if step.traits & .indexed == .indexed {
+      c.room.push(&w.counters, Counter(value = c.params(step.region)[0] else nowhere, start = Facts.Line(), step = 1))
     }
-    c.room.push(&w.counters, one)
+    for one in slots.used() {
+      if not Facts.is_word(c.type(one.param)) { continue }
+      let by = step_of(&c, step.region, one.param, one.next) else { continue }
+      c.room.push(&w.counters, Counter(value = one.param, start = line_of(&c, &w, one.start), step = by))
+    }
   }
   c.room.push(&w.walks, walk)
   let known = w.facts.known.count
-  w.facts.turning(&c, at)
+  w.facts.turning(&c, at, slots.used())
   return open(&c, &w, step.region, top(&w).level + 1 else 1, known)
 }
 
@@ -637,33 +639,17 @@ positional fn leave_loop(c: &Edited.Code, w: &Work, at: u32) {
 
 // Has the loop [at] carry its pointers, each behind the values that it carries already, and move them at its end.
 positional fn extend(c: &Edited.Code, w: &Work, at: u32) {
-  let step = c.step(at)
-  let last = c.ends(step.region).last
+  let slots = stack(Lists.List(Edited.Slot))
+  c.slots(at, &slots)
+  let last = c.ends(c.step(at).region).last
   let type = Pir.single(kind = .ptr)
-  let starts = stack(Lists.List(u32))
-  let params = stack(Lists.List(u32))
-  let nexts = stack(Lists.List(u32))
-  let gives = stack(Lists.List(u32))
-  c.room.push_all(&starts, c.reads(at))
-  c.room.push_all(&params, c.params(step.region))
-  c.room.push_all(&gives, c.gives(at))
-  for k in 0..step.operands.count { c.room.push(&nexts, c.read_at(last, k)) }
   for one in w.movers.used() {
     if one.owner != at { continue }
     let next = fresh(&c, &w, type)
     let _ = c.add(Pir.Step(op = .offset, number = one.step), [one.at], [next], last)
-    c.room.push(&starts, one.start)
-    c.room.push(&params, one.at)
-    c.room.push(&nexts, next)
-    c.room.push(&gives, fresh(&c, &w, type))
+    c.room.push(&slots, Edited.Slot(start = one.start, param = one.at, next = next, give = fresh(&c, &w, type)))
   }
-  if c.step(last).traits & .optional == .optional {
-    c.room.push(&nexts, c.read_at(last, step.operands.count))
-  }
-  c.set_reads(at, starts.used())
-  c.set_gives(at, gives.used())
-  c.set_params(step.region, params.used())
-  c.set_reads(last, nexts.used())
+  c.set_slots(at, slots.used())
 }
 
 // Whether [condition] holds on every way through the branches that give it.

@@ -330,17 +330,18 @@ positional fn new_lanes(c: &Edited.Code, value: u32) -> Pir.Span {
 positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
   let step = c.step(at)
   let body = step.region
-  let shift: u32 = if step.traits & .indexed == .indexed then 1 else 0
   let end = c.ends(body).last
   // Every reading takes one lane, and the next value is the same vector or one made of single numbers in the body.
   c.begin()
   for here in c.order(body) { if here != end and c.step(here).op != .extract { for v in c.reads(here) { c.mark(v) } } }
-  let splits = room([bool; step.operands.count], &c.room.arena.source) else { return }
+  let listed = stack(Lists.List(Edited.Slot))
+  c.slots(at, &listed)
+  let all = listed.used()
+  let splits = room([bool; length(all)], &c.room.arena.source) else { return }
   var found = false
-  for s in 0..length(splits) {
-    let p = c.params(body)[s + shift] else { return }
+  for s in 0..length(all) {
+    let (p, next) = (all[s].param, all[s].next)
     if not is_whole(c.type(p)) or c.is_marked(p) { continue }
-    let next = c.read_at(end, u32(s))
     let made = c.maker(next)
     let row = c.step(made)
     let same = next == p
@@ -348,32 +349,22 @@ positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
         and c.place(made).region == body
         and row.operands.count == c.type(p).lanes
         and all(for v in c.reads(made) { c.type(v).lanes == 1 })
-    let once = all(for k in 0..step.operands.count { k == s or c.read_at(end, k) != p })
-    splits[s] = once and (same or fits)
-    found = found or splits[s]
+    let once = all(for k in 0..length(all) { k == s or all[k].next != p })
+    splits[s] = once and (same or fits) else { return }
+    found = found or (once and (same or fits))
   }
   if not found { return }
   wrap(c.copies += 1)
-  let inits = stack(Lists.List(u32))
-  let params = stack(Lists.List(u32))
-  let results = stack(Lists.List(u32))
-  let nexts = stack(Lists.List(u32))
-  if shift == 1 { c.room.push(&params, c.params(body)[0] else nowhere) }
+  let slots = stack(Lists.List(Edited.Slot))
   let behind = c.place(at).after
   c.begin()
-  for s in 0..length(splits) {
-    let slot = u32(s)
-    let init = c.read_at(at, slot)
-    let p = c.params(body)[s + shift] else { return }
-    let result = c.gives(at)[s] else { return }
-    let next = c.read_at(end, slot)
+  for s in 0..length(all) {
+    let was = all[s]
     if not splits[s] {
-      c.room.push(&inits, init)
-      c.room.push(&params, p)
-      c.room.push(&results, result)
-      c.room.push(&nexts, next)
+      c.room.push(&slots, was)
       continue
     }
+    let (init, p) = (was.start, was.param)
     var given = lanes_of(&c, init, at, taken)
     if given.count == 0 {
       given = new_lanes(&c, init)
@@ -385,24 +376,21 @@ positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
       if init < length(taken) { taken[init] = Taken(region = c.place(at).region, lanes = given) }
     }
     let mine = new_lanes(&c, p)
-    let outcome = new_lanes(&c, result)
+    let outcome = new_lanes(&c, was.give)
     c.set_now(p, mine.at)
-    let nexts_of = if next == p then mine else c.step(c.maker(next)).operands
+    let nexts_of = if was.next == p then mine else c.step(c.maker(was.next)).operands
     for k in 0..mine.count {
-      c.room.push(&inits, c.listed(given)[k] else nowhere)
-      c.room.push(&params, c.listed(mine)[k] else nowhere)
-      c.room.push(&results, c.listed(outcome)[k] else nowhere)
-      c.room.push(&nexts, c.listed(nexts_of)[k] else nowhere)
+      let lane = Edited.Slot(
+        start = c.listed(given)[k] else nowhere,
+        param = c.listed(mine)[k] else nowhere,
+        next = c.listed(nexts_of)[k] else nowhere,
+        give = c.listed(outcome)[k] else nowhere,
+      )
+      c.room.push(&slots, lane)
     }
-    let _ = c.add(Pir.Step(op = .vector, mark = step.mark), c.listed(outcome), [result], behind)
+    let _ = c.add(Pir.Step(op = .vector, mark = step.mark), c.listed(outcome), [was.give], behind)
   }
-  if c.step(end).traits & .optional == .optional {
-    c.room.push(&nexts, c.read_at(end, step.operands.count))
-  }
-  c.set_params(body, params.used())
-  c.set_reads(at, inits.used())
-  c.set_gives(at, results.used())
-  c.set_reads(end, nexts.used())
+  c.set_slots(at, slots.used())
   for here in c.order(body) {
     c.settle(here)
     let read = c.read_at(here, 0)

@@ -303,33 +303,37 @@ const unknown: i128 = least(i128)
 /// Learns what holds in every turn of the loop [at], before a pass has seen its body: what only goes down is never more
 /// than it was at the start, what only goes up never less, and a condition for another turn that holds at the start
 /// holds in all.
-export positional fn turning(f: &Facts, c: &Edited.Code, at: u32) {
-  let params = c.params(c.step(at).region)
-  let carried = c.carried(at)
-  let last = c.ends(c.step(at).region).last
-  for p in carried {
-    let slot = Edited.place_in(carried, p)
-    let next = c.read_at(last, slot)
-    let start = f.term(&c, c.read_at(at, slot))
-    if not is_word(c.type(p)) or next == p { continue }
+export positional fn turning(f: &Facts, c: &Edited.Code, at: u32, slots: [Edited.Slot]) {
+  let step = c.step(at)
+  let last = c.ends(step.region).last
+  for one in slots {
+    if not is_word(c.type(one.param)) or one.next == one.param { continue }
+    let start = f.term(&c, one.start)
     f.left = most_steps
-    if f.gained(&c, at, next, p, false, deepest) >= 0 { f.set_top(p, start) }
+    if f.gained(&c, at, one.next, one.param, false, deepest) >= 0 { f.set_top(one.param, start) }
     f.left = most_steps
-    if f.gained(&c, at, next, p, true, deepest) >= 0 { f.compare(.at_most, start, Term(of = p), &c.room) }
+    if f.gained(&c, at, one.next, one.param, true, deepest) >= 0 {
+      f.compare(.at_most, start, Term(of = one.param), &c.room)
+    }
   }
   if c.step(last).traits & .optional != .optional { return }
-  let condition = c.read_at(last, c.step(at).operands.count)
-  for p in params {
-    if not is_word(c.type(p)) { continue }
-    let slot = Edited.place_in(carried, p)
-    f.left = most_steps
-    let asks = f.asked(&c, at, condition, if slot == nowhere then nowhere else c.read_at(last, slot), deepest)
-    if asks.limit == nowhere { continue }
-    let limit = f.term(&c, c.stand(asks.limit))
-    let start = if slot == nowhere then Term() else f.term(&c, c.read_at(at, slot))
-    if (f.decided(asks.op, start, limit, not c.type(p).kind.is_signed()) else false) {
-      f.compare(asks.op, Term(of = p), limit, &c.room)
-    }
+  if step.traits & .indexed == .indexed {
+    f.goes_on(&c, at, c.params(step.region)[0] else nowhere, nowhere, Term())
+  }
+  for one in slots { f.goes_on(&c, at, one.param, one.next, f.term(&c, one.start)) }
+}
+
+// Learns what the condition for another turn of the loop [at] says of its parameter [p], which starts as [start]. The
+// next turn gets [next], or for [Pir.nowhere] one more.
+positional fn goes_on(f: &Facts, c: &Edited.Code, at: u32, p: u32, next: u32, start: Term) {
+  if not is_word(c.type(p)) { return }
+  f.left = most_steps
+  let condition = c.end_read(c.step(at).region, c.step(at).operands.count)
+  let asks = f.asked(&c, at, condition, next, deepest)
+  if asks.limit == nowhere { return }
+  let limit = f.term(&c, c.stand(asks.limit))
+  if (f.decided(asks.op, start, limit, not c.type(p).kind.is_signed()) else false) {
+    f.compare(asks.op, Term(of = p), limit, &c.room)
   }
 }
 
