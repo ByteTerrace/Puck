@@ -280,7 +280,19 @@ export positional fn lower(d: &Draft, from: u32, value: u32) {
   while last != nowhere and last != from and not is_kept(&d, last) bound nowhere { last = code.place(last).before }
   let is_there = last != nowhere and last != from
   if not is_there and code.place(code.maker(value)).region == d.region { return }
-  if is_there { last = past_zeros(&d, last) }
+  place_behind(&d, from, value, if is_there then past_zeros(&d, last) else nowhere, false)
+}
+
+/// Puts the same steps, and the constants that they alone read, behind all others in the region where steps are put.
+export positional fn to_end(d: &Draft, from: u32, value: u32) {
+  place_behind(&d, from, value, d.code.ends(d.region).last, true)
+}
+
+// Puts the same steps behind the step [last] of the region where steps are put, or in front of all there if that is
+// none. The constants that they read go along if it [takes_constants].
+positional fn place_behind(d: &Draft, from: u32, value: u32, last: u32, takes_constants: bool) {
+  let code = &d.code
+  let is_there = last != nowhere
   // The steps go in front of `to`, from the last one on.
   var to = if is_there then code.place(last).after else code.ends(d.region).first
   let all = stack([u32; 8])
@@ -291,7 +303,8 @@ export positional fn lower(d: &Draft, from: u32, value: u32) {
     let own = code.result(at)
     let op = code.step(at).op
     if own == nowhere or code.place(at).region == nowhere or is_kept(&d, at) { continue }
-    if op == .constant or op == .stack or not is_for(&d, at, own, value, all[0..count]) { continue }
+    let stays = op == .stack or (op == .constant and not takes_constants)
+    if stays or not is_for(&d, at, own, value, all[0..count]) { continue }
     if not is_there or code.place(at).region != d.region or is_behind(&d, last, at) {
       code.remove(at)
       if to == nowhere { code.put_last(at, d.region) } else { code.move(at, to) }
@@ -475,13 +488,7 @@ export positional fn finish(d: &Draft, root: u32, first: u32, named: u32, params
       d.code.room.push(&d.around, Around(region = place.region, constants = d.constants.count))
     }
     if step.region == 0 or not walk.done {
-      let was = d.known(d.code.read_at(at, 0)).label
-      d.code.settle(at)
-      // A proof goes by the name of what it is about, which may be another value by now.
-      let now = d.known(d.code.read_at(at, 0)).label
-      if step.op == .prove and now != was {
-        if let known = &d.about.items[d.code.result(at)] { if known.label == was { known.label = now } }
-      }
+      d.settle(at)
     }
     if step.op == .loop and not walk.done {
       let own = d.code.regions.get(step.region) else { return }
@@ -503,6 +510,16 @@ export positional fn finish(d: &Draft, root: u32, first: u32, named: u32, params
     }
     walk = after
   }
+}
+
+/// Has the step [at] read what stands for its operands. A proof goes by the name of what it is about, which may be
+/// another value by now.
+export positional fn settle(d: &Draft, at: u32) {
+  let was = d.known(d.code.read_at(at, 0)).label
+  d.code.settle(at)
+  let now = d.known(d.code.read_at(at, 0)).label
+  if now == was or d.code.step(at).op != .prove { return }
+  if let known = &d.about.items[d.code.result(at)] { if known.label == was { known.label = now } }
 }
 
 // Has the branch whose other way is [region] have none, if all that is left there is its end and that gives nothing.

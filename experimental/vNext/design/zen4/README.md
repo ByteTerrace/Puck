@@ -10,3 +10,9 @@ beside `mulx` for information. Queue placement can change that pairing even
 when the individual instruction costs agree. Keep this distinction when
 comparing the [upper target](../../bootstrap/Compiler/X64/Zen4.cs) with
 [baseline prices](../../spec/budget.md).
+
+[Limb products](limbs/Program.cs) time whole products of n words by `mulx` and by
+`vpmadd52` in 256 and 512 bits, cutting and joining included ([times](limbs.txt)).
+Each product is checked against `BigInteger`. The times were taken on a busy PC, a Zen 4
+that does 512 bits in two halves, and decide nothing: take them again on a calm machine.
+All three are rows or columns without Karatsuba's trick.
