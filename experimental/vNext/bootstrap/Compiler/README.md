@@ -28,6 +28,14 @@ the PIR of the four modules as the compiler before made it. [Front.cs](Front/Fro
 turns the seed into machine code for the processor at hand at the first use and keeps
 that code in the user's own data, so that later processes start with it.
 
+The search for cycles of calls is one of those modules
+([Cycles](../../src/compiler/cycles.puck)), and the verifier of PIR and the linker ask
+it through `Recursion.Search`, which the compiler sets when it is loaded. Making the
+seed's machine code asks it too, before that code stands. So `puckc seed` writes a
+second file, [`front.cycles`](../../src/compiler/seed/front.cycles): the answers for
+the seed's own functions, as the compiler before found them. The start is answered
+from that file and from nothing else.
+
 After a change under `src/compiler`, run `puckc seed` and build again. The old seed
 reads the new sources, so a new word of the language takes two steps: accept both
 spellings and renew the seed, then write the sources with the new one.

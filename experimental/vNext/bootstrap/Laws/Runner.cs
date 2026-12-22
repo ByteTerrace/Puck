@@ -165,6 +165,8 @@ public static class Runner {
     }
 
     public static async Task<int> Main(string[] args) {
+        // A law may verify PIR before it uses anything of the compiler, which gives the search for cycles of calls.
+        Puck.Compiler.Front.Serve();
         if (args is ["--example", var name, var directory]) {
             return ExampleLaws.Machine(name, directory);
         }

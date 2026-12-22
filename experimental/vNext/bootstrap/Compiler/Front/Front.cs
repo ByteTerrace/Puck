@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics.X86;
 using System.Text;
 using Puck.Compiler.X64;
+using Puck.Formats;
 using Puck.Pir;
 
 namespace Puck.Compiler;
@@ -13,7 +14,7 @@ namespace Puck.Compiler;
 /// </summary>
 public static unsafe class Front {
     /// <summary>The functions of <c>src/compiler/front.puck</c> that this class calls.</summary>
-    static readonly string[] Called = ["read", "keyword", "numbers", "tally"];
+    static readonly string[] Called = ["read", "keyword", "numbers", "tally", "cycles"];
     /// <summary>The codes of <c>Words.DiagCode</c>, by their number.</summary>
     static readonly string[] Codes = ["L001", "L002", "L003", "L004", "L005", "L006", "L007", "L008", "L009", "L010", "L011", "S001", "S002", "S003", "S004", "S005", "S006", "S007", "S008", "S010"];
     /// <summary>What <c>Front.read</c> holds of each list of mistakes and of misspelt keywords.</summary>
@@ -34,13 +35,22 @@ public static unsafe class Front {
     /// <summary>The seed that this compiler was built with.</summary>
     public static string Seed { get; } = Seeded();
 
-    sealed record Made(Mapped Code, nint Read, string[] Keywords, uint[] Roles, nint Numbers, nint Tally);
+    sealed record Made(Mapped Code, nint Read, string[] Keywords, uint[] Roles, nint Numbers, nint Tally, nint Cycles);
 
     static readonly Lazy<Made> made = new(() => {
         if (!(Avx2.IsSupported && Bmi2.X64.IsSupported && Fma.IsSupported && Lzcnt.X64.IsSupported)) {
             throw new PlatformNotSupportedException("puckc reads sources with code that needs a 64-bit x86 processor with AVX2, BMI2, FMA and LZCNT (spec/abi.md §1)");
         }
-        var (code, at) = Kept() ?? Compiled();
+        Mapped code;
+        int[] at;
+        // Making the code of the seed asks for the cycles of calls among the seed's own functions, which is a question for
+        // the code that is being made. This thread is answered from what `puckc seed` kept beside the seed until it stands.
+        seeding = true;
+        try {
+            (code, at) = Kept() ?? Compiled();
+        } finally {
+            seeding = false;
+        }
         var keyword = (delegate* unmanaged<long, nint, long>)(code.Base + at[1]);
         var (words, roles) = (new List<string> { "" }, new List<uint> { 0 });
         var room = stackalloc byte[20];
@@ -48,11 +58,11 @@ public static unsafe class Front {
             words.Add(Encoding.ASCII.GetString(room, (int)length));
             roles.Add(*(uint*)(room + 16));
         }
-        return new Made(code, code.Base + at[0], [.. words], [.. roles], at[2] < 0 ? 0 : code.Base + at[2], at[3] < 0 ? 0 : code.Base + at[3]);
+        return new Made(code, code.Base + at[0], [.. words], [.. roles], at[2] < 0 ? 0 : code.Base + at[2], at[3] < 0 ? 0 : code.Base + at[3], at[4] < 0 ? 0 : code.Base + at[4]);
     });
 
     /// <summary>What begins the file of kept machine code, and changes with its form.</summary>
-    static ReadOnlySpan<byte> Mark => "puck front 2\n"u8;
+    static ReadOnlySpan<byte> Mark => "puck front 3\n"u8;
 
     /// <summary>
     /// Where this compiler keeps the machine code of its front end between processes, in the user's own data beside the copy of puckc that
@@ -66,6 +76,9 @@ public static unsafe class Front {
         // A seed from before a function was added has none of it: puckc still reads with such a seed, so that `puckc seed` can make the next one.
         var seed = Pir.Parser.Parse(Seed);
         string[] there = [.. Called.Where(c => seed.Functions.Any(f => f.Name == c))];
+        // The routines of the back end are verified at their first use, which asks for cycles too: here, on this thread, and not on
+        // one of the threads that make the seed's functions side by side, which would wait for this one for ever.
+        _ = Routines.Written.Value;
         var code = Mapped.Of(seed, there);
         int[] entries = [.. Called.Select(c => there.Contains(c) ? (int)(code.Entry(c) - code.Base) : -1)];
         try {
@@ -107,11 +120,158 @@ public static unsafe class Front {
         }
     }
 
-    static string Seeded() {
-        using var from = typeof(Front).Assembly.GetManifestResourceStream("front.pir")
-            ?? throw new InvalidOperationException("puckc was built without src/compiler/seed/front.pir");
+    static string Seeded() => Resource("front.pir");
+
+    static string Resource(string name) {
+        using var from = typeof(Front).Assembly.GetManifestResourceStream(name)
+            ?? throw new InvalidOperationException($"puckc was built without src/compiler/seed/{name}");
         using var reader = new StreamReader(from, Encoding.UTF8);
         return reader.ReadToEnd();
+    }
+
+    // ---- the cycles of calls
+
+    /// <summary>The most names and calls that <c>Cycles.number</c> takes.</summary>
+    const int MostNames = 65536, MostCalls = 131072;
+
+    /// <summary>Whether this thread is making the code of the seed, and is answered from <see cref="Answers"/>.</summary>
+    [ThreadStatic] static bool seeding;
+    /// <summary>What hears each answer that this thread is given, while <c>puckc seed</c> gathers the answers to keep.</summary>
+    [ThreadStatic] static Action<IReadOnlyList<string>, int[], int[]>? heard;
+
+    /// <summary>Has the search in Puck answer whoever asks for the cycles of calls (<see cref="Recursion.Search"/>). The compiler does this when it is loaded.</summary>
+    public static void Serve() => Recursion.Search = Cycles;
+
+    /// <summary>
+    /// What the search answered while the code of the seed was made, as <c>puckc seed</c> wrote it beside the seed: each name that lies on a cycle of calls, with the
+    /// cycle and with the cycle that is left without the calls of counted names. The seed's own code cannot be asked before it stands, so making it is answered from here,
+    /// by what the compiler before this one found.
+    /// </summary>
+    public static string Answers { get; } = Resource("front.cycles");
+
+    static readonly Lazy<Dictionary<string, (int Cycle, int Proved)>> kept = new(() => {
+        var all = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
+        foreach (var line in Answers.Split('\n', StringSplitOptions.RemoveEmptyEntries)) {
+            var parts = line.Split('\t');
+            all[parts[0]] = (int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture), int.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture));
+        }
+        return all;
+    });
+
+    /// <summary>The cycles of calls among <paramref name="names"/>, as <see cref="Recursion.Search"/> asks for them, by <c>src/compiler/cycles.puck</c>.</summary>
+    public static (int[] Cycle, int[] Proved) Cycles(IReadOnlyList<string> names, IReadOnlyList<(int From, int To)> calls, IReadOnlyList<bool> counted) {
+        var (cycle, proved) = (new int[names.Count], new int[names.Count]);
+        if (seeding) {
+            // The kept numbers name cycles; here they count from 1 in the order in which the names bring them up.
+            var (first, second) = (new Dictionary<int, int>(), new Dictionary<int, int>());
+            for (var i = 0; i < names.Count; i++) {
+                if (!kept.Value.TryGetValue(names[i], out var of)) continue;
+                if (of.Cycle != 0) cycle[i] = first.TryGetValue(of.Cycle, out var a) ? a : first[of.Cycle] = first.Count + 1;
+                if (of.Proved != 0) proved[i] = second.TryGetValue(of.Proved, out var b) ? b : second[of.Proved] = second.Count + 1;
+            }
+            return (cycle, proved);
+        }
+        cycle = Numbered(names, calls);
+        // Again among the names on cycles, without the calls of those that count their open calls.
+        var on = Enumerable.Range(0, names.Count).Where(i => cycle[i] != 0).ToArray();
+        if (on.Length > 0) {
+            var place = new int[names.Count];
+            Array.Fill(place, -1);
+            for (var k = 0; k < on.Length; k++) place[on[k]] = k;
+            var left = Numbered([.. on.Select(i => names[i])], [.. calls.Where(c => place[c.From] >= 0 && place[c.To] >= 0 && !counted[c.To]).Select(c => (place[c.From], place[c.To]))]);
+            for (var k = 0; k < on.Length; k++) proved[on[k]] = left[k];
+        }
+        heard?.Invoke(names, cycle, proved);
+        return (cycle, proved);
+    }
+
+    /// <summary>The number of each name's cycle, from 1, or 0, by one call of <c>Front.cycles</c>.</summary>
+    static int[] Numbered(IReadOnlyList<string> names, IReadOnlyList<(int From, int To)> calls) {
+        var numbers = new int[names.Count];
+        if (names.Count == 0) return numbers;
+        if (made.Value.Cycles == 0) {
+            throw new InvalidOperationException("this puckc was built with a seed from before the search for cycles of calls was in it: build it from a tree whose src/compiler/seed is whole");
+        }
+        if (names.Count > MostNames || calls.Count > MostCalls) {
+            throw new InvalidOperationException($"{names.Count:N0} functions with {calls.Count:N0} calls between them are more than the search for cycles of calls takes ({MostNames:N0} and {MostCalls:N0}, src/compiler/cycles.puck)");
+        }
+        // One block: the table, the text of all names, where each name lies in it, the calls by those places, the numbers, the work and the slots.
+        var starts = new int[names.Count + 1];
+        for (var i = 0; i < names.Count; i++) starts[i + 1] = starts[i] + Encoding.UTF8.GetByteCount(names[i]);
+        var slots = 1;
+        while (slots < 2 * names.Count) slots *= 2;
+        var words = 9 * names.Count + 3 * calls.Count + 1;
+        long text = 128, named = text + (starts[^1] + 8 & ~7), called = named + 8L * names.Count, numbered = called + 16L * calls.Count;
+        long work = numbered + (4L * names.Count + 8 & ~7), slotted = work + (4L * words + 8 & ~7), total = slotted + 8L * slots;
+        var memory = (byte*)NativeMemory.AllocZeroed((nuint)total);
+        try {
+            for (var i = 0; i < names.Count; i++) {
+                Encoding.UTF8.GetBytes(names[i], new Span<byte>(memory + text + starts[i], starts[i + 1] - starts[i]));
+                (*(uint*)(memory + named + 8 * i), *(uint*)(memory + named + 8 * i + 4)) = ((uint)starts[i], (uint)starts[i + 1]);
+            }
+            for (var k = 0; k < calls.Count; k++) {
+                var call = (uint*)(memory + called + 16 * k);
+                (call[0], call[1], call[2], call[3]) = ((uint)starts[calls[k].From], (uint)starts[calls[k].From + 1], (uint)starts[calls[k].To], (uint)starts[calls[k].To + 1]);
+            }
+            (*(uint*)memory, *(uint*)(memory + 4), *(uint*)(memory + 8), *(uint*)(memory + 12), *(uint*)(memory + 64)) = ((uint)starts[^1], (uint)names.Count, (uint)calls.Count, (uint)words, (uint)slots);
+            (*(nint*)(memory + 16), *(nint*)(memory + 24), *(nint*)(memory + 32)) = ((nint)(memory + text), (nint)(memory + named), (nint)(memory + called));
+            (*(nint*)(memory + 40), *(nint*)(memory + 48), *(nint*)(memory + 56)) = ((nint)(memory + numbered), (nint)(memory + work), (nint)(memory + slotted));
+            var answer = ((delegate* unmanaged<nint, long>)made.Value.Cycles)((nint)memory);
+            if (answer < 0) {
+                throw new InvalidOperationException($"the search for cycles of calls refused {names.Count:N0} names and {calls.Count:N0} calls (it answered {answer}): a name stands twice among them, or its room is short");
+            }
+            for (var i = 0; i < names.Count; i++) numbers[i] = (int)*(uint*)(memory + numbered + 4 * i);
+            return numbers;
+        } finally {
+            NativeMemory.Free(memory);
+        }
+    }
+
+    /// <summary>
+    /// The answers that making the code of <paramref name="seed"/> asks of the search, for both conventions by which a caller enters it, as the text that
+    /// <c>src/compiler/seed/front.cycles</c> holds: a line for each name on a cycle, with the number of its cycle and of the one that is left without the calls of
+    /// counted names, a tab between them, in the order of the names. A name gets the same line whichever question brings it up; if two questions disagree
+    /// about one, the answers cannot be kept by name, and this says so.
+    /// </summary>
+    public static string Asked(string seed) {
+        var module = Pir.Parser.Parse(seed);
+        string[] there = [.. Called.Where(c => module.Functions.Any(f => f.Name == c))];
+        // A cycle is known by the least of its names.
+        var (cycles, without) = (new SortedDictionary<string, string>(StringComparer.Ordinal), new SortedDictionary<string, string>(StringComparer.Ordinal));
+        void Keep(SortedDictionary<string, string> into, IReadOnlyList<string> names, int[] numbers) {
+            var least = Enumerable.Range(0, names.Count).Where(i => numbers[i] != 0).GroupBy(i => numbers[i]).ToDictionary(g => g.Key, g => g.Select(i => names[i]).Min(StringComparer.Ordinal)!);
+            for (var i = 0; i < names.Count; i++) {
+                // No cycle is an answer too: a name that one question finds on a cycle and another does not cannot be kept by name either.
+                var of = numbers[i] == 0 ? "" : least[numbers[i]];
+                if (into.TryGetValue(names[i], out var before) && before != of) {
+                    static string Said(string cycle) => cycle.Length == 0 ? "on no cycle" : $"on the cycle of `{cycle}`";
+                    throw new InvalidOperationException($"`{names[i]}` lies {Said(before)} for one question and {Said(of)} for another: the answers for the seed cannot be kept by name");
+                }
+                into[names[i]] = of;
+            }
+        }
+        heard = (names, cycle, proved) => {
+            Keep(cycles, names, cycle);
+            Keep(without, names, proved);
+        };
+        try {
+            foreach (var convention in new[] { Convention.Win64, Convention.SysV }) {
+                var entered = module with { Functions = module.Functions.Select(f => there.Contains(f.Name) ? f with { Inbound = convention } : f).ToArray() };
+                Linker.Compile(entered, there.Select(c => Thunks.Inbound(c).Name), true);
+            }
+        } finally {
+            heard = null;
+        }
+        // A routine that called itself would be asked about at the start without an answer here.
+        if (!Recursion.Of(Routines.Written.Value).IsEmpty) {
+            throw new InvalidOperationException("a routine of the back end lies on a cycle of calls, and the answers that are kept for the start hold only the seed's own functions");
+        }
+        var leasts = cycles.Values.Concat(without.Values).Where(c => c.Length > 0).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select((name, k) => (name, k)).ToDictionary(x => x.name, x => x.k + 1, StringComparer.Ordinal);
+        var text = new StringBuilder();
+        foreach (var name in cycles.Keys.Where(n => cycles[n].Length > 0 || without[n].Length > 0)) {
+            text.Append(name).Append('\t').Append(cycles[name].Length > 0 ? leasts[cycles[name]] : 0).Append('\t').Append(without[name].Length > 0 ? leasts[without[name]] : 0).Append('\n');
+        }
+        return text.ToString();
     }
 
     /// <summary>The seed that this compiler makes of the sources under <paramref name="home"/>: the modules of <c>src/compiler</c> with what they use of <c>src/std</c>, linked, as PIR text.</summary>
