@@ -57,11 +57,11 @@ export fn compare(a: [u64], b: [u64]) -> i32? {
   let an = significant(a = a) else { return none }
   let bn = significant(a = b) else { return none }
   if an != bn { return if an < bn then -1 else 1 }
-  var k: u64 in 0..=most_words = an
-  while k > 0 bound most_words {
-    let (x, y) = (word(a, k - 1), word(b, k - 1))
-    if x != y { return if x < y then -1 else 1 }
-    k -= 1
+  let x = a[0..an]
+  let y = b[0..an]
+  for k in 0..an {
+    let (p, q) = (x[an - 1 - k], y[an - 1 - k])
+    if p != q { return if p < q then -1 else 1 }
   }
   return 0
 }
@@ -80,31 +80,57 @@ positional fn is_clear(of: [u64], from: u64) -> bool {
   return true
 }
 
+// Adds [block] words and returns the carry out of them. It stays in the processor's flag from word to word, and between
+// two calls that follow each other.
+fn add_block(to: &[u64], a: [u64], b: [u64], carry: bool) -> bool where length(to) >= block and length(a) >= block and length(b) >= block {
+  let s0 = add_carry(a = a[0], b = b[0], carry = carry)
+  let s1 = add_carry(a = a[1], b = b[1], carry = s0.carry)
+  let s2 = add_carry(a = a[2], b = b[2], carry = s1.carry)
+  let s3 = add_carry(a = a[3], b = b[3], carry = s2.carry)
+  to[0] = s0.sum
+  to[1] = s1.sum
+  to[2] = s2.sum
+  to[3] = s3.sum
+  return s3.carry
+}
+
+// Subtracts [block] words and returns the borrow out of them. It stays in the processor's flag from word to word, and between
+// two calls that follow each other.
+fn subtract_block(to: &[u64], a: [u64], b: [u64], borrow: bool) -> bool where length(to) >= block and length(a) >= block and length(b) >= block {
+  let s0 = sub_borrow(a = a[0], b = b[0], borrow = borrow)
+  let s1 = sub_borrow(a = a[1], b = b[1], borrow = s0.borrow)
+  let s2 = sub_borrow(a = a[2], b = b[2], borrow = s1.borrow)
+  let s3 = sub_borrow(a = a[3], b = b[3], borrow = s2.borrow)
+  to[0] = s0.difference
+  to[1] = s1.difference
+  to[2] = s2.difference
+  to[3] = s3.difference
+  return s3.borrow
+}
+
 /// Writes `a + b` to [out], which may be [a] or [b] itself. False if it does not fit.
 export fn add(a: [u64], b: [u64], out: &[u64]) -> bool {
   let n = length(out)
   let an = length(a)
   let bn = length(b)
   if an > most_words or bn > most_words or n > most_words { return false }
-  // The words that all three have, by [block], within which the carry stays in the processor's flag.
+  // The words that all three have.
   let both = min(an, bn, n)
   let x = a[0..both]
   let y = b[0..both]
   let z = &out[0..both]
   var carry = false
-  for k in 0..both / block {
-    let p = x[k * block..k * block + block]
-    let q = y[k * block..k * block + block]
-    let to = &z[k * block..k * block + block]
-    let s0 = add_carry(a = p[0], b = q[0], carry = carry)
-    let s1 = add_carry(a = p[1], b = q[1], carry = s0.carry)
-    let s2 = add_carry(a = p[2], b = q[2], carry = s1.carry)
-    let s3 = add_carry(a = p[3], b = q[3], carry = s2.carry)
-    to[0] = s0.sum
-    to[1] = s1.sum
-    to[2] = s2.sum
-    to[3] = s3.sum
-    carry = s3.carry
+  for k in 0..both / (2 * block) {
+    let p = x[k * 2 * block..k * 2 * block + 2 * block]
+    let q = y[k * 2 * block..k * 2 * block + 2 * block]
+    let to = &z[k * 2 * block..k * 2 * block + 2 * block]
+    carry = add_block(to = &to[0..block], a = p[0..block], b = q[0..block], carry = carry)
+    carry = add_block(to = &to[block..], a = p[block..], b = q[block..], carry = carry)
+  }
+  let done = both / (2 * block) * (2 * block)
+  if done + block <= both {
+    let end = done + block
+    carry = add_block(to = &z[done..end], a = x[done..end], b = y[done..end], carry = carry)
   }
   for i in both / block * block..both {
     let s = add_carry(a = x[i], b = y[i], carry = carry)
@@ -143,19 +169,17 @@ export fn subtract(a: [u64], b: [u64], out: &[u64]) -> bool {
   let y = b[0..both]
   let z = &out[0..both]
   var borrow = false
-  for k in 0..both / block {
-    let p = x[k * block..k * block + block]
-    let q = y[k * block..k * block + block]
-    let to = &z[k * block..k * block + block]
-    let s0 = sub_borrow(a = p[0], b = q[0], borrow = borrow)
-    let s1 = sub_borrow(a = p[1], b = q[1], borrow = s0.borrow)
-    let s2 = sub_borrow(a = p[2], b = q[2], borrow = s1.borrow)
-    let s3 = sub_borrow(a = p[3], b = q[3], borrow = s2.borrow)
-    to[0] = s0.difference
-    to[1] = s1.difference
-    to[2] = s2.difference
-    to[3] = s3.difference
-    borrow = s3.borrow
+  for k in 0..both / (2 * block) {
+    let p = x[k * 2 * block..k * 2 * block + 2 * block]
+    let q = y[k * 2 * block..k * 2 * block + 2 * block]
+    let to = &z[k * 2 * block..k * 2 * block + 2 * block]
+    borrow = subtract_block(to = &to[0..block], a = p[0..block], b = q[0..block], borrow = borrow)
+    borrow = subtract_block(to = &to[block..], a = p[block..], b = q[block..], borrow = borrow)
+  }
+  let done = both / (2 * block) * (2 * block)
+  if done + block <= both {
+    let end = done + block
+    borrow = subtract_block(to = &z[done..end], a = x[done..end], b = y[done..end], borrow = borrow)
   }
   for i in both / block * block..both {
     let s = sub_borrow(a = x[i], b = y[i], borrow = borrow)
@@ -215,8 +239,9 @@ positional fn multiply_row(to: &[u64], of: [u64], by: u64, plus: u64) -> u64 {
   return over
 }
 
-// Adds `of * by` to the lowest words of [to] and returns the word that goes over them. A turn adds up the products with
-// one carry and then adds them to the words with another, so that each of the two can stay in the flag.
+// Adds `of * by` to the lowest words of [to] and returns the word that goes over them. A turn adds the low halves of its
+// products to the words with one carry, and then the high halves with another, so that each of the two can stay in the
+// flag. What the turn before leaves comes in with the second, so that a turn waits for only that one.
 positional fn add_row(to: &[u64], of: [u64], by: u64) -> u64 {
   let n = min(length(of), length(to))
   let x = of[0..n]
@@ -229,15 +254,15 @@ positional fn add_row(to: &[u64], of: [u64], by: u64) -> u64 {
     let p1 = mul_wide(p[1], by)
     let p2 = mul_wide(p[2], by)
     let p3 = mul_wide(p[3], by)
-    let s0 = add_carry(a = wrap(p0), b = over, carry = false)
-    let s1 = add_carry(a = wrap(p1), b = wrap(p0 >> 64), carry = s0.carry)
-    let s2 = add_carry(a = wrap(p2), b = wrap(p1 >> 64), carry = s1.carry)
-    let s3 = add_carry(a = wrap(p3), b = wrap(p2 >> 64), carry = s2.carry)
+    let s0 = add_carry(a = wrap(p0), b = r[0], carry = false)
+    let s1 = add_carry(a = wrap(p1), b = r[1], carry = s0.carry)
+    let s2 = add_carry(a = wrap(p2), b = r[2], carry = s1.carry)
+    let s3 = add_carry(a = wrap(p3), b = r[3], carry = s2.carry)
     let s4 = add_carry(a = wrap(p3 >> 64), b = 0, carry = s3.carry)
-    let t0 = add_carry(a = s0.sum, b = r[0], carry = false)
-    let t1 = add_carry(a = s1.sum, b = r[1], carry = t0.carry)
-    let t2 = add_carry(a = s2.sum, b = r[2], carry = t1.carry)
-    let t3 = add_carry(a = s3.sum, b = r[3], carry = t2.carry)
+    let t0 = add_carry(a = s0.sum, b = over, carry = false)
+    let t1 = add_carry(a = s1.sum, b = wrap(p0 >> 64), carry = t0.carry)
+    let t2 = add_carry(a = s2.sum, b = wrap(p1 >> 64), carry = t1.carry)
+    let t3 = add_carry(a = s3.sum, b = wrap(p2 >> 64), carry = t2.carry)
     over = add_carry(a = s4.sum, b = 0, carry = t3.carry).sum
     r[0] = t0.sum
     r[1] = t1.sum
@@ -332,6 +357,11 @@ positional fn joined(high: u64, low: u64, shift: u64 in 0..64) -> u64 {
   return wrap(high << shift) | ((low >> 1) >> (63 - shift))
 }
 
+// The lowest word of the two after a shift to the right.
+positional fn shifted_pair(high: u64, low: u64, shift: u64 in 0..64) -> u64 {
+  return (low >> shift) | wrap(wrap(high << 1) << (63 - shift))
+}
+
 // `(2¹²⁸ - 1) / d - 2⁶⁴`, by which a division by [d] becomes multiplications (Möller and Granlund, Improved division by
 // invariant integers, 2011).
 positional fn reciprocal(d: u64 in 1 << 63..=greatest(u64)) -> u64 {
@@ -345,10 +375,11 @@ positional struct Part { quotient: u64 rest: u64 }
 positional fn divided(high: u64, low: u64, d: u64, v: u64) -> Part {
   let guess: u128 = wrap(mul_wide(v, high) + ((u128(high) << 64) | low))
   let below: u64 = wrap(guess)
-  let q: u64 = wrap((guess >> 64) + 1)
-  let r: u64 = wrap(low - u128(q) * d)
+  let q: u64 = wrap(guess >> 64)
+  // The guess is one more than `q`. Its product is taken away in two steps, of which the first waits for nothing.
+  let r: u64 = wrap(wrap(low - d) - wrap(q * d))
   let over = r > below
-  let q1 = if over then wrap(q - 1) else q
+  let q1 = if over then q else wrap(q + 1)
   let r1 = if over then wrap(r + d) else r
   if r1 >= d { return Part(wrap(q1 + 1), wrap(r1 - d)) }
   return Part(q1, r1)
@@ -374,15 +405,17 @@ export fn divide_word(a: [u64], by: u64 in 1..=greatest(u64), quotient: &[u64]) 
   let v = reciprocal(d)
   var high = x[an - 1]
   var rest = joined(0, high, shift)
-  for k in 0..an {
-    let i = an - 1 - k
-    let low = if i > 0 then x[i - 1] else 0
+  for k in 1..an {
+    let i = an - k
+    let low = x[i - 1]
     let part = divided(rest, joined(high, low, shift), d, v)
     z[i] = part.quotient
     rest = part.rest
     high = low
   }
-  return rest >> shift
+  let part = divided(rest, wrap(high << shift), d, v)
+  z[0] = part.quotient
+  return part.rest >> shift
 }
 
 // The [reciprocal] of the two words [d1] and [d0]: `(2¹⁹² - 1) / d - 2⁶⁴` (algorithm 6 there).
@@ -479,12 +512,19 @@ export fn shift_left(a: [u64], by: u64, out: &[u64]) -> bool {
   let n = length(out)
   let size = bits(a = a) else { return false }
   if n > most_words { return false }
-  let whole = by / 64
+  let whole = min(by / 64, n)
   let part = by % 64
-  for k in 0..n {
-    let i = n - 1 - k
-    out[i] = if i < whole then 0 else shifted(of = a, at = i - whole, from = 64 - part)
+  let to = &out[whole..n]
+  let count = min(length(a), length(to))
+  for i in 0..whole { out[i] = 0 }
+  if count > 0 {
+    let x = a[0..count]
+    to[0] = x[0] << part
+    let more = &to[1..count]
+    for i in 0..length(more) { more[i] = joined(x[i + 1], x[i], part) }
   }
+  if count < length(to) { to[count] = if count > 0 then joined(0, a[count - 1], part) else 0 }
+  for i in count + 1..length(to) { to[i] = 0 }
   return size == 0 or by <= n * 64 - size
 }
 
@@ -493,11 +533,21 @@ export fn shift_right(a: [u64], by: u64, out: &[u64]) -> bool {
   let n = length(out)
   let size = bits(a = a) else { return false }
   if n > most_words { return false }
-  let whole = by / 64
+  let whole = min(by / 64, length(a))
   let part = by % 64
-  for i in 0..n {
-    out[i] = if whole > most_words then 0 else shifted(of = a, at = i + whole + 1, from = part)
+  let x = a[whole..]
+  let count = length(x)
+  if count > 0 {
+    // Each word with the one above it. The highest has none.
+    let above = x[1..]
+    let pairs = min(length(above), n)
+    let to = &out[0..pairs]
+    let p = above[0..pairs]
+    let q = x[0..pairs]
+    for i in 0..pairs { to[i] = shifted_pair(p[i], q[i], part) }
+    if length(above) < n { out[length(above)] = x[length(above)] >> part }
   }
+  for i in count..n { out[i] = 0 }
   return size <= by or size - by <= n * 64
 }
 
