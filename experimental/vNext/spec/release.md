@@ -1,6 +1,6 @@
 # Release
 
-[Canonical texts](../bootstrap/Formats/Release.cs) and [local records](../src/stub/records.puck)
+[Canonical texts](../bootstrap/Formats/Release.cs) and [local records](../src/stub/installs.puck)
 share the [wire conventions](README.md#conventions) except where specified.
 
 ## 0. Signatures and names
@@ -71,7 +71,7 @@ A published head alone cannot switch a running world ([input §6](input.md)).
 
 ## 4. The install record and the selector
 
-The store path fits in 512 bytes. The install record is one struct of 344 bytes (`src/stub/records.puck`), kept twice, in
+The store path fits in 512 bytes. The install record is one struct of 344 bytes (`src/stub/installs.puck`), kept twice, in
 `<store>/install-a` and `<store>/install-b`:
 
 ```

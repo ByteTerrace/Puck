@@ -6,7 +6,7 @@
 /// damages at most one. The entries that a save changes are first moved into the store together, as one file, a
 /// [Round]. From then on they count, and whoever finds that file moves them into the index if the one who wrote it did
 /// not get to it. This module is raw because records are copied verbatim to and from disk.
-raw module Records
+raw module Installs
 import Os
 import Boots
 import Bytes
