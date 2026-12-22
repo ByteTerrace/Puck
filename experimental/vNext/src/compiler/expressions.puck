@@ -923,6 +923,12 @@ positional fn way(c: &Checking.Checking, node: u32, want: Checking.Want, cut: Ki
   return if cut == .none then expression(&c, node, want) else low(&c, node, cut)
 }
 
+// Whether [node] is a variant without the name of its enum.
+positional fn is_nameless(c: &Checking.Checking, node: u32) -> bool {
+  let inner = ungrouped(&c, node)
+  return c.kind(if c.kind(inner) == .Invoke then c.part(inner, 0) else inner) == .Dotted
+}
+
 // The choice [node] with both of its ways like that.
 positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: Kinds.Kind) -> Checking.Found {
   let asked = condition(&c, c.part(node, 0))
@@ -932,11 +938,19 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
   }
   let ask = Operators.held(&c, asked)
   let mark = c.learned.mark()
+  var to = want
+  if want.type == 0 and is_nameless(&c, c.part(node, 1)) and not is_untyped(&c, c.part(node, 2)) {
+    // The other way says of which enum the variant is.
+    learn(&c, ask, false)
+    let type = probed(&c, c.part(node, 2))
+    let _ = c.learned.leave(&c.draft, mark)
+    to.type = if Enums.is_choice(&c, type) then type else 0
+  }
   learn(&c, ask, true)
   let was = c.draft.open()
   let first = c.calls.count
   let outer = Elses.aside(&c)
-  var a = valued(&c, c.part(node, 1), way(&c, c.part(node, 1), want, cut))
+  var a = valued(&c, c.part(node, 1), way(&c, c.part(node, 1), to, cut))
   let second = c.calls.count
   a.range = c.range(a)
   Records.reach(&c, a)
@@ -944,7 +958,10 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
   let _ = c.learned.leave(&c.draft, mark)
   learn(&c, ask, false)
   let _ = c.draft.open()
-  var b = valued(&c, c.part(node, 2), way(&c, c.part(node, 2), Natives.beside(want, a), cut))
+  // What names its enum does not need to hear of it.
+  let is_told = a.gives != .parts or not Enums.is_choice(&c, a.type) or is_untyped(&c, c.part(node, 2))
+  let beside = if is_told then Natives.beside(want, a) else want
+  var b = valued(&c, c.part(node, 2), way(&c, c.part(node, 2), beside, cut))
   c.fails = outer
   b.range = c.range(b)
   Records.reach(&c, b)
