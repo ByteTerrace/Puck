@@ -1,0 +1,48 @@
+/// A file is known by the hash of what it holds, and a release pins the one that it wants. What was pinned was read
+/// from elsewhere, so it can be of any length: of another it is just not the same.
+module Pinned
+struct File { size: u32 hash: [u8; 32] }
+struct Mark { a: u32 b: u32 }
+state { files: [File; 4] marks: [Mark; 40] }
+
+fn is_pinned(file: &File, pinned: [u8]) -> bool { return file.hash == pinned }
+
+// The same, asked from each side, of the array and of a view of it.
+property(pinned: [u8]) {
+  let own = stack(State)
+  let same = length(pinned) == 32 and is_blank(v = pinned)
+  is_pinned(file = &own.files[1], pinned = pinned) == same
+  (pinned == own.files[1].hash) == same
+  (own.files[1].hash[..] == pinned) == same
+  (pinned != own.files[1].hash[..]) != same
+  given(hash = own.files[1].hash[..], pinned = pinned) == same
+}
+example {
+  let own = stack(State)
+  let pinned = stack([u8; 33])
+  is_pinned(file = &own.files[0], pinned = pinned[0..32])
+  not is_pinned(file = &own.files[0], pinned = pinned)
+  not is_pinned(file = &own.files[0], pinned = pinned[0..31])
+  not is_pinned(file = &own.files[0], pinned = "")
+  for i in 0..32 {
+    pinned[i] = 1
+    not is_pinned(file = &own.files[0], pinned = pinned[0..32])
+    pinned[i] = 0
+  }
+}
+
+fn is_blank(v: [u8]) -> bool { return all(for x in v { x == 0 }) }
+fn given(hash: [u8; 32], pinned: [u8]) -> bool { return hash == pinned }
+
+// More than a few bytes, of structs.
+fn are_marked(own: &State, marks: [Mark]) -> bool { return own.marks == marks }
+
+example {
+  let own = stack(State)
+  let marks = stack([Mark; 41])
+  are_marked(own = &own, marks = marks[0..40])
+  not are_marked(own = &own, marks = marks)
+  not are_marked(own = &own, marks = marks[0..39])
+  marks[39].b = 1
+  not are_marked(own = &own, marks = marks[0..40])
+}
