@@ -1,0 +1,69 @@
+// A world for each party that has gone to a dungeon: `by` in the head of a world. Two askers of one party meet there.
+module Dungeon
+
+export state { cleared: u32 = 0 }
+
+/// Clears room [room] and returns how many this party has cleared by now.
+export fn clear(self: &State, who: asker in 0..8, party: u32, room: u32 in 0..4) -> u32 {
+  self.cleared = sat(self.cleared + (1 + room))
+  return self.cleared
+}
+
+/// Returns after a second how many rooms the party had cleared by then.
+export script rest(who: asker in 0..8, party: u32) -> u32 {
+  wait 1 second
+  return cleared
+}
+
+world dungeon by party {
+  rate 60
+  Dungeon()
+  export clear = Dungeon.clear
+  export rest = Dungeon.rest
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+module Raids
+import Dungeon
+
+input raids: [Dungeon.clear; 4]
+input naps: [Dungeon.rest; 4]
+
+state { sums: [u32; 8] = 0 rests: u32 = 0 next: u32 = 0 }
+
+tick {
+  for i in 0..4 {
+    if let sum = raids[i].answer {
+      if let asked = raids[i].question { sums[asked.party % 8] = max(sums[asked.party % 8], sum) }
+    }
+    if let _ = naps[i].answer { rests = sat(rests + 1) }
+    if not raids[i].waits {
+      let _ = raids[i].ask(party = next % 5, room = next % 4)
+      next = wrap(next + 1)
+    }
+    if not naps[i].waits { let _ = naps[i].ask(party = next % 5) }
+  }
+}
+
+example {
+  let own = stack(State)
+  let raids = stack([Dungeon.clear; 4])
+  let naps = stack([Dungeon.rest; 4])
+  tick(own = &own, raids = raids, naps = naps)
+  raids[3].waits and naps[3].waits and own.next == 4
+}
+
+world left {
+  rate 60
+  port raids from dungeon.clear
+  port naps from dungeon.rest
+  Raids(raids = raids, naps = naps)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+world right {
+  rate 30
+  port raids from dungeon.clear
+  port naps from dungeon.rest
+  Raids(raids = raids, naps = naps)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

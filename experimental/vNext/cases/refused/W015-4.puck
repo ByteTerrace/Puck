@@ -1,0 +1,23 @@
+module Bank
+state { gold: u32 = 0 }
+export fn pay(self: &State, who: asker in 0..8) { self.gold = sat(self.gold + 1) }
+world bank {
+  rate 60
+  Bank()
+  export pay = Bank.pay
+  budget { cpu 8 KiB, gpu 1 MiB }
+}
+
+module Dungeon
+import Bank
+input chest: Bank.pay
+state { cleared: u32 = 0 }
+export fn clear(self: &State, who: asker in 0..8, party: u32) { self.cleared = sat(self.cleared + 1) }
+tick { if cleared == 9 and not chest.waits { let _ = chest.ask() } }
+world dungeon by party {
+  rate 60
+  port chest from bank.pay // says W015
+  Dungeon(chest = chest)
+  export clear = Dungeon.clear
+  budget { cpu 8 KiB, gpu 1 MiB }
+}

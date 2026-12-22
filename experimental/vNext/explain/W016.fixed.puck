@@ -1,0 +1,11 @@
+module Dungeon
+state { cleared: u32 = 0 }
+export fn clear(self: &State, who: asker in 0..8, party: u32) { self.cleared = sat(self.cleared + 1) }
+export fn leave(self: &State, who: asker in 0..8, party: u32) { self.cleared = 0 }
+world dungeon by party {
+  rate 60
+  Dungeon()
+  export clear = Dungeon.clear
+  export leave = Dungeon.leave
+  budget { cpu 8 KiB, gpu 1 MiB }
+}

@@ -95,7 +95,8 @@ export struct Ask {
   places: u32 stride: u32              /// number of records, and bytes from one to the next
   question_at: u32 answer_at: u32      /// offsets of the optional question and answer in a record
   new: bool            /// each question starts a world of its own
-  first: u32           /// with [new]: place in the plan's list of started worlds of the one for the first record
+  key_at: u32 key_bytes: u32           /// where the optional question has the key of the world that it goes to, if any
+  first: u32           /// if it [begins] worlds: place of the first record in the list that [starts] counts
   source: [u8]         /// the text "world.export" naming the function
   world: u32 function: u32     /// index in the node of the world that [source] names, and of its function, or `none`
 }
@@ -344,8 +345,11 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
     let new = r.half()
     if new > 1 { return .port }
     asks[i].new = new == 1
+    asks[i].key_at = r.word()
+    asks[i].key_bytes = r.word()
+    if asks[i].new and asks[i].key_bytes != 0 { return .port }
     asks[i].first = started
-    if asks[i].new { started = sat(started + asks[i].places) }
+    if asks[i].begins() { started = sat(started + asks[i].places) }
     asks[i].source = r.string()
   }
 
@@ -661,6 +665,7 @@ export fn dress(p: &Plan) -> Refusals.Why {
     let ask = &asks[i]
     let end = max(u64(ask.question_at) + ask.question.bytes, u64(ask.answer_at) + ask.answer.bytes)
     if max(end, ask_head) > ask.stride { return .outside }
+    if ask.key_bytes != 0 and u64(ask.key_at) + ask.key_bytes > ask.question.bytes { return .outside }
   }
   let answers = p.answers
   for i in 0..length(answers) {
@@ -750,11 +755,14 @@ export fn join(answer: &Answer, state: &[u8], asker: u32, world: [u8; 32], place
   store(u32, head[place_at..], place)
 }
 
-/// Returns how many places of [p] start a world with their questions (at most 65535 in an opened plan).
+/// Returns whether questions of [ask] start worlds: one for each question, or one for each key.
+export fn begins(ask: &Ask) -> bool { return ask.new or ask.key_bytes != 0 }
+
+/// Returns how many places of [p] can start a world with a question (at most 65535 in an opened plan).
 export fn starts(p: &Plan) -> u32 in 0..=65535 {
   let asks = p.asks
   let last = &asks[wrap(length(asks) - 1)] else { return 0 }
-  return min(if last.new then sat(last.first + last.places) else last.first, 65535)
+  return min(if last.begins() then sat(last.first + last.places) else last.first, 65535)
 }
 
 /// Returns the arena offset of the record of a place of [ask].
