@@ -249,6 +249,9 @@ fn rejected(v: fixed64x3, axis: fixed64x3 in -1..=1) -> fixed64x3 {
 export fn project_direction(v: fixed64x3, normal: fixed64x3 in -1..=1) -> fixed64x3 in -1..=1 {
   let unit = normalize_or_zero(v = v)
   if normal == 0 { return unit }
+  // The length of a rounded normal is not exactly 1. So a few raw steps would be left of a direction along it, and they
+  // would count as a full one.
+  if unit == normal or unit == -normal { return (0, 0, 0) }
   // Inlined copy of [rejected] so the checker preserves lane range proofs for [divided].
   let along: fixed64 = sum(unit * normal)
   let across: fixed64x3 = normal * along
@@ -276,6 +279,9 @@ example {
   // Short rejection whose square root rounds up; rounding down would increase z's magnitude by 1 raw step.
   let short: fixed64x3 = (-2.3529205322265625, -2.375946044921875, -1.8629150390625)
   raw(project_direction(v = short, normal = tilt)) == (405, -405, -65533)
+  // The rounded normal is a little longer than 1, so a heading along it leaves a residual along it too.
+  let up = normalize_or_zero(v = (1, 1, 1))
+  project_direction(v = (1, 1, 1), normal = up) == 0 and project_direction(v = (-2, -2, -2), normal = up) == 0
 }
 
 // Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:272`, projecting nearby
