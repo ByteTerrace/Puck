@@ -763,8 +763,8 @@ public sealed partial class Checker {
                 },
                 lanes < goal ? StandAt(s.Span.End - (s.Text.EndsWith(')') ? 1 : 0), string.Concat(Enumerable.Repeat(s.Nodes.Count == 0 ? "0, " : ", 0", goal - lanes)).TrimEnd(' ', ',')) : Stand(s.Span, Zero(new Ty.Plain(PType.Vec(element.Type.Kind, goal)))));
         }
-        // There are no vectors of long numbers. A tuple of them is a struct, so that `let (a, b) = (x, y)` takes it apart as any other.
-        if (element.Type.IsWide) return new Build(new Ty.Record($"({string.Join(", ", parts.Select(_ => element))})", [.. parts.Select((_, i) => ("xyzw"[i..(i + 1)], (Ty)element))]), parts.ToArray());
+        // There are no vectors of long numbers or of addresses. A tuple of them is a struct, so that `let (a, b) = (x, y)` takes it apart as any other.
+        if (element.Type.IsWide || element.Type.Kind == Kind.Ptr) return new Build(new Ty.Record($"({string.Join(", ", parts.Select(_ => element))})", [.. parts.Select((_, i) => ("xyzw"[i..(i + 1)], (Ty)element))]), parts.ToArray());
         var vector = Vector(new Ty.Plain(PType.Vec(element.Type.Kind, lanes)), parts);
         if (!element.Type.IsFixed) return vector;
         if (parts.FirstOrDefault(p => p.LongNumber is not null) is { } longPart) return vector with { LongNumber = longPart.LongNumber };
