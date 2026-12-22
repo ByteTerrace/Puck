@@ -165,9 +165,14 @@ static partial class OpenLaws {
 
     // ---- The same function
 
-    /// <summary>Prints a function with its values named in order, constants by what they are, and without what the hand knows more of. Those claims are listed, to be compared apart.</summary>
+    /// <summary>Prints a function with its values named in order, constants by what they are, as parameters, and without what the hand knows more of. Those claims are listed, to be compared apart.</summary>
     static (string Text, List<(BigInteger Low, BigInteger High)> Claims) Plainly(Function f) {
         var (names, claims, count) = (new Dictionary<string, Value>(StringComparer.Ordinal), new List<(BigInteger, BigInteger)>(), 0);
+        var (constants, read) = (new HashSet<string>(StringComparer.Ordinal), new SortedDictionary<string, Value>(StringComparer.Ordinal));
+        Value Use(Value v) {
+            var named = names[v.Name];
+            return constants.Contains(named.Name) ? read[named.Name] = named : named;
+        }
         Value Define(Value v) => names[v.Name] = v with { Name = $"v{count++}" };
         Region Region(Region r) {
             var ps = r.Params.Select(Define).ToArray();
@@ -175,9 +180,10 @@ static partial class OpenLaws {
             foreach (var i in r.Body) {
                 if (i is Const c) {
                     names[c.Result.Name] = c.Result with { Name = $"{c.Result.Type}.{string.Join('.', c.Lanes)}" };
+                    constants.Add(names[c.Result.Name].Name);
                     continue;
                 }
-                var made = Rewrite.Map(i, v => names[v.Name], Define, Region);
+                var made = Rewrite.Map(i, Use, Define, Region);
                 if (made is Prove p) {
                     claims.Add((p.Low, p.High));
                     made = p with { Low = 0, High = 0, NotZero = false };
@@ -190,8 +196,15 @@ static partial class OpenLaws {
             }
             return new Region(ps, body.ToArray());
         }
+        var body = Region(f.Body);
+        var plain = f with {
+            Name = "f",
+            Body = body with { Params = [.. body.Params, .. read.Values] },
+            ParamBindings = [.. f.ParamBindings, .. read.Values.Select(_ => (Pir.Binding?)null)],
+            Holds = [.. f.Holds.Select(h => h.Times is { } n ? h with { Times = names[n.Name] } : h)],
+        };
         // The message of a loop that runs too long names its place.
-        return (Texts().Replace(Printer.Print(new Module("", [], [f with { Name = "f", Body = Region(f.Body) }])), "@text"), claims);
+        return (Texts().Replace(Printer.Print(new Module("", [], [plain])), "@text"), claims);
     }
 
     [GeneratedRegex("@'text[0-9a-f]+")]
