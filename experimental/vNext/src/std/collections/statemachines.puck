@@ -137,6 +137,24 @@ property(running: u64) {
   state_of(shifts = tallied, running = running) == (if long % 5 == 0 and long <= 25 then u8(long / 5) else reject)
 }
 
+// Side by side, the least word of a symbol is the shift that each state moves to, one behind another.
+property(moves: u64, wide: bool, count: u32 in 1..=10) {
+  let width: Width = if wide then .wide else .narrow
+  let states = min(count, if wide then 10 else 6)
+  let table = stack([u8; 10])
+  let shifts = stack([u8; 10])
+  var word: u64 = 0
+  for s in 0..states {
+    let to: u32 = (moves >> (4 * s)) % states
+    table[s] = u8(to)
+    shifts[s] = plain_shift(state = s, width = width) else { return false }
+    let goal = plain_shift(state = to, width = width) else { return false }
+    word = word | (u64(goal) << (shifts[s] & 63))
+  }
+  let own = shifts[0..states]
+  pack_symbol(table = table[0..states], symbols = 1, shifts = own, width = width, symbol = 0) == word
+}
+
 // ---- Running
 
 /// Returns the running value after all of [bytes], from [running]. Only the shift in the low bits of the running value

@@ -98,3 +98,11 @@ property(a: u32 in 0..0x110000, b: u32 in 0..0x110000) {
   let back = to_utf8(units = units, to = stack([u8; 8])) else { return false }
   back == whole
 }
+
+// Any three units are refused, or come back the same.
+property(a: u32 in 0..11, b: u32 in 0..11, c: u32 in 0..11) {
+  let units = stack([edges[a], edges[b], edges[c]])
+  let text = to_utf8(units = units, to = stack([u8; 9])) else { return true }
+  let back = from_utf8(text = text, to = stack([u16; 3])) else { return false }
+  back == units
+}
