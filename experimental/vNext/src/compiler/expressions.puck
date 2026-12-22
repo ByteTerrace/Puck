@@ -25,7 +25,8 @@ import Records
 import Operators
 import Optionals
 import Payloads
-import Sha256
+import Quotes
+import Tables
 import Types
 import Views
 import Wordwise
@@ -202,6 +203,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   }
   if what.means == .constant {
     var found = constant(&c, what.at)
+    if table(&c, node) != 0 { return never(&c, "a table where a value stands", node) }
     found.after = after
     return if found.gives == .parts and c.function != nowhere then Records.held(&c, found) else found
   }
@@ -233,13 +235,26 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
   if it.start != 0 { return Records.begun(&c, Types.Part(type = it.type.type, start = it.start)) }
   if it.is_worked { return it.found }
   let value = c.part(it.node, if c.count(it.node) > 1 then 1 else 0)
+  if is_table(&c, it.node) {
+    let table = tabled(&c, it, value)
+    let row = &c.constants.items[at] else { return Checking.Found() }
+    if table == 0 or not c.goes_on() { return Checking.Found() }
+    Tables.lay(&c, wrap(table - 1))
+    row.table = table
+    row.type = Tables.type_of(&c, (c.tables.get(wrap(table - 1)) else Checking.Table()).of, Tables.count(&c, table))
+    row.is_worked = true
+    return row.found
+  }
   var found = Checking.Found()
   var type = Checking.Said()
   if c.count(it.node) > 1 {
     type = said(&c, c.part(it.node, 0))
     found = fitted(&c, value, type)
   } else {
-    found = expression(&c, value, Checking.Want())
+    found = expression(&c, value, Checking.Want(several = true))
+    // What holds a text is a constant like a number, and all else says its type.
+    let holds_text = c.row(found.type).traits & (.holds_view | .constant) == (.holds_view | .constant)
+    if found.gives == .parts and not holds_text { return never(&c, "not proved: a constant with its type", value) }
   }
   if found.gives == .value { return never(&c, "constants that have to be worked out", value) }
   if c.row(found.type).traits & .holds_address != .none {
@@ -257,6 +272,73 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
   row.type = type
   row.is_worked = true
   return found
+}
+
+// Whether the constant [node] is a list: it says that, or no type at all and lists its elements.
+positional fn is_table(c: &Checking.Checking, node: u32) -> bool {
+  let first = c.kind(c.part(node, 0))
+  if c.count(node) == 1 { return first == .List }
+  // `const word: [u8] = "hello"` has a byte for each element.
+  return first == .ArrayType or first == .ViewType
+}
+
+// Makes the table that the constant [it] is, whose elements stand in [value]. Returns 1 more than its number, or 0.
+positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -> u32 {
+  let says = c.count(it.node) > 1
+  let type = c.part(it.node, 0)
+  let first = c.first(value)
+  var of = Checking.Said()
+  var count: u32 = 0
+  if says {
+    if c.kind(c.part(type, 0)) == .ArrayType { c.stop("tables of tables", it.node) }
+    of = said(&c, c.part(type, 0))
+    if c.kind(type) == .ArrayType { count = count_of(&c, c.part(type, 1), Tables.most) }
+  } else {
+    if it.is_exported or first == nowhere { c.stop("not proved: a type for this place", it.node) }
+    var one = expression(&c, first, Checking.Want(several = true))
+    if one.gives == .whole { one = Numbers.settled(&c, one, .i32, first) }
+    of = Records.said(&c, one.type)
+  }
+  if c.goes_on() and not Tables.can_be(&c, of.type) { c.stop("not proved: elements that a constant can hold", it.node) }
+  let is_text = c.kind(value) == .Text
+  if c.kind(value) != .List and not is_text { c.stop("constants that have to be worked out", value) }
+  if c.kind(first) == .For { c.stop("constants that have to be worked out", value) }
+  if is_text and of.type != c.plain(.u8) { c.stop("not proved: a list", value) }
+  if not c.goes_on() { return 0 }
+  let text = if is_text then c.tree.tokens.value(c.tree.node(value).first) else ""
+  let many = if is_text then u32(min(length(text), Tables.most + 1)) else c.count(value)
+  if count == 0 { count = many }
+  if many != count or many == 0 or many > Tables.most {
+    c.stop("not proved: as many elements as the table has", value)
+    return 0
+  }
+  let values: &[u128] = c.kept.zeros(u64(many) * Records.leaves(&c, of.type).count)
+  if is_text {
+    for k in 0..min(length(values), length(text)) { values[k] = text[k] }
+    return Tables.add(&c, it.name, of.type, many, values, "")
+  }
+  var at = first
+  for nth in 0..many {
+    let from = c.parts.count
+    let one = fitted(&c, at, of)
+    if not c.goes_on() { return 0 }
+    if not Tables.put(&c, values, nth, one) {
+      c.stop("constants that have to be worked out", at)
+      return 0
+    }
+    c.parts.count = min(c.parts.count, from)
+    at = c.after(value, at)
+  }
+  return Tables.add(&c, it.name, of.type, many, values, "")
+}
+
+/// 1 more than the number of the table that [node] names, or 0 if it names none.
+export positional fn table(c: &Checking.Checking, node: u32) -> u32 {
+  if c.kind(node) != .Name and c.kind(node) != .Select { return 0 }
+  let what = c.meant(node)
+  if what.means != .constant { return 0 }
+  let _ = constant(&c, what.at)
+  return (c.constants.get(what.at) else Checking.Constant()).table
 }
 
 // ---- Types
@@ -1060,13 +1142,18 @@ positional fn language(
     }
     length {
       let from = c.draft.here()
+      let table = table(&c, first)
+      if table != 0 { return Tables.size(&c, table) }
       let all = seen(&c, first)
       var number = all.length
       if number.gives == .number and not all.is_kept {
         c.draft.cut(from)
         number.after = c.draft.here()
       }
-      if all.is_kept { number.ease = .asked }
+      if all.is_kept {
+        number.ease = .asked
+        number.after = c.draft.here()
+      }
       return number
     }
     stack { return buffer(&c, first, node) }
@@ -1707,7 +1794,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
     let type = if with == 0 then param.type else Records.said(&c, Opens.closed(&c, param.type.type, with))
     // The value before the point is handed over as `&x` where that is what the function takes.
     let is_changed = is_first and c.row(type.type).is.form == .reference
-    let found = if is_changed then lent(&c, value, type, true) else fitted(&c, value, type)
+    let found = if is_changed then lent(&c, value, type, true) else passed(&c, value, type)
     if not c.goes_on() { return found }
     // Loops of the function that is called may end by the length of a part.
     let is_part = found.fresh and Records.is_view(&c, type.type)
@@ -1760,7 +1847,8 @@ positional fn made(c: &Checking.Checking, type: u32, all: u32, argued: bool, nod
   for one in c.members(type) {
     let named: [u8] = if not argued or part == nowhere or c.tree.own_token(part) == none then "" else c.word(part, 0)
     let is_said = part != nowhere and named == (if is_by_order(&c, type) then "" else c.text(one.name))
-    let found = if is_said then fitted(&c, if argued then c.part(part, 0) else part, Records.said(&c, one.type))
+    let to = Records.said(&c, one.type)
+    let found = if is_said then (if argued then passed(&c, c.part(part, 0), to) else fitted(&c, part, to))
         else Records.begun(&c, one)
     if not c.goes_on() { return found }
     if found.gives == .nothing { return never(&c, "not proved: a value for each member", node) }
@@ -1788,8 +1876,14 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   }
   // The code has its number, and the proofs only know what the member may be.
   if what.means == .constant and c.function != nowhere { return never(&c, "members of constants", node) }
-  let found = located(&c, base)
   let name = Records.selected(&c, node)
+  let table = if c.kind(base) == .Element then table(&c, c.part(base, 0)) else 0
+  if table != 0 {
+    // Of an element all is read, but what shows something is read alone.
+    let own = Records.member(&c, Tables.whole(&c, table).type.type, name) else Records.Member()
+    if Records.is_view(&c, own.type.type) { return element_of(&c, table, c.part(base, 1), own) }
+  }
+  let found = located(&c, base)
   if found.gives == .place {
     let own = Places.member(&c, found, name)
     return if own.gives == .nothing then never(&c, "not proved: a member that there is", node) else own
@@ -1826,6 +1920,12 @@ positional fn nested_located(
   if kind == .Invoke {
     let there = at_address(&c, node)
     if there.gives == .place { return there }
+  }
+  let table = table(&c, node)
+  if table != 0 {
+    let type = c.entered(Types.Type(form = .view, of = (c.tables.get(wrap(table - 1)) else Checking.Table()).of))
+    let at = Tables.first(&c, table)
+    return Places.view(&c, type, at, c.number(.u64, Tables.count(&c, table), c.draft.here()), false)
   }
   let found = expression(&c, node, Checking.Want(several = true))
   if found.gives != .parts or c.row(found.type).is.form != .reference { return found }
@@ -1957,8 +2057,33 @@ positional fn nested_strides(
   return none
 }
 
+// `rows[i]`: the [part] of an element of the table with the number [table] - 1.
+positional fn element_of(c: &Checking.Checking, table: u32, node: u32, part: Records.Member) -> Checking.Found {
+  let outer = c.cuts
+  c.cuts = false
+  var nth = expression(&c, node, Checking.Want(type = c.plain(.u32), kind = .u32, exact = true))
+  c.cuts = outer
+  if not c.goes_on() { return nth }
+  if nth.gives == .whole and nth.range.low >= 0 { nth = Numbers.settled(&c, nth, .u32, node) }
+  if not nth.kind.is_integer() { return never(&c, "not proved: a whole number as an index", node) }
+  if not c.range(nth).within(Bounds.between(0, i256(Tables.count(&c, table)) - 1)) {
+    let _ = c.unproved("not proved: an index within its view", nth, node)
+    if not c.goes_on() { return Checking.Found() }
+  }
+  if Operators.width(nth.kind) > 64 { nth = Operators.into(&c, nth, .u64) }
+  // Each column is read with the same number.
+  if nth.gives == .value and nth.ease != .always {
+    let _ = c.draft.constant(nth.kind, 0, c.labels.c)
+    nth.ease = .always
+    nth.fresh = false
+  }
+  return Tables.element(&c, table, nth, part)
+}
+
 // `v[i]`: the place of an element.
 positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let table = table(&c, c.part(node, 0))
+  if table != 0 { return element_of(&c, table, c.part(node, 1), Tables.whole(&c, table)) }
   let all = seen(&c, c.part(node, 0))
   if not c.goes_on() { return Checking.Found() }
   let index = c.part(node, 1)
@@ -2138,20 +2263,26 @@ positional fn sizes(
 
 // Text, whose bytes lie in the module. Text without any has the address 0.
 positional fn quoted(c: &Checking.Checking, node: u32) -> Checking.Found {
-  if c.function == nowhere { return never(&c, "constants of several numbers", node) }
-  if let own = &c.functions.items[c.function] {
-    own.effect = Pir.Effect(u8(own.effect) | u8(Pir.Effect.sim)) else .sim
-  }
   let bytes = c.tree.tokens.value(c.tree.node(node).first)
-  var at = c.number(.ptr, 0, c.draft.here())
-  if length(bytes) != 0 {
-    let from = c.module.data.count
-    c.kept.push_all(&c.module.data, bytes)
-    let row = Pir.Step(op = .address, symbol = text(&c, from, true))
-    let value = c.draft.put(row, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
-    at = c.value(value, c.plain(.ptr), c.draft.code.maker(value))
-  }
   let type = c.entered(Types.Type(form = .view, of = c.plain(.u8)))
+  if c.function == nowhere {
+    return Places.view(&c, type, Quotes.known(&c, bytes), c.number(.u64, length(bytes), c.draft.here()), false)
+  }
+  if length(bytes) == 0 {
+    // It lies nowhere.
+    if let own = &c.functions.items[c.function] {
+      own.effect = Pir.Effect(u8(own.effect) | u8(Pir.Effect.sim)) else .sim
+    }
+    let here = c.draft.here()
+    return Places.view(&c, type, c.number(.ptr, 0, here), c.number(.u64, 0, here), false)
+  }
+  let from = c.module.data.count
+  c.kept.push_all(&c.module.data, bytes)
+  let row = Pir.Step(op = .address, symbol = Quotes.text(&c, from, true))
+  let value = c.draft.put(row, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  let at = c.value(value, c.plain(.ptr), c.draft.code.maker(value))
+  let own = &c.functions.items[c.function] else { return at }
+  own.effect = Pir.Effect(u8(own.effect) | u8(Pir.Effect.sim)) else .sim
   return Places.view(&c, type, at, c.number(.u64, length(bytes), c.draft.here()), false)
 }
 
@@ -2227,8 +2358,15 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   let has_sign = c.kind(inner) == .Unary and c.word(inner, 0) == "&"
   let is_led = has_sign or leads
   let own = if has_sign then c.part(inner, 0) else inner
-  if c.kind(own) == .List { return never(&c, "lists", own) }
   let want = c.row(to.type).is
+  if c.kind(own) == .List {
+    if c.count(own) != 0 or is_led or want.form != .view or want.marks & .sized != .none {
+      return never(&c, if c.function == nowhere then "lists" else "not proved: a list for a parameter or a member", own)
+    }
+    // It lies nowhere.
+    let here = c.draft.here()
+    return Places.view(&c, to.type, c.number(.ptr, 0, here), c.number(.u64, 0, here), false)
+  }
   let from = c.draft.here()
   var found = located(&c, own)
   if not c.goes_on() { return found }
@@ -2263,6 +2401,71 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   var made = Places.view(&c, to.type, Places.address(&c, all.at), all.length, was_kept)
   made.fresh = true
   return made
+}
+
+// What [node] gives to a parameter or a member of the type [to], where a list can stand for a view of its elements.
+// Numbers that are known lie in the module, and all others in a buffer of the function.
+positional fn passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
+  let count = c.count(node)
+  let is_list = c.kind(node) == .List and count > 0 and c.row(to.type).is.form == .view
+  if not is_list or c.function == nowhere { return fitted(&c, node, to) }
+  let want = c.row(to.type).is
+  if want.marks & .writes != .none { return never(&c, "not proved: a list that nobody writes", node) }
+  if c.kind(c.first(node)) == .For { return never(&c, "not proved: a list in a constant", node) }
+  if want.marks & .sized != .none and want.count != count {
+    return never(&c, "not proved: a view of as many elements", node)
+  }
+  if c.row(want.of).traits & .in_place != .none { return never(&c, "lists of what stays in memory", node) }
+  let of = Records.said(&c, want.of)
+  let here = c.draft.here()
+  let calls = c.calls.count
+  let loose = c.loose.count
+  let parts = c.parts.count
+  let run = c.row(c.entered(Types.Type(form = .view, of = of.type))).traits & .run != .none
+  let values: &[u128] = c.kept.zeros(if run then count else 0)
+  var is_known = run
+  var at = c.first(node)
+  for nth in 0..count {
+    if not is_known { break }
+    is_known = Tables.put(&c, values, nth, element_passed(&c, at, of))
+    if not c.goes_on() { return Checking.Found() }
+    at = c.after(node, at)
+  }
+  c.draft.cut(here)
+  c.calls.count = min(c.calls.count, calls)
+  c.loose.count = min(c.loose.count, loose)
+  c.parts.count = min(c.parts.count, parts)
+  if is_known {
+    let lies = Tables.listed(&c, of.type, values)
+    return if c.goes_on() then Places.view(&c, to.type, lies, c.number(.u64, count, c.draft.here()), false) else lies
+  }
+  let size = Records.stride(&c, of.type)
+  let bytes = u64(count) * size
+  if bytes > 1 << 20 { return never(&c, "not proved: a list that has room in a frame", node) }
+  let is_plain = c.row(of.type).traits & (.addressed | .floating) == .none
+  let room = frame(&c, if is_plain then .sim else .node, i64(bytes))
+  let _ = c.draft.constant(.ptr, 0, c.labels.c)
+  at = c.first(node)
+  for nth in 0..count {
+    let value = element_passed(&c, at, of)
+    if not c.goes_on() { return value }
+    Places.write(&c, Places.past(&c, room, sat(nth * size), of.type), value)
+    at = c.after(node, at)
+  }
+  return Places.view(&c, to.type, room, c.number(.u64, count, c.draft.here()), true)
+}
+
+// The same for an element of a list.
+positional fn element_passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
+  return nested_passed(&c, node, to) else never(&c, "expressions that are nested too deeply", node)
+}
+
+positional fn nested_passed(
+  c: &Checking.Checking,
+  node: u32,
+  to: Checking.Said,
+) -> Checking.Found depth Checking.most_nested bound Views.most {
+  return passed(&c, node, to)
 }
 
 positional fn is_wrap(c: &Checking.Checking, node: u32) -> bool {
@@ -2657,47 +2860,4 @@ positional fn may_miss(c: &Checking.Checking, node: u32) -> bool {
   let what = Leads.target(&c, node)
   let gives = (c.functions.get(what.at) else Checking.Function(outside = "")).gives
   return what.means == .function and Optionals.is_one(&c, gives.type)
-}
-
-// ---- Text
-
-/// The symbol of the text that stands in the data of the module from [from] on. That becomes a table if it [keeps] it
-/// and there is none of the same text.
-export positional fn text(c: &Checking.Checking, from: u32, keeps: bool) -> u32 {
-  let data = &c.module.data
-  let bytes = data.items[from..max(from, data.count)] else { return 0 }
-  let number = digest(bytes)
-  let name = room([u8; 21], &c.kept.arena.source) else {
-    c.stop("no room", 0)
-    return 0
-  }
-  let begin = "'text"
-  for k in 0..5 { name[k] = begin[k] }
-  for k in 0..16 { name[5 + k] = "0123456789abcdef"[(number >> (60 - 4 * u64(k))) & 15] }
-  let symbol = c.symbol(c.name(name))
-  let type = Pir.single(kind = .u8)
-  if not keeps or any(for table in c.module.tables.used() { table.name == symbol }) {
-    data.count = from
-  } else {
-    c.kept.push(
-      &c.module.tables,
-      Pir.Table(name = symbol, type = type, count = u32(min(length(bytes), greatest(u32))), at = from),
-    )
-  }
-  return symbol
-}
-
-// The first 8 bytes of the SHA-256 of [data]. The compiler has no state, so it cannot ask what the processor can do.
-positional fn digest(data: [u8]) -> u64 {
-  let hasher = stack(Sha256.Hasher)
-  Sha256.begin(h = &hasher)
-  let rest = Sha256.compress_software(words = hasher.state, data = data)
-  let last = stack([u8; 128])
-  Views.copy(to = last, from = rest)
-  let used = length(rest) & 63
-  last[used] = 0x80
-  let end = if used < 56 then 64 else 128
-  store(u64, last[end - 8..], bswap(wrap(length(data) * 8)))
-  let _ = Sha256.compress_software(words = hasher.state, data = last[0..end])
-  return (u64(hasher.state[0]) << 32) | hasher.state[1]
 }

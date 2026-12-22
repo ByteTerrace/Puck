@@ -97,7 +97,7 @@ export positional fn said(c: &Checking.Checking, type: u32) -> Checking.Said {
 }
 
 /// A member of a type, and which of the numbers of that it is.
-export struct Member { type: Checking.Said leaves: Pir.Span }
+export struct Member { type: Checking.Said = Checking.Said() leaves: Pir.Span = Pir.Span() }
 
 /// The member [name] of [type], or none.
 export positional fn member(c: &Checking.Checking, type: u32, name: [u8]) -> Member? {
@@ -522,12 +522,27 @@ export positional fn number_at(c: &Checking.Checking, kind: Kinds.Kind, bytes: [
     let own = if length(lane) == 16 then load(u128, lane) else 0
     if Limbs.is_wide(kind) { bits = bits | (u256(own) << (64 * min(k, 3))) } else { bits = own }
   }
-  if not Limbs.is_wide(kind) { return c.number(kind, Evaluator.number(kind, wrap(u128(bits))), c.draft.here()) }
+  if not Limbs.is_wide(kind) { return known(&c, kind, wrap(u128(bits))) }
   let number = Limbs.joined(kind, bits) else {
     c.stop("numbers of more than 256 bits", 0)
     return Checking.Found()
   }
   return c.number(kind, number, c.draft.here())
+}
+
+/// The number of [kind] with these [bits], or the text that has the number [bits] in [Checking.Checking.types].
+export positional fn known(c: &Checking.Checking, kind: Kinds.Kind, bits: u128) -> Checking.Found {
+  var own = c.number(kind, if kind == .ptr then 0 else Evaluator.number(kind, bits), c.draft.here())
+  if kind == .ptr { own.digits = sat(u32(bits)) }
+  return own
+}
+
+/// What [known] takes for the number [one], or none if that is no constant.
+export positional fn bits(one: Checking.Found) -> u128? {
+  if one.gives != .number or Limbs.is_wide(one.kind) or (one.kind == .ptr and one.digits == 0 and one.range.low != 0) {
+    return none
+  }
+  return if one.digits != 0 then one.digits else Bounds.bits(one.kind, one.range.low)
 }
 
 /// The numbers that [found] is as a run of 16 bytes for each, or 0 if one of them is no constant.
@@ -551,11 +566,12 @@ export positional fn constant(c: &Checking.Checking, found: Checking.Found) -> u
       }
       continue
     }
-    if one.gives != .number { return 0 }
+    let is_wide = Limbs.is_wide(one.kind)
+    if is_wide and one.gives != .number { return 0 }
     for k in 0..Limbs.count(one.kind) {
-      let bits = if Limbs.is_wide(one.kind) then u128(Limbs.word_of(one.range.low, k))
-          else Bounds.bits(one.kind, one.range.low)
-      if let to = &bytes[at..at + 16] { store(u128, to, bits) }
+      var own: u128 = 0
+      if is_wide { own = Limbs.word_of(one.range.low, k) } else { own = bits(one) else { return 0 } }
+      if let to = &bytes[at..at + 16] { store(u128, to, own) }
       wrap(at += 16)
     }
   }
