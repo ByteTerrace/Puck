@@ -146,8 +146,8 @@ positional fn beside(c: &Checking.Checking, it: Interfaces.Type, before: [Known]
 positional fn plain(c: &Checking.Checking, it: Interfaces.Type) -> Known {
   let kind = kind_of(it.kind)
   if it.count != 1 { return Known(why = "vectors") }
-  if not kind.is_integer() and not kind.is_fixed() and kind != .bool {
-    return Known(why = "floating-point numbers and addresses")
+  if not kind.is_integer() and not kind.is_fixed() and kind != .bool and kind != .ptr {
+    return Known(why = "floating-point numbers")
   }
   if it.form == .number { return Known(type = c.plain(kind)) }
   let low = end(&c, kind, it.low)
