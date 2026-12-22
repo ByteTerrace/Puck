@@ -280,17 +280,15 @@ export positional fn carry(c: &Edited.Code) {
   }
   c.copies = 0
   let room = &c.room.arena.source
-  // What stands for each value that is replaced, and [Pir.nowhere] for others. It grows with the values.
-  let instead = stack(Lists.List(u32))
   let taken = room([Taken; c.values.count], &room) else { return }
   for at in order {
     let step = c.step(at)
-    settle(&c, at, &instead)
-    if step.op == .loop { split(&c, at, &instead, &taken) }
+    c.settle(at)
+    if step.op == .loop { split(&c, at, &taken) }
     if step.op == .extract {
       let lanes = lanes_of(&c, c.read_at(at, 0), at, taken)
       let lane = c.listed(lanes)[wrap(u32(step.number))] else { continue }
-      replace(&c, &instead, c.result(at), lane)
+      c.replace(c.result(at), lane)
       c.remove(at)
     }
   }
@@ -309,23 +307,6 @@ export positional fn is_full(type: Pir.Type) -> bool {
 }
 
 positional fn put_at(to: &[u32], at: u32, value: u32) { if at < length(to) { to[at] = value } }
-
-// Has [now] stand for [value].
-positional fn replace(c: &Edited.Code, instead: &Lists.List(u32), value: u32, now: u32) {
-  while instead.count <= value and not c.room.full bound nowhere { let _ = Edited.put(&instead, nowhere, &c.room) }
-  let _ = instead.set(index = value, item = now)
-}
-
-// Has the step [at] read what stands for its operands.
-positional fn settle(c: &Edited.Code, at: u32, instead: &Lists.List(u32)) {
-  let span = c.step(at).operands
-  for k in 0..span.count {
-    let place = u64(span.at) + k
-    var value = c.operands.items[place] else { return }
-    while (instead.get(value) else nowhere) != nowhere bound nowhere { value = instead.get(value) else nowhere }
-    c.operands.items[place] = value else { return }
-  }
-}
 
 // The lanes of [value] where they are single numbers that the step [at] can read, or an empty list.
 positional fn lanes_of(c: &Edited.Code, value: u32, at: u32, taken: [Taken]) -> Pir.Span {
@@ -346,7 +327,7 @@ positional fn new_lanes(c: &Edited.Code, value: u32) -> Pir.Span {
 }
 
 // Carries by lane all that the loop [at] carries and that can be.
-positional fn split(c: &Edited.Code, at: u32, instead: &Lists.List(u32), taken: &[Taken]) {
+positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
   let step = c.step(at)
   let body = step.region
   let shift: u32 = if step.traits & .indexed == .indexed then 1 else 0
@@ -372,12 +353,12 @@ positional fn split(c: &Edited.Code, at: u32, instead: &Lists.List(u32), taken: 
     found = found or splits[s]
   }
   if not found { return }
-  c.copies = wrap(c.copies + 1)
+  wrap(c.copies += 1)
   let inits = stack(Lists.List(u32))
   let params = stack(Lists.List(u32))
   let results = stack(Lists.List(u32))
   let nexts = stack(Lists.List(u32))
-  if shift == 1 { let _ = Edited.put(&params, (c.params(body)[0] else nowhere), &c.room) }
+  if shift == 1 { let _ = Edited.put(&params, c.params(body)[0] else nowhere, &c.room) }
   let behind = c.place(at).after
   c.begin()
   for s in 0..length(splits) {
@@ -408,27 +389,26 @@ positional fn split(c: &Edited.Code, at: u32, instead: &Lists.List(u32), taken: 
     c.set_now(p, mine.at)
     let nexts_of = if next == p then mine else c.step(c.maker(next)).operands
     for k in 0..mine.count {
-      let _ = Edited.put(&inits, (c.listed(given)[k] else nowhere), &c.room)
-      let _ = Edited.put(&params, (c.listed(mine)[k] else nowhere), &c.room)
-      let _ = Edited.put(&results, (c.listed(outcome)[k] else nowhere), &c.room)
-      let _ = Edited.put(&nexts, (c.listed(nexts_of)[k] else nowhere), &c.room)
+      let _ = Edited.put(&inits, c.listed(given)[k] else nowhere, &c.room)
+      let _ = Edited.put(&params, c.listed(mine)[k] else nowhere, &c.room)
+      let _ = Edited.put(&results, c.listed(outcome)[k] else nowhere, &c.room)
+      let _ = Edited.put(&nexts, c.listed(nexts_of)[k] else nowhere, &c.room)
     }
     let _ = c.add(Pir.Step(op = .vector, mark = step.mark), c.listed(outcome), [result], behind)
   }
   if c.step(end).traits & .optional == .optional {
     let _ = Edited.put(&nexts, c.read_at(end, step.operands.count), &c.room)
   }
-  let own = c.list(params.used())
-  if let region = &c.regions.items[body] { region.params = own }
+  c.set_params(body, params.used())
   c.set_reads(at, inits.used())
   c.set_gives(at, results.used())
   c.set_reads(end, nexts.used())
   for here in c.order(body) {
-    settle(&c, here, &instead)
+    c.settle(here)
     let read = c.read_at(here, 0)
     if c.step(here).op == .extract and c.now(read) != read {
       let lane = u64(wrap(u32(c.step(here).number))) + c.now(read)
-      replace(&c, &instead, c.result(here), (c.operands.items[lane] else nowhere))
+      c.replace(c.result(here), c.operands.items[lane] else nowhere)
       c.remove(here)
     }
   }
@@ -436,8 +416,8 @@ positional fn split(c: &Edited.Code, at: u32, instead: &Lists.List(u32), taken: 
 
 // ---- Height
 
-/// How many cycles later one operand has to be ready than the others before a chain is grouped anew. Less gains at most
-/// one cycle and adds moves.
+// How many cycles later one operand has to be ready than the others before a chain is grouped anew. Less gains at most
+// one cycle and adds moves.
 const gap: u32 = 2
 
 /// Groups a chain of one of `and`, `or` and `xor` so that the operand that is ready last joins last: tree-height
