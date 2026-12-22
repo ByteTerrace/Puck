@@ -103,8 +103,7 @@ const forms: [Later] = [
   Later(form = .population, what = "worlds"),
   Later(form = .member, what = "worlds"),
   Later(form = .owner, what = "worlds"),
-  Later(form = .asking, what = "worlds"),
-  Later(form = .behaviour, what = "functions that are handed over")
+  Later(form = .asking, what = "worlds")
 ]
 
 // The type [it], which is made of those in [before].
@@ -128,6 +127,18 @@ positional fn type(c: &Checking.Checking, it: Interfaces.Type, before: [Known]) 
   if it.form == .open or is_compared or is_zeroed {
     let marks: Types.Marks = (if is_compared then .compared else .none) | (if is_zeroed then .zeroed else .none)
     return Known(type = c.entered(Types.Type(form = .open, count = it.count, name = c.run(it.name), marks = marks)))
+  }
+  if it.form == .behaviour {
+    let gives = before[it.of] else Known()
+    let parts: &[Types.Part] = c.kept.zeros(length(it.members))
+    for k in 0..min(length(parts), length(it.members)) {
+      let own = before[it.members[k].type] else Known()
+      if own.why != "" { return own }
+      parts[k] = Types.Part(name = c.run(it.members[k].name), type = own.type)
+    }
+    if gives.why != "" { return gives }
+    let types = &c.types[0] else { return Known() }
+    return Known(type = c.entered(Types.Type(form = .behaviour, of = gives.type, parts = types.enter_parts(parts))))
   }
   if it.form == .table {
     let of = before[it.of] else Known()
@@ -330,8 +341,8 @@ export positional fn use(c: &Checking.Checking, at: u32) {
   c.kept.push(&m.externals, row)
 }
 
-// Puts the numbers that a value of [type] is behind [Pir.Module.types].
-positional fn types(c: &Checking.Checking, type: u32) {
+/// Puts the numbers that a value of [type] is behind [Pir.Module.types].
+export positional fn types(c: &Checking.Checking, type: u32) {
   let all = Records.leaves(&c, type)
   for nth in 0..all.count {
     let one = c.numbers.get(wrap(all.at + nth)) else { break }
