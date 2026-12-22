@@ -255,8 +255,7 @@ export fn begin(start: ptr) { store(ptr, address(started), start) }
 
 /// Returns `true` if command-line argument `index` (0-based; `1` is the first argument) is present.
 export fn given(index: u32) -> bool {
-  let _ = Os.argument(start = load(ptr, address(started)), index = index, to = stack([u8; 1024])) else { return false }
-  return true
+  return Os.argument(start = load(ptr, address(started)), index = index, to = stack([u8; 1024])) != none
 }
 
 /// Reads command-line argument `index` (0-based; `1` is the first argument) into `to`, returning the slice before its

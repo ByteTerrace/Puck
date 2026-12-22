@@ -46,16 +46,20 @@ export struct Writer {
   made: bool           /// true if no file existed at the destination name before installation
 }
 
-cell store_root
+struct State {
+  root: ptr
+  failure: ptr         // "<operation> <path>: OS error <n>", or the reason from may_follow, in a page of its own once there is one.
+  unlocked: ptr        // An Unlocked, reserved with the first world in it.
+  // Set while this process does not hold <root>/open shared; allows reads while preventing races with tmp/ cleanup.
+  read_only: bool
+}
+cell state
 
 /// Makes the directory `at` (a NUL-terminated path) the store of this process. All functions here work in it.
-export fn set_root(at: ptr) { store(ptr, address(store_root), at) }
+export fn set_root(at: ptr) { State(address(state)).root = at }
 
 /// Returns the path of the store. A NUL follows it.
-export fn root() -> [u8] { return Bytes.borrow_c_string(p = load(ptr, address(store_root))) }
-
-// Last failure as "<operation> <path>: OS error <n>", or the reason from may_follow, in a dedicated 4 KiB page.
-cell failed
+export fn root() -> [u8] { return Bytes.borrow_c_string(p = State(address(state)).root) }
 
 /// Records the OS error for `what` on `path` before subsequent calls overwrite it. Always returns `false`.
 export fn note(what: [u8], path: ptr) -> bool {
@@ -65,15 +69,12 @@ export fn note(what: [u8], path: ptr) -> bool {
 }
 
 fn note_why(what: [u8], path: ptr, why: [u8], more: [u8]) -> bool {
-  var page = load(ptr, address(failed))
-  if page == null {
-    page = Os.reserve(bytes = 4096)
-    if page == null { return false }
-    store(ptr, address(failed), page)
-  }
-  Bytes.fill(to = page, value = 0, count = 4096)
+  let s = &State(address(state))
+  if s.failure == null { s.failure = Os.reserve(bytes = 4096) }
+  if s.failure == null { return false }
+  Bytes.fill(to = s.failure, value = 0, count = 4096)
   let w = stack(Texts.Writer)
-  w.to = view_from_pointer(&[u8], page, 4095)
+  w.to = view_from_pointer(&[u8], s.failure, 4095)
   Texts.write(w = &w, text = what)
   Texts.write(w = &w, text = " ")
   Texts.write(w = &w, text = Bytes.borrow_c_string(p = path))
@@ -90,8 +91,8 @@ fn refused(what: [u8], path: ptr) -> Result {
 
 /// Returns the NUL-terminated text of the last error recorded by `note` or `may_follow`, or an empty string.
 export fn failure() -> ptr {
-  let page = load(ptr, address(failed))
-  return if page == null then "" else page
+  let text = State(address(state)).failure
+  return if text == null then "" else text
 }
 
 /// Formats `root()` + `after` + lowercase hex of `name` into `out` (NUL-terminated, truncated at 1,023 bytes). Returns
@@ -141,15 +142,12 @@ fn waited(until: u64, get: fn() -> u64) -> u64 {
   return file
 }
 
-// Set while this process does not hold <root>/open shared; allows reads while preventing races with tmp/ cleanup.
-cell read_only
-
 fn ensure() -> bool {
-  if load(u32, address(read_only)) != 0 {
+  if State(address(state)).read_only {
     // Re-attempt joining <root>/open before writing, in case the blocking holder exited since startup.
     let open = path_of(after = "/open", name = "", out = stack([u8; 1024]))
     if Os.share_file(path = open) == 0 { return note(what = "share", path = open) }
-    store(u32, address(read_only), 0)
+    State(address(state)).read_only = false
   }
   return make_folder("", "") and make_folder("/objects", "") and make_folder("/saves", "") and make_folder("/tmp", "")
 }
@@ -214,14 +212,13 @@ fn join() -> bool {
   if waited(until = waits_until(), get = () { Os.share_file(path = path) }) == 0 {
     if Os.no_locks() { return false }
     let _ = note(what = "share", path = path)
-    store(u32, address(read_only), 1)
+    State(address(state)).read_only = true
   }
   return true
 }
 
 // Worlds whose lock failed with a non-contention error; take_world appends and can_save removes them once locked.
 struct Unlocked { count: u32 in 0..=127 worlds: [[u8; 32]; 127] }
-cell unlocked
 
 /// Acquires an OS file lock for world `id`, retrying contention until `until`. Keeps the handle open so the OS releases
 /// the lock on exit. Records `id` for `can_save` on `Taken.unasked`, or returns `Taken.full` if the list cannot be
@@ -229,9 +226,10 @@ cell unlocked
 export fn take_world(id: [u8; 32], until: u64) -> Taken {
   let result = lock_world(id = id, until = until)
   if result != .unasked { return result }
-  if load(ptr, address(unlocked)) == null { store(ptr, address(unlocked), Os.reserve(bytes = size(Unlocked))) }
-  if load(ptr, address(unlocked)) == null { return .full }
-  let list = &Unlocked(load(ptr, address(unlocked)))
+  let s = &State(address(state))
+  if s.unlocked == null { s.unlocked = Os.reserve(bytes = size(Unlocked)) }
+  if s.unlocked == null { return .full }
+  let list = &Unlocked(s.unlocked)
   let n = list.count
   if n >= 127 { return .full }
   list.worlds[n] = id
@@ -242,8 +240,9 @@ export fn take_world(id: [u8; 32], until: u64) -> Taken {
 /// Returns `true` if `id` is not deferred or retrying its lock succeeds now. Sole ownership is required before saving
 /// so unreferenced save files can be deleted safely later.
 export fn can_save(id: [u8; 32]) -> bool {
-  if load(ptr, address(unlocked)) == null { return true }
-  let list = &Unlocked(load(ptr, address(unlocked)))
+  let s = &State(address(state))
+  if s.unlocked == null { return true }
+  let list = &Unlocked(s.unlocked)
   let n = list.count
   for i in 0..n {
     if list.worlds[i] != id { continue }
