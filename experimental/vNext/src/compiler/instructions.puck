@@ -374,7 +374,8 @@ export const no_row: u8 = 255
 /// Which member of its family has the opcode `opcode` in `r`, or `none` if none has.
 export positional fn member(r: Row, opcode: u8) -> u8? {
   let past: u8 = opcode - r.opcode else { return none }
-  if past == 0 { return 0 }
+  // An opcode with a register in it stands for eight.
+  if past == 0 or (past < 8 and r.operands & 0xFF == 'o') { return 0 }
   if r.apart == 0 or past % r.apart != 0 or past / r.apart >= r.members { return none }
   return past / r.apart
 }
@@ -455,9 +456,11 @@ export positional fn bytes_of(width: u8, vector: u8, wide: bool) -> u8 {
       else width & 15
 }
 
-/// The general registers that `r` writes with these in its fields, as a mask with rax in bit 0.
-export positional fn written(r: Row, reg: u8, rm: u8, first: u8, memory: bool) -> u32 {
+/// The general registers that `r` writes with these in its fields, as a mask with rax in bit 0. Of the family of add
+/// the last one, cmp, writes none.
+export positional fn written(r: Row, member: u8, reg: u8, rm: u8, first: u8, memory: bool) -> u32 {
   let w = r.writes
+  if member == 7 and r.name == letters("$a") { return 0 }
   if w == .all { return 0xFFFF }
   return (if w & .reg != .none then 1u32 << (reg & 15) else 0)
       | (if w & .rm != .none and not memory then 1u32 << (rm & 15) else 0)
@@ -595,7 +598,7 @@ export positional fn read(code: [u8], at: u32) -> Step? {
   i.next = p + own.number else { return none }
   if i.base == no_register { i.disp = wrap(i.disp + i.next) }
   i.size = bytes_of(own.size, i.vector, i.wide)
-  i.written = written(own, i.reg, i.rm, i.first, i.memory)
+  i.written = written(own, i.member, i.reg, i.rm, i.first, i.memory)
   return i
 }
 

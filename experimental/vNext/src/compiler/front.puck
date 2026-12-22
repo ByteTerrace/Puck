@@ -255,12 +255,7 @@ export fn listed(t: ptr) -> i64 {
   store(u32, t + 36, Listing.number_bytes(i = i))
   let w = stack(Texts.Writer)
   w.to = view_from_pointer(&[u8], load(ptr, t + 24), written)
-  Listing.write(
-    w = &w,
-    i = i,
-    origin = load(u32, t + 32),
-    name = view_from_pointer([u8], load(ptr, t + 8), named),
-  )
+  Listing.write(w = &w, i = i, origin = load(u32, t + 32), name = view_from_pointer([u8], load(ptr, t + 8), named))
   let text = Texts.written(w = &w) else { return -3 }
   return i64(min(length(text), most_code))
 }

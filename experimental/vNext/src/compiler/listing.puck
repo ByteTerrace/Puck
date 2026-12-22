@@ -13,7 +13,7 @@ const members = [
   Word(text = "a add or adc sbb and sub xor cmp "),
   Word(text = "s rol ror rcl rcr shl shr sal sar "),
   Word(text = "f add mul cvt cvt sub min div max "),
-  Word(text = "c o no b ae e ne be a s ns p np l ge le g "),
+  Word(text = "c o no b ae e ne be a s ns p np l ge le g ")
 ]
 // The general registers by their numbers, those of 8 bytes and those of 1. The names of 4 and 2 bytes are the first ones
 // with an e for the r, and without it.
@@ -124,7 +124,9 @@ positional fn put_place(w: &Texts.Writer, place: i64, origin: u32, name: [u8]) {
 positional fn put_memory(w: &Texts.Writer, i: Instructions.Step, bytes: u8, origin: u32, name: [u8]) {
   if bytes > 0 {
     // From 16 bytes on by the vector of that length.
-    if bytes >= 16 { Texts.write_low_bytes(w = &w, value = if bytes == 16 then 'x' else if bytes == 32 then 'y' else 'z', count = 1) }
+    if bytes >= 16 {
+      Texts.write_low_bytes(w = &w, value = if bytes == 16 then 'x' else if bytes == 32 then 'y' else 'z', count = 1)
+    }
     say(
       &w,
       if bytes == 1 then "byte"
@@ -166,8 +168,8 @@ export fn short_name(i: Instructions.Step) -> u64 {
   return load(u64, letters)
 }
 
-/// Writes `i` to `w`. A place in the code is told by its distance from `origin`, or by `name` if that is not empty: what
-/// the instruction refers to outside itself.
+/// Writes `i` to `w`. A place in the code is told by its distance from `origin`, or by `name` if that is not empty:
+/// what the instruction refers to outside itself.
 export fn write(w: &Texts.Writer, i: Instructions.Step, origin: u32, name: [u8]) {
   let row = Instructions.rows[i.row] else { return }
   put_name(&w, i)
@@ -189,7 +191,11 @@ export fn write(w: &Texts.Writer, i: Instructions.Step, origin: u32, name: [u8])
     } else if field == 't' {
       put_place(&w, Instructions.target(of = i), origin, name)
     } else {
-      let number = if field == 'r' then i.reg else if field == 'v' then i.first else if field == 'c' then 1 else if field == 'z' then 0 else i.rm
+      let number = if field == 'r' then i.reg
+          else if field == 'v' then i.first
+          else if field == 'c' then 1
+          else if field == 'z' then 0
+          else i.rm
       put_register(&w, number, bytes, width > '9')
     }
   }
