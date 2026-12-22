@@ -107,7 +107,7 @@ fn run_stub(root: ptr, server: ptr, trial: bool, program: [u8; 32], name: [u8; 3
   let ended = stack(Texts.Writer)
   ended.to = stack([u8; 64])
   Texts.write(w = &ended, text = "the launcher ended with ")
-  Texts.write_u64(w = &ended, value = u64(code[0]))
+  Texts.write_u64(w = &ended, value = code[0])
   Texts.write(w = &ended, text = "\n")
   let line = ended.to[0..ended.used] else { return true }
   Terminal.note(text = line)
@@ -192,7 +192,7 @@ fn usage() -> u32 {
 // Writes the directory containing this executable as a NUL-terminated path into `to`.
 fn own_directory(to: &[u8; 1024]) -> bool {
   let own = Os.own_path(to = &to) else { return false }
-  for back in 1..length(own) bound 1024 {
+  for back in 1..length(own) {
     let at = wrap(length(own) - back)
     if at >= 1024 { return false }
     let c = to[at]

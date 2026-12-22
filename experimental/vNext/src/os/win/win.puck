@@ -539,7 +539,7 @@ const pad_buttons: [u16] = [544, 545, 546, 547, 315, 314, 317, 318, 310, 311, 0,
 fn changes(s: &Block, device: u32, slot: &Slot, now: &Pad) {
   for a in 0..4 {
     if now.axes[a] == slot.last.axes[a] { continue }
-    let axis = max(i32(now.axes[a]), -32767)
+    let axis = max(now.axes[a], -32767)
     let code = if a >= 2 then a + 1 else a
     let _ = put(s = &s, kind = .axis, code = code, device = device, value = if a & 1 == 0 then axis else -axis)
   }
@@ -628,7 +628,7 @@ fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
   }
   let ask = user(host = host, symbol = "DisplayConfigGetDeviceInfo")
   var longest: u64 = 0
-  for i in 0..min(counts[0], 64) bound 64 {
+  for i in 0..min(counts[0], 64) {
     let path = &paths[i]
     let from = stack(SourceName)
     from.type = 1        // DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
@@ -636,7 +636,7 @@ fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
     from.adapter = path.adapter
     from.source = path.source
     if display_info(at = ask, packet = address(from)) != 0 { continue }
-    let rate = u64(path.rate)
+    let rate = path.rate
     if rate == 0 or not same(a = device, b = from.device) { continue }
     let takes = wrap(path.rate_of * 1000000000 + rate / 2) / rate
     let mode = &modes[min(path.target_mode, 127)]
@@ -704,7 +704,7 @@ fn forget_display(host: Host, s: &Block) {
 export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool {
   let s = &Block(address(os))
   let cycle = s.cycle
-  let whole = u64(s.lines)
+  let whole = s.lines
   if cycle == 0 or whole == 0 { return false }
   let ask = stack(Scan)
   ask.adapter = s.adapter

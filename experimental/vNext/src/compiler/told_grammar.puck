@@ -361,7 +361,7 @@ positional fn missing(
           unsure = true
           break
         }
-        j = wrap(j + 1)
+        j += 1
       }
     }
   }
@@ -676,7 +676,7 @@ positional fn s006(b: &Said.Book, source: [u8], tokens: &Words.Tokens, d: Words.
 // ends. `what` is 2 where the value before `else` is itself an operation.
 positional fn s010_else(b: &Said.Book, source: [u8], tokens: &Words.Tokens, d: Words.Diag, at: u32) {
   var sign = token_at(&tokens, d.a)
-  while sign < at and not compounds(&tokens, sign) bound Views.most { sign = wrap(sign + 1) }
+  while sign < at and not compounds(&tokens, sign) bound Views.most { sign += 1 }
   let n = count(&tokens)
   let last = if n > 0 then n - 1 else 0
   let end = after(&tokens, at)

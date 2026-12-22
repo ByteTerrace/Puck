@@ -481,7 +481,7 @@ positional fn common_prefix(a: [u8], b: [u8]) -> u32 {
     let ba = a[k] else { break }
     let bb = b[k] else { break }
     if ba != bb { break }
-    k = wrap(k + 1)
+    k += 1
   }
   return k
 }
@@ -497,11 +497,11 @@ positional fn damerau_dist(a: [u8], b: [u8]) -> u32 {
   let lb: u32 = u32(length(b)) else { return 255 }
   if la > 24 or lb > 24 { return 255 }
   let dp = stack([u8; 625])
-  for i in 0..=la bound 25 { dp[i * 25] = u8(i) }
-  for j in 0..=lb bound 25 { dp[j] = u8(j) }
-  for i in 1..=la bound 24 {
+  for i in 0..=la { dp[i * 25] = u8(i) }
+  for j in 0..=lb { dp[j] = u8(j) }
+  for i in 1..=la {
     let ai = a[i - 1]
-    for j in 1..=lb bound 24 {
+    for j in 1..=lb {
       let bj = b[j - 1]
       var best = min(
         min(sat(dp[(i - 1) * 25 + j] + 1), sat(dp[i * 25 + (j - 1)] + 1)),
@@ -588,7 +588,7 @@ positional fn word(p: &Parser, i: u32) -> [u8] {
 }
 positional fn set_meant(p: &Parser, start: u32, kw: u8) {
   let meant = p.meant.items
-  for i in 0..p.meant.count bound max_meant {
+  for i in 0..p.meant.count {
     let m = &meant[i] else { break }
     if m.start == start {
       m.word = kw
@@ -604,7 +604,7 @@ positional fn cw(p: &Parser) -> [u8] {
   let t = tok(&p, p.at)
   if t.kind != .Name { return "" }
   let meant = p.meant.items
-  for i in 0..p.meant.count bound max_meant {
+  for i in 0..p.meant.count {
     let m = meant[i] else { break }
     if m.start == t.start { return kw_text(m.word) }
   }
@@ -737,7 +737,7 @@ positional fn starts_type(p: &Parser) -> bool {
     }
     if level == 1 and (k == .Semicolon or k == .Comma) { return k == .Semicolon }
     if level <= 0 { break }
-    i = wrap(i + 1)
+    i += 1
     let next = tkind(&p, i)
     if next == .End or next == .OpenBrace or next == .CloseBrace { break }
   }
@@ -762,7 +762,7 @@ positional fn push_pending(p: &Parser, entry: i32) {
 }
 positional fn wrong_at(p: &Parser, pos: u32) -> bool {
   let wrong = p.wrong.items
-  for i in 0..p.wrong.count bound Words.max_diags {
+  for i in 0..p.wrong.count {
     let w = wrong[i] else { break }
     if w == pos { return true }
   }
@@ -822,7 +822,7 @@ positional fn report_of(p: &Parser, code: Words.DiagCode, what: u8, start: u32, 
         tainted = true
         break
       }
-      i = wrap(i + 1)
+      i += 1
     }
   }
   if not tainted { diag_of(&p, code, what, start, end, a, b) }
@@ -843,7 +843,7 @@ positional fn flush_unclear(p: &Parser) {
   if p.lost_from < 0 and cur_k(&p) != .End and not nl(&p, p.at) { return }
   let unclear = p.unclear.items
   if p.lost_from < 0 {
-    for i in 0..p.unclear.count bound max_unclear {
+    for i in 0..p.unclear.count {
       let sp = unclear[i] else { break }
       diag(&p, .S010, sp.start, sp.end)
     }
@@ -871,7 +871,7 @@ positional fn enter_item(p: &Parser) {
     if i != p.at and begins_item(&p, i) { break }
     let k = tkind(&p, i)
     if k == .OpenBrace { p.skew = wrap(p.skew + 1) } else if k == .CloseBrace { p.skew = wrap(p.skew - 1) }
-    i = wrap(i + 1)
+    i += 1
   }
 }
 
@@ -1735,7 +1735,7 @@ positional fn muddle(p: &Parser, began: u32) {
   var from = began
   while from > 0 and not nl(&p, from) bound Views.most { from = from - 1 }
   var to = p.at
-  while to + 1 < n and not nl(&p, wrap(to + 1)) bound Views.most { to = wrap(to + 1) }
+  while to + 1 < n and not nl(&p, wrap(to + 1)) bound Views.most { to += 1 }
   let one = Span(start = tok(&p, from).start, end = span_end(tok(&p, to)))
   let muddled = p.muddled.items
   for i in 0..p.muddled.count {
@@ -1825,7 +1825,7 @@ positional fn end_of_values(p: &Parser) -> u32 {
     let next = tkind(&p, wrap(end + 1))
     let no_value = next == .Comma or next == .End or nl(&p, wrap(end + 1))
     if level < 0 or (level == 0 and (k == .Assign or (k == .Comma and no_value))) { return 0 }
-    end = wrap(end + 1)
+    end += 1
   }
   return if level == 0 then end else 0
 }

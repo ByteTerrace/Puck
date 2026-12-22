@@ -114,7 +114,7 @@ export const fnv_start: u64 = {
 example { fnv_start == 0xCBF29CE484222325 }
 
 /// Returns an integer in `0..n` from one uniform `draw`. Across all `u32` draws, bucket counts differ by at most 1.
-export fn below(draw: u32, n: u32 in 1..) -> u32 in 0..n { return (draw * u64(n)) >> 32 }
+export fn below(draw: u32, n: u32 in 1..) -> u32 in 0..n { return (draw * n) >> 32 }
 
 example {
   let die = below(draw = 0x80000000, n = 6) + 1
@@ -127,7 +127,7 @@ example {
 /// Scales `draw` into `low..high` with bucket counts differing by at most one. Returns `low` if `high <= low`.
 export fn uniform(draw: u32, low: i32, high: i32) -> i32 {
   let width = if high <= low then 0 else wrap(u32(high - low))
-  let offset = (draw * u64(width)) >> 32
+  let offset = (draw * width) >> 32
   return wrap(low + offset)
 }
 

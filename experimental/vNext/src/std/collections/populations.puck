@@ -89,9 +89,9 @@ property(todo: [u8], size: u32 in 1..=130) {
   let bodies = stack([[u8; 3]; 130])
   let words = u64((size + 63) / 64)
   let bits = occupancy[0..words] else { return false }
-  let ages = generation[0..u64(size)] else { return false }
+  let ages = generation[0..size] else { return false }
   var living: u32 = 0
-  for step in 0..u64(size) + length(todo) + 1 bound 200 {
+  for step in 0..size + length(todo) + 1 bound 200 {
     let at = sat(step - (size - 1))
     let said = todo[at] else 0
     let what = if step < size - 1 then 0 else said

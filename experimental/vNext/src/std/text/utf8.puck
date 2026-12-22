@@ -189,13 +189,13 @@ export fn fault(bytes: [u8]) -> u32? {
   var close = false
   while at < n bound greatest(u32) {
     if whole(state = state) {
-      let plain = past_ascii(bytes = bytes, from = u32(at))
+      let plain = past_ascii(bytes = bytes, from = at)
       if plain != at { close = false }
       at = plain
       if at >= n { break }
       if not close {
-        let one = decode(bytes = bytes, at = u32(at))
-        if not one.valid { return u32(at) }
+        let one = decode(bytes = bytes, at = at)
+        if not one.valid { return at }
         at += one.length
         close = true
         continue
@@ -240,7 +240,7 @@ export fn fault(bytes: [u8]) -> u32? {
     } else {
       after = Automata.run32(words = words, packed = state, bytes = bytes[at..])
     }
-    if rejected(state = after) { return fault_in(bytes = bytes, at = u32(at), end = u32(end), state = state) }
+    if rejected(state = after) { return fault_in(bytes = bytes, at = at, end = end, state = state) }
     state = after
     at = end
   }

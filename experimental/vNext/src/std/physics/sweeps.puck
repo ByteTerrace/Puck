@@ -158,7 +158,7 @@ fn length_down(v: i64x3 in -turned_steep..=turned_steep) -> i64 in 0..=1 << 32 {
 fn length_up(v: i64x3 in -turned_steep..=turned_steep) -> i64 in 0..=1 << 32 {
   let of = square(v = v)
   let root = isqrt(of)
-  return if root * root < of then i64(root) + 1 else i64(root)
+  return if root * root < of then root + 1 else root
 }
 
 // The contact that `near` says, in the solid's frame. Where the middle lines cross, the way out is along `n`.

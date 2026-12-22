@@ -146,7 +146,7 @@ fn carry_key(o: &Out, r: &Reader.Cursor, keys: &Keys) -> bool {
   put(o = &o, bytes = key)
   if r.cut { return refuse(o = &o, why = .cut) }
   if count == 0 or count > 64 { return refuse(o = &o, why = .key) }
-  for i in 0..length(key) bound 64 {
+  for i in 0..length(key) {
     let c = key[i]
     let letter = c | 32
     if not (letter >= 'a' and letter <= 'z') and not (c >= '0' and c <= '9') and c != '_' {
@@ -168,7 +168,7 @@ fn carry_key(o: &Out, r: &Reader.Cursor, keys: &Keys) -> bool {
 }
 
 fn is_key(draft: [u8], at: u32, key: [u8]) -> bool {
-  let from = u64(at) + 2
+  let from = at + 2
   let text = draft[from..from + length(key)] else { return false }
   let size = draft[at..from] else { return false }
   let count = load(u16, size) else { return false }
@@ -374,7 +374,7 @@ fn carry_facts(o: &Out, r: &Reader.Cursor, known: [Known], one: Known) -> bool {
       let signed: u32 = if Measures.is_signed(kind = kind) then 1 else 0
       if what & 0xffff != Measures.width(kind = kind) | (signed << 8) or not has_range(kind = kind) { return false }
       if times == 0 or times > greatest(i32) or times < -greatest(i32) or at < next { return false }
-      next = u64(at) + 1
+      next = at + 1
       let to = o.to
       let members = to[one.members..end] else { return false }
       if not is_number(known = known, members = members, count = one.count, at = at, kind = kind) { return false }
@@ -578,7 +578,7 @@ fn types_of(o: &Out, r: &Reader.Cursor, room: &Room, count: u32, rule: u32) -> u
       let _ = refuse(o = &o, why = .room)
       return none
     }
-    types = wrap(types + 1)
+    types += 1
   }
   let last: u32 = count - 1 else {
     let _ = refuse(o = &o, why = .form)
@@ -677,7 +677,7 @@ fn checked(o: &Out, text: [u8], image: &[u8], room: &Room) -> bool {
     let bytes = Reader.take(r = &r, count = length & ~often)
     if r.cut { return refuse(o = &o, why = .cut) }
     for k in 0..count {
-      let from = at + u64(k) * step
+      let from = at + k * step
       let to = &image[from..from + length(bytes)] else { return refuse(o = &o, why = .run) }
       Views.copy(to = to, from = bytes)
     }
@@ -707,7 +707,7 @@ fn in_order(room: &Room, types: u32) -> bool {
       let next = uses[one.uses + level.left] else { return false }
       level.left += 1
       if next < left_behind { continue }
-      depth = wrap(depth + 1)
+      depth += 1
       let below = &levels[depth] else { return false }
       below.at = next
       below.left = 0
@@ -759,7 +759,7 @@ fn runs_of(o: &Out, known: [Known], levels: &[Level], root: u32, image: [u8], ou
     level.next = wrap(level.next + (length(rest) - length(r.rest)))
     let one = known[type] else { return none }
     if one.kind == record {
-      depth = wrap(depth + 1)
+      depth += 1
       let next = &levels[depth] else { return none }
       next.next = one.members
       next.left = one.count
@@ -773,15 +773,14 @@ fn runs_of(o: &Out, known: [Known], levels: &[Level], root: u32, image: [u8], ou
     let part = extent(of = of) else { return none }
     let step = Measures.stride(of = part)
     if step == 0 or step == one.bytes { continue }
-    let value = image[at..u64(at) + one.bytes] else { return none }
+    let value = image[at..at + one.bytes] else { return none }
     let element = value[0..step] else { return none }
     let later = value[step..] else { return none }
     let earlier = value[0..one.bytes - step] else { return none }
     if Views.is_zero(of = element) or later != earlier { continue }
     runs = wrap(runs + plain(o = &o, image = image, from = done, to = at, count = 1, step = 0))
-    runs = wrap(runs
-        + plain(o = &o, image = image, from = at, to = u64(at) + step, count = one.bytes / step, step = step))
-    done = u64(at) + one.bytes
+    runs = wrap(runs + plain(o = &o, image = image, from = at, to = at + step, count = one.bytes / step, step = step))
+    done = at + one.bytes
   }
   return wrap(runs + plain(o = &o, image = image, from = done, to = length(image), count = 1, step = 0))
 }
@@ -803,7 +802,7 @@ fn plain(o: &Out, image: [u8], from: u64, to: u64, count: u32, step: u32) -> u32
         put_word(o = &o, n = step)
       }
       put(o = &o, bytes = run)
-      runs = wrap(runs + 1)
+      runs += 1
     }
     start = i + 1
   }

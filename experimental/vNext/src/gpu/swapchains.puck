@@ -208,7 +208,7 @@ fn make(
   }
   let semaphore = stack(size(Vk.SemaphoreCreateInfo))
   Vk.startSemaphoreCreateInfo(s = &Vk.SemaphoreCreateInfo(semaphore))
-  for i in 0..min(images, most_images) bound 8 {
+  for i in 0..min(images, most_images) {
     if not Device.make_view(d = &d, image = c.images[i], out = address(c.views[i])) {
       clear(d = &d, c = &c)
       return .not_ready
@@ -295,7 +295,7 @@ export fn destroy(d: &Device.Block, s: &Block, c: &Chain) {
 }
 
 fn clear(d: &Device.Block, c: &Chain) {
-  for i in 0..min(c.count, most_images) bound 8 {
+  for i in 0..min(c.count, most_images) {
     Vk.destroyImageView(d = &d.vk, imageView = c.views[i])
     Vk.destroySemaphore(d = &d.vk, semaphore = c.semaphores[i])
   }

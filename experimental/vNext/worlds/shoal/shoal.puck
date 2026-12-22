@@ -38,7 +38,7 @@ fn hue(turns: float32) -> float32x3 {
 // Draws the 16x16 visit grid as triangles growing and brightening with visit count.
 pass sea_floor: graphics(screen, clear = (0.01, 0.04, 0.12, 1)) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
-    let cell = u32(n)
+    let cell = n
     let x = cell & 15
     let y = cell >> 4
     let visits = float32(shown(depth[y][x]))

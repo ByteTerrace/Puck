@@ -449,7 +449,7 @@ export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
 // The parts of `shape`.
 positional fn parts_of(m: &Module, shape: Shape) -> [u32] {
   let none_there = m.parts.items[0..0]
-  let part = m.parts.items[shape.parts.at..u64(shape.parts.at) + shape.parts.count] else { return none_there }
+  let part = m.parts.items[shape.parts.at..shape.parts.at + shape.parts.count] else { return none_there }
   return part
 }
 
@@ -516,15 +516,15 @@ export fn finish(of: &Module, function: &Function) {
 /// table is good until a row is pushed to that table.
 export fn show(of: &Module, function: Function, to: &Body) -> bool {
   let f = function
-  to.params = of.params.items[f.params.at..u64(f.params.at) + f.params.count] else { return false }
-  to.steps = of.steps.items[f.steps.at..u64(f.steps.at) + f.steps.count] else { return false }
-  to.values = of.values.items[f.values.at..u64(f.values.at) + f.values.count] else { return false }
-  to.regions = of.regions.items[f.regions.at..u64(f.regions.at) + f.regions.count] else { return false }
-  to.operands = of.operands.items[f.operands.at..u64(f.operands.at) + f.operands.count] else { return false }
-  to.numbers = of.numbers.items[f.numbers.at..u64(f.numbers.at) + f.numbers.count] else { return false }
-  to.distances = of.distances.items[f.distances.at..u64(f.distances.at) + f.distances.count] else { return false }
-  to.fillers = of.fillers.items[f.fillers.at..u64(f.fillers.at) + f.fillers.count] else { return false }
-  to.names = of.names.items[f.names.at..u64(f.names.at) + f.names.count] else { return false }
+  to.params = of.params.items[f.params.at..f.params.at + f.params.count] else { return false }
+  to.steps = of.steps.items[f.steps.at..f.steps.at + f.steps.count] else { return false }
+  to.values = of.values.items[f.values.at..f.values.at + f.values.count] else { return false }
+  to.regions = of.regions.items[f.regions.at..f.regions.at + f.regions.count] else { return false }
+  to.operands = of.operands.items[f.operands.at..f.operands.at + f.operands.count] else { return false }
+  to.numbers = of.numbers.items[f.numbers.at..f.numbers.at + f.numbers.count] else { return false }
+  to.distances = of.distances.items[f.distances.at..f.distances.at + f.distances.count] else { return false }
+  to.fillers = of.fillers.items[f.fillers.at..f.fillers.at + f.fillers.count] else { return false }
+  to.names = of.names.items[f.names.at..f.names.at + f.names.count] else { return false }
   return true
 }
 
@@ -537,7 +537,7 @@ export fn function(of: &Module, symbol: u32) -> Function? {
 
 /// The values that `step` reads.
 export fn reads(of: &Body, step: Step) -> [u32] {
-  let part = of.operands[step.operands.at..u64(step.operands.at) + step.operands.count] else {
+  let part = of.operands[step.operands.at..step.operands.at + step.operands.count] else {
     return of.operands[0..0]
   }
   return part
