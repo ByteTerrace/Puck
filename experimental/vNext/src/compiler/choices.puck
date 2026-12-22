@@ -111,7 +111,8 @@ export positional fn run_operation(w: &Writer.Work) {
     turn {
       w.n = wrap(number(&w, 1))
       w.n = ((w.n & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000
-      w.run(if o.uses > 1 then .count_up else .count_down)
+      if o.traits & .keeps_carry != .none { w.size = 8 }
+      w.run(if o.traits & .keeps_carry != .none then .count_aside else if o.uses > 1 then .count_up else .count_down)
     }
     label, jump, jump_unless, moves, parameters, leave, call { }
   }

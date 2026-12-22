@@ -1,6 +1,8 @@
 /// Leaves in the flags what the next operation would otherwise take from a register.
 module Flags
 import Kinds
+import Lists
+import Machine
 import Operations
 import Revisions
 
@@ -84,4 +86,266 @@ positional fn by_carry(r: &Revisions.Revision, o: Operations.Operation) -> Opera
         else Revisions.number(wrap(b.number + 1)))
   }
   return made
+}
+
+// A loop of one block that takes a carry along from turn to turn. Its operations are copies, its label, those of a turn,
+// the jump out of it, copies, the jump back and the label behind it.
+struct Loop {
+  copies: u32          // Where the copies in front of it stand,
+  asks: u32            // and the jump out of it.
+  step: u32            // What counts its turns,
+  count: i32           // the value that it counts, in a turn,
+  counted: i32         // and behind one.
+  from: Operations.Operand  // Where that begins,
+  to: Operations.Operand    // and where it ends.
+  first: u32           // The first operation that takes the carry,
+  last: u32            // and the last one that gives it.
+  carry: i32           // The carry in a turn,
+  carried: i32         // behind one,
+  start: Operations.Operand  // and in front of the loop.
+}
+
+// Which of the values that the copies [o] define is `value`, or which of what they copy.
+positional fn copy_to(r: &Revisions.Revision, o: Operations.Operation, value: i32) -> u32? {
+  return if o.code == .moves then r.defines_at(o, value) else none
+}
+positional fn copy_from(r: &Revisions.Revision, o: Operations.Operation, value: i32) -> u32? {
+  if o.code != .moves { return none }
+  for k in 0..o.uses { if r.use(o, k).value == value { return k } }
+  return none
+}
+
+positional fn is_plain(o: Operations.Operand) -> bool { return o.value >= 0 or o.value == Operations.constant }
+
+// Whether something says in front of the copies [i] that `from` is less than `to`: numbers, or the jump past the loop.
+positional fn is_less(r: &Revisions.Revision, i: u32, from: Operations.Operand, to: Operations.Operand) -> bool {
+  if from.value == Operations.constant and to.value == Operations.constant { return from.number < to.number }
+  if i == 0 { return false }
+  let o = r.at(i - 1)
+  if o.code != .jump_unless or o.traits & .tests != .none { return false }
+  let a = r.use(o, 0)
+  let b = r.use(o, 1)
+  return (o.op == .less and Revisions.same(a, from) and Revisions.same(b, to))
+      or (o.op == .greater and Revisions.same(a, to) and Revisions.same(b, from))
+}
+
+// The loop whose copies are operation [i], if its carry can stay in the flag.
+positional fn loop_at(r: &Revisions.Revision, i: u32) -> Loop? {
+  let n = r.operations.count
+  let copies = r.at(i)
+  let label = r.at(sat(i + 1))
+  if copies.code != .moves or label.code != .label or label.traits & .loops == .none { return none }
+  let l = stack(Loop)
+  l.copies = i
+  var at: u32 = sat(i + 2)
+  while at < n bound greatest(u32) {
+    let o = r.at(at)
+    if o.code == .jump_unless { break }
+    if o.code == .carry {
+      if l.first == 0 { l.first = at } else if o.traits & .by_flag == .none { return none }
+      l.last = at
+    } else if not keeps(o) and not (o.code == .arithmetic and o.op == .add and Revisions.is(r.use(o, 1), 1)) {
+      return none
+    }
+    sat(at += 1)
+  }
+  if l.first == 0 or at >= n { return none }
+  l.asks = at
+  let asks = r.at(at)
+  let back = r.at(sat(at + 1))
+  let again = r.at(sat(at + 2))
+  let behind = r.at(sat(at + 3))
+  if asks.op != .less
+      or asks.traits & .tests != .none
+      or (asks.kind != .u64 and asks.kind != .i64)
+      or back.code != .moves
+      or again.code != .jump
+      or again.number != label.number
+      or behind.code != .label
+      or behind.number != asks.number {
+    return none
+  }
+  // What counts: `count` in a turn, and one more behind it.
+  l.counted = r.use(asks, 0).value
+  l.to = r.use(asks, 1)
+  if l.counted < 0 or not is_plain(l.to) { return none }
+  if l.to.value >= 0 {
+    if let _ = copy_to(&r, copies, l.to.value) { return none }
+  }
+  let place = copy_from(&r, back, l.counted) else { return none }
+  l.count = r.define(back, place)
+  let begins = copy_to(&r, copies, l.count) else { return none }
+  l.from = r.use(copies, begins)
+  for k: u32 in sat(i + 2)..at {
+    let o = r.at(k)
+    if o.code == .arithmetic {
+      if l.step != 0 or r.define(o, 0) != l.counted or r.use(o, 0).value != l.count { return none }
+      l.step = k
+    }
+  }
+  if l.step == 0 or not is_plain(l.from) or not is_less(&r, i, l.from, l.to) { return none }
+  // And the carry: read by the first operation that takes it and nothing else, and given by the last one.
+  l.carried = r.define(r.at(l.last), 1)
+  let given = copy_from(&r, back, l.carried) else { return none }
+  l.carry = r.define(back, given)
+  let starts = copy_to(&r, copies, l.carry) else { return none }
+  l.start = r.use(copies, starts)
+  if l.carried < 0 or r.use(r.at(l.first), 2).value != l.carry or r.read(l.carry) != 1 or not is_plain(l.start) {
+    return none
+  }
+  for k: u32 in sat(i + 2)..at { for u in r.uses(r.at(k)) { if u.value == l.carried { return none } } }
+  // Nothing else comes to the label behind the loop, where the flag still holds the carry.
+  for k in 0..n {
+    let o = r.at(k)
+    let jumps = o.code == .jump or o.code == .jump_unless or o.code == .turn
+    if k != at and jumps and o.number == asks.number { return none }
+  }
+  return l
+}
+
+// The copies [o] without those to `first` and `second`, which leave the carry alone.
+positional fn copies_without(
+  r: &Revisions.Revision,
+  o: Operations.Operation,
+  first: i32,
+  second: i32,
+) -> Operations.Operation {
+  var made = o
+  made.first = r.operands.count
+  made.defines = 0
+  for k in 0..o.defines {
+    let to = r.define(o, k)
+    if to == first or to == second { continue }
+    r.put(Operations.Operand(value = to))
+    sat(made.defines += 1)
+  }
+  made.uses = made.defines
+  for k in 0..o.uses {
+    let to = r.define(o, k)
+    if to != first and to != second { r.put(r.use(o, k)) }
+  }
+  made.traits = made.traits | .keeps_carry
+  return made
+}
+
+// An operation on words that defines `value`, at the statement of `at`.
+positional fn made_of(
+  r: &Revisions.Revision,
+  at: Operations.Operation,
+  code: Operations.Code,
+  value: i32,
+  uses: [Operations.Operand],
+) -> Operations.Operation {
+  var made = Revisions.no_operation
+  made.code = code
+  made.kind = .u64
+  made.op = .add
+  made.mode = .wrap
+  made.at = at.at
+  made.first = r.operands.count
+  made.defines = 1
+  made.uses = sat(u32(length(uses)))
+  r.put(Operations.Operand(value = value))
+  for u in uses { r.put(u) }
+  return made
+}
+
+// Writes the loop [l] to `to` with its carry in the flag. `free` and the value behind it are read by nothing yet.
+positional fn put_loop(to: &Lists.List(Operations.Operation), r: &Revisions.Revision, l: &Loop, free: i32) {
+  let copies = r.at(l.copies)
+  let asks = r.at(l.asks)
+  let back = r.at(sat(l.asks + 1))
+  // Whether what counts the turns is read by nothing else, so that the count of those left stands for it.
+  let idle = r.read(l.count) == 1 and r.read(l.counted) == 2
+  let count = if idle then l.count else -7
+  // How many turns there are, and the carry in the flag: 1 and all ones go over, and 0 and all ones do not.
+  let left = made_of(&r, copies, .arithmetic, free, [l.to, l.from])
+  var turns = left
+  turns.op = .subtract
+  Revisions.add(&to, &r, turns)
+  let all = Revisions.number(greatest(u64))
+  Revisions.add(&to, &r, made_of(&r, copies, .carry, sat(free + 1), [l.start, all, Revisions.number(0)]))
+  Revisions.add(&to, &r, copies_without(&r, copies, l.carry, count))
+  Revisions.add(&to, &r, r.at(sat(l.copies + 1)))
+  for k: u32 in sat(l.copies + 2)..l.asks {
+    var o = r.at(k)
+    if o.code == .carry {
+      if k == l.first {
+        // Behind the carry stand the parts of addresses.
+        let uses = o.uses
+        o = r.with(
+          o,
+          [r.use(o, 0), r.use(o, 1), Revisions.number(0), r.use(o, 3), r.use(o, 4), r.use(o, 5), r.use(o, 6)],
+        )
+        o.uses = min(uses, 7)
+        o.traits = o.traits | .by_flag
+      }
+      if k == l.last {
+        var given = o
+        given.first = r.operands.count
+        given.defines = 1
+        r.put(Operations.Operand(value = r.define(o, 0)))
+        for u in 0..o.uses { r.put(r.use(o, u)) }
+        o = given
+      }
+    } else if k == l.step {
+      if idle { continue }
+      // `lea`, for `add` writes the carry.
+      let near = Operations.Operand(value = Operations.memory, number = (255 << 48) | (1 << 40) | (1 << 32) | 1)
+      o = made_of(&r, o, .address, l.counted, [near, Operations.Operand(value = l.count)])
+      o.kind = .none
+      o.traits = .keeps_carry
+    } else {
+      o.traits = o.traits | .keeps_carry
+    }
+    Revisions.add(&to, &r, o)
+  }
+  Revisions.add(&to, &r, copies_without(&r, back, l.carry, count))
+  var turn = made_of(&r, asks, .turn, free, [Operations.Operand(value = free)])
+  turn.number = r.at(sat(l.copies + 1)).number
+  turn.share = asks.share
+  turn.traits = .keeps_carry
+  Revisions.add(&to, &r, turn)
+  Revisions.add(&to, &r, r.at(sat(l.asks + 3)))
+  // Whoever reads the carry behind the loop has it as a value again.
+  if r.read(l.carried) > 1 {
+    var carried = made_of(&r, asks, .carry, l.carried, [Revisions.number(0), Revisions.number(0), Revisions.number(0)])
+    carried.traits = .by_flag
+    Revisions.add(&to, &r, carried)
+  }
+}
+
+/// Has a loop that takes a carry along keep it in the flag from turn to turn: it counts the turns that are left with
+/// `dec`, which leaves that flag alone, and its addresses go on with `lea`. That needs a loop of one block, which knows
+/// in front of it how many turns it takes, with one carry that goes through all that write the flag. Any other loop
+/// keeps the carry in a register between turns.
+export positional fn turns(r: &Revisions.Revision) {
+  let n = r.operations.count
+  if not any(for o in r.operations.used() { o.code == .carry }) { return }
+  let loops: u32 = count(for o in r.operations.used() where o.code == .label and o.traits & .loops != .none)
+  if loops == 0 { return }
+  r.count_reads()
+  let had = r.shapes
+  let values = length(had)
+  let shapes = room([Machine.Shape; values + 2 * u64(loops)], &r.from) else { return }
+  for k in 0..length(shapes) { shapes[k] = had[k] else Machine.Shape() }
+  var free: i32 = i32(values) else { return }
+  let all = stack(Lists.List(Operations.Operation))
+  var i: u32 = 0
+  while i < n bound greatest(u32) {
+    if let l = loop_at(&r, i) {
+      let found = stack(l)
+      put_loop(&all, &r, &found, free)
+      free = sat(free + 2)
+      // The operations of the loop, with the jump back and the label behind it.
+      i = sat(l.asks + 4)
+    } else {
+      Revisions.add(&all, &r, r.at(i))
+      sat(i += 1)
+    }
+  }
+  if sat(u64(free)) > values {
+    r.operations = all
+    r.shapes = shapes
+  }
 }
