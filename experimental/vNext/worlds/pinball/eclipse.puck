@@ -360,7 +360,7 @@ pass sky: graphics(screen, clear = (0.003, 0.004, 0.016, 1)) {
     if abs(p.y - 24) < 0.36 and abs(p.x) < 11 * time { c = (1, 0.55, 0.04) }
     if abs(p.x) < 2.5 and p.y > -3 and p.y < 5 {
       let line = abs(fract((p.y - abs(p.x) * 0.55) / 2) - 0.5)
-      let guide: float32x3 = if shown(lamps) == 3 or shown(multiball.running) then (1, 0.55, 0.08)
+      let guide: float32x3 = if shown(lamps) == both_lit or shown(multiball.running) then (1, 0.55, 0.08)
           else (0.035, 0.08, 0.13)
       c += guide * (1 - smoothstep(0.0, 0.12, line))
     }
@@ -415,11 +415,11 @@ pass suns: graphics(screen) {
     var size = rail.radius
     var ink: float32x3 = if n == 2 then (0.15, 0.92, 1) else (1, 0.16, 0.12)
     if (shown(lamps) & (1u32 << j)) != 0 or shown(multiball.running) { ink = (1, 0.67, 0.065) }
-    var pulse = float32(shown(flash[j])) / 12
+    var pulse = float32(shown(flash[j])) / glow
     if n == 3 {
       at = shown(Field.scoop).a
       size = shown(Field.scoop).radius
-      ink = if shown(lamps) == 3 or shown(multiball.running) then (1, 0.54, 0.04) else (0.52, 0.19, 0.95)
+      ink = if shown(lamps) == both_lit or shown(multiball.running) then (1, 0.54, 0.04) else (0.52, 0.19, 0.95)
       pulse = 0
     }
     let p = square[i] * 1.4
