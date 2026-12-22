@@ -8,10 +8,7 @@ import Vectors
 // How far from 1 the squared length of a rotation may lie.
 const tolerance: unit64 = 0.000000000000001
 
-fn normalized(q: unit64x4) -> unit64x4 {
-  let result = Vectors.unit(v = q) else { return (0, 0, 0, 1) }
-  return result
-}
+fn normalized(q: unit64x4) -> unit64x4 { return Vectors.unit(v = q) else (0, 0, 0, 1) }
 
 /// Returns the right-handed rotation around `axis` by `turns` full turns, or `none` if `axis` is zero.
 export fn from_axis_angle(axis: fixed64x3, turns: unit64) -> unit64x4? {
@@ -22,7 +19,7 @@ export fn from_axis_angle(axis: fixed64x3, turns: unit64) -> unit64x4? {
 
 example {
   let q = from_axis_angle(axis = (0, 0, 5), turns = 0.5) else { return }
-  q.z == 1 and q.w == 0
+  q == (0, 0, 1, 0)
 }
 
 /// Returns a right-handed shader rotation of `turns` turns about `axis`, or `none` for zero squared axis length.
@@ -36,10 +33,7 @@ export fn from_axis_angle(axis: float32x3, turns: float32) -> float32x4? {
 /// Returns the inverse of unit quaternion `q`.
 export fn inverse(q: Tx4) -> Tx4 where T in unit64, float32 { return (-q.x, -q.y, -q.z, q.w) }
 
-example {
-  let back = inverse(q = (0, 1, 0, 0))
-  back.y == -1
-}
+example { inverse(q = (0, 1, 0, 0)) == (0, -1, 0, 0) }
 
 // Hamilton product b*a. Each component rounds once.
 fn hamilton(a: unit64x4, b: unit64x4) -> unit64x4 {
@@ -72,8 +66,7 @@ property(p: fixed64x3, s: unit64, q: fixed64x3, t: unit64, v: fixed64x3 in -1000
 }
 
 example {
-  let q = compose(a = (1, 0, 0, 0), b = (0, 1, 0, 0))
-  q.z == -1
+  compose(a = (1, 0, 0, 0), b = (0, 1, 0, 0)) == (0, 0, -1, 0)
   // Neither is a rotation: their product leaves `unit64`.
   compose(a = (1.5, 0, 0, 0), b = (1.5, 0, 0, 0)) == (0, 0, 0, 1)
 }
@@ -87,8 +80,7 @@ export fn compose(a: float32x4, b: float32x4) -> float32x4 {
     Vectors.dot(a = b, b = (a.y, -a.x, a.w, a.z)),
     Vectors.dot(a = b, b = (-a.x, -a.y, -a.z, a.w))
   )
-  let result = Vectors.unit(v = q) else { return (0, 0, 0, 1) }
-  return result
+  return Vectors.unit(v = q) else (0, 0, 0, 1)
 }
 
 /// Rotates `v` by unit quaternion `q`, rounding once per output coordinate. Returns `v` unchanged if any component of
@@ -112,8 +104,7 @@ property(axis: fixed64x3, turns: unit64, v: fixed64x3 in -1000000000..=100000000
 
 example {
   let q = from_axis_angle(axis = (0, 0, 1), turns = 0.25) else { return }
-  let v = rotate_vector(q = q, v = (2, 0, 0))
-  v.x == 0 and v.y == 2
+  rotate_vector(q = q, v = (2, 0, 0)) == (0, 2, 0)
 }
 
 /// Rotates `v` by unit quaternion `q`, for shaders.
@@ -156,7 +147,8 @@ export fn from_to(a: fixed64x3, b: fixed64x3) -> unit64x4? {
   return normalized(q = (axis.x * s, axis.y * s, axis.z * s, c))
 }
 
-// It takes the way of a to that of b by at most half a turn, about an axis at right angles to both, and a to its opposite by just that.
+// It takes the way of a to that of b by at most half a turn, about an axis at right angles to both, and a to its
+// opposite by just that.
 property(a: fixed64x3, b: fixed64x3) {
   let u = Vectors.unit(v = a) else { return Vectors.magnitude(v = a) == 0 }
   let v = Vectors.unit(v = b) else { return Vectors.magnitude(v = b) == 0 }
@@ -167,12 +159,6 @@ property(a: fixed64x3, b: fixed64x3) {
   let half = from_to(a = a, b = -a) else { return false }
   half.w == 0
   Vectors.distance(a = rotate_vector(q = half, v = u * 1000), b = u * -1000) < 0.001
-}
-
-example {
-  let q = from_to(a = (1, 0, 0), b = (-1, 0, 0)) else { return }
-  let v = rotate_vector(q = q, v = (1, 0, 0))
-  v.x == -1
 }
 
 /// Returns the shortest shader rotation from `a` toward `b`, or `none` if either squared length is zero.

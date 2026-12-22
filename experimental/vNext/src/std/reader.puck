@@ -32,26 +32,22 @@ export fn skip(r: &Cursor, count: u64) { let _ = take(r = &r, count = count) }
 
 /// Reads the next unsigned byte (`u8`) widened to `u32`, or `0` if truncated.
 export fn byte(r: &Cursor) -> u32 in 0..=255 {
-  let n = load(u8, take(r = &r, count = 1)) else { return 0 }
-  return n
+  return load(u8, take(r = &r, count = size(u8))) else 0
 }
 
 /// Reads the next little-endian `u16` widened to `u32`, or `0` if truncated.
 export fn half(r: &Cursor) -> u32 in 0..=65535 {
-  let n = load(u16, take(r = &r, count = 2)) else { return 0 }
-  return n
+  return load(u16, take(r = &r, count = size(u16))) else 0
 }
 
 /// Reads the next little-endian `u32`, or `0` if truncated.
 export fn word(r: &Cursor) -> u32 {
-  let n = load(u32, take(r = &r, count = 4)) else { return 0 }
-  return n
+  return load(u32, take(r = &r, count = size(u32))) else 0
 }
 
 /// Reads the next little-endian `u64`, or `0` if truncated.
 export fn long(r: &Cursor) -> u64 {
-  let n = load(u64, take(r = &r, count = 8)) else { return 0 }
-  return n
+  return load(u64, take(r = &r, count = size(u64))) else 0
 }
 
 /// Reads a `u16` length-prefixed byte slice from `r`.
@@ -59,6 +55,9 @@ export fn string(r: &Cursor) -> [u8] { return take(r = &r, count = half(r = &r))
 
 /// Skips a `u16` length-prefixed byte slice in `r`.
 export fn skip_string(r: &Cursor) { skip(r = &r, count = half(r = &r)) }
+
+/// Reads a `u32` length-prefixed byte slice from `r`.
+export fn bytes(r: &Cursor) -> [u8] { return take(r = &r, count = word(r = &r)) }
 
 /// Reads a `u32` entry count. Sets `r.cut` and returns `0` immediately if the count exceeds remaining bytes.
 export fn entries(r: &Cursor) -> u32 {

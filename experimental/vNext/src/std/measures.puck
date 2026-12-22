@@ -55,8 +55,7 @@ export fn vector(lane: Extent, lanes: u32, gpu: bool) -> Extent? {
 
 /// Returns the bytes from one element to the next where values that take `of` stand in a row.
 export fn stride(of: Extent) -> u32 {
-  let step = rounded(bytes = of.bytes, align = of.align)
-  return wrap(u32(step))
+  return wrap(rounded(bytes = of.bytes, align = of.align))
 }
 
 /// Returns what an array of `count` elements takes, or `none` if no value has as many bytes.
@@ -102,7 +101,7 @@ export fn tagged(held: Extent) -> Tagged? {
 
 /// Returns the bytes of a pool before the generations of its slots: a bit for each slot, in words of 64.
 export fn ages(slots: u32 in 0..=most_slots) -> u32 in 0..=(1 << 17) + 8 {
-  return slots / 64 * 8 + (if slots % 64 != 0 then 8 else 0)
+  return (slots + 63) / 64 * 8
 }
 
 /// Returns where a pool keeps its number of 64 bits, behind the generations, which are 32 bits for each slot.
@@ -120,7 +119,7 @@ export fn pool(of: Extent, slots: u32, makes: bool) -> Pool? {
   let first = rounded(bytes = numbered(slots = slots) + 8 + (if makes then 8 else 0), align = of.align)
   let step = stride(of = of)
   let all = whole(bytes = first + u64(slots) * step, align = max(of.align, 8)) else { return none }
-  return Pool(first = wrap(u32(first)), step = step, all = all)
+  return Pool(first = wrap(first), step = step, all = all)
 }
 
 /// Returns whether numbers of `kind` have a sign.
@@ -153,18 +152,15 @@ export fn allowed(kind: u32, number: [u8]) -> bool {
 example {
   let word = number(kind = 6) else { return }
   let byte = number(kind = 2) else { return }
-  let three = vector(lane = word, lanes = 3, gpu = false) else { return }
-  three.bytes == 12 and three.align == 4
-  let shader = vector(lane = word, lanes = 3, gpu = true) else { return }
-  shader.bytes == 12 and shader.align == 16
+  vector(lane = word, lanes = 3, gpu = false) == Extent(bytes = 12, align = 4)
+  vector(lane = word, lanes = 3, gpu = true) == Extent(bytes = 12, align = 16)
   let members = stack(Extent)
   place(into = &members, part = byte) == 0
   place(into = &members, part = word) == 4
   place(into = &members, part = byte) == 8
   let all = closed(members = members) else { return }
-  all.bytes == 12 and all.align == 4
-  let held = tagged(held = word) else { return }
-  held.room == 4 and held.all.bytes == 8 and held.all.align == 8
+  all == Extent(bytes = 12, align = 4)
+  tagged(held = word) == Tagged(all = Extent(bytes = 8, align = 8), room = 4)
   let people = pool(of = all, slots = 65, makes = false) else { return }
   people.first == 16 + 65 * 4 + 4 + 8
   people.all.bytes == 288 + 65 * 12 + 4

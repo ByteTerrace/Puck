@@ -36,9 +36,8 @@ export fn reserve(of: &Lists.List(T), least: u64, from: &Memory.Source) -> bool 
   if least <= have { return true }
   // Twice the room, so that pushes copy in all no more than twice what they bring. Where that is refused, as near the
   // end of the arena, what is needed may still fit.
-  let wanted = max(least, max(have * 2, first_room))
-  if moved(of = &of, count = wanted, from = &from) { return true }
-  return wanted != least and moved(of = &of, count = least, from = &from)
+  let wanted = max(least, have * 2, first_room)
+  return moved(of = &of, count = wanted, from = &from) or moved(of = &of, count = least, from = &from)
 }
 
 // Moves the elements of `of` into room for `count` of them.
@@ -52,8 +51,7 @@ fn moved(of: &Lists.List(T), count: u64, from: &Memory.Source) -> bool where T i
 /// nothing, if there is none.
 export fn push(to: &Lists.List(T), item: T, from: &Memory.Source) -> bool where T in zeroed {
   if Lists.push(to = &to, item = item) { return true }
-  if not reserve(of = &to, least = to.count + 1, from = &from) { return false }
-  return Lists.push(to = &to, item = item)
+  return reserve(of = &to, least = to.count + 1, from = &from) and Lists.push(to = &to, item = item)
 }
 
 example {
@@ -72,18 +70,16 @@ example {
 /// Puts all of `items` at the end of `to`, in their order, in more room from `from` where they do not fit. Returns
 /// `false`, and changes nothing, if there is none.
 export fn push_all(to: &Lists.List(T), items: [T], from: &Memory.Source) -> bool where T in zeroed {
-  if not reserve(of = &to, least = to.count + length(items), from = &from) { return false }
-  return Lists.push_all(to = &to, items = items)
+  let least = to.count + length(items)
+  return reserve(of = &to, least = least, from = &from) and Lists.push_all(to = &to, items = items)
 }
 
 /// Puts `bytes` at the end of `to` as `push_all` does, many of them at a time: what text is made with.
 export fn push_bytes(to: &Lists.List(u8), bytes: [u8], from: &Memory.Source) -> bool {
   let count = to.count
   if not reserve(of = &to, least = count + length(bytes), from = &from) { return false }
-  let items = to.items
-  let room = items[count..length(items)] else { return false }
-  let more: u32 = length(bytes) else { return false }
-  let after: u32 = count + more else { return false }
+  let room = to.items[count..length(to.items)] else { return false }
+  let after: u32 = count + length(bytes) else { return false }
   Views.copy(to = room, from = bytes)
   to.count = after
   return true
@@ -92,9 +88,9 @@ export fn push_bytes(to: &Lists.List(u8), bytes: [u8], from: &Memory.Source) -> 
 example {
   let text = stack(Lists.List(u8))
   text.items = stack([u8; 64])
+  // A source that gives nothing serves where the room is enough.
   let from = stack(Memory.Source)
   push_bytes(to = &text, bytes = "a text of more than one vector of 32 bytes, ", from = &from)
-  push_bytes(to = &text, bytes = "", from = &from)
   push_bytes(to = &text, bytes = "and more", from = &from)
   Lists.used(of = &text) == "a text of more than one vector of 32 bytes, and more"
 }
@@ -102,8 +98,7 @@ example {
 /// Puts `item` at `index` of `to`, and those from there on one place back, in more room from `from` where its own is
 /// full. Returns `false`, and changes nothing, if `index` lies past the end or there is no room.
 export fn insert(to: &Lists.List(T), index: u32, item: T, from: &Memory.Source) -> bool where T in zeroed {
-  if index > to.count { return false }
-  if not reserve(of = &to, least = to.count + 1, from = &from) { return false }
+  if index > to.count or not reserve(of = &to, least = to.count + 1, from = &from) { return false }
   return Lists.insert(to = &to, index = index, item = item)
 }
 

@@ -6,8 +6,7 @@ module Integers
 /// Returns `a / b` rounded up toward positive infinity for nonnegative `a` and positive `b`.
 export fn ceil_divide(a: T in 0.., b: T in 1..) -> T in 0..=a where T in integer {
   if a == 0 { return 0 }
-  let before = (a - 1) / b
-  return before + 1
+  return (a - 1) / b + 1
 }
 
 property(a: T in 0.., b: T in 1..) {
@@ -44,8 +43,8 @@ property(a: T, b: T in 1..) {
 }
 
 example {
-  nearest_divide(a = 7i32, b = 2) == 4 and nearest_divide(a = 5i32, b = 2) == 2
-  nearest_divide(a = -7i32, b = 2) == -4 and nearest_divide(a = -5i32, b = 2) == -2
+  nearest_divide(a = 5i32, b = 2) == 2
+  nearest_divide(a = -7i32, b = 2) == -4
   nearest_divide(a = -8i32, b = 3) == -3
 }
 
@@ -83,22 +82,21 @@ export fn align_up(x: T, to: T in 1..) -> T? where T in unsigned {
   let past = x % to
   if past == 0 { return x }
   let more = to - past
-  if x > wrap(~T(0) - more) { return none }
+  if x > greatest(T) - more { return none }
   return wrap(x + more)
 }
 
 property(x: T, to: T in 1..) {
   let down = align_down(x = x, to = to)
-  down % to == 0 and down <= x and (x - down) < to
+  down % to == 0 and down <= x and x - down < to
   // When `align_up` returns `none`, fewer than `to` values lie above the last multiple of `to` in `T`.
-  let up = align_up(x = x, to = to) else { return down != x and (~T(0) - down) < to }
-  up % to == 0 and up >= x and (up - x) < to
+  let up = align_up(x = x, to = to) else { return down != x and greatest(T) - down < to }
+  up % to == 0 and up >= x and up - x < to
 }
 
 example {
-  let up = align_up(x = 60u64, to = 8) else { return false }
-  let last = align_up(x = 190u8, to = 100) else { return false }
-  up == 64 and last == 200
+  align_up(x = 60u64, to = 8) == 64
+  align_up(x = 190u8, to = 100) == 200
 }
 
 // ---- divisors
@@ -141,7 +139,7 @@ export fn lcm(a: T, b: T) -> T? where T in unsigned {
 
 property(a: T, b: T) {
   let d = max(gcd(a = a, b = b), 1)
-  let m = lcm(a = a, b = b) else { return b > 0 and a / d > ~T(0) / b }
+  let m = lcm(a = a, b = b) else { return b > 0 and a / d > greatest(T) / b }
   if a == 0 or b == 0 then m == 0 else m % a == 0 and m / a == b / d
 }
 

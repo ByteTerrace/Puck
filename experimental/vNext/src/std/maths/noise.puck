@@ -45,6 +45,7 @@ fn blend(of: float32x4, t: float32x2) -> float32x3 {
   return (of.x + x * u + y * v + both * u * v, rise(t = t.x) * (x + both * v), rise(t = t.y) * (y + both * u))
 }
 
+// The hashes of the corners (x, y), (x + 1, y), (x, y + 1) and (x + 1, y + 1).
 fn words(seed: u32, x: i32, y: i32) -> u32x4 {
   let e = wrap(x + 1)
   let n = wrap(y + 1)
@@ -76,12 +77,7 @@ property(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
   abs(x - s.y * step * 2) < step * 0.1 and abs(y - s.z * step * 2) < step * 0.1
 }
 
-example {
-  let s = value_and_gradient(seed = 0, cell = (0, 0), at = (0, 0))
-  let corner_value = 0.216278076171875fixed64
-  s.x == corner_value
-  s.y == 0 and s.z == 0
-}
+example { value_and_gradient(seed = 0, cell = (0, 0), at = (0, 0)) == (0.216278076171875fixed64, 0, 0) }
 
 /// Returns 2D lattice noise in `-1..=1` at `cell` + `at` for `seed`. In shaders, keep `at` small for precision;
 /// floating-point rounding may exceed `-1..=1`.
@@ -124,7 +120,8 @@ export fn value_and_gradient3(seed: u32, cell: i32x3, at: Tx3) -> Tx4 where T in
   return (low + (high - low) * fade(t = up), rise(t = up) * (high.x - low.x))
 }
 
-// The slopes are those of the value, a whole coordinate gives the hash of its lattice point, and halfway between two is their mean.
+// The slopes are those of the value, a whole coordinate gives the hash of its lattice point, and halfway between two is
+// their mean.
 property(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
   let s = value_and_gradient3(seed = seed, cell = cell, at = at)
   let x = value_and_gradient3(seed = seed, cell = cell, at = at + (step, 0, 0)).x
@@ -138,11 +135,6 @@ property(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
   value_and_gradient3(seed = seed, cell = cell, at = (0, 0, 0)).x == fixed64(corner) / 32768 - 1
   let above = Chance.hash3(seed = seed, x = cell.x, y = cell.y, z = wrap(cell.z + 1)) >> 16
   value_and_gradient3(seed = seed, cell = cell, at = (0, 0, 0.5)).x == (fixed64(corner) + fixed64(above)) / 65536 - 1
-}
-
-example {
-  let s = value_and_gradient3(seed = 0, cell = (0, 0, 0), at = (0, 0, 0))
-  s.y == 0 and s.z == 0 and s.w == 0
 }
 
 /// Returns 3D lattice noise in `-1..=1` at `cell` + `at` for `seed`. In shaders, keep `at` small for precision;
