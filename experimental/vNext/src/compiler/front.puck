@@ -191,6 +191,20 @@ export fn rewrite(rules: ptr, nodes: ptr, count: u32, room: u32) -> u32 {
   )
 }
 
+/// Looks for the first of `rules` at the first of the `count` `Rules.Node` at `nodes` (`Rules.find`), and writes to `at`
+/// the place of the node that each of its at most `Rules.most` terms is. Returns how many terms it has, or 0.
+export fn find(rules: ptr, nodes: ptr, count: u32, at: ptr) -> u32 {
+  let made = view_from_pointer(&[Ruled], rules, 1)
+  let terms = Lists.used(of = &made[0].terms)
+  let whole = terms[0] else { return 0 }
+  let found = stack(Rules.Found)
+  let code = view_from_pointer([Rules.Node], nodes, min(count, 4096))
+  if not Rules.find(terms = terms, rule = 0, nodes = code, root = 0, found = &found) { return 0 }
+  let places = view_from_pointer(&[u32], at, Rules.most)
+  for k in 0..Rules.most { places[k] = found.at[k] }
+  return min(whole.size, Rules.most + 1) - 1
+}
+
 // Ends what could not be made whole.
 fn ended(made: ptr) -> ptr {
   close(made = made)
