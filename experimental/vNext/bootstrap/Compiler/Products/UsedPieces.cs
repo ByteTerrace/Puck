@@ -15,10 +15,7 @@ namespace Puck.Compiler;
 /// <c>src/compiler/pieces.puck</c> finds the pieces. How often a branch holds and a loop turns is measured on the same code before the passes, which carry it along.
 /// </remarks>
 static class UsedPieces {
-    /// <summary>The pieces with the most runs that are timed. The rest cannot come near the top: none of them costs more than a few cycles.</summary>
-    const int Timed = 1500;
-
-    /// <summary>A stretch of code with its calls a tick, in thousandths where it is a number of <see cref="Front.Flat"/>.</summary>
+    /// <summary>The code of a module, and how often a tick its functions are called from outside.</summary>
     sealed record Root(Module Code, Dictionary<string, double> Calls, string Own);
 
     /// <summary>What <see cref="Flat"/> keeps of an operation, to say and to time a piece.</summary>
@@ -27,16 +24,12 @@ static class UsedPieces {
     static string N(double n) => n.ToString("N0", CultureInfo.InvariantCulture);
     static string Few(double n) => n switch { 0 => "0", < 0.05 => "<0.1", < 100 => n.ToString("0.0", CultureInfo.InvariantCulture), _ => N(n) };
 
-    public static IReadOnlyList<Diagnostic> Say(IReadOnlyList<IReadOnlyList<Source>> programs, string? home, int most, Action<string> say) {
+    public static IReadOnlyList<Diagnostic> Say(IReadOnlyList<IReadOnlyList<Source>> programs, IReadOnlyList<Source> standard, string? home, int most, Action<string> say) {
         var (roots, worlds, silent) = (new List<Root>(), new List<string>(), new List<string>());
         var session = new Session();
-        var library = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
         foreach (var program in programs) {
             var made = session.Compile(program, true);
             if (made.All.Count > 0) return made.All;
-            foreach (var (name, m) in made.Modules) {
-                if (m.Symbol?.Source.Standard == true) library.TryAdd(name, m);
-            }
             Parallel.ForEach(made.Worlds, new ParallelOptions { MaxDegreeOfParallelism = 3 }, w => {
                 try {
                     var played = Usuals.Weighed(made.Modules, w, Often.Ticks);
@@ -49,7 +42,8 @@ static class UsedPieces {
                 }
             });
         }
-        if (home is not null) roots.AddRange(Usuals.Noded(library, home, worlds).Select(n => new Root(n.Code, n.Calls, n.Module)));
+        // The node calls modules of the library that no world imports, so it is taken whole.
+        if (home is not null && standard.Count > 0) roots.AddRange(Usuals.Noded(session.Compile(standard, false).Modules, home, worlds).Select(n => new Root(n.Code, n.Calls, n.Module)));
 
         // ---- the flat list
         var flat = new Front.Flat();
@@ -77,48 +71,77 @@ static class UsedPieces {
             }
         }
 
-        var found = Front.Pieces(flat, places, repeated, out var cut);
+        var found = Front.Pieces(flat, out var cut);
 
         // ---- what our code for each costs
-        var timed = found.Rows.OrderByDescending(r => (double)r.Row.All.Runs * r.Members.Length).Take(Timed).ToList();
-        var rows = new (Front.Thing Row, int[] Members, string Text, double Deck, double Upper, int Bytes)[timed.Count];
-        var none = (Deck: Cycles(null, X64.Tier.Low, X64.Zen2.Core, out _), Upper: Cycles(null, X64.Tier.Upper, X64.Zen4.Core, out _));
-        var refused = 0;
+        var timed = found.Pieces.Select(p => (Spots: p.Value, Runs: p.Value.Sum(s => (double)s.Runs), Most: p.Value.MaxBy(s => s.Runs)))
+            .Where(p => p.Runs > 0).OrderByDescending(p => p.Runs * p.Most.Count).ThenBy(p => p.Most.First).ToList();
+        var costs = new (string Text, double Deck, double Upper, int Bytes)?[timed.Count];
         Parallel.For(0, timed.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, k => {
-            var (row, members) = timed[k];
-            var of = members.Select(m => operations[m]!).ToList();
+            var of = found.Of(timed[k].Most).ToArray().Select(m => operations[m]!).ToList();
             try {
-                var f = Alone(of);
-                var deck = Cycles(f, X64.Tier.Low, X64.Zen2.Core, out var bytes) - none.Deck;
-                rows[k] = (row, members, Text(of), Math.Max(0, deck), Math.Max(0, Cycles(f, X64.Tier.Upper, X64.Zen4.Core, out _) - none.Upper), bytes);
+                var (f, none) = Alone(of);
+                var deck = Cycles(f, X64.Tier.Low, X64.Zen2.Core, out var bytes) - Cycles(none, X64.Tier.Low, X64.Zen2.Core, out var less);
+                costs[k] = (Text(of), Math.Max(0, deck), Math.Max(0, Cycles(f, X64.Tier.Upper, X64.Zen4.Core, out _) - Cycles(none, X64.Tier.Upper, X64.Zen4.Core, out _)), Math.Max(0, bytes - less));
             } catch (Exception e) when (e is not OutOfMemoryException) {
-                Interlocked.Increment(ref refused);
-                rows[k] = (row, members, Text(of), double.NaN, double.NaN, 0);
+                // Said below as a number.
             }
         });
-        var ranked = rows.Where(r => !double.IsNaN(r.Deck)).OrderByDescending(r => r.Row.All.Runs * r.Deck).ToList();
+        var refused = costs.Count(c => c is null);
 
-        // ---- the table
-        say($"{N(flat.Operations)} operations in {N(places.Count)} functions make {N(found.Uses)} pieces of two to six operations, {N(found.Rows.Count)} different ones. The table ranks them by the cycles that our code for all of one kind takes in a tick on the Steam Deck.");
-        say($"Counted: {N(worlds.Count)} {(worlds.Count == 1 ? "world" : "worlds")} played {Often.Ticks} ticks, and what the node called of the library while it ran them, by `{CallRecords.Folder}`. Not counted: shaders, frames, and the code of the node, the launcher and the compiler.");
-        foreach (var why in silent) say($"Did not play: {why}");
-        say($"The cycles are the price model's for the piece alone, from its operands in registers to its result, with everything in the nearest cache. Of code around it that runs at the same time they say nothing, and nobody measured them on a machine.");
-        if (failed + refused + cut > 0) say($"Left out: {N(failed)} functions that the passes refused by themselves, {N(refused)} pieces that do not compile alone, and some pieces around {N(cut)} operations that have too many operands.");
-        say("Pieces overlap: one operation is in several. A piece that lies in one further up and hardly runs more is left out.");
-        say("`#` is any constant, `2^k` a single bit, `2^k-1` every bit below one, and `top` a shift by one less than the width.");
-        say("");
-        say($"{"cycles a tick",13} {"runs a tick",12} {"places",7} {"Zen 2",6} {"Zen 4",6} {"bytes",6}  {"piece",-60}  where it runs most");
-        var listed = new List<(HashSet<int> Members, ulong Runs)>();
-        var (shown_, hidden) = (0, 0);
-        foreach (var r in ranked) {
-            if (shown_ == most) break;
-            if (listed.Any(l => r.Members.All(l.Members.Contains) && r.Row.All.Runs <= l.Runs * 1.1)) {
-                hidden++;
+        // ---- each operation in one piece only: the piece that takes most cycles, then the one that takes most of what is left, and so on
+        var taken = new bool[operations.Count];
+        (double Runs, int Places, List<Front.Spot> Spots) Free(int k) {
+            var (runs, count, free, mine) = (0.0, 0, new List<Front.Spot>(), new HashSet<int>());
+            foreach (var s in timed[k].Spots) {
+                var clear = true;
+                foreach (var m in found.Of(s)) clear &= !taken[m] && !mine.Contains(m);
+                if (!clear) continue;
+                foreach (var m in found.Of(s)) mine.Add(m);
+                free.Add(s);
+                runs += s.Runs;
+                if (!repeated[s.Place]) count++;
+            }
+            return (runs, count, free);
+        }
+        var queue = new PriorityQueue<int, double>();
+        for (var k = 0; k < timed.Count; k++) if (costs[k] is { } c) queue.Enqueue(k, -timed[k].Runs * c.Deck);
+        var rows = new List<(int Piece, double Cycles, double Runs, int Places, List<Front.Spot> Spots)>();
+        while (queue.TryDequeue(out var k, out var worth)) {
+            var (runs, count, spots) = Free(k);
+            var cycles = runs * costs[k]!.Value.Deck;
+            if (cycles <= 0) continue;
+            if (queue.TryPeek(out _, out var next) && -cycles > next) {
+                queue.Enqueue(k, -cycles);
                 continue;
             }
-            listed.Add(([.. r.Members], r.Row.All.Runs));
-            shown_++;
-            say($"{N(r.Row.All.Runs / Often.Unit * r.Deck),13} {Few(r.Row.All.Runs / Often.Unit),12} {N(r.Row.All.Count),7} {Few(r.Deck),6} {Few(r.Upper),6} {r.Bytes,6}  {r.Text,-60}  {string.Join(", ", r.Row.Ways.Take(3).Select(w => $"{w.Text} {Few(w.All.Runs / Often.Unit)}"))}{(r.Row.Ways.Count > 3 ? $", and {r.Row.Ways.Count - 3} more" : "")}");
+            rows.Add((k, cycles, runs, count, spots));
+            foreach (var s in spots) foreach (var m in found.Of(s)) taken[m] = true;
+        }
+
+        // ---- the table
+        var all = rows.Sum(r => r.Cycles);
+        var (ran, covered) = (0.0, 0.0);
+        for (var k = 0; k < operations.Count; k++) {
+            if (operations[k] is null || flat.IsConstant(k)) continue;
+            ran += flat.Runs(k);
+            if (taken[k]) covered += flat.Runs(k);
+        }
+        say($"{N(flat.Operations)} operations in {N(places.Count)} functions make {N(found.Uses)} pieces of two to six operations, {N(found.Pieces.Count)} different ones.");
+        say($"The table gives each operation to one piece: first to the piece whose places take the most cycles in a tick on the Steam Deck, then to the one that takes most of the rest. Its {N(rows.Count)} pieces hold {100 * covered / Math.Max(1, ran):F0}% of all operations that run.");
+        say($"Counted: {N(worlds.Count)} {(worlds.Count == 1 ? "world" : "worlds")} played {Often.Ticks} ticks, and what the node called of the library while it ran them, by `{CallRecords.Folder}`. Not counted: shaders, frames, and the code of the node, the launcher and the compiler.");
+        foreach (var why in silent) say($"Did not play: {why}");
+        say("The cycles are the price model's for the piece alone, from its operands to its result, with everything in the nearest cache. Code around it runs at the same time, so a tick takes less than their sum. Nobody measured them on a machine.");
+        if (failed + refused + cut > 0) say($"Left out: {N(failed)} functions that the passes refused by themselves, {N(refused)} pieces that do not compile alone, and some pieces around {N(cut)} operations that have too many operands.");
+        say("`#` is any constant, `2^k` a single bit, `2^k-1` every bit below one, and `top` a shift by one less than the width.");
+        say("");
+        say($"{"cycles a tick",13} {"so far",7} {"runs a tick",12} {"places",7} {"Zen 2",6} {"Zen 4",6} {"bytes",6}  {"piece",-64}  where it runs most");
+        var sum = 0.0;
+        foreach (var r in rows.Take(most)) {
+            var c = costs[r.Piece]!.Value;
+            sum += r.Cycles;
+            var where = r.Spots.GroupBy(s => places[s.Place], StringComparer.Ordinal).Select(g => (g.Key, Runs: g.Sum(s => (double)s.Runs))).OrderByDescending(g => g.Runs).ToList();
+            say($"{N(r.Cycles / Often.Unit),13} {100 * sum / all,6:F1}% {Few(r.Runs / Often.Unit),12} {N(r.Places),7} {Few(c.Deck),6} {Few(c.Upper),6} {c.Bytes,6}  {c.Text,-64}  {string.Join(", ", where.Take(3).Select(w => $"{w.Key} {Few(w.Runs / Often.Unit)}"))}{(where.Count > 3 ? $", and {where.Count - 3} more" : "")}");
         }
         return [];
     }
@@ -290,8 +313,8 @@ static class UsedPieces {
         return v;
     }
 
-    /// <summary>A function that takes the operands of a piece and gives its result.</summary>
-    static Function Alone(List<Operation> of) {
+    /// <summary>A function that takes the operands of a piece and gives its result, and one that takes the same and gives back an operand of the same type, for what the call itself takes.</summary>
+    static (Function Piece, Function None) Alone(List<Operation> of) {
         var f = of[0].In;
         var made = of.SelectMany(o => o.Of.Defines).Select(d => d.Name).ToHashSet(StringComparer.Ordinal);
         var (constants, taken, body) = (Constants(f), new Dictionary<string, Value>(StringComparer.Ordinal), new List<Instr>());
@@ -306,15 +329,34 @@ static class UsedPieces {
             return taken.TryGetValue(v.Name, out var had) ? had : taken[v.Name] = v;
         }
         foreach (var o in of) body.Add(Rewrite.Map(o.Of, One, d => d, r => r));
-        var results = of[^1].Of.Defines.ToArray();
-        body.Add(new Return(results));
-        return new Function("piece", taken.Values.Select(_ => (Binding?)null).ToArray(), results.Select(r => r.Type).ToArray(), results.Select(_ => (Binding?)null).ToArray(), f.Effect, Stage.None, null,
-            new Region(taken.Values.ToArray(), body.ToArray()), Seq<int>.Empty);
+        // A call hands a vector over in general registers, which no code around a piece does. So vectors come from memory and go back there, in both functions.
+        static Value Pointer(string name) => new(name, PType.Ptr);
+        var parameters = taken.Values.Select(v => v.Type.IsVector ? Pointer(v.Name + "'at") : v).ToList();
+        List<Instr> before = [.. taken.Values.Zip(parameters).Where(x => x.First.Type.IsVector).Select(x => new Load(x.First, x.Second, 0))], after = [], nothing = [];
+        var (results, same) = (new List<Value>(), new List<Value>());
+        foreach (var r in of[^1].Of.Defines) {
+            if (r.Type.IsVector) {
+                var (to, held) = (Pointer(r.Name + "'to"), new Value(r.Name + "'held", r.Type));
+                parameters.Add(to);
+                after.Add(new Pir.Store(r, to, 0));
+                nothing.AddRange([new Load(held, to, 0), new Pir.Store(held, to, 0)]);
+            } else {
+                results.Add(r);
+                // What a lane of a vector gives waits for the load of that vector, so the other function loads as well.
+                if (before.Count > 0) {
+                    var held = new Value(r.Name + "'held", r.Type);
+                    nothing.Add(new Load(held, ((Load)before[0]).Address, 0));
+                    same.Add(held);
+                } else if (taken.Values.FirstOrDefault(t => t.Type == r.Type) is { } alike) same.Add(alike);
+            }
+        }
+        Function Made(IEnumerable<Instr> instructions, List<Value> results) => new("piece", parameters.Select(_ => (Binding?)null).ToArray(), results.Select(r => r.Type).ToArray(), results.Select(_ => (Binding?)null).ToArray(), f.Effect, Stage.None, null,
+            new Region(parameters.ToArray(), instructions.Append(new Return(results.ToArray())).ToArray()), Seq<int>.Empty);
+        return (Made([.. before, .. body, .. after], results), Made(nothing, same));
     }
 
-    /// <summary>The usual cycles of <paramref name="f"/> on <paramref name="core"/>, or of a function that only returns.</summary>
-    static double Cycles(Function? f, X64.Tier tier, X64.Core core, out int bytes) {
-        f ??= new("piece", Seq<Binding?>.Empty, Seq<PType>.Empty, Seq<Binding?>.Empty, Effect.Pure, Stage.None, null, new(Seq<Value>.Empty, new Instr[] { new Return(Seq<Value>.Empty) }), Seq<int>.Empty);
+    /// <summary>The usual cycles of <paramref name="f"/> on <paramref name="core"/>.</summary>
+    static double Cycles(Function f, X64.Tier tier, X64.Core core, out int bytes) {
         var code = X64.Linker.Compile(new Module("Piece", Seq<PushBlock>.Empty, new[] { f }), ["piece"], false, tier: tier);
         bytes = code.Functions.First(x => x.Name == "piece").Size;
         return new Cost(code, core).Time("piece", false) * core.Gigahertz / 1000;

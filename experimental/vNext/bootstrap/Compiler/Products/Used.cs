@@ -134,9 +134,9 @@ public sealed partial class ReferencePages {
         var made = new ReferencePages { NamesOnly = true };
         made.Open(programs);
         // The plays come first: a program is held only while its worlds play, and the checked programs stay to the end.
-        var ticks = what == "pieces" ? null : Often.Of(made.Played(), shelf, false);
+        if (what == "pieces") return UsedPieces.Say(made.Played(), [.. made.loaded.SelectMany(l => l).Where(s => s.Standard).DistinctBy(s => s.Path)], Programs.Home(), most, say);
+        var ticks = Often.Of(made.Played(), shelf, false);
         if (made.Load() is { Count: > 0 } wrong) return wrong;
-        if (what == "pieces") return UsedPieces.Say(made.Played(), Programs.Home(), most, say);
         var often = made.Counted(ticks, shelf, false)!;
         if (what == "numbers") return made.Written(paths, often, upper, most, say);
         var things = made.Things().Where(t => what.Length == 0 || t.Kind + "s" == what).Select((t, k) => t with { Number = k }).ToList();

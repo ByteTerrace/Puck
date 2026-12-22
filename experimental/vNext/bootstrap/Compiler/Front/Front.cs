@@ -618,6 +618,9 @@ public static unsafe partial class Front {
         public int Count => Nodes.Count;
         /// <summary>The operations that can stand in a piece.</summary>
         public int Operations => Nodes.Count(n => n.Role > Role.Constant);
+        /// <summary>How often an operation runs, and whether it is a constant.</summary>
+        public ulong Runs(int at) => Nodes[at].Runs;
+        public bool IsConstant(int at) => Nodes[at].Role == Role.Constant;
         /// <summary>The values so far that no operation makes, and the stretches of code.</summary>
         public int Outsiders { get; set; }
         public int Regions { get; private set; }
@@ -639,11 +642,17 @@ public static unsafe partial class Front {
         }
     }
 
-    /// <summary>Lists the pieces of <paramref name="code"/> and ranks them by their runs, with the operations of the place that runs most of each.</summary>
-    /// <param name="places">The names of the functions, by the number that an operation has.</param>
-    /// <param name="repeated">Which of them stand in the list for a second time: they run, and are no other place.</param>
+    /// <summary>One place of a piece: how often it runs, its function, and its operations in the order of the code, from <paramref name="First"/> on in <see cref="AllPieces.Members"/>.</summary>
+    public readonly record struct Spot(ulong Runs, int Place, int First, int Count);
+
+    /// <summary>All pieces of a code, by the number that each has.</summary>
+    public sealed record AllPieces(IReadOnlyDictionary<ulong, List<Spot>> Pieces, int[] Members, int Uses) {
+        public ReadOnlySpan<int> Of(Spot f) => Members.AsSpan(f.First, f.Count);
+    }
+
+    /// <summary>Lists the pieces of <paramref name="code"/>, each with all its places.</summary>
     /// <param name="cut">The operations around which pieces were left out, for they had too many operands.</param>
-    public static (IReadOnlyList<(Thing Row, int[] Members)> Rows, int Uses) Pieces(Flat code, IReadOnlyList<string> places, IReadOnlyList<bool> repeated, out int cut) {
+    public static AllPieces Pieces(Flat code, out int cut) {
         if (made.Value.Pieces == 0) throw Older("pieces.puck");
         const uint Room = 4_000_000;
         var list = (byte*)NativeMemory.AllocZeroed(Room, OneUse);
@@ -660,29 +669,16 @@ public static unsafe partial class Front {
                 (used, left) = (*(uint*)(table + 48), *(uint*)(table + 56));
             }
             cut = (int)left;
-            // The place of each piece that runs most, by its members, before the text of the way takes their room.
-            var most = new Dictionary<ulong, (ulong Runs, uint First, uint Count)>();
-            var names = new ByteWriter();
-            var at = new List<(uint At, uint Length)>();
-            foreach (var place in places) {
-                var text = Encoding.UTF8.GetBytes(place);
-                at.Add((at.Count == 0 ? 0 : at[^1].At + at[^1].Length, (uint)text.Length));
-                names.Bytes(text);
-            }
-            var first = new Dictionary<string, int>(StringComparer.Ordinal);
-            for (var k = 0; k < places.Count; k++) first.TryAdd(places[k], k);
+            var pieces = new Dictionary<ulong, List<Spot>>();
+            var all = 0;
             for (var k = 0u; k < used; k++) {
                 var one = list + OneUse * k;
-                var (thing, runs, place) = (*(ulong*)one, *(ulong*)(one + 16), (int)*(ulong*)(one + 8));
-                if (!most.TryGetValue(thing, out var had) || runs > had.Runs) most[thing] = (runs, *(uint*)(one + 24), *(uint*)(one + 28));
-                *(ulong*)(one + 8) = (ulong)first[places[place]];
-                (*(uint*)(one + 24), *(uint*)(one + 28)) = at[place];
-                if (repeated[place]) *(uint*)(one + 36) = 0;
+                if (!pieces.TryGetValue(*(ulong*)one, out var spots)) pieces.Add(*(ulong*)one, spots = []);
+                var (first, count) = ((int)*(uint*)(one + 24), (int)*(uint*)(one + 28));
+                spots.Add(new(*(ulong*)(one + 16), (int)*(ulong*)(one + 8), first, count));
+                all = Math.Max(all, first + count);
             }
-            fixed (byte* pool = names.ToArray().Append((byte)0).ToArray()) {
-                var ranked = Tallied(list, used, pool, 0, 0);
-                return ([.. ranked.Rows.Select(r => (r, most[r.Worth] is var m ? new ReadOnlySpan<uint>(members + m.First, (int)m.Count).ToArray().Select(x => (int)x).ToArray() : []))], (int)used);
-            }
+            return new(pieces, new ReadOnlySpan<int>(members, all).ToArray(), (int)used);
         } finally {
             NativeMemory.Free(list);
             NativeMemory.Free(members);

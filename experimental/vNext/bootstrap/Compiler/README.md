@@ -138,6 +138,22 @@ carries it, and it changes no code. `--upper` counts the code for the upper targ
 [Held](../../src/compiler/held.puck) reads what instructions hold. Both run through
 the seed as the front end does.
 
+`puckc uses pieces` ranks small pieces of the [intermediate code](#puckc) by the cycles
+that all places of one take in a tick: which computation the code does most, whatever
+its functions and variables are called. A piece is two to six operations with one
+result, whose values in between nothing else uses. Two places are the same piece when
+their operations and types agree. Operands have no names, and a constant is only its
+kind: 0, 1, -1, another single bit, a mask of low bits, or any other. The code is what
+the machine-code selector gets, after inlining and the passes.
+
+A piece can lie in another, so the table gives each operation to one piece: first to
+the one that takes the most cycles, then to the one that takes most of the rest. The
+cycles of its rows can be added. Runs are counted, from the same plays and call records
+as above. Cycles are not measured: the price model times each piece alone, from its
+operands to its result, on Zen 2 and Zen 4, and code around a piece runs at the same
+time. The table leaves out the compiler's own code, and pieces with more than one
+result.
+
 ## Playing worlds
 
 For [live edits and headless play](../../spec/author.md#change-speed-during-a-crossing),
