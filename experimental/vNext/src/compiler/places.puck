@@ -19,6 +19,7 @@ import Opens
 import Operators
 import Pir
 import Records
+import Sums
 import Types
 import Views
 
@@ -83,7 +84,7 @@ export positional fn is_inside(c: &Checking.Checking, a: Checking.Found, more: i
     return of == nowhere and sat(a.range.low + more) <= plus
   }
   if a.gives != .value { return false }
-  return c.learned.proves(&c.draft, a.value, more, b.value) or c.learned.proves_sum(&c.draft, a.value, more, b.value)
+  return Sums.is_below(&c.learned, &c.draft, a.value, more, b.value)
 }
 
 // ---- Places

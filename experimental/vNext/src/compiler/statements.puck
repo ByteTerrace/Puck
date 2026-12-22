@@ -1048,7 +1048,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   if not c.goes_on() { return }
   if own.there.gives == .place { c.draft.lower(first_step, own.there.value) }
   if c.checks.count == from {
-    if not c.asked { c.stop(.something_that_can_fail, of) }
+    if not c.asked and not c.turn.is_tried { c.stop(.something_that_can_fail, of) }
     unused(&c, node)
     if not c.goes_on() { return }
   }
