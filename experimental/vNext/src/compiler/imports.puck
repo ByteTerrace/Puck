@@ -319,11 +319,8 @@ positional fn types(c: &Checking.Checking, type: u32) {
   let all = Records.leaves(&c, type)
   for nth in 0..all.count {
     let one = c.numbers.get(wrap(all.at + nth)) else { break }
-    if one.kind == .open {
-      c.kept.push(&c.module.types, Pir.Type(kind = .open, open = wrap(u16(c.row(one.type).is.count))))
-      continue
-    }
-    let own = Pir.vector(kind = Limbs.part(one.kind), lanes = one.lanes)
+    var own = c.held_as(one.kind, one.type)
+    own.kind = Limbs.part(one.kind)
     for _ in 0..Limbs.count(one.kind) { c.kept.push(&c.module.types, own) }
   }
 }
