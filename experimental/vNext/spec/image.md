@@ -1,13 +1,12 @@
 # Image
 
-PKM is the OS-independent code container for compiled modules (`bootstrap/Formats/Pkm.cs`). The OS starts
-the selector and stub as PE32+ or ELF64 executables (`executables.md`).
+[PKM](../bootstrap/Formats/Pkm.cs) holds code for the stub to map.
+The OS loads the selector and stub as [executables](executables.md).
 
 ## 1. What an image is
 
-A module compiles to a pre-link **image** (its x86-64 code and constants, named by the SHA-256 of its exact bytes with
-no source or compiler metadata) and an **interface** (`spec/plan.md` §1). GPU shaders are separate SPIR-V products
-(`spec/frame.md`), and only executables import OS libraries directly.
+An image contains machine code and constants. Its [interface](plan.md#1-products-and-their-keys)
+and [shaders](frame.md) are separate products. Only executables import OS libraries.
 
 ## 2. Layout of the file
 
@@ -68,17 +67,19 @@ slots and cells even when another names the same image. The same code can thus c
 
 ## 5. The two-phase map (`host.map`)
 
-`host.map` opens and verifies the plan by digest. If mapping lacks a verified image, the stub tries to fetch the images and retries mapping once.
-1. **Check:** read the plan and from each entry the image for this processor ([choice](abi.md#1-the-puck-abi)). Refuse one made
-   for another instruction set than the plan says (`PKM03`) and a raw image in a world (`PKM24`). Verify one slot per import in order (`0xFFFFFFFF`/0
-   for kind 2, `0xFFFFFFFE`/0 for kind 3, `0xFFFFFFFD`/0 for kind 4, valid code entry and matching ordinal for kind 1; else `PKM21`).
-2. **Assign bases:** allocate page-aligned `extent` bytes per entry from the image pool, commit RW, and copy text and
-   const.
-3. **Seal bindings.** For functions check the target interface, existence of the ordinal, then the export signature.
-   A pointer signature alone cannot distinguish two layouts of a shared struct. Write `target base + export offset`
-   for functions, a fresh zeroed 64-byte cell address for data, `own base + platform thunk offset` for kind 3, and the stub's `split` for kind 4 if its signature matches.
-   Protect text RX and const and slots R. On Windows flush the instruction cache and call `RtlAddFunctionTable`.
-4. On failure undo this entire mapping. Run nothing until sealing succeeds.
+Verify the plan digest and choose [one image per entry](abi.md#1-the-puck-abi).
+Check ISA, reject raw world images and match each import to a slot in order.
+Functions require a code entry and ordinal. Kinds 2, 3 and 4 use targets
+`0xFFFFFFFF`, `0xFFFFFFFE` and `0xFFFFFFFD` respectively, each with ordinal zero.
+
+1. Reserve page-aligned extents. Commit RW and copy text and constants.
+2. Check interface and signature before binding a function to its export
+   address. Identical pointer signatures can hide incompatible layouts.
+   Data gets a fresh 64-byte zeroed cell, platform calls the local thunk,
+   and `split` the matching stub entry.
+3. Apply §3 protections. On Windows flush the instruction cache and register
+   unwind data. Roll back the entire mapping on failure. Nothing may run
+   before sealing completes.
 
 ## 6. What the stub refuses
 

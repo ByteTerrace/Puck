@@ -133,14 +133,14 @@ export fn check(input: [u8], t: u64, p: &Plans.Plan) -> Refusals.Why {
 // Zero-fills every seat region in `arena` according to `p`, and the answers that the last tick saw (`spec/input.md` §5).
 fn neutral(p: &Plans.Plan, arena: &[u8]) {
   for seat in p.seats {
-    let place = arena[seat.offset..seat.offset + seat.bytes] else { return }
+    let place = arena[seat.offset..seat.offset + seat.layout.bytes] else { return }
     Views.clear(of = place)
   }
   let asks = p.asks
   for i in 0..length(asks) {
     for k in 0..asks[i].places {
       let row = arena[Plans.place_of(ask = &asks[i], place = k)..] else { return }
-      let place = row[asks[i].answer_at..asks[i].answer_at + asks[i].answer_bytes] else { return }
+      let place = row[asks[i].answer_at..asks[i].answer_at + asks[i].answer.bytes] else { return }
       Views.clear(of = place)
     }
   }

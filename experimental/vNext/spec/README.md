@@ -1,8 +1,8 @@
 # vNext spec
 
 [Make a world](author.md) · [Language reference](lang.md) · [Build and laws](../README.md#build-and-laws)
-· [Reference tables](vectors/README.md) · [World decisions](../design/choice.md)
-· [Worlds beyond the gallery](../design/worlds.md) · [Current limits](../design/missing.md)
+· [Reference tables](vectors/README.md) · [Language cases](../cases/README.md)
+· [Diagnostic wording](words.md)
 
 | File | Defines |
 |---|---|
@@ -21,8 +21,8 @@
 
 ## Conventions
 
-- **Integers** are little-endian, two's complement (`u8`…`u128`, `i8`…`i128`). Bytes are packed without implicit
-  padding; every explicit padding or reserved byte is zero.
+- Integers use little-endian two’s complement unless specified. Pack fields
+  without implicit padding. Zero padding and reserved bytes.
 - **`D`** is a 32-byte SHA-256 digest (FIPS 180-4), written in text as 64 lowercase hex digits. A product's **name** is
   the SHA-256 of its exact bytes; nothing embeds its own hash.
 - **`tag("x")`** is the ASCII string `x` with one trailing zero byte. Where specified, it separates hash domains
@@ -32,5 +32,3 @@
   comparing the bytes. PIR text is a working notation.
 - **Magic.** Images, plans, layouts and frame programs start with eight bytes. The first seven are ASCII
   (`PUCKPKM`, `PUCKPLN`, `PUCKLAY` or `PUCKFRM`), followed by the version, one byte.
-- [Language diagnostics](lang.md#diagnostics) include the problem and suggested edits.
-  Format refusals use three letters and two digits. See [node refusals](../src/node/refusals.puck) for runtime errors.

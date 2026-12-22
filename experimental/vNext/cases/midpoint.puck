@@ -1,4 +1,4 @@
-// The middle of two indices, `(from + to) / 2`, is inside the view that bounds both (once design/primitives, obstacle 7).
+// The middle of two indices, `(from + to) / 2`, is inside the view that bounds both.
 module Obstacle
 fn mid(a: [u64], from: u64 in 0..=100, to: u64 in 0..=100) -> u64 {
   if from < to and to <= length(a) {

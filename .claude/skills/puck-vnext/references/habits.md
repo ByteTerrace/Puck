@@ -42,10 +42,10 @@ A declared range (`in a..b` excludes `b`; `in a..=b` includes `b`; omitted ends 
 ### Active checker limits (where code must help the checker)
 
 - **No nonnegativity on converted squares:** `i128(a.by) * i128(a.by)` is *not* proved `>= 0`. Bind a local first or write `i128(abs(a.by)) * i128(abs(a.by))` (`Checker.Expressions.cs:2008`; `grade` in `experimental/vNext/src/std/physics/segments.puck`).
-- **Packing into a tuple/vector joins lane ranges:** `let (p, q) = (at.p, at.q)` loses `q >= 1` because a vector shares one range across lanes (`experimental/vNext/spec/lang.md` §4, `experimental/vNext/design/primitives/README.md`). Unpack or bind separately.
+- **Packing into a tuple/vector joins lane ranges:** `let (p, q) = (at.p, at.q)` loses `q >= 1` because a vector shares one range across lanes (`experimental/vNext/spec/lang.md` §4, `experimental/vNext/cases/missing/obstacle-5.puck`). Unpack or bind separately.
 - **No loop counting through `&State`:** `for i in 0..24 { own.lit += 1 }` fails. Accumulate in a local `var` and write `own.lit = found` once after the loop (`experimental/vNext/spec/lang.md` §4).
-- **Indirect facts expire across lines:** If `s_top != 0` implies `det > 0`, the checker does not carry `det > 0` to `return` (`experimental/vNext/design/primitives/README.md`). Guard explicitly or return early.
-- **Signed division lacks `|n % d| < d` and two-term bounds:** `a % b != 0` proves `b >= 2` in `Integers.floor_divide`, but two-term inequalities like `r >= b - r` in `Integers.nearest_divide` (`experimental/vNext/src/std/maths/integers.puck:31`) remain unproved (`experimental/vNext/design/primitives/README.md`).
+- **Indirect facts expire across lines:** If `s_top != 0` implies `det > 0`, the checker does not carry `det > 0` to `return` (`experimental/vNext/cases/missing/obstacle-2.puck`). Guard explicitly or return early.
+- **Signed division lacks `|n % d| < d` and two-term bounds:** `a % b != 0` proves `b >= 2` in `Integers.floor_divide`, but two-term inequalities like `r >= b - r` in `Integers.nearest_divide` (`experimental/vNext/src/std/maths/integers.puck:31`) remain unproved (`experimental/vNext/cases/missing/obstacle-1.puck`).
 - **`wrap` and `sat` drop relational facts** (`experimental/vNext/spec/lang.md` §11).
 - **Long decimals in comparisons:** More than 9 fractional digits fail in exact formulas (`R016`, `Formula.cs:285-302`).
 
