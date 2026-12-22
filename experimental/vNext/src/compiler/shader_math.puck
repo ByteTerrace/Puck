@@ -101,15 +101,26 @@ example {
 
 // ---- results that stop at the ends of 64 bits
 
+// These two work in halves of 32 bits from end to end. The 4070 gives a wrong high word where it takes a sum or a
+// difference of 64 bits and then chooses its end by a carry, or by `max(a, b) - b`.
 export positional fn add_u64(a: u64, b: u64) -> u64 {
-  // On the 4070 a choice of the greatest u64 by a carry can lose the high word where there is none. In 32 bits it holds.
-  let sum: u64 = wrap(a + b)
-  let over = sum < a
-  let mask: u32 = if over then greatest(u32) else 0
-  return joined(low_half(sum) | mask, high_half(sum) | mask)
+  let (from, high_from) = (low_half(a), high_half(a))
+  let low: u32 = wrap(from + low_half(b))
+  let high: u32 = wrap(high_from + high_half(b))
+  let carry: u32 = if low < from then 1 else 0
+  let top: u32 = wrap(high + carry)
+  let mask: u32 = if high < high_from or top < high then greatest(u32) else 0
+  return joined(low | mask, top | mask)
 }
 
-export positional fn sub_u64(a: u64, b: u64) -> u64 { return wrap(max(a, b) - b) }
+export positional fn sub_u64(a: u64, b: u64) -> u64 {
+  let (from, less) = (low_half(a), low_half(b))
+  let (high_from, high_less) = (high_half(a), high_half(b))
+  let high: u32 = wrap(high_from - high_less)
+  let borrow: u32 = if from < less then 1 else 0
+  let mask: u32 = if high_from < high_less or high < borrow then 0 else greatest(u32)
+  return joined(wrap(from - less) & mask, wrap(high - borrow) & mask)
+}
 
 positional fn joined(low: u32, high: u32) -> u64 { return (u64(high) << 32) | low }
 
