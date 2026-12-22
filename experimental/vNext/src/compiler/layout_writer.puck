@@ -233,8 +233,7 @@ fn enum_type(o: &Out, r: &Reader.Cursor, known: [Known], index: [u32], i: u32, o
         carry_start(o = &o, r = &r)
         if list == 0 {
           holds = true
-          held.bytes = max(held.bytes, part.bytes)
-          held.align = max(held.align, part.align)
+          Measures.hold(into = &held, part = part)
         }
       }
       carry_strings(o = &o, r = &r)

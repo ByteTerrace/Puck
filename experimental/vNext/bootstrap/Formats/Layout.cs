@@ -195,78 +195,88 @@ public sealed record HandleType(string Pool, int Capacity) : LType {
     public override string ToString() => $"{Pool}.Id";
 }
 
-/// <summary>Computes sizes, alignments, and field offsets under <see cref="LayoutRule.State"/> and <see cref="LayoutRule.Gpu"/>.</summary>
+/// <summary>
+/// Sizes, alignments and places of layout types. The rules are <c>src/std/measures.puck</c>, by which the node opens a layout; this walks a type and asks them for
+/// each part (<see cref="Rules"/>).
+/// </summary>
 public static class Measure {
+    /// <summary>
+    /// Answers a table of <c>Front.measure</c> (<c>src/compiler/front.puck</c>) in place, or says <see langword="false"/> for a type that no layout has. The
+    /// compiler sets it when it is loaded, as it carries the rules as machine code.
+    /// </summary>
+    public delegate bool Rule(Span<uint> table);
+    public static Rule? Rules { get; set; }
+
+    /// <summary>The questions of <c>Front.measure</c>.</summary>
+    enum Ask : uint { Struct, Array, Vector, ShaderVector, Tagged, Pool, PoolThatMakes }
+    /// <summary>Where the parts begin in the table, two numbers for each.</summary>
+    const int Parts = 8;
+    /// <summary>The most parts whose table lies on the stack.</summary>
+    const int Few = 28;
+
+    static void Answer(Ask what, int count, Span<uint> table) {
+        (table[0], table[1]) = ((uint)what, checked((uint)count));
+        if (!(Rules ?? throw new InvalidOperationException(
+            "Nothing measures layouts here. The compiler sets `Measure.Rules` when it is loaded (`Puck.Compiler.Front.Serve`); a program that measures layouts without the compiler has to set it too."))(table)) {
+            throw new OverflowException("No layout has a type of this size.");
+        }
+    }
+
+    static (int Size, int Align) One(Ask what, int count, (int Size, int Align) part) {
+        Span<uint> table = stackalloc uint[Parts + 2];
+        (table[Parts], table[Parts + 1]) = ((uint)part.Size, (uint)part.Align);
+        Answer(what, count, table);
+        return ((int)table[2], (int)table[3]);
+    }
+
+    /// <summary>Returns <paramref name="x"/> rounded up to a multiple of <paramref name="a"/>.</summary>
     public static int Round(int x, int a) => (x + a - 1) / a * a;
 
     public static (int Size, int Align) Of(LType t, LayoutRule rule) => t switch {
         ScalarType s => (s.Kind.Size, s.Kind.Align),
-        VecType v => Vec(v, rule),
-        ArrayType a => ArraySize(a, rule),
+        VecType v => One(rule == LayoutRule.State ? Ask.Vector : Ask.ShaderVector, v.Count, (v.Element.Size, v.Element.Align)),
+        ArrayType a => One(Ask.Array, a.Count, Of(a.Element, rule)),
         EnumType e => Named(e, rule) is var (size, align, _) ? (size, align) : default,
-        StructType st => StructSize(st, rule),
+        StructType st => Struct(st, rule) is var (size, align, _) ? (size, align) : default,
         PoolType p => (Pool(p, rule).Size, Math.Max(8, Of(p.Element, rule).Align)),
         HandleType => (Handle, 8),
         _ => throw new ArgumentException($"Unknown layout type `{t}`"),
     };
 
-    /// <summary>
-    /// Computes the total size, alignment, and payload offset for an enum.
-    /// </summary>
-    /// <remarks>
-    /// Tagged enums place the largest payload after the tag, aligned for all variants. Total size rounds up to 1, 2, 4, or a multiple of 8 bytes so comparisons operate on whole words.
-    /// </remarks>
+    /// <summary>Returns the size and the alignment of an enum, and where the values of its variants begin: its own size where none holds one.</summary>
     public static (int Size, int Align, int Room) Named(EnumType e, LayoutRule rule) {
-        var (room, align, number) = (0, 1, e.Whole.Size);
-        foreach (var (s, a) in e.Values.Where(v => v.Of is not null).Select(v => Of(v.Of!, rule))) {
-            (room, align) = (Math.Max(room, s), Math.Max(align, a));
+        var count = e.Values.Count(v => v.Of is not null);
+        if (count == 0) return (e.Whole.Size, e.Whole.Size, e.Whole.Size);
+        Span<uint> table = count <= Few ? stackalloc uint[Parts + (2 * Few)] : new uint[Parts + (2 * count)];
+        var at = Parts;
+        foreach (var v in e.Values) {
+            if (v.Of is not { } of) continue;
+            var (size, align) = Of(of, rule);
+            (table[at], table[at + 1]) = ((uint)size, (uint)align);
+            at += 2;
         }
-        if (room == 0) {
-            return (number, number, number);
-        }
-        var at = Round(number, align);
-        var end = checked(at + room);
-        align = Math.Max(align, end > 8 ? 8 : (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)end));
-        return (Round(end, align), align, at);
-    }
-
-    static (int, int) StructSize(StructType st, LayoutRule rule) {
-        var (size, align, _) = Struct(st, rule);
-        return (size, align);
-    }
-
-    static (int, int) ArraySize(ArrayType a, LayoutRule rule) {
-        var (s, al) = Of(a.Element, rule);
-        return (checked(a.Count * Round(s, al)), al);
-    }
-
-    static (int, int) Vec(VecType v, LayoutRule rule) {
-        var s = v.Element.Size;
-        if (rule == LayoutRule.State) {
-            return (v.Count * s, s);
-        }
-        return (v.Count * s, v.Count == 2 ? 2 * s : 4 * s);
+        Answer(Ask.Tagged, count, table);
+        return ((int)table[2], (int)table[3], (int)table[4]);
     }
 
     public static (int Size, int Align, int[] Offsets) Struct(StructType st, LayoutRule rule) {
-        var offsets = new int[st.Fields.Count];
-        var end = 0;
-        var align = 1;
-        for (var i = 0; i < st.Fields.Count; i++) {
-            var (s, a) = Of(st.Fields[i].Type, rule);
-            var at = Round(end, a);
-            offsets[i] = at;
-            end = checked(at + s);
-            align = Math.Max(align, a);
+        var count = st.Fields.Count;
+        Span<uint> table = count <= Few ? stackalloc uint[Parts + (2 * Few)] : new uint[Parts + (2 * count)];
+        for (var i = 0; i < count; i++) {
+            var (size, align) = Of(st.Fields[i].Type, rule);
+            (table[Parts + (2 * i)], table[Parts + (2 * i) + 1]) = ((uint)size, (uint)align);
         }
-        return (Round(end, align), align, offsets);
+        Answer(Ask.Struct, count, table);
+        var offsets = new int[count];
+        for (var i = 0; i < count; i++) offsets[i] = (int)table[Parts + (2 * i)];
+        return ((int)table[2], (int)table[3], offsets);
     }
 
     /// <summary>The bytes of a handle: the slot, its generation and the number of the pool.</summary>
     public const int Handle = 16;
 
     /// <summary>Returns where a pool keeps its number, behind the generations.</summary>
-    public static int Number(PoolType p, LayoutRule rule) => Round(Pool(p, rule).Generations + (4 * p.Capacity), 8);
+    public static int Number(PoolType p, LayoutRule rule) => Pool(p, rule).Number;
 
     /// <summary>Whether the members of a pool hold pools: then the pool counts the pools it has made, behind its number (`spec/layout.md` §3).</summary>
     public static bool Makes(PoolType p, LayoutRule rule) => Pools(p.Element, rule).Any();
@@ -298,15 +308,13 @@ public static class Measure {
         }
     }
 
-    /// <summary>Returns the pool layout metrics: occupancy word count, generation array offset, slot array offset, slot stride, and total size in bytes.</summary>
-    public static (int Words, int Generations, int Slots, int Stride, int Size) Pool(PoolType p, LayoutRule rule) {
-        var words = (p.Capacity + 63) / 64;
-        var (s, a) = Of(p.Element, rule);
-        var stride = Round(s, a);
-        var gens = 8 * words;
-        // The number, of 64 bits, stands on an 8-byte boundary behind the generations.
-        var slots = Round(Round(gens + 4 * p.Capacity, 8) + 8 + (Pools(p.Element, rule).Any() ? 8 : 0), a);
-        return (words, gens, slots, stride, Round(checked(slots + p.Capacity * stride), Math.Max(8, a)));
+    /// <summary>Returns how a pool lies: its words of occupancy, where the generations, the number and the slots begin, the bytes from one slot to the next, and its size.</summary>
+    public static (int Words, int Generations, int Number, int Slots, int Stride, int Size) Pool(PoolType p, LayoutRule rule) {
+        Span<uint> table = stackalloc uint[Parts + 2];
+        var (size, align) = Of(p.Element, rule);
+        (table[Parts], table[Parts + 1]) = ((uint)size, (uint)align);
+        Answer(Makes(p, rule) ? Ask.PoolThatMakes : Ask.Pool, p.Capacity, table);
+        return ((int)table[6] / 8, (int)table[6], (int)table[7], (int)table[4], (int)table[5], (int)table[2]);
     }
 }
 
@@ -325,12 +333,13 @@ public sealed class LayoutDescriptor {
     public LayoutDescriptor(LayoutRule rule, StructType root, byte[]? defaults = null) {
         Rule = rule;
         Root = root;
+        // The rules measure only what a layout can have.
+        LayoutCheck.Types(rule, root);
         (Size, Align, _) = Measure.Struct(root, rule);
         Defaults = defaults ?? new byte[Size];
         if (Defaults.Length != Size) {
             throw new ArgumentException($"Default image size `{Defaults.Length}` differs from block size `{Size}` in bytes");
         }
-        LayoutCheck.Types(rule, root);
         if (defaults is not null && rule == LayoutRule.State) {
             Restore.Check(this, Defaults);
         }

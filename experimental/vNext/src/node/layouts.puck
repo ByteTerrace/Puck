@@ -239,8 +239,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
           if number == 0 { one.zeros = of.zeros }
           one.depth = max(one.depth, wrap(of.depth + 1))
           let part = extent(of = of) else { return .type_size }
-          most.bytes = max(most.bytes, part.bytes)
-          most.align = max(most.align, part.align)
+          Measures.hold(into = &most, part = part)
         }
       }
     }
