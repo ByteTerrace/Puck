@@ -139,10 +139,13 @@ export positional fn keep(c: &Checking.Checking, found: Checking.Found, node: u3
   }
 }
 
-/// The same for the call [node], which gives what may be none as the function does.
-export positional fn passes(c: &Checking.Checking, node: u32) {
-  let own = c.functions.get(c.function) else { return }
-  if c.inside == 0 and any(for one in of(&c, own.claims) { promises(one) }) {
-    c.stop(.what_a_function_promises_of_its_result, node)
-  }
+/// The same for [found], what the call [node] gives, which may be none as what the function gives: of that nothing is
+/// promised.
+export positional fn passes(c: &Checking.Checking, found: Checking.Found, node: u32) {
+  let there = Records.leaf(&c, found, sat(Records.count(found) - 1))
+  if not c.goes_on() { return }
+  let mark = c.learned.mark()
+  if there.gives == .value { c.learned.narrow(&c.draft, there.value, true) }
+  keep(&c, found, node)
+  let _ = c.learned.leave(&c.draft, mark)
 }

@@ -1855,6 +1855,11 @@ export positional fn widest(c: &Checking.Checking, node: u32) -> Checking.Found 
 // The low bits of what [node] gives, as many as [place] has, or the type of the operands where that is none.
 positional fn wrapped(c: &Checking.Checking, node: u32, place: Kinds.Kind, at: u32) -> Checking.Found {
   let own = widest(&c, node)
+  if c.why == .operands_of_one_type and place.is_integer() {
+    // Whole numbers that meet in no type have low bits all the same, and the place says how many.
+    c.why = .none
+    return low(&c, node, place)
+  }
   if not c.goes_on() { return own }
   if Numbers.is_bare(own) {
     let inner = ungrouped(&c, node)
@@ -1961,6 +1966,9 @@ positional fn probed(c: &Checking.Checking, node: u32) -> u32 {
   c.keeps = false
   let found = located(&c, node)
   c.keeps = outer
+  // A sum that may leave the type of its operands says none: the place that takes it has to.
+  let is_open = c.why == .sum_in_its_type and is_sum(&c, node)
+  if is_open { c.why = .none }
   if not c.goes_on() { return 0 }
   let _ = c.learned.leave(&c.draft, mark)
   c.draft.cut(from)
@@ -1977,7 +1985,7 @@ positional fn probed(c: &Checking.Checking, node: u32) -> u32 {
   c.saved.count = min(c.saved.count, outer_locals)
   c.module.fillers.count = min(c.module.fillers.count, fillers)
   c.module.distances.count = min(c.module.distances.count, distances)
-  return if Numbers.is_bare(found) then 0 else found.type
+  return if is_open or Numbers.is_bare(found) then 0 else found.type
 }
 
 // ---- Types that are left open
@@ -3500,7 +3508,7 @@ positional fn optional(
   if names_one or may_miss(&c, node) {
     var found = strict(&c, node, Checking.Want(type = of.type, several = true))
     if c.goes_on() and Payloads.is_optional(&c, found.type) { found = Payloads.opened(&c, found) }
-    if c.goes_on() and found.type == to.type { Claims.passes(&c, node) }
+    if c.goes_on() and found.type == to.type { Claims.passes(&c, found, node) }
     if not c.goes_on() or found.type == to.type { return found }
     if found.type != of.type { return never(&c, .value_of_the_type_of_its_place, node) }
     Claims.keep(&c, found, node)
@@ -3563,7 +3571,7 @@ positional fn nested_kept(
     }
     if open {
       // It goes on as it is, without being packed and opened between.
-      Claims.passes(&c, node)
+      Claims.passes(&c, found, node)
       return found
     }
     return Payloads.repacked(&c, found, type)
@@ -3851,27 +3859,43 @@ export positional fn taken(
   return value
 }
 
-/// Whether [node] adds, subtracts and multiplies names and numbers and does nothing else.
+positional fn is_part(kind: Grammar.SyntaxKind) -> bool { return kind == .Select or kind == .Element }
+
+/// Whether [node] adds, subtracts and multiplies names, members, elements and numbers and does nothing else.
 export positional fn is_sum(c: &Checking.Checking, node: u32) -> bool {
-  for at in node..max(node, c.tree.node(node).next) {
+  let end = max(node, c.tree.node(node).next)
+  var at = node
+  while at < end bound nowhere {
     let kind = c.kind(at)
     let own = c.own(at)
     if kind == .Binary or kind == .Unary {
       if own != "+" and own != "-" and own != "*" { return false }
-    } else if kind != .Name and kind != .Number and kind != .Group {
+    } else if kind != .Name and kind != .Number and kind != .Group and not is_part(kind) {
       return false
     }
+    // What a member or an element is one of says nothing of the sum.
+    at = if is_part(kind) then c.tree.node(at).next else wrap(at + 1)
   }
   return true
+}
+
+/// Whether [node] chooses between numbers of which none has a type.
+export positional fn is_choice_of_numbers(c: &Checking.Checking, node: u32) -> bool {
+  return c.kind(ungrouped(&c, node)) == .Conditional and is_untyped(&c, node)
 }
 
 /// Whether all variables that [node] reads are of [kind]. A number of a smaller type is made one of that type first,
 /// and the sums before that have to fit.
 export positional fn is_of_one(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> bool {
-  for at in node..max(node, c.tree.node(node).next) {
-    if c.kind(at) != .Name or c.meaning(c.name(c.word(at, 0))).means != .local { continue }
-    let own = widest(&c, at).kind
-    if own != kind and own.is_integer() { return false }
+  let end = max(node, c.tree.node(node).next)
+  var at = node
+  while at < end bound nowhere {
+    let one = at
+    let is_one = is_part(c.kind(at))
+    at = if is_one then c.tree.node(at).next else wrap(at + 1)
+    if not is_one and (c.kind(one) != .Name or c.meaning(c.name(c.word(one, 0))).means != .local) { continue }
+    let own = widest(&c, one)
+    if own.kind != kind and own.kind.is_integer() and not Numbers.is_bare(own) { return false }
   }
   return true
 }
