@@ -147,18 +147,18 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 | `div a b`, `rem a b` | Quotient toward zero and `a - div(a, b) × b`. Reject zero divisors (`FIX02`) and signed `MIN / -1` (`FIX07`). See [GPU remainder](pir.md#6-lowering-to-spir-v). |
 | `min a b`, `max a b`, `clamp x lo hi` | smaller, larger, and `min(max(x, lo), hi)`. The compiler proves `lo ≤ hi` (`R006`). |
 | `and or xor not` | bitwise (or logical on `bool`) |
-| `shl.wrap a n`, `shr a n` | low `w` bits of `a × 2^n`, and arithmetic (signed) or logical (unsigned) right shift; `n ∈ [0, w - 1]` proved (`FIX08`) |
-| `rotl a n`, `rotr a n` | For scalar `u32` or `u64` operands of one type, let `m = n mod w`. Left rotation gives the low `w` bits of `a × 2^m` plus `floor(a / 2^(w − m))`. Right rotation rotates left by `w − m`. |
-| `isqrt a` | on any unsigned integer, the greatest integer `r` with `r² ≤ a`, of the same type |
-| `bswap a` | on `u16`, `u32`, `u64`, and CPU `u32x4` (lane by lane): reverses each element's bytes |
-| `popcount a`, `lzcnt a`, `tzcnt a` | one-bit count, leading zeros, trailing zeros on any unsigned integer, returning the same type (for zero, 0, w, w) |
+| `shl.wrap a n`, `shr a n` | Keep the low `w` bits after a left shift. Right shifts extend the sign for signed integers and fill with zeros otherwise. Prove `0 ≤ n < w` (`FIX08`). |
+| `rotl a n`, `rotr a n` | Rotate left or right by `n mod w` bits. Both operands are scalar `u32` or both `u64`. |
+| `isqrt a` | Return the greatest `r` of the same unsigned type with `r² ≤ a`. |
+| `bswap a` | Reverse bytes in each lane of `u16`, `u32`, `u64` or CPU `u32x4`. |
+| `popcount a`, `lzcnt a`, `tzcnt a` | Count ones, leading zeros or trailing zeros in the same unsigned type. Zero gives `0`, `w` or `w` respectively. |
 | `eq ne lt le gt ge` | scalar comparison (`bool`), signed or unsigned by type |
 | `mul.wide a b` | PIR takes matching 64-bit integers and gives the exact 128-bit product. Source `mul_wide` also accepts matching 128-bit integers and multiplies them in 256 bits. |
-| `clmul a b` | carryless product `u64 × u64 → u128` (XOR of `a × 2^i` over set bits `i` of `b`, `< 2^127`) |
-| `crc32 h x` | `u32 × u64 → u32`: CRC-32C's state `h` after the eight bytes of `x`, lowest first. With `r = x xor h`, 64 times: `r = floor(r / 2)`, then `xor 0x82F63B78` when `r` was odd. Nothing is inverted before or after |
-| `hash a … s` | a `u64` from a seed `s`, 0 unless one is given, and the bytes of the values in their order, lowest first: a vector by its lanes, a `bool` as one byte, `-0.0` as `0.0`. They fill words of 64 bits, and a number that does not fit in what is left of a word begins the next. `begin` and `mix` of [`Hashes`](../src/std/hashing/hashes.puck) make one number of the words: `h = begin(s)`, then `h = mix(h, w, s)` for each word `w` |
-| `bits.deposit a m`, `bits.extract a m` | on `u32` or `u64`, one type: bit `k` of `a` goes to the `k`-th lowest set bit of `m`, other bits clear; or the bit under the `k`-th lowest set bit of `m` goes to bit `k`, higher bits clear |
-| `add.carry a b c`, `sub.borrow a b c` | on `u64` with `bool` carry/borrow in and out: low 64 bits of `a ± b ± c`, and whether `a + b + c ≥ 2^64` or `a - b - c < 0` |
+| `clmul a b` | The carryless `u64 × u64 → u128` product is the XOR of `a × 2^i` for each set bit `i` of `b`. It is below `2^127`. |
+| `crc32 h x` | Update raw `u32` CRC-32C state with `u64 x`, low byte first, without inversion. Start at `r = x xor h`. Repeat `r = (r >> 1) xor (if (r & 1) != 0 then 0x82F63B78 else 0)` 64 times. |
+| `hash a … s` | [Pack](../bootstrap/Pir/Hashing.cs) lanes in order into little-endian `u64` words, starting a new word when a piece cannot fit. Booleans take one byte. Both floating zeros encode as zero. `float16` widens to `float32`. `snorm16` contributes four bytes after conversion to `fixed64`. From [`begin(s)`](../src/std/hashing/hashes.puck), apply `h = mix(h, word, s)` per word, including one zero word for empty input. The default seed is zero. |
+| `bits.deposit a m`, `bits.extract a m` | For matching `u32` or `u64`, deposit sends bit `k` to the `k`th lowest set bit of `m`. Extract reverses the mapping. Other bits are zero. |
+| `add.carry a b c`, `sub.borrow a b c` | Return the low 64 bits of `a + b + c` or `a − b − c` and whether the result falls outside `u64`. Carry and borrow are `bool` in both directions. |
 | widening (`convert T`) | exact sign-extension (signed) or zero-extension (unsigned, including unsigned to wider signed) |
 | narrowing (`wrap T`, `narrow T`) | `wrap T` keeps the low `w` bits (also emitted when a plain cast is proved in `T`'s range, `FIX06`); `narrow T` clamps to `[MIN, MAX]` (`sat(T(x))` in source) |
 
