@@ -24,6 +24,7 @@ import Instructions
 import LayoutWriter
 import Listing
 import Lists
+import Measures
 import Said
 import Texts
 import ToldWords
@@ -375,4 +376,77 @@ export fn held(t: ptr) -> i64 {
   }
   Arenas.close(of = &arena)
   return if fits then i64(holders.count) else -3
+}
+
+// The questions that `measure` answers.
+const ask_struct: u32 = 0
+const ask_array: u32 = 1
+const ask_vector: u32 = 2
+const ask_shader_vector: u32 = 3
+const ask_tagged: u32 = 4
+const ask_pool: u32 = 5
+const ask_makes: u32 = 6
+// Where the bytes and the alignment of the first part stand in the table.
+const first_part: u32 = 8
+
+/// Says what a type takes of which the parts are known (`Measures`), for the part of the compiler that is not yet
+/// written in Puck. The table at `t` holds `u32`: 0 which question, 1 a count, then from 8 on the bytes and the
+/// alignment of each part. The questions are 0 a struct of `count` members, whose places take the place of their bytes,
+/// 1 an array of `count` elements, 2 a vector of `count` lanes, 3 one in a block for the graphics card, 4 an enum whose
+/// variants hold `count` values, 5 a pool of `count` slots and 6 one whose members hold pools. It answers at 2 the
+/// bytes and at 3 the alignment, for an enum at 4 where the values begin, and for a pool at 4 where the first slot is,
+/// at 5 the bytes from one to the next, at 6 where the generations begin and at 7 where the number is. Returns 0, or -1
+/// for a type that no layout has.
+export fn measure(t: ptr) -> i64 {
+  let what = load(u32, t)
+  let count = load(u32, t + 4)
+  let all = stack(Measures.Extent)
+  if what == ask_struct or what == ask_tagged {
+    if count > most_room { return -1 }
+    for i in 0..count {
+      let at = t + (first_part + 2 * i) * 4
+      let part = extent(at = at) else { return -1 }
+      if what == ask_tagged {
+        Measures.hold(into = &all, part = part)
+      } else {
+        let place = Measures.place(into = &all, part = part) else { return -1 }
+        store(u32, at, place)
+      }
+    }
+    if what == ask_struct {
+      let whole = Measures.closed(members = all) else { return -1 }
+      return answer(t = t, all = whole)
+    }
+    let tagged = Measures.tagged(held = all) else { return -1 }
+    store(u32, t + 16, tagged.room)
+    return answer(t = t, all = tagged.all)
+  }
+  let part = extent(at = t + first_part * 4) else { return -1 }
+  if what == ask_array {
+    let array = Measures.array(of = part, count = count) else { return -1 }
+    return answer(t = t, all = array)
+  }
+  if what == ask_vector or what == ask_shader_vector {
+    let vector = Measures.vector(lane = part, lanes = count, gpu = what == ask_shader_vector) else { return -1 }
+    return answer(t = t, all = vector)
+  }
+  if (what != ask_pool and what != ask_makes) or count > Measures.most_slots { return -1 }
+  let pool = Measures.pool(of = part, slots = count, makes = what == ask_makes) else { return -1 }
+  store(u32, t + 16, pool.first)
+  store(u32, t + 20, pool.step)
+  store(u32, t + 24, Measures.ages(slots = count))
+  store(u32, t + 28, Measures.numbered(slots = count))
+  return answer(t = t, all = pool.all)
+}
+
+fn extent(at: ptr) -> Measures.Extent? {
+  let bytes: u32 in 0..=Measures.most = load(u32, at) else { return none }
+  let align: u32 in 1..=Measures.most_align = load(u32, at + 4) else { return none }
+  return Measures.Extent(bytes = bytes, align = align)
+}
+
+fn answer(t: ptr, all: Measures.Extent) -> i64 {
+  store(u32, t + 8, all.bytes)
+  store(u32, t + 12, all.align)
+  return 0
 }

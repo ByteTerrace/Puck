@@ -14,7 +14,7 @@ namespace Puck.Compiler;
 /// </summary>
 public static unsafe class Front {
     /// <summary>The functions of <c>src/compiler/front.puck</c> that this class calls.</summary>
-    static readonly string[] Called = ["read", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held"];
+    static readonly string[] Called = ["read", "keyword", "numbers", "tally", "cycles", "layout", "decode", "listed", "held", "measure"];
     /// <summary>The codes of <c>Words.DiagCode</c>, by their number.</summary>
     static readonly string[] Codes = ["L001", "L002", "L003", "L004", "L005", "L006", "L007", "L008", "L009", "L010", "L011", "S001", "S002", "S003", "S004", "S005", "S006", "S007", "S008", "S010"];
     /// <summary>What <c>Front.read</c> holds of each list of mistakes and of misspelt keywords.</summary>
@@ -35,7 +35,7 @@ public static unsafe class Front {
     /// <summary>The seed that this compiler was built with.</summary>
     public static string Seed { get; } = Seeded();
 
-    sealed record Made(Mapped Code, nint Read, string[] Keywords, uint[] Roles, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held);
+    sealed record Made(Mapped Code, nint Read, string[] Keywords, uint[] Roles, nint Numbers, nint Tally, nint Cycles, nint Layout, nint Decode, nint Listed, nint Held, nint Measure);
 
     /// <summary>Whether this code is being run to make the code of the seed, on the thread that asked for it or on one that it started.</summary>
     static readonly AsyncLocal<bool> within = new();
@@ -65,11 +65,11 @@ public static unsafe class Front {
         }
         // Where the function of that place in `Called` is entered, or 0 for a seed from before it.
         nint Entered(int k) => at[k] < 0 ? 0 : code.Base + at[k];
-        return new Made(code, Entered(0), [.. words], [.. roles], Entered(2), Entered(3), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8));
+        return new Made(code, Entered(0), [.. words], [.. roles], Entered(2), Entered(3), Entered(4), Entered(5), Entered(6), Entered(7), Entered(8), Entered(9));
     });
 
     /// <summary>What begins the file of kept machine code, and changes with its form.</summary>
-    static ReadOnlySpan<byte> Mark => "puck front 6\n"u8;
+    static ReadOnlySpan<byte> Mark => "puck front 7\n"u8;
 
     /// <summary>
     /// Where this compiler keeps the machine code of its front end between processes, in the user's own data beside the copy of puckc that
@@ -242,12 +242,18 @@ public static unsafe class Front {
     [ThreadStatic] static Action<IReadOnlyList<string>, int[], int[]>? heard;
 
     /// <summary>
-    /// Has the search in Puck answer whoever asks for the cycles of calls (<see cref="Recursion.Search"/>), and the writer in Puck write the layouts
-    /// (<see cref="LayoutDescriptor.Writer"/>). The compiler does this when it is loaded.
+    /// Has the search in Puck answer whoever asks for the cycles of calls (<see cref="Recursion.Search"/>), and the writer and the rules in Puck write and measure
+    /// layouts (<see cref="LayoutDescriptor.Writer"/>, <see cref="Measure.Rules"/>). The compiler does this when it is loaded.
     /// </summary>
     public static void Serve() {
         Recursion.Search = Cycles;
         LayoutDescriptor.Writer = of => Layout(of.Rule, of.Root, of.Defaults);
+        Measure.Rules = table => {
+            if (made.Value.Measure == 0) {
+                throw new InvalidOperationException("this puckc was built with a seed from before src/std/measures.puck was in it: build it from a tree whose src/compiler/seed is whole");
+            }
+            fixed (uint* t = table) return ((delegate* unmanaged<nint, long>)made.Value.Measure)((nint)t) == 0;
+        };
     }
 
     /// <summary>

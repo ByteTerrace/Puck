@@ -78,11 +78,19 @@ export fn place(into: &Extent, part: Extent) -> u32? {
 /// Returns what a struct takes whose members `place` has put, or `none` if no value has as many bytes.
 export fn closed(members: Extent) -> Extent? { return whole(bytes = members.bytes, align = members.align) }
 
+/// Makes `into` take what one more variant of an enum holds. Begin with an `Extent` that nothing is in yet, and end
+/// with `tagged`.
+export fn hold(into: &Extent, part: Extent) {
+  into.bytes = max(into.bytes, part.bytes)
+  into.align = max(into.align, part.align)
+}
+
 /// What an enum takes whose variants hold values, and the byte at which such a value begins behind the tag.
 export struct Tagged { all: Extent room: u32 }
 
-/// Returns what an enum takes with a tag of one byte and variants that hold at most `held`: the bytes of the largest
-/// and the alignment of the strictest. The whole is 2, 4 or a multiple of 8 bytes, so that comparisons take words.
+/// Returns what an enum takes with a tag of one byte and variants that hold what `hold` has put in `held`: the bytes of
+/// the largest and the alignment of the strictest. The whole is 2, 4 or a multiple of 8 bytes, so that comparisons take
+/// words.
 export fn tagged(held: Extent) -> Tagged? {
   let end = u64(held.align) + held.bytes      // The first multiple of the alignment behind one byte is the alignment.
   let least: u32 in 1..=8 = if end > 4 then 8 else if end > 2 then 4 else if end > 1 then 2 else 1
