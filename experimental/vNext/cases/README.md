@@ -62,6 +62,7 @@ is. Another is a part of one: each of its paragraphs has to read as module items
 | `arms.puck` | an answer that may be missing, chosen in one line with `none` on one side | optional results, `if ... then ... else` |
 | `brims.puck` | a difference at the brim of 128 bits, right at every edge | exact arithmetic whose operands and result meet in no one type |
 | `midpoint.puck` | the middle of two indices of a view, `(from + to) / 2` | ranges of a sum |
+| `steps.puck` | the page of an address and what stands before it | addresses that go back |
 | `quarters.puck` | the parts of a text that one division gives | a quotient times what it was divided by |
 | `crews.puck` | camps whose units heal, each by a script of its own | a population in a struct whose members have scripts |
 | `herds.puck` | herds whose moths roam and leave by their own names | a script that takes the name of a member of a population in a struct |

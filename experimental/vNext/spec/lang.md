@@ -862,7 +862,8 @@ Worlds admit none.
 
 ### Memory and processors
 
-- `ptr` converts to and from `u64`. `null` is zero. `stack(64)` gives a zeroed
+- `ptr` converts to and from `u64`. `null` is zero. `p + n` and `p - n` are the
+  addresses `n` bytes after and before `p`, for an integer of any type. `stack(64)` gives a zeroed
   local buffer (1 MiB maximum per buffer). On x86-64 the entire frame,
   including saved registers, return address and outgoing slots, must fit
   a signed 32-bit byte count.

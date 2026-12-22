@@ -2496,9 +2496,9 @@ public sealed partial class Checker {
         if (a.Type.IsUnknown || b.Type.IsUnknown) {
             return UnknownValue;
         }
-        if (a.Type == Ty.Ptr && op == Arith.Add && b.Type.Scalar is { IsInt: true }) {
+        if (a.Type == Ty.Ptr && op is Arith.Add or Arith.Sub && b.Type.Scalar is { IsInt: true }) {
             Node(all, "it computes an address");
-            return new Advance(a, b);
+            return new Advance(a, op == Arith.Add ? b : Back(b));
         }
         if ((a.Type as Ty.Enum ?? b.Type as Ty.Enum) is { Set: true } set && op is Arith.And or Arith.Or or Arith.Xor) {
             foreach (var (e, span) in new[] { (a, left), (b, right) }) {
@@ -2576,6 +2576,11 @@ public sealed partial class Checker {
         return t.IsFixed ? LongNumber(a, b) ?? FixedArithmetic(op, type, a, b, left, right)
             : IntegerArithmetic(op, type, a, b, left, right, all, mode, asItIs);
     }
+
+    /// <summary>The step of an address that goes back by <paramref name="by"/> bytes. Addresses go around at 64 bits, so that one of any size is what its number wraps to.</summary>
+    static Expr Back(Expr by) => new Range(-by.Range.High, -by.Range.Low) is var back && !back.Join(by.Range).Within(Range.Of(PType.Of(Kind.I64)))
+        ? new Operate(Ty.U64, Arith.Sub, Mode.Wrap, Constant(Ty.U64, 0), In(by, Ty.U64)) { Range = Range.Of(PType.Of(Kind.U64)) }
+        : by is Literal ? Constant(Ty.I64, back.Low) : new Apply(Ty.I64, UnaryOp.Neg, In(by, Ty.I64)) { Range = back };
 
     Expr TooWide(Expr a, Expr b, Range exact, Span all) {
         var most = widePlace || a.Type.Pir!.IsWide || b.Type.Pir!.IsWide ? Range.MostWidth : 128;
