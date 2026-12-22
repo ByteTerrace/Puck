@@ -82,7 +82,7 @@ export struct Found {
   /// The type of its operands, where a sum is worked out in a wider one since it is compared or read as an index.
   said: Kinds.Kind = .none
   /// The run in [Checking.types] of the digits and the point, for [Gives.fraction], or of a text, for its address
-  /// before there is code.
+  /// before there is code. Of a [Gives.whole] it is 1 if a division dropped a part of it.
   digits: u32 = 0
   parts: Pir.Span = Pir.Span()  /// In [Checking.parts], for [Gives.parts].
   /// Where it lay when it was made. [range] knows more. Of a fraction this is only its sign.

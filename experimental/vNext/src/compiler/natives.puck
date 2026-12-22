@@ -11,6 +11,7 @@ import Numbers
 import Operators
 import Pir
 import Reasons
+import Reals
 import Records
 import Types
 import Wordwise
@@ -56,7 +57,10 @@ export positional fn operated(
     let made = Bounds.number(op, one.range.low, two.range.low) else {
       return never(&c, .more_than_256_bits, node)
     }
-    return c.number(.none, made, two.after)
+    var found = c.number(.none, made, two.after)
+    let is_exact = op != .divide or Bounds.number(.remainder, one.range.low, two.range.low) == 0
+    found.digits = if is_exact then one.digits | two.digits else 1
+    return found
   }
   let paired = pair(&c, one, two, want.exact, node)
   var a = paired.a
@@ -166,6 +170,19 @@ export positional fn placed(c: &Checking.Checking, of: Checking.Found, to: Check
   return Numbers.limited(&c, value, low, c.number(to.kind, to.limits.high, c.draft.here()), node)
 }
 
+/// The square root of [a].
+export positional fn rooted(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  let own = if want.kind.is_float() then Numbers.settled(&c, a, want.kind, node) else a
+  // Of a fixed-point number it has to be proved that it is not negative.
+  if not own.kind.is_float() { return never(&c, .roots_of_fixed_point_numbers, node) }
+  return Reals.single(&c, .root, own, node)
+}
+
 /// How far [a] is from zero.
 export positional fn absolute(
   c: &Checking.Checking,
@@ -174,7 +191,9 @@ export positional fn absolute(
   node: u32,
 ) -> Checking.Found {
   if a.gives == .whole { return c.number(.none, max(a.range.low, sat(0 - a.range.low)), a.after) }
-  if want.exact and c.range(a).low == Bounds.full(a.kind).low { return never(&c, .abs_in_a_wider_type, node) }
+  if want.exact and a.kind.is_integer() and c.range(a).low == Bounds.full(a.kind).low {
+    return never(&c, .abs_in_a_wider_type, node)
+  }
   return marked(&c, Numbers.absolute(&c, a, node), a.is_cut)
 }
 

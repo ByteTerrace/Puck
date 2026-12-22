@@ -176,7 +176,8 @@ export positional fn constant_after(d: &Draft, after: u32, kind: Kinds.Kind, num
 /// The step that gives the constant [number] of [type], which may be an open one, behind the step [after].
 export positional fn typed_after(d: &Draft, after: u32, type: Pir.Type, number: i256, label: u32) -> u32 {
   let lanes = d.code.lanes_of(Bounds.bits(type.kind, number), type)
-  let made = d.value(type, Bounds.exactly(number), label)
+  // The bits of a number with a floating point say nothing of where it lies.
+  let made = d.value(type, if type.kind.is_float() then Bounds.any else Bounds.exactly(number), label)
   return d.put_after(after, Pir.Step(op = .constant, extra = lanes), d.code.no_values(), [made])
 }
 

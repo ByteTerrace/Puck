@@ -13,6 +13,7 @@ import Learned
 import Names
 import Pir
 import Operators
+import Reals
 
 const nowhere: u32 = Pir.nowhere
 
@@ -75,6 +76,10 @@ export positional fn operate(
   if left.gives == .nothing or right.gives == .nothing {
     c.stop(.operand_without_a_value, node)
     return Checking.Found()
+  }
+  if left.kind.is_float() or right.kind.is_float() {
+    if want.mode == .saturate { c.stop(.sat_of_other_values, node) }
+    return Reals.operate(&c, op, left, right, node)
   }
   if left.kind.is_fixed() or right.kind.is_fixed() { return Fixed.operate(&c, op, left, right, want, node) }
   if not left.kind.is_integer() or not right.kind.is_integer() {
@@ -355,6 +360,7 @@ export positional fn compared(
   var a = left
   var b = right
   if not c.goes_on() { return Checking.Found() }
+  if a.kind.is_float() or b.kind.is_float() { return Reals.compared(&c, op, a, b, node) }
   if a.kind != b.kind {
     if not a.kind.is_integer() or not b.kind.is_integer() {
       c.stop(.comparisons_of_other_values, node)
@@ -504,6 +510,9 @@ export positional fn settled(
   node: u32,
 ) -> Checking.Found {
   if not is_bare(found) { return found }
+  // A place that takes fractions would have taken what the division dropped.
+  if found.gives == .whole and found.digits != 0 and not kind.is_integer() { c.stop(.formulas, node) }
+  if kind.is_float() { return Reals.number(&c, found, kind, node) }
   if kind.is_fixed() { return Fixed.number(&c, found, kind, node) }
   if not kind.is_integer() or found.gives == .fraction {
     c.stop(.number_of_its_type, node)
@@ -539,6 +548,7 @@ export positional fn converted(
   node: u32,
 ) -> Checking.Found {
   var a = of
+  if a.kind.is_float() or kind.is_float() { return Reals.converted(&c, a, kind, node) }
   if a.kind.is_fixed() or kind.is_fixed() { return Fixed.converted(&c, a, kind, node) }
   if not c.goes_on() or a.kind == kind { return a }
   if mode == .proved and a.kind.is_integer() and kind.is_integer() { a = Elses.within(&c, a, Bounds.full(kind)) }
@@ -615,6 +625,7 @@ export positional fn extreme(
   node: u32,
 ) -> Checking.Found {
   if not c.goes_on() { return left }
+  if left.kind.is_float() or right.kind.is_float() { return Reals.operate(&c, op, left, right, node) }
   let both = common(&c, left, right)
   let a = both.a
   let b = both.b
@@ -641,6 +652,7 @@ positional fn idles(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, limit:
 
 /// [a] without its sign.
 export positional fn absolute(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
+  if a.kind.is_float() { return Reals.single(&c, .absolute, a, node) }
   let range = c.range(a)
   if a.kind.is_fixed() { return Fixed.signed(&c, .absolute, a, node) }
   if not a.kind.is_signed() or not a.kind.is_integer() {

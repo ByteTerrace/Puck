@@ -178,6 +178,7 @@ export enum Reason: u16 {
   result = 145
   result_at_each_end = 146
   result_that_nobody_takes = 147
+  roots_of_fixed_point_numbers = 268
   rounded_number_that_fits = 148
   sat_of_numbers_without_a_type = 149
   sat_of_other_values = 150
@@ -458,6 +459,7 @@ const rows: [Row] = [
   (.result, "not proved: a result", true),
   (.result_at_each_end, "not proved: a result at each end", true),
   (.result_that_nobody_takes, "a result that nobody takes", false),
+  (.roots_of_fixed_point_numbers, "roots of fixed-point numbers", false),
   (.rounded_number_that_fits, "not proved: a number that fits the type it is rounded in", true),
   (.sat_of_numbers_without_a_type, "`sat` of numbers without a type", false),
   (.sat_of_other_values, "`sat` of other values", false),
