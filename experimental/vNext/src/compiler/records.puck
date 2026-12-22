@@ -272,6 +272,30 @@ export positional fn fresh(c: &Checking.Checking, type: Checking.Said, label: u3
   return Pir.Span(at = from, count = sat(c.args.count - from))
 }
 
+/// Whether two values of [type] are the same just if all their bytes in memory are: it has no bytes between its
+/// members, and nothing in it that shows something else or has two ways to say one number.
+export positional fn is_bitwise(c: &Checking.Checking, type: u32) -> bool {
+  return nested_bitwise(&c, type) else false
+}
+
+positional fn nested_bitwise(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound Views.most {
+  let row = c.row(type)
+  // What a variant does not fill of the room for all is zero.
+  if row.is.form == .choice { return true }
+  if row.is.form == .array { return nested_bitwise(&c, row.is.of) else false }
+  if row.is.form == .plain {
+    return row.is.lanes == 1 and (row.is.kind.is_integer() or row.is.kind.is_fixed() or row.is.kind == .bool)
+  }
+  if row.is.form != .record { return false }
+  var bytes: u64 = 0
+  for one in c.members(type) {
+    let is_so = nested_bitwise(&c, one.type) else false
+    if not is_so { return false }
+    wrap(bytes += c.row(one.type).bytes)
+  }
+  return bytes == row.bytes
+}
+
 /// Whether [a] and [b], of one type, are the same.
 export positional fn equal(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> Checking.Found {
   let one = held(&c, a)

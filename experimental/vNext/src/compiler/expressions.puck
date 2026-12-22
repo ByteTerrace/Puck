@@ -884,8 +884,23 @@ positional fn maybe_equal(
 ) -> Checking.Found {
   let own = Optionals.opened(&c, found)
   let of = own.value
+  let from = c.draft.here()
   let two = expression(&c, right, Natives.beside(Checking.Want(exact = true, several = of.gives == .parts), of))
   if not c.goes_on() { return Checking.Found() }
+  if Records.is_view(&c, of.type) and Records.is_view(&c, two.type) and Records.is_eager(&c, two) {
+    let a = stack(Alike.Side(seen = seen_in(&c, of, from, node)))
+    let b = stack(Alike.Side)
+    b = shown_by(&c, right, two, from)
+    let mark = c.learned.mark()
+    learn(&c, own.there, true)
+    let was = c.draft.open()
+    let same = Operators.held(&c, Alike.same(&c, &a, &b, node))
+    let region = c.draft.shut(was)
+    let _ = c.learned.leave(&c.draft, mark)
+    if not c.goes_on() { return Checking.Found() }
+    let all = Optionals.kept(&c, Numbers.met(&c, .bits_and, own.there, same, region))
+    return if op == .equal then all else Numbers.joined(&c, .complement, all, Checking.Found())
+  }
   if two.ease == .asked or (of.gives == .parts and not Enums.is_choice(&c, of.type)) {
     return never(&c, .comparisons_of_optional_values, node)
   }
@@ -1138,6 +1153,7 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   let is_name = c.kind(callee) == .Name
   if Leads.given(&c, callee) != 0 { return given_call(&c, callee, node) }
   if not is_name and c.kind(callee) != .Select { return never(&c, .calls_of_other_things, node) }
+  if c.is_query(node) { return query(&c, c.built_in(node), argument(&c, node, 0), node) }
   let text = c.word(callee, 0)
   let what = if is_name then c.called(c.name(text)) else c.meant(callee)
   if what.means == .function { return call(&c, what.at, nowhere, want, node) }
@@ -1158,7 +1174,6 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   let vector = if what.means == .nothing then Lanes.named(text) else Pir.single(kind = .none)
   if vector.lanes > 1 { return filled(&c, vector, node) }
   let of = c.built_in(node)
-  if c.kind(first) == .For { return query(&c, of, first, node) }
   if of.does == .nothing or of.does == .query { return never(&c, .built_ins, node) }
   if of.is_raw and not c.is_raw { return never(&c, .raw_module_around_an_address, node) }
   let count = c.count(c.part(node, 1))
