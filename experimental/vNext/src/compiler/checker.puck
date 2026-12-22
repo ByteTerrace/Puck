@@ -138,10 +138,16 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   labels(&c)
   c.speak()
   let own = c.child(0, .Module)
-  if own == nowhere or c.count(0) != 1 {
-    c.stop(.worlds, 0)
-    return ""
+  // A world and a node lie beside the module that they are made of, and nothing in that has to do with them.
+  var beside = c.first(0)
+  while beside != nowhere bound nowhere {
+    if beside != own {
+      c.stop(.worlds, beside)
+      let _ = c.is_done(c.name(c.word(beside, 1)), false)
+    }
+    beside = c.after(0, beside)
   }
+  if own == nowhere { return "" }
   let is_raw = c.word(own, 0) != "module"
   c.is_raw = is_raw
   if c.word(own, if is_raw then 3 else 2) == "implements" { c.stop(.imports, own) }
