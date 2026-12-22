@@ -15,7 +15,7 @@
 
     <ItemGroup>
         <!-- A resident tool on a shared machine: its sources, diagnostics and caches are bounded, and so is the whole. -->
-        <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="536870912" />
+        <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="1073741824" />
         <!-- A command compiles some ten thousand of its methods and calls most of them a few times, so each is first compiled without optimization. Once
              nothing new was compiled for 10 ms, a method that is called again is optimized in the background. By default that takes thirty calls after 100 ms,
              and a resident compiler then needs some thirty builds to reach its speed. -->
