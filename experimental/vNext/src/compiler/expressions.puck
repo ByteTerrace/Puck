@@ -1466,11 +1466,15 @@ positional fn again(c: &Checking.Checking, found: Checking.Found) -> Checking.Fo
 positional fn uncounted(c: &Checking.Checking, node: u32) -> Checking.Found {
   let outer = c.cuts
   c.cuts = false
-  let found = expression(&c, node, Checking.Want(type = c.plain(.u64), kind = .u64, exact = true))
+  var found = expression(&c, node, Checking.Want(type = c.plain(.u64), kind = .u64, exact = true))
   c.cuts = outer
   if not c.goes_on() { return found }
   if found.gives == .whole and found.range.low >= 0 { return Numbers.settled(&c, found, .u64, node) }
   if not found.kind.is_integer() { return never(&c, "not proved: a whole number as an index", node) }
+  if c.fails and found.gives == .value and c.range(found).low < 0 {
+    Elses.compare(&c, .at_most, c.number(found.kind, 0, found.after), found)
+    found = again(&c, found)
+  }
   let index = Elses.within(&c, found, Bounds.full(.u64))
   if not c.range(index).within(Bounds.full(.u64)) {
     let own = c.unproved("not proved: an index of 0 or more", index, node)
@@ -1573,6 +1577,7 @@ positional fn part_of(c: &Checking.Checking, node: u32) -> Checking.Found {
   let high = c.part(node, 2)
   if low == nowhere { return never(&c, "all of a view as a part of it", node) }
   if c.has(node, "..=") { return never(&c, "parts up to an element", node) }
+  if c.fails { return asked_part(&c, node, all, type) }
   var first = counted(&c, low)
   if not c.goes_on() { return first }
   let takes_work = first.ease != .always
@@ -1588,14 +1593,10 @@ positional fn part_of(c: &Checking.Checking, node: u32) -> Checking.Found {
   var end = if high == nowhere then all.length else counted(&c, high)
   if not c.goes_on() { return end }
   if high != nowhere and not Places.is_inside(&c, end, 0, all.length) {
-    if c.fails { Elses.compare(&c, .at_most, end, all.length) } else {
-      let _ = c.unproved("not proved: an end within its view", end, high)
-    }
+    let _ = c.unproved("not proved: an end within its view", end, high)
   }
   if not Places.is_inside(&c, first, 0, end) {
-    if c.fails { Elses.compare(&c, .at_most, first, end) } else {
-      let _ = c.unproved("not proved: a part that begins before it ends", first, low)
-    }
+    let _ = c.unproved("not proved: a part that begins before it ends", first, low)
   }
   if not c.goes_on() { return Checking.Found() }
   var count = Checking.Found()
@@ -1618,6 +1619,58 @@ positional fn part_of(c: &Checking.Checking, node: u32) -> Checking.Found {
   return Places.view(&c, type, at, count, all.is_kept or takes_work)
 }
 
+// The same part [node] of [all] where an `else` is around, whose block runs if the ends do not lie in the view or in
+// their order. Whoever reads an end behind a check converts it again.
+positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, type: u32) -> Checking.Found {
+  let low = c.part(node, 1)
+  let high = c.part(node, 2)
+  var first = uncounted(&c, low)
+  if not c.goes_on() { return first }
+  let takes_work = first.ease != .always
+  if takes_work {
+    first = Operators.held(&c, first)
+    first.ease = .always
+    first.fresh = false
+    let _ = c.draft.constant(first.kind, 0, c.labels.c)
+  }
+  let end = if high == nowhere then all.length else uncounted(&c, high)
+  if not c.goes_on() { return end }
+  if high != nowhere and not Places.is_inside(&c, end, 0, all.length) {
+    Elses.compare(&c, .at_most, as_count(&c, end), all.length)
+  }
+  if not Places.is_inside(&c, first, 0, end) {
+    let begin = as_count(&c, first)
+    Elses.compare(&c, .at_most, begin, as_count(&c, end))
+  }
+  if not c.goes_on() { return Checking.Found() }
+  let is_all = first.gives == .number and first.range.low == 0
+  let at = if is_all then all.at else Places.address(&c, stepped(&c, all, as_count(&c, first), low))
+  var count = Checking.Found()
+  if first.gives == .number and end.gives == .number {
+    count = c.number(.u64, max(sat(end.range.low - first.range.low), 0), c.draft.here())
+  } else if is_all {
+    count = as_count(&c, end)
+  } else {
+    let more = if high == nowhere then nowhere else beyond(&c, first, high)
+    if more != nowhere {
+      let outer = Elses.aside(&c)
+      count = counted(&c, more)
+      c.fails = outer
+    } else {
+      let range = sizes(&c, first, end, all.length)
+      let what = Operators.Made(op = .subtract, range = range, ease = .early, early = true)
+      let last = as_count(&c, end)
+      count = Operators.work(&c, what, last, as_count(&c, first))
+    }
+  }
+  return Places.view(&c, type, at, count, all.is_kept or takes_work)
+}
+
+// The index [found], which was asked for by now, as a value of the type u64 behind all code that is there.
+positional fn as_count(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  return Operators.into(&c, again(&c, found), .u64)
+}
+
 // What is added to [first] in the sum [node], or [nowhere] if it is no such sum: the `n` of `v[i..i + n]`.
 positional fn beyond(c: &Checking.Checking, first: Checking.Found, node: u32) -> u32 {
   let sum = ungrouped(&c, node)
@@ -1635,10 +1688,20 @@ positional fn other_of(c: &Checking.Checking, first: Checking.Found, sum: u32) -
     let is_same = Places.is_inside(&c, side, 0, first) and Places.is_inside(&c, first, 0, side)
     c.draft.cut(from)
     let other = c.part(sum, 1 - nth)
-    let has_name = not any(for at in other..max(other, c.tree.node(other).next) { c.kind(at) == .Invoke })
+    let has_name = not any(for at in other..max(other, c.tree.node(other).next) {
+      c.kind(at) == .Invoke and not is_reading(&c, at)
+    })
     if is_same and has_name and c.goes_on() { return other }
   }
   return nowhere
+}
+
+// Whether the call [node] only says how many a view shows, or converts a number.
+positional fn is_reading(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(c.part(node, 0)) != .Name { return false }
+  let text = c.word(node, 0)
+  let kind: Kinds.Kind = Kinds.named(text = text) else .none
+  return text == "length" or kind != .none
 }
 
 // How many elements lie from [first] to before [end], of a view that has [length].
@@ -1658,6 +1721,11 @@ positional fn sizes(
 positional fn quoted(c: &Checking.Checking, node: u32) -> Checking.Found {
   if c.function == nowhere { return never(&c, "constants of several numbers", node) }
   let bytes = c.tree.tokens.value(c.tree.node(node).first)
+  if length(bytes) == 0 {
+    let nothing = c.value(c.draft.constant(.ptr, 0, c.labels.c), c.plain(.ptr), c.draft.here())
+    let of = c.entered(Types.Type(form = .view, of = c.plain(.u8)))
+    return Places.view(&c, of, nothing, c.number(.u64, 0, c.draft.here()), false)
+  }
   let from = c.module.data.count
   c.kept.push_all(&c.module.data, bytes)
   let row = Pir.Step(op = .address, symbol = text(&c, from, true))
@@ -1980,6 +2048,7 @@ positional fn rather(
   want: Checking.Want,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   let from = c.checks.count
+  let before = c.draft.here()
   let is_whole = Optionals.is_one(&c, want.type)
   var place = if is_whole then Optionals.inner(&c, want.type) else Checking.Said(type = want.type, kind = want.kind)
   place.limits = Bounds.full(place.kind)
@@ -1991,7 +2060,7 @@ positional fn rather(
   }
   let to = if Optionals.is_one(&c, found.type) then Optionals.inner(&c, found.type) else said_of(found)
   if not is_alone or (place.kind != .none and place.kind != to.kind) {
-    return checked(&c, node, nth, want, taken(&c, found, place, node), from)
+    return checked(&c, node, nth, want, taken(&c, found, place, node), from, before)
   }
   let own = Optionals.opened(&c, found)
   if place.type != 0 and (place.kind != to.kind or (to.kind == .none and not is_same(&c, place.type, to.type))) {
@@ -2034,7 +2103,8 @@ positional fn following(
   return other
 }
 
-// [value], for which the checks from [from] on hold, or else what the alternatives of [node] behind [nth] give.
+// [value], for which the checks from [from] on hold, or else what the alternatives of [node] behind [nth] give. Numbers
+// of those stand at [before], in front of all.
 positional fn checked(
   c: &Checking.Checking,
   node: u32,
@@ -2042,6 +2112,7 @@ positional fn checked(
   want: Checking.Want,
   value: Checking.Found,
   from: u32,
+  before: u32,
 ) -> Checking.Found {
   if not c.goes_on() { return value }
   if c.checks.count == from { return never(&c, "not proved: something before `else` that can fail", node) }
@@ -2051,11 +2122,15 @@ positional fn checked(
   Records.reach(&c, one)
   let kept = Elses.back(&c, from)
   let was = c.draft.open()
-  let other = following(&c, node, nth, want, said_of(one))
+  var other = following(&c, node, nth, want, said_of(one))
   let no = c.draft.shut(was)
   if not c.goes_on() { return Checking.Found() }
   if Records.is_early(&c, other) {
     c.draft.hoist(no)
+    if other.gives == .number { other.after = before }
+    for k in 0..other.parts.count {
+      if let leaf = &c.parts.items[wrap(other.parts.at + k)] { if leaf.gives == .number { leaf.after = before } }
+    }
     let made = Gathers.gathered(&c, from, one, other, false).value
     c.learned.recall(&c.draft, kept)
     return Optionals.kept(&c, made)
