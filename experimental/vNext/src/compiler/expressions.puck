@@ -2972,6 +2972,7 @@ positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, typ
   if high != nowhere and not Places.is_inside(&c, end, past, all.length) {
     Elses.compare(&c, if past != 0 then .less else .at_most, as_count(&c, end), all.length)
   }
+  if past != 0 and c.goes_on() { end = past_it(&c, as_count(&c, end), all.length) }
   let more = if high == nowhere or past != 0 or not c.goes_on() then nowhere else beyond(&c, first, low, high)
   if more == nowhere and not Places.is_inside(&c, first, 0, end) {
     let begin = as_count(&c, first)
