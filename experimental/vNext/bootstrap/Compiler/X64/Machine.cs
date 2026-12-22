@@ -241,12 +241,12 @@ public sealed partial class Selector {
     /// <summary>PIR passes that <see cref="Passed"/> runs over each function, in this order. Each result is PIR that the interpreter can run.</summary>
     public static readonly (string Name, Func<Module, Function, Asking, Function> Run)[] Passes = [
         ("Carried", (_, f, _) => Carried.Run(f)), ("Unroll", (_, f, _) => Unroll.Fully(f)), ("Abreast", (m, f, _) => Abreast.Run(m, f)),
-        ("Twice", (_, f, _) => Unroll.ByTwo(f)), ("Exits", (_, f, _) => Exits.Run(f)), ("Deposits", (_, f, tier) => Deposits.Run(f, tier)),
+        ("Twice", (_, f, _) => Unroll.ByTwo(f)), ("Exits", (_, f, _) => Exits.Run(f)), ("Choices", (_, f, _) => Choices.Run(f)), ("Deposits", (_, f, tier) => Deposits.Run(f, tier)),
         ("Values", (m, f, _) => Values.Run(m, f)), ("Height", (_, f, _) => Height.Run(f)), ("Lanes", (_, f, _) => Compiler.Lanes.Run(f)),
         ("Tables", (_, f, tier) => Compiler.Tables.Run(f, tier)),
     ];
 
-    /// <summary>Runs lane carrying, unrolling, byte lanes, jump threading, value numbering, regrouping, lane windows and tables of vector logic on <paramref name="f"/>. Only here may code come to depend on the target.</summary>
+    /// <summary>Runs lane carrying, unrolling, byte lanes, jump threading, choices without a branch, value numbering, regrouping, lane windows and tables of vector logic on <paramref name="f"/>. Only here may code come to depend on the target.</summary>
     public static Function Passed(Module module, Function f, Asking tier) => Passes.Aggregate(f, (made, pass) => pass.Run(module, made, tier));
 
     /// <summary>Runs <see cref="Passed"/> for a target, and then <see cref="Chosen"/>.</summary>

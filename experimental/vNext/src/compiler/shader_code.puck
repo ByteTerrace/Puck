@@ -139,6 +139,35 @@ export positional fn branch(g: &Graph, condition: u32, to: u32, other: u32) {
 /// Ends the current block by `how`: `Exit.leave` or `Exit.drop`.
 export positional fn stop(g: &Graph, how: Exit) { finish(&g, how, 0, nowhere, nowhere) }
 
+// The most nodes that both sides of a branch run where they need not. A device that runs many lanes at once runs both
+// sides anyway as soon as two lanes differ.
+const most_beside: u32 = 16
+
+// Whether `node` only works out a number, whatever its arguments are.
+positional fn is_pure(node: Node) -> bool {
+  let divides = node.code == .u_div or node.code == .s_div or node.code == .u_mod
+  return node.what == .math or (node.what == .compute and not divides)
+}
+
+/// Lays the sides of the branch at the end of the block `before` into that block, if they hold no other block and only
+/// a few nodes that work out numbers. Then what follows goes on there, and true comes back.
+export positional fn flatten(g: &Graph, before: u32) -> bool {
+  let block = &g.blocks.items[before] else { return false }
+  if u64(block.merge) + 1 != g.blocks.count { return false }
+  let from = sat(block.nodes.at + block.nodes.count)
+  if g.nodes.count > u64(from) + most_beside { return false }
+  for i in from..g.nodes.count bound most_beside {
+    let node = g.nodes.items[i] else { return false }
+    if not is_pure(node) { return false }
+  }
+  g.blocks.count = block.to
+  block.nodes.count = sat(g.nodes.count - block.nodes.at)
+  block.exit = .open
+  block.merge = nowhere
+  g.current = before
+  return true
+}
+
 /// Says where the ways from the current block meet again: at `merge`, and for the first block of a loop with `turn`,
 /// which ends each turn.
 export positional fn meet(g: &Graph, merge: u32, turn: u32) {
