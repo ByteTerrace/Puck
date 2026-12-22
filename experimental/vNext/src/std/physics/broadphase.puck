@@ -13,8 +13,8 @@
 module BroadPhase
 import Boxes
 import Lattices
-import Lists
 import Sorts
+import Views
 
 // Centers and radii stay within 2^20 m (2^36 raw steps), so minimum x fits within +/-2^37 raw steps.
 const reach = 1048576
@@ -94,8 +94,8 @@ fn bounds(b: BoundingSphere) -> Boxes.Box(3) { return Boxes.around(center = b.ce
 
 // The places in [cells] that hold [key].
 fn cell_range(cells: [u64], key: u64) -> u64x2 {
-  let low = Lists.partition_point(items = cells, before = (it) { it < key })
-  return (low, low + Lists.partition_point(items = cells[low..length(cells)], before = (it) { it <= key }))
+  let low = Views.partition_point(items = cells, before = (it) { it < key })
+  return (low, low + Views.partition_point(items = cells[low..length(cells)], before = (it) { it <= key }))
 }
 
 /// Builds the broad-phase index of [grid.balls] in the other views of [grid].
@@ -180,7 +180,7 @@ export fn pairs(grid: &Grid, budget: u32, out: &[Pair]) -> PairResult? {
         let (low, high) = cell_range(cells = cells, key = cell_key(y = y + dy, z = z + dz))
         if low == high { continue }
         let near = members[low..high] else { return none }
-        at[c] = low + Lists.partition_point(items = near, before = (it) { it <= i })
+        at[c] = low + Views.partition_point(items = near, before = (it) { it <= i })
         end[c] = high
         c += 1
       }
@@ -274,7 +274,7 @@ export fn query(grid: &Grid, box: Boxes.Box(3), out: &[u32]) -> u64? {
     for z in low_z..high_z + 1 {
       let (low, high) = cell_range(cells = cells, key = cell_key(y = y, z = z))
       let near = members[low..high] else { return none }
-      let begin = Lists.partition_point(items = near, before = (it) { ((sweep[it] else 0) >> 24) < lowest })
+      let begin = Views.partition_point(items = near, before = (it) { ((sweep[it] else 0) >> 24) < lowest })
       for ordinal in near[begin..length(near)] {
         let key = sweep[ordinal] else { return none }
         if (key >> 24) > highest { break }

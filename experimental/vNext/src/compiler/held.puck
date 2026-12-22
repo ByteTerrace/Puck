@@ -3,12 +3,13 @@
 /// It reads instructions and nothing else, so no constant is followed to the instruction that carries it.
 module Held
 import Growable
+import Indexes
 import Instructions
 import Listing
 import Lists
-import Maps
 import Memory
 import Uses
+import Views
 
 /// A form that is longer than its number needs, by the shape of that or because the function has the number already.
 export enum Case: u8 {
@@ -199,7 +200,7 @@ positional fn count_form(found: &Found, i: Instructions.Step) {
 // Adds one held number of [shape] to the row of the instructions named [name]. Returns `false` if [holders] is full.
 positional fn add_holder(holders: &Lists.List(Holder), name: u64, shape: Uses.Shape) -> bool {
   let rows = holders.used()
-  let k = Lists.find_index(items = rows, predicate = (it) { it.name == name and it.shape == shape }) else {
+  let k = Views.find_index(items = rows, predicate = (it) { it.name == name and it.shape == shape }) else {
     return holders.push(Holder(name = name, shape = shape, count = 1))
   }
   sat(rows[k].count += 1)
@@ -212,7 +213,7 @@ positional fn count_held(
   found: &Found,
   longer: &[u32],
   holders: &Lists.List(Holder),
-  before: &Maps.Index,
+  before: &Indexes.Index,
   loads: &Lists.List(u64),
   i: Instructions.Step,
   from: &Memory.Source,
@@ -236,7 +237,7 @@ positional fn count_held(
     let place = Growable.find_or_insert(
       into = &before,
       hash = (seed) { hash(value, seed) },
-      number = min(loads.count, Maps.most),
+      number = min(loads.count, Indexes.most),
       same = (k) { loads.get(k) == value },
       from = &from,
     ) else { return false }
@@ -285,7 +286,7 @@ export fn count(
     if not Growable.push(to = &steps, item = i, from = &from) { return false }
     at = i.next
   }
-  let before = stack(Maps.Index)
+  let before = stack(Indexes.Index)
   let loads = stack(Lists.List(u64))
   let all = steps.used()
   for i in all {

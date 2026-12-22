@@ -6,7 +6,7 @@ The OS loads the selector and stub as [executables](executables.md).
 ## 1. What an image is
 
 An image contains machine code and constants. Its [interface](plan.md#1-products-and-their-keys)
-and [shaders](frame.md) are separate products. Only executables import OS libraries.
+and [shaders](frame.md) are separate products.
 
 ## 2. Layout of the file
 
@@ -29,24 +29,24 @@ off  size  field
 80   4     unwind RVA: first RUNTIME_FUNCTION row inside const (0 when count is 0)
 84   4     unwind count
 88   8     zero
-96         m import records (80 bytes each), n export records (48 bytes each), zero padding to 16,
+96         m import records (80 bytes each), n export records (48 bytes each),
            text bytes (text size), zero padding to 16, const bytes (const size); file ends here
 ```
 
 - **Import record (80 bytes):** `interface[32]`, `signature[32]` (`spec/abi.md` §4), `u32 kind`, `u32 word0`,
-  `u32 word1`, `u32 0`, owning slot `i` at `binding RVA + 8i`. The compiler emits kind `1` **function imports** first
+  `u32 word1`, `u32 0`, owning slot `i` at `binding RVA + 8i`. Invalid kinds fail with `PKM07`. The compiler emits kind `1` **function imports** first
   (`word0 = ordinal`, `word1 = 0`), then kind `3` **platform imports** (`interface = 0`, `signature` = `c` signature
   hash, `word0` = System V thunk RVA and `word1` = Win64 thunk RVA, distinct and 16-aligned inside text, nonzero signature, `PKM13`), then one of kind `4`
-  if a loop runs on [several cores](abi.md#8-a-loop-on-several-cores) (the signature of the stub's `split`, all else zero, `PKM14`), then kind `2`
-  **data cells** (`interface`, `signature`, `word0` and `word1` all zero, `PKM08`).
+  if a loop runs on [several cores](abi.md#8-a-loop-on-several-cores) (the signature of the stub's `split`, all else zero; `PKM14` on invalid fields, except `PKM10` for nonzero `word1` in C# and `PKM23` at map time for a wrong signature in the stub), then kind `2`
+  **data cells** (`interface`, `signature` and `word0` all zero, `PKM08`; `word1` zero, `PKM10`).
 - **Export record (48 bytes):** `u32 ordinal` (equal to its index from 0, `PKM05`), `u32 kind = 1` (`PKM03`),
   `u32 offset` (16-aligned in text), `u32 size` (at least 1, `offset + size ≤ text size`, `PKM06`), `signature[32]`.
 - **Unwind rows:** 4-aligned inside const, sorted non-overlapping Windows x64 `RUNTIME_FUNCTION` records `{u32 begin,
-  u32 end, u32 unwind_info}` (`begin < end ≤ text size`, 4-aligned version-1 `UNWIND_INFO` inside const, `PKM09`);
+  u32 end, u32 unwind_info}` (`begin < end ≤ text size`, 4-aligned `UNWIND_INFO` with at least 4 bytes inside const, `PKM09`; emitters write version 1);
   one per non-leaf function. Windows registers the rows. Linux uses frame pointers.
-- **Check order.** Refuse at the first failure. Check magic (`< 8` bytes `PKM01`, wrong magic `PKM02`), header fields in offset order (`PKM03`), derived
-  RVAs (`PKM04`), mapped extent (`PKM12`), table fit (`PKM01`), import records, export records, pre-text padding
-  (`PKM10`), text, pre-const padding (`PKM10`), const, trailing bytes (`PKM11`), unwind rows (`PKM09`).
+- **Check order.** Refuse at the first failure. Check magic (`< 8` bytes `PKM01`, wrong magic `PKM02`), header fields in offset order (`PKM03`), reserved header bytes 88..96 (`PKM10`), derived
+  RVAs (`PKM04`), mapped extent (`PKM12`), table fit (`PKM01`), import records (`PKM07`/`08`/`10`/`13`/`14`), export records (`PKM03`/`05`/`06`),
+  text, pre-const padding (`PKM10`), const, trailing bytes (`PKM11`), unwind rows (`PKM09`).
 
 ## 3. Mapped layout
 
@@ -69,8 +69,7 @@ slots and cells even when another names the same image. The same code can thus c
 
 Verify the plan digest and choose [one image per entry](abi.md#1-the-puck-abi).
 Check ISA, reject raw world images and match each import to a slot in order.
-Functions require a code entry and ordinal. Kinds 2, 3 and 4 use targets
-`0xFFFFFFFF`, `0xFFFFFFFE` and `0xFFFFFFFD` respectively, each with ordinal zero.
+Functions require a code entry and ordinal; other kinds use the sentinel targets in [plan §2](plan.md#the-sim-section-in-order).
 
 1. Reserve page-aligned extents. Commit RW and copy text and constants.
 2. Check interface and signature before binding a function to its export
@@ -84,8 +83,9 @@ Functions require a code entry and ordinal. Kinds 2, 3 and 4 use targets
 ## 6. What the stub refuses
 
 `PKM20` means plan or image bytes could not be verified or obtained. `PKM21` covers invalid plans and slot or
-ordinal mismatches. `PKM22` and `PKM23` distinguish interface and signature mismatches. Status 100 means OS
-allocation, protection or registration failed. Status 101 means the code pool could not supply an extent (`BUD04`).
+ordinal mismatches. `PKM22` and `PKM23` distinguish interface and signature mismatches. `PKM24` rejects a raw image
+in a world plan. Status 100 means OS allocation, protection or registration failed, or the store refused a read.
+Status 101 means the code pool could not supply an extent (`BUD04`).
 
 ## 7. Retirement
 

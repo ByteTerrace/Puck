@@ -6,9 +6,9 @@ A [world plan](plan.md#the-present-and-budget-sections) names one frame program 
 
 Require Vulkan 1.3 with dynamic rendering, synchronization2, swapchain support
 and one graphics, compute and presentation queue. Enable `VK_KHR_present_id2`
-and `VK_KHR_present_wait2` together only when both device and surface allow it.
+and `VK_KHR_present_wait2` together under FIFO only when both device and surface allow them (with `VK_KHR_get_surface_capabilities2`).
 
-**Acquisition.** Use FIFO and one present-wait semaphore per image. Reuse the
+**Acquisition.** Use FIFO (or `IMMEDIATE` under `--frames` when supported, §7) and one present-wait semaphore per image. Reuse the
 semaphore only after reacquiring and waiting for that image. Serialize each queue.
 
 **Replacement.** Recheck extent on resize. Rebuild on a changed extent,
@@ -52,11 +52,10 @@ List all referenced globals, including push constants, on the single entry
 
 [Allowed instructions](../src/compiler/spirv.puck) exclude calls that can lose
 a device, function arrays that can spill and signed remainder instructions
-with unreliable negative operands. Only compute kernels store elements.
-See [lowering](pir.md#6-lowering-to-spir-v).
+with unreliable negative operands. See [lowering](pir.md#6-lowering-to-spir-v).
 
-Per lane, use a nonzero constant divisor (exclude signed −1), a maximum
-with a positive constant or a minimum with a constant below −1. Use a
+Per lane, use a nonzero constant divisor (exclude signed −1), a signed maximum
+with a positive constant, a signed minimum with a constant below −1, or an unsigned maximum with a nonzero constant. Use a
 constant shift count below the lane width or mask with such a constant.
 
 At prepare, where statistics are available, refuse and destroy a pipeline reporting nonzero `Spilled SGPRs`,
@@ -139,7 +138,7 @@ and `ONE, ONE` for `add`.
 Wait for acquire at `COLOR_ATTACHMENT_OUTPUT`, transition from `UNDEFINED` for color writes, then to `PRESENT_SRC_KHR` with stage `NONE` and access 0
 (`Drawing.transition`). Signal at `ALL_COMMANDS` to include the final transition.
 
-At prepare, check the header, pass extents and start of each shown range.
+At prepare, check the header (up to 16 passes), compute pass extents and the start of each shown range.
 For signed releases, trust the composer’s remaining checks on the program
 identified by its digest. See [program lifetimes](../src/gpu/README.md#program-slots).
 
@@ -210,7 +209,7 @@ pass by its number, then for `all`, the middle, the mean and the longest time in
 gives the passes their names and puts the world's [frame budget](budget.md#1-what-a-world-declares) beside them. No pass has a budget of its own.
 
 `puckc run <world> --frames n` draws n frames in a hidden window, without a wait for the display (present mode
-`IMMEDIATE`), prints a table and ends. Under gamescope the window is shown, and its frames wait for the display. Compare changes with it. In a play the display sets the pace, the card lowers
+`IMMEDIATE`), prints a table and ends. Under gamescope the window is shown, and its frames wait for the display. In a play the display sets the pace, the card lowers
 its clock (an RTX 4070 to 210 of 2,940 MHz), and the same pass takes four to six times as long.
 
 - An RTX 4070 writes the timestamps of draws in steps of 1.024 µs. The mean of many frames is finer than that, and

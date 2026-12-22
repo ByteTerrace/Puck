@@ -6,7 +6,7 @@ module Pieces
 import Arenas
 import Growable
 import Hashes
-import Maps
+import Indexes
 import Memory
 import Uses
 
@@ -214,7 +214,7 @@ fn is_written(
 /// it finds the pieces by lies in room from [by].
 export fn gather(nodes: [Node], operands: [u32], out: &[Uses.Use], members: &[u32], by: &Memory.Source) -> Gathered {
   var g = Gathered(uses = 0, members = 0, cut = 0, overflow = false)
-  let index = stack(Maps.Index)
+  let index = stack(Indexes.Index)
   let written = stack([u64; most_words])
   let other = stack([u64; most_words])
   let near = stack([u32; 48])
@@ -272,7 +272,7 @@ export fn gather(nodes: [Node], operands: [u32], out: &[Uses.Use], members: &[u3
               return g
             }
             let words = written[0..count] else { return g }
-            let number: u32 in 0..=Maps.most = g.uses else { return g }
+            let number: u32 in 0..=Indexes.most = g.uses else { return g }
             let first = Growable.find_or_insert(
               into = &index,
               hash = (seed) {
