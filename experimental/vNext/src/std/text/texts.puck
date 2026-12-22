@@ -94,6 +94,20 @@ example {
   parse_u64(text = "1:") == none
 }
 
+// Two digits, what lies beside the digits, the signs, a point, and a digit with its high bit.
+const marks: [u8; 8] = ['0', '1', '/', ':', '-', '+', '.', 0xB0]
+
+// Any short text is refused, or [write_u64] writes it back the same.
+property(which: u32 in 0..1 << 15, count: u32 in 0..=5) {
+  let text = stack([u8; 5])
+  for i in 0..5 { text[i] = marks[(which >> (3 * i)) & 7] }
+  let n = parse_u64(text = text[0..count]) else { return true }
+  let w = stack(Writer)
+  w.to = stack([u8; 5])
+  w.write_u64(n)
+  w.written() == text[0..count]
+}
+
 // Parses 1 to [most] decimal digits.
 fn parse_digits(text: [u8], most: u32) -> u64? {
   if length(text) == 0 or length(text) > most { return none }
@@ -307,7 +321,8 @@ example {
 }
 
 /// Parses [text] as an optional `-`, 1 to 15 whole digits, and an optional `.` with 1 to 9 fractional digits, rounded
-/// to the nearest `fixed64`. Returns `none` for invalid syntax or a value outside `fixed64`.
+/// to the nearest `fixed64`. Zeros in front of the whole digits and at the end of the others may stand there, and `-0`
+/// is 0. Returns `none` for invalid syntax or a value outside `fixed64`.
 export fn parse_fixed64(text: [u8]) -> fixed64? {
   if length(text) == 0 or length(text) > 26 { return none }
   let r = stack(Cursor)
@@ -327,6 +342,23 @@ export fn parse_fixed64(text: [u8]) -> fixed64? {
   let near = ((u128(part) << 17) + scale) / (scale << 1)
   let size: i64 = (u128(whole) << 16) + near else { return none }
   return from_raw(if negative then -size else size)
+}
+
+// Any short text is read if it has the parts that [parse_fixed64] asks for, in their order, and else refused.
+property(which: u32 in 0..1 << 15, count: u32 in 0..=5) {
+  let text = stack([u8; 5])
+  for i in 0..5 { text[i] = marks[(which >> (3 * i)) & 7] }
+  // The part that the text has come to: none, the sign, whole digits, the point, the digits after it, or a mistake.
+  var part: u32 = 0
+  for c in text[0..count] {
+    let is_digit = c == '0' or c == '1'
+    part = if is_digit and part <= 2 then 2
+        else if is_digit and part <= 4 then 4
+        else if c == '-' and part == 0 then 1
+        else if c == '.' and part == 2 then 3
+        else 5
+  }
+  (parse_fixed64(text = text[0..count]) != none) == (part == 2 or part == 4)
 }
 
 // Checks that 5 fractional digits with either sign match the language's literal rounding.

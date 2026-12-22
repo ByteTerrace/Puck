@@ -3,6 +3,7 @@
 /// to 64 GiB, [fill], [equal] and [is_zero] go by eight and take less than 32 GiB, and [compare] and [c_string_length]
 /// go by one and take less than 4 GiB.
 raw module Bytes
+import Texts
 
 const most: u32 = greatest(u32)
 // Multiplying a byte by `0x0101010101010101` repeats it across a 64-bit word.
@@ -197,6 +198,16 @@ example {
   let bytes = stack(4)
   decode_hex(to = bytes, from = "507563", count = 3)
   equal(a = bytes, b = "Puc", count = 4)
+}
+
+// What [Texts.write_hex] writes comes back.
+property(a: u8, b: u8) {
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 4])
+  w.write_hex([a, b])
+  let bytes = stack(2)
+  decode_hex(to = bytes, from = address(w.to), count = 2) and w.used == 4
+  load(u8, bytes) == a and load(u8, bytes + 1) == b
 }
 
 /// Writes [value] at [to] as 1 to 20 ASCII decimal digits followed by NUL. Allow up to 21 bytes. Returns the digit

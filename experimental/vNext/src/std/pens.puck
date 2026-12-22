@@ -65,7 +65,7 @@ positional fn number(p: &Pen, n: u64, bytes: u64 in 1..=8) -> u64 {
 }
 
 /// Passes a number of 8 bits, and by the names of the others one of 16, of 32 and of 64, and whether something is so,
-/// in 8 bits.
+/// in 8 bits, where any byte but 0 is read as `true`.
 export positional fn byte(p: &Pen, n: u32) -> u32 { return wrap(p.number(n, 1)) }
 export positional fn half(p: &Pen, n: u32) -> u32 { return wrap(p.number(n, 2)) }
 export positional fn word(p: &Pen, n: u32) -> u32 { return wrap(p.number(n, 4)) }
@@ -168,4 +168,44 @@ property(a: u8, b: u16, c: u64, d: bool, cut: u8) {
   short.read(less, &arena.source)
   let _ = tried(&short, Tried(a = 0, b = 0, c = 0, d = false, e = "", f = "", g = [], h = []))
   length(less) == length(text) or not short.is_whole()
+}
+
+// The bytes of a [Tried], as `struct.pack` of Python 3 writes them with the formats `<BHQ?`, `<H`, `<I` and `<III`.
+const packed: [u8; 47] = [
+  0xA1, 0xC3, 0xB2, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x01, 0x05, 0x00, 's', 'h', 'o', 'r', 't', 0x03,
+  0x00, 0x00, 0x00, 'a', 'l', 'l', 0x02, 0x00, 0x03, 0x00, 'o', 'n', 'e', 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x07,
+  0x00, 0x00, 0x00, 0xEF, 0xCD, 0xAB, 0x89
+]
+const packed_numbers: [u32] = [7, 0x89ABCDEF]
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let names = room([[u8]; 2], &arena.source) else { return false }
+  names[0] = "one"
+  let p = stack(Pen)
+  p.write(&arena.source)
+  let it = Tried(
+    a = 0xA1,
+    b = 0xB2C3,
+    c = 0x0102030405060708,
+    d = true,
+    e = "short",
+    f = "all",
+    g = names,
+    h = packed_numbers,
+  )
+  let _ = tried(&p, it)
+  p.is_whole() and p.text.used() == packed
+
+  // [Reader] says the same of each member.
+  let r = stack(Reader.Cursor)
+  r.open(packed)
+  r.byte() == 0xA1 and r.half() == 0xB2C3 and r.long() == 0x0102030405060708 and r.byte() == 1
+  r.string() == "short" and r.bytes() == "all"
+  r.half() == 2
+  r.skip_string()
+  r.string() == "" and r.entries() == 2
+  r.word() == 7 and r.word() == 0x89ABCDEF
+  r.rest == "" and not r.cut
 }
