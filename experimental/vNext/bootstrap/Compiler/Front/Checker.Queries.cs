@@ -101,8 +101,8 @@ public sealed partial class Checker {
             Error("T006", f.Body.Span, new($"`{f.Op}` takes numbers, but the values are `{type}`") { Help = "Give it a number for each step." }, Stand(f.Body.Span, "{ 0 }"));
             return [];
         }
-        f.Into ??= new Variable($"{f.Op}{FunctionSymbol.Made}{f.Loop.Span.Start}", type, VariableKind.Local, f.Loop.Span) { Mutable = true };
-        if (f.Op is "min" or "max") f.Seen ??= new Variable($"seen{FunctionSymbol.Made}{f.Loop.Span.Start}", Ty.Bool, VariableKind.Local, f.Loop.Span) { Mutable = true };
+        f.Into ??= new Variable(Unwritten(f.Op, f.Loop), type, VariableKind.Local, f.Loop.Span) { Mutable = true };
+        if (f.Op is "min" or "max") f.Seen ??= new Variable(Unwritten("seen", f.Loop), Ty.Bool, VariableKind.Local, f.Loop.Span) { Mutable = true };
         if (value is not null) f.Each = f.Each is { } known ? known.Join(value.Range) : value.Range;
         Expr into = new Read(Whole(f.Into)) { Range = f.Into.Type.Domain };
         // `min` and `max` read the value twice, so it is worked out once.
@@ -189,7 +189,7 @@ public sealed partial class Checker {
         if (value.Type.IsUnknown) return null;
         v.Want ??= value.Type is Ty.Plain p ? p.Bare : value.Type;
         if (value.Type.Bare != v.Want.Bare) value = Fit(written, v.Want);
-        v.Into ??= new Variable($"match{FunctionSymbol.Made}{s.Span.Start}", v.Want, VariableKind.Local, s.Span) { Mutable = true };
+        v.Into ??= new Variable(Unwritten("match", s), v.Want, VariableKind.Local, s.Span) { Mutable = true };
         v.Each = v.Each is { } known ? known.Join(value.Range) : value.Range;
         return new Store(Whole(v.Into), value);
     }
