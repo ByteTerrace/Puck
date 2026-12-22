@@ -124,6 +124,8 @@ internal static partial class Why {
                     step.Run.Steps = 1_000_000_000;
                     var runs = step.Run.Call(name, [[step.Self], [0], [CallRecords.Begins + row + answer.AnswerAt], [i]]);
                     Memory[row + Answer.RunsAt] = (byte)runs[0][0];
+                    var decided = Memory.AsSpan(row + (int)Answer.DecidedAt);
+                    if (runs[0][0] == 0 && Memory[row + answer.AnswerAt] == 0) BinaryPrimitives.WriteUInt64LittleEndian(decided, BinaryPrimitives.ReadUInt64LittleEndian(decided) - 1);
                 }
             }
         }

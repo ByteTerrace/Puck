@@ -194,8 +194,8 @@ declared again.
   asker without a row takes the first free one and keeps it. Its index is the `asker`. While no
   row is free its question waits.
 - **Decide later.** A script takes a question only while none of its rows has `runs`. It starts, and the row has `runs`
-  until the end of the tick in which it returns. Then the row has the answer. If an edit stopped the script, `runs` is false and there is
-  no answer, and the question is new again. All other questions wait. The input can hold several
+  until the end of the tick in which it returns. Then the row has the answer. If an edit stopped the script, there is no answer, `runs` is false and
+  `decided` one less than the question, which is new again. All other questions wait. The input can hold several
   of them if the script was free when it was sealed. The first one is taken, and the others come again.
 - **Answer.** At its next instant the asking world takes the answer in a row whose `decided`
   is its `asked` and that has an answer, if there is a result, copies that number to `answered` and clears `waits`.

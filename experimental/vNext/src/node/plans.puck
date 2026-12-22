@@ -985,6 +985,9 @@ export fn finish(p: &Plan, state: &[u8]) {
     let self = state[block.offset..] else { return }
     let runs = still(at = one.call, self = address(self), question = null, answer = address(place), asker = asker)
     row[runs_at] = if runs then 1 else 0 else { return }
+    if runs or answer_in(answer = &one, row = row) != none or length(row) < row_head { continue }
+    // An edit stopped the script. The question is as good as never decided, also to a world that is resumed later.
+    store(u64, row[decided_at..], sat(load(u64, row[decided_at..]) - 1))
   }
 }
 
