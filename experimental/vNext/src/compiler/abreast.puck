@@ -226,7 +226,8 @@ positional fn is_fixed(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
   return has(&b, value, .fixed) != nowhere or not l.is_inside(&c, value)
 }
 
-// A value that every turn finds, worked out once. That may be where no turn does, so it claims nothing.
+// A value that every turn finds, worked out once, before the blocks: what is shared before them may read it. That may be
+// where no turn does, so it claims nothing.
 positional fn scalar(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> u32 depth most_open + 1 bound 65536 {
   if not l.is_inside(&c, value) { return value }
   let known = has(&b, value, .shared)
@@ -253,7 +254,11 @@ positional fn scalar(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> 
       or (whole and (step.op.within(.add, .multiply) or step.op.within(.least, .bits_xor)))
   if not fits { return refuse(&b) }
   if step.op.within(.add, .multiply) and step.mode == .proved { step.mode = .wrap }
-  return note(&c, &b, value, .shared, put(&c, &b, step, reads.used(), c.type(value)))
+  let here = b.to
+  if b.ahead != nowhere { b.to = b.ahead }
+  let made = put(&c, &b, step, reads.used(), c.type(value))
+  b.to = here
+  return note(&c, &b, value, .shared, made)
 }
 
 // What every turn finds in [value], in each lane: as it is, with [op] changed to the type of a lane, or for a truth value
