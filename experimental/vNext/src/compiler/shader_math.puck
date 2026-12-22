@@ -1,0 +1,332 @@
+/// The arithmetic that shaders lack, on words of 64 bits: numbers of 128 bits, results that stop at the ends of their
+/// type, fixed-point numbers, and bits counted and turned.
+///
+/// Shaders lays such a function in the place of a step, which it finds by the name: that of the step in the text of PIR
+/// and the kind that it works on, as in `mul_fixed64`, and for a conversion both kinds, as in `narrow_i128_u64`. A step
+/// on a kind with a sign takes the function for the kind without one where it has none of its own. A fixed-point number
+/// comes as its bits in an `i64`, and one of 128 bits as a `u64x2`, the low word first. The least `i64` is no
+/// `fixed64`, and Shaders holds what comes back above it.
+///
+/// What a choice takes is worked out before it: a shader then has no branch there.
+module ShaderMath
+
+const most: i64 = greatest(i64)
+const least: i64 = least(i64)
+
+// ---- 128 bits
+
+export positional fn add_u128(a: u64x2, b: u64x2) -> u64x2 {
+  let low: u64 = wrap(a.x + b.x)
+  return (low, wrap(a.y + b.y + one_if(low < a.x)))
+}
+
+export positional fn sub_u128(a: u64x2, b: u64x2) -> u64x2 {
+  return (wrap(a.x - b.x), wrap(a.y - b.y - one_if(a.x < b.x)))
+}
+
+export positional fn mul_u128(a: u64x2, b: u64x2) -> u64x2 {
+  let low = product(a.x, b.x)
+  return (low.x, wrap(low.y + a.x * b.y + a.y * b.x))
+}
+
+positional fn one_if(holds: bool) -> u64 { return if holds then 1 else 0 }
+
+positional fn product(a: u64, b: u64) -> u64x2 {
+  let whole = mul_wide(a, b)
+  return (wrap(whole), wrap(whole >> 64))
+}
+
+export positional fn neg_u128(a: u64x2) -> u64x2 { return sub_u128((0, 0), a) }
+export positional fn abs_i128(a: u64x2) -> u64x2 {
+  let minus = neg_u128(a)
+  return if is_negative(a) then minus else a
+}
+
+positional fn is_negative(a: u64x2) -> bool { return a.y >> 63 != 0 }
+
+export positional fn shl_u128(a: u64x2, b: u64x2) -> u64x2 {
+  let n = b.x & 63
+  let moved: u64 = wrap(a.x << n)
+  let high: u64 = wrap(a.y << n) | carried(n, a.x >> (wrap(0 - n) & 63))
+  let past = b.x > 63
+  return (if past then 0 else moved, if past then moved else high)
+}
+
+export positional fn shr_u128(a: u64x2, b: u64x2) -> u64x2 { return shifted(a, b.x, a.y >> (b.x & 63), 0) }
+
+export positional fn shr_i128(a: u64x2, b: u64x2) -> u64x2 {
+  let high: i64 = wrap(a.y)
+  return shifted(a, b.x, wrap(high >> (b.x & 63)), wrap(high >> 63))
+}
+
+// `a` moved down by `by`, where `high` is its high word moved by that modulo 64, and `sign` what comes in above.
+positional fn shifted(a: u64x2, by: u64, high: u64, sign: u64) -> u64x2 {
+  let n = by & 63
+  let low = (a.x >> n) | carried(n, wrap(a.y << (wrap(0 - n) & 63)))
+  let past = by > 63
+  return (if past then high else low, if past then sign else high)
+}
+
+// What a shift by `n` brings from the other word. A shift by 64 has no result in a shader.
+positional fn carried(n: u64, bits: u64) -> u64 { return if n == 0 then 0 else bits }
+
+export positional fn eq_u128(a: u64x2, b: u64x2) -> bool { return a.x == b.x and a.y == b.y }
+export positional fn ne_u128(a: u64x2, b: u64x2) -> bool { return a.x != b.x or a.y != b.y }
+export positional fn lt_u128(a: u64x2, b: u64x2) -> bool { return if a.y == b.y then a.x < b.x else a.y < b.y }
+export positional fn gt_u128(a: u64x2, b: u64x2) -> bool { return lt_u128(b, a) }
+export positional fn le_u128(a: u64x2, b: u64x2) -> bool { return not lt_u128(b, a) }
+export positional fn ge_u128(a: u64x2, b: u64x2) -> bool { return not lt_u128(a, b) }
+export positional fn min_u128(a: u64x2, b: u64x2) -> u64x2 { return if lt_u128(a, b) then a else b }
+export positional fn max_u128(a: u64x2, b: u64x2) -> u64x2 { return if lt_u128(a, b) then b else a }
+export positional fn clamp_u128(a: u64x2, b: u64x2, c: u64x2) -> u64x2 { return min_u128(max_u128(a, b), c) }
+
+// With the highest bit turned, numbers with a sign lie in the order of those without one.
+positional fn turned(a: u64x2) -> u64x2 { return (a.x, a.y ^ (1 << 63)) }
+
+export positional fn lt_i128(a: u64x2, b: u64x2) -> bool { return lt_u128(turned(a), turned(b)) }
+export positional fn gt_i128(a: u64x2, b: u64x2) -> bool { return lt_i128(b, a) }
+export positional fn le_i128(a: u64x2, b: u64x2) -> bool { return not lt_i128(b, a) }
+export positional fn ge_i128(a: u64x2, b: u64x2) -> bool { return not lt_i128(a, b) }
+export positional fn min_i128(a: u64x2, b: u64x2) -> u64x2 { return if lt_i128(a, b) then a else b }
+export positional fn max_i128(a: u64x2, b: u64x2) -> u64x2 { return if lt_i128(a, b) then b else a }
+export positional fn clamp_i128(a: u64x2, b: u64x2, c: u64x2) -> u64x2 { return min_i128(max_i128(a, b), c) }
+
+example {
+  let a: u64x2 = (5, 1)
+  mul_u128(a, (1 << 63, 0)) == (1 << 63, 2 + (1 << 63))
+  shl_u128(a, (65, 0)) == (0, 10) and shl_u128(a, (0, 0)) == a and shr_u128(a, (1, 0)) == (2 + (1 << 63), 0)
+  shr_i128(neg_u128(a), (64, 0)) == neg_u128((2, 0)) and abs_i128(neg_u128(a)) == a
+  lt_i128(neg_u128(a), a) and gt_u128(neg_u128(a), a)
+}
+
+// ---- results that stop at the ends of 64 bits
+
+export positional fn add_u64(a: u64, b: u64) -> u64 {
+  // On the 4070 a choice of the greatest u64 by a carry can lose the high word where there is none. In 32 bits it holds.
+  let sum: u64 = wrap(a + b)
+  let over = sum < a
+  let mask: u32 = if over then greatest(u32) else 0
+  return joined(low_half(sum) | mask, high_half(sum) | mask)
+}
+
+export positional fn sub_u64(a: u64, b: u64) -> u64 { return wrap(max(a, b) - b) }
+
+positional fn joined(low: u32, high: u32) -> u64 { return (u64(high) << 32) | low }
+
+export positional fn mul_u64(a: u64, b: u64) -> u64 { return narrow_u128_u64(product(a, b)) }
+
+export positional fn add_i64(a: i64, b: i64) -> i64 {
+  let sum: i64 = wrap(a + b)
+  return stopped((a ^ sum) & (b ^ sum), a, sum)
+}
+
+export positional fn sub_i64(a: i64, b: i64) -> i64 {
+  let left: i64 = wrap(a - b)
+  return stopped((a ^ left) & (a ^ b), a, left)
+}
+
+// `made`, or the end on the side of `a` where `over` is below zero.
+positional fn stopped(over: i64, a: i64, made: i64) -> i64 {
+  let last = end(a)
+  return if over < 0 then last else made
+}
+
+export positional fn mul_i64(a: i64, b: i64) -> i64 {
+  let whole = mul_wide(a, b)
+  return fitted(wrap(whole), wrap(whole >> 64))
+}
+
+// The end of the numbers on the side of `a`.
+positional fn end(a: i64) -> i64 { return if a < 0 then least else most }
+
+// The number with the words `low` and `high`, or the end on its side.
+positional fn fitted(low: i64, high: i64) -> i64 {
+  let last = end(high)
+  return if high == low >> 63 then low else last
+}
+
+export positional fn narrow_i128_i64(a: u64x2) -> i64 { return fitted(wrap(a.x), wrap(a.y)) }
+export positional fn narrow_u128_i64(a: u64x2) -> i64 { return wrap(min(narrow_u128_u64(a), u64(most))) }
+export positional fn narrow_u128_u64(a: u64x2) -> u64 { return if a.y == 0 then a.x else greatest(u64) }
+export positional fn narrow_i128_u64(a: u64x2) -> u64 {
+  let whole = narrow_u128_u64(a)
+  return if is_negative(a) then 0 else whole
+}
+export positional fn narrow_i128_u128(a: u64x2) -> u64x2 { return if is_negative(a) then (0, 0) else a }
+
+export positional fn narrow_u128_i128(a: u64x2) -> u64x2 {
+  return if is_negative(a) then (greatest(u64), u64(most)) else a
+}
+
+example {
+  add_u64(greatest(u64), 2) == greatest(u64) and add_u64(3, 1 << 40) == 3 + (1 << 40) and sub_u64(3, 4) == 0
+  add_i64(most, 1) == most and sub_i64(least, 1) == least and mul_i64(least, 2) == least and mul_i64(-3, 5) == -15
+  narrow_i128_i64((5, greatest(u64))) == least and narrow_u128_i64((1 << 63, 0)) == most
+}
+
+// ---- fixed-point numbers
+
+export positional fn mul_fixed64(a: i64, b: i64) -> i64 { return scaled(a, b, 16) }
+export positional fn mul_unit64(a: i64, b: i64) -> i64 { return scaled(a, b, 62) }
+
+// The product without its lowest `s` bits, rounded to the nearest, and between two to the even one: half less one and
+// the last bit that stays are added first.
+positional fn scaled(a: i64, b: i64, s: u64 in 16..=62) -> i64 {
+  let whole = mul_wide(a, b)
+  let low: u64 = wrap(whole)
+  let biased: u64 = wrap(low + ((1 << (s - 1)) - 1 + ((low >> s) & 1)))
+  let above: i64 = wrap(whole >> 64)
+  let high: i64 = wrap(above + one_if(biased < low))
+  return fitted(wrap((biased >> s) | wrap(high << (64 - s))), high >> s)
+}
+
+export positional fn div_fixed64(a: i64, b: i64) -> i64 { return divided(a, b, 16) }
+export positional fn div_unit64(a: i64, b: i64) -> i64 { return divided(a, b, 62) }
+
+positional fn size(a: i64) -> u64 { return wrap(if a < 0 then wrap(0 - a) else a) }
+
+// The quotient with `s` more bits, to the nearest, and between two to the even one: a bit of it in each turn.
+positional fn divided(a: i64, b: i64, s: u64 in 16..=62) -> i64 {
+  let d = size(b)
+  var low: u64 = wrap(size(a) << s)
+  var high = size(a) >> (64 - s)
+  let over = high >= d
+  for _ in 0..64 {
+    let rest: u64 = wrap(high << 1) | (low >> 63)
+    let takes = rest >= d
+    low = wrap(low << 1) | one_if(takes)
+    high = if takes then wrap(rest - d) else rest
+  }
+  let other: u64 = wrap(d - high)
+  let odd = low & 1
+  let nearer = one_if(high > other)
+  let more = if high == other then odd else nearer
+  let is_below = a ^ b < 0
+  let last: u64 = if is_below then 1 << 63 else (1 << 63) - 1
+  let bits = if over then last else min(min(low, last) + more, last)
+  return wrap(if is_below then wrap(0 - bits) else bits)
+}
+
+export positional fn neg_unit64(a: i64) -> i64 { return wrap(0 - max(a, -most)) }
+export positional fn abs_unit64(a: i64) -> i64 { return max(a, neg_unit64(a)) }
+
+export positional fn round_fixed64_i64(a: i64) -> i64 { return nearest(a, 16) }
+export positional fn round_unit64_i64(a: i64) -> i64 { return nearest(a, 62) }
+export positional fn convert_unit64_fixed64(a: i64) -> i64 { return nearest(a, 46) }
+export positional fn floor_fixed64_i64(a: i64) -> i64 { return a >> 16 }
+export positional fn floor_unit64_i64(a: i64) -> i64 { return a >> 62 }
+
+// `a` without its lowest `s` bits, to the nearest, and between two to the even one.
+positional fn nearest(a: i64, s: i64 in 16..=62) -> i64 {
+  let whole = a >> s
+  let rest = a & ((1 << s) - 1)
+  return wrap(whole + ((rest + ((1 << (s - 1)) - 1 + (whole & 1))) >> s))
+}
+
+export positional fn convert_i64_fixed64(a: i64) -> i64 { return raised(a, 16) }
+export positional fn convert_i64_unit64(a: i64) -> i64 { return raised(a, 62) }
+export positional fn convert_fixed64_unit64(a: i64) -> i64 { return raised(a, 46) }
+export positional fn convert_u64_fixed64(a: u64) -> i64 { return raised_whole(a, 16) }
+export positional fn convert_u64_unit64(a: u64) -> i64 { return raised_whole(a, 62) }
+export positional fn convert_i128_fixed64(a: u64x2) -> i64 { return raised(narrow_i128_i64(a), 16) }
+export positional fn convert_i128_unit64(a: u64x2) -> i64 { return raised(narrow_i128_i64(a), 62) }
+export positional fn convert_u128_fixed64(a: u64x2) -> i64 { return raised_whole(narrow_u128_u64(a), 16) }
+export positional fn convert_u128_unit64(a: u64x2) -> i64 { return raised_whole(narrow_u128_u64(a), 62) }
+
+// `a` with `s` more bits, or the end on its side.
+positional fn raised_whole(a: u64, s: u64 in 16..=62) -> i64 {
+  let more: i64 = wrap(a << s)
+  return if a > u64(most) >> s then most else more
+}
+
+positional fn raised(a: i64, s: u64 in 16..=62) -> i64 {
+  let more: i64 = wrap(a << s)
+  let last = end(a)
+  return if more >> s == a then more else last
+}
+
+example {
+  mul_fixed64(3 << 16, 5 << 15) == 15 << 15 and mul_fixed64(3, 1 << 15) == 2 and mul_fixed64(most, most) == most
+  div_fixed64(-(7 << 16), 2 << 16) == -(7 << 15)
+      and div_fixed64(most, 1) == most
+      and div_unit64(1 << 62, 3 << 61) == 0x2AAAAAAAAAAAAAAB
+  round_fixed64_i64(5 << 15) == 2 and round_fixed64_i64(-(7 << 15)) == -4 and floor_fixed64_i64(-1) == -1
+  convert_i64_unit64(1) == 1 << 62 and convert_i64_unit64(-2) == least and convert_i64_unit64(2) == most
+}
+
+/// The digits of a number that a `float32` holds, and in the second word the bits of the `float32` to multiply them
+/// with. At least 33 digits stay where it drops a word, and a last bit says whether any was lost, so that a number just
+/// above the middle of two is not taken for the middle.
+export positional fn convert_u128_float32(a: u64x2) -> u64x2 {
+  let middle = wrap(a.y << 32) | (a.x >> 32) | one_if(a.x & 0xFFFFFFFF != 0)
+  let high = a.y | one_if(a.x != 0)
+  let (is_low, is_middle) = (a.y == 0, a.y >> 32 == 0)
+  return (
+    if is_low then a.x else if is_middle then middle else high,
+    if is_low then 0x3F800000 else if is_middle then 0x4F800000 else 0x5F800000
+  )
+}
+
+export positional fn convert_i128_float32(a: u64x2) -> u64x2 {
+  let made = convert_u128_float32(abs_i128(a))
+  return (made.x, made.y | ((a.y >> 63) << 31))
+}
+
+// ---- roots and bits
+
+export positional fn isqrt_u64(a: u64) -> u64 { return isqrt_u128((a, 0)).x }
+
+export positional fn isqrt_u128(a: u64x2) -> u64x2 {
+  var found: u64 = 0
+  var bit: u64 = 1 << 63
+  for _ in 0..64 {
+    let trial = found | bit
+    found = if lt_u128(a, product(trial, trial)) then found else trial
+    bit = bit >> 1
+  }
+  return (found, 0)
+}
+
+export positional fn sqrt_fixed64(a: i64) -> i64 { return near_root((wrap(a << 16), wrap(a >> 48))) }
+export positional fn sqrt_unit64(a: i64) -> i64 { return near_root((wrap(a << 62), wrap(a >> 2))) }
+
+positional fn near_root(a: u64x2) -> i64 {
+  let root = isqrt_u128(a)
+  let rest = sub_u128(a, product(root.x, root.x))
+  return wrap(min(root.x + one_if(lt_u128(root, rest)), u64(most)))
+}
+
+export positional fn popcount_u64(a: u64) -> u64 { return popcount(low_half(a)) + popcount(high_half(a)) }
+
+export positional fn lzcnt_u64(a: u64) -> u64 {
+  let (high, low) = (lzcnt(high_half(a)), lzcnt(low_half(a)))
+  return if high == 32 then 32 + low else high
+}
+
+export positional fn tzcnt_u64(a: u64) -> u64 {
+  let (high, low) = (tzcnt(high_half(a)), tzcnt(low_half(a)))
+  return if low == 32 then 32 + high else low
+}
+
+export positional fn bswap_u64(a: u64) -> u64 { return joined(bswap_u32(high_half(a)), bswap_u32(low_half(a))) }
+
+positional fn low_half(a: u64) -> u32 { return wrap(a) }
+positional fn high_half(a: u64) -> u32 { return wrap(a >> 32) }
+
+// Turned by 8 two of the bytes are in place, and turned by 24 the others.
+export positional fn bswap_u32(a: u32) -> u32 {
+  return (rotl_u32(a, 8) & 0x00FF00FF) | (rotl_u32(a, 24) & 0xFF00FF00)
+}
+
+// A shift by the width of the number or more has no result in a shader, so the counts are masked.
+export positional fn rotl_u32(a: u32, n: u32) -> u32 { return wrap(a << (n & 31)) | (a >> (wrap(0 - n) & 31)) }
+export positional fn rotr_u32(a: u32, n: u32) -> u32 { return (a >> (n & 31)) | wrap(a << (wrap(0 - n) & 31)) }
+export positional fn rotl_u64(a: u64, n: u64) -> u64 { return wrap(a << (n & 63)) | (a >> (wrap(0 - n) & 63)) }
+export positional fn rotr_u64(a: u64, n: u64) -> u64 { return (a >> (n & 63)) | wrap(a << (wrap(0 - n) & 63)) }
+
+example {
+  isqrt_u64(99) == 9 and isqrt_u64(greatest(u64)) == greatest(u32)
+  sqrt_fixed64(2 << 16) == 92682 and sqrt_unit64(1 << 62) == 1 << 62
+  lzcnt_u64(1) == 63 and tzcnt_u64(1 << 40) == 40 and tzcnt_u64(0) == 64 and popcount_u64(0xF0000000F) == 8
+  bswap_u64(0x0102030405060708) == 0x0807060504030201 and rotr_u64(1, 1) == 1 << 63 and rotl_u32(5, 0) == 5
+}

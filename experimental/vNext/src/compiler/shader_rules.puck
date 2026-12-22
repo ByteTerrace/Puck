@@ -2,10 +2,8 @@
 /// What is not in Spirv is refused, so that a shader has no calls, no remainder with a sign, no arrays of its own and
 /// no atomics.
 module ShaderRules
-import Lists
 import Memory
 import Pir
-import Rooms
 import Spirv
 import Texts
 
@@ -23,10 +21,10 @@ flags Known: u16 {
   listed = 256         // which the entry point names.
 }
 
-struct Fact {
-  known: Known
-  width: u32           // the bits of a lane, for a type of integers and a constant of one
-  most: u32            // the greatest that a lane can be, or `greatest(u32)` if nothing says so
+positional struct Fact {
+  known: Known = .none
+  width: u32 = 0       // the bits of a lane, for a type of integers and a constant of one
+  most: u32 = greatest(u32)      // the greatest that a lane can be, as far as something says so
 }
 
 // Instructions as they are walked.
@@ -65,21 +63,24 @@ positional fn fits(w: &Walk, shape: [u8]) -> bool {
 }
 
 positional fn fact(facts: &[Fact], id: u32) -> Fact {
-  return facts[id] else Fact(known = .none, width = 0, most = greatest(u32))
+  return facts[id] else Fact()
 }
+
+/// Writes `text` behind what `told` says already.
+export positional fn say(told: &Texts.Writer, text: [u8]) { Texts.write(w = &told, text = text) }
 
 // Says which rule the instruction before `w.at` breaks.
 positional fn breaks(told: &Texts.Writer, w: &Walk, rule: [u8], wanted: [u8]) -> bool {
-  Texts.write(w = &told, text = "FRM01 The shader breaks the rule `")
-  Texts.write(w = &told, text = rule)
-  Texts.write(w = &told, text = "` with `")
-  Texts.write(w = &told, text = Spirv.name(number = w.number))
-  Texts.write(w = &told, text = "` (")
+  say(&told, "FRM01 The shader breaks the rule `")
+  say(&told, rule)
+  say(&told, "` with `")
+  say(&told, Spirv.name(number = w.number))
+  say(&told, "` (")
   Texts.write_u64(w = &told, value = w.number)
-  Texts.write(w = &told, text = ") before word ")
+  say(&told, ") before word ")
   Texts.write_u64(w = &told, value = w.at)
-  Texts.write(w = &told, text = ": ")
-  Texts.write(w = &told, text = wanted)
+  say(&told, ": ")
+  say(&told, wanted)
   return false
 }
 
@@ -94,14 +95,14 @@ positional fn constant(bits: u64, width: u32) -> Fact {
   if bits != ones { known = known | .not_ones }
   if signed > 0 { known = known | .positive }
   if signed < -1 { known = known | .below }
-  return Fact(known = known, width = width, most = if bits < 64 then u32(bits & 63) else greatest(u32))
+  return (known, width, if bits < 64 then u32(bits & 63) else greatest(u32))
 }
 
 positional fn has(known: Known, which: Known) -> bool { return known & which == which }
 
 // What is known of a vector of values.
 positional fn lanes(facts: &[Fact], width: u32, parts: [u32]) -> Fact {
-  if length(parts) == 0 { return Fact(known = .none, width = width, most = greatest(u32)) }
+  if length(parts) == 0 { return (.none, width) }
   var all = fact(&facts, parts[0])
   all.width = width
   for i in 1..length(parts) {
@@ -127,7 +128,7 @@ positional fn held(math: u32, a: Known, b: Known) -> Known {
 export fn check(words: [u32], stage: Pir.Stage, from: &Memory.Source, told: &Texts.Writer) -> bool {
   let ids = words[3] else 0
   let facts = room([Fact; ids], &from) else {
-    Texts.write(w = &told, text = "FRM01 There is no memory to check the shader in.")
+    say(&told, "FRM01 There is no memory to check the shader in.")
     return false
   }
   return keeps(words, stage, &facts, &told)
@@ -252,7 +253,7 @@ positional fn learn(w: &Walk, facts: &[Fact], code: Spirv.Code, type: Fact) -> b
     own.known = own.known | .global
     return true
   }
-  var made = Fact(known = .none, width = type.width, most = greatest(u32))
+  var made = Fact(.none, type.width)
   if code == .constant {
     made = constant(u64(b) | (u64(operand(&w, 3)) << 32), type.width)
   } else if code == .constant_composite or code == .composite_construct {

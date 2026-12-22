@@ -92,7 +92,7 @@ public static unsafe partial class Front {
     public static byte[] Shader(Module module, string entry) {
         Verifier.Verify(module);
         Job to = default;
-        var (text, name) = (Encoding.UTF8.GetBytes(Printer.Print(module)), Encoding.UTF8.GetBytes(entry));
+        var (text, name) = (Encoding.UTF8.GetBytes(Printer.Print(module) + (made.Value.Shade == 0 ? null : lacking ?? throw Older("shader_math.puck"))), Encoding.UTF8.GetBytes(entry));
         fixed (void* a = text, b = name) {
             (to.Code, to.Names) = (new(a, text.Length), new(b, name.Length));
             return Done(made.Value.Shade, &to, null) ?? throw new InvalidOperationException("the system gave no memory for a shader");
