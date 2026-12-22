@@ -22,7 +22,7 @@ public sealed partial class Checker {
             reading.Add(f);
             Aside(() => Body(f, "function", () => {
                 chosen = f.Chosen;
-                leftOpen = f.Any is { } any ? (any, new Ty.Open(any)) : null;
+                leftOpen = f.Any is { } any ? (any, OpenOf(f.Syntax, any)) : null;
                 Code(f, b, Where.Function);
             }));
             reading.Remove(f);

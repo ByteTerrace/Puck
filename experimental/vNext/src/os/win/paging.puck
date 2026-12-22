@@ -1,0 +1,13 @@
+/// Memory on Windows: `Pages` asks VirtualAlloc and VirtualFree of kernel32.dll, which the host finds.
+raw module WinPaging implements Paging
+import Pages
+
+export fn system(host: Host, to: ptr) -> bool {
+  let s = &Pages.System(to)
+  Pages.windows(
+    to = &s,
+    virtual_alloc = host.sym(library = "kernel32.dll", symbol = "VirtualAlloc"),
+    virtual_free = host.sym(library = "kernel32.dll", symbol = "VirtualFree"),
+  )
+  return s.kind != 0
+}

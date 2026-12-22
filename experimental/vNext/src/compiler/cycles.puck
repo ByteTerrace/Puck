@@ -6,6 +6,7 @@
 module Cycles
 import Lists
 import Maps
+import Memory
 import Views
 
 /// Where a name lies in the text: its bytes from `start` up to `end`.
@@ -191,6 +192,17 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], work: 
     }
   }
   return count
+}
+
+/// Does what `number` does, with the work and the slots taken from `from` in place of a caller who measures them: an
+/// arena that its caller resets or closes afterwards. Returns `none` also if `from` has no room for them.
+export fn number_from(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: &Memory.Source) -> u32? {
+  let n = length(names)
+  let c = length(calls)
+  if n > most_names or c > most_calls { return none }
+  let work = room([u32; work_for(names = n, calls = c)], &from) else { return none }
+  let slots = room([u64; slots_for(names = n)], &from) else { return none }
+  return number(text = text, names = names, calls = calls, cycle = cycle, work = work, slots = slots)
 }
 
 example {
