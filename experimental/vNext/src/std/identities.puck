@@ -12,9 +12,10 @@ export struct Identity {
   nonce: [u8; 16]      /// nonce drawn at genesis or supplied by the caller
 }
 
-/// 288-byte checkpoint record after a tick; references the arena snapshot by SHA-256 content digest.
+/// 296-byte checkpoint record after a tick; references the arena snapshot by SHA-256 content digest. `moment` is how
+/// many ticks of the world's rate the game had been played for when this one had come.
 export struct Checkpoint {
-  tag: [u8; 20] epoch: u32 tick: u64 identity: Identity
+  tag: [u8; 20] epoch: u32 tick: u64 moment: u64 identity: Identity
   chain: [u8; 32] plan: [u8; 32] state: [u8; 16] snapshot: [u8; 32]
 }
 
@@ -112,9 +113,9 @@ export fn is_less(a: &Identity, b: &Identity) -> bool {
       else Views.is_less(a = a.family, b = b.family)
 }
 
-/// Sets the v3 checkpoint tag and copies `of` to `to.identity`. The caller fills the other fields.
+/// Sets the v4 checkpoint tag and copies `of` to `to.identity`. The caller fills the other fields.
 export fn init_checkpoint(to: &Checkpoint, of: &Identity) {
-  to.tag = "puck.checkpoint.v3\0\0"
+  to.tag = "puck.checkpoint.v4\0\0"
   to.identity = of
 }
 
@@ -124,11 +125,11 @@ export fn init_recording(to: &RecordingHeader, of: &Identity) {
   to.identity = of
 }
 
-/// Checks only the checkpoint size, v3 tag and WorldId `id` in `bytes`.
+/// Checks only the checkpoint size, v4 tag and WorldId `id` in `bytes`.
 export fn is_checkpoint(bytes: [u8], id: [u8; 32]) -> bool {
   return length(bytes) == size(Checkpoint)
-      and bytes[0..20] == "puck.checkpoint.v3\0\0"
-      and names(identity = bytes[32..176], id = id)
+      and bytes[0..20] == "puck.checkpoint.v4\0\0"
+      and names(identity = bytes[40..184], id = id)
 }
 
 /// Checks that `bytes` starts with the v2 recording tag and has room for the identity.

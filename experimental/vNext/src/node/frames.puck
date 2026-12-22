@@ -235,7 +235,7 @@ export fn frame(
       count_frame(host = host, a = &a, region = region, present = present, rate = rate)
       a.hold()
     }
-  } else if a.gpu.pacer.tries > 1 and a.gpu.pacer.display.cycle == 0 {
+  } else if a.gpu.pacer.next.tries > 1 and a.gpu.pacer.display.cycle == 0 {
     // Wait briefly when a minimized window yields no image and the display cycle is unknown. Retry the first miss
     // immediately, because a swapchain replaced for a new size has images then.
     let woken = host.wait(word = address(a.quit), expected = 0, timeout = 16000000)

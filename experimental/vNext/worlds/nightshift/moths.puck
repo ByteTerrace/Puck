@@ -36,21 +36,20 @@ fn hatch(i: u32 in 0..count, roll: u32) -> SpatialGrid.Point {
 // In darkness a moth explores. In light it climbs the gradient and circles the brightest tile.
 fn seek(glow: [[u8 in 0..=Light.power; width]; height], p: fixed64x3, roll: u32) -> fixed64x3 {
   let at = Greenhouse.tile(at = (p.x, p.y))
-  let x = at.x
-  let y = at.y
-  if glow[y][x] == 0 {
+  let here = glow[at.y][at.x]
+  if here == 0 {
     let dx = Chance.uniform(draw = roll, low = -10, high = 11)
     let dy = Chance.uniform(draw = wrap(roll * 2654435761), low = -10, high = 11)
     return (dx, dy, 0)
   }
-  if glow[y][x] == Light.power {
+  if here == Light.power {
     let c = at.center()
     return (c.y - p.y, p.x - c.x, 0)
   }
-  let west = glow[y][x - 1] else 0
-  let east = glow[y][x + 1] else 0
-  let north = glow[y - 1][x] else 0
-  let south = glow[y + 1][x] else 0
+  let west = glow[at.y][at.x - 1] else 0
+  let east = glow[at.y][at.x + 1] else 0
+  let north = glow[at.y - 1][at.x] else 0
+  let south = glow[at.y + 1][at.x] else 0
   let dx: i32 = east - west
   let dy: i32 = south - north
   return (dx, dy, 0)

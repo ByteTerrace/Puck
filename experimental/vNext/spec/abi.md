@@ -177,7 +177,7 @@ Hash all 33 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 | 23 | `cpu()` | `fn()->u64` | Bit 0 reports SHA extensions. Bits 32–39 hold the instruction set whose images the stub maps (§1), which the node logs. |
 | 24 | `ready()` | `fn()->()` | Report health once under `release.md` §4's lost-save rule. Only a trial starts promotion on a separate thread. |
 | 25 | `quit()` | `fn()->ptr` | stub quit cell: `u32` at 0 becomes 1 on termination (`SIGTERM`/`SIGINT`/`SIGHUP` on Linux; console `Ctrl+C`/close/logoff/shutdown, the end of the session or `Local\puck-quit-<pid>` on Windows); optional `u32*` at 8 is incremented and woken |
-| 26 | `save(worlds, count, wanted)` | `fn(ptr,u32,ptr)->()` | `count` worlds as of one instant, 384 bytes each (below), `u32*` (1 wanted, 2 set by the stub before it moves an entry, 0 no longer wanted) or 0 for the last save of the run → stores their snapshots and checkpoints, updates their entries in the index, and writes each answer (`spec/release.md` §4) |
+| 26 | `save(worlds, count, wanted)` | `fn(ptr,u32,ptr)->()` | `count` worlds as of one instant, 392 bytes each (below), `u32*` (1 wanted, 2 set by the stub before it moves an entry, 0 no longer wanted) or 0 for the last save of the run → stores their snapshots and checkpoints, updates their entries in the index, and writes each answer (`spec/release.md` §4) |
 | 27 | `saved(digest, view, length)` | `fn(ptr,ptr,ptr)->u32` | digest, `ptr*` out view, `u64*` out length → a verified read-only view of a save or recording of this machine's own, until `release`. Never asks the network: 0 whole, 1 absent, 2 damaged, 4 not readable now |
 | 28 | `edit(view, length)` | `fn(ptr,ptr)->u32` | `ptr*` out view, `u64*` out length → a read-only view, until `release`, of the file `edit` in the store: a line `<family> <plan digest>` for each world, replaced as a whole when its objects are stored. 0 read, 1 absent, 4 not readable now or over 64 KiB |
 | 29 | `team(helpers, stack)` | `fn(u32,u64)->u32` | Before `seal`, starts up to `helpers` threads of `stack` bytes that run the steps of a loop with the thread that comes to it (§8), no more than the machine has cores to give. Returns how many help, 0 if a tick runs its loops alone. |
@@ -188,14 +188,14 @@ Hash all 33 ASCII lines in index order as `<i> <name> <signature>\n`, including 
 A world in `save`:
 
 ```
-0          bytes[288] body       the checkpoint; the stub fills in the last 32, the name of the snapshot
-288        D from                the checkpoint that the run went on from, or zero for genesis
-320        D name                the stub writes the name of the checkpoint once it is in the store
-352        ptr state             the arena
-360        u64 length            its bytes
-368        u32 place             below 4096: the same in every save of this world, and no other world's
-372        u8  loose             1 for a replay, whose checkpoint is stored and enters no index
-376        u32 answer            0 asked, 1 kept, 2 refused (`REL35`, `REL23`), 3 the entry names a save that the run did not
+0          bytes[296] body       the checkpoint; the stub fills in the last 32, the name of the snapshot
+296        D from                the checkpoint that the run went on from, or zero for genesis
+328        D name                the stub writes the name of the checkpoint once it is in the store
+360        ptr state             the arena
+368        u64 length            its bytes
+376        u32 place             below 4096: the same in every save of this world, and no other world's
+380        u8  loose             1 for a replay, whose checkpoint is stored and enters no index
+384        u32 answer            0 asked, 1 kept, 2 refused (`REL35`, `REL23`), 3 the entry names a save that the run did not
                                  go on from (`REL34`), 4 no longer wanted. The stub saves those that are 0
 ```
 

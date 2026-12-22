@@ -70,7 +70,7 @@ The channel tool signs leases. Local resume uses only the checkpoint.
 ```
 lease body  = tag("puck.lease.v1") ‖ world[32] ‖ u32 epoch ‖ holder[32] ‖ u64 from tick ‖ checkpoint[32] ‖ previous lease[32]
 lease       = lease body ‖ signer[32] ‖ str scheme ‖ u32 n ‖ sig[n]        (ecdsa-p384-sha384, n = 96)
-checkpoint  = "puck.checkpoint.v3" zero-padded to 20 ‖ u32 epoch ‖ u64 tick ‖ identity[144] ‖ chain[32] ‖ plan[32] ‖ state[16] ‖ snapshot[32]        (288 bytes)
+checkpoint  = "puck.checkpoint.v4" zero-padded to 20 ‖ u32 epoch ‖ u64 tick ‖ u64 moment ‖ identity[144] ‖ chain[32] ‖ plan[32] ‖ state[16] ‖ snapshot[32]        (296 bytes)
 ```
 
 Sign only the body. Hash the entire signed lease. Apply the
@@ -95,10 +95,11 @@ Adopt its chain and epoch. Continue at `tick + 1`.
   beyond the asker's saved tick puts the deciding world ahead. Roll the leading world back
   one save, to genesis if it has only its first save. If that still fails to reconcile
   them, log the mismatch and continue.
-- Tick `t + 1` falls `t / rate` seconds after the start. Preserve relative times if every
-  saved tick precedes every next tick. Otherwise tick all worlds together. Do the same
-  after a stop or a rate change. The checkpoint omits the time of the change.
-  Beyond 250 ms of lag, delay every world equally.
+- The game has one clock, in nanoseconds of play. The tick with `moment` `m` comes `(m - 1) / rate`
+  seconds after the game began, so a world that has ticked since then has `m = t`.
+  The game goes on after the last saved instant. A world whose next tick would come before
+  that goes on at the first instant of its rate after it. So does one that a question started,
+  one that had stopped, and one with a new rate. Beyond 250 ms of lag, delay every world equally.
 - Resume replay at the next record, skipping past scheduled switches. Device worlds
   with changed boot plans [switch together](plan.md#4-one-tick-in-order).
 
@@ -189,7 +190,7 @@ SHA-256(tag("puck.started.v1") ‖ maker ‖ u32 length of source ‖ u32 place 
 
 - The standalone `W` serves as a pattern. It takes edits with its instances
   and resumes ticking when no port starts worlds from it.
-- The first tick falls with the asker's next tick. Fixed runs wait for preparation.
+- The first tick comes with the [next instant](#4-lease-and-checkpoint) of its own rate. Fixed runs wait for preparation.
   Live play may defer the start for lack of space or when worlds use over 75% of the time.
 - Resolve ports through the maker and its ancestors first, then standalone worlds.
 - Stop ticking on the answer. Remove the world and its descendants when the question closes.
@@ -203,8 +204,7 @@ Keep it there until the maker saves without the question. A crash can separate t
 | Question open | Absent | Start again from genesis |
 | No such open question | Present | Remove the world |
 
-If the saved times disagree, resume with the maker's next tick. If the maker cannot run,
-keep the saves and wait. A recording still plays alone.
+If the maker cannot run, keep the saves and wait. A recording still plays alone.
 
 ### Handing a thing over
 

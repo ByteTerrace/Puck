@@ -10,7 +10,8 @@ should know what failed, why and what to change.
   [Cases](../cases/README.md) check the line break and final period.
 - Put evidence in `note` and the action or choice in `help`. Use complete
   sentences. Say “may” or “cannot prove” when a proof is missing.
-- Quote code in backticks. Use the author’s names, exact ranges and units.
+- Quote code in backticks. A comment names a declaration by a
+  [link](lang.md#documentation). Use the author’s names, exact ranges and units.
   Distinguish a parameter from an argument, bytes from elements, a loop
   iteration from an angle in turns, and a simulation tick from a frame.
 - Name shared mechanisms by what they compute. Keep game names in games

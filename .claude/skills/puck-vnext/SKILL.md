@@ -96,7 +96,7 @@ export fn nearest(of: Box(N), point: fixed64xN) -> fixed64xN where N in 2..=3 {
 }
 ```
 
-Put `///` on modules, exports, and exported members, and wrap code names in backticks (`experimental/vNext/spec/words.md`). Put any number of `property` and `example` blocks in either order before `workload` (`X001`). In an example, `property(...)` calls the nearest preceding property for that declaration.
+Put `///` on modules, exports, and exported members, and name declarations in comments as links, `[n]`, `[Queues.pop]`, `[Shape.side]`, which are checked and follow a rename; backticks hold plain code text (`experimental/vNext/spec/lang.md` §Documentation). Put any number of `property` and `example` blocks in either order before `workload` (`X001`). In an example, `property(...)` calls the nearest preceding property for that declaration.
 
 Use `puckc ask Chance` for signatures and summaries in file order. A lowercase query such as `puckc ask chance` also points to the module. Use `puckc explain T011` to compare cases and `puckc explain T011.stack` for the local buffer correction. `puckc ask` of a constant says what its formula is worth and lists, after the places that read it, the uses that reach it through the constants made of it (`experimental/vNext/cases/aliases.puck`).
 

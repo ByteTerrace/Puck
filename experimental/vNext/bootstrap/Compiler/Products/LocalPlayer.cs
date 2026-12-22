@@ -222,23 +222,23 @@ public static partial class LocalPlayer {
         if (process.ExitCode != 0 || !headless) return process.ExitCode;
         var (now, behind) = (InstallRecord.Of(root), 0);
         // The save that each world went on from can be older than the newest one before the run, if the node could not use that one.
-        var from = worlds.Select(world => resumed.TryGetValue(world.World, out var name) && Checkpoint.Decode(Save(root, name)) is var save
-            ? (save.Tick, Files.LoadPlan(objects, world.World, save.Plan.ToString()).Plan.Rate) : (Tick: 0UL, world.Plan.Rate)).ToArray();
+        ulong From(string world) => resumed.TryGetValue(world, out var name) ? Checkpoint.Decode(Save(root, name)).Tick : 0;
         // A world that stopped does not take the ticks that end the run, and one whose family a port starts has none.
         var started = latest.Worlds.SelectMany(w => w.Plan.Asks).Where(a => a.New).Select(a => a.Family).ToHashSet(StringComparer.Ordinal);
         int[] going = [.. Enumerable.Range(0, worlds.Length).Where(i => !stopped.ContainsKey(worlds[i].World) && !started.Contains(worlds[i].World))];
-        var played = new ulong[worlds.Length];
+        var ends = worlds.Select(w => Last(root, now, w.World)).ToArray();
         if (ticks != 0 && going.Length > 0) {
-            var due = Instants.Due(from);
-            foreach (var (count, k) in Instants.Played([.. going.Select(i => due[i])], [.. going.Select(i => worlds[i].Plan.Rate)], ticks).Select((c, k) => (c, k))) played[going[k]] = count;
+            // The run ends with the instant in which a world has had its ticks. The next one of each comes after it.
+            UInt128 At(int i, uint back) => (UInt128)(ends[i]!.Moment - back) * (50400 / worlds[i].Plan.Rate);
+            int[] ticked = [.. going.Where(i => ends[i] is not null)];
+            if (!ticked.Any(i => ends[i]!.Tick == From(worlds[i].World) + ticks) || ticked.Max(i => At(i, 1)) >= ticked.Min(i => At(i, 0)))
+                throw new IOException("Could not verify the checkpoints at the requested tick");
         }
         foreach (var (world, i) in worlds.Select((w, i) => (w, i))) {
-            var end = Last(root, now, world.World);
+            var end = ends[i];
             // A world that failed in its first tick has nothing to save.
             if (end == null && (stopped.ContainsKey(world.World) || started.Contains(world.World))) continue;
             if (end == null) throw new IOException($"World `{world.World}` ended before its first tick and has no save");
-            if (ticks != 0 && going.Contains(i) && end.Tick != checked(from[i].Tick + played[i]))
-                throw new IOException($"Could not verify a checkpoint of `{world.World}` at the requested tick");
             Show(world.World, world.World, end);
         }
         foreach (var row in now.Worlds.Where(w => w.Of.Started)) {

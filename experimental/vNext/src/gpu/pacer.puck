@@ -50,18 +50,13 @@ export struct Block {
   first: u64             // First present ID on the active swapchain.
   seen: u64              // Highest present ID whose present wait completed.
   asked: u64             // Timestamp when seen + 1 was last polled incomplete, ns.
-  start: u64             // Scheduled start timestamp for the next frame, ns.
-  holds: u64             // Predicted refresh timestamp for the next frame, ns.
-  moved: bool            // True if holds shifted past its original target refresh.
+  next: Record           // What the next frame's record starts from: its schedule, and the idle and lost time so far.
   lead: u64              // Lead time before a target refresh to begin rendering, ns.
   least: u64             // Minimum observed refresh-to-completion lag (+1 ns, 0 if none) in prior epoch.
   lately: u64            // Minimum observed lag (+1 ns, 0 if none) in current epoch.
   doubted: u32           // Consecutive late present-wait completions observed.
   doubt: u64             // Minimum refresh slip count across those late completions.
   left: u64              // Timestamp when the previous frame or retry ended, ns (0 initially).
-  between: u64           // Accumulated idle/caller time since the prior present, ns.
-  lost: u64              // Accumulated failed acquire time since the prior present, ns.
-  tries: u32             // Failed acquire attempts since the prior present.
   quiet: u32             // Always 0; host wait word used for pacing sleeps.
   waits: bool            // True when present-wait2 is supported (set at open).
   records: [Record; 64]  // Ring buffer indexed by present ID mod 64.
@@ -82,33 +77,25 @@ export fn switch_to(p: &Block) {
 
 /// Initializes the timing record for the upcoming frame at timestamp `began` (ns).
 export fn begin_record(p: &Block, began: u64) {
-  if p.left != 0 { p.between = wrap(p.between + sat(began - p.left)) }
-  let r = wrap(p.presented + 1) & 63
-  let words = address(p.records[r].id)
-  for i in 0..size(Record) / 8 { store(u64, words + i * 8, 0) }
-  p.records[r].began = began
-  p.records[r].between = p.between
-  p.records[r].lost = p.lost
-  p.records[r].tries = p.tries
-  p.records[r].start = p.start
-  p.records[r].holds = p.holds
-  p.records[r].moved = p.moved
-  p.records[r].refresh = p.display.at
+  if p.left != 0 { p.next.between = wrap(p.next.between + sat(began - p.left)) }
+  p.next.began = began
+  p.next.refresh = p.display.at
+  p.records[wrap(p.presented + 1) & 63] = p.next
 }
 
 /// Accumulates elapsed time for a frame attempt that obtained no swapchain image.
 export fn no_image(p: &Block, began: u64, now: u64) {
   p.left = now
-  p.lost = wrap(p.lost + sat(now - began))
-  p.tries = wrap(p.tries + 1)
+  p.next.lost = wrap(p.next.lost + sat(now - began))
+  p.next.tries = wrap(p.next.tries + 1)
 }
 
 /// Finalizes pacing accumulators after a presented frame finishes waiting at timestamp `now` (ns).
 export fn end_record(p: &Block, now: u64) {
   p.left = now
-  p.between = 0
-  p.lost = 0
-  p.tries = 0
+  p.next.between = 0
+  p.next.lost = 0
+  p.next.tries = 0
 }
 
 // Next-frame scheduling.
@@ -118,26 +105,26 @@ export fn end_record(p: &Block, now: u64) {
 /// start. Returns `now` when the refresh cycle is unknown. Clamps wait to at most two refresh cycles.
 export fn next_start(p: &Block, now: u64) -> u64 {
   let cycle = p.display.cycle
+  let next = &p.next
   // Anchor to the last failed retry when tries != 0 so start timestamps advance past skipped attempts.
-  let start = if p.tries != 0 then p.start else p.records[p.presented & 63].start
-  let holds = if p.tries != 0 then p.holds else p.records[p.presented & 63].holds
-  p.start = now
-  p.holds = 0
-  p.moved = false
+  let start = if next.tries != 0 then next.start else p.records[p.presented & 63].start
+  let holds = if next.tries != 0 then next.holds else p.records[p.presented & 63].holds
+  next.start = now
+  next.holds = 0
+  next.moved = false
   if cycle == 0 { return now }
   if p.display.varies != 0 {
-    p.start = max(now, min(wrap(start + cycle + behind_panel), wrap(now + 2 * cycle)))
-    return p.start
+    next.start = max(now, min(wrap(start + cycle + behind_panel), wrap(now + 2 * cycle)))
+    return next.start
   }
   // Start at half a cycle and grow after missed refreshes. Excess lead halves every ~47 s at 60 Hz, so frames needing
   // over half a cycle occasionally slip until GPU timestamps supply a floor.
   p.lead = min(max(p.lead, cycle / 2), cycle)
-  let made = wrap(now + p.lead)
-  let next = refresh_after(refreshed = p.display.at, cycle = cycle, at = made)
+  let first = refresh_after(refreshed = p.display.at, cycle = cycle, at = wrap(now + p.lead))
   // Advance at most one refresh ahead to avoid skipping refreshes when already ahead.
-  p.holds = if wrap(holds + cycle / 2) > next then wrap(next + cycle) else next
-  p.start = wrap(p.holds - p.lead)
-  return p.start
+  next.holds = if wrap(holds + cycle / 2) > first then wrap(first + cycle) else first
+  next.start = wrap(next.holds - p.lead)
+  return next.start
 }
 
 // Returns the first refresh timestamp >= at for a periodic display anchored at refreshed.
@@ -170,17 +157,11 @@ export fn waited(p: &Block, id: u64, from: u64, now: u64, done: bool) {
 // to the recent minimum; deviations of 2/3 cycle or more count as slipped refreshes.
 fn took_effect(p: &Block, id: u64, since: u64, at: u64) {
   let cycle = p.display.cycle
-  let r = id & 63
-  if cycle == 0
-      or p.display.varies != 0
-      or p.records[r].id != id
-      or p.records[r].holds == 0
-      or at < p.records[r].holds {
-    return
-  }
-  let lag = wrap(at - p.records[r].holds + 1)
+  let r = &p.records[id & 63]
+  if cycle == 0 or p.display.varies != 0 or r.id != id or r.holds == 0 or at < r.holds { return }
+  let lag = wrap(at - r.holds + 1)
   // Ignore records whose predicted refresh was already adjusted.
-  if not p.records[r].moved {
+  if not r.moved {
     p.lately = if p.lately == 0 then lag else min(p.lately, lag)
     p.least = if p.least == 0 then lag else min(p.least, lag)
   }
@@ -190,23 +171,16 @@ fn took_effect(p: &Block, id: u64, since: u64, at: u64) {
   p.doubt = if p.doubted <= 1 then seems else min(p.doubt, seems)
   if p.doubted < doubts { return }
   p.doubted = 0
-  let late = p.doubt
-  if late != 0 {
-    p.lead = wrap(p.lead + late_step)
-    p.records[r].move(wrap(p.records[r].holds + late * cycle))
-    for i in 1..8 {
-      let after = wrap(id + i)
-      let held = wrap(p.records[wrap(after - 1) & 63].holds + cycle)
-      if after <= p.presented and wrap(p.records[after & 63].holds + cycle / 2) < held {
-        p.records[after & 63].move(held)
-      }
-    }
-    // Shift the queued next frame's predicted refresh as well.
-    if wrap(p.records[p.presented & 63].holds + cycle / 2) > p.holds {
-      p.holds = wrap(p.holds + cycle)
-      p.moved = true
-    }
+  if p.doubt == 0 { return }
+  p.lead = wrap(p.lead + late_step)
+  r.move(wrap(r.holds + p.doubt * cycle))
+  // The frames after it, and the one that is not begun yet, come at least one refresh after the one before.
+  for i in 1..8 {
+    let held = wrap(p.records[wrap(id + i - 1) & 63].holds + cycle)
+    let after = &p.records[wrap(id + i) & 63]
+    if wrap(id + i) <= p.presented and wrap(after.holds + cycle / 2) < held { after.move(held) }
   }
+  if wrap(p.records[p.presented & 63].holds + cycle / 2) > p.next.holds { p.next.move(wrap(p.next.holds + cycle)) }
 }
 
 fn move(r: &Record, holds: u64) {
@@ -214,15 +188,15 @@ fn move(r: &Record, holds: u64) {
   r.moved = true
 }
 
-/// Records present `id` submitted at `now` (ns), shifting `Block.holds` and raising `Block.lead` if `now` is past the
+/// Records present `id` submitted at `now` (ns), shifting `Record.holds` and raising `Block.lead` if `now` is past the
 /// target refresh, decaying excess lead, and rotating the lag window every 64 presents.
 export fn presented(p: &Block, id: u64, now: u64) {
   p.presented = id
-  p.records[id & 63].presented = now
-  let holds = p.records[id & 63].holds
-  if holds != 0 and now > holds {
+  let r = &p.records[id & 63]
+  r.presented = now
+  if r.holds != 0 and now > r.holds {
     p.lead = wrap(p.lead + late_step)
-    p.records[id & 63].move(wrap(holds + (wrap(now - holds) / max(p.display.cycle, 1) + 1) * p.display.cycle))
+    r.move(wrap(r.holds + (wrap(now - r.holds) / max(p.display.cycle, 1) + 1) * p.display.cycle))
   }
   p.lead = wrap(p.lead - sat(p.lead - p.display.cycle / 2) / 4096)
   if id % epoch == 0 and p.lately != 0 {
