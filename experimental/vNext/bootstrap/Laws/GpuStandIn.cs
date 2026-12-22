@@ -22,7 +22,7 @@ internal sealed unsafe partial class GpuStandIn {
         export fn vulkan(host: Host) -> ptr { return host.sym(library = "stage", symbol = "vkGetInstanceProcAddr") }
         export fn surface_extension() -> ptr { return "VK_KHR_stage_surface" }
         export fn windows() -> bool { return true }
-        export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]) -> bool { return true }
+        export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8], shown: bool) -> bool { return true }
         export fn surface(host: Host, os: &[u8; 4096], instance: ptr, gipa: ptr) -> u64? { return u64(host.sym(library = "stage", symbol = "surface")) }
         export fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool { return false }
         export fn size(os: [u8; 4096]) -> u64 { return load(u64, os) }
@@ -87,6 +87,7 @@ internal sealed unsafe partial class GpuStandIn {
         ("vkMapMemory", 6), ("vkCreateDescriptorSetLayout", 4), ("vkDestroyDescriptorSetLayout", 3), ("vkCreateDescriptorPool", 4), ("vkDestroyDescriptorPool", 3),
         ("vkAllocateDescriptorSets", 3), ("vkUpdateDescriptorSets", 5), ("vkCmdBindDescriptorSets", 8),
         ("vkGetPipelineExecutablePropertiesKHR", 4), ("vkGetPipelineExecutableStatisticsKHR", 4),
+        ("vkCreateQueryPool", 4), ("vkDestroyQueryPool", 3), ("vkCmdResetQueryPool", 4), ("vkCmdWriteTimestamp2", 4), ("vkGetQueryPoolResults", 8),
     ];
     static readonly Lazy<Native> Commands = new(() => Entries(Called));
     static string Hex(ulong v) => v.ToString("x", CultureInfo.InvariantCulture);
@@ -102,7 +103,12 @@ internal sealed unsafe partial class GpuStandIn {
     }
 
     public int Dispatches { get; private set; }
-    bool pending;
+    bool pending, rendering;
+    // The card's clock has 36 bits, begins just before they are full, and takes 2 ns for a step. Commands take the steps of these constants.
+    public const uint DispatchSteps = 1500, ClearSteps = 500, DrawSteps = 2500;
+    ulong steps = (1UL << 36) - 10_000;
+    // Each query's timestamp and when its submission is done: null after a reset, and ulong.MaxValue before the submission.
+    readonly (ulong At, ulong? Done)[] queries = new (ulong, ulong?)[256];
     ulong made;
     // Live handles that must each be destroyed once before vkDestroyDevice.
     readonly HashSet<ulong> alive = [];
@@ -160,6 +166,7 @@ internal sealed unsafe partial class GpuStandIn {
             case "vkGetPhysicalDeviceProperties":       // device 0 is Vulkan 1.2 so selection must pick device 1 (1.3)
                 *(uint*)P(1) = H(0) == 0x1100000001 ? (1u << 22) | (2 << 12) : (1 << 22) | (3 << 12) | 7;
                 Encoding.ASCII.GetBytes("Stand-in GPU\0").CopyTo(new Span<byte>(P(1) + 20, 256));
+                *(float*)(P(1) + 720) = 2;                  // limits.timestampPeriod
                 return 0;
             case "vkGetPhysicalDeviceMemoryProperties":     // DEVICE_LOCAL, DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT, HOST_VISIBLE|HOST_COHERENT
                 (*(uint*)P(1), *(uint*)(P(1) + 4), *(uint*)(P(1) + 12), *(uint*)(P(1) + 20)) = (3, 1, 7, 6);
@@ -182,6 +189,7 @@ internal sealed unsafe partial class GpuStandIn {
             case "vkBindBufferMemory" or "vkUpdateDescriptorSets": return 0;
             case "vkGetPhysicalDeviceQueueFamilyProperties":
                 (*(uint*)P(1), *(uint*)P(2), *(uint*)(P(2) + 24)) = (2, 2, 1 | 2 | 4);
+                (*(uint*)(P(2) + 8), *(uint*)(P(2) + 32)) = (36, 36);
                 return 0;
             case "vkGetPhysicalDeviceSurfaceSupportKHR":
                 *(uint*)P(3) = 1;
@@ -277,6 +285,7 @@ internal sealed unsafe partial class GpuStandIn {
                 Clock += 120_000;
                 var at = Math.Max(Clock, drawn) + 2_000_000 + Some(700_000);
                 drawn = at;
+                for (var i = 0; i < queries.Length; i++) if (queries[i].Done == ulong.MaxValue) queries[i].Done = at;
                 if (H(3) != 0) fences[H(3)] = at;
                 return 0;
             }
@@ -295,6 +304,7 @@ internal sealed unsafe partial class GpuStandIn {
                 Assert.True(!pending, "a compute consumer needs the producer's storage write barrier");
                 Assert.True(a[1] == 13 && a[2] == 1 && a[3] == 1, "777 elements need thirteen groups");
                 pending = true;
+                steps += DispatchSteps;
                 Dispatches++;
                 return 0;
             case "vkCmdPipelineBarrier2":
@@ -307,8 +317,38 @@ internal sealed unsafe partial class GpuStandIn {
                 return 0;
             case "vkCmdDraw":
                 Assert.True(!pending, "a draw needs the producer's storage write barrier");
+                steps += DrawSteps;
                 return 0;
-            case "vkCmdBeginRendering" or "vkCmdEndRendering" or "vkBeginCommandBuffer" or "vkEndCommandBuffer" or "vkResetCommandBuffer" or "vkCmdBindPipeline" or "vkCmdSetViewport"
+            case "vkCmdBeginRendering":
+                rendering = true;
+                steps += ClearSteps;
+                return 0;
+            case "vkCmdEndRendering":
+                rendering = false;
+                return 0;
+            case "vkCreateQueryPool":
+                Assert.True(*(int*)(P(1) + 20) == 2 && *(uint*)(P(1) + 24) <= queries.Length, "a pool of timestamps");
+                return Make(0x2D, 3);
+            case "vkCmdResetQueryPool":
+                Assert.True(!rendering, "vkCmdResetQueryPool is not allowed while rendering");
+                for (var i = a[2]; i < a[2] + a[3]; i++) queries[i].Done = null;
+                return 0;
+            case "vkCmdWriteTimestamp2":
+                Assert.True(queries[a[3]].Done is null, "a query is reset before each timestamp");
+                queries[a[3]] = (steps & ((1UL << 36) - 1), ulong.MaxValue);
+                return 0;
+            case "vkGetQueryPoolResults": {
+                Assert.True((a[7] & 0xFFFFFFFF) == (1 | 4) && a[6] == 16 && a[4] >= 16 * a[3], "timestamps of 64 bits, each with its availability, and no wait");
+                var all = true;
+                for (var i = 0; i < a[3]; i++) {
+                    var (at, done) = queries[a[2] + i];
+                    Assert.True(done is null || done <= Clock, "timestamps are read once their frame is done");
+                    (*(ulong*)(P(5) + (16 * i)), *(ulong*)(P(5) + (16 * i) + 8)) = (at, done is null ? 0UL : 1);
+                    all &= done is not null;
+                }
+                return all ? 0 : 1;
+            }
+            case "vkBeginCommandBuffer" or "vkEndCommandBuffer" or "vkResetCommandBuffer" or "vkCmdBindPipeline" or "vkCmdSetViewport"
                 or "vkCmdSetScissor" or "vkCmdPushConstants" or "vkCmdBindDescriptorSets": return 0;
             case "vkDeviceWaitIdle" or "vkQueueWaitIdle":
                 Clock = Math.Max(Clock, Math.Max(drawn, lastFlip));

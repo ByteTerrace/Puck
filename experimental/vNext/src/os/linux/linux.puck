@@ -191,8 +191,9 @@ export fn surface_extension() -> ptr { return "VK_KHR_xcb_surface" }
 
 export fn windows() -> bool { return true }
 
-// Connects to the X server named by DISPLAY, maps a window, and opens gamepads.
-export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]) -> bool {
+// Connects to the X server named by DISPLAY, maps a window, and opens gamepads. The window is always shown: no driver
+// was tried yet with one that is not mapped.
+export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8], shown: bool) -> bool {
   let connect = xcb(host, "xcb_connect")
   if connect == null { return false }
   let c = xcb_connect(at = connect, display = null, screen = null)

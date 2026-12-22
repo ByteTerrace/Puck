@@ -207,7 +207,7 @@ fn release_class(host: Host) {
   let _ = host.gate(index = 0, class = 0x104, target = null, closed = 0)
 }
 
-export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]) -> bool {
+export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8], shown: bool) -> bool {
   let s = &Block(address(os))
   let create = user(host, "CreateWindowExW")
   let text = stack([u16; 256])
@@ -246,7 +246,8 @@ export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8]
   )
   if s.window != null {
     if request_size(host = host, window = s.window, width = width, height = height) {
-      show_window(at = user(host, "ShowWindow"), window = s.window, how = 5)       // SW_SHOW, which makes it active
+      // SW_SHOW makes it active.
+      if shown { show_window(at = user(host, "ShowWindow"), window = s.window, how = 5) }
       s.size_untold = false        // initial size is read via [size]
       follow_display(host = host, s = &s)
       return true

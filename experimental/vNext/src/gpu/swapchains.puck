@@ -178,8 +178,8 @@ fn fill(d: &Device.Block, c: &Chain) -> Vk.Result {
   return .success
 }
 
-// Configures FIFO presentation, minImageCount + 1 images (capped at 8 and maxImageCount), current transform, and
-// opaque alpha when supported.
+// Configures the device's way of presentation, minImageCount + 1 images (capped at 8 and maxImageCount), current
+// transform, and opaque alpha when supported.
 fn describe(
   d: &Device.Block,
   said: &Vk.SurfaceCapabilitiesKHR,
@@ -198,7 +198,7 @@ fn describe(
     imageUsage = .color_attachment,
     preTransform = said.currentTransform,
     compositeAlpha = if alpha & .opaque != .none then .opaque else lowest(alpha),
-    presentMode = .fifo,
+    presentMode = d.mode,
     clipped = 1,
     oldSwapchain = replaced,
   )
