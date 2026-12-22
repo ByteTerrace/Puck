@@ -232,7 +232,9 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
     found = expression(&c, value, Checking.Want())
   }
   if found.gives == .value { return never(&c, "constants that have to be worked out", value) }
-  if c.row(found.type).traits & .holds_address != .none { return never(&c, "not proved: a constant without addresses", value) }
+  if c.row(found.type).traits & .holds_address != .none {
+    return never(&c, "not proved: a constant without addresses", value)
+  }
   found.fresh = true
   if c.count(it.node) > 1 { found.is_formula = false }
   let row = &c.constants.items[at] else { return found }
@@ -1235,7 +1237,6 @@ positional fn nested_low(
   return cut(&c, cutting(&c, node, Checking.Want(exact = true)), kind)
 }
 
-
 // `x.f(...)`, which hands `x` to that function first.
 positional fn led(c: &Checking.Checking, callee: u32, node: u32) -> Checking.Found {
   let x = c.part(callee, 0)
@@ -1619,6 +1620,15 @@ positional fn sizes(
 positional fn quoted(c: &Checking.Checking, node: u32) -> Checking.Found {
   if c.function == nowhere { return never(&c, "constants of several numbers", node) }
   let bytes = c.tree.tokens.value(c.tree.node(node).first)
+  let type = c.entered(Types.Type(form = .view, of = c.plain(.u8)))
+  if length(bytes) == 0 {
+    // It lies nowhere.
+    if let own = &c.functions.items[c.function] {
+      own.effect = Pir.Effect(u8(own.effect) | u8(Pir.Effect.sim)) else .sim
+    }
+    let here = c.draft.here()
+    return Places.view(&c, type, c.number(.ptr, 0, here), c.number(.u64, 0, here), false)
+  }
   let from = c.module.data.count
   c.kept.push_all(&c.module.data, bytes)
   let row = Pir.Step(op = .address, symbol = text(&c, from, true))
@@ -1626,7 +1636,6 @@ positional fn quoted(c: &Checking.Checking, node: u32) -> Checking.Found {
   let at = c.value(value, c.plain(.ptr), c.draft.code.maker(value))
   let own = &c.functions.items[c.function] else { return at }
   own.effect = Pir.Effect(u8(own.effect) | u8(Pir.Effect.sim)) else .sim
-  let type = c.entered(Types.Type(form = .view, of = c.plain(.u8)))
   return Places.view(&c, type, at, c.number(.u64, length(bytes), c.draft.here()), false)
 }
 
