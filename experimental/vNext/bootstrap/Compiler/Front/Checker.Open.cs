@@ -265,6 +265,8 @@ public sealed partial class Checker {
     /// </summary>
     void Comparing() {
         var open = module.Functions.Where(f => f.Any.Count > 0).Select(f => (Of: f, Parts: f.Body.SelectMany(All).ToList())).ToList();
+        // A body that was kept calls the functions of the check that made it. What those are now is found by their names.
+        var here = open.ToDictionary(f => f.Of.Name, f => f.Of, StringComparer.Ordinal);
         for (var grows = true; grows;) {
             grows = false;
             foreach (var (f, parts) in open) {
@@ -279,9 +281,9 @@ public sealed partial class Checker {
 
         static IEnumerable<Expr> All(Statement s) => Parts(s).SelectMany(Of).Concat(Inside(s).SelectMany(All));
         static IEnumerable<Expr> Of(Expr e) => Escapes.Children(e).SelectMany(Of).Concat((e is Sequence q ? q.First : e is Handed h ? h.Body : []).SelectMany(All)).Prepend(e);
-        static IEnumerable<Ty> Compared(Expr e) => e switch {
+        IEnumerable<Ty> Compared(Expr e) => e switch {
             Comparison x => [x.A.Type], Hashed x => [x.A.Type],
-            Invoke { Callee: Callee.Local { With: { } with, Function: var f } } => f.Compared.Select(at => with[at]),
+            Invoke { Callee: Callee.Local { With: { } with, Function: var f } } => here.GetValueOrDefault(f.Name, f).Compared.Select(at => with[at]),
             Invoke { Callee: Callee.Outside { With: { } with, External: var to } } => to.Parameters.Append(to.Result).SelectMany(t => t.Opens).Where(o => o.Compared).Select(o => with[o.At]),
             _ => [],
         };
