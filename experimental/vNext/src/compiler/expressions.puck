@@ -1854,7 +1854,19 @@ export positional fn widest(c: &Checking.Checking, node: u32) -> Checking.Found 
 
 // The low bits of what [node] gives, as many as [place] has, or the type of the operands where that is none.
 positional fn wrapped(c: &Checking.Checking, node: u32, place: Kinds.Kind, at: u32) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  let region = c.draft.region
+  let mark = c.learned.mark()
+  let args = c.args.count
   let own = widest(&c, node)
+  if place.is_integer() and c.why == .operands_of_one_type {
+    // Operands that meet in no type of their own do in that of the place, of which their low bits are enough.
+    c.why = .none
+    c.draft.region = region
+    let _ = c.learned.leave(&c.draft, mark)
+    c.args.count = min(c.args.count, args)
+    return low(&c, node, place)
+  }
   if not c.goes_on() { return own }
   if Numbers.is_bare(own) {
     let inner = ungrouped(&c, node)
@@ -3505,6 +3517,13 @@ positional fn optional(
     Claims.keep(&c, found, node)
     return Optionals.some(&c, to.type, found)
   }
+  // Only a place of a number says how much a `wrap` keeps.
+  if of.kind.is_integer() and is_wrap(&c, node) {
+    let low = strict(&c, node, Checking.Want(several = true))
+    if c.goes_on() and low.kind != of.kind { return never(&c, .value_of_the_type_of_its_place, node) }
+    let one = Numbers.placed(&c, low, of, node)
+    return if c.goes_on() then Optionals.some(&c, to.type, one) else one
+  }
   let found = strict_fitted(&c, node, of)
   Claims.keep(&c, found, node)
   return if c.goes_on() then Optionals.some(&c, to.type, found) else found
@@ -3654,10 +3673,14 @@ positional fn rather(
   let is_whole = Optionals.is_one(&c, want.type)
   var place = if is_whole then Optionals.inner(&c, want.type) else Checking.Said(type = want.type, kind = want.kind)
   place.limits = Bounds.full(place.kind)
-  let found = failing(&c, alternative(&c, node, nth), place)
+  // A `wrap` there is one in the type of its operands: what does not fit the place then is what the `else` is for.
+  let one_ = alternative(&c, node, nth)
+  let is_cut = place.kind.is_integer() and is_wrap(&c, ungrouped(&c, one_))
+  let found = failing(&c, one_, if is_cut then Checking.Said() else place)
   if not c.goes_on() { return found }
   let is_alone = c.checks.count == from
-  if is_alone and not Optionals.is_one(&c, found.type) {
+  let is_there = is_alone and not (is_cut and found.kind != place.kind)
+  if is_there and not Optionals.is_one(&c, found.type) {
     return if c.turn.is_tried then Records.anything(&c, found) else never(&c, .something_that_can_fail, node)
   }
   let to = if Optionals.is_one(&c, found.type) then Optionals.inner(&c, found.type) else said_of(found)
