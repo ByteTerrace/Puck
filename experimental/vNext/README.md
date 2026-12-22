@@ -27,14 +27,14 @@ dotnet run --project bootstrap/Laws -c Release --no-build -- --all
 The build of `vNext.slnx` ends with [`puckc ahead`](bootstrap/Compiler/README.md#what-the-next-process-finds), which
 compiles what the first `puckc run` needs before its world. A build of one project does not run it.
 
-The default runs the fast set. `--all` also opens a window for `played/run`.
-Use `-- --list` for names, `-- front/examples stub/`
-to select laws or groups, and `--require gpu/` to require a device.
-`--minute` runs 31 laws of every part in about a minute:
+The default is the fast set, the gate of a landing. `--all` adds the rest, which holds no landing and runs beside the work: the prices,
+the call records, the disk faults of the launcher, a GPU, a window for `played/run`, and each random law once more as `<name>-new`, with
+more cases and a fresh seed.
+Use `-- --list` for names, `-- front/cases stub/` to select laws or groups, and `--require gpu/` to require a device.
 
-| Machine | `--minute` | Fast set |
+| Machine | Fast set | `--all` |
 |---|---|---|
-| desktop-2060 (Core i5-8400, 6 cores, 16 GB) | 41 s | 16 min |
+| desktop-4070 (Ryzen 7 7800X3D, 8 cores, 32 GB) | 110 s | 10 min 25 s |
 
 Laws run side by side, one for each processor, and a law starts beside others only while the heap leaves room.
 A law that runs out of memory beside others runs again alone. One that is late beside others goes on, and gets its
@@ -44,23 +44,23 @@ that it wrote. Everything each law wrote is in `out/laws/said.txt` after the run
 
 | Change | What to run |
 |---|---|
+| Code of `src` that carries `example` or `property` | `puckc check <path>` and `front/examples` |
 | What a `property` or `example` would miss | `puckc plant <path>`, which is no law |
 | A program and what the check must say of it | a file in [cases](cases/README.md), `puckc check --each cases` and `front/cases` |
 | Checker diagnostics and fixes | `front/refused` and `front/explained` |
-| A rule that gives or narrows a range | `front/ranges-hold` and `front/ranges-plants` |
+| A rule that gives or narrows a range | `front/ranges-hold` |
 | A whole state started over (`own = State()`) | `front/restart` |
-| Functions and structs that leave a type open (`where T in any`) | `front/any-type` and `front/any-type-plants` |
+| Functions and structs that leave a type open (`where T in any`) | `front/any-type` |
 | Copying saves and recovering a damaged record | `stub/copies-record` and `stub/record-every-byte` |
-| Build keys and what each function [relies on](spec/plan.md#what-a-function-relies-on) | `build/relied` and `build/callee-edits` |
-| What a session keeps of each [function](spec/plan.md#pieces-of-a-function) between builds | `build/one-function` and `front/one-declaration` |
+| Build keys, and what a session keeps of each [function](spec/plan.md#pieces-of-a-function) between builds | `build/one-function` and `front/one-declaration` |
 | What a running `serve` or `run` does with a save | `serve/saves` |
 | What a command says when the process that an earlier one left answers it | `serve/standby` |
 | What a first `puckc run` finds made by `puckc ahead` | `run/ahead` |
-| How long each compiler stage takes | `puckc times`, which compares with [spec/times.txt](spec/times.txt) and flags a stage slower beyond noise; `--keep` replaces it (`times/keep`) |
+| How long each compiler stage takes | `puckc times`, which compares with [spec/times.txt](spec/times.txt) and flags a stage slower beyond noise; `--keep` replaces it |
 | Loops on several cores: which are free, their ranges, and the team that runs them | `front/apart`, `cores/ranges` and `cores/machine` |
 | A fault in the code of one world, while the other worlds of its node go on | `node/own-fault` |
 | GPU executor and shader results | `gpu/edits` and `gpu/values` |
-| A new member of `Arith`, `UnaryOp`, `Cmp`, `ConvertOp`, `Mode`, `Kind`, the machine `Code` or `PackedOp` | the build, then `x86/members` |
+| A new member of `Arith`, `UnaryOp`, `Cmp`, `ConvertOp`, `Mode`, `Kind`, the machine `Code` or `PackedOp` | the build, then `x86/forms` and `x86/declared` |
 | Window, stick, refresh, quit and resume | `played/run` (opens a window) |
 | Calling conventions, hashes, signatures and fixed-point arithmetic | [Reference laws](spec/vectors/README.md) |
 | Repeat a random case | Use the seed printed by a `-new` law, e.g. `--again x86/programs 7` |

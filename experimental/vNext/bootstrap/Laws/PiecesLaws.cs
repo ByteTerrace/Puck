@@ -123,11 +123,10 @@ public static class PiecesLaws {
 
     /// <summary>Sequential single-file edits applied on top of the previous step.</summary>
     static readonly (string What, string File, string Was, string Now)[] Steps = [
-        ("one std function's body", "segments.puck", "return a.p * b.q > b.p * a.q", "return a.p * b.q >= b.p * a.q"),
         ("a second call of `mid`, in another function", "grows.puck", "export fn two(x: u64) -> u64 { return x }", "export fn two(x: u64) -> u64 { return wrap(mid(x = x, n = 3) + x) }"),
         ("`small` says less of its result and keeps its body", "grows.puck", "-> u32 in 0..20 {", "-> u32 in 0..30 {"),
         ("the body of a function that calls another module", "tells.puck", "Grows.known(x = x) + 1", "Grows.known(x = x) + 2"),
-        ("text moves above every function of a std module", "segments.puck", "fn past(", "\n\nfn past("),
+        ("text moves above every function of a std module", "primes.puck", "fn is_small(", "\n\nfn is_small("),
         ("a std function the checker runs to fill Sha256's tables", "primes.puck", "if index == 0 { return 2 }", "if index == 0 { return 3 }"),
         ("the body of a function called with nothing unknown", "grows.puck", "fn base() -> u32 in 0..=100 { return 7 }", "fn base() -> u32 in 0..=100 { return 8 }"),
         // A step whose name ends in `!` must leave a message.
@@ -150,22 +149,10 @@ public static class PiecesLaws {
     ];
 
     public static void Kept() {
-        var (why, kept) = Run(Reached(MappedModules.Sources("src/std"), "Segments", "Sweeps", "Primes", "Sha256"));
+        var (why, kept) = Run(MappedModules.Reached(MappedModules.Sources("src/std"), "Primes", "Sha256"));
         Assert.Equal(null, why, "an edit against a build from nothing");
         Assert.True(kept.KeptChecked > 0 && kept.KeptInlined > 0 && kept.KeptEmitted > 0, $"nothing is kept of a stage: {kept.KeptChecked} checked, {kept.KeptInlined} inlined, {kept.KeptEmitted} emitted");
         Console.WriteLine($"build/one-function: {Steps.Length} incremental edits matched clean builds (reused {kept.KeptChecked} checked, {kept.KeptInlined} inlined, {kept.KeptEmitted} emitted)");
-    }
-
-    /// <summary>The named modules of <paramref name="all"/> and every module they import.</summary>
-    static Source[] Reached(IEnumerable<Source> all, params string[] names) {
-        static IEnumerable<string> Said(Source s, string word) => System.Text.RegularExpressions.Regex.Matches(s.Text, $@"^(?:raw )?{word} (\w+)", System.Text.RegularExpressions.RegexOptions.Multiline).Select(m => m.Groups[1].Value);
-        var by = all.ToDictionary(s => Said(s, "module").First(), StringComparer.Ordinal);
-        var reached = new HashSet<string>(StringComparer.Ordinal);
-        void Reach(string name) {
-            if (by.TryGetValue(name, out var s) && reached.Add(name)) foreach (var import in Said(s, "import")) Reach(import);
-        }
-        foreach (var name in names) Reach(name);
-        return [.. reached.Select(n => by[n])];
     }
 
     static (string? Why, Pieces Kept) Run(IEnumerable<Source> std) {
@@ -199,22 +186,21 @@ public static class PiecesLaws {
 
     // ---- Checks alone
 
-    public static void Checks() => Checks(0, 40);
+    public static void Checks() => Checks(0, 10, MappedModules.Std.Value, m => m.Name is "Boxes" or "Heaps" or "Lists" or "Maps" or "Populations");
 
-    public static void Checks(int seed) => Checks(seed, 4);
+    public static void Checks(int seed) => Checks(seed, 4, new Session().Compile(MappedModules.Sources("worlds", "src/std"), false), _ => true);
 
     /// <summary>
-    /// Checks each module of std and of the worlds with one body touched, one declaration gone and one declared number raised, for each of
+    /// Checks modules with one body touched, one declaration gone and one declared number raised, for each of
     /// them in turn, from the bodies kept of the module as it is. Each check must say and make what a check from nothing does.
     /// </summary>
     /// <param name="seed">Chooses which one of <paramref name="shares"/> parts of the edits is made.</param>
-    static void Checks(int seed, int shares) {
-        var std = new Session().Compile([.. MappedModules.Sources("src/std"), new("handed.puck", Handed)], false);
-        Assert.True(std.Succeeded, $"std or the program with behaviour is refused: {string.Join('\n', std.Diagnostics.Take(3))}");
-        var worlds = new Session().Compile(MappedModules.Sources("worlds", "src/std"), false);
+    static void Checks(int seed, int shares, Compiled made, Func<ModuleProduct, bool> which) {
+        var handed = new Session().Compile([new("handed.puck", Handed)], false);
+        Assert.True(handed.Succeeded, $"the program with behaviour is refused: {string.Join('\n', handed.Diagnostics.Take(3))}");
         var (edits, checked_, taken) = (0, 0, 0);
         var wrong = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        Parallel.ForEach(std.Modules.Values.Select(m => (Of: std, m)).Concat(worlds.Modules.Values.Where(m => !std.Modules.ContainsKey(m.Name)).Select(m => (Of: worlds, m))), new ParallelOptions { MaxDegreeOfParallelism = 4 }, x => {
+        Parallel.ForEach(made.Modules.Values.Where(which).Select(m => (Of: made, m)).Concat(handed.Modules.Values.Select(m => (Of: handed, m))), new ParallelOptions { MaxDegreeOfParallelism = 4 }, x => {
             var pieces = new Pieces();
             var count = 0;
             foreach (var (what, text) in Edits(x.m.Symbol!.Syntax).Where((_, i) => i % shares == seed % shares).Prepend(("as it is", x.m.Symbol!.Source.Text)).Append(("as it is again", x.m.Symbol!.Source.Text))) {

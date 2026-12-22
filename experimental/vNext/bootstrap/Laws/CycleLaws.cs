@@ -41,9 +41,7 @@ static unsafe class CycleLaws {
     public static void Check(int seed) => Check(seed, 1000);
 
     static void Check(int seed, int graphs) {
-        static IEnumerable<string> Under(string folder) => Directory.GetFiles(Path.Combine(Paths.Root, folder), "*.puck", SearchOption.AllDirectories).Order(StringComparer.Ordinal);
-        var made = new Session().Compile([new Source("entered.puck", Entered), .. Under("src/std").Concat(Under("src/compiler")).Select(f => new Source(f, File.ReadAllText(f)))], false);
-        Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(5)));
+        var made = MappedModules.Tried(Entered, "src/std", "src/compiler");
         var name = made.Modules["Try"].Pir!.Functions.First(f => f.Name.EndsWith("go", StringComparison.Ordinal)).Name;
         using var native = Native.Enter([made.Modules["Try"].Pir!, .. made.Modules.Values.Where(m => m.Name != "Try" && m.Pir is not null).Select(m => m.Pir!)], [name]);
         var random = new Random(seed);

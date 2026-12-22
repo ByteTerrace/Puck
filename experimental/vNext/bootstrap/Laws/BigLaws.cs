@@ -63,9 +63,7 @@ static unsafe class BigLaws {
     public static void Check(int seed) => Check(seed, 20_000);
 
     static void Check(int seed, int cases) {
-        static IEnumerable<string> Under(string folder) => Directory.GetFiles(Path.Combine(Paths.Root, folder), "*.puck", SearchOption.AllDirectories).Order(StringComparer.Ordinal);
-        var made = new Session().Compile([new Source("entered.puck", Entered), .. Under("src/std").Select(f => new Source(f, File.ReadAllText(f)))], false);
-        Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(5)));
+        var made = MappedModules.Tried(Entered, "src/std");
         var name = made.Modules["Try"].Pir!.Functions.First(f => f.Name.EndsWith("go", StringComparison.Ordinal)).Name;
         using var native = Native.Enter([made.Modules["Try"].Pir!, .. made.Modules.Values.Where(m => m.Name != "Try" && m.Pir is not null).Select(m => m.Pir!)], [name]);
         var random = new Random(seed);

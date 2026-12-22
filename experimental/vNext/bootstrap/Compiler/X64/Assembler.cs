@@ -268,7 +268,7 @@ public sealed class Assembler {
 
     /// <summary>
     /// The general registers that <paramref name="i"/> may write, as a mask with <c>rax</c> in bit 0: never fewer than it does write, and all
-    /// of them for a form that is not listed here. x86/kept holds it against the table of x86/declared over all code that is emitted.
+    /// of them for a form that is not listed here.
     /// </summary>
     /// <remarks>
     /// The whole-number forms are listed by what they write. A vector form is counted as writing every register its operands name by number

@@ -16,22 +16,25 @@ public static class X64Declared {
     /// <summary>Bit masks of general and vector registers written by an instruction, plus stack, upper-lane clear, and call flags.</summary>
     public readonly record struct Writes(int Gprs, int Vectors, bool Stack, bool Uppers, bool Call);
 
-    public static void Declared() => Run(5, 10);
+    public static void Declared() => Judged(5, 10, []);
 
-    public static void Run(int seed, int programs) {
+    /// <summary>Judges the code of the node, the launcher and the worlds too.</summary>
+    public static void Run(int seed) => Judged(seed, 40, [
+        [.. Players.NodeSources(Paths.Root, headless: false)],
+        [.. Players.StubSources(Paths.Root).Select(f => Files.Read(Paths.Root, f))],
+        MappedModules.Sources("worlds", "src/std"),
+    ]);
+
+    static void Judged(int seed, int programs, Source[][] built) {
         var seen = new ConcurrentBag<Emitter.Emitted>();
         Emitter.Watch.Value = seen.Add;
         try {
-            foreach (var sources in new[] {
-                MappedModules.Sources("src/node", "src/std", "src/os", "src/gpu"),
-                MappedModules.Sources([.. Directory.GetFiles(Path.Combine(Paths.Root, "src", "stub"), "*.puck"), $"src/stub/{(OperatingSystem.IsWindows() ? "win" : "linux")}", "src/stub/test-root", "src/std"]),
-                MappedModules.Sources("worlds", "src/std"),
-            }) {
+            foreach (var sources in built) {
                 var c = new Session().Compile(sources, true);
                 Assert.True(c.All.Count == 0, string.Join('\n', c.All.Take(5)));
             }
             X64Programs.Differ(programs, seed);
-            X64Forms.Run(seed, 1);
+            X64Forms.Run(seed, 0);  // Their code, which is not run here.
         } finally {
             Emitter.Watch.Value = null;
         }

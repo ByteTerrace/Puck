@@ -84,7 +84,7 @@ public static unsafe class EndLaws {
     }
 
     static Compiled Compiled() {
-        var made = new Session().Compile([.. MappedModules.Sources("src/std"), new Source("forms.puck", Forms)], false);
+        var made = new Session().Compile(MappedModules.Reached([new Source("forms.puck", Forms), .. MappedModules.Sources("src/std")], "Forms"), false);
         Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(3)));
         return made;
     }

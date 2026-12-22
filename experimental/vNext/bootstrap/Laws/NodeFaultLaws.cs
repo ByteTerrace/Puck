@@ -191,8 +191,8 @@ public static unsafe partial class NodeLaws {
         Assert.Equal(0, good.Ran.Exit, $"exit code of a run without a fault:\n{good.Ran.Output}");
 
         // Returns what differs from three worlds of which only `mill` stops, or null.
-        string? Wrong(Group group, uint cores, string says) {
-            var (worlds, ran) = PlayGroup(player, group, FaultRunTicks, cores);
+        string? Wrong(Group group, string says) {
+            var (worlds, ran) = PlayGroup(player, group, FaultRunTicks, ManyCores);
             if (ran.Exit != 0) return $"exit code {ran.Exit}:\n{ran.Output}";
             foreach (var name in new[] { "door", "shop" }) {
                 if (worlds.GetValueOrDefault(name) is not { Whole: true, At.Tick: FaultRunTicks }) return $"`{name}` must complete {FaultRunTicks} ticks, and has {worlds.GetValueOrDefault(name)?.ToString() ?? "no save"}:\n{ran.Output}";
@@ -202,14 +202,14 @@ public static unsafe partial class NodeLaws {
             return ran.Output.Contains(says, StringComparison.Ordinal) ? null : $"the log does not say `{says}`:\n{ran.Output}";
         }
         const string Limit = " failed: Mill.tick loop 2 reached its iteration limit";
-        foreach (var (what, worlds, cores, says) in new[] {
-            ("a loop at its iteration limit on one core", group, 1u, Limit), ("a loop at its iteration limit on eight cores", group, ManyCores, Limit),
+        foreach (var (what, worlds, says) in new[] {
+            ("a loop at its iteration limit", group, Limit),
             // mov eax, [0]
-            ("a memory access", WithExceptionInMill(group, [0x8B, 0x04, 0x25, 0, 0, 0, 0]), ManyCores, " failed: an access to memory at address 0x0000000000000000,"),
+            ("a memory access", WithExceptionInMill(group, [0x8B, 0x04, 0x25, 0, 0, 0, 0]), " failed: an access to memory at address 0x0000000000000000,"),
             // xor ecx, ecx; div ecx
-            ("a division by zero", WithExceptionInMill(group, [0x31, 0xC9, 0xF7, 0xF1, 0x90, 0x90, 0x90]), ManyCores, " failed: a division by zero"),
+            ("a division by zero", WithExceptionInMill(group, [0x31, 0xC9, 0xF7, 0xF1, 0x90, 0x90, 0x90]), " failed: a division by zero"),
         }) {
-            if (Wrong(worlds, cores, says) is { } wrong) throw new LawFailure($"{what}: {wrong}");
+            if (Wrong(worlds, says) is { } wrong) throw new LawFailure($"{what}: {wrong}");
         }
         // A fault in the first tick leaves the state of a new world, which has nothing to save.
         var early = Group.Of([.. FaultGroup.Select(s => s.Path == "mill.puck" ? new Source(s.Path, s.Text.Replace("people else { return }", "people else 100", StringComparison.Ordinal)) : s)]);

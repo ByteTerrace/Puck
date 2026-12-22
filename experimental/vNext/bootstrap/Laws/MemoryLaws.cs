@@ -172,9 +172,7 @@ static unsafe class MemoryLaws {
 
     /// <summary>The functions <paramref name="called"/> of the module <c>Try</c> in <paramref name="entered"/> as machine code, and their full names.</summary>
     internal static (Native Native, Dictionary<string, string> Names) Made(string entered, string[] called) {
-        var std = Directory.GetFiles(Path.Combine(Paths.Root, "src", "std"), "*.puck", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Select(f => new Source(f, File.ReadAllText(f)));
-        var made = new Session().Compile([new Source("entered.puck", entered), .. std], false);
-        Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics.Take(5)));
+        var made = MappedModules.Tried(entered, "src/std");
         var tried = made.Modules["Try"].Pir!;
         string Full(string name) => tried.Functions.First(f => f.Name == name || f.Name.EndsWith("." + name, StringComparison.Ordinal)).Name;
         var native = Native.Enter([tried, .. made.Modules.Values.Where(m => m.Name != "Try" && m.Pir is not null).Select(m => m.Pir!)], [.. called.Select(Full)]);

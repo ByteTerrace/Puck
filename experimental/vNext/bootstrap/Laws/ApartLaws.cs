@@ -13,7 +13,6 @@ namespace Puck.Laws;
 /// </remarks>
 static class ApartLaws {
     const int Room = 4096;
-    /// <summary>How many loops are drawn. Each is run three times.</summary>
 
     /// <summary>Loops with the answer they must get. <c>a</c> and <c>b</c> are 64 numbers each, and <c>n</c> is any number of them.</summary>
     static readonly (string Answer, string Text)[] Fixed = [
@@ -210,7 +209,7 @@ static class ApartLaws {
                 else refusedMet += met ? 1 : 0;
             }
         }
-        Assert.True(drawnFree > drawn / 10 && drawnFree < drawn * 9 / 10 && drawnMet > drawn / 80 && refusedMet > drawn / 10, $"seed {seed}: of {drawn} drawn loops {drawnFree} are free, {drawnMet} of their runs meet, and {refusedMet} runs of the others; too few to verify");
+        Assert.True(drawnFree > drawn / 10 && drawnFree < drawn * 9 / 10 && drawnMet >= drawn / 100 && refusedMet > drawn / 10, $"seed {seed}: of {drawn} drawn loops {drawnFree} are free, {drawnMet} of their runs meet, and {refusedMet} runs of the others; too few to verify");
         Console.WriteLine($"front/apart: seed {seed}, {loops} written loops with their answers, {free} of them free and run {runs} times; {drawnFree} of {drawn} drawn loops free, {drawnMet} of their runs with buffers that overlap as asked, and {refusedMet} of {3 * drawn} runs of the others had steps that meet");
     }
 

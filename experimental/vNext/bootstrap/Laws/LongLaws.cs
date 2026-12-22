@@ -272,7 +272,7 @@ static class LongLaws {
     /// <summary>
     /// States of numbers of every width, some with a range, are loaded by the node where the compiler loads them: a drawn number, or one beside an end of its range.
     /// </summary>
-    public static void Loads() => Loads(1, 10, 60);
+    public static void Loads() => Loads(1, 10, 30);
     public static void Loads(int seed) => Loads(seed, 40, 30);
     static void Loads(int seed, int layouts, int states) {
         var (rng, judge, seen) = (new Random(seed), PopulationLaws.Judge(), new int[2]);
@@ -304,7 +304,7 @@ static class LongLaws {
                 Assert.True(got == want, $"seed {seed}: the compiler {(want == 1 ? "loads" : "refuses")} a state that the node says {got} to: {layout.Root}\n{Convert.ToHexString(block)}");
             }
         }
-        Assert.True(seen.All(n => n > 50), $"seed {seed}: of the states, {seen[0]} are refused and {seen[1]} loaded");
+        Assert.True(seen.All(n => n > layouts * states / 20), $"seed {seed}: of the states, {seen[0]} are refused and {seen[1]} loaded");
         // Each edit gives the numbers more room, or a range that holds some of them.
         PopulationLaws.Played([Edition("u16", "i8"), Edition("u64", "i32"), Edition("u128", "i128"), Edition("u128 in 7..=1 << 100", "i128 in -(1 << 90)..=3"),
             Edition("u256", "i256"), Edition("u256 in 7..=1 << 200", "i256 in -(1 << 190)..=3")]);

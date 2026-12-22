@@ -505,7 +505,7 @@ static class WitnessLaws {
     static Tally Round(int kind, int seed, int round) =>
         Asked(Drawn[kind].Lines(new Random((seed * 1009 + round) * Drawn.Length + kind)), Drawn[kind].Runs, seed + round, $"seed {seed}, {Drawn[kind].Name} {round}");
 
-    public static void Hold() => Hold(1, 1, 1, 200);
+    public static void Hold() => Hold(1, 1, 1, 50);
 
     public static void Hold(int seed, int rounds, int runs, int most) {
         var said = new List<string>();

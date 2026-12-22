@@ -101,7 +101,7 @@ Run from `experimental/vNext/`:
 
 ```text
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- front/examples front/refused
-dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- front/proofs-hold usual/records x86/printed
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- front/proofs-hold usual/records
 ```
 
 | Law | Checks |
@@ -113,4 +113,3 @@ dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- 
 | `front/proofs-hold` | Proved-range soundness on generated programs |
 | `usual/records` | World call records, `workload` blocks, and replay agreement |
 | `node/as-written` | Every world ends in the same state in the node and in the interpreter |
-| `x86/printed` | `puckc ask --code` decoder/printer coverage across emitted instructions |

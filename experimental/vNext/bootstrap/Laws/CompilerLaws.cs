@@ -13,7 +13,7 @@ static class CompilerLaws {
     /// <summary>What is put into a text to break it.</summary>
     static readonly string[] Odd = ["(", ")", "{", "}", "[", "]", ",", "if", "else", "fn", "let", " = ", ":", "->", "..", "// a\n", "\n", "\n\n\n", "state", "tick", "export", "+", "not", "'", "\"", "1", "x", ".", "&", "?", "match", "for", "in", "script", "wait", "é"];
 
-    public static void Same() => Same(1, 150);
+    public static void Same() => Same(1, 60);
 
     public static void Same(int seed) => Same(seed, 3000);
 
@@ -27,7 +27,7 @@ static class CompilerLaws {
         foreach (var (path, text) in texts) {
             Assert.True(Differs(text, written: true) is not { } wrong, $"{Path.GetFileName(path)}: {Differs(text, written: true)}");
         }
-        for (var depth = 165; depth <= 201; depth++) {
+        for (var depth = 165; depth <= 201; depth += drawn < 1000 ? 4 : 1) {
             foreach (var (what, text) in Nested(depth)) {
                 var differs = Differs(text, formats: false);
                 Assert.True(differs is null, $"{depth} nested {what}: {differs}");
