@@ -208,6 +208,7 @@ export positional fn stand_for(c: &Checking.Checking, nth: u32) {
     c.stop("not proved: a block or a function for what is handed over", give.node)
   }
   if to.opens.count > 0 { c.stop("handing over functions that leave types open", give.node) }
+  if to.claims.count > 0 { c.stop("handing over functions with a `where`", give.node) }
   if to.depth != 0 { c.stop("handing over functions whose calls are counted", give.node) }
   let is = c.row(give.type).is
   // What is given may be none as a result, and what is asked for as something that is kept.

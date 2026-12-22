@@ -5,6 +5,7 @@ module Expressions
 import Addresses
 import Bounds
 import Checking
+import Claims
 import Draft
 import Edited
 import Elses
@@ -2057,6 +2058,8 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   Handed.carry(&c, changed)
   let reads = Checking.args_of(&c, from, c.args.count)
   let gives = if with == 0 then to.gives else Records.said(&c, Opens.closed(&c, to.gives.type, with))
+  let args = Claims.Of(claims = to.claims, params = to.params, from = from, end = c.args.count)
+  if to.claims.count > 0 { Claims.ask(&c, args, node) }
   if not c.goes_on() { return Checking.Found() }
   var extra = if with == 0 then Pir.Span() else Opens.fillers(&c, with)
   if hands { extra = Handed.fill(&c, handed, extra) }
@@ -2067,8 +2070,10 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   let made = all_made[0..results.count] else all_made
   let step = c.draft.code.append(row, reads, all_made, c.draft.region)
   Handed.tie(&c, handed, step, changed)
+  var found = if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
+  if to.claims.count > 0 { found = Claims.known(&c, args, found) }
   c.args.count = min(c.args.count, from)
-  return if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
+  return found
 }
 
 // A call of the function that this one is given for its parameter [callee].
@@ -2847,11 +2852,14 @@ positional fn optional(
   if names_one or may_miss(&c, node) {
     var found = strict(&c, node, Checking.Want(type = of.type, several = true))
     if c.goes_on() and Payloads.is_optional(&c, found.type) { found = Payloads.opened(&c, found) }
+    if c.goes_on() and found.type == to.type { Claims.passes(&c, node) }
     if not c.goes_on() or found.type == to.type { return found }
     if found.type != of.type { return never(&c, "not proved: a value of the type of its place", node) }
+    Claims.keep(&c, found, node)
     return Optionals.some(&c, to.type, found)
   }
   let found = strict_fitted(&c, node, of)
+  Claims.keep(&c, found, node)
   return if c.goes_on() then Optionals.some(&c, to.type, found) else found
 }
 
@@ -2918,6 +2926,7 @@ positional fn nested_kept(
   }
   if not c.goes_on() { return value }
   if not open { return Payloads.filled(&c, type, own, value) }
+  Claims.keep(&c, value, node)
   if any(for nth in 0..Records.count(value) { Records.leaf(&c, value, nth).gives != .number }) {
     return Optionals.some(&c, whole, value)
   }

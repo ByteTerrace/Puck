@@ -1,0 +1,142 @@
+/// What a function says of its numbers beside each other in a `where`: that one and a gap are at most another. Whoever
+/// calls it proves what it asks of the parameters, and knows what it promises of the result. Its own code knows the
+/// first and proves the second at each `return`.
+///
+///     fn end_of(words: [u8], from: u64) -> u64 where from <= length(words) and result <= length(words)
+///
+/// [Clauses] reads them, and [Faces] and [Imports] take them from module to module.
+module Claims
+import Checking
+import Optionals
+import Pir
+import Places
+import Records
+
+const nowhere: u32 = Pir.nowhere
+/// In place of the number of a parameter: the result.
+export const result: u32 = nowhere - 1
+
+/// Whose numbers the names of a claim are: those of a call, whose arguments stand in [Checking.Checking.args] from
+/// [from] on, or of the function that is checked itself, for [Pir.nowhere].
+export struct Of {
+  claims: Pir.Span
+  params: Pir.Span
+  from: u32 = nowhere
+  end: u32 = nowhere     /// Where they end.
+}
+
+/// The claims of a function.
+export positional fn of(c: &Checking.Checking, all: Pir.Span) -> [Checking.Claim] {
+  return Pir.rows(of = c.claims.items, span = all) else []
+}
+
+/// Whether [one] says something of the result.
+export positional fn promises(one: Checking.Claim) -> bool { return one.low.of == result or one.high.of == result }
+
+// The number that [name] is, where [answer] is the result.
+positional fn number(c: &Checking.Checking, of: Of, name: Checking.Claimed, answer: Checking.Found) -> Checking.Found {
+  if name.of == nowhere { return c.number(.i64, 0, nowhere) }
+  if name.of == result { return Records.leaf(&c, answer, name.leaf) }
+  if of.from == nowhere {
+    let param = c.params.get(wrap(of.params.at + name.of)) else Checking.Param()
+    let own = c.locals.get(c.meaning(param.name).at) else Checking.Local()
+    var one = own
+    if own.parts.count > 0 { one = c.locals.get(wrap(own.parts.at + name.leaf)) else own }
+    return c.value(one.value, one.type, nowhere)
+  }
+  // The numbers of a view, a reference and a number are as many whatever types are open.
+  var at = sat(of.from + name.leaf)
+  for k in 0..min(name.of, of.params.count) {
+    let param = c.params.get(wrap(of.params.at + k)) else { break }
+    if c.row(param.type.type).is.form != .behaviour { at = sat(at + Records.leaves(&c, param.type.type).count) }
+  }
+  let value = c.args.get(at) else nowhere
+  if at >= of.end or value == nowhere { return Checking.Found() }
+  return c.value(value, c.plain_of(c.draft.code.type(value)), nowhere)
+}
+
+positional fn holds(c: &Checking.Checking, of: Of, one: Checking.Claim, answer: Checking.Found) -> bool {
+  let a = number(&c, of, one.low, answer)
+  let b = number(&c, of, one.high, answer)
+  if a.gives == .nothing or b.gives == .nothing { return false }
+  return Places.is_inside(&c, a, one.gap, b)
+}
+
+// Takes [one] as known, or only where [there] holds if that is a value.
+positional fn learn(c: &Checking.Checking, of: Of, one: Checking.Claim, answer: Checking.Found, there: u32) {
+  let a = number(&c, of, one.low, answer)
+  let b = number(&c, of, one.high, answer)
+  if a.gives != .value and b.gives != .value { return }
+  let low = if a.gives == .value then a.value else nowhere
+  let high = if b.gives == .value then b.value else nowhere
+  // Of a number that is written the range of the other says all.
+  let gap = sat(sat(one.gap + (if low == nowhere then a.range.low else 0)) - (if high == nowhere then b.range.low else 0))
+  if there == nowhere {
+    c.learned.at_most(&c.draft, low, gap, high)
+  } else {
+    c.learned.promise(&c.draft, there, low, gap, high)
+  }
+}
+
+/// Has the code of the function that is checked know what it asks of its parameters.
+export positional fn begin(c: &Checking.Checking) {
+  let own = c.functions.get(c.function) else { return }
+  for one in of(&c, own.claims) {
+    if not promises(one) { learn(&c, Of(claims = own.claims, params = own.params), one, Checking.Found(), nowhere) }
+  }
+}
+
+/// Proves for a call that its arguments are as the function asks.
+export positional fn ask(c: &Checking.Checking, args: Of, node: u32) {
+  for one in of(&c, args.claims) {
+    if promises(one) or holds(&c, args, one, Checking.Found()) { continue }
+    c.stop("not proved: what a function asks of its arguments", node)
+  }
+}
+
+/// [found], what a call gives, with what the function promises of it.
+export positional fn known(c: &Checking.Checking, args: Of, found: Checking.Found) -> Checking.Found {
+  let all = of(&c, args.claims)
+  let count = count(for one in all where promises(one))
+  if count == 0 or not c.goes_on() { return found }
+  if not Optionals.is_one(&c, found.type) {
+    let own = Optionals.stored(&c, found)
+    for one in all { if promises(one) { learn(&c, args, one, own, nowhere) } }
+    return own
+  }
+  // Of a value that may be none it is only known where there is one.
+  var there = Records.leaf(&c, found, sat(Records.count(found) - 1)).value
+  var left = count
+  for one in all {
+    if not promises(one) { continue }
+    if left > 1 {
+      let now = c.draft.value(Pir.single(kind = .bool), c.draft.known(there).range, 0)
+      let others = c.draft.value(Pir.single(kind = .bool), c.draft.known(there).range, 0)
+      c.learned.ask(&c.draft, there, .bits_and, now, others)
+      learn(&c, args, one, found, now)
+      there = others
+    } else {
+      learn(&c, args, one, found, there)
+    }
+    left = sat(left - 1)
+  }
+  return found
+}
+
+/// Proves that [found], which the function gives, is as it promises.
+export positional fn keep(c: &Checking.Checking, found: Checking.Found, node: u32) {
+  let own = c.functions.get(c.function) else { return }
+  if own.claims.count == 0 or c.inside != 0 or not c.goes_on() { return }
+  for one in of(&c, own.claims) {
+    if not promises(one) or holds(&c, Of(claims = own.claims, params = own.params), one, found) { continue }
+    c.stop("not proved: what a function promises of its result", node)
+  }
+}
+
+/// The same for the call [node], which gives what may be none as the function does.
+export positional fn passes(c: &Checking.Checking, node: u32) {
+  let own = c.functions.get(c.function) else { return }
+  if c.inside == 0 and any(for one in of(&c, own.claims) { promises(one) }) {
+    c.stop("not proved: what a function promises of its result", node)
+  }
+}

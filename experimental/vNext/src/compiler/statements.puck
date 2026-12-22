@@ -7,6 +7,7 @@
 module Statements
 import Bounds
 import Checking
+import Claims
 import Draft
 import Edited
 import Elses
@@ -624,6 +625,7 @@ positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
       flag(&c, returns)
     } else {
       let answer = fitted(&c, c.part(node, 0), c.gives)
+      if not Optionals.is_one(&c, c.gives.type) { Claims.keep(&c, answer, node) }
       if c.goes_on() { leave(&c, answer) }
     }
   } else if kind == .Break or kind == .Continue {

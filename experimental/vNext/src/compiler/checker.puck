@@ -47,6 +47,8 @@
 /// and what cannot be proved says so with `Checking.unproved` and nowhere else.
 module Checker
 import Checking
+import Claims
+import Clauses
 import Draft
 import Edited
 import Escapes
@@ -298,7 +300,10 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     } else if kind == .Depth {
       own.params.count = sat(c.params.count - own.params.at)
       Recursion.state(&c, at, part)
-    } else if kind == .Bound or kind == .Fact {
+    } else if kind == .Fact {
+      own.params.count = sat(c.params.count - own.params.at)
+      Clauses.read(&c, &own, part)
+    } else if kind == .Bound {
       c.stop(Expressions.not_yet(kind), part)
     } else if kind != .Block and kind != .Where {
       own.gives = Expressions.given(&c, part)
@@ -378,6 +383,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
     c.mean(param.name, .local, Locals.declare(&c, param.name, param.type, values, false))
     next_at = next
   }
+  Claims.begin(&c)
   Statements.block(&c, body)
   c.forget(meanings)
   if c.kept.full or c.draft.is_full() { c.no_room() }

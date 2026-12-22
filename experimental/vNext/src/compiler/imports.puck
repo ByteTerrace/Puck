@@ -12,6 +12,7 @@
 module Imports
 import Bounds
 import Checking
+import Claims
 import Interfaces
 import Kinds
 import Limbs
@@ -288,7 +289,7 @@ positional fn run(c: &Checking.Checking, lanes: [Interfaces.Lane]) -> u32 {
 
 positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function, types: [Known]) {
   let gives = types[it.gives] else Known()
-  var why = if length(it.facts) > 0 then "`where`" else gives.why
+  var why = gives.why
   for one in it.takes { if why == "" { why = (types[one] else Known()).why } }
   let effect = Pir.Effect(wrap(u8(it.effect))) else .node
   if why == "" and effect != .pure and effect != .sim and effect != .node { why = "shaders" }
@@ -314,7 +315,36 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
   }
   Opens.note(&c, gives.type, own.opens.at)
   own.opens.count = sat(c.opens.count - own.opens.at)
+  own.claims = claims(&c, it.facts)
+  if own.claims.count != length(it.facts) {
+    later(&c, name, "`where` of other sums")
+    return
+  }
   c.mean(name, .function, c.kept.put(&c.functions, own))
+}
+
+// What [all] says, or less if some of it is no claim.
+positional fn claims(c: &Checking.Checking, all: [Interfaces.Fact]) -> Pir.Span {
+  let at = c.claims.count
+  for one in all {
+    var made = Checking.Claim(said = c.run(one.said), gap = number_of(one.plus))
+    var is_one = length(one.terms) <= 2
+    for name in one.terms {
+      let of = Checking.Claimed(of = if name.of == 0 then Claims.result else name.of - 1, leaf = name.leaf)
+      let taken = if name.times == "1" then made.low.of else made.high.of
+      is_one = is_one and taken == Checking.nowhere and name.lane == 0 and (name.times == "1" or name.times == "-1")
+      if name.times == "1" { made.low = of } else { made.high = of }
+    }
+    if is_one { c.kept.push(&c.claims, made) }
+  }
+  return Pir.Span(at = at, count = sat(c.claims.count - at))
+}
+
+// The whole number that [text] is in decimals.
+positional fn number_of(text: [u8]) -> i256 {
+  var value: i256 = 0
+  for byte in unsigned(text) { value = sat(sat(clamp(value, 0, 1i256 << 200) * 10) + byte) - '0' }
+  return if length(text) > 0 and text[0] == '-' then sat(0 - value) else value
 }
 
 /// Puts the function [at], which another module shows, among those of others that the code of this one calls.
