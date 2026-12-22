@@ -14,10 +14,13 @@ import Pens
 import Pir
 import Records
 import Texts
+import Tied
 import Types
 import Views
 
 const nowhere: u32 = Pir.nowhere
+// Stands in [Interfaces.Kept.into] for what the function gives.
+const result: u32 = 255
 
 struct Face {
   it: Interfaces.Interface
@@ -30,15 +33,16 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
   let f = stack(Face)
   f.it.module = Pir.text(of = &c.module, symbol = c.module.name)
   if c.is_raw { f.it.marks = Interfaces.raw }
-  let count = count(for one in c.functions.used() where one.is_exported)
+  let count = count(for one in c.functions.used() where one.is_exported and one.several == nowhere)
   let functions: &[Interfaces.Function] = c.kept.zeros(count)
   var at: u32 = 0
   for one in c.functions.used() {
-    if not one.is_exported { continue }
+    if not one.is_exported or one.several != nowhere { continue }
     function(&c, &f, one, &functions[at]) else { break }
     wrap(at += 1)
   }
   f.it.functions = functions
+  generics(&c, &f)
   f.it.exported = exported(&c, &f)
   constants(&c, &f)
   f.it.types = f.types.items[0..f.types.count] else []
@@ -49,6 +53,33 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
 }
 
 // ---- Functions
+
+// Those with versions, as the source has them, and the versions as their `where` lists them.
+positional fn generics(c: &Checking.Checking, f: &Face) {
+  let all: &[Interfaces.Generic] = c.kept.zeros(count(for many in c.severals.used() where many.is_exported))
+  var at: u32 = 0
+  for many in c.severals.used() {
+    if not many.is_exported { continue }
+    let versions: &[Interfaces.Version] = c.kept.zeros(many.versions.count)
+    for k in 0..length(versions) {
+      let one = c.versions.get(wrap(many.versions.at + u32(k))) else { break }
+      let of = c.functions.get(one.function) else { break }
+      versions[k].kind = u8(one.kind)
+      versions[k].lanes = one.lanes
+      function(&c, &f, of, &versions[k].as)
+      // Whoever calls it makes its code, so nothing is handed over to it as numbers.
+      versions[k].as.signature = "fn()->()"
+    }
+    all[at] = Interfaces.Generic(
+      name = c.names.text(many.name),
+      type = if many.type == 0 then "" else c.names.text(many.type),
+      lanes = if many.lanes == 0 then "" else c.names.text(many.lanes),
+      versions = versions,
+    ) else { break }
+    wrap(at += 1)
+  }
+  f.it.generics = all
+}
 
 positional fn function(c: &Checking.Checking, f: &Face, of: Checking.Function, to: &Interfaces.Function) {
   let params = c.params_of(of.params)
@@ -64,12 +95,27 @@ positional fn function(c: &Checking.Checking, f: &Face, of: Checking.Function, t
   to.positional = of.is_positional
   to.names = names
   to.outside = of.outside
-  to.facts = facts(&c, of)
+  to.facts = facts(&c, Claims.of(&c, of.claims), of.node)
+  keeps(&c, of.keeps, &to)
+}
+
+// The views that the function may keep: those that it gives as it got them, one by one, and all where it may do more.
+positional fn keeps(c: &Checking.Checking, all: Checking.Keeps, to: &Interfaces.Function) {
+  to.keeping = Interfaces.keeps_all
+  to.keeps = []
+  if all.leaves != Checking.Shows() or all.into != 0 or all.gives.past != 0 { return }
+  let made: &[Interfaces.Kept] = c.kept.zeros(popcount(all.gives.at))
+  var left = all.gives.at
+  for k in 0..length(made) {
+    made[k] = Interfaces.Kept(of = u32(tzcnt(left)), deep = 0, into = result, at = 0)
+    left = left & wrap(left - 1)
+  }
+  to.keeping = min(u32(length(made)), Interfaces.keeps_all)
+  to.keeps = made
 }
 
 // What it says of its numbers. The names stand in the order of the parameters, behind the result.
-positional fn facts(c: &Checking.Checking, of: Checking.Function) -> [Interfaces.Fact] {
-  let all = Claims.of(&c, of.claims)
+positional fn facts(c: &Checking.Checking, all: [Checking.Claim], node: u32) -> [Interfaces.Fact] {
   let made: &[Interfaces.Fact] = c.kept.zeros(length(all))
   for k in 0..min(length(made), length(all)) {
     let one = all[k]
@@ -82,7 +128,7 @@ positional fn facts(c: &Checking.Checking, of: Checking.Function) -> [Interfaces
         + (if b.of == nowhere then 0 else 1))
     terms[0] = if a.of == nowhere or (b.of != nowhere and not is_before) then high else low else { continue }
     if length(terms) > 1 { terms[1] = if is_before then high else low }
-    made[k] = Interfaces.Fact(said = c.text(one.said), plus = digits(&c, one.gap, of.node), terms = terms)
+    made[k] = Interfaces.Fact(said = c.text(one.said), plus = digits(&c, one.gap, node), terms = terms)
   }
   return made
 }
@@ -119,7 +165,7 @@ positional fn words(c: &Checking.Checking, line: &Texts.Writer, type: u32, befor
 // The whole numbers whose bits a number of [kind] is handed over as.
 positional fn word_of(kind: Kinds.Kind) -> [u8] {
   if kind.is_fixed() { return if kind == .fixed32 then "i32" else "i64" }
-  return if kind.bytes() == 16 then "u64,u64" else kind.name()
+  return if kind.bytes() == 16 then "u64,u64" else if kind.bytes() == 32 then "u64,u64,u64,u64" else kind.name()
 }
 
 // ---- Types and constants
@@ -292,6 +338,9 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
     made.members = members(&c, &f, of)
     made.form = if any(for one in made.members where one.begins != 0) then .begun else .record
     if row.is.marks & .positional == .positional { made.marks = Interfaces.by_order }
+    let says: &[Checking.Claim] = c.kept.zeros(Tied.count(&c, of))
+    for k in 0..length(says) { says[k] = Tied.at(&c, of, wrap(u32(k))) }
+    made.facts = facts(&c, says, 0)
   } else if row.is.form == .choice {
     made.form = .named
     let home = c.text(row.is.home)

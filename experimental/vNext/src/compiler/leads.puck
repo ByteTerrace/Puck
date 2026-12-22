@@ -37,7 +37,21 @@ positional fn nested_before(c: &Checking.Checking, node: u32) -> u32 depth Check
   if given_ != 0 { return c.row(given_).is.of }
   let to = target(&c, node)
   if to.means == .type { return (c.structs.get(to.at) else Checking.Struct()).type }
+  if to.means == .several { return shared(&c, to.at) }
   return if to.means == .function then (c.functions.get(to.at) else Checking.Function(outside = "")).gives.type else 0
+}
+
+// The type of what all versions of the function [at] of [Checking.Checking.severals] give, or 0.
+positional fn shared(c: &Checking.Checking, at: u32) -> u32 {
+  let many = c.severals.get(at) else { return 0 }
+  var type: u32 = 0
+  for k in 0..many.versions.count {
+    let it = c.versions.get(wrap(many.versions.at + k)) else { break }
+    let own = (c.functions.get(it.function) else Checking.Function(outside = "")).gives.type
+    if type != 0 and own != type { return 0 }
+    type = own
+  }
+  return type
 }
 
 /// The type of the function that this one is given and [node] names, or 0.

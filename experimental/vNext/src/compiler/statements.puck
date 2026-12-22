@@ -32,6 +32,7 @@ import Payloads
 import Optionals
 import Quotes
 import Tables
+import Tied
 import Turns
 import Views
 
@@ -791,6 +792,7 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
 
 positional fn assign(c: &Checking.Checking, node: u32) {
   if Turns.follows(&c, node) { return }
+  if c.is_tied and c.kind(c.target(node)) == .Select { alone(&c, c.target(node)) }
   let to = Records.place(&c, c.target(node))
   let last = c.part(node, max(c.count(node), 1) - 1)
   if to.locals.count == 0 {
@@ -809,6 +811,14 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     return
   }
   keep_in(&c, to.locals, fitted(&c, last, to.type))
+}
+
+// Stops the checker if the member [node], which is written alone, is one that its struct says something of.
+positional fn alone(c: &Checking.Checking, node: u32) {
+  let base = c.part(node, 0)
+  let own = Records.place(&c, base)
+  let type = if own.locals.count != 0 then own.type.type else Leads.led(&c, Leads.before(&c, base))
+  if type == 0 or Tied.names(&c, type, Records.selected(&c, node)) { c.stop(.where_clauses, node) }
 }
 
 // Runs the call [node], or the block [other] instead where what the call needs does not hold.
