@@ -513,7 +513,7 @@ public static class CallRecords {
     public sealed record Pool(IReadOnlyList<string> Names, List<(string Values, ulong Count)> Tuples, ulong Calls, ulong Ticks, IReadOnlyList<string> Written,
         IReadOnlyDictionary<(What Of, int At), Count[]> Counts);
 
-    public static Dictionary<string, Pool> Pooled(string home) {
+    public static Dictionary<string, Pool> Pooled(string home, Func<string, string, bool>? only = null) {
         var pooled = new Dictionary<string, (IReadOnlyList<string> Names, Dictionary<string, ulong> Tuples, ulong Calls, ulong Ticks, IReadOnlyList<string> Written)>(StringComparer.Ordinal);
         var counts = new Dictionary<string, Dictionary<(What, int), Count[]>>(StringComparer.Ordinal);
         var folder = FolderOf(home);
@@ -522,7 +522,7 @@ public static class CallRecords {
             var record = Record.Parse(File.ReadAllText(file));
             // A world's ticks count once for a function, whichever parts of its record call it.
             var ticked = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var part in record.Parts) {
+            foreach (var part in record.Parts.Where(p => only?.Invoke(record.World, p.How) != false)) {
                 foreach (var c in part.Functions) {
                     if (!pooled.TryGetValue(c.Function, out var one)) pooled[c.Function] = one = (c.Names, new(StringComparer.Ordinal), 0, 0, c.Written);
                     foreach (var (values, count) in c.Tuples) one.Tuples[values] = one.Tuples.GetValueOrDefault(values) + count;

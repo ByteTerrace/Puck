@@ -125,15 +125,19 @@ two constants of the same value are two rows, because they mean two things. The 
 line names what only tests use. `puckc ask <name>` shows the row of one thing beside
 the lines that use it, once `puckc uses` has counted these sources.
 
-The runs are counted and not guessed. Each world plays 120 ticks in the interpreter,
-alone, from its beginning and without input, and the runs of all worlds are added.
-Over 600 ticks, 49 of the first 50 rows are the same. What the node calls of the
-library comes from the [call records](../../spec/budget.md) of the same worlds. A place
-runs as often as its statement, in the code as it is written: a number that the
-compiler takes out of a loop still counts for each turn. A right-hand side of `and`
-counts as often as the left. Nobody counts shaders, what a frame works out, or the
-node's, the launcher's and the compiler's own code: the column `uncounted` holds how
-many uses of a row stand there, and a dash stands where all of them do.
+The runs are counted and not guessed, for two jobs that cannot be added, so each has
+its own list. In the first every world plays 120 ticks in the interpreter, alone,
+from its beginning and without input, and the runs of all worlds are added. Over 600
+ticks, 49 of the first 50 rows are the same. What the node calls of the library comes
+from the [call records](../../spec/budget.md) of the same worlds. In the second the
+compiler's modules in Puck read and format each file of the library once.
+
+A place runs as often as its statement, in the code as it is written: a number that
+the compiler takes out of a loop still counts for each turn, and what stands behind
+an `and` or in a later arm of an `else if` counts as often as the first condition.
+Nobody counts shaders, what a frame works out, the node's and the launcher's own
+code, or the compiler's other jobs: the column `uncounted` holds how many uses of a
+row stand there, and a dash stands where all of them do.
 
 `puckc uses numbers` ranks the whole numbers as sources write them, so that `64`,
 `0x40` and `1 << 6` are one number written three ways. Two numbers joined by one of
@@ -155,6 +159,24 @@ carries it, and it changes no code. `--upper` counts the code for the upper targ
 [Uses](../../src/compiler/uses.puck) gathers the numbers and ranks every list, and
 [Held](../../src/compiler/held.puck) reads what instructions hold. Both run through
 the seed as the front end does.
+
+`puckc uses pieces` ranks small pieces of the [intermediate code](#puckc) by the cycles
+that all places of one take in a tick: which computation the code does most, whatever
+its functions and variables are called. A piece is two to six operations with one
+result, whose values in between nothing else uses. Two places are the same piece when
+their operations and types agree. Operands have no names, and a constant is only its
+kind: 0, 1, -1, another single bit, a mask of low bits, or any other. The code is what
+the machine-code selector gets, after inlining and the passes. What the selector makes
+one instruction of counts as one operation: a shuffle with its lane reads, and
+`low(a) * low(b)`, the product of the low halves of two lanes.
+
+A piece can lie in another, so the table gives each operation to one piece: first to
+the one that takes the most cycles, then to the one that takes most of the rest. The
+cycles of its rows can be added. Runs are counted, from the same plays and call records
+as above. Cycles are not measured: the price model times each piece alone, from its
+operands to its result, on Zen 2 and Zen 4, and code around a piece runs at the same
+time. The table leaves out the compiler's own code, and pieces with more than one
+result.
 
 ## Playing worlds
 
