@@ -1179,7 +1179,11 @@ positional fn nested_strides(
     if text == "*" {
       let is_first = c.kind(left) == .Number
       if not is_first and c.kind(right) != .Number { return none }
-      return strides(&c, if is_first then right else left, sat(times * literal(&c, if is_first then left else right).range.low))
+      return strides(
+        &c,
+        if is_first then right else left,
+        sat(times * literal(&c, if is_first then left else right).range.low),
+      )
     }
     if text != "+" and text != "-" { return none }
     let a = strides(&c, left, times) else { return none }
@@ -1200,18 +1204,15 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   let index = c.part(node, 1)
   let nth = counted(&c, index)
   if not c.goes_on() { return nth }
-  if not Places.is_inside(&c, nth, 1, all.length) { let _ = c.unproved("not proved: an index within its view", nth, index) }
+  if not Places.is_inside(&c, nth, 1, all.length) {
+    let _ = c.unproved("not proved: an index within its view", nth, index)
+  }
   let own = stepped(&c, all, nth, index)
   return if all.is_kept then Places.past(&c, Places.address(&c, own), 0, all.of) else own
 }
 
 // The element [nth] of [all], which [index] says.
-positional fn stepped(
-  c: &Checking.Checking,
-  all: Places.Seen,
-  nth: Checking.Found,
-  index: u32,
-) -> Checking.Found {
+positional fn stepped(c: &Checking.Checking, all: Places.Seen, nth: Checking.Found, index: u32) -> Checking.Found {
   let from = Places.begin(&c, all.at)
   var plus: i256? = none
   if nth.gives != .number { plus = strides(&c, index, Records.stride(&c, all.of)) }
@@ -1312,25 +1313,69 @@ positional fn quoted(c: &Checking.Checking, node: u32) -> Checking.Found {
   return Places.view(&c, type, at, c.number(.u64, length(bytes), c.draft.here()), false)
 }
 
-// `stack([T; n])`: zeroed room in the frame of the function.
+// The struct that [found] refers to, or [found] itself if it is no reference.
+positional fn lying(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  if not c.goes_on() or found.gives != .parts or c.row(found.type).is.form != .reference { return found }
+  let from = c.draft.here()
+  return Places.read(&c, Places.past(&c, Records.leaf(&c, found, 0), 0, c.row(found.type).is.of), from)
+}
+
+// `stack([T; n])` and `stack(T)`: zeroed room in the frame of the function. `stack(value)` has that value in it.
 positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.Found {
-  if c.kind(first) != .ArrayType or c.count(c.part(node, 1)) != 1 { return never(&c, "`stack` of other values", node) }
-  let of = said(&c, c.part(first, 0))
-  if not c.goes_on() { return Checking.Found() }
-  let size = Records.stride(&c, of.type)
-  let count = count_of(&c, c.part(first, 1), (1 << 20) / max(size, 1))
-  if not c.goes_on() { return Checking.Found() }
-  let row = c.row(of.type)
-  if row.traits & (.begins_apart | .addressed) != .none or row.traits & (.can_start | .has_zero) == .none {
-    return never(&c, "`stack` of values that do not begin with zeros", node)
+  if c.count(c.part(node, 1)) != 1 { return never(&c, "not proved: one thing to make room for", node) }
+  if c.kind(first) == .ArrayType {
+    let of = said(&c, c.part(first, 0))
+    if not c.goes_on() { return Checking.Found() }
+    let size = Records.stride(&c, of.type)
+    let count = count_of(&c, c.part(first, 1), (1 << 20) / max(size, 1))
+    if not c.goes_on() { return Checking.Found() }
+    if not starts(&c, of.type, node) { return Checking.Found() }
+    // Neither addresses nor floating-point numbers lie in the memory of a simulation.
+    let is_plain = c.row(of.type).traits & (.addressed | .floating) == .none
+    let at = frame(&c, if is_plain then .sim else .node, sat(i64(count) * size))
+    let type = c.entered(Types.Type(form = .view, marks = .sized | .writes, of = of.type, count = count))
+    return if c.goes_on() then Places.view(&c, type, at, at, true) else at
   }
-  let step = Pir.Step(op = .stack, number = sat(i64(count) * size))
+  let what = if c.kind(first) == .Name then c.meaning(c.name(c.word(first, 0))) else Checking.Meaning()
+  let is_type = what.means == .type
+  let from = c.draft.here()
+  var type = (c.structs.get(what.at) else Checking.Struct()).type
+  if not is_type {
+    let like = lying(&c, expression(&c, first, Checking.Want(several = true)))
+    if not c.goes_on() { return like }
+    c.draft.cut(from)
+    type = like.type
+  }
+  if c.row(type).is.form != .record { return never(&c, "`stack` of other values", node) }
+  if is_type and not starts(&c, type, node) { return Checking.Found() }
+  let at = frame(&c, .node, c.row(type).bytes)
+  if not is_type {
+    let _ = c.draft.constant(.ptr, 0, c.labels.c)
+    let value = lying(&c, expression(&c, first, Checking.Want(several = true)))
+    Places.write(&c, Places.past(&c, at, 0, type), value)
+  }
+  let parts = c.parts.count
+  c.kept.push(&c.parts, at)
+  return Records.made(&c, c.entered(Types.Type(form = .reference, of = type)), parts)
+}
+
+// Whether zeros are what a value of [type] begins with.
+positional fn starts(c: &Checking.Checking, type: u32, node: u32) -> bool {
+  let traits = c.row(type).traits
+  if traits & .begins_apart == .none and traits & (.can_start | .has_zero) != .none { return true }
+  c.stop("`stack` of values that do not begin with zeros", node)
+  return false
+}
+
+// The address of [bytes] in the frame, which only code with [effect] has.
+positional fn frame(c: &Checking.Checking, effect: Pir.Effect, bytes: i64) -> Checking.Found {
+  let step = Pir.Step(op = .stack, number = bytes)
   let value = c.draft.put(step, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
   var at = c.value(value, c.plain(.ptr), c.draft.code.maker(value))
   at.ease = .asked
-  let type = c.entered(Types.Type(form = .view, marks = .sized | .writes, of = of.type, count = count))
-  if let own = &c.functions.items[c.function] { own.effect = Pir.Effect(u8(own.effect) | u8(Pir.Effect.sim)) else .sim }
-  return Places.view(&c, type, at, at, true)
+  at.writes = true
+  if let own = &c.functions.items[c.function] { own.effect = Pir.Effect(u8(own.effect) | u8(effect)) else .node }
+  return at
 }
 
 // What [node] gives to a place of the type [to] that is a view or a reference. A `&` says that it may be written.
@@ -1348,7 +1393,9 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said) -> Check
   if is_led and is_view and c.row(found.type).is.marks & .writes == .none {
     return never(&c, "not proved: a view that can be written", node)
   }
-  if is_led and found.gives == .place and not found.writes { return never(&c, "not proved: a place that can be written", node) }
+  if is_led and found.gives == .place and not found.writes {
+    return never(&c, "not proved: a place that can be written", node)
+  }
   if want.form == .reference {
     if found.gives != .place or not found.writes or not is_led or c.row(found.type).same != c.row(want.of).same {
       return never(&c, "not proved: a struct in memory that can be written", node)
@@ -1385,7 +1432,7 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
   }
   if Records.is_view(&c, to.type) { return lent(&c, node, to) }
   if to.kind == .none {
-    let found = expression(&c, node, Checking.Want(type = to.type, several = true))
+    let found = lying(&c, expression(&c, node, Checking.Want(type = to.type, several = true)))
     if not c.goes_on() or (found.gives == .parts and Records.are_alike(&c, found, to.type)) { return found }
     return never(&c, "not proved: a value of the type of its place", node)
   }

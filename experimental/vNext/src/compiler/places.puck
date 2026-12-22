@@ -8,8 +8,8 @@
 ///
 /// A place is an address and the bytes behind it that are known now ([Checking.Found.offset]), so `p.items[2].x` is one
 /// address. It is read where its value is asked for, and what a read or a write says of it stands in [Learned.Held]
-/// until something is written that may lie there too. Whether an index lies within asks [is_inside], of the length as
-/// a value like others: so what holds for a counter that ends at `length(v)` holds for `v[i]`.
+/// until something is written that may lie there too. Whether an index lies within asks [is_inside], of the length as a
+/// value like others: so what holds for a counter that ends at `length(v)` holds for `v[i]`.
 module Places
 import Bounds
 import Checking
@@ -46,8 +46,8 @@ export positional fn seen(c: &Checking.Checking, found: Checking.Found) -> Seen 
   return Seen(at = at, length = Records.leaf(&c, found, 1), of = row.of)
 }
 
-/// A view of the type [type] of the [length] elements from the address [at] on. It is [Checking.Found.fresh] unless code
-/// had to run first, for which [is_kept] stands.
+/// A view of the type [type] of the [length] elements from the address [at] on. It is [Checking.Found.fresh] unless
+/// code had to run first, for which [is_kept] stands.
 export positional fn view(
   c: &Checking.Checking,
   type: u32,
@@ -340,10 +340,7 @@ export positional fn forget(c: &Checking.Checking) { c.learned.wrote(&c.draft, L
 /// Whether a value of [type] lets whoever has it write to memory.
 export positional fn can_write(c: &Checking.Checking, type: u32) -> bool { return nested_writes(&c, type) else true }
 
-positional fn nested_writes(
-  c: &Checking.Checking,
-  type: u32,
-) -> bool depth Checking.most_nested bound Views.most {
+positional fn nested_writes(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound Views.most {
   let row = c.row(type).is
   if row.form == .reference or (row.form == .view and row.marks & .writes != .none) { return true }
   if row.form == .view or row.form == .array { return can_write(&c, row.of) }

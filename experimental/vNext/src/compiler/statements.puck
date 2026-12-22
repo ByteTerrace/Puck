@@ -872,7 +872,12 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   let start = c.tree.tokens.token(c.tree.node(node).first).start
   let own = c.functions.get(c.function) else { return Rest() }
   let begun = c.tree.tokens.token(c.tree.node(own.node).first).start
-  let whole = stack(Turns.Loop(node = node, body = body(&c, node), limit = 1, turns = clamp(trips, 1, Turns.most_turns)))
+  let whole = stack(Turns.Loop(
+    node = node,
+    body = body(&c, node),
+    limit = 1,
+    turns = clamp(trips, 1, Turns.most_turns),
+  ))
   whole.limit = clamp(trips, 1, Turns.most_turns)
   whole.name = Records.number_name(&c, c.labels.at, sat(start - begun))
   whole.type = Checking.Said(type = c.plain(.u64), kind = .u64, limits = Bounds.full(.u64))

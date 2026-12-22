@@ -1,6 +1,6 @@
 /// What becomes of the views that a function has. A view of a buffer that a function makes with `stack` ends with the
-/// function, so it may not be what that gives, may not be left in what its parameters show, and may not go to a function
-/// that keeps it there.
+/// function, so it may not be what that gives, may not be left in what its parameters show, and may not go to a
+/// function that keeps it there.
 ///
 ///     fn low(v: [u8]) -> [u8] { return v[0..min(length(v), 4)] }    // It may give what `v` shows,
 ///     fn bad() -> [u8] { let own = stack([u8; 8]) return low(v = own) }   // so this is a view of nothing.
