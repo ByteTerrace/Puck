@@ -162,7 +162,7 @@ public sealed partial class Checker {
 
     /// <summary>Returns the struct <paramref name="open"/> for the type <paramref name="with"/>.</summary>
     Ty Closing(Ty.Record open, string name, Ty with, Span at) {
-        if (!Fits(with, ((Ty.Open)open.Of!).Name, name, at, "u32") || !Begins((Ty.Open)open.Of!, with, name, at, "u32")) {
+        if (!Fits(with, ((Ty.Open)open.Of!).Name, name, at, "u32") || !Begins((Ty.Open)open.Of!, with, name, at, at, "u32")) {
             return Ty.Unknown;
         }
         var made = open.Closed(with);
@@ -198,15 +198,15 @@ public sealed partial class Checker {
         return false;
     }
 
-    /// <summary>Checks that all-zero bytes are a value of <paramref name="type"/>, where <paramref name="open"/> of <paramref name="name"/> stands for such types only.</summary>
-    bool Begins(Ty.Open open, Ty type, string name, Span at, string instead) {
+    /// <summary>Checks that all-zero bytes are a value of <paramref name="type"/>, where <paramref name="open"/> of <paramref name="name"/> stands for such types only. The edit puts <paramref name="instead"/> in the place of <paramref name="stand"/>.</summary>
+    bool Begins(Ty.Open open, Ty type, string name, Span at, Span stand, string instead) {
         if (!open.Zeroed || type.HasZero) {
             return true;
         }
         Error("T011", at, new($"`{type}` cannot stand for `{open}` of `{name}`") {
             Note = type is Ty.Open ? $"`{open} in {OfZeros}` stands for types of which all-zero bytes are a value, and `{type}` stands for every type." : $"`{open} in {OfZeros}` stands for types of which all-zero bytes are a value, since `{name}` makes room of them, and zero is no `{type}`.",
             Help = type is Ty.Open ? $"Say `where {type} in {OfZeros}` here too." : "Let zero be a value of it: a range that holds zero, an enum whose first value carries nothing that excludes zero.",
-        }, Stand(at, instead));
+        }, Stand(stand, instead));
         return false;
     }
 
@@ -288,7 +288,7 @@ public sealed partial class Checker {
                 }, Stand(other.At.Span, numbers && !other.Exactly ? $"{first.Is}({other.At.Text})" : first.Is.InPlace ? "0" : Zero(first.Is)));
                 return null;
             }
-            return Fits(first.Is, any, name, first.At.Span, "0") && (Opened(types.Select(t => t.Type)) is not { } open || Begins(open, first.Is, name, first.At.Span, "0")) ? first.Is : null;
+            return Fits(first.Is, any, name, first.At.Span, "0") && (Opened(types.Select(t => t.Type)) is not { } open || Begins(open, first.Is, name, first.At.Span, s.Span, "0")) ? first.Is : null;
         }
         var told = diagnostics.All.Count;
         foreach (var at in silent.Where(a => !Flexible(a))) {
@@ -298,7 +298,7 @@ public sealed partial class Checker {
             return null;
         }
         if (want is { IsUnknown: false } && Reads(result, want) is var (from, _) && from.Stands) {
-            return Opened(types.Select(t => t.Type).Append(result)) is not { } open || Begins(open, from.Bare, name, s.Span, "0") ? from.Bare : null;
+            return Opened(types.Select(t => t.Type).Append(result)) is not { } open || Begins(open, from.Bare, name, s.Span, s.Span, "0") ? from.Bare : null;
         }
         var bare = silent.Where(Flexible).SelectMany(BareNumbers).Where(n => n.TakesSuffix).ToList();
         Error("T041", s.Span, new($"Cannot infer `{any}` in call to `{name}`") {

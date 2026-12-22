@@ -23,11 +23,13 @@
 /// `room` calls them through the addresses, so the code that asks need not know who answers, and a module of functions
 /// that leave a type open, such as Rooms, serves every kind of source.
 ///
-/// - The first is called with what it works on and a number of bytes. It returns that many bytes, which are zero and
-/// start at a multiple of 16, or null. - The second is called with what it works on, the address of room that the
-/// source gave, the bytes that this room had and the bytes that it is to have. It returns where the room lies then, its
-/// first bytes as they were, as many as both lengths have, and the rest zero. It returns null if there is no such room,
-/// and then nothing changed. Asked for zero bytes, it takes the room back and returns an address that is not null.
+/// The first is called with what it works on and a number of bytes. It returns that many bytes, which are zero and
+/// start at a multiple of 16, or null.
+///
+/// The second is called with what it works on, the address of room that the source gave, the bytes that this room had
+/// and the bytes that it is to have. It returns where the room lies then, its first bytes as they were, as many as both
+/// lengths have, and the rest zero. It returns null if there is no such room, and then nothing changed. Asked for zero
+/// bytes, it takes the room back and returns an address that is not null.
 ///
 /// Whoever makes a source keeps it where it is: it holds the address of what it belongs to. What it gives is good until
 /// that is closed or takes the room back. Nothing of a source reaches a state: a view cannot lie in one, taking room is
