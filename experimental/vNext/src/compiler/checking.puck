@@ -63,6 +63,7 @@ export struct Found {
   type: u32 = 0          /// In [Checking.types].
   value: u32 = nowhere   /// In the code, for [Gives.value].
   after: u32 = nowhere   /// The last step of its code, behind which a conversion of it goes.
+  is_cut: bool = false   /// Whether it is a number that a `wrap` or a `sat` gave.
   digits: u32 = 0        /// The run in [Checking.types] of the digits and the point, for [Gives.fraction].
   parts: Pir.Span = Pir.Span()  /// In [Checking.parts], for [Gives.parts].
   /// Where it lay when it was made. [range] knows more. Of a fraction this is only its sign.

@@ -78,6 +78,10 @@ export positional fn work(c: &Checking.Checking, made: Made, a: Checking.Found, 
 /// register holds its operands already.
 export positional fn into(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) -> Checking.Found {
   if a.kind == kind or not c.goes_on() { return a }
+  if width(kind) > width(a.kind) and is_cut(&c, a, kind) {
+    c.stop("not proved: a `wrap` or `sat` in a type that is written there", 0)
+    return a
+  }
   if a.gives == .number { return c.number(kind, a.range.low, a.after) }
   if a.gives != .value { return a }
   if a.fresh and is_narrow(&c, a.value, kind) {
@@ -88,6 +92,43 @@ export positional fn into(c: &Checking.Checking, a: Checking.Found, kind: Kinds.
     return same
   }
   return convert(&c, cast(a.kind, kind), a, kind, c.range(a))
+}
+
+// Whether something in [a] lost bits or stopped at an end of its type, and would have been another number in the wider
+// type [to]. Nobody wrote the type in which it did, so the place that takes it shows no sign of that.
+positional fn is_cut(c: &Checking.Checking, a: Checking.Found, to: Kinds.Kind) -> bool {
+  if a.is_cut or a.gives != .value { return a.is_cut }
+  let code = &c.draft.code
+  c.widens.clear()
+  c.kept.push(&c.widens, a.value)
+  while c.widens.count > 0 bound nowhere {
+    let value = c.widens.pop() else { break }
+    let at = code.maker(value)
+    let step = code.step(at)
+    let known = c.draft.known(value)
+    let one = code.read_at(at, 0)
+    let two = code.read_at(at, 1)
+    if at == nowhere or known.placed or step.op == .convert or step.op == .wrap { continue }
+    if (step.mode == .wrap and not known.fits) or step.op == .complement { return code.type(value).kind != .bool }
+    if step.mode == .saturate {
+      // What stops at 0 stops there in each type without a sign.
+      if step.op != .subtract or a.kind.is_signed() or to.is_signed() { return true }
+    }
+    if step.op == .bits_and {
+      // The low bits are the same in each type.
+      if code.step(code.maker(one)).mode != .saturate and code.step(code.maker(two)).mode != .saturate { continue }
+    }
+    if step.op == .branch {
+      for nth in 0..u32(4) {
+        if code.give_at(at, nth) != value { continue }
+        c.kept.push(&c.widens, code.read_at(code.ends(step.region).last, nth))
+        c.kept.push(&c.widens, code.read_at(code.ends(step.other).last, nth))
+      }
+    } else if step.op != .loop and step.op != .call {
+      for nth in 0..u32(3) { if code.read_at(at, nth) != nowhere { c.kept.push(&c.widens, code.read_at(at, nth)) } }
+    }
+  }
+  return false
 }
 
 // What turns a number of [from] into the same one of [to].

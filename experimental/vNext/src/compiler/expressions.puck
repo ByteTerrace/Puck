@@ -386,7 +386,9 @@ positional fn operated(
     // The count of a shift says nothing of the number that is shifted: that takes the type of the place.
     a = Numbers.settled(&c, one, want.kind, node)
   }
-  return Numbers.operate(&c, op, a, paired.b, want, node)
+  var made = Numbers.operate(&c, op, a, paired.b, want, node)
+  made.is_cut = made.gives == .number and (one.is_cut or two.is_cut)
+  return made
 }
 
 /// Two expressions, of which a number without a type gets that of the other.
@@ -706,7 +708,24 @@ positional fn conversion(
   let is_choice = c.kind(ungrouped(&c, inner)) == .Conditional
   let a = expression(&c, inner, if is_choice then Checking.Want(type = type, kind = kind) else Checking.Want())
   return if Numbers.is_bare(a) then rounded(Numbers.settled(&c, a, kind, node))
-      else Numbers.converted(&c, a, kind, mode, node)
+      else written(&c, Numbers.converted(&c, a, kind, mode, node))
+}
+
+// [found], whose type the source says there: what a `wrap` lost before that is meant.
+positional fn written(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  if found.gives == .value and found.fresh {
+    if let known = &c.draft.about.items[found.value] { known.placed = true }
+  }
+  var own = found
+  own.is_cut = false
+  return own
+}
+
+// What a `wrap` or a `sat` gave: nobody asks how much of a number that is known was lost.
+positional fn lost(found: Checking.Found) -> Checking.Found {
+  var own = found
+  own.is_cut = found.gives == .number
+  return own
 }
 
 // [found] in a place that stores it.
@@ -733,9 +752,9 @@ positional fn language(
       return c.number(.none, number, c.draft.here())
     }
     wrap {
-      return wrapped(&c, first, .none, node)
+      return lost(wrapped(&c, first, .none, node))
     }
-    sat { return saturated(&c, first, want, node) }
+    sat { return lost(saturated(&c, first, want, node)) }
     extreme {
       var own = want
       own.exact = want.exact and count == 2
@@ -1131,7 +1150,7 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
       and c.kind(inner) == .Invoke
       and c.word(inner, 0) == "wrap"
       and c.count(c.part(inner, 1)) == 1 {
-    return Numbers.placed(&c, wrapped(&c, argument(&c, inner, 0), to.kind, inner), to, node)
+    return written(&c, Numbers.placed(&c, wrapped(&c, argument(&c, inner, 0), to.kind, inner), to, node))
   }
   if to.kind == .none {
     let found = expression(&c, node, Checking.Want(type = to.type, several = true))
@@ -1140,7 +1159,7 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
   }
   let found = expression(&c, node, Checking.Want(type = to.type, kind = to.kind, exact = to.kind.is_integer()))
   if Numbers.is_bare(found) { shades(&c, to.type) }
-  return Numbers.placed(&c, found, to, node)
+  return written(&c, Numbers.placed(&c, found, to, node))
 }
 
 // ---- Text
