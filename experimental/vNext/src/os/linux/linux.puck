@@ -441,7 +441,7 @@ fn pump_pads(host: Host, w: &Block) {
 fn pump_pad(host: Host, w: &Block, pad: &PadFile) {
   let events = stack([InputEvent; 32])
   let got = libc_read(at = w.fn_read, fd = pad.file, buf = address(events), count = length(events) * 24)
-  for i in 0..clamp(got / 24, 0, 32) bound 32 {
+  for i in 0..clamp(got / 24, 0, 32) {
     let code = events[i].code
     let value = events[i].value
     if events[i].type == u16(Input.absolute) and code < 5 and code != 2 {
@@ -754,7 +754,7 @@ fn varies(w: &Block, fd: i32, crtc: u32) -> u64 {
   ask.of = crtc
   ask.kind = kind_crtc
   if libc_ioctl(at = w.fn_ioctl, fd = fd, request = get_properties, arg = address(ask)) != 0 { return 0 }
-  for i in 0..min(ask.count, 64) bound 64 {
+  for i in 0..min(ask.count, 64) {
     let named = stack(Property)
     named.id = ids[i]
     if libc_ioctl(at = w.fn_ioctl, fd = fd, request = get_property, arg = address(named)) != 0 { continue }
@@ -813,7 +813,7 @@ fn monitor_name(host: Host, w: &Block, room: &[u8; 32]) -> [u8] {
   if text == null { return "" }
   let reply = &NameReply(text)
   let count = u64(min(reply.count, 31))
-  for i in 0..count bound 31 { room[i] = reply.text[i] }
+  for i in 0..count { room[i] = reply.text[i] }
   libc_free(at = w.fn_free, p = text)
   return room[0..count]
 }
@@ -822,7 +822,7 @@ fn monitor_name(host: Host, w: &Block, room: &[u8; 32]) -> [u8] {
 fn monitor_at(monitors: ptr, count: u32, x: i64, y: i64) -> u32 {
   var first: u32 = 0
   var at = monitors
-  for i in 0..min(count, 16) bound 16 {
+  for i in 0..min(count, 16) {
     let left = Monitor(at).x
     let top = Monitor(at).y
     let inside = x >= left and x < left + (Monitor(at).width) and y >= top and y < top + (Monitor(at).height)
@@ -863,7 +863,7 @@ fn text_at(p: ptr) -> [u8] {
 // `Texts.parse_u64` rejects trailing characters.
 fn decimal(text: [u8]) -> u64 {
   var v: u64 = 0
-  for i in 0..min(length(text), 20) bound 20 {
+  for i in 0..min(length(text), 20) {
     if text[i] < '0' or text[i] > '9' { break }
     v = wrap(v * 10 + (text[i] - '0'))
   }

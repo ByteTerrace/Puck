@@ -244,7 +244,7 @@ fn retain(kept: &[Neighbor], written: u32, c: Neighbor) -> u32 {
     at = room - 1
   }
   // Shift farther entries right to open the insertion slot.
-  for _ in 0..room bound 268435455 {
+  for _ in 0..room {
     if at == 0 { break }
     let p = kept[at - 1] else { return written }
     if p.distance_squared_raw < c.distance_squared_raw

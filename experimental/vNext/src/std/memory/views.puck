@@ -177,7 +177,7 @@ property(n: u32 in 0..=longest_tried) {
     b[i] = u8(i)
   }
   equal(a = a[0..n], b = b[0..n])
-  for i in 0..n + 1 bound longest_tried + 1 {
+  for i in 0..n + 1 {
     for bit in 0..bits(u8) {
       b[i] = a[i] ^ u8(1 << bit)
       equal(a = a[0..n], b = b[0..n]) == (i >= n)
@@ -239,7 +239,7 @@ export fn is_less(a: [u8], b: [u8]) -> bool {
     let q = load(u32, b) | (u64(load(u32, b[n - size(u32)..n])) << vector)
     return if p != q then first_less(a = p, b = q) else length(a) < length(b)
   }
-  for i in 0..n bound 3 {
+  for i in 0..n {
     if a[i] != b[i] { return a[i] < b[i] }
   }
   return length(a) < length(b)
@@ -327,7 +327,7 @@ export fn is_zero(of: [u8]) -> bool {
 property(n: u32 in 0..=longest_tried) {
   let of = stack([u8; longest_tried + 1])
   is_zero(of = of[0..n])
-  for i in 0..n + 1 bound longest_tried + 1 {
+  for i in 0..n + 1 {
     for bit in 0..bits(u8) {
       of[i] = 1 << bit
       is_zero(of = of[0..n]) == (i >= n)

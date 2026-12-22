@@ -345,7 +345,7 @@ property(value: fixed64) {
   var after: u32 in 0..=5 = 0
   var digits: u64 = 0
   var point = false
-  for i in 0..length(text) bound 22 {
+  for i in 0..length(text) {
     let c = text[i]
     if point {
       if after == 5 or c < '0' or c > '9' { return false }

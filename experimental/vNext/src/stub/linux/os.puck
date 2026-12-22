@@ -302,7 +302,7 @@ export fn own_path(to: &[u8; 1024]) -> [u8]? {
   let n = sys_readlink(path = "/proc/self/exe", buffer = address(to), size = 1023)
   if n <= 0 or n >= 1023 { return none }
   to[n] = '\0'
-  return to[0..u64(n)]
+  return to[0..n]
 }
 
 /// Returns `none` on Linux because no launcher signature policy is enforced.

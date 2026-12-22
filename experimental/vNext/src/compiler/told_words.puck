@@ -193,15 +193,15 @@ positional fn put_as_text(b: &Said.Book, source: [u8], start: u32, end: u32) {
       if c == '\\' and i + 1 < stop and next == '\'' {
         Said.put(&b, part(source, from, i))
         Said.put(&b, "'")
-        i = wrap(i + 2)
+        i += 2
         from = i
       } else if c == '"' {
         Said.put(&b, part(source, from, i))
         Said.put(&b, "\\\"")
-        i = wrap(i + 1)
+        i += 1
         from = i
       } else {
-        i = wrap(i + 1)
+        i += 1
       }
     }
     Said.put(&b, part(source, from, min(i, stop)))

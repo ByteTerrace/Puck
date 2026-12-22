@@ -136,7 +136,7 @@ fn section(p: &Plan, number: u32) -> Section {
 
 // The bytes of a section in the file.
 fn bytes(file: &[u8], of: Section) -> &[u8] {
-  let offset = u64(of.offset)
+  let offset = of.offset
   return &file[offset..offset + of.size] else &file[0..0]
 }
 
@@ -145,7 +145,7 @@ fn bytes(file: &[u8], of: Section) -> &[u8] {
 fn begin_file(p: &Plan, subsystem: Subsystem, entry: u32, from: &Memory.Source) -> &[u8]? {
   let count = min(p.count, most_sections)
   let sections = p.sections
-  let headers_size = Executables.up(x = sections_at + size(Section) * u64(count), to = file_page)
+  let headers_size = Executables.up(x = sections_at + size(Section) * count, to = file_page)
   var end = headers_size
   for i in 0..count {
     let of = &sections[i] else { return none }
@@ -237,11 +237,11 @@ export fn write(
   // What is only read: the constants; the slots of each library with an empty one behind them; the same once more, since
   // the system writes the addresses over the first; the libraries, with an empty one; and the names.
   let constants = min(length(image.constants), Executables.far)
-  let rows = u64(n) + libraries
+  let rows = n + libraries
   let slots_at = if n == 0 then constants else Executables.up(x = constants, to = 8)
   let names_at = slots_at + 8 * rows
   let libraries_at = names_at + 8 * rows
-  let texts_at = if n == 0 then constants else libraries_at + size(Library) * (u64(libraries) + 1)
+  let texts_at = if n == 0 then constants else libraries_at + size(Library) * (libraries + 1)
   let measured = stack(Executables.Tape)
   let text_of_import = room([u32; n], &from) else { return none }
   let text_of_library = room([u32; libraries], &from) else { return none }
@@ -250,7 +250,7 @@ export fn write(
 
   // How the functions unwind.
   var framed: u32 = 0
-  for i in 0..s { if functions[i].unwind.count != 0 { framed = wrap(framed + 1) } }
+  for i in 0..s { if functions[i].unwind.count != 0 { framed += 1 } }
 
   let p = stack(Plan)
   p.sections = room([Section; most_sections], &from) else { return none }
@@ -299,11 +299,11 @@ export fn write(
       for k in 0..n {
         let of = library[k] else { return none }
         if of != l { continue }
-        let text = u64(first) + text_of_import[k]
+        let text = first + text_of_import[k]
         addresses[row] = text else { return none }
         names[row] = text else { return none }
-        places[k] = first + slots_at + 8 * u64(row) else { return none }
-        row = wrap(row + 1)
+        places[k] = first + slots_at + 8 * row else { return none }
+        row += 1
       }
       row = wrap(row + 1)
     }
@@ -335,7 +335,7 @@ export fn write(
       end = clamp(u64(code_part.at) + f.begin + f.size),
       how = sat(unwind_part.at + f.unwind.start),
     ) else { return none }
-    next = wrap(next + 1)
+    next += 1
   }
   Views.copy(to = bytes(file = &file, of = unwind_part), from = image.unwind)
   if framed != 0 { header.exceptions = Directory(at = unwinding_part.at, size = unwinding_part.size) }
@@ -350,7 +350,7 @@ export fn write(
 // a signed file. Returns `none` where what stands there is no row of certificates up to the end.
 fn program_bytes(file: [u8], certificates: Directory) -> u64? {
   if certificates.at == 0 and certificates.size == 0 { return length(file) }
-  let start = u64(certificates.at)
+  let start = certificates.at
   if start < file_page or start % 8 != 0 or certificates.size == 0 or start + certificates.size != length(file) {
     return none
   }
@@ -388,13 +388,13 @@ export fn is_signed(file: [u8]) -> bool {
 fn remake(file: [u8], who: &Resources.Identity, from: &Memory.Source) -> &[u8]? {
   let from_before = headers_of(file = file) else { return none }
   let was = from_before[0] else { return none }
-  let count = u32(was.section_count)
+  let count = was.section_count
   if count == 0 or count > most_sections or (was.subsystem != .window and was.subsystem != .console) { return none }
   let p = stack(Plan)
   p.sections = room([Section; most_sections], &from) else { return none }
   p.at = page
   for i in 0..count - 1 {
-    let at = sections_at + size(Section) * u64(i)
+    let at = sections_at + size(Section) * i
     let row = file[at..at + size(Section)] else { return none }
     let of = view_from_pointer([Section], address(row), 1)[0]
     let _ = add(p = &p, name = row, size = of.size, traits = of.traits)
@@ -404,7 +404,7 @@ fn remake(file: [u8], who: &Resources.Identity, from: &Memory.Source) -> &[u8]? 
   let made = begin_file(p = &p, subsystem = was.subsystem, entry = was.entry, from = &from) else { return none }
   for i in 0..count - 1 {
     let of = section(p = &p, number = i)
-    let start = u64(of.offset)
+    let start = of.offset
     let held = file[start..start + of.size] else { return none }
     Views.copy(to = bytes(file = &made, of = of), from = held)
   }
@@ -425,10 +425,10 @@ export fn stamp(file: [u8], version: [u8], text: [u8], from: &Memory.Source, tol
   let whole = program_bytes(file = file, certificates = was.certificates) else { return none }
   // The resources are the last section.
   if was.section_count == 0 { return none }
-  let row_at = sections_at + size(Section) * (u64(was.section_count) - 1)
+  let row_at = sections_at + size(Section) * (was.section_count - 1)
   let row = file[row_at..row_at + size(Section)] else { return none }
   let last = view_from_pointer([Section], address(row), 1)[0]
-  let start = u64(last.offset)
+  let start = last.offset
   let held = file[start..start + last.size] else { return none }
   let who = stack(Resources.Identity)
   let digits = room([u8; 46], &from) else { return none }

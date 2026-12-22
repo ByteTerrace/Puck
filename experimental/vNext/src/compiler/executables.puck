@@ -254,7 +254,7 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
     }
     if home == libraries {
       named[home] = i else { return false }
-      libraries = wrap(libraries + 1)
+      libraries += 1
     }
     let hash = Maps.hash_text(text = symbol)
     if let slot = Maps.find(of = &known, hash = hash, same = (k) {
@@ -277,7 +277,7 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
       first[count] = i else { return false }
       homes[count] = home else { return false }
       if not Maps.insert(into = &known, hash = hash, number = clamp(count)) { return false }
-      count = wrap(count + 1)
+      count += 1
     }
   }
   to.count = count

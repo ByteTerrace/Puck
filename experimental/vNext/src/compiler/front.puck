@@ -99,7 +99,7 @@ export fn numbers(files: ptr, many: u32, by: ptr) -> ptr {
   let found = stack(Uses.Found)
   let ends = room([u32; many], &from) else { return ended(made = place) }
   for i in 0..many {
-    let file = view_from_pointer(&[Files.File], load(ptr, files + 8 * u64(i)), 1)
+    let file = view_from_pointer(&[Files.File], load(ptr, files + 8 * i), 1)
     if not Uses.gather(tree = &file[0].tree, to = &found, from = &from) { return ended(made = place) }
     ends[i] = found.uses.count
   }
@@ -154,7 +154,7 @@ export fn cycles(t: ptr, by: ptr) -> i64 {
   if not Arenas.open(of = &arena, by = &Pages.System(by), most = Cycles.most_taken) { return -3 }
   var answer: i64 = -2
   if let count = Cycles.number(text = text, names = named, calls = called, cycle = cycle, from = &arena.source) {
-    answer = i64(count)
+    answer = count
   }
   Arenas.close(of = &arena)
   return answer
@@ -202,7 +202,7 @@ export fn layout(t: ptr) -> i64 {
     out = view_from_pointer(&[u8], load(ptr, t + 40), written),
   ) else {
     store(u32, t + 92, room.type)
-    return -i64(u32(room.fault))
+    return -i64(room.fault)
   }
   return wrap(i64(bytes))
 }
@@ -224,7 +224,7 @@ export fn layout_check(t: ptr) -> i64 {
     out = view_from_pointer(&[u8], load(ptr, t + 40), written),
   )
   store(u32, t + 92, room.type)
-  return -i64(u32(fault))
+  return -i64(fault)
 }
 
 /// Reads x86-64 instructions for the part of the compiler that is not yet written in Puck (`Instructions.read_all`).
@@ -282,7 +282,7 @@ export fn held(t: ptr, by: ptr) -> i64 {
   if bytes > most_code or functions > most_functions or holding > most_functions { return -1 }
   let code = view_from_pointer([u8], load(ptr, t), bytes)
   let spans = view_from_pointer([Held.Span], load(ptr, t + 24), functions)
-  let longer = view_from_pointer(&[u32], load(ptr, t + 40), u64(functions) * Held.cases)
+  let longer = view_from_pointer(&[u32], load(ptr, t + 40), functions * Held.cases)
   let holders = stack(Lists.List(Held.Holder))
   holders.items = view_from_pointer(&[Held.Holder], load(ptr, t + 48), holding)
   let arena = stack(Arenas.Arena)
@@ -302,7 +302,7 @@ export fn held(t: ptr, by: ptr) -> i64 {
     Arenas.reset(of = &arena, to = 0)
   }
   Arenas.close(of = &arena)
-  return if fits then i64(holders.count) else -3
+  return if fits then holders.count else -3
 }
 
 // The questions that `measure` answers.

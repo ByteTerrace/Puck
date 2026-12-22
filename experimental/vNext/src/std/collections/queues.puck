@@ -56,12 +56,12 @@ property(all: [u32]) {
   var out: u32 = 0
   for i in 0..min(length(all), 90) {
     if not push(to = &q, item = all[i]) { return wrap(into - out) == capacity }
-    into = wrap(into + 1)
+    into += 1
     if i % 3 == 2 {
       let it = pop(from = &q) else { return false }
       let was = all[out] else { return false }
       it == was
-      out = wrap(out + 1)
+      out += 1
     }
   }
   for k in 0..q.count {

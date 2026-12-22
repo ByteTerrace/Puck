@@ -515,7 +515,7 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
   let units = stack(2048)
   var at: u64 = 0
   for which in 0..1024 {
-    while load(u16, line + at) == ' ' or load(u16, line + at) == '\t' bound 32768 { at = wrap(at + 2) }
+    while load(u16, line + at) == ' ' or load(u16, line + at) == '\t' bound 32768 { at += 2 }
     if load(u16, line + at) == '\0' { return none }
     var n: u64 = 0
     var quoted = false
@@ -525,7 +525,7 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
       var slashes: u64 = 0
       while which != 0 and c == '\\' bound 32768 {
         slashes += 1
-        at = wrap(at + 2)
+        at += 2
         c = load(u16, line + at)
       }
       let copies = if c == '"' then slashes / 2 else slashes
@@ -537,10 +537,10 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
         }
       }
       if c == '\0' or ((c == ' ' or c == '\t') and not quoted) { break }
-      at = wrap(at + 2)
+      at += 2
       if c == '"' and slashes % 2 == 0 {
         if which != 0 and quoted and load(u16, line + at) == '"' {
-          at = wrap(at + 2)
+          at += 2
         } else {
           quoted = not quoted
           continue
@@ -727,15 +727,15 @@ fn quote(line: ptr, from: u64, text: ptr) -> u64 {
     if c == '"' or c == '\0' {
       for j in 0..slashes bound 4096 {
         store(u8, line + at, '\\')
-        at = wrap(at + 1)
+        at += 1
       }
       if c == '"' {
         store(u8, line + at, '\\')
-        at = wrap(at + 1)
+        at += 1
       }
     }
     store(u8, line + at, if c == '\0' then '"' else c)
-    at = wrap(at + 1)
+    at += 1
     slashes = if c == '\\' then wrap(slashes + 1) else 0
   }
   return at

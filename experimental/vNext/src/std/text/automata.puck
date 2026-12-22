@@ -43,7 +43,7 @@ export fn states_of(table: [u8], symbols: u32 in 1..=256) -> u32 in 0..=64 {
   if n == 0 or n % symbols != 0 { return 0 }
   let rows = n / symbols
   if rows > 64 { return 0 }
-  let states = u32(rows)
+  let states = rows
   for i in 0..n bound 16384 {
     let to = table[i] else { return 0 }
     if to != reject and to >= states { return 0 }
@@ -116,7 +116,7 @@ export fn word(table: [u8], symbols: u32 in 1..=256, offsets: [u8], bits: u32, s
     if state == nothing {
       allowed[place] = if all then greatest(u64) else ~used
     } else {
-      let to = table[u32(state) * symbols + symbol] else { return none }
+      let to = table[state * symbols + symbol] else { return none }
       if to == reject {
         allowed[place] = ~used
       } else {
@@ -224,7 +224,7 @@ fn walks(s: &Search, class: u32 in 0..256, depth: u32 in 0..=64, narrowed: bool)
     s.spent = true
     return false
   }
-  s.left = sat(s.left - 1)
+  s.left -= 1
   if narrowed and not s.all {
     for place in 0..64 { s.open[place] = 0 }
     for state in 0..s.states {
@@ -396,7 +396,7 @@ property(moves: u64, wide: bool, walk: u32) {
     let symbol = (walk >> i) & 1
     let made = word(table = table, symbols = 2, offsets = at, bits = bits, symbol = symbol) else { return false }
     packed = made >> (packed & (if wide then 63 else 31))
-    if state != reject { state = table[u32(state) * 2 + symbol] else reject }
+    if state != reject { state = table[state * 2 + symbol] else reject }
     state_of(offsets = at, packed = packed, bits = bits) == state
   }
 }

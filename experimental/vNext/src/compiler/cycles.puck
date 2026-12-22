@@ -124,8 +124,8 @@ export fn number(text: [u8], names: [Name], calls: [Call], cycle: &[u32], from: 
     order[root] = reached
     lowest[root] = reached
     open[root] = 1
-    if not Lists.push(to = &waiting, item = u32(root)) { return none }
-    frame_nodes[0] = u32(root)
+    if not Lists.push(to = &waiting, item = root) { return none }
+    frame_nodes[0] = root
     frame_next[0] = begins[root]
     depth = 1
     while depth > 0 bound 2 * (most_names + most_calls) {

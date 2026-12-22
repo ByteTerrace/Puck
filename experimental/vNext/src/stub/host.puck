@@ -153,7 +153,7 @@ export fn map_code(root: ptr, file: [u8], plan: &Plan.Plan, out: ptr) -> Map.Ref
   codes.rest = plan.code
   let code = stack(Plan.Code)
   let bytes = stack(Texts.Cursor)
-  for i in 0..plan.codes bound 4096 {
+  for i in 0..plan.codes {
     if not Plan.next_code(r = &codes, isa = Cpu.isa_level(), code = &code) { return refused }
     let name = code.image[0..32] else { return refused }
     if open(root = root, name = name, to = &bytes) != .got { return refused }
@@ -251,7 +251,7 @@ fn unmap(handle: u64) {
   let r = &Run(address(run))
   let epoch = wrap(atomic_add(u64, address(r.epoch), 1) + 1)
   let list = view_from_pointer(&[Retired], r.retired, 256)
-  for attempt in 0..100000 bound 100000 {
+  for attempt in 0..100000 {
     for i in 0..256 {
       let slot = &list[i]
       if atomic_compare_exchange(u64, at = address(slot.mapping), expected = 0, value = 1) == 0 {

@@ -439,7 +439,7 @@ fn extend(of: &Heap, page: &Page) -> bool {
     page.ready = goal
   }
   let start = page.base + from
-  for i in 1..count bound 256 { store(ptr, start + (i - 1) * size, start + i * size) }
+  for i in 1..count { store(ptr, start + (i - 1) * size, start + i * size) }
   store(ptr, start + (count - 1) * size, null)
   page.free = start
   page.clean = from >= page.soiled

@@ -51,7 +51,7 @@ fn moved(of: &Lists.List(T), count: u64, from: &Memory.Source) -> bool where T i
 /// nothing, if there is none.
 export fn push(to: &Lists.List(T), item: T, from: &Memory.Source) -> bool where T in zeroed {
   if Lists.push(to = &to, item = item) { return true }
-  if not reserve(of = &to, least = u64(to.count) + 1, from = &from) { return false }
+  if not reserve(of = &to, least = to.count + 1, from = &from) { return false }
   return Lists.push(to = &to, item = item)
 }
 
@@ -71,14 +71,14 @@ example {
 /// Puts all of `items` at the end of `to`, in their order, in more room from `from` where they do not fit. Returns
 /// `false`, and changes nothing, if there is none.
 export fn push_all(to: &Lists.List(T), items: [T], from: &Memory.Source) -> bool where T in zeroed {
-  if not reserve(of = &to, least = u64(to.count) + length(items), from = &from) { return false }
+  if not reserve(of = &to, least = to.count + length(items), from = &from) { return false }
   return Lists.push_all(to = &to, items = items)
 }
 
 /// Puts `bytes` at the end of `to` as `push_all` does, many of them at a time: what text is made with.
 export fn push_bytes(to: &Lists.List(u8), bytes: [u8], from: &Memory.Source) -> bool {
   let count = to.count
-  if not reserve(of = &to, least = u64(count) + length(bytes), from = &from) { return false }
+  if not reserve(of = &to, least = count + length(bytes), from = &from) { return false }
   let items = to.items
   let room = items[count..length(items)] else { return false }
   let more: u32 = length(bytes) else { return false }
@@ -102,7 +102,7 @@ example {
 /// full. Returns `false`, and changes nothing, if `index` lies past the end or there is no room.
 export fn insert(to: &Lists.List(T), index: u32, item: T, from: &Memory.Source) -> bool where T in zeroed {
   if index > to.count { return false }
-  if not reserve(of = &to, least = u64(to.count) + 1, from = &from) { return false }
+  if not reserve(of = &to, least = to.count + 1, from = &from) { return false }
   return Lists.insert(to = &to, index = index, item = item)
 }
 
@@ -128,14 +128,14 @@ export fn reserve_numbers(of: &Maps.Index, least: u64, from: &Memory.Source) -> 
 /// no room.
 export fn put_number(into: &Maps.Index, hash: u64, number: u32 in 0..=Maps.most, from: &Memory.Source) -> bool {
   if Maps.insert(into = &into, hash = hash, number = number) { return true }
-  if not reserve_numbers(of = &into, least = (u64(into.count) + 1) * 2, from = &from) { return false }
+  if not reserve_numbers(of = &into, least = (into.count + 1) * 2, from = &from) { return false }
   return Maps.insert(into = &into, hash = hash, number = number)
 }
 
 /// Gives `key` the value `value` as `Maps.put` does, in more room from `from` where that of the map is full. Returns
 /// `false`, and changes nothing that the map holds, if there is none.
 export fn put(into: &Maps.Map(K, V), key: K, value: V, from: &Memory.Source) -> bool where K in zeroed, V in zeroed {
-  let (used, held) = (u64(into.entries.count), u64(into.index.count))
+  let (used, held) = (into.entries.count, into.index.count)
   let indexed = held < Maps.capacity(slots = into.index.slots)
   if used < length(into.entries.items) and indexed { return Maps.put(into = &into, key = key, value = value) }
   // `Maps.put` closes the gaps. Where they are fewer than a quarter it would soon have to do so again.

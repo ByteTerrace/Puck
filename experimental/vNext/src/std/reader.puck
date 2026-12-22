@@ -63,7 +63,7 @@ export fn skip_string(r: &Cursor) { skip(r = &r, count = half(r = &r)) }
 /// Reads a `u32` entry count. Sets `r.cut` and returns `0` immediately if the count exceeds remaining bytes.
 export fn entries(r: &Cursor) -> u32 {
   let n = word(r = &r)
-  if u64(n) <= length(r.rest) { return n }
+  if n <= length(r.rest) { return n }
   r.rest = ""
   r.cut = true
   return 0

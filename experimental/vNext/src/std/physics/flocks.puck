@@ -830,7 +830,7 @@ fn agent(
     ) else { return false }
   }
   let own = velocities[i] else { return false }
-  let sensed = neighbors[0..u64(work.written)] else { return false }
+  let sensed = neighbors[0..work.written] else { return false }
   let s = evaluate(own = a.index, velocity = own, goal = goal, plane = plane, neighbors = sensed, weights = weights)
   let travel: fixed64x3 = s.desired * dt
   moved[i] = SpatialGrid.Point(index = a.index, position = a.position + travel) else { return false }

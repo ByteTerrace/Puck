@@ -20,7 +20,7 @@ export struct Play {
 
 /// Returns `true` if any entry in `plays` targets `family`.
 export fn has_family(plays: &[Play], family: [u8; 64]) -> bool {
-  for i in 0..length(plays) bound 16 {
+  for i in 0..length(plays) {
     if plays[i].family == family { return true }
   }
   return false
@@ -156,7 +156,7 @@ fn walk(ticks: [u8]) -> Walk {
     // Lists in order: routes, commands, samples, new askers, questions, and answers, each prefixed by u16 count.
     for part in 0..6 {
       let count = half(r = &r) else { return .cut }
-      for i in 0..count bound 65536 {
+      for i in 0..count {
         let fixed = Texts.read_bytes(r = &r, count = entry_bytes[part]) else { return .cut }
         var length: u32 = 0
         if part == 1 { length = half(r = &r) else { return .cut } }
