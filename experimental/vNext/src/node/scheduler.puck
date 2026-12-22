@@ -992,7 +992,8 @@ fn link(node: &State) {
         p = &view_from_pointer(&[Kit], kit_of(w = &node.worlds[from]), 1)[0].plan,
         key = export_of(source = source),
         layout = Plans.name(p = &p, at = port.layout),
-      ) else Plans.none
+      )
+          else Plans.none
     }
     let asks = p.asks
     for k in 0..length(asks) bound 65535 {
@@ -1350,7 +1351,8 @@ fn seal(node: &State, w: &World, g: &Generation, out: &[u8], t: u64, switched: b
     Devices.commands(w = &line, state = &Devices.Connected(address(node.pads)), p = &p)
     put_samples(line = &line, node = &node, p = &p, state = state)
     let asked = if view_from_pointer(&[Live], live(w = &w, node = &node), 1)[0].asked
-        then waiting(p = &p, picks = k[0].picks) else 0
+        then waiting(p = &p, picks = k[0].picks)
+        else 0
     let picks = k[0].picks[0..asked] else { return "" }
     put_joins(line = &line, node = &node, picks = picks)
     shuffle(w = &w, picks = picks, t = t)
