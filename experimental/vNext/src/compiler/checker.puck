@@ -355,6 +355,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   }
   Statements.block(&c, body)
   c.forget(meanings)
+  if c.kept.full or c.draft.is_full() { c.no_room() }
   if gives.count > 0 and not c.dead { c.stop("not proved: a result at each end", own.node) }
   if not c.goes_on() { return }
   let params = Checking.args_of(&c, 0, end)

@@ -981,7 +981,8 @@ positional fn language(
     }
     count {
       let a = expression(&c, first, Checking.Want())
-      if a.kind != .u32 and a.kind != .u64 { return never(&c, "bit counts of other types", node) }
+      let is_counted = a.kind.is_integer() and not a.kind.is_signed() and a.kind.bytes() <= 16
+      if not is_counted { return never(&c, "bit counts of other types", node) }
       return Numbers.counted(&c, of.op, a)
     }
     raw {
