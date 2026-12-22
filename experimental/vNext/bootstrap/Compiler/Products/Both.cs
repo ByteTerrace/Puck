@@ -64,6 +64,7 @@ static class Both {
             var stopped = stops.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).ToArray();
             foreach (var s in stopped.Where(s => s[0].Length > 0 && theirs.ContainsKey(s[0])).DistinctBy(s => s[0])) rows.Add(new(name, s[0], Sort.Stopped, s[2], At(int.Parse(s[1]))));
             foreach (var s in stopped.Where(s => !theirs.ContainsKey(s[0]))) rows.Add(new(name, "", Sort.Stopped, s[2], At(int.Parse(s[1]))));
+            foreach (var s in stopped.Where(s => asked.Contains($"{name}.{s[0]}") && theirs.ContainsKey(s[0])).DistinctBy(s => s[0])) say($"{name}.{s[0]} in C#:\n{theirs[s[0]]}\n\n{name}.{s[0]} stops: {s[2]}");
             var good = true;
             var taken = text.Split("\n}\n").Select(t => t.Trim('\n')).Where(t => t.Contains("fn @", StringComparison.Ordinal)).ToDictionary(t => t[(t.IndexOf("fn @", StringComparison.Ordinal) + 4)..].Split('(')[0].Trim(), t => t[t.IndexOf("fn @", StringComparison.Ordinal)..], StringComparer.Ordinal);
             foreach (var (f, code) in taken) {

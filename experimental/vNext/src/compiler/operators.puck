@@ -31,7 +31,7 @@ export struct Made {
 export positional fn held(c: &Checking.Checking, a: Checking.Found) -> Checking.Found {
   if a.gives != .number { return a }
   var made = a
-  made.after = c.draft.constant_after(a.after, a.kind, a.range.low, c.labels.c)
+  made.after = c.draft.typed_after(a.after, c.held_as(a.kind, a.type), a.range.low, c.labels.c)
   made.gives = .value
   made.value = c.draft.code.result(made.after)
   if a.is_cut { if let known = &c.draft.about.items[made.value] { known.is_cut = true } }
@@ -62,7 +62,7 @@ export positional fn put(
     known.ends = (a.after, b.after)
     known.fresh = (if a.fresh then 1 else 0) | (if b.fresh then 2 else 0)
   }
-  var found = c.value(value, c.plain(type.kind), c.draft.code.maker(value))
+  var found = c.value(value, if type.kind == .open then a.type else c.plain(type.kind), c.draft.code.maker(value))
   found.fresh = true
   found.ease = worth(made, a.ease, b.ease)
   return found

@@ -61,7 +61,10 @@ export positional fn note(c: &Checking.Checking) {
 
 const nowhere: u32 = Pir.nowhere
 
-positional fn is_address(c: &Checking.Checking, value: u32) -> bool { return c.draft.code.type(value).kind == .ptr }
+positional fn is_address(c: &Checking.Checking, value: u32) -> bool {
+  let kind = c.draft.code.type(value).kind
+  return kind == .ptr or kind == .open
+}
 
 // Notes that what is at [from] goes to [to]. All but one that begins with a parameter or a call speaks of addresses.
 positional fn put(c: &Checking.Checking, goes: Checking.Goes, from: u32, to: u32) {

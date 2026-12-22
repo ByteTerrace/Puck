@@ -145,8 +145,12 @@ export positional fn put(
 
 /// The step that gives the constant [number] of [kind], behind the step [after].
 export positional fn constant_after(d: &Draft, after: u32, kind: Kinds.Kind, number: i256, label: u32) -> u32 {
-  let type = Pir.single(kind = kind)
-  let lanes = d.code.lanes_of(Bounds.bits(kind, number), type)
+  return d.typed_after(after, Pir.single(kind = kind), number, label)
+}
+
+/// The step that gives the constant [number] of [type], which may be an open one, behind the step [after].
+export positional fn typed_after(d: &Draft, after: u32, type: Pir.Type, number: i256, label: u32) -> u32 {
+  let lanes = d.code.lanes_of(Bounds.bits(type.kind, number), type)
   let made = d.value(type, Bounds.exactly(number), label)
   return d.put_after(after, Pir.Step(op = .constant, extra = lanes), d.code.no_values(), [made])
 }

@@ -184,15 +184,25 @@ export positional fn values(c: &Checking.Checking, found: Checking.Found, proved
 /// What a step of the code gives that has [results] of the type [type].
 export positional fn given(c: &Checking.Checking, type: Checking.Said, results: [u32], after: u32) -> Checking.Found {
   let from = c.parts.count
-  for one in results {
-    var own = c.value(one, 0, after)
-    own.type = c.plain(own.kind)
+  for nth in 0..length(results) {
+    var own = c.value(results[nth], 0, after)
+    own.type = if own.kind == .open then open_at(&c, type.type, wrap(u32(nth))) else c.plain(own.kind)
     own.ease = .asked
     own.fresh = type.kind != .none
     c.kept.push(&c.parts, own)
   }
   if type.kind == .none { return made(&c, type.type, from) }
   return c.parts.pop() else Checking.Found()
+}
+
+// The open type that the number at [nth] of a [type] is of.
+positional fn open_at(c: &Checking.Checking, type: u32, nth: u32) -> u32 {
+  return (c.numbers.get(sat(leaves(&c, type).at + nth)) else Checking.Said()).type
+}
+
+/// Has the constant 0 of what [found] is stand here, as the room of a variable for it begins.
+export positional fn zero(c: &Checking.Checking, found: Checking.Found) {
+  let _ = c.draft.typed_after(c.draft.here(), c.held_as(found.kind, found.type), 0, c.labels.c)
 }
 
 /// New values for the numbers of [type], which go by [label], with a number behind it if they are [numbered]. They
@@ -203,7 +213,7 @@ export positional fn fresh(c: &Checking.Checking, type: Checking.Said, label: u3
   for nth in 0..all.count {
     let one = c.numbers.get(wrap(all.at + nth)) else { break }
     let own = if numbered and all.count > 1 then number_name(&c, label, nth) else label
-    c.kept.push(&c.args, c.draft.value(Pir.single(kind = one.kind), one.limits, own))
+    c.kept.push(&c.args, c.draft.value(c.held_as(one.kind, one.type), one.limits, own))
   }
   return Pir.Span(at = from, count = sat(c.args.count - from))
 }
@@ -256,6 +266,8 @@ export positional fn compared(
   b: Checking.Found,
 ) -> Checking.Found {
   var all = Checking.Found()
+  let own = c.row(a.type).is
+  if own.form == .open { if let f = &c.functions.items[c.function] { f.compares = f.compares | (1u64 << (own.count & 63)) } }
   let holds = c.row(a.type).traits & .holds == .holds
   let from = c.parts.count
   for nth in 0..count(a) {
@@ -336,7 +348,7 @@ export positional fn choice(
     }
   } else {
     if c.row(a.type).is.form != .record {
-      for nth in 0..all { let _ = c.draft.constant(leaf(&c, a, nth).kind, 0, c.labels.c) }
+      for nth in 0..all { zero(&c, leaf(&c, a, nth)) }
     }
     c.draft.end(yes, Pir.Step(op = .yield), ones)
     c.draft.end(no, Pir.Step(op = .yield), others)
@@ -344,7 +356,7 @@ export positional fn choice(
     for nth in 0..all {
       let x = leaf(&c, a, nth)
       let range = x.range.join(leaf(&c, b, nth).range)
-      c.kept.push(&c.args, c.draft.value(Pir.single(kind = x.kind), range, c.labels.t))
+      c.kept.push(&c.args, c.draft.value(c.held_as(x.kind, x.type), range, c.labels.t))
     }
     let made = Checking.args_of(&c, results, c.args.count)
     let at = c.draft.branch(ask.value, yes, no, made, answers)
@@ -468,10 +480,10 @@ positional fn start(c: &Checking.Checking, type: u32, run: u32) depth Checking.m
   let all = leaves(&c, type)
   let bytes = c.text(run)
   for nth in 0..all.count {
-    let kind = (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind
+    let like = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
     let lane = bytes[16 * u64(nth)..16 * u64(nth) + 16] else ""
     let bits = if length(lane) == 16 then load(u128, lane) else 0
-    c.kept.push(&c.parts, c.number(kind, Evaluator.number(kind, bits), c.draft.here()))
+    c.kept.push(&c.parts, c.begun(like, if like.kind == .open then 0 else Evaluator.number(like.kind, bits), c.draft.here()))
   }
 }
 
