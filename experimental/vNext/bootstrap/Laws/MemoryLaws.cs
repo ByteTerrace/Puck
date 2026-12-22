@@ -125,19 +125,23 @@ static unsafe class MemoryLaws {
           return k == key
         }
 
-        // A tape of operations on a map from numbers to their places in a list, both growing in the arena.
+        // A tape of operations on an index from numbers to their places in a list, and on a map from them to the step that put each last,
+        // all growing in the arena. The two must agree on which numbers they hold.
         export fn maps(a: ptr, tape: ptr, count: u64, out: ptr) -> u64 {
           let arena = &Arenas.Arena(a)
           let ops = view_from_pointer([Op], tape, count) else { return greatest(u64) }
           let answers = view_from_pointer(&[u64], out, count) else { return greatest(u64) }
           let keys = stack(Lists.List(u64))
-          let map = stack(Maps.Map)
+          let map = stack(Maps.Index)
+          let last = stack(Maps.Map(u64, u32))
+          last.seed = count
           for i in 0..length(ops) bound greatest(u32) {
             let op = ops[i]
             let key = op.b
-            let hash = Maps.hash_u64(value = key)
+            let hash = hash(key)
             var answer: u64 = 0
             let known = Lists.used(of = &keys)
+            let step = Maps.get(of = &last, key = key) else greatest(u32)
             if op.kind == 0 {
               if let at = Maps.find(of = &map, hash = hash, same = (n) { is_key(keys = known, at = n, key = key) }) {
                 answer = u64(at) + 1
@@ -145,19 +149,29 @@ static unsafe class MemoryLaws {
                 let n = keys.count
                 if n >= Maps.most { return greatest(u64) }
                 if not Rooms.push(to = &keys, item = key, from = &arena.source) { return greatest(u64) }
-                if not Rooms.put(into = &map, hash = hash, number = n, from = &arena.source) { return greatest(u64) }
+                if not Rooms.put_number(into = &map, hash = hash, number = n, from = &arena.source) { return greatest(u64) }
               }
+              if not Rooms.put(into = &last, key = key, value = i, from = &arena.source) { return greatest(u64) }
             } else if op.kind == 1 {
               if let at = Maps.find(of = &map, hash = hash, same = (n) { is_key(keys = known, at = n, key = key) }) {
                 answer = u64(at) + 1
               }
             } else {
-              if let at = Maps.remove(from = &map, hash = hash, same = (n) { is_key(keys = known, at = n, key = key) }) {
+              if (Maps.remove(from = &last, key = key) else greatest(u32)) != step { return greatest(u64) }
+              if let at = Maps.take(from = &map, hash = hash, same = (n) { is_key(keys = known, at = n, key = key) }) {
                 answer = u64(at) + 1
               }
             }
+            if op.kind != 0 and (answer != 0) != (step < i) { return greatest(u64) }
+            // One more comes and one goes at each step, so that gaps are closed and not only outgrown.
+            if not Rooms.put(into = &last, key = wrap(greatest(u64) - i), value = i, from = &arena.source) { return greatest(u64) }
+            if i >= 3 and Maps.remove(from = &last, key = wrap(greatest(u64) - i + 3)) == none { return greatest(u64) }
             answers[i] = answer
           }
+          // The entries come in the order of the keys, each put by a step before the end.
+          var held: u32 = 0
+          Maps.each(of = &last, do = (key, value) { if value < count { held = wrap(held + 1) } })
+          if held != wrap(map.count + 3) or Maps.count(of = &last) != held { return greatest(u64) }
           return (u64(keys.count) << 32) | map.count
         }
         """;

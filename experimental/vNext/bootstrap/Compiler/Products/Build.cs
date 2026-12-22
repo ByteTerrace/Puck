@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Text;
 using Puck.Compiler.X64;
-using Puck.Executables;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -186,10 +185,10 @@ public static class Builder {
         Compiler.Relied.Refuse(pir, symbol.Name, relied);
         var bodies = stages.Run("hash", () => Bodies.Of(pir, e => BodyOf(e, below)));
         var travels = !symbol.Raw && implemented is null && pir.Cells.Count == 0 && pir.Externals.All(e => Travels(e, below));
-        if (!travels && symbol.Functions.FirstOrDefault(f => f.Of is { Syntax.Exported: true } || f.Exported && (f.Any is not null || f.Parameters.Any(p => p.Type is Ty.Behaviour))) is { } copied) {
+        if (!travels && symbol.Functions.FirstOrDefault(f => f.Of is { Syntax.Exported: true } || f.Exported && (f.Any.Count > 0 || f.Parameters.Any(p => p.Type is Ty.Behaviour))) is { } copied) {
             var why = implemented is not null ? "this module implements an interface" : symbol.Raw ? "this module is `raw`"
                 : $"this module calls non-inlinable `{pir.Externals.First(e => !Travels(e, below)).Library}`";
-            throw new Refusal("T040", $"Cannot export {(copied.Of is not null ? "generic function" : copied.Any is null ? "a function that takes behaviour," : "a function that leaves a type open,")} `{copied.Of?.Name ?? copied.Name}` because {why}; export it from a module whose bodies can be inlined");
+            throw new Refusal("T040", $"Cannot export {(copied.Of is not null ? "generic function" : copied.Any.Count == 0 ? "a function that takes behaviour," : "a function that leaves a type open,")} `{copied.Of?.Name ?? copied.Name}` because {why}; export it from a module whose bodies can be inlined");
         }
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
@@ -318,7 +317,7 @@ public static class Builder {
         return implemented?.Face.ForImplementation(symbol.Raw, InputsOf(symbol), NumbersOf(symbol)) ?? new ModuleInterface(symbol.Name,
             InputsOf(symbol),
             ExportsOf(symbol).Select(e => symbol.Functions.FirstOrDefault(f => f.Name == e) is { } f
-                ? Shown(f, f.Any is not null ? Signature.Of([], []) : Checker.SignatureOf(f.Parameters.Select(p => symbol.Outward(p.Type)), symbol.Outward(f.Result)))
+                ? Shown(f, f.Any.Count > 0 ? Signature.Of([], []) : Checker.SignatureOf(f.Parameters.Select(p => symbol.Outward(p.Type)), symbol.Outward(f.Result)))
                 // A tick receives its state pointer and TickEnv pointer (spec/abi.md §1).
                 : new InterfaceExport(e, Signature.Of([Kind.Ptr, Kind.Ptr], []), new Ty[] { Ty.Ptr, Ty.Ptr }, Ty.None, Effect.Sim) { Names = Seq<string>.Empty }).ToArray(),
             symbol.Types.Values.ToArray(), symbol.Constants.Values.ToArray(), symbol.Raw) {
@@ -344,8 +343,8 @@ public static class Builder {
         return new PassProduct(pass.Name, pass.Clear, pass.Depth, pass.Blend, fields, size, (uint)(pass.Kernel is null ? pass.Draw : pass.Elements), (uint)(pass.Kernel is null ? pass.Instances : pass.Words), add(vertex), fragment is null ? Digest.Zero : add(fragment));
     }
 
-    /// <summary>Links a program and its imports into a standalone executable image for <paramref name="platform"/>.</summary>
-    public static ExecutableImage Executable(ModuleProduct program, IReadOnlyDictionary<string, ModuleProduct> all, ExecutablePlatform platform) {
+    /// <summary>Links a program and its imports into the code of a program of its own for <paramref name="platform"/>, of which <see cref="Front.Executable"/> makes a file.</summary>
+    public static MachineCode Executable(ModuleProduct program, IReadOnlyDictionary<string, ModuleProduct> all, ExecutablePlatform platform) {
         var reached = ModuleProduct.Reach([program.Name], name => name == program.Name ? program : all[name]);
         foreach (var m in reached) {
             Require.That(program.Allows(m), "W013", $"Program `{program.Name}` does not allow raw module `{m.Name}`; add `{m.Name}` to `takes` or remove the dependency");
@@ -364,6 +363,6 @@ public static class Builder {
         // The executable fixes bindings between Puck modules, so the inliner can consider cross-module calls.
         var whole = Linker.Merge([main, .. modules.Skip(1)]);
         whole = Inliner.Run(whole, ["entry", .. whole.Externals.Where(e => e.Symbol == symbol).Select(e => e.Name)]);
-        return Linker.Executable(Linker.Compile(whole, [Thunks.ProcessStart], true, platform: convention), platform);
+        return Linker.Compile(whole, [Thunks.ProcessStart], true, platform: convention);
     }
 }

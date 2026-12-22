@@ -1589,9 +1589,11 @@ positional fn named_type(p: &Parser) {
       if accept(&p, .Dot) { name(&p, .n_member_id_type) }
     }
   }
+  // A number of lanes, or a type for each that the struct leaves open: `Box(3)`, `Maps.Map(Item, u32)`.
   if cur_k(&p) == .OpenParen and touches(&p) {
     take(&p)
     expression(&p)
+    while accept(&p, .Comma) bound Views.most { expression(&p) }
     need(&p, .CloseParen)
   }
 }

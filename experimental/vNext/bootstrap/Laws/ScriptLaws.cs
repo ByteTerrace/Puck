@@ -596,7 +596,7 @@ static unsafe class ScriptLaws {
         Restore.Check(state, memory.AsSpan(0, state.Size));
         var (at, type) = state.Locate(within + "flock");
         var pool = (PoolType)type;
-        var (_, ages, slots, stride, _) = Measure.Pool(pool, LayoutRule.State);
+        var (_, ages, _, slots, stride, _) = Measure.Pool(pool, LayoutRule.State);
         var script = Measure.Struct((StructType)pool.Element, LayoutRule.State).Offsets[1];
         var rows = state.Locate(within + Scripts.Rows).Offset;
         ulong Word(int offset) => BinaryPrimitives.ReadUInt64LittleEndian(memory.AsSpan(offset));

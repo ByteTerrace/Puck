@@ -229,7 +229,7 @@ public static unsafe partial class NodeLaws {
         // One arena fits the save pool, the other does not. Both play and the smaller one must still save.
         void SmallPool() {
             var budget = Product.Plan.Budget;
-            var pools = budget.Pools.Select(p => p.Name == "saves" ? p with { Bytes = 8192 } : p).ToArray();
+            var pools = budget.Pools.Select(p => p.Name == "saves" ? p with { Bytes = 12288 } : p).ToArray();
             var node = Product with { Plan = Product.Plan with { Budget = budget with { Pools = pools } } };
             using var n = new NodeHost(node, MappedModules.Headless.Value.Node.Products.Concat(Slices.First.Products));
             last.Write(n.Store.Path);

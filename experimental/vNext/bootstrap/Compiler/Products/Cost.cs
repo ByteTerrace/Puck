@@ -192,10 +192,7 @@ public sealed class Cost(MachineCode code, Core core) {
     Graph GraphOf(int offset) {
         if (graphs.TryGetValue(offset, out var known)) return known;
         var f = code.Functions.First(f => f.Offset == offset);
-        var steps = new List<Instruction>();
-        for (var at = offset; at < offset + f.Size; at = steps[^1].Next) {
-            steps.Add(Instruction.Read(code.Text, at));
-        }
+        var steps = Instruction.All(code.Text, offset, offset + f.Size);
         var starts = steps.Where(s => s.IsJump).SelectMany(s => new[] { s.Target, s.Next }).Append(offset).ToHashSet();
         var blocks = new Dictionary<int, Block>();
         var widths = f.Hints.Widths.ToDictionary(q => offset + q.At, q => q.Bits);

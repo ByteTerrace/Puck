@@ -22,7 +22,7 @@ public sealed partial class Checker {
             reading.Add(f);
             Aside(() => Body(f, "function", () => {
                 chosen = f.Chosen;
-                leftOpen = f.Any is { } any ? (any, OpenOf(f.Syntax, any)) : null;
+                leftOpen = Named(f.Any);
                 Code(f, b, Where.Function);
             }));
             reading.Remove(f);
@@ -41,7 +41,7 @@ public sealed partial class Checker {
         locals.Clear();
         said.Clear();
         proved.Clear();
-        (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, wrapping, nobody) = (null, null, false, false, false, 0, 0, null, null, null, null, Span.At(-1), null, null, null, false, null);
+        (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, wrapping, nobody) = (null, [], false, false, false, 0, 0, null, null, null, null, Span.At(-1), null, null, null, false, null);
         read();
         scripting = script;
         (chosen, leftOpen, open, showing, tried, otherwises, behind, ahead, failing, fallback, before, refused, writing, unstored, counting, last, wrapping, nobody) = own;
@@ -547,13 +547,13 @@ public sealed partial class Checker {
             }
             if (every && generics.TryGetValue(fn.TextOf(n), out var several)) {
                 Everies(s, several, number, block.Value);
-            } else if (!every || fn.Child(SyntaxKind.Where) is null || AnyOf(fn) is not null) {
+            } else if (!every || fn.Child(SyntaxKind.Where) is null || AnyOf(fn).Count > 0) {
                 // A body that only moves and compares values of a type cannot tell one type from another, so that one type speaks for all of
                 // them (Bernardy, Jansson and Claessen, "Testing Polymorphic Properties", ESOP 2010).
-                leftOpen = AnyOf(fn) is { } any ? (any, Ty.U32) : null;
+                leftOpen = [.. AnyOf(fn).Select(o => (o.Name, Ty.U32))];
                 // Match overloaded declarations by syntax node rather than by name alone.
                 Sentences(s, module.Functions.FirstOrDefault(x => x.Syntax == fn && x.Of is null)?.Name ?? fn.TextOf(n), every, number, block.Value);
-                leftOpen = null;
+                leftOpen = [];
             }
         }
     }
@@ -703,6 +703,8 @@ public sealed partial class Checker {
             }, Stand(s.Span, ""));
             return null;
         }
+        entire = (s.Kind is SyntaxKind.Let or SyntaxKind.Var or SyntaxKind.Assign ? Right(s) : s.Kind is SyntaxKind.Return or SyntaxKind.Value ? s.Nodes.Select(n => (Syntax?)n).LastOrDefault() : null) is { } written
+            ? Ungroup(written).Span : null;
         if (Hands(s, result)) return Give(s, result);
         switch (s.Kind) {
             case SyntaxKind.Let or SyntaxKind.Var or SyntaxKind.Assign: {

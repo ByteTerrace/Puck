@@ -47,15 +47,15 @@ static unsafe class HeapLaws {
         export fn grow(h: ptr, count: u64) -> u64 {
           let heap = &Heaps.Heap(h)
           let list = stack(Lists.List(u64))
-          let map = stack(Maps.Map)
+          let map = stack(Maps.Index)
           var right: u64 = 0
           for i in 0..min(count, 1000000) {
             if not Rooms.push(to = &list, item = i * 3, from = &heap.source) { return 0 }
-            if not Rooms.put(into = &map, hash = Maps.hash_u64(value = i), number = i, from = &heap.source) { return 0 }
+            if not Rooms.put_number(into = &map, hash = hash(i), number = i, from = &heap.source) { return 0 }
           }
           for i in 0..min(count, 1000000) {
             let item = Lists.get(of = &list, index = i) else { return 0 }
-            if item == i * 3 and Maps.find(of = &map, hash = Maps.hash_u64(value = i), same = (n) { n == i }) != none { right = wrap(right + 1) }
+            if item == i * 3 and Maps.find(of = &map, hash = hash(i), same = (n) { n == i }) != none { right = wrap(right + 1) }
           }
           let items = room([u64; 0], &heap.source, list.items) else { return 0 }
           let slots = room([u64; 0], &heap.source, map.slots) else { return 0 }

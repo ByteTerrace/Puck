@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using Puck.Compiler;
-using Puck.Executables;
 using Puck.Formats;
 
 namespace Puck.Laws;
@@ -96,7 +95,7 @@ public static unsafe partial class NodeLaws {
             Assert.True(node.Succeeded, $"the node is refused:\n{string.Join('\n', node.Diagnostics)}");
             var launcher = Path.Combine(Scratch.Fresh("player"), OperatingSystem.IsWindows() ? "puck.exe" : "puck");
             List<Source> sources = [.. Players.StubSources(Paths.Root).Select(f => Files.Read(Paths.Root, f))];
-            Assert.Equal(0, Compiler.Program.Link(sources, OperatingSystem.IsWindows() ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, PeSubsystem.WindowsConsole, [], launcher), "exit code of the build of the launcher");
+            Assert.Equal(0, Compiler.Program.Link(sources, OperatingSystem.IsWindows() ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, false, [], launcher), "exit code of the build of the launcher");
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(launcher, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             return new(launcher, node);
         }

@@ -23,7 +23,7 @@ fn count_word(
   start: u32,
   end: u32,
   words: &Lists.List(Word),
-  places: &Maps.Map,
+  places: &Maps.Index,
   from: &Memory.Source,
 ) -> bool {
   let spelled = text[start..end] else { return false }
@@ -41,14 +41,14 @@ fn count_word(
     )
   }
   if words.count > Maps.most { return false }
-  return Rooms.put(into = &places, hash = hash, number = words.count, from = &from)
+  return Rooms.put_number(into = &places, hash = hash, number = words.count, from = &from)
       and Rooms.push(to = &words, item = Word(start = start, end = end, times = 1), from = &from)
 }
 
 /// Puts each word of `text`, which spaces part, once into `words`, in the order in which they first stand there.
 /// `words` is empty before. Returns `false` if `from` has no room for them.
 export fn count_words(text: [u8], words: &Lists.List(Word), from: &Memory.Source) -> bool {
-  let places = stack(Maps.Map)
+  let places = stack(Maps.Index)
   var start: u32 = 0
   for i in 0..length(text) bound 1000000 else { return false } {
     if text[i] != ' ' { continue }

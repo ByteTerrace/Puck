@@ -193,7 +193,7 @@ public sealed partial class Lowering {
         if (cycle is { Bound: > 0 }) b.CallsLeft = b.Parameter($"{FunctionSymbol.Made}calls", PType.Ptr);
         var results = f.Result.Leaves.ToArray();
         b.Run(f.Body);
-        return b.Finish(b.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f, b.Name), Holds = holds.Any(h => h != default) ? holds : [], Behind = f.Any is null ? [] : Behind(f) };
+        return b.Finish(b.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound, Takes = Taken(f, b.Name), Holds = holds.Any(h => h != default) ? holds : [], Behind = f.Any.Count == 0 ? [] : Behind(f) };
     }
 
     /// <summary>Bytes of the number of calls that are left, which the calls of a cycle count down in the frame of the function that entered it.</summary>
@@ -213,7 +213,7 @@ public sealed partial class Lowering {
             args.Add(left);
         }
         Value[] results = [.. again.Results.Select(t => b.Fresh(t))];
-        b.CallAgain(new Pir.Call(results, again.Name, args.ToArray()) { With = Taken(f, f.Name).Select(t => t is Behaviour takes ? new Filler.Function(takes.Name) : (Filler)new Filler.Type(new Ty.Open(f.Any!).Shape)).ToArray() });
+        b.CallAgain(new Pir.Call(results, again.Name, args.ToArray()) { With = [.. f.Any.Select(t => new Filler.Type(t.Shape)), .. Taken(f, f.Name).OfType<Behaviour>().Select(t => new Filler.Function(t.Name))] });
         return b.Finish(f.Name, again.Results, f.Effect, results) with {
             Inbound = f.Inbound, Takes = Taken(f, f.Name), Holds = again.Holds.Take(given.Count).ToArray(), Behind = again.Behind.Take(given.Count).ToArray(),
         };
@@ -265,6 +265,9 @@ public sealed partial class Lowering {
             Push = Pushes(pass) ? Frame.Name : null,
         };
     }
+
+    /// <summary>Whether <paramref name="s"/> may leave the block that it stands in, so that what follows it there may not run.</summary>
+    internal static bool MayLeave(Statement s) => Body.MayLeave(s);
 
     /// <summary>Lowering state for one function.</summary>
     sealed partial class Body {
@@ -411,7 +414,7 @@ public sealed partial class Lowering {
         internal static bool MayReturn(Statement s) => s is Leave || Inside(s).Any(MayReturn);
 
         /// <summary>True if <paramref name="s"/> may exit its block; inner loop break/continue stay inside.</summary>
-        static bool MayLeave(Statement s) => s is Leave or Break or Continue || Inside(s).Any(s is Branch ? MayLeave : MayReturn);
+        internal static bool MayLeave(Statement s) => s is Leave or Break or Continue || Inside(s).Any(s is Branch ? MayLeave : MayReturn);
 
         /// <summary>True if <paramref name="list"/> needs <c>left</c> (an exit precedes more statements or sits in a loop).</summary>
         static bool NeedsFlag(Seq<Statement> list, bool inLoop) {
@@ -1010,6 +1013,10 @@ public sealed partial class Lowering {
                     var (bits, mask) = (One(d.Bits), One(d.Mask));
                     return [Emit(v => new Deposit(v, bits, mask, d.Extracts), "t", d.Type.Held!)];
                 }
+                case Hashed h: {
+                    var (of, seed) = (Eval(h.A), h.Seed is null ? null : One(h.Seed));
+                    return [of.Any(v => v.Type.IsOpen) ? Emit(v => new HashValues(v, of, seed), "h", PType.Of(Kind.U64)) : Hashing.Of(of, seed, Emit, (type, n) => Constant(type, n))];
+                }
                 case ChecksumStep c: {
                     var (state, word) = (One(c.State), One(c.Word));
                     return [Emit(v => new Checksum(v, state, word), "t", PType.Of(Kind.U32))];
@@ -1386,8 +1393,8 @@ public sealed partial class Lowering {
             return values;
         }
 
-        /// <summary>What a call hands over for the type that its callee leaves open.</summary>
-        static Filler[] Given(Ty? with) => with is null ? [] : [new Filler.Type(with.Shape)];
+        /// <summary>What a call hands over for the types that its callee leaves open.</summary>
+        static Filler[] Given(Seq<Ty>? with) => [.. (with ?? []).Select(t => new Filler.Type(t.Shape))];
 
         Value[] Call(Invoke i) {
             if (i.Callee is Callee.Given || i.Args.Any(a => a is Handed)) return Giving(i);

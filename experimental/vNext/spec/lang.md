@@ -564,7 +564,7 @@ let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 ```
 
 - The body can move a `T`, keep it, return it, hand it on and compare it with
-  `==` and `!=`. It knows no member, no order and no size (`T049`): take a
+  `==` and `!=`, and take its [`hash`](#built-ins). It knows no member, no order and no size (`T049`): take a
   rule as a [behaviour](#behaviour-handed-to-a-function), and room as `room: &[T]`.
 - `T` stands for numbers, vectors, `bool`, enums, names of members and structs
   of these. A struct that holds an array stays in its place (`T011`): pass a
@@ -580,7 +580,8 @@ let slot = Lists.find_index(items = units, predicate = (it) { it.owner == 0 }) e
 - The function is checked once, where it stands, so its callers never see a
   mistake inside it. A `property` draws `u32` for `T`, since code that only moves and
   compares values treats all types alike.
-- One type parameter, and no other clause beside it but [facts](#facts).
+- `where K in any, V in any` leaves two types open, or more. A call finds each
+  on its own. No clause of another kind stands beside them but [facts](#facts).
 - Types that lie in memory alike share one copy of the code. It is the code
   of the function written out for that type, in shaders too.
 
@@ -593,7 +594,7 @@ export fn push(to: &Queue(T), it: T) -> bool where T in any { ... }
 state { orders: Queues.Queue(Order) }
 ```
 
-`Queue(Order)` is as any other struct in state, saves, edits and exports. Written as
+`Queue(Order)`, or `Table(Item, u32)` for two types, is as any other struct in state, saves, edits and exports. Written as
 `Queue(count = 1, ...)` it takes its type from the place it goes into, or
 from its members. A `raw` module cannot export functions that leave a type open.
 
@@ -720,6 +721,16 @@ See [arithmetic](arithmetic.md) for numeric operations, including
 Spell the wide operations `mul_wide`, `add_carry` and `sub_borrow`. `mul_wide` takes two integers of 64 or
 of 128 bits. The other two take `a`, `b` and a boolean `carry` or `borrow`. They return `sum` and
 `carry` or `difference` and `borrow`.
+
+`hash(x)` gives a `u64` for a value of any type that [`any`](#a-type-left-open) stands for, and equal values
+have equal hashes: that of a struct is made of its members in their order, never of the bytes between them. It is
+[the same](arithmetic.md#3-integers) on every machine and in every build. Each bit of `x` changes about half of the
+high bits. `hash(x, seed)` begins from a `u64` that you give, and `hash(x)` from 0. A seed that nobody else knows keeps
+someone who picks the values from picking many with one hash. As a proof of what a value was it is too weak: for that,
+take the module Sha256. It is not in shaders (`E003`).
+
+A map of the module Maps finds its keys by `hash` and `==`. It goes through them in the order in which they came and never
+by a hash, so what a simulation does cannot depend on one.
 
 `clamp(x)` uses the destination’s inclusive lane bounds, including a
 parameter, result or conversion target. Without a narrower range, an
@@ -1331,6 +1342,11 @@ variant and payload. Enums have no ordering.
 `match` covers every variant without `else`. A match arm lists one or
 more unqualified variants or binds one payload by value (`deck(d)`).
 See [payload references](#proofs-and-lifetimes).
+
+A `match` is also a value, as in `let price = match kind { worker { 3 } bow { 9 } }`:
+each arm ends with its value, or leaves with `return`, `break` or
+`continue`. An arm may leave only where the match is the whole value of its
+statement, since nothing after it runs then.
 
 In state, initialize enums even inside structs. One initializer fills
 nested arrays (`rows: [[At; 4]; 2] = .shelf`). For [migration](layout.md#7-zeroing-and-what-migrations-derive),

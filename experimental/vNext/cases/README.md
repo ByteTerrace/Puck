@@ -70,4 +70,5 @@ is. Another is a part of one: each of its paragraphs has to read as module items
 | `widths.puck` | sums, differences and products at the edges of their types, right where a step alone would leave the type | exact width |
 | `once.puck` | arguments that count how often they are worked out: once each, however often their value is read | effects in arguments |
 | `scripts.puck` | rides, homes, squads and drawings that wait | `script` in structs, arrays and populations, `wait`, `until`, locals that a wait keeps |
+| `shop.puck` | the prices of items and what stands on each place of the shelves | `Maps.Map(K, V)` with an enum and a struct for keys, a walk in the order in which they came |
 | `fleets.puck` | ships with crews of their own, whose names lead to nobody in another crew | a population in a member of another |

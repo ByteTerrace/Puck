@@ -13,8 +13,8 @@ public sealed partial class Lowering {
     static Seq<Opening> Taken(FunctionSymbol f, string name) => [.. Types(f, name), .. f.Parameters.Where(p => p.Type is Ty.Behaviour).Select(p => (p, (Ty.Behaviour)p.Type)).Select(x =>
         (Opening)new Behaviour(Called(name, x.p), x.Item2.Takes.SelectMany(t => t.Type.Leaves).ToArray(), x.Item2.Gives.Leaves.ToArray()))];
 
-    /// <summary>The type that <paramref name="f"/> leaves open. A block in it leaves the same one open.</summary>
-    static Opening[] Types(FunctionSymbol f, string name) => f.Any is { } any ? [new AnyType($"{name}{FunctionSymbol.Made}of{FunctionSymbol.Made}{any}")] : [];
+    /// <summary>The types that <paramref name="f"/> leaves open. A block in it leaves the same ones open.</summary>
+    static Opening[] Types(FunctionSymbol f, string name) => [.. f.Any.Select(t => new AnyType($"{name}{FunctionSymbol.Made}of{FunctionSymbol.Made}{t.Name}"))];
 
     /// <summary>The function and the blocks written in it, which run with its effect.</summary>
     static IEnumerable<Function> Beside(Function f) => f.Blocks.Count == 0 ? [f] : [f with { Blocks = Seq<Function>.Empty }, .. f.Blocks.Select(b => b with { Effect = f.Effect, Push = f.Push })];
