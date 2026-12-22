@@ -218,7 +218,7 @@ After three attempts, or if there is no session to continue, it reports
   lead then has to rewrite the branch, so never write one.
   On Windows the low-integrity sandboxes
   deny MSYS shared object creation and WSL access. Send Linux checks to the
-  lead on the Steam Machine. Linked agent worktrees cannot push.
+  lead on the Steam Machine. An agent worktree can push its own branch.
 - Starting runs also needs the shared `.claude/agents` store. Runs acquire no
   build or GPU lease for their work. Allow writes to the shared `.claude/leases`
   and take the appropriate lease for heavy work.
