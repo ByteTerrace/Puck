@@ -48,7 +48,7 @@ public static class Runner {
         new("x86/model", ModelLaws.Model),
         new("x86/deposits", DepositLaws.Deposits, DepositLaws.Sample),
         new("x86/tables", TableLaws.Tables, TableLaws.Sample),
-        new("x86/divisible", DivisibleLaws.Check, DivisibleLaws.Check),
+        new("x86/rules", RuleLaws.Check, RuleLaws.Check),
         new("x86/abreast", AbreastLaws.Check, AbreastLaws.Check, Within: 180),
         new("abi/calls", AbiLaws.Calls),
         new("fixed/tables", FixedLaws.Tables),

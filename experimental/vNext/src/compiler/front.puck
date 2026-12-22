@@ -26,6 +26,7 @@ import Pieces
 import Pir
 import PirText
 import Resources
+import Rules
 import Shaders
 import Texts
 import Uses
@@ -124,6 +125,37 @@ export fn tally(uses: [Uses.Use], by: &Pages.System) -> ptr {
   if Uses.tally(uses = uses, to = &made.ranked, from = &made.arena.source) { return place }
   Arenas.close(of = &made.arena)
   return null
+}
+
+/// Rules that were read (`Rules.read`). They lie at the start of their own arena.
+export struct Ruled {
+  arena: Arenas.Arena
+  /// None where the text has a mistake.
+  terms: Lists.List(Rules.Term)
+}
+
+/// Reads the rules in `text`, or for an empty one those of the compiler. Returns the address of the `Ruled`, or null if
+/// the system gives no memory.
+export fn rules(text: [u8], by: &Pages.System) -> ptr {
+  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Ruled))
+  if u64(place) == 0 { return null }
+  let made = &view_from_pointer(&[Ruled], place, 1)[0]
+  let given = if length(text) == 0 then Rules.table else text
+  if let _ = Rules.read(text = given, to = &made.terms, from = &made.arena.source) { made.terms.count = 0 }
+  return place
+}
+
+/// The address of the `Rules.Term` with the number `at`, or null behind the last.
+export fn term(of: &Ruled, at: u32) -> ptr {
+  let terms = Lists.used(of = &of.terms)
+  let one = &terms[at] else { return null }
+  return address(one)
+}
+
+/// Tries the rules of `of` on the first of the `count` operations in `nodes`, which has room behind them
+/// (`Rules.rewrite`).
+export fn rewrite(of: &Ruled, nodes: &[Rules.Node], count: u32) -> u32 {
+  return Rules.rewrite(terms = Lists.used(of = &of.terms), nodes = &nodes, count = count, root = 0)
 }
 
 /// A flat copy of the intermediate code, and room for its pieces.
