@@ -64,6 +64,8 @@ foreign sysv "libc.so.6" {
     argument: ptr,
   ) -> i32 as "pthread_create" version "GLIBC_2.34"
   fn sys_pthread_detach(thread: u64) as "pthread_detach" version "GLIBC_2.34"
+  fn sys_pthread_self() -> u64 as "pthread_self" version "GLIBC_2.2.5"
+  fn sys_pthread_kill(thread: u64, signal: i32) -> i32 as "pthread_kill" version "GLIBC_2.34"
   fn sys_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
   fn sys_sigaction(signal: i32, action: ptr, before: ptr) as "sigaction" version "GLIBC_2.2.5"
 }
@@ -205,23 +207,23 @@ export fn no_directory_sync() -> bool {
 
 export fn remove(path: ptr) -> bool { return sys_unlink(path = path) == 0 }
 
-foreign puck { fn owned_file(name: ptr) -> bool }
+foreign puck { fn visit_file(given: ptr, name: ptr) }
 
-/// Deletes non-directory entries in `path` (up to 700 bytes) for which callback `owned` returns `true`.
-export fn remove_files(path: ptr, owned: ptr) {
+/// Calls `visit` with `given` and the name of each entry in `path` that is not a directory. `visit` may delete the
+/// file. Returns `false` if the names could not all be read. A directory that is not there has none.
+export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
   let directory = sys_opendir(path = path)
-  if directory == null { return }
-  let name = stack(1024)
-  let n = min(Bytes.append_c_string(to = name, at = 0, text = path), 700)
-  store(u8, name + n, '/')
-  for i in 0..4294967295 {
+  if directory == null { return absent() }
+  // Only errno, which nothing resets, tells an error from the end.
+  while true unbounded {
+    store(i32, sys_errno(), 0)
     let found = sys_readdir(directory = directory)      // Linux dirent: d_type at 18 (DT_DIR = 4), d_name at 19.
     if found == null { break }
-    if load(u8, found + 18) == 4 or not owned_file(at = owned, name = found + 19) { continue }
-    let _ = Bytes.append_c_string(to = name, at = n + 1, text = found + 19)
-    let _ = remove(path = name)
+    if load(u8, found + 18) != 4 { visit_file(at = visit, given = given, name = found + 19) }
   }
+  let whole = errno() == 0
   sys_closedir(directory = directory)
+  return whole
 }
 
 export fn create_dir(path: ptr) -> bool { return sys_mkdir(path = path, mode = 493) == 0 }
@@ -476,21 +478,21 @@ export fn processors() -> u32 {
   return max(sum(for i in 0..16 { popcount(load(u64, mask + i * 8)) }), 1)
 }
 
-/// Returns the Linux thread ID (gettid).
-export fn thread_id() -> u64 { return sys_syscall(186) & 0x7FFFFFFF }
+/// Returns what tells this thread from the others of the process. It asks libc and not the kernel, because every tick
+/// of a world asks (`Faults.run_tick`).
+export fn thread_id() -> u64 { return sys_pthread_self() }
 
 /// Ends the call of `Faults` at `call` if it is behind the step that ended its loop when its thread hears of it
 /// (SIGUSR1). Otherwise the thread goes on, and the caller may ask again.
 export fn stop(call: ptr) {
   let thread = atomic_add(u64, address(Faults.Call(call).thread), 0)
-  if thread != 0 { let _ = sys_syscall(tkill, wrap(i64(thread)), stop_request) }
+  if thread != 0 { let _ = sys_pthread_kill(thread = thread, signal = stop_request) }
 }
 
 /// Wakes up to `count` threads waiting at `at` via `FUTEX_WAKE_PRIVATE` (`0xFFFFFFFF` wakes all).
 export fn wake(at: ptr, count: u32) { let _ = sys_syscall(futex, at, 129, min(count, 0x7FFFFFFF)) }
 
 const futex: i64 = 202
-const tkill: i64 = 200
 
 // First two fields match the ABI quit cell; the third says whether the handlers are installed.
 struct Quit { asked: u32 bell: ptr listens: u32 }
@@ -585,7 +587,7 @@ export fn end_by_fault(call: ptr) {
       else if ended.cause == .division then arithmetic_exception
       else illegal_instruction
   forget_faults(signal = signal)
-  let _ = sys_syscall(tkill, wrap(i64(thread_id())), signal)
+  let _ = sys_pthread_kill(thread = thread_id(), signal = signal)
 }
 
 /// Installs `SIGTERM`, `SIGINT`, and `SIGHUP` quit handlers (with `SA_RESTART`) and the handler that hears faults (once

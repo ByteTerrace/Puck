@@ -20,16 +20,12 @@ public static partial class StubLaws {
             var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
             channel.Release(1, a.Bytes, worlds: [("cave000", plan)]);
             var store = StoreAt("copies-full", channel, a);
-            var full = Enumerable.Range(0, 120).Select(i => new InstallRecord.World(Cave($"cave{i:D3}", '1'))).ToArray();
+            var full = Enumerable.Range(0, 500).Select(i => new InstallRecord.World(Cave($"cave{i:D3}", '1'))).ToArray();
             (InstallRecord.Of(store) with { Worlds = full }).Write(store);
             channel.Release(2, a.Bytes, worlds: [("slice", plan)]);
-            var tape = new Recording(mine.Of, new[] { TickInput.Empty(1) }).Encode();
-            var name = Digest.Of(tape).ToString();
-            File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Path.Combine(store, "saves")).FullName, name), tape);
-            var replay = Run("run", store, "--play", "slice", name);
             var next = Select(store);
-            Assert.True(replay.Output.Contains("REL33", StringComparison.Ordinal) && next.Exit == 0 && InstallRecord.Of(store).Sequence == 1,
-                $"full world table: expected replay REL33, next exit 0 and release sequence 1:\n{replay.Output}\nnext launch: {next.Output}");
+            Assert.True(next.Exit == 0 && InstallRecord.Of(store) is { Sequence: 2, Worlds.Count: 501 },
+                $"500 worlds that the release has no more: expected release sequence 2 and one more world:\n{next.Output}");
         }
         await using (var channel = new TestChannel()) {
             var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
@@ -37,29 +33,28 @@ public static partial class StubLaws {
             var store = StoreAt("copies-long", channel, a);
             var files = InstallRecord.Files(store);
             File.AppendAllText(files[1], "x");
-            Says(Run("run", store), 0, "release 1\n", "making a world beside an overlong copy");
+            var second = channel.Release(2, a.Bytes, worlds: [("slice", plan)]);
+            Says(Run("run", store), 0, $"accepted head 2 {second.Name}\nrelease 2\n", "an update beside an overlong copy");
             File.Delete(files[0]); // discard copy 0 and inspect the previously overlong copy alone
-            Assert.Equal("slice", InstallRecord.Of(store).Worlds.Single().Of.Family, "repaired copy 1 must contain the `slice` world");
+            Assert.Equal((2ul, "slice"), (InstallRecord.Of(store).Sequence, InstallRecord.Of(store).Worlds.Single().Of.Family), "the release of repaired copy 1, and its world");
         }
         await using (var channel = new TestChannel()) {
             var plan = WorldPlan(Encoding.ASCII.GetBytes("a"), Encoding.ASCII.GetBytes("b"));
             channel.Release(1, a.Bytes, Teller, worlds: [("slice", plan)]);
             var store = StoreAt("copies-held", channel, a);
-            var old = InstallRecord.Of(store) with { Server = "", Worlds = new[] { mine } };
-            old.Write(store);
-            var file = InstallRecord.Files(store)[1];
-            var other = old with { Worlds = new[] { theirs } };
-            File.WriteAllBytes(file, other.Encode());
+            (InstallRecord.Of(store) with { Server = "", Worlds = new[] { mine } }).Write(store);
+            var file = mine.Files(store)[1];
+            File.WriteAllBytes(file, theirs.Encode());
             var split = Run("run", store);
             Assert.True(split.Exit == 1 && split.Output.Contains("REL17", StringComparison.Ordinal),
-                $"conflicting records with equal record number must fail with REL17, got {split.Exit}: {split.Output}");
-            File.WriteAllBytes(file, (other with { Number = old.Number + 1 }).Encode());
+                $"conflicting entries with equal number must fail with REL17, got {split.Exit}: {split.Output}");
+            File.WriteAllBytes(file, (theirs with { Number = mine.Number + 1 }).Encode());
             if (OperatingSystem.IsWindows()) {
                 using var held = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
                 held.Lock(16, 1);
                 var ran = Run("run", store);
-                Assert.True(ran.Exit == 1 && ran.Output.Contains("cannot read the install record", StringComparison.Ordinal),
-                    $"locked newer copy must exit 1 and report an unreadable install record, got {ran.Exit}: {ran.Output}");
+                Assert.True(ran.Exit == 1 && ran.Output.Contains("cannot read index-a/", StringComparison.Ordinal),
+                    $"locked newer copy must exit 1 and report an unreadable entry, got {ran.Exit}: {ran.Output}");
             }
             Says(Run("run", store), 0, $"11111111 {Hex(theirs.Newer)[..8]}\n", "the readable newer copy wins");
         }
@@ -127,53 +122,57 @@ public static partial class StubLaws {
             File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(made, "saves")).FullName, "a save"), "");
             return made;
         }));
-        var whole = File.ReadAllBytes(InstallRecord.Files(stores.First())[0]);
         var right = string.Join('\n', worlds.Select(w => $"{w.Of.Nonce[..8]} {Hex(w.Newer)[..8]}").Order()) + "\n";
         string Told(Ran ran) => string.Join('\n', ran.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Order()) + "\n";
         Assert.Equal(right, Told(Run("run", stores.First())), "expected nonce and checkpoint prefixes for both boot worlds");
-        // Test the header, first world, trailing digest and intervening byte offsets divisible by 101.
-        var places = Enumerable.Range(0, whole.Length).Where(i => i < InstallRecord.HeaderSize + 240 || i >= whole.Length - 32 || i % 101 == 0);
-        var cases = places.SelectMany(i => new (string What, byte[] Bytes)[] {
-            ($"byte {i} changed", [.. whole[..i], (byte)(whole[i] ^ 1), .. whole[(i + 1)..]]),
-            (i % 3) switch {
-                0 => ($"byte {i} taken out", [.. whole[..i], .. whole[(i + 1)..]]),
-                1 => ($"byte {i} doubled", [.. whole[..i], whole[i], .. whole[i..]]),
-                _ => ($"cut after {i} bytes", whole[..i]),
-            },
-        }).SelectMany((c, k) => new[] { (What: $"{c.What} in one copy", Copies: k % 2 == 0 ? new[] { c.Bytes, whole } : [whole, c.Bytes], Runs: true), ($"{c.What} in both", [c.Bytes, c.Bytes], false) }).ToArray();
+        // The record, and the entry of a world.
+        var kinds = new Func<string, string[]>[] { InstallRecord.Files, worlds[0].Files };
+        var cases = kinds.SelectMany(files => {
+            var whole = File.ReadAllBytes(files(stores.First())[0]);
+            return Enumerable.Range(0, whole.Length).SelectMany(i => new (string What, byte[] Bytes)[] {
+                ($"byte {i} changed", [.. whole[..i], (byte)(whole[i] ^ 1), .. whole[(i + 1)..]]),
+                (i % 3) switch {
+                    0 => ($"byte {i} taken out", [.. whole[..i], .. whole[(i + 1)..]]),
+                    1 => ($"byte {i} doubled", [.. whole[..i], whole[i], .. whole[i..]]),
+                    _ => ($"cut after {i} bytes", whole[..i]),
+                },
+            }).SelectMany((c, k) => new[] { (Files: files, Whole: whole, What: $"{c.What} in one copy", Copies: k % 2 == 0 ? new[] { c.Bytes, whole } : [whole, c.Bytes], Runs: true), (files, whole, $"{c.What} in both", [c.Bytes, c.Bytes], false) });
+        }).ToArray();
         var wrong = new ConcurrentQueue<string>();
-        bool Lies(string store, byte[][] copies) => InstallRecord.Files(store).Zip(copies).All(c => File.ReadAllBytes(c.First).AsSpan().SequenceEqual(c.Second));
-        void Damage(string store, byte[][] copies) {
-            foreach (var (file, bytes) in InstallRecord.Files(store).Zip(copies)) File.WriteAllBytes(file, bytes);
+        static bool Lies(string[] files, byte[][] copies) => files.Zip(copies).All(c => File.ReadAllBytes(c.First).AsSpan().SequenceEqual(c.Second));
+        static void Damage(string[] files, byte[][] copies) {
+            foreach (var (file, bytes) in files.Zip(copies)) File.WriteAllBytes(file, bytes);
         }
         bool Refused(Ran ran, string store) => ran.Exit == 1 && ran.Output.StartsWith("refused REL17: ", StringComparison.Ordinal) && ran.Output.Contains($"{store.Replace('\\', '/')}/saves", StringComparison.Ordinal);
         await Parallel.ForEachAsync(cases, new ParallelOptions { MaxDegreeOfParallelism = stores.Count }, (c, _) => {
             Assert.True(stores.TryTake(out var store), "no free test store available for worker");
-            Damage(store!, c.Copies);
+            Damage(c.Files(store!), c.Copies);
             var ran = Run("run", store!.Replace('\\', '/'));
             if (c.Runs ? ran.Exit != 0 || Told(ran) != right : !Refused(ran, store)) wrong.Enqueue($"{c.What}: exit {ran.Exit}: {ran.Output.ReplaceLineEndings(" | ")}");
-            if (!Lies(store, c.Copies)) wrong.Enqueue($"{c.What}: the record was written");
+            if (!Lies(c.Files(store), c.Copies)) wrong.Enqueue($"{c.What}: the files were written");
+            Damage(c.Files(store), [c.Whole, c.Whole]);
             stores.Add(store);
             return ValueTask.CompletedTask;
         });
-        Console.WriteLine($"stub/record-every-byte: {cases.Length} launches over {whole.Length}-byte record, {wrong.Count} failures");
+        Console.WriteLine($"stub/record-every-byte: {cases.Length} launches over a {InstallRecord.Size}-byte record and a {InstallRecord.World.Size}-byte entry, {wrong.Count} failures");
         Assert.True(wrong.IsEmpty, $"{wrong.Count} failures (first 4): {string.Join("; ", wrong.Take(4))}");
         // With saves present, refuse two damaged copies, no record or even one newer version. Preserve the files.
         var last = stores.First().Replace('\\', '/');
+        var whole = cases[0].Whole;
         var newer = whole[..^32];
         newer[14]++;
         newer = [.. newer, .. Digest.Of(newer).Bytes];
-        foreach (var (what, copies, says) in new[] { ("both damaged", cases[^1].Copies, "saves"), ("none", null, "saves"), ("a newer one", [whole, newer], "newer Puck"), ("a newer one", [newer, newer], "newer Puck") }) {
+        foreach (var (what, copies, says) in new[] { ("both damaged", cases[1].Copies, "saves"), ("none", null, "saves"), ("a newer one", [whole, newer], "another version"), ("a newer one", [newer, newer], "another version") }) {
             foreach (var (by, args) in new[] { ("the selector", new[] { last }), ("an install", ["install", last, channel.At, "test", a.Hex]) }) {
                 if (copies is null) foreach (var file in InstallRecord.Files(last)) File.Delete(file);
-                else Damage(last, copies);
+                else Damage(InstallRecord.Files(last), copies);
                 var ran = Select(args);
                 Assert.True(ran.Exit == 1 && ran.Output.Contains($"refused REL17: ", StringComparison.Ordinal) && ran.Output.Contains(says, StringComparison.Ordinal), $"{by} with {what} record must fail with REL17 mentioning '{says}'; exit {ran.Exit}: {ran.Output}");
-                Assert.True(copies is null ? !InstallRecord.Files(last).Any(File.Exists) : Lies(last, copies), $"{by} must not modify {what} record");
+                Assert.True(copies is null ? !InstallRecord.Files(last).Any(File.Exists) : Lies(InstallRecord.Files(last), copies), $"{by} must not modify {what} record");
             }
         }
         // Restoring one valid copy must restore the expected boot log for both worlds.
-        Damage(last, [whole, []]);
+        Damage(InstallRecord.Files(last), [whole, []]);
         Assert.Equal(right, Told(Run("run", last)), "expected both boot entries after restoring one copy");
     }
 }

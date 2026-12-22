@@ -13,6 +13,7 @@ import Bytes
 import Faults
 import Http
 import Gates
+import Identities
 import Saves
 import Team
 import Terminal
@@ -489,9 +490,9 @@ fn save(body: ptr, from: ptr, snapshot: ptr, count: u64, wanted: ptr, name: ptr)
   ))
 }
 
-// forget: takes a world that a question started out of the install record, with its saves (`spec/release.md` §4); returns
-// a Saves.Kept code.
-fn forget(world: ptr) -> u32 { return u32(Saves.forget(world = digest_at(world))) }
+// forget: takes a world that a question started out of the index, with its saves (`spec/release.md` §4); returns a
+// Saves.Kept code.
+fn forget(identity: ptr) -> u32 { return u32(Saves.forget(of = &Identities.Identity(identity))) }
 
 // saved: opens a local save or recording without network access. Sets *view and *length until release().
 // Returns 0 if verified, 1 if absent, 2 if hash verification failed, or 4 if unreadable.

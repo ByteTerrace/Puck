@@ -14,7 +14,7 @@
 ///     selector setup <dir> <server> <channel> <digest>
 ///
 /// Copies this selector into <dir>, then performs an initial install there.
-raw module Selector takes Bytes, Cas, Cpu, Faults, Gates, Http, Identities, Os, Records, Terminal
+raw module Selector takes Boots, Bytes, Cas, Cpu, Faults, Gates, Http, Identities, Os, Records, Terminal
 import Os
 import Bytes
 import Cas
@@ -183,7 +183,7 @@ fn place_self() -> bool {
     return false
   }
   let path = Cas.program_path(after = "/selector", name = "", end = "", out = stack([u8; 1024]))
-  let placed = Cas.write_program(path = path, program = program.rest)
+  let placed = Cas.write_file(path = path, bytes = program.rest, runs = true)
   Cas.drop(file = program.rest)
   if not placed { let _ = refused(text = "refused: the selector could not be placed") }
   return placed
@@ -219,7 +219,8 @@ fn try_stub(r: &Records.Record) -> Next {
     if marked != .kept { return unkept(replaced = marked) }
     let ended: u32? = run_stub(trial = true, program = staged, name = staged)
     let code = ended else 0xFFFFFFFF
-    if not Records.read(to = &r) { return .ended(Records.refuse()) }
+    let found = Records.read(to = &r)
+    if found != .whole { return .ended(Records.refuse(found = found)) }
     if r.active == staged { return if code == 2 then .again else .ended(code) }
     if r.trial != staged { return .again }
     // If spawning failed or every world was busy (`no_world_free`), the trial did not run; reset attempts and keep
@@ -267,7 +268,8 @@ fn launch() -> u32 {
   Http.set_server(at = if given then address(server) else address(r.server))
   if not Terminal.enter(create = false, who = "the selector") { return 1 }
   for round in 0..16 {
-    if not Records.read(to = &r) { return Records.refuse() }
+    let found = Records.read(to = &r)
+    if found != .whole { return Records.refuse(found = found) }
     if not Views.is_zero(of = r.trial) {
       match try_alone(r = &r) {
         again { continue }
@@ -322,7 +324,7 @@ fn install(channel: [u8], name: [u8; 32]) -> u32 {
     return refused(text = "refused REL27: the stub's signature is not as good as the selector's")
   }
   let path = Cas.program_path(after = "/tmp/puck-", name = name, end = "", out = stack([u8; 1024]))
-  if not Cas.write_program(path = path, program = program.rest) {
+  if not Cas.write_file(path = path, bytes = program.rest, runs = true) {
     return refused(text = "refused: the stub could not be written")
   }
   if not accepts(path = path, channel = channel, name = name) {

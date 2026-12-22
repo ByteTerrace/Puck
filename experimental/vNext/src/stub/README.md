@@ -29,8 +29,8 @@ and the process ends (`SIGILL` on Linux, an illegal instruction on Windows).
 
 ## Kills
 
-A kill (SIGKILL, `TerminateProcess`) starts no checkpoint. If it interrupts a quit, the newest whole copy of the
-install record decides which checkpoint the next launch sees.
+A kill (SIGKILL, `TerminateProcess`) starts no checkpoint. If it interrupts a quit, the newest whole copy of a world's
+entry in the index decides which checkpoint the next launch sees.
 
 ## Limits across interfaces
 

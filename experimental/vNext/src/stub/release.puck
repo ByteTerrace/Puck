@@ -13,7 +13,7 @@ export enum Refusal: u32 {
   none = 0
   /// The text of the manifest or certificate is not canonical.
   form = 1 ended = 2 hash = 3 number = 4 channel = 5 unsorted = 6 platform = 7 parent = 8 byte = 9 scheme = 18 high = 19
-  range = 20 key = 21 worlds = 32
+  range = 20 key = 21
   /// Signer certificate has wrong root key, is unauthorized for the channel, expired, or failed signature verification.
   other_root = 11 no_signer = 12 expired = 13 unsigned = 14
   /// Head does not descend from the installed manifest, is not newer, or targets a different channel.
@@ -47,9 +47,6 @@ export struct Certificate {
   /// Signed certificate prefix slice verified against `root`.
   signed: [u8] signature: [u8; 96]
 }
-
-/// Maximum number of world entries allowed in one manifest.
-export const worlds_most: u32 = 120
 
 // The lines of a text, read in their order. Once one is refused, refused keeps the first reason, and what is read is
 // worth nothing.
@@ -154,8 +151,7 @@ fn roles(l: &Lines, key: [u8], m: &Manifest) {
   let hash = stack([u8; 32])
   let worlds = key == "world "
   var previous: [u8] = ""
-  var n: u32 = 0
-  while is_next(&l, key) bound 65536 {
+  while is_next(&l, key) bound 1048576 {
     take(&l, key)
     let name = word(&l)
     let digits = word(&l)
@@ -169,13 +165,11 @@ fn roles(l: &Lines, key: [u8], m: &Manifest) {
     let _ = number(&l, bytes)
     if not Views.is_less(a = previous, b = name) { refuse(&l, .unsorted) }
     previous = name
-    n += 1
     if key == "stub " and name == Os.system {
       m.stub = hash
       m.has_stub = true
     }
   }
-  if worlds and n > worlds_most { refuse(&l, .worlds) }
 }
 
 // Parses sorted "object <hash> <size>" lines and rejects any digest that is already in one of the role lines in roled.
@@ -194,8 +188,7 @@ fn objects(l: &Lines, roled: [u8]) {
     let r = stack(Texts.Cursor)
     let role = stack(Listed)
     r.rest = roled
-    // win/linux stubs and nodes, and the worlds.
-    while next_listed(r = &r, to = &role) bound 4 + worlds_most { if role.digits == digits { twice = true } }
+    while next_listed(r = &r, to = &role) bound 1048576 { if role.digits == digits { twice = true } }
   }
   if twice { refuse(&l, .unsorted) }
 }

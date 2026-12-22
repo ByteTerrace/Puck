@@ -6,6 +6,7 @@
 /// Paths use UTF-8 with `/` separators; store roots are limited to 512 bytes (checked by the launcher and selector).
 /// This module is `raw` because it passes paths to OS calls and loads files into OS-reserved pages.
 raw module Cas
+import Boots
 import Os
 import Bytes
 import Sha256
@@ -35,7 +36,7 @@ export enum Taken {
   taken
   busy             /// another process holds the world lock
   unasked          /// creating worlds/ or locking failed with a non-contention error
-  full             /// the lock failed and the deferred-world list (127 entries) could not be reserved or is full
+  full             /// the lock failed and the list of deferred worlds could not be reserved or is full
 }
 
 /// Handle for a temporary file being written under tmp/.
@@ -98,18 +99,24 @@ export fn failure() -> ptr {
 /// Formats `root()` + `after` + lowercase hex of `name` into `out` (NUL-terminated, truncated at 1,023 bytes). Returns
 /// the address of `out`.
 export fn path_of(after: [u8], name: [u8], out: &[u8; 1024]) -> ptr {
-  return joined(after = after, name = name, end = "", suffix = "", out = &out)
+  return joined(folder = root(), after = after, name = name, end = "", suffix = "", out = &out)
+}
+
+/// Formats the path of the file in `folder` that is called by the lowercase hex of `name` into `out`, as `path_of`
+/// does.
+export fn path_in(folder: ptr, name: [u8], out: &[u8; 1024]) -> ptr {
+  return joined(folder = Bytes.borrow_c_string(p = folder), after = "/", name = name, end = "", suffix = "", out = &out)
 }
 
 /// Formats the path of a program into `out` as `path_of` does, with `end` and `Os.suffix` behind `name`.
 export fn program_path(after: [u8], name: [u8], end: [u8], out: &[u8; 1024]) -> ptr {
-  return joined(after = after, name = name, end = end, suffix = Os.suffix, out = &out)
+  return joined(folder = root(), after = after, name = name, end = end, suffix = Os.suffix, out = &out)
 }
 
-fn joined(after: [u8], name: [u8], end: [u8], suffix: [u8], out: &[u8; 1024]) -> ptr {
+fn joined(folder: [u8], after: [u8], name: [u8], end: [u8], suffix: [u8], out: &[u8; 1024]) -> ptr {
   let w = stack(Texts.Writer)
   w.to = &out[0..1023]
-  Texts.write(w = &w, text = root())
+  Texts.write(w = &w, text = folder)
   Texts.write(w = &w, text = after)
   Texts.write_hex(w = &w, bytes = name)
   Texts.write(w = &w, text = end)
@@ -152,7 +159,9 @@ fn ensure() -> bool {
   return make_folder("", "") and make_folder("/objects", "") and make_folder("/saves", "") and make_folder("/tmp", "")
 }
 
-positional fn make_folder(after: [u8], name: [u8]) -> bool {
+/// Creates the folder `root()` + `after` + lowercase hex of `name` if it is not there. Returns `false` after recording
+/// any error.
+export positional fn make_folder(after: [u8], name: [u8]) -> bool {
   let path = path_of(after = after, name = name, out = stack([u8; 1024]))
   return Os.make_dir(path = path) or note(what = "mkdir", path = path)
 }
@@ -167,6 +176,20 @@ fn temporary_name(name: ptr) -> bool {
   if length(r.rest) == 32 { return Bytes.decode_hex(to = stack(16), from = digits, count = 16) }
   let program = Texts.read_bytes(r = &r, count = 64) else { return false }
   return r.rest == Os.suffix and Bytes.decode_hex(to = stack(32), from = digits, count = 32)
+}
+
+// Deletes the file `name` of the folder `tmp` if this store left it there.
+fn sweep(tmp: ptr, name: ptr) {
+  if not temporary_name(name = name) { return }
+  let path = joined(
+    folder = Bytes.borrow_c_string(p = tmp),
+    after = "/",
+    name = "",
+    end = Bytes.borrow_c_string(p = name),
+    suffix = "",
+    out = stack([u8; 1024]),
+  )
+  let _ = Os.remove(path = path)
 }
 
 /// Outcome of joining a local store: success, unsupported directory sync, or unsupported file locking.
@@ -201,7 +224,7 @@ fn join() -> bool {
   if alone != 0 {
     if not unsupported {
       let tmp = path_of(after = "/tmp", name = "", out = stack([u8; 1024]))
-      Os.remove_files(path = tmp, owned = address(temporary_name))
+      let _ = Os.each_file(path = tmp, given = tmp, visit = address(sweep))
     }
     Os.close(file = alone)
   }
@@ -218,7 +241,7 @@ fn join() -> bool {
 }
 
 // Worlds whose lock failed with a non-contention error; take_world appends and can_save removes them once locked.
-struct Unlocked { count: u32 in 0..=127 worlds: [[u8; 32]; 127] }
+struct Unlocked { count: u32 in 0..=Boots.worlds_most worlds: [[u8; 32]; Boots.worlds_most] }
 
 /// Acquires an OS file lock for world `id`, retrying contention until `until`. Keeps the handle open so the OS releases
 /// the lock on exit. Records `id` for `can_save` on `Taken.unasked`, or returns `Taken.full` if the list cannot be
@@ -231,7 +254,7 @@ export fn take_world(id: [u8; 32], until: u64) -> Taken {
   if s.unlocked == null { return .full }
   let list = &Unlocked(s.unlocked)
   let n = list.count
-  if n >= 127 { return .full }
+  if n >= Boots.worlds_most { return .full }
   list.worlds[n] = id
   list.count = n + 1
   return .unasked
@@ -494,13 +517,14 @@ export fn remove_save(name: [u8; 32]) -> bool {
   return Os.remove(path = object_path(folder = .saves, name = name, out = stack([u8; 1024]))) or Os.absent()
 }
 
-/// Writes executable `program` via tmp/, marks it executable, flushes, renames onto `path`, and syncs directories.
-export fn write_program(path: ptr, program: [u8]) -> bool {
+/// Writes `bytes` via tmp/, flushes, renames onto `path`, and syncs directories: whatever cuts this short, no part of a
+/// file is ever at `path`. `runs` marks the file as a program.
+export fn write_file(path: ptr, bytes: [u8], runs: bool) -> bool {
   let w = stack(Writer)
-  if not wrote(w = &w, bytes = program) { return false }
+  if not wrote(w = &w, bytes = bytes) { return false }
   // Set execute permission before rename so a crash cannot expose a non-executable binary at path.
-  let runs = Os.make_executable(path = address(w.path)) or note(what = "chmod", path = address(w.path))
-  return closed(w = &w, keep = runs) and publish(w = &w, path = path) and sync_move(path = path)
+  let ready = not runs or Os.make_executable(path = address(w.path)) or note(what = "chmod", path = address(w.path))
+  return closed(w = &w, keep = ready) and publish(w = &w, path = path) and sync_move(path = path)
 }
 
 /// Writes the launch path for stub digest `name` into `out` and returns `address(out)`.
@@ -511,5 +535,7 @@ export fn stub_path(name: [u8; 32], out: &[u8; 1024]) -> ptr {
 /// Installs launcher binary `program` under `stubs/<name>/` at `stub_path`.
 export fn place(name: [u8; 32], program: [u8]) -> bool {
   let path = stub_path(name = name, out = stack([u8; 1024]))
-  return make_folder("/stubs", "") and make_folder("/stubs/", name) and write_program(path = path, program = program)
+  return make_folder("/stubs", "")
+      and make_folder("/stubs/", name)
+      and write_file(path = path, bytes = program, runs = true)
 }

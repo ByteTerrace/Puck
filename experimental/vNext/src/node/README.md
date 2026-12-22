@@ -29,9 +29,15 @@ until the last request is admitted or refused. Prepare tick one during startup.
 
 The worlds of a boot start at one instant, once each has its first plan or has failed.
 `turn` then runs the due ticks of all worlds in the order of their times. At one
-instant it calls `seal_next` for every due world before it calls `advance` for any,
+instant it calls `seal_world` for every due world before it calls `tick_world` for any,
 because [ports](../../spec/input.md#5-ports) read the other worlds' arenas while sealing.
-A world with a sealed input depends on no other world until its tick has run.
+No two worlds of an instant depend on each other within one of these steps, so the threads share the worlds of each.
+
+An instant must cost nothing for a world that has no part in it. So never loop over the table: [Sets](sets.puck)
+say which worlds are awake, ask, start others, leave or wait for the worker, with one word for 64 places. The time of each next tick
+stands apart from the worlds, with the earliest of each 64, so that an instant skips the blocks in which nothing is due.
+Change the state of a world with `become` and that of its candidate with `hand`, which keep the sets right. Call the worker
+with `call_worker`, as it looks only at the worlds that it was called for and those that it is not done with.
 
 ## World and candidate states
 
@@ -43,7 +49,7 @@ A world with a sealed input depends on no other world until its tick has run.
 | 4 stopped | the tick thread: [a tick failed](../../spec/plan.md#a-tick-that-fails) | its state is that of its last completed tick |
 | 5 pattern | the tick thread: a port [starts worlds](../../spec/input.md#a-question-that-starts-a-world) of its family | it takes edits and does not tick, until no port does |
 | 6 leaving | the tick thread: no open question names this started world | the worker frees its memory |
-| 7 gone | the worker | the save thread takes it out of the install record and empties the place |
+| 7 gone | the worker | the save thread takes it out of the index of worlds and empties the place |
 
 An edit lets a stopped world [go on](../../spec/plan.md#a-tick-that-fails). The worker logs the stop first (`failure_length`), and until then the
 tick thread takes no edit.
@@ -59,7 +65,7 @@ its last published scene stay in place. See [switch reports](../../spec/input.md
 | 4 switched, 5 refused | the tick thread, or the worker after a first tick that failed | the worker reports it, then sets 0 |
 | 6 missed deadline | the tick thread | the worker reports a late publication and discards the generation |
 
-On every wake reclaim across the whole table before [admitting offers](../../spec/budget.md).
+On every wake reclaim for all worlds first (`collect_all`), before [admitting offers](../../spec/budget.md).
 A later world can free a place for an earlier one. Each world has three generation
 slots. Keep pool offsets in state. Migrate into a fresh arena so refusal needs no undo.
 
@@ -96,7 +102,7 @@ Check quit and stop before each instant, including in a late batch. Follow the
 [ABI wake order](../../spec/abi.md) even when no tick is due.
 After the worker and platform return, checkpoint each world that ticked.
 Log `world <family> <id>: checkpoint <hash> after tick <t>`.
-For replay use that hash with `--from`. Only device worlds update the install record.
+For replay use that hash with `--from`. Only device worlds update the index of worlds.
 
 For [periodic saves](../../spec/release.md#installed-worlds-and-replays)
 the worker commits space for a copy of every playing arena, and `save_play` begins the copies between two instants.

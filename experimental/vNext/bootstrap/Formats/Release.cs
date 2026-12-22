@@ -89,8 +89,6 @@ static partial class Lines {
 /// <summary>Represents a release manifest record (signatures are verified by <c>Puck.Crypto</c>).</summary>
 public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq<Role> Stubs, Seq<Role> Nodes, Seq<Role> Worlds, Seq<Product> Objects, Digest Signer, string Signature) {
     public static readonly string[] Platforms = ["linux", "win"];
-    /// <summary>Gets the maximum number of worlds allowed in a manifest (matching the per-launch limit).</summary>
-    public const int MostWorlds = 120;
 
     public string SigningInput {
         get {
@@ -134,7 +132,6 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
         var stubs = RoleLines("stub", true);
         var nodes = RoleLines("node", true);
         var worlds = RoleLines("world", false);
-        Require.That(worlds.Count <= MostWorlds, "REL32", $"Manifest lists {worlds.Count} worlds, exceeding the limit of {MostWorlds}. Release fewer worlds.");
         var objects = new List<Product>();
         while (c.PeekKey == "object") {
             var f = c.Take("object", 2);

@@ -285,31 +285,31 @@ fn at_path(path: ptr, does: fn(name: ptr) -> i32) -> bool {
 
 export fn remove(path: ptr) -> bool { return at_path(path = path, does = (name) { DeleteFileW(path = name) }) }
 
-foreign puck { fn owned_file(name: ptr) -> bool }
+foreign puck { fn visit_file(given: ptr, name: ptr) }
 
 // WIN32_FIND_DATAW.
 struct FoundFile { attributes: u32 times: [u32; 6] sizes: [u32; 4] name: [u16; 260] short_name: [u16; 14] }
 
-/// Deletes non-directory entries in `path` (up to 700 bytes) for which callback `owned` returns `true`.
-export fn remove_files(path: ptr, owned: ptr) {
-  let path_of = stack([u8; 1024])
-  let n = min(Bytes.append_c_string(to = address(path_of), at = 0, text = path), 700)
-  let _ = Bytes.append_c_string(to = address(path_of), at = n, text = "/*")
-  let own = &path_of[n + 1..n + 257]
+/// Calls `visit` with `given` and the name of each entry in `path` (up to 700 bytes) that is not a directory. `visit`
+/// may delete the file. Returns `false` if the names could not all be read. A directory that is not there has none.
+export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
+  let name = stack([u8; 1024])
+  let n = min(Bytes.append_c_string(to = address(name), at = 0, text = path), 700)
+  let _ = Bytes.append_c_string(to = address(name), at = n, text = "/*")
   let pattern = stack([u16; 1024])
-  if path_units(address(path_of), pattern) == 0 { return }
+  if path_units(address(name), pattern) == 0 { return false }
   let found = stack(FoundFile)
   let search = FindFirstFileW(pattern = address(pattern), found = address(found))
-  if u64(search) == greatest(u64) { return }
-  for i in 0..4294967295 {
-    if found.attributes & 0x10 == 0
-        and narrow(address(found.name), &own) != none
-        and owned_file(at = owned, name = address(own)) {
-      let _ = remove(path = address(path_of))
+  if u64(search) == greatest(u64) { return absent() }
+  while true unbounded {
+    if found.attributes & 0x10 == 0 and narrow(address(found.name), name) != none {
+      visit_file(at = visit, given = given, name = address(name))
     }
     if FindNextFileW(search = search, found = address(found)) == 0 { break }
   }
+  let whole = GetLastError() == 18      // ERROR_NO_MORE_FILES
   FindClose(search = search)
+  return whole
 }
 
 export fn create_dir(path: ptr) -> bool {
