@@ -50,7 +50,7 @@ Paths are under `experimental/vNext/bootstrap/Compiler/` unless noted. Every "af
 
 ## Names in the language and in `src/std`
 
-Name the mechanism, never a game that uses it. This holds for keywords, built-ins, exports of `src/std`, options of `puckc` and the names that a message proposes: `cells reached along rows`, not `rook_attacks`; `task`, not `knock`. A game names its own modules, worlds and keys as it likes, and examples may come from games. What only one kind of game needs is a module beside the worlds, not in `src/std`.
+Name the mechanism, never a game that uses it. This holds for keywords, built-ins, exports of `src/std`, options of `puckc` and the names that a message proposes: `reach_straight`, not `rook_attacks`; `task`, not `knock`. A game names its own modules, worlds and keys as it likes, and examples may come from games. An algorithm that comes from a game is welcome in `src/std` under the name of what it computes.
 
 ## Terms
 
