@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using Puck.Compiler.X64;
+using Puck.Formats;
 
 namespace Puck.Compiler;
 
@@ -11,6 +12,15 @@ namespace Puck.Compiler;
 /// Baseline target uses Zen 2 (<see cref="Zen2.Core"/>); <c>--upper</c> uses Zen 4 (<see cref="Zen4.Core"/>). When world call records include the function, prints call rate, branch true/evaluated ratios, loop iterations per entry, and estimated ns/tick (<c>spec/budget.md §2</c>).
 /// </remarks>
 public static class CodeListing {
+    /// <summary>The machine code of a function with all that it calls and nothing else.</summary>
+    static MachineCode Alone(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct of, string function, Tier tier) =>
+        Linker.Compile(Inliner.Run(Bodies.Linked(of.Pir!, [function], n => modules.GetValueOrDefault(n)?.Pir), [function]), [function], false, tier: tier);
+
+    /// <summary>Names the machine code of a function with all that it calls, their tables included, by 12 digits of its SHA-256. A time that was measured holds for as long as this is the same: a row of
+    /// <c>spec/best.txt</c> has it beside its number.</summary>
+    public static string Identity(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct of, string function, Tier tier) =>
+        Alone(modules, of, function, tier) is var code ? $"{Digest.Of([.. code.Text, .. code.Tables])}"[..12] : "";
+
     /// <param name="upper">
     /// True to compile standalone for <see cref="Tier.Upper"/> with standard callees inlined and estimate on <see cref="Zen4.Core"/>; false to compile for <see cref="Tier.Low"/> and estimate on <see cref="Zen2.Core"/>.
     /// </param>
@@ -27,7 +37,6 @@ public static class CodeListing {
             return [];
         }
         var name = asked[(dot + 1)..];
-        MachineCode Alone(string f) => Linker.Compile(Inliner.Run(Bodies.Linked(m.Pir!, [f], n => made.Modules.GetValueOrDefault(n)?.Pir), [f]), [f], false, tier: tier);
         // For generic functions, select the requested specialization or the widest fitting 64 bits.
         var (code, function) = (m.Machine, name);
         if (m.Interface.Generics.FirstOrDefault(g => g.Name == name.Split('\'')[0]) is { } generic) {
@@ -39,12 +48,12 @@ public static class CodeListing {
                 return [];
             }
             function = chosen.As.Name;
-            code = Alone(function);
+            code = Alone(made.Modules, m, function, tier);
         } else if (code.Functions.All(f => f.Name != name)) {
             say($"Module `{m.Name}` has no compiled function `{name}`. Available: {string.Join(", ", code.Functions.Select(f => f.Name).Where(n => !n.Contains(' ')).Order(StringComparer.Ordinal))}.");
             return [];
         } else if (upper) {
-            code = Alone(function);
+            code = Alone(made.Modules, m, function, tier);
         }
         var placed = code.Function(function);
         var cost = Cost.Of(code, core, made.Modules, tier, Cost.Few);
@@ -53,7 +62,7 @@ public static class CodeListing {
         static string Said(CallTime time) => time.Text(n => string.Create(CultureInfo.InvariantCulture, $"{n:0.0} ns"));
         var instructions = Instruction.All(code.Text, placed.Offset, placed.Offset + placed.Size);
         say($"{m.Name}.{function} for the {end} ({core.Name}), compiled {(upper ? "standalone for this target" : "standalone as in timing baselines")}: {placed.Size} {(placed.Size == 1 ? "byte" : "bytes")}, " +
-            $"{instructions.Count} {(instructions.Count == 1 ? "instruction" : "instructions")}; usual {Said(usual)}, longest {Said(longest)}{(cost.IsUnknown ? $" (below, loops with unknown trip counts assume {Cost.Few} iterations)" : "")}");
+            $"{instructions.Count} {(instructions.Count == 1 ? "instruction" : "instructions")}; usual {Said(usual)}, longest {Said(longest)}{(cost.IsUnknown ? $" (below, loops with unknown trip counts assume {Cost.Few} iterations)" : "")}; its code with what it calls is {Identity(made.Modules, m, function, tier)}");
 
         // Attach recorded calls per tick, branch ratios, and loop iterations to source statements.
         // A version of a function of another module, such as `Maps.put'u32'u32`, says places in that one's source.

@@ -26,19 +26,29 @@ public static class PriceLaws {
 
 // Compares Zen 2 (Steam Deck) and Zen 4 (Steam Machine) timing models against cycle measurements in `spec/best.txt`
 // using the `workload` blocks in `spec/best.puck`. Zen 2 models cold branch cases; Zen 4 models learned branches
-// (`Core.Learned`). Fails if mean absolute error exceeds or the count within 15% falls below `Bar`.
+// (`Core.Learned`). A number holds for the code that was timed, which its row names: a row whose function has other code by now
+// is listed as to be timed again and not compared. Fails if the mean error exceeds `Bar`, more rows than there are further than 15% off,
+// or fewer than `Fewest` rows are left to compare.
 public static class MeasuredLaws {
-    /// <summary>Target core model, `spec/best.txt` column index, maximum mean error, and minimum count within 15%.</summary>
-    static readonly (Compiler.X64.Core Core, int Column, double Mean, int Within)[] Cores = [
-        (Compiler.X64.Zen2.Core, 3, Bar.Zen2Mean, Bar.Zen2Within), (Compiler.X64.Zen4.Core.Learned(), 1, Bar.Zen4Mean, Bar.Zen4Within),
+    /// <summary>Target core model, the `spec/best.txt` columns of our cycles and of the code that took them, the greatest mean error, and how many may be more than 15% off.</summary>
+    static readonly (Compiler.X64.Core Core, int Column, int Code, double Mean, int Beyond)[] Cores = [
+        (Compiler.X64.Zen2.Core, 3, 6, Bar.Zen2Mean, Bar.Zen2Beyond), (Compiler.X64.Zen4.Core.Learned(), 1, 5, Bar.Zen4Mean, Bar.Zen4Beyond),
     ];
 
-    // The limits stand just above what the model gives against spec/best.txt today: a mean error of 9.27 % on Zen 2 with
-    // 69 of 81 functions within 15 %, and 7.81 % on Zen 4 with 34 of 42. Each mean is rounded up to 0.01 %, and each count is
-    // the one measured, so a change of the model that makes an estimate worse fails here and has to say why.
+    /// <summary>With fewer rows the mean says which rows were timed last, and no longer how good the model is.</summary>
+    /// <remarks>
+    /// Drawn 20,000 times from the 81 rows of Zen 2 (their errors spread by 7.9 points around a mean of 9.3) and from the 42 of Zen 4 (8.7 around 7.7): the mean of 15 rows is more than
+    /// half off the mean of all in 1 draw of 100 and in 3. Of 10 rows it is in 5 and in 11, and of 6 in 13 and in 25.
+    /// </remarks>
+    const int Fewest = 15;
+
+    // Zen 2 stands just above what the model gives for the 18 rows whose code is as it was timed: a mean error of 5.85 %, and none
+    // further off than 15 %. The mean is that of the `Fewest` rows furthest off, rounded up to 0.01 %, which the law prints: whichever rows
+    // go stale, what is left stays below it, so only a change of the model fails here and has to say why. Zen 4 stands where it stood when
+    // every row was compared, whatever its code. Set both again from what the law prints when rows are timed again.
     static class Bar {
-        public const double Zen2Mean = 0.0928, Zen4Mean = 0.0782;
-        public const int Zen2Within = 69, Zen4Within = 34;
+        public const double Zen2Mean = 0.0686, Zen4Mean = 0.0782;
+        public const int Zen2Beyond = 0, Zen4Beyond = 8;
     }
 
     /// <summary>Maps a `spec/best.txt` row name to its `spec/best.puck` wrapper function (for example, `Angles.sincos_half` to `angles_sincos_half`).</summary>
@@ -46,32 +56,41 @@ public static class MeasuredLaws {
 
     public static void Measured() {
         var rows = File.ReadAllLines(Path.Combine(Paths.Root, "spec", "best.txt")).Where(l => !l.StartsWith('#') && l.Trim().Length > 0)
-            .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Where(p => p.Length >= 5).ToList();
+            .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Where(p => p.Length >= 7).ToList();
         var sources = Files.Find([Programs.Standard!]).Select(f => Files.Read(Paths.Root, f)).Append(Files.Read(Paths.Root, Path.Combine("spec", "best.puck"))).ToList();
         var made = new Session().Compile(sources, true);
         Assert.True(made.All.Count == 0, $"spec/best.puck does not compile:\n{string.Join("\n", made.All.Take(5))}");
         var best = made.Modules["Best"];
+        var codes = best.Symbol!.Functions.Where(f => f.Exported).AsParallel().ToDictionary(f => f.Name, f => CodeListing.Identity(made.Modules, best, f.Name, Compiler.X64.Tier.Low), StringComparer.Ordinal);
         var wrong = new List<string>();
-        foreach (var (core, column, bar, within) in Cores) {
+        foreach (var (core, column, timed, bar, beyond) in Cores) {
             var priced = Usuals.Price(made.Modules, best, core, Compiler.X64.Tier.Low).ToDictionary(p => p.Function, StringComparer.Ordinal);
             foreach (var refused in priced.Values.Where(p => p.Refusal is not null)) wrong.Add($"{core.Name}: the cases of `{refused.Function}` are refused: {refused.Refusal}");
-            var (errors, missing) = (new List<(string Name, double Measured, double Model, double Error)>(), new List<string>());
+            var (errors, missing, stale) = (new List<(string Name, double Measured, double Model, double Error)>(), new List<string>(), new List<(string Name, string Was, string Now)>());
             foreach (var p in rows) {
                 if (!double.TryParse(p[column], System.Globalization.CultureInfo.InvariantCulture, out var measured)) continue;
                 if (!priced.TryGetValue(Wrapper(p[0]), out var blocked) || blocked.Refusal is not null) {
                     missing.Add(p[0]);
                     continue;
                 }
+                if (codes[Wrapper(p[0])] is var now && p[timed] != now) {
+                    stale.Add((p[0], p[timed], now));
+                    continue;
+                }
                 var model = blocked.Usual / 1000.0 * core.Gigahertz;
                 errors.Add((p[0], measured, model, model / measured - 1));
             }
-            var (mean, near) = (errors.Average(e => Math.Abs(e.Error)), errors.Count(e => Math.Abs(e.Error) <= 0.15));
-            Console.WriteLine($"prices/measured: {core.Name}, {errors.Count} functions: mean error {100 * mean:0.00}%, {near} within 15% (threshold {100 * bar:0.00}%, {within});"
-                + $" {missing.Count} rows without cases in spec/best.puck skipped");
+            var far = errors.Select(e => Math.Abs(e.Error)).OrderDescending().ToList();
+            var (mean, off) = (far.DefaultIfEmpty().Average(), far.Count(e => e > 0.15));
+            Console.WriteLine($"prices/measured: {core.Name}, {errors.Count} of {errors.Count + stale.Count} functions have the code that was timed: mean error {100 * mean:0.00}%, {off} more than 15% off (threshold {100 * bar:0.00}%, {beyond});"
+                + $" the {Fewest} furthest off have {100 * far.Take(Fewest).DefaultIfEmpty().Average():0.00}%; {missing.Count} rows without cases in spec/best.puck skipped");
+            if (stale.Count > 0) Console.WriteLine($"prices/measured: {core.Name}, to be timed again, since their code has changed: {string.Join(", ", stale.Select(s => s.Name))}");
             foreach (var e in errors.OrderByDescending(e => Math.Abs(e.Error))) {
                 Console.WriteLine(System.FormattableString.Invariant($"  {e.Name,-28} measured {e.Measured,8:0.0}  model {e.Model,8:0.0}  {100 * e.Error,+6:+0;-0;0}%"));
             }
-            if (mean > bar + 1e-9 || near < within) wrong.Add($"{core.Name}: mean error {100 * mean:0.0}% against a bar of {100 * bar:0.0}%, {near} within 15% against {within}");
+            foreach (var (name, was, now) in stale) Console.WriteLine($"  {name,-28} to be timed again: its code was {was} and is {now}");
+            if (errors.Count < Fewest) wrong.Add($"{core.Name}: {errors.Count} of {errors.Count + stale.Count} rows of spec/best.txt were timed for the code of today, and fewer than {Fewest} say nothing of the model. Time more of those listed as to be timed again; the head of the file says how");
+            else if (mean > bar + 1e-9 || off > beyond) wrong.Add($"{core.Name}: mean error {100 * mean:0.00}% against a bar of {100 * bar:0.00}%, {off} more than 15% off against {beyond}");
         }
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
     }
