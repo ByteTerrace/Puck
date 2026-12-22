@@ -97,6 +97,12 @@ public sealed class Cost(MachineCode code, Core core) {
     /// <remarks>Repeated identical inputs are learned; the core's share is of fresh ones (<see cref="Core.Miss"/>).</remarks>
     uint Wrong => (uint)Core.Miss.Wrong;
 
+    /// <summary>The slots of the first dispatch group that <see cref="Time"/> takes the mean over: all of them, or fewer for long code, which hardly depends on where it begins.</summary>
+    internal int Slots { get; init; } = int.MaxValue;
+
+    /// <summary>The iterations after which a loop without a repeating period is taken to go on as it did (<see cref="Rounds"/>). Loops in loops in loops are walked its cube of times.</summary>
+    internal int Watched { get; init; } = 32;
+
     /// <summary>Returns estimated picoseconds at the core's clock, or <c>ulong.MaxValue</c> on conversion overflow.</summary>
     /// <remarks>
     /// Code can start at any slot of a dispatch group depending on prior instructions, shifting execution across shared units: on Zen 2, one multiplier
@@ -105,7 +111,7 @@ public sealed class Cost(MachineCode code, Core core) {
     /// </remarks>
     public ulong Time(string function, bool longest) {
         Resolve();
-        var each = new ulong[Core.Dispatch];
+        var each = new ulong[Math.Min(Slots, Core.Dispatch)];
         Parallel.For(0, each.Length, slot => each[slot] = Once(function, longest, slot));
         return each.Contains(ulong.MaxValue) ? ulong.MaxValue : (ulong)(each.Aggregate(UInt128.Zero, (sum, x) => sum + x) / (uint)each.Length);
     }
@@ -133,7 +139,7 @@ public sealed class Cost(MachineCode code, Core core) {
             var flipped = new List<(double Share, HashSet<int> Met)>();
             foreach (var at in met.Except(before).Order()) {
                 var reached = flipped.Where(f => !f.Met.Contains(at)).Aggregate(1.0, (p, f) => p * (1 - f.Share));
-                if (often * reached * shares[at] is var both && both < Least) continue;
+                if (often * reached * shares[at] is var both && both < Seldom) continue;
                 var (flip, further) = (new Flip(at, way), new HashSet<int>());
                 var other = Guessed(flip, further);
                 flipped.Add((shares[at], further));
@@ -148,8 +154,8 @@ public sealed class Cost(MachineCode code, Core core) {
         var extra = More(null, usual, first, [], 1);
         return Core.Picoseconds(extra >= 0 ? Pipeline.Saturated(usual, (ulong)Math.Round(extra)) : (ulong)Math.Max(0, Math.Round(usual + extra)));
     }
-    /// <summary>The share of runs below which the less usual way of a jump is not walked.</summary>
-    const double Least = 1.0 / 64;
+    /// <summary>The share of runs below which the less usual way of a jump is not walked. The ways of a function with hundreds of jumps need a greater one.</summary>
+    internal double Seldom { get; init; } = 1.0 / 64;
     PlacedFunction Function(string name) => code.Function(name);
 
     Way Run(string function, bool longest, bool fooled, int slot, Flip? flipped = null, bool logs = false, HashSet<int>? met = null) =>
@@ -384,8 +390,8 @@ public sealed class Cost(MachineCode code, Core core) {
     }
 
     /// <summary>Refines the iteration limit using exit tests that dominate all latches. False if a turn that dropped a way out ended the loop.</summary>
-    /// <remarks>Once iterations × loop size reaches 448 instructions or 32 iterations pass, extrapolate periods of 1–4 iterations.
-    /// From iteration 32, use groups of 16 if no period matches. Leave the last iteration to simulate.</remarks>
+    /// <remarks>Once iterations × loop size reaches 14 × <see cref="Watched"/> instructions or <see cref="Watched"/> iterations pass, extrapolate periods of 1–4 iterations.
+    /// From there on, use groups of half as many if no period matches. Leave the last iteration to simulate.</remarks>
     bool Rounds(Graph g, Loop loop, Way way, Dictionary<int, Way> left, int? line, bool dropping) {
         // Record exits until 41 are kept, stopping once a repeating period has been extrapolated.
         var (ends, turns, names, data, passed) = (new List<(ulong Cycles, Spent? Spent)>((int)Math.Min(loop.Turns, 41)), loop.Turns, new Dictionary<long, (long Cell, Past First)>(), false, false);
@@ -428,11 +434,11 @@ public sealed class Cost(MachineCode code, Core core) {
             }
             ends.Add((way.At.Cycles, way.Spent));
             var n = ends.Count;
-            if (n * loop.Steps < 448 && n < 32) {
+            if (n * loop.Steps < 14 * Watched && n < Watched) {
                 continue;
             }
             bool Alike(int p) => n > 3 * p && ends[^1].Cycles - ends[^(1 + p)].Cycles is var took && ends[^(1 + p)].Cycles - ends[^(1 + 2 * p)].Cycles == took && ends[^(1 + 2 * p)].Cycles - ends[^(1 + 3 * p)].Cycles == took;
-            var period = Enumerable.Range(1, 4).FirstOrDefault(Alike, n >= 32 ? 16 : 0);
+            var period = Enumerable.Range(1, 4).FirstOrDefault(Alike, n >= Watched ? Watched / 2 : 0);
             if (period > 0 && turns > turn + 1 && (turns - turn - 1) / (ulong)period is > 0 and var more) {
                 var took = ends[^1].Cycles - ends[^(1 + period)].Cycles;
                 way.At.Past = took != 0 && more > ulong.MaxValue / took ? ulong.MaxValue : Pipeline.Saturated(way.At.Past, more * took);
