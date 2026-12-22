@@ -10,6 +10,7 @@ import Checking
 import Kinds
 import Operators
 import Pir
+import Roots
 
 // What the operator of a step like [op] gives that always may run, and lies in [range].
 positional fn free(op: Pir.Op, range: Bounds.Range) -> Operators.Made { return Operators.Made(op = op, range = range) }
@@ -129,10 +130,10 @@ positional fn highest(a: i256, b: i256) -> i256 in 0..=1 << 126 {
   return 1i256 << sat(126 - (one + two))
 }
 
-/// The square root of [a], rounded down: of a `u64`, or of any known number without a sign.
+/// The square root of [a], a number without a sign, rounded down.
 export positional fn root(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
   if not c.goes_on() { return a }
-  if a.kind != .u64 and (a.gives != .number or a.kind.is_signed() or not a.kind.is_integer() or a.kind.bytes() > 16) {
+  if a.kind.is_signed() or not a.kind.is_integer() or a.kind.bytes() > 16 {
     c.stop(.isqrt_of_other_values, node)
     return a
   }
@@ -140,6 +141,7 @@ export positional fn root(c: &Checking.Checking, a: Checking.Found, node: u32) -
   var range = Bounds.between(below(from.low), below(from.high))
   range.nonzero = from.excludes_zero()
   if a.gives == .number { return c.number(a.kind, range.low, a.after) }
+  if a.kind != .u64 { return Roots.whole(&c, a, range) }
   return Operators.work(&c, free(.whole_root, range), a, Checking.Found())
 }
 
