@@ -251,7 +251,7 @@ public static unsafe partial class NodeLaws {
     /// </summary>
     public static void StoppedWorld() {
         // Injected fault: a port keeps the last value of a world that has stopped.
-        var keeping = FaultPlayerWith("fault-keeping", ("scheduler.puck", "} else if not is_absent(node = &node, source = Plans.text(p = &p, at = ports[i].source)) {", "} else {"));
+        var keeping = FaultPlayerWith("fault-keeping", ("scheduler.puck", "} else if not is_absent(node = &node, port = &ports[i]) {", "} else {"));
         var group = Group.Of(FaultGroup);
         using var store = new StoreDirectory();
         // Records a run and returns the first field that has another value than expected, or null.

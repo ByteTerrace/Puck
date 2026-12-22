@@ -187,7 +187,7 @@ fn read_name(text: [u8], to: &[u8; 32]) -> bool {
 // Launch parameters and world rows assembled for the boot record.
 struct Launch {
   root: ptr flags: u32 ticks: u64 reason: u32 sequence: u64 manifest: [u8; 32] node: [u8; 32]
-  worlds: u32 rows: [Boots.Entry; 48]
+  worlds: u32 rows: [Boots.Entry; Records.worlds_most]
 }
 
 fn launch(root: ptr, asked: &Asked) -> u32 {
@@ -284,7 +284,7 @@ fn prepare(l: &Launch, asked: &Asked, r: &Records.Record, text: [u8]) -> Exit {
   // Re-read checkpoints only after acquiring world locks so the latest save from a prior owner is observed.
   if not Records.read(root = l.root, to = &r) { return give_up(root = l.root) }
   let id = stack([u8; 32])
-  for i in played..min(l.worlds, 48) {
+  for i in played..min(l.worlds, Records.worlds_most) {
     let row = &l.rows[i]
     Identities.world_id(of = &row.identity, out = id)
     let found = Records.find(r = &r, id = id) else {
@@ -352,9 +352,9 @@ fn say_world(family: [u8], id: [u8; 32], what: [u8]) {
 }
 
 // Insertion-sorts rows into canonical boot-record order (Identities.before).
-fn sort(rows: &[Boots.Entry; 48], count: u32) {
+fn sort(rows: &[Boots.Entry; Records.worlds_most], count: u32) {
   let held = stack(Boots.Entry)
-  for i in 1..min(count, 48) {
+  for i in 1..min(count, Records.worlds_most) {
     for k in 0..i {
       let high = &rows[wrap(i - k)]
       let low = &rows[wrap(i - k - 1)]
@@ -369,13 +369,13 @@ fn sort(rows: &[Boots.Entry; 48], count: u32) {
 // Builds the read-only boot record (`spec/abi.md` §1): header, world entries, and scheduled switches. Returns null if
 // reserving or protecting memory fails.
 fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
-  let count = min(l.worlds, 48)
+  let count = min(l.worlds, Records.worlds_most)
   var switches: u32 = 0
   for i in 0..count {
     l.rows[i].first = switches
     switches += min(l.rows[i].switches, 16)
   }
-  let bytes = size(Boots.Boot) + count * size(Boots.Entry) + min(switches, 768) * size(Boots.Scheduled)
+  let bytes = size(Boots.Boot) + count * size(Boots.Entry) + min(switches, 256) * size(Boots.Scheduled)
   let record = Os.reserve(bytes = bytes)
   if record == null { return null }
   let b = &Boots.Boot(record)
