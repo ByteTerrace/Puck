@@ -47,7 +47,7 @@ export positional fn lower(c: &Edited.Code, way: Way) {
   if not any(for at in order { is_deposit(c.step(at).op) }) { return }
   c.copies = 0
   c.begin()
-  let seen = room([Seen; c.values.count], &c.room.arena.source) else { return }
+  let seen: &[Seen] = c.room.zeros(c.values.count)
   look(&c, order, &seen)
   for at in order {
     let step = c.step(at)
@@ -444,8 +444,8 @@ positional fn by_turns(c: &Edited.Code, m: &Made, bits: u32, mask: u32, up: bool
   let low = both(&c, &m, .bits_and, left, both(&c, &m, .subtract, zero, left))
   // A shift is always by less than the width, which is known only from the number of turns.
   var place = both(&c, &m, .bits_and, rank, last)
-  let claim = Pir.Span(at = Edited.put(&c.numbers, 0, &c.room), count = 2)
-  let _ = Edited.put(&c.numbers, wrap(width - 1), &c.room)
+  let claim = Pir.Span(at = c.room.put(&c.numbers, 0), count = 2)
+  c.room.push(&c.numbers, wrap(width - 1))
   place.value = write(&c, &m, Pir.Step(op = .prove, extra = claim), [place.value], m.type)
   var bit = Term(value = bits)
   if up {

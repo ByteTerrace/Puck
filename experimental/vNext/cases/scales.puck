@@ -1,0 +1,53 @@
+/// Fixed-point numbers, one operator at a time: each sum and each product is rounded and stops at the ends of its type.
+module Scales
+
+const slope: fixed64 = 1.8
+const half: unit64 = 0.5
+
+/// A temperature in degrees Fahrenheit, from [celsius].
+export fn fahrenheit(celsius: fixed64 in -300..=5000) -> fixed64 in -509..=9033 {
+  let scaled = celsius * slope
+  return scaled + 32
+}
+
+/// The greater of [a] and [b].
+export fn greater(a: fixed64, b: fixed64) -> fixed64 { return if a > b then a else b }
+
+/// How far [a] and [b] lie from each other.
+fn apart(a: fixed64 in -1000..=1000, b: fixed64 in -1000..=1000) -> fixed64 in 0..=2000 {
+  let way = a - b
+  return abs(way)
+}
+
+/// [a] over [b], or 0 where nothing can be divided.
+export fn over(a: fixed64, b: fixed64) -> fixed64 {
+  if b == 0 { return 0 }
+  return a / b
+}
+
+/// Half of what [share] gives of [whole], in whole numbers.
+fn part(share: unit64 in 0..=1, whole: fixed64 in 0..=1000) -> i32 in 0..=500 {
+  let less = share * half
+  let kept = less * whole
+  return round(kept)
+}
+
+/// The whole number at or below [a], and the steps that [a] counts.
+fn floored(a: fixed64 in -8..=8) -> i32 in -8..=8 { return floor(a) }
+fn steps(a: fixed64) -> i64 { return raw(a) }
+
+/// [n] times a quarter, added up.
+fn quarters(n: u32 in 0..=40) -> fixed64 {
+  var sum: fixed64 = 0
+  for _ in 0..n { sum += 0.25 }
+  return sum
+}
+
+example { round(fahrenheit(celsius = 5)) == 41 }
+example { greater(a = 1.5, b = -2) == 1.5 }
+example { apart(a = 1.5, b = 3) == 1.5 }
+example { over(a = 1, b = 4) == 0.25 and over(a = 1, b = 0) == 0 }
+example { part(share = 0.5, whole = 10) == 2 }
+example { floored(a = -1.5) == -2 }
+example { steps(a = 1) == 65536 }
+example { quarters(n = 10) == 2.5 }

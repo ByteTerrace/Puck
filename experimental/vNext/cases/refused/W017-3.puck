@@ -1,0 +1,15 @@
+// The name behind `from` is an exported function of the same world.
+module Rooms
+import Gamepads
+input pads: [Gamepads.Gamepad?; 4]
+export state { here: u32 = 0 }
+export fn enter(self: &State, who: asker in 0..4) -> bool { return who < 4 }
+tick { for i in 0..4 { if let _ = pads[i] { here = sat(here + 1) } } }
+world town {
+  rate 60
+  // says W017 placeholder
+  seat pads from enter
+  Rooms(pads = pads)
+  export entry = Rooms.enter
+  budget { cpu 8 KiB, gpu 1 MiB }
+}

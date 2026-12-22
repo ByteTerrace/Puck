@@ -9,6 +9,8 @@
 raw module Front
 import Arenas
 import Assembler
+import Checker
+import Composer
 import Cycles
 import Deposits
 import Derivation
@@ -20,7 +22,10 @@ import Fingerprints
 import Formulas
 import Grammar
 import Held
+import Evaluator
 import Instructions
+import Inliner
+import Interpreter
 import LayoutWriter
 import Layouts
 import Listing
@@ -31,6 +36,7 @@ import Measures
 import Packed
 import Pages
 import Pe
+import Pens
 import Pieces
 import Pir
 import PirText
@@ -42,9 +48,11 @@ import Resources
 import Rules
 import Shaders
 import Texts
+import Types
 import Unused
 import Uses
 import Values
+import Verifier
 
 // The addresses that a gathering or a tally may take, which cost no memory.
 const most_tally: u64 = 1 << 36
@@ -80,6 +88,47 @@ export fn keyword(list: u32, id: u32, to: &[u8; 16]) -> i64 {
   if list == 1 and id < length(Grammar.items) { word = Grammar.items[id] }
   for i in 0..min(length(word), 16) { to[i] = word[i] }
   return i64(length(word))
+}
+
+/// Makes the table of the types of this process ([Types.open]).
+export fn types(by: &Pages.System) -> ptr { return Types.open(by = &by) }
+
+/// What the checker written in Puck says of a file. It can be read until what [check] returns is closed.
+export struct Checked {
+  /// The module as text, before any pass, and its interface, if [why] says nothing.
+  text: [u8]
+  interface: [u8]
+  /// What stopped the checker ([Checker.Checked.why]), and the byte of the source where that was.
+  why: [u8]
+  at: u32
+}
+
+/// Has the checker written in Puck check [file], which was read with its tree and has no mistakes, with [types], the
+/// one table that [types] made. Returns the address of what [close] ends, or null if the system gives no memory.
+export fn check(file: &Files.File, types: &[Types.Table], to: &Checked, by: &Pages.System) -> ptr {
+  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Checker.Checked))
+  if u64(place) == 0 { return null }
+  let made = &view_from_pointer(&[Checker.Checked], place, 1)[0]
+  let c = &made.checking
+  let m = &c.module
+  let told = stack(Texts.Writer)
+  var is_done = Checker.check(of = &made, tree = &file.tree, types = &types, by = &by)
+  if is_done and length(made.why) == 0 {
+    // A step takes one line, with a name and a number for each value.
+    let rows = u64(m.steps.count) + m.operands.count + m.values.count + m.functions.count
+    told.to = room([u8; 65536 + 256 * rows], &c.kept.arena.source) else told.to
+    PirText.write(w = &told, of = &m)
+    is_done = length(told.to) > 0
+  }
+  if not is_done {
+    c.kept.arena.close()
+    return null
+  }
+  to.text = told.written() else ""
+  to.interface = made.interface.used()
+  to.why = made.why
+  to.at = made.at
+  return place
 }
 
 /// The numbers of several files, gathered. It lies at the start of its own arena.
@@ -184,6 +233,7 @@ export flags Passes: u32 {
   clean = 2048         /// [Unused.remove].
   told = 4096          /// No pass: [Values.Given.told].
   find = 8192          /// No pass: [Values.Given.asks]. The function stays as it is.
+  inline = 16384       /// [Inliner.run], over many functions and alone.
 }
 
 /// What passes work in. It lies at the start of its own arena.
@@ -210,6 +260,8 @@ export struct Passing {
   rules: ptr           /// What [rules] gave, for `number`.
   tables: &[Pir.Span]  /// [Values.Given.tables].
   found: [u32]         /// What [Values.number] finds.
+  says: [Inliner.Says]  /// What is said of each function of `module`, for `inline`.
+  module: Pir.Module   /// What `inline` works on.
 }
 
 /// Runs passes over a function. Returns `false` if the system gives no memory.
@@ -222,9 +274,13 @@ export fn passes(job: &Passing, by: &Pages.System) -> bool {
   let c = &all.code
   if job.start == 0 { job.start = c.room.arena.mark() }
   c.room.arena.reset(min(job.start, 1 << 30))
-  Edited.forget(&c, &all.made)
-  Edited.read(&c, &job.body)
+  Edited.forget(&c, &all.made, false)
   let which = job.which
+  if which & .inline == .inline {
+    Inliner.run(&c, &all.made, &job.module, job.says)
+    return not c.room.full
+  }
+  Edited.read(&c, &job.body)
   if which & .carry == .carry { Regions.carry(&c) }
   if which & .unroll == .unroll { Loops.unroll(&c, false) }
   if which & .pair == .pair { Loops.unroll(&c, true) }
@@ -372,10 +428,10 @@ export fn decode(of: &Code) -> i64 {
   return wrap(i64(Instructions.read_all(code = of.code, at = of.at, end = of.end, to = &of.to)))
 }
 
-/// Finds an instruction by its name ([Listing.find]). Returns the first of its rows and, 256 times, which of a family
-/// it is, or -1 if there is none.
+/// Finds an instruction by its name ([Instructions.find]). Returns the first of its rows and, 256 times, which of a
+/// family it is, or -1 if there is none.
 export fn instruction(name: [u8]) -> i64 {
-  let found = Listing.find(name = name) else { return -1 }
+  let found = Instructions.find(name = name) else { return -1 }
   return i64(found.row) | (i64(found.member) << 8)
 }
 
@@ -621,17 +677,162 @@ export fn make_shader(job: &Job, by: &Pages.System) -> i64 {
   if not job.open_job(&told, &by) { return -1 }
   let from = &job.arena.source
   let m = stack(Pir.Module)
-  let fault = PirText.read(source = job.image.code, to = &m, from = &from)
-  if fault.wanted != .nothing {
-    told.write("PIR01 The text of the module cannot be read at byte ")
-    told.write_u64(fault.at)
-    return job.refused(&told)
-  }
+  if not PirText.read(source = job.image.code, to = &m, told = &told, from = &from) { return job.refused(&told) }
   let words = Shaders.write(of = &m, entry = job.image.names, from = &from, told = &told) else {
     return job.refused(&told)
   }
   job.made = view_from_pointer([u8], address(words), length(words) * 4)
   return 0
+}
+
+/// A module of PIR as tables and as text. Its arena stays open from one call to the next, which forgets what the one
+/// before it made there, until [close].
+export struct Modular {
+  arena: Arenas.Arena
+  module: Pir.Module
+  /// The text. Where a function returns -1, it is why, which begins with its code, or nothing for want of memory.
+  text: [u8]
+}
+
+// The most bytes of a refusal: a few names of what a source wrote, or a cycle of calls.
+const most_told: u64 = 1 << 16
+
+// Empties the arena of [job], and gives [told] room in it.
+positional fn begin_modular(job: &Modular, told: &Texts.Writer, bytes: u64, by: &Pages.System) -> bool {
+  if not job.arena.is_open() and not job.arena.open(by = &by, most = most_of_job) { return false }
+  job.arena.reset(0)
+  told.to = room([u8; bytes], &job.arena.source) else { return false }
+  return true
+}
+
+positional fn told_modular(job: &Modular, told: &Texts.Writer, is_right: bool) -> i64 {
+  if not is_right { job.text = told.written() else "" }
+  return if is_right then 0 else -1
+}
+
+/// Reads [job.text] into the tables of [job.module] ([PirText.read]). Returns 0, or -1 for text that is no module.
+export fn read_module(job: &Modular, by: &Pages.System) -> i64 {
+  let told = stack(Texts.Writer)
+  if not job.begin_modular(&told, most_told, &by) { return job.told_modular(&told, false) }
+  let m = stack(Pir.Module)
+  let is_read = PirText.read(source = job.text, to = &m, told = &told, from = &job.arena.source)
+  job.module = m
+  return job.told_modular(&told, is_read)
+}
+
+/// Writes the tables of [job.module] as text ([PirText.write]). Returns 0, or -1 for want of memory.
+export fn write_module(job: &Modular, by: &Pages.System) -> i64 {
+  let m = &job.module
+  // As much as most modules take, and more once that is too little.
+  var bytes = 4096 + 64 * u64(m.steps.count) + 8 * u64(m.data.count) + 2 * u64(m.text.count)
+  for _ in 0..8 {
+    let told = stack(Texts.Writer)
+    if not job.begin_modular(&told, bytes, &by) { break }
+    PirText.write(w = &told, of = &m)
+    if let text = told.written() {
+      job.text = text
+      return 0
+    }
+    bytes = sat(bytes * 4)
+  }
+  job.text = ""
+  return -1
+}
+
+/// Checks the tables of [job.module] ([Verifier.verify]). Returns 0, or -1 with what is wrong.
+export fn verify_module(job: &Modular, by: &Pages.System) -> i64 {
+  let told = stack(Texts.Writer)
+  if not job.begin_modular(&told, most_told, &by) { return job.told_modular(&told, false) }
+  let is_right = Verifier.verify(of = &job.module, told = &told, from = &job.arena.source)
+  return job.told_modular(&told, is_right)
+}
+
+/// A module that runs. It lies at the start of its own arena, and what it needs beside the tables that its caller gives
+/// it, too.
+export struct Running { arena: Arenas.Arena run: Interpreter.Run }
+
+// The addresses that a module that runs may take. Many of them can be open at once.
+const most_running: u64 = 1 << 30
+
+/// Makes a [Running]. Its caller sets what [Interpreter.Run] says and calls [ready]. Returns its address, or null if
+/// the system gives no memory.
+export fn running(by: &Pages.System) -> ptr {
+  return Arenas.root(by = &by, most = most_running, bytes = size(Running))
+}
+
+/// Forgets what [of] ran before, and makes the module that it has now ready to run ([Interpreter.open]).
+export fn ready(of: &Running) -> bool {
+  of.arena.reset(size(Running))
+  return Interpreter.open(r = &of.run, from = &of.arena.source)
+}
+
+/// The address of room for [count] lanes ([Interpreter.arguments]), or null if the system gives no memory.
+export fn arguments(of: &Running, count: u32) -> ptr {
+  let to = of.run.arguments(count, &of.arena.source) else { return null }
+  return address(to)
+}
+
+/// Begins a call and runs it ([Interpreter.enter], [Interpreter.go]). Returns the [Interpreter.Stop].
+export fn enter(of: &Running, function: u32) -> i64 {
+  return of.goes_on(of.run.enter(function, &of.arena.source))
+}
+
+/// Answers the question [stop] and runs on ([Interpreter.answer]). Returns the next [Interpreter.Stop].
+export fn answer(of: &Running, stop: u32) -> i64 {
+  let question = Interpreter.Stop(stop) else { return -1 }
+  return of.goes_on(of.run.answer(question, &of.arena.source))
+}
+
+positional fn goes_on(of: &Running, stop: Interpreter.Stop) -> i64 {
+  return i64(if stop == .none then of.run.go(&of.arena.source) else stop)
+}
+
+/// Gives up all open calls but the first [frames] ([Interpreter.unwind]).
+export fn unwind(of: &Running, frames: u32) { of.run.unwind(frames) }
+
+/// The address of the values that the run hands over ([Interpreter.handed]).
+export fn handed(of: &Running) -> ptr { return address(of.run.handed()) }
+
+/// How many calls are open ([Interpreter.open_calls]).
+export fn open_calls(of: &Running) -> i64 { return of.run.open_calls() }
+
+/// How many bytes the open buffers take ([Interpreter.stacked]).
+export fn stacked(of: &Running) -> i64 { return of.run.stacked() }
+
+/// The address of room for [count] bytes of buffers ([Interpreter.stack_on]), or null if the system gives no memory.
+export fn stack_on(of: &Running, count: u32) -> ptr {
+  let to = of.run.stack_on(count, &of.arena.source) else { return null }
+  return address(to)
+}
+
+/// One step with all that [Evaluator.evaluate] takes.
+export struct Single {
+  step: Pir.Step
+  type: Pir.Type
+  a: Evaluator.Known
+  b: Evaluator.Known
+  c: Evaluator.Known
+  proved: [u128]
+  to: &[u128]
+}
+
+/// Works out one step ([Evaluator.evaluate]). Returns how many lanes there are, or 0 where it has no answer.
+export fn evaluate(of: &Single) -> i64 {
+  return Evaluator.evaluate(
+    step = of.step,
+    type = of.type,
+    a = &of.a,
+    b = &of.b,
+    c = &of.c,
+    proved = of.proved,
+    to = &of.to,
+  )
+}
+
+/// Where the [count] bytes lie that the program has at [at] ([Interpreter.bytes]), or null for none.
+export fn peek(of: &Running, at: u64, count: u64) -> ptr {
+  let found = of.run.bytes(at, count) else { return null }
+  return address(found)
 }
 
 /// Where formulas are worked out, with room for the nodes of one. It lies at the start of its own arena.
@@ -670,24 +871,51 @@ export struct Carried {
   derived: Derivation.Derived
 }
 
-/// Derives the program that takes the state of the blocks [before] to the blocks [after] ([Derivation.derive]). Returns
-/// the address of the [Carried], or null if the system gives no memory or a text is no list of blocks.
+/// Derives the program that takes the state of the blocks [before] to the blocks [after] ([Derivation.derive]), which
+/// are texts that [Derivation.pass_blocks] writes. Returns the address of the [Carried], or null if the system gives no
+/// memory or a text is no list of blocks.
 export fn derive(before: [u8], after: [u8], cuts: u32, by: &Pages.System) -> ptr {
   let place = Arenas.root(by = &by, most = most_tally, bytes = size(Carried))
   if u64(place) == 0 { return null }
   let all = view_from_pointer(&[Carried], place, 1)
   let made = &all[0]
-  if Derivation.derive(
-    before = before,
-    after = after,
-    cuts = cuts != 0,
-    to = &made.derived,
-    from = &made.arena.source,
-  ) {
+  let was = stack(Pens.Pen)
+  let now = stack(Pens.Pen)
+  was.read(before, &made.arena.source)
+  now.read(after, &made.arena.source)
+  let blocks = Derivation.pass_blocks(&was, [])
+  let next = Derivation.pass_blocks(&now, [])
+  if was.is_whole()
+      and now.is_whole()
+      and Derivation.derive(
+        before = blocks,
+        after = next,
+        cuts = cuts != 0,
+        to = &made.derived,
+        from = &made.arena.source,
+      ) {
     return place
   }
   made.arena.close()
   return null
+}
+
+/// A plan. It lies at the start of its own arena.
+export struct Planned {
+  arena: Arenas.Arena
+  made: Composer.Composed
+}
+
+/// Composes the world that the node [world] of [file] declares, by the text [order] ([Composer.compose]). Returns the
+/// address of the [Planned], or null if the system gives no memory.
+export fn compose(file: ptr, world: u32, order: [u8], by: &Pages.System) -> ptr {
+  let place = Arenas.root(by = &by, most = most_tally, bytes = size(Planned))
+  if u64(place) == 0 { return null }
+  let all = view_from_pointer(&[Planned], place, 1)
+  let made = &all[0]
+  let source = view_from_pointer(&[Files.File], file, 1)
+  Composer.compose(tree = &source[0].tree, world = world, order = order, to = &made.made, from = &made.arena.source)
+  return place
 }
 
 /// A block of a plan, as a migration program finds it: where it lies in the arena, where its layout descriptor lies

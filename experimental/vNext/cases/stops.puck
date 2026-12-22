@@ -1,0 +1,84 @@
+/// Loops that add to a fixed-point sum at an end of its type. A step that would go past the end stops there, and the
+/// steps after it start from the end, so what a turn does is not the sum of its steps. Each function limits its sum to
+/// where the sum of the steps would bring it, and the sum lies past that.
+module Stops
+
+/// Returns [first] after four turns that take away 4, give 4 back and add 1, at most 4 more than it was.
+export fn forth(first: fixed64 in -140737488355327..=-140737488355327) -> i64 {
+  var sum = first
+  for _ in 0..4 {
+    sum -= 4
+    sum += 4
+    sum += 1
+  }
+  return min(floor(sum), -140737488355323)
+}
+
+/// Returns [first] after turns that add 2 and take it away, at least what it was.
+export fn back(first: fixed64 in 140737488355327..=140737488355327) -> i64 {
+  var sum = first
+  var turns: u32 = 0
+  while turns < 4 bound 4 {
+    turns += 1
+    sum += 2
+    sum -= 2
+  }
+  return max(floor(sum), 140737488355327)
+}
+
+/// Returns [first] after turns that add 2, which a loop inside takes away, at least what it was.
+export fn inner(first: fixed64 in 140737488355327..=140737488355327) -> i64 {
+  var sum = first
+  for _ in 0..3 {
+    sum += 2
+    for turn in 0..2 { sum -= 1 }
+  }
+  return max(floor(sum), 140737488355327)
+}
+
+/// Returns [first] after two turns that take away 1, give it back and add a quarter, at most what it was.
+export fn turned(first: unit64 in -2..=-2) -> i64 {
+  var sum = first
+  for _ in 0..2 {
+    sum -= 1
+    sum += 1
+    sum += 0.25
+  }
+  return min(floor(sum), -2)
+}
+
+/// Returns a lane of [first] after two turns that take 4 from each and give it back, at most what it was.
+export fn lane(first: fixed64x2 in -140737488355327..=-140737488355327) -> i64 {
+  var sum = first
+  for _ in 0..2 {
+    sum -= (4, 4)
+    sum += (4, 4)
+  }
+  return min(floor(sum.y), -140737488355327)
+}
+
+// A sum beside something else.
+struct Parts {
+  other: fixed64
+  sum: fixed64
+}
+
+/// Returns what [forth] does, with the sum in a struct.
+export fn member(first: fixed64 in -140737488355327..=-140737488355327) -> i64 {
+  var parts = Parts(other = 0, sum = first)
+  for _ in 0..4 {
+    parts.sum -= 4
+    parts.sum += 4
+    parts.sum += 1
+  }
+  return min(floor(parts.sum), -140737488355323)
+}
+
+example {
+  forth(first = -140737488355327) == -140737488355323
+  back(first = 140737488355327) == 140737488355327
+  inner(first = 140737488355327) == 140737488355327
+  turned(first = -2) == -2
+  lane(first = (-140737488355327, -140737488355327)) == -140737488355327
+  member(first = -140737488355327) == -140737488355323
+}

@@ -147,7 +147,7 @@ positional fn side(c: &Edited.Code, at: u32, later: u32, moved: [u32], side: u32
     for k in 0..c.give_count(later) { c.set_now(c.give_at(later, k), c.now(c.end_read(taken, k))) }
   }
   let from = c.operands.count
-  for v in c.listed(results) { let _ = Edited.put(&c.operands, c.now(v), &c.room) }
+  for v in c.listed(results) { c.room.push(&c.operands, c.now(v)) }
   let given = Pir.Span(at = from, count = results.count)
   let _ = c.append(Pir.Step(op = .yield), c.listed(given), c.no_values(), side)
 }
@@ -238,9 +238,9 @@ positional fn can_always(c: &Edited.Code, at: u32) -> bool {
   if op == .add or op == .subtract { return step.mode != .saturate }
   return op == .select
       or op == .clamp
-      or (u8(op) >= u8(Pir.Op.least) and u8(op) <= u8(Pir.Op.bits_xor))
-      or (u8(op) >= u8(Pir.Op.complement) and u8(op) <= u8(Pir.Op.trailing_zeros))
-      or (u8(op) >= u8(Pir.Op.equal) and u8(op) <= u8(Pir.Op.at_least))
+      or op.within(.least, .bits_xor)
+      or op.within(.complement, .trailing_zeros)
+      or op.is_comparison()
       or op == .wrap
       or op == .convert
 }
@@ -279,8 +279,7 @@ export positional fn carry(c: &Edited.Code) {
     return
   }
   c.copies = 0
-  let room = &c.room.arena.source
-  let taken = room([Taken; c.values.count], &room) else { return }
+  let taken: &[Taken] = c.room.zeros(c.values.count)
   for at in order {
     let step = c.step(at)
     c.settle(at)
@@ -322,7 +321,7 @@ positional fn lanes_of(c: &Edited.Code, value: u32, at: u32, taken: [Taken]) -> 
 positional fn new_lanes(c: &Edited.Code, value: u32) -> Pir.Span {
   let from = c.operands.count
   let count = c.type(value).lanes
-  for k in 0..count { let _ = Edited.put(&c.operands, c.fresh_lane(value, k, "^lane", c.copies), &c.room) }
+  for k in 0..count { c.room.push(&c.operands, c.fresh_lane(value, k, "^lane", c.copies)) }
   return Pir.Span(at = from, count = count)
 }
 
@@ -330,17 +329,18 @@ positional fn new_lanes(c: &Edited.Code, value: u32) -> Pir.Span {
 positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
   let step = c.step(at)
   let body = step.region
-  let shift: u32 = if step.traits & .indexed == .indexed then 1 else 0
   let end = c.ends(body).last
   // Every reading takes one lane, and the next value is the same vector or one made of single numbers in the body.
   c.begin()
   for here in c.order(body) { if here != end and c.step(here).op != .extract { for v in c.reads(here) { c.mark(v) } } }
-  let splits = room([bool; step.operands.count], &c.room.arena.source) else { return }
+  let listed = stack(Lists.List(Edited.Slot))
+  c.slots(at, &listed)
+  let all = listed.used()
+  let splits: &[bool] = c.room.zeros(length(all))
   var found = false
-  for s in 0..length(splits) {
-    let p = c.params(body)[s + shift] else { return }
+  for s in 0..length(all) {
+    let (p, next) = (all[s].param, all[s].next)
     if not is_whole(c.type(p)) or c.is_marked(p) { continue }
-    let next = c.read_at(end, u32(s))
     let made = c.maker(next)
     let row = c.step(made)
     let same = next == p
@@ -348,32 +348,22 @@ positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
         and c.place(made).region == body
         and row.operands.count == c.type(p).lanes
         and all(for v in c.reads(made) { c.type(v).lanes == 1 })
-    let once = all(for k in 0..step.operands.count { k == s or c.read_at(end, k) != p })
-    splits[s] = once and (same or fits)
-    found = found or splits[s]
+    let once = all(for k in 0..length(all) { k == s or all[k].next != p })
+    splits[s] = once and (same or fits) else { return }
+    found = found or (once and (same or fits))
   }
   if not found { return }
   wrap(c.copies += 1)
-  let inits = stack(Lists.List(u32))
-  let params = stack(Lists.List(u32))
-  let results = stack(Lists.List(u32))
-  let nexts = stack(Lists.List(u32))
-  if shift == 1 { let _ = Edited.put(&params, c.params(body)[0] else nowhere, &c.room) }
+  let slots = stack(Lists.List(Edited.Slot))
   let behind = c.place(at).after
   c.begin()
-  for s in 0..length(splits) {
-    let slot = u32(s)
-    let init = c.read_at(at, slot)
-    let p = c.params(body)[s + shift] else { return }
-    let result = c.gives(at)[s] else { return }
-    let next = c.read_at(end, slot)
-    if not splits[s] {
-      let _ = Edited.put(&inits, init, &c.room)
-      let _ = Edited.put(&params, p, &c.room)
-      let _ = Edited.put(&results, result, &c.room)
-      let _ = Edited.put(&nexts, next, &c.room)
+  for s in 0..length(all) {
+    let was = all[s]
+    if not (splits[s] else false) {
+      c.room.push(&slots, was)
       continue
     }
+    let (init, p) = (was.start, was.param)
     var given = lanes_of(&c, init, at, taken)
     if given.count == 0 {
       given = new_lanes(&c, init)
@@ -385,24 +375,21 @@ positional fn split(c: &Edited.Code, at: u32, taken: &[Taken]) {
       if init < length(taken) { taken[init] = Taken(region = c.place(at).region, lanes = given) }
     }
     let mine = new_lanes(&c, p)
-    let outcome = new_lanes(&c, result)
+    let outcome = new_lanes(&c, was.give)
     c.set_now(p, mine.at)
-    let nexts_of = if next == p then mine else c.step(c.maker(next)).operands
+    let nexts_of = if was.next == p then mine else c.step(c.maker(was.next)).operands
     for k in 0..mine.count {
-      let _ = Edited.put(&inits, c.listed(given)[k] else nowhere, &c.room)
-      let _ = Edited.put(&params, c.listed(mine)[k] else nowhere, &c.room)
-      let _ = Edited.put(&results, c.listed(outcome)[k] else nowhere, &c.room)
-      let _ = Edited.put(&nexts, c.listed(nexts_of)[k] else nowhere, &c.room)
+      let lane = Edited.Slot(
+        start = c.listed(given)[k] else nowhere,
+        param = c.listed(mine)[k] else nowhere,
+        next = c.listed(nexts_of)[k] else nowhere,
+        give = c.listed(outcome)[k] else nowhere,
+      )
+      c.room.push(&slots, lane)
     }
-    let _ = c.add(Pir.Step(op = .vector, mark = step.mark), c.listed(outcome), [result], behind)
+    let _ = c.add(Pir.Step(op = .vector, mark = step.mark), c.listed(outcome), [was.give], behind)
   }
-  if c.step(end).traits & .optional == .optional {
-    let _ = Edited.put(&nexts, c.read_at(end, step.operands.count), &c.room)
-  }
-  c.set_params(body, params.used())
-  c.set_reads(at, inits.used())
-  c.set_gives(at, results.used())
-  c.set_reads(end, nexts.used())
+  c.set_slots(at, slots.used())
   for here in c.order(body) {
     c.settle(here)
     let read = c.read_at(here, 0)
@@ -428,11 +415,10 @@ const gap: u32 = 2
 /// inner step may have no other use. A depth counts cycles from the start of the region, and what comes from outside is
 /// ready.
 export positional fn group(c: &Edited.Code) {
-  let room = &c.room.arena.source
   c.copies = 0
   // Each new step replaces one that there was.
-  let uses = room([u32; u64(c.values.count) * 2], &room) else { return }
-  let depths = room([u32; length(uses)], &room) else { return }
+  let uses: &[u32] = c.room.zeros(u64(c.values.count) * 2)
+  let depths: &[u32] = c.room.zeros(length(uses))
   let order = c.order(0)
   for at in order { for v in c.reads(at) { if v < length(uses) { wrap(uses[v] += 1) } } }
   for at in order {
@@ -450,11 +436,7 @@ positional fn is_grouped(c: &Edited.Code, at: u32) -> bool {
 positional fn set_depth(c: &Edited.Code, at: u32, depths: &[u32]) {
   let op = c.step(at).op
   // A read counts as ready, so that the machine code can still have it in the step that uses it.
-  let quick = op == .vector
-      or op == .extract
-      or op == .constant
-      or op == .load
-      or (u8(op) >= u8(Pir.Op.convert) and u8(op) <= u8(Pir.Op.raw))
+  let quick = op == .vector or op == .extract or op == .constant or op == .load or op.within(.convert, .raw)
   let own: u32 = if op == .multiply then 3
       else if op == .divide or op == .remainder then 20
       else if op == .multiply_wide or op == .multiply_carryless then 4

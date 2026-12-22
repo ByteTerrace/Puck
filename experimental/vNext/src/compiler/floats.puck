@@ -1,0 +1,98 @@
+/// Works out single steps of intermediate code whose operands or result are numbers of 32 bits with a floating point,
+/// as the processor does. What such a step gives is not the same on every machine, so nothing but the interpreter asks:
+/// the rest stands in `Evaluator`.
+raw module Floats
+import Evaluator
+import Kinds
+import Pir
+
+struct Word { bits: u32 }
+struct Real { value: float32 }
+
+positional fn real(bits: u128) -> float32 {
+  let word = stack(Word(bits = wrap(u32(bits))))
+  return Real(address(word)).value
+}
+
+positional fn bits(value: float32) -> u32 {
+  let real = stack(Real(value = value))
+  return Word(address(real)).bits
+}
+
+// 2 to the power [n].
+positional fn power(n: u32 in 0..=127) -> float32 { return real((n + 127) << 23) }
+
+// The number nearest to [n], an even one from the middle.
+positional fn nearest(n: i256 in Evaluator.least..=Evaluator.most) -> float32 {
+  let whole: u128 = wrap(u128(abs(n)))
+  let shift = 104 - min(lzcnt(whole), 104)
+  let low = whole >> shift
+  let rest = wrap(whole - (low << shift))
+  let half = if shift == 0 then 1u128 else 1u128 << (wrap(shift - 1) & 127)
+  let up = rest > half or (rest == half and low & 1 == 1)
+  let near = float32(wrap(i64(low)) & 0x1FFFFFF) * power(shift) + (if up then power(shift) else 0)
+  return if n < 0 then -near else near
+}
+
+/// Works out [step] as [Evaluator.evaluate] does, if it is one on `float32`.
+export fn evaluate(
+  step: Pir.Step,
+  type: Pir.Type,
+  a: &Evaluator.Known,
+  b: &Evaluator.Known,
+  c: &Evaluator.Known,
+  to: &[u128],
+) -> u32 in 0..=Evaluator.most_lanes {
+  let count = min(type.lanes, Evaluator.most_lanes)
+  let out = to[0..count] else { return 0 }
+  let from = a.type.kind
+  for k in 0..length(out) {
+    let x = a.bits_at(k)
+    if type.kind == .bool {
+      let holds = compared(step.op, real(x), real(b.bits_at(k))) else { return 0 }
+      out[k] = if holds then 1 else 0
+    } else if step.op == .convert and type.kind == .float32 {
+      let number: i256 in Evaluator.least..=Evaluator.most = Evaluator.number(from, x) else { return 0 }
+      out[k] = bits(converted(from, number))
+    } else if from != .float32 {
+      return 0
+    } else if step.op == .raw {
+      out[k] = x
+    } else {
+      out[k] = made(step.op, x, b.bits_at(k), c.bits_at(k)) else { return 0 }
+    }
+  }
+  return count
+}
+
+positional fn converted(from: Kinds.Kind, x: i256 in Evaluator.least..=Evaluator.most) -> float32 {
+  if from == .snorm16 { return max(nearest(x) / 32767, -1) }
+  return if from.is_fixed() then nearest(x) / power(from.fraction()) else nearest(x)
+}
+
+positional fn compared(op: Pir.Op, x: float32, y: float32) -> bool? {
+  if op == .equal { return x == y }
+  if op == .unequal { return x != y }
+  if op == .less { return x < y }
+  if op == .at_most { return x <= y }
+  if op == .greater { return x > y }
+  return if op == .at_least then x >= y else none
+}
+
+// The bits of the result. `min` and `max` give the second where one is no number, as the processor does.
+positional fn made(op: Pir.Op, a: u128, b: u128, c: u128) -> u32? {
+  if op == .negate { return wrap(u32(a)) ^ 0x80000000 }
+  if op == .absolute { return wrap(u32(a)) & 0x7FFFFFFF }
+  let x = real(a)
+  let y = real(b)
+  if op == .root { return bits(sqrt(x)) }
+  if op == .add { return bits(x + y) }
+  if op == .subtract { return bits(x - y) }
+  if op == .multiply { return bits(x * y) }
+  if op == .divide { return bits(x / y) }
+  if op == .least { return bits(if x < y then x else y) }
+  let more = if x > y then x else y
+  if op == .greatest { return bits(more) }
+  let most = real(c)
+  return if op == .clamp then bits(if more < most then more else most) else none
+}

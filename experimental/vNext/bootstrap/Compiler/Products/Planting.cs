@@ -162,14 +162,14 @@ static partial class Planting {
                 var takes = new Arguments(f.Parameters.Select(p => p.Type));
                 var most = Math.Min(MostAsked, MostNumbers / Math.Max(1, takes.Items.Count));
                 Trials.Runner? runner = null;
-                void Calling(string name, BigInteger[][] args) {
-                    if (name == f.Name && all.Count < most && takes.Read(args, runner!.Peek) is { } input && seen.Add(string.Join(' ', input.Select(v => string.Join(',', v))))) all.Add(input);
+                void Calling(BigInteger[][] args) {
+                    if (all.Count < most && takes.Read(args, runner!.Peek) is { } input && seen.Add(string.Join(' ', input.Select(v => string.Join(',', v))))) all.Add(input);
                 }
                 foreach (var b in Blocks) {
                     var code = Linked(b.Name);
                     if (!code.Functions.Any(x => x.Name == f.Name)) continue;
                     var block = Trials.Block(code, b.Name, [.. b.Parameters.SkipLast(1).Select(p => p.Type)]);
-                    runner = new Trials.Runner(code, block.Name, block.Takes, Calling) { Most = FirstSteps };
+                    runner = new Trials.Runner(code, block.Name, block.Takes, f.Name, Calling) { Most = FirstSteps };
                     for (var n = 0; n < block.Drawn && runner.Spent < MostSteps / 8 && steps - runner.Spent > 0; n++) runner.Fails(block.Input(n));
                     steps -= runner.Spent;
                 }
@@ -200,7 +200,7 @@ static partial class Planting {
                 var takes = s.Parameters.SkipLast(1).Select(p => p.Type).ToList();
                 var block = Trials.Block(code, s.Name, takes);
                 var asks = false;
-                var runner = new Trials.Runner(code, s.Name, takes, (name, _) => asks |= name == f.Name) { Most = FirstSteps };
+                var runner = new Trials.Runner(code, s.Name, takes, f.Name, _ => asks = true) { Most = FirstSteps };
                 for (var n = 0; n < Draws; n++) {
                     var drawn = block.Input(n);
                     var at = 0;
@@ -317,7 +317,7 @@ static partial class Planting {
         while (waiting.TryDequeue(out var s)) {
             if (needed.Contains(s)) continue;
             needed.Add(s);
-            var imports = modules.Where(m => m.Source == s).SelectMany(m => Checker.ImportsOf(m.Module)).Select(i => i.Name).ToHashSet(StringComparer.Ordinal);
+            var imports = modules.Where(m => m.Source == s).SelectMany(m => Checker.ImportsOf(m.Module)).Select(i => i.Name).Append(Checker.ViewsIn).ToHashSet(StringComparer.Ordinal);
             foreach (var m in modules.Where(m => imports.Contains(m.Name))) waiting.Enqueue(m.Source);
         }
         return needed;
@@ -584,7 +584,9 @@ static partial class Planting {
             var gives = Add(New(PType.U32), v => new Pir.Select(v, same, zero, line));
             body.Add(new Return(new[] { gives }));
             Value[] takesAll = [.. args, new Value("report", PType.Ptr)];
-            return new Function(Name, new Pir.Binding?[takesAll.Length], new[] { PType.U32 }, new Pir.Binding?[1], Effect.Sim, Stage.None, null, new Region(takesAll, body.ToArray()), Seq<int>.Empty);
+            // Code of a node calls what a tick may not.
+            var effect = both.Functions.Where(g => g.Name == f.Name || g.Name == $"{Beside}.{f.Name}").Aggregate(Effect.Sim, (e, g) => e | g.Effect);
+            return new Function(Name, new Pir.Binding?[takesAll.Length], new[] { PType.U32 }, new Pir.Binding?[1], effect, Stage.None, null, new Region(takesAll, body.ToArray()), Seq<int>.Empty);
         }
     }
 }

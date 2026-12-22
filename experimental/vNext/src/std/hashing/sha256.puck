@@ -191,3 +191,29 @@ export fn hash(data: [u8], out: &[u8; 32]) {
   h.update(data)
   h.finish(out)
 }
+
+/// Does what [hash] does, and does not ask the processor whether it has SHA instructions: for code that has no place to
+/// keep the answer.
+export fn hash_in_software(data: [u8], out: &[u8; 32]) {
+  let words = stack([u32; 8])
+  for i in 0..8 { words[i] = initial[i] }
+  let rest = compress_software(words = words, data = data)
+  // What is left, a byte that ends it, and the number of bits at the end of a block.
+  let last = stack([u8; 128])
+  Views.copy(to = last, from = rest)
+  let used = length(rest) & 63
+  last[used] = 0x80
+  let size: u64 = if used < 56 then 64 else 128
+  store(u64, last[size - 8..], bswap(wrap(length(data) * 8)))
+  let _ = compress_software(words = words, data = last[0..size])
+  for i in 0..8 { store(u32, out[i * 4..], bswap(words[i])) }
+}
+
+// The test vectors from above: one ends in its first block, and the other needs a second one.
+example {
+  let out = stack([u8; 32])
+  hash_in_software(data = "abc", out = out)
+  all(for i in 0..8 { load(u32, out[i * 4..]) == bswap(digest_of_one[i]) })
+  hash_in_software(data = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", out = out)
+  all(for i in 0..8 { load(u32, out[i * 4..]) == bswap(digest_of_two[i]) })
+}

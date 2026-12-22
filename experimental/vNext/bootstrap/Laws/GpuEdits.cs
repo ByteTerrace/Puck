@@ -24,7 +24,7 @@ public static unsafe class GpuEdits {
         *(ulong*)region = (t << 2) | (t % 3);
     }
     // Check drawing_number after 40 replacements on the stand-in and compare live handle counts at edits 3 and 40.
-    // Three bad edits must retain scene 40, log FRM10 once per reason and allow edit 44. No pixels are read.
+    // Three bad edits must keep the program of scene 40 without its region, log FRM10 once per reason and allow edit 44. No pixels are read.
     // At last the passes take the times that the stand-in gives them.
     public static void Edits() {
         using var s = new GpuStandIn();
@@ -36,7 +36,7 @@ public static unsafe class GpuEdits {
         var (schema, region, area) = (s.Room(World.Plan.PresentSchema.Bytes), Region(s), s.Room((int)s.Call("Frames", "room")));
         var type = GpuStandIn.Compiled.Modules["Frames"].Symbol!.Structs["Area"];
         var layout = new LayoutDescriptor(LayoutRule.State, (StructType)type.InMemory());
-        var drawing = layout.Locate("drawing_number");
+        var (drawing, prepared) = (layout.Locate("drawing_number"), layout.Locate("drawing_made"));
         Assert.Equal(8, Measure.Of(drawing.Type, LayoutRule.State).Size, "drawing_number field size in bytes");
         *(ulong*)(area + layout.Locate("os").Offset) = (1280UL << 32) | 720;
         Publish(region, 1);
@@ -52,6 +52,11 @@ public static unsafe class GpuEdits {
             }
             return Volatile.Read(ref *(ulong*)(area + drawing.Offset));
         }
+        // The program of the last good scene goes on, and its region is given back.
+        void Kept(ulong last, int scene, nint program, string why) {
+            Assert.Equal(0UL, Drawn(scene, program), $"{why} must give the region of scene {last} back");
+            Assert.Equal(last, *(ulong*)(area + prepared.Offset), $"{why} must keep the program of scene {last}");
+        }
         nint Edited(int edit, bool served = true) {
             byte[] shader = [.. fragment, (byte)edit, 0, 0, 0];
             if (served) s.Serve(shader);
@@ -64,9 +69,9 @@ public static unsafe class GpuEdits {
             objects = edit == 3 ? s.Objects : objects;
         }
         Assert.Equal(objects, s.Objects, "live Vulkan handle count at edit 40 compared with edit 3");
-        Assert.Equal(40UL, Drawn(41, Edited(41, served: false)), "missing shader must keep edit 40 drawn");
-        Assert.Equal(40UL, Drawn(42, s.Serve(slice[..40])), "truncated frame program must keep edit 40 drawn");
-        Assert.Equal(40UL, Drawn(43, s.Room(Digest.Of("none"u8).Bytes)), "missing frame program must keep edit 40 drawn");
+        Kept(40, 41, Edited(41, served: false), "missing shader");
+        Kept(40, 42, s.Serve(slice[..40]), "truncated frame program");
+        Kept(40, 43, s.Room(Digest.Of("none"u8).Bytes), "missing frame program");
         foreach (var why in new[] { "a shader is missing, or the driver makes no pipeline of it", "its bytes are cut short", "the store does not have it" }) {
             Assert.Equal(1, s.Lines.Count(l => l.StartsWith("log FRM10: ", StringComparison.Ordinal) && l.Contains(why, StringComparison.Ordinal)), $"expected one FRM10 log containing '{why}'");
         }
@@ -76,7 +81,7 @@ public static unsafe class GpuEdits {
         BitConverter.GetBytes(11u).CopyTo(wide, 32);
         s.Serve(wide);
         nint With(params FramePass[] passes) => s.Serve((World.Frame! with { Passes = passes }).Encode());
-        Assert.Equal(44UL, Drawn(45, With(pass with { Fragment = Digest.Of(wide) })), "missing shaderInt64 must retain the active program");
+        Kept(44, 45, With(pass with { Fragment = Digest.Of(wide) }), "missing shaderInt64");
         Assert.True(s.Lines.Any(l => l.Contains("FRM10") && l.Contains("shaderInt64")), "name the missing device feature");
         s.Serve(fragment);
         var kernel = new FramePass(pass.Vertex, Digest.Zero, 777, 1, FramePass.Nothing);

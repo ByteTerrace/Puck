@@ -882,8 +882,9 @@ public sealed partial class Checker {
             alone = v.Span;
             var around = nameless;
             nameless = type is null && s.Token(TokenKind.Name, 1) is { } called && s.Child(SyntaxKind.Bindings) is null && IsBare(v) ? (called.Span, v) : null;
+            unpacked = s.Child(SyntaxKind.Bindings) is null ? null : s;
             value = type is null ? Settling(v) : Fit(v, type);
-            nameless = around;
+            (nameless, unpacked) = (around, null);
         }
         if (value is ShownStruct { Place: var struct_ }) {
             return NameShown(s, valueNode!.Value, null, struct_, mine);
@@ -1914,7 +1915,7 @@ public sealed partial class Checker {
         Still(body, result, relations);
         relations.ForEach(r => before.Learn(r.A, r.More, r.B));
         // An integer accumulator gaining at most 1 per iteration keeps its offset relative to the loop counter.
-        var paced = all.Where(a => a.Of.Type.Pir is { IsInt: true, IsVector: false } && gained.TryGetValue(KeyOf(a.Of), out var gain) && gain.High <= 1 && !a.Start.IsEmpty).ToList();
+        var paced = all.Where(a => a.Of.Type.Pir is { IsInt: true, IsVector: false } && gained.TryGetValue(KeyOf(a.Of), out var gain) && gain.All.High <= 1 && !a.Start.IsEmpty).ToList();
         paced.ForEach(a => flow.Learn(new Term(a.Of.Root, a.Of.Leaf), first.Range.Low - a.Start.High, new Term(counter, 0)));
         var statements = Loop(body, result, all, turns);
         if (walked is { } reads) {

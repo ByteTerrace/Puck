@@ -5,6 +5,7 @@
 /// are big-endian, as printed by xxh128sum.
 module Xxh3
 import Primes
+import Sha384
 
 const no_limit: u32 = greatest(u32)
 const low_half: u64 = greatest(u32)
@@ -369,4 +370,83 @@ export fn finish(h: &Hasher, out: &[u8; 16]) {
   }
   let _ = h.sums.read_stripes(data = held, least = stripe + 1)
   h.sums.finish_long(last = h.buffer[used..used + stripe], count = h.total_bytes, out = out)
+}
+
+// The input of xxHash's own tests, as long as [out]: the top bytes of 2654435761 and of what it becomes with each product.
+fn sequence(out: &[u8]) {
+  var g: u64 = 2654435761
+  for i in 0..length(out) {
+    out[i] = u8(g >> 56)
+    wrap(g *= 11400714785074694797)
+  }
+}
+
+// Input in pieces of up to [most] bytes gives what the whole gives, whatever the hasher was used for before.
+property(seed: u64, count: u32 in 0..=4160, most: u32 in 1..=2100) {
+  let data = stack([u8; 4160])
+  sequence(out = data)
+  let h = stack(Hasher)
+  h.begin()
+  h.update(data[0..most])
+  h.begin()
+  h.update("")
+  var at: u32 = 0
+  while at < count bound 4160 {
+    let next = min(at + 1 + (wrap(seed * (at + 1)) >> 40) % most, count)
+    h.update(data[at..next])
+    at = next
+  }
+  let whole = stack([u8; 16])
+  let pieces = stack([u8; 16])
+  hash(data = data[0..count], out = whole)
+  h.finish(pieces)
+  whole == pieces
+}
+
+positional struct Known { length: u32 high: u64 low: u64 }
+
+// What xxHash v0.8.3 publishes for the first bytes of the sequence (`spec/vectors/xxh3-128/values.txt`), one for each way
+// that a length takes.
+const known: [Known] = [
+  (0, 0x99aa06d3014798d8, 0x6001c324468d497f),
+  (1, 0xa6cd5e9392000f6a, 0xc44bdff4074eecdb),
+  (4, 0x970d585ac632bf8e, 0x2e7d8d6876a39fe9),
+  (9, 0x564ef6078950d457, 0xed7ccbc501eb7501),
+  (17, 0x955fa78643ed3669, 0xabbc12d11973d7db),
+  (129, 0x03815fc91f1b30b6, 0x86c9e3bc8f0a3b5c),
+  (241, 0x99a80ecf0ecfc647, 0xc5a639ecd2030e5e),
+  (1025, 0xfd3ee4fe7f2954c6, 0xd870c0fa13211c6a)
+]
+
+// All 377 lengths of that file, from the first to before the second of each pair, and the SHA-384 of its values one after
+// the other, by OpenSSL.
+const published: [u32x2] = [(0, 261), (508, 517), (1020, 1031), (1084, 1093), (2044, 2053), (2108, 2117), (4092, 4161)]
+const of_published: [u64; 6] = [
+  0x81b0bbb3f0954d45, 0x0a86735866acdccb, 0x287b264a61c59e12, 0x5e1f207157b58d0a, 0x837a872cd97928e9, 0x75e27933c9915c17
+]
+
+example {
+  let data = stack([u8; 4160])
+  let out = stack([u8; 16])
+  sequence(out = data)
+  for k in known {
+    hash(data = data[0..k.length], out = out)
+    bswap(load(u64, out)) == k.high and bswap(load(u64, out[8..])) == k.low
+  }
+
+  // The sequence begins with a zero, which says nothing of where the first of three bytes goes.
+  hash(data = "abc", out = out)
+  bswap(load(u64, out)) == 0x06b05ab6733a6185 and bswap(load(u64, out[8..])) == 0x78af5f94892f3950
+
+  let all = stack(Sha384.Hasher)
+  let digest = stack([u8; 48])
+  all.begin()
+  for part in published {
+    for n in part.x..part.y bound 377 {
+      hash(data = data[0..n], out = out)
+      all.update(out)
+    }
+  }
+  all.finish(digest)
+  for i in 0..6 { bswap(load(u64, digest[i * 8..])) == of_published[i] }
 }

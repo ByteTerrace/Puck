@@ -1,6 +1,6 @@
 /// Works out single steps of intermediate code for numbers that are known, as the processor would, but gives no answer
-/// where a step claims what does not hold. It knows truth values, whole numbers and fixed-point numbers, and neither
-/// floating-point numbers nor addresses.
+/// where a step claims what does not hold. What the passes and the interpreter know of a step stands here, but for
+/// numbers with a floating point (`Floats`) and for steps that reach memory or go elsewhere (`Interpreter`).
 module Evaluator
 import Kinds
 import Pir
@@ -11,9 +11,11 @@ export const most_lanes: u32 = 32
 /// What is known of an operand: its type, and the bits of each lane.
 export struct Known { type: Pir.Type lanes: [u128] }
 
-// The numbers that a lane can hold.
-const least: i256 = -(1i256 << 127)
-const most: i256 = (1i256 << 128) - 1
+/// The least number that a lane can hold.
+export const least: i256 = -(1i256 << 127)
+
+/// The greatest number that a lane can hold.
+export const most: i256 = (1i256 << 128) - 1
 
 positional fn width(kind: Kinds.Kind) -> u32 in 8..=128 { return clamp(kind.bytes(), 1, 16) * 8 }
 
@@ -72,14 +74,11 @@ positional fn root(value: i256, by: i256) -> u64 {
   return found
 }
 
-/// Whether [kind] is one whose numbers [evaluate] gives.
+/// Whether [kind] is one whose numbers a pass may put in the place of a step.
 export positional fn is_known(kind: Kinds.Kind) -> bool {
   let sort = kind.sort()
   return kind == .bool or sort == .unsigned or sort == .signed or sort == .fixed
 }
-
-// Whether a step can be worked out for an operand of [kind].
-positional fn is_operand(kind: Kinds.Kind) -> bool { return is_known(kind) or kind == .ptr or kind == .snorm16 }
 
 /// Works out [step], whose result is of [type], for its operands [a], [b] and [c], and puts the bits of each lane into
 /// [to]. [proved] are the two numbers of an `Op.prove`. Returns how many lanes there are, or 0 where it has no answer.
@@ -95,11 +94,14 @@ export fn evaluate(
 ) -> u32 in 0..=most_lanes {
   let op = step.op
   let count = min(type.lanes, most_lanes)
-  if not is_known(type.kind) or not is_operand(a.type.kind) or length(to) < 2 { return 0 }
-  if op == .direction { return if a.direction(count, &to) then count else 0 }
   let first = a.lanes[0] else { return 0 }
   let first_other = b.lanes[0] else 0
   let out = to[0..count] else { return 0 }
+  if op == .direction { return if a.direction(count, &to) then count else 0 }
+  if op == .lanes_sum or op == .lanes_bits or op == .lanes_least { return if a.across(op, &out) then count else 0 }
+  if op == .sha_rounds or op == .sha_first or op == .sha_second {
+    return if hashed(op, a.lanes, b.lanes, c.lanes, &out) then count else 0
+  }
   for k in 0..length(out) {
     if op == .select {
       let chosen = if first != 0 then b.lanes else c.lanes
@@ -112,10 +114,15 @@ export fn evaluate(
       out[k] = if op == .insert and step.number == k then first_other else kept
       continue
     }
+    if op == .table or op == .lanes_equal or op == .lanes_blend {
+      out[k] = by_bits(step, type.kind, a.bits_at(k), b.bits_at(k), c.bits_at(k)) else { return 0 }
+      continue
+    }
+    if a.type.kind.is_float() or type.kind.is_float() { return 0 }
     let x: i256 in least..=most = a.lane(k) else { return 0 }
     let y: i256 in least..=most = b.lane(k) else 0
     let z: i256 in least..=most = c.lane(k) else 0
-    if op == .add_carry or op == .subtract_borrow {
+    if (op == .add_carry or op == .subtract_borrow) and length(to) >= 2 {
       let exact = if op == .add_carry then x + y + z else x - y - z
       to[0] = bits(.u64, exact)
       to[1] = if exact < 0 or exact > greatest(u64) then 1 else 0
@@ -124,7 +131,9 @@ export fn evaluate(
     if op == .prove {
       let low = proved[0] else { return 0 }
       let high = proved[1] else { return 0 }
-      if x < number(.i128, low) or x > number(.i128, high) or (x == 0 and step.traits & .nonzero == .nonzero) {
+      if x < number(a.type.kind, low)
+          or x > number(a.type.kind, high)
+          or (x == 0 and step.traits & .nonzero == .nonzero) {
         return 0
       }
       out[k] = bits(type.kind, x)
@@ -142,6 +151,87 @@ export fn evaluate(
 positional fn lane(of: &Known, k: u32) -> i256? {
   let one = of.lanes[if of.type.lanes == 1 then 0 else k] else { return none }
   return number(of.type.kind, one)
+}
+
+/// The bits of lane [k] of [of], which stands for all lanes where it has one, or 0 where it has none there.
+export positional fn bits_at(of: &Known, k: u32) -> u128 { return of.lanes[if of.type.lanes == 1 then 0 else k] else 0 }
+
+// What a step makes of the bits of three lanes of [kind].
+positional fn by_bits(step: Pir.Step, kind: Kinds.Kind, x: u128, y: u128, z: u128) -> u128? {
+  let all: u128 = u128(greatest(u128)) >> (128 - width(kind))
+  if step.op == .lanes_equal { return if x == y then all else 0 }
+  if step.op == .lanes_blend { return if x == all then y else if x == 0 then z else none }
+  var made: u128 = 0
+  for k in 0..8 {
+    if (step.number >> k) & 1 == 0 { continue }
+    made = made | ((if k & 4 != 0 then x else ~x) & (if k & 2 != 0 then y else ~y) & (if k & 1 != 0 then z else ~z))
+  }
+  return made & all
+}
+
+// What a step gathers from all lanes of a vector of 32 bytes.
+positional fn across(of: &Known, op: Pir.Op, out: &[u128]) -> bool {
+  let bytes = clamp(of.type.kind.bytes(), 1, 16)
+  let lanes = of.lanes
+  if length(lanes) == 0 or length(out) == 0 { return false }
+  var all: u128 = if op == .lanes_least then greatest(u128) else 0
+  for k in 0..min(length(lanes), most_lanes) {
+    let one = lanes[k]
+    if op == .lanes_least {
+      all = min(all, one)
+    } else if op == .lanes_sum {
+      if k * bytes % 8 == 0 { all = 0 }
+      wrap(all += one)
+      out[k * bytes / 8] = all else { return false }
+    } else {
+      for byte in 0..bytes { all = all | (((one >> (8 * byte + 7)) & 1) << ((k * bytes + byte) & 31)) }
+    }
+  }
+  if op != .lanes_sum { out[0] = all }
+  return true
+}
+
+positional fn turned(x: u32, a: u32 in 0..32, b: u32 in 0..32) -> u32 { return rotr(x, a) ^ rotr(x, b) }
+positional fn first_part(x: u32) -> u32 { return turned(x, 7, 18) ^ (x >> 3) }
+positional fn second_part(x: u32) -> u32 { return turned(x, 17, 19) ^ (x >> 10) }
+
+// The steps of SHA-256 (`spec/pir.md` §3.6).
+positional fn hashed(op: Pir.Op, x: [u128], y: [u128], z: [u128], out: &[u128]) -> bool {
+  let w = stack([u32; 12])
+  if length(x) < 4 or length(y) < 4 or length(z) < 4 { return false }
+  for k in 0..4 {
+    w[k] = wrap(u32(x[k]))
+    w[k + 4] = wrap(u32(y[k]))
+    w[k + 8] = wrap(u32(z[k]))
+  }
+  let made = stack([u32; 4])
+  if op == .sha_first {
+    for k in 0..4 { made[k] = wrap(w[k] + first_part(w[k + 1])) }
+  } else if op == .sha_second {
+    for k in 0..4 { made[k] = wrap(w[k] + second_part(if k < 2 then w[k + 6] else made[k - 2])) }
+  } else {
+    // The places of a to h in turn: each round puts what it makes in that of `h` and of `d`.
+    let s = stack([w[7], w[6], w[3], w[2], w[5], w[4], w[1], w[0]])
+    for k in 0..2 {
+      let (a, b, c, d) = (s[0], s[1], s[2], s[3])
+      let (e, f, g, h) = (s[4], s[5], s[6], s[7])
+      let t = wrap(((e & f) ^ (~e & g)) + (turned(e, 6, 11) ^ rotr(e, 25)) + w[k + 8] + h)
+      s[1] = a
+      s[2] = b
+      s[3] = c
+      s[5] = e
+      s[6] = f
+      s[7] = g
+      s[4] = wrap(t + d)
+      s[0] = wrap(t + ((a & b) ^ (a & c) ^ (b & c)) + (turned(a, 2, 13) ^ rotr(a, 22)))
+    }
+    made[0] = s[5]
+    made[1] = s[4]
+    made[2] = s[1]
+    made[3] = s[0]
+  }
+  for k in 0..4 { out[k] = made[k] else { return false } }
+  return true
 }
 
 // The kinds of a result and of the operands.
@@ -165,7 +255,11 @@ positional fn one(op: Pir.Op, mode: Pir.Mode, of: Sides, x: i256 in least..=most
   if op == .add { return formed(kind, held, x + y) }
   if op == .subtract { return formed(kind, held, x - y) }
   if op == .multiply or op == .multiply_wide {
-    let exact: i256 = x * y else { return none }
+    let exact: i256 = x * y else {
+      // Two numbers of 128 bits without a sign.
+      if mode == .proved { return none }
+      return if mode == .saturate then limits(kind).high else number(kind, bits(kind, wrap(x * y)))
+    }
     if not fixed { return formed(kind, mode, exact) }
     let by = if of.first != of.second then 62 else kind.fraction()
     let near = nearest(exact, 1i256 << by) else { return none }
@@ -190,16 +284,19 @@ positional fn one(op: Pir.Op, mode: Pir.Mode, of: Sides, x: i256 in least..=most
   if op == .bits_xor { return number(kind, a ^ b) }
   if op == .checksum or op == .multiply_carryless or op == .deposit or op == .gather { return i256(worded(op, a, b)) }
   let wide = width(kind)
-  if y < 0 or y >= wide or kind == .bool { return none }
+  if kind == .bool { return none }
+  if op == .rotate_left or op == .rotate_right {
+    let by = wrap(u32(y)) & (wide - 1)
+    let up = if op == .rotate_left or by == 0 then by else wrap(wide - by) & 127
+    return number(kind, (a << up) | (if up == 0 then 0 else a >> (wrap(wide - up) & 127)))
+  }
+  if y < 0 or y >= wide { return none }
   let by = wrap(u32(y)) & 127
   if op == .shift_left {
     let up: i256 = x * (1i256 << by) else { return none }
     return formed(kind, if mode == .proved then .proved else .wrap, up)
   }
-  if op == .shift_right { return x >> by }
-  if op != .rotate_left and op != .rotate_right { return none }
-  let up = if op == .rotate_left or by == 0 then by else wrap(wide - by) & 127
-  return number(kind, (a << up) | (if up == 0 then 0 else a >> (wrap(wide - up) & 127)))
+  return if op == .shift_right then x >> by else none
 }
 
 // What an operation gives for one number, or `none` for another operation too.
@@ -262,7 +359,7 @@ positional fn converted(op: Pir.Op, of: Sides, x: i256 in least..=most) -> i256?
   }
   if op != .convert { return none }
   let whole = from.is_integer() or from == .bool or from == .ptr
-  if not to.is_fixed() { return if whole and to.is_integer() then x else none }
+  if not to.is_fixed() { return if whole and (to.is_integer() or to == .ptr) then x else none }
   let above = x * (1i256 << to.fraction())
   if whole { return formed(to, .saturate, above) }
   if from == .snorm16 { return nearest(max(x, -32767) * 65536, 32767) }

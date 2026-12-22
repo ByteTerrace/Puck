@@ -136,7 +136,7 @@ internal static partial class Why {
         readonly Dictionary<Module, Dictionary<string, Function>> functions = new(ReferenceEqualityComparer.Instance);
         readonly Dictionary<(string, string), (string[] Names, FunctionSymbol? Symbol)> members = [];
         Dictionary<string, Function> current = null!;
-        Interpreter run = null!;
+        Pir.Interpreter run = null!;
         string module = "";
         Frame frame = null!;
         Cause? guard;
@@ -144,7 +144,7 @@ internal static partial class Why {
         readonly Dictionary<int, Place> places = [];
         long numbered;
 
-        public void Enter(Interpreter interpreter, Module linked, string name) {
+        public void Enter(Pir.Interpreter interpreter, Module linked, string name) {
             // Each block has its own interpreter stack. Only arena memory crosses the boundary.
             foreach (var at in Writes.Keys.Where(a => !InArena(a)).ToArray()) Writes.Remove(at);
             run = interpreter;

@@ -330,29 +330,47 @@ static class WitnessLaws {
     }
 
     /// <summary>
-    /// Loops that only count: names that gain or lose a term each turn, over `for` and `while`, nested and left early, in whole numbers and in
-    /// fixed64 formulas that round each turn. Each total is read in the loop and after it, where the checker bounds it by turns times the term.
+    /// Loops that only count: names that gain and lose terms each turn, over `for` and `while`, nested and left early, in whole numbers and in
+    /// fixed-point formulas that round each turn. Each total is read in the loop and after it, where the checker bounds it by turns times the terms. Most of the
+    /// fixed-point ones start near an end of their type, where a step stops, and what a later step of the turn takes back is more than was added.
     /// </summary>
     static string[] Counting(Random rng) {
         T Any<T>(params T[] of) => of[rng.Next(of.Length)];
         string Function(int n) {
-            var whole = rng.Next(2) == 0;
-            var (type, term) = whole ? ("i64", "i32") : ("fixed64", "fixed64");
-            string Limits() => rng.Next(-20, 5) is var low ? $"{term} in {low}..={low + rng.Next(1, 30)}" : "";
-            string Term() => whole ? Any("i64(a)", "i64(b)", "i64(a) * i64(b)", "1", "3", "i64(max(a, b))") : Any("a", "b", "a * b", "a * 0.3", "b / 3", "a * a", "0.1");
-            string Step(string of) => $"{of} {Any("+=", "+=", "-=")} {Term()} ";
-            string Body(string of, string leave) => $"let l{of[^1]} = {of} {(rng.Next(3) == 0 ? $"if a {Any("<", ">")} b {{ {Step(of)}}} " : "")}{Step(of)}{(rng.Next(4) == 0 ? leave : "")}";
+            var type = Any("i64", "i64", "i8", "fixed64", "fixed64", "fixed64", "fixed64x2", "unit64");
+            var (whole, unit, lanes) = (type[0] == 'i', type == "unit64", type == "fixed64x2");
+            var (term, least, most) = type switch { "i64" => ("i32", -20, 5), "i8" => ("i8", -20, 5), "unit64" => ("unit64", -2, 1), _ => ("fixed64", -20, 5) };
+            string Limits() => rng.Next(least, most) is var low ? $"{term} in {low}..={(unit ? rng.Next(low + 1, 2) : low + rng.Next(1, 30))}" : "";
+            string One() => type switch {
+                "i64" => Any("i64(a)", "i64(b)", "i64(a) * i64(b)", "1", "3", "i64(max(a, b))"), "i8" => Any("a", "b", "1", "3", "max(a, b)"),
+                "unit64" => Any("a", "b", "a * b", "a * 0.3", "b / 3", "0.5", "1"), _ => Any("a", "b", "a * b", "a * 0.3", "b / 3", "a * a", "0.1", "4", "4"),
+            };
+            string Term() => lanes ? Any(One(), One()) is var x && rng.Next(2) == 0 ? $"fixed64x2({x})" : $"({x}, {One()})" : One();
+            string Stepped(string of, string sign, string by) => type == "i8" ? $"{Any("sat", "sat", "wrap")}({of} {sign} {by}) " : unit && rng.Next(8) == 0 ? $"wrap({of} {sign} {by}) "
+                : rng.Next(6) == 0 && !lanes ? $"{of} = {of} {sign[0]} {by} {Any("+", "-")} {Term()} " : $"{of} {sign} {by} ";
+            // What one step adds, another often takes back. Of numbers the checker knows that they are the same, and then it claims the most.
+            string Same() => rng.Next(3) == 0 ? Term() : Filled(unit ? Any("0.5", "1") : Any("1", "3", "4"));
+            string Step(string of) => rng.Next(3) > 0 && Any(("+=", "-="), ("-=", "+=")) is var (there, back) && Same() is var by ? Stepped(of, there, by) + Stepped(of, back, by) : Stepped(of, Any("+=", "+=", "-="), Term());
+            string Steps(string of) => string.Concat(Enumerable.Range(0, rng.Next(1, 4)).Select(_ => rng.Next(4) == 0 ? $"if a {Any("<", ">")} b {{ {Step(of)}}} " : Step(of)));
+            string Body(string of, string leave) => $"let l{of[^1]} = {of} {Steps(of)}{(rng.Next(4) == 0 ? leave + Any("", Step(of)) : "")}";
             string Loop(string of, int depth) => (rng.Next(3), Any("n", "m", $"{rng.Next(1, 9)}")) switch {
                 (0, var end) => $"var k{depth}: u32 = 0 while k{depth} < {end} bound {rng.Next(8, 20)} {{ k{depth} += 1 {Body(of, "if a == b { break } ")}}} ",
-                (1, var end) when depth < 2 => $"for i{depth} in 0..{end} {{ {Loop(of, depth + 1)}{Step(of)}}} ",
+                (1, var end) when depth < 2 => $"for i{depth} in 0..{end} {{ {Any("", Step(of))}{Loop(of, depth + 1)}{Step(of)}}} ",
                 (_, var end) => $"for i{depth} in {rng.Next(2)}..{end} {{ {Body(of, "if a > b { continue } ")}}} ",
             };
+            // A start that a parameter gives lies in a narrow range at an end of the type.
+            var at = rng.Next(4) == 0 ? ("0", "") : type switch {
+                "i64" => ("0", ""), "i8" => ("f", "f: i8 in 120..=127, "), "unit64" => Any(("f", "f: unit64 in 1.5..=1.75, "), ("f", "f: unit64 in -2..=-1.75, ")),
+                _ => rng.Next(4) switch { 0 => ("g", "g: fixed64 in 140737488355320..=140737488355327, "), 1 => ("-g", "g: fixed64 in 140737488355327..=140737488355327, "), _ => ("f", "f: fixed64 in -140737488355327..=-140737488355320, ") },
+            };
+            string Start() => rng.Next(3) == 0 ? $"{rng.Next(least < -2 ? -3 : -1, least < -2 ? 4 : 2)}" : at.Item1;
+            string Filled(string x) => lanes ? $"fixed64x2({x})" : x;
             // Half of them count in a member of a struct, beside a member that another loop counts or that is only written.
-            var (made, name) = rng.Next(2) == 0 ? ($"var s: {type} = {rng.Next(-3, 4)}", "s") : ($"var t = {(whole ? "Wholes" : "Parts")}(o = {rng.Next(-3, 4)}, s = {rng.Next(-3, 4)})", "t.s");
-            var beside = name == "s" ? "" : Any("", "for j in 0..3 { t.o += 1 } ", "for j in 0..n { t.o = 2 } ", $"t = {(whole ? "Wholes" : "Parts")}(o = t.s, s = t.o) ");
-            return $"fn c{n}(a: {Limits()}, b: {Limits()}, n: u32 in 0..=8, m: u32 in 1..=5) {{ {made} {beside}{Loop(name, 0)}let e = {name} {(name == "s" ? "" : "let o = t.o ")}}}";
+            var (made, name) = rng.Next(2) == 0 ? ($"var s: {type} = {Filled(at.Item1)}", "s") : ($"var t = P{n}(o = {Filled(Start())}, s = {Filled(at.Item1)})", "t.s");
+            var beside = name == "s" ? "" : Any("", $"for j in 0..3 {{ {(type == "i8" ? "sat(t.o += 1)" : "t.o += " + Filled("1"))} }} ", $"for j in 0..n {{ t.o = {Filled("1")} }} ", $"t = P{n}(o = t.s, s = t.o) ");
+            return $"struct P{n} {{ o: {type} s: {type} }} fn c{n}({at.Item2}a: {Limits()}, b: {Limits()}, n: u32 in 0..=8, m: u32 in 1..=5) {{ {made} {beside}let first = {name} {Loop(name, 0)}let e = {name} let d = {name} - first {(name == "s" ? "" : "let o = t.o let h = t.o - t.s ")}}}";
         }
-        return ["module Counting struct Wholes { o: i64 s: i64 } struct Parts { o: fixed64 s: fixed64 }", .. Enumerable.Range(0, 40).Select(Function)];
+        return ["module Counting", .. Enumerable.Range(0, 40).Select(Function)];
     }
 
     /// <summary>
@@ -478,11 +496,12 @@ static class WitnessLaws {
     static string[] Facts(Random rng) {
         T Any<T>(params T[] of) => of[rng.Next(of.Length)];
         string Function(int n) {
-            var kind = Any("i64", "i64", "fixed64", "fixed64", "wide");
-            string Limits() => kind == "wide" ? "fixed64" : rng.Next(-9, 9) is var low ? $"{kind} in {low}..={low + rng.Next(1, 20)}" : "";
+            var kind = Any("i64", "i64", "fixed64", "fixed64", "wide", "unit64");
+            string Limits() => kind == "wide" ? "fixed64" : kind == "unit64" ? kind : rng.Next(-9, 9) is var low ? $"{kind} in {low}..={low + rng.Next(1, 20)}" : "";
             string[] types = [Limits(), Limits(), Limits()];
-            string Sum(string a, string b, string c) => Any(a, a, $"{a} + {rng.Next(1, 4)}", $"{a} + {b}", $"{a} - {c}", $"2 * {a}");
-            string Said(string a, string b, string c) => $"{Sum(a, b, c)} {Any("<", "<=", ">", ">=", "==")} {Any(b, b, $"{b} - {rng.Next(1, 4)}", c, $"{rng.Next(-9, 30)}")}";
+            string Number(int low, int high) => kind == "unit64" ? Any("0.5", "0.25", "1") : $"{rng.Next(low, high)}";
+            string Sum(string a, string b, string c) => Any(a, a, $"{a} + {Number(1, 4)}", $"{a} + {b}", $"{a} - {c}", $"2 * {a}");
+            string Said(string a, string b, string c) => $"{Sum(a, b, c)} {Any("<", "<=", ">", ">=", "==")} {Any(b, b, $"{b} - {Number(1, 4)}", c, Number(-9, 30))}";
             string[] facts = [.. Enumerable.Range(0, rng.Next(1, 3)).Select(_ => Said(Any("x", "y"), Any("y", "z"), "z"))];
             string Reads(string mark, string a, string b, string c) => $"let {mark}1 = {a} - {b} let {mark}2 = {b} - {c} let {mark}3 = {a} + {b} - {c} let {mark}4 = {a} - 2 * {c} let {mark}5 = {c} - {a} ";
             var (gives, promise) = Any(("x", ""), ("y - x", " and result == y - x"), ("y - x", " and result + x <= y"), ("min(x, y)", " and result <= y"), ("min(x, y)", " and result <= x"), ("x + y", " and result - x == y"), ("max(y, z) - 1", ""),
@@ -498,28 +517,41 @@ static class WitnessLaws {
 
     /// <summary>
     /// Loops that move names against each other: what holds between two of them before the loop and after one turn is believed in each turn and behind the
-    /// loop. Some turns break it only at the last value, some only where the loop is left or a turn is cut short.
+    /// loop. Some turns break it only at the last value, some only where the loop is left or a turn is cut short. Half of the names lie near an end of their
+    /// type, where `sat`, `wrap` and a fixed-point sum keep no distance.
     /// </summary>
     static string[] Relations(Random rng) {
         T Any<T>(params T[] of) => of[rng.Next(of.Length)];
         string Function(int n) {
-            string Limits() => rng.Next(-9, 9) is var low ? $"i64 in {low}..={low + rng.Next(1, 20)}" : "";
+            var kind = Any("i64", "i64", "i64", "i8", "u8", "fixed64", "fixed64", "unit64");
+            var (whole, far) = (kind[0] is 'i' or 'u' && kind != "unit64", kind != "i64");
+            var high = rng.Next(2) == 0;
+            string Limits() => kind switch {
+                "i64" => rng.Next(-9, 9) is var low ? $"i64 in {low}..={low + rng.Next(1, 20)}" : "",
+                "i8" => high ? $"i8 in {rng.Next(118, 123)}..={rng.Next(123, 128)}" : $"i8 in {rng.Next(-128, -123)}..={rng.Next(-123, -118)}", "u8" => high ? $"u8 in {rng.Next(246, 251)}..={rng.Next(251, 256)}" : $"u8 in {rng.Next(5)}..={rng.Next(5, 10)}",
+                "unit64" => high ? $"unit64 in {Any("1.5", "1.25")}..={Any("1.75", "1.99")}" : $"unit64 in -2..={Any("-1.75", "-1.5")}",
+                _ => high ? $"fixed64 in 14073748835532{rng.Next(5)}..=14073748835532{rng.Next(5, 8)}" : $"fixed64 in -14073748835532{rng.Next(5, 8)}..=-14073748835532{rng.Next(5)}",
+            };
             string Name() => Any("v", "w", "v", "w", "u");
-            string Beside() => Any("a", "b", $"{rng.Next(-9, 12)}", Name());
-            string Step() => Any($"{Name()} {Any("+=", "-=")} {rng.Next(1, 3)} ", $"{Name()} = {Name()} {Any("", "", "+ 1 ", "- 1 ")}", $"{Name()} = {Any("min", "max")}({Name()}, {Beside()}) ", $"{Name()} = {Beside()} ", Own("v"), Own("w"));
+            string Number() => kind switch { "i64" => $"{rng.Next(-9, 12)}", "u8" => $"{rng.Next(0, 12)}", "unit64" => Any("0.5", "-0.5", "1", "0"), _ => $"{rng.Next(-9, 12)}" };
+            string Beside() => Any("a", "b", Number(), Name());
+            string By() => kind == "unit64" ? Any("0.5", "0.25", "1") : $"{rng.Next(1, 3)}";
+            // Whole numbers near an end stop there or go around.
+            string Held(string sum) => whole && far ? $"{Any("sat", "sat", "wrap")}({sum})" : sum;
+            string Step() => Any($"{Held($"{Name()} {Any("+=", "-=")} {By()}")} ", $"{Name()} = {Any(Name(), Name(), Held($"{Name()} + {By()}"), Held($"{Name()} - {By()}"))} ", $"{Name()} = {Any("min", "max")}({Name()}, {Beside()}) ", $"{Name()} = {Beside()} ", Own("v"), Own("w"));
             // A name that is written from itself and others: in its value it means what it was.
-            string Own(string x) => $"{x} = {Any($"{x} + {Beside()}", $"{x} - {Beside()}", $"{Beside()} - {x}", $"sat({x} + {rng.Next(1, 3)})", $"sat({x} - {rng.Next(1, 3)})", $"{x} + {rng.Next(1, 3)} * {Name()}", $"{x} / {rng.Next(1, 4)}", $"{x} + (u - {x}) / 2", $"max({x}, {Beside()}) + 1")} ";
-            string Asked() => $"{Name()} {Any("<", "<=", ">", ">=", "==")} {Beside()}{Any("", "", " - 1", " + 1")}";
+            string Own(string x) => far ? $"{x} = {Any(Held($"{x} + {Beside()}"), Held($"{x} - {Beside()}"), Held($"{Beside()} - {x}"), Held($"{x} + {By()}"), Held($"{x} - {By()}"), $"max({x}, {Beside()})")} " : $"{x} = {Any($"{x} + {Beside()}", $"{x} - {Beside()}", $"{Beside()} - {x}", $"sat({x} + {rng.Next(1, 3)})", $"sat({x} - {rng.Next(1, 3)})", $"{x} + {rng.Next(1, 3)} * {Name()}", $"{x} / {rng.Next(1, 4)}", $"{x} + (u - {x}) / 2", $"max({x}, {Beside()}) + 1")} ";
+            string Asked() => $"{Name()} {Any("<", "<=", ">", ">=", "==")} {Beside()}{Any("", "", $" - {By()}", $" + {By()}")}";
             // A block runs an unknown number of times, so its steps say how they stay inside the type.
             string Block() => $"each(count = {rng.Next(3)}, do = (j) {{ {Any($"{Name()} = {Any("min", "max")}({Name()}, {Beside()}) ", $"{Name()} = {Beside()} ", Own("v"), Own("w"))}}}) ";
             string Turn() => string.Concat(Enumerable.Range(0, rng.Next(2, 5)).Select(_ => rng.Next(5) switch {
                 0 => Step(), 4 => Block(), 1 => $"if {Asked()} {{ {Step()}}} ", 2 => $"if {Asked()} {{ {Step()}}} else {{ {Step()}}} ", _ => $"if {Asked()} {{ {Any("", Step())}{Any("break", "break", "continue")} }} ",
             }));
             string Reads(string mark) => $"let {mark}1 = v - w let {mark}2 = w - u let {mark}3 = v - a let {mark}4 = b - w let {mark}5 = v + w - u ";
-            var middle = rng.Next(4) == 0 ? $"while v < w bound {rng.Next(5, 40)} else {{ return }} {{ let m = {Any("v + (w - v) / 2", "v + (w - v) / 3", "v + ((w - v) >> 1)")} let p = w - m let q = m - v {Any("if m < u", "if m < b")} {{ v = m{Any(" + 1", " + 1", "")} }} else {{ w = m{Any("", "", " - 1")} }} }} " : null;
+            var middle = !far && rng.Next(4) == 0 ? $"while v < w bound {rng.Next(5, 40)} else {{ return }} {{ let m = {Any("v + (w - v) / 2", "v + (w - v) / 3", "v + ((w - v) >> 1)")} let p = w - m let q = m - v {Any("if m < u", "if m < b")} {{ v = m{Any(" + 1", " + 1", "")} }} else {{ w = m{Any("", "", " - 1")} }} }} " : null;
             var loop = middle ?? (rng.Next(3) == 0 ? $"while {Asked()} bound {rng.Next(3, 30)} else {{ return }} {{ {Reads("r")}{Turn()}}} " : $"for i in 0..{Any("5", "n")} {{ {Reads("r")}{Turn()}}} ");
-            return $"fn c{n}(a: {Limits()}, b: {Limits()}, n: u32 in 0..=9) {{ var v = {Any("a", "b", $"{rng.Next(-5, 6)}")} var w = {Any("b", "a", "v", "v + 1", "max(a, b)")} var u = {Any("a", "b", "v", "w")} "
-                + $"{Any("", $"if {Asked()} {{ return }} ")}{Any("", Own("v") + "let k = a + 1 let l = b + 1 ")}{loop}{Reads("s")}}}";
+            return $"fn c{n}(a: {Limits()}, b: {Limits()}, n: u32 in 0..=9) {{ var v: {kind} = {Any("a", "b", kind == "i64" ? $"{rng.Next(-5, 6)}" : "a")} var w: {kind} = {Any("b", "a", "v", Held($"v + {By()}"), "max(a, b)")} var u = {Any("a", "b", "v", "w")} "
+                + $"{Any("", $"if {Asked()} {{ return }} ")}{Any("", Own("v") + $"let k: {kind} = {Held($"a + {By()}")} let l: {kind} = {Held($"b + {By()}")} ")}{loop}{Reads("s")}}}";
         }
         return ["module Relations fn each(count: u32 in 0..=9, do: fn(j: u32)) { for j in 0..count { do(j = j) } }", .. Enumerable.Range(0, 40).Select(Function)];
     }
@@ -531,16 +563,17 @@ static class WitnessLaws {
     static string[] Members(Random rng) {
         T Any<T>(params T[] of) => of[rng.Next(of.Length)];
         string Function(int n) {
-            var type = Any("i64 in -20..=20", "i64 in -20..=20", "fixed64 in -20..=20", "fixed64", "fixed64x2 in -20..=20", "fixed64x2");
+            var type = Any("i64 in -20..=20", "i64 in -20..=20", "fixed64 in -20..=20", "fixed64", "fixed64x2 in -20..=20", "fixed64x2", "unit64");
             // A comparison of vectors says it of each lane.
             string Each(string compared) => type.StartsWith("fixed64x2", StringComparison.Ordinal) ? $"all({compared})" : compared;
-            string Fact(string a, string b) => Each($"{a}{Any("", "", $" + {rng.Next(1, 4)}", " + top")} {Any("<", "<=", "<=", ">=")} {b}{Any("", "", $" + {rng.Next(9)}")}");
+            string Number(int low, int high) => type == "unit64" ? Any("0.5", "0.25", "1") : $"{rng.Next(low, high)}";
+            string Fact(string a, string b) => Each($"{a}{Any("", "", $" + {Number(1, 4)}", " + top")} {Any("<", "<=", "<=", ">=")} {b}{Any("", "", $" + {Number(0, 9)}")}");
             var says = Any(Each("low <= high"), Fact("low", "high"), $"{Fact("low", "high")} and {Fact("high", "top")}", $"{Each("low <= high")} and {Each("high <= top")}", Each("low + top <= high"), "used <= length(room)");
             var made = $"struct S{n} {{ low: {type} high: {type} top: {type} used: u64 in 0..=9 room: [u8] }} where {says}";
             string Of(string s) => $"{s}.{Any("low", "high", "low", "high", "top")}";
             string Reads(string mark, string s) => $"let {mark}1 = {s}.high - {s}.low let {mark}2 = {s}.low - {s}.high let {mark}3 = {s}.top - {s}.high let {mark}4 = {s}.low + {s}.top - {s}.high let {mark}5 = length({s}.room) let {mark}6 = i64({mark}5) - i64({s}.used) ";
             string Held(string value) => type.Contains(" in ", StringComparison.Ordinal) ? $"clamp({value})" : value;
-            string Value(string s) => Any(Of(s), "x", Held($"{Of(s)} + {rng.Next(-2, 3)}"), Held($"{Of(s)} + x"), Held($"{Of(s)} - {Of(s)}"), $"min({Of(s)}, {Of(s)})", $"max({Of(s)}, x)");
+            string Value(string s) => Any(Of(s), "x", Held($"{Of(s)} + {Number(-2, 3)}"), Held($"{Of(s)} + x"), Held($"{Of(s)} - {Of(s)}"), $"min({Of(s)}, {Of(s)})", $"max({Of(s)}, x)");
             string Lane(string s) => $"{s}.{Any("x", "y")}";
             string Write(string s) => type.StartsWith("fixed64x2", StringComparison.Ordinal) && rng.Next(3) == 0 ? $"{Lane(Of(s))} = {Lane(Any(Of(s), "x"))} " : rng.Next(5) == 0 ? $"{s}.used = {Any("0", $"min({s}.used + 1, 9)", $"{s}.used / 2")} " : $"{Of(s)} = {Value(s)} ";
             string Some(string s) => rng.Next(3) == 0 ? $"if {Each($"{Of(s)} {Any("<", "<=", "==")} {Any(Of(s), "x")}")} {{ {Write(s)}}} " : Write(s);
@@ -555,7 +588,7 @@ static class WitnessLaws {
     static Tally Round(int kind, int seed, int round) =>
         Asked(Drawn[kind].Lines(new Random((seed * 1009 + round) * Drawn.Length + kind)), Drawn[kind].Runs, seed + round, $"seed {seed}, {Drawn[kind].Name} {round}");
 
-    public static void Hold() => Hold(1, 1, 1, 50);
+    public static void Hold() => Hold(1, 3, 1, 50);
 
     public static void Hold(int seed, int rounds, int runs, int most) {
         var said = new List<string>();

@@ -125,7 +125,7 @@ public static class Splitting {
     /// </remarks>
     static ulong Time(Module made, string steps, Loop loop, Stages stages, Pieces? pieces) {
         var written = made.Functions.Any(f => f.Name == steps + Split.Written);
-        var cpu = Inliner.Run(made, [written ? steps + Split.Written : steps], pieces: pieces);
+        var cpu = Inliner.Run(made, [written ? steps + Split.Written : steps]);
         if (written) return Priced(cpu, steps + Split.Written);
         var one = Of(1);
         var together = (int)Math.Min(Together, loop.Bound);

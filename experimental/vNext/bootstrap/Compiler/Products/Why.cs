@@ -319,7 +319,7 @@ internal static partial class Why {
         TickInput? InputOf(ulong tick) => given?.Tick == tick ? given : recording?.Inputs[(int)tick - 1];
         ulong startTick;
         readonly CallRecords.Playback play;
-        readonly Dictionary<Interpreter, Module> linked = [];
+        readonly Dictionary<CallRecords.Runs, (Pir.Interpreter By, Module Code)> linked = [];
         readonly Dictionary<Function, Origin> origins = new(ReferenceEqualityComparer.Instance);
 
         // Closing T can turn one source leaf into a whole record. Closing behaviour then
@@ -359,12 +359,16 @@ internal static partial class Why {
             }
             play = CallRecords.Wire(made.Modules, world, identity.World, (block, m, roots, memory) => {
                 var code = Bodies.Linked(Body(m), roots, n => made.Modules.TryGetValue(n, out var p) ? Body(p) : null, origin: Track);
-                var interpreter = new Interpreter(code, memory) {
+                var interpreter = new Pir.Interpreter(code, memory) {
                     MemoryBase = CallRecords.Begins,
                     Reached = (i, address, size) => { if (i is Pir.Store) Written((int)address, size); },
                 };
-                linked.Add(interpreter, code);
-                return interpreter;
+                CallRecords.Runs run = (name, args) => {
+                    interpreter.Steps = CallRecords.MostSteps;
+                    return interpreter.Call(name, args);
+                };
+                linked.Add(run, (interpreter, code));
+                return run;
             }, decisions: recording is not null || given is not null);
         }
 
@@ -422,8 +426,9 @@ internal static partial class Why {
         }
 
         void Enter(CallRecords.Step step, string name) {
-            slice!.Enter(step.Run, linked[step.Run], name);
-            step.Run.Observe = slice.Observe;
+            var (run, code) = linked[step.Run];
+            slice!.Enter(run, code, name);
+            run.Observe = slice.Observe;
         }
 
         Slice Trace(ulong tick, Population? removed = null) {
@@ -432,7 +437,7 @@ internal static partial class Why {
             while (now + 1 < tick) Advance();
             slice = new Slice(made, world, Last, tick, startTick, removed, origins);
             Advance();
-            foreach (var run in linked.Keys) run.Observe = null;
+            foreach (var (run, _) in linked.Values) run.Observe = null;
             var result = slice;
             slice = null;
             return result;

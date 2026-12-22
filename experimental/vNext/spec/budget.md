@@ -62,9 +62,9 @@ arena(X)         = X's arena size (multiple of 64)
 last(X)          = arena(X) + ⌈arena(X) / 4096⌉ × 16, last good state + page digests (spec/plan.md §4)
 slots(X)         = 64 + 3 × round(64 + round(P_X, 8) + P_X, 64)                      (spec/layout.md §10)
 envs(B)          = Σ over instance blocks of 40 + 8 × inputs                           (spec/abi.md §1)
-max TickInput(B) = 8 + 1 + 32 + 2 + 34 × (ports + asks) + 2 + Σ seats (4 + command size)
+max TickInput(B) = 8 + 1 + 32 + 2 + 34 × (ports + asks) + 4 + Σ seats (4 + 14 × places + command size)
                  + 2 + Σ ports (14 + record size)
-                 + 4 + Σ answers askers × (60 + question size)
+                 + 4 + Σ answers askers × (68 + question size)
                  + 2 + Σ asks places × (18 + answer size)
 ```
 

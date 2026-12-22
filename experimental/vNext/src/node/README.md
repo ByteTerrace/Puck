@@ -41,7 +41,8 @@ checkpoint and leave the diagnostic last for the stub.
 Enable `watch` before reading scenes. Advance `drawn` only when the GPU releases
 all older scenes. A refused program can release them because the fallback owns
 its storage. Disable `watch` on the last release to wake the worker even if no
-further frame runs. See [frame slots](../../spec/layout.md#10-present-blocks-and-snapshot-tags).
+further frame runs. The window follows the [first player](../../spec/input.md#where-a-player-is), so watch the
+world that it leaves until no frame reads it. Scene numbers count for the whole node. See [frame slots](../../spec/layout.md#10-present-blocks-and-snapshot-tags).
 
 ## Quit and resume
 

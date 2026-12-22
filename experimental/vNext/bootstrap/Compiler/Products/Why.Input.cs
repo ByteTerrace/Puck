@@ -35,6 +35,11 @@ internal static partial class Why {
                 }
             }
 
+            foreach (var player in input.Players) {
+                var seat = plan.Seats[player.Seat];
+                Sits(seat, player.Place, player.Player);
+                External((int)(seat.Players + 8 * player.Place), 8, $"who has place {player.Place} of {seat.Key}");
+            }
             foreach (var command in input.Commands) {
                 var seat = plan.Seats[command.Seat];
                 command.Bytes.CopyTo(Memory, (int)seat.Offset);
@@ -72,6 +77,7 @@ internal static partial class Why {
             }
         }
 
+        void Sits(Seat seat, uint place, ulong player) => BinaryPrimitives.WriteUInt64LittleEndian(Memory.AsSpan((int)(seat.Players + 8 * place)), player);
         static int Place(Ask ask, int i) => (int)(ask.Offset + Ask.RecordAt + ask.Stride * i);
         static int Row(Answer answer, uint i) => (int)(answer.Offset + answer.Stride * i);
         int Tag(Port port) => (int)port.Offset + Measure.Round(40, world.Layout(port.Layout).Align);
@@ -105,8 +111,8 @@ internal static partial class Why {
                     var origin = new Cause($"question from world {sender} at tick {q.Number}, decided at tick {now}", []) { FromPeer = true };
                     for (int i = 0; i < q.Bytes.Length; i++) slice.Writes[CallRecords.Begins + room + i] = origin;
                 }
-                step.Run.Steps = 1_000_000_000;
-                step.Run.Call(name, [[step.Self], [CallRecords.Begins + room], [CallRecords.Begins + row + answer.AnswerAt], [q.Asker]]);
+                step.Run(name, [step.Self], [CallRecords.Begins + room], [CallRecords.Begins + row + answer.AnswerAt], [q.Asker]);
+                if (q.Player != 0 && world.Plan.Seats.FirstOrDefault(s => s.From == q.Answer) is { } seat && Memory[row + answer.AnswerAt + seat.Taken] != 0) Sits(seat, q.Asker, q.Player);
             }
         }
 
@@ -121,8 +127,7 @@ internal static partial class Why {
                     var step = steps.Single(s => s.Block == block);
                     var (row, name) = (Row(answer, i), world.Made[block.Key].Roots[(int)answer.Ordinal]);
                     if (slice is not null) Enter(step, name);
-                    step.Run.Steps = 1_000_000_000;
-                    var runs = step.Run.Call(name, [[step.Self], [0], [CallRecords.Begins + row + answer.AnswerAt], [i]]);
+                    var runs = step.Run(name, [step.Self], [0], [CallRecords.Begins + row + answer.AnswerAt], [i]);
                     Memory[row + Answer.RunsAt] = (byte)runs[0][0];
                     var decided = Memory.AsSpan(row + (int)Answer.DecidedAt);
                     if (runs[0][0] == 0 && Memory[row + answer.AnswerAt] == 0) BinaryPrimitives.WriteUInt64LittleEndian(decided, BinaryPrimitives.ReadUInt64LittleEndian(decided) - 1);

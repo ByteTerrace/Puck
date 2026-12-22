@@ -83,8 +83,8 @@ public static class Schedule {
         return GC.GetTotalMemory(false) > info.TotalAvailableMemoryBytes * HeapShare || info.MemoryLoadBytes > info.HighMemoryLoadThresholdBytes;
     }
 
-    /// <summary>A law under way: its task, its own time and what it has written.</summary>
-    sealed record Running(Law Law, Task Task, Stopwatch Timer, StringBuilder Said) {
+    /// <summary>A law under way: its task, when what it needs is made, its own time from there and what it has written.</summary>
+    sealed record Running(Law Law, Task Task, Task Ready, Stopwatch Timer, StringBuilder Said) {
         public string Line(string how) => $"{how}{Law.Name} ({Timer.Elapsed.TotalMilliseconds:0.0} ms)";
 
         public string Text() {
@@ -94,16 +94,31 @@ public static class Schedule {
 
     static Running Start(Law law) {
         var said = new StringBuilder();
-        var timer = Stopwatch.StartNew();
+        var timer = new Stopwatch();
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var task = Task.Factory.StartNew(() => {
             Said.Into.Value = said;
             try {
+                law.Before?.Invoke();
+                timer.Start();
+                ready.SetResult();
                 law.Check();
             } finally {
                 timer.Stop();
             }
         }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        return new(law, task, timer, said);
+        return new(law, task, ready.Task, timer, said);
+    }
+
+    /// <summary>What a law has made before it begins takes nothing of its time, and one that takes longer than its limit fails, as does one whose making takes longer than the limit of that.</summary>
+    public static void Limits() {
+        foreach (var (made, making, itself, why) in new[] { (1500, 60, 0, null), (0, 60, 3000, "time limit of 1 s exceeded"), (3000, 1, 0, "what it needs was not made within 1 s") }) {
+            var law = new Law("limited", () => Thread.Sleep(itself), Within: 1, Before: () => Thread.Sleep(made), Making: making);
+            var ended = Run([law], _ => true, _ => { }, 1).GetAwaiter().GetResult().Single();
+            var what = $"a law with limits of {making} s and 1 s that takes {made} ms to make and {itself} ms: {ended.Line}";
+            Assert.Equal(why is null ? Verdict.Passed : Verdict.Failed, ended.Verdict, what);
+            Assert.True(why is null || ended.Line.EndsWith(why, StringComparison.Ordinal), what);
+        }
     }
 
     /// <summary>
@@ -112,8 +127,11 @@ public static class Schedule {
     /// </summary>
     static async Task<Outcome?> Finish(Running r, bool beside, bool required, bool wasLate, Action<Running> late, Action<Law> again) {
         var law = r.Law;
+        var made = false;
         try {
             try {
+                await Task.WhenAny(r.Ready, r.Task).WaitAsync(TimeSpan.FromSeconds(law.Making));
+                made = true;
                 await r.Task.WaitAsync(TimeSpan.FromSeconds(law.Within));
             } catch (TimeoutException) when (beside && !wasLate) {
                 late(r);
@@ -126,9 +144,10 @@ public static class Schedule {
         } catch (LawFailure e) when (e.NotRun && !required) {
             return new(law, Verdict.NotRun, $"{r.Line("")}: {e.Message}", r.Text());
         } catch (TimeoutException) when (wasLate) {
-            return new(law, Verdict.NotRun, $"{law.Name}: not run: late beside other laws, and still running {law.Within} s, its limit, after they ended", r.Text());
+            var still = made ? $"still running {law.Within} s, its limit," : $"what it needs still not made {law.Making} s, the limit of that,";
+            return new(law, Verdict.NotRun, $"{law.Name}: not run: late beside other laws, and {still} after they ended", r.Text());
         } catch (Exception e) {
-            var why = e is TimeoutException ? $"time limit of {law.Within} s exceeded" : Runner.Cause(e);
+            var why = e is not TimeoutException ? Runner.Cause(e) : made ? $"time limit of {law.Within} s exceeded" : $"what it needs was not made within {law.Making} s";
             return new(law, Verdict.Failed, $"{r.Line("FAIL ")}: {why.ReplaceLineEndings(" | ")}", r.Text());
         }
     }

@@ -74,8 +74,15 @@ export struct Step {
   fresh: u32           /// 1 when added by a plan switch until its `begin` executes
   self: ptr env: ptr
 }
-/// Seat command placement inside the world header block ("_world").
-export struct Seat { key: [u8] layout: Shape offset: u32 }
+/// What the devices of players give, inside the world header block ("_world").
+export struct Seat {
+  key: [u8] layout: Shape offset: u32
+  places: u32          /// number of optional records, or 0 for one that is always there
+  record: [u8]         /// digest of the layout of what one player gives
+  players: u32         /// arena offset of the mark of each place, which says who has it ([Players])
+  from: u32            /// index of the function whose askers bring their players here, or `none`
+  taken: u32           /// offset in its optional answer of the byte that is zero if a player stays with the asker
+}
 /// A port and its place inside the world header block ("_world"): the 32-byte id of the world it is bound to, the `u64`
 /// tick of its last sample and an optional record (`spec/input.md` §5).
 export struct Port {
@@ -101,6 +108,7 @@ export struct Ask {
   first: u32           /// if it [begins] worlds: place of the first record in the list that [starts] counts
   source: [u8]         /// the text "world.export" naming the function
   world: u32 function: u32     /// index in the node of the world that [source] names, and of its function, or `none`
+  seat: u32            /// index of this world's seat whose players go along with the questions, or `none`
 }
 /// A function that other worlds ask for. The world header block holds a row for each asker, which is a place of another
 /// world's ask: the 32-byte id of that world, the `u64` number of the question that was decided last, the `u32` place
@@ -116,6 +124,7 @@ export struct Answer {
   /// Which rows are looked at next for new askers, while the questions of an instant are collected.
   rank: u32 next: u32
   first: u32 open: u32         /// place of the function's first question among those of its world, and their number
+  seat: u32            /// index of the seat that takes the players of the askers, or `none`
 }
 /// Offset of an ask's first record after the id of its world.
 export const record_at: u64 = 32
@@ -306,6 +315,11 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
     seats[i].key = r.string()
     seats[i].layout.name = digest(r = &r)
     seats[i].offset = r.word()
+    seats[i].places = r.word()
+    seats[i].record = digest(r = &r)
+    seats[i].players = r.word()
+    seats[i].from = r.word()
+    seats[i].taken = r.word()
   }
 
   let port_count = u64(r.entries())
@@ -354,6 +368,7 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
     asks[i].first = started
     if asks[i].begins() { sat(started += asks[i].places) }
     asks[i].source = r.string()
+    asks[i].seat = none
   }
 
   let answer_count = u64(r.entries())
@@ -373,6 +388,13 @@ fn simulation(p: &Plan, r: &Reader.Cursor) -> Refusals.Why {
     answers[i].offset = r.word()
     answers[i].stride = r.word()
     answers[i].answer_at = r.word()
+    answers[i].seat = none
+  }
+  for i in 0..length(seats) {
+    if seats[i].from == none { continue }
+    let answer = &answers[seats[i].from] else { return .port }
+    if answer.seat != none or answer.later or answer.askers != seats[i].count() { return .port }
+    answer.seat = wrap(u32(i))
   }
   var last: [u8] = ""
 
@@ -551,7 +573,7 @@ fn placed(p: &Plan) -> Refusals.Why {
   }
   let seats = p.seats
   for i in 0..length(seats) {
-    if seats[i].offset >= world { return .outside }
+    if max(u64(seats[i].offset), seats[i].players + 8 * u64(seats[i].count())) > world { return .outside }
     if i > 0 and not Views.is_less(a = seats[i - 1].key, b = seats[i].key) { return .unsorted }
   }
   r.open(p.shown)
@@ -742,6 +764,14 @@ export fn is_new(answer: &Answer, row: [u8], number: u64) -> bool {
 /// Gives row [asker] to a place of [world], whoever had it before.
 export fn join(answer: &Answer, state: &[u8], asker: u32, world: [u8; 32], place: u32) {
   if asker >= answer.askers { return }
+  // The player who went over from that place before still has a row. The place has only this one from now on.
+  if answer.seat != none {
+    if let was = answer.row_of(state = state, world = world, place = place, near = 0) {
+      let left = state[answer.row_at(was)..] else { return }
+      if length(left) < row_head { return }
+      Views.clear(of = left[0..row_head])
+    }
+  }
   let rest = state[answer.row_at(asker)..] else { return }
   let head = rest[0..answer.stride] else { return }
   if length(head) < row_head { return }
@@ -756,6 +786,7 @@ example {
   one.askers = 2
   one.stride = 48
   one.answer_at = 44
+  one.seat = none
   let state = stack([u8; 96])
   let world = stack([u8; 32])
   world[0] = 7
@@ -768,6 +799,20 @@ example {
   (first else 0) == 1
       and (one.row_of(state = state, world = world, place = 4, near = 0) else 0) == 1
       and one.is_new(row = row, number = 1)
+}
+
+example {
+  // Where players go over, a place that asks again while the first one is still there gets another row, and only that.
+  let one = stack(Answer)
+  one.askers = 2
+  one.stride = 48
+  let state = stack([u8; 96])
+  let world = stack([u8; 32])
+  world[0] = 7
+  one.join(state = state, asker = 0, world = world, place = 3)
+  one.join(state = state, asker = 1, world = world, place = 3)
+  not one.is_row_of(state = state, row = 0, world = world, place = 3)
+  one.is_row_of(state = state, row = 1, world = world, place = 3)
 }
 
 /// Returns whether questions of [ask] start worlds: one for each question, or one for each key.
@@ -799,6 +844,21 @@ export fn exported(p: &Plan, key: [u8], layout: [u8]) -> u32? {
     }
   }
   return none
+}
+
+/// Returns how many places [seat] has.
+export fn count(seat: &Seat) -> u32 { return max(seat.places, 1) }
+
+/// Returns the mark in [state] of the player who has a place of [seat], or zero ([Players]).
+export fn player_at(seat: &Seat, state: [u8], place: u32) -> u64 {
+  let mark = state[u64(seat.players) + u64(place) * 8..] else { return 0 }
+  return if length(mark) < 8 then 0 else load(u64, mark)
+}
+
+/// Gives a place of [seat] to the player of [mark], or to nobody if that is zero.
+export fn seat_player(seat: &Seat, state: &[u8], place: u32, mark: u64) {
+  let to = state[u64(seat.players) + u64(place) * 8..] else { return }
+  if place < seat.count() and length(to) >= 8 { store(u64, to, mark) }
 }
 
 /// Validates [command] bytes against [seat]'s opened layout.
@@ -844,15 +904,15 @@ fn some(shape: &Shape, value: [u8]) -> Refusals.Why {
 export fn input_most(p: &Plan) -> u64 {
   let ports = p.ports
   let seats = p.seats
-  var most: u64 = 53
+  var most: u64 = 55
   for i in 0..length(ports) { most = most + 48 + u64(ports[i].bytes) }
-  for i in 0..length(seats) { most = most + 4 + u64(seats[i].layout.bytes) }
+  for i in 0..length(seats) { sat(most += 4 + 14 * u64(seats[i].count()) + u64(seats[i].layout.bytes)) }
   let asks = p.asks
-  for i in 0..length(asks) { most += 34 }
+  for i in 0..length(asks) { sat(most += 34) }
   for i in 0..length(asks) { sat(most += sat((18 + u64(asks[i].answer.bytes)) * asks[i].places)) }
   let answers = p.answers
   for i in 0..length(answers) {
-    sat(most += sat((60 + u64(answers[i].question.bytes)) * answers[i].askers))
+    sat(most += sat((68 + u64(answers[i].question.bytes)) * answers[i].askers))
   }
   return most
 }
@@ -962,10 +1022,10 @@ export fn start(p: &Plan, t: u64) {
 }
 
 /// Runs the function of answer [i] on [question], which [asker] asks as its question [number], and keeps the answer in
-/// that row of [state]. Does nothing if nobody has the row, or if it has a decision for this number already. A script
-/// that runs takes no other question, which stays open and comes again. [room] holds a copy of the question at the
-/// alignment that compiled code reads it with.
-export fn answer(p: &Plan, i: u32, asker: u32, number: u64, question: [u8], room: &[u8], state: &[u8]) {
+/// that row of [state]. The player of the mark [brings] goes over if the answer takes them. Does nothing if nobody has
+/// the row, or if it has a decision for this number already. A script that runs takes no other question, which stays
+/// open and comes again. [room] holds a copy of the question at the alignment that compiled code reads it with.
+export fn answer(p: &Plan, i: u32, asker: u32, number: u64, brings: u64, question: [u8], room: &[u8], state: &[u8]) {
   let one = &p.answers[i] else { return }
   let block = &p.blocks[one.block] else { return }
   if asker >= one.askers { return }
@@ -980,6 +1040,9 @@ export fn answer(p: &Plan, i: u32, asker: u32, number: u64, question: [u8], room
   let place = row[one.answer_at..] else { return }
   let self = state[block.offset..] else { return }
   decide(at = one.call, self = address(self), question = address(room), answer = address(place), asker = asker)
+  let seat = &p.seats[one.seat] else { return }
+  let taken = place[seat.taken] else { return }
+  if brings != 0 and taken != 0 { seat.seat_player(state = state, place = asker, mark = brings) }
 }
 
 /// Runs tick [t] across all steps in plan order.

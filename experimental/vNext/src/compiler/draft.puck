@@ -1,0 +1,362 @@
+/// The code of one function while the checker writes it: that of [Edited], and beside each value between which numbers
+/// it lies ([Known]). A step is put behind all others, or behind one that stands there already: a conversion that only
+/// the other operand asks for goes where its own operand ended.
+///
+/// Code that may run or not is written into a region that belongs to no step yet. Once it is known what it is worth,
+/// [hoist] puts it where it is asked for, or [branch] and [loop] take the region as it is.
+///
+/// Two things wait until the function is whole, and [finish] does them in one walk: a constant gets one step for all
+/// that read it, and each value its name with a number. So nobody has to know, while code is written, what comes to
+/// stand before it.
+module Draft
+import Bounds
+import Edited
+import Kinds
+import Lists
+import Names
+import Pir
+import Rooms
+
+/// In place of a value, a step or a region: there is none.
+export const nowhere: u32 = Pir.nowhere
+
+/// What is known of a value beside its type.
+export struct Known {
+  range: Bounds.Range = Bounds.Range()
+  label: u32 = 0  /// Its name without a number, in the [Names.Names] of the module.
+  /// The steps where the two operands of the operator that makes it ended, behind which a conversion of each goes, and
+  /// a bit for each that is a number or an operator of its own, and no name.
+  ends: u32x2 = u32x2(nowhere)
+  fresh: u32 = 0
+  counts: bool = false  /// Whether it is the counter of a loop.
+  ask: u32 = 0    /// What `Learned` knows of a condition by, or 0.
+  seen: u32 = 0   /// How much `Learned` knew when it last worked out [range].
+  way: i256 = 0   /// How far `Learned` got on the way to it,
+  turn: u32 = 0   /// and in which search.
+}
+
+/// A constant that a step gives, as long as the region that it stands in lasts.
+export struct Constant { type: Pir.Type at: u32 value: u32 }
+
+/// A region that [finish] walks in, and how many constants there were before it.
+export struct Around { region: u32 constants: u32 }
+
+/// How many values of the function [turn] go by one label.
+export struct Given { turn: u32 count: u32 }
+
+export struct Draft {
+  code: Edited.Code
+  about: Lists.List(Known)  /// By the numbers of the values.
+  region: u32            /// Where steps are put.
+  constants: Lists.List(Constant)
+  around: Lists.List(Around)
+  given: Lists.List(Given)
+  named: u32             // How many of the first values had their names before the parameters.
+  functions: u32         // How many functions there were, by which [Given.turn] tells them apart.
+}
+
+// What [Pir.Step.mark] says of a proof that is only worth what it says: it is left out of code that runs before it is
+// asked for.
+const optional: u32 = 1
+
+/// Begins a function: what the last one held is gone.
+export positional fn begin(d: &Draft, to: &Edited.Written) {
+  d.code.room.arena.reset(0)
+  d.code.forget(&to, false)
+  empty(&d.about)
+  empty(&d.constants)
+  empty(&d.around)
+  empty(&d.given)
+  d.region = d.code.region(nowhere)
+}
+
+positional fn empty(of: &Lists.List(T)) where T in any {
+  of.items = of.items[0..0]
+  of.count = 0
+}
+
+/// Whether something had no room.
+export positional fn is_full(d: &Draft) -> bool { return d.code.room.full }
+
+// ---- Values and steps
+
+/// A new value of [type] that lies in [range], and goes by [label].
+export positional fn value(d: &Draft, type: Pir.Type, range: Bounds.Range, label: u32) -> u32 {
+  d.code.room.push(&d.about, Known(range = range, label = label))
+  d.code.room.push(&d.code.notes, Edited.Note())
+  return d.code.room.put(&d.code.values, Pir.Value(type = type, step = nowhere))
+}
+
+/// What is known of [value].
+export positional fn known(d: &Draft, value: u32) -> Known { return d.about.get(value) else Known() }
+
+/// Has [value] lie in [range] from here on.
+export positional fn set_range(d: &Draft, value: u32, range: Bounds.Range) {
+  let known = &d.about.items[value] else { return }
+  known.range = range
+}
+
+/// Marks the place behind all others, for what [put_after] puts there later. The mark is a step that does nothing, and
+/// [finish] takes it out. So whatever goes behind it stands before all that was written after it.
+export positional fn here(d: &Draft) -> u32 {
+  return d.code.append(Pir.Step(), d.code.no_values(), d.code.no_values(), d.region)
+}
+
+/// Puts a step like [row] behind the step [after], and returns its number.
+export positional fn put_after(d: &Draft, after: u32, row: Pir.Step, reads: [u32], gives: [u32]) -> u32 {
+  let place = d.code.place(after)
+  if place.after != nowhere { return d.code.add(row, reads, gives, place.after) }
+  return d.code.append(row, reads, gives, place.region)
+}
+
+/// Takes out all that was put behind the mark [after], in the region where steps are put.
+export positional fn cut(d: &Draft, after: u32) {
+  while d.code.ends(d.region).last != after and not d.is_full() bound nowhere {
+    let last = d.code.ends(d.region).last
+    if last == nowhere { return }
+    d.code.remove(last)
+  }
+}
+
+/// Puts a step like [row] behind all others and returns the value of [type] that it makes.
+export positional fn put(
+  d: &Draft,
+  row: Pir.Step,
+  reads: [u32],
+  type: Pir.Type,
+  range: Bounds.Range,
+  label: u32,
+) -> u32 {
+  let made = d.value(type, range, label)
+  let _ = d.code.append(row, reads, [made], d.region)
+  return made
+}
+
+/// The step that gives the constant [number] of [kind], behind the step [after].
+export positional fn constant_after(d: &Draft, after: u32, kind: Kinds.Kind, number: i256, label: u32) -> u32 {
+  let type = Pir.single(kind = kind)
+  let lanes = d.code.lanes_of(Bounds.bits(kind, number), type)
+  let made = d.value(type, Bounds.exactly(number), label)
+  return d.put_after(after, Pir.Step(op = .constant, extra = lanes), d.code.no_values(), [made])
+}
+
+/// The value of the constant [number] of [kind], which a step behind all others gives.
+export positional fn constant(d: &Draft, kind: Kinds.Kind, number: i256, label: u32) -> u32 {
+  return d.code.result(d.constant_after(d.here(), kind, number, label))
+}
+
+/// Has the constant that [value] is, which only one step reads, be the number of the type [kind].
+export positional fn become(d: &Draft, value: u32, kind: Kinds.Kind) {
+  let type = Pir.single(kind = kind)
+  let number = known(&d, value).range.low
+  let lanes = d.code.lanes_of(Bounds.bits(kind, number), type)
+  if let step = &d.code.steps.items[d.code.maker(value)] { step.extra = lanes }
+  d.retype(value, kind)
+}
+
+/// Has [value] be of the type [kind].
+export positional fn retype(d: &Draft, value: u32, kind: Kinds.Kind) {
+  if let row = &d.code.values.items[value] { row.type = Pir.single(kind = kind) }
+}
+
+/// [value] with a step behind it that says that it lies in [range], for whom the type alone says too little. One that
+/// is not [always] is left out where the code runs before it is asked for. It goes behind the step [after], or behind
+/// all others where that is [nowhere].
+export positional fn prove(d: &Draft, value: u32, range: Bounds.Range, always: bool, after: u32) -> u32 {
+  let known = d.known(value)
+  let type = d.code.type(value)
+  let at = d.code.numbers.count
+  d.code.room.push(&d.code.numbers, wrap(u128(range.low)))
+  d.code.room.push(&d.code.numbers, wrap(u128(range.high)))
+  let traits: Pir.Traits = if range.excludes_zero() and range.low <= 0 and range.high >= 0 then .nonzero else .none
+  let extra = Pir.Span(at = at, count = 2)
+  let row = Pir.Step(op = .prove, traits = traits, extra = extra, mark = if always then 0 else optional)
+  if after == nowhere { return d.put(row, [value], type, range, known.label) }
+  return d.code.result(d.put_after(after, row, [value], [d.value(type, range, known.label)]))
+}
+
+// ---- Regions
+
+/// Begins a region that belongs to no step, and returns the one that steps were put in before.
+export positional fn open(d: &Draft) -> u32 {
+  let was = d.region
+  d.region = d.code.region(nowhere)
+  return was
+}
+
+/// Goes on in the region [was], and returns the one that ends.
+export positional fn shut(d: &Draft, was: u32) -> u32 {
+  let own = d.region
+  d.region = was
+  return own
+}
+
+/// Ends the region [region] with a step like [row] that reads [values].
+export positional fn end(d: &Draft, region: u32, row: Pir.Step, values: [u32]) {
+  let _ = d.code.append(row, values, d.code.no_values(), region)
+}
+
+/// Puts the steps of [region] behind all others, to run whether they are asked for or not: their sums wrap, and what
+/// they only claimed is left out.
+export positional fn hoist(d: &Draft, region: u32) {
+  while d.code.ends(region).first != nowhere bound nowhere {
+    let at = d.code.ends(region).first
+    let step = d.code.step(at)
+    d.code.remove(at)
+    if step.op == .prove and step.mark == optional {
+      d.code.replace(d.code.result(at), d.code.read_at(at, 0))
+      continue
+    }
+    if (step.op == .add or step.op == .subtract) and d.code.type(d.code.result(at)).kind.is_integer() {
+      if step.mode == .proved { if let own = &d.code.steps.items[at] { own.mode = .wrap } }
+    }
+    d.code.put_last(at, d.region)
+  }
+}
+
+/// Whether nothing runs in [region].
+export positional fn is_idle(d: &Draft, region: u32) -> bool {
+  var at = d.code.ends(region).first
+  while at != nowhere bound nowhere {
+    if d.code.step(at).op != .nothing { return false }
+    at = d.code.place(at).after
+  }
+  return true
+}
+
+/// Puts the choice of [condition] between the regions [yes] and [no], which give [results] at their ends. A [no] that
+/// is [nowhere] has nothing to run and to give.
+export positional fn branch(d: &Draft, condition: u32, yes: u32, no: u32, results: [u32], answers: Pir.Answers) -> u32 {
+  let row = Pir.Step(op = .branch, answers = answers, region = yes, other = if no == nowhere then 0 else no)
+  let made = d.code.append(row, [condition], results, d.region)
+  d.owned(yes, made)
+  if no != nowhere { d.owned(no, made) }
+  return made
+}
+
+/// Puts the loop of [body], which begins with [params] and ends with a [Pir.Op.next]. [row] says how it counts.
+export positional fn loop(d: &Draft, row: Pir.Step, first: [u32], body: u32, params: [u32], results: [u32]) -> u32 {
+  var own = row
+  own.op = .loop
+  own.region = body
+  d.code.set_params(body, params)
+  let made = d.code.append(own, first, results, d.region)
+  d.owned(body, made)
+  return made
+}
+
+positional fn owned(d: &Draft, region: u32, by: u32) { if let own = &d.code.regions.items[region] { own.owner = by } }
+
+// ---- The end
+
+/// Gives each constant the one step that all read from where it is first asked for, and each value its name. The names
+/// are put into [Edited.Code.names].
+export positional fn finish(d: &Draft, params: [u32], names: &Names.Names) {
+  wrap(d.functions += 1)
+  // What a result begins with is named before the parameters, of which the first has the lowest number.
+  d.named = params[0] else 0
+  for v in 0..d.named { if not is_twice(&d, v) { d.name(v, &names) } }
+  for v in params { d.name(v, &names) }
+  var walk = d.code.walk(0)
+  while walk.at != nowhere bound nowhere {
+    let at = walk.at
+    let place = d.code.place(at)
+    let step = d.code.step(at)
+    let here = d.around.items[wrap(d.around.count - 1)] else Around(region = nowhere, constants = 0)
+    if here.region != place.region {
+      d.code.room.push(&d.around, Around(region = place.region, constants = d.constants.count))
+    }
+    if step.region == 0 or not walk.done { d.code.settle(at) }
+    if step.op == .loop and not walk.done {
+      let own = d.code.regions.get(step.region) else { return }
+      for k in 0..own.params.count { d.name_nth(own.params, k, &names) }
+    }
+    let after = d.code.next(walk)
+    if walk.done {
+      // Only this module reads the mark, for [hoist].
+      if let own = &d.code.steps.items[at] { own.mark = 0 }
+      if step.op == .nothing or (step.op == .constant and d.is_known(at)) {
+        d.code.remove(at)
+      } else {
+        for k in 0..step.results.count { d.name_nth(step.results, k, &names) }
+      }
+      if place.after == nowhere {
+        d.drop_idle(place.region)
+        d.leave()
+      }
+    }
+    walk = after
+  }
+}
+
+// Has the branch whose other way is [region] have none, if all that is left there is its end and that gives nothing.
+positional fn drop_idle(d: &Draft, region: u32) {
+  let ends = d.code.ends(region)
+  let owner = (d.code.regions.get(region) else Pir.Region()).owner
+  let step = &d.code.steps.items[owner] else { return }
+  if step.other == region and ends.first == ends.last and d.code.step(ends.last).operands.count == 0 { step.other = 0 }
+}
+
+// Forgets the constants of the region that ends.
+positional fn leave(d: &Draft) {
+  let own = d.around.pop() else { return }
+  d.constants.count = min(d.constants.count, own.constants)
+}
+
+// Whether the constant that the step [at] gives has a step already, which is then read in its place. If not, this is it.
+positional fn is_known(d: &Draft, at: u32) -> bool {
+  let step = d.code.step(at)
+  let value = d.code.result(at)
+  let type = d.code.type(value)
+  let lanes = Pir.rows(of = d.code.numbers.items, span = step.extra) else { return false }
+  for k in 0..d.constants.count {
+    let other = d.constants.get(k) else { break }
+    if other.type != type { continue }
+    let own = Pir.rows(of = d.code.numbers.items, span = Pir.Span(at = other.at, count = step.extra.count)) else {
+      continue
+    }
+    if own == lanes {
+      d.code.replace(value, other.value)
+      return true
+    }
+  }
+  d.code.room.push(&d.constants, Constant(type = type, at = step.extra.at, value = value))
+  return false
+}
+
+positional fn name_nth(d: &Draft, of: Pir.Span, nth: u32, names: &Names.Names) {
+  let value = d.code.listed(of)[nth] else nowhere
+  if value >= d.named { d.name(value, &names) }
+}
+
+// Whether a value before [value], which is a constant, is the same one.
+positional fn is_twice(d: &Draft, value: u32) -> bool {
+  let type = d.code.type(value)
+  let number = d.known(value).range.low
+  return any(for v in 0..value { d.code.type(v) == type and d.known(v).range.low == number })
+}
+
+// The first value of a label has it for its name, and those after it a number behind it.
+positional fn name(d: &Draft, value: u32, names: &Names.Names) {
+  let label = d.known(value).label
+  let room = &d.code.room
+  while d.given.count <= label and not room.full bound nowhere {
+    room.push(&d.given, Given(turn = 0, count = 0))
+  }
+  let given = &d.given.items[label] else { return }
+  if given.turn != d.functions {
+    given.turn = d.functions
+    given.count = 0
+  }
+  wrap(given.count += 1)
+  let count = given.count
+  let to = &d.code.names
+  let at = to.count
+  room.push_all(&to, names.text(label))
+  if count > 1 {
+    room.push_all(&to, ".")
+    room.put_number(&to, count)
+  }
+  let row = &d.code.values.items[value] else { return }
+  row.name = Pir.Span(at = at, count = wrap(to.count - at))
+}

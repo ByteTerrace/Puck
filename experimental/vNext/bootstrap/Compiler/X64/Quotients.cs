@@ -42,12 +42,6 @@ public sealed partial class Selector {
         return b.Op == Arith.Div ? divided[at].Quotient : divided[at].Over;
     }
 
-    /// <summary>What <see cref="Bound"/> says of the values of <paramref name="f"/>, for a pass that has no code to make.</summary>
-    internal static Func<Value, Range> Bounds(Module module, Function f) {
-        var s = new Selector(module, f, true, Convention.Puck);
-        return v => s.Bound(v);
-    }
-
     /// <summary>Infers a range for <paramref name="v"/>, for all lanes of a vector together, by following definitions up to <paramref name="steps"/> levels deep.</summary>
     Range Bound(Value v, int steps = 8) {
         var all = Range.Of(v.Type);

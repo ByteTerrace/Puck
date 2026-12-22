@@ -71,24 +71,48 @@ export struct Walk { at: u32 done: bool }
 // ---- Rows
 
 /// Puts [item] at the end of [to] and returns its place there.
-export positional fn put(to: &Lists.List(T), item: T, from: &Room) -> u32 where T in zeroed {
+export positional fn put(from: &Room, to: &Lists.List(T), item: T) -> u32 where T in zeroed {
   let at = to.count
   if Rooms.push(to = &to, item = item, from = &from.arena.source) { return at }
   from.full = true
   return nowhere
 }
 
+/// Puts [item] at the end of [to].
+export positional fn push(from: &Room, to: &Lists.List(T), item: T) where T in zeroed {
+  if not Rooms.push(to = &to, item = item, from = &from.arena.source) { from.full = true }
+}
+
 /// Puts [items] at the end of [to].
-export positional fn put_all(to: &Lists.List(T), items: [T], from: &Room) where T in zeroed {
+export positional fn push_all(from: &Room, to: &Lists.List(T), items: [T]) where T in zeroed {
   if not Rooms.push_all(to = &to, items = items, from = &from.arena.source) { from.full = true }
 }
 
-/// Puts [items] behind [Code.operands].
-export positional fn list(c: &Code, items: [u32]) -> Pir.Span {
-  let at = c.operands.count
-  put_all(&c.operands, items, &c.room)
-  return Pir.Span(at = at, count = wrap(c.operands.count - at))
+/// Puts [items] at the end of [to] and returns their place there.
+export positional fn put_all(from: &Room, to: &Lists.List(T), items: [T]) -> Pir.Span where T in zeroed {
+  let at = to.count
+  from.push_all(&to, items)
+  return Pir.Span(at = at, count = wrap(to.count - at))
 }
+
+/// Takes [count] zeros. Where there is no room for them it gives none, and [Room.full] says so.
+export positional fn zeros(from: &Room, count: u64) -> &[T] where T in zeroed {
+  let all = room([T; count], &from.arena.source) else {
+    from.full = true
+    return []
+  }
+  return all
+}
+
+/// Has [of], whose rows lie elsewhere, hold them here, where it can grow.
+export positional fn take_in(from: &Room, of: &Lists.List(T)) where T in zeroed {
+  let given = of.used()
+  empty(&of, false)
+  from.push_all(&of, given)
+}
+
+/// Puts [items] behind [Code.operands].
+export positional fn list(c: &Code, items: [u32]) -> Pir.Span { return c.room.put_all(&c.operands, items) }
 
 /// The values of a list.
 export positional fn listed(c: &Code, span: Pir.Span) -> [u32] {
@@ -97,7 +121,7 @@ export positional fn listed(c: &Code, span: Pir.Span) -> [u32] {
 
 /// The marked ones of [items] as a list, or behind the one before it if no other list was made since.
 export positional fn list_marked(c: &Code, items: [u32]) {
-  for v in items { if c.is_marked(v) { let _ = put(&c.operands, v, &c.room) } }
+  for v in items { if c.is_marked(v) { c.room.push(&c.operands, v) } }
 }
 
 /// The step [at].
@@ -143,6 +167,42 @@ export positional fn params(c: &Code, region: u32) -> [u32] {
   return c.listed((c.regions.get(region) else Pir.Region()).params)
 }
 
+/// What a loop carries in one place: what that starts with, the parameter that has it, what the next turn gets, and the
+/// result.
+export struct Slot { start: u32 param: u32 next: u32 give: u32 }
+
+/// Puts all that the loop [at] carries into [to].
+export positional fn slots(c: &Code, at: u32, to: &Lists.List(Slot)) {
+  let params = c.carried(at)
+  let body = c.step(at).region
+  for k in 0..c.step(at).operands.count {
+    let param = params[k] else nowhere
+    c.room.push(&to, Slot(start = c.read_at(at, k), param = param, next = c.end_read(body, k), give = c.give_at(at, k)))
+  }
+}
+
+/// Has the loop [at] carry [slots] and nothing else. The parameter that counts and the condition for another turn stay.
+export positional fn set_slots(c: &Code, at: u32, slots: [Slot]) {
+  let body = c.step(at).region
+  let starts = stack(Lists.List(u32))
+  let params = stack(Lists.List(u32))
+  let nexts = stack(Lists.List(u32))
+  let gives = stack(Lists.List(u32))
+  if c.step(at).traits & .indexed == .indexed { c.room.push(&params, c.params(body)[0] else nowhere) }
+  for one in slots {
+    c.room.push(&starts, one.start)
+    c.room.push(&params, one.param)
+    c.room.push(&nexts, one.next)
+    c.room.push(&gives, one.give)
+  }
+  let last = c.ends(body).last
+  c.room.push_all(&nexts, c.reads(last)[c.step(at).operands.count..] else c.no_values())
+  c.set_reads(at, starts.used())
+  c.set_params(body, params.used())
+  c.set_reads(last, nexts.used())
+  c.set_gives(at, gives.used())
+}
+
 /// Where [value] stands in [list], or [Pir.nowhere].
 export positional fn place_in(list: [u32], value: u32) -> u32 {
   for k in 0..length(list) { if list[k] == value { return u32(k) } }
@@ -179,29 +239,32 @@ positional fn named(c: &Code, type: Pir.Type, like: u32, nth: u32, tag: [u8], nu
   let at = c.names.count
   let before = (c.values.get(like) else Pir.Value()).name
   let start = Pir.rows(of = c.names.items, span = before) else ""
-  put_all(&c.names, start, &c.room)
+  c.room.push_all(&c.names, start)
   if nth != nowhere {
-    put_all(&c.names, ".", &c.room)
+    c.room.push_all(&c.names, ".")
     c.write_number(nth)
   }
-  put_all(&c.names, tag, &c.room)
+  c.room.push_all(&c.names, tag)
   if number != 0 { c.write_number(number) }
   let name = Pir.Span(at = at, count = wrap(c.names.count - at))
-  let _ = put(&c.notes, Note(), &c.room)
-  return put(&c.values, Pir.Value(type = type, name = name, step = nowhere), &c.room)
+  c.room.push(&c.notes, Note())
+  return c.room.put(&c.values, Pir.Value(type = type, name = name, step = nowhere))
 }
 
-positional fn write_number(c: &Code, number: u32) {
+positional fn write_number(c: &Code, number: u32) { c.room.put_number(&c.names, number) }
+
+/// Puts the digits of [number] at the end of [to].
+export positional fn put_number(from: &Room, to: &Lists.List(u8), number: u32) {
   for k in 0..10 {
     let place = tens[9 - k]
-    if number >= place or k == 9 { let _ = put(&c.names, 48 + u8(number / place % 10), &c.room) }
+    if number >= place or k == 9 { from.push(&to, 48 + u8(number / place % 10)) }
   }
 }
 
 /// Puts [value] into the lanes that [type] has, as the numbers of a constant.
 export positional fn lanes_of(c: &Code, value: u128, type: Pir.Type) -> Pir.Span {
   let at = c.numbers.count
-  for _ in 0..type.lanes { let _ = put(&c.numbers, value, &c.room) }
+  for _ in 0..type.lanes { c.room.push(&c.numbers, value) }
   return Pir.Span(at = at, count = type.lanes)
 }
 
@@ -222,8 +285,8 @@ positional fn make(c: &Code, row: Pir.Step, operands: [u32], results: [u32], at:
   var one = row
   one.operands = c.list(operands)
   one.results = c.list(results)
-  let number = put(&c.steps, one, &c.room)
-  let _ = put(&c.places, Place(), &c.room)
+  let number = c.room.put(&c.steps, one)
+  c.room.push(&c.places, Place())
   c.defined(number)
   c.link(number, at, region)
   c.changed = true
@@ -281,9 +344,9 @@ export positional fn set_gives(c: &Code, at: u32, results: [u32]) {
 
 /// A new region of the step [owner], with nothing in it.
 export positional fn region(c: &Code, owner: u32) -> u32 {
-  let _ = put(&c.sides, Ends(), &c.room)
-  let _ = put(&c.twins, 0, &c.room)
-  return put(&c.regions, Pir.Region(owner = owner), &c.room)
+  c.room.push(&c.sides, Ends())
+  c.room.push(&c.twins, 0)
+  return c.room.put(&c.regions, Pir.Region(owner = owner))
 }
 
 // ---- Links
@@ -317,14 +380,26 @@ export positional fn move(c: &Code, number: u32, at: u32) {
   c.link(number, at, c.place(at).region)
 }
 
+/// Puts the step [number], which stands nowhere, at the end of [region].
+export positional fn put_last(c: &Code, number: u32, region: u32) { c.link(number, nowhere, region) }
+
 /// Moves all steps of [region] before the step [at].
 export positional fn splice(c: &Code, region: u32, at: u32) {
   while c.ends(region).first != nowhere bound nowhere { c.move(c.ends(region).first, at) }
 }
 
+/// Puts the steps of [region] in the place of the step [at], whose results are then what the last of them reads.
+export positional fn dissolve(c: &Code, region: u32, at: u32) {
+  let last = c.ends(region).last
+  for k in 0..c.give_count(at) { c.replace(c.give_at(at, k), c.read_at(last, k)) }
+  c.remove(last)
+  c.splice(region, at)
+  c.remove(at)
+}
+
 /// Has [now] stand for [value] from here on: [settle] puts it in the place of that.
 export positional fn replace(c: &Code, value: u32, now: u32) {
-  while c.stands.count <= value and not c.room.full bound nowhere { let _ = put(&c.stands, nowhere, &c.room) }
+  while c.stands.count <= value and not c.room.full bound nowhere { c.room.push(&c.stands, nowhere) }
   let _ = c.stands.set(index = value, item = now)
 }
 
@@ -358,7 +433,7 @@ export positional fn order(c: &Code, region: u32) -> [u32] {
   let last = c.ends(region).last
   var walk = c.walk(region)
   while walk.at != nowhere bound nowhere {
-    if walk.done { let _ = put(&found, walk.at, &c.room) }
+    if walk.done { c.room.push(&found, walk.at) }
     if walk.at == last { break }
     walk = c.next(walk)
   }
@@ -371,14 +446,14 @@ export positional fn own(c: &Code, region: u32) -> [u32] {
   let ends = c.ends(region)
   var at = ends.first
   while at != ends.last bound nowhere {
-    let _ = put(&found, at, &c.room)
+    c.room.push(&found, at)
     at = c.place(at).after
   }
   return found.used()
 }
 
-// The step [at] as it is first met.
-positional fn shown(c: &Code, at: u32) -> Walk { return Walk(at = at, done = c.step(at).region == 0) }
+/// The step [at] as [next] first shows it.
+export positional fn shown(c: &Code, at: u32) -> Walk { return Walk(at = at, done = c.step(at).region == 0) }
 
 /// Goes on from [walk], up to the end of the function.
 export positional fn next(c: &Code, walk: Walk) -> Walk {
@@ -444,11 +519,20 @@ export positional fn is_marked(c: &Code, value: u32) -> bool {
 /// The lanes of [value] where they are known: it is a constant, or this turn found them. Empty otherwise, and for a
 /// floating-point number.
 export positional fn known(c: &Code, value: u32) -> [u128] {
-  let none_known = c.numbers.items[0..0]
-  var span = c.note(value).known
+  return Pir.rows(of = c.numbers.items, span = c.known_at(value)) else c.numbers.items[0..0]
+}
+
+/// Where [known] has them in [Code.numbers].
+export positional fn known_at(c: &Code, value: u32) -> Pir.Span {
+  let noted = c.note(value).known
   let step = c.step(c.maker(value))
-  if span.count == 0 and step.op == .constant and not c.type(value).kind.is_float() { span = step.extra }
-  return Pir.rows(of = c.numbers.items, span = span) else none_known
+  return if noted.count == 0 and step.op == .constant and not c.type(value).kind.is_float() then step.extra else noted
+}
+
+/// The least number that the `Op.prove` at [at] claims, for 0 as [nth], or the greatest, for 1.
+export positional fn claimed(c: &Code, at: u32, nth: u32) -> i256 in Evaluator.least..=Evaluator.most {
+  let bits = c.numbers.get(wrap(c.step(at).extra.at + nth)) else 0
+  return clamp(Evaluator.number(c.type(c.read_at(at, 0)).kind, bits), Evaluator.least, Evaluator.most)
 }
 
 /// Works out the results of the step [at] from what is known of its operands, and notes them for this turn.
@@ -459,7 +543,8 @@ export positional fn work_out(c: &Code, at: u32) {
   let operands = c.listed(step.operands)
   let found = stack([u128; Evaluator.most_lanes])
   var count: u32 = 0
-  if step.op == .vector and Evaluator.is_known(type.kind) {
+  if not Evaluator.is_known(type.kind) { return }
+  if step.op == .vector {
     for v in operands {
       for lane in c.known(v) {
         found[count] = lane else { return }
@@ -490,7 +575,7 @@ export positional fn work_out(c: &Code, at: u32) {
   let each = if results == 1 then count else 1
   for k in 0..results {
     let span = Pir.Span(at = c.numbers.count, count = each)
-    for lane in 0..each { let _ = put(&c.numbers, found[wrap(k + lane)] else 0, &c.room) }
+    for lane in 0..each { c.room.push(&c.numbers, found[wrap(k + lane)] else 0) }
     let value = c.listed(step.results)[k] else { return }
     var note = c.note(value)
     note.turn = c.turn
@@ -501,11 +586,11 @@ export positional fn work_out(c: &Code, at: u32) {
 
 /// Notes for this turn that [value] has the lanes that are known of [like].
 export positional fn set_known(c: &Code, value: u32, like: u32) {
-  let step = c.step(c.maker(like))
-  if length(c.known(like)) == 0 { return }
+  let known = c.known_at(like)
+  if known.count == 0 { return }
   var note = c.note(value)
   note.turn = c.turn
-  note.known = if c.note(like).known.count != 0 then c.note(like).known else step.extra
+  note.known = known
   let _ = c.notes.set(index = value, item = note)
 }
 
@@ -599,65 +684,91 @@ positional fn twin(c: &Code, of: u32, owner: u32, tag: [u8], number: u32) -> u32
 
 // ---- In and out
 
-positional fn empty(of: &Lists.List(T)) where T in any {
-  of.items = of.items[0..0]
+positional fn empty(of: &Lists.List(T), rooms: bool) where T in any {
+  if not rooms { of.items = of.items[0..0] }
   of.count = 0
 }
 
-/// Has [c] and [to] hold nothing, after a reset of the arena.
-export positional fn forget(c: &Code, to: &Written) {
-  empty(&c.steps)
-  empty(&c.places)
-  empty(&c.values)
-  empty(&c.notes)
-  empty(&c.regions)
-  empty(&c.sides)
-  empty(&c.operands)
-  empty(&c.numbers)
-  empty(&c.names)
-  empty(&c.twins)
-  empty(&c.stands)
-  empty(&to.steps)
-  empty(&to.values)
-  empty(&to.regions)
-  empty(&to.operands)
+/// Has [c] and [to] hold nothing. Their rooms stay if [rooms] says so, which a reset of the arena takes from them.
+export positional fn forget(c: &Code, to: &Written, rooms: bool) {
+  empty(&c.steps, rooms)
+  empty(&c.places, rooms)
+  empty(&c.values, rooms)
+  empty(&c.notes, rooms)
+  empty(&c.regions, rooms)
+  empty(&c.sides, rooms)
+  empty(&c.operands, rooms)
+  empty(&c.numbers, rooms)
+  empty(&c.names, rooms)
+  empty(&c.twins, rooms)
+  empty(&c.stands, rooms)
+  empty(&to.steps, rooms)
+  empty(&to.values, rooms)
+  empty(&to.regions, rooms)
+  empty(&to.operands, rooms)
   c.turn = 0
   c.copies = 0
   c.changed = false
   c.room.full = false
 }
 
-/// Reads [body], whose arena is open and has nothing in it yet.
+/// Reads [body] into code that holds nothing yet.
 export positional fn read(c: &Code, body: &Pir.Body) {
-  put_all(&c.values, body.values, &c.room)
-  put_all(&c.regions, body.regions, &c.room)
-  put_all(&c.steps, body.steps, &c.room)
-  put_all(&c.operands, body.operands, &c.room)
-  put_all(&c.numbers, body.numbers, &c.room)
-  put_all(&c.names, body.names, &c.room)
+  c.room.push_all(&c.names, body.names)
+  let _ = c.bring(&body, nowhere, "", 0)
+  c.changed = false
+}
+
+/// Puts the rows of [body] behind those that are there and returns the region that its steps stand in, which belongs to
+/// the step [owner]. Its values have their names there with [tag] and [number] behind, or for 0 as they are, and then
+/// their bytes begin those of [c].
+export positional fn bring(c: &Code, body: &Pir.Body, owner: u32, tag: [u8], number: u32) -> u32 {
+  let values = c.values.count
+  let steps = c.steps.count
+  let regions = c.regions.count
+  let numbers = c.room.put_all(&c.numbers, body.numbers).at
   // Lists of values take the places of runs of them.
   let runs = c.operands.count
-  for v in 0..c.values.count {
-    let _ = put(&c.operands, v, &c.room)
-    let _ = put(&c.notes, Note(), &c.room)
+  for v in body.values {
+    var value = v
+    if number != 0 {
+      value.name = c.room.put_all(&c.names, Pir.rows(of = body.names, span = v.name) else "")
+      c.room.push_all(&c.names, tag)
+      c.write_number(number)
+      value.name.count = wrap(c.names.count - value.name.at)
+    }
+    if v.step != nowhere { wrap(value.step += steps) }
+    wrap(value.region += regions)
+    c.room.push(&c.notes, Note())
+    c.room.push(&c.operands, c.room.put(&c.values, value))
   }
-  for k in 0..c.steps.count {
-    let step = &c.steps.items[k] else { break }
+  let reads = c.operands.count
+  for v in body.operands { c.room.push(&c.operands, wrap(v + values)) }
+  for s in body.steps {
+    var step = s
     wrap(step.results.at += runs)
-    let _ = put(&c.places, Place(), &c.room)
+    wrap(step.operands.at += reads)
+    if s.op == .constant or s.op == .prove { wrap(step.extra.at += numbers) }
+    if s.region != 0 { wrap(step.region += regions) }
+    if s.other != 0 { wrap(step.other += regions) }
+    c.room.push(&c.steps, step)
+    c.room.push(&c.places, Place())
   }
-  for r in 0..c.regions.count {
-    let region = &c.regions.items[r] else { break }
+  for r in body.regions {
+    var region = r
     wrap(region.params.at += runs)
-    let _ = put(&c.sides, Ends(), &c.room)
-    let _ = put(&c.twins, 0, &c.room)
-    var at = region.first
-    while at < region.end bound nowhere {
-      c.link(at, nowhere, r)
+    region.owner = if r.owner == nowhere then owner else wrap(r.owner + steps)
+    let made = c.room.put(&c.regions, region)
+    c.room.push(&c.sides, Ends())
+    c.room.push(&c.twins, 0)
+    var at = r.first
+    while at < r.end bound nowhere {
+      c.link(wrap(at + steps), nowhere, made)
       at = Pir.after(of = &body, at = at)
     }
   }
-  c.changed = false
+  c.changed = true
+  return regions
 }
 
 /// What [write] made.
@@ -672,9 +783,9 @@ export struct Written {
 /// there is no room.
 export positional fn write(c: &Code, to: &Written) -> bool {
   let from = &c.room.arena.source
-  let values = room([u32; c.values.count], &from) else { return false }
-  let regions = room([u32; c.regions.count], &from) else { return false }
-  let steps = room([u32; c.steps.count], &from) else { return false }
+  let values: &[u32] = c.room.zeros(c.values.count)
+  let regions: &[u32] = c.room.zeros(c.regions.count)
+  let steps: &[u32] = c.room.zeros(c.steps.count)
   var walk = c.walk(0)
   while walk.at != nowhere bound nowhere {
     let place = c.place(walk.at)
@@ -694,7 +805,7 @@ export positional fn write(c: &Code, to: &Written) -> bool {
       let above = regions[c.place(owner).region] else 0
       let new = if owner == nowhere then nowhere else (steps[owner] else 0)
       let one = Pir.Region(params = params, first = here, end = 0, owner = new, parent = above)
-      let _ = put(&to.regions, one, &c.room)
+      c.room.push(&to.regions, one)
       if owner != nowhere {
         let up = &to.steps.items[new] else { return false }
         if c.step(owner).region == place.region { up.region = number } else { up.other = number }
@@ -702,12 +813,12 @@ export positional fn write(c: &Code, to: &Written) -> bool {
     }
     var made = row
     made.operands.at = to.operands.count
-    for v in c.listed(row.operands) { let _ = put(&to.operands, values[v] else 0, &c.room) }
+    for v in c.listed(row.operands) { c.room.push(&to.operands, values[v] else 0) }
     let region = regions[place.region] else 0
     made.results = c.numbered(row.results, here, region, &values, &to)
     made.region = 0
     made.other = 0
-    let _ = put(&to.steps, made, &c.room)
+    c.room.push(&to.steps, made)
     steps[walk.at] = here else { return false }
     if place.after == nowhere {
       let own = regions[place.region] else 0
@@ -727,7 +838,7 @@ positional fn numbered(c: &Code, span: Pir.Span, step: u32, region: u32, numbers
     value.step = step
     value.region = region
     numbers[v] = to.values.count else { continue }
-    let _ = put(&to.values, value, &c.room)
+    c.room.push(&to.values, value)
   }
   return Pir.Span(at = at, count = wrap(to.values.count - at))
 }

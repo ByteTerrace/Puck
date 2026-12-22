@@ -1,0 +1,65 @@
+/// Structs: members with what they begin with, values that go in and out of functions whole, and changes to one member.
+module Spots
+
+/// A place on the board.
+export positional struct Spot {
+  x: i32 in 0..8  /// From the left.
+  y: i32 in 0..8  /// From the top.
+}
+
+/// A way from one place to another.
+export struct Move {
+  from: Spot
+  to: Spot = (4, 4)
+  weight: fixed64 = 1.5
+}
+
+// What [walked] knows after some of its steps.
+struct Walk {
+  at: Spot
+  taken: Tally = Tally(steps = 0)
+}
+
+struct Tally {
+  steps: u32
+  turns: u32 = 0
+}
+
+/// The place to the right of [spot], or [spot] where the board ends.
+export fn beside(spot: Spot) -> Spot { return if spot.x < 7 then (spot.x + 1, spot.y) else spot }
+
+example { beside(spot = (1, 2)) == (2, 2) }
+example { beside(spot = (7, 2)) == (7, 2) }
+
+/// The way back.
+export fn back(move: Move) -> Move { return Move(from = move.to, to = move.from, weight = move.weight) }
+
+example { back(move = Move(from = (1, 2))) == Move(from = (4, 4), to = (1, 2)) }
+
+/// How many steps [move] takes along the sides of the board.
+export fn length_of(move: Move) -> i32 in 0..=14 {
+  let (x, y) = move.from
+  return abs(x - move.to.x) + abs(y - move.to.y)
+}
+
+example { length_of(move = Move(from = (1, 2), to = (3, 7))) == 7 }
+
+/// How many steps it takes to walk [move], one after the other, where the first go to the side.
+export fn walked(move: Move) -> u32 {
+  var walk = Walk(at = move.from)
+  for _k in 0..14 {
+    if walk.at == move.to { break }
+    let before = walk.at
+    if walk.at.x != move.to.x {
+      walk.at.x = if walk.at.x < move.to.x then min(walk.at.x + 1, 7) else max(walk.at.x - 1, 0)
+    } else {
+      walk.at.y = if walk.at.y < move.to.y then min(walk.at.y + 1, 7) else max(walk.at.y - 1, 0)
+      if before.x == move.from.x { walk.taken.turns = 1 }
+    }
+    walk.taken = Tally(steps = wrap(walk.taken.steps + 1), turns = walk.taken.turns)
+  }
+  return walk.taken.steps
+}
+
+example { walked(move = Move(from = (1, 2), to = (3, 7))) == 7 }
+example { walked(move = Move(from = (6, 6))) == 4 }
