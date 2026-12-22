@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Puck.Compiler.X64;
 using Puck.Formats;
+using Puck.Pir;
 
 namespace Puck.Compiler;
 
@@ -94,10 +95,22 @@ public static unsafe partial class Front {
         }
     }
 
+    /// <summary>The SPIR-V module of the stage <paramref name="entry"/> of <paramref name="module"/>, which <c>src/compiler/shaders.puck</c> writes. What shaders cannot do is refused (<c>PIR11</c>).</summary>
+    public static byte[] Shader(Module module, string entry) {
+        Verifier.Verify(module);
+        var job = stackalloc byte[JobBytes];
+        ref var to = ref *(Job*)job;
+        var (text, name) = (Encoding.UTF8.GetBytes(Printer.Print(module)), Encoding.UTF8.GetBytes(entry));
+        fixed (void* a = text, b = name) {
+            (to.Code, to.Names, to.CodeLength, to.NamesLength) = ((nint)a, (nint)b, text.Length, name.Length);
+            return Done(made.Value.Shade, (Job*)job, null) ?? throw new InvalidOperationException("the system gave no memory for a shader");
+        }
+    }
+
     /// <summary>Hands a job over and takes its file, or null without one. What the job says instead of a file is thrown.</summary>
     static byte[]? Done(nint entry, Job* job, ProgramIdentity? who) {
         if (entry == 0) {
-            throw new InvalidOperationException("this puckc was built with a seed from before src/compiler/executables.puck: run `puckc seed` and build again");
+            throw new InvalidOperationException("this puckc was built with a seed from before src/compiler/executables.puck or shaders.puck: run `puckc seed` and build again");
         }
         string[] texts = who is null ? [] : [who.Product, who.Company, who.Description, who.FileName, who.Version, who.VersionText ?? who.Version];
         for (var i = 0; i < texts.Length; i++) job->Lengths[i] = 2 * texts[i].Length;

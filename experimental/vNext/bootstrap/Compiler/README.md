@@ -77,7 +77,16 @@ values, each a row, and a span of rows where one holds others. The numbers insid
 function count from its own first row. [PirText](../../src/compiler/pir_text.puck) fills
 the tables from the text form and writes them back as [Printer](../Pir/Text.cs) does.
 The text has no source marks and no measurements of workloads, so neither do the tables.
-No part of `puckc` calls these two yet.
+
+[Shaders](../../src/compiler/shaders.puck) turns a stage in that form into SPIR-V.
+It lays every call in place and takes the steps in the order of the text, without
+calling itself, as a graph of blocks and values
+([ShaderCode](../../src/compiler/shader_code.puck)).
+[ShaderWords](../../src/compiler/shader_words.puck) writes the graph as words, and
+[ShaderRules](../../src/compiler/shader_rules.puck) reads those words again and holds
+them to the [rules of target 1](../../spec/frame.md#2-the-gpu-subset). `Front.Shader`
+hands over the text of the module, which the C# verifier has passed. Making the seed's
+machine code writes no shader.
 
 After a change under `src/compiler`, run `puckc seed` and build again. The old seed
 reads the new sources, so a new word of the language takes two steps: accept both

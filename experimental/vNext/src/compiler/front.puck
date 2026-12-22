@@ -15,6 +15,8 @@
 raw module Front
 import Arenas
 import Pages
+import Pir
+import PirText
 import Uses
 import Words
 import Grammar
@@ -27,6 +29,7 @@ import Listing
 import Lists
 import Measures
 import Said
+import Shaders
 import Texts
 import ToldWords
 import ToldGrammar
@@ -637,6 +640,28 @@ export fn stamp_program(t: ptr) -> i64 {
     return close_with(job = &job, made = "", told = &told)
   }
   return close_with(job = &job, made = stamped, told = &told)
+}
+
+/// Makes a shader of a module of PIR (`Shaders.write`). The code of the `Job` at `t` is the module as text, which the
+/// verifier has passed, and its names are the name of the stage. The answer is as that of `make_program`: the words of
+/// a SPIR-V module, or why there are none.
+export fn make_shader(t: ptr) -> i64 {
+  let job = &Job(t)
+  let told = stack(Texts.Writer)
+  if not open_job(job = &job, told = &told) { return -1 }
+  let from = &job.arena.source
+  let m = stack(Pir.Module)
+  let fault = PirText.read(source = view_from_pointer([u8], job.code, job.code_length), to = &m, from = &from)
+  if fault.wanted != .nothing {
+    Texts.write(w = &told, text = "PIR01 The text of the module cannot be read at byte ")
+    Texts.write_u64(w = &told, value = fault.at)
+    return close_with(job = &job, made = "", told = &told)
+  }
+  let entry = view_from_pointer([u8], job.names, job.names_length)
+  let words = Shaders.write(of = &m, entry = entry, from = &from, told = &told) else {
+    return close_with(job = &job, made = "", told = &told)
+  }
+  return close_with(job = &job, made = view_from_pointer([u8], address(words), length(words) * 4), told = &told)
 }
 
 /// Gives back the memory of what `make_program` or `stamp_program` answered in the `Job` at `t`.

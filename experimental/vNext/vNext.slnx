@@ -6,7 +6,6 @@
     <Project Path="bootstrap/Formats/Formats.csproj" />
     <Project Path="bootstrap/Laws/Laws.csproj" />
     <Project Path="bootstrap/Pir/Pir.csproj" />
-    <Project Path="bootstrap/SpirV/SpirV.csproj" />
     <Project Path="bootstrap/Vulkan/Vulkan.csproj" />
   </Folder>
 </Solution>

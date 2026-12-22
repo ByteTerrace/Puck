@@ -16,7 +16,6 @@
         <ProjectReference Include="../Pir/Pir.csproj" />
         <ProjectReference Include="../Formats/Formats.csproj" />
         <ProjectReference Include="../Compiler/Compiler.csproj" />
-        <ProjectReference Include="../SpirV/SpirV.csproj" />
         <ProjectReference Include="../Crypto/Crypto.csproj" />
         <ProjectReference Include="../Channel/Channel.csproj" />
     </ItemGroup>
