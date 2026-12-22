@@ -2661,7 +2661,9 @@ positional fn beyond(c: &Checking.Checking, first: Checking.Found, node: u32) ->
 positional fn other_of(c: &Checking.Checking, first: Checking.Found, sum: u32) -> u32 {
   for nth in 0..2 {
     let from = c.draft.here()
-    let side = counted(&c, c.part(sum, nth))
+    // Nobody asked yet whether it fits a length: what it is beside [first] says that.
+    var side = strict(&c, c.part(sum, nth), Checking.Want(type = c.plain(.u64), kind = .u64, exact = true))
+    if side.gives == .whole { side = Numbers.settled(&c, side, .u64, c.part(sum, nth)) }
     let is_same = Places.is_inside(&c, side, 0, first) and Places.is_inside(&c, first, 0, side)
     c.draft.cut(from)
     let other = c.part(sum, 1 - nth)
