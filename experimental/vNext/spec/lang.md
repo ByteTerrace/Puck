@@ -612,7 +612,8 @@ export fn doubled(items: [u32], from: &Memory.Source) -> &[u64]? {
 }
 ```
 
-- Requires `else` or `if let` (`T032`); also fails if byte count exceeds 2³² − 1. Gives all-zero bytes (not struct defaults), so zero must be valid for `T` and `T` holds no views (`A003`).
+- Requires `else` or `if let` (`T032`); also fails if byte count exceeds 2³² − 1. Gives all-zero bytes (not struct defaults), so zero must be valid for `T` (`A003`). A view whose bytes are zero shows nothing.
+- `T` may hold views, as in `struct Entry { key: [u8] value: [u8] }`. The room outlives the function, so what such a view shows has to outlive it too: a parameter's view, text, a constant and other room do, a `stack` buffer does not (`E011`). A call that takes a source could put any view that it is given into new room, so where its result or what it writes can show that room, no such argument may show a `stack` buffer.
 - `room([T; n], &source, old)` resizes an existing view from the same source, preserving common prefix and zeroing new tail (`n = 0` frees it; failure leaves `old` intact).
 - Lifetime is unchecked (valid until source resets or closes). Node-only (`E002`); tests use `Arenas.over(of = &arena, room = stack([u8; 1024]))`. Only `raw` modules construct a [`Memory.Source`](../src/std/memory/memory.puck).
 

@@ -773,10 +773,10 @@ public sealed partial class Checker {
                 Help = "Keep the members in a list, or give the function the population of the state.",
             }, Stand(s.Span, "0"));
         }
-        if (!element.HasZero || element.HoldsView) {
+        if (!element.HasZero) {
             return Bad("A003", first.Span, new($"`room` cannot make a `{element}`") {
-                Note = element.HoldsView ? "A view is good only as long as what it shows, and this room could keep it for longer." : "The room that an allocator gives is all-zero bytes, and zero is no value of this type.",
-                Help = element.HoldsView ? "Keep indices in the room, and the views beside it." : "Let zero be a value of it, or make room of a type that has one and write the elements.",
+                Note = "The room that an allocator gives is all-zero bytes, and zero is no value of this type.",
+                Help = "Let zero be a value of it, or make room of a type that has one and write the elements.",
             }, Stand(s.Span, "0"));
         }
         if (failing is null && !Drops(s.Span)) {

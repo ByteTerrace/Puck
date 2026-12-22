@@ -146,11 +146,26 @@ sealed class Escapes {
         if (e is not Invoke call) {
             return;
         }
+        const string Kept = "Call may store a view of a local stack buffer into storage that outlives this function";
         var reached = call.Args.SelectMany(a => Reached(a.Type, Points(a), true)).ToList();
         foreach (var (view, origin) in reached.Where(r => r.View is { Writes: true, Of.HoldsView: true })) {
-            Put(Given(reached, view.Of), origin, call, "Call may store a view of a local stack buffer into storage that outlives this function");
+            Put(Given(reached, view.Of), origin, call, Kept);
+        }
+        // With a source the call can make room, which outlives this function too, and leave it in what it gives or writes.
+        if (checking && call.Args.Any(a => Takes(a.Type))) {
+            foreach (var of in Shown(call.Type).Concat(reached.Where(r => r.View.Writes).SelectMany(r => Shown(r.View.Of))).Distinct()) {
+                Put(Given(reached, of), new Origin { Out = true }, call, Kept);
+            }
         }
     }
+
+    /// <summary>Whether code that is given a value of type <paramref name="type"/> can take memory with it: it holds an address, as a source does.</summary>
+    static bool Takes(Ty type) => type == Ty.Ptr || type == Ty.Host || type.Views.Any(v => Takes(v.Of)) || type switch {
+        Ty.Record r => r.Members.Any(m => m.Type is not Ty.View && Takes(m.Type)), Ty.Array a => Takes(a.Element), Ty.Maybe m => Takes(m.Of), _ => false,
+    };
+
+    /// <summary>The types that hold views and that the views in a value of type <paramref name="type"/> show, however deep.</summary>
+    static IEnumerable<Ty> Shown(Ty type) => type.Views.Where(v => v.Of.HoldsView).SelectMany(v => Shown(v.Of).Prepend(v.Of));
 
     /// <summary>Returns each view that a value of type <paramref name="type"/> leads to, through what its views show, with where it may point. What lies behind a view that only reads is only read.</summary>
     IEnumerable<(Shows View, Origin At)> Reached(Ty type, Origin from, bool writes) {
