@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using Puck.Compiler.X64;
 
 namespace Puck.Compiler;
@@ -16,13 +17,16 @@ public static class CodeListing {
     /// <param name="upper">
     /// True to compile standalone for <see cref="Tier.Upper"/> with standard callees inlined and estimate on <see cref="Zen4.Core"/>; false to compile for <see cref="Tier.Low"/> and estimate on <see cref="Zen2.Core"/>.
     /// </param>
-    public static IReadOnlyList<Diagnostic> Say(string home, string asked, bool upper, Action<string> say) {
+    /// <param name="paths">The program whose function is asked for, or <see langword="null"/> for the standard library alone.</param>
+    public static IReadOnlyList<Diagnostic> Say(string home, string asked, bool upper, Action<string> say, IReadOnlyList<string>? paths = null) {
         var (tier, core, end) = upper ? (Tier.Upper, Zen4.Core, "upper target") : (Tier.Low, Zen2.Core, "baseline target");
-        var made = new Session().Compile([.. Files.Find([Programs.Standard!]).Select(f => Files.Read(home, f))], true);
+        var files = Files.Find(paths ?? [Programs.Standard!]);
+        var root = paths is null ? home : Files.Root(files);
+        var made = new Session().Compile([.. files.Select(f => Files.Read(root, f))], true);
         if (made.All.Count > 0) return made.All;
         var dot = asked.IndexOf('.');
         if (dot < 0 || !made.Modules.TryGetValue(asked[..dot], out var m) || m.Machine is null) {
-            say($"No standard module found in `{asked}`. Specify `Module.function`, for example `Bits.spread2` or `Integers.align_up'u64`.");
+            say($"No {(paths is null ? "standard " : "")}module found in `{asked}`. Specify `Module.function`, for example `Bits.spread2` or `Integers.align_up'u64`{(paths is null ? ", and the paths of a program for a function of its own" : "")}.");
             return [];
         }
         var name = asked[(dot + 1)..];
@@ -80,6 +84,7 @@ public static class CodeListing {
             say($"No world call records call `{m.Name}.{function}`.");
         }
 
+        var constants = Constants(made.Modules, m, function.Split('\'')[0]);
         // Statements that emit no instructions share an offset with the following statement.
         var lines = placed.Lines.GroupBy(l => l.At).ToDictionary(g => g.Key, g => g.Last().Statement);
         int? now = null;
@@ -98,8 +103,45 @@ public static class CodeListing {
             var named = code.Fixups.FirstOrDefault(x => x.At >= i.At && x.At < i.Next) is { Target.Name: { } target } fix && fix.Next == i.Next ? target : null;
             var printed = Listing.Text(i, code.Text, placed.Offset, _ => named);
             // Execution units (t.Places) are not yet printed alongside latency, uops, and holding cycles.
-            say(string.Create(CultureInfo.InvariantCulture, $"  {i.At - placed.Offset:x4}  {printed,-44}  {t.Latency,2} cycles  {t.Counts} uop{(t.Counts == 1 ? "" : "s")}{(t.Holds > 1 ? $", holds {t.Holds}" : "")}"));
+            // The number in the instruction, by the name that the source gives it.
+            var known = Listing.Immediate(i) is > 0 and var bytes ? string.Join(", ", constants.Where(c => Holds(i.Immediate, bytes, c.Value)).Select(c => c.Said)) : "";
+            say(string.Create(CultureInfo.InvariantCulture, $"  {i.At - placed.Offset:x4}  {printed,-44}  {t.Latency,2} cycles  {t.Counts} uop{(t.Counts == 1 ? "" : "s")}{(t.Holds > 1 ? $", holds {t.Holds}" : "")}{(known.Length > 0 ? $"  ; {known}" : "")}"));
         }
         return [];
+    }
+
+    /// <summary>The longest formula that is written out beside a constant's name.</summary>
+    const int MostFormula = 48;
+
+    /// <summary>
+    /// The constants of one number that <paramref name="function"/> of <paramref name="m"/> reads, by itself or in a function that it calls, since a call may
+    /// stand in the code as its body: each with what it is worth and with its name as the function would write it, followed by its formula where it has one.
+    /// Only these are looked for in the code. A number that no such constant is worth stays bare, and so does one that the compiler made of a constant.
+    /// </summary>
+    static List<(BigInteger Value, string Said)> Constants(IReadOnlyDictionary<string, ModuleProduct> modules, ModuleProduct m, string function) {
+        var found = new List<(BigInteger, string)>();
+        var (walked, named) = (new HashSet<(string, string)>(), new HashSet<(string, string)>());
+        void Walk(ModuleProduct of, string f) {
+            if (!walked.Add((of.Name, f)) || of.Symbol is not { } symbol) return;
+            foreach (var r in symbol.References.Where(r => r.Owner == f && r.Member is null)) {
+                if ((r.Module.Length == 0 ? of : modules.GetValueOrDefault(r.Module)) is not { Symbol: { } there } home) continue;
+                if (r.Use == Uses.Calls) {
+                    Walk(home, r.Name);
+                } else if (r.Use == Uses.Reads && there.WorthBits.TryGetValue(r.Name, out var worth) && named.Add((home.Name, r.Name))) {
+                    var item = there.Syntax.Nodes.FirstOrDefault(n => n.Kind == SyntaxKind.Constant && n.Declared is { } token && n.TextOf(token) == r.Name);
+                    var formula = item.Tree is not null && item.Nodes is [.., var value] ? string.Join(' ', value.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)) : "";
+                    var name = home.Name == m.Name ? r.Name : $"{home.Name}.{r.Name}";
+                    found.Add((Pir.Literals.Value(worth.Type, worth.Bits), formula.Length is 0 or > MostFormula || formula == there.Worth.GetValueOrDefault(r.Name) ? name : $"{name} = {formula}"));
+                }
+            }
+        }
+        Walk(m, function);
+        return found;
+    }
+
+    /// <summary>Whether the <paramref name="bytes"/> of a number in an instruction are those of <paramref name="value"/>, which they can hold whole.</summary>
+    static bool Holds(long immediate, int bytes, BigInteger value) {
+        var size = BigInteger.One << (8 * bytes);
+        return value >= -(size >> 1) && value < size && ((value % size) + size) % size == ((immediate % size) + size) % size;
     }
 }

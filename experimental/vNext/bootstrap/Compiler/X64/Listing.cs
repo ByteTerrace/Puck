@@ -116,6 +116,12 @@ public static class Listing {
         return Forms.TryGetValue((i.Map, i.Opcode, i.Prefix, i.Wide, length, i.Memory, i.Reg & 7), out var f) || Forms.TryGetValue((i.Map, i.Opcode, i.Prefix, i.Wide, length, i.Memory, -1), out f) ? f : null;
     }
 
+    /// <summary>
+    /// The bytes of the number that <paramref name="i"/> holds as an operand: those of its operation for a number that is taken as it is,
+    /// 1 for a count or a choice of one byte, and 0 for an instruction without one. A jump's target and an address are no numbers.
+    /// </summary>
+    public static int Immediate(Instruction i) => Find(i) is not { } f ? 0 : f.Shape.Contains("i") ? Math.Clamp(i.Size, 1, 8) : f.Shape.Contains("u") ? 1 : 0;
+
     /// <summary>Returns whether the table contains a form for <paramref name="i"/>.</summary>
     public static bool Knows(Instruction i) => Find(i) is not null;
 

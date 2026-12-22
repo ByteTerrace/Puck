@@ -47,11 +47,12 @@ public static class Program {
         puckc ask <name> [<path>... [--and <path>...]...]
                                                   Look up a name such as Bytes.copy or copy, its docs, calls and uses.
                                                   Use a module name such as Chance to list its exports in source order.
-        puckc ask <Module.function> --code [--upper]
-                                                  Print a standard function's machine code as compiled for the baseline target
-                                                  (Zen 2), each instruction with its Steam Deck latency and uops under its source
-                                                  line, and recorded world call rates. --upper compiles for the upper target
-                                                  (Zen 4) and estimates timing on Zen 4.
+        puckc ask <Module.function> --code [--upper] [<path>...]
+                                                  Print a function's machine code as compiled for the baseline target (Zen 2), each
+                                                  instruction with its Steam Deck latency and uops under its source line, the constant
+                                                  that a number in it is, and recorded world call rates. Without a path the function is
+                                                  one of the standard library. --upper compiles for the upper target (Zen 4) and
+                                                  estimates timing on Zen 4.
         puckc prices [--keep]                     Print estimated usual and longest Steam Deck times for standard functions
                                                   and world ticks, and compare with spec/prices.txt. --keep updates spec/prices.txt.
         puckc prices --weave [--upper] [<Module>...]
@@ -243,6 +244,8 @@ public static class Program {
         }
         var asked = args is ["ask", ..] && programs[0].Count > 0 || args is ["rename" or "change" or "move", ..] && programs[0].Count > 1 ? programs[0][..(args[0] switch { "ask" => 1, "move" => programs[0].TakeWhile(p => !Directory.Exists(p) && !File.Exists(p)).Count(), _ => 2 })] : [];
         programs[0].RemoveRange(0, asked.Count);
+        // A listing of machine code takes the program whose function is asked for, and the standard library where none is given.
+        var listed = programs[0].Count > 0 ? programs[0].ToList() : null;
         if ((asked.Count > 0 || args is ["reference", ..]) && programs[0].Count == 0 && Programs.Home() is { } home) {
             programs = [.. Programs.All(home).Select(p => p.ToList())];
             paths = [.. programs[0]];
@@ -335,7 +338,7 @@ public static class Program {
             if (args[0] == "check" && each) return Each(paths);
             if (args[0] == "run") return LocalPlayer.Run(paths, output, fresh, dice, ticks, cores, headless || ticks != 0, frames, low, shelf);
             if (args[0] == "ask" && listing) {
-                return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
+                return Programs.Home() is { } at ? Report(CodeListing.Say(at, asked[0], upper, Console.WriteLine, listed), false) : throw new IOException("puckc ask --code must be run inside a Puck vNext checkout");
             }
             if (args[0] == "ask") {
                 return Report(ReferencePages.Ask(programs, asked[0], Console.WriteLine), false);
