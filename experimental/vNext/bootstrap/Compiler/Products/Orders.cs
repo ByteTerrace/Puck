@@ -5,11 +5,11 @@ namespace Puck.Compiler;
 
 /// <summary>What the composer in Puck takes beside the source of a world: what was made of the modules, and which instance has which of it (<c>src/compiler/composer.puck</c>).</summary>
 static class Orders {
-    public static byte[] Of(WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyDictionary<string, ModuleProduct> made, WorldProduct? before, bool cuts) {
-        var all = ModuleProduct.Reach(world.Instances.Select(i => i.Module), modules.GetValueOrDefault);
+    public static byte[] Of(Instance[] instances, IReadOnlyDictionary<string, ModuleProduct> modules, IReadOnlyDictionary<string, ModuleProduct> made, WorldProduct? before, bool cuts) {
+        var all = ModuleProduct.Reach(instances.Select(i => i.Module), modules.GetValueOrDefault);
         var w = new ByteWriter().U32(all.Count);
         var chosen = new List<int>();
-        foreach (var i in world.Instances) {
+        foreach (var i in instances) {
             // One that gives its module numbers has code of its own.
             var at = all.FindIndex(m => ReferenceEquals(m, made[i.Key]));
             if (at < 0) all.Add(made[i.Key]);
@@ -17,13 +17,9 @@ static class Orders {
         }
         Each(w, all, m => Sheet(w, m));
         Each(w, chosen, at => w.U32(at));
-        Each(w, world.Asks, a => {
-            w.Str(a.Name).U16(a.Was.Count);
-            foreach (var name in a.Was) w.Str(name);
-            w.Str(a.By ?? "");
-        });
-        Text(w.U32(cuts ? 1 : 0), before?.Plan.Encode() ?? []);
+        Text(w.U32(cuts ? 1 : 0), before is null ? [] : before.Plan.Bytes.AsSpan());
         Each(w, before?.Layouts.Values.ToArray() ?? [], l => Text(w, l.Encode()));
+        Names(w, before?.Plan.Blocks.Select(b => before.Modules.GetValueOrDefault(b.Key) ?? "").ToArray() ?? []);
         return w.ToArray();
     }
 
@@ -33,8 +29,9 @@ static class Orders {
     }
 
     static void Sheet(ByteWriter w, ModuleProduct m) {
-        w.Str(m.Name).Str(m.Implements ?? "").D(m.Interface.BindingHash);
-        Text(w, m.Interface.Encode());
+        w.Str(m.Name).Str(m.Implements ?? "").D(m.Interface.BindingHash).U8(m.Interface.Raw ? 1 : 0);
+        Names(w, m.Imports);
+        Names(w, m.Takes);
         Text(w, m.State.Encode());
         w.D(m.Image).D(m.UpperImage).U32(m.Tick).U32(m.Begin).U32(m.Migrate);
         Text(w, System.Text.Encoding.UTF8.GetBytes(m.Migrated ?? ""));
@@ -54,5 +51,10 @@ static class Orders {
         Each(w, f.Outside, o => w.Str(o.Key.Library).Str(o.Key.Symbol).U64(o.Value));
     });
 
-    static void Text(ByteWriter w, byte[] text) => w.U32(text.Length).Bytes(text);
+    static void Names(ByteWriter w, IReadOnlyCollection<string> names) {
+        w.U16(names.Count);
+        foreach (var name in names) w.Str(name);
+    }
+
+    static void Text(ByteWriter w, ReadOnlySpan<byte> text) => w.U32(text.Length).Bytes(text);
 }

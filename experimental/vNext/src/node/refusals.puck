@@ -29,7 +29,11 @@ export enum Why: u32 {
   gpu_refused = 6027
   no_swapchain = 6028 gpu_lost = 6029
   world_failed = 6032  // The world in the window stopped, and nobody is there to edit it.
+  unfit = 6034
 }
+
+/// Returns true if it can go well a moment later without anybody doing something.
+export fn passes(why: Why) -> bool { return why == .busy or why == .network or why == .room or why == .pages }
 
 /// Appends the formatted refusal code and ASCII explanation for [why] to [w] (for example, "PLN04 the tick rate does
 /// not divide 50400; choose a tick rate such as 30, 60 or 120").
@@ -81,6 +85,9 @@ fn said(why: Why) -> [u8] {
     dormant { " the world went dormant before the switch; offer the plan to a ticking world" }
     unacknowledged {
       " the prepare acknowledgement could not be stored; check that the game folder can be written and has free space"
+    }
+    unfit {
+      " the state of the world does not go over to this plan, or to one that the world missed before it; see the line before"
     }
     missed { " the scheduled tick passed before the plan was ready; replay with the plan available earlier" }
     checkpoint { " the file is not a valid checkpoint of this world; resume from a checkpoint of this world" }

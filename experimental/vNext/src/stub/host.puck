@@ -525,8 +525,8 @@ fn each(count: u32, target: ptr, host: ptr, own: ptr) {
   Team.each(count = count, target = target, host = host, own = own)
 }
 
-// attempt: runs target(context) in a protected call ([Faults]), on the thread that called [run] or one that runs a call of
-// [each]. Returns 0 if target returned. If a fault in the code of [plan] ended it, writes what happened to the 256 bytes at
+// attempt: runs target(context) in a protected call ([Faults]), on any thread with room on its stack for world code. No more
+// than [Faults.ranges] threads do so at a time. Returns 0 if target returned. If a fault in the code of [plan] ended it, writes what happened to the 256 bytes at
 // [text] and returns their count. A fault in other code, such as the node's own, ends the process.
 fn attempt(plan: u64, target: ptr, context: ptr, text: ptr) -> u32 {
   let ended = stack(Faults.Call)

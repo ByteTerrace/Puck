@@ -14,6 +14,7 @@ candidate and `call_worker` for new work. Bypassing them can leave a world aslee
 | active | Tick thread | Tick when due |
 | dormant | Tick thread at end of replay | Keep the last state and scene |
 | stopped | Tick thread on [failure](../../spec/plan.md#a-tick-that-fails) | The worker must log the fault before an edit can resume the world |
+| stopped | Tick thread at its start, if its save [cannot go over](../../spec/plan.md#6-migration-programs) to today's plan | The next edit brings its state up to that day (`catch_up`) |
 | pattern | Tick thread while a port [starts worlds](../../spec/input.md#a-question-that-starts-a-world) | Take edits without ticking |
 | leaving | Tick thread or worker when the question closes | The worker frees memory |
 | gone | Worker | The save thread removes the index entry and frees the place |
@@ -21,7 +22,7 @@ candidate and `call_worker` for new work. Bypassing them can leave a world aslee
 | Candidate | Who moves it here | What happens next |
 |---|---|---|
 | made | Worker | Wait for every plan of this edit |
-| ready | Worker | Switch at the scheduled tick, or later for a live edit |
+| ready | Worker | Switch at the scheduled tick, or later for a live edit. If the world stood still, the state has migrated already (`brought`) |
 | moved | Tick thread | State has migrated. The first tick is pending |
 | switched or refused | Tick thread or worker | Report the outcome and clear the candidate |
 | missed | Tick thread | Report the missed deadline and discard the generation |

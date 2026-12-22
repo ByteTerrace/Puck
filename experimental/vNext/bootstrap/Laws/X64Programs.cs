@@ -848,7 +848,37 @@ public static class X64Programs {
         }
     }
 
-    public static unsafe void Programs() => Console.WriteLine($"x86/programs: {Differ(40, 7)} two-way pointer merges generated");
+    public static unsafe void Programs() {
+        foreach (var type in new[] { "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64" }) {
+            var text = Wrapped(type);
+            if (Differs(text, 1, true) is { } how) {
+                var least = Reduce(text, t => Differs(t, 1, false) is not null);
+                throw new LawFailure($"numbers beside a wrapping {type}: {how}\n{least}\n{Differs(least, 1, false)}");
+            }
+        }
+        Console.WriteLine($"x86/programs: {Differ(40, 7)} two-way pointer merges generated");
+    }
+
+    // Each wrapping sum, difference and product of a loaded value with 0, 1 and the ends of its type on either side.
+    // The result is widened to 64 bits, which shows a register whose upper bits are not those of the type.
+    static string Wrapped(string type) {
+        var kind = Kinds.Named(type)!.Value;
+        var wide = Int.Signed(kind) ? "i64" : "u64";
+        var sb = new StringBuilder($"module wrapped\n\nfn @main(%self: ptr, %a: i64, %b: u32, %c: fixed64, %far: i64) -> (i64) effect sim {{\n  %x = load {type}, %self + 456\n  %s0 = const {wide} 0\n");
+        var n = 0;
+        foreach (var number in new[] { 0, 1, Int.MinOf(kind), Int.MaxOf(kind) }) {
+            foreach (var op in new[] { "add.wrap", "sub.wrap", "mul.wrap" }) {
+                foreach (var turned in new[] { false, true }) {
+                    sb.Append($"  %n{n} = const {type} {number}\n  %r{n} = {op} {(turned ? $"%n{n}, %x" : $"%x, %n{n}")}\n");
+                    sb.Append($"  %w{n} = {(type == wide ? $"add.wrap %r{n}, %s0" : $"convert {wide}, %r{n}")}\n");
+                    sb.Append($"  %m{n} = const {wide} 31\n  %t{n} = mul.wrap %s{n}, %m{n}\n  %s{n + 1} = add.wrap %t{n}, %w{n}\n");
+                    n++;
+                }
+            }
+        }
+        sb.Append(wide == "i64" ? $"  return %s{n}\n" : $"  %out = wrap i64, %s{n}\n  return %out\n");
+        return sb.Append("}\n").ToString();
+    }
 
     // Counts generated `Ways` patterns (two-way pointer merges).
     public static int Differ(int programs, int seed) {

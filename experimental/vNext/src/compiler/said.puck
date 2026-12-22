@@ -5,7 +5,9 @@
 ///
 ///     "`{}` needs no escape\nhelp: Remove the backslash.\nfix: {a}"
 ///
-/// The word before the edit says how far it is trusted. For what is known only at the mistake stand in the text:
+/// The word before the edit says how far it is trusted. `place` stands there instead for words on another place that
+/// the mistake has to do with, and a line `name` says what is missing: mistakes with the same name are shown as one.
+/// For what is known only at the mistake stand in the text:
 ///
 ///     {}                  what the source has there; where that is nothing, `{}` with its backticks is "end of file"
 ///     {a} {b} {c} {d}     the texts `a` to `d` of the book
@@ -20,13 +22,19 @@ import Texts
 import Views
 
 /// The codes of the mistakes, in the order of the codes in `bootstrap/Compiler/Front/Syntax.cs`.
-export enum Code { L001 L002 L003 L004 L005 L006 L007 L008 L009 L010 L011 S001 S002 S003 S004 S005 S006 S007 S008 S010 }
+export enum Code {
+  L001 L002 L003 L004 L005 L006 L007 L008 L009 L010 L011 S001 S002 S003 S004 S005 S006 S007 S008 S010
+  F001 N001 N002 N003 N004 N010 T009 T021 T035 T048
+  W001 W002 W003 W004 W005 W006 W007 W008 W009 W010 W011 W012 W013 W014 W015 W016 W017
+  LAY07 BUD01 BUD02
+}
 
 /// How far an edit is trusted: shown only, proposed, or made by `--fix`.
 export enum Trust: u8 {
   placeholder = 0
   suggestion = 1
   fix = 2
+  place = 3            /// no edit, but words on that place
 }
 
 /// A run of the words of a book, or of its edits.
@@ -42,6 +50,7 @@ export struct Mistake {
   problem: Run = Run()
   note: Run = Run()
   help: Run = Run()
+  name: Run = Run()
   edits: Run = Run()
   code: Code
 }
@@ -77,9 +86,11 @@ export const most: u32 = 200
 const marks: [[u8]] = [
   "\nnote: ",
   "\nhelp: ",
+  "\nname: ",
   "\nplaceholder: ",
   "\nsuggestion: ",
   "\nfix: ",
+  "\nplace: ",
   "{}",
   "{a}",
   "{b}",
@@ -89,6 +100,10 @@ const marks: [[u8]] = [
   "{number}",
   "{hex}",
 ]
+
+// The first of the parts of a text that is an edit, and the first of the [marks] that stands for something else.
+const edits: u32 = 4
+const texts_from: u32 = 7
 
 /// Puts [item] at the end of [to], in room from the source of [b].
 export positional fn add(to: &Lists.List(T), item: T, b: &Book) where T in zeroed {
@@ -147,10 +162,10 @@ export positional fn more(b: &Book, start: u32, end: u32, say: [u8]) {
   texts[2] = b.b
   texts[3] = b.c
   texts[4] = b.d
-  // The problem, the note, the help, and the edit by its trust.
-  let parts = stack([Run; 6])
+  // The problem, the note, the help, the name, and the edit by its trust.
+  let parts = stack([Run; edits + 4])
   parts[0].start = b.words.count
-  var part: u32 in 0..6 = 0
+  var part: u32 in 0..edits + 4 = 0
   let rest = stack(Texts.Cursor)
   rest.rest = say
   while length(rest.rest) > 0 bound Views.most {
@@ -161,15 +176,15 @@ export positional fn more(b: &Book, start: u32, end: u32, say: [u8]) {
         break
       }
     }
-    if mark < 5 {
+    if mark < texts_from {
       part = mark + 1
       parts[part].start = b.words.count
-    } else if mark < 10 {
-      b.put(texts[mark - 5])
-    } else if mark == 10 {
+    } else if mark < texts_from + 5 {
+      b.put(texts[mark - texts_from])
+    } else if mark == texts_from + 5 {
       b.put_string(here)
     } else if mark < length(marks) {
-      b.put_number(b.number, if mark == 11 then 10 else 16)
+      b.put_number(b.number, if mark == texts_from + 6 then 10 else 16)
     } else if here == "" and rest.consume_prefix("`{}`") {
       b.put("end of file")
     } else {
@@ -180,12 +195,13 @@ export positional fn more(b: &Book, start: u32, end: u32, say: [u8]) {
   }
   if parts[0].length > 0 {
     one.problem = parts[0]
-    one.note = parts[1]
-    one.help = parts[2]
     one.edits.start = b.edits.count
   }
-  if part > 2 {
-    add(&b.edits, Edit(start, end, parts[part], Trust(part - 3)), &b)
+  if parts[1].length > 0 { one.note = parts[1] }
+  if parts[2].length > 0 { one.help = parts[2] }
+  if parts[3].length > 0 { one.name = parts[3] }
+  if part >= edits {
+    add(&b.edits, Edit(start, end, parts[part], Trust(part - edits)), &b)
     wrap(one.edits.length += 1)
   }
 }

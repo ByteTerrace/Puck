@@ -10,6 +10,13 @@
 /// 2000). What a step says stands in the code, not here: [beside] reads it there.
 ///
 ///     if a < b { let c = b - a }     // a + 1 <= b, so c is 1 or more.
+///
+/// What lies in memory is no value, so of that something has to be forgotten. A [Held] says which value a place holds,
+/// from where it was read or written until something is written that may lie there too: then whoever reads it gets
+/// another value, of which nothing is known. The rows of [Learned.memory] behind the last write are the ones that
+/// count.
+///
+///     if v[i] < 4 { w[v[i]] = 0 }     // v[i] is read once.
 module Learned
 import Bounds
 import Draft
@@ -26,7 +33,7 @@ export positional struct Term { of: u32 plus: i256 }
 export positional struct Fact { low: u32 high: u32 gap: i256 }
 
 /// Between which numbers a value was known to lie, and how much was known then.
-export positional struct Was { value: u32 range: Bounds.Range seen: u32 }
+export positional struct Was { value: u32 range: Bounds.Range proved: Bounds.Range seen: u32 }
 
 /// A condition: a comparison of two values, or [Pir.Op.bits_and], [Pir.Op.bits_or] and [Pir.Op.complement] of others.
 export positional struct Ask { op: Pir.Op a: u32 b: u32 }
@@ -34,11 +41,30 @@ export positional struct Ask { op: Pir.Op a: u32 b: u32 }
 /// A condition and whether it holds.
 export positional struct Said { condition: u32 holds: bool }
 
-/// How much is known: the rows of [Learned.facts] and of [Learned.changed].
-export positional struct Mark { facts: u32 changed: u32 }
+/// How much is known: the rows of [Learned.facts], of [Learned.changed] and of [Learned.memory], and [Learned.names].
+export positional struct Mark { facts: u32 changed: u32 memory: u32 names: u32 }
 
 /// What was known only behind a condition, for [again].
-export struct Kept { facts: Pir.Span = Pir.Span() ranges: Pir.Span = Pir.Span() }
+export struct Kept { facts: Pir.Span = Pir.Span() ranges: Pir.Span = Pir.Span() memory: Pir.Span = Pir.Span() }
+
+/// [times] bytes for each that the name [name] counts, which is now [value].
+export positional struct Stride { name: u32 value: u32 times: i256 }
+
+/// A place in memory: [past] bytes behind the address [value] that the name [root] stands for, and the [Stride]s [by]
+/// more. Nobody knows which place it is where [root] is 0.
+export struct Spot { root: u32 = 0 value: u32 = nowhere past: i256 = 0 by: Pir.Span = Pir.Span() }
+
+/// That [spot] holds [value], which is of the type [type] in the table of types and has [bytes], and goes by the name
+/// [name]. Without a name it says that something was written, and that nothing before it counts.
+export struct Held {
+  spot: Spot = Spot()
+  type: u32 = 0
+  bytes: u32 = 0
+  value: u32 = nowhere
+  name: u32 = 0
+  since: u32 = 0         /// What [Learned.names] was then.
+  is_gone: bool = false  /// Whether the code that read [value] may not have run.
+}
 
 export struct Learned {
   facts: Lists.List(Fact)
@@ -48,6 +74,11 @@ export struct Learned {
   way: Lists.List(u32)          /// The values that a question reached.
   kept_facts: Lists.List(Fact)
   kept_ranges: Lists.List(Was)
+  memory: Lists.List(Held)
+  kept_memory: Lists.List(Held)
+  spots: Lists.List(Spot)       /// Where addresses lead. The first is that nobody knows.
+  strides: Lists.List(Stride)   /// Those of all spots.
+  names: u32                    /// How many names were given, each of which stands for one place or variable.
   changes: u32                  /// How often something new was known.
   turn: u32                     /// How many questions there were.
 }
@@ -77,7 +108,7 @@ export positional fn term(d: &Draft.Draft, value: u32) -> Term {
     let one = Draft.known(&d, first).range
     if step.op == .prove or keeps(&d, step, one, at) {
       at = first
-    } else if (step.op == .add or step.op == .subtract) and step.mode == .proved and is_whole(&d, at) {
+    } else if (step.op == .add or step.op == .subtract) and Draft.is_exact(step) and is_whole(&d, at) {
       let second = d.code.read_at(maker, 1)
       let two = Draft.known(&d, second).range
       if two.is_one() {
@@ -160,10 +191,26 @@ positional fn is_sum(op: Pir.Op) -> bool {
 positional fn set(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
   let known = &d.about.items[value] else { return }
   if known.range != range {
-    d.code.room.push(&l.changed, (value, known.range, known.seen))
+    d.code.room.push(&l.changed, Was(value, known.range, known.proved, known.seen))
     known.range = range
   }
   known.seen = l.changes
+}
+
+// Notes that [value] lies in [range] by what was made of it.
+positional fn bind(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
+  let known = &d.about.items[value] else { return }
+  let now = known.proved.meet(range)
+  if now == known.proved { return }
+  d.code.room.push(&l.changed, Was(value, known.range, known.proved, known.seen))
+  known.proved = now
+  wrap(l.changes += 1)
+}
+
+// Where a value lies by all that is known of it.
+positional fn within(known: Draft.Known) -> Bounds.Range {
+  let all = known.range.meet(known.proved)
+  return if all.is_empty() then known.range else all
 }
 
 // ---- Questions
@@ -221,12 +268,18 @@ positional fn reach(l: &Learned, d: &Draft.Draft, value: u32, far: i256) {
   d.code.room.push(&l.way, value)
 }
 
+/// Where [value] lies by all that is known of it, which proves an order and a difference, but not that it fits a type.
+export positional fn proved(l: &Learned, d: &Draft.Draft, value: u32) -> Bounds.Range {
+  let _ = l.range(&d, value)
+  return within(Draft.known(&d, value))
+}
+
 /// The most that is known of how much greater [b] is than [a]. In code that nothing reaches it is any number.
 export positional fn above(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
   let x = term(&d, a)
   let y = term(&d, b)
-  let own = l.range(&d, a)
-  let other = l.range(&d, b)
+  let own = l.proved(&d, a)
+  let other = l.proved(&d, b)
   if own.is_empty() or other.is_empty() { return greatest(i256) }
   let far = sat(other.low - own.high)
   if x.of == nowhere or y.of == nowhere { return far }
@@ -291,8 +344,8 @@ positional fn between(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
     let known = Draft.known(&d, at)
     for end in last[0..ends] {
       if end.of == at { best = max(best, sat(known.way + end.plus)) }
-      let there = Draft.known(&d, end.of).range
-      best = max(best, sat(sat(sat(known.way + there.low) - known.range.high) + end.plus))
+      let there = within(Draft.known(&d, end.of))
+      best = max(best, sat(sat(sat(known.way + there.low) - within(known).high) + end.plus))
     }
     if at == a and known.way > 0 { return greatest(i256) }
     for fact in l.facts.used() { if fact.low == at { l.reach(&d, fact.high, sat(known.way + fact.gap)) } }
@@ -310,6 +363,48 @@ export positional fn proves(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b:
   return l.above(&d, a, b) >= more
 }
 
+/// The same for a sum [a] of two values, by what is known of another sum of the same two, or of [b] less one of them:
+/// `n <= length(v) - i` says that `i + n <= length(v)`.
+export positional fn proves_sum(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) -> bool {
+  let whole = term(&d, a)
+  let to = term(&d, b)
+  let parts = halves(&d, whole.of, .add) else { return false }
+  let far = sat(sat(more + whole.plus) - to.plus)
+  for k in 0..l.facts.count {
+    let fact = l.facts.get(k) else { break }
+    if let same = halves(&d, fact.low, .add) {
+      if (same.a.of == parts.a.of and same.b.of == parts.b.of)
+          or (same.a.of == parts.b.of and same.b.of == parts.a.of) {
+        // Both are what lies above the same two values.
+        let apart = sat(sat(parts.a.plus + parts.b.plus) - sat(same.a.plus + same.b.plus))
+        if fact.low != whole.of and l.above(&d, fact.low, b) >= sat(sat(more + whole.plus) + apart) { return true }
+      }
+    }
+    let less = halves(&d, fact.high, .subtract) else { continue }
+    if less.a.of != to.of or to.of == nowhere { continue }
+    for nth in 0..2 {
+      let one = if nth == 0 then parts.a else parts.b
+      if less.b.of != one.of { continue }
+      // high = to + a - (one + b), and other + gap <= high.
+      let gap = sat(sat(sat(far + one.plus) - less.b.plus) + less.a.plus)
+      if l.above(&d, d.code.read_at(d.code.maker(whole.of), 1 - nth), fact.high) >= gap {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+struct Halves { a: Term b: Term }
+
+// The two values that the exact sum or difference [value] is made of.
+positional fn halves(d: &Draft.Draft, value: u32, op: Pir.Op) -> Halves? {
+  let at = d.code.maker(value)
+  let step = d.code.step(at)
+  if at == nowhere or step.op != op or not Draft.is_exact(step) or not is_whole(&d, value) { return none }
+  return Halves(a = term(&d, d.code.read_at(at, 0)), b = term(&d, d.code.read_at(at, 1)))
+}
+
 /// Between which numbers `a - b` lies, by what is known of the two together.
 export positional fn apart(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> Bounds.Range {
   let low = l.above(&d, b, a)
@@ -320,12 +415,24 @@ export positional fn apart(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> Boun
 // ---- Conditions
 
 /// How much is known here.
-export positional fn mark(l: &Learned) -> Mark { return (l.facts.count, l.changed.count) }
+export positional fn mark(l: &Learned) -> Mark {
+  return (l.facts.count, l.changed.count, l.memory.count, l.names)
+}
 
 /// Takes back all that was learned since [to], and keeps it.
 export positional fn leave(l: &Learned, d: &Draft.Draft, to: Mark) -> Kept {
-  var kept = Kept(facts = Pir.Span(at = l.kept_facts.count), ranges = Pir.Span(at = l.kept_ranges.count))
+  var kept = Kept(
+    facts = Pir.Span(at = l.kept_facts.count),
+    ranges = Pir.Span(at = l.kept_ranges.count),
+    memory = Pir.Span(at = l.kept_memory.count),
+  )
   let room = &d.code.room
+  for k in to.memory..max(l.memory.count, to.memory) {
+    var held = l.memory.get(k) else { break }
+    held.is_gone = held.is_gone or held.since > to.names
+    room.push(&l.kept_memory, held)
+  }
+  l.memory.count = min(l.memory.count, to.memory)
   for k in to.facts..max(l.facts.count, to.facts) {
     let fact = l.facts.get(k) else { break }
     room.push(&l.kept_facts, fact)
@@ -335,12 +442,14 @@ export positional fn leave(l: &Learned, d: &Draft.Draft, to: Mark) -> Kept {
     let was = l.changed.pop() else { break }
     let known = &d.about.items[was.value] else { break }
     // The last of the changes comes first here, so that is the one that counts.
-    room.push(&l.kept_ranges, (was.value, known.range, known.seen))
+    room.push(&l.kept_ranges, Was(was.value, known.range, known.proved, known.seen))
     known.range = was.range
+    known.proved = was.proved
     known.seen = was.seen
   }
   kept.facts.count = sat(l.kept_facts.count - kept.facts.at)
   kept.ranges.count = sat(l.kept_ranges.count - kept.ranges.at)
+  kept.memory.count = sat(l.kept_memory.count - kept.memory.at)
   return kept
 }
 
@@ -353,7 +462,9 @@ export positional fn again(l: &Learned, d: &Draft.Draft, kept: Kept) {
   for k in 0..kept.ranges.count {
     let one = l.kept_ranges.get(wrap(kept.ranges.at + k)) else { break }
     l.meet(&d, one.value, one.range)
+    l.bind(&d, one.value, one.proved)
   }
+  l.recall(&d, kept)
   wrap(l.changes += 1)
 }
 
@@ -372,16 +483,22 @@ export positional fn either(l: &Learned, d: &Draft.Draft, a: Kept, b: Kept) {
     let one = l.kept_ranges.get(wrap(a.ranges.at + k)) else { break }
     for m in 0..b.ranges.count {
       let other = l.kept_ranges.get(wrap(b.ranges.at + m)) else { break }
-      if other.value == one.value { l.meet(&d, one.value, one.range.join(other.range)) }
+      if other.value == one.value {
+        l.meet(&d, one.value, one.range.join(other.range))
+        l.bind(&d, one.value, one.proved.join(other.proved))
+      }
     }
   }
+  l.either_memory(&d, a, b)
 }
 
 /// Between which numbers [a] lies beside each of the values [others] where [kept] is known too: how much less than each
 /// it is at least, and how much more.
 export positional fn beside_all(l: &Learned, d: &Draft.Draft, kept: Kept, a: u32, others: [u32], to: &[Bounds.Range]) {
   let mark = l.mark()
-  l.again(&d, kept)
+  var values = kept
+  values.memory.count = 0
+  l.again(&d, values)
   for k in 0..length(others) {
     if k < length(to) { to[k] = Bounds.between(l.above(&d, others[k], a), l.above(&d, a, others[k])) }
   }
@@ -422,7 +539,7 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
     let two = Draft.known(&d, second).range
     if step.op == .prove or keeps(&d, step, one, at) {
       at = first
-    } else if step.mode != .proved or not is_whole(&d, at) {
+    } else if not Draft.is_exact(step) or not is_whole(&d, at) {
       return
     } else if (step.op == .add or step.op == .subtract) and two.is_one() {
       now = Bounds.between(now.low, now.high).plus(if step.op == .add then sat(0 - two.low) else two.low)
@@ -434,6 +551,9 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
       l.learn(&d, second, now.low, first)
       l.learn(&d, first, sat(0 - now.high), second)
       return
+    } else if step.op == .remainder and two.is_one() and two.low > 0 and one.low >= 0 {
+      now = dividing(one, max(two.low, 1), now)
+      at = first
     } else if step.op == .remainder and (now.low > 0 or now.high < 0) {
       // What is left is less than the divisor, and has the sign of what was divided.
       if two.low >= 0 { l.meet(&d, second, Bounds.between(2, greatest(i256))) }
@@ -446,17 +566,34 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
   }
 }
 
-// Has what [value] was made from be no less than its least number where it lies above it, and no more than its greatest
-// where it lies below: `n & 7` is no more than `n`, so where that is not 0 neither is `n`.
+// Notes that what [value] was made from is no less than its least number where it lies above it, and no more than its
+// greatest where it lies below: `n & 7` is no more than `n`, so where that is not 0 neither is `n`.
 positional fn pass(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
   for nth in 0..2 {
     if let up = beside(&d, value, nth, true) {
-      l.meet(&d, plain(&d, up.of), Bounds.between(sat(range.low + up.plus), greatest(i256)))
+      let to = term(&d, up.of)
+      l.bind(&d, to.of, Bounds.between(sat(sat(range.low + up.plus) - to.plus), greatest(i256)))
     }
     if let down = beside(&d, value, nth, false) {
-      l.meet(&d, plain(&d, down.of), Bounds.between(least(i256), sat(range.high - down.plus)))
+      let to = term(&d, down.of)
+      l.bind(&d, to.of, Bounds.between(least(i256), sat(sat(range.high - down.plus) - to.plus)))
     }
   }
+}
+
+// The numbers of [all], none negative, that leave a remainder in [rest] when [by] divides them.
+positional fn dividing(all: Bounds.Range, by: i256 in 1.., rest: Bounds.Range) -> Bounds.Range {
+  let least = all.low % by
+  let most = all.high % by
+  let from = sat(all.low - least)
+  let to = sat(all.high - most)
+  let low = if least < rest.low then sat(from + rest.low)
+      else if least > rest.high then sat(sat(from + by) + rest.low)
+      else all.low
+  let high = if most > rest.high then sat(to + rest.high)
+      else if most < rest.low then sat(sat(to - by) + rest.high)
+      else all.high
+  return Bounds.between(low, high)
 }
 
 /// Makes [value] known as the condition [op] of [a] and [b].
@@ -520,4 +657,146 @@ positional fn at_most(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) 
   let low = l.range(&d, a).low
   l.refine(&d, a, Bounds.between(least(i256), sat(l.range(&d, b).high - more)))
   l.refine(&d, b, Bounds.between(sat(low + more), greatest(i256)))
+}
+
+// ---- Memory
+
+/// A name that nothing else has.
+export positional fn new_name(l: &Learned) -> u32 {
+  wrap(l.names += 1)
+  return l.names
+}
+
+/// The spot [Learned.spots] has at [at].
+export positional fn spot(l: &Learned, at: u32) -> Spot { return l.spots.get(at) else Spot() }
+
+/// Makes a place known as one of [Learned.spots].
+export positional fn new_spot(l: &Learned, d: &Draft.Draft, it: Spot) -> u32 {
+  if l.spots.count == 0 { d.code.room.push(&l.spots, Spot()) }
+  return if it.root == 0 then 0 else d.code.room.put(&l.spots, it)
+}
+
+/// Knows only what the first [count] rows of [Learned.memory] say, if nothing was written since.
+export positional fn go_back(l: &Learned, d: &Draft.Draft, count: u32) {
+  let end = min(count, l.memory.count)
+  let is_written = any(for k in end..l.memory.count { (l.memory.get(k) else Held()).name == 0 })
+  d.code.room.push(&l.memory, Held())
+  if is_written { return }
+  for k in 0..end {
+    let one = l.memory.get(k) else { break }
+    d.code.room.push(&l.memory, one)
+  }
+}
+
+// The rows of [Learned.memory] from the last write on.
+positional fn seen(l: &Learned) -> [Held] {
+  let all = l.memory.used()
+  for k in 0..length(all) { if all[length(all) - 1 - k].name == 0 { return all[length(all) - 1 - k..] } }
+  return all
+}
+
+positional fn strides_of(l: &Learned, spot: Spot) -> [Stride] {
+  return Pir.rows(of = l.strides.items, span = spot.by) else l.strides.items[0..0]
+}
+
+/// What the place [spot] of a [type] is known to hold.
+export positional fn held(l: &Learned, spot: Spot, type: u32) -> Held? {
+  if spot.root == 0 { return none }
+  let all = l.seen()
+  for k in 0..length(all) {
+    // The last that was read says the most.
+    let one = all[length(all) - 1 - k]
+    if one.name != 0
+        and one.type == type
+        and one.spot.root == spot.root
+        and one.spot.value == spot.value
+        and one.spot.past == spot.past
+        and l.strides_of(one.spot) == l.strides_of(spot) {
+      return one
+    }
+  }
+  return none
+}
+
+/// Notes what a place holds, by the name [Held.name].
+export positional fn hold(l: &Learned, d: &Draft.Draft, it: Held) {
+  if it.spot.root == 0 or it.name == 0 { return }
+  var own = it
+  own.since = l.new_name()
+  d.code.room.push(&l.memory, own)
+}
+
+/// Forgets what any place holds where one of [bytes] at [spot], which was written, may lie.
+export positional fn wrote(l: &Learned, d: &Draft.Draft, spot: Spot, bytes: u32) {
+  let end = l.memory.count
+  let from = end - min(u32(min(length(l.seen()), greatest(u32))), end)
+  d.code.room.push(&l.memory, Held())
+  for k in from..end {
+    let one = l.memory.get(k) else { break }
+    if one.name != 0 and l.are_apart(&d, one.spot, one.bytes, spot, bytes) { d.code.room.push(&l.memory, one) }
+  }
+}
+
+// How many bytes each that the name [name] counts is worth in all of [strides].
+positional fn sum(strides: [Stride], name: u32) -> i256 {
+  var all: i256 = 0
+  for one in strides { if one.name == name { all = sat(all + one.times) } }
+  return all
+}
+
+positional fn further(l: &Learned, d: &Draft.Draft, from: Bounds.Range, by: Stride, times: i256) -> Bounds.Range {
+  if times == 0 { return from }
+  return Bounds.result(.add, from, Bounds.result(.multiply, l.range(&d, by.value), Bounds.exactly(times)))
+}
+
+// Whether [size] bytes at [a] and [other] bytes at [b] have none in common.
+positional fn are_apart(l: &Learned, d: &Draft.Draft, a: Spot, size: u32, b: Spot, other: u32) -> bool {
+  if a.root == 0 or a.root != b.root or a.value != b.value { return false }
+  var between = Bounds.exactly(sat(a.past - b.past))
+  let ours = l.strides_of(a)
+  let theirs = l.strides_of(b)
+  for k in 0..length(ours) {
+    let own = ours[k]
+    if any(for m in 0..k { ours[m].name == own.name }) { continue }
+    between = l.further(&d, between, own, sat(sum(ours, own.name) - sum(theirs, own.name)))
+  }
+  for k in 0..length(theirs) {
+    let own = theirs[k]
+    if any(for m in 0..k { theirs[m].name == own.name }) or any(for one in ours { one.name == own.name }) { continue }
+    between = l.further(&d, between, own, sat(0 - sum(theirs, own.name)))
+  }
+  return sat(between.high + size) <= 0 or between.low >= other
+}
+
+/// Knows again what places held where [kept] was taken back.
+export positional fn recall(l: &Learned, d: &Draft.Draft, kept: Kept) {
+  for k in 0..kept.memory.count {
+    let one = l.kept_memory.get(wrap(kept.memory.at + k)) else { break }
+    d.code.room.push(&l.memory, one)
+  }
+}
+
+positional fn writes(l: &Learned, kept: Kept) -> bool {
+  let rows = Pir.rows(of = l.kept_memory.items, span = kept.memory) else l.kept_memory.items[0..0]
+  return any(for one in rows { one.name == 0 })
+}
+
+// Whether what goes by [name] was still known where [kept] was taken back.
+positional fn is_left(l: &Learned, kept: Kept, name: u32) -> bool {
+  let rows = Pir.rows(of = l.kept_memory.items, span = kept.memory) else l.kept_memory.items[0..0]
+  var is_left = true
+  for one in rows { if one.name == 0 { is_left = false } else if one.name == name { is_left = true } }
+  return is_left
+}
+
+// Knows only what every place held on both ways.
+positional fn either_memory(l: &Learned, d: &Draft.Draft, a: Kept, b: Kept) {
+  if not l.writes(a) and not l.writes(b) { return }
+  let end = l.memory.count
+  let from = end - min(u32(min(length(l.seen()), greatest(u32))), end)
+  d.code.room.push(&l.memory, Held())
+  for k in from..end {
+    let one = l.memory.get(k) else { break }
+    if one.name != 0 and l.is_left(a, one.name) and l.is_left(b, one.name) { d.code.room.push(&l.memory, one) }
+  }
 }

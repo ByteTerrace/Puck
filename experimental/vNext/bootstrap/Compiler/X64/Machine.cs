@@ -54,14 +54,6 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public Kind From { get; init; }
     /// <summary>Kind of the compared operands. A 128-bit comparison uses four words, low word first in each pair.</summary>
     public Kind Compares => Code == Code.Select ? From : Kind;
-    /// <summary>True when the condition tests bitwise overlap (<c>test</c>) instead of ordering/equality (<c>cmp</c>).</summary>
-    public bool Tests { get; init; }
-    /// <summary>
-    /// Size in bytes and signedness of a folded load. A 128-bit operand uses two unsigned 8-byte loads; an operation without a kind (a label,
-    /// a jump, a move) folds none.
-    /// </summary>
-    public (int Size, bool Signed) Takes => (Code is Code.Convert or Code.Select ? From : Kind) is var k && k == default ? (0, false)
-        : Selector.Wide(k) ? (8, false) : (k.Size, Selector.Signed(k));
     public Arith Arith { get; init; }
     public Mode Mode { get; init; }
     public enum FixedFit { Check, Result, Product, PositiveDivisor }
@@ -71,9 +63,6 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public ConvertOp ConvertOp { get; init; }
     public AtomicOp AtomicOp { get; init; }
     public PackedOp PackedOp { get; init; }
-    /// <summary>True when a <see cref="Code.Carry"/> consumes the CPU carry flag left by the preceding <see cref="Code.Carry"/> (<see cref="Flags"/>).</summary>
-    public bool ByFlag { get; init; }
-    public bool KeepCarry { get; set; }
     /// <summary>True on labels targeted by an innermost loop back edge.</summary>
     public bool Loops { get; init; }
     /// <summary>Whether the program's own data decides this branch, so that the processor may mispredict it.</summary>
@@ -94,26 +83,14 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     /// <summary>True for byte-swapped loads and stores (<c>movbe</c>).</summary>
     public bool Swapped { get; init; }
     /// <summary>
-    /// Whether a spilled value this operation compares or tests against an immediate is read in its slot (<c>cmp [slot],imm</c>) rather than
-    /// reloaded first. Zen 2 forwards a store to a folded load as it does to a <c>mov</c>. Zen 4 renames only the <c>mov</c>, and there a folded
-    /// load soon after the store costs about 6 cycles more; over whole ticks the estimate finds no difference, so both targets fold. Never set for a
-    /// vector, which ptest reads only in a register.
-    /// </summary>
-    public bool Folds { get; set; }
-    /// <summary>
     /// Context-dependent integer tag: label ID (redirected through jump chains by the emitter), stack buffer index, immediate count,
     /// unread-result bitmask for <see cref="Code.Divide"/>/<see cref="Code.MultiplyCarryless"/>, bit index (negated to invert) for
-    /// <c>Joins.Round</c>/<c>RoundWord</c>, or <c>1</c> to mark <c>andn</c> in <c>Joins.Without</c>.
+    /// <c>round_pair</c>/<c>round_word</c> of joins.puck, or <c>1</c> to mark <c>andn</c> in <c>without</c> there.
     /// </summary>
     public int Number { get; set; }
     public Symbol Symbol { get; init; }
     public CallShape? Call { get; init; }
 
-    /// <summary>Rebuilds the operation with new uses and optional comparison, test or arithmetic changes. Drops source, loop and carry-preservation metadata.</summary>
-    public Operation With(Operand[] uses, Cmp? cmp = null, Kind? tests = null, Arith? arith = null) => new(Code, Defines, uses) {
-        Kind = Code == Code.Select ? Kind : tests ?? Kind, From = Code == Code.Select ? tests ?? From : From, Arith = arith ?? Arith, Mode = Mode, Fits = Fits, UnaryOp = UnaryOp, Cmp = cmp ?? Cmp, ConvertOp = ConvertOp,
-        AtomicOp = AtomicOp, PackedOp = PackedOp, ByFlag = ByFlag, Swapped = Swapped, Number = Number, Symbol = Symbol, Call = Call, Tests = Tests || tests is not null, Guessed = Guessed, Taken = Taken, Bits = Bits,
-    };
 }
 
 /// <summary>Call target and ABI locations. Calls through a function pointer take it as the final operand. Import slots are named by symbol.</summary>
@@ -176,19 +153,6 @@ public sealed class MachineFunction(string name) {
         return IsFloat.Count - 1;
     }
 
-    /// <summary>A function with lists of its own, for a pass that reorders or adds to them. The operations are shared, so the pass must not change one.</summary>
-    public MachineFunction Copy() {
-        var c = new MachineFunction(Name) { Of = Of, OutgoingSlots = OutgoingSlots, MakesCalls = MakesCalls, Ordered = Ordered, Labels = Labels };
-        c.Operations.AddRange(Operations);
-        c.IsFloat.AddRange(IsFloat);
-        c.Slots.AddRange(Slots);
-        c.Buffers.AddRange(Buffers);
-        c.Symbols.AddRange(Symbols);
-        foreach (var (name, bytes) in Constants) {
-            c.Constants.Add(name, bytes);
-        }
-        return c;
-    }
 }
 
 /// <summary>
@@ -242,21 +206,21 @@ public sealed partial class Selector {
     /// <summary>The function whose ranges a call through the <c>split</c> slot runs (spec/image.md §2, kind 4), or <see langword="null"/> for any other symbol.</summary>
     public static string? SplitBody(Symbol s) => s.Kind == SymbolKind.Import && s.Name.StartsWith(SplitSlot, StringComparison.Ordinal) ? s.Name[SplitSlot.Length..] : null;
 
-    /// <summary>PIR passes that <see cref="Passed"/> runs over each function, in this order. Each result is PIR that the interpreter can run.</summary>
+    /// <summary>The PIR passes that <see cref="Passed"/> runs over each function, one after the other as it does at once. Each result is PIR that the interpreter can run.</summary>
     public static readonly (string Name, Func<Module, Function, Asking, Function> Run)[] Passes = [
-        ("Unrolled", (_, f, _) => Rows.Unrolled(f)), ("Abreast", (m, f, _) => Abreast.Run(m, f)),
-        ("Finished", Rows.Finished),
+        ("Unrolled", (_, f, _) => Rows.Unrolled(f)), ("Abreast", (m, f, _) => Rows.Abreast(m, f)),
+        ("Finished", (m, f, tier) => Rows.Finished(m, f, tier)),
     ];
 
     /// <summary>Runs lane carrying, unrolling, byte lanes, jump threading, choices without a branch, value numbering, regrouping, lane windows and tables of vector logic on <paramref name="f"/>. Only here may code come to depend on the target.</summary>
-    public static Function Passed(Module module, Function f, Asking tier) => Passes.Aggregate(f, (made, pass) => pass.Run(module, made, tier));
+    public static Function Passed(Module module, Function f, Asking tier) => Rows.Finished(module, f, tier, Compiler.Passes.Carry | Compiler.Passes.Unroll | Compiler.Passes.Abreast);
 
     /// <summary>Runs <see cref="Passed"/> for a target, and then <see cref="Chosen"/>.</summary>
     /// <param name="tier">The target, or null for <see cref="Tier.Low"/>.</param>
     public static MachineFunction Select(Module module, Function f, bool executable, Convention platform, Tier? tier = null) => Chosen(module, Passed(module, f, new(tier ?? Tier.Low)), executable, platform);
 
     /// <summary>
-    /// Runs instruction selection, peephole folding, and carry-flag threading on a function that <see cref="Passed"/> made.
+    /// Runs instruction selection on a function that <see cref="Passed"/> made.
     /// </summary>
     /// <param name="executable">Executables use the <paramref name="platform"/> ABI for <c>c</c> calls. Images dispatch <c>c</c> function pointers through platform slots.</param>
     public static MachineFunction Chosen(Module module, Function f, bool executable, Convention platform) {
@@ -271,33 +235,7 @@ public sealed partial class Selector {
             s.made.Operations.RemoveAt(at);
             s.made.Operations.InsertRange(at, p.Made);
         }
-        Shortcuts.Run(s.made);
-        Joins.Run(s.made, f.Effect == Effect.Node);
-        Flags.Thread(s.made);
-        for (var k = 0; k < s.made.Operations.Count; k++) {
-            s.made.Operations[k] = ByCarry(s.made.Operations[k]);
-        }
-        // A vector's test against zero (ptest) reads it only in a register, so it never folds.
-        foreach (var o in s.made.Operations) {
-            o.Folds = !(o.Uses is [{ IsRegister: true } x, ..] && s.made.IsFloat[x.Register]);
-        }
         return s.made;
-    }
-
-    /// <summary>
-    /// Rewrites unsigned <c>&gt;</c>/<c>&lt;=</c> selects to single-flag CF tests (<c>cmovb</c>/<c>cmovae</c>),
-    /// avoiding 2-cycle compound-flag <c>cmova</c>/<c>cmovbe</c> on Zen 2 (single-flag takes 1 cycle).
-    /// </summary>
-    static Operation ByCarry(Operation o) {
-        if (o.Code != Code.Select || o.Cmp is not (Cmp.Gt or Cmp.Le) || o.Tests || o.Compares == Kind.Float32 || Wide(o.Compares) || Signed(o.Compares) || o.Uses[0].IsMemory) {
-            return o;
-        }
-        var (x, y) = (o.Uses[0], o.Uses[1]);
-        var by = !y.IsConstant ? o.With([y, x, .. o.Uses[2..]], cmp: o.Cmp == Cmp.Gt ? Cmp.Lt : Cmp.Ge)
-            : y.Constant == ulong.MaxValue >> 64 - 8 * o.Compares.Size ? o
-            : o.With([x, Operand.Const(y.Constant + 1), .. o.Uses[2..]], cmp: o.Cmp == Cmp.Gt ? Cmp.Ge : Cmp.Lt);
-        by.At = o.At;
-        return by;
     }
 
     void CountUses(Region r) {

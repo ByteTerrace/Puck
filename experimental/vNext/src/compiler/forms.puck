@@ -1,0 +1,916 @@
+/// The instructions that an operation becomes, as a table of texts. `Emitter` reads a text twice: to learn what it asks
+/// of the registers, and, when every value has its place, to write it.
+///
+/// - The instructions stand behind each other with a `;` between them, each with its operands in the order of Intel. A
+/// name is one of [Instructions.find]. The bytes that it works on follow a dot, `.s` for those of the operation, and
+/// are 8 if nothing says so. `?` behind it stands for the member of its family that the operation names, counted from
+/// the one written, and `+` for the row that lies as far behind as the operation says. - `d` and `e` are the values
+/// that the operation defines, `a`, `b`, `c` and `f` its operands, `t`, `u` and `v` general registers of its own, and
+/// `x` and `y` vector registers. Others go by their names. `n`, `m` and `k` are numbers that come with the text, and
+/// `@y` is the register y in the upper half of a byte. - An operand is taken as it is where the instruction has a form
+/// for that. Otherwise it goes into a register first: the one behind a `/`, where it then stays, or one of its own. `!`
+/// asks for a register in any case, and what is no value goes into the one behind the `/`. `~` says that the way to
+/// here does not pass the instruction that wrote `d`. - `mov` without a size moves anything anywhere, and leaves the
+/// flags alone. `take d a b` is `mov d a`, but it goes over `b` if that is in `d` already: then `a` and `b` have
+/// changed places from there on. - `sign` has the flags tell the sign of a register, and nothing where they do. A digit
+/// with a `:` is a label, `loop` puts one that so many turns come back to, and what follows `--` stands behind the
+/// function.
+module Forms
+import Instructions
+import Operations
+
+/// The texts, by what they do.
+export enum Form: u8 {
+  none = 0
+  move = 1
+  pair = 2
+  fit = 3
+  fit_word = 4
+  widen = 5
+  widen_half = 6
+  // Whole numbers.
+  sum = 7
+  sum_of = 8
+  over = 9
+  difference = 10
+  negated = 11
+  round_word = 12
+  without = 13
+  twice = 14
+  shift = 15
+  shifted = 16
+  shift_by = 17
+  mask = 18
+  mask_low = 19
+  low_word = 20
+  times = 21
+  times_few = 22
+  up = 23
+  times_number = 24
+  least = 25
+  least_sign = 26
+  rotate = 27
+  rotate_by = 28
+  // Whole numbers held to their type.
+  held_constant = 29
+  held_signed = 30
+  held_product = 31
+  held_near = 32
+  held_next = 33
+  held_before = 34
+  held_difference = 35
+  held_sum = 36
+  held_word = 37
+  most = 38
+  most_signed = 39
+  least_signed = 40
+  both_signed = 41
+  above = 42
+  within = 43
+  // Quotients by a constant.
+  part = 44
+  part_near = 45
+  part_far = 46
+  part_shift = 47
+  part_product = 48
+  part_long = 49
+  part_word = 50
+  part_signed = 51
+  part_more = 52
+  part_mean = 53
+  part_up = 54
+  part_turn = 55
+  give_rax = 56
+  give_rdx = 57
+  give_t = 58
+  half_rax = 59
+  half_rdx = 60
+  // Quotients.
+  quotient = 61
+  quotient_signed = 62
+  quotient_half = 63
+  quotient_wide = 64
+  quotient_two = 65
+  root_half = 66
+  // Roots.
+  root_small = 67
+  root_word = 68
+  root_begin = 69
+  root_begin_half = 70
+  root = 71
+  root_pair = 72
+  root_wide = 73
+  root_fixed = 74
+  root_unit = 75
+  // One operand.
+  absolute = 76
+  swap = 77
+  count = 78
+  complement = 79
+  turn_bits = 80
+  opposite = 81
+  held_unit = 82
+  float_negate = 83
+  float_absolute = 84
+  float_root = 85
+  // Fixed-point numbers.
+  fixed_sum = 86
+  unit_sum = 87
+  fixed_times = 88
+  fixed_times_wide = 89
+  fixed_sign = 90
+  fixed_sign_turned = 91
+  fixed_over = 92
+  fixed_edge = 93
+  fixed_done = 94
+  unit_done = 95
+  half = 96
+  round = 97
+  fixed_product = 98
+  fixed_product_wide = 99
+  fixed_low = 100
+  fixed_high = 101
+  divide_begin = 102
+  divide_signs = 103
+  divide_positive = 104
+  divide_half = 105
+  divide_word = 106
+  divide_round = 107
+  divide_held = 108
+  divide_end = 109
+  // Conversions.
+  cut = 110
+  cut_near = 111
+  cut_far = 112
+  cut_end = 113
+  narrow_pair = 114
+  raw = 115
+  normal = 116
+  to_unit = 117
+  to_unit_held = 118
+  to_unit_low = 119
+  whole_to_fixed = 120
+  word_to_fixed = 121
+  signed_to_fixed = 122
+  nearest = 123
+  nearest_held = 124
+  floor = 125
+  extend = 126
+  extend_half = 127
+  word_to_float = 128
+  to_float = 129
+  scale_float = 130
+  count_up = 131
+  count_down = 132
+  // Comparisons.
+  compare = 133
+  test = 134
+  sign = 135
+  test_vector = 136
+  same_pair = 137
+  less_pair = 138
+  compare_float = 139
+  zero = 140
+  set = 141
+  float_same = 142
+  float_other = 143
+  float_ordered = 144
+  choose = 145
+  choose_float = 146
+  float = 147
+  // Memory.
+  load_swapped = 148
+  store_swapped = 149
+  store = 150
+  store_float = 151
+  update = 152
+  exchange = 153
+  exchange_add = 154
+  exchange_if = 155
+  address = 156
+  fault = 157
+  zeros = 158
+  zero_at = 159
+  zero_all = 160
+  zero_used = 161
+  enabled_state = 162
+  // Words of more.
+  carry_set = 163
+  carry_in = 164
+  carry_out = 165
+  product = 166
+  product_signed = 167
+  square_signed = 168
+  give_both = 169
+  accumulate = 170
+  accumulate_add = 171
+  accumulate_over = 172
+  accumulate_from = 173
+  carryless = 174
+  carryless_square = 175
+  high_word = 176
+  high_word_too = 177
+  low_word_of = 178
+  deposit = 179
+  extract = 180
+  checksum = 181
+  pair_sum = 182
+  pair_difference = 183
+  pair_round = 184
+  pair_signed = 185
+  pair_unsigned = 186
+  pair_product = 187
+  pair_across = 188
+  pair_across_too = 189
+  pair_give = 190
+  pair_least = 191
+  pair_up = 192
+  pair_down = 193
+  pair_up_by = 194
+  pair_down_by = 195
+  pair_fill = 196
+  pair_sign = 197
+  pair_past_up = 198
+  pair_past_down = 199
+  // Vectors.
+  vector_zero = 200
+  whole_zero = 201
+  lane_first = 202
+  whole_lane = 203
+  whole_lane_1 = 204
+  whole_lane_2 = 205
+  whole_lane_3 = 206
+  whole_least = 207
+  whole_least_two = 208
+  whole_least_words = 209
+  whole_least_bytes = 210
+  whole_least_end = 211
+  whole_shuffle = 212
+  whole_greatest_word = 213
+  whole_least_word = 214
+  whole_same = 215
+  whole_sums_bytes = 216
+  whole_sums_two = 217
+  whole_sums_four = 218
+  build_first = 219
+  build_next = 220
+  build_fill = 221
+  ternary = 222
+}
+
+/// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
+export const named: u32 = 223
+
+positional struct Named { form: Form text: [u8] }
+
+const texts: [Named] = [
+  (.none, ""),
+  (.move, "mov d a"),
+  (.pair, "mov d a; mov e b"),
+  (.fit, "movzx.s d d"),
+  (.fit_word, "mov.4 d d"),
+  (.widen, "movsx.s d d"),
+  (.widen_half, "movsxd.4 d d"),
+  (.sum, "lea.s d [a+n]"),
+  (.sum_of, "lea.s d [a+b]"),
+  (.over, "take d a b; add?.s d b"),
+  (.difference, "mov d a; add?.s d b"),
+  (.negated, "mov d b; neg.s d"),
+  (.round_word, "mov d a; bt d n; adc d b"),
+  (.without, "andn.s d a b"),
+  (.twice, "lea.s d [a+a]"),
+  (.shift, "mov d a; rol?.s d n"),
+  (.shifted, "rol?.s d n"),
+  (.shift_by, "shlx+.s d !a b"),
+  (.mask, "mov d a; and.4 d n"),
+  (.mask_low, "movzx.s d a/d"),
+  (.low_word, "mov.4 d a/d"),
+  (.times, "take d a b; imul.s d b"),
+  (.times_few, "lea.s d [a/d+a*n]"),
+  (.up, "shl.s d n"),
+  (.times_number, "imul.s d a/d n"),
+  (.least, "mov d a; cmp d !b/t; cmovo? d b"),
+  (.least_sign, "sign a/d; mov d a; cmovo? d !b"),
+  (.rotate, "rorx.s d a/d n"),
+  (.rotate_by, "mov rcx b; mov rax a; rol?.s rax; mov d rax"),
+  (.held_constant, "mov d a; mov t n; add? d b; cmovo d t"),
+  (.held_signed, "mov d a; mov t d; sar t 63; mov u n; xor t u; add? d b; cmovo d t"),
+  (.held_product, "mov d a; mov t d; xor t b; sar t 63; mov u n; xor t u; imul d b; cmovo d t"),
+  (.held_near, "mov d a; cmp d n; lea d [d+m]; mov t k; cmovo? d t"),
+  (.held_next, "mov d a; cmp.4 d n; adc.4 d 0"),
+  (.held_before, "mov d a; sub d 1; adc d 0"),
+  (.held_difference, "mov d a; xor.4 t t; sub d b; cmovb d t"),
+  (.held_sum, "mov d a; mov t n; add d b; cmovb d t"),
+  (.held_word, "mov rax a; mov t n; mul b; cmovo rax t; mov d rax"),
+  (.most, "mov t n; cmp d t; cmovae d t"),
+  (.most_signed, "mov t n; cmp d t; cmovns d t"),
+  (.least_signed, "mov t n; cmp d t; cmovs d t"),
+  (.both_signed, "mov u d; mov t n; cmp d t; cmovns d t; mov t m; cmp u t; cmovs d t"),
+  (.above, "mov t n; cmp d t; cmovg d t"),
+  (.within, "mov t n; cmp d t; cmovg d t; mov t m; cmp d t; cmovl d t"),
+  (.part, "mov rdx a"),
+  (.part_near, "lea rdx [a+n]; test a a; cmovns rdx a"),
+  (.part_far, "mov rdx a; sar rdx 63; shr rdx n; add rdx a"),
+  (.part_shift, "rol? rdx n"),
+  (.part_product, "imul rdx a n"),
+  (.part_long, "mov rdx n; imul rdx a"),
+  (.part_word, "mov rax n; mul a"),
+  (.part_signed, "mov rax n; imul a"),
+  (.part_more, "add rdx a"),
+  (.part_mean, "mov rax a; sub rax rdx; shr rax 1; add rdx rax"),
+  (.part_up, "mov rax a; shr rax 63; add rdx rax"),
+  (.part_turn, "neg rdx"),
+  (.give_rax, "mov d rax"),
+  (.give_rdx, "mov d rdx"),
+  (.give_t, "mov d t"),
+  (.half_rax, "movsxd.4 rax rax"),
+  (.half_rdx, "movsxd.4 rdx rdx"),
+  (.quotient, "mov rax a; xor.4 rdx rdx; div.s b n"),
+  (.quotient_signed, "mov rax a; cqo.4; idiv b n"),
+  (.quotient_half, "mov rax a; cdq.4; idiv.4 b n"),
+  (.quotient_wide, "mov rax a; mov rdx b; div c n"),
+  (
+    .quotient_two,
+    "mov rax a; mov rdx b; xor.4 t t; cmp rdx c; jae 1; div c n; 2:; --; 1:; mov t rax; mov rax rdx; xor.4 rdx rdx; div c 10; xor rax t; xor t rax; xor rax t; div c 32; jmp 2"
+  ),
+  (.root_half, "xorps.16 x x; cvtsi2sd x a; sqrtsd x x; cvttsd2si d x"),
+  (.root_small, "xorps.16 x x; cvtsi2ss x a; sqrtss x x; cvttss2si d x"),
+  // To the nearest number in the mode of a Puck program, which is the root rounded down or 1 more, even where the
+  // lowest bit above 2^63 is dropped.
+  (
+    .root_word,
+    "mov t a; test t t; js 1; xorps.16 x x; cvtsi2sd x t; sqrtsd x x; cvtsd2si d x; 2:; mov u d; imul u d; sub t u; sar t 63; add d t; --; 1:; mov u t; shr u 1; mov d 0x4000000000000000; movq y d; xorps.16 x x; cvtsi2sd x u; mulsd x y; sqrtsd x x; cvtsd2si d x; jmp 2"
+  ),
+  // Below 2^40 the error is less than half a step: the estimate q is 1 short if n > q(q + 1).
+  (.root_begin, "mov rax a"),
+  (.root_begin_half, "mov rax a; shl rax 16"),
+  (
+    .root,
+    "xorps.16 x x; cvtsi2sd x rax; sqrtsd x x; cvttsd2si t x; lea u [t+1]; imul u t; cmp u rax; adc t 0; 2:; mov d t"
+  ),
+  (.root_pair, "mov rax a; mov rdx b; test rdx rdx; jne 1; test rax rax; js 1"),
+  // From 2^63 on: a high word of 2^62 - 1 or more has the greatest root. The estimate of a quarter fits a word with a
+  // sign, and one step of Newton leaves the nearest root or 1 more.
+  (
+    .root_wide,
+    "--; 1:; mov u 0x3FFFFFFFFFFFFFFF; cmp rdx u; jae 3; mov t rax; shr t 2; mov u 0x43D0000000000000; movq y u; xorps.16 x x; cvtsi2sd x rdx; mulsd x y; xorps.16 y y; cvtsi2sd y t; addsd x y; sqrtsd x x; cvttsd2si t x; add t t; div t 26; lea t [rax+t+1]; shr t 1; lea rax [t+-1]; mul t; sub rax a; sbb rdx b; adc t -1; jmp 2; 3:; mov t 0x7FFFFFFFFFFFFFFF; jmp 2"
+  ),
+  (
+    .root_fixed,
+    "mov t a; mov u 0x40F0000000000000; movq y u; xorps.16 x x; cvtsi2sd x t; mulsd x y; sqrtsd x x; cvttsd2si d x; shl t 16; lea u [d+1]; imul u d; sub u t; shr u 63; add d u"
+  ),
+  (
+    .root_unit,
+    "mov rax a; mov u 0x43D0000000000000; movq y u; xorps.16 x x; cvtsi2sd x rax; mulsd x y; sqrtsd x x; cvttsd2si t x; test rax rax; je 1; mov u rax; mov rdx rax; shr rdx 2; shl rax 62; div t 26; lea t [rax+t+1]; shr t 1; lea rax [t+-1]; mul t; shld rdx rax 2; cmp rdx u; adc t -1; 1:; mov d t"
+  ),
+  (.absolute, "mov d a; mov t d; neg t; cmovns d t"),
+  (.swap, "mov d a; bswap.s d"),
+  (.count, "lzcnt+.s d !a"),
+  (.complement, "mov d a; not.s d"),
+  (.turn_bits, "mov d a; xor.s d n"),
+  (.opposite, "mov d a; neg d"),
+  (.held_unit, "mov t n; cmovo d t"),
+  (.float_negate, "mov t a; mov u 0x80000000; xor t u; mov d t"),
+  (.float_absolute, "mov t a; and.4 t 0x7FFFFFFF; mov d t"),
+  (.float_root, "sqrtss.4 d a"),
+  // An overflow turns the sign, and the least number is none of fixed64.
+  (
+    .fixed_sum,
+    "mov d a; add? d b; jo 1; cmp d 1; jo 2; 3:; --; 1:; sar d 63; not d; mov t n; xor t d; sub t d; mov d t; jmp 3; 2:; add d 1; jmp 3"
+  ),
+  (.unit_sum, "mov d a; add? d b; jo 1; 3:; --; 1:; sar d 63; not d; mov t n; xor t d; mov d t; jmp 3"),
+  (.fixed_times, "imul d d n"),
+  (.fixed_times_wide, "mov u n; imul d u"),
+  (.fixed_sign, "mov t d; sar t 63"),
+  (.fixed_sign_turned, "not t"),
+  (.fixed_over, "jo 1"),
+  (.fixed_edge, "cmp d 1; jo 1"),
+  (.fixed_done, "2:; --; 1:; mov d n; xor d t; sub d t; jmp 2"),
+  (.unit_done, "2:; --; 1:; mov d n; xor d t; jmp 2"),
+  // Half of an odd number lies between two: 1 more only if the lower one is odd.
+  (.half, "mov d a; mov t d; and.4 t 1; sar d 1; and t d; add d t"),
+  // Half a step less 1 and the bit that the result will end with, so that a tie goes to the even one.
+  (.round, "bt d 16; adc d 0x7FFF; sar d 16"),
+  (.fixed_product, "mov rax a; imul b; bt rax 16; adc rax 0x7FFF; adc rdx 0"),
+  (.fixed_product_wide, "mov rax a; imul b; bt rax 62; mov t 0x1FFFFFFFFFFFFFFF; adc rax t; adc rdx 0"),
+  (.fixed_low, "shl rdx m; shr rax n; or rax rdx; mov d rax"),
+  (.fixed_high, "mov d rdx; shl d m; shr rax n; or d rax; mov t rdx; sar t 63; sar rdx k; cmp rdx t; jne 1"),
+  (.divide_begin, "mov u b; mov rax a; mov t rax"),
+  (.divide_signs, "xor t u; mov rdx u; sar rdx 63; xor u rdx; sub u rdx"),
+  (.divide_positive, "sar t 63; mov rdx rax; sar rdx 63; xor rax rdx; sub rax rdx"),
+  (.divide_half, "shl rax 16; xor.4 rdx rdx; div u 16"),
+  (.divide_word, "mov rdx rax; shr rdx m; shl rax n; cmp rdx u; jae 1; div u n; test rax rax; js 1"),
+  // One more if twice the rest and the lowest bit are greater than the divisor.
+  (.divide_round, "bt rax 0; adc rdx rdx; cmp u rdx; adc rax 0"),
+  (.divide_held, "mov rdx 0x7FFFFFFF; cmp rax rdx; cmovae rax rdx"),
+  (.divide_end, "xor rax t; sub rax t; mov d rax"),
+  // The bits cut off above are all the same if they and the sign add up to 0 or 1.
+  (.cut, "mov d a; shr d n; mov t b; sar t m; add t 1; cmp t 1; ja 1"),
+  (.cut_near, "lea d [d+b*k]"),
+  (.cut_far, "mov t b; shl t k; or d t"),
+  (.cut_end, "2:; --; 1:; mov d ~b; sar d 63; mov t 0x7FFFFFFFFFFFFFFF; xor d t; jmp 2"),
+  (.narrow_pair, "mov t a; sar t 63; cmp t b; jne 1; mov d a"),
+  (.raw, "mov d a; mov t 0x8000000000000001; cmp d t; cmovl d t"),
+  // 65536 / 32767 is 2 and 2 / 32767, whose part is the number and 8192 shifted down by 14. -32768 counts as -32767.
+  (
+    .normal,
+    "mov d a; mov t d; sar t 63; xor d t; sub d t; mov u 32767; cmp d u; cmovae d u; lea u [d+8192]; shr u 14; lea d [u+d*2]; xor d t; sub d t"
+  ),
+  (.to_unit, "mov d a; shl d n"),
+  (.to_unit_held, "mov u a; mov d u; shl d n; mov t 0x7FFFFFFFFFFFFFFF; cmp u m; cmovo? d t"),
+  (.to_unit_low, "mov t 0x8000000000000000; cmp u k; cmovl d t"),
+  (.whole_to_fixed, "mov d a; shl d 16"),
+  (.word_to_fixed, "mov t a; mov u n; mov d t; shl d 16; cmp u t; mov u m; cmovb d u"),
+  (
+    .signed_to_fixed,
+    "mov d a; mov u d; sar u 63; mov v m; xor v u; sub v u; mov t d; xor t u; sub t u; shl d 16; mov u n; cmp u t; cmovb d v"
+  ),
+  (.nearest, "mov d a; bt d n; mov t m; adc d t; sar d n"),
+  (.nearest_held, "mov d a; mov t d; sar d n; shl t k; shr t k; mov u m; bt d 0; adc t u; shr t n; add d t"),
+  (.floor, "mov d a; sar d n"),
+  (.extend, "movsx.s d a/d"),
+  (.extend_half, "movsxd.4 d a/d"),
+  // From 2^63 on it is halved first, with the bit that goes in the lowest one so that it is rounded once.
+  (
+    .word_to_float,
+    "mov t a; xorps.16 x x; test t t; js 1; cvtsi2ss x t; 2:; mov d x; --; 1:; mov u t; and.4 u 1; shr t 1; or t u; cvtsi2ss x t; addss.4 x x; jmp 2"
+  ),
+  (.to_float, "xorps.16 d d; cvtsi2ss d a"),
+  (.scale_float, "mov t n; mov x t; addss?.4 d x"),
+  (.count_up, "add.4 a 1; cmp.4 a n"),
+  (.count_down, "sub.4 a 1"),
+  (.compare, "cmp.s a b"),
+  (.test, "test.s a b"),
+  (.sign, "sign.s a"),
+  (.test_vector, "ptest.s a a"),
+  (.same_pair, "mov t a; xor t c; mov u b; xor u f; or t u"),
+  (.less_pair, "cmp a/t c; mov t b; sbb t f"),
+  (.compare_float, "ucomiss.4 a b"),
+  (.zero, "xor.4 d d"),
+  (.set, "seto?.1 d"),
+  (.float_same, "sete.1 d; setnp.1 t; and.1 d t; movzx.1 d d"),
+  (.float_other, "setne.1 d; setp.1 t; or.1 d t; movzx.1 d d"),
+  (.float_ordered, "seto?.1 d; movzx.1 d d"),
+  (.choose, "mov d f; cmovo? d ~c"),
+  (.choose_float, "mov t f; mov u c; cmovo? t u; mov d t"),
+  (.float, "mov d a; addss?.4 d b"),
+  (.load_swapped, "movbe.s d a"),
+  (.store_swapped, "movbe.s a b"),
+  (.store, "mov.s a b"),
+  (.store_float, "movss.4 a b"),
+  (.update, "add?.s a b"),
+  (.exchange, "mov d b; xchg.s a d"),
+  (.exchange_add, "mov d b; xadd.s a d"),
+  (.exchange_if, "mov rax b; cmpxchg.s a c; mov d rax"),
+  (.address, "lea d a"),
+  (.fault, "ud1.4 rax a"),
+  (.zeros, "xorps.16 x x"),
+  (.zero_at, "movups.16 [rbp+n] x"),
+  (.zero_all, "lea t [rbp+n]; lea u [rbp+m]; loop 1 k; movups.16 [t] x; add t 16; cmp t u; jne 1"),
+  (
+    .zero_used,
+    "mov u a; lea t [rbp+n]; add u t; cmp t u; jae 2; loop 1 k; movups.16 [t] x; add t 16; cmp t u; jb 1; 2:"
+  ),
+  (.enabled_state, "xor.4 rcx rcx; xgetbv.4; shl rdx 32; or rax rdx; mov d rax"),
+  (.carry_set, "stc.4"),
+  (.carry_in, "bt !c 0"),
+  (.carry_out, "setb.1 e; movzx.1 e e"),
+  (.product, "mov rdx a; mulx e d b"),
+  (.product_signed, "mov rax a; imul b"),
+  (.square_signed, "mov rax a; imul rax"),
+  (.give_both, "mov d rax; mov e rdx"),
+  (.accumulate, "mov rax c; imul f"),
+  (.accumulate_add, "add rax a; adc rdx b"),
+  (.accumulate_over, "mov d a; add d rax; mov e b; adc e rdx"),
+  (.accumulate_from, "mov d a; sub d rax; mov e b; sbb e rdx"),
+  (.carryless, "movq x a; movq y b; pclmulqdq.16 x y 0"),
+  (.carryless_square, "movq x a; pclmulqdq.16 x x 0"),
+  (.high_word, "pextrq d x 1"),
+  (.high_word_too, "movq d x; pextrq e x 1"),
+  (.low_word_of, "movq d x"),
+  (.deposit, "pdep.s d !a !b n"),
+  (.extract, "pext.s d !a !b n"),
+  (.checksum, "mov d a; crc32 d b"),
+  (.pair_sum, "mov d a; add d c; mov e b; adc e f"),
+  (.pair_difference, "mov d a; sub d c; mov e b; sbb e f"),
+  (.pair_round, "mov d a; bt d n; adc? d c; mov e b; adc? e f"),
+  // The sign of what came out says which end it is past.
+  (.pair_signed, "jo 1; 2:; --; 1:; sar e 63; mov d e; mov t 0x8000000000000000; xor e t; jmp 2"),
+  (.pair_unsigned, "jb 1; 2:; --; 1:; mov d n; mov e d; jmp 2"),
+  (.pair_product, "mov rdx a; mulx t v c"),
+  (.pair_across, "mov u b; imul u c; add t u"),
+  (.pair_across_too, "mov u f; imul u a; add t u"),
+  (.pair_give, "mov d v; mov e t"),
+  (.pair_least, "mov d a; mov e b; cmp d c; mov t e; sbb t f; cmovo? d c; cmovo? e f"),
+  (.pair_up, "mov d a; mov e b; shld e d n; shl d n"),
+  (.pair_down, "mov d a; mov e b; shrd d e n; shr? e n"),
+  // The bits that go across are shifted by 1 and then by 63 less the count, so that none do at 0. From 64 on the one
+  // word is the other one, and the bits that move in fill that.
+  (
+    .pair_up_by,
+    "mov d a; mov e b; mov u c; shlx e e u; mov t d; shr t 1; not u; shrx t t u; not u; or e t; shlx d d u"
+  ),
+  (
+    .pair_down_by,
+    "mov d a; mov e b; mov u c; shrx d d u; mov t e; shl t 1; not u; shlx t t u; not u; or d t; shrx+ e e u"
+  ),
+  (.pair_fill, "xor.4 t t"),
+  (.pair_sign, "mov t e; sar t 63"),
+  (.pair_past_up, "bt u 6; cmovb e d; cmovb d t"),
+  (.pair_past_down, "bt u 6; cmovb d e; cmovb e t"),
+  (.vector_zero, "xorps.16 d d"),
+  (.whole_zero, "pxor.32 d d d"),
+  (.lane_first, "movd.4 d a"),
+  (.whole_lane, "movq d a"),
+  (.whole_lane_1, "pextrq d a 1"),
+  (.whole_lane_2, "extracti128.32 x a 1; movq d x"),
+  (.whole_lane_3, "extracti128.32 x a 1; pextrq d x 1"),
+  // No instruction below AVX-512 finds the least of words.
+  (
+    .whole_least,
+    "extracti128.32 x a 1; movq d a; pextrq t a 1; cmp d t; cmova d t; movq t x; cmp d t; cmova d t; pextrq t x 1; cmp d t; cmova d t"
+  ),
+  // phminposuw finds the least of eight numbers of 16 bits: of two bytes the lesser one goes there.
+  (.whole_least_two, "extracti128.32 x a 1; pminub+.16 x x a"),
+  (.whole_least_words, "pshufd.16 y x 0x4E; pminud.16 x x y; pshufd.16 y x 0xB1; pminud.16 x x y; mov d x"),
+  (.whole_least_bytes, "psrlw.16 y x 8; pminub.16 x x y"),
+  (.whole_least_end, "phminposuw.16 x x; mov d x; movzx.s d d"),
+  (.whole_shuffle, "pshufd.32 d a n"),
+  // With the top bit turned, a comparison of numbers with a sign says which is the greater one.
+  (
+    .whole_greatest_word,
+    "pcmpeqd.32 x x x; psllq.32 x x 63; pxor.32 y a x; pxor.32 x b x; pcmpgtq.32 y y x; pblendvb.32 d b a @y"
+  ),
+  (
+    .whole_least_word,
+    "pcmpeqd.32 x x x; psllq.32 x x 63; pxor.32 y a x; pxor.32 x b x; pcmpgtq.32 y y x; pblendvb.32 d a b @y"
+  ),
+  (.whole_same, "por.32 d a a"),
+  (.whole_sums_bytes, "pxor.32 x x x; psadbw.32 d a x"),
+  // Each two neighbours are added in twice their width.
+  (
+    .whole_sums_two,
+    "pxor.32 x x x; psrld.32 y a 16; pblendw.32 d x a 0x55; paddd.32 d d y; psrlq.32 y d 32; pblendd.32 d x d 0x55; paddq.32 d d y"
+  ),
+  (.whole_sums_four, "pxor.32 x x x; psrlq.32 y a 32; pblendd.32 d x a 0x55; paddq.32 d d y"),
+  (.build_first, "movd.4 d a"),
+  (.build_next, "pinsrd.4 d a n"),
+  (.build_fill, "pshufd.16 d d n"),
+  (.ternary, "mov d a; pternlogd+.s d ~b ~c n")
+]
+
+// By [Operations.Vector] the text for 16 bytes and the one for 32.
+const vectors = [
+  "movups.16 d a",
+  "movupd.32 d a",
+  "take d a b; paddd.16 d b",
+  "paddb+.32 d a b",
+  "mov d a; psubd.16 d b",
+  "psubb+.32 d a b",
+  "take d a b; pmulld.16 d b",
+  "pmullw+.32 d a b",
+  "take d a b; pand.16 d b",
+  "pand.32 d a b",
+  "take d a b; por.16 d b",
+  "por.32 d a b",
+  "take d a b; pxor.16 d b",
+  "pxor.32 d a b",
+  "take d a b; pminud.16 d b",
+  "pminub+.32 d a b",
+  "take d a b; pmaxud.16 d b",
+  "pmaxub+.32 d a b",
+  "",
+  "paddusb+.32 d a b",
+  "",
+  "psubusb+.32 d a b",
+  "",
+  "pcmpeqb+.32 d a b",
+  "",
+  "pblendvb.32 d c b @a",
+  "",
+  "",
+  "",
+  "pmovmskb.32 d a",
+  "",
+  "",
+  "",
+  "",
+  "mov d a; pslld.16 d n",
+  "psllw+.32 d a n",
+  "mov d a; psrld.16 d n",
+  "psrlw+.32 d a n",
+  "mov d a; pcmpeqd.16 x x; pxor.16 d x",
+  "pcmpeqd.32 x x x; pxor.32 d a x",
+  "mov d a; pshufb.16 d b",
+  "",
+  "movups.16 d a",
+  "movupd.32 d a",
+  "movups.16 a b",
+  "movupd.32 a b",
+  "pextrd.4 d a n",
+  "",
+  "mov d a; pinsrd.4 d !b n",
+  "",
+  "movd.4 d a; pshufd.16 d d 0",
+  "movq d a; pbroadcastb+.32 d d",
+  "",
+  "movq d a; pinsrq d b 1; movq x c; pinsrq x f 1; inserti128.32 d d x 1",
+  "pshufd.16 d a n",
+  "permq.32 d a n",
+  "mov d b; palignr.16 d a n",
+  "",
+  "mov d a; shufps.16 d b n",
+  "",
+  "test !a a; je 1; mov d b; jmp 2; 1:; mov d ~c; 2:",
+  "test !a a; je 1; mov d b; jmp 2; 1:; mov d ~c; 2:",
+  "mov xmm0 c; mov d a; sha256rnds2.16 d b",
+  "",
+  "mov d a; sha256msg1.16 d b",
+  "",
+  "mov d a; sha256msg2.16 d b",
+  "",
+  "mov rax a; mov rcx b; cpuid.4; shl rbx 32; or rax rbx; shl rdx 32; or rcx rdx; movq d rax; movq x rcx; punpcklqdq.16 d x",
+  "",
+  "pshufd.16 x a n; mov d x",
+  "",
+]
+
+const every: u32 = named + 72
+
+// Text number [k].
+positional fn text(k: u32) -> [u8] {
+  return if k < named then texts[k].text else (vectors[k - named] else "")
+}
+
+/// What an operand of a [Line] is. Below 32 it is the register of that number, as in [Assembler].
+export const memory: u8 = 32          /// What lies at the address of the line.
+export const used: u8 = 40            /// From here on the operands of the operation,
+export const defined: u8 = 44         /// the values that it defines,
+export const temp: u8 = 48            /// registers of its own,
+export const vector_temp: u8 = 52     /// and vector registers.
+export const kind: u8 = 63            /// All bits of these numbers. The next two are [strict] and [apart].
+export const strict: u8 = 64          /// Only a register will do.
+export const apart: u8 = 128          /// `d` was not written on the way to here.
+export const nothing: u8 = 255
+
+/// What a line does.
+export enum What: u8 {
+  instruction = 0
+  jump = 1             /// Goes to [Line.label].
+  bind = 2             /// The label is here.
+  loop = 3             /// The same, and [Line.number] turns come back.
+  sign = 4             /// The flags tell the sign of [Line.a].
+  move = 5             /// Gives [Line.a] what [Line.b] holds, wherever they are.
+  take = 6             /// The same, or gives it [Line.c] and lets the two change places.
+  aside = 7            /// What follows stands behind the function.
+}
+
+/// Where a number of a line comes from.
+export enum From: u8 {
+  text = 0             /// It stands there.
+  n = 1
+  m = 2
+  k = 3
+  register = 4         /// It is a register in the upper half of a byte.
+}
+
+/// More that is said of a line.
+export flags Trait: u8 {
+  none = 0
+  numbered = 1         /// It ends with [Line.number].
+  sized = 2            /// It works on the bytes of the operation.
+  member = 4           /// The operation says which of a family it is,
+  row = 8              /// and how many rows behind.
+  counted = 16         /// The number says how long it takes.
+  reads = 32           /// It writes none of its operands.
+}
+
+/// One instruction of a text.
+export struct Line {
+  number: i64 = 0
+  disp: i32 = 0        /// The offset in the address.
+  what: What = .instruction
+  from: From = .text   /// Whose number it is,
+  past: From = .text   /// whose offset,
+  times: From = .text  /// and whose scale.
+  traits: Trait = .none
+  row: u8 = 0
+  member: u8 = 0
+  size: u8 = 8
+  count: u8 = 0        /// How many operands it has, the number aside.
+  a: u8 = 255
+  b: u8 = 255
+  c: u8 = 255
+  f: u8 = 255
+  other: u8 = 255      /// The register behind the `/`.
+  base: u8 = 255
+  index: u8 = 255
+  scale: u8 = 1
+  label: u8 = 0
+}
+
+// Part number [k] of [text], whose parts have [by] between them.
+positional fn part(text: [u8], by: u8, k: u32) -> [u8] {
+  var from: u64 = 0
+  var left = k
+  for i in 0..length(text) {
+    if text[i] == by {
+      if left == 0 { return text[from..i] else "" }
+      sat(left -= 1)
+      from = i + 1
+    }
+  }
+  return if left == 0 then text[from..] else ""
+}
+
+positional fn parts(text: [u8], by: u8) -> u32 {
+  var n: u32 = 1
+  for i in 0..length(text) { if text[i] == by { sat(n += 1) } }
+  return n
+}
+
+positional fn is_digit(c: u8) -> bool { return c >= '0' and c <= '9' }
+
+// A number in digits, or in hexadecimal ones behind `0x`.
+positional fn number(text: [u8]) -> i64 {
+  var value: u64 = 0
+  let negative = (text[0] else 0) == '-'
+  let high = (text[1] else 0) == 'x'
+  for i in 0..length(text) {
+    let c = text[i]
+    if high and i > 1 {
+      value = (value << 4) | ((if is_digit(c) then sat(c - '0') else sat(c - 55)) & 15)
+    } else if not high and is_digit(c) {
+      value = wrap(value * 10 + sat(c - '0'))
+    }
+  }
+  return wrap(if negative then 0 - value else value)
+}
+
+// Whose number [text] names, or `text` if it is one itself.
+positional fn source(text: [u8]) -> From {
+  return if text == "n" then .n else if text == "m" then .m else if text == "k" then .k else .text
+}
+
+// What the operand [text] is, without what stands behind a `/`.
+positional fn operand(text: [u8]) -> u8 {
+  let first = text[0] else ' '
+  let own = if first == '!' or first == '~' or first == '@' then (text[1..] else "") else text
+  let mark = if first == '!' then strict else if first == '~' then apart else 0
+  let c = own[0] else ' '
+  if c == '[' { return memory }
+  if length(own) == 1 {
+    return mark
+        | (if c == 'f' then used + 3
+            else if c <= 'c' then used + (sat(c - 'a') & 3)
+            else if c <= 'e' then defined + (sat(c - 'd') & 3)
+            else if c <= 'v' then temp + (sat(c - 't') & 3)
+            else vector_temp + (sat(c - 'x') & 3))
+  }
+  if own == "xmm0" { return 16 }
+  for k: u8 in 0..8 { if part("rax rcx rdx rbx rsp rbp rsi rdi", ' ', k) == own { return k } }
+  return nothing
+}
+
+// The line [of] with the address [text], which stands in brackets.
+positional fn with_address(of: Line, text: [u8]) -> Line {
+  var l = of
+  let inner = text[1..length(text) - 1] else ""
+  let first = part(inner, '+', 0)
+  l.base = operand(part(first, '/', 0))
+  if parts(first, '/') > 1 { l.other = operand(part(first, '/', 1)) }
+  for k: u32 in 1..parts(inner, '+') {
+    let own = part(inner, '+', k)
+    let c = own[0] else ' '
+    if is_digit(c) or c == '-' or source(own) != .text {
+      l.past = source(own)
+      l.disp = if l.past == .text then sat(i32(number(own))) else 0
+      continue
+    }
+    l.index = operand(part(own, '*', 0))
+    let scale = part(own, '*', 1)
+    l.times = source(scale)
+    if scale != "" and l.times == .text { l.scale = wrap(number(scale)) }
+  }
+  return l
+}
+
+// Line number [k] of [text].
+positional fn line(text: [u8], k: u32) -> Line {
+  var l = Line()
+  var own = part(text, ';', k)
+  if (own[0] else 0) == ' ' { own = own[1..] else "" }
+  let word = part(own, ' ', 0)
+  let first = word[0] else ' '
+  let rest = parts(own, ' ')
+  if word == "--" {
+    l.what = .aside
+    return l
+  }
+  if is_digit(first) or word == "loop" {
+    l.what = if word == "loop" then .loop else .bind
+    l.label = wrap(number(if word == "loop" then part(own, ' ', 1) else part(word, ':', 0)))
+    l.from = source(part(own, ' ', 2))
+    return l
+  }
+  var name = part(word, '.', 0)
+  let size = part(word, '.', 1)
+  let last = name[length(name) - 1] else ' '
+  if last == '?' { l.traits = l.traits | .member }
+  if last == '+' { l.traits = l.traits | .row }
+  if last == '?' or last == '+' { name = name[0..length(name) - 1] else "" }
+  if size == "s" { l.traits = l.traits | .sized } else if size != "" { l.size = wrap(number(size)) }
+  l.what = if name == "take" then .take
+      else if name == "sign" then .sign
+      else if name == "mov" and size == "" then .move
+      else if first == 'j' then .jump
+      else .instruction
+  if l.what == .instruction or l.what == .jump or l.what == .sign {
+    if let found = Instructions.find(name = if name == "sign" then "test" else name) {
+      l.row = found.row
+      l.member = found.member
+    } else {
+      l.row = nothing
+    }
+  }
+  let counted = name == "div" or name == "idiv" or name == "pdep" or name == "pext"
+  if counted { l.traits = l.traits | .counted }
+  if name == "test" or name == "cmp" or name == "bt" or name == "ucomiss" or name == "ptest" {
+    l.traits = l.traits | .reads
+  }
+  for i: u32 in 1..rest {
+    let all = part(own, ' ', i)
+    let c = all[0] else ' '
+    if l.what == .jump {
+      l.label = wrap(number(all))
+      continue
+    }
+    if is_digit(c) or c == '-' or c == '@' or source(all) != .text {
+      l.from = if c == '@' then .register else source(all)
+      l.number = if c == '@' then operand(all) else if l.from == .text then number(all) else 0
+      if not counted { l.traits = l.traits | .numbered }
+      continue
+    }
+    let what = operand(part(all, '/', 0))
+    if what == memory {
+      l = with_address(l, all)
+    } else if parts(all, '/') > 1 {
+      l.other = operand(part(all, '/', 1))
+    }
+    if l.count == 0 {
+      l.a = what
+    } else if l.count == 1 {
+      l.b = what
+    } else if l.count == 2 {
+      l.c = what
+    } else {
+      l.f = what
+    }
+    sat(l.count += 1)
+  }
+  return l
+}
+
+// How many lines form [k] has, and one of them.
+positional fn count_of(k: u32) -> u32 in 0..=64 { return if text(k) == "" then 0 else min(parts(text(k), ';'), 64) }
+positional fn line_of(k: u32, i: u32) -> Line { return line(text(k), i) }
+
+// How many lines the forms before each have.
+const begins: [u32; every + 1] = [for k in 0..every + 1 {
+    var n: u32 = 0
+    for i in 0..k { n = n + count_of(i) }
+    n
+  }]
+
+const most: u32 = {
+  var n: u32 = 0
+  for i in 0..every { n = n + count_of(i) }
+  n
+}
+
+// The lines of all forms.
+const lines: [Line; most] = [for i in 0..most {
+    var k: u32 in 0..every = 0
+    for j in 0..every { if begins[j] <= i and count_of(j) > 0 { k = j } }
+    line_of(k, sat(i - begins[k]))
+  }]
+
+/// Line number [at] of the form [k], or `none` behind its last one.
+export positional fn line_at(k: u32, at: u32) -> Line? {
+  let first = begins[k] else { return none }
+  let past = begins[u64(k) + 1] else { return none }
+  let own = u64(first) + at
+  return if own < past then lines[own] else none
+}
+
+/// Where the form for `v` stands, on vectors of 16 bytes or of 32.
+export positional fn vector(v: Operations.Vector, whole: bool) -> u32 {
+  return named + 2 * u8(v) + (if whole then 1 else 0)
+}
+
+// Each text says something that there is, and stands at the place of its name.
+example {
+  let wrong = count(for l in lines where l.row == nothing)
+  wrong == 0
+  all(for k in 0..length(texts) { u8(texts[k].form) == k })
+}

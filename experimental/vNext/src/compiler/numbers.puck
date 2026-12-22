@@ -127,6 +127,9 @@ positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: C
     )
     return made.meet(ends)
   }
+  if op == .subtract and (a.gives == .value) != (b.gives == .value) {
+    return made.meet(Bounds.result(op, c.proved(a), c.proved(b)))
+  }
   if a.gives != .value or b.gives != .value { return made }
   if op == .multiply and a.value == b.value { return made.meet(Bounds.between(0, greatest(i256))) }
   return if op == .subtract then made.meet(c.learned.apart(&c.draft, a.value, b.value)) else made
@@ -303,7 +306,9 @@ positional fn folded(
   }
   let full = Bounds.full(a.kind)
   let kept = if mode == .saturate then min(max(made, full.low), full.high) else Bounds.cyclic(a.kind, made)
-  return c.number(a.kind, kept, b.after)
+  var found = c.number(a.kind, kept, b.after)
+  found.is_cut = mode == .saturate and kept != made
+  return found
 }
 
 /// The comparison [op] of two numbers. Those of different types meet in one that holds both.

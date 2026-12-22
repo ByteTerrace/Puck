@@ -1,0 +1,87 @@
+/// Leaves in the flags what the next operation would otherwise take from a register.
+module Flags
+import Kinds
+import Operations
+import Revisions
+
+// Whether an operation can leave the carry alone.
+positional fn keeps(o: Operations.Operation) -> bool {
+  let c = o.code
+  return c == .load
+      or c == .store
+      or c == .moves
+      or c == .address
+      or c == .address_of
+      or c == .multiply_carryless
+      or c == .checksum
+      or c == .deposit
+      or c == .extract
+      or (c == .multiply_wide and o.kind == .u64)
+}
+
+/// Has each step of a long sum take its carry from the flag that the one before it left, where nothing between them
+/// writes that, and a comparison of numbers without a sign ask one flag and not two.
+export positional fn run(r: &Revisions.Revision) {
+  r.count_reads()
+  let n = r.operations.count
+  for i: u32 in 0..n {
+    let o = r.at(i)
+    if o.code == .select { r.set(i, by_carry(&r, o)) }
+    if o.code != .carry { continue }
+    let carry = r.define(o, 1)
+    var next = i + 1
+    while next < n and keeps(r.at(next)) bound greatest(u32) { sat(next += 1) }
+    let other = r.at(next)
+    if next < n and other.code == .carry and r.use(other, 2).value == carry and carry >= 0 {
+      for k in i + 1..next {
+        var between = r.at(k)
+        between.traits = between.traits | .keeps_carry
+        r.set(k, between)
+      }
+      var made = r.with(
+        other,
+        [r.use(other, 0), r.use(other, 1), Revisions.number(0), r.use(other, 3), r.use(other, 4)],
+      )
+      made.uses = other.uses
+      made.traits = made.traits | .by_flag
+      r.set(next, made)
+      r.count(carry, -1)
+    }
+    if carry >= 0 and r.read(carry) == 0 {
+      var made = o
+      made.first = r.operands.count
+      made.defines = 1
+      r.put(Operations.Operand(value = r.define(o, 0)))
+      for k in 0..o.uses { r.put(r.use(o, k)) }
+      r.set(i, made)
+    }
+  }
+}
+
+// `a > b` and `a <= b` without a sign ask two flags, which takes Zen 2 a cycle more than `b < a` or `a >= b + 1`.
+positional fn by_carry(r: &Revisions.Revision, o: Operations.Operation) -> Operations.Operation {
+  let kind = o.from
+  if (o.op != .greater and o.op != .at_most)
+      or o.traits & .tests != .none
+      or kind == .float32
+      or Revisions.is_pair(kind)
+      or Revisions.is_signed(kind) {
+    return o
+  }
+  let a = r.use(o, 0)
+  let b = r.use(o, 1)
+  if Operations.is_memory(a) { return o }
+  let turns = b.value != Operations.constant
+  if not turns and b.number == greatest(u64) >> ((64 - 8 * u32(Kinds.bytes(of = kind))) & 63) { return o }
+  let uses = r.uses(o)
+  var made = o
+  made.first = r.operands.count
+  made.op = if turns then Revisions.mirrored(o.op) else if o.op == .greater then .at_least else .less
+  for k in 0..o.defines { r.put(Operations.Operand(value = r.define(o, k))) }
+  for k: u32 in 0..o.uses {
+    r.put(if k > 1 or (k == 0 and not turns) then r.use(o, k)
+        else if turns then r.use(o, 1 - k)
+        else Revisions.number(wrap(b.number + 1)))
+  }
+  return made
+}

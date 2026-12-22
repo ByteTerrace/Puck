@@ -27,8 +27,8 @@ namespace Puck.Compiler {
     public sealed unsafe partial class Rows {
         // The rows of `Pir` that no pass reads, in the order there.
         struct Typed { public byte Kind, Lanes; public ushort Open; }
-        struct Bound { public uint Name, Number; public bool Numbered; }
-        struct Param { public Bound Binding; public uint Holds, Times, Behind; }
+        internal struct Bound { public uint Name, Number; public bool Numbered; }
+        internal struct Param { public Bound Binding; public uint Holds, Times, Behind; }
         struct Outcome { public Typed Type; public Bound Binding; }
         struct Opened { public uint Name; public bool IsType; public Span Takes, Gives; }
         struct Pushed { public uint Name, Size; public Span Members; }
@@ -150,6 +150,7 @@ namespace Puck.Compiler {
             if (whole is null) {
                 step.Symbol = step.Mark = (uint)instructions.Count;
                 step.Member = MemberOf(i);
+                if (i is AddressOf a && module?.Tables.FirstOrDefault(t => t.Name == a.Symbol) is { } table) step.Holds = (uint)(table.Values.Count * table.Element.Kind.Size);
                 return;
             }
             Span Beyond(Seq<Distance> past) {

@@ -75,7 +75,8 @@ positional fn indexes(step: Pir.Step) -> u32 {
   return if step.traits & .indexed == .indexed then 1 else 0
 }
 
-positional fn write_out(c: &Edited.Code, at: u32, turns: u32) {
+/// Writes out the first [turns] turns of the loop [at] in its place, whatever its condition says.
+export positional fn write_out(c: &Edited.Code, at: u32, turns: u32) {
   let step = c.step(at)
   let flat = c.region(at)
   let like = c.params(step.region)[0] else nowhere
@@ -113,6 +114,7 @@ positional fn pair(c: &Edited.Code, at: u32) {
   let row = &c.steps.items[at] else { return }
   row.region = made
   row.number = step.number / 2
+  if step.mean != 0 { row.mean = (step.mean + 1) / 2 }
   row.traits = step.traits & ~.indexed
 }
 

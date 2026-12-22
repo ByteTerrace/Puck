@@ -1,0 +1,469 @@
+/// Makes one operation of several where the processor has one instruction for them, before registers are chosen: a load
+/// goes into the operation that reads it, an `and` into the test of its result, and a load, a sum and a store become a
+/// change in memory (Davidson and Fraser, Code Selection through Object Code Optimization, TOPLAS 1984).
+///
+/// Whatever goes into an operation has it as its only reader. A load, unless it is known to stay in a table, never
+/// moves past what may write its address: a store, a call or a change in memory. In code that other threads run beside,
+/// it does not move past another load either.
+module Joins
+import Kinds
+import Machine
+import Operations
+import Pir
+import Revisions
+
+// How far back what makes an operand is looked for, which keeps the time in proportion.
+const reach: u32 = 48
+
+/// Joins operations of `r`. Returns `false` if there is no room.
+export positional fn run(r: &Revisions.Revision) -> bool {
+  if not r.begin() { return false }
+  r.count_reads()
+  drop_unread(&r)
+  // Backwards, so that a load has gone to its reader before those in front of it ask whether they may pass it.
+  let n = r.operations.count
+  for back in 0..n {
+    let i: u32 = n - 1 - back
+    if r.is_gone(i) { continue }
+    test_bits(&r, i)
+    round_word(&r, i)
+    round_pair(&r, i)
+    accumulate(&r, i)
+    update(&r, i)
+    without(&r, i)
+    halve(&r, i)
+    count_shift(&r, i)
+    let slots = loads_of(&r, r.at(i))
+    for k in 0..4 {
+      let slot: u32 = 3 - k
+      if (slots >> slot) & 1 != 0 { take(&r, i, slot, slot == 0 and slots & swapped != 0) }
+    }
+  }
+  r.sweep()
+  return not r.full
+}
+
+// ---- what is asked of the operations
+
+// Where the operand `u` of operation `i` is made, if nothing else reads it and every path to `i` comes past there.
+positional fn giver(r: &Revisions.Revision, i: u32, u: Operations.Operand) -> u32? {
+  if u.value < 0 or r.read(u.value) != 1 { return none }
+  for back in 1..=reach {
+    if back > i { return none }
+    let k = i - back
+    if r.is_gone(k) { continue }
+    let o = r.at(k)
+    if r.defines_at(o, u.value) != none { return k }
+    if o.code == .label or o.code == .jump or o.code == .leave or o.code == .fault { return none }
+  }
+  return none
+}
+
+// The arithmetic that makes operand `k` of `o`, which is at `i`: one of the kind `kind` that `op` names.
+positional fn arithmetic(r: &Revisions.Revision, i: u32, u: Operations.Operand, kind: Kinds.Kind, op: Pir.Op) -> u32? {
+  let at = giver(&r, i, u) else { return none }
+  let o = r.at(at)
+  return if o.code == .arithmetic and o.kind == kind and o.op == op then at else none
+}
+
+// Whether an operation between `from` and `to` writes the value `u`.
+positional fn is_written(r: &Revisions.Revision, from: u32, to: u32, u: Operations.Operand) -> bool {
+  if u.value < 0 { return false }
+  return any(for k in sat(from + 1)..to { r.defines_at(r.at(k), u.value) != none })
+}
+
+positional fn writes(o: Operations.Operation) -> bool {
+  let c = o.code
+  return c == .store
+      or c == .update
+      or c == .atomic
+      or c == .call
+      or c == .buffer
+      or (c == .packed and o.vector == .store)
+}
+
+// Whether it reads memory that something could write. Only [Operations.lookup] says that a read stays in a table.
+positional fn reads(r: &Revisions.Revision, o: Operations.Operation) -> bool {
+  return any(for u in r.uses(o) { u.value == Operations.memory })
+}
+
+// Whether operation `from` would do the same at `to`. What `but` does to memory does not count.
+positional fn passes(r: &Revisions.Revision, from: u32, to: u32, but: u32) -> bool {
+  let own = r.at(from)
+  let changes = reads(&r, own)
+  for k in sat(from + 1)..to {
+    let o = r.at(k)
+    if changes and k != but and not r.is_gone(k) and (writes(o) or (r.ordered and reads(&r, o))) { return false }
+    for u in r.uses(own) { if u.value >= 0 and r.defines_at(o, u.value) != none { return false } }
+  }
+  return true
+}
+
+positional fn is_between(u: Operations.Operand, low: u64, high: u64) -> bool {
+  return u.value == Operations.constant and u.number >= low and u.number <= high
+}
+
+// ---- what becomes one operation
+
+// x & y compared with 0 tests the bits.
+positional fn test_bits(r: &Revisions.Revision, i: u32) {
+  let o = r.at(i)
+  let kind = Operations.compares(o)
+  if (o.code != .jump_unless and o.code != .select and o.code != .compare)
+      or o.traits & .tests != .none
+      or (o.op != .equal and o.op != .unequal)
+      or kind == .float32
+      or Revisions.is_pair(kind)
+      or not Revisions.is(r.use(o, 1), 0) {
+    return
+  }
+  let at = giver(&r, i, r.use(o, 0)) else { return }
+  let bits = r.at(at)
+  if bits.code != .arithmetic or bits.op != .bits_and or bits.defines != 1 { return }
+  let a = r.use(bits, 0)
+  let b = r.use(bits, 1)
+  if a.value == Operations.constant and b.value == Operations.constant { return }
+  if is_written(&r, at, i, a) or is_written(&r, at, i, b) { return }
+  let turned = a.value == Operations.constant
+  r.drop(at)
+  var made = r.with(o, [if turned then b else a, if turned then a else b, r.use(o, 2), r.use(o, 3)])
+  made.uses = o.uses
+  made.traits = made.traits | .tests
+  if o.code == .select { made.from = bits.kind } else { made.kind = bits.kind }
+  r.set(i, made)
+}
+
+// Whether `number` is what rounds to the nearest where a shift by `count` follows, less one half step.
+positional fn rounds(number: Operations.Operand, count: Operations.Operand) -> bool {
+  return is_between(count, 1, 63)
+      and number.value == Operations.constant
+      and number.number == (1u64 << (sat(count.number - 1) & 63)) - 1
+}
+
+// x + (half - 1) + (x >> count & 1), the rounding of a word to the even one, takes the bit as a carry.
+positional fn round_word(r: &Revisions.Revision, i: u32) {
+  let o = r.at(i)
+  if o.code != .arithmetic or (o.kind != .i64 and o.kind != .u64) or o.op != .add or o.mode == .saturate { return }
+  let plus = arithmetic(&r, i, r.use(o, 0), o.kind, .add) else { return }
+  let mask = giver(&r, i, r.use(o, 1)) else { return }
+  let bias = r.at(plus)
+  let bit = r.at(mask)
+  if bias.mode == .saturate or bit.code != .arithmetic or bit.op != .bits_and or not Revisions.is(r.use(bit, 1), 1) {
+    return
+  }
+  let down = giver(&r, mask, r.use(bit, 0)) else { return }
+  let shift = r.at(down)
+  if shift.code != .arithmetic or (shift.kind != .i64 and shift.kind != .u64) or shift.op != .shift_right { return }
+  let count = r.use(shift, 1)
+  if not Revisions.same(r.use(shift, 0), r.use(bias, 0)) or not rounds(r.use(bias, 1), count) { return }
+  if not passes(&r, min(down, plus), i, Machine.nothing) { return }
+  r.drop(plus)
+  r.drop(mask)
+  r.drop(down)
+  var made = r.with(o, [r.use(bias, 0), r.use(bias, 1)])
+  made.number = i32(count.number & 63)
+  r.set(i, made)
+}
+
+// The same for two words. Where the bit is turned over first, the carry is taken away.
+positional fn round_pair(r: &Revisions.Revision, i: u32) {
+  let o = r.at(i)
+  if o.code != .arithmetic or o.kind != .i128 or o.op != .add or o.uses != 4 or not Revisions.is(r.use(o, 3), 0) {
+    return
+  }
+  let plus = arithmetic(&r, i, r.use(o, 2), .u64, .add) else { return }
+  let bias = r.at(plus)
+  if bias.mode == .saturate { return }
+  let last = giver(&r, plus, r.use(bias, 0)) else { return }
+  let turn = r.at(last)
+  let turns = turn.code == .arithmetic
+      and turn.kind == .u64
+      and turn.op == .bits_xor
+      and Revisions.is(r.use(turn, 1), 1)
+  var mask = last
+  if turns { mask = giver(&r, last, r.use(turn, 0)) else { return } }
+  let bit = r.at(mask)
+  if bit.code != .arithmetic or bit.kind != .u64 or bit.op != .bits_and or not Revisions.is(r.use(bit, 1), 1) { return }
+  let down = arithmetic(&r, mask, r.use(bit, 0), .u64, .shift_right) else { return }
+  let shift = r.at(down)
+  let count = r.use(shift, 1)
+  if not Revisions.same(r.use(shift, 0), r.use(o, 0)) or not rounds(r.use(bias, 1), count) { return }
+  if not passes(&r, down, i, Machine.nothing) { return }
+  r.drop(plus)
+  r.drop(last)
+  r.drop(mask)
+  r.drop(down)
+  var made = r.with(o, [r.use(o, 0), r.use(o, 1), r.use(bias, 1), Revisions.number(0)])
+  let places = i32(count.number & 63)
+  made.number = if turns then -places else places
+  r.set(i, made)
+}
+
+// A product of two words that only one sum reads, which stands right behind it: the sum takes it from rdx:rax.
+positional fn accumulate(r: &Revisions.Revision, i: u32) {
+  let o = r.at(i)
+  if i == 0
+      or o.code != .arithmetic
+      or o.kind != .i128
+      or (o.op != .add and o.op != .subtract)
+      or o.mode == .saturate
+      or o.number != 0
+      or o.uses != 4
+      or r.is_gone(i - 1) {
+    return
+  }
+  let product = r.at(i - 1)
+  if product.code != .multiply_wide or product.kind != .i64 { return }
+  let low = r.define(product, 0)
+  let high = r.define(product, 1)
+  if r.read(low) != 1 or r.read(high) != 1 { return }
+  let from: u32 = if r.use(o, 2).value == low then 2 else 0
+  if r.use(o, from).value != low or r.use(o, from + 1).value != high or (from == 0 and o.op == .subtract) { return }
+  r.drop(i - 1)
+  var made = r.with(o, [r.use(o, 2 - from), r.use(o, 3 - from), r.use(product, 0), r.use(product, 1)])
+  made.code = .accumulate
+  r.set(i, made)
+}
+
+// A load, a sum and a store at the same address become a change in memory.
+positional fn update(r: &Revisions.Revision, i: u32) {
+  let o = r.at(i)
+  if o.code != .store or o.traits & .swapped != .none or o.kind == .float32 or Kinds.bytes(of = o.kind) == 2 { return }
+  let at = giver(&r, i, r.use(o, 1)) else { return }
+  let sum = r.at(at)
+  if sum.code != .arithmetic or sum.defines != 1 or sum.mode == .saturate { return }
+  if sum.kind == .float32 or Kinds.is_fixed(of = sum.kind) { return }
+  let turns = sum.op == .add or sum.op == .bits_and or sum.op == .bits_or or sum.op == .bits_xor
+  if not turns and sum.op != .subtract { return }
+  let to = r.use(o, 0)
+  for slot in 0..(if turns then 2u32 else 1) {
+    let other = r.use(sum, 1 - slot)
+    let from = giver(&r, at, r.use(sum, slot)) else { continue }
+    let load = r.at(from)
+    if load.code != .load or load.traits & .swapped != .none { continue }
+    let source = r.use(load, 0)
+    // The number of an address also says which operands its base and its index are, which differ by one here.
+    if Kinds.bytes(of = load.kind) != Kinds.bytes(of = o.kind)
+        or source.number & greatest_past != to.number & greatest_past
+        or load.uses + 1 != o.uses {
+      continue
+    }
+    if any(for k in 1..load.uses { not Revisions.same(r.use(load, k), r.use(o, k + 1)) }) { continue }
+    if not passes(&r, from, i, at) or is_written(&r, at, i, other) { continue }
+    r.drop(from)
+    r.drop(at)
+    var made = r.with(o, [to, other, r.use(o, 2), r.use(o, 3)])
+    made.uses = o.uses
+    made.code = .update
+    made.op = sum.op
+    r.set(i, made)
+    return
+  }
+}
+
+// The offset of an address and its scale.
+const greatest_past: u64 = (1 << 40) - 1
+
+// ~a & b.
+positional fn without(r: &Revisions.Revision, i: u32) {
+  let o = r.at(i)
+  if o.code != .arithmetic or o.op != .bits_and or o.number != 0 { return }
+  if o.kind != .u64 and o.kind != .i64 and o.kind != .u32 { return }
+  if any(for u in r.uses(o) { u.value == Operations.constant or Operations.is_memory(u) }) { return }
+  for slot in 0..2u32 {
+    let at = giver(&r, i, r.use(o, slot)) else { continue }
+    let own = r.at(at)
+    let a = r.use(own, 0)
+    if own.code != .unary or own.op != .complement or own.kind != o.kind or a.value < 0 { continue }
+    if is_written(&r, at, i, a) { continue }
+    r.drop(at)
+    var made = r.with(o, [a, r.use(o, 1 - slot)])
+    made.number = 1
+    r.set(i, made)
+    return
+  }
+}
+
+positional fn adds(o: Operations.Operation) -> bool {
+  return o.code == .arithmetic
+      and o.mode != .saturate
+      and (o.op == .add
+          or o.op == .subtract
+          or o.op == .multiply
+          or o.op == .bits_and
+          or o.op == .bits_or
+          or o.op == .bits_xor)
+}
+
+// Whether it takes the low 32 bits of a word.
+positional fn cuts(o: Operations.Operation) -> bool {
+  return o.code == .convert
+      and o.op == .wrap
+      and (o.kind == .u32 or o.kind == .i32)
+      and (o.from == .u32 or o.from == .i32 or o.from == .u64 or o.from == .i64)
+}
+
+// What works on 32 bits reads no others, so that nothing need take off or extend what its operands have above them.
+positional fn halve(r: &Revisions.Revision, i: u32) {
+  let begun = r.at(i)
+  if not cuts(begun) and not (adds(begun) and (begun.kind == .u32 or (begun.kind == .i32 and begun.mode == .wrap))) {
+    return
+  }
+  for slot in 0..min(begun.uses, 4) {
+    for _ in 0..reach {
+      let o = r.at(i)
+      let at = giver(&r, i, r.use(o, slot)) else { break }
+      let own = r.at(at)
+      let a = r.use(own, 0)
+      if cuts(own) and a.value >= 0 and not is_written(&r, at, i, a) {
+        r.drop(at)
+        let uses = stack([Operations.Operand; 4])
+        for k in 0..4u32 { uses[k] = if k == slot then a else r.use(o, k) }
+        var made = r.with(o, uses)
+        made.uses = o.uses
+        r.set(i, made)
+        continue
+      }
+      if adds(own) and own.kind == .i32 and own.mode == .wrap and own.number == 0 {
+        var wide = own
+        wide.kind = .i64
+        r.set(at, wide)
+      }
+      break
+    }
+  }
+}
+
+// A shift reads as many bits of its count as a mask would leave.
+positional fn count_shift(r: &Revisions.Revision, i: u32) {
+  let o = r.at(i)
+  if o.code != .arithmetic or (o.op != .shift_left and o.op != .shift_right) { return }
+  let word = Kinds.bytes(of = o.kind) == 8
+  if not word and o.kind != .u32 { return }
+  let at = giver(&r, i, r.use(o, 1)) else { return }
+  let mask = r.at(at)
+  let count = r.use(mask, 0)
+  if mask.code != .arithmetic or mask.op != .bits_and or mask.number != 0 or mask.uses != 2 or count.value < 0 {
+    return
+  }
+  if not Revisions.is(r.use(mask, 1), if word then 63 else 31) or is_written(&r, at, i, count) { return }
+  r.drop(at)
+  r.set(i, r.with(o, [r.use(o, 0), count]))
+}
+
+// ---- loads
+
+// Beside the operands that can lie in memory: the first can if it changes places with the second.
+const swapped: u32 = 1 << 8
+const first: u32 = 1
+const second: u32 = 2
+const third: u32 = 4
+const fourth: u32 = 8
+
+// The operands of `o` that can lie in memory, a bit each. Beside a number a load stays apart, so that the number can be
+// part of the instruction.
+positional fn loads_of(r: &Revisions.Revision, o: Operations.Operation) -> u32 {
+  let kind = Operations.compares(o)
+  let size = Kinds.bytes(of = kind)
+  let a = r.use(o, 0).value == Operations.constant
+  let b = r.use(o, 1).value == Operations.constant
+  let sum = o.op == .add or o.op == .subtract
+  match o.code {
+    arithmetic {
+      if Revisions.is_pair(kind) { return if sum then fourth | third else 0 }
+      if kind == .fixed64 or kind == .unit64 {
+        return if sum or o.op == .multiply then second | first
+            else if o.op == .least or o.op == .greatest then first
+            else 0
+      }
+      if kind == .fixed32 { return if sum then first else 0 }
+      if o.op == .bits_and and o.number == 1 { return second }
+      let whole = (size == 8 and kind != .bool) or kind == .u32
+      if not whole or not adds(o) or a or b { return 0 }
+      return if o.op == .subtract then second else second | first | swapped
+    }
+    multiply_wide { return second | first }
+    checksum { return second }
+    carry { return if o.op == .add then second | first | swapped else second }
+    convert { return if o.from == .float32 or Revisions.is_pair(o.from) then 0 else first }
+    compare, jump_unless, select {
+      if kind == .float32 or Revisions.is_pair(kind) or size == 2 { return 0 }
+      if b { return first }
+      return if size == 1 then 0 else second | first | swapped
+    }
+    label, jump, turn, moves, parameters, leave, call, unary, load, store, update, atomic, address { return 0 }
+    address_of, buffer, divide, multiply_carryless, deposit, extract, packed, enabled_state, fault { return 0 }
+    accumulate { return 0 }
+  }
+}
+
+// Has the operand `slot` of operation `i` be read where it lies, if a load made it.
+positional fn take(r: &Revisions.Revision, i: u32, slot: u32, swap: bool) {
+  let o = r.at(i)
+  if swap and Operations.is_memory(r.use(o, 1)) { return }
+  let at = giver(&r, i, r.use(o, slot)) else { return }
+  let load = r.at(at)
+  if load.code != .load or load.traits & .swapped != .none { return }
+  let kind = if o.code == .convert then o.from else Operations.compares(o)
+  let pair = Revisions.is_pair(kind)
+  let size = if pair then 8 else Kinds.bytes(of = kind)
+  if Kinds.bytes(of = load.kind) != size or load.kind == .float32 { return }
+  if size < 8 and Revisions.is_signed(load.kind) != Revisions.is_signed(kind) { return }
+  if not passes(&r, at, i, Machine.nothing) { return }
+  let from = r.use(load, 0)
+  let base = u64(o.uses)
+  let index: u64 = if Operations.index(from) == 255 then 255 else base + 1
+  var made = o
+  made.first = r.operands.count
+  made.uses = sat(u32(i64(o.uses) + load.uses - 1))
+  for k in 0..o.defines { r.put(Operations.Operand(value = r.define(o, k))) }
+  for k in 0..o.uses {
+    let which = if swap and k < 2 then 1 - k else k
+    r.put(if which != slot then r.use(o, which)
+        else Operations.Operand(
+          value = from.value,
+          number = (from.number & greatest_past) | (base << 40) | (index << 48),
+        ))
+  }
+  for k in 1..load.uses { r.put(r.use(load, k)) }
+  if swap and o.code != .arithmetic and o.code != .carry { made.op = Revisions.mirrored(o.op) }
+  r.drop(at)
+  r.set(i, made)
+}
+
+// ---- what nothing reads
+
+// Drops the operations whose results nothing reads, and has those with several give the ones alone that something does.
+positional fn drop_unread(r: &Revisions.Revision) {
+  let n = r.operations.count
+  for back in 0..n {
+    let i: u32 = n - 1 - back
+    let o = r.at(i)
+    if o.defines == 0 or o.code == .parameters or o.code == .call or o.code == .atomic or o.code == .turn { continue }
+    var some: u32 = 0
+    for d in r.defines(o) { if r.read(d.value) > 0 { sat(some += 1) } }
+    if some == o.defines { continue }
+    if o.code == .moves {
+      if r.keep(i, (v) { r.read(v) > 0 }) == 0 { r.drop(i) }
+      let made = r.at(i)
+      for k in 0..o.defines { if r.defines_at(made, r.define(o, k)) == none { r.count(r.use(o, k).value, -1) } }
+    } else if some == 0 {
+      r.drop(i)
+      for u in r.uses(o) { r.count(u.value, -1) }
+    } else if o.code == .divide or o.code == .multiply_carryless {
+      var made = o
+      made.first = r.operands.count
+      made.defines = some
+      made.number = 0
+      for k in 0..min(o.defines, 3) {
+        if r.read(r.define(o, k)) > 0 {
+          r.put(Operations.Operand(value = r.define(o, k)))
+        } else {
+          made.number = made.number | (1i32 << k)
+        }
+      }
+      for k in 0..o.uses { r.put(r.use(o, k)) }
+      r.set(i, made)
+    }
+  }
+}

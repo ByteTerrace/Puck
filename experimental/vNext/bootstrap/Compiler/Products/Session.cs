@@ -27,8 +27,6 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
     public Pieces FunctionPieces { get; } = pieces ?? new();
     /// <summary>Test-only: receives each check that could reuse cached bodies, with its messages and the same check made from nothing.</summary>
     public Action<ModuleSymbol, IReadOnlyList<Diagnostic>, Func<(ModuleSymbol Module, IReadOnlyList<Diagnostic> Said)>>? Rechecks { get; init; }
-    /// <summary>Test-only: receives each world that was composed, what <see cref="Orders"/> says for it, and its plan.</summary>
-    internal Action<WorldSymbol, byte[], byte[]>? Composed { get; init; }
     /// <summary>Test-only: generates the code of each module before the next one is checked, and not beside it.</summary>
     public bool InOrder { get; init; }
 
@@ -246,35 +244,33 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
         (errors, words) = Tried(errors, words);
         var planned = new List<WorldProduct>();
         // A world can read what another one exports, so all of them are checked before any is composed.
-        var checkedWorlds = new List<(string Name, WorldSymbol World)>();
+        var around = new Surroundings(faces, worlds.Values);
+        var read = new List<(string Name, Declared World)>();
         foreach (var (name, syntax) in worlds) {
             if (errors.Full) {
                 break;
             }
             var d = new Diagnostics();
-            checkedWorlds.Add((name, stages.Run("check", () => WorldChecker.Check(syntax, d, faces, worlds))));
+            read.Add((name, stages.Run("check", () => around.Check(syntax, d))));
             errors.AddRange(d.All);
         }
         if (compose && !errors.Any) {
-            foreach (var (name, world) in checkedWorlds) {
+            foreach (var (name, world) in read) {
                 var d = new Diagnostics();
-                var old = running.TryGetValue(name, out var r) ? new[] { r } : [];
                 // Specialize each instance with its world-supplied numeric parameters.
                 var made = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
                 foreach (var i in world.Instances) {
                     try {
                         made.Add(i.Key, Given(i, products[i.Module]));
                     } catch (Refusal no) {
-                        d.Add(no.Code, world.Source, i.Span, no.Text);
+                        d.Add(no.Code, i.Syntax.Tree.Source, i.Span, no.Text);
                     }
                 }
-                if (!d.Any && stages.Run("link", () => Composer.Compose(world, products, made, old, d, Cuts)) is { } plan) {
-                    planned.Add(plan);
-                    Composed?.Invoke(world, Orders.Of(world, products, made, old.FirstOrDefault(), Cuts), plan.Plan.Encode());
-                }
+                if (!d.Any && stages.Run("link", () => world.Compose(name, products, made, running.GetValueOrDefault(name), Cuts, d)) is { } plan) planned.Add(plan);
                 errors.AddRange(d.All);
             }
         }
+        foreach (var (_, world) in read) world.Read.Dispose();
 
         // Checks the comments of a tree, or says again what was found while the modules that its links name were the same.
         IReadOnlyList<Diagnostic> Comments(Tree tree) {
@@ -340,7 +336,7 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                     if (n.Kind == SyntaxKind.Interface) {
                         InterfaceChecker.Check(n, d);
                     } else if (n.Kind is SyntaxKind.World or SyntaxKind.Node) {
-                        WorldChecker.Check(n, d, known, worlds);
+                        new Surroundings(known, worlds.Values).Check(n, d).Read.Dispose();
                     } else if (n.Kind == SyntaxKind.Module && n.Token(TokenKind.Name, 1) is { } named) {
                         Module(n, n.TextOf(named), worlds, products, known, declared, d, beside, unused, true, broken, true, [], [], false, failed, names);
                     }
@@ -378,8 +374,8 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
     readonly Dictionary<string, Func<ModuleProduct, Seq<Seq<UInt128>>, string, ModuleProduct>> versions = new(StringComparer.Ordinal);
 
     /// <summary>Returns the compiled product specialized for <paramref name="i"/>'s numeric parameters, reusing <paramref name="p"/> when unchanged.</summary>
-    ModuleProduct Given(InstanceSymbol i, ModuleProduct p) {
-        var numbers = i.Given.Zip(p.Interface.Numbers, (given, number) => given ?? number.Values).ToArray();
+    ModuleProduct Given(Instance i, ModuleProduct p) {
+        var numbers = i.Numbers.Zip(p.Interface.Numbers, (given, number) => given ?? number.Values).ToArray();
         return numbers.SequenceEqual(p.Interface.Numbers.Select(n => n.Values)) ? p : versions[p.Name](p, numbers, i.Key);
     }
 
@@ -664,12 +660,8 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
             if (!running.TryGetValue(name, out var old)) {
                 continue;
             }
-            foreach (var i in WorldSymbol.Placed(world)) {
-                var aliased = i.Token(TokenKind.Colon) is not null;
-                if (Checker.NameOf(i, aliased ? 1 : 0) != module) {
-                    continue;
-                }
-                var keys = (i.Child(SyntaxKind.Lineage)?.All(SyntaxKind.Name).Select(n => n.Text) ?? []).Prepend(Checker.NameOf(i, 0)).ToList();
+            foreach (var i in Instance.Of(world).Where(i => i.Module == module)) {
+                var keys = i.Was.Prepend(i.Key).ToList();
                 if (old.Plan.Blocks.FirstOrDefault(b => keys.Contains(b.Key)) is { } block) {
                     found.Add((old.Layout(block.Layout), old.Plan.Migrations.Any(m => m.From == MigrationEntry.Done(block.Key, migrate).From)));
                 }
