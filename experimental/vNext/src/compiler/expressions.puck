@@ -2741,8 +2741,13 @@ positional fn part_of(c: &Checking.Checking, node: u32) -> Checking.Found {
   let type = c.entered(Types.Type(form = .view, marks = if all.at.writes then .writes else .none, of = all.of))
   let low = c.part(node, 1)
   let high = c.part(node, 2)
-  if low == nowhere { return never(&c, .all_of_a_view_as_a_part_of_it, node) }
-  if c.has(node, "..=") { return never(&c, .parts_up_to_an_element, node) }
+  if low == nowhere {
+    var length = all.length
+    if length.gives == .number { length.after = c.draft.here() }
+    return Places.view(&c, type, all.at, length, all.is_kept)
+  }
+  // `v[a..=b]` goes one element further than `v[a..b]`.
+  let past: i256 = if c.has(node, "..=") then 1 else 0
   if c.fails { return asked_part(&c, node, all, type) }
   var first = counted(&c, low)
   if not c.goes_on() { return first }
@@ -2760,11 +2765,12 @@ positional fn part_of(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not c.goes_on() { return end }
   // A length that is known is put where the end would stand.
   if high == nowhere and end.gives == .number { end.after = c.draft.here() }
-  if high != nowhere and not Places.is_inside(&c, end, 0, all.length) {
+  if high != nowhere and not Places.is_inside(&c, end, past, all.length) {
     let _ = c.unproved(.end_within_its_view, end, high)
   }
+  if past != 0 { end = past_it(&c, end, all.length) }
   // What is added is counted below, so it is no negative number.
-  let more = if high == nowhere then nowhere else beyond(&c, first, low, high)
+  let more = if high == nowhere or past != 0 then nowhere else beyond(&c, first, low, high)
   if more == nowhere and not Places.is_inside(&c, first, 0, end) {
     let _ = c.unproved(.part_that_begins_before_it_ends, first, low)
   }
@@ -2788,6 +2794,14 @@ positional fn part_of(c: &Checking.Checking, node: u32) -> Checking.Found {
   return Places.view(&c, type, at, count, all.is_kept or takes_work)
 }
 
+// The end behind the element [last] of a view that has [length].
+positional fn past_it(c: &Checking.Checking, last: Checking.Found, length: Checking.Found) -> Checking.Found {
+  if last.gives == .number { return c.number(.u64, sat(last.range.low + 1), c.draft.here()) }
+  let range = c.range(last).plus(1).meet(Bounds.between(0, c.range(length).high))
+  let what = Operators.Made(op = .add, range = range, ease = .early, early = true)
+  return Operators.work(&c, what, last, c.number(.u64, 1, c.draft.here()))
+}
+
 // The same part [node] of [all] where an `else` is around, whose block runs if the ends do not lie in the view or in
 // their order. Whoever reads an end behind a check converts it again.
 positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, type: u32) -> Checking.Found {
@@ -2802,13 +2816,15 @@ positional fn asked_part(c: &Checking.Checking, node: u32, all: Places.Seen, typ
     first.fresh = false
     let _ = c.draft.constant(first.kind, 0, c.labels.c)
   }
-  let end = if high == nowhere then all.length else uncounted(&c, high, true)
+  var end = if high == nowhere then all.length else uncounted(&c, high, true)
   if not c.goes_on() { return end }
   c.asked = true
-  if high != nowhere and not Places.is_inside(&c, end, 0, all.length) {
-    Elses.compare(&c, .at_most, as_count(&c, end), all.length)
+  let past: i256 = if c.has(node, "..=") then 1 else 0
+  if high != nowhere and not Places.is_inside(&c, end, past, all.length) {
+    Elses.compare(&c, if past != 0 then .less else .at_most, as_count(&c, end), all.length)
   }
-  let more = if high == nowhere or not c.goes_on() then nowhere else beyond(&c, first, low, high)
+  if past != 0 and c.goes_on() { end = past_it(&c, as_count(&c, end), all.length) }
+  let more = if high == nowhere or past != 0 or not c.goes_on() then nowhere else beyond(&c, first, low, high)
   if more == nowhere and not Places.is_inside(&c, first, 0, end) {
     let begin = as_count(&c, first)
     Elses.compare(&c, .at_most, begin, as_count(&c, end))
