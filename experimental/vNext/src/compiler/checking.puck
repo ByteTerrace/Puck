@@ -166,6 +166,10 @@ export struct Function {
   effect: Pir.Effect = .pure
   outside: [u8]          /// Why no shader can call it, or nothing.
   calls: Pir.Span = Pir.Span()  /// The functions that it calls, in [Checking.calls].
+  depth: u32 = 0                /// How many of its calls can be open at most, or 0 if it does not say so.
+  /// The depth of one call: the sum of these of its parameters, in [Checking.terms], and [plus].
+  terms: Pir.Span = Pir.Span()
+  plus: i256 = 0
 }
 
 export struct Checking {
@@ -186,6 +190,8 @@ export struct Checking {
   functions: Lists.List(Function)
   params: Lists.List(Param)
   calls: Lists.List(u32)
+  loose: Lists.List(u32)         /// Which of [calls] are not proved to get nearer to the end of a [Function.depth].
+  terms: Lists.List(u32)
   module: Pir.Module
   // Of the function that is checked.
   draft: Draft.Draft

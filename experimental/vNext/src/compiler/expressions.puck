@@ -85,8 +85,7 @@ const later: [Later] = [
   Later(kind = .Pass, what = "shaders"),
   Later(kind = .Where, what = "`where`"),
   Later(kind = .Fact, what = "`where`"),
-  Later(kind = .Depth, what = "recursion"),
-  Later(kind = .Bound, what = "recursion"),
+  Later(kind = .Bound, what = "calls that are counted while they run"),
   Later(kind = .State, what = "worlds"),
   Later(kind = .Input, what = "worlds"),
   Later(kind = .Tick, what = "worlds"),
@@ -490,7 +489,9 @@ positional fn conditional(c: &Checking.Checking, node: u32, want: Checking.Want)
   let mark = c.learned.mark()
   learn(&c, ask, true)
   let was = c.draft.open()
+  let first = c.calls.count
   var a = expression(&c, c.part(node, 1), want)
+  let second = c.calls.count
   a.range = c.range(a)
   Records.reach(&c, a)
   let yes = c.draft.shut(was)
@@ -502,6 +503,10 @@ positional fn conditional(c: &Checking.Checking, node: u32, want: Checking.Want)
   Records.reach(&c, b)
   let no = c.draft.shut(was)
   let _ = c.learned.leave(&c.draft, mark)
+  // Of the calls in a choice those of both ways count, and of those in a statement only the more.
+  if has_depth(&c, first, second) and has_depth(&c, second, c.calls.count) {
+    return never(&c, "recursion in both ways of a choice", node)
+  }
   if a.gives == .parts or b.gives == .parts {
     if not c.goes_on() { return Checking.Found() }
     if not Records.are_alike(&c, a, b.type) { return never(&c, "not proved: operands of one type", node) }
@@ -509,6 +514,13 @@ positional fn conditional(c: &Checking.Checking, node: u32, want: Checking.Want)
   }
   let made = choice(&c, ask, a, b, yes, no, want, node)
   return if made.kind.is_fixed() then Fixed.formula(made) else made
+}
+
+// Whether one of the calls from [first] to before [end] is of a function that states a depth.
+positional fn has_depth(c: &Checking.Checking, first: u32, end: u32) -> bool {
+  return any(for k in first..max(first, end) {
+    (c.functions.get(c.calls.get(k) else nowhere) else Checking.Function(outside = "")).depth != 0
+  })
 }
 
 /// The choice between [one] and [two], whose code is in the regions [yes] and [no], where they lie in the ranges that
@@ -1011,6 +1023,8 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, node: u32) -> Checkin
   if sat(c.count(all) + led) != to.params.count { return never(&c, "calls with other arguments", node) }
   let from = c.args.count
   let outer = c.cuts
+  let own = c.functions.get(c.function) else Checking.Function(outside = "")
+  var nearer: i256 = 0
   c.cuts = false
   for nth in 0..to.params.count {
     let param = c.params.get(wrap(to.params.at + nth)) else { break }
@@ -1025,8 +1039,14 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, node: u32) -> Checkin
     let found = fitted(&c, value, param.type)
     if not c.goes_on() { return found }
     let _ = Records.values(&c, found, param.type.kind != .none)
+    for k in 0..to.terms.count {
+      if c.terms.get(wrap(to.terms.at + k)) == nth { nearer = sat(nearer + ahead(&c, found, own, k)) }
+    }
   }
   c.cuts = outer
+  // With the arguments in it, the depth of the one called has to be less than that of the caller.
+  let is_nearer = to.terms.count == own.terms.count and nearer < own.plus - clamp(to.plus, 0, 65536)
+  if to.depth != 0 and not c.tries and not is_nearer { c.kept.push(&c.loose, c.calls.count) }
   c.kept.push(&c.calls, at)
   Imports.use(&c, at)
   let reads = Checking.args_of(&c, from, c.args.count)
@@ -1036,6 +1056,15 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, node: u32) -> Checkin
   let step = c.draft.code.append(row, reads, made, c.draft.region)
   c.args.count = min(c.args.count, from)
   return if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, to.gives, made, step)
+}
+
+// How much [found] is at most above the parameter of [own], which is checked, that is the [nth] in its depth.
+positional fn ahead(c: &Checking.Checking, found: Checking.Found, own: Checking.Function, nth: u32) -> i256 {
+  if nth >= own.terms.count { return 0 }
+  let param = c.params.get(wrap(own.params.at + (c.terms.get(wrap(own.terms.at + nth)) else 0))) else Checking.Param()
+  let local = c.locals.get(c.meaning(param.name).at) else Checking.Local()
+  let most = sat(c.range(found).high - c.range(c.value(local.value, local.type, nowhere)).low)
+  return if found.gives == .value then min(most, c.learned.apart(&c.draft, found.value, local.value).high) else most
 }
 
 // Whether [type] is a struct that is written without the names of its members.

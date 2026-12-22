@@ -51,6 +51,7 @@ import Lists
 import Pages
 import Pir
 import Records
+import Recursion
 import Statements
 import Structs
 import Types
@@ -130,7 +131,7 @@ positional fn module(c: &Checking.Checking) {
   for k in 0..functions { if c.goes_on() { signature(&c, k) } }
   let to = stack(Edited.Written)
   for k in 0..functions { if c.goes_on() { function(&c, k, &to) } }
-  if c.goes_on() { ends(&c, functions) }
+  if c.goes_on() { Recursion.all(&c, functions) }
   if c.goes_on() { effects(&c, functions) }
 }
 
@@ -225,7 +226,10 @@ positional fn signature(c: &Checking.Checking, at: u32) {
         if own.is_exported { Structs.shown(&c, param.type.type, one) }
         one = c.after(part, one)
       }
-    } else if kind == .Depth or kind == .Bound or kind == .Where or kind == .Fact {
+    } else if kind == .Depth {
+      own.params.count = sat(c.params.count - own.params.at)
+      Recursion.state(&c, at, part)
+    } else if kind == .Bound or kind == .Where or kind == .Fact {
       c.stop(Expressions.not_yet(kind), part)
     } else if kind != .Block {
       own.gives = Expressions.said(&c, part)
@@ -332,30 +336,6 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, params: u32, to
 }
 
 // ---- What holds for all functions together
-
-// Calls that go in circles need a depth, which none of the [count] functions of the module says.
-positional fn ends(c: &Checking.Checking, count: u32) {
-  let done = room([bool; count], &c.kept.arena.source) else {
-    c.stop("no room", 0)
-    return
-  }
-  var changed = true
-  while changed bound greatest(u32) {
-    changed = false
-    for k in 0..count {
-      let own = c.functions.get(k) else { break }
-      if is_done(done, k) or any(for to in c.calls_of(own.calls) { not is_done(done, to) }) { continue }
-      done[k] = true else { break }
-      changed = true
-    }
-  }
-  for k in 0..length(done) {
-    let own = c.functions.get(k) else { break }
-    if not done[k] { c.stop("not proved: an end of calls that go in circles", own.node) }
-  }
-}
-
-positional fn is_done(done: [bool], at: u32) -> bool { return done[at] else true }
 
 // Adds to each of the [count] functions of the module what those that it calls do, and why no shader can run them.
 positional fn effects(c: &Checking.Checking, count: u32) {
