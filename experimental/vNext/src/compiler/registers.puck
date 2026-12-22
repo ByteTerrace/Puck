@@ -289,7 +289,9 @@ positional fn worth(w: &Work, v: u32) -> u64 {
 positional fn place(w: &Work, v: u32) {
   let own = w.life(v)
   // No call leaves a vector register as it was.
-  var allowed = w.allowed & w.value(v).shape.registers() & (if own.calls then preserved else usable)
+  var allowed = (if v >= w.temps then usable else w.allowed)
+      & w.value(v).shape.registers()
+      & (if own.calls then preserved else usable)
   each_link(w = &w, v = v, tie = .apart, do = (other) { allowed = allowed & ~w.value(other).own })
   let open = allowed & ~w.over(w.taken, v)
   var best: u32 = 0

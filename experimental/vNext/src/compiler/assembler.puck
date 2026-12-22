@@ -126,6 +126,17 @@ positional fn fit(r: Instructions.Row, n: Note) -> Fields? {
   return if taken == n.count and numbered == n.numbered then f else none
 }
 
+/// Whether there is an instruction for [n].
+export positional fn fits(n: Note) -> bool {
+  let first = Instructions.rows[n.row] else { return false }
+  for i in n.row..length(Instructions.rows) bound length(Instructions.rows) {
+    let r = Instructions.rows[i]
+    if r.name != first.name { return false }
+    if fit(r, n) != none { return true }
+  }
+  return false
+}
+
 // Writes ModR/M and what belongs to it, with [reg] in its reg field. A displacement of one byte counts in [unit]s, which
 // are the bytes of a vector with EVEX (Intel SDM Vol. 2, §2.7.5). Returns where the distance to memory beside the code
 // lies, or 0.

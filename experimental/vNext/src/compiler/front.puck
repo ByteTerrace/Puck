@@ -7,6 +7,7 @@
 /// raw module, where C puts them: a view as an address and a length of 64 bits. The function writes its other answers
 /// beside them.
 raw module Front
+import Emitter
 import Arenas
 import Assembler
 import Cycles
@@ -26,7 +27,6 @@ import Layouts
 import Listing
 import Lists
 import Loops
-import Machine
 import Measures
 import Packed
 import Pages
@@ -37,7 +37,6 @@ import PirText
 import Programs
 import Reader
 import Regions
-import Registers
 import Resources
 import Rules
 import Shaders
@@ -396,26 +395,13 @@ export fn assemble(of: &Notes) {
   )
 }
 
-// The addresses that a function may take while places are chosen for its values.
+// The addresses that a function may take while its code is made.
 const most_placed: u64 = 1 << 34
-
-/// A function, the registers that its values may have, and the places that were chosen for them.
-export struct Placing {
-  function: Machine.Function
-  allowed: u32
-  choice: Registers.Choice
-}
 
 /// Opens an arena to work in, for one function after the other. Returns its address, or null if the system gives no
 /// memory. `close` ends it.
 export fn workplace(by: &Pages.System) -> ptr {
   return Arenas.root(by = &by, most = most_placed, bytes = size(Arenas.Arena))
-}
-
-/// Chooses the places of the values of a function ([Registers.choose]). They lie in `work` until it is used again.
-export fn place(of: &Placing, work: &Arenas.Arena) {
-  work.reset(size(Arenas.Arena))
-  Registers.choose(&of.function, of.allowed, &of.choice, &work.source)
 }
 
 /// One instruction, the name that it refers to, and room for its text. [origin] is the place in the code that is shown
@@ -753,4 +739,10 @@ fn rested(of: &Steps, act: Programs.Act, block: u32, by: &Pages.System) -> bool 
   if opened { Layouts.forget(types = v.types, text = text, block = own) }
   arena.close()
   return opened
+}
+
+/// Makes the machine code of a function ([Emitter.emit]). What it gives lies in `work` until that is used again.
+export fn emitted(made: &Emitter.Made, work: &Arenas.Arena) {
+  work.reset(size(Arenas.Arena))
+  Emitter.emit(&made, &work.source)
 }

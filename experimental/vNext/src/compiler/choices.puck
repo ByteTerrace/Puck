@@ -1,0 +1,1180 @@
+/// Says for each operation which texts of [Forms] it takes, by what it does, the kinds that it does it on and what is
+/// proved of it. The numbers in a text are worked out here: masks, the ends of a kind, the multiplier of a quotient.
+///
+/// Fixed-point products use 128 bits where 64 can be too few. They round to the nearest step, a tie to the even one,
+/// and stop at the ends of the type (spec/arithmetic.md §2).
+module Choices
+import Forms
+import Kinds
+import Notes
+import Operations
+import Pir
+import Writer
+
+const ends_signed: u64 = 0x7FFFFFFFFFFFFFFF
+const half: i64 = 0x7FFFFFFF
+
+// The members of the family of `add`, of the shifts, and of `addss`.
+const add_member: u8 = 0
+const or_member: u8 = 1
+const with_carry: u8 = 2
+const with_borrow: u8 = 3
+const and_member: u8 = 4
+const subtract_member: u8 = 5
+const xor_member: u8 = 6
+const up: u8 = 4
+const down: u8 = 5
+const down_signed: u8 = 7
+
+positional fn member_of(op: Pir.Op) -> u8 {
+  return if op == .add then add_member
+      else if op == .subtract then subtract_member
+      else if op == .bits_and then and_member
+      else if op == .bits_or then or_member
+      else xor_member
+}
+
+positional fn commutes(op: Pir.Op) -> bool {
+  return op == .add or op == .multiply or op == .bits_and or op == .bits_or or op == .bits_xor
+}
+
+positional fn is_pair(kind: Kinds.Kind) -> bool { return kind == .i128 or kind == .u128 }
+
+// Whether a vector of this kind has 32 bytes.
+positional fn is_whole(kind: Kinds.Kind) -> bool { return kind != .u32 }
+
+positional fn bytes(kind: Kinds.Kind) -> u8 { return u8(Kinds.bytes(of = kind)) }
+
+positional fn spread(kind: Kinds.Kind) -> bool { return Writer.is_signed(kind) }
+
+// The ends of a kind of whole numbers, as they lie in a register.
+positional fn least_of(kind: Kinds.Kind) -> i64 {
+  if not Kinds.is_signed(of = kind) { return 0 }
+  return if kind == .i8 then -0x80
+      else if kind == .i16 then -0x8000
+      else if kind == .i32 then -0x80000000
+      else least(i64)
+}
+positional fn greatest_of(kind: Kinds.Kind) -> u64 {
+  let bits = 8 * u32(min(bytes(kind), 8))
+  if kind == .bool { return 1 }
+  let all = if bits >= 64 then greatest(u64) else (1u64 << (bits & 63)) - 1
+  return if Kinds.is_signed(of = kind) then all >> 1 else all
+}
+
+positional fn is_number(w: &Writer.Work, k: u8) -> bool { return w.args[k & 3].operand.value == Operations.constant }
+positional fn number(w: &Writer.Work, k: u8) -> u64 { return w.args[k & 3].operand.number }
+positional fn is_zero(w: &Writer.Work, k: u8) -> bool { return is_number(&w, k) and number(&w, k) == 0 }
+positional fn is_value(w: &Writer.Work, k: u8) -> bool { return w.args[k & 3].operand.value >= 0 }
+positional fn is_memory(w: &Writer.Work, k: u8) -> bool { return Operations.is_memory(w.args[k & 3].operand) }
+
+positional fn is_power(value: u64) -> bool { return value != 0 and value & (value - 1) == 0 }
+
+/// Chooses the texts of the operation at hand and runs them. Jumps, calls and copies are not among them.
+export positional fn run_operation(w: &Writer.Work) {
+  let o = w.o
+  match o.code {
+    arithmetic { arithmetic(&w) }
+    unary { unary(&w) }
+    compare { set(&w) }
+    select { select(&w) }
+    convert { convert(&w) }
+    load { w.run(if o.traits & .swapped != .none then .load_swapped else .move) }
+    store {
+      w.run(if o.traits & .swapped != .none then .store_swapped
+          else if o.kind == .float32 and not is_number(&w, 1) then .store_float
+          else .store)
+    }
+    update {
+      w.how = member_of(o.op)
+      w.run(.update)
+    }
+    atomic {
+      w.run(if o.op == .exchange_if then .exchange_if else if o.op == .exchange_add then .exchange_add else .exchange)
+    }
+    address { w.run(.address) }
+    address_of { w.run(.move) }
+    buffer { buffer(&w) }
+    divide { quotient(&w) }
+    multiply_wide { multiply_wide(&w) }
+    multiply_carryless { multiply_carryless(&w) }
+    checksum { w.run(.checksum) }
+    deposit, extract { deposit(&w) }
+    carry { carry(&w) }
+    packed { packed(&w) }
+    enabled_state { w.run(.enabled_state) }
+    fault {
+      w.takes = 8
+      w.run(.fault)
+    }
+    accumulate { accumulate(&w) }
+    turn {
+      w.n = wrap(number(&w, 1))
+      w.n = ((w.n & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000
+      w.run(if o.uses > 1 then .count_up else .count_down)
+    }
+    label, jump, jump_unless, moves, parameters, leave, call { }
+  }
+}
+
+// ---- whole numbers
+
+// Fits the result to its kind, whose bits above are lost.
+positional fn normalize(w: &Writer.Work, kind: Kinds.Kind) {
+  let size = bytes(kind)
+  if size >= 8 {
+    return
+  }
+  w.size = size
+  w.run(if spread(kind) then (if size == 4 then .widen_half else .widen) else (if size == 4 then .fit_word else .fit))
+}
+
+positional fn arithmetic(w: &Writer.Work) {
+  let o = w.o
+  if is_pair(o.kind) {
+    pair_arithmetic(&w)
+  } else if o.kind == .float32 {
+    w.how = if o.op == .add then 0
+        else if o.op == .multiply then 1
+        else if o.op == .subtract then 4
+        else if o.op == .least then 5
+        else if o.op == .divide then 6
+        else 7
+    w.run(.float)
+  } else if Kinds.is_fixed(of = o.kind) and o.op != .least and o.op != .greatest {
+    fixed(&w)
+  } else {
+    integer(&w)
+  }
+}
+
+positional fn integer(w: &Writer.Work) {
+  let o = w.o
+  let kind = o.kind
+  // On 4 bytes the upper half of a register becomes zero, as a u32 has it even where it wraps.
+  let word = kind != .u32
+  w.size = if word then 8 else 4
+  if o.mode == .saturate and (o.op == .add or o.op == .subtract or o.op == .multiply) {
+    held(&w)
+    return
+  }
+  if o.op == .divide {
+    divide_by_number(&w, number(&w, 1), spread(kind))
+    return
+  }
+  if o.op == .rotate_left or o.op == .rotate_right {
+    rotate(&w)
+    return
+  }
+  if o.op == .add and o.number > 0 {
+    w.n = o.number
+    w.run(.round_word)
+    return
+  }
+  if o.op == .bits_and and o.number == 1 {
+    w.run(.without)
+    return
+  }
+  if o.op == .shift_left or o.op == .shift_right {
+    let left = o.op == .shift_left
+    if is_number(&w, 1) {
+      w.n = wrap(number(&w, 1))
+      w.how = if left then up else if spread(kind) then down_signed else down
+      w.run(if w.n == 0 then .move
+          else if left and w.n == 1 and w.held(0) and not w.is_in(0, 0) then .twice
+          else .shift)
+    } else {
+      w.lane = if left then 0 else if spread(kind) then 2 else 1
+      w.run(.shift_by)
+    }
+    if left and word { normalize(&w, kind) }
+    return
+  }
+  if is_number(&w, 0) and not is_number(&w, 1) and commutes(o.op) { w.swap(0, 1) }
+  if o.op == .least or o.op == .greatest {
+    let less: Notes.Condition = if not spread(kind) then .below else if is_zero(&w, 1) then .sign else .less
+    w.size = 8
+    w.how = u8(if o.op == .least then Notes.other(less) else less)
+    w.run(if less == .sign then .least_sign else .least)
+    return
+  }
+  if by_number(&w, word) {
+    return
+  }
+  let own = number(&w, 1)
+  let short = is_number(&w, 1) and Notes.is_small(own) and own != 0xFFFFFFFF80000000
+  if o.op == .subtract and is_zero(&w, 0) {
+    w.run(.negated)
+  } else if (o.op == .add or o.op == .subtract) and short and w.held(0) and not w.is_in(0, 0) {
+    let value: i64 = wrap(own)
+    w.n = if o.op == .add then value else 0 - clamp(value, -0x7FFFFFFF, 0x7FFFFFFF)
+    w.run(.sum)
+  } else if o.op == .add and w.held(0) and w.held(1) and not w.is_in(0, 0) and not w.is_in(1, 0) {
+    w.run(.sum_of)
+  } else if o.op == .multiply {
+    w.run(.times)
+  } else {
+    w.how = member_of(o.op)
+    w.run(if commutes(o.op) then .over else .difference)
+  }
+  if word and o.mode == .wrap { normalize(&w, kind) }
+}
+
+// The bits that a number has, or a product with one: by moves with zeros above, by lea for 3, 5 and 9 times a power of
+// two, or with the number in the instruction. Returns whether there is one of these.
+positional fn by_number(w: &Writer.Work, word: bool) -> bool {
+  let o = w.o
+  if not is_number(&w, 1) or is_number(&w, 0) { return false }
+  let c = number(&w, 1)
+  if o.op == .bits_and {
+    if c == 0xFF or c == 0xFFFF {
+      w.size = if c == 0xFF then 1 else 2
+      w.run(.mask_low)
+    } else if c == 0xFFFFFFFF {
+      w.run(.low_word)
+    } else if c < 0xFFFFFFFF {
+      w.n = (i64(c) ^ 0x80000000) - 0x80000000
+      w.run(.mask)
+    } else {
+      return false
+    }
+    return true
+  }
+  if o.op != .multiply { return false }
+  let twos = tzcnt(c) & 63
+  let odd = c >> twos
+  let few = odd == 3 or odd == 5 or odd == 9
+  if not few and not Notes.is_small(c) { return false }
+  if few {
+    w.n = i64(odd & 15) - 1
+    w.run(.times_few)
+    w.n = twos
+    if twos > 0 { w.run(.up) }
+  } else {
+    w.n = wrap(c)
+    w.run(.times_number)
+  }
+  if word and o.mode == .wrap { normalize(&w, o.kind) }
+  return true
+}
+
+positional fn rotate(w: &Writer.Work) {
+  let right = w.o.op == .rotate_right
+  w.size = bytes(w.o.kind)
+  let width = 8 * u64(clamp(w.size, 1, 8))
+  if is_number(&w, 1) {
+    let by = number(&w, 1) % width
+    w.n = i64((if right then by else width - by) % width)
+    w.run(.rotate)
+  } else {
+    w.how = if right then 1 else 0
+    w.run(.rotate_by)
+  }
+}
+
+struct Multiplier { by: u64 shift: u32 in 0..=64 }
+
+// The first number for which the top of a product of so many bits is a quotient by `d` (Warren, Hacker's Delight,
+// §§10-1, 10-9). There is none if it is 0.
+positional fn multiplier(bits: u32 in 32..=64, d: u64 in 1..=greatest(u64), signed: bool) -> Multiplier {
+  for shift: u32 in 0..64 {
+    if shift >= bits { break }
+    let scale = 1u128 << (bits + shift)
+    let m = scale / d + 1
+    if m >> bits != 0 { break }
+    if wrap(m * d - scale) <= 1u128 << (if signed then shift + 1 else shift) {
+      return Multiplier(by = wrap(u64(m & greatest(u64))), shift = shift)
+    }
+  }
+  return Multiplier(by = 0, shift = 0)
+}
+
+positional fn shift_part(w: &Writer.Work, by: u32, signed: bool) {
+  w.n = by
+  w.how = if signed then down_signed else down
+  if by > 0 { w.run(.part_shift) }
+}
+
+// A quotient by a number, by shifts or by the top of a product (Granlund and Montgomery, Division by Invariant
+// Integers using Multiplication, 1994).
+positional fn divide_by_number(w: &Writer.Work, by: u64, signed: bool) {
+  let negative = signed and by > ends_signed
+  let d: u64 = if negative then wrap(0 - by) else by
+  if d == 0 {
+    return
+  }
+  let log = 63 - lzcnt(d)
+  let short = bytes(w.o.kind) <= 4
+  let m = multiplier(if short then 32 else 64, d, signed)
+  if is_power(d) {
+    if not signed or d == 1 {
+      w.run(.part)
+    } else if d <= 1 << 30 {
+      // A number below 0 is made greater first, so that the shift rounds towards 0.
+      w.n = i64(d & 0x7FFFFFFF) - 1
+      w.run(.part_near)
+    } else {
+      w.n = 64 - i64(log)
+      w.run(.part_far)
+    }
+    shift_part(&w, log, signed)
+  } else if short and not signed and m.by == 0 {
+    // With 32 bits to spare, m = ceil(2^64 / d) does: (m d - 2^64) x < d x < 2^64, so that the top is right.
+    w.n = wrap(greatest(u64) / d + 1)
+    w.run(.part_word)
+  } else if m.by != 0 {
+    w.n = wrap(m.by)
+    if short {
+      w.run(if Notes.is_small(m.by) then .part_product else .part_long)
+    } else {
+      w.run(if signed then .part_signed else .part_word)
+      // As a number with a sign, m was m - 2^64.
+      if signed and m.by > ends_signed { w.run(.part_more) }
+    }
+    shift_part(&w, if short then 32 + m.shift else m.shift, signed)
+    if signed { w.run(.part_up) }
+  } else {
+    // A multiplier of 65 bits, whose top one adds the number itself: the mean of the two is taken without a carry.
+    let top = (1u128 << (64 + log)) / d
+    w.n = wrap(u64((2 * (top & greatest(u64)) + 1) & greatest(u64)))
+    w.run(.part_word)
+    w.run(.part_mean)
+    shift_part(&w, log, false)
+  }
+  if negative { w.run(.part_turn) }
+  w.run(.give_rdx)
+}
+
+// ---- whole numbers held to their type
+
+positional fn held(w: &Writer.Work) {
+  let o = w.o
+  let kind = o.kind
+  let size = bytes(kind)
+  let signed = Kinds.is_signed(of = kind)
+  let low = least_of(kind)
+  let high = greatest_of(kind)
+  w.size = 8
+  let (adds, takes_away, multiplies) = (o.op == .add, o.op == .subtract, o.op == .multiply)
+  if is_number(&w, 0) and ((adds and kind != .u64) or (multiplies and size <= 4)) { w.swap(0, 1) }
+  let own = number(&w, 1)
+  let value: i64 = wrap(own)
+  w.how = member_of(o.op)
+  if kind == .i64 and not multiplies and is_number(&w, 1) {
+    // The number says at which end it can stop, even if that is the least one and is taken away.
+    let top: i64 = wrap(high)
+    w.n = if (value >= 0) == adds then top else low
+    w.run(.held_constant)
+    return
+  }
+  if signed and size == 8 {
+    w.n = wrap(ends_signed)
+    w.run(if multiplies then .held_product else .held_signed)
+    return
+  }
+  if signed and not multiplies and is_number(&w, 1) and (adds or value != -0x80000000) {
+    // It can only pass one end. The number before is compared with that less what is added, while lea adds it.
+    let more = if adds then value else 0 - clamp(value, -0x7FFFFFFF, 0x7FFFFFFF)
+    let top: i64 = wrap(high)
+    let end = if more >= 0 then top else low
+    w.n = wrap(end - more)
+    w.m = more
+    w.k = end
+    w.how = u8(if more >= 0 then Notes.Condition.no_sign else Notes.Condition.sign)
+    w.run(.held_near)
+    return
+  }
+  if not signed and adds and size <= 4 and is_number(&w, 1) and own == 1 {
+    w.n = (i64(high & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000
+    w.run(.held_next)
+    return
+  }
+  if not signed and takes_away {
+    w.run(if is_number(&w, 1) and own == 1 then .held_before else .held_difference)
+    return
+  }
+  if kind == .u64 {
+    w.n = -1
+    w.run(if multiplies then .held_word else .held_sum)
+    return
+  }
+  // Up to 4 bytes the result fits 8.
+  if multiplies and is_number(&w, 1) and is_power(own) {
+    w.n = tzcnt(own)
+    w.how = up
+    w.run(if own == 1 then .move else .shift)
+  } else {
+    w.run(if multiplies then .times else if adds then .over else .difference)
+  }
+  w.n = wrap(high)
+  w.m = low
+  w.run(if signed then .both_signed else .most)
+}
+
+// ---- one operand
+
+positional fn unary(w: &Writer.Work) {
+  let o = w.o
+  let kind = o.kind
+  let size = max(bytes(kind), 4)
+  if kind == .float32 {
+    w.run(if o.op == .root then .float_root else if o.op == .negate then .float_negate else .float_absolute)
+    return
+  }
+  if o.op == .root or o.op == .whole_root {
+    root(&w)
+    return
+  }
+  if o.op == .absolute {
+    w.run(.absolute)
+  } else if o.op == .negate {
+    w.run(.opposite)
+  } else if o.op == .swap_bytes {
+    w.size = size
+    w.run(.swap)
+    if kind == .u16 {
+      w.n = 16
+      w.how = down
+      w.run(.shifted)
+    }
+  } else if o.op == .complement {
+    w.n = if kind == .bool then 1 else if kind == .u8 then 0xFF else 0xFFFF
+    w.size = if kind == .bool or bytes(kind) == 8 or spread(kind) then 8 else 4
+    w.run(if kind == .bool or kind == .u8 or kind == .u16 then .turn_bits else .complement)
+  } else {
+    w.size = size
+    w.lane = if o.op == .leading_zeros then 0 else if o.op == .trailing_zeros then 1 else 2
+    w.run(.count)
+  }
+  if kind == .unit64 {
+    w.n = wrap(ends_signed)
+    w.run(.held_unit)
+  }
+}
+
+positional fn root(w: &Writer.Work) {
+  let o = w.o
+  if o.op == .whole_root {
+    // For a number of 2k bits that is no square, the root lies more than 2^(-k-1) from every whole number, and the
+    // rounding error of the estimate is less.
+    w.run(if o.from == .u16 then .root_small else if o.from == .u32 then .root_half else .root_word)
+  } else if o.kind == .fixed32 {
+    w.run(.root_begin_half)
+    w.run(.root)
+  } else if o.from == .u128 {
+    if o.uses == 2 {
+      w.run(.root_pair)
+      w.run(.root_wide)
+    } else {
+      w.run(.root_begin)
+    }
+    w.run(.root)
+  } else {
+    w.run(if o.kind == .unit64 then .root_unit else .root_fixed)
+  }
+}
+
+// ---- fixed point
+
+// Goes to an end of the type where a text before it says so.
+positional fn end_fixed(w: &Writer.Work, unit: bool) {
+  w.n = wrap(ends_signed)
+  w.run(if unit then .unit_done else .fixed_done)
+}
+
+// Stops at the ends of a type of 4 bytes.
+positional fn within_half(w: &Writer.Work) {
+  w.n = half
+  w.m = -half
+  w.run(.within)
+}
+
+positional fn fixed(w: &Writer.Work) {
+  let o = w.o
+  let narrow = o.kind == .fixed32
+  let unit = o.kind == .unit64
+  let checks = o.fits == .nothing
+  w.size = 8
+  if o.op == .add or o.op == .subtract {
+    if o.mode == .wrap or o.fits == .result {
+      integer(&w)
+      return
+    }
+    w.how = member_of(o.op)
+    if narrow {
+      w.run(if o.op == .add then .over else .difference)
+      within_half(&w)
+      return
+    }
+    w.n = wrap(ends_signed)
+    w.run(if unit then .unit_sum else .fixed_sum)
+    return
+  }
+  let bits = Kinds.fraction(of = o.from)
+  if o.op == .divide {
+    w.run(.divide_begin)
+    if o.fits != .positive { w.run(.divide_signs) }
+    w.run(.divide_positive)
+    w.n = bits
+    w.m = 64 - i64(bits)
+    w.run(if narrow then .divide_half else .divide_word)
+    w.run(.divide_round)
+    if narrow { w.run(.divide_held) }
+    w.run(.divide_end)
+    if not narrow { end_fixed(&w, unit) }
+    return
+  }
+  let step = 1u64 << (bits - 1)
+  if is_number(&w, 0) and (not is_number(&w, 1) or number(&w, 0) == step) { w.swap(0, 1) }
+  let own = number(&w, 1)
+  let value: i64 = wrap(own)
+  if is_number(&w, 1) and o.kind == .fixed64 and o.from == .fixed64 and value % 65536 == 0 {
+    // A whole factor needs no rounding. imul tells of an overflow, but not of the least number, which only a power of
+    // two comes to.
+    let factor = value / 65536
+    w.run(.move)
+    if checks {
+      w.run(.fixed_sign)
+      if factor < 0 { w.run(.fixed_sign_turned) }
+    }
+    w.n = factor
+    w.run(if Notes.is_small(wrap(factor)) then .fixed_times else .fixed_times_wide)
+    if checks {
+      w.run(.fixed_over)
+      if is_power(abs(factor)) { w.run(.fixed_edge) }
+      end_fixed(&w, false)
+    }
+    return
+  }
+  if is_number(&w, 1) and own == step {
+    w.run(.half)
+    return
+  }
+  if narrow or o.fits == .product {
+    if not by_number(&w, true) { w.run(.times) }
+    w.run(.round)
+    if checks { within_half(&w) }
+    return
+  }
+  w.run(if bits == 16 then .fixed_product else .fixed_product_wide)
+  w.n = bits
+  w.m = 64 - i64(bits)
+  w.k = i64(bits) - 1
+  if o.fits == .result {
+    w.run(.fixed_low)
+    return
+  }
+  w.run(.fixed_high)
+  if not unit { w.run(.fixed_edge) }
+  end_fixed(&w, unit)
+}
+
+// ---- conversions
+
+positional fn convert(w: &Writer.Work) {
+  let o = w.o
+  let from = o.from
+  let to = o.kind
+  let fits = o.fits == .result
+  w.size = 8
+  if to == .float32 {
+    to_float(&w)
+    return
+  }
+  if is_pair(from) {
+    if o.uses > 2 {
+      // Without its low bits, those above the word that is left are all the same as its sign, or it is past an end.
+      let cut = clamp(i64((w.uses[2] else Operations.Operand(value = 0)).number & 63), 1, 63)
+      let stay = 64 - cut
+      w.n = cut
+      w.m = cut - 1
+      w.run(.cut)
+      w.k = if stay <= 3 then 1i64 << stay else stay
+      w.run(if stay <= 3 then .cut_near else .cut_far)
+    } else {
+      w.run(.narrow_pair)
+    }
+    w.run(.cut_end)
+    return
+  }
+  if o.op == .raw {
+    w.run(if from == .float32 then .move else .raw)
+    return
+  }
+  if o.op == .floor {
+    w.n = Kinds.fraction(of = from)
+    w.run(.floor)
+    return
+  }
+  if o.op == .wrap {
+    let size = bytes(to)
+    w.size = size
+    w.run(if size >= 8 then .move
+        else if spread(to) then (if size == 4 then .extend_half else .extend)
+        else if size == 4 then .low_word
+        else .mask_low)
+    return
+  }
+  if o.op == .narrow {
+    w.run(.move)
+    if to == .fixed32 {
+      within_half(&w)
+      return
+    }
+    let high = greatest_of(to)
+    w.n = wrap(min(high, ends_signed))
+    w.m = least_of(to)
+    if not spread(from) {
+      w.n = wrap(high)
+      w.run(.most)
+      return
+    }
+    if bytes(from) > 4 {
+      w.run(.within)
+      return
+    }
+    let (above, below) = (greatest_of(from) > high, least_of(from) < least_of(to))
+    if above and below {
+      w.run(.both_signed)
+      return
+    }
+    if above {
+      w.run(.most_signed)
+      return
+    }
+    w.n = w.m
+    if below { w.run(.least_signed) }
+    return
+  }
+  let word: i64 = wrap(ends_signed)
+  let most = if to == .fixed32 then half else word
+  if o.op == .convert and from == .snorm16 {
+    w.run(.normal)
+    return
+  }
+  if o.op == .convert and to == .unit64 {
+    let shift: u32 = if from == .fixed64 then 46 else 62
+    w.n = shift
+    if fits {
+      w.run(.to_unit)
+      return
+    }
+    w.m = most >> shift
+    w.how = u8(if from == .u64 then Notes.Condition.above else Notes.Condition.greater)
+    w.run(.to_unit_held)
+    w.k = -(1i64 << (63 - shift))
+    if from != .u64 { w.run(.to_unit_low) }
+    return
+  }
+  if o.op == .convert and from != .unit64 {
+    w.n = most >> 16
+    w.m = most
+    w.run(if from == .u64 then .word_to_fixed
+        else if bytes(from) < 8 and to == .fixed64 then .whole_to_fixed
+        else .signed_to_fixed)
+    return
+  }
+  let bits = if o.op == .round then Kinds.fraction(of = from) else 46
+  w.n = bits
+  w.m = (1i64 << (bits - 1)) - 1
+  w.k = 64 - i64(bits)
+  w.run(if fits then .nearest else .nearest_held)
+}
+
+positional fn to_float(w: &Writer.Work) {
+  let from = w.o.from
+  if from == .u64 {
+    w.run(.word_to_float)
+    return
+  }
+  w.run(.to_float)
+  if from == .snorm16 {
+    // By 32767, and not below -1.
+    w.n = 0x46FFFE00
+    w.how = 6
+    w.run(.scale_float)
+    w.n = 0xBF800000
+    w.how = 7
+    w.run(.scale_float)
+  } else if Kinds.is_fixed(of = from) {
+    // Times 2^-62, or 2^-16.
+    w.n = if from == .unit64 then 0x20800000 else 0x37800000
+    w.how = 1
+    w.run(.scale_float)
+  }
+}
+
+// ---- comparisons and choices
+
+positional fn condition(op: Pir.Op, signed: bool) -> Notes.Condition {
+  return if op == .equal then .equal
+      else if op == .unequal then .unequal
+      else if op == .less then (if signed then .less else .below)
+      else if op == .at_most then (if signed then .less_or_equal else .below_or_equal)
+      else if op == .greater then (if signed then .greater else .above)
+      else (if signed then .greater_or_equal else .above_or_equal)
+}
+
+// Compares the first two operands, or the first four words, and returns the condition that then holds.
+positional fn compared(w: &Writer.Work) -> Notes.Condition {
+  let o = w.o
+  let kind = Operations.compares(o)
+  let signed = spread(kind)
+  let size = bytes(kind)
+  if is_pair(kind) {
+    if o.op == .equal or o.op == .unequal {
+      w.run(.same_pair)
+      return condition(o.op, false)
+    }
+    if o.op == .greater or o.op == .at_most {
+      w.swap(0, 2)
+      w.swap(1, 3)
+    }
+    w.run(.less_pair)
+    let less: Notes.Condition = if signed then .less else .below
+    return if o.op == .less or o.op == .greater then less else Notes.other(less)
+  }
+  if w.is_vector(0) {
+    w.size = if size == 8 then 32 else 16
+    w.run(.test_vector)
+    return condition(o.op, signed)
+  }
+  if is_memory(&w, 1) and o.traits & .tests != .none { w.swap(0, 1) }
+  w.size = if size == 8 then 8 else 4
+  if is_memory(&w, 0) and size != 2 { w.size = size }
+  if o.traits & .tests != .none {
+    if not is_memory(&w, 0) and is_number(&w, 1) {
+      let bits = number(&w, 1)
+      w.size = if bits <= 0xFF then 1 else if bits <= 0xFFFFFFFF then 4 else 8
+    } else if not is_memory(&w, 0) {
+      w.size = 8
+    }
+    w.run(.test)
+    return condition(o.op, signed)
+  }
+  let sides = signed and (o.op == .less or o.op == .at_least)
+  if is_zero(&w, 1) and w.held(0) and (sides or o.op == .equal or o.op == .unequal) {
+    w.run(.sign)
+    return if o.op == .less then .sign else if o.op == .at_least then .no_sign else condition(o.op, true)
+  }
+  w.run(.compare)
+  return condition(o.op, signed)
+}
+
+// Whether the flags still tell of what the operation at hand compares.
+positional fn stands(w: &Writer.Work, count: u32) -> bool {
+  if w.asking or w.stands == 0 { return false }
+  let by = w.f.operations[w.stands - 1] else { return false }
+  let o = w.o
+  if Operations.compares(by) != Operations.compares(o) or (by.traits ^ o.traits) & .tests != .none { return false }
+  let had = Operations.used(by, &w.f)
+  for k in 0..count {
+    let a = had[k] else { return false }
+    let b = w.uses[k] else { return false }
+    if a.value != b.value or a.number != b.number { return false }
+  }
+  return by.op == o.op or count == 2
+}
+
+// The condition that the operation at hand asks for: `a != b` and then `a < b` compare once.
+positional fn tested(w: &Writer.Work) -> Notes.Condition {
+  let o = w.o
+  let kind = Operations.compares(o)
+  let count: u32 = if is_pair(kind) then 4 else 2
+  let c = if not stands(&w, count) then compared(&w)
+      else if (w.f.operations[w.stands - 1] else o).op == o.op then w.flags
+      else condition(o.op, spread(kind))
+  if w.asking { return c }
+  w.stands = w.number + 1 else 0
+  w.flags = c
+  for k in 0..count {
+    let own = w.uses[k] else { break }
+    if Operations.is_memory(own) or any(for d in w.defines { d.value == own.value }) { w.stands = 0 }
+  }
+  return c
+}
+
+positional fn compare_floats(w: &Writer.Work) {
+  // An inequality asks for above, which does not hold beside a value that is no number.
+  if w.o.op == .less or w.o.op == .at_most { w.swap(0, 1) }
+  w.run(.compare_float)
+}
+
+positional fn set(w: &Writer.Work) {
+  let o = w.o
+  if o.kind == .float32 {
+    compare_floats(&w)
+    w.how = u8(if o.op == .less or o.op == .greater then Notes.Condition.above else Notes.Condition.above_or_equal)
+    w.run(if o.op == .equal then .float_same else if o.op == .unequal then .float_other else .float_ordered)
+    return
+  }
+  w.run(.zero)
+  w.how = u8(compared(&w))
+  w.run(.set)
+}
+
+positional fn select(w: &Writer.Work) {
+  let first: u8 = if is_pair(w.o.from) then 4 else 2
+  let c = tested(&w)
+  w.take(2, first)
+  w.take(3, first + 1)
+  w.how = u8(c)
+  if w.o.kind == .float32 {
+    w.run(.choose_float)
+    return
+  }
+  if w.asking {
+    // Either way around: a number goes into the result first, unless the value is there.
+    w.run(.choose)
+    w.again()
+    w.swap(2, 3)
+    w.run(.choose)
+    return
+  }
+  if w.is_in(2, 0) or (not is_value(&w, 2) and is_value(&w, 3) and not w.is_in(3, 0)) {
+    w.swap(2, 3)
+    w.how = u8(Notes.other(c))
+  }
+  w.run(.choose)
+}
+
+// A jump that data decides.
+positional fn guess(w: &Writer.Work) { if w.o.traits & .guessed != .none { w.notes.mark(.guessed, 0) } }
+
+/// Goes on at the label `label` if the comparison of the operation at hand holds, or if it does not.
+export positional fn branch(w: &Writer.Work, label: u32, holds: bool) {
+  let o = w.o
+  if o.kind == .float32 {
+    compare_floats(&w)
+    if w.asking {
+      return
+    }
+    if o.op == .equal {
+      w.notes.jump_if_so(.parity, label)
+      guess(&w)
+      w.notes.jump_if_so(.unequal, label)
+    } else if o.op == .unequal {
+      let differs = w.notes.new_label()
+      w.notes.jump_if_so(.parity, differs)
+      guess(&w)
+      w.notes.jump_if_so(.equal, label)
+      w.notes.bind(differs, 0)
+    } else {
+      guess(&w)
+      w.notes.jump_if_so(if o.op == .less or o.op == .greater then .below_or_equal else .below, label)
+    }
+    return
+  }
+  let c = tested(&w)
+  if w.asking {
+    return
+  }
+  guess(&w)
+  w.notes.mark(if holds then .taken else .untaken, w.number)
+  w.notes.jump_if_so(if holds then c else Notes.other(c), label)
+}
+
+// ---- memory
+
+// Buffers up to this many bytes are zeroed without a loop.
+const most_at_once: u32 = 256
+
+positional fn buffer(w: &Writer.Work) {
+  let all = w.f.buffers[w.o.number] else 0
+  let below = w.buffers[w.o.number] else 0
+  w.run(.zeros)
+  w.n = wrap(0 - below)
+  w.m = wrap(w.n + all)
+  w.k = all / 16
+  if w.o.uses > 0 {
+    w.run(.zero_used)
+    return
+  }
+  if all > most_at_once {
+    w.run(.zero_all)
+    return
+  }
+  for i: u32 in 0..most_at_once / 16 {
+    if 16 * i >= all { break }
+    w.n = wrap(16 * i64(i) - below)
+    w.run(.zero_at)
+  }
+}
+
+// ---- words of more
+
+// The bits that a quotient usually has: of 4 bytes, of 8, and of 16 by 8. With the bits of both operands anywhere, it
+// has about a sixth of the width. The last one is what the divisions of std had on a Steam Deck.
+const usual_half: i64 = 5
+const usual_word: i64 = 10
+const usual_long: i64 = 32
+
+positional fn quotient(w: &Writer.Work) {
+  let o = w.o
+  let word = bytes(o.kind) == 8
+  let signed = spread(o.kind)
+  w.n = if o.bits != 0 then o.bits else if o.uses > 2 then usual_long else if word then usual_word else usual_half
+  if o.uses > 2 {
+    w.run(if o.mode == .proved then .quotient_wide else .quotient_two)
+  } else {
+    w.size = if word then 8 else 4
+    w.run(if not signed then .quotient else if word then .quotient_signed else .quotient_half)
+    if signed and not word {
+      if o.number & 1 == 0 { w.run(.half_rax) }
+      if o.number & 2 == 0 { w.run(.half_rdx) }
+    }
+  }
+  var k: u8 = 0
+  for from: u8 in 0..3 {
+    if (o.number >> from) & 1 != 0 or k >= o.defines { continue }
+    w.give(k, if from == 0 then 0 else if from == 1 then 2 else Forms.temp)
+    sat(k += 1)
+  }
+}
+
+positional fn multiply_wide(w: &Writer.Work) {
+  if spread(w.o.kind) {
+    let a = w.args[0].operand
+    let b = w.args[1].operand
+    w.run(if a.value == b.value and a.number == b.number then .square_signed else .product_signed)
+    w.run(.give_both)
+    return
+  }
+  if is_number(&w, 1) { w.swap(0, 1) }
+  w.run(.product)
+}
+
+positional fn multiply_carryless(w: &Writer.Work) {
+  let a = w.args[0].operand
+  let b = w.args[1].operand
+  w.run(if a.value == b.value and a.number == b.number then .carryless_square else .carryless)
+  w.run(if w.o.defines == 2 then .high_word_too else if w.o.number == 1 then .high_word else .low_word_of)
+}
+
+positional fn accumulate(w: &Writer.Work) {
+  w.run(.accumulate)
+  if w.o.op != .add {
+    w.run(.accumulate_from)
+    return
+  }
+  let stays = w.held(0) and w.is_in(0, 0) and w.held(1) and w.is_in(1, 1)
+  if w.asking or not stays {
+    w.run(.accumulate_add)
+    w.run(.give_both)
+  }
+  w.again()
+  if w.asking or stays { w.run(.accumulate_over) }
+}
+
+positional fn deposit(w: &Writer.Work) {
+  let word = w.o.kind == .u64
+  w.size = if word then 8 else 4
+  let mask = if word then number(&w, 1) else number(&w, 1) & 0xFFFFFFFF
+  w.n = if is_number(&w, 1) then popcount(mask) else if word then 32 else 16
+  w.run(if w.o.code == .extract then .extract else .deposit)
+}
+
+positional fn carry(w: &Writer.Work) {
+  let o = w.o
+  let adds = o.op == .add
+  var carried = o.traits & .by_flag != .none
+  if not carried and not is_zero(&w, 2) {
+    w.run(if is_number(&w, 2) then .carry_set else .carry_in)
+    carried = true
+  }
+  w.size = 8
+  w.how = if adds then (if carried then with_carry else add_member)
+      else if carried then with_borrow
+      else subtract_member
+  w.run(if adds then .over else .difference)
+  if o.defines > 1 { w.run(.carry_out) }
+}
+
+positional fn pair_arithmetic(w: &Writer.Work) {
+  let o = w.o
+  let signed = spread(o.kind)
+  if o.op == .add or o.op == .subtract {
+    if o.number == 0 {
+      w.run(if o.op == .add then .pair_sum else .pair_difference)
+    } else {
+      // x + bias + (1 - bit) is x - ~bias - bit.
+      w.n = abs(o.number)
+      if o.number < 0 {
+        w.put(2, ~number(&w, 2))
+        w.put(3, greatest(u64))
+      }
+      w.how = if o.number < 0 or o.op == .subtract then 1 else 0
+      w.run(.pair_round)
+    }
+    if o.mode == .saturate {
+      w.n = if o.op == .add then -1 else 0
+      w.run(if signed then .pair_signed else .pair_unsigned)
+    }
+  } else if o.op == .multiply {
+    // Without what lies above 2^128: the low halves of the products across go to the high word.
+    w.run(.pair_product)
+    if not is_zero(&w, 1) and not is_zero(&w, 2) { w.run(.pair_across) }
+    if not is_zero(&w, 3) and not is_zero(&w, 0) { w.run(.pair_across_too) }
+    w.run(.pair_give)
+  } else if o.op == .least or o.op == .greatest {
+    let less: Notes.Condition = if signed then .less else .below
+    w.how = u8(if o.op == .least then Notes.other(less) else less)
+    w.run(.pair_least)
+  } else {
+    let left = o.op == .shift_left
+    if is_number(&w, 2) {
+      w.n = i64(number(&w, 2) & 63)
+      w.how = if signed then 2 else 0
+      w.run(if left then .pair_up else .pair_down)
+      return
+    }
+    w.lane = if signed then 1 else 0
+    w.run(if left then .pair_up_by else .pair_down_by)
+    w.run(if signed and not left then .pair_sign else .pair_fill)
+    w.run(if left then .pair_past_up else .pair_past_down)
+  }
+}
+
+// ---- vectors
+
+// The table of a function of three operands if the first one changes places with the second or the third.
+positional fn exchanged(table: i32, third: bool) -> i64 {
+  var made: i64 = 0
+  for i: u32 in 0..8 {
+    let to = if third then (i & 2) | ((i & 1) << 2) | (i >> 2) else (i & 1) | ((i & 2) << 1) | ((i & 4) >> 1)
+    made = made | (((i64(table) >> i) & 1) << (to & 7))
+  }
+  return made
+}
+
+positional fn packed(w: &Writer.Work) {
+  let o = w.o
+  let whole = is_whole(o.kind)
+  let size = bytes(o.kind)
+  // Which of the instructions on lanes of 1, 2, 4 and 8 bytes.
+  let lanes = u8(tzcnt(u32(max(size, 1))) & 3)
+  w.takes = 32
+  w.n = o.number
+  w.lane = lanes
+  let vector = o.vector
+  if vector == .constant and o.uses == 0 {
+    w.run(if whole then .whole_zero else .vector_zero)
+    return
+  }
+  if vector == .table {
+    // It goes over its first operand. One that is in the result's register changes places with that.
+    if not w.is_in(0, 0) and (w.is_in(1, 0) or w.is_in(2, 0)) {
+      let third = not w.is_in(1, 0)
+      w.swap(0, if third then 2 else 1)
+      w.n = exchanged(o.number, third)
+    }
+    w.n = w.n & 0xFF
+    w.like(1)
+    w.like(2)
+    w.lane = if o.kind == .u64 then 1 else 0
+    w.size = if whole then 32 else 16
+    w.run(.ternary)
+    return
+  }
+  if not whole {
+    if vector == .lane and o.number == 0 {
+      w.run(.lane_first)
+      return
+    }
+    if vector == .build {
+      build(&w)
+      return
+    }
+    w.run_vector(vector, false)
+    return
+  }
+  if vector == .lane {
+    w.run(if o.number == 0 then .whole_lane
+        else if o.number == 1 then .whole_lane_1
+        else if o.number == 2 then .whole_lane_2
+        else .whole_lane_3)
+    return
+  }
+  if vector == .least_lane {
+    if size == 8 {
+      w.run(.whole_least)
+      return
+    }
+    w.run(.whole_least_two)
+    if size == 4 {
+      w.run(.whole_least_words)
+      return
+    }
+    if size == 1 { w.run(.whole_least_bytes) }
+    w.size = size
+    w.run(.whole_least_end)
+    return
+  }
+  if vector == .shuffle {
+    // Two halves that take the same lanes of theirs.
+    let (x, y) = (o.number & 3, (o.number >> 2) & 3)
+    if (x | y) < 2 and o.number >> 4 == (o.number & 15) | 10 {
+      w.n = (if x == 0 then 4 else 14) | ((if y == 0 then 4 else 14) << 4)
+      w.run(.whole_shuffle)
+      return
+    }
+  }
+  if size == 8 and vector == .least {
+    w.run(.whole_least_word)
+    return
+  }
+  if size == 8 and vector == .greatest {
+    w.run(.whole_greatest_word)
+    return
+  }
+  if vector == .sums {
+    w.run(if size == 8 then .whole_same
+        else if size == 4 then .whole_sums_four
+        else if size == 2 then .whole_sums_two
+        else .whole_sums_bytes)
+    return
+  }
+  if vector == .multiply or vector == .shift_left or vector == .shift_right { w.lane = sat(lanes - 1) }
+  w.run_vector(vector, true)
+}
+
+// A vector of four numbers. If there are two different ones at most, each goes in once.
+positional fn build(w: &Writer.Work) {
+  let uses = w.uses
+  let first = stack([u8; 4])       // The operands that differ from those before them, and by lane which of these it is.
+  let which = stack([u8; 4])
+  var differ: u8 in 0..=4 = 0
+  for k: u8 in 0..4 {
+    let own = uses[k] else {
+      return
+    }
+    var found: u8 = 255
+    for j: u8 in 0..differ {
+      let had = uses[first[j & 3]] else {
+        return
+      }
+      if found == 255 and had.value == own.value and had.number == own.number { found = j }
+    }
+    if found == 255 {
+      found = differ
+      if differ < 4 {
+        first[differ] = k
+        differ += 1
+      }
+    }
+    which[k] = found
+  }
+  let few = differ < 3
+  w.take(0, 0)
+  w.run(.build_first)
+  for k: u8 in 1..(if few then differ else 4) {
+    w.take(0, if few then first[k & 3] else k)
+    w.n = k
+    w.run(.build_next)
+  }
+  if few {
+    w.n = 0
+    for k: u32 in 0..4 { w.n = w.n | (i64(which[k] & 3) << (2 * k)) }
+    w.run(.build_fill)
+  }
+}
