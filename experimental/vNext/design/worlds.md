@@ -44,11 +44,12 @@ So the node spends some 0.8 µs an instant on a world beside its code, on one co
 - A plan is mapped once, and its code leaves the `code` pool with the last world that runs it.
 - A port knows its world by index. Names are looked up only once a world starts, ends or takes a plan.
 - Each instant draws one order of the worlds that ask, and goes once over their open questions.
+- A save [copies the states](../src/node/snapshots.puck) on a thread of its own while the worlds tick. For a hundred worlds of 256 KiB the tick thread now spends 0.03 to 0.13 ms on it once a minute. It was 2.3 to 3.7 ms when it copied them itself.
 
 **What is missing, in memory:**
 
 - A world of 256 KiB takes 512 KiB while it runs, with the [copy of its last completed state](../spec/budget.md#3-the-cpu-need), and its frames and one second of inputs. During an edit it takes that twice, because all worlds of an edit switch at one instant. A hundred such worlds need some 100 MiB of the 256 MiB in the `worlds` pool.
-- A save copies the state of every world between two instants on the tick thread. For these worlds that is 25 MiB in one piece. Copying only the pages that changed since the last save would shorten it: their digests are already there.
+- A save holds a second copy of the state of every world, 25 MiB for these.
 - `--record` keeps 16 MiB for each world, so the pool has room for some 15 recordings. The launcher plays 16.
 
 **And in the plan:**

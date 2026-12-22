@@ -172,7 +172,7 @@ previous process's final save reaches the boot record.
 Attempt a device save once a minute. Capture between ticks. Saves leave recording hashes
 unchanged. Replays get no periodic saves.
 
-- Copy every world at one instant, and then save the copies one after another. No copy waits in a queue. A failed save is lost, play goes on, and it is said once until one succeeds (`REL35`, `REL23`).
+- Copy every world as of one instant, and then save the copies one after another. The ticks after that instant do not wait for the copying: before a tick changes a page of the [last completed state](plan.md#4-one-tick-in-order) that is not copied yet, it copies that page itself. No copy waits in a queue. A failed save is lost, play goes on, and it is said once until one succeeds (`REL35`, `REL23`).
 - A quit drops the copies whose record is not yet being written, waits for one whose is, and then makes its own checkpoints.
 - A kill between two of these saves leaves worlds of different instants. The node finds that on [resume](input.md#4-lease-and-checkpoint).
 - An arena with no room in the saves pool is saved only at a clean exit (`BUD04`). Other worlds are saved as usual.

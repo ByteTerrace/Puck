@@ -1,0 +1,126 @@
+/// Copies the last completed state of a world for a save while its next ticks run (`spec/release.md` §4). A tick keeps
+/// each page that it is about to change and that the save thread has not copied yet, so the copy is of the instant at
+/// which it began. No tick waits for the save thread. This module is `raw` because the two threads share the pages and
+/// their marks.
+raw module Snapshots
+
+const page: u64 = 4096
+const mark: u64 = 4
+// The marks of a page. Only the save thread takes pages, one after another, so a world has at most one that is `taken`.
+const left: u32 = 0       // Nobody has copied it.
+const taken: u32 = 1      // The save thread copies it.
+const spared: u32 = 2     // A tick had to change it meanwhile, and has put it on the spare page.
+const kept: u32 = 3       // A tick copies it, as it is the first to need it.
+const copied: u32 = 4
+
+/// A copy under way, or one that is complete. All zeros stand for none. The addresses are numbers, as a state keeps
+/// them.
+export struct Snapshot {
+  from: u64      // The state that is copied.
+  to: u64        // Its copy, then the mark of each page, then the spare page.
+  pages: u64 in 0..=1048576
+}
+
+/// Returns the bytes that a copy of `bytes` bytes, a multiple of 4096, needs.
+export fn room(bytes: u32) -> u64 in 0..=4299165696 { return u64(bytes) + u64(bytes) / page * mark + page }
+
+fn mark_of(s: &Snapshot, i: u64 in 0..=1048575) -> ptr { return ptr(s.to) + s.pages * page + i * mark }
+fn copy_of(s: &Snapshot, i: u64 in 0..=1048575) -> ptr { return ptr(s.to) + i * page }
+fn spare(s: &Snapshot) -> ptr { return ptr(s.to) + s.pages * (page + mark) }
+
+fn copy_page(to: ptr, from: ptr) {
+  for i in 0..page / 32 { store(u64x4, to + i * 32, load(u64x4, from + i * 32)) }
+}
+
+/// Begins a copy of the `bytes` bytes at `from` to the `room` at `to`, between two instants. The copy before is
+/// complete.
+export fn begin(s: &Snapshot, from: ptr, bytes: u32, to: ptr) {
+  s.from = u64(from)
+  s.to = u64(to)
+  s.pages = u64(bytes) / page
+  for i in 0..s.pages { store(u32, mark_of(s = &s, i = i), left) }
+}
+
+/// Keeps `changing` for the copy, if it is a page of its state that nobody has copied. A tick calls it before it
+/// changes one.
+export fn keep(s: &Snapshot, changing: [u8]) {
+  let i = wrap(u64(address(changing)) - s.from) / page
+  if i < s.pages and length(changing) >= page { keep_page(s = &s, i = i) }
+}
+
+fn keep_page(s: &Snapshot, i: u64 in 0..=1048575) {
+  let from = ptr(s.from) + i * page
+  let was = atomic_compare_exchange(u32, at = mark_of(s = &s, i = i), expected = left, value = kept)
+  if was == left {
+    copy_page(to = copy_of(s = &s, i = i), from = from)
+    let _ = atomic_exchange(u32, mark_of(s = &s, i = i), copied)
+  } else if was == taken {
+    copy_page(to = spare(s = &s), from = from)
+    // If the save thread has its copy by now, that one is whole, and nobody reads the spare page.
+    let _ = atomic_compare_exchange(u32, at = mark_of(s = &s, i = i), expected = taken, value = spared)
+  }
+}
+
+/// Copies every page that no tick has kept. The save thread calls it once after each `begin`, and the copy is then
+/// whole.
+export fn finish(s: &Snapshot) {
+  for i in 0..s.pages {
+    if take(s = &s, i = i) { settle(s = &s, i = i) }
+  }
+  for i in 0..s.pages {
+    while atomic_add(u32, mark_of(s = &s, i = i), 0) != copied unbounded { }      // A tick is about to have copied it.
+  }
+}
+
+// Copies page i and returns true, or returns false if a tick was first. The copy counts only once it is settled.
+fn take(s: &Snapshot, i: u64 in 0..=1048575) -> bool {
+  if atomic_compare_exchange(u32, at = mark_of(s = &s, i = i), expected = left, value = taken) != left { return false }
+  copy_page(to = copy_of(s = &s, i = i), from = ptr(s.from) + i * page)
+  return true
+}
+
+// Takes page i from the spare page if a tick changed it while `take` copied it.
+fn settle(s: &Snapshot, i: u64 in 0..=1048575) {
+  if atomic_compare_exchange(u32, at = mark_of(s = &s, i = i), expected = taken, value = copied) == taken { return }
+  copy_page(to = copy_of(s = &s, i = i), from = spare(s = &s))
+  let _ = atomic_exchange(u32, mark_of(s = &s, i = i), copied)
+}
+
+// Whatever ticks change before, while and after the save thread copies a page, the copy is of the state at its beginning.
+property(before: u32 in 0..8, during: u32 in 0..8, after: u32 in 0..8) {
+  let state = stack(12288)
+  let copy = stack(16396)
+  let s = stack(Snapshot)
+  for i in 0..3 { fill(page_at = state + i * page, value = 10 + i) }
+  begin(s = &s, from = state, bytes = 12288, to = copy)
+  change(s = &s, state = state, pages = before, value = 20)
+  for i in 0..3 {
+    pass(s = &s, state = state, i = i, during = during)
+    change(s = &s, state = state, pages = after, value = 40)
+  }
+  for i in 0..3 {
+    load(u64, copy + i * page) == 10 + i and load(u64, copy + i * page + (page - 8)) == 10 + i
+    load(u32, mark_of(s = &s, i = i)) == copied
+  }
+}
+
+// What `finish` does with page i, with a tick in the middle of it.
+fn pass(s: &Snapshot, state: ptr, i: u64 in 0..3, during: u32) {
+  let own = take(s = &s, i = i)
+  change(s = &s, state = state, pages = during, value = 30)
+  if own {
+    copy_page(to = copy_of(s = &s, i = i), from = state + i * page)      // As if `take` had read all of it only now.
+    settle(s = &s, i = i)
+  }
+}
+
+// A tick that changes the pages whose bits are set.
+fn change(s: &Snapshot, state: ptr, pages: u32, value: u64) {
+  for i in 0..3 {
+    if (pages >> i) & 1 == 0 { continue }
+    keep_page(s = &s, i = u64(i))
+    fill(page_at = state + u64(i) * page, value = value)
+  }
+}
+
+fn fill(page_at: ptr, value: u64) { for i in 0..page / 8 { store(u64, page_at + i * 8, value) } }
