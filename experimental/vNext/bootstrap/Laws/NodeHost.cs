@@ -51,7 +51,7 @@ public sealed unsafe class StubCode : IDisposable {
         return [c.Modules["Host"].Pir!, .. c.Modules.Values.Where(m => m.Name != "Host" && m.Name != "Stub" && m.Pir is not null).Select(m => m.Pir!)];
     }
 
-    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Saves.set_boot", "Cas.enter", "Records.finish_round", "Pool.init", "Os.release", "Cpu.isa_level", "Cpu.limit_isa", "Os.hear_faults"]);
+    static Func<Native> Linked(IReadOnlyList<Pir.Module> modules) => Native.Linked(modules, ["table", "begin", "Saves.set_boot", "Cas.enter", "Installs.finish_round", "Pool.init", "Os.release", "Cpu.isa_level", "Cpu.limit_isa", "Os.hear_faults"]);
     readonly Native code;
     readonly nint directory;
     readonly bool hearsFaults;
@@ -166,7 +166,7 @@ public sealed unsafe class NodeHost : IDisposable {
     /// <summary>Ends the last save as the launcher does before it reads the index. Returns 0 if it could.</summary>
     public uint EndSave() {
         var found = 0u;
-        Guard(() => found = (uint)stub.Call("Records.finish_round", 0));
+        Guard(() => found = (uint)stub.Call("Installs.finish_round", 0));
         Check();
         return found;
     }
