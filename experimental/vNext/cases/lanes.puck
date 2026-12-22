@@ -1,0 +1,77 @@
+/// A vector whose lanes are read by their number: `v[k]` is lane `k`, where `k` is proved to be one of them.
+module Lanes
+
+/// Something that has a place.
+export struct Body { at: fixed64x3 in -9..=9 marks: u8x4 = (1, 2, 3, 4) }
+
+state {
+  body: Body
+  turn: u32 in 0..3 = 0
+  far: fixed64 in 0..=9 = 0
+}
+
+const ways: [unit64x3] = [(1, 0, 0), (0, 1, 0), (0, 0, 1)]
+const primes: u32x4 = (2, 3, 5, 7)
+
+/// Lane [k] of [of].
+export fn nth(of: u32x4, k: u32 in 0..4) -> u32 { return of[k] }
+
+/// The same with a test of each number.
+export fn nth_long(of: u32x4, k: u32 in 0..4) -> u32 {
+  return if k == 0 then of.x else if k == 1 then of.y else if k == 2 then of.z else of.w
+}
+
+/// The farthest that [body] is from the middle along one axis.
+export fn farthest(body: &Body) -> fixed64 in 0..=9 {
+  var most: fixed64 in 0..=9 = 0
+  for k in 0..3 { most = max(most, abs(body.at[k])) }
+  return most
+}
+
+/// Lane [k] of the first of [all], or -1 where there is none of either.
+export fn first(all: [fixed64x3], k: u32) -> fixed64 { return all[0][k] else -1 }
+
+/// Lane [k] of what a sum gives.
+export fn doubled(of: i64x2 in -9..=9, k: u32 in 0..2) -> i64 { return (of + of)[k] }
+
+/// Whether way [i] goes along axis [k].
+export fn goes(i: u32 in 0..3, k: u32 in 0..3) -> bool { return ways[i][k] == 1 }
+
+/// Prime [k] and the second one.
+export fn prime(k: u32 in 0..4) -> u32 { return primes[k] + primes[1] }
+
+begin { body.at = (1, -2, 3) }
+
+tick {
+  far = abs(body.at[turn])
+  turn = if turn == 2 then 0 else turn + 1
+}
+
+property(of: u32x4, k: u32 in 0..4) { nth(of = of, k = k) == nth_long(of = of, k = k) }
+
+property(i: u32 in 0..3, k: u32 in 0..3) { goes(i = i, k = k) == (i == k) }
+
+example {
+  let body = stack(Body(at = (1, -4, 2)))
+  body.at.x = 5
+  farthest(body = &body) == 5 and all(for k in 0..4 { u32(body.marks[k]) == k + 1 })
+  first(all = [(1, 2, 3)], k = 2) == 3 and first(all = [(1, 2, 3)], k = 3) == -1 and first(all = [], k = 0) == -1
+  doubled(of = (3, -4), k = 1) == -8 and prime(k = 2) == 8
+}
+
+example {
+  let own = stack(State)
+  begin(own = &own)
+  tick(own = &own)
+  tick(own = &own)
+  own.far == 2 and own.turn == 2
+}
+
+pass lit: compute(4) {
+  kernel(i: element_index) -> float32 {
+    let way: float32x3 = (float32(i), 2, 1)
+    var all: float32 = 0
+    for k in 0..3 { all = all + way[k] * shown(body.at)[k] }
+    return all + way[0] + way[i & 1]
+  }
+}

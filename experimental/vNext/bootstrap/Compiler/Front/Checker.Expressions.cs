@@ -1373,8 +1373,11 @@ public sealed partial class Checker {
             if (See(from) is { } view) {
                 return ElementOf(s, view);
             }
+            if (from.Type is Ty.Plain { Type.IsVector: true } vector) {
+                return LaneOf(s, from, vector);
+            }
             return from.Type.IsUnknown ? from : Bad("T020", s.Span, new($"Cannot index value of type `{from.Type}`") {
-                Note = "Indexing requires a table, array, or view.",
+                Note = "Indexing requires a table, array, view, or vector.",
             }, Stand(s.Span, s.Nodes[0].Text));
         }
         var at = CellIndex(s, of, table.Values.Count);
@@ -1385,7 +1388,12 @@ public sealed partial class Checker {
             return new Literal(ty, new[] { bits }) { Range = table.Element.IsFloat ? default : Range.Exactly(Literals.Value(table.Element, bits)) };
         }
         current.OutsideGpu ??= (s.Span, "a table");
-        var read = new TableRead(ty, table.Name, at);
+        return Cell(table, ty, at);
+    }
+
+    /// <summary>The element <paramref name="at"/> of a table of numbers, in the range of all that it holds.</summary>
+    static Expr Cell(Table table, Ty type, Expr at) {
+        var read = new TableRead(type, table.Name, at);
         return table.Element.IsFloat ? read : read with { Range = table.Values.Select(v => Range.Exactly(Literals.Value(table.Element, v))).Aggregate((a, b) => a.Join(b)) };
     }
 
@@ -1460,7 +1468,12 @@ public sealed partial class Checker {
             return Rebuilt(table.Element, new(table.At((int)known.Range.Low)), PoolOf(name));
         }
         current.OutsideGpu ??= (s.Span, "a table");
-        return Once(at, i => {
+        return Row(name, table, at);
+    }
+
+    /// <summary>The row <paramref name="at"/> of a columnar table: a value of a read of each column.</summary>
+    Expr Row(string name, Wide table, Expr at) =>
+        Once(at, i => {
             var (columns, first) = (new Queue<Table>(table.Columns), 0);
             Expr Number(Ty type) {
                 var c = columns.Dequeue();
@@ -1492,7 +1505,6 @@ public sealed partial class Checker {
             };
             return Whole(table.Element);
         });
-    }
 
     /// <summary>Indexes a memory-backed array with a proved in-bounds offset.</summary>
     Expr Indexed(Syntax s, MemoryRead place, Ty.Array array) {

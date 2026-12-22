@@ -1,0 +1,11 @@
+// edits mend it
+module Bad
+enum Day { slow busy }
+fn half(x: u32) -> u32 { return x / 2 }
+// says T032 suggestion
+fn f(x: u32) -> u32 { return half(x = x else 4) }
+fn g(day: Day) -> u32 {
+  // says T022 placeholder
+  let r = half(x = match day { slow { 1 } busy { return 5 } })
+  return r
+}

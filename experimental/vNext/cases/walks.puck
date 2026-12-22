@@ -1,9 +1,42 @@
 /// A channel whose soundings are walked one by one: a loop and a query go over the elements of an array, a view or a
-/// table of numbers as they go over the members of a population.
+/// constant table as they go over the members of a population.
 module Walks
 
 // The depths that a chart prints, in order.
 const charted: [u32; 4] = [3, 9, 4, 7]
+
+/// What marks the way.
+export enum Mark { buoy beacon perch }
+
+/// One mark of the channel, by what the chart calls it.
+export positional struct Marking { name: [u8] mark: Mark reach: u32 = 1 }
+
+const markings: [Marking] = [("bell", .buoy, 3), ("tower", .beacon, 12), ("stick", .perch)]
+const corners: [fixed64x2] = [(1, 2), (3, 4.5)]
+const flags = ["red", "green"]
+
+/// How far the mark [name] is seen, or 0 where the chart has none of that name.
+export fn seen(name: [u8]) -> u32 {
+  for row in markings { if row.name == name { return row.reach } }
+  return 0
+}
+
+/// The same, with a number for each row.
+export fn seen_long(name: [u8]) -> u32 {
+  for i in 0..length(markings) { if markings[i].name == name { return markings[i].reach } }
+  return 0
+}
+
+/// How many marks of the chart are [mark].
+export fn marked(mark: Mark) -> u32 { return count(for row in markings where row.mark == mark) }
+
+/// Every letter of the flags, and every whole step up to a corner.
+export fn told() -> u64 {
+  var all: u64 = 0
+  for flag in flags { wrap(all += length(flag)) }
+  for corner in corners { wrap(all += wrap(u64(floor(corner.y)))) }
+  return all
+}
 
 export state {
   channel: [u32 in 0..=30; 8] = 8
@@ -40,6 +73,8 @@ export fn total(depths: [u32 in 0..=30; 8]) -> u32 { return sum(for d in depths)
 /// How many of the charted depths are deeper than [draft].
 export fn deeper(draft: u32) -> u32 { return count(for d in charted where d > draft) }
 
+property(name: [u8]) { seen(name = name) == seen_long(name = name) }
+
 tick { least = shallowest(depths = channel) }
 
 example {
@@ -53,5 +88,7 @@ example {
   total(depths = own.channel) == 8 * 6 + 5 + 12
   first_at(depths = own.channel, depth = 12) == 6 and first_at(depths = own.channel, depth = 13) == 99
   deeper(draft = 4) == 2 and deeper(draft = 9) == 0
+  seen(name = "tower") == 12 and seen(name = "stick") == 1 and seen(name = "bel") == 0 and seen(name = "") == 0
+  marked(mark = .beacon) == 1 and told() == 8 + 2 + 4
   any(for d in own.channel where d == 12) and not any(for d in own.channel where d == 13)
 }
