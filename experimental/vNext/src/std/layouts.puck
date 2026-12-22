@@ -355,13 +355,17 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Fault {
   return if one.depth > deepest then .deep else .none
 }
 
+// The most numbers that a fact adds up. [pass_facts] refuses a descriptor with more, and those who read the facts of an
+// opened one stop there, so that their time has a limit.
+const most_terms: u32 = 4
+
 // Reads past the facts of a struct of [bytes], and returns whether each names numbers within it.
 fn pass_facts(r: &Reader.Cursor, bytes: u32) -> bool {
   let count = r.half()
   for i in 0..count {
     r.skip(16)
     let terms = r.half()
-    if terms == 0 or terms > 4 { return false }
+    if terms == 0 or terms > most_terms { return false }
     for k in 0..terms {
       let one = term(r = &r)
       if one.bytes == 0 or one.bytes > 8 or one.at + one.bytes > bytes { return false }
@@ -403,7 +407,7 @@ export fn kept(facts: [u8], block: [u8]) -> bool {
     let low = r.long()
     let high = r.long()
     var sum: i128 = wrap((u128(high) << 64) | low)
-    for k in 0..r.half() {
+    for k in 0..min(r.half(), most_terms) {
       let one = term(r = &r)
       wrap(sum += number_at(block = block, one = one) * one.times)
     }
@@ -418,7 +422,7 @@ export fn renew(facts: [u8], block: &[u8], start: [u8]) {
   r.open(facts)
   for i in 0..r.half() {
     r.skip(16)
-    for k in 0..r.half() {
+    for k in 0..min(r.half(), most_terms) {
       let one = term(r = &r)
       let from = start[one.at..] else { return }
       let part = from[0..one.bytes] else { return }
