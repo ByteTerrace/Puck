@@ -435,22 +435,12 @@ export positional fn may_write(c: &Checking.Checking, node: u32) -> bool {
       let what = c.meaning(c.name(c.word(root, 0)))
       let own = c.locals.get(what.at) else Checking.Local()
       if what.means == .local and c.row(own.type).is.form != .plain { return true }
-    } else if kind == .Invoke and not is_plain(&c, c.part(at, 0)) {
+    } else if kind == .Invoke and not c.built_in(at).stays {
       return true
     }
   }
   return false
 }
-
-// Whether what [node] calls only makes a number of others.
-positional fn is_plain(c: &Checking.Checking, node: u32) -> bool {
-  if c.kind(node) != .Name { return false }
-  let text = c.word(node, 0)
-  if Kinds.named(text = text) != none { return true }
-  return any(for one in plain { one == text })
-}
-
-const plain: [[u8]] = ["min", "max", "clamp", "abs", "wrap", "sat", "length"]
 
 /// Forgets what every place holds, since nobody knows what is written.
 export positional fn forget(c: &Checking.Checking) { c.learned.wrote(&c.draft, Learned.Spot(), 0) }

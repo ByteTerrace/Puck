@@ -7,6 +7,7 @@
 /// [Expressions] walks what stands in the loop: between [open] and [close], and what `where` picks behind [choose].
 module Queries
 import Bounds
+import Builtins
 import Checking
 import Draft
 import Kinds
@@ -24,22 +25,8 @@ const nowhere: u32 = Pir.nowhere
 /// The most turns that a loop can say.
 export const most_turns: i64 = greatest(u32)
 
-/// What the turns come to.
-export enum Way { count sum any all less more }
-
-/// The way that [text] names, if it is one.
-export positional fn named(text: [u8]) -> Way? {
-  if text == "count" { return .count }
-  if text == "sum" { return .sum }
-  if text == "any" { return .any }
-  if text == "all" { return .all }
-  if text == "min" { return .less }
-  if text == "max" { return .more }
-  return none
-}
-
 export struct Query {
-  way: Way
+  way: Builtins.Way
   text: u32              /// Its word, as a name.
   node: u32              /// The loop.
   // How it counts.
@@ -74,7 +61,7 @@ export struct Query {
   seen: Checking.Found = Checking.Found()  /// and whether there was one, for the least and the most.
 }
 
-positional fn is_end(way: Way) -> bool { return way == .less or way == .more }
+positional fn is_end(way: Builtins.Way) -> bool { return way == .less or way == .more }
 
 /// Begins a turn of [q], whose ends are known.
 export positional fn open(c: &Checking.Checking, q: &Query) {
@@ -191,7 +178,7 @@ export positional fn add(c: &Checking.Checking, q: &Query, value: Checking.Found
       return Operators.work(&c, Operators.Made(op = .add, mode = .wrap, range = Bounds.full(kind)), q.into, more)
     }
     any { return if value.gives == .nothing then c.number(.bool, 1, c.draft.here()) else value }
-    all { return value }
+    none, all { return value }
     less, more {
       let is_first = Numbers.joined(&c, .complement, q.seen, Checking.Found())
       let own = Operators.held(&c, value)

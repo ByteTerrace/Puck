@@ -6,6 +6,7 @@
 /// them return without doing anything, so nobody has to look whether another one stopped.
 module Checking
 import Bounds
+import Builtins
 import Draft
 import Edited
 import Gains
@@ -33,6 +34,8 @@ export enum Means: u8 {
   type = 4       /// [Checking.structs].
   module = 5     /// A module that is imported.
   later = 6      /// Something of another module that the checker cannot do yet, for what [Checking.names] has there.
+  built_in = 7   /// What the language has by that name: [Builtins.rows].
+  kind = 8       /// A type of single numbers, by its number for [Kinds.nth].
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
@@ -559,13 +562,52 @@ export positional fn is_free(c: &Checking, name: u32) -> bool {
   let what = c.meaning(name)
   // One of a function that the checker did not take too.
   let means = if what.means == .later then (c.meanings.get(what.was) else what).means else what.means
-  return means == .nothing or means == .function
+  return means == .nothing or means == .function or means == .built_in or means == .kind
 }
 
-/// What [name] stands for before a `(`.
+/// What [name] stands for before a `(`, where neither a variable nor a constant can stand.
 export positional fn called(c: &Checking, name: u32) -> Meaning {
-  let what = c.meaning(name)
-  return if what.means == .local then (c.meanings.get(what.was) else what) else what
+  var what = c.meaning(name)
+  while what.means == .local or what.means == .constant bound nowhere {
+    what = c.meanings.get(what.was) else Meaning()
+  }
+  return what
+}
+
+/// Whether the module has given [name] no meaning. The language may have.
+export positional fn is_unsaid(c: &Checking, name: u32) -> bool {
+  let means = c.meaning(name).means
+  return means == .nothing or means == .built_in or means == .kind
+}
+
+// What the name [node], or the one that the call [node] calls, stands for before a `(`.
+positional fn spoken(c: &Checking, node: u32) -> Meaning {
+  let own = if c.kind(node) == .Invoke then c.part(node, 0) else node
+  let kind = c.kind(own)
+  return if kind == .Name or kind == .NamedType then c.called(c.name(c.word(own, 0))) else Meaning()
+}
+
+/// What the language does by the name [node], or by the one that the call [node] calls.
+export positional fn built_in(c: &Checking, node: u32) -> Builtins.BuiltIn {
+  let what = c.spoken(node)
+  if what.means == .kind { return Builtins.converts(c.kind_named(node)) }
+  return Builtins.row(if what.means == .built_in then what.at else 0)
+}
+
+/// The kind that the name [node], or the one that the call [node] calls, has in the language, or `none`.
+export positional fn kind_named(c: &Checking, node: u32) -> Kinds.Kind {
+  let what = c.spoken(node)
+  if what.means != .kind { return .none }
+  return Kinds.nth(what.at) else .none
+}
+
+/// Has the names of the language stand for what it has by them.
+export positional fn speak(c: &Checking) {
+  for k in 1..length(Builtins.rows) { c.mean(c.name(Builtins.rows[k].text), .built_in, u32(k)) }
+  for k in 0..256 {
+    let kind = Kinds.nth(k) else { continue }
+    c.mean(c.name(Kinds.name(of = kind)), .kind, k)
+  }
 }
 
 /// The place that the assignment [node] writes to: `x` in `x = 1`, `x += 1` and `wrap(x += 1)`, and `Slot(p)` in

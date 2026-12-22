@@ -67,7 +67,7 @@ positional fn clause(c: &Checking.Checking, node: u32, number: u32) {
   }
   let text = c.word(node, 1)
   let name = c.name(text)
-  if c.meaning(name).means != .nothing or Kinds.named(text = text) != none {
+  if not c.is_unsaid(name) or c.meaning(name).means == .kind {
     c.stop("not proved: a name of its own", node)
   }
   if number > 63 { c.stop("more than 64 open types", node) }
