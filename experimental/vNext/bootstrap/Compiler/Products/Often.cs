@@ -334,8 +334,8 @@ public sealed class Often {
         const string Read = "read";
         var modules = new Dictionary<string, (Module Code, string Path)?>(StringComparer.Ordinal);
         (Module Code, string Path)? Of(string name) => modules.TryGetValue(name, out var had) ? had : modules[name] = module(name);
-        var code = Bodies.Linked(front.Code, [Read], n => Of(n)?.Code);
-        var (runs, files) = (new List<Run>(), new Dictionary<string, Counted>(StringComparer.Ordinal));
+        var code = Own(Bodies.Linked(front.Code, [Read], n => Of(n)?.Code));
+        var files = new Dictionary<string, Counted>(StringComparer.Ordinal);
         // The longest files first, so that none of them runs alone at the end.
         Parallel.ForEach(sources.OrderByDescending(s => s.Text.Length), new ParallelOptions { MaxDegreeOfParallelism = 6 }, source => {
             var one = new Run("Front", code);
@@ -362,9 +362,9 @@ public sealed class Often {
             run.Steps = long.MaxValue / 2;
             const int TreeAndText = 3;
             if (run.Call(Read, [[System + 64], [bytes.Length], [TreeAndText], [System]])[0][0].IsZero) throw new InvalidOperationException($"`{source.Path}` was not read in the {memory.Length:N0} bytes that this gives it");
-            lock (runs) runs.Add(one);
+            // Each run holds the tables of the whole front end, so it is counted and let go before the next one.
+            using (one) lock (files) one.Into(files, n => n == "Front" ? front.Path : Of(n)?.Path);
         });
-        foreach (var one in runs) one.Into(files, n => n == "Front" ? front.Path : Of(n)?.Path);
         var did = new Played("the reader", 1, files);
         var bytes = did.Encode();
         shelf.Keep("reading", key, () => bytes);
@@ -372,15 +372,23 @@ public sealed class Often {
         return all;
     }
 
+    /// <summary>The code with an instruction of its own at each place, since counts are kept by instruction and lowering can put one in two places.</summary>
+    static Module Own(Module code) {
+        var had = new HashSet<Instr>(ReferenceEqualityComparer.Instance);
+        return code with { Functions = [.. code.Functions.Select(f => f with { Body = Usuals.Mapped(f.Body, i => had.Add(i) ? i : i with { }) })] };
+    }
+
     /// <summary>Whether this counts the job of <see cref="Reading"/>, and not ticks of worlds.</summary>
     public bool Reads { get; private init; }
 
     /// <summary>One interpreter's code, the calls of each function and what each branch and loop did.</summary>
-    sealed record Run(string Module, Module Code) {
+    sealed record Run(string Module, Module Code) : IDisposable {
         Interpreter? run;
 
         /// <summary>An interpreter of the code that counts into this.</summary>
         public Interpreter Watched(byte[] memory, Func<BigInteger, BigInteger[][], BigInteger[][]?>? outside = null) => run = Usuals.Watched(Code, memory, outside);
+
+        public void Dispose() => run?.Dispose();
 
         /// <summary>Adds what ran to the files, by the path that a module has.</summary>
         public void Into(Dictionary<string, Counted> files, Func<string, string?> pathOf) {
@@ -400,12 +408,12 @@ public sealed class Often {
     internal static Played Play(IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct world, ulong ticks) {
         var runs = new List<Run>();
         CallRecords.Play(modules, world, Digest.Of(System.Text.Encoding.UTF8.GetBytes(world.World)), ticks, (b, m, roots, memory) => {
-            var one = new Run(m.Name, Bodies.Linked(m.Pir!, roots, n => modules.GetValueOrDefault(n)?.Pir));
+            var one = new Run(m.Name, Own(Bodies.Linked(m.Pir!, roots, n => modules.GetValueOrDefault(n)?.Pir)));
             runs.Add(one);
             return one.Watched(memory).Within(CallRecords.MostSteps);
         });
         var files = new Dictionary<string, Counted>(StringComparer.Ordinal);
-        foreach (var one in runs) one.Into(files, n => modules.GetValueOrDefault(n)?.Symbol?.Source.Path);
+        foreach (var one in runs) using (one) one.Into(files, n => modules.GetValueOrDefault(n)?.Symbol?.Source.Path);
         return new(world.World, ticks, files);
     }
 }

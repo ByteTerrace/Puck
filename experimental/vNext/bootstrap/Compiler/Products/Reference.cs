@@ -202,7 +202,8 @@ public sealed partial class ReferencePages {
     }
 
     string Price(Entry e) {
-        if (e.Page.Symbol is not { } symbol || e.Item.Kind != SyntaxKind.Function) return "";
+        // No tick runs the compiler, and the model walks its loops in loops for minutes.
+        if (e.Page.Symbol is not { } symbol || e.Item.Kind != SyntaxKind.Function || IsCompiler(e.Page)) return "";
         const string label = "Steam Deck estimate";
         if (e.Item.Child(SyntaxKind.Where) is not null) {
             var versions = Versions(e.Name, symbol).Select(v => v.Function).Where(f => !f.Effect.HasFlag(Effect.Gpu) && !f.Effect.HasFlag(Effect.Node));

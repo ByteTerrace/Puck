@@ -229,7 +229,7 @@ public sealed partial class ReferencePages {
                 say($"  This function {Does(function.Effect)}.");
                 var calls = n.Page.Out.Where(o => o.Name.Owner == name && o.Name.Use == Uses.Calls).Select(o => o.To == n.Page ? o.Name.Name : $"{o.To.Name}.{o.Name.Name}").Distinct().ToList();
                 if (calls.Count > 0) say($"  Calls: {string.Join(", ", calls)}.");
-                if (!function.Effect.HasFlag(Pir.Effect.Gpu)) {
+                if (!function.Effect.HasFlag(Pir.Effect.Gpu) && !made.IsCompiler(n.Page)) {
                     var (cost, time) = made.Estimate(n.Page, name!);
                     var of = n.Page.Syntax.Tree.Source;
                     if (n.Page.Symbol.Numbers.Count > 0 && name is "tick" or "begin") time += " (using default module numbers; run `puckc compose` for per-instance estimates)";
