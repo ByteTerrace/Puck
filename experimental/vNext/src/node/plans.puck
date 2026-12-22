@@ -1010,6 +1010,9 @@ export fn step_of(p: &Plan, block: u32) -> u64? {
   return none
 }
 
+/// Returns whether a switch added a step whose `begin` has not run yet.
+export fn has_fresh(p: &Plan) -> bool { return any(for step in p.steps where step.start != null and step.fresh != 0) }
+
 /// Runs `begin` of every step before tick 1, and of newly added steps at tick [t] after a switch.
 export fn start(p: &Plan, t: u64) {
   let steps = p.steps
