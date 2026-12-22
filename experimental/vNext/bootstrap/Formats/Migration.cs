@@ -199,7 +199,10 @@ public static class Arena {
             foreach (var (pool, at, way) in Measure.Pools(d.Root, d.Rule)) {
                 var from = new ByteWriter().Str(b.Was.Count > 0 ? b.Was[0] : b.Key);
                 foreach (var step in way) _ = step is string key ? from.Str(key) : from.U32((uint)step);
-                Hash.Tagged("puck.population.v1", from.U64(tick).ToArray()).Bytes[..4].CopyTo(arena.AsSpan((int)b.Offset + at + Measure.Number(pool, d.Rule)));
+                // A static pool keeps its number in the upper half of 64 bits, with zero below: what a running world numbers from counts up there.
+                var number = (int)b.Offset + at + Measure.Number(pool, d.Rule);
+                arena.AsSpan(number, 4).Clear();
+                Hash.Tagged("puck.population.v1", from.U64(tick).ToArray()).Bytes[..4].CopyTo(arena.AsSpan(number + 4));
             }
         }
     }
@@ -593,7 +596,7 @@ public static class Derive {
                         ops.Add(new MigrationOp.Shrink((uint)oAt, (uint)op.Capacity, (uint)np.Capacity, $"{instance}/{path}"));
                     }
                     ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)(8 * Math.Min(o1.Words, n1.Words))));
-                    ops.Add(new MigrationOp.CopyBytes((uint)(oAt + Measure.Number(op, rule)), (uint)(nAt + Measure.Number(np, rule)), 4));
+                    ops.Add(new MigrationOp.CopyBytes((uint)(oAt + Measure.Number(op, rule)), (uint)(nAt + Measure.Number(np, rule)), 8));
                     // In the last copied occupancy word, the shrink check clears no bits. It refuses any occupied slot being removed.
                     ops.Add(new MigrationOp.CopyBytes((uint)(oAt + o1.Generations), (uint)(nAt + n1.Generations), (uint)(4 * keep)));
                     if (op.Element == np.Element) {

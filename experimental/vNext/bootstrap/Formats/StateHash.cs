@@ -94,7 +94,8 @@ public static class Restore {
             case PoolType p: {
                 var (words, gens, slots, stride, _) = Measure.Pool(p, rule);
                 Cover(covered, at, 8 * words);
-                Cover(covered, at + gens, 4 * p.Capacity + 4);  // And the number of the pool.
+                Cover(covered, at + gens, 4 * p.Capacity);
+                Cover(covered, at + Measure.Number(p, rule), 8);  // The number of the pool.
                 for (var i = 0; i < p.Capacity; i++) {
                     var word = BinaryPrimitives.ReadUInt64LittleEndian(b[(at + 8 * (i / 64))..]);
                     var slot = at + slots + i * stride;

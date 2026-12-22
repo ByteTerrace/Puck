@@ -155,7 +155,7 @@ public sealed partial class Checker {
     static Expr Occupancy(MemoryRead at, Ty.Population p, bool writes) => View(new Ty.View(Ty.U64, writes), at.At, Constant(Ty.U64, p.Rows));
     static Expr Generation(MemoryRead at, Ty.Population p, bool writes) => View(new Ty.View(Ty.U32, writes), Past(at.At, OffsetIn(p, AgesAt)), Constant(Ty.U64, p.Count));
     static Expr GenerationOf(MemoryRead at, Ty.Population p, Expr place) => new MemoryRead(Ty.U32, new Advance(Past(at.At, OffsetIn(p, AgesAt)), place, 4)) { Viewed = true };
-    static Expr NumberOf(MemoryRead at, Ty.Population p) => new MemoryRead(Ty.U32, Past(at.At, OffsetIn(p, NumberAt))) { Viewed = true };
+    static Expr NumberOf(MemoryRead at, Ty.Population p) => new MemoryRead(Ty.U64, Past(at.At, OffsetIn(p, NumberAt))) { Viewed = true };
     Expr MemberAt(MemoryRead at, Ty.Population p, Expr place) {
         var member = new Advance(Past(at.At, OffsetIn(p, MembersAt)), place, new Ty.View(p.Element, false).Stride);
         if (Waiting(p.Element)) members[member] = (at, p, place);
@@ -231,7 +231,7 @@ public sealed partial class Checker {
     });
 
     /// <summary>Whether the member lives that <paramref name="id"/> names.</summary>
-    Expr Lives(Syntax s, MemoryRead at, Ty.Population p, Expr id) => Once(id, name => new Logic(true, new Comparison(Cmp.Eq, Part(name, Ty.U32, NumberAt, 1, -1), NumberOf(at, p)), Placing("is_live", s, at, Occupancy(at, p, false), Generation(at, p, false), Part(name, p.Name.Members[0].Type, 0, 1, -1), Part(name, Ty.U32, AgesAt, 1, -1))));
+    Expr Lives(Syntax s, MemoryRead at, Ty.Population p, Expr id) => Once(id, name => new Logic(true, new Comparison(Cmp.Eq, Part(name, Ty.U64, NumberAt, 1, -1), NumberOf(at, p)), Placing("is_live", s, at, Occupancy(at, p, false), Generation(at, p, false), Part(name, p.Name.Members[0].Type, 0, 1, -1), Part(name, Ty.U32, AgesAt, 1, -1))));
 
     /// <summary>Whether a call adds a member. As a line of an example it says that there was room.</summary>
     bool Adds(Syntax s) => s.Kind == SyntaxKind.Invoke && s.Nodes[0] is { Kind: SyntaxKind.Select } to && to.Token(TokenKind.Name) is { } name && to.TextOf(name) == "add" && PopulationAt(to.Nodes[0]) is not null;

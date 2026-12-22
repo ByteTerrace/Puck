@@ -58,9 +58,11 @@ const most_slots: u32 = 1048576
 fn ages(slots: u32 in 0..=most_slots) -> u32 in 0..=1 << 23 {
   return slots / 64 * 8 + (if slots % 64 != 0 then 8 else 0) + slots * 4
 }
+// Bytes of a pool before its number of 64 bits, which stands on an 8-byte boundary behind the generations.
+fn numbered(slots: u32 in 0..=most_slots) -> u32 in 0..=(1 << 23) + 8 { return Integers.align_down(x = ages(slots = slots) + 7, to = 8) }
 // Bytes of a pool before its slots.
-fn heads(slots: u32 in 0..=most_slots) -> u32 { return ages(slots = slots) + 4 }
-const handle_bytes: u32 = 12       // Slot, generation, and the number of the pool.
+fn heads(slots: u32 in 0..=most_slots) -> u32 { return numbered(slots = slots) + 8 }
+const handle_bytes: u32 = 16       // Slot and generation, of 32 bits, and the number of the pool, of 64.
 fn width(kind: u32) -> u32 { return if kind < length(widths) then widths[kind] else 0 }
 fn rounded(n: u64, align: u32) -> u64 { return wrap(wrap(n + align - 1) / max(align, 1) * align) }
 
@@ -76,7 +78,7 @@ export fn open(v: &Layout, types: &[Type], text: [u8]) -> Refusals.Why {
   v.root = Reader.word(r = &r)
   v.runs = Reader.word(r = &r)
   if r.cut { return .layout_cut }
-  if magic != 0x0159414c4b435550 { return .layout_magic }
+  if magic != 0x0259414c4b435550 { return .layout_magic }
   if rule != 1 { return .type_kind }
   if count == 0 or v.root != wrap(count - 1) { return .type_index }
   let all = types[0..count] else { return .layout_cut }
@@ -256,7 +258,7 @@ fn measured(v: &Layout, r: &Reader.Cursor, i: u32) -> Refusals.Why {
     Reader.skip_string(r = &r)
     one.count = Reader.word(r = &r)
     one.bytes = handle_bytes
-    one.align = 4
+    one.align = 8
     return .none
   }
   if one.kind == .pool {
@@ -523,8 +525,12 @@ export fn number(types: [Type], text: [u8], block: &[u8], instance: [u8], tick: 
   while advance(w = &w) bound 4294967295 {
     let one = types[w.type] else { return }
     if one.kind != .pool { continue }
-    let at = u64(w.at) + ages(slots = min(one.count, most_slots))
-    let place = &block[at..at + 4] else { return }
+    // The upper half of the number: a static pool has zero below, and what a running world numbers counts there.
+    let at = u64(w.at) + numbered(slots = min(one.count, most_slots))
+    let below = &block[at..at + 4] else { return }
+    Views.clear(of = below)
+    let upper: u64 = at + 4 else { return }
+    let place = &block[upper..upper + 4] else { return }
     let h = stack(Sha256.Hasher)
     Programs.number(h = &h, instance = instance)
     for k in 0..w.depth {

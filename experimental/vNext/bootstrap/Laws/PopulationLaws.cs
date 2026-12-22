@@ -522,7 +522,7 @@ static class PopulationLaws {
         WorldProduct? before = null;
         byte[] arena = [];
         var layouts = new Dictionary<Digest, LayoutDescriptor>();
-        var seen = new List<(uint? Left, uint Right)>();
+        var seen = new List<(ulong? Left, ulong Right)>();
         foreach (var (rooms, k) in new[] { "left: Pond() right: Pond()", "right: Pond()", "left: Pond() right: Pond()" }.Select((r, k) => (r, k))) {
             var made = session.Compile([new Source("ponds.puck", $"{Pond}world ponds {{ rate 60 {rooms} budget {{ cpu 64 KiB, gpu 1 MiB }} }}\n"), Standard("populations"), Standard("views")], true);
             Assert.True(made.Succeeded, string.Join('\n', made.Diagnostics));
@@ -531,8 +531,8 @@ static class PopulationLaws {
             foreach (var l in world.Layouts) layouts[l.Key] = l.Value;
             arena = k == 0 ? Arena.Genesis(world.Plan, d => layouts[d]) : Arena.Migrate(world.Plan.MigrationFrom(before!.Plan.ArenaDigest)!, arena, world.Plan, d => layouts[d], (ulong)(10 * k));
             before = world;
-            uint? Of(string room) => world.Plan.Blocks.FirstOrDefault(b => b.Key == room) is { } b && layouts[b.Layout].Locate("fish") is (var at, PoolType pool)
-                ? BitConverter.ToUInt32(arena, (int)b.Offset + at + Measure.Number(pool, LayoutRule.State)) : null;
+            ulong? Of(string room) => world.Plan.Blocks.FirstOrDefault(b => b.Key == room) is { } b && layouts[b.Layout].Locate("fish") is (var at, PoolType pool)
+                ? BitConverter.ToUInt64(arena, (int)b.Offset + at + Measure.Number(pool, LayoutRule.State)) : null;
             seen.Add((Of("left"), Of("right")!.Value));
         }
         Assert.True(seen[0].Left != seen[0].Right, "two rooms of one kind have one number");
@@ -719,7 +719,7 @@ static class PopulationLaws {
             }
             var block = plan.Blocks[1];
             if ((t - 1) % Leg == 0) {
-                var numbers = Measure.Pools(layouts[block.Layout].Root, LayoutRule.State).Select(p => BitConverter.ToUInt32(arena, (int)block.Offset + p.At + Measure.Number(p.Pool, LayoutRule.State))).ToList();
+                var numbers = Measure.Pools(layouts[block.Layout].Root, LayoutRule.State).Select(p => BitConverter.ToUInt64(arena, (int)block.Offset + p.At + Measure.Number(p.Pool, LayoutRule.State))).ToList();
                 Assert.True(numbers.Distinct().Count() == numbers.Count && !numbers.Contains(0), $"tick {t}: populations share a number: {string.Join(' ', numbers)}");
             }
             var memory = new byte[Measure.Round((int)block.Size, 8) + 40];
