@@ -356,7 +356,10 @@ export positional fn table(c: &Checking.Checking, node: u32) -> u32 {
 /// The type that [node] says.
 export positional fn said(c: &Checking.Checking, node: u32) -> Checking.Said {
   if c.kind(node) != .MaybeType { return named_type(&c, node) }
-  return Checking.Said(type = Payloads.optional_type(&c, named_type(&c, c.part(node, 0)).type, node))
+  let of = named_type(&c, c.part(node, 0)).type
+  // Nobody knows how many bytes an open type has, so only a result can be one of these or none.
+  if Opens.is_open(&c, of) { c.stop(.type_whose_size_is_known, node) }
+  return Checking.Said(type = Payloads.optional_type(&c, of, node))
 }
 
 positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
@@ -1940,6 +1943,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
       return never(&c, .name_for_each_argument, one)
     }
     let type = if with == 0 then param.type else Records.said(&c, Opens.closed(&c, param.type.type, with))
+    if with != 0 and Opens.is_flagged(&c, param.type.type, type.type) { return never(&c, .optional_views, one) }
     if Handed.is_one(&c, type.type) {
       c.kept.push(&c.gives_over, Checking.Give(node = value, type = type.type, nth = nth))
       continue
@@ -2652,10 +2656,11 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   if found.type == to.type and found.gives == .parts { return found }
   let was_kept = found.gives == .parts and not Records.is_eager(&c, found)
   let all = Places.seen(&c, standing(&c, found))
-  if all.of == 0 or c.row(all.of).same != c.row(want.of).same {
+  let writes = want.marks & .writes != .none
+  if all.of == 0
+      or not (if writes then c.row(all.of).same == c.row(want.of).same else Borrows.shows(&c, all.of, want.of)) {
     return never(&c, .view_of_the_type_of_its_place, node)
   }
-  let writes = want.marks & .writes != .none
   if writes and not all.at.writes { return never(&c, .view_that_can_be_written, node) }
   if want.marks & .sized != .none and c.range(all.length) != Bounds.exactly(want.count) {
     return never(&c, .view_of_as_many_elements, node)
@@ -2748,6 +2753,11 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
   if to.kind == .none {
     let found = lying(&c, expression(&c, node, Checking.Want(type = to.type, several = true)))
     if not c.goes_on() or (found.gives == .parts and Records.are_alike(&c, found, to.type)) { return found }
+    if found.gives == .parts and c.row(to.type).is.form == .record and Records.stands_for(&c, found.type, to.type) {
+      var own = found
+      own.type = to.type
+      return own
+    }
     return never(&c, .value_of_the_type_of_its_place, node)
   }
   let want = Checking.Want(type = to.type, kind = to.kind, exact = to.kind.is_integer())
@@ -2948,7 +2958,8 @@ positional fn rather(
   let no = c.draft.shut(was)
   if not c.goes_on() { return Checking.Found() }
   let one = if is_whole then own.whole else own.value
-  let made = if other.gives == .parts then Records.choice(&c, own.there, one, other, yes, no, .guessed)
+  let answers: Pir.Answers = if Records.is_by_length(&c, found.type) then .learnt else .guessed
+  let made = if other.gives == .parts then Records.choice(&c, own.there, one, other, yes, no, answers)
       else choice(&c, own.there, one, other, yes, no, Checking.Want(type = to.type, kind = to.kind), node)
   return Optionals.kept(&c, made)
 }
