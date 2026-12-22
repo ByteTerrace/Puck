@@ -8,11 +8,11 @@ Angles.sincos_half by the worlds                   14.6                14.5  3.8
 BigIntegers.add                                    9.5 + 2.3 each      9.5 + 2.3 each
 BigIntegers.bits                                   4.5 + 0.6 each      4.5 + 0.6 each
 BigIntegers.compare                                7.1 + 2.0 each      7.1 + 2.0 each
-BigIntegers.divide                                 0.0 + 1678.5 each   0.0 + 1695.1 each
+BigIntegers.divide                                 0.0 + 1552.1 each   0.0 + 1552.1 each
 BigIntegers.divide_word                            6.3 + 9.1 each      6.3 + 27.1 each
-BigIntegers.multiply                               0.0 + 263.3 each    0.0 + 263.3 each
+BigIntegers.multiply                               0.0 + 268.7 each    0.0 + 268.7 each
 BigIntegers.multiply_add                           9.5 + 1.2 each      9.5 + 1.2 each
-BigIntegers.read_decimal                           0.0 + 354.0 each    0.0 + 354.0 each
+BigIntegers.read_decimal                           0.0 + 361.3 each    0.0 + 361.3 each
 BigIntegers.set                                    1.1 + 0.5 each      1.1 + 0.5 each
 BigIntegers.shift_left                             9.3 + 4.8 each      9.3 + 4.8 each
 BigIntegers.shift_right                            8.6 + 4.4 each      8.6 + 4.4 each
@@ -83,8 +83,8 @@ Boxes.shortest_exit                                11.2                13.5
 Boxes.shortest_exit usual                          8.1                 13.5  jumps 0.85 0.15 0.35 0.65 0.58 0.42, none 0.85
 Boxes.union for 2 lanes                            2.2                 2.2
 Boxes.union for 3 lanes                            3.8                 3.8
-BroadPhase.build                                   8306.0 + 97.2 each  8306.0 + 112.7 each
-BroadPhase.build usual                             1331.5              8306.0 + 112.7 each  jumps 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.50 0.50 0.50 0.50 1.00 1.00 1.00 1.00 1.00 0.97 0.00 1.00 0.03 0.97 1.00 1.00 0.97 0.00 0.50 0.50 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.33 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00, none 0.00, turns 32.0 32.0 31.0 32.0 1.0 31.0 32.0 8.0 3.0 32.0 0.0 0.0 0.0 0.0 32.0 256.0 32.0
+BroadPhase.build                                   8240.5 + 97.6 each  8240.5 + 113.0 each
+BroadPhase.build usual                             1326.5              8240.5 + 113.0 each  jumps 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.50 0.50 0.50 0.50 1.00 1.00 1.00 1.00 1.00 0.97 0.00 1.00 0.03 0.97 1.00 1.00 0.97 0.00 0.50 0.50 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.33 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00, none 0.00, turns 32.0 32.0 31.0 32.0 1.0 31.0 32.0 8.0 3.0 32.0 0.0 0.0 0.0 0.0 32.0 256.0 32.0
 BroadPhase.pairs                                   0.0 + 23103.9 each  0.0 + 23491.5 each
 BroadPhase.pairs usual                             13436.0             0.0 + 23491.5 each  jumps 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.47 0.93 0.00 0.14 0.51 0.00 0.53 1.00 0.27 1.00 1.00 0.59 1.00 0.17 0.83 1.00 1.00 0.59 0.41 1.00 1.00 1.00 1.00 1.00 1.00 0.06 0.94 0.80 0.20 0.00 1.00 1.00 1.00 0.34 1.00 1.00, none 0.00, turns 32.0 3.0 3.0 5.1 4.3 1.3 1.5 9.0
 BroadPhase.query                                   0.0 + 809765.0 each  0.0 + 951556.5 each
@@ -97,7 +97,7 @@ Bytes.decode_hex                                   1.5 + 2.6 each      1.5 + 2.6
 Bytes.equal                                        4.9 + 0.3 each      4.9 + 0.3 each
 Bytes.equal by the worlds                          3.1                 4.9 + 0.3 each  0.00 a tick, 2.9 with `count` written in
 Bytes.fill                                         3.5 + 0.3 each      3.5 + 0.3 each
-Bytes.fill by the worlds                           205.3               3.5 + 0.3 each  0.05 a tick, 205.1 with `value` written in
+Bytes.fill by the worlds                           205.3               3.5 + 0.3 each  0.05 a tick, 54.2 with `value` written in
 Bytes.is_zero                                      4.9 + 0.3 each      4.9 + 0.3 each
 Bytes.write_decimal                                36.1                36.1
 Chance.below                                       1.1                 1.1
@@ -203,12 +203,12 @@ Lists.shuffle                                      0.0                 0.0
 Lists.swap_remove                                  0.0                 0.0
 Lists.used                                         0.0                 0.0
 Maps.capacity                                      2.5                 2.5
-Maps.clear                                         1.4 + 0.3 each      1.4 + 0.3 each
+Maps.clear                                         1.6 + 0.3 each      1.6 + 0.3 each
 Maps.fits                                          0.9                 0.9
 Maps.hash_text                                     5.0 + 1.8 each      5.0 + 1.8 each
 Maps.hash_u64                                      1.9                 1.9
 Maps.insert                                        8.5 + 0.7 each      8.5 + 0.7 each
-Maps.move_into                                     0.0 + 205.9 each    0.0 + 205.9 each
+Maps.move_into                                     0.0 + 203.4 each    0.0 + 203.4 each
 Morton.decode2                                     7.5                 7.5
 Morton.decode3                                     8.9                 8.9
 Morton.encode2                                     4.1                 4.1
@@ -225,8 +225,8 @@ Noise.value3 for fixed64                           52.6                52.6
 Noise.value_and_gradient for fixed64               21.9                21.9
 Noise.value_and_gradient3 for fixed64              54.4                54.4
 P384.check_signature                               18.0                18.0
-P384.on_curve                                      315.9               315.9
-P384.verify                                        699397.6 + 602.6 each  699397.6 + 602.6 each
+P384.on_curve                                      323.4               323.4
+P384.verify                                        699454.0 + 602.6 each  699454.0 + 602.6 each
 Populations.allocate                               6.5 + 2.0 each      6.5 + 2.0 each
 Populations.allocate by the worlds                 8.2                 6.5 + 2.0 each  0.01 a tick
 Populations.clear                                  0.0 + 11306.8 each  0.0 + 11306.8 each

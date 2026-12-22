@@ -229,6 +229,8 @@ public static class Listing {
         1 FB 66 0 2 0 *|vpsubq|ry, vy, my
         1 FD 66 0 2 0 *|vpaddw|ry, vy, my
         1 FE 66 0 2 0 *|vpaddd|ry, vy, my
+        2 29 66 0 2 0 *|vpcmpeqq|ry, vy, my
+        2 37 66 0 2 0 *|vpcmpgtq|ry, vy, my
         2 3A 66 0 1 0 *|vpminuw|rx, vx, mx
         2 3A 66 0 2 0 *|vpminuw|ry, vy, my
         2 3B 66 0 2 0 *|vpminud|ry, vy, my

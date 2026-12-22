@@ -5,7 +5,7 @@ using Puck.Pir;
 namespace Puck.Compiler;
 
 /// <summary>
-/// Runs 32 steps of a loop over bytes at once, or 16 over <c>u16</c>, or 8 over <c>u32</c>, one in each lane of 32 bytes (<see cref="PType.Full"/>), where <see cref="Apart"/> says that its steps are free of each other.
+/// Runs 32 steps of a loop over bytes at once, or 16 over <c>u16</c>, 8 over <c>u32</c> or 4 over <c>u64</c>, one in each lane of 32 bytes (<see cref="PType.Full"/>), where <see cref="Apart"/> says that its steps are free of each other.
 /// </summary>
 /// <remarks>
 /// A block of steps needs each load and store to go through memory one number after the other, all of one size, and each value that is stored to be worked out in as many bits. What depends only on the
@@ -30,10 +30,6 @@ public sealed class Abreast {
     /// <summary>The loop cannot be turned. It is left as it was.</summary>
     sealed class Unfit : Exception;
 
-    static readonly AsyncLocal<bool> left = new();
-    /// <summary>For the law alone: leaves every loop as it is, so that both forms can be priced.</summary>
-    public static bool Left { get => left.Value; set => left.Value = value; }
-
     readonly Module module;
     readonly Function function;
     int copies;
@@ -42,7 +38,7 @@ public sealed class Abreast {
     Abreast(Module module, Function function) => (this.module, this.function) = (module, function);
 
     public static Function Run(Module module, Function f) {
-        if (Left || !Rewrite.All(f.Body).Any(i => i is Loop l && Fits(l))) return f;
+        if (!Rewrite.All(f.Body).Any(i => i is Loop l && Fits(l))) return f;
         // Threaded exits leave a condition where its answer is known, and value numbering drops the checks that hold anyway and hoists what each step would work out again.
         var clean = Values.Run(module, Exits.Run(f), told: true);
         var pass = new Abreast(module, clean);
@@ -58,7 +54,7 @@ public sealed class Abreast {
 
     /// <summary>What one lane holds for all that the loads and stores among <paramref name="all"/> move, or null if they differ or no lane does.</summary>
     static Kind? Each(IEnumerable<Instr> all) => all.Select(i => i switch { Load x => x.Result.Type, Pir.Store x => x.Stored.Type, _ => null }).OfType<PType>()
-        .Select(t => t.IsVector ? Kind.Ptr : t.Kind == Kind.Bool ? Kind.U8 : t.Kind).Distinct().ToList() is [Kind.U8 or Kind.U16 or Kind.U32] and var only ? only[0] : null;
+        .Select(t => t.IsVector ? Kind.Ptr : t.Kind == Kind.Bool ? Kind.U8 : t.Kind).Distinct().ToList() is [Kind.U8 or Kind.U16 or Kind.U32 or Kind.U64] and var only ? only[0] : null;
 
     /// <summary>Whether <paramref name="l"/> could be turned once the functions that it calls stand in it: it has a known count, stores numbers of one size if any, and has no loop inside.</summary>
     public static bool May(Loop l) => l is { Index: true, Results.Count: 0, Bound: <= Most } && Rewrite.All(l.Body).ToList() is var all && !all.Exists(i => i is Loop)
@@ -741,9 +737,9 @@ public sealed class Abreast {
             static bool Holds(PType t, PType of) => t.IsInt && (of.Kind == Kind.Bool || !of.IsSigned && Int.MaxOf(t.Kind) >= Int.MaxOf(of.Kind));
         }
 
-        /// <summary>A sum held to what a lane holds, and a difference held to zero. Lanes of 32 bits have no instruction for either.</summary>
-        Value More(Value a, Value b) => Each != Kind.U32 ? Two(Arith.Add, Mode.Sat, a, b) : Two(Arith.Add, Mode.Wrap, a, Two(Arith.Min, Mode.Proved, b, Two(Arith.Xor, Mode.Proved, a, Whole(Top))));
-        Value Less(Value a, Value b) => Each != Kind.U32 ? Two(Arith.Sub, Mode.Sat, a, b) : Two(Arith.Sub, Mode.Wrap, Two(Arith.Max, Mode.Proved, a, b), b);
+        /// <summary>A sum held to what a lane holds, and a difference held to zero. Lanes of 32 and 64 bits have no instruction for either.</summary>
+        Value More(Value a, Value b) => Each is Kind.U8 or Kind.U16 ? Two(Arith.Add, Mode.Sat, a, b) : Two(Arith.Add, Mode.Wrap, a, Two(Arith.Min, Mode.Proved, b, Two(Arith.Xor, Mode.Proved, a, Whole(Top))));
+        Value Less(Value a, Value b) => Each is Kind.U8 or Kind.U16 ? Two(Arith.Sub, Mode.Sat, a, b) : Two(Arith.Sub, Mode.Wrap, Two(Arith.Max, Mode.Proved, a, b), b);
         Value Shifted(Arith op, Value a, BigInteger by) => Two(op, op == Arith.Shl ? Mode.Wrap : Mode.Proved, a, One(by));
 
         /// <summary>Lanes that hold the low bits of <paramref name="v"/>, as many as a lane has.</summary>
@@ -756,7 +752,8 @@ public sealed class Abreast {
                 _ when !v.Type.IsInt || v.Type.Width < Bits => Exact(v),
                 _ when Fixed(v) && v.Type.Kind != Each => Spread(v, one => Add(x => new Conversion(x, ConvertOp.Wrap, one), PType.Of(Each))),
                 Binary { Op: Arith.Add or Arith.Sub or Arith.And or Arith.Or or Arith.Xor, Mode: not Mode.Sat } x => Two(x.Op, x.Op is Arith.Add or Arith.Sub ? Mode.Wrap : Mode.Proved, Low(x.A), Low(x.B)),
-                Binary { Op: Arith.Mul, Mode: not Mode.Sat } x when Each != Kind.U8 => Two(x.Op, Mode.Wrap, Low(x.A), Low(x.B)),
+                // Lanes of 64 bits have no product below AVX-512.
+                Binary { Op: Arith.Mul, Mode: not Mode.Sat } x when Each is Kind.U16 or Kind.U32 => Two(x.Op, Mode.Wrap, Low(x.A), Low(x.B)),
                 Binary { Op: Arith.Shl } x when Each != Kind.U8 && Known(x.B) is { } by && by < Bits => Shifted(x.Op, Low(x.A), by),
                 Binary { Op: Arith.Mul or Arith.Shl } => throw new Unfit(),
                 Conversion { Op: ConvertOp.Convert or ConvertOp.Wrap, A.Type.IsInt: true } x => Low(x.A),
