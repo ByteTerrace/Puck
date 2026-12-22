@@ -420,7 +420,12 @@ export positional fn mark(l: &Learned) -> Mark {
 }
 
 /// Takes back all that was learned since [to], and keeps it.
-export positional fn leave(l: &Learned, d: &Draft.Draft, to: Mark) -> Kept {
+export positional fn leave(l: &Learned, d: &Draft.Draft, to: Mark) -> Kept { return l.take(&d, to, true) }
+
+/// The same for whom comes back to where all of that was, before any code that is not behind it.
+export positional fn put_off(l: &Learned, d: &Draft.Draft, to: Mark) -> Kept { return l.take(&d, to, false) }
+
+positional fn take(l: &Learned, d: &Draft.Draft, to: Mark, goes: bool) -> Kept {
   var kept = Kept(
     facts = Pir.Span(at = l.kept_facts.count),
     ranges = Pir.Span(at = l.kept_ranges.count),
@@ -429,7 +434,7 @@ export positional fn leave(l: &Learned, d: &Draft.Draft, to: Mark) -> Kept {
   let room = &d.code.room
   for k in to.memory..max(l.memory.count, to.memory) {
     var held = l.memory.get(k) else { break }
-    held.is_gone = held.is_gone or held.since > to.names
+    held.is_gone = held.is_gone or (goes and held.since > to.names)
     room.push(&l.kept_memory, held)
   }
   l.memory.count = min(l.memory.count, to.memory)

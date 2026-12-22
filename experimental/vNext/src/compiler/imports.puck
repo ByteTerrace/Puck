@@ -313,7 +313,10 @@ positional fn types(c: &Checking.Checking, type: u32) {
   for nth in 0..all.count {
     let one = c.numbers.get(wrap(all.at + nth)) else { break }
     let open = if one.kind == .open then wrap(u16(c.row(one.type).is.count)) else 0
-    c.kept.push(&c.module.types, if one.kind == .open then Pir.Type(kind = .open, open = open) else Pir.single(kind = one.kind))
+    c.kept.push(
+      &c.module.types,
+      if one.kind == .open then Pir.Type(kind = .open, open = open) else Pir.single(kind = one.kind),
+    )
   }
 }
 
