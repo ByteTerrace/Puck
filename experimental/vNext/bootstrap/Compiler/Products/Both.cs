@@ -56,6 +56,8 @@ static class Both {
         var rows = new ConcurrentBag<Row>();
         var whole = new ConcurrentBag<string>();
         var times = new ConcurrentDictionary<string, TimeSpan>(StringComparer.Ordinal);
+        // Before the clock runs, or threads that begin together each write all of them.
+        Parallel.ForEach(all.Values, m => _ = m.Interface.Encoded);
         Parallel.ForEach(ours, name => {
             var m = all[name];
             using var tree = Front.Parse(m.Source!, new Diagnostics());
