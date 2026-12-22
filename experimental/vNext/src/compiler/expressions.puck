@@ -1447,10 +1447,14 @@ positional fn walked(c: &Checking.Checking, q: &Queries.Query, over: u32) {
   q.each = c.name(c.word(q.node, 1))
 }
 
-/// Whether [node] is a name that never changes, or the length of what goes by one.
+/// Whether [node] is a name that never changes or a member of what has one, or the length of that.
 export positional fn is_steady(c: &Checking.Checking, node: u32) -> bool {
   let is_length = c.kind(node) == .Invoke and c.built_in(node).does == .length
   let name = if is_length then c.part(c.part(c.part(node, 1), 0), 0) else node
+  if c.kind(name) == .Select {
+    let place = Records.place(&c, name)
+    return place.locals.count > 0 and place.lane == nowhere and not place.changes
+  }
   if c.kind(name) != .Name { return false }
   let what = c.meaning(c.name(c.word(name, 0)))
   return what.means != .local or not (c.locals.get(what.at) else Checking.Local()).changes

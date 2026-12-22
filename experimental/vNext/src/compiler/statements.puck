@@ -444,7 +444,7 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
     let value = Matches.value_of(&c, at)
     let leaves = if was == .given then false
         else if now.part == .given then may_leave(&c, value)
-        else if ran == .turns then may_return(&c, body(&c, at))
+        else if ran == .turns then may_return(&c, body(&c, at)) and is_left(&c)
         else may_leave(&c, if ran == .past then past(&c, at) else at) and has_left(&c, before)
     let from = if now.part == .whole then next else at
     if from != nowhere and now.part == .given and c.kind(value) == .Block {
@@ -469,6 +469,12 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
 // Whether something since wrote `left`, which was [before]. An `else` that nothing leads to does not.
 positional fn has_left(c: &Checking.Checking, before: u32) -> bool {
   return not c.leaves or c.dead or (c.locals.get(c.left) else Checking.Local()).value != before
+}
+
+// Whether `left` may be another number than 0 here.
+positional fn is_left(c: &Checking.Checking) -> bool {
+  let left = (c.locals.get(c.left) else Checking.Local()).value
+  return not c.leaves or c.draft.code.step(c.draft.code.maker(left)).op != .constant
 }
 
 positional fn nested(
@@ -1811,15 +1817,20 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
   if l.asks == nowhere and l.end.gives == .value and c.range(l.first).high <= sat(c.range(l.end).low + l.extra) {
     Turns.pace(&c, &l, l.end.value, l.extra)
   }
-  if l.leaves and c.goes_on() { left_behind(&c, l.body) }
+  if l.leaves and c.goes_on() { left_behind(&c, &l) }
   c.merged.count = min(c.merged.count, from)
   c.pairs.count = min(c.pairs.count, pairs)
 }
 
 // Behind a loop only a `return` in it still counts.
-positional fn left_behind(c: &Checking.Checking, body: u32) {
+positional fn left_behind(c: &Checking.Checking, l: &Turns.Loop) {
   let zero = c.draft.constant(.u32, 0, c.labels.c)
-  if not may_return(&c, body) {
+  // A loop that never gives the function its result has it no more among what it takes along.
+  let has_result = c.gives.type != 0
+  let gives_it = any(for k in 0..l.merged.count {
+    is_result(&c, c.merged.get(wrap(l.merged.at + k)) else nowhere)
+  })
+  if not may_return(&c, l.body) or (has_result and not gives_it) {
     set(&c, c.left, zero)
     return
   }
