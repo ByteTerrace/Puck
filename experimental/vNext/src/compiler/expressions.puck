@@ -4,6 +4,7 @@
 module Expressions
 import Addresses
 import Alike
+import Begins
 import Borrows
 import Bounds
 import Builtins
@@ -2431,6 +2432,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
     // Neither addresses nor floating-point numbers lie in the memory of a simulation.
     let is_plain = c.row(of.type).traits & (.addressed | .floating) == .none
     let at = frame(&c, if is_plain then .sim else .node, sat(i64(count) * size))
+    Begins.elements(&c, at, of.type, count)
     let type = c.entered(Types.Type(form = .view, marks = .sized | .writes, of = of.type, count = count))
     return if c.goes_on() then Places.view(&c, type, at, at, true) else at
   }
@@ -2448,6 +2450,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
   if Opens.is_open(&c, type) { c.stop(.type_whose_size_is_known, node) }
   if not c.goes_on() or (is_type and not starts(&c, type, node)) { return Checking.Found() }
   let at = frame(&c, .node, c.row(type).bytes)
+  if is_type { Begins.elements(&c, at, type, 1) }
   if not is_type {
     let _ = c.draft.constant(.ptr, 0, c.labels.c)
     let value = lying(&c, expression(&c, first, Checking.Want(several = true)))
@@ -2458,10 +2461,10 @@ positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
   return Records.made(&c, c.entered(Types.Type(form = .reference, of = type)), parts)
 }
 
-// Whether zeros are what a value of [type] begins with.
+// Whether a value of [type] has something to begin with.
 positional fn starts(c: &Checking.Checking, type: u32, node: u32) -> bool {
   let traits = c.row(type).traits
-  if traits & .begins_apart == .none and traits & (.can_start | .has_zero) != .none { return true }
+  if traits & .can_start != .none or traits & (.begins_apart | .has_zero) == .has_zero { return true }
   c.stop(.stack_of_begun_values, node)
   return false
 }

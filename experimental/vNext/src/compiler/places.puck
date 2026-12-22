@@ -237,7 +237,8 @@ export positional fn member(c: &Checking.Checking, at: Checking.Found, name: [u8
   return Checking.Found()
 }
 
-positional fn aligned(c: &Checking.Checking, at: u32, type: u32) -> u32 {
+/// The first byte from [at] on where a value of [type] can lie.
+export positional fn aligned(c: &Checking.Checking, at: u32, type: u32) -> u32 {
   let align: u32 in 1..=16 = clamp(c.row(type).align, 1, 16)
   return sat(sat(at + (align - 1)) / align * align)
 }
