@@ -271,6 +271,7 @@ export struct Checking {
   gives: Said                    /// What it gives.
   result: u32                    /// The local for that, or [nowhere].
   loops: u32                     /// How many loops it had by now.
+  is_raw: bool                   /// Whether this is a raw module, which alone may have addresses.
   leaves: bool                   /// Whether local 0 says how a block was left.
   labels: Labels
   parts: Lists.List(Found)       /// The numbers of all values of several.
@@ -330,6 +331,9 @@ export positional fn outside(c: &Checking, what: [u8]) {
   let own = &c.functions.items[c.function] else { return }
   if length(own.outside) == 0 { own.outside = what }
 }
+
+/// Notes that the function that is checked works with addresses, or names one.
+export positional fn reaches(c: &Checking) { if let own = &c.functions.items[c.function] { own.effect = .node } }
 
 /// Notes for [f] if no shader has numbers of [kind], of which it has some.
 export positional fn shades(f: &Function, kind: Kinds.Kind) {

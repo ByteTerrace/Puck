@@ -345,6 +345,11 @@ export positional fn compared(
     if b.gives == .number and not a.is_formula { b.is_formula = false }
     let _ = Fixed.stored(&c, a, b, node)
   }
+  if a.kind == .ptr {
+    if op != .equal and op != .unequal { c.stop("not proved: values that have an order", node) }
+    a = converted(&c, a, .u64, .proved, node)
+    b = converted(&c, b, .u64, .proved, node)
+  }
   if not a.kind.is_integer() and not a.kind.is_fixed() and a.kind != .bool {
     c.stop("comparisons of other values", node)
   }
@@ -462,6 +467,10 @@ export positional fn converted(
   if a.kind.is_fixed() or kind.is_fixed() { return Fixed.converted(&c, a, kind, node) }
   if not c.goes_on() or a.kind == kind { return a }
   if mode == .proved and a.kind.is_integer() and kind.is_integer() { a = Elses.within(&c, a, Bounds.full(kind)) }
+  if (a.kind == .ptr and kind == .u64) or (a.kind == .u64 and kind == .ptr) {
+    c.reaches()
+    return Operators.convert(&c, .convert, a, kind, Bounds.full(kind))
+  }
   if a.kind == .bool and kind.is_integer() {
     let one = c.draft.constant(kind, 1, c.labels.c)
     let zero = c.draft.constant(kind, 0, c.labels.c)
