@@ -1,6 +1,6 @@
 """links.py <puckc.dll>, run in the folder with `src`, `worlds` and `cases`.
 Writes `[name]` for each `name` in backticks in their comments, and `[Module]` for the path of a module's file, asks `puckc check` of every
-program, and puts back what it refuses, until nothing is refused. The files must check before. Run `puckc format src worlds cases` afterwards."""
+program, and puts back what it refuses, until nothing is refused. The files must check before. Run `puckc format src worlds` afterwards."""
 import collections, concurrent.futures as cf, glob, io, json, os, re, subprocess, sys
 puckc = sys.argv[1]
 node = 'src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/http.puck src/stub/records.puck src/stub/terminal.puck'
