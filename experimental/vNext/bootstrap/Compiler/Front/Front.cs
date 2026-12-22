@@ -435,7 +435,25 @@ public static unsafe partial class Front {
     /// system makes the same bytes.
     /// </summary>
     /// <param name="shelf">Where the code of modules that did not change is taken from, or null to make all of it.</param>
-    public static byte[] Grown(string home, Shelf? shelf = null) {
+    public static byte[] Grown(string home, Shelf? shelf = null) => Grow(home, shelf, false).Low.Code;
+
+    /// <summary>A seed, and a line for each function in it: what its code is, wherever it and those that it calls stand, and its name.</summary>
+    internal sealed record Seedling(byte[] Code, string[] Functions) {
+        /// <summary>Where another seed begins to differ from this one, or null if it is the same.</summary>
+        public string? Apart(Seedling other) {
+            var k = Functions.Zip(other.Functions).TakeWhile(p => p.First == p.Second).Count();
+            static string? Named(string[] all, int k) => k < all.Length ? all[k][(all[k].IndexOf(' ') + 1)..] : null;
+            var (here, there) = (Named(Functions, k), Named(other.Functions, k));
+            return here != there ? $"where one has the function `{here ?? "none"}`, the other has `{there ?? "none"}`" : here is not null ? $"the first function that differs is `{here}`"
+                : Code.AsSpan().SequenceEqual(other.Code) ? null : "every function is the same, but not the tables or the text of ShaderMath behind them";
+        }
+
+        /// <summary>The functions of <paramref name="other"/> with code that this one does not have under their names.</summary>
+        public string[] Others(Seedling other) => [.. other.Functions.Except(Functions).Select(f => f[(f.IndexOf(' ') + 1)..])];
+    }
+
+    /// <summary><see cref="Grown"/>, and with <paramref name="upper"/> the same functions as machine code for <see cref="Tier.Upper"/> too. Those that come out alike are made once.</summary>
+    internal static (Seedling Low, Seedling? Upper) Grow(string home, Shelf? shelf, bool upper) {
         var made = new Session(shelf).Compile([.. Files.Find([Path.Combine(home, "src", "std"), Path.Combine(home, "src", "compiler")]).Select(f => Files.Read(home, f))], false);
         if (!made.Succeeded) {
             throw new InvalidOperationException($"src/compiler does not compile:\n{string.Join("\n", made.Diagnostics.Take(5))}");
@@ -446,25 +464,43 @@ public static unsafe partial class Front {
         string[] entries = [.. made.Modules["Front"].Symbol!.Syntax.All(SyntaxKind.Function).Where(f => f.Exported && f.Declared is not null).Select(f => f.TextOf(f.Declared!.Value))];
         var whole = Inliner.Run(Linker.Merge([first, .. made.Modules.Values.Where(m => m.Name != "Front" && m.Pir is not null).OrderBy(m => m.Name, StringComparer.Ordinal).Select(m => m.Pir!)]), entries);
         static Symbol[] Ways(string entry) => [Thunks.Inbound(entry, Convention.SysV), Thunks.Inbound(entry, Convention.Win64)];
-        var code = Linker.Compile(whole, entries.SelectMany(Ways).Select(w => w.Name), true, Convention.SysV);
-        if (code is not { Imports.Count: 0, Cells.Count: 0 }) throw new InvalidOperationException("src/compiler imports a function or has a state, which the seed has no room for");
-        using var mapped = new Mapped(code);
-        var file = new MemoryStream();
-        using var to = new BinaryWriter(file);
-        to.Write(Mark);
-        to.Write(mapped.Text.Length);
-        to.Write(code.Tables.Length);
-        to.Write(entries.Length);
-        foreach (var entry in entries) {
-            to.Write(entry);
-            foreach (var way in Ways(entry)) to.Write(code.Function(way.Name).Offset);
-        }
-        to.Write(mapped.Text);
-        to.Write(code.Tables);
+        string[] roots = [.. entries.SelectMany(Ways).Select(w => w.Name)];
         // Without its first line, which names a module, the text goes on where that of a shader ends.
         var math = Printer.Print(Linker.Merge([new("", [], []), made.Modules["ShaderMath"].Pir!]));
-        to.Write(math[(math.IndexOf('\n') + 1)..]);
-        return file.ToArray();
+        math = math[(math.IndexOf('\n') + 1)..];
+        if (!upper) return (Written(Linker.Compile(whole, roots, true, Convention.SysV)), null);
+        var both = Linker.Both(whole, roots, new Stages(), executable: true, platform: Convention.SysV);
+        return (Written(both.Low), Written(both.Upper));
+
+        Seedling Written(MachineCode code) {
+            if (code is not { Imports.Count: 0, Cells.Count: 0 }) throw new InvalidOperationException("src/compiler imports a function or has a state, which the seed has no room for");
+            using var mapped = new Mapped(code);
+            var file = new MemoryStream();
+            using var to = new BinaryWriter(file);
+            to.Write(Mark);
+            to.Write(mapped.Text.Length);
+            to.Write(code.Tables.Length);
+            to.Write(entries.Length);
+            foreach (var entry in entries) {
+                to.Write(entry);
+                foreach (var way in Ways(entry)) to.Write(code.Function(way.Name).Offset);
+            }
+            to.Write(mapped.Text);
+            to.Write(code.Tables);
+            to.Write(math);
+            var standing = code.Standing.OrderBy(f => f.Offset).ToArray();
+            var fixups = code.Fixups.Concat(code.Inside).OrderBy(x => x.At).ToArray();
+            var next = 0;
+            return new(file.ToArray(), [.. standing.Select(f => {
+                var bytes = code.Text[f.Offset..(f.Offset + f.Size)];
+                var calls = new ByteWriter();
+                for (; next < fixups.Length && fixups[next].At < f.Offset + f.Size; next++) {
+                    bytes.AsSpan(fixups[next].At - f.Offset, 4).Clear();
+                    calls.Str($"{fixups[next].At - f.Offset} {fixups[next].Target} {fixups[next].Past}");
+                }
+                return $"{Digest.Of(calls.Bytes(bytes).ToArray())} {f.Name}";
+            })]);
+        }
     }
 
     /// <summary>The words of a list of <c>Front.keyword</c>: 0 for those that no declaration may be named after, 1 for those that begin an item of a module.</summary>
