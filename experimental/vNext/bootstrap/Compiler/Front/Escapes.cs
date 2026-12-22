@@ -206,16 +206,36 @@ sealed class Escapes {
     /// </summary>
     static Origin Given(IEnumerable<(Shows View, Origin At)> reached, Ty to, bool takes) {
         var all = new Origin { Out = takes };
-        foreach (var (view, origin) in reached.Where(r => to.Views.Any(t => (r.View.Writes || !t.Writes) && Fits(r.View, t.Of)))) {
+        foreach (var (view, origin) in reached.Where(r => to.Views.Any(t => (r.View.Writes || !t.Writes) && Fits(r.View, t)))) {
             all.Add(origin);
         }
         return all;
     }
 
-    /// <summary>Whether a view of <paramref name="of"/> can be made from <paramref name="view"/>: a part of it, or an array inside what it shows.</summary>
-    static bool Fits(Shows view, Ty of) => !view.One && view.Of.HoldsView == of.HoldsView || Arrays(view.Of);
+    /// <summary>
+    /// Whether the view <paramref name="to"/> can be made from <paramref name="view"/>: a part of it, or an array inside what it shows. Its elements keep
+    /// their type, since only an address can make others of them, and who takes one answers for how long it holds (<c>spec/lang.md §11</c>).
+    /// </summary>
+    static bool Fits(Shows view, Shows to) => (!view.One || to.One) && Alike(view.Of, to.Of) || Inside(view.Of).Any(at => (to.One || at.InRow) && Alike(at.Type, to.Of));
 
-    static bool Arrays(Ty type) => type is Ty.Array || type is Ty.Record r && r.Members.Any(m => Arrays(m.Type));
+    /// <summary>The types of what lies inside a value of type <paramref name="type"/>, however deep, and whether it lies there in a row, as a view shows it.</summary>
+    static IEnumerable<(Ty Type, bool InRow)> Inside(Ty type) => (type switch {
+        Ty.Array a => [(a.Element, true)], Ty.Population p => [(p.Element, true)], Ty.Maybe m => [(m.Of, false)],
+        Ty.Record r => r.Members.Select(m => (m.Type, false)), Ty.Enum e => e.Values.Where(v => v.Of is not null).Select(v => (v.Of!, false)),
+        _ => Enumerable.Empty<(Ty, bool)>(),
+    }).SelectMany(at => Inside(at.Item1).Prepend(at));
+
+    /// <summary>Whether a view of the one can show the other. Limits of numbers, and whether views inside may write, do not count.</summary>
+    static bool Alike(Ty a, Ty b) => (a, b) switch {
+        (Ty.Plain x, Ty.Plain y) => x.Type == y.Type,
+        (Ty.View x, Ty.View y) => Alike(x.Element, y.Element),
+        (Ty.Array x, Ty.Array y) => Alike(x.Element, y.Element),
+        (Ty.Maybe x, Ty.Maybe y) => Alike(x.Of, y.Of),
+        (Ty.Record x, Ty.Record y) => x.Name == y.Name && x.Of.Count == y.Of.Count && x.Of.Zip(y.Of).All(of => Alike(of.First, of.Second)),
+        (Ty.Enum x, Ty.Enum y) => x.Name == y.Name && (!x.Optional || Alike(x.Some.Of!, y.Some.Of!)),
+        (Ty.Open x, Ty.Open y) => x.At == y.At,
+        _ => a == b,
+    };
 
     Origin Points(Expr e) {
         var o = new Origin();

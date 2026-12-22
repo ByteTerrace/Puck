@@ -640,7 +640,7 @@ Beyond [ranges](#how-the-checker-infers-ranges), the checker tracks `a + k <= b`
 - `let s = v[0..n]` gives `length(s) <= n` (slices keep length bounds for constant starts or same-base offsets like `v[n - 8..n]`). `wrap`/`sat` drop relations. `for` counters keep initial bounds inside the loop only.
 
 Refs and fixed-length views bind only as params or inferred `let`s. Views may nest in structs inside views, never in state, inputs, constants, cells, or foreign calls.
-Local buffers cannot escape through returns, stores, or sibling arguments (`E011`); calls are conservatively assumed to store any reachable view into any writable arg.
+Local buffers cannot escape through returns, stores, or sibling arguments (`E011`); calls are conservatively assumed to store any reachable view into any writable arg that can show it. A view shows elements of its own type, so after `note(w = &w, with = [n])` no `[u8]` in `w` can show the `[u32]`; it may be part of another view, or an array inside what one shows. A raw function that makes elements of another type through `address` answers for how long they hold.
 `if let b = &brick[i]` / `match &key[k].at` bind struct payloads in place; any possible write to the enclosing enum/optional type, passing writable storage containing it, or calling/forwarding a handed block expires the ref (`E014`).
 
 ## Form
