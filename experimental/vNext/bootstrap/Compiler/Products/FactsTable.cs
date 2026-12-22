@@ -68,7 +68,9 @@ static partial class FactsTable {
         // The numbers of ticks or of the job, whichever the question is about.
         var job = column.Name is "job" or "jobruns" || asked.Names.Any(n => n is "job" or "jobruns");
         string[] shown = [.. (job ? ["job", "jobruns"] : new[] { "tick", "runs" }), "call", "longest", "bytes", "operations", "registers", "stack", "spills", "reloads", "calls", "vector", "branches", "checks", "dear"];
-        var columns = shown.Concat(asked.Names).Append(column.Name).Distinct().Where(n => n is not ("leaf" or "exported")).Select(n => Named(n)!).ToList();
+        var columns = shown.Concat(asked.Names).Append(column.Name).Distinct().Where(n => n is not ("leaf" or "exported")).Select(n => Named(n)!)
+            // A column of nothing says nothing, unless the question was about it.
+            .Where(c => c == column || asked.Names.Contains(c.Name) || found.Take(most).Any(f => c.Of(f) != 0)).ToList();
         say("");
         say(string.Join(' ', columns.Select(c => Head(c).PadLeft(c.Width))) + "  function");
         var spotted = Spotted.Where(s => asked.Names.Contains(s) || column.Name == s).ToList();

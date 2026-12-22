@@ -708,6 +708,9 @@ byte. An `example` may follow a constant.
   form that the machine code gives them, and `puckc uses pieces` the small
   computations that take the most cycles
   ([what a program uses](../bootstrap/Compiler/README.md#what-a-program-uses)).
+- `puckc facts "checks > 0" out/meadow` lists the functions whose machine code
+  still asks whether an index or a number fits, with the lines that ask
+  ([what a function is like](../bootstrap/Compiler/README.md#what-a-function-is-like)).
 - `puckc ask Module.function --code out/meadow` lists the machine code of a
   function of your own program, and names the constant that a number in it
   is worth ([puckc](../bootstrap/Compiler/README.md#puckc)).

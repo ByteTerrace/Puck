@@ -175,6 +175,35 @@ operands to its result, on Zen 2 and Zen 4, and code around a piece runs at the 
 time. The table leaves out the compiler's own code, and pieces with more than one
 result.
 
+## What a function is like
+
+`puckc facts` prints one row for each function: what it costs in a tick and in a
+call, its bytes, operations, registers, stack, spills, calls, jumps, the checks that
+nothing proved and its dear instructions. A condition narrows the rows, and `--by`
+ranks them by another column:
+
+```text
+puckc facts "leaf and spills > 0"
+puckc facts "Sweeps and (checks > 0 or dear > 5)" --by bytes src/std
+```
+
+A word alone means more than 0, and a name such as `Lists` or `Lists.push` narrows to
+a module or a function with its versions. An unknown word lists the columns. When the
+question names `checks` or `dear`, the source lines of these stand below each row.
+`--upper` tells of the code for the upper target.
+
+A function that stands in the image of its module is told as it stands there. One that
+every caller has the body of, and a version that a caller made for its types, are told
+as they would stand alone: `in its callers`. A time holds that of what the function
+calls, so rows cannot be added. It is the [price model](../../spec/budget.md)'s, with
+the branches and turns of the [plays](#what-a-program-uses) where one ran the function.
+A `~` says that a loop has no known number of turns and 100 are taken. For a function
+that comes to more than 4 KB of code or more than 6 loops the estimate is a rough one,
+and `puckc ask` gives the better.
+
+What was found is kept with the build by the text of the program, and each time by the
+code that it is of, so that a second question works out only what has changed.
+
 ## Playing worlds
 
 For [live edits and headless play](../../spec/author.md#change-speed-during-a-crossing),
