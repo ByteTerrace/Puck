@@ -442,7 +442,7 @@ static Replay Replayed(Module copy, string call, IReadOnlyDictionary<string, Mod
     /// <summary>Rebuilds <paramref name="m"/> applying <paramref name="f"/> to each instruction before recursing into its child regions.</summary>
     static Module Mapped(Module m, Func<Instr, Instr> f) => m with { Functions = m.Functions.Select(x => x with { Body = Mapped(x.Body, f) }).ToArray() };
 
-    static Region Mapped(Region r, Func<Instr, Instr> f) => r with {
+    internal static Region Mapped(Region r, Func<Instr, Instr> f) => r with {
         Body = r.Body.Select(i => f(i) switch {
             If x => x with { Then = Mapped(x.Then, f), Else = x.Else is { } e ? Mapped(e, f) : null },
             Loop l => l with { Body = Mapped(l.Body, f) },

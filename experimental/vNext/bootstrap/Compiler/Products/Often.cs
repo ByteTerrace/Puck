@@ -24,11 +24,14 @@ public sealed class Often {
         public Dictionary<int, Count> Statements { get; } = [];
         public Dictionary<(int At, string Callee), ulong> Calls { get; } = [];
         public Dictionary<string, ulong> Functions { get; } = new(StringComparer.Ordinal);
+        /// <summary>The same by <c>Module.function</c> with its version.</summary>
+        public Dictionary<string, Version> Versions { get; } = new(StringComparer.Ordinal);
 
         /// <summary>Adds one function of <paramref name="module"/> that began <paramref name="calls"/> times and whose branches and loops did what <paramref name="did"/> says.</summary>
         internal void Add(Function f, string own, string module, ulong calls, Func<Instr, CallRecords.Count> did) {
             var name = Reach.Written(own);
             Functions[name] = Functions.GetValueOrDefault(name) + calls;
+            if (calls > 0) new Version(calls, [.. Weighed(f).Select(did).SelectMany(d => new double[] { d.Part, d.Whole })]).Into(Versions, $"{module}.{own}", 1);
             var here = new Dictionary<int, Count>();
             void Walk(Region r, ulong runs) {
                 foreach (var i in r.Body) {
@@ -57,12 +60,36 @@ public sealed class Often {
         }
     }
 
+    /// <summary>The branches and loops of a function, whose shares and turns a play counts.</summary>
+    internal static IEnumerable<Instr> Weighed(Function f) => Rewrite.All(f.Body).Where(i => i is If or Loop);
+
+    /// <summary>How often one version of a function was called, and for each of <see cref="Weighed"/> the runs that held or the turns, followed by the times that it was asked or begun.</summary>
+    public sealed record Version(double Calls, double[] Did) {
+        /// <summary>Adds this to what <paramref name="to"/> has of <paramref name="name"/>. One of another shape, such as that of a module with other numbers in it, adds only its calls.</summary>
+        internal void Into(Dictionary<string, Version> to, string name, double times) {
+            var was = to.GetValueOrDefault(name) ?? new(0, new double[Did.Length]);
+            to[name] = new(was.Calls + times * Calls, was.Did.Length == Did.Length ? [.. was.Did.Zip(Did, (a, b) => a + times * b)] : was.Did);
+        }
+
+        /// <summary>Returns <paramref name="f"/> with these shares and turns on its branches and loops, so that its estimate takes them.</summary>
+        internal Function On(Function f) {
+            var at = 0;
+            var did = Weighed(f).ToDictionary<Instr, Instr, (double Part, double Whole)>(i => i, _ => (Part: Did.ElementAtOrDefault(at++), Whole: Did.ElementAtOrDefault(at++)), ReferenceEqualityComparer.Instance);
+            return 2 * did.Count != Did.Length ? f : f with { Body = Usuals.Mapped(f.Body, i => !did.TryGetValue(i, out var d) ? i : i switch {
+                If x => d.Whole > 0 ? x with { Holds = d.Part / d.Whole } : x,
+                Loop l => l with { Usual = d.Whole > 0 ? d.Part / d.Whole : 0 },
+                _ => i,
+            }) };
+        }
+    }
+
     /// <summary>One run: its ticks, and what was counted in each file, by its path below the root of the program.</summary>
     public sealed record Played(string Name, ulong Ticks, IReadOnlyDictionary<string, Counted> Files) {
         public byte[] Encode() => new ByteWriter().Text(Name).U64(Ticks).Each(Files, static (w, f) => w.Text(f.Key)
             .Each(f.Value.Statements, static (w, s) => w.I32(s.Key).U64(s.Value.Runs).U64(s.Value.Turns))
             .Each(f.Value.Calls, static (w, c) => w.I32(c.Key.At).Text(c.Key.Callee).U64(c.Value))
-            .Each(f.Value.Functions, static (w, c) => w.Text(c.Key).U64(c.Value))).ToArray();
+            .Each(f.Value.Functions, static (w, c) => w.Text(c.Key).U64(c.Value))
+            .Each(f.Value.Versions, static (w, v) => w.Text(v.Key).U64(BitConverter.DoubleToUInt64Bits(v.Value.Calls)).Each(v.Value.Did, static (w, d) => w.U64(BitConverter.DoubleToUInt64Bits(d))))).ToArray();
 
         internal static Played Decode(ref ByteReader r) {
             var (name, ticks) = (r.Text(), r.U64("ticks"));
@@ -71,8 +98,10 @@ public sealed class Often {
                 foreach (var (at, count) in r.Each(static (ref ByteReader r) => ((int)r.U32("place"), new Count(r.U64("runs"), r.U64("turns"))))) file.Statements.Add(at, count);
                 foreach (var (at, callee, runs) in r.Each(static (ref ByteReader r) => ((int)r.U32("place"), r.Text(), r.U64("runs")))) file.Calls.Add((at, callee), runs);
                 foreach (var (function, calls) in r.Each(static (ref ByteReader r) => (r.Text(), r.U64("calls")))) file.Functions.Add(function, calls);
+                foreach (var (function, did) in r.Each(static (ref ByteReader r) => (r.Text(), new Version(Double(ref r), r.Each(Double))))) file.Versions.Add(function, did);
                 return (path, file);
             }).ToDictionary(f => f.path, f => f.file, StringComparer.Ordinal));
+            static double Double(ref ByteReader r) => BitConverter.UInt64BitsToDouble(r.U64("runs"));
         }
     }
 
@@ -91,6 +120,8 @@ public sealed class Often {
     public List<string> Silent { get; } = [];
     /// <summary>How often the node calls each function of the standard library, as <c>Module.function</c>, in thousandths a tick.</summary>
     public Dictionary<string, ulong> Node { get; } = new(StringComparer.Ordinal);
+    /// <summary>What each version of a function did in a tick or, for a count that <see cref="Reads"/>, in the job.</summary>
+    public Dictionary<string, Version> Versions { get; } = new(StringComparer.Ordinal);
     /// <summary>The functions that changed after the node's calls of them were recorded.</summary>
     public List<string> Changed { get; } = [];
 
@@ -108,6 +139,7 @@ public sealed class Often {
         foreach (var (at, c) in from.Statements) to.Statements[at] = to.Statements.GetValueOrDefault(at) + new Count(Scaled(c.Runs, ticks), Scaled(c.Turns, ticks));
         foreach (var (at, runs) in from.Calls) to.Calls[at] = to.Calls.GetValueOrDefault(at) + Scaled(runs, ticks);
         foreach (var (f, calls) in from.Functions) to.Functions[f] = to.Functions.GetValueOrDefault(f) + Scaled(calls, ticks);
+        foreach (var (f, did) in from.Versions) did.Into(Versions, f, 1.0 / Math.Max(ticks, 1));
     }
 
     /// <summary>
