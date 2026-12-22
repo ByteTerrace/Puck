@@ -194,8 +194,18 @@ positional fn quotient(d: &Draft.Draft, value: u32) -> Part? {
   return if by.low > 0 then Part(first, by.low) else none
 }
 
-/// Whether [a] and [more] is at most [b].
-export positional fn proves(l: &Learned.Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) -> bool {
+/// Whether [a] and [more] is at most [b]. What lies below both of two numbers lies below the lesser of them too.
+export positional fn is_below(l: &Learned.Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) -> bool {
+  if l.proves(&d, a, more, b) or proves(&l, &d, a, more, b) { return true }
+  let maker = d.code.maker(Learned.plain(&d, b))
+  if maker == nowhere or d.code.step(maker).op != .least or not Learned.is_whole(&d, b) { return false }
+  let one = d.code.read_at(maker, 0)
+  let two = d.code.read_at(maker, 1)
+  return (l.proves(&d, a, more, one) or proves(&l, &d, a, more, one))
+      and (l.proves(&d, a, more, two) or proves(&l, &d, a, more, two))
+}
+
+positional fn proves(l: &Learned.Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) -> bool {
   let sum = stack(Sum)
   gather(&d, &sum, a, 1)
   gather(&d, &sum, b, -1)

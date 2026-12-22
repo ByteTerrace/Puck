@@ -2668,7 +2668,7 @@ positional fn other_of(c: &Checking.Checking, first: Checking.Found, sum: u32) -
     c.draft.cut(from)
     let other = c.part(sum, 1 - nth)
     let has_name = not any(for at in other..max(other, c.tree.node(other).next) {
-      c.kind(at) == .Invoke and not c.built_in(at).reads
+      c.kind(at) == .Invoke and not c.built_in(at).reads and c.built_in(at).does != .size
     })
     if is_same and has_name and c.goes_on() { return other }
   }
@@ -2728,6 +2728,12 @@ positional fn sizes(
 ) -> Bounds.Range {
   let a = c.range(first)
   let b = c.range(end)
+  if first.gives == .value and end.gives == .value {
+    // Both lie so far from the same value: `v[n - 16..n - 8]`.
+    let x = Learned.term(&c.draft, first.value)
+    let y = Learned.term(&c.draft, end.value)
+    if x.of == y.of and x.of != nowhere { return Bounds.exactly(max(0, sat(y.plus - x.plus))) }
+  }
   let low = max(0, sat(b.low - a.high))
   return Bounds.between(low, max(low, sat(min(b.high, c.range(length).high) - a.low)))
 }
@@ -3154,6 +3160,7 @@ positional fn rather(
   if not c.goes_on() { return found }
   let is_alone = c.checks.count == from
   if is_alone and not Optionals.is_one(&c, found.type) {
+    if c.turn.is_tried { return found }
     return never(&c, .something_that_can_fail, node)
   }
   let to = if Optionals.is_one(&c, found.type) then Optionals.inner(&c, found.type) else said_of(found)
@@ -3213,9 +3220,12 @@ positional fn checked(
   before: u32,
 ) -> Checking.Found {
   if not c.goes_on() { return value }
-  if c.checks.count == from { return never(&c, .something_that_can_fail, node) }
+  // A loop is tried with more than may be true, so there nothing may be left to ask.
+  let is_sure = c.checks.count == from
+  if is_sure and not c.turn.is_tried { return never(&c, .something_that_can_fail, node) }
   let is_whole = Optionals.is_one(&c, want.type)
   var one = if is_whole then Optionals.some(&c, want.type, value) else value
+  if is_sure { return one }
   one.range = c.range(one)
   Records.reach(&c, one)
   let kept = Elses.back(&c, from)
