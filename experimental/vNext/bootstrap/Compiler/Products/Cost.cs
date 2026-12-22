@@ -21,8 +21,19 @@ namespace Puck.Compiler;
 public sealed class Cost(MachineCode code, Core core) {
     /// <summary>The core the code is timed on; imported functions are timed on it too.</summary>
     public Core Core { get; } = core;
+    public MachineCode Code => code;
     /// <summary>Resolves imported Puck functions to simulate inline, or null.</summary>
     public Func<External, Cost?> Others { get; init; } = _ => null;
+    /// <summary>The cost of <paramref name="code"/> and of the images of <paramref name="modules"/> that it calls, each of them made once.</summary>
+    /// <param name="elements">Sets <see cref="Elements"/>, and <paramref name="turns"/>, <paramref name="cores"/> and <paramref name="watched"/> their like, for all of them.</param>
+    public static Cost Of(MachineCode code, Core core, IReadOnlyDictionary<string, ModuleProduct> modules, Tier? tier = null, ulong? elements = null, double? turns = null, int cores = 1, int watched = 32) {
+        var made = new ConcurrentDictionary<string, Cost?>(StringComparer.Ordinal);
+        Cost One(MachineCode code) => new(code, core) { Elements = elements, Turns = turns, Cores = cores, Watched = watched, Others = e => made.GetOrAdd(e.Library, Image) };
+        Cost? Image(string name) => modules.TryGetValue(name, out var m) && (tier == Tier.Upper ? m.Machines?.Upper : m.Machine) is { } code ? One(code) : null;
+        return One(code);
+    }
+    /// <summary>The iterations after which a loop without a repeating period is taken to go on as it did (<see cref="Rounds"/>). Five loops in each other are walked its fifth power of times.</summary>
+    int Watched { get; init; } = 32;
     /// <summary>The cores that share a loop whose steps are free of each other. A plan is admitted by what its tick takes on one.</summary>
     public int Cores { get; init; } = 1;
     /// <summary>Picoseconds until a helper that sleeps begins its first range (<see cref="Splitting"/>). A tick comes so seldom that its helpers sleep before each.</summary>
@@ -114,6 +125,13 @@ public sealed class Cost(MachineCode code, Core core) {
     public ulong About(string function) {
         Resolve();
         return Core.Picoseconds(Run(function, false, false, 0).At.Cycles);
+    }
+
+    /// <summary>As <see cref="About"/>, without the calls that a function on a cycle of calls makes of its cycle. <see langword="null"/> where it calls such a cycle, whose calls nobody knows.</summary>
+    public ulong? Own(string function) {
+        Resolve();
+        var graph = GraphOf(Function(function).Offset);
+        return Core.Picoseconds(Run(graph, new(new(Core, 0), null, false) { Cycle = graph.Function.Cycle.Number }, null).At.Cycles) is not ulong.MaxValue and var time ? time : null;
     }
 
     /// <summary>The picoseconds of one run from <paramref name="slot"/> of the first dispatch group.</summary>
@@ -384,8 +402,8 @@ public sealed class Cost(MachineCode code, Core core) {
     }
 
     /// <summary>Refines the iteration limit using exit tests that dominate all latches. False if a turn that dropped a way out ended the loop.</summary>
-    /// <remarks>Once iterations × loop size reaches 448 instructions or 32 iterations pass, extrapolate periods of 1–4 iterations.
-    /// From iteration 32, use groups of 16 if no period matches. Leave the last iteration to simulate.</remarks>
+    /// <remarks>Once iterations × loop size reaches 14 × <see cref="Watched"/> instructions or <see cref="Watched"/> iterations pass, extrapolate periods of 1–4 iterations.
+    /// From there on, use groups of half as many if no period matches. Leave the last iteration to simulate.</remarks>
     bool Rounds(Graph g, Loop loop, Way way, Dictionary<int, Way> left, int? line, bool dropping) {
         // Record exits until 41 are kept, stopping once a repeating period has been extrapolated.
         var (ends, turns, names, data, passed) = (new List<(ulong Cycles, Spent? Spent)>((int)Math.Min(loop.Turns, 41)), loop.Turns, new Dictionary<long, (long Cell, Past First)>(), false, false);
@@ -428,11 +446,11 @@ public sealed class Cost(MachineCode code, Core core) {
             }
             ends.Add((way.At.Cycles, way.Spent));
             var n = ends.Count;
-            if (n * loop.Steps < 448 && n < 32) {
+            if (n * loop.Steps < 14 * Watched && n < Watched) {
                 continue;
             }
             bool Alike(int p) => n > 3 * p && ends[^1].Cycles - ends[^(1 + p)].Cycles is var took && ends[^(1 + p)].Cycles - ends[^(1 + 2 * p)].Cycles == took && ends[^(1 + 2 * p)].Cycles - ends[^(1 + 3 * p)].Cycles == took;
-            var period = Enumerable.Range(1, 4).FirstOrDefault(Alike, n >= 32 ? 16 : 0);
+            var period = Enumerable.Range(1, 4).FirstOrDefault(Alike, n >= Watched ? Watched / 2 : 0);
             if (period > 0 && turns > turn + 1 && (turns - turn - 1) / (ulong)period is > 0 and var more) {
                 var took = ends[^1].Cycles - ends[^(1 + period)].Cycles;
                 way.At.Past = took != 0 && more > ulong.MaxValue / took ? ulong.MaxValue : Pipeline.Saturated(way.At.Past, more * took);

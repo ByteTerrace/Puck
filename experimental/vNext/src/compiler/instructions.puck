@@ -423,6 +423,7 @@ export struct Step {
   row: u8 = 0          /// Its line in `rows`,
   member: u8 = 0       /// and which of the family there it is.
   vector: u8 = 16      /// The bytes of a whole vector.
+  stores: bool = false  /// Whether it writes the memory that it names, stmxcsr aside.
 }
 
 /// The low three bits of the reg field, by which some opcodes name an operation.
@@ -468,6 +469,15 @@ export positional fn written(r: Row, member: u8, reg: u8, rm: u8, first: u8, mem
       | (if w & .rax != .none then 1 else 0)
       | (if w & .rdx != .none then 4 else 0)
       | (if w & .rsp != .none then 16 else 0)
+}
+
+// Whether `r` writes its first operand and that is one that can be memory: `writes` tells of general registers alone, and
+// each vector there is written.
+positional fn stores(r: Row, member: u8) -> bool {
+  let width = (r.operands >> 8) & 0xFF
+  return r.operands & 0xFF == 'm'
+      and (width >= 'A' or r.writes & .rm != .none)
+      and not (member == 7 and r.name == letters("$a"))
 }
 
 // The number of `count` bytes at `at`, with its sign: 1, 4 or 8, and 0 for none.
@@ -599,6 +609,7 @@ export positional fn read(code: [u8], at: u32) -> Step? {
   if i.base == no_register { i.disp = wrap(i.disp + i.next) }
   i.size = bytes_of(own.size, i.vector, i.wide)
   i.written = own.written(i.member, i.reg, i.rm, i.first, i.memory)
+  i.stores = i.memory and own.stores(i.member)
   return i
 }
 

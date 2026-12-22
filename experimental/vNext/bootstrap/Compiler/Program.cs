@@ -100,6 +100,12 @@ public static class Program {
                                                   List each place whose code is that expression, such as "max(x, y) - min(x, y)", with how often
                                                   it runs, what it costs on Zen 2 (--upper: Zen 4) and the machine code that it becomes. The
                                                   letters a to k are constants, the others any values.
+        puckc facts ["<condition>"] [--by <column>] [--upper] [<path>...] [--most n]
+                                                  Tell of functions as machine code: what one costs in a tick, its size, registers, spills, calls,
+                                                  the checks that nothing proved and its dear instructions, ranked by the first or by a column. A
+                                                  condition such as "leaf and spills > 0" or "Lists and checks" narrows them, and lists the source
+                                                  lines of checks and dear instructions that it names. An unknown word lists the columns.
+                                                  --upper tells of the code for the upper target (Zen 4).
         puckc seed                                Write bootstrap/seed/front.code: the machine code of src/compiler, once
                                                   that has made itself again. puckc reads sources with the seed that it was built with, so build it again after.
         puckc ahead                               Compile what every first run needs before its world: the launcher, and the
@@ -156,6 +162,7 @@ public static class Program {
         var each = false;
         var say = false;
         var most = 24;
+        string? by = null;
         var (fresh, frames, headless, seed, listing, upper, weave, low) = (false, false, false, (string?)null, false, false, false, false);
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
@@ -204,13 +211,14 @@ public static class Program {
                 case "--product" or "--company" or "--version" or "--version-text" or "--description" when args[0] == "link" && i + 1 < args.Length: identity[args[i]] = args[++i]; break;
                 case "--fix" when args[0] == "check": fix = true; break;
                 case "--code" when args[0] == "ask": listing = true; break;
-                case "--upper" when args[0] is "ask" or "prices" or "uses" or "find": upper = true; break;
+                case "--upper" when args[0] is "ask" or "prices" or "uses" or "find" or "facts": upper = true; break;
                 case "--and" when args[0] is "reference" or "ask" or "rename" or "change" or "move": programs.Add(paths = []); break;
                 case "--check" when args[0] == "format": fix = false; break;
                 case "--keep" when args[0] is "prices" or "times": fix = true; break;
                 case "--weave" when args[0] == "prices": weave = true; break;
                 case "--runs" when args[0] == "times" && i + 1 < args.Length: runs = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
-                case "--most" when args[0] is "uses" or "find" && i + 1 < args.Length && int.TryParse(args[i + 1], out var rows) && rows > 0: most = rows; i++; break;
+                case "--by" when args[0] == "facts" && i + 1 < args.Length: by = args[++i]; break;
+                case "--most" when args[0] is "uses" or "find" or "facts" && i + 1 < args.Length && int.TryParse(args[i + 1], out var rows) && rows > 0: most = rows; i++; break;
                 case "--json" when args[0] == "check": json = true; break;
                 case "--each" when args[0] == "check": each = true; break;
                 case "--say" when args[0] == "check": say = true; break;
@@ -305,6 +313,17 @@ public static class Program {
                 Console.Error.WriteLine($"puckc: {e.Message}. Write one expression of operators, `min`, `max`, `abs`, `clamp`, `if` and conversions such as `i64(x)`, for example \"max(x, y) - min(x, y)\".");
                 return 2;
             }
+        }
+        if (args is ["facts", ..]) {
+            // The condition is the one argument that is no path. A word that looks like a path is a mistake in one.
+            var others = paths.Where(p => !File.Exists(p) && !Directory.Exists(p)).ToList();
+            if (others.Count > 1 || others.Any(p => p.Contains('/') || p.Contains('\\') || p.EndsWith(".puck", StringComparison.Ordinal)) || paths.Count == others.Count && Programs.Home() is null) {
+                Console.Error.WriteLine(others.Count > 0 ? $"puckc: there is no {string.Join(" and no ", others)} here. facts takes paths and one condition in quotes." : "puckc: facts needs a path outside the checkout.");
+                return 2;
+            }
+            var condition = others is [var said] ? said : "";
+            paths.RemoveAll(others.Contains);
+            return FactsTable.Say(paths.Count > 0 ? [paths] : Programs.All(Programs.Home()!), paths.Count == 0, condition, by, upper, most, Shelf.Of(output), Console.WriteLine, s => Console.Error.WriteLine($"puckc: {s}"), d => Report(d, false));
         }
         if (args is ["times", ..] && paths.Count == 0) {
             return Programs.Home() is { } at ? Times.Say(at, fix, runs, Console.WriteLine) == 0 ? 0 : 1 : throw new IOException("puckc times must be run inside a Puck vNext checkout");

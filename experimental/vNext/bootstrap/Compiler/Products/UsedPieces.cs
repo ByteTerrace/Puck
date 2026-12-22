@@ -15,9 +15,6 @@ namespace Puck.Compiler;
 /// <c>src/compiler/pieces.puck</c> finds the pieces. How often a branch holds and a loop turns is measured on the same code before the passes, which carry it along.
 /// </remarks>
 static class UsedPieces {
-    /// <summary>The code of a module, and how often a tick its functions are called from outside.</summary>
-    sealed record Root(Module Code, Dictionary<string, double> Calls, string Own);
-
     /// <summary>What <see cref="Flat"/> keeps of an operation, to say and to time a piece.</summary>
     /// <param name="With">The instructions that the selector makes one of together with <paramref name="Of"/> (<see cref="X64.Selector.Fused"/>), in their order.</param>
     internal sealed record Operation(Instr Of, Function In, IReadOnlyList<Instr> With);
@@ -25,26 +22,19 @@ static class UsedPieces {
     static string N(double n) => n.ToString("N0", CultureInfo.InvariantCulture);
     internal static string Few(double n) => n switch { 0 => "0", < 0.05 => "<0.1", < 100 => n.ToString("0.0", CultureInfo.InvariantCulture), _ => N(n) };
 
-    public static IReadOnlyList<Diagnostic> Say(IReadOnlyList<IReadOnlyList<Source>> programs, IReadOnlyList<Source> standard, string? home, int most, Action<string> say) {
-        var (roots, worlds, silent) = (new List<Root>(), new List<string>(), new List<string>());
+    internal static IReadOnlyList<Diagnostic> Say(IReadOnlyList<ReferencePages.Program> programs, Shelf shelf, int most, Action<string> say) {
+        var (roots, worlds, silent) = (new List<Often.Ran>(), new List<string>(), new List<string>());
         var session = new Session();
-        foreach (var program in programs) {
-            var made = session.Compile(program, true);
-            if (made.All.Count > 0) return made.All;
-            Parallel.ForEach(made.Worlds, new ParallelOptions { MaxDegreeOfParallelism = 3 }, w => {
-                try {
-                    var played = Usuals.Weighed(made.Modules, w, Often.Ticks);
-                    lock (roots) {
-                        worlds.Add(w.World);
-                        roots.AddRange(played.Select(p => new Root(p.Code, p.Calls, p.Module)));
-                    }
-                } catch (Exception e) when (e is not OutOfMemoryException) {
-                    lock (roots) silent.Add($"{w.World}: {e.Message}");
-                }
-            });
-        }
         // The node calls modules of the library that no world imports, so it is taken whole.
-        if (home is not null && standard.Count > 0) roots.AddRange(Usuals.Noded(session.Compile(standard, false).Modules, home, worlds).Select(n => new Root(n.Code, n.Calls, n.Module)));
+        string[] named = [.. programs.SelectMany(p => p.Worlds).Distinct()];
+        foreach (var program in programs.Where(p => p.Library || p.Worlds.Count > 0)) {
+            var made = session.Compile(program.Sources, true);
+            if (made.All.Count > 0) return made.All;
+            roots.AddRange(Often.CodeOf(program, made, named, shelf, out var often));
+            worlds.AddRange(often.Worlds);
+            silent.AddRange(often.Silent);
+        }
+        shelf.Write();
 
         // ---- the flat list
         var flat = new Front.Flat();
@@ -53,18 +43,19 @@ static class UsedPieces {
         var repeated = new List<bool>();
         var had = new HashSet<string>(StringComparer.Ordinal);
         var failed = 0;
-        foreach (var root in roots.OrderBy(r => r.Own, StringComparer.Ordinal)) {
+        foreach (var root in roots.OrderBy(r => r.Of.Name, StringComparer.Ordinal)) {
             var passed = new Dictionary<string, Function>(StringComparer.Ordinal);
-            foreach (var f in root.Code.Functions) {
+            var code = Inliner.Run(WorkedOut.In(Bodies.Ordered(root.Code, root.Outside.Keys)), [.. root.Outside.Keys]);
+            foreach (var f in code.Functions) {
                 try {
-                    passed[f.Name] = Optimizer.Clean(X64.Selector.Passed(root.Code, f, new X64.Asking(X64.Tier.Low)));
+                    passed[f.Name] = Optimizer.Clean(X64.Selector.Passed(code, f, new X64.Asking(X64.Tier.Low)));
                 } catch (Exception e) when (e is not OutOfMemoryException) {
                     failed++;
                 }
             }
-            foreach (var (name, runs) in Reached(passed, root.Calls)) {
+            foreach (var (name, runs) in Reached(passed, root.Outside)) {
                 var f = passed[name];
-                var shown = name.Contains('.') ? name : $"{root.Own}.{name}";
+                var shown = name.Contains('.') ? name : $"{root.Of.Name}.{name}";
                 places.Add(string.Join('.', shown.Split('.').Select(Reach.Written)));
                 // The same function in the code of two worlds is one place and runs for both.
                 repeated.Add(!had.Add(shown + Printer.Print(new Module("", Seq<PushBlock>.Empty, new[] { f }))));

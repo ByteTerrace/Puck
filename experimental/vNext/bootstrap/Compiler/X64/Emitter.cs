@@ -16,6 +16,13 @@ public sealed record Hints(IReadOnlyList<int> Guessed, IReadOnlyList<int> Seldom
     public static readonly Hints None = new([], [], []);
 }
 
+/// <summary>What the back end knew of a function when it had written it, for <c>puckc facts</c>. It is kept where <see cref="Emitter.Keeps"/> asks for it.</summary>
+/// <param name="Of">The function after the passes.</param>
+/// <param name="Registers">How many registers, general and of vectors, hold values.</param>
+/// <param name="Slots">The bytes below <c>rbp</c> where the slots of values without a register begin and end.</param>
+/// <param name="Ways">The bytes of code that each operation of <paramref name="Of"/> became. One that became none, or part of another, is not in it.</param>
+public sealed record Work(Function Of, int Registers, (int From, int To) Slots, IReadOnlyList<(Instr By, int From, int To)> Ways);
+
 /// <summary>Emitted function code, unresolved relocations, Windows unwind data (<see langword="null"/> for frameless leaves), and frame size.</summary>
 public sealed record FunctionCode(string Name, byte[] Code, List<Fixup> Fixups, byte[]? Unwind, int FrameBytes, IReadOnlyList<string> Callees) {
     /// <summary>Offsets of <c>ret</c> instructions after frame teardown, used by unwinders past the prologue.</summary>
@@ -29,6 +36,7 @@ public sealed record FunctionCode(string Name, byte[] Code, List<Fixup> Fixups, 
     public IReadOnlyList<(int At, int Statement)> Lines { get; init; } = [];
     /// <summary>Vector constants the code reads from read-only data, by table name; the linker places each name once, aligned to its size.</summary>
     public IReadOnlyDictionary<string, byte[]> Constants { get; init; } = new Dictionary<string, byte[]>();
+    public Work? Work { get; init; }
 }
 
 /// <summary>
@@ -447,6 +455,9 @@ public sealed partial class Emitter {
     /// <summary>For the laws: receives each emitted function, its register assignments, and the byte ranges emitted per operation.</summary>
     public static readonly AsyncLocal<Action<Emitted>?> Watch = new();
 
+    /// <summary>Whether each function keeps its <see cref="FunctionCode.Work"/>.</summary>
+    internal static readonly AsyncLocal<bool> Keeps = new();
+
     /// <summary>A function as emitted: the operations in the order emitted, their homes, the code, and for each operation the byte
     /// ranges it emitted (<see cref="Spans"/> index <see cref="MachineFunction.Operations"/> of <see cref="Function"/>; cold fragments
     /// count for the operation that deferred them, and a jump folded into a compare counts for the compare).</summary>
@@ -508,6 +519,8 @@ public sealed partial class Emitter {
         var made = new FunctionCode(f.Name, code, fixups, framed ? prologue.Unwind(place) : null, framed ? 16 + 8 * homes.Saved.Length + frame : 8, callees) {
             Epilogues = [.. epilogues.Select(place)], Loops = a.Loops, Hints = a.Hints, Line = a.Line, Lines = [.. lines.Where(l => l.Statement > 0).Select(l => (place(l.At), l.Statement))],
             Constants = f.Constants,
+            Work = !Keeps.Value ? null : new(f.Of!, homes.Homes.Select((h, v) => (h.InRegister, h.Number, f.IsFloat[v])).Where(h => h.InRegister).Distinct().Count(), (8 * homes.Saved.Length, 8 * (homes.Saved.Length + homes.Slots)),
+                [.. spans.Where(x => x.To > x.From && f.Operations[x.Op].By is not null).Select(x => (f.Operations[x.Op].By!, place(x.From), place(x.To)))]),
         };
         Watch.Value?.Invoke(new Emitted(f, homes, made, [.. spans.Select(x => (x.Op, place(x.From), place(x.To)))], place(body)));
         return made;

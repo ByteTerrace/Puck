@@ -40,19 +40,37 @@ public sealed partial class ReferencePages {
 
     ModuleSymbol? StandardModule(string name) => pages.Values.FirstOrDefault(p => p.Name == name && p.Syntax.Tree.Source.Standard)?.Symbol;
 
-    /// <summary>The sources of each program with a world, without the modules of the library that it does not import. It reads the syntax alone, before anything is checked.</summary>
-    List<IReadOnlyList<Source>> Played() {
+    /// <summary>One of the programs, without the modules of the library that it does not import.</summary>
+    /// <param name="Worlds">The names of its worlds.</param>
+    /// <param name="Library">Whether it is the standard library, or part of it.</param>
+    /// <param name="Standard">All files of the library that it was opened with.</param>
+    internal sealed record Program(IReadOnlyList<Source> Sources, IReadOnlyList<string> Worlds, bool Library, IReadOnlyList<Source> Standard);
+
+    /// <summary>Reads programs as <see cref="Program"/>s. It reads the syntax alone, before anything is checked.</summary>
+    /// <param name="library">Whether the library that they use comes first, as a program of its own.</param>
+    internal static List<Program> Opened(IReadOnlyList<IReadOnlyList<string>> programs, bool library) {
+        var made = new ReferencePages { NamesOnly = true };
+        made.Open(programs);
+        if (library && made.loaded.SelectMany(l => l).Where(s => s.Standard).DistinctBy(s => s.Path).ToList() is { Count: > 0 } standard) made.loaded.Insert(0, standard);
+        return made.Each();
+    }
+
+    List<Program> Each() {
         var trees = loaded.SelectMany(l => l).DistinctBy(s => s.Path).ToDictionary(s => s.Path, s => Front.Parse(s, new Diagnostics()).Root.Nodes.ToList(), StringComparer.Ordinal);
-        return [.. loaded.Where(l => l.Any(s => trees[s.Path].Any(t => t.Kind == SyntaxKind.World))).Select(program => {
+        return [.. loaded.Select(program => {
             var modules = program.SelectMany(s => trees[s.Path].Where(t => t.Kind is SyntaxKind.Module or SyntaxKind.Interface).Select(t => (Name: Checker.NameOf(t, 1), s.Path, Syntax: t))).ToLookup(m => m.Name, StringComparer.Ordinal);
-            var reached = program.Where(s => !s.Standard).Select(s => s.Path).ToHashSet(StringComparer.Ordinal);
+            var library = program.All(s => s.Standard);
+            var reached = program.Where(s => library || !s.Standard).Select(s => s.Path).ToHashSet(StringComparer.Ordinal);
             var waiting = new Queue<string>(reached);
             while (waiting.TryDequeue(out var path)) {
                 foreach (var to in trees[path].SelectMany(Checker.ImportsOf).SelectMany(i => modules[i.Name]).Where(m => reached.Add(m.Path))) waiting.Enqueue(to.Path);
             }
-            return (IReadOnlyList<Source>)[.. program.Where(s => reached.Contains(s.Path))];
-        }).DistinctBy(p => string.Join('\n', p.Select(s => s.Path)))];
+            return new Program([.. program.Where(s => reached.Contains(s.Path))], [.. program.SelectMany(s => trees[s.Path]).Where(t => t.Kind == SyntaxKind.World).Select(t => Checker.NameOf(t, 1)!)], library, [.. program.Where(s => s.Standard)]);
+        }).DistinctBy(p => string.Join('\n', p.Sources.Select(s => s.Path)))];
     }
+
+    /// <summary>The sources of each program with a world.</summary>
+    List<IReadOnlyList<Source>> Played() => [.. Each().Where(p => p.Worlds.Count > 0).Select(p => p.Sources)];
 
     /// <summary>What was counted: the ticks of the worlds, and the job of the compiler where its modules are among these programs. Null for a count that is only wanted if it is kept, and is not.</summary>
     /// <param name="ticks">What the worlds did, counted before the programs were checked.</param>
@@ -131,10 +149,10 @@ public sealed partial class ReferencePages {
 
     /// <summary>Prints the table that <paramref name="what"/> narrows, or all three kinds of named things for an empty one.</summary>
     public static IReadOnlyList<Diagnostic> SayUses(IReadOnlyList<IReadOnlyList<string>> programs, IReadOnlyList<string> paths, string what, bool upper, int most, Shelf shelf, Action<string> say) {
+        // The plays come first: a program is held only while its worlds play, and the checked programs stay to the end.
+        if (what == "pieces") return UsedPieces.Say(Opened(programs, true), shelf, most, say);
         var made = new ReferencePages { NamesOnly = true };
         made.Open(programs);
-        // The plays come first: a program is held only while its worlds play, and the checked programs stay to the end.
-        if (what == "pieces") return UsedPieces.Say(made.Played(), [.. made.loaded.SelectMany(l => l).Where(s => s.Standard).DistinctBy(s => s.Path)], Programs.Home(), most, say);
         var ticks = Often.Of(made.Played(), shelf, false);
         if (made.Load() is { Count: > 0 } wrong) return wrong;
         var often = made.Counted(ticks, shelf, false)!;
