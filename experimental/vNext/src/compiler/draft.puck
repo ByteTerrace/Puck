@@ -43,6 +43,9 @@ export struct Known {
 /// A constant that a step gives, as long as the region that it stands in lasts.
 export struct Constant { type: Pir.Type at: u32 value: u32 }
 
+/// Where the two numbers that the step [step] reads lay when it was put there.
+export struct Reach { step: u32 = nowhere a: Bounds.Range = Bounds.any b: Bounds.Range = Bounds.any }
+
 /// A region that [finish] walks in, and how many constants there were before it.
 export struct Around { region: u32 constants: u32 }
 
@@ -56,7 +59,12 @@ export struct Draft {
   constants: Lists.List(Constant)
   around: Lists.List(Around)
   given: Lists.List(Given)
-  named: u32             // How many of the first values had their names before the parameters.
+  // What `Wides` needs, which takes numbers of 256 bits apart.
+  reaches: Lists.List(Reach)  /// For each step that reads such numbers.
+  words: Lists.List(u32)      /// The words of all of them,
+  apart: Lists.List(u32)      /// and one more than where they stand there, by the numbers of the values, or 0.
+  before: u32                 /// The step before which others are put, or [nowhere] for the end of [region].
+  early: Lists.List(u32)      // The values that were named before the parameters.
   functions: u32         // How many functions there were, by which [Given.turn] tells them apart.
 }
 
@@ -78,6 +86,10 @@ export positional fn begin(d: &Draft, to: &Edited.Written) {
   empty(&d.constants)
   empty(&d.around)
   empty(&d.given)
+  empty(&d.reaches)
+  empty(&d.words)
+  empty(&d.apart)
+  empty(&d.early)
   d.region = d.code.region(nowhere)
 }
 
@@ -100,6 +112,12 @@ export positional fn value(d: &Draft, type: Pir.Type, range: Bounds.Range, label
 
 /// What is known of [value].
 export positional fn known(d: &Draft, value: u32) -> Known { return d.about.get(value) else Known() }
+
+/// Where the numbers that the step [step] reads lay when it was put there.
+export positional fn reach(d: &Draft, step: u32) -> Reach {
+  for one in d.reaches.used() { if one.step == step { return one } }
+  return Reach()
+}
 
 /// Has [value] lie in [range] from here on.
 export positional fn set_range(d: &Draft, value: u32, range: Bounds.Range) {
@@ -267,12 +285,15 @@ positional fn owned(d: &Draft, region: u32, by: u32) { if let own = &d.code.regi
 // ---- The end
 
 /// Gives each constant the one step that all read from where it is first asked for, and each value its name. The names
-/// are put into [Edited.Code.names].
-export positional fn finish(d: &Draft, params: [u32], names: &Names.Names) {
+/// are put into [Edited.Code.names]. The values before [named] have theirs before the parameters.
+export positional fn finish(d: &Draft, named: u32, params: [u32], names: &Names.Names) {
   wrap(d.functions += 1)
   // What a result begins with is named before the parameters, of which the first has the lowest number.
-  d.named = params[0] else 0
-  for v in 0..d.named { if not is_twice(&d, v) { d.name(v, &names) } }
+  for v in 0..named {
+    let place = d.apart.get(v) else 0
+    if place == 0 { d.name_early(v, &names) }
+    for k in 0..(if place == 0 then 0 else 4) { d.name_early(d.words.get(wrap(place - 1 + k)) else nowhere, &names) }
+  }
   for v in params { d.name(v, &names) }
   var walk = d.code.walk(0)
   while walk.at != nowhere bound nowhere {
@@ -343,14 +364,16 @@ positional fn is_known(d: &Draft, at: u32) -> bool {
 
 positional fn name_nth(d: &Draft, of: Pir.Span, nth: u32, names: &Names.Names) {
   let value = d.code.listed(of)[nth] else nowhere
-  if value >= d.named { d.name(value, &names) }
+  if (d.code.values.get(value) else Pir.Value()).name.count == 0 { d.name(value, &names) }
 }
 
-// Whether a value before [value], which is a constant, is the same one.
-positional fn is_twice(d: &Draft, value: u32) -> bool {
+// Names [value], a constant, unless one that was named before is the same.
+positional fn name_early(d: &Draft, value: u32, names: &Names.Names) {
   let type = d.code.type(value)
   let number = d.known(value).range.low
-  return any(for v in 0..value { d.code.type(v) == type and d.known(v).range.low == number })
+  if any(for v in d.early.used() { d.code.type(v) == type and d.known(v).range.low == number }) { return }
+  d.code.room.push(&d.early, value)
+  d.name(value, &names)
 }
 
 // The first value of a label has it for its name, and those after it a number behind it.

@@ -19,6 +19,7 @@ import Bounds
 import Checking
 import Evaluator
 import Kinds
+import Limbs
 import Numbers
 import Operators
 import Pir
@@ -453,21 +454,46 @@ positional fn start(c: &Checking.Checking, type: u32, run: u32) depth Checking.m
   }
   let all = leaves(&c, type)
   let bytes = c.text(run)
+  var at: u32 = 0
   for nth in 0..all.count {
     let kind = (c.numbers.get(wrap(all.at + nth)) else Checking.Said()).kind
-    let lane = bytes[16 * u64(nth)..16 * u64(nth) + 16] else ""
-    let bits = if length(lane) == 16 then load(u128, lane) else 0
-    c.kept.push(&c.parts, c.number(kind, Evaluator.number(kind, bits), c.draft.here()))
+    c.kept.push(&c.parts, number_at(&c, kind, bytes, at))
+    wrap(at += Limbs.count(kind))
   }
+}
+
+/// The number of [kind] that stands in [bytes], a run of 16 for each value of PIR, from the one at [at] on.
+export positional fn number_at(c: &Checking.Checking, kind: Kinds.Kind, bytes: [u8], at: u32) -> Checking.Found {
+  var bits: u256 = 0
+  for k in 0..Limbs.count(kind) {
+    let from = 16 * (u64(at) + k)
+    let lane = bytes[from..from + 16] else ""
+    let own = if length(lane) == 16 then load(u128, lane) else 0
+    if Limbs.is_wide(kind) { bits = bits | (u256(own) << (64 * min(k, 3))) } else { bits = own }
+  }
+  if not Limbs.is_wide(kind) { return c.number(kind, Evaluator.number(kind, wrap(u128(bits))), c.draft.here()) }
+  let number = Limbs.joined(kind, bits) else {
+    c.stop("numbers of more than 256 bits", 0)
+    return Checking.Found()
+  }
+  return c.number(kind, number, c.draft.here())
 }
 
 /// The numbers that [found] is as a run of 16 bytes for each, or 0 if one of them is no constant.
 export positional fn constant(c: &Checking.Checking, found: Checking.Found) -> u32 {
-  let bytes: &[u8] = c.kept.zeros(16 * u64(count(found)))
-  for nth in 0..length(bytes) / 16 {
-    let one = leaf(&c, found, wrap(u32(nth)))
+  var count: u32 = 0
+  for nth in 0..count(found) { wrap(count += Limbs.count(leaf(&c, found, nth).kind)) }
+  let bytes: &[u8] = c.kept.zeros(16 * u64(count))
+  var at: u64 = 0
+  for nth in 0..count(found) {
+    let one = leaf(&c, found, nth)
     if one.gives != .number { return 0 }
-    if let to = &bytes[16 * nth..16 * nth + 16] { store(u128, to, Bounds.bits(one.kind, one.range.low)) }
+    for k in 0..Limbs.count(one.kind) {
+      let bits = if Limbs.is_wide(one.kind) then u128(Limbs.word_of(one.range.low, k))
+          else Bounds.bits(one.kind, one.range.low)
+      if let to = &bytes[at..at + 16] { store(u128, to, bits) }
+      wrap(at += 16)
+    }
   }
   return c.run(bytes)
 }
