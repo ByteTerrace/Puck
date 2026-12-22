@@ -110,12 +110,14 @@ public static class Schedule {
         return new(law, task, ready.Task, timer, said);
     }
 
-    /// <summary>What a law has made before it begins takes nothing of its time, and a law that takes longer than its limit fails.</summary>
+    /// <summary>What a law has made before it begins takes nothing of its time, and one that takes longer than its limit fails, as does one whose making takes longer than the limit of that.</summary>
     public static void Limits() {
-        foreach (var (made, itself, expected) in new[] { (1500, 0, Verdict.Passed), (0, 3000, Verdict.Failed) }) {
-            var law = new Law("limited", () => Thread.Sleep(itself), Within: 1, Before: () => Thread.Sleep(made));
+        foreach (var (made, making, itself, why) in new[] { (1500, 60, 0, null), (0, 60, 3000, "time limit of 1 s exceeded"), (3000, 1, 0, "what it needs was not made within 1 s") }) {
+            var law = new Law("limited", () => Thread.Sleep(itself), Within: 1, Before: () => Thread.Sleep(made), Making: making);
             var ended = Run([law], _ => true, _ => { }, 1).GetAwaiter().GetResult().Single();
-            Assert.Equal(expected, ended.Verdict, $"a law with a limit of 1 s that takes {itself} ms after {made} ms of making: {ended.Line}");
+            var what = $"a law with limits of {making} s and 1 s that takes {made} ms to make and {itself} ms: {ended.Line}";
+            Assert.Equal(why is null ? Verdict.Passed : Verdict.Failed, ended.Verdict, what);
+            Assert.True(why is null || ended.Line.EndsWith(why, StringComparison.Ordinal), what);
         }
     }
 
@@ -125,9 +127,11 @@ public static class Schedule {
     /// </summary>
     static async Task<Outcome?> Finish(Running r, bool beside, bool required, bool wasLate, Action<Running> late, Action<Law> again) {
         var law = r.Law;
+        var made = false;
         try {
             try {
-                await Task.WhenAny(r.Ready, r.Task);
+                await Task.WhenAny(r.Ready, r.Task).WaitAsync(TimeSpan.FromSeconds(law.Making));
+                made = true;
                 await r.Task.WaitAsync(TimeSpan.FromSeconds(law.Within));
             } catch (TimeoutException) when (beside && !wasLate) {
                 late(r);
@@ -140,9 +144,10 @@ public static class Schedule {
         } catch (LawFailure e) when (e.NotRun && !required) {
             return new(law, Verdict.NotRun, $"{r.Line("")}: {e.Message}", r.Text());
         } catch (TimeoutException) when (wasLate) {
-            return new(law, Verdict.NotRun, $"{law.Name}: not run: late beside other laws, and still running {law.Within} s, its limit, after they ended", r.Text());
+            var still = made ? $"still running {law.Within} s, its limit," : $"what it needs still not made {law.Making} s, the limit of that,";
+            return new(law, Verdict.NotRun, $"{law.Name}: not run: late beside other laws, and {still} after they ended", r.Text());
         } catch (Exception e) {
-            var why = e is TimeoutException ? $"time limit of {law.Within} s exceeded" : Runner.Cause(e);
+            var why = e is not TimeoutException ? Runner.Cause(e) : made ? $"time limit of {law.Within} s exceeded" : $"what it needs was not made within {law.Making} s";
             return new(law, Verdict.Failed, $"{r.Line("FAIL ")}: {why.ReplaceLineEndings(" | ")}", r.Text());
         }
     }

@@ -3,8 +3,8 @@ using System.Runtime.CompilerServices;
 
 namespace Puck.Laws;
 
-/// <param name="Before">Makes what the law needs, such as a node, before its time of <paramref name="Within"/> seconds begins.</param>
-public sealed record Law(string Name, Action Check, Action<int>? Sample = null, bool Alone = false, int Within = 60, Action? Before = null);
+/// <param name="Before">Makes what the law needs, such as a node, before its time of <paramref name="Within"/> seconds begins. It has <paramref name="Making"/> seconds of its own.</param>
+public sealed record Law(string Name, Action Check, Action<int>? Sample = null, bool Alone = false, int Within = 60, Action? Before = null, int Making = 60);
 
 public sealed class LawFailure(string message) : Exception(message) {
     public bool NotRun => Message.StartsWith("not run: ", StringComparison.Ordinal);
@@ -68,6 +68,7 @@ public static class Runner {
         new("node/save-life", NodeLaws.SaveLife, NodeLaws.SaveLife, Within: 180),
         new("node/ends", NodeLaws.Ends),
         new("node/edit-that-fails", NodeLaws.EditThatFails, Within: 120),
+        new("node/sleeps-through-edits", NodeLaws.SleepsThroughEdits, Within: 120),
         new("node/populations", PopulationLaws.Moves),
         new("stub/ends", EndLaws.Choice),
         new("serve/saves", ServeLaws.Saves),
@@ -91,7 +92,8 @@ public static class Runner {
         new("std/p384-references", StdLaws.P384References),
         new("gpu/edits", GpuEdits.Edits),
         new("gpu/values", GpuValueLaws.DeviceValues, seed => GpuValueLaws.OnDevice(seed, 4), Alone: true),
-        new("played/run", PlayedLaws.Played, Alone: true, Before: PlayedLaws.Make),
+        // It makes a node, a world and a launcher, 21 s on the desktop that was measured. The Steam Deck takes a few times as long.
+        new("played/run", PlayedLaws.Played, Alone: true, Before: PlayedLaws.Make, Making: 120),
     ];
 
     static IEnumerable<Law> All() {
