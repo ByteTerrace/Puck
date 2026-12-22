@@ -38,7 +38,6 @@ These need a plan before the edit, or a release, which a check of one program ha
 
 ## Tools
 
-- `puckc rename M.go pause` misses `own.go()` and refuses the edit.
 - `puckc why` cannot resolve `flock[leader.id].at`. If `leader.id` gives `0:1`, ask about `flock[0:1].at`.
 - `puckc plant . --only go` skips `script go()` even when a tick example runs it.
 - `puckc ask Sorts.sort` estimates zero. `puckc ask Queues.push --code` shows only `ret`. Neither shows a specialization.

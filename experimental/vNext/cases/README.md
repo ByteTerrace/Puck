@@ -59,6 +59,7 @@ is. Another is a part of one: each of its paragraphs has to read as module items
 | `given.puck` | constants worked out from a table and a block, and a missing answer beside a value | constants, behaviour, optional values |
 | `until.puck` | a cast of four pulses that a stagger ends at once, and one that its own time ends | `until` in scripts, with a condition and with a time |
 | `hall.puck` | eight duels at a time, each in a world of its own that ends with its answer | `new` in a port, an exported script |
+| `ports.puck` | a harbor whose boats are loaded, weighed and turned, each call after the value that it is about | `x.f(...)` with own, foreign and open types, enums, `&state`, a block, a module that is not imported |
 | `shore.puck` | a harbor that asks how many boats, how much cargo, whether any, whether all, the least and the most | queries over populations and ranges |
 | `kinds.puck` | the price of each kind of unit and the area of a shape | `match` as a value |
 | `walks.puck` | soundings of a channel walked one by one, in loops and in queries | a loop over the elements of an array, a view and a table |

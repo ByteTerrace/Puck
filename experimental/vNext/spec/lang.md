@@ -332,6 +332,31 @@ Ticks, migrations and passes reserve them.
     Spelling("not", .not, .one, .nothing)
   ]
   ```
+- `x.f(...)` is a call of `f` with `x` as its first argument, where `x` has a struct or an enum as its type:
+  `orders.push(order)` is `Queues.push(to = &orders, it = order)`, the same call with the same code, facts and price.
+  - `f` is a function of the module that declares the type of `x`, and its first parameter takes `x`. In that module it
+    need not be exported. No other module is searched, and none needs an `import` for it.
+  - Where that parameter is a `&T`, `x` is a place that can be changed (`N011`, `T026`). In a tick, `state.f(...)` hands
+    over `&state`.
+  - The other arguments are named as in every call. One alone needs no name, also a block:
+    `hold.each((it) { ... })`.
+  - Calls follow each other, as in `boat.side.other().other()`, also through types left open.
+  - A struct with a member and a function of one name is not called so (`N008`): write `Module.f(...)`.
+  - A module before the dot keeps its meaning, and so do the words of [populations](#populations), scripts, inputs and `host`.
+
+  ```puck
+  module Orders
+  export struct Order { price: u32 count: u32 }
+  export fn total(of: Order) -> u64 { return u64(of.price) * of.count }
+  export fn add(to: &Order, count: u32) { to.count = sat(to.count + count) }
+
+  module Shop
+  import Orders
+  fn doubled(order: &Orders.Order) -> u64 {
+    order.add(order.count)
+    return order.total()
+  }
+  ```
 - Functions use `return`. A call may end a statement block. Shader stages
   end with their value.
 - A function may call itself if it [states how deep](#functions-that-call-themselves).

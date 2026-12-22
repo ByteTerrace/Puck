@@ -59,7 +59,8 @@ N006 A type, constant or enum value is defined in terms of itself.
 N007 `old` reads previous state and is allowed only inside a `migrate` block with a field name.
 N008 Only a function can be called: not a constant, a type or a variable.
 N009 A function reads state and inputs only through its parameters; `tick`, `begin` and passes read them directly.
-N010 A type, module or `host` has no member, variant or function by that name.
+N010.member A type, module or `host` has no member, variant or function by that name.
+N010.function `x.f(...)` calls a function of the module that declares the type of `x`, and its first parameter takes `x`.
 N011 A `let`, a parameter or a read-only view `[T]` is not written; write through `var`, `&` or `&[T]`.
 N012 A graphics pass has a `vertex`, a `fragment` and a `draw`.
 N013 Imports form no cycle, and a module never imports itself.

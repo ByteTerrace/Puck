@@ -11,7 +11,9 @@ namespace Puck.Compiler;
 /// imported declarations through this tracker so dependency changes invalidate cached results. See verifying
 /// traces in Mokhov, Mitchell, and Peyton Jones, "Build Systems à la Carte" (2018).
 /// </remarks>
-public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyCollection<string> modules, IReadOnlyDictionary<string, ModuleProduct>? below = null) {
+/// <param name="imports">The modules that the module imports.</param>
+/// <param name="beyond">Finds any other module by its name, for a call through a value of its types.</param>
+public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyCollection<string> modules, IReadOnlyDictionary<string, ModuleProduct>? below = null, Func<string, ModuleInterface?>? beyond = null) {
     // Sentinel query keys that cannot collide with source identifiers.
     const string Whole = "*", Itself = "", Exists = "?", Body = "()", Begin = "begin";
     static readonly Digest Yes = Bodies.Hash(Exists);
@@ -21,29 +23,31 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
     public IReadOnlyList<(string Question, Digest Answer)> Asked => [.. asked.Select(a => ($"{a.Key.Module}.{a.Key.Name}", a.Value))];
 
     /// <summary>Returns whether a previously recorded query still produces the same digest.</summary>
-    public static bool Holds((string Question, Digest Answer) q, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyCollection<string> modules, IReadOnlyDictionary<string, ModuleProduct>? below) {
+    public static bool Holds((string Question, Digest Answer) q, Func<string, ModuleInterface?> faces, IReadOnlyCollection<string> modules, IReadOnlyDictionary<string, ModuleProduct>? below) {
         var dot = q.Question.IndexOf('.', StringComparison.Ordinal);
-        return Answer(q.Question[..dot], q.Question[(dot + 1)..], imports, modules, below) == q.Answer;
+        return Answer(q.Question[..dot], q.Question[(dot + 1)..], faces, modules, below) == q.Answer;
     }
 
-    static Digest Answer(string module, string name, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyCollection<string> modules, IReadOnlyDictionary<string, ModuleProduct>? below) =>
+    static Digest Answer(string module, string name, Func<string, ModuleInterface?> faces, IReadOnlyCollection<string> modules, IReadOnlyDictionary<string, ModuleProduct>? below) =>
         name == Exists ? modules.Contains(module) ? Yes : Digest.Zero
         : name == Begin ? below?.GetValueOrDefault(module) is { } p ? Bodies.Hash($"{p.State.Hash} {p.Interface.Hash} {p.Bodies.GetValueOrDefault(Begin)}") : Digest.Zero
-        : name.EndsWith(Body, StringComparison.Ordinal) ? Called(module, name[..^Body.Length], imports, below)
-        : !imports.TryGetValue(module, out var face) ? Digest.Zero : name == Whole ? face.Hash : face.HashOf(name);
+        : name.EndsWith(Body, StringComparison.Ordinal) ? Called(module, name[..^Body.Length], faces, below)
+        : faces(module) is not { } face ? Digest.Zero : name == Whole ? face.Hash : face.HashOf(name);
 
     // If a body travels, its digest alone captures the dependency. Otherwise bind to the interface hash as well.
     // A declared interface has no body until a plan selects its implementing module.
-    internal static Digest Called(string module, string function, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct>? below) =>
+    internal static Digest Called(string module, string function, Func<string, ModuleInterface?> faces, IReadOnlyDictionary<string, ModuleProduct>? below) =>
         below?.GetValueOrDefault(module) is { } p ? p.Bodies.GetValueOrDefault(function) is var body && p.Travels ? body : Bodies.Hash($"{p.Interface.BindingHash} {body}")
-            : imports.GetValueOrDefault(module)?.BindingHash ?? Digest.Zero;
+            : faces(module)?.BindingHash ?? Digest.Zero;
 
     /// <summary>Returns body queries and current digests for all Puck-convention calls made by <paramref name="of"/>.</summary>
-    public static (string Question, Digest Answer)[] Calls(ModuleSymbol of, IReadOnlyDictionary<string, ModuleInterface> imports, IReadOnlyDictionary<string, ModuleProduct> below) =>
-        [.. of.Externals.Where(e => e.Convention == Convention.Puck).Select(e => ($"{e.Library}.{e.Symbol}{Body}", Called(e.Library!, e.Symbol, imports, below)))];
+    public static (string Question, Digest Answer)[] Calls(ModuleSymbol of, Func<string, ModuleInterface?> faces, IReadOnlyDictionary<string, ModuleProduct> below) =>
+        [.. of.Externals.Where(e => e.Convention == Convention.Puck).Select(e => ($"{e.Library}.{e.Symbol}{Body}", Called(e.Library!, e.Symbol, faces, below)))];
+
+    ModuleInterface? Face(string module) => imports.GetValueOrDefault(module) ?? beyond?.Invoke(module);
 
     void Ask(string module, string name) {
-        asked.TryAdd((module, name), Answer(module, name, imports, modules, below));
+        asked.TryAdd((module, name), Answer(module, name, Face, modules, below));
         followed.TryPeek(out var following);
         following?.TryAdd((module, name), asked[(module, name)]);
     }
@@ -61,7 +65,7 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
         return [.. made.Select(q => (q.Key.Module, q.Key.Name, q.Value))];
     }
     /// <summary>Returns whether a query of an earlier check still has the same answer.</summary>
-    internal bool Stands((string Module, string Name, Digest Answer) q) => Answer(q.Module, q.Name, imports, modules, below) == q.Answer;
+    internal bool Stands((string Module, string Name, Digest Answer) q) => Answer(q.Module, q.Name, Face, modules, below) == q.Answer;
     /// <summary>Makes a query of an earlier check again.</summary>
     internal void Again(string module, string name) => Ask(module, name);
 
@@ -69,6 +73,12 @@ public sealed class Doors(IReadOnlyDictionary<string, ModuleInterface> imports, 
     public Door? To(string module) {
         Ask(module, Itself);
         return imports.TryGetValue(module, out var face) ? new Door(this, module, face) : null;
+    }
+
+    /// <summary>Returns a <see cref="Door"/> to the module that declares a type, imported or not, or null if no interface is available.</summary>
+    public Door? Beyond(string module) {
+        Ask(module, Itself);
+        return Face(module) is { } face ? new Door(this, module, face) : null;
     }
 
     /// <summary>Returns whether <paramref name="module"/> exists in the source set, whether imported or not.</summary>

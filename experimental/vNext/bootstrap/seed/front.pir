@@ -32157,7 +32157,7 @@ fn @Grammar.arguments'recursive(%p: ptr 392, %claims: bool, %'depth: u32, %'call
           %left.6 = if %here.3 -> (u32) {
             %t.19 = load u32, %p + 344
             %t.20 = gt %t.19, %c
-            %t.24 = if %t.20 -> (bool) {
+            %t.23 = if guessed %t.20 -> (u8) {
               %t.21 = sub %t.19, %c.8
               %t.22 = prove %t.21, 0, 4294967294
               %p.2.i1.i13 = offset %p + 16
@@ -32187,13 +32187,16 @@ fn @Grammar.arguments'recursive(%p: ptr 392, %claims: bool, %'depth: u32, %'call
               } else {
                 yield %result.i14
               }
-              %c.18 = const u8 21
-              %t.23 = eq %result.4.i14, %c.18
-              yield %t.23
+              yield %result.4.i14
             } else {
-              yield %c.10
+              %c.19 = const u8 11
+              yield %c.19
             }
-            %t.25 = if %t.24 -> (bool) {
+            %c.20 = const u8 21
+            %t.24 = eq %t.23, %c.20
+            %t.25 = eq %t.23, %c.2
+            %t.26 = or %t.24, %t.25
+            %t.27 = if %t.26 -> (bool) {
               %p.i15 = offset %p + 0 holds 392
               %c.i15 = const u32 0
               %c.2.i15 = const bool false
@@ -32503,7 +32506,7 @@ fn @Grammar.arguments'recursive(%p: ptr 392, %claims: bool, %'depth: u32, %'call
             } else {
               yield %c.10
             }
-            if guessed %t.25 {
+            if guessed %t.27 {
               %p.i22 = offset %p + 0 holds 392
               %'calls.i22 = offset %'calls + 0 holds 4
               %p.2.i22 = offset %p.i22 + 152
@@ -32663,12 +32666,12 @@ fn @Grammar.arguments'recursive(%p: ptr 392, %claims: bool, %'depth: u32, %'call
               call @Grammar.expression'recursive(%p, %'depth, %'calls)
               yield
             }
-            %c.19 = const u8 79
-            call @Grammar.close(%p, %t.11, %c.19)
+            %c.21 = const u8 79
+            call @Grammar.close(%p, %t.11, %c.21)
             %r.12 = call @Grammar.ends_arguments(%p) -> (bool)
-            %t.29 = if %r.12 -> (bool) {
-              %c.20 = const bool true
-              yield %c.20
+            %t.31 = if %r.12 -> (bool) {
+              %c.22 = const bool true
+              yield %c.22
             } else {
               %t.i25 = load u32, %p + 344
               %p.2.i1.i1.i25 = offset %p + 16
@@ -32698,28 +32701,28 @@ fn @Grammar.arguments'recursive(%p: ptr 392, %claims: bool, %'depth: u32, %'call
               } else {
                 yield %result.i26
               }
-              %c.21 = const u8 11
-              %t.26 = ne %result.4.i26, %c.21
-              %t.28 = if %t.26 -> (bool) {
+              %c.23 = const u8 11
+              %t.28 = ne %result.4.i26, %c.23
+              %t.30 = if %t.28 -> (bool) {
                 %r.14 = call @Grammar.starts_expr(%p) -> (bool)
-                %t.27 = not %r.14
-                yield %t.27
+                %t.29 = not %r.14
+                yield %t.29
               } else {
                 yield %c.10
               }
-              yield %t.28
+              yield %t.30
             }
-            %left.5 = if guessed %t.29 -> (u32) {
-              %c.22 = const u32 2
-              yield %c.22
+            %left.5 = if guessed %t.31 -> (u32) {
+              %c.24 = const u32 2
+              yield %c.24
             } else {
               yield %left.4
             }
             %here.4 = eq %left.5, %c
             if %here.4 {
-              %c.23 = const u8 11
+              %c.25 = const u8 11
               %c.2.i1.i27 = const u8 0
-              %r.i1.i27 = call @Grammar.expect_as(%p, %c.23, %c.2.i1.i27) -> (bool)
+              %r.i1.i27 = call @Grammar.expect_as(%p, %c.25, %c.2.i1.i27) -> (bool)
               yield
             }
             yield %left.5
@@ -32730,12 +32733,12 @@ fn @Grammar.arguments'recursive(%p: ptr 392, %claims: bool, %'depth: u32, %'call
         } else {
           yield %left.3
         }
-        %c.24 = const u32 2
-        %stays = lt %left.7, %c.24
+        %c.26 = const u32 2
+        %stays = lt %left.7, %c.26
         %more, %turns.2 = if %stays -> (bool, u32) {
           %r.15 = call @Grammar.ends_arguments(%p) -> (bool)
-          %t.30 = not %r.15
-          yield %t.30, %t.10
+          %t.32 = not %r.15
+          yield %t.32, %t.10
         } else {
           yield %c.10, %t.10
         }
@@ -32743,11 +32746,11 @@ fn @Grammar.arguments'recursive(%p: ptr 392, %claims: bool, %'depth: u32, %'call
       }
       yield
     }
-    %c.25 = const u8 6
+    %c.27 = const u8 6
     %c.2.i1.i28 = const u8 0
-    %r.i1.i28 = call @Grammar.expect_as(%p, %c.25, %c.2.i1.i28) -> (bool)
-    %c.26 = const u8 78
-    call @Grammar.close(%p, %t, %c.26)
+    %r.i1.i28 = call @Grammar.expect_as(%p, %c.27, %c.2.i1.i28) -> (bool)
+    %c.28 = const u8 78
+    call @Grammar.close(%p, %t, %c.28)
     yield
   }
   return
@@ -42487,8 +42490,8 @@ fn @Grammar.parse(%scanned: ptr 96, %to: ptr 192, %from: ptr 24) -> (bool) effec
   %t.21 = load u64, %scanned + 88
   %any = lt %c.4, %t.21
   if %any {
-    %at'85060.3 = loop bound 214748364 ends carry(%at'85060: u64 = %c.4) -> (u64) {
-      %p.2 = index %t.20, %at'85060, 20
+    %at'85126.3 = loop bound 214748364 ends carry(%at'85126: u64 = %c.4) -> (u64) {
+      %p.2 = index %t.20, %at'85126, 20
       %t.22 = load u8, %p.2 + 0
       %t.24 = load u32, %p.2 + 4
       %c.6 = const u8 0
@@ -42513,9 +42516,9 @@ fn @Grammar.parse(%scanned: ptr 96, %to: ptr 192, %from: ptr 24) -> (bool) effec
         yield
       }
       %c.10 = const u64 1
-      %at'85060.2 = add %at'85060, %c.10
-      %more = lt %at'85060.2, %t.21
-      next %at'85060.2 while %more
+      %at'85126.2 = add %at'85126, %c.10
+      %more = lt %at'85126.2, %t.21
+      next %at'85126.2 while %more
     }
     yield
   }

@@ -38,7 +38,8 @@ each range it points to zeroed. A missing assembly prevents identification.
    `Module.?` its presence (SHA-256 of ASCII `?` if present, zero otherwise).
    Queries for function bodies use the rule below.
 4. `Module.name()` for each imported Puck function called, in import
-   order. Use the function hash for a copied body, SHA-256 of the text
+   order, then by first use for modules that only `x.f(...)` leads to.
+   Use the function hash for a copied body, SHA-256 of the text
    `<binding hash> <function hash>` for a bound body and the binding
    hash alone for a declared interface.
 

@@ -1,0 +1,98 @@
+// A harbor whose boats are loaded, counted and turned: each call stands after the value that it is about.
+module Holds
+export struct Hold { items: [T; 4] count: u32 in 0..=4 } where T in any
+
+export fn put(to: &Hold(T), it: T) -> bool where T in any {
+  if to.count >= 4 { return false }
+  to.items[to.count] = it
+  to.count += 1
+  return true
+}
+export fn at(hold: Hold(T), i: u32 in 0..=3) -> T where T in any { return hold.items[i] }
+export fn spare(hold: Hold(T)) -> u32 in 0..=4 where T in any { return 4 - hold.count }
+export fn each(hold: Hold(T), that: fn(it: T)) where T in any { for i in 0..hold.count { that(it = hold.items[i]) } }
+
+module Boats
+import Holds
+
+export struct Crate { weight: u32 in 0..=100 tall: u32 in 0..=9 }
+export enum Side { port starboard }
+export struct Boat { hold: Holds.Hold(Crate) side: Side = .port turns: u32 in 0..=1000 }
+
+export fn heavy(crate: Crate, than: u32) -> bool { return crate.weight > than }
+export positional fn grown(crate: Crate, by: u32 in 0..=5, times: u32 in 0..=5) -> Crate {
+  return Crate(weight = min(crate.weight + by * times, 100), tall = crate.tall)
+}
+export fn times(crate: Crate, n: T) -> T where T in u32, u64 { return wrap(T(crate.weight) * n) }
+export fn above(crate: Crate, n: u32) -> u32 where n <= crate.weight { return crate.weight - (crate.weight - n) }
+property(weight: u32 in 0..=100, n: u32) {
+  let crate = Crate(weight = weight, tall = 0)
+  if n <= crate.weight { crate.above(n) == n }
+}
+
+export fn other(side: Side) -> Side { return if side == .port then .starboard else .port }
+
+export fn turn(boat: &Boat) {
+  boat.side = boat.side.other()
+  boat.turns = min(boat.turns + 1, 1000)
+  if boat.idle() { boat.turns = 0 }
+}
+workload() {
+  let boat = stack(Boat)
+  boat.hold.put(Crate(weight = 30, tall = 2))
+  boat.turn()
+}
+// Not exported, so it stands after a boat only here.
+fn idle(boat: Boat) -> bool { return boat.hold.spare() == 4 }
+
+example {
+  let boat = stack(Boat)
+  let crate = Crate(weight = 30, tall = 2)
+  boat.hold.put(crate)
+  boat.hold.put(it = crate.grown(5, 2))
+  boat.hold.at(1).weight == 40
+  boat.hold.at(1).grown(5, 5).heavy(60)
+  crate.times(3u64) == 90u64 and crate.times(n = 2u32) == 60u32
+  boat.turn()
+  boat.side == .starboard and boat.turns == 1
+}
+
+// It does not import `Holds`, and calls it all the same: a call finds its function through the value.
+module Harbor
+import Boats
+
+state { boats: [Boats.Boat; 3] calls: u32 = 0 }
+
+fn called(own: &State, times: u32) -> bool {
+  own.calls = sat(own.calls + times)
+  return own.calls > 3
+}
+fn load(boat: &Boats.Boat, crate: Boats.Crate) -> u32 {
+  if not boat.hold.put(crate) { return 0 }
+  var weight: u32 = 0
+  boat.hold.each((it) { weight = sat(weight + it.weight) })
+  return weight
+}
+
+tick {
+  for i in 0..length(boats) {
+    let loaded = load(boat = &boats[i], crate = Boats.Crate(weight = 10, tall = 1))
+    if loaded == 0 { boats[i].turn() }
+  }
+  let _ = state.called(1)
+  if state.called(times = 1) { calls = 0 }
+}
+
+example {
+  let own = stack(State)
+  for i in 0..5 { tick(own = &own) }
+  own.boats[0].hold.spare() == 0
+  own.boats[2].side == .starboard
+  own.calls == 2
+}
+
+world harbor {
+  rate 60
+  Harbor()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

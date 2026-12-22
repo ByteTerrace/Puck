@@ -262,6 +262,7 @@ public sealed partial class Checker {
         (Ty.Array a, Ty.Array b) => Reads(a.Element, b.Element, true),
         (Ty.Ref a, Ty.Ref b) => Reads(a.Target, b.Target, true),
         (Ty.Ref a, Ty.Record b) => Reads(a.Target, b, true),
+        (Ty.View { One: true } a, Ty.Record b) => Reads(a.Element, b, true),
         (Ty.Record a, Ty.Record b) when a.Name == b.Name && a.Home == b.Home => a.Of.Zip(b.Of).SelectMany(t => Reads(t.First, t.Second, true)),
         (Ty.Maybe a, Ty.Maybe b) => Reads(a.Of, b.Of, exactly),
         (Ty.Maybe a, Ty.Enum { Optional: true } b) => Reads(a.Of, b.Some.Of!, exactly),
