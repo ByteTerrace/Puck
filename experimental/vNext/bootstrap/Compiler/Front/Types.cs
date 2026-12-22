@@ -468,7 +468,8 @@ public abstract record Ty {
     public LType ToLayout() => this switch {
         // Compare layouts by numeric bounds only, ignoring how the source spelled them.
         Plain { Limits: { } b } p => p.Type.IsVector ? new VecType(p.Type.Kind, p.Type.Lanes, b with { Written = null }) : new ScalarType(p.Type.Kind, b with { Written = null }),
-        Plain p => Verifier.ToLayout(p.Type),
+        Plain { Type.Kind: Kind.Ptr } => throw new Refusal("PIR10", "Push blocks cannot contain pointer types. Pass values instead of addresses."),
+        Plain p => p.Type.IsVector ? new VecType(p.Type.Kind, p.Type.Lanes) : LType.Of(p.Type.Kind),
         Enum e => new EnumType(e.Whole.Kind, e.Set, Laid(e.Values), Laid(e.Retired)) { Optional = e.Optional },
         Record { Names: var (field, count) } => new HandleType(Population.Key(field), count),
         Population p => new PoolType(p.Element.ToLayout(), p.Count, p.Element.Begun()),

@@ -215,6 +215,12 @@ positional fn most(kind: Kinds.Kind) -> u128 {
   return if kind.sort() == .unsigned then mask(kind) else mask(kind) >> 1
 }
 
+/// The number that [bits] are, in steps for a fixed-point kind. Bits above those of a lane of [kind] are not read.
+export fn value(bits: u128, kind: Kinds.Kind) -> i256 {
+  let own = bits & mask(kind)
+  return if own <= most(kind) then i256(own) else i256(own) - i256(mask(kind)) - 1
+}
+
 // The bits of [size], or of its negative, as a number of [kind], or `none` if it is out of range. The kinds that count
 // steps of 2^-16 reach as far down as up.
 positional fn signed(size: u128, negative: bool, kind: Kinds.Kind) -> u128? {
