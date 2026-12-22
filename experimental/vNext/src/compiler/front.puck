@@ -63,17 +63,14 @@ export fn read(source: ptr, bytes: u32, asked: u32, by: ptr) -> ptr {
 /// Ends what `read`, `numbers` or `tally` returned, or a `Job`: all of its memory goes back to the system.
 export fn close(made: ptr) { Arenas.close(of = &Arenas.Arena(made)) }
 
-/// Writes the spelling of keyword `id` to `to`, which has room for 16 bytes, and after them its roles
-/// (`Grammar.keyword_role`, 4 bytes). Returns the length of the spelling, or 0 for a number that names none.
-export fn keyword(id: u32, to: ptr) -> i64 {
-  if id > Grammar.keyword_count { return 0 }
-  let text = Grammar.keyword(id = clamp(id))
-  store(u32, to + 16, Grammar.keyword_role(id = clamp(id)))
-  let out = view_from_pointer(&[u8], to, 16)
-  for i in 0..length(text) {
-    if i < length(out) { out[i] = text[i] }
-  }
-  return i64(length(text))
+/// Writes the word `id`, from 0, of the list `list` to `to`, which has room for 16 bytes: the words that no declaration
+/// may be named after for 0, those that begin an item of a module for 1. Returns its length, or 0 past the last.
+export fn keyword(list: u32, id: u32, to: ptr) -> i64 {
+  var word: [u8] = ""
+  if list == 0 and id < length(Grammar.reserved) { word = Grammar.reserved[id] }
+  if list == 1 and id < length(Grammar.items) { word = Grammar.items[id] }
+  for i in 0..length(word) { store(u8, to + i, word[i]) }
+  return i64(length(word))
 }
 
 /// The numbers of several files, gathered. It lies at the start of its own arena.

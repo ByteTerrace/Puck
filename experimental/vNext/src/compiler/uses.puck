@@ -138,7 +138,7 @@ positional fn fraction(text: [u8]) -> bool {
 positional fn digits(of: &Words.Tokens, i: u32) -> [u8] {
   if Words.token(of = &of, index = i).kind != .Number { return "" }
   let whole = Words.text(of = &of, index = i)
-  return whole[0..Words.digits_of(number = whole)] else ""
+  return whole[0..Words.digits_of(number = whole)]
 }
 
 // What two whole numbers joined by the operator token give, where that is one number of 64 bits.
@@ -320,7 +320,7 @@ example {
   Arenas.over(of = &arena, room = stack([u8; Words.tried]))
   let made = stack(Grammar.Parsed)
   let source = "module M\nconst a: [u64; 0x40] = [64, 1 << 6, 64u8, 1 << 6 << 1]\nconst b: fixed64 = 0.5\n"
-  Grammar.read(source = source, to = &made, from = &arena.source) and length(made.told) == 0
+  Grammar.read(source = source, to = &made, from = &arena.source) and made.book.mistakes.count == 0
   let found = stack(Found)
   gather(tree = &made.tree, to = &found, from = &arena.source)
   found.uses.count == 6 and found.fractions == 1 and found.wide == 0
