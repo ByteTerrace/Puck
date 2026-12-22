@@ -41,6 +41,8 @@ public sealed class GenericSymbol(string name, Syntax syntax) {
     internal IReadOnlyList<Diagnostic> Problems { get; set; } = [];
     /// <summary>True once every version has been checked, so that <see cref="Fit"/> and <see cref="Problems"/> are final.</summary>
     internal bool Judged { get; set; }
+    /// <summary>One of its versions as it was checked, which is looked at for all if nothing calls it (<see cref="Escapes"/>).</summary>
+    internal FunctionSymbol? Sample { get; set; }
     public string NameOf(Choice k) => $"{Name}{FunctionSymbol.Made}{k.Name}";
 }
 
@@ -360,6 +362,7 @@ public sealed partial class Checker {
         }
         g.Problems = problems;
         g.Fit.IntersectWith(fits);
+        g.Sample = forms[0].All.Select(a => a.Version).FirstOrDefault(f => f.Walked is not null);
         // Reject pairs that collapse to the same signature (for example, unsigned(T) for i32 and u32).
         var twins = g.Heads.GroupBy(h => g.Heads.First(o => Takes(o.Value.Result, h.Value.Result) && o.Value.Parameters.Zip(h.Value.Parameters).All(p => Takes(p.First, p.Second))).Key, h => h.Key).ToList();
         if (g.Problems.Count == 0 && twins.FirstOrDefault(t => t.Count() > 1) is { } same) {

@@ -889,9 +889,13 @@ public sealed partial class Checker {
         return args is null ? UnknownValue : Whole(Stirred(Ending(Told(new Invoke(new Callee.Outside(symbol, with), args), s), facts, args), args));
     }
 
+    static ExternalSymbol SymbolOf(string from, InterfaceExport export) => new($"{from}.{export.Name}", Convention.Puck, from, export.Name, null, export.Parameters, export.Result, false, export.Effect, default) {
+        Names = export.Names, Keeps = export.Keeps, OutsideGpu = export.OutsideGpu,
+    };
+
     /// <summary>Records a call of another module's function, written as <paramref name="name"/>.</summary>
     ExternalSymbol Elsewhere(string from, InterfaceExport export, Span name, Span call) {
-        var symbol = new ExternalSymbol($"{from}.{export.Name}", Convention.Puck, from, export.Name, null, export.Parameters, export.Result, false, export.Effect, default) { OutsideGpu = export.OutsideGpu };
+        var symbol = SymbolOf(from, export);
         Use(symbol);
         Noted(name, from, export.Name.Split(FunctionSymbol.Made)[0], null, Uses.Calls);
         current.OutsideCalls.Add((symbol, call));

@@ -1,0 +1,49 @@
+// What a function keeps is found from its body and from what it calls, and the refusal says which view goes where.
+raw module Wrong
+import Lists
+struct Work { last: [u8] = "" names: [[u8]] = [] }
+fn note(w: &Work, names: [[u8]]) { for n in names { w.last = n } }
+fn list(w: &Work, names: [[u8]]) { w.names = names }
+fn told(w: &Work, names: [[u8]]) { note(w = &w, names = names) }
+fn first(w: &Work, key: [u8]) { note(w = &w, names = [key]) }
+fn second(w: &Work, n: u8) {
+  // says E011 placeholder "`note` may keep what `names` shows, a view of a local `stack` buffer, in what `w` shows"
+  note(w = &w, names = [[n]])
+}
+fn third(w: &Work, key: [u8]) {
+  // says E011 placeholder "`list` may keep `names`"
+  list(w = &w, names = [key])
+}
+fn fourth(w: &Work, n: u8) {
+  // says E011 placeholder "`told` may keep what `names` shows"
+  told(w = &w, names = ["a", [n]])
+}
+// Two functions that call each other.
+fn odd(w: &Work, names: [[u8]], left: u32 in 0..=8) depth left + 1 {
+  if left > 0 { even(w = &w, names = names, left = left - 1) }
+}
+fn even(w: &Work, names: [[u8]], left: u32 in 0..=8) depth left + 1 {
+  if length(names) > 0 { w.last = names[0] }
+  if left > 0 { odd(w = &w, names = names, left = left - 1) }
+}
+fn both(w: &Work, n: u8) {
+  // says E011 placeholder "`odd` may keep what `names` shows"
+  odd(w = &w, names = [[n]], left = 3)
+}
+// A type that is left open can hold views.
+fn keep_last(to: &[T], items: [T]) where T in any { if length(to) > 0 { for it in items { to[0] = it } } }
+fn lasts(to: &[[u8]], n: u8) {
+  // says E011 placeholder "`keep_last` may keep what `items` shows, a view of a local `stack` buffer, in what `to` shows"
+  keep_last(to = &to, items = ["", [n]])
+}
+// Another module says it in its interface.
+fn pushed(to: &Lists.List([u8]), n: u8) -> bool {
+  // says E011 placeholder "`Lists.push` may keep `item`"
+  return Lists.push(to = &to, item = [n])
+}
+// Nothing is known of code that takes an address, so it counts as keeping all.
+fn at(w: &Work, key: [u8]) -> u64 { return if length(w.last) > 0 then 0 else u64(address(key)) }
+fn taken(w: &Work, n: u8) -> u64 {
+  // says E011 placeholder "`at` may keep `key`"
+  return at(w = &w, key = [n])
+}

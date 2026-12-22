@@ -268,25 +268,7 @@ public sealed partial class Checker {
             StateKept(Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), $"where {(own is null ? $"`{f.Name}`" : FunctionSymbol.Said(f.Name))} ends", own);
         }
         if (f.Effect.HasFlag(Effect.Sim) || f.Body.Count > 0 && said.Count > 0) {
-            Escapes.Check(f, (at, problem) => Error("E011", said.TryGetValue(at, out var span) ? span : block.Span, at switch {
-                Leave => new("Returned value may contain a view of a local `stack` buffer") {
-                    Note = "Stack buffers are freed when this function returns.",
-                    Help = "Use caller-provided storage instead.",
-                },
-                MemoryWrite => new("A view of a local `stack` buffer may reach longer-lived storage") {
-                    Note = "Stack buffers are freed when this function returns.",
-                    Help = "Store the view only in storage local to this function, or use caller-provided storage.",
-                },
-                Invoke => new("Call may store a view of a local `stack` buffer into storage that outlives this function") {
-                    Note = "Stack buffers are freed when this function returns.",
-                    Help = "Pass a local destination buffer or caller-provided storage.",
-                },
-                Handed => new("A view of a `stack` buffer made in this block may outlive it") {
-                    Note = "The block's buffers are freed each time it ends.",
-                    Help = "Make the buffer before the call.",
-                },
-                _ => new(problem),
-            }, Stand(said.TryGetValue(at, out var where) ? where : block.Span, "")));
+            f.Walked = new(f.Body, new Dictionary<object, Span>(said, ReferenceEqualityComparer.Instance), block.Span);
         }
         if (ends) {
             HeldPlaces.Check(f, (span, place, name) => Error("E014", span, name.Length == 0 && place.Of is Ty.Population ? new($"`{place.Text.TrimStart('&')}` may be gone when the call runs: what else it is given may remove members") {

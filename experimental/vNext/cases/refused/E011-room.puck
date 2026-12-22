@@ -19,7 +19,7 @@ fn parts(key: [u8], from: &Memory.Source) -> &[Part]? {
 }
 fn made(n: u8, from: &Memory.Source) -> &[Part]? {
   let name = stack([n, n])
-  // says E011 placeholder "outlives this function"
+  // says E011 placeholder "`parts` may keep `key`, a view of a local `stack` buffer, in room that it takes"
   return parts(key = name, from = &from)
 }
 fn fill(w: &Work, key: [u8]) {
@@ -31,7 +31,7 @@ fn filled(n: u8, from: &Memory.Source) -> u64 {
   let w = stack(Work)
   w.from = from
   let name = stack([n, n])
-  // says E011 placeholder "outlives this function"
+  // says E011 placeholder "`fill` may keep `key`"
   fill(w = &w, key = name)
   return length(w.parts)
 }
