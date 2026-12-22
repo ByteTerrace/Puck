@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using Puck.Executables;
 
 namespace Puck.Compiler;
 
@@ -92,7 +91,7 @@ public static class Program {
                                                   value and shape, and what the machine code holds of each shape: by the bytes of the number, the
                                                   forms that hold none (`xor r, r`), and where a form is longer than the shape needs. Without a
                                                   path, std for the baseline target (Zen 2); --upper counts the code for the upper one (Zen 4).
-        puckc seed                                Write src/compiler/seed/front.pir: the lexer, parser and formatter of src/compiler as this
+        puckc seed                                Write src/compiler/seed/front.pir: the modules of src/compiler as this
                                                   compiler makes them. puckc reads sources with the seed that it was built with, so build it again after.
         puckc ahead                               Compile what every first run needs before its world: the front end, the launcher, and the
                                                   node with and without a window. Keep it beside puckc, where each command finds it.
@@ -373,7 +372,7 @@ public static class Program {
                 new Serve(paths, output, Console.WriteLine, shelf).Run(stop.Token);
                 return 0;
             }
-            return Compile(args[0], paths, output, platform, subsystem == "gui" ? PeSubsystem.WindowsGui : PeSubsystem.WindowsConsole, identity, fix, json, shelf, pieces);
+            return Compile(args[0], paths, output, platform, subsystem == "gui", identity, fix, json, shelf, pieces);
         } catch (Exception r) when (r is Formats.Refusal or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) {
             Console.Error.WriteLine($"puckc: {r.Message}");
             return 1;
@@ -382,7 +381,7 @@ public static class Program {
         }
     }
 
-    static int Compile(string verb, List<string> paths, string output, string platform, PeSubsystem subsystem, Dictionary<string, string> identity, bool fix, bool json, Shelf shelf, Pieces? pieces) {
+    static int Compile(string verb, List<string> paths, string output, string platform, bool window, Dictionary<string, string> identity, bool fix, bool json, Shelf shelf, Pieces? pieces) {
         var files = verb == "format" ? Files.Given(paths) : Files.Find(paths);
         var root = Files.Root(files);
         var sources = files.Select(f => Files.Read(root, f)).ToList();
@@ -406,7 +405,7 @@ public static class Program {
             return wrong.Count > 0 ? Report(wrong, false) : other && !fix ? 1 : 0;
         }
         if (verb == "link") {
-            return Link(sources, platform == "windows" ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, subsystem, identity, output == "out" ? null : output);
+            return Link(sources, platform == "windows" ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, window, identity, output == "out" ? null : output);
         }
         var session = Files.Resume(output, shelf, pieces);
         var result = session.Compile(sources, verb == "compose");
@@ -432,8 +431,8 @@ public static class Program {
         return 0;
     }
 
-    internal static int Link(List<Source> sources, ExecutablePlatform platform, PeSubsystem subsystem, Dictionary<string, string> identity, string? output) {
-        if (Linked(new Session(), sources, platform, subsystem, identity, output) is not var (name, path, bytes)) return 1;
+    internal static int Link(List<Source> sources, ExecutablePlatform platform, bool window, Dictionary<string, string> identity, string? output) {
+        if (Linked(new Session(), sources, platform, window, identity, output) is not var (name, path, bytes)) return 1;
         try {
             Files.Program(path, bytes, platform != ExecutablePlatform.Windows);
             Console.WriteLine($"program {name} {Formats.Digest.Of(bytes)} {bytes.Length} bytes, {path}");
@@ -445,7 +444,7 @@ public static class Program {
     }
 
     /// <summary>Links the one program of <paramref name="sources"/> for <paramref name="output"/>, or for a file with the name of its module. Writes no file. Says what is wrong and returns null if there is no program.</summary>
-    internal static (string Name, string Path, byte[] Bytes)? Linked(Session session, IReadOnlyList<Source> sources, ExecutablePlatform platform, PeSubsystem subsystem, Dictionary<string, string> identity, string? output) {
+    internal static (string Name, string Path, byte[] Bytes)? Linked(Session session, IReadOnlyList<Source> sources, ExecutablePlatform platform, bool window, Dictionary<string, string> identity, string? output) {
         var result = session.Compile(sources, false);
         if (result.All.Count > 0) {
             Report(result.All, false);
@@ -459,11 +458,8 @@ public static class Program {
         try {
             var windows = platform == ExecutablePlatform.Windows;
             var path = output ?? (windows ? programs[0].Name + ".exe" : programs[0].Name);
-            var image = Builder.Executable(programs[0], result.Modules, platform) with {
-                Subsystem = subsystem,
-                Identity = identity.Count == 0 ? null : new ProgramIdentity(identity["--product"], identity["--company"], identity["--version"], identity.GetValueOrDefault("--description", identity["--product"]), Path.GetFileName(path), identity.GetValueOrDefault("--version-text")),
-            };
-            return (programs[0].Name, path, windows ? PeWriter.Write(image) : ElfWriter.Write(image));
+            var who = identity.Count == 0 ? null : new ProgramIdentity(identity["--product"], identity["--company"], identity["--version"], identity.GetValueOrDefault("--description", identity["--product"]), Path.GetFileName(path), identity.GetValueOrDefault("--version-text"));
+            return (programs[0].Name, path, Front.Executable(Builder.Executable(programs[0], result.Modules, platform), platform, window, who));
         } catch (Formats.Refusal r) {
             Console.Error.WriteLine($"puckc: {r.Message}");
             return null;

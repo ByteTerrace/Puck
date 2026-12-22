@@ -1,0 +1,700 @@
+/// The file of a program for Linux: ELF64 for x86-64, linked to the libraries that it names and loaded anywhere.
+///
+/// Every byte that is loaded lies in memory where it lies in the file. The segments are the headers with all that is
+/// only read, the code, and what is written: the dynamic table and the slots of the imports, which the loader fills and
+/// then makes read-only (RELRO), and the data on pages of its own. After them, never loaded, come the symbols for
+/// debuggers and profilers and the table of sections.
+///
+/// The formats are those of the System V gABI (ELF-64), the AMD64 psABI 1.0 (§3.7 for the registers of DWARF, §4.4 for
+/// the relocation), DWARF 5 §6.4, and LSB Core 5.0 §10.6 and §10.7 for call frames and versions of symbols.
+raw module Elf
+import Executables
+import Lists
+import Memory
+import Texts
+import Views
+
+const page: u64 = 4096
+
+const interpreter: [u8] = "/lib64/ld-linux-x86-64.so.2\0"
+
+// ---- The records of the format
+
+struct Header {
+  magic: u32 = 0x464C457F
+  class: u8 = 2             // 64 bits
+  order: u8 = 1             // The lowest byte first
+  version: u8 = 1
+  system: u8 = 0
+  rest: u64 = 0
+  kind: u16 = 3             // ET_DYN
+  machine: u16 = 62         // EM_X86_64
+  revision: u32 = 1
+  entry: u64
+  segments: u64
+  sections: u64
+  flags: u32 = 0
+  size: u16 = 64
+  segment_size: u16 = 56
+  segment_count: u16
+  section_size: u16 = 64
+  section_count: u16
+  titles: u16
+}
+
+flags Access: u32 { execute = 1 write = 2 read = 4 }
+
+enum Load: u32 {
+  none = 0
+  load = 1
+  dynamic = 2
+  interpreter = 3
+  headers = 6
+  frames = 0x6474E550
+  stack = 0x6474E551
+  sealed = 0x6474E552
+}
+
+struct Segment {
+  kind: Load
+  access: Access
+  offset: u64
+  address: u64
+  physical: u64
+  size: u64
+  memory: u64
+  align: u64
+}
+
+enum Kind: u32 {
+  none = 0
+  bytes = 1
+  symbols = 2
+  strings = 3
+  relocations = 4
+  hash = 5
+  dynamic = 6
+  dynamic_symbols = 11
+  needs = 0x6FFFFFFE
+  versions = 0x6FFFFFFF
+}
+
+flags Traits: u64 { write = 1 loaded = 2 execute = 4 }
+
+struct Section {
+  title: u32 = 0
+  kind: Kind = .bytes
+  traits: Traits = .loaded
+  address: u64 = 0
+  offset: u64 = 0
+  size: u64
+  link: u32 = 0
+  information: u32 = 0
+  align: u64 = 1
+  entry: u64 = 0
+}
+
+struct Symbol { name: u32 kind: u8 other: u8 = 0 section: u16 = 0 value: u64 = 0 size: u64 = 0 }
+struct Relocation { place: u64 kind: u64 addend: u64 = 0 }
+struct Dynamic { tag: u64 value: u64 }
+
+// How the versions of a library begin, and each of them after that.
+struct Need { version: u16 = 1 count: u16 file: u32 first: u32 = 16 next: u32 }
+struct Version { hash: u32 flags: u16 = 0 number: u16 name: u32 next: u32 }
+
+// A row of the table by which an unwinder finds the frame of a function, both counted from where the table lies.
+struct Row { code: u32 frame: u32 }
+
+// ---- Where everything lies
+
+const segments: u32 = 9
+
+example {
+  size(Header) == 64 and size(Segment) == 56 and size(Section) == 64 and size(Symbol) == 24
+  size(Relocation) == 24 and size(Dynamic) == 16 and size(Need) == 16 and size(Version) == 16 and size(Row) == 8
+}
+
+const most_sections: u32 = 20
+// The first sections are always there, so these two have the same numbers in every file.
+const dynamic_symbols: u32 = 3
+const dynamic_strings: u32 = 4
+
+// The sections so far, as the table of sections will hold them, with their titles and the place of the next.
+struct Plan {
+  sections: &[Section]
+  // How many there are, with the empty one that every table begins with.
+  count: u32
+  titles: Executables.Tape
+  at: u64
+}
+
+// Where a section lies, and its number, which is 0 for one that the file leaves out.
+struct Part { at: u64 in 0..=Executables.far size: u64 number: u32 }
+
+// Gives `of` the next place. A section without a byte takes no part in the table, but the next one starts no earlier.
+fn add(p: &Plan, title: [u8], of: Section) -> Part {
+  let at = Executables.up(x = p.at, to = clamp(of.align))
+  p.at = sat(at + of.size)
+  if of.size == 0 { return Part(at = at, size = 0, number = 0) }
+  let number = p.count
+  var section = of
+  section.title = clamp(p.titles.used)
+  section.offset = at
+  section.address = if u64(of.traits & .loaded) != 0 then at else 0
+  let sections = p.sections
+  sections[number] = section else { return Part(at = at, size = of.size, number = 0) }
+  p.count = wrap(number + 1)
+  Executables.put(t = &p.titles, bytes = title)
+  Executables.put_number(t = &p.titles, value = 0, count = 1)
+  return Part(at = at, size = of.size, number = number)
+}
+
+// ---- The versions that the imports ask for
+
+// Each pair of a library and a version is one that the file needs, numbered from 2 on: 0 and 1 stand for a local and
+// for any version.
+struct Versions {
+  // For each slot the number that its symbol gets.
+  of: &[u32]
+  // For each pair a slot that asks for it.
+  first: &[u32]
+  // For each pair where its version lies among the strings.
+  texts: &[u32]
+  count: u32 = 0
+  // How many libraries they are of.
+  libraries: u32 = 0
+}
+
+// Returns whether slots `a` and `b` are of one library.
+fn together(slots: &Executables.Slots, a: u64, b: u64) -> bool {
+  let library = slots.library
+  let one = library[a] else { return false }
+  let other = library[b] else { return false }
+  return one == other
+}
+
+fn version_of(image: &Executables.Image, slots: &Executables.Slots, slot: u64) -> [u8] {
+  return Executables.text(of = &image, run = Executables.import_of(image = &image, slots = &slots, slot = slot).version)
+}
+
+// Numbers the versions, and puts the texts of new ones behind the `strings` bytes that the strings have so far.
+// Returns how many they have then, or `none` without room.
+fn number_versions(
+  to: &Versions,
+  image: &Executables.Image,
+  slots: &Executables.Slots,
+  strings: u64,
+  from: &Memory.Source,
+) -> u64? {
+  let n = slots.count
+  let of = room([u32; n], &from) else { return none }
+  let first = room([u32; n], &from) else { return none }
+  let texts = room([u32; n], &from) else { return none }
+  to.of = of
+  to.first = first
+  to.texts = texts
+  var end = strings
+  var count: u32 = 0
+  for k in 0..n {
+    let version = version_of(image = &image, slots = &slots, slot = k)
+    of[k] = 1
+    if length(version) == 0 { continue }
+    // Few pairs, as a library has few versions that programs ask for.
+    var number = count
+    var known = false
+    var place: u32 = 0
+    var alone = true
+    for p in 0..count {
+      let other = first[p] else { break }
+      let same = version_of(image = &image, slots = &slots, slot = other) == version
+      if same {
+        known = true
+        place = texts[p] else { break }
+      }
+      if together(slots = &slots, a = other, b = k) {
+        alone = false
+        if same {
+          number = p
+          break
+        }
+      }
+    }
+    of[k] = wrap(number + 2)
+    if number != count { continue }
+    first[count] = k else { return none }
+    if not known {
+      place = clamp(end)
+      end = sat(end + (length(version) + 1))
+    }
+    texts[count] = place else { return none }
+    if alone { to.libraries = wrap(to.libraries + 1) }
+    count = wrap(count + 1)
+  }
+  to.count = count
+  return end
+}
+
+// The hash by which the loader finds a version (System V gABI, "Hash Table").
+fn hash(name: [u8]) -> u32 {
+  var h: u32 = 0
+  for c in name {
+    h = wrap((h << 4) + c)
+    h = (h ^ ((h >> 28) << 4)) & 0x0FFFFFFF
+  }
+  return h
+}
+
+example {
+  hash(name = "GLIBC_2.2.5") == 0x09691A75
+  hash(name = "GLIBC_2.34") == 0x069691B4
+}
+
+// Writes the versions of each library after the library.
+fn put_versions(
+  to: &[u8],
+  image: &Executables.Image,
+  slots: &Executables.Slots,
+  versions: &Versions,
+  library_at: [u32],
+) {
+  let at = address(to)
+  let first = versions.first
+  let texts = versions.texts
+  let count = versions.count
+  let libraries = slots.library
+  let rows = length(to) / size(Need)
+  let needs = view_from_pointer(&[Need], at, rows)
+  let each = view_from_pointer(&[Version], at, rows)
+  var row: u32 = 0
+  var left = versions.libraries
+  for p in 0..count {
+    let slot = first[p] else { return }
+    var mine: u32 = 0
+    var led = true
+    for q in 0..count {
+      if together(slots = &slots, a = (first[q] else slot), b = slot) {
+        if q < p { led = false }
+        mine = wrap(mine + 1)
+      }
+    }
+    if not led { continue }
+    left = sat(left - 1)
+    let file = library_at[(libraries[slot] else 0)] else { return }
+    let past: u32 = if left == 0 then 0 else clamp(16 * (u64(mine) + 1))
+    needs[row] = Need(count = clamp(mine), file = file, next = past) else { return }
+    row = wrap(row + 1)
+    for q in p..count {
+      let other = first[q] else { return }
+      if not together(slots = &slots, a = other, b = slot) { continue }
+      mine = sat(mine - 1)
+      each[row] = Version(
+        hash = hash(name = version_of(image = &image, slots = &slots, slot = other)),
+        number = clamp(q + 2),
+        name = (texts[q] else 0),
+        next = if mine == 0 then 0 else 16,
+      ) else { return }
+      row = wrap(row + 1)
+    }
+  }
+}
+
+// ---- Call frames
+
+// What a debugger or a profiler does to go from a function to its caller, in the operations of DWARF (§6.4.2). Register
+// 7 is RSP, 6 is RBP, and 16 stands for the return address.
+
+// The first entry holds for all: version 1; `zR` for one byte of data, which says that addresses are 4 bytes counted from
+// where they stand; code counted by 1, data by -8. At the first instruction the frame begins 8 bytes above RSP, and the
+// return address lies right below it.
+const at_entry = [1u8, 'z', 'R', 0, 1, 0x78, 16, 1, 0x1B, 0x0C, 7, 8, 0x90, 1]
+// After `push rbp`: the frame begins 16 bytes above RSP, and the caller's RBP lies there.
+const after_push = [0x0Eu8, 16, 0x86, 2]
+// After `mov rbp, rsp`: from here on it is counted from RBP.
+const after_move = [0x0Du8, 6]
+// At a `ret` RBP is the caller's again and the frame is as at the start. What held before it is remembered.
+const at_return = [0x0Au8, 0x0C, 7, 8, 0xC6]
+// Behind it, that holds again.
+const after_return = [0x0Bu8]
+// The entry of the program has no caller.
+const outermost = [0x07u8, 16]
+
+// Moves the place that the next operations speak of on by `by` bytes of code.
+fn advance(t: &Executables.Tape, by: u32) {
+  if by < 64 {
+    Executables.put_number(t = &t, value = 0x40 | by, count = 1)
+  } else if by < 1 << 8 {
+    Executables.put_number(t = &t, value = 0x02 | (by << 8), count = 2)
+  } else if by < 1 << 16 {
+    Executables.put_number(t = &t, value = 0x03 | (u64(by) << 8), count = 3)
+  } else {
+    Executables.put_number(t = &t, value = 0x04 | (u64(by) << 8), count = 5)
+  }
+}
+
+// Writes the frames of all functions, as they are where the frames lie at `at`, the code at `code` and the table of
+// rows at `table`, and as many of the rows as there is room for.
+fn put_frames(t: &Executables.Tape, image: &Executables.Image, at: u64, code: u64, table: u64, rows: &[Row]) {
+  Executables.put_number(t = &t, value = 0, count = 8)
+  Executables.put(t = &t, bytes = at_entry)
+  Executables.align(t = &t, to = 8)
+  Executables.patch(t = &t, at = 0, value = sat(t.used - 4), count = 4)
+  let functions = image.functions
+  let returns = image.returns
+  for i in 0..length(functions) {
+    let f = functions[i]
+    let start = t.used
+    if let row = &rows[i] {
+      row.code = wrap(code + f.begin - table)
+      row.frame = wrap(at + start - table)
+    }
+    // The length, which is known at the end; how far back the first entry lies; the function; no data.
+    Executables.put_number(t = &t, value = 0, count = 4)
+    Executables.put_number(t = &t, value = t.used, count = 4)
+    Executables.put_number(t = &t, value = wrap(code + f.begin - (at + t.used)), count = 4)
+    Executables.put_number(t = &t, value = f.size, count = 4)
+    Executables.put_number(t = &t, value = 0, count = 1)
+    if f.begin == image.entry {
+      Executables.put(t = &t, bytes = outermost)
+    } else if f.unwind.count != 0 {
+      advance(t = &t, by = 1)
+      Executables.put(t = &t, bytes = after_push)
+      advance(t = &t, by = 3)
+      Executables.put(t = &t, bytes = after_move)
+      var last: u32 = 4
+      for k in 0..f.returns.count {
+        let place = returns[f.returns.start + k] else { break }
+        advance(t = &t, by = wrap(place - last))
+        Executables.put(t = &t, bytes = at_return)
+        advance(t = &t, by = 1)
+        Executables.put(t = &t, bytes = after_return)
+        last = wrap(place + 1)
+      }
+    }
+    Executables.align(t = &t, to = 8)
+    Executables.patch(t = &t, at = start, value = wrap(t.used - start - 4), count = 4)
+  }
+  Executables.put_number(t = &t, value = 0, count = 4)
+}
+
+// ---- The file
+
+fn segment(kind: Load, access: Access, at: u64, size: u64, memory: u64, align: u64) -> Segment {
+  return Segment(
+    kind = kind,
+    access = access,
+    offset = at,
+    address = at,
+    physical = at,
+    size = size,
+    memory = memory,
+    align = align,
+  )
+}
+
+fn span(kind: Load, access: Access, part: Part, align: u64) -> Segment {
+  return segment(kind = kind, access = access, at = part.at, size = part.size, memory = part.size, align = align)
+}
+
+fn say(d: &Lists.List(Dynamic), tag: u64, value: u64) {
+  let _ = Lists.push(to = &d, item = Dynamic(tag = tag, value = value))
+}
+
+/// Makes the file of the program `image`. Everything that it needs and the file itself is room from `from`, and the
+/// file is what was taken last. Returns `none` for a program that has no such file, which it tells to `told`, and if
+/// `from` has no room, which it does not tell.
+export fn write(image: &Executables.Image, from: &Memory.Source, told: &Texts.Writer) -> &[u8]? {
+  let slots = stack(Executables.Slots)
+  if not Executables.bind(to = &slots, image = &image, folded = false, from = &from, told = &told) { return none }
+  let functions = image.functions
+  let s = length(functions)
+  let n = slots.count
+  let libraries = slots.libraries
+  // `bind` has told of the first two, and each library has an import.
+  if s > Executables.most_functions or n > Executables.most_imports or libraries > n { return none }
+
+  // The strings that the loader reads: a zero byte, the libraries, the functions, then the versions.
+  let library_at = room([u32; libraries], &from) else { return none }
+  let symbol_at = room([u32; n], &from) else { return none }
+  var strings: u64 = 1
+  for l in 0..libraries {
+    library_at[l] = clamp(strings)
+    strings = sat(strings + (length(Executables.library_name(image = &image, slots = &slots, number = l)) + 1))
+  }
+  for k in 0..n {
+    symbol_at[k] = clamp(strings)
+    let import = Executables.import_of(image = &image, slots = &slots, slot = k)
+    strings = sat(strings + (length(Executables.text(of = &image, run = import.symbol)) + 1))
+  }
+  let versions = stack(Versions)
+  strings = number_versions(to = &versions, image = &image, slots = &slots, strings = strings, from = &from) else {
+    return none
+  }
+  let asked = u64(versions.libraries) + versions.count
+  let versioned: u64 = if asked != 0 then 1 else 0
+  let entries = u64(libraries) + 10 + (if n != 0 then 3 else 0) + 3 * versioned
+
+  // Where everything lies. What is only read comes first, behind the headers.
+  let p = stack(Plan)
+  p.sections = stack([Section; most_sections])
+  p.count = 1
+  p.titles.to = stack([u8; 200])
+  p.titles.used = 2      // A zero byte, and the empty title of the empty section.
+  p.at = size(Header) + segments * size(Segment)
+  let symbols = u64(n) + 1
+  let interpreter_part = add(p = &p, title = ".interp", of = Section(size = length(interpreter)))
+  let hashes = add(
+    p = &p,
+    title = ".hash",
+    of = Section(kind = .hash, size = 4 * (3 + symbols), link = dynamic_symbols, align = 8, entry = 4),
+  )
+  let imported = add(
+    p = &p,
+    title = ".dynsym",
+    of = Section(
+      kind = .dynamic_symbols,
+      size = size(Symbol) * symbols,
+      link = dynamic_strings,
+      information = 1,
+      align = 8,
+      entry = size(Symbol),
+    ),
+  )
+  let strings_part = add(p = &p, title = ".dynstr", of = Section(kind = .strings, size = strings))
+  let numbers = add(
+    p = &p,
+    title = ".gnu.version",
+    of = Section(kind = .versions, size = 2 * symbols * versioned, link = dynamic_symbols, align = 2, entry = 2),
+  )
+  let needs = add(
+    p = &p,
+    title = ".gnu.version_r",
+    of = Section(
+      kind = .needs,
+      size = size(Need) * asked,
+      link = dynamic_strings,
+      information = versions.libraries,
+      align = 8,
+    ),
+  )
+  let relocations = add(
+    p = &p,
+    title = ".rela.dyn",
+    of = Section(
+      kind = .relocations,
+      size = size(Relocation) * u64(n),
+      link = dynamic_symbols,
+      align = 8,
+      entry = size(Relocation),
+    ),
+  )
+  let table = add(p = &p, title = ".eh_frame_hdr", of = Section(size = 12 + size(Row) * s, align = 4))
+  let measured = stack(Executables.Tape)
+  let nowhere = room([Row; 0], &from) else { return none }
+  put_frames(t = &measured, image = &image, at = 0, code = 0, table = 0, rows = nowhere)
+  let frames = add(p = &p, title = ".eh_frame", of = Section(size = measured.used, align = 8))
+  let constants = add(p = &p, title = ".rodata", of = Section(size = length(image.constants), align = 16))
+  let read_end = p.at
+  // What has rights of its own begins on a page of its own.
+  p.at = Executables.up(x = p.at, to = page)
+  let code = add(
+    p = &p,
+    title = ".text",
+    of = Section(traits = .loaded | .execute, size = length(image.code), align = 16),
+  )
+  // What is written, first what the loader seals.
+  p.at = Executables.up(x = p.at, to = page)
+  let dynamic = add(
+    p = &p,
+    title = ".dynamic",
+    of = Section(
+      kind = .dynamic,
+      traits = .loaded | .write,
+      size = size(Dynamic) * entries,
+      link = dynamic_strings,
+      align = 8,
+      entry = size(Dynamic),
+    ),
+  )
+  let table_of_slots = add(
+    p = &p,
+    title = ".got",
+    of = Section(traits = .loaded | .write, size = 8 * u64(n), align = 8, entry = 8),
+  )
+  // The loader rounds the end of what it seals down to a page, so the data begins on a page of its own.
+  let sealed_end = Executables.up(x = p.at, to = page)
+  var data = Part(at = sealed_end, size = 0, number = 0)
+  if image.data != 0 {
+    p.at = sealed_end
+    data = add(p = &p, title = ".data", of = Section(traits = .loaded | .write, size = image.data, align = 16))
+  }
+  let loaded_end = p.at
+  if max(loaded_end, sealed_end) >= Executables.most_bytes {
+    Executables.too_large(told = &told)
+    return none
+  }
+  // What no program loads.
+  let own_symbols = add(
+    p = &p,
+    title = ".symtab",
+    of = Section(
+      kind = .symbols,
+      traits = Traits(0),
+      size = size(Symbol) * (s + 1),
+      link = wrap(p.count + 1),
+      information = s + 1,
+      align = 8,
+      entry = size(Symbol),
+    ),
+  )
+  let own_strings = add(
+    p = &p,
+    title = ".strtab",
+    of = Section(kind = .strings, traits = Traits(0), size = length(image.names)),
+  )
+  // Its own title is one of its strings.
+  let titles_length = sat(p.titles.used + 10)
+  let titles = add(p = &p, title = ".shstrtab", of = Section(kind = .strings, traits = Traits(0), size = titles_length))
+  let sections = Executables.up(x = p.at, to = 8)
+  let count = min(p.count, most_sections)
+
+  let file = room([u8; sections + size(Section) * u64(count)], &from) else { return none }
+  let base = address(file)
+  let header = view_from_pointer(&[Header], base, 1)
+  header[0] = Header(
+    entry = code.at + image.entry,
+    segments = size(Header),
+    sections = sections,
+    segment_count = segments,
+    section_count = clamp(count),
+    titles = clamp(titles.number),
+  )
+  // The loader wants the headers and the interpreter first, and the rest in the order of the addresses.
+  let loads = view_from_pointer(&[Segment], base + size(Header), segments)
+  let headers = size(Segment) * segments
+  let written = sat(loaded_end - dynamic.at)
+  let sealed = sat(sealed_end - dynamic.at)
+  loads[0] = segment(kind = .headers, access = .read, at = size(Header), size = headers, memory = headers, align = 8)
+  loads[1] = span(kind = .interpreter, access = .read, part = interpreter_part, align = 1)
+  loads[2] = segment(kind = .load, access = .read, at = 0, size = read_end, memory = read_end, align = page)
+  loads[3] = span(kind = .load, access = .read | .execute, part = code, align = page)
+  loads[4] = segment(
+    kind = .load,
+    access = .read | .write,
+    at = dynamic.at,
+    size = written,
+    memory = max(written, sealed),
+    align = page,
+  )
+  loads[5] = span(kind = .dynamic, access = .read | .write, part = dynamic, align = 8)
+  loads[6] = segment(kind = .sealed, access = .read, at = dynamic.at, size = sealed, memory = sealed, align = 1)
+  loads[7] = span(kind = .frames, access = .read, part = table, align = 4)
+  loads[8] = segment(kind = .stack, access = .read | .write, at = 0, size = 0, memory = 0, align = 16)
+
+  Views.copy(to = &file[interpreter_part.at..interpreter_part.at + interpreter_part.size], from = interpreter) else {
+    return none
+  }
+
+  // The strings, and the imports as symbols without a place here. No name is looked for in this file, so the table of
+  // hashes has one bucket, which is empty.
+  let hash_table = view_from_pointer(&[u32], base + hashes.at, 2)
+  hash_table[0] = 1
+  hash_table[1] = clamp(symbols)
+  let names = stack(Executables.Tape)
+  names.to = &file[strings_part.at..strings_part.at + strings_part.size] else { return none }
+  let asks = view_from_pointer(&[Symbol], base + imported.at, symbols)
+  let which = view_from_pointer(&[u16], base + numbers.at, symbols * versioned)
+  let binds = view_from_pointer(&[Relocation], base + relocations.at, n)
+  let numbered = versions.of
+  let places = slots.places
+  for l in 0..libraries {
+    names.used = library_at[l]
+    Executables.put(t = &names, bytes = Executables.library_name(image = &image, slots = &slots, number = l))
+  }
+  for k in 0..n {
+    let import = Executables.import_of(image = &image, slots = &slots, slot = k)
+    names.used = symbol_at[k]
+    Executables.put(t = &names, bytes = Executables.text(of = &image, run = import.symbol))
+    // STB_GLOBAL and STT_FUNC. R_X86_64_GLOB_DAT puts the address of the symbol in its slot.
+    asks[k + 1] = Symbol(name = symbol_at[k], kind = 0x12)
+    let place = table_of_slots.at + 8 * u64(k)
+    places[k] = place else { return none }
+    binds[k] = Relocation(place = place, kind = ((u64(k) + 1) << 32) | 6)
+    if versioned != 0 { which[k + 1] = clamp((numbered[k] else 1)) else { return none } }
+  }
+  if asked != 0 {
+    let first = versions.first
+    let texts = versions.texts
+    for q in 0..versions.count {
+      names.used = texts[q] else { return none }
+      Executables.put(t = &names, bytes = version_of(image = &image, slots = &slots, slot = (first[q] else 0)))
+    }
+    let part = &file[needs.at..needs.at + needs.size] else { return none }
+    put_versions(to = part, image = &image, slots = &slots, versions = &versions, library_at = library_at)
+  }
+
+  // Call frames. Before the rows of their table stand its version and, in codes of DWARF, how it is written: the place
+  // of the frames counted from where it stands, the number of rows as it is, and the rows counted from the table, each
+  // in 4 bytes. The rows are sorted, as the functions are.
+  store(u32, base + table.at, 0x3B031B01)
+  store(u32, base + table.at + 4, wrap(frames.at - (table.at + 4)))
+  store(u32, base + table.at + 8, clamp(s))
+  let rows = view_from_pointer(&[Row], base + table.at + 12, s)
+  let tape = stack(Executables.Tape)
+  tape.to = &file[frames.at..frames.at + frames.size] else { return none }
+  put_frames(t = &tape, image = &image, at = frames.at, code = code.at, table = table.at, rows = rows)
+
+  // The program itself, with its addresses.
+  let text = &file[code.at..code.at + code.size] else { return none }
+  let read_only = &file[constants.at..constants.at + constants.size] else { return none }
+  Views.copy(to = text, from = image.code)
+  Views.copy(to = read_only, from = image.constants)
+  let at = Executables.Places(code = code.at, constants = constants.at, data = data.at)
+  if not Executables.settle(code = text, image = &image, at = at, slots = &slots, told = &told) { return none }
+
+  // The dynamic table: what the loader reads first.
+  let d = stack(Lists.List(Dynamic))
+  d.items = view_from_pointer(&[Dynamic], base + dynamic.at, entries)
+  for l in 0..libraries { say(d = &d, tag = 1, value = library_at[l]) }          // DT_NEEDED
+  say(d = &d, tag = 4, value = hashes.at)                                         // DT_HASH
+  say(d = &d, tag = 5, value = strings_part.at)                                   // DT_STRTAB
+  say(d = &d, tag = 6, value = imported.at)                                       // DT_SYMTAB
+  say(d = &d, tag = 10, value = strings)                                          // DT_STRSZ
+  say(d = &d, tag = 11, value = size(Symbol))                                     // DT_SYMENT
+  if n != 0 {
+    say(d = &d, tag = 7, value = relocations.at)                                  // DT_RELA
+    say(d = &d, tag = 8, value = relocations.size)                                // DT_RELASZ
+    say(d = &d, tag = 9, value = size(Relocation))                                // DT_RELAENT
+  }
+  if asked != 0 {
+    say(d = &d, tag = 0x6FFFFFF0, value = numbers.at)                             // DT_VERSYM
+    say(d = &d, tag = 0x6FFFFFFE, value = needs.at)                               // DT_VERNEED
+    say(d = &d, tag = 0x6FFFFFFF, value = versions.libraries)                     // DT_VERNEEDNUM
+  }
+  say(d = &d, tag = 21, value = 0)                       // DT_DEBUG, where the loader leaves a debugger the libraries
+  say(d = &d, tag = 24, value = 0)                       // DT_BIND_NOW
+  say(d = &d, tag = 30, value = 8)                       // DT_FLAGS: DF_BIND_NOW
+  say(d = &d, tag = 0x6FFFFFFB, value = 0x08000001)      // DT_FLAGS_1: DF_1_NOW and DF_1_PIE
+  // The last entry is DT_NULL, which is zero.
+
+  // What debuggers read: the functions by name, and the sections.
+  let own = view_from_pointer(&[Symbol], base + own_symbols.at, s + 1)
+  for i in 0..s {
+    let f = functions[i]
+    // STB_LOCAL and STT_FUNC.
+    own[i + 1] = Symbol(
+      name = f.name,
+      kind = 0x02,
+      section = clamp(code.number),
+      value = code.at + f.begin,
+      size = f.size,
+    )
+  }
+  let own_names = &file[own_strings.at..own_strings.at + own_strings.size] else { return none }
+  Views.copy(to = own_names, from = image.names)
+  let title_room = &file[titles.at..titles.at + titles.size] else { return none }
+  Views.copy(to = title_room, from = p.titles.to)
+  let written_sections = view_from_pointer(&[Section], base + sections, count)
+  let all = p.sections
+  for i in 1..count { written_sections[i] = all[i] else { return none } }
+  return file
+}

@@ -50,8 +50,27 @@ from that file and from nothing else.
 
 [LayoutWriter](../../src/compiler/layout_writer.puck), another of them, writes the descriptor
 of a layout, by the sizes in [Measures](../../src/std/measures.puck) that the node opens it with.
-[Layout.cs](../Formats/Layout.cs) asks it through `LayoutDescriptor.Writer` and reads
-descriptors back, which refuses one that the writer would not write as it stands.
+It also refuses what no layout has, and checks a descriptor by writing it again.
+[Layout.cs](../Formats/Layout.cs) asks it through `LayoutDescriptor.Writer` and
+`LayoutDescriptor.Checker`, asks the same sizes for the types of the compiler through
+`Measure.Rules`, and makes the types that a checked descriptor says. Making the seed's own code
+measures no layout. The seed holds all that `front.puck` exports, so the compiler before makes the
+seed that a new name in `Front.Called` needs: run `puckc seed`, then build.
+
+So are the reader of machine code ([Instructions](../../src/compiler/instructions.puck)),
+its listing for `puckc ask --code` ([Listing](../../src/compiler/listing.puck)) and the
+count of the numbers that code holds ([Held](../../src/compiler/held.puck)). The
+assembler asks the reader which registers still hold a number. While the seed's own
+machine code is being made there is no reader to ask, and every register counts as
+written: the front end loads some numbers again that a register still holds, and no
+other code does.
+
+The files of programs are made there too ([Executables](../../src/compiler/executables.puck),
+[Elf](../../src/compiler/elf.puck), [Pe](../../src/compiler/pe.puck) and
+[Resources](../../src/compiler/resources.puck), as [specified](../../spec/executables.md)).
+[Front.Executables.cs](Front/Front.Executables.cs) hands a linked program over and copies
+the file out of the arena before it closes it. Making the seed's machine code writes no
+such file, so this part needs no answers from before.
 
 After a change under `src/compiler`, run `puckc seed` and build again. The old seed
 reads the new sources, so a new word of the language takes two steps: accept both
@@ -90,8 +109,9 @@ function to look at with `puckc ask Module.function --code`. It reads the instru
 and follows no constant to the one that carries it; it changes no code. `--upper`
 counts the code for the upper target.
 
-The gathering and the counting are [Numbers](../../src/compiler/numbers.puck), which
-runs through the seed as the front end does. It counts what is written, not what
+The gathering and the counting are [Numbers](../../src/compiler/numbers.puck) for what
+is written and [Held](../../src/compiler/held.puck) for what instructions hold. Both
+run through the seed as the front end does. It counts what is written, not what
 runs, and it does not yet see a value that a named constant stands for.
 
 ## Playing worlds

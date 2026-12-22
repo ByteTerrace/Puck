@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Text;
 using Puck.Compiler.X64;
-using Puck.Executables;
 using Puck.Formats;
 using Puck.Pir;
 
@@ -347,8 +346,8 @@ public static class Builder {
         return new PassProduct(pass.Name, pass.Clear, pass.Depth, pass.Blend, fields, size, (uint)(pass.Kernel is null ? pass.Draw : pass.Elements), (uint)(pass.Kernel is null ? pass.Instances : pass.Words), add(vertex), fragment is null ? Digest.Zero : add(fragment));
     }
 
-    /// <summary>Links a program and its imports into a standalone executable image for <paramref name="platform"/>.</summary>
-    public static ExecutableImage Executable(ModuleProduct program, IReadOnlyDictionary<string, ModuleProduct> all, ExecutablePlatform platform) {
+    /// <summary>Links a program and its imports into the code of a program of its own for <paramref name="platform"/>, of which <see cref="Front.Executable"/> makes a file.</summary>
+    public static MachineCode Executable(ModuleProduct program, IReadOnlyDictionary<string, ModuleProduct> all, ExecutablePlatform platform) {
         var reached = ModuleProduct.Reach([program.Name], name => name == program.Name ? program : all[name]);
         foreach (var m in reached) {
             Require.That(program.Allows(m), "W013", $"Program `{program.Name}` does not allow raw module `{m.Name}`; add `{m.Name}` to `takes` or remove the dependency");
@@ -367,6 +366,6 @@ public static class Builder {
         // The executable fixes bindings between Puck modules, so the inliner can consider cross-module calls.
         var whole = Linker.Merge([main, .. modules.Skip(1)]);
         whole = Inliner.Run(whole, ["entry", .. whole.Externals.Where(e => e.Symbol == symbol).Select(e => e.Name)]);
-        return Linker.Executable(Linker.Compile(whole, [Thunks.ProcessStart], true, platform: convention), platform);
+        return Linker.Compile(whole, [Thunks.ProcessStart], true, platform: convention);
     }
 }

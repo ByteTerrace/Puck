@@ -1,0 +1,369 @@
+/// Who a program for Windows says it is: the section of resources with its version and its manifest.
+///
+/// The version (VS_VERSIONINFO) is what the system shows in the properties of the file. The manifest tells the system
+/// that the program needs no other rights, knows Windows 10 and 11, scales by itself on each monitor and takes long
+/// paths. Texts are UTF-16 with the low byte first, as the version holds them.
+module Resources
+import Executables
+import Texts
+import Views
+
+/// The texts that name a program, in UTF-16.
+export struct Identity {
+  product: [u8]
+  company: [u8]
+  description: [u8]
+  /// The name of the file, without a directory.
+  file: [u8]
+  /// Four numbers up to 65,535 with dots between them, such as `1.2.3.0`.
+  version: [u8]
+  /// The version as people read it.
+  text: [u8]
+}
+
+// The most characters of a text.
+const longest: u64 = 128
+
+fn unit(of: [u8], at: u64) -> u32 {
+  let low = of[2 * at] else { return 0 }
+  let high = of[2 * at + 1] else { return 0 }
+  return (u32(high) << 8) | low
+}
+
+// The white space of Unicode that is no control character and lies below 65,536.
+fn is_space(c: u32) -> bool {
+  return c == ' '
+      or c == 0xA0
+      or c == 0x1680
+      or (c >= 0x2000 and c <= 0x200A)
+      or c == 0x2028
+      or c == 0x2029
+      or c == 0x202F
+      or c == 0x205F
+      or c == 0x3000
+}
+
+// Whether `of` can stand in the resources: 1 to 128 characters, no control character, none past 65,535, and no white
+// space at an end.
+fn is_plain(of: [u8]) -> bool {
+  let n = length(of) / 2
+  if n == 0 or n > longest or length(of) % 2 != 0 { return false }
+  for i in 0..n {
+    let c = unit(of = of, at = i)
+    if c < 0x20 or (c >= 0x7F and c < 0xA0) or (c >= 0xD800 and c < 0xE000) { return false }
+  }
+  return not is_space(c = unit(of = of, at = 0)) and not is_space(c = unit(of = of, at = n - 1))
+}
+
+/// Returns the four numbers of a version in 16 bits each, the first highest, or `none` if `of` is not written as one.
+export fn numbers(of: [u8]) -> u64? {
+  var all: u64 = 0
+  var dots: u32 = 0
+  var digits: u32 = 0
+  var number: u32 in 0..=65535 = 0
+  for i in 0..length(of) / 2 {
+    let c = unit(of = of, at = i)
+    if c == '.' {
+      if digits == 0 { return none }
+      all = wrap((all | number) << 16)
+      dots = wrap(dots + 1)
+      digits = 0
+      number = 0
+      continue
+    }
+    // No number has a zero before it.
+    if c < '0' or c > '9' or (digits != 0 and number == 0) { return none }
+    number = number * 10 + (c - '0') else { return none }
+    digits = wrap(digits + 1)
+  }
+  if dots != 3 or digits == 0 { return none }
+  return all | number
+}
+
+example {
+  numbers(of = "0\0.\01\02\0.\03\0.\06\05\05\03\05\0") == 0x0000000C0003FFFF
+  numbers(of = "1\0.\02\0.\03\0") == none
+  numbers(of = "1\0.\02\0.\03\0.\0") == none
+  numbers(of = "1\0.\00\02\0.\03\0.\04\0") == none
+  numbers(of = "1\0.\02\0.\03\0.\06\05\05\03\06\0") == none
+}
+
+/// Writes the numbers that `numbers` returns as a version, and returns how many bytes that takes.
+export fn write_version(to: &[u8; 46], numbers: u64) -> u64 in 0..=46 {
+  let digits = stack([u8; 23])
+  let w = stack(Texts.Writer)
+  w.to = digits
+  for i in 0..4 {
+    if i != 0 { Texts.write(w = &w, text = ".") }
+    Texts.write_u64(w = &w, value = (numbers >> (48 - 16 * i)) & 65535)
+  }
+  let n = min(w.used, 23)
+  for i in 0..n {
+    to[2 * i] = digits[i]
+    to[2 * i + 1] = 0
+  }
+  return 2 * n
+}
+
+property(all: u64) {
+  let room = stack([u8; 46])
+  let n = write_version(to = room, numbers = all)
+  numbers(of = room[0..n]) == all
+}
+
+/// Returns whether `who` can stand in the resources of a program, and tells `told` what is wrong if not.
+export fn is_whole(who: &Identity, told: &Texts.Writer) -> bool {
+  let wrong = if not is_plain(of = who.product) then "product"
+      else if not is_plain(of = who.company) then "company"
+      else if not is_plain(of = who.description) then "description"
+      else if not is_plain(of = who.file) then "file name"
+      else if not is_plain(of = who.text) then "version text"
+      else ""
+  if length(wrong) != 0 {
+    Texts.write(w = &told, text = "EXE50 The ")
+    Texts.write(w = &told, text = wrong)
+    Texts.write(
+      w = &told,
+      text = " of a program must be 1..=128 characters with no control characters, surrogates, or leading or trailing whitespace",
+    )
+    return false
+  }
+  if numbers(of = who.version) == none {
+    Texts.write(
+      w = &told,
+      text = "EXE50 The version of a program must be four numbers in `0..=65535` with dots between them and no leading zeros, such as `1.2.3.0`",
+    )
+    return false
+  }
+  return true
+}
+
+// ---- The version
+
+// Begins a block of the version: its length, which `close` knows; how much its value holds, in characters if it is a
+// text; whether it is one; and its key. A block begins at a multiple of 4, and so does its value.
+fn open(t: &Executables.Tape, key: [u8], holds: u64, texts: bool) -> u64 {
+  Executables.align(t = &t, to = 4)
+  let at = t.used
+  Executables.put_number(t = &t, value = 0, count = 2)
+  Executables.put_number(t = &t, value = holds, count = 2)
+  Executables.put_number(t = &t, value = if texts then 1 else 0, count = 2)
+  for c in key { Executables.put_number(t = &t, value = c, count = 2) }
+  Executables.put_number(t = &t, value = 0, count = 2)
+  Executables.align(t = &t, to = 4)
+  return at
+}
+
+fn close(t: &Executables.Tape, at: u64) {
+  Executables.patch(t = &t, at = at, value = sat(t.used - at), count = 2)
+}
+
+fn put_text(t: &Executables.Tape, key: [u8], value: [u8]) {
+  let at = open(t = &t, key = key, holds = length(value) / 2 + 1, texts = true)
+  Executables.put(t = &t, bytes = value)
+  Executables.put_number(t = &t, value = 0, count = 2)
+  close(t = &t, at = at)
+}
+
+// The language of the resources, English of the United States, and the code page of the texts, UTF-16.
+const english: u32 = 0x0409
+const utf16: u32 = 0x04B0
+
+// Returns `file` without its extension.
+fn stem(file: [u8]) -> [u8] {
+  var end = length(file) / 2
+  for i in 0..length(file) / 2 { if unit(of = file, at = i) == '.' { end = i } }
+  return file[0..2 * end] else file
+}
+
+example { stem(file = "a\0.\0b\0.\0c\0") == "a\0.\0b\0" and stem(file = "a\0b\0") == "a\0b\0" }
+
+// Its signature and the version of its form come before the numbers, which stand there twice: for the file and for the
+// product. After them come the flags that count, all of them, and those that are set, none; VOS_NT_WINDOWS32; VFT_APP;
+// no subtype and no date.
+const before_numbers: [u32; 2] = [0xFEEF04BD, 0x00010000]
+const after_numbers: [u32; 7] = [0x3F, 0, 0x00040004, 1, 0, 0, 0]
+const fixed_bytes: u64 = 52
+
+fn put_version(t: &Executables.Tape, who: &Identity) {
+  let version = numbers(of = who.version) else 0
+  let whole = open(t = &t, key = "VS_VERSION_INFO", holds = fixed_bytes, texts = false)
+  for word in before_numbers { Executables.put_number(t = &t, value = word, count = 4) }
+  for i in 0..2 {
+    Executables.put_number(t = &t, value = version >> 32, count = 4)
+    Executables.put_number(t = &t, value = version, count = 4)
+  }
+  for word in after_numbers { Executables.put_number(t = &t, value = word, count = 4) }
+  let strings = open(t = &t, key = "StringFileInfo", holds = 0, texts = true)
+  // The language and the code page.
+  let table = open(t = &t, key = "040904B0", holds = 0, texts = true)
+  put_text(t = &t, key = "CompanyName", value = who.company)
+  put_text(t = &t, key = "FileDescription", value = who.description)
+  put_text(t = &t, key = "FileVersion", value = who.text)
+  put_text(t = &t, key = "InternalName", value = stem(file = who.file))
+  put_text(t = &t, key = "OriginalFilename", value = who.file)
+  put_text(t = &t, key = "ProductName", value = who.product)
+  put_text(t = &t, key = "ProductVersion", value = who.text)
+  close(t = &t, at = table)
+  close(t = &t, at = strings)
+  let files = open(t = &t, key = "VarFileInfo", holds = 0, texts = true)
+  let translation = open(t = &t, key = "Translation", holds = 4, texts = false)
+  Executables.put_number(t = &t, value = english, count = 2)
+  Executables.put_number(t = &t, value = utf16, count = 2)
+  close(t = &t, at = translation)
+  close(t = &t, at = files)
+  close(t = &t, at = whole)
+}
+
+// ---- The manifest
+
+// Each setting names its own namespace: put on `windowsSettings`, it makes Windows leave out all of them, and say nothing.
+const to_name: [u8] = """
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="
+"""
+const to_version: [u8] = "\" version=\""
+const to_end: [u8] = """
+" processorArchitecture="amd64"/>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+    </windowsSettings>
+  </application>
+</assembly>
+
+"""
+
+// Writes a text in ASCII, with `-` for whatever is no letter and no digit there and is not `kept`.
+fn put_ascii(t: &Executables.Tape, of: [u8], kept: u32) {
+  for i in 0..length(of) / 2 {
+    let c = unit(of = of, at = i)
+    let good = (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == kept
+    Executables.put_number(t = &t, value = if good then c else '-', count = 1)
+  }
+}
+
+fn put_manifest(t: &Executables.Tape, who: &Identity) {
+  Executables.put(t = &t, bytes = to_name)
+  put_ascii(t = &t, of = who.company, kept = 0)
+  Executables.put(t = &t, bytes = ".")
+  put_ascii(t = &t, of = who.product, kept = 0)
+  Executables.put(t = &t, bytes = ".")
+  put_ascii(t = &t, of = stem(file = who.file), kept = 0)
+  Executables.put(t = &t, bytes = to_version)
+  put_ascii(t = &t, of = who.version, kept = '.')
+  Executables.put(t = &t, bytes = to_end)
+}
+
+// ---- The section
+
+// Resources lie in a tree of three steps: what kind, which one, and in what language. A step is a directory of 16 bytes,
+// here with only how many entries it has, by number, in its last two; an entry is a number and where that leads. The
+// kinds are RT_VERSION (16) and RT_MANIFEST (24), in this order, because Windows searches by halves.
+const further: u32 = 0x80000000
+const tree: [u32; 32] = [
+  0, 0, 0, 2 << 16, 16, further | 32, 24, further | 80, 0, 0, 0, 1 << 16, 1, further | 56, 0, 0, 0, 1 << 16, english,
+  version_entry, 0, 0, 0, 1 << 16, 1, further | 104, 0, 0, 0, 1 << 16, english, manifest_entry
+]
+// Behind the tree each resource says where it lies in memory and how long it is, in 16 bytes.
+const version_entry: u32 = 128
+const manifest_entry: u32 = version_entry + 16
+example { version_entry == size(u32) * length(tree) }
+const contents: u64 = manifest_entry + 16
+
+/// Writes the section of the resources of `who`, which lies at `at` in memory. How long it is does not depend on `at`.
+export fn write(t: &Executables.Tape, who: &Identity, at: u32) {
+  for word in tree { Executables.put_number(t = &t, value = word, count = 4) }
+  t.used = contents
+  put_version(t = &t, who = &who)
+  put_place(t = &t, entry = version_entry, from = contents, at = at)
+  Executables.align(t = &t, to = 8)
+  let manifest = t.used
+  put_manifest(t = &t, who = &who)
+  put_place(t = &t, entry = manifest_entry, from = manifest, at = at)
+  Executables.align(t = &t, to = 8)
+}
+
+// Says in the entry at `entry` that a resource lies from `from` up to here.
+fn put_place(t: &Executables.Tape, entry: u32, from: u64, at: u32) {
+  Executables.patch(t = &t, at = entry, value = sat(at + from), count = 4)
+  Executables.patch(t = &t, at = u64(entry) + 4, value = sat(t.used - from), count = 4)
+}
+
+// ---- Who a program says it is
+
+// Where the texts of the version begin in the section: behind the blocks around them, which have fixed keys.
+const first_text: u64 = contents + 40 + fixed_bytes + 36 + 24
+
+// The blocks of the version that are still to be read.
+struct Blocks { rest: [u8] }
+
+// Returns the text of the next block, which ends with it and two zero bytes.
+fn next_text(b: &Blocks) -> [u8]? {
+  let rest = b.rest
+  let block = u64(load(u16, rest)) else { return none }
+  let holds = load(u16, rest[2..]) else { return none }
+  let value = rest[block - 2 * u64(holds)..block - 2] else { return none }
+  b.rest = rest[Executables.up(x = block, to = 4)..] else ""
+  return value
+}
+
+/// Reads into `who` the identity that `write` put into `section`. The texts stay where they are in the section, but for
+/// the version, which goes to `room`. Returns `false` where there is none. What it reads may still be the work of
+/// another program: whoever wants to know makes it again with `write` and compares.
+export fn read(section: [u8], who: &Identity, room: &[u8; 46]) -> bool {
+  let high = load(u32, section[contents + 48..]) else { return false }
+  let low = load(u32, section[contents + 52..]) else { return false }
+  let used = write_version(to = room, numbers = (u64(high) << 32) | low)
+  who.version = room[0..used]
+  let blocks = stack(Blocks)
+  blocks.rest = section[first_text..] else { return false }
+  who.company = next_text(b = &blocks) else { return false }
+  who.description = next_text(b = &blocks) else { return false }
+  let _ = next_text(b = &blocks) else { return false }   // The version of the file, as the product's.
+  let _ = next_text(b = &blocks) else { return false }   // The file without its extension.
+  who.file = next_text(b = &blocks) else { return false }
+  who.product = next_text(b = &blocks) else { return false }
+  who.text = next_text(b = &blocks) else { return false }
+  // What is wrong with it nobody asks.
+  let unheard = stack(Texts.Writer)
+  return is_whole(who = &who, told = &unheard)
+}
+
+example {
+  let who = stack(Identity)
+  who.product = "P\0u\0c\0k\0"
+  who.company = "a\0 \0b\0"
+  who.description = "d\0"
+  who.file = "p\0.\0e\0x\0e\0"
+  who.version = "1\0.\02\0.\03\0.\04\0"
+  who.text = "o\0n\0e\0"
+  let counts = stack(Executables.Tape)
+  write(t = &counts, who = &who, at = 4096)
+  let made = stack(Executables.Tape)
+  made.to = stack([u8; 4096])
+  write(t = &made, who = &who, at = 4096)
+  made.used == counts.used and made.used % 8 == 0
+  let section = made.to[0..made.used] else { return false }
+
+  let back = stack(Identity)
+  let room = stack([u8; 46])
+  read(section = section, who = &back, room = room)
+  back.product == who.product and back.company == who.company and back.description == who.description
+  back.file == who.file and back.version == who.version and back.text == who.text
+  not read(section = "", who = &back, room = room)
+}
