@@ -133,14 +133,14 @@ fn neutral(p: &Plans.Plan, arena: &[u8]) {
   let seats = p.seats
   for i in 0..length(seats) {
     let rest = arena[seats[i].offset..] else { return }
-    let place = rest[0..seats[i].bytes] else { return }
+    let place = rest[0..seats[i].layout.bytes] else { return }
     Views.clear(of = place)
   }
   let asks = p.asks
   for i in 0..length(asks) {
     for k in 0..asks[i].places {
       let rest = arena[Plans.place_of(ask = &asks[i], place = k) + asks[i].answer_at..] else { return }
-      let place = rest[0..asks[i].answer_bytes] else { return }
+      let place = rest[0..asks[i].answer.bytes] else { return }
       Views.clear(of = place)
     }
   }

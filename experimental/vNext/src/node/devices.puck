@@ -117,8 +117,7 @@ const places3: [u8; 32] = layout([Gamepads.Gamepad?; 3])
 const places4: [u8; 32] = layout([Gamepads.Gamepad?; 4])
 
 // Returns 0 for a single Stick, 1..=4 for an optional Stick array, or none for an unsupported seat layout.
-fn places(p: &Plans.Plan, layout: u32) -> u32 in 0..=4? {
-  let name = Plans.name(p = &p, at = layout)
+fn places(name: [u8]) -> u32 in 0..=4? {
   if name == one[..] { return 0 }
   if name == places1[..] { return 1 }
   if name == places2[..] { return 2 }
@@ -130,7 +129,7 @@ fn places(p: &Plans.Plan, layout: u32) -> u32 in 0..=4? {
 /// Returns `Refusals.Why.none` if every seat in `p` accepts controller input, or `Refusals.Why.seat` otherwise.
 export fn reaches(p: &Plans.Plan) -> Refusals.Why {
   let seats = p.seats
-  for i in 0..length(seats) { let _ = places(p = &p, layout = seats[i].layout) else { return .seat } }
+  for i in 0..length(seats) { let _ = places(name = seats[i].layout.name) else { return .seat } }
   return .none
 }
 
@@ -144,7 +143,7 @@ export fn commands(w: &Texts.Writer, state: &Connected, p: &Plans.Plan) {
   var first: u32 = 0
   for i in 0..length(seats) {
     if first >= 4 { break }
-    let has = places(p = &p, layout = seats[i].layout) else 0
+    let has = places(name = seats[i].layout.name) else 0
     let end = min(sat(first + max(has, 1)), 4)
     var told = false
     for k in first..end {
