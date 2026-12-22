@@ -62,15 +62,15 @@ export positional fn declare(c: &Checking.Checking, node: u32) -> Pir.Span {
 positional fn clause(c: &Checking.Checking, node: u32, number: u32) {
   let group = if c.count(node) == 1 then c.word(c.part(node, 0), 0) else ""
   if group != "any" and group != "zeroed" {
-    c.stop("types that are chosen", node)
+    c.stop(.chosen_types, node)
     return
   }
   let text = c.word(node, 1)
   let name = c.name(text)
   if c.meaning(name).means != .nothing or Kinds.named(text = text) != none {
-    c.stop("not proved: a name of its own", node)
+    c.stop(.name_of_its_own, node)
   }
-  if number > 63 { c.stop("more than 64 open types", node) }
+  if number > 63 { c.stop(.more_than_64_open_types, node) }
   let marks: Types.Marks = if group == "zeroed" then .zeroed else .none
   let type = c.entered(Types.Type(form = .open, count = number, name = c.run(text), marks = marks))
   c.kept.push(&c.opens, type)
@@ -145,7 +145,7 @@ export positional fn agree(c: &Checking.Checking) {
       let to = c.functions.get(one.of) else { return }
       if to.compares & (1u64 << (one.open & 63)) == 0 { continue }
       if compared(&c, one.by, one.type) { grows = true }
-      if c.row(one.type).traits & .holds_view != .none { c.stop("not proved: a type without views", one.node) }
+      if c.row(one.type).traits & .holds_view != .none { c.stop(.type_without_views, one.node) }
     }
   }
 }
@@ -166,7 +166,7 @@ positional fn nested_closed(
   var is = c.row(type).is
   if is.form == .open { return list(&c, with)[is.count] else type }
   if is.of != 0 { is.of = closed(&c, is.of, with) }
-  if is.form == .maybe and Records.is_view(&c, is.of) { c.stop("optional views", 0) }
+  if is.form == .maybe and Records.is_view(&c, is.of) { c.stop(.optional_views, 0) }
   if is.form == .record or is.form == .choice {
     let types = &c.types[0] else { return type }
     let was = types.parts(is.parts)
@@ -190,7 +190,7 @@ positional fn nested_closed(
 export positional fn filled(c: &Checking.Checking, type: u32, given: [u32], node: u32) -> u32 {
   let left = list(&c, c.row(type).is.given)
   if length(left) != length(given) {
-    c.stop("not proved: a type for each that is left open", node)
+    c.stop(.type_for_each_that_is_left_open, node)
     return 0
   }
   for k in 0..length(given) { if not fits(&c, left[k], given[k], node) { return 0 } }
@@ -202,11 +202,11 @@ positional fn fits(c: &Checking.Checking, open: u32, type: u32, node: u32) -> bo
   let marks = c.row(open).is.marks
   let traits = c.row(type).traits
   if not c.goes_on() { return false }
-  if traits & .stands == .none { c.stop("not proved: a type that can stand for an open one", node) }
+  if traits & .stands == .none { c.stop(.type_for_an_open_one, node) }
   if marks & .zeroed != .none and traits & .has_zero == .none {
-    c.stop("not proved: a type of which zero is a value", node)
+    c.stop(.type_of_which_zero_is_a_value, node)
   }
-  if marks & .compared != .none and traits & .holds_view != .none { c.stop("not proved: a type without views", node) }
+  if marks & .compared != .none and traits & .holds_view != .none { c.stop(.type_without_views, node) }
   return c.goes_on()
 }
 
@@ -214,7 +214,7 @@ positional fn fits(c: &Checking.Checking, open: u32, type: u32, node: u32) -> bo
 
 /// Puts the types that [type] leaves open behind [Checking.Checking.opens], each at its number from [from] on.
 export positional fn note(c: &Checking.Checking, type: u32, from: u32) {
-  if is_open(&c, type) { nested_note(&c, type, from) else { c.stop("types that are nested too deeply", 0) } }
+  if is_open(&c, type) { nested_note(&c, type, from) else { c.stop(.deep_types, 0) } }
 }
 
 positional fn nested_note(c: &Checking.Checking, type: u32, from: u32) depth Checking.most_nested bound Views.most {
@@ -236,7 +236,7 @@ positional fn nested_note(c: &Checking.Checking, type: u32, from: u32) depth Che
 /// leaves open. Each has to be [exactly] that where it is in a view, a reference or a struct.
 export positional fn reads(c: &Checking.Checking, takes: u32, said: u32, exactly: bool, node: u32) {
   if is_open(&c, takes) and said != 0 {
-    nested_reads(&c, takes, said, exactly, node) else { c.stop("types that are nested too deeply", node) }
+    nested_reads(&c, takes, said, exactly, node) else { c.stop(.deep_types, node) }
   }
 }
 
@@ -291,7 +291,7 @@ positional fn bare(c: &Checking.Checking, type: u32) -> u32 {
 // [type] as somebody sees it who may write nothing of it.
 positional fn read_only(c: &Checking.Checking, type: u32) -> u32 {
   var is = c.row(type).is
-  if is.form == .record and c.row(type).traits & .holds_view != .none { c.stop("views of structs with views", 0) }
+  if is.form == .record and c.row(type).traits & .holds_view != .none { c.stop(.views_of_structs_with_views, 0) }
   if is.form != .view or is.marks & .writes == .none { return type }
   is.marks = is.marks & ~.writes
   return c.entered(is)
@@ -309,10 +309,10 @@ export positional fn decided(c: &Checking.Checking, open: u32, from: u32, gives:
   for k in from..max(from, c.says.count) {
     let one = c.says.get(k) else { break }
     if one.open != number { continue }
-    if one.exactly and one.type != first.type { c.stop("not proved: arguments that agree on a type", node) }
+    if one.exactly and one.type != first.type { c.stop(.arguments_that_agree_on_a_type, node) }
     // The place of a value takes a number of another type, or refuses the value itself.
     if not one.exactly and not first.exactly and bare(&c, one.type) != bare(&c, first.type) {
-      c.stop("not proved: arguments that agree on a type", node)
+      c.stop(.arguments_that_agree_on_a_type, node)
     }
   }
   if first.type == 0 and want != 0 {
@@ -325,7 +325,7 @@ export positional fn decided(c: &Checking.Checking, open: u32, from: u32, gives:
     c.says.count = min(c.says.count, mark)
     first.type = bare(&c, first.type)
   }
-  if first.type == 0 { c.stop("not proved: a type for one that is left open", node) }
+  if first.type == 0 { c.stop(.type_for_each_that_is_left_open, node) }
   return if fits(&c, open, first.type, node) then first.type else 0
 }
 

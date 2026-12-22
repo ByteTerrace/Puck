@@ -17,8 +17,8 @@ positional fn free(op: Pir.Op, range: Bounds.Range) -> Operators.Made { return O
 // Whether [a] and [b] are both of the type `u32`, or both of `u64`. If not, that stops the checker.
 positional fn are_words(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> bool {
   if not c.goes_on() { return false }
-  if a.kind != .u32 and a.kind != .u64 { c.stop("bits of numbers of another type", node) }
-  if b.kind != a.kind { c.stop("not proved: two numbers of one type", node) }
+  if a.kind != .u32 and a.kind != .u64 { c.stop(.bits_of_numbers_of_another_type, node) }
+  if b.kind != a.kind { c.stop(.operands_of_one_type, node) }
   return c.goes_on()
 }
 
@@ -48,7 +48,7 @@ export positional fn turned(
 export positional fn swapped(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
   if not c.goes_on() { return a }
   if a.kind != .u16 and a.kind != .u32 and a.kind != .u64 {
-    c.stop("`bswap` of other values", node)
+    c.stop(.bswap_of_other_values, node)
     return a
   }
   if a.gives == .number {
@@ -92,7 +92,7 @@ positional fn ones(count: u64) -> u64 { return if count >= 64 then greatest(u64)
 export positional fn product(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> Checking.Found {
   if not c.goes_on() { return a }
   if (a.kind != .u64 and a.kind != .i64) or b.kind != a.kind {
-    c.stop("`mul_wide` of other values", node)
+    c.stop(.mul_wide_of_other_values, node)
     return a
   }
   let range = Bounds.result(.multiply, c.range(a), c.range(b))
@@ -133,7 +133,7 @@ positional fn highest(a: i256, b: i256) -> i256 in 0..=1 << 126 {
 export positional fn root(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
   if not c.goes_on() { return a }
   if a.kind != .u64 and (a.gives != .number or a.kind.is_signed() or not a.kind.is_integer() or a.kind.bytes() > 16) {
-    c.stop("`isqrt` of other values", node)
+    c.stop(.isqrt_of_other_values, node)
     return a
   }
   let from = c.range(a)

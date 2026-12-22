@@ -207,7 +207,7 @@ positional fn follow(c: &Checking.Checking, at: u32, is_last: bool) -> bool {
     }
   }
   if is_last {
-    if w.leaks { c.stop("not proved: a view of a buffer that nothing outside sees", own.node) }
+    if w.leaks { c.stop(.view_that_stays_inside, own.node) }
     return false
   }
   let row = &c.functions.items[at] else { return false }
