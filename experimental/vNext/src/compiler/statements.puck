@@ -1528,14 +1528,10 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   // The message of a loop that takes too many turns has its number, and only these and `while`s have one.
   wrap(c.loops += 1)
   let nth = c.loops
-  var first = if is_typed then Expressions.fitted(&c, low, type) else Expressions.expression(&c, low, Checking.Want())
-  var end = if is_typed then Expressions.fitted(&c, high, type)
-      else Expressions.expression(&c, high, Natives.beside(Checking.Want(), first))
+  var first = if is_typed then Expressions.fitted(&c, low, type) else Checking.Found()
+  var end = if is_typed then Expressions.fitted(&c, high, type) else first
   if not is_typed {
-    if Numbers.is_bare(first) and Numbers.is_bare(end) {
-      first = Numbers.settled(&c, first, if min(first.range.low, end.range.low) < 0 then .i32 else .u32, low)
-    }
-    let both = Natives.pair(&c, first, end, false, high)
+    let both = Expressions.counted_between(&c, low, high)
     first = both.a
     end = both.b
     type = Checking.Said(type = first.type, kind = first.kind, limits = Bounds.full(first.kind))
