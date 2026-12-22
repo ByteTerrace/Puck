@@ -24,7 +24,7 @@ The first delivery took 34 seconds, beating the old 45-second storm with the shi
 From `experimental/vNext`, use [the Release compiler](../../spec/author.md#set-up). The first command replaces the save under `out/watch`. The second resumes it.
 
 ```powershell
-puckc run worlds/nightshift --out out/watch --fresh --dice 1234 --ticks 1629
+puckc run worlds/nightshift --out out/watch --fresh --seed 1234 --ticks 1629
 puckc run worlds/nightshift --out out/watch --ticks 576
 ```
 

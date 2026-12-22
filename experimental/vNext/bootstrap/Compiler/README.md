@@ -198,7 +198,7 @@ takes no edits. It exits with 1 if a world stopped.
 
 ## Asking why
 
-Run `puckc why worlds/nightshift Keeper.heat --tick 2 --dice 1234` to see the last
+Run `puckc why worlds/nightshift Keeper.heat --tick 2 --seed 1234` to see the last
 assignment, its conditions and the values they used. The tick is absolute, starting
 at 1. An assignment counts even when it writes the same value. An unexecuted
 assignment does not count. Use `--deeper` for more of the chain.
@@ -225,15 +225,15 @@ assignment does not count. Use `--deeper` for more of the chain.
 - Compute results live for a frame. Asking about a pass names its kernel
   location and the local state fields it samples. Ask about those fields to
   follow their writes at a tick.
-- Give `--against` a second dice value or a directory of edited sources. Comparison
+- Give `--against` a second seed or a directory of edited sources. Comparison
   begins at the initial state and stops at the first tick when the selected values
   differ, even if they agree again later. Prefix a directory named in hex with `./`.
   For edited sources the compiler also looks for an executed line in the chain that
   is missing from the other version. It searches up to 16 ticks on that path, or
-  64 with `--deeper`. A comparison from the start needs dice or recorded inputs
+  64 with `--deeper`. A comparison from the start needs a seed or recorded inputs
   if there is a save.
-- Use `--dice` to start fresh. Without it the command reads the last local save under
-  `--out` (default `out`), or starts with dice `0` if there is none. It leaves the
+- Use `--seed` to start fresh. Without it the command reads the last local save under
+  `--out` (default `out`), or starts with seed `0` if there is none. It leaves the
   save alone. A value already present in a save can only be traced back to the save.
   Replaying an edit across a migration needs the old sources and the switch tick.
 - `--recording file` plays [recorded inputs](../../spec/input.md) with their own
