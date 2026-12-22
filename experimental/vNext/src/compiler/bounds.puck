@@ -173,6 +173,21 @@ export positional fn result(op: Pir.Op, a: Range, b: Range) -> Range {
   return any
 }
 
+/// The same for numbers of the types [x] and [y]. A `u256` whose range ends where the numbers here do can be greater.
+export positional fn made(op: Pir.Op, a: Range, x: Kinds.Kind, b: Range, y: Kinds.Kind) -> Range {
+  var all = result(op, a, b)
+  let a_open = x == .u256 and a.high == greatest(i256)
+  let b_open = y == .u256 and b.high == greatest(i256)
+  if all.is_empty() { return all }
+  if a_open and op == .shift_right and b.low >= 1 {
+    all.high = greatest(i256) >> min(b.low - 1, 254)
+  } else if a_open and (op == .subtract or op == .divide or op == .shift_right) {
+    all.high = greatest(i256)
+  }
+  if b_open and op == .subtract { all.low = least(i256) }
+  return all
+}
+
 /// The number that [op] makes of two, or `none` where it makes none that 256 bits hold.
 export positional fn number(op: Pir.Op, x: i256, y: i256) -> i256? {
   if op == .add {

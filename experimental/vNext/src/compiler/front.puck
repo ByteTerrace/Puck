@@ -378,9 +378,22 @@ export struct Flat {
   made: Pieces.Gathered
 }
 
-/// Lists the pieces of [of] ([Pieces.gather]).
-export fn pieces(of: &Flat) {
-  of.made = Pieces.gather(nodes = of.nodes, operands = of.operands, out = &of.out, members = &of.members)
+/// Lists the pieces of [of] ([Pieces.gather]). What it works in lies in an arena, as with [cycles]. Without memory the
+/// lists count as full.
+export fn pieces(of: &Flat, by: &Pages.System) {
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &by, most = most_worked) {
+    of.made = Pieces.Gathered(uses = 0, members = 0, cut = 0, overflow = true)
+    return
+  }
+  of.made = Pieces.gather(
+    nodes = of.nodes,
+    operands = of.operands,
+    out = &of.out,
+    members = &of.members,
+    by = &arena.source,
+  )
+  arena.close()
 }
 
 /// Calls among names. [cycle] gets for each name the number of its cycle, or 0.

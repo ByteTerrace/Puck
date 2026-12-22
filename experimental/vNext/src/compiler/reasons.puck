@@ -41,6 +41,7 @@ export enum Reason: u16 {
   comparing_vectors = 24
   comparing_views_that_say_how_many_they_show = 237
   comparing_views_without_the_module_views = 238
+  hashing_without_the_module_hashes = 268
   comparing_what_views_of_other_values_show = 239
   comparing_what_views_show = 25
   comparisons_of_optional_values = 26
@@ -317,6 +318,7 @@ const rows: [Row] = [
   (.comparing_vectors, "comparing vectors", false),
   (.comparing_views_that_say_how_many_they_show, "comparing views that say how many they show", false),
   (.comparing_views_without_the_module_views, "comparing views without the module `Views`", false),
+  (.hashing_without_the_module_hashes, "`hash` without the module `Hashes`", false),
   (.comparing_what_views_of_other_values_show, "comparing what views of other values show", false),
   (.comparing_what_views_show, "comparing what views show", false),
   (.comparisons_of_optional_values, "comparisons of optional values", false),

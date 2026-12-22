@@ -162,7 +162,17 @@ positional fn whole(c: &Checking.Checking, value: u32) -> Number {
 positional fn parts(c: &Checking.Checking, value: u32) -> Number {
   let at = c.draft.apart.get(value) else 0
   if at == 0 { c.stop(.words_of_256_bits, 0) }
-  return Number(at = sat(at - 1), count = Limbs.words)
+  return Number(at = sat(at - 1), count = max(c.draft.known(value).words, Limbs.words))
+}
+
+// [a] with as many words as [count] says, which has a sign if it [is_signed].
+positional fn extended(c: &Checking.Checking, a: Number, count: u32, is_signed: bool) -> Number {
+  if a.count >= count { return a }
+  let rest = if is_signed then sign_of(&c, a) else constant(&c, .u64, 0)
+  let all = stack([u32; 8])
+  let most = min(count, 8)
+  for k in 0..most { all[k] = if k < a.count then word(&c, a, k) else rest }
+  return of(&c, all[0..most])
 }
 
 // Adds or subtracts, from the lowest word up. A word of [b] that is [nowhere] is zero.
@@ -622,6 +632,28 @@ positional fn shifted(c: &Checking.Checking, op: Pir.Op, a: Number, count: u32, 
   return of(&c, to)
 }
 
+// How many bits of [all] are as [op] says.
+positional fn tally(c: &Checking.Checking, op: Pir.Op, all: Number) -> u32 {
+  if op == .count_ones {
+    var sum = emit(&c, Pir.Step(op = op), [word(&c, all, 0)], .u64, "t")
+    for k in 1..Limbs.words { sum = term(&c, .add, sum, emit(&c, Pir.Step(op = op), [word(&c, all, k)], .u64, "t")) }
+    return sum
+  }
+  // The first word that is not zero decides, from the top or from the bottom.
+  let last = Limbs.words - 1
+  let is_top = op == .leading_zeros
+  let rest = emit(&c, Pir.Step(op = op), [word(&c, all, if is_top then 0 else last)], .u64, "t")
+  var count = with(&c, .add, rest, 64 * i256(last))
+  for n in 1..Limbs.words {
+    let before = last - n
+    let own = word(&c, all, if is_top then n else before)
+    let ask = test(&c, .equal, own, constant(&c, .u64, 0))
+    let here = emit(&c, Pir.Step(op = op), [own], .u64, "t")
+    count = take(&c, ask, count, if before == 0 then here else with(&c, .add, here, 64 * i256(before)))
+  }
+  return count
+}
+
 positional fn operated(c: &Checking.Checking, at: u32, step: Pir.Step, signed: bool) -> Number {
   let op = step.op
   let one = c.draft.code.read_at(at, 0)
@@ -635,10 +667,12 @@ positional fn operated(c: &Checking.Checking, at: u32, step: Pir.Step, signed: b
     let known: i256? = if is_known then c.draft.known(two).range.low else none
     return shifted(&c, op, whole(&c, one), count, known, signed)
   }
-  let a = whole(&c, one)
-  let b = whole(&c, two)
   let a_signed = signed and reach.a.low < 0
   let b_signed = signed and reach.b.low < 0
+  let count = clamp(c.draft.known(c.draft.code.result(at)).words, 4, 8)
+  let is_product = op == .multiply
+  let a = extended(&c, whole(&c, one), if is_product then 4 else count, a_signed)
+  let b = extended(&c, whole(&c, two), if is_product then 4 else count, b_signed)
   if op == .bits_and or op == .bits_or or op == .bits_xor {
     let all = stack([u32; 4])
     for k in 0..4 { all[k] = term(&c, op, word(&c, a, k), word(&c, b, k)) }
@@ -651,7 +685,7 @@ positional fn operated(c: &Checking.Checking, at: u32, step: Pir.Step, signed: b
   }
   if op == .multiply {
     if step.mode == .saturate { return held_product(&c, a, b, signed) }
-    return product(&c, a, b, 4, a_signed, b_signed)
+    return product(&c, a, b, count, a_signed, b_signed)
   }
   if op == .divide or op == .remainder {
     return quotient_of(&c, op, a, b, is_constant(&c, two), reach, signed)
@@ -680,7 +714,7 @@ positional fn converted(c: &Checking.Checking, at: u32, op: Pir.Op, value: u32, 
       x = choose(&c, compare(&c, .less, x, low, signed, ends.low < 0), low, x)
     }
   }
-  if Limbs.is_wide(to) { return x }
+  if Limbs.is_wide(to) { return Number(at = x.at, count = Limbs.words, is_positive = x.is_positive) }
   let low = word(&c, x, 0)
   if to.bytes() < 16 { return of(&c, [cast(&c, low, to)]) }
   return of(&c, [cast(&c, pair(&c, low, word(&c, x, 1), .i128), to)])
@@ -812,6 +846,14 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
     stand(&c, made, number(&c, c.draft.known(made).range.low))
   } else if op == .prove {
     stand(&c, made, parts(&c, one))
+  } else if op == .vector {
+    // [Payloads] has the words of a number, and
+    let words = c.draft.words.count
+    for k in 0..Limbs.words { c.draft.code.room.push(&c.draft.words, code.read_at(at, k)) }
+    stand(&c, made, Number(at = words, count = Limbs.words))
+  } else if op == .extract {
+    // takes one of them.
+    stand(&c, made, of(&c, [word(&c, parts(&c, one), wrap(u32(step.number)))]))
   } else if op == .select {
     let a = parts(&c, two)
     let b = parts(&c, code.read_at(at, 2))
@@ -821,9 +863,19 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
   } else if op.is_comparison() {
     let reach = c.draft.reach(at)
     let signed = kind(&c, one).is_signed() and not (reach.a.low >= 0 and reach.b.low >= 0)
-    let a = whole(&c, one)
-    let b = whole(&c, two)
-    stand(&c, made, of(&c, [compare(&c, op, a, b, signed, signed)]))
+    let x = whole(&c, one)
+    let y = whole(&c, two)
+    if x.count > Limbs.words or y.count > Limbs.words or kind(&c, one) != kind(&c, two) {
+      // Numbers of any types, of which each has a sign of its own.
+      let x_signed = reach.a.low < 0
+      let y_signed = reach.b.low < 0
+      let count = max(x.count, y.count)
+      let a = extended(&c, x, count, x_signed)
+      let b = extended(&c, y, count, y_signed)
+      stand(&c, made, of(&c, [compare(&c, op, a, b, x_signed, y_signed)]))
+    } else {
+      stand(&c, made, of(&c, [compare(&c, op, x, y, signed, signed)]))
+    }
   } else if op == .convert or op == .wrap or op == .narrow {
     stand(&c, made, converted(&c, at, op, one, kind(&c, made)))
   } else if op == .clamp {
@@ -840,6 +892,15 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
   } else if op == .absolute {
     let a = parts(&c, one)
     stand(&c, made, magnitude(&c, a, below_zero(&c, a)))
+  } else if op == .count_ones or op == .leading_zeros or op == .trailing_zeros {
+    let own = kind(&c, made)
+    let count = tally(&c, op, parts(&c, one))
+    if Limbs.is_wide(own) {
+      let zero = constant(&c, .u64, 0)
+      stand(&c, made, of(&c, [count, zero, zero, zero]))
+    } else {
+      stand(&c, made, of(&c, [cast(&c, count, own)]))
+    }
   } else if op.is_binary() {
     stand(&c, made, operated(&c, at, step, kind(&c, made).is_signed()))
   } else {
