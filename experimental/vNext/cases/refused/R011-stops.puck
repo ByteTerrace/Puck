@@ -1,0 +1,15 @@
+// Each turn takes 4 away, gives 4 back and adds 1. Below the least value the first step stops, so the sum comes further than 4 turns of 1.
+module Stops
+
+fn read(first: fixed64 in -140737488355327..=-140737488355327, items: [u32; 5]) -> u32 {
+  var acc = first
+  for _ in 0..4 {
+    acc -= 4
+    acc += 4
+    acc += 1
+  }
+  let at = floor(acc) + 140737488355327
+  return items[at]  // says R011 placeholder "The inferred index is `0..=8`"
+}
+
+example { read(first = -140737488355327, items = [1, 2, 3, 4, 5]) == 5 }
