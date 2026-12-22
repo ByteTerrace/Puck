@@ -27,6 +27,7 @@ import Payloads
 import Pir
 import Places
 import Records
+import Rounds
 import Texts
 import Types
 import Views
@@ -151,6 +152,9 @@ export positional fn call(
   c.kept.push(&c.calls, at)
   Opens.compares(&c, at, with, node)
   Imports.use(&c, at)
+  // Those that the others of its cycle call are given its counts too.
+  let is_again = Rounds.is_within(&c, at)
+  if is_again { Rounds.pass(&c, at) }
   carry(&c, changed)
   let reads = Checking.args_of(&c, from, c.args.count)
   let gives = if with == 0 then to.gives else Records.said(&c, Opens.closed(&c, to.gives.type, with))
@@ -159,7 +163,8 @@ export positional fn call(
   if not c.goes_on() { return Checking.Found() }
   var extra = if with == 0 then Pir.Span() else Opens.fillers(&c, with)
   if handed != nowhere { extra = fill(&c, handed, extra) }
-  let row = Pir.Step(op = .call, symbol = c.symbol(to.name), extra = extra, carried = changed.count)
+  let symbol = c.symbol(if is_again then Rounds.again(&c, to.name) else to.name)
+  let row = Pir.Step(op = .call, extra = extra, symbol = symbol, carried = changed.count)
   let results = Records.fresh(&c, gives, c.labels.r, false)
   renew(&c, changed)
   let all_made = Checking.args_of(&c, results.at, c.args.count)
@@ -248,7 +253,8 @@ export positional fn stand_for(c: &Checking.Checking, nth: u32) {
   }
   if to.opens.count > 0 { c.stop(.handing_over_functions_that_leave_types_open, give.node) }
   if to.claims.count > 0 { c.stop(.handing_over_functions_with_a_where, give.node) }
-  if to.depth != 0 { c.stop(.handing_over_functions_whose_calls_are_counted, give.node) }
+  let own = c.functions.get(c.function) else { return }
+  if own.cycle != 0 and own.cycle == to.cycle { c.stop(.handing_over_functions_whose_calls_are_counted, give.node) }
   let is = c.row(give.type).is
   // What is given may be none as a result, and what is asked for as something that is kept.
   let is_packed = Optionals.is_one(&c, to.gives.type) and Payloads.is_optional(&c, is.of)

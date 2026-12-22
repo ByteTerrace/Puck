@@ -67,6 +67,9 @@ export struct Draft {
   apart: Lists.List(u32)      /// and one more than where they stand there, by the numbers of the values, or 0.
   before: u32                 /// The step before which others are put, or [nowhere] for the end of [region].
   early: Lists.List(u32)      // The values that were named before the parameters.
+  /// The names of parameters that end in a number of their own, as those of another function do, so that no other value
+  /// may get them.
+  copied: Lists.List(u32)
   functions: u32         // How many functions there were, by which [Given.turn] tells them apart.
 }
 
@@ -92,6 +95,7 @@ export positional fn begin(d: &Draft, to: &Edited.Written) {
   empty(&d.words)
   empty(&d.apart)
   empty(&d.early)
+  empty(&d.copied)
   d.region = d.code.region(nowhere)
 }
 
@@ -397,6 +401,24 @@ positional fn name_early(d: &Draft, value: u32, names: &Names.Names) {
 positional fn name(d: &Draft, value: u32, names: &Names.Names) {
   let label = d.known(value).label
   let room = &d.code.room
+  let to = &d.code.names
+  let at = to.count
+  room.push_all(&to, names.text(label))
+  d.number(label)
+  for one in d.copied.used() {
+    let text = to.items[at..max(at, to.count)] else { return }
+    if one != label and text == names.text(one) {
+      d.number(one)
+      break
+    }
+  }
+  let row = &d.code.values.items[value] else { return }
+  row.name = Pir.Span(at = at, count = wrap(to.count - at))
+}
+
+// Puts the number of one more value with the name [label] behind that, unless it is the first.
+positional fn number(d: &Draft, label: u32) {
+  let room = &d.code.room
   while d.given.count <= label and not room.full bound nowhere {
     room.push(&d.given, Given(turn = 0, count = 0))
   }
@@ -406,14 +428,7 @@ positional fn name(d: &Draft, value: u32, names: &Names.Names) {
     given.count = 0
   }
   wrap(given.count += 1)
-  let count = given.count
-  let to = &d.code.names
-  let at = to.count
-  room.push_all(&to, names.text(label))
-  if count > 1 {
-    room.push_all(&to, ".")
-    room.put_number(&to, count)
-  }
-  let row = &d.code.values.items[value] else { return }
-  row.name = Pir.Span(at = at, count = wrap(to.count - at))
+  if given.count == 1 { return }
+  room.push_all(&d.code.names, ".")
+  room.put_number(&d.code.names, given.count)
 }

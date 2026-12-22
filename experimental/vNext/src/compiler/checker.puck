@@ -68,6 +68,7 @@ import Places
 import Reasons
 import Records
 import Recursion
+import Rounds
 import Statements
 import Structs
 import Texts
@@ -164,6 +165,7 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
   }
   Workings.finish(&c, &work)
   for k in 0..functions { head(&c, k) }
+  Rounds.find(&c, functions)
   for k in 0..functions {
     let one = c.functions.get(k) else { break }
     let meanings = c.meanings.count
@@ -185,8 +187,70 @@ positional fn module(c: &Checking.Checking, lent: [u8]) -> [u8] {
     if c.goes_on() { Escapes.all(&c) }
     if c.goes_on() { effects(&c, functions) }
   }
+  enter_all(&c)
   Handed.place(&c)
   return ""
+}
+
+// Makes for each function whose calls are counted the one that begins the counts. [Handed.place] puts it behind that.
+positional fn enter_all(c: &Checking.Checking) {
+  let count = c.module.functions.count
+  let to = stack(Edited.Written)
+  for k in 0..count {
+    let one = c.module.functions.get(k) else { break }
+    if one.regions.count == 0 or not Rounds.is_counted(Rounds.of(&c, k)) { continue }
+    enter(&c, k, &to)
+    if not c.goes_on() { return }
+    c.kept.push(&c.made, Checking.Made(of = k, row = c.module.functions.get(count) else Pir.Function()))
+    c.module.functions.count = min(c.module.functions.count, count)
+  }
+}
+
+// Writes the function that begins the counts for the function [at].
+positional fn enter(c: &Checking.Checking, at: u32, to: &Edited.Written) {
+  let own = c.functions.get(at) else { return }
+  clear(&c, at, &to)
+  c.fillers = c.module.fillers.count
+  c.distances = c.module.distances.count
+  // The other function begins with these.
+  if Statements.needs_left(&c, c.child(own.node, .Block)) { let _ = c.draft.constant(.u32, 0, c.labels.c) }
+  let gives = Records.leaves(&c, own.gives.type)
+  for nth in 0..gives.count {
+    let one = c.numbers.get(wrap(gives.at + nth)) else own.gives
+    let _ = Records.held_zero(&c, c.held_as(one.kind, one.type))
+  }
+  for param in c.params_of(own.params) { let _ = Records.fresh(&c, param.type, param.name, true) }
+  let end = c.args.count
+  name_like(&c, at, end)
+  let opens = Pir.rows(of = c.opens.items, span = own.opens) else []
+  let extra = if length(opens) == 0 then Pir.Span() else Opens.fillers(&c, Opens.listed(&c, opens))
+  let _ = Rounds.enter(&c, at, extra)
+  let params = Checking.args_of(&c, 0, end)
+  c.draft.code.set_params(0, params)
+  Wides.split(&c)
+  if not c.goes_on() { return }
+  c.draft.finish(0, 0, params[0] else 0, c.draft.code.params(0), &c.names)
+  if not c.draft.code.write(0, &to) { return }
+  put(&c, own, &to, own.name)
+}
+
+// Names the first [count] arguments by the parameters of the function that the others of the cycle of [at] call.
+positional fn name_like(c: &Checking.Checking, at: u32, count: u32) {
+  let m = &c.module
+  let row = m.functions.get(at) else { return }
+  var next = row.values.at
+  for nth in 0..count {
+    let value = c.args.get(nth) else { return }
+    let kind = c.draft.code.type(value).kind
+    let from = (m.values.get(next) else Pir.Value()).name
+    // [Wides] names the words of a number of several.
+    wrap(next += Limbs.count(kind))
+    if Limbs.is_wide(kind) { continue }
+    let text = m.names.items[wrap(row.names.at + from.at)..][0..from.count] else { return }
+    let label = c.name(text)
+    c.draft.code.room.push(&c.draft.copied, label)
+    if let known = &c.draft.about.items[value] { known.label = label }
+  }
 }
 
 // Takes the functions without code out of [of].
@@ -321,7 +385,8 @@ positional fn written(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Ed
   let own = c.functions.get(at) else { return }
   if own.is_unsaid { return }
   let meanings = c.meanings.count
-  function(&c, at, &to)
+  // Which functions call each other is only known behind the constants, so what counts its calls does not run here.
+  if own.counts or own.total > 0 { c.stop(.worked_out_constants, own.node) } else { function(&c, at, &to) }
   Workings.wrote(&c, &w, at)
   c.forget(meanings)
   let _ = c.functions.set(index = at, item = own)
@@ -379,11 +444,11 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     } else if kind == .Depth {
       own.params.count = sat(c.params.count - own.params.at)
       Recursion.state(&c, at, part)
+    } else if kind == .Bound {
+      Recursion.state_total(&c, at, part)
     } else if kind == .Fact {
       own.params.count = sat(c.params.count - own.params.at)
       Clauses.read(&c, &own, part)
-    } else if kind == .Bound {
-      c.stop(Expressions.not_yet(kind), part)
     } else if kind != .Block and kind != .Where {
       own.gives = Expressions.given(&c, part)
       Records.shades(&c, at, own.gives.type)
@@ -392,6 +457,11 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     part = c.after(own.node, part)
   }
   own.params.count = sat(c.params.count - own.params.at)
+  // No more calls are open than there are.
+  if own.total > 0 and own.depth == 0 {
+    own.depth = own.total
+    own.counts = true
+  }
   for k in 0..own.opens.count {
     let open = c.opens.get(wrap(own.opens.at + k)) else 0
     let is_said = Opens.has(&c, own.gives.type, open)
@@ -407,41 +477,12 @@ positional fn signature(c: &Checking.Checking, at: u32) {
 positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let own = c.functions.get(at) else { return }
   let d = &c.draft
-  d.begin(&to)
-  c.learned.begin()
-  c.function = at
-  c.gives = own.gives
-  c.result = nowhere
+  clear(&c, at, &to)
   // What the calls of a function handed over that was given up goes.
   c.fillers = c.done_fillers
   c.module.fillers.count = min(c.module.fillers.count, c.fillers)
   c.distances = c.done_distances
   c.module.distances.count = min(c.module.distances.count, c.distances)
-  c.says.count = 0
-  c.loops = 0
-  c.dead = false
-  c.locals.count = 0
-  c.saved.count = 0
-  c.merged.count = 0
-  c.ended.count = 0
-  c.pairs.count = 0
-  c.turn = Checking.Turn()
-  c.args.count = 0
-  c.parts.count = 0
-  c.given.count = 0
-  c.widens.count = 0
-  c.named.count = 0
-  c.valued.count = 0
-  c.checks.count = 0
-  c.fails = false
-  c.gives_over.count = 0
-  c.waiting = 0
-  c.touched.count = 0
-  c.blocks.count = 0
-  c.block_values.count = 0
-  c.hands.count = 0
-  c.alone = nowhere
-  c.inside = 0
   let meanings = c.meanings.count
   let calls = c.calls.count
   let is_value = c.kind(own.node) != .Function
@@ -450,6 +491,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   Statements.make_room(&c, body, own.gives)
   let gives = Records.leaves(&c, own.gives.type)
   for param in c.params_of(own.params) { let _ = Records.fresh(&c, param.type, param.name, true) }
+  Rounds.begin(&c)
   let end = c.args.count
   var next_at: u32 = 0
   for nth in 0..own.params.count {
@@ -483,20 +525,60 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if not d.code.write(0, &to) { return }
   let row = &c.functions.items[at] else { return }
   row.calls = Pir.Span(at = calls, count = sat(c.calls.count - calls))
-  put(&c, own, &to)
+  let name = if Rounds.is_counted(Rounds.of(&c, at)) then Rounds.again(&c, own.name) else own.name
+  put(&c, own, &to, name)
 }
 
-// Puts the code that [to] and the draft hold behind that of the functions before.
-positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Written) {
+// Begins the code of the function [at], of which nothing is known.
+positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
+  let own = c.functions.get(at) else { return }
+  c.draft.begin(&to)
+  c.learned.begin()
+  c.function = at
+  c.gives = own.gives
+  c.result = nowhere
+  c.deeper = nowhere
+  c.remains = nowhere
+  c.says.count = 0
+  c.loops = 0
+  c.dead = false
+  c.locals.count = 0
+  c.saved.count = 0
+  c.merged.count = 0
+  c.ended.count = 0
+  c.pairs.count = 0
+  c.turn = Checking.Turn()
+  c.args.count = 0
+  c.parts.count = 0
+  c.given.count = 0
+  c.widens.count = 0
+  c.named.count = 0
+  c.valued.count = 0
+  c.checks.count = 0
+  c.fails = false
+  c.gives_over.count = 0
+  c.waiting = 0
+  c.touched.count = 0
+  c.blocks.count = 0
+  c.block_values.count = 0
+  c.hands.count = 0
+  c.alone = nowhere
+  c.inside = 0
+}
+
+// Puts the code that [to] and the draft hold behind that of the functions before, as that of the function [name], which
+// is [own] or stands for it.
+positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Written, name: u32) {
   let m = &c.module
   let row = stack(Pir.Function)
   row = Pir.begin(of = &m)
-  row.name = c.symbol(own.name)
+  row.name = c.symbol(name)
+  row.effect = own.effect
   row.fillers.at = c.fillers
   row.distances.at = c.distances
   for k in 0..own.opens.count {
     let open = c.row(c.opens.get(wrap(own.opens.at + k)) else 0).is
-    c.kept.push(&m.openings, Pir.Opening(name = c.symbol(opening(&c, own.name, c.text(open.name))), is_type = true))
+    c.kept.push(&m.openings, Pir.Opening(name = c.symbol(opening(&c, name, c.text(open.name))), is_type = true))
   }
   row.takes.count = sat(own.opens.count + Handed.open(&c, c.function))
   let first = m.params.count
@@ -510,6 +592,14 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
       for _ in 1..Limbs.count(kind) { c.kept.push(&m.params, Pir.Param()) }
     }
   }
+  let at_cycle = if name == own.name then 0 else own.cycle
+  let cycle = c.cycles.get(wrap(at_cycle - 1)) else Checking.Cycle()
+  let others = m.params.items[first..max(first, m.params.count)] else []
+  let is_said = any(for one in others {
+    one.holds != 0 or one.times != nowhere or one.behind != 0
+  })
+  if cycle.depth > 0 { c.kept.push(&m.params, Pir.Param()) }
+  if cycle.total > 0 { c.kept.push(&m.params, Pir.Param(holds = if is_said then 4 else 0)) }
   row.params.count = sat(m.params.count - first)
   let gives = Records.leaves(&c, own.gives.type)
   for nth in 0..gives.count {
