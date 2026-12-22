@@ -1,6 +1,7 @@
 /// Computes the XXH3-128 state fingerprint (`spec/layout.md` §9) over 4 KiB pages of a world arena and its identity
 /// fields, and keeps the state that it hashed, so that a tick which does not complete can be undone.
 module States
+import Snapshots
 import Views
 import Xxh3
 
@@ -17,7 +18,8 @@ export fn digests_room(arena: u32) -> u64 in 0..=16777200 { return arena / page 
 /// Writes the 16-byte state fingerprint for `world`, tick `t`, `simulation` digest, and `arena` into `out`. Hashes
 /// domain tag `"puck.state.v2\0"`, `world`, `t`, `simulation`, the 4 KiB page count, and each full 4 KiB page's
 /// XXH3-128 digest; trailing bytes past a 4 KiB multiple are ignored. Copies each page whose digest is not the one in
-/// `digests` to `last`, so that both describe `arena` afterwards. All zeros in `digests` stand for no page.
+/// `digests` to `last`, so that both describe `arena` afterwards. All zeros in `digests` stand for no page. A copy of
+/// `last` that is under way in `copying` keeps the pages of the state before.
 export fn hash(
   world: [u8; 32],
   t: u64,
@@ -25,6 +27,7 @@ export fn hash(
   arena: [u8],
   last: &[u8],
   digests: &[u8],
+  copying: &Snapshots.Snapshot,
   out: &[u8; 16],
 ) {
   let h = stack(Xxh3.Hasher)
@@ -44,6 +47,7 @@ export fn hash(
     let before = digests[i * digest..][0..digest] else { continue }
     if same(a = before, b = part) { continue }
     let to = last[i * page..][0..page] else { continue }
+    Snapshots.keep(s = &copying, changing = to)
     Views.copy(to = to, from = now)
     Views.copy(to = before, from = part)
   }
