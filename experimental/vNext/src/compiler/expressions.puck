@@ -2194,7 +2194,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
       continue
     }
     // The value before the point is handed over as `&x` where that is what the function takes.
-    let is_changed = is_first and c.row(type.type).is.form == .reference
+    let is_changed = is_first and Records.may_change(&c, type.type)
     let found = if is_changed then lent(&c, value, type, true) else passed(&c, value, type)
     if not c.goes_on() { return found }
     if asks { c.kept.push(&c.given, found) } else { hand(&c, found, type, hands) }
@@ -2483,9 +2483,13 @@ positional fn nested_located(
   let table = table(&c, node)
   if table != 0 { return Tables.shown(&c, table) }
   let found = expression(&c, node, want)
-  if found.gives != .parts or c.row(found.type).is.form != .reference { return found }
+  return if found.gives == .parts and c.row(found.type).is.form == .reference then behind_it(&c, found) else found
+}
+
+// The struct that the reference [found] leads to, where it lies.
+positional fn behind_it(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
   var at = Records.leaf(&c, found, 0)
-  at.writes = true
+  at.writes = Records.may_change(&c, found.type)
   return Places.past(&c, at, 0, c.row(found.type).is.of)
 }
 
@@ -2994,9 +2998,7 @@ export positional fn valued(c: &Checking.Checking, node: u32, found: Checking.Fo
 positional fn lying(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
   if not c.goes_on() or found.gives != .parts or c.row(found.type).is.form != .reference { return found }
   let from = c.draft.here()
-  var at = Records.leaf(&c, found, 0)
-  at.writes = true
-  return Places.read(&c, Places.past(&c, at, 0, c.row(found.type).is.of), from)
+  return Places.read(&c, behind_it(&c, found), from)
 }
 
 // `stack([T; n])` and `stack(T)`: zeroed room in the frame of the function. `stack(value)` has that value in it.
@@ -3193,8 +3195,10 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
     return never(&c, .place_that_can_be_written, node)
   }
   if want.form == .reference {
-    if found.gives != .place or not found.writes or not is_led or c.row(found.type).same != c.row(want.of).same {
-      return never(&c, .struct_that_can_be_written, node)
+    let may_change = Records.may_change(&c, to.type)
+    let is_there = found.gives == .place and c.row(found.type).same == c.row(want.of).same
+    if not is_there or (may_change and not (found.writes and is_led)) {
+      return never(&c, if may_change then .struct_that_can_be_written else .value_of_the_type_of_its_place, node)
     }
     let parts = c.parts.count
     c.kept.push(&c.parts, Places.address(&c, found))

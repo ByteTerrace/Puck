@@ -50,7 +50,8 @@ struct Shown { of: u32 = 0 writes: bool = false one: bool = false open: bool = f
 
 positional fn shown(is: Types.Type) -> Shown {
   let is_place = is.form == .reference
-  return Shown(of = is.of, writes = is_place or is.marks & .writes != .none, one = is_place or is.marks & .one != .none)
+  let is_one = is.marks & .one != .none
+  return Shown(of = is.of, writes = (is_place and not is_one) or is.marks & .writes != .none, one = is_place or is_one)
 }
 
 // Whether a view of the type [a] can show [b]. Limits of numbers, and whether views inside may write, do not count.
